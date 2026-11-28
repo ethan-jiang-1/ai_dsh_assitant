@@ -1,0 +1,65 @@
+/** Pure Source-Linked Reader with narrow right-sidebar dual-tab toggle (`核验结论与事实` ↔ `算术表与原文行号`). */
+import { tr, useProductLang } from '../chrome/i18n'
+import { createElement as ce, reactSurface } from '../chrome/runtime'
+import { MarkdownSafe } from '../hub/markdown-safe'
+import type { V4SourceLinkedReader } from './types'
+
+export function SourceLinkedReader(props: { readonly reader: V4SourceLinkedReader; readonly wide?: boolean }): ReturnType<typeof ce> {
+  const lang = useProductLang()
+  const { reader, wide = false } = props
+  const { useEffect, useState } = reactSurface()
+  const [pane, setPane] = useState<'summary' | 'evidence'>('summary')
+  const hasEvidence = reader.verificationRows.length > 0 || reader.scriptLines.length > 0 || reader.sourceLines.length > 0
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || reader.onClose === undefined) return undefined
+    const close = reader.onClose
+    const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') close() }
+    document.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('keydown', onKey) }
+  }, [reader.onClose])
+
+  const showSummary = wide || !hasEvidence || pane === 'summary'
+  const showEvidence = wide || (hasEvidence && pane === 'evidence')
+  return ce('div', { className: 'dsha-reader', 'data-testid': 'dsha-source-linked-reader' },
+    ce('div', { className: 'dsha-reader-head' },
+      ce('div', { className: 'dsha-cab-row' },
+        ce('strong', { style: { fontSize: '14px' } }, reader.title),
+        reader.attributionBadge === undefined ? null : ce('span', { className: 'dsha-reader-pill' }, reader.attributionBadge)),
+      reader.onClose === undefined ? null : ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: reader.onClose }, tr('关闭', 'Close', lang))),
+    !wide && hasEvidence ? ce('div', { className: 'dsha-reader-tabs', role: 'tablist' },
+      ce('button', { type: 'button', role: 'tab', 'aria-selected': pane === 'summary', className: `dsha-reader-tab${pane === 'summary' ? ' on' : ''}`, 'data-testid': 'dsha-reader-tab-summary', onClick: () => setPane('summary') }, tr('核验结论与事实', 'Facts & Conclusions', lang)),
+      ce('button', { type: 'button', role: 'tab', 'aria-selected': pane === 'evidence', className: `dsha-reader-tab${pane === 'evidence' ? ' on' : ''}`, 'data-testid': 'dsha-reader-tab-evidence', onClick: () => setPane('evidence') }, tr('算术表与原文行号', 'Verify & Source', lang))) : null,
+    ce('div', { className: 'dsha-reader-body' },
+      showSummary && reader.facts.length > 0 ? ce('section', undefined,
+        ce('div', { className: 'dsha-reader-label' }, tr('事实（点击查看原文出处）', 'Facts (click to inspect source)', lang)),
+        ...reader.facts.map(f => ce('button', {
+          key: f.id, type: 'button', className: `dsha-reader-item${f.active ? ' linked' : ''}`, 'data-testid': `dsha-reader-fact-${f.id}`,
+          onClick: () => { reader.onSelectFact(f.id); if (!wide && f.citation !== undefined) setPane('evidence') },
+        }, f.text, f.citation === undefined ? null : ce('span', { className: 'dsha-reader-cite' }, f.citation)))) : null,
+      showSummary && reader.assumptions.length > 0 ? ce('section', undefined,
+        ce('div', { className: 'dsha-reader-label' }, tr('假设', 'Assumptions', lang)),
+        ...reader.assumptions.map((item, i) => ce('div', { key: `a:${String(i)}`, className: 'dsha-reader-item', style: { cursor: 'default' } }, item))) : null,
+      showSummary && reader.recommendations.length > 0 ? ce('section', undefined,
+        ce('div', { className: 'dsha-reader-label' }, tr('建议', 'Recommendations', lang)),
+        ...reader.recommendations.map((item, i) => ce('div', { key: `r:${String(i)}`, className: 'dsha-reader-item', style: { cursor: 'default', background: 'var(--dsha-accent-tint)' } }, item))) : null,
+      showSummary && reader.facts.length === 0 && reader.fallbackMarkdown !== undefined ? ce(MarkdownSafe, { content: reader.fallbackMarkdown }) : null,
+      showEvidence && reader.verificationRows.length > 0 ? ce('section', undefined,
+        ce('div', { className: 'dsha-reader-label', style: { color: 'var(--dsha-success)' } }, reader.verificationHeader ?? tr('机械复核结果', 'Deterministic verification', lang)),
+        ce('table', { className: 'dsha-reader-table' }, ce('tbody', undefined, ...reader.verificationRows.map((row, i) => ce('tr', { key: String(i) },
+          ce('td', undefined, row.ok === true ? ce('strong', undefined, row.label) : row.label),
+          ce('td', { className: 'dsha-reader-mono', style: { textAlign: 'right', ...(row.ok === true ? { color: 'var(--dsha-success)' } : {}) } }, row.value)))))) : null,
+      showEvidence && reader.scriptLines.length > 0 ? ce('section', undefined,
+        ce('div', { className: 'dsha-reader-label' }, reader.scriptTitle ?? tr('核验脚本', 'Verification script', lang)),
+        ce('pre', { className: 'dsha-reader-code' }, ...reader.scriptLines.map((l, i) => {
+          const nl = i < reader.scriptLines.length - 1 ? '\n' : ''
+          return l.highlight === true ? ce('span', { key: String(i) }, ce('span', { className: 'dsha-reader-hl' }, l.text), nl) : `${l.text}${nl}`
+        }))) : null,
+      showEvidence && reader.sourceLines.length > 0 ? ce('section', undefined,
+        ce('div', { className: 'dsha-reader-label', 'data-testid': 'dsha-reader-src-label' }, reader.sourceTitle ?? tr('原文片段', 'Source excerpt', lang)),
+        ce('pre', { className: 'dsha-reader-code', 'data-testid': 'dsha-reader-src-code' }, ...reader.sourceLines.map((l, i) => {
+          const content = `${l.lineNo === undefined ? '' : `L${String(l.lineNo)}: `}${l.text}`
+          const nl = i < reader.sourceLines.length - 1 ? '\n' : ''
+          return l.highlight === true ? ce('span', { key: String(i) }, ce('span', { className: 'dsha-reader-hl' }, content), nl) : `${content}${nl}`
+        }))) : null))
+}

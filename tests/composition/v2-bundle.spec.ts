@@ -1,0 +1,51 @@
+/**
+ * V2 built artifact & composition verification:
+ * - Built `lib/index.js`, `lib/roster.js`, `lib/client/index.js` exist and are self-contained.
+ * - Built `lib/` JS and `.d.ts` files have ZERO leftover `cabinet-core` specifiers.
+ * - `lib/index.js` executes inlined `cabinet-core` functions cleanly at runtime.
+ * - `lib/client/index.js` parses as a classic script and registers with `__ModuleLoader__`.
+ */
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { describe, expect, it } from 'vitest'
+
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
+const pkgDir = join(repoRoot, 'packages', 'dsh-smart-assistant')
+const libDir = join(pkgDir, 'lib')
+
+function walkLib(dir: string): string[] {
+  const out: string[] = []
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name)
+    if (statSync(full).isDirectory()) out.push(...walkLib(full))
+    else out.push(full)
+  }
+  return out
+}
+
+describe('V2 built bundle self-containment & exports', () => {
+  it('inlines cabinet-core JS and .d.ts into lib/ with zero leftover cabinet-core specifiers', async () => {
+    expect(existsSync(join(libDir, 'index.js'))).toBe(true)
+    expect(existsSync(join(libDir, 'index.d.ts'))).toBe(true)
+    expect(existsSync(join(libDir, 'roster.js'))).toBe(true)
+    expect(existsSync(join(libDir, 'roster.d.ts'))).toBe(true)
+    expect(existsSync(join(libDir, 'client', 'index.js'))).toBe(true)
+
+    for (const file of walkLib(libDir).filter(f => /\.(?:m?js|d\.m?ts)$/.test(f))) {
+      const content = readFileSync(file, 'utf8')
+      expect(content, file).not.toMatch(/(?:from|import|require)\s*\(?\s*['"]cabinet-core(?:\/[^'"]*)?['"]/)
+    }
+
+    const builtMod = await import(pathToFileURL(join(libDir, 'index.js')).href)
+    expect(builtMod.name).toBe('cabinet-host')
+    const verdict = builtMod.checkDecisionMemo('## Facts\n\nOK\n## Assumptions\n\nNone\n## Options\n\nA/B\n## Recommendation\n\nA\n## Open questions\n\nNone')
+    expect(verdict.kind).toBe('ok')
+  })
+
+  it('builds lib/client/index.js as a classic script registering under dsh-smart-assistant', () => {
+    const bundle = readFileSync(join(libDir, 'client', 'index.js'), 'utf8')
+    expect(() => new Function(bundle)).not.toThrow()
+    expect(bundle).toMatch(/id:\s*['"]dsh-smart-assistant['"]/)
+  })
+})

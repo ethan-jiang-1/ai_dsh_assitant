@@ -1,0 +1,106 @@
+/**
+ * Salvaged client primitives tests: `stripUnsafeHtml`, `MarkdownSafe`, `reader-model`,
+ * `SourceLinkedReader`, `i18n`, and `installThemeVars`.
+ */
+import * as React from 'react'
+import { describe, expect, it } from 'vitest'
+import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
+import { bindLocaleSource, currentProductLang, resolveProductLang, tr } from '../../packages/dsh-smart-assistant/src/client/chrome/i18n'
+import { MARK_TEAL, installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
+import { MarkdownSafe, stripUnsafeHtml } from '../../packages/dsh-smart-assistant/src/client/hub/markdown-safe'
+import {
+  buildReaderViewProps,
+  buildSourceLines,
+  parseCsvDraftTable,
+  parseDeliverableSections,
+} from '../../packages/dsh-smart-assistant/src/client/home/reader-model'
+import { SourceLinkedReader } from '../../packages/dsh-smart-assistant/src/client/home/source-linked-reader'
+
+bindClientRequire((spec: string) => {
+  if (spec === 'react') return React
+  throw new Error(`unexpected require(${spec})`)
+})
+
+describe('salvaged client primitives', () => {
+  it('neutralizes obfuscated HTML/script XSS payloads in stripUnsafeHtml', () => {
+    const clean = stripUnsafeHtml('<scr<script>ipt>alert(1)</script><img src=x onerror=alert(2)>Safe **bold**')
+    expect(clean).not.toContain('<script')
+    expect(clean).not.toContain('<img')
+    expect(clean).not.toMatch(/onerror\s*=/i)
+    expect(clean).toContain('Safe **bold**')
+  })
+
+  it('parses structured deliverable markdown, highlights source lines, and projects seat-agnostic reader props', () => {
+    const md = [
+      '## 事实',
+      '- Q3 净营收 1,300 万 (`sources/q3.csv:L14-L16`)',
+      '## 假设',
+      '- Q4 渠道费率维持不变',
+      '## 建议',
+      '- 优先推进方案 A',
+    ].join('\n')
+    const parsed = parseDeliverableSections(md)
+    expect(parsed.facts).toHaveLength(1)
+    expect(parsed.facts[0]?.citation).toBe('sources/q3.csv:L14-L16')
+    expect(parsed.assumptions).toEqual(['Q4 渠道费率维持不变'])
+    expect(parsed.recommendations).toEqual(['优先推进方案 A'])
+
+    const lines = buildSourceLines({
+      ok: true,
+      path: 'sources/q3.csv',
+      content: 'line1\nline2\nline3\n',
+      truncated: false,
+      highlightLines: [2, 3],
+    })
+    expect(lines.map(l => l.highlight === true)).toEqual([false, true, true])
+
+    const csv = parseCsvDraftTable('a,b\n1,2\n3,4\n')
+    expect(csv?.headers).toEqual(['a', 'b'])
+    expect(csv?.rows).toHaveLength(2)
+
+    const props = buildReaderViewProps(
+      {
+        target: {
+          title: 'Q3 经营复核',
+          dir: 'deliverables/2026-11-28-q3',
+          authorLabel: '财务顾问',
+          arithmetic: {
+            figures: [{ label: 'gross', value: 1420, script: 'calc.py' }],
+            totals: [{ label: 'net', over: ['gross'], value: 1300, script: 'calc.py' }],
+          },
+        },
+        bundle: {
+          ok: true,
+          dir: 'deliverables/2026-11-28-q3',
+          files: ['README.md', 'memo.md'],
+          primaryFile: 'memo.md',
+          primaryContent: md,
+          citations: ['sources/q3.csv'],
+        },
+        scriptLines: [{ text: 'sum = 1300', highlight: true }],
+        sourceLines: lines,
+      },
+      { onSelectFact: () => {} },
+    )
+    expect(props.attributionBadge).toContain('财务顾问')
+    expect(props.verificationRows[0]?.label).toBe('net')
+    expect(typeof MarkdownSafe({ content: '# Heading\n\nBody' })).toBe('object')
+    expect(typeof SourceLinkedReader).toBe('function')
+  })
+
+  it('resolves zh/en localization reactively and exposes semantic theme vars', () => {
+    expect(resolveProductLang('en-US')).toBe('en')
+    expect(resolveProductLang('zh-CN')).toBe('zh')
+    expect(tr('中文', 'English', 'en')).toBe('English')
+    const unbind = bindLocaleSource({
+      register: () => () => {},
+      getSnapshot: () => ({ active: 'en-US' }),
+    })
+    expect(currentProductLang()).toBe('en')
+    unbind()
+    expect(currentProductLang()).toBe('zh')
+    expect(MARK_TEAL).toBe('var(--dsha-accent)')
+    // Headless no-DOM call is a safe no-op
+    expect(() => installThemeVars({ effect: () => {} })).not.toThrow()
+  })
+})

@@ -1,0 +1,35 @@
+/** V2 Browser client entry (`dsh-smart-assistant/client`): mounts native DSH slots (<1,000 LOC total). */
+import { CabinetClientStore } from './api'
+import { maybeOpenCabinetOnDay0, registerCabinetPanel } from './cabinet-panel'
+import type { ClientContext, ClientRequire, ModuleLoaderFacade } from './chrome/contracts'
+import { bindLocaleSource } from './chrome/i18n'
+import { bindClientRequire } from './chrome/runtime'
+import { installThemeVars } from './chrome/theme'
+import { SourceLinkedReader } from './home/source-linked-reader'
+import { MarkdownSafe } from './hub/markdown-safe'
+import { registerRightSidebarReader } from './reader-tab'
+import { registerSidebarSlots } from './sidebar-slots'
+
+const inject = ['slots', 'sidebarRightTabs', 'sidebarRight', 'uiWorkspace', 'layout', 'locale']
+
+function applyCabinetClient(ctx: ClientContext, store: CabinetClientStore = new CabinetClientStore()): CabinetClientStore {
+  installThemeVars(ctx)
+  if (ctx.locale !== undefined) ctx.effect(() => bindLocaleSource(ctx.locale), 'cabinet-client: locale')
+  registerSidebarSlots(ctx, store)
+  registerCabinetPanel(ctx, store)
+  registerRightSidebarReader(ctx, store)
+  ctx.effect(() => { void store.refresh().then(() => maybeOpenCabinetOnDay0(ctx, store)); return () => {} }, 'cabinet-client: initial fetch')
+  return store
+}
+
+function clientFactory(require: ClientRequire): Record<string, unknown> {
+  bindClientRequire(require)
+  return {
+    inject,
+    apply(ctx: ClientContext): void { applyCabinetClient(ctx) },
+    readerPrimitives: { SourceLinkedReader, MarkdownSafe, installThemeVars },
+  }
+}
+
+const facade = (globalThis as { __ModuleLoader__?: ModuleLoaderFacade }).__ModuleLoader__
+if (facade !== undefined) facade.load({ id: 'dsh-smart-assistant', factory: clientFactory })

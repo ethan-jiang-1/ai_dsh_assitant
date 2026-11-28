@@ -1,0 +1,81 @@
+/** Native `ui-workspace` sidebar row slots: leading avatar, hover card, and "Start new chapter" menu item. */
+import type { CabinetClientStore } from './api'
+import { findSeatBySession, useCabinetState } from './api'
+import type { ClientContext } from './chrome/contracts'
+import { tr, useProductLang } from './chrome/i18n'
+import { createElement as ce, reactSurface } from './chrome/runtime'
+
+const TIER_ZH: Readonly<Record<string, string>> = {
+  'cabinet-general': '综合协调档', 'cabinet-external': '情报外联档', 'cabinet-sealed': '内密核算档',
+}
+export function tierLabel(preset: string, lang: 'zh' | 'en'): string { return lang === 'zh' ? (TIER_ZH[preset] ?? preset) : preset }
+export function clearanceLabel(clearance: string, lang: 'zh' | 'en'): string {
+  return lang === 'zh' ? (clearance === 'confidential' ? '机密级' : clearance === 'internal' ? '内部级' : clearance) : clearance
+}
+
+export function createSeatLeading(store: CabinetClientStore): (props: { readonly sessionId: string }) => ReturnType<typeof ce> | null {
+  return function CabinetSeatLeading({ sessionId }) {
+    const seat = findSeatBySession(useCabinetState(store), sessionId)
+    if (seat === undefined || seat.disabled === true) return null
+    return ce('span', {
+      className: 'dsha-seat-dot', 'data-testid': `dsha-seat-leading-${seat.id}`,
+      style: { background: seat.color || 'var(--dsha-accent)' }, title: seat.displayName,
+    }, (seat.badge || seat.displayName.slice(0, 1)).slice(0, 2))
+  }
+}
+
+export function createSeatHover(store: CabinetClientStore): (props: { readonly sessionId: string }) => ReturnType<typeof ce> | null {
+  return function CabinetSeatHover({ sessionId }) {
+    const lang = useProductLang()
+    const state = useCabinetState(store)
+    const seat = findSeatBySession(state, sessionId)
+    if (seat === undefined) return null
+    const nextSched = state.schedulesBySeat[seat.id]?.[0]
+    return ce('div', { className: 'dsha-seat-hover', 'data-testid': `dsha-seat-hover-${seat.id}` },
+      ce('div', { className: 'dsha-cab-row' },
+        ce('span', { className: 'dsha-cab-tag' }, tierLabel(seat.preset, lang)),
+        ce('span', { style: { fontSize: '11px' } }, clearanceLabel(seat.clearance, lang)),
+        seat.authorizedDirs.length > 0 ? ce('span', { style: { fontSize: '11px' } }, tr(`授权 ${String(seat.authorizedDirs.length)} 目录`, `${String(seat.authorizedDirs.length)} dirs`, lang)) : null),
+      ce('div', undefined, seat.roleSummary),
+      nextSched === undefined ? null : ce('div', { style: { fontSize: '11px', color: 'var(--dsha-accent)' } }, tr(`下次日程：${nextSched.title}`, `Next: ${nextSched.title}`, lang), nextSched.scheduledAt ? ` · ${nextSched.scheduledAt}` : ''))
+  }
+}
+
+export function createRotateMenuItem(
+  store: CabinetClientStore,
+  openSession: (sid: string) => void,
+): (props: { readonly sessionId: string; readonly useMenuOpenState: () => readonly [boolean, (open: boolean) => void] }) => ReturnType<typeof ce> | null {
+  return function RotateSeatMenuItem({ sessionId, useMenuOpenState }) {
+    const lang = useProductLang()
+    const { useState } = reactSurface()
+    const [busy, setBusy] = useState(false)
+    const [, setMenuOpen] = useMenuOpenState()
+    const seat = findSeatBySession(useCabinetState(store), sessionId)
+    if (seat === undefined) return null
+    return ce('button', {
+      type: 'button', role: 'menuitem', disabled: busy, className: 'dsha-menu-btn', 'data-testid': `dsha-menu-rotate-${seat.id}`,
+      onClick: () => {
+        if (busy) return
+        setBusy(true); setMenuOpen(false)
+        void store.mutateSeat({ action: 'rotate', seatId: seat.id }).then((res) => {
+          const nextId = (res.outcome as { newSessionId?: string } | undefined)?.newSessionId
+          if (typeof nextId === 'string' && nextId !== '') openSession(nextId)
+        }).finally(() => setBusy(false))
+      },
+    }, tr('开启新篇章（轮转会话并迁日程）', 'Start new chapter (rotate & migrate schedules)', lang))
+  }
+}
+
+export function registerSidebarSlots(ctx: ClientContext, store: CabinetClientStore): void {
+  const slots = ctx.slots
+  if (slots === undefined) return
+  const openSession = (sid: string): void => { ctx.uiWorkspace?.openSession(sid) }
+  ctx.effect(() => {
+    const disposers = [
+      slots.inject('sidebar.session.row.leading', () => slots.register({ name: 'sidebar.session.row.leading', id: 'dsh-smart-assistant.seat-leading', order: 10 }, createSeatLeading(store) as never)),
+      slots.inject('sidebar.session.row.hover', () => slots.register({ name: 'sidebar.session.row.hover', id: 'dsh-smart-assistant.seat-hover', order: 10 }, createSeatHover(store) as never)),
+      slots.inject('sidebar.workspaces.session.menu.item', () => slots.register({ name: 'sidebar.workspaces.session.menu.item', id: 'dsh-smart-assistant.rotate-seat', order: 350 }, createRotateMenuItem(store, openSession) as never)),
+    ]
+    return () => { for (const d of disposers) if (typeof d === 'function') (d as () => void)() }
+  }, 'cabinet-client: sidebar slots')
+}

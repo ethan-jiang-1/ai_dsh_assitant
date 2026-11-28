@@ -1,0 +1,103 @@
+/** Pure data transformations for `SourceLinkedReader`. */
+import type { DeliverableBundleView, DeliverableFileView, Figure, FigureTotal } from 'cabinet-core'
+import { currentProductLang, tr } from '../chrome/i18n'
+import type { V4DraftTableRow, V4ReaderFact, V4ReaderScriptLine, V4ReaderSourceLine, V4ReaderVerifyRow, V4SourceLinkedReader } from './types'
+
+export const VERIFY_SCRIPT_RE = /\.(?:mjs|js|ts|py|sh)$/iu
+const CITATION_RE = /([A-Za-z0-9_./-]+\.[A-Za-z][A-Za-z0-9]{0,7}(?::L\d+(?:-L?\d+)?)?)/u
+
+export interface ParsedDeliverableSections {
+  readonly facts: ReadonlyArray<Omit<V4ReaderFact, 'active'>>
+  readonly assumptions: readonly string[]
+  readonly recommendations: readonly string[]
+}
+
+export function parseDeliverableSections(markdown: string): ParsedDeliverableSections {
+  const facts: Array<Omit<V4ReaderFact, 'active'>> = []
+  const assumptions: string[] = []
+  const recommendations: string[] = []
+  let section: 'facts' | 'assumptions' | 'recommendations' | undefined
+  for (const rawLine of markdown.split('\n')) {
+    const line = rawLine.trim()
+    if (line === '') continue
+    if (/^#{1,4}\s+/u.test(line)) {
+      const h = line.replace(/^#{1,4}\s+/u, '').toLowerCase()
+      section = h.includes('事实') || h.includes('fact') ? 'facts' : h.includes('假设') || h.includes('assumption') ? 'assumptions' : h.includes('建议') || h.includes('recommend') ? 'recommendations' : undefined
+      continue
+    }
+    const bullet = /^(?:[-*+]|\d+\.)\s+(.+)$/u.exec(line)
+    if (bullet === null || section === undefined) continue
+    const rawBody = bullet[1]!.trim()
+    const citation = CITATION_RE.exec(rawBody)?.[1]
+    const unwrapped = rawBody.replace(/`([^`]+)`/gu, '$1')
+    const cleanText = (section === 'facts' && citation !== undefined ? unwrapped.replace(citation, '') : unwrapped).replace(/\(\s*\)|\[\s*\]/gu, '').replace(/\s+/gu, ' ').trim()
+    if (section === 'facts') facts.push({ id: `fact-${String(facts.length)}`, text: cleanText, ...(citation === undefined ? {} : { citation }) })
+    else if (section === 'assumptions') assumptions.push(cleanText)
+    else recommendations.push(cleanText)
+  }
+  return { facts, assumptions, recommendations }
+}
+
+export interface ReaderTarget {
+  readonly title: string; readonly dir: string; readonly authorLabel?: string | undefined
+  readonly verifierLabels?: readonly string[] | undefined
+  readonly arithmetic?: { readonly figures: readonly Figure[]; readonly totals: readonly FigureTotal[] } | undefined
+}
+export interface LiveReaderSession {
+  readonly target: ReaderTarget; readonly bundle?: DeliverableBundleView | undefined; readonly activeFactId?: string | undefined
+  readonly verificationHeader?: string | undefined; readonly verificationRows?: readonly V4ReaderVerifyRow[] | undefined
+  readonly scriptLines: readonly V4ReaderScriptLine[]; readonly scriptTitle?: string | undefined
+  readonly sourceLines: readonly V4ReaderSourceLine[]; readonly sourceTitle?: string | undefined; readonly error?: string | undefined
+}
+
+export function buildSourceLines(file: DeliverableFileView): readonly V4ReaderSourceLine[] {
+  const raw = file.content.split('\n')
+  if (raw.length > 1 && raw[raw.length - 1] === '') raw.pop()
+  const hl = file.highlightLines
+  return raw.map((text, idx) => {
+    const lineNo = idx + 1
+    return { lineNo, text, ...(hl !== undefined && lineNo >= hl[0] && lineNo <= hl[1] ? { highlight: true } : {}) }
+  })
+}
+
+export function buildVerifyRows(target: ReaderTarget): readonly V4ReaderVerifyRow[] {
+  const rows: V4ReaderVerifyRow[] = []
+  if (target.arithmetic !== undefined) {
+    for (const t of target.arithmetic.totals) rows.push({ label: t.label, value: t.value.toLocaleString('en-US'), ok: true })
+    for (const f of target.arithmetic.figures.slice(0, 4)) rows.push({ label: f.label, value: f.value.toLocaleString('en-US') })
+  }
+  return rows
+}
+
+export function parseCsvDraftTable(content: string): { readonly headers: readonly string[]; readonly rows: readonly V4DraftTableRow[] } | undefined {
+  const lines = content.split('\n').map(l => l.trim()).filter(l => l !== '')
+  if (lines.length < 2) return undefined
+  const split = (l: string): string[] => l.split(',').map(c => c.trim())
+  const headers = split(lines[0]!)
+  return headers.length === 0 ? undefined : { headers, rows: lines.slice(1, 9).map(l => ({ cells: split(l) })) }
+}
+
+export function buildReaderViewProps(
+  session: LiveReaderSession,
+  callbacks: { readonly onSelectFact: (factId: string, citation: string | undefined) => void; readonly onClose?: (() => void) | undefined },
+): V4SourceLinkedReader {
+  const parsed = session.bundle !== undefined ? parseDeliverableSections(session.bundle.primaryContent || session.bundle.readmeContent || '') : { facts: [], assumptions: [], recommendations: [] }
+  const facts: V4ReaderFact[] = parsed.facts.map((fact, idx) => ({ ...fact, active: session.activeFactId !== undefined ? fact.id === session.activeFactId : idx === 0 }))
+  const lang = currentProductLang()
+  const { authorLabel: author, verifierLabels: verifiers } = session.target
+  const badge = author === undefined ? undefined : verifiers !== undefined && verifiers.length > 0 ? tr(`${author}起草 · ${verifiers.join('/')}复核 ✓`, `Drafted by ${author} · Verified by ${verifiers.join('/')} ✓`, lang) : tr(`${author}起草`, `Drafted by ${author}`, lang)
+  const verifyRows = session.verificationRows !== undefined && session.verificationRows.length > 0
+    ? session.verificationRows
+    : buildVerifyRows(session.target)
+  return {
+    title: session.target.title, ...(badge === undefined ? {} : { attributionBadge: badge }),
+    facts, assumptions: parsed.assumptions, recommendations: parsed.recommendations,
+    ...(facts.length === 0 ? { fallbackMarkdown: session.bundle?.primaryContent ?? session.error ?? tr('正在读取交付内容…', 'Loading deliverable content…', lang) } : {}),
+    ...(session.verificationHeader === undefined ? {} : { verificationHeader: session.verificationHeader }),
+    verificationRows: verifyRows,
+    ...(session.scriptTitle === undefined ? {} : { scriptTitle: session.scriptTitle }), scriptLines: session.scriptLines,
+    ...(session.sourceTitle === undefined ? {} : { sourceTitle: session.sourceTitle }), sourceLines: session.sourceLines,
+    onSelectFact: factId => callbacks.onSelectFact(factId, facts.find(f => f.id === factId)?.citation),
+    ...(callbacks.onClose === undefined ? {} : { onClose: callbacks.onClose }),
+  }
+}
