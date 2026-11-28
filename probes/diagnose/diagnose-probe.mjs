@@ -47,9 +47,28 @@ function parseCliArgs(argv) {
   return opts
 }
 
-/** Encode a workspace cwd to DSH's canonical session bucket directory name. */
+/** Encode a workspace cwd to DSH's canonical session bucket directory name (matches `session-persistence-jsonl` `projectKey`). */
 function encodeBucketDir(cwd) {
-  return `--${String(cwd).replace(/^\/+/, '').replace(/\/+$/, '').replace(/[^A-Za-z0-9_.-]+/g, '-')}--`
+  const str = String(cwd)
+  if (str.length === 0) return '--root--'
+  let readable = ''
+  let separatorRun = false
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i)
+    const ch = String.fromCharCode(code)
+    if (ch === '/' || ch === '\\' || ch === ':') {
+      if (!separatorRun) readable += '-'
+      separatorRun = true
+    } else if (ch !== '~' && /^[A-Za-z0-9._-]$/.test(ch)) {
+      readable += ch
+      separatorRun = false
+    } else {
+      readable += `~${code.toString(16).toUpperCase().padStart(4, '0')}`
+      separatorRun = false
+    }
+  }
+  const slug = readable.replace(/^-+/, '') || 'root'
+  return `--${slug.slice(0, 251)}--`
 }
 
 /** Lightweight parser for `cabinet.yaml` (extracts `deskDir` + seat `id`/`displayName`/`preset`/`primary`/`currentSessionId` without external deps). */

@@ -259,10 +259,18 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
       const badRes = cmd!.handler({ agent: { id: 'sess-alpha' }, rawInput: 'nonsense' })
       expect(badRes.kind).toBe('error')
 
-      // Verify on-disk log file exists and has the entry
+      // Verify on-disk log file exists and has the entry, and a fresh host with empty ring buffer falls back to disk
       const diskLog = readFileSync(join(home, CABINET_HOST_LOG_REL), 'utf8')
       expect(diskLog).toContain('sample route warning for diagnostics')
       host.observability.dispose()
+
+      const coldCtx = new Context()
+      const coldHost = new CabinetHostService(coldCtx, { dataDir: join(home, 'cabinet') })
+      expect(coldHost.observability.recent(10)).toEqual([])
+      const fallbackLogs = formatCabinetDiagnostics(coldCtx, coldHost, undefined, 'logs 5')
+      expect(fallbackLogs.kind).toBe('success')
+      expect(fallbackLogs.text).toContain('sample route warning for diagnostics')
+      coldHost.observability.dispose()
     } finally {
       if (prevHome === undefined) delete process.env.DSH_HOME
       else process.env.DSH_HOME = prevHome

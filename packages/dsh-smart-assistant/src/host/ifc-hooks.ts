@@ -299,6 +299,13 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
           outcome: 'asked',
           detail,
         })
+        recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
+          kind: 'write-budget-ask',
+          outcome: 'asked',
+          seatId: seat.id,
+          toolName: exec.name,
+          reason: detail,
+        }, { logger: log })
         return {
           kind: 'ask',
           reason: evalRes.reason,

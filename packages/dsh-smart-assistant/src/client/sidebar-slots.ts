@@ -88,8 +88,8 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
     const chip = ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-seat', title: seat.roleSummary }, ce('span', { className: 'dsha-seat-dot', style: { background: seat.color || 'var(--dsha-accent)' } }, seatBadge(seat.badge, seat.displayName)), ce('strong', undefined, seat.displayName), isPrimary ? null : ce('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-secondary)' } }, clearanceLabel(seat.clearance, lang)), ce('span', { className: 'dsha-hero-role' }, isPrimary ? tr('· 随时开聊，重活自动交后台专席并行消化', '· Chat freely; heavy tasks dispatch in parallel', lang) : `· ${seat.roleSummary}`))
     if (!isPrimary) return ce('div', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' }, ce('div', { className: 'dsha-hero-row' }, chip, backBtn(tr(`← 返回${primary?.displayName ?? ''}`, `← Back to ${primary?.displayName ?? ''}`, lang)), cabBtn))
     const trigger = (prompt: string, autoSend: boolean): void => {
-      const dom = typeof document !== 'undefined' ? ((document.querySelector('textarea') as HTMLTextAreaElement | null)?.value ?? document.querySelector('[contenteditable="true"]')?.textContent ?? '') : ''
-      const cur = (liveDraft || dom).trim()
+      const dom = props?.useInput !== undefined || typeof document === 'undefined' ? '' : (document.querySelector('[contenteditable="true"]')?.textContent ?? (document.querySelector('textarea') as HTMLTextAreaElement | null)?.value ?? '')
+      const cur = (props?.useInput !== undefined ? liveDraft : dom).trim()
       if (cur !== '' && !PRESET_PROMPTS.has(cur) && !cur.startsWith('帮我拆解桌台 inbox') && !cur.startsWith('Analyze new desk inbox')) { focusComposerEnd(); return }
       props?.inputActions?.setDraft?.(prompt)
       if (autoSend && typeof props?.inputActions?.submit === 'function') { queueMicrotask(() => { props.inputActions?.submit?.() }); return }

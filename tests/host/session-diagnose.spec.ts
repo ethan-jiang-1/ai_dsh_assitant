@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { zstdCompressSync } from 'node:zlib'
+import { constants as zlibConstants, zstdCompressSync } from 'node:zlib'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   formatDiagnosisText,
@@ -34,8 +34,9 @@ describe('Offline multi-seat diagnosis & incident reconstruction (O3)', () => {
       { type: 'assistant/message', time: 1300, data: { turn: 1, step: 1, usage: { inputTokens: 5000, outputTokens: 200, cacheReadTokens: 10000 }, message: { content: [{ type: 'text', text: 'inherited reply' }] } } },
       { type: 'step/end', time: 1310, data: { turn: 1, step: 1 } },
       { type: 'session/end-seed', time: 1320, data: { inherited: true } },
-      // Own events after fork seed
-      { type: 'request/header', time: 2000, data: { reasoningEffort: 'low', system: 'Clean executive advisor prompt' } },
+      // Own events after fork seed (real DSH v4 request/header + system/message schema)
+      { type: 'request/header', time: 2000, data: { header: { config: { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'low' } }, reason: 'initial' } },
+      { type: 'system/message', time: 2002, data: { turn: 2, step: 1, message: { id: 'sys-1', role: 'system', content: [{ type: 'text', text: 'Clean executive advisor prompt' }], source: { kind: 'system-prompt' } } } },
       { type: 'user/message', time: 2010, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '帮我汇总一下本季度重点事项' }] } },
       { type: 'step/start', time: 2020, data: { turn: 2, step: 1 } },
       { type: 'tool/call', time: 2100, data: { callId: 'c1', name: 'read_document', arguments: '{"file_path":"inbox/q4.csv"}' } },
@@ -50,10 +51,15 @@ describe('Offline multi-seat diagnosis & incident reconstruction (O3)', () => {
     const plainPath = join(dir, 'session.v4.jsonl')
     const zstdPath = join(dir, 'session.v4.jsonl.zstd')
     writeFileSync(plainPath, jsonlText, 'utf8')
-    // Concatenate multiple independent zstd frames just like real DSH session persistence!
-    const frame1 = zstdCompressSync(Buffer.from(`${events.slice(0, 5).map(e => JSON.stringify(e)).join('\n')}\n`, 'utf8'))
-    const frame2 = zstdCompressSync(Buffer.from(`${events.slice(5).map(e => JSON.stringify(e)).join('\n')}\n`, 'utf8'))
-    writeFileSync(zstdPath, Buffer.concat([frame1, frame2]))
+    // Concatenate multiple independent zstd frames WITH content checksums + an RFC 8878 §3.1.2 skippable frame
+    const zstdOpts = { params: { [zlibConstants.ZSTD_c_checksumFlag]: 1 } }
+    const frame1 = zstdCompressSync(Buffer.from(`${events.slice(0, 5).map(e => JSON.stringify(e)).join('\n')}\n`, 'utf8'), zstdOpts)
+    const skippable = Buffer.alloc(12)
+    skippable.writeUInt32LE(0x184D2A50, 0)
+    skippable.writeUInt32LE(4, 4)
+    skippable.writeUInt32LE(0xDEADBEEF, 8)
+    const frame2 = zstdCompressSync(Buffer.from(`${events.slice(5).map(e => JSON.stringify(e)).join('\n')}\n`, 'utf8'), zstdOpts)
+    writeFileSync(zstdPath, Buffer.concat([frame1, skippable, frame2]))
 
     const fromPlain = readSessionLogFile(plainPath)
     const fromZstd = readSessionLogFile(zstdPath)
@@ -79,17 +85,18 @@ describe('Offline multi-seat diagnosis & incident reconstruction (O3)', () => {
     expect(redactDiagnosticText('Bearer abcdefgh12345 sk-test12345678')).toBe('Bearer <redacted> sk-<redacted>')
   })
 
-  it('reconstructs multi-seat V3 federation (primary + specialist + subagent), correlates logs, and catches all 5 V3 smells with zero false positives on clean fixtures', () => {
+  it('reconstructs multi-seat V3 federation (primary + specialist + subagent), correlates logs, and catches all 5 V3 smells with real DSH v4 schema', () => {
     const primaryEvents = [
       { type: 'session', version: 4, id: 'sess-primary', cwd: '/desk', agentPreset: 'cabinet-general', createdAt: 10_000 },
-      // Smell 1: B8 header drift (>1 request/header) + Smell 2: context leak (dev-startup skill)
-      { type: 'request/header', time: 10_010, data: { reasoningEffort: 'low', system: 'prompt with dev-startup skill leaked' } },
-      { type: 'request/header', time: 10_020, data: { reasoningEffort: 'low', system: 'drifted second header' } },
+      // Smell 1: B8 header drift (reason: 'change') + Smell 2: context leak inside real DSH v4 system/message
+      { type: 'request/header', time: 10_010, data: { header: { config: { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'low' } }, reason: 'initial' } },
+      { type: 'system/message', time: 10_015, data: { turn: 1, step: 1, message: { id: 'sys-1', role: 'system', content: [{ type: 'text', text: 'prompt with dev-startup skill leaked' }], source: { kind: 'system-prompt' } } } },
+      { type: 'request/header', time: 10_020, data: { header: { config: { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'low' } }, reason: 'change' } },
       // Smell 3: casual short turn writing under deliverables/
       { type: 'user/message', time: 10_030, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '牙疼怎么办' }] } },
       { type: 'step/start', time: 10_040, data: { turn: 1, step: 1 } },
       // Smell 4: raw write to USER.md + deliverables/
-      { type: 'tool/call', time: 10_050, data: { callId: 't1', name: 'edit', arguments: { file_path: '/home/cabinet/USER.md' } } },
+      { type: 'tool/call', time: 10_050, data: { callId: 't1', name: 'edit', arguments: { file_path: '/cabinet/USER.md' } } },
       { type: 'tool/result', time: 10_060, data: { message: { source: { callId: 't1' }, isError: true } } },
       { type: 'tool/call', time: 10_070, data: { callId: 't2', name: 'write', arguments: { file_path: 'deliverables/blank/memo.md' } } },
       { type: 'tool/result', time: 10_080, data: { message: { source: { callId: 't2' }, isError: false } } },
@@ -102,7 +109,8 @@ describe('Offline multi-seat diagnosis & incident reconstruction (O3)', () => {
 
     const specialistEvents = [
       { type: 'session', version: 4, id: 'sess-spec', cwd: '/desk', agentPreset: 'cabinet-sealed', createdAt: 10_110 },
-      { type: 'request/header', time: 10_120, data: { system: 'Clean sealed specialist prompt' } },
+      { type: 'request/header', time: 10_120, data: { header: { config: { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'high' } }, reason: 'initial' } },
+      { type: 'system/message', time: 10_122, data: { turn: 1, step: 1, message: { id: 'sys-2', role: 'system', content: [{ type: 'text', text: 'Clean sealed specialist prompt' }], source: { kind: 'system-prompt' } } } },
       { type: 'user/message', time: 10_130, data: { source: { kind: 'cabinet-consult', dispatchId: 'dsp-1' }, content: [{ type: 'text', text: 'Calc revenue' }] } },
       { type: 'step/start', time: 10_140, data: { turn: 1, step: 1 } },
       { type: 'approval/asked', time: 10_150, data: { id: 'app-unanswered', toolName: 'write' } },
@@ -174,5 +182,49 @@ describe('Offline multi-seat diagnosis & incident reconstruction (O3)', () => {
     expect(formatted).toContain('beta (Sealed)')
     expect(formatted).toContain('b8-header-drift')
     expect(formatted).toContain('context-leak')
+  })
+
+  it('avoids false positives on multi-turn greeting -> formal deliverable & resume headers, and tolerates corrupt trailing zstd frames', () => {
+    const dir = makeTemp()
+    const multiTurnEvents = [
+      { type: 'session', version: 4, id: 'sess-long', cwd: '/desk', agentPreset: 'cabinet-general', createdAt: 1000 },
+      { type: 'request/header', time: 1010, data: { header: { config: { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'low' } }, reason: 'initial' } },
+      { type: 'system/message', time: 1012, data: { turn: 1, step: 1, message: { id: 'sys-1', role: 'system', content: [{ type: 'text', text: 'Clean executive advisor' }], source: { kind: 'system-prompt' } } } },
+      // Turn 1: short casual greeting (Hero starter #0)
+      { type: 'user/message', time: 1020, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '介绍一下你自己，以及接下来可以怎么配合我处理日常事务？' }] } },
+      { type: 'step/start', time: 1030, data: { turn: 1, step: 1 } },
+      { type: 'assistant/message', time: 1200, data: { turn: 1, step: 1, usage: { inputTokens: 300, outputTokens: 60 }, message: { content: [{ type: 'text', text: '你好！随时直接吩咐。' }] } } },
+      { type: 'step/end', time: 1210, data: { turn: 1, step: 1 } },
+      // Process restart resume header (must NOT trigger b8-header-drift)
+      { type: 'request/header', time: 5000, data: { header: { config: { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'low' } }, reason: 'resume' } },
+      // Turn 2: legitimate formal deliverable request (must NOT be tainted by Turn 1 greeting)
+      { type: 'user/message', time: 5010, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '帮我起草一份董事会汇报思路放到交付物里' }] } },
+      { type: 'step/start', time: 5020, data: { turn: 2, step: 1 } },
+      { type: 'tool/call', time: 5030, data: { callId: 'w1', name: 'write', arguments: { file_path: 'deliverables/board-memo.md' } } },
+      { type: 'tool/result', time: 5050, data: { message: { source: { callId: 'w1' }, isError: false } } },
+      { type: 'assistant/message', time: 5200, data: { turn: 2, step: 1, usage: { inputTokens: 400, outputTokens: 90, cacheReadTokens: 1200 }, message: { content: [{ type: 'text', text: '已写入 deliverables/board-memo.md' }] } } },
+      { type: 'step/end', time: 5210, data: { turn: 2, step: 1 } },
+    ]
+    const summary = summarizeCabinetSession(multiTurnEvents, { seatId: 'alpha', isPrimary: true })
+    expect(summary.smells).toEqual([])
+    expect(summary.stats.reasoningEffort).toBe('low')
+
+    // Primary running at high without explicit user choice SHOULD trigger l0-overwrite-or-effort-miss
+    const missedEffort = summarizeCabinetSession([
+      { type: 'session', version: 4, id: 'sess-hi', cwd: '/desk', agentPreset: 'cabinet-general', createdAt: 1000 },
+      { type: 'request/header', time: 1010, data: { header: { config: { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'high' } }, reason: 'initial' } },
+    ], { seatId: 'alpha', isPrimary: true })
+    expect(missedEffort.smells.some(s => s.code === 'l0-overwrite-or-effort-miss')).toBe(true)
+
+    // Corrupt trailing zstd frame (bad checksum / corrupted payload) must NOT throw and must preserve valid frame 1
+    const zstdOpts = { params: { [zlibConstants.ZSTD_c_checksumFlag]: 1 } }
+    const goodFrame = zstdCompressSync(Buffer.from(`${JSON.stringify(multiTurnEvents[0])}\n${JSON.stringify(multiTurnEvents[1])}\n`, 'utf8'), zstdOpts)
+    const badFrame = Buffer.from(zstdCompressSync(Buffer.from(`${JSON.stringify(multiTurnEvents[2])}\n`, 'utf8'), zstdOpts))
+    badFrame[badFrame.length - 1] = (badFrame[badFrame.length - 1] ?? 0) ^ 0xFF // corrupt content checksum
+    const corruptPath = join(dir, 'corrupt.v4.jsonl.zstd')
+    writeFileSync(corruptPath, Buffer.concat([goodFrame, badFrame]))
+    const recovered = readSessionLogFile(corruptPath)
+    expect(recovered.length).toBe(2)
+    expect(recovered[0]?.id).toBe('sess-long')
   })
 })

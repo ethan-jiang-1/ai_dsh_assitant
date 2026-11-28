@@ -101,19 +101,32 @@ export function parseSessionJsonl(text) {
 }
 
 const ZSTD_MAGIC = 0xFD2FB528
+const ZSTD_SKIPPABLE_MIN = 0x184D2A50
+const ZSTD_SKIPPABLE_MAX = 0x184D2A5F
 
 /**
  * Decode a single or concatenated multi-frame Zstandard buffer (DSH appends one zstd frame per
  * durable event batch, whereas Node's `zstdDecompressSync` stops after the first frame).
- * Safely ignores an incomplete trailing frame on a live session file.
+ * Supports RFC 8878 §3.1.2 skippable frames and safely ignores an incomplete or corrupt trailing
+ * frame on a live session file without crashing the whole bucket scan.
  * @param {Buffer} buffer
  */
 function decodeMultiFrameZstd(buffer) {
+  /** @type {Buffer[]} */
   const chunks = []
   let offset = 0
   while (offset + 4 <= buffer.length) {
     const start = offset
-    if (buffer.readUInt32LE(offset) !== ZSTD_MAGIC) break
+    const magic = buffer.readUInt32LE(offset)
+    if (magic >= ZSTD_SKIPPABLE_MIN && magic <= ZSTD_SKIPPABLE_MAX) {
+      if (buffer.length - offset < 8) break
+      const skipSize = buffer.readUInt32LE(offset + 4)
+      const nextOffset = offset + 8 + skipSize
+      if (nextOffset > buffer.length) break
+      offset = nextOffset
+      continue
+    }
+    if (magic !== ZSTD_MAGIC) break
     offset += 4
     if (offset >= buffer.length) break
     const desc = buffer.readUInt8(offset++)
@@ -147,9 +160,13 @@ function decodeMultiFrameZstd(buffer) {
       if (buffer.length - offset < 4) break
       offset += 4
     }
-    chunks.push(zstdDecompressSync(buffer.subarray(start, offset)).toString('utf8'))
+    try {
+      chunks.push(zstdDecompressSync(buffer.subarray(start, offset)))
+    } catch {
+      break
+    }
   }
-  return chunks.join('')
+  return Buffer.concat(chunks).toString('utf8')
 }
 
 /** Read and decode either `.jsonl` or concatenated multi-frame `.jsonl.zstd` from disk. */
@@ -197,6 +214,7 @@ export function summarizeCabinetSession(records, options = {}) {
   let cacheWrite = 0
   let maxContext = 0
   let requestHeaderCount = 0
+  let driftHeaderCount = 0
   let lastReasoningEffort = null
 
   /** @type {{ turn: unknown, step: unknown, startTime: number } | null} */
@@ -216,10 +234,19 @@ export function summarizeCabinetSession(records, options = {}) {
   const smells = []
   const seenSmellKeys = new Set()
 
-  let firstHumanText = null
-  let sawFileInput = false
-  let sawDeliverableWrite = false
+  let currentTurnHumanText = ''
+  let currentTurnSawFileInput = false
+  let sawIntentionalHighEffort = false
   let leakedMarkers = []
+
+  const scanLeakedMarkers = (text) => {
+    if (!text) return
+    for (const marker of DEV_SKILL_MARKERS) {
+      if (text.includes(marker) && !leakedMarkers.includes(marker)) {
+        leakedMarkers.push(marker)
+      }
+    }
+  }
 
   const addSmell = (code, severity, detail) => {
     const key = `${code}:${detail}`
@@ -240,14 +267,20 @@ export function summarizeCabinetSession(records, options = {}) {
 
     if (type === 'request/header') {
       requestHeaderCount += 1
-      const eff = data.reasoningEffort ?? data.config?.reasoningEffort
-      if (typeof eff === 'string' && eff !== '') lastReasoningEffort = eff
-      const headerText = extractText(data.system ?? data.systemPrompt ?? data.messages ?? data)
-      for (const marker of DEV_SKILL_MARKERS) {
-        if (headerText.includes(marker) && !leakedMarkers.includes(marker)) {
-          leakedMarkers.push(marker)
-        }
+      const reason = typeof data.reason === 'string' ? data.reason : ''
+      if (reason === 'change' || (requestHeaderCount > 1 && reason !== 'resume')) {
+        driftHeaderCount += 1
       }
+      // Real DSH v4 shape: `{ header: { config: { reasoningEffort } }, reason }`; keep flat fallbacks for compatibility
+      const eff = data.header?.config?.reasoningEffort ?? data.config?.reasoningEffort ?? data.reasoningEffort
+      if (typeof eff === 'string' && eff !== '') lastReasoningEffort = eff
+      scanLeakedMarkers(extractText(data.system ?? data.systemPrompt ?? ''))
+      continue
+    }
+
+    if (type === 'system/message') {
+      // Real DSH v4 rendered system prompt event
+      scanLeakedMarkers(extractText(data.message?.content ?? data.content ?? data))
       continue
     }
 
@@ -256,10 +289,9 @@ export function summarizeCabinetSession(records, options = {}) {
       const sourceKind = String(source.kind ?? 'user')
       const text = extractText(data.content ?? data)
       if (sourceKind === 'user') {
-        if (firstHumanText === null) firstHumanText = text.trim()
-        if (/\.(?:csv|xlsx|xls|pdf|docx|pptx|md|json|txt)\b|inbox\/|deliverables\//i.test(text)) {
-          sawFileInput = true
-        }
+        // Track per human turn so casual Turn-1 greetings do not taint legitimate Turn-N deliverables
+        currentTurnHumanText = text.trim()
+        currentTurnSawFileInput = /\.(?:csv|xlsx|xls|pdf|docx|pptx|md|json|txt)\b|inbox\/|deliverables\//i.test(text)
       } else if (sourceKind === 'cabinet-consult' && typeof source.dispatchId === 'string') {
         linkedDispatchIds.add(source.dispatchId)
       } else if (sourceKind === 'cabinet-dispatch-result' && Array.isArray(source.dispatchIds)) {
@@ -269,22 +301,18 @@ export function summarizeCabinetSession(records, options = {}) {
       }
       // Also check injected skill-catalog or agent-instructions notices for dev leaks
       if (sourceKind === 'skill-catalog' || sourceKind === 'agent-instructions') {
-        for (const marker of DEV_SKILL_MARKERS) {
-          if (text.includes(marker) && !leakedMarkers.includes(marker)) {
-            leakedMarkers.push(marker)
-          }
-        }
+        scanLeakedMarkers(text)
       }
       continue
     }
 
     if (type === 'step/start') {
-      openStep = { turn: data.turn, step: data.step, startTime: t ?? 0 }
+      openStep = { turn: data.turn, step: data.step, startTime: t ?? -1 }
       continue
     }
 
     if (type === 'assistant/message') {
-      if (openStep !== null && openStep.turn === data.turn && openStep.step === data.step && t !== null) {
+      if (openStep !== null && openStep.turn === data.turn && openStep.step === data.step && t !== null && openStep.startTime >= 0) {
         llmMs += Math.max(0, t - openStep.startTime)
         openStep = null
       }
@@ -331,8 +359,14 @@ export function summarizeCabinetSession(records, options = {}) {
         if (MEMORY_PROTECTED_RE.test(target)) {
           addSmell('memory-raw-fs-attempt', 'warn', `Model attempted raw ${name} on protected memory file "${target}" instead of remember_preference`)
         }
-        if (DELIVERABLES_PATH_RE.test(target)) {
-          sawDeliverableWrite = true
+        if (
+          DELIVERABLES_PATH_RE.test(target)
+          && !currentTurnSawFileInput
+          && currentTurnHumanText !== ''
+          && currentTurnHumanText.length < 40
+          && !/报告|汇报|纪要|交付|方案|起草|整理|分析|总结|文档|写入|文件|备忘|表格|memo|report|draft|deliverable/i.test(currentTurnHumanText)
+        ) {
+          addSmell('l0-overwrite-or-effort-miss', 'warn', `Casual short turn ("${currentTurnHumanText.slice(0, 30)}") wrote under deliverables/ without file inputs`)
         }
       }
       continue
@@ -433,7 +467,9 @@ export function summarizeCabinetSession(records, options = {}) {
         }
       }
       if (type === 'plugin:cabinet/effort-override' && options.isPrimary === true) {
-        if (data.applied === false && data.reason !== 'explicit_user_choice' && data.reason !== 'model_off') {
+        if (data.reason === 'explicit_user_choice' || data.reason === 'model_off') {
+          sawIntentionalHighEffort = true
+        } else if (data.applied === false) {
           addSmell('l0-overwrite-or-effort-miss', 'warn', `Primary seat effort override did not apply (${String(data.reason ?? '')})`)
         }
       }
@@ -441,20 +477,14 @@ export function summarizeCabinetSession(records, options = {}) {
   }
 
   // Post-loop V3 smell evaluations
-  if (requestHeaderCount > 1) {
-    addSmell('b8-header-drift', 'warn', `Frozen system header drifted (${requestHeaderCount} request/header events in one session — Prompt Cache risk)`)
+  if (driftHeaderCount > 0) {
+    addSmell('b8-header-drift', 'warn', `Frozen system header drifted (${requestHeaderCount} request/header events, ${driftHeaderCount} non-resume changes — Prompt Cache risk)`)
   }
   if (leakedMarkers.length > 0) {
     addSmell('context-leak', 'error', `Dev repository instructions/skills leaked into session context: ${leakedMarkers.join(', ')}`)
   }
-  if (
-    sawDeliverableWrite
-    && !sawFileInput
-    && firstHumanText !== null
-    && firstHumanText.length < 40
-    && !/报告|交付|方案|整理|分析|总结|文档|表格|memo|report|deliverable/i.test(firstHumanText)
-  ) {
-    addSmell('l0-overwrite-or-effort-miss', 'warn', `Casual short turn ("${firstHumanText.slice(0, 30)}") wrote under deliverables/ without file inputs`)
+  if (options.isPrimary === true && lastReasoningEffort === 'high' && !sawIntentionalHighEffort) {
+    addSmell('l0-overwrite-or-effort-miss', 'warn', 'Primary seat ran at reasoningEffort=high without explicit user choice or effort-override skip trace')
   }
   for (const app of approvals.values()) {
     if (!app.decided) {
