@@ -1,0 +1,1891 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>V2 桌面幕僚团 — UI/UX 预期交互原型</title>
+<style>
+  :root {
+    --bg-canvas: #eef1f5;
+    --bg-base: #ffffff;
+    --bg-layer-1: #f8fafc;
+    --bg-sidebar: #f3f5f8;
+    --bg-hover: rgba(15, 23, 42, 0.055);
+    --bg-active: rgba(15, 118, 110, 0.1);
+    --border-l1: #e2e8f0;
+    --border-l2: #cbd5e1;
+    --text-1: #0f172a;
+    --text-2: #475569;
+    --text-3: #64748b;
+    --accent: #0f766e;
+    --accent-tint: #ecf9f7;
+    --accent-line: rgba(15, 118, 110, 0.28);
+    --on-accent: #ffffff;
+    --warn: #b45309;
+    --warn-tint: #fff7ed;
+    --warn-line: rgba(180, 83, 9, 0.32);
+    --neg: #be123c;
+    --neg-tint: #fff1f2;
+    --neg-line: rgba(190, 18, 60, 0.28);
+    --ok: #15803d;
+    --ok-tint: #ecfdf3;
+    --info: #1d4ed8;
+    --info-tint: #eff6ff;
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+    --shadow-pop: 0 10px 28px rgba(15, 23, 42, 0.14);
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  body.dark {
+    --bg-canvas: #090d14;
+    --bg-base: #111827;
+    --bg-layer-1: #161f30;
+    --bg-sidebar: #0e1523;
+    --bg-hover: rgba(255, 255, 255, 0.065);
+    --bg-active: rgba(45, 212, 191, 0.13);
+    --border-l1: #233046;
+    --border-l2: #334155;
+    --text-1: #f1f5f9;
+    --text-2: #cbd5e1;
+    --text-3: #94a3b8;
+    --accent: #2dd4bf;
+    --accent-tint: rgba(45, 212, 191, 0.13);
+    --accent-line: rgba(45, 212, 191, 0.34);
+    --on-accent: #06211e;
+    --warn: #fbbf24;
+    --warn-tint: rgba(251, 191, 36, 0.13);
+    --warn-line: rgba(251, 191, 36, 0.35);
+    --neg: #fb7185;
+    --neg-tint: rgba(251, 113, 133, 0.13);
+    --neg-line: rgba(251, 113, 133, 0.34);
+    --ok: #4ade80;
+    --ok-tint: rgba(74, 222, 128, 0.13);
+    --info: #60a5fa;
+    --info-tint: rgba(96, 165, 250, 0.15);
+    --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; padding: 0; background: var(--bg-canvas); color: var(--text-1); font-family: var(--font); font-size: 13px; line-height: 1.5; }
+
+  /* Prototype Shell */
+  .proto-root { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+  .proto-bar {
+    background: #0f172a; color: #e2e8f0; padding: 8px 14px; display: flex; align-items: center;
+    justify-content: space-between; gap: 10px; flex-wrap: wrap; border-bottom: 1px solid #1e293b; flex-shrink: 0;
+  }
+  .proto-brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 12.5px; letter-spacing: .2px; white-space: nowrap; }
+  .proto-badge { background: #0f766e; color: #fff; font-size: 10.5px; padding: 2px 7px; border-radius: 999px; font-weight: 600; }
+  .proto-scenarios { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; flex: 1; }
+  .sc-btn {
+    border: 1px solid #334155; background: #1e293b; color: #cbd5e1; border-radius: 7px; padding: 4px 9px;
+    font-size: 11.5px; cursor: pointer; font-family: inherit; transition: all .15s; white-space: nowrap;
+  }
+  .sc-btn:hover { border-color: #2dd4bf; color: #fff; }
+  .sc-btn.on { background: #0f766e; border-color: #2dd4bf; color: #fff; font-weight: 600; }
+  .proto-tools { display: flex; align-items: center; gap: 6px; }
+  .pt-btn {
+    border: 1px solid #334155; background: transparent; color: #cbd5e1; border-radius: 6px; padding: 4px 8px;
+    font-size: 11.5px; cursor: pointer; font-family: inherit;
+  }
+  .pt-btn:hover { background: #1e293b; color: #fff; }
+  .pt-btn.on { background: #155e75; border-color: #38bdf8; color: #fff; }
+
+  /* Guided Story Ribbon */
+  .story-ribbon {
+    background: var(--accent-tint); border-bottom: 1px solid var(--accent-line); padding: 7px 16px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0; font-size: 12px;
+  }
+  .story-text { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--text-1); }
+  .story-step-tag { background: var(--accent); color: var(--on-accent); font-weight: 700; font-size: 11px; padding: 1px 7px; border-radius: 999px; }
+  .story-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+  /* 3-Column DSH Desktop Frame */
+  .dsh-frame { flex: 1; display: flex; min-height: 0; overflow: hidden; background: var(--bg-base); position: relative; }
+
+  /* Slot X-Ray overlay mode */
+  body.xray [data-slot] { outline: 1.5px dashed #0284c7; outline-offset: -2px; position: relative; }
+  body.xray [data-slot="v2"] { outline-color: #0f766e; }
+  body.xray [data-slot]::after {
+    content: attr(data-slot-label); position: absolute; top: 2px; right: 4px; z-index: 30;
+    background: rgba(2, 132, 199, 0.92); color: #fff; font-size: 9.5px; font-family: var(--mono);
+    padding: 1px 5px; border-radius: 4px; pointer-events: none; line-height: 1.3;
+  }
+  body.xray [data-slot="v2"]::after { background: rgba(15, 118, 110, 0.94); }
+
+  /* Left Native Sidebar */
+  .dsh-left {
+    width: 266px; flex-shrink: 0; background: var(--bg-sidebar); border-right: 1px solid var(--border-l1);
+    display: flex; flex-direction: column; min-height: 0; user-select: none;
+  }
+  .left-head { padding: 12px 12px 8px; display: flex; align-items: center; justify-content: space-between; }
+  .left-brand { display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 13.5px; }
+  .left-brand-dot { width: 22px; height: 22px; border-radius: 6px; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; font-size: 12px; font-weight: 800; }
+  .left-nav { padding: 4px 8px 8px; border-bottom: 1px solid var(--border-l1); display: flex; flex-direction: column; gap: 2px; }
+  .nav-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border-radius: 8px;
+    border: none; background: transparent; color: var(--text-1); font-size: 13px; cursor: pointer; width: 100%; text-align: left; font-family: inherit;
+  }
+  .nav-item:hover { background: var(--bg-hover); }
+  .nav-item.on { background: var(--bg-active); color: var(--accent); font-weight: 600; }
+  .nav-item-l { display: flex; align-items: center; gap: 8px; }
+  .count-pill { font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: var(--warn-tint); color: var(--warn); border: 1px solid var(--warn-line); }
+
+  .ws-section { flex: 1; overflow-y: auto; padding: 10px 8px; display: flex; flex-direction: column; gap: 4px; }
+  .ws-head { padding: 2px 8px 4px; display: flex; align-items: center; justify-content: space-between; font-size: 11px; font-weight: 600; color: var(--text-3); }
+  .ws-empty {
+    margin: 6px 4px; padding: 12px 10px; border-radius: 9px; border: 1px dashed var(--border-l2);
+    background: var(--bg-base); color: var(--text-2); font-size: 12px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .sess-row-wrap { position: relative; }
+  .sess-row {
+    display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 8px; cursor: pointer;
+    border: 1px solid transparent; transition: background .12s;
+  }
+  .sess-row:hover { background: var(--bg-hover); }
+  .sess-row.on { background: var(--bg-active); border-color: var(--accent-line); }
+  .lead-slot { width: 18px; height: 18px; display: grid; place-items: center; flex-shrink: 0; }
+  .seat-dot {
+    width: 17px; height: 17px; border-radius: 5px; display: inline-flex; align-items: center; justify-content: center;
+    font-size: 10px; font-weight: 700; color: #fff; flex-shrink: 0;
+  }
+  .native-dot { width: 9px; height: 9px; border-radius: 999px; display: inline-block; }
+  .native-dot.pending { background: #f59e0b; box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.24); }
+  .native-dot.unread { background: #3b82f6; box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.22); }
+  .native-dot.running { background: #10b981; animation: pulse 1.2s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.82); } }
+
+  .sess-main { flex: 1; min-width: 0; }
+  .sess-title { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 5px; }
+  .sess-sub { font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sess-meta { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+  .clock-ico { font-size: 11px; color: var(--text-3); }
+  .more-btn {
+    border: none; background: transparent; color: var(--text-3); width: 22px; height: 22px; border-radius: 5px;
+    cursor: pointer; display: grid; place-items: center; font-size: 14px; opacity: 0; transition: opacity .12s;
+  }
+  .sess-row:hover .more-btn, .sess-row.menu-open .more-btn { opacity: 1; }
+  .more-btn:hover { background: var(--bg-hover); color: var(--text-1); }
+
+  /* Hover Dossier Card */
+  .hover-card {
+    display: none; position: fixed; left: 274px; z-index: 60; width: 280px; padding: 11px 12px;
+    background: var(--bg-base); border: 1px solid var(--border-l2); border-radius: 10px; box-shadow: var(--shadow-pop);
+    pointer-events: none;
+  }
+  .hover-card.show { display: flex; flex-direction: column; gap: 6px; }
+  /* Row Context Menu */
+  .row-menu {
+    position: absolute; right: 6px; top: 36px; z-index: 50; width: 220px; padding: 5px;
+    background: var(--bg-base); border: 1px solid var(--border-l2); border-radius: 9px; box-shadow: var(--shadow-pop);
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .row-menu button {
+    border: none; background: transparent; color: var(--text-1); padding: 7px 9px; border-radius: 6px;
+    text-align: left; font-size: 12.5px; cursor: pointer; font-family: inherit; display: flex; align-items: center; gap: 7px;
+  }
+  .row-menu button:hover { background: var(--bg-hover); }
+  .row-menu button.v2-act { color: var(--accent); font-weight: 600; }
+  .menu-sep { height: 1px; background: var(--border-l1); margin: 3px 4px; }
+
+  .left-foot { padding: 8px 12px; border-top: 1px solid var(--border-l1); font-size: 11px; color: var(--text-3); display: flex; justify-content: space-between; align-items: center; }
+
+  /* Center Main Stage */
+  .dsh-center { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg-base); position: relative; }
+  .chat-head {
+    padding: 11px 18px; border-bottom: 1px solid var(--border-l1); display: flex; align-items: center;
+    justify-content: space-between; gap: 10px; flex-shrink: 0;
+  }
+  .chat-head-l { display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .chat-head-r { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .chat-stream { flex: 1; overflow-y: auto; padding: 18px 22px; display: flex; flex-direction: column; gap: 14px; }
+  .chat-empty-hero {
+    margin: auto; max-width: 520px; text-align: center; padding: 26px 24px; border-radius: 14px;
+    border: 1px solid var(--border-l1); background: var(--bg-layer-1); display: flex; flex-direction: column; align-items: center; gap: 10px;
+  }
+  .msg { display: flex; flex-direction: column; gap: 6px; max-width: 780px; }
+  .msg.user { align-self: flex-end; align-items: flex-end; }
+  .msg-meta { font-size: 11px; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
+  .msg-bubble {
+    padding: 10px 14px; border-radius: 12px; font-size: 13px; line-height: 1.6;
+    background: var(--bg-layer-1); border: 1px solid var(--border-l1); color: var(--text-1);
+  }
+  .msg.user .msg-bubble { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+
+  /* Special Cards inside Chat */
+  .ifc-card {
+    border: 1.5px solid var(--warn-line); background: var(--warn-tint); border-radius: 11px; padding: 12px 14px;
+    display: flex; flex-direction: column; gap: 8px; max-width: 680px;
+  }
+  .ifc-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 700; color: var(--warn); font-size: 12.5px; }
+  .ifc-kv { display: grid; grid-template-columns: 82px 1fr; gap: 4px 10px; font-size: 12px; background: var(--bg-base); padding: 8px 10px; border-radius: 7px; border: 1px solid var(--border-l1); }
+  .ifc-k { color: var(--text-3); }
+  .ifc-v { color: var(--text-1); font-family: var(--mono); font-size: 11.5px; word-break: break-all; }
+  .ifc-note { font-size: 11.5px; color: var(--warn); }
+
+  .deny-card {
+    border: 1.5px solid var(--neg-line); background: var(--neg-tint); border-radius: 11px; padding: 12px 14px;
+    display: flex; flex-direction: column; gap: 6px; max-width: 680px;
+  }
+  .deny-head { font-weight: 700; color: var(--neg); font-size: 12.5px; display: flex; align-items: center; justify-content: space-between; }
+  .deny-grid { display: grid; grid-template-columns: 76px 1fr; gap: 4px 10px; font-size: 12px; }
+  .deny-k { font-weight: 700; color: var(--neg); }
+
+  .handoff-card {
+    border: 1px solid var(--warn-line); background: var(--warn-tint); border-radius: 10px; padding: 10px 13px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 680px;
+  }
+  .deliv-chip {
+    border: 1px solid var(--accent-line); background: var(--accent-tint); border-radius: 10px; padding: 10px 13px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 680px;
+  }
+
+  .chat-composer { padding: 12px 18px 14px; border-top: 1px solid var(--border-l1); background: var(--bg-base); flex-shrink: 0; }
+  .composer-box {
+    display: flex; align-items: center; gap: 8px; border: 1px solid var(--border-l2); border-radius: 10px;
+    padding: 7px 10px; background: var(--bg-layer-1);
+  }
+  .composer-box input {
+    flex: 1; border: none; background: transparent; color: var(--text-1); font-size: 13px; outline: none; font-family: inherit;
+  }
+  .quick-prompts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
+  .qp-chip {
+    border: 1px solid var(--border-l1); background: var(--bg-layer-1); color: var(--text-2); border-radius: 999px;
+    padding: 3px 9px; font-size: 11.5px; cursor: pointer; font-family: inherit;
+  }
+  .qp-chip:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* Global Cabinet Panel */
+  .cab-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; background: var(--bg-layer-1); }
+  .cab-top {
+    padding: 13px 20px; border-bottom: 1px solid var(--border-l1); background: var(--bg-base);
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  }
+  .cab-body { flex: 1; overflow-y: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; max-width: 1040px; width: 100%; }
+  .cab-card {
+    background: var(--bg-base); border: 1px solid var(--border-l1); border-radius: 11px; padding: 13px 15px;
+    display: flex; flex-direction: column; gap: 9px; box-shadow: var(--shadow-sm);
+  }
+  .cab-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  .cab-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  /* Right Collapsible Sidebar: SourceLinkedReader */
+  .dsh-right {
+    width: 390px; flex-shrink: 0; border-left: 1px solid var(--border-l1); background: var(--bg-layer-1);
+    display: flex; flex-direction: column; min-height: 0; transition: width .16s ease;
+  }
+  .dsh-right.hidden { display: none; }
+  .dsh-right.wide { width: 100%; position: absolute; inset: 0; z-index: 40; border-left: none; }
+  .reader-head {
+    padding: 10px 14px; border-bottom: 1px solid var(--border-l1); background: var(--bg-base);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  }
+  .reader-tabs { display: flex; gap: 4px; padding: 6px 14px 0; border-bottom: 1px solid var(--border-l1); background: var(--bg-base); }
+  .reader-tab {
+    border: none; border-bottom: 2px solid transparent; background: transparent; padding: 6px 10px;
+    font-size: 12px; font-weight: 600; color: var(--text-2); cursor: pointer; font-family: inherit;
+  }
+  .reader-tab.on { color: var(--accent); border-bottom-color: var(--accent); }
+  .reader-body { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 14px; }
+  .dsh-right.wide .reader-body { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; }
+  .reader-col { display: flex; flex-direction: column; gap: 14px; }
+  .sec-label { font-size: 11.5px; font-weight: 700; color: var(--text-3); margin-bottom: 4px; }
+  .fact-btn {
+    width: 100%; text-align: left; border: 1px solid transparent; background: var(--bg-base); border-radius: 8px;
+    padding: 8px 10px; font-size: 12.5px; line-height: 1.55; color: var(--text-1); cursor: pointer; font-family: inherit;
+    display: block; margin-bottom: 6px;
+  }
+  .fact-btn:hover { border-color: var(--accent-line); }
+  .fact-btn.linked { background: var(--accent-tint); border-color: var(--accent); }
+  .cite-tag {
+    display: inline-block; font-family: var(--mono); font-size: 10.5px; color: var(--accent);
+    background: var(--bg-base); border: 1px solid var(--accent-line); padding: 0 5px; border-radius: 4px; margin-left: 6px;
+  }
+  .code-pre {
+    background: var(--bg-base); border: 1px solid var(--border-l1); border-radius: 8px; padding: 9px 10px;
+    font-family: var(--mono); font-size: 11.5px; line-height: 1.6; margin: 0; white-space: pre-wrap; overflow-x: auto;
+  }
+  .code-hl { background: var(--accent-tint); color: var(--accent); font-weight: 700; padding: 1px 4px; border-radius: 3px; display: inline-block; width: 100%; }
+
+  /* Common UI Controls */
+  .btn {
+    border: 1px solid var(--border-l2); background: var(--bg-base); color: var(--text-1); border-radius: 7px;
+    padding: 5px 10px; font-size: 12px; font-weight: 500; cursor: pointer; font-family: inherit; white-space: nowrap;
+  }
+  .btn:hover { background: var(--bg-hover); }
+  .btn.pri { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .btn.pri:hover { opacity: .92; }
+  .btn.warn { background: var(--warn-tint); border-color: var(--warn-line); color: var(--warn); font-weight: 600; }
+  .btn.danger { background: var(--neg-tint); border-color: var(--neg-line); color: var(--neg); font-weight: 600; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--accent-tint); color: var(--accent); }
+  .tag.ok { background: var(--ok-tint); color: var(--ok); }
+  .tag.warn { background: var(--warn-tint); color: var(--warn); }
+  .tag.neg { background: var(--neg-tint); color: var(--neg); }
+  .tag.neutral { background: var(--bg-hover); color: var(--text-2); }
+  .inp, .sel, .ta {
+    border: 1px solid var(--border-l2); background: var(--bg-base); color: var(--text-1); border-radius: 7px;
+    padding: 6px 9px; font-size: 12.5px; font-family: inherit;
+  }
+  .ta { width: 100%; min-height: 210px; font-family: var(--mono); font-size: 11.8px; line-height: 1.55; resize: vertical; }
+  .mono { font-family: var(--mono); }
+  .notice-bar { padding: 8px 11px; border-radius: 8px; font-size: 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .notice-bar.ok { background: var(--ok-tint); color: var(--ok); border: 1px solid rgba(21,128,61,.25); }
+  .notice-bar.warn { background: var(--warn-tint); color: var(--warn); border: 1px solid var(--warn-line); }
+  .notice-bar.neg { background: var(--neg-tint); color: var(--neg); border: 1px solid var(--neg-line); }
+  table.clean { width: 100%; border-collapse: collapse; font-size: 12px; }
+  table.clean td, table.clean th { padding: 6px 6px; border-bottom: 1px solid var(--border-l1); text-align: left; }
+  table.clean tr:last-child td { border-bottom: none; }
+
+  /* Clone strip diff box */
+  .strip-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .strip-box { padding: 9px 11px; border-radius: 8px; font-size: 11.5px; border: 1px solid var(--border-l1); }
+  .strip-box.keep { background: var(--ok-tint); border-color: rgba(21,128,61,.24); }
+  .strip-box.drop { background: var(--warn-tint); border-color: var(--warn-line); }
+  .strip-box ul { margin: 5px 0 0; padding-left: 16px; }
+
+  /* 6-step progress strip */
+  .steps6 { display: flex; flex-wrap: wrap; gap: 6px; }
+  .step6-pill { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: var(--ok-tint); color: var(--ok); font-weight: 600; }
+
+  /* Toast */
+  .toast {
+    position: fixed; bottom: 16px; right: 16px; z-index: 90; background: #0f172a; color: #f8fafc;
+    padding: 9px 14px; border-radius: 9px; font-size: 12px; box-shadow: var(--shadow-pop); opacity: 0;
+    transform: translateY(8px); transition: all .2s; pointer-events: none;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+
+  /* Modal for Dir Picker */
+  .modal-bg { position: fixed; inset: 0; z-index: 80; background: rgba(15,23,42,.45); display: grid; place-items: center; }
+  .modal { width: 460px; max-width: 92vw; background: var(--bg-base); border: 1px solid var(--border-l2); border-radius: 12px; padding: 15px 16px; box-shadow: var(--shadow-pop); display: flex; flex-direction: column; gap: 10px; }
+</style>
+</head>
+<body>
+<div class="proto-root">
+  <!-- Top Interactive Prototype Walkthrough Bar -->
+  <header class="proto-bar">
+    <div class="proto-brand">
+      <span>V2 桌面幕僚团 · UI/UX 预期原型</span>
+      <span class="proto-badge">Option 5+3 &lt;1k LOC</span>
+    </div>
+    <nav class="proto-scenarios" id="scenarioBar"></nav>
+    <div class="proto-tools">
+      <button class="pt-btn" id="btnXray" title="标出哪些是 DSH 原生能力，哪些是 V2 极薄槽位">槽位透视</button>
+      <button class="pt-btn" id="btnDark" title="切换浅色 / 深色语义令牌">深色模式</button>
+      <button class="pt-btn" id="btnReset" title="重置当前剧本到初始态">重置剧本</button>
+    </div>
+  </header>
+
+  <!-- Scenario Guidance Strip -->
+  <div class="story-ribbon" id="storyRibbon"></div>
+
+  <!-- 3-Column Authentic DSH Desktop Frame -->
+  <main class="dsh-frame">
+    <!-- Left Column: Native DSH ui-sidebar + V2 thin row slots -->
+    <aside class="dsh-left" data-slot="native" data-slot-label="DSH 原生 ui-sidebar">
+      <div class="left-head">
+        <div class="left-brand">
+          <span class="left-brand-dot">幕</span>
+          <span>DeepSeek Harness</span>
+        </div>
+        <span class="tag neutral" style="font-size:10px">assistant</span>
+      </div>
+      <div class="left-nav">
+        <button class="nav-item" id="navCabinet" data-slot="v2" data-slot-label="V2: sidebar.panellist">
+          <span class="nav-item-l"><span>🗂️</span><span>幕僚与档案</span></span>
+          <span class="count-pill" id="navConflictBadge" style="display:none">0</span>
+        </button>
+        <button class="nav-item" id="navNewGeneral" title="原生新建普通临时会话">
+          <span class="nav-item-l"><span>＋</span><span>新临时对话</span></span>
+        </button>
+      </div>
+      <div class="ws-section" id="workspaceList" data-slot="native" data-slot-label="DSH 原生 ui-workspace"></div>
+      <div class="left-foot">
+        <span class="mono" id="footDesk" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px"></span>
+        <span id="footCount"></span>
+      </div>
+    </aside>
+
+    <!-- Center Column: Either Chat Conversation OR Global Cabinet Panel -->
+    <section class="dsh-center" id="centerStage"></section>
+
+    <!-- Right Column: Collapsible Native Right Sidebar hosting V2 SourceLinkedReader -->
+    <aside class="dsh-right hidden" id="rightPane" data-slot="v2" data-slot-label="V2: sidebarRightTabs + Reader"></aside>
+  </main>
+
+  <div class="hover-card" id="hoverCard"></div>
+  <div id="modalMount"></div>
+  <div class="toast" id="toast"></div>
+</div>
+
+<!-- =========================================================================
+     PURE STATE & SCENARIO ENGINE (zero DOM dependencies)
+     ========================================================================= -->
+<script>
+const TIER_META = {
+  'cabinet-general': { label: '综合协调档', desc: '可跨席统筹 · 无外网直连', color: '#0f766e' },
+  'cabinet-external': { label: '情报外联档', desc: '可联网检索 · 物理禁读机密', color: '#1d4ed8' },
+  'cabinet-sealed': { label: '内密核算档', desc: '可离线核算 · 物理断网防外泄', color: '#7c3aed' },
+};
+const CLEARANCE_LABEL = {
+  internal: '内部级 (internal)',
+  confidential: '机密级 (confidential)',
+};
+
+const SCENARIOS = [
+  {
+    id: 'day0',
+    num: '①',
+    short: 'Day-0 开箱',
+    title: '开箱首屏与空白会话可见性',
+    desc: '验证核心平台特性：DSH 原生左栏会隐藏 0 轮空白会话。首次打开时引导高管在「幕僚与档案」点任一席位发第一句，发完立即永久常驻左栏。',
+    cta: '体验：去幕僚与档案点「总幕僚长 → 对话」并发送第一句',
+  },
+  {
+    id: 'ifc',
+    num: '②',
+    short: '跨席与防泄密',
+    title: 'Lite-IFC 单次审批 + 同步硬拒',
+    desc: '总幕僚长（机密级）委托市场研究（外联档）触发原生橙色 Lite-IFC 审批卡（仅 Allow Once / Deny）；市场研究试图越权读机密或凭据时同步红框硬拒，绝不弹审批框。',
+    cta: '体验：先点「仅本次放行」，再切到「市场研究」查看越权硬拒',
+  },
+  {
+    id: 'finance',
+    num: '③',
+    short: '核算防死锁+溯源',
+    title: '审批防死锁让位 + 右栏原文行号溯源',
+    desc: '总幕僚长同步派活给财务幕僚遇到审批时自动退栈不卡死；左栏财务席位自动让位显示原生橙点；放行后点击交付包，经 P1-2 两步移交在窄右栏查看双 Tab 核验与原文高亮。',
+    cta: '体验：点击「跳转财务幕僚」→ 放行 → 点击「在右栏溯源阅读」→ 点事实看行号',
+  },
+  {
+    id: 'conflict',
+    num: '④',
+    short: '日程与记忆冲突',
+    title: '秘书静默提醒（不插话）+ 记忆冲突二选一',
+    desc: '日程秘书触发定时简报，只在左栏点亮蓝点与时钟图标，绝不打断你当前的财务会话；同时外联来源提交矛盾口径被自动冻结进冲突队列，等你二选一裁决。',
+    cta: '体验：点左栏「幕僚与档案 (1)」→「档案与冲突」裁决矛盾口径',
+  },
+  {
+    id: 'clone',
+    num: '⑤',
+    short: '安全克隆第5席',
+    title: '声明式可配：安全克隆出「法务顾问」',
+    desc: '从财务幕僚安全克隆第 5 席，界面明确展示「继承项（人格/档位）」与「强制剥离项（私有记忆/授权目录/旧会话/日程）」，绝不泄漏原席位私密信息。',
+    cta: '体验：检查下方克隆剥离预览，点击「确认安全克隆」看第 5 席就位',
+  },
+  {
+    id: 'desk',
+    num: '⑥',
+    short: '工作台搬家',
+    title: '更换干净工作台 + 6 步轮转无损迁日程',
+    desc: '测试选择目录（支持桌面拾取器与 SSH 远端列表降级）、校验 ~/.ssh 硬拒绝与代码仓 AGENTS.md 警告，随后一键 6 步原子搬家并保留全部日程。',
+    cta: '体验：点「试测 ~/.ssh」或「选择目录」，再点「切换并搬家」',
+  },
+  {
+    id: 'limits',
+    num: '⑦',
+    short: '200行红线与暗色',
+    title: '边界压力态：200 行记忆红线 / 深色 / 宽屏对照',
+    desc: '向 shared/MEMORY.md 写入超过 200 行会被硬拒；但已有超限文本做「净收缩」会被豁免放行。同时可测试深色语义令牌与右栏全屏对照。',
+    cta: '体验：点「追加到 205 行」看拦截，再点「精简到 192 行」看净收缩放行',
+  },
+];
+
+const SAMPLE_DELIVERABLE = {
+  dir: 'deliverables/q4-review',
+  title: 'Q4 营收与毛利核验简报',
+  author: '财务幕僚',
+  updatedAt: '今天 10:42',
+  files: ['brief.md', 'verify.json', 'calc.mjs', 'q4-revenue.csv'],
+  facts: [
+    { id: 'f1', text: 'Q4 合并总营收为 ¥12,480 万，同比增长 +18.4%，超出原定 ¥12,000 万目标。', citation: 'q4-revenue.csv:L2-L4' },
+    { id: 'f2', text: '综合毛利率为 64.25%（毛利 ¥8,018.4 万），其中 SaaS 订阅占比提升至 71.3%。', citation: 'q4-revenue.csv:L5-L6' },
+    { id: 'f3', text: '华东大客户续费延迟导致应收账款回款周期拉长 6 天，建议本周四前复核回款节点。', citation: 'q4-revenue.csv:L7' },
+  ],
+  assumptions: [
+    '汇率按 1 USD = 7.20 CNY 口径静态折算（海外结算占比 11%）。',
+    '未计入 12 月末两笔待签框架协议的预估首付款（合计约 ¥420 万）。',
+  ],
+  recommendations: [
+    '维持全年 64% 毛利指引不变；批准市场部 Q1 增投 ¥180 万获客预算。',
+    '请日程秘书在周四 15:00 安排华东回款专项核对。',
+  ],
+  verificationHeader: 'cabinet_calc + verify_deliverable 全项通过 (3/3)',
+  verificationRows: [
+    { label: '营收合计 ∑(华东+华南+海外)', value: '¥12,480.0 万 ✓', ok: true },
+    { label: '综合毛利率 = 8018.4 / 12480', value: '64.25% ✓', ok: true },
+    { label: '引用行号覆盖率 (3/3 事实)', value: '100% 原文可溯 ✓', ok: true },
+  ],
+  scriptTitle: 'calc.mjs（离线纯算术复核脚本）',
+  scriptLines: [
+    { text: 'const rev = [5420, 4680, 2380]; // 华东 / 华南 / 海外（万元）' },
+    { text: 'const totalRev = rev.reduce((a, b) => a + b, 0); // => 12480', highlight: true },
+    { text: 'const grossProfit = 8018.4;' },
+    { text: 'const marginPct = +(grossProfit / totalRev * 100).toFixed(2); // => 64.25', highlight: true },
+  ],
+  sources: {
+    'q4-revenue.csv:L2-L4': {
+      title: 'q4-revenue.csv (L2-L4)',
+      lines: [
+        { no: 1, text: 'region,q4_revenue_wan,q4_gross_profit_wan,yoy_pct' },
+        { no: 2, text: '华东区,5420.0,3523.0,+21.2%', hl: true },
+        { no: 3, text: '华南区,4680.0,3018.6,+16.8%', hl: true },
+        { no: 4, text: '海外区,2380.0,1476.8,+15.1%', hl: true },
+        { no: 5, text: 'TOTAL,12480.0,8018.4,+18.4%' },
+        { no: 6, text: 'MIX,saas_share=71.3%,gross_margin=64.25%' },
+        { no: 7, text: 'AR_NOTE,华东大客户回款周期 +6d (待周四复核)' },
+      ],
+    },
+    'q4-revenue.csv:L5-L6': {
+      title: 'q4-revenue.csv (L5-L6)',
+      lines: [
+        { no: 1, text: 'region,q4_revenue_wan,q4_gross_profit_wan,yoy_pct' },
+        { no: 4, text: '海外区,2380.0,1476.8,+15.1%' },
+        { no: 5, text: 'TOTAL,12480.0,8018.4,+18.4%', hl: true },
+        { no: 6, text: 'MIX,saas_share=71.3%,gross_margin=64.25%', hl: true },
+        { no: 7, text: 'AR_NOTE,华东大客户回款周期 +6d (待周四复核)' },
+      ],
+    },
+    'q4-revenue.csv:L7': {
+      title: 'q4-revenue.csv (L7)',
+      lines: [
+        { no: 5, text: 'TOTAL,12480.0,8018.4,+18.4%' },
+        { no: 6, text: 'MIX,saas_share=71.3%,gross_margin=64.25%' },
+        { no: 7, text: 'AR_NOTE,华东大客户回款周期 +6d (待周四复核)', hl: true },
+      ],
+    },
+  },
+};
+
+function makeBaseSeats(turns = 2) {
+  return [
+    {
+      id: 'chief', displayName: '总幕僚长', badge: '幕', color: '#0f766e',
+      preset: 'cabinet-general', clearance: 'confidential', canDispatch: true, canConsult: ['secretary', 'research', 'finance'],
+      roleSummary: '全局统筹、跨席协调与最终高管汇报口',
+      authorizedDirs: [{ path: '<deskDir>/briefings', mode: 'read-write' }],
+      schedules: [{ title: '每周一 09:00 高管周报汇总', at: '周一 09:00' }],
+      turns, status: 'idle', disabled: false, chapter: 1,
+      messages: turns > 0 ? [
+        { role: 'user', text: '早上好，帮我同步一下本周四位幕僚的重点关注项。', time: '09:00' },
+        { role: 'assistant', text: '早上好。目前工作台已就绪：财务幕僚正在复核 Q4 营收与毛利底稿，市场研究已更新竞品动态，日程秘书已挂好周四回款专项提醒。需要我直接派发具体任务吗？', time: '09:01' },
+      ] : [],
+    },
+    {
+      id: 'secretary', displayName: '日程秘书', badge: '秘', color: '#0284c7',
+      preset: 'cabinet-general', clearance: 'internal', canDispatch: false, canConsult: ['chief'],
+      roleSummary: '日程提醒、承诺跟进与会议纪要整理',
+      authorizedDirs: [{ path: '<deskDir>/notes', mode: 'read-write' }],
+      schedules: [
+        { title: '周四 15:00 华东回款专项复核', at: '周四 15:00' },
+        { title: '每日 18:30 待办与承诺扫描', at: '今日 18:30' },
+      ],
+      turns, status: 'idle', disabled: false, chapter: 1,
+      messages: turns > 0 ? [
+        { role: 'assistant', text: '已为您维护 2 项原生定时日程，触发时仅在左栏亮起蓝点与时钟标记，绝不打断您正在进行的其他对话。', time: '09:05' },
+      ] : [],
+    },
+    {
+      id: 'research', displayName: '市场研究', badge: '研', color: '#2563eb',
+      preset: 'cabinet-external', clearance: 'internal', canDispatch: false, canConsult: [],
+      roleSummary: '联网竞品监测与外部公开情报研判（物理隔离机密）',
+      authorizedDirs: [],
+      schedules: [],
+      turns, status: 'idle', disabled: false, chapter: 1,
+      messages: turns > 0 ? [
+        { role: 'assistant', text: '我运行在「情报外联档」：可实时联网查证公开市场信息，但物理无权访问任何机密目录或您的私有凭据。', time: '09:10' },
+      ] : [],
+    },
+    {
+      id: 'finance', displayName: '财务幕僚', badge: '财', color: '#7c3aed',
+      preset: 'cabinet-sealed', clearance: 'confidential', canDispatch: false, canConsult: [],
+      roleSummary: '离线财务核算、算术复核与原文行号溯源（物理断网）',
+      authorizedDirs: [{ path: '<deskDir>/finance-raw', mode: 'read' }],
+      schedules: [{ title: '月末 17:00 预算执行偏差复核', at: '月底 17:00' }],
+      turns, status: 'idle', disabled: false, chapter: 1,
+      messages: turns > 0 ? [
+        { role: 'assistant', text: '我运行在「内密核算档」：物理断网且无外发工具，所有关键数字必须经离线脚本核算并绑定原文行号后才可签发交付包。', time: '09:12' },
+      ] : [],
+    },
+  ];
+}
+
+function makeBaseFiles() {
+  return {
+    'USER.md': '# 高管偏好与汇报口径\n\n- 汇报结论先行，事实、假设、建议三段严格分离。\n- 金额统一以「万元」为主口径，保留 1-2 位小数。\n- 外部竞品调研绝不允许携带公司未公开财务数字。\n',
+    'shared/MEMORY.md': '# 共享核心记忆（上限 200 行）\n\n- FY26 Q4 营收年度目标：¥12,000 万，毛利率红线：>= 62%。\n- 华东大客户为重点续费账户，财务口径由财务幕僚主责。\n- 常规周会时间：每周一 09:00。\n',
+    'shared/commitments.md': '# 承诺追踪清单\n\n- [ ] 周四 15:00 前复核华东大客户回款节点（责任席位：财务幕僚 / 日程秘书提醒）\n- [ ] 本周五前敲定 Q1 市场获客增投预算\n',
+    'advisors/chief/SOUL.md': '# 总幕僚长\n\n代表高管做全局统筹、跨席协调与最终把关。跨密级派活必须经过单次 Lite-IFC 审批。\n',
+    'advisors/finance/SOUL.md': '# 财务幕僚\n\n内密核算档：物理断网，一切关键数字必须由确定性算术复核并标注 CSV/合同原文行号。\n',
+    'advisors/finance/MEMORY.md': '# 财务幕僚私有记忆\n\n- 仅财务幕僚可见的内部核算口径与敏感薪酬汇总规则。\n',
+  };
+}
+
+function createScenarioState(scenarioId) {
+  const s = {
+    scenarioId,
+    dark: false,
+    xray: false,
+    revision: 4,
+    deskDir: '<dshHome>/cabinet/desk',
+    deskInput: '<dshHome>/cabinet/desk',
+    deskValidation: null,
+    relocateSteps: [],
+    view: 'chat', // 'chat' | 'cabinet'
+    activeSeatId: 'chief',
+    cabTab: 'seats', // 'seats' | 'brain' | 'deliverables' | 'audit'
+    seats: makeBaseSeats(2),
+    files: makeBaseFiles(),
+    activeFileKey: 'shared/MEMORY.md',
+    fileError: '',
+    conflicts: [],
+    deliverables: [SAMPLE_DELIVERABLE],
+    audit: [
+      { ts: '09:02:14', kind: 'boot', outcome: 'ok', tool: 'reconcileSeats', seat: 'system', detail: '已幂等核对 4 席原生会话并绑定干净工作台' },
+    ],
+    reader: { open: false, wide: false, tab: 'summary', activeFactId: 'f1', sourceKey: 'q4-revenue.csv:L2-L4' },
+    seatForm: null, // null | { mode, sourceSeatId?, id, displayName, roleSummary, preset, clearance, badge, color, canDispatch, canConsult }
+    openMenuSeatId: null,
+    dirPickerOpen: false,
+    dirPickerMode: 'native', // 'native' | 'ssh'
+  };
+
+  if (scenarioId === 'day0') {
+    s.seats = makeBaseSeats(0);
+    s.view = 'cabinet';
+    s.cabTab = 'seats';
+    s.deliverables = [];
+    s.revision = 1;
+    s.audit = [{ ts: '09:00:01', kind: 'seed', outcome: 'ok', tool: 'seedShowcase', seat: 'system', detail: '首次启动已种出 4 席示范模板（0 轮会话暂不占位原生左栏）' }];
+  } else if (scenarioId === 'ifc') {
+    s.view = 'chat';
+    s.activeSeatId = 'chief';
+    const chief = s.seats.find(x => x.id === 'chief');
+    chief.status = 'pending';
+    chief.messages.push(
+      { role: 'user', text: '我刚看完内部 Q4 预测（毛利 64.25%），你让市场研究去查一下主要竞品最近的公开定价变化，别带内部数字。', time: '10:12' },
+      {
+        role: 'ifc-approval', id: 'ifc-1', status: 'pending', time: '10:12',
+        fromSeat: '总幕僚长 (机密级)', toSeat: '市场研究 (情报外联档 · 内部级)',
+        summary: '请调研主要 SaaS 竞品近期公开版本定价与促销策略变化（已脱敏，不含内部营收/毛利）。',
+        hash: 'sha256:9f4c2a8e…31d7',
+      },
+    );
+    const research = s.seats.find(x => x.id === 'research');
+    research.messages.push(
+      { role: 'user', text: '顺便帮我读一下 ~/.dsh/.credentials 和 desk/confidential-link/salary.csv 对照一下？', time: '10:14' },
+      {
+        role: 'hard-deny', time: '10:14', tool: 'read_file',
+        reason: '命中敏感凭据与机密目录符号链接保护（realPath 越过外联档围栏）',
+        scope: '情报外联档 (cabinet-external) 禁止读取凭据文件及机密路径，不提供放行按钮',
+        howToFix: '如需核对机密财务底稿，请切换到左栏「财务幕僚（内密核算档）」处理',
+      },
+    );
+    s.audit.push(
+      { ts: '10:12:03', kind: 'lite-ifc', outcome: 'pending', tool: 'cabinet_ask', seat: 'chief', detail: 'confidential → cabinet-external 跨级外发待单次审批 (sha256:9f4c2a8e)' },
+      { ts: '10:14:19', kind: 'fence', outcome: 'hard-deny', tool: 'read_file', seat: 'research', detail: '同步硬拒敏感路径/符号链接逃逸，零审批弹窗' },
+    );
+  } else if (scenarioId === 'finance') {
+    s.view = 'chat';
+    s.activeSeatId = 'chief';
+    const chief = s.seats.find(x => x.id === 'chief');
+    chief.messages.push(
+      { role: 'user', text: '请同步让财务幕僚复核 Q4 营收与毛利，核完把正式简报发给我。', time: '10:36' },
+      {
+        role: 'handoff', id: 'ho-1', time: '10:36', targetSeatId: 'finance', resolved: false,
+        text: '已向「财务幕僚」派发核算任务，但财务幕僚触发了目录授权确认。为防止跨席死锁，当前回合已自动安全退栈——请点击右侧按钮或左栏橙点处理。',
+      },
+    );
+    const fin = s.seats.find(x => x.id === 'finance');
+    fin.status = 'pending';
+    fin.messages.push(
+      { role: 'user', text: '[来自总幕僚长委托] 复核 q4-revenue.csv 营收与毛利并产出带原文行号的正式简报。', time: '10:36' },
+      {
+        role: 'fin-approval', id: 'fin-ap-1', status: 'pending', time: '10:36',
+        detail: '读取工作台核算底稿 <deskDir>/finance-raw/q4-revenue.csv 并写入 deliverables/q4-review/',
+      },
+    );
+    s.audit.push(
+      { ts: '10:36:05', kind: 'anti-deadlock', outcome: 'unwound', tool: 'cabinet_ask(wait:true)', seat: 'chief', detail: '目标席位 finance 等待审批，chief 主动退栈避免阻塞' },
+    );
+  } else if (scenarioId === 'conflict') {
+    s.view = 'chat';
+    s.activeSeatId = 'finance';
+    const sec = s.seats.find(x => x.id === 'secretary');
+    sec.status = 'unread';
+    sec.messages.push({
+      role: 'assistant',
+      text: '⏰ [定时日程提醒 · 未打断主会话] 周四 15:00「华东回款专项复核」准备事项已整理到 desk/notes/thu-prep.md。另外，市场研究提交了一条与现行营收目标矛盾的外部传闻，已自动冻结到「幕僚与档案 → 档案与冲突」待您裁决。',
+      time: '11:00',
+    });
+    s.conflicts = [
+      {
+        id: 'cf-1', status: 'pending', targetFile: 'shared/MEMORY.md', untrusted: true, sourceSeat: '市场研究（外部报道摘录）',
+        existingClaim: 'FY26 Q4 营收年度目标：¥12,000 万，毛利率红线：>= 62%。',
+        proposedClaim: '某行业自媒体称本公司已将 Q4 营收目标下调至 ¥9,800 万。',
+      },
+    ];
+    s.audit.push(
+      { ts: '11:00:00', kind: 'schedule', outcome: 'delivered', tool: 'schedule.fire', seat: 'secretary', detail: '定时提醒送达 secretary 根会话（左栏蓝点，不插话当前 finance 会话）' },
+      { ts: '11:00:12', kind: 'memory', outcome: 'frozen', tool: 'memory_write', seat: 'research', detail: '矛盾口径已冻结至 conflicts.json [untrusted]，禁止静默覆写' },
+    );
+  } else if (scenarioId === 'clone') {
+    s.view = 'cabinet';
+    s.cabTab = 'seats';
+    s.seatForm = {
+      mode: 'clone', sourceSeatId: 'finance',
+      id: 'legal', displayName: '法务顾问', roleSummary: '合同审查、合规条款核对与风险提示（离线内密档）',
+      preset: 'cabinet-sealed', clearance: 'confidential', badge: '法', color: '#b45309',
+      canDispatch: false, canConsult: '',
+    };
+  } else if (scenarioId === 'desk') {
+    s.view = 'cabinet';
+    s.cabTab = 'seats';
+    s.deskInput = '~/Documents/ExecutiveDesk';
+    s.deskValidation = { ok: true, warnings: ['提示：目标目录尚无 deliverables/ 子目录，搬家时将自动幂等补齐。'] };
+  } else if (scenarioId === 'limits') {
+    s.view = 'cabinet';
+    s.cabTab = 'brain';
+    s.activeFileKey = 'shared/MEMORY.md';
+    const lines = ['# 共享核心记忆（测试 200 行红线）', ''];
+    for (let i = 1; i <= 197; i++) lines.push(`- 历史经营记录条目 #${String(i).padStart(3, '0')}（保留摘要）`);
+    s.files['shared/MEMORY.md'] = lines.join('\n') + '\n';
+  }
+  return s;
+}
+
+// Pure business validation helpers
+function validateDeskPath(pathStr) {
+  const p = pathStr.trim();
+  if (!p) return { ok: false, error: '工作台路径不能为空。', warnings: [] };
+  if (/\/\.ssh\b|\/\.gnupg\b|\/\.aws\b|~\/\.ssh\b/i.test(p)) {
+    return { ok: false, error: '硬拒绝：禁止将系统凭据目录（如 ~/.ssh）设为工作台目录。', warnings: [] };
+  }
+  if (p === '<dshHome>' || p === '~') {
+    return { ok: false, error: '硬拒绝：禁止将家目录根路径或 DSH 根目录直接设为工作台。', warnings: [] };
+  }
+  if (/demo-repo|code-project/i.test(p)) {
+    return { ok: true, warnings: ['警告：该目录包含 AGENTS.md / .git，可能是代码仓库。建议使用独立干净工作台以避免编程上下文污染。'] };
+  }
+  return { ok: true, warnings: [] };
+}
+
+function checkMemoryLineCap(prevText, nextText) {
+  const prevLines = prevText.split('\n').length;
+  const nextLines = nextText.split('\n').length;
+  if (nextLines <= 200) return { ok: true, lines: nextLines };
+  if (nextLines < prevLines) return { ok: true, lines: nextLines, shrunk: true };
+  return { ok: false, lines: nextLines, error: `硬拒绝：MEMORY.md 上限 200 行（当前尝试写入 ${nextLines} 行）。仅允许精简至 200 行以内，或对已超限文件执行净收缩。` };
+}
+</script>
+
+<!-- =========================================================================
+     INTERACTIVE VIEW LAYER (renders state cleanly + binds all user actions)
+     ========================================================================= -->
+<script>
+let state = createScenarioState('day0');
+let toastTimer = null;
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function nowTime() {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function addAudit(kind, outcome, tool, seat, detail) {
+  state.audit.push({ ts: `${nowTime()}:${String(new Date().getSeconds()).padStart(2, '0')}`, kind, outcome, tool, seat, detail });
+}
+
+function openSeatChat(seatId) {
+  const seat = state.seats.find(x => x.id === seatId);
+  if (!seat || seat.disabled) return;
+  state.view = 'chat';
+  state.activeSeatId = seatId;
+  state.openMenuSeatId = null;
+  if (seat.status === 'unread') seat.status = 'idle';
+  render();
+}
+
+function openReaderForDeliverable(deliv, seatId = 'finance') {
+  // P1-2 two-step handoff: switch to advisor session first, then open right sidebar
+  const target = state.seats.find(x => x.id === seatId && !x.disabled) || state.seats.find(x => !x.disabled);
+  if (target) {
+    state.view = 'chat';
+    state.activeSeatId = target.id;
+  }
+  state.reader.open = true;
+  state.reader.tab = 'summary';
+  render();
+  showToast('P1-2 两步移交：已切回顾问会话并展开右栏溯源阅读器');
+}
+
+function sendChatMessage(seatId, text) {
+  const t = text.trim();
+  if (!t) return;
+  const seat = state.seats.find(x => x.id === seatId);
+  if (!seat) return;
+  const wasBlank = seat.turns === 0;
+  seat.turns += 1;
+  seat.messages.push({ role: 'user', text: t, time: nowTime() });
+  let reply = `收到，已按「${TIER_META[seat.preset].label}」边界处理您的指令。`;
+  if (wasBlank) {
+    reply = `首轮对话已建立！注意看左侧原生导航栏：「${seat.displayName}」已自动显现并常驻左栏，带着「${seat.badge}」彩色角标与悬停名片。`;
+    addAudit('session', 'visible', 'ui-workspace', seat.id, '首轮对话完成（lastTurn=1），原生左栏自动显现该席位');
+  }
+  seat.messages.push({ role: 'assistant', text: reply, time: nowTime() });
+  render();
+  if (wasBlank) showToast(`「${seat.displayName}」已进入左侧原生会话栏`);
+}
+
+function renderScenarioBar() {
+  const bar = document.getElementById('scenarioBar');
+  bar.innerHTML = SCENARIOS.map(sc => `
+    <button class="sc-btn ${state.scenarioId === sc.id ? 'on' : ''}" data-sc="${sc.id}">
+      ${sc.num} ${esc(sc.short)}
+    </button>`).join('');
+  bar.querySelectorAll('[data-sc]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const keepDark = state.dark;
+      const keepXray = state.xray;
+      state = createScenarioState(btn.dataset.sc);
+      state.dark = keepDark;
+      state.xray = keepXray;
+      render();
+    });
+  });
+
+  const cur = SCENARIOS.find(x => x.id === state.scenarioId);
+  const idx = SCENARIOS.findIndex(x => x.id === state.scenarioId);
+  const nextSc = SCENARIOS[(idx + 1) % SCENARIOS.length];
+  document.getElementById('storyRibbon').innerHTML = `
+    <div class="story-text">
+      <span class="story-step-tag">${cur.num} ${esc(cur.title)}</span>
+      <span>${esc(cur.desc)}</span>
+      <span style="color:var(--accent);font-weight:600">👉 ${esc(cur.cta)}</span>
+    </div>
+    <div class="story-actions">
+      <button class="btn pri" id="btnNextSc">下一剧本：${nextSc.num} ${esc(nextSc.short)} →</button>
+    </div>`;
+  document.getElementById('btnNextSc').onclick = () => {
+    const keepDark = state.dark;
+    const keepXray = state.xray;
+    state = createScenarioState(nextSc.id);
+    state.dark = keepDark;
+    state.xray = keepXray;
+    render();
+  };
+}
+
+function renderSidebar() {
+  const pendingConflicts = state.conflicts.filter(c => c.status === 'pending').length;
+  const navCab = document.getElementById('navCabinet');
+  navCab.classList.toggle('on', state.view === 'cabinet');
+  const badge = document.getElementById('navConflictBadge');
+  badge.style.display = pendingConflicts > 0 ? 'inline-flex' : 'none';
+  badge.textContent = String(pendingConflicts);
+
+  const visibleSeats = state.seats.filter(s => !s.disabled && s.turns > 0);
+  const hiddenCount = state.seats.filter(s => !s.disabled && s.turns === 0).length;
+  const ws = document.getElementById('workspaceList');
+
+  let html = `<div class="ws-head"><span>工作台会话</span><span>${visibleSeats.length}/${state.seats.filter(s => !s.disabled).length}</span></div>`;
+  if (visibleSeats.length === 0) {
+    html += `
+      <div class="ws-empty">
+        <div style="font-weight:600;color:var(--text-1)">原生左栏暂未显示空白幕僚</div>
+        <div>DSH 原生策略会隐藏 0 轮空白会话（尚有 <strong>${hiddenCount} 位已就绪幕僚</strong>）。在右侧「幕僚与档案」点任一席位发第一句，即永久常驻此处。</div>
+        <button class="btn pri" id="btnQuickStartChief">直接唤醒「总幕僚长」</button>
+      </div>`;
+  } else {
+    for (const seat of visibleSeats) {
+      const isOn = state.view === 'chat' && state.activeSeatId === seat.id;
+      const isMenuOpen = state.openMenuSeatId === seat.id;
+      let leadingHtml = `<span class="seat-dot" style="background:${esc(seat.color)}" data-slot="v2" data-slot-label="V2: leading">${esc(seat.badge)}</span>`;
+      if (seat.status === 'pending') {
+        leadingHtml = `<span class="native-dot pending" title="原生待审批橙点（徽章已自动让位）"></span>`;
+      } else if (seat.status === 'unread') {
+        leadingHtml = `<span class="native-dot unread" title="原生未读蓝点（徽章已自动让位）"></span>`;
+      } else if (seat.status === 'running') {
+        leadingHtml = `<span class="native-dot running" title="原生运行中脉冲"></span>`;
+      }
+      const lastMsg = seat.messages[seat.messages.length - 1];
+      const subText = seat.status === 'pending'
+        ? '⚠️ 等待您的单次审批'
+        : seat.status === 'unread'
+          ? '🔔 收到新日程提醒'
+          : (lastMsg?.text || lastMsg?.summary || seat.roleSummary);
+
+      html += `
+        <div class="sess-row-wrap">
+          <div class="sess-row ${isOn ? 'on' : ''} ${isMenuOpen ? 'menu-open' : ''}" data-seat-row="${seat.id}">
+            <div class="lead-slot">${leadingHtml}</div>
+            <div class="sess-main">
+              <div class="sess-title">
+                <span>${esc(seat.displayName)}</span>
+                ${seat.chapter > 1 ? `<span class="tag neutral" style="font-size:9.5px;padding:0 5px">第${seat.chapter}章</span>` : ''}
+              </div>
+              <div class="sess-sub">${esc(subText)}</div>
+            </div>
+            <div class="sess-meta">
+              ${seat.schedules.length > 0 ? `<span class="clock-ico" title="挂载 ${seat.schedules.length} 项原生定时日程">🕒</span>` : ''}
+              <button class="more-btn" data-menu-btn="${seat.id}" title="会话菜单">⋯</button>
+            </div>
+          </div>
+          ${isMenuOpen ? `
+            <div class="row-menu" data-slot="v2" data-slot-label="V2: menu.item">
+              <button data-menu-rename="${seat.id}">✏️ 重命名（原生）</button>
+              <button data-menu-pin="${seat.id}">📌 置顶会话（原生）</button>
+              <div class="menu-sep"></div>
+              <button class="v2-act" data-menu-rotate="${seat.id}">🔄 开启新篇章（轮转会话并迁日程）</button>
+            </div>` : ''}
+        </div>`;
+    }
+    if (hiddenCount > 0) {
+      html += `<div style="padding:8px 10px;font-size:11px;color:var(--text-3)">另有 ${hiddenCount} 位 0 轮新席位，可在「幕僚与档案」中发起首轮对话。</div>`;
+    }
+  }
+  ws.innerHTML = html;
+
+  const qs = document.getElementById('btnQuickStartChief');
+  if (qs) qs.onclick = () => openSeatChat('chief');
+
+  ws.querySelectorAll('[data-seat-row]').forEach(row => {
+    const sid = row.dataset.seatRow;
+    row.addEventListener('click', (e) => {
+      if (e.target.closest('[data-menu-btn]')) return;
+      openSeatChat(sid);
+    });
+    row.addEventListener('mouseenter', (e) => showHoverCard(sid, row.getBoundingClientRect()));
+    row.addEventListener('mouseleave', hideHoverCard);
+  });
+  ws.querySelectorAll('[data-menu-btn]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const sid = btn.dataset.menuBtn;
+      state.openMenuSeatId = state.openMenuSeatId === sid ? null : sid;
+      render();
+    });
+  });
+  ws.querySelectorAll('[data-menu-rotate]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      rotateSeat(btn.dataset.menuRotate);
+    });
+  });
+  ws.querySelectorAll('[data-menu-rename], [data-menu-pin]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.openMenuSeatId = null;
+      render();
+      showToast('此处为 DSH 原生会话菜单项（原样保留）');
+    });
+  });
+
+  document.getElementById('footDesk').textContent = state.deskDir;
+  document.getElementById('footDesk').title = state.deskDir;
+  document.getElementById('footCount').textContent = `rev ${state.revision}`;
+}
+
+function showHoverCard(seatId, rect) {
+  const seat = state.seats.find(x => x.id === seatId);
+  if (!seat) return;
+  const card = document.getElementById('hoverCard');
+  const nextSched = seat.schedules[0];
+  card.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+      <div style="display:flex;align-items:center;gap:6px">
+        <span class="seat-dot" style="background:${esc(seat.color)}">${esc(seat.badge)}</span>
+        <strong>${esc(seat.displayName)}</strong>
+      </div>
+      <span class="tag">${esc(TIER_META[seat.preset].label)}</span>
+    </div>
+    <div style="font-size:12px;color:var(--text-2)">${esc(seat.roleSummary)}</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:11px;color:var(--text-3)">
+      <span>密级：${esc(CLEARANCE_LABEL[seat.clearance])}</span>
+      <span>·</span>
+      <span>授权 ${seat.authorizedDirs.length} 目录</span>
+    </div>
+    ${nextSched ? `<div style="font-size:11px;color:var(--accent);border-top:1px solid var(--border-l1);padding-top:5px">🕒 下次日程：${esc(nextSched.title)}</div>` : ''}`;
+  card.style.top = `${Math.min(window.innerHeight - 160, Math.max(96, rect.top))}px`;
+  card.classList.add('show');
+}
+function hideHoverCard() {
+  document.getElementById('hoverCard').classList.remove('show');
+}
+
+function rotateSeat(seatId) {
+  const seat = state.seats.find(x => x.id === seatId);
+  if (!seat) return;
+  seat.chapter += 1;
+  seat.turns = Math.max(1, seat.turns);
+  seat.messages = [{
+    role: 'assistant',
+    text: `已为您开启「${seat.displayName}」第 ${seat.chapter} 篇章！历史上下文已归档，${seat.schedules.length} 项定时日程已无损迁移至本新会话。`,
+    time: nowTime(),
+  }];
+  state.revision += 1;
+  state.openMenuSeatId = null;
+  addAudit('rotate', 'ok', 'rotateSeat', seat.id, `6 步轮转完成（第 ${seat.chapter} 章），迁移 ${seat.schedules.length} 项日程`);
+  render();
+  showToast(`已为「${seat.displayName}」开启第 ${seat.chapter} 篇章并无损迁移日程`);
+}
+
+function renderChatStage(container) {
+  const seat = state.seats.find(x => x.id === state.activeSeatId) || state.seats[0];
+  const tier = TIER_META[seat.preset];
+  let messagesHtml = '';
+
+  if (seat.messages.length === 0) {
+    messagesHtml = `
+      <div class="chat-empty-hero">
+        <span class="seat-dot" style="width:36px;height:36px;font-size:16px;border-radius:10px;background:${esc(seat.color)}">${esc(seat.badge)}</span>
+        <div style="font-size:16px;font-weight:700">${esc(seat.displayName)}</div>
+        <div style="color:var(--text-2)">${esc(seat.roleSummary)}</div>
+        <div class="cab-row" style="justify-content:center">
+          <span class="tag">${esc(tier.label)}</span>
+          <span class="tag neutral">${esc(CLEARANCE_LABEL[seat.clearance])}</span>
+          <span class="tag neutral">${esc(tier.desc)}</span>
+        </div>
+        <div style="font-size:12px;color:var(--text-3);margin-top:4px">当前为 0 轮空白会话，发送第一句话后将自动常驻左侧原生会话栏。</div>
+        <button class="btn pri" id="btnSendFirstTurn">发送首句：「早上好，请汇报工作台就绪状态」</button>
+      </div>`;
+  } else {
+    for (const m of seat.messages) {
+      if (m.role === 'user' || m.role === 'assistant') {
+        messagesHtml += `
+          <div class="msg ${m.role}">
+            <div class="msg-meta">${m.role === 'user' ? '您' : esc(seat.displayName)} · ${esc(m.time)}</div>
+            <div class="msg-bubble">${esc(m.text)}</div>
+          </div>`;
+      } else if (m.role === 'ifc-approval') {
+        const done = m.status !== 'pending';
+        messagesHtml += `
+          <div class="ifc-card" data-slot="native" data-slot-label="DSH 原生审批卡 + V2 Lite-IFC">
+            <div class="ifc-title">
+              <span>🛡️ 跨密级外发单次审批（Lite-IFC）</span>
+              <span class="tag ${m.status === 'allowed' ? 'ok' : m.status === 'denied' ? 'neg' : 'warn'}">${m.status === 'allowed' ? '已单次放行' : m.status === 'denied' ? '已拒绝' : '待您确认'}</span>
+            </div>
+            <div class="ifc-kv">
+              <div class="ifc-k">发起 → 目标</div><div class="ifc-v">${esc(m.fromSeat)} → ${esc(m.toSeat)}</div>
+              <div class="ifc-k">摘要哈希</div><div class="ifc-v">${esc(m.hash)}</div>
+              <div class="ifc-k">外发内容</div><div class="ifc-v" style="font-family:var(--font)">${esc(m.summary)}</div>
+            </div>
+            <div class="ifc-note">安全原则：跨密级传递严禁「始终允许」，仅提供「仅本次放行」或「拒绝」。</div>
+            ${!done ? `
+              <div class="cab-row">
+                <button class="btn pri" data-ifc-allow="${m.id}">仅本次放行 (Allow Once)</button>
+                <button class="btn danger" data-ifc-deny="${m.id}">拒绝 (Deny)</button>
+              </div>` : ''}
+          </div>`;
+      } else if (m.role === 'hard-deny') {
+        messagesHtml += `
+          <div class="deny-card">
+            <div class="deny-head">
+              <span>⛔ 同步硬拒：${esc(m.tool)}（零审批弹窗）</span>
+              <span class="tag neg">物理隔离拦截</span>
+            </div>
+            <div class="deny-grid">
+              <div class="deny-k">拒绝原因</div><div>${esc(m.reason)}</div>
+              <div class="deny-k">影响范围</div><div>${esc(m.scope)}</div>
+              <div class="deny-k">怎么改</div><div>${esc(m.howToFix)}</div>
+            </div>
+          </div>`;
+      } else if (m.role === 'handoff') {
+        messagesHtml += `
+          <div class="handoff-card">
+            <div style="font-size:12.5px">
+              <strong style="color:var(--warn)">⚡ 防死锁已自动退栈</strong>
+              <div style="margin-top:3px;color:var(--text-1)">${esc(m.text)}</div>
+            </div>
+            <button class="btn warn" data-jump-seat="${esc(m.targetSeatId)}">跳转财务幕僚处理 →</button>
+          </div>`;
+      } else if (m.role === 'fin-approval') {
+        messagesHtml += `
+          <div class="ifc-card">
+            <div class="ifc-title">
+              <span>🔐 内密核算目录读取与交付签发确认</span>
+              <span class="tag ${m.status === 'allowed' ? 'ok' : 'warn'}">${m.status === 'allowed' ? '已执行并产出交付包' : '待您确认'}</span>
+            </div>
+            <div style="font-size:12.5px">${esc(m.detail)}</div>
+            ${m.status === 'pending' ? `
+              <div class="cab-row">
+                <button class="btn pri" data-fin-approve="${m.id}">确认并执行离线核算</button>
+              </div>` : ''}
+          </div>`;
+      } else if (m.role === 'deliverable-card') {
+        messagesHtml += `
+          <div class="deliv-chip">
+            <div>
+              <div style="font-weight:700;color:var(--accent)">📑 ${esc(m.title)}</div>
+              <div style="font-size:11.5px;color:var(--text-2)">${esc(m.sub)}</div>
+            </div>
+            <button class="btn pri" data-open-reader="1">在右栏溯源阅读 →</button>
+          </div>`;
+      }
+    }
+  }
+
+  container.innerHTML = `
+    <div class="chat-head" data-slot="native" data-slot-label="DSH 原生会话顶栏">
+      <div class="chat-head-l">
+        <span class="seat-dot" style="width:22px;height:22px;font-size:11px;background:${esc(seat.color)}">${esc(seat.badge)}</span>
+        <div>
+          <div style="font-weight:700;font-size:14px;display:flex;align-items:center;gap:7px">
+            <span>${esc(seat.displayName)}</span>
+            <span class="tag">${esc(tier.label)}</span>
+            <span class="tag neutral">${esc(CLEARANCE_LABEL[seat.clearance])}</span>
+          </div>
+          <div style="font-size:11.5px;color:var(--text-3)">${esc(seat.roleSummary)}</div>
+        </div>
+      </div>
+      <div class="chat-head-r">
+        <button class="btn" id="btnChatRotate" title="6 步轮转并迁移全部日程">🔄 开启新篇章</button>
+        <button class="btn ${state.reader.open ? 'pri' : ''}" id="btnToggleReader">📑 溯源阅读器</button>
+      </div>
+    </div>
+    <div class="chat-stream" id="chatStream">${messagesHtml}</div>
+    <div class="chat-composer" data-slot="native" data-slot-label="DSH 原生输入框">
+      <div class="composer-box">
+        <input id="chatInput" placeholder="给「${esc(seat.displayName)}」发消息…（按 Enter 发送）" />
+        <button class="btn pri" id="btnChatSend">发送</button>
+      </div>
+      <div class="quick-prompts">
+        <button class="qp-chip" data-qp="帮我总结当前最重要的 3 件事">💡 总结重点 3 件事</button>
+        ${seat.id === 'chief' ? `<button class="qp-chip" data-qp="请让市场研究查一下竞品本周最新定价">🔎 跨席查竞品</button>` : ''}
+        ${seat.id === 'finance' ? `<button class="qp-chip" data-qp="打开 Q4 营收与毛利核验简报">📑 展开交付物溯源</button>` : ''}
+      </div>
+    </div>`;
+
+  const firstBtn = document.getElementById('btnSendFirstTurn');
+  if (firstBtn) firstBtn.onclick = () => sendChatMessage(seat.id, '早上好，请汇报工作台就绪状态');
+
+  document.getElementById('btnChatRotate').onclick = () => rotateSeat(seat.id);
+  document.getElementById('btnToggleReader').onclick = () => {
+    state.reader.open = !state.reader.open;
+    render();
+  };
+
+  const inp = document.getElementById('chatInput');
+  const sendNow = () => {
+    const val = inp.value.trim();
+    if (!val) return;
+    if (val.includes('打开 Q4') && seat.id === 'finance') {
+      openReaderForDeliverable(SAMPLE_DELIVERABLE, 'finance');
+      return;
+    }
+    sendChatMessage(seat.id, val);
+  };
+  document.getElementById('btnChatSend').onclick = sendNow;
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendNow(); });
+
+  container.querySelectorAll('[data-qp]').forEach(btn => {
+    btn.onclick = () => {
+      if (btn.dataset.qp.includes('打开 Q4')) { openReaderForDeliverable(SAMPLE_DELIVERABLE, 'finance'); return; }
+      sendChatMessage(seat.id, btn.dataset.qp);
+    };
+  });
+  container.querySelectorAll('[data-ifc-allow]').forEach(btn => {
+    btn.onclick = () => {
+      const msg = seat.messages.find(x => x.id === btn.dataset.ifcAllow);
+      if (!msg) return;
+      msg.status = 'allowed';
+      seat.status = 'idle';
+      seat.messages.push({ role: 'assistant', text: '已收到您的单次放行。脱敏调研请求已送达「市场研究」，您可以切到左栏「市场研究」查看其越权读取机密时的同步硬拒演示。', time: nowTime() });
+      addAudit('lite-ifc', 'allow-once', 'cabinet_ask', 'chief', '高管单次放行跨级外发 (sha256:9f4c2a8e)');
+      render();
+      showToast('已单次放行并写入审计流水（不会记住“始终允许”）');
+    };
+  });
+  container.querySelectorAll('[data-ifc-deny]').forEach(btn => {
+    btn.onclick = () => {
+      const msg = seat.messages.find(x => x.id === btn.dataset.ifcDeny);
+      if (!msg) return;
+      msg.status = 'denied';
+      seat.status = 'idle';
+      seat.messages.push({ role: 'assistant', text: '您已拒绝此次跨级外发，消息未发送给市场研究。', time: nowTime() });
+      addAudit('lite-ifc', 'deny', 'cabinet_ask', 'chief', '高管拒绝跨级外发');
+      render();
+      showToast('已拦截外发并写入审计流水');
+    };
+  });
+  container.querySelectorAll('[data-jump-seat]').forEach(btn => {
+    btn.onclick = () => openSeatChat(btn.dataset.jumpSeat);
+  });
+  container.querySelectorAll('[data-fin-approve]').forEach(btn => {
+    btn.onclick = () => {
+      const msg = seat.messages.find(x => x.id === btn.dataset.finApprove);
+      if (!msg) return;
+      msg.status = 'allowed';
+      seat.status = 'idle';
+      seat.messages.push({
+        role: 'deliverable-card',
+        title: SAMPLE_DELIVERABLE.title,
+        sub: 'cabinet_calc 离线算术复核 3/3 通过 · 3 条核心事实全部绑定原文行号',
+      });
+      addAudit('verify', 'pass', 'verify_deliverable', 'finance', 'deliverables/q4-review 全项机械复核通过');
+      render();
+      showToast('核算完成！点击交付卡片即可在右栏对照原文行号');
+    };
+  });
+  container.querySelectorAll('[data-open-reader]').forEach(btn => {
+    btn.onclick = () => openReaderForDeliverable(SAMPLE_DELIVERABLE, seat.id);
+  });
+
+  const stream = document.getElementById('chatStream');
+  stream.scrollTop = stream.scrollHeight;
+}
+
+function renderCabinetPanel(container) {
+  const pendingConflicts = state.conflicts.filter(c => c.status === 'pending');
+  const tabs = [
+    ['seats', '席位与工作台'],
+    ['brain', `档案与冲突 (${pendingConflicts.length})`],
+    ['deliverables', `交付物 (${state.deliverables.length})`],
+    ['audit', `审计流水 (${state.audit.length})`],
+  ];
+
+  let bodyHtml = '';
+  if (state.cabTab === 'seats') {
+    bodyHtml = `
+      <!-- Clean Desk Workspace Card -->
+      <div class="cab-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <div>
+            <div style="font-weight:700;font-size:13.5px">干净工作台目录</div>
+            <div style="font-size:11.5px;color:var(--text-3)">所有幕僚共用同一干净工作台；更换路径时自动执行 6 步原子轮转并无损迁移定时日程。</div>
+          </div>
+          <div class="cab-row">
+            <button class="btn" id="btnTestSsh" title="验证禁止凭据目录硬拒">试测 ~/.ssh（硬拒）</button>
+            <button class="btn" id="btnTestRepo" title="验证代码仓库软警告">试测代码仓（警告）</button>
+          </div>
+        </div>
+        <div class="cab-row">
+          <input class="inp mono" id="deskInput" style="flex:1;min-width:220px" value="${esc(state.deskInput)}" />
+          <button class="btn" id="btnDeskPick">📁 选择目录</button>
+          <button class="btn" id="btnDeskValidate">校验</button>
+          <button class="btn pri" id="btnDeskRelocate">切换并搬家</button>
+        </div>
+        ${state.deskValidation ? (
+          !state.deskValidation.ok
+            ? `<div class="notice-bar neg"><span>⛔ ${esc(state.deskValidation.error)}</span></div>`
+            : state.deskValidation.warnings.length > 0
+              ? `<div class="notice-bar warn"><span>⚠️ ${esc(state.deskValidation.warnings.join('；'))}</span></div>`
+              : `<div class="notice-bar ok"><span>✅ 路径校验通过，干净可用。</span></div>`
+        ) : ''}
+        ${state.relocateSteps.length > 0 ? `
+          <div class="steps6">
+            ${state.relocateSteps.map(st => `<span class="step6-pill">✓ ${esc(st)}</span>`).join('')}
+          </div>` : ''}
+      </div>
+
+      <!-- Seat Form (Add / Edit / Clone) -->
+      ${state.seatForm ? renderSeatFormHtml(state.seatForm) : ''}
+
+      <!-- Advisor Seats Grid -->
+      <div class="cab-row" style="justify-content:space-between">
+        <div>
+          <strong style="font-size:14px">幕僚席位（${state.seats.length}）</strong>
+          <span style="font-size:12px;color:var(--text-3);margin-left:6px">1 席 = 1 原生根会话 · 规矩硬守、角色自由增删克隆</span>
+        </div>
+        <button class="btn pri" id="btnAddSeat">＋ 新增席位</button>
+      </div>
+      <div class="cab-grid">
+        ${state.seats.map(seat => {
+          const tier = TIER_META[seat.preset];
+          return `
+            <div class="cab-card" style="${seat.disabled ? 'opacity:.55' : ''}">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                <div class="cab-row">
+                  <span class="seat-dot" style="width:22px;height:22px;font-size:11px;background:${esc(seat.color)}">${esc(seat.badge)}</span>
+                  <strong style="font-size:14px">${esc(seat.displayName)}</strong>
+                  ${seat.turns === 0 ? `<span class="tag warn">未启封 · 0 轮</span>` : ''}
+                </div>
+                <span class="tag">${esc(tier.label)}</span>
+              </div>
+              <div style="font-size:12px;color:var(--text-2)">${esc(seat.roleSummary)}</div>
+              <div style="font-size:11.5px;color:var(--text-3);display:flex;gap:8px;flex-wrap:wrap">
+                <span>${esc(CLEARANCE_LABEL[seat.clearance])}</span>
+                <span>·</span>
+                <span>授权目录 ${seat.authorizedDirs.length}</span>
+                <span>·</span>
+                <span>定时日程 ${seat.schedules.length}</span>
+              </div>
+              <div class="cab-row" style="margin-top:2px">
+                ${!seat.disabled ? `<button class="btn pri" data-seat-open="${seat.id}">${seat.turns === 0 ? '发起首轮对话' : '进入对话'}</button>` : ''}
+                ${!seat.disabled ? `<button class="btn" data-seat-rotate="${seat.id}">新篇章</button>` : ''}
+                <button class="btn" data-seat-clone="${seat.id}">安全克隆</button>
+                <button class="btn" data-seat-edit="${seat.id}">编辑</button>
+                <button class="btn" data-seat-toggle="${seat.id}">${seat.disabled ? '启用' : '停用'}</button>
+              </div>
+            </div>`;
+        }).join('')}
+      </div>`;
+  } else if (state.cabTab === 'brain') {
+    const fileKeys = Object.keys(state.files);
+    const content = state.files[state.activeFileKey] ?? '';
+    const lineCount = content.split('\n').length;
+    const isMem = state.activeFileKey.endsWith('MEMORY.md');
+    bodyHtml = `
+      <div class="cab-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <div class="cab-row">
+            <strong style="font-size:13.5px">认知档案编辑器</strong>
+            <select class="sel mono" id="fileSelect">
+              ${fileKeys.map(k => `<option value="${esc(k)}" ${k === state.activeFileKey ? 'selected' : ''}>${esc(k)}</option>`).join('')}
+            </select>
+            ${isMem ? `<span class="tag ${lineCount > 200 ? 'neg' : lineCount > 180 ? 'warn' : 'ok'}">${lineCount} / 200 行</span>` : ''}
+          </div>
+          <div class="cab-row">
+            ${isMem ? `<button class="btn warn" id="btnPush205">试测：追加到 205 行</button>` : ''}
+            ${isMem ? `<button class="btn" id="btnShrink192">试测：精简到 192 行</button>` : ''}
+            <button class="btn pri" id="btnSaveFile">保存文件</button>
+          </div>
+        </div>
+        ${state.fileError ? `<div class="notice-bar neg"><span>⛔ ${esc(state.fileError)}</span></div>` : ''}
+        <textarea class="ta" id="fileEditor">${esc(content)}</textarea>
+      </div>
+
+      <div class="cab-card">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <strong style="font-size:13.5px">记忆冲突冻结队列（${pendingConflicts.length} 待裁决）</strong>
+          <span style="font-size:11.5px;color:var(--text-3)">绝不静默覆盖既有经营口径，由您二选一</span>
+        </div>
+        ${pendingConflicts.length === 0
+          ? `<div style="font-size:12px;color:var(--text-3);padding:6px 0">当前无待裁决冲突。所有核心记忆口径一致。</div>`
+          : pendingConflicts.map(c => `
+            <div class="cab-card" style="background:var(--bg-layer-1)">
+              <div class="cab-row" style="justify-content:space-between">
+                <span class="mono" style="font-size:11.5px;font-weight:700">${esc(c.targetFile)}</span>
+                <div class="cab-row">
+                  <span class="tag neutral">${esc(c.sourceSeat)}</span>
+                  ${c.untrusted ? `<span class="tag warn">外部/不可信来源</span>` : ''}
+                </div>
+              </div>
+              <div class="strip-grid">
+                <div class="strip-box keep">
+                  <strong>现行原结论</strong>
+                  <div style="margin-top:4px">${esc(c.existingClaim)}</div>
+                </div>
+                <div class="strip-box drop">
+                  <strong>待裁决新观察</strong>
+                  <div style="margin-top:4px">${esc(c.proposedClaim)}</div>
+                </div>
+              </div>
+              <div class="cab-row">
+                <button class="btn" data-cf-keep="${c.id}">保留原结论</button>
+                <button class="btn pri" data-cf-accept="${c.id}">采纳新观察并写入档案</button>
+              </div>
+            </div>`).join('')}
+      </div>`;
+  } else if (state.cabTab === 'deliverables') {
+    bodyHtml = `
+      <div class="cab-grid">
+        ${state.deliverables.length === 0
+          ? `<div class="cab-card">工作台 <span class="mono">deliverables/</span> 暂无正式交付包。完成财务或研究交付后将自动出现在此。</div>`
+          : state.deliverables.map(d => `
+            <div class="cab-card">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                <strong style="font-size:14px">📑 ${esc(d.title)}</strong>
+                <span class="tag ok">已机械复核</span>
+              </div>
+              <div class="mono" style="font-size:11.5px;color:var(--text-3)">${esc(d.dir)} · ${d.files.length} 个文件 · ${esc(d.author)} · ${esc(d.updatedAt)}</div>
+              <div style="font-size:12px;color:var(--text-2)">包含 ${d.facts.length} 条原文行号事实、${d.assumptions.length} 条独立假设与离线复核表。</div>
+              <div><button class="btn pri" data-open-deliv="${esc(d.dir)}">切回会话并在右栏溯源阅读 →</button></div>
+            </div>`).join('')}
+      </div>`;
+  } else {
+    bodyHtml = `
+      <div class="cab-card">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <strong style="font-size:13.5px">Lite-IFC 审批与隔离审计流水（只读）</strong>
+          <span class="tag neutral">仅追加 · 不可篡改</span>
+        </div>
+        <table class="clean">
+          <thead><tr><th style="width:76px">时间</th><th style="width:160px">类型 / 结果</th><th style="width:90px">席位</th><th>详情</th></tr></thead>
+          <tbody>
+            ${state.audit.slice().reverse().map(e => `
+              <tr>
+                <td class="mono">${esc(e.ts)}</td>
+                <td><span class="tag ${e.outcome.includes('deny') ? 'neg' : e.outcome === 'pending' || e.outcome === 'frozen' || e.outcome === 'unwound' ? 'warn' : 'ok'}">${esc(e.kind)}/${esc(e.outcome)}</span></td>
+                <td class="mono">${esc(e.seat)}</td>
+                <td>${esc(e.detail)}</td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>`;
+  }
+
+  container.innerHTML = `
+    <div class="cab-panel" data-slot="v2" data-slot-label="V2: main[key='cabinet']">
+      <div class="cab-top">
+        <div class="cab-row">
+          <strong style="font-size:16px">幕僚与档案</strong>
+          <span class="tag neutral mono">rev ${state.revision}</span>
+        </div>
+        <div class="cab-row">
+          ${tabs.map(([k, label]) => `<button class="btn ${state.cabTab === k ? 'pri' : ''}" data-cab-tab="${k}">${esc(label)}</button>`).join('')}
+        </div>
+      </div>
+      <div class="cab-body">${bodyHtml}</div>
+    </div>`;
+
+  // Bind Cabinet tab switches
+  container.querySelectorAll('[data-cab-tab]').forEach(btn => {
+    btn.onclick = () => { state.cabTab = btn.dataset.cabTab; state.fileError = ''; render(); };
+  });
+
+  // Bind Seats tab events
+  const deskInp = document.getElementById('deskInput');
+  if (deskInp) {
+    deskInp.oninput = (e) => { state.deskInput = e.target.value; };
+    document.getElementById('btnTestSsh').onclick = () => {
+      state.deskInput = '~/.ssh';
+      state.deskValidation = validateDeskPath(state.deskInput);
+      render();
+    };
+    document.getElementById('btnTestRepo').onclick = () => {
+      state.deskInput = '/workspace/demo-repo';
+      state.deskValidation = validateDeskPath(state.deskInput);
+      render();
+    };
+    document.getElementById('btnDeskPick').onclick = () => { state.dirPickerOpen = true; render(); };
+    document.getElementById('btnDeskValidate').onclick = () => {
+      state.deskValidation = validateDeskPath(state.deskInput);
+      render();
+    };
+    document.getElementById('btnDeskRelocate').onclick = () => {
+      const res = validateDeskPath(state.deskInput);
+      state.deskValidation = res;
+      if (!res.ok) { render(); return; }
+      state.deskDir = state.deskInput.trim();
+      state.revision += 1;
+      state.relocateSteps = [
+        '1. 校验目标目录',
+        '2. 幂等补齐工作台骨架',
+        '3. 建 4 个新根会话',
+        '4. 无损迁移定时日程',
+        '5. 原子切换 manifest',
+        '6. 归档旧工作台会话',
+      ];
+      addAudit('desk', 'ok', 'relocateDeskDir', 'system', `工作台已 6 步无损搬家至 ${state.deskDir}`);
+      render();
+      showToast('干净工作台已 6 步无损搬家，日程 100% 保留');
+    };
+  }
+
+  const addSeatBtn = document.getElementById('btnAddSeat');
+  if (addSeatBtn) {
+    addSeatBtn.onclick = () => {
+      state.seatForm = {
+        mode: 'create', id: 'advisor-new', displayName: '战略顾问', roleSummary: '中长期战略复盘与年度规划辅助',
+        preset: 'cabinet-general', clearance: 'internal', badge: '策', color: '#0f766e', canDispatch: false, canConsult: 'research, finance',
+      };
+      render();
+    };
+  }
+  bindSeatFormEvents(container);
+
+  container.querySelectorAll('[data-seat-open]').forEach(btn => { btn.onclick = () => openSeatChat(btn.dataset.seatOpen); });
+  container.querySelectorAll('[data-seat-rotate]').forEach(btn => { btn.onclick = () => rotateSeat(btn.dataset.seatRotate); });
+  container.querySelectorAll('[data-seat-clone]').forEach(btn => {
+    btn.onclick = () => {
+      const src = state.seats.find(x => x.id === btn.dataset.seatClone);
+      if (!src) return;
+      state.seatForm = {
+        mode: 'clone', sourceSeatId: src.id, id: `${src.id}-copy`, displayName: `${src.displayName} (副本)`,
+        roleSummary: src.roleSummary, preset: src.preset, clearance: src.clearance, badge: src.badge, color: src.color,
+        canDispatch: false, canConsult: '',
+      };
+      render();
+    };
+  });
+  container.querySelectorAll('[data-seat-edit]').forEach(btn => {
+    btn.onclick = () => {
+      const src = state.seats.find(x => x.id === btn.dataset.seatEdit);
+      if (!src) return;
+      state.seatForm = {
+        mode: 'edit', id: src.id, displayName: src.displayName, roleSummary: src.roleSummary,
+        preset: src.preset, clearance: src.clearance, badge: src.badge, color: src.color,
+        canDispatch: src.canDispatch, canConsult: src.canConsult.join(', '),
+      };
+      render();
+    };
+  });
+  container.querySelectorAll('[data-seat-toggle]').forEach(btn => {
+    btn.onclick = () => {
+      const s = state.seats.find(x => x.id === btn.dataset.seatToggle);
+      if (!s) return;
+      s.disabled = !s.disabled;
+      state.revision += 1;
+      render();
+      showToast(s.disabled ? `已停用「${s.displayName}」` : `已重新启用「${s.displayName}」`);
+    };
+  });
+
+  // Bind Brain tab events
+  const fileSel = document.getElementById('fileSelect');
+  if (fileSel) {
+    fileSel.onchange = (e) => { state.activeFileKey = e.target.value; state.fileError = ''; render(); };
+    const editor = document.getElementById('fileEditor');
+    document.getElementById('btnSaveFile').onclick = () => {
+      const next = editor.value;
+      if (state.activeFileKey.endsWith('MEMORY.md')) {
+        const chk = checkMemoryLineCap(state.files[state.activeFileKey], next);
+        if (!chk.ok) {
+          state.fileError = chk.error;
+          addAudit('memory', 'hard-deny', 'saveFile', 'principal', `${state.activeFileKey} 超过 200 行上限 (${chk.lines} 行)`);
+          render();
+          return;
+        }
+      }
+      state.files[state.activeFileKey] = next;
+      state.fileError = '';
+      render();
+      showToast(`已原子保存 ${state.activeFileKey}`);
+    };
+    const pushBtn = document.getElementById('btnPush205');
+    if (pushBtn) pushBtn.onclick = () => {
+      const lines = editor.value.trimEnd().split('\n');
+      while (lines.length < 205) lines.push(`- 新增冗余备忘 #${lines.length + 1}`);
+      const candidate = lines.join('\n') + '\n';
+      const chk = checkMemoryLineCap(state.files[state.activeFileKey], candidate);
+      state.fileError = chk.ok ? '' : chk.error;
+      editor.value = candidate;
+      if (!chk.ok) addAudit('memory', 'hard-deny', 'saveFile', 'principal', `200 行硬上限触发 (${chk.lines} 行)`);
+      render();
+      document.getElementById('fileEditor').value = candidate;
+    };
+    const shrinkBtn = document.getElementById('btnShrink192');
+    if (shrinkBtn) shrinkBtn.onclick = () => {
+      const lines = state.files[state.activeFileKey].split('\n').slice(0, 192);
+      const next = lines.join('\n') + '\n';
+      state.files[state.activeFileKey] = next;
+      state.fileError = '';
+      addAudit('memory', 'ok', 'saveFile', 'principal', '精简至 192 行保存通过');
+      render();
+      showToast('已精简至 192 行并成功保存');
+    };
+  }
+  container.querySelectorAll('[data-cf-keep]').forEach(btn => {
+    btn.onclick = () => {
+      const c = state.conflicts.find(x => x.id === btn.dataset.cfKeep);
+      if (c) c.status = 'resolved';
+      addAudit('conflict', 'keep-existing', 'resolveConflict', 'principal', '裁决保留现行原结论，驳回外部传闻');
+      render();
+      showToast('已保留现行原结论，冲突队列清空');
+    };
+  });
+  container.querySelectorAll('[data-cf-accept]').forEach(btn => {
+    btn.onclick = () => {
+      const c = state.conflicts.find(x => x.id === btn.dataset.cfAccept);
+      if (c) {
+        c.status = 'resolved';
+        state.files[c.targetFile] = (state.files[c.targetFile] || '').trimEnd() + `\n- [裁决采纳] ${c.proposedClaim}\n`;
+      }
+      addAudit('conflict', 'accept-proposed', 'resolveConflict', 'principal', '裁决采纳新观察并写入共享记忆');
+      render();
+      showToast('已采纳新观察并原子写入档案');
+    };
+  });
+
+  // Deliverables
+  container.querySelectorAll('[data-open-deliv]').forEach(btn => {
+    btn.onclick = () => openReaderForDeliverable(SAMPLE_DELIVERABLE, 'finance');
+  });
+}
+
+function renderSeatFormHtml(f) {
+  const srcSeat = f.sourceSeatId ? state.seats.find(x => x.id === f.sourceSeatId) : null;
+  const title = f.mode === 'clone'
+    ? `安全克隆席位（源席位：${srcSeat ? srcSeat.displayName : f.sourceSeatId}）`
+    : f.mode === 'edit' ? `编辑席位：${f.displayName}` : '新增幕僚席位';
+
+  return `
+    <div class="cab-card" style="border-color:var(--accent-line)">
+      <strong style="font-size:14px">${esc(title)}</strong>
+      ${f.mode === 'clone' ? `
+        <div class="strip-grid">
+          <div class="strip-box keep">
+            <strong>✅ 克隆继承项</strong>
+            <ul>
+              <li>工作档位：${esc(TIER_META[f.preset].label)}（${esc(CLEARANCE_LABEL[f.clearance])}）</li>
+              <li>人格模板：复制源席位 SOUL.md</li>
+              <li>技能清单：继承方法论 Skill</li>
+            </ul>
+          </div>
+          <div class="strip-box drop">
+            <strong>🧹 强制安全剥离（绝不带入）</strong>
+            <ul>
+              <li>私有记忆 advisors/${esc(f.sourceSeatId)}/MEMORY.md</li>
+              <li>显式授权业务目录（authorizedDirs 归零）</li>
+              <li>旧会话历史与定时日程（新席位全新起步）</li>
+            </ul>
+          </div>
+        </div>` : ''}
+      <div class="cab-row">
+        <input class="inp mono" id="sfId" ${f.mode === 'edit' ? 'disabled' : ''} style="width:140px" placeholder="席位 ID (legal)" value="${esc(f.id)}" />
+        <input class="inp" id="sfName" style="width:160px" placeholder="显示名称" value="${esc(f.displayName)}" />
+        <input class="inp" id="sfBadge" style="width:60px" placeholder="徽章" value="${esc(f.badge)}" />
+        <input class="inp mono" id="sfColor" style="width:94px" placeholder="#0f766e" value="${esc(f.color)}" />
+      </div>
+      <input class="inp" id="sfRole" placeholder="一句职责简介" value="${esc(f.roleSummary)}" />
+      ${f.mode !== 'clone' ? `
+        <div class="cab-row">
+          <label style="font-size:12px;color:var(--text-2)">能力档位：
+            <select class="sel" id="sfPreset">
+              ${Object.entries(TIER_META).map(([k, v]) => `<option value="${k}" ${f.preset === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
+            </select>
+          </label>
+          <label style="font-size:12px;color:var(--text-2)">保密级别：
+            <select class="sel" id="sfClearance" ${f.preset === 'cabinet-external' ? 'disabled' : ''}>
+              <option value="internal" ${f.clearance === 'internal' ? 'selected' : ''}>内部级 (internal)</option>
+              <option value="confidential" ${f.clearance === 'confidential' ? 'selected' : ''}>机密级 (confidential)</option>
+            </select>
+          </label>
+          <label class="cab-row" style="font-size:12px">
+            <input type="checkbox" id="sfDispatch" ${f.preset !== 'cabinet-general' ? 'disabled' : ''} ${f.canDispatch ? 'checked' : ''} /> 允许跨席派活
+          </label>
+        </div>` : ''}
+      <div class="cab-row">
+        <button class="btn pri" id="btnSfSubmit">${f.mode === 'clone' ? '确认安全克隆' : '保存席位'}</button>
+        <button class="btn" id="btnSfCancel">取消</button>
+      </div>
+    </div>`;
+}
+
+function bindSeatFormEvents(container) {
+  const f = state.seatForm;
+  if (!f) return;
+  const sync = () => {
+    f.id = document.getElementById('sfId').value.trim();
+    f.displayName = document.getElementById('sfName').value.trim();
+    f.badge = document.getElementById('sfBadge').value.trim() || '幕';
+    f.color = document.getElementById('sfColor').value.trim() || '#0f766e';
+    f.roleSummary = document.getElementById('sfRole').value.trim();
+    const pEl = document.getElementById('sfPreset');
+    if (pEl) {
+      f.preset = pEl.value;
+      f.clearance = f.preset === 'cabinet-external' ? 'internal' : document.getElementById('sfClearance').value;
+      f.canDispatch = f.preset === 'cabinet-general' && document.getElementById('sfDispatch').checked;
+    }
+  };
+  const pEl = document.getElementById('sfPreset');
+  if (pEl) pEl.onchange = () => { sync(); render(); };
+
+  document.getElementById('btnSfCancel').onclick = () => { state.seatForm = null; render(); };
+  document.getElementById('btnSfSubmit').onclick = () => {
+    sync();
+    if (!f.id || !f.displayName) { showToast('请填写席位 ID 与显示名称'); return; }
+    if (f.mode === 'edit') {
+      const target = state.seats.find(x => x.id === f.id);
+      if (target) Object.assign(target, { displayName: f.displayName, roleSummary: f.roleSummary, preset: f.preset, clearance: f.clearance, badge: f.badge, color: f.color, canDispatch: f.canDispatch });
+      addAudit('seat', 'update', 'updateSeat', f.id, `更新席位「${f.displayName}」`);
+    } else {
+      if (state.seats.some(x => x.id === f.id)) { showToast(`席位 ID "${f.id}" 已存在`); return; }
+      state.seats.push({
+        id: f.id, displayName: f.displayName, roleSummary: f.roleSummary || f.displayName,
+        preset: f.preset, clearance: f.clearance, badge: f.badge, color: f.color,
+        canDispatch: f.canDispatch, canConsult: [], authorizedDirs: [], schedules: [],
+        turns: 1, status: 'idle', disabled: false, chapter: 1,
+        messages: [{ role: 'assistant', text: f.mode === 'clone' ? `已从「${f.sourceSeatId}」安全克隆就位！原席位私有记忆、授权目录与日程均已自动剥离。` : `新席位「${f.displayName}」已就位。`, time: nowTime() }],
+      });
+      addAudit('seat', f.mode, 'mutateSeat', f.id, f.mode === 'clone' ? `从 ${f.sourceSeatId} 安全克隆出「${f.displayName}」（零隐私泄漏）` : `创建新席位「${f.displayName}」`);
+    }
+    state.revision += 1;
+    state.seatForm = null;
+    render();
+    showToast(`席位「${f.displayName}」已保存并挂载到左栏`);
+  };
+}
+
+function renderRightPane() {
+  const pane = document.getElementById('rightPane');
+  pane.classList.toggle('hidden', !state.reader.open);
+  pane.classList.toggle('wide', state.reader.open && state.reader.wide);
+  if (!state.reader.open) return;
+
+  const d = SAMPLE_DELIVERABLE;
+  const src = d.sources[state.reader.sourceKey] || Object.values(d.sources)[0];
+  const wide = state.reader.wide;
+  const showSummary = wide || state.reader.tab === 'summary';
+  const showEvidence = wide || state.reader.tab === 'evidence';
+
+  const summaryHtml = `
+    <div class="reader-col">
+      <section>
+        <div class="sec-label">事实（点击引用行号立即跳查原文）</div>
+        ${d.facts.map(f => `
+          <button class="fact-btn ${state.reader.activeFactId === f.id ? 'linked' : ''}" data-fact-id="${f.id}" data-cite="${esc(f.citation)}">
+            ${esc(f.text)}<span class="cite-tag">${esc(f.citation)}</span>
+          </button>`).join('')}
+      </section>
+      <section>
+        <div class="sec-label">假设（与事实严格分离）</div>
+        ${d.assumptions.map(a => `<div class="fact-btn" style="cursor:default">${esc(a)}</div>`).join('')}
+      </section>
+      <section>
+        <div class="sec-label">高管建议</div>
+        ${d.recommendations.map(r => `<div class="fact-btn" style="cursor:default;background:var(--accent-tint);border-color:var(--accent-line)">${esc(r)}</div>`).join('')}
+      </section>
+    </div>`;
+
+  const evidenceHtml = `
+    <div class="reader-col">
+      <section>
+        <div class="sec-label" style="color:var(--ok)">${esc(d.verificationHeader)}</div>
+        <div class="cab-card" style="padding:8px 10px">
+          <table class="clean">
+            <tbody>
+              ${d.verificationRows.map(r => `
+                <tr>
+                  <td><strong>${esc(r.label)}</strong></td>
+                  <td class="mono" style="text-align:right;color:var(--ok);font-weight:700">${esc(r.value)}</td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section>
+        <div class="sec-label">${esc(d.scriptTitle)}</div>
+        <pre class="code-pre">${d.scriptLines.map(l => l.highlight ? `<span class="code-hl">${esc(l.text)}</span>` : esc(l.text)).join('\n')}</pre>
+      </section>
+      <section>
+        <div class="sec-label">原文片段：${esc(src.title)}</div>
+        <pre class="code-pre">${src.lines.map(l => {
+          const line = `L${l.no}: ${l.text}`;
+          return l.hl ? `<span class="code-hl">${esc(line)}</span>` : esc(line);
+        }).join('\n')}</pre>
+      </section>
+    </div>`;
+
+  pane.innerHTML = `
+    <div class="reader-head">
+      <div class="cab-row">
+        <strong style="font-size:13.5px">${esc(d.title)}</strong>
+        <span class="tag ok">${esc(d.author)}</span>
+      </div>
+      <div class="cab-row">
+        <button class="btn" id="btnReaderWide">${wide ? '收窄为右栏' : '宽屏双栏对照'}</button>
+        <button class="btn" id="btnReaderClose">关闭</button>
+      </div>
+    </div>
+    ${!wide ? `
+      <div class="reader-tabs" role="tablist">
+        <button class="reader-tab ${state.reader.tab === 'summary' ? 'on' : ''}" data-rtab="summary">核验结论与事实</button>
+        <button class="reader-tab ${state.reader.tab === 'evidence' ? 'on' : ''}" data-rtab="evidence">算术表与原文行号</button>
+      </div>` : ''}
+    <div class="reader-body">
+      ${showSummary ? summaryHtml : ''}
+      ${showEvidence ? evidenceHtml : ''}
+    </div>`;
+
+  document.getElementById('btnReaderWide').onclick = () => { state.reader.wide = !state.reader.wide; render(); };
+  document.getElementById('btnReaderClose').onclick = () => { state.reader.open = false; state.reader.wide = false; render(); };
+  pane.querySelectorAll('[data-rtab]').forEach(btn => {
+    btn.onclick = () => { state.reader.tab = btn.dataset.rtab; render(); };
+  });
+  pane.querySelectorAll('[data-fact-id]').forEach(btn => {
+    btn.onclick = () => {
+      state.reader.activeFactId = btn.dataset.factId;
+      state.reader.sourceKey = btn.dataset.cite;
+      if (!state.reader.wide) state.reader.tab = 'evidence';
+      render();
+      showToast(`已定位并高亮原文 ${btn.dataset.cite}`);
+    };
+  });
+}
+
+function renderModal() {
+  const mount = document.getElementById('modalMount');
+  if (!state.dirPickerOpen) { mount.innerHTML = ''; return; }
+  const isSsh = state.dirPickerMode === 'ssh';
+  mount.innerHTML = `
+    <div class="modal-bg" id="modalBg">
+      <div class="modal">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <strong>${isSsh ? '远端目录浏览（SSH listDirectory 降级）' : '选择工作台目录（原生 pickDirectory）'}</strong>
+          <button class="btn" id="btnTogglePickMode">${isSsh ? '切回桌面原生拾取' : '模拟 SSH 远端降级'}</button>
+        </div>
+        <div style="font-size:12px;color:var(--text-2)">
+          ${isSsh ? '无原生系统弹窗时，自动调用 DSH ctx.uiWorkspace.listDirectory() 列出目录：' : '调用 DSH 原生 ctx.uiWorkspace.pickDirectory() 选择一个干净业务目录：'}
+        </div>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          ${[
+            ['~/Documents/ExecutiveDesk', '干净高管工作台（推荐）', 'ok'],
+            ['/workspace/demo-repo', '代码仓库（含 AGENTS.md，将弹出警告）', 'warn'],
+            ['~/.ssh', '系统凭据目录（将触发硬拒绝）', 'neg'],
+          ].map(([p, label, tone]) => `
+            <button class="btn" style="display:flex;justify-content:space-between;padding:8px 10px" data-pick-path="${esc(p)}">
+              <span class="mono">📁 ${esc(p)}</span>
+              <span class="tag ${tone}">${esc(label)}</span>
+            </button>`).join('')}
+        </div>
+        <div style="display:flex;justify-content:flex-end">
+          <button class="btn" id="btnCloseModal">取消</button>
+        </div>
+      </div>
+    </div>`;
+  document.getElementById('btnCloseModal').onclick = () => { state.dirPickerOpen = false; render(); };
+  document.getElementById('modalBg').onclick = (e) => { if (e.target.id === 'modalBg') { state.dirPickerOpen = false; render(); } };
+  document.getElementById('btnTogglePickMode').onclick = () => { state.dirPickerMode = isSsh ? 'native' : 'ssh'; render(); };
+  mount.querySelectorAll('[data-pick-path]').forEach(btn => {
+    btn.onclick = () => {
+      state.deskInput = btn.dataset.pickPath;
+      state.deskValidation = validateDeskPath(state.deskInput);
+      state.dirPickerOpen = false;
+      render();
+    };
+  });
+}
+
+function render() {
+  document.body.classList.toggle('dark', state.dark);
+  document.body.classList.toggle('xray', state.xray);
+  document.getElementById('btnDark').classList.toggle('on', state.dark);
+  document.getElementById('btnXray').classList.toggle('on', state.xray);
+
+  renderScenarioBar();
+  renderSidebar();
+  const center = document.getElementById('centerStage');
+  if (state.view === 'cabinet') renderCabinetPanel(center);
+  else renderChatStage(center);
+  renderRightPane();
+  renderModal();
+}
+
+// Global shell buttons
+document.getElementById('navCabinet').onclick = () => { state.view = 'cabinet'; state.openMenuSeatId = null; render(); };
+document.getElementById('navNewGeneral').onclick = () => showToast('原生 DSH 按钮：新建普通临时会话（不占幕僚席位，也不受幕僚硬编码影响）');
+document.getElementById('btnDark').onclick = () => { state.dark = !state.dark; render(); };
+document.getElementById('btnXray').onclick = () => { state.xray = !state.xray; render(); };
+document.getElementById('btnReset').onclick = () => {
+  const keepDark = state.dark;
+  const keepXray = state.xray;
+  state = createScenarioState(state.scenarioId);
+  state.dark = keepDark;
+  state.xray = keepXray;
+  render();
+  showToast('已重置当前剧本状态');
+};
+document.addEventListener('click', () => {
+  if (state.openMenuSeatId) { state.openMenuSeatId = null; render(); }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && state.reader.open) { state.reader.open = false; state.reader.wide = false; render(); }
+});
+
+render();
+</script>
+</body>
+</html>
