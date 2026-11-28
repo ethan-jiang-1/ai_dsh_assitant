@@ -1,0 +1,94 @@
+/**
+ * Declarative seat & cabinet manifest contracts (`cabinet.yaml`).
+ *
+ * Runtime rules key exclusively on these structural fields (`preset`, `clearance`, `canDispatch`,
+ * `canConsult`, `authorizedDirs`) — zero hardcoded showcase seat IDs ever enter runtime code.
+ *
+ * @module cabinet-core/roster/types
+ */
+
+/** The three fixed physical capability presets declared in `cordis.patch.yml`. */
+export type CabinetPresetId = 'cabinet-general' | 'cabinet-external' | 'cabinet-sealed'
+
+export const CABINET_PRESET_IDS: readonly CabinetPresetId[] = [
+  'cabinet-general',
+  'cabinet-external',
+  'cabinet-sealed',
+]
+
+/** Static security clearance tiers for Lite-IFC. */
+export type ClearanceLevel = 'internal' | 'confidential'
+
+export const CLEARANCE_LEVELS: readonly ClearanceLevel[] = ['internal', 'confidential']
+
+/** One explicitly authorized external business directory bound to a seat. */
+export interface AuthorizedDir {
+  /** Absolute path to the authorized external directory. */
+  readonly path: string
+  /** Read-only or explicit read-write authorization (WriteApprover only unlocks `read-write`). */
+  readonly mode: 'read' | 'read-write'
+}
+
+/** One declarative advisor seat in `cabinet.yaml`. */
+export interface SeatSpec {
+  /** Stable kebab-case seat identifier (e.g. directory name under `advisors/<id>/`). */
+  readonly id: string
+  /** Human-readable seat display title (locked on the native root session via rename). */
+  readonly displayName: string
+  /** Concise one-line duty summary shown in hover cards and prompt identity. */
+  readonly roleSummary: string
+  /** Physical capability tier preset bound to this seat's root session. */
+  readonly preset: CabinetPresetId
+  /** Maximum data clearance this seat may read or hold. */
+  readonly clearance: ClearanceLevel
+  /** Whether this seat receives the single-hop `cabinet_ask` tool. */
+  readonly canDispatch: boolean
+  /** Target seat IDs this seat is allowed to consult via `cabinet_ask`. */
+  readonly canConsult: readonly string[]
+  /** External business directories explicitly authorized for this seat. */
+  readonly authorizedDirs: readonly AuthorizedDir[]
+  /** Curated skill identifiers preferred by this seat. */
+  readonly skills: readonly string[]
+  /** Single-character or short avatar badge for the native sidebar leading slot. */
+  readonly badge: string
+  /** Hex accent color for the seat badge. */
+  readonly color: string
+  /** Optional human-readable rhythm suggestion copied on safe clone (never live schedules). */
+  readonly suggestedRhythm?: string
+  /** Bound native DSH root session ID, updated atomically on creation and 6-step rotation. */
+  readonly currentSessionId?: string
+  /** When true, the seat stays in the manifest for reference but is skipped at runtime. */
+  readonly disabled?: boolean
+}
+
+/** Root declarative cabinet manifest persisted at `<cabinetHome>/cabinet.yaml`. */
+export interface CabinetManifest {
+  readonly schemaVersion: 1
+  /** Monotonic optimistic concurrency revision incremented on every atomic save. */
+  readonly revision: number
+  /** Active clean desk directory (`<deskDir>`, defaults to `<cabinetHome>/desk`). */
+  readonly deskDir?: string
+  /** Declarative advisor seats in display order. */
+  readonly seats: readonly SeatSpec[]
+}
+
+/** Result of validating a candidate clean desk or data directory path. */
+export interface DeskPathValidation {
+  readonly ok: boolean
+  readonly error?: string
+  readonly errorCode?: 'empty_or_relative' | 'forbidden_root' | 'root_home'
+  readonly canonicalPath?: string
+  readonly warnings: readonly string[]
+  readonly warningCodes?: readonly ('agents_md' | 'git_repo')[]
+}
+
+/** Overrides required/permitted when safely cloning a seat template. */
+export interface CloneSeatOverrides {
+  readonly id: string
+  readonly displayName: string
+  readonly roleSummary?: string
+  readonly badge?: string
+  readonly color?: string
+  readonly preset?: CabinetPresetId
+  readonly clearance?: ClearanceLevel
+}

@@ -1,0 +1,200 @@
+/**
+ * 6-step idempotent session rotation & deskDir migration protocol + camelCase→snake_case schedule
+ * conversion (with near-past `+5s` clamping to prevent `not_future` rejections).
+ *
+ * Pure port-based state machine so the entire 6-step protocol is unit-tested in `cabinet-core`
+ * without any `@deepseek-ai/*` import and invoked directly by `host/roster-bridge.ts`.
+ *
+ * @module cabinet-core/roster/rotation
+ */
+import type { CabinetManifest, SeatSpec } from './types.ts'
+
+/** Minimal DSH schedule record union mirrored without importing `@deepseek-ai/dsh-schedule`. */
+export type ScheduleRecordInput =
+  | { readonly id: string; readonly kind: 'after'; readonly title?: string; readonly prompt: string; readonly afterSeconds: number; readonly scheduledAt: string }
+  | { readonly id: string; readonly kind: 'at'; readonly title?: string; readonly prompt: string; readonly scheduledAt: string }
+  | { readonly id: string; readonly kind: 'every'; readonly title?: string; readonly prompt: string; readonly everySeconds: number; readonly scheduledAt: string }
+  | { readonly id: string; readonly kind: 'daily'; readonly title?: string; readonly prompt: string; readonly time: string; readonly timeZone: string; readonly scheduledAt: string }
+  | { readonly id: string; readonly kind: 'weekly'; readonly title?: string; readonly prompt: string; readonly time: string; readonly timeZone: string; readonly weekdays: readonly number[]; readonly scheduledAt: string }
+  | { readonly id: string; readonly kind: 'cron'; readonly title?: string; readonly prompt: string; readonly expression: string; readonly timeZone: string; readonly scheduledAt: string }
+
+/** Snake-case payload accepted by `ctx.schedule.create(sessionId, payload)`. */
+export type ScheduleCreatePayload =
+  | { readonly title: string; readonly prompt: string; readonly at: string }
+  | { readonly title: string; readonly prompt: string; readonly every_seconds: number }
+  | { readonly title: string; readonly prompt: string; readonly daily: { readonly time: string; readonly time_zone: string } }
+  | { readonly title: string; readonly prompt: string; readonly weekly: { readonly time: string; readonly time_zone: string; readonly weekdays: number[] } }
+  | { readonly title: string; readonly prompt: string; readonly cron: { readonly expression: string; readonly time_zone: string } }
+
+/** One-shot reminders within <= 2s of `now` are clamped forward by 5s so `schedule.create` never throws `not_future`. */
+export const NEAR_PAST_WINDOW_MS = 2_000
+export const NEAR_PAST_CLAMP_OFFSET_MS = 5_000
+
+function normalizeTitle(title: string | undefined, prompt: string): string {
+  const trimmed = (title ?? '').trim()
+  if (trimmed.length > 0) return trimmed.slice(0, 120)
+  const fallback = prompt.trim().replace(/\s+/g, ' ').slice(0, 80)
+  return fallback.length > 0 ? fallback : 'Migrated reminder'
+}
+
+function clampOneShotIso(scheduledAt: string, nowMs: number): string {
+  const parsed = Date.parse(scheduledAt)
+  if (!Number.isFinite(parsed) || parsed <= nowMs + NEAR_PAST_WINDOW_MS) {
+    return new Date(nowMs + NEAR_PAST_CLAMP_OFFSET_MS).toISOString()
+  }
+  return new Date(parsed).toISOString()
+}
+
+/**
+ * Convert any of the 6 stored camelCase schedule records into the exact snake_case request shape
+ * required by `ctx.schedule.create(sessionId, req)`.
+ *
+ * - Always preserves non-empty `title` (Phase 0 Contract #4).
+ * - Converts `after` to absolute `at: record.scheduledAt` so countdowns never reset on migration.
+ * - Clamps near-past / imminent one-shot reminders (`<= now + 2s`) to `now + 5s`.
+ */
+export function toScheduleCreatePayload(record: ScheduleRecordInput, nowMs: number = Date.now()): ScheduleCreatePayload {
+  const title = normalizeTitle(record.title, record.prompt)
+  switch (record.kind) {
+    case 'after':
+    case 'at':
+      return {
+        title,
+        prompt: record.prompt,
+        at: clampOneShotIso(record.scheduledAt, nowMs),
+      }
+    case 'every':
+      return {
+        title,
+        prompt: record.prompt,
+        every_seconds: record.everySeconds,
+      }
+    case 'daily':
+      return {
+        title,
+        prompt: record.prompt,
+        daily: { time: record.time, time_zone: record.timeZone },
+      }
+    case 'weekly':
+      return {
+        title,
+        prompt: record.prompt,
+        weekly: { time: record.time, time_zone: record.timeZone, weekdays: [...record.weekdays] },
+      }
+    case 'cron':
+      return {
+        title,
+        prompt: record.prompt,
+        cron: { expression: record.expression, time_zone: record.timeZone },
+      }
+  }
+}
+
+/** Host adapter ports injected into the 6-step seat rotation state machine. */
+export interface RotationPorts {
+  readonly ensureWorkspace: (targetDeskDir: string) => Promise<{ readonly id: string }>
+  readonly createSession: (req: { readonly workspaceId: string; readonly agentPreset: string }) => Promise<{ readonly sessionId: string }>
+  readonly renameSession: (req: { readonly sessionId: string; readonly title: string }) => Promise<void>
+  readonly pinSession: (sessionId: string) => Promise<void>
+  readonly listSchedules: (sessionId: string) => Promise<readonly ScheduleRecordInput[]>
+  readonly createSchedule: (sessionId: string, payload: ScheduleCreatePayload) => Promise<{ readonly id: string }>
+  readonly deleteSchedule: (req: { readonly sessionId: string; readonly id: string }) => Promise<{ readonly deleted: boolean }>
+  readonly archiveSession: (sessionId: string) => Promise<void>
+  readonly saveManifest: (manifest: CabinetManifest, expectedRevision: number) => Promise<CabinetManifest> | CabinetManifest
+  readonly onBeforeRotate?: (seat: SeatSpec, oldSessionId: string) => Promise<void>
+  readonly now?: () => number
+}
+
+export interface SeatRotationInput {
+  readonly manifest: CabinetManifest
+  readonly seatId: string
+  readonly targetDeskDir: string
+}
+
+export interface SeatRotationOutcome {
+  readonly seatId: string
+  readonly oldSessionId: string | undefined
+  readonly newSessionId: string
+  readonly workspaceId: string
+  readonly migratedScheduleCount: number
+  readonly deletedOldScheduleCount: number
+  readonly manifest: CabinetManifest
+}
+
+/**
+ * Execute the 6-step idempotent session rotation & deskDir relocation protocol:
+ * 1. Consolidate old session (optional) + ensure workspace + create session + lock title via rename;
+ * 2. Pin new session in native workspace sidebar;
+ * 3. List active schedules on old session, convert camelCase→snake_case (+5s clamp), recreate on new session;
+ * 4. Delete migrated schedules from old session (passing `{ sessionId, id }`);
+ * 5. Optimistically save updated `cabinet.yaml` (`deskDir` + seat `currentSessionId`);
+ * 6. Archive old session cleanly (0 active schedules remain).
+ */
+export async function executeSeatRotation(
+  ports: RotationPorts,
+  input: SeatRotationInput,
+): Promise<SeatRotationOutcome> {
+  const seatIndex = input.manifest.seats.findIndex(s => s.id === input.seatId)
+  if (seatIndex === -1) {
+    throw new Error(`executeSeatRotation: unknown seat "${input.seatId}"`)
+  }
+  const seat = input.manifest.seats[seatIndex]!
+  const oldSessionId = seat.currentSessionId
+
+  // Pre-rotation memory consolidation hook (while old session is still alive and unarchived)
+  if (oldSessionId !== undefined && ports.onBeforeRotate !== undefined) {
+    await ports.onBeforeRotate(seat, oldSessionId)
+  }
+
+  // Step 1: workspaceRegistry.create -> sessionController.create({ workspaceId }) -> rename
+  const ws = await ports.ensureWorkspace(input.targetDeskDir)
+  const created = await ports.createSession({ workspaceId: ws.id, agentPreset: seat.preset })
+  const newSessionId = created.sessionId
+  await ports.renameSession({ sessionId: newSessionId, title: seat.displayName })
+
+  // Step 2: pinSession(newId)
+  await ports.pinSession(newSessionId)
+
+  // Step 3 & 4: migrate schedules before touching manifest or archiving old session
+  let migratedScheduleCount = 0
+  let deletedOldScheduleCount = 0
+  if (oldSessionId !== undefined && oldSessionId !== newSessionId) {
+    const oldSchedules = await ports.listSchedules(oldSessionId)
+    const nowMs = ports.now ? ports.now() : Date.now()
+    for (const rec of oldSchedules) {
+      const payload = toScheduleCreatePayload(rec, nowMs)
+      await ports.createSchedule(newSessionId, payload)
+      migratedScheduleCount += 1
+    }
+    for (const rec of oldSchedules) {
+      const res = await ports.deleteSchedule({ sessionId: oldSessionId, id: rec.id })
+      if (res.deleted) deletedOldScheduleCount += 1
+    }
+  }
+
+  // Step 5: optimistic atomic update of cabinet.yaml
+  const nextSeats = input.manifest.seats.map((entry, idx) =>
+    idx === seatIndex ? { ...entry, currentSessionId: newSessionId } : entry,
+  )
+  const nextManifest: CabinetManifest = {
+    ...input.manifest,
+    deskDir: input.targetDeskDir,
+    seats: nextSeats,
+  }
+  const committed = await ports.saveManifest(nextManifest, input.manifest.revision)
+
+  // Step 6: safe archiveSession(oldId) after schedules are deleted and manifest points to newId
+  if (oldSessionId !== undefined && oldSessionId !== newSessionId) {
+    await ports.archiveSession(oldSessionId)
+  }
+
+  return {
+    seatId: seat.id,
+    oldSessionId,
+    newSessionId,
+    workspaceId: ws.id,
+    migratedScheduleCount,
+    deletedOldScheduleCount,
+    manifest: committed,
+  }
+}

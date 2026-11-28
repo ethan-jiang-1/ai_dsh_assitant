@@ -1,0 +1,204 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  NEAR_PAST_CLAMP_OFFSET_MS,
+  RevisionConflictError,
+  cloneSeatSafe,
+  executeSeatRotation,
+  loadCabinetManifest,
+  saveCabinetManifest,
+  toScheduleCreatePayload,
+  validateCabinetManifest,
+  validateDeskDir,
+  type CabinetManifest,
+  type ScheduleRecordInput,
+  type SeatSpec,
+} from 'cabinet-core'
+
+const tmpRoot = process.env.DSH_HOME ?? join(fileURLToPath(new URL('../..', import.meta.url)), 'runtime', 'tmp', 'vitest')
+const temps: string[] = []
+function makeTemp(): string {
+  mkdirSync(tmpRoot, { recursive: true })
+  const d = mkdtempSync(join(tmpRoot, 'roster-'))
+  temps.push(d)
+  return d
+}
+
+afterEach(() => {
+  while (temps.length > 0) {
+    rmSync(temps.pop()!, { recursive: true, force: true })
+  }
+})
+
+const SAMPLE_SEAT: SeatSpec = {
+  id: 'advisor-alpha',
+  displayName: 'Alpha Strategist',
+  roleSummary: 'Leads cross-topic reviews.',
+  preset: 'cabinet-general',
+  clearance: 'confidential',
+  canDispatch: true,
+  canConsult: ['advisor-beta'],
+  authorizedDirs: [{ path: '/tmp/biz', mode: 'read-write' }],
+  skills: ['decision-routing', 'action-plan'],
+  badge: 'A',
+  color: '#2563eb',
+  suggestedRhythm: 'Fridays 17:00 review',
+  currentSessionId: 'sess-alpha-001',
+}
+
+describe('cabinet-core roster store, safe clone & desk validation', () => {
+  it('enforces strict whitelist schema and fails loud on corrupt cabinet.yaml without overwriting', () => {
+    const dir = makeTemp()
+    writeFileSync(join(dir, 'cabinet.yaml'), 'schemaVersion: 1\nrevision: 1\nextraBadField: true\nseats: []\n', 'utf8')
+    const bad = loadCabinetManifest(dir)
+    expect(bad.kind).toBe('corrupt')
+
+    // Refuses to overwrite a corrupt manifest on disk
+    const valid: CabinetManifest = { schemaVersion: 1, revision: 0, seats: [SAMPLE_SEAT] }
+    expect(() => saveCabinetManifest(dir, valid, 0)).toThrow(/corrupt/i)
+
+    // External preset with confidential clearance is rejected by schema
+    const invalidClearance = validateCabinetManifest({
+      schemaVersion: 1,
+      revision: 1,
+      seats: [{ ...SAMPLE_SEAT, id: 'ext', preset: 'cabinet-external', clearance: 'confidential', canDispatch: false }],
+    })
+    expect(invalidClearance.kind).toBe('corrupt')
+  })
+
+  it('commits atomically with optimistic concurrency lock (expectedRevision)', () => {
+    const dir = makeTemp()
+    const initial: CabinetManifest = { schemaVersion: 1, revision: 0, seats: [SAMPLE_SEAT] }
+    const rev1 = saveCabinetManifest(dir, initial, 0)
+    expect(rev1.revision).toBe(1)
+
+    // Stale revision throws RevisionConflictError
+    expect(() => saveCabinetManifest(dir, rev1, 0)).toThrow(RevisionConflictError)
+
+    const rev2 = saveCabinetManifest(dir, { ...rev1, deskDir: join(dir, 'desk-next') }, 1)
+    expect(rev2.revision).toBe(2)
+    const reloaded = loadCabinetManifest(dir)
+    expect(reloaded.kind).toBe('ok')
+    if (reloaded.kind === 'ok') {
+      expect(reloaded.value.revision).toBe(2)
+      expect(reloaded.value.deskDir).toBe(join(dir, 'desk-next'))
+    }
+  })
+
+  it('cloneSeatSafe copies template traits and forcibly strips private session, dirs & dispatch power', () => {
+    const cloned = cloneSeatSafe(SAMPLE_SEAT, {
+      id: 'legal-counsel',
+      displayName: 'Legal Counsel',
+      preset: 'cabinet-sealed',
+      badge: '法',
+      color: '#0891b2',
+    })
+    expect(cloned.id).toBe('legal-counsel')
+    expect(cloned.preset).toBe('cabinet-sealed')
+    expect(cloned.skills).toEqual(['decision-routing', 'action-plan'])
+    expect(cloned.suggestedRhythm).toBe('Fridays 17:00 review')
+    expect(cloned.currentSessionId).toBeUndefined()
+    expect(cloned.authorizedDirs).toEqual([])
+    expect(cloned.canDispatch).toBe(false)
+    expect(cloned.canConsult).toEqual([])
+  })
+
+  it('validateDeskDir rejects forbidden paths and warns on engineering AGENTS.md / .git', () => {
+    const root = makeTemp()
+    const dshHome = join(root, 'dsh')
+    const userHome = join(root, 'home')
+    const pkgDir = join(root, 'pkg')
+    const engDir = join(root, 'eng-repo')
+    const cleanDir = join(root, 'clean-desk')
+    for (const d of [dshHome, join(dshHome, 'sessions'), join(userHome, '.ssh'), pkgDir, engDir, cleanDir]) {
+      mkdirSync(d, { recursive: true })
+    }
+    writeFileSync(join(engDir, 'AGENTS.md'), '# repo instructions\n', 'utf8')
+    mkdirSync(join(engDir, '.git'), { recursive: true })
+
+    const ctx = { dshHome, userHome, packageDir: pkgDir }
+    expect(validateDeskDir(join(dshHome, 'sessions'), ctx).ok).toBe(false)
+    expect(validateDeskDir(join(userHome, '.ssh'), ctx).ok).toBe(false)
+    // Leading `~` expands against userHome so ~/.ssh hits the real forbidden_root guard
+    const tildeSsh = validateDeskDir('~/.ssh', ctx)
+    expect(tildeSsh.ok).toBe(false)
+    expect(tildeSsh.errorCode).toBe('forbidden_root')
+    expect(validateDeskDir('~', ctx).errorCode).toBe('root_home')
+    expect(validateDeskDir(pkgDir, ctx).ok).toBe(false)
+    expect(validateDeskDir(userHome, ctx).ok).toBe(false)
+
+    const engCheck = validateDeskDir(engDir, ctx)
+    expect(engCheck.ok).toBe(true)
+    expect(engCheck.warnings.length).toBe(2)
+    expect(engCheck.warningCodes).toEqual(['agents_md', 'git_repo'])
+
+    const cleanCheck = validateDeskDir(cleanDir, ctx)
+    expect(cleanCheck.ok).toBe(true)
+    expect(cleanCheck.warnings).toEqual([])
+  })
+})
+
+describe('cabinet-core 6-step rotation & schedule camelCase→snake_case conversion', () => {
+  it('converts all 6 schedule kinds and clamps near-past one-shots (+5s) to prevent not_future', () => {
+    const now = Date.parse('2026-11-28T08:00:00.000Z')
+    const records: ScheduleRecordInput[] = [
+      { id: 's1', kind: 'after', title: 'Imminent', prompt: 'Ping', afterSeconds: 10, scheduledAt: '2026-11-28T08:00:01.000Z' },
+      { id: 's2', kind: 'at', title: 'Future', prompt: 'Board', scheduledAt: '2026-11-28T09:00:00.000Z' },
+      { id: 's3', kind: 'every', title: 'Interval', prompt: 'Check', everySeconds: 300, scheduledAt: '2026-11-28T08:05:00.000Z' },
+      { id: 's4', kind: 'daily', title: 'Morning', prompt: 'Brief', time: '08:30:00.000', timeZone: 'Asia/Shanghai', scheduledAt: '2026-11-29T00:30:00.000Z' },
+      { id: 's5', kind: 'weekly', title: 'Weekly', prompt: 'Review', time: '17:00:00.000', timeZone: 'Asia/Shanghai', weekdays: [5], scheduledAt: '2026-12-04T09:00:00.000Z' },
+      { id: 's6', kind: 'cron', title: 'Monthly', prompt: 'Close', expression: '0 9 1 * *', timeZone: 'Asia/Shanghai', scheduledAt: '2026-12-01T01:00:00.000Z' },
+    ]
+    const converted = records.map(r => toScheduleCreatePayload(r, now))
+    expect(converted[0]).toEqual({ title: 'Imminent', prompt: 'Ping', at: new Date(now + NEAR_PAST_CLAMP_OFFSET_MS).toISOString() })
+    expect(converted[1]).toEqual({ title: 'Future', prompt: 'Board', at: '2026-11-28T09:00:00.000Z' })
+    expect(converted[2]).toEqual({ title: 'Interval', prompt: 'Check', every_seconds: 300 })
+    expect(converted[3]).toEqual({ title: 'Morning', prompt: 'Brief', daily: { time: '08:30:00.000', time_zone: 'Asia/Shanghai' } })
+    expect(converted[4]).toEqual({ title: 'Weekly', prompt: 'Review', weekly: { time: '17:00:00.000', time_zone: 'Asia/Shanghai', weekdays: [5] } })
+    expect(converted[5]).toEqual({ title: 'Monthly', prompt: 'Close', cron: { expression: '0 9 1 * *', time_zone: 'Asia/Shanghai' } })
+  })
+
+  it('executes all 6 steps in strict order: consolidate → create/rename → pin → migrate → delete({sessionId,id}) → save → archive', async () => {
+    const trace: string[] = []
+    const manifest: CabinetManifest = { schemaVersion: 1, revision: 3, seats: [SAMPLE_SEAT] }
+
+    const outcome = await executeSeatRotation(
+      {
+        onBeforeRotate: async (_seat, oldId) => { trace.push(`consolidate:${oldId}`) },
+        ensureWorkspace: async (dir) => { trace.push(`ws:${dir}`); return { id: 'ws-new' } },
+        createSession: async ({ workspaceId, agentPreset }) => { trace.push(`create:${workspaceId}:${agentPreset}`); return { sessionId: 'sess-new-002' } },
+        renameSession: async ({ sessionId, title }) => { trace.push(`rename:${sessionId}:${title}`) },
+        pinSession: async (sid) => { trace.push(`pin:${sid}`) },
+        listSchedules: async (sid) => {
+          trace.push(`listSched:${sid}`)
+          return [{ id: 'sch-1', kind: 'daily', title: 'Daily', prompt: 'Brief', time: '08:30:00', timeZone: 'Asia/Shanghai', scheduledAt: '2026-11-29T00:30:00Z' }]
+        },
+        createSchedule: async (sid, payload) => { trace.push(`createSched:${sid}:${payload.title}`); return { id: 'sch-2' } },
+        deleteSchedule: async ({ sessionId, id }) => { trace.push(`delSched:${sessionId}:${id}`); return { deleted: true } },
+        saveManifest: (next, expectedRev) => { trace.push(`save:rev${expectedRev}->${next.seats[0]?.currentSessionId}`); return { ...next, revision: expectedRev + 1 } },
+        archiveSession: async (sid) => { trace.push(`archive:${sid}`) },
+      },
+      { manifest, seatId: 'advisor-alpha', targetDeskDir: '/desk/relocated' },
+    )
+
+    expect(outcome.oldSessionId).toBe('sess-alpha-001')
+    expect(outcome.newSessionId).toBe('sess-new-002')
+    expect(outcome.migratedScheduleCount).toBe(1)
+    expect(outcome.deletedOldScheduleCount).toBe(1)
+    expect(outcome.manifest.revision).toBe(4)
+    expect(trace).toEqual([
+      'consolidate:sess-alpha-001',
+      'ws:/desk/relocated',
+      'create:ws-new:cabinet-general',
+      'rename:sess-new-002:Alpha Strategist',
+      'pin:sess-new-002',
+      'listSched:sess-alpha-001',
+      'createSched:sess-new-002:Daily',
+      'delSched:sess-alpha-001:sch-1',
+      'save:rev3->sess-new-002',
+      'archive:sess-alpha-001',
+    ])
+  })
+})

@@ -1,0 +1,374 @@
+/**
+ * Strict declarative manifest store (`cabinet.yaml`), optimistic concurrency lock, safe seat
+ * cloning, and clean desk path validation.
+ *
+ * Fail-loud discipline: a corrupt or schema-invalid `cabinet.yaml` ALWAYS returns `corrupt` and
+ * is NEVER silently overwritten with an empty table.
+ *
+ * @module cabinet-core/roster/store
+ */
+import { existsSync, realpathSync } from 'node:fs'
+import { isAbsolute, join, resolve, sep } from 'node:path'
+import { stringify as stringifyYaml } from 'yaml'
+import { atomicWriteFileSync } from '../safety/atomic-write.ts'
+import { SafeBoundaryFs } from '../safety/fs.ts'
+import { asRelativePath } from '../safety/paths.ts'
+import { corrupt, ok, type ReadResult } from '../safety/result.ts'
+import {
+  CABINET_PRESET_IDS,
+  CLEARANCE_LEVELS,
+  type AuthorizedDir,
+  type CabinetManifest,
+  type CabinetPresetId,
+  type ClearanceLevel,
+  type CloneSeatOverrides,
+  type DeskPathValidation,
+  type SeatSpec,
+} from './types.ts'
+
+export const CABINET_MANIFEST_FILE = 'cabinet.yaml'
+
+const SEAT_ID_RE = /^[a-z0-9][a-z0-9-]{0,47}$/
+const MANIFEST_KEYS = new Set(['schemaVersion', 'revision', 'deskDir', 'seats'])
+const SEAT_KEYS = new Set([
+  'id',
+  'displayName',
+  'roleSummary',
+  'preset',
+  'clearance',
+  'canDispatch',
+  'canConsult',
+  'authorizedDirs',
+  'skills',
+  'badge',
+  'color',
+  'suggestedRhythm',
+  'currentSessionId',
+  'disabled',
+])
+const AUTH_DIR_KEYS = new Set(['path', 'mode'])
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function unknownKeys(record: Record<string, unknown>, allowed: ReadonlySet<string>): string[] {
+  return Object.keys(record).filter(key => !allowed.has(key))
+}
+
+function validateAuthorizedDirs(raw: unknown, label: string): ReadResult<readonly AuthorizedDir[]> {
+  if (raw === undefined) return ok([])
+  if (!Array.isArray(raw)) return corrupt(`${label}.authorizedDirs must be an array`)
+  const out: AuthorizedDir[] = []
+  for (let i = 0; i < raw.length; i += 1) {
+    const entry = raw[i]
+    if (!isPlainRecord(entry)) return corrupt(`${label}.authorizedDirs[${i}] must be a mapping`)
+    const extra = unknownKeys(entry, AUTH_DIR_KEYS)
+    if (extra.length > 0) return corrupt(`${label}.authorizedDirs[${i}] has unknown field(s): ${extra.join(', ')}`)
+    if (typeof entry.path !== 'string' || entry.path.trim() === '' || !isAbsolute(entry.path)) {
+      return corrupt(`${label}.authorizedDirs[${i}].path must be a non-empty absolute path`)
+    }
+    if (entry.mode !== 'read' && entry.mode !== 'read-write') {
+      return corrupt(`${label}.authorizedDirs[${i}].mode must be "read" or "read-write"`)
+    }
+    out.push({ path: resolve(entry.path), mode: entry.mode })
+  }
+  return ok(out)
+}
+
+function validateStringList(raw: unknown, field: string): ReadResult<readonly string[]> {
+  if (raw === undefined) return ok([])
+  if (!Array.isArray(raw)) return corrupt(`${field} must be an array of strings`)
+  const out: string[] = []
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i]
+    if (typeof item !== 'string' || item.trim() === '') {
+      return corrupt(`${field}[${i}] must be a non-empty string`)
+    }
+    out.push(item.trim())
+  }
+  return ok(out)
+}
+
+/** Validate a decoded YAML value against the strict `CabinetManifest` whitelist schema. */
+export function validateCabinetManifest(raw: unknown): ReadResult<CabinetManifest> {
+  if (!isPlainRecord(raw)) return corrupt('cabinet.yaml root must be a YAML mapping')
+  const extraTop = unknownKeys(raw, MANIFEST_KEYS)
+  if (extraTop.length > 0) return corrupt(`cabinet.yaml contains unknown root key(s): ${extraTop.join(', ')}`)
+  if (raw.schemaVersion !== 1) return corrupt(`cabinet.yaml schemaVersion must be 1 (got ${String(raw.schemaVersion)})`)
+  if (typeof raw.revision !== 'number' || !Number.isSafeInteger(raw.revision) || raw.revision < 0) {
+    return corrupt('cabinet.yaml revision must be a non-negative safe integer')
+  }
+  if (raw.deskDir !== undefined && (typeof raw.deskDir !== 'string' || raw.deskDir.trim() === '' || !isAbsolute(raw.deskDir))) {
+    return corrupt('cabinet.yaml deskDir must be an absolute path when specified')
+  }
+  if (!Array.isArray(raw.seats)) return corrupt('cabinet.yaml seats must be a sequence')
+
+  const seats: SeatSpec[] = []
+  const seenIds = new Set<string>()
+  for (let i = 0; i < raw.seats.length; i += 1) {
+    const row = raw.seats[i]
+    const label = `cabinet.yaml seats[${i}]`
+    if (!isPlainRecord(row)) return corrupt(`${label} must be a mapping`)
+    const extraSeat = unknownKeys(row, SEAT_KEYS)
+    if (extraSeat.length > 0) return corrupt(`${label} has unknown key(s): ${extraSeat.join(', ')}`)
+    if (typeof row.id !== 'string' || !SEAT_ID_RE.test(row.id)) {
+      return corrupt(`${label}.id must match ${String(SEAT_ID_RE)}`)
+    }
+    if (seenIds.has(row.id)) return corrupt(`${label}.id "${row.id}" is duplicated`)
+    seenIds.add(row.id)
+
+    if (typeof row.displayName !== 'string' || row.displayName.trim() === '') {
+      return corrupt(`${label}.displayName must be a non-empty string`)
+    }
+    if (typeof row.roleSummary !== 'string' || row.roleSummary.trim() === '') {
+      return corrupt(`${label}.roleSummary must be a non-empty string`)
+    }
+    if (typeof row.preset !== 'string' || !CABINET_PRESET_IDS.includes(row.preset as CabinetPresetId)) {
+      return corrupt(`${label}.preset must be one of ${CABINET_PRESET_IDS.join(', ')}`)
+    }
+    if (typeof row.clearance !== 'string' || !CLEARANCE_LEVELS.includes(row.clearance as ClearanceLevel)) {
+      return corrupt(`${label}.clearance must be one of ${CLEARANCE_LEVELS.join(', ')}`)
+    }
+    if (row.preset === 'cabinet-external' && row.clearance === 'confidential') {
+      return corrupt(`${label}: external-tier preset cannot hold confidential clearance`)
+    }
+    if (typeof row.canDispatch !== 'boolean') {
+      return corrupt(`${label}.canDispatch must be a boolean`)
+    }
+    if (row.canDispatch && row.preset !== 'cabinet-general') {
+      return corrupt(`${label}: only cabinet-general seats may enable canDispatch`)
+    }
+
+    const canConsult = validateStringList(row.canConsult, `${label}.canConsult`)
+    if (canConsult.kind !== 'ok') return canConsult
+    const skills = validateStringList(row.skills, `${label}.skills`)
+    if (skills.kind !== 'ok') return skills
+    const authDirs = validateAuthorizedDirs(row.authorizedDirs, label)
+    if (authDirs.kind !== 'ok') return authDirs
+
+    if (typeof row.badge !== 'string' || row.badge.trim() === '') {
+      return corrupt(`${label}.badge must be a non-empty string`)
+    }
+    if (typeof row.color !== 'string' || !/^#[0-9a-fA-F]{3,8}$/.test(row.color)) {
+      return corrupt(`${label}.color must be a hex color string`)
+    }
+    if (row.suggestedRhythm !== undefined && typeof row.suggestedRhythm !== 'string') {
+      return corrupt(`${label}.suggestedRhythm must be a string when present`)
+    }
+    if (row.currentSessionId !== undefined && (typeof row.currentSessionId !== 'string' || row.currentSessionId.trim() === '')) {
+      return corrupt(`${label}.currentSessionId must be a non-empty string when present`)
+    }
+    if (row.disabled !== undefined && typeof row.disabled !== 'boolean') {
+      return corrupt(`${label}.disabled must be a boolean when present`)
+    }
+
+    seats.push({
+      id: row.id,
+      displayName: row.displayName.trim(),
+      roleSummary: row.roleSummary.trim(),
+      preset: row.preset as CabinetPresetId,
+      clearance: row.clearance as ClearanceLevel,
+      canDispatch: row.canDispatch,
+      canConsult: canConsult.value,
+      authorizedDirs: authDirs.value,
+      skills: skills.value,
+      badge: row.badge.trim(),
+      color: row.color,
+      ...(row.suggestedRhythm !== undefined ? { suggestedRhythm: row.suggestedRhythm } : {}),
+      ...(row.currentSessionId !== undefined ? { currentSessionId: row.currentSessionId.trim() } : {}),
+      ...(row.disabled !== undefined ? { disabled: row.disabled } : {}),
+    })
+  }
+
+  return ok({
+    schemaVersion: 1,
+    revision: raw.revision,
+    ...(raw.deskDir !== undefined ? { deskDir: resolve(raw.deskDir) } : {}),
+    seats,
+  })
+}
+
+/** Load and strictly validate `<dataDir>/cabinet.yaml`. Never silently defaults corrupt data. */
+export function loadCabinetManifest(dataDir: string): ReadResult<CabinetManifest> {
+  const opened = SafeBoundaryFs.open({ root: dataDir, label: 'cabinet data directory' })
+  if (opened.kind !== 'ok') return opened
+  const rel = asRelativePath(CABINET_MANIFEST_FILE)
+  if (rel.kind !== 'ok') return rel
+  const parsed = opened.value.readYaml<unknown>(rel.value, (v): v is unknown => v !== undefined)
+  if (parsed.kind !== 'ok') return parsed
+  return validateCabinetManifest(parsed.value)
+}
+
+export class RevisionConflictError extends Error {
+  constructor(readonly expected: number, readonly actual: number) {
+    super(`cabinet.yaml revision conflict: expected ${expected}, found ${actual}`)
+    this.name = 'RevisionConflictError'
+  }
+}
+
+/**
+ * Atomically persist `<dataDir>/cabinet.yaml` guarded by optimistic concurrency (`expectedRevision`).
+ * Increments `revision` by 1 on commit. Refuses to overwrite a corrupt manifest on disk.
+ */
+export function saveCabinetManifest(
+  dataDir: string,
+  nextManifest: CabinetManifest,
+  expectedRevision: number,
+): CabinetManifest {
+  const validated = validateCabinetManifest(nextManifest)
+  if (validated.kind !== 'ok') {
+    throw new Error(`refusing to write invalid cabinet.yaml: ${validated.kind === 'corrupt' ? validated.reason : validated.kind}`)
+  }
+  const existing = loadCabinetManifest(dataDir)
+  if (existing.kind === 'corrupt') {
+    throw new Error(`refusing to overwrite corrupt cabinet.yaml: ${existing.reason}`)
+  }
+  if (existing.kind === 'ok' && existing.value.revision !== expectedRevision) {
+    throw new RevisionConflictError(expectedRevision, existing.value.revision)
+  }
+  if (existing.kind === 'absent' && expectedRevision !== 0) {
+    throw new RevisionConflictError(expectedRevision, 0)
+  }
+
+  const committed: CabinetManifest = {
+    ...validated.value,
+    revision: expectedRevision + 1,
+  }
+  const serialized = `# Declarative desktop cabinet roster (V2 — human-editable; upgrades never overwrite).\n${stringifyYaml(committed)}`
+  atomicWriteFileSync(join(resolve(dataDir), CABINET_MANIFEST_FILE), serialized)
+  return committed
+}
+
+/**
+ * Safely clone a seat template: copies ONLY declarative persona/template fields (`preset`,
+ * `clearance`, `roleSummary`, `skills`, `suggestedRhythm`, `badge`, `color`) and FORCIBLY STRIPS
+ * private session bindings, authorized business directories, delegation authority, and runtime state.
+ */
+export function cloneSeatSafe(source: SeatSpec, overrides: CloneSeatOverrides): SeatSpec {
+  const id = overrides.id.trim()
+  if (!SEAT_ID_RE.test(id)) {
+    throw new Error(`cloneSeatSafe: invalid seat id "${id}" (must match ${String(SEAT_ID_RE)})`)
+  }
+  const displayName = overrides.displayName.trim()
+  if (displayName === '') {
+    throw new Error('cloneSeatSafe: displayName must be non-empty')
+  }
+  const preset = overrides.preset ?? source.preset
+  const clearance: ClearanceLevel = preset === 'cabinet-external'
+    ? 'internal'
+    : (overrides.clearance ?? source.clearance)
+
+  return {
+    id,
+    displayName,
+    roleSummary: (overrides.roleSummary ?? source.roleSummary).trim(),
+    preset,
+    clearance,
+    canDispatch: false,
+    canConsult: [],
+    authorizedDirs: [],
+    skills: [...source.skills],
+    badge: (overrides.badge ?? source.badge).trim(),
+    color: overrides.color ?? source.color,
+    ...(source.suggestedRhythm !== undefined ? { suggestedRhythm: source.suggestedRhythm } : {}),
+  }
+}
+
+function canonicalOrResolved(inputPath: string): string {
+  const abs = resolve(inputPath)
+  try {
+    return realpathSync.native(abs)
+  } catch {
+    return abs
+  }
+}
+
+function isSameOrInside(target: string, root: string): boolean {
+  const normalizedRoot = root.endsWith(sep) ? root.slice(0, -1) : root
+  return target === normalizedRoot || target.startsWith(`${normalizedRoot}${sep}`)
+}
+
+export interface ValidateDeskDirContext {
+  readonly dshHome: string
+  readonly userHome: string
+  readonly packageDir?: string
+}
+
+export function expandHomePrefix(rawPath: string, userHome: string): string {
+  const trimmed = rawPath.trim()
+  if (trimmed === '~') return userHome
+  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
+    return join(userHome, trimmed.slice(2))
+  }
+  return trimmed
+}
+
+/**
+ * Validate a user-chosen clean desk directory:
+ * - Expands leading `~` against `ctx.userHome`, then hard-refuses relative paths, plugin source dir,
+ *   `<dshHome>/sessions`, and credential directories.
+ * - Emits gentle non-blocking warnings when the directory contains engineering `AGENTS.md` or `.git`.
+ */
+export function validateDeskDir(candidatePath: string, ctx: ValidateDeskDirContext): DeskPathValidation {
+  const expanded = expandHomePrefix(candidatePath, ctx.userHome)
+  if (expanded === '' || !isAbsolute(expanded)) {
+    return {
+      ok: false,
+      errorCode: 'empty_or_relative',
+      error: 'Desk directory path must be a non-empty absolute path.',
+      warnings: [],
+    }
+  }
+  const canonical = canonicalOrResolved(expanded)
+  const dshHome = canonicalOrResolved(ctx.dshHome)
+  const userHome = canonicalOrResolved(ctx.userHome)
+
+  if (canonical === userHome || canonical === dshHome) {
+    return {
+      ok: false,
+      errorCode: 'root_home',
+      error: `Desk directory cannot be the root home directory "${canonical}". Choose a dedicated subdirectory.`,
+      warnings: [],
+    }
+  }
+
+  const forbiddenRoots: Array<{ root: string; label: string }> = [
+    { root: join(dshHome, 'sessions'), label: 'DSH sessions directory' },
+    { root: join(userHome, '.ssh'), label: 'SSH credentials directory (~/.ssh)' },
+    { root: join(userHome, '.aws'), label: 'AWS credentials directory (~/.aws)' },
+    { root: join(userHome, '.gnupg'), label: 'GPG credentials directory (~/.gnupg)' },
+  ]
+  if (ctx.packageDir !== undefined) {
+    forbiddenRoots.push({ root: canonicalOrResolved(ctx.packageDir), label: 'plugin package directory' })
+  }
+
+  for (const { root, label } of forbiddenRoots) {
+    if (isSameOrInside(canonical, root) || isSameOrInside(root, canonical)) {
+      return {
+        ok: false,
+        errorCode: 'forbidden_root',
+        error: `Desk directory "${candidatePath}" conflicts with forbidden ${label}. Choose a dedicated clean directory.`,
+        warnings: [],
+      }
+    }
+  }
+
+  const warnings: string[] = []
+  const warningCodes: ('agents_md' | 'git_repo')[] = []
+  if (existsSync(join(canonical, 'AGENTS.md'))) {
+    warningCodes.push('agents_md')
+    warnings.push('Selected directory contains AGENTS.md — engineering repository instructions may bleed into executive advisors.')
+  }
+  if (existsSync(join(canonical, '.git'))) {
+    warningCodes.push('git_repo')
+    warnings.push('Selected directory is a Git repository (.git detected) — consider using a clean subfolder for executive desk work.')
+  }
+
+  return {
+    ok: true,
+    canonicalPath: canonical,
+    warnings,
+    ...(warningCodes.length > 0 ? { warningCodes } : {}),
+  }
+}
