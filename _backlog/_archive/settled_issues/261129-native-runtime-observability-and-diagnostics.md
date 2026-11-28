@@ -1,19 +1,19 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-11-29
 ---
 
 # 推敲：DSH 原生兼容运行态留痕补齐与多席现场还原诊断探针体系
 
-> 立卡：2026-11-29 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：否 ｜ 授权：2026-11-29 用户以 `/goal` 授权按推荐默认（Q1-A / Q2-A / Q3-A）落地
+> 立卡：2026-11-29 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：implemented（[2026-11-29-native-runtime-observability-and-diagnostics.md](../../../notes/implemented/2026-11-29-native-runtime-observability-and-diagnostics.md)） ｜ 审查：agent（PASS，0 blockers） ｜ 可关闭：是 ｜ 结案：2026-11-29 ｜ 授权：2026-11-29 用户以 `/goal` 授权按推荐默认（Q1-A / Q2-A / Q3-A）落地
 
 **问题与期望结果：** 当前 `dsh-smart-assistant`（V3 前台唯一主理人 + 后台异步隔离幕僚室）已落地 `AsyncDispatchCoordinator`、动态 `confidentialRead` Lite-IFC、来源分轨活记忆、`inbox-watcher` 与 `reasoningEffort: 'low'` 覆写等复杂运行态控制面，但运行期可观测性几乎盲飞：全仓现有 **11 处 `ctx.logger.warn(...)` 全被 Cordis 默认 `INFO(1)` 阈值静默吞掉**，既无落盘宿主日志也无会话内决策留痕；事后排查或还原用户现场（如某次连灌 3 单谁卡审批、主理人是否真降档、B8 提示头是否漂移破缓存、为什么某次外联没弹或误弹 IFC 审批、记忆为何入待审）仍需手写一次性脚本解包翻找。期望参考同源项目 `ai_dsh_company` 已验证的原生可观测模式（`ai_dsh_company/_backlog/_archive/settled_issues/2026-11-28-runtime-logging-and-diagnostic-probes.md`），在**绝对不碰 `vendor/dsh/`、100% 复用 DSH 原生扩展机制、不建第二事实源**的前提下，补齐适配本仓「1 席 = 1 原生根会话 + 跨根异步派单」架构的三层原生留痕、现场自检命令、开发态原生观测直通车与一键离线多席诊断/现场还原探针。
 
-**当前情况：** 已完成本仓 `vendor/dsh`（钉在 `dsh-v0.2.1-rc.5`）与 `packages/dsh-smart-assistant/src/host/` 源码核验，确认所有 DSH 原生扩展点均就绪且零阻塞：`Cordis LoggerLevel`（`ERROR=0, INFO=1, WARN=2, DEBUG=3`）、`@deepseek-ai/dsh-session` 公开导出 `appendPluginRecord` / `pluginRecordOf`、`@deepseek-ai/dsh-commands` 原生斜杠命令与 `command/run`↔`command/done`、`@deepseek-ai/dsh-experimental-inspector-profile`（`experimental-inspector` + `session-inspector`）、`dsh-client-ui-trajectory`、`dsh-session-stats` 及 `/export` 导出能力。
+**当前情况：** 切片 O1–O3 全部落地并经独立只读盲审复核（`PASS, 0 blockers`），正式实现笔记已沉淀至 [2026-11-29-native-runtime-observability-and-diagnostics.md](../../../notes/implemented/2026-11-29-native-runtime-observability-and-diagnostics.md)，本卡按关闭条件结案归档。
 
-**未决问题：** 需用户拍板 3 项边界选择（见下方 `## 已知与未决`）：① 是否同步把前端客户端未捕获报错/Dock 请求失败经轻量端点回传到 `cabinet-host.log`（或仅先落 Host 三层留痕）；② `/cabinet-diagnostics` 自检命令的输出语言策略（中英双语跟随 locale vs 纯英文）；③ 离线诊断探针默认入口形态（`pnpm diagnose` 支持单会话 + `--cabinet` 跨席联邦视图）。
+**未决问题：** 无（Q1-A / Q2-A / Q3-A 全部按授权落地并实跑验收通过）。
 
-**下一步：** 待用户拍板后本卡翻 `待落地`，按 3 个垂直切片（`O1` Host 原生三层留痕 + `/cabinet-diagnostics` → `O2` Dev 原生观测直通车 `debug.overlay.yml` → `O3` 离线多席现场还原探针 `pnpm diagnose --cabinet`）逐片实施验收。
+**下一步：** 已结案归档；后续若需前端客户端错误回传或扩充更多 `plugin:cabinet/lifecycle` 埋点可按新卡迭代。
 
 ---
 
@@ -23,7 +23,7 @@ opened: 2026-11-29
 
 1. **Cordis `WARN` 黑洞在本仓已真实存在**：
    - `vendor/dsh/vendor/cordis/src/logger.ts` 定义 `LoggerLevel { ERROR = 0, INFO = 1, WARN = 2, DEBUG = 3 }`，过滤条件 `if (targetLevel < level) continue`；内建 `ctx.logger.buffer` 默认 `targetLevel = INFO (1)`，而 `app-boot` 的 `levels: { default: 2 }` exporter 在 `boot()` 结束时即 dispose；
-   - 本仓 [brain-hooks.ts](../../packages/dsh-smart-assistant/src/host/brain-hooks.ts#L351)、[cabinet-routes.ts](../../packages/dsh-smart-assistant/src/host/cabinet-routes.ts#L136)、[roster-bridge.ts](../../packages/dsh-smart-assistant/src/host/roster-bridge.ts#L127) 共 **11 处 `ctx.logger.warn(...)`** 在运行期全部静默丢失，且无常驻轮转日志落盘。
+   - 本仓 [brain-hooks.ts](../../../packages/dsh-smart-assistant/src/host/brain-hooks.ts#L351)、[cabinet-routes.ts](../../../packages/dsh-smart-assistant/src/host/cabinet-routes.ts#L136)、[roster-bridge.ts](../../../packages/dsh-smart-assistant/src/host/roster-bridge.ts#L127) 共 **11 处 `ctx.logger.warn(...)`** 在运行期全部静默丢失，且无常驻轮转日志落盘。
 2. **本仓 `vendor/dsh` 原生可观测能力 100% 就绪（零需改上游）**：
    - **插件会话留痕**：`vendor/dsh/packages/core/session/src/index.ts#L492-L512` 公开导出 `appendPluginRecord(session, 'plugin:cabinet/...', data)` 与 `pluginRecordOf(event)`，写入 `ignorable: true` 纯 log-only 记录——**零模型可见、零 KV Cache 影响**，自动随 `/export` ZIP 与原生 **Session Inspector** 流转；
    - **命令原生审计**：`@deepseek-ai/dsh-commands` 自动落盘 `command/run` + `command/done`（带 `commandId`、入参、耗时与成败）；
@@ -112,3 +112,10 @@ opened: 2026-11-29
 - 用户完成 Q1–Q3 拍板并授权后，切片 `O1`–`O3` 全部落地、通过红→绿单测、真实 dev 会话诊断验证及 `pnpm check` / `pnpm release-smoke`；
 - 同步更新 `docs/testing.md`（或运维排障指南）并在 `notes/implemented/` 产出原生可观测与多席诊断实现 Note；
 - 完成 `审查：agent` 后翻 `status: 已结` / `可关闭：是` 并 `git mv` 归档至 `_backlog/_archive/settled_issues/`。
+
+## 落地证据（2026-11-29 结案）
+
+- **代码提交**：`b94b5f3`（O1–O3 主实现）、`c4a8fc3`（`start.sh` 裸 `--` 透传修复 + RFC 8878 多帧 Zstandard 解码）、`4a249de`（真实 DSH v4 `request/header` + `system/message` 对齐、Skippable Frame 与损坏尾帧容错、按轮防误报、`encodeBucketDir` 对齐 `projectKey` 与 `write-budget-ask` trace）。
+- **单测与门禁**：`tests/host/observability.spec.ts`（3/3）与 `tests/host/session-diagnose.spec.ts`（3/3）全绿；`pnpm check`（`typecheck` 0 错、`test` 17 套件 / 91 通过、`verify` 17/17 通过，Gate 5 `vendor/dsh` 0 改动）、`pnpm export-dist`（14/14）与 `pnpm release-smoke`（8/8）全绿。
+- **真机与盲审**：隔离 `dev` Web + `debug.overlay.yml` CDP 实证 `+` 面板注册 `/cabinet-diagnostics`，`pnpm diagnose --cabinet` 解包真机多帧 `.v4.jsonl.zstd` 准确还原 `turns=1 steps=1 hdrs=1 effort=low` 与原生 `plugin:cabinet/effort-override`；独立只读盲审复核裁决 **PASS (0 blockers)**。
+- **正式实现笔记**：[2026-11-29-native-runtime-observability-and-diagnostics.md](../../../notes/implemented/2026-11-29-native-runtime-observability-and-diagnostics.md)。

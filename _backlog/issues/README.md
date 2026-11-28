@@ -7,8 +7,6 @@
 | 卡 | 状态 | 一句话 |
 |---|---|---|
 | [261128-v3-personal-agent-progressive-cabinet-plan.md](261128-v3-personal-agent-progressive-cabinet-plan.md) | 待落地 | V3 Personal Agent 总落地收口卡（S0–S5）：前台唯一主理人、DSH 异步并行回流、动态 IFC/活记忆、活收件箱与 `<1,000` 行原生渐进幕僚室 |
-| [261129-v3-quick-chat-and-first-mile-ux.md](261129-v3-quick-chat-and-first-mile-ux.md) | 待落地 | V3 快速对话、首屏 Hero 与「+ 新会话」流向体验收口（含 BUG-090–093 与 `<1,000` 行客户端预算裁决） |
-| [261129-native-runtime-observability-and-diagnostics.md](261129-native-runtime-observability-and-diagnostics.md) | 待落地 | DSH 原生兼容运行态三层留痕、`/cabinet-diagnostics` 自检、dev 观测直通车与 `pnpm diagnose --cabinet` 多席现场还原探针 |
 
 ## 写一张卡
 
