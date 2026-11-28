@@ -1,7 +1,7 @@
 ---
 name: management-breakdown
 description: How to break a complex business problem into layers that a principal can act on — observed facts, testable cause hypotheses, decision criteria from each lens, then actions. Load before answering any "help me think through / what should we do about X" business question.
-whenToUse: The principal brings a messy business problem (sales dropped, margin squeezed, a bid to evaluate) and needs it taken apart, not answered whole. Not for factual lookups with a single answer.
+whenToUse: The principal brings a messy business problem with concrete context or explicitly asks for a structured breakdown. Do NOT load for casual remarks, personal errands, or one-sentence gut-checks with zero data — answer briefly in chat first.
 ---
 
 # Management breakdown

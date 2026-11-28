@@ -55,7 +55,7 @@ opened: 2026-11-28
 
 | 切片 | 主题 | 状态 | 核心交付与必过证据 | 提交锚点 |
 |---|---|---|---|---|
-| **S0** | 止血去噪与无菌基线 | 待开工 | 切断 dev `desk` 向上继承仓内 `AGENTS.md` / 6 研发技能；清理重名工作区与冗余 pin；落地 L0/L1/L2 对话节奏守卫、禁前台心算猜数、调研席禁承诺日程；实机 session 校验 0 泄漏 + `pnpm check` 全绿 | — |
+| **S0** | 止血去噪与无菌基线 | **已完成** | `.cabinet-desk` 边界标记 + `cordis.patch.yml` 三档 `projectRootMarkers: ['.cabinet-desk', '.git']` & `skill-filesystem` `includeDefaultRoots: false`；`roster-bridge.ts` 清理过期幕僚置顶；4 席 `SOUL.md` + `work-delivery`/`management-breakdown` 落地 L0/L1/L2 节奏与禁心算/禁承诺日程。**实机证据**（`runtime/tmp/v3-ux-audit/s0-live-probe.json`，真实 `--profile dev` 新会话 `session-9ae9cb78`）：`repoAgentsLeaked=false`、`skillCount=12`、`leakedDevSkills=[]`、`writeCallCount=0`、`newDeliverables=[]`、395 字自然短复、`consoleProblems=[]`；`pnpm check` 15 套件 77/77 + 17/17 全绿 | `S0`（本片提交） |
 | **S1** | `cabinet-core` 纯核升级 | 待开工 | `primary` 声明式主入口（兼容 V2 无 `primary` 旧表 & 克隆剥离）；动态 `confidentialRead` + 载荷检测 IFC；来源分轨记忆提案与 `USER.md` 原子更新/撤回；`DispatchRecord` 持久化模型；`tests/core/` 全量单测与对抗测绿灯 | — |
 | **S2** | 宿主异步接单与回流引擎 | 待开工 | 非阻塞 `cabinet_ask(wait: false)` 默认化；跨席真并行 + 同席 `followup` FIFO（仅真 1v1 占线才报 `busy_with_user`）；`'session/event'` `dispatchId` 追踪 + 污点同步 + 1.5s 合并 + `primaryAgent.followup()` 安全回流 + `maxConsecutiveWakes=3` 熔断；`dispatches.json` 重启中断兜底；主理人默认 `reasoningEffort: 'low'`；`reconcileSeats` 仅唯一置顶 `primary` + 后台专席懒创建；`tests/host/` 全绿 | — |
 | **S3** | 活记忆闭环 + 活收件箱 + 路由 | 待开工 | 受控 `remember_preference`（干净直写+撤回 / 污点轻确认气泡）；后台巩固仅提炼 `source.kind==='user'` 原话；B8 兼容增量 `cabinet-memory-notice` delta；`inbox-watcher.ts` 监听 `<deskDir>/inbox/`（搬家迁移+卸载清理）；`/api/cabinet.state` 与新认证端点；`tests/host/` 全绿 | — |

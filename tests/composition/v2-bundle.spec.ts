@@ -49,4 +49,12 @@ describe('V2 built bundle self-containment & exports', () => {
     expect(() => new Function(bundle)).not.toThrow()
     expect(bundle).toMatch(/id:\s*['"]dsh-smart-assistant['"]/)
   })
+
+  it('isolates all three presets from ancestor repo AGENTS.md and .agents/skills leaks (S0)', () => {
+    const patch = readFileSync(join(pkgDir, 'cordis.patch.yml'), 'utf8')
+    expect((patch.match(/includeDefaultRoots:\s*false/g) ?? []).length).toBe(3)
+    expect((patch.match(/-\s*\.cabinet-desk/g) ?? []).length).toBe(3)
+    expect(patch).toMatch(/do NOT have `schedule_create`/)
+    expect(patch).toMatch(/NEVER estimate or compute numbers in your head/)
+  })
 })

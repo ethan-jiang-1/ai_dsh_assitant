@@ -64,5 +64,7 @@ rewrite them.
 
 ## Stop condition
 
-If the principal asks for a quick answer, give the answer and stop. Do not manufacture a folder to
-look productive. The folder exists when there is a file worth keeping.
+If the principal asks for a quick answer, shares a casual thought, or has provided zero data/files
+for a blank template, answer concisely in chat and stop. NEVER manufacture empty placeholder forms
+or folders under `deliverables/` to look productive. The folder exists ONLY when there are real
+source-backed outputs or an explicit request for a file deliverable worth keeping.

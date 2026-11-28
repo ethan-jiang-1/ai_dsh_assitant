@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -901,6 +901,70 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     expect(rotatedSid).not.toBe(origSid)
     expect(createdPresets.at(-1)).toEqual({ sid: rotatedSid, preset: 'cabinet-general' })
     expect(archived).toContain(origSid)
+
+    await ctx.fiber.dispose()
+  })
+
+  it('unpins stale non-active cabinet pins, prunes archived duplicate cabinet workspaces while preserving live ones, and stamps .cabinet-desk marker (S0)', async () => {
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    const ctx = new Context()
+
+    const archived: string[] = ['stale-pin-in-dup']
+    const unpinned: string[] = []
+    const deletedWorkspaces: string[] = []
+    const pinned = new Set<string>(['stale-pin-in-keep', 'stale-pin-in-dup', 'unrelated-user-pin'])
+    const activeWs = { id: 'ws-active', path: deskDir, title: '高管幕僚台', sessionIds: ['stale-pin-in-keep'] }
+    const dupWs = { id: 'ws-dup-e2e', path: join(root, 'phase4-e2e'), title: '高管幕僚台', sessionIds: ['stale-pin-in-dup'] }
+    const liveDupWs = { id: 'ws-dup-live', path: join(root, 'user-old-desk'), title: '高管幕僚台', sessionIds: ['live-user-sess'] }
+    const userWs = { id: 'ws-user', path: join(root, 'my-code'), title: 'my-code', sessionIds: ['unrelated-user-pin'] }
+    const workspaces = [activeWs, dupWs, liveDupWs, userWs]
+
+    ctx.provide('tools', { register: () => () => {}, guard: () => () => {} } as never)
+    ctx.provide('agents', { list: () => [] } as never)
+    ctx.provide('systemPrompt', { section: () => () => {} } as never)
+    ctx.provide('schedule', { list: async () => [], create: async () => ({ id: 's1' }), delete: async () => ({ deleted: true }) } as never)
+    ctx.provide('workspaceRegistry', {
+      get archivedSessionIds() { return archived },
+      get pinnedSessionIds() { return [...pinned] },
+      list: () => workspaces,
+      create: async (dir: string, title?: string) => {
+        const hit = workspaces.find(w => w.path === dir)
+        if (hit) return hit
+        const created = { id: 'ws-new', path: dir, title: title ?? 'desk', sessionIds: [] as string[] }
+        workspaces.push(created)
+        return created
+      },
+      pinSession: async (sid: unknown) => { pinned.add(String(sid)) },
+      unpinSession: async (sid: unknown) => { pinned.delete(String(sid)); unpinned.push(String(sid)) },
+      archiveSession: async (sid: unknown) => { archived.push(String(sid)) },
+      delete: async (id: unknown) => { deletedWorkspaces.push(String(id)); return true },
+    } as never)
+    let seq = 0
+    ctx.provide('sessionController', {
+      create: async () => {
+        seq += 1
+        const sid = `sess-s0-${seq}`
+        activeWs.sessionIds.push(sid)
+        return { sessionId: sid }
+      },
+      rename: async () => {},
+      resolveAgent: async () => ({ error: new Error('not needed') }),
+    } as never)
+
+    const host = new CabinetHostService(ctx, { dataDir, deskDir })
+    const roster = new CabinetRosterService(ctx)
+    await roster.reconcileSeats()
+
+    expect(host.deskDir).toBe(deskDir)
+    expect(existsSync(join(deskDir, '.cabinet-desk'))).toBe(true)
+    expect(deletedWorkspaces).toEqual(['ws-dup-e2e'])
+    expect(deletedWorkspaces).not.toContain('ws-dup-live')
+    expect(unpinned).toContain('stale-pin-in-keep')
+    expect(unpinned).toContain('stale-pin-in-dup')
+    expect(unpinned).not.toContain('unrelated-user-pin')
+    expect(pinned.has('unrelated-user-pin')).toBe(true)
 
     await ctx.fiber.dispose()
   })

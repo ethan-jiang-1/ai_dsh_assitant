@@ -6,8 +6,23 @@
  *
  * @module cabinet-core/brain/seed
  */
-import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+
+/** Boundary marker placed in `<deskDir>` so `dsh-agent-instructions` stops here instead of climbing into an ancestor git repo. */
+export const DESK_BOUNDARY_MARKER = '.cabinet-desk'
+
+const DESK_MARKER_CONTENT = '# Cabinet clean desk boundary marker (stops ancestor repo AGENTS.md inheritance).\n'
+
+/** Ensure `<deskDir>/.cabinet-desk` exists idempotently without overwriting user edits. */
+export function ensureDeskBoundaryMarker(deskDir: string): boolean {
+  const canonical = resolve(deskDir)
+  mkdirSync(canonical, { recursive: true })
+  const markerPath = join(canonical, DESK_BOUNDARY_MARKER)
+  if (existsSync(markerPath)) return false
+  writeFileSync(markerPath, DESK_MARKER_CONTENT, 'utf8')
+  return true
+}
 
 export interface BootstrapCabinetOptions {
   /** `<cabinetHome>` root (e.g. `<dshHome>/cabinet`). */
@@ -66,6 +81,12 @@ export function bootstrapCabinetHome(options: BootstrapCabinetOptions): Bootstra
     join(deskDir, 'inbox'),
   ]) {
     mkdirSync(dir, { recursive: true })
+  }
+
+  if (ensureDeskBoundaryMarker(deskDir)) {
+    created.push(join(deskDir, DESK_BOUNDARY_MARKER))
+  } else {
+    skipped.push(join(deskDir, DESK_BOUNDARY_MARKER))
   }
 
   if (options.showcaseSeedDir !== undefined && existsSync(options.showcaseSeedDir)) {

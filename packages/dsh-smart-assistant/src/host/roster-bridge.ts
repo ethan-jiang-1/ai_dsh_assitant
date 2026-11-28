@@ -22,6 +22,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-workspace'
 import {
   EXTERNAL_SEND_UNKNOWN_GUIDANCE,
+  ensureDeskBoundaryMarker,
   executeDeskRelocation,
   executeSeatRotation,
   validateDeskDir,
@@ -135,6 +136,7 @@ export class CabinetRosterService extends Service {
     if (manifest.seats.length === 0) return
 
     mkdirSync(host.deskDir, { recursive: true })
+    ensureDeskBoundaryMarker(host.deskDir)
     const ws = await this.ctx.workspaceRegistry.create(host.deskDir, '高管幕僚台')
 
     let changed = false
@@ -180,19 +182,31 @@ export class CabinetRosterService extends Service {
     const wsReg = this.ctx.workspaceRegistry as unknown as {
       list?: () => readonly { readonly id: unknown; readonly title?: string; readonly sessionIds?: readonly unknown[] }[]
       delete?: (id: never) => Promise<boolean>
+      unpinSession?: (id: never) => Promise<unknown>
       archivedSessionIds?: readonly unknown[]
+      pinnedSessionIds?: readonly unknown[]
     }
-    if (typeof wsReg.list !== 'function' || typeof wsReg.delete !== 'function') return
+    if (typeof wsReg.list !== 'function') return
     const archived = new Set((wsReg.archivedSessionIds ?? []).map(String))
+    const pinned = new Set((wsReg.pinnedSessionIds ?? []).map(String))
     const activeSeatSids = new Set(
       this.ctx.cabinetHost.getManifest().seats
         .filter(s => s.disabled !== true && s.currentSessionId !== undefined)
         .map(s => s.currentSessionId!),
     )
-    for (const ws of wsReg.list()) {
+    const cabinetWorkspaces = wsReg.list().filter(w => w.title === '高管幕僚台')
+    for (const ws of cabinetWorkspaces) {
       const wsId = String(ws.id)
-      if (wsId === keepWorkspaceId || ws.title !== '高管幕僚台') continue
       const sids = (ws.sessionIds ?? []).map(String)
+      // Unpin stale non-active sessions inside cabinet workspaces so old rotated/test sessions never clutter pins.
+      if (typeof wsReg.unpinSession === 'function') {
+        for (const sid of sids) {
+          if (!activeSeatSids.has(sid) && pinned.has(sid)) {
+            await wsReg.unpinSession(SessionId(sid) as never).catch(() => false)
+          }
+        }
+      }
+      if (wsId === keepWorkspaceId || typeof wsReg.delete !== 'function') continue
       if (!sids.some(sid => activeSeatSids.has(sid)) && sids.every(sid => archived.has(sid))) {
         await wsReg.delete(ws.id as never).catch(() => false)
       }
@@ -258,6 +272,7 @@ export class CabinetRosterService extends Service {
         throw new Error(check.error ?? `Invalid desk directory: ${destDir}`)
       }
       mkdirSync(check.canonicalPath, { recursive: true })
+      ensureDeskBoundaryMarker(check.canonicalPath)
 
       const outcome = await executeSeatRotation(
         {
