@@ -79,7 +79,7 @@ export function parseCsvDraftTable(content: string): { readonly headers: readonl
 
 export function buildReaderViewProps(
   session: LiveReaderSession,
-  callbacks: { readonly onSelectFact: (factId: string, citation: string | undefined) => void; readonly onClose?: (() => void) | undefined },
+  callbacks: { readonly onSelectFact: (factId: string, citation: string | undefined) => void; readonly onOpenCitation?: ((citation: string) => void) | undefined; readonly onClose?: (() => void) | undefined },
 ): V4SourceLinkedReader {
   const parsed = session.bundle !== undefined ? parseDeliverableSections(session.bundle.primaryContent || session.bundle.readmeContent || '') : { facts: [], assumptions: [], recommendations: [] }
   const facts: V4ReaderFact[] = parsed.facts.map((fact, idx) => ({ ...fact, active: session.activeFactId !== undefined ? fact.id === session.activeFactId : idx === 0 }))
@@ -93,11 +93,10 @@ export function buildReaderViewProps(
     title: session.target.title, ...(badge === undefined ? {} : { attributionBadge: badge }),
     facts, assumptions: parsed.assumptions, recommendations: parsed.recommendations,
     ...(facts.length === 0 ? { fallbackMarkdown: session.bundle?.primaryContent ?? session.error ?? tr('正在读取交付内容…', 'Loading deliverable content…', lang) } : {}),
-    ...(session.verificationHeader === undefined ? {} : { verificationHeader: session.verificationHeader }),
-    verificationRows: verifyRows,
+    ...(session.verificationHeader === undefined ? {} : { verificationHeader: session.verificationHeader }), verificationRows: verifyRows,
     ...(session.scriptTitle === undefined ? {} : { scriptTitle: session.scriptTitle }), scriptLines: session.scriptLines,
     ...(session.sourceTitle === undefined ? {} : { sourceTitle: session.sourceTitle }), sourceLines: session.sourceLines,
     onSelectFact: factId => callbacks.onSelectFact(factId, facts.find(f => f.id === factId)?.citation),
-    ...(callbacks.onClose === undefined ? {} : { onClose: callbacks.onClose }),
+    ...(callbacks.onOpenCitation === undefined ? {} : { onOpenCitation: callbacks.onOpenCitation }), ...(callbacks.onClose === undefined ? {} : { onClose: callbacks.onClose }),
   }
 }

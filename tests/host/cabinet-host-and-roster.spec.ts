@@ -818,4 +818,90 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
 
     await ctx.fiber.dispose()
   })
+
+  it('syncSeatPresetOrRotate switches blank live seat in-place and rotates active (started) seat onto new preset session (BUG-083)', async () => {
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    const ctx = new Context()
+
+    const liveAgents: FakeAgent[] = []
+    const createdPresets: Array<{ sid: string; preset: string }> = []
+    const selectedPresets: Array<{ sid: string; preset: string }> = []
+    const archived: string[] = []
+    let seq = 0
+
+    ctx.provide('tools', { guard: () => () => {} } as never)
+    ctx.provide('agents', { list: () => liveAgents } as never)
+    ctx.provide('systemPrompt', { section: () => () => {} } as never)
+    ctx.provide('schedule', {
+      list: async () => [],
+      create: async () => ({ id: 'sch-1' }),
+      delete: async () => ({ deleted: true }),
+    } as never)
+    ctx.provide('agentPresets', {
+      select: async (agent: FakeAgent, preset: string) => {
+        const own = agent.session.ownEvents()
+        if (own.some(e => (e as { type?: string }).type === 'turn/start')) {
+          throw new Error('agent-preset/locked')
+        }
+        selectedPresets.push({ sid: String(agent.id), preset })
+        return preset
+      },
+    } as never)
+    ctx.provide('workspaceRegistry', {
+      get archivedSessionIds() { return archived },
+      list: () => [],
+      create: async (dir: string, title = '高管幕僚台') => ({ id: `ws-${dir}`, path: dir, title, sessionIds: [] }),
+      pinSession: async () => {},
+      archiveSession: async (sid: string) => { archived.push(String(sid)) },
+    } as never)
+    ctx.provide('sessionController', {
+      create: async ({ agentPreset }: { workspaceId: string; agentPreset: string }) => {
+        seq += 1
+        const sid = `sess-p-${String(seq)}-${agentPreset}`
+        createdPresets.push({ sid, preset: agentPreset })
+        const agent = makeFakeAgent(sid, deskDir, agentPreset)
+        liveAgents.push(agent)
+        return { sessionId: SessionId(sid), agentPreset }
+      },
+      rename: async () => {},
+      resolveAgent: async () => ({ error: new Error('unused') }),
+    } as never)
+
+    const host = new CabinetHostService(ctx, { dataDir, deskDir })
+    const roster = new CabinetRosterService(ctx)
+    await roster.reconcileSeats()
+
+    const dispatcher = host.getManifest().seats.find(s => s.canDispatch)!
+    const origSid = dispatcher.currentSessionId!
+    const origAgent = liveAgents.find(a => String(a.id) === origSid)!
+
+    // 1. Blank (0-turn) live seat switches preset in-place without rotating
+    const m1 = host.getManifest()
+    host.commitManifest({
+      ...m1,
+      seats: m1.seats.map(s => (s.id === dispatcher.id ? { ...s, preset: 'cabinet-sealed', canDispatch: false } : s)),
+    }, m1.revision)
+    const blankRes = await roster.syncSeatPresetOrRotate(dispatcher.id)
+    expect(blankRes.rotated).toBe(false)
+    expect(selectedPresets).toEqual([{ sid: origSid, preset: 'cabinet-sealed' }])
+    expect(host.getSeatById(dispatcher.id)?.currentSessionId).toBe(origSid)
+
+    // 2. Active (started, turn/start present) seat MUST auto-rotate onto a fresh session with the new preset
+    origAgent.session.ownEvents = () => [{ type: 'turn/start' }]
+    const m2 = host.getManifest()
+    host.commitManifest({
+      ...m2,
+      seats: m2.seats.map(s => (s.id === dispatcher.id ? { ...s, preset: 'cabinet-general', canDispatch: true } : s)),
+    }, m2.revision)
+    const activeRes = await roster.syncSeatPresetOrRotate(dispatcher.id)
+    expect(activeRes.rotated).toBe(true)
+    const rotatedSid = host.getSeatById(dispatcher.id)?.currentSessionId!
+    expect(rotatedSid).not.toBe(origSid)
+    expect(createdPresets.at(-1)).toEqual({ sid: rotatedSid, preset: 'cabinet-general' })
+    expect(archived).toContain(origSid)
+
+    await ctx.fiber.dispose()
+  })
 })

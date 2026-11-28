@@ -197,10 +197,80 @@ describe('cabinet-core 6-step rotation & schedule camelCase→snake_case convers
       'pin:sess-new-002',
       'listSched:sess-alpha-001',
       'createSched:sess-new-002:Daily',
-      'delSched:sess-alpha-001:sch-1',
       'save:rev3->sess-new-002',
+      'delSched:sess-alpha-001:sch-1',
       'archive:sess-alpha-001',
     ])
+  })
+
+  it('executeSeatRotation retries concurrent unrelated revision bumps and never deletes old schedules if manifest commit fails (BUG-084)', async () => {
+    // Case A: concurrent unrelated seat update happens during onBeforeRotate -> readManifest merges & succeeds
+    let currentManifest: CabinetManifest = {
+      schemaVersion: 1,
+      revision: 2,
+      deskDir: '/desk/v1',
+      seats: [
+        { ...SAMPLE_SEAT, id: 'seat-a', currentSessionId: 'sess-a-1' },
+        { ...SAMPLE_SEAT, id: 'seat-b', displayName: 'Seat B', currentSessionId: 'sess-b-1' },
+      ],
+    }
+    const deletedOldA: string[] = []
+    const outA = await executeSeatRotation(
+      {
+        readManifest: () => currentManifest,
+        onBeforeRotate: async () => {
+          // Concurrent mutation bumps revision 2 -> 3 while onBeforeRotate is running
+          currentManifest = {
+            ...currentManifest,
+            revision: 3,
+            seats: currentManifest.seats.map(s => (s.id === 'seat-b' ? { ...s, disabled: true } : s)),
+          }
+        },
+        ensureWorkspace: async () => ({ id: 'ws-1' }),
+        createSession: async () => ({ sessionId: 'sess-a-2' }),
+        renameSession: async () => {},
+        pinSession: async () => {},
+        listSchedules: async () => [{ id: 'sch-old', kind: 'daily', title: 'Daily', prompt: 'Brief', time: '09:00:00', timeZone: 'Asia/Shanghai', scheduledAt: '2026-11-29T01:00:00Z' }],
+        createSchedule: async () => ({ id: 'sch-new' }),
+        deleteSchedule: async ({ sessionId, id }) => { deletedOldA.push(`${sessionId}:${id}`); return { deleted: true } },
+        saveManifest: (next, expectedRev) => {
+          if (expectedRev !== currentManifest.revision) throw new RevisionConflictError(expectedRev, currentManifest.revision)
+          currentManifest = { ...next, revision: currentManifest.revision + 1 }
+          return currentManifest
+        },
+        archiveSession: async () => {},
+      },
+      { manifest: currentManifest, seatId: 'seat-a', targetDeskDir: '/desk/v1' },
+    )
+    expect(outA.newSessionId).toBe('sess-a-2')
+    expect(outA.manifest.revision).toBe(4)
+    expect(outA.manifest.seats.find(s => s.id === 'seat-b')?.disabled).toBe(true)
+    expect(deletedOldA).toEqual(['sess-a-1:sch-old'])
+
+    // Case B: permanent commit failure -> rolls back new schedule + orphan session, preserves old schedule!
+    const rollbackTrace: string[] = []
+    const manifestB: CabinetManifest = {
+      schemaVersion: 1,
+      revision: 5,
+      deskDir: '/desk/v1',
+      seats: [{ ...SAMPLE_SEAT, id: 'seat-fail', currentSessionId: 'sess-fail-1' }],
+    }
+    await expect(executeSeatRotation(
+      {
+        ensureWorkspace: async () => ({ id: 'ws-1' }),
+        createSession: async () => ({ sessionId: 'sess-fail-2' }),
+        renameSession: async () => {},
+        pinSession: async () => {},
+        listSchedules: async () => [{ id: 'sch-keep', kind: 'daily', title: 'Keep', prompt: 'Keep', time: '09:00:00', timeZone: 'Asia/Shanghai', scheduledAt: '2026-11-29T01:00:00Z' }],
+        createSchedule: async () => ({ id: 'sch-orphan' }),
+        deleteSchedule: async ({ sessionId, id }) => { rollbackTrace.push(`del:${sessionId}:${id}`); return { deleted: true } },
+        saveManifest: () => { throw new RevisionConflictError(5, 6) },
+        archiveSession: async (sid) => { rollbackTrace.push(`archive:${sid}`) },
+      },
+      { manifest: manifestB, seatId: 'seat-fail', targetDeskDir: '/desk/v1' },
+    )).rejects.toThrow(RevisionConflictError)
+    // Old schedule was NEVER deleted; orphan new schedule & session WERE rolled back!
+    expect(rollbackTrace).toEqual(['del:sess-fail-2:sch-orphan', 'archive:sess-fail-2'])
   })
 
   it('executeDeskRelocation consolidates all active seats in parallel BEFORE creating workspace and commits ONE atomic manifest revision (BUG-079)', async () => {

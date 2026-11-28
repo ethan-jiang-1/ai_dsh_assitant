@@ -13,6 +13,7 @@ import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-ass
 import { CABINET_PANEL_ID, maybeOpenCabinetOnDay0, registerCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
 import type { ClientContext, SidebarRightTabDefinition } from '../../packages/dsh-smart-assistant/src/client/chrome/contracts'
 import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
+import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
 import { SourceLinkedReader } from '../../packages/dsh-smart-assistant/src/client/home/source-linked-reader'
 import { CABINET_READER_ID, CABINET_READER_KIND, openDeliverableInReader, registerRightSidebarReader } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
 import { registerSidebarSlots } from '../../packages/dsh-smart-assistant/src/client/sidebar-slots'
@@ -205,7 +206,7 @@ describe('Phase 3 native desktop UI slots', () => {
 
     registerSidebarSlots(ctx, store)
 
-    // 1. Leading avatar renders for bound seat and returns null for non-seat session
+    // 1. Leading avatar renders for bound seat (including muted disabled state) and returns null for non-seat session
     const leading = registered.get('sidebar.session.row.leading:dsh-smart-assistant.seat-leading')!.comp as (p: { sessionId: string }) => React.ReactElement | null
     const m1 = mount(React.createElement(leading, { sessionId: 'sess-alpha' }))
     expect(m1.el.querySelector('[data-testid="dsha-seat-leading-advisor-alpha"]')?.textContent).toBe('策')
@@ -223,7 +224,7 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(m2.el.textContent).toContain('每日晨报')
     m2.unmount()
 
-    // 3. Row menu item dismisses menu, calls rotate API, and opens new session
+    // 3. Row menu item renders alignment SVG icon, dismisses menu, calls rotate API, and opens new session
     const menuComp = registered.get('sidebar.workspaces.session.menu.item:dsh-smart-assistant.rotate-seat')!.comp as (p: {
       sessionId: string
       useMenuOpenState: () => readonly [boolean, (open: boolean) => void]
@@ -232,6 +233,7 @@ describe('Phase 3 native desktop UI slots', () => {
     const m3 = mount(React.createElement(menuComp, { sessionId: 'sess-alpha', useMenuOpenState: () => [true, setMenuOpen] as const }))
     const btn = m3.el.querySelector('[data-testid="dsha-menu-rotate-advisor-alpha"]') as HTMLButtonElement
     expect(btn.getAttribute('role')).toBe('menuitem')
+    expect(btn.querySelector('svg')).not.toBeNull()
     await act(async () => { btn.click(); await Promise.resolve(); await Promise.resolve() })
     expect(setMenuOpen).toHaveBeenCalledWith(false)
     expect(calls.some(c => c.url === 'api/cabinet.seat' && (c.body as { action?: string }).action === 'rotate')).toBe(true)
@@ -427,6 +429,7 @@ describe('Phase 3 native desktop UI slots', () => {
     const delivTab = m.el.querySelector('[data-testid="dsha-cab-tab-deliverables"]') as HTMLButtonElement
     await act(async () => { delivTab.click(); await Promise.resolve() })
     expect(m.el.querySelector('[data-testid="dsha-deliv-deliverables/q3-review"]')?.textContent).toContain('已机械复核')
+    expect(m.el.querySelector('[data-testid="dsha-deliv-deliverables/q3-review"]')?.textContent).toContain('个文件')
     const inspectBtn = m.el.querySelector('[data-testid="dsha-deliv-deliverables/q3-review"] button') as HTMLButtonElement
     await act(async () => {
       inspectBtn.click()
@@ -746,5 +749,254 @@ describe('Phase 3 native desktop UI slots', () => {
     await act(async () => { saveBtn.click(); await Promise.resolve(); await Promise.resolve() })
     expect(savedPayloads.at(-1)?.content).toContain('毛利率目标上调至 38%')
     m.unmount()
+  })
+
+  it('scopes audit table wrapping, hero chip elastic shrinking, and catches sidebar rotate errors with progress indicator (BUG-082, BUG-084, BUG-085)', async () => {
+    // 1. Verify injected theme CSS rules for BUG-082 & BUG-085
+    let disposeTheme: (() => void) | undefined
+    installThemeVars({ effect: (run) => { disposeTheme = run() } })
+    const styleText = document.getElementById('dsha-theme-vars')?.textContent ?? ''
+    expect(styleText).toContain('.dsha-reader .dsha-reader-table td:last-child{padding-right:10px;white-space:nowrap;}')
+    expect(styleText).toContain('.dsha-audit-tbl td:last-child{white-space:normal;word-break:break-word;overflow-wrap:anywhere;}')
+    expect(styleText).toContain('[class*="heroOptions"]:has(.dsha-hero-seat){flex:0 1 auto;min-width:0;max-width:100%;overflow:hidden;}')
+    expect(styleText).toContain('[class*="heroWorkspaceRow"]:has(.dsha-hero-seat){flex-wrap:wrap;row-gap:4px;}')
+    disposeTheme?.()
+
+    // 2. Verify RotateSeatMenuItem catches errors cleanly (no unhandled rejection) and shows leading progress indicator (BUG-084)
+    let rejectRotate!: (err: Error) => void
+    const fetchFn: FetchLike = async (input, init) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as { action?: string } : undefined
+      if (input.startsWith('api/cabinet.state')) {
+        return Response.json({
+          ok: true,
+          dataDir: '/tmp/cabinet',
+          deskDir: '/tmp/cabinet/desk',
+          manifest: {
+            schemaVersion: 1,
+            revision: 2,
+            deskDir: '/tmp/cabinet/desk',
+            seats: [{
+              id: 'advisor-alpha',
+              displayName: '战略幕僚',
+              roleSummary: '统筹经营决策与跨席复核的长职责简介',
+              preset: 'cabinet-general',
+              clearance: 'confidential',
+              canDispatch: true,
+              canConsult: [],
+              authorizedDirs: [],
+              skills: [],
+              badge: '策',
+              color: '#0f766e',
+              currentSessionId: 'sess-alpha',
+            }],
+          },
+          conflicts: [],
+          auditTail: [{
+            timestamp: '2026-11-28T09:16:00.000Z',
+            kind: 'ifc-transfer',
+            seatId: 'advisor-alpha',
+            sessionId: 'sess-alpha',
+            toolName: 'cabinet_ask',
+            outcome: 'denied',
+            detail: '这是一段非常长的审计详情文本用于验证自动折行不溢出卡片右边界'.repeat(4),
+          }],
+          deliverables: [],
+          schedulesBySeat: {},
+          seatBlankById: { 'advisor-alpha': false },
+        })
+      }
+      if (input.startsWith('api/cabinet.seat') && body?.action === 'rotate') {
+        return new Promise<Response>((_resolve, reject) => { rejectRotate = reject })
+      }
+      return Response.json({ ok: true })
+    }
+
+    const store = new CabinetClientStore(fetchFn)
+    await store.refresh()
+    const registered = new Map<string, (props: never) => React.ReactElement>()
+    const ctx: ClientContext = {
+      root: {},
+      effect: (install) => install(),
+      slots: {
+        inject: (_name, contribute) => contribute(),
+        register: (decl, comp) => { registered.set(`${decl.name}:${String(decl.id ?? decl.key ?? '')}`, comp as never); return () => {} },
+      },
+      uiWorkspace: { openSession: () => {} },
+    }
+    registerSidebarSlots(ctx, store)
+    registerCabinetPanel(ctx, store)
+
+    // Audit tab uses .dsha-audit-wrap + .dsha-audit-tbl (not .dsha-reader-table)
+    const Panel = registered.get(`main:${CABINET_PANEL_ID}`)!
+    const mPanel = mount(React.createElement(Panel as () => React.ReactElement))
+    await act(async () => { (mPanel.el.querySelector('[data-testid="dsha-cab-tab-audit"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    expect(mPanel.el.querySelector('[data-testid="dsha-audit-wrap"] table.dsha-audit-tbl')).not.toBeNull()
+    expect(mPanel.el.querySelector('[data-testid="dsha-audit-wrap"] table.dsha-reader-table')).toBeNull()
+    mPanel.unmount()
+
+    // Sidebar rotate shows rotating indicator on leading dot & catches rejection into store.error
+    const Leading = registered.get('sidebar.session.row.leading:dsh-smart-assistant.seat-leading')! as (p: { sessionId: string }) => React.ReactElement
+    const Menu = registered.get('sidebar.workspaces.session.menu.item:dsh-smart-assistant.rotate-seat')! as (p: { sessionId: string; useMenuOpenState: () => readonly [boolean, (open: boolean) => void] }) => React.ReactElement
+    const mLead = mount(React.createElement(Leading, { sessionId: 'sess-alpha' }))
+    const mMenu = mount(React.createElement(Menu, { sessionId: 'sess-alpha', useMenuOpenState: () => [true, () => {}] as const }))
+
+    await act(async () => { (mMenu.el.querySelector('[data-testid="dsha-menu-rotate-advisor-alpha"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    expect(mLead.el.querySelector('[data-testid="dsha-seat-leading-advisor-alpha"]')?.getAttribute('data-rotating')).toBe('true')
+    expect(mLead.el.querySelector('[data-testid="dsha-seat-leading-advisor-alpha"]')?.textContent).toBe('…')
+
+    await act(async () => { rejectRotate(new Error('simulated rotation failure')); await Promise.resolve(); await Promise.resolve() })
+    expect(store.getSnapshot().rotatingSeatId).toBeUndefined()
+    expect(store.getSnapshot().error).toContain('simulated rotation failure')
+    expect(mLead.el.querySelector('[data-testid="dsha-seat-leading-advisor-alpha"]')?.textContent).toBe('策')
+    mLead.unmount()
+    mMenu.unmount()
+  })
+
+  it('handles disabled seat sidebar slots, form draft reset & zh validation, dirty/notice brain switch, and MarkdownSafe citation + friendly 404', async () => {
+    const { fetchFn, calls } = makeMockFetch()
+    const disabledStateFetch: FetchLike = async (input, init) => {
+      if (input.startsWith('api/cabinet.state')) {
+        const res = await fetchFn(input, init)
+        const json = await res.json() as { manifest: { seats: Array<Record<string, unknown>> } }
+        json.manifest.seats[0]!.disabled = true
+        return Response.json(json)
+      }
+      if (input.startsWith('api/cabinet.file') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { key: string; content: string }
+        if (body.key === 'shared/MEMORY.md' && body.content.split('\n').length > 200) {
+          return Response.json({ ok: false, error: '超过 200 行上限' }, { status: 422 })
+        }
+      }
+      if (input.startsWith('api/cabinet.source') && input.includes('missing.csv')) {
+        return Response.json({ ok: false, error: 'HTTP 404' }, { status: 404 })
+      }
+      return fetchFn(input, init)
+    }
+    const store = new CabinetClientStore(disabledStateFetch)
+    await store.refresh()
+
+    const registered = new Map<string, (props: never) => React.ReactElement | null>()
+    const ctx: ClientContext = {
+      root: {},
+      effect: (install) => install(),
+      slots: {
+        inject: (_name, contribute) => contribute(),
+        register: (decl, comp) => { registered.set(`${decl.name}:${String(decl.id ?? decl.key ?? '')}`, comp as never); return () => {} },
+      },
+    }
+    registerSidebarSlots(ctx, store)
+    registerCabinetPanel(ctx, store)
+    registerRightSidebarReader(ctx, store)
+
+    const leading = registered.get('sidebar.session.row.leading:dsh-smart-assistant.seat-leading')!
+    const mLead = mount(React.createElement(leading as (p: { sessionId: string }) => React.ReactElement | null, { sessionId: 'sess-alpha' }))
+    const dot = mLead.el.querySelector('[data-testid="dsha-seat-leading-advisor-alpha"]') as HTMLElement
+    expect(dot).not.toBeNull()
+    expect(dot.style.opacity).toBe('0.4')
+    expect(dot.title).toContain('已停用')
+    mLead.unmount()
+
+    const hover = registered.get('sidebar.session.row.hover:dsh-smart-assistant.seat-hover')!
+    const mHov = mount(React.createElement(hover as (p: { sessionId: string }) => React.ReactElement | null, { sessionId: 'sess-alpha' }))
+    expect(mHov.el.textContent).toContain('已停用')
+    mHov.unmount()
+
+    const Panel = registered.get(`main:${CABINET_PANEL_ID}`)!
+    const m = mount(React.createElement(Panel as () => React.ReactElement))
+    await act(async () => { (m.el.querySelector('[data-testid="dsha-seat-add"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    await act(async () => { (m.el.querySelector('[data-testid="dsha-seat-submit"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.textContent).toContain('席位 ID 须为小写字母')
+    expect(calls.some(c => c.url === 'api/cabinet.seat')).toBe(false)
+
+    const editAlpha = [...m.el.querySelectorAll('[data-testid="dsha-seat-card-advisor-alpha"] button')].find(b => b.textContent === '编辑') as HTMLButtonElement
+    await act(async () => { editAlpha.click(); await Promise.resolve() })
+    const dirIn = ([...m.el.querySelectorAll('[data-testid="dsha-seat-form"] input')] as HTMLInputElement[]).find(i => i.placeholder.includes('输入目录路径'))!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(dirIn, '/tmp/leaked')
+      dirIn.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const cancelBtn = [...m.el.querySelectorAll('[data-testid="dsha-seat-form"] button')].find(b => b.textContent === '取消') as HTMLButtonElement
+    await act(async () => { cancelBtn.click(); await Promise.resolve() })
+    const editBeta = [...m.el.querySelectorAll('[data-testid="dsha-seat-card-advisor-beta"] button')].find(b => b.textContent === '编辑') as HTMLButtonElement
+    await act(async () => { editBeta.click(); await Promise.resolve() })
+    const dirIn2 = ([...m.el.querySelectorAll('[data-testid="dsha-seat-form"] input')] as HTMLInputElement[]).find(i => i.placeholder.includes('输入目录路径'))!
+    expect(dirIn2.value).toBe('')
+
+    await act(async () => { (m.el.querySelector('[data-testid="dsha-cab-tab-brain"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    const sel = m.el.querySelector('[data-testid="dsha-file-select"]') as HTMLSelectElement
+    const ta = m.el.querySelector('[data-testid="dsha-file-editor"]') as HTMLTextAreaElement
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(ta, '# Edited\n')
+      ta.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(m.el.querySelector('[data-testid="dsha-file-dirty"]')?.textContent).toBe('未保存')
+    const origConfirm = globalThis.confirm
+    const confirmSpy = vi.fn().mockReturnValueOnce(false)
+    ;(globalThis as { confirm?: typeof window.confirm }).confirm = confirmSpy
+    try {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sel, 'shared/MEMORY.md')
+        sel.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      expect(confirmSpy).toHaveBeenCalledOnce()
+      expect(sel.value).toBe('USER.md')
+
+      await act(async () => { (m.el.querySelector('[data-testid="dsha-file-save"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+      expect(m.el.querySelector('[data-testid="dsha-file-dirty"]')).toBeNull()
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sel, 'shared/MEMORY.md')
+        sel.dispatchEvent(new Event('change', { bubbles: true }))
+        await Promise.resolve(); await Promise.resolve()
+      })
+      const lines205 = Array.from({ length: 205 }, (_, i) => `- l${String(i)}`).join('\n')
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(ta, lines205)
+        ta.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => { (m.el.querySelector('[data-testid="dsha-file-save"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+      expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.className).toContain('err')
+      confirmSpy.mockReturnValueOnce(true)
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sel, 'USER.md')
+        sel.dispatchEvent(new Event('change', { bubbles: true }))
+        await Promise.resolve(); await Promise.resolve()
+      })
+      expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')).toBeNull()
+    } finally {
+      ;(globalThis as { confirm?: typeof window.confirm }).confirm = origConfirm
+    }
+    m.unmount()
+
+    const plainFetch: FetchLike = async (input, init) => {
+      if (input.startsWith('api/cabinet.deliverable')) {
+        return Response.json({
+          ok: true,
+          bundle: { ok: true, dir: 'deliverables/plain', files: ['brief.md'], primaryFile: 'brief.md', primaryContent: '# Plain\n\nCheck `sources/q3.csv` and `sources/missing.csv`.\n', citations: [] },
+        })
+      }
+      return disabledStateFetch(input, init)
+    }
+    const plainStore = new CabinetClientStore(plainFetch)
+    const reg2 = new Map<string, (props: never) => React.ReactElement>()
+    registerRightSidebarReader({
+      root: {},
+      effect: (install) => install(),
+      slots: { inject: (_n, c) => c(), register: (d, c) => { reg2.set(`${d.name}:${String(d.id ?? d.key ?? '')}`, c as never); return () => {} } },
+    }, plainStore)
+    const ReaderTab2 = reg2.get(`sidebar.right.pane.tab:${CABINET_READER_ID}`)!
+    const mPlain = mount(React.createElement(ReaderTab2 as (p: Record<string, unknown>) => React.ReactElement, {
+      sessionId: 'sess-alpha',
+      useTabInfo: () => ({ sidebar: { expanded: true, fullscreen: false }, panel: { id: 'p1' }, tab: { id: 't2', kind: CABINET_READER_KIND, contentId: 'c', visible: true, navigation: { revision: 1, params: { dir: 'deliverables/plain' } }, actions: { close: () => {} } } }),
+    }))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    const citeBtns = [...mPlain.el.querySelectorAll('button.dsha-md-cite')] as HTMLButtonElement[]
+    expect(citeBtns).toHaveLength(2)
+    await act(async () => { citeBtns[0]!.click(); await Promise.resolve(); await Promise.resolve() })
+    expect(mPlain.el.querySelector('[data-testid="dsha-reader-src-code"]')?.textContent).toContain('L2: net,1300')
+    await act(async () => { (mPlain.el.querySelector('[data-testid="dsha-reader-tab-summary"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    const citeBtns2 = [...mPlain.el.querySelectorAll('button.dsha-md-cite')] as HTMLButtonElement[]
+    await act(async () => { citeBtns2[1]!.click(); await Promise.resolve(); await Promise.resolve() })
+    expect(mPlain.el.querySelector('[data-testid="dsha-reader-src-code"]')?.textContent).toContain('未找到引用的原文文件：sources/missing.csv')
+    mPlain.unmount()
   })
 })

@@ -26,9 +26,9 @@
 用于「开启新篇章」或更换 `<deskDir>` 时无损迁移活跃根会话与定时日程：
 1. `workspaceRegistry.create(targetDeskDir)` 获取 `workspaceId` → `sessionController.create({ workspaceId, agentPreset })` → 立即 `sessionController.rename({ sessionId: newId, title: seat.displayName })`；
 2. `workspaceRegistry.pinSession(newId)` 置顶；
-3. `ctx.schedule.list({ sessionId: oldId })` 读取活跃日程，camelCase → snake_case 转换（透传非空 `title`，临界过期一次性提醒夹逼至 `now + 5s`）并重建到 `newId`；
-4. 确认落盘后逐条 `ctx.schedule.delete({ sessionId: oldId, id })` 清空旧会话日程；
-5. 乐观锁 + 原子写更新 `cabinet.yaml`；
+3. `ctx.schedule.list({ sessionId: oldId })` 读取活跃日程，camelCase → snake_case 转换（透传非空 `title`，临界过期一次性提醒夹逼至 `now + 5s`）并重建到 `newId`（此时保留旧会话日程不动）；
+4. 基于最新清单乐观锁 + 原子写更新 `cabinet.yaml`（遇无关并发 revision 递增自动重试；若最终失败则回滚新会话日程与孤儿会话，绝不误删旧会话日程）；
+5. 清单提交成功后逐条 `ctx.schedule.delete({ sessionId: oldId, id })` 清空旧会话日程；
 6. `workspaceRegistry.archiveSession(oldId)` 归档旧会话（历史全文仍留存于 `session-query-sqlite`）。
 
 ## 四、卸载、升级与历史会话数据契约

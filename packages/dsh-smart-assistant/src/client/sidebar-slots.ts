@@ -15,12 +15,14 @@ export function clearanceLabel(clearance: string, lang: 'zh' | 'en'): string {
 
 export function createSeatLeading(store: CabinetClientStore): (props: { readonly sessionId: string }) => ReturnType<typeof ce> | null {
   return function CabinetSeatLeading({ sessionId }) {
-    const seat = findSeatBySession(useCabinetState(store), sessionId)
-    if (seat === undefined || seat.disabled === true) return null
+    const lang = useProductLang(), state = useCabinetState(store), seat = findSeatBySession(state, sessionId)
+    if (seat === undefined) return null
+    const off = seat.disabled === true, rot = state.rotatingSeatId === seat.id
     return ce('span', {
-      className: 'dsha-seat-dot', 'data-testid': `dsha-seat-leading-${seat.id}`,
-      style: { background: seat.color || 'var(--dsha-accent)' }, title: seat.displayName,
-    }, (seat.badge || seat.displayName.slice(0, 1)).slice(0, 2))
+      className: 'dsha-seat-dot', 'data-testid': `dsha-seat-leading-${seat.id}`, ...(rot ? { 'data-rotating': 'true', 'aria-busy': true } : {}),
+      style: { background: seat.color || 'var(--dsha-accent)', ...(off ? { opacity: 0.4, filter: 'grayscale(1)' } : {}) },
+      title: rot ? tr(`${seat.displayName}（开启新篇章中…）`, `${seat.displayName} (Rotating…)`, lang) : (off ? tr(`${seat.displayName}（已停用）`, `${seat.displayName} (Disabled)`, lang) : seat.displayName),
+    }, rot ? '…' : (seat.badge || seat.displayName.slice(0, 1)).slice(0, 2))
   }
 }
 
@@ -34,6 +36,7 @@ export function createSeatHover(store: CabinetClientStore): (props: { readonly s
     return ce('div', { className: 'dsha-seat-hover', 'data-testid': `dsha-seat-hover-${seat.id}` },
       ce('div', { className: 'dsha-cab-row' },
         ce('span', { className: 'dsha-cab-tag' }, tierLabel(seat.preset, lang)),
+        seat.disabled === true ? ce('span', { className: 'dsha-cab-tag warn' }, tr('已停用', 'Disabled', lang)) : null,
         ce('span', { style: { fontSize: '11px' } }, clearanceLabel(seat.clearance, lang)),
         seat.authorizedDirs.length > 0 ? ce('span', { style: { fontSize: '11px' } }, tr(`授权 ${String(seat.authorizedDirs.length)} 目录`, `${String(seat.authorizedDirs.length)} dirs`, lang)) : null),
       ce('div', undefined, seat.roleSummary),
@@ -41,15 +44,9 @@ export function createSeatHover(store: CabinetClientStore): (props: { readonly s
   }
 }
 
-export function createRotateMenuItem(
-  store: CabinetClientStore,
-  openSession: (sid: string) => void,
-): (props: { readonly sessionId: string; readonly useMenuOpenState: () => readonly [boolean, (open: boolean) => void] }) => ReturnType<typeof ce> | null {
+export function createRotateMenuItem(store: CabinetClientStore, openSession: (sid: string) => void): (props: { readonly sessionId: string; readonly useMenuOpenState: () => readonly [boolean, (open: boolean) => void] }) => ReturnType<typeof ce> | null {
   return function RotateSeatMenuItem({ sessionId, useMenuOpenState }) {
-    const lang = useProductLang()
-    const { useState } = reactSurface()
-    const [busy, setBusy] = useState(false)
-    const [, setMenuOpen] = useMenuOpenState()
+    const lang = useProductLang(), { useState } = reactSurface(), [busy, setBusy] = useState(false), [, setMenuOpen] = useMenuOpenState()
     const seat = findSeatBySession(useCabinetState(store), sessionId)
     if (seat === undefined) return null
     return ce('button', {
@@ -57,20 +54,15 @@ export function createRotateMenuItem(
       onClick: () => {
         if (busy) return
         setBusy(true); setMenuOpen(false)
-        void store.mutateSeat({ action: 'rotate', seatId: seat.id }).then((res) => {
-          const nextId = (res.outcome as { newSessionId?: string } | undefined)?.newSessionId
-          if (typeof nextId === 'string' && nextId !== '') openSession(nextId)
-        }).finally(() => setBusy(false))
+        void store.mutateSeat({ action: 'rotate', seatId: seat.id }).then((res) => { const nextId = (res.outcome as { newSessionId?: string } | undefined)?.newSessionId; if (typeof nextId === 'string' && nextId !== '') openSession(nextId) }, (err: unknown) => { store.setError(err instanceof Error ? err.message : String(err)) }).finally(() => setBusy(false))
       },
-    }, tr('开启新篇章（轮转会话并迁日程）', 'Start new chapter (rotate & migrate schedules)', lang))
+    }, ce('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true }, ce('path', { d: 'M13.5 8a5.5 5.5 0 1 1-1.4-3.7M13.5 2.5v2.6h-2.6', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' })), tr('开启新篇章（轮转会话并迁日程）', 'Start new chapter (rotate & migrate schedules)', lang))
   }
 }
 
 export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore): () => ReturnType<typeof ce> | null {
   return function CabinetHeroSeat() {
-    const lang = useProductLang()
-    const { useEffect, useState } = reactSurface()
-    const state = useCabinetState(store)
+    const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store)
     const [sid, setSid] = useState<string | undefined>(() => ctx.sidebarRight?.mounted?.getSnapshot())
     useEffect(() => { const m = ctx.sidebarRight?.mounted; setSid(m?.getSnapshot()); return m?.subscribe?.(() => setSid(m.getSnapshot())) }, [ctx.sidebarRight?.mounted])
     const seat = sid ? findSeatBySession(state, sid) : undefined
@@ -84,8 +76,7 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
 }
 
 export function registerSidebarSlots(ctx: ClientContext, store: CabinetClientStore): void {
-  const slots = ctx.slots
-  if (slots === undefined) return
+  const slots = ctx.slots; if (slots === undefined) return
   const openSession = (sid: string): void => { ctx.uiWorkspace?.openSession(sid) }
   ctx.effect(() => {
     const disposers = [

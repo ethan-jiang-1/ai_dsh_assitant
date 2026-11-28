@@ -195,6 +195,20 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(goodUpdate.status).toBe(200)
       expect(h.renamed.some(r => r.title === '首席法务顾问')).toBe(true)
 
+      // Changing preset on a bound seat automatically rotates onto a fresh session with the new preset (BUG-083)
+      const oldLegalSid = h.host.getSeatById('legal-counsel')?.currentSessionId
+      const presetUpdate = await h.call('/api/cabinet.seat', 'POST', {
+        action: 'update',
+        seatId: 'legal-counsel',
+        preset: 'cabinet-general',
+      })
+      expect(presetUpdate.status).toBe(200)
+      expect(presetUpdate.json.rotated).toBe(true)
+      const newLegalSid = h.host.getSeatById('legal-counsel')?.currentSessionId
+      expect(newLegalSid).toBeDefined()
+      expect(newLegalSid).not.toBe(oldLegalSid)
+      expect((presetUpdate.json.outcome as { oldSessionId?: string } | undefined)?.oldSessionId).toBe(oldLegalSid)
+
       const cloned = await h.call('/api/cabinet.seat', 'POST', {
         action: 'clone',
         sourceSeatId: 'legal-counsel',

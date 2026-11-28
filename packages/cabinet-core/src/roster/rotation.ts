@@ -7,6 +7,7 @@
  *
  * @module cabinet-core/roster/rotation
  */
+import { RevisionConflictError } from './store.ts'
 import type { CabinetManifest, SeatSpec } from './types.ts'
 
 /** Minimal DSH schedule record union mirrored without importing `@deepseek-ai/dsh-schedule`. */
@@ -101,6 +102,7 @@ export interface RotationPorts {
   readonly deleteSchedule: (req: { readonly sessionId: string; readonly id: string }) => Promise<{ readonly deleted: boolean }>
   readonly archiveSession: (sessionId: string) => Promise<void>
   readonly saveManifest: (manifest: CabinetManifest, expectedRevision: number) => Promise<CabinetManifest> | CabinetManifest
+  readonly readManifest?: () => CabinetManifest
   readonly onBeforeRotate?: (seat: SeatSpec, oldSessionId: string) => Promise<void>
   readonly now?: () => number
 }
@@ -123,27 +125,39 @@ export interface SeatRotationOutcome {
 
 /**
  * Execute the 6-step idempotent session rotation & deskDir relocation protocol:
- * 1. Consolidate old session (optional) + ensure workspace + create session + lock title via rename;
+ * 0. Consolidate old session (optional, before any mutation);
+ * 1. Ensure workspace + create session + lock title via rename;
  * 2. Pin new session in native workspace sidebar;
- * 3. List active schedules on old session, convert camelCase→snake_case (+5s clamp), recreate on new session;
- * 4. Delete migrated schedules from old session (passing `{ sessionId, id }`);
- * 5. Optimistically save updated `cabinet.yaml` (`deskDir` + seat `currentSessionId`);
+ * 3. List active schedules on old session, convert camelCase→snake_case (+5s clamp), recreate on new session
+ *    (keeping old schedules intact until manifest commit succeeds);
+ * 4. Optimistically save updated `cabinet.yaml` on the latest manifest (retrying RevisionConflictError
+ *    when `readManifest` is supplied; rolling back newly created schedules & orphan session on failure);
+ * 5. Delete migrated schedules from old session ONLY after manifest commit succeeds;
  * 6. Archive old session cleanly (0 active schedules remain).
  */
 export async function executeSeatRotation(
   ports: RotationPorts,
   input: SeatRotationInput,
 ): Promise<SeatRotationOutcome> {
-  const seatIndex = input.manifest.seats.findIndex(s => s.id === input.seatId)
-  if (seatIndex === -1) {
+  const initialSeat = input.manifest.seats.find(s => s.id === input.seatId)
+  if (initialSeat === undefined) {
     throw new Error(`executeSeatRotation: unknown seat "${input.seatId}"`)
   }
-  const seat = input.manifest.seats[seatIndex]!
-  const oldSessionId = seat.currentSessionId
+  const oldSessionId = initialSeat.currentSessionId
 
-  // Pre-rotation memory consolidation hook (while old session is still alive and unarchived)
+  // Phase 0: pre-rotation memory consolidation while old session is still alive and unarchived
   if (oldSessionId !== undefined && ports.onBeforeRotate !== undefined) {
-    await ports.onBeforeRotate(seat, oldSessionId)
+    await ports.onBeforeRotate(initialSeat, oldSessionId)
+  }
+
+  // Re-read latest seat metadata after async consolidation so concurrent seat edits aren't lost
+  const preCommitManifest = ports.readManifest ? ports.readManifest() : input.manifest
+  const seat = preCommitManifest.seats.find(s => s.id === input.seatId)
+  if (seat === undefined) {
+    throw new Error(`executeSeatRotation: seat "${input.seatId}" was removed during rotation`)
+  }
+  if (seat.currentSessionId !== oldSessionId) {
+    throw new Error(`executeSeatRotation: seat "${input.seatId}" was concurrently rotated`)
   }
 
   // Step 1: workspaceRegistry.create -> sessionController.create({ workspaceId }) -> rename
@@ -155,33 +169,74 @@ export async function executeSeatRotation(
   // Step 2: pinSession(newId)
   await ports.pinSession(newSessionId)
 
-  // Step 3 & 4: migrate schedules before touching manifest or archiving old session
+  // Step 3: copy active schedules to new session WITHOUT deleting old ones yet
+  let oldSchedules: readonly ScheduleRecordInput[] = []
+  const createdNewScheduleIds: string[] = []
   let migratedScheduleCount = 0
-  let deletedOldScheduleCount = 0
   if (oldSessionId !== undefined && oldSessionId !== newSessionId) {
-    const oldSchedules = await ports.listSchedules(oldSessionId)
+    oldSchedules = await ports.listSchedules(oldSessionId)
     const nowMs = ports.now ? ports.now() : Date.now()
     for (const rec of oldSchedules) {
       const payload = toScheduleCreatePayload(rec, nowMs)
-      await ports.createSchedule(newSessionId, payload)
+      const createdSched = await ports.createSchedule(newSessionId, payload)
+      createdNewScheduleIds.push(createdSched.id)
       migratedScheduleCount += 1
     }
+  }
+
+  // Step 4: optimistic atomic update of cabinet.yaml (retry on concurrent unrelated revision bumps)
+  const maxAttempts = ports.readManifest !== undefined ? 4 : 1
+  let committed: CabinetManifest | undefined
+  let commitError: unknown
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const base = ports.readManifest !== undefined ? ports.readManifest() : input.manifest
+    const seatIndex = base.seats.findIndex(s => s.id === input.seatId)
+    if (seatIndex === -1) {
+      commitError = new Error(`executeSeatRotation: seat "${input.seatId}" was removed before commit`)
+      break
+    }
+    if (base.seats[seatIndex]!.currentSessionId !== oldSessionId) {
+      commitError = new Error(`executeSeatRotation: seat "${input.seatId}" was concurrently rotated`)
+      break
+    }
+    const nextSeats = base.seats.map((entry, idx) =>
+      idx === seatIndex ? { ...entry, currentSessionId: newSessionId } : entry,
+    )
+    const nextManifest: CabinetManifest = {
+      ...base,
+      deskDir: input.targetDeskDir,
+      seats: nextSeats,
+    }
+    try {
+      committed = await ports.saveManifest(nextManifest, base.revision)
+      commitError = undefined
+      break
+    } catch (err) {
+      commitError = err
+      if (err instanceof RevisionConflictError && attempt + 1 < maxAttempts) continue
+      break
+    }
+  }
+
+  if (committed === undefined) {
+    // Rollback newly created schedules & orphan session; old session schedules remain 100% intact
+    for (const newSchedId of createdNewScheduleIds) {
+      await ports.deleteSchedule({ sessionId: newSessionId, id: newSchedId }).catch(() => {})
+    }
+    if (newSessionId !== oldSessionId) {
+      await ports.archiveSession(newSessionId).catch(() => {})
+    }
+    throw commitError ?? new Error(`executeSeatRotation: failed to commit manifest for seat "${input.seatId}"`)
+  }
+
+  // Step 5: ONLY AFTER manifest commit succeeds, delete migrated schedules from old session
+  let deletedOldScheduleCount = 0
+  if (oldSessionId !== undefined && oldSessionId !== newSessionId) {
     for (const rec of oldSchedules) {
       const res = await ports.deleteSchedule({ sessionId: oldSessionId, id: rec.id })
       if (res.deleted) deletedOldScheduleCount += 1
     }
   }
-
-  // Step 5: optimistic atomic update of cabinet.yaml
-  const nextSeats = input.manifest.seats.map((entry, idx) =>
-    idx === seatIndex ? { ...entry, currentSessionId: newSessionId } : entry,
-  )
-  const nextManifest: CabinetManifest = {
-    ...input.manifest,
-    deskDir: input.targetDeskDir,
-    seats: nextSeats,
-  }
-  const committed = await ports.saveManifest(nextManifest, input.manifest.revision)
 
   // Step 6: safe archiveSession(oldId) after schedules are deleted and manifest points to newId
   if (oldSessionId !== undefined && oldSessionId !== newSessionId) {
@@ -235,14 +290,15 @@ export async function executeDeskRelocation(
     }
   }
 
-  // Phase 1-4: create target workspace ONCE, then create/rename/pin all new sessions & migrate schedules
+  // Phase 1-3: create target workspace ONCE, create/rename/pin all new sessions & copy schedules (without deleting old ones yet)
   const ws = await ports.ensureWorkspace(input.targetDeskDir)
   const staged: Array<{
     readonly seat: SeatSpec
     readonly oldSessionId: string | undefined
     readonly newSessionId: string
+    readonly oldSchedules: readonly ScheduleRecordInput[]
+    readonly createdNewScheduleIds: readonly string[]
     readonly migratedScheduleCount: number
-    readonly deletedOldScheduleCount: number
   }> = []
 
   const nowMs = ports.now ? ports.now() : Date.now()
@@ -253,18 +309,16 @@ export async function executeDeskRelocation(
     await ports.renameSession({ sessionId: newSessionId, title: seat.displayName })
     await ports.pinSession(newSessionId)
 
+    let oldSchedules: readonly ScheduleRecordInput[] = []
+    const createdNewScheduleIds: string[] = []
     let migratedScheduleCount = 0
-    let deletedOldScheduleCount = 0
     if (oldSessionId !== undefined && oldSessionId !== newSessionId) {
-      const oldSchedules = await ports.listSchedules(oldSessionId)
+      oldSchedules = await ports.listSchedules(oldSessionId)
       for (const rec of oldSchedules) {
         const payload = toScheduleCreatePayload(rec, nowMs)
-        await ports.createSchedule(newSessionId, payload)
+        const createdSched = await ports.createSchedule(newSessionId, payload)
+        createdNewScheduleIds.push(createdSched.id)
         migratedScheduleCount += 1
-      }
-      for (const rec of oldSchedules) {
-        const res = await ports.deleteSchedule({ sessionId: oldSessionId, id: rec.id })
-        if (res.deleted) deletedOldScheduleCount += 1
       }
     }
 
@@ -272,36 +326,70 @@ export async function executeDeskRelocation(
       seat,
       oldSessionId,
       newSessionId,
+      oldSchedules,
+      createdNewScheduleIds,
       migratedScheduleCount,
-      deletedOldScheduleCount,
     })
   }
 
-  // Phase 5: single atomic optimistic commit of cabinet.yaml across all relocated seats
+  // Phase 4: single atomic optimistic commit of cabinet.yaml across all relocated seats (with fresh-manifest retry & rollback)
   const newSidBySeatId = new Map(staged.map(item => [item.seat.id, item.newSessionId]))
-  const nextSeats = input.manifest.seats.map(seat => {
-    const nextSid = newSidBySeatId.get(seat.id)
-    return nextSid !== undefined ? { ...seat, currentSessionId: nextSid } : seat
-  })
-  const committed = await ports.saveManifest(
-    { ...input.manifest, deskDir: input.targetDeskDir, seats: nextSeats },
-    input.manifest.revision,
-  )
-
-  // Phase 6: archive all replaced old sessions cleanly
-  for (const item of staged) {
-    if (item.oldSessionId !== undefined && item.oldSessionId !== item.newSessionId) {
-      await ports.archiveSession(item.oldSessionId)
+  const maxAttempts = ports.readManifest !== undefined ? 4 : 1
+  let committed: CabinetManifest | undefined
+  let commitError: unknown
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const base = ports.readManifest !== undefined ? ports.readManifest() : input.manifest
+    const nextSeats = base.seats.map(seat => {
+      const nextSid = newSidBySeatId.get(seat.id)
+      return nextSid !== undefined ? { ...seat, currentSessionId: nextSid } : seat
+    })
+    try {
+      committed = await ports.saveManifest(
+        { ...base, deskDir: input.targetDeskDir, seats: nextSeats },
+        base.revision,
+      )
+      commitError = undefined
+      break
+    } catch (err) {
+      commitError = err
+      if (err instanceof RevisionConflictError && attempt + 1 < maxAttempts) continue
+      break
     }
   }
 
-  return staged.map(item => ({
-    seatId: item.seat.id,
-    oldSessionId: item.oldSessionId,
-    newSessionId: item.newSessionId,
-    workspaceId: ws.id,
-    migratedScheduleCount: item.migratedScheduleCount,
-    deletedOldScheduleCount: item.deletedOldScheduleCount,
-    manifest: committed,
-  }))
+  if (committed === undefined) {
+    for (const item of staged) {
+      for (const newSchedId of item.createdNewScheduleIds) {
+        await ports.deleteSchedule({ sessionId: item.newSessionId, id: newSchedId }).catch(() => {})
+      }
+      if (item.newSessionId !== item.oldSessionId) {
+        await ports.archiveSession(item.newSessionId).catch(() => {})
+      }
+    }
+    throw commitError ?? new Error('executeDeskRelocation: failed to commit manifest')
+  }
+
+  // Phase 5-6: delete old schedules ONLY after manifest commit succeeds, then archive old sessions
+  const outcomes: SeatRotationOutcome[] = []
+  for (const item of staged) {
+    let deletedOldScheduleCount = 0
+    if (item.oldSessionId !== undefined && item.oldSessionId !== item.newSessionId) {
+      for (const rec of item.oldSchedules) {
+        const res = await ports.deleteSchedule({ sessionId: item.oldSessionId, id: rec.id })
+        if (res.deleted) deletedOldScheduleCount += 1
+      }
+      await ports.archiveSession(item.oldSessionId)
+    }
+    outcomes.push({
+      seatId: item.seat.id,
+      oldSessionId: item.oldSessionId,
+      newSessionId: item.newSessionId,
+      workspaceId: ws.id,
+      migratedScheduleCount: item.migratedScheduleCount,
+      deletedOldScheduleCount,
+      manifest: committed,
+    })
+  }
+
+  return outcomes
 }

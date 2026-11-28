@@ -49,12 +49,12 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     const [browse, setBrowse] = useState<DirectoryListingView | undefined>(), [picking, setPicking] = useState(false)
     const [draft, setDraft] = useState<SeatDraft | undefined>(), [newDirPath, setNewDirPath] = useState('')
     const [newDirMode, setNewDirMode] = useState<'read' | 'read-write'>('read')
-    const [fileKey, setFileKey] = useState('USER.md'), [fileText, setFileText] = useState('')
+    const [fileKey, setFileKey] = useState('USER.md'), [fileText, setFileText] = useState(''), [savedText, setSavedText] = useState('')
     const fileKeyRef = useRef(fileKey); fileKeyRef.current = fileKey
 
     useEffect(() => { void store.refresh() }, [])
     useEffect(() => { if (state.deskDir) setDeskInput(state.deskDir) }, [state.deskDir])
-    useEffect(() => { if (tab === 'brain') void store.readFile(fileKey).then(r => setFileText(r.content), (e: unknown) => setNotice({ text: String(e), tone: 'err' })) }, [tab, fileKey])
+    useEffect(() => { if (tab === 'brain') void store.readFile(fileKey).then(r => { setFileText(r.content); setSavedText(r.content) }, (e: unknown) => setNotice({ text: String(e), tone: 'err' })) }, [tab, fileKey])
 
     const runAction = (work: Promise<unknown>, okMsg: string): void => { setNotice(undefined); void work.then(() => setNotice({ text: okMsg, tone: 'ok' }), (e: unknown) => setNotice({ text: e instanceof Error ? e.message : String(e), tone: 'err' })) }
     const browseErr = (e: unknown): void => setNotice({ text: /browse capability/i.test(String(e)) ? tr('未选择目录（当前环境不支持网页目录浏览，请在系统弹窗选择或直接填写路径）。', 'No directory chosen (in-browser listing unavailable here; enter path directly).', lang) : String(e), tone: 'warn' })
@@ -66,26 +66,27 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     }
     const startRelocate = (): void => {
       if (state.relocate?.state === 'relocating') return
-      setNotice(undefined)
-      const layout = ctx.layout; let timer: ReturnType<typeof setTimeout> | undefined
+      setNotice(undefined); const layout = ctx.layout; let timer: ReturnType<typeof setTimeout> | undefined
       const keepPanel = (): void => { try { if (layout?.panelInfo.getSnapshot().activePanelId === null) layout.selectPanel(CABINET_PANEL_ID) } catch {} }
       const stopGuard = layout?.panelInfo?.subscribe?.(keepPanel)
-      void store.deskOp({ action: 'relocate', deskDir: deskInput }).then(r => {
-        if (!r.ok) { stopGuard?.(); setNotice({ text: deskErrText(r, lang), tone: 'err' }); return }
-        keepPanel(); if (stopGuard !== undefined) timer = setTimeout(stopGuard, 600)
-      }, (e: unknown) => { if (timer !== undefined) clearTimeout(timer); stopGuard?.(); setNotice({ text: e instanceof Error ? e.message : String(e), tone: 'err' }) })
+      void store.deskOp({ action: 'relocate', deskDir: deskInput }).then(r => { if (!r.ok) { stopGuard?.(); setNotice({ text: deskErrText(r, lang), tone: 'err' }); return }; keepPanel(); if (stopGuard !== undefined) timer = setTimeout(stopGuard, 600) }, (e: unknown) => { if (timer !== undefined) clearTimeout(timer); stopGuard?.(); setNotice({ text: e instanceof Error ? e.message : String(e), tone: 'err' }) })
     }
+    const openDraft = (next: SeatDraft | undefined): void => { setDraft(next); setNewDirPath(''); setNewDirMode('read'); setBrowse(undefined) }
     const submitDraft = (): void => {
       if (draft === undefined) return
+      const sid = draft.id.trim(), dname = draft.displayName.trim()
+      if (draft.mode !== 'edit' && !/^[a-z0-9][a-z0-9-]{0,31}$/u.test(sid)) { setNotice({ text: tr('席位 ID 须为小写字母、数字或连字符（如 legal）。', 'Seat ID must use lowercase letters, digits, or hyphens.', lang), tone: 'err' }); return }
+      if (draft.mode !== 'edit' && state.manifest.seats.some(s => s.id === sid)) { setNotice({ text: tr(`席位 ID「${sid}」已存在，请更换。`, `Seat ID "${sid}" already exists.`, lang), tone: 'err' }); return }
+      if (dname === '') { setNotice({ text: tr('请填写席位显示名称。', 'Display name is required.', lang), tone: 'err' }); return }
       const canConsult = draft.canConsultText.split(',').map(s => s.trim()).filter(Boolean)
-      const payload = draft.mode === 'clone' ? { action: 'clone', sourceSeatId: draft.sourceSeatId, id: draft.id, displayName: draft.displayName, roleSummary: draft.roleSummary, badge: draft.badge, color: draft.color } : { action: draft.mode === 'edit' ? 'update' : 'create', [draft.mode === 'edit' ? 'seatId' : 'id']: draft.id, displayName: draft.displayName, roleSummary: draft.roleSummary, preset: draft.preset, clearance: draft.clearance, badge: draft.badge, color: draft.color, canDispatch: draft.canDispatch, canConsult, authorizedDirs: draft.authorizedDirs }
-      runAction(store.mutateSeat(payload).then(() => setDraft(undefined)), tr('席位已保存。', 'Seat saved.', lang))
+      const payload = draft.mode === 'clone' ? { action: 'clone', sourceSeatId: draft.sourceSeatId, id: sid, displayName: dname, roleSummary: draft.roleSummary, badge: draft.badge, color: draft.color } : { action: draft.mode === 'edit' ? 'update' : 'create', [draft.mode === 'edit' ? 'seatId' : 'id']: sid, displayName: dname, roleSummary: draft.roleSummary, preset: draft.preset, clearance: draft.clearance, badge: draft.badge, color: draft.color, canDispatch: draft.canDispatch, canConsult, authorizedDirs: draft.authorizedDirs }
+      setNotice(undefined); void store.mutateSeat(payload).then(res => { openDraft(undefined); setNotice({ text: res.rotated === true ? tr('席位已保存，已自动开启新篇章并迁移日程以切换能力档位。', 'Seat saved; rotated to a fresh session for the new tier.', lang) : tr('席位已保存。', 'Seat saved.', lang), tone: 'ok' }) }, (e: unknown) => setNotice({ text: e instanceof Error ? e.message : String(e), tone: 'err' }))
     }
 
     const fileKeys = ['USER.md', 'shared/MEMORY.md', 'shared/commitments.md', ...state.manifest.seats.flatMap(s => [`advisors/${s.id}/SOUL.md`, `advisors/${s.id}/MEMORY.md`])]
     const pendingConflicts = state.conflicts.filter(c => c.status === 'pending'), enabledSeats = state.manifest.seats.filter(s => !s.disabled && s.currentSessionId !== undefined)
     const allBlank = enabledSeats.length > 0 && state.seatBlankById !== undefined && enabledSeats.every(s => state.seatBlankById?.[s.id] === true)
-    const memLines = fileText === '' ? 0 : fileText.split(/\r?\n/u).length, isMem = fileKey.endsWith('MEMORY.md')
+    const memLines = fileText === '' ? 0 : fileText.split(/\r?\n/u).length, isMem = fileKey.endsWith('MEMORY.md'), fileDirty = fileText !== savedText
     const isRelocating = state.relocate?.state === 'relocating', relocateDone = state.relocate?.state === 'done' || state.relocatedAt !== undefined
     const relocWarns = state.relocate?.state === 'done' ? deskWarnText(state.relocate, lang) : []
     const relocateNotice: Notice | undefined = isRelocating ? { text: tr('正在并行整理记忆并原子切换工作台，请稍候…', 'Consolidating memory and relocating desk atomically…', lang), tone: 'warn' } : (tab === 'seats' && state.relocate?.state === 'done' ? (relocWarns.length > 0 ? { text: `${tr('工作台已无损搬家', 'Desk relocated', lang)}：${relocWarns.join('；')}`, tone: 'warn' } : { text: tr('工作台已 6 步无损搬家，日程已保留。', 'Desk relocated safely.', lang), tone: 'ok' }) : undefined)
@@ -93,7 +94,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     const dismissNotice = (): void => { setNotice(undefined); if (!isRelocating) store.clearRelocateFeedback() }
     const acceptConflict = (c: { readonly id: string; readonly targetFile: string }): void => {
       const fb = fileKeys.includes(c.targetFile.trim()) ? c.targetFile.trim() : 'shared/MEMORY.md'
-      runAction(store.resolveConflict(c.id, 'accept_proposed').then(async res => { const k = res?.writtenFileKey ?? fb; if (fileKeyRef.current === k) { const latest = await store.readFile(k); if (fileKeyRef.current === k) setFileText(latest.content) } }), tr('已采纳新观察。', 'Accepted proposed.', lang))
+      runAction(store.resolveConflict(c.id, 'accept_proposed').then(async res => { const k = res?.writtenFileKey ?? fb; if (fileKeyRef.current === k) { const latest = await store.readFile(k); if (fileKeyRef.current === k) { setFileText(latest.content); setSavedText(latest.content) } } }), tr('已采纳新观察。', 'Accepted proposed.', lang))
     }
     const tabs = [['seats', tr('席位与工作台', 'Seats & Desk', lang)], ['brain', tr(`档案与冲突 (${String(pendingConflicts.length)})`, `Files & Conflicts (${String(pendingConflicts.length)})`, lang)], ['deliverables', tr('交付物', 'Deliverables', lang)], ['audit', tr('审计流水', 'Audit', lang)]] as const
 
@@ -126,7 +127,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
               ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => setBrowse(undefined) }, tr('收起', 'Hide', lang))) : null),
           ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
             ce('strong', undefined, tr(`幕僚席位（${String(state.manifest.seats.length)}）`, `Advisor Seats (${String(state.manifest.seats.length)})`, lang)),
-            ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': 'dsha-seat-add', onClick: () => setDraft(BLANK_DRAFT()) }, tr('+ 新增席位', '+ Add Seat', lang))),
+            ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': 'dsha-seat-add', onClick: () => openDraft(BLANK_DRAFT()) }, tr('+ 新增席位', '+ Add Seat', lang))),
           draft !== undefined ? ce('div', { className: 'dsha-cab-card', 'data-testid': 'dsha-seat-form' },
             ce('strong', undefined, draft.mode === 'clone' ? tr(`安全克隆席位（源席位：${state.manifest.seats.find(s => s.id === draft.sourceSeatId)?.displayName ?? draft.sourceSeatId ?? ''}）`, `Safe Clone Seat (${draft.sourceSeatId ?? ''})`, lang) : draft.mode === 'edit' ? tr(`编辑席位：${draft.id}`, `Edit Seat: ${draft.id}`, lang) : tr('新增幕僚席位', 'New Advisor Seat', lang)),
             draft.mode === 'clone' ? ce('div', { className: 'dsha-cab-diff' },
@@ -153,7 +154,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                 ce('select', { className: 'dsha-cab-in', value: newDirMode, onChange: (e: { target: { value: string } }) => setNewDirMode(e.target.value as 'read' | 'read-write') }, ce('option', { value: 'read' }, tr('只读', 'read', lang)), ce('option', { value: 'read-write' }, tr('读写', 'read-write', lang))),
                 ce('button', { type: 'button', className: 'dsha-reader-btn', disabled: picking, onClick: () => pickDir(p => setNewDirPath(p)) }, tr('选目录', 'Pick', lang)),
                 ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => { if (!newDirPath.trim()) return; setDraft({ ...draft, authorizedDirs: [...draft.authorizedDirs, { path: newDirPath.trim(), mode: newDirMode }] }); setNewDirPath('') } }, tr('添加', 'Add', lang)))) : null,
-            ce('div', { className: 'dsha-cab-row' }, ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': 'dsha-seat-submit', onClick: submitDraft }, tr('保存', 'Save', lang)), ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => setDraft(undefined) }, tr('取消', 'Cancel', lang)))) : null,
+            ce('div', { className: 'dsha-cab-row' }, ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': 'dsha-seat-submit', onClick: submitDraft }, tr('保存', 'Save', lang)), ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => openDraft(undefined) }, tr('取消', 'Cancel', lang)))) : null,
           ce('div', { className: 'dsha-cab-grid' }, ...state.manifest.seats.map((seat: SeatSpec) => {
             const isBlank = state.seatBlankById?.[seat.id] === true
             return ce('div', { key: seat.id, className: 'dsha-cab-card', 'data-testid': `dsha-seat-card-${seat.id}`, style: seat.disabled ? { opacity: 0.55 } : undefined },
@@ -165,8 +166,8 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
               ce('div', { className: 'dsha-cab-row' },
                 seat.currentSessionId && !seat.disabled ? ce('button', { type: 'button', className: 'dsha-reader-btn pri', onClick: () => ctx.uiWorkspace?.openSession(seat.currentSessionId!) }, isBlank ? tr('发起首轮对话', 'Start first chat', lang) : tr('对话', 'Open', lang)) : null,
                 !seat.disabled ? ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => runAction(store.mutateSeat({ action: 'rotate', seatId: seat.id }), tr('已开启新篇章。', 'Rotated.', lang)) }, tr('新篇章', 'Rotate', lang)) : null,
-                ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => setDraft({ mode: 'clone', sourceSeatId: seat.id, id: `${seat.id}-copy`, displayName: `${seat.displayName} (副本)`, roleSummary: seat.roleSummary, preset: seat.preset, clearance: seat.clearance, badge: seat.badge, color: seat.color, canDispatch: false, canConsultText: '', authorizedDirs: [] }) }, tr('克隆', 'Clone', lang)),
-                ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => setDraft({ mode: 'edit', id: seat.id, displayName: seat.displayName, roleSummary: seat.roleSummary, preset: seat.preset, clearance: seat.clearance, badge: seat.badge, color: seat.color, canDispatch: seat.canDispatch, canConsultText: seat.canConsult.join(', '), authorizedDirs: [...seat.authorizedDirs] }) }, tr('编辑', 'Edit', lang)),
+                ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => openDraft({ mode: 'clone', sourceSeatId: seat.id, id: `${seat.id}-copy`, displayName: `${seat.displayName} (副本)`, roleSummary: seat.roleSummary, preset: seat.preset, clearance: seat.clearance, badge: seat.badge, color: seat.color, canDispatch: false, canConsultText: '', authorizedDirs: [] }) }, tr('克隆', 'Clone', lang)),
+                ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => openDraft({ mode: 'edit', id: seat.id, displayName: seat.displayName, roleSummary: seat.roleSummary, preset: seat.preset, clearance: seat.clearance, badge: seat.badge, color: seat.color, canDispatch: seat.canDispatch, canConsultText: seat.canConsult.join(', '), authorizedDirs: [...seat.authorizedDirs] }) }, tr('编辑', 'Edit', lang)),
                 ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => runAction(store.mutateSeat({ action: 'toggle-disabled', seatId: seat.id }), tr('状态已更新。', 'Updated.', lang)) }, seat.disabled ? tr('启用', 'Enable', lang) : tr('停用', 'Disable', lang))))
           }))) : null,
 
@@ -174,9 +175,10 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
           ce('div', { className: 'dsha-cab-card' },
             ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
               ce('div', { className: 'dsha-cab-row' },
-                ce('select', { className: 'dsha-cab-in', 'data-testid': 'dsha-file-select', value: fileKey, onChange: (e: { target: { value: string } }) => setFileKey(e.target.value) }, ...fileKeys.map(k => ce('option', { key: k, value: k }, k))),
-                isMem ? ce('span', { 'data-testid': 'dsha-mem-line-count', className: `dsha-cab-tag ${memLines > 200 ? 'err' : memLines > 180 ? 'warn' : 'ok'}` }, `${String(memLines)} / 200 ${tr('行', 'lines', lang)}`) : null),
-              ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': 'dsha-file-save', onClick: () => runAction(store.saveFile(fileKey, fileText), tr('文件已保存。', 'File saved.', lang)) }, tr('保存文件', 'Save File', lang))),
+                ce('select', { className: 'dsha-cab-in', 'data-testid': 'dsha-file-select', value: fileKey, onChange: (e: { target: { value: string } }) => { if (fileDirty && typeof window !== 'undefined' && typeof window.confirm === 'function' && !window.confirm(tr('当前文件有未保存的修改，切换将放弃改动，是否继续？', 'Discard unsaved edits and switch file?', lang))) return; setNotice(undefined); setFileKey(e.target.value) } }, ...fileKeys.map(k => ce('option', { key: k, value: k }, k))),
+                isMem ? ce('span', { 'data-testid': 'dsha-mem-line-count', className: `dsha-cab-tag ${memLines > 200 ? 'err' : memLines > 180 ? 'warn' : 'ok'}` }, `${String(memLines)} / 200 ${tr('行', 'lines', lang)}`) : null,
+                fileDirty ? ce('span', { 'data-testid': 'dsha-file-dirty', className: 'dsha-cab-tag warn' }, tr('未保存', 'Unsaved', lang)) : null),
+              ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': 'dsha-file-save', onClick: () => runAction(store.saveFile(fileKey, fileText).then(() => setSavedText(fileText)), tr('文件已保存。', 'File saved.', lang)) }, tr('保存文件', 'Save File', lang))),
             ce('textarea', { className: 'dsha-cab-ta', 'data-testid': 'dsha-file-editor', value: fileText, onChange: (e: { target: { value: string } }) => setFileText(e.target.value) })),
           ce('div', { className: 'dsha-cab-card' },
             ce('strong', undefined, tr(`记忆冲突冻结队列（${String(pendingConflicts.length)} 待裁决）`, `Frozen Memory Conflicts (${String(pendingConflicts.length)} pending)`, lang)),
@@ -200,7 +202,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
             const authorLabel = item.authorLabel ?? targetSeat?.displayName
             return ce('div', { key: item.dir, className: 'dsha-cab-card', 'data-testid': `dsha-deliv-${item.dir}` },
               ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } }, ce('strong', undefined, item.title), item.verified ? ce('span', { className: 'dsha-cab-tag ok' }, tr('已机械复核', 'Verified', lang)) : null),
-              ce('div', { className: 'dsha-reader-mono', style: { fontSize: '11.5px', color: 'var(--dsw-alias-label-tertiary)' } }, `${item.dir} (${String(item.files.length)} files)${authorLabel ? ` · ${authorLabel}` : ''}${item.updatedAt ? ` · ${item.updatedAt.slice(0, 10)}` : ''}`),
+              ce('div', { className: 'dsha-reader-mono', style: { fontSize: '11.5px', color: 'var(--dsw-alias-label-tertiary)' } }, `${item.dir} (${String(item.files.length)} ${tr('个文件', 'files', lang)})${authorLabel ? ` · ${authorLabel}` : ''}${item.updatedAt ? ` · ${item.updatedAt.slice(0, 10)}` : ''}`),
               typeof item.factCount === 'number' && item.factCount > 0 ? ce('div', { style: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)' } }, tr(`包含 ${String(item.factCount)} 条原文行号事实与离线核验表。`, `${String(item.factCount)} cited facts & verification table.`, lang)) : null,
               ce('button', { type: 'button', className: 'dsha-reader-btn pri', disabled: targetSeat?.currentSessionId === undefined, onClick: () => { if (targetSeat?.currentSessionId) openDeliverableInReader(ctx, targetSeat.currentSessionId, { dir: item.dir, title: item.title, ...(authorLabel ? { authorLabel } : {}) }) } }, tr('切回会话并在右栏溯源阅读', 'Inspect in right-sidebar reader', lang)))
           })) : null,
@@ -208,14 +210,14 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
         tab === 'audit' ? ce('div', { className: 'dsha-cab-card' },
           ce('strong', undefined, tr('Lite-IFC 审批与隔离审计流水（只读）', 'Lite-IFC Audit Log (read-only)', lang)),
           state.auditTail.length === 0 ? ce('div', { style: { fontSize: '12px', color: 'var(--dsw-alias-label-tertiary)' } }, tr('暂无审批记录。', 'No audit entries yet.', lang))
-            : ce('table', { className: 'dsha-reader-table' },
+            : ce('div', { className: 'dsha-audit-wrap', 'data-testid': 'dsha-audit-wrap' }, ce('table', { className: 'dsha-audit-tbl' },
               ce('thead', undefined, ce('tr', undefined, ce('th', undefined, tr('时间', 'Time', lang)), ce('th', undefined, tr('类型 / 结果', 'Type / Outcome', lang)), ce('th', undefined, tr('席位', 'Seat', lang)), ce('th', undefined, tr('工具', 'Tool', lang)), ce('th', undefined, tr('详情', 'Detail', lang)))),
               ce('tbody', undefined, ...state.auditTail.slice().reverse().map((e, i) => ce('tr', { key: String(i) },
                 ce('td', { className: 'dsha-reader-mono' }, fmtTime(e.timestamp)),
                 ce('td', undefined, ce('span', { className: `dsha-cab-tag ${auditTone(e.outcome)}` }, `${e.kind}/${e.outcome}`)),
                 ce('td', { className: 'dsha-reader-mono' }, e.seatId),
                 ce('td', { className: 'dsha-reader-mono' }, e.toolName),
-                ce('td', undefined, e.detail)))))) : null))
+                ce('td', undefined, e.detail))))))) : null))
   }
 }
 

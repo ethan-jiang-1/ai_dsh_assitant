@@ -69,17 +69,8 @@ export function createReaderTabBody(store: CabinetClientStore): (props: { readon
     if (target === undefined || target.dir === '') {
       return ce('div', { className: 'dsha-reader-body', 'data-testid': 'dsha-reader-empty' }, tr('请从「幕僚与档案 → 交付物」中选择一份成果以展开溯源核验。', 'Pick a deliverable in Cabinet → Deliverables to inspect verified facts and source lines.', lang))
     }
-    const view = buildReaderViewProps(live, {
-      onSelectFact: (factId, citation) => {
-        setLive(prev => ({ ...prev, activeFactId: factId }))
-        if (citation === undefined) return
-        void store.readSource(citation, target.dir).then(
-          file => setLive(prev => ({ ...prev, activeFactId: factId, sourceTitle: citation, sourceLines: buildSourceLines(file) })),
-          (err: unknown) => setLive(prev => ({ ...prev, activeFactId: factId, sourceTitle: citation, sourceLines: [{ text: err instanceof Error ? err.message : String(err) }] })),
-        )
-      },
-      onClose: () => tab.actions.close(),
-    })
+    const loadSource = (citation: string, factId?: string): void => { void store.readSource(citation, target.dir).then(file => setLive(prev => ({ ...prev, ...(factId ? { activeFactId: factId } : {}), sourceTitle: citation, sourceLines: buildSourceLines(file) })), (err: unknown) => { const m = err instanceof Error ? err.message : String(err); setLive(prev => ({ ...prev, ...(factId ? { activeFactId: factId } : {}), sourceTitle: citation, sourceLines: [{ text: /404|not found|enoent/i.test(m) ? tr(`未找到引用的原文文件：${citation}`, `Referenced source file not found: ${citation}`, lang) : m }] })) }) }
+    const view = buildReaderViewProps(live, { onSelectFact: (factId, citation) => { setLive(prev => ({ ...prev, activeFactId: factId })); if (citation !== undefined) loadSource(citation, factId) }, onOpenCitation: citation => loadSource(citation), onClose: () => tab.actions.close() })
     return ce(SourceLinkedReader, { reader: view, wide: sidebar.fullscreen })
   }
 }

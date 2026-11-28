@@ -11,3 +11,7 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-079](BUG-079-desk-relocate-remount-loss-and-workspace-split.md) | 工作台搬家重挂载丢失 6 步反馈，且有活对话时无加载态并导致左栏分裂出双「高管幕僚台」 | 2026-11-28 |
 | [BUG-080](BUG-080-conflict-accept-stale-memory-editor.md) | 「档案与冲突」采纳新观察落盘后，上方编辑器未同步刷新导致后续保存静默覆盖 | 2026-11-28 |
 | [BUG-081](BUG-081-lite-ifc-audit-missing-decision-outcome.md) | Lite-IFC 审批审计流水仅记录发起询问（asked），缺失高管最终「允许一次 / 拒绝」裁决记录 | 2026-11-28 |
+| [BUG-082](BUG-082-audit-table-nowrap-horizontal-overflow.md) | 审计流水表格复用 `.dsha-reader-table` 末列 `white-space: nowrap` 导致「详情」列严重水平溢出卡片并在右缘裁断 | 2026-11-28 |
+| [BUG-083](BUG-083-edit-active-seat-preset-session-mismatch.md) | 编辑活跃席位切换能力档位后，席位卡宣称新档位但绑定会话仍停留在旧档位 | 2026-11-28 |
+| [BUG-084](BUG-084-rotate-seat-revision-race-and-unhandled-error.md) | 左栏「开启新篇章」轮转遇并发更新抛 `revision conflict` 未捕获异常，且旧日程可能在清单提交失败前已被删除 | 2026-11-28 |
+| [BUG-085](BUG-085-hero-seat-chip-overflows-narrow-center-stage.md) | 右栏狭窗打开时空白会话 Hero 席位胶囊撑破中栏，底部出现横向滚动条 | 2026-11-28 |

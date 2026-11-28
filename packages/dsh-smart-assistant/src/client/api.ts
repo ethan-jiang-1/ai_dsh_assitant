@@ -10,7 +10,7 @@ export interface CabinetStateSnapshot {
   readonly ready: boolean; readonly loading: boolean; readonly error?: string | undefined; readonly dataDir: string; readonly deskDir: string
   readonly manifest: CabinetManifest; readonly conflicts: readonly MemoryConflict[]; readonly auditTail: readonly IfcAuditEntry[]
   readonly deliverables: readonly CabinetDeliverableSummary[]; readonly schedulesBySeat: Readonly<Record<string, readonly CabinetScheduleSummary[]>>
-  readonly seatBlankById?: Readonly<Record<string, boolean>>; readonly relocate?: DeskRelocateFeedback | undefined; readonly relocatedAt?: number | undefined
+  readonly seatBlankById?: Readonly<Record<string, boolean>>; readonly relocate?: DeskRelocateFeedback | undefined; readonly relocatedAt?: number | undefined; readonly rotatingSeatId?: string | undefined
 }
 const EMPTY_STATE: CabinetStateSnapshot = { ready: false, loading: false, dataDir: '', deskDir: '', manifest: { schemaVersion: 1, revision: 0, seats: [] }, conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {} }
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
@@ -30,16 +30,23 @@ export class CabinetClientStore {
   readonly getSnapshot = (): CabinetStateSnapshot => this.snapshot
   readonly subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
   private publish(next: CabinetStateSnapshot): void { this.snapshot = next; for (const fn of [...this.listeners]) fn() }
+  setError(error?: string): void { this.publish({ ...this.snapshot, error }) }
   clearRelocateFeedback(): void { if (this.snapshot.relocate !== undefined || this.snapshot.relocatedAt !== undefined) this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }) }
   async refresh(): Promise<void> {
     this.publish({ ...this.snapshot, loading: true, error: undefined })
     try {
       const data = await callJson<Omit<CabinetStateSnapshot, 'ready' | 'loading' | 'error'>>(this.fetchFn, 'api/cabinet.state')
-      const { relocate, relocatedAt } = this.snapshot
-      this.publish({ ready: true, loading: false, ...data, ...(relocate ? { relocate } : {}), ...(relocatedAt !== undefined ? { relocatedAt } : {}) })
+      const { relocate, relocatedAt, rotatingSeatId } = this.snapshot
+      this.publish({ ready: true, loading: false, ...data, ...(relocate ? { relocate } : {}), ...(relocatedAt !== undefined ? { relocatedAt } : {}), ...(rotatingSeatId ? { rotatingSeatId } : {}) })
     } catch (err) { this.publish({ ...this.snapshot, loading: false, error: err instanceof Error ? err.message : String(err) }) }
   }
-  async mutateSeat(payload: Record<string, unknown>): Promise<Record<string, unknown>> { const res = await callJson<Record<string, unknown>>(this.fetchFn, 'api/cabinet.seat', payload); await this.refresh(); return res }
+  async mutateSeat(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const rotId = payload.action === 'rotate' && typeof payload.seatId === 'string' ? payload.seatId : undefined
+    if (rotId) this.publish({ ...this.snapshot, rotatingSeatId: rotId, error: undefined })
+    try { const res = await callJson<Record<string, unknown>>(this.fetchFn, 'api/cabinet.seat', payload); await this.refresh(); return res } finally {
+      if (rotId && this.snapshot.rotatingSeatId === rotId) this.publish({ ...this.snapshot, rotatingSeatId: undefined })
+    }
+  }
   async deskOp(payload: { readonly action: 'validate' | 'relocate'; readonly deskDir: string }): Promise<{ readonly ok: boolean; readonly error?: string; readonly errorCode?: string; readonly warnings?: readonly string[]; readonly warningCodes?: readonly string[]; readonly deskDir?: string }> {
     const isReloc = payload.action === 'relocate'
     if (isReloc) this.publish({ ...this.snapshot, relocate: { state: 'relocating', deskDir: payload.deskDir, at: Date.now() }, relocatedAt: undefined })
@@ -47,11 +54,8 @@ export class CabinetClientStore {
       const res = await this.fetchFn('api/cabinet.desk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
       const data = await res.json() as { ok: boolean; error?: string; errorCode?: string; warnings?: readonly string[]; warningCodes?: readonly string[]; deskDir?: string }
       if (isReloc) {
-        if (data.ok) {
-          const at = Date.now()
-          this.publish({ ...this.snapshot, relocate: { state: 'done', deskDir: data.deskDir ?? payload.deskDir, ...(data.warnings ? { warnings: data.warnings } : {}), ...(data.warningCodes ? { warningCodes: data.warningCodes } : {}), at }, relocatedAt: at })
-          await this.refresh()
-        } else { this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }) }
+        if (data.ok) { const at = Date.now(); this.publish({ ...this.snapshot, relocate: { state: 'done', deskDir: data.deskDir ?? payload.deskDir, ...(data.warnings ? { warnings: data.warnings } : {}), ...(data.warningCodes ? { warningCodes: data.warningCodes } : {}), at }, relocatedAt: at }); await this.refresh() }
+        else { this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }) }
       }
       return data
     } catch (err) { if (isReloc) this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }); throw err }

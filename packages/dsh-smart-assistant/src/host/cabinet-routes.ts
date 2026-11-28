@@ -313,9 +313,32 @@ async function handlePostSeat(ctx: Context, host: CabinetHostService, roster: Ca
           color: typeof body.color === 'string' && body.color.trim() !== '' ? body.color.trim() : existing.color,
         }
       }
+      const presetChanged = updated.preset !== existing.preset
+      if (presetChanged && updated.disabled !== true && existing.currentSessionId !== undefined) {
+        const busy = roster.isSeatBusy(seatId)
+        if (busy.busy) {
+          return jsonRes({ ok: false, error: `席位「${existing.displayName}」正在执行任务或等待审批，请完成后再切换能力档位。` }, 409)
+        }
+      }
+      if (presetChanged && updated.disabled === true && updated.currentSessionId !== undefined) {
+        const { currentSessionId: _dropped, ...withoutSid } = updated
+        updated = withoutSid
+      }
       const nextSeats = manifest.seats.map(s => (s.id === seatId ? updated : s))
       host.commitManifest({ ...manifest, seats: nextSeats }, manifest.revision)
-      if (updated.displayName !== existing.displayName && updated.currentSessionId !== undefined) {
+      let presetSync: { readonly rotated: boolean; readonly outcome?: unknown } | undefined
+      if (presetChanged && updated.disabled !== true && updated.currentSessionId !== undefined) {
+        try {
+          presetSync = await roster.syncSeatPresetOrRotate(seatId)
+        } catch (err) {
+          // Roll back preset so manifest never advertises a tier that diverges from the bound session
+          const cur = host.getManifest()
+          const rolledBack = cur.seats.map(s => (s.id === seatId ? { ...s, preset: existing.preset } : s))
+          try { host.commitManifest({ ...cur, seats: rolledBack }, cur.revision) } catch {}
+          throw err
+        }
+      }
+      if (updated.displayName !== existing.displayName && !presetSync?.rotated && updated.currentSessionId !== undefined) {
         const sc = ctx.get('sessionController')
         if (sc !== undefined) {
           await sc.rename({ sessionId: SessionId(updated.currentSessionId), title: updated.displayName }).catch((err: unknown) => {
@@ -327,7 +350,12 @@ async function handlePostSeat(ctx: Context, host: CabinetHostService, roster: Ca
         await roster.reconcileSeats()
       }
       roster.syncDispatchTools()
-      return jsonRes({ ok: true, seat: host.getSeatById(seatId), manifest: host.getManifest() })
+      return jsonRes({
+        ok: true,
+        seat: host.getSeatById(seatId),
+        manifest: host.getManifest(),
+        ...(presetSync?.rotated ? { rotated: true, outcome: presetSync.outcome } : {}),
+      })
     }
 
     return jsonRes({ ok: false, error: `Unsupported seat action: ${String(action)}` }, 400)

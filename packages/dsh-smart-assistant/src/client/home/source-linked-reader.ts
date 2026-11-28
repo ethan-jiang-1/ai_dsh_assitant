@@ -34,7 +34,7 @@ export function SourceLinkedReader(props: { readonly reader: V4SourceLinkedReade
     reader.recommendations.length > 0 ? ce('section', { key: 'rec' },
       ce('div', { className: 'dsha-reader-label' }, tr('建议', 'Recommendations', lang)),
       ...reader.recommendations.map((item, i) => ce('div', { key: `r:${String(i)}`, className: 'dsha-reader-item', style: { cursor: 'default', background: 'var(--dsha-accent-tint)' } }, item))) : null,
-    reader.facts.length === 0 && reader.fallbackMarkdown !== undefined ? ce(MarkdownSafe, { key: 'md', content: reader.fallbackMarkdown }) : null,
+    reader.facts.length === 0 && reader.fallbackMarkdown !== undefined ? ce(MarkdownSafe, { key: 'md', content: reader.fallbackMarkdown, ...(reader.onOpenCitation === undefined ? {} : { onOpenCitation: (c: string) => { reader.onOpenCitation!(c); if (!wide) setPane('evidence') } }) }) : null,
   ] : []
   const evidenceNodes = showEvidence ? [
     reader.verificationRows.length > 0 ? ce('section', { key: 'ver' },

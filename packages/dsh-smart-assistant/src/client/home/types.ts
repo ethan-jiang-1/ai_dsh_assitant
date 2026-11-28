@@ -11,5 +11,5 @@ export interface V4SourceLinkedReader {
   readonly verificationRows: readonly V4ReaderVerifyRow[]; readonly scriptTitle?: string | undefined
   readonly scriptLines: readonly V4ReaderScriptLine[]; readonly sourceTitle?: string | undefined
   readonly sourceLines: readonly V4ReaderSourceLine[]
-  readonly onSelectFact: (factId: string) => void; readonly onClose?: (() => void) | undefined
+  readonly onSelectFact: (factId: string) => void; readonly onOpenCitation?: ((citation: string) => void) | undefined; readonly onClose?: (() => void) | undefined
 }
