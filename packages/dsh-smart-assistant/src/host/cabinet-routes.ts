@@ -1,0 +1,483 @@
+/**
+ * Authenticated Host HTTP routes (`/api/cabinet.*`) inside DSH Connection's auth fence.
+ *
+ * Mounted exclusively from Web-only `cabinet-roster` (when `ctx.connection` is active), so
+ * Headless (`dev-task`) stays unaffected and every browser request rides DSH's own cookie/origin
+ * trust boundary. Zero hardcoded showcase seat IDs; strict allowlists on file edits and readers.
+ *
+ * @module dsh-smart-assistant/host/cabinet-routes
+ */
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-api-session-controller'
+import type {} from '@deepseek-ai/dsh-client-connection'
+import type {} from '@deepseek-ai/dsh-schedule'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import {
+  DELIVERABLES_ROOT,
+  atomicWriteFileSync,
+  checkMemoryCap,
+  cloneSeatSafe,
+  expandHomePrefix,
+  loadConflicts,
+  readCitedSource,
+  readDeliverableBundle,
+  readDeliverableFile,
+  readIfcAuditEntries,
+  resolveConflict,
+  saveConflicts,
+  validateDeskDir,
+  type AuthorizedDir,
+  type CabinetPresetId,
+  type ClearanceLevel,
+  type SeatSpec,
+} from 'cabinet-core'
+import type { CabinetRosterService } from './roster-bridge.ts'
+import type { CabinetHostService } from './service.ts'
+
+const NO_STORE = { 'cache-control': 'no-store' }
+const SEAT_ID_RE = /^[a-z0-9][a-z0-9-]{0,47}$/u
+const PRESETS = new Set<CabinetPresetId>(['cabinet-general', 'cabinet-external', 'cabinet-sealed'])
+const CLEARANCES = new Set<ClearanceLevel>(['internal', 'confidential'])
+
+function jsonRes(body: unknown, status = 200): Response {
+  return Response.json(body, { status, headers: NO_STORE })
+}
+
+async function readJsonBody(request: Request): Promise<Record<string, unknown> | undefined> {
+  try {
+    const parsed: unknown = await request.json()
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+    return parsed as Record<string, unknown>
+  } catch {
+    return undefined
+  }
+}
+
+function parseAuthorizedDirs(raw: unknown, userHome: string): readonly AuthorizedDir[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const out: AuthorizedDir[] = []
+  for (const item of raw) {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) return undefined
+    const rec = item as Record<string, unknown>
+    if (typeof rec.path !== 'string' || rec.path.trim() === '') return undefined
+    if (rec.mode !== 'read' && rec.mode !== 'read-write') return undefined
+    out.push({ path: resolve(expandHomePrefix(rec.path, userHome)), mode: rec.mode })
+  }
+  return out
+}
+
+function listDeliverableBundles(deskDir: string): readonly { readonly dir: string; readonly title: string; readonly files: readonly string[]; readonly updatedAt: string }[] {
+  const root = join(deskDir, DELIVERABLES_ROOT)
+  if (!existsSync(root)) return []
+  const items: { readonly dir: string; readonly title: string; readonly files: readonly string[]; readonly updatedAt: string; readonly mtimeMs: number }[] = []
+  try {
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.startsWith('.')) continue
+      const dirRel = `${DELIVERABLES_ROOT}/${entry.name}`
+      const bundle = readDeliverableBundle(deskDir, dirRel)
+      if (!bundle.ok) continue
+      const full = join(root, entry.name)
+      const st = statSync(full)
+      const heading = /^#\s+(.+)$/mu.exec(bundle.primaryContent)?.[1]?.trim()
+      items.push({
+        dir: dirRel,
+        title: heading ?? entry.name,
+        files: bundle.files,
+        updatedAt: st.mtime.toISOString(),
+        mtimeMs: st.mtimeMs,
+      })
+    }
+  } catch {
+    return []
+  }
+  return items.sort((a, b) => b.mtimeMs - a.mtimeMs).map(({ dir, title, files, updatedAt }) => ({ dir, title, files, updatedAt }))
+}
+
+function resolveEditableBrainPath(host: CabinetHostService, key: string): string | undefined {
+  const trimmed = key.trim()
+  if (trimmed === 'USER.md' || trimmed === 'shared/MEMORY.md' || trimmed === 'shared/commitments.md') {
+    return join(host.dataDir, trimmed)
+  }
+  const match = /^advisors\/([a-z0-9][a-z0-9_-]{0,47})\/(SOUL|MEMORY)\.md$/u.exec(trimmed)
+  if (match === null) return undefined
+  const seatId = match[1]!
+  if (host.getSeatById(seatId) === undefined) return undefined
+  return join(host.dataDir, 'advisors', seatId, `${match[2]!}.md`)
+}
+
+async function handleGetState(ctx: Context, host: CabinetHostService): Promise<Response> {
+  const manifest = host.getManifest()
+  const loadedConflicts = loadConflicts(host.dataDir)
+  const conflicts = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
+  const auditTail = readIfcAuditEntries(host.dataDir, 40)
+  const deliverables = listDeliverableBundles(host.deskDir)
+
+  const schedulesBySeat: Record<string, readonly { readonly id: string; readonly title: string; readonly scheduledAt?: string; readonly kind?: string }[]> = {}
+  const schedSvc = ctx.get('schedule')
+  if (schedSvc !== undefined) {
+    for (const seat of manifest.seats) {
+      if (seat.currentSessionId === undefined) continue
+      try {
+        const list = await schedSvc.list({ sessionId: SessionId(seat.currentSessionId) })
+        schedulesBySeat[seat.id] = list
+          .slice(0, 4)
+          .map(r => ({
+            id: String(r.id),
+            title: r.title,
+            ...(typeof r.scheduledAt === 'string' ? { scheduledAt: r.scheduledAt } : {}),
+            ...(typeof r.kind === 'string' ? { kind: r.kind } : {}),
+          }))
+      } catch {
+        schedulesBySeat[seat.id] = []
+      }
+    }
+  }
+
+  const seatBlankById: Record<string, boolean> = {}
+  const sc = ctx.get('sessionController')
+  if (sc !== undefined && typeof sc.list === 'function') {
+    try {
+      const res = await sc.list({}, new AbortController().signal)
+      const items = Array.isArray(res) ? res : (Array.isArray(res?.items) ? res.items : [])
+      const blankBySid = new Map<string, boolean>(items.map(s => [String(s.sessionId), s.blank === true]))
+      for (const seat of manifest.seats) {
+        if (seat.currentSessionId !== undefined && blankBySid.has(seat.currentSessionId)) {
+          seatBlankById[seat.id] = blankBySid.get(seat.currentSessionId) === true
+        }
+      }
+    } catch {
+      // Leave seatBlankById empty when sessionController.list is unavailable
+    }
+  }
+
+  return jsonRes({
+    ok: true,
+    dataDir: host.dataDir,
+    deskDir: host.deskDir,
+    manifest,
+    conflicts,
+    auditTail,
+    deliverables,
+    schedulesBySeat,
+    seatBlankById,
+  })
+}
+
+async function handlePostSeat(ctx: Context, host: CabinetHostService, roster: CabinetRosterService, request: Request): Promise<Response> {
+  const body = await readJsonBody(request)
+  if (body === undefined) return jsonRes({ ok: false, error: 'Invalid JSON body.' }, 400)
+  const action = body.action
+  const manifest = host.getManifest()
+
+  try {
+    if (action === 'rotate') {
+      const seatId = typeof body.seatId === 'string' ? body.seatId.trim() : ''
+      if (seatId === '') return jsonRes({ ok: false, error: 'seatId is required.' }, 400)
+      const outcome = await roster.rotateSeat(seatId)
+      return jsonRes({ ok: true, outcome, manifest: host.getManifest() })
+    }
+
+    if (action === 'clone') {
+      const sourceId = typeof body.sourceSeatId === 'string' ? body.sourceSeatId.trim() : ''
+      const newId = typeof body.id === 'string' ? body.id.trim() : ''
+      const displayName = typeof body.displayName === 'string' ? body.displayName.trim() : ''
+      const source = host.getSeatById(sourceId)
+      if (source === undefined) return jsonRes({ ok: false, error: `Unknown source seat: ${sourceId}` }, 404)
+      if (!SEAT_ID_RE.test(newId) || manifest.seats.some(s => s.id === newId)) {
+        return jsonRes({ ok: false, error: `Invalid or duplicate seat id: ${newId}` }, 400)
+      }
+      if (displayName === '') return jsonRes({ ok: false, error: 'displayName is required.' }, 400)
+      const cloned = cloneSeatSafe(source, {
+        id: newId,
+        displayName,
+        ...(typeof body.roleSummary === 'string' && body.roleSummary.trim() !== '' ? { roleSummary: body.roleSummary.trim() } : {}),
+        ...(typeof body.badge === 'string' && body.badge.trim() !== '' ? { badge: body.badge.trim().slice(0, 4) } : {}),
+        ...(typeof body.color === 'string' && body.color.trim() !== '' ? { color: body.color.trim() } : {}),
+      })
+      const advisorDir = join(host.dataDir, 'advisors', cloned.id)
+      mkdirSync(advisorDir, { recursive: true })
+      const srcSoul = join(host.dataDir, 'advisors', source.id, 'SOUL.md')
+      if (existsSync(srcSoul) && !existsSync(join(advisorDir, 'SOUL.md'))) {
+        atomicWriteFileSync(join(advisorDir, 'SOUL.md'), readFileSync(srcSoul, 'utf8'))
+      }
+      if (!existsSync(join(advisorDir, 'MEMORY.md'))) {
+        atomicWriteFileSync(join(advisorDir, 'MEMORY.md'), `# ${cloned.displayName} — Memory\n`)
+      }
+      host.commitManifest({ ...manifest, seats: [...manifest.seats, cloned] }, manifest.revision)
+      await roster.reconcileSeats()
+      return jsonRes({ ok: true, seat: host.getSeatById(cloned.id), manifest: host.getManifest() })
+    }
+
+    if (action === 'create') {
+      const id = typeof body.id === 'string' ? body.id.trim() : ''
+      const displayName = typeof body.displayName === 'string' ? body.displayName.trim() : ''
+      const roleSummary = typeof body.roleSummary === 'string' ? body.roleSummary.trim() : ''
+      const preset = body.preset as CabinetPresetId
+      const clearance = body.clearance as ClearanceLevel
+      if (!SEAT_ID_RE.test(id) || manifest.seats.some(s => s.id === id)) {
+        return jsonRes({ ok: false, error: `Invalid or duplicate seat id: ${id}` }, 400)
+      }
+      if (displayName === '' || !PRESETS.has(preset) || !CLEARANCES.has(clearance)) {
+        return jsonRes({ ok: false, error: 'displayName, valid preset, and valid clearance are required.' }, 400)
+      }
+      const authorizedDirs = body.authorizedDirs === undefined ? [] : parseAuthorizedDirs(body.authorizedDirs, host.userHome)
+      if (authorizedDirs === undefined) return jsonRes({ ok: false, error: 'Invalid authorizedDirs.' }, 400)
+      const nextSeat: SeatSpec = {
+        id,
+        displayName,
+        roleSummary: roleSummary || `${displayName} (${preset})`,
+        preset,
+        clearance,
+        canDispatch: body.canDispatch === true,
+        canConsult: Array.isArray(body.canConsult) ? body.canConsult.filter((v): v is string => typeof v === 'string') : [],
+        authorizedDirs,
+        skills: Array.isArray(body.skills) ? body.skills.filter((v): v is string => typeof v === 'string') : [],
+        badge: typeof body.badge === 'string' && body.badge.trim() !== '' ? body.badge.trim().slice(0, 4) : displayName.slice(0, 1),
+        color: typeof body.color === 'string' && body.color.trim() !== '' ? body.color.trim() : '#0f766e',
+      }
+      const advisorDir = join(host.dataDir, 'advisors', id)
+      mkdirSync(advisorDir, { recursive: true })
+      atomicWriteFileSync(join(advisorDir, 'SOUL.md'), `# ${displayName}\n\n${nextSeat.roleSummary}\n`)
+      atomicWriteFileSync(join(advisorDir, 'MEMORY.md'), `# ${displayName} — Memory\n`)
+      host.commitManifest({ ...manifest, seats: [...manifest.seats, nextSeat] }, manifest.revision)
+      await roster.reconcileSeats()
+      return jsonRes({ ok: true, seat: host.getSeatById(id), manifest: host.getManifest() })
+    }
+
+    if (action === 'update' || action === 'toggle-disabled') {
+      const seatId = typeof body.seatId === 'string' ? body.seatId.trim() : ''
+      const existing = host.getSeatById(seatId)
+      if (existing === undefined) return jsonRes({ ok: false, error: `Unknown seat: ${seatId}` }, 404)
+      let updated: SeatSpec = existing
+      if (action === 'toggle-disabled') {
+        updated = { ...existing, disabled: existing.disabled !== true }
+      } else {
+        const nextPreset = body.preset === undefined ? existing.preset : (body.preset as CabinetPresetId)
+        const nextClearance = body.clearance === undefined ? existing.clearance : (body.clearance as ClearanceLevel)
+        if (!PRESETS.has(nextPreset) || !CLEARANCES.has(nextClearance)) {
+          return jsonRes({ ok: false, error: 'Invalid preset or clearance.' }, 400)
+        }
+        const nextDirs = body.authorizedDirs === undefined ? existing.authorizedDirs : parseAuthorizedDirs(body.authorizedDirs, host.userHome)
+        if (nextDirs === undefined) return jsonRes({ ok: false, error: 'Invalid authorizedDirs.' }, 400)
+        updated = {
+          ...existing,
+          displayName: typeof body.displayName === 'string' && body.displayName.trim() !== '' ? body.displayName.trim() : existing.displayName,
+          roleSummary: typeof body.roleSummary === 'string' ? body.roleSummary.trim() : existing.roleSummary,
+          preset: nextPreset,
+          clearance: nextClearance,
+          canDispatch: typeof body.canDispatch === 'boolean' ? body.canDispatch : existing.canDispatch,
+          canConsult: Array.isArray(body.canConsult) ? body.canConsult.filter((v): v is string => typeof v === 'string') : existing.canConsult,
+          authorizedDirs: nextDirs,
+          badge: typeof body.badge === 'string' && body.badge.trim() !== '' ? body.badge.trim().slice(0, 4) : existing.badge,
+          color: typeof body.color === 'string' && body.color.trim() !== '' ? body.color.trim() : existing.color,
+        }
+      }
+      const nextSeats = manifest.seats.map(s => (s.id === seatId ? updated : s))
+      host.commitManifest({ ...manifest, seats: nextSeats }, manifest.revision)
+      if (updated.displayName !== existing.displayName && updated.currentSessionId !== undefined) {
+        const sc = ctx.get('sessionController')
+        if (sc !== undefined) {
+          await sc.rename({ sessionId: SessionId(updated.currentSessionId), title: updated.displayName }).catch(() => {})
+        }
+      }
+      if (updated.disabled !== true && updated.currentSessionId === undefined) {
+        await roster.reconcileSeats()
+      }
+      return jsonRes({ ok: true, seat: host.getSeatById(seatId), manifest: host.getManifest() })
+    }
+
+    return jsonRes({ ok: false, error: `Unsupported seat action: ${String(action)}` }, 400)
+  } catch (error) {
+    return jsonRes({ ok: false, error: error instanceof Error ? error.message : String(error) }, 409)
+  }
+}
+
+async function handlePostDesk(host: CabinetHostService, roster: CabinetRosterService, request: Request): Promise<Response> {
+  const body = await readJsonBody(request)
+  if (body === undefined) return jsonRes({ ok: false, error: 'Invalid JSON body.' }, 400)
+  const target = typeof body.deskDir === 'string' ? body.deskDir.trim() : ''
+  if (target === '') return jsonRes({ ok: false, error: 'deskDir is required.' }, 400)
+  const validation = validateDeskDir(target, {
+    dshHome: host.dshHome,
+    userHome: host.userHome,
+    packageDir: host.packageDir,
+  })
+  if (body.action === 'validate') {
+    return jsonRes(validation)
+  }
+  if (body.action === 'relocate') {
+    if (!validation.ok) return jsonRes({ ok: false, error: validation.error ?? 'Invalid desk directory.', errorCode: validation.errorCode, warnings: validation.warnings }, 422)
+    try {
+      const outcomes = await roster.relocateDeskDir(validation.canonicalPath ?? target)
+      return jsonRes({ ok: true, deskDir: host.deskDir, warnings: validation.warnings, warningCodes: validation.warningCodes, outcomes, manifest: host.getManifest() })
+    } catch (error) {
+      return jsonRes({ ok: false, error: error instanceof Error ? error.message : String(error) }, 500)
+    }
+  }
+  return jsonRes({ ok: false, error: `Unsupported desk action: ${String(body.action)}` }, 400)
+}
+
+async function handleFile(host: CabinetHostService, request: Request): Promise<Response> {
+  if (request.method === 'GET') {
+    const key = new URL(request.url).searchParams.get('key') ?? ''
+    const resolvedPath = resolveEditableBrainPath(host, key)
+    if (resolvedPath === undefined) return jsonRes({ ok: false, error: `File key not allowed: ${key}` }, 403)
+    const content = existsSync(resolvedPath) ? readFileSync(resolvedPath, 'utf8') : ''
+    return jsonRes({ ok: true, key, content })
+  }
+  const body = await readJsonBody(request)
+  if (body === undefined || typeof body.key !== 'string' || typeof body.content !== 'string') {
+    return jsonRes({ ok: false, error: 'key and content strings are required.' }, 400)
+  }
+  const resolvedPath = resolveEditableBrainPath(host, body.key)
+  if (resolvedPath === undefined) return jsonRes({ ok: false, error: `File key not allowed: ${body.key}` }, 403)
+  if (body.key.endsWith('MEMORY.md')) {
+    const current = existsSync(resolvedPath) ? readFileSync(resolvedPath, 'utf8') : ''
+    const denied = checkMemoryCap(current, body.content, body.key)
+    if (denied !== undefined) return jsonRes({ ok: false, error: denied }, 422)
+  }
+  mkdirSync(dirname(resolvedPath), { recursive: true })
+  atomicWriteFileSync(resolvedPath, body.content)
+  return jsonRes({ ok: true, key: body.key })
+}
+
+async function handleConflict(host: CabinetHostService, request: Request): Promise<Response> {
+  const body = await readJsonBody(request)
+  if (body === undefined || typeof body.id !== 'string') {
+    return jsonRes({ ok: false, error: 'id and resolution are required.' }, 400)
+  }
+  const resolution = body.resolution
+  if (resolution !== 'keep_existing' && resolution !== 'accept_proposed') {
+    return jsonRes({ ok: false, error: 'resolution must be keep_existing or accept_proposed.' }, 400)
+  }
+  const loaded = loadConflicts(host.dataDir)
+  if (loaded.kind !== 'ok') return jsonRes({ ok: false, error: 'conflicts.json unreadable.' }, 500)
+  const target = loaded.value.find(c => c.id === body.id)
+  if (target === undefined) return jsonRes({ ok: false, error: `Conflict not found: ${body.id}` }, 404)
+  if (resolution === 'accept_proposed') {
+    const targetPath = resolveEditableBrainPath(host, target.targetFile) ?? join(host.dataDir, 'shared', 'MEMORY.md')
+    const current = existsSync(targetPath) ? readFileSync(targetPath, 'utf8') : ''
+    const next = `${current.trimEnd()}\n- ${target.proposedClaim}\n`
+    if (checkMemoryCap(current, next, target.targetFile) === undefined) {
+      mkdirSync(dirname(targetPath), { recursive: true })
+      atomicWriteFileSync(targetPath, next)
+    }
+  }
+  const updated = resolveConflict(loaded.value, body.id, resolution)
+  saveConflicts(host.dataDir, updated)
+  return jsonRes({ ok: true, conflicts: updated })
+}
+
+interface DeliverableVerifyRow {
+  readonly label: string
+  readonly value: string
+  readonly ok?: boolean
+}
+
+function parseDeliverableVerification(
+  host: CabinetHostService,
+  dir: string,
+  files: readonly string[],
+): { readonly header?: string; readonly rows: readonly DeliverableVerifyRow[] } | undefined {
+  const verifyFile = files.find(f => /^verif(?:y|ication)\.json$/iu.test(f))
+  if (verifyFile === undefined) return undefined
+  const raw = readDeliverableFile(host.deskDir, dir, verifyFile)
+  if (!raw.ok) return undefined
+  let parsed: unknown
+  try { parsed = JSON.parse(raw.content) } catch { return undefined }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+  const rec = parsed as Record<string, unknown>
+  const header = typeof rec.summary === 'string' && rec.summary.trim() !== '' ? rec.summary.trim() : undefined
+  const rows: DeliverableVerifyRow[] = []
+  if (Array.isArray(rec.checks)) {
+    for (const item of rec.checks) {
+      if (item === null || typeof item !== 'object') continue
+      const c = item as Record<string, unknown>
+      if (typeof c.label === 'string' && (typeof c.value === 'string' || typeof c.value === 'number')) {
+        rows.push({ label: c.label, value: String(c.value), ...(typeof c.ok === 'boolean' ? { ok: c.ok } : {}) })
+      }
+    }
+  }
+  const arith = (rec.arithmetic !== null && typeof rec.arithmetic === 'object' ? rec.arithmetic : rec) as Record<string, unknown>
+  if (Array.isArray(arith.totals)) {
+    for (const t of arith.totals) {
+      if (t !== null && typeof t === 'object' && typeof (t as { label?: unknown }).label === 'string' && typeof (t as { value?: unknown }).value === 'number') {
+        rows.push({ label: (t as { label: string }).label, value: (t as { value: number }).value.toLocaleString('en-US'), ok: true })
+      }
+    }
+  }
+  if (Array.isArray(arith.figures)) {
+    for (const f of arith.figures.slice(0, 6)) {
+      if (f !== null && typeof f === 'object' && typeof (f as { label?: unknown }).label === 'string' && typeof (f as { value?: unknown }).value === 'number') {
+        rows.push({ label: (f as { label: string }).label, value: (f as { value: number }).value.toLocaleString('en-US') })
+      }
+    }
+  }
+  return rows.length === 0 ? undefined : { ...(header === undefined ? {} : { header }), rows }
+}
+
+function handleDeliverable(host: CabinetHostService, request: Request): Response {
+  const dir = new URL(request.url).searchParams.get('dir') ?? ''
+  const bundle = readDeliverableBundle(host.deskDir, dir)
+  if (!bundle.ok) return jsonRes(bundle, 404)
+  const scriptFile = bundle.files.find(f => /\.(?:mjs|js|ts|py|sh)$/iu.test(f))
+  const scriptView = scriptFile === undefined ? undefined : readDeliverableFile(host.deskDir, dir, scriptFile)
+  const verification = parseDeliverableVerification(host, dir, bundle.files)
+  return jsonRes({
+    ok: true,
+    bundle,
+    ...(scriptView !== undefined && scriptView.ok ? { scriptFile, scriptContent: scriptView.content } : {}),
+    ...(verification !== undefined ? { verification } : {}),
+  })
+}
+
+function handleSource(host: CabinetHostService, request: Request): Response {
+  const q = new URL(request.url).searchParams
+  const target = q.get('target') ?? ''
+  const dir = q.get('dir') ?? ''
+  const cited = readCitedSource(host.deskDir, target)
+  if (cited.ok) return jsonRes(cited)
+  if (dir !== '') {
+    // Preserve `:L<start>-L<end>` highlight range for bundle-local citations (e.g. `q4-revenue.csv:L2-L4`)
+    const scopedTarget = `${dir.replace(/\/+$/u, '')}/${target.replace(/^\/+/u, '')}`
+    const scopedCited = readCitedSource(host.deskDir, scopedTarget)
+    if (scopedCited.ok) return jsonRes(scopedCited)
+    const bare = target.replace(/:L\d+(?:-L?\d+)?$/u, '')
+    const fallback = readDeliverableFile(host.deskDir, dir, bare)
+    if (fallback.ok) return jsonRes(fallback)
+  }
+  return jsonRes(cited, 404)
+}
+
+/**
+ * Mount all `/api/cabinet.*` routes inside Connection's authentication boundary.
+ */
+export function registerCabinetRoutes(
+  ctx: Context,
+  host: CabinetHostService,
+  roster: CabinetRosterService,
+): void {
+  const fetchReg = ctx.connection.fetch
+  const routes = [
+    { path: '/api/cabinet.state', methods: ['GET'] as const, handler: () => handleGetState(ctx, host) },
+    { path: '/api/cabinet.seat', methods: ['POST'] as const, handler: (req: Request) => handlePostSeat(ctx, host, roster, req) },
+    { path: '/api/cabinet.desk', methods: ['POST'] as const, handler: (req: Request) => handlePostDesk(host, roster, req) },
+    { path: '/api/cabinet.file', methods: ['GET', 'POST'] as const, handler: (req: Request) => handleFile(host, req) },
+    { path: '/api/cabinet.conflict', methods: ['POST'] as const, handler: (req: Request) => handleConflict(host, req) },
+    { path: '/api/cabinet.deliverable', methods: ['GET'] as const, handler: (req: Request) => Promise.resolve(handleDeliverable(host, req)) },
+    { path: '/api/cabinet.source', methods: ['GET'] as const, handler: (req: Request) => Promise.resolve(handleSource(host, req)) },
+  ]
+  ctx.effect(() => {
+    const disposers = routes.map(route => fetchReg.register({
+      path: route.path,
+      methods: [...route.methods],
+      requestBody: 'buffered',
+      fetch: route.handler,
+    }))
+    return () => {
+      for (const dispose of disposers) void dispose()
+    }
+  }, 'cabinet-roster.httpRoutes')
+}

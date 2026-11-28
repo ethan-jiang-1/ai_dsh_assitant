@@ -1,0 +1,52 @@
+/**
+ * V2 Universal Host Entry (`cabinet-host`).
+ *
+ * Activates in BOTH Web and Headless (`dev-task`) compositions. Mounts:
+ * - `CabinetHostService` (`ctx.cabinetHost`)
+ * - `installIfcHooks` (dual-mounted pure sync `checkHardGuardSync`, Lite-IFC transfer gate,
+ *   5-condition `WriteApprover`, per-turn write budget, taint tracker)
+ * - `installBrainHooks` (frozen per-session Hot Memory prompt section, active-only background consolidation)
+ * - `installVerifyTools` (`read_document`, `verify_deliverable`, `cabinet_calc`, `session_recall`)
+ *
+ * Re-exports `cabinet-core` so Node `tsdown` builds a 100% self-contained JS + `.d.ts` bundle.
+ *
+ * @module dsh-smart-assistant
+ */
+import type { Context } from '@deepseek-ai/cordis'
+import Schema from '@deepseek-ai/schemastery'
+import { installBrainHooks, type BrainHooksHandle } from './host/brain-hooks.ts'
+import { installIfcHooks } from './host/ifc-hooks.ts'
+import { CabinetHostService, type CabinetHostConfig } from './host/service.ts'
+import { installVerifyTools } from './host/verify-tool.ts'
+
+export * from 'cabinet-core'
+export { CabinetHostService, type CabinetHostConfig } from './host/service.ts'
+export { installIfcHooks } from './host/ifc-hooks.ts'
+export { installBrainHooks, type BrainHooksHandle } from './host/brain-hooks.ts'
+export { installVerifyTools } from './host/verify-tool.ts'
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    cabinetBrain?: BrainHooksHandle
+  }
+}
+
+export const name = 'cabinet-host'
+export const inject = ['tools', 'agents', 'systemPrompt'] as const
+
+export type Config = CabinetHostConfig
+
+export const Config: Schema<Config> = Schema.object({
+  dataDir: Schema.string().description('Cabinet data root directory (defaults to <dshHome>/cabinet).'),
+  deskDir: Schema.string().description('Default clean desk workspace directory (defaults to <cabinetHome>/desk).'),
+})
+
+export function apply(ctx: Context, config: Config = {}): void {
+  const host = new CabinetHostService(ctx, config)
+  installIfcHooks(ctx, host)
+  const brainHooks = installBrainHooks(ctx, host)
+  ctx.provide('cabinetBrain', brainHooks)
+  installVerifyTools(ctx, host)
+}
+
+export default { name, inject, Config, apply }

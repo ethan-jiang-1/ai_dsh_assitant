@@ -1,0 +1,360 @@
+/**
+ * Host-level per-agent tool registration (`installVerifyTools`):
+ * - `verify_deliverable` (all 3 tiers): runs deterministic memo structure, arithmetic, citation
+ *   (including `:L<start>-L<end>` & `#p<N>`/`#section=`), and dirty source-freshness gates.
+ * - `read_document` (all 3 tiers, fenced by `checkHardGuardSync`): pure read-only text/Office/PDF
+ *   extractor returning line/page numbers without requiring a Shell.
+ * - `cabinet_calc` (`cabinet-sealed` ONLY): zero-network deterministic `node:vm` calculation tool.
+ * - `session_recall` (`cabinet-general` ONLY, Phase 0 Contract #1): queries built-in
+ *   `ctx.sessionQuery.searchSessions(...)` (NEVER imports `@deepseek-ai/dsh-tool-session-query`),
+ *   wraps external-seat hits with untrusted boundaries, and taints the caller when external content
+ *   is recalled.
+ *
+ * @module dsh-smart-assistant/host/verify-tool
+ */
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-session-query'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import {
+  MEMO_SECTIONS,
+  checkArithmetic,
+  checkCitations,
+  checkDecisionMemo,
+  checkSourceFreshness,
+  citationsFromRecord,
+  extractDocumentText,
+  resolveCanonicalSync,
+  runOfflineCalc,
+  wrapUntrustedExternalContent,
+  type Figure,
+  type FigureTotal,
+  type SourceFingerprint,
+} from 'cabinet-core'
+import type { CabinetHostService } from './service.ts'
+
+export function installVerifyTools(ctx: Context, host: CabinetHostService): void {
+  const boundSessions = new Set<string>()
+
+  const bindAgent = (agent: Agent): void => {
+    const sid = String(agent.id)
+    if (boundSessions.has(sid)) return
+    boundSessions.add(sid)
+
+    host.observeAgent(agent)
+    const seat = host.resolveEffectiveSeat(agent)
+    const cwd = host.resolveSessionCwd(agent)
+
+    // 1. `read_document` — all 3 cabinet presets (read-only, fenced by checkHardGuardSync)
+    agent.ctx.tools.register(defineTool({
+      name: 'read_document',
+      description: 'Read a text, Markdown, CSV, JSON, YAML, DOCX, XLSX, PPTX, or PDF document from the clean desk or authorized directories with line and page numbers (no shell required).',
+      parameters: {
+        file_path: { type: 'string', required: true, description: 'Path to the document file.' },
+        start_line: { type: 'integer', description: '1-based starting line number (default 1).' },
+        max_lines: { type: 'integer', description: 'Maximum lines to return (default 200, max 1000).' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            ok: { type: 'boolean', required: true },
+            path: { type: 'string', required: true },
+            format: { type: 'string', required: true },
+            totalLines: { type: 'integer', required: true },
+            truncated: { type: 'boolean', required: true },
+            content: { type: 'string', required: true },
+            error: { type: 'string' },
+          },
+        },
+        render: (_args, value) => [{
+          type: 'text',
+          text: value.ok
+            ? `[${value.format} | ${value.path} | lines=${value.totalLines}${value.truncated ? ' (truncated)' : ''}]\n${value.content}`
+            : `read_document error: ${value.error ?? 'unknown failure'}`,
+        }],
+      },
+      isConcurrencySafe: () => true,
+      execute: async ({ file_path, start_line, max_lines }) => {
+        const canonical = resolveCanonicalSync(file_path, cwd)
+        const extracted = extractDocumentText(canonical, {
+          ...(start_line !== undefined ? { startLine: start_line } : {}),
+          ...(max_lines !== undefined ? { maxLines: max_lines } : {}),
+        })
+        return {
+          ok: extracted.ok,
+          path: extracted.path,
+          format: extracted.format,
+          totalLines: extracted.totalLines,
+          truncated: extracted.truncated,
+          content: extracted.content,
+          ...(extracted.error !== undefined ? { error: extracted.error } : {}),
+        }
+      },
+    }))
+
+    // 2. `verify_deliverable` — all 3 cabinet presets (deterministic arithmetic + memo + citations + freshness)
+    agent.ctx.tools.register(defineTool({
+      name: 'verify_deliverable',
+      description: 'Deterministically verify a deliverable document or bundle directory: checks decision-memo structure & standing placeholders, declared arithmetic figures & totals, local/URL citation existence & line bounds, and optional source-file freshness.',
+      parameters: {
+        file_path: { type: 'string', required: true, description: 'Path to the deliverable Markdown file (or README.md inside a deliverable directory).' },
+        workspace: { type: 'string', description: 'Base workspace directory for resolving relative citations (defaults to session cwd).' },
+        check_memo_structure: { type: 'boolean', description: 'Check 5-section decision memo headings and placeholders (default false).' },
+        figures: {
+          type: 'array',
+          description: 'Optional declared figures { label, value, script } verified by the arithmetic gate.',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              label: { type: 'string', required: true },
+              value: { type: 'number', required: true },
+              script: { type: 'string', required: true },
+            },
+          },
+        },
+        totals: {
+          type: 'array',
+          description: 'Optional claimed totals { label, over, value, script } checked against figures.',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              label: { type: 'string', required: true },
+              over: { type: 'array', required: true, items: { type: 'string' } },
+              value: { type: 'number', required: true },
+              script: { type: 'string', required: true },
+            },
+          },
+        },
+        source_fingerprints: {
+          type: 'array',
+          description: 'Optional source fingerprints { path, mtimeMs, sha256 } to verify underlying evidence has not drifted.',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              path: { type: 'string', required: true },
+              mtimeMs: { type: 'number', required: true },
+              sha256: { type: 'string', required: true },
+            },
+          },
+        },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            ok: { type: 'boolean', required: true },
+            filePath: { type: 'string', required: true },
+            summary: { type: 'string', required: true },
+            issues: { type: 'array', required: true, items: { type: 'string' } },
+          },
+        },
+        render: (_args, value) => [{
+          type: 'text',
+          text: value.ok
+            ? `VERIFIED OK (${value.filePath}): ${value.summary}`
+            : `VERIFICATION FAILED (${value.filePath}):\n${value.issues.map(i => `- ${i}`).join('\n')}`,
+        }],
+      },
+      isConcurrencySafe: () => true,
+      execute: async ({ file_path, workspace, check_memo_structure, figures, totals, source_fingerprints }) => {
+        const canonicalFile = resolveCanonicalSync(file_path, cwd)
+        const baseWorkspace = resolveCanonicalSync(workspace ?? cwd, cwd)
+        const targetFile = existsSync(join(canonicalFile, 'README.md'))
+          ? join(canonicalFile, 'README.md')
+          : canonicalFile
+        if (!existsSync(targetFile)) {
+          return {
+            ok: false,
+            filePath: targetFile,
+            summary: 'Deliverable file not found',
+            issues: [`Missing file: ${targetFile}`],
+          }
+        }
+        const markdown = readFileSync(targetFile, 'utf8')
+        const issues: string[] = []
+        let checkedFigures = 0
+
+        // Arithmetic gate (when figures are supplied)
+        if (figures !== undefined && figures.length > 0) {
+          const figList: readonly Figure[] = figures.map(f => ({ label: f.label, value: f.value, script: f.script }))
+          const totList: readonly FigureTotal[] = (totals ?? []).map(t => ({
+            label: t.label,
+            over: [...t.over],
+            value: t.value,
+            script: t.script,
+          }))
+          const arith = checkArithmetic(figList, totList)
+          if (arith.kind !== 'ok') {
+            issues.push(`arithmetic gate failed: ${arith.kind === 'corrupt' ? arith.reason : arith.kind}`)
+          } else {
+            checkedFigures = arith.value.figures
+            for (const p of arith.value.problems) {
+              issues.push(`arithmetic[${p.label}] (${p.reason}): ${p.detail}`)
+            }
+          }
+        }
+
+        // Memo structure & placeholder gate (optional)
+        if (check_memo_structure === true) {
+          const memo = checkDecisionMemo(markdown)
+          if (memo.kind !== 'ok') {
+            issues.push(`memo structure failed: ${memo.kind === 'corrupt' ? memo.reason : memo.kind}`)
+          } else {
+            const found = new Set(memo.value.sectionsFound)
+            for (const required of MEMO_SECTIONS) {
+              if (!found.has(required)) issues.push(`missing or empty memo section: ${required}`)
+            }
+            for (const ph of memo.value.placeholders) {
+              issues.push(`standing placeholder at L${ph.line}: "${ph.match}"`)
+            }
+          }
+        }
+
+        // Citations gate (including :Lstart-Lend & #pN anchors)
+        const citations = citationsFromRecord(markdown)
+        const citVerdict = checkCitations(baseWorkspace, citations)
+        if (citVerdict.kind !== 'ok') {
+          issues.push(`citations gate failed: ${citVerdict.kind === 'corrupt' ? citVerdict.reason : citVerdict.kind}`)
+        } else {
+          for (const p of citVerdict.value.problems) {
+            issues.push(`citation "${p.citation.target}" invalid (${p.reason})`)
+          }
+        }
+
+        // Source freshness gate (B15)
+        if (source_fingerprints !== undefined && source_fingerprints.length > 0) {
+          const snaps: SourceFingerprint[] = source_fingerprints.map(s => ({
+            path: s.path,
+            mtimeMs: s.mtimeMs,
+            sha256: s.sha256,
+          }))
+          const fresh = checkSourceFreshness(baseWorkspace, snaps)
+          for (const entry of fresh.entries) {
+            if (entry.status !== 'fresh') {
+              issues.push(`stale evidence source "${entry.path}": ${entry.status}`)
+            }
+          }
+        }
+
+        const summary = issues.length === 0
+          ? `figures=${checkedFigures}, citations=${citations.length} verified, 0 issues.`
+          : `${issues.length} issue(s) found across arithmetic/citations/structure/freshness.`
+        return { ok: issues.length === 0, filePath: targetFile, summary, issues }
+      },
+    }))
+
+    // 3. `cabinet_calc` — `cabinet-sealed` ONLY (zero-network deterministic VM sandbox)
+    if (seat.preset === 'cabinet-sealed') {
+      agent.ctx.tools.register(defineTool({
+        name: 'cabinet_calc',
+        description: 'Execute deterministic offline JavaScript calculations in a network-free VM sandbox. Exposes readText(path), readCsv(path), round(n, digits), sum(arr), and mean(arr) fenced to the clean desk and authorized directories.',
+        parameters: {
+          code: { type: 'string', required: true, description: 'JavaScript function body returning a JSON-serializable calculation result.' },
+          timeout_ms: { type: 'integer', description: 'Optional timeout in milliseconds (100..10000, default 2000).' },
+        },
+        output: {
+          schema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              ok: { type: 'boolean', required: true },
+              resultJson: { type: 'string', required: true },
+              filesRead: { type: 'array', required: true, items: { type: 'string' } },
+              error: { type: 'string' },
+            },
+          },
+          render: (_args, value) => [{
+            type: 'text',
+            text: value.ok
+              ? `CALC RESULT:\n${value.resultJson}`
+              : `CALC ERROR: ${value.error ?? 'unknown error'}`,
+          }],
+        },
+        isConcurrencySafe: () => true,
+        execute: async ({ code, timeout_ms }) => {
+          const roots = [host.deskDir, host.dataDir, ...seat.authorizedDirs.map(d => d.path)]
+          const res = runOfflineCalc(code, roots, cwd, {
+            ...(timeout_ms !== undefined ? { timeoutMs: timeout_ms } : {}),
+            dshHome: host.dshHome,
+            userHome: host.userHome,
+          })
+          return {
+            ok: res.ok,
+            resultJson: res.ok ? JSON.stringify(res.result, null, 2) : 'null',
+            filesRead: [...res.filesRead],
+            ...(res.error !== undefined ? { error: res.error } : {}),
+          }
+        },
+      }))
+    }
+
+    // 4. `session_recall` — `cabinet-general` ONLY (backed by built-in dsh-base `ctx.sessionQuery`, Phase 0 Contract #1)
+    if (seat.preset === 'cabinet-general') {
+      agent.ctx.tools.register(defineTool({
+        name: 'session_recall',
+        description: 'Search historical sessions using the built-in DSH full-text sessionQuery engine. Excerpts from external-tier sessions are framed as untrusted data.',
+        parameters: {
+          query: { type: 'string', required: true, description: 'Plain-text search query (treated strictly as data).' },
+          limit: { type: 'integer', description: 'Maximum matching sessions to return (1..20, default 5).' },
+        },
+        output: {
+          schema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              ok: { type: 'boolean', required: true },
+              hitCount: { type: 'integer', required: true },
+              text: { type: 'string', required: true },
+            },
+          },
+          render: (_args, value) => [{ type: 'text', text: value.text }],
+        },
+        isConcurrencySafe: () => true,
+        execute: async ({ query, limit }, exec) => {
+          const engine = ctx.get('sessionQuery')
+          if (engine === undefined) {
+            return { ok: false, hitCount: 0, text: 'sessionQuery service is unavailable in this composition.' }
+          }
+          const page = await engine.searchSessions(
+            { query, limit: Math.min(Math.max(limit ?? 5, 1), 20) },
+            { signal: exec.signal },
+          )
+          if (page.items.length === 0) {
+            return { ok: true, hitCount: 0, text: `No historical sessions matched "${query}".` }
+          }
+          let touchedExternal = false
+          const formatted = page.items.map((hit) => {
+            const preset = hit.header.agentPreset ?? 'unknown'
+            const isExternal = preset === 'cabinet-external'
+            if (isExternal) touchedExternal = true
+            const excerpt = hit.bestMatch.snippet.trim()
+            const body = isExternal
+              ? wrapUntrustedExternalContent(`session:${hit.header.id}`, excerpt)
+              : excerpt
+            return `- session=${hit.header.id} (preset=${preset}, seq=${hit.bestMatch.seq}):\n  ${body}`
+          })
+          if (touchedExternal) {
+            host.taint.markUntrusted(sid, 'session_recall:external-session')
+          }
+          return {
+            ok: true,
+            hitCount: page.items.length,
+            text: formatted.join('\n'),
+          }
+        },
+      }))
+    }
+  }
+
+  for (const agent of ctx.agents.list()) bindAgent(agent)
+  ctx.on('agent/created', ({ agent }) => { bindAgent(agent) })
+  ctx.on('agent/disposed', ({ agent }) => { boundSessions.delete(String(agent.id)) })
+}

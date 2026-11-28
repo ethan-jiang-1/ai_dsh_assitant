@@ -1,0 +1,268 @@
+/**
+ * Universal V2 Cabinet Host Service (`ctx.cabinetHost`).
+ *
+ * Activates in BOTH Web and Headless (`dev-task`) compositions. Owns:
+ * - Idempotent cabinet home & clean desk seeding (never overwrites user edits);
+ * - Strict declarative manifest loading & optimistic atomic persistence (`cabinet.yaml`);
+ * - Synchronous session-to-seat, session-cwd, and subagent parent-lineage caches;
+ * - Shared Lite-IFC state (`TaintTracker`, `WriteApproverState`, `TurnWriteBudget`).
+ *
+ * ZERO hardcoded showcase seat IDs exist anywhere in this module.
+ *
+ * @module dsh-smart-assistant/host/service
+ */
+import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { Service, type Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import {
+  TaintTracker,
+  TurnWriteBudget,
+  WriteApproverState,
+  bootstrapCabinetHome,
+  loadCabinetManifest,
+  saveCabinetManifest,
+  type CabinetManifest,
+  type CabinetPresetId,
+  type HardGuardContext,
+  type SeatSpec,
+} from 'cabinet-core'
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    cabinetHost: CabinetHostService
+  }
+}
+
+export interface CabinetHostConfig {
+  dataDir?: string
+  deskDir?: string
+}
+
+function resolvePackageRoot(): string {
+  const here = dirname(fileURLToPath(import.meta.url))
+  for (const candidate of [resolve(here, '..'), resolve(here, '..', '..'), resolve(here, '..', '..', '..')]) {
+    if (existsSync(join(candidate, 'package.json')) && existsSync(join(candidate, 'seeds'))) {
+      return candidate
+    }
+  }
+  return resolve(here, '..')
+}
+
+function isCabinetPreset(value: string | undefined): value is CabinetPresetId {
+  return value === 'cabinet-general' || value === 'cabinet-external' || value === 'cabinet-sealed'
+}
+
+/** Synthesize a safe anonymous policy seat for ad-hoc/unbound sessions based solely on preset tier. */
+function anonymousSeatForPreset(sessionId: string, preset: CabinetPresetId): SeatSpec {
+  return {
+    id: `session-${sessionId.slice(0, 8)}`,
+    displayName: 'Advisor Session',
+    roleSummary: 'Unbound advisor session governed by preset tier policy.',
+    preset,
+    clearance: preset === 'cabinet-external' ? 'internal' : 'confidential',
+    canDispatch: false,
+    canConsult: [],
+    authorizedDirs: [],
+    skills: [],
+    badge: '幕',
+    color: '#64748b',
+  }
+}
+
+export class CabinetHostService extends Service {
+  readonly dshHome: string
+  readonly userHome: string
+  readonly packageDir: string
+  readonly dataDir: string
+  readonly confidentialDir: string
+  readonly taint = new TaintTracker()
+  readonly writeApprover = new WriteApproverState()
+  readonly writeBudget = new TurnWriteBudget()
+
+  private manifest: CabinetManifest
+  private activeDeskDir: string
+  private readonly sessionSeatId = new Map<string, string>()
+  private readonly sessionCwd = new Map<string, string>()
+  private readonly sessionParent = new Map<string, string>()
+  private readonly sessionPreset = new Map<string, CabinetPresetId>()
+  private readonly frozenSnapshots = new Map<string, string>()
+  private readonly inFlightWrites = new Set<Promise<void>>()
+
+  constructor(ctx: Context, config: CabinetHostConfig = {}) {
+    super(ctx, 'cabinetHost')
+    this.dshHome = resolveDshHome()
+    this.userHome = homedir()
+    this.packageDir = resolvePackageRoot()
+    this.dataDir = resolve(config.dataDir ?? join(this.dshHome, 'cabinet'))
+    this.confidentialDir = join(this.dataDir, 'shared', 'confidential')
+
+    const defaultDesk = resolve(config.deskDir ?? join(this.dataDir, 'desk'))
+    const seedDir = join(this.packageDir, 'seeds', 'default-showcase')
+    bootstrapCabinetHome({
+      dataDir: this.dataDir,
+      deskDir: defaultDesk,
+      ...(existsSync(seedDir) ? { showcaseSeedDir: seedDir } : {}),
+    })
+
+    const loaded = loadCabinetManifest(this.dataDir)
+    if (loaded.kind === 'ok') {
+      this.manifest = loaded.value
+    } else if (loaded.kind === 'absent') {
+      this.manifest = { schemaVersion: 1, revision: 0, deskDir: defaultDesk, seats: [] }
+    } else {
+      throw new Error(`cabinet-host: refusing to start with invalid cabinet.yaml (${loaded.kind === 'corrupt' ? loaded.reason : loaded.kind})`)
+    }
+
+    this.activeDeskDir = resolve(config.deskDir ?? this.manifest.deskDir ?? defaultDesk)
+    this.reindexManifestSessions()
+
+    // Drain only already in-flight local disk writes on plugin teardown (never start new network calls)
+    ctx.effect(() => async () => {
+      if (this.inFlightWrites.size > 0) {
+        await Promise.allSettled([...this.inFlightWrites])
+      }
+    }, 'cabinet-host.drainWrites')
+  }
+
+  get deskDir(): string {
+    return this.activeDeskDir
+  }
+
+  getManifest(): CabinetManifest {
+    return this.manifest
+  }
+
+  /** Atomically commit a new manifest revision via optimistic concurrency lock. */
+  commitManifest(next: CabinetManifest, expectedRevision: number): CabinetManifest {
+    const committed = saveCabinetManifest(this.dataDir, next, expectedRevision)
+    this.manifest = committed
+    if (committed.deskDir !== undefined) {
+      this.activeDeskDir = resolve(committed.deskDir)
+    }
+    this.reindexManifestSessions()
+    return committed
+  }
+
+  /** Track a local disk write so teardown drains it cleanly. */
+  trackDiskWrite(work: Promise<void>): void {
+    this.inFlightWrites.add(work)
+    void work.finally(() => { this.inFlightWrites.delete(work) })
+  }
+
+  /** Register an active agent's fixed cwd, preset, and subagent parent lineage synchronously. */
+  observeAgent(agent: Agent): void {
+    const sid = String(agent.id)
+    const header = agent.session?.header
+    if (header?.cwd !== undefined) {
+      this.sessionCwd.set(sid, header.cwd)
+    } else if (!this.sessionCwd.has(sid)) {
+      this.sessionCwd.set(sid, this.activeDeskDir)
+    }
+    if (header?.parentSession !== undefined) {
+      this.sessionParent.set(sid, String(header.parentSession))
+    }
+    if (isCabinetPreset(header?.agentPreset)) {
+      this.sessionPreset.set(sid, header.agentPreset)
+    }
+  }
+
+  /** Bind a known seat to a live/persisted session ID synchronously. */
+  bindSeatSession(seatId: string, sessionId: string, cwd: string): void {
+    this.sessionSeatId.set(sessionId, seatId)
+    this.sessionCwd.set(sessionId, cwd)
+    this.frozenSnapshots.delete(sessionId)
+  }
+
+  getSeatById(seatId: string): SeatSpec | undefined {
+    return this.manifest.seats.find(s => s.id === seatId)
+  }
+
+  /** Walk `parentSession` links to collect ancestor session IDs (for subagent inheritance). */
+  parentChainOf(sessionId: string): readonly string[] {
+    const chain: string[] = []
+    const visited = new Set<string>([sessionId])
+    let cur = this.sessionParent.get(sessionId)
+    while (cur !== undefined && !visited.has(cur) && chain.length < 16) {
+      visited.add(cur)
+      chain.push(cur)
+      cur = this.sessionParent.get(cur)
+    }
+    return chain
+  }
+
+  /** Resolve root ancestor session ID (returns `sessionId` itself for root sessions). */
+  rootSessionIdOf(sessionId: string): string {
+    const chain = this.parentChainOf(sessionId)
+    return chain.length > 0 ? chain[chain.length - 1]! : sessionId
+  }
+
+  /**
+   * Resolve the effective `SeatSpec` governing an agent (including delegated subagents, which
+   * inherit their root advisor seat's clearance, preset tier, and authorized directories).
+   */
+  resolveEffectiveSeat(agent: Agent): SeatSpec {
+    this.observeAgent(agent)
+    const sid = String(agent.id)
+    const rootSid = this.rootSessionIdOf(sid)
+
+    const boundSeatId = this.sessionSeatId.get(sid) ?? this.sessionSeatId.get(rootSid)
+    if (boundSeatId !== undefined) {
+      const seat = this.getSeatById(boundSeatId)
+      if (seat !== undefined) return seat
+    }
+
+    const headerPreset = agent.session?.header?.agentPreset
+    const preset: CabinetPresetId = isCabinetPreset(headerPreset)
+      ? headerPreset
+      : (this.sessionPreset.get(rootSid) ?? 'cabinet-general')
+    return anonymousSeatForPreset(rootSid, preset)
+  }
+
+  /** Return synchronously cached session cwd (falling back to active clean `deskDir`). */
+  resolveSessionCwd(agent: Agent): string {
+    this.observeAgent(agent)
+    const sid = String(agent.id)
+    const rootSid = this.rootSessionIdOf(sid)
+    return this.sessionCwd.get(sid) ?? this.sessionCwd.get(rootSid) ?? this.activeDeskDir
+  }
+
+  /** Build the pure synchronous `HardGuardContext` for `checkHardGuardSync`. */
+  buildHardGuardContext(agent: Agent): HardGuardContext {
+    return {
+      dshHome: this.dshHome,
+      userHome: this.userHome,
+      dataDir: this.dataDir,
+      deskDir: this.activeDeskDir,
+      confidentialDir: this.confidentialDir,
+      seat: this.resolveEffectiveSeat(agent),
+      sessionCwd: this.resolveSessionCwd(agent),
+    }
+  }
+
+  /** Read or cache the frozen Hot Memory snapshot for a root session (B8 Prompt Cache). */
+  getOrFreezeSnapshot(sessionId: string, build: () => string): string {
+    const existing = this.frozenSnapshots.get(sessionId)
+    if (existing !== undefined) return existing
+    const built = build()
+    this.frozenSnapshots.set(sessionId, built)
+    return built
+  }
+
+  /** Drop cached snapshot when a session disposes or explicitly refreshes. */
+  clearSessionSnapshot(sessionId: string): void {
+    this.frozenSnapshots.delete(sessionId)
+  }
+
+  private reindexManifestSessions(): void {
+    this.sessionSeatId.clear()
+    for (const seat of this.manifest.seats) {
+      if (seat.currentSessionId !== undefined) {
+        this.sessionSeatId.set(seat.currentSessionId, seat.id)
+      }
+    }
+  }
+}
