@@ -1,0 +1,151 @@
+/**
+ * Zero-dependency lexical memory recall with CJK 2-gram segmentation (B6).
+ *
+ * Scores advisor topic files (`advisors/<seatId>/topics/*.md`) by weighted matches:
+ * `label (×4) / summary (×2) / content (×1)`, and renders SUMMARY LINES ONLY — never dumps
+ * full topic file bodies into the system prompt.
+ *
+ * @module cabinet-core/brain/recall
+ */
+import { existsSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { SafeBoundaryFs } from '../safety/fs.ts'
+import { asRelativePath } from '../safety/paths.ts'
+
+export interface TopicEntry {
+  readonly id: string
+  readonly path: string
+  readonly label: string
+  readonly summary: string
+  readonly content: string
+}
+
+export interface TopicRecallHit {
+  readonly entry: TopicEntry
+  readonly score: number
+}
+
+const CJK_RUN_RE = /[\u4e00-\u9fff]+/gu
+const LATIN_WORD_RE = /[a-z0-9][a-z0-9_-]{1,}/giu
+
+/**
+ * Extract unique lexical query terms:
+ * - ASCII/alphanumeric words (>= 2 chars, lowercased)
+ * - Continuous CJK runs split into overlapping 2-grams (plus single-char fallback for 1-char runs)
+ */
+export function tokenizeLexical(text: string): readonly string[] {
+  const terms = new Set<string>()
+  for (const match of text.matchAll(LATIN_WORD_RE)) {
+    terms.add(match[0].toLowerCase())
+  }
+  for (const match of text.matchAll(CJK_RUN_RE)) {
+    const run = match[0]
+    if (run.length === 1) {
+      terms.add(run)
+    } else {
+      for (let i = 0; i < run.length - 1; i += 1) {
+        terms.add(run.slice(i, i + 2))
+      }
+    }
+  }
+  return [...terms]
+}
+
+function countMatches(haystackLower: string, terms: readonly string[]): number {
+  let hits = 0
+  for (const term of terms) {
+    if (haystackLower.includes(term)) hits += 1
+  }
+  return hits
+}
+
+/** Rank topic entries against `query` using `label(×4) + summary(×2) + content(×1)`. */
+export function recallTopics(
+  entries: readonly TopicEntry[],
+  query: string,
+  limit = 5,
+): readonly TopicRecallHit[] {
+  const terms = tokenizeLexical(query)
+  if (terms.length === 0 || limit <= 0) return []
+  const hits: TopicRecallHit[] = []
+  for (const entry of entries) {
+    const score =
+      countMatches(entry.label.toLowerCase(), terms) * 4
+      + countMatches(entry.summary.toLowerCase(), terms) * 2
+      + countMatches(entry.content.toLowerCase(), terms)
+    if (score > 0) hits.push({ entry, score })
+  }
+  hits.sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id))
+  return hits.slice(0, limit)
+}
+
+/** Render recall hits as concise summary lines ONLY (never injects full content). */
+export function renderTopicRecall(hits: readonly TopicRecallHit[]): string {
+  if (hits.length === 0) return ''
+  return hits
+    .map(({ entry }) => `- [${entry.label}](${entry.path}): ${entry.summary}`)
+    .join('\n')
+}
+
+function parseTopicMeta(fileName: string, relPath: string, raw: string): TopicEntry {
+  const id = fileName.replace(/\.md$/iu, '')
+  let label = id
+  let summary = ''
+  const lines = raw.split(/\r?\n/)
+  let bodyStart = 0
+  if (lines[0]?.trim() === '---') {
+    const end = lines.indexOf('---', 1)
+    if (end > 0) {
+      for (const line of lines.slice(1, end)) {
+        const m = /^(label|title|summary)\s*:\s*(.+)$/i.exec(line.trim())
+        if (m === null) continue
+        const key = (m[1] ?? '').toLowerCase()
+        const val = (m[2] ?? '').trim().replace(/^['"]|['"]$/g, '')
+        if ((key === 'label' || key === 'title') && val !== '') label = val
+        if (key === 'summary' && val !== '') summary = val
+      }
+      bodyStart = end + 1
+    }
+  }
+  const bodyLines = lines.slice(bodyStart)
+  for (const line of bodyLines) {
+    const trimmed = line.trim()
+    if (trimmed === '') continue
+    if (label === id && trimmed.startsWith('#')) {
+      label = trimmed.replace(/^#+\s*/, '').trim() || id
+      continue
+    }
+    if (summary === '' && !trimmed.startsWith('#')) {
+      summary = trimmed.slice(0, 160)
+      break
+    }
+  }
+  return {
+    id,
+    path: relPath,
+    label,
+    summary: summary || label,
+    content: raw,
+  }
+}
+
+/** Read all Markdown topic files under `<dataDir>/advisors/<seatId>/topics/`. */
+export function readAdvisorTopics(dataDir: string, seatId: string): readonly TopicEntry[] {
+  const topicsDir = join(dataDir, 'advisors', seatId, 'topics')
+  if (!existsSync(topicsDir)) return []
+  const opened = SafeBoundaryFs.open({ root: dataDir, label: 'cabinet data directory' })
+  if (opened.kind !== 'ok') return []
+  const fs = opened.value
+  const entries: TopicEntry[] = []
+  for (const name of readdirSync(topicsDir).sort()) {
+    if (!name.endsWith('.md')) continue
+    const relStr = `advisors/${seatId}/topics/${name}`
+    const rel = asRelativePath(relStr)
+    if (rel.kind !== 'ok') continue
+    const read = fs.readText(rel.value)
+    if (read.kind === 'ok') {
+      entries.push(parseTopicMeta(name, relStr, read.value))
+    }
+  }
+  return entries
+}

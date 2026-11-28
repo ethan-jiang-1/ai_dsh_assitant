@@ -1,0 +1,97 @@
+/**
+ * Idempotent cabinet home & clean desk bootstrapper.
+ *
+ * Copies starter templates from `showcaseSeedDir` ONLY when the destination file does not exist.
+ * Package upgrades NEVER overwrite user-edited manifests, personas, memories, or desk files.
+ *
+ * @module cabinet-core/brain/seed
+ */
+import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+
+export interface BootstrapCabinetOptions {
+  /** `<cabinetHome>` root (e.g. `<dshHome>/cabinet`). */
+  readonly dataDir: string
+  /** Clean desk directory (defaults to `<dataDir>/desk`). */
+  readonly deskDir: string
+  /** Optional directory containing default showcase seed files (`seeds/default-showcase`). */
+  readonly showcaseSeedDir?: string
+}
+
+export interface BootstrapCabinetResult {
+  readonly createdFiles: readonly string[]
+  readonly skippedExisting: readonly string[]
+}
+
+function copyMissingTree(srcDir: string, dstDir: string, created: string[], skipped: string[]): void {
+  if (!existsSync(srcDir)) return
+  mkdirSync(dstDir, { recursive: true })
+  for (const name of readdirSync(srcDir).sort()) {
+    const srcPath = join(srcDir, name)
+    const dstPath = join(dstDir, name)
+    const st = statSync(srcPath)
+    if (st.isDirectory()) {
+      copyMissingTree(srcPath, dstPath, created, skipped)
+    } else if (st.isFile()) {
+      if (existsSync(dstPath)) {
+        skipped.push(dstPath)
+      } else {
+        copyFileSync(srcPath, dstPath)
+        created.push(dstPath)
+      }
+    }
+  }
+}
+
+/**
+ * Ensure the required cabinet directory layout exists and seed any missing starter files from
+ * `showcaseSeedDir` without ever clobbering existing user files.
+ */
+export function bootstrapCabinetHome(options: BootstrapCabinetOptions): BootstrapCabinetResult {
+  const dataDir = resolve(options.dataDir)
+  const deskDir = resolve(options.deskDir)
+  const created: string[] = []
+  const skipped: string[] = []
+
+  // Ensure canonical directory skeleton
+  for (const dir of [
+    dataDir,
+    join(dataDir, 'shared'),
+    join(dataDir, 'shared', 'confidential'),
+    join(dataDir, 'advisors'),
+    join(dataDir, 'skills'),
+    join(dataDir, 'audit'),
+    deskDir,
+    join(deskDir, 'deliverables'),
+    join(deskDir, 'inbox'),
+  ]) {
+    mkdirSync(dir, { recursive: true })
+  }
+
+  if (options.showcaseSeedDir !== undefined && existsSync(options.showcaseSeedDir)) {
+    const seedRoot = resolve(options.showcaseSeedDir)
+    // Copy non-desk seed entries directly into dataDir
+    for (const name of readdirSync(seedRoot).sort()) {
+      if (name === 'desk') continue
+      const srcPath = join(seedRoot, name)
+      const dstPath = join(dataDir, name)
+      const st = statSync(srcPath)
+      if (st.isDirectory()) {
+        copyMissingTree(srcPath, dstPath, created, skipped)
+      } else if (st.isFile()) {
+        if (existsSync(dstPath)) skipped.push(dstPath)
+        else {
+          copyFileSync(srcPath, dstPath)
+          created.push(dstPath)
+        }
+      }
+    }
+    // Copy desk seed entries into the configured deskDir (may differ from dataDir/desk!)
+    const seedDesk = join(seedRoot, 'desk')
+    if (existsSync(seedDesk)) {
+      copyMissingTree(seedDesk, deskDir, created, skipped)
+    }
+  }
+
+  return { createdFiles: created, skippedExisting: skipped }
+}

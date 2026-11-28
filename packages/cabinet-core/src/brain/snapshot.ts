@@ -1,0 +1,117 @@
+/**
+ * Cache-friendly Hot Memory prompt snapshot builder (B8 + B9).
+ *
+ * Host calls `buildFrozenPromptSnapshot` ONCE per root session and freezes the resulting text so
+ * subsequent turns reuse the identical prefix and maximize LLM Prompt Cache hit rate.
+ *
+ * @module cabinet-core/brain/snapshot
+ */
+import { SafeBoundaryFs } from '../safety/fs.ts'
+import { asRelativePath } from '../safety/paths.ts'
+import type { SeatSpec } from '../roster/types.ts'
+import { loadCommitments } from './commitments.ts'
+import { loadConflicts } from './conflicts.ts'
+import { memoryCapacityWarning } from './memory-guard.ts'
+import { readAdvisorTopics, recallTopics, renderTopicRecall } from './recall.ts'
+
+export interface PromptSnapshotInput {
+  readonly dataDir: string
+  readonly deskDir: string
+  readonly seat: SeatSpec
+  /** Optional initial query hint for summary-only lexical topic recall. */
+  readonly queryHint?: string
+  /** Total character cap for the frozen snapshot (default 14,000 chars). */
+  readonly maxChars?: number
+}
+
+function readOptionalText(fs: SafeBoundaryFs, relPath: string): string {
+  const branded = asRelativePath(relPath)
+  if (branded.kind !== 'ok') return ''
+  const res = fs.readText(branded.value)
+  return res.kind === 'ok' ? res.value.trim() : ''
+}
+
+function clampSection(text: string, limit: number): string {
+  if (text.length <= limit) return text
+  return `${text.slice(0, Math.max(0, limit - 24)).trimEnd()}\n… [truncated to budget]`
+}
+
+/**
+ * Assemble one bounded, deterministic Hot Memory prompt section for a single advisor seat.
+ * Returns empty string if `dataDir` cannot be opened safely.
+ */
+export function buildFrozenPromptSnapshot(input: PromptSnapshotInput): string {
+  const opened = SafeBoundaryFs.open({ root: input.dataDir, label: 'cabinet data directory' })
+  if (opened.kind !== 'ok') return ''
+  const fs = opened.value
+  const maxChars = input.maxChars ?? 14_000
+
+  const soul = readOptionalText(fs, `advisors/${input.seat.id}/SOUL.md`)
+  const userProfile = readOptionalText(fs, 'USER.md')
+  const sharedMemory = readOptionalText(fs, 'shared/MEMORY.md')
+  const seatMemory = readOptionalText(fs, `advisors/${input.seat.id}/MEMORY.md`)
+
+  const warnings: string[] = []
+  const sharedWarn = memoryCapacityWarning(sharedMemory, 'shared/MEMORY.md')
+  if (sharedWarn !== undefined) warnings.push(sharedWarn)
+  const seatWarn = memoryCapacityWarning(seatMemory, `advisors/${input.seat.id}/MEMORY.md`)
+  if (seatWarn !== undefined) warnings.push(seatWarn)
+
+  const openCommitments = loadCommitments(input.dataDir)
+    .filter(c => c.status === 'open')
+    .slice(0, 12)
+  const pendingConflicts = (() => {
+    const res = loadConflicts(input.dataDir)
+    return res.kind === 'ok' ? res.value.filter(c => c.status === 'pending').length : 0
+  })()
+
+  const parts: string[] = [
+    `## Advisor Seat Identity`,
+    `- Seat: ${input.seat.displayName} (id: ${input.seat.id})`,
+    `- Duty: ${input.seat.roleSummary}`,
+    `- Tier Preset: ${input.seat.preset} | Clearance: ${input.seat.clearance}`,
+    `- Clean Desk Directory: ${input.deskDir}`,
+  ]
+  if (input.seat.authorizedDirs.length > 0) {
+    parts.push(`- Authorized External Directories: ${input.seat.authorizedDirs.map(d => `${d.path} (${d.mode})`).join(', ')}`)
+  }
+  if (input.seat.canDispatch && input.seat.canConsult.length > 0) {
+    parts.push(`- Delegatable Peer Seats (single-hop via cabinet_ask): ${input.seat.canConsult.join(', ')}`)
+  }
+  if (pendingConflicts > 0) {
+    parts.push(`- Pending Memory Conflicts Awaiting Principal Choice: ${pendingConflicts} (stored in shared/conflicts.json; do not silently overwrite).`)
+  }
+  if (warnings.length > 0) {
+    parts.push(`- Memory Budget Alerts:\n${warnings.map(w => `  - ${w}`).join('\n')}`)
+  }
+
+  if (soul !== '') {
+    parts.push(`\n## Seat Charter (SOUL)\n${clampSection(soul, 3_500)}`)
+  }
+  if (userProfile !== '') {
+    parts.push(`\n## Principal Profile (USER.md — read-only unless principal confirms)\n${clampSection(userProfile, 2_500)}`)
+  }
+  if (sharedMemory !== '') {
+    parts.push(`\n## Shared Cabinet Memory (shared/MEMORY.md)\n${clampSection(sharedMemory, 3_000)}`)
+  }
+  if (seatMemory !== '') {
+    parts.push(`\n## Seat Memory (advisors/${input.seat.id}/MEMORY.md)\n${clampSection(seatMemory, 3_000)}`)
+  }
+  if (openCommitments.length > 0) {
+    const list = openCommitments.map(c => `- [${c.id}] ${c.text}${c.dueAt ? ` (due: ${c.dueAt})` : ''}`).join('\n')
+    parts.push(`\n## Open Commitments (shared/commitments.md)\n${clampSection(list, 1_500)}`)
+  }
+
+  // Summary-only topic recall (never dumps full topic bodies)
+  const topics = readAdvisorTopics(input.dataDir, input.seat.id)
+  if (topics.length > 0) {
+    const hint = input.queryHint?.trim() || `${input.seat.displayName} ${input.seat.roleSummary}`
+    const hits = recallTopics(topics, hint, 5)
+    const rendered = renderTopicRecall(hits)
+    if (rendered !== '') {
+      parts.push(`\n## Relevant Topic Summaries (read file explicitly if full detail is needed)\n${rendered}`)
+    }
+  }
+
+  return clampSection(parts.join('\n'), maxChars)
+}
