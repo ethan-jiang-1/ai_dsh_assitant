@@ -69,18 +69,19 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
     useEffect(() => { const m = ctx.sidebarRight?.mounted; setSid(m?.getSnapshot()); return m?.subscribe?.(() => setSid(m.getSnapshot())) }, [ctx.sidebarRight?.mounted])
     const activeSid = props?.sessionId ?? sid, seat = activeSid ? findSeatBySession(state, activeSid) : undefined
     if (seat === undefined || seat.disabled === true) return null
-    const isPrimary = findPrimarySeat(state)?.id === seat.id
+    const primary = findPrimarySeat(state), isPrimary = primary?.id === seat.id, arr = state.inboxArrivals?.[0]
     const chip = ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-seat', title: seat.roleSummary },
       ce('span', { className: 'dsha-seat-dot', style: { background: seat.color || 'var(--dsha-accent)' } }, seatBadge(seat.badge, seat.displayName)),
       ce('strong', undefined, seat.displayName),
       isPrimary ? null : ce('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-secondary)' } }, clearanceLabel(seat.clearance, lang)),
       ce('span', { className: 'dsha-hero-role' }, isPrimary ? tr('· 随时开聊，重活自动交后台专席并行消化', '· Chat freely; heavy tasks dispatch in parallel', lang) : `· ${seat.roleSummary}`))
-    if (!isPrimary) return chip
+    if (!isPrimary) return primary?.currentSessionId === undefined ? chip : ce('span', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' }, chip, ce('button', { type: 'button', className: 'dsha-hero-starter', 'data-testid': 'dsha-hero-back-primary', title: tr(`← 返回${primary.displayName}`, `← Back to ${primary.displayName}`, lang), onClick: () => ctx.uiWorkspace?.openSession(primary.currentSessionId!) }, tr(`← 返回${primary.displayName}`, `← Back to ${primary.displayName}`, lang)))
     return ce('span', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' }, chip,
       ...HERO_STARTERS.map(([zhL, enL, zhP, enP], idx) => ce('button', {
         key: String(idx), type: 'button', className: 'dsha-hero-starter', 'data-testid': `dsha-hero-starter-${String(idx)}`,
         onClick: () => props?.inputActions?.setDraft?.(tr(zhP, enP, lang)),
-      }, tr(zhL, enL, lang))))
+      }, tr(zhL, enL, lang))),
+      arr === undefined ? null : ce('button', { key: 'inb', type: 'button', className: 'dsha-hero-starter', 'data-testid': 'dsha-hero-inbox', title: arr.fileName, onClick: () => props?.inputActions?.setDraft?.(tr(`帮我拆解桌台 inbox 新文件：${arr.relativePath}`, `Analyze new desk inbox file: ${arr.relativePath}`, lang)) }, `📥 ${arr.fileName}`))
   }
 }
 
@@ -93,8 +94,9 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
     const specialists = state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary?.id)
     const hasAlert = state.conflicts.some(c => c.status === 'pending') || (state.activeDispatches ?? []).some(d => d.status === 'waiting_approval' || d.status === 'interrupted')
     if (seat !== undefined && primary !== undefined && seat.id !== primary.id && primary.currentSessionId !== undefined) {
-      return ce('span', { style: { display: 'inline-flex', gap: '6px', alignItems: 'center' } },
-        ce('button', { type: 'button', className: 'dsha-util-pill', 'data-testid': 'dsha-header-back-primary', onClick: () => ctx.uiWorkspace?.openSession(primary.currentSessionId!) }, tr(`← 返回${primary.displayName}`, `← Back to ${primary.displayName}`, lang)),
+      const backLabel = tr(`← 返回${primary.displayName}`, `← Back to ${primary.displayName}`, lang)
+      return ce('span', { style: { display: 'inline-flex', gap: '6px', alignItems: 'center', minWidth: '0' } },
+        ce('button', { type: 'button', className: 'dsha-util-pill', 'data-testid': 'dsha-header-back-primary', title: backLabel, onClick: () => ctx.uiWorkspace?.openSession(primary.currentSessionId!) }, ce('span', { className: 'dsha-util-txt' }, backLabel)),
         ce('button', { type: 'button', className: 'dsha-util-pill', 'data-testid': 'dsha-header-cabinet-btn', onClick: () => ctx.layout?.selectPanel(CABINET_PANEL_ID) }, tr('幕僚室', 'Cabinet', lang), hasAlert ? ce('span', { className: 'dsha-util-dot', 'data-testid': 'dsha-header-alert-dot' }) : null))
     }
     return ce('button', { type: 'button', className: 'dsha-util-pill', 'data-testid': 'dsha-header-cabinet-btn', onClick: () => ctx.layout?.selectPanel(CABINET_PANEL_ID) },

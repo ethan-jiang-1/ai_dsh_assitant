@@ -771,6 +771,8 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(styleText).toContain('.dsha-audit-tbl td:last-child{white-space:normal;word-break:break-word;overflow-wrap:anywhere;}')
     expect(styleText).toContain('[class*="heroOptions"]:has(.dsha-hero-seat){flex:0 1 auto;min-width:0;max-width:100%;overflow:hidden;}')
     expect(styleText).toContain('[class*="heroWorkspaceRow"]:has(.dsha-hero-seat){flex-wrap:wrap;row-gap:4px;}')
+    expect(styleText).toContain('.dsha-util-txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px;}')
+    expect(styleText).toContain('.dsha-hero-starter{border:1px solid var(--dsw-alias-border-l3);border-radius:999px;padding:2px 8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:11.5px;cursor:pointer;font-family:var(--dsha-font);white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis;}')
     disposeTheme?.()
 
     // 2. Verify RotateSeatMenuItem catches errors cleanly (no unhandled rejection) and shows leading progress indicator (BUG-084)
@@ -1471,14 +1473,31 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(openedSessions).toContain('sess-beta-lazy')
     mPanel.unmount()
 
-    // 5. On 1v1 specialist session, header utility shows `← 返回私人主理人`!
+    // 5. On 1v1 specialist session, header utility shows truncated `.dsha-util-txt` with full title + specialist Hero back pill + Day-0 Hero inbox pill!
     ;(store.getSnapshot().manifest.seats[1] as { currentSessionId?: string }).currentSessionId = 'sess-beta-lazy'
     mountedSid = 'sess-beta-lazy'
     const mUtilSpec = mount(React.createElement(Util, { sessionId: 'sess-beta-lazy' }))
     const backBtn = mUtilSpec.el.querySelector('[data-testid="dsha-header-back-primary"]') as HTMLButtonElement
-    expect(backBtn.textContent).toContain('返回私人主理人')
+    expect(backBtn.getAttribute('title')).toBe('← 返回私人主理人')
+    expect(backBtn.querySelector('.dsha-util-txt')?.textContent).toBe('← 返回私人主理人')
     await act(async () => { backBtn.click() })
     expect(openedSessions.at(-1)).toBe('sess-alpha')
     mUtilSpec.unmount()
+
+    const mSpecHero = mount(React.createElement(Hero, { sessionId: 'sess-beta-lazy' }))
+    const heroBackBtn = mSpecHero.el.querySelector('[data-testid="dsha-hero-back-primary"]') as HTMLButtonElement
+    expect(heroBackBtn.textContent).toBe('← 返回私人主理人')
+    await act(async () => { heroBackBtn.click() })
+    expect(openedSessions.at(-1)).toBe('sess-alpha')
+    mSpecHero.unmount()
+
+    inboxArrivals = [{ id: 'inb-2', fileName: 'q4.csv', relativePath: 'inbox/q4.csv', sizeBytes: 120, detectedAt: '2026-11-28T10:02:00Z', status: 'new' }]
+    await act(async () => { await store.refresh(true) })
+    const mHeroInbox = mount(React.createElement(Hero, { sessionId: 'sess-alpha', inputActions: { setDraft: (t) => { drafted.push(t) } } }))
+    const heroInbBtn = mHeroInbox.el.querySelector('[data-testid="dsha-hero-inbox"]') as HTMLButtonElement
+    expect(heroInbBtn.textContent).toBe('📥 q4.csv')
+    await act(async () => { heroInbBtn.click() })
+    expect(drafted.at(-1)).toContain('inbox/q4.csv')
+    mHeroInbox.unmount()
   })
 })
