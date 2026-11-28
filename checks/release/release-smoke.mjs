@@ -3,10 +3,11 @@
  * Real-install smoke (`pnpm release-smoke`):
  * Packs the V2 bundle via `pnpm pack`, verifies tarball inventory & zero `cabinet-core` leaks,
  * runs handoff scan, tests `engines.dsh` rejection, installs into clean headless + web profiles,
- * and verifies V2 composition (`cabinet-host`, `cabinet-roster`, `preset-cabinet-{general,external,sealed}`).
+ * verifies bare-Node ESM loading on installed `lib/*.js`, verifies V2 composition, and boots
+ * a clean Web profile to prove `cabinet-host` + `cabinet-roster` become genuinely ACTIVE.
  */
-import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { mkTmpDir } from '../../tools/dev/tmp.mjs'
@@ -17,7 +18,6 @@ const argv = process.argv.slice(2)
 const keep = argv.includes('--keep')
 const dshOverride = argv.includes('--dsh') ? argv[argv.indexOf('--dsh') + 1] : undefined
 const profile = 'smoke'
-const PACKAGE_NAME = 'dsh-smart-assistant'
 
 const failures = []
 const step = message => console.log(`\n▸ ${message}`)
@@ -33,12 +33,16 @@ function run(command, args, options = {}) {
 
 function dshCommand() {
   if (dshOverride !== undefined) return { command: dshOverride, prefix: [] }
-  const bin = join(repoRoot, 'vendor', 'dsh', 'apps', 'cli', 'src', 'bin.ts')
-  if (!existsSync(bin)) {
-    console.error(`vendor/dsh is not checked out (${bin} missing) — run \`git submodule update --init\``)
+  const builtBin = join(repoRoot, 'vendor', 'dsh', 'apps', 'cli', 'lib', 'bin.js')
+  if (existsSync(builtBin)) {
+    return { command: process.execPath, prefix: [builtBin] }
+  }
+  const srcBin = join(repoRoot, 'vendor', 'dsh', 'apps', 'cli', 'src', 'bin.ts')
+  if (!existsSync(srcBin)) {
+    console.error(`vendor/dsh is not checked out (${srcBin} missing) — run \`git submodule update --init\``)
     process.exit(2)
   }
-  return { command: process.execPath, prefix: ['--import', 'tsx/esm', bin] }
+  return { command: process.execPath, prefix: ['--import', 'tsx/esm', srcBin] }
 }
 
 const home = mkTmpDir('release-smoke', 'cabinet-smoke-')
@@ -49,6 +53,7 @@ const env = {
 }
 const { command, prefix } = dshCommand()
 const dsh = args => run(command, [...prefix, ...args], { cwd: repoRoot, env })
+let server
 
 try {
   step(`packing ${packageDir}`)
@@ -74,6 +79,7 @@ try {
     if (!listing.includes(required)) fail(`tarball is missing ${required} — did \`pnpm build\` run?`)
   }
   if (listing.some(entry => entry.includes('/vendor/'))) fail('tarball contains a vendor/ path')
+  if (listing.some(entry => entry.startsWith('package/seeds/management/'))) fail('tarball still ships dead seeds/management/ files')
   if (listing.includes('package/bootstrap.mjs')) fail('tarball still ships bootstrap.mjs — keep it as a separate release asset')
 
   const libFiles = listing.filter(entry => /^package\/lib\/.*\.(?:m?js|d\.m?ts)$/.test(entry))
@@ -139,7 +145,7 @@ try {
     ok('headless profile composes cabinet-host + presets cleanly')
   }
 
-  step('clean web profile: tarball alone defaults to cabinet-general')
+  step('clean web profile: tarball alone defaults to cabinet-general + bare Node ESM load')
   const webProfile = 'web-smoke'
   dsh(['--profile', webProfile, '--from-default-profile', 'web', '--dump-config'])
   dsh(['plugin', '--profile', webProfile, 'add', tarball])
@@ -153,6 +159,63 @@ try {
     ok('web profile: all 3 presets + cabinet-host + cabinet-roster + default cabinet-general')
   }
 
+  const installedPkg = join(home, 'profiles', webProfile, 'node_modules', 'dsh-smart-assistant')
+  const installedIndex = readFileSync(join(installedPkg, 'lib', 'index.js'), 'utf8')
+  const installedRoster = readFileSync(join(installedPkg, 'lib', 'roster.js'), 'utf8')
+  const workspaceIndex = readFileSync(join(packageDir, 'lib', 'index.js'), 'utf8')
+  const workspaceRoster = readFileSync(join(packageDir, 'lib', 'roster.js'), 'utf8')
+  if (installedIndex !== workspaceIndex || installedRoster !== workspaceRoster) {
+    fail('installed lib/index.js or lib/roster.js differs from workspace built lib/')
+  } else if (/\bFiberState\b/.test(installedIndex) || /\bFiberState\b/.test(installedRoster)) {
+    fail('installed lib/ still references erased FiberState')
+  } else {
+    ok('installed package lib/index.js & lib/roster.js match built bundle with zero FiberState')
+  }
+
+  step('real web profile boot: proving cabinet-host & cabinet-roster are ACTIVE')
+  const bootLog = join(home, 'web-boot.log')
+  const logFd = openSync(bootLog, 'a')
+  server = spawn(command, [...prefix, '--profile', webProfile, '--port', '0', '--no-open'], {
+    cwd: repoRoot,
+    env,
+    detached: true,
+    stdio: ['ignore', logFd, logFd],
+  })
+  closeSync(logFd)
+  server.unref()
+
+  let url
+  const deadline = Date.now() + 45_000
+  while (Date.now() < deadline) {
+    const text = existsSync(bootLog) ? readFileSync(bootLog, 'utf8') : ''
+    url = /http:\/\/127\.0\.0\.1:\d+\/\?token=[A-Za-z0-9_-]+/.exec(text)?.[0]
+    if (url !== undefined) break
+    await new Promise(done => setTimeout(done, 400))
+  }
+  if (url === undefined) {
+    fail(`web-smoke failed to print token URL within 45s; log tail:\n${existsSync(bootLog) ? readFileSync(bootLog, 'utf8').split('\n').slice(-12).join('\n') : '(empty)'}`)
+  } else {
+    const base = new URL('/', url)
+    const bootRes = await fetch(url, { redirect: 'manual' })
+    const cookies = bootRes.headers.getSetCookie().map(e => e.split(';')[0]).join('; ')
+    const stateRes = await fetch(new URL('/api/cabinet.state', base), {
+      headers: cookies.length > 0 ? { cookie: cookies } : {},
+    })
+    const stateJson = await stateRes.json().catch(() => undefined)
+    if (stateRes.status !== 200 || stateJson?.ok !== true) {
+      fail(`/api/cabinet.state returned ${stateRes.status}: ${JSON.stringify(stateJson)}`)
+    } else {
+      ok(`live web profile ACTIVE (/api/cabinet.state ok=true, seats=${String(stateJson?.manifest?.seats?.length ?? 0)})`)
+    }
+  }
+
+  if (server?.pid !== undefined) {
+    try { process.kill(-server.pid, 'SIGTERM') } catch { /* already gone */ }
+    await new Promise(done => setTimeout(done, 500))
+    try { process.kill(-server.pid, 'SIGKILL') } catch { /* already gone */ }
+    server = undefined
+  }
+
   step('user profile patch still overrides default preset')
   writeFileSync(join(home, 'profiles', webProfile, 'cordis.patch.yml'), `- id: agent-preset-registry
   config:
@@ -164,7 +227,12 @@ try {
 } catch (error) {
   fail(`threw: ${error instanceof Error ? error.message : String(error)}`)
 } finally {
-  if (keep) console.log(`\nkept ${home}`)
+  if (server?.pid !== undefined) {
+    try { process.kill(-server.pid, 'SIGTERM') } catch { /* already gone */ }
+    await new Promise(done => setTimeout(done, 500))
+    try { process.kill(-server.pid, 'SIGKILL') } catch { /* already gone */ }
+  }
+  if (keep || failures.length > 0) console.log(`\nkept ${home}`)
   else rmSync(home, { recursive: true, force: true })
 }
 

@@ -29,7 +29,7 @@ V1 围绕 `vendor/thirdparty/openviking`（外置 Python 记忆服务 + 云端 V
    - 全客户端源码 `packages/dsh-smart-assistant/src/client/` 严格收口于 **`<1,000` 行**（零 DOM 魔改），100% 消费原生槽位（`sidebar.session.row.leading`、`sidebar.session.row.hover`、`sidebar.workspaces.session.menu.item`、`sidebar.panellist` + `main[key='cabinet']`、两阶段 `sidebarRightTabs` + `sidebar.right.pane.tab`）；
    - 认证管理路由 `/api/cabinet.*` 经 `ctx.connection.fetch.register` 挂在 Web 专有 `cabinet-roster` 内，工作台目录支持宿主 `ctx.uiWorkspace.pickDirectory()` 与远端 `listDirectory()` 降级浏览，右栏 `SourceLinkedReader` 适配窄宽双 Tab 并支持从 `Cabinet` 总览页先 `openSession` 后 `openTab`（P1-2）接力。
 
-## 最终实跑验收证据（Phase 0–4 全绿）
+## 最终实跑验收证据（2026-11-28 切代验收时点快照，Phase 0–4 全绿）
 
 - **门禁、测试与体量**：`pnpm check` 100% 绿（`tsc --noEmit` 0 错；14 个 Vitest 套件 / 53 项测试全过；16 条精兵门禁 + `wiring` 共 17/17 通过）；V1 历史噪声 `git grep` 返回 **0 命中**；前端客户端 **953 行**（`<1,000`），`checks/gates + checks/verify` **1,352 行**（`<2,500`）；总自研源码较 V1 13.6 万行削减 **94.7%**（`cabinet-core` 4,196 行含零依赖 Office/PDF 只读解析与抢救安全核 + 宿主适配 ~2,114 行 + 客户端 953 行）。
 - **3 个高管桌面真机剧本（隔离 `dev` Web + 真实 DeepSeek LLM + 无头 Chrome CDP）**：

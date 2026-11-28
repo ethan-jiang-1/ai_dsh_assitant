@@ -98,22 +98,29 @@ export function packageBuildFreshnessProblems({
 }
 
 /**
- * Gate 7b: Client source tree stays free of bare external runtime imports, registers via
- * `__ModuleLoader__`, and its built bundle parses cleanly as a classic script (`new Function`).
- * @param {{ clientDir: string, bundlePath: string }} input
+ * Gate 7b: Client source tree stays free of bare external runtime imports, stays within the
+ * `< 1,000`-line thin-UI budget, registers via `__ModuleLoader__`, and parses cleanly as a
+ * classic script (`new Function`).
+ * @param {{ clientDir: string, bundlePath: string, maxClientLines?: number }} input
  * @returns {string[]}
  */
-export function clientScriptSafetyProblems({ clientDir, bundlePath }) {
+export function clientScriptSafetyProblems({ clientDir, bundlePath, maxClientLines = 1000 }) {
   const problems = []
   const sources = walk(clientDir, ['.ts', '.tsx'])
+  let totalLines = 0
   for (const file of sources) {
-    const code = stripCodeComments(readFileSync(file, 'utf8'))
+    const raw = readFileSync(file, 'utf8')
+    totalLines += raw === '' ? 0 : raw.split('\n').length - (raw.endsWith('\n') ? 1 : 0)
+    const code = stripCodeComments(raw)
     for (const match of code.matchAll(/^\s*import\s+(?!type\b)(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/gm)) {
       const spec = match[1] ?? ''
       if (!spec.startsWith('.')) {
         problems.push(`${file}: bare runtime import "${spec}" in browser client tree (use type-only imports or clientRequire)`)
       }
     }
+  }
+  if (totalLines > maxClientLines) {
+    problems.push(`client source tree is ${totalLines} lines, exceeding the ${maxClientLines}-line thin-UI budget`)
   }
   const entry = join(clientDir, 'index.ts')
   if (existsSync(entry) && !readFileSync(entry, 'utf8').includes('__ModuleLoader__')) {

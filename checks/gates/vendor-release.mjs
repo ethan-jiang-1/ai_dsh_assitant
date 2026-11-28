@@ -17,7 +17,27 @@ function tryGit(args, cwd) {
 }
 
 /**
- * Gate 5a: `vendor/dsh` submodule pin matches `vendor/UPSTREAM.md` and has clean tracked sources.
+ * Gate 5a helper: `vendor/dsh` is strictly read-only — neither tracked changes nor untracked
+ * files may exist inside the submodule working tree (`prepare.sh` outputs are gitignored).
+ * @param {string} porcelainOutput - raw stdout from `git -C vendor/dsh status --porcelain`
+ * @returns {string[]}
+ */
+export function vendorStatusProblems(porcelainOutput) {
+  const problems = []
+  for (const rawLine of porcelainOutput.split('\n')) {
+    const line = rawLine.trimEnd()
+    if (line.trim() === '') continue
+    if (line.startsWith('??')) {
+      problems.push(`vendor/dsh is read-only and has untracked file(s): ${line.trim()}`)
+    } else {
+      problems.push(`vendor/dsh is read-only and has modified/staged changes: ${line.trim()}`)
+    }
+  }
+  return problems
+}
+
+/**
+ * Gate 5a: `vendor/dsh` submodule pin matches `vendor/UPSTREAM.md` and is strictly read-only.
  * @param {string} repoRoot
  * @returns {string[]}
  */
@@ -36,10 +56,7 @@ export function pinProblems(repoRoot) {
   if (sha === undefined) problems.push('vendor/UPSTREAM.md does not record the exact SHA')
 
   const status = tryGit(['status', '--porcelain'], vendorDsh) ?? ''
-  for (const line of status.split('\n')) {
-    if (line === '' || line.startsWith('??')) continue
-    problems.push(`vendor/dsh has tracked-source changes: ${line.trim()}`)
-  }
+  problems.push(...vendorStatusProblems(status))
 
   const head = tryGit(['rev-parse', 'HEAD'], vendorDsh)
   if (head === undefined) problems.push('could not read the submodule HEAD')

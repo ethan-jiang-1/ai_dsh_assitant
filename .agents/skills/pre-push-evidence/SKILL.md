@@ -33,6 +33,7 @@ harness commands. This skill selects this repo's commands.
   yesterday's artifact and can go green anyway.
 - **A new gate without a red fixture is a claim, not a guard.** Introduce the regression in
   `tests/checks/v2-gates.test.mjs`, watch it fail, then verify green.
+- **Never touch `vendor/dsh/` (hard floor).** Confirm `git -C vendor/dsh status --porcelain` is empty and Gate 5 passes (`pnpm verify:fast` now runs it every time); any workaround or fix belongs strictly in this repo's packages.
 - **Report only what actually ran.** A blocked or skipped check is reported as blocked with its
   reason; it never joins the green list.
 - **An environment-specific claim needs three records.** "It only fails here" is not established

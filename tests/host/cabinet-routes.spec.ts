@@ -273,8 +273,73 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(localSrc.json.highlightLines).toEqual([2, 3])
       const badSrc = await h.call('/api/cabinet.source?target=../../etc/passwd')
       expect(badSrc.status).toBe(404)
+
+      // Underscore seat ID in brain file path is rejected consistently with SEAT_ID_RE
+      const badSeatFile = await h.call('/api/cabinet.file?key=advisors/bad_id/MEMORY.md')
+      expect(badSeatFile.status).toBe(403)
     } finally {
       await h.cleanup()
+    }
+  })
+
+  it('exposes reconcileError on /api/cabinet.state and logs warnings on schedule failures', async () => {
+    const root = makeTempDir('cabinet-routes-diag-')
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    const ctx = new Context()
+    const warnings: string[] = []
+    const routes = new Map<string, RegisteredRoute>()
+
+    ctx.provide('tools', { guard: () => () => {}, register: () => () => {}, schemas: () => [] })
+    ctx.provide('agents', { list: () => [] })
+    ctx.provide('systemPrompt', { section: () => () => {} })
+    ctx.provide('workspaceRegistry', {
+      create: async () => { throw new Error('workspace registry offline') },
+      pinSession: async () => {},
+      archiveSession: async () => {},
+    })
+    ctx.provide('sessionController', {
+      create: async () => ({ sessionId: 'sess-x' }),
+      rename: async () => {},
+      resolveAgent: async () => ({ error: 'not_found' }),
+      list: async () => ({ items: [] }),
+    })
+    ctx.provide('schedule', {
+      list: async () => { throw new Error('schedule store locked') },
+    })
+    ctx.provide('connection', {
+      fetch: {
+        register: (route: RegisteredRoute) => {
+          routes.set(route.path, route)
+          return async () => { routes.delete(route.path) }
+        },
+      },
+    })
+    const origWarn = ctx.logger.warn.bind(ctx.logger)
+    ctx.logger.warn = ((...args: unknown[]) => {
+      warnings.push(args.map(a => String(a)).join(' '))
+      origWarn(...(args as [string]))
+    }) as typeof ctx.logger.warn
+
+    const host = new CabinetHostService(ctx, { dataDir, deskDir })
+    const m = host.getManifest()
+    host.commitManifest({
+      ...m,
+      seats: m.seats.map((s, i) => (i === 0 ? { ...s, currentSessionId: 'sess-existing-1' } : s)),
+    }, m.revision)
+    const roster = new CabinetRosterService(ctx)
+    registerCabinetRoutes(ctx, host, roster)
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    try {
+      const route = routes.get('/api/cabinet.state')!
+      const res = await route.fetch(new Request('http://127.0.0.1/api/cabinet.state'))
+      const json = await res.json() as Record<string, unknown>
+      expect(json.ok).toBe(true)
+      expect(json.reconcileError).toContain('workspace registry offline')
+      expect(warnings.some(w => w.includes('schedule.list failed') && w.includes('schedule store locked'))).toBe(true)
+    } finally {
+      await ctx.fiber.dispose()
     }
   })
 })

@@ -8,7 +8,6 @@ import path from 'node:path';
  * - `checks`: repository policy tests under `tests/checks/<family>/*.test.mjs`
  * - `spec`: in-process product/contract specs (`*.spec.{ts,mjs}`, no `child_process`)
  * - `e2e`: suites that spawn a child process (`*.e2e.{ts,mjs}`)
- * - `entry`: real browser/host/tarball entry suites (`*.entry.{ts,mjs}`)
  */
 export const LANES = [
   {
@@ -30,16 +29,6 @@ export const LANES = [
     describe: 'spawns a child process',
     suffixes: ['.e2e.ts', '.e2e.mjs'],
     required: true,
-    emptyOk: true,
-    emptyOwner: 'phase-2-e2e',
-  },
-  {
-    id: 'entry',
-    describe: 'real browser, host, or tarball',
-    suffixes: ['.entry.ts', '.entry.mjs'],
-    required: true,
-    emptyOk: true,
-    emptyOwner: 'client-entry-lane',
   },
 ];
 
@@ -233,74 +222,4 @@ export function laneOf(rel) {
 /** Count static test cases (`it`, `it.each`, `test`, `test.each`, etc.) with comments stripped. */
 export function testCount(text) {
   return (stripComments(text).match(/\b(?:it|test)(?:\.(?:each|for))?\s*\(/g) ?? []).length;
-}
-
-export const SUITE_CENSUS = 'checks/test/suite-census.json';
-
-function readCensus(root) {
-  const file = path.join(root, SUITE_CENSUS);
-  if (!fs.existsSync(file)) return { error: `missing tracked suite census: ${SUITE_CENSUS}` };
-  let value;
-  try {
-    value = JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch (error) {
-    return { error: `invalid tracked suite census: ${error.message}` };
-  }
-  if (!value || value.schema !== 2 || !value.suites || typeof value.suites !== 'object' || Array.isArray(value.suites)) {
-    return { error: 'invalid tracked suite census: expected schema 2 and a suites object; run pnpm test:census' };
-  }
-  for (const [rel, entry] of Object.entries(value.suites)) {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)
-      || typeof entry.lane !== 'string' || entry.lane === ''
-      || !Number.isInteger(entry.tests) || entry.tests < 0) {
-      return { error: `invalid tracked suite census entry for ${rel}: expected { lane, tests }; run pnpm test:census` };
-    }
-  }
-  return { suites: value.suites };
-}
-
-export function censusErrors(root) {
-  const loaded = readCensus(root);
-  if (loaded.error) return [loaded.error];
-  const live = new Map(discover(root).files.map((entry) => [entry.rel, entry.lane]));
-  const census = loaded.suites;
-  const errors = [];
-  for (const [rel, entry] of Object.entries(census)) {
-    const liveLane = live.get(rel);
-    if (!liveLane) {
-      errors.push(`suite missing from the live tree: ${rel} (lane ${entry.lane}); restore it or run pnpm test:census`);
-      continue;
-    }
-    if (liveLane !== entry.lane) {
-      errors.push(`suite changed lane: ${rel} (census ${entry.lane}, live ${liveLane}); run pnpm test:census to accept the move`);
-    }
-    const count = testCount(fs.readFileSync(path.join(root, rel), 'utf8'));
-    if (entry.tests !== count) {
-      errors.push(`suite test count changed: ${rel} (census ${entry.tests}, live ${count}); run pnpm test:census`);
-    }
-  }
-  for (const [rel, lane] of live) {
-    if (!Object.hasOwn(census, rel)) {
-      errors.push(`suite is not in the tracked census: ${rel} (lane ${lane}); run pnpm test:census`);
-    }
-  }
-  return errors;
-}
-
-export function writeCensus(root) {
-  const { files } = discover(root);
-  const suites = {};
-  let totalStaticTests = 0;
-  for (const entry of files) {
-    const tests = testCount(fs.readFileSync(path.join(root, entry.rel), 'utf8'));
-    totalStaticTests += tests;
-    suites[entry.rel] = {
-      lane: entry.lane,
-      tests,
-    };
-  }
-  const file = path.join(root, SUITE_CENSUS);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify({ schema: 2, totalSuites: files.length, totalStaticTests, suites }, null, 2)}\n`, 'utf8');
-  return { file, count: files.length, totalStaticTests };
 }

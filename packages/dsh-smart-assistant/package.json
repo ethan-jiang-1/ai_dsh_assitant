@@ -15,7 +15,7 @@
   "license": "MIT",
   "engines": {
     "node": "^22.19.0 || >=24",
-    "dsh": ">=0.2.1-rc.2 <0.3.0-0",
+    "dsh": ">=0.2.1-rc.5 <0.3.0-0",
     "pnpm": ">=10.6.0"
   },
   "repository": {
@@ -52,7 +52,7 @@
   "files": [
     "lib",
     "presets",
-    "seeds",
+    "seeds/default-showcase",
     "locale",
     "icon.svg",
     "LICENSE",

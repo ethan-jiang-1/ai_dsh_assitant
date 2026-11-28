@@ -202,7 +202,7 @@ export function maybeOpenCabinetOnDay0(ctx: ClientContext, store: CabinetClientS
   const snap = store.getSnapshot()
   const active = snap.manifest.seats.filter(s => !s.disabled && s.currentSessionId !== undefined)
   if (active.length > 0 && snap.seatBlankById !== undefined && active.every(s => snap.seatBlankById?.[s.id] === true) && ctx.layout?.panelInfo.getSnapshot().activePanelId === null) {
-    try { ctx.layout.selectPanel(CABINET_PANEL_ID) } catch {}
+    try { ctx.layout.selectPanel(CABINET_PANEL_ID) } catch (err) { console.warn('[cabinet] auto-open panel skipped:', err) }
   }
 }
 

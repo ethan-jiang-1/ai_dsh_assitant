@@ -9,7 +9,8 @@
   - `shared/commitments.md`：显式承诺账本（带原话与来源锚点）；
   - `shared/conflicts.json`：记忆矛盾冻结队列（待人二选一）；
   - `shared/confidential/`：仅高密级席位可读的机密资料区；
-  - `advisors/<seatId>/{SOUL.md, MEMORY.md, topics/}`：各席自包含目录；
+  - `skills/`：用户本地自定义扩展技能目录（按需建立，包升级永不覆盖）；
+  - `advisors/<seatId>/{SOUL.md, MEMORY.md, pending-drafts.md, topics/}`：各席自包含目录（含外源不可信会话巩固降级产生的隔离草稿 `pending-drafts.md`）；
   - `audit/ifc-approvals.jsonl`：跨密级审批审计流水。
 - **干净工作台 `<deskDir>`**（默认 `<cabinetHome>/desk/`，无工程 `AGENTS.md`，可通过配置或面板随时更换）：
   - `README.md`、`deliverables/<YYYY-MM-DD>-<slug>/`、`inbox/`。
@@ -29,3 +30,9 @@
 4. 确认落盘后逐条 `ctx.schedule.delete({ sessionId: oldId, id })` 清空旧会话日程；
 5. 乐观锁 + 原子写更新 `cabinet.yaml`；
 6. `workspaceRegistry.archiveSession(oldId)` 归档旧会话（历史全文仍留存于 `session-query-sqlite`）。
+
+## 四、卸载、升级与历史会话数据契约
+
+- **包升级与安装**：安装或升级 tarball 仅写入依赖与插件包，**永不触碰或覆盖已有 `<cabinetHome>/` 与 `<deskDir>/`**（幂等种子只补缺失文件）。
+- **卸载与清理**：`dsh plugin --profile <name> remove dsh-smart-assistant` 只卸载插件组合行，完整保留 `<cabinetHome>/`；若确认彻底清除幕僚档案与工作台，需人工显式删除 `<cabinetHome>/`（默认 `<DSH_HOME>/cabinet/`）。
+- **历史会话可重开性**：所有由 `cabinet-host` 注入的自定义消息源（`cabinet-memory-notice`、`cabinet-consult`）均通过 v4 `MessageSourceMap` 交叉 `& ContextFormed` 注册，卸载本包后旧会话在 DSH 原生会话列表中仍可安全打开与阅读。

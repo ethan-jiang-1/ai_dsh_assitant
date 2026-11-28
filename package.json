@@ -12,7 +12,7 @@
     "start": "bash tools/dev/start.sh",
     "dsh": "node tools/dev/dsh.mjs",
     "gen-paths": "node tools/build/gen-paths.mjs",
-    "typecheck": "pnpm --filter cabinet-core run typecheck && pnpm --filter dsh-smart-assistant run typecheck && tsc -p tsconfig.test.json && tsc -p tsconfig.scripts.json",
+    "typecheck": "node tools/dev/check-vendor-ready.mjs && pnpm --filter cabinet-core run typecheck && pnpm --filter dsh-smart-assistant run typecheck && tsc -p tsconfig.test.json && tsc -p tsconfig.scripts.json",
     "clean": "pnpm --filter dsh-smart-assistant run clean",
     "build": "pnpm --filter dsh-smart-assistant run build",
     "test": "pnpm build && node checks/test/run.mjs",

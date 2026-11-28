@@ -32,7 +32,10 @@ export {
   commitSafetyProblems,
   trackedContentProblems,
 } from '../gates/commit-safety.mjs'
-export { selfContainmentProblems } from '../gates/self-containment.mjs'
+export {
+  selfContainmentProblems,
+  builtEsmExportProblems,
+} from '../gates/self-containment.mjs'
 export {
   docsLinksAndPathsProblems,
   docsBacklogLinkProblems,

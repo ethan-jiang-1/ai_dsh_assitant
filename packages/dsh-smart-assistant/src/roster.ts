@@ -16,6 +16,7 @@ export { registerCabinetRoutes } from './host/cabinet-routes.ts'
 export const name = 'cabinet-roster'
 export const inject = [
   'cabinetHost',
+  'cabinetBrain',
   'sessionController',
   'workspaceRegistry',
   'schedule',

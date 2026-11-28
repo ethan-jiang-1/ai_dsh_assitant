@@ -39,8 +39,9 @@ describe('V2 built bundle self-containment & exports', () => {
 
     const builtMod = await import(pathToFileURL(join(libDir, 'index.js')).href)
     expect(builtMod.name).toBe('cabinet-host')
-    const verdict = builtMod.checkDecisionMemo('## Facts\n\nOK\n## Assumptions\n\nNone\n## Options\n\nA/B\n## Recommendation\n\nA\n## Open questions\n\nNone')
-    expect(verdict.kind).toBe('ok')
+    expect(typeof builtMod.apply).toBe('function')
+    expect(typeof builtMod.CabinetHostService).toBe('function')
+    expect('checkDecisionMemo' in builtMod).toBe(false)
   })
 
   it('builds lib/client/index.js as a classic script registering under dsh-smart-assistant', () => {

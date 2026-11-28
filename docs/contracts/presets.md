@@ -20,3 +20,11 @@
 1. **核心零非闭包实验包**：`cordis.patch.yml` 仅允许引用 `vendor/dsh` `base` / `web-app` 发布闭包内自带插件，严禁写入 `@deepseek-ai/dsh-tool-session-query`、`browser-use`、`voice-input-bundle`、`directory-picker` 或把 `office-to-pdf` 冒充工具写进预设 `plugins:`（Gate 8 硬守）。
 2. **可选浏览器扩展**：独立 overlay 成对挂载 `@deepseek-ai/dsh-browser-use` + `@deepseek-ai/dsh-experimental-browser-use-playwright-mcp` 于 `isolate: { browserUse: true }` 组内，硬锁 `mode: 'launch'`（`--isolated` 空白实例），严禁 `attach` 日用 Chrome。
 3. **Host 拆行与 Headless 兼容**：Web 专有行 `cabinet-roster` 由 [`tools/dev/overlays/profile-patch-headless.yml`](../../tools/dev/overlays/profile-patch-headless.yml) 显式 `disabled: true`，保证 `dev-task` 无 pending 启动。
+
+## 三、常驻上下文预算与模型体验账本（Model Experience）
+
+| 注入项 | 预算 / 机制 | 缓存与隔离策略 |
+|---|---|---|
+| 冻结热记忆头（`cabinet:brain`） | 总上限 **14,000 chars**（`SOUL` ≤ 3,500 · `USER.md` ≤ 2,500 · `shared/MEMORY.md` ≤ 3,000 · 席位 `MEMORY.md` ≤ 3,000 · 承诺 ≤ 1,500 · 词法摘要 Top 5） | `buildFrozenPromptSnapshot` 每根会话首轮冻结一次（不含逐轮变化时间戳），保持 LLM Prompt Cache 前缀稳定（B8）；`origin === 'subagent'` 跳过注入（B6） |
+| 策展英文技能目录（`presets/assistant/skills/`） | 全英文精简目录按需通过 DSH `skill` 工具按名加载，不在系统提示内全文倾倒；席位 `skills:` 字段在冻结头内渲染为建议优先技能提示 | 英文正文受 Gate 16 机械校验 |
+| 宿主注入工具 schema | 全档挂载 `read_document` + `verify_deliverable`；`cabinet-sealed` 独占 `cabinet_calc`；`cabinet-general` 独占 `session_recall` 与按席声明的 `cabinet_ask` | 物理裁剪由 Host + Gate 4 双重保证，插件卸载时随 `ctx.effect` 清理 |

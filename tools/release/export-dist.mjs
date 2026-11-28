@@ -8,6 +8,7 @@
 import { createHash } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { pinnedTagFrom } from '../maintenance/sync-bookkeeping.mjs'
@@ -148,6 +149,17 @@ report('packed name/version match the working tree',
   packedManifest?.name === manifest.name && packedManifest?.version === manifest.version,
   packedManifest ? `${packedManifest.name}@${packedManifest.version}` : 'manifest unreadable')
 
+const pkgRequire = createRequire(join(packageDir, 'package.json'))
+const semver = pkgRequire('semver')
+const minDsh = packedManifest?.engines?.dsh ? semver.minVersion(String(packedManifest.engines.dsh)) : null
+const incompatiblePeers = minDsh === null
+  ? ['engines.dsh is unparseable']
+  : Object.entries(packedManifest?.peerDependencies ?? {})
+      .filter(([name, range]) => name.startsWith('@deepseek-ai/dsh-') && !semver.satisfies(minDsh, String(range)))
+      .map(([name, range]) => `${name} (${range}) rejects min engines.dsh ${minDsh.version}`)
+report('engines.dsh lower bound satisfies packed dsh-* peer ranges', incompatiblePeers.length === 0,
+  incompatiblePeers.length === 0 ? `${minDsh?.version} satisfies all @deepseek-ai/dsh-* peers` : incompatiblePeers.slice(0, 3).join('; '))
+
 const prodDeps = Object.keys(packedManifest?.dependencies ?? {})
 const date = new Date().toISOString().slice(0, 10)
 const manual = `# dsh-smart-assistant V2 手动安装手册
@@ -172,7 +184,7 @@ const manual = `# dsh-smart-assistant V2 手动安装手册
 
 ## 〇、安装前提
 
-- DSH \`>=0.2.1-rc.2 <0.3.0-0\`，Node \`^22.19.0 || >=24\`，\`pnpm >= 10.6.0\`。
+- DSH \`${manifest.engines.dsh}\`，Node \`${manifest.engines.node}\`，pnpm \`${manifest.engines.pnpm}\`。
 - \`dsh\` 在 PATH 上，\`DSH_HOME\` 可写；首次安装需从 registry/镜像拉取唯一依赖 \`yaml\`。
 
 ## 一、安装

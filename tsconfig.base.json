@@ -3,11 +3,10 @@
   // 与插件作者相关的部分：`.ts` 扩展名导入 + 发射时改写（rewriteRelativeImportExtensions）、
   // 严格档、composite 项目引用。
   //
-  // `paths` 是**tsconfig 解析入口**：让 `@deepseek-ai/*` 解析到 vendor/dsh 的**源码**而不是
-  // 未构建的 lib/ 产物，于是 typecheck 报错落在真实 src，agent 也能顺着跳转读实现。
-  // 这份清单只列我们直接 import 的包，随 import 增长而增长；
-  // 权威地图是 vendor/dsh/tsconfig.base.json（约 250 条，我们不需要全抄）。
-  // `pnpm verify` 会机械检查"每个 @deepseek-ai/* import 都有对应 paths 条目"。
+  // `paths` 是**Gate 6 源码导航与双向对齐索引**：让每个直接导入的 `@deepseek-ai/*` 都能顺着跳转
+  // 到 vendor/dsh 真实源码；`pnpm typecheck` 实际消费经 `bash tools/dev/prepare.sh` 生成的
+  // `node_modules/@deepseek-ai/*` 声明产物（避免将 vendor/dsh 源码拉入本仓更严的 strict 编译检查）。
+  // `pnpm verify`（Gate 6）会机械检查"双向对齐"：每个 import 都有映射，且无死映射。
   "compilerOptions": {
     "target": "es2024",
     "module": "esnext",
@@ -31,37 +30,22 @@
     "noUnusedParameters": true,
     "types": ["node"],
     "paths": {
-      // 编译期入口：只列我们**直接** import 的包 —— 每个都配了 project reference，
-      // 所以 tsc 按项目引用构建它们，而不会把 DSH 源码并进本程序（那会撞 rootDir）。
       // 运行期入口（tsx 启动 harness 用的全量别名）在 tsconfig.tsx.json，由 pnpm gen-paths 生成。
+      "cabinet-core": ["./packages/cabinet-core/src/index.ts"],
       "@deepseek-ai/cordis": ["./vendor/dsh/vendor/cordis/src"],
       "@deepseek-ai/schemastery": ["./vendor/dsh/vendor/schemastery/src"],
       "@deepseek-ai/dsh-tools": ["./vendor/dsh/packages/core/tools/src"],
-      "@deepseek-ai/dsh-scope": ["./vendor/dsh/packages/core/scope/src"],
       "@deepseek-ai/dsh-home-paths": ["./vendor/dsh/packages/util/home-paths/src"],
-      "@deepseek-ai/dsh-skill": ["./vendor/dsh/packages/skill/skill/src"],
-      "@deepseek-ai/dsh-skill-filesystem": ["./vendor/dsh/packages/skill/skill-filesystem/src"],
       "@deepseek-ai/dsh-client-connection": ["./vendor/dsh/packages/client/connection/src"],
       "@deepseek-ai/dsh-workspace": ["./vendor/dsh/packages/workspace/workspace/src"],
-      "@deepseek-ai/dsh-host-webserver": ["./vendor/dsh/packages/host/webserver/src"],
       "@deepseek-ai/dsh-agent": ["./vendor/dsh/packages/core/agent/src"],
-      "@deepseek-ai/dsh-agent-default-model": ["./vendor/dsh/packages/core/agent-default-model/src"],
-      "@deepseek-ai/dsh-agent-preset-registry": ["./vendor/dsh/packages/preset/agent-preset-registry/src"],
-      "@deepseek-ai/dsh-agent-preset": ["./vendor/dsh/packages/preset/agent-preset/src"],
-      "@deepseek-ai/dsh-brand": ["./vendor/dsh/packages/util/brand/src"],
-      "@deepseek-ai/dsh-goal": ["./vendor/dsh/packages/goal/goal/src"],
       "@deepseek-ai/dsh-llm": ["./vendor/dsh/packages/llm/llm/src"],
       "@deepseek-ai/dsh-session": ["./vendor/dsh/packages/core/session/src"],
-      "@deepseek-ai/dsh-typert-protocol": ["./vendor/dsh/packages/typert/protocol/src"],
-      "@deepseek-ai/dsh-typert-registry": ["./vendor/dsh/packages/typert/registry/src"],
-      "@deepseek-ai/dsh-session-persistence-jsonl": ["./vendor/dsh/packages/session/session-persistence-jsonl/src"],
       "@deepseek-ai/dsh-session-query": ["./vendor/dsh/packages/session-query/session-query/src"],
       "@deepseek-ai/dsh-api-session-controller": ["./vendor/dsh/packages/api/session-controller/src"],
       "@deepseek-ai/dsh-schedule": ["./vendor/dsh/packages/schedule/schedule/src"],
       "@deepseek-ai/dsh-system-prompt": ["./vendor/dsh/packages/core/system-prompt/src"],
-      "@deepseek-ai/dsh-user-approval": ["./vendor/dsh/packages/interaction/user-approval/src"],
-      "@deepseek-ai/dsh-client-ui-slots": ["./vendor/dsh/packages/client/ui-slots/src"],
-      "@deepseek-ai/dsh-client-ui-conversation/client": ["./vendor/dsh/packages/client/ui-conversation/src/client"]
+      "@deepseek-ai/dsh-user-approval": ["./vendor/dsh/packages/interaction/user-approval/src"]
     }
   }
 }

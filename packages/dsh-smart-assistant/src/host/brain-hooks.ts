@@ -6,7 +6,7 @@
  * - Schedules anti-poisoning tool-less background memory consolidation ONLY during active lifecycle
  *   hooks (P2-1 / B7):
  *     1. Explicit call before 6-step rotation archives an old session (`consolidateSessionNow`);
- *     2. Idle debounce timer after `agent/status` → `'idle'` (guarded by `ctx.fiber.state === FiberState.ACTIVE`);
+ *     2. Idle debounce timer after `agent/status` → `'idle'` (guarded by active fiber check);
  *     3. Evening schedule wrap-up hook.
  *   On `agent/disposed`, cancels pending timers and ONLY lets `ctx.effect` drain already in-flight
  *   disk writes — NEVER starts new LLM network requests during teardown.
@@ -15,7 +15,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, appendFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { FiberState, type Context } from '@deepseek-ai/cordis'
+import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createSystemMessage, createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-system-prompt'
@@ -89,6 +89,8 @@ function readSafeUtf8(path: string): string {
 export function installBrainHooks(ctx: Context, host: CabinetHostService): BrainHooksHandle {
   const idleTimers = new Map<string, ReturnType<typeof setTimeout>>()
   const lastReflectedCount = new Map<string, number>()
+  let active = true
+  const isActive = (): boolean => active && ctx.fiber.uid !== null
 
   const clearIdleTimer = (sessionId: string): void => {
     const timer = idleTimers.get(sessionId)
@@ -123,7 +125,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
   // 2. Active-state-only tool-less memory consolidation (P2-1 + B6 + B7 + B10)
   const consolidateSessionNow = async (agent: Agent, explicitSeat?: SeatSpec): Promise<void> => {
     // Hard gate: never initiate new LLM calls if fiber is unloading or disposed!
-    if (ctx.fiber.state !== FiberState.ACTIVE) return
+    if (!isActive()) return
     if (agent.session?.header?.origin === 'subagent') return
 
     const llm = ctx.get('llm')
@@ -170,7 +172,10 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
       for await (const chunk of stream) {
         if (chunk.type === 'text-delta') rawOutput += chunk.text
       }
-    } catch {
+    } catch (err) {
+      ctx.logger.warn(
+        `cabinet-host: background memory consolidation failed (seat=${seat.id}, session=${sid}): ${err instanceof Error ? err.message : String(err)}`,
+      )
       return
     } finally {
       clearTimeout(timer)
@@ -222,12 +227,12 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
     await persistWork
   }
 
-  // Trigger #2: idle debounce timer after a turn settles (ONLY when FiberState.ACTIVE)
+  // Trigger #2: idle debounce timer after a turn settles (ONLY while plugin fiber is active)
   ctx.on('agent/status', ({ agent, status }) => {
     const sid = String(agent.id)
     clearIdleTimer(sid)
     if (status !== 'idle') return
-    if (ctx.fiber.state !== FiberState.ACTIVE) return
+    if (!isActive()) return
     if (agent.session?.header?.origin === 'subagent') return
 
     const evCount = typeof agent.session?.ownEvents === 'function' ? agent.session.ownEvents().length : 0
@@ -236,7 +241,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
 
     const timer = setTimeout(() => {
       idleTimers.delete(sid)
-      if (ctx.fiber.state !== FiberState.ACTIVE) return
+      if (!isActive()) return
       if (agent.status !== 'idle') return
       lastReflectedCount.set(sid, evCount)
       void consolidateSessionNow(agent)
@@ -253,6 +258,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
   })
 
   ctx.effect(() => () => {
+    active = false
     for (const timer of idleTimers.values()) clearTimeout(timer)
     idleTimers.clear()
   }, 'cabinet-host.brainTimers')

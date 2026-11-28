@@ -1,5 +1,5 @@
 /**
- * Negative-control (prove-it-red) tests for the 16 V2 mechanical gates.
+ * Negative-control (prove-it-red) tests for ALL 16 V2 mechanical gates + `wiring`.
  */
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -10,14 +10,28 @@ import {
   dshCrossVersionGuardrailProblems,
   sidebarPreservationProblems,
   presetIsolationProblems,
+  pinProblems,
   tagVersionProblems,
+  dependencyPoseProblems,
+  packageBuildFreshnessProblems,
+  clientScriptSafetyProblems,
+  importResolutionProblems,
+  runtimeTsconfigProblems,
+  gateWiringProblems,
   compositionHygieneProblems,
-  selfContainmentProblems,
   dshHomeInheritanceProblems,
   scratchPathProblems,
+  machineLocalPathProblems,
+  commitSafetyProblems,
+  trackedContentProblems,
+  selfContainmentProblems,
+  builtEsmExportProblems,
+  docsLinksAndPathsProblems,
   docsBacklogLinkProblems,
+  backlogConsistencyProblems,
   notesAndSkillsProblems,
 } from '../../checks/verify/verify-checks.mjs'
+import { vendorStatusProblems } from '../../checks/gates/vendor-release.mjs'
 
 const dirs = []
 afterEach(() => {
@@ -90,6 +104,7 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
           - id: bad-web
             name: '@deepseek-ai/dsh-tool-web'
 `
+
     const problems = presetIsolationProblems({ patchText: badPatch })
     expect(problems.some(p => p.includes('tool-working-directory'))).toBe(true)
     expect(problems.some(p => p.includes('cabinet-external') && p.includes('dsh-tool-bash'))).toBe(true)
@@ -98,8 +113,32 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
   })
 })
 
-describe('V2 Group B–D gates (5, 8, 9, 10, 12, 14, 16)', () => {
-  it('gate 5 exempts archive/* tags while still flagging mismatched semver release tags', () => {
+describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
+  it('wiring catches any exported gate core not invoked by checks/verify/run.mjs', () => {
+    const problems = gateWiringProblems({
+      exportedCores: { usedGate: () => [], unusedGate: () => [] },
+      verifySource: "import { usedGate, unusedGate } from './verify-checks.mjs'\ncheck('x', () => usedGate())\n",
+    })
+    expect(problems).toHaveLength(1)
+    expect(problems[0]).toContain('unusedGate')
+  })
+
+  it('gate 5a rejects any modification or untracked file inside read-only vendor/dsh and missing checkout', () => {
+    expect(vendorStatusProblems('')).toEqual([])
+    const trackedProblems = vendorStatusProblems(' M packages/core/tools/src/index.ts\n')
+    expect(trackedProblems).toHaveLength(1)
+    expect(trackedProblems[0]).toContain('read-only')
+
+    const untrackedProblems = vendorStatusProblems('?? packages/core/tools/src/hack.ts\n')
+    expect(untrackedProblems).toHaveLength(1)
+    expect(untrackedProblems[0]).toContain('untracked')
+
+    const emptyRepo = mkdtempSync(join(tmpdir(), 'v2-pin-'))
+    dirs.push(emptyRepo)
+    expect(pinProblems(emptyRepo).some(p => p.includes('vendor/dsh is not checked out'))).toBe(true)
+  })
+
+  it('gate 5b exempts archive/* tags while still flagging mismatched semver release tags', () => {
     const problems = tagVersionProblems({
       tags: [
         { name: 'archive/v1-pre-cabinet-pivot', version: '0.1.13' },
@@ -109,6 +148,80 @@ describe('V2 Group B–D gates (5, 8, 9, 10, 12, 14, 16)', () => {
     })
     expect(problems).toHaveLength(1)
     expect(problems[0]).toContain('tag 0.2.0')
+  })
+
+  it('gate 6 catches dependency pose errors, missing/stale tsconfig paths, and unwired tsconfig.tsx.json', () => {
+    const root = mkdtempSync(join(tmpdir(), 'v2-gate6-'))
+    dirs.push(root)
+    const pkgPath = join(root, 'package.json')
+    const rootPkgPath = join(root, 'root-package.json')
+    const upstreamPath = join(root, 'UPSTREAM.md')
+    const verifyPath = join(root, 'release-verification.json')
+    writeFileSync(pkgPath, JSON.stringify({
+      dependencies: { '@deepseek-ai/cordis': '^4.0.0', 'cabinet-core': 'workspace:*' },
+      scripts: { typecheck: 'tsc' },
+      engines: { node: '>=22' },
+    }), 'utf8')
+    writeFileSync(rootPkgPath, JSON.stringify({ scripts: { typecheck: 'tsc' } }), 'utf8')
+    writeFileSync(upstreamPath, '| 钉住的 tag | `dsh-v0.2.1-rc.5` |\n', 'utf8')
+    writeFileSync(verifyPath, JSON.stringify({ dshReleases: { '0.2.0-rc.2': 'verified' } }), 'utf8')
+
+    const depProblems = dependencyPoseProblems({
+      packageJsonPath: pkgPath,
+      upstreamPath,
+      rootPackageJsonPath: rootPkgPath,
+      verificationPath: verifyPath,
+    })
+    expect(depProblems.some(p => p.includes('dependencies.@deepseek-ai/cordis'))).toBe(true)
+    expect(depProblems.some(p => p.includes('dependencies.cabinet-core'))).toBe(true)
+    expect(depProblems.some(p => p.includes('--noEmit'))).toBe(true)
+    expect(depProblems.some(p => p.includes('cabinet-core'))).toBe(true)
+    expect(depProblems.some(p => p.includes('engines.dsh is missing'))).toBe(true)
+    expect(depProblems.some(p => p.includes('0.2.1-rc.5'))).toBe(true)
+
+    const resProblems = importResolutionProblems({
+      repoRoot: root,
+      baseText: '"@deepseek-ai/cordis": ["./vendor/dsh/vendor/cordis/src"],\n"@deepseek-ai/stale-v1": ["./vendor/dsh/stale"]',
+      sources: [{ path: 'src/a.ts', text: "import { x } from '@deepseek-ai/dsh-tools'\nimport { Context } from '@deepseek-ai/cordis'\n" }],
+      exists: () => false,
+    })
+    expect(resProblems.some(p => p.includes('dsh-tools') && p.includes('no paths entry'))).toBe(true)
+    expect(resProblems.some(p => p.includes('cordis') && p.includes('no index.ts'))).toBe(true)
+    expect(resProblems.some(p => p.includes('stale-v1') && p.includes('never imported'))).toBe(true)
+
+    const tsxProblems = runtimeTsconfigProblems({
+      runtimeText: '{}',
+      launcherText: 'node bin.js',
+      loadedByBoot: ['@deepseek-ai/dsh-app-boot'],
+    })
+    expect(tsxProblems).toHaveLength(3)
+  })
+
+  it('gate 7 catches stale/failed tsdown rebuilds, bare client imports, missing __ModuleLoader__, syntax errors, and LOC budget overrun', () => {
+    const root = mkdtempSync(join(tmpdir(), 'v2-gate7-'))
+    dirs.push(root)
+    const pkgDir = join(root, 'pkg')
+    const clientDir = join(pkgDir, 'src', 'client')
+    const libDir = join(pkgDir, 'lib', 'client')
+    mkdirSync(clientDir, { recursive: true })
+    mkdirSync(libDir, { recursive: true })
+    writeFileSync(join(pkgDir, 'tsdown.node.config.ts'), 'export default {}\n', 'utf8')
+    const buildProblems = packageBuildFreshnessProblems({
+      packageDir: pkgDir,
+      scratchDir: join(root, 'scratch'),
+      binDir: join(root, 'missing-bin'),
+      label: 'pkg',
+    })
+    expect(buildProblems.some(p => p.includes('Node tsdown rebuild failed'))).toBe(true)
+
+    writeFileSync(join(clientDir, 'index.ts'), "import React from 'react'\nconsole.log(React)\n", 'utf8')
+    const bundlePath = join(libDir, 'index.js')
+    writeFileSync(bundlePath, 'const broken = (\n', 'utf8')
+    const clientProblems = clientScriptSafetyProblems({ clientDir, bundlePath, maxClientLines: 1 })
+    expect(clientProblems.some(p => p.includes('bare runtime import "react"'))).toBe(true)
+    expect(clientProblems.some(p => p.includes('thin-UI budget'))).toBe(true)
+    expect(clientProblems.some(p => p.includes('__ModuleLoader__'))).toBe(true)
+    expect(clientProblems.some(p => p.includes('classic script'))).toBe(true)
   })
 
   it('gate 8 catches non-closure experimental packages and missing headless cabinet-roster disablement', () => {
@@ -123,23 +236,72 @@ describe('V2 Group B–D gates (5, 8, 9, 10, 12, 14, 16)', () => {
     expect(problems.some(p => p.includes('dsh-tool-session-query'))).toBe(true)
     expect(problems.some(p => p.includes('cabinet-roster'))).toBe(true)
   })
+})
 
-  it('gates 9, 10, 12, 14, and 16 catch DSH_HOME fallback, os.tmpdir, lib cabinet-core leaks, _backlog links, and CJK in skills', () => {
+describe('V2 Group C–D gates (9–16): safety, self-containment & docs', () => {
+  it('gates 9, 10, 11, 12, 13, 14, 15, and 16 all catch their target regressions', () => {
+    // Gates 9 & 10
     expect(dshHomeInheritanceProblems([{ path: 'tools/x.mjs', text: 'const h = process.env.DSH_HOME || homedir()' }])).toHaveLength(1)
     expect(scratchPathProblems([{ path: 'tools/x.mjs', text: 'const d = tmpdir()' }])).toHaveLength(1)
+
+    // Gate 11: commit safety, residue, oversized blob, machine-local paths
+    expect(commitSafetyProblems({
+      mustIgnore: ['runtime/tmp/x'],
+      mustTrack: ['AGENTS.md'],
+      isIgnored: p => p === 'AGENTS.md',
+    })).toHaveLength(2)
+    expect(trackedContentProblems({
+      files: [
+        { path: 'packages/dsh-smart-assistant/lib/index.js', size: 10 },
+        { path: 'docs/huge.bin', size: 2 * 1024 * 1024 },
+      ],
+    })).toHaveLength(2)
+    expect(machineLocalPathProblems([{ path: 'docs/a.md', text: `Path: ${'/Users'}/alice/secret/file` }])).toHaveLength(1)
+
+    // Gate 12: leftover cabinet-core + erased const enum import in built Node JS
     expect(selfContainmentProblems({
       repoRoot: '/repo',
       packageDir: '/repo/packages/dsh-smart-assistant',
       files: [],
       libFiles: [{ path: '/repo/packages/dsh-smart-assistant/lib/index.d.ts', text: "export * from 'cabinet-core'\n" }],
     })).toHaveLength(1)
+    const esmProblems = builtEsmExportProblems({
+      libFiles: [{ path: 'packages/dsh-smart-assistant/lib/index.js', text: 'import { FiberState, Service } from "@deepseek-ai/cordis";\n' }],
+      resolvePackageExports: () => ['Service', 'Context'],
+    })
+    expect(esmProblems).toHaveLength(1)
+    expect(esmProblems[0]).toContain('FiberState')
 
     const root = mkdtempSync(join(tmpdir(), 'v2-gates-'))
     dirs.push(root)
-    const docFile = join(root, 'doc.md')
-    writeFileSync(docFile, 'See [bad](../_backlog/issues/x.md)\n', 'utf8')
+
+    // Gate 13 & 14: broken relative link, nonexistent backticked path, and _backlog back-link
+    const docsDir = join(root, 'docs')
+    mkdirSync(docsDir, { recursive: true })
+    const docFile = join(docsDir, 'doc.md')
+    writeFileSync(docFile, 'See [bad](../_backlog/issues/x.md) and `docs/missing-file.md`\n', 'utf8')
+    const linkProblems = docsLinksAndPathsProblems({
+      repoRoot: root,
+      markdownFiles: [{ file: docFile, where: 'docs/doc.md' }],
+      docsFiles: [{ file: docFile, where: 'docs/doc.md' }],
+    })
+    expect(linkProblems.some(p => p.includes('broken relative link'))).toBe(true)
+    expect(linkProblems.some(p => p.includes('docs/missing-file.md'))).toBe(true)
     expect(docsBacklogLinkProblems([{ file: docFile, where: 'docs/x.md' }])).toHaveLength(1)
 
+    // Gate 15: _backlog issues & research index consistency
+    const backlogDir = join(root, '_backlog')
+    mkdirSync(join(backlogDir, 'issues'), { recursive: true })
+    mkdirSync(join(backlogDir, 'research', 'unlisted-topic'), { recursive: true })
+    writeFileSync(join(backlogDir, 'issues', 'README.md'), '# Issues\n', 'utf8')
+    writeFileSync(join(backlogDir, 'issues', '261128-card.md'), '# missing frontmatter\n', 'utf8')
+    writeFileSync(join(backlogDir, 'research', 'README.md'), '# Research\n', 'utf8')
+    const blProblems = backlogConsistencyProblems(backlogDir)
+    expect(blProblems.some(p => p.includes('missing frontmatter status'))).toBe(true)
+    expect(blProblems.some(p => p.includes('not listed in _backlog/issues/README.md'))).toBe(true)
+    expect(blProblems.some(p => p.includes('unlisted-topic'))).toBe(true)
+
+    // Gate 16: CJK in curated skills
     const skillsDir = join(root, 'skills')
     mkdirSync(join(skillsDir, 'demo-skill'), { recursive: true })
     writeFileSync(join(skillsDir, 'demo-skill', 'SKILL.md'), '---\nname: demo-skill\ndescription: demo\n---\n包含中文\n', 'utf8')

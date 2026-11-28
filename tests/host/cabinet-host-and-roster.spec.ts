@@ -437,5 +437,49 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     expect(archived).toContain(oldTargetSid)
 
     await ctx.fiber.dispose()
+    expect(dispatcherAgent.tools.size).toBe(0)
+    expect(targetAgent.tools.size).toBe(0)
+  })
+
+  it('cleans up verify tools on fiber dispose and warns with seatId/sessionId when consolidation LLM fails', async () => {
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    const warnings: string[] = []
+
+    const ctx = new Context()
+    ctx.provide('tools', { guard: () => () => {} } as never)
+    const liveAgents: FakeAgent[] = []
+    ctx.provide('agents', { list: () => liveAgents } as never)
+    ctx.provide('systemPrompt', { section: () => () => {} } as never)
+    ctx.provide('llm', {
+      prepareCall: async () => { throw new Error('simulated upstream timeout') },
+    } as never)
+    const originalWarn = ctx.logger.warn.bind(ctx.logger)
+    ctx.logger.warn = ((...args: unknown[]) => {
+      warnings.push(args.map(a => String(a)).join(' '))
+      originalWarn(...(args as [string]))
+    }) as typeof ctx.logger.warn
+
+    const host = new CabinetHostService(ctx, { dataDir, deskDir })
+    const brain = installBrainHooks(ctx, host)
+    installVerifyTools(ctx, host)
+
+    const seat = host.getManifest().seats.find(s => s.preset === 'cabinet-sealed')!
+    const agent = makeFakeAgent('sess-warn-1', deskDir, 'cabinet-sealed')
+    agent.options = { provider: 'mock', model: 'mock' }
+    agent.session.ownEvents = () => [
+      { type: 'user/message', data: { content: [{ type: 'text', text: 'Summarize Q4' }] } },
+    ]
+    liveAgents.push(agent)
+    host.bindSeatSession(seat.id, 'sess-warn-1', deskDir)
+    await ctx.serial('agent/created', { agent: agent as never, source: 'startup' })
+    expect(agent.tools.size).toBeGreaterThan(0)
+
+    await brain.consolidateSessionNow(agent as never, seat)
+    expect(warnings.some(w => w.includes(seat.id) && w.includes('simulated upstream timeout'))).toBe(true)
+
+    await ctx.fiber.dispose()
+    expect(agent.tools.size).toBe(0)
   })
 })

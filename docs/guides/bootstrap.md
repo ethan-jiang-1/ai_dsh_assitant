@@ -9,7 +9,7 @@
 ```sh
 git submodule update --init   # 拉起只读 vendor/dsh
 pnpm install                  # 安装根 + packages/* 工作区依赖
-bash tools/dev/prepare.sh     # 补齐 vendor/dsh native addon、client lib 与 web dist
+bash tools/dev/prepare.sh     # 补齐 vendor/dsh 类型声明、native addon、client lib 与 web dist（typecheck 与启动前必跑）
 bash tools/dev/setup.sh       # 建 dev (web) + dev-task (headless) profile 并链接本包
 ```
 

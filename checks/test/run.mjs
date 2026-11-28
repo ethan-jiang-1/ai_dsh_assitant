@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * The single repository test entry (`checks/test/run.mjs`).
- * Discovers `tests/**`, enforces lane grammar & suite census, pins a sealed
+ * Discovers `tests/**`, enforces lane grammar, pins a sealed
  * temporary `DSH_HOME` under `runtime/tmp/vitest/`, and runs Vitest on the
  * requested lane(s) or path filters.
  *

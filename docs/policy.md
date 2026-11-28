@@ -1,8 +1,8 @@
-# 工程治理与 16 条 V2 精兵门禁（Policy）
+# 工程治理与 V2 精兵门禁（Policy）
 
-> 本仓沿用 DSH 工程纪律，以 **16 条高价值精兵门禁（`pnpm verify`）** 守住物理边界、构建新鲜度、安全隔离与文档协作，总门禁代码控制在 2,000 行以内，全部配备负例单测（[`tests/checks/v2-gates.test.mjs`](../tests/checks/v2-gates.test.mjs)）。
+> 本仓沿用 DSH 工程纪律，以 **高价值精兵门禁（`pnpm verify`）** 守住物理边界、构建新鲜度、安全隔离与文档协作，保持精简可维护，全部配备负例单测（[`tests/checks/v2-gates.test.mjs`](../tests/checks/v2-gates.test.mjs)）。
 
-## 一、16 条 V2 精兵门禁总表
+## 一、V2 精兵门禁总表（共 16 项 + `wiring` 元门禁）
 
 | 编号 | 分组 | 门禁职责 | 实现核 |
 |---:|---|---|---|
@@ -10,14 +10,14 @@
 | 02 | 架构边界 | 4 条 DSH 跨版本护栏（禁 `agents.roots()` / `agents.resume()` / `settings.register()` / 写会话 JSONL；`MessageSourceMap` 交叉 `& ContextFormed`） | `checks/gates/architecture-boundary.mjs` |
 | 03 | 架构边界 | 严禁禁用原生 `ui-sidebar` | `checks/gates/architecture-boundary.mjs` |
 | 04 | 架构边界 | 三档能力预设物理隔离（禁全局 `tool-working-directory`、`external` 无 Shell/跨库检索、`sealed` 无外网/Shell、`tool-subagent` 禁选外部预设） | `checks/gates/architecture-boundary.mjs` |
-| 05 | 宿主构建 | `vendor/dsh` submodule 钉位与洁净校验 + semver 发布 Tag 一致性（显式豁免 `archive/*`） | `checks/gates/vendor-release.mjs` |
-| 06 | 宿主构建 | `@deepseek-ai/*` peer 依赖、`cabinet-core` 不进 `dependencies`、`--noEmit` typecheck、`tsconfig.base.json` 映射与 `tsconfig.tsx.json` 新鲜度 | `checks/gates/vendor-release.mjs` · `checks/gates/resolution.mjs` |
-| 07 | 宿主构建 | 双端 `tsdown` scratch 字节新鲜度校验（Node + Browser）与浏览器 classic-script 安全校验 | `checks/gates/build-freshness.mjs` |
+| 05 | 宿主构建 | `vendor/dsh` 只读洁净（禁任何修改与未跟踪文件）与钉位校验 + semver 发布 Tag 一致性（`pnpm verify:fast` 必跑，豁免 `archive/*`；打发布 tag 后自动激活校核） | `checks/gates/vendor-release.mjs` |
+| 06 | 宿主构建 | `@deepseek-ai/*` peer 依赖、`cabinet-core` 不进 `dependencies`、`--noEmit` typecheck、`tsconfig.base.json` 双向路径对齐与 `tsconfig.tsx.json` 新鲜度 | `checks/gates/vendor-release.mjs` · `checks/gates/resolution.mjs` |
+| 07 | 宿主构建 | 双端 `tsdown` scratch 字节新鲜度校验（Node + Browser）、浏览器 classic-script 安全与客户端 `< 1,000` 行预算校验 | `checks/gates/build-freshness.mjs` |
 | 08 | 宿主构建 | YAML 组合解析、核心零非闭包实验包/目录选择器/`office-to-pdf`、override 台账一致、exports 目标存在、Headless 禁用 `cabinet-roster` | `checks/gates/composition.mjs` |
 | 09 | 安全隔离 | 双 home 铁律：维护与探针脚本永不继承日用 `~/.dsh` | `checks/gates/safety-isolation.mjs` |
 | 10 | 安全隔离 | 临时文件只落 `runtime/tmp/`（禁裸 `/tmp/` 与 `os.tmpdir()`） | `checks/gates/safety-isolation.mjs` |
 | 11 | 安全隔离 | `.gitignore` / 跟踪残留 / 文件体积上限 + 零本机绝对用户路径 | `checks/gates/commit-safety.mjs` · `checks/gates/safety-isolation.mjs` |
-| 12 | 安全隔离 | 发布包自闭性：`src/` 不越界不提 `vendor/`，且 `lib/**/*.{js,mjs,d.ts,d.mts}` 零残留 `cabinet-core` 说明符 | `checks/gates/self-containment.mjs` |
+| 12 | 安全隔离 | 发布包自闭性与裸 ESM 导出：`src/` 不越界不提 `vendor/`，`lib/` 零残留 `cabinet-core` 说明符，且 Node 产物对 `@deepseek-ai/*` 的全部具名导入必须在真实运行时导出中存在 | `checks/gates/self-containment.mjs` |
 | 13 | 文档协作 | 现行 `docs/` 与入口文档的相对链接、反引号仓内路径全部存在 | `checks/gates/docs-collab.mjs` |
 | 14 | 文档协作 | `docs/` 严禁链接回 `_backlog/` | `checks/gates/docs-collab.mjs` |
 | 15 | 文档协作 | `_backlog/` 活跃 issue 状态与索引、活跃 research 目录与索引一致 | `checks/gates/docs-collab.mjs` |
@@ -27,6 +27,7 @@
 
 ## 二、DSH 平台偏离与适配原则
 
-1. 任何对 `vendor/dsh` 原生行的覆盖（裸 `- id:`）都必须登记于 [contracts/product.md](contracts/product.md) 覆盖台账，并接受 Gate 8 校核；
-2. 任何可选体验外挂（浏览器、语音、可视化、提示音）必须独立安装，不得污染核心闭包；
-3. 已被取代或证伪的旧门禁、死脚本与失效文档不滞留 HEAD，经提炼的防复犯理由统一沉淀至 `notes/rejected/`。
+1. **`vendor/dsh` 绝对只读铁律**：严禁修改、新增或删除 `vendor/dsh/` 内任何文件，也严禁私动子模块 HEAD；上游限制只能在本仓适配层绕行或记录上游反馈，由 Gate 5 在全量与快速校验中机械阻断；
+2. 任何对 `vendor/dsh` 原生行的覆盖（裸 `- id:`）都必须登记于 [contracts/product.md](contracts/product.md) 覆盖台账，并接受 Gate 8 校核；
+3. 任何可选体验外挂（浏览器、语音、可视化、提示音）必须独立安装，不得污染核心闭包；
+4. 已被取代或证伪的旧门禁、死脚本与失效文档不滞留 HEAD，经提炼的防复犯理由统一沉淀至 `notes/rejected/`。

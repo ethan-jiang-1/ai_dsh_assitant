@@ -19,11 +19,13 @@ pnpm start      # 自动 prepare → setup → build → 启动隔离 dev Web �
 
 ## 常用验证命令
 
+> 首次克隆跑 `pnpm typecheck` / `pnpm check` 前，请先执行一次 `bash tools/dev/prepare.sh`（或直接跑一次 `pnpm start` 自动准备 `vendor/dsh` 声明与运行产物）。
+
 ```sh
 pnpm typecheck  # 纯 --noEmit（cabinet-core + dsh-smart-assistant + tests + scripts）
 pnpm build      # 双端 tsdown 构建（Node ESM+DTS 内联 cabinet-core + Browser IIFE）
-pnpm test       # 全量 Vitest
-pnpm verify     # 16 条 V2 精兵门禁
+pnpm test       # build + 全量测试（checks + spec + e2e）
+pnpm verify     # V2 精兵机械门禁（清单见 docs/policy.md）
 pnpm check      # typecheck + test + verify 收尾地板
 ```
 

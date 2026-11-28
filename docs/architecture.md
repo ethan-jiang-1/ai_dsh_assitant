@@ -18,7 +18,7 @@ packages/
     ├── cordis.patch.yml           # 通用 cabinet-host + Web 专有 cabinet-roster + 3 档物理预设
     ├── tsdown.node.config.ts      # Node ESM + .d.ts 内联 cabinet-core（dts.resolve）
     ├── tsdown.config.ts           # Browser classic-script IIFE（lib/client/index.js）
-    ├── presets/assistant/skills/  # 12 项高管通用英文策展技能
+    ├── presets/assistant/skills/  # 高管通用英文策展技能（权威目录）
     ├── seeds/default-showcase/    # 开箱 4 席高管示范模板（幂等种子，不覆盖用户修改）
     └── src/
         ├── index.ts               # 通用宿主入口 cabinet-host（Web + Headless 皆可激活）

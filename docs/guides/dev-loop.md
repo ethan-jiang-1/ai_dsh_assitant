@@ -10,7 +10,7 @@
 
 ## 二、两个 tsconfig 解析入口
 
-- 编译期手维护：[`tsconfig.base.json`](../../tsconfig.base.json)（只列直接 import 的 `@deepseek-ai/*`）；
+- 编译与门禁索引：[`tsconfig.base.json`](../../tsconfig.base.json) 提供严格编译基线与直接导入 `@deepseek-ai/*` 的源码索引（由 Gate 6 双向校核无缺失、无死映射）；`pnpm typecheck` 经 `node_modules/@deepseek-ai/*` 消费 `bash tools/dev/prepare.sh` 产出的声明产物，避免把 `vendor/dsh` 源码直接拉入本仓严格检查；
 - 运行期自动生成：[`tsconfig.tsx.json`](../../tsconfig.tsx.json)（由 `pnpm gen-paths` 从 `vendor/dsh` 生成，供 `tsx` 源码启动与 Vitest 复用）。
 
 ## 三、Dev Overlay（profile 用户层零写入）

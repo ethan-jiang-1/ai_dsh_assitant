@@ -4,8 +4,9 @@
 
 ## 边界纪律
 
-1. **零示范席位硬编码**：`src/` 下严禁硬编码示范席位 ID（Gate 1 硬守）；默认 4 席模板仅住 `seeds/default-showcase/`。
-2. **保留原生侧栏**：`cordis.patch.yml` 严禁禁用 `ui-sidebar`（Gate 3 硬守）。
-3. **Host 拆行保活 Headless**：通用逻辑放 `src/index.ts`（`cabinet-host`），Web 专有根会话/日程桥放 `src/roster.ts`（`cabinet-roster`）。
-4. **双端 `tsdown` 自闭构建**：`pnpm build` 经 `tsdown.node.config.ts` 内联 `cabinet-core` JS/`.d.ts`，经 `tsdown.config.ts` 输出 classic-script IIFE `lib/client/index.js`；`pnpm typecheck` 走纯 `--noEmit` 不碰 `lib/`。
-5. **模型可见内容用英文**：`presets/assistant/skills/*/SKILL.md` 与工具 description 全英文（Gate 16 硬守）。
+1. **绝不碰 `vendor/dsh/`（铁律底线）**：本包是外部插件分发包，只读消费 `vendor/dsh/` 源码与契约；任何修复、绕行或适配一律只改 `packages/cabinet-core/` 或 `packages/dsh-smart-assistant/`，严禁修改 `vendor/dsh/` 内任何文件。
+2. **零示范席位硬编码**：`src/` 下严禁硬编码示范席位 ID（Gate 1 硬守）；默认 4 席模板仅住 `seeds/default-showcase/`。
+3. **保留原生侧栏**：`cordis.patch.yml` 严禁禁用 `ui-sidebar`（Gate 3 硬守）。
+4. **Host 拆行保活 Headless**：通用逻辑放 `src/index.ts`（`cabinet-host`），Web 专有根会话/日程桥放 `src/roster.ts`（`cabinet-roster`）。
+5. **双端 `tsdown` 自闭构建**：`pnpm build` 经 `tsdown.node.config.ts` 内联 `cabinet-core` JS/`.d.ts`，经 `tsdown.config.ts` 输出 classic-script IIFE `lib/client/index.js`；`pnpm typecheck` 走纯 `--noEmit` 不碰 `lib/`。
+6. **模型可见内容用英文**：`presets/assistant/skills/*/SKILL.md` 与工具 description 全英文（Gate 16 硬守）。

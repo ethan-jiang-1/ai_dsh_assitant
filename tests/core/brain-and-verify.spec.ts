@@ -212,10 +212,17 @@ describe('cabinet-core file-brain: seeding, CJK 2-gram recall, 200-line write+ed
     const manifest = loadCabinetManifest(dataDir)
     expect(manifest.kind).toBe('ok')
     if (manifest.kind === 'ok') {
-      const snap = buildFrozenPromptSnapshot({ dataDir, deskDir, seat: manifest.value.seats[0]! })
+      const seat = manifest.value.seats[0]!
+      const snap = buildFrozenPromptSnapshot({ dataDir, deskDir, seat })
       expect(snap).toContain('## Advisor Seat Identity')
       expect(snap).toContain('## Seat Charter (SOUL)')
       expect(snap).toContain('## Principal Profile')
+      if (seat.skills.length > 0) {
+        expect(snap).toContain(`Recommended Curated Skills`)
+        expect(snap).toContain(seat.skills[0]!)
+      }
+      const noSkillsSnap = buildFrozenPromptSnapshot({ dataDir, deskDir, seat: { ...seat, skills: [] } })
+      expect(noSkillsSnap).not.toContain('Recommended Curated Skills')
     }
 
     // B15 citation locators (:L1-L2, #p2, out-of-range detection)

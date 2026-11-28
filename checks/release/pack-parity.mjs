@@ -1,17 +1,17 @@
 #!/usr/bin/env node
 /**
- * Prove that the two packers used in this repo see the same package content.
+ * Prove that `pnpm pack` (canonical published tarball) and `npm pack` produce the same
+ * package file inventory and identical file bytes for every non-manifest artifact.
  *
- * The shape gates judge a `pnpm pack` tarball while the publish step runs `npm publish`; if the
- * two packers disagree, "judged bytes" and "published bytes" are different artifacts. This script
- * packs once with each, extracts both tarballs, and compares the file list plus per-file SHA-256.
- * Tarball-level gzip bytes may differ (mtime), so content is the contract, not the container hash.
+ * `pnpm pack` rewrites `workspace:^` peerDependencies into concrete semver ranges while `npm pack`
+ * leaves `workspace:*` untouched; therefore `package.json` is compared semantically (matching
+ * metadata/exports/engines/dependencies/peer keys, plus concrete resolved ranges on `pnpm pack`).
  *
  * Usage: node checks/release/pack-parity.mjs [--keep]
- * Exit 0 = same file set and same content; 1 = difference printed.
+ * Exit 0 = content and normalized manifest parity hold; 1 = difference printed.
  */
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { mkTmpDir } from '../../tools/dev/tmp.mjs'
@@ -43,6 +43,15 @@ function hashTree(dir) {
   return new Map(listFiles(dir).map(rel => [rel, createHash('sha256').update(readFileSync(join(dir, rel))).digest('hex')]))
 }
 
+function stableJson(value) {
+  if (Array.isArray(value)) return JSON.stringify(value)
+  if (value !== null && typeof value === 'object') {
+    const sorted = Object.fromEntries(Object.keys(value).sort().map(k => [k, value[k]]))
+    return JSON.stringify(sorted)
+  }
+  return JSON.stringify(value)
+}
+
 try {
   const pnpmDir = join(root, 'pnpm')
   const npmDir = join(root, 'npm')
@@ -71,13 +80,49 @@ try {
     const names = new Set([...a.keys(), ...b.keys()])
     let differences = 0
     for (const name of [...names].sort()) {
+      if (name === 'package.json') {
+        if (!a.has(name) || !b.has(name)) {
+          differences += 1
+          fail(`package.json: pnpm=${a.get(name) ?? '(missing)'} npm=${b.get(name) ?? '(missing)'}`)
+        }
+        continue
+      }
       if (a.get(name) !== b.get(name)) {
         differences += 1
         fail(`${name}: pnpm=${a.get(name) ?? '(missing)'} npm=${b.get(name) ?? '(missing)'}`)
       }
     }
-    if (differences === 0) ok(`${String(a.size)} files, identical content in pnpm and npm tarballs`)
-    else fail(`${String(differences)} file difference(s) between packers`)
+
+    // Semantic parity + workspace:* resolution check on package.json
+    const pnpmPkg = JSON.parse(readFileSync(join(pnpmTree, 'package', 'package.json'), 'utf8'))
+    const npmPkg = JSON.parse(readFileSync(join(npmTree, 'package', 'package.json'), 'utf8'))
+    for (const key of ['name', 'version', 'main', 'types', 'exports', 'files', 'dsh', 'engines', 'dependencies']) {
+      if (stableJson(pnpmPkg[key]) !== stableJson(npmPkg[key])) {
+        differences += 1
+        fail(`package.json.${key} differs between pnpm pack and npm pack`)
+      }
+    }
+    const pnpmPeers = Object.keys(pnpmPkg.peerDependencies ?? {}).sort()
+    const npmPeers = Object.keys(npmPkg.peerDependencies ?? {}).sort()
+    if (JSON.stringify(pnpmPeers) !== JSON.stringify(npmPeers)) {
+      differences += 1
+      fail('package.json.peerDependencies keys differ between pnpm pack and npm pack')
+    }
+    for (const [peer, range] of Object.entries(pnpmPkg.peerDependencies ?? {})) {
+      if (String(range).startsWith('workspace:') || !/^[\^~]?\d/.test(String(range))) {
+        differences += 1
+        fail(`pnpm package.json peerDependencies.${peer} was not resolved to concrete semver: ${String(range)}`)
+      }
+    }
+    for (const [dep, range] of Object.entries(pnpmPkg.dependencies ?? {})) {
+      if (String(range).startsWith('workspace:')) {
+        differences += 1
+        fail(`pnpm package.json dependencies.${dep} still uses workspace protocol: ${String(range)}`)
+      }
+    }
+
+    if (differences === 0) ok(`${String(a.size)} files, identical non-manifest content + normalized manifest parity`)
+    else fail(`${String(differences)} parity difference(s) between packers`)
   }
 } catch (error) {
   fail(`threw: ${error instanceof Error ? error.message : String(error)}`)

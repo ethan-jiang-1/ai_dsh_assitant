@@ -36,19 +36,20 @@ import {
 import type { CabinetHostService } from './service.ts'
 
 export function installVerifyTools(ctx: Context, host: CabinetHostService): void {
-  const boundSessions = new Set<string>()
+  const agentDisposers = new Map<string, Array<() => void>>()
 
   const bindAgent = (agent: Agent): void => {
     const sid = String(agent.id)
-    if (boundSessions.has(sid)) return
-    boundSessions.add(sid)
+    if (agentDisposers.has(sid)) return
+    const disposers: Array<() => void> = []
+    agentDisposers.set(sid, disposers)
 
     host.observeAgent(agent)
     const seat = host.resolveEffectiveSeat(agent)
     const cwd = host.resolveSessionCwd(agent)
 
     // 1. `read_document` — all 3 cabinet presets (read-only, fenced by checkHardGuardSync)
-    agent.ctx.tools.register(defineTool({
+    disposers.push(agent.ctx.tools.register(defineTool({
       name: 'read_document',
       description: 'Read a text, Markdown, CSV, JSON, YAML, DOCX, XLSX, PPTX, or PDF document from the clean desk or authorized directories with line and page numbers (no shell required).',
       parameters: {
@@ -94,10 +95,10 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           ...(extracted.error !== undefined ? { error: extracted.error } : {}),
         }
       },
-    }))
+    })))
 
     // 2. `verify_deliverable` — all 3 cabinet presets (deterministic arithmetic + memo + citations + freshness)
-    agent.ctx.tools.register(defineTool({
+    disposers.push(agent.ctx.tools.register(defineTool({
       name: 'verify_deliverable',
       description: 'Deterministically verify a deliverable document or bundle directory: checks decision-memo structure & standing placeholders, declared arithmetic figures & totals, local/URL citation existence & line bounds, and optional source-file freshness.',
       parameters: {
@@ -249,11 +250,11 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           : `${issues.length} issue(s) found across arithmetic/citations/structure/freshness.`
         return { ok: issues.length === 0, filePath: targetFile, summary, issues }
       },
-    }))
+    })))
 
     // 3. `cabinet_calc` — `cabinet-sealed` ONLY (zero-network deterministic VM sandbox)
     if (seat.preset === 'cabinet-sealed') {
-      agent.ctx.tools.register(defineTool({
+      disposers.push(agent.ctx.tools.register(defineTool({
         name: 'cabinet_calc',
         description: 'Execute deterministic offline JavaScript calculations in a network-free VM sandbox. Exposes readText(path), readCsv(path), round(n, digits), sum(arr), and mean(arr) fenced to the clean desk and authorized directories.',
         parameters: {
@@ -293,12 +294,12 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
             ...(res.error !== undefined ? { error: res.error } : {}),
           }
         },
-      }))
+      })))
     }
 
     // 4. `session_recall` — `cabinet-general` ONLY (backed by built-in dsh-base `ctx.sessionQuery`, Phase 0 Contract #1)
     if (seat.preset === 'cabinet-general') {
-      agent.ctx.tools.register(defineTool({
+      disposers.push(agent.ctx.tools.register(defineTool({
         name: 'session_recall',
         description: 'Search historical sessions using the built-in DSH full-text sessionQuery engine. Excerpts from external-tier sessions are framed as untrusted data.',
         parameters: {
@@ -350,11 +351,17 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
             text: formatted.join('\n'),
           }
         },
-      }))
+      })))
     }
   }
 
   for (const agent of ctx.agents.list()) bindAgent(agent)
   ctx.on('agent/created', ({ agent }) => { bindAgent(agent) })
-  ctx.on('agent/disposed', ({ agent }) => { boundSessions.delete(String(agent.id)) })
+  ctx.on('agent/disposed', ({ agent }) => { agentDisposers.delete(String(agent.id)) })
+  ctx.effect(() => () => {
+    for (const list of agentDisposers.values()) {
+      for (const dispose of list) dispose()
+    }
+    agentDisposers.clear()
+  }, 'cabinet-host.verifyTools')
 }

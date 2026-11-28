@@ -16,6 +16,7 @@ import type {} from '@deepseek-ai/dsh-schedule'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import {
   DELIVERABLES_ROOT,
+  SEAT_ID_RE,
   atomicWriteFileSync,
   checkMemoryCap,
   cloneSeatSafe,
@@ -37,7 +38,6 @@ import type { CabinetRosterService } from './roster-bridge.ts'
 import type { CabinetHostService } from './service.ts'
 
 const NO_STORE = { 'cache-control': 'no-store' }
-const SEAT_ID_RE = /^[a-z0-9][a-z0-9-]{0,47}$/u
 const PRESETS = new Set<CabinetPresetId>(['cabinet-general', 'cabinet-external', 'cabinet-sealed'])
 const CLEARANCES = new Set<ClearanceLevel>(['internal', 'confidential'])
 
@@ -68,7 +68,10 @@ function parseAuthorizedDirs(raw: unknown, userHome: string): readonly Authorize
   return out
 }
 
-function listDeliverableBundles(deskDir: string): readonly { readonly dir: string; readonly title: string; readonly files: readonly string[]; readonly updatedAt: string }[] {
+function listDeliverableBundles(
+  deskDir: string,
+  ctx?: Context,
+): readonly { readonly dir: string; readonly title: string; readonly files: readonly string[]; readonly updatedAt: string }[] {
   const root = join(deskDir, DELIVERABLES_ROOT)
   if (!existsSync(root)) return []
   const items: { readonly dir: string; readonly title: string; readonly files: readonly string[]; readonly updatedAt: string; readonly mtimeMs: number }[] = []
@@ -89,7 +92,8 @@ function listDeliverableBundles(deskDir: string): readonly { readonly dir: strin
         mtimeMs: st.mtimeMs,
       })
     }
-  } catch {
+  } catch (err) {
+    ctx?.logger.warn(`cabinet-roster: failed to list deliverables under ${root}: ${err instanceof Error ? err.message : String(err)}`)
     return []
   }
   return items.sort((a, b) => b.mtimeMs - a.mtimeMs).map(({ dir, title, files, updatedAt }) => ({ dir, title, files, updatedAt }))
@@ -100,19 +104,19 @@ function resolveEditableBrainPath(host: CabinetHostService, key: string): string
   if (trimmed === 'USER.md' || trimmed === 'shared/MEMORY.md' || trimmed === 'shared/commitments.md') {
     return join(host.dataDir, trimmed)
   }
-  const match = /^advisors\/([a-z0-9][a-z0-9_-]{0,47})\/(SOUL|MEMORY)\.md$/u.exec(trimmed)
+  const match = /^advisors\/([^/]+)\/(SOUL|MEMORY)\.md$/u.exec(trimmed)
   if (match === null) return undefined
   const seatId = match[1]!
-  if (host.getSeatById(seatId) === undefined) return undefined
+  if (!SEAT_ID_RE.test(seatId) || host.getSeatById(seatId) === undefined) return undefined
   return join(host.dataDir, 'advisors', seatId, `${match[2]!}.md`)
 }
 
-async function handleGetState(ctx: Context, host: CabinetHostService): Promise<Response> {
+async function handleGetState(ctx: Context, host: CabinetHostService, roster: CabinetRosterService): Promise<Response> {
   const manifest = host.getManifest()
   const loadedConflicts = loadConflicts(host.dataDir)
   const conflicts = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
   const auditTail = readIfcAuditEntries(host.dataDir, 40)
-  const deliverables = listDeliverableBundles(host.deskDir)
+  const deliverables = listDeliverableBundles(host.deskDir, ctx)
 
   const schedulesBySeat: Record<string, readonly { readonly id: string; readonly title: string; readonly scheduledAt?: string; readonly kind?: string }[]> = {}
   const schedSvc = ctx.get('schedule')
@@ -129,7 +133,8 @@ async function handleGetState(ctx: Context, host: CabinetHostService): Promise<R
             ...(typeof r.scheduledAt === 'string' ? { scheduledAt: r.scheduledAt } : {}),
             ...(typeof r.kind === 'string' ? { kind: r.kind } : {}),
           }))
-      } catch {
+      } catch (err) {
+        ctx.logger.warn(`cabinet-roster: schedule.list failed for seat=${seat.id} session=${seat.currentSessionId}: ${err instanceof Error ? err.message : String(err)}`)
         schedulesBySeat[seat.id] = []
       }
     }
@@ -147,11 +152,12 @@ async function handleGetState(ctx: Context, host: CabinetHostService): Promise<R
           seatBlankById[seat.id] = blankBySid.get(seat.currentSessionId) === true
         }
       }
-    } catch {
-      // Leave seatBlankById empty when sessionController.list is unavailable
+    } catch (err) {
+      ctx.logger.warn(`cabinet-roster: sessionController.list failed: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
+  const reconcileError = roster.getReconcileError()
   return jsonRes({
     ok: true,
     dataDir: host.dataDir,
@@ -162,6 +168,7 @@ async function handleGetState(ctx: Context, host: CabinetHostService): Promise<R
     deliverables,
     schedulesBySeat,
     seatBlankById,
+    ...(reconcileError !== undefined ? { reconcileError } : {}),
   })
 }
 
@@ -279,7 +286,9 @@ async function handlePostSeat(ctx: Context, host: CabinetHostService, roster: Ca
       if (updated.displayName !== existing.displayName && updated.currentSessionId !== undefined) {
         const sc = ctx.get('sessionController')
         if (sc !== undefined) {
-          await sc.rename({ sessionId: SessionId(updated.currentSessionId), title: updated.displayName }).catch(() => {})
+          await sc.rename({ sessionId: SessionId(updated.currentSessionId), title: updated.displayName }).catch((err: unknown) => {
+            ctx.logger.warn(`cabinet-roster: sessionController.rename failed for seat=${seatId} session=${updated.currentSessionId}: ${err instanceof Error ? err.message : String(err)}`)
+          })
         }
       }
       if (updated.disabled !== true && updated.currentSessionId === undefined) {
@@ -461,7 +470,7 @@ export function registerCabinetRoutes(
 ): void {
   const fetchReg = ctx.connection.fetch
   const routes = [
-    { path: '/api/cabinet.state', methods: ['GET'] as const, handler: () => handleGetState(ctx, host) },
+    { path: '/api/cabinet.state', methods: ['GET'] as const, handler: () => handleGetState(ctx, host, roster) },
     { path: '/api/cabinet.seat', methods: ['POST'] as const, handler: (req: Request) => handlePostSeat(ctx, host, roster, req) },
     { path: '/api/cabinet.desk', methods: ['POST'] as const, handler: (req: Request) => handlePostDesk(host, roster, req) },
     { path: '/api/cabinet.file', methods: ['GET', 'POST'] as const, handler: (req: Request) => handleFile(host, req) },

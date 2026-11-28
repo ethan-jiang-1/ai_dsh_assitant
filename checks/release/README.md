@@ -8,7 +8,7 @@
 | `handoff-scan.mjs` | 对 packed tarball 执行隐私与残留扫描的入口 |
 | `install-parity.mjs` | 开发环 tarball 安装快速校验（pack → 干净 web profile → `plugin add` → dump） |
 | `install-resilience-smoke.mjs` | 并发安装加锁串行化与损坏包重试恢复测试 |
-| `pack-parity.mjs` | `pnpm pack` 与 `npm pack` 产物文件与哈希一致性诊断 |
+| `pack-parity.mjs` | `pnpm pack` 与 `npm pack` 产物文件集合、非 manifest 字节与规范化清单一致性校验 |
 | `pnpm-matrix.mjs` | pnpm 版本下界（10.6+）安装与低版本拒绝矩阵测试 |
 | `publish-shape.mjs` | 发布清单、元数据、locale、README/手册骨架、零 `cabinet-core` 泄漏与 sourcemap 校验纯核 |
 | `release-smoke.mjs` | 完整发布验收：tarball 装包、V2 组合断言与实机回合 |

@@ -49,9 +49,10 @@ export class CabinetRosterService extends Service {
   static inject = ['cabinetHost', 'sessionController', 'workspaceRegistry', 'schedule', 'agents', 'tools']
 
   private readonly pendingInteractions = new Map<string, Set<string>>()
-  private readonly dispatchBoundSessions = new Set<string>()
+  private readonly dispatchDisposers = new Map<string, () => void>()
   private readonly brainHooks: BrainHooksHandle | undefined
   private reconcileInFlight: Promise<void> | undefined
+  private lastReconcileError: string | undefined
 
   constructor(ctx: Context, brainHooks?: BrainHooksHandle) {
     super(ctx, 'cabinetRoster')
@@ -82,17 +83,28 @@ export class CabinetRosterService extends Service {
     ctx.on('agent/created', ({ agent }) => { this.bindDispatchTool(agent) })
     ctx.on('agent/disposed', ({ agent }) => {
       const sid = String(agent.id)
-      this.dispatchBoundSessions.delete(sid)
+      this.dispatchDisposers.delete(sid)
       this.pendingInteractions.delete(sid)
     })
+    ctx.effect(() => () => {
+      for (const dispose of this.dispatchDisposers.values()) dispose()
+      this.dispatchDisposers.clear()
+    }, 'cabinet-roster.dispatchTools')
 
     // Ensure declarative seats have root sessions in `<deskDir>` asynchronously on init
     ctx.effect(() => {
       void this.reconcileSeats().catch((err: unknown) => {
-        ctx.logger.warn(`cabinet-roster: initial seat reconciliation failed: ${String(err)}`)
+        const message = err instanceof Error ? err.message : String(err)
+        this.lastReconcileError = message
+        ctx.logger.warn(`cabinet-roster: initial seat reconciliation failed: ${message}`)
       })
       return () => {}
     }, 'cabinet-roster.reconcile')
+  }
+
+  /** Last initial or manual seat reconciliation error, if any. */
+  getReconcileError(): string | undefined {
+    return this.lastReconcileError
   }
 
   /** Ensure every active seat in `cabinet.yaml` has a pinned, title-locked native root session (single-flight). */
@@ -106,6 +118,7 @@ export class CabinetRosterService extends Service {
   }
 
   private async runReconcileSeats(): Promise<void> {
+    this.lastReconcileError = undefined
     const host = this.ctx.cabinetHost
     let manifest = host.getManifest()
     if (manifest.seats.length === 0) return
@@ -258,14 +271,13 @@ export class CabinetRosterService extends Service {
   private bindDispatchTool(agent: Agent): void {
     const host: CabinetHostService = this.ctx.cabinetHost
     const sid = String(agent.id)
-    if (this.dispatchBoundSessions.has(sid)) return
+    if (this.dispatchDisposers.has(sid)) return
     if (agent.session?.header?.origin === 'subagent') return
 
     const seat = host.resolveEffectiveSeat(agent)
     if (!seat.canDispatch) return
-    this.dispatchBoundSessions.add(sid)
 
-    agent.ctx.tools.register(defineTool({
+    const dispose = agent.ctx.tools.register(defineTool({
       name: 'cabinet_ask',
       description: 'Consult a peer advisor seat via a single-hop native session message. Target seats do not have cabinet_ask (no loops). Never breaks into a busy advisor or deadlocks on approval prompts.',
       parameters: {
@@ -470,5 +482,6 @@ export class CabinetRosterService extends Service {
         })
       },
     }))
+    this.dispatchDisposers.set(sid, dispose)
   }
 }

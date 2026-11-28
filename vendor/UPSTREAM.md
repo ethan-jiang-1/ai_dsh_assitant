@@ -16,8 +16,8 @@
 2. 确认 4 条跨版本护栏（`ctx.agents.list()`、`sessionController`、Cordis `Schema`、v4 `MessageSourceMap & ContextFormed`）与 `ctx.sessionQuery` / `ctx.schedule` 签名未漂移；
 3. 跑满 `pnpm gen-paths && pnpm typecheck && pnpm build && pnpm test && pnpm verify`。
 
-## 不要做的事
+## 不要做的事（铁律底线）
 
-- **不改 `vendor/dsh/` 里的任何文件**；
+- **绝对不改 `vendor/dsh/` 里的任何文件**（含源码、配置、测试与未跟踪文件），也不私动子模块 `HEAD`；上游限制只能在本仓适配层绕行（Gate 5 在 `pnpm verify` 与 `pnpm verify:fast` 中均机械阻断）；
 - **不把 `@deepseek-ai/*` 写进 `packages/dsh-smart-assistant/package.json` 的 `dependencies`**（一律走 `peerDependencies`）；
 - **不在 `packages/cabinet-core/` 引入任何 `@deepseek-ai/*` 依赖**。

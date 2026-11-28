@@ -49,6 +49,7 @@ import {
   commitSafetyProblems,
   trackedContentProblems,
   selfContainmentProblems,
+  builtEsmExportProblems,
   docsLinksAndPathsProblems,
   docsBacklogLinkProblems,
   backlogConsistencyProblems,
@@ -118,7 +119,7 @@ check('gate 05: vendor/dsh submodule pin & semver release tags (archive/* exempt
     }
   })
   return [...pinProblems(repoRoot), ...tagVersionProblems({ tags: tagPairs })]
-}, { slow: true })
+})
 
 check('gate 06: tsconfig resolution, peer dependency pose, --noEmit typecheck & tsconfig.tsx.json', () => [
   ...dependencyPoseProblems({
@@ -196,17 +197,48 @@ check('gate 11: commit safety, tracked residue & zero machine-local paths', () =
   ]
 })
 
-check('gate 12: published package self-containment (src/ + lib/ zero cabinet-core leaks)', () =>
-  selfContainmentProblems({
-    repoRoot,
-    packageDir,
-    files: [
-      ...walk(join(packageDir, 'src'), ['.ts']),
-      ...walk(join(packageDir, 'presets'), ['.yml', '.md']),
-      join(packageDir, 'cordis.patch.yml'),
-    ].filter(existsSync).map(p => ({ path: p, text: read(p) })),
-    libFiles: walk(join(packageDir, 'lib'), ['.js', '.mjs', '.d.ts', '.d.mts']).map(p => ({ path: p, text: read(p) })),
-  }))
+check('gate 12: published package self-containment & bare Node ESM exports', () => {
+  const libFileObjs = walk(join(packageDir, 'lib'), ['.js', '.mjs', '.d.ts', '.d.mts']).map(p => ({ path: p, text: read(p) }))
+  const nodeJsObjs = libFileObjs
+    .filter(f => /\.(?:m?js)$/.test(f.path) && !f.path.includes('/client/'))
+    .map(f => ({ path: relative(repoRoot, f.path), text: f.text }))
+  const specs = [...new Set(nodeJsObjs.flatMap(f =>
+    [...f.text.matchAll(/import\s+(?:[A-Za-z_$][\w$]*\s*,\s*)?\{[^}]+\}\s+from\s+['"](@deepseek-ai\/[^'"]+)['"]/g)].map(m => m[1]),
+  ))]
+  let exportMap = {}
+  if (specs.length > 0) {
+    try {
+      const raw = execFileSync(process.execPath, [
+        '--input-type=module',
+        '-e',
+        `const specs = ${JSON.stringify(specs)}; const out = {}; for (const s of specs) { try { out[s] = Object.keys(await import(s)); } catch {} } console.log(JSON.stringify(out));`,
+      ], {
+        cwd: packageDir,
+        encoding: 'utf8',
+        env: { ...process.env, NODE_OPTIONS: '' },
+      })
+      exportMap = JSON.parse(raw.trim())
+    } catch {
+      exportMap = {}
+    }
+  }
+  return [
+    ...selfContainmentProblems({
+      repoRoot,
+      packageDir,
+      files: [
+        ...walk(join(packageDir, 'src'), ['.ts']),
+        ...walk(join(packageDir, 'presets'), ['.yml', '.md']),
+        join(packageDir, 'cordis.patch.yml'),
+      ].filter(existsSync).map(p => ({ path: p, text: read(p) })),
+      libFiles: libFileObjs,
+    }),
+    ...builtEsmExportProblems({
+      libFiles: nodeJsObjs,
+      resolvePackageExports: spec => exportMap[spec],
+    }),
+  ]
+})
 
 // ── Group D: Docs & Collaboration (Gates 13–16) ─────────────────────────────────────────────
 

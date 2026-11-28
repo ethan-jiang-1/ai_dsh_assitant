@@ -8,7 +8,8 @@
  * - `installBrainHooks` (frozen per-session Hot Memory prompt section, active-only background consolidation)
  * - `installVerifyTools` (`read_document`, `verify_deliverable`, `cabinet_calc`, `session_recall`)
  *
- * Re-exports `cabinet-core` so Node `tsdown` builds a 100% self-contained JS + `.d.ts` bundle.
+ * Builds as a 100% self-contained JS + `.d.ts` bundle with `cabinet-core` inlined by Node `tsdown`,
+ * exposing only the explicit DSH plugin entry and host services/hooks.
  *
  * @module dsh-smart-assistant
  */
@@ -19,7 +20,6 @@ import { installIfcHooks } from './host/ifc-hooks.ts'
 import { CabinetHostService, type CabinetHostConfig } from './host/service.ts'
 import { installVerifyTools } from './host/verify-tool.ts'
 
-export * from 'cabinet-core'
 export { CabinetHostService, type CabinetHostConfig } from './host/service.ts'
 export { installIfcHooks } from './host/ifc-hooks.ts'
 export { installBrainHooks, type BrainHooksHandle } from './host/brain-hooks.ts'

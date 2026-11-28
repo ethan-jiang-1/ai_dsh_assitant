@@ -5,7 +5,7 @@ import { join } from 'node:path'
 
 /**
  * Every `@deepseek-ai/*` import in `sources` has a paths entry in `tsconfig.base.json` whose target
- * exists under `vendor/dsh`.
+ * exists under `vendor/dsh`, and `tsconfig.base.json` carries no stale unused `@deepseek-ai/*` paths.
  * @param {{ repoRoot: string, baseText: string, sources: Array<{ path: string, text: string }>, exists: (p: string) => boolean }} input
  * @returns {string[]}
  */
@@ -24,6 +24,11 @@ export function importResolutionProblems({ repoRoot, baseText, sources, exists }
     const target = new RegExp(`"${specifier.replace(/[/\\^$*+?.()|[\]{}]/g, '\\$&')}":\\s*\\["([^"]+)"\\]`).exec(baseText)?.[1]
     if (target !== undefined && !exists(join(repoRoot, target, 'index.ts'))) {
       problems.push(`${specifier} paths entry ${target} has no index.ts`)
+    }
+  }
+  for (const mapped of pathsKeys) {
+    if (!imported.has(mapped)) {
+      problems.push(`${mapped} is mapped in tsconfig.base.json but never imported by src/`)
     }
   }
   return problems

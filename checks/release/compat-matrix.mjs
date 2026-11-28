@@ -2,11 +2,11 @@
 /**
  * Run the real DSH compatibility matrix against one prepared CLI:
  *
- *   pnpm compat-matrix -- --dsh /path/to/dsh --version 0.2.1-rc.2 --expect install
+ *   pnpm compat-matrix -- --dsh /path/to/dsh --version 0.2.1-rc.5 --expect install
  *   pnpm compat-matrix -- --dsh /path/to/dsh --version 0.2.0-rc.2 --expect reject
  *
  * The script packs the current plugin, creates a clean home/profile with the target DSH, then
- * either proves install + composition (`preset-assistant`) or proves the target rejects the range
+ * either proves install + composition (`preset-cabinet-general`) or proves the target rejects the range
  * without changing the profile. It does not install DSH itself and does not call a model: that is
  * the difference between this matrix and the range test / release smoke.
  *
