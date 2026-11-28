@@ -1,0 +1,20 @@
+# tools/dev/ —— 开发期启动与装配组
+
+> 面：operate ｜ 合同见 [`docs/policy.md`](../../docs/policy.md)
+> **双 home 硬边界**：`DSH_HOME` 永远指向 `runtime/harness-home`（显式出口 `ASSISTANT_DSH_HOME`），绝不碰日用 `~/.dsh`（详见 [`docs/guides/bootstrap.md`](../../docs/guides/bootstrap.md)）。
+
+| 条目 | 用途 |
+|---|---|
+| `env.sh` | shell 环境双 home 兜底 |
+| `dsh.mjs` | 唯一 CLI 启动器（注入 `runtime/harness-home`、`runtime/tmp/host/`、proxy 与 overlay `--patch`） |
+| `start.sh` | `pnpm start` 一键 Web 启动（健康实例复用、产物自证、preflight 交接） |
+| `prepare.sh` | 构建/补齐 `vendor/dsh` 运行与 client 产物 |
+| `setup.sh` | 在目标 `DSH_HOME` 建立 `dev` / `dev-task` profile、清理淘汰 V1 默认预设并挂载 `--patch` overlay |
+| `ensure-build.mjs` | 启动前复核包构建新鲜度并按需补 build |
+| `home.mjs` | 解析隔离 dev home 路径（`runtime/harness-home`） |
+| `instance.mjs` | `pnpm start` 实例账本与指纹失效判据 |
+| `launch-mode.mjs` | vendor CLI 预编译 vs 源码启动判据 |
+| `plugin-link.mjs` | plugin symlink / 依赖指纹对比辅助 |
+| `tmp.mjs` | `runtime/tmp/<用途>` 仓内临时路径单一入口 |
+| `overlays/` | 仅通过 `--patch` 注入的开发期 overlay YAML（`profile-patch-dev.yml`、`profile-patch-headless.yml`） |
+| `lib/` | `dev-credentials.mjs` 等隔离凭证读取辅助 |

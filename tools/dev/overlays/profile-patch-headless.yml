@@ -1,0 +1,11 @@
+# Headless (`dev-task`) overlay source:
+# - Headless templates (`dsh-base` + `dsh-headless`) have no `agent-preset-registry` row, so insert it.
+# - `cabinet-roster` is Web-only (`sessionController`/`workspaceRegistry`/`schedule`); disable it explicitly
+#   so headless boots cleanly with zero pending entries while universal `cabinet-host` stays active.
+- insert:
+    - id: agent-preset-registry
+      name: '@deepseek-ai/dsh-agent-preset-registry'
+      config:
+        default: cabinet-general
+- id: cabinet-roster
+  disabled: true

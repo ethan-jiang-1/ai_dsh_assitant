@@ -1,0 +1,277 @@
+#!/usr/bin/env node
+/**
+ * Manual distribution exporter (`pnpm export-dist`):
+ * Packs `packages/dsh-smart-assistant` via `pnpm pack` (rewriting workspace:* peers to concrete
+ * semver), validates tarball inventory/self-containment/handoff hygiene, exports standalone
+ * `_dist/bootstrap.mjs` (+ `.sha256`), and generates `_dist/安装手册.md`.
+ */
+import { createHash } from 'node:crypto'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { pinnedTagFrom } from '../maintenance/sync-bookkeeping.mjs'
+import { docShapeProblems, localeShapeProblems, manualProfileCreateProblems, manifestShapeProblems, sourcemapLeakProblems } from '../../checks/release/publish-shape.mjs'
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
+const packageDir = join(repoRoot, 'packages', 'dsh-smart-assistant')
+const distDir = join(repoRoot, '_dist')
+const manualName = '安装手册.md'
+
+const failed = []
+const report = (name, ok, detail) => {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ` — ${detail}` : ''}`)
+  if (!ok) failed.push(name)
+}
+
+const manifest = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8'))
+const tarballName = `${manifest.name}-${manifest.version}.tgz`
+
+const upstreamTag = pinnedTagFrom(readFileSync(join(repoRoot, 'vendor', 'UPSTREAM.md'), 'utf8'))
+if (!upstreamTag) {
+  console.error('vendor/UPSTREAM.md has no 钉住的 tag row — fix the pin bookkeeping before exporting')
+  process.exit(2)
+}
+
+if (!existsSync(join(packageDir, 'lib', 'index.js'))) {
+  console.error('packages/dsh-smart-assistant/lib/index.js is missing — run `pnpm build` first')
+  process.exit(2)
+}
+
+mkdirSync(distDir, { recursive: true })
+for (const name of readdirSync(distDir)) {
+  if (name === manualName || name.startsWith(`${manifest.name}-`)) {
+    rmSync(join(distDir, name), { force: true })
+  }
+}
+
+const packed = spawnSync('pnpm', ['pack', '--pack-destination', distDir], { cwd: packageDir, encoding: 'utf8' })
+const packedPath = (packed.stdout ?? '').trim().split('\n').filter(Boolean).pop()
+const tarball = packedPath && isAbsolute(packedPath) ? packedPath : join(distDir, packedPath ?? '')
+report('pnpm pack', packed.status === 0 && packedPath === join(distDir, tarballName),
+  `exit ${packed.status}, ${packedPath ?? 'no tarball'}${(packed.stderr ?? '').trim() ? `: ${(packed.stderr ?? '').trim().split('\n')[0]}` : ''}`)
+
+writeFileSync(`${tarball}.sha256`, `${createHash('sha256').update(readFileSync(tarball)).digest('hex')}  ${tarballName}\n`, 'utf8')
+report('tarball checksum written', existsSync(`${tarball}.sha256`), `${tarballName}.sha256`)
+
+const listed = spawnSync('tar', ['-tzf', tarball], { encoding: 'utf8' })
+const entries = (listed.stdout ?? '').split('\n').filter(Boolean)
+const must = [
+  'package/package.json',
+  'package/cordis.patch.yml',
+  'package/lib/index.js',
+  'package/lib/index.d.ts',
+  'package/lib/roster.js',
+  'package/lib/roster.d.ts',
+  'package/lib/client/index.js',
+  'package/LICENSE',
+  'package/README.md',
+  'package/locale/en.json',
+  'package/locale/zh.json',
+]
+const missing = must.filter((entry) => !entries.includes(entry))
+const skills = entries.filter((entry) => /^package\/presets\/assistant\/skills\/.+\/SKILL\.md$/.test(entry))
+const forbidden = entries.filter((entry) =>
+  !entry.startsWith('package/')
+  || entry.startsWith('package/src/')
+  || entry.startsWith('package/tests/')
+  || entry.startsWith('package/node_modules/')
+  || entry.startsWith('package/tsconfig')
+  || entry.includes('/vendor/'))
+
+const installerSource = join(packageDir, 'bootstrap.mjs')
+const installerTarget = join(distDir, 'bootstrap.mjs')
+const installerBytes = readFileSync(installerSource)
+writeFileSync(installerTarget, installerBytes)
+writeFileSync(`${installerTarget}.sha256`, `${createHash('sha256').update(installerBytes).digest('hex')}  bootstrap.mjs\n`, 'utf8')
+report('installer exported as a separate asset', !entries.includes('package/bootstrap.mjs'),
+  `${installerBytes.length} bytes → _dist/bootstrap.mjs (+ .sha256); not in the tarball`)
+
+report('tarball inventory', listed.status === 0 && missing.length === 0 && skills.length > 0 && forbidden.length === 0,
+  `${entries.length} entries, skills ×${skills.length}`
+  + `${missing.length ? `; missing: ${missing.join(', ')}` : ''}`
+  + `${forbidden.length ? `; forbidden: ${forbidden.slice(0, 5).join(', ')}` : ''}`)
+
+// Self-containment: built JS / .d.ts inside tarball must have zero remaining `cabinet-core` specifiers.
+const libTextEntries = entries.filter(e => /^package\/lib\/.*\.(?:m?js|d\.m?ts)$/.test(e))
+const coreLeaks = []
+for (const entry of libTextEntries) {
+  const content = spawnSync('tar', ['-xzOf', tarball, entry], { encoding: 'utf8' }).stdout ?? ''
+  if (/(?:from|import|require)\s*\(?\s*['"]cabinet-core(?:\/[^'"]*)?['"]/.test(content)) {
+    coreLeaks.push(entry)
+  }
+}
+report('lib/ has zero leftover cabinet-core imports', coreLeaks.length === 0,
+  coreLeaks.length === 0 ? `${libTextEntries.length} lib file(s) clean` : coreLeaks.join(', '))
+
+const mapEntries = entries.filter(entry => entry.endsWith('.map')).slice(0, 50)
+const shippedMaps = mapEntries.map((entry) => {
+  const read = spawnSync('tar', ['-xzOf', tarball, entry], { encoding: 'utf8' })
+  return { path: entry, text: read.stdout ?? '' }
+})
+const mapProblems = sourcemapLeakProblems(shippedMaps)
+report('no shipped map embeds package sources', mapProblems.length === 0,
+  mapProblems.length > 0 ? mapProblems.slice(0, 3).join('; ') : `${mapEntries.length} map(s) shipped`)
+
+const shapeProblems = manifestShapeProblems(manifest)
+report('manifest is publishable', shapeProblems.length === 0,
+  shapeProblems.length > 0 ? shapeProblems.join('; ') : 'private absent, bundle patch + engines.dsh + icon + description declared')
+
+const localeProblems = (() => {
+  const dir = join(packageDir, 'locale')
+  if (!existsSync(dir)) return ['locale/: missing']
+  const documents = {}
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith('.json')) continue
+    try { documents[name.slice(0, -5)] = JSON.parse(readFileSync(join(dir, name), 'utf8')) }
+    catch (error) { return [`locale/${name}: ${String(error)}`] }
+  }
+  return localeShapeProblems(documents)
+})()
+report('display metadata is complete', localeProblems.length === 0,
+  localeProblems.length > 0 ? localeProblems.join('; ') : 'locale/en.json + locale/zh.json declared')
+
+const handoff = spawnSync(process.execPath, [join(repoRoot, 'checks', 'release', 'handoff-scan.mjs'), tarball], { encoding: 'utf8' })
+report('handoff scan', handoff.status === 0,
+  handoff.status === 0 ? 'no user data, credentials, host paths or live-secret shapes'
+    : `${(handoff.stderr ?? handoff.stdout ?? '').trim().split('\n').slice(-5).join(' | ')}`)
+
+let packedManifest
+try {
+  packedManifest = JSON.parse(execFileSync('tar', ['-xzOf', tarball, 'package/package.json'], { encoding: 'utf8' }))
+} catch { /* reported above */ }
+const badPeers = Object.entries(packedManifest?.peerDependencies ?? {})
+  .filter(([, range]) => String(range).startsWith('workspace:') || !/^[\^~]?\d/.test(String(range)))
+report('packed peer ranges are concrete', packedManifest !== undefined && badPeers.length === 0,
+  badPeers.length ? badPeers.map(([name, range]) => `${name}: ${range}`).join(', ') : `${Object.keys(packedManifest?.peerDependencies ?? {}).length} peers`)
+report('packed name/version match the working tree',
+  packedManifest?.name === manifest.name && packedManifest?.version === manifest.version,
+  packedManifest ? `${packedManifest.name}@${packedManifest.version}` : 'manifest unreadable')
+
+const prodDeps = Object.keys(packedManifest?.dependencies ?? {})
+const date = new Date().toISOString().slice(0, 10)
+const manual = `# dsh-smart-assistant V2 手动安装手册
+
+| | |
+|---|---|
+| 版本 | ${manifest.version} |
+| 安装包 | \`${tarballName}\`（与本手册同目录） |
+| 打包日期 | ${date} |
+| 验证基线 | DSH \`${upstreamTag}\`（Node ^22.19.0 || >=24） |
+| 安装前提 | pnpm \`>=10.6.0\`；更老的 pnpm 会以 \`ERR_PNPM_ADDING_TO_ROOT\` 失败 |
+
+本安装包自闭内联领域纯核（\`cabinet-core\`），除唯一运行期依赖 ${prodDeps.map((name) => `\`${name}\``).join('、') || '（无）'} 外无其他 npm 依赖；
+所有 \`@deepseek-ai/*\` 由宿主 DSH 按 \`peerDependencies\` 提供。独立安装器资产 \`bootstrap.mjs\`（含 \`.sha256\`）位于本手册同目录，不打入 tarball。
+
+## 产品是什么
+
+\`dsh-smart-assistant\` V2 是一个运行在 DSH dedicated \`assistant\` custom profile（或任意 Web profile）上的**桌面个人幕僚团 bundle**：
+- 保留原生 \`ui-sidebar\` / \`ui-workspace\`，1 席 = 1 原生根会话；
+- 内置三档物理隔离能力预设：\`cabinet-general\`（默认，综合协调）、\`cabinet-external\`（外联调研，物理无 Shell）、\`cabinet-sealed\`（内密核算，物理断外网）；
+- 数据目录默认位于 \`<DSH_HOME>/cabinet/\`，干净工作台默认位于 \`<DSH_HOME>/cabinet/desk/\`，两者皆可配置与调整。
+
+## 〇、安装前提
+
+- DSH \`>=0.2.1-rc.2 <0.3.0-0\`，Node \`^22.19.0 || >=24\`，\`pnpm >= 10.6.0\`。
+- \`dsh\` 在 PATH 上，\`DSH_HOME\` 可写；首次安装需从 registry/镜像拉取唯一依赖 \`yaml\`。
+
+## 一、安装
+
+### A. 专用 custom profile \`assistant\`（推荐）
+
+\`\`\`sh
+dsh --profile assistant --from-default-profile web --dump-config
+dsh plugin --profile assistant add /path/to/${tarballName}
+dsh --profile assistant --port 0
+\`\`\`
+
+> \`--from-default-profile\` 为重置建档命令，务必带 \`--dump-config\`，只用于新建 profile。
+
+### B. 应用内 Plugins 页（Web / Desktop）
+
+1. 启动目标 profile；
+2. 侧栏 **Plugins** → **Add plugin** → **Install a third-party plugin**，填入 \`${tarballName}\` 绝对路径；
+3. 启用后重启 profile 并硬刷新页面。
+
+### C. 可选独立安装器（\`bootstrap.mjs\`）
+
+\`\`\`sh
+shasum -a 256 -c bootstrap.mjs.sha256
+node bootstrap.mjs --package ./package --product
+node bootstrap.mjs --package ./package --stop --home ~/.dsh-smart-assistant --product
+\`\`\`
+
+## 二、验证安装
+
+\`\`\`sh
+dsh --profile assistant --dump-config
+\`\`\`
+
+输出中应同时看到：\`cabinet-host\`、\`cabinet-roster\`、\`preset-cabinet-general\`、\`preset-cabinet-external\`、\`preset-cabinet-sealed\`，以及 \`agent-preset-registry\` 的 \`default: cabinet-general\`。
+
+## 三、配置与目录
+
+默认值由 bundle patch 提供；用户覆盖写在当前 profile 的 \`cordis.patch.yml\`：
+
+| 行 | 字段 | 默认 |
+|---|---|---|
+| \`cabinet-host\` | \`dataDir\`、\`deskDir\` | \`<DSH_HOME>/cabinet\`、\`<cabinetHome>/desk\` |
+| \`agent-preset-registry\` | \`default\` / \`selectedDefault\` | \`cabinet-general\` |
+
+## 四、升级与卸载
+
+升级（直接安装新版本 tarball 后重启 profile；用户数据 \`<DSH_HOME>/cabinet/\` 永不覆盖）：
+
+\`\`\`sh
+dsh plugin --profile assistant add /path/to/<新版本>.tgz
+\`\`\`
+
+卸载（移除包，保留 \`<DSH_HOME>/cabinet/\` 数据）：
+
+\`\`\`sh
+dsh plugin --profile assistant remove dsh-smart-assistant
+node bootstrap.mjs --cleanup-legacy --home ~/.dsh-smart-assistant --profile assistant
+\`\`\`
+
+> 若曾从 V1（\`selectedDefault: assistant\`）升级或卸载本包，运行 \`bootstrap.mjs --cleanup-legacy\` 可安全移除 profile patch 中残留的旧 \`assistant\` 或 \`cabinet-*\` 预设选择。
+
+## 五、Headless / 自动化
+
+Headless profile（\`base\` + \`headless\`）没有 \`web-app\` 服务，需在 profile patch 中插入 \`agent-preset-registry\` 并显式禁用 Web 专有行 \`cabinet-roster\`：
+
+\`\`\`yaml
+- insert:
+    - id: agent-preset-registry
+      name: '@deepseek-ai/dsh-agent-preset-registry'
+      config:
+        default: cabinet-general
+- id: cabinet-roster
+  disabled: true
+\`\`\`
+
+## 六、安全与常见问题
+
+- **token URL 不可泄露**：\`dsh web\` 打印的 URL 含一次性登录 token，分享日志前请脱敏；
+- **凭据不进 patch**：API key 由 DSH 凭据服务或环境变量提供；
+- **刷新后未生效**：CLI 装包后需重启 \`dsh\` 并硬刷新浏览器；
+- **卸载后报 \`agent-preset/not-found\`**：运行上文 \`bootstrap.mjs --cleanup-legacy\` 或在 Settings 重选可用预设。
+`
+writeFileSync(join(distDir, manualName), manual, 'utf8')
+report('install manual generated', true, join('_dist', manualName))
+
+const docProblems = docShapeProblems({
+  readme: readFileSync(join(packageDir, 'README.md'), 'utf8'),
+  manual,
+})
+report('docs keep their contractual sections', docProblems.length === 0,
+  docProblems.length === 0 ? 'README 7 sections + V2 manual skeleton' : docProblems.slice(0, 3).join('; '))
+
+const manualBootProblems = manualProfileCreateProblems(manual)
+report('manual only quotes dump-mode profile creation', manualBootProblems.length === 0,
+  manualBootProblems.length === 0 ? 'every --from-default-profile carries --dump-config' : manualBootProblems[0])
+
+if (failed.length > 0) {
+  console.error(`\nexport-dist: ${failed.length} check(s) failed`)
+  process.exit(1)
+}
+console.log(`\nexport-dist: ${tarballName} + ${manualName} → _dist/`)

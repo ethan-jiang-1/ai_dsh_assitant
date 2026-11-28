@@ -1,0 +1,3 @@
+# Dev web profile overlay source (`pnpm start`).
+# Injected via `--patch` by `tools/dev/dsh.mjs`; the profile user layer stays untouched.
+[]
