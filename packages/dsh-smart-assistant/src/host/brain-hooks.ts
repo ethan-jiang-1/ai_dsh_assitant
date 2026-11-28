@@ -47,7 +47,7 @@ declare module '@deepseek-ai/dsh-llm' {
 
 export interface BrainHooksHandle {
   /** Explicitly consolidate a session's recent transcript before 6-step rotation archives it. */
-  consolidateSessionNow: (agent: Agent, seat?: SeatSpec) => Promise<void>
+  consolidateSessionNow: (agent: Agent, seat?: SeatSpec, timeoutMs?: number) => Promise<void>
 }
 
 const IDLE_DEBOUNCE_MS = 45_000
@@ -123,7 +123,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
   }), 'cabinet-host.systemPromptSection')
 
   // 2. Active-state-only tool-less memory consolidation (P2-1 + B6 + B7 + B10)
-  const consolidateSessionNow = async (agent: Agent, explicitSeat?: SeatSpec): Promise<void> => {
+  const consolidateSessionNow = async (agent: Agent, explicitSeat?: SeatSpec, timeoutMs = 30_000): Promise<void> => {
     // Hard gate: never initiate new LLM calls if fiber is unloading or disposed!
     if (!isActive()) return
     if (agent.session?.header?.origin === 'subagent') return
@@ -154,7 +154,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
     })
 
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 30_000)
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
     let rawOutput = ''
     try {
       const prepared = await llm.prepareCall({ provider, model, maxTokens: 1024 }, controller.signal)

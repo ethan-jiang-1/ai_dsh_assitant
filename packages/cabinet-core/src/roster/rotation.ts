@@ -198,3 +198,110 @@ export async function executeSeatRotation(
     manifest: committed,
   }
 }
+
+export interface DeskRelocationInput {
+  readonly manifest: CabinetManifest
+  readonly targetDeskDir: string
+}
+
+/**
+ * Atomically relocate ALL active (non-disabled) seats to a new clean `deskDir`:
+ * 0. Run pre-rotation memory consolidation in parallel across active seats BEFORE mutating any
+ *    workspace, session, or `cabinet.yaml` (eliminating multi-second dual-workspace split windows);
+ * 1-2. Ensure the single target workspace once and create/rename/pin each active seat's new session;
+ * 3-4. Migrate active schedules from each old session to its new session and delete old schedules;
+ * 5. Commit ONE atomic optimistic `cabinet.yaml` revision updating `deskDir` and all active seats;
+ * 6. Archive all old seat sessions so the stale workspace can be pruned immediately.
+ */
+export async function executeDeskRelocation(
+  ports: RotationPorts,
+  input: DeskRelocationInput,
+): Promise<readonly SeatRotationOutcome[]> {
+  const activeSeats = input.manifest.seats.filter(s => s.disabled !== true)
+
+  if (activeSeats.length === 0) {
+    await ports.ensureWorkspace(input.targetDeskDir)
+    await ports.saveManifest({ ...input.manifest, deskDir: input.targetDeskDir }, input.manifest.revision)
+    return []
+  }
+
+  // Phase 0: parallel pre-rotation consolidation BEFORE creating the target workspace or mutating manifest
+  if (ports.onBeforeRotate !== undefined) {
+    const seatsWithSession = activeSeats.filter(s => s.currentSessionId !== undefined)
+    if (seatsWithSession.length > 0) {
+      await Promise.allSettled(
+        seatsWithSession.map(seat => ports.onBeforeRotate!(seat, seat.currentSessionId!)),
+      )
+    }
+  }
+
+  // Phase 1-4: create target workspace ONCE, then create/rename/pin all new sessions & migrate schedules
+  const ws = await ports.ensureWorkspace(input.targetDeskDir)
+  const staged: Array<{
+    readonly seat: SeatSpec
+    readonly oldSessionId: string | undefined
+    readonly newSessionId: string
+    readonly migratedScheduleCount: number
+    readonly deletedOldScheduleCount: number
+  }> = []
+
+  const nowMs = ports.now ? ports.now() : Date.now()
+  for (const seat of activeSeats) {
+    const oldSessionId = seat.currentSessionId
+    const created = await ports.createSession({ workspaceId: ws.id, agentPreset: seat.preset })
+    const newSessionId = created.sessionId
+    await ports.renameSession({ sessionId: newSessionId, title: seat.displayName })
+    await ports.pinSession(newSessionId)
+
+    let migratedScheduleCount = 0
+    let deletedOldScheduleCount = 0
+    if (oldSessionId !== undefined && oldSessionId !== newSessionId) {
+      const oldSchedules = await ports.listSchedules(oldSessionId)
+      for (const rec of oldSchedules) {
+        const payload = toScheduleCreatePayload(rec, nowMs)
+        await ports.createSchedule(newSessionId, payload)
+        migratedScheduleCount += 1
+      }
+      for (const rec of oldSchedules) {
+        const res = await ports.deleteSchedule({ sessionId: oldSessionId, id: rec.id })
+        if (res.deleted) deletedOldScheduleCount += 1
+      }
+    }
+
+    staged.push({
+      seat,
+      oldSessionId,
+      newSessionId,
+      migratedScheduleCount,
+      deletedOldScheduleCount,
+    })
+  }
+
+  // Phase 5: single atomic optimistic commit of cabinet.yaml across all relocated seats
+  const newSidBySeatId = new Map(staged.map(item => [item.seat.id, item.newSessionId]))
+  const nextSeats = input.manifest.seats.map(seat => {
+    const nextSid = newSidBySeatId.get(seat.id)
+    return nextSid !== undefined ? { ...seat, currentSessionId: nextSid } : seat
+  })
+  const committed = await ports.saveManifest(
+    { ...input.manifest, deskDir: input.targetDeskDir, seats: nextSeats },
+    input.manifest.revision,
+  )
+
+  // Phase 6: archive all replaced old sessions cleanly
+  for (const item of staged) {
+    if (item.oldSessionId !== undefined && item.oldSessionId !== item.newSessionId) {
+      await ports.archiveSession(item.oldSessionId)
+    }
+  }
+
+  return staged.map(item => ({
+    seatId: item.seat.id,
+    oldSessionId: item.oldSessionId,
+    newSessionId: item.newSessionId,
+    workspaceId: ws.id,
+    migratedScheduleCount: item.migratedScheduleCount,
+    deletedOldScheduleCount: item.deletedOldScheduleCount,
+    manifest: committed,
+  }))
+}

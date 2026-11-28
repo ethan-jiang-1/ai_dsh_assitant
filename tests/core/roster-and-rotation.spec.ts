@@ -6,6 +6,7 @@ import {
   NEAR_PAST_CLAMP_OFFSET_MS,
   RevisionConflictError,
   cloneSeatSafe,
+  executeDeskRelocation,
   executeSeatRotation,
   loadCabinetManifest,
   saveCabinetManifest,
@@ -200,5 +201,74 @@ describe('cabinet-core 6-step rotation & schedule camelCase→snake_case convers
       'save:rev3->sess-new-002',
       'archive:sess-alpha-001',
     ])
+  })
+
+  it('executeDeskRelocation consolidates all active seats in parallel BEFORE creating workspace and commits ONE atomic manifest revision (BUG-079)', async () => {
+    const trace: string[] = []
+    let inFlightConsolidations = 0
+    let maxParallelConsolidations = 0
+    let seq = 0
+
+    const manifest: CabinetManifest = {
+      schemaVersion: 1,
+      revision: 5,
+      deskDir: '/desk/old',
+      seats: [
+        { ...SAMPLE_SEAT, id: 'seat-a', displayName: 'Seat A', currentSessionId: 'sess-a-1' },
+        { ...SAMPLE_SEAT, id: 'seat-b', displayName: 'Seat B', preset: 'cabinet-sealed', currentSessionId: 'sess-b-1' },
+        { ...SAMPLE_SEAT, id: 'seat-off', displayName: 'Disabled', disabled: true, currentSessionId: 'sess-off-1' },
+      ],
+    }
+
+    const outcomes = await executeDeskRelocation(
+      {
+        onBeforeRotate: async (seat, oldSid) => {
+          inFlightConsolidations += 1
+          maxParallelConsolidations = Math.max(maxParallelConsolidations, inFlightConsolidations)
+          trace.push(`consolidate-start:${seat.id}:${oldSid}`)
+          await new Promise(resolve => setTimeout(resolve, 15))
+          trace.push(`consolidate-end:${seat.id}`)
+          inFlightConsolidations -= 1
+        },
+        ensureWorkspace: async (dir) => {
+          trace.push(`ws:${dir}`)
+          return { id: 'ws-new-desk' }
+        },
+        createSession: async ({ workspaceId, agentPreset }) => {
+          seq += 1
+          const sid = `sess-new-${String(seq)}`
+          trace.push(`create:${workspaceId}:${agentPreset}:${sid}`)
+          return { sessionId: sid }
+        },
+        renameSession: async ({ sessionId, title }) => { trace.push(`rename:${sessionId}:${title}`) },
+        pinSession: async (sid) => { trace.push(`pin:${sid}`) },
+        listSchedules: async (sid) => (sid === 'sess-a-1'
+          ? [{ id: 'sch-a', kind: 'daily', title: 'Morning', prompt: 'Brief', time: '09:00:00', timeZone: 'Asia/Shanghai', scheduledAt: '2026-11-29T01:00:00Z' }]
+          : []),
+        createSchedule: async (sid, payload) => { trace.push(`createSched:${sid}:${payload.title}`); return { id: 'sch-a-new' } },
+        deleteSchedule: async ({ sessionId, id }) => { trace.push(`delSched:${sessionId}:${id}`); return { deleted: true } },
+        saveManifest: (next, expectedRev) => {
+          trace.push(`save:rev${String(expectedRev)}:${next.deskDir}:${next.seats.map(s => `${s.id}=${s.currentSessionId ?? ''}`).join(',')}`)
+          return { ...next, revision: expectedRev + 1 }
+        },
+        archiveSession: async (sid) => { trace.push(`archive:${sid}`) },
+      },
+      { manifest, targetDeskDir: '/desk/new-clean' },
+    )
+
+    // Consolidations ran concurrently BEFORE workspace creation
+    expect(maxParallelConsolidations).toBe(2)
+    const wsIdx = trace.indexOf('ws:/desk/new-clean')
+    expect(wsIdx).toBe(4) // 2 start + 2 end before ws creation
+    expect(trace.filter(t => t.startsWith('ws:'))).toHaveLength(1)
+    // Single atomic manifest revision bump for all relocated seats; disabled seat untouched
+    expect(trace.filter(t => t.startsWith('save:'))).toEqual([
+      'save:rev5:/desk/new-clean:seat-a=sess-new-1,seat-b=sess-new-2,seat-off=sess-off-1',
+    ])
+    expect(outcomes).toHaveLength(2)
+    expect(outcomes[0]?.manifest.revision).toBe(6)
+    expect(outcomes[0]?.migratedScheduleCount).toBe(1)
+    expect(outcomes[1]?.newSessionId).toBe('sess-new-2')
+    expect(trace.slice(-2)).toEqual(['archive:sess-a-1', 'archive:sess-b-1'])
   })
 })

@@ -78,7 +78,8 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
     return ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-seat', title: seat.roleSummary },
       ce('span', { className: 'dsha-seat-dot', style: { background: seat.color || 'var(--dsha-accent)' } }, (seat.badge || seat.displayName.slice(0, 1)).slice(0, 2)),
       ce('strong', undefined, seat.displayName),
-      ce('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-secondary)' } }, clearanceLabel(seat.clearance, lang)))
+      ce('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-secondary)' } }, clearanceLabel(seat.clearance, lang)),
+      seat.roleSummary ? ce('span', { className: 'dsha-hero-role' }, `· ${seat.roleSummary}`) : null)
   }
 }
 

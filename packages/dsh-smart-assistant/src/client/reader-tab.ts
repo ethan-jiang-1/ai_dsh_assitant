@@ -88,7 +88,7 @@ export function registerRightSidebarReader(ctx: ClientContext, store: CabinetCli
   if (ctx.sidebarRightTabs !== undefined) {
     ctx.effect(() => ctx.sidebarRightTabs!.register({
       id: CABINET_READER_ID, kind: CABINET_READER_KIND, priority: 'extension',
-      title: () => tr('交付溯源阅读器', 'Source-Linked Reader'),
+      title: () => tr('溯源阅读', 'Source Reader'),
       guide: [{ id: 'cabinet-reader', order: 40, title: () => tr('交付溯源阅读器', 'Source-Linked Reader'), description: () => tr('对照核验结论、算术复核表与原文行号', 'Inspect verified facts, arithmetic checks, and cited source lines') }],
     }), 'cabinet-client: right-sidebar tab def')
   }

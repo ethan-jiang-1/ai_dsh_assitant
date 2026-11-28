@@ -5,22 +5,14 @@ import { reactSurface } from './chrome/runtime'
 export interface CabinetScheduleSummary { readonly id: string; readonly title: string; readonly scheduledAt?: string; readonly kind?: string }
 export interface CabinetDeliverableSummary { readonly dir: string; readonly title: string; readonly files: readonly string[]; readonly updatedAt: string; readonly verified?: boolean; readonly factCount?: number; readonly authorSeatId?: string; readonly authorLabel?: string }
 export interface CabinetVerificationPayload { readonly header?: string; readonly rows: readonly { readonly label: string; readonly value: string; readonly ok?: boolean }[] }
+export interface DeskRelocateFeedback { readonly state: 'relocating' | 'done'; readonly deskDir: string; readonly warnings?: readonly string[]; readonly warningCodes?: readonly string[]; readonly at: number }
 export interface CabinetStateSnapshot {
-  readonly ready: boolean; readonly loading: boolean; readonly error?: string | undefined
-  readonly dataDir: string; readonly deskDir: string; readonly manifest: CabinetManifest
-  readonly conflicts: readonly MemoryConflict[]; readonly auditTail: readonly IfcAuditEntry[]
-  readonly deliverables: readonly CabinetDeliverableSummary[]
-  readonly schedulesBySeat: Readonly<Record<string, readonly CabinetScheduleSummary[]>>
-  readonly seatBlankById?: Readonly<Record<string, boolean>>
-  readonly relocatedAt?: number
+  readonly ready: boolean; readonly loading: boolean; readonly error?: string | undefined; readonly dataDir: string; readonly deskDir: string
+  readonly manifest: CabinetManifest; readonly conflicts: readonly MemoryConflict[]; readonly auditTail: readonly IfcAuditEntry[]
+  readonly deliverables: readonly CabinetDeliverableSummary[]; readonly schedulesBySeat: Readonly<Record<string, readonly CabinetScheduleSummary[]>>
+  readonly seatBlankById?: Readonly<Record<string, boolean>>; readonly relocate?: DeskRelocateFeedback | undefined; readonly relocatedAt?: number | undefined
 }
-
-const EMPTY_STATE: CabinetStateSnapshot = {
-  ready: false, loading: false, dataDir: '', deskDir: '',
-  manifest: { schemaVersion: 1, revision: 0, seats: [] },
-  conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {},
-}
-
+const EMPTY_STATE: CabinetStateSnapshot = { ready: false, loading: false, dataDir: '', deskDir: '', manifest: { schemaVersion: 1, revision: 0, seats: [] }, conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {} }
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 
 async function callJson<T>(fetchFn: FetchLike, url: string, body?: unknown): Promise<T> {
@@ -34,51 +26,43 @@ export class CabinetClientStore {
   private snapshot: CabinetStateSnapshot = EMPTY_STATE
   private readonly listeners = new Set<() => void>()
   private readonly fetchFn: FetchLike
-
   constructor(fetchFn: FetchLike = (input, init) => fetch(input, init)) { this.fetchFn = fetchFn }
   readonly getSnapshot = (): CabinetStateSnapshot => this.snapshot
   readonly subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
   private publish(next: CabinetStateSnapshot): void { this.snapshot = next; for (const fn of [...this.listeners]) fn() }
-
+  clearRelocateFeedback(): void { if (this.snapshot.relocate !== undefined || this.snapshot.relocatedAt !== undefined) this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }) }
   async refresh(): Promise<void> {
     this.publish({ ...this.snapshot, loading: true, error: undefined })
     try {
       const data = await callJson<Omit<CabinetStateSnapshot, 'ready' | 'loading' | 'error'>>(this.fetchFn, 'api/cabinet.state')
-      this.publish({ ready: true, loading: false, ...data })
-    } catch (err) {
-      this.publish({ ...this.snapshot, loading: false, error: err instanceof Error ? err.message : String(err) })
-    }
+      const { relocate, relocatedAt } = this.snapshot
+      this.publish({ ready: true, loading: false, ...data, ...(relocate ? { relocate } : {}), ...(relocatedAt !== undefined ? { relocatedAt } : {}) })
+    } catch (err) { this.publish({ ...this.snapshot, loading: false, error: err instanceof Error ? err.message : String(err) }) }
   }
-  async mutateSeat(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const res = await callJson<Record<string, unknown>>(this.fetchFn, 'api/cabinet.seat', payload)
-    await this.refresh()
-    return res
-  }
+  async mutateSeat(payload: Record<string, unknown>): Promise<Record<string, unknown>> { const res = await callJson<Record<string, unknown>>(this.fetchFn, 'api/cabinet.seat', payload); await this.refresh(); return res }
   async deskOp(payload: { readonly action: 'validate' | 'relocate'; readonly deskDir: string }): Promise<{ readonly ok: boolean; readonly error?: string; readonly errorCode?: string; readonly warnings?: readonly string[]; readonly warningCodes?: readonly string[]; readonly deskDir?: string }> {
-    const res = await this.fetchFn('api/cabinet.desk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
-    const data = await res.json() as { ok: boolean; error?: string; errorCode?: string; warnings?: readonly string[]; warningCodes?: readonly string[]; deskDir?: string }
-    if (payload.action === 'relocate' && data.ok) { await this.refresh(); this.publish({ ...this.snapshot, relocatedAt: Date.now() }) }
-    return data
+    const isReloc = payload.action === 'relocate'
+    if (isReloc) this.publish({ ...this.snapshot, relocate: { state: 'relocating', deskDir: payload.deskDir, at: Date.now() }, relocatedAt: undefined })
+    try {
+      const res = await this.fetchFn('api/cabinet.desk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
+      const data = await res.json() as { ok: boolean; error?: string; errorCode?: string; warnings?: readonly string[]; warningCodes?: readonly string[]; deskDir?: string }
+      if (isReloc) {
+        if (data.ok) {
+          const at = Date.now()
+          this.publish({ ...this.snapshot, relocate: { state: 'done', deskDir: data.deskDir ?? payload.deskDir, ...(data.warnings ? { warnings: data.warnings } : {}), ...(data.warningCodes ? { warningCodes: data.warningCodes } : {}), at }, relocatedAt: at })
+          await this.refresh()
+        } else { this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }) }
+      }
+      return data
+    } catch (err) { if (isReloc) this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }); throw err }
   }
-  readFile(key: string): Promise<{ readonly key: string; readonly content: string }> {
-    return callJson(this.fetchFn, `api/cabinet.file?${new URLSearchParams({ key })}`)
-  }
+  readFile(key: string): Promise<{ readonly key: string; readonly content: string }> { return callJson(this.fetchFn, `api/cabinet.file?${new URLSearchParams({ key })}`) }
   async saveFile(key: string, content: string): Promise<void> { await callJson(this.fetchFn, 'api/cabinet.file', { key, content }) }
-  async resolveConflict(id: string, resolution: 'keep_existing' | 'accept_proposed'): Promise<void> {
-    await callJson(this.fetchFn, 'api/cabinet.conflict', { id, resolution })
-    await this.refresh()
-  }
-  readDeliverable(dir: string): Promise<{ readonly bundle: DeliverableBundleView; readonly scriptFile?: string; readonly scriptContent?: string; readonly verification?: CabinetVerificationPayload }> {
-    return callJson(this.fetchFn, `api/cabinet.deliverable?${new URLSearchParams({ dir })}`)
-  }
-  readSource(target: string, dir?: string): Promise<DeliverableFileView> {
-    return callJson(this.fetchFn, `api/cabinet.source?${new URLSearchParams({ target, ...(dir ? { dir } : {}) })}`)
-  }
+  async resolveConflict(id: string, resolution: 'keep_existing' | 'accept_proposed'): Promise<{ readonly writtenFileKey?: string }> { const res = await callJson<{ readonly writtenFileKey?: string }>(this.fetchFn, 'api/cabinet.conflict', { id, resolution }); await this.refresh(); return res }
+  readDeliverable(dir: string): Promise<{ readonly bundle: DeliverableBundleView; readonly scriptFile?: string; readonly scriptContent?: string; readonly verification?: CabinetVerificationPayload }> { return callJson(this.fetchFn, `api/cabinet.deliverable?${new URLSearchParams({ dir })}`) }
+  readSource(target: string, dir?: string): Promise<DeliverableFileView> { return callJson(this.fetchFn, `api/cabinet.source?${new URLSearchParams({ target, ...(dir ? { dir } : {}) })}`) }
 }
-
-export function findSeatBySession(state: CabinetStateSnapshot, sessionId: string): SeatSpec | undefined {
-  return state.manifest.seats.find(s => s.currentSessionId === sessionId)
-}
+export const findSeatBySession = (state: CabinetStateSnapshot, sessionId: string): SeatSpec | undefined => state.manifest.seats.find(s => s.currentSessionId === sessionId)
 export function useCabinetState(store: CabinetClientStore): CabinetStateSnapshot {
   const { useEffect, useState } = reactSurface()
   const [snap, setSnap] = useState<CabinetStateSnapshot>(store.getSnapshot)

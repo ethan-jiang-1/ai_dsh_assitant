@@ -40,7 +40,19 @@ function nowIso(): string {
   return new Date().toISOString()
 }
 
+interface PendingAuditAsk {
+  readonly kind: 'ifc-transfer' | 'write-budget-ask'
+  readonly seatId: string
+  readonly sessionId: string
+  readonly toolName: string
+  readonly payloadHash?: string
+  readonly detail: string
+}
+
 export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
+  const pendingAskByCall = new Map<string, PendingAuditAsk>()
+  const pendingAskByApprovalId = new Map<string, PendingAuditAsk>()
+
   // Pure synchronous hard guard shared across pre-execute front AND irrevocable ctx.tools.guard
   const evaluateHardGuard = (exec: Readonly<ToolExecution>): string | undefined => {
     if (exec.agent === undefined) return undefined
@@ -48,10 +60,71 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     return checkHardGuardSync(guardCtx, exec.name, asRecord(exec.arguments))
   }
 
-  // Track new principal user turns to reset per-turn write budget (B13)
+  // Track new principal user turns (B13) & correlate interactive approval/asked -> approval/decided outcomes
   ctx.on('session/event', (session, event) => {
+    const sid = String(session.id)
     if (event.type === 'user/message' && event.data.source.kind === 'user') {
-      host.writeBudget.resetTurn(String(session.id))
+      host.writeBudget.resetTurn(sid)
+      return
+    }
+    if (event.type === 'approval/asked') {
+      const approvalId = String(event.data.id)
+      const callId = event.data.callId !== undefined ? String(event.data.callId) : undefined
+      let matchedKey: string | undefined
+      if (callId !== undefined) {
+        const exactKey = `${sid}:${callId}`
+        if (pendingAskByCall.has(exactKey)) matchedKey = exactKey
+      }
+      if (matchedKey === undefined) {
+        for (const [k, item] of pendingAskByCall) {
+          if (item.sessionId === sid && item.toolName === event.data.toolName) {
+            matchedKey = k
+            break
+          }
+        }
+      }
+      if (matchedKey !== undefined) {
+        const pending = pendingAskByCall.get(matchedKey)!
+        pendingAskByCall.delete(matchedKey)
+        pendingAskByApprovalId.set(`${sid}:${approvalId}`, pending)
+      }
+      return
+    }
+    if (event.type === 'approval/decided') {
+      const approvalKey = `${sid}:${String(event.data.id)}`
+      const pending = pendingAskByApprovalId.get(approvalKey)
+      if (pending === undefined) return
+      pendingAskByApprovalId.delete(approvalKey)
+      const rawOutcome = String(event.data.outcome)
+      const outcome: 'allowed-once' | 'denied' = rawOutcome === 'allowed-once' ? 'allowed-once' : 'denied'
+      const prefix = outcome === 'allowed-once'
+        ? '高管裁决：允许一次 — '
+        : `高管裁决：已拒绝（${rawOutcome}）— `
+      appendIfcAuditEntry(host.dataDir, {
+        timestamp: nowIso(),
+        kind: pending.kind,
+        seatId: pending.seatId,
+        sessionId: pending.sessionId,
+        toolName: pending.toolName,
+        outcome,
+        ...(pending.payloadHash !== undefined ? { payloadHash: pending.payloadHash } : {}),
+        detail: `${prefix}${pending.detail}`.slice(0, 240),
+      })
+    }
+  })
+
+  ctx.on('tools/result', (exec) => {
+    if (exec.agent === undefined) return
+    pendingAskByCall.delete(`${String(exec.agent.id)}:${String(exec.callId)}`)
+  })
+
+  ctx.on('agent/disposed', ({ agent }) => {
+    const prefix = `${String(agent.id)}:`
+    for (const k of pendingAskByCall.keys()) {
+      if (k.startsWith(prefix)) pendingAskByCall.delete(k)
+    }
+    for (const k of pendingAskByApprovalId.keys()) {
+      if (k.startsWith(prefix)) pendingAskByApprovalId.delete(k)
     }
   })
 
@@ -108,6 +181,15 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
           return { kind: 'deny', reason: decision.reason }
         }
         if (decision.kind === 'ask') {
+          const detail = (decision.displayReason?.zh || decision.reason).slice(0, 240)
+          pendingAskByCall.set(`${sid}:${String(exec.callId)}`, {
+            kind: 'ifc-transfer',
+            seatId: seat.id,
+            sessionId: sid,
+            toolName: exec.name,
+            ...(decision.payloadHash !== undefined ? { payloadHash: decision.payloadHash } : {}),
+            detail,
+          })
           appendIfcAuditEntry(host.dataDir, {
             timestamp: nowIso(),
             kind: 'ifc-transfer',
@@ -116,7 +198,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
             toolName: exec.name,
             outcome: 'asked',
             payloadHash: decision.payloadHash,
-            detail: decision.reason.slice(0, 240),
+            detail,
           })
           return {
             kind: 'ask',
@@ -134,6 +216,14 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
         : (typeof args.path === 'string' ? args.path : exec.name)
       const evalRes = host.writeBudget.evaluatePreExecute(sid, exec.name, { targetLabel: targetPath })
       if (evalRes.stage === 'ask-pre' && evalRes.reason !== undefined && evalRes.displayReason !== undefined) {
+        const detail = (evalRes.displayReason.zh || evalRes.reason).slice(0, 240)
+        pendingAskByCall.set(`${sid}:${String(exec.callId)}`, {
+          kind: 'write-budget-ask',
+          seatId: seat.id,
+          sessionId: sid,
+          toolName: exec.name,
+          detail,
+        })
         appendIfcAuditEntry(host.dataDir, {
           timestamp: nowIso(),
           kind: 'write-budget-ask',
@@ -141,7 +231,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
           sessionId: sid,
           toolName: exec.name,
           outcome: 'asked',
-          detail: evalRes.reason,
+          detail,
         })
         return {
           kind: 'ask',

@@ -22,6 +22,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-workspace'
 import {
   EXTERNAL_SEND_UNKNOWN_GUIDANCE,
+  executeDeskRelocation,
   executeSeatRotation,
   validateDeskDir,
   type ScheduleRecordInput,
@@ -38,6 +39,7 @@ declare module '@deepseek-ai/cordis' {
 }
 
 const DEFAULT_WAIT_TIMEOUT_MS = 90_000
+const RELOCATE_CONSOLIDATE_TIMEOUT_MS = 8_000
 
 function isPendingQuestionCall(event: { readonly type: string; readonly data?: unknown }): boolean {
   if (event.type !== 'tool/call') return false
@@ -52,13 +54,14 @@ export class CabinetRosterService extends Service {
   private readonly dispatchDisposers = new Map<string, () => void>()
   private readonly brainHooks: BrainHooksHandle | undefined
   private reconcileInFlight: Promise<void> | undefined
+  private relocateInFlight: Promise<readonly SeatRotationOutcome[]> | undefined
   private lastReconcileError: string | undefined
 
   constructor(ctx: Context, brainHooks?: BrainHooksHandle) {
     super(ctx, 'cabinetRoster')
     this.brainHooks = brainHooks
 
-    // Track pending approval / ask_user_question per session for accurate busy detection
+    // Track pending approval / ask_user_question per session and guard bound seat presets against Day-0 blank hijack
     ctx.on('session/event', (session, event) => {
       const sid = String(session.id)
       if (event.type === 'approval/asked') {
@@ -75,12 +78,19 @@ export class CabinetRosterService extends Service {
       } else if (event.type === 'tool/result') {
         const callId = String(event.data.message.toolCallId)
         this.pendingInteractions.get(sid)?.delete(`question:${callId}`)
+      } else if ((event as { type: string }).type === 'agent-preset/selected') {
+        const selected = (event as { data?: { agentPreset?: unknown } }).data?.agentPreset
+        const live = ctx.agents.list().find(a => String(a.id) === sid)
+        if (live !== undefined && typeof selected === 'string') this.enforceSeatPreset(live, selected)
       }
     })
 
     // Dynamically register `cabinet_ask` ONLY on seats declaring `canDispatch: true` (strict hop = 1)
-    for (const agent of ctx.agents.list()) this.bindDispatchTool(agent)
-    ctx.on('agent/created', ({ agent }) => { this.bindDispatchTool(agent) })
+    this.syncDispatchTools()
+    ctx.on('agent/created', ({ agent }) => {
+      this.bindDispatchTool(agent)
+      queueMicrotask(() => { this.enforceSeatPreset(agent) })
+    })
     ctx.on('agent/disposed', ({ agent }) => {
       const sid = String(agent.id)
       this.dispatchDisposers.delete(sid)
@@ -162,6 +172,7 @@ export class CabinetRosterService extends Service {
       )
     }
     await this.pruneStaleCabinetWorkspaces(String(ws.id))
+    this.syncDispatchTools()
   }
 
   private async pruneStaleCabinetWorkspaces(keepWorkspaceId: string): Promise<void> {
@@ -201,7 +212,7 @@ export class CabinetRosterService extends Service {
     }
     mkdirSync(check.canonicalPath, { recursive: true })
 
-    return executeSeatRotation(
+    const outcome = await executeSeatRotation(
       {
         ensureWorkspace: async (dir) => {
           const ws = await this.ctx.workspaceRegistry.create(dir, '高管幕僚台')
@@ -264,18 +275,116 @@ export class CabinetRosterService extends Service {
         targetDeskDir: check.canonicalPath,
       },
     )
+    this.syncDispatchTools()
+    return outcome
   }
 
-  /** Relocate ALL active seats to a brand-new clean desk directory via 6-step rotation. */
+  /** Relocate ALL active seats to a brand-new clean desk directory atomically (single-flight). */
   async relocateDeskDir(newDeskDir: string): Promise<readonly SeatRotationOutcome[]> {
-    const host = this.ctx.cabinetHost
-    const outcomes: SeatRotationOutcome[] = []
-    for (const seat of host.getManifest().seats) {
-      if (seat.disabled === true) continue
-      outcomes.push(await this.rotateSeat(seat.id, newDeskDir))
+    if (this.relocateInFlight !== undefined) {
+      throw new Error('工作台搬家正在进行中，请等待本次搬家完成。')
     }
-    const ws = await this.ctx.workspaceRegistry.create(host.deskDir, '高管幕僚台')
-    await this.pruneStaleCabinetWorkspaces(String(ws.id))
+    const run = this.runRelocateDeskDir(newDeskDir).finally(() => {
+      if (this.relocateInFlight === run) this.relocateInFlight = undefined
+    })
+    this.relocateInFlight = run
+    return run
+  }
+
+  private async runRelocateDeskDir(newDeskDir: string): Promise<readonly SeatRotationOutcome[]> {
+    const host = this.ctx.cabinetHost
+    const check = validateDeskDir(newDeskDir, {
+      dshHome: host.dshHome,
+      userHome: host.userHome,
+      packageDir: host.packageDir,
+    })
+    if (!check.ok || check.canonicalPath === undefined) {
+      throw new Error(check.error ?? `Invalid desk directory: ${newDeskDir}`)
+    }
+    const canonicalPath = check.canonicalPath
+
+    // Reject relocation while an advisor seat is actively executing a turn or waiting on principal interaction
+    for (const seat of host.getManifest().seats) {
+      if (seat.disabled === true || seat.currentSessionId === undefined) continue
+      const busy = this.isAgentBusy(seat.currentSessionId)
+      if (busy.busy) {
+        throw new Error(`席位「${seat.displayName}」正在执行任务或等待审批，请完成后再搬家工作台。`)
+      }
+    }
+
+    mkdirSync(canonicalPath, { recursive: true })
+    let targetWorkspaceId: string | undefined
+
+    const outcomes = await executeDeskRelocation(
+      {
+        ensureWorkspace: async (dir) => {
+          const ws = await this.ctx.workspaceRegistry.create(dir, '高管幕僚台')
+          targetWorkspaceId = String(ws.id)
+          return { id: targetWorkspaceId }
+        },
+        createSession: async ({ workspaceId, agentPreset }) => {
+          const res = await this.ctx.sessionController.create({
+            workspaceId: workspaceId as never,
+            agentPreset,
+          })
+          return { sessionId: String(res.sessionId) }
+        },
+        renameSession: async ({ sessionId, title }) => {
+          await this.ctx.sessionController.rename({ sessionId: SessionId(sessionId), title })
+        },
+        pinSession: async (sessionId) => {
+          await this.ctx.workspaceRegistry.pinSession(SessionId(sessionId))
+        },
+        listSchedules: async (sessionId) => {
+          const rows = await this.ctx.schedule.list({ sessionId: SessionId(sessionId) })
+          return rows as unknown as readonly ScheduleRecordInput[]
+        },
+        createSchedule: async (sessionId, payload) => {
+          const created = await this.ctx.schedule.create(
+            SessionId(sessionId),
+            payload as unknown as ScheduleCreateRequest,
+          )
+          return { id: String(created.id) }
+        },
+        deleteSchedule: async ({ sessionId, id }) => {
+          const res = await this.ctx.schedule.delete({
+            sessionId: SessionId(sessionId),
+            id: ScheduleId(id),
+          })
+          return { deleted: res.deleted }
+        },
+        archiveSession: async (sessionId) => {
+          await this.ctx.workspaceRegistry.archiveSession(SessionId(sessionId)).catch((err: unknown) => {
+            this.ctx.logger.warn(`cabinet-roster: archiveSession failed during relocate (${sessionId}): ${err instanceof Error ? err.message : String(err)}`)
+          })
+        },
+        saveManifest: (nextManifest, expectedRevision) => {
+          const committed = host.commitManifest(nextManifest, expectedRevision)
+          for (const seat of committed.seats) {
+            if (seat.disabled !== true && seat.currentSessionId !== undefined) {
+              host.bindSeatSession(seat.id, seat.currentSessionId, canonicalPath)
+            }
+          }
+          return committed
+        },
+        ...(this.brainHooks !== undefined ? {
+          onBeforeRotate: async (seat, oldSessionId) => {
+            const live = this.ctx.agents.list().find(a => String(a.id) === oldSessionId)
+            if (live !== undefined) {
+              await this.brainHooks!.consolidateSessionNow(live, seat, RELOCATE_CONSOLIDATE_TIMEOUT_MS)
+            }
+          },
+        } : {}),
+      },
+      {
+        manifest: host.getManifest(),
+        targetDeskDir: canonicalPath,
+      },
+    )
+
+    const keepWsId = targetWorkspaceId ?? String((await this.ctx.workspaceRegistry.create(host.deskDir, '高管幕僚台')).id)
+    await this.pruneStaleCabinetWorkspaces(keepWsId)
+    this.syncDispatchTools()
     return outcomes
   }
 
@@ -294,6 +403,48 @@ export class CabinetRosterService extends Service {
     return { busy: false }
   }
 
+  /** Reconcile `cabinet_ask` registration & blank-session presets across all live agents. */
+  syncDispatchTools(): void {
+    const host = this.ctx.cabinetHost
+    for (const agent of this.ctx.agents.list()) {
+      const sid = String(agent.id)
+      if (agent.session?.header?.origin === 'subagent') continue
+      const seat = host.resolveEffectiveSeat(agent)
+      const shouldHave = seat.canDispatch && seat.disabled !== true
+      if (!shouldHave) {
+        this.dispatchDisposers.get(sid)?.()
+        this.dispatchDisposers.delete(sid)
+      } else if (!this.dispatchDisposers.has(sid)) {
+        this.bindDispatchTool(agent)
+      }
+      this.enforceSeatPreset(agent)
+    }
+  }
+
+  private enforceSeatPreset(agent: Agent, observedPreset?: string): void {
+    if (agent.session?.header?.origin === 'subagent') return
+    const sid = String(agent.id)
+    const seat = this.ctx.cabinetHost.getManifest().seats.find(s => s.currentSessionId === sid)
+    if (seat === undefined || seat.disabled === true) return
+    const own = typeof agent.session?.ownEvents === 'function' ? agent.session.ownEvents() : []
+    if (own.some(e => (e as { type?: string }).type === 'turn/start')) return
+    let loggedPreset: string | undefined
+    for (const ev of own) {
+      const rec = ev as { type?: string; data?: { agentPreset?: unknown } }
+      if (rec.type === 'agent-preset/selected' && typeof rec.data?.agentPreset === 'string') loggedPreset = rec.data.agentPreset
+    }
+    const proj = this.ctx.get('sessionProjections' as never) as { stateOf?: (s: unknown, k: string) => unknown } | undefined
+    const projPreset = proj?.stateOf?.(agent.session, 'agentPreset')
+    const current = observedPreset ?? loggedPreset ?? (typeof projPreset === 'string' ? projPreset : undefined) ?? agent.session?.header?.agentPreset
+    if (typeof current !== 'string' || current === seat.preset) return
+    const ap = this.ctx.get('agentPresets' as never) as { select?: (a: Agent, p: string) => Promise<string> } | undefined
+    if (typeof ap?.select === 'function') {
+      void ap.select(agent, seat.preset).catch((err: unknown) => {
+        this.ctx.logger.warn(`cabinet-roster: failed to restore seat preset (${seat.id} -> ${seat.preset}): ${err instanceof Error ? err.message : String(err)}`)
+      })
+    }
+  }
+
   private bindDispatchTool(agent: Agent): void {
     const host: CabinetHostService = this.ctx.cabinetHost
     const sid = String(agent.id)
@@ -301,7 +452,7 @@ export class CabinetRosterService extends Service {
     if (agent.session?.header?.origin === 'subagent') return
 
     const seat = host.resolveEffectiveSeat(agent)
-    if (!seat.canDispatch) return
+    if (!seat.canDispatch || seat.disabled === true) return
 
     const dispose = agent.ctx.tools.register(defineTool({
       name: 'cabinet_ask',

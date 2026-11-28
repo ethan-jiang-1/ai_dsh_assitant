@@ -6,6 +6,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { createAssistantMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { PreToolDecision, ToolDefinition, ToolGuard } from '@deepseek-ai/dsh-tools'
+import { readIfcAuditEntries } from 'cabinet-core'
 import {
   CabinetHostService,
   installBrainHooks,
@@ -505,5 +506,316 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
 
     await ctx.fiber.dispose()
     expect(agent.tools.size).toBe(0)
+  })
+
+  it('syncs cabinet_ask when agent/created fires during sessionController.create before bindSeatSession and restores drifted blank seat presets', async () => {
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    const ctx = new Context()
+    const liveAgents: FakeAgent[] = []
+    const presetSelects: Array<{ sessionId: string; preset: string }> = []
+
+    ctx.provide('tools', { guard: () => () => {} } as never)
+    ctx.provide('agents', { list: () => liveAgents } as never)
+    ctx.provide('systemPrompt', { section: () => () => {} } as never)
+    ctx.provide('agentPresets', {
+      select: async (agent: FakeAgent, preset: string) => {
+        presetSelects.push({ sessionId: String(agent.id), preset })
+        return preset
+      },
+    } as never)
+    ctx.provide('workspaceRegistry', {
+      archivedSessionIds: [],
+      list: () => [],
+      create: async (dir: string, title = '高管幕僚台') => ({ id: `ws-${dir}`, path: dir, title, sessionIds: [] }),
+      pinSession: async () => {},
+      archiveSession: async () => {},
+    } as never)
+    ctx.provide('sessionController', {
+      create: async ({ agentPreset }: { workspaceId: string; agentPreset: string }) => {
+        const sid = `sess-day0-${liveAgents.length + 1}-${agentPreset}`
+        const agent = makeFakeAgent(sid, deskDir, agentPreset)
+        liveAgents.push(agent)
+        // Real DSH ordering: `agent/created` fires INSIDE `sessionController.create` BEFORE `bindSeatSession`!
+        await ctx.serial('agent/created', { agent: agent as never, source: 'startup' })
+        return { sessionId: SessionId(sid), agentPreset }
+      },
+      rename: async () => {},
+      resolveAgent: async () => ({ error: new Error('unused') }),
+    } as never)
+
+    const host = new CabinetHostService(ctx, { dataDir, deskDir })
+    const roster = new CabinetRosterService(ctx)
+    await roster.reconcileSeats()
+
+    const manifest = host.getManifest()
+    const dispatcherSeat = manifest.seats.find(s => s.canDispatch)!
+    const sealedSeat = manifest.seats.find(s => s.preset === 'cabinet-sealed')!
+    const dispatcherAgent = liveAgents.find(a => String(a.id) === dispatcherSeat.currentSessionId)!
+    const sealedAgent = liveAgents.find(a => String(a.id) === sealedSeat.currentSessionId)!
+
+    expect(dispatcherAgent.tools.has('cabinet_ask')).toBe(true)
+    expect(sealedAgent.tools.has('cabinet_ask')).toBe(false)
+
+    // Simulate Day-0 ui-workspace blank hijack appending `agent-preset/selected: cabinet-general` on sealed seat
+    ctx.emit('session/event', sealedAgent.session as never, {
+      type: 'agent-preset/selected',
+      seq: 1,
+      time: Date.now(),
+      data: { agentPreset: 'cabinet-general' },
+    } as never)
+    await Promise.resolve()
+    expect(presetSelects).toEqual([{ sessionId: sealedSeat.currentSessionId!, preset: 'cabinet-sealed' }])
+
+    // Also verify agent/created restores drifted preset when reuseSetup appended agent-preset/selected before publish
+    presetSelects.length = 0
+    sealedAgent.session.ownEvents = () => [{ type: 'agent-preset/selected', data: { agentPreset: 'cabinet-general' } }]
+    await ctx.serial('agent/created', { agent: sealedAgent as never, source: 'startup' })
+    await Promise.resolve()
+    expect(presetSelects).toEqual([{ sessionId: sealedSeat.currentSessionId!, preset: 'cabinet-sealed' }])
+
+    await ctx.fiber.dispose()
+  })
+
+  it('audits both allowed-once and denied decisions on approval/decided for Lite-IFC cabinet_ask and write-budget-ask (BUG-081)', async () => {
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    const ctx = new Context()
+
+    ctx.provide('tools', { guard: () => () => {} } as never)
+    ctx.provide('agents', { list: () => [] } as never)
+    ctx.provide('systemPrompt', { section: () => () => {} } as never)
+
+    const host = new CabinetHostService(ctx, { dataDir, deskDir })
+    installIfcHooks(ctx, host)
+
+    const manifest = host.getManifest()
+    const dispatcher = manifest.seats.find(s => s.canDispatch)!
+    const external = manifest.seats.find(s => s.preset === 'cabinet-external')!
+    const agent = makeFakeAgent('sess-audit-decided', deskDir, dispatcher.preset)
+    host.bindSeatSession(dispatcher.id, 'sess-audit-decided', deskDir)
+
+    // 1. Lite-IFC cabinet_ask -> asked -> approval/asked -> approval/decided(allowed-once)
+    const ask1 = await ctx.waterfall(
+      'tools/pre-execute',
+      {
+        agent: agent as never,
+        name: 'cabinet_ask',
+        callId: 'call-ifc-allow',
+        arguments: { to: external.id, brief: 'Check public industry revenue stats' },
+      } as never,
+      async () => ({ kind: 'allow' as const }),
+    )
+    expect(ask1.kind).toBe('ask')
+
+    ctx.emit('session/event', agent.session as never, {
+      type: 'approval/asked',
+      seq: 1,
+      time: Date.now(),
+      data: { id: 'appr-ifc-allow', toolName: 'cabinet_ask', callId: 'call-ifc-allow' },
+    } as never)
+    ctx.emit('session/event', agent.session as never, {
+      type: 'approval/decided',
+      seq: 2,
+      time: Date.now(),
+      data: { id: 'appr-ifc-allow', outcome: 'allowed-once' },
+    } as never)
+
+    // 2. Lite-IFC cabinet_ask -> asked -> approval/asked -> approval/decided(rejected -> denied)
+    const ask2 = await ctx.waterfall(
+      'tools/pre-execute',
+      {
+        agent: agent as never,
+        name: 'cabinet_ask',
+        callId: 'call-ifc-deny',
+        arguments: { to: external.id, brief: 'Second external query' },
+      } as never,
+      async () => ({ kind: 'allow' as const }),
+    )
+    expect(ask2.kind).toBe('ask')
+
+    ctx.emit('session/event', agent.session as never, {
+      type: 'approval/asked',
+      seq: 3,
+      time: Date.now(),
+      data: { id: 'appr-ifc-deny', toolName: 'cabinet_ask', callId: 'call-ifc-deny' },
+    } as never)
+    ctx.emit('session/event', agent.session as never, {
+      type: 'approval/decided',
+      seq: 4,
+      time: Date.now(),
+      data: { id: 'appr-ifc-deny', outcome: 'rejected' },
+    } as never)
+
+    // 3. Persistent write budget ask -> approval/decided(allowed-once) & approval/decided(cancelled -> denied)
+    for (let i = 0; i < host.writeBudget.hardLimit - 1; i += 1) {
+      host.writeBudget.recordCommittedWrite('sess-audit-decided', 'write')
+    }
+    const wbAsk1 = await ctx.waterfall(
+      'tools/pre-execute',
+      {
+        agent: agent as never,
+        name: 'write',
+        callId: 'call-wb-allow',
+        arguments: { file_path: join(deskDir, 'notes.md'), content: 'a' },
+      } as never,
+      async () => ({ kind: 'allow' as const }),
+    )
+    expect(wbAsk1.kind).toBe('ask')
+    ctx.emit('session/event', agent.session as never, {
+      type: 'approval/asked',
+      seq: 5,
+      time: Date.now(),
+      data: { id: 'appr-wb-allow', toolName: 'write', callId: 'call-wb-allow' },
+    } as never)
+    ctx.emit('session/event', agent.session as never, {
+      type: 'approval/decided',
+      seq: 6,
+      time: Date.now(),
+      data: { id: 'appr-wb-allow', outcome: 'allowed-once' },
+    } as never)
+
+    const wbAsk2 = await ctx.waterfall(
+      'tools/pre-execute',
+      {
+        agent: agent as never,
+        name: 'edit',
+        callId: 'call-wb-cancel',
+        arguments: { file_path: join(deskDir, 'notes.md') },
+      } as never,
+      async () => ({ kind: 'allow' as const }),
+    )
+    expect(wbAsk2.kind).toBe('ask')
+    ctx.emit('session/event', agent.session as never, {
+      type: 'approval/asked',
+      seq: 7,
+      time: Date.now(),
+      data: { id: 'appr-wb-cancel', toolName: 'edit', callId: 'call-wb-cancel' },
+    } as never)
+    ctx.emit('session/event', agent.session as never, {
+      type: 'approval/decided',
+      seq: 8,
+      time: Date.now(),
+      data: { id: 'appr-wb-cancel', outcome: 'cancelled' },
+    } as never)
+
+    const entries = readIfcAuditEntries(dataDir, 20)
+    const ifcAsked = entries.filter(e => e.kind === 'ifc-transfer' && e.outcome === 'asked')
+    const ifcAllowed = entries.find(e => e.kind === 'ifc-transfer' && e.outcome === 'allowed-once')
+    const ifcDenied = entries.find(e => e.kind === 'ifc-transfer' && e.outcome === 'denied')
+    expect(ifcAsked).toHaveLength(2)
+    expect(ifcAllowed).toBeDefined()
+    expect(ifcAllowed?.seatId).toBe(dispatcher.id)
+    expect(ifcAllowed?.sessionId).toBe('sess-audit-decided')
+    expect(ifcAllowed?.toolName).toBe('cabinet_ask')
+    expect(ifcAllowed?.payloadHash).toBe(ifcAsked[0]?.payloadHash)
+    expect(ifcDenied).toBeDefined()
+    expect(ifcDenied?.payloadHash).toBe(ifcAsked[1]?.payloadHash)
+
+    const wbAllowed = entries.find(e => e.kind === 'write-budget-ask' && e.outcome === 'allowed-once')
+    const wbDenied = entries.find(e => e.kind === 'write-budget-ask' && e.outcome === 'denied')
+    expect(wbAllowed?.toolName).toBe('write')
+    expect(wbDenied?.toolName).toBe('edit')
+
+    await ctx.fiber.dispose()
+  })
+
+  it('relocateDeskDir consolidates live seats in parallel before workspace switch, commits ONE manifest revision, and prunes old cabinet workspace cleanly (BUG-079)', async () => {
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const deskV1 = join(dataDir, 'desk')
+    const deskV2 = join(root, 'desk-v2')
+    const ctx = new Context()
+
+    const liveAgents: FakeAgent[] = []
+    const archived: string[] = []
+    const workspaces = new Map<string, { id: string; path: string; title: string; sessionIds: string[] }>()
+    const deletedWorkspaces: string[] = []
+    const timeline: string[] = []
+    let activeConsolidations = 0
+    let peakConsolidations = 0
+    let seq = 0
+
+    ctx.provide('tools', { guard: () => () => {} } as never)
+    ctx.provide('agents', { list: () => liveAgents } as never)
+    ctx.provide('systemPrompt', { section: () => () => {} } as never)
+    ctx.provide('schedule', {
+      list: async () => [],
+      create: async () => ({ id: 'sch-1' }),
+      delete: async () => ({ deleted: true }),
+    } as never)
+    ctx.provide('workspaceRegistry', {
+      get archivedSessionIds() { return archived },
+      list: () => [...workspaces.values()],
+      create: async (dir: string, title = '高管幕僚台') => {
+        const id = `ws-${dir}`
+        if (!workspaces.has(id)) {
+          timeline.push(`ws-create:${dir}`)
+          workspaces.set(id, { id, path: dir, title, sessionIds: [] })
+        }
+        return workspaces.get(id)!
+      },
+      delete: async (id: string) => {
+        timeline.push(`ws-delete:${id}`)
+        deletedWorkspaces.push(id)
+        return workspaces.delete(id)
+      },
+      pinSession: async () => {},
+      archiveSession: async (sid: string) => {
+        archived.push(String(sid))
+      },
+    } as never)
+    ctx.provide('sessionController', {
+      create: async ({ workspaceId, agentPreset }: { workspaceId: string; agentPreset: string }) => {
+        seq += 1
+        const sid = `sess-reloc-${String(seq)}`
+        const ws = workspaces.get(workspaceId)!
+        ws.sessionIds.push(sid)
+        const agent = makeFakeAgent(sid, ws.path, agentPreset)
+        liveAgents.push(agent)
+        return { sessionId: SessionId(sid), agentPreset }
+      },
+      rename: async () => {},
+      resolveAgent: async () => ({ error: new Error('unused') }),
+    } as never)
+
+    const host = new CabinetHostService(ctx, { dataDir, deskDir: deskV1 })
+    const roster = new CabinetRosterService(ctx, {
+      consolidateSessionNow: async (_agent, seat, timeoutMs) => {
+        expect(timeoutMs).toBeLessThanOrEqual(10_000)
+        activeConsolidations += 1
+        peakConsolidations = Math.max(peakConsolidations, activeConsolidations)
+        timeline.push(`consolidate:${seat?.id ?? ''}`)
+        await new Promise(resolve => setTimeout(resolve, 20))
+        activeConsolidations -= 1
+      },
+    })
+    await roster.reconcileSeats()
+    const revBefore = host.getManifest().revision
+
+    // Busy seat blocks relocation cleanly
+    liveAgents[0]!.status = 'running'
+    await expect(roster.relocateDeskDir(deskV2)).rejects.toThrow(/正在执行任务/)
+    liveAgents[0]!.status = 'idle'
+
+    timeline.length = 0
+    const outcomes = await roster.relocateDeskDir(deskV2)
+
+    expect(outcomes).toHaveLength(host.getManifest().seats.filter(s => !s.disabled).length)
+    // Consolidation ran concurrently BEFORE the new workspace was created
+    expect(peakConsolidations).toBeGreaterThanOrEqual(2)
+    const wsCreateIdx = timeline.indexOf(`ws-create:${deskV2}`)
+    expect(wsCreateIdx).toBeGreaterThan(0)
+    expect(timeline.slice(0, wsCreateIdx).every(t => t.startsWith('consolidate:'))).toBe(true)
+    // Single atomic revision bump (never partial half-relocated manifest!)
+    expect(host.getManifest().revision).toBe(revBefore + 1)
+    expect(host.deskDir).toBe(deskV2)
+    // Old '高管幕僚台' workspace pruned; only ONE cabinet workspace remains!
+    expect(deletedWorkspaces).toContain(`ws-${deskV1}`)
+    expect([...workspaces.values()].filter(w => w.title === '高管幕僚台')).toHaveLength(1)
+
+    await ctx.fiber.dispose()
   })
 })

@@ -281,6 +281,7 @@ async function handlePostSeat(ctx: Context, host: CabinetHostService, roster: Ca
       atomicWriteFileSync(join(advisorDir, 'MEMORY.md'), `# ${displayName} — Memory\n`)
       host.commitManifest({ ...manifest, seats: [...manifest.seats, nextSeat] }, manifest.revision)
       await roster.reconcileSeats()
+      roster.syncDispatchTools()
       return jsonRes({ ok: true, seat: host.getSeatById(id), manifest: host.getManifest() })
     }
 
@@ -325,6 +326,7 @@ async function handlePostSeat(ctx: Context, host: CabinetHostService, roster: Ca
       if (updated.disabled !== true && updated.currentSessionId === undefined) {
         await roster.reconcileSeats()
       }
+      roster.syncDispatchTools()
       return jsonRes({ ok: true, seat: host.getSeatById(seatId), manifest: host.getManifest() })
     }
 
@@ -396,8 +398,11 @@ async function handleConflict(host: CabinetHostService, request: Request): Promi
   if (loaded.kind !== 'ok') return jsonRes({ ok: false, error: 'conflicts.json unreadable.' }, 500)
   const target = loaded.value.find(c => c.id === body.id)
   if (target === undefined) return jsonRes({ ok: false, error: `Conflict not found: ${body.id}` }, 404)
+  let writtenFileKey: string | undefined
   if (resolution === 'accept_proposed') {
-    const targetPath = resolveEditableBrainPath(host, target.targetFile) ?? join(host.dataDir, 'shared', 'MEMORY.md')
+    const resolvedPath = resolveEditableBrainPath(host, target.targetFile)
+    writtenFileKey = resolvedPath !== undefined ? target.targetFile.trim() : 'shared/MEMORY.md'
+    const targetPath = resolvedPath ?? join(host.dataDir, 'shared', 'MEMORY.md')
     const current = existsSync(targetPath) ? readFileSync(targetPath, 'utf8') : ''
     const next = `${current.trimEnd()}\n- ${target.proposedClaim}\n`
     if (checkMemoryCap(current, next, target.targetFile) === undefined) {
@@ -407,7 +412,7 @@ async function handleConflict(host: CabinetHostService, request: Request): Promi
   }
   const updated = resolveConflict(loaded.value, body.id, resolution)
   saveConflicts(host.dataDir, updated)
-  return jsonRes({ ok: true, conflicts: updated })
+  return jsonRes({ ok: true, conflicts: updated, ...(writtenFileKey !== undefined ? { writtenFileKey } : {}) })
 }
 
 interface DeliverableVerifyRow {

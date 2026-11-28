@@ -263,7 +263,22 @@ describe('authenticated /api/cabinet.* host routes', () => {
       saveConflicts(h.dataDir, list)
       const resolved = await h.call('/api/cabinet.conflict', 'POST', { id: list[0]!.id, resolution: 'accept_proposed' })
       expect(resolved.status).toBe(200)
+      expect(resolved.json.writtenFileKey).toBe('shared/MEMORY.md')
       expect(readFileSync(join(h.dataDir, 'shared', 'MEMORY.md'), 'utf8')).toContain('620 万')
+
+      // Conflict targeting unknown/non-editable file falls back to shared/MEMORY.md and reports writtenFileKey
+      const fallbackList = enqueueConflict([], {
+        targetFile: 'advisors/deleted-seat/MEMORY.md',
+        existingClaim: 'old',
+        proposedClaim: 'fallback accepted claim',
+        sourceSessionId: 'sess-1',
+        untrusted: false,
+      })
+      saveConflicts(h.dataDir, fallbackList)
+      const fallbackRes = await h.call('/api/cabinet.conflict', 'POST', { id: fallbackList[0]!.id, resolution: 'accept_proposed' })
+      expect(fallbackRes.status).toBe(200)
+      expect(fallbackRes.json.writtenFileKey).toBe('shared/MEMORY.md')
+      expect(readFileSync(join(h.dataDir, 'shared', 'MEMORY.md'), 'utf8')).toContain('fallback accepted claim')
 
       // Deliverable + source reader with :L2-L2 highlighting (both desk-relative & bundle-local) & verify.json hydration
       const deliv = await h.call('/api/cabinet.deliverable?dir=deliverables/2026-q3-brief')
