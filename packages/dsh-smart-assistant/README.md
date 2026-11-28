@@ -1,0 +1,68 @@
+---
+description: "A DSH V2 bundle providing a configurable desktop cabinet of isolated long-lived executive advisors."
+kind: "package-bundle"
+---
+
+# dsh-smart-assistant（V2）
+
+装进 DSH **web** profile 后，即可获得一套**规矩硬守、席位可配可复制的桌面个人幕僚团**：保留原生 `ui-sidebar` / `ui-workspace`，1 席 = 1 原生根会话，三档物理能力预设（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）拆散致命三要素。
+
+## 装什么、装到哪
+
+- 这是一个标准 **DSH bundle**（声明 `dsh.bundle.patch: ./cordis.patch.yml`），构建期已由 `tsdown` 自闭内联内部领域纯核 `cabinet-core`。
+- 主要组合行：`cabinet-host`（通用宿主 + 浏览器客户端半场）、`cabinet-roster`（Web 专有名册与根会话桥）、三档隔离预设 `preset-cabinet-general` / `preset-cabinet-external` / `preset-cabinet-sealed`，以及禁用全局 `tool-working-directory` 与内置编程预设的覆盖行。
+- 版本要求：DSH `>=0.2.1-rc.2 <0.3.0-0`、Node `^22.19.0 || >=24`、pnpm `>=10.6.0`。
+- 运行期唯一 npm 依赖：`yaml`；全部 `@deepseek-ai/*` 走 `peerDependencies`。
+
+## 安装
+
+推荐建立专用 `assistant` custom profile 并安装 tarball（`--from-default-profile` 仅用于新建 profile，务必带 `--dump-config`）：
+
+```sh
+dsh --profile assistant --from-default-profile web --dump-config
+dsh plugin --profile assistant add /path/to/dsh-smart-assistant-0.2.0.tgz
+dsh --profile assistant --port 0
+```
+
+也可在运行中的 Web / Desktop 侧栏 **Plugins → Add plugin → Install a third-party plugin** 填入 tarball 绝对路径，启用后重启 profile。
+若用于 Headless / 自动化 profile，请在 profile patch 中显式设置 `cabinet-roster` `disabled: true` 并插入 `agent-preset-registry`（`default: cabinet-general`）。
+
+## 验证
+
+```sh
+dsh --profile assistant --dump-config
+```
+
+输出应包含 `cabinet-host`、`cabinet-roster`、`preset-cabinet-general`、`preset-cabinet-external`、`preset-cabinet-sealed` 以及 `default: cabinet-general`。
+
+## 配置
+
+默认值由 bundle patch 提供；在当前 profile 的 `cordis.patch.yml` 覆盖：
+
+| 行 | 字段 | 默认 |
+|---|---|---|
+| `cabinet-host` | `dataDir`、`deskDir` | `<DSH_HOME>/cabinet`、`<cabinetHome>/desk` |
+| `agent-preset-registry` | `default` / `selectedDefault` | `cabinet-general` |
+
+## 升级
+
+```sh
+dsh plugin --profile assistant add /path/to/<新版本>.tgz
+```
+
+重启 profile 生效。用户目录 `<DSH_HOME>/cabinet/` 与自定义席位跨升级保留、永不覆盖。从 V1 升级时可用独立资产 `bootstrap.mjs` 自动剥离已退役的 `selectedDefault: assistant`。
+
+## 卸载与数据
+
+```sh
+dsh plugin --profile assistant remove dsh-smart-assistant
+node bootstrap.mjs --cleanup-legacy --home ~/.dsh-smart-assistant --profile assistant
+```
+
+卸载仅移除包与组合行，**完整保留用户数据**（`<DSH_HOME>/cabinet/` 与 `<DSH_HOME>/cache/cabinet/`）。
+
+## 排障
+
+- **装完界面未变化**：重启 `dsh` 进程并硬刷新浏览器（⌘⇧R / Ctrl⇧R）；
+- **卸载或从 V1 升级报 `agent-preset/not-found`**：运行 `bootstrap.mjs --cleanup-legacy` 或在 Settings → Agent 预设重新选择可用档；
+- **Headless 出现 pending 行**：确认 profile patch 已将 `cabinet-roster` 置为 `disabled: true`。

@@ -1,0 +1,58 @@
+---
+name: pre-push-evidence
+description: How to pick the minimal credible evidence for a change surface before committing or handing over — which gate actually fails for which kind of edit, and which combinations are known to give false green. Use at the end of a slice, or when unsure whether typecheck/test/verify is enough.
+whenToUse: Choosing what to run before a commit or handover; deciding whether a change needs a build, a live probe, or a release smoke. Not a substitute for semantic review.
+---
+
+# Pick evidence by change surface
+
+"Run everything" is not a plan when one of the commands silently proves nothing for your change
+(and a build-dependent test can pass against a stale artifact).
+
+The routing table — change surface → minimal evidence command — lives in
+[docs/testing.md](../../../docs/testing.md) (one fact, one home). Read it there; this skill owns
+the judgment rules the table cannot carry.
+
+Check selection for the harness repo lives in
+[dsh-pre-push-checks](../../../vendor/dsh/.agents/skills/dsh-pre-push-checks/SKILL.md) and runs
+harness commands. This skill selects this repo's commands.
+
+## Rules that keep the evidence honest
+
+- **Name the lane by its test root.** This repo has two Vitest lanes: `spec` (`pnpm test:spec`,
+  covering `tests/core/`, `tests/host/`, `tests/client/`, `tests/composition/`) and `checks`
+  (`pnpm test:checks`, covering `tests/checks/`). `pnpm test` runs `pnpm build` first and then both
+  lanes.
+- **Browser rendering is not proven by unit tests alone.** `tests/client/*.spec.ts` exercises the
+  slot registrations, Cabinet panel, and `SourceLinkedReader` in Vitest, which is fast and repeatable
+  but does not render the live DSH bundle. When changing browser layout, routes, or client slots,
+  also run `pnpm start` (`webui-preflight.mjs`) and, for visual/DOM checks, `pnpm shots`
+  (`probes/cdp/webui-shots.mjs`) or a focused CDP probe using `probes/cdp/cdp-driver.mjs`.
+- **Build before trusting `lib/`-consuming tests.** Composition tests, `pnpm start`, and
+  `pnpm release-smoke` read `packages/dsh-smart-assistant/lib/`; without `pnpm build` they test
+  yesterday's artifact and can go green anyway.
+- **A new gate without a red fixture is a claim, not a guard.** Introduce the regression in
+  `tests/checks/v2-gates.test.mjs`, watch it fail, then verify green.
+- **Report only what actually ran.** A blocked or skipped check is reported as blocked with its
+  reason; it never joins the green list.
+- **An environment-specific claim needs three records.** "It only fails here" is not established
+  until the exact command, the failing test name, and the platform difference are all written
+  down; with any of the three missing, treat the failure as unexplained — not environmental.
+- **Gate the commit on the gate's own verdict, not on the command having run.** Always chain checks
+  with `&&` and verify exit code 0 before committing; never let `; echo ...` mask a failing gate.
+- **One slice, one vertical cut.** Code, the test that would fail for this regression, and the
+  contract that owns the changed fact land together. A note lands in the same diff only when
+  [`notes/README.md`](../../../notes/README.md) §〇 says this change leaves a tradeoff those three
+  cannot hold.
+- **An evidence set that covers one state cannot catch a state bug.** When a claim is conditional
+  ("only when X"), the evidence must include the **complementary case** (not-X), not one more
+  instance of X.
+- **Point instrument checks at the target, not at the runner.** `webui-preflight.mjs` checks the
+  served instance through its authenticated cookie (boot graph, bundle registration, Remote
+  namespaces); it must not be pointed at a different instance or an unrelated DSH home.
+
+## Finish line
+
+`pnpm check` (`typecheck` → `test` → `verify`) is the floor for every slice. Add the extra live
+rows from [docs/testing.md](../../../docs/testing.md) that actually catch *this* regression
+(`pnpm start` / `pnpm shots` / `pnpm release-smoke` / `pnpm export-dist`), and stop there.

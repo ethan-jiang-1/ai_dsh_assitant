@@ -1,0 +1,37 @@
+# dsh-smart-assistant（V2 · 桌面个人幕僚团）
+
+基于 [DSH（DeepSeek Harness）](vendor/UPSTREAM.md) 构建的可配置桌面个人幕僚团发行版（`Option 5 + 3`）：
+
+- **原生清爽、席位可配可复制**：完整保留 DSH 原生 `ui-sidebar` 与 `ui-workspace`，1 席 = 1 原生根会话；规矩由代码硬守，席位由配置/目录驱动（默认 4 席高管示范模板，零代码改名、调整、安全克隆与扩充）。
+- **三档物理能力隔离拆散致命三要素**：
+  - `cabinet-general`（综合协调）：受控 `session_recall`、原生定时日程、按声明单跳请托；
+  - `cabinet-external`（情报外联）：物理无 Shell、无跨会话检索，纯同步读围栏隔离机密目录与凭据；
+  - `cabinet-sealed`（内密核算）：物理无外网工具、默认无通用 Shell，本地确定性算术核验。
+- **物理分层与发包自闭**：内部零 DSH 依赖纯核 `packages/cabinet-core/` 在构建期由 `tsdown` 完整自闭内联进外层包 `packages/dsh-smart-assistant/`，除 `yaml` 外零运行时 npm 依赖。
+
+## 快速开始（仓内隔离开发）
+
+```sh
+git submodule update --init
+pnpm install
+pnpm start      # 自动 prepare → setup → build → 启动隔离 dev Web → preflight 绿灯交 URL
+```
+
+## 常用验证命令
+
+```sh
+pnpm typecheck  # 纯 --noEmit（cabinet-core + dsh-smart-assistant + tests + scripts）
+pnpm build      # 双端 tsdown 构建（Node ESM+DTS 内联 cabinet-core + Browser IIFE）
+pnpm test       # 全量 Vitest
+pnpm verify     # 16 条 V2 精兵门禁
+pnpm check      # typecheck + test + verify 收尾地板
+```
+
+## 导航
+
+- 维护者入口规则：[AGENTS.md](AGENTS.md)
+- 文档总地图：[docs/README.md](docs/README.md)
+- V2 架构总览：[docs/architecture.md](docs/architecture.md)
+- 决策账本：[docs/decisions.md](docs/decisions.md)
+- 发行版使用与安装说明：[packages/dsh-smart-assistant/README.md](packages/dsh-smart-assistant/README.md) · [_dist/安装手册.md](_dist/安装手册.md)
+- 架构选型与防复犯复盘：[notes/rejected/2026-11-27-v1-pivot.md](notes/rejected/2026-11-27-v1-pivot.md)

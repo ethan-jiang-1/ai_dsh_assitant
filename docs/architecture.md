@@ -1,0 +1,53 @@
+# V2 系统架构总览（`Option 5 + 3` 可配桌面幕僚团）
+
+## 一、物理分层（Q1）
+
+仓库采用双包物理分层，严格分离纯业务逻辑与 DSH 宿主适配：
+
+```text
+packages/
+├── cabinet-core/                  # private: true；0 @deepseek-ai/* 依赖；0 示范席位硬编码
+│   └── src/
+│       ├── safety/                # SafeBoundaryFs、branded paths、严格 JSON/YAML 解析、原子写
+│       ├── verify/                # DeliverableReader（:L14-L16）、算术/引用/备忘录核验、脏源追踪与只读文档提取
+│       ├── roster/                # 声明式名册契约、乐观锁原子写、安全克隆、路径校验、6 步轮转状态机
+│       ├── brain/                 # 幂等种子、文件脑、中文 2-gram 召回、200 行 write+edit 守卫、承诺/冲突冻结与无工具巩固
+│       └── ifc/                   # 纯同步 checkHardGuard、污点与子代理继承、5 条件 WriteApprover、预算门、侧文件审计与离线 cabinet_calc
+│
+└── dsh-smart-assistant/           # 对外唯一分发包名（0.2.0）；构建期 tsdown 内联 cabinet-core
+    ├── cordis.patch.yml           # 通用 cabinet-host + Web 专有 cabinet-roster + 3 档物理预设
+    ├── tsdown.node.config.ts      # Node ESM + .d.ts 内联 cabinet-core（dts.resolve）
+    ├── tsdown.config.ts           # Browser classic-script IIFE（lib/client/index.js）
+    ├── presets/assistant/skills/  # 12 项高管通用英文策展技能
+    ├── seeds/default-showcase/    # 开箱 4 席高管示范模板（幂等种子，不覆盖用户修改）
+    └── src/
+        ├── index.ts               # 通用宿主入口 cabinet-host（Web + Headless 皆可激活）
+        ├── roster.ts              # Web 专有入口 cabinet-roster（Headless overlay 显式禁用）
+        ├── host/                  # 薄宿主适配（service / ifc-hooks / brain-hooks / verify-tool / roster-bridge / cabinet-routes）
+        └── client/                # 极薄原生槽位客户端（<1,000 行，保留原生 ui-sidebar / ui-workspace 与两阶段右栏阅读器）
+```
+
+**发包自闭契约**：
+- `packages/cabinet-core/` 标记 `private: true`，仅作为 `packages/dsh-smart-assistant/` 的 `devDependencies: { "cabinet-core": "workspace:*" }`；
+- `pnpm build` 通过 `tsdown.node.config.ts`（`dts: { resolve: ['cabinet-core'] }` + `deps.alwaysBundle: ['cabinet-core']`）将纯核代码与类型声明完整内联进 `packages/dsh-smart-assistant/lib/`；
+- `pnpm typecheck` 仅做纯 `--noEmit` 类型检查，绝不覆盖污染 `lib/`；
+- Gate 7 以双端 `tsdown` scratch 字节比对保证 `lib/` 与 `src/` 一致，Gate 12 扫描 `lib/**/*.{js,mjs,d.ts,d.mts}` 确保零残留 `cabinet-core` 导入说明符。
+
+## 二、DSH 组合面与三档隔离
+
+组合由 [`packages/dsh-smart-assistant/cordis.patch.yml`](../packages/dsh-smart-assistant/cordis.patch.yml) 声明：
+
+1. **宿主拆行保活 Headless**：
+   - `cabinet-host`（裸包名 `dsh-smart-assistant`，同时承载浏览器客户端半场）：Web 与 Headless 均独立激活；
+   - `cabinet-roster`（`dsh-smart-assistant/roster`）：依赖 `sessionController` / `workspaceRegistry` / `schedule`（并按 `connection` 挂载认证 `/api/cabinet.*` 路由），仅 Web 激活，由 [`tools/dev/overlays/profile-patch-headless.yml`](../tools/dev/overlays/profile-patch-headless.yml) 显式 `disabled: true`。
+2. **三档物理能力预设**（详规见 [contracts/presets.md](contracts/presets.md)）：
+   - `cabinet-general`（默认）：综合协调，具备 `tool-fs`、`tool-fs-search`、`tool-schedule`、`tool-ask-user`、`tool-todo`、`tool-present` 及宿主注入的 `session_recall` / `cabinet_ask`（仅 `canDispatch: true`）；
+   - `cabinet-external`：外部调研，具备 `tool-web` 与只读 `read_document`，**物理无 `tool-bash`/`tool-pwsh`/`tool-session-query`**；
+   - `cabinet-sealed`：内密核算，**物理无 `tool-web`/浏览器/通用 Shell**，配离线 `node:vm` `cabinet_calc` 与 `read_document` / `verify_deliverable`。
+3. **放还原生界面**：绝不禁用原生 `ui-sidebar`（Gate 3 硬守）；每席对应 1 个原生 DSH 根会话，保留原生未读蓝点、待审批橙点、定时时钟标与全文检索。
+
+## 三、外部依赖边界
+
+- 唯一钉住外部源码：[`vendor/dsh/`](../vendor/UPSTREAM.md)（`dsh-v0.2.1-rc.5`，只读 submodule）；
+- 核心运行期唯一 npm 依赖：`yaml`；全部 `@deepseek-ai/*` 走 `peerDependencies`；
+- 浏览器扩展、语音、可视化与提示音等一律作为独立可选插件外挂，绝不写入核心 `cordis.patch.yml`（Gate 8 硬守）。

@@ -1,0 +1,22 @@
+# 三档能力预设与外挂边界契约（V2）
+
+> 组合真源：[`packages/dsh-smart-assistant/cordis.patch.yml`](../../packages/dsh-smart-assistant/cordis.patch.yml)，由 Gate 4 与 Gate 8 机械强制。
+
+## 一、三档物理隔离矩阵
+
+| 能力面 | `cabinet-general`（综合协调） | `cabinet-external`（情报外联） | `cabinet-sealed`（内密核算） |
+|---|---|---|---|
+| `tool-fs` + `tool-fs-search` | 有（受 `checkHardGuard` 约束） | 有（严锁授权与非机密路径） | 有（仅授权目录与交付区） |
+| `tool-web`（公网检索/抓取） | 无 | **有** | **物理无** |
+| `tool-bash` / `tool-pwsh` | 无 | **物理无** | **默认物理无**（仅离线 `cabinet_calc`） |
+| `tool-schedule` | **有** | 无 | 无 |
+| `session_recall`（基于内置 `ctx.sessionQuery`） | **有**（宿主注册，外源自动打污点） | **物理无** | **物理无** |
+| `cabinet_ask`（按 `canDispatch` 单跳请托） | 按席位声明动态挂载 | 无 | 无 |
+| `tool-subagent` | `spawn`（禁配 `agentPreset`） | `spawn`（禁配 `agentPreset`） | `spawn`（禁配 `agentPreset`） |
+| `tool-working-directory` | 全局禁用 | 全局禁用 | 全局禁用 |
+
+## 二、核心闭包与可选外挂红线
+
+1. **核心零非闭包实验包**：`cordis.patch.yml` 仅允许引用 `vendor/dsh` `base` / `web-app` 发布闭包内自带插件，严禁写入 `@deepseek-ai/dsh-tool-session-query`、`browser-use`、`voice-input-bundle`、`directory-picker` 或把 `office-to-pdf` 冒充工具写进预设 `plugins:`（Gate 8 硬守）。
+2. **可选浏览器扩展**：独立 overlay 成对挂载 `@deepseek-ai/dsh-browser-use` + `@deepseek-ai/dsh-experimental-browser-use-playwright-mcp` 于 `isolate: { browserUse: true }` 组内，硬锁 `mode: 'launch'`（`--isolated` 空白实例），严禁 `attach` 日用 Chrome。
+3. **Host 拆行与 Headless 兼容**：Web 专有行 `cabinet-roster` 由 [`tools/dev/overlays/profile-patch-headless.yml`](../../tools/dev/overlays/profile-patch-headless.yml) 显式 `disabled: true`，保证 `dev-task` 无 pending 启动。

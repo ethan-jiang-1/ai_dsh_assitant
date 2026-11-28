@@ -1,0 +1,23 @@
+# 日常开发环、构建管线与入库边界（V2）
+
+## 一、构建与类型检查彻底解耦
+
+- **`pnpm typecheck`（纯 `--noEmit`）**：依次检查 `packages/cabinet-core`、`packages/dsh-smart-assistant`、`tsconfig.test.json` 与 `tsconfig.scripts.json`，**绝不向 `lib/` 发射或覆盖文件**。
+- **`pnpm build`（双端 `tsdown`）**：
+  1. Node 端（[`packages/dsh-smart-assistant/tsdown.node.config.ts`](../../packages/dsh-smart-assistant/tsdown.node.config.ts)）：打包 `src/index.ts` 与 `src/roster.ts`，通过 `deps.alwaysBundle: ['cabinet-core']` 与 `dts: { resolve: ['cabinet-core'] }` 将纯核代码与 `.d.ts` 完整内联进 `lib/`；
+  2. Browser 端（[`packages/dsh-smart-assistant/tsdown.config.ts`](../../packages/dsh-smart-assistant/tsdown.config.ts)）：将 `src/client/index.ts` 打为单文件 classic-script IIFE `lib/client/index.js`（零 sourcemap）。
+- **新鲜度门禁（Gate 7）**：[`checks/gates/build-freshness.mjs`](../../checks/gates/build-freshness.mjs) 将双端 `tsdown` 重建到 `runtime/tmp/verify-bundle/` 并与 `lib/` 逐字节比对。
+
+## 二、两个 tsconfig 解析入口
+
+- 编译期手维护：[`tsconfig.base.json`](../../tsconfig.base.json)（只列直接 import 的 `@deepseek-ai/*`）；
+- 运行期自动生成：[`tsconfig.tsx.json`](../../tsconfig.tsx.json)（由 `pnpm gen-paths` 从 `vendor/dsh` 生成，供 `tsx` 源码启动与 Vitest 复用）。
+
+## 三、Dev Overlay（profile 用户层零写入）
+
+`tools/dev/setup.sh` 从 [`tools/dev/overlays/profile-patch-dev.yml`](../../tools/dev/overlays/profile-patch-dev.yml) 与 [`tools/dev/overlays/profile-patch-headless.yml`](../../tools/dev/overlays/profile-patch-headless.yml) 生成 `$DSH_HOME/dev-overlay-<profile>.yml`，由 `tools/dev/dsh.mjs` 以 `--patch` 注入，不污染 profile 用户层。
+
+## 四、入库边界
+
+- **入库**：源码、测试、门禁、现态文档、`_dist/安装手册.md`、`tsconfig.tsx.json`（受 Gate 6 新鲜度守护）；
+- **永不入库（`.gitignore`）**：`packages/dsh-smart-assistant/lib/`、`runtime/`、`node_modules/`、`.env.local`、`_dist/*.tgz`、`*.tsbuildinfo`。
