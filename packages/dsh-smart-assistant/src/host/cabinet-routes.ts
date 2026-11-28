@@ -68,13 +68,35 @@ function parseAuthorizedDirs(raw: unknown, userHome: string): readonly Authorize
   return out
 }
 
+function countFactBullets(markdown: string): number {
+  let inFacts = false
+  let count = 0
+  for (const raw of markdown.split('\n')) {
+    const line = raw.trim()
+    if (/^#{1,4}\s+/u.test(line)) {
+      const h = line.replace(/^#{1,4}\s+/u, '').toLowerCase()
+      inFacts = h.includes('事实') || h.includes('fact')
+      continue
+    }
+    if (inFacts && /^(?:[-*+]|\d+\.)\s+/u.test(line)) count += 1
+  }
+  return count
+}
+
 function listDeliverableBundles(
   deskDir: string,
+  seats: readonly SeatSpec[],
   ctx?: Context,
-): readonly { readonly dir: string; readonly title: string; readonly files: readonly string[]; readonly updatedAt: string }[] {
+): readonly {
+  readonly dir: string; readonly title: string; readonly files: readonly string[]; readonly updatedAt: string
+  readonly verified: boolean; readonly factCount: number; readonly authorSeatId?: string; readonly authorLabel?: string
+}[] {
   const root = join(deskDir, DELIVERABLES_ROOT)
   if (!existsSync(root)) return []
-  const items: { readonly dir: string; readonly title: string; readonly files: readonly string[]; readonly updatedAt: string; readonly mtimeMs: number }[] = []
+  const items: {
+    readonly dir: string; readonly title: string; readonly files: readonly string[]; readonly updatedAt: string
+    readonly verified: boolean; readonly factCount: number; readonly authorSeatId?: string; readonly authorLabel?: string; readonly mtimeMs: number
+  }[] = []
   try {
     for (const entry of readdirSync(root, { withFileTypes: true })) {
       if (!entry.isDirectory() || entry.name.startsWith('.')) continue
@@ -84,11 +106,20 @@ function listDeliverableBundles(
       const full = join(root, entry.name)
       const st = statSync(full)
       const heading = /^#\s+(.+)$/mu.exec(bundle.primaryContent)?.[1]?.trim()
+      const verify = parseDeliverableVerification(deskDir, dirRel, bundle.files)
+      const matchedById = verify?.authorSeatId ? seats.find(s => s.id === verify.authorSeatId) : undefined
+      const matchedByLabel = verify?.authorLabel ? seats.find(s => s.displayName === verify.authorLabel) : undefined
+      const authorSeatId = matchedById?.id ?? matchedByLabel?.id ?? verify?.authorSeatId
+      const authorLabel = verify?.authorLabel ?? matchedById?.displayName
       items.push({
         dir: dirRel,
         title: heading ?? entry.name,
         files: bundle.files,
         updatedAt: st.mtime.toISOString(),
+        verified: verify !== undefined,
+        factCount: countFactBullets(bundle.primaryContent || bundle.readmeContent || ''),
+        ...(authorSeatId ? { authorSeatId } : {}),
+        ...(authorLabel ? { authorLabel } : {}),
         mtimeMs: st.mtimeMs,
       })
     }
@@ -96,7 +127,7 @@ function listDeliverableBundles(
     ctx?.logger.warn(`cabinet-roster: failed to list deliverables under ${root}: ${err instanceof Error ? err.message : String(err)}`)
     return []
   }
-  return items.sort((a, b) => b.mtimeMs - a.mtimeMs).map(({ dir, title, files, updatedAt }) => ({ dir, title, files, updatedAt }))
+  return items.sort((a, b) => b.mtimeMs - a.mtimeMs).map(({ mtimeMs: _m, ...rest }) => rest)
 }
 
 function resolveEditableBrainPath(host: CabinetHostService, key: string): string | undefined {
@@ -116,7 +147,7 @@ async function handleGetState(ctx: Context, host: CabinetHostService, roster: Ca
   const loadedConflicts = loadConflicts(host.dataDir)
   const conflicts = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
   const auditTail = readIfcAuditEntries(host.dataDir, 40)
-  const deliverables = listDeliverableBundles(host.deskDir, ctx)
+  const deliverables = listDeliverableBundles(host.deskDir, manifest.seats, ctx)
 
   const schedulesBySeat: Record<string, readonly { readonly id: string; readonly title: string; readonly scheduledAt?: string; readonly kind?: string }[]> = {}
   const schedSvc = ctx.get('schedule')
@@ -386,19 +417,25 @@ interface DeliverableVerifyRow {
 }
 
 function parseDeliverableVerification(
-  host: CabinetHostService,
+  deskDir: string,
   dir: string,
   files: readonly string[],
-): { readonly header?: string; readonly rows: readonly DeliverableVerifyRow[] } | undefined {
+): { readonly header?: string; readonly rows: readonly DeliverableVerifyRow[]; readonly authorSeatId?: string; readonly authorLabel?: string } | undefined {
   const verifyFile = files.find(f => /^verif(?:y|ication)\.json$/iu.test(f))
   if (verifyFile === undefined) return undefined
-  const raw = readDeliverableFile(host.deskDir, dir, verifyFile)
+  const raw = readDeliverableFile(deskDir, dir, verifyFile)
   if (!raw.ok) return undefined
   let parsed: unknown
   try { parsed = JSON.parse(raw.content) } catch { return undefined }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
   const rec = parsed as Record<string, unknown>
   const header = typeof rec.summary === 'string' && rec.summary.trim() !== '' ? rec.summary.trim() : undefined
+  const authorSeatId = typeof rec.authorSeatId === 'string' && rec.authorSeatId.trim() !== ''
+    ? rec.authorSeatId.trim()
+    : (typeof rec.seatId === 'string' && rec.seatId.trim() !== '' ? rec.seatId.trim() : undefined)
+  const authorLabel = typeof rec.authorLabel === 'string' && rec.authorLabel.trim() !== ''
+    ? rec.authorLabel.trim()
+    : (typeof rec.author === 'string' && rec.author.trim() !== '' ? rec.author.trim() : undefined)
   const rows: DeliverableVerifyRow[] = []
   if (Array.isArray(rec.checks)) {
     for (const item of rec.checks) {
@@ -424,7 +461,12 @@ function parseDeliverableVerification(
       }
     }
   }
-  return rows.length === 0 ? undefined : { ...(header === undefined ? {} : { header }), rows }
+  return rows.length === 0 ? undefined : {
+    ...(header === undefined ? {} : { header }),
+    rows,
+    ...(authorSeatId === undefined ? {} : { authorSeatId }),
+    ...(authorLabel === undefined ? {} : { authorLabel }),
+  }
 }
 
 function handleDeliverable(host: CabinetHostService, request: Request): Response {
@@ -433,12 +475,12 @@ function handleDeliverable(host: CabinetHostService, request: Request): Response
   if (!bundle.ok) return jsonRes(bundle, 404)
   const scriptFile = bundle.files.find(f => /\.(?:mjs|js|ts|py|sh)$/iu.test(f))
   const scriptView = scriptFile === undefined ? undefined : readDeliverableFile(host.deskDir, dir, scriptFile)
-  const verification = parseDeliverableVerification(host, dir, bundle.files)
+  const verification = parseDeliverableVerification(host.deskDir, dir, bundle.files)
   return jsonRes({
     ok: true,
     bundle,
     ...(scriptView !== undefined && scriptView.ok ? { scriptFile, scriptContent: scriptView.content } : {}),
-    ...(verification !== undefined ? { verification } : {}),
+    ...(verification !== undefined ? { verification: { ...(verification.header ? { header: verification.header } : {}), rows: verification.rows } } : {}),
   })
 }
 

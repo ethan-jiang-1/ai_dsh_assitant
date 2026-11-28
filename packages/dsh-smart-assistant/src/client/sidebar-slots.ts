@@ -66,6 +66,22 @@ export function createRotateMenuItem(
   }
 }
 
+export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore): () => ReturnType<typeof ce> | null {
+  return function CabinetHeroSeat() {
+    const lang = useProductLang()
+    const { useEffect, useState } = reactSurface()
+    const state = useCabinetState(store)
+    const [sid, setSid] = useState<string | undefined>(() => ctx.sidebarRight?.mounted?.getSnapshot())
+    useEffect(() => { const m = ctx.sidebarRight?.mounted; setSid(m?.getSnapshot()); return m?.subscribe?.(() => setSid(m.getSnapshot())) }, [ctx.sidebarRight?.mounted])
+    const seat = sid ? findSeatBySession(state, sid) : undefined
+    if (seat === undefined || seat.disabled === true) return null
+    return ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-seat', title: seat.roleSummary },
+      ce('span', { className: 'dsha-seat-dot', style: { background: seat.color || 'var(--dsha-accent)' } }, (seat.badge || seat.displayName.slice(0, 1)).slice(0, 2)),
+      ce('strong', undefined, seat.displayName),
+      ce('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-secondary)' } }, clearanceLabel(seat.clearance, lang)))
+  }
+}
+
 export function registerSidebarSlots(ctx: ClientContext, store: CabinetClientStore): void {
   const slots = ctx.slots
   if (slots === undefined) return
@@ -75,6 +91,7 @@ export function registerSidebarSlots(ctx: ClientContext, store: CabinetClientSto
       slots.inject('sidebar.session.row.leading', () => slots.register({ name: 'sidebar.session.row.leading', id: 'dsh-smart-assistant.seat-leading', order: 10 }, createSeatLeading(store) as never)),
       slots.inject('sidebar.session.row.hover', () => slots.register({ name: 'sidebar.session.row.hover', id: 'dsh-smart-assistant.seat-hover', order: 10 }, createSeatHover(store) as never)),
       slots.inject('sidebar.workspaces.session.menu.item', () => slots.register({ name: 'sidebar.workspaces.session.menu.item', id: 'dsh-smart-assistant.rotate-seat', order: 350 }, createRotateMenuItem(store, openSession) as never)),
+      slots.inject('conversation.hero.options', () => slots.register({ name: 'conversation.hero.options', id: 'dsh-smart-assistant.hero-seat', order: 10 }, createHeroSeatChip(ctx, store) as never)),
     ]
     return () => { for (const d of disposers) if (typeof d === 'function') (d as () => void)() }
   }, 'cabinet-client: sidebar slots')

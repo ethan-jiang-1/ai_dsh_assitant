@@ -101,8 +101,12 @@ function makeMockFetch() {
     deliverables: [{
       dir: 'deliverables/q3-review',
       title: 'Q3 经营复核',
-      files: ['memo.md', 'calc.mjs'],
+      files: ['memo.md', 'calc.mjs', 'verify.json'],
       updatedAt: '2026-11-28T09:30:00.000Z',
+      verified: true,
+      factCount: 1,
+      authorSeatId: 'advisor-beta',
+      authorLabel: '数据幕僚',
     }],
     schedulesBySeat: {
       'advisor-alpha': [{ id: 'sch-1', title: '每日晨报', scheduledAt: '2026-11-29T08:00:00Z', kind: 'cron' }],
@@ -119,12 +123,19 @@ function makeMockFetch() {
       return Response.json({ ok: true, outcome: { newSessionId: 'sess-alpha-v2', migratedScheduleCount: 1 } })
     }
     if (input.startsWith('api/cabinet.desk')) {
-      if ((body as { deskDir?: string } | undefined)?.deskDir === '~/.ssh') {
+      const target = (body as { deskDir?: string } | undefined)?.deskDir
+      if (target === '~/.ssh') {
         return Response.json({ ok: false, errorCode: 'forbidden_root', error: 'forbidden ssh', warnings: [] })
+      }
+      if (target === '/tmp/warn-repo') {
+        return Response.json({ ok: true, warnings: ['contains AGENTS.md'], warningCodes: ['agents_md'] })
       }
       return Response.json({ ok: true, warnings: [] })
     }
-    if (input.startsWith('api/cabinet.file') && method === 'GET') return Response.json({ ok: true, key: 'USER.md', content: '# Principal\n' })
+    if (input.startsWith('api/cabinet.file') && method === 'GET') {
+      const key = new URL(input, 'http://localhost').searchParams.get('key')
+      return Response.json({ ok: true, key, content: key?.endsWith('MEMORY.md') ? '# Mem\n- item 1\n' : '# Principal\n' })
+    }
     if (input.startsWith('api/cabinet.file') && method === 'POST') return Response.json({ ok: true, key: 'USER.md' })
     if (input.startsWith('api/cabinet.conflict')) return Response.json({ ok: true, conflicts: [] })
     if (input.startsWith('api/cabinet.deliverable')) {
@@ -207,9 +218,40 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(calls.some(c => c.url === 'api/cabinet.seat' && (c.body as { action?: string }).action === 'rotate')).toBe(true)
     expect(openedSessions).toEqual(['sess-alpha-v2'])
     m3.unmount()
+    // 4. Blank session hero seat chip slot is registered
+    const heroComp = registered.get('conversation.hero.options:dsh-smart-assistant.hero-seat')!.comp as () => React.ReactElement | null
+    expect(heroComp).toBeDefined()
   })
 
-  it('mounts Cabinet panel with pickDirectory -> listDirectory fallback, conflicts UI, audit trail, and P1-2 two-step reader handoff', async () => {
+  it('renders hero seat chip for bound session and null for unbound session', () => {
+    const store = new CabinetClientStore(makeMockFetch().fetchFn)
+    return store.refresh().then(() => {
+      const registered = new Map<string, { comp: (props: never) => React.ReactElement | null }>()
+      let currentSid: string | undefined = 'sess-beta'
+      const ctx: ClientContext = {
+        root: {},
+        effect: (install) => install(),
+        slots: {
+          inject: (_name, contribute) => contribute(),
+          register: (decl, comp) => { registered.set(`${decl.name}:${String(decl.id ?? decl.key ?? '')}`, { comp: comp as never }); return () => {} },
+        },
+        sidebarRight: { mounted: { getSnapshot: () => currentSid }, openTab: () => {} },
+      }
+      registerSidebarSlots(ctx, store)
+      const heroComp = registered.get('conversation.hero.options:dsh-smart-assistant.hero-seat')!.comp as () => React.ReactElement | null
+      const mSeat = mount(React.createElement(heroComp))
+      expect(mSeat.el.querySelector('[data-testid="dsha-hero-seat"]')?.textContent).toContain('数据幕僚')
+      expect(mSeat.el.querySelector('[data-testid="dsha-hero-seat"]')?.textContent).toContain('机密级')
+      mSeat.unmount()
+
+      currentSid = 'sess-unbound'
+      const mOther = mount(React.createElement(heroComp))
+      expect(mOther.el.textContent).toBe('')
+      mOther.unmount()
+    })
+  })
+
+  it('mounts Cabinet panel with pickDirectory null/reject -> listDirectory fallback, notice tiers, clone diff, line counter, conflicts UI, audit trail, and P1-2 author handoff', async () => {
     const { fetchFn, calls } = makeMockFetch()
     const store = new CabinetClientStore(fetchFn)
     await store.refresh()
@@ -265,47 +307,83 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(cardAlpha.textContent).toContain('发起首轮对话')
     expect(cardAlpha.textContent).not.toContain('0 sched')
 
-    // Native pickDirectory fails -> degrades to listDirectory browser
+    // Native pickDirectory returning null (canceled) also degrades to listDirectory browser
+    ;(ctx.uiWorkspace!.pickDirectory as ReturnType<typeof vi.fn>).mockResolvedValueOnce(null)
     const pickBtn = m.el.querySelector('[data-testid="dsha-desk-pick"]') as HTMLButtonElement
     await act(async () => { pickBtn.click(); await Promise.resolve(); await Promise.resolve() })
     expect(m.el.querySelector('[data-testid="dsha-dir-browser"]')?.textContent).toContain('DesktopDesk')
 
-    // P1-2 & P1-3: Validate desk notice renders localized Chinese text, dismisses via ×, and clears on tab switch
+    // Left sidebar icon shows pending conflict badge
+    const IconComp = registered.get(`sidebar.panellist:${CABINET_PANEL_ID}`)! as (p: { size?: number }) => React.ReactElement
+    const mIcon = mount(React.createElement(IconComp, { size: 16 }))
+    expect(mIcon.el.querySelector('[data-testid="dsha-nav-conflict-badge"]')?.textContent).toBe('1')
+    mIcon.unmount()
+
+    // P1-2 & P1-3: Validate desk notice renders localized Chinese text, warns cleanly without "通过", and clears on tab switch
     const deskIn = m.el.querySelector('[data-testid="dsha-desk-input"]') as HTMLInputElement
     const valBtn = [...m.el.querySelectorAll('button')].find(b => b.textContent === '校验') as HTMLButtonElement
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(deskIn, '/tmp/warn-repo')
+      deskIn.dispatchEvent(new Event('input', { bubbles: true }))
+      await Promise.resolve()
+    })
+    await act(async () => { valBtn.click(); await Promise.resolve(); await Promise.resolve() })
+    const warnNotice = m.el.querySelector('[data-testid="dsha-cab-notice"]')
+    expect(warnNotice?.className).toContain('warn')
+    expect(warnNotice?.textContent).toContain('AGENTS.md')
+    expect(warnNotice?.textContent).not.toContain('路径校验通过')
+
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(deskIn, '~/.ssh')
       deskIn.dispatchEvent(new Event('input', { bubbles: true }))
       await Promise.resolve()
     })
     await act(async () => { valBtn.click(); await Promise.resolve(); await Promise.resolve() })
+    expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.className).toContain('err')
     expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.textContent).toContain('禁止将系统凭据')
     expect(m.el.querySelector('[data-testid="dsha-cab-notice-close"]')).not.toBeNull()
 
-    // Switch to Files & Conflicts tab: stale notice cleared + untrusted conflict shows Chinese badge
+    // Clone form renders inherit vs strip preview
+    const cloneBtn = [...cardAlpha.querySelectorAll('button')].find(b => b.textContent === '克隆') as HTMLButtonElement
+    await act(async () => { cloneBtn.click(); await Promise.resolve() })
+    expect(m.el.querySelector('[data-testid="dsha-seat-form"]')?.textContent).toContain('克隆继承项')
+    expect(m.el.querySelector('[data-testid="dsha-seat-form"]')?.textContent).toContain('强制剥离项')
+
+    // Switch to Files & Conflicts tab: stale notice cleared, MEMORY.md shows live line count, conflict shows source seat
     const brainTab = m.el.querySelector('[data-testid="dsha-cab-tab-brain"]') as HTMLButtonElement
-    await act(async () => { brainTab.click(); await Promise.resolve() })
+    await act(async () => { brainTab.click(); await Promise.resolve(); await Promise.resolve() })
     expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')).toBeNull()
+    const fileSel = m.el.querySelector('[data-testid="dsha-file-select"]') as HTMLSelectElement
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(fileSel, 'shared/MEMORY.md')
+      fileSel.dispatchEvent(new Event('change', { bubbles: true }))
+      await Promise.resolve(); await Promise.resolve()
+    })
+    expect(m.el.querySelector('[data-testid="dsha-mem-line-count"]')?.textContent).toContain('/ 200')
     expect(m.el.querySelector('[data-testid="dsha-conflict-cfl-1"]')?.textContent).toContain('毛利率目标 38%')
+    expect(m.el.querySelector('[data-testid="dsha-conflict-cfl-1"]')?.textContent).toContain('战略幕僚')
     expect(m.el.querySelector('[data-testid="dsha-conflict-cfl-1"]')?.textContent).toContain('外部/不可信来源')
 
-    // Switch to Audit tab
+    // Switch to Audit tab: includes table headers
     const auditTab = m.el.querySelector('[data-testid="dsha-cab-tab-audit"]') as HTMLButtonElement
     await act(async () => { auditTab.click(); await Promise.resolve() })
+    expect(m.el.querySelector('thead')?.textContent).toContain('详情')
     expect(m.el.textContent).toContain('sealed tier blocks external network')
 
-    // Switch to Deliverables tab and trigger P1-2 two-step open (openSession -> openTab)
+    // Switch to Deliverables tab and trigger P1-2 two-step open matching deliverable author seat (advisor-beta -> sess-beta)
     const delivTab = m.el.querySelector('[data-testid="dsha-cab-tab-deliverables"]') as HTMLButtonElement
     await act(async () => { delivTab.click(); await Promise.resolve() })
+    expect(m.el.querySelector('[data-testid="dsha-deliv-deliverables/q3-review"]')?.textContent).toContain('已机械复核')
     const inspectBtn = m.el.querySelector('[data-testid="dsha-deliv-deliverables/q3-review"] button') as HTMLButtonElement
     await act(async () => {
       inspectBtn.click()
       await new Promise(resolve => setTimeout(resolve, 40))
     })
-    expect(mountedSession).toBe('sess-alpha')
+    expect(mountedSession).toBe('sess-beta')
     expect(openedRightTabs).toHaveLength(1)
     expect(openedRightTabs[0]?.kind).toBe(CABINET_READER_KIND)
-    expect((openedRightTabs[0]?.params as { dir: string }).dir).toBe('deliverables/q3-review')
+    expect((openedRightTabs[0]?.params as { dir: string; authorLabel?: string }).dir).toBe('deliverables/q3-review')
+    expect((openedRightTabs[0]?.params as { authorLabel?: string }).authorLabel).toBe('数据幕僚')
     m.unmount()
 
     // Test right-sidebar ReaderTab body directly with narrow dual-tab switch
@@ -355,7 +433,7 @@ describe('Phase 3 native desktop UI slots', () => {
     }, store)
     expect(selectedPanels).toEqual([CABINET_PANEL_ID])
 
-    // Verify wide mode renders both summary and evidence simultaneously without hiding behind tabs
+    // Verify wide mode renders two-column layout without redundant Close button
     const mWide = mount(React.createElement(SourceLinkedReader, {
       wide: true,
       reader: {
@@ -367,8 +445,12 @@ describe('Phase 3 native desktop UI slots', () => {
         scriptLines: [],
         sourceLines: [{ lineNo: 2, text: 'net,1300', highlight: true }],
         onSelectFact: () => {},
+        onClose: () => {},
       },
     }))
+    expect(mWide.el.querySelector('[data-testid="dsha-source-linked-reader"]')?.className).toContain('dsha-reader-wide')
+    expect(mWide.el.querySelectorAll('.dsha-reader-col')).toHaveLength(2)
+    expect([...mWide.el.querySelectorAll('button')].some(b => b.textContent === '关闭' || b.textContent === 'Close')).toBe(false)
     expect(mWide.el.querySelector('[data-testid="dsha-reader-tab-summary"]')).toBeNull()
     expect(mWide.el.querySelector('[data-testid="dsha-reader-fact-f0"]')).not.toBeNull()
     expect(mWide.el.querySelector('[data-testid="dsha-reader-src-code"]')).not.toBeNull()

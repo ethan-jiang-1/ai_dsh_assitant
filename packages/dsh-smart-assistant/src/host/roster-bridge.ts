@@ -161,6 +161,30 @@ export class CabinetRosterService extends Service {
         manifest.revision,
       )
     }
+    await this.pruneStaleCabinetWorkspaces(String(ws.id))
+  }
+
+  private async pruneStaleCabinetWorkspaces(keepWorkspaceId: string): Promise<void> {
+    const wsReg = this.ctx.workspaceRegistry as unknown as {
+      list?: () => readonly { readonly id: unknown; readonly title?: string; readonly sessionIds?: readonly unknown[] }[]
+      delete?: (id: never) => Promise<boolean>
+      archivedSessionIds?: readonly unknown[]
+    }
+    if (typeof wsReg.list !== 'function' || typeof wsReg.delete !== 'function') return
+    const archived = new Set((wsReg.archivedSessionIds ?? []).map(String))
+    const activeSeatSids = new Set(
+      this.ctx.cabinetHost.getManifest().seats
+        .filter(s => s.disabled !== true && s.currentSessionId !== undefined)
+        .map(s => s.currentSessionId!),
+    )
+    for (const ws of wsReg.list()) {
+      const wsId = String(ws.id)
+      if (wsId === keepWorkspaceId || ws.title !== '高管幕僚台') continue
+      const sids = (ws.sessionIds ?? []).map(String)
+      if (!sids.some(sid => activeSeatSids.has(sid)) && sids.every(sid => archived.has(sid))) {
+        await wsReg.delete(ws.id as never).catch(() => false)
+      }
+    }
   }
 
   /** Rotate one seat onto a fresh native root session (or relocate it to a new clean deskDir). */
@@ -250,6 +274,8 @@ export class CabinetRosterService extends Service {
       if (seat.disabled === true) continue
       outcomes.push(await this.rotateSeat(seat.id, newDeskDir))
     }
+    const ws = await this.ctx.workspaceRegistry.create(host.deskDir, '高管幕僚台')
+    await this.pruneStaleCabinetWorkspaces(String(ws.id))
     return outcomes
   }
 

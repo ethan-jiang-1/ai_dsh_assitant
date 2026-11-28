@@ -3,7 +3,7 @@ import type { CabinetManifest, DeliverableBundleView, DeliverableFileView, IfcAu
 import { reactSurface } from './chrome/runtime'
 
 export interface CabinetScheduleSummary { readonly id: string; readonly title: string; readonly scheduledAt?: string; readonly kind?: string }
-export interface CabinetDeliverableSummary { readonly dir: string; readonly title: string; readonly files: readonly string[]; readonly updatedAt: string }
+export interface CabinetDeliverableSummary { readonly dir: string; readonly title: string; readonly files: readonly string[]; readonly updatedAt: string; readonly verified?: boolean; readonly factCount?: number; readonly authorSeatId?: string; readonly authorLabel?: string }
 export interface CabinetVerificationPayload { readonly header?: string; readonly rows: readonly { readonly label: string; readonly value: string; readonly ok?: boolean }[] }
 export interface CabinetStateSnapshot {
   readonly ready: boolean; readonly loading: boolean; readonly error?: string | undefined
@@ -12,6 +12,7 @@ export interface CabinetStateSnapshot {
   readonly deliverables: readonly CabinetDeliverableSummary[]
   readonly schedulesBySeat: Readonly<Record<string, readonly CabinetScheduleSummary[]>>
   readonly seatBlankById?: Readonly<Record<string, boolean>>
+  readonly relocatedAt?: number
 }
 
 const EMPTY_STATE: CabinetStateSnapshot = {
@@ -56,7 +57,7 @@ export class CabinetClientStore {
   async deskOp(payload: { readonly action: 'validate' | 'relocate'; readonly deskDir: string }): Promise<{ readonly ok: boolean; readonly error?: string; readonly errorCode?: string; readonly warnings?: readonly string[]; readonly warningCodes?: readonly string[]; readonly deskDir?: string }> {
     const res = await this.fetchFn('api/cabinet.desk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
     const data = await res.json() as { ok: boolean; error?: string; errorCode?: string; warnings?: readonly string[]; warningCodes?: readonly string[]; deskDir?: string }
-    if (payload.action === 'relocate' && data.ok) await this.refresh()
+    if (payload.action === 'relocate' && data.ok) { await this.refresh(); this.publish({ ...this.snapshot, relocatedAt: Date.now() }) }
     return data
   }
   readFile(key: string): Promise<{ readonly key: string; readonly content: string }> {

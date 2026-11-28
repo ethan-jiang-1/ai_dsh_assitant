@@ -46,7 +46,7 @@ async function setupRoutesHarness() {
   writeFileSync(join(deskDir, 'deliverables', '2026-q3-brief', 'local-q3.csv'), 'k,v\na,100\nb,200\nc,300\n', 'utf8')
   writeFileSync(
     join(deskDir, 'deliverables', '2026-q3-brief', 'verify.json'),
-    JSON.stringify({ summary: '2/2 算术核验通过', checks: [{ label: '营收合计', value: '¥1,300 万', ok: true }] }),
+    JSON.stringify({ summary: '2/2 算术核验通过', authorSeatId: 'finance', author: '财务与数据官', checks: [{ label: '营收合计', value: '¥1,300 万', ok: true }] }),
     'utf8',
   )
 
@@ -147,7 +147,15 @@ describe('authenticated /api/cabinet.* host routes', () => {
       const st = await h.call('/api/cabinet.state')
       expect(st.status).toBe(200)
       expect(st.json.ok).toBe(true)
-      expect((st.json.deliverables as unknown[]).length).toBe(1)
+      const delivs = st.json.deliverables as Array<Record<string, unknown>>
+      expect(delivs).toHaveLength(1)
+      expect(delivs[0]).toMatchObject({
+        dir: 'deliverables/2026-q3-brief',
+        verified: true,
+        factCount: 1,
+        authorSeatId: 'finance',
+        authorLabel: '财务与数据官',
+      })
       expect((st.json.auditTail as unknown[]).length).toBe(1)
       expect((st.json.schedulesBySeat as Record<string, unknown[]>)[firstSeat.id]).toHaveLength(1)
       const blanks = st.json.seatBlankById as Record<string, boolean>

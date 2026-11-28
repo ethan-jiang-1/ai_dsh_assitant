@@ -260,19 +260,33 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     const archived: string[] = []
     const schedules = new Map<string, Array<{ id: string; kind: string; title: string; prompt: string; [k: string]: unknown }>>()
 
+    const workspaces = new Map<string, { id: string; path: string; title: string; sessionIds: string[] }>()
+    const deletedWorkspaces: string[] = []
     ctx.provide('tools', { guard: () => () => {} } as never)
     ctx.provide('agents', { list: () => liveAgents } as never)
     ctx.provide('systemPrompt', { section: () => () => {} } as never)
     ctx.provide('workspaceRegistry', {
       archivedSessionIds: archived,
-      create: async (dir: string) => ({ id: `ws-${dir}`, path: dir }),
+      list: () => [...workspaces.values()],
+      delete: async (id: string) => {
+        deletedWorkspaces.push(String(id))
+        return workspaces.delete(String(id))
+      },
+      create: async (dir: string, title = '高管幕僚台') => {
+        const existing = [...workspaces.values()].find(w => w.path === dir)
+        if (existing) return existing
+        const ws = { id: `ws-${dir}`, path: dir, title, sessionIds: [] as string[] }
+        workspaces.set(ws.id, ws)
+        return ws
+      },
       pinSession: async (sid: string) => { pinned.push(String(sid)) },
       archiveSession: async (sid: string) => { archived.push(String(sid)) },
     } as never)
     ctx.provide('sessionController', {
-      create: async ({ agentPreset }: { workspaceId: string; agentPreset: string }) => {
+      create: async ({ workspaceId, agentPreset }: { workspaceId: string; agentPreset: string }) => {
         const sid = `sess-${createdSessions.length + 1}-${agentPreset}`
         createdSessions.push(sid)
+        workspaces.get(workspaceId)?.sessionIds.push(sid)
         return { sessionId: SessionId(sid), agentPreset }
       },
       rename: async (req: { sessionId: string; title: string }) => {
@@ -435,6 +449,16 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     expect(schedules.get(oldTargetSid)).toHaveLength(0)
     expect(schedules.get(rot.newSessionId)).toHaveLength(1)
     expect(archived).toContain(oldTargetSid)
+
+    // Case 6: relocateDeskDir prunes duplicate stale '高管幕僚台' workspaces whose sessions are archived, preserving non-cabinet or active workspaces
+    workspaces.set('ws-stale-empty', { id: 'ws-stale-empty', path: join(root, 'old-empty'), title: '高管幕僚台', sessionIds: ['sess-archived-x'] })
+    archived.push('sess-archived-x')
+    workspaces.set('ws-active-user', { id: 'ws-active-user', path: join(root, 'user-keep'), title: '高管幕僚台', sessionIds: ['sess-user-live'] })
+    const deskV3 = join(root, 'desk-v3')
+    await roster.relocateDeskDir(deskV3)
+    expect(deletedWorkspaces).toContain('ws-stale-empty')
+    expect(deletedWorkspaces).not.toContain('ws-active-user')
+    expect(workspaces.has(`ws-${deskV3}`)).toBe(true)
 
     await ctx.fiber.dispose()
     expect(dispatcherAgent.tools.size).toBe(0)
