@@ -6,6 +6,7 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
+| [261128-v3-personal-agent-progressive-cabinet-plan.md](261128-v3-personal-agent-progressive-cabinet-plan.md) | 待落地 | V3 Personal Agent 总落地收口卡（S0–S5）：前台唯一主理人、DSH 异步并行回流、动态 IFC/活记忆、活收件箱与 `<1,000` 行原生渐进幕僚室 |
 
 ## 写一张卡
 

@@ -8,7 +8,7 @@ opened: 2026-11-28
 > 状态：调研中 ｜ 立题：2026-11-28
 > 问题：承接 [V2 UI/UX 实机对照](../../_archive/research/261128-v2-cabinet-ui-ux-evaluation/README.md)，为何 V2 工程底座已闭环但实机仍不像 Dots / Muse / Grok Bot 这类 personal agent？在不破 V2 核心护栏（物理三档隔离、原生侧栏、极薄客户端、零重型底座）的前提下，如何将 V3 定义为「前台唯一低摩擦私人主理人 + 后台按需掀盖的专业幕僚示范室」？
 > 消费者：[产品契约（product.md）](../../../docs/contracts/product.md) · [三档预设契约（presets.md）](../../../docs/contracts/presets.md) · [安全契约（security.md）](../../../docs/contracts/security.md) · [V2 UI/UX 对照研究](../../_archive/research/261128-v2-cabinet-ui-ux-evaluation/README.md)
-> 产出的卡：—
+> 产出的卡：[261128-v3-personal-agent-progressive-cabinet-plan.md](../../issues/261128-v3-personal-agent-progressive-cabinet-plan.md)
 
 ## 材料
 
