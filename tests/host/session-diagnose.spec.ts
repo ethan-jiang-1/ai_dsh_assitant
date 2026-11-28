@@ -50,7 +50,10 @@ describe('Offline multi-seat diagnosis & incident reconstruction (O3)', () => {
     const plainPath = join(dir, 'session.v4.jsonl')
     const zstdPath = join(dir, 'session.v4.jsonl.zstd')
     writeFileSync(plainPath, jsonlText, 'utf8')
-    writeFileSync(zstdPath, zstdCompressSync(Buffer.from(jsonlText, 'utf8')))
+    // Concatenate multiple independent zstd frames just like real DSH session persistence!
+    const frame1 = zstdCompressSync(Buffer.from(`${events.slice(0, 5).map(e => JSON.stringify(e)).join('\n')}\n`, 'utf8'))
+    const frame2 = zstdCompressSync(Buffer.from(`${events.slice(5).map(e => JSON.stringify(e)).join('\n')}\n`, 'utf8'))
+    writeFileSync(zstdPath, Buffer.concat([frame1, frame2]))
 
     const fromPlain = readSessionLogFile(plainPath)
     const fromZstd = readSessionLogFile(zstdPath)

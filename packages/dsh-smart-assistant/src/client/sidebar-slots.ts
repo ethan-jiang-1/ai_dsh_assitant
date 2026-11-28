@@ -56,52 +56,60 @@ export function createRotateMenuItem(store: CabinetClientStore, openSession: (si
   }
 }
 
-const HERO_STARTERS: ReadonlyArray<readonly [string, string, string, string]> = [
-  ['先熟悉一下', 'Introduce yourself', '介绍一下你自己，以及接下来可以怎么配合我处理日常事务？', 'Introduce yourself and how we can work together on daily executive tasks.'],
-  ['记住我的偏好', 'Save preferences', '记住我的沟通偏好：汇报结论先行控制在三行内，重点关注现金流与毛利率。', 'Remember my preference: lead with conclusions in 3 lines and focus on cash flow and gross margin.'],
-  ['整理桌台新文件', 'Review inbox files', '帮我看看桌台 inbox 目录里有没有新文件，需要的话分派专业幕僚核对并汇总。', 'Check my desk inbox for new files and dispatch specialists if needed.'],
+const HERO_STARTERS: ReadonlyArray<readonly [string, string, string, string, boolean]> = [
+  ['先熟悉一下', 'Introduce yourself', '介绍一下你自己，以及接下来可以怎么配合我处理日常事务？', 'Introduce yourself and how we can work together on daily executive tasks.', true],
+  ['设定我的偏好', 'Set my preferences', '记住我的沟通偏好：', 'Remember my preference: ', false],
+  ['帮我查个问题', 'Research a topic', '帮我调研一下：', 'Please research: ', false],
 ]
+const PRESET_PROMPTS = new Set(HERO_STARTERS.flatMap(([, , z, e]) => [z.trim(), e.trim()]))
+const hasCabAlert = (s: ReturnType<CabinetClientStore['getSnapshot']>): boolean => s.conflicts.some(c => c.status === 'pending') || (s.activeDispatches ?? []).some(d => d.status === 'waiting_approval' || d.status === 'interrupted')
 
-export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore): (props?: { readonly sessionId?: string; readonly inputActions?: { readonly setDraft?: (text: string) => void } }) => ReturnType<typeof ce> | null {
+function focusComposerEnd(): void {
+  const el = typeof document !== 'undefined' ? document.querySelector('[contenteditable="true"], textarea') as HTMLElement | null : null
+  if (el === null) return
+  el.focus()
+  if (el instanceof HTMLTextAreaElement) { el.setSelectionRange?.(el.value.length, el.value.length); return }
+  try { const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const sel = window.getSelection(); sel?.removeAllRanges(); sel?.addRange(r) } catch {}
+}
+
+export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore): (props?: { readonly sessionId?: string; readonly useInput?: <T>(sel: (s: { readonly draft: string }) => T) => T; readonly inputActions?: { readonly setDraft?: (text: string) => void; readonly submit?: () => void } }) => ReturnType<typeof ce> | null {
   return function CabinetHeroSeat(props) {
     const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store)
+    const liveDraft = props?.useInput ? props.useInput(s => s.draft) : ''
     const [sid, setSid] = useState<string | undefined>(() => ctx.sidebarRight?.mounted?.getSnapshot())
     useEffect(() => { const m = ctx.sidebarRight?.mounted; setSid(m?.getSnapshot()); return m?.subscribe?.(() => setSid(m.getSnapshot())) }, [ctx.sidebarRight?.mounted])
     const activeSid = props?.sessionId ?? sid, seat = activeSid ? findSeatBySession(state, activeSid) : undefined
-    if (seat === undefined || seat.disabled === true) return null
-    const primary = findPrimarySeat(state), isPrimary = primary?.id === seat.id, arr = state.inboxArrivals?.[0]
-    const chip = ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-seat', title: seat.roleSummary },
-      ce('span', { className: 'dsha-seat-dot', style: { background: seat.color || 'var(--dsha-accent)' } }, seatBadge(seat.badge, seat.displayName)),
-      ce('strong', undefined, seat.displayName),
-      isPrimary ? null : ce('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-secondary)' } }, clearanceLabel(seat.clearance, lang)),
-      ce('span', { className: 'dsha-hero-role' }, isPrimary ? tr('· 随时开聊，重活自动交后台专席并行消化', '· Chat freely; heavy tasks dispatch in parallel', lang) : `· ${seat.roleSummary}`))
-    if (!isPrimary) return primary?.currentSessionId === undefined ? chip : ce('span', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' }, chip, ce('button', { type: 'button', className: 'dsha-hero-starter', 'data-testid': 'dsha-hero-back-primary', title: tr(`← 返回${primary.displayName}`, `← Back to ${primary.displayName}`, lang), onClick: () => ctx.uiWorkspace?.openSession(primary.currentSessionId!) }, tr(`← 返回${primary.displayName}`, `← Back to ${primary.displayName}`, lang)))
-    return ce('span', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' }, chip,
-      ...HERO_STARTERS.map(([zhL, enL, zhP, enP], idx) => ce('button', {
-        key: String(idx), type: 'button', className: 'dsha-hero-starter', 'data-testid': `dsha-hero-starter-${String(idx)}`,
-        onClick: () => props?.inputActions?.setDraft?.(tr(zhP, enP, lang)),
-      }, tr(zhL, enL, lang))),
-      arr === undefined ? null : ce('button', { key: 'inb', type: 'button', className: 'dsha-hero-starter', 'data-testid': 'dsha-hero-inbox', title: arr.fileName, onClick: () => props?.inputActions?.setDraft?.(tr(`帮我拆解桌台 inbox 新文件：${arr.relativePath}`, `Analyze new desk inbox file: ${arr.relativePath}`, lang)) }, `📥 ${arr.fileName}`))
+    const primary = findPrimarySeat(state), specialists = state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary?.id)
+    const cabBtn = ce('button', { type: 'button', className: 'dsha-util-pill', 'data-testid': 'dsha-hero-cabinet-btn', onClick: () => ctx.layout?.selectPanel(CABINET_PANEL_ID) }, tr(`幕僚室 · ${String(specialists.length)} 专席`, `Cabinet · ${String(specialists.length)}`, lang), hasCabAlert(state) ? ce('span', { className: 'dsha-util-dot' }) : null)
+    const backBtn = (lbl: string) => primary?.currentSessionId === undefined ? null : ce('button', { type: 'button', className: 'dsha-hero-starter pri', 'data-testid': 'dsha-hero-back-primary', title: lbl, onClick: () => ctx.uiWorkspace?.openSession(primary.currentSessionId!) }, lbl)
+    if (seat === undefined) return primary?.currentSessionId === undefined ? null : ce('div', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' }, ce('div', { className: 'dsha-hero-row' }, ce('span', { className: 'dsha-hero-seat muted', 'data-testid': 'dsha-hero-unbound' }, tr('临时自由对话 · 不联动长期记忆与后台幕僚', 'Ad-hoc chat · no shared memory or specialist dispatch', lang)), backBtn(tr(`← 回到${primary.displayName}`, `← Back to ${primary.displayName}`, lang)), cabBtn))
+    if (seat.disabled === true) return null
+    const isPrimary = primary?.id === seat.id, arr = state.inboxArrivals?.[0]
+    const chip = ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-seat', title: seat.roleSummary }, ce('span', { className: 'dsha-seat-dot', style: { background: seat.color || 'var(--dsha-accent)' } }, seatBadge(seat.badge, seat.displayName)), ce('strong', undefined, seat.displayName), isPrimary ? null : ce('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-secondary)' } }, clearanceLabel(seat.clearance, lang)), ce('span', { className: 'dsha-hero-role' }, isPrimary ? tr('· 随时开聊，重活自动交后台专席并行消化', '· Chat freely; heavy tasks dispatch in parallel', lang) : `· ${seat.roleSummary}`))
+    if (!isPrimary) return ce('div', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' }, ce('div', { className: 'dsha-hero-row' }, chip, backBtn(tr(`← 返回${primary?.displayName ?? ''}`, `← Back to ${primary?.displayName ?? ''}`, lang)), cabBtn))
+    const trigger = (prompt: string, autoSend: boolean): void => {
+      const dom = typeof document !== 'undefined' ? ((document.querySelector('textarea') as HTMLTextAreaElement | null)?.value ?? document.querySelector('[contenteditable="true"]')?.textContent ?? '') : ''
+      const cur = (liveDraft || dom).trim()
+      if (cur !== '' && !PRESET_PROMPTS.has(cur) && !cur.startsWith('帮我拆解桌台 inbox') && !cur.startsWith('Analyze new desk inbox')) { focusComposerEnd(); return }
+      props?.inputActions?.setDraft?.(prompt)
+      if (autoSend && typeof props?.inputActions?.submit === 'function') { queueMicrotask(() => { props.inputActions?.submit?.() }); return }
+      queueMicrotask(focusComposerEnd)
+    }
+    const starters = arr !== undefined ? HERO_STARTERS.slice(0, 2) : HERO_STARTERS
+    return ce('div', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' }, ce('div', { className: 'dsha-hero-row' }, chip, cabBtn), ce('div', { className: 'dsha-hero-row', 'data-testid': 'dsha-hero-starters-row' }, ...starters.map(([zL, eL, zP, eP, send], i) => ce('button', { key: String(i), type: 'button', className: `dsha-hero-starter${send ? ' pri' : ''}`, 'data-testid': `dsha-hero-starter-${String(i)}`, title: send ? tr('点击立即发送开场白', 'Click to send immediately', lang) : tr('点击填入并聚焦输入框', 'Click to prefill and focus', lang), onClick: () => trigger(tr(zP, eP, lang), send) }, tr(zL, eL, lang))), arr === undefined ? null : ce('button', { key: 'inb', type: 'button', className: 'dsha-hero-starter pri', 'data-testid': 'dsha-hero-inbox', title: arr.fileName, onClick: () => trigger(tr(`帮我拆解桌台 inbox 新文件：${arr.relativePath}`, `Analyze new desk inbox file: ${arr.relativePath}`, lang), true) }, `📥 ${arr.fileName}`)))
   }
 }
 
 export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> | null {
   return function CabinetHeaderUtility({ sessionId }) {
-    const lang = useProductLang(), state = useCabinetState(store)
-    const activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot()
-    const seat = activeSid ? findSeatBySession(state, activeSid) : undefined
-    const primary = findPrimarySeat(state)
-    const specialists = state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary?.id)
-    const hasAlert = state.conflicts.some(c => c.status === 'pending') || (state.activeDispatches ?? []).some(d => d.status === 'waiting_approval' || d.status === 'interrupted')
+    const lang = useProductLang(), state = useCabinetState(store), activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot()
+    const seat = activeSid ? findSeatBySession(state, activeSid) : undefined, primary = findPrimarySeat(state)
+    const specialists = state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary?.id), dot = hasCabAlert(state) ? ce('span', { className: 'dsha-util-dot', 'data-testid': 'dsha-header-alert-dot' }) : null
     if (seat !== undefined && primary !== undefined && seat.id !== primary.id && primary.currentSessionId !== undefined) {
       const backLabel = tr(`← 返回${primary.displayName}`, `← Back to ${primary.displayName}`, lang)
-      return ce('span', { style: { display: 'inline-flex', gap: '6px', alignItems: 'center', minWidth: '0' } },
-        ce('button', { type: 'button', className: 'dsha-util-pill', 'data-testid': 'dsha-header-back-primary', title: backLabel, onClick: () => ctx.uiWorkspace?.openSession(primary.currentSessionId!) }, ce('span', { className: 'dsha-util-txt' }, backLabel)),
-        ce('button', { type: 'button', className: 'dsha-util-pill', 'data-testid': 'dsha-header-cabinet-btn', onClick: () => ctx.layout?.selectPanel(CABINET_PANEL_ID) }, tr('幕僚室', 'Cabinet', lang), hasAlert ? ce('span', { className: 'dsha-util-dot', 'data-testid': 'dsha-header-alert-dot' }) : null))
+      return ce('span', { style: { display: 'inline-flex', gap: '6px', alignItems: 'center', minWidth: '0' } }, ce('button', { type: 'button', className: 'dsha-util-pill', 'data-testid': 'dsha-header-back-primary', title: backLabel, onClick: () => ctx.uiWorkspace?.openSession(primary.currentSessionId!) }, ce('span', { className: 'dsha-util-txt' }, backLabel)), ce('button', { type: 'button', className: 'dsha-util-pill', 'data-testid': 'dsha-header-cabinet-btn', onClick: () => ctx.layout?.selectPanel(CABINET_PANEL_ID) }, tr('幕僚室', 'Cabinet', lang), dot))
     }
-    return ce('button', { type: 'button', className: 'dsha-util-pill', 'data-testid': 'dsha-header-cabinet-btn', onClick: () => ctx.layout?.selectPanel(CABINET_PANEL_ID) },
-      tr(`幕僚室 · ${String(specialists.length)} 专席`, `Cabinet · ${String(specialists.length)}`, lang),
-      hasAlert ? ce('span', { className: 'dsha-util-dot', 'data-testid': 'dsha-header-alert-dot' }) : null)
+    return ce('button', { type: 'button', className: 'dsha-util-pill', 'data-testid': 'dsha-header-cabinet-btn', onClick: () => ctx.layout?.selectPanel(CABINET_PANEL_ID) }, tr(`幕僚室 · ${String(specialists.length)} 专席`, `Cabinet · ${String(specialists.length)}`, lang), dot)
   }
 }
 

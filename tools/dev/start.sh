@@ -51,7 +51,9 @@ step() { # <label> <command...> —— 跑一步并打印耗时；失败照常�
 fresh=0
 dsh_args=()
 for arg in "$@"; do
-  if [ "$arg" = "--fresh" ]; then fresh=1; else dsh_args+=("$arg"); fi
+  if [ "$arg" = "--fresh" ]; then fresh=1
+  elif [ "$arg" = "--" ]; then continue
+  else dsh_args+=("$arg"); fi
 done
 
 # 交接（复用与新起共用一个出口）：打 URL/pid/总耗时，摘掉 EXIT trap，退出。

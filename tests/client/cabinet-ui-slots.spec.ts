@@ -276,7 +276,8 @@ describe('Phase 3 native desktop UI slots', () => {
 
       currentSid = 'sess-unbound'
       const mOther = mount(React.createElement(heroComp))
-      expect(mOther.el.textContent).toBe('')
+      expect(mOther.el.querySelector('[data-testid="dsha-hero-unbound"]')?.textContent).toContain('临时自由对话')
+      expect(mOther.el.querySelector('[data-testid="dsha-hero-back-primary"]')?.textContent).toContain('回到战略幕僚')
       mOther.unmount()
     })
   })
@@ -769,10 +770,10 @@ describe('Phase 3 native desktop UI slots', () => {
     const styleText = document.getElementById('dsha-theme-vars')?.textContent ?? ''
     expect(styleText).toContain('.dsha-reader .dsha-reader-table td:last-child{padding-right:10px;white-space:nowrap;}')
     expect(styleText).toContain('.dsha-audit-tbl td:last-child{white-space:normal;word-break:break-word;overflow-wrap:anywhere;}')
-    expect(styleText).toContain('[class*="heroOptions"]:has(.dsha-hero-seat){flex:0 1 auto;min-width:0;max-width:100%;overflow:hidden;}')
-    expect(styleText).toContain('[class*="heroWorkspaceRow"]:has(.dsha-hero-seat){flex-wrap:wrap;row-gap:4px;}')
+    expect(styleText).toContain('[class*="heroOptions"]:has(.dsha-hero-wrap){flex:1 0 100%;margin-left:0;min-width:0;max-width:100%;overflow:visible;}')
+    expect(styleText).toContain('[class*="heroWorkspaceRow"]:has(.dsha-hero-wrap){flex-wrap:wrap;row-gap:6px;}')
     expect(styleText).toContain('.dsha-util-txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px;}')
-    expect(styleText).toContain('.dsha-hero-starter{border:1px solid var(--dsw-alias-border-l3);border-radius:999px;padding:2px 8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:11.5px;cursor:pointer;font-family:var(--dsha-font);white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis;}')
+    expect(styleText).toContain('.dsha-hero-starter{border:1px solid var(--dsw-alias-border-l3);border-radius:999px;padding:3px 10px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:11.5px;cursor:pointer;font-family:var(--dsha-font);white-space:nowrap;max-width:240px;overflow:hidden;text-overflow:ellipsis;}')
     disposeTheme?.()
 
     // 2. Verify RotateSeatMenuItem catches errors cleanly (no unhandled rejection) and shows leading progress indicator (BUG-084)
@@ -1416,18 +1417,59 @@ describe('Phase 3 native desktop UI slots', () => {
     registerAmbientDock(ctx, store)
     registerCabinetPanel(ctx, store)
 
-    // 1. Primary hero chip uses warm personal-agent copy without `机密级` jargon + 3 starter pills using `inputActions.setDraft`
-    const Hero = reg.get('conversation.hero.options:dsh-smart-assistant.hero-seat')! as (p: { sessionId?: string; inputActions?: { setDraft?: (text: string) => void } }) => React.ReactElement
+    // 1. Primary hero chip uses two-row layout + Cabinet shortcut + 3 starter pills (0 auto-submits, 1/2 prefill+focus, custom draft protected)
+    const Hero = reg.get('conversation.hero.options:dsh-smart-assistant.hero-seat')! as (p: {
+      sessionId?: string
+      useInput?: <T>(sel: (s: { readonly draft: string }) => T) => T
+      inputActions?: { setDraft?: (text: string) => void; submit?: () => void }
+    }) => React.ReactElement
     const drafted: string[] = []
-    const mHero = mount(React.createElement(Hero, { sessionId: 'sess-alpha', inputActions: { setDraft: (t) => { drafted.push(t) } } }))
+    let submittedCount = 0
+    let currentDraft = ''
+    const mHero = mount(React.createElement(Hero, {
+      sessionId: 'sess-alpha',
+      useInput: (sel) => sel({ draft: currentDraft }),
+      inputActions: { setDraft: (t) => { currentDraft = t; drafted.push(t) }, submit: () => { submittedCount += 1 } },
+    }))
     expect(mHero.el.textContent).toContain('私人主理人')
     expect(mHero.el.textContent).not.toContain('机密级')
+    expect(mHero.el.querySelector('[data-testid="dsha-hero-cabinet-btn"]')?.textContent).toContain('幕僚室 · 1 专席')
     expect(mHero.el.querySelectorAll('.dsha-hero-starter')).toHaveLength(3)
     const starter0 = mHero.el.querySelector('[data-testid="dsha-hero-starter-0"]') as HTMLButtonElement
-    await act(async () => { starter0.click() })
+    await act(async () => { starter0.click(); await Promise.resolve() })
     expect(drafted).toHaveLength(1)
     expect(drafted[0]).toContain('介绍一下你自己')
+    expect(submittedCount).toBe(1)
+
+    // Prefill starter ("设定我的偏好") does NOT auto-submit and does NOT inject fake business prefs
+    const starter1 = mHero.el.querySelector('[data-testid="dsha-hero-starter-1"]') as HTMLButtonElement
+    await act(async () => { starter1.click(); await Promise.resolve() })
+    expect(drafted.at(-1)).toBe('记住我的沟通偏好：')
+    expect(submittedCount).toBe(1)
+
+    // Custom user draft is NEVER clobbered silently by clicking a starter pill
+    currentDraft = '我自己正在手写的一段重要备忘'
+    const mHeroProtected = mount(React.createElement(Hero, {
+      sessionId: 'sess-alpha',
+      useInput: (sel) => sel({ draft: currentDraft }),
+      inputActions: { setDraft: (t) => { currentDraft = t; drafted.push(t) }, submit: () => { submittedCount += 1 } },
+    }))
+    const pStarter0 = mHeroProtected.el.querySelector('[data-testid="dsha-hero-starter-0"]') as HTMLButtonElement
+    await act(async () => { pStarter0.click(); await Promise.resolve() })
+    expect(currentDraft).toBe('我自己正在手写的一段重要备忘')
+    expect(submittedCount).toBe(1)
+    mHeroProtected.unmount()
+    currentDraft = ''
     mHero.unmount()
+
+    // 1b. Ad-hoc unbound `+ 新会话` shows gentle guidance + 1-click return to primary + Cabinet shortcut
+    const mAdhocHero = mount(React.createElement(Hero, { sessionId: 'sess-adhoc-unbound' }))
+    expect(mAdhocHero.el.querySelector('[data-testid="dsha-hero-unbound"]')?.textContent).toContain('临时自由对话')
+    const adhocBack = mAdhocHero.el.querySelector('[data-testid="dsha-hero-back-primary"]') as HTMLButtonElement
+    expect(adhocBack.textContent).toContain('回到私人主理人')
+    await act(async () => { adhocBack.click() })
+    expect(openedSessions.at(-1)).toBe('sess-alpha')
+    mAdhocHero.unmount()
 
     // 2. Header utility pill on primary shows `幕僚室 · 1 专席` + conflict alert dot and opens Cabinet panel
     const Util = reg.get('conversation.session.header.utilities:dsh-smart-assistant.header-cabinet')! as (p: { sessionId?: string }) => React.ReactElement
@@ -1465,8 +1507,11 @@ describe('Phase 3 native desktop UI slots', () => {
     mDock.unmount()
 
     // 4. Cabinet Room lazy specialist card clicks `1v1 直连` -> POST /api/cabinet.seat-direct -> opens session!
+    // Primary seat card hides Disable button to avoid disabling the sole front-door seat.
     const Panel = reg.get(`main:${CABINET_PANEL_ID}`)!
     const mPanel = mount(React.createElement(Panel as () => React.ReactElement))
+    const priBtns = [...mPanel.el.querySelectorAll('[data-testid="dsha-seat-card-advisor-alpha"] button')].map(b => b.textContent)
+    expect(priBtns).not.toContain('停用')
     const directBtn = mPanel.el.querySelector('[data-testid="dsha-seat-open-advisor-beta"]') as HTMLButtonElement
     expect(directBtn.textContent).toBe('1v1 直连')
     await act(async () => { directBtn.click(); await Promise.resolve(); await Promise.resolve() })

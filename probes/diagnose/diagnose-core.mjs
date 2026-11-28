@@ -100,12 +100,64 @@ export function parseSessionJsonl(text) {
   return out
 }
 
-/** Read and decode either `.jsonl` or `.jsonl.zstd` from disk. */
+const ZSTD_MAGIC = 0xFD2FB528
+
+/**
+ * Decode a single or concatenated multi-frame Zstandard buffer (DSH appends one zstd frame per
+ * durable event batch, whereas Node's `zstdDecompressSync` stops after the first frame).
+ * Safely ignores an incomplete trailing frame on a live session file.
+ * @param {Buffer} buffer
+ */
+function decodeMultiFrameZstd(buffer) {
+  const chunks = []
+  let offset = 0
+  while (offset + 4 <= buffer.length) {
+    const start = offset
+    if (buffer.readUInt32LE(offset) !== ZSTD_MAGIC) break
+    offset += 4
+    if (offset >= buffer.length) break
+    const desc = buffer.readUInt8(offset++)
+    if ((desc & 0x18) !== 0) break
+    const fcsFlag = desc >>> 6
+    const singleSeg = (desc & 0x20) !== 0
+    const checksum = (desc & 0x04) !== 0
+    const dictFlag = desc & 0x03
+    const dictBytes = dictFlag === 3 ? 4 : dictFlag
+    const fcsBytes = fcsFlag === 0 ? (singleSeg ? 1 : 0) : (1 << fcsFlag)
+    const hdrRem = (singleSeg ? 0 : 1) + dictBytes + fcsBytes
+    if (buffer.length - offset < hdrRem) break
+    offset += hdrRem
+
+    let complete = true
+    for (;;) {
+      if (buffer.length - offset < 3) { complete = false; break }
+      const bh = buffer.readUIntLE(offset, 3)
+      offset += 3
+      const lastBlock = (bh & 1) !== 0
+      const blockType = (bh >>> 1) & 0x03
+      const blockSize = bh >>> 3
+      if (blockType === 0x03) { complete = false; break }
+      const payloadBytes = blockType === 0x01 ? 1 : blockSize
+      if (buffer.length - offset < payloadBytes) { complete = false; break }
+      offset += payloadBytes
+      if (lastBlock) break
+    }
+    if (!complete) break
+    if (checksum) {
+      if (buffer.length - offset < 4) break
+      offset += 4
+    }
+    chunks.push(zstdDecompressSync(buffer.subarray(start, offset)).toString('utf8'))
+  }
+  return chunks.join('')
+}
+
+/** Read and decode either `.jsonl` or concatenated multi-frame `.jsonl.zstd` from disk. */
 export function readSessionLogFile(filePath) {
   if (!existsSync(filePath)) return []
   const raw = readFileSync(filePath)
   const text = filePath.endsWith('.zstd') || filePath.endsWith('.zst')
-    ? zstdDecompressSync(raw).toString('utf8')
+    ? decodeMultiFrameZstd(raw)
     : raw.toString('utf8')
   return parseSessionJsonl(text)
 }
