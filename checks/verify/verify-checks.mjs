@@ -1,0 +1,41 @@
+/**
+ * Barrel of the 16 V2 mechanical gate cores (every exported function is enforced as invoked by
+ * `gateWiringProblems` in `checks/verify/run.mjs`).
+ */
+export {
+  corePurityAndSeatHardcodingProblems,
+  dshCrossVersionGuardrailProblems,
+  sidebarPreservationProblems,
+  presetIsolationProblems,
+} from '../gates/architecture-boundary.mjs'
+export {
+  pinProblems,
+  tagVersionProblems,
+  dependencyPoseProblems,
+} from '../gates/vendor-release.mjs'
+export {
+  packageBuildFreshnessProblems,
+  clientScriptSafetyProblems,
+} from '../gates/build-freshness.mjs'
+export {
+  importResolutionProblems,
+  runtimeTsconfigProblems,
+  gateWiringProblems,
+} from '../gates/resolution.mjs'
+export { compositionHygieneProblems } from '../gates/composition.mjs'
+export {
+  dshHomeInheritanceProblems,
+  scratchPathProblems,
+  machineLocalPathProblems,
+} from '../gates/safety-isolation.mjs'
+export {
+  commitSafetyProblems,
+  trackedContentProblems,
+} from '../gates/commit-safety.mjs'
+export { selfContainmentProblems } from '../gates/self-containment.mjs'
+export {
+  docsLinksAndPathsProblems,
+  docsBacklogLinkProblems,
+  backlogConsistencyProblems,
+  notesAndSkillsProblems,
+} from '../gates/docs-collab.mjs'

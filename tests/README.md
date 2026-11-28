@@ -1,0 +1,12 @@
+# `tests/` — 全仓测试根（V2）
+
+> 全部测试集中在仓库根目录，由 `checks/test/run.mjs` 统一注入密封临时 `DSH_HOME`（`runtime/tmp/vitest/`）并按车道语法（`checks/test/lanes.mjs`）驱动 Vitest。
+> 详细车道与证据阶梯见 [`docs/testing.md`](../docs/testing.md)。
+
+| 子目录 | 是什么 |
+|---|---|
+| `core/` | `packages/cabinet-core` 零 DSH 纯核单测与混沌测试（名册/轮转、文件脑、Lite-IFC、安全边界、校验门禁、产物阅读器） |
+| `host/` | `packages/dsh-smart-assistant/src/host/` 真实 Cordis 宿主与认证路由集成测试（双防线硬拒、冻结快照、工具按档挂载、`cabinet_ask` 防死锁、6 步轮转与 `/api/cabinet.*`） |
+| `client/` | `packages/dsh-smart-assistant/src/client/` 浏览器原生槽位组件（侧栏头像/悬停/轮转菜单、`Cabinet` 主面板、两阶段右栏 `SourceLinkedReader` 与安全 Markdown） |
+| `composition/` | `cordis.patch.yml`、包导出形态、Phase 1 宿主/客户端构建产物自闭合与契约测试 |
+| `checks/` | V2 16 条精兵门禁与 `bootstrap.mjs` / `publish-shape.mjs` 策略负例夹具（`*.test.mjs`） |

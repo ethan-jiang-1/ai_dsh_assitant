@@ -1,0 +1,183 @@
+/**
+ * V2 Group A — Architecture Boundary Gates (Gates 1–4):
+ *   1. `cabinet-core` zero `@deepseek-ai/*` dependency + zero hardcoded showcase seat IDs in runtime code.
+ *   2. 4 DSH cross-version guardrails + anti-session-corruption + v4 `MessageSourceMap & ContextFormed`.
+ *   3. Native `ui-sidebar` preservation (never `disabled: true`).
+ *   4. Three-tier capability preset physical isolation (`cabinet-general` / `cabinet-external` / `cabinet-sealed`).
+ */
+import { parseCordisYaml, stripCodeComments } from './shared.mjs'
+
+const SHOWCASE_SEAT_LITERAL = /['"](?:chief|secretary|research|finance)['"]/g
+
+/**
+ * Gate 1: `cabinet-core` has zero `@deepseek-ai/*` deps/imports, and runtime core code has zero
+ * hardcoded showcase seat IDs (`chief`/`secretary`/`research`/`finance` belong only in `seeds/default-showcase/`).
+ * @param {{ corePkgText: string, coreSources: Array<{ path: string, text: string }>, runtimeSources: Array<{ path: string, text: string }> }} input
+ * @returns {string[]}
+ */
+export function corePurityAndSeatHardcodingProblems({ corePkgText, coreSources, runtimeSources }) {
+  const problems = []
+  try {
+    const pkg = JSON.parse(corePkgText)
+    for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies', 'devDependencies']) {
+      for (const name of Object.keys(pkg[field] ?? {})) {
+        if (name.startsWith('@deepseek-ai/')) {
+          problems.push(`packages/cabinet-core/package.json: forbidden ${field}.${name} (cabinet-core must have zero @deepseek-ai/* dependencies)`)
+        }
+      }
+    }
+  } catch (error) {
+    problems.push(`packages/cabinet-core/package.json: invalid JSON (${String(error)})`)
+  }
+  for (const file of coreSources) {
+    const code = stripCodeComments(file.text)
+    if (/['"]@deepseek-ai\/[^'"]+['"]/.test(code)) {
+      problems.push(`${file.path}: imports @deepseek-ai/* — cabinet-core must remain 100% DSH-independent`)
+    }
+  }
+  for (const file of runtimeSources) {
+    const code = stripCodeComments(file.text)
+    const hits = [...new Set([...code.matchAll(SHOWCASE_SEAT_LITERAL)].map(m => m[0]))]
+    if (hits.length > 0) {
+      problems.push(`${file.path}: hardcodes showcase seat ID(s) ${hits.join(', ')} — showcase names belong only in seeds/default-showcase/`)
+    }
+  }
+  return problems
+}
+
+/**
+ * Gate 2: 4 DSH cross-version guardrails + anti-session-corruption.
+ * Forbids: `agents.roots()`, `agents.resume()`, `settings.register()`, writing custom session JSONL
+ * files/events, and `interface MessageSourceMap` entries lacking `& ContextFormed`.
+ * @param {{ sources: Array<{ path: string, text: string }> }} input
+ * @returns {string[]}
+ */
+export function dshCrossVersionGuardrailProblems({ sources }) {
+  const problems = []
+  for (const file of sources) {
+    const code = stripCodeComments(file.text)
+    if (/\bagents\s*\.\s*roots\s*\(/.test(code)) {
+      problems.push(`${file.path}: calls agents.roots() — use ctx.agents.list() instead`)
+    }
+    if (/\bagents\s*\.\s*resume\s*\(/.test(code)) {
+      problems.push(`${file.path}: calls agents.resume() — wake sessions through sessionController instead`)
+    }
+    if (/\bsettings\s*\.\s*register\s*\(/.test(code)) {
+      problems.push(`${file.path}: calls settings.register() — declare config via Cordis Schema instead`)
+    }
+    if (/session\.v\d+\.jsonl/.test(code) && /\b(?:writeFile|appendFile|writeFileSync|appendFileSync)\b/.test(code)) {
+      problems.push(`${file.path}: writes directly to DSH session JSONL — never write custom events into session logs`)
+    }
+    const msgMapStart = /interface\s+MessageSourceMap\s*\{/g
+    for (const match of code.matchAll(msgMapStart)) {
+      const startIdx = (match.index ?? 0) + match[0].length
+      let depth = 1
+      let pos = startIdx
+      while (pos < code.length && depth > 0) {
+        if (code[pos] === '{') depth += 1
+        else if (code[pos] === '}') depth -= 1
+        pos += 1
+      }
+      const body = code.slice(startIdx, Math.max(startIdx, pos - 1))
+      if (body.trim() !== '' && !body.includes('ContextFormed')) {
+        problems.push(`${file.path}: MessageSourceMap declaration must intersect & ContextFormed`)
+      }
+    }
+  }
+  return problems
+}
+
+/**
+ * Gate 3: Native `ui-sidebar` must never be disabled in any composition patch.
+ * @param {{ yamlFiles: Array<{ path: string, text: string }> }} input
+ * @returns {string[]}
+ */
+export function sidebarPreservationProblems({ yamlFiles }) {
+  const problems = []
+  for (const file of yamlFiles) {
+    let docs
+    try {
+      docs = parseCordisYaml(file.text)
+    } catch {
+      continue
+    }
+    if (!Array.isArray(docs)) continue
+    for (const row of docs) {
+      if (row && typeof row === 'object' && row.id === 'ui-sidebar' && row.disabled === true) {
+        problems.push(`${file.path}: disables native ui-sidebar — V2 must preserve native ui-sidebar/ui-workspace`)
+      }
+    }
+  }
+  return problems
+}
+
+/** Collect all plugin rows recursively inside a preset's `config.plugins` array. */
+function collectPresetPlugins(plugins) {
+  const out = []
+  if (!Array.isArray(plugins)) return out
+  for (const entry of plugins) {
+    if (!entry || typeof entry !== 'object') continue
+    out.push(entry)
+    if (Array.isArray(entry.config)) out.push(...collectPresetPlugins(entry.config))
+  }
+  return out
+}
+
+/**
+ * Gate 4: Three-tier capability preset physical isolation assertions on `cordis.patch.yml`.
+ * @param {{ patchText: string }} input
+ * @returns {string[]}
+ */
+export function presetIsolationProblems({ patchText }) {
+  const problems = []
+  let rows
+  try {
+    rows = parseCordisYaml(patchText)
+  } catch (error) {
+    return [`cordis.patch.yml: YAML parse error (${String(error)})`]
+  }
+  if (!Array.isArray(rows)) return ['cordis.patch.yml: root document must be a YAML sequence']
+
+  const cwdDisabled = rows.some(r => r && typeof r === 'object' && r.id === 'tool-working-directory' && r.disabled === true)
+  if (!cwdDisabled) {
+    problems.push('cordis.patch.yml: must disable global `tool-working-directory` (`disabled: true`)')
+  }
+
+  const inserted = rows.flatMap(r => (r && typeof r === 'object' && Array.isArray(r.insert) ? r.insert : []))
+  const presets = new Map()
+  for (const row of inserted) {
+    if (row && typeof row === 'object' && row.name === '@deepseek-ai/dsh-agent-preset' && typeof row.config?.id === 'string') {
+      presets.set(row.config.id, collectPresetPlugins(row.config.plugins))
+    }
+  }
+
+  for (const tier of ['cabinet-general', 'cabinet-external', 'cabinet-sealed']) {
+    if (!presets.has(tier)) problems.push(`cordis.patch.yml: missing required tier preset "${tier}"`)
+  }
+
+  const externalForbidden = ['@deepseek-ai/dsh-tool-bash', '@deepseek-ai/dsh-tool-pwsh', '@deepseek-ai/dsh-tool-session-query', '@deepseek-ai/dsh-browser-use']
+  for (const plugin of presets.get('cabinet-external') ?? []) {
+    if (externalForbidden.includes(plugin.name)) {
+      problems.push(`cabinet-external: forbidden plugin ${plugin.name} breaks physical capability isolation`)
+    }
+  }
+
+  const sealedForbidden = ['@deepseek-ai/dsh-tool-web', '@deepseek-ai/dsh-tool-bash', '@deepseek-ai/dsh-tool-pwsh', '@deepseek-ai/dsh-tool-session-query', '@deepseek-ai/dsh-browser-use']
+  for (const plugin of presets.get('cabinet-sealed') ?? []) {
+    if (sealedForbidden.includes(plugin.name)) {
+      problems.push(`cabinet-sealed: forbidden plugin ${plugin.name} breaks sealed no-network isolation`)
+    }
+  }
+
+  for (const [tier, plugins] of presets) {
+    for (const plugin of plugins) {
+      if (plugin.name === '@deepseek-ai/dsh-tool-subagent' && plugin.config && typeof plugin.config === 'object') {
+        if ('agentPreset' in plugin.config || 'allowedAgentPresets' in plugin.config) {
+          problems.push(`${tier}: tool-subagent must not declare agentPreset/allowedAgentPresets (prevents tier escape)`)
+        }
+      }
+    }
+  }
+
+  return problems
+}

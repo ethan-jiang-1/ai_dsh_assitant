@@ -1,0 +1,241 @@
+#!/usr/bin/env node
+/**
+ * V2 Mechanical Verification Runner (`pnpm verify`): 16 precision gates across 4 groups.
+ *
+ * Group A (Architecture Boundary):
+ *   1. cabinet-core zero @deepseek-ai/* + zero hardcoded showcase seat IDs
+ *   2. 4 DSH cross-version guardrails + anti-session-corruption
+ *   3. Native ui-sidebar preservation (never disabled)
+ *   4. Three-tier capability preset physical isolation
+ * Group B (Host & Build Consistency):
+ *   5. vendor/dsh submodule pin + semver-only release tag alignment (exempts archive/*)
+ *   6. tsconfig / @deepseek-ai/* peer pose / --noEmit typecheck / tsconfig.tsx.json freshness
+ *   7. Dual-end tsdown build freshness (Node + Browser scratch comparison) + classic-script safety
+ *   8. YAML composition hygiene, closure rules, override ledger, exports & headless parity
+ * Group C (Safety & Isolation):
+ *   9. Dual-home iron rule (no ambient DSH_HOME / ~/.dsh inheritance)
+ *  10. Temporary artifacts confined to runtime/tmp/
+ *  11. Commit safety, tracked residue & zero machine-local absolute paths
+ *  12. Published package self-containment (src/ + lib/ zero leftover cabinet-core specifiers)
+ * Group D (Docs & Collaboration):
+ *  13. Current docs relative links & backticked repo paths exist
+ *  14. docs/ never links back into _backlog/
+ *  15. _backlog/ active issues & research indexes consistent
+ *  16. notes/ lifecycle & curated skills frontmatter / English-only
+ */
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, statSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { runChecks } from './run-gates.mjs'
+import * as gateCores from './verify-checks.mjs'
+import {
+  corePurityAndSeatHardcodingProblems,
+  dshCrossVersionGuardrailProblems,
+  sidebarPreservationProblems,
+  presetIsolationProblems,
+  pinProblems,
+  tagVersionProblems,
+  dependencyPoseProblems,
+  packageBuildFreshnessProblems,
+  clientScriptSafetyProblems,
+  importResolutionProblems,
+  runtimeTsconfigProblems,
+  gateWiringProblems,
+  compositionHygieneProblems,
+  dshHomeInheritanceProblems,
+  scratchPathProblems,
+  machineLocalPathProblems,
+  commitSafetyProblems,
+  trackedContentProblems,
+  selfContainmentProblems,
+  docsLinksAndPathsProblems,
+  docsBacklogLinkProblems,
+  backlogConsistencyProblems,
+  notesAndSkillsProblems,
+} from './verify-checks.mjs'
+import { MAINTENANCE_SCAN_ROOTS, read, walk } from '../gates/shared.mjs'
+import { pathsFreshnessProblems } from '../../tools/build/gen-paths.mjs'
+import { tmpDir } from '../../tools/dev/tmp.mjs'
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
+const coreDir = join(repoRoot, 'packages', 'cabinet-core')
+const packageDir = join(repoRoot, 'packages', 'dsh-smart-assistant')
+
+const readFileObjs = (paths) => paths.filter(existsSync).map(p => ({ path: relative(repoRoot, p), text: read(p) }))
+
+const checks = []
+const check = (name, run, { slow = false } = {}) => checks.push({ name, run, slow })
+
+// Meta-wiring check: every gate core exported by verify-checks.mjs must run here.
+check('wiring: all exported V2 gate cores are wired', () =>
+  gateWiringProblems({ exportedCores: gateCores, verifySource: read(fileURLToPath(import.meta.url)) }))
+
+// ── Group A: Architecture Boundary (Gates 1–4) ──────────────────────────────────────────────
+
+check('gate 01: cabinet-core zero @deepseek-ai/* deps & zero hardcoded showcase seat IDs', () =>
+  corePurityAndSeatHardcodingProblems({
+    corePkgText: read(join(coreDir, 'package.json')),
+    coreSources: readFileObjs(walk(join(coreDir, 'src'), ['.ts'])),
+    runtimeSources: readFileObjs([
+      ...walk(join(coreDir, 'src'), ['.ts']),
+      ...walk(join(packageDir, 'src'), ['.ts']),
+    ]),
+  }))
+
+check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/JSONL writes)', () =>
+  dshCrossVersionGuardrailProblems({
+    sources: readFileObjs([
+      ...walk(join(coreDir, 'src'), ['.ts']),
+      ...walk(join(packageDir, 'src'), ['.ts']),
+    ]),
+  }))
+
+check('gate 03: native ui-sidebar is never disabled', () =>
+  sidebarPreservationProblems({
+    yamlFiles: readFileObjs([
+      join(packageDir, 'cordis.patch.yml'),
+      ...walk(join(repoRoot, 'tools', 'dev', 'overlays'), ['.yml']),
+    ]),
+  }))
+
+check('gate 04: three-tier capability presets maintain physical isolation', () =>
+  presetIsolationProblems({
+    patchText: read(join(packageDir, 'cordis.patch.yml')),
+  }))
+
+// ── Group B: Host & Build Consistency (Gates 5–8) ───────────────────────────────────────────
+
+check('gate 05: vendor/dsh submodule pin & semver release tags (archive/* exempt)', () => {
+  const tags = execFileSync('git', ['tag', '-l'], { cwd: repoRoot, encoding: 'utf8' }).split('\n').filter(Boolean)
+  const tagPairs = tags.map(name => {
+    if (name.startsWith('archive/') || !/^\d+\.\d+\.\d+/.test(name)) return { name, version: undefined }
+    try {
+      const manifest = JSON.parse(execFileSync('git', ['show', `${name}:packages/dsh-smart-assistant/package.json`], { cwd: repoRoot, encoding: 'utf8' }))
+      return { name, version: manifest.version }
+    } catch {
+      return { name, version: undefined }
+    }
+  })
+  return [...pinProblems(repoRoot), ...tagVersionProblems({ tags: tagPairs })]
+}, { slow: true })
+
+check('gate 06: tsconfig resolution, peer dependency pose, --noEmit typecheck & tsconfig.tsx.json', () => [
+  ...dependencyPoseProblems({
+    packageJsonPath: join(packageDir, 'package.json'),
+    upstreamPath: join(repoRoot, 'vendor', 'UPSTREAM.md'),
+    rootPackageJsonPath: join(repoRoot, 'package.json'),
+  }),
+  ...importResolutionProblems({
+    repoRoot,
+    baseText: read(join(repoRoot, 'tsconfig.base.json')),
+    sources: walk(join(packageDir, 'src'), ['.ts']).map(p => ({ path: p, text: read(p) })),
+    exists: existsSync,
+  }),
+  ...runtimeTsconfigProblems({
+    runtimeText: read(join(repoRoot, 'tsconfig.tsx.json')),
+    launcherText: read(join(repoRoot, 'tools', 'dev', 'dsh.mjs')),
+    loadedByBoot: ['@deepseek-ai/dsh-app-boot', '@deepseek-ai/dsh-agent-preset-registry'],
+  }),
+  ...pathsFreshnessProblems(repoRoot),
+])
+
+check('gate 07: dual-end tsdown build freshness (Node + Browser) & classic-script safety', () => [
+  ...packageBuildFreshnessProblems({
+    packageDir,
+    scratchDir: tmpDir('verify-bundle'),
+    label: 'packages/dsh-smart-assistant',
+  }),
+  ...clientScriptSafetyProblems({
+    clientDir: join(packageDir, 'src', 'client'),
+    bundlePath: join(packageDir, 'lib', 'client', 'index.js'),
+  }),
+], { slow: true })
+
+check('gate 08: YAML composition hygiene, closure rules, override ledger & headless parity', () =>
+  compositionHygieneProblems({
+    yamlFiles: readFileObjs([
+      join(packageDir, 'cordis.patch.yml'),
+      ...walk(join(repoRoot, 'tools', 'dev', 'overlays'), ['.yml']),
+    ]),
+    patchText: read(join(packageDir, 'cordis.patch.yml')),
+    headlessText: read(join(repoRoot, 'tools', 'dev', 'overlays', 'profile-patch-headless.yml')),
+    packageManifest: JSON.parse(read(join(packageDir, 'package.json'))),
+    productDocText: read(join(repoRoot, 'docs', 'contracts', 'product.md')),
+    packageDir,
+  }))
+
+// ── Group C: Safety & Isolation (Gates 9–12) ────────────────────────────────────────────────
+
+check('gate 09: dual-home iron rule (no ambient DSH_HOME / ~/.dsh inheritance)', () =>
+  dshHomeInheritanceProblems(readFileObjs([
+    ...walk(join(repoRoot, 'tools'), ['.mjs']),
+    ...walk(join(repoRoot, 'probes'), ['.mjs']),
+  ])))
+
+check('gate 10: temporary files confined to runtime/tmp/', () =>
+  scratchPathProblems(readFileObjs(MAINTENANCE_SCAN_ROOTS.flatMap(root => walk(join(repoRoot, root), ['.mjs'])))))
+
+check('gate 11: commit safety, tracked residue & zero machine-local paths', () => {
+  const isIgnored = (path) => spawnSync('git', ['check-ignore', '-q', '--no-index', path], { cwd: repoRoot }).status === 0
+  const tracked = execFileSync('git', ['ls-files'], { cwd: repoRoot, encoding: 'utf8' }).split('\n').filter(Boolean)
+  const trackedFiles = tracked
+    .filter(p => existsSync(join(repoRoot, p)) && statSync(join(repoRoot, p)).isFile())
+    .map(p => ({ path: p, size: statSync(join(repoRoot, p)).size }))
+  const pathScanFiles = tracked
+    .filter(p => !p.startsWith('vendor/') && !p.startsWith('notes/rejected/') && !p.startsWith('_backlog/') && /\.(?:ts|mjs|json|ya?ml|md|sh)$/.test(p) && p !== 'pnpm-lock.yaml' && existsSync(join(repoRoot, p)))
+    .map(p => ({ path: p, text: read(join(repoRoot, p)) }))
+  return [
+    ...commitSafetyProblems({
+      mustIgnore: ['runtime/harness-home/x', 'runtime/tmp/x', 'node_modules/x', 'packages/dsh-smart-assistant/lib/index.js', '.env.local', '_dist/dsh-smart-assistant-0.2.0.tgz'],
+      mustTrack: ['AGENTS.md', 'vendor/UPSTREAM.md', 'packages/dsh-smart-assistant/cordis.patch.yml', '_dist/安装手册.md'],
+      isIgnored,
+    }),
+    ...trackedContentProblems({ files: trackedFiles, allow: ['pnpm-lock.yaml'] }),
+    ...machineLocalPathProblems(pathScanFiles),
+  ]
+})
+
+check('gate 12: published package self-containment (src/ + lib/ zero cabinet-core leaks)', () =>
+  selfContainmentProblems({
+    repoRoot,
+    packageDir,
+    files: [
+      ...walk(join(packageDir, 'src'), ['.ts']),
+      ...walk(join(packageDir, 'presets'), ['.yml', '.md']),
+      join(packageDir, 'cordis.patch.yml'),
+    ].filter(existsSync).map(p => ({ path: p, text: read(p) })),
+    libFiles: walk(join(packageDir, 'lib'), ['.js', '.mjs', '.d.ts', '.d.mts']).map(p => ({ path: p, text: read(p) })),
+  }))
+
+// ── Group D: Docs & Collaboration (Gates 13–16) ─────────────────────────────────────────────
+
+check('gate 13: docs relative links & backticked repo paths exist', () => {
+  const docsFiles = walk(join(repoRoot, 'docs'), ['.md']).map(file => ({ file, where: relative(repoRoot, file) }))
+  const entryFiles = ['AGENTS.md', 'README.md', 'packages/dsh-smart-assistant/README.md', 'notes/README.md']
+    .map(rel => join(repoRoot, rel))
+    .filter(existsSync)
+    .map(file => ({ file, where: relative(repoRoot, file) }))
+  return docsLinksAndPathsProblems({
+    repoRoot,
+    markdownFiles: [...entryFiles, ...docsFiles],
+    docsFiles,
+  })
+})
+
+check('gate 14: docs/ never links back into _backlog/', () =>
+  docsBacklogLinkProblems(walk(join(repoRoot, 'docs'), ['.md']).map(file => ({ file, where: relative(repoRoot, file) }))))
+
+check('gate 15: _backlog/ active issues & research indexes match disk', () =>
+  backlogConsistencyProblems(join(repoRoot, '_backlog')))
+
+check('gate 16: notes/ lifecycle & skills frontmatter / pure-English curated skills', () =>
+  notesAndSkillsProblems({
+    notesRoot: join(repoRoot, 'notes'),
+    curatedSkillsDir: join(packageDir, 'presets', 'assistant', 'skills'),
+    devSkillsDir: join(repoRoot, '.agents', 'skills'),
+  }))
+
+const fast = process.argv.includes('--fast')
+const code = runChecks(checks, line => console.log(line), { fast })
+process.exit(code)

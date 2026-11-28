@@ -1,0 +1,66 @@
+/**
+ * V2 Group C — Safety & Isolation Gates (Gates 9, 10, 11b):
+ *   9. Dual-home iron rule: maintenance scripts never inherit ambient `DSH_HOME` / `~/.dsh`.
+ *  10. Temp files stay inside `runtime/tmp/`: scripts never write to `/tmp` or bare `os.tmpdir()`.
+ *  11b. No machine-local absolute user home paths in tracked files.
+ */
+import { stripCodeComments } from './shared.mjs'
+
+const HOST_ABS_PATH = /(?:\/Users\/[^/\s"'`]+\/|\/home\/[^/\s"'`]+\/|[A-Za-z]:\\Users\\[^\\\s"'`]+\\)/
+
+/**
+ * Gate 9: Scripts that reference `DSH_HOME` or spawn `dsh` must never fall back to `~/.dsh` or
+ * silently inherit ambient `DSH_HOME`.
+ * @param {Array<{ path: string, text: string }>} files
+ * @returns {string[]}
+ */
+export function dshHomeInheritanceProblems(files) {
+  const problems = []
+  for (const file of files) {
+    const code = stripCodeComments(file.text)
+    if (/process\.env\.DSH_HOME\s*(?:\|\||\?\?)\s*.*(?:\.dsh|homedir)/.test(code)) {
+      problems.push(`${file.path}: falls back to daily ~/.dsh when DSH_HOME is unset — pin runtime/harness-home or runtime/tmp instead`)
+    }
+    if (/const\s+dshHome\s*=\s*process\.env\.DSH_HOME\b/.test(code) && !file.path.endsWith('tools/dev/dsh.mjs')) {
+      problems.push(`${file.path}: inherits ambient process.env.DSH_HOME directly — use ASSISTANT_DSH_HOME or runtime/harness-home`)
+    }
+  }
+  return problems
+}
+
+/**
+ * Gate 10: Owned maintenance/check/probe scripts keep temporary artifacts inside `runtime/tmp/`,
+ * never writing directly to `/tmp/` or bare `os.tmpdir()`.
+ * @param {Array<{ path: string, text: string }>} files
+ * @returns {string[]}
+ */
+export function scratchPathProblems(files) {
+  const problems = []
+  for (const file of files) {
+    if (file.path.endsWith('tools/dev/tmp.mjs') || file.path.endsWith('tools/maintenance/sweep.mjs') || file.path.endsWith('checks/gates/safety-isolation.mjs')) continue
+    const code = stripCodeComments(file.text)
+    if (/\btmpdir\s*\(\s*\)/.test(code)) {
+      problems.push(`${file.path}: calls os.tmpdir() — use tools/dev/tmp.mjs (runtime/tmp/<purpose>/) instead`)
+    }
+    if (/['"]\/tmp\//.test(code)) {
+      problems.push(`${file.path}: hardcodes /tmp/ — use tools/dev/tmp.mjs (runtime/tmp/<purpose>/) instead`)
+    }
+  }
+  return problems
+}
+
+/**
+ * Gate 11b: Tracked text/data/code files must not embed machine-local home paths.
+ * @param {Array<{ path: string, text: string }>} files
+ * @returns {string[]}
+ */
+export function machineLocalPathProblems(files) {
+  const problems = []
+  for (const file of files) {
+    if (file.path.endsWith('safety-isolation.mjs') || file.path.endsWith('handoff-core.mjs')) continue
+    if (HOST_ABS_PATH.test(file.text)) {
+      problems.push(`${file.path}: embeds a machine-local absolute home path`)
+    }
+  }
+  return problems
+}

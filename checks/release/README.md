@@ -1,0 +1,17 @@
+# `checks/release/` — 只读发布与安装验收检查
+
+| 文件 | 用途 |
+|---|---|
+| `bootstrap-guards-smoke.mjs` | `bootstrap.mjs` 路径穿越、保留名与缺前置拒绝守卫测试 |
+| `compat-matrix.mjs` | 指定版本 `dsh` CLI 的安装接受/拒绝兼容矩阵测试 |
+| `handoff-core.mjs` | 交付/迁移扫描与压缩忽略规则纯核 |
+| `handoff-scan.mjs` | 对 packed tarball 执行隐私与残留扫描的入口 |
+| `install-parity.mjs` | 开发环 tarball 安装快速校验（pack → 干净 web profile → `plugin add` → dump） |
+| `install-resilience-smoke.mjs` | 并发安装加锁串行化与损坏包重试恢复测试 |
+| `pack-parity.mjs` | `pnpm pack` 与 `npm pack` 产物文件与哈希一致性诊断 |
+| `pnpm-matrix.mjs` | pnpm 版本下界（10.6+）安装与低版本拒绝矩阵测试 |
+| `publish-shape.mjs` | 发布清单、元数据、locale、README/手册骨架、零 `cabinet-core` 泄漏与 sourcemap 校验纯核 |
+| `release-smoke.mjs` | 完整发布验收：tarball 装包、V2 组合断言与实机回合 |
+| `standalone-smoke.mjs` | 无 `.git` 提取包独立安装启动与恢复校验 |
+| `upgrade-smoke.mjs` | 旧包→新包升级（含淘汰 V1 默认预设自动清理）与卸载边界测试 |
+| `web-install-smoke.mjs` | 标准 Web profile 安装、真浏览器 client boot、V2 预设与运行中升级 |

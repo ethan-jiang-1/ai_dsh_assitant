@@ -1,0 +1,16 @@
+# `checks/gates/` — V2 16 条精兵门禁纯核
+
+> 全集规则、编号与证据层级见 [`docs/policy.md`](../../docs/policy.md)。
+
+| 文件 | 守卫主题 |
+|---|---|
+| `architecture-boundary.mjs` | 门禁 1–4：核心零硬编码示范席位 ID、`cabinet-core` 零 DSH 依赖、零非闭包实验包硬依赖、生产代码零裸 `node:fs` / 空 `catch` / 裸 `JSON.parse` / `as unknown as` |
+| `vendor-release.mjs` | 门禁 5 & 6a：`vendor/dsh` pin 簿记一致、git tag 版本对齐（豁免 `archive/*`）与安装手册校验 |
+| `resolution.mjs` | 门禁 6b & 元检查：`@deepseek-ai/*` import 与 `tsconfig.tsx.json` 解析入口一致、`verify-checks.mjs` 接线零漏接 |
+| `build-freshness.mjs` | 门禁 7：Node + Browser 双端 `tsdown` scratch 字节新鲜度与 classic-script 安全 |
+| `composition.mjs` | 门禁 8：`cordis.patch.yml` YAML 合法、预设/宿主闭包、vendor 覆写台账、导出子路径与 headless 禁用 `cabinet-roster` |
+| `safety-isolation.mjs` | 门禁 9–10 & 11b：双 home 不碰 `~/.dsh`、临时目录落 `runtime/tmp/`、跟踪内容零宿主机绝对路径与超大体积 |
+| `commit-safety.mjs` | 门禁 11a：`.gitignore` 与索引零凭证/运行态/本地环境文件泄漏 |
+| `self-containment.mjs` | 门禁 12：发布包源码与 `lib/**/*.{js,d.ts}` 自闭合，零 `vendor/` 越界且零未打包 `cabinet-core` 泄漏 |
+| `docs-collab.mjs` | 门禁 13–16：模型可见英文护栏、Markdown 断链与 `docs/` 禁回链 `_backlog/`、计划/提案卡索引一致、`package.json` 脚本与命令表双向互证 |
+| `shared.mjs` | 跨门禁只读遍历原语 |
