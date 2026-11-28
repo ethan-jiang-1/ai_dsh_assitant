@@ -65,6 +65,9 @@ importers:
       '@deepseek-ai/dsh-client-connection':
         specifier: workspace:^
         version: link:../../vendor/dsh/packages/client/connection
+      '@deepseek-ai/dsh-commands':
+        specifier: workspace:^
+        version: link:../../vendor/dsh/packages/interaction/commands
       '@deepseek-ai/dsh-home-paths':
         specifier: workspace:^
         version: link:../../vendor/dsh/packages/util/home-paths

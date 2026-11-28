@@ -47,6 +47,7 @@ import {
 } from 'cabinet-core'
 import type { BrainHooksHandle } from './brain-hooks.ts'
 import { DeskInboxWatcher, type InboxArrival } from './inbox-watcher.ts'
+import { cabinetLogger, recordCabinetTrace, type SubsystemLogger } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -103,6 +104,10 @@ export class CabinetRosterService extends Service {
   private readonly inboxWatcher: DeskInboxWatcher
   private readonly coalesceWindowMs: number
   private readonly maxConsecutiveWakes: number
+  private readonly log: SubsystemLogger
+  private readonly dispatchLog: SubsystemLogger
+  private readonly inboxLog: SubsystemLogger
+  private readonly effortTraceKey = new Map<string, string>()
 
   // V3 Async Dispatch Coordinator state
   private readonly dispatches = new Map<string, DispatchRecord>()
@@ -122,9 +127,12 @@ export class CabinetRosterService extends Service {
     this.brainHooks = brainHooks
     this.coalesceWindowMs = options.coalesceWindowMs ?? DEFAULT_COALESCE_WINDOW_MS
     this.maxConsecutiveWakes = options.maxConsecutiveWakes ?? DEFAULT_MAX_CONSECUTIVE_WAKES
+    this.log = cabinetLogger(ctx, 'roster')
+    this.dispatchLog = cabinetLogger(ctx, 'dispatch')
+    this.inboxLog = cabinetLogger(ctx, 'inbox')
     this.inboxWatcher = new DeskInboxWatcher(ctx.cabinetHost.deskDir, {
       ...(options.inboxDebounceMs !== undefined ? { debounceMs: options.inboxDebounceMs } : {}),
-      onWarn: msg => ctx.logger.warn(`cabinet-roster: ${msg}`),
+      onWarn: msg => this.inboxLog.warn(msg),
     })
 
     // Boot recovery for persisted `dispatches.json` (marks stale queued/running items as `interrupted`)
@@ -135,6 +143,7 @@ export class CabinetRosterService extends Service {
         this.dispatches.set(rec.dispatchId, rec)
       }
       if (recovered.interruptedCount > 0) {
+        this.dispatchLog.warn(`recovered ${recovered.interruptedCount} interrupted dispatch(es) on boot`)
         this.persistDispatches()
       }
     }
@@ -234,6 +243,7 @@ export class CabinetRosterService extends Service {
       const sid = String(agent.id)
       this.dispatchDisposers.delete(sid)
       this.effortDisposers.delete(sid)
+      this.effortTraceKey.delete(sid)
       this.pendingInteractions.delete(sid)
       this.activeTurnSource.delete(sid)
     })
@@ -252,7 +262,7 @@ export class CabinetRosterService extends Service {
       void this.reconcileSeats().catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err)
         this.lastReconcileError = message
-        ctx.logger.warn(`cabinet-roster: initial seat reconciliation failed: ${message}`)
+        this.log.warn(`initial seat reconciliation failed: ${message}`)
       })
       return () => {}
     }, 'cabinet-roster.reconcile')
@@ -316,8 +326,12 @@ export class CabinetRosterService extends Service {
     try {
       saveDispatchRecords(this.ctx.cabinetHost.dataDir, [...this.dispatches.values()])
     } catch (err) {
-      this.ctx.logger.warn(`cabinet-roster: failed to persist dispatches.json: ${err instanceof Error ? err.message : String(err)}`)
+      this.dispatchLog.warn(`failed to persist dispatches.json: ${err instanceof Error ? err.message : String(err)}`)
     }
+  }
+
+  private liveSessionOf(sessionId: string): unknown {
+    return this.ctx.agents.list().find(a => String(a.id) === sessionId)?.session
   }
 
   private handleAsyncWaitingApproval(sessionId: string, reason: string): void {
@@ -332,6 +346,16 @@ export class CabinetRosterService extends Service {
     }
     this.dispatches.set(dispatchId, updated)
     this.persistDispatches()
+    recordCabinetTrace(this.liveSessionOf(sessionId), 'plugin:cabinet/dispatch', {
+      phase: 'waiting_approval',
+      dispatchId,
+      fromSeatId: existing.fromSeatId,
+      toSeatId: existing.toSeatId,
+      toSessionId: sessionId,
+      mode: 'async',
+      reason,
+    }, { defer: true, logger: this.dispatchLog })
+    this.dispatchLog.warn(`dispatch ${dispatchId} (${existing.toSeatId}) waiting_approval: ${reason}`)
     // Notify primary immediately (bypass coalesce delay) so user sees the pending specialist approval right away
     this.enqueueSettlement(updated, '', true)
   }
@@ -369,6 +393,17 @@ export class CabinetRosterService extends Service {
     }
     this.dispatches.set(dispatchId, updated)
     this.persistDispatches()
+    const startedMs = Date.parse(existing.startedAt ?? existing.queuedAt)
+    const durationMs = Number.isFinite(startedMs) ? Math.max(0, Date.now() - startedMs) : undefined
+    recordCabinetTrace(this.liveSessionOf(sessionId), 'plugin:cabinet/dispatch', {
+      phase: 'settled',
+      dispatchId,
+      fromSeatId: existing.fromSeatId,
+      toSeatId: existing.toSeatId,
+      toSessionId: sessionId,
+      mode: 'async',
+      ...(durationMs !== undefined ? { durationMs } : {}),
+    }, { defer: true, logger: this.dispatchLog })
 
     // Propagate Lite-IFC taint onto caller session BEFORE notifying primary!
     const targetSeat = this.ctx.cabinetHost.getSeatById(updated.toSeatId)
@@ -427,9 +462,19 @@ export class CabinetRosterService extends Service {
 
     const wakes = this.consecutiveWakes.get(fromSessionId) ?? 0
     if (wakes >= this.maxConsecutiveWakes) {
-      this.ctx.logger.warn(
-        `cabinet-roster: maxConsecutiveWakes (${this.maxConsecutiveWakes}) reached for ${fromSessionId}; suppressing auto-wakeup for ${batch.map(b => b.record.dispatchId).join(', ')}`,
+      const ids = batch.map(b => b.record.dispatchId).join(', ')
+      this.dispatchLog.warn(
+        `maxConsecutiveWakes (${this.maxConsecutiveWakes}) reached for ${fromSessionId}; suppressing auto-wakeup for ${ids}`,
       )
+      const first = batch[0]!.record
+      recordCabinetTrace(this.liveSessionOf(fromSessionId), 'plugin:cabinet/dispatch', {
+        phase: 'circuit_break',
+        dispatchId: first.dispatchId,
+        fromSeatId: first.fromSeatId,
+        toSeatId: first.toSeatId,
+        batchSize: batch.length,
+        reason: `maxConsecutiveWakes=${this.maxConsecutiveWakes}`,
+      }, { logger: this.dispatchLog })
       return
     }
     this.consecutiveWakes.set(fromSessionId, wakes + 1)
@@ -437,8 +482,8 @@ export class CabinetRosterService extends Service {
     // Safe cold wake via sessionController.resolveAgent (B1/B2 — NEVER ctx.agents.resume())
     const resolved = await this.ctx.sessionController.resolveAgent(SessionId(fromSessionId))
     if ('error' in resolved) {
-      this.ctx.logger.warn(
-        `cabinet-roster: could not wake caller session ${fromSessionId} for dispatch callback: ${resolved.error.message}`,
+      this.dispatchLog.warn(
+        `could not wake caller session ${fromSessionId} for dispatch callback: ${resolved.error.message}`,
       )
       return
     }
@@ -475,6 +520,15 @@ export class CabinetRosterService extends Service {
         dispatchIds: batch.map(b => b.record.dispatchId),
       },
     }))
+    const first = batch[0]!.record
+    recordCabinetTrace(resolved.agent.session, 'plugin:cabinet/dispatch', {
+      phase: 'wakeup',
+      dispatchId: first.dispatchId,
+      fromSeatId: first.fromSeatId,
+      toSeatId: first.toSeatId,
+      batchSize: batch.length,
+      mode: 'async',
+    }, { logger: this.dispatchLog })
   }
 
   private isPrimarySeatId(seatId: string): boolean {
@@ -623,6 +677,7 @@ export class CabinetRosterService extends Service {
     }
 
     host.bindSeatSession(seatId, sid, host.deskDir)
+    this.log.info(`lazy-woke seat=${seatId} session=${sid}`)
     this.syncDispatchTools()
     return sid
   }
@@ -878,7 +933,7 @@ export class CabinetRosterService extends Service {
         },
         archiveSession: async (sessionId) => {
           await this.ctx.workspaceRegistry.archiveSession(SessionId(sessionId)).catch((err: unknown) => {
-            this.ctx.logger.warn(`cabinet-roster: archiveSession failed during relocate (${sessionId}): ${err instanceof Error ? err.message : String(err)}`)
+            this.log.warn(`archiveSession failed during relocate (${sessionId}): ${err instanceof Error ? err.message : String(err)}`)
           })
         },
         saveManifest: (nextManifest, expectedRevision) => {
@@ -996,8 +1051,24 @@ export class CabinetRosterService extends Service {
 
     const dispose = agent.ctx.on('agent/request', async (_payload, next) => {
       const cfg = await next()
+      const fromEffort = cfg.reasoningEffort !== undefined ? String(cfg.reasoningEffort) : undefined
+      const recordOnce = (applied: boolean, toEffort: string | undefined, reason: string): void => {
+        const key = `${String(applied)}:${toEffort ?? ''}:${reason}`
+        if (this.effortTraceKey.get(sid) === key) return
+        this.effortTraceKey.set(sid, key)
+        recordCabinetTrace(agent.session, 'plugin:cabinet/effort-override', {
+          applied,
+          seatId: seat.id,
+          ...(fromEffort !== undefined ? { from: fromEffort } : {}),
+          ...(toEffort !== undefined ? { to: toEffort } : {}),
+          reason,
+        }, { logger: this.log })
+      }
       // Respect non-thinking models (`off`) and any explicit user selection in session history
-      if (cfg.reasoningEffort === ReasoningEffortId('off')) return cfg
+      if (cfg.reasoningEffort === ReasoningEffortId('off')) {
+        recordOnce(false, fromEffort, 'model_off')
+        return cfg
+      }
       const own = typeof agent.session?.ownEvents === 'function' ? agent.session.ownEvents() : []
       const hasExplicitUserChoice = own.some((ev) => {
         const rec = ev as { readonly type?: string; readonly data?: { readonly reasoningEffort?: unknown } }
@@ -1005,7 +1076,11 @@ export class CabinetRosterService extends Service {
           && typeof rec.data?.reasoningEffort === 'string'
           && rec.data.reasoningEffort.length > 0
       })
-      if (hasExplicitUserChoice) return cfg
+      if (hasExplicitUserChoice) {
+        recordOnce(false, fromEffort, 'explicit_user_choice')
+        return cfg
+      }
+      recordOnce(true, 'low', 'primary_default_low')
       return { ...cfg, reasoningEffort: ReasoningEffortId('low') }
     }, { prepend: true })
     this.effortDisposers.set(sid, dispose)
@@ -1030,7 +1105,7 @@ export class CabinetRosterService extends Service {
     const ap = this.ctx.get('agentPresets' as never) as { select?: (a: Agent, p: string) => Promise<string> } | undefined
     if (typeof ap?.select === 'function') {
       void ap.select(agent, seat.preset).catch((err: unknown) => {
-        this.ctx.logger.warn(`cabinet-roster: failed to restore seat preset (${seat.id} -> ${seat.preset}): ${err instanceof Error ? err.message : String(err)}`)
+        this.log.warn(`failed to restore seat preset (${seat.id} -> ${seat.preset}): ${err instanceof Error ? err.message : String(err)}`)
       })
     }
   }
@@ -1112,6 +1187,16 @@ export class CabinetRosterService extends Service {
         // Busy check: block ONLY when target is in a human 1v1 turn or awaiting approval/question
         const busyState = this.isSeatBusyWithUser(targetSid)
         if (busyState.busy) {
+          recordCabinetTrace(agent.session, 'plugin:cabinet/dispatch', {
+            phase: 'busy',
+            dispatchId,
+            fromSeatId: seat.id,
+            toSeatId: to,
+            toSessionId: targetSid,
+            mode: wait === true ? 'sync' : 'async',
+            reason: busyState.reason ?? 'active',
+          }, { logger: this.dispatchLog })
+          this.dispatchLog.warn(`cabinet_ask busy_with_user ${seat.id}->${to} (${busyState.reason ?? 'active'})`)
           return {
             status: 'busy_with_user',
             to,
@@ -1158,6 +1243,7 @@ export class CabinetRosterService extends Service {
 
         const shouldWait = wait === true
         if (!shouldWait) {
+          const isFifoQueued = this.activeDispatchBySession.has(targetSid) || targetAgent.status === 'running'
           const record: DispatchRecord = {
             dispatchId,
             fromSeatId: seat.id,
@@ -1172,6 +1258,14 @@ export class CabinetRosterService extends Service {
           this.dispatches.set(dispatchId, record)
           this.asyncDispatchIds.add(dispatchId)
           this.persistDispatches()
+          recordCabinetTrace(agent.session, 'plugin:cabinet/dispatch', {
+            phase: isFifoQueued ? 'fifo' : 'enqueue',
+            dispatchId,
+            fromSeatId: seat.id,
+            toSeatId: to,
+            toSessionId: targetSid,
+            mode: 'async',
+          }, { logger: this.dispatchLog })
           targetAgent.followup(msg)
           return {
             status: 'dispatched',

@@ -29,6 +29,7 @@
     "checks/**/*.mjs",
     "tools/**/*.mjs",
     "probes/cdp/**/*.mjs",
+    "probes/diagnose/**/*.mjs",
     "packages/dsh-smart-assistant/bootstrap.mjs"
   ]
 }

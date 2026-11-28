@@ -25,6 +25,7 @@ import {
   isInsideDir,
   resolveCanonicalSync,
 } from 'cabinet-core'
+import { cabinetLogger, recordCabinetTrace } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 
 const UNTRUSTED_PRODUCER_TOOLS = new Set(['web_search', 'web_fetch'])
@@ -50,6 +51,7 @@ interface PendingAuditAsk {
 }
 
 export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
+  const log = cabinetLogger(ctx, 'ifc')
   const pendingAskByCall = new Map<string, PendingAuditAsk>()
   const pendingAskByApprovalId = new Map<string, PendingAuditAsk>()
 
@@ -110,6 +112,17 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
         ...(pending.payloadHash !== undefined ? { payloadHash: pending.payloadHash } : {}),
         detail: `${prefix}${pending.detail}`.slice(0, 240),
       })
+      recordCabinetTrace(session, 'plugin:cabinet/ifc-gate', {
+        kind: 'approval-decided',
+        outcome,
+        seatId: pending.seatId,
+        toolName: pending.toolName,
+        ...(pending.payloadHash !== undefined ? { payloadHash: pending.payloadHash } : {}),
+        reason: rawOutcome,
+      }, { defer: true, logger: log })
+      if (outcome === 'denied') {
+        log.warn(`approval denied seat=${pending.seatId} tool=${pending.toolName} raw=${rawOutcome}`)
+      }
     }
   })
 
@@ -147,6 +160,14 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
         outcome: 'denied',
         detail: hardDeny.slice(0, 240),
       })
+      recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
+        kind: 'hard-deny',
+        outcome: 'denied',
+        seatId: seat.id,
+        toolName: exec.name,
+        reason: hardDeny.slice(0, 200),
+      }, { logger: log })
+      log.warn(`hard-deny seat=${seat.id} tool=${exec.name}: ${hardDeny.slice(0, 180)}`)
       return { kind: 'deny', reason: hardDeny }
     }
 
@@ -178,6 +199,18 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
             payloadHash: decision.payloadHash,
             detail: decision.reason.slice(0, 240),
           })
+          recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
+            kind: 'ifc-transfer',
+            outcome: 'denied',
+            seatId: seat.id,
+            targetSeatId: toSeat.id,
+            toolName: exec.name,
+            ...(decision.payloadHash !== undefined ? { payloadHash: decision.payloadHash } : {}),
+            reason: decision.reason.slice(0, 200),
+            confidentialRead: taint.confidentialRead,
+            untrustedInput: taint.untrustedInput,
+          }, { logger: log })
+          log.warn(`ifc-transfer denied ${seat.id}->${toSeat.id}: ${decision.reason.slice(0, 180)}`)
           return { kind: 'deny', reason: decision.reason }
         }
         if (decision.kind === 'allow' && decision.cleanQuery === true) {
@@ -191,6 +224,16 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
             payloadHash: decision.payloadHash,
             detail: `动态 IFC 放行干净公开检索（confidentialRead=false，无附件）→ ${toSeat.displayName}`,
           })
+          recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
+            kind: 'ifc-transfer',
+            outcome: 'allowed-clean-query',
+            seatId: seat.id,
+            targetSeatId: toSeat.id,
+            toolName: exec.name,
+            ...(decision.payloadHash !== undefined ? { payloadHash: decision.payloadHash } : {}),
+            confidentialRead: taint.confidentialRead,
+            untrustedInput: taint.untrustedInput,
+          }, { logger: log })
         }
         if (decision.kind === 'ask') {
           const detail = (decision.displayReason?.zh || decision.reason).slice(0, 240)
@@ -212,6 +255,17 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
             payloadHash: decision.payloadHash,
             detail,
           })
+          recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
+            kind: 'ifc-transfer',
+            outcome: 'asked',
+            seatId: seat.id,
+            targetSeatId: toSeat.id,
+            toolName: exec.name,
+            ...(decision.payloadHash !== undefined ? { payloadHash: decision.payloadHash } : {}),
+            reason: decision.reason.slice(0, 200),
+            confidentialRead: taint.confidentialRead,
+            untrustedInput: taint.untrustedInput,
+          }, { logger: log })
           return {
             kind: 'ask',
             reason: decision.reason,
@@ -316,17 +370,41 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
 
     // 4a. Taint tracking
     if (UNTRUSTED_PRODUCER_TOOLS.has(exec.name) || exec.name.startsWith('mcp__')) {
+      const before = host.taint.effective(sid, host.parentChainOf(sid))
       host.taint.markUntrusted(sid, exec.name)
+      if (!before.untrustedInput) {
+        recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
+          kind: 'taint',
+          outcome: 'untrusted-marked',
+          seatId: host.resolveEffectiveSeat(exec.agent).id,
+          toolName: exec.name,
+          confidentialRead: before.confidentialRead,
+          untrustedInput: true,
+        }, { logger: log })
+      }
     } else if (READ_TOOLS.has(exec.name)) {
       const cwd = host.resolveSessionCwd(exec.agent)
       const seat = host.resolveEffectiveSeat(exec.agent)
       const confCanonical = resolveCanonicalSync(host.confidentialDir, cwd)
       const privateDirs = seat.authorizedDirs.map(d => resolveCanonicalSync(d.path, cwd))
+      const before = host.taint.effective(sid, host.parentChainOf(sid))
+      let newlyMarked = false
       for (const rawPath of extractToolPathArgs(exec.name, args, cwd)) {
         const canonical = resolveCanonicalSync(rawPath, cwd)
         if (isInsideDir(canonical, confCanonical) || privateDirs.some(dir => isInsideDir(canonical, dir))) {
           host.taint.markConfidential(sid, rawPath)
+          newlyMarked = true
         }
+      }
+      if (newlyMarked && !before.confidentialRead) {
+        recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
+          kind: 'taint',
+          outcome: 'confidential-marked',
+          seatId: seat.id,
+          toolName: exec.name,
+          confidentialRead: true,
+          untrustedInput: before.untrustedInput,
+        }, { logger: log })
       }
     }
 

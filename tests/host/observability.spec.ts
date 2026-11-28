@@ -1,0 +1,271 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterEach, describe, expect, it } from 'vitest'
+import { Context, type Exporter, type Message } from '@deepseek-ai/cordis'
+import { SessionStore, pluginRecordOf } from '@deepseek-ai/dsh-session'
+import {
+  CABINET_HOST_LOG_REL,
+  CabinetHostService,
+  cabinetLogger,
+  formatCabinetDiagnostics,
+  installCabinetHostLogger,
+  installDiagnosticsCommand,
+  readRecentHostLogFile,
+  recordCabinetTrace,
+  redactLogText,
+} from '../../packages/dsh-smart-assistant/src/index.ts'
+
+const tmpRoot = join(fileURLToPath(new URL('../..', import.meta.url)), 'runtime', 'tmp', 'vitest')
+const temps: string[] = []
+function makeTemp(): string {
+  mkdirSync(tmpRoot, { recursive: true })
+  const d = mkdtempSync(join(tmpRoot, 'obs-'))
+  temps.push(d)
+  return d
+}
+
+afterEach(() => {
+  while (temps.length > 0) rmSync(temps.pop()!, { recursive: true, force: true })
+})
+
+describe('Host native observability & /cabinet-diagnostics (O1)', () => {
+  it('negative-control: default Cordis exporter drops WARN(2), while installCabinetHostLogger captures, redacts, rotates, handles circular errors, and disposes cleanly', () => {
+    const home = makeTemp()
+    const ctx = new Context()
+
+    // Negative control: default exporter without `levels` silently drops WARN (level 2 > INFO 1)
+    const defaultSeen: Message[] = []
+    const defaultExporter: Exporter = {
+      export(msg) { defaultSeen.push(msg) },
+    }
+    const offDefault = ctx.logger.exporter(defaultExporter)
+
+    const hostLogger = installCabinetHostLogger(ctx, home, { maxBytes: 420, ringLimit: 10, deskDir: join(home, 'desk') })
+
+    const warnLog = cabinetLogger(ctx, 'dispatch')
+    warnLog.warn('secret leak check http://127.0.0.1/?token=abc123XYZ Bearer mySecretToken999 sk-live1234567890 api_key=topsecret')
+
+    // Default exporter missed the WARN; persistent levels:{default:2} exporter captured & redacted it!
+    expect(defaultSeen.some(m => m.type === 'warn')).toBe(false)
+    expect(hostLogger.count()).toBe(1)
+    const [entry] = hostLogger.recent(5)
+    expect(entry?.level).toBe('warn')
+    expect(entry?.name).toBe('cabinet:dispatch')
+    expect(entry?.message).not.toContain('abc123XYZ')
+    expect(entry?.message).not.toContain('mySecretToken999')
+    expect(entry?.message).not.toContain('sk-live1234567890')
+    expect(entry?.message).not.toContain('topsecret')
+    expect(entry?.message).toContain('token=<redacted>')
+    expect(entry?.message).toContain('Bearer <redacted>')
+    expect(entry?.message).toContain('sk-<redacted>')
+
+    // Unrelated subsystem noise is ignored
+    ctx.logger('unrelated-plugin').warn('should not be copied')
+    expect(hostLogger.count()).toBe(1)
+
+    // Circular object + Error argument must not crash exporter
+    const circular: Record<string, unknown> = { tag: 'loop' }
+    circular.self = circular
+    const err = new TypeError('boom-circular')
+    warnLog.error('failed with %o and %O', err, circular)
+    expect(hostLogger.count()).toBe(2)
+    expect(hostLogger.recent(1)[0]?.message).toContain('TypeError: boom-circular')
+    expect(hostLogger.recent(1)[0]?.message).toContain('[Circular]')
+
+    // Write enough entries to trigger 256KiB-style rotation (configured to 420 bytes here)
+    for (let i = 0; i < 6; i += 1) {
+      warnLog.warn(`rotation-check-entry-${i} padding-text-for-size-threshold`)
+    }
+    const logPath = join(home, CABINET_HOST_LOG_REL)
+    expect(existsSync(logPath)).toBe(true)
+    expect(existsSync(`${logPath}.1`)).toBe(true)
+    expect(readRecentHostLogFile(home, 3).length).toBeGreaterThan(0)
+
+    // Dispose stops capturing further logs
+    const beforeDispose = hostLogger.count()
+    hostLogger.dispose()
+    offDefault()
+    warnLog.warn('after-dispose-should-not-capture')
+    expect(hostLogger.count()).toBe(beforeDispose)
+    expect(redactLogText('?token=secret1&x=1')).toBe('?token=<redacted>&x=1')
+  })
+
+  it('appends ignorable plugin:cabinet/* records on real Session without entering deriveMessages(), and safely defers on reentrant callbacks', async () => {
+    const home = makeTemp()
+    const ctx = new Context()
+    const store = new SessionStore(ctx)
+    const session = store.create(undefined, { meta: { cwd: home } })
+
+    const seq1 = recordCabinetTrace(session, 'plugin:cabinet/ifc-gate', {
+      kind: 'ifc-transfer',
+      outcome: 'allowed-clean-query',
+      seatId: 'alpha',
+      targetSeatId: 'beta',
+      toolName: 'cabinet_ask',
+      confidentialRead: false,
+      untrustedInput: false,
+    })
+    const seq2 = recordCabinetTrace(session, 'plugin:cabinet/dispatch', {
+      phase: 'enqueue',
+      dispatchId: 'dsp-test1',
+      fromSeatId: 'alpha',
+      toSeatId: 'beta',
+      toSessionId: 'sess-beta',
+      mode: 'async',
+    })
+    const seq3 = recordCabinetTrace(session, 'plugin:cabinet/effort-override', {
+      applied: true,
+      seatId: 'alpha',
+      from: 'high',
+      to: 'low',
+      reason: 'primary_default_low',
+    })
+
+    expect(seq1).toBeDefined()
+    expect(seq2).toBeDefined()
+    expect(seq3).toBeDefined()
+
+    // Non-Session stub safely returns undefined without throwing
+    expect(recordCabinetTrace({ id: 'fake' }, 'plugin:cabinet/verify', {
+      tool: 'cabinet_calc',
+      pass: true,
+      seatId: 'alpha',
+    })).toBeUndefined()
+
+    // Simulate real reentrant `session/event` publication stack (both direct reentrant fallback & explicit defer: true)
+    let deferredFired = false
+    ctx.on('session/event', (evSession) => {
+      if (evSession !== session || deferredFired) return
+      deferredFired = true
+      expect(() => recordCabinetTrace(session, 'plugin:cabinet/memory', {
+        op: 'apply',
+        targetFile: 'USER.md',
+        rev: 1,
+      })).not.toThrow()
+      expect(() => recordCabinetTrace(session, 'plugin:cabinet/verify', {
+        tool: 'verify_deliverable',
+        pass: true,
+        seatId: 'alpha',
+        errorsCount: 0,
+      }, { defer: true })).not.toThrow()
+    })
+    recordCabinetTrace(session, 'plugin:cabinet/lifecycle', {
+      op: 'seat_lazy_wake',
+      seatId: 'beta',
+      sessionId: 'sess-beta',
+    })
+    // Wait for microtasks to flush deferred records
+    await new Promise<void>(resolve => queueMicrotask(() => queueMicrotask(resolve)))
+
+    const records = session.ownEvents()
+      .map(ev => pluginRecordOf(ev))
+      .filter((r): r is NonNullable<typeof r> => r !== undefined)
+    expect(records.map(r => r.type)).toEqual(expect.arrayContaining([
+      'plugin:cabinet/ifc-gate',
+      'plugin:cabinet/dispatch',
+      'plugin:cabinet/effort-override',
+      'plugin:cabinet/lifecycle',
+      'plugin:cabinet/memory',
+      'plugin:cabinet/verify',
+    ]))
+    for (const ev of session.ownEvents()) {
+      expect(ev.ignorable).toBe(true)
+    }
+    // Zero model-visible context / KV-cache pollution!
+    expect(session.deriveMessages()).toEqual([])
+  })
+
+  it('registers /cabinet-diagnostics via optional commands injection, reports live state & disk fallback logs, and stays non-pending without commands', async () => {
+    const home = makeTemp()
+    const prevHome = process.env.DSH_HOME
+    process.env.DSH_HOME = home
+    try {
+      // 1. Headless mode without `commands` service: installs cleanly with zero error
+      const headlessCtx = new Context()
+      const headlessHost = new CabinetHostService(headlessCtx, { dataDir: join(home, 'cabinet') })
+      expect(() => installDiagnosticsCommand(headlessCtx, headlessHost)).not.toThrow()
+      const headlessStatus = formatCabinetDiagnostics(headlessCtx, headlessHost, undefined, '')
+      expect(headlessStatus.kind).toBe('success')
+      expect(headlessStatus.text).toContain('roster=inactive/headless')
+      headlessHost.observability.dispose()
+
+      // 2. Interactive mode with `commands` + mock `cabinetRoster`
+      const registered: Array<{ name: string; handler: (inv: { agent: { id: string }; rawInput: string }) => { kind: string; text?: string } }> = []
+      const ctx = new Context()
+      ctx.provide('commands' as never, {
+        register(def: (typeof registered)[number]) {
+          registered.push(def)
+          return () => {}
+        },
+      } as never)
+      const host = new CabinetHostService(ctx, { dataDir: join(home, 'cabinet') })
+      ctx.provide('cabinetRoster' as never, {
+        getDispatches: () => [{
+          dispatchId: 'dsp-99',
+          fromSeatId: 'alpha',
+          fromSessionId: 'sess-alpha',
+          toSeatId: 'beta',
+          toDisplayName: 'Beta',
+          toSessionId: 'sess-beta',
+          title: 'Check numbers',
+          status: 'running',
+          queuedAt: '2026-11-29T01:00:00Z',
+        }],
+        getActiveDispatches: () => [{
+          dispatchId: 'dsp-99',
+          fromSeatId: 'alpha',
+          fromSessionId: 'sess-alpha',
+          toSeatId: 'beta',
+          toDisplayName: 'Beta',
+          toSessionId: 'sess-beta',
+          title: 'Check numbers',
+          status: 'running',
+          queuedAt: '2026-11-29T01:00:00Z',
+        }],
+        getInboxArrivals: () => [{ fileName: 'q4.csv', status: 'new' }],
+        isInboxWatching: () => true,
+        getReconcileError: () => undefined,
+      } as never)
+      installDiagnosticsCommand(ctx, host)
+
+      // Allow Cordis inject callback to run
+      await new Promise<void>(resolve => queueMicrotask(resolve))
+      const cmd = registered.find(c => c.name === 'cabinet-diagnostics')
+      expect(cmd).toBeDefined()
+
+      host.taint.markConfidential('sess-alpha', 'shared/confidential/secret.csv')
+      cabinetLogger(ctx, 'routes').warn('sample route warning for diagnostics')
+
+      const statusRes = cmd!.handler({ agent: { id: 'sess-alpha' }, rawInput: 'status' })
+      expect(statusRes.kind).toBe('success')
+      expect(statusRes.text).toContain('roster=active')
+      expect(statusRes.text).toContain('active=1')
+      expect(statusRes.text).toContain('confidentialRead=true')
+      expect(statusRes.text).toContain('sample route warning for diagnostics')
+
+      const dispRes = cmd!.handler({ agent: { id: 'sess-alpha' }, rawInput: 'dispatches' })
+      expect(dispRes.kind).toBe('success')
+      expect(dispRes.text).toContain('dsp-99')
+
+      const taintRes = cmd!.handler({ agent: { id: 'sess-alpha' }, rawInput: 'taint' })
+      expect(taintRes.kind).toBe('success')
+      expect(taintRes.text).toContain('confidentialRead=true')
+
+      const logsRes = cmd!.handler({ agent: { id: 'sess-alpha' }, rawInput: 'logs 5' })
+      expect(logsRes.kind).toBe('success')
+      expect(logsRes.text).toContain('sample route warning for diagnostics')
+
+      const badRes = cmd!.handler({ agent: { id: 'sess-alpha' }, rawInput: 'nonsense' })
+      expect(badRes.kind).toBe('error')
+
+      // Verify on-disk log file exists and has the entry
+      const diskLog = readFileSync(join(home, CABINET_HOST_LOG_REL), 'utf8')
+      expect(diskLog).toContain('sample route warning for diagnostics')
+      host.observability.dispose()
+    } finally {
+      if (prevHome === undefined) delete process.env.DSH_HOME
+      else process.env.DSH_HOME = prevHome
+    }
+  })
+})

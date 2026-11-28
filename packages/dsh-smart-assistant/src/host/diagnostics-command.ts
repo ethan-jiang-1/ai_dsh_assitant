@@ -1,0 +1,181 @@
+/**
+ * Native DSH slash command `/cabinet-diagnostics` (`installDiagnosticsCommand`):
+ * - Registered via optional `ctx.inject(['commands'], ...)` so Headless compositions without
+ *   `@deepseek-ai/dsh-commands` remain 100% ready (zero pending services).
+ * - Zero LLM token cost; reads live host/roster state + persistent Cordis exporter ring buffer
+ *   (falling back to `<DSH_HOME>/logs/cabinet-host.log` on cold start).
+ * - Command invocation & outcome are automatically audited by DSH native `command/run` + `command/done`.
+ *
+ * @module dsh-smart-assistant/host/diagnostics-command
+ */
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-commands'
+import {
+  loadConflicts,
+  loadMemoryProposals,
+  resolvePrimarySeat,
+  type DispatchRecord,
+} from 'cabinet-core'
+import { readRecentHostLogFile, type CabinetHostLogEntry } from './observability.ts'
+import type { CabinetHostService } from './service.ts'
+
+interface RosterDiagnosticsView {
+  getDispatches(): readonly DispatchRecord[]
+  getActiveDispatches(): readonly DispatchRecord[]
+  getInboxArrivals(): readonly { readonly fileName: string; readonly status: string }[]
+  isInboxWatching(): boolean
+  getReconcileError(): string | undefined
+}
+
+function getRoster(ctx: Context): RosterDiagnosticsView | undefined {
+  try {
+    const raw = (ctx as unknown as { get?: (name: string) => unknown }).get?.('cabinetRoster')
+    if (raw !== null && typeof raw === 'object' && typeof (raw as RosterDiagnosticsView).getActiveDispatches === 'function') {
+      return raw as RosterDiagnosticsView
+    }
+  } catch {
+    // Roster is Web-only and intentionally absent in Headless profiles
+  }
+  return undefined
+}
+
+function recentHostLogs(host: CabinetHostService, limit: number): readonly CabinetHostLogEntry[] {
+  const mem = host.observability.recent(limit)
+  return mem.length > 0 ? mem : readRecentHostLogFile(host.dshHome, limit)
+}
+
+function formatLogLine(e: CabinetHostLogEntry): string {
+  return `- ${e.ts} [${e.level}] ${e.name}: ${e.message}`
+}
+
+export function formatCabinetDiagnostics(
+  ctx: Context,
+  host: CabinetHostService,
+  currentSessionId: string | undefined,
+  rawInput: string,
+): { readonly kind: 'success'; readonly text: string } | { readonly kind: 'error'; readonly text: string } {
+  const parts = rawInput.trim().split(/\s+/u).filter(Boolean)
+  const sub = (parts[0] ?? 'status').toLowerCase()
+  const manifest = host.getManifest()
+  const primary = resolvePrimarySeat(manifest)
+  const roster = getRoster(ctx)
+
+  if (sub === 'logs') {
+    const parsed = parts[1] !== undefined ? Number.parseInt(parts[1], 10) : 20
+    const limit = Number.isFinite(parsed) ? Math.min(50, Math.max(1, parsed)) : 20
+    const entries = recentHostLogs(host, limit)
+    const lines = [
+      `Cabinet Host Logs (${entries.length} shown; ringTotal=${host.observability.count()}; file=${host.observability.logPath})`,
+      ...(entries.length === 0 ? ['- (no cabinet:* log entries recorded yet)'] : entries.map(formatLogLine)),
+    ]
+    return { kind: 'success', text: lines.join('\n') }
+  }
+
+  if (sub === 'dispatches') {
+    if (roster === undefined) {
+      return { kind: 'success', text: 'Cabinet Dispatches: roster service inactive (headless mode).' }
+    }
+    const all = roster.getDispatches()
+    const active = roster.getActiveDispatches()
+    const lines = [
+      `Cabinet Dispatches (active=${active.length}, total=${all.length})`,
+      ...(all.length === 0
+        ? ['- (none)']
+        : all.slice(-20).map(d =>
+          `- [${d.status}] ${d.dispatchId} ${d.fromSeatId}->${d.toSeatId} (${d.title})`
+          + (d.reason !== undefined ? ` reason=${d.reason}` : '')
+          + (d.finishedAt !== undefined ? ` finished=${d.finishedAt}` : ''),
+        )),
+    ]
+    return { kind: 'success', text: lines.join('\n') }
+  }
+
+  if (sub === 'taint') {
+    const sids = new Set<string>()
+    if (currentSessionId !== undefined && currentSessionId !== '') sids.add(currentSessionId)
+    for (const seat of manifest.seats) {
+      if (seat.currentSessionId !== undefined) sids.add(seat.currentSessionId)
+    }
+    const lines = ['Cabinet Lite-IFC Taint State']
+    if (sids.size === 0) {
+      lines.push('- (no active bound sessions)')
+    } else {
+      for (const sid of sids) {
+        const eff = host.taint.effective(sid, host.parentChainOf(sid))
+        const seat = manifest.seats.find(s => s.currentSessionId === sid)
+        const label = seat !== undefined ? `${seat.id} (${seat.preset})` : (sid === currentSessionId ? 'current-unbound' : 'session')
+        const mark = sid === currentSessionId ? ' [current]' : ''
+        lines.push(
+          `- ${label}${mark} sid=${sid}: confidentialRead=${String(eff.confidentialRead)}, untrustedInput=${String(eff.untrustedInput)}`
+          + (eff.confidentialSources.length > 0 ? ` conf=[${eff.confidentialSources.slice(-3).join(', ')}]` : '')
+          + (eff.untrustedSources.length > 0 ? ` untrusted=[${eff.untrustedSources.slice(-3).join(', ')}]` : ''),
+        )
+      }
+    }
+    return { kind: 'success', text: lines.join('\n') }
+  }
+
+  if (sub !== 'status') {
+    return {
+      kind: 'error',
+      text: `Unknown subcommand "${sub}". Usage: /cabinet-diagnostics [status | dispatches | taint | logs [n]]`,
+    }
+  }
+
+  const conflictsRes = loadConflicts(host.dataDir)
+  const pendingConflicts = conflictsRes.kind === 'ok'
+    ? conflictsRes.value.filter(c => c.status === 'pending').length
+    : 0
+  const proposalsRes = loadMemoryProposals(host.dataDir)
+  const pendingProposals = proposalsRes.kind === 'ok'
+    ? proposalsRes.value.filter(p => p.status === 'pending').length
+    : 0
+  const recent = recentHostLogs(host, 8)
+  const activeDispatches = roster?.getActiveDispatches() ?? []
+  const inboxArrivals = roster?.getInboxArrivals() ?? []
+  const currentTaint = currentSessionId !== undefined
+    ? host.taint.effective(currentSessionId, host.parentChainOf(currentSessionId))
+    : undefined
+
+  const lines = [
+    `Cabinet Diagnostics (rev=${manifest.revision}, roster=${roster !== undefined ? 'active' : 'inactive/headless'})`,
+    `dataDir: ${host.dataDir}`,
+    `deskDir: ${host.deskDir}`,
+    `primarySeat: ${primary !== undefined ? `${primary.id} (${primary.displayName}) sid=${primary.currentSessionId ?? 'unbound'}` : 'none'}`,
+    `memory: rev=${host.getMemoryRevision()}, pendingProposals=${pendingProposals}, pendingConflicts=${pendingConflicts}`,
+    ...(currentTaint !== undefined
+      ? [`currentSession(${currentSessionId}): confidentialRead=${String(currentTaint.confidentialRead)}, untrustedInput=${String(currentTaint.untrustedInput)}`]
+      : []),
+    ...(roster !== undefined
+      ? [
+        `dispatches: active=${activeDispatches.length}, total=${roster.getDispatches().length}`,
+        `inboxWatcher: watching=${String(roster.isInboxWatching())}, newArrivals=${inboxArrivals.length}`,
+        ...(roster.getReconcileError() !== undefined ? [`reconcileError: ${roster.getReconcileError()}`] : []),
+      ]
+      : []),
+    'seats:',
+    ...manifest.seats.map(s =>
+      `- ${s.id} [${s.preset}/${s.clearance}]${s.primary === true ? ' *primary*' : ''}${s.disabled === true ? ' (disabled)' : ''}: sid=${s.currentSessionId ?? 'lazy'}`,
+    ),
+    `recentHostLogs (${recent.length}, ringTotal=${host.observability.count()}):`,
+    ...(recent.length === 0 ? ['- (none)'] : recent.map(formatLogLine)),
+  ]
+  return { kind: 'success', text: lines.join('\n') }
+}
+
+/** Register `/cabinet-diagnostics` whenever DSH `commands` service is present in the composition. */
+export function installDiagnosticsCommand(ctx: Context, host: CabinetHostService): void {
+  ctx.inject(['commands'], (cmdCtx) => {
+    cmdCtx.effect(() => cmdCtx.commands.register({
+      name: 'cabinet-diagnostics',
+      description: 'Inspect Cabinet host health, seat bindings, async dispatches, IFC taint, and recent host logs.',
+      input: { hint: '[status | dispatches | taint | logs [n]]' },
+      handler: ({ agent, rawInput }) => formatCabinetDiagnostics(
+        cmdCtx,
+        host,
+        agent !== undefined ? String(agent.id) : undefined,
+        rawInput,
+      ),
+    }), 'cabinet-host.diagnosticsCommand')
+  })
+}

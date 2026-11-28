@@ -10,7 +10,26 @@ pnpm sweep                # 预览 runtime/tmp/ 过期临时文件（加 --apply
 
 停止后台交接的实例：执行 `pnpm start` 打印的 `kill -TERM -- -<pid>`（负 pid 连同进程组一并收回）。
 
-## 二、常见排障
+## 二、三档原生观测与现场还原排障
+
+1. **第一档 · 现场秒查（5 秒，产品态与开发态通用，零消耗 Token）**：
+   - 会话内直接输入 `/cabinet-diagnostics`（支持 `status` / `dispatches` / `taint` / `logs [n]`），实时查看工作台目录、席位绑定、在途/中断异步派单、Lite-IFC 污点、`memoryRev`、收件箱状态与常驻 Cordis exporter 捕获的最近 `cabinet:*` 宿主日志（内存环 + `<DSH_HOME>/logs/cabinet-host.log` 回退）；
+   - 打开原生 **Settings → Plugins → Plugin Inventory** 核对实际挂载行与三档预设。
+2. **第二档 · 开发态实时深潜（零脚本，不污染产品包）**：
+   - 使用 dev-only 调试 overlay 启动，开启原生 `ui-trajectory` + 官方 `experimental-inspector`（`captureFetch: true`）与 `session-inspector`：
+     ```sh
+     pnpm start --fresh -- --patch tools/dev/overlays/debug.overlay.yml
+     ```
+   - 在原生 **Trajectory** 页签看每步 TTFT / Decode / Tool 泳道与累计 Token；在原生 **Session Log（Session Inspector）** 过滤 `plugin:cabinet/`、`command/`、`approval/` 并与气泡双向定位；按 `Cmd/Ctrl+Shift+.` 打开内嵌 NodeJS Inspector 查 Cordis Fiber 与 Host Fetch。
+3. **第三档 · 离线多席复盘与现场还原（10 秒，纯只读）**：
+   - 在会话内敲原生 `/export` 导出明文日志 ZIP，或直接在终端运行离线多席诊断探针（默认只读隔离 `runtime/harness-home`，绝不隐式碰 `~/.dsh`；显式 `--home <dir>` 可指向任意隔离目录或解包目录）：
+     ```sh
+     pnpm diagnose                          # 单会话指标、原生命令与 plugin:cabinet/* 摘要
+     pnpm diagnose --cabinet                # 展开主理人 + 被委派专席 + 子代理联邦总账、派单时间线、5 类反模式体检与日志切片
+     pnpm diagnose --cabinet --json         # 机器可读 JSON（供 Agent/脚本二次分析）
+     ```
+
+## 三、常见排障
 
 | 现象 | 原因与处理 |
 |---|---|

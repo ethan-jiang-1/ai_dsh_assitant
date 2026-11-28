@@ -30,6 +30,7 @@ import {
   type HardGuardContext,
   type SeatSpec,
 } from 'cabinet-core'
+import { installCabinetHostLogger, type CabinetHostLogger } from './observability.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -82,6 +83,7 @@ export class CabinetHostService extends Service {
   readonly taint = new TaintTracker()
   readonly writeApprover = new WriteApproverState()
   readonly writeBudget = new TurnWriteBudget()
+  readonly observability: CabinetHostLogger
 
   private manifest: CabinetManifest
   private activeDeskDir: string
@@ -121,10 +123,12 @@ export class CabinetHostService extends Service {
     }
 
     this.activeDeskDir = resolve(config.deskDir ?? this.manifest.deskDir ?? defaultDesk)
+    this.observability = installCabinetHostLogger(ctx, this.dshHome, { deskDir: this.activeDeskDir })
     this.reindexManifestSessions()
 
     // Drain only already in-flight local disk writes on plugin teardown (never start new network calls)
     ctx.effect(() => async () => {
+      this.observability.dispose()
       if (this.inFlightWrites.size > 0) {
         await Promise.allSettled([...this.inFlightWrites])
       }
@@ -145,6 +149,7 @@ export class CabinetHostService extends Service {
     this.manifest = committed
     if (committed.deskDir !== undefined) {
       this.activeDeskDir = resolve(committed.deskDir)
+      this.observability.setDeskDir(this.activeDeskDir)
     }
     this.reindexManifestSessions()
     return committed

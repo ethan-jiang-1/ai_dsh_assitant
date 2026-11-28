@@ -33,9 +33,11 @@ import {
   type FigureTotal,
   type SourceFingerprint,
 } from 'cabinet-core'
+import { cabinetLogger, recordCabinetTrace } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 
 export function installVerifyTools(ctx: Context, host: CabinetHostService): void {
+  const log = cabinetLogger(ctx, 'verify')
   const agentDisposers = new Map<string, Array<() => void>>()
 
   const bindAgent = (agent: Agent): void => {
@@ -248,6 +250,18 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         const summary = issues.length === 0
           ? `figures=${checkedFigures}, citations=${citations.length} verified, 0 issues.`
           : `${issues.length} issue(s) found across arithmetic/citations/structure/freshness.`
+        const dirtySource = issues.some(i => i.startsWith('stale evidence source'))
+        recordCabinetTrace(agent.session, 'plugin:cabinet/verify', {
+          tool: 'verify_deliverable',
+          pass: issues.length === 0,
+          seatId: seat.id,
+          errorsCount: issues.length,
+          dirtySource,
+          summary: summary.slice(0, 160),
+        }, { logger: log })
+        if (issues.length > 0) {
+          log.warn(`verify_deliverable failed seat=${seat.id} issues=${issues.length}: ${issues[0] ?? ''}`)
+        }
         return { ok: issues.length === 0, filePath: targetFile, summary, issues }
       },
     })))
@@ -287,6 +301,15 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
             dshHome: host.dshHome,
             userHome: host.userHome,
           })
+          recordCabinetTrace(agent.session, 'plugin:cabinet/verify', {
+            tool: 'cabinet_calc',
+            pass: res.ok,
+            seatId: seat.id,
+            ...(res.error !== undefined ? { summary: res.error.slice(0, 160) } : {}),
+          }, { logger: log })
+          if (!res.ok) {
+            log.warn(`cabinet_calc failed seat=${seat.id}: ${res.error ?? 'unknown error'}`)
+          }
           return {
             ok: res.ok,
             resultJson: res.ok ? JSON.stringify(res.result, null, 2) : 'null',

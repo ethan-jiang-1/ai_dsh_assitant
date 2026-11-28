@@ -44,6 +44,7 @@ import {
   type SeatSpec,
 } from 'cabinet-core'
 import type { CabinetRosterService } from './roster-bridge.ts'
+import { cabinetLogger } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 
 const NO_STORE = { 'cache-control': 'no-store' }
@@ -133,7 +134,7 @@ function listDeliverableBundles(
       })
     }
   } catch (err) {
-    ctx?.logger.warn(`cabinet-roster: failed to list deliverables under ${root}: ${err instanceof Error ? err.message : String(err)}`)
+    cabinetLogger(ctx, 'routes').warn(`failed to list deliverables under ${root}: ${err instanceof Error ? err.message : String(err)}`)
     return []
   }
   return items.sort((a, b) => b.mtimeMs - a.mtimeMs).map(({ mtimeMs: _m, ...rest }) => rest)
@@ -197,7 +198,7 @@ async function handleGetState(ctx: Context, host: CabinetHostService, roster: Ca
             ...(typeof r.kind === 'string' ? { kind: r.kind } : {}),
           }))
       } catch (err) {
-        ctx.logger.warn(`cabinet-roster: schedule.list failed for seat=${seat.id} session=${seat.currentSessionId}: ${err instanceof Error ? err.message : String(err)}`)
+        cabinetLogger(ctx, 'routes').warn(`schedule.list failed for seat=${seat.id} session=${seat.currentSessionId}: ${err instanceof Error ? err.message : String(err)}`)
         schedulesBySeat[seat.id] = []
       }
     }
@@ -218,7 +219,7 @@ async function handleGetState(ctx: Context, host: CabinetHostService, roster: Ca
         }
       }
     } catch (err) {
-      ctx.logger.warn(`cabinet-roster: sessionController.list failed: ${err instanceof Error ? err.message : String(err)}`)
+      cabinetLogger(ctx, 'routes').warn(`sessionController.list failed: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
@@ -382,7 +383,7 @@ async function handlePostSeat(ctx: Context, host: CabinetHostService, roster: Ca
         const sc = ctx.get('sessionController')
         if (sc !== undefined) {
           await sc.rename({ sessionId: SessionId(updated.currentSessionId), title: updated.displayName }).catch((err: unknown) => {
-            ctx.logger.warn(`cabinet-roster: sessionController.rename failed for seat=${seatId} session=${updated.currentSessionId}: ${err instanceof Error ? err.message : String(err)}`)
+            cabinetLogger(ctx, 'routes').warn(`sessionController.rename failed for seat=${seatId} session=${updated.currentSessionId}: ${err instanceof Error ? err.message : String(err)}`)
           })
         }
       }

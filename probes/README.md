@@ -11,3 +11,4 @@
 | 目录 | 用途 |
 |---|---|
 | [`cdp/`](cdp/README.md) | 单页 Chrome DevTools 协议驱动、Web 首屏预检（`webui-preflight.mjs`）与截图/DOM 取证（`webui-shots.mjs`） |
+| [`diagnose/`](diagnose/README.md) | 离线只读多席现场还原与反模式体检探针（`pnpm diagnose [--cabinet] [--json]`） |

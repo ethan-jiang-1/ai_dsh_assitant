@@ -42,6 +42,7 @@ import {
   type MemoryProposalTarget,
   type SeatSpec,
 } from 'cabinet-core'
+import { cabinetLogger, recordCabinetTrace } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -105,6 +106,7 @@ function readSafeUtf8(path: string): string {
 }
 
 export function installBrainHooks(ctx: Context, host: CabinetHostService): BrainHooksHandle {
+  const log = cabinetLogger(ctx, 'brain')
   const idleTimers = new Map<string, ReturnType<typeof setTimeout>>()
   const lastReflectedCount = new Map<string, number>()
   const rememberDisposers = new Map<string, () => void>()
@@ -131,6 +133,11 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
       if (decision.kind !== 'enter') return decision
       const delta = host.consumeMemoryDeltaForSession(sid)
       if (delta === undefined) return decision
+      recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
+        op: 'delta_inject',
+        rev: host.getMemoryRevision(),
+        chars: delta.length,
+      }, { logger: log })
       const notice = createUserMessage({
         content: [{ type: 'text', text: delta }],
         source: {
@@ -189,6 +196,12 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
         const taint = host.taint.effective(sid, host.parentChainOf(sid))
         const norm = normalizeMemoryBullet(bullet, { untrustedContext: taint.untrustedInput })
         if (!norm.ok) {
+          recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
+            op: 'reject',
+            targetFile: target,
+            reason: norm.error.slice(0, 160),
+          }, { logger: log })
+          log.warn(`remember_preference rejected target=${target}: ${norm.error}`)
           return { status: 'rejected', targetFile: target, reason: norm.error }
         }
 
@@ -207,6 +220,11 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
             ...(replaceHint !== undefined ? { replaces: replaceHint } : {}),
           })
           saveMemoryProposals(host.dataDir, [...existingList, proposal])
+          recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
+            op: 'pending',
+            targetFile: target,
+            reason: 'untrusted_context',
+          }, { logger: log })
           return {
             status: 'pending_confirmation',
             proposalId: proposal.id,
@@ -222,6 +240,12 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           ...(replaceHint !== undefined ? { replaces: replaceHint } : {}),
         })
         if (!applied.ok) {
+          recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
+            op: 'reject',
+            targetFile: target,
+            reason: applied.error.slice(0, 160),
+          }, { logger: log })
+          log.warn(`remember_preference apply rejected target=${target}: ${applied.error}`)
           return { status: 'rejected', targetFile: target, reason: applied.error }
         }
         if (!applied.alreadyPresent) {
@@ -240,6 +264,11 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           ...(applied.replacedLine !== undefined ? { previousLine: applied.replacedLine } : {}),
         })
         saveMemoryProposals(host.dataDir, [...existingList, proposal])
+        recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
+          op: applied.replacedLine !== undefined ? 'supersede' : 'apply',
+          targetFile: target,
+          rev: host.getMemoryRevision(),
+        }, { logger: log })
         return {
           status: 'applied',
           proposalId: proposal.id,
@@ -348,8 +377,8 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
         if (chunk.type === 'text-delta') rawOutput += chunk.text
       }
     } catch (err) {
-      ctx.logger.warn(
-        `cabinet-host: background memory consolidation failed (seat=${seat.id}, session=${sid}): ${err instanceof Error ? err.message : String(err)}`,
+      log.warn(
+        `background memory consolidation failed (seat=${seat.id}, session=${sid}): ${err instanceof Error ? err.message : String(err)}`,
       )
       return
     } finally {
@@ -417,6 +446,14 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           addedProposal = true
         }
         if (addedProposal) saveMemoryProposals(host.dataDir, nextProps)
+      }
+      if (applied.appliedCount > 0 || applied.newConflicts.length > 0) {
+        recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
+          op: applied.newConflicts.length > 0 ? 'conflict' : 'consolidate',
+          targetFile: memoryRel,
+          rev: host.getMemoryRevision(),
+          count: applied.appliedCount + applied.newConflicts.length,
+        }, { logger: log })
       }
     })()
     host.trackDiskWrite(persistWork)

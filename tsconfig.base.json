@@ -37,6 +37,7 @@
       "@deepseek-ai/dsh-tools": ["./vendor/dsh/packages/core/tools/src"],
       "@deepseek-ai/dsh-home-paths": ["./vendor/dsh/packages/util/home-paths/src"],
       "@deepseek-ai/dsh-client-connection": ["./vendor/dsh/packages/client/connection/src"],
+      "@deepseek-ai/dsh-commands": ["./vendor/dsh/packages/interaction/commands/src"],
       "@deepseek-ai/dsh-workspace": ["./vendor/dsh/packages/workspace/workspace/src"],
       "@deepseek-ai/dsh-agent": ["./vendor/dsh/packages/core/agent/src"],
       "@deepseek-ai/dsh-llm": ["./vendor/dsh/packages/llm/llm/src"],

@@ -16,7 +16,23 @@
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { installBrainHooks, type BrainHooksHandle } from './host/brain-hooks.ts'
+import { formatCabinetDiagnostics, installDiagnosticsCommand } from './host/diagnostics-command.ts'
 import { installIfcHooks } from './host/ifc-hooks.ts'
+import {
+  CABINET_HOST_LOG_MAX_BYTES,
+  CABINET_HOST_LOG_REL,
+  CABINET_HOST_LOG_RING_LIMIT,
+  appendRotatingLine,
+  cabinetLogger,
+  installCabinetHostLogger,
+  readRecentHostLogFile,
+  recordCabinetTrace,
+  redactLogText,
+  safeFormatArg,
+  type CabinetHostLogEntry,
+  type CabinetHostLogger,
+  type CabinetPluginRecordType,
+} from './host/observability.ts'
 import { CabinetHostService, type CabinetHostConfig } from './host/service.ts'
 import { installVerifyTools } from './host/verify-tool.ts'
 
@@ -24,6 +40,22 @@ export { CabinetHostService, type CabinetHostConfig } from './host/service.ts'
 export { installIfcHooks } from './host/ifc-hooks.ts'
 export { installBrainHooks, type BrainHooksHandle } from './host/brain-hooks.ts'
 export { installVerifyTools } from './host/verify-tool.ts'
+export { formatCabinetDiagnostics, installDiagnosticsCommand }
+export {
+  CABINET_HOST_LOG_MAX_BYTES,
+  CABINET_HOST_LOG_REL,
+  CABINET_HOST_LOG_RING_LIMIT,
+  appendRotatingLine,
+  cabinetLogger,
+  installCabinetHostLogger,
+  readRecentHostLogFile,
+  recordCabinetTrace,
+  redactLogText,
+  safeFormatArg,
+  type CabinetHostLogEntry,
+  type CabinetHostLogger,
+  type CabinetPluginRecordType,
+}
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -47,6 +79,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   const brainHooks = installBrainHooks(ctx, host)
   ctx.provide('cabinetBrain', brainHooks)
   installVerifyTools(ctx, host)
+  installDiagnosticsCommand(ctx, host)
 }
 
 export default { name, inject, Config, apply }
