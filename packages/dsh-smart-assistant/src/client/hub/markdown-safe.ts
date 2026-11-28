@@ -29,7 +29,7 @@ function renderInline(line: string, prefix: string, onOpenCitation?: (target: st
       out.push(ce('strong', { key: `${prefix}:b:${String(idx++)}` }, raw.slice(2, -2)))
     } else {
       const code = raw.slice(1, -1)
-      const isLocal = onOpenCitation !== undefined && !code.startsWith('/') && !code.includes('..') && /^[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}$/u.test(code) && code.includes('/')
+      const isLocal = onOpenCitation !== undefined && !code.startsWith('/') && !code.includes('..') && /^[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}(?::L\d+(?:-L?\d+)?)?$/u.test(code) && code.includes('/')
       out.push(isLocal
         ? ce('button', { key: `${prefix}:c:${String(idx++)}`, type: 'button', className: 'dsha-md-cite', onClick: () => onOpenCitation(code) }, code)
         : ce('code', { key: `${prefix}:k:${String(idx++)}`, className: 'dsha-md-code' }, code))

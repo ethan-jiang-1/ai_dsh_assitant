@@ -1,4 +1,4 @@
-# 安全与隔离契约（V2 Lite-IFC）
+# 安全与隔离契约（V3 动态 Lite-IFC）
 
 ## 一、物理拆散致命三要素
 
@@ -8,7 +8,14 @@
 2. **`cabinet-external` 读围栏**：无 Shell、无跨会话检索；纯同步 `checkHardGuard`（基于会话 `cwd` 缓存 + `realpathSync` 归一）硬拒读 `<dshHome>/sessions/`、`confidential/`、其他幕僚目录及未显式授权外部路径。
 3. **`cabinet-sealed` 断网围栏**：无外网工具且默认不挂通用 `tool-bash`（因 DSH 原生 `sandbox-local` 全平台不断网）；算术走本地无网 `cabinet_calc`；仅 Linux/macOS 可选显式内核断网沙箱。
 4. **双防线挂载与防误弹窗**：纯同步 `checkHardGuardSync` 同时挂在 `'tools/pre-execute'` 最前端与 `ctx.tools.guard`（不可推翻兜底），确保硬拒动作先于审批卡生效，并沿 `session.header.parentSession` 覆盖子代理。
-5. **反投毒与防盲等**：外部内容不自动写长期记忆、记忆冲突冻结进 `shared/conflicts.json` 交人二选一；`cabinet_ask({ wait: true })` 监听 `'session/event'` 遇待决审批或 `ask_user_question` 即刻返回结构化提醒，杜绝死锁。
+5. **V3 动态 `confidentialRead` Lite-IFC 门控**：
+   - 未触及机密且 `contextFiles` 为空、载荷不含敏感路径/凭据特征的纯公网查询直接放行并落审计 `allowed-clean-query`；
+   - 一旦读取 `shared/confidential/`、任何显式授权私有目录或接收 `cabinet-sealed` 席 `cabinet_ask` 结果，`confidentialRead` 即刻动态置位，后续向 `cabinet-external` 发简报 **100% 触发原生 SHA-256 审批卡**；
+   - 接收 `cabinet-external` 结果时同步置位 `untrustedInput` 并以 `<untrusted_external_data>` 隔离包装。
+6. **反投毒活记忆与异步防循环**：
+   - `remember_preference` 按污点分轨：干净轮原子写入 `USER.md`/`shared/MEMORY.md` 并给 1-click 撤回回执；污点轮入 `shared/memory-proposals.json` 轻确认队列（绝不静默改写，亦不丢进不可见草稿箱），硬拒提示注入与不可信 URL；
+   - 45s 后台无工具巩固仅提取直接人类原话（`source.kind === 'user'`），冲突冻结进 `shared/conflicts.json` 交人二选一；
+   - 异步 `cabinet_ask`（默认 `wait: false`）经 `primaryAgent.followup()`（`cabinet-dispatch-result`, `form: 'notice'`，绝不用 `inject()`）与 1.5s 合并窗回流，设 `maxConsecutiveWakes = 3` 硬熔断（仅人类发新消息重置）；显式 `wait: true` 仍监听 `approval/asked` 与 `ask_user_question` 杜绝死锁。
 
 ## 二、4 条 DSH 跨版本护栏 + 防拆会话铁律（Gate 2 硬守）
 

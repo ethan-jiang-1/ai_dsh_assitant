@@ -63,7 +63,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
   // Track new principal user turns (B13) & correlate interactive approval/asked -> approval/decided outcomes
   ctx.on('session/event', (session, event) => {
     const sid = String(session.id)
-    if (event.type === 'user/message' && event.data.source.kind === 'user') {
+    if (event.type === 'user/message' && (event.data.source.kind === 'user' || event.data.source.kind === 'cabinet-consult')) {
       host.writeBudget.resetTurn(sid)
       return
     }

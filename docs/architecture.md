@@ -1,4 +1,4 @@
-# V2 系统架构总览（`Option 5 + 3` 可配桌面幕僚团）
+# V3 系统架构总览（前台唯一个人代理 + 后台隔离幕僚室）
 
 ## 一、物理分层（Q1）
 
@@ -10,21 +10,21 @@ packages/
 │   └── src/
 │       ├── safety/                # SafeBoundaryFs、branded paths、严格 JSON/YAML 解析、原子写
 │       ├── verify/                # DeliverableReader（:L14-L16）、算术/引用/备忘录核验、脏源追踪与只读文档提取
-│       ├── roster/                # 声明式名册契约、乐观锁原子写、安全克隆、路径校验、6 步轮转状态机
-│       ├── brain/                 # 幂等种子、文件脑、中文 2-gram 召回、200 行 write+edit 守卫、承诺/冲突冻结与无工具巩固
-│       └── ifc/                   # 纯同步 checkHardGuard、污点与子代理继承、5 条件 WriteApprover、预算门、侧文件审计与离线 cabinet_calc
+│       ├── roster/                # 声明式名册与 primary 解析、乐观锁原子写、安全克隆、路径校验、6 步轮转、dispatches.json 持久化
+│       ├── brain/                 # 幂等种子（.cabinet-desk）、文件脑、中文 2-gram 召回、200 行守卫、来源分轨记忆提案与无工具巩固
+│       └── ifc/                   # 纯同步 checkHardGuard、动态 confidentialRead + 载荷检测 IFC、污点继承、5 条件 WriteApprover、侧文件审计与离线 cabinet_calc
 │
 └── dsh-smart-assistant/           # 对外唯一分发包名（0.2.0）；构建期 tsdown 内联 cabinet-core
-    ├── cordis.patch.yml           # 通用 cabinet-host + Web 专有 cabinet-roster + 3 档物理预设
+    ├── cordis.patch.yml           # 通用 cabinet-host + Web 专有 cabinet-roster + 3 档物理预设（含 .cabinet-desk 隔离）
     ├── tsdown.node.config.ts      # Node ESM + .d.ts 内联 cabinet-core（dts.resolve）
     ├── tsdown.config.ts           # Browser classic-script IIFE（lib/client/index.js）
     ├── presets/assistant/skills/  # 高管通用英文策展技能（权威目录）
-    ├── seeds/default-showcase/    # 开箱 4 席高管示范模板（幂等种子，不覆盖用户修改）
+    ├── seeds/default-showcase/    # 开箱 4 席高管示范模板（首席标 primary: true，幂等种子不覆盖用户修改）
     └── src/
         ├── index.ts               # 通用宿主入口 cabinet-host（Web + Headless 皆可激活）
         ├── roster.ts              # Web 专有入口 cabinet-roster（Headless overlay 显式禁用）
-        ├── host/                  # 薄宿主适配（service / ifc-hooks / brain-hooks / verify-tool / roster-bridge / cabinet-routes）
-        └── client/                # 极薄原生槽位客户端（<1,000 行，保留原生 ui-sidebar / ui-workspace 与两阶段右栏阅读器）
+        ├── host/                  # 薄宿主适配（service / ifc-hooks / brain-hooks / verify-tool / roster-bridge / inbox-watcher / cabinet-routes）
+        └── client/                # 极薄原生槽位客户端（<1,000 行：Day-0 主理人直达、header.utilities、composer.dock、幕僚室与右栏溯源阅读器）
 ```
 
 **发包自闭契约**：

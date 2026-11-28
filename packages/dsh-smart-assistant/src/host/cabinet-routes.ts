@@ -514,15 +514,24 @@ function parseDeliverableVerification(
     ? rec.authorLabel.trim()
     : (typeof rec.author === 'string' && rec.author.trim() !== '' ? rec.author.trim() : undefined)
   const rows: DeliverableVerifyRow[] = []
+  let passCount = 0
   if (Array.isArray(rec.checks)) {
     for (const item of rec.checks) {
       if (item === null || typeof item !== 'object') continue
       const c = item as Record<string, unknown>
-      if (typeof c.label === 'string' && (typeof c.value === 'string' || typeof c.value === 'number')) {
-        rows.push({ label: c.label, value: String(c.value), ...(typeof c.ok === 'boolean' ? { ok: c.ok } : {}) })
+      const lbl = typeof c.label === 'string' ? c.label : (typeof c.claim === 'string' ? c.claim : (typeof c.id === 'string' ? c.id : undefined))
+      const rawVal = c.value ?? c.result
+      const valStr = typeof rawVal === 'string' || typeof rawVal === 'number' || typeof rawVal === 'boolean'
+        ? String(rawVal)
+        : (Array.isArray(rawVal) ? rawVal.join(', ') : undefined)
+      const okFlag = typeof c.ok === 'boolean' ? c.ok : (typeof c.pass === 'boolean' ? c.pass : undefined)
+      if (lbl !== undefined && valStr !== undefined) {
+        if (okFlag === true) passCount += 1
+        rows.push({ label: lbl, value: valStr, ...(okFlag !== undefined ? { ok: okFlag } : {}) })
       }
     }
   }
+  const derivedHeader = header ?? (rows.length > 0 && passCount > 0 ? `${String(passCount)}/${String(rows.length)} 机械核验通过` : undefined)
   const arith = (rec.arithmetic !== null && typeof rec.arithmetic === 'object' ? rec.arithmetic : rec) as Record<string, unknown>
   if (Array.isArray(arith.totals)) {
     for (const t of arith.totals) {
@@ -539,7 +548,7 @@ function parseDeliverableVerification(
     }
   }
   return rows.length === 0 ? undefined : {
-    ...(header === undefined ? {} : { header }),
+    ...(derivedHeader === undefined ? {} : { header: derivedHeader }),
     rows,
     ...(authorSeatId === undefined ? {} : { authorSeatId }),
     ...(authorLabel === undefined ? {} : { authorLabel }),

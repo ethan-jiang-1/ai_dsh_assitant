@@ -8,17 +8,20 @@
   - `shared/MEMORY.md`：跨席位共识（硬限 200 行 / 25 KB，同时覆盖 `write` 与 `edit`）；
   - `shared/commitments.md`：显式承诺账本（带原话与来源锚点）；
   - `shared/conflicts.json`：记忆矛盾冻结队列（待人二选一）；
+  - `shared/memory-proposals.json`：V3 来源分轨记忆提案与 1-click 确认/撤回记录；
   - `shared/confidential/`：仅高密级席位可读的机密资料区；
+  - `dispatches.json`：V3 异步跨席委派持久化队列（进程重启时自动将未完在途单标为 `interrupted`）；
   - `skills/`：用户本地自定义扩展技能目录（按需建立，包升级永不覆盖）；
   - `advisors/<seatId>/{SOUL.md, MEMORY.md, pending-drafts.md, topics/}`：各席自包含目录（含外源不可信会话巩固降级产生的隔离草稿 `pending-drafts.md`）；
-  - `audit/ifc-approvals.jsonl`：跨密级审批审计流水。
+  - `audit/ifc-approvals.jsonl`：跨密级审批审计流水（含 `allowed-clean-query`、`asked`、`allowed-once`、`denied`、`frozen`）。
 - **干净工作台 `<deskDir>`**（默认 `<cabinetHome>/desk/`，无工程 `AGENTS.md`，可通过配置或面板随时更换）：
-  - `README.md`、`deliverables/<YYYY-MM-DD>-<slug>/`、`inbox/`。
+  - `.cabinet-desk`（工作台指令边界标记，阻断向上爬搜仓库 `AGENTS.md`）、`README.md`、`deliverables/<YYYY-MM-DD>-<slug>/`、`inbox/`（由 `DeskInboxWatcher` 实时监听 500ms 防抖，搬家自动迁移句柄）。
 
-## 二、声明式席位与安全克隆（Q2）
+## 二、声明式席位、主入口与安全克隆（Q2 / V3）
 
-- 每个席位由声明字段驱动：`id`、`displayName`、`roleSummary`、`preset`（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）、`clearance`（`internal` / `confidential`）、`canDispatch`、`canConsult`、`authorizedDirs`、`skills`、`currentSessionId`。
-- **安全克隆红线**：克隆席位只复制 `SOUL.md`、`preset`、`skills`、`roleSummary` 与建议节律，**强制剥离** `currentSessionId`、私有 `MEMORY.md`/`topics/`、`authorizedDirs`、凭据与活跃日程。
+- 每个席位由声明字段驱动：`id`、`displayName`、`roleSummary`、`preset`（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）、`clearance`（`internal` / `confidential`）、`primary`（可选布尔，最多 1 席且须为 `cabinet-general`）、`canDispatch`、`canConsult`、`authorizedDirs`、`skills`、`currentSessionId`。
+- **主入口解析与 V2 兼容**：`resolvePrimarySeat(manifest)` 优先取显式 `primary: true` 席位；对无 `primary` 字段的 V2 旧 `cabinet.yaml` 自动回退首个启用的 `canDispatch: true` 席位（再回退首个启用席位）。默认仅 `primary` 席置顶，其余专席按需懒创建不霸占左栏置顶位。
+- **安全克隆红线**：克隆席位只复制 `SOUL.md`、`preset`、`skills`、`roleSummary` 与建议节律，**强制剥离** `primary`、`canDispatch`、`canConsult`、`currentSessionId`、私有 `MEMORY.md`/`topics/`、`authorizedDirs`、凭据与活跃日程。
 - **幂等种子与升级安全**：首次缺席时从 `seeds/default-showcase/` 种出起步结构，**包升级永不覆盖已有用户文件**。
 
 ## 三、6 步幂等会话轮转与换目录协议
@@ -35,4 +38,4 @@
 
 - **包升级与安装**：安装或升级 tarball 仅写入依赖与插件包，**永不触碰或覆盖已有 `<cabinetHome>/` 与 `<deskDir>/`**（幂等种子只补缺失文件）。
 - **卸载与清理**：`dsh plugin --profile <name> remove dsh-smart-assistant` 只卸载插件组合行，完整保留 `<cabinetHome>/`；若确认彻底清除幕僚档案与工作台，需人工显式删除 `<cabinetHome>/`（默认 `<DSH_HOME>/cabinet/`）。
-- **历史会话可重开性**：所有由 `cabinet-host` 注入的自定义消息源（`cabinet-memory-notice`、`cabinet-consult`）均通过 v4 `MessageSourceMap` 交叉 `& ContextFormed` 注册，卸载本包后旧会话在 DSH 原生会话列表中仍可安全打开与阅读。
+- **历史会话可重开性**：所有由 `cabinet-host` 注入的自定义消息源（`cabinet-memory-notice`、`cabinet-consult`、`cabinet-dispatch-result`）均通过 v4 `MessageSourceMap` 交叉 `& ContextFormed` 注册，卸载本包后旧会话在 DSH 原生会话列表中仍可安全打开与阅读。

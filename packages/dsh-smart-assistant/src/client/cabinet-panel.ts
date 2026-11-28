@@ -190,8 +190,9 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
 
 /** V3 Day-0 entry: focus the declarative `primary` Personal Agent directly instead of opening the admin panel. */
 export function maybeFocusPrimaryOnDay0(ctx: ClientContext, store: CabinetClientStore): void {
-  const primary = findPrimarySeat(store.getSnapshot())
-  if (primary?.currentSessionId !== undefined && ctx.layout?.panelInfo.getSnapshot().activePanelId === null) { try { ctx.uiWorkspace?.openSession(primary.currentSessionId) } catch (err) { console.warn('[cabinet] auto-focus primary skipped:', err) } }
+  const sid = findPrimarySeat(store.getSnapshot())?.currentSessionId
+  if (sid === undefined || ctx.layout?.panelInfo.getSnapshot().activePanelId !== null) return
+  try { ctx.uiWorkspace?.openSession(sid) } catch { setTimeout(() => { try { if (ctx.layout?.panelInfo.getSnapshot().activePanelId === null) ctx.uiWorkspace?.openSession(sid) } catch {} }, 450) }
 }
 export function registerCabinetPanel(ctx: ClientContext, store: CabinetClientStore): void {
   const slots = ctx.slots; if (slots === undefined) return

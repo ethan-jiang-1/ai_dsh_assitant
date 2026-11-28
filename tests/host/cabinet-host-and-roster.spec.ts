@@ -1134,7 +1134,8 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     expect(extAgent.followups).toHaveLength(1)
     expect(sealedAgent.followups).toHaveLength(1)
 
-    // Start r1 on extAgent (source.kind = 'cabinet-consult') -> same-seat 2nd dispatch MUST queue FIFO (NOT busy_with_user!)
+    // Start r1 on extAgent (source.kind = 'cabinet-consult') followed by DSH runtime context snapshots
+    // (`runtime-context`, `skill-catalog`, `time-context`) -> same-seat 2nd dispatch MUST still queue FIFO!
     extAgent.status = 'running'
     ctx.emit('session/event', extAgent.session as never, {
       type: 'user/message',
@@ -1142,6 +1143,14 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
       time: Date.now(),
       data: { source: { kind: 'cabinet-consult', form: 'relay', dispatchId: r1.dispatchId, fromSeatId: primarySeat.id }, content: [] },
     } as never)
+    for (const snapKind of ['runtime-context', 'skill-catalog', 'time-context']) {
+      ctx.emit('session/event', extAgent.session as never, {
+        type: 'user/message',
+        seq: 1,
+        time: Date.now(),
+        data: { source: { kind: snapKind, form: 'snapshot' }, content: [] },
+      } as never)
+    }
 
     const r2 = await askTool.execute(
       { to: extSeat.id, title: '补充调研', brief: 'Also check Grok Bot' },

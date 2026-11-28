@@ -24,7 +24,7 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
     if (!isPrimary || (dispatches.length === 0 && arrivals.length === 0 && proposals.length === 0)) return null
     const run = (work: Promise<unknown>): void => { if (busy) return; setBusy(true); void work.catch((e: unknown) => store.setError(e instanceof Error ? e.message : String(e))).finally(() => setBusy(false)) }
     const waiting = dispatches.find(d => d.status === 'waiting_approval'), interrupted = dispatches.find(d => d.status === 'interrupted')
-    const topArrival = arrivals[0], topProp = proposals.find(p => p.status === 'pending') ?? proposals.at(-1)
+    const topArrival = arrivals[0], pend = proposals.filter(p => p.status === 'pending'), topProp = pend.filter(p => p.origin === 'user-explicit').at(-1) ?? pend.at(-1) ?? proposals.at(-1)
 
     return ce('div', { className: 'dsha-dock-bar', 'data-testid': 'dsha-ambient-dock' },
       dispatches.length > 0 ? ce('span', { className: `dsha-dock-pill${waiting || interrupted ? ' warn' : ''}`, 'data-testid': 'dsha-dock-dispatches' },

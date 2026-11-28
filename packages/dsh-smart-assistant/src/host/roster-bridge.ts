@@ -71,6 +71,7 @@ const DEFAULT_WAIT_TIMEOUT_MS = 90_000
 const RELOCATE_CONSOLIDATE_TIMEOUT_MS = 8_000
 const DEFAULT_COALESCE_WINDOW_MS = 1_500
 const DEFAULT_MAX_CONSECUTIVE_WAKES = 3
+const TURN_INITIATING_SOURCES = new Set(['user', 'cabinet-consult', 'cabinet-dispatch-result', 'schedule'])
 
 function nowIso(): string {
   return new Date().toISOString()
@@ -143,7 +144,11 @@ export class CabinetRosterService extends Service {
       const sid = String(session.id)
       if (event.type === 'user/message') {
         const sourceKind = event.data.source.kind
-        this.activeTurnSource.set(sid, sourceKind)
+        // Only track turn-initiating message sources; ignore injected context snapshots
+        // (`runtime-context`, `skill-catalog`, `time-context`, `agent-instructions`, `cabinet-memory-notice`).
+        if (TURN_INITIATING_SOURCES.has(sourceKind)) {
+          this.activeTurnSource.set(sid, sourceKind)
+        }
         if (sourceKind === 'user') {
           // Human spoke directly -> reset auto-wake circuit breaker for this session
           this.consecutiveWakes.set(sid, 0)
@@ -1002,7 +1007,7 @@ export class CabinetRosterService extends Service {
       })
       if (hasExplicitUserChoice) return cfg
       return { ...cfg, reasoningEffort: ReasoningEffortId('low') }
-    })
+    }, { prepend: true })
     this.effortDisposers.set(sid, dispose)
   }
 
