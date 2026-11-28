@@ -12,26 +12,35 @@ import { dirname, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@deepseek-ai/dsh-client-connection'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-schedule'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import {
   DELIVERABLES_ROOT,
   SEAT_ID_RE,
+  applyMemoryBullet,
   atomicWriteFileSync,
   checkMemoryCap,
   cloneSeatSafe,
   expandHomePrefix,
+  isInsideDir,
   loadConflicts,
+  loadMemoryProposals,
   readCitedSource,
   readDeliverableBundle,
   readDeliverableFile,
   readIfcAuditEntries,
+  resolveCanonicalSync,
   resolveConflict,
+  resolvePrimarySeat,
+  revertMemoryBullet,
   saveConflicts,
+  saveMemoryProposals,
   validateDeskDir,
   type AuthorizedDir,
   type CabinetPresetId,
   type ClearanceLevel,
+  type MemoryProposalRecord,
   type SeatSpec,
 } from 'cabinet-core'
 import type { CabinetRosterService } from './roster-bridge.ts'
@@ -142,12 +151,35 @@ function resolveEditableBrainPath(host: CabinetHostService, key: string): string
   return join(host.dataDir, 'advisors', seatId, `${match[2]!}.md`)
 }
 
+const RECEIPT_TTL_MS = 10 * 60_000
+
+function selectActiveMemoryProposals(dataDir: string): readonly MemoryProposalRecord[] {
+  const loaded = loadMemoryProposals(dataDir)
+  if (loaded.kind !== 'ok') return []
+  const now = Date.now()
+  return loaded.value
+    .filter((p) => {
+      if (p.status === 'pending') return true
+      if (p.status === 'applied') {
+        const ts = Date.parse(p.createdAt)
+        return Number.isFinite(ts) && now - ts <= RECEIPT_TTL_MS
+      }
+      return false
+    })
+    .slice(-6)
+}
+
 async function handleGetState(ctx: Context, host: CabinetHostService, roster: CabinetRosterService): Promise<Response> {
   const manifest = host.getManifest()
   const loadedConflicts = loadConflicts(host.dataDir)
   const conflicts = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
   const auditTail = readIfcAuditEntries(host.dataDir, 40)
   const deliverables = listDeliverableBundles(host.deskDir, manifest.seats, ctx)
+  roster.scanInboxNow()
+  const primarySeatId = resolvePrimarySeat(manifest)?.id
+  const activeDispatches = roster.getActiveDispatches()
+  const memoryProposals = selectActiveMemoryProposals(host.dataDir)
+  const inboxArrivals = roster.getInboxArrivals()
 
   const schedulesBySeat: Record<string, readonly { readonly id: string; readonly title: string; readonly scheduledAt?: string; readonly kind?: string }[]> = {}
   const schedSvc = ctx.get('schedule')
@@ -195,12 +227,16 @@ async function handleGetState(ctx: Context, host: CabinetHostService, roster: Ca
     ok: true,
     dataDir: host.dataDir,
     deskDir: host.deskDir,
+    ...(primarySeatId !== undefined ? { primarySeatId } : {}),
     manifest,
     conflicts,
     auditTail,
     deliverables,
     schedulesBySeat,
     seatBlankById,
+    activeDispatches,
+    memoryProposals,
+    inboxArrivals,
     ...(reconcileError !== undefined ? { reconcileError } : {}),
   })
 }
@@ -302,8 +338,10 @@ async function handlePostSeat(ctx: Context, host: CabinetHostService, roster: Ca
         }
         const nextDirs = body.authorizedDirs === undefined ? existing.authorizedDirs : parseAuthorizedDirs(body.authorizedDirs, host.userHome)
         if (nextDirs === undefined) return jsonRes({ ok: false, error: 'Invalid authorizedDirs.' }, 400)
+        const { primary: existingPrimary, ...existingWithoutPrimary } = existing
         updated = {
-          ...existing,
+          ...existingWithoutPrimary,
+          ...(nextPreset === 'cabinet-general' && existingPrimary === true ? { primary: true } : {}),
           displayName: typeof body.displayName === 'string' && body.displayName.trim() !== '' ? body.displayName.trim() : existing.displayName,
           roleSummary: typeof body.roleSummary === 'string' ? body.roleSummary.trim() : existing.roleSummary,
           preset: nextPreset,
@@ -412,6 +450,9 @@ async function handleFile(host: CabinetHostService, request: Request): Promise<R
   }
   mkdirSync(dirname(resolvedPath), { recursive: true })
   atomicWriteFileSync(resolvedPath, body.content)
+  if (body.key === 'USER.md' || body.key.endsWith('MEMORY.md')) {
+    host.recordMemoryChange(`Updated ${body.key}`)
+  }
   return jsonRes({ ok: true, key: body.key })
 }
 
@@ -438,6 +479,7 @@ async function handleConflict(host: CabinetHostService, request: Request): Promi
     if (checkMemoryCap(current, next, target.targetFile) === undefined) {
       mkdirSync(dirname(targetPath), { recursive: true })
       atomicWriteFileSync(targetPath, next)
+      host.recordMemoryChange(`${writtenFileKey}: ${target.proposedClaim}`)
     }
   }
   const updated = resolveConflict(loaded.value, body.id, resolution)
@@ -537,6 +579,145 @@ function handleSource(host: CabinetHostService, request: Request): Response {
   return jsonRes(cited, 404)
 }
 
+async function handleMemoryProposal(host: CabinetHostService, request: Request): Promise<Response> {
+  const body = await readJsonBody(request)
+  if (body === undefined || typeof body.id !== 'string' || body.id.trim() === '') {
+    return jsonRes({ ok: false, error: 'id and action are required.' }, 400)
+  }
+  const action = body.action
+  if (action !== 'confirm' && action !== 'revert' && action !== 'dismiss') {
+    return jsonRes({ ok: false, error: 'action must be confirm, revert, or dismiss.' }, 400)
+  }
+  const loaded = loadMemoryProposals(host.dataDir)
+  if (loaded.kind !== 'ok') return jsonRes({ ok: false, error: 'memory-proposals.json unreadable.' }, 500)
+  const idx = loaded.value.findIndex(p => p.id === body.id)
+  if (idx === -1) return jsonRes({ ok: false, error: `Memory proposal not found: ${body.id}` }, 404)
+
+  const target = loaded.value[idx]!
+  const targetPath = join(host.dataDir, target.targetFile)
+  let updated: MemoryProposalRecord = target
+
+  if (action === 'confirm') {
+    if (target.status !== 'pending') {
+      return jsonRes({ ok: false, error: `Proposal ${target.id} is not pending (${target.status}).` }, 409)
+    }
+    const current = existsSync(targetPath) ? readFileSync(targetPath, 'utf8') : ''
+    const applied = applyMemoryBullet(current, target.bullet, target.targetFile)
+    if (!applied.ok) return jsonRes({ ok: false, error: applied.error }, 422)
+    if (!applied.alreadyPresent) {
+      mkdirSync(dirname(targetPath), { recursive: true })
+      atomicWriteFileSync(targetPath, applied.nextText)
+      host.recordMemoryChange(`${target.targetFile}: ${applied.normalizedBullet}`)
+    }
+    updated = { ...target, bullet: applied.normalizedBullet, status: 'applied' }
+  } else if (action === 'revert') {
+    if (target.status !== 'applied') {
+      return jsonRes({ ok: false, error: `Proposal ${target.id} is not applied (${target.status}).` }, 409)
+    }
+    const current = existsSync(targetPath) ? readFileSync(targetPath, 'utf8') : ''
+    const reverted = revertMemoryBullet(current, target.bullet)
+    if (reverted.removed) {
+      atomicWriteFileSync(targetPath, reverted.nextText)
+      host.recordMemoryChange(`Reverted from ${target.targetFile}: ${target.bullet}`)
+    }
+    updated = { ...target, status: 'reverted' }
+  } else {
+    updated = { ...target, status: 'dismissed' }
+  }
+
+  const nextList = loaded.value.map((p, i) => (i === idx ? updated : p))
+  saveMemoryProposals(host.dataDir, nextList)
+  return jsonRes({ ok: true, proposal: updated, memoryProposals: selectActiveMemoryProposals(host.dataDir) })
+}
+
+async function handleInbox(ctx: Context, host: CabinetHostService, roster: CabinetRosterService, request: Request): Promise<Response> {
+  const body = await readJsonBody(request)
+  if (body === undefined || typeof body.id !== 'string' || body.id.trim() === '') {
+    return jsonRes({ ok: false, error: 'id and action are required.' }, 400)
+  }
+  const action = body.action
+  if (action !== 'dismiss' && action !== 'dispatch') {
+    return jsonRes({ ok: false, error: 'action must be dismiss or dispatch.' }, 400)
+  }
+  roster.scanInboxNow()
+  const arrival = roster.findInboxArrival(body.id.trim())
+  if (arrival === undefined) {
+    // Reject obvious path traversal attempts with 403
+    if (body.id.includes('..') || body.id.startsWith('/')) {
+      return jsonRes({ ok: false, error: 'Inbox path outside workspace boundary.' }, 403)
+    }
+    return jsonRes({ ok: false, error: `Inbox file not found: ${body.id}` }, 404)
+  }
+
+  const inboxRoot = resolveCanonicalSync(join(host.deskDir, 'inbox'), host.deskDir)
+  const fileCanonical = resolveCanonicalSync(join(host.deskDir, arrival.relativePath), host.deskDir)
+  if (!isInsideDir(fileCanonical, inboxRoot)) {
+    return jsonRes({ ok: false, error: 'Inbox file escapes <deskDir>/inbox boundary.' }, 403)
+  }
+
+  if (action === 'dismiss') {
+    roster.dismissInboxArrival(arrival.id)
+    return jsonRes({ ok: true, inboxArrivals: roster.getInboxArrivals() })
+  }
+
+  const primary = resolvePrimarySeat(host.getManifest())
+  if (primary === undefined) {
+    return jsonRes({ ok: false, error: 'No enabled primary seat available to handle inbox arrival.' }, 409)
+  }
+  const primarySid = await roster.ensureSeatSession(primary.id)
+  const sc = ctx.get('sessionController')
+  if (sc === undefined) {
+    return jsonRes({ ok: false, error: 'sessionController unavailable.' }, 503)
+  }
+  const resolved = await sc.resolveAgent(SessionId(primarySid))
+  if ('error' in resolved) {
+    return jsonRes({ ok: false, error: `Could not wake primary session: ${String((resolved.error as { message?: string }).message ?? resolved.error)}` }, 500)
+  }
+
+  const customPrompt = typeof body.prompt === 'string' && body.prompt.trim() !== ''
+    ? body.prompt.trim()
+    : `收件箱刚刚落入新文件 \`${arrival.relativePath}\`，请立即查看并根据文件内容安排最合适的处理（若涉及财务数据或表格核算，请交断网财务专席离线核验并生成正式交付物）。`
+
+  resolved.agent.followup(createUserMessage({
+    content: [{ type: 'text', text: customPrompt }],
+    source: { kind: 'user' },
+  }))
+  roster.markInboxArrivalDispatched(arrival.id)
+  return jsonRes({
+    ok: true,
+    sessionId: primarySid,
+    relativePath: arrival.relativePath,
+    inboxArrivals: roster.getInboxArrivals(),
+  })
+}
+
+async function handleSeatDirect(host: CabinetHostService, roster: CabinetRosterService, request: Request): Promise<Response> {
+  const body = await readJsonBody(request)
+  const seatId = typeof body?.seatId === 'string' ? body.seatId.trim() : ''
+  if (seatId === '') return jsonRes({ ok: false, error: 'seatId is required.' }, 400)
+  const seat = host.getSeatById(seatId)
+  if (seat === undefined || seat.disabled === true) {
+    return jsonRes({ ok: false, error: `Unknown or disabled seat: ${seatId}` }, 404)
+  }
+  try {
+    const sessionId = await roster.ensureSeatSession(seatId)
+    return jsonRes({ ok: true, seatId, sessionId, manifest: host.getManifest() })
+  } catch (err) {
+    return jsonRes({ ok: false, error: err instanceof Error ? err.message : String(err) }, 500)
+  }
+}
+
+async function handleDispatch(roster: CabinetRosterService, request: Request): Promise<Response> {
+  const body = await readJsonBody(request)
+  const dispatchId = typeof body?.dispatchId === 'string' ? body.dispatchId.trim() : ''
+  if (dispatchId === '' || body?.action !== 'dismiss') {
+    return jsonRes({ ok: false, error: 'dispatchId and action="dismiss" are required.' }, 400)
+  }
+  const dismissed = roster.dismissDispatch(dispatchId)
+  if (!dismissed) return jsonRes({ ok: false, error: `Dispatch not found: ${dispatchId}` }, 404)
+  return jsonRes({ ok: true, activeDispatches: roster.getActiveDispatches() })
+}
+
 /**
  * Mount all `/api/cabinet.*` routes inside Connection's authentication boundary.
  */
@@ -549,9 +730,13 @@ export function registerCabinetRoutes(
   const routes = [
     { path: '/api/cabinet.state', methods: ['GET'] as const, handler: () => handleGetState(ctx, host, roster) },
     { path: '/api/cabinet.seat', methods: ['POST'] as const, handler: (req: Request) => handlePostSeat(ctx, host, roster, req) },
+    { path: '/api/cabinet.seat-direct', methods: ['POST'] as const, handler: (req: Request) => handleSeatDirect(host, roster, req) },
     { path: '/api/cabinet.desk', methods: ['POST'] as const, handler: (req: Request) => handlePostDesk(host, roster, req) },
     { path: '/api/cabinet.file', methods: ['GET', 'POST'] as const, handler: (req: Request) => handleFile(host, req) },
     { path: '/api/cabinet.conflict', methods: ['POST'] as const, handler: (req: Request) => handleConflict(host, req) },
+    { path: '/api/cabinet.memory-proposal', methods: ['POST'] as const, handler: (req: Request) => handleMemoryProposal(host, req) },
+    { path: '/api/cabinet.inbox', methods: ['POST'] as const, handler: (req: Request) => handleInbox(ctx, host, roster, req) },
+    { path: '/api/cabinet.dispatch', methods: ['POST'] as const, handler: (req: Request) => handleDispatch(roster, req) },
     { path: '/api/cabinet.deliverable', methods: ['GET'] as const, handler: (req: Request) => Promise.resolve(handleDeliverable(host, req)) },
     { path: '/api/cabinet.source', methods: ['GET'] as const, handler: (req: Request) => Promise.resolve(handleSource(host, req)) },
   ]

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it } from 'vitest'
-import { appendIfcAuditEntry, enqueueConflict, saveConflicts } from '../../packages/cabinet-core/src/index'
+import { appendIfcAuditEntry, createMemoryProposal, enqueueConflict, saveConflicts, saveMemoryProposals } from '../../packages/cabinet-core/src/index'
 import { registerCabinetRoutes } from '../../packages/dsh-smart-assistant/src/host/cabinet-routes'
 import { CabinetRosterService } from '../../packages/dsh-smart-assistant/src/host/roster-bridge'
 import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/host/service'
@@ -56,6 +56,8 @@ async function setupRoutesHarness() {
   const ctx = new Context()
   let seq = 0
   const renamed: Array<{ sessionId: string; title: string }> = []
+  const pinned: string[] = []
+  const followupsBySession = new Map<string, unknown[]>()
   const schedulesBySession = new Map<string, Array<{ id: string; title: string; kind: string; prompt: string; scheduledAt: string }>>()
   const routes = new Map<string, RegisteredRoute>()
 
@@ -63,14 +65,27 @@ async function setupRoutesHarness() {
   ctx.provide('agents', { list: () => [] })
   ctx.provide('systemPrompt', { section: () => () => {} })
   ctx.provide('workspaceRegistry', {
+    archivedSessionIds: [],
     create: async (dir: string) => ({ id: `ws-${dir}` }),
-    pinSession: async () => {},
+    pinSession: async (sid: unknown) => { pinned.push(String(sid)) },
     archiveSession: async () => {},
   })
   ctx.provide('sessionController', {
     create: async () => ({ sessionId: `sess-${String(++seq)}` }),
     rename: async (req: { sessionId: string; title: string }) => { renamed.push({ sessionId: String(req.sessionId), title: req.title }) },
-    resolveAgent: async () => ({ error: 'not_found' }),
+    resolveAgent: async (sid: unknown) => {
+      const id = String(sid)
+      return {
+        agent: {
+          id,
+          followup: (msg: unknown) => {
+            const arr = followupsBySession.get(id) ?? []
+            arr.push(msg)
+            followupsBySession.set(id, arr)
+          },
+        },
+      }
+    },
     list: async () => ({ items: Array.from({ length: seq }, (_, idx) => ({ sessionId: `sess-${String(idx + 1)}`, blank: idx > 0 })) }),
   })
   ctx.provide('schedule', {
@@ -98,7 +113,7 @@ async function setupRoutesHarness() {
   })
 
   const host = new CabinetHostService(ctx, { dataDir, deskDir })
-  const roster = new CabinetRosterService(ctx)
+  const roster = new CabinetRosterService(ctx, undefined, { inboxDebounceMs: 30 })
   await roster.reconcileSeats()
   registerCabinetRoutes(ctx, host, roster)
 
@@ -119,7 +134,7 @@ async function setupRoutesHarness() {
     else process.env.DSH_HOME = prevHome
   }
 
-  return { root, dshHome, dataDir, deskDir, host, roster, renamed, schedulesBySession, routes, call, cleanup }
+  return { root, dshHome, dataDir, deskDir, host, roster, renamed, pinned, followupsBySession, schedulesBySession, routes, call, cleanup }
 }
 
 describe('authenticated /api/cabinet.* host routes', () => {
@@ -380,5 +395,104 @@ describe('authenticated /api/cabinet.* host routes', () => {
     } finally {
       await ctx.fiber.dispose()
     }
+  })
+
+  it('S3 routes: /api/cabinet.state extensions, memory-proposal confirm/revert/dismiss, seat-direct lazy wake, and live inbox-watcher + relocate + teardown', async () => {
+    const h = await setupRoutesHarness()
+    try {
+      const manifest = h.host.getManifest()
+      const primarySeat = manifest.seats.find(s => s.primary === true)!
+      const sealedSeat = manifest.seats.find(s => s.preset === 'cabinet-sealed')!
+      expect(sealedSeat.currentSessionId).toBeUndefined()
+
+      // 1. POST /api/cabinet.seat-direct lazy-wakes specialist WITHOUT pinning it, and is idempotent
+      const direct1 = await h.call('/api/cabinet.seat-direct', 'POST', { seatId: sealedSeat.id })
+      expect(direct1.status).toBe(200)
+      const directSid = direct1.json.sessionId as string
+      expect(directSid).toBeDefined()
+      expect(h.pinned).toEqual([primarySeat.currentSessionId!])
+      const direct2 = await h.call('/api/cabinet.seat-direct', 'POST', { seatId: sealedSeat.id })
+      expect(direct2.status).toBe(200)
+      expect(direct2.json.sessionId).toBe(directSid)
+
+      // 2. POST /api/cabinet.memory-proposal: confirm -> USER.md written + memoryRev bumped -> revert removes line; dismiss hides pending
+      const p1 = createMemoryProposal({
+        targetFile: 'USER.md',
+        bullet: '周报结论控制在三条以内',
+        origin: 'user-explicit',
+        untrustedContext: true,
+        status: 'pending',
+        sessionId: primarySeat.currentSessionId!,
+      })
+      const p2 = createMemoryProposal({
+        targetFile: 'shared/MEMORY.md',
+        bullet: '临时忽略的建议',
+        origin: 'reflection',
+        untrustedContext: true,
+        status: 'pending',
+        sessionId: primarySeat.currentSessionId!,
+      })
+      saveMemoryProposals(h.dataDir, [p1, p2])
+
+      const st0 = await h.call('/api/cabinet.state')
+      expect(st0.json.primarySeatId).toBe(primarySeat.id)
+      expect((st0.json.memoryProposals as unknown[]).length).toBe(2)
+
+      const revBefore = h.host.getMemoryRevision()
+      const confirmed = await h.call('/api/cabinet.memory-proposal', 'POST', { id: p1.id, action: 'confirm' })
+      expect(confirmed.status).toBe(200)
+      expect(readFileSync(join(h.dataDir, 'USER.md'), 'utf8')).toContain('周报结论控制在三条以内')
+      expect(h.host.getMemoryRevision()).toBe(revBefore + 1)
+
+      const reverted = await h.call('/api/cabinet.memory-proposal', 'POST', { id: p1.id, action: 'revert' })
+      expect(reverted.status).toBe(200)
+      expect(readFileSync(join(h.dataDir, 'USER.md'), 'utf8')).not.toContain('周报结论控制在三条以内')
+
+      const dismissed = await h.call('/api/cabinet.memory-proposal', 'POST', { id: p2.id, action: 'dismiss' })
+      expect(dismissed.status).toBe(200)
+      expect((dismissed.json.memoryProposals as unknown[]).length).toBe(0)
+
+      // 3. Live inbox watcher: ignores .tmp dotfiles, detects .csv, blocks traversal (403), dispatches to primary, rebinds on relocateDeskDir, closes on dispose
+      mkdirSync(join(h.deskDir, 'inbox'), { recursive: true })
+      writeFileSync(join(h.deskDir, 'inbox', '.DS_Store'), 'junk', 'utf8')
+      writeFileSync(join(h.deskDir, 'inbox', 'partial.tmp'), 'partial', 'utf8')
+      writeFileSync(join(h.deskDir, 'inbox', 'q4-ledger.csv'), 'item,amount\nrev,3420\n', 'utf8')
+      await new Promise(r => setTimeout(r, 80))
+
+      const st1 = await h.call('/api/cabinet.state')
+      const arrivals = st1.json.inboxArrivals as Array<{ id: string; fileName: string; relativePath: string }>
+      expect(arrivals).toHaveLength(1)
+      expect(arrivals[0]?.fileName).toBe('q4-ledger.csv')
+      expect(arrivals[0]?.relativePath).toBe('inbox/q4-ledger.csv')
+
+      const traversal = await h.call('/api/cabinet.inbox', 'POST', { id: '../secret.csv', action: 'dispatch' })
+      expect(traversal.status).toBe(403)
+
+      const dispatched = await h.call('/api/cabinet.inbox', 'POST', { id: arrivals[0]!.id, action: 'dispatch' })
+      expect(dispatched.status).toBe(200)
+      expect(dispatched.json.relativePath).toBe('inbox/q4-ledger.csv')
+      expect((h.followupsBySession.get(primarySeat.currentSessionId!) ?? []).length).toBe(1)
+      expect((dispatched.json.inboxArrivals as unknown[]).length).toBe(0)
+
+      // Relocate deskDir rebinds inbox watcher cleanly to new desk's inbox/
+      const newDesk = join(h.root, 'desk-inbox-v2')
+      mkdirSync(newDesk, { recursive: true })
+      const reloc = await h.call('/api/cabinet.desk', 'POST', { action: 'relocate', deskDir: newDesk })
+      expect(reloc.status).toBe(200)
+      writeFileSync(join(newDesk, 'inbox', 'new-sheet.csv'), 'k,v\na,1\n', 'utf8')
+      await new Promise(r => setTimeout(r, 80))
+      const st2 = await h.call('/api/cabinet.state')
+      const arrivals2 = st2.json.inboxArrivals as Array<{ id: string; fileName: string }>
+      expect(arrivals2.some(a => a.fileName === 'new-sheet.csv')).toBe(true)
+
+      const dismissInb = await h.call('/api/cabinet.inbox', 'POST', { id: arrivals2[0]!.id, action: 'dismiss' })
+      expect(dismissInb.status).toBe(200)
+      expect((dismissInb.json.inboxArrivals as unknown[]).length).toBe(0)
+      expect(h.roster.isInboxWatching()).toBe(true)
+    } finally {
+      await h.cleanup()
+    }
+    // Watcher closed cleanly on fiber teardown (zero leaked handles!)
+    expect(h.roster.isInboxWatching()).toBe(false)
   })
 })

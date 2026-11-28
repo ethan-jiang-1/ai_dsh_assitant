@@ -91,6 +91,9 @@ export class CabinetHostService extends Service {
   private readonly sessionPreset = new Map<string, CabinetPresetId>()
   private readonly frozenSnapshots = new Map<string, string>()
   private readonly inFlightWrites = new Set<Promise<void>>()
+  private memoryRev = 0
+  private readonly memoryDeltas: Array<{ readonly rev: number; readonly summary: string }> = []
+  private readonly sessionMemoryRev = new Map<string, number>()
 
   constructor(ctx: Context, config: CabinetHostConfig = {}) {
     super(ctx, 'cabinetHost')
@@ -249,12 +252,47 @@ export class CabinetHostService extends Service {
     if (existing !== undefined) return existing
     const built = build()
     this.frozenSnapshots.set(sessionId, built)
+    this.sessionMemoryRev.set(sessionId, this.memoryRev)
     return built
   }
 
   /** Drop cached snapshot when a session disposes or explicitly refreshes. */
   clearSessionSnapshot(sessionId: string): void {
     this.frozenSnapshots.delete(sessionId)
+    this.sessionMemoryRev.delete(sessionId)
+  }
+
+  /** Record a live memory change so active sessions receive a B8-safe incremental delta on their next turn. */
+  recordMemoryChange(summary: string): number {
+    const cleaned = summary.replace(/[\r\n]+/g, ' ').trim().slice(0, 140)
+    if (cleaned === '') return this.memoryRev
+    this.memoryRev += 1
+    this.memoryDeltas.push({ rev: this.memoryRev, summary: cleaned })
+    if (this.memoryDeltas.length > 20) this.memoryDeltas.splice(0, this.memoryDeltas.length - 20)
+    return this.memoryRev
+  }
+
+  getMemoryRevision(): number {
+    return this.memoryRev
+  }
+
+  /** Consume any unseen memory deltas for `sessionId` (capped <= 400 chars) without mutating frozen system prompt. */
+  consumeMemoryDeltaForSession(sessionId: string): string | undefined {
+    const last = this.sessionMemoryRev.get(sessionId) ?? 0
+    if (this.memoryRev <= last) return undefined
+    const fresh = this.memoryDeltas.filter(d => d.rev > last)
+    this.sessionMemoryRev.set(sessionId, this.memoryRev)
+    if (fresh.length === 0) return undefined
+    const header = '[Cabinet Memory Update — apply on this and future turns]'
+    const lines: string[] = [header]
+    let total = header.length
+    for (const item of fresh) {
+      const line = `- ${item.summary}`
+      if (total + line.length + 1 > 395) break
+      lines.push(line)
+      total += line.length + 1
+    }
+    return lines.length > 1 ? lines.join('\n') : undefined
   }
 
   private reindexManifestSessions(): void {

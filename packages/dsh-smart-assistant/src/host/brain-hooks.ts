@@ -3,13 +3,16 @@
  * - Declares v4 `MessageSourceMap` entries intersecting `& ContextFormed` (Gate 2).
  * - Registers `ctx.systemPrompt.section` with per-session frozen Hot Memory snapshot (B8 Prompt
  *   Cache preservation) and skips subagents (`origin === 'subagent'`, B6).
- * - Schedules anti-poisoning tool-less background memory consolidation ONLY during active lifecycle
- *   hooks (P2-1 / B7):
- *     1. Explicit call before 6-step rotation archives an old session (`consolidateSessionNow`);
- *     2. Idle debounce timer after `agent/status` → `'idle'` (guarded by active fiber check);
- *     3. Evening schedule wrap-up hook.
- *   On `agent/disposed`, cancels pending timers and ONLY lets `ctx.effect` drain already in-flight
- *   disk writes — NEVER starts new LLM network requests during teardown.
+ * - V3 Live Memory:
+ *     1. Controlled `remember_preference` tool on the declarative `primary` seat: clean turns apply
+ *        atomically to `USER.md` / `shared/MEMORY.md` with 1-click revert receipt; untrusted turns
+ *        queue a `pending` proposal for 1-click UI confirmation (never silent overwrite, never lost
+ *        in invisible drafts; prompt-injection patterns hard-rejected).
+ *     2. B8-safe incremental delta injection via `agent/pre-step` (`cabinet-memory-notice`, <= 400
+ *        chars) whenever `memoryRev` advances, without mutating the frozen system prompt prefix.
+ *     3. Active-state-only tool-less background consolidation restricted to direct human
+ *        `user/message` (`source.kind === 'user'`) utterances so external/assistant text never
+ *        poisons memory; untrusted reflection candidates surface as pending proposals.
  *
  * @module dsh-smart-assistant/host/brain-hooks
  */
@@ -19,15 +22,24 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createSystemMessage, createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-system-prompt'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import {
   appendIfcAuditEntry,
+  applyMemoryBullet,
   atomicWriteFile,
+  atomicWriteFileSync,
   buildFrozenPromptSnapshot,
   buildReflectionPrompt,
+  createMemoryProposal,
   enqueueConflict,
   loadConflicts,
+  loadMemoryProposals,
+  normalizeMemoryBullet,
   parseAndApplyConsolidation,
+  resolvePrimarySeat,
   saveConflicts,
+  saveMemoryProposals,
+  type MemoryProposalTarget,
   type SeatSpec,
 } from 'cabinet-core'
 import type { CabinetHostService } from './service.ts'
@@ -53,31 +65,32 @@ declare module '@deepseek-ai/dsh-llm' {
 export interface BrainHooksHandle {
   /** Explicitly consolidate a session's recent transcript before 6-step rotation archives it. */
   consolidateSessionNow: (agent: Agent, seat?: SeatSpec, timeoutMs?: number) => Promise<void>
+  /** Reconcile `remember_preference` tool and pre-step delta hook across live root agents. */
+  syncBrainTools?: () => void
 }
 
 const IDLE_DEBOUNCE_MS = 45_000
 const MIN_EVENTS_FOR_REFLECTION = 4
 
+/**
+ * Extract ONLY direct human user utterances (`source.kind === 'user'`) for background reflection.
+ * Excludes assistant extrapolations, cross-seat relays, and external notices to prevent self-poisoning.
+ */
 function extractTranscriptExcerpt(agent: Agent): string {
   const session = agent.session
   if (session === undefined) return ''
   // Read surface events via official public `ownEvents()` (never raw disk JSONL)
   const own = typeof session.ownEvents === 'function' ? session.ownEvents() : []
   const lines: string[] = []
-  for (const ev of own.slice(-40)) {
-    if (ev.type === 'user/message') {
-      const text = ev.data.content
-        .map(b => (b.type === 'text' ? b.text : `[${b.type}]`))
-        .join(' ')
-        .trim()
-      if (text !== '') lines.push(`USER: ${text.slice(0, 600)}`)
-    } else if (ev.type === 'assistant/message') {
-      const text = ev.data.message.content
-        .map(b => (b.type === 'text' ? b.text : `[${b.type}]`))
-        .join(' ')
-        .trim()
-      if (text !== '') lines.push(`ADVISOR: ${text.slice(0, 600)}`)
-    }
+  for (const ev of own.slice(-60)) {
+    if (ev.type !== 'user/message') continue
+    const sourceKind = (ev.data as { readonly source?: { readonly kind?: unknown } }).source?.kind
+    if (sourceKind !== undefined && sourceKind !== 'user') continue
+    const text = ev.data.content
+      .map(b => (b.type === 'text' ? b.text : `[${b.type}]`))
+      .join(' ')
+      .trim()
+    if (text !== '') lines.push(`USER: ${text.slice(0, 600)}`)
   }
   return lines.join('\n')
 }
@@ -94,6 +107,8 @@ function readSafeUtf8(path: string): string {
 export function installBrainHooks(ctx: Context, host: CabinetHostService): BrainHooksHandle {
   const idleTimers = new Map<string, ReturnType<typeof setTimeout>>()
   const lastReflectedCount = new Map<string, number>()
+  const rememberDisposers = new Map<string, () => void>()
+  const preStepDisposers = new Map<string, () => void>()
   let active = true
   const isActive = (): boolean => active && ctx.fiber.uid !== null
 
@@ -104,6 +119,152 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
       idleTimers.delete(sessionId)
     }
   }
+
+  const bindPreStepDelta = (agent: Agent): void => {
+    const sid = String(agent.id)
+    if (preStepDisposers.has(sid)) return
+    if (agent.session?.header?.origin === 'subagent') return
+    if (typeof agent.ctx?.on !== 'function') return
+
+    const dispose = agent.ctx.on('agent/pre-step', async (_payload, next) => {
+      const decision = await next()
+      if (decision.kind !== 'enter') return decision
+      const delta = host.consumeMemoryDeltaForSession(sid)
+      if (delta === undefined) return decision
+      const notice = createUserMessage({
+        content: [{ type: 'text', text: delta }],
+        source: {
+          kind: 'cabinet-memory-notice',
+          form: 'notice',
+          summary: '长期记忆更新同步',
+        },
+      })
+      return { ...decision, messages: [...decision.messages, notice] }
+    })
+    preStepDisposers.set(sid, dispose)
+  }
+
+  const bindRememberTool = (agent: Agent): void => {
+    const sid = String(agent.id)
+    if (rememberDisposers.has(sid)) return
+    if (agent.session?.header?.origin === 'subagent') return
+    if (typeof agent.ctx?.tools?.register !== 'function') return
+
+    const seat = host.resolveEffectiveSeat(agent)
+    const primarySeat = resolvePrimarySeat(host.getManifest())
+    if (seat.disabled === true || primarySeat === undefined || seat.id !== primarySeat.id) return
+
+    const dispose = agent.ctx.tools.register(defineTool({
+      name: 'remember_preference',
+      description: 'Save a concise standing preference or durable fact stated directly by the Principal into USER.md or shared/MEMORY.md. In clean sessions it applies immediately with a 1-click Undo receipt; if external web content was read in this session, it queues a 1-click confirmation banner above the composer instead of writing silently.',
+      parameters: {
+        bullet: { type: 'string', required: true, description: 'Concise single-line preference or standing fact (<= 220 chars).' },
+        targetFile: { type: 'string', description: 'Either "USER.md" (default, principal habits/preferences) or "shared/MEMORY.md" (standing facts/policies).' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            status: { type: 'string', required: true },
+            proposalId: { type: 'string' },
+            targetFile: { type: 'string' },
+            bullet: { type: 'string' },
+            reason: { type: 'string' },
+          },
+        },
+        render: (_args, value) => [{
+          type: 'text',
+          text: value.status === 'applied'
+            ? `[remember_preference applied | ${value.targetFile}] ${value.bullet}`
+            : value.status === 'pending_confirmation'
+              ? `[remember_preference pending_confirmation | ${value.targetFile}] ${value.bullet} — ${value.reason ?? ''}`
+              : `[remember_preference rejected] ${value.reason ?? 'Invalid memory bullet.'}`,
+        }],
+      },
+      execute: async ({ bullet, targetFile }) => {
+        const target: MemoryProposalTarget = targetFile === 'shared/MEMORY.md' ? 'shared/MEMORY.md' : 'USER.md'
+        const taint = host.taint.effective(sid, host.parentChainOf(sid))
+        const norm = normalizeMemoryBullet(bullet, { untrustedContext: taint.untrustedInput })
+        if (!norm.ok) {
+          return { status: 'rejected', targetFile: target, reason: norm.error }
+        }
+
+        const loaded = loadMemoryProposals(host.dataDir)
+        const existingList = loaded.kind === 'ok' ? [...loaded.value] : []
+
+        if (taint.untrustedInput) {
+          const proposal = createMemoryProposal({
+            targetFile: target,
+            bullet: norm.bullet,
+            origin: 'user-explicit',
+            untrustedContext: true,
+            status: 'pending',
+            sessionId: sid,
+          })
+          saveMemoryProposals(host.dataDir, [...existingList, proposal])
+          return {
+            status: 'pending_confirmation',
+            proposalId: proposal.id,
+            targetFile: target,
+            bullet: norm.bullet,
+            reason: 'This session has read external web content; queued as a 1-click confirmation banner above the composer.',
+          }
+        }
+
+        const fullPath = join(host.dataDir, target)
+        const currentText = readSafeUtf8(fullPath)
+        const applied = applyMemoryBullet(currentText, norm.bullet, target)
+        if (!applied.ok) {
+          return { status: 'rejected', targetFile: target, reason: applied.error }
+        }
+        if (!applied.alreadyPresent) {
+          mkdirSync(dirname(fullPath), { recursive: true })
+          atomicWriteFileSync(fullPath, applied.nextText)
+          host.recordMemoryChange(`${target}: ${applied.normalizedBullet}`)
+        }
+        const proposal = createMemoryProposal({
+          targetFile: target,
+          bullet: applied.normalizedBullet,
+          origin: 'user-explicit',
+          untrustedContext: false,
+          status: 'applied',
+          sessionId: sid,
+        })
+        saveMemoryProposals(host.dataDir, [...existingList, proposal])
+        return {
+          status: 'applied',
+          proposalId: proposal.id,
+          targetFile: target,
+          bullet: applied.normalizedBullet,
+        }
+      },
+    }))
+    rememberDisposers.set(sid, dispose)
+  }
+
+  const syncBrainTools = (): void => {
+    const primaryId = resolvePrimarySeat(host.getManifest())?.id
+    for (const agent of ctx.agents.list()) {
+      const sid = String(agent.id)
+      if (agent.session?.header?.origin === 'subagent') continue
+      bindPreStepDelta(agent)
+      const seat = host.resolveEffectiveSeat(agent)
+      const shouldHave = primaryId !== undefined && seat.id === primaryId && seat.disabled !== true
+      if (!shouldHave) {
+        rememberDisposers.get(sid)?.()
+        rememberDisposers.delete(sid)
+      } else if (!rememberDisposers.has(sid)) {
+        bindRememberTool(agent)
+      }
+    }
+  }
+
+  syncBrainTools()
+  ctx.on('agent/created', ({ agent }) => {
+    bindPreStepDelta(agent)
+    bindRememberTool(agent)
+  })
 
   // 1. Prompt-cache-friendly frozen Hot Memory system prompt section (B6 + B8)
   ctx.effect(() => ctx.systemPrompt.section({
@@ -201,6 +362,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
       if (applied.appliedCount > 0 && applied.nextMemory !== currentMemory) {
         mkdirSync(dirname(memoryPath), { recursive: true })
         await atomicWriteFile(memoryPath, applied.nextMemory)
+        host.recordMemoryChange(`${memoryRel}: consolidated ${applied.appliedCount} item(s)`)
       }
       if (applied.newConflicts.length > 0) {
         const loaded = loadConflicts(host.dataDir)
@@ -226,6 +388,26 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           `- [${new Date().toISOString()}] (${d.op}, importance<=${d.importance}, untrusted-quarantine) ${d.text}`,
         )
         appendFileSync(draftPath, `${lines.join('\n')}\n`, 'utf8')
+
+        // Surface safe user-originated untrusted candidates as 1-click pending proposals instead of burying them
+        const loadedProps = loadMemoryProposals(host.dataDir)
+        const nextProps = loadedProps.kind === 'ok' ? [...loadedProps.value] : []
+        let addedProposal = false
+        for (const d of applied.pendingDrafts) {
+          const norm = normalizeMemoryBullet(d.text, { untrustedContext: true })
+          if (!norm.ok) continue
+          if (nextProps.some(p => p.status === 'pending' && p.bullet === norm.bullet)) continue
+          nextProps.push(createMemoryProposal({
+            targetFile: 'shared/MEMORY.md',
+            bullet: norm.bullet,
+            origin: 'reflection',
+            untrustedContext: true,
+            status: 'pending',
+            sessionId: sid,
+          }))
+          addedProposal = true
+        }
+        if (addedProposal) saveMemoryProposals(host.dataDir, nextProps)
       }
     })()
     host.trackDiskWrite(persistWork)
@@ -259,6 +441,8 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
   ctx.on('agent/disposed', ({ agent }) => {
     const sid = String(agent.id)
     clearIdleTimer(sid)
+    rememberDisposers.delete(sid)
+    preStepDisposers.delete(sid)
     host.clearSessionSnapshot(sid)
   })
 
@@ -266,7 +450,11 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
     active = false
     for (const timer of idleTimers.values()) clearTimeout(timer)
     idleTimers.clear()
+    for (const dispose of rememberDisposers.values()) dispose()
+    rememberDisposers.clear()
+    for (const dispose of preStepDisposers.values()) dispose()
+    preStepDisposers.clear()
   }, 'cabinet-host.brainTimers')
 
-  return { consolidateSessionNow }
+  return { consolidateSessionNow, syncBrainTools }
 }

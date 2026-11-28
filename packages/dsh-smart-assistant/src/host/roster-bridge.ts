@@ -46,6 +46,7 @@ import {
   type SeatSpec,
 } from 'cabinet-core'
 import type { BrainHooksHandle } from './brain-hooks.ts'
+import { DeskInboxWatcher, type InboxArrival } from './inbox-watcher.ts'
 import type { CabinetHostService } from './service.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -57,6 +58,7 @@ declare module '@deepseek-ai/cordis' {
 export interface CabinetRosterOptions {
   readonly coalesceWindowMs?: number
   readonly maxConsecutiveWakes?: number
+  readonly inboxDebounceMs?: number
 }
 
 interface PendingSettlement {
@@ -97,6 +99,7 @@ export class CabinetRosterService extends Service {
   private readonly rotatingSeats = new Set<string>()
   private readonly ensuringSeats = new Map<string, Promise<string>>()
   private readonly brainHooks: BrainHooksHandle | undefined
+  private readonly inboxWatcher: DeskInboxWatcher
   private readonly coalesceWindowMs: number
   private readonly maxConsecutiveWakes: number
 
@@ -118,6 +121,10 @@ export class CabinetRosterService extends Service {
     this.brainHooks = brainHooks
     this.coalesceWindowMs = options.coalesceWindowMs ?? DEFAULT_COALESCE_WINDOW_MS
     this.maxConsecutiveWakes = options.maxConsecutiveWakes ?? DEFAULT_MAX_CONSECUTIVE_WAKES
+    this.inboxWatcher = new DeskInboxWatcher(ctx.cabinetHost.deskDir, {
+      ...(options.inboxDebounceMs !== undefined ? { debounceMs: options.inboxDebounceMs } : {}),
+      onWarn: msg => ctx.logger.warn(`cabinet-roster: ${msg}`),
+    })
 
     // Boot recovery for persisted `dispatches.json` (marks stale queued/running items as `interrupted`)
     const loadedDispatches = loadDispatchRecords(ctx.cabinetHost.dataDir)
@@ -226,6 +233,7 @@ export class CabinetRosterService extends Service {
       this.activeTurnSource.delete(sid)
     })
     ctx.effect(() => () => {
+      this.inboxWatcher.dispose()
       for (const dispose of this.dispatchDisposers.values()) dispose()
       this.dispatchDisposers.clear()
       for (const dispose of this.effortDisposers.values()) dispose()
@@ -271,6 +279,32 @@ export class CabinetRosterService extends Service {
     this.latestReplyByDispatch.delete(dispatchId)
     this.persistDispatches()
     return true
+  }
+
+  /** Return live newly arrived files detected in `<deskDir>/inbox/`. */
+  getInboxArrivals(): readonly InboxArrival[] {
+    return this.inboxWatcher.getNewArrivals()
+  }
+
+  /** Trigger a synchronous scan of `<deskDir>/inbox/` (useful before serving state or in tests). */
+  scanInboxNow(): void {
+    this.inboxWatcher.scanNow(false)
+  }
+
+  findInboxArrival(idOrPath: string): InboxArrival | undefined {
+    return this.inboxWatcher.findArrival(idOrPath)
+  }
+
+  dismissInboxArrival(idOrPath: string): boolean {
+    return this.inboxWatcher.dismiss(idOrPath)
+  }
+
+  markInboxArrivalDispatched(idOrPath: string): boolean {
+    return this.inboxWatcher.markDispatched(idOrPath)
+  }
+
+  isInboxWatching(): boolean {
+    return this.inboxWatcher.isWatching
   }
 
   private persistDispatches(): void {
@@ -868,6 +902,7 @@ export class CabinetRosterService extends Service {
 
     const keepWsId = targetWorkspaceId ?? String((await this.ctx.workspaceRegistry.create(host.deskDir, '高管幕僚台')).id)
     await this.pruneStaleCabinetWorkspaces(keepWsId)
+    this.inboxWatcher.rebind(host.deskDir)
     this.syncDispatchTools()
     return outcomes
   }
@@ -941,6 +976,7 @@ export class CabinetRosterService extends Service {
       }
       if (sid !== skipPresetSessionId) this.enforceSeatPreset(agent)
     }
+    this.brainHooks?.syncBrainTools?.()
   }
 
   /** Default the primary seat to `reasoningEffort: 'low'` for ~2-4s front-door responsiveness without clobbering explicit user choices. */

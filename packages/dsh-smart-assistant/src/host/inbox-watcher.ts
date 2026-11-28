@@ -1,0 +1,207 @@
+/**
+ * Live `<deskDir>/inbox/` watcher (`DeskInboxWatcher`):
+ * - Uses Node built-in `node:fs` `watch()` (zero extra dependencies, Gate 8) with 500ms path-level
+ *   debounce and file fingerprint deduplication so macOS FSEvents bursts never create duplicates.
+ * - Rebinds cleanly on 6-step `relocateDeskDir` and closes every handle & timer on `dispose()`.
+ *
+ * @module dsh-smart-assistant/host/inbox-watcher
+ */
+import { existsSync, mkdirSync, readdirSync, statSync, watch, type FSWatcher } from 'node:fs'
+import { extname, join, resolve } from 'node:path'
+
+export type InboxArrivalStatus = 'new' | 'dispatched' | 'dismissed'
+
+export interface InboxArrival {
+  readonly id: string
+  readonly fileName: string
+  readonly relativePath: string
+  readonly sizeBytes: number
+  readonly detectedAt: string
+  readonly status: InboxArrivalStatus
+}
+
+const WATCHED_EXTENSIONS = new Set([
+  '.csv', '.tsv', '.xlsx', '.xls', '.pdf', '.docx', '.pptx', '.md', '.txt', '.json',
+])
+const DEFAULT_DEBOUNCE_MS = 500
+const MAX_ARRIVALS = 24
+
+function isIgnoredName(name: string): boolean {
+  if (name === '' || name.startsWith('.') || name.startsWith('~$')) return true
+  if (/\.(?:tmp|part|crdownload|swp)$/iu.test(name)) return true
+  return !WATCHED_EXTENSIONS.has(extname(name).toLowerCase())
+}
+
+export class DeskInboxWatcher {
+  private deskDir: string
+  private readonly debounceMs: number
+  private readonly onWarn: ((msg: string) => void) | undefined
+  private watcher: FSWatcher | undefined
+  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly seenFingerprints = new Set<string>()
+  private readonly arrivals = new Map<string, InboxArrival>()
+  private disposed = false
+
+  constructor(
+    deskDir: string,
+    options: { readonly debounceMs?: number; readonly onWarn?: (msg: string) => void } = {},
+  ) {
+    this.deskDir = resolve(deskDir)
+    this.debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS
+    this.onWarn = options.onWarn
+    this.bindWatcher(true)
+  }
+
+  get watchedDir(): string {
+    return join(this.deskDir, 'inbox')
+  }
+
+  get isWatching(): boolean {
+    return this.watcher !== undefined && !this.disposed
+  }
+
+  /** Return active (`status === 'new'`) inbox arrivals ordered newest-first. */
+  getNewArrivals(): readonly InboxArrival[] {
+    return [...this.arrivals.values()]
+      .filter(a => a.status === 'new')
+      .sort((a, b) => b.detectedAt.localeCompare(a.detectedAt))
+  }
+
+  /** Return all tracked arrivals (for diagnostics/tests). */
+  getAllArrivals(): readonly InboxArrival[] {
+    return [...this.arrivals.values()]
+  }
+
+  /** Look up one arrival by id or relativePath. */
+  findArrival(idOrPath: string): InboxArrival | undefined {
+    const direct = this.arrivals.get(idOrPath)
+    if (direct !== undefined) return direct
+    for (const item of this.arrivals.values()) {
+      if (item.relativePath === idOrPath || item.fileName === idOrPath) return item
+    }
+    return undefined
+  }
+
+  dismiss(idOrPath: string): boolean {
+    const item = this.findArrival(idOrPath)
+    if (item === undefined) return false
+    this.arrivals.set(item.id, { ...item, status: 'dismissed' })
+    return true
+  }
+
+  markDispatched(idOrPath: string): boolean {
+    const item = this.findArrival(idOrPath)
+    if (item === undefined) return false
+    this.arrivals.set(item.id, { ...item, status: 'dispatched' })
+    return true
+  }
+
+  /** Synchronously inspect `<deskDir>/inbox/` for any newly dropped readable files. */
+  scanNow(markAsInitialBaseline = false): void {
+    if (this.disposed) return
+    const inboxDir = this.watchedDir
+    if (!existsSync(inboxDir)) return
+    try {
+      for (const entry of readdirSync(inboxDir, { withFileTypes: true })) {
+        if (!entry.isFile() || isIgnoredName(entry.name)) continue
+        this.recordFileIfNew(entry.name, markAsInitialBaseline)
+      }
+    } catch (err) {
+      this.onWarn?.(`inbox-watcher: scan failed in ${inboxDir}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  /** Rebind cleanly when the user relocates `deskDir` via 6-step migration. */
+  rebind(nextDeskDir: string): void {
+    if (this.disposed) return
+    const canonical = resolve(nextDeskDir)
+    if (canonical === this.deskDir && this.watcher !== undefined) return
+    this.closeWatcher()
+    this.arrivals.clear()
+    this.seenFingerprints.clear()
+    this.deskDir = canonical
+    this.bindWatcher(true)
+  }
+
+  /** Close watcher handle and clear all pending debounce timers cleanly. */
+  dispose(): void {
+    this.disposed = true
+    this.closeWatcher()
+  }
+
+  private closeWatcher(): void {
+    for (const timer of this.timers.values()) clearTimeout(timer)
+    this.timers.clear()
+    if (this.watcher !== undefined) {
+      try { this.watcher.close() } catch {}
+      this.watcher = undefined
+    }
+  }
+
+  private bindWatcher(seedBaseline: boolean): void {
+    if (this.disposed) return
+    const inboxDir = this.watchedDir
+    try {
+      mkdirSync(inboxDir, { recursive: true })
+    } catch (err) {
+      this.onWarn?.(`inbox-watcher: could not create ${inboxDir}: ${err instanceof Error ? err.message : String(err)}`)
+      return
+    }
+    if (seedBaseline) {
+      // Seed pre-existing files so cold startup doesn't re-alert files already processed earlier
+      this.scanNow(true)
+    }
+    try {
+      const w = watch(inboxDir, (_eventType, rawName) => {
+        if (this.disposed || typeof rawName !== 'string' || isIgnoredName(rawName)) return
+        const prev = this.timers.get(rawName)
+        if (prev !== undefined) clearTimeout(prev)
+        const timer = setTimeout(() => {
+          this.timers.delete(rawName)
+          this.recordFileIfNew(rawName, false)
+        }, this.debounceMs)
+        if (typeof timer.unref === 'function') timer.unref()
+        this.timers.set(rawName, timer)
+      })
+      w.on('error', (err) => {
+        this.onWarn?.(`inbox-watcher: watch error on ${inboxDir}: ${err.message}`)
+      })
+      this.watcher = w
+    } catch (err) {
+      this.onWarn?.(`inbox-watcher: watch unavailable for ${inboxDir}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  private recordFileIfNew(fileName: string, baselineOnly: boolean): void {
+    if (this.disposed) return
+    const full = join(this.watchedDir, fileName)
+    if (!existsSync(full)) return
+    let st
+    try {
+      st = statSync(full)
+    } catch {
+      return
+    }
+    if (!st.isFile() || st.size === 0) return
+    const fingerprint = `${fileName}:${st.size}:${Math.floor(st.mtimeMs)}`
+    if (this.seenFingerprints.has(fingerprint)) return
+    this.seenFingerprints.add(fingerprint)
+    if (baselineOnly) return
+
+    const relativePath = `inbox/${fileName}`
+    const id = `inb-${Buffer.from(fingerprint).toString('base64url').slice(0, 14)}`
+    this.arrivals.set(id, {
+      id,
+      fileName,
+      relativePath,
+      sizeBytes: st.size,
+      detectedAt: new Date().toISOString(),
+      status: 'new',
+    })
+    // Cap memory footprint cleanly
+    if (this.arrivals.size > MAX_ARRIVALS) {
+      const oldestKey = this.arrivals.keys().next().value
+      if (oldestKey !== undefined) this.arrivals.delete(oldestKey)
+    }
+  }
+}
