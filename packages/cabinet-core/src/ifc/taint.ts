@@ -100,7 +100,7 @@ export interface CrossSeatTransferInput {
 }
 
 export type CrossSeatTransferDecision =
-  | { readonly kind: 'allow'; readonly payloadHash: string }
+  | { readonly kind: 'allow'; readonly payloadHash: string; readonly cleanQuery?: boolean }
   | { readonly kind: 'deny'; readonly reason: string; readonly payloadHash: string }
   | {
     readonly kind: 'ask'
@@ -112,13 +112,29 @@ export type CrossSeatTransferDecision =
     readonly escalationKey: string
   }
 
+const SENSITIVE_BRIEF_PATTERNS: readonly { readonly label: string; readonly re: RegExp }[] = [
+  { label: 'credential-or-secret-token', re: /\b(?:sk-[A-Za-z0-9]{12,}|ghp_[A-Za-z0-9]{12,}|Bearer\s+[A-Za-z0-9._-]{16,})\b|BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY/u },
+  { label: 'restricted-path', re: /(?:^|[\s"'`(])(?:~\/\.(?:ssh|aws|gnupg)|\/Users\/|\/home\/|[A-Za-z]:\\|shared\/confidential\/|\.credentials)/iu },
+  { label: 'confidential-marker', re: /(?:绝密|机密文件|内部财报原件|内部底稿|strictly confidential)/iu },
+]
+
+/** Inspect an outbound brief for embedded paths, secret tokens, or confidential markers. */
+export function detectSensitiveBriefPayload(brief: string): string | undefined {
+  for (const rule of SENSITIVE_BRIEF_PATTERNS) {
+    if (rule.re.test(brief)) return rule.label
+  }
+  return undefined
+}
+
 /**
- * Straight-line Lite-IFC decision for `cabinet_ask` cross-seat delegation:
+ * Dynamic Lite-IFC decision for `cabinet_ask` cross-seat delegation (V3):
  * - Denies if caller lacks `canDispatch` or `toSeat.id` is not in `fromSeat.canConsult`.
- * - Requires explicit one-shot principal approval (`ask` with SHA-256 hash & localized copy) when
- *   a `confidential`-tainted (or `confidential`-clearance) seat delegates to an `internal` /
- *   `cabinet-external` seat.
- * - Otherwise allows directly.
+ * - When targeting an external-tier (`internal` / `cabinet-external`) seat:
+ *   - Requires explicit one-shot principal approval (`ask` with SHA-256 hash & localized copy) when
+ *     `fromTaint.confidentialRead === true`, OR `contextFiles` is non-empty, OR `brief` contains
+ *     sensitive path/credential/confidential markers.
+ *   - Otherwise allows clean public queries directly (`cleanQuery: true`, audited as
+ *     `allowed-clean-query`) so everyday web research never triggers unnecessary UAC popups.
  */
 export function evaluateCrossSeatTransfer(input: CrossSeatTransferInput): CrossSeatTransferDecision {
   const files = input.contextFiles ?? []
@@ -140,15 +156,23 @@ export function evaluateCrossSeatTransfer(input: CrossSeatTransferInput): CrossS
     }
   }
 
+  const targetingExternal =
+    input.toSeat.clearance === 'internal' || input.toSeat.preset === 'cabinet-external'
+  const sensitiveSignal = targetingExternal ? detectSensitiveBriefPayload(input.brief) : undefined
   const crossesDownward =
-    (input.fromTaint.confidentialRead || input.fromSeat.clearance === 'confidential')
-    && (input.toSeat.clearance === 'internal' || input.toSeat.preset === 'cabinet-external')
+    targetingExternal
+    && (input.fromTaint.confidentialRead || files.length > 0 || sensitiveSignal !== undefined)
 
   if (crossesDownward) {
     const summary = input.brief.trim().replace(/\s+/g, ' ').slice(0, 180)
     const shortHash = payloadHash.slice(0, 12)
     const filesNote = files.length > 0 ? ` (+${files.length} file ref(s))` : ''
-    const reason = `Lite-IFC downward transfer to external-tier seat "${input.toSeat.id}" [sha256:${shortHash}]: ${summary}${filesNote}`
+    const triggerReasons: string[] = []
+    if (input.fromTaint.confidentialRead) triggerReasons.push('confidentialRead')
+    if (files.length > 0) triggerReasons.push('contextFiles')
+    if (sensitiveSignal !== undefined) triggerReasons.push(sensitiveSignal)
+    const triggerTag = triggerReasons.join('+')
+    const reason = `Lite-IFC downward transfer (${triggerTag}) to external-tier seat "${input.toSeat.id}" [sha256:${shortHash}]: ${summary}${filesNote}`
     return {
       kind: 'ask',
       payloadHash,
@@ -156,13 +180,15 @@ export function evaluateCrossSeatTransfer(input: CrossSeatTransferInput): CrossS
       reason,
       escalationKey: `ifc-transfer:${input.fromSeat.id}->${input.toSeat.id}:${payloadHash}`,
       displayReason: {
-        en: `Confirm sending brief to external-tier advisor "${input.toSeat.displayName}" (${input.toSeat.preset}) [sha256:${shortHash}].\nSummary: ${summary}${filesNote}\nVerify no confidential details leak before approving.`,
-        zh: `确认向情报外联档幕僚「${input.toSeat.displayName}」（${input.toSeat.preset}）发送请托简报 [sha256:${shortHash}]。\n摘要：${summary}${filesNote}\n请核对摘要不含机密敏感信息后再单次放行。`,
+        en: `Confirm sending brief to external-tier advisor "${input.toSeat.displayName}" (${input.toSeat.preset}) [${triggerTag} · sha256:${shortHash}].\nSummary: ${summary}${filesNote}\nVerify no confidential details leak before approving.`,
+        zh: `确认向情报外联档幕僚「${input.toSeat.displayName}」（${input.toSeat.preset}）发送请托简报 [${triggerTag} · sha256:${shortHash}]。\n摘要：${summary}${filesNote}\n请核对摘要不含机密敏感信息后再单次放行。`,
       },
     }
   }
 
-  return { kind: 'allow', payloadHash }
+  return targetingExternal
+    ? { kind: 'allow', payloadHash, cleanQuery: true }
+    : { kind: 'allow', payloadHash }
 }
 
 /** B14: Wrap externally sourced text with explicit untrusted-data framing markers. */

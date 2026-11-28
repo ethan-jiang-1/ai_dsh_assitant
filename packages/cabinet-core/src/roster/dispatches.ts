@@ -1,0 +1,90 @@
+/**
+ * Lightweight persisted state model for V3 asynchronous cross-seat dispatches (`dispatches.json`).
+ * Zero external queue or SQLite dependency: survives process restart cleanly by marking any
+ * previously in-flight records as `interrupted` so the principal can retry or dismiss them.
+ *
+ * @module cabinet-core/roster/dispatches
+ */
+import { join, resolve } from 'node:path'
+import { atomicWriteFileSync } from '../safety/atomic-write.ts'
+import { SafeBoundaryFs } from '../safety/fs.ts'
+import { asRelativePath } from '../safety/paths.ts'
+import { ok, type ReadResult } from '../safety/result.ts'
+
+export const CABINET_DISPATCHES_FILE = 'dispatches.json'
+const MAX_DISPATCH_RECORDS = 50
+
+export type DispatchStatus = 'queued' | 'running' | 'waiting_approval' | 'done' | 'interrupted' | 'error'
+
+export interface DispatchRecord {
+  readonly dispatchId: string
+  readonly fromSeatId: string
+  readonly fromSessionId: string
+  readonly toSeatId: string
+  readonly toDisplayName: string
+  readonly toSessionId?: string
+  readonly title: string
+  readonly status: DispatchStatus
+  readonly queuedAt: string
+  readonly startedAt?: string
+  readonly finishedAt?: string
+  readonly reason?: string
+  readonly replyPreview?: string
+}
+
+const VALID_STATUSES = new Set<string>(['queued', 'running', 'waiting_approval', 'done', 'interrupted', 'error'])
+
+function isDispatchRecord(value: unknown): value is DispatchRecord {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const r = value as Record<string, unknown>
+  return typeof r.dispatchId === 'string'
+    && typeof r.fromSeatId === 'string'
+    && typeof r.fromSessionId === 'string'
+    && typeof r.toSeatId === 'string'
+    && typeof r.toDisplayName === 'string'
+    && typeof r.title === 'string'
+    && typeof r.status === 'string' && VALID_STATUSES.has(r.status)
+    && typeof r.queuedAt === 'string'
+}
+
+export function loadDispatchRecords(dataDir: string): ReadResult<readonly DispatchRecord[]> {
+  const opened = SafeBoundaryFs.open({ root: dataDir, label: 'cabinet data directory' })
+  if (opened.kind !== 'ok') return opened
+  const rel = asRelativePath(CABINET_DISPATCHES_FILE)
+  if (rel.kind !== 'ok') return rel
+  const parsed = opened.value.readJson<readonly DispatchRecord[]>(
+    rel.value,
+    (v): v is readonly DispatchRecord[] => Array.isArray(v) && v.every(isDispatchRecord),
+  )
+  if (parsed.kind === 'absent') return ok([])
+  return parsed
+}
+
+export function saveDispatchRecords(dataDir: string, records: readonly DispatchRecord[]): void {
+  const trimmed = records.slice(-MAX_DISPATCH_RECORDS)
+  atomicWriteFileSync(join(resolve(dataDir), CABINET_DISPATCHES_FILE), `${JSON.stringify(trimmed, null, 2)}\n`)
+}
+
+/**
+ * Mark any previously in-flight dispatches (`queued` / `running` / `waiting_approval`) as
+ * `interrupted` when the host restarts so stale spinners never hang forever.
+ */
+export function markInterruptedDispatchesOnBoot(
+  records: readonly DispatchRecord[],
+  nowIso: string = new Date().toISOString(),
+): { readonly records: readonly DispatchRecord[]; readonly interruptedCount: number } {
+  let interruptedCount = 0
+  const next = records.map((rec): DispatchRecord => {
+    if (rec.status === 'queued' || rec.status === 'running' || rec.status === 'waiting_approval') {
+      interruptedCount += 1
+      return {
+        ...rec,
+        status: 'interrupted',
+        finishedAt: nowIso,
+        reason: '服务重启中断，可重新派发或忽略。',
+      }
+    }
+    return rec
+  })
+  return { records: next, interruptedCount }
+}

@@ -9,11 +9,16 @@ import {
   executeDeskRelocation,
   executeSeatRotation,
   loadCabinetManifest,
+  loadDispatchRecords,
+  markInterruptedDispatchesOnBoot,
+  resolvePrimarySeat,
   saveCabinetManifest,
+  saveDispatchRecords,
   toScheduleCreatePayload,
   validateCabinetManifest,
   validateDeskDir,
   type CabinetManifest,
+  type DispatchRecord,
   type ScheduleRecordInput,
   type SeatSpec,
 } from 'cabinet-core'
@@ -138,6 +143,64 @@ describe('cabinet-core roster store, safe clone & desk validation', () => {
     const cleanCheck = validateDeskDir(cleanDir, ctx)
     expect(cleanCheck.ok).toBe(true)
     expect(cleanCheck.warnings).toEqual([])
+  })
+
+  it('resolves declarative primary seat (V3), falls back for V2 manifests without primary, rejects dual/non-general primary, and strips primary on clone (S1)', () => {
+    const v2Manifest: CabinetManifest = {
+      schemaVersion: 1,
+      revision: 1,
+      seats: [
+        { ...SAMPLE_SEAT, id: 'ext-one', preset: 'cabinet-external', clearance: 'internal', canDispatch: false, canConsult: [] },
+        { ...SAMPLE_SEAT, id: 'coord-one', canDispatch: true },
+      ],
+    }
+    expect(resolvePrimarySeat(v2Manifest)?.id).toBe('coord-one')
+
+    const v3Manifest: CabinetManifest = {
+      schemaVersion: 1,
+      revision: 2,
+      seats: [
+        { ...SAMPLE_SEAT, id: 'coord-a', canDispatch: true },
+        { ...SAMPLE_SEAT, id: 'coord-b', canDispatch: true, primary: true },
+      ],
+    }
+    expect(validateCabinetManifest(v3Manifest).kind).toBe('ok')
+    expect(resolvePrimarySeat(v3Manifest)?.id).toBe('coord-b')
+
+    const dualPrimary = validateCabinetManifest({
+      ...v3Manifest,
+      seats: v3Manifest.seats.map(s => ({ ...s, primary: true })),
+    })
+    expect(dualPrimary.kind).toBe('corrupt')
+
+    const nonGeneralPrimary = validateCabinetManifest({
+      schemaVersion: 1,
+      revision: 1,
+      seats: [{ ...SAMPLE_SEAT, id: 'sealed-p', preset: 'cabinet-sealed', canDispatch: false, canConsult: [], primary: true }],
+    })
+    expect(nonGeneralPrimary.kind).toBe('corrupt')
+
+    const cloned = cloneSeatSafe({ ...SAMPLE_SEAT, primary: true }, { id: 'cloned-seat', displayName: 'Cloned' })
+    expect(cloned.primary).toBeUndefined()
+    expect(cloned.canDispatch).toBe(false)
+  })
+
+  it('persists DispatchRecord queue atomically and marks in-flight items interrupted on restart (S1)', () => {
+    const dir = makeTemp()
+    expect(loadDispatchRecords(dir)).toEqual({ kind: 'ok', value: [] })
+    const initial: DispatchRecord[] = [
+      { dispatchId: 'dsp-1', fromSeatId: 'a', fromSessionId: 's0', toSeatId: 'b', toDisplayName: 'B', title: 'Task 1', status: 'running', queuedAt: '2026-11-28T10:00:00Z', startedAt: '2026-11-28T10:00:01Z' },
+      { dispatchId: 'dsp-2', fromSeatId: 'a', fromSessionId: 's0', toSeatId: 'c', toDisplayName: 'C', title: 'Task 2', status: 'done', queuedAt: '2026-11-28T09:50:00Z', finishedAt: '2026-11-28T09:51:00Z' },
+    ]
+    saveDispatchRecords(dir, initial)
+    const loaded = loadDispatchRecords(dir)
+    expect(loaded.kind).toBe('ok')
+    if (loaded.kind === 'ok') {
+      const recovered = markInterruptedDispatchesOnBoot(loaded.value, '2026-11-28T10:05:00Z')
+      expect(recovered.interruptedCount).toBe(1)
+      expect(recovered.records[0]?.status).toBe('interrupted')
+      expect(recovered.records[1]?.status).toBe('done')
+    }
   })
 })
 

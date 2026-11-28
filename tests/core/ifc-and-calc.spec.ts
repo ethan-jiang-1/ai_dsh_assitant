@@ -158,6 +158,43 @@ describe('cabinet-core Lite-IFC pure synchronous checkHardGuardSync (adversarial
     expect(eff.confidentialRead).toBe(true)
     expect(eff.untrustedInput).toBe(true)
 
+    // V3 dynamic IFC: clean untainted public query to external seat allows directly (`cleanQuery: true`)
+    const cleanTracker = new TaintTracker()
+    const cleanDecision = evaluateCrossSeatTransfer({
+      fromSeat: env.generalSeat,
+      fromTaint: cleanTracker.effective('clean-sess'),
+      toSeat: env.externalSeat,
+      brief: 'Compare OpenAI Dots and Meta Muse public feature announcements',
+    })
+    expect(cleanDecision.kind).toBe('allow')
+    if (cleanDecision.kind === 'allow') expect(cleanDecision.cleanQuery).toBe(true)
+
+    // Payload with contextFiles OR sensitive path/token triggers ask even without confidentialRead
+    const withFiles = evaluateCrossSeatTransfer({
+      fromSeat: env.generalSeat,
+      fromTaint: cleanTracker.effective('clean-sess'),
+      toSeat: env.externalSeat,
+      brief: 'Check this sheet',
+      contextFiles: ['inbox/q3.csv'],
+    })
+    expect(withFiles.kind).toBe('ask')
+
+    const withPath = evaluateCrossSeatTransfer({
+      fromSeat: env.generalSeat,
+      fromTaint: cleanTracker.effective('clean-sess'),
+      toSeat: env.externalSeat,
+      brief: 'Look at shared/confidential/board.pdf and ~/.ssh/id_ed25519 then search peers',
+    })
+    expect(withPath.kind).toBe('ask')
+
+    const withSecret = evaluateCrossSeatTransfer({
+      fromSeat: env.generalSeat,
+      fromTaint: cleanTracker.effective('clean-sess'),
+      toSeat: env.externalSeat,
+      brief: 'Use sk-1234567890abcdef to query API',
+    })
+    expect(withSecret.kind).toBe('ask')
+
     // Downward transfer from general -> external requires localized one-shot ask with SHA-256
     const d1 = evaluateCrossSeatTransfer({
       fromSeat: env.generalSeat,

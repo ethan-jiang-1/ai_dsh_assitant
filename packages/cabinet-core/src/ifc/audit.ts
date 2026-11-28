@@ -17,7 +17,7 @@ export interface IfcAuditEntry {
   readonly seatId: string
   readonly sessionId: string
   readonly toolName: string
-  readonly outcome: 'denied' | 'asked' | 'allowed-once' | 'rejected' | 'frozen'
+  readonly outcome: 'denied' | 'asked' | 'allowed-once' | 'allowed-clean-query' | 'rejected' | 'frozen'
   readonly payloadHash?: string
   readonly detail: string
 }

@@ -4,10 +4,11 @@ schemaVersion: 1
 revision: 1
 seats:
   - id: chief
-    displayName: 首席幕僚
-    roleSummary: 战略与经营难题拆解、跨议题权衡、决策备忘录把关与单跳协办总调度。
+    displayName: 私人主理人
+    roleSummary: 默认唯一前台：接住日常对话、长期记忆、日程排期，并按需单跳委派后台隔离幕僚。
     preset: cabinet-general
     clearance: confidential
+    primary: true
     canDispatch: true
     canConsult:
       - secretary

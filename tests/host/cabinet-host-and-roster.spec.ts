@@ -597,6 +597,22 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     const agent = makeFakeAgent('sess-audit-decided', deskDir, dispatcher.preset)
     host.bindSeatSession(dispatcher.id, 'sess-audit-decided', deskDir)
 
+    // 0. Clean untainted public query -> dynamic IFC allows directly and records `allowed-clean-query`
+    const cleanRes = await ctx.waterfall(
+      'tools/pre-execute',
+      {
+        agent: agent as never,
+        name: 'cabinet_ask',
+        callId: 'call-ifc-clean',
+        arguments: { to: external.id, brief: 'Compare public Dots and Muse releases' },
+      } as never,
+      async () => ({ kind: 'allow' as const }),
+    )
+    expect(cleanRes.kind).toBe('allow')
+
+    // Now taint the session with confidential read -> downward transfers MUST ask
+    host.taint.markConfidential('sess-audit-decided', 'shared/confidential/target-dd.csv')
+
     // 1. Lite-IFC cabinet_ask -> asked -> approval/asked -> approval/decided(allowed-once)
     const ask1 = await ctx.waterfall(
       'tools/pre-execute',
@@ -881,7 +897,7 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     const m1 = host.getManifest()
     host.commitManifest({
       ...m1,
-      seats: m1.seats.map(s => (s.id === dispatcher.id ? { ...s, preset: 'cabinet-sealed', canDispatch: false } : s)),
+      seats: m1.seats.map(s => (s.id === dispatcher.id ? { ...s, preset: 'cabinet-sealed', canDispatch: false, primary: false } : s)),
     }, m1.revision)
     const blankRes = await roster.syncSeatPresetOrRotate(dispatcher.id)
     expect(blankRes.rotated).toBe(false)

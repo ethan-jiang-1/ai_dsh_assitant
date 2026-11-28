@@ -57,6 +57,8 @@ export interface SeatSpec {
   readonly suggestedRhythm?: string
   /** Bound native DSH root session ID, updated atomically on creation and 6-step rotation. */
   readonly currentSessionId?: string
+  /** When true, marks this seat as the V3 front-door primary Personal Agent (at most one per cabinet). */
+  readonly primary?: boolean
   /** When true, the seat stays in the manifest for reference but is skipped at runtime. */
   readonly disabled?: boolean
 }

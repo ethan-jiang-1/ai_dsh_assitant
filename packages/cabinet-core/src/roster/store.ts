@@ -44,6 +44,7 @@ const SEAT_KEYS = new Set([
   'color',
   'suggestedRhythm',
   'currentSessionId',
+  'primary',
   'disabled',
 ])
 const AUTH_DIR_KEYS = new Set(['path', 'mode'])
@@ -159,6 +160,12 @@ export function validateCabinetManifest(raw: unknown): ReadResult<CabinetManifes
     if (row.currentSessionId !== undefined && (typeof row.currentSessionId !== 'string' || row.currentSessionId.trim() === '')) {
       return corrupt(`${label}.currentSessionId must be a non-empty string when present`)
     }
+    if (row.primary !== undefined && typeof row.primary !== 'boolean') {
+      return corrupt(`${label}.primary must be a boolean when present`)
+    }
+    if (row.primary === true && row.preset !== 'cabinet-general') {
+      return corrupt(`${label}: only cabinet-general seats may be marked primary`)
+    }
     if (row.disabled !== undefined && typeof row.disabled !== 'boolean') {
       return corrupt(`${label}.disabled must be a boolean when present`)
     }
@@ -177,8 +184,14 @@ export function validateCabinetManifest(raw: unknown): ReadResult<CabinetManifes
       color: row.color,
       ...(row.suggestedRhythm !== undefined ? { suggestedRhythm: row.suggestedRhythm } : {}),
       ...(row.currentSessionId !== undefined ? { currentSessionId: row.currentSessionId.trim() } : {}),
+      ...(row.primary !== undefined ? { primary: row.primary } : {}),
       ...(row.disabled !== undefined ? { disabled: row.disabled } : {}),
     })
+  }
+
+  const primarySeats = seats.filter(s => s.primary === true && s.disabled !== true)
+  if (primarySeats.length > 1) {
+    return corrupt(`cabinet.yaml cannot declare more than one enabled primary seat (found: ${primarySeats.map(s => s.id).join(', ')})`)
   }
 
   return ok({
@@ -187,6 +200,19 @@ export function validateCabinetManifest(raw: unknown): ReadResult<CabinetManifes
     ...(raw.deskDir !== undefined ? { deskDir: resolve(raw.deskDir) } : {}),
     seats,
   })
+}
+
+/**
+ * Resolve the declarative front-door primary seat with zero hardcoded seat IDs (Gate 1):
+ * 1. Explicit enabled seat with `primary === true`;
+ * 2. V2 backward-compatible fallback: first enabled seat with `canDispatch === true`;
+ * 3. Final fallback: first enabled seat.
+ */
+export function resolvePrimarySeat(manifest: CabinetManifest): SeatSpec | undefined {
+  const enabled = manifest.seats.filter(s => s.disabled !== true)
+  return enabled.find(s => s.primary === true)
+    ?? enabled.find(s => s.canDispatch)
+    ?? enabled[0]
 }
 
 /** Load and strictly validate `<dataDir>/cabinet.yaml`. Never silently defaults corrupt data. */

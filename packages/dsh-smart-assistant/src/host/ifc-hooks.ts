@@ -180,6 +180,18 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
           })
           return { kind: 'deny', reason: decision.reason }
         }
+        if (decision.kind === 'allow' && decision.cleanQuery === true) {
+          appendIfcAuditEntry(host.dataDir, {
+            timestamp: nowIso(),
+            kind: 'ifc-transfer',
+            seatId: seat.id,
+            sessionId: sid,
+            toolName: exec.name,
+            outcome: 'allowed-clean-query',
+            payloadHash: decision.payloadHash,
+            detail: `动态 IFC 放行干净公开检索（confidentialRead=false，无附件）→ ${toSeat.displayName}`,
+          })
+        }
         if (decision.kind === 'ask') {
           const detail = (decision.displayReason?.zh || decision.reason).slice(0, 240)
           pendingAskByCall.set(`${sid}:${String(exec.callId)}`, {
