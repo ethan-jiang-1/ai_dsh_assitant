@@ -319,10 +319,12 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       host.taint.markUntrusted(sid, exec.name)
     } else if (READ_TOOLS.has(exec.name)) {
       const cwd = host.resolveSessionCwd(exec.agent)
+      const seat = host.resolveEffectiveSeat(exec.agent)
       const confCanonical = resolveCanonicalSync(host.confidentialDir, cwd)
+      const privateDirs = seat.authorizedDirs.map(d => resolveCanonicalSync(d.path, cwd))
       for (const rawPath of extractToolPathArgs(exec.name, args, cwd)) {
         const canonical = resolveCanonicalSync(rawPath, cwd)
-        if (isInsideDir(canonical, confCanonical)) {
+        if (isInsideDir(canonical, confCanonical) || privateDirs.some(dir => isInsideDir(canonical, dir))) {
           host.taint.markConfidential(sid, rawPath)
         }
       }

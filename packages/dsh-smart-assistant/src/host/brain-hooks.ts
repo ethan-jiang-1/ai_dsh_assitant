@@ -42,6 +42,11 @@ declare module '@deepseek-ai/dsh-llm' {
       readonly dispatchId: string
       readonly fromSeatId: string
     } & ContextFormed
+    /** Coalesced async dispatch completion or approval notice delivered back to the primary seat. */
+    'cabinet-dispatch-result': {
+      readonly kind: 'cabinet-dispatch-result'
+      readonly dispatchIds: readonly string[]
+    } & ContextFormed
   }
 }
 

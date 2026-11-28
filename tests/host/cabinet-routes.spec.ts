@@ -162,7 +162,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(blanks[firstSeat.id]).toBe(false)
       expect(Object.values(blanks).some(v => v === true)).toBe(true)
 
-      // Create seat
+      // Create seat (lazy under V3 D2 until materialized via ensureSeatSession / 1v1 direct)
       const created = await h.call('/api/cabinet.seat', 'POST', {
         action: 'create',
         id: 'legal-counsel',
@@ -174,8 +174,10 @@ describe('authenticated /api/cabinet.* host routes', () => {
         color: '#7c3aed',
       })
       expect(created.status).toBe(200)
+      const legalSid = await h.roster.ensureSeatSession('legal-counsel')
+      expect(legalSid).toBeDefined()
       const legal = h.host.getSeatById('legal-counsel')
-      expect(legal?.currentSessionId).toBeDefined()
+      expect(legal?.currentSessionId).toBe(legalSid)
 
       // Security invariant: sealed seat cannot enable canDispatch
       const badUpdate = await h.call('/api/cabinet.seat', 'POST', {

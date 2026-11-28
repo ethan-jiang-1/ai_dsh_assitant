@@ -7,7 +7,7 @@
  *
  * @module cabinet-core/roster/rotation
  */
-import { RevisionConflictError } from './store.ts'
+import { RevisionConflictError, resolvePrimarySeat } from './store.ts'
 import type { CabinetManifest, SeatSpec } from './types.ts'
 
 /** Minimal DSH schedule record union mirrored without importing `@deepseek-ai/dsh-schedule`. */
@@ -96,7 +96,7 @@ export interface RotationPorts {
   readonly ensureWorkspace: (targetDeskDir: string) => Promise<{ readonly id: string }>
   readonly createSession: (req: { readonly workspaceId: string; readonly agentPreset: string }) => Promise<{ readonly sessionId: string }>
   readonly renameSession: (req: { readonly sessionId: string; readonly title: string }) => Promise<void>
-  readonly pinSession: (sessionId: string) => Promise<void>
+  readonly pinSession: (sessionId: string, seat?: SeatSpec) => Promise<void>
   readonly listSchedules: (sessionId: string) => Promise<readonly ScheduleRecordInput[]>
   readonly createSchedule: (sessionId: string, payload: ScheduleCreatePayload) => Promise<{ readonly id: string }>
   readonly deleteSchedule: (req: { readonly sessionId: string; readonly id: string }) => Promise<{ readonly deleted: boolean }>
@@ -167,7 +167,7 @@ export async function executeSeatRotation(
   await ports.renameSession({ sessionId: newSessionId, title: seat.displayName })
 
   // Step 2: pinSession(newId)
-  await ports.pinSession(newSessionId)
+  await ports.pinSession(newSessionId, seat)
 
   // Step 3: copy active schedules to new session WITHOUT deleting old ones yet
   let oldSchedules: readonly ScheduleRecordInput[] = []
@@ -272,7 +272,10 @@ export async function executeDeskRelocation(
   ports: RotationPorts,
   input: DeskRelocationInput,
 ): Promise<readonly SeatRotationOutcome[]> {
-  const activeSeats = input.manifest.seats.filter(s => s.disabled !== true)
+  const primarySeat = resolvePrimarySeat(input.manifest)
+  const activeSeats = input.manifest.seats.filter(
+    s => s.disabled !== true && (s.currentSessionId !== undefined || s.id === primarySeat?.id),
+  )
 
   if (activeSeats.length === 0) {
     await ports.ensureWorkspace(input.targetDeskDir)
@@ -307,7 +310,7 @@ export async function executeDeskRelocation(
     const created = await ports.createSession({ workspaceId: ws.id, agentPreset: seat.preset })
     const newSessionId = created.sessionId
     await ports.renameSession({ sessionId: newSessionId, title: seat.displayName })
-    await ports.pinSession(newSessionId)
+    await ports.pinSession(newSessionId, seat)
 
     let oldSchedules: readonly ScheduleRecordInput[] = []
     const createdNewScheduleIds: string[] = []

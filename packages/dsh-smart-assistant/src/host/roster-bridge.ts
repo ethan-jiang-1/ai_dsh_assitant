@@ -1,11 +1,18 @@
 /**
  * Web-only Roster Bridge (`cabinet-roster` — disabled in Headless `dev-task` overlay):
  * - Declaratively binds 1 seat = 1 native DSH root session in `<deskDir>` (zero hardcoded seat names).
- * - Dynamically registers single-hop `cabinet_ask` ONLY on seats declaring `canDispatch: true`.
- * - Enforces B1/B2 safe cold wake via `ctx.sessionController.resolveAgent` (NEVER `agents.resume()`),
- *   checks active sessions via `ctx.agents.list()` (NEVER `roots()`), rejects busy targets cleanly
- *   (`busy_with_user`), and listens on `'session/event'` for BOTH `approval/asked` AND
- *   `tool/call` (`ask_user_question`) to unwind `wait: true` immediately without deadlock.
+ * - V3 D2: pins ONLY the declarative `primary` seat by default; background specialists are
+ *   lazy-created on first `cabinet_ask` or 1v1 direct (`ensureSeatSession`).
+ * - V3 Async Dispatch Engine: `cabinet_ask` defaults to non-blocking `wait: false` (<50ms return),
+ *   supports true cross-seat parallelism, native same-seat `followup()` FIFO queuing (only rejects
+ *   `busy_with_user` when target is actively in a human 1v1 turn or awaiting approval), tracks
+ *   `dispatchId` on `'session/event'`, propagates Lite-IFC taint (`sealed`→`confidentialRead`,
+ *   `external`→`untrustedInput` + untrusted wrapper), coalesces near-simultaneous settlements
+ *   (1.5s window), wakes primary safely via `resolveAgent` + `primaryAgent.followup()` (`form:'notice'`,
+ *   NEVER `inject()`), enforces `maxConsecutiveWakes = 3` circuit breaker, and persists in-flight
+ *   records to `<cabinetHome>/dispatches.json` (marking interrupted items on boot).
+ * - Sets primary seat default `reasoningEffort: 'low'` via `agent/request` unless user explicitly
+ *   selected an effort or the model is non-thinking (`off`).
  * - Provides 6-step idempotent session rotation & `deskDir` relocation backed by `cabinet-core`.
  *
  * @module dsh-smart-assistant/host/roster-bridge
@@ -15,17 +22,25 @@ import { mkdirSync } from 'node:fs'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { ScheduleId, type ScheduleCreateRequest } from '@deepseek-ai/dsh-schedule'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-workspace'
 import {
   EXTERNAL_SEND_UNKNOWN_GUIDANCE,
+  RevisionConflictError,
   ensureDeskBoundaryMarker,
   executeDeskRelocation,
   executeSeatRotation,
+  loadDispatchRecords,
+  markInterruptedDispatchesOnBoot,
+  resolvePrimarySeat,
+  saveDispatchRecords,
   validateDeskDir,
+  wrapUntrustedExternalContent,
+  type CabinetPresetId,
+  type DispatchRecord,
   type ScheduleRecordInput,
   type SeatRotationOutcome,
   type SeatSpec,
@@ -39,8 +54,25 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+export interface CabinetRosterOptions {
+  readonly coalesceWindowMs?: number
+  readonly maxConsecutiveWakes?: number
+}
+
+interface PendingSettlement {
+  readonly record: DispatchRecord
+  readonly reply: string
+  readonly preset?: CabinetPresetId
+}
+
 const DEFAULT_WAIT_TIMEOUT_MS = 90_000
 const RELOCATE_CONSOLIDATE_TIMEOUT_MS = 8_000
+const DEFAULT_COALESCE_WINDOW_MS = 1_500
+const DEFAULT_MAX_CONSECUTIVE_WAKES = 3
+
+function nowIso(): string {
+  return new Date().toISOString()
+}
 
 function isPendingQuestionCall(event: { readonly type: string; readonly data?: unknown }): boolean {
   if (event.type !== 'tool/call') return false
@@ -48,39 +80,130 @@ function isPendingQuestionCall(event: { readonly type: string; readonly data?: u
   return data?.name === 'ask_user_question' || data?.name === 'ask_user'
 }
 
+function extractAssistantText(blocks: readonly { readonly type: string; readonly text?: string }[]): string {
+  return blocks
+    .map(b => (b.type === 'text' && typeof b.text === 'string' ? b.text : ''))
+    .join('\n')
+    .trim()
+}
+
 export class CabinetRosterService extends Service {
   static inject = ['cabinetHost', 'sessionController', 'workspaceRegistry', 'schedule', 'agents', 'tools']
 
   private readonly pendingInteractions = new Map<string, Set<string>>()
+  private readonly activeTurnSource = new Map<string, string>()
   private readonly dispatchDisposers = new Map<string, () => void>()
+  private readonly effortDisposers = new Map<string, () => void>()
   private readonly rotatingSeats = new Set<string>()
+  private readonly ensuringSeats = new Map<string, Promise<string>>()
   private readonly brainHooks: BrainHooksHandle | undefined
+  private readonly coalesceWindowMs: number
+  private readonly maxConsecutiveWakes: number
+
+  // V3 Async Dispatch Coordinator state
+  private readonly dispatches = new Map<string, DispatchRecord>()
+  private readonly asyncDispatchIds = new Set<string>()
+  private readonly activeDispatchBySession = new Map<string, string>()
+  private readonly latestReplyByDispatch = new Map<string, string>()
+  private readonly pendingSettlements = new Map<string, PendingSettlement[]>()
+  private readonly coalesceTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly consecutiveWakes = new Map<string, number>()
+
   private reconcileInFlight: Promise<void> | undefined
   private relocateInFlight: Promise<readonly SeatRotationOutcome[]> | undefined
   private lastReconcileError: string | undefined
 
-  constructor(ctx: Context, brainHooks?: BrainHooksHandle) {
+  constructor(ctx: Context, brainHooks?: BrainHooksHandle, options: CabinetRosterOptions = {}) {
     super(ctx, 'cabinetRoster')
     this.brainHooks = brainHooks
+    this.coalesceWindowMs = options.coalesceWindowMs ?? DEFAULT_COALESCE_WINDOW_MS
+    this.maxConsecutiveWakes = options.maxConsecutiveWakes ?? DEFAULT_MAX_CONSECUTIVE_WAKES
 
-    // Track pending approval / ask_user_question per session and guard bound seat presets against Day-0 blank hijack
+    // Boot recovery for persisted `dispatches.json` (marks stale queued/running items as `interrupted`)
+    const loadedDispatches = loadDispatchRecords(ctx.cabinetHost.dataDir)
+    if (loadedDispatches.kind === 'ok' && loadedDispatches.value.length > 0) {
+      const recovered = markInterruptedDispatchesOnBoot(loadedDispatches.value)
+      for (const rec of recovered.records) {
+        this.dispatches.set(rec.dispatchId, rec)
+      }
+      if (recovered.interruptedCount > 0) {
+        this.persistDispatches()
+      }
+    }
+
+    // Track pending approval / ask_user_question, async dispatch lifecycle, and seat preset drift
     ctx.on('session/event', (session, event) => {
       const sid = String(session.id)
+      if (event.type === 'user/message') {
+        const sourceKind = event.data.source.kind
+        this.activeTurnSource.set(sid, sourceKind)
+        if (sourceKind === 'user') {
+          // Human spoke directly -> reset auto-wake circuit breaker for this session
+          this.consecutiveWakes.set(sid, 0)
+        } else if (sourceKind === 'cabinet-consult') {
+          const dispatchId = (event.data.source as { readonly dispatchId?: unknown }).dispatchId
+          if (typeof dispatchId === 'string') {
+            this.activeDispatchBySession.set(sid, dispatchId)
+            const existing = this.dispatches.get(dispatchId)
+            if (existing !== undefined) {
+              this.dispatches.set(dispatchId, {
+                ...existing,
+                status: 'running',
+                startedAt: nowIso(),
+              })
+              this.persistDispatches()
+            }
+          }
+        }
+        return
+      }
+
+      if (event.type === 'assistant/message') {
+        const dispatchId = this.activeDispatchBySession.get(sid)
+        if (dispatchId !== undefined) {
+          const text = extractAssistantText(event.data.message.content as never)
+          if (text !== '') this.latestReplyByDispatch.set(dispatchId, text)
+        }
+        return
+      }
+
       if (event.type === 'approval/asked') {
         const set = this.pendingInteractions.get(sid) ?? new Set<string>()
         set.add(`approval:${String(event.data.id)}`)
         this.pendingInteractions.set(sid, set)
-      } else if (event.type === 'approval/decided') {
+        this.handleAsyncWaitingApproval(sid, `approval_asked:${String(event.data.toolName)}`)
+        return
+      }
+
+      if (event.type === 'approval/decided') {
         this.pendingInteractions.get(sid)?.delete(`approval:${String(event.data.id)}`)
-      } else if (isPendingQuestionCall(event)) {
+        this.maybeResumeRunningAfterInteraction(sid)
+        return
+      }
+
+      if (isPendingQuestionCall(event)) {
         const callId = String((event.data as { callId?: unknown; id?: unknown }).callId ?? (event.data as { id?: unknown }).id ?? 'q')
         const set = this.pendingInteractions.get(sid) ?? new Set<string>()
         set.add(`question:${callId}`)
         this.pendingInteractions.set(sid, set)
-      } else if (event.type === 'tool/result') {
+        this.handleAsyncWaitingApproval(sid, 'ask_user_question')
+        return
+      }
+
+      if (event.type === 'tool/result') {
         const callId = String(event.data.message.toolCallId)
         this.pendingInteractions.get(sid)?.delete(`question:${callId}`)
-      } else if ((event as { type: string }).type === 'agent-preset/selected') {
+        this.maybeResumeRunningAfterInteraction(sid)
+        return
+      }
+
+      if (event.type === 'turn/end') {
+        this.activeTurnSource.delete(sid)
+        this.handleAsyncTurnEnd(sid)
+        return
+      }
+
+      if ((event as { type: string }).type === 'agent-preset/selected') {
         const selected = (event as { data?: { agentPreset?: unknown } }).data?.agentPreset
         const live = ctx.agents.list().find(a => String(a.id) === sid)
         if (live !== undefined && typeof selected === 'string') this.enforceSeatPreset(live, selected)
@@ -88,22 +211,30 @@ export class CabinetRosterService extends Service {
     })
 
     // Dynamically register `cabinet_ask` ONLY on seats declaring `canDispatch: true` (strict hop = 1)
+    // and bind default `reasoningEffort: 'low'` on the declarative primary seat.
     this.syncDispatchTools()
     ctx.on('agent/created', ({ agent }) => {
       this.bindDispatchTool(agent)
+      this.bindPrimaryEffort(agent)
       queueMicrotask(() => { this.enforceSeatPreset(agent) })
     })
     ctx.on('agent/disposed', ({ agent }) => {
       const sid = String(agent.id)
       this.dispatchDisposers.delete(sid)
+      this.effortDisposers.delete(sid)
       this.pendingInteractions.delete(sid)
+      this.activeTurnSource.delete(sid)
     })
     ctx.effect(() => () => {
       for (const dispose of this.dispatchDisposers.values()) dispose()
       this.dispatchDisposers.clear()
+      for (const dispose of this.effortDisposers.values()) dispose()
+      this.effortDisposers.clear()
+      for (const timer of this.coalesceTimers.values()) clearTimeout(timer)
+      this.coalesceTimers.clear()
     }, 'cabinet-roster.dispatchTools')
 
-    // Ensure declarative seats have root sessions in `<deskDir>` asynchronously on init
+    // Ensure declarative primary seat has a pinned root session in `<deskDir>` asynchronously on init
     ctx.effect(() => {
       void this.reconcileSeats().catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err)
@@ -119,7 +250,204 @@ export class CabinetRosterService extends Service {
     return this.lastReconcileError
   }
 
-  /** Ensure every active seat in `cabinet.yaml` has a pinned, title-locked native root session (single-flight). */
+  /** Return persisted + live dispatch records (recent 50). */
+  getDispatches(): readonly DispatchRecord[] {
+    return [...this.dispatches.values()]
+  }
+
+  /** Return currently active or interrupted dispatches for ambient UI / API snapshots. */
+  getActiveDispatches(): readonly DispatchRecord[] {
+    return [...this.dispatches.values()].filter(
+      d => d.status === 'queued' || d.status === 'running' || d.status === 'waiting_approval' || d.status === 'interrupted',
+    )
+  }
+
+  /** Dismiss a settled or interrupted dispatch record from active display. */
+  dismissDispatch(dispatchId: string): boolean {
+    const existing = this.dispatches.get(dispatchId)
+    if (existing === undefined) return false
+    this.dispatches.delete(dispatchId)
+    this.asyncDispatchIds.delete(dispatchId)
+    this.latestReplyByDispatch.delete(dispatchId)
+    this.persistDispatches()
+    return true
+  }
+
+  private persistDispatches(): void {
+    try {
+      saveDispatchRecords(this.ctx.cabinetHost.dataDir, [...this.dispatches.values()])
+    } catch (err) {
+      this.ctx.logger.warn(`cabinet-roster: failed to persist dispatches.json: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  private handleAsyncWaitingApproval(sessionId: string, reason: string): void {
+    const dispatchId = this.activeDispatchBySession.get(sessionId)
+    if (dispatchId === undefined || !this.asyncDispatchIds.has(dispatchId)) return
+    const existing = this.dispatches.get(dispatchId)
+    if (existing === undefined || existing.status === 'waiting_approval') return
+    const updated: DispatchRecord = {
+      ...existing,
+      status: 'waiting_approval',
+      reason,
+    }
+    this.dispatches.set(dispatchId, updated)
+    this.persistDispatches()
+    // Notify primary immediately (bypass coalesce delay) so user sees the pending specialist approval right away
+    this.enqueueSettlement(updated, '', true)
+  }
+
+  private maybeResumeRunningAfterInteraction(sessionId: string): void {
+    const remaining = this.pendingInteractions.get(sessionId)
+    if (remaining !== undefined && remaining.size > 0) return
+    const dispatchId = this.activeDispatchBySession.get(sessionId)
+    if (dispatchId === undefined) return
+    const existing = this.dispatches.get(dispatchId)
+    if (existing !== undefined && existing.status === 'waiting_approval') {
+      const { reason: _cleared, ...rest } = existing
+      this.dispatches.set(dispatchId, { ...rest, status: 'running' })
+      this.persistDispatches()
+    }
+  }
+
+  private handleAsyncTurnEnd(sessionId: string): void {
+    const dispatchId = this.activeDispatchBySession.get(sessionId)
+    if (dispatchId === undefined) return
+    this.activeDispatchBySession.delete(sessionId)
+    if (!this.asyncDispatchIds.has(dispatchId)) return
+    this.asyncDispatchIds.delete(dispatchId)
+
+    const existing = this.dispatches.get(dispatchId)
+    if (existing === undefined) return
+    const reply = this.latestReplyByDispatch.get(dispatchId) ?? '(completed with no text output)'
+    this.latestReplyByDispatch.delete(dispatchId)
+
+    const updated: DispatchRecord = {
+      ...existing,
+      status: 'done',
+      finishedAt: nowIso(),
+      replyPreview: reply.slice(0, 240),
+    }
+    this.dispatches.set(dispatchId, updated)
+    this.persistDispatches()
+
+    // Propagate Lite-IFC taint onto caller session BEFORE notifying primary!
+    const targetSeat = this.ctx.cabinetHost.getSeatById(updated.toSeatId)
+    this.propagateDispatchResultTaint(updated.fromSessionId, targetSeat, updated.dispatchId)
+    this.enqueueSettlement(updated, reply, false, targetSeat?.preset)
+  }
+
+  private propagateDispatchResultTaint(
+    callerSessionId: string,
+    targetSeat: SeatSpec | undefined,
+    dispatchId: string,
+  ): void {
+    if (targetSeat === undefined) return
+    if (targetSeat.preset === 'cabinet-sealed') {
+      this.ctx.cabinetHost.taint.markConfidential(callerSessionId, `dispatch:${targetSeat.id}:${dispatchId}`)
+    } else if (targetSeat.preset === 'cabinet-external') {
+      this.ctx.cabinetHost.taint.markUntrusted(callerSessionId, `dispatch:${targetSeat.id}:${dispatchId}`)
+    }
+  }
+
+  private enqueueSettlement(
+    record: DispatchRecord,
+    reply: string,
+    immediate: boolean,
+    preset?: CabinetPresetId,
+  ): void {
+    const fromSid = record.fromSessionId
+    const queue = this.pendingSettlements.get(fromSid) ?? []
+    queue.push({ record, reply, ...(preset !== undefined ? { preset } : {}) })
+    this.pendingSettlements.set(fromSid, queue)
+
+    if (immediate || this.coalesceWindowMs <= 0) {
+      const prev = this.coalesceTimers.get(fromSid)
+      if (prev !== undefined) {
+        clearTimeout(prev)
+        this.coalesceTimers.delete(fromSid)
+      }
+      queueMicrotask(() => { void this.flushSettlements(fromSid) })
+      return
+    }
+
+    if (!this.coalesceTimers.has(fromSid)) {
+      const timer = setTimeout(() => {
+        this.coalesceTimers.delete(fromSid)
+        void this.flushSettlements(fromSid)
+      }, this.coalesceWindowMs)
+      if (typeof timer.unref === 'function') timer.unref()
+      this.coalesceTimers.set(fromSid, timer)
+    }
+  }
+
+  private async flushSettlements(fromSessionId: string): Promise<void> {
+    const queue = this.pendingSettlements.get(fromSessionId)
+    if (queue === undefined || queue.length === 0) return
+    const batch = queue.splice(0, queue.length)
+
+    const wakes = this.consecutiveWakes.get(fromSessionId) ?? 0
+    if (wakes >= this.maxConsecutiveWakes) {
+      this.ctx.logger.warn(
+        `cabinet-roster: maxConsecutiveWakes (${this.maxConsecutiveWakes}) reached for ${fromSessionId}; suppressing auto-wakeup for ${batch.map(b => b.record.dispatchId).join(', ')}`,
+      )
+      return
+    }
+    this.consecutiveWakes.set(fromSessionId, wakes + 1)
+
+    // Safe cold wake via sessionController.resolveAgent (B1/B2 — NEVER ctx.agents.resume())
+    const resolved = await this.ctx.sessionController.resolveAgent(SessionId(fromSessionId))
+    if ('error' in resolved) {
+      this.ctx.logger.warn(
+        `cabinet-roster: could not wake caller session ${fromSessionId} for dispatch callback: ${resolved.error.message}`,
+      )
+      return
+    }
+
+    const sections = batch.map(({ record, reply, preset }) => {
+      if (record.status === 'waiting_approval') {
+        return `[${record.dispatchId}] ${record.toDisplayName} 在处理「${record.title}」时暂停，正在等待主人审批/确认（${record.reason ?? 'approval'}）。请简短提醒主人前往「${record.toDisplayName}」会话（侧栏橙点或幕僚室）确认，切勿重新派单。`
+      }
+      const body = preset === 'cabinet-external'
+        ? wrapUntrustedExternalContent(`${record.toSeatId}:${record.dispatchId}`, reply)
+        : reply
+      return `[${record.dispatchId}] ${record.toDisplayName}（${preset ?? 'specialist'}）已完成「${record.title}」:\n${body}`
+    })
+
+    const hasWaiting = batch.some(b => b.record.status === 'waiting_approval')
+    const summaryTitles = batch.map(b => b.record.title).join(' / ')
+    const summary = hasWaiting
+      ? `后台幕僚需要主人确认: ${summaryTitles}`
+      : `后台幕僚完成 ${batch.length} 项任务: ${summaryTitles}`
+
+    const envelope = [
+      '[CABINET_DISPATCH_RESULT]',
+      sections.join('\n\n'),
+      '[Instructions: Summarize the completed or pending specialist result(s) clearly and naturally in Chinese for the Principal. Do NOT call cabinet_ask again in response to this notice unless the Principal explicitly asks for another follow-up.]',
+    ].join('\n\n')
+
+    // Deliver strictly via primaryAgent.followup() (NEVER inject() — avoids driver retirement race)
+    resolved.agent.followup(createUserMessage({
+      content: [{ type: 'text', text: envelope }],
+      source: {
+        kind: 'cabinet-dispatch-result',
+        form: 'notice',
+        summary: summary.slice(0, 120),
+        dispatchIds: batch.map(b => b.record.dispatchId),
+      },
+    }))
+  }
+
+  private isPrimarySeatId(seatId: string): boolean {
+    return resolvePrimarySeat(this.ctx.cabinetHost.getManifest())?.id === seatId
+  }
+
+  /**
+   * V3 D2 Reconciliation (single-flight):
+   * - Binds any already-persisted seat sessions (preserves V2 upgrades seamlessly);
+   * - Creates and uniquely pins ONLY the declarative `primary` seat if it has no session yet;
+   * - Leaves non-primary specialist seats lazy until first `cabinet_ask` or `ensureSeatSession()`.
+   */
   async reconcileSeats(): Promise<void> {
     if (this.reconcileInFlight !== undefined) return this.reconcileInFlight
     const run = this.runReconcileSeats().finally(() => {
@@ -139,6 +467,7 @@ export class CabinetRosterService extends Service {
     ensureDeskBoundaryMarker(host.deskDir)
     const ws = await this.ctx.workspaceRegistry.create(host.deskDir, '高管幕僚台')
 
+    const primarySeat = resolvePrimarySeat(manifest)
     let changed = false
     const updatedSeats: SeatSpec[] = []
 
@@ -149,6 +478,11 @@ export class CabinetRosterService extends Service {
       }
       if (seat.currentSessionId !== undefined) {
         host.bindSeatSession(seat.id, seat.currentSessionId, host.deskDir)
+        updatedSeats.push(seat)
+        continue
+      }
+      // V3 D2: non-primary seats are lazy-created on demand (never materialize all 4 on Day-0!)
+      if (primarySeat === undefined || seat.id !== primarySeat.id) {
         updatedSeats.push(seat)
         continue
       }
@@ -178,6 +512,82 @@ export class CabinetRosterService extends Service {
     this.syncDispatchTools()
   }
 
+  /**
+   * Lazy-create (or return existing unarchived) native root session for any enabled seat.
+   * Only pins the declarative `primary` seat; background specialists stay unpinned in the workspace.
+   * Safe under concurrent calls (single-flight per seatId + optimistic manifest retry).
+   */
+  async ensureSeatSession(seatId: string): Promise<string> {
+    const existingFlight = this.ensuringSeats.get(seatId)
+    if (existingFlight !== undefined) return existingFlight
+    const run = this.runEnsureSeatSession(seatId).finally(() => {
+      if (this.ensuringSeats.get(seatId) === run) this.ensuringSeats.delete(seatId)
+    })
+    this.ensuringSeats.set(seatId, run)
+    return run
+  }
+
+  private async runEnsureSeatSession(seatId: string): Promise<string> {
+    const host = this.ctx.cabinetHost
+    const initial = host.getSeatById(seatId)
+    if (initial === undefined || initial.disabled === true) {
+      throw new Error(`Unknown or disabled seat "${seatId}".`)
+    }
+    if (
+      initial.currentSessionId !== undefined
+      && !this.ctx.workspaceRegistry.archivedSessionIds.includes(SessionId(initial.currentSessionId))
+    ) {
+      host.bindSeatSession(initial.id, initial.currentSessionId, host.deskDir)
+      return initial.currentSessionId
+    }
+
+    mkdirSync(host.deskDir, { recursive: true })
+    ensureDeskBoundaryMarker(host.deskDir)
+    const ws = await this.ctx.workspaceRegistry.create(host.deskDir, '高管幕僚台')
+    const created = await this.ctx.sessionController.create({
+      workspaceId: ws.id,
+      agentPreset: initial.preset,
+    })
+    await this.ctx.sessionController.rename({
+      sessionId: created.sessionId,
+      title: initial.displayName,
+    })
+    if (this.isPrimarySeatId(seatId)) {
+      await this.ctx.workspaceRegistry.pinSession(created.sessionId)
+    }
+    const sid = String(created.sessionId)
+
+    // Optimistic retry loop so concurrent lazy wakes of different seats never collide
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const latest = host.getManifest()
+      const idx = latest.seats.findIndex(s => s.id === seatId)
+      if (idx === -1) throw new Error(`Seat "${seatId}" was removed during lazy wake.`)
+      const current = latest.seats[idx]!
+      if (
+        current.currentSessionId !== undefined
+        && !this.ctx.workspaceRegistry.archivedSessionIds.includes(SessionId(current.currentSessionId))
+      ) {
+        // Another path already bound it; archive our duplicate cleanly
+        await this.ctx.workspaceRegistry.archiveSession(created.sessionId).catch(() => {})
+        host.bindSeatSession(current.id, current.currentSessionId, host.deskDir)
+        return current.currentSessionId
+      }
+      const nextSeats = latest.seats.map((s, i) => (i === idx ? { ...s, currentSessionId: sid } : s))
+      try {
+        host.commitManifest({ ...latest, deskDir: host.deskDir, seats: nextSeats }, latest.revision)
+        break
+      } catch (err) {
+        if (err instanceof RevisionConflictError && attempt + 1 < 4) continue
+        await this.ctx.workspaceRegistry.archiveSession(created.sessionId).catch(() => {})
+        throw err
+      }
+    }
+
+    host.bindSeatSession(seatId, sid, host.deskDir)
+    this.syncDispatchTools()
+    return sid
+  }
+
   private async pruneStaleCabinetWorkspaces(keepWorkspaceId: string): Promise<void> {
     const wsReg = this.ctx.workspaceRegistry as unknown as {
       list?: () => readonly { readonly id: unknown; readonly title?: string; readonly sessionIds?: readonly unknown[] }[]
@@ -189,8 +599,10 @@ export class CabinetRosterService extends Service {
     if (typeof wsReg.list !== 'function') return
     const archived = new Set((wsReg.archivedSessionIds ?? []).map(String))
     const pinned = new Set((wsReg.pinnedSessionIds ?? []).map(String))
+    const manifest = this.ctx.cabinetHost.getManifest()
+    const primarySid = resolvePrimarySeat(manifest)?.currentSessionId
     const activeSeatSids = new Set(
-      this.ctx.cabinetHost.getManifest().seats
+      manifest.seats
         .filter(s => s.disabled !== true && s.currentSessionId !== undefined)
         .map(s => s.currentSessionId!),
     )
@@ -198,10 +610,10 @@ export class CabinetRosterService extends Service {
     for (const ws of cabinetWorkspaces) {
       const wsId = String(ws.id)
       const sids = (ws.sessionIds ?? []).map(String)
-      // Unpin stale non-active sessions inside cabinet workspaces so old rotated/test sessions never clutter pins.
+      // Unpin stale or non-primary cabinet pins inside cabinet workspaces so only primary stays pinned.
       if (typeof wsReg.unpinSession === 'function') {
         for (const sid of sids) {
-          if (!activeSeatSids.has(sid) && pinned.has(sid)) {
+          if (sid !== primarySid && pinned.has(sid)) {
             await wsReg.unpinSession(SessionId(sid) as never).catch(() => false)
           }
         }
@@ -213,7 +625,7 @@ export class CabinetRosterService extends Service {
     }
   }
 
-  /** Check whether a seat's currently bound session is executing a turn or awaiting principal interaction. */
+  /** Check whether a seat's currently bound session is executing any turn or awaiting principal interaction. */
   isSeatBusy(seatId: string): { readonly busy: boolean; readonly reason?: string } {
     const seat = this.ctx.cabinetHost.getSeatById(seatId)
     if (seat?.currentSessionId === undefined) return { busy: false }
@@ -291,8 +703,10 @@ export class CabinetRosterService extends Service {
           renameSession: async ({ sessionId, title }) => {
             await this.ctx.sessionController.rename({ sessionId: SessionId(sessionId), title })
           },
-          pinSession: async (sessionId) => {
-            await this.ctx.workspaceRegistry.pinSession(SessionId(sessionId))
+          pinSession: async (sessionId, seat) => {
+            if (this.isPrimarySeatId(seat?.id ?? seatId)) {
+              await this.ctx.workspaceRegistry.pinSession(SessionId(sessionId))
+            }
           },
           listSchedules: async (sessionId) => {
             const rows = await this.ctx.schedule.list({ sessionId: SessionId(sessionId) })
@@ -345,7 +759,7 @@ export class CabinetRosterService extends Service {
     }
   }
 
-  /** Relocate ALL active seats to a brand-new clean desk directory atomically (single-flight). */
+  /** Relocate active seats (primary + materialized specialists) to a brand-new clean desk directory atomically. */
   async relocateDeskDir(newDeskDir: string): Promise<readonly SeatRotationOutcome[]> {
     if (this.relocateInFlight !== undefined) {
       throw new Error('工作台搬家正在进行中，请等待本次搬家完成。')
@@ -369,7 +783,7 @@ export class CabinetRosterService extends Service {
     }
     const canonicalPath = check.canonicalPath
 
-    // Reject relocation while an advisor seat is actively executing a turn or waiting on principal interaction
+    // Reject relocation while any advisor seat is actively executing a turn or waiting on principal interaction
     for (const seat of host.getManifest().seats) {
       if (seat.disabled === true || seat.currentSessionId === undefined) continue
       const busy = this.isAgentBusy(seat.currentSessionId)
@@ -379,6 +793,7 @@ export class CabinetRosterService extends Service {
     }
 
     mkdirSync(canonicalPath, { recursive: true })
+    ensureDeskBoundaryMarker(canonicalPath)
     let targetWorkspaceId: string | undefined
 
     const outcomes = await executeDeskRelocation(
@@ -399,8 +814,10 @@ export class CabinetRosterService extends Service {
         renameSession: async ({ sessionId, title }) => {
           await this.ctx.sessionController.rename({ sessionId: SessionId(sessionId), title })
         },
-        pinSession: async (sessionId) => {
-          await this.ctx.workspaceRegistry.pinSession(SessionId(sessionId))
+        pinSession: async (sessionId, seat) => {
+          if (seat !== undefined && this.isPrimarySeatId(seat.id)) {
+            await this.ctx.workspaceRegistry.pinSession(SessionId(sessionId))
+          }
         },
         listSchedules: async (sessionId) => {
           const rows = await this.ctx.schedule.list({ sessionId: SessionId(sessionId) })
@@ -455,6 +872,7 @@ export class CabinetRosterService extends Service {
     return outcomes
   }
 
+  /** Strict busy check (used by desk relocation): ANY active turn, queued inbox, or pending interaction blocks. */
   private isAgentBusy(sessionId: string): { readonly busy: boolean; readonly reason?: string } {
     const pending = this.pendingInteractions.get(sessionId)
     if (pending !== undefined && pending.size > 0) {
@@ -470,7 +888,38 @@ export class CabinetRosterService extends Service {
     return { busy: false }
   }
 
-  /** Reconcile `cabinet_ask` registration & blank-session presets across all live agents. */
+  /**
+   * Precise busy check for `cabinet_ask`:
+   * - Blocks (`busy_with_user`) when target is awaiting principal interaction OR actively in a
+   *   direct human 1v1 turn (or unknown non-consult running turn).
+   * - Allows queuing via native `targetAgent.followup()` FIFO when target is only processing prior
+   *   `cabinet-consult` background dispatches!
+   */
+  private isSeatBusyWithUser(sessionId: string): { readonly busy: boolean; readonly reason?: string } {
+    const pending = this.pendingInteractions.get(sessionId)
+    if (pending !== undefined && pending.size > 0) {
+      return { busy: true, reason: 'pending_user_interaction' }
+    }
+    const live = this.ctx.agents.list().find(a => String(a.id) === sessionId)
+    if (live === undefined) return { busy: false }
+    const turnSource = this.activeTurnSource.get(sessionId)
+    if (live.status === 'running' && turnSource !== 'cabinet-consult') {
+      return { busy: true, reason: turnSource === 'user' ? 'human_1v1_turn' : 'running' }
+    }
+    if (live.inbox.nextStep.length > 0) {
+      return { busy: true, reason: 'non_empty_step_inbox' }
+    }
+    if (live.inbox.nextTurn.length > 0) {
+      const hasNonConsult = live.inbox.nextTurn.some((item) => {
+        const rec = item as { readonly source?: { readonly kind?: unknown } }
+        return rec?.source?.kind !== 'cabinet-consult'
+      })
+      if (hasNonConsult) return { busy: true, reason: 'non_empty_user_inbox' }
+    }
+    return { busy: false }
+  }
+
+  /** Reconcile `cabinet_ask` registration, primary low-effort hook, & blank-session presets across live agents. */
   syncDispatchTools(skipPresetSessionId?: string): void {
     const host = this.ctx.cabinetHost
     for (const agent of this.ctx.agents.list()) {
@@ -484,8 +933,41 @@ export class CabinetRosterService extends Service {
       } else if (!this.dispatchDisposers.has(sid)) {
         this.bindDispatchTool(agent)
       }
+      if (this.isPrimarySeatId(seat.id) && seat.disabled !== true) {
+        this.bindPrimaryEffort(agent)
+      } else {
+        this.effortDisposers.get(sid)?.()
+        this.effortDisposers.delete(sid)
+      }
       if (sid !== skipPresetSessionId) this.enforceSeatPreset(agent)
     }
+  }
+
+  /** Default the primary seat to `reasoningEffort: 'low'` for ~2-4s front-door responsiveness without clobbering explicit user choices. */
+  private bindPrimaryEffort(agent: Agent): void {
+    const sid = String(agent.id)
+    if (this.effortDisposers.has(sid)) return
+    if (agent.session?.header?.origin === 'subagent') return
+    if (typeof agent.ctx?.on !== 'function') return
+
+    const seat = this.ctx.cabinetHost.resolveEffectiveSeat(agent)
+    if (seat.disabled === true || !this.isPrimarySeatId(seat.id)) return
+
+    const dispose = agent.ctx.on('agent/request', async (_payload, next) => {
+      const cfg = await next()
+      // Respect non-thinking models (`off`) and any explicit user selection in session history
+      if (cfg.reasoningEffort === ReasoningEffortId('off')) return cfg
+      const own = typeof agent.session?.ownEvents === 'function' ? agent.session.ownEvents() : []
+      const hasExplicitUserChoice = own.some((ev) => {
+        const rec = ev as { readonly type?: string; readonly data?: { readonly reasoningEffort?: unknown } }
+        return rec.type === 'model/selection'
+          && typeof rec.data?.reasoningEffort === 'string'
+          && rec.data.reasoningEffort.length > 0
+      })
+      if (hasExplicitUserChoice) return cfg
+      return { ...cfg, reasoningEffort: ReasoningEffortId('low') }
+    })
+    this.effortDisposers.set(sid, dispose)
   }
 
   private enforceSeatPreset(agent: Agent, observedPreset?: string): void {
@@ -523,16 +1005,17 @@ export class CabinetRosterService extends Service {
 
     const dispose = agent.ctx.tools.register(defineTool({
       name: 'cabinet_ask',
-      description: 'Consult a peer advisor seat via a single-hop native session message. Target seats do not have cabinet_ask (no loops). Never breaks into a busy advisor or deadlocks on approval prompts.',
+      description: 'Dispatch a task to a specialist advisor seat via a single-hop native session message. Defaults to non-blocking background execution (wait=false): returns immediately so you can confirm receipt in 1-2 short sentences while the specialist works in parallel and reports back automatically. Target seats do not have cabinet_ask (no loops). Never breaks into a human 1v1 conversation.',
       parameters: {
         to: { type: 'string', required: true, description: 'Target seat id from your canConsult list.' },
+        title: { type: 'string', description: 'Short task title shown in background status pill and completion notice.' },
         brief: { type: 'string', required: true, description: 'Clear, self-contained task brief (desensitized if targeting an external-tier seat).' },
         contextFiles: {
           type: 'array',
           description: 'Optional workspace-relative file paths for the target advisor to inspect.',
           items: { type: 'string' },
         },
-        wait: { type: 'boolean', description: 'Wait up to 90s for completion unless target pauses for principal interaction (default true).' },
+        wait: { type: 'boolean', description: 'Set true ONLY if you must block up to 90s for the reply inline; default false (non-blocking background dispatch with automatic callback).' },
       },
       output: {
         schema: {
@@ -542,6 +1025,7 @@ export class CabinetRosterService extends Service {
             status: { type: 'string', required: true },
             to: { type: 'string', required: true },
             dispatchId: { type: 'string', required: true },
+            title: { type: 'string' },
             sessionId: { type: 'string' },
             reply: { type: 'string' },
             reason: { type: 'string' },
@@ -552,36 +1036,46 @@ export class CabinetRosterService extends Service {
           type: 'text',
           text: value.status === 'completed'
             ? `[cabinet_ask completed | to=${value.to} | dispatchId=${value.dispatchId}]\n${value.reply ?? ''}`
-            : `[cabinet_ask ${value.status} | to=${value.to} | dispatchId=${value.dispatchId}] ${value.reason ?? ''}${value.guidance ? `\n${value.guidance}` : ''}`,
+            : `[cabinet_ask ${value.status} | to=${value.to} | dispatchId=${value.dispatchId}${value.title ? ` | title=${value.title}` : ''}] ${value.reason ?? ''}${value.guidance ? `\n${value.guidance}` : ''}`,
         }],
       },
-      execute: async ({ to, brief, contextFiles, wait }, exec) => {
+      execute: async ({ to, title, brief, contextFiles, wait }, exec) => {
         const dispatchId = `dsp-${randomUUID().slice(0, 12)}`
+        const taskTitle = (title ?? '').trim() || brief.trim().replace(/\s+/g, ' ').slice(0, 28) || '后台任务'
         const targetSeat = host.getSeatById(to)
         if (targetSeat === undefined || targetSeat.disabled === true) {
-          return { status: 'error', to, dispatchId, reason: `Unknown or disabled target seat "${to}".` }
+          return { status: 'error', to, dispatchId, title: taskTitle, reason: `Unknown or disabled target seat "${to}".` }
         }
-        if (targetSeat.currentSessionId === undefined) {
-          await this.reconcileSeats()
-        }
-        const refreshed = host.getSeatById(to)
-        const targetSid = refreshed?.currentSessionId
+
+        // Lazy-create target specialist session on first dispatch (V3 D2)
+        let targetSid = targetSeat.currentSessionId
         if (targetSid === undefined) {
-          return { status: 'error', to, dispatchId, reason: `Target seat "${to}" has no bound root session.` }
+          try {
+            targetSid = await this.ensureSeatSession(to)
+          } catch (err) {
+            return {
+              status: 'error',
+              to,
+              dispatchId,
+              title: taskTitle,
+              reason: `Failed to initialize target seat "${to}": ${err instanceof Error ? err.message : String(err)}`,
+            }
+          }
         }
 
         // Reject archived targets cleanly
         if (this.ctx.workspaceRegistry.archivedSessionIds.includes(SessionId(targetSid))) {
-          return { status: 'error', to, dispatchId, sessionId: targetSid, reason: `Target seat session "${targetSid}" is archived; rotate or unarchive it first.` }
+          return { status: 'error', to, dispatchId, title: taskTitle, sessionId: targetSid, reason: `Target seat session "${targetSid}" is archived; rotate or unarchive it first.` }
         }
 
-        // Busy check before waking or injecting
-        const busyState = this.isAgentBusy(targetSid)
+        // Busy check: block ONLY when target is in a human 1v1 turn or awaiting approval/question
+        const busyState = this.isSeatBusyWithUser(targetSid)
         if (busyState.busy) {
           return {
             status: 'busy_with_user',
             to,
             dispatchId,
+            title: taskTitle,
             sessionId: targetSid,
             reason: `Target advisor "${targetSeat.displayName}" is currently busy (${busyState.reason ?? 'active'}). Do not interrupt.`,
           }
@@ -594,6 +1088,7 @@ export class CabinetRosterService extends Service {
             status: 'error',
             to,
             dispatchId,
+            title: taskTitle,
             sessionId: targetSid,
             reason: `Could not wake target advisor session: ${resolved.error.message}`,
           }
@@ -605,6 +1100,7 @@ export class CabinetRosterService extends Service {
         const envelope = [
           `[[CABINET_CONSULT:${dispatchId}]]`,
           `From seat: ${seat.displayName} (${seat.id})`,
+          `Task: ${taskTitle}`,
           `Brief:\n${brief}${filesBlock}`,
         ].join('\n\n')
 
@@ -613,23 +1109,40 @@ export class CabinetRosterService extends Service {
           source: {
             kind: 'cabinet-consult',
             form: 'relay',
+            summary: `委派 ${targetSeat.displayName}: ${taskTitle}`.slice(0, 120),
             dispatchId,
             fromSeatId: seat.id,
           },
         })
 
-        if (wait === false) {
+        const shouldWait = wait === true
+        if (!shouldWait) {
+          const record: DispatchRecord = {
+            dispatchId,
+            fromSeatId: seat.id,
+            fromSessionId: sid,
+            toSeatId: to,
+            toDisplayName: targetSeat.displayName,
+            toSessionId: targetSid,
+            title: taskTitle,
+            status: 'queued',
+            queuedAt: nowIso(),
+          }
+          this.dispatches.set(dispatchId, record)
+          this.asyncDispatchIds.add(dispatchId)
+          this.persistDispatches()
           targetAgent.followup(msg)
           return {
             status: 'dispatched',
             to,
             dispatchId,
+            title: taskTitle,
             sessionId: targetSid,
-            reason: `Dispatched to ${targetSeat.displayName} in background.`,
+            reason: `Dispatched "${taskTitle}" to ${targetSeat.displayName} in background. Confirm receipt briefly to the user (never guess numbers or pre-calculate on behalf of a specialist); results will arrive automatically.`,
           }
         }
 
-        // Wait with anti-deadlock listener on `session/event` for approval/asked & ask_user_question
+        // Explicit `wait: true` blocking fallback with anti-deadlock listener on `session/event`
         return new Promise((resolveOutcome) => {
           let settled = false
           let latestReply = ''
@@ -639,6 +1152,7 @@ export class CabinetRosterService extends Service {
             status: string
             to: string
             dispatchId: string
+            title?: string
             sessionId?: string
             reply?: string
             reason?: string
@@ -657,6 +1171,7 @@ export class CabinetRosterService extends Service {
               status: 'awaiting_principal_in_advisor_session',
               to,
               dispatchId,
+              title: taskTitle,
               sessionId: targetSid,
               reason: 'caller_aborted',
               guidance: EXTERNAL_SEND_UNKNOWN_GUIDANCE,
@@ -668,6 +1183,7 @@ export class CabinetRosterService extends Service {
               status: 'awaiting_principal_in_advisor_session',
               to,
               dispatchId,
+              title: taskTitle,
               sessionId: targetSid,
               reason: 'wait_timeout_90s',
               guidance: EXTERNAL_SEND_UNKNOWN_GUIDANCE,
@@ -685,6 +1201,7 @@ export class CabinetRosterService extends Service {
                 status: 'awaiting_principal_in_advisor_session',
                 to,
                 dispatchId,
+                title: taskTitle,
                 sessionId: targetSid,
                 reason: `approval_asked:${event.data.toolName}`,
                 guidance: `Advisor "${targetSeat.displayName}" requires principal approval in its sidebar session (orange dot). ${EXTERNAL_SEND_UNKNOWN_GUIDANCE}`,
@@ -696,6 +1213,7 @@ export class CabinetRosterService extends Service {
                 status: 'awaiting_principal_in_advisor_session',
                 to,
                 dispatchId,
+                title: taskTitle,
                 sessionId: targetSid,
                 reason: 'ask_user_question',
                 guidance: `Advisor "${targetSeat.displayName}" asked the principal a direct question in its sidebar session. ${EXTERNAL_SEND_UNKNOWN_GUIDANCE}`,
@@ -703,20 +1221,23 @@ export class CabinetRosterService extends Service {
               return
             }
             if (event.type === 'assistant/message') {
-              const text = event.data.message.content
-                .map(b => (b.type === 'text' ? b.text : ''))
-                .join('\n')
-                .trim()
+              const text = extractAssistantText(event.data.message.content as never)
               if (text !== '') latestReply = text
               return
             }
             if (event.type === 'turn/end' && sawTurnStart) {
+              const rawReply = latestReply || '(completed with no text output)'
+              this.propagateDispatchResultTaint(sid, targetSeat, dispatchId)
+              const safeReply = targetSeat.preset === 'cabinet-external'
+                ? wrapUntrustedExternalContent(`${targetSeat.id}:${dispatchId}`, rawReply)
+                : rawReply
               finish({
                 status: 'completed',
                 to,
                 dispatchId,
+                title: taskTitle,
                 sessionId: targetSid,
-                reply: latestReply || '(completed with no text output)',
+                reply: safeReply,
               })
             }
           })

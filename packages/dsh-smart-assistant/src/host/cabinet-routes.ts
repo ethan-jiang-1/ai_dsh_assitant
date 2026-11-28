@@ -179,7 +179,9 @@ async function handleGetState(ctx: Context, host: CabinetHostService, roster: Ca
       const items = Array.isArray(res) ? res : (Array.isArray(res?.items) ? res.items : [])
       const blankBySid = new Map<string, boolean>(items.map(s => [String(s.sessionId), s.blank === true]))
       for (const seat of manifest.seats) {
-        if (seat.currentSessionId !== undefined && blankBySid.has(seat.currentSessionId)) {
+        if (seat.currentSessionId === undefined) {
+          seatBlankById[seat.id] = true
+        } else if (blankBySid.has(seat.currentSessionId)) {
           seatBlankById[seat.id] = blankBySid.get(seat.currentSessionId) === true
         }
       }

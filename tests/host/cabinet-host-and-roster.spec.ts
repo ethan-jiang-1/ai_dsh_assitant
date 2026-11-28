@@ -3,10 +3,10 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { createAssistantMessage } from '@deepseek-ai/dsh-llm'
+import { createAssistantMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { PreToolDecision, ToolDefinition, ToolGuard } from '@deepseek-ai/dsh-tools'
-import { readIfcAuditEntries } from 'cabinet-core'
+import { readIfcAuditEntries, saveDispatchRecords } from 'cabinet-core'
 import {
   CabinetHostService,
   installBrainHooks,
@@ -41,8 +41,10 @@ interface FakeAgent {
     tools: {
       register: (def: ToolDefinition) => () => void
     }
+    on?: (event: string, fn: (...args: unknown[]) => unknown) => () => void
   }
   tools: Map<string, ToolDefinition>
+  requestHooks: Array<(...args: unknown[]) => unknown>
   followups: unknown[]
   followup: (msg: unknown) => void
   options: Record<string, unknown>
@@ -56,6 +58,7 @@ function makeFakeAgent(
 ): FakeAgent {
   const sid = SessionId(id)
   const tools = new Map<string, ToolDefinition>()
+  const requestHooks: Array<(...args: unknown[]) => unknown> = []
   const followups: unknown[] = []
   return {
     id: sid,
@@ -78,8 +81,16 @@ function makeFakeAgent(
           return () => { tools.delete(def.name) }
         },
       },
+      on: (event: string, fn: (...args: unknown[]) => unknown) => {
+        if (event === 'agent/request') requestHooks.push(fn)
+        return () => {
+          const idx = requestHooks.indexOf(fn)
+          if (idx >= 0) requestHooks.splice(idx, 1)
+        }
+      },
     },
     tools,
+    requestHooks,
     followups,
     followup: (msg: unknown) => { followups.push(msg) },
     options: {},
@@ -324,12 +335,18 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     const dispatcherSeat = manifest.seats.find(s => s.canDispatch)!
     const targetSeat = manifest.seats.find(s => !s.canDispatch && dispatcherSeat.canConsult.includes(s.id))!
     expect(dispatcherSeat.currentSessionId).toBeDefined()
-    expect(targetSeat.currentSessionId).toBeDefined()
-    expect(pinned.length).toBe(manifest.seats.length)
+    // V3 D2: non-primary seats stay lazy until first dispatch or 1v1 direct; ONLY primary is pinned!
+    expect(targetSeat.currentSessionId).toBeUndefined()
+    expect(pinned).toEqual([dispatcherSeat.currentSessionId!])
     expect(renamed.some(r => r.title === dispatcherSeat.displayName)).toBe(true)
 
+    const targetSid = await roster.ensureSeatSession(targetSeat.id)
+    expect(targetSid).toBeDefined()
+    // Lazy-created specialist seat is NOT pinned in sidebar
+    expect(pinned).toEqual([dispatcherSeat.currentSessionId!])
+
     const dispatcherAgent = makeFakeAgent(dispatcherSeat.currentSessionId!, deskDir, dispatcherSeat.preset)
-    const targetAgent = makeFakeAgent(targetSeat.currentSessionId!, deskDir, targetSeat.preset)
+    const targetAgent = makeFakeAgent(targetSid, deskDir, targetSeat.preset)
     liveAgents.push(dispatcherAgent, targetAgent)
     await ctx.serial('agent/created', { agent: dispatcherAgent as never, source: 'startup' })
     await ctx.serial('agent/created', { agent: targetAgent as never, source: 'startup' })
@@ -433,7 +450,7 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     expect(doneRes.reply).toContain('Q4 profit is 950')
 
     // Case 5: 6-step rotation via roster.rotateSeat migrates schedule & archives old session
-    const oldTargetSid = targetSeat.currentSessionId!
+    const oldTargetSid = host.getSeatById(targetSeat.id)!.currentSessionId!
     schedules.set(oldTargetSid, [{
       id: 'sch-old-1',
       kind: 'daily',
@@ -552,8 +569,9 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     const manifest = host.getManifest()
     const dispatcherSeat = manifest.seats.find(s => s.canDispatch)!
     const sealedSeat = manifest.seats.find(s => s.preset === 'cabinet-sealed')!
+    const sealedSid = await roster.ensureSeatSession(sealedSeat.id)
     const dispatcherAgent = liveAgents.find(a => String(a.id) === dispatcherSeat.currentSessionId)!
-    const sealedAgent = liveAgents.find(a => String(a.id) === sealedSeat.currentSessionId)!
+    const sealedAgent = liveAgents.find(a => String(a.id) === sealedSid)!
 
     expect(dispatcherAgent.tools.has('cabinet_ask')).toBe(true)
     expect(sealedAgent.tools.has('cabinet_ask')).toBe(false)
@@ -566,14 +584,14 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
       data: { agentPreset: 'cabinet-general' },
     } as never)
     await Promise.resolve()
-    expect(presetSelects).toEqual([{ sessionId: sealedSeat.currentSessionId!, preset: 'cabinet-sealed' }])
+    expect(presetSelects).toEqual([{ sessionId: sealedSid, preset: 'cabinet-sealed' }])
 
     // Also verify agent/created restores drifted preset when reuseSetup appended agent-preset/selected before publish
     presetSelects.length = 0
     sealedAgent.session.ownEvents = () => [{ type: 'agent-preset/selected', data: { agentPreset: 'cabinet-general' } }]
     await ctx.serial('agent/created', { agent: sealedAgent as never, source: 'startup' })
     await Promise.resolve()
-    expect(presetSelects).toEqual([{ sessionId: sealedSeat.currentSessionId!, preset: 'cabinet-sealed' }])
+    expect(presetSelects).toEqual([{ sessionId: sealedSid, preset: 'cabinet-sealed' }])
 
     await ctx.fiber.dispose()
   })
@@ -809,6 +827,11 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
       },
     })
     await roster.reconcileSeats()
+    // Materialize 2 background specialists so parallel consolidation is exercised while remaining lazy seat stays lazy
+    const extraSeats = host.getManifest().seats.filter(s => !s.disabled && s.currentSessionId === undefined).slice(0, 2)
+    for (const s of extraSeats) await roster.ensureSeatSession(s.id)
+    const materializedCount = host.getManifest().seats.filter(s => !s.disabled && s.currentSessionId !== undefined).length
+    expect(materializedCount).toBe(3)
     const revBefore = host.getManifest().revision
 
     // Busy seat blocks relocation cleanly
@@ -819,7 +842,7 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     timeline.length = 0
     const outcomes = await roster.relocateDeskDir(deskV2)
 
-    expect(outcomes).toHaveLength(host.getManifest().seats.filter(s => !s.disabled).length)
+    expect(outcomes).toHaveLength(materializedCount)
     // Consolidation ran concurrently BEFORE the new workspace was created
     expect(peakConsolidations).toBeGreaterThanOrEqual(2)
     const wsCreateIdx = timeline.indexOf(`ws-create:${deskV2}`)
@@ -981,6 +1004,268 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     expect(unpinned).toContain('stale-pin-in-dup')
     expect(unpinned).not.toContain('unrelated-user-pin')
     expect(pinned.has('unrelated-user-pin')).toBe(true)
+
+    await ctx.fiber.dispose()
+  })
+
+  it('S2 async dispatch: parallel cross-seat, same-seat FIFO, human 1v1 busy protection, taint sync, coalescing, waiting_approval, circuit breaker, boot recovery, and primary low effort', async () => {
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    const bizPrivate = join(root, 'biz-private')
+    mkdirSync(bizPrivate, { recursive: true })
+    writeFileSync(join(bizPrivate, 'q4-secret.csv'), 'k,v\nmargin,42\n', 'utf8')
+
+    // Pre-seed an in-flight dispatch record to prove boot recovery marks it `interrupted`
+    mkdirSync(dataDir, { recursive: true })
+    saveDispatchRecords(dataDir, [{
+      dispatchId: 'dsp-stale-boot',
+      fromSeatId: 'primary-old',
+      fromSessionId: 'sess-old',
+      toSeatId: 'ext-old',
+      toDisplayName: 'Old Seat',
+      title: 'Stale in-flight task',
+      status: 'running',
+      queuedAt: '2026-11-28T09:00:00Z',
+      startedAt: '2026-11-28T09:00:05Z',
+    }])
+
+    const ctx = new Context()
+    const liveAgents: FakeAgent[] = []
+    const pinned: string[] = []
+    let seq = 0
+
+    ctx.provide('tools', { guard: () => () => {} } as never)
+    ctx.provide('agents', { list: () => liveAgents } as never)
+    ctx.provide('systemPrompt', { section: () => () => {} } as never)
+    ctx.provide('schedule', { list: async () => [], create: async () => ({ id: 's1' }), delete: async () => ({ deleted: true }) } as never)
+    ctx.provide('workspaceRegistry', {
+      archivedSessionIds: [],
+      list: () => [],
+      create: async (dir: string, title = '高管幕僚台') => ({ id: `ws-${dir}`, path: dir, title, sessionIds: [] }),
+      pinSession: async (sid: unknown) => { pinned.push(String(sid)) },
+      archiveSession: async () => {},
+    } as never)
+    ctx.provide('sessionController', {
+      create: async ({ agentPreset }: { workspaceId: string; agentPreset: string }) => {
+        seq += 1
+        const sid = `sess-s2-${seq}-${agentPreset}`
+        const agent = makeFakeAgent(sid, deskDir, agentPreset)
+        liveAgents.push(agent)
+        await ctx.serial('agent/created', { agent: agent as never, source: 'startup' })
+        return { sessionId: SessionId(sid), agentPreset }
+      },
+      rename: async () => {},
+      resolveAgent: async (sid: unknown) => {
+        const found = liveAgents.find(a => String(a.id) === String(sid))
+        return found ? { agent: found } : { error: new Error(`not found: ${String(sid)}`) }
+      },
+    } as never)
+
+    const host = new CabinetHostService(ctx, { dataDir, deskDir })
+    installIfcHooks(ctx, host)
+    const roster = new CabinetRosterService(ctx, undefined, { coalesceWindowMs: 40, maxConsecutiveWakes: 2 })
+    await roster.reconcileSeats()
+
+    // 1. Boot recovery marked pre-existing in-flight dispatch as `interrupted`
+    const bootActive = roster.getActiveDispatches()
+    expect(bootActive.some(d => d.dispatchId === 'dsp-stale-boot' && d.status === 'interrupted')).toBe(true)
+    expect(roster.dismissDispatch('dsp-stale-boot')).toBe(true)
+    expect(roster.getActiveDispatches()).toHaveLength(0)
+
+    const manifest = host.getManifest()
+    const primarySeat = manifest.seats.find(s => s.primary === true)!
+    const extSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
+    const sealedSeat = manifest.seats.find(s => s.preset === 'cabinet-sealed')!
+    const primaryAgent = liveAgents.find(a => String(a.id) === primarySeat.currentSessionId)!
+
+    // Attach authorized private dir to primary seat & verify reading it dynamically sets confidentialRead!
+    host.commitManifest({
+      ...manifest,
+      seats: manifest.seats.map(s => (s.id === primarySeat.id ? { ...s, authorizedDirs: [{ path: bizPrivate, mode: 'read' }] } : s)),
+    }, manifest.revision)
+    await ctx.waterfall(
+      'tools/post-execute',
+      {
+        agent: primaryAgent as never,
+        name: 'read',
+        callId: 'c-priv-1',
+        arguments: { file_path: join(bizPrivate, 'q4-secret.csv') },
+      } as never,
+      { isError: false, content: [], value: {} } as never,
+      async () => ({ kind: 'accept' as const }),
+    )
+    expect(host.taint.effective(String(primaryAgent.id)).confidentialRead).toBe(true)
+    // Reset taint cleanly before testing dispatch taint propagation below
+    host.taint.clear(String(primaryAgent.id))
+
+    // 2. Primary seat default `reasoningEffort: 'low'` via `agent/request` (preserves `'off'` and explicit user selection)
+    expect(primaryAgent.requestHooks).toHaveLength(1)
+    const hook = primaryAgent.requestHooks[0]!
+    const defaulted = await hook({}, async () => ({ provider: 'deepseek-official', model: 'deepseek-flash' })) as { reasoningEffort?: string }
+    expect(defaulted.reasoningEffort).toBe(ReasoningEffortId('low'))
+    const keptOff = await hook({}, async () => ({ provider: 'deepseek-official', model: 'deepseek-chat', reasoningEffort: ReasoningEffortId('off') })) as { reasoningEffort?: string }
+    expect(keptOff.reasoningEffort).toBe(ReasoningEffortId('off'))
+    primaryAgent.session.ownEvents = () => [{ type: 'model/selection', data: { reasoningEffort: 'high' } }]
+    const keptExplicit = await hook({}, async () => ({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: ReasoningEffortId('high') })) as { reasoningEffort?: string }
+    expect(keptExplicit.reasoningEffort).toBe(ReasoningEffortId('high'))
+    primaryAgent.session.ownEvents = () => []
+
+    // 3. Default non-blocking `cabinet_ask` (wait omitted -> false) lazily wakes both external & sealed in parallel!
+    const askTool = primaryAgent.tools.get('cabinet_ask')!
+    const [r1, f1] = await Promise.all([
+      askTool.execute({ to: extSeat.id, title: '竞品调研', brief: 'Compare public tools' }, { signal: new AbortController().signal } as never),
+      askTool.execute({ to: sealedSeat.id, title: '利润核算', brief: 'Verify Q4 margin' }, { signal: new AbortController().signal } as never),
+    ]) as [{ status: string; dispatchId: string; sessionId: string }, { status: string; dispatchId: string; sessionId: string }]
+
+    expect(r1.status).toBe('dispatched')
+    expect(f1.status).toBe('dispatched')
+    // Only primary was ever pinned
+    expect(pinned).toEqual([primarySeat.currentSessionId!])
+
+    const extAgent = liveAgents.find(a => String(a.id) === r1.sessionId)!
+    const sealedAgent = liveAgents.find(a => String(a.id) === f1.sessionId)!
+    expect(extAgent.followups).toHaveLength(1)
+    expect(sealedAgent.followups).toHaveLength(1)
+
+    // Start r1 on extAgent (source.kind = 'cabinet-consult') -> same-seat 2nd dispatch MUST queue FIFO (NOT busy_with_user!)
+    extAgent.status = 'running'
+    ctx.emit('session/event', extAgent.session as never, {
+      type: 'user/message',
+      seq: 1,
+      time: Date.now(),
+      data: { source: { kind: 'cabinet-consult', form: 'relay', dispatchId: r1.dispatchId, fromSeatId: primarySeat.id }, content: [] },
+    } as never)
+
+    const r2 = await askTool.execute(
+      { to: extSeat.id, title: '补充调研', brief: 'Also check Grok Bot' },
+      { signal: new AbortController().signal } as never,
+    ) as { status: string; dispatchId: string }
+    expect(r2.status).toBe('dispatched')
+    expect(extAgent.followups).toHaveLength(2)
+
+    // Meanwhile if a human speaks 1v1 directly to sealedAgent -> cabinet_ask MUST return `busy_with_user`!
+    sealedAgent.status = 'running'
+    ctx.emit('session/event', sealedAgent.session as never, {
+      type: 'user/message',
+      seq: 1,
+      time: Date.now(),
+      data: { source: { kind: 'user' }, content: [] },
+    } as never)
+    const blockedByHuman = await askTool.execute(
+      { to: sealedSeat.id, title: '插队核算', brief: 'Interrupt human' },
+      { signal: new AbortController().signal } as never,
+    ) as { status: string; reason: string }
+    expect(blockedByHuman.status).toBe('busy_with_user')
+    expect(blockedByHuman.reason).toContain('human_1v1_turn')
+
+    // End human turn on sealed, start f1 consult, test waiting_approval immediate notice, then complete BOTH r1 & f1 together!
+    ctx.emit('session/event', sealedAgent.session as never, { type: 'turn/end', seq: 2, time: Date.now(), data: { turn: 1 } } as never)
+    ctx.emit('session/event', sealedAgent.session as never, {
+      type: 'user/message',
+      seq: 3,
+      time: Date.now(),
+      data: { source: { kind: 'cabinet-consult', form: 'relay', dispatchId: f1.dispatchId, fromSeatId: primarySeat.id }, content: [] },
+    } as never)
+
+    // Waiting approval on sealedAgent -> immediate notice to primary (wake #1)
+    ctx.emit('session/event', sealedAgent.session as never, {
+      type: 'approval/asked',
+      seq: 4,
+      time: Date.now(),
+      data: { id: 'ap-s2', toolName: 'write' },
+    } as never)
+    await new Promise(r => setTimeout(r, 20))
+    expect(primaryAgent.followups).toHaveLength(1)
+    const approvalNotice = primaryAgent.followups[0] as { source: { kind: string; form: string; dispatchIds: string[] }; content: Array<{ text: string }> }
+    expect(approvalNotice.source.kind).toBe('cabinet-dispatch-result')
+    expect(approvalNotice.source.form).toBe('notice')
+    expect(approvalNotice.source.dispatchIds).toEqual([f1.dispatchId])
+    expect(approvalNotice.content[0]?.text).toContain('等待主人审批')
+
+    // Approval decided -> resumes running
+    ctx.emit('session/event', sealedAgent.session as never, {
+      type: 'approval/decided',
+      seq: 5,
+      time: Date.now(),
+      data: { id: 'ap-s2', outcome: 'allowed-once' },
+    } as never)
+
+    // Complete BOTH r1 (external) & f1 (sealed) within the 40ms coalesce window -> merged into ONE followup (wake #2)!
+    ctx.emit('session/event', extAgent.session as never, {
+      type: 'assistant/message',
+      seq: 2,
+      time: Date.now(),
+      data: { message: createAssistantMessage({ content: [{ type: 'text', text: 'External public summary' }], source: { provider: 'm', model: 'm' } }) },
+    } as never)
+    ctx.emit('session/event', extAgent.session as never, { type: 'turn/end', seq: 3, time: Date.now(), data: { turn: 1 } } as never)
+
+    ctx.emit('session/event', sealedAgent.session as never, {
+      type: 'assistant/message',
+      seq: 6,
+      time: Date.now(),
+      data: { message: createAssistantMessage({ content: [{ type: 'text', text: 'Verified Q4 margin: 38.0%' }], source: { provider: 'm', model: 'm' } }) },
+    } as never)
+    ctx.emit('session/event', sealedAgent.session as never, { type: 'turn/end', seq: 7, time: Date.now(), data: { turn: 2 } } as never)
+
+    // Taint MUST already be synced onto primary immediately on turn/end BEFORE coalesced delivery!
+    const effAfter = host.taint.effective(String(primaryAgent.id))
+    expect(effAfter.confidentialRead).toBe(true)
+    expect(effAfter.untrustedInput).toBe(true)
+
+    await new Promise(r => setTimeout(r, 80))
+    expect(primaryAgent.followups).toHaveLength(2)
+    const coalesced = primaryAgent.followups[1] as { source: { kind: string; form: string; dispatchIds: string[] }; content: Array<{ text: string }> }
+    expect(coalesced.source.kind).toBe('cabinet-dispatch-result')
+    expect(coalesced.source.form).toBe('notice')
+    expect(coalesced.source.dispatchIds).toEqual([r1.dispatchId, f1.dispatchId])
+    expect(coalesced.content[0]?.text).toContain('<untrusted_external_data')
+    expect(coalesced.content[0]?.text).toContain('Verified Q4 margin: 38.0%')
+
+    // 4. Circuit breaker (`maxConsecutiveWakes = 2`): r2 finishing without a human message MUST be suppressed!
+    ctx.emit('session/event', extAgent.session as never, {
+      type: 'user/message',
+      seq: 4,
+      time: Date.now(),
+      data: { source: { kind: 'cabinet-consult', form: 'relay', dispatchId: r2.dispatchId, fromSeatId: primarySeat.id }, content: [] },
+    } as never)
+    ctx.emit('session/event', extAgent.session as never, {
+      type: 'assistant/message',
+      seq: 5,
+      time: Date.now(),
+      data: { message: createAssistantMessage({ content: [{ type: 'text', text: 'Grok Bot summary' }], source: { provider: 'm', model: 'm' } }) },
+    } as never)
+    ctx.emit('session/event', extAgent.session as never, { type: 'turn/end', seq: 6, time: Date.now(), data: { turn: 2 } } as never)
+    await new Promise(r => setTimeout(r, 80))
+    expect(primaryAgent.followups).toHaveLength(2)
+
+    // Human speaks -> resets consecutive wake counter -> next dispatch wakes primary cleanly!
+    ctx.emit('session/event', primaryAgent.session as never, {
+      type: 'user/message',
+      seq: 10,
+      time: Date.now(),
+      data: { source: { kind: 'user' }, content: [{ type: 'text', text: '继续查一下' }] },
+    } as never)
+    extAgent.status = 'idle'
+    const r3 = await askTool.execute(
+      { to: extSeat.id, title: '人类重置后任务', brief: 'Follow up after human turn' },
+      { signal: new AbortController().signal } as never,
+    ) as { status: string; dispatchId: string }
+    ctx.emit('session/event', extAgent.session as never, {
+      type: 'user/message',
+      seq: 7,
+      time: Date.now(),
+      data: { source: { kind: 'cabinet-consult', form: 'relay', dispatchId: r3.dispatchId, fromSeatId: primarySeat.id }, content: [] },
+    } as never)
+    ctx.emit('session/event', extAgent.session as never, {
+      type: 'assistant/message',
+      seq: 8,
+      time: Date.now(),
+      data: { message: createAssistantMessage({ content: [{ type: 'text', text: 'Post-reset summary' }], source: { provider: 'm', model: 'm' } }) },
+    } as never)
+    ctx.emit('session/event', extAgent.session as never, { type: 'turn/end', seq: 9, time: Date.now(), data: { turn: 3 } } as never)
+    await new Promise(r => setTimeout(r, 80))
+    expect(primaryAgent.followups).toHaveLength(3)
 
     await ctx.fiber.dispose()
   })
