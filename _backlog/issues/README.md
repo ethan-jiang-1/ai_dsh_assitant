@@ -6,7 +6,6 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
-| [261128-repo-snr-cleanup-and-git-reshape.md](261128-repo-snr-cleanup-and-git-reshape.md) | 待落地 | 全仓高信噪比清洗（保框架/探针、修 78 处断链、清 V1 废稿与空壳）与本地 Git 历史 16 步模块重塑 |
 
 ## 写一张卡
 
