@@ -56,19 +56,31 @@ export function createRotateMenuItem(store: CabinetClientStore, openSession: (si
   }
 }
 
-export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore): () => ReturnType<typeof ce> | null {
-  return function CabinetHeroSeat() {
+const HERO_STARTERS: ReadonlyArray<readonly [string, string, string, string]> = [
+  ['先熟悉一下', 'Introduce yourself', '介绍一下你自己，以及接下来可以怎么配合我处理日常事务？', 'Introduce yourself and how we can work together on daily executive tasks.'],
+  ['记住我的偏好', 'Save preferences', '记住我的沟通偏好：汇报结论先行控制在三行内，重点关注现金流与毛利率。', 'Remember my preference: lead with conclusions in 3 lines and focus on cash flow and gross margin.'],
+  ['整理桌台新文件', 'Review inbox files', '帮我看看桌台 inbox 目录里有没有新文件，需要的话分派专业幕僚核对并汇总。', 'Check my desk inbox for new files and dispatch specialists if needed.'],
+]
+
+export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore): (props?: { readonly sessionId?: string; readonly inputActions?: { readonly setDraft?: (text: string) => void } }) => ReturnType<typeof ce> | null {
+  return function CabinetHeroSeat(props) {
     const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store)
     const [sid, setSid] = useState<string | undefined>(() => ctx.sidebarRight?.mounted?.getSnapshot())
     useEffect(() => { const m = ctx.sidebarRight?.mounted; setSid(m?.getSnapshot()); return m?.subscribe?.(() => setSid(m.getSnapshot())) }, [ctx.sidebarRight?.mounted])
-    const seat = sid ? findSeatBySession(state, sid) : undefined
+    const activeSid = props?.sessionId ?? sid, seat = activeSid ? findSeatBySession(state, activeSid) : undefined
     if (seat === undefined || seat.disabled === true) return null
     const isPrimary = findPrimarySeat(state)?.id === seat.id
-    return ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-seat', title: seat.roleSummary },
+    const chip = ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-seat', title: seat.roleSummary },
       ce('span', { className: 'dsha-seat-dot', style: { background: seat.color || 'var(--dsha-accent)' } }, seatBadge(seat.badge, seat.displayName)),
       ce('strong', undefined, seat.displayName),
       isPrimary ? null : ce('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-secondary)' } }, clearanceLabel(seat.clearance, lang)),
       ce('span', { className: 'dsha-hero-role' }, isPrimary ? tr('· 随时开聊，重活自动交后台专席并行消化', '· Chat freely; heavy tasks dispatch in parallel', lang) : `· ${seat.roleSummary}`))
+    if (!isPrimary) return chip
+    return ce('span', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' }, chip,
+      ...HERO_STARTERS.map(([zhL, enL, zhP, enP], idx) => ce('button', {
+        key: String(idx), type: 'button', className: 'dsha-hero-starter', 'data-testid': `dsha-hero-starter-${String(idx)}`,
+        onClick: () => props?.inputActions?.setDraft?.(tr(zhP, enP, lang)),
+      }, tr(zhL, enL, lang))))
   }
 }
 

@@ -145,6 +145,16 @@ describe('cabinet-core Lite-IFC pure synchronous checkHardGuardSync (adversarial
     expect(checkHardGuardSync(sealedCtx, 'bash', { command: 'curl 1.1.1.1' })).toContain('[拒绝原因]')
     expect(checkHardGuardSync(extCtx, 'bash', { command: 'ls' })).toContain('[拒绝原因]')
     expect(checkHardGuardSync(extCtx, 'session_recall', { query: 'salary' })).toContain('[拒绝原因]')
+
+    // 8. Core brain files (`USER.md` & `shared/MEMORY.md`) reject raw fs `write`/`edit` synchronously (preventing sandbox escalation)
+    const userEditDeny = checkHardGuardSync(genCtx, 'edit', { file_path: join(env.dataDir, 'USER.md'), old_string: 'a', new_string: 'b' })
+    expect(userEditDeny).toContain('[拒绝原因]')
+    expect(userEditDeny).toContain('remember_preference')
+    const sharedMemWriteDeny = checkHardGuardSync(genCtx, 'write', { file_path: join(env.dataDir, 'shared', 'MEMORY.md'), content: 'x' })
+    expect(sharedMemWriteDeny).toContain('[拒绝原因]')
+    expect(sharedMemWriteDeny).toContain('remember_preference')
+    // Reading USER.md remains allowed
+    expect(checkHardGuardSync(genCtx, 'read', { file_path: join(env.dataDir, 'USER.md') })).toBeUndefined()
   })
 
   it('propagates taint to subagents, triggers localized Lite-IFC ask on downward transfer, and never deduplicates escalations', () => {

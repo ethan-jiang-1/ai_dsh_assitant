@@ -1414,11 +1414,17 @@ describe('Phase 3 native desktop UI slots', () => {
     registerAmbientDock(ctx, store)
     registerCabinetPanel(ctx, store)
 
-    // 1. Primary hero chip uses warm personal-agent copy without `机密级` jargon
-    const Hero = reg.get('conversation.hero.options:dsh-smart-assistant.hero-seat')!
-    const mHero = mount(React.createElement(Hero as () => React.ReactElement))
+    // 1. Primary hero chip uses warm personal-agent copy without `机密级` jargon + 3 starter pills using `inputActions.setDraft`
+    const Hero = reg.get('conversation.hero.options:dsh-smart-assistant.hero-seat')! as (p: { sessionId?: string; inputActions?: { setDraft?: (text: string) => void } }) => React.ReactElement
+    const drafted: string[] = []
+    const mHero = mount(React.createElement(Hero, { sessionId: 'sess-alpha', inputActions: { setDraft: (t) => { drafted.push(t) } } }))
     expect(mHero.el.textContent).toContain('私人主理人')
     expect(mHero.el.textContent).not.toContain('机密级')
+    expect(mHero.el.querySelectorAll('.dsha-hero-starter')).toHaveLength(3)
+    const starter0 = mHero.el.querySelector('[data-testid="dsha-hero-starter-0"]') as HTMLButtonElement
+    await act(async () => { starter0.click() })
+    expect(drafted).toHaveLength(1)
+    expect(drafted[0]).toContain('介绍一下你自己')
     mHero.unmount()
 
     // 2. Header utility pill on primary shows `幕僚室 · 1 专席` + conflict alert dot and opens Cabinet panel

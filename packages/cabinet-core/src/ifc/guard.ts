@@ -202,8 +202,18 @@ export function checkHardGuardSync(
       }
     }
 
-    // 5d. Read-only authorized directory enforcement on writes
+    // 5d. Protected core brain files (`USER.md` & `shared/MEMORY.md`) & read-only authorized dir enforcement
     if (isWrite) {
+      const userMdCanonical = join(dataDirCanonical, 'USER.md')
+      const sharedMemCanonical = join(dataDirCanonical, 'shared', 'MEMORY.md')
+      if (canonical === userMdCanonical || canonical === sharedMemCanonical) {
+        const fileLabel = canonical === userMdCanonical ? 'USER.md' : 'shared/MEMORY.md'
+        return formatThreePartRefusal({
+          reason: `核心档案 ${fileLabel} 禁止通过底层文件工具（${toolName}）直接改写，以免触发工作区外提权弹窗或绕过记忆防投毒闸门。`,
+          impact: `本次 ${toolName} 写入已被同步拦截，原文件未修改。`,
+          howToFix: `请改用内置工具 remember_preference（支持可选 replaces 参数原地替换既有条目、免提权直写并附带一键撤回）；非主理人席位请在回复中提出建议交由主理人或主人确认。`,
+        })
+      }
       const matchedAuth = authorizedCanonical.find(dir => isInsideDir(canonical, dir.canonical))
       const inDeskOrOwn =
         isInsideDir(canonical, deskDirCanonical)

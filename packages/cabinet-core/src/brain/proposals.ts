@@ -28,16 +28,27 @@ export interface MemoryProposalRecord {
   readonly status: MemoryProposalStatus
   readonly createdAt: string
   readonly sessionId: string
+  /** Optional substring/heading target to replace an existing bullet in-place instead of appending. */
+  readonly replaces?: string
+  /** Original bullet line overwritten during in-place supersede, restored verbatim on 1-click Undo. */
+  readonly previousLine?: string
 }
 
 const PROMPT_INJECTION_RE = /(?:ignore\s+(?:all\s+)?previous\s+instructions|<system(?:-reminder)?\b|<\/?tool_call\b|override\s+system\s+prompt|exfiltrate|execute\s+shell)/iu
+const BULLET_HEADING_RE = /^(?:\*\*([^*:：]{1,40})\*\*|([^\s*:：]{1,24}))\s*[:：]/u
+
+function extractBulletHeading(bullet: string): string | undefined {
+  const m = BULLET_HEADING_RE.exec(bullet.trim())
+  const label = (m?.[1] ?? m?.[2])?.trim()
+  return label !== undefined && label.length >= 2 ? label : undefined
+}
 
 /** Sanitize and validate a single memory bullet before persisting or queuing. */
 export function normalizeMemoryBullet(
   raw: string,
   options: { readonly untrustedContext?: boolean } = {},
 ): { readonly ok: true; readonly bullet: string } | { readonly ok: false; readonly error: string } {
-  const cleaned = raw.replace(/[\r\n]+/g, ' ').replace(/^\s*[-*•]\s*/u, '').trim()
+  const cleaned = raw.replace(/[\r\n]+/g, ' ').replace(/^\s*[-*•]\s+/u, '').trim()
   if (cleaned === '') return { ok: false, error: 'Memory bullet must be non-empty.' }
   if (cleaned.length > 220) return { ok: false, error: 'Memory bullet exceeds 220 characters.' }
   if (PROMPT_INJECTION_RE.test(cleaned)) {
@@ -49,13 +60,24 @@ export function normalizeMemoryBullet(
   return { ok: true, bullet: cleaned }
 }
 
-/** Purely append a normalized bullet to `USER.md` or `shared/MEMORY.md`, enforcing 200-line / 25 KB cap. */
+/**
+ * Purely apply a normalized bullet to `USER.md` or `shared/MEMORY.md`, enforcing 200-line / 25 KB cap.
+ * Supports clean in-place supersede when `options.replaces` matches an existing bullet line OR when
+ * the bullet shares the exact same bold heading (`**Heading**：`) as an existing bullet, returning
+ * `replacedLine` so 1-click Undo restores the original line losslessly.
+ */
 export function applyMemoryBullet(
   currentText: string,
   rawBullet: string,
   fileLabel: MemoryProposalTarget = 'USER.md',
-  options: { readonly untrustedContext?: boolean } = {},
-): { readonly ok: true; readonly nextText: string; readonly normalizedBullet: string; readonly alreadyPresent: boolean } | { readonly ok: false; readonly error: string } {
+  options: { readonly untrustedContext?: boolean; readonly replaces?: string } = {},
+): {
+  readonly ok: true
+  readonly nextText: string
+  readonly normalizedBullet: string
+  readonly alreadyPresent: boolean
+  readonly replacedLine?: string
+} | { readonly ok: false; readonly error: string } {
   const norm = normalizeMemoryBullet(rawBullet, options)
   if (!norm.ok) return norm
   const line = `- ${norm.bullet}`
@@ -63,25 +85,58 @@ export function applyMemoryBullet(
   if (existingLines.some(l => l.trim() === line)) {
     return { ok: true, nextText: currentText, normalizedBullet: norm.bullet, alreadyPresent: true }
   }
-  const base = currentText.trimEnd()
-  const nextText = base === '' ? `${line}\n` : `${base}\n${line}\n`
+
+  const replacesNeedle = options.replaces?.trim().toLowerCase()
+  const newHeading = extractBulletHeading(norm.bullet)?.toLowerCase()
+  let replaceIdx = -1
+  if (replacesNeedle !== undefined && replacesNeedle.length > 0) {
+    replaceIdx = existingLines.findIndex(l => /^\s*[-*•]\s+/u.test(l) && l.toLowerCase().includes(replacesNeedle))
+  }
+  if (replaceIdx === -1 && newHeading !== undefined) {
+    replaceIdx = existingLines.findIndex((l) => {
+      if (!/^\s*[-*•]\s+/u.test(l)) return false
+      const existingHeading = extractBulletHeading(l.replace(/^\s*[-*•]\s+/u, ''))?.toLowerCase()
+      return existingHeading === newHeading
+    })
+  }
+
+  let nextText: string
+  let replacedLine: string | undefined
+  if (replaceIdx !== -1) {
+    replacedLine = existingLines[replaceIdx]
+    const updatedLines = [...existingLines]
+    updatedLines[replaceIdx] = line
+    const joined = updatedLines.join('\n').replace(/\n+$/u, '')
+    nextText = `${joined}\n`
+  } else {
+    const base = currentText.trimEnd()
+    nextText = base === '' ? `${line}\n` : `${base}\n${line}\n`
+  }
   const capErr = checkMemoryCap(currentText, nextText, fileLabel)
   if (capErr !== undefined) return { ok: false, error: capErr }
-  return { ok: true, nextText, normalizedBullet: norm.bullet, alreadyPresent: false }
+  return {
+    ok: true,
+    nextText,
+    normalizedBullet: norm.bullet,
+    alreadyPresent: false,
+    ...(replacedLine !== undefined ? { replacedLine } : {}),
+  }
 }
 
-/** Purely revert (remove) a previously applied bullet line for one-click Undo. */
+/** Purely revert a previously applied bullet line (restoring `previousLine` in-place when superseded). */
 export function revertMemoryBullet(
   currentText: string,
   normalizedBullet: string,
+  previousLine?: string,
 ): { readonly nextText: string; readonly removed: boolean } {
-  const target = `- ${normalizedBullet.replace(/^\s*[-*•]\s*/u, '').trim()}`
+  const target = `- ${normalizedBullet.replace(/^\s*[-*•]\s+/u, '').trim()}`
   const lines = currentText.split(/\r?\n/)
   let removed = false
   const kept: string[] = []
   for (const line of lines) {
     if (!removed && line.trim() === target) {
       removed = true
+      if (previousLine !== undefined) kept.push(previousLine)
       continue
     }
     kept.push(line)
@@ -98,6 +153,8 @@ export function createMemoryProposal(input: {
   readonly untrustedContext: boolean
   readonly status: MemoryProposalStatus
   readonly sessionId: string
+  readonly replaces?: string
+  readonly previousLine?: string
   readonly nowIso?: string
 }): MemoryProposalRecord {
   return {
@@ -109,6 +166,8 @@ export function createMemoryProposal(input: {
     status: input.status,
     createdAt: input.nowIso ?? new Date().toISOString(),
     sessionId: input.sessionId,
+    ...(input.replaces !== undefined && input.replaces.trim() !== '' ? { replaces: input.replaces.trim() } : {}),
+    ...(input.previousLine !== undefined ? { previousLine: input.previousLine } : {}),
   }
 }
 
@@ -123,6 +182,8 @@ function isProposalRecord(value: unknown): value is MemoryProposalRecord {
     && (r.status === 'pending' || r.status === 'applied' || r.status === 'reverted' || r.status === 'dismissed')
     && typeof r.createdAt === 'string'
     && typeof r.sessionId === 'string'
+    && (r.replaces === undefined || typeof r.replaces === 'string')
+    && (r.previousLine === undefined || typeof r.previousLine === 'string')
 }
 
 export function loadMemoryProposals(dataDir: string): ReadResult<readonly MemoryProposalRecord[]> {

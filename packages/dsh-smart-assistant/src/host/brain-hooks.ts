@@ -156,10 +156,11 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
 
     const dispose = agent.ctx.tools.register(defineTool({
       name: 'remember_preference',
-      description: 'Save a concise standing preference or durable fact stated directly by the Principal into USER.md or shared/MEMORY.md. In clean sessions it applies immediately with a 1-click Undo receipt; if external web content was read in this session, it queues a 1-click confirmation banner above the composer instead of writing silently.',
+      description: 'ALWAYS use this tool instead of fs edit/write when saving or updating standing preferences or durable facts in USER.md or shared/MEMORY.md (direct fs edit/write on those files is blocked to avoid workspace sandbox escalation). Supports clean in-place supersede via optional `replaces` or matching bold heading (e.g. `**沟通偏好**：...`) with lossless 1-click Undo; in clean sessions it applies immediately, and in web-tainted sessions it queues a 1-click confirmation banner above the composer.',
       parameters: {
-        bullet: { type: 'string', required: true, description: 'Concise single-line preference or standing fact (<= 220 chars).' },
+        bullet: { type: 'string', required: true, description: 'Concise single-line preference or standing fact (<= 220 chars). To supersede an existing bold-labeled bullet cleanly, start with the same label (e.g. `**沟通偏好**：...`) or pass `replaces`.' },
         targetFile: { type: 'string', description: 'Either "USER.md" (default, principal habits/preferences) or "shared/MEMORY.md" (standing facts/policies).' },
+        replaces: { type: 'string', description: 'Optional heading or phrase from an existing bullet line to replace in-place instead of appending a duplicate.' },
       },
       output: {
         schema: {
@@ -170,19 +171,20 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
             proposalId: { type: 'string' },
             targetFile: { type: 'string' },
             bullet: { type: 'string' },
+            replaced: { type: 'boolean' },
             reason: { type: 'string' },
           },
         },
         render: (_args, value) => [{
           type: 'text',
           text: value.status === 'applied'
-            ? `[remember_preference applied | ${value.targetFile}] ${value.bullet}`
+            ? `[remember_preference ${value.replaced === true ? 'updated' : 'applied'} | ${value.targetFile}] ${value.bullet}`
             : value.status === 'pending_confirmation'
               ? `[remember_preference pending_confirmation | ${value.targetFile}] ${value.bullet} — ${value.reason ?? ''}`
               : `[remember_preference rejected] ${value.reason ?? 'Invalid memory bullet.'}`,
         }],
       },
-      execute: async ({ bullet, targetFile }) => {
+      execute: async ({ bullet, targetFile, replaces }) => {
         const target: MemoryProposalTarget = targetFile === 'shared/MEMORY.md' ? 'shared/MEMORY.md' : 'USER.md'
         const taint = host.taint.effective(sid, host.parentChainOf(sid))
         const norm = normalizeMemoryBullet(bullet, { untrustedContext: taint.untrustedInput })
@@ -192,6 +194,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
 
         const loaded = loadMemoryProposals(host.dataDir)
         const existingList = loaded.kind === 'ok' ? [...loaded.value] : []
+        const replaceHint = typeof replaces === 'string' && replaces.trim() !== '' ? replaces.trim() : undefined
 
         if (taint.untrustedInput) {
           const proposal = createMemoryProposal({
@@ -201,6 +204,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
             untrustedContext: true,
             status: 'pending',
             sessionId: sid,
+            ...(replaceHint !== undefined ? { replaces: replaceHint } : {}),
           })
           saveMemoryProposals(host.dataDir, [...existingList, proposal])
           return {
@@ -214,7 +218,9 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
 
         const fullPath = join(host.dataDir, target)
         const currentText = readSafeUtf8(fullPath)
-        const applied = applyMemoryBullet(currentText, norm.bullet, target)
+        const applied = applyMemoryBullet(currentText, norm.bullet, target, {
+          ...(replaceHint !== undefined ? { replaces: replaceHint } : {}),
+        })
         if (!applied.ok) {
           return { status: 'rejected', targetFile: target, reason: applied.error }
         }
@@ -230,6 +236,8 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           untrustedContext: false,
           status: 'applied',
           sessionId: sid,
+          ...(replaceHint !== undefined ? { replaces: replaceHint } : {}),
+          ...(applied.replacedLine !== undefined ? { previousLine: applied.replacedLine } : {}),
         })
         saveMemoryProposals(host.dataDir, [...existingList, proposal])
         return {
@@ -237,6 +245,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           proposalId: proposal.id,
           targetFile: target,
           bullet: applied.normalizedBullet,
+          replaced: applied.replacedLine !== undefined,
         }
       },
     }))

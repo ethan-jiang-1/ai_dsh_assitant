@@ -34,6 +34,10 @@ merely interesting, leave it in the conversation.
 
 ## Pruning and conflict discipline
 
+- **Use `remember_preference` for `USER.md` and `shared/MEMORY.md`.** Never call raw `edit` or `write`
+  on `USER.md` or `shared/MEMORY.md` (they sit outside the desk sandbox and are write-protected).
+  Call `remember_preference` instead—pass `replaces` (or reuse the same bold heading such as
+  `**Communication Style**: ...`) to supersede an existing bullet cleanly in-place with 1-click Undo.
 - **Supersede, do not duplicate.** When a settled fact changes with explicit principal confirmation,
   replace the stale bullet and note the date; do not leave contradictory lines side by side.
 - **Freeze real contradictions.** When a new instruction conflicts with an existing standing standard

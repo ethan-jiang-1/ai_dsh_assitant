@@ -339,3 +339,16 @@
   name: '@deepseek-ai/dsh-client-ui-chat'
   config:
     transcriptView: detailed
+
+# Hide developer/meta chrome from the desktop principal shell (Host `schedule` + `tool-schedule` stay active).
+- id: ui-plugin-manager
+  disabled: true
+
+- id: ui-schedule
+  disabled: true
+
+- id: entry-customization
+  disabled: true
+
+- id: ui-sidebar-terminal
+  disabled: true

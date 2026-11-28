@@ -611,20 +611,27 @@ async function handleMemoryProposal(host: CabinetHostService, request: Request):
       return jsonRes({ ok: false, error: `Proposal ${target.id} is not pending (${target.status}).` }, 409)
     }
     const current = existsSync(targetPath) ? readFileSync(targetPath, 'utf8') : ''
-    const applied = applyMemoryBullet(current, target.bullet, target.targetFile)
+    const applied = applyMemoryBullet(current, target.bullet, target.targetFile, {
+      ...(target.replaces !== undefined ? { replaces: target.replaces } : {}),
+    })
     if (!applied.ok) return jsonRes({ ok: false, error: applied.error }, 422)
     if (!applied.alreadyPresent) {
       mkdirSync(dirname(targetPath), { recursive: true })
       atomicWriteFileSync(targetPath, applied.nextText)
       host.recordMemoryChange(`${target.targetFile}: ${applied.normalizedBullet}`)
     }
-    updated = { ...target, bullet: applied.normalizedBullet, status: 'applied' }
+    updated = {
+      ...target,
+      bullet: applied.normalizedBullet,
+      status: 'applied',
+      ...(applied.replacedLine !== undefined ? { previousLine: applied.replacedLine } : {}),
+    }
   } else if (action === 'revert') {
     if (target.status !== 'applied') {
       return jsonRes({ ok: false, error: `Proposal ${target.id} is not applied (${target.status}).` }, 409)
     }
     const current = existsSync(targetPath) ? readFileSync(targetPath, 'utf8') : ''
-    const reverted = revertMemoryBullet(current, target.bullet)
+    const reverted = revertMemoryBullet(current, target.bullet, target.previousLine)
     if (reverted.removed) {
       atomicWriteFileSync(targetPath, reverted.nextText)
       host.recordMemoryChange(`Reverted from ${target.targetFile}: ${target.bullet}`)
