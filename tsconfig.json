@@ -1,0 +1,8 @@
+{
+  // 仓库级根配置：不直接发文件；`pnpm typecheck` 委派各包 `tsc --noEmit` 及 `tsconfig.test.json` / `tsconfig.scripts.json`。
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": []
+}

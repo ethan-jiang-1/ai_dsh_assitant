@@ -1,0 +1,23 @@
+# vendor/dsh 的簿记（钉住的 DSH 源码）
+
+> **submodule 钉 tag，精确 SHA 记在这里，升级走 `pnpm sync-dsh -- --tag <new-tag>`，不裸漂。**
+
+| 项 | 值 |
+|---|---|
+| 上游 | `https://github.com/deepseek-ai/deepseek-harness.git` |
+| 钉住的 tag | `dsh-v0.2.1-rc.5` |
+| 精确 SHA | `b830ec950faba0a46dda564be3e2d854afed94f1` |
+| tag 提交时间 | 2026-10-29 |
+| 本地形状 | **shallow**（`--depth 1`，升级时按目标 tag 重新 fetch） |
+
+## 升 pin 复核要点
+
+1. 核对 `docs/contracts/product.md` 中的 vendor override 台账（10 条裸 `- id:` 覆盖）；
+2. 确认 4 条跨版本护栏（`ctx.agents.list()`、`sessionController`、Cordis `Schema`、v4 `MessageSourceMap & ContextFormed`）与 `ctx.sessionQuery` / `ctx.schedule` 签名未漂移；
+3. 跑满 `pnpm gen-paths && pnpm typecheck && pnpm build && pnpm test && pnpm verify`。
+
+## 不要做的事
+
+- **不改 `vendor/dsh/` 里的任何文件**；
+- **不把 `@deepseek-ai/*` 写进 `packages/dsh-smart-assistant/package.json` 的 `dependencies`**（一律走 `peerDependencies`）；
+- **不在 `packages/cabinet-core/` 引入任何 `@deepseek-ai/*` 依赖**。

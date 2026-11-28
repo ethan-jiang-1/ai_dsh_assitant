@@ -1,0 +1,34 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "incremental": false,
+    "declaration": false,
+    "declarationMap": false,
+    "noEmit": true,
+    "rootDir": ".",
+    "allowJs": true,
+    "checkJs": true,
+    "strict": false,
+    "strictNullChecks": true,
+    "noImplicitAny": false,
+    "noUncheckedIndexedAccess": false,
+    "exactOptionalPropertyTypes": false,
+    "noImplicitOverride": false,
+    "noFallthroughCasesInSwitch": false,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "paths": {
+      "@deepseek-ai/*": ["./packages/dsh-smart-assistant/node_modules/@deepseek-ai/*"]
+    }
+  },
+  "exclude": [
+    "tools/maintenance/repair-vendor-artifacts.mjs"
+  ],
+  "include": [
+    "checks/**/*.mjs",
+    "tools/**/*.mjs",
+    "probes/cdp/**/*.mjs",
+    "packages/dsh-smart-assistant/bootstrap.mjs"
+  ]
+}

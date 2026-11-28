@@ -1,0 +1,63 @@
+# ── 必须入库的东西（写在这里是提醒：下面没有一条会盖住它们）────────────────────
+# pnpm-lock.yaml        可复现性产物 —— 提交，绝不 ignore
+# .gitmodules           submodule 定义
+# vendor/UPSTREAM.md    钉住的 SHA 簿记
+# tools/dev/env.sh      dev 双 home 兜底（只有 runtime/harness-home/ 是残留）
+# tools/dev/overlays/   dev / dev-task 组合覆盖层
+
+# ── 构建产物 ────────────────────────────────────────────────────────────────
+# 本包 tsdown 构建输出（发布物由 `pnpm build` 之后的 `pnpm export-dist` 现场 pack；不入库）
+packages/*/lib/
+# tsc 增量状态
+*.tsbuildinfo
+
+# ── 依赖 ────────────────────────────────────────────────────────────────────
+node_modules/
+# pnpm 的本地 store（沙箱/受限环境下 pnpm 会把 store 落在工作区内）。
+# 它是内容寻址缓存，几百 MB 起，**绝不能入库**。
+.pnpm-store/
+
+# ── 运行残留 ────────────────────────────────────────────────────────────────
+# 统一运行态根（硬规则 8）：harness-home、trial-home*、tmp、gui.state、reports、e2e 全落这里，绝不入库。
+runtime/
+# 过渡兼容保留（历史脚本残余写往旧根时同样忽略）
+dev/harness-home/
+dev/trial-home*/
+
+# 打包与冒烟残留
+*.tgz
+# 发布资产由 export-dist 生成（从包内源拷贝），只入《安装手册》
+_dist/bootstrap.mjs
+_dist/bootstrap.mjs.sha256
+_dist/*.tgz.sha256
+_dist/market/
+# 遗留临时根（硬规则 8 的活落点已统一到 runtime/tmp/）：保留这条 ignore 只为老 checkout 的残料
+# 不误入库。脚本、探针、夹具与插件运行时的临时产物一律写 runtime/tmp/<用途>/，不再写这里。
+.tmp/
+
+# 运行期桌面状态残留，不入库
+.desk/
+
+# DSH 会话任务持久化（todo/goal 工具的 .pi/tasks/）——机器本地运行态，不入库
+.pi/
+
+# ── 密钥 / 本地环境（防御性，本 repo 目前不需要 .env）────────────────────────
+.env
+.env.local
+.env.*.local
+
+# ── 测试产物 ────────────────────────────────────────────────────────────────
+coverage/
+
+# ── 系统 ────────────────────────────────────────────────────────────────────
+.DS_Store
+
+# ── 明确不 ignore（防止后来者手滑）──────────────────────────────────────────
+# vendor/dsh 是 git submodule：父仓库只记一个 gitlink + .gitmodules，
+# 它的内容由它自己的仓库管。**不要**在这里 ignore vendor/ 或 vendor/dsh，
+# 那会让 submodule 失效，也会顺手把 vendor/UPSTREAM.md 排除掉。
+
+# 领域评测集运行产物（questions.local.md、sheet-*.md、.runs/）已迁入 runtime/eval/domain/（由上方 runtime/ 统一忽略）。
+
+# Session-written deliverables (cwd=repo by design; uncommitted handoff, see .desk rule)
+/deliverables/
