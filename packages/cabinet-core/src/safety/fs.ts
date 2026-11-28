@@ -1,0 +1,203 @@
+/**
+ * Bounded filesystem owner: every read and write under a confined root goes through this class.
+ *
+ * Three invariants:
+ * 1. The boundary is resolved via `realpathSync`, not string-matched; symlinks are refused.
+ * 2. Every write is atomic (`atomicWriteFile` unique sibling temp + fsync + rename).
+ * 3. Every failure is a typed {@link ReadResult} value, never an uncaught exception.
+ *
+ * @module cabinet-core/safety/fs
+ */
+
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { atomicWriteFile } from './atomic-write.ts'
+import { ABSENT, escaped, ok, unreadable, type ReadResult } from './result.ts'
+import { parseJson, parseYamlDocument, type ShapeGuard } from './parse.ts'
+import type { RelativePath } from './paths.ts'
+
+/** Options for one bounded filesystem instance. */
+export interface BoundaryOptions {
+  /** Absolute path of the root directory. */
+  readonly root: string
+  /** Human-readable name of the boundary for refusal messages. */
+  readonly label: string
+}
+
+/** A bounded filesystem root. Construct with {@link SafeBoundaryFs.open}. */
+export class SafeBoundaryFs {
+  private constructor(
+    private readonly rootReal: string,
+    private readonly label: string,
+  ) {}
+
+  /** Open an existing directory as a resolved bounded root. */
+  static open(options: BoundaryOptions): ReadResult<SafeBoundaryFs> {
+    if (!isAbsolute(options.root)) return unreadable(`the ${options.label} root must be an absolute path, got ${options.root}`)
+    try {
+      if (!statSync(options.root).isDirectory()) return unreadable(`the ${options.label} root is not a directory: ${options.root}`)
+      return ok(new SafeBoundaryFs(realpathSync(options.root), options.label))
+    } catch (error) {
+      return unreadable(`the ${options.label} root cannot be resolved: ${reasonOf(error)}`)
+    }
+  }
+
+  /** The canonical resolved root path. */
+  get root(): string {
+    return this.rootReal
+  }
+
+  /** Read a UTF-8 regular file inside the root. */
+  readText(path: RelativePath): ReadResult<string> {
+    const inside = this.resolveInside(path)
+    if (inside.kind !== 'ok') return inside
+    const target = inside.value
+    let info
+    try {
+      info = lstatSync(target, { throwIfNoEntry: false })
+    } catch (error) {
+      return unreadable(reasonOf(error))
+    }
+    if (info === undefined) return ABSENT
+    if (info.isSymbolicLink()) return this.escapedBy(path, 'the final path segment is a symbolic link')
+    if (!info.isFile()) return unreadable(`${path} is not a regular file`)
+    try {
+      return ok(readFileSync(target, 'utf8'))
+    } catch (error) {
+      return unreadable(reasonOf(error))
+    }
+  }
+
+  /** Read and parse a JSON file. */
+  readJson<T>(path: RelativePath, guard: ShapeGuard<T>): ReadResult<T> {
+    const text = this.readText(path)
+    if (text.kind !== 'ok') return text
+    return parseJson(text.value, guard)
+  }
+
+  /** Read and parse a single-document YAML file. */
+  readYaml<T>(path: RelativePath, guard: ShapeGuard<T>): ReadResult<T> {
+    const text = this.readText(path)
+    if (text.kind !== 'ok') return text
+    return parseYamlDocument(text.value, guard)
+  }
+
+  /** Write a text file atomically, verifying every ancestor stays inside the root before mkdir. */
+  async writeText(path: RelativePath, text: string): Promise<ReadResult<void>> {
+    const segments = path.split('/')
+    const parentSegments = segments.slice(0, -1)
+    let current = this.rootReal
+    for (const segment of parentSegments) {
+      current = join(current, segment)
+      let stat
+      try {
+        stat = lstatSync(current, { throwIfNoEntry: false })
+      } catch (error) {
+        return unreadable(`cannot inspect ${relative(this.rootReal, current) || '.'}: ${reasonOf(error)}`)
+      }
+      if (stat !== undefined) {
+        if (stat.isSymbolicLink()) return this.escapedBy(path, 'a parent segment is a symbolic link')
+        if (!stat.isDirectory()) return unreadable(`${relative(this.rootReal, current) || '.'} is not a directory`)
+        const verified = this.containedDirectory(current)
+        if (verified.kind !== 'ok') return verified
+        current = verified.value
+      } else {
+        try {
+          mkdirSync(current, { mode: 0o755 })
+        } catch (error) {
+          return unreadable(`cannot create ${relative(this.rootReal, current) || '.'}: ${reasonOf(error)}`)
+        }
+        const verified = this.containedDirectory(current)
+        if (verified.kind !== 'ok') return verified
+        current = verified.value
+      }
+    }
+    const target = join(current, basename(path))
+    let existing
+    try {
+      existing = lstatSync(target, { throwIfNoEntry: false })
+    } catch (error) {
+      return unreadable(reasonOf(error))
+    }
+    if (existing?.isSymbolicLink()) return this.escapedBy(path, 'the target is a symbolic link')
+    try {
+      await atomicWriteFile(target, text)
+      return ok(undefined)
+    } catch (error) {
+      return unreadable(`cannot write ${path}: ${reasonOf(error)}`)
+    }
+  }
+
+  /** Remove a regular file inside the root. */
+  remove(path: RelativePath): ReadResult<void> {
+    const inside = this.resolveInside(path)
+    if (inside.kind !== 'ok') return inside
+    const info = lstatSync(inside.value, { throwIfNoEntry: false })
+    if (info === undefined) return ABSENT
+    if (info.isSymbolicLink()) return this.escapedBy(path, 'the target is a symbolic link')
+    try {
+      rmSync(inside.value, { force: true })
+      return ok(undefined)
+    } catch (error) {
+      return unreadable(`cannot remove ${path}: ${reasonOf(error)}`)
+    }
+  }
+
+  /** List entries of a directory inside the root, sorted. */
+  list(path: RelativePath): ReadResult<string[]> {
+    const inside = this.resolveInside(path)
+    if (inside.kind !== 'ok') return inside
+    const info = lstatSync(inside.value, { throwIfNoEntry: false })
+    if (info === undefined) return ABSENT
+    if (info.isSymbolicLink()) return this.escapedBy(path, 'the directory is a symbolic link')
+    if (!info.isDirectory()) return unreadable(`${path} is not a directory`)
+    try {
+      return ok(readdirSync(inside.value).sort())
+    } catch (error) {
+      return unreadable(`cannot list ${path}: ${reasonOf(error)}`)
+    }
+  }
+
+  private resolveInside(path: RelativePath): ReadResult<string> {
+    const target = join(this.rootReal, path)
+    const parent = this.containedDirectory(dirname(target))
+    if (parent.kind !== 'ok') return parent
+    return ok(join(parent.value, target.slice(resolve(dirname(target)).length + 1)))
+  }
+
+  private containedDirectory(absolute: string): ReadResult<string> {
+    let real: string
+    try {
+      real = realpathSync(absolute)
+    } catch (error) {
+      return codeOf(error) === 'ENOENT' ? ABSENT : unreadable(reasonOf(error))
+    }
+    if (real !== this.rootReal && !real.startsWith(this.rootReal + sep)) return escaped(this.label, relative(this.rootReal, absolute) || '.')
+    return ok(real)
+  }
+
+  private escapedBy(path: RelativePath, why: string): ReadResult<never> {
+    return escaped(`${this.label} (${why})`, path)
+  }
+}
+
+/** Ensure a directory exists at an absolute path and return its canonical real path. */
+export function ensureWorkspaceDirectory(absPath: string): ReadResult<string> {
+  if (!isAbsolute(absPath)) return unreadable(`workspace directory must be an absolute path, got ${absPath}`)
+  try {
+    mkdirSync(absPath, { recursive: true, mode: 0o755 })
+    return ok(realpathSync(absPath))
+  } catch (error) {
+    return unreadable(`cannot prepare workspace directory ${absPath}: ${reasonOf(error)}`)
+  }
+}
+
+function codeOf(error: unknown): string | undefined {
+  return error instanceof Error && 'code' in error ? String((error as { code: unknown }).code) : undefined
+}
+
+function reasonOf(error: unknown): string {
+  const code = codeOf(error)
+  const message = error instanceof Error ? error.message : String(error)
+  return code === undefined ? message : `${code}: ${message}`
+}

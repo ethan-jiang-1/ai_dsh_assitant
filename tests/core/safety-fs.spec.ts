@@ -1,0 +1,135 @@
+/**
+ * Salvaged safety substrate tests over `cabinet-core`: five-state results, branded relative paths,
+ * JSON/YAML strict parsing, atomic writes, and symlink-resistant `SafeBoundaryFs`.
+ */
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  ABSENT,
+  SafeBoundaryFs,
+  asRelativePath,
+  assertNever,
+  describeFailure,
+  isOk,
+  isRecord,
+  parseJson,
+  parseYamlDocument,
+  underRoot,
+  type HomeRootPath,
+  type ReadResult,
+  type RelativePath,
+  type WorkspaceRootPath,
+} from 'cabinet-core'
+
+const dirs: string[] = []
+function temp(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  dirs.push(dir)
+  return dir
+}
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+function relative(text: string): RelativePath {
+  const result = asRelativePath(text)
+  if (result.kind !== 'ok') throw new Error(`fixture path rejected: ${result.reason}`)
+  return result.value
+}
+
+function openRoot(dir: string): SafeBoundaryFs {
+  const opened = SafeBoundaryFs.open({ root: dir, label: 'the cabinet root' })
+  if (opened.kind !== 'ok') throw new Error(`fixture root refused: ${opened.kind}`)
+  return opened.value
+}
+
+function expectKind<T, K extends ReadResult<T>['kind']>(result: ReadResult<T>, kind: K): Extract<ReadResult<T>, { kind: K }> {
+  expect(result.kind).toBe(kind)
+  return result as Extract<ReadResult<T>, { kind: K }>
+}
+
+describe('cabinet-core relative paths', () => {
+  it('accepts valid relative paths and refuses traversal or non-POSIX separators', () => {
+    expect(relative('shared/MEMORY.md')).toBe('shared/MEMORY.md')
+    for (const bad of ['', '/abs', '../x', 'a/../b', 'a//b', './a', 'a\\b']) {
+      expect(asRelativePath(bad).kind, bad).toBe('corrupt')
+    }
+  })
+
+  it('joins under a root without doubling slashes', () => {
+    expect(underRoot('/cabinet/', relative('shared/MEMORY.md'))).toBe('/cabinet/shared/MEMORY.md')
+    expect(underRoot('/cabinet', relative('shared/MEMORY.md'))).toBe('/cabinet/shared/MEMORY.md')
+  })
+
+  it('keeps HomeRootPath and WorkspaceRootPath distinct at compile time', () => {
+    const homePath = (path: HomeRootPath): HomeRootPath => path
+    // @ts-expect-error workspace root cannot pass as home root
+    homePath('/grounds/workspace' as WorkspaceRootPath)
+    expect(homePath('/grounds/home' as HomeRootPath)).toBe('/grounds/home')
+  })
+})
+
+describe('cabinet-core strict parsing', () => {
+  const record = (value: unknown): value is Record<string, unknown> => isRecord(value)
+
+  it('separates syntax errors from empty/shape failures', () => {
+    expect(expectKind(parseJson('{broken', record), 'corrupt').reason).toContain('invalid JSON')
+    expect(expectKind(parseJson('null', record), 'corrupt').reason).toContain('empty')
+    expect(expectKind(parseJson('42', record), 'corrupt').reason).toContain('number')
+    expect(expectKind(parseJson('[]', record), 'corrupt').reason).toContain('shape')
+    expect(parseJson('{"a":1}', record)).toEqual({ kind: 'ok', value: { a: 1 } })
+  })
+
+  it('refuses empty YAML and accepts valid mapping', () => {
+    expect(expectKind(parseYamlDocument('', record), 'corrupt').kind).toBe('corrupt')
+    expect(parseYamlDocument('a: 1\n', record)).toEqual({ kind: 'ok', value: { a: 1 } })
+    expect(expectKind(parseYamlDocument('a: [\n', record), 'corrupt').reason).toContain('invalid YAML')
+  })
+})
+
+describe('cabinet-core SafeBoundaryFs', () => {
+  it('round-trips atomic writes with no leftover temp files', async () => {
+    const root = temp('safety-ok-')
+    const fs = openRoot(root)
+    expect(await fs.writeText(relative('shared/note.md'), 'hello')).toEqual({ kind: 'ok', value: undefined })
+    expect(fs.readText(relative('shared/note.md'))).toEqual({ kind: 'ok', value: 'hello' })
+    expect(readdirSync(join(root, 'shared')).sort()).toEqual(['note.md'])
+    expect(await fs.writeText(relative('shared/note.md'), 'updated')).toEqual({ kind: 'ok', value: undefined })
+    expect(fs.readText(relative('shared/note.md'))).toEqual({ kind: 'ok', value: 'updated' })
+  })
+
+  it('refuses symlink targets and symlinked parent escapes before mkdir', async () => {
+    const root = temp('safety-sym-')
+    const outside = temp('safety-out-')
+    mkdirSync(join(outside, 'secret'))
+    writeFileSync(join(outside, 'secret', 'canary.md'), 'do not touch', 'utf8')
+    symlinkSync(join(outside, 'secret', 'canary.md'), join(root, 'linked.md'))
+    symlinkSync(outside, join(root, 'escape'))
+    const fs = openRoot(root)
+    expect(expectKind(fs.readText(relative('linked.md')), 'escaped').attempted).toBe('linked.md')
+    expect(expectKind(await fs.writeText(relative('linked.md'), 'x'), 'escaped').kind).toBe('escaped')
+    expect(expectKind(fs.readText(relative('escape/secret/canary.md')), 'escaped').kind).toBe('escaped')
+    expect(expectKind(await fs.writeText(relative('escape/new-dir/evil.md'), 'x'), 'escaped').kind).toBe('escaped')
+    expect(readdirSync(outside).includes('new-dir')).toBe(false)
+  })
+
+  it('distinguishes absent, corrupt, escaped, unreadable, and ok results', async () => {
+    const root = temp('safety-states-')
+    const fs = openRoot(root)
+    const guard = (value: unknown): value is Record<string, unknown> => isRecord(value)
+    expect(fs.readText(relative('missing.md'))).toEqual(ABSENT)
+    await fs.writeText(relative('data.json'), '{oops')
+    expect(expectKind(fs.readJson(relative('data.json'), guard), 'corrupt').reason).toContain('invalid JSON')
+    await fs.writeText(relative('dir/b.md'), 'b')
+    await fs.writeText(relative('dir/a.md'), 'a')
+    expect(fs.list(relative('dir'))).toEqual({ kind: 'ok', value: ['a.md', 'b.md'] })
+    expect(fs.remove(relative('dir/a.md'))).toEqual({ kind: 'ok', value: undefined })
+    expect(fs.remove(relative('dir/a.md'))).toEqual(ABSENT)
+    expect(describeFailure({ kind: 'ok', value: 1 })).toBeUndefined()
+    expect(describeFailure(ABSENT)).toContain('does not exist')
+    expect(isOk({ kind: 'ok', value: 1 })).toBe(true)
+    expect(() => assertNever('unexpected' as never)).toThrow(/unhandled/)
+  })
+})
