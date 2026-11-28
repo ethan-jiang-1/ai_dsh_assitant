@@ -13,6 +13,10 @@ export function clearanceLabel(clearance: string, lang: 'zh' | 'en'): string {
   return lang === 'zh' ? (clearance === 'confidential' ? '机密级' : clearance === 'internal' ? '内部级' : clearance) : clearance
 }
 
+export function seatBadge(badge: string | undefined, fallback: string): string {
+  return Array.from(badge || Array.from(fallback).slice(0, 1).join('')).slice(0, 2).join('')
+}
+
 export function createSeatLeading(store: CabinetClientStore): (props: { readonly sessionId: string }) => ReturnType<typeof ce> | null {
   return function CabinetSeatLeading({ sessionId }) {
     const lang = useProductLang(), state = useCabinetState(store), seat = findSeatBySession(state, sessionId)
@@ -22,7 +26,7 @@ export function createSeatLeading(store: CabinetClientStore): (props: { readonly
       className: 'dsha-seat-dot', 'data-testid': `dsha-seat-leading-${seat.id}`, ...(rot ? { 'data-rotating': 'true', 'aria-busy': true } : {}),
       style: { background: seat.color || 'var(--dsha-accent)', ...(off ? { opacity: 0.4, filter: 'grayscale(1)' } : {}) },
       title: rot ? tr(`${seat.displayName}（开启新篇章中…）`, `${seat.displayName} (Rotating…)`, lang) : (off ? tr(`${seat.displayName}（已停用）`, `${seat.displayName} (Disabled)`, lang) : seat.displayName),
-    }, rot ? '…' : (seat.badge || seat.displayName.slice(0, 1)).slice(0, 2))
+    }, rot ? '…' : seatBadge(seat.badge, seat.displayName))
   }
 }
 
@@ -68,7 +72,7 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
     const seat = sid ? findSeatBySession(state, sid) : undefined
     if (seat === undefined || seat.disabled === true) return null
     return ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-seat', title: seat.roleSummary },
-      ce('span', { className: 'dsha-seat-dot', style: { background: seat.color || 'var(--dsha-accent)' } }, (seat.badge || seat.displayName.slice(0, 1)).slice(0, 2)),
+      ce('span', { className: 'dsha-seat-dot', style: { background: seat.color || 'var(--dsha-accent)' } }, seatBadge(seat.badge, seat.displayName)),
       ce('strong', undefined, seat.displayName),
       ce('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-secondary)' } }, clearanceLabel(seat.clearance, lang)),
       seat.roleSummary ? ce('span', { className: 'dsha-hero-role' }, `· ${seat.roleSummary}`) : null)

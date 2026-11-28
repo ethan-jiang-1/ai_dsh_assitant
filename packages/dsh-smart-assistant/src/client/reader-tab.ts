@@ -42,7 +42,7 @@ export function openDeliverableInReader(ctx: ClientContext, sessionId: string, p
   sched(tryOpen)
 }
 
-export function createReaderTabBody(store: CabinetClientStore): (props: { readonly sessionId?: string; readonly useTabInfo: () => SidebarRightTabInfo }) => ReturnType<typeof ce> {
+export function createReaderTabBody(store: CabinetClientStore, openCabinet?: () => void): (props: { readonly sessionId?: string; readonly useTabInfo: () => SidebarRightTabInfo }) => ReturnType<typeof ce> {
   return function CabinetReaderTab({ sessionId, useTabInfo }) {
     const lang = useProductLang()
     const { useEffect, useState } = reactSurface()
@@ -67,7 +67,10 @@ export function createReaderTabBody(store: CabinetClientStore): (props: { readon
     }, [target?.dir, tab.navigation.revision])
 
     if (target === undefined || target.dir === '') {
-      return ce('div', { className: 'dsha-reader-body', 'data-testid': 'dsha-reader-empty' }, tr('请从「幕僚与档案 → 交付物」中选择一份成果以展开溯源核验。', 'Pick a deliverable in Cabinet → Deliverables to inspect verified facts and source lines.', lang))
+      return ce('div', { className: 'dsha-reader' },
+        ce('div', { className: 'dsha-reader-body', 'data-testid': 'dsha-reader-empty' },
+          ce('div', undefined, tr('请从「幕僚与档案 → 交付物」中选择一份成果以展开溯源核验。', 'Pick a deliverable in Cabinet → Deliverables to inspect verified facts and source lines.', lang)),
+          openCabinet === undefined ? null : ce('div', undefined, ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': 'dsha-reader-open-cabinet', onClick: openCabinet }, tr('前往幕僚与档案', 'Open Cabinet & Files', lang)))))
     }
     const loadSource = (citation: string, factId?: string): void => { void store.readSource(citation, target.dir).then(file => setLive(prev => ({ ...prev, ...(factId ? { activeFactId: factId } : {}), sourceTitle: citation, sourceLines: buildSourceLines(file) })), (err: unknown) => { const m = err instanceof Error ? err.message : String(err); setLive(prev => ({ ...prev, ...(factId ? { activeFactId: factId } : {}), sourceTitle: citation, sourceLines: [{ text: /404|not found|enoent/i.test(m) ? tr(`未找到引用的原文文件：${citation}`, `Referenced source file not found: ${citation}`, lang) : m }] })) }) }
     const view = buildReaderViewProps(live, { onSelectFact: (factId, citation) => { setLive(prev => ({ ...prev, activeFactId: factId })); if (citation !== undefined) loadSource(citation, factId) }, onOpenCitation: citation => loadSource(citation), onClose: () => tab.actions.close() })
@@ -84,8 +87,9 @@ export function registerRightSidebarReader(ctx: ClientContext, store: CabinetCli
     }), 'cabinet-client: right-sidebar tab def')
   }
   if (ctx.slots !== undefined) {
+    const openCabinet = ctx.layout === undefined ? undefined : (): void => { try { ctx.layout!.selectPanel('cabinet') } catch {} }
     ctx.effect(() => {
-      const dispose = ctx.slots!.inject('sidebar.right.pane.tab', () => ctx.slots!.register({ name: 'sidebar.right.pane.tab', key: CABINET_READER_ID }, createReaderTabBody(store) as never))
+      const dispose = ctx.slots!.inject('sidebar.right.pane.tab', () => ctx.slots!.register({ name: 'sidebar.right.pane.tab', key: CABINET_READER_ID }, createReaderTabBody(store, openCabinet) as never))
       return () => { if (typeof dispose === 'function') (dispose as () => void)() }
     }, 'cabinet-client: right-sidebar tab body')
   }

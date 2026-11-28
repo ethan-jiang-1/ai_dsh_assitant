@@ -7,17 +7,16 @@ import type { V4SourceLinkedReader } from './types'
 export function SourceLinkedReader(props: { readonly reader: V4SourceLinkedReader; readonly wide?: boolean }): ReturnType<typeof ce> {
   const lang = useProductLang()
   const { reader, wide = false } = props
-  const { useEffect, useState } = reactSurface()
+  const { useState } = reactSurface()
   const [pane, setPane] = useState<'summary' | 'evidence'>('summary')
   const hasEvidence = reader.verificationRows.length > 0 || reader.scriptLines.length > 0 || reader.sourceLines.length > 0
 
-  useEffect(() => {
-    if (typeof document === 'undefined' || reader.onClose === undefined) return undefined
-    const close = reader.onClose
-    const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') close() }
-    document.addEventListener('keydown', onKey)
-    return () => { document.removeEventListener('keydown', onKey) }
-  }, [reader.onClose])
+  const onKeyDown = (e: { key: string; defaultPrevented: boolean; target: EventTarget | null }): void => {
+    if (e.key !== 'Escape' || e.defaultPrevented || reader.onClose === undefined) return
+    const el = e.target as HTMLElement | null
+    if (el !== null && (el.isContentEditable || /^(?:INPUT|TEXTAREA|SELECT)$/u.test(el.tagName))) return
+    reader.onClose()
+  }
 
   const showSummary = wide || !hasEvidence || pane === 'summary'
   const showEvidence = wide || (hasEvidence && pane === 'evidence')
@@ -39,9 +38,9 @@ export function SourceLinkedReader(props: { readonly reader: V4SourceLinkedReade
   const evidenceNodes = showEvidence ? [
     reader.verificationRows.length > 0 ? ce('section', { key: 'ver' },
       ce('div', { className: 'dsha-reader-label', style: { color: 'var(--dsha-success)' } }, reader.verificationHeader ?? tr('机械复核结果', 'Deterministic verification', lang)),
-      ce('table', { className: 'dsha-reader-table' }, ce('tbody', undefined, ...reader.verificationRows.map((row, i) => ce('tr', { key: String(i) },
+      ce('div', { style: { overflowX: 'auto' } }, ce('table', { className: 'dsha-reader-table' }, ce('tbody', undefined, ...reader.verificationRows.map((row, i) => ce('tr', { key: String(i) },
         ce('td', undefined, row.ok === true ? ce('strong', undefined, row.label) : row.label),
-        ce('td', { className: 'dsha-reader-mono', style: { textAlign: 'right', ...(row.ok === true ? { color: 'var(--dsha-success)' } : {}) } }, row.value)))))) : null,
+        ce('td', { className: 'dsha-reader-mono', style: { textAlign: 'right', ...(row.ok === true ? { color: 'var(--dsha-success)' } : {}) } }, row.value))))))) : null,
     reader.scriptLines.length > 0 ? ce('section', { key: 'scr' },
       ce('div', { className: 'dsha-reader-label' }, reader.scriptTitle ?? tr('核验脚本', 'Verification script', lang)),
       ce('pre', { className: 'dsha-reader-code' }, ...reader.scriptLines.map((l, i) => {
@@ -57,7 +56,7 @@ export function SourceLinkedReader(props: { readonly reader: V4SourceLinkedReade
       }))) : null,
   ] : []
 
-  return ce('div', { className: `dsha-reader${wide ? ' dsha-reader-wide' : ''}`, 'data-testid': 'dsha-source-linked-reader' },
+  return ce('div', { className: `dsha-reader${wide ? ' dsha-reader-wide' : ''}`, 'data-testid': 'dsha-source-linked-reader', tabIndex: -1, onKeyDown },
     ce('div', { className: 'dsha-reader-head' },
       ce('div', { className: 'dsha-cab-row' },
         ce('strong', { style: { fontSize: '14px' } }, reader.title),

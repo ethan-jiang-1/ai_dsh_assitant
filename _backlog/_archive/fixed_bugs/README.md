@@ -15,3 +15,7 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-083](BUG-083-edit-active-seat-preset-session-mismatch.md) | 编辑活跃席位切换能力档位后，席位卡宣称新档位但绑定会话仍停留在旧档位 | 2026-11-28 |
 | [BUG-084](BUG-084-rotate-seat-revision-race-and-unhandled-error.md) | 左栏「开启新篇章」轮转遇并发更新抛 `revision conflict` 未捕获异常，且旧日程可能在清单提交失败前已被删除 | 2026-11-28 |
 | [BUG-085](BUG-085-hero-seat-chip-overflows-narrow-center-stage.md) | 右栏狭窗打开时空白会话 Hero 席位胶囊撑破中栏，底部出现横向滚动条 | 2026-11-28 |
+| [BUG-086](BUG-086-reader-global-escape-closes-tab-from-outside.md) | 右栏溯源阅读器全局监听 `Escape` 劫持焦点：输入框或别处按 `Esc` 误关闭右侧栏 | 2026-11-28 |
+| [BUG-087](BUG-087-brain-editor-unsaved-edits-wiped-on-tab-or-conflict.md) | 「档案与冲突」编辑器切换主 Tab 或采纳冲突时静默清空未保存修改 | 2026-11-28 |
+| [BUG-088](BUG-088-long-unbroken-text-overflows-conflict-diff-and-reader.md) | 长无空格 URL/路径撑破记忆冲突对比栏与右栏阅读器条目导致横向溢出与裁切 | 2026-11-28 |
+| [BUG-089](BUG-089-cabinet-local-notice-masks-store-error-and-no-dismiss.md) | 本地提示掩盖 `state.error` 网络报错且错误横幅无关闭按钮、透出英文 | 2026-11-28 |
