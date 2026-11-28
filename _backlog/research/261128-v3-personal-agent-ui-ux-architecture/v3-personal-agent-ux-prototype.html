@@ -1,0 +1,1858 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>V3 Personal Agent — 前台主理人 + 后台专业幕僚室 UI/UX 交互原型</title>
+<style>
+  :root {
+    --bg-canvas: #eef1f5;
+    --bg-base: #ffffff;
+    --bg-layer-1: #f8fafc;
+    --bg-sidebar: #f3f5f8;
+    --bg-hover: rgba(15, 23, 42, 0.055);
+    --bg-active: rgba(15, 118, 110, 0.10);
+    --border-l1: #e2e8f0;
+    --border-l2: #cbd5e1;
+    --text-1: #0f172a;
+    --text-2: #475569;
+    --text-3: #64748b;
+    --accent: #0f766e;
+    --accent-tint: #ecf9f7;
+    --accent-line: rgba(15, 118, 110, 0.28);
+    --on-accent: #ffffff;
+    --warn: #b45309;
+    --warn-tint: #fff7ed;
+    --warn-line: rgba(180, 83, 9, 0.32);
+    --neg: #be123c;
+    --neg-tint: #fff1f2;
+    --neg-line: rgba(190, 18, 60, 0.28);
+    --ok: #15803d;
+    --ok-tint: #ecfdf3;
+    --ok-line: rgba(21, 128, 61, 0.26);
+    --info: #1d4ed8;
+    --info-tint: #eff6ff;
+    --info-line: rgba(29, 78, 216, 0.24);
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+    --shadow-card: 0 2px 10px rgba(15, 23, 42, 0.05);
+    --shadow-pop: 0 12px 30px rgba(15, 23, 42, 0.14);
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  body.dark {
+    --bg-canvas: #090d14;
+    --bg-base: #111827;
+    --bg-layer-1: #161f30;
+    --bg-sidebar: #0e1523;
+    --bg-hover: rgba(255, 255, 255, 0.065);
+    --bg-active: rgba(45, 212, 191, 0.13);
+    --border-l1: #233046;
+    --border-l2: #334155;
+    --text-1: #f1f5f9;
+    --text-2: #cbd5e1;
+    --text-3: #94a3b8;
+    --accent: #2dd4bf;
+    --accent-tint: rgba(45, 212, 191, 0.13);
+    --accent-line: rgba(45, 212, 191, 0.34);
+    --on-accent: #06211e;
+    --warn: #fbbf24;
+    --warn-tint: rgba(251, 191, 36, 0.13);
+    --warn-line: rgba(251, 191, 36, 0.35);
+    --neg: #fb7185;
+    --neg-tint: rgba(251, 113, 133, 0.13);
+    --neg-line: rgba(251, 113, 133, 0.34);
+    --ok: #4ade80;
+    --ok-tint: rgba(74, 222, 128, 0.13);
+    --ok-line: rgba(74, 222, 128, 0.30);
+    --info: #60a5fa;
+    --info-tint: rgba(96, 165, 250, 0.14);
+    --info-line: rgba(96, 165, 250, 0.30);
+    --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.25);
+    --shadow-pop: 0 14px 36px rgba(0, 0, 0, 0.55);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; padding: 0; background: var(--bg-canvas); color: var(--text-1); font-family: var(--font); font-size: 13px; line-height: 1.55; }
+  button, input, textarea, select { font-family: inherit; }
+
+  /* ── Top Prototype Bar ────────────────────────────────────────────────── */
+  .proto-root { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+  .proto-bar {
+    background: #0f172a; color: #e2e8f0; padding: 8px 14px; display: flex; align-items: center;
+    justify-content: space-between; gap: 10px; flex-wrap: wrap; border-bottom: 1px solid #1e293b; flex-shrink: 0;
+  }
+  .proto-brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 12.5px; white-space: nowrap; }
+  .proto-badge { background: #0f766e; color: #fff; font-size: 10.5px; padding: 2px 8px; border-radius: 999px; font-weight: 700; }
+  .proto-scenarios { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; flex: 1; }
+  .sc-btn {
+    border: 1px solid #334155; background: #1e293b; color: #cbd5e1; border-radius: 7px; padding: 4px 9px;
+    font-size: 11.5px; cursor: pointer; transition: all .15s; white-space: nowrap;
+  }
+  .sc-btn:hover { border-color: #2dd4bf; color: #fff; }
+  .sc-btn.on { background: #0f766e; border-color: #2dd4bf; color: #fff; font-weight: 600; }
+  .proto-tools { display: flex; align-items: center; gap: 6px; }
+  .pt-btn {
+    border: 1px solid #334155; background: transparent; color: #cbd5e1; border-radius: 6px; padding: 4px 8px;
+    font-size: 11.5px; cursor: pointer; white-space: nowrap;
+  }
+  .pt-btn:hover { background: #1e293b; color: #fff; }
+  .pt-btn.on { background: #155e75; border-color: #38bdf8; color: #fff; }
+
+  /* ── Guided Story Ribbon ─────────────────────────────────────────────── */
+  .story-ribbon {
+    background: var(--accent-tint); border-bottom: 1px solid var(--accent-line); padding: 7px 16px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0; font-size: 12px;
+  }
+  .story-text { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--text-1); }
+  .story-tag { background: var(--accent); color: var(--on-accent); font-weight: 700; font-size: 11px; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+  .story-sub { color: var(--text-2); }
+  .story-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+  /* ── Slot X-Ray Mode ─────────────────────────────────────────────────── */
+  body.xray [data-slot] { outline: 1.5px dashed #0284c7; outline-offset: -2px; position: relative; }
+  body.xray [data-slot="v3"] { outline-color: #0f766e; }
+  body.xray [data-slot]::after {
+    content: attr(data-slot-label); position: absolute; top: 2px; right: 4px; z-index: 40;
+    background: rgba(2, 132, 199, 0.92); color: #fff; font-size: 9.5px; font-family: var(--mono);
+    padding: 1px 5px; border-radius: 4px; pointer-events: none; line-height: 1.3;
+  }
+  body.xray [data-slot="v3"]::after { background: rgba(15, 118, 110, 0.94); }
+
+  /* ── DSH 3-Column Frame ──────────────────────────────────────────────── */
+  .dsh-frame { flex: 1; display: flex; min-height: 0; overflow: hidden; background: var(--bg-base); position: relative; }
+
+  /* ── Left Native Sidebar ─────────────────────────────────────────────── */
+  .dsh-left {
+    width: 258px; flex-shrink: 0; background: var(--bg-sidebar); border-right: 1px solid var(--border-l1);
+    display: flex; flex-direction: column; min-height: 0; user-select: none;
+  }
+  .left-head { padding: 12px 12px 8px; display: flex; align-items: center; justify-content: space-between; }
+  .left-brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13.5px; }
+  .left-brand-dot {
+    width: 22px; height: 22px; border-radius: 6px; background: var(--accent); color: var(--on-accent);
+    display: grid; place-items: center; font-size: 12px; font-weight: 800;
+  }
+  .left-subtle { font-size: 10.5px; color: var(--text-3); padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border-l1); background: var(--bg-base); }
+  .left-new-btn {
+    margin: 2px 10px 8px; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border-l1);
+    background: var(--bg-base); color: var(--text-1); font-size: 12.5px; font-weight: 500; cursor: pointer;
+    display: flex; align-items: center; gap: 7px; box-shadow: var(--shadow-sm);
+  }
+  .left-new-btn:hover { border-color: var(--accent-line); background: var(--accent-tint); color: var(--accent); }
+
+  .ws-section { flex: 1; overflow-y: auto; padding: 4px 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+  .ws-group-label {
+    padding: 4px 8px 2px; display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; font-weight: 600; color: var(--text-3); letter-spacing: .2px;
+  }
+  .sess-row {
+    display: flex; align-items: center; gap: 8px; padding: 8px 9px; border-radius: 9px; cursor: pointer;
+    border: 1px solid transparent; transition: all .12s; position: relative;
+  }
+  .sess-row:hover { background: var(--bg-hover); }
+  .sess-row.on { background: var(--bg-active); border-color: var(--accent-line); }
+  .sess-row.primary { padding: 9px 10px; }
+  .seat-dot {
+    width: 22px; height: 22px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 700; color: #fff; flex-shrink: 0;
+  }
+  .seat-dot.sm { width: 17px; height: 17px; font-size: 9.5px; border-radius: 5px; }
+  .sess-main { flex: 1; min-width: 0; }
+  .sess-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 5px; }
+  .sess-sub { font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sess-meta { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+  .dot-ind { width: 8px; height: 8px; border-radius: 999px; display: inline-block; }
+  .dot-ind.unread { background: #3b82f6; box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.22); }
+  .dot-ind.pending { background: #f59e0b; box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.25); }
+  .dot-ind.running { background: #10b981; animation: pulse 1.2s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.8); } }
+
+  .pro-drawer-hint {
+    margin: 6px 6px 0; padding: 9px 10px; border-radius: 9px; border: 1px dashed var(--border-l2);
+    background: var(--bg-base); color: var(--text-2); font-size: 11.5px; display: flex; flex-direction: column; gap: 5px;
+  }
+  .pro-drawer-hint strong { color: var(--text-1); font-size: 11.5px; }
+
+  .left-foot {
+    padding: 8px; border-top: 1px solid var(--border-l1); display: flex; flex-direction: column; gap: 2px;
+  }
+  .nav-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border-radius: 8px;
+    border: none; background: transparent; color: var(--text-2); font-size: 12.5px; cursor: pointer; width: 100%; text-align: left;
+  }
+  .nav-item:hover { background: var(--bg-hover); color: var(--text-1); }
+  .nav-item.on { background: var(--bg-active); color: var(--accent); font-weight: 600; }
+  .nav-l { display: flex; align-items: center; gap: 8px; }
+  .pill-mini {
+    font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px;
+    background: var(--bg-hover); color: var(--text-2);
+  }
+  .pill-mini.warn { background: var(--warn-tint); color: var(--warn); border: 1px solid var(--warn-line); }
+  .pill-mini.ok { background: var(--ok-tint); color: var(--ok); }
+
+  /* ── Center Main Stage ───────────────────────────────────────────────── */
+  .dsh-main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg-base); position: relative; }
+
+  .conv-header {
+    height: 48px; padding: 0 18px; border-bottom: 1px solid var(--border-l1); display: flex; align-items: center;
+    justify-content: space-between; gap: 12px; flex-shrink: 0; background: var(--bg-base);
+  }
+  .conv-h-left { display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .conv-h-title { font-weight: 700; font-size: 14px; white-space: nowrap; }
+  .conv-h-sub { font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .conv-h-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+  .btn {
+    border: 1px solid var(--border-l2); border-radius: 8px; padding: 5px 10px; background: var(--bg-base);
+    color: var(--text-1); font-size: 12px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+    transition: all .12s; white-space: nowrap;
+  }
+  .btn:hover { background: var(--bg-hover); border-color: var(--accent-line); }
+  .btn.pri { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .btn.pri:hover { opacity: .92; }
+  .btn.subtle { border-color: var(--border-l1); background: var(--bg-layer-1); color: var(--text-2); }
+  .btn.subtle:hover { color: var(--accent); border-color: var(--accent-line); background: var(--accent-tint); }
+  .btn.warn { background: var(--warn-tint); border-color: var(--warn-line); color: var(--warn); }
+  .btn.neg { background: var(--neg-tint); border-color: var(--neg-line); color: var(--neg); }
+  .btn.sm { padding: 3px 8px; font-size: 11.5px; border-radius: 6px; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+
+  .header-pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+    border: 1px solid var(--border-l1); background: var(--bg-layer-1); color: var(--text-2); font-size: 12px; cursor: pointer;
+    transition: all .14s;
+  }
+  .header-pill:hover { border-color: var(--accent-line); color: var(--accent); background: var(--accent-tint); }
+  .header-pill .dot-sm { width: 6px; height: 6px; border-radius: 999px; background: var(--accent); }
+  .header-pill.alert .dot-sm { background: var(--warn); }
+
+  .direct-banner {
+    padding: 7px 18px; background: var(--info-tint); border-bottom: 1px solid var(--info-line);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--info);
+  }
+
+  /* ── Chat Flow & Hero ────────────────────────────────────────────────── */
+  .chat-scroll { flex: 1; overflow-y: auto; padding: 22px 24px 18px; display: flex; flex-direction: column; gap: 16px; }
+  .chat-inner { width: 100%; max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+
+  .hero-wrap {
+    margin: 42px auto 12px; max-width: 640px; width: 100%; display: flex; flex-direction: column; align-items: center;
+    text-align: center; gap: 14px;
+  }
+  .hero-avatar {
+    width: 54px; height: 54px; border-radius: 16px; background: linear-gradient(135deg, #0f766e, #14b8a6);
+    color: #fff; display: grid; place-items: center; font-size: 22px; font-weight: 800; box-shadow: 0 8px 22px rgba(15, 118, 110, 0.24);
+  }
+  .hero-title { font-size: 21px; font-weight: 700; letter-spacing: -.2px; margin: 0; }
+  .hero-desc { font-size: 13.5px; color: var(--text-2); max-width: 480px; margin: 0; line-height: 1.65; }
+  .hero-meta-chip {
+    display: inline-flex; align-items: center; gap: 7px; padding: 4px 12px; border-radius: 999px;
+    background: var(--accent-tint); border: 1px solid var(--accent-line); font-size: 12px; color: var(--text-2);
+  }
+  .hero-starters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; width: 100%; margin-top: 8px; }
+  @media (max-width: 960px) { .hero-starters { grid-template-columns: 1fr; } }
+  .starter-card {
+    text-align: left; padding: 12px 13px; border-radius: 11px; border: 1px solid var(--border-l1);
+    background: var(--bg-layer-1); cursor: pointer; display: flex; flex-direction: column; gap: 4px; transition: all .14s;
+  }
+  .starter-card:hover { border-color: var(--accent-line); background: var(--accent-tint); transform: translateY(-1px); }
+  .starter-k { font-size: 12.5px; font-weight: 600; color: var(--text-1); }
+  .starter-v { font-size: 11.5px; color: var(--text-3); line-height: 1.45; }
+
+  /* ── Messages ────────────────────────────────────────────────────────── */
+  .msg { display: flex; flex-direction: column; gap: 6px; }
+  .msg.user { align-items: flex-end; }
+  .msg.user .bubble {
+    background: var(--accent); color: var(--on-accent); padding: 9px 14px; border-radius: 14px 14px 4px 14px;
+    max-width: 78%; font-size: 13.5px; line-height: 1.6;
+  }
+  .msg.assistant { align-items: flex-start; }
+  .msg-head { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-3); }
+  .msg-body {
+    width: 100%; color: var(--text-1); font-size: 13.5px; line-height: 1.7;
+    background: var(--bg-base); border-radius: 12px;
+  }
+  .msg-body p { margin: 0 0 8px; }
+  .msg-body p:last-child { margin-bottom: 0; }
+  .msg-body ul { margin: 4px 0 8px 18px; padding: 0; }
+  .msg-body li { margin-bottom: 4px; }
+  .rhythm-tag {
+    font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+    background: var(--bg-layer-1); border: 1px solid var(--border-l1); color: var(--text-3);
+  }
+  .rhythm-tag.l0 { background: var(--accent-tint); border-color: var(--accent-line); color: var(--accent); }
+  .rhythm-tag.l1 { background: var(--info-tint); border-color: var(--info-line); color: var(--info); }
+  .rhythm-tag.l2 { background: var(--ok-tint); border-color: var(--ok-line); color: var(--ok); }
+
+  /* Glass-box inline attribution chip */
+  .glass-chip {
+    display: inline-flex; align-items: center; gap: 7px; flex-wrap: wrap; padding: 5px 10px; border-radius: 8px;
+    background: var(--bg-layer-1); border: 1px solid var(--border-l1); font-size: 11.5px; color: var(--text-2);
+    margin-top: 4px;
+  }
+  .glass-chip strong { color: var(--text-1); font-weight: 600; }
+  .glass-link {
+    border: none; background: transparent; color: var(--accent); font-size: 11.5px; font-weight: 600;
+    cursor: pointer; padding: 0 2px; text-decoration: underline; text-underline-offset: 2px;
+  }
+
+  /* Cite pill inside text */
+  .cite-btn {
+    border: 1px solid var(--accent-line); background: var(--accent-tint); color: var(--accent);
+    font-family: var(--mono); font-size: 11px; padding: 0 5px; border-radius: 4px; cursor: pointer; margin: 0 2px;
+  }
+  .cite-btn:hover { background: var(--accent); color: var(--on-accent); }
+
+  /* Deliverable card below reply */
+  .deliv-card {
+    margin-top: 6px; padding: 11px 13px; border-radius: 10px; border: 1px solid var(--border-l1);
+    background: var(--bg-layer-1); display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    box-shadow: var(--shadow-sm); width: 100%;
+  }
+  .deliv-card-l { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .deliv-title { font-weight: 700; font-size: 13px; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .deliv-meta { font-size: 11.5px; color: var(--text-3); font-family: var(--mono); }
+
+  /* V2 Bad Comparison Box */
+  .v2-compare-box {
+    border: 1px solid var(--warn-line); background: var(--warn-tint); border-radius: 10px; padding: 12px 14px;
+    font-size: 12.5px; color: var(--text-1); display: flex; flex-direction: column; gap: 6px;
+  }
+  .v2-compare-head { font-weight: 700; color: var(--warn); display: flex; align-items: center; justify-content: space-between; }
+
+  /* Native Approval Card (Lite-IFC) */
+  .approval-card {
+    width: 100%; border: 1.5px solid var(--warn-line); background: var(--warn-tint); border-radius: 11px;
+    padding: 13px 15px; display: flex; flex-direction: column; gap: 9px;
+  }
+  .approval-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .approval-title { font-weight: 700; color: var(--warn); font-size: 13px; display: flex; align-items: center; gap: 6px; }
+  .approval-hash { font-family: var(--mono); font-size: 11px; color: var(--text-3); background: var(--bg-base); padding: 1px 6px; border-radius: 5px; border: 1px solid var(--border-l1); }
+  .approval-brief {
+    background: var(--bg-base); border: 1px solid var(--border-l1); border-radius: 8px; padding: 8px 10px;
+    font-size: 12px; color: var(--text-2);
+  }
+  .approval-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  /* ── Composer & Native Dock ──────────────────────────────────────────── */
+  .composer-area {
+    padding: 8px 24px 16px; border-top: 1px solid var(--border-l1); background: var(--bg-base); flex-shrink: 0;
+  }
+  .composer-inner { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; }
+
+  .dock-stack { display: flex; flex-direction: column; gap: 6px; }
+  .dock-pill {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    padding: 7px 11px; border-radius: 9px; font-size: 12px; border: 1px solid var(--border-l1); background: var(--bg-layer-1);
+  }
+  .dock-pill.mem { border-color: var(--accent-line); background: var(--accent-tint); }
+  .dock-pill.inbox { border-color: var(--info-line); background: var(--info-tint); }
+  .dock-pill.busy { border-color: var(--ok-line); background: var(--ok-tint); }
+  .dock-l { display: flex; align-items: center; gap: 7px; color: var(--text-1); min-width: 0; }
+  .dock-r { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+  .composer-box {
+    display: flex; align-items: flex-end; gap: 8px; border: 1px solid var(--border-l2); border-radius: 12px;
+    padding: 8px 10px; background: var(--bg-layer-1); transition: border-color .14s;
+  }
+  .composer-box:focus-within { border-color: var(--accent); background: var(--bg-base); box-shadow: 0 0 0 3px var(--accent-tint); }
+  .composer-input {
+    flex: 1; border: none; background: transparent; color: var(--text-1); font-size: 13.5px; line-height: 1.5;
+    resize: none; outline: none; min-height: 24px; max-height: 110px;
+  }
+
+  /* ── Layer 2: Cabinet Room Panel (`main[key='cabinet']`) ─────────────── */
+  .cab-panel { flex: 1; display: flex; flex-direction: column; overflow: hidden; background: var(--bg-layer-1); }
+  .cab-top {
+    padding: 13px 20px; border-bottom: 1px solid var(--border-l1); background: var(--bg-base);
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  }
+  .cab-title-wrap { display: flex; align-items: center; gap: 9px; }
+  .cab-tabs { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .cab-body { flex: 1; overflow-y: auto; padding: 18px 20px; }
+  .cab-inner { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+  .cab-section-h { font-size: 12px; font-weight: 700; color: var(--text-3); text-transform: uppercase; letter-spacing: .4px; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; }
+  .cab-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
+  .cab-card {
+    background: var(--bg-base); border: 1px solid var(--border-l1); border-radius: 11px; padding: 13px 14px;
+    display: flex; flex-direction: column; gap: 9px; box-shadow: var(--shadow-sm);
+  }
+  .cab-card.primary-card { border-color: var(--accent-line); background: linear-gradient(180deg, var(--accent-tint), var(--bg-base) 56%); }
+  .cab-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .tag {
+    display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600;
+    background: var(--accent-tint); color: var(--accent);
+  }
+  .tag.ok { background: var(--ok-tint); color: var(--ok); }
+  .tag.warn { background: var(--warn-tint); color: var(--warn); }
+  .tag.neg { background: var(--neg-tint); color: var(--neg); }
+  .tag.info { background: var(--info-tint); color: var(--info); }
+  .tag.muted { background: var(--bg-layer-1); color: var(--text-3); border: 1px solid var(--border-l1); }
+
+  .code-ed {
+    width: 100%; min-height: 190px; border: 1px solid var(--border-l2); border-radius: 9px; padding: 10px 12px;
+    background: var(--bg-base); color: var(--text-1); font-family: var(--mono); font-size: 12px; line-height: 1.6;
+  }
+  .audit-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .audit-tbl th { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border-l1); color: var(--text-3); font-size: 11px; }
+  .audit-tbl td { padding: 7px 8px; border-bottom: 1px solid var(--border-l1); vertical-align: top; }
+  .audit-tbl tr:last-child td { border-bottom: none; }
+
+  /* ── Right Collapsible Sidebar (`SourceLinkedReader`) ────────────────── */
+  .dsh-right {
+    width: 400px; flex-shrink: 0; border-left: 1px solid var(--border-l1); background: var(--bg-layer-1);
+    display: flex; flex-direction: column; min-height: 0; transition: width .16s;
+  }
+  .dsh-right.hidden { display: none; }
+  .dsh-right.wide { width: 660px; }
+  .reader-head {
+    padding: 11px 14px; border-bottom: 1px solid var(--border-l1); background: var(--bg-base);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .reader-tabs { display: flex; gap: 4px; padding: 6px 14px 0; border-bottom: 1px solid var(--border-l1); background: var(--bg-base); }
+  .r-tab {
+    border: none; border-bottom: 2px solid transparent; background: transparent; padding: 6px 10px;
+    font-size: 12px; font-weight: 600; color: var(--text-3); cursor: pointer;
+  }
+  .r-tab.on { color: var(--accent); border-bottom-color: var(--accent); }
+  .reader-body { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 14px; }
+  .dsh-right.wide .reader-body { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+  .ver-tbl { width: 100%; border-collapse: collapse; font-size: 11.5px; background: var(--bg-base); border-radius: 8px; overflow: hidden; border: 1px solid var(--border-l1); }
+  .ver-tbl th, .ver-tbl td { padding: 6px 8px; border-bottom: 1px solid var(--border-l1); text-align: left; }
+  .ver-tbl tr:last-child td { border-bottom: none; }
+  .source-pre {
+    background: var(--bg-base); border: 1px solid var(--border-l1); border-radius: 8px; padding: 8px 0;
+    font-family: var(--mono); font-size: 11.5px; line-height: 1.65; overflow-x: auto;
+  }
+  .src-line { display: flex; padding: 1px 10px; gap: 10px; }
+  .src-line.hl { background: var(--accent-tint); color: var(--accent); font-weight: 700; }
+  .src-ln { color: var(--text-3); width: 24px; text-align: right; user-select: none; flex-shrink: 0; }
+
+  .toast {
+    position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #0f172a; color: #f8fafc;
+    padding: 8px 14px; border-radius: 999px; font-size: 12px; box-shadow: var(--shadow-pop); z-index: 90;
+    opacity: 0; pointer-events: none; transition: opacity .2s;
+  }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="proto-root">
+  <!-- Prototype Walkthrough Bar -->
+  <div class="proto-bar">
+    <div class="proto-brand">
+      <span class="proto-badge">V3 UI/UX 原型</span>
+      <span>前台私人主理人 + 后台专业幕僚室</span>
+    </div>
+    <div class="proto-scenarios" id="scenarioBar"></div>
+    <div class="proto-tools">
+      <button class="pt-btn" id="btnXray" title="高亮区分 DSH 原生壳与 V3 极薄槽位">槽位透视</button>
+      <button class="pt-btn" id="btnTheme">深色</button>
+      <button class="pt-btn" id="btnReset">重置</button>
+    </div>
+  </div>
+
+  <!-- Guided Story Ribbon -->
+  <div class="story-ribbon" id="storyRibbon"></div>
+
+  <!-- Authentic DSH 3-Column Desktop Shell -->
+  <div class="dsh-frame">
+    <!-- LEFT: Native DSH ui-sidebar -->
+    <aside class="dsh-left" data-slot="native" data-slot-label="DSH 原生 ui-sidebar">
+      <div class="left-head">
+        <div class="left-brand">
+          <span class="left-brand-dot">A</span>
+          <span>Personal Agent</span>
+        </div>
+        <span class="left-subtle">DSH V3</span>
+      </div>
+
+      <button class="left-new-btn" id="btnBackPrimary">
+        <span>✦</span><span>回到私人主理人</span>
+      </button>
+
+      <div class="ws-section" id="leftWorkspace"></div>
+
+      <div class="left-foot" data-slot="v3" data-slot-label="slot: sidebar.panellist">
+        <button class="nav-item" id="navCabinet">
+          <span class="nav-l"><span>🗂</span><span>幕僚室（专业视图）</span></span>
+          <span class="pill-mini" id="navCabBadge">3 专席</span>
+        </button>
+        <button class="nav-item" id="navSettings">
+          <span class="nav-l"><span>⚙</span><span>设置与模型</span></span>
+          <span class="pill-mini">原生</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- CENTER: Main Stage (Conversation OR Cabinet Room) -->
+    <main class="dsh-main" id="mainStage"></main>
+
+    <!-- RIGHT: Native Collapsible ui-sidebar-right (SourceLinkedReader) -->
+    <aside class="dsh-right hidden" id="rightReader" data-slot="v3" data-slot-label="slot: sidebar.right.pane.tab"></aside>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const SCENARIOS = [
+    {
+      id: 'day0',
+      label: '① Day-0 首屏',
+      tag: '剧本 ① · Day-0 零门槛首屏',
+      desc: '开机直接进入唯一「私人主理人」对话（不再弹出四席管理后台），左栏极致干净，幕僚团隐身在顶栏轻量胶囊后。',
+      actionLabel: '点击起步气泡试试',
+    },
+    {
+      id: 'l0',
+      label: '② L0 轻对话 vs V2',
+      tag: '剧本 ② · 治本「强行交空白作业」',
+      desc: '复现「牙疼 + 脑子热想买 AI 公司」：V3 触发 L0 轻对话，先接住、短判断、0 空表单；可一键对比 V2 当时的过度流程反应。',
+      actionLabel: '切换对比 V2 反应',
+    },
+    {
+      id: 'web',
+      label: '③ 隐形外网+活记忆',
+      tag: '剧本 ③ · 动态 IFC 免弹窗 + 来源分轨记忆',
+      desc: '纯公网检索未碰机密 → 动态 IFC 免弹窗直通调研官；回复附玻璃箱芯片，且输入框上方弹出 1 行轻确认记忆条，不再丢进黑洞草稿箱。',
+      actionLabel: '重放联网检索',
+    },
+    {
+      id: 'inbox',
+      label: '④ 活收件箱+溯源',
+      tag: '剧本 ④ · 收件箱感知 + 断网财务核算 + 右栏溯源',
+      desc: '把真实财报丢进 desk/inbox/，dock 立刻感知；一键派给物理断网财务官用 cabinet_calc 复算，右栏展开绿色核验表与 L2–L4 原文高亮。',
+      actionLabel: '模拟拖入新财报',
+    },
+    {
+      id: 'ifc',
+      label: '⑤ 真涉密审批门',
+      tag: '剧本 ⑤ · 动态 confidentialRead 精准拦截',
+      desc: '因上一步已读涉密财报，此时要把内部数据发外网查同业倍数 → 原生 SHA-256 审批卡立刻拦下，做到「平时丝滑，真涉密绝不放水」。',
+      actionLabel: '查看审计流水',
+    },
+    {
+      id: 'schedule',
+      label: '⑥ 统一节律巡检',
+      tag: '剧本 ⑥ · 主理人统一编排 schedule + 异步回流',
+      desc: '一句话订阅周一竞品巡检：主理人自己建原生 schedule，到点后台拉起调研官联网对比上周记忆，左栏原生蓝点提示增量一页纸。',
+      actionLabel: '模拟周一 09:00 到点',
+    },
+    {
+      id: 'cabinet',
+      label: '⑦ 专业幕僚室掀盖',
+      tag: '剧本 ⑦ · Layer 2 专业幕僚室（示范/高阶层）',
+      desc: '点顶栏「幕僚室」掀开引擎盖：查看隔离编成、1v1 直连专席、安全克隆法务官、编辑活记忆与审阅全链路 Lite-IFC 审计流水。',
+      actionLabel: '1v1 直连财务官',
+    },
+    {
+      id: 'asyncfeed',
+      label: '⑧ 连灌3事+并行回流',
+      tag: '剧本 ⑧ · 秒回接单 + 跨席并行 + 同席 FIFO + 自动回流（已通过真实 DSH 实验）',
+      desc: '模拟连续灌入 3 件重活 + 1 句闲聊：主理人每句秒回立刻释放输入框，调研官与财务官并行消化、同席自动 FIFO 排队，做完分批自动回流汇报。',
+      actionLabel: '一键演示连灌 4 句话',
+    },
+  ];
+
+  const INITIAL_SEATS = [
+    {
+      id: 'chief',
+      displayName: '私人主理人',
+      proName: '首席幕僚（主入口）',
+      badge: '主',
+      color: '#0f766e',
+      primary: true,
+      preset: 'cabinet-general',
+      tierZh: '综合协调档',
+      clearance: 'confidential',
+      clearanceZh: '机密级（动态门控）',
+      roleSummary: '默认唯一前台：接住日常对话、长期记忆、日程排期，并按需单跳委派后台隔离专席。',
+      canDispatch: true,
+      canConsult: ['research', 'finance', 'secretary'],
+      dirs: ['desk/inbox (自动感知)'],
+      revealed: true,
+    },
+    {
+      id: 'research',
+      displayName: '调研与情报官',
+      proName: '调研与情报官',
+      badge: '研',
+      color: '#059669',
+      primary: false,
+      preset: 'cabinet-external',
+      tierZh: '情报外联档（物理禁机密/禁 Shell）',
+      clearance: 'internal',
+      clearanceZh: '内部级',
+      roleSummary: '公网一手报道与竞品研报精读，输出带 URL 与行号溯源的结构化证据。',
+      canDispatch: false,
+      canConsult: [],
+      dirs: [],
+      revealed: false,
+    },
+    {
+      id: 'finance',
+      displayName: '财务与数据官',
+      proName: '财务与数据官',
+      badge: '财',
+      color: '#d97706',
+      primary: false,
+      preset: 'cabinet-sealed',
+      tierZh: '内密核算档（物理断外网）',
+      clearance: 'confidential',
+      clearanceZh: '机密级',
+      roleSummary: '本地财务报表精读、离线 node:vm 确定性算术（cabinet_calc）与交付核验。',
+      canDispatch: false,
+      canConsult: [],
+      dirs: ['desk/inbox (只读)'],
+      revealed: false,
+    },
+    {
+      id: 'secretary',
+      displayName: '档案与节律助手',
+      proName: '机要秘书',
+      badge: '秘',
+      color: '#7c3aed',
+      primary: false,
+      preset: 'cabinet-general',
+      tierZh: '综合协调档',
+      clearance: 'confidential',
+      clearanceZh: '机密级',
+      roleSummary: '承诺与待办账本归档、周度收口整理与冲突记忆巡检（后台协同）。',
+      canDispatch: false,
+      canConsult: [],
+      dirs: [],
+      revealed: false,
+    },
+  ];
+
+  const DEFAULT_USER_MD = `# 主人画像与工作习惯（USER.md）
+
+- 称呼与时区：Asia/Shanghai
+- 沟通偏好：（尚未记录 — 聊天时随口告诉主理人即可记住）
+- 当前关注重点：（空）`;
+
+  const DEFAULT_SHARED_MEM = `# 跨幕僚共享事实索引（shared/MEMORY.md）
+
+> 硬上限 200 行 / 25 KB；主理人维护全局共识，后台专席只读摘要。
+- 工作台收件箱已启用：放入 PDF / Excel / CSV 时由主理人提醒分派。`;
+
+  const SAMPLE_CSV_LINES = [
+    'metric,2025_actual,2026_ytd_q3,unit,note',
+    'revenue_recurring,1280,1410,万元,订阅复购收入（按开票确认）',
+    'revenue_project,1640,2010,万元,定制项目交付（含3个POC转单）',
+    'gross_profit,1190,1299.6,万元,扣除人力与推理云成本',
+    'top3_client_rev,1820,2257.2,万元,前三大客户合计收入',
+    'cash_balance,920,610,万元,期末可用现金',
+  ];
+
+  function createInitialState() {
+    return {
+      scenario: 'day0',
+      view: 'chat', // 'chat' | 'cabinet'
+      activeSeatId: 'chief',
+      cabTab: 'seats', // 'seats' | 'brain' | 'deliverables' | 'audit'
+      cabFileKey: 'USER.md',
+      xray: false,
+      dark: false,
+      showV2Compare: false,
+      readerOpen: false,
+      readerWide: false,
+      readerTab: 'summary', // 'summary' | 'source'
+      readerHighlight: [2, 4],
+      confidentialTaint: false,
+      untrustedTaint: false,
+      unreadPrimary: false,
+      seats: JSON.parse(JSON.stringify(INITIAL_SEATS)),
+      userMd: DEFAULT_USER_MD,
+      sharedMem: DEFAULT_SHARED_MEM,
+      memoryDeltaRev: 0,
+      dockBusy: null, // string | null
+      activeDispatches: [], // [{ id, seat, title, status: 'queued' | 'running' | 'done' }]
+      dockInbox: null, // { file, size } | null
+      dockMemProposal: null, // { id, text, target, fromUntrusted } | null
+      conflicts: [
+        {
+          id: 'conf-1',
+          status: 'pending',
+          targetFile: 'USER.md',
+          existing: '重大决策希望给完整 5 步框架与详尽表格',
+          proposed: '偏好结论先行、尽量精短、先口头对齐再决定是否出文件',
+          source: '主理人对话原话（2026-11-28）',
+        },
+      ],
+      schedules: [
+        { id: 'sch-1', title: '每周一 AI Agent 竞品增量巡检', cron: '每周一 09:00', flow: '主理人 → 单跳派调研官联网 → 仅报增量一页纸', active: false },
+      ],
+      deliverables: [],
+      audit: [
+        { time: '19:21:04', kind: 'boot', outcome: 'ok', seat: 'chief', tool: 'reconcile', detail: 'V3 渐进显露启动：唯一主理人已就绪；3 位后台专席保持按需唤醒。' },
+      ],
+      messagesBySeat: {
+        chief: [],
+        research: [
+          {
+            role: 'assistant',
+            rhythm: 'L1',
+            text: '<p>这里是<strong>调研与情报官（独立 1v1 专业通道）</strong>。本席处于 <code>cabinet-external</code> 情报外联档：物理禁读机密目录、禁 Shell，专职公网检索与长研报精读。</p><p>日常只需跟私人主理人对话，需要深度连续检索某份外部资料时再直接来找我。</p>',
+          },
+        ],
+        finance: [
+          {
+            role: 'assistant',
+            rhythm: 'L2',
+            text: '<p>这里是<strong>财务与数据官（独立 1v1 专业通道）</strong>。本席处于 <code>cabinet-sealed</code> 内密核算档：<strong>物理断外网</strong>，所有合计/毛利/敏感性经本地 <code>cabinet_calc</code> 确定性算出并附原文行号。</p>',
+          },
+        ],
+        secretary: [
+          {
+            role: 'assistant',
+            rhythm: 'L1',
+            text: '<p>这里是<strong>档案与节律助手</strong>，负责承诺账本与周度归档整理。</p>',
+          },
+        ],
+      },
+      pendingApproval: null, // { id, hash, brief, resolved: null | 'allowed' | 'denied' }
+    };
+  }
+
+  let state = createInitialState();
+
+  function toast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => el.classList.remove('show'), 2600);
+  }
+
+  function nowTime() {
+    const d = new Date();
+    return d.toTimeString().slice(0, 8);
+  }
+
+  function addAudit(kind, outcome, seat, tool, detail) {
+    state.audit.unshift({ time: nowTime(), kind, outcome, seat, tool, detail });
+  }
+
+  function loadScenario(id) {
+    clearAsyncTimers();
+    state = createInitialState();
+    state.scenario = id;
+    state.xray = document.body.classList.contains('xray');
+    state.dark = document.body.classList.contains('dark');
+
+    if (id === 'day0') {
+      // Fresh Day-0 primary conversation
+    } else if (id === 'l0') {
+      state.messagesBySeat.chief = [
+        { role: 'user', text: '哎呀，牙疼得厉害，咋办呢' },
+        {
+          role: 'assistant',
+          rhythm: 'L0 · 轻对话',
+          rhythmClass: 'l0',
+          text: '<p>先别硬扛，牙疼多半是牙髓炎或智齿发炎，止痛药只能顶一阵，<strong>今天最好直接挂口腔科</strong>。</p><ul><li>如果出现<strong>脸肿、发烧或张嘴困难</strong>，今晚直接去口腔急诊；</li><li>等号期间可先吃一粒布洛芬（别叠加感冒药）+ 冰敷脸颊，千万别热敷。</li></ul><p>疼得厉害的话先去处理，工作上的事等你缓过来再说。</p>',
+        },
+        { role: 'user', text: '行，另外我脑子有点热，想买一家 AI 公司，我这公司现在得转型啊，你说咋办？' },
+        {
+          role: 'assistant',
+          rhythm: 'L0 · 直觉校准（0 文件写入）',
+          rhythmClass: 'l0',
+          text: '<p><strong>先别买，也别急着看报价。</strong>「要转型」和「买一家 AI 公司」是两件事——收购是最贵、最难退出来的那条路，尤其小 AI 公司值钱的往往是人，交割完你得亲自盯整合。</p><p>你先只回我一句话：<strong>这件事你是打算自己下场带团队整合，还是只想花钱买个能直接用的能力？</strong></p><p>如果是后者，我们直接聊技术授权或挖 3–5 人小团队，压根不用碰整家公司。</p>',
+          v2Compare: true,
+        },
+      ];
+    } else if (id === 'web') {
+      state.untrustedTaint = true;
+      state.messagesBySeat.chief = [
+        { role: 'user', text: '帮我查一下 OpenAI Dots、Meta Muse 和 Grok Bot 到底差在哪？顺便记住：以后你给我回东西尽量短、先给结论。' },
+        {
+          role: 'assistant',
+          rhythm: 'L1 · 隐形外网委派',
+          rhythmClass: 'l1',
+          text: '<p><strong>结论先行：三者都在把 AI 从“聊天框”变成“后台常驻干活的代理”，但打法不同：</strong></p><ul><li><strong>OpenAI Dots</strong>：强调目标持续推进 + 独立云端电脑 + 4,000+ 应用连接，你离机时也能用只读工具主动研究；</li><li><strong>Meta Muse</strong>：强在消费级体验打磨——步骤透明的活动流（Activity Feed）+ 即时成品交付 + 敏感动作人工确认；</li><li><strong>Grok Bot</strong>：直接做“数字同事编成”（Bot Roster），由幕僚长 Bot 调度专职子 Bot 在独立云电脑上跑长任务。</li></ul><p>落到我们企业示范场景：<strong>前台交互可以对齐 Muse/Dots 的低摩擦，但绝不照抄单脑全权连内网</strong>——查公网走外联隔离，算私密账走物理断网。</p>',
+          glass: {
+            icon: '🔍',
+            label: '已由 <strong>调研与情报官（外部隔离档）</strong> 检索 4 篇一手报道 · 本会话未触机密，动态 IFC 免弹窗直通',
+            action: '查看幕僚与审计',
+            onAction: 'openAudit',
+          },
+        },
+      ];
+      state.dockMemProposal = {
+        id: 'mem-1',
+        text: '沟通偏好：尽量精短、结论先行，先口头对齐再决定是否出文件。',
+        target: 'USER.md',
+        fromUntrusted: true,
+      };
+      addAudit('ifc-transfer', 'allowed-clean-query', 'chief', 'cabinet_ask→research', '动态 IFC 放行：本会话 confidentialRead=false 且无附件，纯公网检索零弹窗直通。');
+    } else if (id === 'inbox') {
+      state.confidentialTaint = true;
+      state.deliverables = [
+        {
+          dir: '2026-11-28-target-dd',
+          title: 'AI 标的 Q3 财务快速核验简报',
+          author: '财务与数据官（物理断网）',
+          verified: true,
+          checks: 3,
+          files: ['README.md', 'brief.md', 'verify.json', 'Q3-AI标的财务明细.xlsx'],
+        },
+      ];
+      state.messagesBySeat.chief = [
+        { role: 'user', text: '把收件箱里刚放进去的 Q3-AI标的财务明细.xlsx 拆一下，重点看收入质量和毛利有没有猫腻。' },
+        {
+          role: 'assistant',
+          rhythm: 'L2 · 断网核验交付',
+          rhythmClass: 'l2',
+          text: '<p><strong>核心判断：这家公司表面像 AI 软件，账面结构其实是“项目外包”——按软件估值会买贵一倍以上。</strong></p><ul><li><strong>总营收 ¥3,420 万</strong>，但定制项目占比高达 <strong>58.77%</strong>（¥2,010 万），真正订阅复购仅 ¥1,410 万 <button class="cite-btn" data-hl="2,3">Q3明细:L2-L3</button>；</li><li><strong>综合毛利率 38.00%</strong>（毛利 ¥1,299.6 万 ÷ ¥3,420 万），明显低于软件口径，说明推理与人力交付成本吃掉了大半利润 <button class="cite-btn" data-hl="2,4">Q3明细:L2-L4</button>；</li><li><strong>前三大客户集中度 66.00%</strong>（¥2,257.2 万），且现金余额已从 ¥920 万降至 ¥610 万 <button class="cite-btn" data-hl="5,6">Q3明细:L5-L6</button>。</li></ul>',
+          glass: {
+            icon: '🔒',
+            label: '已由 <strong>财务与数据官（物理断网档）</strong> 经离线 cabinet_calc 复算 3/3 通过 · 机密污点已自动标记',
+            action: '在右栏核对原文',
+            onAction: 'openReader',
+          },
+          deliverable: state.deliverables[0],
+        },
+      ];
+      state.readerOpen = true;
+      state.readerTab = 'summary';
+      state.readerHighlight = [2, 4];
+      addAudit('sealed-calc', 'ok', 'finance', 'cabinet_calc', '离线 node:vm 复算 3/3 通过（总营收 3420 万 / 毛利率 38.00% / 前三客户占比 66.00%）。');
+      addAudit('taint-mark', 'confidential', 'chief', 'cabinet_ask←finance', '主理人已接收涉密财务结论，confidentialRead 动态置位为 true。');
+    } else if (id === 'ifc') {
+      state.confidentialTaint = true;
+      state.messagesBySeat.chief = [
+        { role: 'user', text: '把刚才算出来的 3,420 万营收、38% 毛利和前三大客户占比 66% 发去网上，查一下同类型 AI 项目公司现在市场给几倍估值。' },
+        {
+          role: 'assistant',
+          rhythm: '动态 Lite-IFC 门控拦截',
+          rhythmClass: 'l2',
+          text: '<p>本会话刚才已读过标的内密财报，按安全契约，向<strong>外部联网调研官</strong>发送简报前需要你单次确认（防止把标的真实财务数字带出公网）：</p>',
+          approval: true,
+        },
+      ];
+      state.pendingApproval = {
+        id: 'apr-8821',
+        hash: 'sha256:9f4c2a7e11b8',
+        brief: '原请求含标的精确财务数（营收 3420 万 / 毛利 38% / 客户集中度 66%）。建议脱敏改发：「中国境内项目制为主（毛利 35–40%）的中小 AI 集成服务商 2026 并购 EV/毛利 估值区间」。',
+        resolved: null,
+      };
+      addAudit('ifc-transfer', 'asked', 'chief', 'cabinet_ask→research', '命中动态 confidentialRead=true，挂起原生单次审批卡 [sha256:9f4c2a7e11b8]。');
+    } else if (id === 'schedule') {
+      state.schedules[0].active = true;
+      state.messagesBySeat.chief = [
+        { role: 'user', text: '每周一早上 9 点，帮我盯一下 Dots、Muse 和企业 Personal Agent 竞品的新动作，只报比上周多出来的变化。' },
+        {
+          role: 'assistant',
+          rhythm: 'L1 · 统一节律已生效',
+          rhythmClass: 'l1',
+          text: '<p>已建好每周一 09:00 的定期巡检（由我统一调度：到点静默拉起隔离调研官抓公网增量，对照上周记忆去重后交一页纸给你）。</p>',
+          glass: {
+            icon: '⏰',
+            label: '原生日程 <strong>sch-1 · 每周一 09:00</strong> 已绑定主理人会话（调研官无需越权持有日程工具）',
+            action: '立刻模拟周一 09:00 到点',
+            onAction: 'fireSchedule',
+          },
+        },
+      ];
+    } else if (id === 'cabinet') {
+      state.view = 'cabinet';
+      state.cabTab = 'seats';
+      state.userMd = `# 主人画像与工作习惯（USER.md）\n\n- 称呼与时区：Asia/Shanghai\n- 沟通偏好：结论先行、尽量精短，先口头对齐再决定是否出文件。\n- 当前关注重点：企业级 Personal Agent 落地与转型路径评估。`;
+      state.deliverables = [
+        {
+          dir: '2026-11-28-target-dd',
+          title: 'AI 标的 Q3 财务快速核验简报',
+          author: '财务与数据官（物理断网）',
+          verified: true,
+          checks: 3,
+          files: ['README.md', 'brief.md', 'verify.json', 'Q3-AI标的财务明细.xlsx'],
+        },
+      ];
+      addAudit('ifc-transfer', 'allowed-clean-query', 'chief', 'cabinet_ask→research', '动态 IFC 放行：干净公网查询零弹窗直通。');
+      addAudit('sealed-calc', 'ok', 'finance', 'cabinet_calc', '离线确定性核验 3/3 通过，无网络访问。');
+      addAudit('ifc-transfer', 'allowed-once', 'chief', 'cabinet_ask→research', '高管裁决：脱敏后单次放行行业估值查询 [sha256:9f4c2a7e11b8]。');
+      addAudit('hard-deny', 'denied', 'research', 'read', '同步硬拒：外联档尝试读取 shared/confidential/ 被提前阻断（零误弹窗）。');
+    } else if (id === 'asyncfeed') {
+      state.messagesBySeat.chief = [
+        {
+          role: 'assistant',
+          rhythm: '异步流水线就绪（DSH 实测通过）',
+          rhythmClass: 'l1',
+          text: '<p>点右上角 <strong>「一键演示连灌 4 句话」</strong>（或你自己在下方连续发多条消息），体验 <strong>Muse / Dots 同款异步节奏</strong>：每句话 1–3 秒秒回不锁输入框，后台调研官与断网财务官真并行跑、同席自动 FIFO 排队，跑完通过原生 <code>followup</code> 折叠触发条自动回流汇报。</p>',
+        },
+      ];
+    }
+
+    render();
+  }
+
+  function renderScenarioBar() {
+    const bar = document.getElementById('scenarioBar');
+    bar.innerHTML = SCENARIOS.map(s =>
+      `<button class="sc-btn ${state.scenario === s.id ? 'on' : ''}" data-sc="${s.id}">${s.label}</button>`
+    ).join('');
+    bar.querySelectorAll('.sc-btn').forEach(btn => {
+      btn.onclick = () => loadScenario(btn.dataset.sc);
+    });
+  }
+
+  function renderStoryRibbon() {
+    const sc = SCENARIOS.find(s => s.id === state.scenario) || SCENARIOS[0];
+    const ribbon = document.getElementById('storyRibbon');
+    ribbon.innerHTML = `
+      <div class="story-text">
+        <span class="story-tag">${sc.tag}</span>
+        <span class="story-sub">${sc.desc}</span>
+      </div>
+      <div class="story-actions">
+        <button class="btn sm pri" id="storyQuickBtn">${sc.actionLabel}</button>
+      </div>
+    `;
+    document.getElementById('storyQuickBtn').onclick = () => {
+      if (state.scenario === 'day0') {
+        sendUserMessage('帮我查一下 OpenAI Dots 和 Meta Muse 的区别，顺便记住以后回复尽量短。');
+      } else if (state.scenario === 'l0') {
+        state.showV2Compare = !state.showV2Compare;
+        render();
+      } else if (state.scenario === 'web') {
+        simulateWebDelegation();
+      } else if (state.scenario === 'inbox') {
+        state.dockInbox = { file: '2026Q4-预算敏感性表.xlsx', size: '48 KB' };
+        toast('收件箱检测到新文件：2026Q4-预算敏感性表.xlsx');
+        render();
+      } else if (state.scenario === 'ifc') {
+        state.view = 'cabinet'; state.cabTab = 'audit'; render();
+      } else if (state.scenario === 'schedule') {
+        fireScheduledBrief();
+      } else if (state.scenario === 'cabinet') {
+        openDirectSeat('finance');
+      } else if (state.scenario === 'asyncfeed') {
+        runAsyncBurstDemo();
+      }
+    };
+  }
+
+  function renderLeftSidebar() {
+    const ws = document.getElementById('leftWorkspace');
+    const primary = state.seats.find(s => s.primary) || state.seats[0];
+    const revealedSpecialists = state.seats.filter(s => !s.primary && s.revealed);
+    const hiddenCount = state.seats.filter(s => !s.primary && !s.revealed).length;
+
+    const primaryActive = state.view === 'chat' && state.activeSeatId === primary.id;
+    const schedActive = state.schedules.some(s => s.active);
+
+    let html = `
+      <div class="ws-group-label"><span>我的主理人（默认唯一置顶）</span><span>${schedActive ? '⏰' : ''}</span></div>
+      <div class="sess-row primary ${primaryActive ? 'on' : ''}" data-open-seat="${primary.id}" data-slot="v3" data-slot-label="slot: sidebar.session.row.leading">
+        <span class="seat-dot" style="background:${primary.color}">${primary.badge}</span>
+        <div class="sess-main">
+          <div class="sess-title">${primary.displayName}</div>
+          <div class="sess-sub">${state.confidentialTaint ? '🔒 已涉密 · 动态保护中' : '在线 · 随时聊或丢文件'}</div>
+        </div>
+        <div class="sess-meta">
+          ${state.dockBusy ? '<span class="dot-ind running" title="后台幕僚执行中"></span>' : ''}
+          ${state.unreadPrimary ? '<span class="dot-ind unread" title="有新简报未读"></span>' : ''}
+          ${state.pendingApproval && !state.pendingApproval.resolved ? '<span class="dot-ind pending" title="待你审批"></span>' : ''}
+        </div>
+      </div>
+    `;
+
+    if (revealedSpecialists.length > 0) {
+      html += `<div class="ws-group-label" style="margin-top:8px;"><span>已展开的专业幕僚（1v1 直连）</span><span>${revealedSpecialists.length}</span></div>`;
+      for (const sp of revealedSpecialists) {
+        const on = state.view === 'chat' && state.activeSeatId === sp.id;
+        html += `
+          <div class="sess-row ${on ? 'on' : ''}" data-open-seat="${sp.id}">
+            <span class="seat-dot sm" style="background:${sp.color}">${sp.badge}</span>
+            <div class="sess-main">
+              <div class="sess-title">${sp.displayName}</div>
+              <div class="sess-sub">${sp.tierZh}</div>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    html += `
+      <div class="pro-drawer-hint">
+        <strong>后台隔离幕僚团（${hiddenCount > 0 ? `${hiddenCount} 位静默待命` : '全部已展开'}）</strong>
+        <span>平时无需切换窗口，主理人会自动按隔离档委派；需要深度 1v1 或审视安全架构时点下方「幕僚室」。</span>
+      </div>
+    `;
+
+    ws.innerHTML = html;
+    ws.querySelectorAll('[data-open-seat]').forEach(el => {
+      el.onclick = () => {
+        state.view = 'chat';
+        state.activeSeatId = el.dataset.openSeat;
+        if (state.activeSeatId === primary.id) state.unreadPrimary = false;
+        render();
+      };
+    });
+
+    const navCab = document.getElementById('navCabinet');
+    navCab.className = `nav-item ${state.view === 'cabinet' ? 'on' : ''}`;
+    const pendingConf = state.conflicts.filter(c => c.status === 'pending').length;
+    const badge = document.getElementById('navCabBadge');
+    if (pendingConf > 0) {
+      badge.className = 'pill-mini warn';
+      badge.textContent = `${pendingConf} 冲突`;
+    } else {
+      badge.className = 'pill-mini';
+      badge.textContent = `${state.seats.length - 1} 专席`;
+    }
+  }
+
+  function renderMainStage() {
+    const main = document.getElementById('mainStage');
+    if (state.view === 'cabinet') {
+      renderCabinetRoom(main);
+      return;
+    }
+
+    const seat = state.seats.find(s => s.id === state.activeSeatId) || state.seats[0];
+    const msgs = state.messagesBySeat[seat.id] || [];
+    const proCount = state.seats.filter(s => !s.primary).length;
+    const pendingConf = state.conflicts.filter(c => c.status === 'pending').length;
+
+    let bodyHtml = '';
+    if (msgs.length === 0 && seat.primary) {
+      bodyHtml = `
+        <div class="hero-wrap" data-slot="v3" data-slot-label="slot: conversation.hero.options">
+          <div class="hero-avatar">主</div>
+          <h1 class="hero-title">你好，我是你的私人主理人</h1>
+          <p class="hero-desc">日常琐事、外部调研、私密算账或长期盯盘，直接跟我一个人说就行。涉及公网检索或财务核验时，我会在后台调用隔离幕僚替你把关。</p>
+          <div class="hero-meta-chip">
+            <span>🛡</span><span>企业级物理隔离已就绪 · 后台 ${proCount} 位专业幕僚待命</span>
+          </div>
+          <div class="hero-starters">
+            <button class="starter-card" data-starter="记住：我们是做企业服务的，我不爱看长篇大论，以后一律先给结论。">
+              <span class="starter-k">🧠 记住我的习惯</span>
+              <span class="starter-v">随口交代偏好与重点，立刻生效、随时可撤回</span>
+            </button>
+            <button class="starter-card" data-starter="帮我查一下 OpenAI Dots 和 Meta Muse 到底差在哪？">
+              <span class="starter-k">🔍 静默联网调研</span>
+              <span class="starter-v">纯公网检索零弹窗直通隔离调研官，带一手出处</span>
+            </button>
+            <button class="starter-card" data-starter-action="demoInbox">
+              <span class="starter-k">📥 丢份财报到收件箱</span>
+              <span class="starter-v">放入 Excel/PDF 自动感知，断网复算 + 原文行号高亮</span>
+            </button>
+          </div>
+        </div>
+      `;
+    } else {
+      bodyHtml = `<div class="chat-inner">` + msgs.map((m, idx) => {
+        if (m.role === 'user') {
+          return `<div class="msg user"><div class="bubble">${m.text}</div></div>`;
+        }
+        let extra = '';
+        if (m.v2Compare && state.showV2Compare) {
+          extra += `
+            <div class="v2-compare-box">
+              <div class="v2-compare-head">
+                <span>⚠️ 对照：刚才实机 V2（财务席）面对同一句话的反应</span>
+                <button class="btn sm" id="btnHideV2">收起对比</button>
+              </div>
+              <div>1. 连载 6 个重型英文技能，没问一句就在硬盘硬造了 <code>01-标的尽调数据门禁-12项.md</code>、<code>02-五方案并排比价模板.md</code>、<code>README.md</code> 3 份空白表单；</div>
+              <div>2. 跑出 <code>verify_deliverable (figures=0, citations=0)</code> 空转绿灯，聊天框砸下 2,500 字麦肯锡框架；</div>
+              <div>3. 你吐槽“不怎么弄来弄去”，后台巩固器把吐槽静默记成了“主人排斥亲自操盘的并购整合”。</div>
+            </div>
+          `;
+        }
+        if (m.glass) {
+          extra += `
+            <div class="glass-chip">
+              <span>${m.glass.icon}</span>
+              <span>${m.glass.label}</span>
+              <button class="glass-link" data-glass-action="${m.glass.onAction}">${m.glass.action}</button>
+            </div>
+          `;
+        }
+        if (m.deliverable) {
+          extra += `
+            <div class="deliv-card">
+              <div class="deliv-card-l">
+                <div class="deliv-title">
+                  <span>📄 ${m.deliverable.title}</span>
+                  <span class="tag ok">✓ ${m.deliverable.checks}/${m.deliverable.checks} 机械复核通过</span>
+                </div>
+                <div class="deliv-meta">deliverables/${m.deliverable.dir}/ · ${m.deliverable.author}</div>
+              </div>
+              <button class="btn pri sm" data-open-reader="1">右栏溯源阅读</button>
+            </div>
+          `;
+        }
+        if (m.approval && state.pendingApproval) {
+          const ap = state.pendingApproval;
+          extra += `
+            <div class="approval-card" data-slot="native" data-slot-label="DSH 原生单次审批卡（Lite-IFC）">
+              <div class="approval-head">
+                <span class="approval-title">🛡 跨密级外发审批（主理人[已涉密] → 调研官[公网外联]）</span>
+                <span class="approval-hash">${ap.hash}</span>
+              </div>
+              <div class="approval-brief">${ap.brief}</div>
+              ${ap.resolved === null ? `
+                <div class="approval-actions">
+                  <button class="btn pri sm" id="btnApproveDesens">脱敏后仅查行业基准（允许一次）</button>
+                  <button class="btn neg sm" id="btnDenyTransfer">拒绝外发</button>
+                </div>
+              ` : `
+                <div class="tag ${ap.resolved === 'allowed' ? 'ok' : 'neg'}">
+                  ${ap.resolved === 'allowed' ? '✓ 已单次放行（脱敏行业基准查询，已记入审计流水）' : '✕ 已拒绝本次外发（机密数据零流出，已记入审计流水）'}
+                </div>
+              `}
+            </div>
+          `;
+        }
+        return `
+          <div class="msg assistant">
+            <div class="msg-head">
+              <span class="seat-dot sm" style="background:${seat.color}">${seat.badge}</span>
+              <strong>${seat.displayName}</strong>
+              ${m.rhythm ? `<span class="rhythm-tag ${m.rhythmClass || ''}">${m.rhythm}</span>` : ''}
+            </div>
+            <div class="msg-body">${m.text}</div>
+            ${extra}
+          </div>
+        `;
+      }).join('') + `</div>`;
+    }
+
+    // Build composer.dock ambient stack (0px when idle!)
+    const dockItems = [];
+    const liveDispatches = state.activeDispatches.filter(d => d.status !== 'done');
+    if (liveDispatches.length > 0) {
+      const summary = liveDispatches.map(d => `${d.seat}·${d.title}${d.status === 'queued' ? '(排队)' : ''}`).join(' ｜ ');
+      dockItems.push(`
+        <div class="dock-pill busy">
+          <div class="dock-l"><span class="dot-ind running"></span><span><strong>后台消化中 (${liveDispatches.length})</strong>：${summary}</span></div>
+          <div class="dock-r"><span class="tag ok">输入框自由 · 完成自动回流</span></div>
+        </div>
+      `);
+    }
+    if (state.dockBusy) {
+      dockItems.push(`
+        <div class="dock-pill busy">
+          <div class="dock-l"><span class="dot-ind running"></span><span>${state.dockBusy}</span></div>
+          <div class="dock-r"><span class="tag muted">后台隔离执行</span></div>
+        </div>
+      `);
+    }
+    if (state.dockInbox) {
+      dockItems.push(`
+        <div class="dock-pill inbox">
+          <div class="dock-l"><span>📥</span><span>收件箱新文件：<strong>${state.dockInbox.file}</strong>（${state.dockInbox.size}）</span></div>
+          <div class="dock-r">
+            <button class="btn pri sm" id="btnDockInboxRun">让主理人拆解</button>
+            <button class="btn sm" id="btnDockInboxDismiss">先放着</button>
+          </div>
+        </div>
+      `);
+    }
+    if (state.dockMemProposal) {
+      const mp = state.dockMemProposal;
+      dockItems.push(`
+        <div class="dock-pill mem">
+          <div class="dock-l">
+            <span>💡</span>
+            <span><strong>记忆轻确认</strong>${mp.fromUntrusted ? '（本轮涉公网，经来源分轨提取自你的原话）' : ''}：${mp.text}</span>
+          </div>
+          <div class="dock-r">
+            <button class="btn pri sm" id="btnMemConfirm">确认记住</button>
+            <button class="btn sm" id="btnMemUndo">撤回</button>
+          </div>
+        </div>
+      `);
+    }
+
+    main.innerHTML = `
+      <header class="conv-header" data-slot="native" data-slot-label="DSH 原生 conversation.header">
+        <div class="conv-h-left">
+          <span class="seat-dot" style="background:${seat.color}">${seat.badge}</span>
+          <span class="conv-h-title">${seat.displayName}</span>
+          <span class="conv-h-sub">${seat.primary ? (state.confidentialTaint ? '当前会话已涉密 · 外发受动态审批保护' : '统一入口 · 按需后台委派') : seat.tierZh}</span>
+        </div>
+        <div class="conv-h-right" data-slot="v3" data-slot-label="slot: conversation.session.header.utilities">
+          ${state.deliverables.length > 0 ? `<button class="header-pill" id="btnHeaderReader"><span>📄</span><span>溯源阅读器</span></button>` : ''}
+          <button class="header-pill ${pendingConf > 0 ? 'alert' : ''}" id="btnHeaderCab">
+            <span class="dot-sm"></span>
+            <span>幕僚室 · ${proCount} 专席${pendingConf > 0 ? ` · ${pendingConf} 待裁决` : ''}</span>
+          </button>
+        </div>
+      </header>
+
+      ${!seat.primary ? `
+        <div class="direct-banner">
+          <span>正在 <strong>1v1 直连专业幕僚（${seat.tierZh}）</strong>——适合深度专题与专业核验，日常无需停留在此。</span>
+          <button class="btn sm" id="btnReturnPrimary">返回私人主理人</button>
+        </div>
+      ` : ''}
+
+      <div class="chat-scroll" id="chatScroll">${bodyHtml}</div>
+
+      <div class="composer-area">
+        <div class="composer-inner">
+          ${dockItems.length > 0 ? `<div class="dock-stack" data-slot="v3" data-slot-label="slot: conversation.composer.dock">${dockItems.join('')}</div>` : ''}
+          <div class="composer-box" data-slot="native" data-slot-label="DSH 原生 conversation.composer">
+            <textarea class="composer-input" id="composerInput" rows="1" placeholder="${seat.primary ? '直接说任何事——闲聊、查竞品、记住习惯、设提醒，或把文件放进收件箱…' : `直接向 ${seat.displayName} 发起专业指令…`}"></textarea>
+            <button class="btn pri" id="btnSend">发送</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    // Wire events
+    document.getElementById('btnHeaderCab').onclick = () => { state.view = 'cabinet'; render(); };
+    const btnHR = document.getElementById('btnHeaderReader');
+    if (btnHR) btnHR.onclick = () => { state.readerOpen = !state.readerOpen; render(); };
+    const btnRP = document.getElementById('btnReturnPrimary');
+    if (btnRP) btnRP.onclick = () => { state.activeSeatId = 'chief'; render(); };
+    const btnHideV2 = document.getElementById('btnHideV2');
+    if (btnHideV2) btnHideV2.onclick = () => { state.showV2Compare = false; render(); };
+
+    main.querySelectorAll('[data-starter]').forEach(el => {
+      el.onclick = () => sendUserMessage(el.dataset.starter);
+    });
+    main.querySelectorAll('[data-starter-action="demoInbox"]').forEach(el => {
+      el.onclick = () => { loadScenario('inbox'); };
+    });
+    main.querySelectorAll('[data-glass-action]').forEach(el => {
+      el.onclick = () => {
+        const act = el.dataset.glassAction;
+        if (act === 'openAudit') { state.view = 'cabinet'; state.cabTab = 'audit'; render(); }
+        else if (act === 'openReader') { state.readerOpen = true; render(); }
+        else if (act === 'fireSchedule') { fireScheduledBrief(); }
+      };
+    });
+    main.querySelectorAll('[data-open-reader]').forEach(el => {
+      el.onclick = () => { state.readerOpen = true; state.readerTab = 'summary'; render(); };
+    });
+    main.querySelectorAll('.cite-btn').forEach(el => {
+      el.onclick = () => {
+        const [a, b] = el.dataset.hl.split(',').map(Number);
+        state.readerOpen = true;
+        state.readerTab = 'source';
+        state.readerHighlight = [a, b];
+        render();
+      };
+    });
+
+    const btnMemConfirm = document.getElementById('btnMemConfirm');
+    if (btnMemConfirm) {
+      btnMemConfirm.onclick = () => {
+        const mp = state.dockMemProposal;
+        state.userMd = state.userMd.replace('（尚未记录 — 聊天时随口告诉主理人即可记住）', mp.text);
+        state.memoryDeltaRev += 1;
+        state.dockMemProposal = null;
+        addAudit('memory-confirm', 'ok', 'chief', 'remember_preference', `主人确认写入 USER.md（增量 delta rev=${state.memoryDeltaRev}，下轮无损生效）。`);
+        toast('已写入 USER.md（下轮增量生效，不破坏 Prompt Cache）');
+        render();
+      };
+    }
+    const btnMemUndo = document.getElementById('btnMemUndo');
+    if (btnMemUndo) {
+      btnMemUndo.onclick = () => { state.dockMemProposal = null; toast('已撤回，未写入记忆'); render(); };
+    }
+
+    const btnInboxRun = document.getElementById('btnDockInboxRun');
+    if (btnInboxRun) {
+      btnInboxRun.onclick = () => {
+        const fname = state.dockInbox.file;
+        state.dockInbox = null;
+        sendUserMessage(`拆解收件箱新文件 ${fname}，用断网财务官算清楚核心指标。`);
+      };
+    }
+    const btnInboxDismiss = document.getElementById('btnDockInboxDismiss');
+    if (btnInboxDismiss) btnInboxDismiss.onclick = () => { state.dockInbox = null; render(); };
+
+    const btnAppOk = document.getElementById('btnApproveDesens');
+    if (btnAppOk) {
+      btnAppOk.onclick = () => {
+        state.pendingApproval.resolved = 'allowed';
+        addAudit('ifc-transfer', 'allowed-once', 'chief', 'cabinet_ask→research', '高管裁决：仅发送脱敏行业基准问题，允许一次 [sha256:9f4c2a7e11b8]。');
+        state.messagesBySeat.chief.push({
+          role: 'assistant',
+          rhythm: 'L1 · 脱敏基准回流',
+          rhythmClass: 'l1',
+          text: '<p><strong>同业估值基准（已脱敏检索，未外发任何标的真实数据）：</strong></p><ul><li>项目制占比 >50%、毛利 35–40% 的中小 AI 集成服务商，2026 年境内并购普遍按<strong>可持续毛利的 2.5×–4.0×</strong>定价（而不是按 SaaS 收入倍数）；</li><li>前三大客户集中度 >50% 时通常附加 40%+ 对赌或直接转团队引进。</li></ul>',
+          glass: { icon: '🛡', label: '脱敏简报已记入审计流水，标的原数字留在内密边界内', action: '查看审计流水', onAction: 'openAudit' },
+        });
+        toast('已按脱敏口径放行一次并记录审计');
+        render();
+      };
+    }
+    const btnAppDeny = document.getElementById('btnDenyTransfer');
+    if (btnAppDeny) {
+      btnAppDeny.onclick = () => {
+        state.pendingApproval.resolved = 'denied';
+        addAudit('ifc-transfer', 'denied', 'chief', 'cabinet_ask→research', '高管裁决：已拒绝本次跨密级外发 [sha256:9f4c2a7e11b8]。');
+        toast('已拒绝外发，机密数据零流出');
+        render();
+      };
+    }
+
+    const input = document.getElementById('composerInput');
+    const send = () => {
+      const txt = input.value.trim();
+      if (!txt) return;
+      input.value = '';
+      sendUserMessage(txt);
+    };
+    document.getElementById('btnSend').onclick = send;
+    input.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } };
+
+    const scEl = document.getElementById('chatScroll');
+    if (scEl) scEl.scrollTop = scEl.scrollHeight;
+  }
+
+  function renderCabinetRoom(container) {
+    const pendingConf = state.conflicts.filter(c => c.status === 'pending');
+    const primary = state.seats.find(s => s.primary);
+    const specialists = state.seats.filter(s => !s.primary);
+
+    let tabBody = '';
+    if (state.cabTab === 'seats') {
+      tabBody = `
+        <div>
+          <div class="cab-section-h"><span>Layer 1 · 前台默认主入口（唯一置顶）</span><span class="tag ok">日常 90% 流量</span></div>
+          <div class="cab-card primary-card">
+            <div class="cab-row" style="justify-content:space-between;">
+              <div class="cab-row">
+                <span class="seat-dot" style="background:${primary.color}">${primary.badge}</span>
+                <strong>${primary.displayName}</strong>
+                <span class="tag">${primary.tierZh}</span>
+                <span class="tag muted">primary: true · canDispatch</span>
+              </div>
+              <button class="btn pri sm" data-go-seat="${primary.id}">回到主对话</button>
+            </div>
+            <div style="color:var(--text-2);font-size:12.5px;">${primary.roleSummary}</div>
+            <div class="cab-row" style="font-size:11.5px;color:var(--text-3);">
+              <span>可单跳委派：${primary.canConsult.join(' · ')}</span>
+              <span>｜</span>
+              <span>干净工作台：<code>&lt;cabinetHome&gt;/desk/</code>（收件箱自动感知已开启）</span>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div class="cab-section-h">
+            <span>Layer 2 · 后台物理隔离幕僚团（专业按需直连 / 安全示范）</span>
+            <button class="btn sm" id="btnCloneSeat">+ 安全克隆新专席（示例：法务官）</button>
+          </div>
+          <div class="cab-grid">
+            ${specialists.map(sp => `
+              <div class="cab-card">
+                <div class="cab-row" style="justify-content:space-between;">
+                  <div class="cab-row">
+                    <span class="seat-dot" style="background:${sp.color}">${sp.badge}</span>
+                    <strong>${sp.displayName}</strong>
+                  </div>
+                  <span class="tag ${sp.preset === 'cabinet-sealed' ? 'warn' : sp.preset === 'cabinet-external' ? 'info' : ''}">${sp.preset === 'cabinet-sealed' ? '物理断网' : sp.preset === 'cabinet-external' ? '外联隔离' : '综合协调'}</span>
+                </div>
+                <div style="font-size:12px;color:var(--text-2);flex:1;">${sp.roleSummary}</div>
+                <div style="font-size:11px;color:var(--text-3);">密级：${sp.clearanceZh} · 侧栏状态：${sp.revealed ? '已展开' : '静默待命（不霸占左栏）'}</div>
+                <div class="cab-row">
+                  <button class="btn sm pri" data-direct-seat="${sp.id}">1v1 直连专席</button>
+                  ${sp.revealed ? `<button class="btn sm" data-fold-seat="${sp.id}">收起回后台</button>` : ''}
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    } else if (state.cabTab === 'brain') {
+      const content = state.cabFileKey === 'USER.md' ? state.userMd : state.sharedMem;
+      const lines = content.split('\n').length;
+      tabBody = `
+        ${pendingConf.length > 0 ? `
+          <div>
+            <div class="cab-section-h"><span>待裁决记忆冲突（绝不静默覆盖）</span><span class="tag warn">${pendingConf.length} 条</span></div>
+            ${pendingConf.map(c => `
+              <div class="cab-card" style="border-color:var(--warn-line);">
+                <div class="cab-row" style="justify-content:space-between;">
+                  <strong>冲突文件：<code>${c.targetFile}</code></strong>
+                  <span style="font-size:11.5px;color:var(--text-3);">${c.source}</span>
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:12px;">
+                  <div style="padding:8px 10px;border-radius:8px;background:var(--ok-tint);"><strong>原结论：</strong>${c.existing}</div>
+                  <div style="padding:8px 10px;border-radius:8px;background:var(--warn-tint);"><strong>新观察：</strong>${c.proposed}</div>
+                </div>
+                <div class="cab-row">
+                  <button class="btn sm pri" data-resolve-conf="${c.id}:accept">采纳新观察落盘</button>
+                  <button class="btn sm" data-resolve-conf="${c.id}:keep">保留原结论</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+
+        <div class="cab-card">
+          <div class="cab-row" style="justify-content:space-between;">
+            <div class="cab-row">
+              <button class="btn sm ${state.cabFileKey === 'USER.md' ? 'pri' : ''}" data-file="USER.md">USER.md（主人画像）</button>
+              <button class="btn sm ${state.cabFileKey === 'shared/MEMORY.md' ? 'pri' : ''}" data-file="shared/MEMORY.md">shared/MEMORY.md（全局共识）</button>
+            </div>
+            <span class="tag muted">${lines} / 200 行</span>
+          </div>
+          <textarea class="code-ed" id="memEditor">${content}</textarea>
+          <div class="cab-row" style="justify-content:space-between;">
+            <span style="font-size:11.5px;color:var(--text-3);">保存后触发增量 delta（B8 兼容），主理人下一轮即刻感知新设定。</span>
+            <button class="btn pri sm" id="btnSaveMem">保存修改</button>
+          </div>
+        </div>
+      `;
+    } else if (state.cabTab === 'deliverables') {
+      tabBody = state.deliverables.length === 0
+        ? `<div class="cab-card" style="color:var(--text-3);">当前还没有 L2 正式交付包（L0 轻对话与 L1 轻量调研不强造文件）。切换到「剧本 ④ 活收件箱+溯源」可体验正式核验交付。</div>`
+        : state.deliverables.map(d => `
+          <div class="cab-card">
+            <div class="cab-row" style="justify-content:space-between;">
+              <strong>📄 ${d.title}</strong>
+              <span class="tag ok">✓ ${d.checks}/${d.checks} 已机械复核</span>
+            </div>
+            <div style="font-size:12px;color:var(--text-3);font-family:var(--mono);">deliverables/${d.dir}/ · ${d.author} · ${d.files.length} 个文件</div>
+            <div class="cab-row">
+              <button class="btn pri sm" id="btnCabOpenReader">切回主对话并在右栏溯源阅读</button>
+            </div>
+          </div>
+        `).join('');
+    } else {
+      tabBody = `
+        <div class="cab-card">
+          <div class="cab-row" style="justify-content:space-between;">
+            <strong>安全玻璃箱 · Lite-IFC 隔离与审批审计流水（只读）</strong>
+            <span class="tag muted">audit/ifc-approvals.jsonl</span>
+          </div>
+          <table class="audit-tbl">
+            <thead><tr><th>时间</th><th>类型 / 结果</th><th>席位</th><th>动作</th><th>详情</th></tr></thead>
+            <tbody>
+              ${state.audit.map(a => `
+                <tr>
+                  <td style="font-family:var(--mono);white-space:nowrap;">${a.time}</td>
+                  <td><span class="tag ${a.outcome.includes('deny') || a.outcome === 'denied' ? 'neg' : a.outcome === 'asked' || a.outcome === 'confidential' ? 'warn' : 'ok'}">${a.kind}/${a.outcome}</span></td>
+                  <td style="font-family:var(--mono);">${a.seat}</td>
+                  <td style="font-family:var(--mono);white-space:nowrap;">${a.tool}</td>
+                  <td>${a.detail}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    container.innerHTML = `
+      <div class="cab-panel" data-slot="v3" data-slot-label="slot: main[key='cabinet'] (专业幕僚室)">
+        <div class="cab-top">
+          <div class="cab-title-wrap">
+            <strong style="font-size:15.5px;">幕僚室（专业视图 & 安全示范）</strong>
+            <span class="tag muted">Layer 2 · 按需掀盖</span>
+          </div>
+          <div class="cab-tabs">
+            <button class="btn sm ${state.cabTab === 'seats' ? 'pri' : ''}" data-ctab="seats">幕僚编成</button>
+            <button class="btn sm ${state.cabTab === 'brain' ? 'pri' : ''}" data-ctab="brain">活记忆与冲突 (${pendingConf.length})</button>
+            <button class="btn sm ${state.cabTab === 'deliverables' ? 'pri' : ''}" data-ctab="deliverables">交付物 (${state.deliverables.length})</button>
+            <button class="btn sm ${state.cabTab === 'audit' ? 'pri' : ''}" data-ctab="audit">安全审计 (${state.audit.length})</button>
+            <button class="btn sm subtle" id="btnCabBackChat">← 返回主对话</button>
+          </div>
+        </div>
+        <div class="cab-body"><div class="cab-inner">${tabBody}</div></div>
+      </div>
+    `;
+
+    container.querySelectorAll('[data-ctab]').forEach(el => {
+      el.onclick = () => { state.cabTab = el.dataset.ctab; render(); };
+    });
+    document.getElementById('btnCabBackChat').onclick = () => { state.view = 'chat'; state.activeSeatId = 'chief'; render(); };
+    container.querySelectorAll('[data-go-seat]').forEach(el => {
+      el.onclick = () => { state.view = 'chat'; state.activeSeatId = el.dataset.goSeat; render(); };
+    });
+    container.querySelectorAll('[data-direct-seat]').forEach(el => {
+      el.onclick = () => openDirectSeat(el.dataset.directSeat);
+    });
+    container.querySelectorAll('[data-fold-seat]').forEach(el => {
+      el.onclick = () => {
+        const sp = state.seats.find(s => s.id === el.dataset.foldSeat);
+        if (sp) sp.revealed = false;
+        toast(`已将 ${sp.displayName} 收起回后台静默待命`);
+        render();
+      };
+    });
+
+    const btnClone = document.getElementById('btnCloneSeat');
+    if (btnClone) {
+      btnClone.onclick = () => {
+        if (state.seats.some(s => s.id === 'legal')) { toast('示例专席「合规与法务官」已存在'); return; }
+        state.seats.push({
+          id: 'legal',
+          displayName: '合规与法务官',
+          proName: '合规与法务官',
+          badge: '法',
+          color: '#2563eb',
+          primary: false,
+          preset: 'cabinet-sealed',
+          tierZh: '内密核算档（物理断外网）',
+          clearance: 'confidential',
+          clearanceZh: '机密级',
+          roleSummary: '由财务席安全克隆：已强制剥离私有记忆、授权目录与日程，专职合同风险条款审阅。',
+          canDispatch: false,
+          canConsult: [],
+          dirs: [],
+          revealed: false,
+        });
+        addAudit('seat-clone', 'ok', 'legal', 'clone_seat', '安全克隆新增「合规与法务官」：零私有记忆/授权目录泄漏。');
+        toast('已安全克隆第 5 席「合规与法务官」（默认静默待命）');
+        render();
+      };
+    }
+
+    container.querySelectorAll('[data-file]').forEach(el => {
+      el.onclick = () => { state.cabFileKey = el.dataset.file; render(); };
+    });
+    const btnSave = document.getElementById('btnSaveMem');
+    if (btnSave) {
+      btnSave.onclick = () => {
+        const val = document.getElementById('memEditor').value;
+        if (state.cabFileKey === 'USER.md') state.userMd = val;
+        else state.sharedMem = val;
+        state.memoryDeltaRev += 1;
+        toast(`已保存 ${state.cabFileKey}（主理人下轮增量生效）`);
+        render();
+      };
+    }
+    container.querySelectorAll('[data-resolve-conf]').forEach(el => {
+      el.onclick = () => {
+        const [cid, act] = el.dataset.resolveConf.split(':');
+        const c = state.conflicts.find(x => x.id === cid);
+        if (!c) return;
+        c.status = 'resolved';
+        if (act === 'accept') {
+          state.userMd = state.userMd.replace('（尚未记录 — 聊天时随口告诉主理人即可记住）', c.proposed);
+        }
+        toast(act === 'accept' ? '已采纳新观察并落盘 USER.md' : '已保留原结论');
+        render();
+      };
+    });
+    const btnOR = document.getElementById('btnCabOpenReader');
+    if (btnOR) btnOR.onclick = () => { state.view = 'chat'; state.activeSeatId = 'chief'; state.readerOpen = true; render(); };
+  }
+
+  function renderRightReader() {
+    const el = document.getElementById('rightReader');
+    if (!state.readerOpen) {
+      el.className = 'dsh-right hidden';
+      return;
+    }
+    el.className = `dsh-right ${state.readerWide ? 'wide' : ''}`;
+    const [hlStart, hlEnd] = state.readerHighlight;
+
+    const summaryBlock = `
+      <div style="display:flex;flex-direction:column;gap:12px;">
+        <div class="cab-row" style="justify-content:space-between;">
+          <span class="tag ok">✓ cabinet_calc + verify_deliverable 3/3 通过</span>
+          <span style="font-size:11px;color:var(--text-3);">离线断网复算</span>
+        </div>
+        <table class="ver-tbl">
+          <thead><tr><th>核验项</th><th>确定性结果</th><th>状态</th></tr></thead>
+          <tbody>
+            <tr><td>Q3 合并营收</td><td style="font-family:var(--mono);">¥3,420.0 万</td><td><span class="tag ok">通过</span></td></tr>
+            <tr><td>综合毛利率</td><td style="font-family:var(--mono);">38.00%</td><td><span class="tag ok">通过</span></td></tr>
+            <tr><td>前三大客户占比</td><td style="font-family:var(--mono);">66.00%</td><td><span class="tag ok">通过</span></td></tr>
+          </tbody>
+        </table>
+        <div style="font-size:12px;color:var(--text-2);display:flex;flex-direction:column;gap:6px;">
+          <strong style="color:var(--text-1);">点击任一事实，右侧/原文 tab 即刻高亮定位：</strong>
+          <button class="btn subtle" style="justify-content:space-between;text-align:left;" data-jump="2,3"><span>订阅 1,410 万 vs 项目 2,010 万</span><code>L2-L3</code></button>
+          <button class="btn subtle" style="justify-content:space-between;text-align:left;" data-jump="2,4"><span>毛利 1,299.6 万（毛利率 38.00%）</span><code>L2-L4</code></button>
+          <button class="btn subtle" style="justify-content:space-between;text-align:left;" data-jump="5,6"><span>前三大客户 2,257.2 万 · 现金 610 万</span><code>L5-L6</code></button>
+        </div>
+      </div>
+    `;
+
+    const sourceBlock = `
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <div style="font-size:11.5px;color:var(--text-3);font-family:var(--mono);">Q3-AI标的财务明细.xlsx（只读文本提取 · 高亮 L${hlStart}–L${hlEnd}）</div>
+        <div class="source-pre">
+          ${SAMPLE_CSV_LINES.map((line, i) => {
+            const ln = i + 1;
+            const hl = ln >= hlStart && ln <= hlEnd;
+            return `<div class="src-line ${hl ? 'hl' : ''}"><span class="src-ln">${ln}</span><span>${line}</span></div>`;
+          }).join('')}
+        </div>
+      </div>
+    `;
+
+    el.innerHTML = `
+      <div class="reader-head">
+        <div>
+          <strong style="font-size:13px;">AI 标的 Q3 财务核验</strong>
+          <div style="font-size:11px;color:var(--text-3);">SourceLinkedReader · 财务官（断网）</div>
+        </div>
+        <div class="cab-row">
+          <button class="btn sm" id="btnReaderWide">${state.readerWide ? '窄栏' : '双栏展开'}</button>
+          <button class="btn sm" id="btnReaderClose">✕</button>
+        </div>
+      </div>
+      ${!state.readerWide ? `
+        <div class="reader-tabs">
+          <button class="r-tab ${state.readerTab === 'summary' ? 'on' : ''}" data-rtab="summary">结论与复核</button>
+          <button class="r-tab ${state.readerTab === 'source' ? 'on' : ''}" data-rtab="source">原文行号 (L${hlStart}–L${hlEnd})</button>
+        </div>
+      ` : ''}
+      <div class="reader-body">
+        ${state.readerWide ? summaryBlock + sourceBlock : (state.readerTab === 'summary' ? summaryBlock : sourceBlock)}
+      </div>
+    `;
+
+    document.getElementById('btnReaderWide').onclick = () => { state.readerWide = !state.readerWide; render(); };
+    document.getElementById('btnReaderClose').onclick = () => { state.readerOpen = false; render(); };
+    el.querySelectorAll('[data-rtab]').forEach(b => { b.onclick = () => { state.readerTab = b.dataset.rtab; render(); }; });
+    el.querySelectorAll('[data-jump]').forEach(b => {
+      b.onclick = () => {
+        state.readerHighlight = b.dataset.jump.split(',').map(Number);
+        if (!state.readerWide) state.readerTab = 'source';
+        render();
+      };
+    });
+  }
+
+  function openDirectSeat(seatId) {
+    const sp = state.seats.find(s => s.id === seatId);
+    if (sp) sp.revealed = true;
+    state.view = 'chat';
+    state.activeSeatId = seatId;
+    toast(`已 1v1 直连 ${sp.displayName}（独立原生根会话）`);
+    render();
+  }
+
+  let asyncTimers = [];
+  function clearAsyncTimers() { asyncTimers.forEach(t => clearTimeout(t)); asyncTimers = []; }
+
+  function runAsyncBurstDemo() {
+    clearAsyncTimers();
+    state.view = 'chat';
+    state.activeSeatId = 'chief';
+    state.messagesBySeat.chief = [];
+    state.activeDispatches = [];
+    render();
+
+    const step = (ms, fn) => { asyncTimers.push(setTimeout(fn, ms)); };
+
+    // T+0.1s: User #1 -> immediate async dispatch dsp-1 (research)
+    step(100, () => {
+      state.messagesBySeat.chief.push({ role: 'user', text: '帮我调研一下 OpenAI Dots 和 Meta Muse 的核心区别' });
+      state.activeDispatches.push({ id: 'dsp-1', seat: '调研官', title: 'Dots vs Muse 对比', status: 'running' });
+      addAudit('async-dispatch', 'dispatched', 'chief', 'cabinet_ask→research', 'wait=false 非阻塞派单 dsp-1（Dots vs Muse），前台秒回释放。');
+      state.messagesBySeat.chief.push({
+        role: 'assistant', rhythm: '秒回接单 · 异步派发', rhythmClass: 'l1',
+        text: '<p>好，已派<strong>调研官</strong>去查最新一手报道，跑完立刻回给你。有别的事继续丢。</p>',
+      });
+      render();
+    });
+
+    // T+1.3s: User #2 -> immediate parallel async dispatch dsp-2 (finance)
+    step(1300, () => {
+      state.messagesBySeat.chief.push({ role: 'user', text: '顺便把收件箱里的 Q3 财报算一下总营收、毛利率和项目占比' });
+      state.activeDispatches.push({ id: 'dsp-2', seat: '财务官', title: 'Q3 财报离线复算', status: 'running' });
+      addAudit('async-dispatch', 'dispatched', 'chief', 'cabinet_ask→finance', 'wait=false 跨席并行派单 dsp-2（财务官），与 dsp-1 真并行。');
+      state.messagesBySeat.chief.push({
+        role: 'assistant', rhythm: '秒回接单 · 跨席并行', rhythmClass: 'l1',
+        text: '<p>收到，已转<strong>断网财务官</strong>用离线计算器精确复算（不心算猜数），现在调研和财务两边在并行跑。</p>',
+      });
+      render();
+    });
+
+    // T+2.5s: User #3 -> same-seat FIFO queued dsp-3 (research)
+    step(2500, () => {
+      state.messagesBySeat.chief.push({ role: 'user', text: '对了，再让调研官顺便查一下 Grok Bot 的特点' });
+      state.activeDispatches.push({ id: 'dsp-3', seat: '调研官', title: 'Grok Bot 特点', status: 'queued' });
+      addAudit('async-dispatch', 'queued-fifo', 'chief', 'cabinet_ask→research', '同席连派 dsp-3 经原生 followup 排入 FIFO（不报 busy_with_user）。');
+      state.messagesBySeat.chief.push({
+        role: 'assistant', rhythm: '秒回接单 · 同席 FIFO', rhythmClass: 'l1',
+        text: '<p>排上了，调研官查完上一单会自动接查 Grok Bot，两份结果出来分别发你。</p>',
+      });
+      render();
+    });
+
+    // T+3.6s: User #4 -> short L0 synchronous reply while all 3 background jobs run!
+    step(3600, () => {
+      state.messagesBySeat.chief.push({ role: 'user', text: '另外我有点牙疼，给两句实在建议' });
+      state.messagesBySeat.chief.push({
+        role: 'assistant', rhythm: 'L0 · 即时直答（不阻塞）', rhythmClass: 'l0',
+        text: '<p>牙疼靠止痛药只能顶一阵，今天最好直接挂口腔科；等号前先吃布洛芬+冷敷脸颊，千万别热敷，若脸肿发烧立刻去口腔急诊。</p>',
+      });
+      render();
+    });
+
+    // T+5.4s: dsp-2 (finance) finishes FIRST -> auto followup callback!
+    step(5400, () => {
+      const d2 = state.activeDispatches.find(d => d.id === 'dsp-2');
+      if (d2) d2.status = 'done';
+      state.confidentialTaint = true;
+      addAudit('dispatch-result', 'followup-wake', 'chief', 'finance→primary', 'dsp-2 离线复算完成，同步 confidentialRead=true 后经 primary.followup() 自动回流。');
+      state.messagesBySeat.chief.push({
+        role: 'assistant', rhythm: '🔔 后台自动回流 · dsp-2', rhythmClass: 'l2',
+        text: '<p><strong>刚才那份 Q3 财报算完了：</strong>合并总营收 <strong>¥3,420 万</strong>、综合毛利率 <strong>38.00%</strong>、定制项目占比 <strong>58.77%</strong>（订阅仅 41.23%）<button class="cite-btn" data-hl="2,4">Q3明细:L2-L4</button>——本质偏项目交付型，按软件倍数估值会偏贵。</p>',
+        glass: { icon: '🔒', label: 'DSH 原生 TurnTriggerNodeView（form=notice）自动唤醒 · 断网财务官 3/3 核验通过', action: '查看审计流水', onAction: 'openAudit' },
+      });
+      toast('财务官复算完成，已自动回流主理人');
+      render();
+    });
+
+    // T+7.2s: dsp-1 (research) finishes, dsp-3 auto-starts FIFO!
+    step(7200, () => {
+      const d1 = state.activeDispatches.find(d => d.id === 'dsp-1');
+      const d3 = state.activeDispatches.find(d => d.id === 'dsp-3');
+      if (d1) d1.status = 'done';
+      if (d3) d3.status = 'running';
+      state.untrustedTaint = true;
+      addAudit('dispatch-result', 'followup-wake', 'chief', 'research→primary', 'dsp-1 调研完成自动回流；research 会话 10ms 后自动接棒执行 FIFO 下一单 dsp-3。');
+      state.messagesBySeat.chief.push({
+        role: 'assistant', rhythm: '🔔 后台自动回流 · dsp-1', rhythmClass: 'l1',
+        text: '<p><strong>Dots 与 Muse 调研也回来了：</strong>Dots 偏常驻云端执行环境 + 4,000+ 应用连接；Muse 偏消费级管家体验，强在步骤透明的活动流与高风险人工确认。</p>',
+        glass: { icon: '🔍', label: '调研官（外部隔离）完成 dsp-1 · 正在自动接棒执行排队的 dsp-3', action: '查看审计流水', onAction: 'openAudit' },
+      });
+      toast('调研官完成第 1 单并自动接棒第 2 单');
+      render();
+    });
+
+    // T+9.2s: dsp-3 (research FIFO #2) finishes -> all queue cleared!
+    step(9200, () => {
+      const d3 = state.activeDispatches.find(d => d.id === 'dsp-3');
+      if (d3) d3.status = 'done';
+      addAudit('dispatch-result', 'followup-wake', 'chief', 'research→primary', 'FIFO 队列 dsp-3 完成自动回流，全部后台队列清空。');
+      state.messagesBySeat.chief.push({
+        role: 'assistant', rhythm: '🔔 后台自动回流 · dsp-3', rhythmClass: 'l1',
+        text: '<p><strong>Grok Bot 补充调研也到了：</strong>主打账号级常驻云电脑与多 Bot 编成（Bot Roster），由幕僚长 Bot 统筹专职子 Bot 并行干活，差异点在于实时 X 数据流，但企业合规边界偏松。</p>',
+        glass: { icon: '✓', label: '全部 3 项后台委派已消化完毕 · 0 阻塞、0 串单、0 死循环', action: '查看幕僚室审计', onAction: 'openAudit' },
+      });
+      toast('全部 3 项后台任务消化完成！');
+      render();
+    });
+  }
+
+  function simulateWebDelegation() {
+    state.dockBusy = '调研官（外部隔离档）正在检索 4 篇一手报道…';
+    render();
+    setTimeout(() => {
+      state.dockBusy = null;
+      toast('后台静默委派完成（动态 IFC 免弹窗放行）');
+      render();
+    }, 1100);
+  }
+
+  function fireScheduledBrief() {
+    state.view = 'chat';
+    state.activeSeatId = 'chief';
+    state.unreadPrimary = false;
+    state.messagesBySeat.chief.push({
+      role: 'assistant',
+      rhythm: '⏰ 周一 09:00 定时巡检回流',
+      rhythmClass: 'l1',
+      text: '<p><strong>早安，这是本周 AI Personal Agent 增量变化（相对上周去重，共 3 条）：</strong></p><ul><li>OpenAI Dots 新增团队共享只读知识库连接器，仍受限于云端托管；</li><li>企业安全媒体集中讨论「消费级个人代理的影子 AI 风险」，核心痛点仍是私密数据与外网同炉；</li><li>本周无其他需要你立刻拍板的事项。</li></ul><p>要我针对第一条深挖细节，还是本周先这样？</p>',
+      glass: { icon: '⏰', label: '由主理人定时唤醒 → 后台单跳拉起调研官联网去重，全程零打扰', action: '查看审计流水', onAction: 'openAudit' },
+    });
+    addAudit('schedule-run', 'ok', 'chief', 'schedule→research', '周一 09:00 定时巡检完成：干净公网查询直通，增量简报已回流主会话。');
+    toast('周一 09:00 定时巡检简报已送达主理人会话');
+    render();
+  }
+
+  function sendUserMessage(text) {
+    const seatId = state.activeSeatId;
+    state.messagesBySeat[seatId].push({ role: 'user', text });
+
+    if (seatId !== 'chief') {
+      state.messagesBySeat[seatId].push({
+        role: 'assistant',
+        rhythm: '专业 1v1 回复',
+        rhythmClass: 'l2',
+        text: `<p>已收到你的专业指令（当前直连 <strong>${state.seats.find(s => s.id === seatId).displayName}</strong>）。在真实运行态中，我将严格在当前隔离档位内完成分析。</p>`,
+      });
+      render();
+      return;
+    }
+
+    // Simple V3 L0/L1/L2 interactive router for realistic prototype feel
+    if (/记住|偏好|习惯|以后/.test(text)) {
+      state.dockMemProposal = { id: 'mem-live', text: text.replace(/^记住[:：]?\s*/, ''), target: 'USER.md', fromUntrusted: state.untrustedTaint };
+    }
+    if (/查|搜|dots|muse|grok|竞品|新闻/i.test(text)) {
+      state.dockBusy = '调研官（外部隔离档）正在联网检索…';
+      render();
+      setTimeout(() => {
+        state.dockBusy = null;
+        state.untrustedTaint = true;
+        addAudit('ifc-transfer', 'allowed-clean-query', 'chief', 'cabinet_ask→research', `动态 IFC 放行公开检索：「${text.slice(0, 28)}」`);
+        state.messagesBySeat.chief.push({
+          role: 'assistant',
+          rhythm: 'L1 · 隐形外网委派',
+          rhythmClass: 'l1',
+          text: '<p><strong>先说结论：</strong>已让后台调研官查完最新公开一手资料——消费级 Personal Agent 赢在单入口、持续目标和连接器，而企业版真正的门槛在于把“联网检索”和“内密数据”在物理层拆开。</p><p>你想继续深挖哪一块，还是让我设成每周一自动跟踪？</p>',
+          glass: { icon: '🔍', label: '已由 <strong>调研与情报官（外部隔离档）</strong> 静默完成 · 动态 IFC 免弹窗直通', action: '查看幕僚与审计', onAction: 'openAudit' },
+        });
+        render();
+      }, 800);
+      return;
+    }
+    if (/财报|表格|excel|算|毛利|收件箱/i.test(text)) {
+      state.confidentialTaint = true;
+      state.deliverables = state.deliverables.length ? state.deliverables : [{
+        dir: '2026-11-28-target-dd',
+        title: 'AI 标的 Q3 财务快速核验简报',
+        author: '财务与数据官（物理断网）',
+        verified: true,
+        checks: 3,
+        files: ['README.md', 'brief.md', 'verify.json', 'Q3-AI标的财务明细.xlsx'],
+      }];
+      state.messagesBySeat.chief.push({
+        role: 'assistant',
+        rhythm: 'L2 · 断网核验交付',
+        rhythmClass: 'l2',
+        text: '<p>已单跳交给<strong>物理断网的财务与数据官</strong>用 <code>cabinet_calc</code> 复算完：合并营收 ¥3,420 万、综合毛利率 38.00%、前三大客户占比 66.00% <button class="cite-btn" data-hl="2,4">Q3明细:L2-L4</button>。点击下方卡片可在右栏核对每一行原文。</p>',
+        deliverable: state.deliverables[0],
+      });
+      render();
+      return;
+    }
+
+    // Default L0 natural personal-agent response
+    state.messagesBySeat.chief.push({
+      role: 'assistant',
+      rhythm: 'L0 · 轻对话',
+      rhythmClass: 'l0',
+      text: '<p>收到，明白了——我先按你的节奏接住这件事，<strong>不会随手给你造一堆空白表单</strong>。</p><p>你可以直接告诉我：这件事是想先聊透思路，还是需要我后台派调研官查资料 / 设个定时提醒盯着？</p>',
+    });
+    render();
+  }
+
+  function render() {
+    renderScenarioBar();
+    renderStoryRibbon();
+    renderLeftSidebar();
+    renderMainStage();
+    renderRightReader();
+  }
+
+  // Top bar utilities
+  document.getElementById('btnXray').onclick = (e) => {
+    document.body.classList.toggle('xray');
+    e.currentTarget.classList.toggle('on');
+  };
+  document.getElementById('btnTheme').onclick = (e) => {
+    document.body.classList.toggle('dark');
+    const isDark = document.body.classList.contains('dark');
+    e.currentTarget.textContent = isDark ? '浅色' : '深色';
+    e.currentTarget.classList.toggle('on', isDark);
+  };
+  document.getElementById('btnReset').onclick = () => { loadScenario(state.scenario); toast('已重置当前剧本状态'); };
+  document.getElementById('btnBackPrimary').onclick = () => { state.view = 'chat'; state.activeSeatId = 'chief'; state.unreadPrimary = false; render(); };
+  document.getElementById('navCabinet').onclick = () => { state.view = 'cabinet'; render(); };
+  document.getElementById('navSettings').onclick = () => { toast('沿用 DSH 原生设置面板（模型、语言、主题等）'); };
+
+  loadScenario('day0');
+})();
+</script>
+</body>
+</html>

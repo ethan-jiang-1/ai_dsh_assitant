@@ -39,12 +39,12 @@ intent: 以交互原型为基准在真实 V2 Web 实例上端到端实测并识�
 
 1. **P0-1 · 交付包内同目录引用丢失原文行号高亮（`hlCount = 0`）**
    - **现象**：交付包 `brief.md` 写 `[q4-revenue.csv:L2-L4]`，实机 `live-09` 成功加载了 `q4-revenue.csv` 的 L1–L7，但 L2–L4 没有任何高亮。
-   - **根因**：[`cabinet-routes.ts`](../../../packages/dsh-smart-assistant/src/host/cabinet-routes.ts#L367-L379) 的 `handleSource()` 在 `readCitedSource(host.deskDir, target)` 失败后，直接把 `:L2-L4` 正则剥离再调用 `readDeliverableFile(host.deskDir, dir, bare)`，导致 `highlightLines` 被丢弃。
-   - **修复思路**：在 fallback 前先调 `readCitedSource(host.deskDir, `${dir}/${target}`)`（~3 行代码），即可复用 [`reader.ts`](../../../packages/cabinet-core/src/verify/reader.ts#L184-L206) 已写好的行号区间解析。
+   - **根因**：[`cabinet-routes.ts`](../../../../packages/dsh-smart-assistant/src/host/cabinet-routes.ts#L367-L379) 的 `handleSource()` 在 `readCitedSource(host.deskDir, target)` 失败后，直接把 `:L2-L4` 正则剥离再调用 `readDeliverableFile(host.deskDir, dir, bare)`，导致 `highlightLines` 被丢弃。
+   - **修复思路**：在 fallback 前先调 `readCitedSource(host.deskDir, `${dir}/${target}`)`（~3 行代码），即可复用 [`reader.ts`](../../../../packages/cabinet-core/src/verify/reader.ts#L184-L206) 已写好的行号区间解析。
 
 2. **P0-2 · 右栏「机械复核结果」算术核验表在实机空转**
-   - **现象**：[`SourceLinkedReader`](../../../packages/dsh-smart-assistant/src/client/home/source-linked-reader.ts#L47-L51) 已写好精美的绿色机械复核表 UI，但 `live-09` 中完全没有显示，仅显示了脚本和原文。
-   - **根因**：[`reader-model.ts`](../../../packages/dsh-smart-assistant/src/client/home/reader-model.ts#L62-L69) 依赖 `target.arithmetic`，但 [`cabinet-routes.ts`](../../../packages/dsh-smart-assistant/src/host/cabinet-routes.ts#L354-L365) 的 `handleDeliverable()` 与 [`reader-tab.ts`](../../../packages/dsh-smart-assistant/src/client/reader-tab.ts#L56-L60) 从未读取并透传交付包中的 `verify.json` / 算术核验数据。
+   - **现象**：[`SourceLinkedReader`](../../../../packages/dsh-smart-assistant/src/client/home/source-linked-reader.ts#L47-L51) 已写好精美的绿色机械复核表 UI，但 `live-09` 中完全没有显示，仅显示了脚本和原文。
+   - **根因**：[`reader-model.ts`](../../../../packages/dsh-smart-assistant/src/client/home/reader-model.ts#L62-L69) 依赖 `target.arithmetic`，但 [`cabinet-routes.ts`](../../../../packages/dsh-smart-assistant/src/host/cabinet-routes.ts#L354-L365) 的 `handleDeliverable()` 与 [`reader-tab.ts`](../../../../packages/dsh-smart-assistant/src/client/reader-tab.ts#L56-L60) 从未读取并透传交付包中的 `verify.json` / 算术核验数据。
    - **修复思路**：在 `handleDeliverable()` 中检测并安全读取同目录 `verify.json`（或算术检查结果），在 `reader-tab.ts` 灌入 `verificationRows`。
 
 ### 🟡 P1：高 ROI 体验打磨（最影响高管第一印象）
@@ -80,7 +80,7 @@ intent: 以交互原型为基准在真实 V2 Web 实例上端到端实测并识�
 
 全部 2 项 P0 与 3 项 P1 已在本仓一次性修复并完成真机 CDP 逐屏复核（客户端源码总计 **996 行**，仍严格 `< 1,000` 行；P2 项按约定延后）：
 
-- **P0-1（已修并实机复核）**：[`cabinet-routes.ts`](../../../packages/dsh-smart-assistant/src/host/cabinet-routes.ts) `handleSource()` 对交付包同目录相对引用先走 `readCitedSource(host.deskDir, '<dir>/<target>')` 保留 `:L<start>-L<end>` 行号区间；实机截图 `runtime/tmp/v2-ux-audit/after-05-reader-evidence-fixed.png` 证实 `L2–L4` 青色高亮生效（`hlCount = 3`）。
+- **P0-1（已修并实机复核）**：[`cabinet-routes.ts`](../../../../packages/dsh-smart-assistant/src/host/cabinet-routes.ts) `handleSource()` 对交付包同目录相对引用先走 `readCitedSource(host.deskDir, '<dir>/<target>')` 保留 `:L<start>-L<end>` 行号区间；实机截图 `runtime/tmp/v2-ux-audit/after-05-reader-evidence-fixed.png` 证实 `L2–L4` 青色高亮生效（`hlCount = 3`）。
 - **P0-2（已修并实机复核）**：`handleDeliverable()` 安全解析同目录 `verify.json` / `verification.json` 并透传至 `reader-tab.ts` → `reader-model.ts` → `SourceLinkedReader`；实机 `after-05-reader-evidence-fixed.png` 完整呈现绿色「机械复核结果」算术核验表。
 - **P1-1（已修并实机复核）**：`/api/cabinet.state` 复用 DSH 原生 `sessionController.list({}, signal)` 返回 `seatBlankById`；当全部启用席位为 0 轮空白且未打开其他面板时，客户端启动自动切至 `幕僚与档案` 并显示首次使用提示、`待启封` 标签与「发起首轮对话」按钮（`after-01-day0-auto-cabinet.png`）。
 - **P1-2（已修并实机复核）**：`validateDeskDir` 与 `parseAuthorizedDirs` 支持 `~/` 展开（`~/.ssh` 精准命中 `forbidden_root` 而非相对路径误报），中英文校验文案与席位卡/编辑表单/冲突卡全面去代码黑话（`after-02-edit-form-zh.png`、`after-03-desk-ssh-zh.png`、`after-04-brain-clean-notice.png`）。
