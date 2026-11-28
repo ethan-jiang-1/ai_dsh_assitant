@@ -9,7 +9,7 @@ import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { registerAmbientDock } from '../../packages/dsh-smart-assistant/src/client/ambient-dock'
+import { clipText, registerAmbientDock } from '../../packages/dsh-smart-assistant/src/client/ambient-dock'
 import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/api'
 import { CABINET_PANEL_ID, maybeFocusPrimaryOnDay0, registerCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
 import type { ClientContext, SidebarRightTabDefinition } from '../../packages/dsh-smart-assistant/src/client/chrome/contracts'
@@ -1499,5 +1499,153 @@ describe('Phase 3 native desktop UI slots', () => {
     await act(async () => { heroInbBtn.click() })
     expect(drafted.at(-1)).toContain('inbox/q4.csv')
     mHeroInbox.unmount()
+  })
+
+  it('fixes BUG-090 to BUG-093: Unicode-safe dock clipping, inline dismissible dock errors, lazy 1v1 double-click lock, and dock single-line truncation with queue counts', async () => {
+    const hasLoneSurrogate = (s: string): boolean => /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(s)
+
+    // 1. BUG-090: clipText slices by Unicode code points, never splits surrogate pairs, and appends `…` only when truncated
+    const emojiBoundary = '二〇二六年度第四季度关键指标汇报要求先结论再细节含毛利率同比与📊以及更多补充说明'
+    expect(Array.from(emojiBoundary)[31]).toBe('📊')
+    const clipped = clipText(emojiBoundary, 32)
+    expect(hasLoneSurrogate(clipped)).toBe(false)
+    expect(clipped.endsWith('📊…')).toBe(true)
+    expect(clipText('短文本无需截断', 32)).toBe('短文本无需截断')
+
+    // 2. BUG-093 CSS: composer dock wraps to protect native stats pills, dock pills clamp width & truncate text on single line
+    let disposeTheme: (() => void) | undefined
+    installThemeVars({ effect: (run) => { disposeTheme = run() } })
+    const css = document.getElementById('dsha-theme-vars')?.textContent ?? ''
+    expect(css).toContain('[data-composer-dock]:has(.dsha-dock-bar){flex-wrap:wrap;row-gap:6px;}')
+    expect(css).toContain('[data-composer-dock]:has(.dsha-dock-bar)>[data-composer-stat]{flex-shrink:0;}')
+    expect(css).toContain('.dsha-dock-pill{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border-radius:999px;font-size:11.5px;border:1px solid var(--dsha-accent-line);background:var(--dsha-accent-tint);color:var(--dsw-alias-label-primary);max-width:min(360px,100%);min-width:0;box-sizing:border-box;}')
+    expect(css).toContain('.dsha-dock-txt{min-width:0;flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}')
+    expect(css).toContain('.dsha-dock-pill.err{')
+    disposeTheme?.()
+
+    // 3. BUG-090 + BUG-091 + BUG-092 + BUG-093 interactive flows
+    let failDockOps = true
+    let directCalls = 0
+    const directResolvers: Array<(r: Response) => void> = []
+    let activeDispatches: Array<Record<string, unknown>> = [
+      { dispatchId: 'dsp-int', fromSeatId: 'advisor-alpha', fromSessionId: 'sess-alpha', toSeatId: 'advisor-beta', toDisplayName: '财务官', title: 'VeryLongUnbrokenDispatchTitle_2026Q4_Consolidated_Audit_Package_Final_v9', status: 'interrupted', queuedAt: '2026-11-29T01:00:00Z' },
+      { dispatchId: 'dsp-run', fromSeatId: 'advisor-alpha', fromSessionId: 'sess-alpha', toSeatId: 'advisor-beta', toDisplayName: '财务官', title: '第二项任务', status: 'running', queuedAt: '2026-11-29T01:01:00Z' },
+    ]
+    let inboxArrivals: Array<Record<string, unknown>> = [
+      { id: 'inb-1', fileName: '2026_Q4_extremely_long_unbroken_financial_statement_and_margin_breakdown.csv', relativePath: 'inbox/a.csv', sizeBytes: 120, detectedAt: '2026-11-29T01:01:00Z', status: 'new' },
+      { id: 'inb-2', fileName: 'second_file.pdf', relativePath: 'inbox/b.pdf', sizeBytes: 240, detectedAt: '2026-11-29T01:02:00Z', status: 'new' },
+    ]
+    let memoryProposals: Array<Record<string, unknown>> = [
+      { id: 'mp-1', targetFile: 'USER.md', bullet: '历史提案一', origin: 'assistant-inferred', untrustedContext: false, status: 'pending', createdAt: '2026-11-29T01:00:00Z', sessionId: 'sess-alpha' },
+      { id: 'mp-2', targetFile: 'USER.md', bullet: '历史提案二', origin: 'assistant-inferred', untrustedContext: false, status: 'pending', createdAt: '2026-11-29T01:01:00Z', sessionId: 'sess-alpha' },
+      { id: 'mp-3', targetFile: 'USER.md', bullet: emojiBoundary, origin: 'user-explicit', untrustedContext: true, status: 'pending', createdAt: '2026-11-29T01:02:00Z', sessionId: 'sess-alpha' },
+    ]
+
+    const fetchFn: FetchLike = async (input) => {
+      if (input.startsWith('api/cabinet.state')) {
+        return Response.json({
+          ok: true,
+          dataDir: '/tmp/cab',
+          deskDir: '/tmp/cab/desk',
+          primarySeatId: 'advisor-alpha',
+          manifest: {
+            schemaVersion: 1,
+            revision: 5,
+            deskDir: '/tmp/cab/desk',
+            seats: [
+              { id: 'advisor-alpha', displayName: '私人主理人', roleSummary: '贴身统筹', preset: 'cabinet-general', clearance: 'confidential', primary: true, canDispatch: true, canConsult: ['advisor-beta'], authorizedDirs: [], skills: [], badge: '主', color: '#0f766e', currentSessionId: 'sess-alpha' },
+              { id: 'advisor-beta', displayName: '财务官', roleSummary: '断网财务核验', preset: 'cabinet-sealed', clearance: 'confidential', canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '财', color: '#1d4ed8' },
+            ],
+          },
+          conflicts: [],
+          auditTail: [],
+          deliverables: [],
+          schedulesBySeat: {},
+          seatBlankById: { 'advisor-alpha': false, 'advisor-beta': true },
+          activeDispatches,
+          inboxArrivals,
+          memoryProposals,
+        })
+      }
+      if (input.startsWith('api/cabinet.seat-direct')) {
+        directCalls += 1
+        return new Promise<Response>((resolve) => { directResolvers.push(resolve) })
+      }
+      if (failDockOps && (input.startsWith('api/cabinet.inbox') || input.startsWith('api/cabinet.memory-proposal') || input.startsWith('api/cabinet.dispatch'))) {
+        throw new TypeError('Failed to fetch')
+      }
+      return Response.json({ ok: true })
+    }
+
+    const store = new CabinetClientStore(fetchFn)
+    await store.refresh()
+    const reg = new Map<string, (props: never) => React.ReactElement | null>()
+    const openedSessions: string[] = []
+    const ctx: ClientContext = {
+      root: {},
+      effect: (install) => install(),
+      slots: { inject: (_n, c) => c(), register: (d, c) => { reg.set(`${d.name}:${String(d.id ?? d.key ?? '')}`, c as never); return () => {} } },
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+      uiWorkspace: { openSession: (sid) => { openedSessions.push(sid) } },
+      sidebarRight: { mounted: { getSnapshot: () => 'sess-alpha' }, openTab: () => {} },
+    }
+    registerAmbientDock(ctx, store)
+    registerCabinetPanel(ctx, store)
+
+    const Dock = reg.get('conversation.composer.dock:dsh-smart-assistant.ambient-dock')! as (p: { sessionId?: string }) => React.ReactElement | null
+    const mDock = mount(React.createElement(Dock, { sessionId: 'sess-alpha' }))
+
+    // BUG-090: memory pill renders clean emoji + `…` without lone surrogate and preserves full bullet in `title`
+    const memPill = mDock.el.querySelector('[data-testid="dsha-dock-memory"]')!
+    const memTxt = memPill.querySelector('.dsha-dock-txt') as HTMLElement
+    expect(hasLoneSurrogate(memTxt.textContent ?? '')).toBe(false)
+    expect(memTxt.textContent).toContain('📊…')
+    expect(memTxt.getAttribute('title')).toBe(emojiBoundary)
+
+    // BUG-093: queue counts (+1 / 1/3 / +1) rendered outside truncated `.dsha-dock-txt`
+    expect(mDock.el.querySelector('[data-testid="dsha-dock-dispatches-count"]')?.textContent).toBe('(+1)')
+    expect(mDock.el.querySelector('[data-testid="dsha-dock-inbox-count"]')?.textContent).toBe('(+1)')
+    expect(mDock.el.querySelector('[data-testid="dsha-dock-memory-count"]')?.textContent).toBe('1/3')
+
+    // BUG-091: offline inbox dismiss, memory confirm, and dispatch dismiss each surface inline localized Chinese error pill + dismiss button
+    await act(async () => { (mDock.el.querySelector('[data-testid="dsha-dock-inbox-dismiss"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    const errPill1 = mDock.el.querySelector('[data-testid="dsha-dock-error"]')
+    expect(errPill1?.getAttribute('role')).toBe('alert')
+    expect(errPill1?.textContent).toContain('网络连接失败')
+    expect(errPill1?.textContent).not.toContain('Failed to fetch')
+    await act(async () => { (mDock.el.querySelector('[data-testid="dsha-dock-error-close"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    expect(mDock.el.querySelector('[data-testid="dsha-dock-error"]')).toBeNull()
+    expect(store.getSnapshot().error).toBeUndefined()
+
+    await act(async () => { (mDock.el.querySelector('[data-testid="dsha-dock-mem-confirm"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    expect(mDock.el.querySelector('[data-testid="dsha-dock-error"]')?.textContent).toContain('网络连接失败')
+    await act(async () => { (mDock.el.querySelector('[data-testid="dsha-dock-error-close"]') as HTMLButtonElement).click(); await Promise.resolve() })
+
+    await act(async () => { (mDock.el.querySelector('[data-testid="dsha-dock-dismiss-dispatch"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    expect(mDock.el.querySelector('[data-testid="dsha-dock-error"]')?.textContent).toContain('网络连接失败')
+    await act(async () => { (mDock.el.querySelector('[data-testid="dsha-dock-error-close"]') as HTMLButtonElement).click(); await Promise.resolve() })
+
+    // Idle 0px invariant preserved when all queues are empty and error is dismissed
+    failDockOps = false
+    activeDispatches = []; inboxArrivals = []; memoryProposals = []
+    await act(async () => { await store.refresh(true) })
+    expect(mDock.el.querySelector('[data-testid="dsha-ambient-dock"]')).toBeNull()
+    mDock.unmount()
+
+    // BUG-092: fast double-click on lazy specialist `1v1 直连` emits exactly 1 `api/cabinet.seat-direct` and disables button with `打开中…`
+    const Panel = reg.get(`main:${CABINET_PANEL_ID}`)!
+    const mPanel = mount(React.createElement(Panel as () => React.ReactElement))
+    const directBtn = mPanel.el.querySelector('[data-testid="dsha-seat-open-advisor-beta"]') as HTMLButtonElement
+    await act(async () => { directBtn.click(); directBtn.click(); await Promise.resolve() })
+    expect(directCalls).toBe(1)
+    expect(directBtn.disabled).toBe(true)
+    expect(directBtn.textContent).toBe('打开中…')
+    await act(async () => {
+      directResolvers[0]!(Response.json({ ok: true, seatId: 'advisor-beta', sessionId: 'sess-beta-once' }))
+      await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+    })
+    expect(openedSessions).toEqual(['sess-beta-once'])
+    expect(directBtn.disabled).toBe(false)
+    mPanel.unmount()
   })
 })

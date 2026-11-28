@@ -45,10 +45,7 @@ frontmatter `status` 是当前阶段的唯一家；状态行镜像它（`状态�
 
 | Bug | 标题 | 严重级 | 发现 |
 |---|---|---|---|
-| [BUG-090](BUG-090-ambient-dock-memory-slice-splits-surrogate-emoji.md) | Ambient Dock 记忆提案用 UTF-16 `.slice(0, 32)` 截断把多字节 Emoji 劈成乱码 `\uFFFD` | P1 | 2026-11-29 |
-| [BUG-091](BUG-091-ambient-dock-action-error-silent-in-chat-view.md) | 主对话视图操作 Ambient Dock 失败时静默吞错、对话界面零报错反馈 | P1 | 2026-11-29 |
-| [BUG-092](BUG-092-seat-direct-open-double-click-race.md) | 幕僚室「1v1 直连」按钮缺少同步重入锁，双击并发发出两次 `seat-direct` | P2 | 2026-11-29 |
-| [BUG-093](BUG-093-ambient-dock-overflow-squeezes-stats-and-hides-counts.md) | Ambient Dock 长文本同现 + 右栏分栏挤扁原生统计条且隐藏多项待办计数 | P2 | 2026-11-29 |
+| — | 当前无活跃缺陷（`BUG-075`–`BUG-093` 已全部修复归档） | — | — |
 
 ## frontmatter
 

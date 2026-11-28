@@ -19,3 +19,7 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-087](BUG-087-brain-editor-unsaved-edits-wiped-on-tab-or-conflict.md) | 「档案与冲突」编辑器切换主 Tab 或采纳冲突时静默清空未保存修改 | 2026-11-28 |
 | [BUG-088](BUG-088-long-unbroken-text-overflows-conflict-diff-and-reader.md) | 长无空格 URL/路径撑破记忆冲突对比栏与右栏阅读器条目导致横向溢出与裁切 | 2026-11-28 |
 | [BUG-089](BUG-089-cabinet-local-notice-masks-store-error-and-no-dismiss.md) | 本地提示掩盖 `state.error` 网络报错且错误横幅无关闭按钮、透出英文 | 2026-11-28 |
+| [BUG-090](BUG-090-ambient-dock-memory-slice-splits-surrogate-emoji.md) | Ambient Dock 记忆提案用 UTF-16 `.slice(0, 32)` 截断把多字节 Emoji 劈成乱码 `\uFFFD` 且缺省略号 | 2026-11-29 |
+| [BUG-091](BUG-091-ambient-dock-action-error-silent-in-chat-view.md) | 主对话视图操作 Ambient Dock 失败时静默吞错、对话界面零报错反馈 | 2026-11-29 |
+| [BUG-092](BUG-092-seat-direct-open-double-click-race.md) | 幕僚室「1v1 直连」按钮缺少同步重入锁，双击并发发出两次 `/api/cabinet.seat-direct` | 2026-11-29 |
+| [BUG-093](BUG-093-ambient-dock-overflow-squeezes-stats-and-hides-counts.md) | Ambient Dock 长文本同现 + 右栏分栏挤扁原生统计条且隐藏多项 Inbox/记忆提案待办计数 | 2026-11-29 |

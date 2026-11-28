@@ -3,7 +3,7 @@ import type { AuthorizedDir, CabinetPresetId, ClearanceLevel, SeatSpec } from 'c
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, useCabinetState } from './api'
 import type { ClientContext, DirectoryListingView } from './chrome/contracts'
-import { tr, useProductLang } from './chrome/i18n'
+import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { createElement as ce, reactSurface } from './chrome/runtime'
 import { openDeliverableInReader } from './reader-tab'
 import { clearanceLabel, seatBadge, tierLabel } from './sidebar-slots'
@@ -26,16 +26,15 @@ const BLANK_DRAFT = (): SeatDraft => ({ mode: 'create', id: '', displayName: '',
 const field = (label: string, child: ReturnType<typeof ce>, style?: Record<string, string>) => ce('label', { className: 'dsha-cab-lbl', style }, label, child)
 const auditTone = (o: string): string => /deny|denied|reject/i.test(o) ? 'err' : /pending|frozen|unwound|ask/i.test(o) ? 'warn' : 'ok'
 const fmtTime = (iso: string): string => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso.slice(11, 19) : d.toLocaleTimeString([], { hour12: false }) }
-const fmtErr = (e: unknown, lang: 'zh' | 'en'): string => { const s = e instanceof Error ? e.message : String(e); return lang === 'zh' && /failed to fetch|networkerror|load failed|fetch failed|err_internet_disconnected/iu.test(s) ? '网络连接失败，无法连接幕僚服务，请检查网络或服务状态后重试。' : s }
 const RELOCATE_STEPS = (lang: 'zh' | 'en'): readonly string[] => tr('1.校验目录,2.补齐骨架,3.新建会话,4.迁入日程,5.切换清单,6.归档旧台', '1.Validated,2.Scaffolded,3.New sessions,4.Migrated schedules,5.Switched manifest,6.Archived old', lang).split(',')
 
 export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore): () => ReturnType<typeof ce> {
   return function CabinetMainPanel() {
     const lang = useProductLang(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store)
     const [tab, setTab] = useState<'seats' | 'brain' | 'deliverables' | 'audit'>('seats'), [notice, setNotice] = useState<Notice | undefined>(), [deskInput, setDeskInput] = useState(state.deskDir)
-    const [browse, setBrowse] = useState<DirectoryListingView | undefined>(), [picking, setPicking] = useState(false), [draft, setDraft] = useState<SeatDraft | undefined>(), [newDirPath, setNewDirPath] = useState(''), [saving, setSaving] = useState(false), [newDirMode, setNewDirMode] = useState<'read' | 'read-write'>('read')
+    const [browse, setBrowse] = useState<DirectoryListingView | undefined>(), [picking, setPicking] = useState(false), [draft, setDraft] = useState<SeatDraft | undefined>(), [newDirPath, setNewDirPath] = useState(''), [saving, setSaving] = useState(false), [newDirMode, setNewDirMode] = useState<'read' | 'read-write'>('read'), [openingSeatId, setOpeningSeatId] = useState<string | undefined>()
     const [fileKey, setFileKey] = useState('USER.md'), [fileText, setFileText] = useState(''), [savedText, setSavedText] = useState('')
-    const fileDirty = fileText !== savedText, fileKeyRef = useRef(fileKey), fileDirtyRef = useRef(fileDirty), savingRef = useRef(false)
+    const fileDirty = fileText !== savedText, fileKeyRef = useRef(fileKey), fileDirtyRef = useRef(fileDirty), savingRef = useRef(false), openingRef = useRef<string | undefined>(undefined)
     fileKeyRef.current = fileKey; fileDirtyRef.current = fileDirty
 
     useEffect(() => { void store.refresh() }, [])
@@ -54,7 +53,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
       void store.deskOp({ action: 'relocate', deskDir: deskInput }).then(r => { if (!r.ok) { stopGuard?.(); setNotice({ text: deskErrText(r, lang), tone: 'err' }); return }; keepPanel(); if (stopGuard !== undefined) timer = setTimeout(stopGuard, 600) }, (e: unknown) => { if (timer !== undefined) clearTimeout(timer); stopGuard?.(); setNotice({ text: fmtErr(e, lang), tone: 'err' }) })
     }
     const openDraft = (next: SeatDraft | undefined): void => { setDraft(next); setNewDirPath(''); setNewDirMode('read'); setBrowse(undefined) }
-    const openDirect = (seat: SeatSpec): void => { if (seat.currentSessionId !== undefined) { ctx.uiWorkspace?.openSession(seat.currentSessionId); return }; void store.openSeatDirect(seat.id).then(sid => ctx.uiWorkspace?.openSession(sid), (e: unknown) => setNotice({ text: fmtErr(e, lang), tone: 'err' })) }
+    const openDirect = (seat: SeatSpec): void => { if (seat.currentSessionId !== undefined) { ctx.uiWorkspace?.openSession(seat.currentSessionId); return }; if (openingRef.current === seat.id) return; openingRef.current = seat.id; setOpeningSeatId(seat.id); setNotice(undefined); store.setError(undefined); void store.openSeatDirect(seat.id).then(sid => ctx.uiWorkspace?.openSession(sid), (e: unknown) => setNotice({ text: fmtErr(e, lang), tone: 'err' })).finally(() => { if (openingRef.current === seat.id) openingRef.current = undefined; setOpeningSeatId(prev => prev === seat.id ? undefined : prev) }) }
     const submitDraft = (): void => {
       if (draft === undefined || savingRef.current) return
       const sid = draft.id.trim(), dname = draft.displayName.trim()
@@ -90,7 +89,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     }
     const tabs = [['seats', tr('席位与工作台', 'Seats & Desk', lang)], ['brain', tr(`档案与冲突 (${String(pendingConflicts.length)})`, `Files & Conflicts (${String(pendingConflicts.length)})`, lang)], ['deliverables', tr('交付物', 'Deliverables', lang)], ['audit', tr('审计流水', 'Audit', lang)]] as const
     const renderSeatCard = (seat: SeatSpec) => {
-      const isBlank = state.seatBlankById?.[seat.id] === true, isRot = state.rotatingSeatId === seat.id, isPri = primarySeat?.id === seat.id
+      const isBlank = state.seatBlankById?.[seat.id] === true, isRot = state.rotatingSeatId === seat.id, isPri = primarySeat?.id === seat.id, isOpening = openingSeatId === seat.id
       return ce('div', { key: seat.id, className: 'dsha-cab-card', 'data-testid': `dsha-seat-card-${seat.id}`, style: seat.disabled ? { opacity: 0.55 } : undefined },
         ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between', alignItems: 'flex-start' } },
           ce('div', { className: 'dsha-cab-row', style: { flex: '1', minWidth: '0', flexWrap: 'nowrap' } }, ce('span', { className: 'dsha-seat-dot', style: { background: seat.color || 'var(--dsha-accent)' } }, seatBadge(seat.badge, seat.displayName)), ce('strong', { style: { minWidth: '0', overflowWrap: 'anywhere' } }, seat.displayName), isPri ? ce('span', { className: 'dsha-cab-tag ok', style: { flexShrink: '0' } }, tr('主入口', 'Primary', lang)) : (isBlank && !seat.disabled ? ce('span', { className: 'dsha-cab-tag warn', style: { flexShrink: '0' } }, tr('按需唤醒', 'Lazy', lang)) : null)),
@@ -98,7 +97,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
         ce('div', { style: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)', overflowWrap: 'anywhere' } }, seat.roleSummary),
         ce('div', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-tertiary)' } }, `${clearanceLabel(seat.clearance, lang)} · ${tr(`授权 ${String(seat.authorizedDirs.length)} 目录`, `${String(seat.authorizedDirs.length)} dirs`, lang)} · ${tr(`${String(state.schedulesBySeat[seat.id]?.length ?? 0)} 项日程`, `${String(state.schedulesBySeat[seat.id]?.length ?? 0)} sched`, lang)}`),
         ce('div', { className: 'dsha-cab-row' },
-          !seat.disabled ? ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': `dsha-seat-open-${seat.id}`, onClick: () => openDirect(seat) }, isPri ? (isBlank ? tr('发起首轮对话', 'Start first chat', lang) : tr('进入主对话', 'Open', lang)) : tr('1v1 直连', '1v1 Direct', lang)) : null,
+          !seat.disabled ? ce('button', { type: 'button', className: 'dsha-reader-btn pri', disabled: isOpening, 'aria-busy': isOpening, 'data-testid': `dsha-seat-open-${seat.id}`, onClick: () => openDirect(seat) }, isOpening ? tr('打开中…', 'Opening…', lang) : isPri ? (isBlank ? tr('发起首轮对话', 'Start first chat', lang) : tr('进入主对话', 'Open', lang)) : tr('1v1 直连', '1v1 Direct', lang)) : null,
           !seat.disabled && seat.currentSessionId ? ce('button', { type: 'button', className: 'dsha-reader-btn', disabled: isRot, onClick: () => runAction(store.mutateSeat({ action: 'rotate', seatId: seat.id }), tr('已开启新篇章。', 'Rotated.', lang)) }, isRot ? tr('轮转中…', 'Rotating…', lang) : tr('新篇章', 'Rotate', lang)) : null,
           ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => openDraft({ mode: 'clone', sourceSeatId: seat.id, id: `${seat.id}-copy`, displayName: `${seat.displayName} ${tr('(副本)', '(Copy)', lang)}`, roleSummary: seat.roleSummary, preset: seat.preset, clearance: seat.clearance, badge: seat.badge, color: seat.color, canDispatch: false, canConsultText: '', authorizedDirs: [] }) }, tr('克隆', 'Clone', lang)),
           ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => openDraft({ mode: 'edit', id: seat.id, displayName: seat.displayName, roleSummary: seat.roleSummary, preset: seat.preset, clearance: seat.clearance, badge: seat.badge, color: seat.color, canDispatch: seat.canDispatch, canConsultText: seat.canConsult.join(', '), authorizedDirs: [...seat.authorizedDirs] }) }, tr('编辑', 'Edit', lang)),
