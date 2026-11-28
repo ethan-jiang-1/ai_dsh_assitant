@@ -1,21 +1,15 @@
-/** Native `ui-workspace` sidebar row slots: leading avatar, hover card, and "Start new chapter" menu item. */
+/** Native `ui-workspace` & `ui-conversation` slots: leading avatar, hover card, rotate menu item, hero chip, and header utility pill. */
 import type { CabinetClientStore } from './api'
-import { findSeatBySession, useCabinetState } from './api'
+import { findPrimarySeat, findSeatBySession, useCabinetState } from './api'
+import { CABINET_PANEL_ID } from './cabinet-panel'
 import type { ClientContext } from './chrome/contracts'
 import { tr, useProductLang } from './chrome/i18n'
 import { createElement as ce, reactSurface } from './chrome/runtime'
 
-const TIER_ZH: Readonly<Record<string, string>> = {
-  'cabinet-general': '综合协调档', 'cabinet-external': '情报外联档', 'cabinet-sealed': '内密核算档',
-}
-export function tierLabel(preset: string, lang: 'zh' | 'en'): string { return lang === 'zh' ? (TIER_ZH[preset] ?? preset) : preset }
-export function clearanceLabel(clearance: string, lang: 'zh' | 'en'): string {
-  return lang === 'zh' ? (clearance === 'confidential' ? '机密级' : clearance === 'internal' ? '内部级' : clearance) : clearance
-}
-
-export function seatBadge(badge: string | undefined, fallback: string): string {
-  return Array.from(badge || Array.from(fallback).slice(0, 1).join('')).slice(0, 2).join('')
-}
+const TIER_ZH: Readonly<Record<string, string>> = { 'cabinet-general': '综合协调档', 'cabinet-external': '情报外联档', 'cabinet-sealed': '内密核算档' }
+export const tierLabel = (preset: string, lang: 'zh' | 'en'): string => lang === 'zh' ? (TIER_ZH[preset] ?? preset) : preset
+export const clearanceLabel = (c: string, lang: 'zh' | 'en'): string => lang === 'zh' ? (c === 'confidential' ? '机密级' : c === 'internal' ? '内部级' : c) : c
+export const seatBadge = (badge: string | undefined, fallback: string): string => Array.from(badge || Array.from(fallback).slice(0, 1).join('')).slice(0, 2).join('')
 
 export function createSeatLeading(store: CabinetClientStore): (props: { readonly sessionId: string }) => ReturnType<typeof ce> | null {
   return function CabinetSeatLeading({ sessionId }) {
@@ -32,9 +26,7 @@ export function createSeatLeading(store: CabinetClientStore): (props: { readonly
 
 export function createSeatHover(store: CabinetClientStore): (props: { readonly sessionId: string }) => ReturnType<typeof ce> | null {
   return function CabinetSeatHover({ sessionId }) {
-    const lang = useProductLang()
-    const state = useCabinetState(store)
-    const seat = findSeatBySession(state, sessionId)
+    const lang = useProductLang(), state = useCabinetState(store), seat = findSeatBySession(state, sessionId)
     if (seat === undefined) return null
     const nextSched = state.schedulesBySeat[seat.id]?.[0]
     return ce('div', { className: 'dsha-seat-hover', 'data-testid': `dsha-seat-hover-${seat.id}` },
@@ -71,11 +63,31 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
     useEffect(() => { const m = ctx.sidebarRight?.mounted; setSid(m?.getSnapshot()); return m?.subscribe?.(() => setSid(m.getSnapshot())) }, [ctx.sidebarRight?.mounted])
     const seat = sid ? findSeatBySession(state, sid) : undefined
     if (seat === undefined || seat.disabled === true) return null
+    const isPrimary = findPrimarySeat(state)?.id === seat.id
     return ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-seat', title: seat.roleSummary },
       ce('span', { className: 'dsha-seat-dot', style: { background: seat.color || 'var(--dsha-accent)' } }, seatBadge(seat.badge, seat.displayName)),
       ce('strong', undefined, seat.displayName),
-      ce('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-secondary)' } }, clearanceLabel(seat.clearance, lang)),
-      seat.roleSummary ? ce('span', { className: 'dsha-hero-role' }, `· ${seat.roleSummary}`) : null)
+      isPrimary ? null : ce('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-secondary)' } }, clearanceLabel(seat.clearance, lang)),
+      ce('span', { className: 'dsha-hero-role' }, isPrimary ? tr('· 随时开聊，重活自动交后台专席并行消化', '· Chat freely; heavy tasks dispatch in parallel', lang) : `· ${seat.roleSummary}`))
+  }
+}
+
+export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> | null {
+  return function CabinetHeaderUtility({ sessionId }) {
+    const lang = useProductLang(), state = useCabinetState(store)
+    const activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot()
+    const seat = activeSid ? findSeatBySession(state, activeSid) : undefined
+    const primary = findPrimarySeat(state)
+    const specialists = state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary?.id)
+    const hasAlert = state.conflicts.some(c => c.status === 'pending') || (state.activeDispatches ?? []).some(d => d.status === 'waiting_approval' || d.status === 'interrupted')
+    if (seat !== undefined && primary !== undefined && seat.id !== primary.id && primary.currentSessionId !== undefined) {
+      return ce('span', { style: { display: 'inline-flex', gap: '6px', alignItems: 'center' } },
+        ce('button', { type: 'button', className: 'dsha-util-pill', 'data-testid': 'dsha-header-back-primary', onClick: () => ctx.uiWorkspace?.openSession(primary.currentSessionId!) }, tr(`← 返回${primary.displayName}`, `← Back to ${primary.displayName}`, lang)),
+        ce('button', { type: 'button', className: 'dsha-util-pill', 'data-testid': 'dsha-header-cabinet-btn', onClick: () => ctx.layout?.selectPanel(CABINET_PANEL_ID) }, tr('幕僚室', 'Cabinet', lang), hasAlert ? ce('span', { className: 'dsha-util-dot', 'data-testid': 'dsha-header-alert-dot' }) : null))
+    }
+    return ce('button', { type: 'button', className: 'dsha-util-pill', 'data-testid': 'dsha-header-cabinet-btn', onClick: () => ctx.layout?.selectPanel(CABINET_PANEL_ID) },
+      tr(`幕僚室 · ${String(specialists.length)} 专席`, `Cabinet · ${String(specialists.length)}`, lang),
+      hasAlert ? ce('span', { className: 'dsha-util-dot', 'data-testid': 'dsha-header-alert-dot' }) : null)
   }
 }
 
@@ -88,6 +100,7 @@ export function registerSidebarSlots(ctx: ClientContext, store: CabinetClientSto
       slots.inject('sidebar.session.row.hover', () => slots.register({ name: 'sidebar.session.row.hover', id: 'dsh-smart-assistant.seat-hover', order: 10 }, createSeatHover(store) as never)),
       slots.inject('sidebar.workspaces.session.menu.item', () => slots.register({ name: 'sidebar.workspaces.session.menu.item', id: 'dsh-smart-assistant.rotate-seat', order: 350 }, createRotateMenuItem(store, openSession) as never)),
       slots.inject('conversation.hero.options', () => slots.register({ name: 'conversation.hero.options', id: 'dsh-smart-assistant.hero-seat', order: 10 }, createHeroSeatChip(ctx, store) as never)),
+      slots.inject('conversation.session.header.utilities', () => slots.register({ name: 'conversation.session.header.utilities', id: 'dsh-smart-assistant.header-cabinet', order: 30 }, createHeaderUtility(ctx, store) as never)),
     ]
     return () => { for (const d of disposers) if (typeof d === 'function') (d as () => void)() }
   }, 'cabinet-client: sidebar slots')

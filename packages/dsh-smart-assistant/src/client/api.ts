@@ -1,18 +1,20 @@
 /** Shared observable client store over authenticated document-relative `/api/cabinet.*` routes. */
-import type { CabinetManifest, DeliverableBundleView, DeliverableFileView, IfcAuditEntry, MemoryConflict, SeatSpec } from 'cabinet-core'
+import type { CabinetManifest, DeliverableBundleView, DeliverableFileView, DispatchRecord, IfcAuditEntry, MemoryConflict, MemoryProposalRecord, SeatSpec } from 'cabinet-core'
 import { reactSurface } from './chrome/runtime'
 
 export interface CabinetScheduleSummary { readonly id: string; readonly title: string; readonly scheduledAt?: string; readonly kind?: string }
 export interface CabinetDeliverableSummary { readonly dir: string; readonly title: string; readonly files: readonly string[]; readonly updatedAt: string; readonly verified?: boolean; readonly factCount?: number; readonly authorSeatId?: string; readonly authorLabel?: string }
 export interface CabinetVerificationPayload { readonly header?: string; readonly rows: readonly { readonly label: string; readonly value: string; readonly ok?: boolean }[] }
 export interface DeskRelocateFeedback { readonly state: 'relocating' | 'done'; readonly deskDir: string; readonly warnings?: readonly string[]; readonly warningCodes?: readonly string[]; readonly at: number }
+export interface InboxArrivalSummary { readonly id: string; readonly fileName: string; readonly relativePath: string; readonly sizeBytes: number; readonly detectedAt: string; readonly status: string }
 export interface CabinetStateSnapshot {
-  readonly ready: boolean; readonly loading: boolean; readonly error?: string | undefined; readonly dataDir: string; readonly deskDir: string
+  readonly ready: boolean; readonly loading: boolean; readonly error?: string | undefined; readonly dataDir: string; readonly deskDir: string; readonly primarySeatId?: string
   readonly manifest: CabinetManifest; readonly conflicts: readonly MemoryConflict[]; readonly auditTail: readonly IfcAuditEntry[]
   readonly deliverables: readonly CabinetDeliverableSummary[]; readonly schedulesBySeat: Readonly<Record<string, readonly CabinetScheduleSummary[]>>
-  readonly seatBlankById?: Readonly<Record<string, boolean>>; readonly relocate?: DeskRelocateFeedback | undefined; readonly relocatedAt?: number | undefined; readonly rotatingSeatId?: string | undefined
+  readonly seatBlankById?: Readonly<Record<string, boolean>>; readonly activeDispatches?: readonly DispatchRecord[]; readonly memoryProposals?: readonly MemoryProposalRecord[]; readonly inboxArrivals?: readonly InboxArrivalSummary[]
+  readonly relocate?: DeskRelocateFeedback | undefined; readonly relocatedAt?: number | undefined; readonly rotatingSeatId?: string | undefined
 }
-const EMPTY_STATE: CabinetStateSnapshot = { ready: false, loading: false, dataDir: '', deskDir: '', manifest: { schemaVersion: 1, revision: 0, seats: [] }, conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {} }
+const EMPTY_STATE: CabinetStateSnapshot = { ready: false, loading: false, dataDir: '', deskDir: '', manifest: { schemaVersion: 1, revision: 0, seats: [] }, conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, activeDispatches: [], memoryProposals: [], inboxArrivals: [] }
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 
 async function callJson<T>(fetchFn: FetchLike, url: string, body?: unknown): Promise<T> {
@@ -32,13 +34,13 @@ export class CabinetClientStore {
   private publish(next: CabinetStateSnapshot): void { this.snapshot = next; for (const fn of [...this.listeners]) fn() }
   setError(error?: string): void { this.publish({ ...this.snapshot, error }) }
   clearRelocateFeedback(): void { if (this.snapshot.relocate !== undefined || this.snapshot.relocatedAt !== undefined) this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }) }
-  async refresh(): Promise<void> {
-    this.publish({ ...this.snapshot, loading: true, error: undefined })
+  async refresh(silent = false): Promise<void> {
+    if (!silent) this.publish({ ...this.snapshot, loading: true, error: undefined })
     try {
       const data = await callJson<Omit<CabinetStateSnapshot, 'ready' | 'loading' | 'error'>>(this.fetchFn, 'api/cabinet.state')
       const { relocate, relocatedAt, rotatingSeatId } = this.snapshot
       this.publish({ ready: true, loading: false, ...data, ...(relocate ? { relocate } : {}), ...(relocatedAt !== undefined ? { relocatedAt } : {}), ...(rotatingSeatId ? { rotatingSeatId } : {}) })
-    } catch (err) { this.publish({ ...this.snapshot, loading: false, error: err instanceof Error ? err.message : String(err) }) }
+    } catch (err) { if (!silent) this.publish({ ...this.snapshot, loading: false, error: err instanceof Error ? err.message : String(err) }) }
   }
   async mutateSeat(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const rotId = payload.action === 'rotate' && typeof payload.seatId === 'string' ? payload.seatId : undefined
@@ -60,6 +62,10 @@ export class CabinetClientStore {
       return data
     } catch (err) { if (isReloc) this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }); throw err }
   }
+  async openSeatDirect(seatId: string): Promise<string> { const res = await callJson<{ readonly sessionId: string }>(this.fetchFn, 'api/cabinet.seat-direct', { seatId }); await this.refresh(true); return res.sessionId }
+  async resolveMemoryProposal(id: string, action: 'confirm' | 'revert' | 'dismiss'): Promise<void> { await callJson(this.fetchFn, 'api/cabinet.memory-proposal', { id, action }); await this.refresh(true) }
+  async inboxOp(id: string, action: 'dismiss' | 'dispatch', prompt?: string): Promise<{ readonly sessionId?: string }> { const res = await callJson<{ readonly sessionId?: string }>(this.fetchFn, 'api/cabinet.inbox', { id, action, ...(prompt ? { prompt } : {}) }); await this.refresh(true); return res }
+  async dismissDispatch(dispatchId: string): Promise<void> { await callJson(this.fetchFn, 'api/cabinet.dispatch', { dispatchId, action: 'dismiss' }); await this.refresh(true) }
   readFile(key: string): Promise<{ readonly key: string; readonly content: string }> { return callJson(this.fetchFn, `api/cabinet.file?${new URLSearchParams({ key })}`) }
   async saveFile(key: string, content: string): Promise<void> { await callJson(this.fetchFn, 'api/cabinet.file', { key, content }) }
   async resolveConflict(id: string, resolution: 'keep_existing' | 'accept_proposed'): Promise<{ readonly writtenFileKey?: string }> { const res = await callJson<{ readonly writtenFileKey?: string }>(this.fetchFn, 'api/cabinet.conflict', { id, resolution }); await this.refresh(); return res }
@@ -67,6 +73,10 @@ export class CabinetClientStore {
   readSource(target: string, dir?: string): Promise<DeliverableFileView> { return callJson(this.fetchFn, `api/cabinet.source?${new URLSearchParams({ target, ...(dir ? { dir } : {}) })}`) }
 }
 export const findSeatBySession = (state: CabinetStateSnapshot, sessionId: string): SeatSpec | undefined => state.manifest.seats.find(s => s.currentSessionId === sessionId)
+export const findPrimarySeat = (state: CabinetStateSnapshot): SeatSpec | undefined => {
+  const en = state.manifest.seats.filter(s => s.disabled !== true)
+  return (state.primarySeatId ? en.find(s => s.id === state.primarySeatId) : undefined) ?? en.find(s => s.primary === true) ?? en.find(s => s.canDispatch) ?? en[0]
+}
 export function useCabinetState(store: CabinetClientStore): CabinetStateSnapshot {
   const { useEffect, useState } = reactSurface()
   const [snap, setSnap] = useState<CabinetStateSnapshot>(store.getSnapshot)

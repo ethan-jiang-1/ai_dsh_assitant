@@ -57,4 +57,15 @@ describe('V2 built bundle self-containment & exports', () => {
     expect(patch).toMatch(/do NOT have `schedule_create`/)
     expect(patch).toMatch(/NEVER estimate or compute numbers in your head/)
   })
+
+  it('keeps client UI source strictly under 1,000 LOC total (V3 D4 / Gate 3 thin-client red line)', () => {
+    const clientFiles = walkLib(join(pkgDir, 'src', 'client')).filter(f => f.endsWith('.ts'))
+    const totalLines = clientFiles.reduce((sum, file) => {
+      const content = readFileSync(file, 'utf8')
+      const newlines = (content.match(/\n/g) ?? []).length
+      return sum + (content.length > 0 && !content.endsWith('\n') ? newlines + 1 : newlines)
+    }, 0)
+    expect(clientFiles.length).toBeGreaterThan(0)
+    expect(totalLines).toBeLessThan(1000)
+  })
 })

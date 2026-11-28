@@ -1,7 +1,7 @@
-/** Native `sidebar.panellist` + `main[key='cabinet']` Cabinet panel (seats, desk picker, files, conflicts, deliverables, audit). */
+/** Native `sidebar.panellist` + `main[key='cabinet']` Cabinet Room panel (Layer 1 primary + Layer 2 specialists, desk, files, deliverables, audit). */
 import type { AuthorizedDir, CabinetPresetId, ClearanceLevel, SeatSpec } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
-import { useCabinetState } from './api'
+import { findPrimarySeat, useCabinetState } from './api'
 import type { ClientContext, DirectoryListingView } from './chrome/contracts'
 import { tr, useProductLang } from './chrome/i18n'
 import { createElement as ce, reactSurface } from './chrome/runtime'
@@ -12,56 +12,35 @@ function deskErrText(r: { readonly error?: string; readonly errorCode?: string }
   if (lang === 'en') return r.error ?? 'Invalid desk path.'
   if (r.errorCode === 'empty_or_relative') return '请输入有效的绝对路径（支持 ~/ 开头）。'
   if (r.errorCode === 'forbidden_root') return /plugin package/i.test(r.error ?? '') ? '不能将包含插件源码的目录设为工作台，请改选独立干净目录。' : /sessions directory/i.test(r.error ?? '') ? '禁止将 DSH 会话目录设为工作台，请改选独立干净目录。' : '禁止将系统凭据目录（如 ~/.ssh）设为工作台，请改选独立干净目录。'
-  if (r.errorCode === 'root_home') return '不能直接把家目录或 DSH 根目录设为工作台，请选择子目录。'
-  return r.error ?? '工作台路径无效。'
+  return r.errorCode === 'root_home' ? '不能直接把家目录或 DSH 根目录设为工作台，请选择子目录。' : (r.error ?? '工作台路径无效。')
 }
-function deskWarnText(r: { readonly warnings?: readonly string[]; readonly warningCodes?: readonly string[] }, lang: 'zh' | 'en'): readonly string[] {
-  if (lang === 'en' || !r.warningCodes || r.warningCodes.length === 0) return r.warnings ?? []
-  return r.warningCodes.map(c => c === 'agents_md' ? '所选目录含 AGENTS.md，工程指令可能影响幕僚行为' : '所选目录含 .git 仓库，建议改用独立干净子目录')
-}
+const deskWarnText = (r: { readonly warnings?: readonly string[]; readonly warningCodes?: readonly string[] }, lang: 'zh' | 'en'): readonly string[] => (lang === 'en' || !r.warningCodes?.length) ? (r.warnings ?? []) : r.warningCodes.map(c => c === 'agents_md' ? '所选目录含 AGENTS.md，工程指令可能影响幕僚行为' : '所选目录含 .git 仓库，建议改用独立干净子目录')
 export const CABINET_PANEL_ID = 'cabinet'
-export function CabinetPanelIcon(props: { readonly size?: number }): ReturnType<typeof ce> {
-  const s = props.size ?? 16
-  return ce('svg', { width: s, height: s, viewBox: '0 0 20 20', fill: 'none', 'aria-hidden': true },
-    ce('rect', { x: 2.5, y: 3, width: 15, height: 14, rx: 3, stroke: 'currentColor', strokeWidth: 1.6 }),
-    ce('path', { d: 'M6.5 7.5h7M6.5 11h4.5M13.5 11v3', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' }))
+export function CabinetPanelIcon({ size = 16 }: { readonly size?: number }): ReturnType<typeof ce> {
+  return ce('svg', { width: size, height: size, viewBox: '0 0 20 20', fill: 'none', 'aria-hidden': true }, ce('rect', { x: 2.5, y: 3, width: 15, height: 14, rx: 3, stroke: 'currentColor', strokeWidth: 1.6 }), ce('path', { d: 'M6.5 7.5h7M6.5 11h4.5M13.5 11v3', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' }))
 }
 
-interface SeatDraft {
-  mode: 'create' | 'edit' | 'clone'; sourceSeatId?: string
-  id: string; displayName: string; roleSummary: string; preset: CabinetPresetId; clearance: ClearanceLevel
-  badge: string; color: string; canDispatch: boolean; canConsultText: string; authorizedDirs: AuthorizedDir[]
-}
+interface SeatDraft { mode: 'create' | 'edit' | 'clone'; sourceSeatId?: string; id: string; displayName: string; roleSummary: string; preset: CabinetPresetId; clearance: ClearanceLevel; badge: string; color: string; canDispatch: boolean; canConsultText: string; authorizedDirs: AuthorizedDir[] }
 type Notice = { readonly text: string; readonly tone: 'ok' | 'warn' | 'err' }
 const BLANK_DRAFT = (): SeatDraft => ({ mode: 'create', id: '', displayName: '', roleSummary: '', preset: 'cabinet-general', clearance: 'internal', badge: '幕', color: '#0f766e', canDispatch: false, canConsultText: '', authorizedDirs: [] })
 const field = (label: string, child: ReturnType<typeof ce>, style?: Record<string, string>) => ce('label', { className: 'dsha-cab-lbl', style }, label, child)
-const auditTone = (outcome: string): string => /deny|denied|reject/i.test(outcome) ? 'err' : /pending|frozen|unwound|ask/i.test(outcome) ? 'warn' : 'ok'
+const auditTone = (o: string): string => /deny|denied|reject/i.test(o) ? 'err' : /pending|frozen|unwound|ask/i.test(o) ? 'warn' : 'ok'
 const fmtTime = (iso: string): string => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso.slice(11, 19) : d.toLocaleTimeString([], { hour12: false }) }
 const fmtErr = (e: unknown, lang: 'zh' | 'en'): string => { const s = e instanceof Error ? e.message : String(e); return lang === 'zh' && /failed to fetch|networkerror|load failed|fetch failed|err_internet_disconnected/iu.test(s) ? '网络连接失败，无法连接幕僚服务，请检查网络或服务状态后重试。' : s }
 const RELOCATE_STEPS = (lang: 'zh' | 'en'): readonly string[] => tr('1.校验目录,2.补齐骨架,3.新建会话,4.迁入日程,5.切换清单,6.归档旧台', '1.Validated,2.Scaffolded,3.New sessions,4.Migrated schedules,5.Switched manifest,6.Archived old', lang).split(',')
 
 export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore): () => ReturnType<typeof ce> {
   return function CabinetMainPanel() {
-    const lang = useProductLang()
-    const { useEffect, useRef, useState } = reactSurface()
-    const state = useCabinetState(store)
-    const [tab, setTab] = useState<'seats' | 'brain' | 'deliverables' | 'audit'>('seats')
-    const [notice, setNotice] = useState<Notice | undefined>(), [deskInput, setDeskInput] = useState(state.deskDir)
-    const [browse, setBrowse] = useState<DirectoryListingView | undefined>(), [picking, setPicking] = useState(false)
-    const [draft, setDraft] = useState<SeatDraft | undefined>(), [newDirPath, setNewDirPath] = useState(''), [saving, setSaving] = useState(false)
-    const [newDirMode, setNewDirMode] = useState<'read' | 'read-write'>('read')
+    const lang = useProductLang(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store)
+    const [tab, setTab] = useState<'seats' | 'brain' | 'deliverables' | 'audit'>('seats'), [notice, setNotice] = useState<Notice | undefined>(), [deskInput, setDeskInput] = useState(state.deskDir)
+    const [browse, setBrowse] = useState<DirectoryListingView | undefined>(), [picking, setPicking] = useState(false), [draft, setDraft] = useState<SeatDraft | undefined>(), [newDirPath, setNewDirPath] = useState(''), [saving, setSaving] = useState(false), [newDirMode, setNewDirMode] = useState<'read' | 'read-write'>('read')
     const [fileKey, setFileKey] = useState('USER.md'), [fileText, setFileText] = useState(''), [savedText, setSavedText] = useState('')
     const fileDirty = fileText !== savedText, fileKeyRef = useRef(fileKey), fileDirtyRef = useRef(fileDirty), savingRef = useRef(false)
     fileKeyRef.current = fileKey; fileDirtyRef.current = fileDirty
 
     useEffect(() => { void store.refresh() }, [])
     useEffect(() => { if (state.deskDir) setDeskInput(state.deskDir) }, [state.deskDir])
-    useEffect(() => {
-      if (tab !== 'brain') return undefined
-      let off = false
-      void store.readFile(fileKey).then(r => { if (!off) { setFileText(r.content); setSavedText(r.content) } }, (e: unknown) => { if (!off) setNotice({ text: fmtErr(e, lang), tone: 'err' }) })
-      return () => { off = true }
-    }, [tab, fileKey])
+    useEffect(() => { if (tab !== 'brain') return undefined; let off = false; void store.readFile(fileKey).then(r => { if (!off) { setFileText(r.content); setSavedText(r.content) } }, (e: unknown) => { if (!off) setNotice({ text: fmtErr(e, lang), tone: 'err' }) }); return () => { off = true } }, [tab, fileKey])
 
     const runAction = (work: Promise<unknown>, okMsg: string): void => { setNotice(undefined); store.setError(undefined); void work.then(() => setNotice({ text: okMsg, tone: 'ok' }), (e: unknown) => setNotice({ text: fmtErr(e, lang), tone: 'err' })) }
     const browseErr = (e: unknown): void => setNotice({ text: /browse capability/i.test(String(e)) ? tr('未选择目录（当前环境不支持网页目录浏览，请在系统弹窗选择或直接填写路径）。', 'No directory chosen (in-browser listing unavailable here; enter path directly).', lang) : fmtErr(e, lang), tone: 'warn' })
@@ -75,6 +54,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
       void store.deskOp({ action: 'relocate', deskDir: deskInput }).then(r => { if (!r.ok) { stopGuard?.(); setNotice({ text: deskErrText(r, lang), tone: 'err' }); return }; keepPanel(); if (stopGuard !== undefined) timer = setTimeout(stopGuard, 600) }, (e: unknown) => { if (timer !== undefined) clearTimeout(timer); stopGuard?.(); setNotice({ text: fmtErr(e, lang), tone: 'err' }) })
     }
     const openDraft = (next: SeatDraft | undefined): void => { setDraft(next); setNewDirPath(''); setNewDirMode('read'); setBrowse(undefined) }
+    const openDirect = (seat: SeatSpec): void => { if (seat.currentSessionId !== undefined) { ctx.uiWorkspace?.openSession(seat.currentSessionId); return }; void store.openSeatDirect(seat.id).then(sid => ctx.uiWorkspace?.openSession(sid), (e: unknown) => setNotice({ text: fmtErr(e, lang), tone: 'err' })) }
     const submitDraft = (): void => {
       if (draft === undefined || savingRef.current) return
       const sid = draft.id.trim(), dname = draft.displayName.trim()
@@ -87,14 +67,12 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     }
 
     const fileKeys = ['USER.md', 'shared/MEMORY.md', 'shared/commitments.md', ...state.manifest.seats.flatMap(s => [`advisors/${s.id}/SOUL.md`, `advisors/${s.id}/MEMORY.md`])]
-    const pendingConflicts = state.conflicts.filter(c => c.status === 'pending'), enabledSeats = state.manifest.seats.filter(s => !s.disabled && s.currentSessionId !== undefined)
+    const pendingConflicts = state.conflicts.filter(c => c.status === 'pending'), enabledSeats = state.manifest.seats.filter(s => !s.disabled && s.currentSessionId !== undefined), primarySeat = findPrimarySeat(state)
     const allBlank = enabledSeats.length > 0 && state.seatBlankById !== undefined && enabledSeats.every(s => state.seatBlankById?.[s.id] === true)
-    const memLines = fileText === '' ? 0 : fileText.split(/\r?\n/u).length, isMem = fileKey.endsWith('MEMORY.md')
-    const isRelocating = state.relocate?.state === 'relocating', relocateDone = state.relocate?.state === 'done' || state.relocatedAt !== undefined
+    const memLines = fileText === '' ? 0 : fileText.split(/\r?\n/u).length, isMem = fileKey.endsWith('MEMORY.md'), isRelocating = state.relocate?.state === 'relocating', relocateDone = state.relocate?.state === 'done' || state.relocatedAt !== undefined
     const relocWarns = state.relocate?.state === 'done' ? deskWarnText(state.relocate, lang) : []
     const relocateNotice: Notice | undefined = isRelocating ? { text: tr('正在并行整理记忆并原子切换工作台，请稍候…', 'Consolidating memory and relocating desk atomically…', lang), tone: 'warn' } : (tab === 'seats' && state.relocate?.state === 'done' ? (relocWarns.length > 0 ? { text: `${tr('工作台已无损搬家', 'Desk relocated', lang)}：${relocWarns.join('；')}`, tone: 'warn' } : { text: tr('工作台已 6 步无损搬家，日程已保留。', 'Desk relocated safely.', lang), tone: 'ok' }) : undefined)
-    const storeErrNotice: Notice | undefined = state.error ? { text: fmtErr(state.error, lang), tone: 'err' } : undefined
-    const banner: Notice | undefined = isRelocating ? relocateNotice : (storeErrNotice ?? notice ?? relocateNotice)
+    const banner: Notice | undefined = isRelocating ? relocateNotice : ((state.error ? { text: fmtErr(state.error, lang), tone: 'err' } : undefined) ?? notice ?? relocateNotice)
     const dismissNotice = (): void => { setNotice(undefined); store.setError(undefined); if (!isRelocating) store.clearRelocateFeedback() }
     const confirmDiscard = (zh: string, en: string): boolean => !fileDirty || typeof window === 'undefined' || typeof window.confirm !== 'function' || window.confirm(tr(zh, en, lang))
     const acceptConflict = (c: { readonly id: string; readonly targetFile: string }): void => {
@@ -111,20 +89,33 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
       }, (e: unknown) => setNotice({ text: fmtErr(e, lang), tone: 'err' }))
     }
     const tabs = [['seats', tr('席位与工作台', 'Seats & Desk', lang)], ['brain', tr(`档案与冲突 (${String(pendingConflicts.length)})`, `Files & Conflicts (${String(pendingConflicts.length)})`, lang)], ['deliverables', tr('交付物', 'Deliverables', lang)], ['audit', tr('审计流水', 'Audit', lang)]] as const
+    const renderSeatCard = (seat: SeatSpec) => {
+      const isBlank = state.seatBlankById?.[seat.id] === true, isRot = state.rotatingSeatId === seat.id, isPri = primarySeat?.id === seat.id
+      return ce('div', { key: seat.id, className: 'dsha-cab-card', 'data-testid': `dsha-seat-card-${seat.id}`, style: seat.disabled ? { opacity: 0.55 } : undefined },
+        ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between', alignItems: 'flex-start' } },
+          ce('div', { className: 'dsha-cab-row', style: { flex: '1', minWidth: '0', flexWrap: 'nowrap' } }, ce('span', { className: 'dsha-seat-dot', style: { background: seat.color || 'var(--dsha-accent)' } }, seatBadge(seat.badge, seat.displayName)), ce('strong', { style: { minWidth: '0', overflowWrap: 'anywhere' } }, seat.displayName), isPri ? ce('span', { className: 'dsha-cab-tag ok', style: { flexShrink: '0' } }, tr('主入口', 'Primary', lang)) : (isBlank && !seat.disabled ? ce('span', { className: 'dsha-cab-tag warn', style: { flexShrink: '0' } }, tr('按需唤醒', 'Lazy', lang)) : null)),
+          ce('span', { className: 'dsha-cab-tag', style: { flexShrink: '0' } }, tierLabel(seat.preset, lang))),
+        ce('div', { style: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)', overflowWrap: 'anywhere' } }, seat.roleSummary),
+        ce('div', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-tertiary)' } }, `${clearanceLabel(seat.clearance, lang)} · ${tr(`授权 ${String(seat.authorizedDirs.length)} 目录`, `${String(seat.authorizedDirs.length)} dirs`, lang)} · ${tr(`${String(state.schedulesBySeat[seat.id]?.length ?? 0)} 项日程`, `${String(state.schedulesBySeat[seat.id]?.length ?? 0)} sched`, lang)}`),
+        ce('div', { className: 'dsha-cab-row' },
+          !seat.disabled ? ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': `dsha-seat-open-${seat.id}`, onClick: () => openDirect(seat) }, isPri ? (isBlank ? tr('发起首轮对话', 'Start first chat', lang) : tr('进入主对话', 'Open', lang)) : tr('1v1 直连', '1v1 Direct', lang)) : null,
+          !seat.disabled && seat.currentSessionId ? ce('button', { type: 'button', className: 'dsha-reader-btn', disabled: isRot, onClick: () => runAction(store.mutateSeat({ action: 'rotate', seatId: seat.id }), tr('已开启新篇章。', 'Rotated.', lang)) }, isRot ? tr('轮转中…', 'Rotating…', lang) : tr('新篇章', 'Rotate', lang)) : null,
+          ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => openDraft({ mode: 'clone', sourceSeatId: seat.id, id: `${seat.id}-copy`, displayName: `${seat.displayName} ${tr('(副本)', '(Copy)', lang)}`, roleSummary: seat.roleSummary, preset: seat.preset, clearance: seat.clearance, badge: seat.badge, color: seat.color, canDispatch: false, canConsultText: '', authorizedDirs: [] }) }, tr('克隆', 'Clone', lang)),
+          ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => openDraft({ mode: 'edit', id: seat.id, displayName: seat.displayName, roleSummary: seat.roleSummary, preset: seat.preset, clearance: seat.clearance, badge: seat.badge, color: seat.color, canDispatch: seat.canDispatch, canConsultText: seat.canConsult.join(', '), authorizedDirs: [...seat.authorizedDirs] }) }, tr('编辑', 'Edit', lang)),
+          ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => runAction(store.mutateSeat({ action: 'toggle-disabled', seatId: seat.id }), tr('状态已更新。', 'Updated.', lang)) }, seat.disabled ? tr('启用', 'Enable', lang) : tr('停用', 'Disable', lang))))
+    }
 
     return ce('div', { className: 'dsha-cab', 'data-testid': 'dsha-cabinet-panel' },
       ce('div', { className: 'dsha-cab-top' },
-        ce('div', { className: 'dsha-cab-row' }, ce('strong', { style: { fontSize: '16px' } }, tr('幕僚与档案', 'Cabinet & Files', lang)), ce('span', { className: 'dsha-cab-tag' }, `rev ${String(state.manifest.revision)}`)),
+        ce('div', { className: 'dsha-cab-row' }, ce('strong', { style: { fontSize: '16px' } }, tr('幕僚室与档案', 'Cabinet Room & Files', lang)), ce('span', { className: 'dsha-cab-tag' }, `rev ${String(state.manifest.revision)}`)),
         ce('div', { className: 'dsha-cab-row' },
           ...tabs.map(([k, label]) => ce('button', { key: k, type: 'button', className: `dsha-reader-btn${tab === k ? ' pri' : ''}`, 'data-testid': `dsha-cab-tab-${k}`, onClick: () => { if (k !== tab && tab === 'brain' && !confirmDiscard('当前档案有未保存的修改，切换页签将放弃改动，是否继续？', 'Discard unsaved file edits and switch tab?')) return; setTab(k); setNotice(undefined); store.setError(undefined); if (!isRelocating) store.clearRelocateFeedback(); if (k !== 'seats') void store.refresh() } }, label)),
           ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => { setNotice(undefined); store.setError(undefined); void store.refresh() } }, tr('刷新', 'Refresh', lang)))),
       ce('div', { className: 'dsha-cab-body' },
-        banner ? ce('div', { className: `dsha-cab-notice ${banner.tone}`, 'data-testid': 'dsha-cab-notice' },
-          ce('span', undefined, banner.text),
-          !isRelocating ? ce('button', { type: 'button', className: 'dsha-reader-btn', 'data-testid': 'dsha-cab-notice-close', 'aria-label': tr('关闭提示', 'Dismiss', lang), style: { padding: '1px 6px' }, onClick: dismissNotice }, '×') : null) : null,
+        banner ? ce('div', { className: `dsha-cab-notice ${banner.tone}`, 'data-testid': 'dsha-cab-notice' }, ce('span', undefined, banner.text), !isRelocating ? ce('button', { type: 'button', className: 'dsha-reader-btn', 'data-testid': 'dsha-cab-notice-close', 'aria-label': tr('关闭提示', 'Dismiss', lang), style: { padding: '1px 6px' }, onClick: dismissNotice }, '×') : null) : null,
 
         tab === 'seats' ? ce('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
-          allBlank ? ce('div', { className: 'dsha-cab-warn', 'data-testid': 'dsha-day0-guide' }, tr('首次使用提示：原生左栏默认隐藏尚未对话的空白席位。点下方任一幕僚的「发起首轮对话」发送第一句后，该席位即永久常驻左栏。', 'First-run tip: 0-turn seats stay hidden in the native sidebar until their first message. Click "Start first chat" on any advisor below.', lang)) : null,
+          allBlank ? ce('div', { className: 'dsha-cab-warn', 'data-testid': 'dsha-day0-guide' }, tr('提示：日常仅需在左栏与唯一主理人对话；后台专业幕僚默认按需唤醒，也可在此点「1v1 直连」直接进入隔离专席。', 'Tip: Chat with your primary Personal Agent daily; isolated background specialists wake on demand or via 1v1 Direct below.', lang)) : null,
           ce('div', { className: 'dsha-cab-card' },
             ce('div', { className: 'dsha-reader-label' }, tr('干净工作台目录（更换自动 6 步轮转并迁日程）', 'Clean desk workspace (6-step rotation & schedule migration)', lang)),
             ce('div', { className: 'dsha-cab-row' },
@@ -134,19 +125,13 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
               ce('button', { type: 'button', className: 'dsha-reader-btn pri', disabled: isRelocating, 'aria-busy': isRelocating, 'data-testid': 'dsha-desk-relocate', onClick: startRelocate }, isRelocating ? tr('搬家中…', 'Relocating…', lang) : tr('切换并搬家', 'Relocate', lang))),
             isRelocating ? ce('div', { className: 'dsha-cab-row', 'data-testid': 'dsha-relocate-busy' }, ce('span', { className: 'dsha-cab-tag warn' }, tr('⏳ 正在整理记忆并原子切换全部席位…', '⏳ Consolidating & relocating all seats…', lang))) : null,
             (!isRelocating && relocateDone) ? ce('div', { className: 'dsha-cab-row', 'data-testid': 'dsha-relocate-steps' }, ...RELOCATE_STEPS(lang).map(st => ce('span', { key: st, className: 'dsha-cab-tag ok' }, `✓ ${st}`))) : null,
-            browse !== undefined ? ce('div', { className: 'dsha-cab-row', 'data-testid': 'dsha-dir-browser' },
-              ce('span', { className: 'dsha-reader-mono', style: { fontSize: '11.5px' } }, browse.path),
-              ...(browse.crumbs ?? []).slice(-3).map(c => ce('button', { key: c.path, type: 'button', className: 'dsha-reader-btn', onClick: () => { void ctx.uiWorkspace?.listDirectory?.(c.path).then(setBrowse) } }, c.name || '/')),
-              ...browse.entries.slice(0, 8).map(e => ce('button', { key: e.path, type: 'button', className: 'dsha-reader-btn', onClick: () => { setDeskInput(e.path); void ctx.uiWorkspace?.listDirectory?.(e.path).then(setBrowse) } }, `📁 ${e.name}`)),
-              ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => setBrowse(undefined) }, tr('收起', 'Hide', lang))) : null),
+            browse !== undefined ? ce('div', { className: 'dsha-cab-row', 'data-testid': 'dsha-dir-browser' }, ce('span', { className: 'dsha-reader-mono', style: { fontSize: '11.5px' } }, browse.path), ...(browse.crumbs ?? []).slice(-3).map(c => ce('button', { key: c.path, type: 'button', className: 'dsha-reader-btn', onClick: () => { void ctx.uiWorkspace?.listDirectory?.(c.path).then(setBrowse) } }, c.name || '/')), ...browse.entries.slice(0, 8).map(e => ce('button', { key: e.path, type: 'button', className: 'dsha-reader-btn', onClick: () => { setDeskInput(e.path); void ctx.uiWorkspace?.listDirectory?.(e.path).then(setBrowse) } }, `📁 ${e.name}`)), ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => setBrowse(undefined) }, tr('收起', 'Hide', lang))) : null),
           ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
-            ce('strong', undefined, tr(`幕僚席位（${String(state.manifest.seats.length)}）`, `Advisor Seats (${String(state.manifest.seats.length)})`, lang)),
-            ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': 'dsha-seat-add', onClick: () => openDraft(BLANK_DRAFT()) }, tr('+ 新增席位', '+ Add Seat', lang))),
+            ce('strong', undefined, tr(`主理人与后台隔离专席（${String(state.manifest.seats.length)}）`, `Primary & Isolated Specialists (${String(state.manifest.seats.length)})`, lang)),
+            ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': 'dsha-seat-add', onClick: () => openDraft(BLANK_DRAFT()) }, tr('+ 新增专席', '+ Add Seat', lang))),
           draft !== undefined ? ce('div', { className: 'dsha-cab-card', 'data-testid': 'dsha-seat-form' },
             ce('strong', undefined, (() => { const srcName = state.manifest.seats.find(s => s.id === draft.sourceSeatId)?.displayName ?? draft.sourceSeatId ?? ''; return draft.mode === 'clone' ? tr(`安全克隆席位（源席位：${srcName}）`, `Safe Clone Seat (${srcName})`, lang) : draft.mode === 'edit' ? tr(`编辑席位：${draft.id}`, `Edit Seat: ${draft.id}`, lang) : tr('新增幕僚席位', 'New Advisor Seat', lang) })()),
-            draft.mode === 'clone' ? ce('div', { className: 'dsha-cab-diff' },
-              ce('div', { className: 'dsha-cab-box keep' }, ce('strong', undefined, tr('✅ 克隆继承项', '✅ Inherited', lang)), ce('div', undefined, tr(`工作档位与密级、SOUL.md 人格模板、技能列表`, 'Preset tier, clearance, SOUL.md & skills', lang))),
-              ce('div', { className: 'dsha-cab-box drop' }, ce('strong', undefined, tr('🧹 强制剥离项', '🧹 Stripped for safety', lang)), ce('div', undefined, tr(`advisors/${draft.sourceSeatId ?? ''}/MEMORY.md、授权目录、旧会话与定时日程`, 'Private MEMORY.md, authorized dirs, old sessions & schedules', lang)))) : null,
+            draft.mode === 'clone' ? ce('div', { className: 'dsha-cab-diff' }, ce('div', { className: 'dsha-cab-box keep' }, ce('strong', undefined, tr('✅ 克隆继承项', '✅ Inherited', lang)), ce('div', undefined, tr('工作档位与密级、SOUL.md 人格模板、技能列表', 'Preset tier, clearance, SOUL.md & skills', lang))), ce('div', { className: 'dsha-cab-box drop' }, ce('strong', undefined, tr('🧹 强制剥离项', '🧹 Stripped for safety', lang)), ce('div', undefined, tr(`advisors/${draft.sourceSeatId ?? ''}/MEMORY.md、授权目录、旧会话与定时日程`, 'Private MEMORY.md, authorized dirs, old sessions & schedules', lang)))) : null,
             ce('div', { className: 'dsha-cab-row' },
               field(tr('席位 ID', 'Seat ID', lang), ce('input', { className: 'dsha-cab-in', style: { width: '185px' }, disabled: draft.mode === 'edit', placeholder: tr('如 legal（小写字母/数字/-）', 'e.g. legal (a-z, 0-9, -)', lang), value: draft.id, onChange: (e: { target: { value: string } }) => setDraft({ ...draft, id: e.target.value }) })),
               field(tr('显示名', 'Display name', lang), ce('input', { className: 'dsha-cab-in', style: { width: '150px' }, placeholder: tr('法务顾问', 'Legal Counsel', lang), value: draft.displayName, onChange: (e: { target: { value: string } }) => setDraft({ ...draft, displayName: e.target.value }) })),
@@ -160,38 +145,15 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
               field(tr('可咨询席位（逗号分隔）', 'Consultable seats', lang), ce('input', { className: 'dsha-cab-in', style: { width: '100%', boxSizing: 'border-box' }, placeholder: tr('如 secretary, finance', 'e.g. secretary, finance', lang), value: draft.canConsultText, onChange: (e: { target: { value: string } }) => setDraft({ ...draft, canConsultText: e.target.value }) }), { flex: '1', minWidth: '180px' })) : null,
             draft.mode !== 'clone' ? ce('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
               ce('div', { className: 'dsha-reader-label' }, tr('显式授权业务目录', 'Authorized business directories', lang)),
-              ...draft.authorizedDirs.map((d, idx) => ce('div', { key: `${d.path}:${String(idx)}`, className: 'dsha-cab-row' },
-                ce('span', { className: 'dsha-reader-mono', style: { fontSize: '11.5px' } }, `${d.path} [${d.mode === 'read-write' ? tr('读写', 'read-write', lang) : tr('只读', 'read', lang)}]`),
-                ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => setDraft({ ...draft, authorizedDirs: draft.authorizedDirs.filter((_, i) => i !== idx) }) }, '×'))),
-              ce('div', { className: 'dsha-cab-row' },
-                ce('input', { className: 'dsha-cab-in', style: { flex: 1 }, placeholder: tr('输入目录路径（支持 ~/）或点选', '/path/to/folder', lang), value: newDirPath, onChange: (e: { target: { value: string } }) => setNewDirPath(e.target.value) }),
-                ce('select', { className: 'dsha-cab-in', value: newDirMode, onChange: (e: { target: { value: string } }) => setNewDirMode(e.target.value as 'read' | 'read-write') }, ce('option', { value: 'read' }, tr('只读', 'read', lang)), ce('option', { value: 'read-write' }, tr('读写', 'read-write', lang))),
-                ce('button', { type: 'button', className: 'dsha-reader-btn', disabled: picking, onClick: () => pickDir(p => setNewDirPath(p)) }, tr('选目录', 'Pick', lang)),
-                ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => { if (!newDirPath.trim()) return; setDraft({ ...draft, authorizedDirs: [...draft.authorizedDirs, { path: newDirPath.trim(), mode: newDirMode }] }); setNewDirPath('') } }, tr('添加', 'Add', lang)))) : null,
+              ...draft.authorizedDirs.map((d, idx) => ce('div', { key: `${d.path}:${String(idx)}`, className: 'dsha-cab-row' }, ce('span', { className: 'dsha-reader-mono', style: { fontSize: '11.5px' } }, `${d.path} [${d.mode === 'read-write' ? tr('读写', 'read-write', lang) : tr('只读', 'read', lang)}]`), ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => setDraft({ ...draft, authorizedDirs: draft.authorizedDirs.filter((_, i) => i !== idx) }) }, '×'))),
+              ce('div', { className: 'dsha-cab-row' }, ce('input', { className: 'dsha-cab-in', style: { flex: 1 }, placeholder: tr('输入目录路径（支持 ~/）或点选', '/path/to/folder', lang), value: newDirPath, onChange: (e: { target: { value: string } }) => setNewDirPath(e.target.value) }), ce('select', { className: 'dsha-cab-in', value: newDirMode, onChange: (e: { target: { value: string } }) => setNewDirMode(e.target.value as 'read' | 'read-write') }, ce('option', { value: 'read' }, tr('只读', 'read', lang)), ce('option', { value: 'read-write' }, tr('读写', 'read-write', lang))), ce('button', { type: 'button', className: 'dsha-reader-btn', disabled: picking, onClick: () => pickDir(p => setNewDirPath(p)) }, tr('选目录', 'Pick', lang)), ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => { if (!newDirPath.trim()) return; setDraft({ ...draft, authorizedDirs: [...draft.authorizedDirs, { path: newDirPath.trim(), mode: newDirMode }] }); setNewDirPath('') } }, tr('添加', 'Add', lang)))) : null,
             ce('div', { className: 'dsha-cab-row' }, ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': 'dsha-seat-submit', disabled: saving, 'aria-busy': saving, onClick: submitDraft }, saving ? tr('保存中…', 'Saving…', lang) : tr('保存', 'Save', lang)), ce('button', { type: 'button', className: 'dsha-reader-btn', disabled: saving, onClick: () => openDraft(undefined) }, tr('取消', 'Cancel', lang)))) : null,
-          ce('div', { className: 'dsha-cab-grid' }, ...state.manifest.seats.map((seat: SeatSpec) => {
-            const isBlank = state.seatBlankById?.[seat.id] === true, isRot = state.rotatingSeatId === seat.id
-            return ce('div', { key: seat.id, className: 'dsha-cab-card', 'data-testid': `dsha-seat-card-${seat.id}`, style: seat.disabled ? { opacity: 0.55 } : undefined },
-              ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between', alignItems: 'flex-start' } },
-                ce('div', { className: 'dsha-cab-row', style: { flex: '1', minWidth: '0', flexWrap: 'nowrap' } }, ce('span', { className: 'dsha-seat-dot', style: { background: seat.color || 'var(--dsha-accent)' } }, seatBadge(seat.badge, seat.displayName)), ce('strong', { style: { minWidth: '0', overflowWrap: 'anywhere' } }, seat.displayName), isBlank && !seat.disabled ? ce('span', { className: 'dsha-cab-tag warn', style: { flexShrink: '0' } }, tr('待启封', 'New', lang)) : null),
-                ce('span', { className: 'dsha-cab-tag', style: { flexShrink: '0' } }, tierLabel(seat.preset, lang))),
-              ce('div', { style: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)', overflowWrap: 'anywhere' } }, seat.roleSummary),
-              ce('div', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-tertiary)' } }, `${clearanceLabel(seat.clearance, lang)} · ${tr(`授权 ${String(seat.authorizedDirs.length)} 目录`, `${String(seat.authorizedDirs.length)} dirs`, lang)} · ${tr(`${String(state.schedulesBySeat[seat.id]?.length ?? 0)} 项日程`, `${String(state.schedulesBySeat[seat.id]?.length ?? 0)} sched`, lang)}`),
-              ce('div', { className: 'dsha-cab-row' },
-                seat.currentSessionId && !seat.disabled ? ce('button', { type: 'button', className: 'dsha-reader-btn pri', onClick: () => ctx.uiWorkspace?.openSession(seat.currentSessionId!) }, isBlank ? tr('发起首轮对话', 'Start first chat', lang) : tr('对话', 'Open', lang)) : null,
-                !seat.disabled ? ce('button', { type: 'button', className: 'dsha-reader-btn', disabled: isRot, onClick: () => runAction(store.mutateSeat({ action: 'rotate', seatId: seat.id }), tr('已开启新篇章。', 'Rotated.', lang)) }, isRot ? tr('轮转中…', 'Rotating…', lang) : tr('新篇章', 'Rotate', lang)) : null,
-                ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => openDraft({ mode: 'clone', sourceSeatId: seat.id, id: `${seat.id}-copy`, displayName: `${seat.displayName} ${tr('(副本)', '(Copy)', lang)}`, roleSummary: seat.roleSummary, preset: seat.preset, clearance: seat.clearance, badge: seat.badge, color: seat.color, canDispatch: false, canConsultText: '', authorizedDirs: [] }) }, tr('克隆', 'Clone', lang)),
-                ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => openDraft({ mode: 'edit', id: seat.id, displayName: seat.displayName, roleSummary: seat.roleSummary, preset: seat.preset, clearance: seat.clearance, badge: seat.badge, color: seat.color, canDispatch: seat.canDispatch, canConsultText: seat.canConsult.join(', '), authorizedDirs: [...seat.authorizedDirs] }) }, tr('编辑', 'Edit', lang)),
-                ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => runAction(store.mutateSeat({ action: 'toggle-disabled', seatId: seat.id }), tr('状态已更新。', 'Updated.', lang)) }, seat.disabled ? tr('启用', 'Enable', lang) : tr('停用', 'Disable', lang))))
-          }))) : null,
+          ce('div', { className: 'dsha-cab-grid' }, ...state.manifest.seats.map(renderSeatCard))) : null,
 
         tab === 'brain' ? ce('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
           ce('div', { className: 'dsha-cab-card' },
             ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
-              ce('div', { className: 'dsha-cab-row' },
-                ce('select', { className: 'dsha-cab-in', 'data-testid': 'dsha-file-select', value: fileKey, onChange: (e: { target: { value: string } }) => { if (!confirmDiscard('当前文件有未保存的修改，切换将放弃改动，是否继续？', 'Discard unsaved edits and switch file?')) return; setNotice(undefined); setFileKey(e.target.value) } }, ...fileKeys.map(k => ce('option', { key: k, value: k }, k))),
-                isMem ? ce('span', { 'data-testid': 'dsha-mem-line-count', className: `dsha-cab-tag ${memLines > 200 ? 'err' : memLines > 180 ? 'warn' : 'ok'}` }, `${String(memLines)} / 200 ${tr('行', 'lines', lang)}`) : null,
-                fileDirty ? ce('span', { 'data-testid': 'dsha-file-dirty', className: 'dsha-cab-tag warn' }, tr('未保存', 'Unsaved', lang)) : null),
+              ce('div', { className: 'dsha-cab-row' }, ce('select', { className: 'dsha-cab-in', 'data-testid': 'dsha-file-select', value: fileKey, onChange: (e: { target: { value: string } }) => { if (!confirmDiscard('当前文件有未保存的修改，切换将放弃改动，是否继续？', 'Discard unsaved edits and switch file?')) return; setNotice(undefined); setFileKey(e.target.value) } }, ...fileKeys.map(k => ce('option', { key: k, value: k }, k))), isMem ? ce('span', { 'data-testid': 'dsha-mem-line-count', className: `dsha-cab-tag ${memLines > 200 ? 'err' : memLines > 180 ? 'warn' : 'ok'}` }, `${String(memLines)} / 200 ${tr('行', 'lines', lang)}`) : null, fileDirty ? ce('span', { 'data-testid': 'dsha-file-dirty', className: 'dsha-cab-tag warn' }, tr('未保存', 'Unsaved', lang)) : null),
               ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': 'dsha-file-save', onClick: () => runAction(store.saveFile(fileKey, fileText).then(() => setSavedText(fileText)), tr('文件已保存。', 'File saved.', lang)) }, tr('保存文件', 'Save File', lang))),
             ce('textarea', { className: 'dsha-cab-ta', 'data-testid': 'dsha-file-editor', value: fileText, onChange: (e: { target: { value: string } }) => setFileText(e.target.value) })),
           ce('div', { className: 'dsha-cab-card' },
@@ -201,18 +163,14 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                 const srcName = state.manifest.seats.find(s => s.currentSessionId === c.sourceSessionId)?.displayName
                 return ce('div', { key: c.id, className: 'dsha-cab-card', 'data-testid': `dsha-conflict-${c.id}` },
                   ce('div', { className: 'dsha-cab-row', style: { fontSize: '12px' } }, ce('span', { className: 'dsha-reader-mono' }, c.targetFile), srcName ? ce('span', { className: 'dsha-cab-tag' }, srcName) : null, c.untrusted ? ce('span', { className: 'dsha-cab-tag warn' }, tr('外部/不可信来源', 'Untrusted source', lang)) : null),
-                  ce('div', { className: 'dsha-cab-diff' },
-                    ce('div', { className: 'dsha-cab-box keep' }, ce('strong', undefined, tr('现行原结论', 'Existing', lang)), ce('div', undefined, c.existingClaim)),
-                    ce('div', { className: 'dsha-cab-box drop' }, ce('strong', undefined, tr('待裁决新观察', 'Proposed', lang)), ce('div', undefined, c.proposedClaim))),
-                  ce('div', { className: 'dsha-cab-row' },
-                    ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => runAction(store.resolveConflict(c.id, 'keep_existing'), tr('已保留原结论。', 'Kept existing.', lang)) }, tr('保留原结论', 'Keep existing', lang)),
-                    ce('button', { type: 'button', className: 'dsha-reader-btn pri', onClick: () => acceptConflict(c) }, tr('采纳新观察', 'Accept proposed', lang))))
+                  ce('div', { className: 'dsha-cab-diff' }, ce('div', { className: 'dsha-cab-box keep' }, ce('strong', undefined, tr('现行原结论', 'Existing', lang)), ce('div', undefined, c.existingClaim)), ce('div', { className: 'dsha-cab-box drop' }, ce('strong', undefined, tr('待裁决新观察', 'Proposed', lang)), ce('div', undefined, c.proposedClaim))),
+                  ce('div', { className: 'dsha-cab-row' }, ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => runAction(store.resolveConflict(c.id, 'keep_existing'), tr('已保留原结论。', 'Kept existing.', lang)) }, tr('保留原结论', 'Keep existing', lang)), ce('button', { type: 'button', className: 'dsha-reader-btn pri', onClick: () => acceptConflict(c) }, tr('采纳新观察', 'Accept proposed', lang))))
               })))) : null,
 
         tab === 'deliverables' ? ce('div', { className: 'dsha-cab-grid' },
           state.deliverables.length === 0 ? ce('div', { className: 'dsha-cab-card' }, tr('工作台 deliverables/ 暂无正式交付包。', 'No deliverables under desk/deliverables/ yet.', lang)) : null,
           ...state.deliverables.map(item => {
-            const targetSeat = (item.authorSeatId ? enabledSeats.find(s => s.id === item.authorSeatId) : undefined) ?? enabledSeats[0]
+            const targetSeat = (item.authorSeatId ? enabledSeats.find(s => s.id === item.authorSeatId) : undefined) ?? primarySeat ?? enabledSeats[0]
             const authorLabel = item.authorLabel ?? targetSeat?.displayName
             return ce('div', { key: item.dir, className: 'dsha-cab-card', 'data-testid': `dsha-deliv-${item.dir}` },
               ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } }, ce('strong', undefined, item.title), item.verified ? ce('span', { className: 'dsha-cab-tag ok' }, tr('已机械复核', 'Verified', lang)) : null),
@@ -226,25 +184,17 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
           state.auditTail.length === 0 ? ce('div', { style: { fontSize: '12px', color: 'var(--dsw-alias-label-tertiary)' } }, tr('暂无审批记录。', 'No audit entries yet.', lang))
             : ce('div', { className: 'dsha-audit-wrap', 'data-testid': 'dsha-audit-wrap' }, ce('table', { className: 'dsha-audit-tbl' },
               ce('thead', undefined, ce('tr', undefined, ce('th', undefined, tr('时间', 'Time', lang)), ce('th', undefined, tr('类型 / 结果', 'Type / Outcome', lang)), ce('th', undefined, tr('席位', 'Seat', lang)), ce('th', undefined, tr('工具', 'Tool', lang)), ce('th', undefined, tr('详情', 'Detail', lang)))),
-              ce('tbody', undefined, ...state.auditTail.slice().reverse().map((e, i) => ce('tr', { key: String(i) },
-                ce('td', { className: 'dsha-reader-mono' }, fmtTime(e.timestamp)),
-                ce('td', undefined, ce('span', { className: `dsha-cab-tag ${auditTone(e.outcome)}` }, `${e.kind}/${e.outcome}`)),
-                ce('td', { className: 'dsha-reader-mono' }, e.seatId),
-                ce('td', { className: 'dsha-reader-mono' }, e.toolName),
-                ce('td', undefined, e.detail))))))) : null))
+              ce('tbody', undefined, ...state.auditTail.slice().reverse().map((e, i) => ce('tr', { key: String(i) }, ce('td', { className: 'dsha-reader-mono' }, fmtTime(e.timestamp)), ce('td', undefined, ce('span', { className: `dsha-cab-tag ${auditTone(e.outcome)}` }, `${e.kind}/${e.outcome}`)), ce('td', { className: 'dsha-reader-mono' }, e.seatId), ce('td', { className: 'dsha-reader-mono' }, e.toolName), ce('td', undefined, e.detail))))))) : null))
   }
 }
 
-export function maybeOpenCabinetOnDay0(ctx: ClientContext, store: CabinetClientStore): void {
-  const snap = store.getSnapshot(), active = snap.manifest.seats.filter(s => !s.disabled && s.currentSessionId !== undefined)
-  if (active.length > 0 && snap.seatBlankById !== undefined && active.every(s => snap.seatBlankById?.[s.id] === true) && ctx.layout?.panelInfo.getSnapshot().activePanelId === null) { try { ctx.layout.selectPanel(CABINET_PANEL_ID) } catch (err) { console.warn('[cabinet] auto-open panel skipped:', err) } }
+/** V3 Day-0 entry: focus the declarative `primary` Personal Agent directly instead of opening the admin panel. */
+export function maybeFocusPrimaryOnDay0(ctx: ClientContext, store: CabinetClientStore): void {
+  const primary = findPrimarySeat(store.getSnapshot())
+  if (primary?.currentSessionId !== undefined && ctx.layout?.panelInfo.getSnapshot().activePanelId === null) { try { ctx.uiWorkspace?.openSession(primary.currentSessionId) } catch (err) { console.warn('[cabinet] auto-focus primary skipped:', err) } }
 }
 export function registerCabinetPanel(ctx: ClientContext, store: CabinetClientStore): void {
   const slots = ctx.slots; if (slots === undefined) return
   const Icon = (props: { readonly size?: number }) => { const p = useCabinetState(store).conflicts.filter(c => c.status === 'pending').length; return ce('span', { style: { position: 'relative', display: 'inline-flex' } }, ce(CabinetPanelIcon, props), p > 0 ? ce('span', { className: 'dsha-nav-badge', 'data-testid': 'dsha-nav-conflict-badge' }, String(p)) : null) }
-  ctx.effect(() => {
-    const d1 = slots.inject('sidebar.panellist', () => slots.register({ name: 'sidebar.panellist', id: CABINET_PANEL_ID, order: 5, label: () => tr('幕僚与档案', 'Cabinet') }, Icon as never))
-    const d2 = slots.inject('main', () => slots.register({ name: 'main', key: CABINET_PANEL_ID }, createCabinetPanel(ctx, store) as never))
-    return () => { if (typeof d1 === 'function') (d1 as () => void)(); if (typeof d2 === 'function') (d2 as () => void)() }
-  }, 'cabinet-client: panel & nav')
+  ctx.effect(() => { const d1 = slots.inject('sidebar.panellist', () => slots.register({ name: 'sidebar.panellist', id: CABINET_PANEL_ID, order: 5, label: () => tr('幕僚室与档案', 'Cabinet') }, Icon as never)), d2 = slots.inject('main', () => slots.register({ name: 'main', key: CABINET_PANEL_ID }, createCabinetPanel(ctx, store) as never)); return () => { if (typeof d1 === 'function') (d1 as () => void)(); if (typeof d2 === 'function') (d2 as () => void)() } }, 'cabinet-client: panel & nav')
 }

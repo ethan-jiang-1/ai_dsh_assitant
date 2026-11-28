@@ -9,8 +9,9 @@ import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { registerAmbientDock } from '../../packages/dsh-smart-assistant/src/client/ambient-dock'
 import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/api'
-import { CABINET_PANEL_ID, maybeOpenCabinetOnDay0, registerCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
+import { CABINET_PANEL_ID, maybeFocusPrimaryOnDay0, registerCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
 import type { ClientContext, SidebarRightTabDefinition } from '../../packages/dsh-smart-assistant/src/client/chrome/contracts'
 import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/chrome/i18n'
 import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
@@ -137,6 +138,12 @@ function makeMockFetch() {
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
     calls.push({ url: input, method, body })
     if (input.startsWith('api/cabinet.state')) return Response.json(statePayload)
+    if (input.startsWith('api/cabinet.seat-direct')) {
+      return Response.json({ ok: true, seatId: (body as { seatId?: string })?.seatId, sessionId: 'sess-direct-lazy' })
+    }
+    if (input.startsWith('api/cabinet.memory-proposal')) return Response.json({ ok: true, memoryProposals: [] })
+    if (input.startsWith('api/cabinet.inbox')) return Response.json({ ok: true, sessionId: 'sess-alpha', inboxArrivals: [] })
+    if (input.startsWith('api/cabinet.dispatch')) return Response.json({ ok: true, activeDispatches: [] })
     if (input.startsWith('api/cabinet.seat')) {
       return Response.json({ ok: true, outcome: { newSessionId: 'sess-alpha-v2', migratedScheduleCount: 1 } })
     }
@@ -478,17 +485,20 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(calls.some(c => c.url.startsWith('api/cabinet.source'))).toBe(true)
     mReader.unmount()
 
-    // P1-1: Day-0 auto-selects Cabinet panel when every enabled seat is blank and no panel is open
+    // V3 Day-0: auto-focuses the declarative primary seat directly (instead of opening the Cabinet admin panel!)
+    const openedDay0: string[] = []
     const selectedPanels: Array<string | null> = []
-    maybeOpenCabinetOnDay0({
+    maybeFocusPrimaryOnDay0({
       root: {},
       effect: (install) => install(),
       layout: {
         panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} },
         selectPanel: (id) => { selectedPanels.push(id) },
       },
+      uiWorkspace: { openSession: (sid) => { openedDay0.push(sid) } },
     }, store)
-    expect(selectedPanels).toEqual([CABINET_PANEL_ID])
+    expect(openedDay0).toEqual(['sess-alpha'])
+    expect(selectedPanels).toEqual([])
 
     // Verify wide mode renders two-column layout without redundant Close button
     const mWide = mount(React.createElement(SourceLinkedReader, {
@@ -1327,5 +1337,142 @@ describe('Phase 3 native desktop UI slots', () => {
       ;(globalThis as { confirm?: typeof window.confirm }).confirm = origConfirm
     }
     m.unmount()
+  })
+
+  it('S4 V3 UI slots: header utility pill & back-to-primary, ambient composer dock (0px idle -> active queue/inbox/memory confirm & revert), and lazy 1v1 direct wake', async () => {
+    const calls: Array<{ url: string; body?: unknown }> = []
+    let activeDispatches: Array<Record<string, unknown>> = []
+    let inboxArrivals: Array<Record<string, unknown>> = []
+    let memoryProposals: Array<Record<string, unknown>> = []
+
+    const fetchFn: FetchLike = async (input, init) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : undefined
+      calls.push({ url: input, body })
+      if (input.startsWith('api/cabinet.state')) {
+        return Response.json({
+          ok: true,
+          dataDir: '/tmp/cab',
+          deskDir: '/tmp/cab/desk',
+          primarySeatId: 'advisor-alpha',
+          manifest: {
+            schemaVersion: 1,
+            revision: 4,
+            deskDir: '/tmp/cab/desk',
+            seats: [
+              { id: 'advisor-alpha', displayName: '私人主理人', roleSummary: '贴身统筹', preset: 'cabinet-general', clearance: 'confidential', primary: true, canDispatch: true, canConsult: ['advisor-beta'], authorizedDirs: [], skills: [], badge: '主', color: '#0f766e', currentSessionId: 'sess-alpha' },
+              { id: 'advisor-beta', displayName: '财务与数据官', roleSummary: '断网财务核验', preset: 'cabinet-sealed', clearance: 'confidential', canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '财', color: '#1d4ed8' },
+            ],
+          },
+          conflicts: [{ id: 'c1', targetFile: 'shared/MEMORY.md', existingClaim: 'a', proposedClaim: 'b', sourceSessionId: 'sess-alpha', untrusted: false, detectedAt: '2026-11-28T09:00:00Z', status: 'pending' }],
+          auditTail: [],
+          deliverables: [],
+          schedulesBySeat: {},
+          seatBlankById: { 'advisor-alpha': false, 'advisor-beta': true },
+          activeDispatches,
+          inboxArrivals,
+          memoryProposals,
+        })
+      }
+      if (input.startsWith('api/cabinet.seat-direct')) {
+        return Response.json({ ok: true, seatId: body?.seatId, sessionId: 'sess-beta-lazy' })
+      }
+      if (input.startsWith('api/cabinet.inbox')) {
+        inboxArrivals = []
+        return Response.json({ ok: true, sessionId: 'sess-alpha', inboxArrivals })
+      }
+      if (input.startsWith('api/cabinet.memory-proposal')) {
+        if (body?.action === 'confirm') {
+          memoryProposals = memoryProposals.map(p => (p.id === body.id ? { ...p, status: 'applied' } : p))
+        } else {
+          memoryProposals = []
+        }
+        return Response.json({ ok: true, memoryProposals })
+      }
+      if (input.startsWith('api/cabinet.dispatch')) {
+        activeDispatches = []
+        return Response.json({ ok: true, activeDispatches })
+      }
+      return Response.json({ ok: true })
+    }
+
+    const store = new CabinetClientStore(fetchFn)
+    await store.refresh()
+    const reg = new Map<string, (props: never) => React.ReactElement | null>()
+    const openedSessions: string[] = []
+    const selectedPanels: Array<string | null> = []
+    let mountedSid: string | undefined = 'sess-alpha'
+
+    const ctx: ClientContext = {
+      root: {},
+      effect: (install) => install(),
+      slots: { inject: (_n, c) => c(), register: (d, c) => { reg.set(`${d.name}:${String(d.id ?? d.key ?? '')}`, c as never); return () => {} } },
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: (id) => { selectedPanels.push(id) } },
+      uiWorkspace: { openSession: (sid) => { openedSessions.push(sid) } },
+      sidebarRight: { mounted: { getSnapshot: () => mountedSid }, openTab: () => {} },
+    }
+    registerSidebarSlots(ctx, store)
+    registerAmbientDock(ctx, store)
+    registerCabinetPanel(ctx, store)
+
+    // 1. Primary hero chip uses warm personal-agent copy without `机密级` jargon
+    const Hero = reg.get('conversation.hero.options:dsh-smart-assistant.hero-seat')!
+    const mHero = mount(React.createElement(Hero as () => React.ReactElement))
+    expect(mHero.el.textContent).toContain('私人主理人')
+    expect(mHero.el.textContent).not.toContain('机密级')
+    mHero.unmount()
+
+    // 2. Header utility pill on primary shows `幕僚室 · 1 专席` + conflict alert dot and opens Cabinet panel
+    const Util = reg.get('conversation.session.header.utilities:dsh-smart-assistant.header-cabinet')! as (p: { sessionId?: string }) => React.ReactElement
+    const mUtilPri = mount(React.createElement(Util, { sessionId: 'sess-alpha' }))
+    const cabBtn = mUtilPri.el.querySelector('[data-testid="dsha-header-cabinet-btn"]') as HTMLButtonElement
+    expect(cabBtn.textContent).toContain('幕僚室 · 1 专席')
+    expect(mUtilPri.el.querySelector('[data-testid="dsha-header-alert-dot"]')).not.toBeNull()
+    await act(async () => { cabBtn.click() })
+    expect(selectedPanels).toEqual([CABINET_PANEL_ID])
+    mUtilPri.unmount()
+
+    // 3. Ambient composer dock renders 0px (null) when idle!
+    const Dock = reg.get('conversation.composer.dock:dsh-smart-assistant.ambient-dock')! as (p: { sessionId?: string }) => React.ReactElement | null
+    const mDock = mount(React.createElement(Dock, { sessionId: 'sess-alpha' }))
+    expect(mDock.el.querySelector('[data-testid="dsha-ambient-dock"]')).toBeNull()
+
+    // Activate queue + inbox arrival + pending memory proposal -> all 3 pills appear cleanly!
+    activeDispatches = [{ dispatchId: 'dsp-1', fromSeatId: 'advisor-alpha', fromSessionId: 'sess-alpha', toSeatId: 'advisor-beta', toDisplayName: '财务与数据官', title: '核对Q4毛利', status: 'running', queuedAt: '2026-11-28T10:00:00Z' }]
+    inboxArrivals = [{ id: 'inb-1', fileName: 'q4.csv', relativePath: 'inbox/q4.csv', sizeBytes: 120, detectedAt: '2026-11-28T10:01:00Z', status: 'new' }]
+    memoryProposals = [{ id: 'mp-1', targetFile: 'USER.md', bullet: '结论先行三行内', origin: 'user-explicit', untrustedContext: true, status: 'pending', createdAt: '2026-11-28T10:01:00Z', sessionId: 'sess-alpha' }]
+    await act(async () => { await store.refresh(true) })
+
+    expect(mDock.el.querySelector('[data-testid="dsha-dock-dispatches"]')?.textContent).toContain('后台消化中 (1)')
+    expect(mDock.el.querySelector('[data-testid="dsha-dock-inbox"]')?.textContent).toContain('q4.csv')
+    expect(mDock.el.querySelector('[data-testid="dsha-dock-memory"]')?.textContent).toContain('结论先行三行内')
+
+    // Click inbox dispatch & memory confirm -> transitions to applied (with 撤回 button) -> click revert!
+    await act(async () => { (mDock.el.querySelector('[data-testid="dsha-dock-inbox-dispatch"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    expect(calls.some(c => c.url === 'api/cabinet.inbox' && (c.body as { action?: string })?.action === 'dispatch')).toBe(true)
+
+    await act(async () => { (mDock.el.querySelector('[data-testid="dsha-dock-mem-confirm"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    expect(mDock.el.querySelector('[data-testid="dsha-dock-mem-revert"]')?.textContent).toBe('撤回')
+    await act(async () => { (mDock.el.querySelector('[data-testid="dsha-dock-mem-revert"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    expect(calls.some(c => c.url === 'api/cabinet.memory-proposal' && (c.body as { action?: string })?.action === 'revert')).toBe(true)
+    mDock.unmount()
+
+    // 4. Cabinet Room lazy specialist card clicks `1v1 直连` -> POST /api/cabinet.seat-direct -> opens session!
+    const Panel = reg.get(`main:${CABINET_PANEL_ID}`)!
+    const mPanel = mount(React.createElement(Panel as () => React.ReactElement))
+    const directBtn = mPanel.el.querySelector('[data-testid="dsha-seat-open-advisor-beta"]') as HTMLButtonElement
+    expect(directBtn.textContent).toBe('1v1 直连')
+    await act(async () => { directBtn.click(); await Promise.resolve(); await Promise.resolve() })
+    expect(openedSessions).toContain('sess-beta-lazy')
+    mPanel.unmount()
+
+    // 5. On 1v1 specialist session, header utility shows `← 返回私人主理人`!
+    ;(store.getSnapshot().manifest.seats[1] as { currentSessionId?: string }).currentSessionId = 'sess-beta-lazy'
+    mountedSid = 'sess-beta-lazy'
+    const mUtilSpec = mount(React.createElement(Util, { sessionId: 'sess-beta-lazy' }))
+    const backBtn = mUtilSpec.el.querySelector('[data-testid="dsha-header-back-primary"]') as HTMLButtonElement
+    expect(backBtn.textContent).toContain('返回私人主理人')
+    await act(async () => { backBtn.click() })
+    expect(openedSessions.at(-1)).toBe('sess-alpha')
+    mUtilSpec.unmount()
   })
 })
