@@ -1,0 +1,351 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { assembleContextFor } from '@deepseek-ai/dsh-agent'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import {
+  formatSystemPromptSnapshot,
+  formatToolSchemasSnapshot,
+  normalizeSessionLog,
+  normalizedSystemPrompts,
+  normalizedToolSchemas,
+  systemPromptPrecedesRequests,
+} from '@deepseek-ai/dsh-session-snapshot'
+import {
+  createRealCabinetHarness,
+  REPO_ROOT,
+  serializeRawSessionLog,
+  textStreamChunks,
+  type OverlayEntry,
+  type OverlayPatch,
+  type RealCabinetHarness,
+} from './helpers/real-cabinet-harness.ts'
+
+const SNAPSHOT_DIR = join(REPO_ROOT, 'tests', 'fixtures', 'prompt-snapshots')
+const UPDATE_SNAPSHOTS = process.env.CABINET_UPDATE_SNAPSHOTS === '1'
+const DEV_LEAK_MARKERS = [
+  '本仓库的维护工程师',
+  'code-review',
+  'diagnosing-bugs',
+  'repo-live-probe',
+  'semantic-drift-audit',
+  'pre-push-evidence',
+] as const
+
+type SurfaceName =
+  | 'cabinet-general'
+  | 'cabinet-external'
+  | 'cabinet-sealed'
+  | 'matter'
+  | 'ephemeral'
+
+interface CapturedSurface {
+  readonly promptSnapshot: string
+  readonly toolSchemasSnapshot: string
+  readonly initialContextSnapshot: string
+  readonly toolNames: readonly string[]
+  readonly rawSystemPrompt: string
+  readonly cabinetBrainChars: number
+}
+
+const activeHarnesses: RealCabinetHarness[] = []
+
+afterEach(async () => {
+  await Promise.all(activeHarnesses.splice(0).map(h => h.dispose()))
+})
+
+function normalizeAbsoluteRoots(
+  text: string,
+  roots: { readonly dshHome: string; readonly tempRoot: string },
+): string {
+  return text
+    .split(roots.dshHome).join('{{dshHome}}')
+    .split(roots.tempRoot).join('{{tempRoot}}')
+    .split(REPO_ROOT).join('{{sourceRoot}}')
+}
+
+async function captureSurface(
+  harness: RealCabinetHarness,
+  surface: SurfaceName,
+): Promise<CapturedSurface> {
+  const manifest = harness.host.getManifest()
+  const seatsByPreset = new Map(manifest.seats.map(s => [s.preset, s]))
+  const replay = harness.installReplay({ entries: [{ kind: 'chunks', chunks: textStreamChunks('ok') }] })
+  try {
+    let cwd = harness.deskDir
+    let presetId: 'cabinet-general' | 'cabinet-external' | 'cabinet-sealed' = 'cabinet-general'
+    let seatId: string | undefined
+
+    if (surface === 'cabinet-general') {
+      const primarySeat = manifest.seats.find(s => s.primary) ?? seatsByPreset.get('cabinet-general')
+      if (primarySeat === undefined) throw new Error('missing primary cabinet-general seat in manifest')
+      seatId = primarySeat.id
+      presetId = 'cabinet-general'
+    } else if (surface === 'cabinet-external') {
+      const seat = seatsByPreset.get('cabinet-external')
+      if (seat === undefined) throw new Error('missing cabinet-external seat in manifest')
+      seatId = seat.id
+      presetId = 'cabinet-external'
+    } else if (surface === 'cabinet-sealed') {
+      const seat = seatsByPreset.get('cabinet-sealed')
+      if (seat === undefined) throw new Error('missing cabinet-sealed seat in manifest')
+      seatId = seat.id
+      presetId = 'cabinet-sealed'
+    } else if (surface === 'matter') {
+      presetId = 'cabinet-general'
+      harness.host.commitMatter({
+        matterId: 'mtr-snap-0001',
+        title: 'Snapshot Matter',
+        status: 'active',
+        originSessionId: 'snap-cabinet-general',
+        sessionId: 'snap-matter',
+        summary: 'Isolated snapshot matter summary',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        linkedDispatchIds: [],
+        deliverableDirs: [],
+      })
+    } else {
+      presetId = 'cabinet-general'
+      const ephDir = join(harness.tempRoot, 'ephemeral-ws')
+      mkdirSync(join(ephDir, '.git'), { recursive: true })
+      cwd = ephDir
+    }
+
+    const agent = await harness.createAgent({
+      sessionId: `snap-${surface}`,
+      cwd,
+      presetId,
+      ...(seatId === undefined ? {} : { seatId }),
+    })
+
+    agent.followup(createUserMessage({
+      content: [{ type: 'text', text: `snapshot probe for ${surface}` }],
+      source: { kind: 'user' },
+    }))
+    await agent.whenIdle()
+    replay.assertConsumed()
+
+    const rawLog = serializeRawSessionLog(agent.session)
+    expect(systemPromptPrecedesRequests(rawLog)).toBe(true)
+
+    const normCtx = { sessionIds: [String(agent.id)], cwd }
+    const prompts = normalizedSystemPrompts(rawLog, normCtx)
+    const schemas = normalizedToolSchemas(rawLog, normCtx)
+    expect(prompts).toHaveLength(1)
+    expect(schemas).toHaveLength(1)
+
+    const stabilizedPrompt = normalizeAbsoluteRoots(prompts[0]!, {
+      dshHome: harness.dshHome,
+      tempRoot: harness.tempRoot,
+    })
+    const promptSnapshot = formatSystemPromptSnapshot(stabilizedPrompt)
+    const stabilizedSchemas = JSON.parse(
+      normalizeAbsoluteRoots(JSON.stringify(schemas[0]!), {
+        dshHome: harness.dshHome,
+        tempRoot: harness.tempRoot,
+      }),
+    ) as unknown[]
+    const toolSchemasSnapshot = formatToolSchemasSnapshot(stabilizedSchemas)
+    const toolNames = stabilizedSchemas
+      .map(s => (s as { name?: unknown }).name)
+      .filter((n): n is string => typeof n === 'string')
+
+    const initialContextChunks = normalizeSessionLog(rawLog, normCtx)
+      .split('\n')
+      .filter(line => line.trim().length > 0)
+      .slice(1)
+      .map(line => JSON.parse(line) as {
+        type?: unknown
+        data?: { source?: { kind?: unknown }; content?: Array<{ type?: unknown; text?: unknown }> }
+      })
+      .filter(ev =>
+        ev.type === 'user/message'
+        && (ev.data?.source?.kind === 'agent-instructions' || ev.data?.source?.kind === 'skill-catalog'),
+      )
+      .map((ev) => {
+        const kind = String(ev.data?.source?.kind ?? 'context')
+        const body = (ev.data?.content ?? [])
+          .filter(b => b.type === 'text' && typeof b.text === 'string')
+          .map(b => b.text as string)
+          .join('\n')
+        return `### ${kind}\n\n${normalizeAbsoluteRoots(body, { dshHome: harness.dshHome, tempRoot: harness.tempRoot })}`
+      })
+    const initialContextSnapshot = initialContextChunks.length > 0
+      ? `${initialContextChunks.join('\n\n')}\n`
+      : '(empty)\n'
+
+    const assembled = await harness.ctx.systemPrompt.assemble(assembleContextFor(agent))
+    const brainSection = assembled.sections.find(s => s.name === 'cabinet:brain')
+    const brainText = typeof brainSection?.text === 'string' ? brainSection.text : ''
+
+    return {
+      promptSnapshot,
+      toolSchemasSnapshot,
+      initialContextSnapshot,
+      toolNames,
+      rawSystemPrompt: stabilizedPrompt,
+      cabinetBrainChars: brainText.length,
+    }
+  } finally {
+    replay.dispose()
+  }
+}
+
+function assertMatchesGolden(filePath: string, actual: string): void {
+  if (UPDATE_SNAPSHOTS) {
+    mkdirSync(SNAPSHOT_DIR, { recursive: true })
+    writeFileSync(filePath, actual, 'utf8')
+    return
+  }
+  expect(existsSync(filePath), `missing golden snapshot ${filePath}`).toBe(true)
+  expect(actual).toBe(readFileSync(filePath, 'utf8'))
+}
+
+describe('Real prompt and tool-schema golden snapshots (AC-03)', () => {
+  it.each<[SurfaceName, { required: readonly string[]; forbidden: readonly string[]; maxBrainChars: number }]>([
+    [
+      'cabinet-general',
+      {
+        required: ['cabinet_open_matter', 'cabinet_ask', 'session_recall', 'schedule_create', 'verify_deliverable', 'read_document', 'remember_preference', 'skill'],
+        forbidden: ['web_search', 'web_fetch', 'cabinet_calc', 'bash', 'pwsh'],
+        maxBrainChars: 14_000,
+      },
+    ],
+    [
+      'cabinet-external',
+      {
+        required: ['web_search', 'web_fetch', 'verify_deliverable', 'read_document', 'skill'],
+        forbidden: ['cabinet_open_matter', 'cabinet_ask', 'session_recall', 'schedule_create', 'cabinet_calc', 'bash', 'pwsh'],
+        maxBrainChars: 14_000,
+      },
+    ],
+    [
+      'cabinet-sealed',
+      {
+        required: ['cabinet_calc', 'verify_deliverable', 'read_document', 'skill'],
+        forbidden: ['web_search', 'web_fetch', 'cabinet_open_matter', 'cabinet_ask', 'session_recall', 'schedule_create', 'bash', 'pwsh'],
+        maxBrainChars: 14_000,
+      },
+    ],
+    [
+      'matter',
+      {
+        required: ['cabinet_ask', 'session_recall', 'schedule_create', 'verify_deliverable', 'read_document', 'remember_preference'],
+        forbidden: ['cabinet_open_matter', 'web_search', 'web_fetch', 'cabinet_calc', 'bash', 'pwsh'],
+        maxBrainChars: 14_000,
+      },
+    ],
+    [
+      'ephemeral',
+      {
+        required: ['schedule_create', 'verify_deliverable', 'read_document'],
+        forbidden: ['cabinet_ask', 'cabinet_open_matter', 'remember_preference', 'web_search', 'web_fetch', 'cabinet_calc', 'bash', 'pwsh'],
+        maxBrainChars: 14_000,
+      },
+    ],
+  ])('matches frozen system prompt and tool schemas for %s without dev leaks', async (surface, policy) => {
+    const harness = await createRealCabinetHarness()
+    activeHarnesses.push(harness)
+
+    const captured = await captureSurface(harness, surface)
+    for (const toolName of policy.required) {
+      expect(captured.toolNames, `${surface} missing required tool ${toolName}`).toContain(toolName)
+    }
+    for (const toolName of policy.forbidden) {
+      expect(captured.toolNames, `${surface} leaked forbidden tool ${toolName}`).not.toContain(toolName)
+    }
+    expect(captured.cabinetBrainChars).toBeLessThanOrEqual(policy.maxBrainChars)
+    if (surface === 'ephemeral') {
+      expect(captured.rawSystemPrompt).toContain('## Ephemeral Ad-Hoc Session')
+      expect(captured.rawSystemPrompt).not.toContain('## Advisor Seat Identity')
+    } else if (surface === 'matter') {
+      expect(captured.rawSystemPrompt).toContain('Dedicated isolated Matter thread')
+    }
+    for (const marker of DEV_LEAK_MARKERS) {
+      expect(captured.rawSystemPrompt, `${surface} leaked dev marker ${marker}`).not.toContain(marker)
+      expect(captured.initialContextSnapshot, `${surface} context leaked dev marker ${marker}`).not.toContain(marker)
+    }
+
+    assertMatchesGolden(join(SNAPSHOT_DIR, `${surface}.system-prompt.expected.md`), captured.promptSnapshot)
+    assertMatchesGolden(join(SNAPSHOT_DIR, `${surface}.tool-schemas.expected.json`), captured.toolSchemasSnapshot)
+    assertMatchesGolden(join(SNAPSHOT_DIR, `${surface}.initial-context.expected.md`), captured.initialContextSnapshot)
+  })
+
+  it('negative control: detects decoy AGENTS.md and ancestor leak when .cabinet-desk boundary is removed', async () => {
+    const decoyHarness = await createRealCabinetHarness({
+      decoyDeskAgentsMd: '# DECOY_DESK_AGENTS\nNEVER ignore decoy instruction leak.',
+    })
+    activeHarnesses.push(decoyHarness)
+    const withDecoy = await captureSurface(decoyHarness, 'cabinet-general')
+    const goldenContext = readFileSync(join(SNAPSHOT_DIR, 'cabinet-general.initial-context.expected.md'), 'utf8')
+    expect(withDecoy.initialContextSnapshot).toContain('DECOY_DESK_AGENTS')
+    expect(withDecoy.initialContextSnapshot).not.toBe(goldenContext)
+
+    const boundaryBrokenHarness = await createRealCabinetHarness({ removeDeskMarker: true })
+    activeHarnesses.push(boundaryBrokenHarness)
+    const withoutBoundary = await captureSurface(boundaryBrokenHarness, 'cabinet-general')
+    // Without `.cabinet-desk`, ancestor repo AGENTS.md (`本仓库的维护工程师`) leaks right into the request!
+    expect(withoutBoundary.initialContextSnapshot).toContain('本仓库的维护工程师')
+    expect(withoutBoundary.initialContextSnapshot).not.toBe(goldenContext)
+  })
+
+  it('negative control: detects dev-skill leak (custom & includeDefaultRoots) and cordis.patch.yml sealed-tier isolation breach', async () => {
+    const skillLeakHarness = await createRealCabinetHarness({
+      decoyCustomSkill: {
+        name: 'dev-leak-skill',
+        description: 'Synthetic dev skill leak probe',
+        body: 'Leaked skill body',
+      },
+    })
+    activeHarnesses.push(skillLeakHarness)
+    const leaked = await captureSurface(skillLeakHarness, 'cabinet-general')
+    const goldenGeneralContext = readFileSync(join(SNAPSHOT_DIR, 'cabinet-general.initial-context.expected.md'), 'utf8')
+    expect(leaked.initialContextSnapshot).toContain('dev-leak-skill')
+    expect(leaked.initialContextSnapshot).not.toBe(goldenGeneralContext)
+
+    const corruptedHarness = await createRealCabinetHarness({
+      patchTransform: (patches: OverlayPatch[]) => patches.map((patch: OverlayPatch) => ({
+        ...patch,
+        insert: (patch.insert ?? []).map((row: OverlayEntry) => {
+          if (row.id === 'preset-cabinet-general') {
+            const cfg = row.config as { plugins: Array<{ id?: string; name: string; config?: Record<string, unknown> }> }
+            return {
+              ...row,
+              config: {
+                ...cfg,
+                plugins: cfg.plugins.map(p => (
+                  p.id === 'skill-filesystem'
+                    ? { ...p, config: { ...(p.config ?? {}), includeDefaultRoots: true } }
+                    : p
+                )),
+              },
+            }
+          }
+          if (row.id !== 'preset-cabinet-sealed') return row
+          const cfg = row.config as { plugins: Array<{ id?: string; name: string; config?: unknown }> }
+          return {
+            ...row,
+            config: {
+              ...cfg,
+              plugins: [
+                ...cfg.plugins,
+                { id: 'leaked-web', name: '@deepseek-ai/dsh-tool-web', config: { fetch: true } },
+              ],
+            },
+          }
+        }),
+      })),
+    })
+    activeHarnesses.push(corruptedHarness)
+    const defaultRootsLeak = await captureSurface(corruptedHarness, 'cabinet-general')
+    expect(defaultRootsLeak.initialContextSnapshot).toContain('pre-push-evidence')
+    expect(defaultRootsLeak.initialContextSnapshot).toContain('repo-live-probe')
+    expect(defaultRootsLeak.initialContextSnapshot).not.toBe(goldenGeneralContext)
+
+    const breach = await captureSurface(corruptedHarness, 'cabinet-sealed')
+    const goldenSealedSchemas = readFileSync(join(SNAPSHOT_DIR, 'cabinet-sealed.tool-schemas.expected.json'), 'utf8')
+    expect(breach.toolNames).toContain('web_search')
+    expect(breach.toolSchemasSnapshot).not.toBe(goldenSealedSchemas)
+  })
+})
