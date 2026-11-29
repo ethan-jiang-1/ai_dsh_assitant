@@ -3,6 +3,7 @@ import { registerAmbientDock } from './ambient-dock'
 import { CabinetClientStore } from './api'
 import { registerBrandAndHome } from './brand-and-home'
 import { maybeFocusPrimaryOnDay0, registerCabinetPanel } from './cabinet-panel'
+import { registerComposerControls } from './composer-controls'
 import type { ClientContext, ClientRequire, ModuleLoaderFacade } from './chrome/contracts'
 import { bindLocaleSource } from './chrome/i18n'
 import { bindClientRequire } from './chrome/runtime'
@@ -21,6 +22,7 @@ function applyCabinetClient(ctx: ClientContext, store: CabinetClientStore = new 
   registerBrandAndHome(ctx, store)
   registerSidebarSlots(ctx, store)
   registerSessionViews(ctx, store)
+  registerComposerControls(ctx, store)
   registerAmbientDock(ctx, store)
   registerCabinetPanel(ctx, store)
   registerRightSidebarReader(ctx, store)

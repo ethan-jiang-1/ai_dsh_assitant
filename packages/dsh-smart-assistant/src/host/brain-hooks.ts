@@ -131,22 +131,47 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
     const dispose = agent.ctx.on('agent/pre-step', async (_payload, next) => {
       const decision = await next()
       if (decision.kind !== 'enter') return decision
+      const extra: ReturnType<typeof createUserMessage>[] = []
       const delta = host.consumeMemoryDeltaForSession(sid)
-      if (delta === undefined) return decision
-      recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
-        op: 'delta_inject',
-        rev: host.getMemoryRevision(),
-        chars: delta.length,
-      }, { logger: log })
-      const notice = createUserMessage({
-        content: [{ type: 'text', text: delta }],
-        source: {
-          kind: 'cabinet-memory-notice',
-          form: 'notice',
-          summary: '长期记忆更新同步',
-        },
-      })
-      return { ...decision, messages: [...decision.messages, notice] }
+      if (delta !== undefined) {
+        recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
+          op: 'delta_inject',
+          rev: host.getMemoryRevision(),
+          chars: delta.length,
+        }, { logger: log })
+        extra.push(createUserMessage({
+          content: [{ type: 'text', text: delta }],
+          source: {
+            kind: 'cabinet-memory-notice',
+            form: 'notice',
+            summary: '长期记忆更新同步',
+          },
+        }))
+      }
+      const own = typeof agent.session?.ownEvents === 'function' ? agent.session.ownEvents() : []
+      let latestUserSeq = 0
+      for (let i = own.length - 1; i >= 0; i--) {
+        const ev = own[i] as { readonly type?: string; readonly seq?: number; readonly data?: { readonly source?: { readonly kind?: string } } }
+        if (ev.type === 'user/message' && (ev.data?.source?.kind === undefined || ev.data.source.kind === 'user')) {
+          latestUserSeq = typeof ev.seq === 'number' ? ev.seq : i + 1
+          break
+        }
+      }
+      if (latestUserSeq > 0) {
+        const guidance = host.consumeTurnGuidance(sid, latestUserSeq)
+        if (guidance !== undefined) {
+          extra.push(createUserMessage({
+            content: [{ type: 'text', text: guidance }],
+            source: {
+              kind: 'cabinet-memory-notice',
+              form: 'notice',
+              summary: '本轮思考深度与幕僚协作偏好',
+            },
+          }))
+        }
+      }
+      if (extra.length === 0) return decision
+      return { ...decision, messages: [...decision.messages, ...extra] }
     })
     preStepDisposers.set(sid, dispose)
   }

@@ -13,6 +13,7 @@ import { clipText, registerAmbientDock } from '../../packages/dsh-smart-assistan
 import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/api'
 import { CABINET_HOME_PANEL_ID, registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/brand-and-home'
 import { CABINET_PANEL_ID, maybeFocusPrimaryOnDay0, registerCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
+import { registerComposerControls } from '../../packages/dsh-smart-assistant/src/client/composer-controls'
 import type { ClientContext, SidebarRightTabDefinition } from '../../packages/dsh-smart-assistant/src/client/chrome/contracts'
 import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/chrome/i18n'
 import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
@@ -1893,5 +1894,87 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(conflictResolutions).toEqual([{ id: 'cfl-s2', resolution: 'accept_proposed' }])
     expect(mPriMem.el.querySelector('[data-testid="dsha-view-conflicts"]')).toBeNull()
     mPriMem.unmount()
+  })
+
+  it('V3.5 S3: renders composer depth toggle (快答/深想) & dynamic specialist select on primary/topic only, posting /api/cabinet.turn-intent', async () => {
+    const intentCalls: Array<Record<string, unknown>> = []
+    let turnIntentBySession: Record<string, { depthMode: 'quick' | 'deep'; delegateSeatId?: string }> = {}
+    const store = new CabinetClientStore(async (input, init) => {
+      const url = String(input)
+      if (url === 'api/cabinet.turn-intent') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { sessionId: string; depthMode?: 'quick' | 'deep'; delegateSeatId?: string | null }
+        intentCalls.push(body)
+        const prev = turnIntentBySession[body.sessionId] ?? { depthMode: 'quick' as const }
+        const next = {
+          depthMode: body.depthMode ?? prev.depthMode,
+          ...(body.delegateSeatId === null ? {} : body.delegateSeatId !== undefined ? { delegateSeatId: body.delegateSeatId } : (prev.delegateSeatId ? { delegateSeatId: prev.delegateSeatId } : {})),
+        }
+        turnIntentBySession = { ...turnIntentBySession, [body.sessionId]: next }
+        return Response.json({ ok: true, sessionId: body.sessionId, intent: next, turnIntentBySession })
+      }
+      return Response.json({
+        ok: true,
+        dataDir: '/tmp/cabinet',
+        deskDir: '/tmp/desk',
+        primarySeatId: 'advisor-alpha',
+        manifest: {
+          schemaVersion: 1,
+          revision: 1,
+          deskDir: '/tmp/desk',
+          seats: [
+            { id: 'advisor-alpha', displayName: '私人主理人', roleSummary: '主理人', preset: 'cabinet-general', clearance: 'confidential', canDispatch: true, canConsult: ['advisor-beta'], authorizedDirs: [], skills: [], badge: '首', color: '#2563eb', primary: true, currentSessionId: 'sess-alpha' },
+            { id: 'advisor-beta', displayName: '财务与数据官', roleSummary: '断网核算', preset: 'cabinet-sealed', clearance: 'confidential', canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '财', color: '#d97706', currentSessionId: 'sess-beta' },
+          ],
+        },
+        primaryTopicSessionIds: ['sess-topic-1'],
+        turnIntentBySession,
+        conflicts: [],
+        auditTail: [],
+        deliverables: [],
+        schedulesBySeat: {},
+        activeDispatches: [],
+        memoryProposals: [],
+        inboxArrivals: [],
+      })
+    })
+    await store.refresh()
+
+    const reg = new Map<string, (props: never) => unknown>()
+    const ctx: ClientContext = {
+      root: {},
+      effect: (fn: () => () => void) => fn(),
+      slots: {
+        inject: (_name: string, fn: () => unknown) => fn(),
+        register: (decl: { name: string; [key: string]: unknown }, comp: (props: never) => unknown) => {
+          reg.set(`${decl.name}:${String(decl.id ?? 'single')}`, comp)
+          return () => {}
+        },
+      },
+    }
+    registerComposerControls(ctx, store)
+    const Controls = reg.get('conversation.input.left:dsh-smart-assistant.composer-controls')! as (p: { sessionId?: string }) => React.ReactElement | null
+
+    // Specialist session hides composer controls (isolated seats cannot dispatch)
+    const mSpec = mount(React.createElement(Controls, { sessionId: 'sess-beta' }))
+    expect(mSpec.el.querySelector('[data-testid="dsha-composer-controls"]')).toBeNull()
+    mSpec.unmount()
+
+    // Primary session renders ⚡ 快答 -> click toggles 🧠 深想 + select specialist
+    const mPri = mount(React.createElement(Controls, { sessionId: 'sess-alpha' }))
+    const depthBtn = mPri.el.querySelector('[data-testid="dsha-input-depth-toggle"]') as HTMLButtonElement
+    expect(depthBtn.textContent).toContain('快答')
+    await act(async () => { depthBtn.click(); await Promise.resolve(); await Promise.resolve() })
+    expect(depthBtn.textContent).toContain('深想')
+    expect(intentCalls[0]).toEqual({ sessionId: 'sess-alpha', depthMode: 'deep' })
+
+    const sel = mPri.el.querySelector('[data-testid="dsha-input-delegate-select"]') as HTMLSelectElement
+    expect([...sel.options].map(o => o.textContent)).toEqual(['🤝 幕僚：自动', '🤝 请 财务与数据官'])
+    await act(async () => {
+      sel.value = 'advisor-beta'
+      sel.dispatchEvent(new Event('change', { bubbles: true }))
+      await Promise.resolve(); await Promise.resolve()
+    })
+    expect(intentCalls.at(-1)).toEqual({ sessionId: 'sess-alpha', delegateSeatId: 'advisor-beta' })
+    mPri.unmount()
   })
 })

@@ -7,14 +7,15 @@ export interface CabinetDeliverableSummary { readonly dir: string; readonly titl
 export interface CabinetVerificationPayload { readonly header?: string; readonly rows: readonly { readonly label: string; readonly value: string; readonly ok?: boolean }[] }
 export interface DeskRelocateFeedback { readonly state: 'relocating' | 'done'; readonly deskDir: string; readonly warnings?: readonly string[]; readonly warningCodes?: readonly string[]; readonly at: number }
 export interface InboxArrivalSummary { readonly id: string; readonly fileName: string; readonly relativePath: string; readonly sizeBytes: number; readonly detectedAt: string; readonly status: string }
+export interface SessionTurnIntentView { readonly depthMode: 'quick' | 'deep'; readonly delegateSeatId?: string }
 export interface CabinetStateSnapshot {
   readonly ready: boolean; readonly loading: boolean; readonly error?: string | undefined; readonly dataDir: string; readonly deskDir: string; readonly primarySeatId?: string
   readonly manifest: CabinetManifest; readonly conflicts: readonly MemoryConflict[]; readonly auditTail: readonly IfcAuditEntry[]
   readonly deliverables: readonly CabinetDeliverableSummary[]; readonly schedulesBySeat: Readonly<Record<string, readonly CabinetScheduleSummary[]>>
-  readonly seatBlankById?: Readonly<Record<string, boolean>>; readonly primaryTopicSessionIds?: readonly string[]; readonly activeDispatches?: readonly DispatchRecord[]; readonly memoryProposals?: readonly MemoryProposalRecord[]; readonly inboxArrivals?: readonly InboxArrivalSummary[]
+  readonly seatBlankById?: Readonly<Record<string, boolean>>; readonly primaryTopicSessionIds?: readonly string[]; readonly turnIntentBySession?: Readonly<Record<string, SessionTurnIntentView>>; readonly activeDispatches?: readonly DispatchRecord[]; readonly memoryProposals?: readonly MemoryProposalRecord[]; readonly inboxArrivals?: readonly InboxArrivalSummary[]
   readonly relocate?: DeskRelocateFeedback | undefined; readonly relocatedAt?: number | undefined; readonly rotatingSeatId?: string | undefined
 }
-const EMPTY_STATE: CabinetStateSnapshot = { ready: false, loading: false, dataDir: '', deskDir: '', manifest: { schemaVersion: 1, revision: 0, seats: [] }, conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, primaryTopicSessionIds: [], activeDispatches: [], memoryProposals: [], inboxArrivals: [] }
+const EMPTY_STATE: CabinetStateSnapshot = { ready: false, loading: false, dataDir: '', deskDir: '', manifest: { schemaVersion: 1, revision: 0, seats: [] }, conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, primaryTopicSessionIds: [], turnIntentBySession: {}, activeDispatches: [], memoryProposals: [], inboxArrivals: [] }
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 
 async function callJson<T>(fetchFn: FetchLike, url: string, body?: unknown): Promise<T> {
@@ -66,6 +67,18 @@ export class CabinetClientStore {
   async resolveMemoryProposal(id: string, action: 'confirm' | 'revert' | 'dismiss'): Promise<void> { await callJson(this.fetchFn, 'api/cabinet.memory-proposal', { id, action }); await this.refresh(true) }
   async inboxOp(id: string, action: 'dismiss' | 'dispatch', prompt?: string): Promise<{ readonly sessionId?: string }> { const res = await callJson<{ readonly sessionId?: string }>(this.fetchFn, 'api/cabinet.inbox', { id, action, ...(prompt ? { prompt } : {}) }); await this.refresh(true); return res }
   async dismissDispatch(dispatchId: string): Promise<void> { await callJson(this.fetchFn, 'api/cabinet.dispatch', { dispatchId, action: 'dismiss' }); await this.refresh(true) }
+  async setTurnIntent(sessionId: string, patch: { readonly depthMode?: 'quick' | 'deep'; readonly delegateSeatId?: string | null }): Promise<SessionTurnIntentView> {
+    const prevMap = this.snapshot.turnIntentBySession ?? {}
+    const prev = prevMap[sessionId] ?? { depthMode: 'quick' as const }
+    const optimistic: SessionTurnIntentView = {
+      depthMode: patch.depthMode ?? prev.depthMode,
+      ...(patch.delegateSeatId === null ? {} : patch.delegateSeatId !== undefined ? { delegateSeatId: patch.delegateSeatId } : (prev.delegateSeatId ? { delegateSeatId: prev.delegateSeatId } : {})),
+    }
+    this.publish({ ...this.snapshot, turnIntentBySession: { ...prevMap, [sessionId]: optimistic } })
+    const res = await callJson<{ readonly intent: SessionTurnIntentView; readonly turnIntentBySession?: Readonly<Record<string, SessionTurnIntentView>> }>(this.fetchFn, 'api/cabinet.turn-intent', { sessionId, ...patch })
+    this.publish({ ...this.snapshot, turnIntentBySession: res.turnIntentBySession ?? { ...prevMap, [sessionId]: res.intent } })
+    return res.intent
+  }
   readFile(key: string): Promise<{ readonly key: string; readonly content: string }> { return callJson(this.fetchFn, `api/cabinet.file?${new URLSearchParams({ key })}`) }
   async saveFile(key: string, content: string): Promise<void> { await callJson(this.fetchFn, 'api/cabinet.file', { key, content }) }
   async resolveConflict(id: string, resolution: 'keep_existing' | 'accept_proposed'): Promise<{ readonly writtenFileKey?: string }> { const res = await callJson<{ readonly writtenFileKey?: string }>(this.fetchFn, 'api/cabinet.conflict', { id, resolution }); await this.refresh(); return res }

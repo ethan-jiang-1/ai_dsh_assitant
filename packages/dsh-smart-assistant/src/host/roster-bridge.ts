@@ -1069,6 +1069,10 @@ export class CabinetRosterService extends Service {
         recordOnce(false, fromEffort, 'model_off')
         return cfg
       }
+      if (this.ctx.cabinetHost.getTurnIntent(sid).depthMode === 'deep') {
+        recordOnce(false, fromEffort, 'user_deep_mode')
+        return cfg
+      }
       const own = typeof agent.session?.ownEvents === 'function' ? agent.session.ownEvents() : []
       const hasExplicitUserChoice = own.some((ev) => {
         const rec = ev as { readonly type?: string; readonly data?: { readonly reasoningEffort?: unknown } }

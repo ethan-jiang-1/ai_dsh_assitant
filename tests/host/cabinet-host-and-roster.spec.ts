@@ -1461,6 +1461,22 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     expect(ephemeralPrompt).toContain('Ephemeral Ad-Hoc Session')
     expect(ephemeralPrompt).not.toContain('偏好：结论先行')
 
+    // V3.5 S3: turn-intent guidance injects once per user turn and clears one-shot delegateSeatId
+    const specSeat = manifest.seats.find(s => s.id !== primarySeat.id && s.disabled !== true)!
+    host.setTurnIntent('sess-primary-main', { depthMode: 'deep', delegateSeatId: specSeat.id })
+    expect(host.getTurnIntent('sess-primary-main')).toEqual({ depthMode: 'deep', delegateSeatId: specSeat.id })
+    const g1 = host.consumeTurnGuidance('sess-primary-main', 5)
+    expect(g1).toContain('Deep Thinking')
+    expect(g1).toContain(specSeat.id)
+    // One-shot delegate cleared after turn starts, depthMode stays deep
+    expect(host.getTurnIntent('sess-primary-main')).toEqual({ depthMode: 'deep' })
+    // Same user turn seq does NOT re-inject on step 2
+    expect(host.consumeTurnGuidance('sess-primary-main', 5)).toBeUndefined()
+    // Next user turn seq still receives deep guidance (without stale delegate)
+    const g2 = host.consumeTurnGuidance('sess-primary-main', 9)
+    expect(g2).toContain('Deep Thinking')
+    expect(g2).not.toContain(specSeat.id)
+
     await ctx.fiber.dispose()
   })
 })

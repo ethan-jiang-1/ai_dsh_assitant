@@ -249,6 +249,7 @@ async function handleGetState(ctx: Context, host: CabinetHostService, roster: Ca
     schedulesBySeat,
     seatBlankById,
     primaryTopicSessionIds,
+    turnIntentBySession: host.getAllTurnIntents(),
     activeDispatches,
     memoryProposals,
     inboxArrivals,
@@ -752,6 +753,34 @@ async function handleDispatch(roster: CabinetRosterService, request: Request): P
 /**
  * Mount all `/api/cabinet.*` routes inside Connection's authentication boundary.
  */
+async function handleTurnIntent(host: CabinetHostService, request: Request): Promise<Response> {
+  const body = await readJsonBody(request)
+  const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : ''
+  if (sessionId === '') return jsonRes({ ok: false, error: 'sessionId is required.' }, 400)
+  let depthMode: 'quick' | 'deep' | undefined
+  if (body?.depthMode !== undefined) {
+    if (body.depthMode !== 'quick' && body.depthMode !== 'deep') {
+      return jsonRes({ ok: false, error: 'depthMode must be "quick" or "deep".' }, 400)
+    }
+    depthMode = body.depthMode
+  }
+  let delegateSeatId: string | null | undefined
+  if (body?.delegateSeatId === null || body?.delegateSeatId === '') {
+    delegateSeatId = null
+  } else if (typeof body?.delegateSeatId === 'string') {
+    const target = host.getSeatById(body.delegateSeatId.trim())
+    if (target === undefined || target.disabled === true) {
+      return jsonRes({ ok: false, error: `Unknown or disabled seat: ${body.delegateSeatId}` }, 404)
+    }
+    delegateSeatId = target.id
+  }
+  const intent = host.setTurnIntent(sessionId, {
+    ...(depthMode !== undefined ? { depthMode } : {}),
+    ...(delegateSeatId !== undefined ? { delegateSeatId } : {}),
+  })
+  return jsonRes({ ok: true, sessionId, intent, turnIntentBySession: host.getAllTurnIntents() })
+}
+
 export function registerCabinetRoutes(
   ctx: Context,
   host: CabinetHostService,
@@ -768,6 +797,7 @@ export function registerCabinetRoutes(
     { path: '/api/cabinet.memory-proposal', methods: ['POST'] as const, handler: (req: Request) => handleMemoryProposal(host, req) },
     { path: '/api/cabinet.inbox', methods: ['POST'] as const, handler: (req: Request) => handleInbox(ctx, host, roster, req) },
     { path: '/api/cabinet.dispatch', methods: ['POST'] as const, handler: (req: Request) => handleDispatch(roster, req) },
+    { path: '/api/cabinet.turn-intent', methods: ['POST'] as const, handler: (req: Request) => handleTurnIntent(host, req) },
     { path: '/api/cabinet.deliverable', methods: ['GET'] as const, handler: (req: Request) => Promise.resolve(handleDeliverable(host, req)) },
     { path: '/api/cabinet.source', methods: ['GET'] as const, handler: (req: Request) => Promise.resolve(handleSource(host, req)) },
   ]

@@ -489,6 +489,18 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(dismissInb.status).toBe(200)
       expect((dismissInb.json.inboxArrivals as unknown[]).length).toBe(0)
       expect(h.roster.isInboxWatching()).toBe(true)
+
+      // V3.5 S3: /api/cabinet.turn-intent validates depthMode & delegateSeatId and surfaces in /api/cabinet.state
+      const peerSeat = h.host.getManifest().seats.find(s => s.id !== primarySeat.id && s.disabled !== true)!
+      const badDepth = await h.call('/api/cabinet.turn-intent', 'POST', { sessionId: primarySeat.currentSessionId!, depthMode: 'turbo' })
+      expect(badDepth.status).toBe(400)
+      const badSeat = await h.call('/api/cabinet.turn-intent', 'POST', { sessionId: primarySeat.currentSessionId!, delegateSeatId: 'nonexistent-seat' })
+      expect(badSeat.status).toBe(404)
+      const okIntent = await h.call('/api/cabinet.turn-intent', 'POST', { sessionId: primarySeat.currentSessionId!, depthMode: 'deep', delegateSeatId: peerSeat.id })
+      expect(okIntent.status).toBe(200)
+      expect(okIntent.json.intent).toEqual({ depthMode: 'deep', delegateSeatId: peerSeat.id })
+      const stIntent = await h.call('/api/cabinet.state')
+      expect((stIntent.json.turnIntentBySession as Record<string, unknown>)[primarySeat.currentSessionId!]).toEqual({ depthMode: 'deep', delegateSeatId: peerSeat.id })
     } finally {
       await h.cleanup()
     }

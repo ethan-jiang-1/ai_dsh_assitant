@@ -46,6 +46,13 @@ export interface CabinetHostConfig {
   deskDir?: string
 }
 
+export type TurnDepthMode = 'quick' | 'deep'
+
+export interface SessionTurnIntent {
+  readonly depthMode: TurnDepthMode
+  readonly delegateSeatId?: string
+}
+
 function resolvePackageRoot(): string {
   const here = dirname(fileURLToPath(import.meta.url))
   for (const candidate of [resolve(here, '..'), resolve(here, '..', '..'), resolve(here, '..', '..', '..')]) {
@@ -99,6 +106,8 @@ export class CabinetHostService extends Service {
   private memoryRev = 0
   private readonly memoryDeltas: Array<{ readonly rev: number; readonly summary: string }> = []
   private readonly sessionMemoryRev = new Map<string, number>()
+  private readonly turnIntents = new Map<string, SessionTurnIntent>()
+  private readonly lastGuidedTurnSeq = new Map<string, number>()
 
   constructor(ctx: Context, config: CabinetHostConfig = {}) {
     super(ctx, 'cabinetHost')
@@ -294,6 +303,56 @@ export class CabinetHostService extends Service {
       seat: this.resolveEffectiveSeat(agent),
       sessionCwd: this.resolveSessionCwd(agent),
     }
+  }
+
+  getTurnIntent(sessionId: string): SessionTurnIntent {
+    return this.turnIntents.get(sessionId) ?? { depthMode: 'quick' }
+  }
+
+  setTurnIntent(
+    sessionId: string,
+    patch: { readonly depthMode?: TurnDepthMode; readonly delegateSeatId?: string | null },
+  ): SessionTurnIntent {
+    const prev = this.getTurnIntent(sessionId)
+    const nextDepth: TurnDepthMode = patch.depthMode ?? prev.depthMode
+    const nextDelegate = patch.delegateSeatId === null
+      ? undefined
+      : (patch.delegateSeatId !== undefined ? patch.delegateSeatId : prev.delegateSeatId)
+    const next: SessionTurnIntent = {
+      depthMode: nextDepth,
+      ...(nextDelegate !== undefined ? { delegateSeatId: nextDelegate } : {}),
+    }
+    this.turnIntents.set(sessionId, next)
+    return next
+  }
+
+  getAllTurnIntents(): Readonly<Record<string, SessionTurnIntent>> {
+    return Object.fromEntries(this.turnIntents.entries())
+  }
+
+  /**
+   * Consume concise per-user-turn guidance (B8-safe; does not mutate frozen prompt prefix)
+   * when the principal explicitly chose `deep` thinking or selected a specialist collaborator.
+   * Fires at most once per user turn (`latestUserSeq`) and clears one-shot `delegateSeatId`.
+   */
+  consumeTurnGuidance(sessionId: string, latestUserSeq: number): string | undefined {
+    if (this.lastGuidedTurnSeq.get(sessionId) === latestUserSeq) return undefined
+    const intent = this.getTurnIntent(sessionId)
+    const notes: string[] = []
+    if (intent.depthMode === 'deep') {
+      notes.push('The principal selected "深想" (Deep Thinking) for this turn: analyze core tensions, key dimensions, and provide a structured judgment/framework first, then ask at most 1 decisive clarifying question instead of bouncing back a generic questionnaire.')
+    }
+    if (intent.delegateSeatId !== undefined) {
+      const target = this.getSeatById(intent.delegateSeatId)
+      if (target !== undefined && target.disabled !== true) {
+        notes.push(`The principal requested collaborating with advisor "${target.displayName}" (id: ${target.id}) on this turn: dispatch specialist work via cabinet_ask(to="${target.id}") instead of guessing in your head.`)
+      }
+      // One-shot specialist selection clears after the turn starts
+      this.turnIntents.set(sessionId, { depthMode: intent.depthMode })
+    }
+    if (notes.length === 0) return undefined
+    this.lastGuidedTurnSeq.set(sessionId, latestUserSeq)
+    return `[Turn Intent Guidance]\n${notes.map(n => `- ${n}`).join('\n')}`
   }
 
   /** Read or cache the frozen Hot Memory snapshot for a root session (B8 Prompt Cache). */
