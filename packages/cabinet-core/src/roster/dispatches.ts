@@ -41,6 +41,9 @@ export interface DispatchRecord {
   readonly taintProvenance?: 'local-trusted' | 'web-tainted'
   readonly deliverableDir?: string
   readonly steps?: readonly DispatchStep[]
+  readonly matterId?: string
+  readonly executionMode?: 'subagent' | 'root-session'
+  readonly childSessionId?: string
 }
 
 /** Immutably append a Handoff Rail step, flipping any prior `running` step to `done`. */

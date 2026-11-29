@@ -1486,4 +1486,199 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
 
     await ctx.fiber.dispose()
   })
+
+  it('V5-S1 spike: pre-bound spawn(agentPreset) subagents inherit seat SOUL/MEMORY/cabinet_calc/IFC fence and isolate taint across parallel matters + cold restart', async () => {
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    const bizRw = join(root, 'biz-ma')
+    mkdirSync(bizRw, { recursive: true })
+    writeFileSync(join(bizRw, 'ebitda.csv'), 'year,val\n2025,120\n2026,180\n', 'utf8')
+
+    const ctx = new Context()
+    const guards: ToolGuard[] = []
+    const promptSections: Array<{ name: string; text: string | ((c: { agent?: unknown }) => string) }> = []
+    const liveAgents: FakeAgent[] = []
+
+    ctx.provide('tools', {
+      guard: (fn: ToolGuard) => { guards.push(fn); return () => {} },
+    } as never)
+    ctx.provide('agents', {
+      list: () => liveAgents,
+    } as never)
+    ctx.provide('systemPrompt', {
+      section: (s: { name: string; text: string | ((c: { agent?: unknown }) => string) }) => {
+        promptSections.push(s)
+        return () => {}
+      },
+    } as never)
+
+    const host = new CabinetHostService(ctx, { dataDir, deskDir })
+    const m0 = host.getManifest()
+    const primarySeat = m0.seats.find(s => s.primary === true) ?? m0.seats[0]!
+    const sealedSeat = m0.seats.find(s => s.preset === 'cabinet-sealed')!
+    const externalSeat = m0.seats.find(s => s.preset === 'cabinet-external')!
+    host.commitManifest({
+      ...m0,
+      seats: m0.seats.map(s =>
+        s.id === sealedSeat.id ? { ...s, authorizedDirs: [{ path: bizRw, mode: 'read-write' }] } : s,
+      ),
+    }, m0.revision)
+
+    writeFileSync(join(dataDir, 'USER.md'), '# Principal\n- 决策习惯：先看现金流底线\n', 'utf8')
+    mkdirSync(join(dataDir, 'advisors', sealedSeat.id), { recursive: true })
+    writeFileSync(join(dataDir, 'advisors', sealedSeat.id, 'SOUL.md'), '# Sealed Specialist\n- 严格复核每项财务口径\n', 'utf8')
+
+    installIfcHooks(ctx, host)
+    installBrainHooks(ctx, host)
+    installVerifyTools(ctx, host)
+
+    // Register two independent Matter root sessions
+    host.commitMatter({
+      matterId: 'matter-ma',
+      title: '收购决策框架',
+      sessionId: 'sess-matter-ma',
+      originSessionId: 'sess-lobby',
+      status: 'active',
+      createdAt: '2026-11-29T09:00:00.000Z',
+      updatedAt: '2026-11-29T09:00:00.000Z',
+      linkedDispatchIds: [],
+      deliverableDirs: [],
+      specialistChildren: { [sealedSeat.id]: 'sub-ma-sealed' },
+    })
+    host.commitMatter({
+      matterId: 'matter-party',
+      title: '家庭 Party 方案',
+      sessionId: 'sess-matter-party',
+      originSessionId: 'sess-lobby',
+      status: 'active',
+      createdAt: '2026-11-29T09:00:01.000Z',
+      updatedAt: '2026-11-29T09:00:01.000Z',
+      linkedDispatchIds: [],
+      deliverableDirs: [],
+      specialistChildren: { [externalSeat.id]: 'sub-party-ext' },
+    })
+    host.commitMatter({
+      matterId: 'matter-train',
+      title: '技术团队培训',
+      sessionId: 'sess-matter-train',
+      originSessionId: 'sess-lobby',
+      status: 'active',
+      createdAt: '2026-11-29T09:00:02.000Z',
+      updatedAt: '2026-11-29T09:00:02.000Z',
+      linkedDispatchIds: [],
+      deliverableDirs: [],
+      specialistChildren: { [externalSeat.id]: 'sub-train-ext' },
+    })
+
+    const maAgent = makeFakeAgent('sess-matter-ma', deskDir, 'cabinet-general')
+    const partyAgent = makeFakeAgent('sess-matter-party', deskDir, 'cabinet-general')
+    const trainAgent = makeFakeAgent('sess-matter-train', deskDir, 'cabinet-general')
+    liveAgents.push(maAgent, partyAgent, trainAgent)
+    for (const a of [maAgent, partyAgent, trainAgent]) {
+      await ctx.serial('agent/created', { agent: a as never, source: 'startup' })
+    }
+
+    expect(host.classifySessionRole(maAgent as never)).toBe('matter')
+    expect(host.resolveEffectiveSeat(maAgent as never).id).toBe(primarySeat.id)
+    const brainSection = promptSections.find(s => s.name === 'cabinet:brain')!
+    const maPrompt = typeof brainSection.text === 'function' ? brainSection.text({ agent: maAgent }) : ''
+    expect(maPrompt).toContain('Dedicated isolated Matter thread')
+    expect(maPrompt).toContain('先看现金流底线')
+
+    // Pre-bind specialist subagents BEFORE agent/created fires (mirrors ctx.subagents.startActivation with pre-reserved childId)
+    host.bindSubagentSeat('sub-ma-sealed', sealedSeat.id, 'matter-ma')
+    host.bindSubagentSeat('sub-party-ext', externalSeat.id, 'matter-party')
+    host.bindSubagentSeat('sub-train-ext', externalSeat.id, 'matter-train')
+
+    const subSealed = makeFakeAgent('sub-ma-sealed', deskDir, 'cabinet-sealed', {
+      origin: 'subagent',
+      parentSession: 'sess-matter-ma',
+    })
+    const subPartyExt = makeFakeAgent('sub-party-ext', deskDir, 'cabinet-external', {
+      origin: 'subagent',
+      parentSession: 'sess-matter-party',
+    })
+    const subTrainExt = makeFakeAgent('sub-train-ext', deskDir, 'cabinet-external', {
+      origin: 'subagent',
+      parentSession: 'sess-matter-train',
+    })
+    const genericSub = makeFakeAgent('sub-generic-unbound', deskDir, 'cabinet-general', {
+      origin: 'subagent',
+      parentSession: 'sess-matter-ma',
+    })
+    liveAgents.push(subSealed, subPartyExt, subTrainExt, genericSub)
+    for (const a of [subSealed, subPartyExt, subTrainExt, genericSub]) {
+      await ctx.serial('agent/created', { agent: a as never, source: 'startup' })
+    }
+
+    // 1. Sealed specialist subagent resolves to sealedSeat, gets SOUL.md + cabinet_calc + read fence
+    expect(host.classifySessionRole(subSealed as never)).toBe('bound-seat')
+    expect(host.resolveEffectiveSeat(subSealed as never).id).toBe(sealedSeat.id)
+    expect(subSealed.tools.has('cabinet_calc')).toBe(true)
+    expect(subPartyExt.tools.has('cabinet_calc')).toBe(false)
+    expect(subTrainExt.tools.has('cabinet_calc')).toBe(false)
+
+    const sealedPrompt = typeof brainSection.text === 'function' ? brainSection.text({ agent: subSealed }) : ''
+    expect(sealedPrompt).toContain('严格复核每项财务口径')
+    expect(sealedPrompt).toContain('先看现金流底线')
+    // B6 preserved: generic unbound subagent still skips advisor persona & long-term memory
+    const genericPrompt = typeof brainSection.text === 'function' ? brainSection.text({ agent: genericSub }) : ''
+    expect(genericPrompt).toBe('')
+
+    // Sealed subagent offline calc reads authorized bizRw CSV cleanly
+    const calcTool = subSealed.tools.get('cabinet_calc')!
+    const calcOut = await calcTool.execute(
+      { code: `const rows = readCsv(${JSON.stringify(join(bizRw, 'ebitda.csv'))}); return sum(rows.map(r => Number(r.val)))` },
+      { signal: new AbortController().signal } as never,
+    ) as { ok: boolean; resultJson: string }
+    expect(calcOut.ok).toBe(true)
+    expect(JSON.parse(calcOut.resultJson)).toBe(300)
+
+    // Synchronous hard guard denies ~/.ssh read & web_fetch on sealed subagent
+    const sshDeny = await ctx.waterfall(
+      'tools/pre-execute',
+      {
+        callId: 'c-ssh' as never,
+        rootCallId: 'c-ssh' as never,
+        token: Symbol('tok') as never,
+        name: 'read',
+        arguments: { file_path: join(host.userHome, '.ssh', 'id_rsa') },
+        agent: subSealed as never,
+        signal: new AbortController().signal,
+      },
+      async (): Promise<PreToolDecision> => ({ kind: 'ask', reason: 'should never reach ask' }),
+    )
+    expect(sshDeny.kind).toBe('deny')
+    const webDeny = guards.map(g => g({
+      callId: 'c-web' as never,
+      rootCallId: 'c-web' as never,
+      token: Symbol('tok') as never,
+      name: 'web_fetch',
+      arguments: { url: 'https://example.com' },
+      agent: subSealed as never,
+      signal: new AbortController().signal,
+    })).find(Boolean)
+    expect(webDeny).toBeTruthy()
+
+    // 2. Two parallel cabinet-external subagents on distinct matters have zero taint contagion
+    host.taint.markUntrusted('sub-party-ext', 'web_search')
+    host.taint.markUntrusted('sess-matter-party', 'cabinet_ask:external')
+    expect(host.taint.effective('sess-matter-party', host.parentChainOf('sess-matter-party')).untrustedInput).toBe(true)
+    expect(host.taint.effective('sub-party-ext', host.parentChainOf('sub-party-ext')).untrustedInput).toBe(true)
+    expect(host.taint.effective('sub-train-ext', host.parentChainOf('sub-train-ext')).untrustedInput).toBe(false)
+    expect(host.taint.effective('sess-matter-train', host.parentChainOf('sess-matter-train')).untrustedInput).toBe(false)
+    expect(host.taint.effective('sess-matter-ma', host.parentChainOf('sess-matter-ma')).untrustedInput).toBe(false)
+    expect(host.taint.effective('sub-ma-sealed', host.parentChainOf('sub-ma-sealed')).untrustedInput).toBe(false)
+
+    // 3. Cold restart recovery hydrates subagentSeatBindings + mattersCache from disk
+    const ctx2 = new Context()
+    const host2 = new CabinetHostService(ctx2, { dataDir, deskDir })
+    expect(host2.getMatters()).toHaveLength(3)
+    expect(host2.getSubagentSeatBinding('sub-ma-sealed')).toEqual({ seatId: sealedSeat.id, matterId: 'matter-ma' })
+    expect(host2.getSubagentSeatBinding('sub-party-ext')).toEqual({ seatId: externalSeat.id, matterId: 'matter-party' })
+
+    await ctx2.fiber.dispose()
+    await ctx.fiber.dispose()
+  })
 })

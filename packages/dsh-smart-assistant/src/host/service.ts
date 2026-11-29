@@ -23,14 +23,22 @@ import {
   TurnWriteBudget,
   WriteApproverState,
   bootstrapCabinetHome,
+  findMatterById,
+  findMatterBySessionId,
+  findSeatBindingInMatters,
   loadCabinetManifest,
+  loadDispatchRecords,
+  loadMatters,
   resolveCanonicalSync,
   resolvePrimarySeat,
   saveCabinetManifest,
+  saveMatters,
+  upsertMatter,
   type CabinetManifest,
   type CabinetPresetId,
   type CabinetSessionRole,
   type HardGuardContext,
+  type MatterRecord,
   type SeatSpec,
 } from 'cabinet-core'
 import { installCabinetHostLogger, type CabinetHostLogger } from './observability.ts'
@@ -99,6 +107,8 @@ export class CabinetHostService extends Service {
   private manifest: CabinetManifest
   private activeDeskDir: string
   private readonly sessionSeatId = new Map<string, string>()
+  private readonly subagentSeatBindings = new Map<string, { readonly seatId: string; readonly matterId?: string }>()
+  private mattersCache: readonly MatterRecord[] = []
   private readonly sessionCwd = new Map<string, string>()
   private readonly sessionParent = new Map<string, string>()
   private readonly sessionPreset = new Map<string, CabinetPresetId>()
@@ -138,6 +148,7 @@ export class CabinetHostService extends Service {
     this.activeDeskDir = resolve(config.deskDir ?? this.manifest.deskDir ?? defaultDesk)
     this.observability = installCabinetHostLogger(ctx, this.dshHome, { deskDir: this.activeDeskDir })
     this.reindexManifestSessions()
+    this.reloadMattersAndBindings()
 
     // Drain only already in-flight local disk writes on plugin teardown (never start new network calls)
     ctx.effect(() => async () => {
@@ -198,6 +209,75 @@ export class CabinetHostService extends Service {
     this.frozenSnapshots.delete(sessionId)
   }
 
+  /** V5-S1: Bind a spawned specialist subagent `childId` to its governing `seatId` (before `agent/created`). */
+  bindSubagentSeat(childSessionId: string, seatId: string, matterId?: string): void {
+    this.subagentSeatBindings.set(childSessionId, {
+      seatId,
+      ...(matterId !== undefined ? { matterId } : {}),
+    })
+    this.frozenSnapshots.delete(childSessionId)
+  }
+
+  /** V5-S1: Resolve persisted/in-memory specialist seat binding for a spawned subagent child session. */
+  getSubagentSeatBinding(childSessionId: string): { readonly seatId: string; readonly matterId?: string } | undefined {
+    const live = this.subagentSeatBindings.get(childSessionId)
+    if (live !== undefined) return live
+    const fromMatters = findSeatBindingInMatters(this.mattersCache, childSessionId)
+    if (fromMatters !== undefined) {
+      this.subagentSeatBindings.set(childSessionId, fromMatters)
+      return fromMatters
+    }
+    return undefined
+  }
+
+  /** V5-S1: Read declarative Matter records from `<cabinetHome>/shared/matters.json`. */
+  getMatters(): readonly MatterRecord[] {
+    return this.mattersCache
+  }
+
+  getMatterById(matterId: string): MatterRecord | undefined {
+    return findMatterById(this.mattersCache, matterId)
+  }
+
+  getMatterBySessionId(sessionId: string): MatterRecord | undefined {
+    return findMatterBySessionId(this.mattersCache, sessionId)
+  }
+
+  /** V5-S1: Atomically upsert a MatterRecord and refresh in-memory subagent bindings. */
+  commitMatter(matter: MatterRecord): MatterRecord {
+    const next = upsertMatter(this.mattersCache, matter)
+    saveMatters(this.dataDir, next)
+    this.mattersCache = next
+    if (matter.specialistChildren !== undefined) {
+      for (const [seatId, cid] of Object.entries(matter.specialistChildren)) {
+        this.subagentSeatBindings.set(cid, { seatId, matterId: matter.matterId })
+      }
+    }
+    return matter
+  }
+
+  private reloadMattersAndBindings(): void {
+    const loaded = loadMatters(this.dataDir)
+    this.mattersCache = loaded.kind === 'ok' ? loaded.value : []
+    for (const m of this.mattersCache) {
+      if (m.specialistChildren === undefined) continue
+      for (const [seatId, cid] of Object.entries(m.specialistChildren)) {
+        this.subagentSeatBindings.set(cid, { seatId, matterId: m.matterId })
+      }
+    }
+    const dsp = loadDispatchRecords(this.dataDir)
+    if (dsp.kind === 'ok') {
+      for (const r of dsp.value) {
+        if (r.childSessionId !== undefined && !this.subagentSeatBindings.has(r.childSessionId)) {
+          this.subagentSeatBindings.set(r.childSessionId, {
+            seatId: r.toSeatId,
+            ...(r.matterId !== undefined ? { matterId: r.matterId } : {}),
+          })
+        }
+      }
+    }
+  }
+
   getSeatById(seatId: string): SeatSpec | undefined {
     return this.manifest.seats.find(s => s.id === seatId)
   }
@@ -234,6 +314,16 @@ export class CabinetHostService extends Service {
     const sid = String(agent.id)
     const rootSid = this.rootSessionIdOf(sid)
 
+    // V5-S1: Spawned specialist subagent resolves directly to its explicitly bound specialist seat.
+    const subBinding = this.getSubagentSeatBinding(sid)
+    if (subBinding !== undefined && this.getSeatById(subBinding.seatId) !== undefined) {
+      return 'bound-seat'
+    }
+
+    if (this.getMatterBySessionId(sid) !== undefined) {
+      return 'matter'
+    }
+
     const boundSeatId = this.sessionSeatId.get(sid) ?? this.sessionSeatId.get(rootSid)
     if (boundSeatId !== undefined && this.getSeatById(boundSeatId) !== undefined) {
       return 'bound-seat'
@@ -258,14 +348,24 @@ export class CabinetHostService extends Service {
   }
 
   /**
-   * Resolve the effective `SeatSpec` governing an agent (including delegated subagents, which
-   * inherit their root advisor seat's clearance, preset tier, and authorized directories, and
-   * `primary-topic` threads opened under the clean desk directory).
+   * Resolve the effective `SeatSpec` governing an agent (including spawned specialist subagents,
+   * dedicated Matter threads, delegated subagents, and `primary-topic` threads).
    */
   resolveEffectiveSeat(agent: Agent): SeatSpec {
     this.observeAgent(agent)
     const sid = String(agent.id)
     const rootSid = this.rootSessionIdOf(sid)
+
+    const subBinding = this.getSubagentSeatBinding(sid)
+    if (subBinding !== undefined) {
+      const seat = this.getSeatById(subBinding.seatId)
+      if (seat !== undefined) return seat
+    }
+
+    if (this.getMatterBySessionId(sid) !== undefined) {
+      const primary = resolvePrimarySeat(this.manifest)
+      if (primary !== undefined) return primary
+    }
 
     const boundSeatId = this.sessionSeatId.get(sid) ?? this.sessionSeatId.get(rootSid)
     if (boundSeatId !== undefined) {

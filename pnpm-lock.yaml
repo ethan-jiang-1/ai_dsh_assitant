@@ -89,6 +89,9 @@ importers:
       '@deepseek-ai/dsh-skill-filesystem':
         specifier: workspace:^
         version: link:../../vendor/dsh/packages/skill/skill-filesystem
+      '@deepseek-ai/dsh-subagent':
+        specifier: workspace:^
+        version: link:../../vendor/dsh/packages/subagent/subagent
       '@deepseek-ai/dsh-system-prompt':
         specifier: workspace:^
         version: link:../../vendor/dsh/packages/core/system-prompt

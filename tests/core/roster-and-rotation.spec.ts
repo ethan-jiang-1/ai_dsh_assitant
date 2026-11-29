@@ -9,21 +9,28 @@ import {
   cloneSeatSafe,
   executeDeskRelocation,
   executeSeatRotation,
+  findMatterById,
+  findMatterBySessionId,
   findRoutineByQuery,
+  findSeatBindingInMatters,
   loadCabinetManifest,
   loadDispatchRecords,
+  loadMatters,
   loadRoutines,
   markInterruptedDispatchesOnBoot,
   resolvePrimarySeat,
   saveCabinetManifest,
   saveDispatchRecords,
+  saveMatters,
   saveRoutines,
   toRoutineSchedulePayload,
   toScheduleCreatePayload,
+  upsertMatter,
   validateCabinetManifest,
   validateDeskDir,
   type CabinetManifest,
   type DispatchRecord,
+  type MatterRecord,
   type RoutineSpec,
   type ScheduleRecordInput,
   type SeatSpec,
@@ -458,5 +465,88 @@ describe('cabinet-core 6-step rotation & schedule camelCase→snake_case convers
     expect(outcomes[0]?.migratedScheduleCount).toBe(1)
     expect(outcomes[1]?.newSessionId).toBe('sess-new-2')
     expect(trace.slice(-2)).toEqual(['archive:sess-a-1', 'archive:sess-b-1'])
+  })
+
+  it('V5-S1: persists MatterRecord atomically with specialistChildren & DispatchRecord subagent metadata', () => {
+    const dir = makeTemp()
+    expect(loadMatters(dir)).toEqual({ kind: 'ok', value: [] })
+
+    const m1: MatterRecord = {
+      matterId: 'matter-ma',
+      title: '收购决策框架',
+      sessionId: 'sess-matter-ma',
+      originSessionId: 'sess-lobby',
+      status: 'active',
+      createdAt: '2026-11-29T08:00:00.000Z',
+      updatedAt: '2026-11-29T08:00:00.000Z',
+      summary: '评估目标公司估值与关键风险',
+      linkedDispatchIds: ['disp-v5-1'],
+      deliverableDirs: ['deliverables/2026-11-29-ma'],
+      specialistChildren: { 'advisor-sealed': 'sub-child-ma-1' },
+    }
+    const m2: MatterRecord = {
+      matterId: 'matter-party',
+      title: '家庭 Party 方案',
+      sessionId: 'sess-matter-party',
+      originSessionId: 'sess-lobby',
+      status: 'waiting_approval',
+      createdAt: '2026-11-29T08:01:00.000Z',
+      updatedAt: '2026-11-29T08:02:00.000Z',
+      linkedDispatchIds: [],
+      deliverableDirs: [],
+      specialistChildren: { 'advisor-ext': 'sub-child-party-1' },
+    }
+
+    const list1 = upsertMatter([], m1)
+    expect(list1).toHaveLength(1)
+    const list2 = upsertMatter(list1, m2)
+    expect(list2).toHaveLength(2)
+    saveMatters(dir, list2)
+
+    const loaded = loadMatters(dir)
+    expect(loaded.kind).toBe('ok')
+    if (loaded.kind === 'ok') {
+      expect(findMatterById(loaded.value, 'matter-ma')?.title).toBe('收购决策框架')
+      expect(findMatterBySessionId(loaded.value, 'sess-matter-party')?.status).toBe('waiting_approval')
+      expect(findSeatBindingInMatters(loaded.value, 'sub-child-ma-1')).toEqual({
+        matterId: 'matter-ma',
+        seatId: 'advisor-sealed',
+      })
+      expect(findSeatBindingInMatters(loaded.value, 'sub-unknown')).toBeUndefined()
+    }
+
+    // Update existing matter in place without duplicating
+    const updated = upsertMatter(list2, { ...m1, status: 'done', updatedAt: '2026-11-29T08:10:00.000Z' })
+    expect(updated).toHaveLength(2)
+    expect(findMatterById(updated, 'matter-ma')?.status).toBe('done')
+
+    // Corrupt matters.json is reported loudly
+    saveMatters(dir, updated)
+    writeFileSync(join(dir, 'shared', 'matters.json'), '{not-valid-json', 'utf8')
+    expect(loadMatters(dir).kind).toBe('corrupt')
+
+    // DispatchRecord persists V5 matterId + executionMode + childSessionId
+    const dispatch: DispatchRecord = {
+      dispatchId: 'disp-v5-1',
+      fromSeatId: 'advisor-alpha',
+      fromSessionId: 'sess-matter-ma',
+      toSeatId: 'advisor-sealed',
+      toDisplayName: 'Sealed Advisor',
+      toSessionId: 'sub-child-ma-1',
+      matterId: 'matter-ma',
+      executionMode: 'subagent',
+      childSessionId: 'sub-child-ma-1',
+      title: '财务尽调底线测算',
+      status: 'running',
+      queuedAt: '2026-11-29T08:03:00.000Z',
+    }
+    saveDispatchRecords(dir, [dispatch])
+    const loadedDispatches = loadDispatchRecords(dir)
+    expect(loadedDispatches.kind).toBe('ok')
+    if (loadedDispatches.kind === 'ok') {
+      expect(loadedDispatches.value[0]?.matterId).toBe('matter-ma')
+      expect(loadedDispatches.value[0]?.executionMode).toBe('subagent')
+      expect(loadedDispatches.value[0]?.childSessionId).toBe('sub-child-ma-1')
+    }
   })
 })

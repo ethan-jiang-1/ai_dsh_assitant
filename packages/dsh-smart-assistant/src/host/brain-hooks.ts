@@ -337,9 +337,13 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
     text: (assembleCtx) => {
       const agent = assembleCtx.agent
       if (agent === undefined) return ''
-      // B6: Subagents skip advisor persona & long-term memory injection
-      if (agent.session?.header?.origin === 'subagent') return ''
       const sid = String(agent.id)
+      // B6: Generic model-spawned subagents skip advisor persona & long-term memory injection,
+      // while V5 Host-bound specialist subagents (`cabinet_ask`) MUST receive their bound seat's
+      // SOUL.md / MEMORY.md / USER.md so they act identically to that specialist seat.
+      if (agent.session?.header?.origin === 'subagent' && host.getSubagentSeatBinding(sid) === undefined) {
+        return ''
+      }
       const seat = host.resolveEffectiveSeat(agent)
       const sessionRole = host.classifySessionRole(agent)
       return host.getOrFreezeSnapshot(sid, () =>

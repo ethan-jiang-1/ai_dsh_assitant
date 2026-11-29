@@ -14,7 +14,7 @@ import { loadConflicts } from './conflicts.ts'
 import { memoryCapacityWarning } from './memory-guard.ts'
 import { readAdvisorTopics, recallTopics, renderTopicRecall } from './recall.ts'
 
-export type CabinetSessionRole = 'bound-seat' | 'primary-topic' | 'ephemeral'
+export type CabinetSessionRole = 'bound-seat' | 'primary-topic' | 'matter' | 'ephemeral'
 
 export interface PromptSnapshotInput {
   readonly dataDir: string
@@ -90,6 +90,8 @@ export function buildFrozenPromptSnapshot(input: PromptSnapshotInput): string {
   ]
   if (role === 'primary-topic') {
     parts.push(`- Session Mode: Dedicated topic thread of the Principal's Primary Personal Advisor (same advisor, shared long-term memory, preferences, and specialist dispatch; the pinned main thread remains available via "← 回到私人助理").`)
+  } else if (role === 'matter') {
+    parts.push(`- Session Mode: Dedicated isolated Matter thread (一事一专会话). Stay laser-focused on this single matter; dispatch isolated specialists via cabinet_ask when needed; never mix unrelated matters into this thread.`)
   }
   if (input.seat.authorizedDirs.length > 0) {
     parts.push(`- Authorized External Directories: ${input.seat.authorizedDirs.map(d => `${d.path} (${d.mode})`).join(', ')}`)
