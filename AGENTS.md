@@ -35,9 +35,8 @@
 | [`tools/`](tools/README.md) | 隔离开发启动（`dev/`）、路径生成（`build/`）、维护（`maintenance/`）、导出发布（`release/`） | 启动与发布脚本动这里 |
 | [`vendor/`](vendor/README.md) | 钉住外部源码 `vendor/dsh/`（submodule，只读） | **绝对禁碰（只读铁律）**；仅经批准走 `pnpm sync-dsh` |
 | `_dist/` | `pnpm export-dist` 产出（tarball 忽略，跟踪《安装手册》） | 由脚本生成，不手改 |
-| `.agents/skills/` | 开发用 Skill 根（`.claude/skills` 软链指向此处） | 开发技能动这里 |
+| `.agents/skills/` | 开发用 Skill 根 | 开发技能动这里 |
 
-- `CLAUDE.md` 是 `AGENTS.md` 的 symlink，`.claude/skills` 是 `.agents/skills` 的 symlink。
 - **语言分工**：人读文档（`docs/`、`notes/`、`AGENTS.md`）用中文；模型可见内容（`presets/assistant/skills/`、工具 description）用英文。
 
 ## 最小命令表
