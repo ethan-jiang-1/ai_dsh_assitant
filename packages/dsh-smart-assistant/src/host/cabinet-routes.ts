@@ -208,6 +208,8 @@ async function handleGetState(ctx: Context, host: CabinetHostService, roster: Ca
 
   const seatBlankById: Record<string, boolean> = {}
   const primaryTopicSessionIds: string[] = []
+  const matters = host.getMatters()
+  const matterSessionIds = new Set(matters.map(m => m.sessionId))
   const boundSessionIds = new Set(manifest.seats.map(s => s.currentSessionId).filter((id): id is string => id !== undefined))
   const canonicalDesk = resolveCanonicalSync(host.deskDir, host.deskDir)
   const sc = ctx.get('sessionController')
@@ -218,7 +220,7 @@ async function handleGetState(ctx: Context, host: CabinetHostService, roster: Ca
       const blankBySid = new Map<string, boolean>(items.map(s => [String(s.sessionId), s.blank === true]))
       for (const item of items) {
         const sid = String(item.sessionId)
-        if (boundSessionIds.has(sid)) continue
+        if (boundSessionIds.has(sid) || matterSessionIds.has(sid)) continue
         const rec = item as { readonly cwd?: unknown; readonly agentPreset?: unknown; readonly origin?: unknown }
         if (rec.origin === 'subagent') continue
         if (typeof rec.cwd === 'string' && resolveCanonicalSync(rec.cwd, host.deskDir) === canonicalDesk) {
@@ -241,7 +243,7 @@ async function handleGetState(ctx: Context, host: CabinetHostService, roster: Ca
   if (agentsSvc !== undefined && typeof agentsSvc.list === 'function') {
     for (const agent of agentsSvc.list()) {
       const sid = String(agent.id)
-      if (boundSessionIds.has(sid) || primaryTopicSessionIds.includes(sid)) continue
+      if (boundSessionIds.has(sid) || matterSessionIds.has(sid) || primaryTopicSessionIds.includes(sid)) continue
       if (agent.session?.header?.origin === 'subagent') continue
       if (host.classifySessionRole(agent) === 'primary-topic') primaryTopicSessionIds.push(sid)
     }
@@ -260,6 +262,7 @@ async function handleGetState(ctx: Context, host: CabinetHostService, roster: Ca
     schedulesBySeat,
     seatBlankById,
     primaryTopicSessionIds,
+    matters,
     turnIntentBySession: host.getAllTurnIntents(),
     activeDispatches,
     recentDispatches,
@@ -877,6 +880,42 @@ async function handleRoutine(roster: CabinetRosterService, request: Request): Pr
   }
 }
 
+async function handleMatter(host: CabinetHostService, roster: CabinetRosterService, request: Request): Promise<Response> {
+  const body = await readJsonBody(request)
+  if (body === undefined) return jsonRes({ ok: false, error: 'Invalid JSON body.' }, 400)
+  const action = body.action
+  try {
+    if (action === 'create') {
+      const title = typeof body.title === 'string' ? body.title.trim() : ''
+      const brief = typeof body.brief === 'string' ? body.brief.trim() : ''
+      const originSessionId = typeof body.originSessionId === 'string' && body.originSessionId.trim() !== ''
+        ? body.originSessionId.trim()
+        : (resolvePrimarySeat(host.getManifest())?.currentSessionId ?? 'lobby')
+      const initialSeat = typeof body.initialSeat === 'string' && body.initialSeat.trim() !== '' ? body.initialSeat.trim() : undefined
+      const initialTaskTitle = typeof body.initialTaskTitle === 'string' && body.initialTaskTitle.trim() !== '' ? body.initialTaskTitle.trim() : undefined
+      if (title === '' || brief === '') return jsonRes({ ok: false, error: 'title and brief are required.' }, 400)
+      const { matter } = await roster.openMatter({
+        title,
+        brief,
+        originSessionId,
+        ...(initialSeat !== undefined ? { initialSeat } : {}),
+        ...(initialTaskTitle !== undefined ? { initialTaskTitle } : {}),
+      })
+      return jsonRes({ ok: true, matter, matters: host.getMatters() })
+    }
+    if (action === 'close-and-archive') {
+      const matterId = typeof body.matterId === 'string' ? body.matterId.trim() : ''
+      if (matterId === '') return jsonRes({ ok: false, error: 'matterId is required.' }, 400)
+      const matter = await roster.closeAndArchiveMatter(matterId)
+      return jsonRes({ ok: true, matter, matters: host.getMatters() })
+    }
+    return jsonRes({ ok: false, error: `Unsupported matter action: ${String(action)}` }, 400)
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    return jsonRes({ ok: false, error: msg }, msg.includes('not found') ? 404 : 500)
+  }
+}
+
 export function registerCabinetRoutes(
   ctx: Context,
   host: CabinetHostService,
@@ -896,6 +935,7 @@ export function registerCabinetRoutes(
     { path: '/api/cabinet.turn-intent', methods: ['POST'] as const, handler: (req: Request) => handleTurnIntent(host, req) },
     { path: '/api/cabinet.pin-memory', methods: ['POST'] as const, handler: (req: Request) => handlePinMemory(ctx, host, req) },
     { path: '/api/cabinet.routine', methods: ['POST'] as const, handler: (req: Request) => handleRoutine(roster, req) },
+    { path: '/api/cabinet.matter', methods: ['POST'] as const, handler: (req: Request) => handleMatter(host, roster, req) },
     { path: '/api/cabinet.deliverable', methods: ['GET'] as const, handler: (req: Request) => Promise.resolve(handleDeliverable(host, req)) },
     { path: '/api/cabinet.source', methods: ['GET'] as const, handler: (req: Request) => Promise.resolve(handleSource(host, req)) },
   ]

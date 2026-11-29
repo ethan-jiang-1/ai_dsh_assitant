@@ -1681,4 +1681,227 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     await ctx2.fiber.dispose()
     await ctx.fiber.dispose()
   })
+
+  it('V5-S2: cabinet_open_matter creates clean non-nested Matter threads, cabinet_ask runs parallel spawn(agentPreset) subagents + sendMessage continuation, isolates taint, and keeps Lobby quiet', async () => {
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    const ctx = new Context()
+    const liveAgents: FakeAgent[] = []
+    const pinnedSids: string[] = []
+    const archivedSids: string[] = []
+    let seq = 0
+
+    interface SpawnCall {
+      readonly provider: string
+      readonly childId: string
+      readonly agentPreset?: string
+      readonly maxDepth?: number
+      readonly delivery: string
+      readonly parentId: string
+      readonly promptText: string
+      resolveResult: (res: { output: Array<{ type: 'text'; text: string }>; stopReason: 'completed' }) => void
+    }
+    const spawnCalls: SpawnCall[] = []
+    const sendMessageCalls: Array<{ senderId: string; targetId: string; text: string }> = []
+
+    ctx.provide('tools', { guard: () => () => {} } as never)
+    ctx.provide('agents', {
+      list: () => liveAgents,
+      get: (id: unknown) => liveAgents.find(a => String(a.id) === String(id)),
+    } as never)
+    ctx.provide('schedule', {
+      list: async () => [],
+      create: async () => ({ id: 'sch-1' }),
+      delete: async () => ({ deleted: true }),
+    } as never)
+    ctx.provide('workspaceRegistry', {
+      archivedSessionIds: archivedSids.map(s => SessionId(s)),
+      pinnedSessionIds: pinnedSids.map(s => SessionId(s)),
+      list: () => [],
+      create: async () => ({ id: 'ws-v5' }),
+      pinSession: async (id: unknown) => { pinnedSids.push(String(id)) },
+      archiveSession: async (id: unknown) => { archivedSids.push(String(id)) },
+    } as never)
+    ctx.provide('sessionController', {
+      create: async ({ agentPreset }: { agentPreset: string }) => {
+        seq += 1
+        const sid = `sess-v5-${String(seq)}`
+        const fake = makeFakeAgent(sid, deskDir, agentPreset)
+        liveAgents.push(fake)
+        await ctx.serial('agent/created', { agent: fake as never, source: 'startup' })
+        return { sessionId: SessionId(sid) }
+      },
+      rename: async () => {},
+      resolveAgent: async (sid: unknown) => {
+        const found = liveAgents.find(a => String(a.id) === String(sid))
+        return found ? { agent: found } : { error: { message: 'not found' } }
+      },
+    } as never)
+    ctx.provide('subagents', {
+      startActivation: async (spec: {
+        provider: string
+        label: string
+        childId?: unknown
+        delivery: string
+        request: { parent: FakeAgent; prompt: Array<{ type: string; text?: string }>; agentPreset?: string; maxDepth?: number }
+      }) => {
+        const cid = String(spec.childId ?? `sub-auto-${String(spawnCalls.length + 1)}`)
+        let resolveResult!: (res: { output: Array<{ type: 'text'; text: string }>; stopReason: 'completed' }) => void
+        const result = new Promise<{ output: Array<{ type: 'text'; text: string }>; stopReason: 'completed' }>((res) => {
+          resolveResult = res
+        })
+        spawnCalls.push({
+          provider: spec.provider,
+          childId: cid,
+          ...(spec.request.agentPreset !== undefined ? { agentPreset: spec.request.agentPreset } : {}),
+          ...(spec.request.maxDepth !== undefined ? { maxDepth: spec.request.maxDepth } : {}),
+          delivery: spec.delivery,
+          parentId: String(spec.request.parent.id),
+          promptText: spec.request.prompt.map(b => b.text ?? '').join('\n'),
+          resolveResult,
+        })
+        return {
+          childId: SessionId(cid),
+          messageId: `msg-${cid}`,
+          result,
+          dispose: async () => {},
+        }
+      },
+      sendMessage: async (sender: FakeAgent, targetId: unknown, content: Array<{ type: string; text?: string }>) => {
+        sendMessageCalls.push({
+          senderId: String(sender.id),
+          targetId: String(targetId),
+          text: content.map(b => b.text ?? '').join('\n'),
+        })
+        return `msg-cont-${String(sendMessageCalls.length)}`
+      },
+    } as never)
+
+    const host = new CabinetHostService(ctx, { dataDir, deskDir })
+    const roster = new CabinetRosterService(ctx, undefined, { coalesceWindowMs: 0 })
+    await roster.reconcileSeats()
+
+    const manifest = host.getManifest()
+    const primarySeat = manifest.seats.find(s => s.primary === true) ?? manifest.seats[0]!
+    const externalSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
+    const sealedSeat = manifest.seats.find(s => s.preset === 'cabinet-sealed')!
+    const lobbySid = primarySeat.currentSessionId!
+    const lobbyAgent = liveAgents.find(a => String(a.id) === lobbySid)!
+
+    // 1. Lobby has BOTH `cabinet_open_matter` AND `cabinet_ask`
+    expect(lobbyAgent.tools.has('cabinet_open_matter')).toBe(true)
+    expect(lobbyAgent.tools.has('cabinet_ask')).toBe(true)
+    expect(pinnedSids).toEqual([lobbySid])
+
+    // 2. Open 3 unrelated matters from Lobby (Clean Handoff, NOT pinned, NO nested `cabinet_open_matter`)
+    const openTool = lobbyAgent.tools.get('cabinet_open_matter')!
+    const mParty = await openTool.execute({
+      title: '家庭 Party 方案',
+      brief: '策划周六 12 人家庭聚会菜单与氛围',
+      initialSeat: externalSeat.id,
+      initialTaskTitle: 'Party 菜单与创意调研',
+    }, { signal: new AbortController().signal } as never) as { ok: boolean; matterId: string; sessionId: string }
+    const mMa = await openTool.execute({
+      title: '收购决策框架',
+      brief: '梳理目标公司估值区间与财务尽调红线',
+      initialSeat: sealedSeat.id,
+      initialTaskTitle: '收购估值底线模型',
+    }, { signal: new AbortController().signal } as never) as { ok: boolean; matterId: string; sessionId: string }
+    const mTrain = await openTool.execute({
+      title: '技术团队培训',
+      brief: '设计 4 周 AI 工程实战培训大纲',
+      initialSeat: externalSeat.id,
+      initialTaskTitle: 'AI 培训大纲调研',
+    }, { signal: new AbortController().signal } as never) as { ok: boolean; matterId: string; sessionId: string }
+
+    expect(mParty.ok && mMa.ok && mTrain.ok).toBe(true)
+    expect(pinnedSids).toEqual([lobbySid]) // ONLY Lobby stays pinned
+    expect(host.getMatters()).toHaveLength(3)
+
+    const partyAgent = liveAgents.find(a => String(a.id) === mParty.sessionId)!
+    const maAgent = liveAgents.find(a => String(a.id) === mMa.sessionId)!
+    const trainAgent = liveAgents.find(a => String(a.id) === mTrain.sessionId)!
+
+    // Clean Handoff: Party brief NEVER contains M&A or Training keywords; Matter threads NEVER mount `cabinet_open_matter`
+    const partyOpeningText = JSON.stringify(partyAgent.followups[0])
+    expect(partyOpeningText).toContain('家庭聚会')
+    expect(partyOpeningText).not.toContain('收购')
+    expect(partyOpeningText).not.toContain('培训')
+    expect(partyAgent.tools.has('cabinet_open_matter')).toBe(false)
+    expect(partyAgent.tools.has('cabinet_ask')).toBe(true)
+    expect(maAgent.tools.has('cabinet_open_matter')).toBe(false)
+    expect(trainAgent.tools.has('cabinet_open_matter')).toBe(false)
+
+    // 3. True parallel specialist dispatch across 3 Matters (TWO concurrent `research` subagents + ONE `finance` subagent)
+    const [dParty, dTrain, dMa] = await Promise.all([
+      partyAgent.tools.get('cabinet_ask')!.execute(
+        { to: externalSeat.id, title: 'Party 调研', brief: '找 3 个家庭聚会创意菜单' },
+        { signal: new AbortController().signal } as never,
+      ) as Promise<{ status: string; sessionId: string; dispatchId: string }>,
+      trainAgent.tools.get('cabinet_ask')!.execute(
+        { to: externalSeat.id, title: '培训调研', brief: '找 2026 企业 AI 工程培训课程案例' },
+        { signal: new AbortController().signal } as never,
+      ) as Promise<{ status: string; sessionId: string; dispatchId: string }>,
+      maAgent.tools.get('cabinet_ask')!.execute(
+        { to: sealedSeat.id, title: '收购财务底线', brief: '搭建 EBITDA 敏感性测算框架' },
+        { signal: new AbortController().signal } as never,
+      ) as Promise<{ status: string; sessionId: string; dispatchId: string }>,
+    ])
+
+    expect(dParty.status).toBe('dispatched')
+    expect(dTrain.status).toBe('dispatched')
+    expect(dMa.status).toBe('dispatched')
+    expect(spawnCalls).toHaveLength(3)
+    // Two distinct isolated child IDs for the SAME external seat -> true parallel zero FIFO stall!
+    expect(dParty.sessionId).not.toBe(dTrain.sessionId)
+    expect(spawnCalls[0]!.provider).toBe('spawn')
+    expect(spawnCalls[0]!.delivery).toBe('caller')
+    expect(spawnCalls[0]!.maxDepth).toBe(1)
+    expect(spawnCalls[0]!.agentPreset).toBe('cabinet-external')
+    expect(spawnCalls[1]!.agentPreset).toBe('cabinet-external')
+    expect(spawnCalls[2]!.agentPreset).toBe('cabinet-sealed')
+    expect(host.getSubagentSeatBinding(dMa.sessionId)).toEqual({ seatId: sealedSeat.id, matterId: mMa.matterId })
+
+    // 4. Settle Party's external subagent: wrapped `<untrusted_external_data>` goes ONLY to Party Matter (Lobby stays 100% quiet!),
+    //    and Party untrusted taint NEVER contaminates M&A Matter, Training Matter, or Lobby!
+    const lobbyFollowupsBefore = lobbyAgent.followups.length
+    spawnCalls[0]!.resolveResult({
+      output: [{ type: 'text', text: '推荐西班牙 Tapas + 自助鸡尾酒吧，方案已写入 deliverables/2026-11-29-party' }],
+      stopReason: 'completed',
+    })
+    await new Promise(r => setTimeout(r, 25))
+
+    expect(lobbyAgent.followups.length).toBe(lobbyFollowupsBefore) // QUIET LOBBY!
+    const partyWakeText = JSON.stringify(partyAgent.followups[partyAgent.followups.length - 1])
+    expect(partyWakeText).toContain('<untrusted_external_data')
+    expect(partyWakeText).toContain('Tapas')
+    expect(host.taint.effective(mParty.sessionId).untrustedInput).toBe(true)
+    expect(host.taint.effective(mMa.sessionId).untrustedInput).toBe(false)
+    expect(host.taint.effective(mTrain.sessionId).untrustedInput).toBe(false)
+    expect(host.taint.effective(lobbySid).untrustedInput).toBe(false)
+
+    const updatedParty = host.getMatterById(mParty.matterId)!
+    expect(updatedParty.status).toBe('done')
+    expect(updatedParty.summary).toContain('Tapas')
+    expect(updatedParty.deliverableDirs).toContain('deliverables/2026-11-29-party')
+
+    // 5. Same-matter follow-up to the SAME specialist seat reuses child via `sendMessage` (no duplicate spawn!)
+    const dPartyFollow = await partyAgent.tools.get('cabinet_ask')!.execute(
+      { to: externalSeat.id, title: '补充甜品清单', brief: '追加 2 款无麸质甜品建议' },
+      { signal: new AbortController().signal } as never,
+    ) as { status: string; sessionId: string }
+    expect(dPartyFollow.status).toBe('dispatched')
+    expect(dPartyFollow.sessionId).toBe(dParty.sessionId)
+    expect(spawnCalls).toHaveLength(3)
+    expect(sendMessageCalls).toHaveLength(1)
+    expect(sendMessageCalls[0]!.targetId).toBe(dParty.sessionId)
+
+    // 6. Close & archive M&A Matter marks status='archived' and archives native root session
+    const archivedMa = await roster.closeAndArchiveMatter(mMa.matterId)
+    expect(archivedMa.status).toBe('archived')
+    expect(archivedSids).toContain(mMa.sessionId)
+
+    await ctx.fiber.dispose()
+  })
 })

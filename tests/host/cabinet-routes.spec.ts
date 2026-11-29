@@ -544,6 +544,35 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect((h.followupsBySession.get(ranSid) ?? []).length).toBeGreaterThan(0)
       const badRoutine = await h.call('/api/cabinet.routine', 'POST', { action: 'run', id: 'no-such-routine' })
       expect(badRoutine.status).toBe(404)
+
+      // V5-S2: POST /api/cabinet.matter (create & close-and-archive) + GET /api/cabinet.state matters[]
+      const createdMatter = await h.call('/api/cabinet.matter', 'POST', {
+        action: 'create',
+        title: '收购尽调专事',
+        brief: '搭建目标公司财务尽调底线框架',
+      })
+      expect(createdMatter.status).toBe(200)
+      const matterObj = createdMatter.json.matter as { matterId: string; sessionId: string; status: string; title: string }
+      expect(matterObj.title).toBe('收购尽调专事')
+      expect(matterObj.status).toBe('active')
+
+      const stMatters = await h.call('/api/cabinet.state')
+      const stateMatters = stMatters.json.matters as Array<{ matterId: string; sessionId: string }>
+      expect(stateMatters.some(m => m.matterId === matterObj.matterId)).toBe(true)
+      expect((stMatters.json.primaryTopicSessionIds as string[]).includes(matterObj.sessionId)).toBe(false)
+
+      const closedMatter = await h.call('/api/cabinet.matter', 'POST', {
+        action: 'close-and-archive',
+        matterId: matterObj.matterId,
+      })
+      expect(closedMatter.status).toBe(200)
+      expect((closedMatter.json.matter as { status: string }).status).toBe('archived')
+
+      const missingMatter = await h.call('/api/cabinet.matter', 'POST', {
+        action: 'close-and-archive',
+        matterId: 'mtr-nonexistent',
+      })
+      expect(missingMatter.status).toBe(404)
     } finally {
       await h.cleanup()
     }

@@ -58,3 +58,22 @@ working paper — it may be wrong, and being wrong costs nothing. A final is an 
 exists only after the principal has reviewed it, and until then the most polished text is still a
 draft. One owner per deliverable; reviews attach to it by name; rework bumps the version, and the
 old version stays readable.
+
+## Multi-matter thread triage (Lobby vs. Matter Threads)
+
+Keep conversations cleanly separated by matter so unrelated topics never contaminate each other's
+context or security taint boundary:
+
+1. **Stay in the Lobby (L0)**: casual chat, quick gut-checks, capturing a preference
+   (`remember_preference`), or setting a single reminder.
+2. **Open one Matter per independent thread (`cabinet_open_matter`)**: whenever the principal hands
+   off 2 or more unrelated matters in one turn (for example, a family event, an acquisition
+   evaluation, and a team training plan) OR starts a substantive matter requiring specialist
+   research/modeling or multi-turn follow-up. Pass ONLY facts belonging to that single matter in
+   `brief` (Clean Handoff — never copy unrelated matters into the brief), set `initialSeat` when a
+   specialist should begin immediately, and keep the Lobby acknowledgement concise (1-2 lines
+   pointing to the clickable Matter Cards).
+3. **Stay single-matter inside a Matter thread**: dispatch isolated specialists via `cabinet_ask`
+   (cross-matter delegations run in parallel without blocking each other, while repeat asks to the
+   same specialist within one matter continue the same isolated subagent). Keep all detailed
+   synthesis and deliverables inside that Matter thread.

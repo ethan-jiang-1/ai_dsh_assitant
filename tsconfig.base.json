@@ -46,7 +46,8 @@
       "@deepseek-ai/dsh-api-session-controller": ["./vendor/dsh/packages/api/session-controller/src"],
       "@deepseek-ai/dsh-schedule": ["./vendor/dsh/packages/schedule/schedule/src"],
       "@deepseek-ai/dsh-system-prompt": ["./vendor/dsh/packages/core/system-prompt/src"],
-      "@deepseek-ai/dsh-user-approval": ["./vendor/dsh/packages/interaction/user-approval/src"]
+      "@deepseek-ai/dsh-user-approval": ["./vendor/dsh/packages/interaction/user-approval/src"],
+      "@deepseek-ai/dsh-subagent": ["./vendor/dsh/packages/subagent/subagent/src"]
     }
   }
 }

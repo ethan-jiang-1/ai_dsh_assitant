@@ -25,6 +25,7 @@ import type {} from '@deepseek-ai/dsh-api-session-controller'
 import { createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { ScheduleId, type ScheduleCreateRequest } from '@deepseek-ai/dsh-schedule'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-subagent'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-workspace'
 import {
@@ -46,6 +47,8 @@ import {
   wrapUntrustedExternalContent,
   type CabinetPresetId,
   type DispatchRecord,
+  type MatterRecord,
+  type MatterStatus,
   type RoutineSpec,
   type ScheduleRecordInput,
   type SeatRotationOutcome,
@@ -97,12 +100,28 @@ function extractAssistantText(blocks: readonly { readonly type: string; readonly
     .trim()
 }
 
+function summarizeMatterText(raw: string): string | undefined {
+  for (const line of raw.split(/\r?\n/u)) {
+    const cleaned = line
+      .replace(/^#+\s*/u, '')
+      .replace(/^[-*•]\s*/u, '')
+      .replace(/\*\*/gu, '')
+      .trim()
+    if (cleaned.length >= 4 && !cleaned.startsWith('[') && !cleaned.startsWith('<')) {
+      return cleaned.slice(0, 110)
+    }
+  }
+  const fallback = raw.replace(/\s+/gu, ' ').trim()
+  return fallback !== '' ? fallback.slice(0, 110) : undefined
+}
+
 export class CabinetRosterService extends Service {
   static inject = ['cabinetHost', 'sessionController', 'workspaceRegistry', 'schedule', 'agents', 'tools']
 
   private readonly pendingInteractions = new Map<string, Set<string>>()
   private readonly activeTurnSource = new Map<string, string>()
   private readonly dispatchDisposers = new Map<string, () => void>()
+  private readonly openMatterDisposers = new Map<string, () => void>()
   private readonly effortDisposers = new Map<string, () => void>()
   private readonly rotatingSeats = new Set<string>()
   private readonly ensuringSeats = new Map<string, Promise<string>>()
@@ -115,11 +134,13 @@ export class CabinetRosterService extends Service {
   private readonly inboxLog: SubsystemLogger
   private readonly effortTraceKey = new Map<string, string>()
 
-  // V3 Async Dispatch Coordinator state
+  // V3 Async Dispatch Coordinator + V5 Matter/Subagent state
   private readonly dispatches = new Map<string, DispatchRecord>()
   private readonly asyncDispatchIds = new Set<string>()
+  private readonly subagentActivationDispatchIds = new Set<string>()
   private readonly activeDispatchBySession = new Map<string, string>()
   private readonly latestReplyByDispatch = new Map<string, string>()
+  private readonly latestMatterReply = new Map<string, string>()
   private readonly pendingSettlements = new Map<string, PendingSettlement[]>()
   private readonly coalesceTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly consecutiveWakes = new Map<string, number>()
@@ -188,10 +209,13 @@ export class CabinetRosterService extends Service {
       }
 
       if (event.type === 'assistant/message') {
-        const dispatchId = this.activeDispatchBySession.get(sid)
-        if (dispatchId !== undefined) {
-          const text = extractAssistantText(event.data.message.content as never)
-          if (text !== '') this.latestReplyByDispatch.set(dispatchId, text)
+        const text = extractAssistantText(event.data.message.content as never)
+        if (text !== '') {
+          const dispatchId = this.activeDispatchBySession.get(sid)
+          if (dispatchId !== undefined) this.latestReplyByDispatch.set(dispatchId, text)
+          if (ctx.cabinetHost.getMatterBySessionId(sid) !== undefined) {
+            this.latestMatterReply.set(sid, text)
+          }
         }
         return
       }
@@ -229,6 +253,7 @@ export class CabinetRosterService extends Service {
       if (event.type === 'turn/end') {
         this.activeTurnSource.delete(sid)
         this.handleAsyncTurnEnd(sid)
+        this.handleMatterTurnEnd(sid)
         return
       }
 
@@ -239,26 +264,32 @@ export class CabinetRosterService extends Service {
       }
     })
 
-    // Dynamically register `cabinet_ask` ONLY on seats declaring `canDispatch: true` (strict hop = 1)
+    // Dynamically register `cabinet_ask` ONLY on seats declaring `canDispatch: true` (strict hop = 1),
+    // `cabinet_open_matter` ONLY on primary / primary-topic (NEVER on matter sessions),
     // and bind default `reasoningEffort: 'low'` on the declarative primary seat.
     this.syncDispatchTools()
     ctx.on('agent/created', ({ agent }) => {
       this.bindDispatchTool(agent)
+      this.bindOpenMatterTool(agent)
       this.bindPrimaryEffort(agent)
       queueMicrotask(() => { this.enforceSeatPreset(agent) })
     })
     ctx.on('agent/disposed', ({ agent }) => {
       const sid = String(agent.id)
       this.dispatchDisposers.delete(sid)
+      this.openMatterDisposers.delete(sid)
       this.effortDisposers.delete(sid)
       this.effortTraceKey.delete(sid)
       this.pendingInteractions.delete(sid)
       this.activeTurnSource.delete(sid)
+      this.latestMatterReply.delete(sid)
     })
     ctx.effect(() => () => {
       this.inboxWatcher.dispose()
       for (const dispose of this.dispatchDisposers.values()) dispose()
       this.dispatchDisposers.clear()
+      for (const dispose of this.openMatterDisposers.values()) dispose()
+      this.openMatterDisposers.clear()
       for (const dispose of this.effortDisposers.values()) dispose()
       this.effortDisposers.clear()
       for (const timer of this.coalesceTimers.values()) clearTimeout(timer)
@@ -342,9 +373,64 @@ export class CabinetRosterService extends Service {
     return this.ctx.agents.list().find(a => String(a.id) === sessionId)?.session
   }
 
+  private computeMatterStatus(matterId: string, fallback: MatterStatus): MatterStatus {
+    const linked = [...this.dispatches.values()].filter(d => d.matterId === matterId)
+    if (linked.some(d => d.status === 'waiting_approval')) return 'waiting_approval'
+    if (linked.some(d => d.status === 'queued' || d.status === 'running')) return 'active'
+    return fallback
+  }
+
+  private syncMatterFromDispatch(record: DispatchRecord, reply?: string): void {
+    if (record.matterId === undefined) return
+    const host = this.ctx.cabinetHost
+    const current = host.getMatterById(record.matterId)
+    if (current === undefined || current.status === 'archived') return
+    const linkedDispatchIds = current.linkedDispatchIds.includes(record.dispatchId)
+      ? current.linkedDispatchIds
+      : [...current.linkedDispatchIds, record.dispatchId]
+    const deliverableDirs = record.deliverableDir !== undefined && !current.deliverableDirs.includes(record.deliverableDir)
+      ? [...current.deliverableDirs, record.deliverableDir]
+      : current.deliverableDirs
+    const summaryCandidate = reply !== undefined ? summarizeMatterText(reply) : undefined
+    const status = this.computeMatterStatus(
+      current.matterId,
+      record.status === 'done' ? 'done' : record.status === 'waiting_approval' ? 'waiting_approval' : 'active',
+    )
+    host.commitMatter({
+      ...current,
+      status,
+      updatedAt: nowIso(),
+      linkedDispatchIds,
+      deliverableDirs,
+      ...(summaryCandidate !== undefined ? { summary: summaryCandidate } : {}),
+    })
+  }
+
+  private handleMatterTurnEnd(sessionId: string): void {
+    const host = this.ctx.cabinetHost
+    const current = host.getMatterBySessionId(sessionId)
+    if (current === undefined || current.status === 'archived') return
+    const reply = this.latestMatterReply.get(sessionId)
+    const dlvMatch = reply !== undefined ? /(deliverables\/[a-zA-Z0-9._-]+)/u.exec(reply) : null
+    const deliverableDirs = dlvMatch?.[1] && !current.deliverableDirs.includes(dlvMatch[1])
+      ? [...current.deliverableDirs, dlvMatch[1]]
+      : current.deliverableDirs
+    const summaryCandidate = reply !== undefined ? summarizeMatterText(reply) : undefined
+    const status = this.computeMatterStatus(current.matterId, 'done')
+    host.commitMatter({
+      ...current,
+      status,
+      updatedAt: nowIso(),
+      deliverableDirs,
+      ...(summaryCandidate !== undefined ? { summary: summaryCandidate } : {}),
+    })
+  }
+
   private handleAsyncWaitingApproval(sessionId: string, reason: string): void {
     const dispatchId = this.activeDispatchBySession.get(sessionId)
-    if (dispatchId === undefined || !this.asyncDispatchIds.has(dispatchId)) return
+    if (dispatchId === undefined) return
+    const isTracked = this.asyncDispatchIds.has(dispatchId) || this.subagentActivationDispatchIds.has(dispatchId)
+    if (!isTracked) return
     const existing = this.dispatches.get(dispatchId)
     if (existing === undefined || existing.status === 'waiting_approval') return
     const updated: DispatchRecord = {
@@ -355,6 +441,7 @@ export class CabinetRosterService extends Service {
     }
     this.dispatches.set(dispatchId, updated)
     this.persistDispatches()
+    this.syncMatterFromDispatch(updated)
     recordCabinetTrace(this.liveSessionOf(sessionId), 'plugin:cabinet/dispatch', {
       phase: 'waiting_approval',
       dispatchId,
@@ -365,7 +452,7 @@ export class CabinetRosterService extends Service {
       reason,
     }, { defer: true, logger: this.dispatchLog })
     this.dispatchLog.warn(`dispatch ${dispatchId} (${existing.toSeatId}) waiting_approval: ${reason}`)
-    // Notify primary immediately (bypass coalesce delay) so user sees the pending specialist approval right away
+    // Notify caller immediately (bypass coalesce delay) so user sees the pending specialist approval right away
     this.enqueueSettlement(updated, '', true)
   }
 
@@ -377,43 +464,53 @@ export class CabinetRosterService extends Service {
     const existing = this.dispatches.get(dispatchId)
     if (existing !== undefined && existing.status === 'waiting_approval') {
       const { reason: _cleared, ...rest } = existing
-      this.dispatches.set(dispatchId, {
+      const resumed: DispatchRecord = {
         ...rest,
         status: 'running',
         steps: appendDispatchStep(existing, '审批通过，继续执行', 'running', nowIso()),
-      })
+      }
+      this.dispatches.set(dispatchId, resumed)
       this.persistDispatches()
+      this.syncMatterFromDispatch(resumed)
     }
   }
 
-  private handleAsyncTurnEnd(sessionId: string): void {
-    const dispatchId = this.activeDispatchBySession.get(sessionId)
-    if (dispatchId === undefined) return
-    this.activeDispatchBySession.delete(sessionId)
-    if (!this.asyncDispatchIds.has(dispatchId)) return
-    this.asyncDispatchIds.delete(dispatchId)
-
+  private settleAsyncDispatch(dispatchId: string, sessionId: string, rawReply: string, errorReason?: string): void {
     const existing = this.dispatches.get(dispatchId)
-    if (existing === undefined) return
-    const reply = this.latestReplyByDispatch.get(dispatchId) ?? '(completed with no text output)'
+    if (existing === undefined || existing.status === 'done' || existing.status === 'error') return
+    this.asyncDispatchIds.delete(dispatchId)
+    this.subagentActivationDispatchIds.delete(dispatchId)
+    if (this.activeDispatchBySession.get(sessionId) === dispatchId) {
+      this.activeDispatchBySession.delete(sessionId)
+    }
     this.latestReplyByDispatch.delete(dispatchId)
 
     const targetSeat = this.ctx.cabinetHost.getSeatById(existing.toSeatId)
     const now = nowIso()
+    const reply = rawReply.trim() || '(completed with no text output)'
     const dlvMatch = /(deliverables\/[a-zA-Z0-9._-]+)/u.exec(reply)
     const tainted = targetSeat?.preset === 'cabinet-external' || this.ctx.cabinetHost.taint.effective(sessionId).untrustedInput
+    const isErr = errorReason !== undefined
     const updated: DispatchRecord = {
       ...existing,
-      status: 'done',
+      status: isErr ? 'error' : 'done',
       finishedAt: now,
       replyPreview: reply.slice(0, 240),
+      ...(isErr ? { reason: errorReason } : {}),
       ...(targetSeat !== undefined ? { toPreset: targetSeat.preset } : {}),
       taintProvenance: tainted ? 'web-tainted' : 'local-trusted',
       ...(dlvMatch?.[1] ? { deliverableDir: dlvMatch[1] } : {}),
-      steps: appendDispatchStep(existing, '复核完成并回流主对话', 'done', now),
+      steps: appendDispatchStep(
+        existing,
+        isErr ? `执行中断（${errorReason}）` : (existing.matterId ? '复核完成并回流专事会话' : '复核完成并回流主对话'),
+        isErr ? 'warn' : 'done',
+        now,
+      ),
     }
     this.dispatches.set(dispatchId, updated)
     this.persistDispatches()
+    this.syncMatterFromDispatch(updated, isErr ? undefined : reply)
+
     const startedMs = Date.parse(existing.startedAt ?? existing.queuedAt)
     const durationMs = Number.isFinite(startedMs) ? Math.max(0, Date.now() - startedMs) : undefined
     recordCabinetTrace(this.liveSessionOf(sessionId), 'plugin:cabinet/dispatch', {
@@ -426,9 +523,20 @@ export class CabinetRosterService extends Service {
       ...(durationMs !== undefined ? { durationMs } : {}),
     }, { defer: true, logger: this.dispatchLog })
 
-    // Propagate Lite-IFC taint onto caller session BEFORE notifying primary!
+    // Propagate Lite-IFC taint onto caller session ONLY BEFORE notifying caller (NEVER contaminates other matters or Lobby!)
     this.propagateDispatchResultTaint(updated.fromSessionId, targetSeat, updated.dispatchId)
     this.enqueueSettlement(updated, reply, false, targetSeat?.preset)
+  }
+
+  private handleAsyncTurnEnd(sessionId: string): void {
+    const dispatchId = this.activeDispatchBySession.get(sessionId)
+    if (dispatchId === undefined) return
+    // Spawned startActivation runs settle through `activation.result.then(...)` so we don't double-settle here.
+    if (this.subagentActivationDispatchIds.has(dispatchId)) return
+    this.activeDispatchBySession.delete(sessionId)
+    if (!this.asyncDispatchIds.has(dispatchId)) return
+    const reply = this.latestReplyByDispatch.get(dispatchId) ?? '(completed with no text output)'
+    this.settleAsyncDispatch(dispatchId, sessionId, reply)
   }
 
   private propagateDispatchResultTaint(
@@ -1166,19 +1274,130 @@ export class CabinetRosterService extends Service {
     return { busy: false }
   }
 
-  /** Reconcile `cabinet_ask` registration, primary low-effort hook, & blank-session presets across live agents. */
+  /** V5-S2: Create a clean, isolated Matter root session in `<deskDir>` (Clean Handoff, never forks Lobby history). */
+  async openMatter(input: {
+    readonly title: string
+    readonly brief: string
+    readonly originSessionId: string
+    readonly initialSeat?: string
+    readonly initialTaskTitle?: string
+    readonly contextFiles?: readonly string[]
+  }): Promise<{ readonly matter: MatterRecord }> {
+    const host = this.ctx.cabinetHost
+    const cleanTitle = input.title.trim().slice(0, 60)
+    const cleanBrief = input.brief.trim()
+    if (cleanTitle === '') throw new Error('Matter title is required.')
+    if (cleanBrief === '') throw new Error('Matter brief is required.')
+
+    const primary = resolvePrimarySeat(host.getManifest())
+    let initialSeatSpec: SeatSpec | undefined
+    if (input.initialSeat !== undefined && input.initialSeat.trim() !== '') {
+      const targetId = input.initialSeat.trim()
+      const candidate = host.getSeatById(targetId)
+      if (candidate !== undefined && candidate.disabled !== true && primary?.canConsult.includes(candidate.id)) {
+        initialSeatSpec = candidate
+      }
+    }
+
+    mkdirSync(host.deskDir, { recursive: true })
+    ensureDeskBoundaryMarker(host.deskDir)
+    const ws = await this.ctx.workspaceRegistry.create(host.deskDir, '高管幕僚台')
+    const created = await this.ctx.sessionController.create({
+      workspaceId: ws.id,
+      agentPreset: 'cabinet-general',
+    })
+    await this.ctx.sessionController.rename({
+      sessionId: created.sessionId,
+      title: cleanTitle,
+    })
+    const matterSid = String(created.sessionId)
+    const now = nowIso()
+    const matterId = `mtr-${randomUUID().slice(0, 10)}`
+    const initialSummary = summarizeMatterText(cleanBrief)
+    const record: MatterRecord = {
+      matterId,
+      title: cleanTitle,
+      ...(initialSummary !== undefined ? { summary: initialSummary } : {}),
+      originSessionId: input.originSessionId,
+      sessionId: matterSid,
+      status: 'active',
+      createdAt: now,
+      updatedAt: now,
+      linkedDispatchIds: [],
+      deliverableDirs: [],
+    }
+    // Commit BEFORE resolveAgent so agent/created classifies this session as `'matter'` immediately
+    host.commitMatter(record)
+    this.syncDispatchTools()
+
+    const resolved = await this.ctx.sessionController.resolveAgent(created.sessionId)
+    if (!('error' in resolved)) {
+      const filesBlock = input.contextFiles && input.contextFiles.length > 0
+        ? `\n相关文件：\n${input.contextFiles.map(f => `- ${f}`).join('\n')}`
+        : ''
+      const delegateLine = initialSeatSpec !== undefined
+        ? `\n\n请立即调用 \`cabinet_ask\` 将「${(input.initialTaskTitle ?? '').trim() || cleanTitle}」委派给 ${initialSeatSpec.displayName}（seat id: \`${initialSeatSpec.id}\`）在隔离后台执行，并在收到结果后给出清晰汇总。不要反问主人，直接启动。`
+        : '\n\n请围绕以上独立事项直接推进，需要公网调研或离线财务算账时调用 `cabinet_ask` 派发对应专席。'
+      const handoffText = `【独立专事 · ${cleanTitle}】\n\n事项简报：\n${cleanBrief}${filesBlock}${delegateLine}`
+      resolved.agent.followup(createUserMessage({
+        content: [{ type: 'text', text: handoffText }],
+        source: { kind: 'user' },
+      }))
+    } else {
+      this.log.warn(`openMatter created session ${matterSid} but resolveAgent failed: ${resolved.error.message}`)
+    }
+
+    this.log.info(`opened matter=${matterId} session=${matterSid} title="${cleanTitle}" initialSeat=${initialSeatSpec?.id ?? 'none'}`)
+    return { matter: record }
+  }
+
+  /** V5-S2: Consolidate key takeaways, mark Matter archived, and archive its native root session (auto-stopping child subagents). */
+  async closeAndArchiveMatter(matterId: string): Promise<MatterRecord> {
+    const host = this.ctx.cabinetHost
+    const current = host.getMatterById(matterId)
+    if (current === undefined) throw new Error(`Matter not found: ${matterId}`)
+
+    if (this.brainHooks !== undefined) {
+      const live = this.ctx.agents.list().find(a => String(a.id) === current.sessionId)
+      const primary = resolvePrimarySeat(host.getManifest())
+      if (live !== undefined && primary !== undefined) {
+        await this.brainHooks.consolidateSessionNow(live, primary, RELOCATE_CONSOLIDATE_TIMEOUT_MS).catch(() => {})
+      }
+    }
+
+    const archived: MatterRecord = {
+      ...current,
+      status: 'archived',
+      updatedAt: nowIso(),
+    }
+    host.commitMatter(archived)
+    await this.ctx.workspaceRegistry.archiveSession(SessionId(current.sessionId)).catch((err: unknown) => {
+      this.log.warn(`archiveSession failed for matter ${matterId}: ${err instanceof Error ? err.message : String(err)}`)
+    })
+    return archived
+  }
+
+  /** Reconcile `cabinet_ask`, `cabinet_open_matter`, primary low-effort hook, & blank-session presets across live agents. */
   syncDispatchTools(skipPresetSessionId?: string): void {
     const host = this.ctx.cabinetHost
     for (const agent of this.ctx.agents.list()) {
       const sid = String(agent.id)
       if (agent.session?.header?.origin === 'subagent') continue
       const seat = host.resolveEffectiveSeat(agent)
+      const role = host.classifySessionRole(agent)
       const shouldHave = seat.canDispatch && seat.disabled !== true
       if (!shouldHave) {
         this.dispatchDisposers.get(sid)?.()
         this.dispatchDisposers.delete(sid)
       } else if (!this.dispatchDisposers.has(sid)) {
         this.bindDispatchTool(agent)
+      }
+      const shouldHaveOpenMatter = shouldHave && this.isPrimarySeatId(seat.id) && role !== 'matter'
+      if (!shouldHaveOpenMatter) {
+        this.openMatterDisposers.get(sid)?.()
+        this.openMatterDisposers.delete(sid)
+      } else if (!this.openMatterDisposers.has(sid)) {
+        this.bindOpenMatterTool(agent)
       }
       if (this.isPrimarySeatId(seat.id) && seat.disabled !== true) {
         this.bindPrimaryEffort(agent)
@@ -1189,6 +1408,82 @@ export class CabinetRosterService extends Service {
       if (sid !== skipPresetSessionId) this.enforceSeatPreset(agent)
     }
     this.brainHooks?.syncBrainTools?.()
+  }
+
+  /** V5-S2: Register `cabinet_open_matter` ONLY on primary Lobby & primary-topic sessions (NEVER on Matter threads to prevent nesting). */
+  private bindOpenMatterTool(agent: Agent): void {
+    const host: CabinetHostService = this.ctx.cabinetHost
+    const sid = String(agent.id)
+    if (this.openMatterDisposers.has(sid)) return
+    if (agent.session?.header?.origin === 'subagent') return
+    if (host.classifySessionRole(agent) === 'matter') return
+    const seat = host.resolveEffectiveSeat(agent)
+    if (!seat.canDispatch || seat.disabled === true || !this.isPrimarySeatId(seat.id)) return
+
+    const dispose = agent.ctx.tools.register(defineTool({
+      name: 'cabinet_open_matter',
+      description: 'Open a clean, dedicated native Matter root session (一事一专会话) for one substantive or independent matter. Use whenever the principal gives 2+ unrelated matters in one turn or starts a multi-step/delegated matter so each matter has 100% isolated context, its own taint boundary, and independent specialist subagents. Pass ONLY facts for this single matter in `brief` (Clean Handoff — never mix unrelated matters). After calling this tool, keep your Lobby reply concise (1-2 lines per matter pointing to the clickable Matter Card).',
+      parameters: {
+        title: { type: 'string', required: true, description: 'Short human-readable Chinese or English title for the Matter session (e.g. "家庭 Party 方案", "收购决策框架", "技术团队培训").' },
+        brief: { type: 'string', required: true, description: 'Clean, self-contained brief containing ONLY the principal\'s goal and constraints for THIS single matter.' },
+        initialSeat: { type: 'string', description: 'Optional specialist seat id from your canConsult list to immediately dispatch inside the new Matter session.' },
+        initialTaskTitle: { type: 'string', description: 'Optional short task title for the initial specialist dispatch.' },
+        contextFiles: {
+          type: 'array',
+          description: 'Optional workspace-relative file paths relevant ONLY to this matter.',
+          items: { type: 'string' },
+        },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            ok: { type: 'boolean', required: true },
+            matterId: { type: 'string' },
+            title: { type: 'string' },
+            sessionId: { type: 'string' },
+            status: { type: 'string' },
+            initialSeat: { type: 'string' },
+            summary: { type: 'string' },
+            error: { type: 'string' },
+          },
+        },
+        render: (_args, value) => [{
+          type: 'text',
+          text: value.ok
+            ? `[cabinet_open_matter ok | matterId=${value.matterId ?? ''} | sessionId=${value.sessionId ?? ''} | title=${value.title ?? ''}${value.initialSeat ? ` | initialSeat=${value.initialSeat}` : ''}]`
+            : `[cabinet_open_matter error] ${value.error ?? 'failed'}`,
+        }],
+      },
+      execute: async ({ title, brief, initialSeat, initialTaskTitle, contextFiles }) => {
+        try {
+          const { matter } = await this.openMatter({
+            title,
+            brief,
+            originSessionId: sid,
+            ...(initialSeat !== undefined ? { initialSeat } : {}),
+            ...(initialTaskTitle !== undefined ? { initialTaskTitle } : {}),
+            ...(contextFiles !== undefined ? { contextFiles } : {}),
+          })
+          return {
+            ok: true,
+            matterId: matter.matterId,
+            title: matter.title,
+            sessionId: matter.sessionId,
+            status: matter.status,
+            ...(initialSeat !== undefined && initialSeat.trim() !== '' ? { initialSeat: initialSeat.trim() } : {}),
+            ...(matter.summary !== undefined ? { summary: matter.summary } : {}),
+          }
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          }
+        }
+      },
+    }))
+    this.openMatterDisposers.set(sid, dispose)
   }
 
   /** Default the primary seat to `reasoningEffort: 'low'` for ~2-4s front-door responsiveness without clobbering explicit user choices. */
@@ -1326,7 +1621,300 @@ export class CabinetRosterService extends Service {
           return { status: 'error', to, dispatchId, title: taskTitle, reason: `Unknown or disabled target seat "${to}".` }
         }
 
-        // Lazy-create target specialist session on first dispatch (V3 D2)
+        const filesBlock = contextFiles && contextFiles.length > 0
+          ? `\nContext files:\n${contextFiles.map(f => `- ${f}`).join('\n')}`
+          : ''
+        const envelope = [
+          `[[CABINET_CONSULT:${dispatchId}]]`,
+          `From seat: ${seat.displayName} (${seat.id})`,
+          `Task: ${taskTitle}`,
+          `Brief:\n${brief}${filesBlock}`,
+        ].join('\n\n')
+        const shouldWait = wait === true
+        const matter = host.getMatterBySessionId(sid)
+
+        // V5-S2: Prefer DSH native `ctx.subagents` (`spawn(agentPreset)` + same-matter `sendMessage` continuation).
+        // Cross-matter dispatches to the same specialist seat spawn independent children in true parallel with
+        // native sidebar hiding, header `ui-subagent` split-pane inspection, and isolated Lite-IFC taint domains!
+        const subagents = this.ctx.get('subagents')
+        if (subagents !== undefined && typeof subagents.startActivation === 'function') {
+          const existingChildId = matter?.specialistChildren?.[to]
+          if (existingChildId !== undefined && typeof subagents.sendMessage === 'function') {
+            try {
+              const now = nowIso()
+              const record: DispatchRecord = {
+                dispatchId,
+                fromSeatId: seat.id,
+                fromSessionId: sid,
+                toSeatId: to,
+                toDisplayName: targetSeat.displayName,
+                toSessionId: existingChildId,
+                toPreset: targetSeat.preset,
+                ...(matter !== undefined ? { matterId: matter.matterId } : {}),
+                executionMode: 'subagent',
+                childSessionId: existingChildId,
+                title: taskTitle,
+                status: 'running',
+                queuedAt: now,
+                startedAt: now,
+                taintProvenance: targetSeat.preset === 'cabinet-external' ? 'web-tainted' : 'local-trusted',
+                steps: [
+                  { label: '专事续聊既有隔离子席', status: 'done', at: now },
+                  { label: `${targetSeat.displayName} 隔离执行中`, status: 'running', at: now },
+                ],
+              }
+              this.dispatches.set(dispatchId, record)
+              this.activeDispatchBySession.set(existingChildId, dispatchId)
+              if (!shouldWait) this.asyncDispatchIds.add(dispatchId)
+              this.persistDispatches()
+              this.syncMatterFromDispatch(record)
+
+              if (!shouldWait) {
+                await subagents.sendMessage(agent, SessionId(existingChildId), [{ type: 'text', text: envelope }], { signal: exec.signal })
+                recordCabinetTrace(agent.session, 'plugin:cabinet/dispatch', {
+                  phase: 'enqueue',
+                  dispatchId,
+                  fromSeatId: seat.id,
+                  toSeatId: to,
+                  toSessionId: existingChildId,
+                  mode: 'async',
+                }, { logger: this.dispatchLog })
+                return {
+                  status: 'dispatched',
+                  to,
+                  dispatchId,
+                  title: taskTitle,
+                  sessionId: existingChildId,
+                  reason: `Continued "${taskTitle}" on isolated ${targetSeat.displayName} subagent in background. Results will return to this thread automatically.`,
+                }
+              }
+
+              // Sync `wait: true` on continuable child
+              const syncOutcome = await this.waitForSessionTurn(existingChildId, dispatchId, targetSeat, taskTitle, sid, exec.signal, async () => {
+                await subagents.sendMessage(agent, SessionId(existingChildId), [{ type: 'text', text: envelope }], { signal: exec.signal })
+              })
+              if (syncOutcome.status === 'completed') {
+                this.settleSyncDispatchRecord(record, syncOutcome.reply ?? '', existingChildId)
+              }
+              return syncOutcome
+            } catch (err) {
+              // Child no longer continuable (e.g. archived/disposed) — clean up and spawn a fresh isolated child below
+              this.dispatches.delete(dispatchId)
+              this.asyncDispatchIds.delete(dispatchId)
+              if (this.activeDispatchBySession.get(existingChildId) === dispatchId) {
+                this.activeDispatchBySession.delete(existingChildId)
+              }
+              this.dispatchLog.warn(`sendMessage continuation failed for ${existingChildId}, spawning fresh specialist subagent: ${err instanceof Error ? err.message : String(err)}`)
+            }
+          }
+
+          // Fresh isolated specialist subagent via native `spawn(agentPreset)` with pre-reserved `childId`
+          const childSid = randomUUID()
+          const childId = SessionId(childSid)
+          // CRITICAL: pre-bind seatId BEFORE startActivation so `agent/created` mounts SOUL.md, MEMORY.md, cabinet_calc, & IFC fence!
+          host.bindSubagentSeat(childSid, targetSeat.id, matter?.matterId)
+          if (matter !== undefined) {
+            const latestMatter = host.getMatterById(matter.matterId) ?? matter
+            host.commitMatter({
+              ...latestMatter,
+              updatedAt: nowIso(),
+              specialistChildren: { ...(latestMatter.specialistChildren ?? {}), [to]: childSid },
+            })
+          }
+
+          const now = nowIso()
+          const record: DispatchRecord = {
+            dispatchId,
+            fromSeatId: seat.id,
+            fromSessionId: sid,
+            toSeatId: to,
+            toDisplayName: targetSeat.displayName,
+            toSessionId: childSid,
+            toPreset: targetSeat.preset,
+            ...(matter !== undefined ? { matterId: matter.matterId } : {}),
+            executionMode: 'subagent',
+            childSessionId: childSid,
+            title: taskTitle,
+            status: 'running',
+            queuedAt: now,
+            startedAt: now,
+            taintProvenance: targetSeat.preset === 'cabinet-external' ? 'web-tainted' : 'local-trusted',
+            steps: [
+              { label: '派生隔离专席子代理', status: 'done', at: now },
+              { label: `${targetSeat.displayName} 隔离执行中`, status: 'running', at: now },
+            ],
+          }
+          this.dispatches.set(dispatchId, record)
+          this.activeDispatchBySession.set(childSid, dispatchId)
+          if (!shouldWait) this.subagentActivationDispatchIds.add(dispatchId)
+          this.persistDispatches()
+          this.syncMatterFromDispatch(record)
+
+          const supportsThinking = agent.options?.reasoningEffort !== ReasoningEffortId('off')
+          try {
+            const activation = await subagents.startActivation({
+              provider: 'spawn',
+              label: `${targetSeat.displayName} · ${taskTitle}`.slice(0, 64),
+              childId,
+              request: {
+                parent: agent,
+                prompt: [{ type: 'text', text: envelope }],
+                agentPreset: targetSeat.preset,
+                cwd: host.deskDir,
+                maxDepth: 1,
+                ...(supportsThinking ? { agentOptions: { reasoningEffort: ReasoningEffortId('high') } } : {}),
+              },
+              signal: shouldWait ? exec.signal : new AbortController().signal,
+              delivery: 'caller',
+            })
+
+            recordCabinetTrace(agent.session, 'plugin:cabinet/dispatch', {
+              phase: 'enqueue',
+              dispatchId,
+              fromSeatId: seat.id,
+              toSeatId: to,
+              toSessionId: childSid,
+              mode: shouldWait ? 'sync' : 'async',
+            }, { logger: this.dispatchLog })
+
+            if (!shouldWait) {
+              void activation.result.then(
+                (subRes) => {
+                  const text = extractAssistantText(subRes.output as never) || subRes.diagnostic || '(completed with no text output)'
+                  const errReason = subRes.stopReason !== 'completed' ? String(subRes.stopReason) : undefined
+                  this.settleAsyncDispatch(dispatchId, childSid, text, errReason)
+                },
+                (err: unknown) => {
+                  const msg = err instanceof Error ? err.message : String(err)
+                  this.settleAsyncDispatch(dispatchId, childSid, `Subagent execution failed: ${msg}`, 'error')
+                },
+              )
+              return {
+                status: 'dispatched',
+                to,
+                dispatchId,
+                title: taskTitle,
+                sessionId: childSid,
+                reason: `Dispatched "${taskTitle}" to isolated ${targetSeat.displayName} subagent in parallel background. Confirm receipt briefly (never guess numbers); results will arrive in this thread automatically.`,
+              }
+            }
+
+            // Sync `wait: true`: await activation.result with anti-deadlock approval/question unwind & 90s cap
+            return await new Promise((resolveOutcome) => {
+              let settled = false
+              const finish = (outcome: {
+                status: string
+                to: string
+                dispatchId: string
+                title?: string
+                sessionId?: string
+                reply?: string
+                reason?: string
+                guidance?: string
+              }): void => {
+                if (settled) return
+                settled = true
+                clearTimeout(timer)
+                offEvent()
+                exec.signal.removeEventListener('abort', onAbort)
+                resolveOutcome(outcome)
+              }
+              const onAbort = (): void => {
+                finish({
+                  status: 'awaiting_principal_in_advisor_session',
+                  to,
+                  dispatchId,
+                  title: taskTitle,
+                  sessionId: childSid,
+                  reason: 'caller_aborted',
+                  guidance: EXTERNAL_SEND_UNKNOWN_GUIDANCE,
+                })
+              }
+              const timer = setTimeout(() => {
+                finish({
+                  status: 'awaiting_principal_in_advisor_session',
+                  to,
+                  dispatchId,
+                  title: taskTitle,
+                  sessionId: childSid,
+                  reason: 'wait_timeout_90s',
+                  guidance: EXTERNAL_SEND_UNKNOWN_GUIDANCE,
+                })
+              }, DEFAULT_WAIT_TIMEOUT_MS)
+              const offEvent = this.ctx.on('session/event', (session, event) => {
+                if (String(session.id) !== childSid) return
+                if (event.type === 'approval/asked') {
+                  finish({
+                    status: 'awaiting_principal_in_advisor_session',
+                    to,
+                    dispatchId,
+                    title: taskTitle,
+                    sessionId: childSid,
+                    reason: `approval_asked:${event.data.toolName}`,
+                    guidance: `Advisor "${targetSeat.displayName}" requires principal approval (click subagent badge in header). ${EXTERNAL_SEND_UNKNOWN_GUIDANCE}`,
+                  })
+                  return
+                }
+                if (isPendingQuestionCall(event)) {
+                  finish({
+                    status: 'awaiting_principal_in_advisor_session',
+                    to,
+                    dispatchId,
+                    title: taskTitle,
+                    sessionId: childSid,
+                    reason: 'ask_user_question',
+                    guidance: `Advisor "${targetSeat.displayName}" asked the principal a question. ${EXTERNAL_SEND_UNKNOWN_GUIDANCE}`,
+                  })
+                }
+              })
+              exec.signal.addEventListener('abort', onAbort, { once: true })
+              void activation.result.then(
+                (subRes) => {
+                  const rawReply = extractAssistantText(subRes.output as never) || subRes.diagnostic || '(completed with no text output)'
+                  this.propagateDispatchResultTaint(sid, targetSeat, dispatchId)
+                  this.settleSyncDispatchRecord(record, rawReply, childSid)
+                  const safeReply = targetSeat.preset === 'cabinet-external'
+                    ? wrapUntrustedExternalContent(`${targetSeat.id}:${dispatchId}`, rawReply)
+                    : rawReply
+                  finish({
+                    status: 'completed',
+                    to,
+                    dispatchId,
+                    title: taskTitle,
+                    sessionId: childSid,
+                    reply: safeReply,
+                  })
+                },
+                (err: unknown) => {
+                  finish({
+                    status: 'error',
+                    to,
+                    dispatchId,
+                    title: taskTitle,
+                    sessionId: childSid,
+                    reason: err instanceof Error ? err.message : String(err),
+                  })
+                },
+              )
+            })
+          } catch (err) {
+            this.subagentActivationDispatchIds.delete(dispatchId)
+            if (this.activeDispatchBySession.get(childSid) === dispatchId) {
+              this.activeDispatchBySession.delete(childSid)
+            }
+            this.dispatches.delete(dispatchId)
+            this.persistDispatches()
+            return {
+              status: 'error',
+              to,
+              dispatchId,
+              title: taskTitle,
+              reason: `Failed to spawn isolated specialist "${to}": ${err instanceof Error ? err.message : String(err)}`,
+            }
+          }
+        }
+
+        // Legacy root-session fallback when `ctx.subagents` is not composed (e.g., minimal unit harness)
         let targetSid = targetSeat.currentSessionId
         if (targetSid === undefined) {
           try {
@@ -1356,7 +1944,7 @@ export class CabinetRosterService extends Service {
             fromSeatId: seat.id,
             toSeatId: to,
             toSessionId: targetSid,
-            mode: wait === true ? 'sync' : 'async',
+            mode: shouldWait ? 'sync' : 'async',
             reason: busyState.reason ?? 'active',
           }, { logger: this.dispatchLog })
           this.dispatchLog.warn(`cabinet_ask busy_with_user ${seat.id}->${to} (${busyState.reason ?? 'active'})`)
@@ -1383,16 +1971,6 @@ export class CabinetRosterService extends Service {
           }
         }
         const targetAgent = resolved.agent
-        const filesBlock = contextFiles && contextFiles.length > 0
-          ? `\nContext files:\n${contextFiles.map(f => `- ${f}`).join('\n')}`
-          : ''
-        const envelope = [
-          `[[CABINET_CONSULT:${dispatchId}]]`,
-          `From seat: ${seat.displayName} (${seat.id})`,
-          `Task: ${taskTitle}`,
-          `Brief:\n${brief}${filesBlock}`,
-        ].join('\n\n')
-
         const msg = createUserMessage({
           content: [{ type: 'text', text: envelope }],
           source: {
@@ -1404,7 +1982,6 @@ export class CabinetRosterService extends Service {
           },
         })
 
-        const shouldWait = wait === true
         if (!shouldWait) {
           const isFifoQueued = this.activeDispatchBySession.has(targetSid) || targetAgent.status === 'running'
           const now = nowIso()
@@ -1416,6 +1993,8 @@ export class CabinetRosterService extends Service {
             toDisplayName: targetSeat.displayName,
             toSessionId: targetSid,
             toPreset: targetSeat.preset,
+            ...(matter !== undefined ? { matterId: matter.matterId } : {}),
+            executionMode: 'root-session',
             title: taskTitle,
             status: 'queued',
             queuedAt: now,
@@ -1428,6 +2007,7 @@ export class CabinetRosterService extends Service {
           this.dispatches.set(dispatchId, record)
           this.asyncDispatchIds.add(dispatchId)
           this.persistDispatches()
+          this.syncMatterFromDispatch(record)
           recordCabinetTrace(agent.session, 'plugin:cabinet/dispatch', {
             phase: isFifoQueued ? 'fifo' : 'enqueue',
             dispatchId,
@@ -1448,110 +2028,161 @@ export class CabinetRosterService extends Service {
         }
 
         // Explicit `wait: true` blocking fallback with anti-deadlock listener on `session/event`
-        return new Promise((resolveOutcome) => {
-          let settled = false
-          let latestReply = ''
-          let sawTurnStart = false
-
-          const finish = (outcome: {
-            status: string
-            to: string
-            dispatchId: string
-            title?: string
-            sessionId?: string
-            reply?: string
-            reason?: string
-            guidance?: string
-          }): void => {
-            if (settled) return
-            settled = true
-            clearTimeout(timer)
-            offEvent()
-            exec.signal.removeEventListener('abort', onAbort)
-            resolveOutcome(outcome)
-          }
-
-          const onAbort = (): void => {
-            finish({
-              status: 'awaiting_principal_in_advisor_session',
-              to,
-              dispatchId,
-              title: taskTitle,
-              sessionId: targetSid,
-              reason: 'caller_aborted',
-              guidance: EXTERNAL_SEND_UNKNOWN_GUIDANCE,
-            })
-          }
-
-          const timer = setTimeout(() => {
-            finish({
-              status: 'awaiting_principal_in_advisor_session',
-              to,
-              dispatchId,
-              title: taskTitle,
-              sessionId: targetSid,
-              reason: 'wait_timeout_90s',
-              guidance: EXTERNAL_SEND_UNKNOWN_GUIDANCE,
-            })
-          }, DEFAULT_WAIT_TIMEOUT_MS)
-
-          const offEvent = this.ctx.on('session/event', (session, event) => {
-            if (String(session.id) !== targetSid) return
-            if (event.type === 'turn/start') {
-              sawTurnStart = true
-              return
-            }
-            if (event.type === 'approval/asked') {
-              finish({
-                status: 'awaiting_principal_in_advisor_session',
-                to,
-                dispatchId,
-                title: taskTitle,
-                sessionId: targetSid,
-                reason: `approval_asked:${event.data.toolName}`,
-                guidance: `Advisor "${targetSeat.displayName}" requires principal approval in its sidebar session (orange dot). ${EXTERNAL_SEND_UNKNOWN_GUIDANCE}`,
-              })
-              return
-            }
-            if (isPendingQuestionCall(event)) {
-              finish({
-                status: 'awaiting_principal_in_advisor_session',
-                to,
-                dispatchId,
-                title: taskTitle,
-                sessionId: targetSid,
-                reason: 'ask_user_question',
-                guidance: `Advisor "${targetSeat.displayName}" asked the principal a direct question in its sidebar session. ${EXTERNAL_SEND_UNKNOWN_GUIDANCE}`,
-              })
-              return
-            }
-            if (event.type === 'assistant/message') {
-              const text = extractAssistantText(event.data.message.content as never)
-              if (text !== '') latestReply = text
-              return
-            }
-            if (event.type === 'turn/end' && sawTurnStart) {
-              const rawReply = latestReply || '(completed with no text output)'
-              this.propagateDispatchResultTaint(sid, targetSeat, dispatchId)
-              const safeReply = targetSeat.preset === 'cabinet-external'
-                ? wrapUntrustedExternalContent(`${targetSeat.id}:${dispatchId}`, rawReply)
-                : rawReply
-              finish({
-                status: 'completed',
-                to,
-                dispatchId,
-                title: taskTitle,
-                sessionId: targetSid,
-                reply: safeReply,
-              })
-            }
-          })
-
-          exec.signal.addEventListener('abort', onAbort, { once: true })
+        return this.waitForSessionTurn(targetSid, dispatchId, targetSeat, taskTitle, sid, exec.signal, () => {
           targetAgent.followup(msg)
         })
       },
     }))
     this.dispatchDisposers.set(sid, dispose)
+  }
+
+  private settleSyncDispatchRecord(record: DispatchRecord, rawReply: string, sessionId: string): void {
+    const now = nowIso()
+    const dlvMatch = /(deliverables\/[a-zA-Z0-9._-]+)/u.exec(rawReply)
+    const updated: DispatchRecord = {
+      ...record,
+      status: 'done',
+      finishedAt: now,
+      replyPreview: rawReply.slice(0, 240),
+      ...(dlvMatch?.[1] ? { deliverableDir: dlvMatch[1] } : {}),
+      steps: appendDispatchStep(record, '复核完成', 'done', now),
+    }
+    this.dispatches.set(record.dispatchId, updated)
+    if (this.activeDispatchBySession.get(sessionId) === record.dispatchId) {
+      this.activeDispatchBySession.delete(sessionId)
+    }
+    this.persistDispatches()
+    this.syncMatterFromDispatch(updated, rawReply)
+  }
+
+  private waitForSessionTurn(
+    targetSid: string,
+    dispatchId: string,
+    targetSeat: SeatSpec,
+    taskTitle: string,
+    callerSid: string,
+    signal: AbortSignal,
+    trigger: () => void | Promise<void>,
+  ): Promise<{
+    status: string
+    to: string
+    dispatchId: string
+    title?: string
+    sessionId?: string
+    reply?: string
+    reason?: string
+    guidance?: string
+  }> {
+    return new Promise((resolveOutcome) => {
+      let settled = false
+      let latestReply = ''
+      let sawTurnStart = false
+
+      const finish = (outcome: {
+        status: string
+        to: string
+        dispatchId: string
+        title?: string
+        sessionId?: string
+        reply?: string
+        reason?: string
+        guidance?: string
+      }): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        offEvent()
+        signal.removeEventListener('abort', onAbort)
+        resolveOutcome(outcome)
+      }
+
+      const onAbort = (): void => {
+        finish({
+          status: 'awaiting_principal_in_advisor_session',
+          to: targetSeat.id,
+          dispatchId,
+          title: taskTitle,
+          sessionId: targetSid,
+          reason: 'caller_aborted',
+          guidance: EXTERNAL_SEND_UNKNOWN_GUIDANCE,
+        })
+      }
+
+      const timer = setTimeout(() => {
+        finish({
+          status: 'awaiting_principal_in_advisor_session',
+          to: targetSeat.id,
+          dispatchId,
+          title: taskTitle,
+          sessionId: targetSid,
+          reason: 'wait_timeout_90s',
+          guidance: EXTERNAL_SEND_UNKNOWN_GUIDANCE,
+        })
+      }, DEFAULT_WAIT_TIMEOUT_MS)
+
+      const offEvent = this.ctx.on('session/event', (session, event) => {
+        if (String(session.id) !== targetSid) return
+        if (event.type === 'turn/start') {
+          sawTurnStart = true
+          return
+        }
+        if (event.type === 'approval/asked') {
+          finish({
+            status: 'awaiting_principal_in_advisor_session',
+            to: targetSeat.id,
+            dispatchId,
+            title: taskTitle,
+            sessionId: targetSid,
+            reason: `approval_asked:${event.data.toolName}`,
+            guidance: `Advisor "${targetSeat.displayName}" requires principal approval in its sidebar session (orange dot). ${EXTERNAL_SEND_UNKNOWN_GUIDANCE}`,
+          })
+          return
+        }
+        if (isPendingQuestionCall(event)) {
+          finish({
+            status: 'awaiting_principal_in_advisor_session',
+            to: targetSeat.id,
+            dispatchId,
+            title: taskTitle,
+            sessionId: targetSid,
+            reason: 'ask_user_question',
+            guidance: `Advisor "${targetSeat.displayName}" asked the principal a direct question in its sidebar session. ${EXTERNAL_SEND_UNKNOWN_GUIDANCE}`,
+          })
+          return
+        }
+        if (event.type === 'assistant/message') {
+          const text = extractAssistantText(event.data.message.content as never)
+          if (text !== '') latestReply = text
+          return
+        }
+        if (event.type === 'turn/end' && sawTurnStart) {
+          const rawReply = latestReply || '(completed with no text output)'
+          this.propagateDispatchResultTaint(callerSid, targetSeat, dispatchId)
+          const safeReply = targetSeat.preset === 'cabinet-external'
+            ? wrapUntrustedExternalContent(`${targetSeat.id}:${dispatchId}`, rawReply)
+            : rawReply
+          finish({
+            status: 'completed',
+            to: targetSeat.id,
+            dispatchId,
+            title: taskTitle,
+            sessionId: targetSid,
+            reply: safeReply,
+          })
+        }
+      })
+
+      signal.addEventListener('abort', onAbort, { once: true })
+      void Promise.resolve(trigger()).catch((err: unknown) => {
+        finish({
+          status: 'error',
+          to: targetSeat.id,
+          dispatchId,
+          title: taskTitle,
+          sessionId: targetSid,
+          reason: err instanceof Error ? err.message : String(err),
+        })
+      })
+    })
   }
 }
