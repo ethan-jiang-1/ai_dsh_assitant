@@ -78,7 +78,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| [261129-v4-companion-ux-aesthetic](261129-v4-companion-ux-aesthetic/README.md) | 如何在 DSH Web 原生环境下吸收 Meta Muse / OpenAI Dots / xAI Grok Bot 的 UX 与 UI 思想 | V4 体验方向判据（待用户试玩 3 份 HTML 原型拍板） | [蓝图](261129-v4-companion-ux-aesthetic/261129-v4-companion-ui-ux-blueprint.md) + 3 份 HTML 原型 |
+| [261129-v4-companion-ux-aesthetic](261129-v4-companion-ux-aesthetic/README.md) | 如何在 DSH Web 原生环境下吸收 Meta Muse / OpenAI Dots / xAI Grok Bot 的 UX、UI 与底层机制 | [V4 收口卡](../issues/261129-v4-grokbot-ux-and-native-routines.md) | [蓝图](261129-v4-companion-ux-aesthetic/261129-v4-companion-ui-ux-blueprint.md) + 3 份 HTML 原型（定案原型 C） |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

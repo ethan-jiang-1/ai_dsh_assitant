@@ -69,4 +69,20 @@ V3.5 已经去掉了工程师壳子（移除了 `轨迹`/`Finder`/`DSH 本地构
 
 1. **[proto-a-meta-muse.html](proto-a-meta-muse.html)** — **Meta Muse 味**（柔和“反 AI 软件感” + Sentinel 三问分级确认卡 + 轻生成式对话卡片）
 2. **[proto-b-openai-dots.html](proto-b-openai-dots.html)** — **OpenAI Dots 味**（极简常驻实体 `@私人主理人` + 持续目标进度 + 例外拍板卡 & 一键 Pause + 自主/确认规则边界）
-3. **[proto-c-xai-grokbot.html](proto-c-xai-grokbot.html)** — **xAI Grok Bot 味**（幕僚长统筹 + 具名专职 Bot 花名册 + 协同交接轨 + Routines 可复用常规流程 + 暗夜极简高对比）
+3. **[proto-c-xai-grokbot.html](proto-c-xai-grokbot.html)** — **xAI Grok Bot 味**（幕僚长统筹 + 具名专职 Bot 团队花名册 + 协同交接轨 + Routines 可复用常规流程 + 暗夜极简高对比，**已拍板作为 V4 基准原型**）
+
+---
+
+## 5. 最终拍板口径与统一路线裁决（2026-11-29 定案）
+
+用户在浏览器逐一实审上述 3 份可交互 HTML 原型后，正式拍板统一 V4 路线口径，并立项转入 Goal-Driven 实施收口卡 [261129-v4-grokbot-ux-and-native-routines.md](../../issues/261129-v4-grokbot-ux-and-native-routines.md)：
+
+1. **前台 UI/UX 选型：采用方案 C（xAI Grok Bot 味）为基底，且强制交付「明 / 暗双套同等精致」主题**
+   - 浏览器环境兼具白天办公与夜间深思场景，通过 DSH 原生 `ctx.theme.overrideTokens('dsh-smart-assistant', { ... })` 同时提供 **清爽高对比浅色昼境（`#F8F9FB` / `#F1F3F6` / `#FFFFFF` / 锐利墨蓝 `#0284C7` & 碧绿 `#059669`）** 与 **沉静黑曜石夜境（`#09090B` / `#0E0E12` / `#141419` / 冰青 `#38BDF8` & 翡翠 `#10B981`）**，原生跟随系统或设置中的浅色/深色开关。
+   - 取消底部工程遥测噪音（`ui-chat` 改为 `transcriptView: 'standard'` + `performanceUsage: 'compact'`），将冲突裁决、后台委派进度与新到收件箱升格至输入框正上方的 **`conversation.input.dock`** 纤细漂浮托盘。
+   - 突出“幕僚长（Chief of Staff）+ 具名隔离专席团队”的利落分工体验：对话流与伴随页签直观展示 **结构化协同交接轨（Handoff Rail）**，输入栏提供分段式 `⚡ 快答 | 🧠 深想` 与 `🤝 协同：自动 / 派给 <专席> [隔离签]`，每条回复下方支持一键 **`✦ 记住这条`**。
+2. **底层运行机制选型：以 Grok Bot 协同与 Routines 为骨，100% 吃透 DSH 官方基线闭包原生能力（零重复造轮子、零改 `vendor/dsh`）**
+   - **Routines 常规流程引擎**：不自造影子调度器，直接基于 DSH 原生 **`ctx.schedule`（`@deepseek-ai/dsh-schedule`）+ `dsh-skill-filesystem` + `ctx.commands`（`@deepseek-ai/dsh-commands`，注册 `/routine` 命令）+ `DeskInboxWatcher`** 构建极薄声明式 Routine 视图与一键试跑入口（支持定时触发、桌台新文件事件触发、手动试跑）。
+   - **结构化多幕僚交接轨**：扩展现有 `cabinet-core` 的 `DispatchRecord` 增加 `steps[]` 步骤摘要与交付物指针，通过 `cabinet-roster` 既有 `session/event` 实时驱动前端交接轨，同时吸收 Meta Muse 污点透明理念，保留 `local-trusted / web-tainted` 来源提示。
+   - **原生持久目标加持（复用 Dots 之长）**：在 `preset-cabinet-general` 中编排 DSH 基线闭包原生 **`@deepseek-ai/dsh-goal` + `dsh-goal-round-driver` + `dsh-tool-goal` + `dsh-command-goal`**（客户端原生 `ui-goal` 自动在 `conversation.input.dock` 呈现 `GoalBar`），让主理人同时具备周期性 Routine 与单次长程多轮推进能力。
+3. **不变的工程底线**：绝不触碰 `vendor/dsh`（Gate 5）、绝不禁用原生 `ui-sidebar`（Gate 3）、零示范席位 ID 硬编码（Gate 1）、三档物理隔离纹丝不动（Gate 4）、客户端公共卡片/样式原语先重构去重并严守模块化行数门禁（Gate 7b）。
