@@ -45,9 +45,12 @@ export function selfContainmentProblems({ repoRoot, packageDir, files, libFiles 
  */
 export function builtEsmExportProblems({ libFiles, resolvePackageExports }) {
   const problems = []
+  const nodeJsFiles = libFiles.filter(f => /\.(?:m?js)$/.test(f.path) && !f.path.includes('/client/'))
+  if (nodeJsFiles.length === 0) {
+    return ['built Node JS artifacts are missing under lib/ — run `pnpm build` first']
+  }
   const cache = new Map()
-  for (const file of libFiles) {
-    if (!/\.(?:m?js)$/.test(file.path) || file.path.includes('/client/')) continue
+  for (const file of nodeJsFiles) {
     for (const match of file.text.matchAll(DSH_NAMED_IMPORT)) {
       const spec = match[2]
       if (!cache.has(spec)) cache.set(spec, resolvePackageExports(spec))

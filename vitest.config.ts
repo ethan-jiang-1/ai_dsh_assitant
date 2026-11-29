@@ -110,7 +110,7 @@ function subpathAliases() {
 /** Package-local dependencies needed by root `tests/` without duplicating them in root `package.json`. */
 function packageDependencyAliases() {
   const pkgModules = new URL('packages/dsh-smart-assistant/node_modules/', repositoryRoot)
-  const names = ['react-dom', 'react', 'js-yaml', 'yaml', 'semver']
+  const names = ['react-dom', 'react', 'yaml', 'semver']
   const entries = []
   for (const name of names) {
     const target = fileURLToPath(new URL(name, pkgModules))

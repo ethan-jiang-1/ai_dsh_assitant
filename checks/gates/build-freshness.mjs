@@ -35,7 +35,7 @@ export function packageBuildFreshnessProblems({
   label = packageDir,
 }) {
   const libDir = join(packageDir, 'lib')
-  if (!existsSync(libDir)) return []
+  if (!existsSync(libDir)) return [`\`${label}/lib\` is missing — run \`pnpm build\` first`]
   const tsdown = join(binDir, 'tsdown')
   const problems = []
 
@@ -126,7 +126,9 @@ export function clientScriptSafetyProblems({ clientDir, bundlePath, maxClientLin
   if (existsSync(entry) && !readFileSync(entry, 'utf8').includes('__ModuleLoader__')) {
     problems.push(`${entry}: client entry must register through __ModuleLoader__`)
   }
-  if (existsSync(bundlePath)) {
+  if (!existsSync(bundlePath)) {
+    problems.push(`${bundlePath}: missing browser bundle — run \`pnpm build\``)
+  } else {
     const text = readFileSync(bundlePath, 'utf8')
     try {
       void new Function(text)

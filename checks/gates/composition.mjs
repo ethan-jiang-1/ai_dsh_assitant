@@ -87,15 +87,13 @@ export function compositionHygieneProblems({
     }
   } catch { /* reported above */ }
 
-  // When lib/ exists, every exported target path in package.json must exist.
-  if (existsSync(join(packageDir, 'lib'))) {
-    for (const [key, entry] of Object.entries(packageManifest.exports ?? {})) {
-      if (key.includes('*')) continue
-      const targets = typeof entry === 'string' ? [entry] : Object.values(entry ?? {}).filter(v => typeof v === 'string')
-      for (const rel of targets) {
-        if (!existsSync(join(packageDir, rel))) {
-          problems.push(`package.json exports["${key}"] points at missing target ${rel} — run \`pnpm build\``)
-        }
+  // Every declared non-wildcard export target in package.json must exist on disk (no silent skip when lib/ is missing).
+  for (const [key, entry] of Object.entries(packageManifest.exports ?? {})) {
+    if (key.includes('*')) continue
+    const targets = typeof entry === 'string' ? [entry] : Object.values(entry ?? {}).filter(v => typeof v === 'string')
+    for (const rel of targets) {
+      if (!existsSync(join(packageDir, rel))) {
+        problems.push(`package.json exports["${key}"] points at missing target ${rel} — run \`pnpm build\``)
       }
     }
   }

@@ -175,6 +175,7 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
     expect(depProblems.some(p => p.includes('dependencies.@deepseek-ai/cordis'))).toBe(true)
     expect(depProblems.some(p => p.includes('dependencies.cabinet-core'))).toBe(true)
     expect(depProblems.some(p => p.includes('--noEmit'))).toBe(true)
+    expect(depProblems.some(p => p.includes('prepack'))).toBe(true)
     expect(depProblems.some(p => p.includes('cabinet-core'))).toBe(true)
     expect(depProblems.some(p => p.includes('engines.dsh is missing'))).toBe(true)
     expect(depProblems.some(p => p.includes('0.2.1-rc.5'))).toBe(true)
@@ -206,6 +207,19 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
     mkdirSync(clientDir, { recursive: true })
     mkdirSync(libDir, { recursive: true })
     writeFileSync(join(pkgDir, 'tsdown.node.config.ts'), 'export default {}\n', 'utf8')
+    const emptyPkg = join(root, 'empty-pkg')
+    mkdirSync(join(emptyPkg, 'src', 'client'), { recursive: true })
+    writeFileSync(join(emptyPkg, 'src', 'client', 'index.ts'), '__ModuleLoader__.load({})\n', 'utf8')
+    expect(packageBuildFreshnessProblems({
+      packageDir: emptyPkg,
+      scratchDir: join(root, 'scratch-empty'),
+      label: 'empty-pkg',
+    }).some(p => p.includes('lib` is missing'))).toBe(true)
+    expect(clientScriptSafetyProblems({
+      clientDir: join(emptyPkg, 'src', 'client'),
+      bundlePath: join(emptyPkg, 'lib', 'client', 'index.js'),
+    }).some(p => p.includes('missing browser bundle'))).toBe(true)
+
     const buildProblems = packageBuildFreshnessProblems({
       packageDir: pkgDir,
       scratchDir: join(root, 'scratch'),
@@ -224,17 +238,18 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
     expect(clientProblems.some(p => p.includes('classic script'))).toBe(true)
   })
 
-  it('gate 8 catches non-closure experimental packages and missing headless cabinet-roster disablement', () => {
+  it('gate 8 catches non-closure experimental packages, missing exports when lib/ is absent, and missing headless cabinet-roster disablement', () => {
     const problems = compositionHygieneProblems({
       yamlFiles: [],
       patchText: '- id: foo\n  name: "@deepseek-ai/dsh-tool-session-query"\n',
       headlessText: '- id: other\n  disabled: true\n',
-      packageManifest: { exports: {} },
+      packageManifest: { exports: { '.': { default: './lib/index.js' } } },
       productDocText: '',
       packageDir: '/nonexistent',
     })
     expect(problems.some(p => p.includes('dsh-tool-session-query'))).toBe(true)
     expect(problems.some(p => p.includes('cabinet-roster'))).toBe(true)
+    expect(problems.some(p => p.includes('exports["."]') && p.includes('missing target ./lib/index.js'))).toBe(true)
   })
 })
 
@@ -265,6 +280,10 @@ describe('V2 Group C–D gates (9–16): safety, self-containment & docs', () =>
       files: [],
       libFiles: [{ path: '/repo/packages/dsh-smart-assistant/lib/index.d.ts', text: "export * from 'cabinet-core'\n" }],
     })).toHaveLength(1)
+    expect(builtEsmExportProblems({
+      libFiles: [],
+      resolvePackageExports: () => [],
+    }).some(p => p.includes('built Node JS artifacts are missing'))).toBe(true)
     const esmProblems = builtEsmExportProblems({
       libFiles: [{ path: 'packages/dsh-smart-assistant/lib/index.js', text: 'import { FiberState, Service } from "@deepseek-ai/cordis";\n' }],
       resolvePackageExports: () => ['Service', 'Context'],

@@ -113,6 +113,9 @@ export function dependencyPoseProblems({
   if (typeof pkg.scripts?.typecheck !== 'string' || !pkg.scripts.typecheck.includes('--noEmit')) {
     problems.push('packages/dsh-smart-assistant typecheck script must use `--noEmit` so it never overwrites lib/')
   }
+  if (typeof pkg.scripts?.prepack !== 'string' || pkg.scripts.prepack.trim() === '') {
+    problems.push('packages/dsh-smart-assistant must declare a `prepack` guard so packing never ships missing lib/ artifacts')
+  }
   if (rootPackageJsonPath !== undefined && existsSync(rootPackageJsonPath)) {
     const rootPkg = JSON.parse(read(rootPackageJsonPath))
     if (typeof rootPkg.scripts?.typecheck !== 'string' || !rootPkg.scripts.typecheck.includes('cabinet-core')) {
