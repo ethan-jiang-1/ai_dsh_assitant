@@ -2445,10 +2445,15 @@ describe('Phase 3 native desktop UI slots', () => {
     await store.refresh()
 
     const reg = new Map<string, (props: never) => unknown>()
+    const openedResources: Array<{ address: string; options?: unknown }> = []
     const ctx: ClientContext = {
       root: {},
       effect: (fn) => fn(),
       uiWorkspace: { openSession: (sid) => { openedSessions.push(sid) } },
+      sidebarRight: {
+        openTab: () => {},
+        openResource: (address, options) => { openedResources.push({ address, options }) },
+      },
       slots: {
         inject: (_name, fn) => fn(),
         register: (decl, comp) => { reg.set(`${decl.name}:${String(decl.id ?? decl.key ?? 'single')}`, comp); return () => {} },
@@ -2478,12 +2483,34 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(cardEl.textContent).toContain('✓ 已交付')
     expect(cardEl.textContent).toContain('Tapas')
     await act(async () => {
-      (mCard.el.querySelector('[data-testid="dsha-matter-open-mtr-party"]') as HTMLButtonElement).click()
+      (mCard.el.querySelector('[data-testid="dsha-matter-card-open-mtr-party"]') as HTMLButtonElement).click()
     })
     expect(openedSessions).toEqual(['sess-matter-party'])
     mCard.unmount()
 
-    // 2. Native `tool.call.toolview` `cabinet_ask` card renders tier seal & live status
+    // 1b. Native `conversation.chat.turnTail` renders uncollapsed Matter Cards directly below the Lobby reply
+    const TurnTail = reg.get('conversation.chat.turnTail:dsh-smart-assistant.matter-turn-cards') as (p: Record<string, unknown>) => React.ReactElement | null
+    const mTail = mount(React.createElement(TurnTail, {
+      turn: { turn: 1 },
+      seq: 12,
+      useChat: (sel: (snap: unknown) => unknown) => sel({
+        locations: { getTurn: (t: number) => (t === 1 ? ['k-party', 'k-ma'] : []) },
+        nodes: new Map([
+          ['k-party', { kind: 'tool-call', data: { root: { kind: 'tool-result', name: 'cabinet_open_matter', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: '[cabinet_open_matter ok | matterId=mtr-party | sessionId=sess-matter-party | title=家庭 Party 方案 | initialSeat=advisor-ext]' }] } } }],
+          ['k-ma', { kind: 'tool-call', data: { root: { kind: 'tool-result', name: 'cabinet_open_matter', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: '[cabinet_open_matter ok | matterId=mtr-ma | sessionId=sess-matter-ma | title=收购决策框架 | initialSeat=advisor-sealed]' }] } } }],
+        ]),
+      }),
+    }))
+    expect(mTail.el.querySelector('[data-testid="dsha-turn-matter-cards"]')).not.toBeNull()
+    expect(mTail.el.querySelector('[data-testid="dsha-turn-matter-mtr-party"]')?.textContent).toContain('家庭 Party 方案')
+    expect(mTail.el.querySelector('[data-testid="dsha-turn-matter-mtr-ma"]')?.textContent).toContain('收购决策框架')
+    await act(async () => {
+      (mTail.el.querySelector('[data-testid="dsha-turn-matter-open-mtr-ma"]') as HTMLButtonElement).click()
+    })
+    expect(openedSessions.at(-1)).toBe('sess-matter-ma')
+    mTail.unmount()
+
+    // 2. Native `tool.call.toolview` `cabinet_ask` card renders tier seal, live status & opens right-sidebar split pane for subagent
     const AskCard = reg.get('tool.call.toolview:cabinet_ask') as (p: Record<string, unknown>) => React.ReactElement
     const mAsk = mount(React.createElement(AskCard, {
       callId: 'c-ask-1',
@@ -2497,6 +2524,11 @@ describe('Phase 3 native desktop UI slots', () => {
     }))
     expect(mAsk.el.querySelector('[data-testid="dsha-ask-card-dsp-ma"]')?.textContent).toContain('SEALED')
     expect(mAsk.el.querySelector('[data-testid="dsha-ask-card-dsp-ma"]')?.textContent).toContain('隔离执行中')
+    await act(async () => {
+      (mAsk.el.querySelector('button') as HTMLButtonElement).click()
+    })
+    expect(openedResources[0]?.address).toBe('dsh-resource://subagentchat/session/sub-ma-1?parent=sess-matter-ma&mode=continuable')
+    expect(openedResources[0]?.options).toEqual({ kind: 'subagentchat', preferNewPane: true })
     mAsk.unmount()
 
     // 3. Sidebar Matter leading (`事`), hover card, header `← 回客厅`, and Matter-scoped Progress View (ZERO cross-matter bleed!)

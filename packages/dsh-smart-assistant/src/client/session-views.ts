@@ -8,6 +8,7 @@ import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { createElement as ce, reactSurface } from './chrome/runtime'
 import { openDeliverableInReader } from './reader-tab'
+import { openSpecialistTarget } from './matter-cards'
 import { clearanceLabel, tierLabel } from './sidebar-slots'
 
 export const CABINET_PROGRESS_VIEW_ID = 'cabinet-progress'
@@ -147,7 +148,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
                 : null,
               d.replyPreview ? ce('div', { className: 'dsha-view-muted' }, d.replyPreview) : null,
               ce('div', { className: 'dsha-cab-row' },
-                d.toSessionId ? ce('button', { type: 'button', className: 'dsha-reader-btn pri', onClick: () => ctx.uiWorkspace?.openSession(d.toSessionId!) }, d.status === 'waiting_approval' ? tr('前往确认', 'Review', lang) : tr('查看专席', 'Open seat', lang)) : null,
+                d.toSessionId ? ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': `dsha-rail-inspect-${d.dispatchId}`, onClick: () => openSpecialistTarget(ctx, d) }, d.status === 'waiting_approval' ? tr('前往确认', 'Review', lang) : d.executionMode === 'subagent' ? tr('右栏透视专席', 'Inspect in right pane', lang) : tr('查看专席', 'Open seat', lang)) : null,
                 d.deliverableDir && activeSid ? ce('button', { type: 'button', className: 'dsha-reader-btn', 'data-testid': 'dsha-rail-open-deliverable', onClick: () => openDeliverableInReader(ctx, activeSid, { dir: d.deliverableDir!, title: d.title, authorLabel: d.toDisplayName }) }, tr('右栏溯源阅读', 'Open in reader', lang)) : null,
                 d.status === 'interrupted' ? ce('button', { type: 'button', className: 'dsha-reader-btn', disabled: busy, onClick: () => run(store.dismissDispatch(d.dispatchId)) }, tr('已知悉', 'Dismiss', lang)) : null))))),
 

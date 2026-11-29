@@ -101,15 +101,22 @@ function extractAssistantText(blocks: readonly { readonly type: string; readonly
 }
 
 function summarizeMatterText(raw: string): string | undefined {
-  for (const line of raw.split(/\r?\n/u)) {
-    const cleaned = line
-      .replace(/^#+\s*/u, '')
-      .replace(/^[-*•]\s*/u, '')
-      .replace(/\*\*/gu, '')
-      .trim()
-    if (cleaned.length >= 4 && !cleaned.startsWith('[') && !cleaned.startsWith('<')) {
-      return cleaned.slice(0, 110)
-    }
+  const lines = raw.split(/\r?\n/u).map(l => l.trim()).filter(Boolean)
+  const clean = (line: string): string => line
+    .replace(/^#+\s*/u, '')
+    .replace(/^[-*•]\s*/u, '')
+    .replace(/^\d+[.)、]\s*/u, '')
+    .replace(/\*\*/gu, '')
+    .trim()
+  // Prefer the first substantive non-heading, non-table line over bare section titles like "### 核心结论摘要"
+  for (const line of lines) {
+    if (line.startsWith('#') || line.startsWith('|') || line.startsWith('---') || line.startsWith('[') || line.startsWith('<')) continue
+    const c = clean(line)
+    if (c.length >= 8) return c.slice(0, 110)
+  }
+  for (const line of lines) {
+    const c = clean(line)
+    if (c.length >= 4 && !c.startsWith('[') && !c.startsWith('<')) return c.slice(0, 110)
   }
   const fallback = raw.replace(/\s+/gu, ' ').trim()
   return fallback !== '' ? fallback.slice(0, 110) : undefined
@@ -1452,7 +1459,7 @@ export class CabinetRosterService extends Service {
         render: (_args, value) => [{
           type: 'text',
           text: value.ok
-            ? `[cabinet_open_matter ok | matterId=${value.matterId ?? ''} | sessionId=${value.sessionId ?? ''} | title=${value.title ?? ''}${value.initialSeat ? ` | initialSeat=${value.initialSeat}` : ''}]`
+            ? `[cabinet_open_matter ok | matterId=${value.matterId ?? ''} | sessionId=${value.sessionId ?? ''} | title=${value.title ?? ''}${value.initialSeat ? ` | initialSeat=${value.initialSeat}` : ''}]\n(Dedicated Matter thread created & running in isolation. In your Lobby reply, write 1 concise line per matter and direct the principal to the clickable Matter Cards directly below your reply; state that full deliverables will stay inside each Matter thread and refresh the cards automatically—NEVER promise to dump long reports back into the Lobby.)`
             : `[cabinet_open_matter error] ${value.error ?? 'failed'}`,
         }],
       },

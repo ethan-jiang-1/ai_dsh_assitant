@@ -1,9 +1,12 @@
 /**
- * V5-S3 Native `tool.call.toolview` cards:
- * - `cabinet_open_matter`: Grok-Bot clickable Matter Card inline in Lobby (live status + 1-line summary + 1-click jump).
- * - `cabinet_ask`: Compact specialist handoff card replacing generic JSON rows (tier seal + live status + reader link).
+ * V5-S3 Native `conversation.chat.turnTail` + `tool.call.toolview` cards:
+ * - `conversation.chat.turnTail`: renders clickable Grok-Bot Matter Cards directly beneath the Lobby
+ *   reply (ALWAYS visible even when `ui-chat` collapses tool calls!).
+ * - `tool.call.toolview` (`cabinet_open_matter` & `cabinet_ask`): compact inline cards when unfolded,
+ *   plus native right-sidebar split-pane inspection (`dsh-resource://subagentchat/session/...`).
  * @module dsh-smart-assistant/client/matter-cards
  */
+import type { DispatchRecord } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
 import { findMatterById, findMatterBySession, useCabinetState } from './api'
 import type { ClientContext } from './chrome/contracts'
@@ -12,6 +15,7 @@ import { createElement as ce, reactSurface } from './chrome/runtime'
 import { openDeliverableInReader } from './reader-tab'
 
 interface ToolViewBlock {
+  readonly name?: string
   readonly phase?: 'preparing' | 'start'
   readonly kind?: 'tool-result'
   readonly argsRaw?: string
@@ -25,6 +29,17 @@ export interface CabinetToolViewProps {
   readonly toolName: string
   readonly phase: 'preparing' | 'start' | 'result'
   readonly block: ToolViewBlock
+}
+
+interface ChatTurnSnapshot {
+  readonly locations?: { readonly getTurn?: (turn: number) => readonly string[] }
+  readonly nodes?: { readonly get?: (key: string) => { readonly kind?: string; readonly data?: { readonly root?: ToolViewBlock } } | undefined }
+}
+
+export interface TurnTailProps {
+  readonly turn: number | { readonly turn: number }
+  readonly seq: number
+  readonly useChat?: <T>(selector: (snap: ChatTurnSnapshot) => T) => T
 }
 
 function parseArgs(block: ToolViewBlock | undefined): Record<string, unknown> {
@@ -56,50 +71,109 @@ function tierBadge(preset: string | undefined): string {
   return preset === 'cabinet-sealed' ? 'SEALED' : preset === 'cabinet-external' ? 'EXT' : 'COORD'
 }
 
+/** Open a specialist dispatch cleanly: subagents open in DSH's native right-sidebar split pane (`subagentchat`), root seats open in workspace. */
+export function openSpecialistTarget(ctx: ClientContext, dispatch: Pick<DispatchRecord, 'executionMode' | 'childSessionId' | 'toSessionId' | 'fromSessionId'>): void {
+  const childId = dispatch.childSessionId ?? dispatch.toSessionId
+  if (dispatch.executionMode === 'subagent' && childId && dispatch.fromSessionId && typeof ctx.sidebarRight?.openResource === 'function') {
+    const query = new URLSearchParams({ parent: dispatch.fromSessionId, mode: 'continuable' })
+    ctx.sidebarRight.openResource(`dsh-resource://subagentchat/session/${encodeURIComponent(childId)}?${query.toString()}`, {
+      kind: 'subagentchat',
+      preferNewPane: true,
+    })
+    return
+  }
+  if (dispatch.toSessionId) ctx.uiWorkspace?.openSession(dispatch.toSessionId)
+}
+
+function renderMatterCard(
+  ctx: ClientContext,
+  store: CabinetClientStore,
+  phase: 'preparing' | 'start' | 'result',
+  block: ToolViewBlock,
+  keyPrefix: string,
+): ReturnType<typeof ce> {
+  const lang = useProductLang(), { useEffect } = reactSurface(), state = useCabinetState(store)
+  const args = parseArgs(block), kv = phase === 'result' ? parseKV(resultText(block)) : {}
+  const matterId = kv.matterId || undefined, sessionId = kv.sessionId || undefined
+  const matter = findMatterById(state, matterId) ?? findMatterBySession(state, sessionId)
+
+  useEffect(() => {
+    if (phase === 'result' && (matterId || sessionId) && matter === undefined) void store.refresh(true)
+  }, [phase, matterId, sessionId, matter === undefined])
+
+  const title = matter?.title ?? kv.title ?? (typeof args.title === 'string' && args.title.trim() ? args.title.trim() : tr('新独立专事', 'New Matter', lang))
+  const initSeatId = kv.initialSeat ?? (typeof args.initialSeat === 'string' ? args.initialSeat.trim() : undefined)
+  const initSeat = initSeatId ? state.manifest.seats.find(s => s.id === initSeatId) : undefined
+  const summary = matter?.summary ?? (typeof args.brief === 'string' ? args.brief.trim().slice(0, 110) : '')
+  const targetSid = matter?.sessionId ?? sessionId
+  const isErr = phase === 'result' && (block.isError === true || resultText(block).startsWith('[cabinet_open_matter error]'))
+
+  const status = isErr ? 'error' : phase !== 'result' ? 'opening' : (matter?.status ?? 'active')
+  const statusCls = status === 'done' ? 'ok' : status === 'waiting_approval' || status === 'error' ? 'warn' : status === 'archived' ? '' : 'run'
+  const statusTxt = status === 'opening' ? tr('立项中…', 'Opening…', lang)
+    : status === 'waiting_approval' ? tr('⚠ 待你确认', '⚠ Needs review', lang)
+      : status === 'done' ? tr('✓ 已交付', '✓ Ready', lang)
+        : status === 'archived' ? tr('已归档', 'Archived', lang)
+          : status === 'error' ? tr('立项失败', 'Failed', lang)
+            : tr('◉ 执行中', '◉ Active', lang)
+
+  return ce('div', { className: `dsha-matter-card${status === 'archived' ? ' muted' : ''}`, 'data-testid': `${keyPrefix}-${matterId ?? 'pending'}`, 'data-status': status },
+    ce('div', { className: 'dsha-matter-hd' },
+      ce('span', { className: `dsha-matter-dot${status === 'active' ? ' running' : status === 'waiting_approval' ? ' warn' : ''}` }, tr('事', 'M', lang)),
+      ce('strong', { className: 'dsha-matter-title' }, title),
+      ce('span', { className: `dsha-cab-tag ${statusCls}` }, statusTxt),
+      initSeat ? ce('span', { className: 'dsha-cab-tag' }, `${initSeat.displayName} · ${tierBadge(initSeat.preset)}`) : null),
+    summary ? ce('div', { className: 'dsha-matter-sum' }, summary) : null,
+    ce('div', { className: 'dsha-matter-act' },
+      matter && matter.deliverableDirs.length > 0 ? ce('span', { className: 'dsha-cab-tag ok' }, tr(`📎 ${String(matter.deliverableDirs.length)} 份交付物`, `📎 ${String(matter.deliverableDirs.length)} file(s)`, lang)) : null,
+      targetSid
+        ? ce('button', {
+            type: 'button',
+            className: 'dsha-reader-btn pri',
+            style: { marginLeft: 'auto' },
+            'data-testid': `${keyPrefix}-open-${matterId ?? targetSid}`,
+            onClick: () => ctx.uiWorkspace?.openSession(targetSid),
+          }, tr('进入独立对话 →', 'Open Matter →', lang))
+        : ce('span', { className: 'dsha-view-muted' }, isErr ? resultText(block) : tr('正在准备独立会话…', 'Preparing thread…', lang))))
+}
+
 export function createOpenMatterToolView(ctx: ClientContext, store: CabinetClientStore): (props: CabinetToolViewProps) => ReturnType<typeof ce> {
   return function CabinetOpenMatterCard({ phase, block }) {
-    const lang = useProductLang(), { useEffect } = reactSurface(), state = useCabinetState(store)
-    const args = parseArgs(block), kv = phase === 'result' ? parseKV(resultText(block)) : {}
-    const matterId = kv.matterId || undefined, sessionId = kv.sessionId || undefined
-    const matter = findMatterById(state, matterId) ?? findMatterBySession(state, sessionId)
+    return renderMatterCard(ctx, store, phase, block, 'dsha-matter-card')
+  }
+}
 
-    useEffect(() => {
-      if (phase === 'result' && (matterId || sessionId) && matter === undefined) void store.refresh(true)
-    }, [phase, matterId, sessionId, matter === undefined])
+function TurnMatterCardItem({ ctx, store, block }: { readonly ctx: ClientContext; readonly store: CabinetClientStore; readonly block: ToolViewBlock }): ReturnType<typeof ce> {
+  const phase = block.kind === 'tool-result' ? 'result' : (block.phase ?? 'start')
+  return renderMatterCard(ctx, store, phase, block, 'dsha-turn-matter')
+}
 
-    const title = matter?.title ?? kv.title ?? (typeof args.title === 'string' && args.title.trim() ? args.title.trim() : tr('新独立专事', 'New Matter', lang))
-    const initSeatId = kv.initialSeat ?? (typeof args.initialSeat === 'string' ? args.initialSeat.trim() : undefined)
-    const initSeat = initSeatId ? state.manifest.seats.find(s => s.id === initSeatId) : undefined
-    const summary = matter?.summary ?? (typeof args.brief === 'string' ? args.brief.trim().slice(0, 110) : '')
-    const targetSid = matter?.sessionId ?? sessionId
-    const isErr = phase === 'result' && (block.isError === true || resultText(block).startsWith('[cabinet_open_matter error]'))
-
-    const status = isErr ? 'error' : phase !== 'result' ? 'opening' : (matter?.status ?? 'active')
-    const statusCls = status === 'done' ? 'ok' : status === 'waiting_approval' || status === 'error' ? 'warn' : status === 'archived' ? '' : 'run'
-    const statusTxt = status === 'opening' ? tr('立项中…', 'Opening…', lang)
-      : status === 'waiting_approval' ? tr('⚠ 待你确认', '⚠ Needs review', lang)
-        : status === 'done' ? tr('✓ 已交付', '✓ Ready', lang)
-          : status === 'archived' ? tr('已归档', 'Archived', lang)
-            : status === 'error' ? tr('立项失败', 'Failed', lang)
-              : tr('◉ 执行中', '◉ Active', lang)
-
-    return ce('div', { className: `dsha-matter-card${status === 'archived' ? ' muted' : ''}`, 'data-testid': `dsha-matter-card-${matterId ?? 'pending'}`, 'data-status': status },
-      ce('div', { className: 'dsha-matter-hd' },
-        ce('span', { className: `dsha-matter-dot${status === 'active' ? ' running' : status === 'waiting_approval' ? ' warn' : ''}` }, tr('事', 'M', lang)),
-        ce('strong', { className: 'dsha-matter-title' }, title),
-        ce('span', { className: `dsha-cab-tag ${statusCls}` }, statusTxt),
-        initSeat ? ce('span', { className: 'dsha-cab-tag' }, `${initSeat.displayName} · ${tierBadge(initSeat.preset)}`) : null),
-      summary ? ce('div', { className: 'dsha-matter-sum' }, summary) : null,
-      ce('div', { className: 'dsha-matter-act' },
-        matter && matter.deliverableDirs.length > 0 ? ce('span', { className: 'dsha-cab-tag ok' }, tr(`📎 ${String(matter.deliverableDirs.length)} 份交付物`, `📎 ${String(matter.deliverableDirs.length)} file(s)`, lang)) : null,
-        targetSid
-          ? ce('button', {
-              type: 'button',
-              className: 'dsha-reader-btn pri',
-              'data-testid': `dsha-matter-open-${matterId ?? targetSid}`,
-              onClick: () => ctx.uiWorkspace?.openSession(targetSid),
-            }, tr('进入独立对话 →', 'Open Matter →', lang))
-          : ce('span', { className: 'dsha-view-muted' }, isErr ? resultText(block) : tr('正在准备独立会话…', 'Preparing thread…', lang))))
+/** Uncollapsed turn-level Matter Cards rendered directly below the Lobby assistant reply (`conversation.chat.turnTail`). */
+export function createMatterTurnTail(ctx: ClientContext, store: CabinetClientStore): (props: TurnTailProps) => ReturnType<typeof ce> | null {
+  return function CabinetMatterTurnTail({ turn, useChat }) {
+    const { useRef } = reactSurface()
+    const cacheRef = useRef<{ sig: string; blocks: readonly ToolViewBlock[] }>({ sig: '', blocks: [] })
+    const turnNum = typeof turn === 'number' ? turn : turn?.turn
+    const blocks = useChat && typeof turnNum === 'number' ? useChat((snap) => {
+      const keys = snap?.locations?.getTurn?.(turnNum) ?? []
+      const out: ToolViewBlock[] = []
+      const sigParts: string[] = []
+      for (const k of keys) {
+        const node = snap?.nodes?.get?.(k)
+        const root = (node?.kind === 'tool-call' || node?.kind === 'tool') ? node.data?.root : undefined
+        if (root !== undefined && (root.name === 'cabinet_open_matter' || root.call?.name === 'cabinet_open_matter')) {
+          out.push(root)
+          sigParts.push(`${k}:${root.kind ?? root.phase ?? ''}:${resultText(root).length}`)
+        }
+      }
+      const sig = sigParts.join('|')
+      if (sig === cacheRef.current.sig) return cacheRef.current.blocks
+      cacheRef.current = { sig, blocks: out }
+      return out
+    }) : []
+    if (blocks.length === 0) return null
+    return ce('div', { className: 'dsha-turn-matters', 'data-testid': 'dsha-turn-matter-cards' },
+      ...blocks.map((block, i) => ce(TurnMatterCardItem, { key: String(i), ctx, store, block })))
   }
 }
 
@@ -129,13 +203,16 @@ export function createCabinetAskToolView(ctx: ClientContext, store: CabinetClien
         ce('span', { className: 'dsha-cab-tag' }, tierBadge(dispatch?.toPreset ?? seat?.preset)),
         ce('span', { className: `dsha-cab-tag ${statusCls}` }, statusTxt)),
       dispatch?.replyPreview ? ce('div', { className: 'dsha-matter-sum' }, dispatch.replyPreview) : null,
-      dispatch?.deliverableDir && activeSid
+      dispatch && (dispatch.toSessionId || (dispatch.deliverableDir && activeSid))
         ? ce('div', { className: 'dsha-matter-act' },
-            ce('button', {
-              type: 'button',
-              className: 'dsha-reader-btn',
-              onClick: () => openDeliverableInReader(ctx, activeSid, { dir: dispatch.deliverableDir!, title: dispatch.title, authorLabel: dispatch.toDisplayName }),
-            }, tr('右栏溯源阅读', 'Open in reader', lang)))
+            dispatch.toSessionId ? ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => openSpecialistTarget(ctx, dispatch) }, dispatch.executionMode === 'subagent' ? tr('右栏透视专席', 'Inspect in right pane', lang) : tr('查看专席', 'Open seat', lang)) : null,
+            dispatch.deliverableDir && activeSid
+              ? ce('button', {
+                  type: 'button',
+                  className: 'dsha-reader-btn',
+                  onClick: () => openDeliverableInReader(ctx, activeSid, { dir: dispatch.deliverableDir!, title: dispatch.title, authorLabel: dispatch.toDisplayName }),
+                }, tr('右栏溯源阅读', 'Open in reader', lang))
+              : null)
         : null)
   }
 }
@@ -145,9 +222,10 @@ export function registerMatterCards(ctx: ClientContext, store: CabinetClientStor
   if (slots === undefined) return
   ctx.effect(() => {
     const disposers = [
+      slots.inject('conversation.chat.turnTail', () => slots.register({ name: 'conversation.chat.turnTail', id: 'dsh-smart-assistant.matter-turn-cards', order: 15 }, createMatterTurnTail(ctx, store) as never)),
       slots.inject('tool.call.toolview', () => slots.register({ name: 'tool.call.toolview', key: 'cabinet_open_matter' }, createOpenMatterToolView(ctx, store) as never)),
       slots.inject('tool.call.toolview', () => slots.register({ name: 'tool.call.toolview', key: 'cabinet_ask' }, createCabinetAskToolView(ctx, store) as never)),
     ]
     return () => { for (const d of disposers) if (typeof d === 'function') (d as () => void)() }
-  }, 'cabinet-client: toolview matter cards')
+  }, 'cabinet-client: toolview & turnTail matter cards')
 }

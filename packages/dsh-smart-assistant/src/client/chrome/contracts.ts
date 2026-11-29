@@ -25,7 +25,11 @@ export interface ClientContext {
   readonly root: object; effect: (install: () => () => void, label?: string) => unknown; slots?: SlotsRegistry; sidebarRightTabs?: SidebarRightTabsRegistry
   theme?: ThemeRegistrySurface
   locale?: { register(ns: string, dicts: { readonly zh: Readonly<Record<string, string>>; readonly en: Readonly<Record<string, string>> }): () => void; getSnapshot?(): { readonly active: string }; subscribe?(listener: () => void): () => void }
-  sidebarRight?: { readonly mounted?: { getSnapshot(): string | undefined; subscribe?(listener: () => void): () => void }; openTab: (kind: string, options?: { readonly params?: unknown; readonly revealIfOpened?: boolean }) => void }
+  sidebarRight?: {
+    readonly mounted?: { getSnapshot(): string | undefined; subscribe?(listener: () => void): () => void }
+    openTab: (kind: string, options?: { readonly params?: unknown; readonly revealIfOpened?: boolean }) => void
+    openResource?: (address: string, options?: { readonly kind?: string; readonly preferNewPane?: boolean }) => void
+  }
   layout?: { readonly panelInfo: { getSnapshot: () => { readonly activePanelId: string | null }; subscribe(listener: () => void): () => void }; selectPanel: (panelId: string | null) => void }
   uiWorkspace?: { openSession(target: string): void; pickDirectory?(): Promise<string | null>; listDirectory?(path?: string): Promise<DirectoryListingView> }
 }
