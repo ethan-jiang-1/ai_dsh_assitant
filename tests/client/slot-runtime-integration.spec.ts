@@ -1,0 +1,310 @@
+// @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import * as React from 'react'
+import { fireEvent, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Plugin } from '@deepseek-ai/cordis'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
+import { ok, openStream, RemoteMock } from '@deepseek-ai/dsh-remote-mock'
+import { CABINET_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
+import { CABINET_READER_ID } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
+import { CABINET_ROUTINES_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/routines-panel'
+
+const CLIENT_BUNDLE_PATH = join(process.cwd(), 'packages', 'dsh-smart-assistant', 'lib', 'client', 'index.js')
+
+interface ClientPluginExport {
+  readonly inject: readonly string[]
+  readonly apply: (ctx: unknown) => void
+}
+
+function loadBuiltClientPlugin(): ClientPluginExport {
+  const code = readFileSync(CLIENT_BUNDLE_PATH, 'utf8')
+  const g = globalThis as { __ModuleLoader__?: unknown }
+  const prevLoader = g.__ModuleLoader__
+  let loaded: { readonly id: string; readonly factory: (require: (spec: string) => unknown) => ClientPluginExport } | undefined
+
+  g.__ModuleLoader__ = {
+    load(reg: { readonly id: string; readonly factory: (require: (spec: string) => unknown) => ClientPluginExport }) {
+      loaded = reg
+    },
+  }
+  try {
+    new Function(code)()
+  } finally {
+    if (prevLoader === undefined) Reflect.deleteProperty(g, '__ModuleLoader__')
+    else g.__ModuleLoader__ = prevLoader
+  }
+  if (loaded === undefined || loaded.id !== 'dsh-smart-assistant') {
+    throw new Error('failed to load dsh-smart-assistant classic client bundle via __ModuleLoader__')
+  }
+  return loaded.factory((spec: string) => {
+    if (spec === 'react') return React
+    throw new Error(`unexpected client bundle require(${spec})`)
+  })
+}
+
+function makeCabinetStateFixture(enabledRoutine = true) {
+  return {
+    ok: true,
+    dataDir: '/runtime/cabinet',
+    deskDir: '/runtime/cabinet/desk',
+    manifest: {
+      schemaVersion: 1,
+      revision: 2,
+      deskDir: '/runtime/cabinet/desk',
+      seats: [
+        {
+          id: 'chief',
+          displayName: '私人主理人',
+          roleSummary: '统筹协调与多事项专事派发',
+          preset: 'cabinet-general',
+          clearance: 'confidential',
+          primary: true,
+          canDispatch: true,
+          canConsult: ['research', 'finance'],
+          authorizedDirs: [],
+          skills: ['decision-routing'],
+          currentSessionId: 'sess-chief-1',
+        },
+        {
+          id: 'finance',
+          displayName: '财务与数据官',
+          roleSummary: '离线核算与确定性算术校验',
+          preset: 'cabinet-sealed',
+          clearance: 'confidential',
+          canDispatch: false,
+          canConsult: [],
+          authorizedDirs: [],
+          skills: ['project-economics'],
+          currentSessionId: 'sess-finance-1',
+        },
+      ],
+    },
+    matters: [
+      {
+        matterId: 'mtr-slot-01',
+        title: 'Q4 经营复核',
+        summary: '独立专事线程运行中',
+        originSessionId: 'sess-chief-1',
+        sessionId: 'sess-matter-01',
+        status: 'active',
+        createdAt: '2026-11-29T00:00:00.000Z',
+        updatedAt: '2026-11-29T00:00:00.000Z',
+        linkedDispatchIds: [],
+        deliverableDirs: [],
+      },
+    ],
+    routines: [
+      {
+        id: 'rt-morning',
+        title: '每日晨报',
+        description: '汇聚待办与提醒',
+        trigger: 'schedule',
+        triggerLabel: '每天 08:30',
+        schedule: { kind: 'daily', time: '08:30:00', timeZone: 'Asia/Shanghai' },
+        seatId: 'chief',
+        prompt: '生成今日晨报',
+        enabled: enabledRoutine,
+      },
+    ],
+    dispatches: [],
+    activeDispatches: [],
+    deliverables: [],
+    proposals: [],
+    memoryProposals: [],
+    conflicts: [],
+    auditTail: [],
+    schedulesBySeat: {},
+    seatBlankById: { chief: false, finance: true },
+  }
+}
+
+const runtimes: SlotTestRuntime[] = []
+
+afterEach(async () => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  await Promise.all(runtimes.splice(0).map(r => r.dispose()))
+})
+
+describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
+  it('mounts the built client plugin into production SlotRegistry, renders slots, and disposes cleanly for HMR safety', async () => {
+    let routineEnabled = true
+    const fetchCalls: Array<{ url: string; method: string; body?: string }> = []
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      const body = typeof init?.body === 'string' ? init.body : undefined
+      fetchCalls.push({ url, method, ...(body === undefined ? {} : { body }) })
+      if (url.endsWith('api/cabinet.routine') && method === 'POST') {
+        const parsed = JSON.parse(body ?? '{}') as { action?: string; enabled?: boolean; id?: string }
+        if (parsed.action === 'toggle') routineEnabled = parsed.enabled === true
+        return new Response(JSON.stringify({
+          ok: true,
+          routine: { ...makeCabinetStateFixture(routineEnabled).routines[0], enabled: routineEnabled },
+          routines: makeCabinetStateFixture(routineEnabled).routines,
+        }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      return new Response(JSON.stringify(makeCabinetStateFixture(routineEnabled)), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }))
+
+    const runtime = await SlotTestRuntime.create()
+    runtimes.push(runtime)
+
+    const disposers = { rightTab: 0, locale: 0, theme: 0 }
+    const openedSessions: string[] = []
+    const selectedPanels: Array<string | null> = []
+
+    runtime.ctx.provide('sidebarRightTabs' as never, {
+      register: () => () => { disposers.rightTab += 1 },
+    } as never)
+    runtime.ctx.provide('sidebarRight' as never, {
+      mounted: createSnapshotStore<string | undefined>(undefined),
+      openTab: () => {},
+      openResource: () => {},
+    } as never)
+    runtime.ctx.provide('uiWorkspace' as never, {
+      openSession: (sid: string) => { openedSessions.push(sid) },
+    } as never)
+    runtime.ctx.provide('layout' as never, {
+      panelInfo: runtime.panelInfo,
+      selectPanel: (panelId: string | null) => {
+        selectedPanels.push(panelId)
+        runtime.panelInfo.set({ activePanelId: panelId as never })
+      },
+    } as never)
+    runtime.ctx.provide('locale' as never, {
+      register: () => () => {},
+      getSnapshot: () => ({ active: 'zh-CN' }),
+      subscribe: () => () => { disposers.locale += 1 },
+    } as never)
+    runtime.ctx.provide('theme' as never, {
+      overrideTokens: () => () => { disposers.theme += 1 },
+    } as never)
+
+    await runtime.declare({
+      'sidebar.brand.mark': { kind: 'single', scope: 'root' },
+      'sidebar.brand.name': { kind: 'single', scope: 'root' },
+      'sidebar.panellist': { kind: 'list', scope: 'root' },
+      main: { kind: 'keyed', scope: 'root' },
+      'conversation.input.dock': { kind: 'list', scope: 'root' },
+      'sidebar.right.pane.tab': { kind: 'keyed', scope: 'root' },
+    } as never)
+
+    const builtPlugin = loadBuiltClientPlugin()
+    const pluginDef = { inject: [...builtPlugin.inject], apply: builtPlugin.apply } as Plugin
+
+    // Mount generation 1
+    const handle1 = await runtime.mount(pluginDef)
+
+    // Real SlotRegistry renders brand, panellist icons, main panels, and right-sidebar reader
+    const brandSlot = runtime.renderSlot('sidebar.brand.name' as never, {} as never)
+    expect(brandSlot.container.textContent?.length).toBeGreaterThan(0)
+
+    const navSlot = runtime.renderSlot('sidebar.panellist' as never, {} as never)
+    expect(navSlot.container.querySelectorAll('svg').length).toBeGreaterThanOrEqual(4)
+    const navEntries = runtime.slots.entries('sidebar.panellist' as never) as unknown as ReadonlyArray<{
+      readonly options?: { readonly id?: string; readonly label?: string | (() => string) }
+    }>
+    const navLabels = navEntries.map(e => (typeof e.options?.label === 'function' ? e.options.label() : e.options?.label))
+    expect(navLabels).toContain('我的幕僚')
+    expect(navLabels).toContain('常规流程')
+    expect(navLabels).toContain('记忆与日程')
+    expect(navLabels).toContain('私人助理')
+
+    const routinesSlot = runtime.renderSlot('main' as never, {} as never, { entryKey: CABINET_ROUTINES_PANEL_ID })
+    await waitFor(() => {
+      expect(routinesSlot.container.textContent).toContain('每日晨报')
+    })
+
+    const toggleBtn = routinesSlot.container.querySelector('[data-testid="dsha-routine-toggle-rt-morning"]') as HTMLButtonElement | null
+    expect(toggleBtn).not.toBeNull()
+    fireEvent.click(toggleBtn!)
+    await waitFor(() => {
+      expect(fetchCalls.some(c => c.url.endsWith('api/cabinet.routine') && c.method === 'POST')).toBe(true)
+      expect(routineEnabled).toBe(false)
+    })
+
+    const cabinetMain = runtime.renderSlot('main' as never, {} as never, { entryKey: CABINET_PANEL_ID })
+    expect(cabinetMain.container.textContent).toContain('私人主理人')
+    expect(cabinetMain.container.textContent).toContain('财务与数据官')
+
+    const readerWithProps = runtime.renderSlot('sidebar.right.pane.tab' as never, {
+      useTabInfo: () => ({
+        sidebar: { expanded: true, fullscreen: false },
+        panel: { id: 'right' },
+        tab: {
+          id: 'tab-1',
+          kind: 'cabinetReader',
+          contentId: 'empty',
+          visible: true,
+          navigation: { revision: 1 },
+          actions: { close: () => {} },
+        },
+      }),
+    } as never, { entryKey: CABINET_READER_ID })
+    const goCabinetBtn = readerWithProps.container.querySelector('[data-testid="dsha-reader-open-cabinet"]') as HTMLButtonElement | null
+    expect(goCabinetBtn).not.toBeNull()
+    fireEvent.click(goCabinetBtn!)
+    expect(selectedPanels).toContain('cabinet')
+
+    // Dispose mounted fiber -> HMR cleanup removes every slot & effect listener
+    await handle1.dispose()
+    await runtime.flush()
+    expect(runtime.slots.entries('sidebar.panellist' as never)).toHaveLength(0)
+    expect(runtime.slots.entries('main' as never)).toHaveLength(0)
+    expect(runtime.slots.entries('sidebar.right.pane.tab' as never)).toHaveLength(0)
+    expect(disposers.rightTab).toBe(1)
+    expect(disposers.locale).toBe(1)
+    expect(disposers.theme).toBe(1)
+    expect(brandSlot.container.textContent).toBe('')
+
+    // HMR reload generation 2: remounts cleanly with zero duplicate registrations
+    const handle2 = await runtime.mount(pluginDef)
+    expect(runtime.slots.entries('sidebar.panellist' as never).length).toBeGreaterThan(0)
+    await handle2.dispose()
+    await runtime.flush()
+    expect(runtime.slots.entries('sidebar.panellist' as never)).toHaveLength(0)
+  })
+
+  it('exercises dsh-remote-mock unary/stream RPCs + TestRemote forwarding and fails loud on unstubbed calls', async () => {
+    const runtime = await SlotTestRuntime.create()
+    runtimes.push(runtime)
+
+    const mock = RemoteMock.create({ host: { home: '/runtime/mock-home' } })
+      .unary('cabinet/getState', ok({ revision: 7, matterCount: 1 }))
+      .stream('cabinet/events', openStream())
+
+    const unaryRes = await mock.rpc.call('main' as never, 'cabinet/getState', { args: [] })
+    expect(unaryRes).toEqual({ ok: true, value: { revision: 7, matterCount: 1 } })
+
+    const streamIter = mock.rpc.open!('main' as never, 'cabinet/events', { args: ['mtr-1'] }, new AbortController().signal)
+    const iterator = streamIter[Symbol.asyncIterator]()
+    await mock.streams.opened('cabinet/events', 1)
+    expect(mock.streams.push('cabinet/events', { type: 'matter-updated', matterId: 'mtr-1' })).toBe(1)
+    const firstFrame = await iterator.next()
+    expect(firstFrame).toEqual({ done: false, value: { type: 'matter-updated', matterId: 'mtr-1' } })
+    expect(mock.streams.end('cabinet/events')).toBe(1)
+    expect(await iterator.next()).toEqual({ done: true, value: undefined })
+
+    // Negative control: unstubbed RPC fails loud rather than silently returning undefined
+    await expect(mock.rpc.call('main' as never, 'cabinet/nonexistent', { args: [] })).rejects.toThrow()
+    expect(mock.log.calls('cabinet/getState')).toHaveLength(1)
+
+    // TestRemote event delivery & cleanup after listener removal
+    const forwarded: unknown[] = []
+    const off = runtime.remote.$on('settings/document-updated' as never, ((ns: string) => {
+      forwarded.push(ns)
+    }) as never)
+    runtime.remote.emit('settings/document-updated', ['cabinet', 1])
+    expect(forwarded).toEqual(['cabinet'])
+    off()
+    runtime.remote.emit('settings/document-updated', ['cabinet', 2])
+    expect(forwarded).toEqual(['cabinet'])
+  })
+})

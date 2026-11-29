@@ -33,9 +33,36 @@ importers:
       '@deepseek-ai/dsh-agent-preset-registry':
         specifier: workspace:*
         version: link:vendor/dsh/packages/preset/agent-preset-registry
+      '@deepseek-ai/dsh-api-workspace-controller':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/api/workspace-controller
       '@deepseek-ai/dsh-app-boot':
         specifier: workspace:*
         version: link:vendor/dsh/packages/boot/app-boot
+      '@deepseek-ai/dsh-client-locale':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/client/locale
+      '@deepseek-ai/dsh-client-store':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/client/store
+      '@deepseek-ai/dsh-client-test-runtime':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/test-support/client-runtime
+      '@deepseek-ai/dsh-client-ui-layout':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/client/ui-layout
+      '@deepseek-ai/dsh-client-ui-sidebar':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/client/ui-sidebar
+      '@deepseek-ai/dsh-client-ui-slots':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/client/ui-slots
+      '@deepseek-ai/dsh-client-ui-workspace':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/client/ui-workspace
+      '@deepseek-ai/dsh-client-web':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/client/web
       '@deepseek-ai/dsh-command-compact':
         specifier: workspace:*
         version: link:vendor/dsh/packages/compaction/command-compact
@@ -69,6 +96,9 @@ importers:
       '@deepseek-ai/dsh-persona':
         specifier: workspace:*
         version: link:vendor/dsh/packages/preset/persona
+      '@deepseek-ai/dsh-remote-mock':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/test-support/remote-mock
       '@deepseek-ai/dsh-scope':
         specifier: workspace:*
         version: link:vendor/dsh/packages/core/scope
@@ -147,6 +177,9 @@ importers:
       '@deepseek-ai/dsh-tool-web':
         specifier: workspace:*
         version: link:vendor/dsh/packages/web/tool-web
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/typert/protocol
       '@deepseek-ai/dsh-user-questions':
         specifier: workspace:*
         version: link:vendor/dsh/packages/interaction/user-questions
@@ -156,9 +189,18 @@ importers:
       '@deepseek-ai/dsh-working-directory':
         specifier: workspace:*
         version: link:vendor/dsh/packages/session/working-directory
+      '@testing-library/react':
+        specifier: ^16.3.3
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       '@types/node':
         specifier: ^22.20.0
         version: 22.20.4
+      react:
+        specifier: ^18.3.1
+        version: 18.3.1
+      react-dom:
+        specifier: ^18.3.1
+        version: 18.3.1(react@18.3.1)
       tsx:
         specifier: ^4.22.4
         version: 4.23.15

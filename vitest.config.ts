@@ -73,13 +73,35 @@ function subpathAliases() {
     if (!existsSync(manifest)) continue
     const pkg = JSON.parse(readFileSync(manifest, 'utf8'))
     for (const [sub, subTarget] of Object.entries(pkg.exports ?? {})) {
-      if (sub === '.' || sub === './package.json' || sub.includes('*')) continue
-      const js = typeof subTarget === 'string' ? subTarget : subTarget?.default
-      if (typeof js !== 'string' || !js.startsWith('./lib/')) continue
-      const sourceName = js.replace('./lib/types/', '').replace('./lib/', '').replace(/\.js$/, '')
-      const sourceUrl = new URL(`src/${sourceName}.ts`, packageDirUrl)
-      if (!existsSync(sourceUrl)) continue
-      entries.push({ specifier: `${specifier}/${sub.replace(/^\.\//, '')}`, entry: fileURLToPath(sourceUrl), exact: true })
+      if (sub === '.' || sub === './package.json') continue
+      if (sub === './src/*') {
+        const srcDir = new URL('src', packageDirUrl)
+        if (existsSync(srcDir)) {
+          entries.push({ specifier: `${specifier}/src`, entry: fileURLToPath(srcDir) })
+        }
+        continue
+      }
+      if (sub.includes('*')) continue
+      const js = typeof subTarget === 'string' ? subTarget : (subTarget?.node ?? subTarget?.default)
+      const types = typeof subTarget === 'object' && subTarget !== null ? subTarget.types : undefined
+      const subName = sub.replace(/^\.\//, '')
+      const bases = [
+        typeof types === 'string' && types.startsWith('./lib/types/') ? types.replace('./lib/types/', '').replace(/\.d\.ts$/, '') : undefined,
+        typeof js === 'string' && js.startsWith('./lib/') ? js.replace('./lib/types/', '').replace('./lib/', '').replace(/\.js$/, '') : undefined,
+        subName,
+      ].filter((v, idx, arr) => typeof v === 'string' && v.length > 0 && arr.indexOf(v) === idx)
+      let resolvedEntry
+      for (const base of bases) {
+        const candidates = [`src/${base}.ts`, `src/${base}.tsx`, `src/${base}/index.ts`, `src/${base}/index.tsx`]
+        const hit = candidates.map(c => new URL(c, packageDirUrl)).find(url => existsSync(url))
+        if (hit !== undefined) { resolvedEntry = hit; break }
+      }
+      if (resolvedEntry === undefined && typeof js === 'string' && js.startsWith('./lib/')) {
+        const builtUrl = new URL(js.replace(/^\.\//, ''), packageDirUrl)
+        if (existsSync(builtUrl)) resolvedEntry = builtUrl
+      }
+      if (resolvedEntry === undefined) continue
+      entries.push({ specifier: `${specifier}/${subName}`, entry: fileURLToPath(resolvedEntry), exact: true })
     }
   }
   return entries
