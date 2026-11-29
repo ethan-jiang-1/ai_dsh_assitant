@@ -10,11 +10,18 @@ import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { ok, type ReadResult } from '../safety/result.ts'
+import type { CabinetPresetId } from './types.ts'
 
 export const CABINET_DISPATCHES_FILE = 'dispatches.json'
 const MAX_DISPATCH_RECORDS = 50
 
 export type DispatchStatus = 'queued' | 'running' | 'waiting_approval' | 'done' | 'interrupted' | 'error'
+
+export interface DispatchStep {
+  readonly label: string
+  readonly status: 'done' | 'running' | 'warn'
+  readonly at: string
+}
 
 export interface DispatchRecord {
   readonly dispatchId: string
@@ -23,6 +30,7 @@ export interface DispatchRecord {
   readonly toSeatId: string
   readonly toDisplayName: string
   readonly toSessionId?: string
+  readonly toPreset?: CabinetPresetId
   readonly title: string
   readonly status: DispatchStatus
   readonly queuedAt: string
@@ -30,6 +38,20 @@ export interface DispatchRecord {
   readonly finishedAt?: string
   readonly reason?: string
   readonly replyPreview?: string
+  readonly taintProvenance?: 'local-trusted' | 'web-tainted'
+  readonly deliverableDir?: string
+  readonly steps?: readonly DispatchStep[]
+}
+
+/** Immutably append a Handoff Rail step, flipping any prior `running` step to `done`. */
+export function appendDispatchStep(
+  record: DispatchRecord,
+  label: string,
+  status: DispatchStep['status'],
+  at: string = new Date().toISOString(),
+): readonly DispatchStep[] {
+  const prev = (record.steps ?? []).map((s): DispatchStep => (s.status === 'running' ? { ...s, status: 'done' } : s))
+  return [...prev.slice(-7), { label, status, at }]
 }
 
 const VALID_STATUSES = new Set<string>(['queued', 'running', 'waiting_approval', 'done', 'interrupted', 'error'])

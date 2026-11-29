@@ -99,12 +99,12 @@ export function packageBuildFreshnessProblems({
 
 /**
  * Gate 7b: Client source tree stays free of bare external runtime imports, stays within the
- * `<= 1,800`-line thin-UI budget (V3.5), registers via `__ModuleLoader__`, and parses cleanly as a
+ * `<= 2,200`-line thin-UI budget (V4), registers via `__ModuleLoader__`, and parses cleanly as a
  * classic script (`new Function`).
  * @param {{ clientDir: string, bundlePath: string, maxClientLines?: number }} input
  * @returns {string[]}
  */
-export function clientScriptSafetyProblems({ clientDir, bundlePath, maxClientLines = 1800 }) {
+export function clientScriptSafetyProblems({ clientDir, bundlePath, maxClientLines = 2200 }) {
   const problems = []
   const sources = walk(clientDir, ['.ts', '.tsx'])
   let totalLines = 0

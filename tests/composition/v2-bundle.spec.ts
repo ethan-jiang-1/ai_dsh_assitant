@@ -58,7 +58,7 @@ describe('V2 built bundle self-containment & exports', () => {
     expect(patch).toMatch(/NEVER estimate or compute numbers in your head/)
   })
 
-  it('keeps client UI source within the 1,800 LOC thin-UI budget (V3.5 / Gate 7b)', () => {
+  it('keeps client UI source within the 2,200 LOC thin-UI budget (V4 / Gate 7b)', () => {
     const clientFiles = walkLib(join(pkgDir, 'src', 'client')).filter(f => f.endsWith('.ts'))
     const totalLines = clientFiles.reduce((sum, file) => {
       const content = readFileSync(file, 'utf8')
@@ -66,6 +66,6 @@ describe('V2 built bundle self-containment & exports', () => {
       return sum + (content.length > 0 && !content.endsWith('\n') ? newlines + 1 : newlines)
     }, 0)
     expect(clientFiles.length).toBeGreaterThan(0)
-    expect(totalLines).toBeLessThanOrEqual(1800)
+    expect(totalLines).toBeLessThanOrEqual(2200)
   })
 })

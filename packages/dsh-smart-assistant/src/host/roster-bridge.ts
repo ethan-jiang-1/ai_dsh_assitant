@@ -30,6 +30,7 @@ import type {} from '@deepseek-ai/dsh-workspace'
 import {
   EXTERNAL_SEND_UNKNOWN_GUIDANCE,
   RevisionConflictError,
+  appendDispatchStep,
   ensureDeskBoundaryMarker,
   executeDeskRelocation,
   executeSeatRotation,
@@ -167,10 +168,12 @@ export class CabinetRosterService extends Service {
             this.activeDispatchBySession.set(sid, dispatchId)
             const existing = this.dispatches.get(dispatchId)
             if (existing !== undefined) {
+              const now = nowIso()
               this.dispatches.set(dispatchId, {
                 ...existing,
                 status: 'running',
-                startedAt: nowIso(),
+                startedAt: now,
+                steps: appendDispatchStep(existing, `${existing.toDisplayName} 执行中`, 'running', now),
               })
               this.persistDispatches()
             }
@@ -343,6 +346,7 @@ export class CabinetRosterService extends Service {
       ...existing,
       status: 'waiting_approval',
       reason,
+      steps: appendDispatchStep(existing, '等待人工审批确认', 'warn', nowIso()),
     }
     this.dispatches.set(dispatchId, updated)
     this.persistDispatches()
@@ -368,7 +372,11 @@ export class CabinetRosterService extends Service {
     const existing = this.dispatches.get(dispatchId)
     if (existing !== undefined && existing.status === 'waiting_approval') {
       const { reason: _cleared, ...rest } = existing
-      this.dispatches.set(dispatchId, { ...rest, status: 'running' })
+      this.dispatches.set(dispatchId, {
+        ...rest,
+        status: 'running',
+        steps: appendDispatchStep(existing, '审批通过，继续执行', 'running', nowIso()),
+      })
       this.persistDispatches()
     }
   }
@@ -385,11 +393,19 @@ export class CabinetRosterService extends Service {
     const reply = this.latestReplyByDispatch.get(dispatchId) ?? '(completed with no text output)'
     this.latestReplyByDispatch.delete(dispatchId)
 
+    const targetSeat = this.ctx.cabinetHost.getSeatById(existing.toSeatId)
+    const now = nowIso()
+    const dlvMatch = /(deliverables\/[a-zA-Z0-9._-]+)/u.exec(reply)
+    const tainted = targetSeat?.preset === 'cabinet-external' || this.ctx.cabinetHost.taint.effective(sessionId).untrustedInput
     const updated: DispatchRecord = {
       ...existing,
       status: 'done',
-      finishedAt: nowIso(),
+      finishedAt: now,
       replyPreview: reply.slice(0, 240),
+      ...(targetSeat !== undefined ? { toPreset: targetSeat.preset } : {}),
+      taintProvenance: tainted ? 'web-tainted' : 'local-trusted',
+      ...(dlvMatch?.[1] ? { deliverableDir: dlvMatch[1] } : {}),
+      steps: appendDispatchStep(existing, '复核完成并回流主对话', 'done', now),
     }
     this.dispatches.set(dispatchId, updated)
     this.persistDispatches()
@@ -406,7 +422,6 @@ export class CabinetRosterService extends Service {
     }, { defer: true, logger: this.dispatchLog })
 
     // Propagate Lite-IFC taint onto caller session BEFORE notifying primary!
-    const targetSeat = this.ctx.cabinetHost.getSeatById(updated.toSeatId)
     this.propagateDispatchResultTaint(updated.fromSessionId, targetSeat, updated.dispatchId)
     this.enqueueSettlement(updated, reply, false, targetSeat?.preset)
   }
@@ -1255,6 +1270,7 @@ export class CabinetRosterService extends Service {
         const shouldWait = wait === true
         if (!shouldWait) {
           const isFifoQueued = this.activeDispatchBySession.has(targetSid) || targetAgent.status === 'running'
+          const now = nowIso()
           const record: DispatchRecord = {
             dispatchId,
             fromSeatId: seat.id,
@@ -1262,9 +1278,15 @@ export class CabinetRosterService extends Service {
             toSeatId: to,
             toDisplayName: targetSeat.displayName,
             toSessionId: targetSid,
+            toPreset: targetSeat.preset,
             title: taskTitle,
             status: 'queued',
-            queuedAt: nowIso(),
+            queuedAt: now,
+            taintProvenance: targetSeat.preset === 'cabinet-external' ? 'web-tainted' : 'local-trusted',
+            steps: [
+              { label: '幕僚长派发任务', status: 'done', at: now },
+              { label: `进入 ${targetSeat.displayName} 队列`, status: 'running', at: now },
+            ],
           }
           this.dispatches.set(dispatchId, record)
           this.asyncDispatchIds.add(dispatchId)

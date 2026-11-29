@@ -11,6 +11,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clipText, registerAmbientDock } from '../../packages/dsh-smart-assistant/src/client/ambient-dock'
 import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/api'
+import { registerAssistantActions } from '../../packages/dsh-smart-assistant/src/client/assistant-actions'
 import { CABINET_HOME_PANEL_ID, registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/brand-and-home'
 import { CABINET_PANEL_ID, maybeFocusPrimaryOnDay0, registerCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
 import { registerComposerControls } from '../../packages/dsh-smart-assistant/src/client/composer-controls'
@@ -1964,16 +1965,21 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(mSpec.el.querySelector('[data-testid="dsha-composer-controls"]')).toBeNull()
     mSpec.unmount()
 
-    // Primary session renders ⚡ 快答 -> click toggles 🧠 深想 + select specialist
+    // Primary session renders segmented ⚡ 快答 | 🧠 深想 -> click switches depth bidirectionally + select specialist with tier badge
     const mPri = mount(React.createElement(Controls, { sessionId: 'sess-alpha' }))
-    const depthBtn = mPri.el.querySelector('[data-testid="dsha-input-depth-toggle"]') as HTMLButtonElement
-    expect(depthBtn.textContent).toContain('快答')
-    await act(async () => { depthBtn.click(); await Promise.resolve(); await Promise.resolve() })
-    expect(depthBtn.textContent).toContain('深想')
+    const quickBtn = mPri.el.querySelector('[data-testid="dsha-input-depth-quick"]') as HTMLButtonElement
+    const deepBtn = mPri.el.querySelector('[data-testid="dsha-input-depth-deep"]') as HTMLButtonElement
+    expect(quickBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(deepBtn.getAttribute('aria-pressed')).toBe('false')
+    await act(async () => { deepBtn.click(); await Promise.resolve(); await Promise.resolve() })
+    expect(deepBtn.getAttribute('aria-pressed')).toBe('true')
     expect(intentCalls[0]).toEqual({ sessionId: 'sess-alpha', depthMode: 'deep' })
+    await act(async () => { quickBtn.click(); await Promise.resolve(); await Promise.resolve() })
+    expect(quickBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(intentCalls[1]).toEqual({ sessionId: 'sess-alpha', depthMode: 'quick' })
 
     const sel = mPri.el.querySelector('[data-testid="dsha-input-delegate-select"]') as HTMLSelectElement
-    expect([...sel.options].map(o => o.textContent)).toEqual(['🤝 幕僚：自动', '🤝 请 财务与数据官'])
+    expect([...sel.options].map(o => o.textContent)).toEqual(['🤝 幕僚：自动', '🤝 请 财务与数据官 [断网]'])
     await act(async () => {
       sel.value = 'advisor-beta'
       sel.dispatchEvent(new Event('change', { bubbles: true }))
@@ -2104,5 +2110,108 @@ describe('Phase 3 native desktop UI slots', () => {
 
     for (const d of disposers) d()
     expect(disposedOverride).toBe(true)
+  })
+
+  it('V4-S2: renders Handoff Rail steps + SEALED/taint badges + 1-click reader open, and registers ✦ 记住这条 assistant-actions button', async () => {
+    const pinCalls: Array<{ sessionId: string; messageId?: string }> = []
+    const openedDirs: string[] = []
+    const store = new CabinetClientStore(async (input, init) => {
+      const url = String(input)
+      if (url.startsWith('api/cabinet.file')) {
+        return Response.json({ ok: true, key: 'shared/commitments.md', content: '- 周五前复核毛利\n' })
+      }
+      if (url === 'api/cabinet.pin-memory' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as { sessionId: string; messageId?: string }
+        pinCalls.push(body)
+        return Response.json({ ok: true, proposal: { id: 'mp-1', bullet: '记住要点' }, memoryProposals: [] })
+      }
+      return Response.json({
+        ok: true,
+        dataDir: '/tmp/cabinet',
+        deskDir: '/tmp/desk',
+        primarySeatId: 'advisor-alpha',
+        manifest: {
+          schemaVersion: 1,
+          revision: 1,
+          deskDir: '/tmp/desk',
+          seats: [
+            { id: 'advisor-alpha', displayName: '私人主理人', roleSummary: '前台', preset: 'cabinet-general', clearance: 'confidential', canDispatch: true, canConsult: ['advisor-beta'], authorizedDirs: [], skills: [], badge: '首', color: '#0284c7', primary: true, currentSessionId: 'sess-alpha' },
+            { id: 'advisor-beta', displayName: '财务官', roleSummary: '核数', preset: 'cabinet-sealed', clearance: 'confidential', canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '财', color: '#059669', currentSessionId: 'sess-beta' },
+          ],
+        },
+        conflicts: [],
+        auditTail: [],
+        deliverables: [],
+        schedulesBySeat: {},
+        activeDispatches: [],
+        recentDispatches: [
+          {
+            dispatchId: 'dsp-rail-1',
+            fromSeatId: 'advisor-alpha',
+            fromSessionId: 'sess-alpha',
+            toSeatId: 'advisor-beta',
+            toDisplayName: '财务官',
+            toPreset: 'cabinet-sealed',
+            taintProvenance: 'web-tainted',
+            deliverableDir: 'deliverables/q4-margin',
+            title: '核验 Q4 毛利',
+            status: 'done',
+            queuedAt: '2026-11-29T10:00:00Z',
+            finishedAt: '2026-11-29T10:00:12Z',
+            replyPreview: '已通过 calc 核验，净毛利 36.2%。',
+            steps: [
+              { label: '已派发', status: 'done', at: '2026-11-29T10:00:00Z' },
+              { label: '专席核验完成', status: 'done', at: '2026-11-29T10:00:12Z' },
+            ],
+          },
+        ],
+        memoryProposals: [],
+        inboxArrivals: [],
+      })
+    })
+    await store.refresh()
+
+    const reg = new Map<string, (props: never) => unknown>()
+    const ctx: ClientContext = {
+      root: {},
+      effect: (fn) => fn(),
+      slots: {
+        inject: (_name, fn) => fn(),
+        register: (decl, comp) => { reg.set(`${decl.name}:${String(decl.id ?? decl.key ?? 'single')}`, comp); return () => {} },
+      },
+      sidebarRight: { openTab: (_tab, opts) => { const d = (opts?.params as { dir?: string } | undefined)?.dir; if (d) openedDirs.push(d) } },
+    }
+    registerAssistantActions(ctx, store)
+    registerSessionViews(ctx, store)
+
+    const PinBtn = reg.get('conversation.chat.assistant-actions:dsh-smart-assistant.pin-memory') as ((p: { sessionId?: string; messageId?: string }) => React.ReactElement | null) | undefined
+    expect(PinBtn).toBeTypeOf('function')
+    // Hidden on specialist session
+    const mSpec = mount(React.createElement(PinBtn!, { sessionId: 'sess-beta', messageId: 'msg-1' }))
+    expect(mSpec.el.querySelector('[data-testid="dsha-pin-memory-btn"]')).toBeNull()
+    mSpec.unmount()
+    // Shown on primary session and invokes POST /api/cabinet.pin-memory
+    const mPri = mount(React.createElement(PinBtn!, { sessionId: 'sess-alpha', messageId: 'msg-42' }))
+    const btn = mPri.el.querySelector('[data-testid="dsha-pin-memory-btn"]') as HTMLButtonElement
+    expect(btn.textContent).toContain('记住这条')
+    await act(async () => { btn.click(); await Promise.resolve(); await Promise.resolve() })
+    expect(pinCalls).toEqual([{ sessionId: 'sess-alpha', messageId: 'msg-42' }])
+    mPri.unmount()
+
+    // Progress companion view renders structured Handoff Rail with SEALED badge, taint badge, steps, and 1-click reader link
+    const Prog = reg.get(`conversation.view:${CABINET_PROGRESS_VIEW_ID}`) as ((p: { sessionId?: string }) => React.ReactElement) | undefined
+    expect(Prog).toBeTypeOf('function')
+    const mProg = mount(React.createElement(Prog!, { sessionId: 'sess-alpha' }))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    const rail = mProg.el.querySelector('[data-testid="dsha-handoff-rail"]')!
+    expect(rail.textContent).toContain('SEALED')
+    expect(rail.textContent).toContain('外部来源')
+    expect(rail.textContent).toContain('专席核验完成')
+    expect(rail.textContent).toContain('净毛利 36.2%')
+    const openBtn = rail.querySelector('[data-testid="dsha-rail-open-deliverable"]') as HTMLButtonElement
+    expect(openBtn).not.toBeNull()
+    await act(async () => { openBtn.click() })
+    expect(openedDirs).toEqual(['deliverables/q4-margin'])
+    mProg.unmount()
   })
 })

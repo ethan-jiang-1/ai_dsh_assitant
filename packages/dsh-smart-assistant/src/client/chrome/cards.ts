@@ -8,8 +8,8 @@ export function renderInlineBold(text: string): readonly (string | ReturnType<ty
   return segs.map((s, i) => (s.startsWith('**') && s.endsWith('**') ? ce('strong', { key: String(i) }, s.slice(2, -2)) : s))
 }
 
-export function renderReadableBullets(text: string, emptyHint: string, maxLines = 16): ReturnType<typeof ce> {
-  const lines = text.split(/\r?\n/u).map(l => l.trim()).filter(l => l !== '' && !l.startsWith('#') && !l.startsWith('>'))
+export function renderReadableBullets(text: string | undefined, emptyHint: string, maxLines = 16): ReturnType<typeof ce> {
+  const lines = (text ?? '').split(/\r?\n/u).map(l => l.trim()).filter(l => l !== '' && !l.startsWith('#') && !l.startsWith('>'))
   if (lines.length === 0) return ce('div', { className: 'dsha-view-muted' }, emptyHint)
   return ce('ul', { className: 'dsha-view-list' }, ...lines.slice(0, maxLines).map((line, i) =>
     ce('li', { key: String(i) }, ...renderInlineBold(line.replace(/^[-*]\s+/u, '')))))

@@ -7,6 +7,7 @@
  *
  * @module dsh-smart-assistant/host/cabinet-routes
  */
+import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -179,6 +180,7 @@ async function handleGetState(ctx: Context, host: CabinetHostService, roster: Ca
   roster.scanInboxNow()
   const primarySeatId = resolvePrimarySeat(manifest)?.id
   const activeDispatches = roster.getActiveDispatches()
+  const recentDispatches = roster.getDispatches().slice(-10).reverse()
   const memoryProposals = selectActiveMemoryProposals(host.dataDir)
   const inboxArrivals = roster.getInboxArrivals()
 
@@ -260,6 +262,7 @@ async function handleGetState(ctx: Context, host: CabinetHostService, roster: Ca
     primaryTopicSessionIds,
     turnIntentBySession: host.getAllTurnIntents(),
     activeDispatches,
+    recentDispatches,
     memoryProposals,
     inboxArrivals,
     ...(reconcileError !== undefined ? { reconcileError } : {}),
@@ -790,6 +793,56 @@ async function handleTurnIntent(host: CabinetHostService, request: Request): Pro
   return jsonRes({ ok: true, sessionId, intent, turnIntentBySession: host.getAllTurnIntents() })
 }
 
+async function handlePinMemory(ctx: Context, host: CabinetHostService, request: Request): Promise<Response> {
+  const body = await readJsonBody(request)
+  const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : ''
+  const messageId = typeof body?.messageId === 'string' ? body.messageId.trim() : ''
+  const explicitText = typeof body?.text === 'string' ? body.text.trim() : ''
+  const targetFile = body?.targetFile === 'shared/MEMORY.md' ? 'shared/MEMORY.md' : 'USER.md'
+  if (sessionId === '') return jsonRes({ ok: false, error: 'sessionId is required.' }, 400)
+
+  let rawText = explicitText
+  if (rawText === '') {
+    const agent = ctx.get('agents')?.list?.().find(a => String(a.id) === sessionId)
+    const own = typeof agent?.session?.ownEvents === 'function' ? agent.session.ownEvents() : []
+    const assistantTexts: Array<{ readonly id: string; readonly text: string }> = []
+    for (const ev of own) {
+      const rec = ev as { readonly type?: string; readonly id?: unknown; readonly seq?: unknown; readonly data?: { readonly id?: unknown; readonly messageId?: unknown; readonly message?: { readonly id?: unknown; readonly content?: readonly { readonly type?: string; readonly text?: string }[] } } }
+      if (rec.type !== 'assistant/message') continue
+      const content = rec.data?.message?.content ?? []
+      const text = content.map(b => (b.type === 'text' && typeof b.text === 'string' ? b.text : '')).join(' ').trim()
+      if (text === '') continue
+      const candidateIds = [rec.id, rec.data?.id, rec.data?.messageId, rec.data?.message?.id, rec.seq].filter(v => v !== undefined).map(String)
+      assistantTexts.push({ id: candidateIds.join('|'), text })
+    }
+    const matched = messageId !== '' ? assistantTexts.find(item => item.id.split('|').includes(messageId)) : undefined
+    rawText = (matched ?? assistantTexts.at(-1))?.text ?? ''
+  }
+
+  const cleaned = rawText
+    .replace(/```[\s\S]*?```/gu, ' ')
+    .replace(/[#>*`_]+/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim()
+  if (cleaned === '') return jsonRes({ ok: false, error: 'No assistant reply text found to pin.' }, 404)
+
+  const bullet = cleaned.length > 180 ? `${Array.from(cleaned).slice(0, 179).join('')}…` : cleaned
+  const loaded = loadMemoryProposals(host.dataDir)
+  const existing = loaded.kind === 'ok' ? loaded.value : []
+  const proposal: MemoryProposalRecord = {
+    id: `pin-${randomUUID().slice(0, 8)}`,
+    targetFile,
+    bullet,
+    origin: 'user-explicit',
+    untrustedContext: host.taint.effective(sessionId).untrustedInput,
+    status: 'pending',
+    createdAt: new Date().toISOString(),
+    sessionId,
+  }
+  saveMemoryProposals(host.dataDir, [...existing, proposal])
+  return jsonRes({ ok: true, proposal, memoryProposals: selectActiveMemoryProposals(host.dataDir) })
+}
+
 export function registerCabinetRoutes(
   ctx: Context,
   host: CabinetHostService,
@@ -807,6 +860,7 @@ export function registerCabinetRoutes(
     { path: '/api/cabinet.inbox', methods: ['POST'] as const, handler: (req: Request) => handleInbox(ctx, host, roster, req) },
     { path: '/api/cabinet.dispatch', methods: ['POST'] as const, handler: (req: Request) => handleDispatch(roster, req) },
     { path: '/api/cabinet.turn-intent', methods: ['POST'] as const, handler: (req: Request) => handleTurnIntent(host, req) },
+    { path: '/api/cabinet.pin-memory', methods: ['POST'] as const, handler: (req: Request) => handlePinMemory(ctx, host, req) },
     { path: '/api/cabinet.deliverable', methods: ['GET'] as const, handler: (req: Request) => Promise.resolve(handleDeliverable(host, req)) },
     { path: '/api/cabinet.source', methods: ['GET'] as const, handler: (req: Request) => Promise.resolve(handleSource(host, req)) },
   ]

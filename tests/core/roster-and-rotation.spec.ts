@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   NEAR_PAST_CLAMP_OFFSET_MS,
   RevisionConflictError,
+  appendDispatchStep,
   cloneSeatSafe,
   executeDeskRelocation,
   executeSeatRotation,
@@ -188,14 +189,24 @@ describe('cabinet-core roster store, safe clone & desk validation', () => {
   it('persists DispatchRecord queue atomically and marks in-flight items interrupted on restart (S1)', () => {
     const dir = makeTemp()
     expect(loadDispatchRecords(dir)).toEqual({ kind: 'ok', value: [] })
+    const baseDsp: DispatchRecord = {
+      dispatchId: 'dsp-1', fromSeatId: 'a', fromSessionId: 's0', toSeatId: 'b', toDisplayName: 'B',
+      toPreset: 'cabinet-sealed', taintProvenance: 'local-trusted', deliverableDir: 'deliverables/q4-check',
+      title: 'Task 1', status: 'running', queuedAt: '2026-11-28T10:00:00Z', startedAt: '2026-11-28T10:00:01Z',
+    }
+    const step1 = { ...baseDsp, steps: appendDispatchStep(baseDsp, '已派发', 'done', '2026-11-28T10:00:00Z') }
     const initial: DispatchRecord[] = [
-      { dispatchId: 'dsp-1', fromSeatId: 'a', fromSessionId: 's0', toSeatId: 'b', toDisplayName: 'B', title: 'Task 1', status: 'running', queuedAt: '2026-11-28T10:00:00Z', startedAt: '2026-11-28T10:00:01Z' },
+      { ...step1, steps: appendDispatchStep(step1, '专席处理中', 'running', '2026-11-28T10:00:01Z') },
       { dispatchId: 'dsp-2', fromSeatId: 'a', fromSessionId: 's0', toSeatId: 'c', toDisplayName: 'C', title: 'Task 2', status: 'done', queuedAt: '2026-11-28T09:50:00Z', finishedAt: '2026-11-28T09:51:00Z' },
     ]
     saveDispatchRecords(dir, initial)
     const loaded = loadDispatchRecords(dir)
     expect(loaded.kind).toBe('ok')
     if (loaded.kind === 'ok') {
+      expect(loaded.value[0]?.toPreset).toBe('cabinet-sealed')
+      expect(loaded.value[0]?.taintProvenance).toBe('local-trusted')
+      expect(loaded.value[0]?.deliverableDir).toBe('deliverables/q4-check')
+      expect(loaded.value[0]?.steps).toHaveLength(2)
       const recovered = markInterruptedDispatchesOnBoot(loaded.value, '2026-11-28T10:05:00Z')
       expect(recovered.interruptedCount).toBe(1)
       expect(recovered.records[0]?.status).toBe('interrupted')

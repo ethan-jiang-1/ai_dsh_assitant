@@ -501,6 +501,25 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(okIntent.json.intent).toEqual({ depthMode: 'deep', explicitDepth: true, delegateSeatId: peerSeat.id })
       const stIntent = await h.call('/api/cabinet.state')
       expect((stIntent.json.turnIntentBySession as Record<string, unknown>)[primarySeat.currentSessionId!]).toEqual({ depthMode: 'deep', explicitDepth: true, delegateSeatId: peerSeat.id })
+      expect(Array.isArray(stIntent.json.recentDispatches)).toBe(true)
+
+      // V4-S2: POST /api/cabinet.pin-memory creates pending MemoryProposalRecord with taint provenance
+      const pinBadReq = await h.call('/api/cabinet.pin-memory', 'POST', {})
+      expect(pinBadReq.status).toBe(400)
+      const pinEmpty = await h.call('/api/cabinet.pin-memory', 'POST', { sessionId: primarySeat.currentSessionId! })
+      expect(pinEmpty.status).toBe(404)
+      h.host.taint.markUntrusted(primarySeat.currentSessionId!, 'web:search')
+      const pinOk = await h.call('/api/cabinet.pin-memory', 'POST', {
+        sessionId: primarySeat.currentSessionId!,
+        text: '毛利率底线维持 35%，低于该值须先核对采购单价',
+      })
+      expect(pinOk.status).toBe(200)
+      const pinnedProposal = pinOk.json.proposal as { id: string; bullet: string; origin: string; untrustedContext: boolean; targetFile: string }
+      expect(pinnedProposal.bullet).toContain('毛利率底线维持 35%')
+      expect(pinnedProposal.origin).toBe('user-explicit')
+      expect(pinnedProposal.untrustedContext).toBe(true)
+      expect(pinnedProposal.targetFile).toBe('USER.md')
+      expect((pinOk.json.memoryProposals as Array<{ id: string }>).some(p => p.id === pinnedProposal.id)).toBe(true)
     } finally {
       await h.cleanup()
     }

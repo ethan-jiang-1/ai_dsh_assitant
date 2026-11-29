@@ -34,18 +34,28 @@ export function createComposerControls(ctx: ClientContext, store: CabinetClientS
       void store.setTurnIntent(activeSid, patch).catch(() => {}).finally(() => setBusy(false))
     }
 
+    const tierCode = (preset: string): string => preset === 'cabinet-sealed' ? tr('断网', 'SEALED', lang) : preset === 'cabinet-external' ? tr('外联', 'EXT', lang) : tr('协调', 'COORD', lang)
+
     return ce('div', { className: 'dsha-input-bar', 'data-testid': 'dsha-composer-controls' },
-      ce('button', {
-        type: 'button',
-        className: `dsha-input-pill${isDeep ? ' on' : ''}`,
-        disabled: busy,
-        'aria-pressed': isDeep,
-        'data-testid': 'dsha-input-depth-toggle',
-        title: isDeep
-          ? tr('当前为「深想」：复杂问题将先做系统拆解与判断，点击切回轻聊快答', 'Deep thinking enabled; click to switch to quick reply', lang)
-          : tr('当前为「快答」：日常轻聊秒回，遇到复杂没头绪的事点此切换「深想」', 'Quick reply mode; click for deep structured thinking', lang),
-        onClick: () => update({ depthMode: isDeep ? 'quick' : 'deep' }),
-      }, isDeep ? tr('🧠 深想', '🧠 Deep', lang) : tr('⚡ 快答', '⚡ Quick', lang)),
+      ce('div', { className: 'dsha-seg-toggle', role: 'group', 'aria-label': tr('思考深度', 'Thinking depth', lang), 'data-testid': 'dsha-input-depth-toggle', 'data-depth': isDeep ? 'deep' : 'quick' },
+        ce('button', {
+          type: 'button',
+          className: `dsha-seg-opt${!isDeep ? ' on' : ''}`,
+          disabled: busy,
+          'aria-pressed': !isDeep,
+          'data-testid': 'dsha-input-depth-quick',
+          title: tr('日常轻聊快答（low effort）', 'Quick reply (low effort)', lang),
+          onClick: () => { if (isDeep) update({ depthMode: 'quick' }) },
+        }, tr('⚡ 快答', '⚡ Quick', lang)),
+        ce('button', {
+          type: 'button',
+          className: `dsha-seg-opt${isDeep ? ' on' : ''}`,
+          disabled: busy,
+          'aria-pressed': isDeep,
+          'data-testid': 'dsha-input-depth-deep',
+          title: tr('系统拆解与高思考（high effort）', 'Deep structured thinking (high effort)', lang),
+          onClick: () => { if (!isDeep) update({ depthMode: 'deep' }) },
+        }, tr('🧠 深想', '🧠 Deep', lang))),
       consultable.length > 0
         ? ce('select', {
             className: `dsha-input-pill dsha-input-sel${intent.delegateSeatId ? ' on' : ''}`,
@@ -56,7 +66,7 @@ export function createComposerControls(ctx: ClientContext, store: CabinetClientS
             onChange: (e: { target: { value: string } }) => update({ delegateSeatId: e.target.value === '' ? null : e.target.value }),
           },
           ce('option', { value: '' }, tr('🤝 幕僚：自动', '🤝 Team: Auto', lang)),
-          ...consultable.map(s => ce('option', { key: s.id, value: s.id }, tr(`🤝 请 ${s.displayName}`, `🤝 Ask ${s.displayName}`, lang))))
+          ...consultable.map(s => ce('option', { key: s.id, value: s.id }, tr(`🤝 请 ${s.displayName} [${tierCode(s.preset)}]`, `🤝 Ask ${s.displayName} [${tierCode(s.preset)}]`, lang))))
         : null)
   }
 }

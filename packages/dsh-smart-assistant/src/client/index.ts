@@ -1,6 +1,7 @@
 /** V3.5 Browser client entry (`dsh-smart-assistant/client`): mounts native DSH slots (<= 1,800 LOC). */
 import { registerAmbientDock } from './ambient-dock'
 import { CabinetClientStore } from './api'
+import { registerAssistantActions } from './assistant-actions'
 import { registerBrandAndHome } from './brand-and-home'
 import { maybeFocusPrimaryOnDay0, registerCabinetPanel } from './cabinet-panel'
 import { registerComposerControls } from './composer-controls'
@@ -24,6 +25,7 @@ function applyCabinetClient(ctx: ClientContext, store: CabinetClientStore = new 
   registerSidebarSlots(ctx, store)
   registerSessionViews(ctx, store)
   registerComposerControls(ctx, store)
+  registerAssistantActions(ctx, store)
   registerAmbientDock(ctx, store)
   registerMemoryHubPanel(ctx, store)
   registerCabinetPanel(ctx, store)

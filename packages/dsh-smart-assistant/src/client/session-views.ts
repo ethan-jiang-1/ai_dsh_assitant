@@ -57,7 +57,8 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
 
     const primary = findPrimarySeat(state)
     const activeSid = sessionId ?? primary?.currentSessionId
-    const dispatches = state.activeDispatches ?? []
+    const dispatches = (state.recentDispatches && state.recentDispatches.length > 0 ? state.recentDispatches : (state.activeDispatches ?? []))
+    const tierTag = (preset?: string): string => preset === 'cabinet-sealed' ? 'SEALED' : preset === 'cabinet-external' ? 'EXT' : 'COORD'
     const arrivals = state.inboxArrivals ?? []
     const schedules = Object.entries(state.schedulesBySeat).flatMap(([seatId, list]) => {
       const name = state.manifest.seats.find(s => s.id === seatId)?.displayName ?? seatId
@@ -73,22 +74,32 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
     return ce('div', { className: 'dsha-view-wrap', 'data-testid': 'dsha-view-progress' },
       err ? ce('div', { className: 'dsha-cab-notice err' }, err) : null,
 
-      ce('div', { className: 'dsha-cab-card' },
+      ce('div', { className: 'dsha-cab-card', 'data-testid': 'dsha-handoff-rail' },
         ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
-          ce('strong', undefined, tr(`后台幕僚进展（${String(dispatches.length)}）`, `Specialist Tasks (${String(dispatches.length)})`, lang)),
+          ce('strong', undefined, tr(`幕僚协同交接轨（${String(dispatches.length)}）`, `Specialist Handoffs (${String(dispatches.length)})`, lang)),
           ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => void store.refresh(true) }, tr('刷新', 'Refresh', lang))),
         dispatches.length === 0
-          ? ce('div', { className: 'dsha-view-muted' }, tr('当前没有在后台跑的幕僚任务；有重活交给主理人时，这里会实时显示进度。', 'No active background specialist tasks right now.', lang))
+          ? ce('div', { className: 'dsha-view-muted' }, tr('当前没有幕僚协同任务；在输入框点将或交给主理人重活时，这里会实时展开协同交接轨。', 'No specialist handoffs yet.', lang))
           : ce('div', { className: 'dsha-view-stack' }, ...dispatches.map(d =>
             ce('div', { key: d.dispatchId, className: 'dsha-view-item', 'data-testid': `dsha-view-dispatch-${d.dispatchId}` },
               ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
-                ce('strong', undefined, `${d.toDisplayName} · ${d.title}`),
+                ce('div', { className: 'dsha-cab-row' },
+                  ce('strong', undefined, `${d.toDisplayName} · ${d.title}`),
+                  ce('span', { className: 'dsha-cab-tag' }, tierTag(d.toPreset)),
+                  d.taintProvenance === 'web-tainted' ? ce('span', { className: 'dsha-cab-tag warn' }, tr('🌐 外部来源', '🌐 Web', lang)) : null),
                 ce('span', { className: `dsha-cab-tag ${d.status === 'waiting_approval' || d.status === 'interrupted' ? 'warn' : 'ok'}` },
                   d.status === 'waiting_approval' ? tr('待你确认', 'Needs approval', lang)
                     : d.status === 'interrupted' ? tr('已中断', 'Interrupted', lang)
-                      : tr('进行中', 'Running', lang))),
+                      : d.status === 'done' ? tr('已完成', 'Done', lang)
+                        : tr('进行中', 'Running', lang))),
+              d.steps && d.steps.length > 0
+                ? ce('div', { className: 'dsha-handoff-steps', 'data-testid': `dsha-handoff-steps-${d.dispatchId}` }, ...d.steps.map((s, idx) =>
+                  ce('span', { key: String(idx), className: `dsha-step-pill ${s.status}` }, `${s.status === 'done' ? '✓' : s.status === 'warn' ? '⚠' : '◉'} ${s.label}`)))
+                : null,
+              d.replyPreview ? ce('div', { className: 'dsha-view-muted' }, d.replyPreview) : null,
               ce('div', { className: 'dsha-cab-row' },
                 d.toSessionId ? ce('button', { type: 'button', className: 'dsha-reader-btn pri', onClick: () => ctx.uiWorkspace?.openSession(d.toSessionId!) }, d.status === 'waiting_approval' ? tr('前往确认', 'Review', lang) : tr('查看专席', 'Open seat', lang)) : null,
+                d.deliverableDir && activeSid ? ce('button', { type: 'button', className: 'dsha-reader-btn', 'data-testid': 'dsha-rail-open-deliverable', onClick: () => openDeliverableInReader(ctx, activeSid, { dir: d.deliverableDir!, title: d.title, authorLabel: d.toDisplayName }) }, tr('右栏溯源阅读', 'Open in reader', lang)) : null,
                 d.status === 'interrupted' ? ce('button', { type: 'button', className: 'dsha-reader-btn', disabled: busy, onClick: () => run(store.dismissDispatch(d.dispatchId)) }, tr('已知悉', 'Dismiss', lang)) : null))))),
 
       arrivals.length > 0 ? ce('div', { className: 'dsha-cab-card', 'data-testid': 'dsha-view-inbox' },
