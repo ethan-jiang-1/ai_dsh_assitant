@@ -18,7 +18,7 @@ pnpm sweep                # 预览 runtime/tmp/ 过期临时文件（加 --apply
 2. **第二档 · 开发态实时深潜（零脚本，不污染产品包）**：
    - 使用 dev-only 调试 overlay 启动，开启原生 `ui-trajectory` + 官方 `experimental-inspector`（`captureFetch: true`）与 `session-inspector`：
      ```sh
-     pnpm start --fresh -- --patch tools/dev/overlays/debug.overlay.yml
+     pnpm start -- --fresh --patch tools/dev/overlays/debug.overlay.yml
      ```
    - 在原生 **Trajectory** 页签看每步 TTFT / Decode / Tool 泳道与累计 Token；在原生 **Session Log（Session Inspector）** 过滤 `plugin:cabinet/`、`command/`、`approval/` 并与气泡双向定位；按 `Cmd/Ctrl+Shift+.` 打开内嵌 NodeJS Inspector 查 Cordis Fiber 与 Host Fetch。
 3. **第三档 · 离线多席复盘与现场还原（10 秒，纯只读）**：

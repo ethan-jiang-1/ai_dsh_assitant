@@ -1,6 +1,7 @@
 # V3 快速对话、首屏 Hero 与游离「+ 新会话」体验收口
 
 日期：2026-11-29 · 状态：**implemented**（完整真机体验审计、验收标准与落地台账已归档于 [261129-v3-quick-chat-and-first-mile-ux.md](../../_backlog/_archive/settled_issues/261129-v3-quick-chat-and-first-mile-ux.md)）
+已归档：2026-11-30（该 V3 首屏起步胶囊与 `<1,000` 行过渡收口已被 V3.5/V4/V5 完整取代，不再承载现行决策约束）
 
 ## 问题与动机
 

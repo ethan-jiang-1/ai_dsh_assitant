@@ -22,4 +22,4 @@
 1. 枚举活跃会话只用 `ctx.agents.list()`，**严禁**调 `agents.roots()`；
 2. 冷唤醒走 `sessionController`，**严禁**调 `agents.resume()`；
 3. 配置用 Cordis `Schema`，**严禁**调 `settings.register()`；
-4. **绝不**向 DSH 会话 JSONL 写入自定义事件；自定义消息源须走 v4 `MessageSourceMap` 声明合并且交叉 `& ContextFormed`。
+4. **绝不**直接读写 DSH 会话 JSONL 文件或写入非 `ignorable` 业务事件；只读诊断迹线仅允许经 `@deepseek-ai/dsh-session` 官方 `appendPluginRecord(session, 'plugin:cabinet/...', data)`（`ignorable: true`）追加，自定义消息源须走 v4 `MessageSourceMap` 声明合并且交叉 `& ContextFormed`。

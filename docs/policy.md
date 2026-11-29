@@ -7,13 +7,13 @@
 | 编号 | 分组 | 门禁职责 | 实现核 |
 |---:|---|---|---|
 | 01 | 架构边界 | `cabinet-core` 零 `@deepseek-ai/*` 依赖 + 运行时核心零示范席位 ID 硬编码 | `checks/gates/architecture-boundary.mjs` |
-| 02 | 架构边界 | 4 条 DSH 跨版本护栏（禁 `agents.roots()` / `agents.resume()` / `settings.register()` / 写会话 JSONL；`MessageSourceMap` 交叉 `& ContextFormed`） | `checks/gates/architecture-boundary.mjs` |
+| 02 | 架构边界 | 4 条 DSH 跨版本护栏（禁 `agents.roots()` / `agents.resume()` / `settings.register()` / 直写会话 JSONL 文件；官方 `ignorable: true` `appendPluginRecord` 只读迹线除外；`MessageSourceMap` 交叉 `& ContextFormed`） | `checks/gates/architecture-boundary.mjs` |
 | 03 | 架构边界 | 严禁禁用原生 `ui-sidebar` | `checks/gates/architecture-boundary.mjs` |
 | 04 | 架构边界 | 三档能力预设物理隔离（禁全局 `tool-working-directory`、`external` 无 Shell/跨库检索、`sealed` 无外网/Shell、`tool-subagent` 禁选外部预设） | `checks/gates/architecture-boundary.mjs` |
 | 05 | 宿主构建 | `vendor/dsh` 只读洁净（禁任何修改与未跟踪文件）与钉位校验 + semver 发布 Tag 一致性（`pnpm verify:fast` 必跑，豁免 `archive/*`；打发布 tag 后自动激活校核） | `checks/gates/vendor-release.mjs` |
-| 06 | 宿主构建 | `@deepseek-ai/*` peer 依赖、`cabinet-core` 不进 `dependencies`、`--noEmit` typecheck、`tsconfig.base.json` 双向路径对齐与 `tsconfig.tsx.json` 新鲜度 | `checks/gates/vendor-release.mjs` · `checks/gates/resolution.mjs` |
-| 07 | 宿主构建 | 双端 `tsdown` scratch 字节新鲜度校验（Node + Browser）、浏览器 classic-script 安全与客户端 `<= 2,500` 行预算校验 | `checks/gates/build-freshness.mjs` |
-| 08 | 宿主构建 | YAML 组合解析、核心零非闭包实验包/目录选择器/`office-to-pdf`、override 台账一致、exports 目标存在、Headless 禁用 `cabinet-roster` | `checks/gates/composition.mjs` |
+| 06 | 宿主构建 | `@deepseek-ai/*` peer 依赖、`cabinet-core` 不进 `dependencies`、`--noEmit` typecheck、`prepack` 产物防线、`tsconfig.base.json` 双向路径对齐与 `tsconfig.tsx.json` 新鲜度 | `checks/gates/vendor-release.mjs` · `checks/gates/resolution.mjs` |
+| 07 | 宿主构建 | 双端 `tsdown` scratch 字节新鲜度校验（缺失 `lib/` 必红，Node + Browser）、浏览器 classic-script 安全与客户端 `<= 2,500` 行预算校验 | `checks/gates/build-freshness.mjs` |
+| 08 | 宿主构建 | YAML 组合解析、核心零非闭包实验包/目录选择器/`office-to-pdf`、override 台账一致、exports 目标无条件存在校验、Headless 禁用 `cabinet-roster` | `checks/gates/composition.mjs` |
 | 09 | 安全隔离 | 双 home 铁律：维护与探针脚本永不继承日用 `~/.dsh` | `checks/gates/safety-isolation.mjs` |
 | 10 | 安全隔离 | 临时文件只落 `runtime/tmp/`（禁裸 `/tmp/` 与 `os.tmpdir()`） | `checks/gates/safety-isolation.mjs` |
 | 11 | 安全隔离 | `.gitignore` / 跟踪残留 / 文件体积上限 + 零本机绝对用户路径 | `checks/gates/commit-safety.mjs` · `checks/gates/safety-isolation.mjs` |

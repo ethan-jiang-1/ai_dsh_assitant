@@ -5,11 +5,11 @@ opened: 2026-11-29
 
 # 推敲：V3 快速对话、首屏 Hero 与新会话流向体验收口
 
-> 立卡：2026-11-29 ｜ 状态：已结 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：implemented（[2026-11-29-v3-quick-chat-and-first-mile-ux.md](../../../notes/implemented/2026-11-29-v3-quick-chat-and-first-mile-ux.md)） ｜ 审查：agent（PASS，0 blockers） ｜ 可关闭：是 ｜ 结案：2026-11-29 ｜ 授权：2026-11-29 用户以 `/goal` 授权按推荐默认（Q1-A / Q2-A / Q3-A）落地
+> 立卡：2026-11-29 ｜ 状态：已结 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：implemented（[2026-11-29-v3-quick-chat-and-first-mile-ux.md](../../../notes/archived/2026-11-29-v3-quick-chat-and-first-mile-ux.md)） ｜ 审查：agent（PASS，0 blockers） ｜ 可关闭：是 ｜ 结案：2026-11-29 ｜ 授权：2026-11-29 用户以 `/goal` 授权按推荐默认（Q1-A / Q2-A / Q3-A）落地
 
 **问题与期望结果：** 2026-11-29 对 `v3/personal-agent` 分支做 `pnpm start` 真机 headless Chrome CDP 体验后，发现 V3 首屏与「快速对话」路径存在 **5 项真实体验断层**：① 点击左栏顶部「+ 新会话」掉入无主理人身份、无派单/记忆能力的游离裸会话且无返回入口；② Day-0 首屏左栏置顶主理人行显示「新会话」且无「首」头像，与上方「+ 新会话」按钮撞名；③ Hero 区「身份卡 + 3 个快速起步胶囊」受原生 `.heroOptions { margin-left: auto }` 影响在换行后整体偏右留白 187px 且文案被截断；④ 点击起步胶囊仅静默覆写草稿、既不聚焦也不发送，且硬编码假设性文案（「整理桌台新文件」「现金流与毛利率」）；⑤ 输入框显示 `High` 推理档而后台默认覆写为 `low`，且 Hero 空白态右上角缺少 `幕僚室` 入口。期望在不修改 `vendor/dsh/` 的前提下，把「开机即聊 / 一键快问 / 误点新会话有路可回 / 1v1 专席不迷路」整条前台快速对话链路修顺。（注：并行 Agent 负责的 `BUG-090`–`BUG-093` 已合入 `c76c91d` 并归档于 `_backlog/_archive/fixed_bugs/`，本卡基于最新基线完成剩余 Hero 快速对话与游离新会话引导。）
 
-**当前情况：** 切片 U1 已基于 `c76c91d` 基线落地（提交 `c4a8fc3`、`4a249de`），客户端总行数控制在 **998 / 1,000 行**，完成无头 Chrome CDP 真机复验与独立只读盲审复核（`PASS, 0 blockers`），正式实现笔记已沉淀至 [2026-11-29-v3-quick-chat-and-first-mile-ux.md](../../../notes/implemented/2026-11-29-v3-quick-chat-and-first-mile-ux.md)，本卡结案归档。
+**当前情况：** 切片 U1 已基于 `c76c91d` 基线落地（提交 `c4a8fc3`、`4a249de`），客户端总行数控制在 **998 / 1,000 行**，完成无头 Chrome CDP 真机复验与独立只读盲审复核（`PASS, 0 blockers`），正式实现笔记已沉淀至 [2026-11-29-v3-quick-chat-and-first-mile-ux.md](../../../notes/archived/2026-11-29-v3-quick-chat-and-first-mile-ux.md)，本卡结案归档。
 
 **未决问题：** 无（Q1-A / Q2-A / Q3-A 全部按授权落地并实跑验收通过）。
 
@@ -84,4 +84,4 @@ opened: 2026-11-29
 - **代码提交**：`c76c91d`（并行收口 `BUG-090`–`BUG-093` 并归档至 `_backlog/_archive/fixed_bugs/`）、`c4a8fc3`（左对齐两排 Hero、一键直发/模板预填聚焦+草稿保护、游离 `+ 新会话` 引导与主理人卡片隐藏停用）、`4a249de`（收紧 DOM 草稿回退防误伤）。
 - **红线与单测**：`packages/dsh-smart-assistant/src/client/**/*.ts` 总计 **998 / 1,000 行**（Gate 7 与 `v2-bundle.spec.ts` 全绿），`vendor/dsh` 0 改动；`tests/client/cabinet-ui-slots.spec.ts` **11/11** 全过；`pnpm check`（17/17 门禁 + 91/91 测试）、`pnpm export-dist`（14/14）与 `pnpm release-smoke` 全绿。
 - **真机 CDP 复验**：Day-0 左对齐 `0px` 偏差、`roleTruncated=false`、`twoRowsSeparated=true`；`设定我的偏好` 自动聚焦 `[contenteditable="true"]` 且无假偏好文案、自定义草稿保护生效；`先熟悉一下` 一键直发点亮左栏蓝底 `首 私人主理人` 与 `Low` 档；`+ 新会话` 清晰展示临时对话引导与一键回主理人；主理人卡片单行无停用按钮；全程 `consoleProblems=0`、`exceptions=0`。
-- **独立盲审与正式笔记**：独立只读盲审复核裁决 **PASS (0 blockers)**；正式笔记见 [2026-11-29-v3-quick-chat-and-first-mile-ux.md](../../../notes/implemented/2026-11-29-v3-quick-chat-and-first-mile-ux.md)。
+- **独立盲审与正式笔记**：独立只读盲审复核裁决 **PASS (0 blockers)**；正式笔记见 [2026-11-29-v3-quick-chat-and-first-mile-ux.md](../../../notes/archived/2026-11-29-v3-quick-chat-and-first-mile-ux.md)。
