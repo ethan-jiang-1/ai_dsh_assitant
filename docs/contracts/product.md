@@ -1,11 +1,11 @@
-# 产品契约与 Vendor Override 台账（V3）
+# 产品契约与 Vendor Override 台账（V5）
 
-## 一、产品初心（P1–P3 / V3 两层渐进显露）
+## 一、产品初心（P1–P3 / V5 两层原生协同与多事项隔离）
 
 面向企业管理者与独立高管的**桌面个人代理与隔离幕僚团**（运行在 DSH dedicated `assistant` custom profile 或任意 Web profile）：
-- **P1 前台唯一主理人，后台专业幕僚室**：默认 Day-0 直达唯一置顶的声明式 `primary` 主理人（Layer 1 · 90% 日常），口语自然并守 **L0 轻对话（0 文件写入）/ L1 轻量办事 / L2 正式核验交付**三档节奏；后台隔离专席默认按需懒创建、不占左栏置顶位，可经顶栏 `幕僚室` 胶囊一键掀盖审阅与 1v1 直连（Layer 2 · 10% 高阶与核验）；
-- **P2 非阻塞异步协作与物理安全可控**：前台低推理档 + 默认非阻塞 `cabinet_ask(wait: false)` 秒回不卡输入框，跨席真并行、同席 `followup` 严格 FIFO、干完自动回流；三档物理裁剪继续拆散“私密数据 + 不可信外部输入 + 外发/Shell 执行”致命三要素；
-- **P3 严肃交付与活感知**：`<deskDir>/inbox/` 新落入文档自动在输入区上方浮出 1 行感知条一键拆解；算术与引用走断网 `cabinet_calc` + `verify_deliverable` 确定性核验，右栏 `SourceLinkedReader` 展示绿色机械复核表与原文行号高亮。
+- **P1 清爽客厅前台 + 一事一独立专事（Layer 1）**：左栏唯一置顶声明式 `primary` 主理人（`首 私人主理人`，接 L0 轻聊、记偏好与简单提醒）；一次交办 ≥2 件无关事务或重事项时经 `cabinet_open_matter` 按事新建干净的 DSH 原生根会话（`事 <事项名>`，Clean Handoff 零串台、独立污点域、客厅仅呈可点击 `tool.call.toolview` 事项跳转卡与 `input.dock` 轻提醒，绝不刷屏客厅）；事毕可一键 `✓ 结案沉淀并归档`；
+- **P2 原生隔离子代理真并行 + 物理安全可控（Layer 2）**：专事内 `cabinet_ask` 经宿主 Lite-IFC 门控调用 DSH 原生 `ctx.subagents.startActivation({ provider: 'spawn', agentPreset, maxDepth: 1, delivery: 'caller' })` 派生隔离专席（跨事项同专席真并行零排队、同事项同专席经 `sendMessage` 续聊、左栏原生隐藏零杂乱、页头 `ui-subagent` 一键右栏分栏透视、归档自动联停）；`我的幕僚` 继续保留按需懒启的 1v1 专席直连；三档物理裁剪继续拆散“私密数据 + 不可信外部输入 + 外发/Shell 执行”致命三要素；
+- **P3 严肃交付与活感知**：`<deskDir>/inbox/` 新落入文档与 Routines 常规流程经 `conversation.input.dock` 与原生 `ctx.schedule` / `/routine` 统一承接；算术与引用走断网 `cabinet_calc` + `verify_deliverable` 确定性核验，右栏 `SourceLinkedReader` 展示绿色机械复核表与原文行号高亮。
 
 ## 二、已拍定核心结构（Q1–Q3）
 

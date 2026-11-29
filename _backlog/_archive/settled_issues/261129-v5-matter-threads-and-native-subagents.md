@@ -1,16 +1,16 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-11-29
 ---
 
 # 收口卡：V5 多事项上下文隔离（客厅接单 → 一事一专事 + DSH 原生隔离专席子代理）与配套 UI/UX
 
-> 立卡：2026-11-29 ｜ 状态：待落地 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：implemented ｜ 审查：user — 2026-11-29 实机连续交办 3 件事暴露串台问题，经生态与 `vendor/dsh` 深度调研后明确要求技术与 UI/UX 同步设计并 promote 为 Goal-Driven Issue ｜ 可关闭：否
+> 立卡：2026-11-29 ｜ 状态：已结（做现在 · V5 `V5-S1..V5-S4` 全量交付并通过真实 DeepSeek LLM「3 件事并发」Light+Dark 双主题 CDP 终验） ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：implemented（[2026-11-29-v5-matter-threads-and-native-subagents.md](../../../notes/implemented/2026-11-29-v5-matter-threads-and-native-subagents.md)） ｜ 审查：user — 2026-11-29 实机连续交办 3 件事暴露串台问题，经生态与 `vendor/dsh` 深度调研后明确要求技术与 UI/UX 同步设计并由 `/goal` 全自主闭环交付 ｜ 可关闭：是
 
 **问题与期望结果：** V4 实机试用中，用户在主理人对话里连续嘱咐 3 件完全无关的事（家庭 Party + 收购公司 + 技术培训）后，暴露出当前「单席单长会话 + 异步结果全回流客厅」的 4 重结构性缺陷：① 3 份无关交付长文交错倾倒进同一条客厅对话流，人眼翻乱且后续追问上下文彻底串台；② 后台专席绑死单一永生根会话，导致同专席（如 `research`）两件无关任务硬生生串行排队 90 秒、312 事件上下文混杂；③ Lite-IFC 污点按 `sessionId` 记账，外联 Party 的 `web-tainted` 直接传染同会话机密级收购事务；④ 左栏容易被后台机器会话塞乱。本卡在**零改动 `vendor/dsh`、保留原生 `ui-sidebar` 与三档物理隔离、吃透 DSH 原生 `dsh-subagent(spawn+agentPreset)` / `ui-subagent` / `tool.call.toolview` / `ui-workspace` / `dsh-session-reference`** 的前提下，交付一套**技术上下文彻底干净、UI/UX 丝滑直觉的两层原生协同驾驶舱**：客厅接单分诊只出卡片不刷屏、每件重事各自独立原生根会话（一事一窗、独立污点域、办完一键归档）、后台专席走 DSH 原生 `spawn(agentPreset)` 隔离子代理（同专席跨事项真并行零堵车、左栏原生隐藏、页头随时右栏分栏透视）。
-**当前情况：** 研究专题 [261129-multi-matter-thread-isolation](../research/261129-multi-matter-thread-isolation/README.md) 已完成真机日志取证、`awesome-dsh-plugin/_digested/` 生态对照与 `vendor/dsh` 原生子系统源码实查并翻为 `已定性`；确认 `dsh-subagent`、`dsh-subagent-spawn-in-process`（`agentPreset: true`, `inheritsParentContext: false`, `depthLimit: true`, `agentOptions: true`）、`ui-subagent`、`ui-tool`（`tool.call.toolview`）与 `ui-reference` 全部已在 `dsh-base`/`dsh-web-app` 全局启用。本卡已完成 `V5-S1 → V5-S4` 四个垂直切片拆解与 12 条硬验收标准，随时可由 `/goal` 自主推进。
-**未决问题：** 无阻塞项；`V5-S1` 强制先跑 `spawn(agentPreset)` + `agent/created` 绑定 `seatId` + Lite-IFC 实证探针，验证通过再进入 `V5-S2/S3`。
-**下一步：** 等待用户确认或发 `/goal` 切出分支 `v5/matter-threads-and-subagents`，按 `V5-S1 → V5-S4` 依次交付并在 Light + Dark 双主题下复跑「同时交办 3 件无关事项」真机 LLM + CDP 终验与收口。
+**当前情况：** `V5-S1..V5-S4` 四个垂直切片已全量交付并满足全部 12 条验收标准（`AC-01..AC-12`）；研究专题 [261129-multi-matter-thread-isolation](../research/261129-multi-matter-thread-isolation/README.md) 已同步归档；决定笔记已落盘至 [2026-11-29-v5-matter-threads-and-native-subagents.md](../../../notes/implemented/2026-11-29-v5-matter-threads-and-native-subagents.md)。
+**未决问题：** 无。
+**下一步：** 已结案归档，后续由用户在实机日常使用中持续观察拆窗节奏与体验微调。
 
 ---
 
@@ -59,8 +59,8 @@ opened: 2026-11-29
 |---|---|---|---|---|
 | **V5-S1** | `cabinet-core` 事项域模型 + 原生 `spawn(agentPreset)` 子代理绑定探针 | 已完成 | `cabinet-core/src/roster/matters.ts` 新增 `MatterRecord` 与 `<cabinetHome>/shared/matters.json` 原子存取，`dispatches.ts` 扩展 `matterId`/`executionMode`/`childSessionId`；`packages/dsh-smart-assistant/package.json` 声明 `@deepseek-ai/dsh-subagent` peer/devDep；`cabinet-host` 新增 `bindSubagentSeat(childId, seatId, matterId)`、`commitMatter` 与冷重启恢复，允许受控专席子代理继承 `SOUL.md`/`MEMORY.md`/`cabinet_calc`/同步读围栏。实证：`pnpm check`（103/103 + 17/17 门禁）全绿 | `e76876b` |
 | **V5-S2** | 客厅分诊工具 `cabinet_open_matter` + 专事级 `cabinet_ask(spawn)` + 客厅静音回流 | 已完成 | `roster-bridge.ts` 新增 `openMatter`/`closeAndArchiveMatter` 与仅挂主理人/分话题（禁专事套娃）的 `cabinet_open_matter`（Clean Handoff 干净根会话）；`cabinet_ask` 升级经原生 `ctx.subagents.startActivation({ provider: 'spawn', delivery: 'caller', maxDepth: 1 })` 跨事项真并行、同事项 `(matterId, seatId)` 经 `sendMessage` 续聊、外部回执强制 `<untrusted_external_data>` 且仅污染父专事并保持客厅静音；新增 `GET /api/cabinet.state` `matters[]` 与 `POST /api/cabinet.matter`；更新 `cordis.patch.yml`、`decision-routing/SKILL.md`、`seeds/.../chief/SOUL.md` 与 `tsconfig.base.json`。实证：`pnpm check`（104/104 + 17/17 门禁）全绿 | `e4132a2` |
-| **V5-S3** | 配套 UI/UX：`tool.call.toolview` 事项跳转卡 + 左栏视觉层次 + 事项级视图与闭环 | 已完成 | 新增 `src/client/matter-cards.ts` 注册原生 `tool.call.toolview`（`cabinet_open_matter` 可点击 Grok-Bot 事项卡 + `cabinet_ask` 紧凑专席交接卡）；升级 `sidebar-slots.ts`（`首/事/话/专席` 图标语法、专事悬浮卡、行菜单 `✓ 结案沉淀并归档`、页头 `事 · 独立专事` 与 `← 回客厅`、Day-0 3 卡对齐 `MODE·DEEP`/`MATTER·MULTI`/`ROUTINE·RUN`）；升级 `session-views.ts`（专事级严格过滤 `进展与成果` + 客厅活跃专事总览板）、`ambient-dock.ts`（客厅专事交付/待确认轻脉冲 + 专事级过滤）、`composer-controls.ts`/`assistant-actions.ts`（专事内复用快答/深想/点将/`✦ 记住这条`）与 Light/Dark 双态样式；薄客户端 2,312 行，同步 Gate 7b 硬上限 `<= 2,500` 行。实证：`pnpm check`（105/105 + 17/17 门禁）全绿 | 待回填 |
-| **V5-S4** | 真实 LLM「3 件事并发」Light/Dark 双态 CDP 终验 + 文档/笔记/归档与发版收口 | 未开始 | 真实 DeepSeek LLM + 无头 Chrome CDP 在 Light/Dark 双主题完整重演「客厅一次嘱咐 3 件无关事项」全动线（3 张卡片、3 条独立左栏专事、两路调研真并行、`ui-subagent` 页头右栏分栏透视、无跨事污点传染、结案沉淀归档、`/routine` & `/goal` 实敲、`consoleProblems=0`、`exceptions=0`）；更新 `docs/` 架构与决策账本（`V5-D1..V5-D4`），沉淀 `notes/implemented/2026-11-29-v5-matter-threads-and-native-subagents.md`，归档本卡与研究题 `261129-multi-matter-thread-isolation`，跑通 `pnpm check && pnpm export-dist && pnpm release-smoke`，fast-forward 合入 `master` 并重启单实例 dev | — |
+| **V5-S3** | 配套 UI/UX：`tool.call.toolview` 事项跳转卡 + 左栏视觉层次 + 事项级视图与闭环 | 已完成 | 新增 `src/client/matter-cards.ts` 注册原生 `tool.call.toolview`（`cabinet_open_matter` 可点击 Grok-Bot 事项卡 + `cabinet_ask` 紧凑专席交接卡）；升级 `sidebar-slots.ts`（`首/事/话/专席` 图标语法、专事悬浮卡、行菜单 `✓ 结案沉淀并归档`、页头 `事 · 独立专事` 与 `← 回客厅`、Day-0 3 卡对齐 `MODE·DEEP`/`MATTER·MULTI`/`ROUTINE·RUN`）；升级 `session-views.ts`（专事级严格过滤 `进展与成果` + 客厅活跃专事总览板）、`ambient-dock.ts`（客厅专事交付/待确认轻脉冲 + 专事级过滤）、`composer-controls.ts`/`assistant-actions.ts`（专事内复用快答/深想/点将/`✦ 记住这条`）与 Light/Dark 双态样式；薄客户端 2,312 行，同步 Gate 7b 硬上限 `<= 2,500` 行。实证：`pnpm check`（105/105 + 17/17 门禁）全绿 | `d2473f8` |
+| **V5-S4** | 真实 LLM「3 件事并发」Light/Dark 双态 CDP 终验 + 文档/笔记/归档与发版收口 | 已完成 | 真实 DeepSeek LLM + 无头 Chrome CDP 在 Light（`#f8f9fb`）与 Obsidian Dark（`#09090b`）双主题完整重演「同时交办 3 件无关事项」：首轮立项 3 条独立专事、zstd 会话日志实证零跨事泄漏、两路 `research`（`07:29:11.888Z` vs `07:29:12.488Z`）+ 一路 `finance` 隔离 `spawn` 子代理真并行、3 张 `tool.call.toolview` 事项卡与专事 `1 个子智能体` 均实测可用、结案归档真归档、`/routine` 与 `/goal` 与 `dev-task` 零回归、`consoleProblems=0`、`exceptions=0`；补 `.dsha-view-wrap` 底部留白精调；同步 `docs/`、`notes/implemented/` 与双归档，`pnpm check && pnpm export-dist && pnpm release-smoke` 全绿 | 随本归档提交 |
 
 ---
 

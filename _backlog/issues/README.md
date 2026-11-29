@@ -6,7 +6,7 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
-| [261129-v5-matter-threads-and-native-subagents.md](261129-v5-matter-threads-and-native-subagents.md) | 待落地 | V5 多事项上下文隔离（客厅接单 → 一事一专事 + DSH 原生 `spawn(agentPreset)` 隔离专席子代理）与 `tool.call.toolview` 配套 UI/UX |
+| （当前无活跃卡） | — | V5 多事项隔离与原生子代理收口卡已归档至 [`_archive/settled_issues/`](../_archive/settled_issues/README.md) |
 
 ## 写一张卡
 

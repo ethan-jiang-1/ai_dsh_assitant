@@ -1,4 +1,4 @@
-# V4 系统架构总览（Grok Bot 双态驾驶舱 + DSH 原生协同 / Routines / Goal）
+# V5 系统架构总览（多事项隔离专事 + DSH 原生隔离专席子代理 + Grok Bot 双态驾驶舱）
 
 ## 一、物理分层（Q1）
 
@@ -10,9 +10,9 @@ packages/
 │   └── src/
 │       ├── safety/                # SafeBoundaryFs、branded paths、严格 JSON/YAML 解析、原子写
 │       ├── verify/                # DeliverableReader（:L14-L16）、算术/引用/备忘录核验、脏源追踪与只读文档提取
-│       ├── roster/                # 声明式名册与 primary 解析、乐观锁原子写、安全克隆、路径校验、6 步轮转、结构化 dispatches.json（steps[]/toPreset/taintProvenance）与 declarative routines.json
+│       ├── roster/                # 声明式名册与 primary 解析、乐观锁原子写、安全克隆、路径校验、6 步轮转、matters.json（独立专事与 specialistChildren）、结构化 dispatches.json（steps[]/matterId/executionMode/childSessionId）与 routines.json
 │       ├── brain/                 # 幂等种子（.cabinet-desk）、文件脑、中文 2-gram 召回、200 行守卫、来源分轨记忆提案与无工具巩固
-│       └── ifc/                   # 纯同步 checkHardGuard、动态 confidentialRead + 载荷检测 IFC、污点继承、5 条件 WriteApprover、侧文件审计与离线 cabinet_calc
+│       └── ifc/                   # 纯同步 checkHardGuard、动态 confidentialRead + 载荷检测 IFC、单事项污点隔离、5 条件 WriteApprover、侧文件审计与离线 cabinet_calc
 │
 └── dsh-smart-assistant/           # 对外唯一分发包名（0.2.0）；构建期 tsdown 内联 cabinet-core
     ├── cordis.patch.yml           # 通用 cabinet-host + Web 专有 cabinet-roster + 3 档物理预设（含 .cabinet-desk 隔离、cabinet-general 专属 dsh-goal、ui-chat standard/compact）
@@ -21,10 +21,10 @@ packages/
     ├── presets/assistant/skills/  # 高管通用英文策展技能（权威目录）
     ├── seeds/default-showcase/    # 开箱 4 席高管示范模板 + 3 条示范 Routines（幂等种子不覆盖用户修改）
     └── src/
-        ├── index.ts               # 通用宿主入口 cabinet-host（Web + Headless 皆可激活）
-        ├── roster.ts              # Web 专有入口 cabinet-roster（Headless overlay 显式禁用；含原生 ctx.commands `/routine` 注册）
+        ├── index.ts               # 通用宿主入口 cabinet-host（Web + Headless 皆可激活；含 pre-bound 子代理席位解析）
+        ├── roster.ts              # Web 专有入口 cabinet-roster（Headless overlay 显式禁用；含 cabinet_open_matter / spawn(agentPreset) cabinet_ask / `/routine`）
         ├── host/                  # 薄宿主适配（service / ifc-hooks / brain-hooks / verify-tool / roster-bridge / inbox-watcher / cabinet-routes）
-        └── client/                # 极薄原生槽位客户端（<= 2,200 行：Light/Dark ctx.theme.overrideTokens、中文品牌与 hero.brand.mark、记忆与日程/常规流程/画廊化我的幕僚、Handoff Rail 伴随视图、分段式快答/深想与点将、assistant-actions ✦ 记住这条、input.dock 上方浮条与右栏溯源阅读器）
+        └── client/                # 极薄原生槽位客户端（<= 2,500 行：Light/Dark ctx.theme.overrideTokens、tool.call.toolview 事项跳转卡与交接卡、左栏 首/事/话/专席 语法与结案归档、专事级隔离进展视图与客厅活跃专事总览板、记忆与日程/常规流程/画廊化我的幕僚、input.dock 上方浮条与右栏溯源阅读器）
 ```
 
 **发包自闭契约**：
