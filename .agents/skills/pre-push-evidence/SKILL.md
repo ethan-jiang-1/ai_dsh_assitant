@@ -9,7 +9,7 @@ whenToUse: Choosing what to run before a commit or handover; deciding whether a 
 "Run everything" is not a plan when one of the commands silently proves nothing for your change
 (and a build-dependent test can pass against a stale artifact).
 
-The routing table — change surface → minimal evidence command — lives in
+The testing & eval constitution and change-surface routing table live in
 [docs/testing.md](../../../docs/testing.md) (one fact, one home). Read it there; this skill owns
 the judgment rules the table cannot carry.
 
@@ -19,10 +19,19 @@ harness commands. This skill selects this repo's commands.
 
 ## Rules that keep the evidence honest
 
-- **Name the lane by its test root.** This repo has two Vitest lanes: `spec` (`pnpm test:spec`,
-  covering `tests/core/`, `tests/host/`, `tests/client/`, `tests/composition/`) and `checks`
-  (`pnpm test:checks`, covering `tests/checks/`). `pnpm test` runs `pnpm build` first and then both
-  lanes.
+- **Prefer `vendor/dsh` native testkits over hand-rolled fakes.** For host loops, session replay,
+  fault injection, snapshots, and client slots, leverage `@deepseek-ai/dsh-agent-loop-testkit`,
+  `dsh-llm-replay`, `dsh-llm-mock-server`, `dsh-session-snapshot`, `dsh-client-test-runtime`, and
+  `dsh-remote-mock` (in devDependencies only; never touch `vendor/dsh/`). Mock only the expensive
+  or nondeterministic boundary (LLM, network, clock); keep everything downstream real.
+- **Verify the world, not self-reports or single-run averages.** Assert real disk state (and that
+  untouched files stay untouched — `Mb == 0`) rather than only checking UI confirmation banners or
+  assistant prose. For model-behavior claims, never rely on `n=1` or aggregate averages alone;
+  require `repeat >= 3`, no-cache isolation, `pass^k`, and per-case regression checks.
+- **Name the lane by its test root.** This repo has three Vitest lanes: `spec` (`pnpm test:spec`,
+  covering `tests/core/`, `tests/host/`, `tests/client/`, `tests/composition/`), `e2e`
+  (`pnpm test:e2e`, covering bare-Node `*.e2e.mjs`), and `checks` (`pnpm test:checks`, covering
+  `tests/checks/`). `pnpm test` runs `pnpm build` first and then all three lanes.
 - **Browser rendering is not proven by unit tests alone.** `tests/client/*.spec.ts` exercises the
   slot registrations, Cabinet panel, and `SourceLinkedReader` in Vitest, which is fast and repeatable
   but does not render the live DSH bundle. When changing browser layout, routes, or client slots,

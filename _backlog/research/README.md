@@ -78,7 +78,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| （当前无活跃研究题） | — | — | 全部已定性研究题均已归档至 [`_archive/research/`](../_archive/research/README.md) |
+| [261129 测试资产、Harness 与 Agent 评测架构](261129-testing-harness-and-agent-eval-architecture/README.md) | 结合 `RE-01..RE-04` 与 `vendor/dsh` 原生能力整理四平面测试资产、闭环回放与生产级 Agent 行为评测 | [261129-testing-harness-and-agent-eval-engineering.md](../issues/261129-testing-harness-and-agent-eval-engineering.md) · [docs/testing.md](../../docs/testing.md) | 2 份（方法论与盲区审计、`vendor/dsh` 原生测试/回放/评测全盘点） |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

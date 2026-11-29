@@ -9,7 +9,7 @@
 | [architecture.md](architecture.md) | V2 `Option 5 + 3` 物理分层、组合树、构建与运行面边界 |
 | [decisions.md](decisions.md) | V2 架构决策账本（`V2-D1..V2-D7`） |
 | [policy.md](policy.md) | V2 精兵机械门禁清单与 DSH 流程对齐表 |
-| [testing.md](testing.md) | 测试分层（`core` / `host` / `client` / `composition` / `checks`）与最小可信证据地图 |
+| [testing.md](testing.md) | 测试、Harness 与 Agent 评测宪法（五条铁律、四平面分工、测试车道与最小可信证据地图） |
 | [AGENTS.md](AGENTS.md) | `docs/` 写作规范与目录边界 |
 
 ## 二、4 份薄合同（`contracts/`）

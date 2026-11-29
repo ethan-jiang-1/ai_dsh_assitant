@@ -6,7 +6,7 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
-| （当前无活跃卡） | — | V5 多事项隔离与原生子代理收口卡已归档至 [`_archive/settled_issues/`](../_archive/settled_issues/README.md) |
+| [261129 测试资产重构、DSH-First 闭环回放与 Agent 评测体系](261129-testing-harness-and-agent-eval-engineering.md) | 待落地 | 基于 `RE-01..RE-04` 宪法与 `vendor/dsh` 原生测试/回放/快照/SDK 底座，分 5 切片（`TE-S1..TE-S5`）建齐四平面测试与 Opt-in 生产 Agent 评测闭环（Goal-Driven） |
 
 ## 写一张卡
 
