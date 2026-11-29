@@ -1,4 +1,4 @@
-# V3 系统架构总览（前台唯一个人代理 + 后台隔离幕僚室）
+# V4 系统架构总览（Grok Bot 双态驾驶舱 + DSH 原生协同 / Routines / Goal）
 
 ## 一、物理分层（Q1）
 
@@ -10,21 +10,21 @@ packages/
 │   └── src/
 │       ├── safety/                # SafeBoundaryFs、branded paths、严格 JSON/YAML 解析、原子写
 │       ├── verify/                # DeliverableReader（:L14-L16）、算术/引用/备忘录核验、脏源追踪与只读文档提取
-│       ├── roster/                # 声明式名册与 primary 解析、乐观锁原子写、安全克隆、路径校验、6 步轮转、dispatches.json 持久化
+│       ├── roster/                # 声明式名册与 primary 解析、乐观锁原子写、安全克隆、路径校验、6 步轮转、结构化 dispatches.json（steps[]/toPreset/taintProvenance）与 declarative routines.json
 │       ├── brain/                 # 幂等种子（.cabinet-desk）、文件脑、中文 2-gram 召回、200 行守卫、来源分轨记忆提案与无工具巩固
 │       └── ifc/                   # 纯同步 checkHardGuard、动态 confidentialRead + 载荷检测 IFC、污点继承、5 条件 WriteApprover、侧文件审计与离线 cabinet_calc
 │
 └── dsh-smart-assistant/           # 对外唯一分发包名（0.2.0）；构建期 tsdown 内联 cabinet-core
-    ├── cordis.patch.yml           # 通用 cabinet-host + Web 专有 cabinet-roster + 3 档物理预设（含 .cabinet-desk 隔离）
+    ├── cordis.patch.yml           # 通用 cabinet-host + Web 专有 cabinet-roster + 3 档物理预设（含 .cabinet-desk 隔离、cabinet-general 专属 dsh-goal、ui-chat standard/compact）
     ├── tsdown.node.config.ts      # Node ESM + .d.ts 内联 cabinet-core（dts.resolve）
     ├── tsdown.config.ts           # Browser classic-script IIFE（lib/client/index.js）
     ├── presets/assistant/skills/  # 高管通用英文策展技能（权威目录）
-    ├── seeds/default-showcase/    # 开箱 4 席高管示范模板（首席标 primary: true，幂等种子不覆盖用户修改）
+    ├── seeds/default-showcase/    # 开箱 4 席高管示范模板 + 3 条示范 Routines（幂等种子不覆盖用户修改）
     └── src/
         ├── index.ts               # 通用宿主入口 cabinet-host（Web + Headless 皆可激活）
-        ├── roster.ts              # Web 专有入口 cabinet-roster（Headless overlay 显式禁用）
+        ├── roster.ts              # Web 专有入口 cabinet-roster（Headless overlay 显式禁用；含原生 ctx.commands `/routine` 注册）
         ├── host/                  # 薄宿主适配（service / ifc-hooks / brain-hooks / verify-tool / roster-bridge / inbox-watcher / cabinet-routes）
-        └── client/                # 极薄原生槽位客户端（<= 1,800 行：中文品牌与回家锚点、记忆与日程/我的幕僚、conversation.view 双伴随 Tab、input.left 深度与点将胶囊、ambient-dock 与右栏溯源阅读器）
+        └── client/                # 极薄原生槽位客户端（<= 2,200 行：Light/Dark ctx.theme.overrideTokens、中文品牌与 hero.brand.mark、记忆与日程/常规流程/画廊化我的幕僚、Handoff Rail 伴随视图、分段式快答/深想与点将、assistant-actions ✦ 记住这条、input.dock 上方浮条与右栏溯源阅读器）
 ```
 
 **发包自闭契约**：
@@ -41,9 +41,9 @@ packages/
    - `cabinet-host`（裸包名 `dsh-smart-assistant`，同时承载浏览器客户端半场）：Web 与 Headless 均独立激活；
    - `cabinet-roster`（`dsh-smart-assistant/roster`）：依赖 `sessionController` / `workspaceRegistry` / `schedule`（并按 `connection` 挂载认证 `/api/cabinet.*` 路由），仅 Web 激活，由 [`tools/dev/overlays/profile-patch-headless.yml`](../tools/dev/overlays/profile-patch-headless.yml) 显式 `disabled: true`。
 2. **三档物理能力预设**（详规见 [contracts/presets.md](contracts/presets.md)）：
-   - `cabinet-general`（默认）：综合协调，具备 `tool-fs`、`tool-fs-search`、`tool-schedule`、`tool-ask-user`、`tool-todo`、`tool-present` 及宿主注入的 `session_recall` / `cabinet_ask`（仅 `canDispatch: true`）；
-   - `cabinet-external`：外部调研，具备 `tool-web` 与只读 `read_document`，**物理无 `tool-bash`/`tool-pwsh`/`tool-session-query`**；
-   - `cabinet-sealed`：内密核算，**物理无 `tool-web`/浏览器/通用 Shell**，配离线 `node:vm` `cabinet_calc` 与 `read_document` / `verify_deliverable`。
+   - `cabinet-general`（默认）：综合协调，具备 `tool-fs`、`tool-fs-search`、`tool-schedule`、`command-goal`、`tool-goal`、`tool-ask-user`、`tool-todo`、`tool-present` 及宿主注入的 `session_recall` / `cabinet_ask`（仅 `canDispatch: true`）；
+   - `cabinet-external`：外部调研，具备 `tool-web` 与只读 `read_document`，**物理无 `tool-bash`/`tool-pwsh`/`tool-session-query`/`tool-goal`/`command-goal`/`tool-schedule`**；
+   - `cabinet-sealed`：内密核算，**物理无 `tool-web`/浏览器/通用 Shell/`tool-goal`/`command-goal`/`tool-schedule`**，配离线 `node:vm` `cabinet_calc` 与 `read_document` / `verify_deliverable`。
 3. **放还原生界面**：绝不禁用原生 `ui-sidebar`（Gate 3 硬守）；每席对应 1 个原生 DSH 根会话，保留原生未读蓝点、待审批橙点、定时时钟标与全文检索。
 
 ## 三、外部依赖边界

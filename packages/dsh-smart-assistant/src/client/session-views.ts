@@ -85,7 +85,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
               ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
                 ce('div', { className: 'dsha-cab-row' },
                   ce('strong', undefined, `${d.toDisplayName} · ${d.title}`),
-                  ce('span', { className: 'dsha-cab-tag' }, tierTag(d.toPreset)),
+                  ce('span', { className: 'dsha-cab-tag' }, tierTag(d.toPreset ?? state.manifest.seats.find(s => s.id === d.toSeatId)?.preset)),
                   d.taintProvenance === 'web-tainted' ? ce('span', { className: 'dsha-cab-tag warn' }, tr('🌐 外部来源', '🌐 Web', lang)) : null),
                 ce('span', { className: `dsha-cab-tag ${d.status === 'waiting_approval' || d.status === 'interrupted' ? 'warn' : 'ok'}` },
                   d.status === 'waiting_approval' ? tr('待你确认', 'Needs approval', lang)

@@ -2297,4 +2297,65 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(panelSelected).toBeNull()
     m.unmount()
   })
+
+  it('V4-S4: renders gallery cards (no rev badge, 1 primary CTA + ⋯ overflow menu), live running pulse in sidebar, and 1v1 isolation boundary banner', async () => {
+    const store = new CabinetClientStore(async () => Response.json({
+      ok: true,
+      dataDir: '/tmp/cabinet',
+      deskDir: '/tmp/desk',
+      primarySeatId: 'advisor-alpha',
+      manifest: {
+        schemaVersion: 1,
+        revision: 7,
+        deskDir: '/tmp/desk',
+        seats: [
+          { id: 'advisor-alpha', displayName: '私人主理人', roleSummary: '前台统筹', preset: 'cabinet-general', clearance: 'confidential', canDispatch: true, canConsult: ['advisor-beta'], authorizedDirs: [], skills: [], badge: '首', color: '#0284c7', primary: true, currentSessionId: 'sess-alpha' },
+          { id: 'advisor-beta', displayName: '财务官', roleSummary: '离线核数', preset: 'cabinet-sealed', clearance: 'confidential', canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '财', color: '#059669', currentSessionId: 'sess-beta' },
+        ],
+      },
+      conflicts: [],
+      auditTail: [],
+      deliverables: [],
+      schedulesBySeat: {},
+      activeDispatches: [{ dispatchId: 'd1', fromSeatId: 'advisor-alpha', fromSessionId: 'sess-alpha', toSeatId: 'advisor-beta', toDisplayName: '财务官', title: '核毛利', status: 'running', queuedAt: '2026-11-29T10:00:00Z' }],
+      recentDispatches: [],
+      memoryProposals: [],
+      inboxArrivals: [],
+      routines: [],
+    }))
+    await store.refresh()
+
+    const reg = new Map<string, (props: never) => unknown>()
+    const ctx: ClientContext = {
+      root: {},
+      effect: (fn) => fn(),
+      slots: {
+        inject: (_name, fn) => fn(),
+        register: (decl, comp) => { reg.set(`${decl.name}:${String(decl.id ?? decl.key ?? 'single')}`, comp); return () => {} },
+      },
+    }
+    registerCabinetPanel(ctx, store)
+    registerSidebarSlots(ctx, store)
+
+    const Panel = reg.get(`main:${CABINET_PANEL_ID}`) as () => React.ReactElement
+    const mPanel = mount(React.createElement(Panel))
+    expect(mPanel.el.textContent).not.toContain('rev 7')
+    const betaCard = mPanel.el.querySelector('[data-testid="dsha-seat-card-advisor-beta"]')!
+    expect(betaCard.textContent).toContain('SEALED · 物理断网')
+    expect(betaCard.textContent).toContain('● 执行中')
+    const more = betaCard.querySelector('[data-testid="dsha-seat-more-advisor-beta"]') as HTMLDetailsElement
+    expect(more).not.toBeNull()
+    expect(more.open).toBe(false)
+    mPanel.unmount()
+
+    const Leading = reg.get('sidebar.session.row.leading:dsh-smart-assistant.seat-leading') as (p: { sessionId: string }) => React.ReactElement
+    const mLead = mount(React.createElement(Leading, { sessionId: 'sess-beta' }))
+    expect(mLead.el.querySelector('[data-testid="dsha-seat-leading-advisor-beta"]')?.getAttribute('data-status')).toBe('running')
+    mLead.unmount()
+
+    const Hero = reg.get('conversation.hero.options:dsh-smart-assistant.hero-seat') as (p: { sessionId: string }) => React.ReactElement
+    const mHero = mount(React.createElement(Hero, { sessionId: 'sess-beta' }))
+    expect(mHero.el.querySelector('[data-testid="dsha-specialist-boundary"]')?.textContent).toContain('物理断网核算区')
+    mHero.unmount()
+  })
 })

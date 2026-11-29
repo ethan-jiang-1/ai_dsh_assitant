@@ -1,6 +1,6 @@
-# 架构决策账本（V2–V3）
+# 架构决策账本（V2–V4）
 
-> 现行有效架构决策索引（`V2-D1..V2-D7` + `V3-D1..V3-D5`）；被否决的早期架构路线与防复犯教训见 [notes/rejected/2026-11-27-v1-pivot.md](../notes/rejected/2026-11-27-v1-pivot.md)。
+> 现行有效架构决策索引（`V2-D1..V2-D7` + `V3-D1..V3-D5` + `V3.5-D1..V3.5-D4` + `V4-D1..V4-D4`）；被否决的早期架构路线与防复犯教训见 [notes/rejected/2026-11-27-v1-pivot.md](../notes/rejected/2026-11-27-v1-pivot.md)。
 
 | ID | 一句话决定 | 归属 |
 |---|---|---|
@@ -20,3 +20,7 @@
 | **V3.5-D2** | 同源主理人分话题（`primary-topic`）：`<deskDir>` 下新建的 `cabinet-general` 根会话自动共享声明式 `primary` 记忆、`remember_preference` 与 `cabinet_ask`；非 desk 外部匿名会话定性为 `ephemeral` 并硬防冒充与越界翻源码 | [2026-11-29-ordinary-user-ux-shell-redesign.md](../notes/implemented/2026-11-29-ordinary-user-ux-shell-redesign.md) · [architecture.md](architecture.md) |
 | **V3.5-D3** | 伴随 Tab 与显性发送前微调：`conversation.view` 注册 `进展与成果` + `TA 记得的`（含冲突 1 键裁决与专席白话边界）；`conversation.input.left` 注册 `快答 / 深想` + 动态 `🤝 请幕僚 ▾`，经 `/api/cabinet.turn-intent` 诚实解除 `low` 压制并每轮单次注入拆解指引 | [2026-11-29-ordinary-user-ux-shell-redesign.md](../notes/implemented/2026-11-29-ordinary-user-ux-shell-redesign.md) · [contracts/product.md](contracts/product.md) |
 | **V3.5-D4** | 左栏全局资产人话重组与启动器止漏：拆出 `记忆与日程` 卡片面板与聚焦编成的 `我的幕僚`（搬家折入高级区、红点单一归属）；修复 `tools/dev/start.sh` 新起前先收旧实例杜绝 `session.lock` 抢锁；薄客户端预算调至 `<= 1,800` 行 | [2026-11-29-ordinary-user-ux-shell-redesign.md](../notes/implemented/2026-11-29-ordinary-user-ux-shell-redesign.md) · [policy.md](policy.md) |
+| **V4-D1** | Grok Bot 明/暗双态原生换肤与对话减噪：通过 DSH 原生 `ctx.theme.overrideTokens('dsh-smart-assistant', ...)` 交付高对比浅色昼境（`#f8f9fb`/`#0284c7`）与黑曜石夜境（`#09090b`/`#38bdf8`）；`ui-chat` 设为 `standard`/`compact`；`ambient-dock` 迁升至原生 `conversation.input.dock`；`conversation.hero.brand.mark` 替换蓝鲸并升级 3 张起手卡 | [2026-11-29-v4-grokbot-ux-and-native-routines.md](../notes/implemented/2026-11-29-v4-grokbot-ux-and-native-routines.md) · [contracts/product.md](contracts/product.md) |
+| **V4-D2** | 结构化协同交接轨（Handoff Rail）+ 句尾一键记忆 + 分段输入栏：`DispatchRecord` 扩展 `steps[]`/`toPreset`/`taintProvenance`/`deliverableDir`；接入原生 `conversation.chat.assistant-actions` + `POST /api/cabinet.pin-memory`（`✦ 记住这条` → 上方确认条真落盘）；`composer-controls` 升级显式分段式 `⚡ 快答 \| 🧠 深想` + `🤝 请 <专席> [档位]` | [2026-11-29-v4-grokbot-ux-and-native-routines.md](../notes/implemented/2026-11-29-v4-grokbot-ux-and-native-routines.md) · [architecture.md](architecture.md) |
+| **V4-D3** | 零造轮子 Routines 常规流程 + 原生 `dsh-goal`：`cabinet-core` 新增声明式 `routines.json`（零示范硬编码，定时项默认 opt-in 防首日静默消耗），`cabinet-roster` 直连原生 `ctx.schedule` / `DeskInboxWatcher` / `ctx.commands`（`/routine`）与 `POST /api/cabinet.routine`；`preset-cabinet-general` 唯一档位接入 `command-goal` + `tool-goal`（Gate 4 机械禁止外联/断网档） | [2026-11-29-v4-grokbot-ux-and-native-routines.md](../notes/implemented/2026-11-29-v4-grokbot-ux-and-native-routines.md) · [policy.md](policy.md) |
+| **V4-D4** | 实体优先幕僚画廊与客户端预算封顶：`我的幕僚` 去掉 `rev N` 与 5 按钮 CRUD，收敛为唯一主按钮 + `⋯` 更多菜单，原档/审计/搬家折入底栏高级区；左栏专席行显示运行脉动灯，1v1 专席展示隔离边界横幅；共享 `chrome/cards.ts` 去重后薄客户端预算封顶 `<= 2,200` 行（实测 2,018 行） | [2026-11-29-v4-grokbot-ux-and-native-routines.md](../notes/implemented/2026-11-29-v4-grokbot-ux-and-native-routines.md) · [policy.md](policy.md) |

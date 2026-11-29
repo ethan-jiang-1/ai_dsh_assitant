@@ -1,16 +1,16 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-11-29
 ---
 
 # 收口卡：V4 Grok Bot 风格明/暗双态 UX 与 DSH 原生协同 / Routines 引擎落地
 
-> 立卡：2026-11-29 ｜ 状态：待落地 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：implemented ｜ 审查：user — 2026-11-29 已实审 3 份 HTML 原型并拍板采用原型 C（Grok Bot 味明/暗双态 + DSH 原生机制） ｜ 可关闭：否
+> 立卡：2026-11-29 ｜ 状态：已结 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：[2026-11-29-v4-grokbot-ux-and-native-routines.md](../../../notes/implemented/2026-11-29-v4-grokbot-ux-and-native-routines.md) ｜ 审查：user + agent — 2026-11-29 用户拍板原型 C 明/暗双态口径并授权 `/goal` 全量交付，已完成 `V4-S1..V4-S4` 及 Light+Dark 真机 LLM + CDP 逐屏审图终验 ｜ 可关闭：是
 
 **问题与期望结果：** V3.5 已清掉工程师壳子并跑通普通用户基础动线，但对照 2026 代常驻 Personal Agent（Meta Muse / OpenAI Dots / xAI Grok Bot）仍有明显体感差距：全局仍是冷白通用工具底色且底栏露出 `tok/s` 与工具流噪音；后台委派只有静态“进行中”而看不到幕僚长 → 专席的结构化协同交接轨；原生 `ctx.schedule` / `dsh-skill` / `DeskInboxWatcher` 各自孤立，未沉淀为普通人一键可开关、可试跑的 **Routines 常规流程**；`我的幕僚` 仍保留 5 按钮 CRUD 后台排布。本卡在**零改动 `vendor/dsh`、保留原生 `ui-sidebar` 与物理三档隔离、充分复用 DSH 官方基线闭包原生能力**的前提下，交付一套 **Grok Bot 风格明/暗双态同等精致的桌面私人幕僚驾驶舱**（含全局明暗主题换肤、对话流减噪与上方漂浮托盘、结构化协同交接轨 + 回复句尾 `✦ 记住这条`、基于 DSH 原生能力构建的 Routines 常规流程 + 原生 `dsh-goal` 持久目标、以及画廊化瘦身的幕僚面板）。
-**当前情况：** 研究专题 [261129-v4-companion-ux-aesthetic](../research/261129-v4-companion-ux-aesthetic/README.md) 已完成三家深度拆解、DSH 基线闭包实查与 3 份可交互 HTML 原型验证并翻为 `已定性`；用户已明确拍板采用 **原型 C（[proto-c-xai-grokbot.html](../research/261129-v4-companion-ux-aesthetic/proto-c-xai-grokbot.html)）UI/UX 与底层协同/Routines 机制**，且明确要求**明/暗双套主题同等打磨**并充分利用 DSH 原生能力。本卡已完成全部切片拆解与 12 条硬验收标准，随时可由 `/goal` 自主推进。
-**未决问题：** 无阻塞项；执行期若遇薄客户端代码量逼近门禁预算，先做公共卡片/样式原语抽离去重（复用 `session-views` / `memory-hub-panel` / `cabinet-panel` 共享渲染模块），若确需调整 Gate 7b 预算则同步更新契约并严守模块化约束。
-**下一步：** 等待用户授权或发 `/goal` 切出分支 `v4/grokbot-ux-and-routines`，依次完成 `V4-S1 → V4-S4` 四个垂直切片并通过明/暗双态真实 LLM + 无头 Chrome CDP 验收与收口。
+**当前情况：** `V4-S1 → V4-S4` 四个垂直切片已全量交付，全部 12 条 AC（`AC-01..AC-12`）均经单测、17 项机械门禁、真实 DeepSeek LLM + Light/Dark 双主题无头 Chrome CDP 逐屏审图（`consoleProblems=0`、`exceptions=0`）与 `pnpm export-dist` / `pnpm release-smoke` 实证通过；决定笔记已落盘 [notes/implemented/2026-11-29-v4-grokbot-ux-and-native-routines.md](../../../notes/implemented/2026-11-29-v4-grokbot-ux-and-native-routines.md)。
+**未决问题：** 无。
+**下一步：** 已结案归档并合入 `master`。
 
 ---
 
@@ -62,7 +62,7 @@ opened: 2026-11-29
 | **V4-S1** | Grok Bot 明/暗双态主题 + 对话减噪 + 上方漂浮托盘 + 开屏重塑 | **已完成** | 抽离共享 UI 原语 `chrome/cards.ts`；接入原生 `ctx.theme.overrideTokens('dsh-smart-assistant', GROK_BOT_DSW_TOKENS)` 交付 Light(`#f8f9fb`/`#0284c7`) + Dark(`#09090b`/`#38bdf8`) 双态主题；`cordis.patch.yml` 将 `ui-chat` 调为 `transcriptView: standard` + `performanceUsage: compact` 并更新 `docs/contracts/product.md`；`ambient-dock` 迁升至原生 `conversation.input.dock`；`brand-and-home.ts` 注册 `conversation.hero.brand.mark` 替换蓝鲸，`sidebar-slots.ts` 升级 3 张 Grok-Bot 起手卡。**实测证据**：`src/client/**/*.ts` 1,767 / 1,800 行；`pnpm check` 17 套件 97/97 + 17/17 门禁全绿；`pnpm start --fresh` preflight 绿（64 entries）；Light/Dark 双态 CDP 逐屏审图确认 `isDark=true` / `bgBase=#09090b` / `brandPrimary=#38bdf8`、`consoleProblems=0`、`exceptions=0` | `V4-S1`（已提交） |
 | **V4-S2** | 幕僚长 → 专席结构化协同交接轨（Handoff Rail）+ 回复一键记忆 + 分段输入栏 | **已完成** | `cabinet-core/src/roster/dispatches.ts` 扩展 `DispatchStep` / `toPreset` / `taintProvenance` / `deliverableDir` 与 `appendDispatchStep`；`roster-bridge.ts` 全节点回填交接步骤与交付物路径；`cabinet-routes.ts` 暴露 `recentDispatches` 并新增认证端点 `POST /api/cabinet.pin-memory`；客户端新增 `assistant-actions.ts` 接入原生 `conversation.chat.assistant-actions`（`✦ 记住这条`）、升级 `composer-controls.ts` 为显式分段式 `⚡ 快答 \| 🧠 深想` + `🤝 请 <专席> [断网/外联/协调]`、`session-views.ts` 呈现结构化 Handoff Rail（`SEALED/EXT/COORD` + `🌐 外部来源` + 1 键右栏溯源）；按红线 #7 同步调整 Gate 7b 薄客户端预算至 `<= 2,200` 行。**实测证据**：`src/client/**/*.ts` 1,852 / 2,200 行；`pnpm check` 17 套件 98/98 + 17/17 门禁全绿（真机 LLM 点将与 `✦ 记住这条` 随全路径 CDP 联验） | `V4-S2`（已提交） |
 | **V4-S3** | DSH 原生 Routines 常规流程引擎 + 原生 `dsh-goal` 持久目标接入 | **已完成** | `cabinet-core/src/roster/routines.ts` 新增纯核声明式 `RoutineSpec` 模型与原子存储（零硬编码示范席位，`seeds/default-showcase/shared/routines.json` 提供 3 条示范流程，定时类默认 opt-in 防首日静默消耗）；`roster-bridge.ts` 接入 `syncRoutineSchedules`（直连原生 `ctx.schedule`）、`toggleRoutine`、`runRoutineNow`（懒唤醒目标专席并隔离执行）及收件箱 Routine 联动；`roster.ts` 经原生 `ctx.commands` 注册 `/routine` 命令；`cabinet-routes.ts` 暴露 `routines[]` 与 `POST /api/cabinet.routine`；`cordis.patch.yml` 在 `preset-cabinet-general` 唯一档位接入原生 `command-goal` + `tool-goal`（Gate 4 同步机械禁止外联/断网档引入 `tool-goal`/`command-goal`/`tool-schedule`）；客户端新增 `src/client/routines-panel.ts`（`sidebar.panellist` order 4 常规流程面板，支持开关与 `▶ 立即试跑`）。**实测证据**：`src/client/**/*.ts` 1,985 / 2,200 行；`pnpm check` 17 套件 100/100 + 17/17 门禁全绿；`pnpm dsh --profile dev-task --dump-config` 确认 `command-goal`/`tool-goal` 仅挂 `preset-cabinet-general` 且 headless 组合零报错（真机 `▶ 立即试跑` 随 V4-S4 全路径 CDP 联验） | `V4-S3`（已提交） |
-| **V4-S4** | 实体优先左栏体验 + `我的幕僚` 画廊化瘦身 + Light/Dark 双态全路径 CDP 终验与收口 | 未开始 | 升级左栏专席行（状态灯 `READY / RUN` + 清晰隔离签）与 `我的幕僚` 画廊卡片（去 `rev N` 与 5 按钮 CRUD 排布，收敛为唯一主按钮 + `⋯` 更多菜单，把工作台搬家/原档/审计统一折入“高级设置与审计”）；跑通全新隔离 Day-0 **Light + Dark 双态全路径 CDP + 真实 LLM** 逐屏审图；更新 `docs/` 契约并沉淀 `notes/implemented/2026-11-29-v4-grokbot-ux-and-native-routines.md`；归档本卡与关联研究专题，`pnpm check`、`pnpm export-dist`、`pnpm release-smoke` 全绿并重启单实例 dev | — |
+| **V4-S4** | 实体优先左栏体验 + `我的幕僚` 画廊化瘦身 + Light/Dark 双态全路径 CDP 终验与收口 | **已完成** | `cabinet-panel.ts` 去除 `rev N` 与每卡 5 按钮 CRUD，收敛为唯一主按钮 + `⋯` 更多菜单（`<details>`），工作台搬家/原始档案/审计流水统一折入底部折叠区；`sidebar-slots.ts` 新增运行中脉动灯与 1v1 专席隔离边界横幅；`session-views.ts` 兼容历史派单档位回显。**实测证据**：`src/client/**/*.ts` 2,018 / 2,200 行；`pnpm check` 17 套件 101/101 + 17/17 门禁全绿；真实 DeepSeek LLM + Light/Dark 双态无头 Chrome CDP 11 张逐屏审图实证（`v4-01..v4-11.png`：`isDark` false/true 双色阶生效、`⚡ 快答 ↔ 🧠 深想`、`✦ 记住这条` → `input.dock` 确认真落盘 `USER.md`、`财务与数据官 [断网]` 4 步 Handoff Rail + `cabinet_calc` 420 万/35.00%、`常规流程` 开关同步 `ctx.schedule` + `▶ 立即试跑`、`我的幕僚` `⋯` 菜单展开、`dsha-hero-brand-mark`、`consoleProblems=0`、`exceptions=0`）；已沉淀决定笔记并完成 `pnpm export-dist` + `pnpm release-smoke` 终验 | `V4-S4`（已提交） |
 
 ---
 

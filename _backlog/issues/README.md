@@ -6,7 +6,7 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
-| [261129-v4-grokbot-ux-and-native-routines.md](261129-v4-grokbot-ux-and-native-routines.md) | 待落地 | V4 Grok Bot 风格明/暗双态 UX 与 DSH 原生协同交接轨 / Routines / Goal 引擎落地 |
+| （空） | — | 当前无活跃收口卡；已结案见 [_archive/settled_issues](../_archive/settled_issues/README.md) |
 
 ## 写一张卡
 

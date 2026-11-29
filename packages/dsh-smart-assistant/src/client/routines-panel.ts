@@ -50,9 +50,9 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
     }
 
     return ce('div', { className: 'dsha-cab', 'data-testid': 'dsha-routines-panel' },
-      ce('div', { className: 'dsha-cab-hd' },
+      ce('div', { className: 'dsha-cab-top' },
         ce('div', undefined,
-          ce('h2', undefined, tr('Routines 常规流程', 'Routines', lang)),
+          ce('strong', { style: { fontSize: '16px' } }, tr('Routines 常规流程', 'Routines', lang)),
           ce('span', { className: 'dsha-cab-sub' }, tr('直连 DSH 原生定时日程、桌台收件箱与 /routine 命令，一键开关或立即试跑。', 'Backed by native DSH schedules, desk inbox watcher, and /routine slash command.', lang))),
         primary?.currentSessionId ? ce('button', {
           type: 'button', className: 'dsha-reader-btn', 'data-testid': 'dsha-routines-back-primary',

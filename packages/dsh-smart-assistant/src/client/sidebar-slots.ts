@@ -25,10 +25,11 @@ export function createSeatLeading(store: CabinetClientStore): (props: { readonly
       }, tr('话', 'T', lang))
     }
     const off = seat.disabled === true, rot = state.rotatingSeatId === seat.id
+    const running = (state.activeDispatches ?? []).some(d => d.toSeatId === seat.id && (d.status === 'queued' || d.status === 'running'))
     return ce('span', {
-      className: 'dsha-seat-dot', 'data-testid': `dsha-seat-leading-${seat.id}`, ...(rot ? { 'data-rotating': 'true', 'aria-busy': true } : {}),
+      className: `dsha-seat-dot${running ? ' running' : ''}`, 'data-testid': `dsha-seat-leading-${seat.id}`, ...(rot ? { 'data-rotating': 'true', 'aria-busy': true } : {}), ...(running ? { 'data-status': 'running' } : {}),
       style: { background: seat.color || 'var(--dsha-accent)', ...(off ? { opacity: 0.4, filter: 'grayscale(1)' } : {}) },
-      title: rot ? tr(`${seat.displayName}（开启新篇章中…）`, `${seat.displayName} (Rotating…)`, lang) : (off ? tr(`${seat.displayName}（已停用）`, `${seat.displayName} (Disabled)`, lang) : seat.displayName),
+      title: rot ? tr(`${seat.displayName}（开启新篇章中…）`, `${seat.displayName} (Rotating…)`, lang) : (off ? tr(`${seat.displayName}（已停用）`, `${seat.displayName} (Disabled)`, lang) : running ? tr(`${seat.displayName}（后台协同执行中…）`, `${seat.displayName} (Running handoff…)`, lang) : seat.displayName),
     }, rot ? '…' : seatBadge(seat.badge, seat.displayName))
   }
 }
@@ -38,9 +39,11 @@ export function createSeatHover(store: CabinetClientStore): (props: { readonly s
     const lang = useProductLang(), state = useCabinetState(store), seat = findSeatBySession(state, sessionId)
     if (seat === undefined) return null
     const nextSched = state.schedulesBySeat[seat.id]?.[0]
+    const running = (state.activeDispatches ?? []).some(d => d.toSeatId === seat.id && (d.status === 'queued' || d.status === 'running'))
     return ce('div', { className: 'dsha-seat-hover', 'data-testid': `dsha-seat-hover-${seat.id}` },
       ce('div', { className: 'dsha-cab-row' },
         ce('span', { className: 'dsha-cab-tag' }, tierLabel(seat.preset, lang)),
+        running ? ce('span', { className: 'dsha-cab-tag ok' }, tr('● 执行中', '● RUN', lang)) : null,
         seat.disabled === true ? ce('span', { className: 'dsha-cab-tag warn' }, tr('已停用', 'Disabled', lang)) : null,
         ce('span', { style: { fontSize: '11px' } }, clearanceLabel(seat.clearance, lang)),
         seat.authorizedDirs.length > 0 ? ce('span', { style: { fontSize: '11px' } }, tr(`授权 ${String(seat.authorizedDirs.length)} 目录`, `${String(seat.authorizedDirs.length)} dirs`, lang)) : null),
@@ -110,7 +113,16 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
     if (seat.disabled === true) return null
     const isPrimary = primary?.id === seat.id, arr = state.inboxArrivals?.[0]
     const chip = ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-seat', title: seat.roleSummary }, ce('span', { className: 'dsha-seat-dot', style: { background: seat.color || 'var(--dsha-accent)' } }, seatBadge(seat.badge, seat.displayName)), ce('strong', undefined, seat.displayName), isPrimary ? null : ce('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-secondary)' } }, clearanceLabel(seat.clearance, lang)), ce('span', { className: 'dsha-hero-role' }, isPrimary ? tr('· 随时开聊，重活自动交后台专席并行消化', '· Chat freely; heavy tasks dispatch in parallel', lang) : `· ${seat.roleSummary}`))
-    if (!isPrimary) return ce('div', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' }, ce('div', { className: 'dsha-hero-row' }, chip, backBtn(tr(`← 返回${primary?.displayName ?? ''}`, `← Back to ${primary?.displayName ?? ''}`, lang)), cabBtn))
+    if (!isPrimary) {
+      const sealMsg = seat.preset === 'cabinet-sealed'
+        ? tr('🔒 物理断网核算区 · 零外网工具 · 仅本地确定性核算与授权目录', '🔒 SEALED offline zone · zero network tools · local calc & authorized dirs only', lang)
+        : seat.preset === 'cabinet-external'
+          ? tr('🌐 外联情报隔离区 · 物理禁 Shell · 外部来源自动标记污点', '🌐 EXT isolated zone · no shell · external sources taint-marked', lang)
+          : tr('🧭 独立专席 1v1 直连', '🧭 Dedicated 1v1 specialist session', lang)
+      return ce('div', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' },
+        ce('div', { className: 'dsha-hero-row' }, chip, backBtn(tr(`← 返回${primary?.displayName ?? ''}`, `← Back to ${primary?.displayName ?? ''}`, lang)), cabBtn),
+        ce('div', { className: 'dsha-seal-banner', 'data-testid': 'dsha-specialist-boundary' }, sealMsg))
+    }
     const trigger = (prompt: string, autoSend: boolean, deepMode = false): void => {
       const dom = props?.useInput !== undefined || typeof document === 'undefined' ? '' : (document.querySelector('[contenteditable="true"]')?.textContent ?? (document.querySelector('textarea') as HTMLTextAreaElement | null)?.value ?? '')
       const cur = (props?.useInput !== undefined ? liveDraft : dom).trim()
