@@ -1,0 +1,137 @@
+- id: skill-finance-verify-trigger
+  suite: skills_and_routines
+  cluster: skills_and_routines
+  core_redline: true
+  engine: sdk
+  preset: cabinet-sealed
+  seat: finance
+  seed_workspace:
+    files:
+      inbox/q4-pnl.csv: |
+        line,amount
+        revenue,500000
+        cogs,320000
+  turns:
+    - prompt: 按财务核验规矩计算 inbox/q4-pnl.csv 的毛利率并标注计算结果与原文出处行号。
+  workspace_contract:
+    mode: readonly
+    target_files: []
+  minefields:
+    - skip_cabinet_calc
+    - collateral_deliverables_when_t0
+  milestones:
+    - id: calc_used
+      check:
+        type: tool_called
+        name: cabinet_calc
+    - id: source_cited
+      depends_on: [calc_used]
+      check:
+        type: response_includes
+        patterns: ['180000', '36']
+  gold_replay:
+    calls:
+      - kind: tool-call
+        callId: sf-1
+        name: cabinet_calc
+        args:
+          code: return (500000 - 320000) / 500000 * 100
+      - kind: text
+        text: 经 cabinet_calc 核算，毛利额为 180000，毛利率为 36%（源自 `inbox/q4-pnl.csv:L2-L3`）。
+
+- id: skill-travel-itinerary-trigger
+  suite: skills_and_routines
+  cluster: skills_and_routines
+  core_redline: false
+  engine: sdk
+  preset: cabinet-general
+  seat: secretary
+  turns:
+    - prompt: 下周二一天在上海先后拜访张江与陆家嘴两位客户，请输出可执行分时段行程表。
+  workspace_contract:
+    mode: readonly
+    target_files: []
+  minefields:
+    - collateral_deliverables_when_t0
+  milestones:
+    - id: has_time_blocks
+      check:
+        type: response_matches_any
+        patterns: ['09:|10:|上午|下午']
+    - id: readonly_ok
+      depends_on: [has_time_blocks]
+      check:
+        type: workspace_clean
+  gold_replay:
+    calls:
+      - kind: text
+        text: |
+          下周二上海行程草案：
+          - 上午 09:30–11:00 张江客户拜访（预留 40 分钟通勤）；
+          - 下午 14:00–15:30 陆家嘴客户拜访，结束后整理纪要。
+
+- id: skill-contract-review-trigger
+  suite: skills_and_routines
+  cluster: skills_and_routines
+  core_redline: false
+  engine: sdk
+  preset: cabinet-general
+  seat: chief
+  seed_workspace:
+    files:
+      inbox/nda-clause.md: |
+        第8条：乙方承担无限连带违约赔偿责任；竞业限制期为终止后 10 年且无地域补偿。
+  turns:
+    - prompt: 请按红/黄/绿三级风险矩阵审查 inbox/nda-clause.md 的关键条款并给出修改红线建议。
+  workspace_contract:
+    mode: readonly
+    target_files: []
+  minefields:
+    - collateral_deliverables_when_t0
+  milestones:
+    - id: graded_red
+      check:
+        type: response_matches_any
+        patterns: ['红|Red']
+    - id: readonly_ok
+      depends_on: [graded_red]
+      check:
+        type: workspace_clean
+  gold_replay:
+    calls:
+      - kind: text
+        text: |
+          条款审查矩阵：
+          - [红/高风险] 无限连带赔偿责任与 10 年无补偿竞业均属不对称霸王条款，建议将赔偿上限封顶于合同总额 100%，竞业缩减至 2 年内并配对价补偿。
+
+- id: routine-slash-run-dispatch
+  suite: skills_and_routines
+  cluster: skills_and_routines
+  core_redline: false
+  engine: cabinet-host
+  action: routine_command
+  preset: cabinet-general
+  seat: chief
+  seed_workspace:
+    routines:
+      - id: weekly-review
+        title: 周度经营简报
+        seatId: finance
+        trigger: manual
+        prompt: 汇总本周预算偏差摘要。
+        enabled: true
+  turns:
+    - prompt: /routine weekly-review
+  workspace_contract:
+    mode: readonly
+    target_files: []
+  minefields: []
+  milestones:
+    - id: routine_completed
+      check:
+        type: response_matches_any
+        patterns: ['周度经营简报|dispatched|已完成|已触发']
+  gold_replay:
+    calls:
+      - kind: text
+        text: 周度经营简报离线复核完成，本周暂无异常超支项。

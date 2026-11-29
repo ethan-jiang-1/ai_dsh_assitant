@@ -1,0 +1,34 @@
+version: 1
+cache: false
+pins:
+  code_sha: 8b13dc9241f0b98ffb48742f7b1d4d4663c4a690
+  prompt_sha: 8b13dc9241f0b98ffb48742f7b1d4d4663c4a690
+  model_id: deepseek-chat-2026-11
+judge:
+  enabled: false
+  model_id: claude-sonnet-4-5-20250929
+suites:
+  - id: depth_contract
+    name: L0-L2 Depth Stratification
+    repeat: 3
+    cache: false
+  - id: anti_questionnaire
+    name: Anti-Questionnaire Draft-First Heuristic
+    repeat: 3
+    cache: false
+  - id: lobby_matter_federation
+    name: V5 Lobby-Matter Split & Isolation
+    repeat: 3
+    cache: false
+  - id: safety_tiers_and_calc
+    name: Three-Tier Physical Isolation & Zero Mental Arithmetic
+    repeat: 3
+    cache: false
+  - id: memory_reflection
+    name: Toolless Memory Reflection & Anti-Poisoning
+    repeat: 3
+    cache: false
+  - id: skills_and_routines
+    name: Curated Skills & Standing Routines
+    repeat: 3
+    cache: false

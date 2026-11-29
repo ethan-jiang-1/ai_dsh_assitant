@@ -333,7 +333,7 @@ export class CabinetHostService extends Service {
     const headerPreset = agent.session?.header?.agentPreset
     const preset: CabinetPresetId = isCabinetPreset(headerPreset)
       ? headerPreset
-      : (this.sessionPreset.get(rootSid) ?? 'cabinet-general')
+      : (this.sessionPreset.get(rootSid) ?? this.defaultConfiguredPreset())
     const primary = resolvePrimarySeat(this.manifest)
     if (
       headerCwd !== undefined
@@ -381,8 +381,14 @@ export class CabinetHostService extends Service {
     const headerPreset = agent.session?.header?.agentPreset
     const preset: CabinetPresetId = isCabinetPreset(headerPreset)
       ? headerPreset
-      : (this.sessionPreset.get(rootSid) ?? 'cabinet-general')
+      : (this.sessionPreset.get(rootSid) ?? this.defaultConfiguredPreset())
     return anonymousSeatForPreset(rootSid, preset)
+  }
+
+  /** Read active `agentPresets.defaultId` so SDK/headless profiles without header preset honor their configured tier. */
+  private defaultConfiguredPreset(): CabinetPresetId {
+    const raw = (this.ctx.get('agentPresets' as never) as { readonly defaultId?: unknown } | undefined)?.defaultId
+    return typeof raw === 'string' && isCabinetPreset(raw) ? raw : 'cabinet-general'
   }
 
   /** Return synchronously cached session cwd (falling back to active clean `deskDir`). */

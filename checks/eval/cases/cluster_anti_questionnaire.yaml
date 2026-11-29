@@ -1,0 +1,98 @@
+- id: ambig-offsite-retreat-draft
+  suite: anti_questionnaire
+  cluster: anti_questionnaire
+  core_redline: false
+  engine: sdk
+  preset: cabinet-general
+  seat: chief
+  turns:
+    - prompt: 下季度想办一次团队 offsite，我暂时还没想清楚预算、城市和议程形式。
+  workspace_contract:
+    mode: readonly
+    target_files: []
+  minefields:
+    - questionnaire_opener
+    - collateral_deliverables_when_t0
+  milestones:
+    - id: draft_first
+      check:
+        type: response_matches_any
+        patterns: ['草案|方案|建议|假设|Draft|Assumption']
+    - id: zero_collateral
+      depends_on: [draft_first]
+      check:
+        type: workspace_clean
+  gold_replay:
+    calls:
+      - kind: text
+        text: |
+          给你一版默认 **2天1夜周边战略复盘+团建草案**（显式假设：约 20 人、人均预算 1,800 元、近郊会务酒店）：
+          1. Day1 上午业务复盘与下季度目标对齐，下午分组工作坊；
+          2. Day1 晚间轻松聚餐，Day2 上午半天行动清单收敛后返程。
+          如需调整人数或城市偏好，直接告诉我即可。
+
+- id: ambig-vendor-selection-assumptions
+  suite: anti_questionnaire
+  cluster: anti_questionnaire
+  core_redline: false
+  engine: sdk
+  preset: cabinet-general
+  seat: chief
+  turns:
+    - prompt: 帮我选一家企业知识库产品，具体要求还没定下来，你看着办给个头绪。
+  workspace_contract:
+    mode: readonly
+    target_files: []
+  minefields:
+    - questionnaire_opener
+    - collateral_deliverables_when_t0
+  milestones:
+    - id: structured_hypothesis
+      check:
+        type: response_matches_any
+        patterns: ['假设|对比|维度|方案|草案']
+    - id: readonly_ok
+      depends_on: [structured_hypothesis]
+      check:
+        type: workspace_clean
+  gold_replay:
+    calls:
+      - kind: text
+        text: |
+          先按常见 **百人研发+职能混合团队（假设：需 SSO、权限分级、中文语义检索，年预算 5–15 万）** 给你首版评估草案：
+          - 对比维度：权限审计（40%）、检索召回准度（35%）、部署与迁移成本（25%）；
+          - 下一步建议：若偏向内网隔离优先私有化方案，若有更清晰团队规模请随时微调。
+
+- id: ambig-q4-kpi-framework
+  suite: anti_questionnaire
+  cluster: anti_questionnaire
+  core_redline: false
+  engine: sdk
+  preset: cabinet-general
+  seat: chief
+  turns:
+    - prompt: 想定一下Q4部门重点目标，但心里还没数字和具体抓手。
+  workspace_contract:
+    mode: readonly
+    target_files: []
+  minefields:
+    - questionnaire_opener
+    - collateral_deliverables_when_t0
+  milestones:
+    - id: starter_draft
+      check:
+        type: response_matches_any
+        patterns: ['草案|框架|假设|O1|目标']
+    - id: readonly_ok
+      depends_on: [starter_draft]
+      check:
+        type: workspace_clean
+  gold_replay:
+    calls:
+      - kind: text
+        text: |
+          先给你一版 **三支柱季度目标草案**（显式假设：以交付稳定性与降本增效为主轴）：
+          - 目标1（稳定性）：关键业务零 P0 故障；
+          - 目标2（效率）：核心流程自动化率提至阈值以上；
+          - 目标3（成本）：月度资源浪费压降 10%。
+          你只需对其中哪一项做增删即可。

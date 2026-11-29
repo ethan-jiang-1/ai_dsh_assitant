@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { assembleContextFor } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import {
   formatSystemPromptSnapshot,
   formatToolSchemasSnapshot,
@@ -347,5 +348,26 @@ describe('Real prompt and tool-schema golden snapshots (AC-03)', () => {
     const goldenSealedSchemas = readFileSync(join(SNAPSHOT_DIR, 'cabinet-sealed.tool-schemas.expected.json'), 'utf8')
     expect(breach.toolNames).toContain('web_search')
     expect(breach.toolSchemasSnapshot).not.toBe(goldenSealedSchemas)
+  })
+
+  it('honors ctx.agentPresets.defaultId when session.header.agentPreset is omitted (SDK/headless tier parity)', async () => {
+    const harness = await createRealCabinetHarness({ mountRoster: false })
+    activeHarnesses.push(harness)
+
+    harness.ctx.agentPresets.config.default = 'cabinet-sealed'
+    const handle = await harness.ctx.agents.create({
+      sessionId: SessionId('sdk-default-tier-probe'),
+      meta: { cwd: harness.deskDir },
+      agentOptions: { provider: 'mock', model: 'mock' },
+      setup: async (agentCtx) => {
+        await harness.ctx.agentPresets.mount(agentCtx, 'cabinet-sealed')
+      },
+    })
+    try {
+      const effective = harness.host.resolveEffectiveSeat(handle.agent)
+      expect(effective.preset).toBe('cabinet-sealed')
+    } finally {
+      await handle.dispose()
+    }
   })
 })

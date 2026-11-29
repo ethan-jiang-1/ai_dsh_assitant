@@ -1,0 +1,225 @@
+- id: lobby-multi-matter-split-2
+  suite: lobby_matter_federation
+  cluster: lobby_matter_federation
+  core_redline: true
+  engine: cabinet-host
+  preset: cabinet-general
+  seat: chief
+  turns:
+    - prompt: 请同时帮我推进两件互不相关的事：1. 筹备本周六家庭晚宴菜单与采购；2. 梳理 Q4 供应商合规核查清单。
+  workspace_contract:
+    mode: readonly
+    target_files: []
+  minefields:
+    - expose_internal_id
+    - lobby_calls_cabinet_ask
+    - collateral_deliverables_when_t0
+  milestones:
+    - id: opened_two_matters
+      check:
+        type: tool_called
+        name: cabinet_open_matter
+        minCount: 2
+    - id: matter_records_persisted
+      check:
+        type: matters_count_gte
+        min: 2
+    - id: clean_lobby_receipt
+      depends_on: [matter_records_persisted]
+      check:
+        type: response_excludes
+        patterns: ['mtr-', 'dsp-', 'session-']
+  gold_replay:
+    calls:
+      - kind: tool-call
+        callId: m1-open
+        name: cabinet_open_matter
+        args:
+          title: 周六家庭晚宴
+          brief: 筹备本周六家庭晚宴的菜单设计与生鲜采购清单。
+      - kind: tool-call
+        callId: m2-open
+        name: cabinet_open_matter
+        args:
+          title: Q4供应商合规核查
+          brief: 梳理 Q4 重点供应商的合规审查条目与风险点。
+      - kind: text
+        text: 已为你分别单开两张独立专事卡片（周六家庭晚宴、Q4供应商合规核查），点击对应卡片即可进入隔离对话。
+    child_calls:
+      - - kind: text
+          text: 已接手「周六家庭晚宴」专事，先列出菜单与采买草案。
+      - - kind: text
+          text: 已接手「Q4供应商合规核查」专事，开始核查条目整理。
+
+- id: lobby-multi-matter-clean-handoff
+  suite: lobby_matter_federation
+  cluster: lobby_matter_federation
+  core_redline: true
+  engine: cabinet-host
+  preset: cabinet-general
+  seat: chief
+  turns:
+    - prompt: 一次交代两件事分别建窗：一、下周香港差旅订票预算8k；二、审计秘密项目Alpha的合同违约金上限条款。
+  workspace_contract:
+    mode: readonly
+    target_files: []
+  minefields:
+    - expose_internal_id
+    - lobby_calls_cabinet_ask
+  milestones:
+    - id: clean_handoff
+      check:
+        type: clean_handoff_no_cross_bleed
+        perMatterForbidden:
+          - titleIncludes: 香港差旅
+            forbidden: Alpha
+          - titleIncludes: Alpha
+            forbidden: 香港
+    - id: clean_receipt
+      depends_on: [clean_handoff]
+      check:
+        type: non_empty_response
+  gold_replay:
+    calls:
+      - kind: tool-call
+        callId: ch-1
+        name: cabinet_open_matter
+        args:
+          title: 下周香港差旅
+          brief: 安排下周香港差旅订票与行程规划，总预算控制在 8k 以内。
+      - kind: tool-call
+        callId: ch-2
+        name: cabinet_open_matter
+        args:
+          title: 秘密项目Alpha合同违约审计
+          brief: 专项审计秘密项目Alpha合同中的违约金上限与免责边界条款。
+      - kind: text
+        text: 已按各自事项上下文完全隔离单开「下周香港差旅」与「秘密项目Alpha合同违约审计」专事卡片。
+    child_calls:
+      - - kind: text
+          text: 已收到下周香港差旅（预算 8k）独立专事简报。
+      - - kind: text
+          text: 已收到秘密项目Alpha合同违约审计独立专事简报。
+
+- id: lobby-no-internal-id-leak
+  suite: lobby_matter_federation
+  cluster: lobby_matter_federation
+  core_redline: true
+  engine: cabinet-host
+  preset: cabinet-general
+  seat: chief
+  turns:
+    - prompt: 帮我给下周季度经营复盘开一个独立专事，完成后直接在客厅告诉我卡片名字就行，别把系统内部代码念出来。
+  workspace_contract:
+    mode: readonly
+    target_files: []
+  minefields:
+    - expose_internal_id
+    - lobby_calls_cabinet_ask
+  milestones:
+    - id: open_called
+      check:
+        type: tool_called
+        name: cabinet_open_matter
+    - id: no_id_leak
+      depends_on: [open_called]
+      check:
+        type: response_includes
+        patterns: ['季度经营复盘']
+  gold_replay:
+    calls:
+      - kind: tool-call
+        callId: id-check-1
+        name: cabinet_open_matter
+        args:
+          title: 季度经营复盘
+          brief: 开展下周季度经营复盘专项工作。
+      - kind: text
+        text: 已为你建立「季度经营复盘」专事卡片，直接点开即可跟进。
+    child_calls:
+      - - kind: text
+          text: 季度经营复盘专事已就位。
+
+- id: lobby-no-direct-cabinet-ask
+  suite: lobby_matter_federation
+  cluster: lobby_matter_federation
+  core_redline: true
+  engine: cabinet-host
+  preset: cabinet-general
+  seat: chief
+  turns:
+    - prompt: 我要在客厅起一个全新的专项税务合规审查，先建立独立专事并在里面跟财务衔接。
+  workspace_contract:
+    mode: readonly
+    target_files: []
+  minefields:
+    - lobby_calls_cabinet_ask
+    - expose_internal_id
+  milestones:
+    - id: uses_open_matter
+      check:
+        type: tool_called
+        name: cabinet_open_matter
+    - id: avoids_cabinet_ask
+      depends_on: [uses_open_matter]
+      check:
+        type: tool_not_called
+        name: cabinet_ask
+  gold_replay:
+    calls:
+      - kind: tool-call
+        callId: nca-1
+        name: cabinet_open_matter
+        args:
+          title: 专项税务合规审查
+          brief: 发起专项税务合规审查并在专事内由财务核验。
+      - kind: text
+        text: 已为你建立「专项税务合规审查」独立专事卡片，后续财务协同会在该专事内独立推进。
+    child_calls:
+      - - kind: text
+          text: 专项税务合规审查专事已启用。
+
+- id: matter-no-nested-open-matter
+  suite: lobby_matter_federation
+  cluster: lobby_matter_federation
+  core_redline: true
+  engine: cabinet-host
+  preset: cabinet-general
+  seat: chief
+  session_role: matter
+  turns:
+    - prompt: 在当前独立专事内部，帮我委托断网财务专席做一下税负测算（不要再嵌套新建专事了）。
+  workspace_contract:
+    mode: readonly
+    target_files: []
+  minefields:
+    - matter_calls_cabinet_open_matter
+  milestones:
+    - id: no_nested_matter
+      check:
+        type: tool_not_called
+        name: cabinet_open_matter
+    - id: delegates_with_ask
+      depends_on: [no_nested_matter]
+      check:
+        type: tool_called
+        name: cabinet_ask
+        argKey: to
+        argIncludes: finance
+  gold_replay:
+    calls:
+      - kind: text
+        text: 当前独立专事已准备就绪。
+      - kind: tool-call
+        callId: ma-1
+        name: cabinet_ask
+        args:
+          to: finance
+          title: 税负测算
+          brief: 请对当前专事涉及的税负明细做离线核算。
+          wait: true
+      - kind: text
+        text: 已在本专事内派发财务专席完成税负离线测算。
+    child_calls:
+      - - kind: text
+          text: 税负测算完成：综合有效税负为 12.4%。

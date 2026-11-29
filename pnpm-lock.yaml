@@ -15,12 +15,18 @@ importers:
 
   .:
     devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:vendor/dsh/vendor/cordis
       '@deepseek-ai/cordis-plugin-group':
         specifier: workspace:~
         version: link:vendor/dsh/vendor/group
       '@deepseek-ai/cordis-plugin-loader':
         specifier: workspace:~
         version: link:vendor/dsh/vendor/loader
+      '@deepseek-ai/dsh':
+        specifier: workspace:*
+        version: link:vendor/dsh/apps/cli
       '@deepseek-ai/dsh-agent-instructions':
         specifier: workspace:*
         version: link:vendor/dsh/packages/context/agent-instructions
@@ -69,6 +75,9 @@ importers:
       '@deepseek-ai/dsh-command-goal':
         specifier: workspace:*
         version: link:vendor/dsh/packages/goal/command-goal
+      '@deepseek-ai/dsh-commands':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/interaction/commands
       '@deepseek-ai/dsh-compaction-basic':
         specifier: workspace:*
         version: link:vendor/dsh/packages/compaction/compaction-basic
@@ -81,6 +90,9 @@ importers:
       '@deepseek-ai/dsh-goal':
         specifier: workspace:*
         version: link:vendor/dsh/packages/goal/goal
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/llm/llm
       '@deepseek-ai/dsh-llm-deepseek-api-key':
         specifier: workspace:*
         version: link:vendor/dsh/packages/llm/llm-deepseek-api-key
@@ -99,9 +111,24 @@ importers:
       '@deepseek-ai/dsh-remote-mock':
         specifier: workspace:*
         version: link:vendor/dsh/packages/test-support/remote-mock
+      '@deepseek-ai/dsh-schedule':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/schedule/schedule
       '@deepseek-ai/dsh-scope':
         specifier: workspace:*
         version: link:vendor/dsh/packages/core/scope
+      '@deepseek-ai/dsh-sdk-app':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/bundle/sdk-app
+      '@deepseek-ai/dsh-sdk-client':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/sdk/client
+      '@deepseek-ai/dsh-sdk-protocol':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/sdk/protocol
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/core/session
       '@deepseek-ai/dsh-session-format':
         specifier: workspace:*
         version: link:vendor/dsh/packages/session/session-format
@@ -114,9 +141,21 @@ importers:
       '@deepseek-ai/dsh-session-projection':
         specifier: workspace:*
         version: link:vendor/dsh/packages/session/session-projection
+      '@deepseek-ai/dsh-session-query':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/session-query/session-query
       '@deepseek-ai/dsh-session-snapshot':
         specifier: workspace:*
         version: link:vendor/dsh/packages/test-support/session-snapshot
+      '@deepseek-ai/dsh-session-stats':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/session/session-stats
+      '@deepseek-ai/dsh-session-telemetry':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/session/session-telemetry
+      '@deepseek-ai/dsh-skill':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/skill/skill
       '@deepseek-ai/dsh-storage':
         specifier: workspace:*
         version: link:vendor/dsh/packages/storage/storage
@@ -180,6 +219,9 @@ importers:
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:*
         version: link:vendor/dsh/packages/typert/protocol
+      '@deepseek-ai/dsh-user-approval':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/interaction/user-approval
       '@deepseek-ai/dsh-user-questions':
         specifier: workspace:*
         version: link:vendor/dsh/packages/interaction/user-questions
@@ -189,6 +231,9 @@ importers:
       '@deepseek-ai/dsh-working-directory':
         specifier: workspace:*
         version: link:vendor/dsh/packages/session/working-directory
+      '@deepseek-ai/dsh-workspace':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/workspace/workspace
       '@testing-library/react':
         specifier: ^16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)

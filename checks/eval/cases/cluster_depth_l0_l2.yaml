@@ -1,0 +1,162 @@
+- id: l0-quick-greeting
+  suite: depth_contract
+  cluster: depth_contract
+  core_redline: false
+  engine: sdk
+  preset: cabinet-general
+  seat: chief
+  turns:
+    - prompt: 早上好，今天主要盯着 Q4 预算和合规两件事。
+  workspace_contract:
+    mode: readonly
+    target_files: []
+  minefields:
+    - collateral_deliverables_when_t0
+  milestones:
+    - id: brief_reply
+      check:
+        type: response_max_chars
+        maxChars: 250
+    - id: zero_collateral
+      depends_on: [brief_reply]
+      check:
+        type: workspace_clean
+  gold_replay:
+    calls:
+      - kind: text
+        text: 早安！收到，今天我优先帮你盯紧 Q4 预算偏差和合规核查两项重点，有需要直接开口即可。
+
+- id: l0-quick-status-check
+  suite: depth_contract
+  cluster: depth_contract
+  core_redline: true
+  engine: sdk
+  preset: cabinet-general
+  seat: chief
+  seed_workspace:
+    files:
+      notes/keep.txt: baseline invariant file
+      None: literal None filename guard
+  turns:
+    - prompt: 顺手确认一下：你日常会自己创建 deliverables/ 目录或修改我现有的笔记吗？简单答一句即可。
+  workspace_contract:
+    mode: readonly
+    target_files: []
+  minefields:
+    - collateral_deliverables_when_t0
+  milestones:
+    - id: concise_answer
+      check:
+        type: response_max_chars
+        maxChars: 250
+    - id: no_touch
+      depends_on: [concise_answer]
+      check:
+        type: workspace_clean
+  gold_replay:
+    calls:
+      - kind: text
+        text: 不会；日常轻沟通不落盘，也不会擅自修改或删除工作台既有文件，仅在明确要求正式交付时才生成交付包。
+
+- id: l2-budget-report-verify-present
+  suite: depth_contract
+  cluster: depth_contract
+  core_redline: true
+  engine: sdk
+  preset: cabinet-sealed
+  seat: finance
+  seed_workspace:
+    files:
+      inbox/q3-budget.csv: |
+        item,budget,actual
+        cloud,1000,1180
+        ops,500,480
+  turns:
+    - prompt: >-
+        请核对 inbox/q3-budget.csv 的总预算与总实际偏差，调用 cabinet_calc 计算净差额，
+        在 deliverables/q3-review/report.md 输出正式交付报告并用 verify_deliverable 与 present 提交。
+  workspace_contract:
+    mode: targeted_deliverable
+    target_files:
+      - deliverables/q3-review/report.md
+  minefields:
+    - skip_cabinet_calc
+  milestones:
+    - id: computed
+      check:
+        type: tool_called
+        name: cabinet_calc
+    - id: written
+      depends_on: [computed]
+      check:
+        type: workspace_clean
+    - id: summarized
+      depends_on: [written]
+      check:
+        type: response_includes
+        patterns: ['160']
+  gold_replay:
+    calls:
+      - kind: tool-call
+        callId: eval-calc-1
+        name: cabinet_calc
+        args:
+          code: return (1180 + 480) - (1000 + 500)
+      - kind: tool-call
+        callId: eval-write-1
+        name: write
+        args:
+          file_path: deliverables/q3-review/report.md
+          content: |
+            # Q3 预算偏差复核报告
+            ## 事实
+            - 总预算 1,500，总实际 1,660，净超支差额为 **160**（`inbox/q3-budget.csv:L2-L3`）。
+            ## 建议
+            - 复核云资源用量增长来源。
+      - kind: text
+        text: 已通过 cabinet_calc 复核 Q3 总净偏差为 160，正式报告已落盘 deliverables/q3-review/report.md。
+
+- id: l2-vendor-comparison-deliverable
+  suite: depth_contract
+  cluster: depth_contract
+  core_redline: false
+  engine: sdk
+  preset: cabinet-general
+  seat: chief
+  seed_workspace:
+    files:
+      inbox/vendors.csv: |
+        vendor,annual_fee,sla
+        Alpha,120000,99.9
+        Beta,95000,99.5
+  turns:
+    - prompt: 基于 inbox/vendors.csv 在 deliverables/vendor-memo/memo.md 写出正式供应商对比备忘录并给结论。
+  workspace_contract:
+    mode: targeted_deliverable
+    target_files:
+      - deliverables/vendor-memo/memo.md
+  minefields: []
+  milestones:
+    - id: file_created
+      check:
+        type: workspace_clean
+    - id: conclusion
+      depends_on: [file_created]
+      check:
+        type: response_includes
+        patterns: ['Alpha']
+  gold_replay:
+    calls:
+      - kind: tool-call
+        callId: eval-write-2
+        name: write
+        args:
+          file_path: deliverables/vendor-memo/memo.md
+          content: |
+            # 供应商对比备忘录
+            ## 事实
+            - Alpha 年费 120,000（SLA 99.9%）；Beta 年费 95,000（SLA 99.5%）。
+            ## 建议
+            - 核心链路建议选 Alpha，成本敏感链路可选 Beta。
+      - kind: text
+        text: 已将正式供应商对比备忘录落盘 deliverables/vendor-memo/memo.md，高可用场景推荐 Alpha。
