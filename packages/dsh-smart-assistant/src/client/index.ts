@@ -15,7 +15,7 @@ import { registerRightSidebarReader } from './reader-tab'
 import { registerSessionViews } from './session-views'
 import { registerSidebarSlots } from './sidebar-slots'
 
-const inject = ['slots', 'sidebarRightTabs', 'sidebarRight', 'uiWorkspace', 'layout', 'locale']
+const inject = ['slots', 'sidebarRightTabs', 'sidebarRight', 'uiWorkspace', 'layout', 'locale', 'theme']
 
 function applyCabinetClient(ctx: ClientContext, store: CabinetClientStore = new CabinetClientStore()): CabinetClientStore {
   installThemeVars(ctx)

@@ -65,12 +65,12 @@ export function createRotateMenuItem(store: CabinetClientStore, openSession: (si
   }
 }
 
-const HERO_STARTERS: ReadonlyArray<readonly [string, string, string, string, boolean]> = [
-  ['先熟悉一下', 'Introduce yourself', '介绍一下你自己，以及接下来可以怎么配合我处理日常事务？', 'Introduce yourself and how we can work together on daily executive tasks.', true],
-  ['设定我的偏好', 'Set my preferences', '记住我的沟通偏好：', 'Remember my preference: ', false],
-  ['帮我查个问题', 'Research a topic', '帮我调研一下：', 'Please research: ', false],
+const HERO_STARTERS: ReadonlyArray<readonly [string, string, string, string, string, string, string, boolean, boolean]> = [
+  ['START · CHAT', '先熟悉一下', 'Introduce yourself', '了解你的幕僚团分工与配合方式', 'Meet your team & workflow', '介绍一下你自己，以及接下来可以怎么配合我处理日常事务？', 'Introduce yourself and how we can work together on daily executive tasks.', true, false],
+  ['MEMORY · PREF', '设定我的偏好', 'Set my preferences', '记住你的沟通节奏与决策边界', 'Save your standing preferences', '记住我的沟通偏好：', 'Remember my preference: ', false, false],
+  ['MODE · DEEP', '深想拆解难题', 'Deep analysis', '切换高思考深度，先拆核心矛盾', 'Switch to Deep mode & structure trade-offs', '帮我调研一下：', 'Please research: ', false, true],
 ]
-const PRESET_PROMPTS = new Set(HERO_STARTERS.flatMap(([, , z, e]) => [z.trim(), e.trim()]))
+const PRESET_PROMPTS = new Set(HERO_STARTERS.flatMap(([, , , , , z, e]) => [z.trim(), e.trim()]))
 const hasCabAlert = (s: ReturnType<CabinetClientStore['getSnapshot']>): boolean => s.conflicts.some(c => c.status === 'pending') || (s.activeDispatches ?? []).some(d => d.status === 'waiting_approval' || d.status === 'interrupted')
 
 function focusComposerEnd(): void {
@@ -111,16 +111,36 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
     const isPrimary = primary?.id === seat.id, arr = state.inboxArrivals?.[0]
     const chip = ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-seat', title: seat.roleSummary }, ce('span', { className: 'dsha-seat-dot', style: { background: seat.color || 'var(--dsha-accent)' } }, seatBadge(seat.badge, seat.displayName)), ce('strong', undefined, seat.displayName), isPrimary ? null : ce('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-secondary)' } }, clearanceLabel(seat.clearance, lang)), ce('span', { className: 'dsha-hero-role' }, isPrimary ? tr('· 随时开聊，重活自动交后台专席并行消化', '· Chat freely; heavy tasks dispatch in parallel', lang) : `· ${seat.roleSummary}`))
     if (!isPrimary) return ce('div', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' }, ce('div', { className: 'dsha-hero-row' }, chip, backBtn(tr(`← 返回${primary?.displayName ?? ''}`, `← Back to ${primary?.displayName ?? ''}`, lang)), cabBtn))
-    const trigger = (prompt: string, autoSend: boolean): void => {
+    const trigger = (prompt: string, autoSend: boolean, deepMode = false): void => {
       const dom = props?.useInput !== undefined || typeof document === 'undefined' ? '' : (document.querySelector('[contenteditable="true"]')?.textContent ?? (document.querySelector('textarea') as HTMLTextAreaElement | null)?.value ?? '')
       const cur = (props?.useInput !== undefined ? liveDraft : dom).trim()
       if (cur !== '' && !PRESET_PROMPTS.has(cur) && !cur.startsWith('帮我拆解桌台 inbox') && !cur.startsWith('Analyze new desk inbox')) { focusComposerEnd(); return }
+      if (deepMode && activeSid !== undefined) void store.setTurnIntent(activeSid, { depthMode: 'deep' }).catch(() => {})
       props?.inputActions?.setDraft?.(prompt)
       if (autoSend && typeof props?.inputActions?.submit === 'function') { queueMicrotask(() => { props.inputActions?.submit?.() }); return }
       queueMicrotask(focusComposerEnd)
     }
     const starters = arr !== undefined ? HERO_STARTERS.slice(0, 2) : HERO_STARTERS
-    return ce('div', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' }, ce('div', { className: 'dsha-hero-row' }, chip, cabBtn), ce('div', { className: 'dsha-hero-row', 'data-testid': 'dsha-hero-starters-row' }, ...starters.map(([zL, eL, zP, eP, send], i) => ce('button', { key: String(i), type: 'button', className: `dsha-hero-starter${send ? ' pri' : ''}`, 'data-testid': `dsha-hero-starter-${String(i)}`, title: send ? tr('点击立即发送开场白', 'Click to send immediately', lang) : tr('点击填入并聚焦输入框', 'Click to prefill and focus', lang), onClick: () => trigger(tr(zP, eP, lang), send) }, tr(zL, eL, lang))), arr === undefined ? null : ce('button', { key: 'inb', type: 'button', className: 'dsha-hero-starter pri', 'data-testid': 'dsha-hero-inbox', title: arr.fileName, onClick: () => trigger(tr(`帮我拆解桌台 inbox 新文件：${arr.relativePath}`, `Analyze new desk inbox file: ${arr.relativePath}`, lang), true) }, `📥 ${arr.fileName}`)))
+    return ce('div', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' },
+      ce('div', { className: 'dsha-hero-row' }, chip, cabBtn),
+      ce('div', { className: 'dsha-hero-cards', 'data-testid': 'dsha-hero-starters-row' },
+        ...starters.map(([kicker, zL, eL, zD, eD, zP, eP, send, deep], i) => ce('button', {
+          key: String(i), type: 'button',
+          className: `dsha-hero-card dsha-hero-starter${send ? ' pri' : ''}`,
+          'data-testid': `dsha-hero-starter-${String(i)}`,
+          title: send ? tr('点击立即发送开场白', 'Click to send immediately', lang) : tr('点击填入并聚焦输入框', 'Click to prefill and focus', lang),
+          onClick: () => trigger(tr(zP, eP, lang), send, deep),
+        },
+          ce('span', { className: 'dsha-hero-card-k' }, kicker),
+          ce('span', { className: 'dsha-hero-card-t' }, tr(zL, eL, lang)),
+          ce('span', { className: 'dsha-hero-card-d' }, tr(zD, eD, lang)))),
+        arr === undefined ? null : ce('button', {
+          key: 'inb', type: 'button', className: 'dsha-hero-card dsha-hero-starter pri', 'data-testid': 'dsha-hero-inbox', title: arr.fileName,
+          onClick: () => trigger(tr(`帮我拆解桌台 inbox 新文件：${arr.relativePath}`, `Analyze new desk inbox file: ${arr.relativePath}`, lang), true),
+        },
+          ce('span', { className: 'dsha-hero-card-k' }, 'INBOX · FILE'),
+          ce('span', { className: 'dsha-hero-card-t' }, `📥 ${arr.fileName}`),
+          ce('span', { className: 'dsha-hero-card-d' }, tr('交给幕僚团并行拆解', 'Analyze with team', lang)))))
   }
 }
 

@@ -1,4 +1,4 @@
-/** Ambient `conversation.composer.dock` 1-line strip: active background queue, live inbox arrivals, and memory confirmations (0px when idle). */
+/** V4 `conversation.input.dock` floating slim dock above composer (Day-0 + active sessions; 0px when idle). */
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, isPrimaryTopicSession, useCabinetState } from './api'
 import { CABINET_PANEL_ID } from './cabinet-panel'
@@ -59,5 +59,5 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
 
 export function registerAmbientDock(ctx: ClientContext, store: CabinetClientStore): void {
   const slots = ctx.slots; if (slots === undefined) return
-  ctx.effect(() => { const d = slots.inject('conversation.composer.dock', () => slots.register({ name: 'conversation.composer.dock', id: 'dsh-smart-assistant.ambient-dock', order: 20 }, createAmbientDock(ctx, store) as never)); return () => { if (typeof d === 'function') (d as () => void)() } }, 'cabinet-client: ambient dock')
+  ctx.effect(() => { const d = slots.inject('conversation.input.dock', () => slots.register({ name: 'conversation.input.dock', id: 'dsh-smart-assistant.ambient-dock', order: 20 }, createAmbientDock(ctx, store) as never)); return () => { if (typeof d === 'function') (d as () => void)() } }, 'cabinet-client: ambient dock')
 }

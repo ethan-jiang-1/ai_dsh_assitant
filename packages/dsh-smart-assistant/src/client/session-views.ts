@@ -3,6 +3,7 @@ import type { SeatSpec } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, findSeatBySession, isPrimaryTopicSession, useCabinetState } from './api'
 import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
+import { renderConflictDiffCard, renderReadableBullets } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { createElement as ce, reactSurface } from './chrome/runtime'
@@ -34,24 +35,8 @@ function plainBoundarySummary(seat: SeatSpec, lang: 'zh' | 'en'): string {
   )
 }
 
-function renderInlineBold(text: string): readonly (string | ReturnType<typeof ce>)[] {
-  const parts: (string | ReturnType<typeof ce>)[] = []
-  const re = /\*\*([^*]+)\*\*/gu
-  let last = 0
-  for (const m of text.matchAll(re)) {
-    const idx = m.index ?? 0
-    if (idx > last) parts.push(text.slice(last, idx))
-    parts.push(ce('strong', { key: String(idx) }, m[1]))
-    last = idx + m[0].length
-  }
-  if (last < text.length) parts.push(text.slice(last))
-  return parts
-}
-
 function renderLinesPreview(text: string, emptyHint: string): ReturnType<typeof ce> {
-  const lines = text.split(/\r?\n/u).map(l => l.trim()).filter(l => l !== '' && !l.startsWith('#') && !l.startsWith('>'))
-  if (lines.length === 0) return ce('div', { className: 'dsha-view-muted' }, emptyHint)
-  return ce('ul', { className: 'dsha-view-list' }, ...lines.slice(0, 12).map((line, i) => ce('li', { key: String(i) }, ...renderInlineBold(line.replace(/^[-*]\s+/u, '')))))
+  return renderReadableBullets(text, emptyHint, 12)
 }
 
 export function createProgressView(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> {
@@ -190,14 +175,11 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
 
       isPrimary && pendingConflicts.length > 0 ? ce('div', { className: 'dsha-cab-card', 'data-testid': 'dsha-view-conflicts' },
         ce('strong', undefined, tr(`⚖️ 待你裁决的记忆冲突（${String(pendingConflicts.length)}）`, `⚖️ Memory Conflicts (${String(pendingConflicts.length)})`, lang)),
-        ce('div', { className: 'dsha-view-stack' }, ...pendingConflicts.map(c =>
-          ce('div', { key: c.id, className: 'dsha-view-item', 'data-testid': `dsha-view-conflict-${c.id}` },
-            ce('div', { className: 'dsha-cab-diff' },
-              ce('div', { className: 'dsha-cab-box keep' }, ce('strong', undefined, tr('现行原规矩', 'Current', lang)), ce('div', undefined, c.existingClaim)),
-              ce('div', { className: 'dsha-cab-box drop' }, ce('strong', undefined, tr('刚提出的新规矩', 'Proposed', lang)), ce('div', undefined, c.proposedClaim))),
-            ce('div', { className: 'dsha-cab-row' },
-              ce('button', { type: 'button', className: 'dsha-reader-btn pri', disabled: busy, 'data-testid': `dsha-view-conflict-accept-${c.id}`, onClick: () => run(store.resolveConflict(c.id, 'accept_proposed'), tr('已采纳新规矩并落盘生效。', 'Accepted and saved.', lang)) }, tr('采纳新规矩', 'Accept new', lang)),
-              ce('button', { type: 'button', className: 'dsha-reader-btn', disabled: busy, 'data-testid': `dsha-view-conflict-keep-${c.id}`, onClick: () => run(store.resolveConflict(c.id, 'keep_existing'), tr('已保留原规矩。', 'Kept existing.', lang)) }, tr('保留原样', 'Keep current', lang))))))) : null,
+        ce('div', { className: 'dsha-view-stack' }, ...pendingConflicts.map(c => renderConflictDiffCard(c, {
+          testIdPrefix: 'dsha-view-conflict', busy, lang,
+          onAccept: () => run(store.resolveConflict(c.id, 'accept_proposed'), tr('已采纳新规矩并落盘生效。', 'Accepted and saved.', lang)),
+          onKeep: () => run(store.resolveConflict(c.id, 'keep_existing'), tr('已保留原规矩。', 'Kept existing.', lang)),
+        })))) : null,
 
       isPrimary && pendingProposals.length > 0 ? ce('div', { className: 'dsha-cab-card', 'data-testid': 'dsha-view-proposals' },
         ce('strong', undefined, tr(`💡 待确认的新记忆（${String(pendingProposals.length)}）`, `💡 Pending Memories (${String(pendingProposals.length)})`, lang)),

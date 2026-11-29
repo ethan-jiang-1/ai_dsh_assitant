@@ -14,6 +14,13 @@ export function CabinetBrandMark({ size = 20 }: { readonly size?: number }): Ret
     ce('circle', { cx: 16.2, cy: 12.2, r: 1.4, fill: '#ffffff' }))
 }
 
+export function CabinetHeroBrandMark({ size = 34 }: { readonly size?: number }): ReturnType<typeof ce> {
+  return ce('svg', { width: size, height: size, viewBox: '0 0 36 36', fill: 'none', 'data-testid': 'dsha-hero-brand-mark', 'aria-hidden': true },
+    ce('rect', { x: 2.5, y: 2.5, width: 31, height: 31, rx: 9, fill: 'var(--dsha-accent-tint)', stroke: 'var(--dsha-accent-line)', strokeWidth: 1.5 }),
+    ce('path', { d: 'M11 12.5h14M11 18h9.2M11 23.5h14', stroke: 'var(--dsha-accent)', strokeWidth: 2.4, strokeLinecap: 'round' }),
+    ce('circle', { cx: 24.5, cy: 18, r: 2.1, fill: 'var(--dsha-accent)' }))
+}
+
 export function CabinetBrandName(): ReturnType<typeof ce> {
   const lang = useProductLang()
   return ce('span', { className: 'dsha-brand-name', 'data-testid': 'dsha-brand-name' }, tr('私人幕僚台', 'Executive Cabinet', lang))
@@ -77,6 +84,7 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
     const disposers = [
       slots.inject('sidebar.brand.mark', () => slots.register({ name: 'sidebar.brand.mark' }, CabinetBrandMark as never)),
       slots.inject('sidebar.brand.name', () => slots.register({ name: 'sidebar.brand.name' }, CabinetBrandName as never)),
+      slots.inject('conversation.hero.brand.mark', () => slots.register({ name: 'conversation.hero.brand.mark' }, CabinetHeroBrandMark as never)),
       slots.inject('sidebar.panellist', () => slots.register({
         name: 'sidebar.panellist',
         id: CABINET_HOME_PANEL_ID,

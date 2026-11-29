@@ -1,6 +1,7 @@
 /** V3.5 Green Box 1 (`sidebar.panellist` order 3): human-friendly global `记忆与日程` hub panel. */
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, useCabinetState } from './api'
+import { renderConflictDiffCard, renderReadableBullets } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { createElement as ce, reactSurface } from './chrome/runtime'
@@ -12,16 +13,6 @@ function MemoryHubIcon({ size = 16 }: { readonly size?: number }): ReturnType<ty
   return ce('svg', { width: size, height: size, viewBox: '0 0 20 20', fill: 'none', 'aria-hidden': true },
     ce('rect', { x: 3.5, y: 3, width: 13, height: 14, rx: 2.5, stroke: 'currentColor', strokeWidth: 1.55 }),
     ce('path', { d: 'M6.8 7.4h6.4M6.8 10.6h6.4M6.8 13.8h4', stroke: 'currentColor', strokeWidth: 1.55, strokeLinecap: 'round' }))
-}
-
-function renderReadableBullets(text: string, emptyHint: string): ReturnType<typeof ce> {
-  const lines = text.split(/\r?\n/u).map(l => l.trim()).filter(l => l !== '' && !l.startsWith('#') && !l.startsWith('>'))
-  if (lines.length === 0) return ce('div', { className: 'dsha-view-muted' }, emptyHint)
-  return ce('ul', { className: 'dsha-view-list' }, ...lines.slice(0, 16).map((l, i) => {
-    const clean = l.replace(/^[-*]\s+/u, '')
-    const segs = clean.split(/(\*\*[^*]+\*\*)/gu).map((s, j) => s.startsWith('**') && s.endsWith('**') ? ce('strong', { key: String(j) }, s.slice(2, -2)) : s)
-    return ce('li', { key: String(i) }, ...segs)
-  }))
 }
 
 export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientStore): () => ReturnType<typeof ce> {
@@ -97,14 +88,11 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
 
         pendingConflicts.length > 0 ? ce('div', { className: 'dsha-cab-card', 'data-testid': 'dsha-memhub-conflicts' },
           ce('strong', undefined, tr(`⚖️ 待你裁决的记忆冲突（${String(pendingConflicts.length)}）`, `⚖️ Conflicts (${String(pendingConflicts.length)})`, lang)),
-          ce('div', { className: 'dsha-view-stack' }, ...pendingConflicts.map(c =>
-            ce('div', { key: c.id, className: 'dsha-view-item', 'data-testid': `dsha-memhub-conflict-${c.id}` },
-              ce('div', { className: 'dsha-cab-diff' },
-                ce('div', { className: 'dsha-cab-box keep' }, ce('strong', undefined, tr('现行原规矩', 'Current', lang)), ce('div', undefined, c.existingClaim)),
-                ce('div', { className: 'dsha-cab-box drop' }, ce('strong', undefined, tr('新提出规矩', 'Proposed', lang)), ce('div', undefined, c.proposedClaim))),
-              ce('div', { className: 'dsha-cab-row' },
-                ce('button', { type: 'button', className: 'dsha-reader-btn pri', disabled: busy, onClick: () => run(store.resolveConflict(c.id, 'accept_proposed'), tr('已采纳新规矩。', 'Accepted.', lang)) }, tr('采纳新规矩', 'Accept', lang)),
-                ce('button', { type: 'button', className: 'dsha-reader-btn', disabled: busy, onClick: () => run(store.resolveConflict(c.id, 'keep_existing'), tr('已保留原规矩。', 'Kept.', lang)) }, tr('保留原样', 'Keep', lang))))))) : null,
+          ce('div', { className: 'dsha-view-stack' }, ...pendingConflicts.map(c => renderConflictDiffCard(c, {
+            testIdPrefix: 'dsha-memhub-conflict', busy, lang,
+            onAccept: () => run(store.resolveConflict(c.id, 'accept_proposed'), tr('已采纳新规矩。', 'Accepted.', lang)),
+            onKeep: () => run(store.resolveConflict(c.id, 'keep_existing'), tr('已保留原规矩。', 'Kept.', lang)),
+          })))) : null,
 
         pendingProposals.length > 0 ? ce('div', { className: 'dsha-cab-card', 'data-testid': 'dsha-memhub-proposals' },
           ce('strong', undefined, tr(`💡 待确认的新记忆（${String(pendingProposals.length)}）`, `💡 Pending (${String(pendingProposals.length)})`, lang)),

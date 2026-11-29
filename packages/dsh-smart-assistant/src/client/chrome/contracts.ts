@@ -17,8 +17,13 @@ export interface DirectoryListingView {
   readonly path: string; readonly home?: string; readonly crumbs?: readonly { readonly name: string; readonly path: string }[]
   readonly entries: readonly { readonly name: string; readonly path: string; readonly hidden?: boolean }[]; readonly truncated?: boolean
 }
+export interface ThemeTokenPair { readonly light: string; readonly dark: string }
+export interface ThemeRegistrySurface {
+  overrideTokens(source: string, tokens: Readonly<Record<string, ThemeTokenPair>>): () => void
+}
 export interface ClientContext {
   readonly root: object; effect: (install: () => () => void, label?: string) => unknown; slots?: SlotsRegistry; sidebarRightTabs?: SidebarRightTabsRegistry
+  theme?: ThemeRegistrySurface
   locale?: { register(ns: string, dicts: { readonly zh: Readonly<Record<string, string>>; readonly en: Readonly<Record<string, string>> }): () => void; getSnapshot?(): { readonly active: string }; subscribe?(listener: () => void): () => void }
   sidebarRight?: { readonly mounted?: { getSnapshot(): string | undefined; subscribe?(listener: () => void): () => void }; openTab: (kind: string, options?: { readonly params?: unknown; readonly revealIfOpened?: boolean }) => void }
   layout?: { readonly panelInfo: { getSnapshot: () => { readonly activePanelId: string | null }; subscribe(listener: () => void): () => void }; selectPanel: (panelId: string | null) => void }

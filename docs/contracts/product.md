@@ -28,7 +28,7 @@
 | `tool-skill` | `disabled: false` | 确保 headless/one-shot 组合同样发布 `<available_skills>` 目录 |
 | `agent-preset-registry` | `default: cabinet-general` | 设为本包默认档；用户 Settings 的 `selectedDefault` 仍具更高优先级 |
 | `locale` | `preference: zh` | 面向中文管理者的默认界面语言；用户可在 Settings 自由切换 |
-| `ui-chat` | `transcriptView: detailed` | 避免上游无存档首次加载时 `transcriptView` 缺省崩溃；待上游发布版确认兜底后复核退场 |
+| `ui-chat` | `transcriptView: standard`、`performanceUsage: compact` | V4 对话流与底栏减噪（去除 `tok/s` / 缓存命中率等工程遥测干扰，同时避免首次加载 `transcriptView` 缺省崩溃；用户仍可在设置里切回详细模式） |
 | `ui-plugin-manager` | `disabled: true` | 面向高管桌面主视图隐藏左栏「插件」开发管理入口；命令行与 profile patch 仍可管理插件，设置内只读清单保留 |
 | `ui-schedule` | `disabled: true` | 隐藏左栏「自动化任务」入口以保持初始页克制；Host `schedule` 服务与 `tool-schedule` 工具保持启用，主理人跨席巡检与用户排期不受影响 |
 | `entry-customization` | `disabled: true` | 隐藏左栏「更多」与右栏起始页「更多工具」插件定制菜单（同步消除其对 `pluginNavigation` 的依赖） |

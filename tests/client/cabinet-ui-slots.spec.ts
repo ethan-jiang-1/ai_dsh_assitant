@@ -18,7 +18,7 @@ import { CABINET_MEMORY_PANEL_ID, registerMemoryHubPanel } from '../../packages/
 import type { ClientContext, SidebarRightTabDefinition } from '../../packages/dsh-smart-assistant/src/client/chrome/contracts'
 import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/chrome/i18n'
 import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
-import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
+import { GROK_BOT_DSW_TOKENS, installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
 import { SourceLinkedReader } from '../../packages/dsh-smart-assistant/src/client/home/source-linked-reader'
 import { CABINET_READER_ID, CABINET_READER_KIND, openDeliverableInReader, registerRightSidebarReader } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
 import { CABINET_MEMORY_VIEW_ID, CABINET_PROGRESS_VIEW_ID, registerSessionViews } from '../../packages/dsh-smart-assistant/src/client/session-views'
@@ -782,7 +782,7 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(styleText).toContain('[class*="heroOptions"]:has(.dsha-hero-wrap){flex:1 0 100%;margin-left:0;min-width:0;max-width:100%;overflow:visible;}')
     expect(styleText).toContain('[class*="heroWorkspaceRow"]:has(.dsha-hero-wrap){flex-wrap:wrap;row-gap:6px;}')
     expect(styleText).toContain('.dsha-util-txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px;}')
-    expect(styleText).toContain('.dsha-hero-starter{border:1px solid var(--dsw-alias-border-l3);border-radius:999px;padding:3px 10px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:11.5px;cursor:pointer;font-family:var(--dsha-font);white-space:nowrap;max-width:240px;overflow:hidden;text-overflow:ellipsis;}')
+    expect(styleText).toContain('.dsha-hero-starter{border:1px solid var(--dsw-alias-border-l2);border-radius:999px;padding:3px 10px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:11.5px;cursor:pointer;font-family:var(--dsha-font);white-space:nowrap;max-width:240px;overflow:hidden;text-overflow:ellipsis;}')
     disposeTheme?.()
 
     // 2. Verify RotateSeatMenuItem catches errors cleanly (no unhandled rejection) and shows leading progress indicator (BUG-084)
@@ -1194,7 +1194,7 @@ describe('Phase 3 native desktop UI slots', () => {
     installThemeVars({ effect: (run) => { disposeTheme = run() } })
     const css = document.getElementById('dsha-theme-vars')?.textContent ?? ''
     expect(css).toContain('.dsha-cab-diff{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:8px;min-width:0;}')
-    expect(css).toContain('.dsha-cab-box{padding:8px 10px;border-radius:8px;font-size:11.5px;border:1px solid var(--dsw-alias-border-l2);min-width:0;overflow-wrap:anywhere;word-break:break-word;}')
+    expect(css).toContain('.dsha-cab-box{padding:8px 10px;border-radius:8px;font-size:11.5px;border:1px solid var(--dsw-alias-border-l1);min-width:0;overflow-wrap:anywhere;word-break:break-word;}')
     expect(css).toContain('.dsha-reader-item{')
     expect(css).toContain('overflow-wrap:anywhere;word-break:break-word;')
     expect(css).toContain('.dsha-reader-cite{display:inline-block;max-width:100%;white-space:normal;overflow-wrap:anywhere;word-break:break-word;')
@@ -1500,7 +1500,7 @@ describe('Phase 3 native desktop UI slots', () => {
     mUtilEphemeral.unmount()
 
     // 3. Ambient composer dock surfaces pending conflict immediately (V3.5 S2 AC-06), then also dispatches/inbox/proposals!
-    const Dock = reg.get('conversation.composer.dock:dsh-smart-assistant.ambient-dock')! as (p: { sessionId?: string }) => React.ReactElement | null
+    const Dock = reg.get('conversation.input.dock:dsh-smart-assistant.ambient-dock')! as (p: { sessionId?: string }) => React.ReactElement | null
     const mDock = mount(React.createElement(Dock, { sessionId: 'sess-alpha' }))
     expect(mDock.el.querySelector('[data-testid="dsha-dock-conflict"]')).not.toBeNull()
 
@@ -1558,7 +1558,7 @@ describe('Phase 3 native desktop UI slots', () => {
     await act(async () => { await store.refresh(true) })
     const mHeroInbox = mount(React.createElement(Hero, { sessionId: 'sess-alpha', inputActions: { setDraft: (t) => { drafted.push(t) } } }))
     const heroInbBtn = mHeroInbox.el.querySelector('[data-testid="dsha-hero-inbox"]') as HTMLButtonElement
-    expect(heroInbBtn.textContent).toBe('📥 q4.csv')
+    expect(heroInbBtn.textContent).toContain('📥 q4.csv')
     await act(async () => { heroInbBtn.click() })
     expect(drafted.at(-1)).toContain('inbox/q4.csv')
     mHeroInbox.unmount()
@@ -1575,13 +1575,12 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(clipped.endsWith('📊…')).toBe(true)
     expect(clipText('短文本无需截断', 32)).toBe('短文本无需截断')
 
-    // 2. BUG-093 CSS: composer dock wraps to protect native stats pills, dock pills clamp width & truncate text on single line
+    // 2. V4 input.dock CSS: full-width slim floating bar above composer with single-line text truncation
     let disposeTheme: (() => void) | undefined
     installThemeVars({ effect: (run) => { disposeTheme = run() } })
     const css = document.getElementById('dsha-theme-vars')?.textContent ?? ''
-    expect(css).toContain('[data-composer-dock]:has(.dsha-dock-bar){flex-wrap:wrap;row-gap:6px;}')
-    expect(css).toContain('[data-composer-dock]:has(.dsha-dock-bar)>[data-composer-stat]{flex-shrink:0;}')
-    expect(css).toContain('.dsha-dock-pill{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border-radius:999px;font-size:11.5px;border:1px solid var(--dsha-accent-line);background:var(--dsha-accent-tint);color:var(--dsw-alias-label-primary);max-width:min(360px,100%);min-width:0;box-sizing:border-box;}')
+    expect(css).toContain('.dsha-dock-bar{display:flex;flex-direction:column;gap:6px;width:100%;max-width:780px;margin:0 auto 6px;box-sizing:border-box;font-family:var(--dsha-font);}')
+    expect(css).toContain('.dsha-dock-pill{display:flex;align-items:center;gap:8px;padding:7px 12px;border-radius:10px;font-size:12.5px;')
     expect(css).toContain('.dsha-dock-txt{min-width:0;flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}')
     expect(css).toContain('.dsha-dock-pill.err{')
     disposeTheme?.()
@@ -1655,7 +1654,7 @@ describe('Phase 3 native desktop UI slots', () => {
     registerAmbientDock(ctx, store)
     registerCabinetPanel(ctx, store)
 
-    const Dock = reg.get('conversation.composer.dock:dsh-smart-assistant.ambient-dock')! as (p: { sessionId?: string }) => React.ReactElement | null
+    const Dock = reg.get('conversation.input.dock:dsh-smart-assistant.ambient-dock')! as (p: { sessionId?: string }) => React.ReactElement | null
     const mDock = mount(React.createElement(Dock, { sessionId: 'sess-alpha' }))
 
     // BUG-090: memory pill renders clean emoji + `…` without lone surrogate and preserves full bullet in `title`
@@ -2064,5 +2063,46 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(adv).not.toBeNull()
     expect(adv.open).toBe(false)
     mTeam.unmount()
+  })
+
+  it('V4-S1: applies Light+Dark dual Grok-Bot tokens via ctx.theme.overrideTokens and registers conversation.hero.brand.mark', () => {
+    const disposers: Array<() => void> = []
+    const overrides: Array<{ source: string; tokens: Readonly<Record<string, { light: string; dark: string }>> }> = []
+    let disposedOverride = false
+    const reg = new Map<string, (props: never) => unknown>()
+    const ctx: ClientContext = {
+      root: {},
+      effect: (fn) => { const d = fn(); disposers.push(d); return d },
+      theme: {
+        overrideTokens: (source, tokens) => {
+          overrides.push({ source, tokens })
+          return () => { disposedOverride = true }
+        },
+      },
+      slots: {
+        inject: (_name, fn) => fn(),
+        register: (decl, comp) => { reg.set(`${decl.name}:${String(decl.id ?? decl.key ?? 'single')}`, comp); return () => {} },
+      },
+    }
+    installThemeVars(ctx)
+    expect(overrides).toHaveLength(1)
+    expect(overrides[0]?.source).toBe('dsh-smart-assistant')
+    for (const [k, pair] of Object.entries(GROK_BOT_DSW_TOKENS)) {
+      expect(k.startsWith('--dsw-')).toBe(true)
+      expect(pair.light).toBeTruthy()
+      expect(pair.dark).toBeTruthy()
+    }
+    expect(overrides[0]?.tokens['--dsw-alias-bg-base']).toEqual({ light: '#f8f9fb', dark: '#09090b' })
+
+    const store = new CabinetClientStore(async () => Response.json({ ok: true, dataDir: '/tmp', deskDir: '/tmp/desk', manifest: { schemaVersion: 1, revision: 1, deskDir: '/tmp/desk', seats: [] }, conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {} }))
+    registerBrandAndHome(ctx, store)
+    const HeroMark = reg.get('conversation.hero.brand.mark:single') as ((p: { size?: number }) => React.ReactElement) | undefined
+    expect(HeroMark).toBeTypeOf('function')
+    const mMark = mount(React.createElement(HeroMark!, { size: 34 }))
+    expect(mMark.el.querySelector('[data-testid="dsha-hero-brand-mark"]')).not.toBeNull()
+    mMark.unmount()
+
+    for (const d of disposers) d()
+    expect(disposedOverride).toBe(true)
   })
 })
