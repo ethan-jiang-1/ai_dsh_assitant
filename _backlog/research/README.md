@@ -78,7 +78,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| （当前无活跃研究题） | — | — | 已定性归档见 [`_archive/research/`](../_archive/research/README.md) |
+| [261129-v4-companion-ux-aesthetic](261129-v4-companion-ux-aesthetic/README.md) | 如何在不碰 `vendor/dsh` 前提下将界面与交互推向 Dot / Muse / Grok-bot 的私人陪伴与空间书桌气质 | V4 体验方向判据（待用户拍板） | [261129-v4-companion-ui-ux-blueprint.md](261129-v4-companion-ux-aesthetic/261129-v4-companion-ui-ux-blueprint.md) |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 
