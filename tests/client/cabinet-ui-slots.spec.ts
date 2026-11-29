@@ -2596,5 +2596,83 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(matterPosts).toEqual([{ action: 'close-and-archive', matterId: 'mtr-party' }])
     expect(openedSessions.at(-1)).toBe('sess-lobby')
     mClose.unmount()
+
+    // 7. Regression: applied memory proposals stay scoped to their own session and can be dismissed;
+    //    markdown links in replyPreview render cleanly without raw URL paths.
+    const mDockOtherMatter = mount(React.createElement(Dock, { sessionId: 'sess-matter-ma' }))
+    expect(mDockOtherMatter.el.querySelector('[data-testid="dsha-dock-memory"]')).toBeNull()
+    mDockOtherMatter.unmount()
+  })
+
+  it('AmbientDock hides applied memory toasts in other sessions/topics and cleans markdown links in ProgressView', async () => {
+    const reg = new Map<string, (props: never) => unknown>()
+    const payload = {
+      ok: true,
+      manifest: {
+        schemaVersion: 1,
+        revision: 1,
+        deskDir: '/desk',
+        seats: [
+          { id: 'chief', displayName: '主理人', roleSummary: '协调', preset: 'cabinet-general', clearance: 'confidential', canDispatch: true, canConsult: ['fin'], authorizedDirs: [], primary: true, currentSessionId: 'sess-lobby' },
+          { id: 'fin', displayName: '财务官', roleSummary: '财务', preset: 'cabinet-sealed', clearance: 'confidential', canDispatch: false, canConsult: [], authorizedDirs: [] },
+        ],
+      },
+      primaryTopicSessionIds: ['sess-topic-fresh'],
+      matters: [
+        { matterId: 'mtr-1', title: '估值', originSessionId: 'sess-lobby', sessionId: 'sess-mtr-1', status: 'done', createdAt: '2026-11-29T10:00:00Z', updatedAt: '2026-11-29T10:02:00Z', linkedDispatchIds: ['dsp-1'], deliverableDirs: [] },
+      ],
+      activeDispatches: [
+        { dispatchId: 'dsp-lobby', fromSeatId: 'chief', fromSessionId: 'sess-lobby', toSeatId: 'fin', toDisplayName: '财务官', title: '客厅后台任务', status: 'running', queuedAt: '2026-11-29T10:00:00Z' },
+      ],
+      recentDispatches: [
+        { dispatchId: 'dsp-1', fromSeatId: 'chief', fromSessionId: 'sess-mtr-1', toSeatId: 'fin', toDisplayName: '财务官', matterId: 'mtr-1', title: '估值框架', status: 'done', queuedAt: '2026-11-29T10:00:00Z', replyPreview: '已交付：[valuation.md](deliverables/2026-11-29-val/valuation.md)（主件）' },
+      ],
+      memoryProposals: [
+        { id: 'mp-applied', targetFile: 'shared/MEMORY.md', bullet: '先给框架再问细节', origin: 'user-explicit', untrustedContext: false, status: 'applied', createdAt: '2026-11-29T10:00:00Z', sessionId: 'sess-lobby' },
+      ],
+      conflicts: [],
+      auditTail: [],
+      deliverables: [],
+      schedulesBySeat: {},
+      inboxArrivals: [],
+      routines: [],
+    }
+    const store = new CabinetClientStore(async (url) => {
+      if (url.startsWith('api/cabinet.file')) return Response.json({ ok: true, key: 'shared/commitments.md', content: '' })
+      return Response.json(payload)
+    })
+    const ctx: ClientContext = {
+      root: {},
+      slots: { inject: (_name, fn) => fn(), register: (decl, comp) => { reg.set(`${decl.name}:${String(decl.id ?? decl.key ?? 'd')}`, comp); return () => {} } },
+      effect: (fn) => fn(),
+      uiWorkspace: { openSession: () => {} },
+    }
+    registerAmbientDock(ctx, store)
+    registerSessionViews(ctx, store)
+    await act(async () => { await store.refresh(true) })
+
+    const Dock = reg.get('conversation.input.dock:dsh-smart-assistant.ambient-dock') as (p: { sessionId: string }) => React.ReactElement
+    // Lobby sees its applied toast and can dismiss it via ×
+    const mLobby = mount(React.createElement(Dock, { sessionId: 'sess-lobby' }))
+    expect(mLobby.el.querySelector('[data-testid="dsha-dock-memory"]')?.textContent).toContain('先给框架再问细节')
+    await act(async () => {
+      (mLobby.el.querySelector('[data-testid="dsha-dock-mem-dismiss-applied"]') as HTMLButtonElement).click()
+    })
+    expect(mLobby.el.querySelector('[data-testid="dsha-dock-memory"]')).toBeNull()
+    mLobby.unmount()
+
+    // Fresh primary-topic sees neither Lobby's applied toast nor Lobby's running dispatch!
+    const mTopic = mount(React.createElement(Dock, { sessionId: 'sess-topic-fresh' }))
+    expect(mTopic.el.querySelector('[data-testid="dsha-dock-memory"]')).toBeNull()
+    expect(mTopic.el.querySelector('[data-testid="dsha-dock-dispatches"]')).toBeNull()
+    mTopic.unmount()
+
+    // ProgressView strips raw markdown link URLs from replyPreview
+    const ProgressView = reg.get('conversation.view:cabinet-progress') as (p: { sessionId: string }) => React.ReactElement
+    const mProg = mount(React.createElement(ProgressView, { sessionId: 'sess-mtr-1' }))
+    const previewTxt = mProg.el.querySelector('[data-testid="dsha-view-dispatch-dsp-1"]')?.textContent ?? ''
+    expect(previewTxt).toContain('valuation.md')
+    expect(previewTxt).not.toContain('deliverables/2026-11-29-val/valuation.md')
+    mProg.unmount()
   })
 })

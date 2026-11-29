@@ -10,14 +10,18 @@ export const clipText = (text: string, max = 32): string => { const chars = Arra
 
 export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> | null {
   return function CabinetAmbientDock({ sessionId }) {
-    const lang = useProductLang(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store), [busy, setBusy] = useState(false), [dockErr, setDockErr] = useState<string | undefined>(), [seenMatters, setSeenMatters] = useState<readonly string[]>([]), busyRef = useRef(false)
+    const lang = useProductLang(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store), [busy, setBusy] = useState(false), [dockErr, setDockErr] = useState<string | undefined>(), [seenMatters, setSeenMatters] = useState<readonly string[]>([]), [seenProposals, setSeenProposals] = useState<readonly string[]>([]), busyRef = useRef(false)
     const activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot(), primary = findPrimarySeat(state)
     const currentMatter = findMatterBySession(state, activeSid)
     const isPrimary = primary?.currentSessionId === undefined || activeSid === undefined || isPrimarySurfaceSession(state, activeSid)
     const isLobbyMain = primary?.currentSessionId !== undefined && activeSid === primary.currentSessionId
     const allDispatches = state.activeDispatches ?? []
-    const dispatches = currentMatter !== undefined ? allDispatches.filter(d => d.matterId === currentMatter.matterId || d.fromSessionId === activeSid) : allDispatches
-    const arrivals = state.inboxArrivals ?? [], proposals = state.memoryProposals ?? []
+    const dispatches = currentMatter !== undefined
+      ? allDispatches.filter(d => d.matterId === currentMatter.matterId || d.fromSessionId === activeSid)
+      : (isLobbyMain || activeSid === undefined) ? allDispatches : allDispatches.filter(d => d.fromSessionId === activeSid)
+    const arrivals = state.inboxArrivals ?? []
+    const proposals = (state.memoryProposals ?? []).filter(p =>
+      p.status === 'pending' || (p.status === 'applied' && !seenProposals.includes(p.id) && (activeSid === undefined || p.sessionId === activeSid)))
     const pendingConflicts = state.conflicts.filter(c => c.status === 'pending')
     const lobbyMatters = isLobbyMain ? (state.matters ?? []).filter(m => (m.status === 'waiting_approval' || m.status === 'done') && !seenMatters.includes(`${m.matterId}:${m.updatedAt}`)) : []
     const topMatter = lobbyMatters.find(m => m.status === 'waiting_approval') ?? lobbyMatters.at(-1)
@@ -65,7 +69,8 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
         topProp.status === 'pending' && pend.length > 1 ? ce('span', { className: 'dsha-dock-cnt', 'data-testid': 'dsha-dock-memory-count' }, `1/${String(pend.length)}`) : null,
         topProp.status === 'pending' ? ce('button', { type: 'button', className: 'dsha-dock-btn', disabled: busy, 'data-testid': 'dsha-dock-mem-confirm', onClick: () => run(store.resolveMemoryProposal(topProp.id, 'confirm')) }, tr('确认', 'Confirm', lang)) : null,
         topProp.status === 'pending' ? ce('button', { type: 'button', className: 'dsha-dock-btn ghost', disabled: busy, 'data-testid': 'dsha-dock-mem-dismiss', onClick: () => run(store.resolveMemoryProposal(topProp.id, 'dismiss')) }, tr('忽略', 'Ignore', lang)) : null,
-        topProp.status === 'applied' ? ce('button', { type: 'button', className: 'dsha-dock-btn ghost', disabled: busy, 'data-testid': 'dsha-dock-mem-revert', onClick: () => run(store.resolveMemoryProposal(topProp.id, 'revert')) }, tr('撤回', 'Undo', lang)) : null) : null)
+        topProp.status === 'applied' ? ce('button', { type: 'button', className: 'dsha-dock-btn ghost', disabled: busy, 'data-testid': 'dsha-dock-mem-revert', onClick: () => run(store.resolveMemoryProposal(topProp.id, 'revert')) }, tr('撤回', 'Undo', lang)) : null,
+        topProp.status === 'applied' ? ce('button', { type: 'button', className: 'dsha-dock-btn ghost', 'data-testid': 'dsha-dock-mem-dismiss-applied', 'aria-label': tr('关闭提示', 'Dismiss', lang), onClick: () => setSeenProposals(prev => [...prev, topProp.id]) }, '×') : null) : null)
   }
 }
 

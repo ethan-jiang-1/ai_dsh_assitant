@@ -1902,6 +1902,35 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     expect(archivedMa.status).toBe('archived')
     expect(archivedSids).toContain(mMa.sessionId)
 
+    // 7. Regression: if `cabinet_ask(..., wait: true)` unwinds early (e.g., abort/timeout >90s)
+    //    and the spawned specialist finishes afterwards, it MUST promote to async settlement and wake the caller thread!
+    const { matter: mLate } = await roster.openMatter({
+      title: '超90s异步回醒验证',
+      brief: '验证超时回退后子代理完成仍自动唤醒专事',
+      originSessionId: lobbySid,
+    })
+    const lateAgent = liveAgents.find(a => String(a.id) === mLate.sessionId)!
+    roster.syncDispatchTools()
+    const abortCtrl = new AbortController()
+    const askLatePromise = lateAgent.tools.get('cabinet_ask')!.execute(
+      { to: sealedSeat.id, title: '长耗时离线测算', brief: '跑完复杂模型再回传', wait: true },
+      { signal: abortCtrl.signal } as never,
+    ) as Promise<{ status: string; sessionId: string }>
+    await new Promise(r => setTimeout(r, 15))
+    expect(spawnCalls).toHaveLength(4)
+    const lateWakeBefore = lateAgent.followups.length
+    abortCtrl.abort()
+    const unwound = await askLatePromise
+    expect(unwound.status).toBe('awaiting_principal_in_advisor_session')
+    spawnCalls[3]!.resolveResult({
+      output: [{ type: 'text', text: '延迟 2 分半后算清结果：EV 基准 4,749 万（deliverables/2026-11-29-late-calc）。' }],
+      stopReason: 'completed',
+    })
+    await new Promise(r => setTimeout(r, 35))
+    expect(lateAgent.followups.length).toBeGreaterThan(lateWakeBefore)
+    expect(JSON.stringify(lateAgent.followups.at(-1))).toContain('4,749 万')
+    expect(host.getMatterById(mLate.matterId)?.status).toBe('done')
+
     await ctx.fiber.dispose()
   })
 })

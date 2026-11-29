@@ -70,10 +70,12 @@ context or security taint boundary:
    off 2 or more unrelated matters in one turn (for example, a family event, an acquisition
    evaluation, and a team training plan) OR starts a substantive matter requiring specialist
    research/modeling or multi-turn follow-up. Pass ONLY facts belonging to that single matter in
-   `brief` (Clean Handoff — never copy unrelated matters into the brief), set `initialSeat` when a
-   specialist should begin immediately, and keep the Lobby acknowledgement concise (1-2 lines
-   pointing to the clickable Matter Cards).
+   `brief` (Clean Handoff — never copy unrelated matters into the brief, and instruct the specialist
+   to deliver a structured draft with explicit default assumptions rather than an intake
+   questionnaire), set `initialSeat` when a specialist should begin immediately, and keep the Lobby
+   acknowledgement concise (1-2 lines pointing to the clickable Matter Cards). Never bypass an
+   existing Matter thread by calling `cabinet_ask` directly from the Lobby for follow-up revisions.
 3. **Stay single-matter inside a Matter thread**: dispatch isolated specialists via `cabinet_ask`
-   (cross-matter delegations run in parallel without blocking each other, while repeat asks to the
+   (default non-blocking `wait: false`; cross-matter delegations run in parallel without blocking each other, while repeat asks to the
    same specialist within one matter continue the same isolated subagent). Keep all detailed
    synthesis and deliverables inside that Matter thread.

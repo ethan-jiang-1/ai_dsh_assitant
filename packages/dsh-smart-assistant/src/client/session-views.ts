@@ -36,6 +36,8 @@ function plainBoundarySummary(seat: SeatSpec, lang: 'zh' | 'en'): string {
   )
 }
 
+const cleanPreview = (raw: string): string => raw.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*`#]+/g, '').replace(/\s+/g, ' ').trim()
+
 function renderLinesPreview(text: string, emptyHint: string): ReturnType<typeof ce> {
   return renderReadableBullets(text, emptyHint, 12)
 }
@@ -146,7 +148,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
                 ? ce('div', { className: 'dsha-handoff-steps', 'data-testid': `dsha-handoff-steps-${d.dispatchId}` }, ...d.steps.map((s, idx) =>
                   ce('span', { key: String(idx), className: `dsha-step-pill ${s.status}` }, `${s.status === 'done' ? '✓' : s.status === 'warn' ? '⚠' : '◉'} ${s.label}`)))
                 : null,
-              d.replyPreview ? ce('div', { className: 'dsha-view-muted' }, d.replyPreview) : null,
+              d.replyPreview ? ce('div', { className: 'dsha-view-muted' }, cleanPreview(d.replyPreview)) : null,
               ce('div', { className: 'dsha-cab-row' },
                 d.toSessionId ? ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': `dsha-rail-inspect-${d.dispatchId}`, onClick: () => openSpecialistTarget(ctx, d) }, d.status === 'waiting_approval' ? tr('前往确认', 'Review', lang) : d.executionMode === 'subagent' ? tr('右栏透视专席', 'Inspect in right pane', lang) : tr('查看专席', 'Open seat', lang)) : null,
                 d.deliverableDir && activeSid ? ce('button', { type: 'button', className: 'dsha-reader-btn', 'data-testid': 'dsha-rail-open-deliverable', onClick: () => openDeliverableInReader(ctx, activeSid, { dir: d.deliverableDir!, title: d.title, authorLabel: d.toDisplayName }) }, tr('右栏溯源阅读', 'Open in reader', lang)) : null,

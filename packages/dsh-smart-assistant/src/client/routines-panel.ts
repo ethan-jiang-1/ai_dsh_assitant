@@ -101,7 +101,7 @@ export function registerRoutinesPanel(ctx: ClientContext, store: CabinetClientSt
     const activeCount = (snap.routines ?? []).filter(r => r.enabled).length
     return ce('span', { style: { position: 'relative', display: 'inline-flex' } },
       ce(RoutinesIcon, props),
-      activeCount > 0 ? ce('span', { className: 'dsha-nav-badge', 'data-testid': 'dsha-nav-routines-badge' }, String(activeCount)) : null)
+      activeCount > 0 ? ce('span', { className: 'dsha-nav-badge info', 'data-testid': 'dsha-nav-routines-badge' }, String(activeCount)) : null)
   }
   ctx.effect(() => {
     const d1 = slots.inject('sidebar.panellist', () => slots.register({

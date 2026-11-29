@@ -1343,8 +1343,8 @@ export class CabinetRosterService extends Service {
         ? `\n相关文件：\n${input.contextFiles.map(f => `- ${f}`).join('\n')}`
         : ''
       const delegateLine = initialSeatSpec !== undefined
-        ? `\n\n请立即调用 \`cabinet_ask\` 将「${(input.initialTaskTitle ?? '').trim() || cleanTitle}」委派给 ${initialSeatSpec.displayName}（seat id: \`${initialSeatSpec.id}\`）在隔离后台执行，并在收到结果后给出清晰汇总。不要反问主人，直接启动。`
-        : '\n\n请围绕以上独立事项直接推进，需要公网调研或离线财务算账时调用 `cabinet_ask` 派发对应专席。'
+        ? `\n\n请立即调用 \`cabinet_ask\`（保持默认异步 \`wait: false\`，切勿设 \`wait: true\`）将「${(input.initialTaskTitle ?? '').trim() || cleanTitle}」委派给 ${initialSeatSpec.displayName}（seat id: \`${initialSeatSpec.id}\`）在隔离后台执行；派单后只需简短确认已启动，专席完成后系统会自动唤醒本专事窗口并回传结果，届时再给出清晰汇总。不要反问主人，直接启动。`
+        : '\n\n请围绕以上独立事项直接推进，需要公网调研或离线财务算账时调用 `cabinet_ask`（默认异步）派发对应专席。'
       const handoffText = `【独立专事 · ${cleanTitle}】\n\n事项简报：\n${cleanBrief}${filesBlock}${delegateLine}`
       resolved.agent.followup(createUserMessage({
         content: [{ type: 'text', text: handoffText }],
@@ -1586,7 +1586,7 @@ export class CabinetRosterService extends Service {
 
     const dispose = agent.ctx.tools.register(defineTool({
       name: 'cabinet_ask',
-      description: 'Dispatch a task to a specialist advisor seat via a single-hop native session message. Defaults to non-blocking background execution (wait=false): returns immediately so you can confirm receipt in 1-2 short sentences while the specialist works in parallel and reports back automatically. Target seats do not have cabinet_ask (no loops). Never breaks into a human 1v1 conversation.',
+      description: 'Dispatch a task to a specialist advisor seat via a single-hop native session message. Defaults to non-blocking background execution (wait=false): returns immediately so you can confirm receipt in 1-2 short sentences while the specialist works in parallel and reports back automatically. Target seats do not have cabinet_ask (no loops). Never breaks into a human 1v1 conversation. When in the Lobby and a dedicated Matter already exists or should be opened, use cabinet_open_matter instead of dispatching heavy deliverables into the Lobby.',
       parameters: {
         to: { type: 'string', required: true, description: 'Target seat id from your canConsult list.' },
         title: { type: 'string', description: 'Short task title shown in background status pill and completion notice.' },
@@ -1696,12 +1696,17 @@ export class CabinetRosterService extends Service {
                 }
               }
 
-              // Sync `wait: true` on continuable child
+              // Sync `wait: true` on continuable child (unwinds to async callback if it times out or needs approval)
               const syncOutcome = await this.waitForSessionTurn(existingChildId, dispatchId, targetSeat, taskTitle, sid, exec.signal, async () => {
                 await subagents.sendMessage(agent, SessionId(existingChildId), [{ type: 'text', text: envelope }], { signal: exec.signal })
               })
               if (syncOutcome.status === 'completed') {
                 this.settleSyncDispatchRecord(record, syncOutcome.reply ?? '', existingChildId)
+              } else if (syncOutcome.status === 'awaiting_principal_in_advisor_session') {
+                this.asyncDispatchIds.add(dispatchId)
+                if (syncOutcome.reason?.startsWith('approval_asked:') || syncOutcome.reason === 'ask_user_question') {
+                  this.handleAsyncWaitingApproval(existingChildId, syncOutcome.reason)
+                }
               }
               return syncOutcome
             } catch (err) {
@@ -1806,9 +1811,11 @@ export class CabinetRosterService extends Service {
               }
             }
 
-            // Sync `wait: true`: await activation.result with anti-deadlock approval/question unwind & 90s cap
+            // Sync `wait: true`: await activation.result with anti-deadlock unwind; if unwound (90s/approval),
+            // promote to tracked async settlement so finishing later still wakes the caller thread!
             return await new Promise((resolveOutcome) => {
               let settled = false
+              let unwoundToAsync = false
               const finish = (outcome: {
                 status: string
                 to: string
@@ -1824,6 +1831,13 @@ export class CabinetRosterService extends Service {
                 clearTimeout(timer)
                 offEvent()
                 exec.signal.removeEventListener('abort', onAbort)
+                if (outcome.status === 'awaiting_principal_in_advisor_session') {
+                  unwoundToAsync = true
+                  this.subagentActivationDispatchIds.add(dispatchId)
+                  if (outcome.reason?.startsWith('approval_asked:') || outcome.reason === 'ask_user_question') {
+                    this.handleAsyncWaitingApproval(childSid, outcome.reason)
+                  }
+                }
                 resolveOutcome(outcome)
               }
               const onAbort = (): void => {
@@ -1845,7 +1859,7 @@ export class CabinetRosterService extends Service {
                   title: taskTitle,
                   sessionId: childSid,
                   reason: 'wait_timeout_90s',
-                  guidance: EXTERNAL_SEND_UNKNOWN_GUIDANCE,
+                  guidance: 'Wait exceeded 90s; the specialist is STILL running in background and will automatically wake this thread when finished. Do NOT retry or re-send.',
                 })
               }, DEFAULT_WAIT_TIMEOUT_MS)
               const offEvent = this.ctx.on('session/event', (session, event) => {
@@ -1878,6 +1892,11 @@ export class CabinetRosterService extends Service {
               void activation.result.then(
                 (subRes) => {
                   const rawReply = extractAssistantText(subRes.output as never) || subRes.diagnostic || '(completed with no text output)'
+                  const errReason = subRes.stopReason !== 'completed' ? String(subRes.stopReason) : undefined
+                  if (unwoundToAsync) {
+                    this.settleAsyncDispatch(dispatchId, childSid, rawReply, errReason)
+                    return
+                  }
                   this.propagateDispatchResultTaint(sid, targetSeat, dispatchId)
                   this.settleSyncDispatchRecord(record, rawReply, childSid)
                   const safeReply = targetSeat.preset === 'cabinet-external'
@@ -1893,13 +1912,18 @@ export class CabinetRosterService extends Service {
                   })
                 },
                 (err: unknown) => {
+                  const msg = err instanceof Error ? err.message : String(err)
+                  if (unwoundToAsync) {
+                    this.settleAsyncDispatch(dispatchId, childSid, `Subagent execution failed: ${msg}`, 'error')
+                    return
+                  }
                   finish({
                     status: 'error',
                     to,
                     dispatchId,
                     title: taskTitle,
                     sessionId: childSid,
-                    reason: err instanceof Error ? err.message : String(err),
+                    reason: msg,
                   })
                 },
               )
