@@ -64,6 +64,10 @@ describe('cabinet-core deliverable reader', () => {
     expect(readCitedSource(ws, 'sources/escape.csv:L1').ok).toBe(false)
     expect(readCitedSource(ws, 'sources/q3.csv:L0').ok).toBe(false)
     expect(readCitedSource(ws, 'sources/q3.csv:L10-L5').ok).toBe(false)
-    expect(extractLocalCitations('Check `data/a.csv` and [b](docs/b.md) and `/etc/passwd`.')).toEqual(['data/a.csv', 'docs/b.md'])
+    expect(extractLocalCitations('Check `data/a.csv` and [b](docs/b.md) and `inbox/Q3-AI标的财务明细.csv:L2-L3` and `/etc/passwd`.')).toEqual([
+      'data/a.csv',
+      'docs/b.md',
+      'inbox/Q3-AI标的财务明细.csv:L2-L3',
+    ])
   })
 })

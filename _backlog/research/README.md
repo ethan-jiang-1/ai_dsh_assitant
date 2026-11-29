@@ -78,7 +78,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| [261128-v3-personal-agent-ui-ux-architecture](261128-v3-personal-agent-ui-ux-architecture/README.md) | 为何 V2 不像 Dots/Muse/Grok-bot，及 V3「前台单主理人 + 后台专业幕僚室」渐进显露 UX/UI 与异步秒回/回流实测方案 | [product.md](../../docs/contracts/product.md) · [presets.md](../../docs/contracts/presets.md) · [security.md](../../docs/contracts/security.md) | V3 深度研究（含真实 DSH 异步实测）+ 8 剧本交互原型 HTML（2 份） |
+| （当前无活跃研究题） | — | — | 已定性归档见 [`_archive/research/`](../_archive/research/README.md) |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

@@ -61,14 +61,14 @@ function truncateText(text: string): { readonly content: string; readonly trunca
 /** Extract candidate workspace-relative file citations from markdown backticks and links. */
 export function extractLocalCitations(markdown: string): string[] {
   const found = new Set<string>()
-  const backticks = markdown.matchAll(/`([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8})`/gu)
+  const backticks = markdown.matchAll(/`([\p{L}\p{N}_./-]+\.[A-Za-z0-9]{1,8}(?::L\d+(?:-L?\d+)?)?)`/gu)
   for (const match of backticks) {
     const candidate = match[1]
     if (candidate !== undefined && !candidate.startsWith('/') && !candidate.includes('..') && candidate.includes('/')) {
       found.add(candidate)
     }
   }
-  const links = markdown.matchAll(/\]\(([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8})\)/gu)
+  const links = markdown.matchAll(/\]\(([\p{L}\p{N}_./-]+\.[A-Za-z0-9]{1,8}(?::L\d+(?:-L?\d+)?)?)\)/gu)
   for (const match of links) {
     const candidate = match[1]
     if (candidate !== undefined && !candidate.startsWith('/') && !candidate.includes('..')) {

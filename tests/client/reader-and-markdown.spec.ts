@@ -33,15 +33,19 @@ describe('salvaged client primitives', () => {
   it('parses structured deliverable markdown, highlights source lines, and projects seat-agnostic reader props', () => {
     const md = [
       '## 事实',
-      '- Q3 净营收 1,300 万 (`sources/q3.csv:L14-L16`)',
+      '- **Q3 净营收** 1,300 万 (`sources/q3.csv:L14-L16`)',
+      '- **中文底稿营收** 3,420 万 (`inbox/Q3-AI标的财务明细.csv:L2-L3`)',
       '## 假设',
       '- Q4 渠道费率维持不变',
       '## 建议',
       '- 优先推进方案 A',
     ].join('\n')
     const parsed = parseDeliverableSections(md)
-    expect(parsed.facts).toHaveLength(1)
+    expect(parsed.facts).toHaveLength(2)
     expect(parsed.facts[0]?.citation).toBe('sources/q3.csv:L14-L16')
+    expect(parsed.facts[0]?.text).not.toContain('**')
+    expect(parsed.facts[1]?.citation).toBe('inbox/Q3-AI标的财务明细.csv:L2-L3')
+    expect(parsed.facts[1]?.text).not.toContain('**')
     expect(parsed.assumptions).toEqual(['Q4 渠道费率维持不变'])
     expect(parsed.recommendations).toEqual(['优先推进方案 A'])
 

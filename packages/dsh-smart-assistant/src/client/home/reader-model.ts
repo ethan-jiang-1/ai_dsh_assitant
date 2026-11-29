@@ -4,7 +4,7 @@ import { currentProductLang, tr } from '../chrome/i18n'
 import type { V4DraftTableRow, V4ReaderFact, V4ReaderScriptLine, V4ReaderSourceLine, V4ReaderVerifyRow, V4SourceLinkedReader } from './types'
 
 export const VERIFY_SCRIPT_RE = /\.(?:mjs|js|ts|py|sh)$/iu
-const CITATION_RE = /([A-Za-z0-9_./-]+\.[A-Za-z][A-Za-z0-9]{0,7}(?::L\d+(?:-L?\d+)?)?)/u
+const CITATION_RE = /([\p{L}\p{N}_./-]+\.[A-Za-z][A-Za-z0-9]{0,7}(?::L\d+(?:-L?\d+)?)?)/u
 
 export interface ParsedDeliverableSections {
   readonly facts: ReadonlyArray<Omit<V4ReaderFact, 'active'>>
@@ -29,7 +29,7 @@ export function parseDeliverableSections(markdown: string): ParsedDeliverableSec
     if (bullet === null || section === undefined) continue
     const rawBody = bullet[1]!.trim()
     const citation = CITATION_RE.exec(rawBody)?.[1]
-    const unwrapped = rawBody.replace(/`([^`]+)`/gu, '$1')
+    const unwrapped = rawBody.replace(/`([^`]+)`/gu, '$1').replace(/\*\*([^*]+)\*\*/gu, '$1')
     const cleanText = (section === 'facts' && citation !== undefined ? unwrapped.replace(citation, '') : unwrapped).replace(/\(\s*\)|\[\s*\]/gu, '').replace(/\s+/gu, ' ').trim()
     if (section === 'facts') facts.push({ id: `fact-${String(facts.length)}`, text: cleanText, ...(citation === undefined ? {} : { citation }) })
     else if (section === 'assumptions') assumptions.push(cleanText)

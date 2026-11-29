@@ -1,16 +1,16 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-11-28
 ---
 
 # 收口卡：V3 Personal Agent 落地总计划 —— 前台唯一主理人、异步并行回流与后台专业幕僚室
 
-> 立卡：2026-11-28 ｜ 状态：待落地 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：否
+> 立卡：2026-11-28 ｜ 状态：已结 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：implemented ｜ 审查：agent ｜ 可关闭：是 ｜ 结案：2026-11-29
 
 **问题与期望结果：** V2（`0.2.0`）已打牢零耦合纯核、物理三档隔离与 `<1,000` 行极薄原生客户端，但 2026-11-28 实机试用暴露出产品心智与运行态落差——开机即弹四席管理后台、仓内 `AGENTS.md` 与研发技能泄漏进幕僚、随口聊两句就硬造 3 份空白表单、`cabinet_ask` 同步阻塞 90 秒无法连续灌任务、联网后用户原话被关进不可见草稿箱。本计划在**100% 复用 V2 工程底座与安全红线**的前提下，将产品体验升级至 **V3：前台唯一低摩擦、秒回不阻塞的「私人主理人」，后台按需掀盖的「专业幕僚室（安全与核验示范层）」**。
-**当前情况：** 完整 UX/UI 诊断、8 剧本交互原型（[v3-personal-agent-ux-prototype.html](../research/261128-v3-personal-agent-ui-ux-architecture/v3-personal-agent-ux-prototype.html)）及真实 DSH 内核 + DeepSeek API 异步并发/FIFO/自动回流实验均已跑通（见 [V3 深度研究](../research/261128-v3-personal-agent-ui-ux-architecture/261128-v3-diagnosis-and-progressive-architecture.md)）。本卡将技术、UI、UX、流向、测试资产与门禁收口为 6 个垂直切片（`S0–S5`），可直接交由 `/goal` 分阶段驱动落地。
-**未决问题：** 文末「默认建议定案」列出 4 项产品口味项的推荐默认值（未获异议即按默认执行）；其余工程路径均已源码核实无阻塞。
-**下一步：** 待用户确认授权（或直接以本卡触发 `/goal`），从 `v3/personal-agent` 分支的 **S0（止血去噪）** 启动，逐片闭环并落提交锚点。
+**当前情况：** `S0–S5`、`S5+`、可观测性/快速对话打磨及 2026-11-29 全新隔离 Day-0 对照 8 剧本交互原型（[v3-personal-agent-ux-prototype.html](../research/261128-v3-personal-agent-ui-ux-architecture/v3-personal-agent-ux-prototype.html)）的逐页真机 CDP 走查已全部闭环（详见 [V3 深度研究](../research/261128-v3-personal-agent-ui-ux-architecture/261128-v3-diagnosis-and-progressive-architecture.md) 与正式决定笔记 [2026-11-28-v3-personal-agent-progressive-cabinet.md](../../../notes/implemented/2026-11-28-v3-personal-agent-progressive-cabinet.md)）；`v3/personal-agent` 全套锚点快进合入 `master`，本卡与 `261128-v3-personal-agent-ui-ux-architecture` 研究专题同步归档。
+**未决问题：** 无（12 条验收标准与原型 8 剧本逐页实机走查均已通过，顺手修复右栏溯源阅读器对中文文件名引文与 `**` 粗体解析；客户端严格守在 998 / 1,000 行）。
+**下一步：** 已结案归档；后续新需求按新 issue 立卡推进。
 
 ---
 
@@ -62,6 +62,7 @@ opened: 2026-11-28
 | **S4** | V3 极薄原生 UI（`<1,000` 行） | **已完成** | 瘦身 `cabinet-panel.ts`（249→200 行）与 `chrome/contracts.ts`（60→28 行）；新增 `ambient-dock.ts`（49 行，`conversation.composer.dock`，无事 0px，活跃态呈现后台消化/待确认/中断/收件箱拆解/记忆确认与一键撤回）；升级 `sidebar-slots.ts`（`conversation.hero.options` 温和主理人身份卡去黑话 + `conversation.session.header.utilities` 顶栏 `幕僚室 · N 专席` 与 `← 返回主理人` 胶囊）；反转 Day-0 直达 `maybeFocusPrimaryOnDay0`；幕僚室支持懒专席 `1v1 直连`。**硬证据**：`src/client/**/*.ts` 总计 **982 行（`< 1,000`）**（`v2-bundle.spec.ts` 新增机械锁）、`pnpm check` 15 套件 84/84 + 17/17 全绿、`pnpm start --fresh` + `probes/cdp/webui-preflight.mjs` 绿灯（71 entries） | `87eaabb` |
 | **S5** | 5 剧本真机 CDP 验收 + 文档发包收口 | **已完成** | 实机 CDP 跑通全部 5 个 V3 黄金剧本（`runtime/tmp/v3-ux-audit/s5-report.json` + `s5-{a,b,c,d,e}-*.png`，`consoleProblems=0`、`exceptions=0`）并就地修复 5 项联调缺陷（`TURN_INITIATING_SOURCES` 过滤防假忙、`agent/request` `{ prepend: true }` 真正落盘 `reasoningEffort:'low'`、专席 `cabinet-consult` 重置写预算、`verify.json` `claim/result/pass` + `MarkdownSafe` `:L2-L4` 行号解析、`ambient-dock` 优先 `user-explicit` 提案）；客户端总计 **983 行（`< 1,000`）**；同步 `docs/contracts/{product,presets,security,data-model}.md`、`docs/architecture.md`、`docs/decisions.md`（V3-D1..V3-D5）与 `notes/implemented/2026-11-28-v3-personal-agent-progressive-cabinet.md`；V2→V3 无 `primary` 平滑升级冒烟全绿（`v2-upgrade-smoke.json`）；`pnpm check`（84/84 + 17/17）、`pnpm export-dist`、`pnpm release-smoke` 全绿 | `70d8e10` |
 | **S5+** | 首屏去噪 + Hero 起步胶囊 + `remember_preference` 原地无损替换与裸写硬拦截 | **已完成** | `cordis.patch.yml` 禁用 4 个低价值入口（`ui-plugin-manager` / `ui-schedule` / `entry-customization` / `ui-sidebar-terminal`，保留 `ui-sidebar` 及 Host `schedule`+`tool-schedule`）并登记 `docs/contracts/product.md`（Gate 8）；`sidebar-slots.ts` 主理人空白 Hero 补齐 3 个一键起步胶囊（官方 `inputActions.setDraft`，客户端总计 **995 / 1,000 行**）；`cabinet-core` `checkHardGuardSync` 同步硬拦截对 `USER.md`/`shared/MEMORY.md` 的裸 `write`/`edit`（根治工作区外 `danger-full-access` 提权弹窗），`proposals.ts` + `remember_preference` 支持 `replaces` / 同类粗体标签原地无损替换与精确一键撤回。**实机 CDP 证据**（`runtime/tmp/v3-ux-audit/s5-final-polish-report.json` + `s5-clean-day0-starters.png`）：单工作区洁净首屏、5 项红框入口全隐、`approvalAskedCount=0`、`edit/write=0`、`USER.md` 原地替换无重复行、同进程下轮 B8 `cabinet-memory-notice`（134 chars）注入且 `request/header=1` 冻结零漂移、`consoleProblems=0`、`exceptions=0`；`pnpm check`（84/84 + 17/17）、`pnpm export-dist`、`pnpm release-smoke` 全绿 | `45bbe97` |
+| **终验收口** | 8 剧本原型逐页实机 CDP 对照 + 右栏中文引文修复 + 合入归档 | **已完成** | 全新零污染 Day-0 隔离实例（`runtime/tmp/v3-proto-walkthrough/`）逐页实机走完原型 8 剧本 + 幕僚室 4 Tab + 安全克隆第 5 席 + 1v1 直连 + 右栏溯源 + 轮转新篇章并全量审图；`pnpm diagnose --cabinet` 实证 `hdrs=1`、`cacheHit=93.5%`、主理人 `effort=low`/专席 `effort=high`、浏览器 `consoleProblems=0`/`exceptions=0`；顺手修复前后端中文文件名引文（`inbox/Q3-AI标的财务明细.csv:L2-L3`）与右栏事实 `**` 粗体剥离（0 行净增，客户端 **998 / 1,000 行**），`pnpm check` 17 套件 91/91 + 17/17 全绿，归档并快进合入 `master` | 本次结案提交 |
 
 ---
 
@@ -134,13 +135,13 @@ opened: 2026-11-28
 
 | 测试文件 | 受 V3 影响需同步迁移的既有断言 | V3 必须新增的测试资产 |
 |---|---|---|
-| [`tests/core/roster-and-rotation.spec.ts`](../../tests/core/roster-and-rotation.spec.ts) | 无破坏性变更 | `primary` 声明解析、V2 无 `primary` 旧表兼容回退、多 `primary` 拒收、安全克隆强制剥离 `primary`、`DispatchRecord` 状态迁移与重启标 `interrupted` |
-| [`tests/core/ifc-and-calc.spec.ts`](../../tests/core/ifc-and-calc.spec.ts) | 既有「静态 `confidential` 向 `external` 一律弹 `ask`」用例需更新为精确区分干净查询 vs 涉密污点 | 动态 `confidentialRead` 矩阵（干净公开直通 `allowed-clean-query` / 读机密后必弹 `ask` / 带 `contextFiles` 必弹 `ask` / 载荷含敏感路径必弹 `ask` / 子代理继承 `confidentialRead`） |
-| [`tests/core/brain-and-verify.spec.ts`](../../tests/core/brain-and-verify.spec.ts) | 保留外部注入封顶与冲突冻结 | 来源分轨记忆提案（`untrusted` 态显式用户偏好入轻确认队列而非黑洞丢弃、外部注入文本硬拒）、`USER.md` 原子更新与一键撤回、200 行上限守卫 |
-| [`tests/host/cabinet-host-and-roster.spec.ts`](../../tests/host/cabinet-host-and-roster.spec.ts) | 更新「启动全 4 席 `pinSession`」与 `cabinet_ask` 默认 `wait` 参数断言（显式 `wait: true` 保留防死锁回归） | 异步跨席真并行、同席 `followup` 严格 FIFO、真 1v1 占线 `busy_with_user`、`waiting_approval` 透传、污点同步 + 1.5s 合并 + `primary.followup()` 回流 + `maxConsecutiveWakes` 熔断、`agent/request` 主理人低 effort 覆盖、B8 冻结头 + 增量记忆 delta 注入、重复工作区清理 |
-| [`tests/host/cabinet-routes.spec.ts`](../../tests/host/cabinet-routes.spec.ts) | `/api/cabinet.state` 快照结构扩展字段 | `POST /api/cabinet.memory-proposal`（confirm/revert/dismiss）、`POST /api/cabinet.inbox`、`POST /api/cabinet.seat-direct` 懒唤醒、未认证 401 / 路径越界 403、`inbox-watcher` 防抖/搬家迁移/卸载清理 |
-| [`tests/client/cabinet-ui-slots.spec.ts`](../../tests/client/cabinet-ui-slots.spec.ts) | 迁移旧 `maybeOpenCabinetOnDay0` 自动跳 `cabinet` 面板断言为「Day-0 自动聚焦 `primary` 主理人」 | `header.utilities` 幕僚室胶囊与冲突红点、`composer.dock` 三态渲染（队列/收件箱/记忆确认）与无事 0px 隐藏、确认/撤回交互、1v1 专席返回主理人 |
-| [`tests/checks/v2-gates.test.mjs`](../../tests/checks/v2-gates.test.mjs) & [`tests/composition/v2-bundle.spec.ts`](../../tests/composition/v2-bundle.spec.ts) | 保持全部 17 项门禁与 bare ESM 自证不变绿 | 新增「客户端源码行数 `< 1,000`」机械校验与运行态 `<available_skills>` 0 研发技能回归检查 |
+| [`tests/core/roster-and-rotation.spec.ts`](../../../tests/core/roster-and-rotation.spec.ts) | 无破坏性变更 | `primary` 声明解析、V2 无 `primary` 旧表兼容回退、多 `primary` 拒收、安全克隆强制剥离 `primary`、`DispatchRecord` 状态迁移与重启标 `interrupted` |
+| [`tests/core/ifc-and-calc.spec.ts`](../../../tests/core/ifc-and-calc.spec.ts) | 既有「静态 `confidential` 向 `external` 一律弹 `ask`」用例需更新为精确区分干净查询 vs 涉密污点 | 动态 `confidentialRead` 矩阵（干净公开直通 `allowed-clean-query` / 读机密后必弹 `ask` / 带 `contextFiles` 必弹 `ask` / 载荷含敏感路径必弹 `ask` / 子代理继承 `confidentialRead`） |
+| [`tests/core/brain-and-verify.spec.ts`](../../../tests/core/brain-and-verify.spec.ts) | 保留外部注入封顶与冲突冻结 | 来源分轨记忆提案（`untrusted` 态显式用户偏好入轻确认队列而非黑洞丢弃、外部注入文本硬拒）、`USER.md` 原子更新与一键撤回、200 行上限守卫 |
+| [`tests/host/cabinet-host-and-roster.spec.ts`](../../../tests/host/cabinet-host-and-roster.spec.ts) | 更新「启动全 4 席 `pinSession`」与 `cabinet_ask` 默认 `wait` 参数断言（显式 `wait: true` 保留防死锁回归） | 异步跨席真并行、同席 `followup` 严格 FIFO、真 1v1 占线 `busy_with_user`、`waiting_approval` 透传、污点同步 + 1.5s 合并 + `primary.followup()` 回流 + `maxConsecutiveWakes` 熔断、`agent/request` 主理人低 effort 覆盖、B8 冻结头 + 增量记忆 delta 注入、重复工作区清理 |
+| [`tests/host/cabinet-routes.spec.ts`](../../../tests/host/cabinet-routes.spec.ts) | `/api/cabinet.state` 快照结构扩展字段 | `POST /api/cabinet.memory-proposal`（confirm/revert/dismiss）、`POST /api/cabinet.inbox`、`POST /api/cabinet.seat-direct` 懒唤醒、未认证 401 / 路径越界 403、`inbox-watcher` 防抖/搬家迁移/卸载清理 |
+| [`tests/client/cabinet-ui-slots.spec.ts`](../../../tests/client/cabinet-ui-slots.spec.ts) | 迁移旧 `maybeOpenCabinetOnDay0` 自动跳 `cabinet` 面板断言为「Day-0 自动聚焦 `primary` 主理人」 | `header.utilities` 幕僚室胶囊与冲突红点、`composer.dock` 三态渲染（队列/收件箱/记忆确认）与无事 0px 隐藏、确认/撤回交互、1v1 专席返回主理人 |
+| [`tests/checks/v2-gates.test.mjs`](../../../tests/checks/v2-gates.test.mjs) & [`tests/composition/v2-bundle.spec.ts`](../../../tests/composition/v2-bundle.spec.ts) | 保持全部 17 项门禁与 bare ESM 自证不变绿 | 新增「客户端源码行数 `< 1,000`」机械校验与运行态 `<available_skills>` 0 研发技能回归检查 |
 | 真机 CDP 剧本（`runtime/tmp/v3-ux-audit/`） | 替代 V2 7 剧本对照 | 5 个 V3 黄金剧本（Day-0+L0 / 连灌3单并行回流 / 活收件箱+右栏溯源 / 真涉密审批+活记忆 / 掀盖幕僚室+1v1+克隆）逐屏截图与 `consoleProblems=0` |
 
 ---
