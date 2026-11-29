@@ -1,0 +1,903 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>原型 A · Meta Muse 味（UI + Sentinel 引擎）— 私人幕僚台 V4</title>
+<style>
+  :root {
+    --bg: #fbf9f6;
+    --sidebar: #f3f0eb;
+    --surface: #ffffff;
+    --surface-soft: #f5f2ed;
+    --hover: rgba(45, 52, 72, 0.055);
+    --line: rgba(34, 40, 56, 0.09);
+    --line-strong: rgba(34, 40, 56, 0.16);
+    --ink: #1d2028;
+    --ink-2: #5d6474;
+    --ink-3: #9097a6;
+    --muse: #4c6ef5;
+    --muse-soft: rgba(76, 110, 245, 0.1);
+    --read: #2a8a68;
+    --read-soft: rgba(42, 138, 104, 0.1);
+    --write: #c97a1d;
+    --write-soft: rgba(201, 122, 29, 0.11);
+    --danger: #d14d4d;
+    --danger-soft: rgba(209, 77, 77, 0.11);
+    --shadow-sm: 0 2px 10px rgba(24, 30, 48, 0.04);
+    --shadow-md: 0 8px 28px rgba(24, 30, 48, 0.08);
+    --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", "Hiragino Sans GB", sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  [data-theme="dark"] {
+    --bg: #141519;
+    --sidebar: #101115;
+    --surface: #1c1e24;
+    --surface-soft: #242730;
+    --hover: rgba(255, 255, 255, 0.06);
+    --line: rgba(255, 255, 255, 0.09);
+    --line-strong: rgba(255, 255, 255, 0.18);
+    --ink: #f1f3f8;
+    --ink-2: #a9b0c0;
+    --ink-3: #72798a;
+    --muse: #7492ff;
+    --muse-soft: rgba(116, 146, 255, 0.16);
+    --read: #4ec499;
+    --read-soft: rgba(78, 196, 153, 0.14);
+    --write: #e8a449;
+    --write-soft: rgba(232, 164, 73, 0.15);
+    --danger: #f07575;
+    --danger-soft: rgba(240, 117, 117, 0.16);
+    --shadow-sm: 0 2px 14px rgba(0, 0, 0, 0.28);
+    --shadow-md: 0 10px 32px rgba(0, 0, 0, 0.45);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: var(--font); -webkit-font-smoothing: antialiased; }
+  button, select, input, textarea { font-family: inherit; color: inherit; }
+
+  @keyframes museGlow {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(76, 110, 245, 0.25); transform: scale(1); }
+    50% { box-shadow: 0 0 0 9px rgba(76, 110, 245, 0); transform: scale(1.04); }
+  }
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+  @keyframes pulse { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
+
+  .app { display: flex; height: 100vh; overflow: hidden; }
+
+  /* Floating A/B/C Switcher + Runtime Inspector Toggle */
+  .proto-bar {
+    position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 90;
+    display: inline-flex; align-items: center; gap: 3px; padding: 4px 6px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 999px;
+    box-shadow: var(--shadow-md); font-size: 11.5px;
+  }
+  .proto-bar a, .proto-bar button {
+    text-decoration: none; border: none; background: transparent; cursor: pointer;
+    padding: 5px 10px; border-radius: 999px; color: var(--ink-2); transition: .15s;
+  }
+  .proto-bar a.active { background: var(--muse); color: #fff; font-weight: 600; }
+  .proto-bar button.on { background: var(--read-soft); color: var(--read); font-weight: 600; }
+  .proto-bar a:hover:not(.active), .proto-bar button:hover:not(.on) { background: var(--hover); color: var(--ink); }
+
+  /* Sidebar */
+  .sidebar {
+    width: 248px; flex-shrink: 0; background: var(--sidebar); border-right: 1px solid var(--line);
+    display: flex; flex-direction: column; padding: 14px 12px 60px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 6px 8px 14px; cursor: pointer; }
+  .muse-orb {
+    width: 26px; height: 26px; border-radius: 50%; flex-shrink: 0;
+    background: radial-gradient(circle at 30% 30%, #a5c0ff 0%, #4c6ef5 55%, #2a8a68 100%);
+    animation: museGlow 4.4s ease-in-out infinite;
+  }
+  .muse-orb.lg { width: 42px; height: 42px; }
+  .brand-title { font-size: 15.5px; font-weight: 650; letter-spacing: -0.01em; }
+  .brand-sub { font-size: 10.5px; color: var(--ink-3); }
+
+  .new-btn {
+    margin: 0 2px 12px; padding: 9px 12px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+    font-size: 13px; font-weight: 500; cursor: pointer; box-shadow: var(--shadow-sm);
+    display: flex; align-items: center; justify-content: center; gap: 6px; transition: .16s;
+  }
+  .new-btn:hover { border-color: var(--muse); color: var(--muse); transform: translateY(-1px); }
+
+  .nav-group { display: flex; flex-direction: column; gap: 2px; margin-bottom: 16px; }
+  .nav-btn {
+    display: flex; align-items: center; gap: 9px; padding: 9px 12px; border-radius: 13px;
+    border: none; background: transparent; cursor: pointer; font-size: 13.5px; color: var(--ink-2);
+    text-align: left; transition: .15s;
+  }
+  .nav-btn:hover { background: var(--hover); color: var(--ink); }
+  .nav-btn.active { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: var(--shadow-sm); }
+  .nav-badge {
+    margin-left: auto; min-width: 19px; height: 19px; padding: 0 6px; border-radius: 999px;
+    background: var(--write); color: #fff; font-size: 11px; font-weight: 650;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+
+  .sec-lbl { font-size: 11px; color: var(--ink-3); padding: 6px 12px; letter-spacing: 0.03em; }
+  .sess-list { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; flex: 1; }
+  .sess-row {
+    display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 12px;
+    border: none; background: transparent; cursor: pointer; font-size: 13px; color: var(--ink-2); text-align: left;
+  }
+  .sess-row:hover { background: var(--hover); color: var(--ink); }
+  .sess-row.active { background: var(--surface); color: var(--ink); font-weight: 550; box-shadow: var(--shadow-sm); }
+  .avatar-dot {
+    width: 21px; height: 21px; border-radius: 50%; flex-shrink: 0; color: #fff;
+    display: inline-flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 650;
+  }
+  .avatar-dot.topic { background: var(--muse-soft); color: var(--muse); }
+  .sess-t { margin-left: auto; font-size: 11px; color: var(--ink-3); }
+
+  /* Main Stage */
+  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .topbar {
+    height: 54px; padding: 0 24px; display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid var(--line); flex-shrink: 0;
+  }
+  .top-left { display: flex; align-items: center; gap: 14px; min-width: 0; }
+  .top-title { font-size: 15.5px; font-weight: 650; }
+  .pill-tabs { display: inline-flex; gap: 3px; background: var(--surface-soft); padding: 3px; border-radius: 999px; }
+  .ptab {
+    border: none; background: transparent; padding: 5px 13px; border-radius: 999px;
+    font-size: 12.5px; color: var(--ink-2); cursor: pointer; transition: .15s;
+  }
+  .ptab.active { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: var(--shadow-sm); }
+  .top-right { display: flex; align-items: center; gap: 8px; }
+  .chip-btn {
+    border: 1px solid var(--line); background: var(--surface); color: var(--ink-2);
+    padding: 6px 13px; border-radius: 999px; font-size: 12.5px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px; transition: .15s;
+  }
+  .chip-btn:hover { border-color: var(--line-strong); color: var(--ink); }
+  .chip-btn.pri { background: var(--muse); border-color: var(--muse); color: #fff; font-weight: 550; }
+  .chip-btn.sentinel { background: var(--write-soft); border-color: rgba(201,122,29,0.28); color: var(--write); font-weight: 600; }
+  .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--read); animation: pulse 2s infinite; }
+  .live-dot.write { background: var(--write); }
+
+  .stage-wrap { flex: 1; display: flex; min-height: 0; }
+  .stage-center { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .scroll-body { flex: 1; overflow-y: auto; padding: 24px 26px 18px; }
+  .col { max-width: 740px; margin: 0 auto; width: 100%; }
+  .col.wide { max-width: 860px; }
+
+  /* Hero */
+  .hero { text-align: center; padding: 34px 8px 18px; animation: fadeUp .25s ease; }
+  .hero h1 { font-size: 24px; font-weight: 650; margin: 14px 0 8px; letter-spacing: -0.02em; }
+  .hero-sub { font-size: 13.5px; color: var(--ink-2); margin: 0 0 24px; }
+  .hero-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; text-align: left; }
+  .hero-card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 16px;
+    cursor: pointer; box-shadow: var(--shadow-sm); transition: .18s;
+  }
+  .hero-card:hover { transform: translateY(-2px); border-color: var(--muse); box-shadow: var(--shadow-md); }
+  .hero-card .k { font-size: 11.5px; font-weight: 600; color: var(--muse); margin-bottom: 6px; }
+  .hero-card .t { font-size: 14.5px; font-weight: 650; margin-bottom: 4px; }
+  .hero-card .d { font-size: 12.5px; color: var(--ink-2); line-height: 1.55; }
+
+  /* Chat Stream + Generative UI Cards */
+  .stream { display: flex; flex-direction: column; gap: 20px; }
+  .msg { animation: fadeUp .22s ease; }
+  .msg.user { display: flex; justify-content: flex-end; }
+  .msg.user .ub {
+    background: var(--surface-soft); border: 1px solid var(--line); padding: 11px 17px;
+    border-radius: 20px 20px 6px 20px; max-width: 76%; font-size: 14.5px; line-height: 1.65;
+  }
+  .msg.asst { display: flex; flex-direction: column; gap: 10px; }
+  .asst-who { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-3); }
+  .asst-txt { font-size: 14.8px; line-height: 1.72; color: var(--ink); }
+
+  .gen-card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 20px;
+    padding: 16px 18px; box-shadow: var(--shadow-sm);
+  }
+  .gen-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .gen-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .gen-opt { background: var(--surface-soft); border-radius: 14px; padding: 12px 14px; border: 1px solid transparent; }
+  .gen-opt.rec { background: var(--muse-soft); border-color: rgba(76,110,245,0.28); }
+  .gen-price { font-size: 18px; font-weight: 700; margin: 4px 0; }
+  .gen-note { font-size: 12px; color: var(--ink-2); line-height: 1.5; }
+  .gen-foot { margin-top: 12px; display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--ink-2); }
+
+  .act-row { display: flex; align-items: center; gap: 6px; }
+  .act-btn {
+    border: none; background: transparent; color: var(--ink-3); font-size: 12px;
+    padding: 4px 10px; border-radius: 999px; cursor: pointer; transition: .14s;
+  }
+  .act-btn:hover { background: var(--hover); color: var(--ink); }
+  .act-btn.saved { background: var(--read-soft); color: var(--read); font-weight: 600; }
+
+  /* Sentinel Card in conversation.input.dock */
+  .composer-wrap { padding: 8px 26px 62px; flex-shrink: 0; }
+  .composer-col { max-width: 740px; margin: 0 auto; }
+  .dock-zone { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+
+  .sentinel-card {
+    background: var(--surface); border: 1.5px solid rgba(201,122,29,0.38); border-radius: 20px;
+    padding: 14px 16px; box-shadow: var(--shadow-md); animation: fadeUp .2s ease;
+  }
+  .sentinel-card.tainted { border-color: rgba(209, 77, 77, 0.5); }
+  .sentinel-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+  .sentinel-badge {
+    display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 650;
+    color: var(--write); background: var(--write-soft); padding: 3px 10px; border-radius: 999px;
+  }
+  .sentinel-card.tainted .sentinel-badge { color: var(--danger); background: var(--danger-soft); }
+  .trust-pill { font-size: 11px; padding: 3px 9px; border-radius: 999px; font-weight: 600; background: var(--read-soft); color: var(--read); }
+  .trust-pill.warn { background: var(--danger-soft); color: var(--danger); }
+
+  .sentinel-3q { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+  .q-box { background: var(--surface-soft); border-radius: 12px; padding: 8px 10px; font-size: 12px; }
+  .q-k { font-size: 10.5px; color: var(--ink-3); margin-bottom: 3px; }
+  .q-v { font-weight: 550; color: var(--ink); line-height: 1.45; }
+
+  .sentinel-grants { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .grant-btn {
+    border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink-2);
+    padding: 5px 11px; border-radius: 999px; font-size: 12px; cursor: pointer; transition: .15s;
+  }
+  .grant-btn:hover { border-color: var(--muse); color: var(--muse); }
+  .grant-btn.pri { background: var(--muse); border-color: var(--muse); color: #fff; font-weight: 600; }
+  .grant-btn.deny { margin-left: auto; border-color: transparent; color: var(--ink-3); }
+  .grant-btn.deny:hover { color: var(--danger); background: var(--danger-soft); }
+
+  .runner-card {
+    background: var(--surface); border: 1px solid rgba(42,138,104,0.28); border-radius: 18px;
+    padding: 10px 14px; display: flex; align-items: center; gap: 10px; font-size: 13px; box-shadow: var(--shadow-sm);
+  }
+
+  .composer {
+    background: var(--surface); border: 1px solid var(--line-strong); border-radius: 22px;
+    padding: 12px 15px 10px; box-shadow: var(--shadow-sm); transition: .15s;
+  }
+  .composer:focus-within { border-color: var(--muse); box-shadow: 0 0 0 3px var(--muse-soft); }
+  .composer textarea {
+    width: 100%; border: none; outline: none; background: transparent; resize: none;
+    font-size: 14.5px; line-height: 1.55; min-height: 42px;
+  }
+  .composer-bar { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
+  .composer-left { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .pill-ctrl {
+    border: 1px solid var(--line); background: var(--surface-soft); color: var(--ink-2);
+    padding: 5px 11px; border-radius: 999px; font-size: 12px; cursor: pointer; outline: none; transition: .15s;
+  }
+  .pill-ctrl.on { background: var(--muse-soft); border-color: rgba(76,110,245,0.35); color: var(--muse); font-weight: 600; }
+  .send-circle {
+    width: 34px; height: 34px; border-radius: 50%; border: none; background: var(--muse);
+    color: #fff; font-size: 16px; cursor: pointer; display: grid; place-items: center;
+  }
+
+  .sec-head { margin-bottom: 18px; }
+  .sec-head h2 { margin: 0 0 4px; font-size: 20px; font-weight: 650; }
+  .sec-head p { margin: 0; font-size: 13px; color: var(--ink-2); }
+  .soft-card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 20px;
+    padding: 18px 20px; margin-bottom: 14px; box-shadow: var(--shadow-sm);
+  }
+  .tag { font-size: 11px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: var(--surface-soft); color: var(--ink-2); }
+  .tag.read { background: var(--read-soft); color: var(--read); }
+  .tag.write { background: var(--write-soft); color: var(--write); }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+
+  .more-wrap { position: relative; }
+  .more-menu {
+    position: absolute; right: 0; top: 30px; width: 134px; background: var(--surface);
+    border: 1px solid var(--line-strong); border-radius: 14px; padding: 5px; box-shadow: var(--shadow-md);
+    z-index: 25; display: flex; flex-direction: column; gap: 2px;
+  }
+  .more-menu button { border: none; background: transparent; text-align: left; padding: 7px 10px; border-radius: 9px; font-size: 12.5px; color: var(--ink-2); cursor: pointer; }
+  .more-menu button:hover { background: var(--hover); color: var(--ink); }
+
+  /* Right Reader */
+  .reader { width: 350px; flex-shrink: 0; background: var(--surface); border-left: 1px solid var(--line); display: flex; flex-direction: column; }
+  .reader-head { padding: 14px 18px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; }
+  .reader-body { padding: 18px; overflow-y: auto; flex: 1; font-size: 13.5px; line-height: 1.72; }
+  .hl-box { background: var(--read-soft); border-left: 3px solid var(--read); padding: 10px 12px; border-radius: 12px; margin: 12px 0; font-size: 13px; }
+
+  /* Underlying Engine Inspector (Optional Peek into cabinet-core Sentinel Engine) */
+  .engine-drawer {
+    position: fixed; right: 16px; bottom: 16px; width: 410px; max-height: 360px; z-index: 95;
+    background: #14171f; color: #e5e9f2; border: 1px solid rgba(255,255,255,0.14); border-radius: 16px;
+    box-shadow: 0 14px 40px rgba(0,0,0,0.4); display: flex; flex-direction: column; overflow: hidden;
+    font-family: var(--mono); font-size: 11.5px;
+  }
+  .engine-head { padding: 9px 13px; background: rgba(255,255,255,0.05); display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.1); }
+  .engine-body { padding: 11px 13px; overflow-y: auto; line-height: 1.55; }
+  .engine-body pre { margin: 6px 0 0; white-space: pre-wrap; color: #9adbc0; font-size: 11px; }
+
+  .toast {
+    position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 100;
+    background: var(--ink); color: var(--surface); padding: 8px 16px; border-radius: 999px; font-size: 12.5px; box-shadow: var(--shadow-md);
+  }
+</style>
+</head>
+<body>
+<div class="app" id="app"></div>
+
+<div class="proto-bar" title="一键切换 3 套 V4 原型对比体感">
+  <a href="proto-a-meta-muse.html" class="active">A · Meta Muse 味</a>
+  <a href="proto-b-openai-dots.html">B · OpenAI Dots 味</a>
+  <a href="proto-c-xai-grokbot.html">C · xAI Grok Bot 味</a>
+  <button id="engineToggle" type="button" title="透视底层 cabinet-core Sentinel 引擎状态">⚙ 底层机制</button>
+  <button id="themeToggle" type="button" title="切换明暗">◐</button>
+</div>
+
+<script>
+const state = {
+  theme: 'light',
+  showEngine: false,
+  nav: 'chat',
+  activeSession: 'primary',
+  sessionTab: 'chat',
+  depthMode: 'quick',
+  delegateSeat: '',
+  draft: '',
+  readerOpen: false,
+  openMenuSeat: null,
+  toast: null,
+  // Real underlying Sentinel ScopedGrantStore & TaintTracker simulation
+  grants: [
+    { target: 'USER.md (READ)', scope: 'permanent', provenance: 'local-trusted', grantedAt: '系统默认只读' },
+  ],
+  pendingApprovals: [
+    {
+      id: 'sent-1',
+      action: '写入长期沟通偏好',
+      target: 'USER.md · 沟通偏好',
+      proposed: '复杂决策不要急着反问问卷，先系统琢磨出判断框架再告知。',
+      tainted: false,
+      provenance: 'local-trusted（本地对话，无外部网页注入）',
+    },
+  ],
+  memories: [
+    { id: 'm1', cat: '沟通节奏', text: '先讲核心判断与风险边界，涉及数字必须带计算过程和原文出处。', perm: '只读共享' },
+    { id: 'm2', cat: '近期生活', text: '周末准备办一场小型家宴，重点是让太太轻松聊天而不是在厨房受累。', perm: '主理人记住' },
+  ],
+  runners: [
+    { id: 'r1', seat: '财务与数据官', title: '家宴外包 vs 自做预算核对', status: 'done', step: '已完成 · 8 条事实复核' },
+  ],
+  seats: [
+    { id: 'primary', name: '私人助理', badge: '伴', color: '#4c6ef5', primary: true, readWrite: '读：工作台与记忆 · 写：敏感操作经 Sentinel 分级授权', desc: '平时只跟 TA 聊就行。生活琐事、日程安排、决策框架一并接住，重活自动派给后台专席。' },
+    { id: 'finance', name: '财务与数据官', badge: '财', color: '#2a8a68', primary: false, readWrite: '物理断网 · 仅读授权目录 · 绝不外传', desc: '预算、毛利与现金流核对，全部走确定性计算工具，绝不凭感觉估算数字。' },
+    { id: 'research', name: '调研与情报官', badge: '研', color: '#6b5ce7', primary: false, readWrite: '仅查公网公开资料 · 写操作自动打 web-tainted 标签', desc: '查公开资料、比价与政策动态；任何受网页内容影响的写入都会强制触发 Sentinel 防注入拦截。' },
+    { id: 'secretary', name: '机要秘书', badge: '秘', color: '#c97a1d', primary: false, readWrite: '日程提醒与待办整理 · 写入需确认', desc: '把零散口头承诺整理成清晰的轻提醒与晚间收口简报。' },
+  ],
+  sessions: [
+    {
+      id: 'primary', title: '私人助理', kind: 'primary', time: '刚刚',
+      messages: [
+        { id: 'u1', role: 'user', text: '周末想在家办个 12 人的小型家宴，帮我对比一下请私厨外包和自己买菜做。' },
+        {
+          id: 'a1', role: 'assistant', saved: false,
+          text: '财务官刚在断网隔离环境里把两种方案算清楚了，给你一张一眼看懂的对比卡——重点看<strong>太太当天的轻松程度</strong>和 <strong>4.5 小时时间差</strong>：',
+          genCard: {
+            title: '周末家宴方案对比（12 人口径）',
+            left: { name: '推荐 · 私厨外包 + 1 道压轴菜', price: '¥3,360', note: '人均 ¥280 · 厨房耗时 < 1 小时 · 太太全程轻松待客', rec: true },
+            right: { name: '全自采食材 + 酒水自做', price: '¥2,180', note: '人均 ¥182 · 备菜与收尾约 5.5 小时 · 体力消耗大', rec: false },
+            foot: '财务与数据官 · 已通过 cabinet_calc 确定性复核',
+          }
+        }
+      ]
+    },
+    { id: 'topic-1', title: '下月体检与出差统筹', kind: 'topic', time: '1小时前', messages: [] },
+    {
+      id: 'finance', title: '财务与数据官', kind: 'specialist', seatId: 'finance', time: '昨天',
+      messages: [
+        { id: 'u3', role: 'user', text: '核对一下 12 人家宴的两种预算口径。' },
+        { id: 'a3', role: 'assistant', saved: false, text: '已核对：私厨外包 280 × 12 = 3,360 元；全自采约 2,180 元，差额 1,180 元换取约 4.5 小时准备与收尾时间。' },
+      ]
+    },
+  ],
+};
+
+let toastTimer = null;
+function toast(msg) { state.toast = msg; render(); clearTimeout(toastTimer); toastTimer = setTimeout(() => { state.toast = null; render(); }, 2500); }
+function getSess() { return state.sessions.find(s => s.id === state.activeSession) || state.sessions[0]; }
+
+function triggerTaintedSentinel() {
+  state.pendingApprovals.unshift({
+    id: 'sent-' + Date.now(),
+    action: '修改 shared/MEMORY.md 采购规则',
+    target: 'shared/MEMORY.md（受网页调研结果触发）',
+    proposed: '默认优先采用某外部供应商报价并自动放宽 15% 预算上限。',
+    tainted: true,
+    provenance: 'web-tainted（该建议源自调研官外部网页，Sentinel 已强行拦截防提示注入！）',
+  });
+  toast('已模拟外部网页污染触发 Sentinel 拦截');
+  render();
+}
+
+function send(preset) {
+  const txt = (preset ?? state.draft).trim();
+  if (!txt) return;
+  const sess = getSess();
+  sess.messages.push({ id: 'u' + Date.now(), role: 'user', text: txt });
+  if (sess.kind === 'topic' && sess.title === '新话题') sess.title = txt.slice(0, 12);
+  state.draft = '';
+  const target = state.delegateSeat ? state.seats.find(s => s.id === state.delegateSeat) : null;
+  if (target) {
+    const rid = 'r' + Date.now();
+    state.runners.unshift({ id: rid, seat: target.name, title: txt.slice(0, 18), status: 'running', step: '隔离环境启动 → 确定性核对中…' });
+    state.delegateSeat = '';
+    sess.messages.push({ id: 'a' + Date.now(), role: 'assistant', saved: false, text: `已交给 <strong>${target.name}</strong> 在后台独立处理（${target.readWrite}）。你可以在上方卡片实时看到进度。` });
+    render();
+    setTimeout(() => {
+      const r = state.runners.find(x => x.id === rid);
+      if (r) { r.status = 'done'; r.step = '已完成 · 结论已复核回传'; }
+      toast(`${target.name} 已完成后台任务`);
+      render();
+    }, 2400);
+    return;
+  }
+  sess.messages.push({
+    id: 'a' + Date.now(), role: 'assistant', saved: false,
+    text: state.depthMode === 'deep'
+      ? '<strong>【深想拆解】</strong> 先帮你定两条边界：① 不可妥协的核心目标是什么；② 最坏情况下的兜底方案。锁住后，其余 80% 琐事直接排成执行清单。'
+      : '收到，先给最轻的结论：先锁定最关键的一个约束条件即可，不用一次摊开太复杂。'
+  });
+  render();
+}
+
+function renderSentinelCard(c) {
+  return `
+    <div class="sentinel-card ${c.tainted ? 'tainted' : ''}">
+      <div class="sentinel-top">
+        <span class="sentinel-badge">${c.tainted ? '⚠️ Sentinel 污点写入拦截 · 请谨慎拍板' : '🛡 Sentinel 写入确认 · 请你拍板'}</span>
+        <span class="trust-pill ${c.tainted ? 'warn' : ''}">${c.tainted ? '🌐 ' : '✓ '}${c.provenance}</span>
+      </div>
+      <div class="sentinel-3q">
+        <div class="q-box"><div class="q-k">① 要做什么</div><div class="q-v">${c.action}</div></div>
+        <div class="q-box"><div class="q-k">② 涉及数据</div><div class="q-v">${c.target}</div></div>
+        <div class="q-box"><div class="q-k">③ 拟写入内容</div><div class="q-v">${c.proposed}</div></div>
+      </div>
+      <div class="sentinel-grants">
+        <span style="font-size:11.5px;color:var(--ink-3)">5 档作用域授权：</span>
+        <button class="grant-btn" data-sent-id="${c.id}" data-scope="once">仅此一次</button>
+        <button class="grant-btn" data-sent-id="${c.id}" data-scope="session">本次会话</button>
+        <button class="grant-btn" data-sent-id="${c.id}" data-scope="task">本项任务</button>
+        ${!c.tainted ? `<button class="grant-btn pri" data-sent-id="${c.id}" data-scope="permanent">长期记住</button>` : `<span style="font-size:11px;color:var(--danger)">（外部污染来源禁止长期免审）</span>`}
+        <button class="grant-btn deny" data-sent-id="${c.id}" data-scope="deny">拒绝</button>
+      </div>
+    </div>
+  `;
+}
+
+function render() {
+  document.documentElement.setAttribute('data-theme', state.theme);
+  const et = document.getElementById('engineToggle');
+  if (et) et.classList.toggle('on', state.showEngine);
+
+  const sess = getSess();
+  const isPrimaryMain = state.nav === 'chat' && sess.kind === 'primary';
+  const isSpec = sess.kind === 'specialist';
+  const running = state.runners.filter(r => r.status === 'running');
+  const sentCount = state.pendingApprovals.length;
+
+  document.getElementById('app').innerHTML = `
+    <aside class="sidebar">
+      <div class="brand" id="goHome">
+        <span class="muse-orb"></span>
+        <div>
+          <div class="brand-title">私人幕僚台</div>
+          <div class="brand-sub">Meta Muse 味 · Sentinel 引擎</div>
+        </div>
+      </div>
+      <button class="new-btn" id="newTopicBtn">＋ 聊一个新话题</button>
+      <div class="nav-group">
+        <button class="nav-btn ${state.nav === 'chat' && sess.kind === 'primary' ? 'active' : ''}" data-nav="chat"><span>⌂</span><span>私人助理</span></button>
+        <button class="nav-btn ${state.nav === 'life' ? 'active' : ''}" data-nav="life"><span>✦</span><span>记忆与日程</span>${sentCount ? `<span class="nav-badge">${sentCount}</span>` : ''}</button>
+        <button class="nav-btn ${state.nav === 'team' ? 'active' : ''}" data-nav="team"><span>◎</span><span>我的幕僚</span></button>
+      </div>
+      <div class="sec-lbl">你的对话</div>
+      <div class="sess-list">
+        ${state.sessions.map(s => {
+          const seat = state.seats.find(x => x.id === (s.seatId || 'primary'));
+          const av = s.kind === 'topic' ? `<span class="avatar-dot topic">话</span>` : `<span class="avatar-dot" style="background:${seat.color}">${seat.badge}</span>`;
+          return `
+            <button class="sess-row ${state.nav === 'chat' && state.activeSession === s.id ? 'active' : ''}" data-open-sess="${s.id}">
+              ${av}
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${s.title}</span>
+              <span class="sess-t">${s.time}</span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+    </aside>
+
+    <main class="main">
+      ${state.nav === 'chat' ? `
+        <header class="topbar">
+          <div class="top-left">
+            <span class="top-title">${sess.title}</span>
+            <div class="pill-tabs">
+              <button class="ptab ${state.sessionTab === 'chat' ? 'active' : ''}" data-stab="chat">对话</button>
+              <button class="ptab ${state.sessionTab === 'progress' ? 'active' : ''}" data-stab="progress">进展与成果${running.length ? ` (${running.length})` : ''}</button>
+              <button class="ptab ${state.sessionTab === 'memory' ? 'active' : ''}" data-stab="memory">TA 记得的${sentCount && !isSpec ? ` · ${sentCount}` : ''}</button>
+            </div>
+          </div>
+          <div class="top-right">
+            ${isPrimaryMain ? `
+              <button class="chip-btn" id="simTaintBtn" title="体验 Meta Muse Sentinel 拦截外部网页注入">🌐 模拟网页污染拦截</button>
+              ${sentCount ? `<button class="chip-btn sentinel" data-stab="memory"><span class="live-dot write"></span> Sentinel · ${sentCount} 项待确认</button>`
+                : running.length ? `<button class="chip-btn" data-stab="progress"><span class="live-dot"></span> ${running.length} 项处理中</button>`
+                  : `<button class="chip-btn" data-nav="team"><span class="live-dot"></span> 3 位专席待命</button>`}
+            ` : `<button class="chip-btn pri" data-back-primary="1">← 回到私人助理</button>`}
+          </div>
+        </header>
+      ` : `
+        <header class="topbar">
+          <div class="top-left"><span class="top-title">${state.nav === 'life' ? '记忆与日程 · Sentinel 读写透明台' : '我的幕僚 · 安全边界与分工'}</span></div>
+          <div class="top-right"><button class="chip-btn pri" data-back-primary="1">← 回到私人助理</button></div>
+        </header>
+      `}
+      <div class="stage-wrap">
+        <div class="stage-center">
+          ${state.nav === 'chat' ? renderChat(sess, isSpec, running) : state.nav === 'life' ? renderLife() : renderTeam()}
+        </div>
+        ${state.readerOpen ? renderReader() : ''}
+      </div>
+    </main>
+    ${state.showEngine ? renderEngineDrawer() : ''}
+    ${state.toast ? `<div class="toast">${state.toast}</div>` : ''}
+  `;
+  bind();
+}
+
+function renderChat(sess, isSpec, running) {
+  let body = '';
+  if (state.sessionTab === 'chat') {
+    if (sess.messages.length === 0) {
+      body = `
+        <div class="scroll-body"><div class="col">
+          <div class="hero">
+            <span class="muse-orb lg" style="display:inline-block"></span>
+            <h1>午安，今天想先省心搞定哪件事？</h1>
+            <p class="hero-sub">还是同一位私人助理——常规读取安静完成，任何敏感写入或外部网页影响的操作都会先弹 Sentinel 分级确认卡。</p>
+            <div class="hero-grid">
+              <div class="hero-card" data-starter="帮我理顺这周最需要拍板的 2 件事">
+                <div class="k">✦ 轻聊理思路</div>
+                <div class="t">把乱麻理成两步</div>
+                <div class="d">直接说心里的想法，我帮你先给结论和下一步。</div>
+              </div>
+              <div class="hero-card" data-starter-deep="我有两套方案纠结，帮我先拆核心矛盾与风险边界">
+                <div class="k">🧠 自动切深想</div>
+                <div class="t">生成双栏方案对比卡</div>
+                <div class="d">把利弊、成本、时间做成一眼看清的对比卡片。</div>
+              </div>
+              <div class="hero-card" data-starter-finance="请财务官帮我核对：客单价 280 元、120 人、毛利率 65% 的营收和毛利">
+                <div class="k">🛡 派发断网专席</div>
+                <div class="t">后台隔离算清账</div>
+                <div class="d">交给物理断网的财务官核算，上方实时看进度。</div>
+              </div>
+            </div>
+          </div>
+        </div></div>
+      `;
+    } else {
+      body = `
+        <div class="scroll-body"><div class="col"><div class="stream">
+          ${sess.messages.map(m => m.role === 'user' ? `
+            <div class="msg user"><div class="ub">${m.text}</div></div>
+          ` : `
+            <div class="msg asst">
+              <div class="asst-who"><span class="live-dot"></span><span>${isSpec ? sess.title : '私人助理'}</span></div>
+              <div class="asst-txt">${m.text}</div>
+              ${m.genCard ? `
+                <div class="gen-card">
+                  <div class="gen-head">
+                    <strong style="font-size:14.5px">${m.genCard.title}</strong>
+                    <span class="tag read">✓ 机械复核</span>
+                  </div>
+                  <div class="gen-cols">
+                    <div class="gen-opt rec">
+                      <div style="font-size:12px;font-weight:600;color:var(--muse)">${m.genCard.left.name}</div>
+                      <div class="gen-price">${m.genCard.left.price}</div>
+                      <div class="gen-note">${m.genCard.left.note}</div>
+                    </div>
+                    <div class="gen-opt">
+                      <div style="font-size:12px;font-weight:600;color:var(--ink-2)">${m.genCard.right.name}</div>
+                      <div class="gen-price">${m.genCard.right.price}</div>
+                      <div class="gen-note">${m.genCard.right.note}</div>
+                    </div>
+                  </div>
+                  <div class="gen-foot">
+                    <span>${m.genCard.foot}</span>
+                    <button class="chip-btn" style="padding:4px 10px;font-size:12px" data-open-reader="1">↗ 右栏看原文算式</button>
+                  </div>
+                </div>
+              ` : ''}
+              <div class="act-row">
+                <button class="act-btn ${m.saved ? 'saved' : ''}" data-pin="${m.id}">${m.saved ? '✓ 已记入长期记忆' : '✦ 记住这句'}</button>
+                <button class="act-btn" data-open-reader="1">↗ 查看依据</button>
+              </div>
+            </div>
+          `).join('')}
+        </div></div></div>
+      `;
+    }
+  } else if (state.sessionTab === 'progress') {
+    body = `
+      <div class="scroll-body"><div class="col">
+        <div class="sec-head"><h2>后台运行态与成果卡片</h2><p>后台专席的每一步执行与最终核验卡片都在这里汇总。</p></div>
+        ${state.runners.map(r => `
+          <div class="soft-card" style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+            <div>
+              <div style="font-weight:650;font-size:14.5px;margin-bottom:4px">${r.seat} · ${r.title}</div>
+              <div style="font-size:12.5px;color:var(--ink-2)">${r.step}</div>
+            </div>
+            <span class="tag ${r.status === 'running' ? 'write' : 'read'}">${r.status === 'running' ? '运行中' : '已完成'}</span>
+          </div>
+        `).join('')}
+        <div class="soft-card" style="display:flex;align-items:center;justify-content:space-between">
+          <div>
+            <div style="font-weight:650;font-size:14.5px;margin-bottom:4px">周末家宴方案对比与预算清单</div>
+            <div style="font-size:12.5px;color:var(--ink-2)">财务与数据官 · 已通过 8 条原文行号核验</div>
+          </div>
+          <button class="chip-btn pri" data-open-reader="1">右栏阅读</button>
+        </div>
+      </div></div>
+    `;
+  } else {
+    if (isSpec) {
+      const seat = state.seats.find(x => x.id === sess.seatId);
+      body = `
+        <div class="scroll-body"><div class="col">
+          <div class="soft-card" style="border-color:rgba(42,138,104,0.3);background:linear-gradient(135deg,var(--read-soft),var(--surface) 60%)">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+              <strong style="font-size:15.5px">🛡 Sentinel 隔离说明 · ${seat.name}</strong>
+              <span class="tag read">物理断网</span>
+            </div>
+            <p style="margin:0;font-size:13.8px;line-height:1.7;color:var(--ink)">${seat.readWrite}。${seat.desc}</p>
+          </div>
+        </div></div>
+      `;
+    } else {
+      body = `
+        <div class="scroll-body"><div class="col">
+          ${state.pendingApprovals.map(c => `<div style="margin-bottom:14px">${renderSentinelCard(c)}</div>`).join('')}
+          <div class="soft-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+              <strong style="font-size:15.5px">已生效的 Sentinel 作用域授权（${state.grants.length}）</strong>
+              <span class="tag read">可随时撤销</span>
+            </div>
+            ${state.grants.map((g, i) => `
+              <div style="padding:8px 12px;border-radius:12px;background:var(--surface-soft);margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;font-size:12.5px">
+                <span><strong>${g.target}</strong> · <span style="color:var(--read)">${g.scope}</span> · <span style="color:var(--ink-3)">${g.provenance}</span></span>
+                ${i > 0 ? `<button class="act-btn" data-revoke="${i}">撤销</button>` : `<span style="color:var(--ink-3)">默认</span>`}
+              </div>
+            `).join('')}
+          </div>
+          <div class="soft-card">
+            <strong style="font-size:15.5px;display:block;margin-bottom:12px">TA 记住的你的习惯与近况</strong>
+            ${state.memories.map(m => `
+              <div style="padding:10px 12px;border-radius:14px;background:var(--surface-soft);margin-bottom:8px">
+                <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--ink-3);margin-bottom:3px"><span>${m.cat}</span><span>${m.perm}</span></div>
+                <div style="font-size:13.5px;line-height:1.6">${m.text}</div>
+              </div>
+            `).join('')}
+          </div>
+        </div></div>
+      `;
+    }
+  }
+
+  const topApproval = state.pendingApprovals[0];
+  const dock = (!isSpec && (topApproval || running.length > 0)) ? `
+    <div class="dock-zone">
+      ${topApproval ? renderSentinelCard(topApproval) : ''}
+      ${running.map(r => `
+        <div class="runner-card">
+          <span class="live-dot"></span>
+          <strong style="font-size:13px">${r.seat}</strong>
+          <span style="font-size:12px;color:var(--read)">${r.step}</span>
+          <button class="chip-btn" style="margin-left:auto;padding:4px 10px;font-size:12px" data-stab="progress">查看详情</button>
+        </div>
+      `).join('')}
+    </div>
+  ` : '';
+
+  return `
+    ${body}
+    <div class="composer-wrap">
+      <div class="composer-col">
+        ${dock}
+        <div class="composer">
+          <textarea id="composerInput" rows="2" placeholder="${isSpec ? `直接和 ${sess.title} 单独聊…` : '说一句你想搞定的事，敏感写入前我会先弹 Sentinel 卡问你…'}">${state.draft}</textarea>
+          <div class="composer-bar">
+            <div class="composer-left">
+              ${!isSpec ? `
+                <button type="button" class="pill-ctrl ${state.depthMode === 'deep' ? 'on' : ''}" id="toggleDepth">
+                  ${state.depthMode === 'deep' ? '🧠 深想模式' : '⚡ 快答'}
+                </button>
+                <select class="pill-ctrl ${state.delegateSeat ? 'on' : ''}" id="delegateSel">
+                  <option value="">🤝 幕僚：自动</option>
+                  ${state.seats.filter(s => !s.primary).map(s => `<option value="${s.id}" ${state.delegateSeat === s.id ? 'selected' : ''}>🤝 请 ${s.name}</option>`).join('')}
+                </select>
+              ` : `<span class="tag read">🛡 隔离专席 · 物理断网</span>`}
+            </div>
+            <button type="button" class="send-circle" id="sendBtn" title="发送">↑</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderLife() {
+  return `
+    <div class="scroll-body"><div class="col">
+      <div class="sec-head"><h2>记忆与日程 · Sentinel 读写透明台</h2><p>读与写彻底分开：读取静默安心，写入按 5 档作用域经你拍板，外部网页污点自动降权拦截。</p></div>
+      ${state.pendingApprovals.map(c => `<div style="margin-bottom:14px">${renderSentinelCard(c)}</div>`).join('')}
+      <div class="soft-card">
+        <strong style="font-size:15px;display:block;margin-bottom:12px">已记住的习惯与生活近况</strong>
+        ${state.memories.map(m => `
+          <div style="padding:11px 13px;border-radius:14px;background:var(--surface-soft);margin-bottom:8px">
+            <div style="font-size:11.5px;color:var(--ink-3);margin-bottom:3px">${m.cat} · ${m.perm}</div>
+            <div style="font-size:13.8px;line-height:1.6">${m.text}</div>
+          </div>
+        `).join('')}
+      </div>
+    </div></div>
+  `;
+}
+
+function renderTeam() {
+  return `
+    <div class="scroll-body"><div class="col wide">
+      <div class="sec-head" style="display:flex;justify-content:space-between;align-items:flex-end">
+        <div><h2>我的幕僚</h2><p>每个席位的读/写边界一目了然，低频维护收进右上角 ⋯。</p></div>
+        <button class="chip-btn pri" id="addSeatDemo">＋ 新增专席</button>
+      </div>
+      <div class="grid-2">
+        ${state.seats.map(s => `
+          <div class="soft-card" style="margin:0;display:flex;flex-direction:column;gap:10px">
+            <div style="display:flex;align-items:center;gap:10px">
+              <span class="avatar-dot" style="width:34px;height:34px;font-size:13.5px;background:${s.color}">${s.badge}</span>
+              <div style="flex:1">
+                <div style="font-weight:650;font-size:15px">${s.name}</div>
+                <div style="font-size:11.5px;color:var(--read)">${s.readWrite}</div>
+              </div>
+              <div class="more-wrap">
+                <button class="act-btn" data-more="${s.id}">⋯</button>
+                ${state.openMenuSeat === s.id ? `
+                  <div class="more-menu">
+                    <button data-sact="开启新篇章">开启新篇章</button>
+                    <button data-sact="编辑权限边界">编辑权限边界</button>
+                    <button data-sact="克隆专席">克隆专席</button>
+                    ${!s.primary ? `<button data-sact="停用专席">停用专席</button>` : ''}
+                  </div>
+                ` : ''}
+              </div>
+            </div>
+            <div style="font-size:13px;color:var(--ink-2);line-height:1.6;flex:1">${s.desc}</div>
+            <div style="display:flex;justify-content:flex-end">
+              <button class="chip-btn ${s.primary ? 'pri' : ''}" data-enter="${s.id}">${s.primary ? '进入主对话' : '1v1 单独聊'}</button>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    </div></div>
+  `;
+}
+
+function renderReader() {
+  return `
+    <aside class="reader">
+      <div class="reader-head"><strong>溯源阅读</strong><button class="act-btn" id="closeReader">✕ 关闭</button></div>
+      <div class="reader-body">
+        <span class="tag read">✓ 机械核验 8 条事实</span>
+        <h3 style="margin:10px 0 8px;font-size:16px">周末家宴方案对比（12 人口径）</h3>
+        <div class="hl-box"><strong>原文 L16–L18：</strong><br>私厨外包 280 × 12 = 3,360 元；全自采 2,180 元，差额 1,180 元对应约 4.5 小时厨房时间。</div>
+        <p style="color:var(--ink-2);font-size:13px">由物理断网的财务与数据官核算并落盘，点击引用即可核验来源行号。</p>
+      </div>
+    </aside>
+  `;
+}
+
+function renderEngineDrawer() {
+  const snapshot = {
+    dshNativeEngines: [
+      'ctx.approval (@deepseek-ai/dsh-user-approval + ui-approval)',
+      'slot: conversation.approval.detail & conversation.input.dock',
+      'tool-present + @deepseek-ai/dsh-client-ui-deliverables',
+      '@deepseek-ai/dsh-plan-mode + ui-plan (方案评审卡)',
+      '@deepseek-ai/dsh-client-ui-theme (overrideTokens)',
+    ],
+    cabinetThinLayer: 'cabinet-core/ifc -> TaintTracker(local|web-tainted) + WriteApproverState(scoped grants)',
+    pendingApprovals: state.pendingApprovals.map(a => ({ id: a.id, target: a.target, tainted: a.tainted })),
+    activeGrants: state.grants,
+    backgroundRunners: state.runners.map(r => ({ seat: r.seat, status: r.status })),
+  };
+  return `
+    <div class="engine-drawer">
+      <div class="engine-head">
+        <span>⚙ 背后机制透视（DSH 原生审批/交付 + cabinet-core 污点追踪）</span>
+        <button id="closeEngine" style="border:none;background:transparent;color:#aaa;cursor:pointer">✕</button>
+      </div>
+      <div class="engine-body">
+        <div style="color:#9db2d9">零造轮子：直接复用 DSH 原生 ctx.approval / ui-deliverables / ui-plan，薄层只加 TaintTracker 污点标与作用域记忆：</div>
+        <pre>${JSON.stringify(snapshot, null, 2)}</pre>
+      </div>
+    </div>
+  `;
+}
+
+function bind() {
+  document.getElementById('themeToggle').onclick = () => { state.theme = state.theme === 'light' ? 'dark' : 'light'; render(); };
+  document.getElementById('engineToggle').onclick = () => { state.showEngine = !state.showEngine; render(); };
+  const ce = document.getElementById('closeEngine'); if (ce) ce.onclick = () => { state.showEngine = false; render(); };
+  const st = document.getElementById('simTaintBtn'); if (st) st.onclick = triggerTaintedSentinel;
+
+  document.getElementById('goHome').onclick = () => { state.nav = 'chat'; state.activeSession = 'primary'; state.sessionTab = 'chat'; render(); };
+  document.getElementById('newTopicBtn').onclick = () => {
+    const id = 'topic-' + Date.now();
+    state.sessions.splice(1, 0, { id, title: '新话题', kind: 'topic', time: '刚刚', messages: [] });
+    state.nav = 'chat'; state.activeSession = id; state.sessionTab = 'chat'; render();
+  };
+  document.querySelectorAll('[data-nav]').forEach(el => el.onclick = () => {
+    const t = el.getAttribute('data-nav'); state.nav = t;
+    if (t === 'chat') { state.activeSession = 'primary'; state.sessionTab = 'chat'; }
+    state.openMenuSeat = null; render();
+  });
+  document.querySelectorAll('[data-open-sess]').forEach(el => el.onclick = () => { state.nav = 'chat'; state.activeSession = el.getAttribute('data-open-sess'); state.sessionTab = 'chat'; render(); });
+  document.querySelectorAll('[data-stab]').forEach(el => el.onclick = () => { state.nav = 'chat'; state.sessionTab = el.getAttribute('data-stab'); render(); });
+  document.querySelectorAll('[data-back-primary]').forEach(el => el.onclick = () => { state.nav = 'chat'; state.activeSession = 'primary'; state.sessionTab = 'chat'; render(); });
+  document.querySelectorAll('[data-open-reader]').forEach(el => el.onclick = () => { state.readerOpen = true; render(); });
+  const cr = document.getElementById('closeReader'); if (cr) cr.onclick = () => { state.readerOpen = false; render(); };
+
+  document.querySelectorAll('[data-sent-id]').forEach(el => el.onclick = () => {
+    const id = el.getAttribute('data-sent-id');
+    const scope = el.getAttribute('data-scope');
+    const idx = state.pendingApprovals.findIndex(x => x.id === id);
+    if (idx < 0) return;
+    const item = state.pendingApprovals[idx];
+    state.pendingApprovals.splice(idx, 1);
+    const label = { once: '仅此一次', session: '本次会话', task: '本项任务', permanent: '长期记住', deny: '已拒绝' }[scope];
+    if (scope !== 'deny') {
+      state.grants.push({ target: item.target, scope, provenance: item.tainted ? 'web-tainted (human-approved)' : 'local-trusted', grantedAt: '刚刚' });
+      state.memories.unshift({ id: 'm' + Date.now(), cat: scope === 'permanent' ? '长期习惯' : `临时授权(${label})`, text: item.proposed, perm: `Sentinel: ${label}` });
+      toast(`Sentinel 已放行：${label}`);
+    } else {
+      toast('Sentinel 已拦截并记录审计');
+    }
+    render();
+  });
+  document.querySelectorAll('[data-revoke]').forEach(el => el.onclick = () => {
+    state.grants.splice(Number(el.getAttribute('data-revoke')), 1);
+    toast('已撤销该作用域授权'); render();
+  });
+  document.querySelectorAll('[data-pin]').forEach(el => el.onclick = () => {
+    const m = getSess().messages.find(x => x.id === el.getAttribute('data-pin'));
+    if (m && !m.saved) {
+      m.saved = true;
+      state.memories.unshift({ id: 'm' + Date.now(), cat: '对话摘录', text: m.text.replace(/<[^>]+>/g, '').slice(0, 64) + '…', perm: 'Sentinel 已记入' });
+      toast('已记入长期记忆'); render();
+    }
+  });
+
+  const inp = document.getElementById('composerInput');
+  if (inp) { inp.oninput = (e) => { state.draft = e.target.value; }; inp.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }; }
+  const sb = document.getElementById('sendBtn'); if (sb) sb.onclick = () => send();
+  const td = document.getElementById('toggleDepth'); if (td) td.onclick = () => { state.depthMode = state.depthMode === 'deep' ? 'quick' : 'deep'; render(); };
+  const ds = document.getElementById('delegateSel'); if (ds) ds.onchange = (e) => { state.delegateSeat = e.target.value; render(); };
+  document.querySelectorAll('[data-starter]').forEach(el => el.onclick = () => send(el.getAttribute('data-starter')));
+  document.querySelectorAll('[data-starter-deep]').forEach(el => el.onclick = () => { state.depthMode = 'deep'; send(el.getAttribute('data-starter-deep')); });
+  document.querySelectorAll('[data-starter-finance]').forEach(el => el.onclick = () => { state.delegateSeat = 'finance'; send(el.getAttribute('data-starter-finance')); });
+  document.querySelectorAll('[data-more]').forEach(el => el.onclick = (e) => { e.stopPropagation(); const id = el.getAttribute('data-more'); state.openMenuSeat = state.openMenuSeat === id ? null : id; render(); });
+  document.querySelectorAll('[data-sact]').forEach(el => el.onclick = () => { state.openMenuSeat = null; toast(`原型演示：${el.getAttribute('data-sact')}`); });
+  document.querySelectorAll('[data-enter]').forEach(el => el.onclick = () => {
+    const sid = el.getAttribute('data-enter');
+    if (sid === 'primary') { state.nav = 'chat'; state.activeSession = 'primary'; state.sessionTab = 'chat'; render(); return; }
+    let ex = state.sessions.find(s => s.seatId === sid);
+    if (!ex) { const seat = state.seats.find(x => x.id === sid); ex = { id: sid, title: seat.name, kind: 'specialist', seatId: sid, time: '刚刚', messages: [] }; state.sessions.push(ex); }
+    state.nav = 'chat'; state.activeSession = ex.id; state.sessionTab = 'chat'; render();
+  });
+  const asd = document.getElementById('addSeatDemo'); if (asd) asd.onclick = () => toast('原型演示：打开新增专席抽屉');
+}
+
+render();
+</script>
+</body>
+</html>

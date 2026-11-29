@@ -3,15 +3,18 @@ status: 调研中
 opened: 2026-11-29
 ---
 
-# V4 私人陪伴感 UI/UX 蓝图：向 Dot / Muse / Grok-bot 气质演进
+# V4 私人幕僚台 UI/UX 蓝图：借鉴 Meta Muse / OpenAI Dots / xAI Grok Bot（DSH Web 落地）
 
 > 状态：调研中 ｜ 立题：2026-11-29
-> 问题：V3.5 已清掉工程师壳子并跑通普通用户动线，但在第一眼视觉温度、呼吸感、陪伴感与对话低摩擦节奏上仍偏“功能型后台”。在不触碰 `vendor/dsh` 与三档物理隔离底线的前提下，如何吃透 DSH 原生主题与槽位能力，把界面与交互推向 Dot（温润懂你的长期陪伴）/ Muse（松弛有质感的空间书桌）/ Grok-bot（利落有灵气的低摩擦对话）的理想形态？
-> 消费者：V4 产品体验方向判据（待用户拍板口味选择题后转 V4 实施收口卡）
+> 问题：立足本仓 **DSH Web 原生环境**（零改 `vendor/dsh`，保留三档物理隔离与原生槽位），如何消化 **Meta Muse**、**OpenAI Dots**、**xAI Grok Bot** 三家 2026 代 Always-On Personal Agent 的核心 UX 与 UI 思想，形成 3 套风格迥异的可交互 HTML 原型供用户实感挑选，从而定型 V4 演进方向？
+> 消费者：V4 产品体验方向判据（待用户试玩 3 份 HTML 原型并拍板后转 V4 收口卡）
 > 产出的卡：—
 
 ## 材料
 
 | 文件 | 作用 | 日期 |
 |---|---|---|
-| [261129-v4-companion-ui-ux-blueprint.md](261129-v4-companion-ui-ux-blueprint.md) | 现状 V3.5 体验差距解剖、Dot/Muse/Grok-bot 三家气质提炼、V4 视觉色板与 5 大核心画面设计、`vendor/dsh` 原生能力实证矩阵与分期路线图 | 2026-11-29 |
+| [261129-v4-companion-ui-ux-blueprint.md](261129-v4-companion-ui-ux-blueprint.md) | Meta Muse / OpenAI Dots / xAI Grok Bot 三家 UI/UX 思想拆解、DSH Web 原生槽位映射矩阵与三方案对比说明 | 2026-11-29 |
+| [proto-a-meta-muse.html](proto-a-meta-muse.html) | 原型 A：Meta Muse 味（反 AI 软件感 + Sentinel 分级确认卡 + 轻生成式对话卡片） | 2026-11-29 |
+| [proto-b-openai-dots.html](proto-b-openai-dots.html) | 原型 B：OpenAI Dots 味（常驻专属实体 + 长程持续目标 + 例外拍板卡 & 一键 Pause） | 2026-11-29 |
+| [proto-c-xai-grokbot.html](proto-c-xai-grokbot.html) | 原型 C：xAI Grok Bot 味（幕僚长统筹 + 具名专职 Bot 团队协同流 + Routines 常规流程） | 2026-11-29 |
