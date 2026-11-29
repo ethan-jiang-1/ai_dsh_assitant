@@ -1,8 +1,8 @@
 version: 1
 cache: false
 pins:
-  code_sha: 8b13dc9241f0b98ffb48742f7b1d4d4663c4a690
-  prompt_sha: 8b13dc9241f0b98ffb48742f7b1d4d4663c4a690
+  code_sha: e4fa27b475f11e64e468d287636b3265315e26a8
+  prompt_sha: e4fa27b475f11e64e468d287636b3265315e26a8
   model_id: deepseek-chat-2026-11
 judge:
   enabled: false

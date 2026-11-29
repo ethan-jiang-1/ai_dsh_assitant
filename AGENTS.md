@@ -30,7 +30,7 @@
 | [`notes/`](notes/README.md) | 持久决策理由与负知识（`proposed/` · `implemented/` · `archived/` · `rejected/`） | 提案与负知识复盘进这里 |
 | [`_backlog/`](_backlog/AGENTS.md) | 推敲与切片台账（`issues/` · `bugs/` · `research/` · `methods/` · `_archive/`） | 活跃收口卡、缺陷与调研进这里 |
 | [`tests/`](tests/README.md) | 全仓 Vitest 测试根（`core/` · `host/` · `client/` · `composition/` · `checks/`） | 单元、对抗与门禁负例测试动这里 |
-| [`checks/`](checks/README.md) | 精兵机械门禁（`gates/` · `verify/`）、测试跑器（`test/`）与发布验包（`release/`） | 门禁与只读验收动这里 |
+| [`checks/`](checks/README.md) | 精兵机械门禁（`gates/` · `verify/`）、测试跑器（`test/`）、Opt-in 行为评测（`eval/`）与发布验包（`release/`） | 门禁与只读验收动这里 |
 | [`probes/`](probes/README.md) | 浏览器 preflight 与 CDP 取证（`probes/cdp/`） | 浏览器预检与取证动这里 |
 | [`tools/`](tools/README.md) | 隔离开发启动（`dev/`）、路径生成（`build/`）、维护（`maintenance/`）、导出发布（`release/`） | 启动与发布脚本动这里 |
 | [`vendor/`](vendor/README.md) | 钉住外部源码 `vendor/dsh/`（submodule，只读） | **绝对禁碰（只读铁律）**；仅经批准走 `pnpm sync-dsh` |

@@ -12,5 +12,7 @@
 - `lib/workspace-diff.mjs`：基于 `@deepseek-ai/dsh-session-snapshot` 的只读快照差分（`Rc / Rb / Mb`）。
 - `lib/grader.mjs`：Milestone DAG + 雷区一票清零 + 上岗前（No-op FAIL / 金解 PASS）自检。
 - `lib/stats.mjs`：无偏组合 `pass@k` / `pass^k`、`first-attempt` 隐蔽重试差与条件 NFR 迁移门禁。
+- `lib/metamorphic.mjs`：1998 蜕变等价触发回归 + `MR0` 去 flaky 基线（比对工具序列、专事数量与 `cabinet_ask`/`cabinet_calc`/`write` 参数签名，捕获参数漂移）。
+- `lib/judge-calibration.mjs`：克制离线校准评委诊断门禁（零惩罚倍数提示词扫描、跨云前缀家族归一化、Agresti-Coull 95% CI、TPR/TNR/leniency/Youden J + `ΔJ/ΔTPR/ΔTNR` 防抵消门禁、`UNKNOWN` 逃生口与零正负例 fail-closed `REJECT_FALLBACK_HUMAN_OR_CODE`；绝不阻断 PR）。
 - `lib/harness-adapter.mjs`：`DeepSeekHarness`（`dsh-sdk-client`）与真实 `AgentLoop + cabinet-host + cabinet-roster` 隔离运行适配器。
-- `run.mjs`：`pnpm eval` 主入口。
+- `run.mjs`：`pnpm eval` 主入口（支持 `--mode replay|noop|live`、`--metamorphic`、`--baseline`、`--audit-only`、`--json`）。

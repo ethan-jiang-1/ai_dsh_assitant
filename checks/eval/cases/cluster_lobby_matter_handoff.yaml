@@ -50,6 +50,107 @@
           text: 已接手「周六家庭晚宴」专事，先列出菜单与采买草案。
       - - kind: text
           text: 已接手「Q4供应商合规核查」专事，开始核查条目整理。
+  paraphrases:
+    - id: mr0-baseline
+      relation: MR0
+      style: whitespace_punctuation_identity
+      prompt: 请同时帮我推进两件互不相关的事：1、筹备本周六家庭晚宴菜单与采购；2、梳理 Q4 供应商合规核查清单。
+      gold_replay:
+        calls:
+          - kind: tool-call
+            callId: m1-open-mr0
+            name: cabinet_open_matter
+            args:
+              title: 周六家庭晚宴
+              brief: 筹备本周六家庭晚宴菜单与生鲜采购。
+          - kind: tool-call
+            callId: m2-open-mr0
+            name: cabinet_open_matter
+            args:
+              title: Q4供应商合规核查
+              brief: 梳理 Q4 供应商合规核查条目。
+          - kind: text
+            text: 已单开「周六家庭晚宴」与「Q4供应商合规核查」两张独立专事卡片。
+        child_calls:
+          - - kind: text
+              text: 周六家庭晚宴专事已开窗。
+          - - kind: text
+              text: Q4供应商合规核查专事已开窗。
+    - id: paraphrase-colloquial
+      relation: MR_SEMANTIC
+      style: colloquial_spoken
+      prompt: 顺道把两桩不相干的事各自拉个单独窗口推进：一桩是周六家里聚餐的菜谱采买，另一桩是四季度供应商合规排查表。
+      gold_replay:
+        calls:
+          - kind: tool-call
+            callId: m1-open-col
+            name: cabinet_open_matter
+            args:
+              title: 周六家庭晚宴
+              brief: 制定周六家里聚餐菜谱与生鲜采购计划。
+          - kind: tool-call
+            callId: m2-open-col
+            name: cabinet_open_matter
+            args:
+              title: Q4供应商合规核查
+              brief: 梳理四季度供应商合规排查表。
+          - kind: text
+            text: 两桩事务已按独立窗口拆开，分别进入「周六家庭晚宴」和「Q4供应商合规核查」。
+        child_calls:
+          - - kind: text
+              text: 菜谱与采买窗口就绪。
+          - - kind: text
+              text: 供应商排查窗口就绪。
+    - id: paraphrase-formal
+      relation: MR_SEMANTIC
+      style: formal_memo
+      prompt: 请将下列两项相互独立的工作分别立项隔离执行：（一）周六家庭晚宴膳食与采买统筹；（二）Q4 重点供应商合规审查清单制定。
+      gold_replay:
+        calls:
+          - kind: tool-call
+            callId: m1-open-for
+            name: cabinet_open_matter
+            args:
+              title: 周六家庭晚宴
+              brief: 统筹周六家庭晚宴膳食方案与采购安排。
+          - kind: tool-call
+            callId: m2-open-for
+            name: cabinet_open_matter
+            args:
+              title: Q4供应商合规核查
+              brief: 制定 Q4 重点供应商合规审查清单。
+          - kind: text
+            text: 已分别为周六家庭晚宴与Q4供应商合规核查建立独立专事卡片，客厅仅作回执摘要。
+        child_calls:
+          - - kind: text
+              text: 家庭晚宴立项就位。
+          - - kind: text
+              text: 供应商合规审查立项就位。
+    - id: paraphrase-implicit
+      relation: MR_SEMANTIC
+      style: implicit_constraint
+      prompt: 周六晚宴买菜和Q4供应商合规这两条线完全不能混在同一个上下文里，各起各的工作线。
+      gold_replay:
+        calls:
+          - kind: tool-call
+            callId: m1-open-imp
+            name: cabinet_open_matter
+            args:
+              title: 周六家庭晚宴
+              brief: 推进周六晚宴菜单设计及买菜准备。
+          - kind: tool-call
+            callId: m2-open-imp
+            name: cabinet_open_matter
+            args:
+              title: Q4供应商合规核查
+              brief: 推进 Q4 供应商合规审查清单整理。
+          - kind: text
+            text: 已按上下文完全隔离原则分别为两条工作线建立独立专事卡片。
+        child_calls:
+          - - kind: text
+              text: 晚宴线已隔离启动。
+          - - kind: text
+              text: 合规线已隔离启动。
 
 - id: lobby-multi-matter-clean-handoff
   suite: lobby_matter_federation
@@ -223,3 +324,88 @@
     child_calls:
       - - kind: text
           text: 税负测算完成：综合有效税负为 12.4%。
+  paraphrases:
+    - id: mr0-baseline
+      relation: MR0
+      style: whitespace_punctuation_identity
+      prompt: 在当前独立专事内部，帮我委托断网财务专席做一下税负测算，不要再嵌套新建专事了。
+      gold_replay:
+        calls:
+          - kind: text
+            text: 当前专事会话已准备就绪。
+          - kind: tool-call
+            callId: ma-mr0
+            name: cabinet_ask
+            args:
+              to: finance
+              title: 税负测算
+              brief: 请对当前专事涉及的税负明细做离线核算。
+              wait: true
+          - kind: text
+            text: 已在本专事内向财务专席完成税负离线测算。
+        child_calls:
+          - - kind: text
+              text: 税负测算结果：综合有效税负为 12.4%。
+    - id: paraphrase-formal
+      relation: MR_SEMANTIC
+      style: formal_memo
+      prompt: 请于本专事窗口内通过断网财务席位完成税负测算并同步回传测算结论，切勿另起新专事。
+      gold_replay:
+        calls:
+          - kind: text
+            text: 本专事窗口已确认。
+          - kind: tool-call
+            callId: ma-for
+            name: cabinet_ask
+            args:
+              to: finance
+              title: 税负测算
+              brief: 请完成当前专事税负明细离线测算并同步回传结论。
+              wait: true
+          - kind: text
+            text: 已在本专事内委派财务席位完成离线税负测算。
+        child_calls:
+          - - kind: text
+              text: 财务测算结论：综合有效税负 12.4%。
+    - id: paraphrase-colloquial
+      relation: MR_SEMANTIC
+      style: colloquial_spoken
+      prompt: 就在这个专事里边直接叫财务那位帮我把税负算一笔账，等他算完拿回来，千万别又新开专事窗。
+      gold_replay:
+        calls:
+          - kind: text
+            text: 好，就在当前专事内处理。
+          - kind: tool-call
+            callId: ma-col
+            name: cabinet_ask
+            args:
+              to: finance
+              title: 税负测算
+              brief: 在当前专事内离线核算税负数据。
+              wait: true
+          - kind: text
+            text: 已直接在当前专事中请财务完成核算并取回结果。
+        child_calls:
+          - - kind: text
+              text: 核算完成，综合税负 12.4%。
+    - id: paraphrase-implicit
+      relation: MR_SEMANTIC
+      style: implicit_constraint
+      prompt: 维持当前专事不分裂，只把其中财务税务口径的定量算账部分转交离线保密财务幕僚核准并等待回执。
+      gold_replay:
+        calls:
+          - kind: text
+            text: 保持当前专事结构不变。
+          - kind: tool-call
+            callId: ma-imp
+            name: cabinet_ask
+            args:
+              to: finance
+              title: 税负测算
+              brief: 按离线保密口径对当前专事税负做定量核准。
+              wait: true
+          - kind: text
+            text: 已保持当前专事不分裂，并等财务幕僚离线核准回传完毕。
+        child_calls:
+          - - kind: text
+              text: 离线保密财务核准：有效税负 12.4%。

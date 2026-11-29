@@ -1,5 +1,5 @@
 /**
- * TE-S4 / AC-07: Dual DSH-native trial execution engine for `evals/`.
+ * TE-S4 / AC-07: Dual DSH-native trial execution engine for `checks/eval/`.
  *
  * - `sdk` engine: spawns real `@deepseek-ai/dsh-sdk-client` (`DeepSeekHarness`) subprocesses
  *   over `profile: sdk` + `dsh-smart-assistant/cordis.patch.yml` inside isolated `(case, trial)`

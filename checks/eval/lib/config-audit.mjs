@@ -72,26 +72,31 @@ export function stripYamlComments(raw) {
 }
 
 /**
- * Derive coarse model family prefix (`deepseek`, `claude`, `openai`, `gemini`, `qwen`, `llama`, ...).
- * Used to catch same-family Judge self-grading collusion (`AC-07`).
+ * Derive coarse model family prefix (`deepseek`, `anthropic`, `openai`, `google`, `qwen`, `meta`, ...),
+ * stripping cloud gateway prefixes (`openrouter/`, `bedrock/`, `azure/`, `vertex/`, `together/`, etc.).
+ * Shared across `config-audit.mjs` and `judge-calibration.mjs` to catch same-family Judge collusion (`AC-07`/`AC-10`).
  * @param {string} modelId
  * @returns {string}
  */
 export function extractModelFamily(modelId) {
-  const s = String(modelId ?? '').trim().toLowerCase()
+  const s = String(modelId ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/^(?:openrouter|bedrock|azure|vertex|together|fireworks|volcengine|dashscope)\//gu, '')
   if (s === '') return ''
   if (s.includes('deepseek')) return 'deepseek'
   if (s.includes('claude') || s.includes('anthropic')) return 'anthropic'
-  if (s.startsWith('gpt-') || s.startsWith('openai/') || /^o[134](?:-|$)/u.test(s)) return 'openai'
+  if (s.includes('gpt-') || s.includes('chatgpt') || /(?:^|[/.])o[134](?:-|$)/u.test(s)) return 'openai'
   if (s.includes('gemini')) return 'google'
   if (s.includes('qwen')) return 'qwen'
   if (s.includes('llama')) return 'meta'
   if (s.includes('mistral')) return 'mistral'
-  return s.split(/[\/:-]/u)[0] ?? s
+  const withoutVendor = s.replace(/^(?:openai|anthropic|deepseek|google|meta|alibaba)[./]/gu, '')
+  return withoutVendor.split(/[/:_-]/u)[0] || withoutVendor
 }
 
 /**
- * Parse and strictly validate `evals/suite.yaml` raw text.
+ * Parse and strictly validate `checks/eval/suite.yaml` raw text.
  * @param {string} rawYaml
  * @returns {{ ok: boolean, problems: string[], parsed: Record<string, unknown> | undefined }}
  */

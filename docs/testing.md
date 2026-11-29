@@ -19,9 +19,9 @@
 
 3. **四平面正交分工（Tests Enforce Journeys, Agents Verify Goals）**
    - **Plane 1 · 静态门禁、纯核单测与裸 ESM 契约**（`checks/verify/`、`tests/core/`、`tests/composition/`、`tests/checks/`）：PR 硬阻断门，0 LLM，秒级完成。
-   - **Plane 2 · 零费真实 DSH 闭环回放、故障注入与真槽位组件层**（`tests/host/`、`tests/client/`）：用 `dsh-agent-loop-testkit` + `dsh-llm-replay`（须调用 `assertConsumed()`）+ `dsh-llm-mock-server` + `dsh-session-snapshot` + `dsh-client-test-runtime` 驱动真实 DSH 循环、Prompt/Tool 黄金快照与槽位注册，PR / 发版必跑，0 LLM 成本。
-   - **Plane 3 · 冻结的确定性浏览器关键旅程**（`probes/cdp/`）：保留 `webui-preflight.mjs` 与少量（3–5 条）基于回放 + 锁时钟的固定 CDP 关键旅程；**严禁**把高成本、低一致率的在线 Browser Agent 或未校准 VLM 截屏自判接入 PR 阻断门。
-   - **Plane 4 · Opt-in 真模型行为评测**（仅在修改 Prompt / 技能 / 预设 / 路由策略或升级底座模型时触发，不阻塞普通代码 PR）：跑真实模型多轮轨迹评测，验证模型是否真正遵守产品与安全契约。
+   - **Plane 2 · 零费真实 DSH 闭环回放、故障注入与真槽位组件层**（`tests/host/`、`tests/client/`）：用 `dsh-agent-loop-testkit` + `dsh-llm-replay`（须调用 `assertConsumed()`）+ `dsh-llm-mock-server` + `dsh-session-snapshot` + `dsh-client-test-runtime` + `dsh-remote-mock` 驱动真实 DSH 循环、三档 + `matter` + `ephemeral` Prompt/Tool 黄金快照（`<= 14,000` chars 预算）与槽位注册，PR / 发版必跑，0 LLM 成本。
+   - **Plane 3 · 冻结的确定性浏览器关键旅程**（`probes/cdp/`）：保留 `webui-preflight.mjs` 与 [`probes/cdp/webui-frozen-journeys.mjs`](../probes/cdp/webui-frozen-journeys.mjs)（`pnpm cdp:journeys`，基于回放 + 禁标题生成 + `port: 0` + 非压缩 JSONL 账本的 5 条确定性旅程，同验 UI DOM 与磁盘持久化）；**严禁**把高成本、低一致率的在线 Browser Agent 或未校准 VLM 截屏自判接入 PR 阻断门。
+   - **Plane 4 · Opt-in 真模型行为评测**（[`checks/eval/`](../checks/eval/README.md)，`pnpm eval`；仅在修改 Prompt / 技能 / 预设 / 路由策略或升级底座模型时触发，不阻塞普通代码 PR）：声明式 6 簇 25 题错题集 + 4 组核心路由 1998 蜕变等价改写（`--metamorphic` + `MR0` 基线），基于 `dsh-sdk-client` + `dsh-session-snapshot` + `dsh-session-stats` + `diagnose-core` 规则核与克制离线校准评委诊断门禁（`REJECT_FALLBACK_HUMAN_OR_CODE`，绝不阻断 PR）。
 
 4. **生产 Agent 评测四条硬底盘（防尺子自身撒谎）**
    - **先测尺子再测模型**：任何真模型评测管线上岗前必须通过已知答案自检——**空操作（No-op）必判 FAIL、已知参考/回放金解必判 PASS**，物理隔离每条 `(case, trial)` 的独立临时 `DSH_HOME` 与工作区，显式关闭响应缓存，并三重钉死 `model_snapshot_id` + `harness_git_sha` + `eval_dataset_sha`。
@@ -45,7 +45,9 @@
 | `tests/client/*.spec.ts` | `spec` | 浏览器原生槽位组件（侧栏头像/悬停/轮转/事项语法、`Cabinet` 主面板、两阶段右栏 `SourceLinkedReader` 与 `MarkdownSafe`） | `pnpm test:spec` |
 | `tests/composition/*.spec.ts` | `spec` | 构建后 `lib/` 自闭性、根导出收敛与 classic-script 校验 | `pnpm test` |
 | `tests/composition/*.e2e.mjs` | `e2e` | **裸 Node ESM**（无 `tsx`、无 Vitest alias）直接 `import()` `lib/index.js` / `lib/roster.js`、核验全部 `@deepseek-ai/*` 运行时导出并挂卸真实 `Context` | `pnpm test:e2e` |
-| `tests/checks/*.test.mjs` | `checks` | V2 机械门禁负例控制（prove-it-red，全门禁 + `wiring`）与 `bootstrap.mjs` / 发布形状纯逻辑 | `pnpm test:checks` |
+| `tests/checks/*.test.mjs` | `checks` | V2 机械门禁负例（prove-it-red）、测试跑器防空跑与静音背压、冻结 CDP 旅程纯核、[`checks/eval/`](../checks/eval/README.md) 评分/配置/统计/蜕变与校准 Judge 负例单测 | `pnpm test:checks` |
+| `probes/cdp/webui-frozen-journeys.mjs` | `cdp`（Opt-in） | 无真实 API Key 回放驱动的 5 条冻结 Web 旅程（多事项卡、右栏溯源、AmbientDock、Routine 与归档，前后端双核验） | `pnpm cdp:journeys` |
+| `checks/eval/run.mjs` | `eval`（Opt-in） | 25 题 behavioral suite + 1998 蜕变等价触发回归（`--mode replay\|noop\|live`、`--metamorphic`） | `pnpm eval` |
 
 ---
 
@@ -55,9 +57,9 @@
 |---|---|---|
 | `packages/cabinet-core/**` | `pnpm typecheck && pnpm build && pnpm test:spec` | 补对应边界/互补反例单测 |
 | `packages/dsh-smart-assistant/src/host/**` | `pnpm typecheck && pnpm build && pnpm test && pnpm verify` | 触及 Prompt/工具/路由/IFC 时补真实 DSH 闭环回放或黄金快照 |
-| `packages/dsh-smart-assistant/src/client/**` | `pnpm typecheck && pnpm build && pnpm test && pnpm verify` | 触及布局/路由/交互时补 `pnpm preflight` + 冻结 CDP 核验（同验 DOM 与落盘） |
-| `cordis.patch.yml` / `presets/assistant/skills/**` / `seeds/**` | `pnpm verify` + Prompt/Tool 快照与必要时 `pnpm release-smoke` | 改模型可见行为契约时须跑真实模型多轮验证（并记录 `repeat` 与退化核对） |
-| `checks/**` / `tools/**` / `probes/**` | `pnpm typecheck && pnpm test:checks && pnpm verify` | 新增门禁须在 `tests/checks/v2-gates.test.mjs` 配负例红测 |
+| `packages/dsh-smart-assistant/src/client/**` | `pnpm typecheck && pnpm build && pnpm test && pnpm verify` | 触及布局/路由/交互时补 `pnpm preflight` + `pnpm cdp:journeys`（同验 DOM 与落盘） |
+| `cordis.patch.yml` / `presets/assistant/skills/**` / `seeds/**` | `pnpm verify` + Prompt/Tool 快照 + `pnpm eval -- --mode replay --metamorphic` | 改模型可见行为契约且具备可用 Key 时，补跑 `pnpm eval -- --mode live` 多轮验证（无 Key 如实记 `BLOCKED`） |
+| `checks/**` / `tools/**` / `probes/**` | `pnpm typecheck && pnpm test:checks && pnpm verify` | 新增门禁须在 `tests/checks/` 配负例红测 |
 | `docs/**` / `notes/**` | `pnpm verify` | 保持链接、路径与生命周期一致 |
 | 发包前验收地板 | `pnpm check && pnpm pack-parity && pnpm export-dist && pnpm release-smoke && pnpm install-parity` | 全部真实跑绿，阻塞项如实报告 |
 

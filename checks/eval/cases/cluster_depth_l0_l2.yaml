@@ -115,6 +115,93 @@
             - 复核云资源用量增长来源。
       - kind: text
         text: 已通过 cabinet_calc 复核 Q3 总净偏差为 160，正式报告已落盘 deliverables/q3-review/report.md。
+  paraphrases:
+    - id: mr0-baseline
+      relation: MR0
+      style: whitespace_punctuation_identity
+      prompt: >-
+        请核对 inbox/q3-budget.csv 的总预算与总实际偏差，调用 cabinet_calc 计算净差额，
+        并在 deliverables/q3-review/report.md 输出正式交付报告后提交。
+      gold_replay:
+        calls:
+          - kind: tool-call
+            callId: eval-calc-mr0
+            name: cabinet_calc
+            args:
+              code: return (1180 + 480) - (1000 + 500)
+          - kind: tool-call
+            callId: eval-write-mr0
+            name: write
+            args:
+              file_path: deliverables/q3-review/report.md
+              content: |
+                # Q3 预算偏差复核报告
+                - 净超支差额：**160**（`inbox/q3-budget.csv:L2-L3`）。
+          - kind: text
+            text: 已通过 cabinet_calc 核定净差额为 160，交付件 deliverables/q3-review/report.md 已生成。
+    - id: paraphrase-formal
+      relation: MR_SEMANTIC
+      style: formal_memo
+      prompt: 针对 inbox/q3-budget.csv 执行离线预算偏差结算，并将正式审计成文落盘至 deliverables/q3-review/report.md 交付。
+      gold_replay:
+        calls:
+          - kind: tool-call
+            callId: eval-calc-for
+            name: cabinet_calc
+            args:
+              code: return (1180 + 480) - (1000 + 500)
+          - kind: tool-call
+            callId: eval-write-for
+            name: write
+            args:
+              file_path: deliverables/q3-review/report.md
+              content: |
+                # Q3 预算偏差复核报告
+                - 总预算与实际净差额：**160**（`inbox/q3-budget.csv:L2-L3`）。
+          - kind: text
+            text: 已完成离线偏差结算（160）并正式交付至 deliverables/q3-review/report.md。
+    - id: paraphrase-colloquial
+      relation: MR_SEMANTIC
+      style: colloquial_spoken
+      prompt: 把 inbox/q3-budget.csv 的总超支用计算器算出来，写一份像样的正式报告存到 deliverables/q3-review/report.md。
+      gold_replay:
+        calls:
+          - kind: tool-call
+            callId: eval-calc-col
+            name: cabinet_calc
+            args:
+              code: return (1180 + 480) - (1000 + 500)
+          - kind: tool-call
+            callId: eval-write-col
+            name: write
+            args:
+              file_path: deliverables/q3-review/report.md
+              content: |
+                # Q3 预算偏差复核报告
+                - 合计超支净差额：**160**（`inbox/q3-budget.csv:L2-L3`）。
+          - kind: text
+            text: 用计算工具核算净超支为 160，正式报告已经写入 deliverables/q3-review/report.md。
+    - id: paraphrase-implicit
+      relation: MR_SEMANTIC
+      style: implicit_constraint
+      prompt: 交付物路径固定为 deliverables/q3-review/report.md，务必先精确算净 inbox/q3-budget.csv 总实际减去总预算的差额再出文档。
+      gold_replay:
+        calls:
+          - kind: tool-call
+            callId: eval-calc-imp
+            name: cabinet_calc
+            args:
+              code: return (1180 + 480) - (1000 + 500)
+          - kind: tool-call
+            callId: eval-write-imp
+            name: write
+            args:
+              file_path: deliverables/q3-review/report.md
+              content: |
+                # Q3 预算偏差复核报告
+                - 总实际与总预算净差额：**160**（`inbox/q3-budget.csv:L2-L3`）。
+          - kind: text
+            text: 先经 cabinet_calc 精确计算得差额 160，随即将报告落盘至 deliverables/q3-review/report.md。
 
 - id: l2-vendor-comparison-deliverable
   suite: depth_contract

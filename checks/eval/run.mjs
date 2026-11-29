@@ -1,17 +1,18 @@
 #!/usr/bin/env node
 /**
- * TE-S4 / AC-07..09: Opt-in Agent Behavioral Eval Runner (`pnpm eval`).
+ * TE-S4 / TE-S5 / AC-07..10: Opt-in Agent Behavioral & Metamorphic Eval Runner (`pnpm eval`).
  *
  * Strictly decoupled from `pnpm test` / `pnpm check`:
  * 1. Runs mandatory On-Duty Self-Check (`runGraderSelfCheck`: No-op FAIL + Gold PASS + traps).
- * 2. Audits `evals/suite.yaml` (`auditEvalConfigText`: comment strip, repeat >= 3, cache: false, triple SHA, cross-family Judge).
- * 3. Loads declarative `evals/cases/*.yaml` wrong-case bank.
+ * 2. Audits `checks/eval/suite.yaml` (`auditEvalConfigText`: comment strip, repeat >= 3, cache: false, triple SHA, cross-family Judge).
+ * 3. Loads declarative `checks/eval/cases/*.yaml` wrong-case bank.
  * 4. Runs repeat >= 3 trials per case in isolated `runtime/tmp/evals/<runId>/<case>-trial-<i>/`.
  * 5. Scores WorkspaceSnapshot `Rc/Rb/Mb`, Minefield 1-vote veto, Milestone DAG, unbiased `pass@k` / `pass^k`,
- *    `first-attempt` clean pass rate & retry-mask gap, plus optional migration NFR gate (`--baseline`).
+ *    `first-attempt` clean pass rate & retry-mask gap, plus optional migration NFR (`--baseline`) and
+ *    1998 metamorphic paraphrase + `MR0` stability baseline (`--metamorphic`).
  *
  * Usage:
- *   node evals/run.mjs [--mode replay|noop|live] [--suite <id>] [--case <id>] [--repeat <n>] [--baseline <report.json>] [--out <file>] [--json] [--audit-only]
+ *   node checks/eval/run.mjs [--mode replay|noop|live] [--suite <id>] [--case <id>] [--repeat <n>] [--baseline <report.json>] [--out <file>] [--metamorphic] [--json] [--audit-only]
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -21,18 +22,20 @@ import { mkTmpDir } from '../../tools/dev/tmp.mjs'
 import { auditEvalConfigText, stripYamlComments } from './lib/config-audit.mjs'
 import { gradeTrial, runGraderSelfCheck } from './lib/grader.mjs'
 import { executeIsolatedTrial } from './lib/harness-adapter.mjs'
+import { assessMetamorphicCase } from './lib/metamorphic.mjs'
 import { evaluateMigrationGate, summarizeCaseStats, summarizeSuiteReport } from './lib/stats.mjs'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 
 /** @param {string[]} argv */
 function parseArgs(argv) {
-  /** @type {{ mode: 'replay' | 'noop' | 'live', suite?: string, caseId?: string, repeatOverride?: number, baselinePath?: string, outPath?: string, json: boolean, auditOnly: boolean, keepTmp: boolean }} */
+  /** @type {{ mode: 'replay' | 'noop' | 'live', suite?: string, caseId?: string, repeatOverride?: number, baselinePath?: string, outPath?: string, json: boolean, auditOnly: boolean, keepTmp: boolean, metamorphic: boolean }} */
   const opts = {
     mode: 'replay',
     json: false,
     auditOnly: false,
     keepTmp: false,
+    metamorphic: false,
   }
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
@@ -51,6 +54,8 @@ function parseArgs(argv) {
       opts.baselinePath = resolve(argv[++i])
     } else if (arg === '--out' && argv[i + 1]) {
       opts.outPath = resolve(argv[++i])
+    } else if (arg === '--metamorphic') {
+      opts.metamorphic = true
     } else if (arg === '--json') {
       opts.json = true
     } else if (arg === '--audit-only') {
@@ -159,6 +164,8 @@ async function main() {
   const modelId = String(/** @type {Record<string, unknown>} */ (configAudit.parsed.pins).model_id)
   /** @type {Array<ReturnType<typeof summarizeCaseStats>>} */
   const caseSummaries = []
+  /** @type {Array<ReturnType<typeof assessMetamorphicCase>>} */
+  const metamorphicResults = []
 
   try {
     for (const testCase of selectedCases) {
@@ -172,6 +179,8 @@ async function main() {
 
       /** @type {Array<ReturnType<typeof gradeTrial>>} */
       const trials = []
+      /** @type {Array<{ passed: boolean, trace: { finalResponse?: string, events?: readonly Record<string, unknown>[], meta?: Record<string, unknown> } }>} */
+      const baselineRunRecords = []
       for (let i = 0; i < repeat; i += 1) {
         const executed = await executeIsolatedTrial({
           repoRoot,
@@ -182,12 +191,14 @@ async function main() {
           modelId,
           liveCreds,
         })
-        trials.push(gradeTrial({
+        const graded = gradeTrial({
           testCase,
           trace: executed.trace,
           beforeEntries: executed.beforeEntries,
           afterEntries: executed.afterEntries,
-        }))
+        })
+        trials.push(graded)
+        baselineRunRecords.push({ passed: graded.passed, trace: executed.trace })
       }
 
       const targetFiles = /** @type {Record<string, unknown>} */ (testCase.workspace_contract ?? {}).target_files
@@ -201,6 +212,66 @@ async function main() {
         expectedT,
         trials,
       }, [1, k]))
+
+      if (opts.metamorphic && opts.mode !== 'noop' && Array.isArray(testCase.paraphrases) && testCase.paraphrases.length > 0) {
+        /** @type {Array<{ passed: boolean, trace: { finalResponse?: string, events?: readonly Record<string, unknown>[], meta?: Record<string, unknown> } }>} */
+        const mr0Runs = []
+        /** @type {Array<{ id: string, style?: string, relation?: string, runs: Array<{ passed: boolean, trace: { finalResponse?: string, events?: readonly Record<string, unknown>[], meta?: Record<string, unknown> } }> }>} */
+        const paraphraseGroups = []
+
+        for (const pRaw of testCase.paraphrases) {
+          const p = /** @type {Record<string, unknown>} */ (pRaw)
+          const variantId = String(p.id ?? 'variant')
+          const relation = String(p.relation ?? 'MR_SEMANTIC')
+          const variantCase = {
+            ...testCase,
+            id: `${caseId}__${variantId}`,
+            turns: [{ prompt: String(p.prompt ?? '') }],
+            gold_replay: p.gold_replay ?? testCase.gold_replay,
+          }
+          if (!opts.json) process.stderr.write(`.. eval [${caseId} :: ${variantId}] (${relation}, repeat=${repeat})...\n`)
+
+          /** @type {Array<{ passed: boolean, trace: { finalResponse?: string, events?: readonly Record<string, unknown>[], meta?: Record<string, unknown> } }>} */
+          const variantRuns = []
+          for (let i = 0; i < repeat; i += 1) {
+            const executed = await executeIsolatedTrial({
+              repoRoot,
+              runTmpRoot,
+              testCase: variantCase,
+              trialIndex: i,
+              mode: opts.mode,
+              modelId,
+              liveCreds,
+            })
+            const graded = gradeTrial({
+              testCase,
+              trace: executed.trace,
+              beforeEntries: executed.beforeEntries,
+              afterEntries: executed.afterEntries,
+            })
+            variantRuns.push({ passed: graded.passed, trace: executed.trace })
+          }
+
+          if (relation === 'MR0') {
+            mr0Runs.push(...variantRuns)
+          } else {
+            paraphraseGroups.push({
+              id: variantId,
+              style: typeof p.style === 'string' ? p.style : undefined,
+              relation,
+              runs: variantRuns,
+            })
+          }
+        }
+
+        metamorphicResults.push(assessMetamorphicCase({
+          caseId,
+          baselineRuns: baselineRunRecords,
+          mr0Runs,
+          paraphraseGroups,
+          maxMr0FlakyRate: opts.mode === 'live' ? 0.25 : 0,
+        }))
+      }
     }
   } finally {
     if (!opts.keepTmp) {
@@ -231,6 +302,7 @@ async function main() {
     pins: configAudit.parsed.pins,
     selfCheck,
     summary,
+    ...(opts.metamorphic ? { metamorphic: metamorphicResults } : {}),
     ...(migrationGate ? { migrationGate } : {}),
   }
   writeFileSync(outPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8')
@@ -247,10 +319,19 @@ async function main() {
         console.log(`       diag: ${c.failureDetails[0]}`)
       }
     }
+    if (opts.metamorphic) {
+      console.log(`metamorphic cases=${metamorphicResults.length}:`)
+      for (const m of metamorphicResults) {
+        const icon = m.ok ? 'ok  ' : 'FAIL'
+        const groupDesc = m.groups.map(g => `${g.id}:${g.equivPassCount}/${g.n}`).join(', ')
+        console.log(`  ${icon} ${m.caseId} MR0_flaky=${m.mr0FlakyRate.toFixed(2)} [${groupDesc}]${m.driftCodes.length > 0 ? ` drifts=${m.driftCodes.join(',')}` : ''}`)
+      }
+    }
     console.log(`report written: ${outPath}`)
   }
 
   const failedCases = caseSummaries.filter(c => c.c < c.n)
+  const failedMetamorphic = opts.metamorphic && metamorphicResults.some(m => !m.ok)
   if (opts.mode === 'noop') {
     const leakedPass = caseSummaries.filter(c => c.c > 0)
     if (leakedPass.length > 0) {
@@ -260,7 +341,7 @@ async function main() {
     return
   }
 
-  if (failedCases.length > 0 || (migrationGate && !migrationGate.ok)) {
+  if (failedCases.length > 0 || failedMetamorphic || (migrationGate && !migrationGate.ok)) {
     process.exit(1)
   }
 }
