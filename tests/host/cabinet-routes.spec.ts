@@ -498,9 +498,9 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(badSeat.status).toBe(404)
       const okIntent = await h.call('/api/cabinet.turn-intent', 'POST', { sessionId: primarySeat.currentSessionId!, depthMode: 'deep', delegateSeatId: peerSeat.id })
       expect(okIntent.status).toBe(200)
-      expect(okIntent.json.intent).toEqual({ depthMode: 'deep', delegateSeatId: peerSeat.id })
+      expect(okIntent.json.intent).toEqual({ depthMode: 'deep', explicitDepth: true, delegateSeatId: peerSeat.id })
       const stIntent = await h.call('/api/cabinet.state')
-      expect((stIntent.json.turnIntentBySession as Record<string, unknown>)[primarySeat.currentSessionId!]).toEqual({ depthMode: 'deep', delegateSeatId: peerSeat.id })
+      expect((stIntent.json.turnIntentBySession as Record<string, unknown>)[primarySeat.currentSessionId!]).toEqual({ depthMode: 'deep', explicitDepth: true, delegateSeatId: peerSeat.id })
     } finally {
       await h.cleanup()
     }

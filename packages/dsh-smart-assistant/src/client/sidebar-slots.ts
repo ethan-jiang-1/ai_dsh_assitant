@@ -2,6 +2,7 @@
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, findSeatBySession, isPrimaryTopicSession, useCabinetState } from './api'
 import { CABINET_PANEL_ID } from './cabinet-panel'
+import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
 import type { ClientContext } from './chrome/contracts'
 import { tr, useProductLang } from './chrome/i18n'
 import { createElement as ce, reactSurface } from './chrome/runtime'
@@ -89,7 +90,7 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
     const activeSid = props?.sessionId ?? sid, seat = activeSid ? findSeatBySession(state, activeSid) : undefined
     useEffect(() => { store.probeUnknownSession(activeSid) }, [activeSid, state.ready])
     const primary = findPrimarySeat(state), specialists = state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary?.id)
-    const cabBtn = ce('button', { type: 'button', className: 'dsha-util-pill', 'data-testid': 'dsha-hero-cabinet-btn', onClick: () => ctx.layout?.selectPanel(CABINET_PANEL_ID) }, tr(`幕僚室 · ${String(specialists.length)} 专席`, `Cabinet · ${String(specialists.length)}`, lang), hasCabAlert(state) ? ce('span', { className: 'dsha-util-dot' }) : null)
+    const cabBtn = ce('button', { type: 'button', className: 'dsha-util-pill', 'data-testid': 'dsha-hero-cabinet-btn', onClick: () => ctx.layout?.selectPanel(CABINET_PANEL_ID) }, tr(`我的幕僚 · ${String(specialists.length)} 专席`, `My Team · ${String(specialists.length)}`, lang), hasCabAlert(state) ? ce('span', { className: 'dsha-util-dot' }) : null)
     const backBtn = (lbl: string) => primary?.currentSessionId === undefined ? null : ce('button', { type: 'button', className: 'dsha-hero-starter pri', 'data-testid': 'dsha-hero-back-primary', title: lbl, onClick: () => ctx.uiWorkspace?.openSession(primary.currentSessionId!) }, lbl)
     const isTopic = isPrimaryTopicSession(state, activeSid)
     if (seat === undefined) {
@@ -165,11 +166,12 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
       : runningCount > 0
         ? tr(`⏳ ${String(runningCount)} 项进行中`, `⏳ ${String(runningCount)} working`, lang)
         : tr(`幕僚团 · ${String(specialists.length)} 位待命`, `Team · ${String(specialists.length)} ready`, lang)
+    const targetPanelId = waitingCount === 0 && (pendingConflicts > 0 || pendingProposals > 0) ? CABINET_MEMORY_PANEL_ID : CABINET_PANEL_ID
     return ce('button', {
       type: 'button',
       className: `dsha-util-pill${alertCount > 0 ? ' warn' : ''}`,
       'data-testid': 'dsha-header-cabinet-btn',
-      onClick: () => ctx.layout?.selectPanel(CABINET_PANEL_ID),
+      onClick: () => ctx.layout?.selectPanel(targetPanelId),
     }, dot, liveLabel)
   }
 }

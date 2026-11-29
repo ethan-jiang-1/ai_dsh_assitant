@@ -1442,7 +1442,7 @@ describe('Phase 3 native desktop UI slots', () => {
     }))
     expect(mHero.el.textContent).toContain('私人主理人')
     expect(mHero.el.textContent).not.toContain('机密级')
-    expect(mHero.el.querySelector('[data-testid="dsha-hero-cabinet-btn"]')?.textContent).toContain('幕僚室 · 1 专席')
+    expect(mHero.el.querySelector('[data-testid="dsha-hero-cabinet-btn"]')?.textContent).toContain('我的幕僚 · 1 专席')
     expect(mHero.el.querySelectorAll('.dsha-hero-starter')).toHaveLength(3)
     const starter0 = mHero.el.querySelector('[data-testid="dsha-hero-starter-0"]') as HTMLButtonElement
     await act(async () => { starter0.click(); await Promise.resolve() })
@@ -1487,7 +1487,7 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(cabBtn.textContent).toContain('1 项待确认')
     expect(mUtilPri.el.querySelector('[data-testid="dsha-header-alert-dot"]')).not.toBeNull()
     await act(async () => { cabBtn.click() })
-    expect(selectedPanels).toEqual([CABINET_PANEL_ID])
+    expect(selectedPanels).toEqual([CABINET_MEMORY_PANEL_ID])
     mUtilPri.unmount()
 
     // 2b. Unbound ephemeral session ALSO renders persistent `← 回到私人主理人` + `临时对话` badge (V3.5 S1)

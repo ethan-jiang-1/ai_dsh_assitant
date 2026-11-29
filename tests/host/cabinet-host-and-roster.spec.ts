@@ -1115,6 +1115,13 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     primaryAgent.session.ownEvents = () => [{ type: 'model/selection', data: { reasoningEffort: 'high' } }]
     const keptExplicit = await hook({}, async () => ({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: ReasoningEffortId('high') })) as { reasoningEffort?: string }
     expect(keptExplicit.reasoningEffort).toBe(ReasoningEffortId('high'))
+    // V3.5 S3 bidirectional turn-intent: deep forces 'high' even if session had 'low'; explicit quick forces 'low' even with model/selection
+    host.setTurnIntent(String(primaryAgent.id), { depthMode: 'deep' })
+    const raisedDeep = await hook({}, async () => ({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: ReasoningEffortId('low') })) as { reasoningEffort?: string }
+    expect(raisedDeep.reasoningEffort).toBe(ReasoningEffortId('high'))
+    host.setTurnIntent(String(primaryAgent.id), { depthMode: 'quick' })
+    const loweredQuick = await hook({}, async () => ({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: ReasoningEffortId('high') })) as { reasoningEffort?: string }
+    expect(loweredQuick.reasoningEffort).toBe(ReasoningEffortId('low'))
     primaryAgent.session.ownEvents = () => []
 
     // 3. Default non-blocking `cabinet_ask` (wait omitted -> false) lazily wakes both external & sealed in parallel!
@@ -1464,12 +1471,12 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     // V3.5 S3: turn-intent guidance injects once per user turn and clears one-shot delegateSeatId
     const specSeat = manifest.seats.find(s => s.id !== primarySeat.id && s.disabled !== true)!
     host.setTurnIntent('sess-primary-main', { depthMode: 'deep', delegateSeatId: specSeat.id })
-    expect(host.getTurnIntent('sess-primary-main')).toEqual({ depthMode: 'deep', delegateSeatId: specSeat.id })
+    expect(host.getTurnIntent('sess-primary-main')).toEqual({ depthMode: 'deep', explicitDepth: true, delegateSeatId: specSeat.id })
     const g1 = host.consumeTurnGuidance('sess-primary-main', 5)
     expect(g1).toContain('Deep Thinking')
     expect(g1).toContain(specSeat.id)
     // One-shot delegate cleared after turn starts, depthMode stays deep
-    expect(host.getTurnIntent('sess-primary-main')).toEqual({ depthMode: 'deep' })
+    expect(host.getTurnIntent('sess-primary-main')).toEqual({ depthMode: 'deep', explicitDepth: true })
     // Same user turn seq does NOT re-inject on step 2
     expect(host.consumeTurnGuidance('sess-primary-main', 5)).toBeUndefined()
     // Next user turn seq still receives deep guidance (without stale delegate)

@@ -51,6 +51,7 @@ export type TurnDepthMode = 'quick' | 'deep'
 export interface SessionTurnIntent {
   readonly depthMode: TurnDepthMode
   readonly delegateSeatId?: string
+  readonly explicitDepth?: boolean
 }
 
 function resolvePackageRoot(): string {
@@ -315,11 +316,13 @@ export class CabinetHostService extends Service {
   ): SessionTurnIntent {
     const prev = this.getTurnIntent(sessionId)
     const nextDepth: TurnDepthMode = patch.depthMode ?? prev.depthMode
+    const explicitDepth = patch.depthMode !== undefined ? true : prev.explicitDepth
     const nextDelegate = patch.delegateSeatId === null
       ? undefined
       : (patch.delegateSeatId !== undefined ? patch.delegateSeatId : prev.delegateSeatId)
     const next: SessionTurnIntent = {
       depthMode: nextDepth,
+      ...(explicitDepth === true ? { explicitDepth: true } : {}),
       ...(nextDelegate !== undefined ? { delegateSeatId: nextDelegate } : {}),
     }
     this.turnIntents.set(sessionId, next)
@@ -348,7 +351,10 @@ export class CabinetHostService extends Service {
         notes.push(`The principal requested collaborating with advisor "${target.displayName}" (id: ${target.id}) on this turn: dispatch specialist work via cabinet_ask(to="${target.id}") instead of guessing in your head.`)
       }
       // One-shot specialist selection clears after the turn starts
-      this.turnIntents.set(sessionId, { depthMode: intent.depthMode })
+      this.turnIntents.set(sessionId, {
+        depthMode: intent.depthMode,
+        ...(intent.explicitDepth === true ? { explicitDepth: true } : {}),
+      })
     }
     if (notes.length === 0) return undefined
     this.lastGuidedTurnSeq.set(sessionId, latestUserSeq)

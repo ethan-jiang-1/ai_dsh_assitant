@@ -1069,9 +1069,16 @@ export class CabinetRosterService extends Service {
         recordOnce(false, fromEffort, 'model_off')
         return cfg
       }
-      if (this.ctx.cabinetHost.getTurnIntent(sid).depthMode === 'deep') {
-        recordOnce(false, fromEffort, 'user_deep_mode')
-        return cfg
+      const turnIntent = this.ctx.cabinetHost.getTurnIntent(sid)
+      if (turnIntent.depthMode === 'deep') {
+        const needsRaise = cfg.reasoningEffort !== ReasoningEffortId('high')
+        recordOnce(needsRaise, 'high', 'user_deep_mode')
+        return needsRaise ? { ...cfg, reasoningEffort: ReasoningEffortId('high') } : cfg
+      }
+      if (turnIntent.explicitDepth === true) {
+        const needsLower = cfg.reasoningEffort !== ReasoningEffortId('low')
+        recordOnce(needsLower, 'low', 'user_quick_mode')
+        return needsLower ? { ...cfg, reasoningEffort: ReasoningEffortId('low') } : cfg
       }
       const own = typeof agent.session?.ownEvents === 'function' ? agent.session.ownEvents() : []
       const hasExplicitUserChoice = own.some((ev) => {
