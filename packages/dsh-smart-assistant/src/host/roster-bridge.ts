@@ -104,9 +104,11 @@ function summarizeMatterText(raw: string): string | undefined {
   const lines = raw.split(/\r?\n/u).map(l => l.trim()).filter(Boolean)
   const clean = (line: string): string => line
     .replace(/^#+\s*/u, '')
-    .replace(/^[-*•]\s*/u, '')
+    .replace(/^[-*•]+\s*/u, '')
     .replace(/^\d+[.)、]\s*/u, '')
     .replace(/\*\*/gu, '')
+    .replace(/^\*+|\*+$/gu, '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/gu, '$1')
     .trim()
   // Prefer the first substantive non-heading, non-table line over bare section titles like "### 核心结论摘要"
   for (const line of lines) {
@@ -1459,7 +1461,7 @@ export class CabinetRosterService extends Service {
         render: (_args, value) => [{
           type: 'text',
           text: value.ok
-            ? `[cabinet_open_matter ok | matterId=${value.matterId ?? ''} | sessionId=${value.sessionId ?? ''} | title=${value.title ?? ''}${value.initialSeat ? ` | initialSeat=${value.initialSeat}` : ''}]\n(Dedicated Matter thread created & running in isolation. In your Lobby reply, write 1 concise line per matter and direct the principal to the clickable Matter Cards directly below your reply; state that full deliverables will stay inside each Matter thread and refresh the cards automatically—NEVER promise to dump long reports back into the Lobby.)`
+            ? `[cabinet_open_matter ok | matterId=${value.matterId ?? ''} | sessionId=${value.sessionId ?? ''} | title=${value.title ?? ''}${value.initialSeat ? ` | initialSeat=${value.initialSeat}` : ''}]\n(Dedicated Matter thread created & running in isolation. In your Lobby reply, write 1 concise line per matter and direct the principal to the clickable Matter Cards directly below your reply; state that full deliverables will stay inside each Matter thread and refresh the cards automatically—NEVER dump long reports back into the Lobby, and NEVER expose internal IDs like mtr-.../dsp-.../session-... to the principal; refer to matters by their human title only.)`
             : `[cabinet_open_matter error] ${value.error ?? 'failed'}`,
         }],
       },

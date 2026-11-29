@@ -1867,7 +1867,7 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     //    and Party untrusted taint NEVER contaminates M&A Matter, Training Matter, or Lobby!
     const lobbyFollowupsBefore = lobbyAgent.followups.length
     spawnCalls[0]!.resolveResult({
-      output: [{ type: 'text', text: '推荐西班牙 Tapas + 自助鸡尾酒吧，方案已写入 deliverables/2026-11-29-party' }],
+      output: [{ type: 'text', text: '*推荐西班牙 [Tapas方案](deliverables/2026-11-29-party/README.md) + 自助鸡尾酒吧，方案已写入 deliverables/2026-11-29-party' }],
       stopReason: 'completed',
     })
     await new Promise(r => setTimeout(r, 25))
@@ -1884,6 +1884,8 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     const updatedParty = host.getMatterById(mParty.matterId)!
     expect(updatedParty.status).toBe('done')
     expect(updatedParty.summary).toContain('Tapas')
+    expect(updatedParty.summary?.startsWith('*')).toBe(false)
+    expect(updatedParty.summary).not.toContain('(deliverables/')
     expect(updatedParty.deliverableDirs).toContain('deliverables/2026-11-29-party')
 
     // 5. Same-matter follow-up to the SAME specialist seat reuses child via `sendMessage` (no duplicate spawn!)
