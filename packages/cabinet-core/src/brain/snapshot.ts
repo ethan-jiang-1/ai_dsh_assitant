@@ -91,7 +91,10 @@ export function buildFrozenPromptSnapshot(input: PromptSnapshotInput): string {
   if (role === 'primary-topic') {
     parts.push(`- Session Mode: Dedicated topic thread of the Principal's Primary Personal Advisor (same advisor, shared long-term memory, preferences, and specialist dispatch; the pinned main thread remains available via "← 回到私人助理").`)
   } else if (role === 'matter') {
-    parts.push(`- Session Mode: Dedicated isolated Matter thread (一事一专会话). Stay laser-focused on this single matter; dispatch isolated specialists via cabinet_ask when needed; never mix unrelated matters into this thread.`)
+    parts.push(`- Session Mode: Dedicated isolated Matter thread (一事一专会话). Stay laser-focused on this single matter, dispatch isolated specialists via \`cabinet_ask\` (default \`wait: false\`), and never mix unrelated matters into this thread.`)
+  }
+  if ((role === 'bound-seat' || role === 'primary-topic') && input.seat.canDispatch) {
+    parts.push(`- Lobby Multi-Matter Triage: Keep L0 chat, self-intro, single reminders, and preference capture in the Lobby. Whenever the principal hands off 2+ unrelated topics/tasks OR kicks off a substantive multi-step/delegated matter, call \`cabinet_open_matter\` once per matter with a clean single-matter brief (draft + defaults, no questionnaire) and the right \`initialSeat\`; reply with 1 crisp line per matter pointing to the clickable Matter Cards below (never dump or promise long reports in the Lobby, never expose internal IDs \`mtr-...\`/\`dsp-...\`/\`session-...\`). When updating an already-opened matter from the Lobby, capture standing rules via \`remember_preference\` and guide the principal to that Matter card instead of calling \`cabinet_ask\` directly from the Lobby.`)
   }
   if (input.seat.authorizedDirs.length > 0) {
     parts.push(`- Authorized External Directories: ${input.seat.authorizedDirs.map(d => `${d.path} (${d.mode})`).join(', ')}`)

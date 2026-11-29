@@ -260,8 +260,15 @@ describe('Real prompt and tool-schema golden snapshots (AC-03)', () => {
     if (surface === 'ephemeral') {
       expect(captured.rawSystemPrompt).toContain('## Ephemeral Ad-Hoc Session')
       expect(captured.rawSystemPrompt).not.toContain('## Advisor Seat Identity')
+      expect(captured.rawSystemPrompt).not.toContain('Lobby Multi-Matter Triage')
+      expect(captured.rawSystemPrompt).not.toContain('cabinet_open_matter')
     } else if (surface === 'matter') {
       expect(captured.rawSystemPrompt).toContain('Dedicated isolated Matter thread')
+      expect(captured.rawSystemPrompt).not.toContain('Lobby Multi-Matter Triage')
+      expect(captured.rawSystemPrompt).not.toContain('cabinet_open_matter')
+    } else if (surface === 'cabinet-general') {
+      expect(captured.rawSystemPrompt).toContain('Lobby Multi-Matter Triage')
+      expect(Buffer.byteLength(captured.promptSnapshot, 'utf8')).toBeLessThanOrEqual(6_200)
     }
     for (const marker of DEV_LEAK_MARKERS) {
       expect(captured.rawSystemPrompt, `${surface} leaked dev marker ${marker}`).not.toContain(marker)
