@@ -32,6 +32,31 @@ The script prints `⏱` per stage and a total. **Read those numbers before optim
 the earlier guesswork ("it felt slow") was resolved by them, and the answer was never the plugin:
 a 3.1s source boot spends 2.16s in Node module loading and 4ms in `dsh-smart-assistant`.
 
+## How the plugin is loaded
+
+`dsh plugin add` is the load step: it records `link:<repo>/packages/dsh-smart-assistant` in the
+profile manifest and links the package into the profile's `node_modules`, so the profile's
+`dsh.profile.bundles` can name `dsh-smart-assistant`. Consequences worth knowing:
+
+- the profile is disposable state under `$DSH_HOME/profiles/<name>/`; the repo is the source of truth;
+- `tools/dev/plugin-link.mjs` stamps the manifest fingerprint after a successful add, so the stage
+  costs ~0.1s instead of ~4s while the manifest is unchanged;
+- the install store is pinned in `setup.sh`: `dsh plugin add … --config.store-dir=<repo>/.pnpm-store`.
+  The pin rides the documented forwarding contract (`dsh plugin` passes the rest to pnpm verbatim,
+  `vendor/dsh/docs/cli-help.md` §`dsh plugin`), so the environment no longer picks the store: a
+  sandboxed agent cannot hard-link from the global store, and without the pin the same profile
+  would flip between the global store and `<repo>/.pnpm-store`. A profile whose `node_modules`
+  remembers the other store dies with `ERR_PNPM_UNEXPECTED_STORE` (the only copy of the error is
+  in `profiles/<name>/.plugin-manager/logs/*/pnpm.log`); `setup.sh` compares the recorded
+  `storeDir` with `pnpm store path --config.store-dir=…` and relinks (`pnpm install --force`,
+  ~0.4s) before reinstalling — do not fix this by hand-editing the profile.
+
+## Handover: the URL is the deliverable
+
+The first handover line is `URL: <url>`; report that line and stop. Do not rebuild the port from
+the log. A red preflight hands over no URL at all (the instance is torn down and the registry is
+cleared) — the fix belongs in [`docs/guides/run-ops.md`](../../../docs/guides/run-ops.md) §三.
+
 ## Native order is not ours to change
 
 DSH owns the boot: parse args → read the profile → apply the layers (ordered bundles → profile

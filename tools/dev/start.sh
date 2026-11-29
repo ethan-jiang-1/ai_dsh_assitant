@@ -56,11 +56,13 @@ for arg in "$@"; do
   else dsh_args+=("$arg"); fi
 done
 
-# 交接（复用与新起共用一个出口）：打 URL/pid/总耗时，摘掉 EXIT trap，退出。
+# 交接（复用与新起共用一个出口）：第一行 `URL: …` 是交付物（Agent 可直接 grep），随后是
+# 人读 banner；摘掉 EXIT trap 后退出。
 # `trap - EXIT INT TERM` 必须在这里做——脚本一退，EXIT trap 会把刚交出去的服务收掉。
 handover() { # <url> <pid> <mode-label>
   local url pid mode
   url="$1"; pid="$2"; mode="$3"
+  printf 'URL: %s\n' "$url"
   printf '\n✅ dev 实例就绪（preflight 绿；%s）\n   %s\n   日志：%s\n   收掉它：kill -TERM -- -%s   （负 pid = 连进程组一起收）\n\n本脚本到此退出，服务继续在后台运行。总耗时 %s。\n' \
     "$mode" "$url" "$log" "${pid:-$server_pid}" "$(fmt_ms "$(( $(now_ms) - script_start ))")"
   trap - EXIT INT TERM

@@ -128,6 +128,24 @@ reset_dev_profile_patch() { # <profile-name> <profile-dir>
 package_dir="$repo_root/packages/dsh-smart-assistant"
 plugin_link() { node "$repo_root/tools/dev/plugin-link.mjs" "$@"; }
 
+# 装进 profile 的 pnpm 用哪家 store，本来由环境决定：普通终端用全局 store，沙箱里的 Agent
+# 无法从全局 store 硬链，pnpm 回落到仓内 `.pnpm-store`。两边交替跑时，profile 的 node_modules
+# 记着上一次的 store，下一次 `dsh plugin add` 就以 ERR_PNPM_UNEXPECTED_STORE 直接死，而错误
+# 只落在 plugin-manager 日志里（实测 2026-11-30：一次启动为此多花约 3 分钟）。
+# `dsh plugin` 的官方契约就是把余下参数原样转发给 pnpm（vendor/dsh/docs/cli-help.md §dsh
+# plugin），所以这里用 pnpm 自己的 `--config.store-dir` 把 dev profile 钉在仓内 store，
+# 环境不再参与选择；旧元数据不一致时先重链一次，再照常 add。
+plugin_store="$repo_root/.pnpm-store"
+normalize_profile_store() { # <profile-name> <profile-dir>
+  local name="$1" dir="$2" modules="$2/node_modules/.modules.yaml" want have
+  [ -f "$modules" ] || return 0
+  want="$(cd "$dir" && pnpm store path --config.store-dir="$plugin_store" 2>/dev/null || true)"
+  have="$(sed -nE 's/^[[:space:]]*"storeDir":[[:space:]]*"([^"]+)".*/\1/p' "$modules" | head -n 1)"
+  [ -n "$want" ] && [ "$have" != "$want" ] || return 0
+  echo "▸ '$name' 的 pnpm store 变了（${have:-未记录} → ${want}）——先按仓内 store 重链依赖"
+  (cd "$dir" && pnpm install --force --config.store-dir="$plugin_store" >/dev/null)
+}
+
 for pair in "$profile:$profile_dir:$repo_root/tools/dev/overlays/profile-patch-dev.yml" \
             "$task_profile:$task_dir:$repo_root/tools/dev/overlays/profile-patch-headless.yml"; do
   name="${pair%%:*}"
@@ -138,7 +156,8 @@ for pair in "$profile:$profile_dir:$repo_root/tools/dev/overlays/profile-patch-d
     echo "▸ '$name' already links the plugin (manifest unchanged) — skipping plugin add"
   else
     echo "▸ installing the plugin bundle into '$name'"
-    run_dsh plugin --profile "$name" add "$package_dir"
+    normalize_profile_store "$name" "$dir"
+    run_dsh plugin --profile "$name" add "$package_dir" --config.store-dir="$plugin_store"
     plugin_link --stamp "$dir" "$package_dir"
   fi
   reset_dev_profile_patch "$name" "$dir"

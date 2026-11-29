@@ -10,6 +10,8 @@
 - **极薄 DSH 适配层** [`packages/dsh-smart-assistant/`](packages/dsh-smart-assistant/AGENTS.md)（包名不变，升 `0.2.0`）：拆为通用 `cabinet-host` + Web 专有 `cabinet-roster`，保留原生 `ui-sidebar` / `ui-workspace`，提供三档物理隔离能力预设（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）；
 - **规矩硬守、席位声明式可配**：1 席 = 1 原生根会话，默认 4 席示范模板仅住 `seeds/default-showcase/`；数据目录默认 `<dshHome>/cabinet/`，干净工作台默认 `<cabinetHome>/desk/`，路径与内容全程可调。
 
+**用户说“启动 / 打开看看 / 给我看看这个插件”时**：直接跑 `pnpm start`，它交接一行 `URL: …`；加载细节与已知死路见 skill [`dev-startup`](.agents/skills/dev-startup/SKILL.md)。
+
 **维护仓库 3 步最小路径**：
 1. 读 [`docs/architecture.md`](docs/architecture.md)（V2 分层与组合）与 [`docs/README.md`](docs/README.md)（全仓文档路由地图）；
 2. 改代码读 [`packages/dsh-smart-assistant/AGENTS.md`](packages/dsh-smart-assistant/AGENTS.md) 及 4 份薄合同（[`product.md`](docs/contracts/product.md) · [`presets.md`](docs/contracts/presets.md) · [`security.md`](docs/contracts/security.md) · [`data-model.md`](docs/contracts/data-model.md)）；

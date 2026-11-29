@@ -9,6 +9,7 @@ pnpm sweep                # 预览 runtime/tmp/ 过期临时文件（加 --apply
 ```
 
 停止后台交接的实例：执行 `pnpm start` 打印的 `kill -TERM -- -<pid>`（负 pid 连同进程组一并收回）。
+交接块第一行是 `URL: …`（脚本可直接 `pnpm start | grep '^URL: '` 取）。
 
 ## 二、三档原生观测与现场还原排障
 
@@ -38,3 +39,4 @@ pnpm sweep                # 预览 runtime/tmp/ 过期临时文件（加 --apply
 | `dev-task` 报 pending 服务 | 检查 `tools/dev/overlays/profile-patch-headless.yml` 是否将 `cabinet-roster` 置为 `disabled: true` |
 | 旧 V1 profile 升级后报 `agent-preset/not-found` | 运行 `bash tools/dev/setup.sh`（dev）或 `node packages/dsh-smart-assistant/bootstrap.mjs --cleanup-legacy` 清理旧 `selectedDefault: assistant` |
 | `vendor/dsh` 产物缺失导致起不来 | 执行 `bash tools/dev/prepare.sh`（或 `pnpm repair-vendor`） |
+| `dsh plugin add` 报 `ERR_PNPM_UNEXPECTED_STORE` | profile 的 `node_modules` 记录的 pnpm store 与 `setup.sh` 钉的 `<repo>/.pnpm-store` 不一致（例如上一次装来自全局 store）。`bash tools/dev/setup.sh` 重装前会自动 `pnpm install --force --config.store-dir=<repo>/.pnpm-store` 对齐；手工修法同上 |
