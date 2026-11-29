@@ -78,7 +78,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| （空） | — | — | 当前无活跃研究题；归档题名见 [_archive/research](../_archive/research/README.md) |
+| [261129-multi-matter-thread-isolation](261129-multi-matter-thread-isolation/README.md) | 多事项交办时如何结合 DSH 原生能力与生态经验，设计“客厅接单 → 一事一专会话 + 原生隔离专席子代理”的上下文隔离架构 | [V5 收口卡](../issues/261129-v5-matter-threads-and-native-subagents.md) | [多事项上下文隔离与原生配合调研](261129-multi-matter-thread-isolation/261129-multi-matter-thread-architecture.md) |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

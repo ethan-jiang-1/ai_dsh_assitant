@@ -6,7 +6,7 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
-| （空） | — | 当前无活跃收口卡；已结案见 [_archive/settled_issues](../_archive/settled_issues/README.md) |
+| [261129-v5-matter-threads-and-native-subagents.md](261129-v5-matter-threads-and-native-subagents.md) | 待落地 | V5 多事项上下文隔离（客厅接单 → 一事一专事 + DSH 原生 `spawn(agentPreset)` 隔离专席子代理）与 `tool.call.toolview` 配套 UI/UX |
 
 ## 写一张卡
 
