@@ -133,7 +133,11 @@ export class DeskInboxWatcher {
     for (const timer of this.timers.values()) clearTimeout(timer)
     this.timers.clear()
     if (this.watcher !== undefined) {
-      try { this.watcher.close() } catch {}
+      try {
+        this.watcher.close()
+      } catch (err) {
+        this.onWarn?.(`failed to close inbox watcher: ${err instanceof Error ? err.message : String(err)}`)
+      }
       this.watcher = undefined
     }
   }

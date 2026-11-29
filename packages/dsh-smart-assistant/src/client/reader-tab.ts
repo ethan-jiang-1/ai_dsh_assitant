@@ -87,7 +87,7 @@ export function registerRightSidebarReader(ctx: ClientContext, store: CabinetCli
     }), 'cabinet-client: right-sidebar tab def')
   }
   if (ctx.slots !== undefined) {
-    const openCabinet = ctx.layout === undefined ? undefined : (): void => { try { ctx.layout!.selectPanel('cabinet') } catch {} }
+    const openCabinet = ctx.layout === undefined ? undefined : (): void => { try { ctx.layout!.selectPanel('cabinet') } catch (e) { store.setError(e instanceof Error ? e.message : String(e)) } }
     ctx.effect(() => {
       const dispose = ctx.slots!.inject('sidebar.right.pane.tab', () => ctx.slots!.register({ name: 'sidebar.right.pane.tab', key: CABINET_READER_ID }, createReaderTabBody(store, openCabinet) as never))
       return () => { if (typeof dispose === 'function') (dispose as () => void)() }

@@ -48,7 +48,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     const startRelocate = (): void => {
       if (state.relocate?.state === 'relocating') return
       setNotice(undefined); store.setError(undefined); const layout = ctx.layout; let timer: ReturnType<typeof setTimeout> | undefined
-      const keepPanel = (): void => { try { if (layout?.panelInfo.getSnapshot().activePanelId === null) layout.selectPanel(CABINET_PANEL_ID) } catch {} }
+      const keepPanel = (): void => { try { if (layout?.panelInfo.getSnapshot().activePanelId === null) layout.selectPanel(CABINET_PANEL_ID) } catch (e) { setNotice({ text: fmtErr(e, lang), tone: 'warn' }) } }
       const stopGuard = layout?.panelInfo?.subscribe?.(keepPanel)
       void store.deskOp({ action: 'relocate', deskDir: deskInput }).then(r => { if (!r.ok) { stopGuard?.(); setNotice({ text: deskErrText(r, lang), tone: 'err' }); return }; keepPanel(); if (stopGuard !== undefined) timer = setTimeout(stopGuard, 600) }, (e: unknown) => { if (timer !== undefined) clearTimeout(timer); stopGuard?.(); setNotice({ text: fmtErr(e, lang), tone: 'err' }) })
     }
@@ -212,7 +212,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
 export function maybeFocusPrimaryOnDay0(ctx: ClientContext, store: CabinetClientStore): void {
   const sid = findPrimarySeat(store.getSnapshot())?.currentSessionId
   if (sid === undefined || ctx.layout?.panelInfo.getSnapshot().activePanelId !== null) return
-  try { ctx.uiWorkspace?.openSession(sid) } catch { setTimeout(() => { try { if (ctx.layout?.panelInfo.getSnapshot().activePanelId === null) ctx.uiWorkspace?.openSession(sid) } catch {} }, 450) }
+  try { ctx.uiWorkspace?.openSession(sid) } catch (firstErr) { setTimeout(() => { try { if (ctx.layout?.panelInfo.getSnapshot().activePanelId === null) ctx.uiWorkspace?.openSession(sid) } catch (retryErr) { store.setError(retryErr instanceof Error ? retryErr.message : String(firstErr)) } }, 450) }
 }
 export function registerCabinetPanel(ctx: ClientContext, store: CabinetClientStore): void {
   const slots = ctx.slots; if (slots === undefined) return

@@ -174,6 +174,15 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
     }
     // Zero model-visible context / KV-cache pollution!
     expect(session.deriveMessages()).toEqual([])
+
+    // Permanent serialization error logs a warning cleanly instead of throwing or silently swallowing
+    const traceWarns: string[] = []
+    const badData = { op: 'apply', rev: 1n } as unknown as { readonly op: 'apply'; readonly rev: number }
+    expect(recordCabinetTrace(session, 'plugin:cabinet/memory', badData, {
+      logger: { warn: (msg) => { traceWarns.push(msg) } },
+    })).toBeUndefined()
+    await new Promise<void>(resolve => queueMicrotask(() => queueMicrotask(resolve)))
+    expect(traceWarns.some(w => w.includes('failed to append plugin:cabinet/memory'))).toBe(true)
   })
 
   it('registers /cabinet-diagnostics via optional commands injection, reports live state & disk fallback logs, and stays non-pending without commands', async () => {

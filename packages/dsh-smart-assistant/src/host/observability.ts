@@ -286,13 +286,13 @@ export function recordCabinetTrace<K extends CabinetPluginRecordType>(
   try {
     return appendPluginRecord(session, type, data)
   } catch (error) {
-    const msg = safeFormatArg(error)
-    // Reentrant append inside a session/event publication stack -> safely defer once
-    if (/reenter|re-?entrant/i.test(msg)) {
+    // Synchronous append inside an active `session/event` publication stack throws a transient
+    // Error; defer once on a microtask instead of matching fragile error-message regexes.
+    if (!(error instanceof TypeError)) {
       queueMicrotask(() => { commit() })
       return undefined
     }
-    options?.logger?.warn(`cabinet:trace failed to append ${type}: ${msg}`)
+    options?.logger?.warn(`cabinet:trace failed to append ${type}: ${safeFormatArg(error)}`)
     return undefined
   }
 }

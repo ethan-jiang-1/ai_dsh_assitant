@@ -44,7 +44,7 @@ import {
   type MemoryProposalRecord,
   type SeatSpec,
 } from 'cabinet-core'
-import type { CabinetRosterService } from './roster-bridge.ts'
+import { CabinetDomainError, type CabinetRosterService } from './roster-bridge.ts'
 import { cabinetLogger } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 
@@ -406,7 +406,13 @@ async function handlePostSeat(ctx: Context, host: CabinetHostService, roster: Ca
           // Roll back preset so manifest never advertises a tier that diverges from the bound session
           const cur = host.getManifest()
           const rolledBack = cur.seats.map(s => (s.id === seatId ? { ...s, preset: existing.preset } : s))
-          try { host.commitManifest({ ...cur, seats: rolledBack }, cur.revision) } catch {}
+          try {
+            host.commitManifest({ ...cur, seats: rolledBack }, cur.revision)
+          } catch (rollbackErr) {
+            cabinetLogger(ctx, 'routes').error(
+              `preset rollback failed for seat=${seatId} rev=${cur.revision}: ${rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr)}`,
+            )
+          }
           throw err
         }
       }
@@ -876,7 +882,7 @@ async function handleRoutine(roster: CabinetRosterService, request: Request): Pr
     })
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    return jsonRes({ ok: false, error: msg }, msg.includes('not found') ? 404 : 500)
+    return jsonRes({ ok: false, error: msg }, err instanceof CabinetDomainError ? err.status : 500)
   }
 }
 
@@ -912,7 +918,7 @@ async function handleMatter(host: CabinetHostService, roster: CabinetRosterServi
     return jsonRes({ ok: false, error: `Unsupported matter action: ${String(action)}` }, 400)
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    return jsonRes({ ok: false, error: msg }, msg.includes('not found') ? 404 : 500)
+    return jsonRes({ ok: false, error: msg }, err instanceof CabinetDomainError ? err.status : 500)
   }
 }
 

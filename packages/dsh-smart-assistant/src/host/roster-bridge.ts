@@ -65,6 +65,18 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+export class CabinetDomainError extends Error {
+  readonly code: 'NOT_FOUND' | 'CONFLICT' | 'INVALID'
+  readonly status: number
+
+  constructor(code: 'NOT_FOUND' | 'CONFLICT' | 'INVALID', status: number, message: string) {
+    super(message)
+    this.name = 'CabinetDomainError'
+    this.code = code
+    this.status = status
+  }
+}
+
 export interface CabinetRosterOptions {
   readonly coalesceWindowMs?: number
   readonly maxConsecutiveWakes?: number
@@ -830,7 +842,9 @@ export class CabinetRosterService extends Service {
     if (!list.some(r => r.id === id)) return undefined
     const updated = list.map(r => (r.id === id ? { ...r, enabled } : r))
     saveRoutines(host.dataDir, updated)
-    await this.syncRoutineSchedules().catch(() => {})
+    await this.syncRoutineSchedules().catch((err: unknown) => {
+      this.log.warn(`syncRoutineSchedules failed after toggling routine=${id}: ${err instanceof Error ? err.message : String(err)}`)
+    })
     return this.getRoutines().find(r => r.id === id)
   }
 
@@ -839,7 +853,7 @@ export class CabinetRosterService extends Service {
     const host = this.ctx.cabinetHost
     const list = this.getRoutines()
     const routine = findRoutineByQuery(list, queryOrId)
-    if (routine === undefined) throw new Error(`Routine not found: ${queryOrId}`)
+    if (routine === undefined) throw new CabinetDomainError('NOT_FOUND', 404, `Routine not found: ${queryOrId}`)
 
     const manifest = host.getManifest()
     const primary = resolvePrimarySeat(manifest)
@@ -1364,13 +1378,15 @@ export class CabinetRosterService extends Service {
   async closeAndArchiveMatter(matterId: string): Promise<MatterRecord> {
     const host = this.ctx.cabinetHost
     const current = host.getMatterById(matterId)
-    if (current === undefined) throw new Error(`Matter not found: ${matterId}`)
+    if (current === undefined) throw new CabinetDomainError('NOT_FOUND', 404, `Matter not found: ${matterId}`)
 
     if (this.brainHooks !== undefined) {
       const live = this.ctx.agents.list().find(a => String(a.id) === current.sessionId)
       const primary = resolvePrimarySeat(host.getManifest())
       if (live !== undefined && primary !== undefined) {
-        await this.brainHooks.consolidateSessionNow(live, primary, RELOCATE_CONSOLIDATE_TIMEOUT_MS).catch(() => {})
+        await this.brainHooks.consolidateSessionNow(live, primary, RELOCATE_CONSOLIDATE_TIMEOUT_MS).catch((err: unknown) => {
+          this.log.warn(`consolidateSessionNow failed while archiving matter=${matterId}: ${err instanceof Error ? err.message : String(err)}`)
+        })
       }
     }
 

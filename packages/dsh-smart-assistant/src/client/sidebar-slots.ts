@@ -120,7 +120,9 @@ function focusComposerEnd(): void {
   if (el === null) return
   el.focus()
   if (el instanceof HTMLTextAreaElement) { el.setSelectionRange?.(el.value.length, el.value.length); return }
-  try { const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const sel = window.getSelection(); sel?.removeAllRanges(); sel?.addRange(r) } catch {}
+  if (typeof window === 'undefined' || typeof document.createRange !== 'function') return
+  const r = document.createRange(); r.selectNodeContents(el); r.collapse(false)
+  const sel = window.getSelection(); sel?.removeAllRanges(); sel?.addRange(r)
 }
 
 export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore): (props?: { readonly sessionId?: string; readonly useInput?: <T>(sel: (s: { readonly draft: string }) => T) => T; readonly inputActions?: { readonly setDraft?: (text: string) => void; readonly submit?: () => void } }) => ReturnType<typeof ce> | null {

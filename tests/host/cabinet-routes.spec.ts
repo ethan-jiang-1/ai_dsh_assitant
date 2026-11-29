@@ -579,4 +579,40 @@ describe('authenticated /api/cabinet.* host routes', () => {
     // Watcher closed cleanly on fiber teardown (zero leaked handles!)
     expect(h.roster.isInboxWatching()).toBe(false)
   })
+
+  it('maps only CabinetDomainError to 404 and logs error when preset rollback fails', async () => {
+    const h = await setupRoutesHarness()
+    try {
+      // 1. Generic Error containing "not found" in message must NOT be misclassified as 404
+      const origRun = h.roster.runRoutineNow.bind(h.roster)
+      h.roster.runRoutineNow = async () => { throw new Error('downstream dependency not found') }
+      const errRes = await h.call('/api/cabinet.routine', 'POST', { action: 'run', id: 'morning-brief' })
+      expect(errRes.status).toBe(500)
+      h.roster.runRoutineNow = origRun
+
+      // 2. Preset rollback failure during seat update is logged explicitly (never silently swallowed)
+      const manifest = h.host.getManifest()
+      const specialist = manifest.seats.find(s => s.preset === 'cabinet-external')!
+      const wake = await h.call('/api/cabinet.seat-direct', 'POST', { seatId: specialist.id })
+      expect(wake.status).toBe(200)
+      h.roster.syncSeatPresetOrRotate = async () => { throw new Error('preset sync boom') }
+      const origCommit = h.host.commitManifest.bind(h.host)
+      let commitCalls = 0
+      h.host.commitManifest = (next, rev) => {
+        commitCalls += 1
+        if (commitCalls === 2) throw new Error('disk rollback write failed')
+        return origCommit(next, rev)
+      }
+      const seatRes = await h.call('/api/cabinet.seat', 'POST', {
+        action: 'update',
+        seatId: specialist.id,
+        preset: 'cabinet-sealed',
+      })
+      expect(seatRes.status).toBe(409)
+      const logs = h.host.observability.recent(20)
+      expect(logs.some(e => e.level === 'error' && e.message.includes('preset rollback failed') && e.message.includes('disk rollback write failed'))).toBe(true)
+    } finally {
+      await h.cleanup()
+    }
+  })
 })
