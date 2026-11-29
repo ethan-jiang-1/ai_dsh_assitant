@@ -10,6 +10,7 @@ import { installThemeVars } from './chrome/theme'
 import { SourceLinkedReader } from './home/source-linked-reader'
 import { MarkdownSafe } from './hub/markdown-safe'
 import { registerRightSidebarReader } from './reader-tab'
+import { registerSessionViews } from './session-views'
 import { registerSidebarSlots } from './sidebar-slots'
 
 const inject = ['slots', 'sidebarRightTabs', 'sidebarRight', 'uiWorkspace', 'layout', 'locale']
@@ -19,6 +20,7 @@ function applyCabinetClient(ctx: ClientContext, store: CabinetClientStore = new 
   if (ctx.locale !== undefined) ctx.effect(() => bindLocaleSource(ctx.locale), 'cabinet-client: locale')
   registerBrandAndHome(ctx, store)
   registerSidebarSlots(ctx, store)
+  registerSessionViews(ctx, store)
   registerAmbientDock(ctx, store)
   registerCabinetPanel(ctx, store)
   registerRightSidebarReader(ctx, store)

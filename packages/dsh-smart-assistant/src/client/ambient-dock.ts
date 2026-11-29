@@ -14,22 +14,30 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
     const activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot(), primary = findPrimarySeat(state)
     const isPrimary = primary?.currentSessionId === undefined || activeSid === undefined || activeSid === primary.currentSessionId || isPrimaryTopicSession(state, activeSid)
     const dispatches = state.activeDispatches ?? [], arrivals = state.inboxArrivals ?? [], proposals = state.memoryProposals ?? []
+    const pendingConflicts = state.conflicts.filter(c => c.status === 'pending')
     const hasRunning = dispatches.some(d => d.status === 'queued' || d.status === 'running' || d.status === 'waiting_approval')
 
     useEffect(() => { if (!isPrimary) return undefined; const timer = setInterval(() => { void store.refresh(true) }, hasRunning ? 2_000 : 6_000); return () => { clearInterval(timer) } }, [isPrimary, hasRunning])
 
-    if (!isPrimary || (dispatches.length === 0 && arrivals.length === 0 && proposals.length === 0 && dockErr === undefined)) return null
+    if (!isPrimary || (dispatches.length === 0 && arrivals.length === 0 && proposals.length === 0 && pendingConflicts.length === 0 && dockErr === undefined)) return null
     const run = (work: Promise<unknown>): void => { if (busyRef.current) return; busyRef.current = true; setBusy(true); setDockErr(undefined); store.setError(undefined); void work.catch((e: unknown) => { const m = fmtErr(e, lang); setDockErr(m); store.setError(m) }).finally(() => { busyRef.current = false; setBusy(false) }) }
     const waiting = dispatches.find(d => d.status === 'waiting_approval'), interrupted = dispatches.find(d => d.status === 'interrupted')
     const topArrival = arrivals[0], pend = proposals.filter(p => p.status === 'pending'), topProp = pend.filter(p => p.origin === 'user-explicit').at(-1) ?? pend.at(-1) ?? proposals.at(-1)
+    const topConflict = pendingConflicts[0]
     const dspTxt = waiting ? tr(`⚠️ ${waiting.toDisplayName} 等待确认`, `⚠️ ${waiting.toDisplayName} needs approval`, lang) : interrupted ? tr(`⚠️ 后台任务中断：${interrupted.title}`, `⚠️ Interrupted: ${interrupted.title}`, lang) : tr(`⏳ 后台消化中 (${String(dispatches.length)})`, `⏳ Working (${String(dispatches.length)})`, lang)
     const propClip = topProp ? clipText(topProp.bullet, 32) : ''
     const propTxt = topProp ? (topProp.status === 'pending' ? tr(`💡 记住「${propClip}」？`, `💡 Remember "${propClip}"?`, lang) : tr(`✓ 已记住「${propClip}」`, `✓ Remembered "${propClip}"`, lang)) : ''
+    const conflictTxt = topConflict ? tr(`⚖️ 采纳新规矩「${clipText(topConflict.proposedClaim, 24)}」？`, `⚖️ Adopt "${clipText(topConflict.proposedClaim, 24)}"?`, lang) : ''
 
     return ce('div', { className: 'dsha-dock-bar', 'data-testid': 'dsha-ambient-dock' },
       dockErr ? ce('span', { className: 'dsha-dock-pill err', role: 'alert', 'data-testid': 'dsha-dock-error' },
         ce('span', { className: 'dsha-dock-txt', title: dockErr }, `⚠️ ${dockErr}`),
         ce('button', { type: 'button', className: 'dsha-dock-btn ghost', 'data-testid': 'dsha-dock-error-close', 'aria-label': tr('关闭提示', 'Dismiss', lang), onClick: () => { setDockErr(undefined); store.setError(undefined) } }, '×')) : null,
+      topConflict ? ce('span', { className: 'dsha-dock-pill warn', 'data-testid': 'dsha-dock-conflict' },
+        ce('span', { className: 'dsha-dock-txt', title: `${topConflict.existingClaim} -> ${topConflict.proposedClaim}` }, conflictTxt),
+        pendingConflicts.length > 1 ? ce('span', { className: 'dsha-dock-cnt', 'data-testid': 'dsha-dock-conflict-count' }, `1/${String(pendingConflicts.length)}`) : null,
+        ce('button', { type: 'button', className: 'dsha-dock-btn', disabled: busy, 'data-testid': 'dsha-dock-conflict-accept', onClick: () => run(store.resolveConflict(topConflict.id, 'accept_proposed')) }, tr('采纳', 'Accept', lang)),
+        ce('button', { type: 'button', className: 'dsha-dock-btn ghost', disabled: busy, 'data-testid': 'dsha-dock-conflict-keep', onClick: () => run(store.resolveConflict(topConflict.id, 'keep_existing')) }, tr('保留原样', 'Keep', lang))) : null,
       dispatches.length > 0 ? ce('span', { className: `dsha-dock-pill${waiting || interrupted ? ' warn' : ''}`, 'data-testid': 'dsha-dock-dispatches' },
         ce('span', { className: 'dsha-dock-txt', title: dspTxt }, dspTxt),
         (waiting || interrupted) && dispatches.length > 1 ? ce('span', { className: 'dsha-dock-cnt', 'data-testid': 'dsha-dock-dispatches-count' }, `(+${String(dispatches.length - 1)})`) : null,

@@ -19,6 +19,7 @@ import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client
 import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
 import { SourceLinkedReader } from '../../packages/dsh-smart-assistant/src/client/home/source-linked-reader'
 import { CABINET_READER_ID, CABINET_READER_KIND, openDeliverableInReader, registerRightSidebarReader } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
+import { CABINET_MEMORY_VIEW_ID, CABINET_PROGRESS_VIEW_ID, registerSessionViews } from '../../packages/dsh-smart-assistant/src/client/session-views'
 import { registerSidebarSlots, seatBadge } from '../../packages/dsh-smart-assistant/src/client/sidebar-slots'
 
 bindClientRequire((spec: string) => {
@@ -1491,10 +1492,10 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(openedSessions.at(-1)).toBe('sess-alpha')
     mUtilEphemeral.unmount()
 
-    // 3. Ambient composer dock renders 0px (null) when idle!
+    // 3. Ambient composer dock surfaces pending conflict immediately (V3.5 S2 AC-06), then also dispatches/inbox/proposals!
     const Dock = reg.get('conversation.composer.dock:dsh-smart-assistant.ambient-dock')! as (p: { sessionId?: string }) => React.ReactElement | null
     const mDock = mount(React.createElement(Dock, { sessionId: 'sess-alpha' }))
-    expect(mDock.el.querySelector('[data-testid="dsha-ambient-dock"]')).toBeNull()
+    expect(mDock.el.querySelector('[data-testid="dsha-dock-conflict"]')).not.toBeNull()
 
     // Activate queue + inbox arrival + pending memory proposal -> all 3 pills appear cleanly!
     activeDispatches = [{ dispatchId: 'dsp-1', fromSeatId: 'advisor-alpha', fromSessionId: 'sess-alpha', toSeatId: 'advisor-beta', toDisplayName: '财务与数据官', title: '核对Q4毛利', status: 'running', queuedAt: '2026-11-28T10:00:00Z' }]
@@ -1787,5 +1788,110 @@ describe('Phase 3 native desktop UI slots', () => {
     const mPriUtil = mount(React.createElement(Util, { sessionId: 'sess-alpha' }))
     expect(mPriUtil.el.querySelector('[data-testid="dsha-header-cabinet-btn"]')?.textContent).toContain('幕僚团 · 1 位待命')
     mPriUtil.unmount()
+  })
+
+  it('V3.5 S2: registers companion conversation.view tabs (Progress & Memory) and surfaces 1-click conflict resolution in both Memory view and ambient dock', async () => {
+    const conflicts: Array<{ id: string; targetFile: string; existingClaim: string; proposedClaim: string; sourceSessionId: string; untrusted: boolean; detectedAt: string; status: 'pending' | 'accepted' | 'rejected' }> = [
+      { id: 'cfl-s2', targetFile: 'advisors/advisor-alpha/MEMORY.md', existingClaim: '先给结论', proposedClaim: '复杂任务先系统琢磨再告知', sourceSessionId: 'sess-alpha', untrusted: false, detectedAt: '2026-11-29T02:16:00Z', status: 'pending' },
+    ]
+    const conflictResolutions: Array<{ id: string; resolution: string }> = []
+    const readerOpens: Array<{ kind: string; params?: unknown }> = []
+    const openedSessions: string[] = []
+    const store = new CabinetClientStore(async (input, init) => {
+      const url = String(input)
+      if (url.startsWith('api/cabinet.file')) {
+        const key = new URL(`http://x/${url}`).searchParams.get('key') ?? ''
+        const map: Record<string, string> = {
+          'USER.md': '# Principal\n- 偏好：结论先行\n',
+          'shared/MEMORY.md': '# Shared\n- 收购评估聚焦盈利质量\n',
+          'shared/commitments.md': '# Commitments\n- 周五确认收购方案\n',
+          'advisors/advisor-alpha/MEMORY.md': '# Chief\n- 先给结论\n',
+          'advisors/advisor-beta/MEMORY.md': '# Finance\n- 正在探索收购 FDE 公司\n',
+        }
+        return Response.json({ ok: true, key, content: map[key] ?? '' })
+      }
+      if (url === 'api/cabinet.conflict') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { id: string; resolution: string }
+        conflictResolutions.push(body)
+        conflicts[0]!.status = body.resolution === 'accept_proposed' ? 'accepted' : 'rejected'
+        return Response.json({ ok: true, writtenFileKey: 'advisors/advisor-alpha/MEMORY.md' })
+      }
+      return Response.json({
+        ok: true,
+        dataDir: '/tmp/cabinet',
+        deskDir: '/tmp/desk',
+        primarySeatId: 'advisor-alpha',
+        manifest: {
+          schemaVersion: 1,
+          revision: 1,
+          deskDir: '/tmp/desk',
+          seats: [
+            { id: 'advisor-alpha', displayName: '私人主理人', roleSummary: '前台主理人', preset: 'cabinet-general', clearance: 'confidential', canDispatch: true, canConsult: ['advisor-beta'], authorizedDirs: [], skills: [], badge: '首', color: '#2563eb', primary: true, currentSessionId: 'sess-alpha' },
+            { id: 'advisor-beta', displayName: '财务与数据官', roleSummary: '断网核算', preset: 'cabinet-sealed', clearance: 'confidential', canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '财', color: '#d97706', currentSessionId: 'sess-beta' },
+          ],
+        },
+        primaryTopicSessionIds: ['sess-topic-1'],
+        conflicts: conflicts.map(c => ({ ...c })),
+        auditTail: [],
+        deliverables: [{ dir: 'deliverables/q4-memo', title: 'Q4 经营核验包', files: ['memo.md'], updatedAt: '2026-11-29T02:00:00Z', verified: true, factCount: 3, authorLabel: '财务与数据官' }],
+        schedulesBySeat: { 'advisor-alpha': [{ id: 'sch-1', title: '周五复盘', scheduledAt: '每周五 17:00' }] },
+        activeDispatches: [{ dispatchId: 'dsp-s2', fromSeatId: 'advisor-alpha', fromSessionId: 'sess-alpha', toSeatId: 'advisor-beta', toDisplayName: '财务与数据官', title: '测算收购模型', status: 'running', queuedAt: '2026-11-29T02:00:00Z' }],
+        memoryProposals: [],
+        inboxArrivals: [],
+      })
+    })
+    await store.refresh()
+
+    const reg = new Map<string, (props: never) => unknown>()
+    const ctx: ClientContext = {
+      root: {},
+      effect: (fn: () => () => void) => fn(),
+      slots: {
+        inject: (_name: string, fn: () => unknown) => fn(),
+        register: (decl: { name: string; [key: string]: unknown }, comp: (props: never) => unknown) => {
+          reg.set(`${decl.name}:${String(decl.id ?? decl.key ?? 'single')}`, comp)
+          return () => {}
+        },
+      },
+      uiWorkspace: { openSession: (sid: string) => { openedSessions.push(sid) } },
+      sidebarRight: { openTab: (kind: string, opts?: { readonly params?: unknown }) => { readerOpens.push({ kind, params: opts?.params }) } },
+    }
+    registerSessionViews(ctx, store)
+    registerAmbientDock(ctx, store)
+
+    // 1. Progress view renders dispatches, deliverables with 1-click reader handoff, and commitments
+    const ProgressView = reg.get(`conversation.view:${CABINET_PROGRESS_VIEW_ID}`)! as (p: { sessionId?: string }) => React.ReactElement
+    const mProg = mount(React.createElement(ProgressView, { sessionId: 'sess-alpha' }))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(mProg.el.querySelector('[data-testid="dsha-view-dispatch-dsp-s2"]')?.textContent).toContain('测算收购模型')
+    expect(mProg.el.querySelector('[data-testid="dsha-view-deliv-deliverables/q4-memo"]')?.textContent).toContain('已机械复核')
+    const openReaderBtn = mProg.el.querySelector('[data-testid="dsha-view-deliv-deliverables/q4-memo"] button') as HTMLButtonElement
+    await act(async () => { openReaderBtn.click() })
+    expect(readerOpens).toHaveLength(1)
+    mProg.unmount()
+
+    // 2. Memory view on specialist shows plain-Chinese safety boundary card + advisor memory
+    const MemoryView = reg.get(`conversation.view:${CABINET_MEMORY_VIEW_ID}`)! as (p: { sessionId?: string }) => React.ReactElement
+    const mSpecMem = mount(React.createElement(MemoryView, { sessionId: 'sess-beta' }))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(mSpecMem.el.querySelector('[data-testid="dsha-view-safety-boundary"]')?.textContent).toContain('物理断网隔离')
+    expect(mSpecMem.el.querySelector('[data-testid="dsha-view-seat-memory"]')?.textContent).toContain('探索收购 FDE 公司')
+    mSpecMem.unmount()
+
+    // 3. Memory view on ephemeral session clearly states ad-hoc nature + back button
+    const mEphMem = mount(React.createElement(MemoryView, { sessionId: 'sess-outside' }))
+    expect(mEphMem.el.querySelector('[data-testid="dsha-view-memory-ephemeral"]')?.textContent).toContain('临时自由对话')
+    mEphMem.unmount()
+
+    // 4. Memory view on primary shows profile + pending conflict -> 1-click accept resolves it!
+    const mPriMem = mount(React.createElement(MemoryView, { sessionId: 'sess-alpha' }))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(mPriMem.el.querySelector('[data-testid="dsha-view-user-profile"]')?.textContent).toContain('结论先行')
+    const acceptBtn = mPriMem.el.querySelector('[data-testid="dsha-view-conflict-accept-cfl-s2"]') as HTMLButtonElement
+    expect(acceptBtn).not.toBeNull()
+    await act(async () => { acceptBtn.click(); await Promise.resolve(); await Promise.resolve() })
+    expect(conflictResolutions).toEqual([{ id: 'cfl-s2', resolution: 'accept_proposed' }])
+    expect(mPriMem.el.querySelector('[data-testid="dsha-view-conflicts"]')).toBeNull()
+    mPriMem.unmount()
   })
 })
