@@ -24,9 +24,12 @@ import {
   WriteApproverState,
   bootstrapCabinetHome,
   loadCabinetManifest,
+  resolveCanonicalSync,
+  resolvePrimarySeat,
   saveCabinetManifest,
   type CabinetManifest,
   type CabinetPresetId,
+  type CabinetSessionRole,
   type HardGuardContext,
   type SeatSpec,
 } from 'cabinet-core'
@@ -209,8 +212,45 @@ export class CabinetHostService extends Service {
   }
 
   /**
+   * Classify a session as:
+   * - `'bound-seat'`: explicitly bound to a manifest seat's `currentSessionId` (or its subagent);
+   * - `'primary-topic'`: a `cabinet-general` session opened directly under the active clean `deskDir`
+   *   (e.g. clicking native `+ 新会话`), which inherits the declarative Primary Personal Advisor's
+   *   long-term memory, `remember_preference`, and single-hop `cabinet_ask`;
+   * - `'ephemeral'`: any other unbound session (outside `deskDir` or non-general preset).
+   */
+  classifySessionRole(agent: Agent): CabinetSessionRole {
+    this.observeAgent(agent)
+    const sid = String(agent.id)
+    const rootSid = this.rootSessionIdOf(sid)
+
+    const boundSeatId = this.sessionSeatId.get(sid) ?? this.sessionSeatId.get(rootSid)
+    if (boundSeatId !== undefined && this.getSeatById(boundSeatId) !== undefined) {
+      return 'bound-seat'
+    }
+
+    const headerCwd = agent.session?.header?.cwd
+    const headerPreset = agent.session?.header?.agentPreset
+    const preset: CabinetPresetId = isCabinetPreset(headerPreset)
+      ? headerPreset
+      : (this.sessionPreset.get(rootSid) ?? 'cabinet-general')
+    const primary = resolvePrimarySeat(this.manifest)
+    if (
+      headerCwd !== undefined
+      && preset === 'cabinet-general'
+      && primary !== undefined
+      && primary.disabled !== true
+      && resolveCanonicalSync(headerCwd, this.activeDeskDir) === resolveCanonicalSync(this.activeDeskDir, this.activeDeskDir)
+    ) {
+      return 'primary-topic'
+    }
+    return 'ephemeral'
+  }
+
+  /**
    * Resolve the effective `SeatSpec` governing an agent (including delegated subagents, which
-   * inherit their root advisor seat's clearance, preset tier, and authorized directories).
+   * inherit their root advisor seat's clearance, preset tier, and authorized directories, and
+   * `primary-topic` threads opened under the clean desk directory).
    */
   resolveEffectiveSeat(agent: Agent): SeatSpec {
     this.observeAgent(agent)
@@ -221,6 +261,11 @@ export class CabinetHostService extends Service {
     if (boundSeatId !== undefined) {
       const seat = this.getSeatById(boundSeatId)
       if (seat !== undefined) return seat
+    }
+
+    if (this.classifySessionRole(agent) === 'primary-topic') {
+      const primary = resolvePrimarySeat(this.manifest)
+      if (primary !== undefined) return primary
     }
 
     const headerPreset = agent.session?.header?.agentPreset

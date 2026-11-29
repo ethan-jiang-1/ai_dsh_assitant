@@ -1396,4 +1396,71 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
 
     await ctx.fiber.dispose()
   })
+
+  it('V3.5 S1: desk-local cabinet-general new sessions inherit Primary memory/tools as primary-topic, while outside sessions stay ephemeral anti-impersonation', async () => {
+    const home = makeTemp()
+    process.env.DSH_HOME = home
+    const dataDir = join(home, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    const externalDir = join(home, 'other-project')
+    mkdirSync(externalDir, { recursive: true })
+
+    const ctx = new Context()
+    let brainSection: { text: string | ((c: { agent?: unknown }) => string) } | undefined
+    ctx.provide('systemPrompt' as never)
+    ctx.set('systemPrompt' as never, {
+      section: (spec: { name: string; text: string | ((c: { agent?: unknown }) => string) }) => {
+        if (spec.name === 'cabinet:brain') brainSection = spec
+        return () => {}
+      },
+    } as never)
+
+    const liveAgents: unknown[] = []
+    ctx.provide('agents' as never)
+    ctx.set('agents' as never, { list: () => liveAgents } as never)
+
+    const host = new CabinetHostService(ctx, { dataDir, deskDir })
+    const manifest = host.getManifest()
+    const primarySeat = manifest.seats.find(s => s.primary === true) ?? manifest.seats[0]!
+    host.bindSeatSession(primarySeat.id, 'sess-primary-main', deskDir)
+    writeFileSync(join(dataDir, 'USER.md'), '# Principal\n- 偏好：结论先行\n', 'utf8')
+
+    const brain = installBrainHooks(ctx, host)
+
+    const makeMockAgent = (id: string, cwd: string, preset: string) => {
+      const tools = new Map<string, unknown>()
+      return {
+        id,
+        session: { id, header: { cwd, agentPreset: preset, origin: 'root' }, ownEvents: () => [] },
+        ctx: {
+          tools: { register: (t: { name: string }) => { tools.set(t.name, t); return () => { tools.delete(t.name) } } },
+          on: () => () => {},
+        },
+        tools,
+      }
+    }
+
+    const topicAgent = makeMockAgent('sess-desk-topic', deskDir, 'cabinet-general')
+    const outsideAgent = makeMockAgent('sess-outside-adhoc', externalDir, 'cabinet-general')
+    liveAgents.push(topicAgent, outsideAgent)
+    brain.syncBrainTools?.()
+
+    // Desk-local general session -> primary-topic, inherits primary seat, USER.md, and remember_preference
+    expect(host.classifySessionRole(topicAgent as never)).toBe('primary-topic')
+    expect(host.resolveEffectiveSeat(topicAgent as never).id).toBe(primarySeat.id)
+    expect(topicAgent.tools.has('remember_preference')).toBe(true)
+    const topicPrompt = typeof brainSection?.text === 'function' ? brainSection.text({ agent: topicAgent }) : ''
+    expect(topicPrompt).toContain('Dedicated topic thread')
+    expect(topicPrompt).toContain('偏好：结论先行')
+
+    // Outside-desk session -> ephemeral, does NOT inherit USER.md or remember_preference, carries anti-impersonation rule
+    expect(host.classifySessionRole(outsideAgent as never)).toBe('ephemeral')
+    expect(host.resolveEffectiveSeat(outsideAgent as never).id).not.toBe(primarySeat.id)
+    expect(outsideAgent.tools.has('remember_preference')).toBe(false)
+    const ephemeralPrompt = typeof brainSection?.text === 'function' ? brainSection.text({ agent: outsideAgent }) : ''
+    expect(ephemeralPrompt).toContain('Ephemeral Ad-Hoc Session')
+    expect(ephemeralPrompt).not.toContain('偏好：结论先行')
+
+    await ctx.fiber.dispose()
+  })
 })

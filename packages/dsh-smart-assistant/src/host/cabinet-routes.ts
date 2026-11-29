@@ -205,12 +205,25 @@ async function handleGetState(ctx: Context, host: CabinetHostService, roster: Ca
   }
 
   const seatBlankById: Record<string, boolean> = {}
+  const primaryTopicSessionIds: string[] = []
+  const boundSessionIds = new Set(manifest.seats.map(s => s.currentSessionId).filter((id): id is string => id !== undefined))
+  const canonicalDesk = resolveCanonicalSync(host.deskDir, host.deskDir)
   const sc = ctx.get('sessionController')
   if (sc !== undefined && typeof sc.list === 'function') {
     try {
       const res = await sc.list({}, new AbortController().signal)
       const items = Array.isArray(res) ? res : (Array.isArray(res?.items) ? res.items : [])
       const blankBySid = new Map<string, boolean>(items.map(s => [String(s.sessionId), s.blank === true]))
+      for (const item of items) {
+        const sid = String(item.sessionId)
+        if (boundSessionIds.has(sid)) continue
+        const rec = item as { readonly cwd?: unknown; readonly agentPreset?: unknown; readonly origin?: unknown }
+        if (rec.origin === 'subagent') continue
+        if (typeof rec.cwd === 'string' && resolveCanonicalSync(rec.cwd, host.deskDir) === canonicalDesk) {
+          const p = typeof rec.agentPreset === 'string' ? rec.agentPreset : 'cabinet-general'
+          if (p === 'cabinet-general') primaryTopicSessionIds.push(sid)
+        }
+      }
       for (const seat of manifest.seats) {
         if (seat.currentSessionId === undefined) {
           seatBlankById[seat.id] = true
@@ -235,6 +248,7 @@ async function handleGetState(ctx: Context, host: CabinetHostService, roster: Ca
     deliverables,
     schedulesBySeat,
     seatBlankById,
+    primaryTopicSessionIds,
     activeDispatches,
     memoryProposals,
     inboxArrivals,

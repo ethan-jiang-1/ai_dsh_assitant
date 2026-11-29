@@ -1,6 +1,7 @@
-/** V3 Browser client entry (`dsh-smart-assistant/client`): mounts native DSH slots (<1,000 LOC total). */
+/** V3.5 Browser client entry (`dsh-smart-assistant/client`): mounts native DSH slots (<= 1,800 LOC). */
 import { registerAmbientDock } from './ambient-dock'
 import { CabinetClientStore } from './api'
+import { registerBrandAndHome } from './brand-and-home'
 import { maybeFocusPrimaryOnDay0, registerCabinetPanel } from './cabinet-panel'
 import type { ClientContext, ClientRequire, ModuleLoaderFacade } from './chrome/contracts'
 import { bindLocaleSource } from './chrome/i18n'
@@ -16,6 +17,7 @@ const inject = ['slots', 'sidebarRightTabs', 'sidebarRight', 'uiWorkspace', 'lay
 function applyCabinetClient(ctx: ClientContext, store: CabinetClientStore = new CabinetClientStore()): CabinetClientStore {
   installThemeVars(ctx)
   if (ctx.locale !== undefined) ctx.effect(() => bindLocaleSource(ctx.locale), 'cabinet-client: locale')
+  registerBrandAndHome(ctx, store)
   registerSidebarSlots(ctx, store)
   registerAmbientDock(ctx, store)
   registerCabinetPanel(ctx, store)

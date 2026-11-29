@@ -33,5 +33,8 @@
 | `ui-schedule` | `disabled: true` | 隐藏左栏「自动化任务」入口以保持初始页克制；Host `schedule` 服务与 `tool-schedule` 工具保持启用，主理人跨席巡检与用户排期不受影响 |
 | `entry-customization` | `disabled: true` | 隐藏左栏「更多」与右栏起始页「更多工具」插件定制菜单（同步消除其对 `pluginNavigation` 的依赖） |
 | `ui-sidebar-terminal` | `disabled: true` | 隐藏右栏起始页「新建终端」开发者入口，聚焦工作区文件与交付溯源阅读器；需要时可由 profile patch 恢复 |
+| `ui-trajectory` | `disabled: true` | 隐藏面向开发者的「轨迹」原始 JSON/step 调试 Tab，释放会话顶部 `conversation.view` 给面向普通用户的伴随工作面；开发者可由 profile patch 恢复 |
+| `ui-brand-official` | `disabled: true` | 释放单槽 `sidebar.brand.mark` / `sidebar.brand.name`，由本包统一呈现中文产品品牌「私人幕僚台」，消除「DSH 本地构建」测试版观感 |
+| `ui-open-in-app` | `disabled: true` | 隐藏对话顶栏右侧面向 IDE/目录的「在应用中打开」开发者按钮，把右上角留给「← 回到私人助理」与活态幕僚状态胶囊 |
 
 > **红线**：`ui-sidebar` **永不**加入覆盖禁用列表（由 Gate 3 硬守）。

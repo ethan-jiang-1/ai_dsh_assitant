@@ -89,7 +89,7 @@ step "产物自证（lib/ 与 src/ 不一致就 build）" node tools/dev/ensure-
 
 # ── 复用：已经在跑的实例还健康就直接交接 ────────────────────────────────────────
 # 判据在 tools/dev/instance.mjs：进程还在、是同一个 profile、且 lib//presets/overlay/patch
-# 都没有比它启动时刻更新。产物变过就说明它加载的是旧代码——交回下面的新起路径（并收掉旧的）。
+# 都没有比它启动时刻更新。产物变过或传 --fresh 时先收掉旧实例再新起，避免多实例并发争抢 session.lock。
 profile="${ASSISTANT_DEV_PROFILE:-dev}"
 instance() { node "$repo_root/tools/dev/instance.mjs" "$@"; }
 if [ "$fresh" = 0 ] && [ "${#dsh_args[@]}" = 0 ]; then
@@ -100,7 +100,19 @@ if [ "$fresh" = 0 ] && [ "${#dsh_args[@]}" = 0 ]; then
       handover "$existing" "$(instance --print-pid "$repo_root" 2>/dev/null || true)" "复用已有实例"
     fi
     echo "▸ 该实例 preflight 不绿——收掉它，重起一个"
-    instance --stop "$repo_root" || true
+  fi
+fi
+# 凡走到新起路径（--fresh / 产物变更 / preflight 失败），先收掉账本里仍在跑的旧实例，防止 session.lock 争抢。
+old_pid="$(instance --print-pid "$repo_root" 2>/dev/null || true)"
+if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
+  echo "▸ 收掉旧 dev 实例（pid ${old_pid}），释放会话锁"
+  instance --stop "$repo_root" || true
+  for _ in $(seq 1 20); do
+    kill -0 "$old_pid" 2>/dev/null || break
+    sleep 0.25
+  done
+  if kill -0 "$old_pid" 2>/dev/null; then
+    kill -KILL -- "-$old_pid" 2>/dev/null || kill -KILL "$old_pid" 2>/dev/null || true
   fi
 fi
 

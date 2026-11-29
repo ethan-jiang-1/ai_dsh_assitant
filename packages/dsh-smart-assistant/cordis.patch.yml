@@ -352,3 +352,12 @@
 
 - id: ui-sidebar-terminal
   disabled: true
+
+- id: ui-trajectory
+  disabled: true
+
+- id: ui-brand-official
+  disabled: true
+
+- id: ui-open-in-app
+  disabled: true

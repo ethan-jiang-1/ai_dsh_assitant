@@ -316,11 +316,13 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
       if (agent.session?.header?.origin === 'subagent') return ''
       const sid = String(agent.id)
       const seat = host.resolveEffectiveSeat(agent)
+      const sessionRole = host.classifySessionRole(agent)
       return host.getOrFreezeSnapshot(sid, () =>
         buildFrozenPromptSnapshot({
           dataDir: host.dataDir,
           deskDir: host.deskDir,
           seat,
+          sessionRole,
         }),
       )
     },
@@ -338,6 +340,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
     if (llm === undefined || provider === undefined || model === undefined) return
 
     const sid = String(agent.id)
+    if (explicitSeat === undefined && host.classifySessionRole(agent) === 'ephemeral') return
     const transcript = extractTranscriptExcerpt(agent)
     if (transcript.trim() === '') return
 

@@ -11,6 +11,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clipText, registerAmbientDock } from '../../packages/dsh-smart-assistant/src/client/ambient-dock'
 import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/api'
+import { CABINET_HOME_PANEL_ID, registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/brand-and-home'
 import { CABINET_PANEL_ID, maybeFocusPrimaryOnDay0, registerCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
 import type { ClientContext, SidebarRightTabDefinition } from '../../packages/dsh-smart-assistant/src/client/chrome/contracts'
 import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/chrome/i18n'
@@ -1471,15 +1472,24 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(openedSessions.at(-1)).toBe('sess-alpha')
     mAdhocHero.unmount()
 
-    // 2. Header utility pill on primary shows `幕僚室 · 1 专席` + conflict alert dot and opens Cabinet panel
+    // 2. Header utility pill on primary shows live status (`1 项待确认` when conflict pending) + alert dot and opens Cabinet panel
     const Util = reg.get('conversation.session.header.utilities:dsh-smart-assistant.header-cabinet')! as (p: { sessionId?: string }) => React.ReactElement
     const mUtilPri = mount(React.createElement(Util, { sessionId: 'sess-alpha' }))
     const cabBtn = mUtilPri.el.querySelector('[data-testid="dsha-header-cabinet-btn"]') as HTMLButtonElement
-    expect(cabBtn.textContent).toContain('幕僚室 · 1 专席')
+    expect(cabBtn.textContent).toContain('1 项待确认')
     expect(mUtilPri.el.querySelector('[data-testid="dsha-header-alert-dot"]')).not.toBeNull()
     await act(async () => { cabBtn.click() })
     expect(selectedPanels).toEqual([CABINET_PANEL_ID])
     mUtilPri.unmount()
+
+    // 2b. Unbound ephemeral session ALSO renders persistent `← 回到私人主理人` + `临时对话` badge (V3.5 S1)
+    const mUtilEphemeral = mount(React.createElement(Util, { sessionId: 'sess-adhoc-unbound' }))
+    expect(mUtilEphemeral.el.querySelector('[data-testid="dsha-header-ephemeral-tag"]')?.textContent).toContain('临时对话')
+    const backBtnEphemeral = mUtilEphemeral.el.querySelector('[data-testid="dsha-header-back-primary"]') as HTMLButtonElement
+    expect(backBtnEphemeral.textContent).toContain('回到私人主理人')
+    await act(async () => { backBtnEphemeral.click() })
+    expect(openedSessions.at(-1)).toBe('sess-alpha')
+    mUtilEphemeral.unmount()
 
     // 3. Ambient composer dock renders 0px (null) when idle!
     const Dock = reg.get('conversation.composer.dock:dsh-smart-assistant.ambient-dock')! as (p: { sessionId?: string }) => React.ReactElement | null
@@ -1523,8 +1533,8 @@ describe('Phase 3 native desktop UI slots', () => {
     mountedSid = 'sess-beta-lazy'
     const mUtilSpec = mount(React.createElement(Util, { sessionId: 'sess-beta-lazy' }))
     const backBtn = mUtilSpec.el.querySelector('[data-testid="dsha-header-back-primary"]') as HTMLButtonElement
-    expect(backBtn.getAttribute('title')).toBe('← 返回私人主理人')
-    expect(backBtn.querySelector('.dsha-util-txt')?.textContent).toBe('← 返回私人主理人')
+    expect(backBtn.getAttribute('title')).toBe('← 回到私人主理人')
+    expect(backBtn.querySelector('.dsha-util-txt')?.textContent).toBe('← 回到私人主理人')
     await act(async () => { backBtn.click() })
     expect(openedSessions.at(-1)).toBe('sess-alpha')
     mUtilSpec.unmount()
@@ -1692,5 +1702,90 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(openedSessions).toEqual(['sess-beta-once'])
     expect(directBtn.disabled).toBe(false)
     mPanel.unmount()
+  })
+
+  it('V3.5 S1: registers Chinese brand, resident Home nav redirect, primary-topic badges, and live header states', async () => {
+    const payload = {
+      ok: true,
+      dataDir: '/tmp/cabinet',
+      deskDir: '/tmp/desk',
+      primarySeatId: 'advisor-alpha',
+      manifest: {
+        schemaVersion: 1,
+        revision: 1,
+        deskDir: '/tmp/desk',
+        seats: [
+          { id: 'advisor-alpha', displayName: '私人主理人', roleSummary: '前台主理人', preset: 'cabinet-general', clearance: 'confidential', canDispatch: true, canConsult: ['advisor-beta'], authorizedDirs: [], skills: [], badge: '首', color: '#2563eb', primary: true, currentSessionId: 'sess-alpha' },
+          { id: 'advisor-beta', displayName: '财务与数据官', roleSummary: '断网核算', preset: 'cabinet-sealed', clearance: 'confidential', canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '财', color: '#d97706' },
+        ],
+      },
+      primaryTopicSessionIds: ['sess-topic-1'],
+      conflicts: [],
+      auditTail: [],
+      deliverables: [],
+      schedulesBySeat: {},
+      activeDispatches: [],
+      memoryProposals: [],
+      inboxArrivals: [],
+    }
+    const store = new CabinetClientStore(async () => Response.json(payload))
+    await store.refresh()
+
+    const reg = new Map<string, (props: never) => unknown>()
+    const openedSessions: string[] = []
+    let activePanelId: string | null = null
+    const panelListeners = new Set<() => void>()
+    const ctx: ClientContext = {
+      root: {},
+      effect: (fn: () => () => void) => fn(),
+      slots: {
+        inject: (_name: string, fn: () => unknown) => fn(),
+        register: (decl: { name: string; [key: string]: unknown }, comp: (props: never) => unknown) => {
+          const suffix = typeof decl.id === 'string' ? decl.id : (typeof decl.key === 'string' ? decl.key : 'single')
+          reg.set(`${decl.name}:${suffix}`, comp)
+          return () => {}
+        },
+      },
+      layout: {
+        panelInfo: {
+          getSnapshot: () => ({ activePanelId }),
+          subscribe: (fn: () => void) => { panelListeners.add(fn); return () => { panelListeners.delete(fn) } },
+        },
+        selectPanel: (id: string | null) => { activePanelId = id; for (const fn of panelListeners) fn() },
+      },
+      uiWorkspace: { openSession: (sid: string) => { openedSessions.push(sid); activePanelId = null } },
+    }
+    registerBrandAndHome(ctx, store)
+    registerSidebarSlots(ctx, store)
+
+    const BrandName = reg.get('sidebar.brand.name:single')! as () => React.ReactElement
+    const mBrand = mount(React.createElement(BrandName))
+    expect(mBrand.el.querySelector('[data-testid="dsha-brand-name"]')?.textContent).toBe('私人幕僚台')
+    mBrand.unmount()
+
+    ctx.layout!.selectPanel(CABINET_HOME_PANEL_ID)
+    expect(openedSessions.at(-1)).toBe('sess-alpha')
+    expect(activePanelId).toBeNull()
+
+    const Leading = reg.get('sidebar.session.row.leading:dsh-smart-assistant.seat-leading')! as (p: { sessionId: string }) => React.ReactElement | null
+    const mTopicLead = mount(React.createElement(Leading, { sessionId: 'sess-topic-1' }))
+    expect(mTopicLead.el.querySelector('[data-testid="dsha-topic-leading"]')?.textContent).toBe('话')
+    mTopicLead.unmount()
+
+    const Hero = reg.get('conversation.hero.options:dsh-smart-assistant.hero-seat')! as (p: { sessionId?: string }) => React.ReactElement | null
+    const mTopicHero = mount(React.createElement(Hero, { sessionId: 'sess-topic-1' }))
+    expect(mTopicHero.el.querySelector('[data-testid="dsha-hero-topic"]')?.textContent).toContain('新话题')
+    expect(mTopicHero.el.querySelector('[data-testid="dsha-hero-unbound"]')).toBeNull()
+    mTopicHero.unmount()
+
+    const Util = reg.get('conversation.session.header.utilities:dsh-smart-assistant.header-cabinet')! as (p: { sessionId?: string }) => React.ReactElement
+    const mTopicUtil = mount(React.createElement(Util, { sessionId: 'sess-topic-1' }))
+    expect(mTopicUtil.el.querySelector('[data-testid="dsha-header-ephemeral-tag"]')).toBeNull()
+    expect(mTopicUtil.el.querySelector('[data-testid="dsha-header-back-primary"]')?.textContent).toContain('回到私人主理人')
+    mTopicUtil.unmount()
+
+    const mPriUtil = mount(React.createElement(Util, { sessionId: 'sess-alpha' }))
+    expect(mPriUtil.el.querySelector('[data-testid="dsha-header-cabinet-btn"]')?.textContent).toContain('幕僚团 · 1 位待命')
+    mPriUtil.unmount()
   })
 })

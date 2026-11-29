@@ -14,10 +14,14 @@ import { loadConflicts } from './conflicts.ts'
 import { memoryCapacityWarning } from './memory-guard.ts'
 import { readAdvisorTopics, recallTopics, renderTopicRecall } from './recall.ts'
 
+export type CabinetSessionRole = 'bound-seat' | 'primary-topic' | 'ephemeral'
+
 export interface PromptSnapshotInput {
   readonly dataDir: string
   readonly deskDir: string
   readonly seat: SeatSpec
+  /** Session classification governing identity framing (defaults to `'bound-seat'`). */
+  readonly sessionRole?: CabinetSessionRole
   /** Optional initial query hint for summary-only lexical topic recall. */
   readonly queryHint?: string
   /** Total character cap for the frozen snapshot (default 14,000 chars). */
@@ -45,6 +49,18 @@ export function buildFrozenPromptSnapshot(input: PromptSnapshotInput): string {
   if (opened.kind !== 'ok') return ''
   const fs = opened.value
   const maxChars = input.maxChars ?? 14_000
+  const role = input.sessionRole ?? 'bound-seat'
+
+  if (role === 'ephemeral') {
+    const ephemeralLines = [
+      `## Ephemeral Ad-Hoc Session (Not Bound to Personal Advisor)`,
+      `- Session Mode: Ephemeral ad-hoc chat outside the Principal's managed cabinet desk.`,
+      `- Tier Preset: ${input.seat.preset} | Clearance: ${input.seat.clearance}`,
+      `- Identity Rule: You are NOT the Principal's long-lived Primary Personal Advisor and you do NOT read or write their persistent memory (USER.md / shared/MEMORY.md). Never claim to be their personal advisor or say their memory is empty; if they expect continuity or ask who you are, state plainly that this is a temporary standalone chat and suggest clicking "← 回到私人助理" at the top-right or "私人助理" in the left sidebar.`,
+      `- Boundary Rule: Never search or read host software/repository source files (e.g. vendor/dsh or dev scripts) to troubleshoot UI navigation, and never propose writing launcher scripts to the user's OS Desktop.`,
+    ]
+    return clampSection(ephemeralLines.join('\n'), maxChars)
+  }
 
   const soul = readOptionalText(fs, `advisors/${input.seat.id}/SOUL.md`)
   const userProfile = readOptionalText(fs, 'USER.md')
@@ -72,6 +88,9 @@ export function buildFrozenPromptSnapshot(input: PromptSnapshotInput): string {
     `- Tier Preset: ${input.seat.preset} | Clearance: ${input.seat.clearance}`,
     `- Clean Desk Directory: ${input.deskDir}`,
   ]
+  if (role === 'primary-topic') {
+    parts.push(`- Session Mode: Dedicated topic thread of the Principal's Primary Personal Advisor (same advisor, shared long-term memory, preferences, and specialist dispatch; the pinned main thread remains available via "← 回到私人助理").`)
+  }
   if (input.seat.authorizedDirs.length > 0) {
     parts.push(`- Authorized External Directories: ${input.seat.authorizedDirs.map(d => `${d.path} (${d.mode})`).join(', ')}`)
   }

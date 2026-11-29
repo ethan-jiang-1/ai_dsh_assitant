@@ -1,6 +1,6 @@
 /** Native `ui-workspace` & `ui-conversation` slots: leading avatar, hover card, rotate menu item, hero chip, and header utility pill. */
 import type { CabinetClientStore } from './api'
-import { findPrimarySeat, findSeatBySession, useCabinetState } from './api'
+import { findPrimarySeat, findSeatBySession, isPrimaryTopicSession, useCabinetState } from './api'
 import { CABINET_PANEL_ID } from './cabinet-panel'
 import type { ClientContext } from './chrome/contracts'
 import { tr, useProductLang } from './chrome/i18n'
@@ -14,7 +14,15 @@ export const seatBadge = (badge: string | undefined, fallback: string): string =
 export function createSeatLeading(store: CabinetClientStore): (props: { readonly sessionId: string }) => ReturnType<typeof ce> | null {
   return function CabinetSeatLeading({ sessionId }) {
     const lang = useProductLang(), state = useCabinetState(store), seat = findSeatBySession(state, sessionId)
-    if (seat === undefined) return null
+    if (seat === undefined) {
+      if (!isPrimaryTopicSession(state, sessionId)) return null
+      const primary = findPrimarySeat(state)
+      return ce('span', {
+        className: 'dsha-topic-dot',
+        'data-testid': 'dsha-topic-leading',
+        title: tr(`${primary?.displayName ?? '私人助理'} · 分话题（共享记忆与幕僚团）`, `${primary?.displayName ?? 'Assistant'} · Topic thread`, lang),
+      }, tr('话', 'T', lang))
+    }
     const off = seat.disabled === true, rot = state.rotatingSeatId === seat.id
     return ce('span', {
       className: 'dsha-seat-dot', 'data-testid': `dsha-seat-leading-${seat.id}`, ...(rot ? { 'data-rotating': 'true', 'aria-busy': true } : {}),
@@ -82,7 +90,21 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
     const primary = findPrimarySeat(state), specialists = state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary?.id)
     const cabBtn = ce('button', { type: 'button', className: 'dsha-util-pill', 'data-testid': 'dsha-hero-cabinet-btn', onClick: () => ctx.layout?.selectPanel(CABINET_PANEL_ID) }, tr(`幕僚室 · ${String(specialists.length)} 专席`, `Cabinet · ${String(specialists.length)}`, lang), hasCabAlert(state) ? ce('span', { className: 'dsha-util-dot' }) : null)
     const backBtn = (lbl: string) => primary?.currentSessionId === undefined ? null : ce('button', { type: 'button', className: 'dsha-hero-starter pri', 'data-testid': 'dsha-hero-back-primary', title: lbl, onClick: () => ctx.uiWorkspace?.openSession(primary.currentSessionId!) }, lbl)
-    if (seat === undefined) return primary?.currentSessionId === undefined ? null : ce('div', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' }, ce('div', { className: 'dsha-hero-row' }, ce('span', { className: 'dsha-hero-seat muted', 'data-testid': 'dsha-hero-unbound' }, tr('临时自由对话 · 不联动长期记忆与后台幕僚', 'Ad-hoc chat · no shared memory or specialist dispatch', lang)), backBtn(tr(`← 回到${primary.displayName}`, `← Back to ${primary.displayName}`, lang)), cabBtn))
+    const isTopic = isPrimaryTopicSession(state, activeSid)
+    if (seat === undefined) {
+      if (primary?.currentSessionId === undefined) return null
+      if (isTopic) {
+        return ce('div', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' },
+          ce('div', { className: 'dsha-hero-row' },
+            ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-topic' },
+              ce('span', { className: 'dsha-topic-dot' }, tr('话', 'T', lang)),
+              ce('strong', undefined, `${primary.displayName} · ${tr('新话题', 'Topic', lang)}`),
+              ce('span', { className: 'dsha-hero-role' }, tr('· 共享你的全部长期记忆与幕僚团', '· Shares your long-term memory & specialists', lang))),
+            backBtn(tr(`← 回到${primary.displayName}`, `← Back to ${primary.displayName}`, lang)),
+            cabBtn))
+      }
+      return ce('div', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' }, ce('div', { className: 'dsha-hero-row' }, ce('span', { className: 'dsha-hero-seat muted', 'data-testid': 'dsha-hero-unbound' }, tr('临时自由对话 · 不联动长期记忆与后台幕僚', 'Ad-hoc chat · no shared memory or specialist dispatch', lang)), backBtn(tr(`← 回到${primary.displayName}`, `← Back to ${primary.displayName}`, lang)), cabBtn))
+    }
     if (seat.disabled === true) return null
     const isPrimary = primary?.id === seat.id, arr = state.inboxArrivals?.[0]
     const chip = ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-seat', title: seat.roleSummary }, ce('span', { className: 'dsha-seat-dot', style: { background: seat.color || 'var(--dsha-accent)' } }, seatBadge(seat.badge, seat.displayName)), ce('strong', undefined, seat.displayName), isPrimary ? null : ce('span', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-secondary)' } }, clearanceLabel(seat.clearance, lang)), ce('span', { className: 'dsha-hero-role' }, isPrimary ? tr('· 随时开聊，重活自动交后台专席并行消化', '· Chat freely; heavy tasks dispatch in parallel', lang) : `· ${seat.roleSummary}`))
@@ -104,12 +126,49 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
   return function CabinetHeaderUtility({ sessionId }) {
     const lang = useProductLang(), state = useCabinetState(store), activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot()
     const seat = activeSid ? findSeatBySession(state, activeSid) : undefined, primary = findPrimarySeat(state)
-    const specialists = state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary?.id), dot = hasCabAlert(state) ? ce('span', { className: 'dsha-util-dot', 'data-testid': 'dsha-header-alert-dot' }) : null
-    if (seat !== undefined && primary !== undefined && seat.id !== primary.id && primary.currentSessionId !== undefined) {
-      const backLabel = tr(`← 返回${primary.displayName}`, `← Back to ${primary.displayName}`, lang)
-      return ce('span', { style: { display: 'inline-flex', gap: '6px', alignItems: 'center', minWidth: '0' } }, ce('button', { type: 'button', className: 'dsha-util-pill', 'data-testid': 'dsha-header-back-primary', title: backLabel, onClick: () => ctx.uiWorkspace?.openSession(primary.currentSessionId!) }, ce('span', { className: 'dsha-util-txt' }, backLabel)), ce('button', { type: 'button', className: 'dsha-util-pill', 'data-testid': 'dsha-header-cabinet-btn', onClick: () => ctx.layout?.selectPanel(CABINET_PANEL_ID) }, tr('幕僚室', 'Cabinet', lang), dot))
+    const isTopic = isPrimaryTopicSession(state, activeSid)
+    const specialists = state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary?.id)
+    const pendingConflicts = state.conflicts.filter(c => c.status === 'pending').length
+    const pendingProposals = (state.memoryProposals ?? []).filter(p => p.status === 'pending').length
+    const dispatches = state.activeDispatches ?? []
+    const waitingCount = dispatches.filter(d => d.status === 'waiting_approval' || d.status === 'interrupted').length
+    const runningCount = dispatches.filter(d => d.status === 'queued' || d.status === 'running').length
+    const alertCount = pendingConflicts + pendingProposals + waitingCount
+    const dot = alertCount > 0 ? ce('span', { className: 'dsha-util-dot', 'data-testid': 'dsha-header-alert-dot' }) : null
+
+    const isPrimaryMain = primary?.currentSessionId !== undefined && activeSid === primary.currentSessionId
+    if (!isPrimaryMain && primary?.currentSessionId !== undefined) {
+      const backLabel = tr(`← 回到${primary.displayName}`, `← Back to ${primary.displayName}`, lang)
+      return ce('span', { style: { display: 'inline-flex', gap: '6px', alignItems: 'center', minWidth: '0' } },
+        seat === undefined && !isTopic
+          ? ce('span', { className: 'dsha-cab-tag', 'data-testid': 'dsha-header-ephemeral-tag' }, tr('临时对话', 'Ad-hoc', lang))
+          : null,
+        ce('button', {
+          type: 'button',
+          className: 'dsha-util-pill pri',
+          'data-testid': 'dsha-header-back-primary',
+          title: backLabel,
+          onClick: () => ctx.uiWorkspace?.openSession(primary.currentSessionId!),
+        }, ce('span', { className: 'dsha-util-txt' }, backLabel)),
+        ce('button', {
+          type: 'button',
+          className: 'dsha-util-pill',
+          'data-testid': 'dsha-header-cabinet-btn',
+          onClick: () => ctx.layout?.selectPanel(CABINET_PANEL_ID),
+        }, tr('我的幕僚', 'Team', lang), dot))
     }
-    return ce('button', { type: 'button', className: 'dsha-util-pill', 'data-testid': 'dsha-header-cabinet-btn', onClick: () => ctx.layout?.selectPanel(CABINET_PANEL_ID) }, tr(`幕僚室 · ${String(specialists.length)} 专席`, `Cabinet · ${String(specialists.length)}`, lang), dot)
+
+    const liveLabel = alertCount > 0
+      ? tr(`${String(alertCount)} 项待确认`, `${String(alertCount)} needs review`, lang)
+      : runningCount > 0
+        ? tr(`⏳ ${String(runningCount)} 项进行中`, `⏳ ${String(runningCount)} working`, lang)
+        : tr(`幕僚团 · ${String(specialists.length)} 位待命`, `Team · ${String(specialists.length)} ready`, lang)
+    return ce('button', {
+      type: 'button',
+      className: `dsha-util-pill${alertCount > 0 ? ' warn' : ''}`,
+      'data-testid': 'dsha-header-cabinet-btn',
+      onClick: () => ctx.layout?.selectPanel(CABINET_PANEL_ID),
+    }, dot, liveLabel)
   }
 }
 

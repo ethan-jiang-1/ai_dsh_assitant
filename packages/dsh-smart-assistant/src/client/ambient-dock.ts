@@ -1,6 +1,6 @@
 /** Ambient `conversation.composer.dock` 1-line strip: active background queue, live inbox arrivals, and memory confirmations (0px when idle). */
 import type { CabinetClientStore } from './api'
-import { findPrimarySeat, useCabinetState } from './api'
+import { findPrimarySeat, isPrimaryTopicSession, useCabinetState } from './api'
 import { CABINET_PANEL_ID } from './cabinet-panel'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
@@ -12,7 +12,7 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
   return function CabinetAmbientDock({ sessionId }) {
     const lang = useProductLang(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store), [busy, setBusy] = useState(false), [dockErr, setDockErr] = useState<string | undefined>(), busyRef = useRef(false)
     const activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot(), primary = findPrimarySeat(state)
-    const isPrimary = primary?.currentSessionId === undefined || activeSid === undefined || activeSid === primary.currentSessionId
+    const isPrimary = primary?.currentSessionId === undefined || activeSid === undefined || activeSid === primary.currentSessionId || isPrimaryTopicSession(state, activeSid)
     const dispatches = state.activeDispatches ?? [], arrivals = state.inboxArrivals ?? [], proposals = state.memoryProposals ?? []
     const hasRunning = dispatches.some(d => d.status === 'queued' || d.status === 'running' || d.status === 'waiting_approval')
 

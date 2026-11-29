@@ -11,10 +11,10 @@ export interface CabinetStateSnapshot {
   readonly ready: boolean; readonly loading: boolean; readonly error?: string | undefined; readonly dataDir: string; readonly deskDir: string; readonly primarySeatId?: string
   readonly manifest: CabinetManifest; readonly conflicts: readonly MemoryConflict[]; readonly auditTail: readonly IfcAuditEntry[]
   readonly deliverables: readonly CabinetDeliverableSummary[]; readonly schedulesBySeat: Readonly<Record<string, readonly CabinetScheduleSummary[]>>
-  readonly seatBlankById?: Readonly<Record<string, boolean>>; readonly activeDispatches?: readonly DispatchRecord[]; readonly memoryProposals?: readonly MemoryProposalRecord[]; readonly inboxArrivals?: readonly InboxArrivalSummary[]
+  readonly seatBlankById?: Readonly<Record<string, boolean>>; readonly primaryTopicSessionIds?: readonly string[]; readonly activeDispatches?: readonly DispatchRecord[]; readonly memoryProposals?: readonly MemoryProposalRecord[]; readonly inboxArrivals?: readonly InboxArrivalSummary[]
   readonly relocate?: DeskRelocateFeedback | undefined; readonly relocatedAt?: number | undefined; readonly rotatingSeatId?: string | undefined
 }
-const EMPTY_STATE: CabinetStateSnapshot = { ready: false, loading: false, dataDir: '', deskDir: '', manifest: { schemaVersion: 1, revision: 0, seats: [] }, conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, activeDispatches: [], memoryProposals: [], inboxArrivals: [] }
+const EMPTY_STATE: CabinetStateSnapshot = { ready: false, loading: false, dataDir: '', deskDir: '', manifest: { schemaVersion: 1, revision: 0, seats: [] }, conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, primaryTopicSessionIds: [], activeDispatches: [], memoryProposals: [], inboxArrivals: [] }
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 
 async function callJson<T>(fetchFn: FetchLike, url: string, body?: unknown): Promise<T> {
@@ -73,6 +73,11 @@ export class CabinetClientStore {
   readSource(target: string, dir?: string): Promise<DeliverableFileView> { return callJson(this.fetchFn, `api/cabinet.source?${new URLSearchParams({ target, ...(dir ? { dir } : {}) })}`) }
 }
 export const findSeatBySession = (state: CabinetStateSnapshot, sessionId: string): SeatSpec | undefined => state.manifest.seats.find(s => s.currentSessionId === sessionId)
+export const isPrimaryTopicSession = (state: CabinetStateSnapshot, sessionId: string | undefined): boolean => (
+  sessionId !== undefined
+  && findSeatBySession(state, sessionId) === undefined
+  && (state.primaryTopicSessionIds?.includes(sessionId) ?? false)
+)
 export const findPrimarySeat = (state: CabinetStateSnapshot): SeatSpec | undefined => {
   const en = state.manifest.seats.filter(s => s.disabled !== true)
   return (state.primarySeatId ? en.find(s => s.id === state.primarySeatId) : undefined) ?? en.find(s => s.primary === true) ?? en.find(s => s.canDispatch) ?? en[0]
