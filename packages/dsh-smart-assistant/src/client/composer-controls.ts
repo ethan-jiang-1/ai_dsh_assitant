@@ -8,11 +8,12 @@ import { createElement as ce, reactSurface } from './chrome/runtime'
 export function createComposerControls(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> | null {
   return function CabinetComposerControls({ sessionId }) {
     const lang = useProductLang()
-    const { useState } = reactSurface()
+    const { useEffect, useState } = reactSurface()
     const state = useCabinetState(store)
     const [busy, setBusy] = useState(false)
 
     const activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot()
+    useEffect(() => { store.probeUnknownSession(activeSid) }, [activeSid, state.ready])
     if (activeSid === undefined) return null
 
     const primary = findPrimarySeat(state)

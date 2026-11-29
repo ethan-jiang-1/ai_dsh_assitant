@@ -87,6 +87,7 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
     const [sid, setSid] = useState<string | undefined>(() => ctx.sidebarRight?.mounted?.getSnapshot())
     useEffect(() => { const m = ctx.sidebarRight?.mounted; setSid(m?.getSnapshot()); return m?.subscribe?.(() => setSid(m.getSnapshot())) }, [ctx.sidebarRight?.mounted])
     const activeSid = props?.sessionId ?? sid, seat = activeSid ? findSeatBySession(state, activeSid) : undefined
+    useEffect(() => { store.probeUnknownSession(activeSid) }, [activeSid, state.ready])
     const primary = findPrimarySeat(state), specialists = state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary?.id)
     const cabBtn = ce('button', { type: 'button', className: 'dsha-util-pill', 'data-testid': 'dsha-hero-cabinet-btn', onClick: () => ctx.layout?.selectPanel(CABINET_PANEL_ID) }, tr(`幕僚室 · ${String(specialists.length)} 专席`, `Cabinet · ${String(specialists.length)}`, lang), hasCabAlert(state) ? ce('span', { className: 'dsha-util-dot' }) : null)
     const backBtn = (lbl: string) => primary?.currentSessionId === undefined ? null : ce('button', { type: 'button', className: 'dsha-hero-starter pri', 'data-testid': 'dsha-hero-back-primary', title: lbl, onClick: () => ctx.uiWorkspace?.openSession(primary.currentSessionId!) }, lbl)
@@ -124,7 +125,8 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
 
 export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> | null {
   return function CabinetHeaderUtility({ sessionId }) {
-    const lang = useProductLang(), state = useCabinetState(store), activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot()
+    const lang = useProductLang(), { useEffect } = reactSurface(), state = useCabinetState(store), activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot()
+    useEffect(() => { store.probeUnknownSession(activeSid) }, [activeSid, state.ready])
     const seat = activeSid ? findSeatBySession(state, activeSid) : undefined, primary = findPrimarySeat(state)
     const isTopic = isPrimaryTopicSession(state, activeSid)
     const specialists = state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary?.id)

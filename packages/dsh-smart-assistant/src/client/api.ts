@@ -28,10 +28,19 @@ async function callJson<T>(fetchFn: FetchLike, url: string, body?: unknown): Pro
 export class CabinetClientStore {
   private snapshot: CabinetStateSnapshot = EMPTY_STATE
   private readonly listeners = new Set<() => void>()
+  private readonly probedSids = new Map<string, number>()
   private readonly fetchFn: FetchLike
   constructor(fetchFn: FetchLike = (input, init) => fetch(input, init)) { this.fetchFn = fetchFn }
   readonly getSnapshot = (): CabinetStateSnapshot => this.snapshot
   readonly subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
+  probeUnknownSession(sessionId: string | undefined): void {
+    if (!sessionId || !this.snapshot.ready) return
+    if (findSeatBySession(this.snapshot, sessionId) !== undefined || this.snapshot.primaryTopicSessionIds?.includes(sessionId)) return
+    const now = Date.now()
+    if (now - (this.probedSids.get(sessionId) ?? 0) < 3_000) return
+    this.probedSids.set(sessionId, now)
+    void this.refresh(true)
+  }
   private publish(next: CabinetStateSnapshot): void { this.snapshot = next; for (const fn of [...this.listeners]) fn() }
   setError(error?: string): void { this.publish({ ...this.snapshot, error }) }
   clearRelocateFeedback(): void { if (this.snapshot.relocate !== undefined || this.snapshot.relocatedAt !== undefined) this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }) }

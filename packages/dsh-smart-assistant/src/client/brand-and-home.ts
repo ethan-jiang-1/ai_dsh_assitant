@@ -25,10 +25,7 @@ function HomeIcon({ size = 16 }: { readonly size?: number }): ReturnType<typeof 
 }
 
 function countPrimaryAlerts(state: ReturnType<CabinetClientStore['getSnapshot']>): number {
-  const conflicts = state.conflicts.filter(c => c.status === 'pending').length
-  const proposals = (state.memoryProposals ?? []).filter(p => p.status === 'pending').length
-  const waiting = (state.activeDispatches ?? []).filter(d => d.status === 'waiting_approval' || d.status === 'interrupted').length
-  return conflicts + proposals + waiting
+  return (state.activeDispatches ?? []).filter(d => d.status === 'waiting_approval' || d.status === 'interrupted').length
 }
 
 export function openPrimaryAssistant(ctx: ClientContext, store: CabinetClientStore): boolean {

@@ -24,7 +24,7 @@ packages/
         ├── index.ts               # 通用宿主入口 cabinet-host（Web + Headless 皆可激活）
         ├── roster.ts              # Web 专有入口 cabinet-roster（Headless overlay 显式禁用）
         ├── host/                  # 薄宿主适配（service / ifc-hooks / brain-hooks / verify-tool / roster-bridge / inbox-watcher / cabinet-routes）
-        └── client/                # 极薄原生槽位客户端（<1,000 行：Day-0 主理人直达、header.utilities、composer.dock、幕僚室与右栏溯源阅读器）
+        └── client/                # 极薄原生槽位客户端（<= 1,800 行：中文品牌与回家锚点、记忆与日程/我的幕僚、conversation.view 双伴随 Tab、input.left 深度与点将胶囊、ambient-dock 与右栏溯源阅读器）
 ```
 
 **发包自闭契约**：

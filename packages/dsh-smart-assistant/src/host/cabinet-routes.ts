@@ -235,6 +235,15 @@ async function handleGetState(ctx: Context, host: CabinetHostService, roster: Ca
       cabinetLogger(ctx, 'routes').warn(`sessionController.list failed: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
+  const agentsSvc = ctx.get('agents')
+  if (agentsSvc !== undefined && typeof agentsSvc.list === 'function') {
+    for (const agent of agentsSvc.list()) {
+      const sid = String(agent.id)
+      if (boundSessionIds.has(sid) || primaryTopicSessionIds.includes(sid)) continue
+      if (agent.session?.header?.origin === 'subagent') continue
+      if (host.classifySessionRole(agent) === 'primary-topic') primaryTopicSessionIds.push(sid)
+    }
+  }
 
   const reconcileError = roster.getReconcileError()
   return jsonRes({

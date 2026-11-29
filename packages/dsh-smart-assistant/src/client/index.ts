@@ -4,6 +4,7 @@ import { CabinetClientStore } from './api'
 import { registerBrandAndHome } from './brand-and-home'
 import { maybeFocusPrimaryOnDay0, registerCabinetPanel } from './cabinet-panel'
 import { registerComposerControls } from './composer-controls'
+import { registerMemoryHubPanel } from './memory-hub-panel'
 import type { ClientContext, ClientRequire, ModuleLoaderFacade } from './chrome/contracts'
 import { bindLocaleSource } from './chrome/i18n'
 import { bindClientRequire } from './chrome/runtime'
@@ -24,6 +25,7 @@ function applyCabinetClient(ctx: ClientContext, store: CabinetClientStore = new 
   registerSessionViews(ctx, store)
   registerComposerControls(ctx, store)
   registerAmbientDock(ctx, store)
+  registerMemoryHubPanel(ctx, store)
   registerCabinetPanel(ctx, store)
   registerRightSidebarReader(ctx, store)
   ctx.effect(() => { void store.refresh().then(() => maybeFocusPrimaryOnDay0(ctx, store)); return () => {} }, 'cabinet-client: initial fetch')

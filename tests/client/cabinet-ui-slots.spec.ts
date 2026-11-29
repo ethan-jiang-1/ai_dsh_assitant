@@ -14,6 +14,7 @@ import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-ass
 import { CABINET_HOME_PANEL_ID, registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/brand-and-home'
 import { CABINET_PANEL_ID, maybeFocusPrimaryOnDay0, registerCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
 import { registerComposerControls } from '../../packages/dsh-smart-assistant/src/client/composer-controls'
+import { CABINET_MEMORY_PANEL_ID, registerMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
 import type { ClientContext, SidebarRightTabDefinition } from '../../packages/dsh-smart-assistant/src/client/chrome/contracts'
 import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/chrome/i18n'
 import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
@@ -348,11 +349,16 @@ describe('Phase 3 native desktop UI slots', () => {
     await act(async () => { pickBtn.click(); await Promise.resolve(); await Promise.resolve() })
     expect(m.el.querySelector('[data-testid="dsha-dir-browser"]')?.textContent).toContain('DesktopDesk')
 
-    // Left sidebar icon shows pending conflict badge
+    // Left sidebar badge ownership (V3.5 S4): 记忆与日程 owns conflict+proposal count, while 我的幕僚 stays quiet unless a dispatch awaits approval
+    registerMemoryHubPanel(ctx, store)
     const IconComp = registered.get(`sidebar.panellist:${CABINET_PANEL_ID}`)! as (p: { size?: number }) => React.ReactElement
     const mIcon = mount(React.createElement(IconComp, { size: 16 }))
-    expect(mIcon.el.querySelector('[data-testid="dsha-nav-conflict-badge"]')?.textContent).toBe('1')
+    expect(mIcon.el.querySelector('[data-testid="dsha-nav-conflict-badge"]')).toBeNull()
     mIcon.unmount()
+    const MemIconComp = registered.get(`sidebar.panellist:${CABINET_MEMORY_PANEL_ID}`)! as (p: { size?: number }) => React.ReactElement
+    const mMemIcon = mount(React.createElement(MemIconComp, { size: 16 }))
+    expect(mMemIcon.el.querySelector('[data-testid="dsha-nav-memory-badge"]')?.textContent).toBe('1')
+    mMemIcon.unmount()
 
     // P1-2 & P1-3: Validate desk notice renders localized Chinese text, warns cleanly without "通过", and clears on tab switch
     const deskIn = m.el.querySelector('[data-testid="dsha-desk-input"]') as HTMLInputElement
@@ -1976,5 +1982,87 @@ describe('Phase 3 native desktop UI slots', () => {
     })
     expect(intentCalls.at(-1)).toEqual({ sessionId: 'sess-alpha', delegateSeatId: 'advisor-beta' })
     mPri.unmount()
+  })
+
+  it('V3.5 S4: registers human-friendly 记忆与日程 hub (cards + inline edit + conflict resolve + back-to-primary) and folds desk relocation into advanced details in 我的幕僚', async () => {
+    const savedFiles: Array<{ key: string; content: string }> = []
+    const openedSessions: string[] = []
+    const store = new CabinetClientStore(async (input, init) => {
+      const url = String(input)
+      if (url.startsWith('api/cabinet.file') && (init?.method ?? 'GET') === 'GET') {
+        const key = new URL(`http://x/${url}`).searchParams.get('key') ?? ''
+        const map: Record<string, string> = {
+          'USER.md': '# Principal\n- 偏好：周五复盘\n',
+          'shared/MEMORY.md': '# Shared\n- 收购注重毛利真实性\n',
+          'shared/commitments.md': '# Commitments\n- 周二前拿到 P&L\n',
+        }
+        return Response.json({ ok: true, key, content: map[key] ?? '' })
+      }
+      if (url === 'api/cabinet.file' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as { key: string; content: string }
+        savedFiles.push(body)
+        return Response.json({ ok: true })
+      }
+      return Response.json({
+        ok: true,
+        dataDir: '/tmp/cabinet',
+        deskDir: '/tmp/desk',
+        primarySeatId: 'advisor-alpha',
+        manifest: {
+          schemaVersion: 1,
+          revision: 1,
+          deskDir: '/tmp/desk',
+          seats: [
+            { id: 'advisor-alpha', displayName: '私人主理人', roleSummary: '前台主理人', preset: 'cabinet-general', clearance: 'confidential', canDispatch: true, canConsult: [], authorizedDirs: [], skills: [], badge: '首', color: '#2563eb', primary: true, currentSessionId: 'sess-alpha' },
+          ],
+        },
+        conflicts: [],
+        auditTail: [],
+        deliverables: [],
+        schedulesBySeat: { 'advisor-alpha': [{ id: 'sch-1', title: '每周复盘', scheduledAt: '周五 17:00' }] },
+        activeDispatches: [],
+        memoryProposals: [],
+        inboxArrivals: [],
+      })
+    })
+    await store.refresh()
+
+    const reg = new Map<string, (props: never) => unknown>()
+    const ctx: ClientContext = {
+      root: {},
+      effect: (fn: () => () => void) => fn(),
+      slots: {
+        inject: (_name: string, fn: () => unknown) => fn(),
+        register: (decl: { name: string; [key: string]: unknown }, comp: (props: never) => unknown) => {
+          reg.set(`${decl.name}:${String(decl.id ?? decl.key ?? 'single')}`, comp)
+          return () => {}
+        },
+      },
+      uiWorkspace: { openSession: (sid: string) => { openedSessions.push(sid) } },
+    }
+    registerMemoryHubPanel(ctx, store)
+    registerCabinetPanel(ctx, store)
+
+    const Hub = reg.get(`main:${CABINET_MEMORY_PANEL_ID}`)! as () => React.ReactElement
+    const mHub = mount(React.createElement(Hub))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(mHub.el.querySelector('[data-testid="dsha-memhub-user"]')?.textContent).toContain('偏好：周五复盘')
+    expect(mHub.el.querySelector('[data-testid="dsha-memhub-schedules"]')?.textContent).toContain('每周复盘')
+    await act(async () => { (mHub.el.querySelector('[data-testid="dsha-memhub-user-edit"]') as HTMLButtonElement).click() })
+    const ta = mHub.el.querySelector('[data-testid="dsha-memhub-user-ta"]') as HTMLTextAreaElement
+    expect(ta).not.toBeNull()
+    await act(async () => { (mHub.el.querySelector('[data-testid="dsha-memhub-user-save"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    expect(savedFiles).toHaveLength(1)
+    expect(savedFiles[0]?.key).toBe('USER.md')
+    await act(async () => { (mHub.el.querySelector('[data-testid="dsha-memhub-back-primary"]') as HTMLButtonElement).click() })
+    expect(openedSessions.at(-1)).toBe('sess-alpha')
+    mHub.unmount()
+
+    const Team = reg.get(`main:${CABINET_PANEL_ID}`)! as () => React.ReactElement
+    const mTeam = mount(React.createElement(Team))
+    const adv = mTeam.el.querySelector('[data-testid="dsha-desk-advanced"]') as HTMLDetailsElement
+    expect(adv).not.toBeNull()
+    expect(adv.open).toBe(false)
+    mTeam.unmount()
   })
 })

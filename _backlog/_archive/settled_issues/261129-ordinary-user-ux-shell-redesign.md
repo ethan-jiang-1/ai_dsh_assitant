@@ -1,16 +1,16 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-11-29
 ---
 
 # 收口卡：面向普通用户的桌面私人助理 UX 重塑与原生槽位布局（V3.5）
 
-> 立卡：2026-11-29 ｜ 状态：待落地 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：否
+> 立卡：2026-11-29 ｜ 状态：已结 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：implemented ｜ 审查：agent ｜ 可关闭：是 ｜ 结案：2026-11-29
 
 **问题与期望结果：** V3 在脚本化 CDP 验收下全绿，但 2026-11-29 真实用户 5 分钟连续试用暴露出显著心智断层：原生 `+ 新会话` 与左上角 Logo 造出失忆分身且冒充私人幕僚；进入无席位会话后顶栏丢失 `← 返回私人主理人` 回家键；工程师调试视图 `轨迹`（`ui-trajectory`）、`DSH 本地构建` 与 `Finder` 图标占据 C 位；主理人后台静默强压 `effort=low` 却在界面显示 `High` 导致复杂问题敷衍抛问卷；记忆冲突静默冻结在二级管理后台不可见；`tools/dev/start.sh` 重启漏杀旧实例导致 `session.lock` 抢锁。本卡在不改动 `vendor/dsh`、不破坏物理三档隔离的前提下，把产品真正重塑为**「始终认识你的同一位私人助理 + 零工程师调试噪音 + 4 块原生黄金槽位按真实操作动线各归其位」**的普通用户桌面体验。
-**当前情况：** 根因诊断、6 条普通用户操作模拟（`M1–M6`）、1 红 4 绿原生 DSH 槽位可行性核实与 4 切片路线图已在研究题 [261129-executive-shell-ux-redesign](../research/261129-executive-shell-ux-redesign/README.md)（正文：[261129-user-journey-and-slot-architecture.md](../research/261129-executive-shell-ux-redesign/261129-user-journey-and-slot-architecture.md)）完成定性；已获项目用户授权按本仓流程以 Goal-Driven 方式立卡推进。
-**未决问题：** 无阻塞性未决；品牌展示名暂定 `私人幕僚台`（可在验收时随人口味 1 行微调）。
-**下一步：** 按 `## Goal-Driven 执行协议` 从 `master` 切出专用分支 `v3.5/ordinary-user-ux`，依次交付 `S1 → S2 → S3 → S4` 四个垂直切片，每片验收全绿落独立提交锚点并实录证据于 `## 切片台账`，全量收口后合入 `master` 并沉淀决定笔记 `notes/implemented/2026-11-29-ordinary-user-ux-shell-redesign.md`。
+**当前情况：** `S1–S4` 四个垂直切片已在分支 `v3.5/ordinary-user-ux` 全量落地并通过全新隔离 Day-0 `M1–M6` 真实 LLM + 无头 Chrome CDP 逐屏审图验收（详见研究专题 [261129-executive-shell-ux-redesign](../research/261129-executive-shell-ux-redesign/README.md) 与正式决定笔记 [2026-11-29-ordinary-user-ux-shell-redesign.md](../../../notes/implemented/2026-11-29-ordinary-user-ux-shell-redesign.md)）；全部 12 条验收标准（`AC-01`–`AC-12`）、`pnpm check`、`pnpm export-dist` 与 `pnpm release-smoke` 全绿，本卡与关联研究专题同步归档。
+**未决问题：** 无（12 条验收标准与 `M1–M6` 真机逐屏审图均已闭环；审图期间就地修复左栏三红点重复、Markdown `**粗体**` 星号裸露及新建 `primary-topic` 客户端自动刷新竞态，最终客户端 **1,701 / 1,800 行**）。
+**下一步：** 已结案归档并合入 `master`；后续体验迭代按新 issue 立卡推进。
 
 ---
 
@@ -61,8 +61,8 @@ opened: 2026-11-29
 |---|---|---|---|---|
 | **S1** | 去噪 + 回家闭环 + 同源主理人分话题 + 启动器止漏 | **已完成** | `cordis.patch.yml` 禁用 `ui-trajectory`/`ui-brand-official`/`ui-open-in-app` 并登记 `docs/contracts/product.md`；新增 `brand-and-home.ts` 注册中文品牌 `私人幕僚台`（`sidebar.brand.mark/name`）与左栏第 1 项 `私人助理` 一键回家入口；`sidebar-slots.ts` 全场景常驻主色 `← 回到...` + 活态幕僚胶囊 + `primary-topic` 行首/Hero 标示；`service.ts` + `snapshot.ts` + `brain-hooks.ts` + `cabinet-routes.ts` 落地 `<deskDir>` 下 `cabinet-general` 同源 `primary-topic` 与非 desk 临时会话防冒充规则；`tools/dev/start.sh` 新起前先收旧实例；薄客户端预算调至 `<= 1,800` 行。**实测证据**：`src/client/**/*.ts` 1,170 / 1,800 行；`pnpm check` 17 套件 93/93 + 17/17 门禁全绿；连续 2 次 `pnpm start --fresh` 自动收旧（`33300→85372→86122`），`webui-preflight.mjs` 绿（64 entries），`ps` 仅存 1 个 dev 实例 | `c6711d8` |
 | **S2** | 绿框 2 伴随 Tab（`进展与成果` + `TA 记得的`）+ 冲突即时浮出 | **已完成** | 新增 `session-views.ts` 注册 `conversation.view` 两个 per-session Tab（`cabinet-progress` 展示后台幕僚任务/审批入口、收件箱、交付物一键右栏溯源与承诺日程；`cabinet-memory` 在主理人/分话题展示画像、长期记忆与冲突一键裁决，在专席展示白话三档隔离边界与专项记忆，在外部临时会话明示不连长期记忆并引导一键回主理人）；`ambient-dock.ts` 补齐 `pendingConflicts` 1 行即时采纳/保留裁决条。**实测证据**：`src/client/**/*.ts` 1,422 / 1,800 行；`pnpm check` 17 套件 94/94 + 17/17 门禁全绿（实机 CDP 截图将在 S4 全路径 M1–M6 一并取证） | `62a5307` |
-| **S3** | 绿框 4 输入栏微调（`快答 / 深想` + `🤝 请幕僚`）+ 真实深度联动 | **已完成** | 新增 `composer-controls.ts` 注册 `conversation.input.left` 双克制胶囊（`⚡ 快答 / 🧠 深想` + 动态读取 `canConsult` 的 `🤝 幕僚：自动 / 请 <专席>`，零硬编码）；新增认证端点 `POST /api/cabinet.turn-intent` 并在 `/api/cabinet.state` 透出 `turnIntentBySession`；`service.ts` + `roster-bridge.ts` + `brain-hooks.ts` 联动：选择 `deep` 时解除 `primary_default_low` 压制（`reason: 'user_deep_mode'`）并通过 B8 安全 `agent/pre-step` 每轮单次注入系统拆解与单次点将指引（发单后自动清回自动）。**实测证据**：`src/client/**/*.ts` 1,511 / 1,800 行；`pnpm check` 17 套件 95/95 + 17/17 门禁全绿（真机 `request/header` 与 M3 实测将在 S4 一并取证） | 本切片提交 |
-| **S4** | 绿框 1 全局面板人话重组（`记忆与日程` + `我的幕僚`）+ M1–M6 真机 CDP 终验与收口 | **待开始** | 将原 `幕僚室与档案` 重组为 `记忆与日程`（人话卡片：画像偏好、置顶冲突裁决、承诺日程、收件箱与历史交付物）与 `我的幕僚`（幕僚编成、白话边界、1v1 直连、增删克隆；路径搬家/审计/源码编辑折入折叠高级区）；跑通全新隔离 Day-0 实机 CDP 全 `M1–M6` 场景截图审图；同步 `docs/` 契约与沉淀决定笔记 `notes/implemented/2026-11-29-ordinary-user-ux-shell-redesign.md`。**必过证据**：`src/client/**/*.ts <= 1800`、`consoleProblems=0`、`exceptions=0`、`pnpm check` + `pnpm export-dist` + `pnpm release-smoke` 全绿 | — |
+| **S3** | 绿框 4 输入栏微调（`快答 / 深想` + `🤝 请幕僚`）+ 真实深度联动 | **已完成** | 新增 `composer-controls.ts` 注册 `conversation.input.left` 双克制胶囊（`⚡ 快答 / 🧠 深想` + 动态读取 `canConsult` 的 `🤝 幕僚：自动 / 请 <专席>`，零硬编码）；新增认证端点 `POST /api/cabinet.turn-intent` 并在 `/api/cabinet.state` 透出 `turnIntentBySession`；`service.ts` + `roster-bridge.ts` + `brain-hooks.ts` 联动：选择 `deep` 时解除 `primary_default_low` 压制（`reason: 'user_deep_mode'`）并通过 B8 安全 `agent/pre-step` 每轮单次注入系统拆解与单次点将指引（发单后自动清回自动）。**实测证据**：`src/client/**/*.ts` 1,511 / 1,800 行；`pnpm check` 17 套件 95/95 + 17/17 门禁全绿 | `f9a6f3b` |
+| **S4** | 绿框 1 全局面板人话重组（`记忆与日程` + `我的幕僚`）+ M1–M6 真机 CDP 终验与收口 | **已完成** | 新增 `memory-hub-panel.ts` 独立人话卡片化 `记忆与日程` 面板（画像偏好、共享背景、置顶冲突裁决、承诺日程、收件箱与历史交付物，按需展开编辑）；`cabinet-panel.ts` 聚焦 `我的幕僚` 并将工作台搬家折入 `<details>` 高级区；真机审图就地修复左栏红点单一归属、`**粗体**` 渲染与新建 `primary-topic` 客户端自动刷新竞态（`store.probeUnknownSession` + Host `ctx.agents.list()` 合并）。**实测证据**：全新隔离 Day-0 `M1–M6` CDP + 真实 DeepSeek LLM（`runtime/tmp/v35-cdp-verify/report.json` + `01..07.png`）全绿（`consoleProblems=0`、`exceptions=0`、`boot graph=64`、主理人 `user_deep_mode`、新话题 `Dedicated topic thread` 且 `ephemeralTag=null`/`composerControlsVisible=true`、`TA 记得的` 1 键采纳冲突落盘）；`src/client/**/*.ts` **1,701 / 1,800 行**；同步 `docs/` 与决定笔记 [2026-11-29-ordinary-user-ux-shell-redesign.md](../../../notes/implemented/2026-11-29-ordinary-user-ux-shell-redesign.md)；`pnpm check`（17 套件 96/96 + 17/17 门禁）、`pnpm export-dist`、`pnpm release-smoke` 全绿 | 本次结案提交 |
 
 ---
 

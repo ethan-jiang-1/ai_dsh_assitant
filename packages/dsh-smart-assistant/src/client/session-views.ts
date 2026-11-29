@@ -2,7 +2,7 @@
 import type { SeatSpec } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, findSeatBySession, isPrimaryTopicSession, useCabinetState } from './api'
-import { CABINET_PANEL_ID } from './cabinet-panel'
+import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { createElement as ce, reactSurface } from './chrome/runtime'
@@ -34,10 +34,24 @@ function plainBoundarySummary(seat: SeatSpec, lang: 'zh' | 'en'): string {
   )
 }
 
+function renderInlineBold(text: string): readonly (string | ReturnType<typeof ce>)[] {
+  const parts: (string | ReturnType<typeof ce>)[] = []
+  const re = /\*\*([^*]+)\*\*/gu
+  let last = 0
+  for (const m of text.matchAll(re)) {
+    const idx = m.index ?? 0
+    if (idx > last) parts.push(text.slice(last, idx))
+    parts.push(ce('strong', { key: String(idx) }, m[1]))
+    last = idx + m[0].length
+  }
+  if (last < text.length) parts.push(text.slice(last))
+  return parts
+}
+
 function renderLinesPreview(text: string, emptyHint: string): ReturnType<typeof ce> {
   const lines = text.split(/\r?\n/u).map(l => l.trim()).filter(l => l !== '' && !l.startsWith('#') && !l.startsWith('>'))
   if (lines.length === 0) return ce('div', { className: 'dsha-view-muted' }, emptyHint)
-  return ce('ul', { className: 'dsha-view-list' }, ...lines.slice(0, 12).map((line, i) => ce('li', { key: String(i) }, line.replace(/^[-*]\s+/u, ''))))
+  return ce('ul', { className: 'dsha-view-list' }, ...lines.slice(0, 12).map((line, i) => ce('li', { key: String(i) }, ...renderInlineBold(line.replace(/^[-*]\s+/u, '')))))
 }
 
 export function createProgressView(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> {
@@ -206,7 +220,7 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
       isPrimary ? ce('div', { className: 'dsha-cab-card', 'data-testid': 'dsha-view-user-profile' },
         ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
           ce('strong', undefined, tr('我的画像与偏好', 'About Me & Preferences', lang)),
-          ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => ctx.layout?.selectPanel(CABINET_PANEL_ID) }, tr('编辑档案', 'Edit', lang))),
+          ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => ctx.layout?.selectPanel(CABINET_MEMORY_PANEL_ID) }, tr('编辑档案', 'Edit', lang))),
         renderLinesPreview(files['USER.md'] ?? '', tr('还没有记录你的偏好；对话里直接说「记住：…」即可自动保存。', 'No preferences saved yet.', lang))) : null,
 
       isPrimary ? ce('div', { className: 'dsha-cab-card', 'data-testid': 'dsha-view-shared-memory' },
