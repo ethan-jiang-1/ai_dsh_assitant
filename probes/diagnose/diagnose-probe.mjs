@@ -189,6 +189,8 @@ if (!targetSid || !sessionsById.has(targetSid)) {
 
 const dispatchesRaw = readJsonFileSafe(join(cabinetDir, 'dispatches.json'), [])
 const dispatches = Array.isArray(dispatchesRaw) ? dispatchesRaw : (Array.isArray(dispatchesRaw?.records) ? dispatchesRaw.records : [])
+const mattersRaw = readJsonFileSafe(join(cabinetDir, 'shared', 'matters.json'), [])
+const matters = Array.isArray(mattersRaw) ? mattersRaw : []
 const hostLogs = readJsonlFileSafe(join(opts.home, 'logs', 'cabinet-host.log'))
 const ifcAudit = readJsonlFileSafe(join(cabinetDir, 'audit', 'ifc-approvals.jsonl'))
 
@@ -198,13 +200,17 @@ const report = opts.cabinet
       sessionsById,
       manifest,
       dispatches,
+      matters,
       hostLogs,
       ifcAudit,
     })
   : (() => {
       const seat = manifest.seats.find(s => s.currentSessionId === targetSid)
+      const matter = matters.find(m => m.sessionId === targetSid)
       const single = summarizeCabinetSession(sessionsById.get(targetSid) ?? [], {
-        ...(seat ? { seatId: seat.id, seatDisplayName: seat.displayName, isPrimary: primarySeat?.id === seat.id } : {}),
+        ...(seat ? { seatId: seat.id, seatDisplayName: seat.displayName, isPrimary: primarySeat?.id === seat.id && matter === undefined } : {}),
+        ...(matter ? { isMatter: true, matterId: matter.matterId, matterTitle: matter.title } : {}),
+        siblingMatters: matters.map(m => ({ matterId: m.matterId, title: m.title, sessionId: m.sessionId })),
       })
       return {
         ...single,

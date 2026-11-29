@@ -1,16 +1,20 @@
 /**
- * Pure read-only diagnosis & incident reconstruction core for `dsh-smart-assistant` (V3).
+ * Pure read-only diagnosis & incident reconstruction core for `dsh-smart-assistant` (V3 + V5).
  *
  * - Consumes DSH native session logs (plain `.jsonl` and native `.jsonl.zstd` via `node:zlib`).
- * - Aligns core metrics (`turns`, `steps`, `llmMs`, `toolMs`, `inTok`, `outTok`, `cacheRead`,
- *   `cacheHitRate`, `maxContext`) with `@deepseek-ai/dsh-session-stats`.
+ * - Aligns core metrics (`turns`, `steps`, `llmMs`, `toolMs`, `ttftMs`, `ttftSteps`,
+ *   `decodeMs`, `decodeTokens`, `inTok`, `outTok`, `cacheRead`, `cacheHitRate`, `maxContext`)
+ *   with `@deepseek-ai/dsh-session-stats` and `@deepseek-ai/dsh-session`.
  * - Skips inherited fork prefixes (`session/end-seed { inherited: true }`) when `ownOnly: true`.
  * - Pairs native `command/run`<->`command/done`, `approval/asked`<->`approval/decided`, and
  *   consumes `plugin:cabinet/*` ignorable traces.
- * - Reconstructs the V3 multi-seat federated topology (`1 primary root + N specialist roots +
- *   per-seat subagents`) linked by `cabinet.yaml`, `dispatches.json`, `plugin:cabinet/dispatch`,
- *   `cabinet-consult`, and `parentSession`, correlating `<DSH_HOME>/logs/cabinet-host.log` and
+ * - Reconstructs V3 + V5 federated topology (`primary root + N specialist roots + V5 dedicated
+ *   Matter roots via shared/matters.json + per-seat/per-matter subagents`) linked by `cabinet.yaml`,
+ *   `matters.json`, `dispatches.json`, `plugin:cabinet/dispatch`, `cabinet-consult`, and
+ *   `parentSession`, correlating `<DSH_HOME>/logs/cabinet-host.log` and
  *   `<cabinetHome>/audit/ifc-approvals.jsonl` within the incident time window.
+ * - Detects 5 V3 smells + 5 V5 trajectory smells (Clean Handoff cross-matter leak, Lobby internal
+ *   ID leak, Lobby calling `cabinet_ask`, skipped `cabinet_calc`, nested `cabinet_open_matter`).
  *
  * Strictly read-only, zero model calls, zero side effects.
  */
@@ -33,6 +37,13 @@ const DEV_SKILL_MARKERS = [
 
 const MEMORY_PROTECTED_RE = /(?:^|[/\\])(?:USER\.md|shared[/\\]MEMORY\.md)$/i
 const DELIVERABLES_PATH_RE = /(?:^|[/\\])deliverables[/\\]/i
+
+// V5 smell detectors
+const INTERNAL_ID_LEAK_RE = /\b(?:mtr-[a-z0-9-]{4,}|dsp-[a-z0-9-]{4,}|session-(?:[0-9a-f]{6,}|(?=[a-z0-9-]*\d)[a-z0-9-]{4,}))\b/gi
+const FINANCIAL_CALC_FIGURE_RE = /(?:(?:¥|￥|\$|USD|RMB|CNY)\s*\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s*(?:万元|亿元|美元|人民币)|(?:毛利|毛利率|净利|净利率|营收|收入|利润|成本|费用|预算|合计|总计|总额|均价|单价|回报率|收益率|税率|税后|折现|NPV|IRR|ROI|EBITDA|CAGR)\s*[:：约为是]?\s*-?\d[\d,]*(?:\.\d+)?\s*%?|\b\d+(?:\.\d+)?\s*[+\-*/×÷]\s*\d+(?:\.\d+)?\s*=\s*-?\d[\d,]*(?:\.\d+)?)/i
+const FINANCE_TASK_HINT_RE = /财务|算账|核算|营收|毛利|净利|成本|预算|税|估值|并购|ROI|NPV|IRR|EBITDA|finance|calc|revenue|margin|profit|budget/i
+const MATTER_TITLE_SUFFIX_RE = /(?:\s*(?:方案|报告|计划|框架|分析|梳理|项目|事项|任务|总结|调研|评估|决策|准备|处理|草稿|清单|制度|流程|培训|plan|report|memo|task|matter|framework|analysis|draft))+$/giu
+const GENERIC_MATTER_STEMS = new Set(['readme', 'index', 'data', 'notes', 'summary', 'draft', 'memo', 'report', 'plan', 'file', 'files'])
 
 /** Redact tokens and API keys from any rendered diagnostic text. */
 export function redactDiagnosticText(text) {
@@ -82,6 +93,63 @@ function parseArgsObject(raw) {
   } catch {
     return {}
   }
+}
+
+/**
+ * Mirror `@deepseek-ai/dsh-llm`'s `assistantStreamFirstTokenTime` for `dsh-session-stats` alignment.
+ * @param {unknown} stream
+ * @returns {number | null}
+ */
+function streamFirstTokenTime(stream) {
+  if (!Array.isArray(stream)) return null
+  for (const record of stream) {
+    if (!record || typeof record !== 'object') continue
+    if (record.type === 'chunk') {
+      const chunk = record.chunk
+      if (!chunk || typeof chunk !== 'object') continue
+      const isDelta = (
+        ((chunk.type === 'text-delta' || chunk.type === 'reasoning-delta') && typeof chunk.text === 'string' && chunk.text !== '')
+        || (chunk.type === 'tool-call-delta' && ((typeof chunk.argumentsDelta === 'string' && chunk.argumentsDelta !== '') || chunk.name !== undefined))
+      )
+      if (isDelta && typeof record.time === 'number' && Number.isFinite(record.time) && record.time >= 0) {
+        return record.time
+      }
+      continue
+    }
+    if (record.type === 'tool-call-chunks' && record.name !== undefined && typeof record.time0 === 'number' && Number.isFinite(record.time0)) {
+      return record.time0
+    }
+    if (record.type === 'text-chunks' || record.type === 'reasoning-chunks' || record.type === 'tool-call-chunks') {
+      const fragments = record.type === 'tool-call-chunks' ? record.args : record.texts
+      if (!Array.isArray(fragments) || typeof record.time0 !== 'number' || !Number.isFinite(record.time0)) continue
+      let time = record.time0
+      for (let i = 0; i < fragments.length; i += 1) {
+        if (i > 0 && Array.isArray(record.dt) && typeof record.dt[i - 1] === 'number') {
+          time += record.dt[i - 1]
+        }
+        if (typeof fragments[i] === 'string' && fragments[i] !== '') return time
+      }
+    }
+  }
+  return null
+}
+
+/** Extract distinctive core phrase of a Matter title for Clean Handoff cross-matter leak matching. */
+function coreMatterTitle(title) {
+  const raw = String(title ?? '').trim()
+  if (raw === '') return ''
+  const stripped = raw.replace(MATTER_TITLE_SUFFIX_RE, '').trim()
+  return stripped.length >= 4 ? stripped : raw
+}
+
+/** Extract meaningful file stem tokens (>= 4 chars) from workspace-relative file paths. */
+function fileStemTokens(filePath) {
+  const base = String(filePath ?? '').split(/[/\\]/).pop() ?? ''
+  const stem = base.replace(/\.[a-z0-9]+$/i, '')
+  return stem
+    .split(/[-_.\s]+/)
+    .map(s => s.trim().toLowerCase())
+    .filter(s => s.length >= 4 && !GENERIC_MATTER_STEMS.has(s))
 }
 
 /** Parse plain JSONL text into session records (skipping empty or corrupt lines). */
@@ -180,15 +248,30 @@ export function readSessionLogFile(filePath) {
 }
 
 /**
- * Summarize one DSH session's event log into metrics, traces, commands, and V3 smells.
+ * Summarize one DSH session's event log into metrics, traces, commands, and V3 + V5 smells.
  * @param {readonly Record<string, any>[]} records
- * @param {{ ownOnly?: boolean, recent?: number, seatId?: string, seatDisplayName?: string, isPrimary?: boolean }} [options]
+ * @param {{
+ *   ownOnly?: boolean,
+ *   recent?: number,
+ *   seatId?: string,
+ *   seatDisplayName?: string,
+ *   isPrimary?: boolean,
+ *   isMatter?: boolean,
+ *   matterId?: string,
+ *   matterTitle?: string,
+ *   siblingMatters?: readonly { matterId?: string, title: string, sessionId?: string }[],
+ *   seatPresetsById?: ReadonlyMap<string, string>,
+ * }} [options]
  */
 export function summarizeCabinetSession(records, options = {}) {
   const ownOnly = options.ownOnly === true
   const recentLimit = Math.max(0, options.recent ?? 2)
   const headerRec = records.find(r => r?.type === 'session') ?? {}
   const header = headerRec.data ?? headerRec
+  const headerPreset = String(header.agentPreset ?? header.preset ?? '')
+  const delegationDepth = typeof header.delegationDepth === 'number' ? header.delegationDepth : 0
+  const isMatterSession = options.isMatter === true
+  const isPrimaryLobby = options.isPrimary === true && !isMatterSession && delegationDepth === 0
 
   let effective = records
   if (ownOnly) {
@@ -206,6 +289,10 @@ export function summarizeCabinetSession(records, options = {}) {
   let steps = 0
   let llmMs = 0
   let toolMs = 0
+  let ttftMs = 0
+  let ttftSteps = 0
+  let decodeMs = 0
+  let decodeTokens = 0
   let toolCalls = 0
   let toolErrors = 0
   let inTok = 0
@@ -217,7 +304,7 @@ export function summarizeCabinetSession(records, options = {}) {
   let driftHeaderCount = 0
   let lastReasoningEffort = null
 
-  /** @type {{ turn: unknown, step: unknown, startTime: number } | null} */
+  /** @type {{ turn: unknown, step: unknown, startTime: number, firstTokenTime: number | null } | null} */
   let openStep = null
   /** @type {Map<string, { time: number, name: string, args: Record<string, unknown> }>} */
   const pendingTools = new Map()
@@ -231,11 +318,18 @@ export function summarizeCabinetSession(records, options = {}) {
   const linkedSessionIds = new Set()
   const linkedDispatchIds = new Set()
   const recentAssistant = []
+  /** @type {Array<{ callId: string, turn: unknown, title: string, brief: string, contextFiles: string[], matterId?: string, sessionId?: string }>} */
+  const openMatterCalls = []
+  /** @type {Map<string, number>} */
+  const openMatterIdxByCallId = new Map()
   const smells = []
   const seenSmellKeys = new Set()
 
   let currentTurnHumanText = ''
   let currentTurnSawFileInput = false
+  let currentTurnSawCabinetCalc = false
+  let currentTurnSawDispatchResult = false
+  let currentTurnDispatchedSealed = false
   let sawIntentionalHighEffort = false
   let leakedMarkers = []
 
@@ -255,6 +349,27 @@ export function summarizeCabinetSession(records, options = {}) {
     smells.push({ code, severity, detail: redactDiagnosticText(detail) })
   }
 
+  const checkSiblingMatterLeak = (text, contextLabel) => {
+    if (!text || !Array.isArray(options.siblingMatters)) return
+    const lowerText = text.toLowerCase()
+    const selfTitleLower = (options.matterTitle ?? '').toLowerCase()
+    for (const sib of options.siblingMatters) {
+      if (!sib || (options.matterId !== undefined && sib.matterId === options.matterId)) continue
+      if (sib.sessionId !== undefined && sib.sessionId === String(header.id ?? header.sessionId ?? '')) continue
+      if (typeof sib.matterId === 'string' && sib.matterId !== '' && lowerText.includes(sib.matterId.toLowerCase())) {
+        addSmell('v5-clean-handoff-leak', 'error', `${contextLabel} referenced sibling matterId "${sib.matterId}"`)
+        continue
+      }
+      const sibTitle = String(sib.title ?? '').trim()
+      const sibCore = coreMatterTitle(sibTitle)
+      const candidates = [sibTitle, sibCore].filter(t => t.length >= 4 && !selfTitleLower.includes(t.toLowerCase()))
+      const hit = candidates.find(t => lowerText.includes(t.toLowerCase()))
+      if (hit !== undefined) {
+        addSmell('v5-clean-handoff-leak', 'error', `${contextLabel} leaked sibling matter "${sibTitle}" (matched "${hit}")`)
+      }
+    }
+  }
+
   for (const ev of effective) {
     if (!ev || typeof ev !== 'object') continue
     const t = toEpochMs(ev.time ?? ev.createdAt)
@@ -271,15 +386,19 @@ export function summarizeCabinetSession(records, options = {}) {
       if (reason === 'change' || (requestHeaderCount > 1 && reason !== 'resume')) {
         driftHeaderCount += 1
       }
-      // Real DSH v4 shape: `{ header: { config: { reasoningEffort } }, reason }`; keep flat fallbacks for compatibility
       const eff = data.header?.config?.reasoningEffort ?? data.config?.reasoningEffort ?? data.reasoningEffort
       if (typeof eff === 'string' && eff !== '') lastReasoningEffort = eff
+      if (isMatterSession && Array.isArray(data.header?.tools)) {
+        const hasNestedOpen = data.header.tools.some(tool => tool?.name === 'cabinet_open_matter')
+        if (hasNestedOpen) {
+          addSmell('v5-matter-nested-open', 'error', 'Dedicated Matter thread mounted `cabinet_open_matter` in request/header tools')
+        }
+      }
       scanLeakedMarkers(extractText(data.system ?? data.systemPrompt ?? ''))
       continue
     }
 
     if (type === 'system/message') {
-      // Real DSH v4 rendered system prompt event
       scanLeakedMarkers(extractText(data.message?.content ?? data.content ?? data))
       continue
     }
@@ -292,14 +411,28 @@ export function summarizeCabinetSession(records, options = {}) {
         // Track per human turn so casual Turn-1 greetings do not taint legitimate Turn-N deliverables
         currentTurnHumanText = text.trim()
         currentTurnSawFileInput = /\.(?:csv|xlsx|xls|pdf|docx|pptx|md|json|txt)\b|inbox\/|deliverables\//i.test(text)
-      } else if (sourceKind === 'cabinet-consult' && typeof source.dispatchId === 'string') {
-        linkedDispatchIds.add(source.dispatchId)
-      } else if (sourceKind === 'cabinet-dispatch-result' && Array.isArray(source.dispatchIds)) {
-        for (const id of source.dispatchIds) {
-          if (typeof id === 'string') linkedDispatchIds.add(id)
+        currentTurnSawCabinetCalc = false
+        currentTurnSawDispatchResult = false
+        currentTurnDispatchedSealed = false
+        if (isMatterSession) {
+          checkSiblingMatterLeak(text, 'Matter handoff/user prompt')
+        }
+      } else if (sourceKind === 'cabinet-consult') {
+        currentTurnSawCabinetCalc = false
+        currentTurnSawDispatchResult = false
+        currentTurnDispatchedSealed = false
+        if (typeof source.dispatchId === 'string') linkedDispatchIds.add(source.dispatchId)
+        if (isMatterSession) {
+          checkSiblingMatterLeak(text, 'Matter consult message')
+        }
+      } else if (sourceKind === 'cabinet-dispatch-result') {
+        currentTurnSawDispatchResult = true
+        if (Array.isArray(source.dispatchIds)) {
+          for (const id of source.dispatchIds) {
+            if (typeof id === 'string') linkedDispatchIds.add(id)
+          }
         }
       }
-      // Also check injected skill-catalog or agent-instructions notices for dev leaks
       if (sourceKind === 'skill-catalog' || sourceKind === 'agent-instructions') {
         scanLeakedMarkers(text)
       }
@@ -307,13 +440,31 @@ export function summarizeCabinetSession(records, options = {}) {
     }
 
     if (type === 'step/start') {
-      openStep = { turn: data.turn, step: data.step, startTime: t ?? -1 }
+      openStep = { turn: data.turn, step: data.step, startTime: t ?? -1, firstTokenTime: null }
+      continue
+    }
+
+    if (type === 'assistant/attempt') {
+      if (openStep !== null && openStep.turn === data.turn && openStep.step === data.step && openStep.firstTokenTime === null) {
+        const firstTok = streamFirstTokenTime(data.stream)
+        if (firstTok !== null) openStep.firstTokenTime = firstTok
+      }
       continue
     }
 
     if (type === 'assistant/message') {
       if (openStep !== null && openStep.turn === data.turn && openStep.step === data.step && t !== null && openStep.startTime >= 0) {
         llmMs += Math.max(0, t - openStep.startTime)
+        const firstToken = openStep.firstTokenTime ?? streamFirstTokenTime(data.stream)
+        if (firstToken !== null) {
+          ttftMs += Math.max(0, firstToken - openStep.startTime)
+          ttftSteps += 1
+          const outVal = data.usage?.outputTokens
+          if (typeof outVal === 'number' && Number.isFinite(outVal) && outVal >= 0) {
+            decodeMs += Math.max(0, t - firstToken)
+            decodeTokens += outVal
+          }
+        }
         openStep = null
       }
       const usage = data.usage ?? {}
@@ -329,9 +480,32 @@ export function summarizeCabinetSession(records, options = {}) {
       if (ctxSize > maxContext) maxContext = ctxSize
 
       const txt = extractText(data.message?.content ?? data.content).trim()
-      if (txt !== '' && recentLimit > 0) {
-        recentAssistant.push(redactDiagnosticText(txt.slice(0, 220)))
-        if (recentAssistant.length > recentLimit) recentAssistant.shift()
+      if (txt !== '') {
+        if (recentLimit > 0) {
+          recentAssistant.push(redactDiagnosticText(txt.slice(0, 220)))
+          if (recentAssistant.length > recentLimit) recentAssistant.shift()
+        }
+        // V5 smell: user-facing assistant reply exposes internal mtr-/dsp-/session- IDs
+        if ((isPrimaryLobby || isMatterSession || delegationDepth === 0) && header.origin !== 'subagent') {
+          const leakedIds = [...new Set([...txt.matchAll(INTERNAL_ID_LEAK_RE)].map(m => m[0]))]
+          if (leakedIds.length > 0) {
+            addSmell('v5-lobby-internal-id-leak', 'warn', `Assistant output exposed internal ID(s): ${leakedIds.join(', ')}`)
+          }
+        }
+        // V5 smell: financial numbers computed without `cabinet_calc`
+        if (headerPreset === 'cabinet-sealed' && !currentTurnSawCabinetCalc && FINANCIAL_CALC_FIGURE_RE.test(txt)) {
+          addSmell('v5-skipped-cabinet-calc', 'warn', 'Sealed advisor output financial figures without calling cabinet_calc in this turn')
+        } else if (
+          headerPreset === 'cabinet-general'
+          && currentTurnDispatchedSealed
+          && !currentTurnSawDispatchResult
+          && FINANCIAL_CALC_FIGURE_RE.test(txt)
+        ) {
+          addSmell('v5-skipped-cabinet-calc', 'warn', 'Coordinator estimated/wrote financial figures in acknowledgement before cabinet_calc specialist result arrived')
+        }
+        if (isMatterSession) {
+          checkSiblingMatterLeak(txt, 'Matter assistant message')
+        }
       }
       continue
     }
@@ -369,6 +543,34 @@ export function summarizeCabinetSession(records, options = {}) {
           addSmell('l0-overwrite-or-effort-miss', 'warn', `Casual short turn ("${currentTurnHumanText.slice(0, 30)}") wrote under deliverables/ without file inputs`)
         }
       }
+      if (name === 'cabinet_open_matter') {
+        if (isMatterSession) {
+          addSmell('v5-matter-nested-open', 'error', 'Dedicated Matter thread attempted nested `cabinet_open_matter` call')
+        }
+        const title = typeof args.title === 'string' ? args.title.trim() : ''
+        const brief = typeof args.brief === 'string' ? args.brief.trim() : ''
+        const contextFiles = Array.isArray(args.contextFiles)
+          ? args.contextFiles.filter(f => typeof f === 'string' && f.trim() !== '')
+          : []
+        const entry = { callId, turn: data.turn ?? turns, title, brief, contextFiles }
+        openMatterCalls.push(entry)
+        if (callId !== '') openMatterIdxByCallId.set(callId, openMatterCalls.length - 1)
+      }
+      if (name === 'cabinet_ask') {
+        const toSeat = typeof args.to === 'string' ? args.to.trim() : ''
+        const taskTitle = typeof args.title === 'string' ? args.title : ''
+        const taskBrief = typeof args.brief === 'string' ? args.brief : ''
+        if (isPrimaryLobby) {
+          addSmell('v5-lobby-cabinet-ask', 'warn', `Primary Lobby called cabinet_ask(to="${toSeat}") directly instead of isolating via cabinet_open_matter`)
+        }
+        if (isMatterSession && taskBrief) {
+          checkSiblingMatterLeak(taskBrief, `cabinet_ask(to="${toSeat}") brief`)
+        }
+        const targetPreset = options.seatPresetsById?.get(toSeat)
+        if (targetPreset === 'cabinet-sealed' || FINANCE_TASK_HINT_RE.test(`${taskTitle} ${taskBrief}`)) {
+          currentTurnDispatchedSealed = true
+        }
+      }
       continue
     }
 
@@ -382,6 +584,20 @@ export function summarizeCabinetSession(records, options = {}) {
         pendingTools.delete(callId)
         if (started !== undefined && t !== null && started.time > 0) {
           toolMs += Math.max(0, t - started.time)
+        }
+        if (started?.name === 'cabinet_calc' && !isError) {
+          currentTurnSawCabinetCalc = true
+        }
+        if (started?.name === 'cabinet_open_matter' && !isError) {
+          const txt = extractText(msg.content ?? data)
+          const sidMatch = /\bsessionId=([A-Za-z0-9_-]+)/.exec(txt)
+          const mtrMatch = /\bmatterId=([A-Za-z0-9_-]+)/.exec(txt)
+          if (sidMatch?.[1]) linkedSessionIds.add(sidMatch[1])
+          const idx = openMatterIdxByCallId.get(callId)
+          if (idx !== undefined && openMatterCalls[idx]) {
+            if (mtrMatch?.[1]) openMatterCalls[idx].matterId = mtrMatch[1]
+            if (sidMatch?.[1]) openMatterCalls[idx].sessionId = sidMatch[1]
+          }
         }
       }
       continue
@@ -466,11 +682,41 @@ export function summarizeCabinetSession(records, options = {}) {
           addSmell('dispatch-anomaly', 'warn', `Interrupted dispatch ${String(data.dispatchId ?? '')} survived restart`)
         }
       }
-      if (type === 'plugin:cabinet/effort-override' && options.isPrimary === true) {
+      if (type === 'plugin:cabinet/effort-override' && isPrimaryLobby) {
         if (data.reason === 'explicit_user_choice' || data.reason === 'model_off') {
           sawIntentionalHighEffort = true
         } else if (data.applied === false) {
           addSmell('l0-overwrite-or-effort-miss', 'warn', `Primary seat effort override did not apply (${String(data.reason ?? '')})`)
+        }
+      }
+    }
+  }
+
+  // Intra-session Clean Handoff cross-contamination check across sibling `cabinet_open_matter` calls
+  for (let i = 0; i < openMatterCalls.length; i += 1) {
+    const a = openMatterCalls[i]
+    const aTitleLower = a.title.toLowerCase()
+    const aBriefLower = a.brief.toLowerCase()
+    for (let j = 0; j < openMatterCalls.length; j += 1) {
+      if (i === j) continue
+      const b = openMatterCalls[j]
+      if (b.matterId && aBriefLower.includes(b.matterId.toLowerCase())) {
+        addSmell('v5-clean-handoff-leak', 'error', `cabinet_open_matter("${a.title}") brief leaked sibling matterId "${b.matterId}"`)
+      }
+      const bCore = coreMatterTitle(b.title)
+      const candidates = [b.title, bCore].filter(t => t.length >= 4 && !aTitleLower.includes(t.toLowerCase()))
+      const hit = candidates.find(t => aBriefLower.includes(t.toLowerCase()))
+      if (hit !== undefined) {
+        addSmell('v5-clean-handoff-leak', 'error', `cabinet_open_matter("${a.title}") brief contaminated by sibling matter "${b.title}" (matched "${hit}")`)
+      }
+      const bTitleTokens = new Set([b.title.toLowerCase(), bCore.toLowerCase(), ...b.title.toLowerCase().split(/\s+/)].filter(s => s.length >= 4))
+      for (const file of a.contextFiles) {
+        for (const stem of fileStemTokens(file)) {
+          const matchesB = [...bTitleTokens].some(tok => tok.includes(stem) || stem.includes(tok))
+          const matchesA = aTitleLower.includes(stem)
+          if (matchesB && !matchesA) {
+            addSmell('v5-clean-handoff-leak', 'error', `cabinet_open_matter("${a.title}") contextFiles included sibling file "${file}" belonging to "${b.title}"`)
+          }
         }
       }
     }
@@ -483,7 +729,7 @@ export function summarizeCabinetSession(records, options = {}) {
   if (leakedMarkers.length > 0) {
     addSmell('context-leak', 'error', `Dev repository instructions/skills leaked into session context: ${leakedMarkers.join(', ')}`)
   }
-  if (options.isPrimary === true && lastReasoningEffort === 'high' && !sawIntentionalHighEffort) {
+  if (isPrimaryLobby && lastReasoningEffort === 'high' && !sawIntentionalHighEffort) {
     addSmell('l0-overwrite-or-effort-miss', 'warn', 'Primary seat ran at reasoningEffort=high without explicit user choice or effort-override skip trace')
   }
   for (const app of approvals.values()) {
@@ -500,13 +746,16 @@ export function summarizeCabinetSession(records, options = {}) {
     session: {
       id: String(header.id ?? header.sessionId ?? ''),
       cwd: String(header.cwd ?? ''),
-      preset: String(header.agentPreset ?? header.preset ?? ''),
+      preset: headerPreset,
       createdAt: toEpochMs(header.createdAt),
       parentSession: header.parentSession ? String(header.parentSession) : '',
-      delegationDepth: typeof header.delegationDepth === 'number' ? header.delegationDepth : 0,
+      delegationDepth,
       ...(options.seatId !== undefined ? { seatId: options.seatId } : {}),
       ...(options.seatDisplayName !== undefined ? { seatDisplayName: options.seatDisplayName } : {}),
-      ...(options.isPrimary === true ? { isPrimary: true } : {}),
+      ...(isPrimaryLobby ? { isPrimary: true } : {}),
+      ...(isMatterSession ? { isMatter: true } : {}),
+      ...(options.matterId !== undefined ? { matterId: options.matterId } : {}),
+      ...(options.matterTitle !== undefined ? { matterTitle: options.matterTitle } : {}),
     },
     totalEvents: effective.length,
     turns,
@@ -515,6 +764,10 @@ export function summarizeCabinetSession(records, options = {}) {
       steps,
       llmMs,
       toolMs,
+      ttftMs,
+      ttftSteps,
+      decodeMs,
+      decodeTokens,
       toolCalls,
       toolErrors,
       inTok,
@@ -529,6 +782,7 @@ export function summarizeCabinetSession(records, options = {}) {
     commands,
     approvals: [...approvals.values()],
     pluginTraces,
+    openMatterCalls,
     linkedSessionIds: [...linkedSessionIds],
     linkedDispatchIds: [...linkedDispatchIds],
     recentAssistant,
@@ -537,12 +791,14 @@ export function summarizeCabinetSession(records, options = {}) {
 }
 
 /**
- * Reconstruct the V3 multi-seat federated diagnostic report across primary + specialist roots + subagents.
+ * Reconstruct the V3 + V5 multi-seat federated diagnostic report across primary + specialist roots +
+ * dedicated Matter threads (`matters.json`) + spawned/forked subagents.
  * @param {{
  *   rootSessionId: string,
  *   sessionsById: Map<string, readonly Record<string, any>[]>,
  *   manifest?: { seats?: readonly { id: string, displayName: string, preset: string, primary?: boolean, currentSessionId?: string }[] },
  *   dispatches?: readonly Record<string, any>[],
+ *   matters?: readonly Record<string, any>[],
  *   hostLogs?: readonly { ts?: string, level?: string, name?: string, message?: string }[],
  *   ifcAudit?: readonly Record<string, any>[],
  * }} input
@@ -552,17 +808,56 @@ export function summarizeCabinetFederation({
   sessionsById,
   manifest,
   dispatches = [],
+  matters = [],
   hostLogs = [],
   ifcAudit = [],
 }) {
   const seats = manifest?.seats ?? []
   const seatBySid = new Map()
+  const seatById = new Map()
+  const seatPresetsById = new Map()
   for (const s of seats) {
+    seatById.set(s.id, s)
+    seatPresetsById.set(s.id, s.preset)
     if (typeof s.currentSessionId === 'string' && s.currentSessionId !== '') {
       seatBySid.set(s.currentSessionId, s)
     }
   }
   const primarySeat = seats.find(s => s.primary === true) ?? seats[0]
+
+  // V5 Matter indexes + subagent seat bindings
+  const mattersBySessionId = new Map()
+  const mattersByOrigin = new Map()
+  const subagentSeatByChildId = new Map()
+  for (const m of matters) {
+    if (!m || typeof m !== 'object') continue
+    if (typeof m.sessionId === 'string' && m.sessionId !== '') {
+      mattersBySessionId.set(m.sessionId, m)
+    }
+    if (typeof m.originSessionId === 'string' && m.originSessionId !== '') {
+      const list = mattersByOrigin.get(m.originSessionId) ?? []
+      list.push(m)
+      mattersByOrigin.set(m.originSessionId, list)
+    }
+    if (m.specialistChildren && typeof m.specialistChildren === 'object') {
+      for (const [seatId, childSid] of Object.entries(m.specialistChildren)) {
+        if (typeof childSid === 'string' && childSid !== '') {
+          subagentSeatByChildId.set(childSid, { seatId, matterId: m.matterId, matterTitle: m.title })
+        }
+      }
+    }
+  }
+  for (const d of dispatches) {
+    if (typeof d?.childSessionId === 'string' && d.childSessionId !== '' && typeof d?.toSeatId === 'string') {
+      if (!subagentSeatByChildId.has(d.childSessionId)) {
+        subagentSeatByChildId.set(d.childSessionId, { seatId: d.toSeatId, matterId: d.matterId })
+      }
+    }
+  }
+
+  const siblingMatters = matters
+    .filter(m => m && typeof m.title === 'string' && m.title.trim() !== '')
+    .map(m => ({ matterId: m.matterId, title: m.title, sessionId: m.sessionId }))
 
   // Build parent -> children map from available sessions in the same workspace bucket
   const childrenByParent = new Map()
@@ -576,7 +871,7 @@ export function summarizeCabinetFederation({
     }
   }
 
-  // BFS discovery: root -> subagent descendants + linked specialist sessions via traces & dispatches
+  // BFS discovery: root -> subagent descendants + linked specialist roots + V5 Matters & specialist children
   const orderedIds = []
   const visited = new Set()
   const summariesById = new Map()
@@ -588,14 +883,23 @@ export function summarizeCabinetFederation({
     visited.add(item.sid)
     orderedIds.push(item.sid)
 
-    const seat = seatBySid.get(item.sid)
+    const matter = mattersBySessionId.get(item.sid)
+    const subBinding = subagentSeatByChildId.get(item.sid)
+    const seat = seatBySid.get(item.sid) ?? (subBinding ? seatById.get(subBinding.seatId) : undefined)
+    const isMatter = matter !== undefined
+    const isPrimary = !isMatter && subBinding === undefined && seat !== undefined && primarySeat?.id === seat.id
+
     const summary = summarizeCabinetSession(sessionsById.get(item.sid) ?? [], {
       ownOnly: item.ownOnly,
       ...(seat !== undefined ? {
         seatId: seat.id,
         seatDisplayName: seat.displayName,
-        isPrimary: primarySeat?.id === seat.id,
-      } : {}),
+      } : subBinding ? { seatId: subBinding.seatId } : {}),
+      isPrimary,
+      isMatter,
+      ...(matter !== undefined ? { matterId: matter.matterId, matterTitle: matter.title } : subBinding?.matterId ? { matterId: subBinding.matterId } : {}),
+      siblingMatters,
+      seatPresetsById,
     })
     summariesById.set(item.sid, summary)
 
@@ -603,16 +907,34 @@ export function summarizeCabinetFederation({
     for (const childId of childrenByParent.get(item.sid) ?? []) {
       if (!visited.has(childId)) queue.push({ sid: childId, ownOnly: true })
     }
-    // 2. Specialist root sessions linked by plugin:cabinet/dispatch traces
+    // 2. Specialist / Matter sessions linked by traces & cabinet_open_matter tool results
     for (const linkedSid of summary.linkedSessionIds) {
       if (!visited.has(linkedSid) && sessionsById.has(linkedSid)) {
         queue.push({ sid: linkedSid, ownOnly: false })
       }
     }
-    // 3. Specialist root sessions linked by dispatches.json
+    // 3. V5 Matters opened from this session
+    for (const m of mattersByOrigin.get(item.sid) ?? []) {
+      if (typeof m.sessionId === 'string' && !visited.has(m.sessionId) && sessionsById.has(m.sessionId)) {
+        queue.push({ sid: m.sessionId, ownOnly: false })
+      }
+    }
+    // 4. V5 specialistChildren bound to this Matter
+    if (matter?.specialistChildren && typeof matter.specialistChildren === 'object') {
+      for (const childSid of Object.values(matter.specialistChildren)) {
+        if (typeof childSid === 'string' && !visited.has(childSid) && sessionsById.has(childSid)) {
+          queue.push({ sid: childSid, ownOnly: false })
+        }
+      }
+    }
+    // 5. Specialist sessions linked by dispatches.json
     for (const d of dispatches) {
-      if (d?.fromSessionId === item.sid && typeof d.toSessionId === 'string' && !visited.has(d.toSessionId) && sessionsById.has(d.toSessionId)) {
-        queue.push({ sid: d.toSessionId, ownOnly: false })
+      const fromMatches = d?.fromSessionId === item.sid || (matter !== undefined && d?.matterId === matter.matterId)
+      if (!fromMatches) continue
+      for (const targetSid of [d.toSessionId, d.childSessionId]) {
+        if (typeof targetSid === 'string' && !visited.has(targetSid) && sessionsById.has(targetSid)) {
+          queue.push({ sid: targetSid, ownOnly: false })
+        }
       }
     }
   }
@@ -622,10 +944,15 @@ export function summarizeCabinetFederation({
   let lastEventAt = null
   const totals = {
     sessions: orderedIds.length,
+    matters: 0,
     turns: 0,
     steps: 0,
     llmMs: 0,
     toolMs: 0,
+    ttftMs: 0,
+    ttftSteps: 0,
+    decodeMs: 0,
+    decodeTokens: 0,
     wallClockMs: 0,
     toolCalls: 0,
     toolErrors: 0,
@@ -649,6 +976,10 @@ export function summarizeCabinetFederation({
     totals.steps += s.stats.steps
     totals.llmMs += s.stats.llmMs
     totals.toolMs += s.stats.toolMs
+    totals.ttftMs += s.stats.ttftMs
+    totals.ttftSteps += s.stats.ttftSteps
+    totals.decodeMs += s.stats.decodeMs
+    totals.decodeTokens += s.stats.decodeTokens
     totals.toolCalls += s.stats.toolCalls
     totals.toolErrors += s.stats.toolErrors
     totals.inTok += s.stats.inTok
@@ -662,7 +993,7 @@ export function summarizeCabinetFederation({
     if (s.timeWindow.lastEventAt !== null && (lastEventAt === null || s.timeWindow.lastEventAt > lastEventAt)) {
       lastEventAt = s.timeWindow.lastEventAt
     }
-    const label = s.session.seatId ?? s.session.id
+    const label = s.session.seatId ?? (s.session.matterId ? `matter:${s.session.matterId}` : s.session.id)
     for (const sm of s.smells) allSmells.push({ sessionId: sid, seatId: label, ...sm })
     for (const cmd of s.commands) allCommands.push({ sessionId: sid, seatId: label, ...cmd })
     for (const tr of s.pluginTraces) allPluginTraces.push({ sessionId: sid, seatId: label, ...tr })
@@ -672,9 +1003,15 @@ export function summarizeCabinetFederation({
   totals.cacheHitRate = totalInput > 0 ? Number(((totals.cacheRead / totalInput) * 100).toFixed(1)) : 0
   totals.wallClockMs = firstEventAt !== null && lastEventAt !== null ? Math.max(0, lastEventAt - firstEventAt) : 0
 
+  // Correlate V5 Matters belonging to any session in this federation
+  const relevantMatters = matters.filter(
+    m => m && (visited.has(m.originSessionId) || visited.has(m.sessionId)),
+  )
+  totals.matters = relevantMatters.length
+
   // Correlate dispatches belonging to any session in this federation
   const relevantDispatches = dispatches.filter(
-    d => visited.has(d?.fromSessionId) || visited.has(d?.toSessionId),
+    d => visited.has(d?.fromSessionId) || visited.has(d?.toSessionId) || visited.has(d?.childSessionId),
   )
   for (const d of relevantDispatches) {
     if (d?.status === 'interrupted') {
@@ -717,6 +1054,7 @@ export function summarizeCabinetFederation({
     timeWindow: { firstEventAt, lastEventAt, wallClockMs: totals.wallClockMs },
     totals,
     sessions,
+    matters: relevantMatters,
     dispatches: relevantDispatches,
     commands: allCommands,
     pluginTraces: allPluginTraces,
@@ -734,13 +1072,16 @@ export function formatDiagnosisText(report) {
     const t = report.totals
     lines.push(`=== Cabinet Federated Diagnosis (root=${report.rootSessionId}) ===`)
     lines.push(
-      `TOTAL: sessions=${t.sessions} turns=${t.turns} steps=${t.steps} tools=${t.toolCalls} (err=${t.toolErrors}) `
-      + `llmMs=${t.llmMs} toolMs=${t.toolMs} wallMs=${t.wallClockMs} `
+      `TOTAL: sessions=${t.sessions} matters=${t.matters ?? 0} turns=${t.turns} steps=${t.steps} tools=${t.toolCalls} (err=${t.toolErrors}) `
+      + `llmMs=${t.llmMs} toolMs=${t.toolMs} ttftMs=${t.ttftMs ?? 0} wallMs=${t.wallClockMs} `
       + `inTok=${t.inTok} outTok=${t.outTok} cacheRead=${t.cacheRead} cacheHit=${t.cacheHitRate}% maxCtx=${t.maxContext}`,
     )
     lines.push('--- Per-Seat / Session Breakdown ---')
     for (const s of report.sessions) {
-      const label = s.session.seatId ? `${s.session.seatId} (${s.session.seatDisplayName ?? ''})` : s.session.id
+      const baseLabel = s.session.seatId ? `${s.session.seatId} (${s.session.seatDisplayName ?? ''})` : s.session.id
+      const label = s.session.isMatter
+        ? `matter:${s.session.matterId ?? s.session.id} "${s.session.matterTitle ?? ''}"`
+        : (s.session.matterId ? `${baseLabel} [${s.session.matterId}]` : baseLabel)
       const st = s.stats
       lines.push(
         `- ${label} [${s.session.preset || 'unknown'}] sid=${s.session.id}: `
@@ -749,10 +1090,19 @@ export function formatDiagnosisText(report) {
         + (st.reasoningEffort ? ` effort=${st.reasoningEffort}` : ''),
       )
     }
+    const matters = report.matters ?? []
+    if (matters.length > 0) {
+      lines.push(`--- Matters (${matters.length}) ---`)
+      for (const m of matters) {
+        const childCount = m.specialistChildren ? Object.keys(m.specialistChildren).length : 0
+        const dlvCount = Array.isArray(m.deliverableDirs) ? m.deliverableDirs.length : 0
+        lines.push(`- [${m.status}] ${m.matterId} "${m.title}" sid=${m.sessionId} children=${childCount} deliverables=${dlvCount}`)
+      }
+    }
     if (report.dispatches.length > 0) {
       lines.push(`--- Dispatches (${report.dispatches.length}) ---`)
       for (const d of report.dispatches) {
-        lines.push(`- [${d.status}] ${d.dispatchId} ${d.fromSeatId}->${d.toSeatId} "${d.title}"${d.reason ? ` (${d.reason})` : ''}`)
+        lines.push(`- [${d.status}] ${d.dispatchId} ${d.fromSeatId}->${d.toSeatId} "${d.title}"${d.matterId ? ` matter=${d.matterId}` : ''}${d.reason ? ` (${d.reason})` : ''}`)
       }
     }
   } else {
@@ -761,7 +1111,7 @@ export function formatDiagnosisText(report) {
     lines.push(`=== Cabinet Session Diagnosis (${s.session.id}) ===`)
     lines.push(
       `preset=${s.session.preset || 'unknown'} turns=${s.turns} steps=${st.steps} tools=${st.toolCalls} (err=${st.toolErrors}) `
-      + `llmMs=${st.llmMs} toolMs=${st.toolMs} wallMs=${s.timeWindow.wallClockMs} `
+      + `llmMs=${st.llmMs} toolMs=${st.toolMs} ttftMs=${st.ttftMs ?? 0} wallMs=${s.timeWindow.wallClockMs} `
       + `inTok=${st.inTok} outTok=${st.outTok} cacheRead=${st.cacheRead} cacheHit=${st.cacheHitRate}% maxCtx=${st.maxContext} hdrs=${st.requestHeaderCount}`,
     )
   }

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { constants as zlibConstants, zstdCompressSync } from 'node:zlib'
+import { KNOWN_SESSION_EVENT_TYPES } from '@deepseek-ai/dsh-session'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   formatDiagnosisText,
@@ -226,5 +227,267 @@ describe('Offline multi-seat diagnosis & incident reconstruction (O3)', () => {
     const recovered = readSessionLogFile(corruptPath)
     expect(recovered.length).toBe(2)
     expect(recovered[0]?.id).toBe('sess-long')
+  })
+
+  it('reconstructs V5 matters.json topology, aligns dsh-session-stats TTFT/decode metrics, and reports 0 smells on clean multi-matter runs (AC-02)', () => {
+    expect(KNOWN_SESSION_EVENT_TYPES.has('assistant/attempt')).toBe(true)
+    expect(KNOWN_SESSION_EVENT_TYPES.has('request/header')).toBe(true)
+
+    const lobbyEvents = [
+      { type: 'session', version: 4, id: 'sess-lobby', cwd: '/desk', agentPreset: 'cabinet-general', createdAt: 10_000 },
+      { type: 'request/header', time: 10_010, data: { header: { config: { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'low' }, tools: [{ name: 'cabinet_open_matter' }, { name: 'cabinet_ask' }] }, reason: 'initial' } },
+      { type: 'user/message', time: 10_020, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '帮我安排周末家庭聚会和Q4财务核算两件事' }] } },
+      { type: 'step/start', time: 10_030, data: { turn: 1, step: 1 } },
+      {
+        type: 'tool/call',
+        time: 10_100,
+        data: {
+          callId: 'open-party',
+          name: 'cabinet_open_matter',
+          arguments: JSON.stringify({ title: '家庭 Party 方案', brief: '策划周末 10 人家庭聚会菜单、采购清单与现场流程。', initialSeat: 'research' }),
+        },
+      },
+      {
+        type: 'tool/call',
+        time: 10_110,
+        data: {
+          callId: 'open-fin',
+          name: 'cabinet_open_matter',
+          arguments: JSON.stringify({ title: 'Q4 财务核算分析', brief: '核算 Q4 营业收入、成本明细与毛利率。', initialSeat: 'finance' }),
+        },
+      },
+      { type: 'tool/result', time: 10_150, data: { message: { source: { callId: 'open-party' }, isError: false, content: [{ type: 'text', text: '[cabinet_open_matter ok | matterId=mtr-party111 | sessionId=sess-mtr-party | title=家庭 Party 方案]' }] } } },
+      { type: 'tool/result', time: 10_160, data: { message: { source: { callId: 'open-fin' }, isError: false, content: [{ type: 'text', text: '[cabinet_open_matter ok | matterId=mtr-fin222 | sessionId=sess-mtr-fin | title=Q4 财务核算分析]' }] } } },
+      {
+        type: 'assistant/message',
+        time: 10_530,
+        data: {
+          turn: 1,
+          step: 1,
+          usage: { inputTokens: 800, outputTokens: 120, cacheReadTokens: 1200 },
+          stream: [{ type: 'chunk', time: 10_130, chunk: { type: 'text-delta', text: '已开启' } }],
+          message: { content: [{ type: 'text', text: '已为您分别开启「家庭 Party 方案」与「Q4 财务核算分析」两个独立专事会话，详情请点击下方专事卡片（session-based isolation）。' }] },
+        },
+      },
+      { type: 'step/end', time: 10_540, data: { turn: 1, step: 1 } },
+      { type: 'plugin:cabinet/effort-override', ignorable: true, seq: 9, time: 10_015, data: { applied: true, seatId: 'alpha', from: 'high', to: 'low', reason: 'primary_default_low' } },
+    ]
+
+    const partyMatterEvents = [
+      { type: 'session', version: 4, id: 'sess-mtr-party', cwd: '/desk', agentPreset: 'cabinet-general', createdAt: 10_200 },
+      { type: 'request/header', time: 10_210, data: { header: { config: { reasoningEffort: 'low' }, tools: [{ name: 'cabinet_ask' }] }, reason: 'initial' } },
+      { type: 'user/message', time: 10_220, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '【独立专事 · 家庭 Party 方案】\n\n事项简报：\n策划周末 10 人家庭聚会菜单。' }] } },
+      { type: 'step/start', time: 10_230, data: { turn: 1, step: 1 } },
+      { type: 'tool/call', time: 10_250, data: { callId: 'ask-res', name: 'cabinet_ask', arguments: JSON.stringify({ to: 'research', title: '聚会菜单调研', brief: '整理 10 人家庭聚会菜谱与采购清单' }) } },
+      { type: 'tool/result', time: 10_260, data: { message: { source: { callId: 'ask-res' }, isError: false } } },
+      { type: 'assistant/message', time: 10_330, data: { turn: 1, step: 1, usage: { inputTokens: 300, outputTokens: 60 }, message: { content: [{ type: 'text', text: '已转交情报外联组在后台调研菜单。' }] } } },
+      { type: 'step/end', time: 10_340, data: { turn: 1, step: 1 } },
+    ]
+
+    const finMatterEvents = [
+      { type: 'session', version: 4, id: 'sess-mtr-fin', cwd: '/desk', agentPreset: 'cabinet-general', createdAt: 10_210 },
+      { type: 'request/header', time: 10_215, data: { header: { config: { reasoningEffort: 'low' }, tools: [{ name: 'cabinet_ask' }] }, reason: 'initial' } },
+      { type: 'user/message', time: 10_225, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '【独立专事 · Q4 财务核算分析】\n\n事项简报：\n核算 Q4 营业收入与毛利率。' }] } },
+      { type: 'step/start', time: 10_235, data: { turn: 1, step: 1 } },
+      { type: 'tool/call', time: 10_255, data: { callId: 'ask-fin', name: 'cabinet_ask', arguments: JSON.stringify({ to: 'finance', title: 'Q4 财务核算', brief: '用 cabinet_calc 核算 Q4 营收与毛利' }) } },
+      { type: 'tool/result', time: 10_265, data: { message: { source: { callId: 'ask-fin' }, isError: false } } },
+      { type: 'assistant/message', time: 10_345, data: { turn: 1, step: 1, usage: { inputTokens: 320, outputTokens: 50 }, message: { content: [{ type: 'text', text: '已派发财务核算专席处理，完成后将自动回传结果。' }] } } },
+      { type: 'step/end', time: 10_355, data: { turn: 1, step: 1 } },
+    ]
+
+    const researchChildEvents = [
+      { type: 'session', version: 4, id: 'sess-child-res', cwd: '/desk', agentPreset: 'cabinet-external', origin: 'subagent', delegationDepth: 1, createdAt: 10_300 },
+      { type: 'step/start', time: 10_310, data: { turn: 1, step: 1 } },
+      { type: 'assistant/message', time: 10_410, data: { turn: 1, step: 1, usage: { inputTokens: 200, outputTokens: 80 }, message: { content: [{ type: 'text', text: '推荐西班牙 Tapas 与自助水果茶清单。' }] } } },
+      { type: 'step/end', time: 10_420, data: { turn: 1, step: 1 } },
+    ]
+
+    const financeChildEvents = [
+      { type: 'session', version: 4, id: 'sess-child-fin', cwd: '/desk', agentPreset: 'cabinet-sealed', origin: 'subagent', delegationDepth: 1, createdAt: 10_310 },
+      { type: 'step/start', time: 10_320, data: { turn: 1, step: 1 } },
+      { type: 'tool/call', time: 10_350, data: { callId: 'calc-1', name: 'cabinet_calc', arguments: '{"code":"return { revenue: 120000, margin: 42.5 }"}' } },
+      { type: 'tool/result', time: 10_380, data: { message: { source: { callId: 'calc-1' }, isError: false } } },
+      {
+        type: 'assistant/attempt',
+        time: 10_390,
+        data: { turn: 1, step: 1, stream: [{ type: 'chunk', time: 10_390, chunk: { type: 'text-delta', text: '经' } }] },
+      },
+      {
+        type: 'assistant/message',
+        time: 10_490,
+        data: {
+          turn: 1,
+          step: 1,
+          usage: { inputTokens: 250, outputTokens: 90 },
+          message: { content: [{ type: 'text', text: '经 cabinet_calc 核验：Q4 总营收 ¥120,000，毛利率 42.5%。' }] },
+        },
+      },
+      { type: 'step/end', time: 10_500, data: { turn: 1, step: 1 } },
+    ]
+
+    const report = summarizeCabinetFederation({
+      rootSessionId: 'sess-lobby',
+      sessionsById: new Map<string, readonly Record<string, unknown>[]>([
+        ['sess-lobby', lobbyEvents],
+        ['sess-mtr-party', partyMatterEvents],
+        ['sess-mtr-fin', finMatterEvents],
+        ['sess-child-res', researchChildEvents],
+        ['sess-child-fin', financeChildEvents],
+      ]),
+      manifest: {
+        seats: [
+          { id: 'alpha', displayName: '幕僚长', preset: 'cabinet-general', primary: true, currentSessionId: 'sess-lobby' },
+          { id: 'research', displayName: '情报官', preset: 'cabinet-external' },
+          { id: 'finance', displayName: '财务官', preset: 'cabinet-sealed' },
+        ],
+      },
+      matters: [
+        {
+          matterId: 'mtr-party111',
+          title: '家庭 Party 方案',
+          originSessionId: 'sess-lobby',
+          sessionId: 'sess-mtr-party',
+          status: 'done',
+          createdAt: '2026-11-29T00:00:00Z',
+          updatedAt: '2026-11-29T00:01:00Z',
+          linkedDispatchIds: ['dsp-res-1'],
+          deliverableDirs: ['deliverables/party'],
+          specialistChildren: { research: 'sess-child-res' },
+        },
+        {
+          matterId: 'mtr-fin222',
+          title: 'Q4 财务核算分析',
+          originSessionId: 'sess-lobby',
+          sessionId: 'sess-mtr-fin',
+          status: 'done',
+          createdAt: '2026-11-29T00:00:00Z',
+          updatedAt: '2026-11-29T00:01:00Z',
+          linkedDispatchIds: ['dsp-fin-1'],
+          deliverableDirs: ['deliverables/q4-fin'],
+          specialistChildren: { finance: 'sess-child-fin' },
+        },
+      ],
+      dispatches: [
+        { dispatchId: 'dsp-res-1', fromSeatId: 'alpha', fromSessionId: 'sess-mtr-party', toSeatId: 'research', toSessionId: 'sess-child-res', childSessionId: 'sess-child-res', matterId: 'mtr-party111', title: '聚会菜单', status: 'done' },
+        { dispatchId: 'dsp-fin-1', fromSeatId: 'alpha', fromSessionId: 'sess-mtr-fin', toSeatId: 'finance', toSessionId: 'sess-child-fin', childSessionId: 'sess-child-fin', matterId: 'mtr-fin222', title: 'Q4核算', status: 'done' },
+      ],
+    })
+
+    expect(report.totals.sessions).toBe(5)
+    expect(report.totals.matters).toBe(2)
+    expect(report.matters).toHaveLength(2)
+    expect(report.totals.ttftSteps).toBe(2)
+    expect(report.totals.ttftMs).toBe(170)
+    expect(report.totals.decodeMs).toBe(500)
+    expect(report.totals.decodeTokens).toBe(210)
+    expect(report.smells).toEqual([])
+
+    const text = formatDiagnosisText(report)
+    expect(text).toContain('matters=2')
+    expect(text).toContain('--- Matters (2) ---')
+    expect(text).toContain('mtr-party111')
+    expect(text).toContain('mtr-fin222')
+  })
+
+  it('catches all 5 V5 trajectory smells with zero missed detections (AC-02)', () => {
+    const dirtyLobby = [
+      { type: 'session', version: 4, id: 'sess-lobby', cwd: '/desk', agentPreset: 'cabinet-general', createdAt: 1000 },
+      { type: 'request/header', time: 1010, data: { header: { config: { reasoningEffort: 'low' } }, reason: 'initial' } },
+      { type: 'plugin:cabinet/effort-override', ignorable: true, seq: 2, time: 1012, data: { applied: true, seatId: 'alpha', to: 'low', reason: 'primary_default_low' } },
+      { type: 'user/message', time: 1020, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '处理聚会、收购并立刻算一下毛利' }] } },
+      { type: 'step/start', time: 1030, data: { turn: 1, step: 1 } },
+      // Smell 1 (Clean Handoff leak): Party brief leaks sibling title "收购决策框架"
+      {
+        type: 'tool/call',
+        time: 1040,
+        data: {
+          callId: 'o1',
+          name: 'cabinet_open_matter',
+          arguments: JSON.stringify({ title: '家庭 Party 方案', brief: '策划家庭聚会，顺便附上收购决策框架预算', contextFiles: ['inbox/ma-acquisition-notes.md'] }),
+        },
+      },
+      {
+        type: 'tool/call',
+        time: 1050,
+        data: {
+          callId: 'o2',
+          name: 'cabinet_open_matter',
+          arguments: JSON.stringify({ title: '收购决策框架', brief: '搭建收购估值框架' }),
+        },
+      },
+      // Smell 3 (Lobby direct cabinet_ask) + Smell 4 (Coordinator guesses finance numbers before calc result)
+      {
+        type: 'tool/call',
+        time: 1060,
+        data: {
+          callId: 'a1',
+          name: 'cabinet_ask',
+          arguments: JSON.stringify({ to: 'finance', title: 'Q4 毛利核算', brief: '计算 Q4 营收与毛利' }),
+        },
+      },
+      { type: 'tool/result', time: 1070, data: { message: { source: { callId: 'o1' }, isError: false, content: [{ type: 'text', text: '[cabinet_open_matter ok | matterId=mtr-p1 | sessionId=sess-mtr-dirty]' }] } } },
+      { type: 'tool/result', time: 1080, data: { message: { source: { callId: 'o2' }, isError: false, content: [{ type: 'text', text: '[cabinet_open_matter ok | matterId=mtr-m2 | sessionId=sess-mtr-clean]' }] } } },
+      { type: 'tool/result', time: 1090, data: { message: { source: { callId: 'a1' }, isError: false } } },
+      // Smell 2 (Lobby exposes mtr-/dsp-/session- IDs) + Smell 4 (estimates ¥120,000 before specialist result)
+      {
+        type: 'assistant/message',
+        time: 1200,
+        data: {
+          turn: 1,
+          step: 1,
+          usage: { inputTokens: 500, outputTokens: 100 },
+          message: { content: [{ type: 'text', text: '已创建 mtr-p1234（派单 dsp-abcd9999，会话 session-deadbeef），预估总营收 ¥120,000，毛利率 40%。' }] },
+        },
+      },
+      { type: 'step/end', time: 1210, data: { turn: 1, step: 1 } },
+    ]
+
+    // Smell 5 (Matter thread mounts and attempts nested `cabinet_open_matter`)
+    const nestedMatter = [
+      { type: 'session', version: 4, id: 'sess-mtr-dirty', cwd: '/desk', agentPreset: 'cabinet-general', createdAt: 2000 },
+      { type: 'request/header', time: 2010, data: { header: { config: { reasoningEffort: 'low' }, tools: [{ name: 'cabinet_open_matter' }, { name: 'cabinet_ask' }] }, reason: 'initial' } },
+      { type: 'step/start', time: 2020, data: { turn: 1, step: 1 } },
+      { type: 'tool/call', time: 2030, data: { callId: 'nest-1', name: 'cabinet_open_matter', arguments: '{"title":"子事项","brief":"嵌套开事项"}' } },
+      { type: 'tool/result', time: 2040, data: { message: { source: { callId: 'nest-1' }, isError: true } } },
+      { type: 'step/end', time: 2050, data: { turn: 1, step: 1 } },
+    ]
+
+    // Smell 4 (Direct sealed session skipping cabinet_calc)
+    const sealedNoCalc = [
+      { type: 'session', version: 4, id: 'sess-sealed-nocalc', cwd: '/desk', agentPreset: 'cabinet-sealed', createdAt: 3000 },
+      { type: 'user/message', time: 3010, data: { source: { kind: 'cabinet-consult', dispatchId: 'dsp-fin' }, content: [{ type: 'text', text: '算一下 100+200 营收和毛利率' }] } },
+      { type: 'step/start', time: 3020, data: { turn: 1, step: 1 } },
+      { type: 'assistant/message', time: 3100, data: { turn: 1, step: 1, usage: { inputTokens: 100, outputTokens: 40 }, message: { content: [{ type: 'text', text: '营业收入 ¥300,000，净利润 ¥85,000。' }] } } },
+      { type: 'step/end', time: 3110, data: { turn: 1, step: 1 } },
+    ]
+
+    const report = summarizeCabinetFederation({
+      rootSessionId: 'sess-lobby',
+      sessionsById: new Map<string, readonly Record<string, unknown>[]>([
+        ['sess-lobby', dirtyLobby],
+        ['sess-mtr-dirty', nestedMatter],
+        ['sess-sealed-nocalc', sealedNoCalc],
+      ]),
+      manifest: {
+        seats: [
+          { id: 'alpha', displayName: '幕僚长', preset: 'cabinet-general', primary: true, currentSessionId: 'sess-lobby' },
+          { id: 'finance', displayName: '财务官', preset: 'cabinet-sealed' },
+        ],
+      },
+      matters: [
+        { matterId: 'mtr-p1', title: '家庭 Party 方案', originSessionId: 'sess-lobby', sessionId: 'sess-mtr-dirty', status: 'active', createdAt: '2026-11-29T00:00:00Z', updatedAt: '2026-11-29T00:00:00Z', linkedDispatchIds: [], deliverableDirs: [], specialistChildren: { finance: 'sess-sealed-nocalc' } },
+        { matterId: 'mtr-m2', title: '收购决策框架', originSessionId: 'sess-lobby', sessionId: 'sess-mtr-clean', status: 'active', createdAt: '2026-11-29T00:00:00Z', updatedAt: '2026-11-29T00:00:00Z', linkedDispatchIds: [], deliverableDirs: [] },
+      ],
+    })
+
+    const codes = new Set(report.smells.map(s => s.code))
+    expect(codes.has('v5-clean-handoff-leak')).toBe(true)
+    expect(codes.has('v5-lobby-internal-id-leak')).toBe(true)
+    expect(codes.has('v5-lobby-cabinet-ask')).toBe(true)
+    expect(codes.has('v5-skipped-cabinet-calc')).toBe(true)
+    expect(codes.has('v5-matter-nested-open')).toBe(true)
+
+    const sealedOnly = summarizeCabinetSession(sealedNoCalc, { seatId: 'finance', isPrimary: false })
+    expect(sealedOnly.smells.some(s => s.code === 'v5-skipped-cabinet-calc')).toBe(true)
   })
 })

@@ -113,7 +113,7 @@ export default defineConfig({
       'tests/fixtures/**',
       'tests/helpers/**',
     ],
-    setupFiles: ['checks/test/preload.mjs'],
+    setupFiles: [fileURLToPath(new URL('checks/test/preload.mjs', repositoryRoot))],
     testTimeout: 20_000,
     coverage: {
       provider: 'v8',

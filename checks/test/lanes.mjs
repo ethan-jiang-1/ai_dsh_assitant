@@ -43,72 +43,157 @@ const CHILD_PROCESS = /from\s+['"](?:node:)?child_process['"]|import\(\s*['"](?:
  * Strip JavaScript/TypeScript comments while preserving string, template, and regex literals.
  */
 export function stripComments(text) {
+  return scanCode(text, false);
+}
+
+/**
+ * Strip comments AND blank out string, template static text, and regex literal contents
+ * (preserving line breaks and `${...}` template expressions) so literal text such as
+ * `'RegExp.test('` or `'it.skip('` never triggers static test-counting or directive checks.
+ */
+export function stripNonCode(text) {
+  return scanCode(text, true);
+}
+
+function scanCode(text, blankLiterals) {
   const s = String(text);
   let out = '';
-  let state = 'code';
-  let regexCharClass = false;
+  /** @type {Array<{ mode: 'code' | 'line-comment' | 'block-comment' | 'single' | 'double' | 'template' | 'regex', braceDepth: number, regexCharClass: boolean }>} */
+  const stack = [{ mode: 'code', braceDepth: 0, regexCharClass: false }];
   let prev = '';
+  let recentWord = '';
+
+  const top = () => stack[stack.length - 1];
+  const regexAllowed = () => (
+    prev === ''
+    || /[=(:,;![?&|{}\n]/.test(prev)
+    || /^(?:return|typeof|void|delete|throw|case|in|of|yield|await)$/.test(recentWord)
+  );
+
   for (let i = 0; i < s.length; i += 1) {
     const c = s[i];
     const next = s[i + 1];
-    if (state === 'code') {
+    const cur = top();
+
+    if (cur.mode === 'code') {
       if (c === '/' && next === '/') {
-        state = 'line-comment';
+        stack.push({ mode: 'line-comment', braceDepth: 0, regexCharClass: false });
         i += 1;
         continue;
       }
       if (c === '/' && next === '*') {
-        state = 'block-comment';
+        stack.push({ mode: 'block-comment', braceDepth: 0, regexCharClass: false });
         i += 1;
         continue;
       }
-      if (c === "'") state = 'single';
-      else if (c === '"') state = 'double';
-      else if (c === '`') state = 'template';
-      else if (c === '/' && (prev === '' || /[=(:,;![?&|{}\n]/.test(prev))) {
-        state = 'regex';
-        regexCharClass = false;
+      if (c === "'") {
+        stack.push({ mode: 'single', braceDepth: 0, regexCharClass: false });
+        out += c;
+        recentWord = '';
+        continue;
+      }
+      if (c === '"') {
+        stack.push({ mode: 'double', braceDepth: 0, regexCharClass: false });
+        out += c;
+        recentWord = '';
+        continue;
+      }
+      if (c === '`') {
+        stack.push({ mode: 'template', braceDepth: 0, regexCharClass: false });
+        out += c;
+        recentWord = '';
+        continue;
+      }
+      if (c === '/' && regexAllowed()) {
+        stack.push({ mode: 'regex', braceDepth: 0, regexCharClass: false });
+        out += c;
+        recentWord = '';
+        continue;
+      }
+      if (stack.length > 1) {
+        if (c === '{') cur.braceDepth += 1;
+        else if (c === '}') {
+          if (cur.braceDepth === 0) {
+            stack.pop();
+            out += c;
+            prev = '}';
+            recentWord = '';
+            continue;
+          }
+          cur.braceDepth -= 1;
+        }
       }
       out += c;
+      if (/[A-Za-z0-9_$]/.test(c)) {
+        recentWord += c;
+      } else if (!/[ \t]/.test(c)) {
+        recentWord = '';
+      }
       if (!/[ \t]/.test(c)) prev = c;
-    } else if (state === 'line-comment') {
+    } else if (cur.mode === 'line-comment') {
       if (c === '\n') {
         out += '\n';
         prev = '\n';
-        state = 'code';
+        recentWord = '';
+        stack.pop();
       }
-    } else if (state === 'block-comment') {
+    } else if (cur.mode === 'block-comment') {
       if (c === '*' && next === '/') {
         i += 1;
-        state = 'code';
+        stack.pop();
       } else if (c === '\n') {
         out += '\n';
       }
-    } else if (state === 'regex') {
-      out += c;
+    } else if (cur.mode === 'regex') {
       if (c === '\\') {
-        out += s[i + 1] ?? '';
+        const esc = s[i + 1] ?? '';
+        out += blankLiterals ? '  '.slice(0, 1 + esc.length) : `${c}${esc}`;
         i += 1;
       } else if (c === '[') {
-        regexCharClass = true;
-      } else if (c === ']' && regexCharClass) {
-        regexCharClass = false;
-      } else if (c === '/' && !regexCharClass) {
-        state = 'code';
+        cur.regexCharClass = true;
+        out += blankLiterals ? ' ' : c;
+      } else if (c === ']' && cur.regexCharClass) {
+        cur.regexCharClass = false;
+        out += blankLiterals ? ' ' : c;
+      } else if (c === '/' && !cur.regexCharClass) {
+        out += c;
+        stack.pop();
         prev = '/';
+        recentWord = '';
+      } else {
+        out += blankLiterals ? (c === '\n' ? '\n' : ' ') : c;
+      }
+    } else if (cur.mode === 'template') {
+      if (c === '\\') {
+        const esc = s[i + 1] ?? '';
+        out += blankLiterals ? (esc === '\n' ? ' \n' : '  '.slice(0, 1 + esc.length)) : `${c}${esc}`;
+        i += 1;
+      } else if (c === '$' && next === '{') {
+        out += '${';
+        i += 1;
+        stack.push({ mode: 'code', braceDepth: 0, regexCharClass: false });
+        prev = '{';
+        recentWord = '';
+      } else if (c === '`') {
+        out += c;
+        stack.pop();
+        prev = c;
+        recentWord = '';
+      } else {
+        out += blankLiterals ? (c === '\n' ? '\n' : ' ') : c;
       }
     } else {
-      out += c;
       if (c === '\\') {
-        out += s[i + 1] ?? '';
+        const esc = s[i + 1] ?? '';
+        out += blankLiterals ? '  '.slice(0, 1 + esc.length) : `${c}${esc}`;
         i += 1;
-      } else if (
-        (state === 'single' && c === "'")
-        || (state === 'double' && c === '"')
-        || (state === 'template' && c === '`')
-      ) {
-        state = 'code';
+      } else if ((cur.mode === 'single' && c === "'") || (cur.mode === 'double' && c === '"')) {
+        out += c;
+        stack.pop();
         prev = c;
+        recentWord = '';
+      } else {
+        out += blankLiterals ? (c === '\n' ? '\n' : ' ') : c;
       }
     }
   }
@@ -219,7 +304,100 @@ export function laneOf(rel) {
   return placed.lane ? placed.lane.id : null;
 }
 
-/** Count static test cases (`it`, `it.each`, `test`, `test.each`, etc.) with comments stripped. */
+/**
+ * Count static runnable test cases (`it`, `it.each`, `test`, `test.for`, etc.) with comments and
+ * literals stripped, excluding member-call `.test(` (e.g. `RegExp.prototype.test(`) and declarations.
+ */
 export function testCount(text) {
-  return (stripComments(text).match(/\b(?:it|test)(?:\.(?:each|for))?\s*\(/g) ?? []).length;
+  const code = stripNonCode(text);
+  let count = 0;
+  const re = /\b(?:it|test)(?:\s*\.\s*(?:each|for|concurrent|sequential|fails))?\s*\(/g;
+  for (const match of code.matchAll(re)) {
+    const idx = match.index ?? 0;
+    const before = code.slice(0, idx).trimEnd();
+    const lastChar = before.at(-1) ?? '';
+    if (lastChar === '.') continue;
+    if (/\bfunction(?:\s*\*)?$/.test(before)) continue;
+    count += 1;
+  }
+  return count;
+}
+
+/**
+ * Extract raw comment text (stripped of strings/code) for wide-suppression checking.
+ */
+function extractCommentsOnly(text) {
+  const s = String(text);
+  const comments = [];
+  let inSingle = false;
+  let inDouble = false;
+  let inTemplate = false;
+  for (let i = 0; i < s.length; i += 1) {
+    const c = s[i];
+    const next = s[i + 1];
+    if (inSingle) {
+      if (c === '\\') i += 1;
+      else if (c === "'") inSingle = false;
+      continue;
+    }
+    if (inDouble) {
+      if (c === '\\') i += 1;
+      else if (c === '"') inDouble = false;
+      continue;
+    }
+    if (inTemplate) {
+      if (c === '\\') i += 1;
+      else if (c === '`') inTemplate = false;
+      continue;
+    }
+    if (c === '/' && next === '/') {
+      const nl = s.indexOf('\n', i + 2);
+      const end = nl < 0 ? s.length : nl;
+      comments.push(s.slice(i, end));
+      i = end;
+      continue;
+    }
+    if (c === '/' && next === '*') {
+      const close = s.indexOf('*/', i + 2);
+      const end = close < 0 ? s.length : close + 2;
+      comments.push(s.slice(i, end));
+      i = end - 1;
+      continue;
+    }
+    if (c === "'") inSingle = true;
+    else if (c === '"') inDouble = true;
+    else if (c === '`') inTemplate = true;
+  }
+  return comments.join('\n');
+}
+
+/**
+ * Reject `.skip`, `.only`, `.todo`, focused/excluded test aliases (`fit`/`xit`/etc.),
+ * and file-level wide suppressions (`@ts-nocheck`, `eslint-disable`, `oxlint-disable`).
+ */
+export function testDirectiveProblems(rel, text) {
+  const problems = [];
+  const code = stripNonCode(text);
+  const skipOnlyRe = /\b(?:describe|suite|it|test)\s*\.\s*(skip|only|todo)\s*\(/g;
+  for (const match of code.matchAll(skipOnlyRe)) {
+    const idx = match.index ?? 0;
+    const before = code.slice(0, idx).trimEnd();
+    if (before.endsWith('.')) continue;
+    problems.push(`${rel}: forbids .${match[1]}() in test suites`);
+  }
+  const aliasRe = /\b(fit|fdescribe|xit|xdescribe|xtest)\s*\(/g;
+  for (const match of code.matchAll(aliasRe)) {
+    const idx = match.index ?? 0;
+    const before = code.slice(0, idx).trimEnd();
+    if (before.endsWith('.')) continue;
+    problems.push(`${rel}: forbids ${match[1]}() in test suites`);
+  }
+  const comments = extractCommentsOnly(text);
+  if (/@ts-nocheck\b/.test(comments)) {
+    problems.push(`${rel}: forbids file-level @ts-nocheck suppression`);
+  }
+  if (/\b(?:eslint|oxlint)-disable\b(?!-(?:next-line|line)\b)/.test(comments)) {
+    problems.push(`${rel}: forbids file-level eslint/oxlint-disable suppression`);
+  }
+  return problems;
 }

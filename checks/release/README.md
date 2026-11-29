@@ -11,7 +11,7 @@
 | `pack-parity.mjs` | `pnpm pack` 与 `npm pack` 产物文件集合、非 manifest 字节与规范化清单一致性校验 |
 | `pnpm-matrix.mjs` | pnpm 版本下界（10.6+）安装与低版本拒绝矩阵测试 |
 | `publish-shape.mjs` | 发布清单、元数据、locale、README/手册骨架、零 `cabinet-core` 泄漏与 sourcemap 校验纯核 |
-| `release-smoke.mjs` | 完整发布验收：tarball 装包、V2 组合断言与实机回合 |
+| `release-smoke.mjs` | 完整发布验收：tarball 装包与自闭性、`engines` 拒绝、headless/web V2 组合、真实 Web 起服与 `/api/cabinet.state` 探活（零 LLM 回合） |
 | `standalone-smoke.mjs` | 无 `.git` 提取包独立安装启动与恢复校验 |
 | `upgrade-smoke.mjs` | 旧包→新包升级（含淘汰 V1 默认预设自动清理）与卸载边界测试 |
 | `web-install-smoke.mjs` | 标准 Web profile 安装、真浏览器 client boot、V2 预设与运行中升级 |
