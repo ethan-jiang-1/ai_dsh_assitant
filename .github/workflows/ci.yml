@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main, 'feat/**']
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Typecheck, Tests, Verify & Pack Parity
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CI: 'true'
+      DSH_TELEMETRY_DISABLED: '1'
+    steps:
+      - name: Checkout repository with read-only vendor/dsh submodule
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Prepare vendor/dsh artifacts (idempotent)
+        run: bash tools/dev/prepare.sh
+
+      - name: Run full check floor (typecheck + build + Vitest + 17 verify gates)
+        run: pnpm check
+
+      - name: Verify pnpm/npm tarball & manifest parity
+        run: pnpm pack-parity
+
+      - name: Verify vendor/dsh remained strictly read-only
+        run: test -z "$(git -C vendor/dsh status --porcelain)"
