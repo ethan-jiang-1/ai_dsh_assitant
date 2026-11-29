@@ -28,7 +28,7 @@
  * Usage:
  *   node probes/cdp/webui-shots.mjs 'http://127.0.0.1:<port>/?token=<token>' \
  *     [--out <dir>] [--name <base>] [--size <WxH>]... [--budget <ms>] [--settle <ms>]
- *     [--dom] [--lang <bcp47>]
+ *     [--dom] [--lang <bcp47>] [--scheme <light|dark>]
  *
  *   --out     target directory (default <repo>/runtime/tmp/shots via tools/dev/tmp.mjs, created if missing).
  *             One-off captures stay under runtime/tmp/; notes/ holds decisions, not screenshot folders.
@@ -59,6 +59,10 @@
  *   --lang    browser locale (default zh-CN): the first-mile experience being reviewed
  *             is the Chinese one, and a fresh headless profile would otherwise render
  *             en-US. Sets both the Chrome UI language and the page's locale override.
+ *   --scheme  emulate the browser's `prefers-color-scheme` over CDP (light|dark). A dark
+ *             capture is how a theme slice proves the palette follows a dark browser: the
+ *             theme service listens to the media query, so the switch lands after load even
+ *             though the first paint used the host's scheme.
  *
  * Chrome resolution: the shared resolver in cdp-driver.mjs ($DSH_PROBE_CHROME, then the
  * legacy alias $CHROME_BIN, then Google Chrome, then Edge — macOS app paths). This script
@@ -93,6 +97,11 @@ const name = option(args, 'name', `shot-${Date.now()}`) ?? `shot-${Date.now()}`
 const budget = Number(option(args, 'budget', '20000'))
 const settle = Number(option(args, 'settle', '4000'))
 const lang = option(args, 'lang', 'zh-CN') ?? 'zh-CN'
+const scheme = option(args, 'scheme', undefined)
+if (scheme !== undefined && scheme !== 'light' && scheme !== 'dark') {
+  console.error('webui-shots: --scheme takes light or dark')
+  process.exit(1)
+}
 const wantDom = args.includes('--dom')
 const plain = args.includes('--plain')
 const viewports = sizes.length > 0 ? sizes : ['1600x1000']
@@ -333,6 +342,9 @@ for (const viewport of viewports) {
     // needs the host's locale preference set instead of a browser override.
     await cdp.send('Emulation.setLocaleOverride', { locale: lang })
     await cdp.send('Emulation.setUserAgentOverride', { acceptLanguage: `${lang},${lang.split('-')[0]};q=0.9,en;q=0.8` })
+    if (scheme !== undefined) {
+      await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] })
+    }
 
     // The document started before we connected, so a captured load event is not reliable.
     // Ask the page instead; if it is still booting, give it the budget, then settle a beat
