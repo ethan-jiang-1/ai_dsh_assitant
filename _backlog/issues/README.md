@@ -6,7 +6,7 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
-| （当前无活跃问题卡） | — | 已结案归档见 [`_archive/settled_issues/`](../_archive/settled_issues/README.md) |
+| [261129-ordinary-user-ux-shell-redesign.md](261129-ordinary-user-ux-shell-redesign.md) | 待落地 | 面向普通用户的桌面私人助理 UX 重塑（V3.5）：去工程师噪音、4 块原生槽位按真实操作动线落位、同源主理人分话题与启动器止漏 |
 
 ## 写一张卡
 
