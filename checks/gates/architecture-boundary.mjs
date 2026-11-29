@@ -155,14 +155,14 @@ export function presetIsolationProblems({ patchText }) {
     if (!presets.has(tier)) problems.push(`cordis.patch.yml: missing required tier preset "${tier}"`)
   }
 
-  const externalForbidden = ['@deepseek-ai/dsh-tool-bash', '@deepseek-ai/dsh-tool-pwsh', '@deepseek-ai/dsh-tool-session-query', '@deepseek-ai/dsh-browser-use']
+  const externalForbidden = ['@deepseek-ai/dsh-tool-bash', '@deepseek-ai/dsh-tool-pwsh', '@deepseek-ai/dsh-tool-session-query', '@deepseek-ai/dsh-browser-use', '@deepseek-ai/dsh-tool-goal', '@deepseek-ai/dsh-command-goal', '@deepseek-ai/dsh-tool-schedule']
   for (const plugin of presets.get('cabinet-external') ?? []) {
     if (externalForbidden.includes(plugin.name)) {
       problems.push(`cabinet-external: forbidden plugin ${plugin.name} breaks physical capability isolation`)
     }
   }
 
-  const sealedForbidden = ['@deepseek-ai/dsh-tool-web', '@deepseek-ai/dsh-tool-bash', '@deepseek-ai/dsh-tool-pwsh', '@deepseek-ai/dsh-tool-session-query', '@deepseek-ai/dsh-browser-use']
+  const sealedForbidden = ['@deepseek-ai/dsh-tool-web', '@deepseek-ai/dsh-tool-bash', '@deepseek-ai/dsh-tool-pwsh', '@deepseek-ai/dsh-tool-session-query', '@deepseek-ai/dsh-browser-use', '@deepseek-ai/dsh-tool-goal', '@deepseek-ai/dsh-command-goal', '@deepseek-ai/dsh-tool-schedule']
   for (const plugin of presets.get('cabinet-sealed') ?? []) {
     if (sealedForbidden.includes(plugin.name)) {
       problems.push(`cabinet-sealed: forbidden plugin ${plugin.name} breaks sealed no-network isolation`)

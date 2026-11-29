@@ -13,6 +13,7 @@ import { installThemeVars } from './chrome/theme'
 import { SourceLinkedReader } from './home/source-linked-reader'
 import { MarkdownSafe } from './hub/markdown-safe'
 import { registerRightSidebarReader } from './reader-tab'
+import { registerRoutinesPanel } from './routines-panel'
 import { registerSessionViews } from './session-views'
 import { registerSidebarSlots } from './sidebar-slots'
 
@@ -28,6 +29,7 @@ function applyCabinetClient(ctx: ClientContext, store: CabinetClientStore = new 
   registerAssistantActions(ctx, store)
   registerAmbientDock(ctx, store)
   registerMemoryHubPanel(ctx, store)
+  registerRoutinesPanel(ctx, store)
   registerCabinetPanel(ctx, store)
   registerRightSidebarReader(ctx, store)
   ctx.effect(() => { void store.refresh().then(() => maybeFocusPrimaryOnDay0(ctx, store)); return () => {} }, 'cabinet-client: initial fetch')

@@ -20,6 +20,7 @@ export * from './roster/types.ts'
 export * from './roster/store.ts'
 export * from './roster/rotation.ts'
 export * from './roster/dispatches.ts'
+export * from './roster/routines.ts'
 
 export * from './brain/seed.ts'
 export * from './brain/recall.ts'

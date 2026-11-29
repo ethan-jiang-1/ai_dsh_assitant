@@ -67,6 +67,12 @@
           - id: tool-schedule
             name: '@deepseek-ai/dsh-tool-schedule'
 
+          - id: command-goal
+            name: '@deepseek-ai/dsh-command-goal'
+
+          - id: tool-goal
+            name: '@deepseek-ai/dsh-tool-goal'
+
           - id: tool-ask-user
             name: '@deepseek-ai/dsh-tool-ask-user'
 

@@ -520,6 +520,30 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(pinnedProposal.untrustedContext).toBe(true)
       expect(pinnedProposal.targetFile).toBe('USER.md')
       expect((pinOk.json.memoryProposals as Array<{ id: string }>).some(p => p.id === pinnedProposal.id)).toBe(true)
+
+      // V4-S3: Routines state, toggle (syncs native ctx.schedule), and 1-click run (lazily wakes target seat & sends followup)
+      const stRout = await h.call('/api/cabinet.state')
+      const routines0 = stRout.json.routines as Array<{ id: string; enabled: boolean; trigger: string; scheduleId?: string; seatId?: string; lastRunAt?: string }>
+      expect(routines0.length).toBeGreaterThanOrEqual(2)
+      const schedRoutine = routines0.find(r => r.trigger === 'schedule')!
+      expect(schedRoutine.enabled).toBe(false)
+      const toggledOn = await h.call('/api/cabinet.routine', 'POST', { action: 'toggle', id: schedRoutine.id, enabled: true })
+      expect(toggledOn.status).toBe(200)
+      expect((toggledOn.json.routine as { enabled: boolean; scheduleId?: string }).enabled).toBe(true)
+      expect((toggledOn.json.routine as { scheduleId?: string }).scheduleId).toBeTruthy()
+      const livePrimarySid = h.host.getManifest().seats.find(s => s.id === primarySeat.id)!.currentSessionId!
+      expect((h.schedulesBySession.get(livePrimarySid) ?? []).some(s => s.title.startsWith('[Routine]'))).toBe(true)
+      const toggledOff = await h.call('/api/cabinet.routine', 'POST', { action: 'toggle', id: schedRoutine.id, enabled: false })
+      expect(toggledOff.status).toBe(200)
+      expect((toggledOff.json.routine as { enabled: boolean; scheduleId?: string }).scheduleId).toBeUndefined()
+      const runRes = await h.call('/api/cabinet.routine', 'POST', { action: 'run', id: schedRoutine.id })
+      expect(runRes.status).toBe(200)
+      const ranSid = runRes.json.sessionId as string
+      expect(ranSid).toBeTruthy()
+      expect((runRes.json.routine as { lastStatus?: string }).lastStatus).toBe('ok')
+      expect((h.followupsBySession.get(ranSid) ?? []).length).toBeGreaterThan(0)
+      const badRoutine = await h.call('/api/cabinet.routine', 'POST', { action: 'run', id: 'no-such-routine' })
+      expect(badRoutine.status).toBe(404)
     } finally {
       await h.cleanup()
     }

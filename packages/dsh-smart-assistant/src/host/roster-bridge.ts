@@ -34,14 +34,19 @@ import {
   ensureDeskBoundaryMarker,
   executeDeskRelocation,
   executeSeatRotation,
+  findRoutineByQuery,
   loadDispatchRecords,
+  loadRoutines,
   markInterruptedDispatchesOnBoot,
   resolvePrimarySeat,
   saveDispatchRecords,
+  saveRoutines,
+  toRoutineSchedulePayload,
   validateDeskDir,
   wrapUntrustedExternalContent,
   type CabinetPresetId,
   type DispatchRecord,
+  type RoutineSpec,
   type ScheduleRecordInput,
   type SeatRotationOutcome,
   type SeatSpec,
@@ -618,6 +623,138 @@ export class CabinetRosterService extends Service {
     }
     await this.pruneStaleCabinetWorkspaces(String(ws.id))
     this.syncDispatchTools()
+    await this.syncRoutineSchedules().catch((err: unknown) => {
+      this.log.warn(`syncRoutineSchedules failed: ${err instanceof Error ? err.message : String(err)}`)
+    })
+  }
+
+  /** V4-S3: Return declarative Routines from `<cabinetHome>/shared/routines.json`. */
+  getRoutines(): readonly RoutineSpec[] {
+    const loaded = loadRoutines(this.ctx.cabinetHost.dataDir)
+    return loaded.kind === 'ok' ? loaded.value : []
+  }
+
+  /** V4-S3: Return the first enabled `desk-inbox` routine, if any. */
+  findEnabledInboxRoutine(): RoutineSpec | undefined {
+    return this.getRoutines().find(r => r.enabled && r.trigger === 'desk-inbox')
+  }
+
+  /** V4-S3: Project enabled `schedule` routines onto native DSH `ctx.schedule` on the primary seat (idempotent). */
+  async syncRoutineSchedules(): Promise<void> {
+    const host = this.ctx.cabinetHost
+    const primary = resolvePrimarySeat(host.getManifest())
+    if (primary?.currentSessionId === undefined) return
+    const schedSvc = this.ctx.get('schedule') as unknown as {
+      list?: (req: { sessionId: ReturnType<typeof SessionId> }) => Promise<readonly { id: unknown; title?: string }[]>
+      create?: (sid: ReturnType<typeof SessionId>, payload: ScheduleCreateRequest) => Promise<{ id: unknown }>
+      delete?: (req: { sessionId: ReturnType<typeof SessionId>; id: ReturnType<typeof ScheduleId> }) => Promise<unknown>
+    } | undefined
+    if (typeof schedSvc?.list !== 'function' || typeof schedSvc?.create !== 'function') return
+
+    const routines = this.getRoutines()
+    if (routines.length === 0) return
+    const primarySid = SessionId(primary.currentSessionId)
+    const existingRows = await schedSvc.list({ sessionId: primarySid }).catch(() => [])
+    let dirty = false
+    const next: RoutineSpec[] = []
+
+    for (const r of routines) {
+      if (r.trigger !== 'schedule') {
+        next.push(r)
+        continue
+      }
+      const expectedTitle = `[Routine] ${r.title}`
+      const matched = existingRows.find(row => (r.scheduleId && String(row.id) === r.scheduleId) || row.title === expectedTitle)
+      if (r.enabled) {
+        if (matched !== undefined) {
+          const mid = String(matched.id)
+          if (r.scheduleId !== mid) {
+            next.push({ ...r, scheduleId: mid })
+            dirty = true
+          } else {
+            next.push(r)
+          }
+        } else {
+          const payload = toRoutineSchedulePayload(r)
+          if (payload !== undefined) {
+            try {
+              const created = await schedSvc.create(primarySid, payload as unknown as ScheduleCreateRequest)
+              next.push({ ...r, scheduleId: String(created.id) })
+              dirty = true
+            } catch (err) {
+              this.log.warn(`routine schedule create failed id=${r.id}: ${err instanceof Error ? err.message : String(err)}`)
+              next.push(r)
+            }
+          } else {
+            next.push(r)
+          }
+        }
+      } else {
+        if (matched !== undefined && typeof schedSvc.delete === 'function') {
+          await schedSvc.delete({ sessionId: primarySid, id: ScheduleId(String(matched.id)) }).catch(() => {})
+        }
+        if (r.scheduleId !== undefined) {
+          const { scheduleId: _drop, ...rest } = r
+          next.push(rest)
+          dirty = true
+        } else {
+          next.push(r)
+        }
+      }
+    }
+
+    if (dirty) saveRoutines(host.dataDir, next)
+  }
+
+  /** V4-S3: Toggle a routine on/off and sync with native DSH `ctx.schedule`. */
+  async toggleRoutine(id: string, enabled: boolean): Promise<RoutineSpec | undefined> {
+    const host = this.ctx.cabinetHost
+    const list = this.getRoutines()
+    if (!list.some(r => r.id === id)) return undefined
+    const updated = list.map(r => (r.id === id ? { ...r, enabled } : r))
+    saveRoutines(host.dataDir, updated)
+    await this.syncRoutineSchedules().catch(() => {})
+    return this.getRoutines().find(r => r.id === id)
+  }
+
+  /** V4-S3: Immediately execute a routine (UI `▶ 立即试跑` or `/routine <id>`). */
+  async runRoutineNow(queryOrId: string, triggerContext?: string): Promise<{ readonly routine: RoutineSpec; readonly sessionId: string; readonly seatId: string }> {
+    const host = this.ctx.cabinetHost
+    const list = this.getRoutines()
+    const routine = findRoutineByQuery(list, queryOrId)
+    if (routine === undefined) throw new Error(`Routine not found: ${queryOrId}`)
+
+    const manifest = host.getManifest()
+    const primary = resolvePrimarySeat(manifest)
+    const explicitSeat = routine.seatId !== undefined ? manifest.seats.find(s => s.id === routine.seatId && s.disabled !== true) : undefined
+    const targetSeat = explicitSeat ?? primary
+    if (targetSeat === undefined) throw new Error('No enabled seat available to run routine.')
+
+    const targetSid = await this.ensureSeatSession(targetSeat.id)
+    const resolved = await this.ctx.sessionController.resolveAgent(SessionId(targetSid))
+    if ('error' in resolved) {
+      throw new Error(`Could not resolve target seat session (${targetSeat.id}): ${String((resolved.error as { message?: string }).message ?? resolved.error)}`)
+    }
+
+    const promptLines = [
+      `[Routine: ${routine.title}]`,
+      routine.prompt,
+      ...(triggerContext ? [`补充触发上下文：${triggerContext}`] : []),
+    ]
+    resolved.agent.followup(createUserMessage({
+      content: [{ type: 'text', text: promptLines.join('\n') }],
+      source: { kind: 'user' },
+    }))
+
+    const now = nowIso()
+    const summary = `已派发至 ${targetSeat.displayName}`
+    const updated = list.map(r => (r.id === routine.id ? { ...r, lastRunAt: now, lastStatus: 'ok' as const, lastSummary: summary } : r))
+    saveRoutines(host.dataDir, updated)
+    return {
+      routine: updated.find(r => r.id === routine.id)!,
+      sessionId: targetSid,
+      seatId: targetSeat.id,
+    }
   }
 
   /**

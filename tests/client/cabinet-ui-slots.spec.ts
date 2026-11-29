@@ -22,6 +22,7 @@ import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client
 import { GROK_BOT_DSW_TOKENS, installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
 import { SourceLinkedReader } from '../../packages/dsh-smart-assistant/src/client/home/source-linked-reader'
 import { CABINET_READER_ID, CABINET_READER_KIND, openDeliverableInReader, registerRightSidebarReader } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
+import { CABINET_ROUTINES_PANEL_ID, registerRoutinesPanel } from '../../packages/dsh-smart-assistant/src/client/routines-panel'
 import { CABINET_MEMORY_VIEW_ID, CABINET_PROGRESS_VIEW_ID, registerSessionViews } from '../../packages/dsh-smart-assistant/src/client/session-views'
 import { registerSidebarSlots, seatBadge } from '../../packages/dsh-smart-assistant/src/client/sidebar-slots'
 
@@ -2213,5 +2214,87 @@ describe('Phase 3 native desktop UI slots', () => {
     await act(async () => { openBtn.click() })
     expect(openedDirs).toEqual(['deliverables/q4-margin'])
     mProg.unmount()
+  })
+
+  it('V4-S3: renders Routines panel with toggle and ▶ 立即试跑 calling POST /api/cabinet.routine and opening target session', async () => {
+    const routineCalls: Array<Record<string, unknown>> = []
+    const openedSessions: string[] = []
+    let panelSelected: string | null | undefined = 'cabinet-routines'
+    let routines = [
+      { id: 'morning-brief', title: '每日晨间简报', description: '三条优先要点', trigger: 'schedule' as const, triggerLabel: '工作日 08:30', seatId: 'advisor-alpha', prompt: '简报', enabled: true },
+      { id: 'inbox-check', title: '桌台财报核验', trigger: 'desk-inbox' as const, triggerLabel: '收件箱新文件', seatId: 'advisor-beta', prompt: '核验', enabled: false },
+    ]
+    const store = new CabinetClientStore(async (input, init) => {
+      const url = String(input)
+      if (url === 'api/cabinet.routine' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>
+        routineCalls.push(body)
+        if (body.action === 'toggle') {
+          routines = routines.map(r => (r.id === body.id ? { ...r, enabled: Boolean(body.enabled) } : r))
+          return Response.json({ ok: true, routine: routines.find(r => r.id === body.id), routines })
+        }
+        return Response.json({ ok: true, routine: { ...routines[1], lastStatus: 'ok', lastRunAt: '2026-11-29T10:00:00Z' }, sessionId: 'sess-beta', seatId: 'advisor-beta', routines })
+      }
+      return Response.json({
+        ok: true,
+        dataDir: '/tmp/cabinet',
+        deskDir: '/tmp/desk',
+        primarySeatId: 'advisor-alpha',
+        manifest: {
+          schemaVersion: 1,
+          revision: 1,
+          deskDir: '/tmp/desk',
+          seats: [
+            { id: 'advisor-alpha', displayName: '私人主理人', roleSummary: '前台', preset: 'cabinet-general', clearance: 'confidential', canDispatch: true, canConsult: ['advisor-beta'], authorizedDirs: [], skills: [], badge: '首', color: '#0284c7', primary: true, currentSessionId: 'sess-alpha' },
+            { id: 'advisor-beta', displayName: '财务官', roleSummary: '核数', preset: 'cabinet-sealed', clearance: 'confidential', canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '财', color: '#059669', currentSessionId: 'sess-beta' },
+          ],
+        },
+        conflicts: [],
+        auditTail: [],
+        deliverables: [],
+        schedulesBySeat: {},
+        activeDispatches: [],
+        recentDispatches: [],
+        memoryProposals: [],
+        inboxArrivals: [],
+        routines,
+      })
+    })
+    await store.refresh()
+
+    const reg = new Map<string, (props: never) => unknown>()
+    const ctx: ClientContext = {
+      root: {},
+      effect: (fn) => fn(),
+      slots: {
+        inject: (_name, fn) => fn(),
+        register: (decl, comp) => { reg.set(`${decl.name}:${String(decl.id ?? decl.key ?? 'single')}`, comp); return () => {} },
+      },
+      uiWorkspace: { openSession: (sid) => { openedSessions.push(sid) } },
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: panelSelected ?? null }), subscribe: () => () => {} }, selectPanel: (id) => { panelSelected = id } },
+    }
+    registerRoutinesPanel(ctx, store)
+
+    const Panel = reg.get(`main:${CABINET_ROUTINES_PANEL_ID}`) as (() => React.ReactElement) | undefined
+    expect(Panel).toBeTypeOf('function')
+    const m = mount(React.createElement(Panel!))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(m.el.querySelector('[data-testid="dsha-routine-card-morning-brief"]')?.textContent).toContain('每日晨间简报')
+    expect(m.el.querySelector('[data-testid="dsha-routine-card-inbox-check"]')?.textContent).toContain('SEALED')
+
+    await act(async () => {
+      (m.el.querySelector('[data-testid="dsha-routine-toggle-inbox-check"]') as HTMLButtonElement).click()
+      await Promise.resolve(); await Promise.resolve()
+    })
+    expect(routineCalls[0]).toEqual({ action: 'toggle', id: 'inbox-check', enabled: true })
+
+    await act(async () => {
+      (m.el.querySelector('[data-testid="dsha-routine-run-inbox-check"]') as HTMLButtonElement).click()
+      await Promise.resolve(); await Promise.resolve()
+    })
+    expect(routineCalls[1]).toEqual({ action: 'run', id: 'inbox-check' })
+    expect(openedSessions).toEqual(['sess-beta'])
+    expect(panelSelected).toBeNull()
+    m.unmount()
   })
 })

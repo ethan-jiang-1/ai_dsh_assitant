@@ -265,6 +265,7 @@ async function handleGetState(ctx: Context, host: CabinetHostService, roster: Ca
     recentDispatches,
     memoryProposals,
     inboxArrivals,
+    routines: roster.getRoutines(),
     ...(reconcileError !== undefined ? { reconcileError } : {}),
   })
 }
@@ -718,9 +719,12 @@ async function handleInbox(ctx: Context, host: CabinetHostService, roster: Cabin
     return jsonRes({ ok: false, error: `Could not wake primary session: ${String((resolved.error as { message?: string }).message ?? resolved.error)}` }, 500)
   }
 
+  const inboxRoutine = roster.findEnabledInboxRoutine()
   const customPrompt = typeof body.prompt === 'string' && body.prompt.trim() !== ''
     ? body.prompt.trim()
-    : `收件箱刚刚落入新文件 \`${arrival.relativePath}\`，请立即查看并根据文件内容安排最合适的处理（若涉及财务数据或表格核算，请交断网财务专席离线核验并生成正式交付物）。`
+    : inboxRoutine !== undefined
+      ? `[Routine: ${inboxRoutine.title}] 收件箱刚刚落入新文件 \`${arrival.relativePath}\`。${inboxRoutine.prompt}`
+      : `收件箱刚刚落入新文件 \`${arrival.relativePath}\`，请立即查看并根据文件内容安排最合适的处理（若涉及财务数据或表格核算，请交断网财务专席离线核验并生成正式交付物）。`
 
   resolved.agent.followup(createUserMessage({
     content: [{ type: 'text', text: customPrompt }],
@@ -843,6 +847,36 @@ async function handlePinMemory(ctx: Context, host: CabinetHostService, request: 
   return jsonRes({ ok: true, proposal, memoryProposals: selectActiveMemoryProposals(host.dataDir) })
 }
 
+async function handleRoutine(roster: CabinetRosterService, request: Request): Promise<Response> {
+  const body = await readJsonBody(request)
+  const id = typeof body?.id === 'string' ? body.id.trim() : ''
+  const action = body?.action
+  if (id === '' || (action !== 'toggle' && action !== 'run')) {
+    return jsonRes({ ok: false, error: 'id and action ("toggle" | "run") are required.' }, 400)
+  }
+  if (action === 'toggle') {
+    if (typeof body?.enabled !== 'boolean') {
+      return jsonRes({ ok: false, error: 'enabled (boolean) is required for toggle.' }, 400)
+    }
+    const updated = await roster.toggleRoutine(id, body.enabled)
+    if (updated === undefined) return jsonRes({ ok: false, error: `Routine not found: ${id}` }, 404)
+    return jsonRes({ ok: true, routine: updated, routines: roster.getRoutines() })
+  }
+  try {
+    const res = await roster.runRoutineNow(id)
+    return jsonRes({
+      ok: true,
+      routine: res.routine,
+      sessionId: res.sessionId,
+      seatId: res.seatId,
+      routines: roster.getRoutines(),
+    })
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    return jsonRes({ ok: false, error: msg }, msg.includes('not found') ? 404 : 500)
+  }
+}
+
 export function registerCabinetRoutes(
   ctx: Context,
   host: CabinetHostService,
@@ -861,6 +895,7 @@ export function registerCabinetRoutes(
     { path: '/api/cabinet.dispatch', methods: ['POST'] as const, handler: (req: Request) => handleDispatch(roster, req) },
     { path: '/api/cabinet.turn-intent', methods: ['POST'] as const, handler: (req: Request) => handleTurnIntent(host, req) },
     { path: '/api/cabinet.pin-memory', methods: ['POST'] as const, handler: (req: Request) => handlePinMemory(ctx, host, req) },
+    { path: '/api/cabinet.routine', methods: ['POST'] as const, handler: (req: Request) => handleRoutine(roster, req) },
     { path: '/api/cabinet.deliverable', methods: ['GET'] as const, handler: (req: Request) => Promise.resolve(handleDeliverable(host, req)) },
     { path: '/api/cabinet.source', methods: ['GET'] as const, handler: (req: Request) => Promise.resolve(handleSource(host, req)) },
   ]

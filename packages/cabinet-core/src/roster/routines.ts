@@ -1,0 +1,132 @@
+/**
+ * Declarative Routine specs stored at `<cabinetHome>/shared/routines.json` (V4-S3).
+ *
+ * Pure domain model & atomic JSON persistence (zero DSH imports, zero hardcoded showcase seat IDs).
+ * Host `cabinet-roster` projects enabled `schedule` routines onto native `ctx.schedule`, maps
+ * `desk-inbox` routines onto `DeskInboxWatcher`, and exposes `/routine` via native `ctx.commands`.
+ *
+ * @module cabinet-core/roster/routines
+ */
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { atomicWriteFileSync } from '../safety/atomic-write.ts'
+import type { ReadResult } from '../safety/result.ts'
+
+export type RoutineTriggerKind = 'schedule' | 'desk-inbox' | 'manual'
+
+export interface RoutineScheduleSpec {
+  readonly kind: 'daily' | 'weekly' | 'cron'
+  readonly time?: string
+  readonly weekdays?: readonly number[]
+  readonly expression?: string
+  readonly timeZone?: string
+}
+
+export interface RoutineSpec {
+  readonly id: string
+  readonly title: string
+  readonly description?: string
+  readonly trigger: RoutineTriggerKind
+  readonly triggerLabel: string
+  readonly schedule?: RoutineScheduleSpec
+  readonly seatId?: string
+  readonly prompt: string
+  readonly enabled: boolean
+  readonly scheduleId?: string
+  readonly lastRunAt?: string
+  readonly lastStatus?: 'ok' | 'running' | 'error'
+  readonly lastSummary?: string
+}
+
+export const ROUTINES_RELATIVE_PATH = join('shared', 'routines.json')
+const VALID_TRIGGERS = new Set<RoutineTriggerKind>(['schedule', 'desk-inbox', 'manual'])
+const ROUTINE_ID_RE = /^[a-z0-9][a-z0-9-]{0,47}$/u
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
+function parseSchedule(raw: unknown): RoutineScheduleSpec | undefined {
+  if (!isRecord(raw)) return undefined
+  const kind = raw.kind
+  if (kind !== 'daily' && kind !== 'weekly' && kind !== 'cron') return undefined
+  const weekdays = Array.isArray(raw.weekdays)
+    ? raw.weekdays.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 6)
+    : undefined
+  return {
+    kind,
+    ...(typeof raw.time === 'string' && raw.time.trim() !== '' ? { time: raw.time.trim() } : {}),
+    ...(weekdays && weekdays.length > 0 ? { weekdays } : {}),
+    ...(typeof raw.expression === 'string' && raw.expression.trim() !== '' ? { expression: raw.expression.trim() } : {}),
+    ...(typeof raw.timeZone === 'string' && raw.timeZone.trim() !== '' ? { timeZone: raw.timeZone.trim() } : {}),
+  }
+}
+
+export function loadRoutines(dataDir: string): ReadResult<readonly RoutineSpec[]> {
+  const path = join(dataDir, ROUTINES_RELATIVE_PATH)
+  if (!existsSync(path)) return { kind: 'ok', value: [] }
+  try {
+    const parsed = JSON.parse(readFileSync(path, 'utf8')) as unknown
+    if (!Array.isArray(parsed)) return { kind: 'corrupt', reason: 'routines.json must be a JSON array' }
+    const out: RoutineSpec[] = []
+    for (const item of parsed) {
+      if (!isRecord(item)) continue
+      const id = typeof item.id === 'string' ? item.id.trim() : ''
+      const title = typeof item.title === 'string' ? item.title.trim() : ''
+      const prompt = typeof item.prompt === 'string' ? item.prompt.trim() : ''
+      const trigger = item.trigger as RoutineTriggerKind
+      if (!ROUTINE_ID_RE.test(id) || title === '' || prompt === '' || !VALID_TRIGGERS.has(trigger)) continue
+      const triggerLabel = typeof item.triggerLabel === 'string' && item.triggerLabel.trim() !== ''
+        ? item.triggerLabel.trim()
+        : (trigger === 'schedule' ? '定时触发' : trigger === 'desk-inbox' ? '收件箱新文件' : '手动触发')
+      const sched = parseSchedule(item.schedule)
+      out.push({
+        id,
+        title,
+        ...(typeof item.description === 'string' && item.description.trim() !== '' ? { description: item.description.trim() } : {}),
+        trigger,
+        triggerLabel,
+        ...(sched ? { schedule: sched } : {}),
+        ...(typeof item.seatId === 'string' && item.seatId.trim() !== '' ? { seatId: item.seatId.trim() } : {}),
+        prompt,
+        enabled: item.enabled === true,
+        ...(typeof item.scheduleId === 'string' && item.scheduleId.trim() !== '' ? { scheduleId: item.scheduleId.trim() } : {}),
+        ...(typeof item.lastRunAt === 'string' ? { lastRunAt: item.lastRunAt } : {}),
+        ...(item.lastStatus === 'ok' || item.lastStatus === 'running' || item.lastStatus === 'error' ? { lastStatus: item.lastStatus } : {}),
+        ...(typeof item.lastSummary === 'string' ? { lastSummary: item.lastSummary } : {}),
+      })
+    }
+    return { kind: 'ok', value: out }
+  } catch (err) {
+    return { kind: 'corrupt', reason: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+export function saveRoutines(dataDir: string, routines: readonly RoutineSpec[]): void {
+  atomicWriteFileSync(join(dataDir, ROUTINES_RELATIVE_PATH), `${JSON.stringify(routines, null, 2)}\n`)
+}
+
+export function findRoutineByQuery(routines: readonly RoutineSpec[], query: string): RoutineSpec | undefined {
+  const q = query.trim().toLowerCase()
+  if (q === '') return undefined
+  return routines.find(r => r.id.toLowerCase() === q)
+    ?? routines.find(r => r.title.toLowerCase() === q)
+    ?? routines.find(r => r.id.toLowerCase().includes(q) || r.title.toLowerCase().includes(q))
+}
+
+/** Convert a declarative RoutineScheduleSpec into a native DSH schedule create payload. */
+export function toRoutineSchedulePayload(routine: RoutineSpec): Record<string, unknown> | undefined {
+  const sched = routine.schedule
+  if (routine.trigger !== 'schedule' || sched === undefined) return undefined
+  const timeZone = sched.timeZone ?? 'Asia/Shanghai'
+  if (sched.kind === 'daily' && sched.time) {
+    return { title: `[Routine] ${routine.title}`, prompt: routine.prompt, daily: { time: sched.time, time_zone: timeZone } }
+  }
+  if (sched.kind === 'weekly' && sched.time && sched.weekdays && sched.weekdays.length > 0) {
+    return { title: `[Routine] ${routine.title}`, prompt: routine.prompt, weekly: { time: sched.time, weekdays: [...sched.weekdays], time_zone: timeZone } }
+  }
+  if (sched.kind === 'cron' && sched.expression) {
+    return { title: `[Routine] ${routine.title}`, prompt: routine.prompt, cron: { expression: sched.expression, time_zone: timeZone } }
+  }
+  return undefined
+}

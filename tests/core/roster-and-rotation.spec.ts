@@ -9,17 +9,22 @@ import {
   cloneSeatSafe,
   executeDeskRelocation,
   executeSeatRotation,
+  findRoutineByQuery,
   loadCabinetManifest,
   loadDispatchRecords,
+  loadRoutines,
   markInterruptedDispatchesOnBoot,
   resolvePrimarySeat,
   saveCabinetManifest,
   saveDispatchRecords,
+  saveRoutines,
+  toRoutineSchedulePayload,
   toScheduleCreatePayload,
   validateCabinetManifest,
   validateDeskDir,
   type CabinetManifest,
   type DispatchRecord,
+  type RoutineSpec,
   type ScheduleRecordInput,
   type SeatSpec,
 } from 'cabinet-core'
@@ -211,6 +216,45 @@ describe('cabinet-core roster store, safe clone & desk validation', () => {
       expect(recovered.interruptedCount).toBe(1)
       expect(recovered.records[0]?.status).toBe('interrupted')
       expect(recovered.records[1]?.status).toBe('done')
+    }
+  })
+
+  it('persists declarative RoutineSpec records atomically and converts schedule payloads (V4-S3)', () => {
+    const dir = makeTemp()
+    expect(loadRoutines(dir)).toEqual({ kind: 'ok', value: [] })
+    const routines: RoutineSpec[] = [
+      {
+        id: 'daily-check',
+        title: '每日检查',
+        trigger: 'schedule',
+        triggerLabel: '工作日 08:30',
+        schedule: { kind: 'weekly', time: '08:30:00.000', weekdays: [1, 2, 3, 4, 5], timeZone: 'Asia/Shanghai' },
+        prompt: '输出今日 3 条要点',
+        enabled: true,
+      },
+      {
+        id: 'inbox-audit',
+        title: '收件箱核验',
+        trigger: 'desk-inbox',
+        triggerLabel: '收件箱新文件',
+        seatId: 'advisor-beta',
+        prompt: '核验新到 CSV',
+        enabled: false,
+      },
+    ]
+    saveRoutines(dir, routines)
+    const loaded = loadRoutines(dir)
+    expect(loaded.kind).toBe('ok')
+    if (loaded.kind === 'ok') {
+      expect(loaded.value).toHaveLength(2)
+      expect(findRoutineByQuery(loaded.value, 'daily-check')?.title).toBe('每日检查')
+      expect(findRoutineByQuery(loaded.value, '收件箱')?.id).toBe('inbox-audit')
+      expect(toRoutineSchedulePayload(loaded.value[0]!)).toEqual({
+        title: '[Routine] 每日检查',
+        prompt: '输出今日 3 条要点',
+        weekly: { time: '08:30:00.000', weekdays: [1, 2, 3, 4, 5], time_zone: 'Asia/Shanghai' },
+      })
+      expect(toRoutineSchedulePayload(loaded.value[1]!)).toBeUndefined()
     }
   })
 })

@@ -1,5 +1,5 @@
 /** Shared observable client store over authenticated document-relative `/api/cabinet.*` routes. */
-import type { CabinetManifest, DeliverableBundleView, DeliverableFileView, DispatchRecord, IfcAuditEntry, MemoryConflict, MemoryProposalRecord, SeatSpec } from 'cabinet-core'
+import type { CabinetManifest, DeliverableBundleView, DeliverableFileView, DispatchRecord, IfcAuditEntry, MemoryConflict, MemoryProposalRecord, RoutineSpec, SeatSpec } from 'cabinet-core'
 import { reactSurface } from './chrome/runtime'
 
 export interface CabinetScheduleSummary { readonly id: string; readonly title: string; readonly scheduledAt?: string; readonly kind?: string }
@@ -12,10 +12,10 @@ export interface CabinetStateSnapshot {
   readonly ready: boolean; readonly loading: boolean; readonly error?: string | undefined; readonly dataDir: string; readonly deskDir: string; readonly primarySeatId?: string
   readonly manifest: CabinetManifest; readonly conflicts: readonly MemoryConflict[]; readonly auditTail: readonly IfcAuditEntry[]
   readonly deliverables: readonly CabinetDeliverableSummary[]; readonly schedulesBySeat: Readonly<Record<string, readonly CabinetScheduleSummary[]>>
-  readonly seatBlankById?: Readonly<Record<string, boolean>>; readonly primaryTopicSessionIds?: readonly string[]; readonly turnIntentBySession?: Readonly<Record<string, SessionTurnIntentView>>; readonly activeDispatches?: readonly DispatchRecord[]; readonly recentDispatches?: readonly DispatchRecord[]; readonly memoryProposals?: readonly MemoryProposalRecord[]; readonly inboxArrivals?: readonly InboxArrivalSummary[]
+  readonly seatBlankById?: Readonly<Record<string, boolean>>; readonly primaryTopicSessionIds?: readonly string[]; readonly turnIntentBySession?: Readonly<Record<string, SessionTurnIntentView>>; readonly activeDispatches?: readonly DispatchRecord[]; readonly recentDispatches?: readonly DispatchRecord[]; readonly memoryProposals?: readonly MemoryProposalRecord[]; readonly inboxArrivals?: readonly InboxArrivalSummary[]; readonly routines?: readonly RoutineSpec[]
   readonly relocate?: DeskRelocateFeedback | undefined; readonly relocatedAt?: number | undefined; readonly rotatingSeatId?: string | undefined
 }
-const EMPTY_STATE: CabinetStateSnapshot = { ready: false, loading: false, dataDir: '', deskDir: '', manifest: { schemaVersion: 1, revision: 0, seats: [] }, conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, primaryTopicSessionIds: [], turnIntentBySession: {}, activeDispatches: [], recentDispatches: [], memoryProposals: [], inboxArrivals: [] }
+const EMPTY_STATE: CabinetStateSnapshot = { ready: false, loading: false, dataDir: '', deskDir: '', manifest: { schemaVersion: 1, revision: 0, seats: [] }, conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, primaryTopicSessionIds: [], turnIntentBySession: {}, activeDispatches: [], recentDispatches: [], memoryProposals: [], inboxArrivals: [], routines: [] }
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 
 async function callJson<T>(fetchFn: FetchLike, url: string, body?: unknown): Promise<T> {
@@ -81,6 +81,18 @@ export class CabinetClientStore {
     if (res.memoryProposals !== undefined) this.publish({ ...this.snapshot, memoryProposals: res.memoryProposals })
     else await this.refresh(true)
     return res.proposal
+  }
+  async toggleRoutine(id: string, enabled: boolean): Promise<RoutineSpec> {
+    const res = await callJson<{ readonly routine: RoutineSpec; readonly routines?: readonly RoutineSpec[] }>(this.fetchFn, 'api/cabinet.routine', { action: 'toggle', id, enabled })
+    if (res.routines !== undefined) this.publish({ ...this.snapshot, routines: res.routines })
+    else await this.refresh(true)
+    return res.routine
+  }
+  async runRoutine(id: string): Promise<{ readonly routine: RoutineSpec; readonly sessionId: string; readonly seatId: string }> {
+    const res = await callJson<{ readonly routine: RoutineSpec; readonly sessionId: string; readonly seatId: string; readonly routines?: readonly RoutineSpec[] }>(this.fetchFn, 'api/cabinet.routine', { action: 'run', id })
+    if (res.routines !== undefined) this.publish({ ...this.snapshot, routines: res.routines })
+    else await this.refresh(true)
+    return res
   }
   async setTurnIntent(sessionId: string, patch: { readonly depthMode?: 'quick' | 'deep'; readonly delegateSeatId?: string | null }): Promise<SessionTurnIntentView> {
     const prevMap = this.snapshot.turnIntentBySession ?? {}
