@@ -15,6 +15,7 @@ import { registerAssistantActions } from '../../packages/dsh-smart-assistant/src
 import { CABINET_HOME_PANEL_ID, registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/brand-and-home'
 import { CABINET_PANEL_ID, maybeFocusPrimaryOnDay0, registerCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
 import { registerComposerControls } from '../../packages/dsh-smart-assistant/src/client/composer-controls'
+import { registerMatterCards } from '../../packages/dsh-smart-assistant/src/client/matter-cards'
 import { CABINET_MEMORY_PANEL_ID, registerMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
 import type { ClientContext, SidebarRightTabDefinition } from '../../packages/dsh-smart-assistant/src/client/chrome/contracts'
 import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/chrome/i18n'
@@ -1446,16 +1447,21 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(mHero.el.textContent).not.toContain('机密级')
     expect(mHero.el.querySelector('[data-testid="dsha-hero-cabinet-btn"]')?.textContent).toContain('我的幕僚 · 1 专席')
     expect(mHero.el.querySelectorAll('.dsha-hero-starter')).toHaveLength(3)
+    // V5 AC-09 Day-0 starters: 0=MODE·DEEP (prefill + deep), 1=MATTER·MULTI (prefill), 2=ROUTINE·RUN (auto-send /routine)
     const starter0 = mHero.el.querySelector('[data-testid="dsha-hero-starter-0"]') as HTMLButtonElement
     await act(async () => { starter0.click(); await Promise.resolve() })
     expect(drafted).toHaveLength(1)
-    expect(drafted[0]).toContain('介绍一下你自己')
-    expect(submittedCount).toBe(1)
+    expect(drafted[0]).toContain('深度拆解')
+    expect(submittedCount).toBe(0)
 
-    // Prefill starter ("设定我的偏好") does NOT auto-submit and does NOT inject fake business prefs
     const starter1 = mHero.el.querySelector('[data-testid="dsha-hero-starter-1"]') as HTMLButtonElement
     await act(async () => { starter1.click(); await Promise.resolve() })
-    expect(drafted.at(-1)).toBe('记住我的沟通偏好：')
+    expect(drafted.at(-1)).toContain('独立专事')
+    expect(submittedCount).toBe(0)
+
+    const starter2 = mHero.el.querySelector('[data-testid="dsha-hero-starter-2"]') as HTMLButtonElement
+    await act(async () => { starter2.click(); await Promise.resolve() })
+    expect(drafted.at(-1)).toBe('/routine')
     expect(submittedCount).toBe(1)
 
     // Custom user draft is NEVER clobbered silently by clicking a starter pill
@@ -2357,5 +2363,206 @@ describe('Phase 3 native desktop UI slots', () => {
     const mHero = mount(React.createElement(Hero, { sessionId: 'sess-beta' }))
     expect(mHero.el.querySelector('[data-testid="dsha-specialist-boundary"]')?.textContent).toContain('物理断网核算区')
     mHero.unmount()
+  })
+
+  it('V5-S3: renders tool.call.toolview Matter & Handoff cards, sidebar Matter grammar/close menu, matter-scoped Progress, Lobby Matters Board & dock pulse', async () => {
+    const matterPosts: unknown[] = []
+    const openedSessions: string[] = []
+    let archived = false
+    const makeState = () => ({
+      ok: true,
+      dataDir: '/tmp/cabinet',
+      deskDir: '/tmp/desk',
+      primarySeatId: 'advisor-alpha',
+      manifest: {
+        schemaVersion: 1,
+        revision: 9,
+        deskDir: '/tmp/desk',
+        seats: [
+          { id: 'advisor-alpha', displayName: '私人主理人', roleSummary: '前台统筹', preset: 'cabinet-general', clearance: 'confidential', canDispatch: true, canConsult: ['advisor-ext', 'advisor-sealed'], authorizedDirs: [], skills: [], badge: '首', color: '#0284c7', primary: true, currentSessionId: 'sess-lobby' },
+          { id: 'advisor-ext', displayName: '调研官', roleSummary: '外联调研', preset: 'cabinet-external', clearance: 'internal', canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '研', color: '#7c3aed' },
+          { id: 'advisor-sealed', displayName: '财务官', roleSummary: '离线核数', preset: 'cabinet-sealed', clearance: 'confidential', canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '财', color: '#059669' },
+        ],
+      },
+      conflicts: [],
+      auditTail: [],
+      deliverables: [
+        { dir: 'deliverables/2026-11-29-party', title: '家庭 Party 方案', files: ['README.md'], updatedAt: '2026-11-29T10:05:00Z', authorLabel: '调研官' },
+        { dir: 'deliverables/2026-11-29-ma', title: '收购估值底线', files: ['README.md'], updatedAt: '2026-11-29T10:06:00Z', authorLabel: '财务官' },
+      ],
+      schedulesBySeat: {},
+      primaryTopicSessionIds: [],
+      matters: [
+        {
+          matterId: 'mtr-party',
+          title: '家庭 Party 方案',
+          summary: '推荐西班牙 Tapas + 自助鸡尾酒',
+          originSessionId: 'sess-lobby',
+          sessionId: 'sess-matter-party',
+          status: archived ? 'archived' : 'done',
+          createdAt: '2026-11-29T10:00:00Z',
+          updatedAt: '2026-11-29T10:05:00Z',
+          linkedDispatchIds: ['dsp-party'],
+          deliverableDirs: ['deliverables/2026-11-29-party'],
+          specialistChildren: { 'advisor-ext': 'sub-party-1' },
+        },
+        {
+          matterId: 'mtr-ma',
+          title: '收购决策框架',
+          summary: '正在离线核算 EBITDA 底线',
+          originSessionId: 'sess-lobby',
+          sessionId: 'sess-matter-ma',
+          status: 'active',
+          createdAt: '2026-11-29T10:01:00Z',
+          updatedAt: '2026-11-29T10:02:00Z',
+          linkedDispatchIds: ['dsp-ma'],
+          deliverableDirs: ['deliverables/2026-11-29-ma'],
+          specialistChildren: { 'advisor-sealed': 'sub-ma-1' },
+        },
+      ],
+      activeDispatches: [
+        { dispatchId: 'dsp-ma', fromSeatId: 'advisor-alpha', fromSessionId: 'sess-matter-ma', toSeatId: 'advisor-sealed', toDisplayName: '财务官', toSessionId: 'sub-ma-1', toPreset: 'cabinet-sealed', matterId: 'mtr-ma', executionMode: 'subagent', childSessionId: 'sub-ma-1', title: '收购估值底线', status: 'running', queuedAt: '2026-11-29T10:01:00Z' },
+      ],
+      recentDispatches: [
+        { dispatchId: 'dsp-party', fromSeatId: 'advisor-alpha', fromSessionId: 'sess-matter-party', toSeatId: 'advisor-ext', toDisplayName: '调研官', toSessionId: 'sub-party-1', toPreset: 'cabinet-external', matterId: 'mtr-party', executionMode: 'subagent', childSessionId: 'sub-party-1', title: 'Party 创意调研', status: 'done', queuedAt: '2026-11-29T10:00:00Z', replyPreview: 'Tapas 方案完成', deliverableDir: 'deliverables/2026-11-29-party' },
+        { dispatchId: 'dsp-ma', fromSeatId: 'advisor-alpha', fromSessionId: 'sess-matter-ma', toSeatId: 'advisor-sealed', toDisplayName: '财务官', toSessionId: 'sub-ma-1', toPreset: 'cabinet-sealed', matterId: 'mtr-ma', executionMode: 'subagent', childSessionId: 'sub-ma-1', title: '收购估值底线', status: 'running', queuedAt: '2026-11-29T10:01:00Z' },
+      ],
+      memoryProposals: [],
+      inboxArrivals: [],
+      routines: [],
+    })
+
+    const store = new CabinetClientStore(async (url, init) => {
+      if (url === 'api/cabinet.matter' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body))
+        matterPosts.push(body)
+        if (body.action === 'close-and-archive') archived = true
+        return Response.json({ ok: true, matter: makeState().matters[0], matters: makeState().matters })
+      }
+      if (url.startsWith('api/cabinet.file')) return Response.json({ ok: true, key: 'shared/commitments.md', content: '' })
+      return Response.json(makeState())
+    })
+    await store.refresh()
+
+    const reg = new Map<string, (props: never) => unknown>()
+    const ctx: ClientContext = {
+      root: {},
+      effect: (fn) => fn(),
+      uiWorkspace: { openSession: (sid) => { openedSessions.push(sid) } },
+      slots: {
+        inject: (_name, fn) => fn(),
+        register: (decl, comp) => { reg.set(`${decl.name}:${String(decl.id ?? decl.key ?? 'single')}`, comp); return () => {} },
+      },
+    }
+    registerMatterCards(ctx, store)
+    registerSidebarSlots(ctx, store)
+    registerSessionViews(ctx, store)
+    registerAmbientDock(ctx, store)
+    registerComposerControls(ctx, store)
+    registerAssistantActions(ctx, store)
+
+    // 1. Native `tool.call.toolview` `cabinet_open_matter` card renders live Matter status & jumps on click
+    const OpenMatterCard = reg.get('tool.call.toolview:cabinet_open_matter') as (p: Record<string, unknown>) => React.ReactElement
+    const mCard = mount(React.createElement(OpenMatterCard, {
+      callId: 'c-om-1',
+      toolName: 'cabinet_open_matter',
+      phase: 'result',
+      block: {
+        kind: 'tool-result',
+        call: { name: 'cabinet_open_matter', argsRaw: JSON.stringify({ title: '家庭 Party 方案', brief: '策划周六聚会', initialSeat: 'advisor-ext' }) },
+        content: [{ type: 'text', text: '[cabinet_open_matter ok | matterId=mtr-party | sessionId=sess-matter-party | title=家庭 Party 方案 | initialSeat=advisor-ext]' }],
+      },
+    }))
+    const cardEl = mCard.el.querySelector('[data-testid="dsha-matter-card-mtr-party"]')!
+    expect(cardEl.textContent).toContain('家庭 Party 方案')
+    expect(cardEl.textContent).toContain('✓ 已交付')
+    expect(cardEl.textContent).toContain('Tapas')
+    await act(async () => {
+      (mCard.el.querySelector('[data-testid="dsha-matter-open-mtr-party"]') as HTMLButtonElement).click()
+    })
+    expect(openedSessions).toEqual(['sess-matter-party'])
+    mCard.unmount()
+
+    // 2. Native `tool.call.toolview` `cabinet_ask` card renders tier seal & live status
+    const AskCard = reg.get('tool.call.toolview:cabinet_ask') as (p: Record<string, unknown>) => React.ReactElement
+    const mAsk = mount(React.createElement(AskCard, {
+      callId: 'c-ask-1',
+      toolName: 'cabinet_ask',
+      phase: 'result',
+      block: {
+        kind: 'tool-result',
+        call: { name: 'cabinet_ask', argsRaw: JSON.stringify({ to: 'advisor-sealed', title: '收购估值底线' }) },
+        content: [{ type: 'text', text: '[cabinet_ask dispatched | to=advisor-sealed | dispatchId=dsp-ma | title=收购估值底线]' }],
+      },
+    }))
+    expect(mAsk.el.querySelector('[data-testid="dsha-ask-card-dsp-ma"]')?.textContent).toContain('SEALED')
+    expect(mAsk.el.querySelector('[data-testid="dsha-ask-card-dsp-ma"]')?.textContent).toContain('隔离执行中')
+    mAsk.unmount()
+
+    // 3. Sidebar Matter leading (`事`), hover card, header `← 回客厅`, and Matter-scoped Progress View (ZERO cross-matter bleed!)
+    const Leading = reg.get('sidebar.session.row.leading:dsh-smart-assistant.seat-leading') as (p: { sessionId: string }) => React.ReactElement
+    const mLeadMa = mount(React.createElement(Leading, { sessionId: 'sess-matter-ma' }))
+    expect(mLeadMa.el.querySelector('[data-testid="dsha-matter-leading-mtr-ma"]')?.textContent).toBe('事')
+    expect(mLeadMa.el.querySelector('[data-testid="dsha-matter-leading-mtr-ma"]')?.className).toContain('running')
+    mLeadMa.unmount()
+
+    const Hover = reg.get('sidebar.session.row.hover:dsh-smart-assistant.seat-hover') as (p: { sessionId: string }) => React.ReactElement
+    const mHover = mount(React.createElement(Hover, { sessionId: 'sess-matter-party' }))
+    expect(mHover.el.querySelector('[data-testid="dsha-matter-hover-mtr-party"]')?.textContent).toContain('独立专事')
+    mHover.unmount()
+
+    const HeaderUtil = reg.get('conversation.session.header.utilities:dsh-smart-assistant.header-cabinet') as (p: { sessionId: string }) => React.ReactElement
+    const mHdr = mount(React.createElement(HeaderUtil, { sessionId: 'sess-matter-ma' }))
+    expect(mHdr.el.querySelector('[data-testid="dsha-header-matter-tag"]')?.textContent).toContain('独立专事')
+    expect(mHdr.el.querySelector('[data-testid="dsha-header-back-primary"]')?.textContent).toContain('回客厅')
+    mHdr.unmount()
+
+    // Matter-scoped Progress View: Party session sees ONLY Party dispatch & Party deliverable (NEVER M&A!)
+    const ProgressView = reg.get('conversation.view:cabinet-progress') as (p: { sessionId: string }) => React.ReactElement
+    const mProgParty = mount(React.createElement(ProgressView, { sessionId: 'sess-matter-party' }))
+    expect(mProgParty.el.querySelector('[data-testid="dsha-view-dispatch-dsp-party"]')).not.toBeNull()
+    expect(mProgParty.el.querySelector('[data-testid="dsha-view-dispatch-dsp-ma"]')).toBeNull()
+    expect(mProgParty.el.querySelector('[data-testid="dsha-view-deliv-deliverables/2026-11-29-party"]')).not.toBeNull()
+    expect(mProgParty.el.querySelector('[data-testid="dsha-view-deliv-deliverables/2026-11-29-ma"]')).toBeNull()
+    mProgParty.unmount()
+
+    // Lobby Progress View shows Active Matters Board
+    const mProgLobby = mount(React.createElement(ProgressView, { sessionId: 'sess-lobby' }))
+    expect(mProgLobby.el.querySelector('[data-testid="dsha-view-matters-board"]')).not.toBeNull()
+    expect(mProgLobby.el.querySelector('[data-testid="dsha-board-matter-mtr-party"]')).not.toBeNull()
+    expect(mProgLobby.el.querySelector('[data-testid="dsha-board-matter-mtr-ma"]')).not.toBeNull()
+    mProgLobby.unmount()
+
+    // 4. Lobby Ambient Dock pulses finished Matter (`dsha-dock-matter`) & opens on click
+    const Dock = reg.get('conversation.input.dock:dsh-smart-assistant.ambient-dock') as (p: { sessionId: string }) => React.ReactElement
+    const mDock = mount(React.createElement(Dock, { sessionId: 'sess-lobby' }))
+    expect(mDock.el.querySelector('[data-testid="dsha-dock-matter"]')?.textContent).toContain('家庭 Party 方案')
+    await act(async () => {
+      (mDock.el.querySelector('[data-testid="dsha-dock-matter-open"]') as HTMLButtonElement).click()
+    })
+    expect(openedSessions.at(-1)).toBe('sess-matter-party')
+    mDock.unmount()
+
+    // 5. Matter session gets Composer Controls & `✦ 记住这条`
+    const Composer = reg.get('conversation.input.left:dsh-smart-assistant.composer-controls') as (p: { sessionId: string }) => React.ReactElement
+    const mComp = mount(React.createElement(Composer, { sessionId: 'sess-matter-ma' }))
+    expect(mComp.el.querySelector('[data-testid="dsha-composer-controls"]')).not.toBeNull()
+    mComp.unmount()
+
+    const PinBtn = reg.get('conversation.chat.assistant-actions:dsh-smart-assistant.pin-memory') as (p: { sessionId: string; messageId: string }) => React.ReactElement
+    const mPin = mount(React.createElement(PinBtn, { sessionId: 'sess-matter-ma', messageId: 'msg-1' }))
+    expect(mPin.el.querySelector('[data-testid="dsha-pin-memory-btn"]')).not.toBeNull()
+    mPin.unmount()
+
+    // 6. Row menu `✓ 结案沉淀并归档` calls POST api/cabinet.matter and returns to Lobby
+    const CloseMenu = reg.get('sidebar.workspaces.session.menu.item:dsh-smart-assistant.close-matter') as (p: { sessionId: string; useMenuOpenState: () => readonly [boolean, (open: boolean) => void] }) => React.ReactElement
+    const mClose = mount(React.createElement(CloseMenu, { sessionId: 'sess-matter-party', useMenuOpenState: () => [true, () => {}] as const }))
+    await act(async () => {
+      (mClose.el.querySelector('[data-testid="dsha-menu-close-matter-mtr-party"]') as HTMLButtonElement).click()
+      await Promise.resolve(); await Promise.resolve()
+    })
+    expect(matterPosts).toEqual([{ action: 'close-and-archive', matterId: 'mtr-party' }])
+    expect(openedSessions.at(-1)).toBe('sess-lobby')
+    mClose.unmount()
   })
 })

@@ -1,7 +1,7 @@
 /** V3.5 Green Box 2 (`conversation.view`): per-session companion tabs `进展与成果` and `TA 记得的` (replacing engineer-only `轨迹`). */
 import type { SeatSpec } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
-import { findPrimarySeat, findSeatBySession, isPrimaryTopicSession, useCabinetState } from './api'
+import { findMatterBySession, findPrimarySeat, findSeatBySession, isPrimarySurfaceSession, useCabinetState } from './api'
 import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
 import { renderConflictDiffCard, renderReadableBullets } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
@@ -57,7 +57,19 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
 
     const primary = findPrimarySeat(state)
     const activeSid = sessionId ?? primary?.currentSessionId
-    const dispatches = (state.recentDispatches && state.recentDispatches.length > 0 ? state.recentDispatches : (state.activeDispatches ?? []))
+    const currentMatter = findMatterBySession(state, activeSid)
+    const isLobbyMain = primary?.currentSessionId !== undefined && activeSid === primary.currentSessionId
+    const allDispatches = (state.recentDispatches && state.recentDispatches.length > 0 ? state.recentDispatches : (state.activeDispatches ?? []))
+    const dispatches = currentMatter !== undefined
+      ? allDispatches.filter(d => d.matterId === currentMatter.matterId || d.fromSessionId === currentMatter.sessionId)
+      : allDispatches
+    const matterDeliverableSet = currentMatter !== undefined
+      ? new Set([...currentMatter.deliverableDirs, ...dispatches.map(d => d.deliverableDir).filter((x): x is string => Boolean(x))])
+      : undefined
+    const deliverables = matterDeliverableSet !== undefined
+      ? state.deliverables.filter(item => matterDeliverableSet.has(item.dir))
+      : state.deliverables
+    const activeMatters = (state.matters ?? []).filter(m => m.status !== 'archived')
     const tierTag = (preset?: string): string => preset === 'cabinet-sealed' ? 'SEALED' : preset === 'cabinet-external' ? 'EXT' : 'COORD'
     const arrivals = state.inboxArrivals ?? []
     const schedules = Object.entries(state.schedulesBySeat).flatMap(([seatId, list]) => {
@@ -71,12 +83,49 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
       void work.catch((e: unknown) => setErr(fmtErr(e, lang))).finally(() => setBusy(false))
     }
 
+    const matterStatusLabel = (status: string): string => status === 'done'
+      ? tr('✓ 已交付', '✓ Ready', lang)
+      : status === 'waiting_approval' ? tr('⚠ 待你确认', '⚠ Approval', lang)
+        : status === 'archived' ? tr('已归档', 'Archived', lang) : tr('◉ 执行中', '◉ Active', lang)
+
     return ce('div', { className: 'dsha-view-wrap', 'data-testid': 'dsha-view-progress' },
       err ? ce('div', { className: 'dsha-cab-notice err' }, err) : null,
 
+      currentMatter !== undefined ? ce('div', { className: 'dsha-cab-card', 'data-testid': 'dsha-view-matter-scope' },
+        ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
+          ce('div', { className: 'dsha-cab-row' },
+            ce('span', { className: 'dsha-matter-dot' }, tr('事', 'M', lang)),
+            ce('strong', undefined, `${tr('独立专事', 'Matter', lang)} · ${currentMatter.title}`),
+            ce('span', { className: `dsha-cab-tag ${currentMatter.status === 'done' ? 'ok' : currentMatter.status === 'waiting_approval' ? 'warn' : 'run'}` }, matterStatusLabel(currentMatter.status))),
+          currentMatter.status !== 'archived'
+            ? ce('button', {
+                type: 'button', className: 'dsha-reader-btn', disabled: busy, 'data-testid': 'dsha-view-close-matter',
+                onClick: () => run(store.closeMatter(currentMatter.matterId).then(() => { if (primary?.currentSessionId) ctx.uiWorkspace?.openSession(primary.currentSessionId) })),
+              }, tr('✓ 结案沉淀并归档', '✓ Close & archive', lang))
+            : null),
+        ce('div', { className: 'dsha-view-muted' }, currentMatter.summary ?? tr('仅展示本专事内部的幕僚交接与成果，与其他专事完全隔离。', 'Scoped strictly to this matter; isolated from other threads.', lang))) : null,
+
+      isLobbyMain && activeMatters.length > 0 ? ce('div', { className: 'dsha-cab-card', 'data-testid': 'dsha-view-matters-board' },
+        ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
+          ce('strong', undefined, tr(`活跃专事总览（${String(activeMatters.length)}）`, `Active Matters (${String(activeMatters.length)})`, lang)),
+          ce('span', { className: 'dsha-view-muted' }, tr('每件重事各自独立窗口与污点隔离', 'Each matter runs in its own isolated thread', lang))),
+        ce('div', { className: 'dsha-view-stack' }, ...activeMatters.map(m =>
+          ce('div', { key: m.matterId, className: 'dsha-view-item', 'data-testid': `dsha-board-matter-${m.matterId}` },
+            ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
+              ce('div', { className: 'dsha-cab-row' },
+                ce('span', { className: 'dsha-matter-dot' }, tr('事', 'M', lang)),
+                ce('strong', undefined, m.title),
+                ce('span', { className: `dsha-cab-tag ${m.status === 'done' ? 'ok' : m.status === 'waiting_approval' ? 'warn' : 'run'}` }, matterStatusLabel(m.status))),
+              ce('div', { className: 'dsha-cab-row' },
+                ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': `dsha-board-open-${m.matterId}`, onClick: () => ctx.uiWorkspace?.openSession(m.sessionId) }, tr('进入独立对话 →', 'Open →', lang)),
+                ce('button', { type: 'button', className: 'dsha-reader-btn', disabled: busy, 'data-testid': `dsha-board-close-${m.matterId}`, onClick: () => run(store.closeMatter(m.matterId)) }, tr('结案归档', 'Archive', lang)))),
+            m.summary ? ce('div', { className: 'dsha-view-muted' }, m.summary) : null)))) : null,
+
       ce('div', { className: 'dsha-cab-card', 'data-testid': 'dsha-handoff-rail' },
         ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
-          ce('strong', undefined, tr(`幕僚协同交接轨（${String(dispatches.length)}）`, `Specialist Handoffs (${String(dispatches.length)})`, lang)),
+          ce('strong', undefined, currentMatter !== undefined
+            ? tr(`本专事幕僚交接轨（${String(dispatches.length)}）`, `Matter Handoffs (${String(dispatches.length)})`, lang)
+            : tr(`幕僚协同交接轨（${String(dispatches.length)}）`, `Specialist Handoffs (${String(dispatches.length)})`, lang)),
           ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => void store.refresh(true) }, tr('刷新', 'Refresh', lang))),
         dispatches.length === 0
           ? ce('div', { className: 'dsha-view-muted' }, tr('当前没有幕僚协同任务；在输入框点将或交给主理人重活时，这里会实时展开协同交接轨。', 'No specialist handoffs yet.', lang))
@@ -112,10 +161,12 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
               ce('button', { type: 'button', className: 'dsha-reader-btn', disabled: busy, onClick: () => run(store.inboxOp(a.id, 'dismiss')) }, tr('忽略', 'Dismiss', lang))))))) : null,
 
       ce('div', { className: 'dsha-cab-card', 'data-testid': 'dsha-view-deliverables' },
-        ce('strong', undefined, tr(`成果与正式文档（${String(state.deliverables.length)}）`, `Deliverables (${String(state.deliverables.length)})`, lang)),
-        state.deliverables.length === 0
-          ? ce('div', { className: 'dsha-view-muted' }, tr('工作台暂无正式交付文档；需要成文方案或财务核验包时，产出会汇总在这里。', 'No formal deliverables yet.', lang))
-          : ce('div', { className: 'dsha-cab-grid' }, ...state.deliverables.map(item =>
+        ce('strong', undefined, tr(`成果与正式文档（${String(deliverables.length)}）`, `Deliverables (${String(deliverables.length)})`, lang)),
+        deliverables.length === 0
+          ? ce('div', { className: 'dsha-view-muted' }, currentMatter !== undefined
+              ? tr('本专事暂未生成正式交付文档；生成后会仅归集在这里，不与其他专事混淆。', 'No formal deliverables in this matter yet.', lang)
+              : tr('工作台暂无正式交付文档；需要成文方案或财务核验包时，产出会汇总在这里。', 'No formal deliverables yet.', lang))
+          : ce('div', { className: 'dsha-cab-grid' }, ...deliverables.map(item =>
             ce('div', { key: item.dir, className: 'dsha-view-item', 'data-testid': `dsha-view-deliv-${item.dir}` },
               ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
                 ce('strong', undefined, item.title),
@@ -141,8 +192,7 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
 
     const primary = findPrimarySeat(state)
     const seat = sessionId ? findSeatBySession(state, sessionId) : undefined
-    const isTopic = isPrimaryTopicSession(state, sessionId)
-    const isPrimary = isTopic || (seat !== undefined && primary !== undefined && seat.id === primary.id)
+    const isPrimary = isPrimarySurfaceSession(state, sessionId)
     const effectiveSeat = isPrimary ? primary : seat
 
     const keysToLoad = isPrimary && primary !== undefined

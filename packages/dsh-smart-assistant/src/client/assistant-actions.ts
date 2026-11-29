@@ -1,6 +1,6 @@
 /** V4-S2 native `conversation.chat.assistant-actions`: 1-click `✦ 记住这条` memory pin on primary/topic replies. */
 import type { CabinetClientStore } from './api'
-import { findPrimarySeat, findSeatBySession, isPrimaryTopicSession, useCabinetState } from './api'
+import { isPrimarySurfaceSession, useCabinetState } from './api'
 import type { ClientContext } from './chrome/contracts'
 import { tr, useProductLang } from './chrome/i18n'
 import { createElement as ce, reactSurface } from './chrome/runtime'
@@ -13,11 +13,7 @@ export function createAssistantPinAction(ctx: ClientContext, store: CabinetClien
     const [status, setStatus] = useState<'idle' | 'busy' | 'pinned'>('idle')
 
     const activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot()
-    if (activeSid === undefined) return null
-    const primary = findPrimarySeat(state)
-    const seat = findSeatBySession(state, activeSid)
-    const isPrimary = primary !== undefined && (isPrimaryTopicSession(state, activeSid) || (seat !== undefined && seat.id === primary.id))
-    if (!isPrimary) return null
+    if (!isPrimarySurfaceSession(state, activeSid) || activeSid === undefined) return null
 
     const onPin = (): void => {
       if (status !== 'idle') return

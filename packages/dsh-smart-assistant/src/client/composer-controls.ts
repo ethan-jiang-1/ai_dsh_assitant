@@ -1,6 +1,6 @@
 /** V3.5 Green Box 4 (`conversation.input.left`): restrained per-turn depth (`快答/深想`) and specialist delegation (`请幕僚`) pills. */
 import type { CabinetClientStore } from './api'
-import { findPrimarySeat, findSeatBySession, isPrimaryTopicSession, useCabinetState } from './api'
+import { findPrimarySeat, isPrimarySurfaceSession, useCabinetState } from './api'
 import type { ClientContext } from './chrome/contracts'
 import { tr, useProductLang } from './chrome/i18n'
 import { createElement as ce, reactSurface } from './chrome/runtime'
@@ -17,10 +17,7 @@ export function createComposerControls(ctx: ClientContext, store: CabinetClientS
     if (activeSid === undefined) return null
 
     const primary = findPrimarySeat(state)
-    const seat = findSeatBySession(state, activeSid)
-    const isTopic = isPrimaryTopicSession(state, activeSid)
-    const isPrimary = primary !== undefined && (isTopic || (seat !== undefined && seat.id === primary.id))
-    if (!isPrimary) return null
+    if (primary === undefined || !isPrimarySurfaceSession(state, activeSid)) return null
 
     const intent = state.turnIntentBySession?.[activeSid] ?? { depthMode: 'quick' as const }
     const isDeep = intent.depthMode === 'deep'
