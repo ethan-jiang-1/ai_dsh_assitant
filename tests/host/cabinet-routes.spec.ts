@@ -622,4 +622,62 @@ describe('authenticated /api/cabinet.* host routes', () => {
       await h.cleanup()
     }
   })
+
+  it('BUG-110/112/114: answer-pending resolves a matter decision from the Lobby, state carries the long-lived memory provenance, and commitments can be postponed', async () => {
+    const h = await setupRoutesHarness()
+    try {
+      const seat = h.host.getManifest().seats[0]!
+      const created = await h.call('api/cabinet.matter', 'POST', { action: 'create', title: '户外 Party 采购', brief: '预算方案', originSessionId: seat.currentSessionId })
+      expect(created.status).toBe(200)
+      const matter = (created.json.matter ?? {}) as { matterId: string; sessionId: string }
+      const pending = h.host.commitMatter({
+        ...h.host.getMatterById(matter.matterId)!,
+        status: 'pending_confirm',
+        pendingQuestion: true,
+        pendingItems: [{ id: 'pi-1', label: '预算档位：A 档 8,000 / B 档 15,000', source: 'deliverable' }],
+      })
+      expect(pending.pendingItems).toHaveLength(1)
+
+      // An unknown row on a matter that still waits is a 404, never a silent success.
+      expect((await h.call('api/cabinet.matter', 'POST', { action: 'answer-pending', matterId: matter.matterId, itemId: 'pi-missing' })).status).toBe(404)
+
+      // BUG-110: one route call sends the answer into the matter thread and clears the row.
+      const answered = await h.call('api/cabinet.matter', 'POST', { action: 'answer-pending', matterId: matter.matterId })
+      expect(answered.status).toBe(200)
+      expect((answered.json.matter as { pendingItems?: readonly unknown[] }).pendingItems).toEqual([])
+      expect(h.followupsBySession.get(matter.sessionId)?.length).toBe(2)
+      // [0] is the opening brief; the Lobby answer is the newest turn.
+      const sent = JSON.stringify(h.followupsBySession.get(matter.sessionId)?.at(-1) ?? {})
+      expect(sent).toContain('专事待决项回复')
+      expect(sent).toContain('预算档位')
+
+      // BUG-112: the state payload exposes provenance history, not just the transient receipt window.
+      saveMemoryProposals(h.dataDir, [createMemoryProposal({
+        targetFile: 'USER.md', bullet: '**研发团队定位**：研发是核心生力军', origin: 'model-synthesis', untrustedContext: false,
+        status: 'applied', sessionId: matter.sessionId, sourceQuote: '研发是生力军', synthesis: '预算纪律仍要守', nowIso: '2026-11-01T00:00:00.000Z',
+      })])
+      const state = await h.call('api/cabinet.state')
+      const history = (state.json.memoryProposalHistory ?? []) as Array<{ origin: string; sourceQuote?: string }>
+      expect(history.at(-1)).toMatchObject({ origin: 'model-synthesis', sourceQuote: '研发是生力军' })
+      // Far older than the 10-minute receipt TTL and still present.
+      expect((state.json.memoryProposals ?? []) as readonly unknown[]).toHaveLength(0)
+
+      // BUG-114: an overdue commitment can be postponed from the review queue.
+      mkdirSync(join(h.dataDir, 'shared'), { recursive: true })
+      const commitmentsPath = join(h.dataDir, 'shared', 'commitments.md')
+      writeFileSync(commitmentsPath, '# 承诺与待办账本（Commitments）\n\n- [ ] `cm-1` 给研发加预算 <!-- session=sess-1 | turn=2 | quote=给他们高兴一下 | due=2026-11-01T00:00:00.000Z | created=2026-10-01T00:00:00.000Z | updated=2026-10-01T00:00:00.000Z -->\n', 'utf8')
+      const postponed = await h.call('api/cabinet.commitments', 'POST', { action: 'postpone', id: 'cm-1', days: 1 })
+      expect(postponed.status).toBe(200)
+      const rewritten = readFileSync(commitmentsPath, 'utf8')
+      expect(rewritten).toContain('`cm-1` 给研发加预算')
+      expect(Date.parse(/due=([^ |]+)/u.exec(rewritten)?.[1] ?? '')).toBeGreaterThan(Date.parse('2026-11-02T00:00:00.000Z') - 1)
+      const cancelled = await h.call('api/cabinet.commitments', 'POST', { action: 'cancel', id: 'cm-1' })
+      expect(cancelled.status).toBe(200)
+      expect(readFileSync(commitmentsPath, 'utf8')).toContain('- [-] `cm-1`')
+      const missing = await h.call('api/cabinet.commitments', 'POST', { action: 'cancel', id: 'cm-nope' })
+      expect(missing.status).toBe(404)
+    } finally {
+      await h.cleanup()
+    }
+  })
 })
