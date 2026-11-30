@@ -214,7 +214,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     const navLabels = navEntries.map(e => (typeof e.options?.label === 'function' ? e.options.label() : e.options?.label))
     expect(navLabels).toContain('我的幕僚')
     expect(navLabels).toContain('常规流程')
-    expect(navLabels).toContain('记忆与日程')
+    expect(navLabels).toContain('记忆与成果')
     expect(navLabels).toContain('私人助理')
 
     const routinesSlot = runtime.renderSlot('main' as never, {} as never, { entryKey: CABINET_ROUTINES_PANEL_ID })

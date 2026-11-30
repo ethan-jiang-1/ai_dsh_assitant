@@ -3,7 +3,7 @@ import type { SeatSpec } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
 import { findMatterBySession, findPrimarySeat, findSeatBySession, isPrimarySurfaceSession, useCabinetState } from './api'
 import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
-import { flattenSchedules, loadFilesMap, matterStatusInfo, renderConflictDiffCard, renderProposalsCard, renderReadableBullets, tierBadge } from './chrome/cards'
+import { flattenSchedules, loadFilesMap, matterStatusInfo, renderConflictDiffCard, renderDeliverableCard, renderProposalsCard, renderReadableBullets, tierBadge } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { createElement as ce, reactSurface } from './chrome/runtime'
@@ -103,13 +103,10 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
         ce('strong', undefined, tr(`成果与正式文档（${String(deliverables.length)}）`, `Deliverables (${String(deliverables.length)})`, lang)),
         deliverables.length === 0
           ? ce('div', { className: 'dsha-view-muted' }, currentMatter !== undefined ? tr('本专事暂未生成正式交付文档；生成后会仅归集在这里，不与其他专事混淆。', 'No formal deliverables in this matter yet.', lang) : tr('工作台暂无正式交付文档；需要成文方案或财务核验包时，产出会汇总在这里。', 'No formal deliverables yet.', lang))
-          : ce('div', { className: 'dsha-cab-grid' }, ...deliverables.map(item =>
-            ce('div', { key: item.dir, className: 'dsha-view-item', 'data-testid': `dsha-view-deliv-${item.dir}` },
-              ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
-                ce('strong', undefined, item.title),
-                item.verified ? ce('span', { className: 'dsha-cab-tag ok' }, tr('已机械复核', 'Verified', lang)) : null),
-              ce('div', { className: 'dsha-view-muted' }, `${item.authorLabel ?? ''}${item.authorLabel ? ' · ' : ''}${String(item.files.length)} ${tr('个文件', 'files', lang)} · ${item.updatedAt.slice(0, 10)}`),
-              activeSid ? ce('button', { type: 'button', className: 'dsha-reader-btn pri', onClick: () => openDeliverableInReader(ctx, activeSid, { dir: item.dir, title: item.title, ...(item.authorLabel ? { authorLabel: item.authorLabel } : {}) }) }, tr('在右栏溯源阅读', 'Open in reader', lang)) : null)))),
+          : ce('div', { className: 'dsha-file-grid' }, ...deliverables.map(item => renderDeliverableCard(item, {
+            testId: `dsha-view-deliv-${item.dir}`, lang, disabled: activeSid === undefined,
+            onOpen: () => { if (activeSid) openDeliverableInReader(ctx, activeSid, { dir: item.dir, title: item.title, ...(item.authorLabel ? { authorLabel: item.authorLabel } : {}) }) },
+          })))),
       ce('div', { className: 'dsha-cab-card', 'data-testid': 'dsha-view-commitments' },
         ce('strong', undefined, tr('承诺待办与日程提醒', 'Commitments & Schedules', lang)),
         schedules.length > 0 ? ce('div', { className: 'dsha-cab-row' }, ...schedules.slice(0, 6).map(s => ce('span', { key: s.id, className: 'dsha-cab-tag' }, `🕒 ${s.title}${s.scheduledAt ? ` (${s.scheduledAt})` : ''}`))) : null,

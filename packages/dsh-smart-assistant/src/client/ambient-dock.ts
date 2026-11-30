@@ -1,9 +1,10 @@
-/** V4 `conversation.input.dock` floating slim dock above composer (Day-0 + active sessions; 0px when idle). */
+/** V4 `conversation.input.dock` floating slim dock above composer (native StateDot + TextShimmer; 0px when idle). */
 import type { CabinetClientStore } from './api'
 import { findMatterBySession, findPrimarySeat, isMatterUnread, isPrimarySurfaceSession, useCabinetState } from './api'
 import { CABINET_PANEL_ID } from './cabinet-panel'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
+import { NIcon, NStateDot, NTextShimmer } from './chrome/primitives'
 import { createElement as ce, reactSurface } from './chrome/runtime'
 
 export const clipText = (text: string, max = 32): string => { const chars = Array.from(text); return chars.length > max ? `${chars.slice(0, max).join('')}…` : text }
@@ -23,8 +24,6 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
     const proposals = (state.memoryProposals ?? []).filter(p =>
       p.status === 'pending' || (p.status === 'applied' && !seenProposals.includes(p.id) && (activeSid === undefined || p.sessionId === activeSid)))
     const pendingConflicts = state.conflicts.filter(c => c.status === 'pending')
-    // BUG-097: the Lobby signals matter threads that await the principal — a pending answer,
-    // an unread reply, a genuine approval gate, or a fresh delivery — never silently.
     const lobbyMatters = isLobbyMain
       ? (state.matters ?? []).filter(m =>
         m.status !== 'archived'
@@ -40,8 +39,6 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
     const hasUnread = (state.matters ?? []).some(m => isMatterUnread(m))
     const hasRunning = allDispatches.some(d => d.status === 'queued' || d.status === 'running' || d.status === 'waiting_approval') || (state.matters ?? []).some(m => m.status === 'active')
 
-    // Opening the matter thread IS seeing it: auto-clear the unread badge from every entry path
-    // (sidebar click, dock button, matter card). BUG-097 回归:点开对应专事即清零.
     useEffect(() => {
       if (!isPrimary || activeMatter === undefined || !isMatterUnread(activeMatter)) return
       void store.markMatterSeen(activeMatter.matterId).catch(() => {})
@@ -54,46 +51,43 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
     const waiting = dispatches.find(d => d.status === 'waiting_approval'), interrupted = dispatches.find(d => d.status === 'interrupted')
     const topArrival = arrivals[0], pend = proposals.filter(p => p.status === 'pending'), topProp = pend.filter(p => p.origin === 'user-explicit').at(-1) ?? pend.at(-1) ?? proposals.at(-1)
     const topConflict = pendingConflicts[0]
-    const dspTxt = waiting ? tr(`⚠️ ${waiting.toDisplayName} 等待确认`, `⚠️ ${waiting.toDisplayName} needs approval`, lang) : interrupted ? tr(`⚠️ 后台任务中断：${interrupted.title}`, `⚠️ Interrupted: ${interrupted.title}`, lang) : tr(`⏳ 后台消化中 (${String(dispatches.length)})`, `⏳ Working (${String(dispatches.length)})`, lang)
+    const dspTxt = waiting ? tr(`${waiting.toDisplayName} 等待确认`, `${waiting.toDisplayName} needs approval`, lang) : interrupted ? tr(`后台任务中断：${interrupted.title}`, `Interrupted: ${interrupted.title}`, lang) : tr(`后台消化中 (${String(dispatches.length)})`, `Working (${String(dispatches.length)})`, lang)
     const propClip = topProp ? clipText(topProp.bullet, 32) : ''
-    const propTxt = topProp ? (topProp.status === 'pending' ? tr(`💡 记住「${propClip}」？`, `💡 Remember "${propClip}"?`, lang) : tr(`✓ 已记住「${propClip}」`, `✓ Remembered "${propClip}"`, lang)) : ''
-    const conflictTxt = topConflict ? tr(`⚖️ 采纳新规矩「${clipText(topConflict.proposedClaim, 24)}」？`, `⚖️ Adopt "${clipText(topConflict.proposedClaim, 24)}"?`, lang) : ''
+    const propTxt = topProp ? (topProp.status === 'pending' ? tr(`记住「${propClip}」？`, `Remember "${propClip}"?`, lang) : tr(`已记住「${propClip}」`, `Remembered "${propClip}"`, lang)) : ''
+    const conflictTxt = topConflict ? tr(`采纳新规矩「${clipText(topConflict.proposedClaim, 24)}」？`, `Adopt "${clipText(topConflict.proposedClaim, 24)}"?`, lang) : ''
     const matterTxt = topMatter
-      ? (topMatter.status === 'waiting_approval'
-        ? tr(`⚠ 专事「${clipText(topMatter.title, 20)}」等待你确认`, `⚠ Matter "${clipText(topMatter.title, 20)}" needs review`, lang)
-        : topMatter.pendingQuestion === true
-          ? tr(`❓ 专事「${clipText(topMatter.title, 20)}」待你回答`, `❓ Matter "${clipText(topMatter.title, 20)}" awaits your answer`, lang)
-          : isMatterUnread(topMatter)
-            ? tr(`✉ 专事「${clipText(topMatter.title, 20)}」有新回复`, `✉ Matter "${clipText(topMatter.title, 20)}" has a new reply`, lang)
-            : tr(`✓ 专事「${clipText(topMatter.title, 20)}」已交付`, `✓ Matter "${clipText(topMatter.title, 20)}" ready`, lang))
+      ? (topMatter.status === 'waiting_approval' ? tr(`专事「${clipText(topMatter.title, 20)}」等待你确认`, `Matter "${clipText(topMatter.title, 20)}" needs review`, lang)
+        : topMatter.pendingQuestion === true ? tr(`专事「${clipText(topMatter.title, 20)}」待你回答`, `Matter "${clipText(topMatter.title, 20)}" awaits your answer`, lang)
+          : isMatterUnread(topMatter) ? tr(`专事「${clipText(topMatter.title, 20)}」有新回复`, `Matter "${clipText(topMatter.title, 20)}" has a new reply`, lang)
+            : tr(`专事「${clipText(topMatter.title, 20)}」已交付`, `Matter "${clipText(topMatter.title, 20)}" ready`, lang))
       : ''
 
     return ce('div', { className: 'dsha-dock-bar', 'data-testid': 'dsha-ambient-dock' },
       dockErr ? ce('span', { className: 'dsha-dock-pill err', role: 'alert', 'data-testid': 'dsha-dock-error' },
-        ce('span', { className: 'dsha-dock-txt', title: dockErr }, `⚠️ ${dockErr}`),
+        ce('span', { className: 'dsha-dock-txt', title: dockErr }, NIcon('Warning', 14), dockErr),
         ce('button', { type: 'button', className: 'dsha-dock-btn ghost', 'data-testid': 'dsha-dock-error-close', 'aria-label': tr('关闭提示', 'Dismiss', lang), onClick: () => { setDockErr(undefined); store.setError(undefined) } }, '×')) : null,
       topMatter ? ce('span', { className: `dsha-dock-pill${topMatter.status === 'waiting_approval' || topMatter.pendingQuestion === true ? ' warn' : ''}`, 'data-testid': 'dsha-dock-matter' },
-        ce('span', { className: 'dsha-dock-txt', title: topMatter.summary ?? topMatter.title }, matterTxt),
+        ce('span', { className: 'dsha-dock-txt', title: topMatter.summary ?? topMatter.title }, NStateDot({ state: topMatter.status === 'waiting_approval' || topMatter.pendingQuestion === true ? 'warning' : 'done', size: 8 }), matterTxt),
         lobbyMatters.length > 1 ? ce('span', { className: 'dsha-dock-cnt', 'data-testid': 'dsha-dock-matter-count' }, `1/${String(lobbyMatters.length)}`) : null,
         ce('button', { type: 'button', className: 'dsha-dock-btn', 'data-testid': 'dsha-dock-matter-open', onClick: () => { ctx.uiWorkspace?.openSession(topMatter.sessionId); void store.markMatterSeen(topMatter.matterId).catch(() => {}) } }, topMatter.status === 'waiting_approval' ? tr('去处理', 'Review', lang) : topMatter.pendingQuestion === true ? tr('去回答', 'Answer', lang) : isMatterUnread(topMatter) ? tr('查看回复', 'Read reply', lang) : tr('进入查看', 'Open', lang)),
         ce('button', { type: 'button', className: 'dsha-dock-btn ghost', 'data-testid': 'dsha-dock-matter-dismiss', 'aria-label': tr('稍后查看', 'Dismiss', lang), onClick: () => setSeenMatters(prev => [...prev, `${topMatter.matterId}:${topMatter.updatedAt}`]) }, '×')) : null,
       topConflict ? ce('span', { className: 'dsha-dock-pill warn', 'data-testid': 'dsha-dock-conflict' },
-        ce('span', { className: 'dsha-dock-txt', title: `${topConflict.existingClaim} -> ${topConflict.proposedClaim}` }, conflictTxt),
+        ce('span', { className: 'dsha-dock-txt', title: `${topConflict.existingClaim} -> ${topConflict.proposedClaim}` }, NIcon('Warning', 14), conflictTxt),
         pendingConflicts.length > 1 ? ce('span', { className: 'dsha-dock-cnt', 'data-testid': 'dsha-dock-conflict-count' }, `1/${String(pendingConflicts.length)}`) : null,
         ce('button', { type: 'button', className: 'dsha-dock-btn', disabled: busy, 'data-testid': 'dsha-dock-conflict-accept', onClick: () => run(store.resolveConflict(topConflict.id, 'accept_proposed')) }, tr('采纳', 'Accept', lang)),
         ce('button', { type: 'button', className: 'dsha-dock-btn ghost', disabled: busy, 'data-testid': 'dsha-dock-conflict-keep', onClick: () => run(store.resolveConflict(topConflict.id, 'keep_existing')) }, tr('保留原样', 'Keep', lang))) : null,
       dispatches.length > 0 ? ce('span', { className: `dsha-dock-pill${waiting || interrupted ? ' warn' : ''}`, 'data-testid': 'dsha-dock-dispatches' },
-        ce('span', { className: 'dsha-dock-txt', title: dspTxt }, dspTxt),
+        ce('span', { className: 'dsha-dock-txt', title: dspTxt }, NStateDot({ state: waiting || interrupted ? 'warning' : 'ongoing', size: waiting || interrupted ? 8 : 13 }), NTextShimmer({ active: !waiting && !interrupted, children: dspTxt })),
         (waiting || interrupted) && dispatches.length > 1 ? ce('span', { className: 'dsha-dock-cnt', 'data-testid': 'dsha-dock-dispatches-count' }, `(+${String(dispatches.length - 1)})`) : null,
         waiting?.toSessionId ? ce('button', { type: 'button', className: 'dsha-dock-btn', onClick: () => ctx.uiWorkspace?.openSession(waiting.toSessionId!) }, tr('去确认', 'Review', lang)) : null,
         interrupted ? ce('button', { type: 'button', className: 'dsha-dock-btn ghost', disabled: busy, 'data-testid': 'dsha-dock-dismiss-dispatch', onClick: () => run(store.dismissDispatch(interrupted.dispatchId)) }, '×') : ce('button', { type: 'button', className: 'dsha-dock-btn ghost', onClick: () => ctx.layout?.selectPanel(CABINET_PANEL_ID) }, tr('详情', 'View', lang))) : null,
       topArrival ? ce('span', { className: 'dsha-dock-pill', 'data-testid': 'dsha-dock-inbox' },
-        ce('span', { className: 'dsha-dock-txt', title: topArrival.fileName }, `📥 ${topArrival.fileName}`),
+        ce('span', { className: 'dsha-dock-txt', title: topArrival.fileName }, NIcon('DeliverDoc', 14), topArrival.fileName),
         arrivals.length > 1 ? ce('span', { className: 'dsha-dock-cnt', 'data-testid': 'dsha-dock-inbox-count' }, `(+${String(arrivals.length - 1)})`) : null,
         ce('button', { type: 'button', className: 'dsha-dock-btn', disabled: busy, 'data-testid': 'dsha-dock-inbox-dispatch', onClick: () => run(store.inboxOp(topArrival.id, 'dispatch')) }, tr('交给主理人拆解', 'Analyze', lang)),
         ce('button', { type: 'button', className: 'dsha-dock-btn ghost', disabled: busy, 'data-testid': 'dsha-dock-inbox-dismiss', onClick: () => run(store.inboxOp(topArrival.id, 'dismiss')) }, tr('忽略', 'Dismiss', lang))) : null,
       topProp ? ce('span', { className: `dsha-dock-pill${topProp.status === 'pending' ? ' warn' : ''}`, 'data-testid': 'dsha-dock-memory' },
-        ce('span', { className: 'dsha-dock-txt', title: topProp.bullet }, propTxt),
+        ce('span', { className: 'dsha-dock-txt', title: topProp.bullet }, topProp.status === 'pending' ? NIcon('Think', 14) : NIcon('Check', 14), propTxt),
         topProp.status === 'pending' && pend.length > 1 ? ce('span', { className: 'dsha-dock-cnt', 'data-testid': 'dsha-dock-memory-count' }, `1/${String(pend.length)}`) : null,
         topProp.status === 'pending' ? ce('button', { type: 'button', className: 'dsha-dock-btn', disabled: busy, 'data-testid': 'dsha-dock-mem-confirm', onClick: () => run(store.resolveMemoryProposal(topProp.id, 'confirm')) }, tr('确认', 'Confirm', lang)) : null,
         topProp.status === 'pending' ? ce('button', { type: 'button', className: 'dsha-dock-btn ghost', disabled: busy, 'data-testid': 'dsha-dock-mem-dismiss', onClick: () => run(store.resolveMemoryProposal(topProp.id, 'dismiss')) }, tr('忽略', 'Ignore', lang)) : null,

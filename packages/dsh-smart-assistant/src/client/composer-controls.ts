@@ -1,82 +1,88 @@
-/** V3.5 Green Box 4 (`conversation.input.left`): restrained per-turn depth (`快答/深想`) and specialist delegation (`请幕僚`) pills. */
+/** Native `conversation.input.left` composer controls (depth toggle + frosted Menu specialist picker) + `ctx.commandUi` slash popups (`/ask`, `/routine`). */
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, isPrimarySurfaceSession, useCabinetState } from './api'
-import type { ClientContext } from './chrome/contracts'
-import { tr, useProductLang } from './chrome/i18n'
+import type { ClientContext, CommandUiContract } from './chrome/contracts'
+import { fmtErr, tr, useProductLang } from './chrome/i18n'
+import { NButton, NIcon, NMenu, showCabinetToast } from './chrome/primitives'
 import { createElement as ce, reactSurface } from './chrome/runtime'
+
+const tierCode = (preset: string, lang: 'zh' | 'en'): string => preset === 'cabinet-sealed' ? tr('断网', 'SEALED', lang) : preset === 'cabinet-external' ? tr('外联', 'EXT', lang) : tr('协调', 'COORD', lang)
 
 export function createComposerControls(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> | null {
   return function CabinetComposerControls({ sessionId }) {
-    const lang = useProductLang()
-    const { useEffect, useState } = reactSurface()
-    const state = useCabinetState(store)
-    const [busy, setBusy] = useState(false)
-
+    const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store), [busy, setBusy] = useState(false), [menuOpen, setMenuOpen] = useState(false)
     const activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot()
     useEffect(() => { store.probeUnknownSession(activeSid) }, [activeSid, state.ready])
     if (activeSid === undefined) return null
-
     const primary = findPrimarySeat(state)
     if (primary === undefined || !isPrimarySurfaceSession(state, activeSid)) return null
 
-    const intent = state.turnIntentBySession?.[activeSid] ?? { depthMode: 'quick' as const }
-    const isDeep = intent.depthMode === 'deep'
-    const consultable = primary.canDispatch
-      ? state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary.id && primary.canConsult.includes(s.id))
-      : []
-
+    const intent = state.turnIntentBySession?.[activeSid] ?? { depthMode: 'quick' as const }, isDeep = intent.depthMode === 'deep'
+    const consultable = primary.canDispatch ? state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary.id && primary.canConsult.includes(s.id)) : []
+    const activeSeat = consultable.find(s => s.id === intent.delegateSeatId)
     const update = (patch: { readonly depthMode?: 'quick' | 'deep'; readonly delegateSeatId?: string | null }): void => {
-      if (busy) return
-      setBusy(true)
-      void store.setTurnIntent(activeSid, patch).catch(() => {}).finally(() => setBusy(false))
+      if (busy) return; setBusy(true); void store.setTurnIntent(activeSid, patch).catch(() => {}).finally(() => setBusy(false))
     }
-
-    const tierCode = (preset: string): string => preset === 'cabinet-sealed' ? tr('断网', 'SEALED', lang) : preset === 'cabinet-external' ? tr('外联', 'EXT', lang) : tr('协调', 'COORD', lang)
+    const menuItems = [{ id: '__auto__', label: tr('幕僚：自动路由', 'Team: Auto', lang) }, ...consultable.map(s => ({ id: s.id, label: `${s.displayName} [${tierCode(s.preset, lang)}]` }))]
 
     return ce('div', { className: 'dsha-input-bar', 'data-testid': 'dsha-composer-controls' },
       ce('div', { className: 'dsha-seg-toggle', role: 'group', 'aria-label': tr('思考深度', 'Thinking depth', lang), 'data-testid': 'dsha-input-depth-toggle', 'data-depth': isDeep ? 'deep' : 'quick' },
-        ce('button', {
-          type: 'button',
-          className: `dsha-seg-opt${!isDeep ? ' on' : ''}`,
-          disabled: busy,
-          'aria-pressed': !isDeep,
-          'data-testid': 'dsha-input-depth-quick',
-          title: tr('日常轻聊快答（low effort）', 'Quick reply (low effort)', lang),
-          onClick: () => { if (isDeep) update({ depthMode: 'quick' }) },
-        }, tr('⚡ 快答', '⚡ Quick', lang)),
-        ce('button', {
-          type: 'button',
-          className: `dsha-seg-opt${isDeep ? ' on' : ''}`,
-          disabled: busy,
-          'aria-pressed': isDeep,
-          'data-testid': 'dsha-input-depth-deep',
-          title: tr('系统拆解与高思考（high effort）', 'Deep structured thinking (high effort)', lang),
-          onClick: () => { if (!isDeep) update({ depthMode: 'deep' }) },
-        }, tr('🧠 深想', '🧠 Deep', lang))),
+        ce('button', { type: 'button', className: `dsha-seg-opt${!isDeep ? ' on' : ''}`, disabled: busy, 'aria-pressed': !isDeep, 'data-testid': 'dsha-input-depth-quick', title: tr('日常轻聊快答（low effort）', 'Quick reply (low effort)', lang), onClick: () => { if (isDeep) update({ depthMode: 'quick' }) } }, tr('快答', 'Quick', lang)),
+        ce('button', { type: 'button', className: `dsha-seg-opt${isDeep ? ' on' : ''}`, disabled: busy, 'aria-pressed': isDeep, 'data-testid': 'dsha-input-depth-deep', title: tr('系统拆解与高思考（high effort）', 'Deep structured thinking (high effort)', lang), onClick: () => { if (!isDeep) update({ depthMode: 'deep' }) } }, NIcon('Think', 12), tr('深想', 'Deep', lang))),
       consultable.length > 0
-        ? ce('select', {
-            className: `dsha-input-pill dsha-input-sel${intent.delegateSeatId ? ' on' : ''}`,
-            disabled: busy,
-            'aria-label': tr('请幕僚协作', 'Collaborate with specialist', lang),
-            'data-testid': 'dsha-input-delegate-select',
-            value: intent.delegateSeatId ?? '',
-            onChange: (e: { target: { value: string } }) => update({ delegateSeatId: e.target.value === '' ? null : e.target.value }),
-          },
-          ce('option', { value: '' }, tr('🤝 幕僚：自动', '🤝 Team: Auto', lang)),
-          ...consultable.map(s => ce('option', { key: s.id, value: s.id }, tr(`🤝 请 ${s.displayName} [${tierCode(s.preset)}]`, `🤝 Ask ${s.displayName} [${tierCode(s.preset)}]`, lang))))
+        ? NMenu({
+            open: menuOpen, side: 'top', align: 'start', portal: true, selectedId: activeSeat?.id ?? '__auto__', items: menuItems,
+            onClose: () => setMenuOpen(false), onSelect: id => { setMenuOpen(false); update({ delegateSeatId: id === '__auto__' ? null : id }) },
+            anchor: NButton({
+              variant: activeSeat ? 'outline' : 'ghost', size: 'sm', disabled: busy, 'aria-label': tr('请幕僚协作', 'Collaborate with specialist', lang), 'aria-expanded': menuOpen, 'data-testid': 'dsha-input-delegate-select', onClick: () => setMenuOpen(v => !v),
+              children: ce('span', { className: 'dsha-cab-row', style: { gap: '4px', flexWrap: 'nowrap' } }, activeSeat ? ce('span', { className: 'dsha-seat-dot', style: { background: activeSeat.color || 'var(--dsha-accent)', width: '14px', height: '14px', fontSize: '9px' } }, Array.from(activeSeat.badge || activeSeat.displayName)[0] ?? '专') : null, ce('span', undefined, activeSeat ? tr(`请 ${activeSeat.displayName}`, `Ask ${activeSeat.displayName}`, lang) : tr('幕僚：自动', 'Team: Auto', lang)), NIcon('ChevronDown', 12)),
+            }),
+          })
         : null)
   }
 }
 
 export function registerComposerControls(ctx: ClientContext, store: CabinetClientStore): void {
-  const slots = ctx.slots
-  if (slots === undefined) return
-  ctx.effect(() => {
-    const dispose = slots.inject('conversation.input.left', () => slots.register({
-      name: 'conversation.input.left',
-      id: 'dsh-smart-assistant.composer-controls',
-      order: 10,
-    }, createComposerControls(ctx, store) as never))
-    return () => { if (typeof dispose === 'function') (dispose as () => void)() }
-  }, 'cabinet-client: composer controls')
+  const slots = ctx.slots; if (slots === undefined) return
+  ctx.effect(() => { const d = slots.inject('conversation.input.left', () => slots.register({ name: 'conversation.input.left', id: 'dsh-smart-assistant.composer-controls', order: 10 }, createComposerControls(ctx, store) as never)); return () => { if (typeof d === 'function') (d as () => void)() } }, 'cabinet-client: composer controls')
+}
+
+export function registerCabinetCommands(ctx: ClientContext, store: CabinetClientStore): void {
+  const wire = (cmd: CommandUiContract): (() => void) => {
+    const disposers: Array<() => void> = []
+    try {
+      disposers.push(cmd.register({
+        name: 'ask', label: () => tr('指定协作幕僚', 'Ask Specialist'), description: () => tr('为下一轮指定后台隔离幕僚或恢复自动路由', 'Pick a specialist advisor for the next turn'),
+        available: s => isPrimarySurfaceSession(store.getSnapshot(), s.sessionId),
+        ui: {
+          kind: 'popupSelect', searchMode: 'fuzzy-label',
+          searchLabels: () => ({ placeholder: tr('搜索幕僚名称或职责…', 'Search specialists…'), empty: tr('暂无可咨询幕僚', 'No specialists available'), noResults: tr('无匹配幕僚', 'No matching specialist') }),
+          options: async s => {
+            const st = store.getSnapshot(), primary = findPrimarySeat(st), cur = s.sessionId ? st.turnIntentBySession?.[s.sessionId]?.delegateSeatId : undefined
+            const list = primary?.canDispatch ? st.manifest.seats.filter(x => !x.disabled && x.id !== primary.id && primary.canConsult.includes(x.id)) : []
+            return [{ id: '__auto__', label: tr('自动路由（主理人统筹）', 'Auto route (Chief of Staff)'), detail: tr('按问题复杂度自动决定是否委派', 'Let your primary advisor decide'), active: cur === undefined }, ...list.map(x => ({ id: x.id, label: x.displayName, badge: tierCode(x.preset, 'zh'), detail: x.roleSummary, active: cur === x.id }))]
+          },
+          onSelect: async (opt, s) => {
+            if (!s.sessionId) return; const next = opt.id === '__auto__' ? null : opt.id
+            await store.setTurnIntent(s.sessionId, { delegateSeatId: next })
+            showCabinetToast(next === null ? tr('已恢复幕僚自动路由', 'Restored auto routing') : tr(`下一轮将请「${opt.label}」协作`, `Next turn will consult ${opt.label}`), { tone: 'success' })
+          },
+        },
+      }))
+    } catch { /* ignore if host claimed */ }
+    try {
+      disposers.push(cmd.decorate({
+        name: 'routine', available: () => (store.getSnapshot().routines?.length ?? 0) > 0,
+        ui: {
+          kind: 'popupSelect', searchMode: 'fuzzy-label',
+          searchLabels: () => ({ placeholder: tr('搜索并立即试跑常规流程…', 'Search routines to run…'), empty: tr('暂无常规流程', 'No routines'), noResults: tr('无匹配流程', 'No match') }),
+          options: async () => (store.getSnapshot().routines ?? []).map(r => ({ id: r.id, label: r.title, badge: r.enabled ? tr('已开启', 'ON') : tr('已暂停', 'OFF'), detail: r.triggerLabel })),
+          onSelect: async opt => { try { const res = await store.runRoutine(opt.id); showCabinetToast(tr(`已触发「${res.routine.title}」`, `Triggered "${res.routine.title}"`), { tone: 'success' }); ctx.uiWorkspace?.openSession(res.sessionId); ctx.layout?.selectPanel(null) } catch (e) { showCabinetToast(fmtErr(e, 'zh'), { tone: 'warning' }) } },
+        },
+      }))
+    } catch { /* optional host decoration */ }
+    return () => { for (const d of disposers) d() }
+  }
+  if (typeof ctx.inject === 'function') ctx.inject(['commandUi'], scope => { const cmd = (typeof scope.get === 'function' ? scope.get('commandUi') : scope.commandUi) as CommandUiContract | undefined; if (cmd !== undefined) scope.effect(() => wire(cmd), 'cabinet-client: slash commands') })
+  else if (ctx.commandUi !== undefined) { const cmd = ctx.commandUi; ctx.effect(() => wire(cmd), 'cabinet-client: slash commands') }
 }

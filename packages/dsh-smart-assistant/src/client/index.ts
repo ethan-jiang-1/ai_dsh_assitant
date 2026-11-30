@@ -4,11 +4,12 @@ import { CabinetClientStore } from './api'
 import { registerAssistantActions } from './assistant-actions'
 import { registerBrandAndHome } from './brand-and-home'
 import { maybeFocusPrimaryOnDay0, registerCabinetPanel } from './cabinet-panel'
-import { registerComposerControls } from './composer-controls'
+import { registerCabinetCommands, registerComposerControls } from './composer-controls'
 import { registerMatterCards } from './matter-cards'
 import { registerMemoryHubPanel } from './memory-hub-panel'
 import type { ClientContext, ClientRequire, ModuleLoaderFacade } from './chrome/contracts'
 import { bindLocaleSource } from './chrome/i18n'
+import { registerToastOverlay, resetPrimitivesCache } from './chrome/primitives'
 import { bindClientRequire } from './chrome/runtime'
 import { installThemeVars } from './chrome/theme'
 import { SourceLinkedReader } from './home/source-linked-reader'
@@ -22,11 +23,13 @@ const inject = ['slots', 'sidebarRightTabs', 'sidebarRight', 'uiWorkspace', 'lay
 
 function applyCabinetClient(ctx: ClientContext, store: CabinetClientStore = new CabinetClientStore()): CabinetClientStore {
   installThemeVars(ctx)
+  registerToastOverlay(ctx)
   if (ctx.locale !== undefined) ctx.effect(() => bindLocaleSource(ctx.locale), 'cabinet-client: locale')
   registerBrandAndHome(ctx, store)
   registerSidebarSlots(ctx, store)
   registerSessionViews(ctx, store)
   registerComposerControls(ctx, store)
+  registerCabinetCommands(ctx, store)
   registerMatterCards(ctx, store)
   registerAssistantActions(ctx, store)
   registerAmbientDock(ctx, store)
@@ -40,6 +43,7 @@ function applyCabinetClient(ctx: ClientContext, store: CabinetClientStore = new 
 
 function clientFactory(require: ClientRequire): Record<string, unknown> {
   bindClientRequire(require)
+  resetPrimitivesCache()
   return {
     inject,
     apply(ctx: ClientContext): void { applyCabinetClient(ctx) },

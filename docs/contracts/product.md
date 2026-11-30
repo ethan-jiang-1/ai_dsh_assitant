@@ -30,7 +30,6 @@
 | `locale` | `preference: zh` | 面向中文管理者的默认界面语言；用户可在 Settings 自由切换 |
 | `ui-chat` | `transcriptView: standard`、`performanceUsage: compact` | V4 对话流减噪（去每轮 token 统计交互卡片与过细工具噪音，保留简洁底部状态，同时避免首次加载 `transcriptView` 缺省崩溃；用户仍可在设置里切回详细模式） |
 | `ui-plugin-manager` | `disabled: true` | 面向高管桌面主视图隐藏左栏「插件」开发管理入口；命令行与 profile patch 仍可管理插件，设置内只读清单保留 |
-| `ui-schedule` | `disabled: true` | 隐藏左栏「自动化任务」入口以保持初始页克制；Host `schedule` 服务与 `tool-schedule` 工具保持启用，主理人跨席巡检与用户排期不受影响 |
 | `entry-customization` | `disabled: true` | 隐藏左栏「更多」与右栏起始页「更多工具」插件定制菜单（同步消除其对 `pluginNavigation` 的依赖） |
 | `ui-sidebar-terminal` | `disabled: true` | 隐藏右栏起始页「新建终端」开发者入口，聚焦工作区文件与交付溯源阅读器；需要时可由 profile patch 恢复 |
 | `ui-trajectory` | `disabled: true` | 隐藏面向开发者的「轨迹」原始 JSON/step 调试 Tab，释放会话顶部 `conversation.view` 给面向普通用户的伴随工作面；开发者可由 profile patch 恢复 |

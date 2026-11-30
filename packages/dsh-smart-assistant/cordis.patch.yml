@@ -352,11 +352,8 @@
     transcriptView: standard
     performanceUsage: compact
 
-# Hide developer/meta chrome from the desktop principal shell (Host `schedule` + `tool-schedule` stay active).
+# Hide developer/meta chrome from the desktop principal shell (native `ui-schedule` stays enabled).
 - id: ui-plugin-manager
-  disabled: true
-
-- id: ui-schedule
   disabled: true
 
 - id: entry-customization

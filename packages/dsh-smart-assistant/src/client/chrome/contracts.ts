@@ -21,8 +21,28 @@ export interface ThemeTokenPair { readonly light: string; readonly dark: string 
 export interface ThemeRegistrySurface {
   overrideTokens(source: string, tokens: Readonly<Record<string, ThemeTokenPair>>): () => void
 }
+export interface CommandSelectOption {
+  readonly id: string; readonly label: string; readonly badge?: string; readonly detail?: string
+  readonly group?: { readonly name: string; readonly label: string }; readonly active?: boolean
+}
+export interface CommandSessionRef { readonly sessionId?: string }
+export interface CommandContribution {
+  readonly name: string; label?(): string; description?(): string; readonly icon?: (props: { readonly size?: number }) => unknown
+  available(session: CommandSessionRef): boolean
+  readonly ui:
+    | { readonly kind: 'action'; run(session: CommandSessionRef): void }
+    | { readonly kind: 'popupSelect'; readonly searchMode?: 'substring' | 'fuzzy-label'; searchLabels?(): { readonly placeholder: string; readonly empty: string; readonly noResults: string }; options(session: CommandSessionRef, signal: AbortSignal): Promise<readonly CommandSelectOption[]>; onSelect(option: CommandSelectOption, session: CommandSessionRef): void | Promise<void> }
+}
+export interface CommandUiContract {
+  register(contribution: CommandContribution): () => void
+  decorate(decoration: Omit<CommandContribution, 'label' | 'description' | 'icon'>): () => void
+  dismiss(name: string): void
+}
 export interface ClientContext {
   readonly root: object; effect: (install: () => () => void, label?: string) => unknown; slots?: SlotsRegistry; sidebarRightTabs?: SidebarRightTabsRegistry
+  inject?: (deps: readonly string[], callback: (scope: ClientContext) => void) => unknown
+  get?: (name: string) => unknown
+  commandUi?: CommandUiContract
   theme?: ThemeRegistrySurface
   locale?: { register(ns: string, dicts: { readonly zh: Readonly<Record<string, string>>; readonly en: Readonly<Record<string, string>> }): () => void; getSnapshot?(): { readonly active: string }; subscribe?(listener: () => void): () => void }
   sidebarRight?: {
