@@ -1,12 +1,12 @@
 ---
-status: 排查中
+status: 修复就绪
 severity: P2
 opened: 2026-12-01
 ---
 
 # BUG-117：决策备忘结构门只认英文小标题、把「待补」判成占位违规——中文交付一次挂 17 条，席位只能把门关掉
 
-> 严重级别：P2（可解释性与信任级）｜发现：2026-12-01（00:21:43–00:22:04 财务席实录 + 读码）｜状态：排查中
+> 严重级别：P2（可解释性与信任级）｜发现：2026-12-01（00:21:43–00:22:04 财务席实录 + 读码）｜状态：修复就绪
 
 `check_memo_structure` 是中文产品里唯一的结构门，但它只认英文五节小标题；同时把中文交付里合法的「待补」判成占位符违规。中文交付打开这扇门就是必挂——财务席当场一次吃了 17 条问题，13 秒后第二次调用干脆不再传这个开关，门就这么被绕过去了。
 
@@ -38,6 +38,13 @@ opened: 2026-12-01
 3. 实际：5 条 `missing or empty memo section`＋每条「待补」各 1 条 `standing placeholder`，`ok:false`；
 4. 把五节标题改成英文 `## Facts …` 后重跑 → 结构门通过，「待补」仍红。
 
+## 修复方案（已选：双语标题 + 占位分级）
+
+1. `cabinet-core/verify/memo-gate.ts`：每节配 `MEMO_SECTION_ALIASES` 双语别名表（事实/假设/备选方案/建议/未决问题 …），标题匹配支持 `## 1. 事实`、`## 一、事实`、`## 事实：`、`## Facts:` 与 `## Facts & Assumptions` 复合标题。
+2. 占位分级：**裸占位**（`TBD`/`待补`/`待定` 后无内容）仍红；**带说明的待回填项**（`待补：缺 2025 年工资薪金总额，需财务补`）放行并单列为 `backfills`（可回流 `pending_confirm`），不再一句 `placeholder` 打死。
+3. 可解释：`missing or empty memo section` 文案里点明接受的双语标题与本次识别到的标题串。
+4. `decision-memo.ts` criterion 声明双语等价；测试：中文备忘 5 节全过 0 placeholder、裸 `待补` 仍红、英文行为不变。
+
 ## 修好定义（判据，非计划）
 
 - **双语标题**：五节同时接受 `事实 / 假设 / 备选（方案）/ 建议 / 未决问题` 与 `Facts / Assumptions / Options / Recommendation / Open questions`，并允许 `## 1. 事实`、`## 一、事实`、`## Facts:` 这类编号与冒号变体；判定不依赖语言。
@@ -49,4 +56,4 @@ opened: 2026-12-01
 
 - 兄弟卡：[BUG-110](BUG-110-pending-decisions-invisible-in-lobby.md)（待回填项可见性）、[BUG-109](BUG-109-matter-status-delivery-contract.md)（`pending_confirm` 契约）——本卡是它们的前置：待回填项连写作都被判违规，后面的可见性与状态机就无从谈起。
 - 判据文案：[decision-memo.ts:9-23](../../packages/cabinet-core/src/verify/decision-memo.ts#L9-L23)（英文 criterion 也需声明双语标题等价）。
-- 修复路径未选：触及核验门语义与公开行为，拍板后转 `修复就绪`。
+- 修复路径已拍板（用户 2026-12-01 选择保守路线），见 `## 修复方案（已选）`。

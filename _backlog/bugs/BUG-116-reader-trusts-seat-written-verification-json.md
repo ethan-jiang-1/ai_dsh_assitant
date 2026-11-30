@@ -1,12 +1,12 @@
 ---
-status: 排查中
+status: 修复就绪
 severity: P1
 opened: 2026-12-01
 ---
 
 # BUG-116：阅读器「机械复核结果」采信席位自写的 `verification.json`——宿主不复算、不签名
 
-> 严重级别：P1（信任级·假绿）｜发现：2026-12-01（读码 + 00:19–00:24 盯审现场比对）｜状态：排查中
+> 严重级别：P1（信任级·假绿）｜发现：2026-12-01（读码 + 00:19–00:24 盯审现场比对）｜状态：修复就绪
 
 右栏溯源阅读器里那块绿色、默认标题为「机械复核结果 / Deterministic verification」的表格，内容来自交付目录下一个 **席位自己写的** `verification.json`：宿主把这个文件的 `checks[].ok` 直接数成通过条数，拼出「N/M 机械核验通过」当表头。全仓没有任何代码产出这个文件，也没有任何 skill 交代席位去写它——它是"谁写谁说了算"的自证面板，却披着"机械"的外衣。
 
@@ -34,6 +34,13 @@ opened: 2026-12-01
 
 2. 不跑任何工具，直接点开该目录的右栏溯源阅读器；
 3. 实际：绿色表头「全部通过」＋两行「机械复核结果」，与是否真的核验过毫无关系。
+
+## 修复方案（已选：宿主复算才叫已核验）
+
+1. 新增 `cabinet-core/verify/verification-trust.ts`：`crossCheckDeclaredNumbers()`（正文 ↔ 声明数字）与 `assessSeatVerification()`，把一整份 `verification.json` 判成 `host-recomputed`（每个声明数字都能在交付正文中找到，且 totals 与明细自洽）或 `seat-declared`（任一条对不上/找不到依据）。
+2. `cabinet-routes.ts`：`listDeliverableBundles` 与 `handleDeliverable` 只把 `host-recomputed` 标成 `verified: true`；席位自写的降级为 `verificationTrust: 'seat-declared'`，并在 rows 上给 `ok:false` + 原因，不再无条件 `ok: true`。
+3. 客户端 `renderDeliverableCard` / 右栏阅读器：`已机械复核` 只在宿主复算通过时出现，否则显示 `席位自报（未经宿主复算）`。
+4. 测试：伪造 `verification.json`（数字不在正文）→ 面板与阅读器都标自报且非 verified；数字全对 → 标已复核。
 
 ## 修好定义（判据，非计划）
 

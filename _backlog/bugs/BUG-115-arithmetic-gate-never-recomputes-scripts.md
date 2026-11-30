@@ -1,12 +1,12 @@
 ---
-status: 排查中
+status: 修复就绪
 severity: P1
 opened: 2026-12-01
 ---
 
 # BUG-115：算术闸只比对自报数字——`verify_deliverable` 从不执行 `script`，`missing-script` 在生产里不可达
 
-> 严重级别：P1（信任级·假绿）｜发现：2026-12-01（00:19–00:24 四张派单盯审 + 读码）｜状态：排查中
+> 严重级别：P1（信任级·假绿）｜发现：2026-12-01（00:19–00:24 四张派单盯审 + 读码）｜状态：修复就绪
 
 核验工具的名字、文件头注释和回执措辞都在承诺「数字背后有一次可复算的计算」，实现里那次计算并不存在：`figures` / `totals` 的金额、合计、`script` 全部由被核验席位自己填，宿主只做「`script` 非空 + 自报合计 = 自报明细之和」两项内部自洽检查；交付文档正文里的金额从不解析。于是席位把回执转述成「79 条金额全部可重算」，而这 79 条一条都没被重算过。
 
@@ -36,6 +36,16 @@ opened: 2026-12-01
 5. 把文档正文里的 7500 改成 1 万、`figures` 不动 → 仍 `VERIFIED OK`（正文不参与校验）；
 6. 把 `figures` 整个省掉 → 算术闸直接跳过，仍然 `VERIFIED OK`。
 
+## 修复方案（已选：真复算，不执行任意 JS）
+
+1. `script` 收窄为两种可复算形态，由 `cabinet-core/verify/arithmetic-gate.ts` 判定并**真的求值**：
+   - **受限算式**（只允许数字与 `+ - * / ( ) . %`）：用无 `eval` 的纯解析求值器算出结果，与 `value` 比对，不符即 `expression-mismatch`；
+   - **随包脚本文件名/相对路径**：必须真实存在（生产由 `verify-tool` 注入 `scriptExists`，使 `missing-script` 可达）；
+   - 散文（`3.5kg x 168`）一律 `not-computable` 红，并在文案里点名「这里必须是可求值算式或随包脚本文件名」。
+2. **正文与声明对一层**：新增 `crossCheckDeclaredNumbers(markdown, declared)`，声明里的每个数字必须能在文档正文中找到（含千分位变体），找不到即 `declared number not found in document body`。
+3. **回执措辞诚实**：真的求过值才写 `recomputed`；未声明图表时明确写「未复算任何数字」，不再出现泛用的 `verified` 结论词。
+4. 工具描述同步（模型可见英文），`tests/core/verify-gates.spec.ts` 补负例：散文 script 红、算式不符红、缺脚本文件红、正文缺该数字红、省略 figures 时回执不得说 verified。
+
 ## 修好定义（判据，非计划）
 
 - **script 二选一落地**：要么真的执行（受限算式求值 / 指向随包脚本文件且文件存在 + 可执行），要么把参数正名为 `note`，并从工具描述与回执里删掉一切 "verified / computation behind it" 的措辞——不接受「叫 script 但从不跑」。
@@ -47,4 +57,4 @@ opened: 2026-12-01
 
 - 兄弟卡：[BUG-116](BUG-116-reader-trusts-seat-written-verification-json.md)——同一根因的另一面（阅读器采信席位自写的核验文件）。
 - 同族前科：[BUG-100](../_archive/fixed_bugs/BUG-100-verify-deliverable-ignores-broken-relative-links.md)（核验门漏检）、[BUG-109](BUG-109-matter-status-delivery-contract.md)（状态同样只信自报）。
-- 修复路径未选：触及核验语义与工具公开行为，属 `_backlog/bugs/README.md` 的「例外（severity 的消费方）」——拍板后转 `修复就绪`。
+- 修复路径已拍板（用户 2026-12-01 选择保守路线），见 `## 修复方案（已选）`。
