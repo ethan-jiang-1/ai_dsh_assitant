@@ -17,4 +17,6 @@
 
 封存之后永不编辑、移动、翻译、重排或删除一个归档文件。归档 note 仍是合法的入链目标，但只是历史快照，不是现行行为的权威——**它的内容即使过时也不修**：取代它的新 note 才是修复。
 
+**封条防的是误改，不是蓄意伪造。** 清单与内容住在同一个仓库：只改内容会被 `sealed content hash changed` 抓住，只删文件会被 `sealed artifact is missing` 抓住，但**同时**改写两者（或改内容同时重记哈希）门禁看不出——真正的锚是封存那次提交的 git 历史。因此 `--write` 只能用于追加新归档文件，绝不能用来给已封存内容"重新盖章"。
+
 归档的判定（该不该归档、删还是冻结）见 [`agent-note-judgment`](../../.agents/skills/agent-note-judgment/SKILL.md) 与 [`../README.md`](../README.md) § 归档与删除。

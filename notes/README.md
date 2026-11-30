@@ -29,12 +29,12 @@ note 之间的交叉引用用相对 Markdown 链接（`[主题](implemented/arch
 
 | 类目 | 覆盖什么 |
 |---|---|
-| `feature` | 新的用户可见或模型可见能力。 |
-| `bug-fix` | 修复缺陷，或补上事后复盘暴露的窟窿。 |
+| `feature` | 新的用户可见或模型可见能力——即使实现里顺手改了结构。 |
+| `bug-fix` | 修复缺陷，或补上事后复盘暴露的窟窿——即使修法很大。 |
 | `simplification` | 移除代码、行为或表面积，不新增能力。 |
-| `architecture` | 关于**已发布源码**的结构决定——包之间如何关联、运行时词汇是什么。 |
-| `process` | 围绕代码的**工具、政策或工作流**——门禁、包管理器、vendoring、文档体系，不是运行时行为。 |
-| `testing` | 测试基础设施与策略。 |
+| `architecture` | 关于**已发布源码**的结构决定——包之间如何关联、运行时词汇是什么；可观察行为不变。 |
+| `process` | 围绕代码的**工具、政策或工作流**——门禁、包管理器、vendoring、文档体系、构建与发布，不是运行时行为。 |
+| `testing` | 测试基础设施、金样、回放与行为评测。 |
 
 `architecture` 与 `process` 的分界线：**architecture** 讲我们发布的源码；**process** 讲围绕它的工具与工作流。（故意没有 `refactor`——它与 `simplification` 重叠，而后者的判别条件「可观察行为是否改变」已经覆盖了它。）
 
@@ -59,10 +59,8 @@ note 之间的交叉引用用相对 Markdown 链接（`[主题](implemented/arch
 |---|---|
 | 缺陷、复现、修复授权 | `_backlog/bugs/` |
 | 验收标准、切片流水、跑数、提交 SHA、截图路径、盲审裁决 | `_backlog` 收口卡与 `docs/testing.md` |
-| 操作步骤（怎么起、怎么排障、怎么发版） | `docs/guides/` |
-| 现在是什么：契约、预设、数据布局、门禁清单 | `docs/contracts/` · `docs/policy.md` · `docs/testing.md` |
-| 一次性调研、方案对比的中间稿 | `_backlog/research/` |
-| 延后与触发条件 | `_backlog/triggers.md` |
+| 现在是什么（契约、预设、数据布局、门禁清单）与操作步骤 | `docs/`——具体归属见 [`docs/AGENTS.md`](../docs/AGENTS.md) 的「一层一个家」 |
+| 一次性调研、延后与触发条件 | `_backlog/research/` · `_backlog/triggers.md` |
 | 纯本地 UI 调整、改名、格式化、依赖小版本 | 不写（改动本身即是记录） |
 
 判断口诀：**note 记「为什么当初这样取舍、放弃了什么」；凡是会随一次重跑而失效的东西，都不是 note。**
@@ -71,13 +69,7 @@ note 之间的交叉引用用相对 Markdown 链接（`[主题](implemented/arch
 
 1. **先过四判据**——过不了就不写。写不出 `## Alternatives considered`，通常说明这个决定还不该被记成 note（真的没有备选，说明当时没在取舍）。
 2. **再定 lifecycle**——已发布 → `implemented/`；未落地 → `proposed/`；被认真考虑后否决 → `rejected/`。`archived/` 不是第四个状态，只是 `implemented/` 的冻结终点。
-3. **最后定 class——按「改了什么」判，不按「怎么实现的」判**：
-   - 新增了用户或模型可见的能力 → `feature`（即使实现里顺手改了结构）；
-   - 行为不变、只改组织与运行时词汇 → `architecture`；
-   - 移除行为或表面积、不新增能力 → `simplification`；
-   - 修的是缺陷或复盘暴露的窟窿 → `bug-fix`（即使修法很大）；
-   - 动的是门禁、工具、文档体系、vendoring、构建与发布流程 → `process`；
-   - 动的是测试基础设施、金样、评测与回放 → `testing`。
+3. **最后定 class**——按**改了什么**判，不按**怎么实现的**判：对照上面的[类目](#类目)表。
 4. **判不准时的先后**：问「可观察行为变了吗」——没变，就在 `process` 与 `simplification` 之间选；变了，问「是新增能力还是修缺陷」——修缺陷走 `bug-fix`，新增能力再问「结构决定还是能力」——能力走 `feature`，结构走 `architecture`。
 5. **最后做取代巡检**——已有 note 拥有这个决定就就地更新；被完全取代的旧 note 在同一次变更里归档或删除。
 
@@ -143,7 +135,7 @@ Status: <status>
 ## Consequences
 ```
 
-`## Decision` 用现在时描述**已发布的现实**，整个文件按 [`implemented/AGENTS.md`](implemented/AGENTS.md) 与其保持一致。`## Consequences` 记录这次取舍**付出了什么、换来了什么**。提案期的标题在 `implemented/` 里是 spec 腔，门禁直接拒绝：`## Proposal`、`## Plan`、`## Migration plan`、`## Acceptance criteria` 都不得出现。`## Testing`、`## Deferred`、`## Related` 允许，前提是陈述现在时的事实。
+`## Decision` 用现在时描述**已发布的现实**，整个文件按 [`implemented/AGENTS.md`](implemented/AGENTS.md) 与其保持一致。`## Consequences` 记录这次取舍**付出了什么、换来了什么**。提案期的标题在 `implemented/` 里是 spec 腔，门禁直接拒绝：`## Proposal`、`## Plan`、`## Migration plan`、`## Acceptance criteria` 及其对应的中文标题（`## 提案`、`## 计划`、`## 迁移计划`、`## 验收标准`）都不得出现。`## Testing`、`## Deferred`、`## Related` 允许，前提是陈述现在时的事实。
 
 #### `rejected/`
 
@@ -163,6 +155,6 @@ rejected note 是**被冻结的提案**：保留它提出时的任何小节（�
 
 本仓的 note **只有中文一种**：机器可校验的头部 token（`# Agent Note: `、`Status: …`）与固定小节名（`## Problem`、`## Decision`、`## Alternatives considered`、`## Consequences`）保持英文原样，正文用中文——这也是上游 `.zh.md` 对照文件本来的做法。
 
-上游的 note 是 en/zh 双语对，外加一份 `.i18n.yaml` 逐节哈希一致性记录。那层机制服务「同一批文档要同时发行中英两个市场」；本仓的产品与维护者都只有中文读者，双语层只会把每次编辑变成一次配对操作、把文件数翻三倍而无人受益。因此 `checks/gates/notes.mjs` **拒绝** `.zh.md`——半采纳的双语层比不采纳更糟。
+上游的 note 是 en/zh 双语对，外加一份 `.i18n.yaml` 逐节哈希一致性记录。那层机制服务「同一批文档要同时发行中英两个市场」；本仓的产品与维护者都只有中文读者，双语层只会把每次编辑变成一次配对操作、把文件数翻三倍而无人受益。因此 `checks/gates/notes.mjs` **拒绝** `.zh.md` 与 `.i18n.yaml`，也拒绝生命周期目录里的任何非 note 杂散文件——半采纳的双语层比不采纳更糟。
 
 重新引入的条件：本仓开始对外发布英文文档。届时按上游 `docs/i18n/README.md` 整体照搬，不要自创变体。

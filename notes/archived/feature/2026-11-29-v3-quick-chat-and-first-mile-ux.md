@@ -17,14 +17,14 @@ Archived: 2026-11-30
 
 ## 已落地决定（Q1-A + Q2-A + Q3-A · 死守 `< 1,000` 行）
 
-1. **左对齐两排 Hero 层次**（[theme.ts](../../packages/dsh-smart-assistant/src/client/chrome/theme.ts)）：
+1. **左对齐两排 Hero 层次**（[theme.ts](../../../packages/dsh-smart-assistant/src/client/chrome/theme.ts)）：
    - 通过 `[class*="heroOptions"]:has(.dsha-hero-wrap)` 设定 `flex: 1 0 100%; width: 100%; margin-left: 0;`，使折行后的 Hero 区与上方工作区行精确左对齐（`0px` 偏差）；
    - 将 `.dsha-hero-wrap` 拆分为上下两排（`.dsha-hero-row`）：第一排展示完整不截断的身份牌（`.dsha-hero-role` 放宽至 `min(480px, 100%)`）+ 右侧轻量 `幕僚室 · N 专席`（含告警红点）；第二排展示 3 个快速起步胶囊，主行动采用 `.dsha-hero-starter.pri` 视觉区分。
-2. **分类型起步胶囊与草稿保护**（[sidebar-slots.ts](../../packages/dsh-smart-assistant/src/client/sidebar-slots.ts)）：
+2. **分类型起步胶囊与草稿保护**（[sidebar-slots.ts](../../../packages/dsh-smart-assistant/src/client/sidebar-slots.ts)）：
    - **一键直发**：点击 `先熟悉一下`（以及 `inbox/` 真有新文件时动态出现的 `📥 <fileName>`）调用原生 `inputActions.setDraft(...)` + `queueMicrotask(() => inputActions.submit?.())`，即刻发出开场白离开空白 Hero 并点亮原生侧栏蓝底 `首 私人主理人`；
    - **模板预填 + 自动聚焦末尾**：点击 `设定我的偏好`（填入干净前缀 `记住我的沟通偏好：`，去除假财务偏好）或 `inbox/` 为空时的 `帮我查个问题`（`帮我调研一下：`），预填草稿后自动聚焦原生 `[contenteditable="true"]` 并将光标置尾，可直接续写回车；
    - **已有用户输入保护**：通过原生 `props.useInput(s => s.draft)` 读取当前草稿（仅在无 `useInput` 时才回退 DOM，且优先查 `[contenteditable="true"]`），若存在非预置自定义草稿，点击胶囊仅聚焦输入框而绝不静默覆盖。
-3. **游离「+ 新会话」温和识别与主理人卡片收口**（[sidebar-slots.ts](../../packages/dsh-smart-assistant/src/client/sidebar-slots.ts) · [cabinet-panel.ts](../../packages/dsh-smart-assistant/src/client/cabinet-panel.ts)）：
+3. **游离「+ 新会话」温和识别与主理人卡片收口**（[sidebar-slots.ts](../../../packages/dsh-smart-assistant/src/client/sidebar-slots.ts) · [cabinet-panel.ts](../../../packages/dsh-smart-assistant/src/client/cabinet-panel.ts)）：
    - 对点击左栏 `+ 新会话` 进入的未绑定会话，在 Hero 渲染柔和提示 `临时自由对话 · 不联动长期记忆与后台幕僚` + `← 回到私人主理人` + `幕僚室 · N 专席`，保留自由临时聊能力且一键可回；
    - 1v1 专席空白态完整展示专席职责 + `← 返回私人主理人` + `幕僚室`；
    - 幕僚室私人主理人卡片隐藏 `停用` 按钮（仅在 YAML 已被手动停用时保留 `启用` 恢复入口），所有操作按钮收口为整齐单行。

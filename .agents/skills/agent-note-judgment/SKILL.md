@@ -22,14 +22,10 @@ Eligible only when **all three** hold:
 2. code, tests, and current docs cannot explain it on their own;
 3. you can name what it beat — a real alternative, not a hypothetical.
 
-Not eligible, even when the change is large:
+Not eligible, even when the change is large. The authoritative routing table is [`notes/README.md`](../../../notes/README.md) § 什么不算 note; the three traps that matter most in review:
 
 - a defect, its reproduction, or its authorization → `_backlog/bugs/`;
 - acceptance criteria, slice ledgers, run counts, commit SHAs, screenshot paths, review verdicts → the closure card and `docs/testing.md`;
-- procedures (start, troubleshoot, release) → `docs/guides/`;
-- what is true now: contracts, presets, data layout, gate lists → `docs/contracts/`, `docs/policy.md`, `docs/testing.md`;
-- one-off research and intermediate comparison drafts → `_backlog/research/`;
-- deferred work and triggers → `_backlog/triggers.md`;
 - local UI presentation, renames, formatting, dependency bumps → nothing; the diff is the record.
 
 If a note already owns the decision, **update it**; do not create a duplicate.
@@ -68,7 +64,7 @@ Every new note triggers a scoped audit of active notes covering the same decisio
 
 Calibrated against this corpus:
 
-- **Keep** [`2026-11-28-v2-cabinet-epoch-cutover.md`](../../../notes/implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md) — foundational ownership and layering; gates 1–4, 7b and 12 only make sense against it.
+- **Keep** [`2026-11-28-v2-cabinet-epoch-cutover.md`](../../../notes/implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md) — foundational ownership and layering; gates 1–4, 7 and 12 only make sense against it.
 - **Keep** [`2026-11-29-v5-matter-threads-and-native-subagents.md`](../../../notes/implemented/feature/2026-11-29-v5-matter-threads-and-native-subagents.md) — durable topology and wire semantics, plus the reintroduction conditions for `fork` and DOM hiding.
 - **Keep** [`2026-11-29-native-runtime-observability-and-diagnostics.md`](../../../notes/implemented/feature/2026-11-29-native-runtime-observability-and-diagnostics.md) — the multi-frame zstd and v4 event contracts are negative knowledge that a future reader would otherwise rediscover by breaking them.
 - **Keep** [`2026-11-27-v1-pivot.md`](../../../notes/rejected/architecture/2026-11-27-v1-pivot.md) — "add an external memory/orchestration service" and "draw our own sidebar" remain tempting; the note is the only thing that makes them expensive to re-propose.

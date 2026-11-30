@@ -12,7 +12,7 @@
 | 层 | 职责 | 不属于这里 |
 |---|---|---|
 | 根 [`AGENTS.md`](../AGENTS.md) | 常驻指令：每次会话都要在上下文里的规则，一到三行一条，指向其家 | 故事、示例、流程细节、从家门口抄一遍的内容 |
-| 子树 `AGENTS.md`（`packages/` · `docs/` · `notes/` · `_backlog/`） | 这个子树的专属指令 | 根文件已经承担的全仓规则 |
+| 子树 `AGENTS.md`（如 `packages/dsh-smart-assistant/` · `docs/` · `notes/` · `_backlog/`） | 这个子树的专属指令 | 根文件已经承担的全仓规则 |
 | [`architecture.md`](architecture.md) | 有序地图：分层、组合、核心包、seam 与扩展点；改 `packages/` 前读它 | 逐包细节（→ 包 `AGENTS.md`）、决策理由（→ `notes/`）、实现状态标注 |
 | [`contracts/`](contracts/product.md) | 四份薄合同的现态权威 | 理由与备选（→ `notes/`）、验收流水 |
 | [`guides/`](guides/bootstrap.md) · [`reference/`](reference/commands.md) | 步骤型操作指南与查表参考 | 设计理由（→ `notes/`） |
@@ -20,8 +20,6 @@
 | [`notes/`](../notes/README.md) | Agent Note：为什么这样取舍、被什么击败、放弃了什么、必须验证什么 | 验收流水、提交元数据、切片编号、跑数（→ `_backlog` 收口卡与 `testing.md`） |
 | `_backlog/` | 推敲现场与收口台账：验收证据、切片流水、缺陷与调研住这里（入口见仓库根的 `_backlog/AGENTS.md`；`docs/` 不回链它，门禁 14） | 现行契约（→ `docs/`）、持久理由（→ `notes/`） |
 | [`.agents/skills/`](../.agents/skills/) | 可复用工作流与专项判断标准 | 产品与运行时契约（→ `docs/` 或源码） |
-
-归属速查：缺陷 → `_backlog/bugs/`；理由 → `notes/`；操作步骤 → `docs/guides/`；契约 → `docs/contracts/`；常驻指令 → `AGENTS.md` 并链理由；评审要执行的规则 → `docs/` 的对应宪法文件。
 
 ## slop 清单
 

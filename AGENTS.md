@@ -29,7 +29,7 @@
 | [`packages/cabinet-core/`](packages/cabinet-core/package.json) | 零 `@deepseek-ai/*` 依赖纯核（`safety/` · `verify/` · `roster/` · `brain/` · `ifc/`） | 领域纯核、安全与核验动这里 |
 | [`packages/dsh-smart-assistant/`](packages/dsh-smart-assistant/AGENTS.md) | 极薄 DSH 分发包（`cabinet-host` · `cabinet-roster` · `src/host/` · `src/client/` · `seeds/` · `cordis.patch.yml` · `presets/`） | 宿主适配、客户端槽位、组合与技能动这里 |
 | [`docs/`](docs/README.md) | 人机共读现态主干（`contracts/` · `guides/` · `reference/` · `policy.md` · `testing.md`） | 现行契约与指南进这里（禁回链 `_backlog/`，禁写决策理由） |
-| [`notes/`](notes/README.md) | Agent Note：持久决策理由、备选与负知识（`{lifecycle}/{class}/`：`proposed/` · `implemented/` · `archived/` · `rejected/`） | 提案、决定理由与负知识复盘进这里 |
+| [`notes/`](notes/README.md) | Agent Note：持久决策理由、备选与负知识（`{lifecycle}/{class}/`：`proposed/` · `implemented/` · `rejected/`；冻结归档在 `archived/`） | 提案、决定理由与负知识复盘进这里 |
 | [`_backlog/`](_backlog/AGENTS.md) | 推敲与切片台账（`issues/` · `bugs/` · `research/` · `methods/` · `_archive/`） | 活跃收口卡、缺陷与调研进这里 |
 | [`tests/`](tests/README.md) | 全仓 Vitest 测试根（`core/` · `host/` · `client/` · `composition/` · `checks/`） | 单元、对抗与门禁负例测试动这里 |
 | [`checks/`](checks/README.md) | 精兵机械门禁（`gates/` · `verify/`）、测试跑器（`test/`）、Opt-in 行为评测（`eval/`）与发布验包（`release/`） | 门禁与只读验收动这里 |

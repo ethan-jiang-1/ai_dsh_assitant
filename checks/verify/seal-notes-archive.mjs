@@ -6,7 +6,7 @@
  * still matches, then appends hashes for newly archived artifacts and never rewrites an old one.
  * Gate 16 runs the read-only path, so a sealed artifact that changed fails `pnpm verify`.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -57,7 +57,11 @@ for (const [rel, content] of [...artifacts].sort(([left], [right]) => left.local
 }
 
 if (writeMode) {
-  writeFileSync(manifestPath, renderNoteArchiveManifest(files), 'utf8')
+  // Write beside the manifest and rename, so an interrupted seal cannot leave a truncated manifest
+  // (which would make every sealed artifact unverifiable). A leftover temp file fails gate 16 loudly.
+  const temporaryPath = `${manifestPath}.tmp`
+  writeFileSync(temporaryPath, renderNoteArchiveManifest(files), 'utf8')
+  renameSync(temporaryPath, manifestPath)
   console.log(`verify-notes-archive: sealed ${added.length} new artifact(s), ${Object.keys(files).length} sealed in total.`)
   for (const rel of added) console.log(`  + notes/archived/${rel}`)
 } else if (added.length > 0) {

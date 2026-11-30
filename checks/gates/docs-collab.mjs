@@ -5,7 +5,7 @@
  *  15. `_backlog/` active issue cards & research topics match their README indexes.
  *  16. skill frontmatter & pure-English curated skills (the Agent Note half lives in `notes.mjs`).
  */
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { frontmatterBlock, read } from './shared.mjs'
 

@@ -16,6 +16,7 @@
 | `pnpm test:checks` | 仅跑 `checks` lane（V2 门禁负例 + bootstrap/release 纯逻辑） |
 | `pnpm verify` | 跑全量 V2 精兵门禁（总表见 `docs/policy.md`） |
 | `pnpm verify:fast` | 跳过慢速重建门禁的快速校验 |
+| `pnpm verify-notes-archive` | 只读校验 `notes/archived/manifest.json` 封条；加 `--write` 先证明旧封条仍匹配再追加新文件哈希 |
 | `pnpm check` | 收尾地板：`typecheck` → `test` → `verify` |
 | `pnpm preflight <url>` | 对运行中 Web 实例做 token、combo classic-script 与 boot graph 预检 |
 | `pnpm shots <url>` | 对运行中 Web 实例执行无头 Chrome CDP 截图与交互取证 |

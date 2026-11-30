@@ -11,10 +11,10 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 
 /** Closed set of active lifecycles (top-level folders under `notes/`). */
-export const NOTE_LIFECYCLES = ['proposed', 'implemented', 'rejected']
+const NOTE_LIFECYCLES = ['proposed', 'implemented', 'rejected']
 
 /** Closed set of note classes (nested folder under each lifecycle). */
-export const NOTE_CLASSES = ['feature', 'bug-fix', 'simplification', 'architecture', 'process', 'testing']
+const NOTE_CLASSES = ['feature', 'bug-fix', 'simplification', 'architecture', 'process', 'testing']
 
 /** Frozen history lives outside the active lifecycle tree; `implemented` is deliberately absent. */
 const ARCHIVE = 'archived'
@@ -32,7 +32,7 @@ const NOTE_FILENAME = /^\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]*\.md$/
 const NOTE_HEADER = /^# Agent Note: \S/
 
 /** Status-line grammar per lifecycle folder. */
-export const NOTE_STATUS = {
+const NOTE_STATUS = {
   proposed: /^Status: proposed$/,
   implemented: /^Status: implemented$/,
   rejected: /^Status: rejected — .+$/,
@@ -45,8 +45,9 @@ const REQUIRED_SECTIONS = {
   rejected: ['## Proposal'],
 }
 
-/** Headings banned in `implemented/`: proposal-era spec-speak once the decision has shipped. */
-const BANNED_IMPLEMENTED = /^## (?:Proposal\b|Plan\b|Migration plan\b|Acceptance criteria\b)/i
+/** Headings banned in `implemented/`: proposal-era spec-speak once the decision has shipped. The
+ * Chinese equivalents are banned too — bodies are Chinese even though canonical sections are English. */
+const BANNED_IMPLEMENTED = /^## (?:Proposal\b|Plan\b|Migration plan\b|Acceptance criteria\b|提案|计划|迁移计划|验收标准)/i
 
 /** Bilingual counterparts are a DSH artifact; this repository is single-language. */
 const BILINGUAL_UNSUPPORTED = /\.zh\.md$/
@@ -78,14 +79,19 @@ function walkLifecycle(notesRoot, lifecycle, errors) {
   const root = join(notesRoot, lifecycle)
   if (!existsSync(root)) return notes
   for (const rel of listRelative(root)) {
-    if (!rel.endsWith('.md')) continue
     const segs = rel.split('/')
     const base = segs[segs.length - 1] ?? ''
-    if (BILINGUAL_UNSUPPORTED.test(base)) {
+    if (BILINGUAL_UNSUPPORTED.test(base) || base.endsWith('.i18n.yaml')) {
       errors.push(`${lifecycle}/${rel}: bilingual counterparts are not part of this tree (it is single-language; keep the note Chinese-only)`)
       continue
     }
     if (segs.length === 1 && ROOT_ALLOWLIST.has(base)) continue
+    if (segs.length === 1 && lifecycle === ARCHIVE && ARCHIVE_ROOT_ALLOWLIST.has(base)) continue
+    if (segs.length === 1 && base === '.gitkeep') continue
+    if (!base.endsWith('.md')) {
+      errors.push(`${lifecycle}/${rel}: expected a markdown Agent Note; a stray non-note file is not part of the tree`)
+      continue
+    }
     if (segs.length === 1) {
       errors.push(`${lifecycle}/${rel}: expected {lifecycle}/{class}/file.md — a file directly in a lifecycle folder is not a note (rules live in notes/README.md and notes/AGENTS.md)`)
       continue
@@ -309,9 +315,14 @@ export function noteArchiveArtifactProblems({ notesRoot }) {
       errors.push(`notes/${ARCHIVE}/${rel}: requires \`Status: implemented\``)
       continue
     }
-    const archived = /^Archived: (\d{4}-\d{2}-\d{2})$/.exec(lines[status + 1] ?? '')?.[1]
-    if (archived === undefined || !validDate(archived)) {
-      errors.push(`notes/${ARCHIVE}/${rel}: requires \`Archived: YYYY-MM-DD\` with a valid date immediately after the status`)
+    const archivedLine = lines[status + 1] ?? ''
+    const archived = /^Archived: (\d{4}-\d{2}-\d{2})$/.exec(archivedLine)?.[1]
+    if (!archivedLine.startsWith('Archived: ')) {
+      errors.push(`notes/${ARCHIVE}/${rel}: requires \`Archived: YYYY-MM-DD\` immediately after the status`)
+    } else if (archived === undefined) {
+      errors.push(`notes/${ARCHIVE}/${rel}: \`Archived:\` value must be a calendar date in YYYY-MM-DD form (got ${JSON.stringify(archivedLine.slice('Archived: '.length))})`)
+    } else if (!validDate(archived)) {
+      errors.push(`notes/${ARCHIVE}/${rel}: \`Archived: ${archived}\` is not a calendar date`)
     } else if (archived < base.slice(0, 10)) {
       errors.push(`notes/${ARCHIVE}/${rel}: archive date ${archived} predates the note filename`)
     }

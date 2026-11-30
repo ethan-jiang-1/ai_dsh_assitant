@@ -12,5 +12,6 @@
 | `safety-isolation.mjs` | 门禁 9–10 & 11b：双 home 不碰 `~/.dsh`、临时目录落 `runtime/tmp/`、跟踪内容零宿主机绝对路径与超大体积 |
 | `commit-safety.mjs` | 门禁 11a：`.gitignore` 与索引零凭证/运行态/本地环境文件泄漏 |
 | `self-containment.mjs` | 门禁 12：发布包源码与 `lib/**/*.{js,d.ts}` 自闭合，零 `vendor/` 越界且零未打包 `cabinet-core` 泄漏 |
-| `docs-collab.mjs` | 门禁 13–16：模型可见英文护栏、Markdown 断链与 `docs/` 禁回链 `_backlog/`、计划/提案卡索引一致、`package.json` 脚本与命令表双向互证 |
+| `docs-collab.mjs` | 门禁 13–15 与 16 的技能半边：Markdown 断链、`docs/` 禁回链 `_backlog/`、计划/提案卡索引一致、技能 frontmatter 与策展技能纯英文 |
+| `notes.mjs` | 门禁 16 的 Agent Note 半边：`{lifecycle}/{class}/` 封闭树、头部块/状态文法/骨架/强制备选、归档元数据与只追加封条 |
 | `shared.mjs` | 跨门禁只读遍历原语 |

@@ -77,7 +77,7 @@ statements.
 never land, whereas `notes/` holds durable decisions, proposals, and postmortems that are far more
 likely to land or have already shipped, and `docs/` is the single long-lived present-state backbone for
 both humans and agents. If a backlog finding, architectural decision, or postmortem is going to be cited
-or depended upon by `docs/` (including `docs/contracts/` and `notes/`), extract and migrate that
+or depended upon by `docs/` (including the contracts under `docs/contracts/`), extract and migrate that
 conclusion into `notes/` before closing the backlog card, and link `docs/` to `notes/` — never leave
 `docs/` linking directly back into `_backlog/`.
 

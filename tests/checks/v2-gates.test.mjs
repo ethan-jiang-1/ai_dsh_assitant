@@ -1,10 +1,9 @@
 /**
  * Negative-control (prove-it-red) tests for ALL 16 V2 mechanical gates + `wiring`.
  */
-import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   corePurityAndSeatHardcodingProblems,
@@ -37,6 +36,7 @@ import {
   noteArchiveProblems,
 } from '../../checks/verify/verify-checks.mjs'
 import { vendorStatusProblems } from '../../checks/gates/vendor-release.mjs'
+import { noteContentHash } from '../../checks/gates/notes.mjs'
 import { dirname } from 'node:path'
 
 const dirs = []
@@ -429,11 +429,9 @@ describe('Gate 16 (Agent Notes): tree, format and frozen archive', () => {
 
   it('accepts a conforming tree and rejects structure outside the closed sets', () => {
     const notesRoot = freshNotesRoot()
-    const ok = join(notesRoot, 'implemented', 'architecture', '2026-11-30-ok.md')
     writeFixture(notesRoot, 'implemented/architecture/2026-11-30-ok.md', VALID_IMPLEMENTED_NOTE)
     writeFixture(notesRoot, 'implemented/AGENTS.md', '# orders\n')
     expect(noteTreeProblems({ notesRoot })).toEqual([])
-    expect(existsSync(ok)).toBe(true)
 
     const bad = mkdtempSync(join(tmpdir(), 'agent-notes-bad-'))
     dirs.push(bad)
@@ -444,6 +442,8 @@ describe('Gate 16 (Agent Notes): tree, format and frozen archive', () => {
     writeFixture(badRoot, 'implemented/architecture/nested/2026-11-30-deep.md', VALID_IMPLEMENTED_NOTE)
     writeFixture(badRoot, 'rejected/architecture/2026-11-30-Bad_Name.md', VALID_IMPLEMENTED_NOTE)
     writeFixture(badRoot, 'proposed/feature/2026-11-30-zh.zh.md', VALID_IMPLEMENTED_NOTE)
+    writeFixture(badRoot, 'implemented/feature/2026-11-30-sidecar.i18n.yaml', 'en: 0\n')
+    writeFixture(badRoot, 'implemented/feature/notes.txt', 'stray\n')
     writeFixture(badRoot, 'elsewhere/feature/2026-11-30-x.md', VALID_IMPLEMENTED_NOTE)
     const problems = noteTreeProblems({ notesRoot: badRoot })
     expect(problems.some(p => p.includes('centralized note indexes are forbidden'))).toBe(true)
@@ -452,6 +452,7 @@ describe('Gate 16 (Agent Notes): tree, format and frozen archive', () => {
     expect(problems.some(p => p.includes('got depth 4'))).toBe(true)
     expect(problems.some(p => p.includes('filename must be yyyy-mm-dd-topic.md'))).toBe(true)
     expect(problems.some(p => p.includes('bilingual counterparts are not part of this tree'))).toBe(true)
+    expect(problems.some(p => p.includes('a stray non-note file is not part of the tree'))).toBe(true)
     expect(problems.some(p => p.includes('unknown lifecycle folder'))).toBe(true)
   })
 
@@ -466,6 +467,7 @@ describe('Gate 16 (Agent Notes): tree, format and frozen archive', () => {
     writeFixture(notesRoot, 'implemented/feature/2026-11-30-no-problem.md', VALID_IMPLEMENTED_NOTE.replace('## Problem', '## Motivation'))
     writeFixture(notesRoot, 'implemented/feature/2026-11-30-no-alternatives.md', VALID_IMPLEMENTED_NOTE.replace('## Alternatives considered', '## Other options'))
     writeFixture(notesRoot, 'implemented/feature/2026-11-30-plan.md', `${VALID_IMPLEMENTED_NOTE}\n## Plan\n\nDo it.\n`)
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-cn-criteria.md', `${VALID_IMPLEMENTED_NOTE}\n## 验收标准\n\n必须通过。\n`)
     writeFixture(notesRoot, 'rejected/architecture/2026-11-30-no-proposal.md', VALID_IMPLEMENTED_NOTE.replace('Status: implemented', 'Status: rejected — not worth it'))
     writeFixture(notesRoot, 'implemented/testing/2026-11-30-two-status.md', VALID_IMPLEMENTED_NOTE.replace('## Decision', 'Status: implemented\n\n## Decision'))
 
@@ -475,12 +477,13 @@ describe('Gate 16 (Agent Notes): tree, format and frozen archive', () => {
     expect(problems.some(p => p.includes('the first section must be `## Problem`'))).toBe(true)
     expect(problems.some(p => p.includes('missing `## Alternatives considered`'))).toBe(true)
     expect(problems.some(p => p.includes('`## Plan` is proposal-era spec-speak'))).toBe(true)
+    expect(problems.some(p => p.includes('`## 验收标准` is proposal-era spec-speak'))).toBe(true)
     expect(problems.some(p => p.includes('missing the required `## Proposal`'))).toBe(true)
     expect(problems.some(p => p.includes('must be the only one in the file'))).toBe(true)
     expect(problems.some(p => p.includes('proposed/feature/2026-11-30-wrong-status.md') && p.includes('status grammar'))).toBe(true)
   })
 
-  it('seals the archive and rejects metadata, unsealed and tampered artifacts', () => {
+  it('seals the archive and rejects metadata, unsealed, missing and tampered artifacts', () => {
     const notesRoot = freshNotesRoot()
     writeFixture(notesRoot, 'archived/AGENTS.md', '# frozen\n')
     writeFixture(notesRoot, 'archived/feature/2026-11-30-frozen.md', VALID_ARCHIVED_NOTE)
@@ -488,25 +491,31 @@ describe('Gate 16 (Agent Notes): tree, format and frozen archive', () => {
     const withoutSeal = noteArchiveProblems({ notesRoot })
     expect(withoutSeal.some(p => p.includes('not sealed in manifest.json'))).toBe(true)
 
-    const hash = `sha256:${createHash('sha256').update(VALID_ARCHIVED_NOTE).digest('hex')}`
-    writeFileSync(manifestPath, JSON.stringify({ version: 1, files: { 'feature/2026-11-30-frozen.md': hash } }), 'utf8')
+    const hash = noteContentHash(Buffer.from(VALID_ARCHIVED_NOTE))
+    const seal = (files) => writeFileSync(manifestPath, JSON.stringify({ version: 1, files }), 'utf8')
+    seal({ 'feature/2026-11-30-frozen.md': hash })
     expect(noteArchiveProblems({ notesRoot })).toEqual([])
 
     writeFixture(notesRoot, 'archived/testing/2026-11-30-no-archive-line.md', VALID_ARCHIVED_NOTE.replace('Archived: 2026-11-30\n', ''))
     writeFixture(notesRoot, 'archived/testing/2026-11-30-bad-date.md', VALID_ARCHIVED_NOTE.replace('Archived: 2026-11-30', 'Archived: 2026-02-31'))
     writeFixture(notesRoot, 'archived/testing/2026-11-30-wrong-status.md', VALID_ARCHIVED_NOTE.replace('Status: implemented', 'Status: proposed'))
     writeFixture(notesRoot, 'archived/implemented/2026-11-30-nested.md', VALID_ARCHIVED_NOTE)
-    writeFixture(notesRoot, 'archived/feature/2026-11-30-tampered.md', VALID_ARCHIVED_NOTE)
-    const tampered = { ...JSON.parse(readFileSync(manifestPath, 'utf8')).files }
-    tampered['feature/2026-11-30-tampered.md'] = hash
-    writeFileSync(manifestPath, JSON.stringify({ version: 1, files: tampered }), 'utf8')
     writeFixture(notesRoot, 'archived/feature/2026-11-30-tampered.md', `${VALID_ARCHIVED_NOTE}edited\n`)
+    // A sealed path whose artifact was deleted must stay an error even when the manifest keeps its entry.
+    writeFixture(notesRoot, 'archived/feature/2026-11-30-vanished.md', VALID_ARCHIVED_NOTE)
+    seal({
+      'feature/2026-11-30-frozen.md': hash,
+      'feature/2026-11-30-tampered.md': hash,
+      'feature/2026-11-30-vanished.md': hash,
+    })
+    rmSync(join(notesRoot, 'archived/feature/2026-11-30-vanished.md'))
 
     const problems = noteArchiveProblems({ notesRoot })
-    expect(problems.some(p => p.includes('requires `Archived: YYYY-MM-DD`'))).toBe(true)
-    expect(problems.some(p => p.includes('requires a valid date')) || problems.some(p => p.includes('requires `Archived: YYYY-MM-DD`'))).toBe(true)
+    expect(problems.some(p => p.includes('requires `Archived: YYYY-MM-DD` immediately after the status'))).toBe(true)
+    expect(problems.some(p => p.includes('`Archived: 2026-02-31` is not a calendar date'))).toBe(true)
     expect(problems.some(p => p.includes('requires `Status: implemented`'))).toBe(true)
     expect(problems.some(p => p.includes('the archive path is archived/{class}/'))).toBe(true)
     expect(problems.some(p => p.includes('sealed content hash changed'))).toBe(true)
+    expect(problems.some(p => p.includes('sealed artifact is missing'))).toBe(true)
   })
 })

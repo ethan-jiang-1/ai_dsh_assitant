@@ -21,7 +21,7 @@ Fixing or testing at a lower boundary than the failure is a **false green**. Fol
 
 1. **Contract or undecided behavior.** Quote the existing contract, invariant, gate or test expectation that the behavior violates. If the expected behavior itself is undecided or contested, **stop**: open or route to an [issue](../issues/README.md); do not invent product decisions inside a bug fix.
 2. **Surface and lowest real boundary.** Pick the first owning surface from the table below and the lowest real boundary that can observe the failure.
-3. **DSH invariant at stake.** Check which applies: fail-loud error handling (no silent `catch` collapse), dual-end `lib/` freshness (V2-D6), registrations bound to Cordis `ctx.effect` / disposal lifecycle, physical isolation of `<cabinetHome>/` vs `<deskDir>/` and 3-tier presets (V2-D3/V2-D4), 4 DSH cross-version guardrails (V2-D7), English-only model-facing prose, or read-only `vendor/dsh`.
+3. **DSH invariant at stake.** Check which applies: fail-loud error handling (no silent `catch` collapse), dual-end `lib/` freshness (门禁 7), registrations bound to Cordis `ctx.effect` / disposal lifecycle, physical isolation of `<cabinetHome>/` vs `<deskDir>/` and 3-tier presets ([security contract](../../docs/contracts/security.md)), the 5 DSH cross-version guardrails (门禁 2), English-only model-facing prose, or read-only `vendor/dsh`.
 4. **Authorization channel.** Per [bugs/README](../bugs/README.md): P1/P2 repair fixes self-authorize when flipped to `修复就绪`; P0 or fixes touching root `AGENTS.md`, entry chains, gate/acceptance contracts, `docs/` contracts, public package behavior or recorded notes flip to `等人拍板` first.
 
 | Symptom surface | Owning surface | Lowest real boundary | Typical false green |
