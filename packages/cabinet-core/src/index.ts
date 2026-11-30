@@ -43,6 +43,7 @@ export * from './ifc/calc.ts'
 
 export * from './verify/criteria.ts'
 export * from './verify/reader.ts'
+export * from './verify/links.ts'
 export * from './verify/arithmetic-gate.ts'
 export * from './verify/citations.ts'
 export * from './verify/memo-gate.ts'

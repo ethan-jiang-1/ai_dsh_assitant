@@ -274,7 +274,7 @@
     },
     {
       "name": "verify_deliverable",
-      "description": "Deterministically verify a deliverable document or bundle directory: checks decision-memo structure & standing placeholders, declared arithmetic figures & totals, local/URL citation existence & line bounds, and optional source-file freshness.",
+      "description": "Deterministically verify a deliverable document or bundle directory: checks decision-memo structure & standing placeholders, declared arithmetic figures & totals, local/URL citation existence & line bounds, optional source-file freshness, relative-link existence with line numbers, `NN-` label ↔ target-filename agreement (mismatches FAIL), and numbered-file sequence continuity (gaps WARN — legitimate merges must be recorded in the directory README; warnings never flip `ok`).",
       "parameters": {
         "type": "object",
         "properties": {

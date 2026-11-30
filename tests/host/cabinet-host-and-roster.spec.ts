@@ -2415,4 +2415,85 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
 
     await ctx.fiber.dispose()
   })
+
+  it('BUG-100/102: verify_deliverable FAILS broken links & label mismatches with line numbers, and only WARNS on documented numbering gaps', async () => {
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+
+    const ctx = new Context()
+    const liveAgents: FakeAgent[] = []
+    ctx.provide('tools', { guard: () => () => {} } as never)
+    ctx.provide('agents', { list: () => liveAgents } as never)
+    ctx.provide('systemPrompt', { section: () => () => {} } as never)
+    ctx.provide('schedule', { list: async () => [], create: async () => ({ id: 's1' }), delete: async () => ({ deleted: true }) } as never)
+    ctx.provide('workspaceRegistry', {
+      archivedSessionIds: [],
+      list: () => [],
+      create: async (dir: string, title = '高管幕僚台') => ({ id: `ws-${dir}`, path: dir, title, sessionIds: [] }),
+      pinSession: async () => {},
+      archiveSession: async () => {},
+    } as never)
+    ctx.provide('sessionController', {
+      create: async ({ agentPreset }: { workspaceId: string; agentPreset: string }) => {
+        const agent = makeFakeAgent(`sess-verify-${agentPreset}`, deskDir, agentPreset)
+        liveAgents.push(agent)
+        await ctx.serial('agent/created', { agent: agent as never, source: 'startup' })
+        return { sessionId: SessionId(String(agent.id)), agentPreset }
+      },
+      rename: async () => {},
+      resolveAgent: async (sid: unknown) => {
+        const found = liveAgents.find(a => String(a.id) === String(sid))
+        return found ? { agent: found } : { error: new Error(`not found: ${String(sid)}`) }
+      },
+    } as never)
+
+    const host = new CabinetHostService(ctx, { dataDir, deskDir })
+    installVerifyTools(ctx, host)
+    const roster = new CabinetRosterService(ctx, undefined, { coalesceWindowMs: 40 })
+    await roster.reconcileSeats()
+    const primarySeat = host.getManifest().seats.find(s => s.primary === true)!
+    const primaryAgent = liveAgents.find(a => String(a.id) === primarySeat.currentSessionId)!
+
+    // A deliverable with a broken link + a label/target mismatch + a numbering gap (documented merge).
+    const dir = join(deskDir, 'deliverables', '2026-11-30-check')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, '00-结论摘要.md'), '# 00', 'utf8')
+    writeFileSync(join(dir, '02-红旗清单.md'), '# 02', 'utf8')
+    writeFileSync(join(dir, 'README.md'), [
+      '# 校验用例',
+      '',
+      '[00-结论摘要](00-结论摘要.md) 正常。',
+      '[x](missing-file.md) 断链。',
+      '| [01-红旗清单](02-红旗清单.md) | 标签错位 |',
+    ].join('\n'), 'utf8')
+
+    const verifyTool = primaryAgent.tools.get('verify_deliverable')!
+    const out = await verifyTool.execute(
+      { file_path: join(dir, 'README.md'), check_memo_structure: false },
+      { signal: new AbortController().signal } as never,
+    ) as { ok: boolean; issues: string[]; warnings: string[]; summary: string }
+    expect(out.ok).toBe(false)
+    expect(out.issues.some(i => i.includes('broken relative link "missing-file.md" (L4)'))).toBe(true)
+    expect(out.issues.some(i => i.includes('label mismatch (L5)') && i.includes('01-红旗清单'))).toBe(true)
+    expect(out.warnings.some(w => w.includes('numbering gap: missing 01'))).toBe(true)
+
+    // After repairing the defects, the same directory verifies OK with the gap as a documented warning.
+    writeFileSync(join(dir, 'README.md'), [
+      '# 校验用例',
+      '',
+      '[00-结论摘要](00-结论摘要.md) 正常。',
+      '| [02-红旗清单](02-红旗清单.md) | 合并后文件 |',
+    ].join('\n'), 'utf8')
+    const out2 = await verifyTool.execute(
+      { file_path: join(dir, 'README.md'), check_memo_structure: false },
+      { signal: new AbortController().signal } as never,
+    ) as { ok: boolean; issues: string[]; warnings: string[]; summary: string }
+    expect(out2.ok).toBe(true)
+    expect(out2.issues).toEqual([])
+    expect(out2.warnings.some(w => w.includes('numbering gap: missing 01'))).toBe(true)
+    expect(out2.summary).toContain('1 warning(s)')
+
+    await ctx.fiber.dispose()
+  })
 })

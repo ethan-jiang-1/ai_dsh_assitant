@@ -12,8 +12,8 @@
  *
  * @module dsh-smart-assistant/host/verify-tool
  */
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-session-query'
@@ -23,6 +23,8 @@ import {
   checkArithmetic,
   checkCitations,
   checkDecisionMemo,
+  checkRelativeLinks,
+  checkSequenceContinuity,
   checkSourceFreshness,
   citationsFromRecord,
   extractDocumentText,
@@ -102,7 +104,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
     // 2. `verify_deliverable` — all 3 cabinet presets (deterministic arithmetic + memo + citations + freshness)
     disposers.push(agent.ctx.tools.register(defineTool({
       name: 'verify_deliverable',
-      description: 'Deterministically verify a deliverable document or bundle directory: checks decision-memo structure & standing placeholders, declared arithmetic figures & totals, local/URL citation existence & line bounds, and optional source-file freshness.',
+      description: 'Deterministically verify a deliverable document or bundle directory: checks decision-memo structure & standing placeholders, declared arithmetic figures & totals, local/URL citation existence & line bounds, optional source-file freshness, relative-link existence with line numbers, `NN-` label ↔ target-filename agreement (mismatches FAIL), and numbered-file sequence continuity (gaps WARN — legitimate merges must be recorded in the directory README; warnings never flip `ok`).',
       parameters: {
         file_path: { type: 'string', required: true, description: 'Path to the deliverable Markdown file (or README.md inside a deliverable directory).' },
         workspace: { type: 'string', description: 'Base workspace directory for resolving relative citations (defaults to session cwd).' },
@@ -157,6 +159,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
             filePath: { type: 'string', required: true },
             summary: { type: 'string', required: true },
             issues: { type: 'array', required: true, items: { type: 'string' } },
+            warnings: { type: 'array', required: true, items: { type: 'string' } },
           },
         },
         render: (_args, value) => [{
@@ -179,11 +182,28 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
             filePath: targetFile,
             summary: 'Deliverable file not found',
             issues: [`Missing file: ${targetFile}`],
+            warnings: [],
           }
         }
         const markdown = readFileSync(targetFile, 'utf8')
         const issues: string[] = []
+        const warnings: string[] = []
         let checkedFigures = 0
+
+        // Relative-link & label-consistency gate (BUG-100/102): broken links and
+        // `NN-` label/target mismatches FAIL — both actively mislead the reader.
+        const fileDir = dirname(targetFile)
+        const linkCheck = checkRelativeLinks(markdown, fileDir)
+        for (const p of linkCheck.problems) {
+          issues.push(p.reason === 'missing'
+            ? `broken relative link "${p.target}" (L${p.line}): file does not exist`
+            : `label mismatch (L${p.line}): "${p.label}" points at "${p.target}" — the label's number disagrees with the target file's number`)
+        }
+        // Sequence continuity (BUG-102): gaps WARN; legitimate merges must be recorded in the README.
+        const seqCheck = checkSequenceContinuity(readdirSync(fileDir))
+        if (seqCheck.missing.length > 0) {
+          warnings.push(`numbering gap: missing ${seqCheck.missing.join(', ')} — if files were merged, record the merge in the directory README`)
+        }
 
         // Arithmetic gate (when figures are supplied)
         if (figures !== undefined && figures.length > 0) {
@@ -248,8 +268,8 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         }
 
         const summary = issues.length === 0
-          ? `figures=${checkedFigures}, citations=${citations.length} verified, 0 issues.`
-          : `${issues.length} issue(s) found across arithmetic/citations/structure/freshness.`
+          ? `figures=${checkedFigures}, citations=${citations.length} verified, 0 issues${warnings.length > 0 ? `, ${warnings.length} warning(s)` : ''}.`
+          : `${issues.length} issue(s) found across arithmetic/citations/structure/freshness/links.`
         const dirtySource = issues.some(i => i.startsWith('stale evidence source'))
         recordCabinetTrace(agent.session, 'plugin:cabinet/verify', {
           tool: 'verify_deliverable',
@@ -262,7 +282,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         if (issues.length > 0) {
           log.warn(`verify_deliverable failed seat=${seat.id} issues=${issues.length}: ${issues[0] ?? ''}`)
         }
-        return { ok: issues.length === 0, filePath: targetFile, summary, issues }
+        return { ok: issues.length === 0, filePath: targetFile, summary, issues, warnings }
       },
     })))
 

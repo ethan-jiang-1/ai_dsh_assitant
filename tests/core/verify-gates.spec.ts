@@ -15,6 +15,8 @@ import {
   checkArithmetic,
   checkCitations,
   checkDecisionMemo,
+  checkRelativeLinks,
+  checkSequenceContinuity,
   citationsFromRecord,
 } from 'cabinet-core'
 
@@ -101,5 +103,33 @@ describe('cabinet-core checkCitations & citationsFromRecord', () => {
       'outside-workspace',
       'missing-local-file',
     ])
+  })
+})
+
+describe('cabinet-core checkRelativeLinks & checkSequenceContinuity (BUG-100/102)', () => {
+  it('flags broken relative links with file name and line, label/target number mismatches, and sequence gaps', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'verify-links-'))
+    dirs.push(dir)
+    writeFileSync(join(dir, '04-交易结构建议与尽调清单.md'), '# 04', 'utf8')
+    writeFileSync(join(dir, '06-首30-60-90天行动表.md'), '# 06', 'utf8')
+    writeFileSync(join(dir, '07-待补输入与谈判问答.md'), '# 07', 'utf8')
+
+    // Broken link → missing (with line number); http/# targets are exempt.
+    const broken = checkRelativeLinks('[详情](04-交易结构建议与尽调清单.md)\n[x](missing-file.md)\n[web](https://example.com/a.md)\n[jump](#section)', dir)
+    expect(broken.problems).toEqual([{ line: 2, label: 'x', target: 'missing-file.md', reason: 'missing' }])
+
+    // Table-style label mismatch (05- label → 06- target) → mismatch; agreeing numbers pass.
+    const mismatch = checkRelativeLinks(
+      '| [05-首 30/60/90 天行动表](06-首30-60-90天行动表.md) |\n| [07-待补输入与谈判问答](07-待补输入与谈判问答.md) |',
+      dir,
+    )
+    expect(mismatch.problems).toEqual([
+      { line: 1, label: '05-首 30/60/90 天行动表', target: '06-首30-60-90天行动表.md', reason: 'mismatch' },
+    ])
+
+    // Sequence continuity: 04 → 06/07 gap warns as `05`; no NN- prefix files → no gap.
+    expect(checkSequenceContinuity(['00-结论摘要.md', '01-流程.md', '02-红旗.md']).missing).toEqual([])
+    expect(checkSequenceContinuity(['04-交易结构建议与尽调清单.md', '06-首30-60-90天行动表.md', '07-待补输入与谈判问答.md']).missing).toEqual(['05'])
+    expect(checkSequenceContinuity(['README.md', 'notes.txt']).missing).toEqual([])
   })
 })
