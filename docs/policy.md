@@ -21,7 +21,7 @@
 | 13 | 文档协作 | 现行 `docs/` 与入口文档的相对链接、反引号仓内路径全部存在 | `checks/gates/docs-collab.mjs` |
 | 14 | 文档协作 | `docs/` 严禁链接回 `_backlog/` | `checks/gates/docs-collab.mjs` |
 | 15 | 文档协作 | `_backlog/` 活跃 issue 状态与索引、活跃 research 目录与索引一致 | `checks/gates/docs-collab.mjs` |
-| 16 | 文档协作 | `notes/` 生命周期目录与命名规范 + 技能 frontmatter 与策展技能纯英文校验 | `checks/gates/docs-collab.mjs` |
+| 16 | 文档协作 | Agent Note 树/格式/冻结归档（`notes.mjs`）+ 技能 frontmatter 与策展技能纯英文校验（`docs-collab.mjs`） | `checks/gates/notes.mjs` + `checks/gates/docs-collab.mjs` |
 
 外加 1 条元门禁（`wiring`）：确保 `checks/verify/verify-checks.mjs` 导出的每个门禁核都被 `checks/verify/run.mjs` 真实调用，绝无空转死门禁。
 
@@ -30,4 +30,4 @@
 1. **`vendor/dsh` 绝对只读铁律**：严禁修改、新增或删除 `vendor/dsh/` 内任何文件，也严禁私动子模块 HEAD；上游限制只能在本仓适配层绕行或记录上游反馈，由 Gate 5 在全量与快速校验中机械阻断；
 2. 任何对 `vendor/dsh` 原生行的覆盖（裸 `- id:`）都必须登记于 [contracts/product.md](contracts/product.md) 覆盖台账，并接受 Gate 8 校核；
 3. 任何可选体验外挂（浏览器、语音、可视化、提示音）必须独立安装，不得污染核心闭包；
-4. 已被取代或证伪的旧门禁、死脚本与失效文档不滞留 HEAD，经提炼的防复犯理由统一沉淀至 `notes/rejected/`。
+4. 已被取代或证伪的旧门禁、死脚本与失效文档不滞留 HEAD，经提炼的防复犯理由统一沉淀至 `notes/rejected/{class}/`。

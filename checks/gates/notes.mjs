@@ -1,0 +1,368 @@
+/**
+ * Gate 16 (Agent Note half): the closed `{lifecycle}/{class}/` tree, the in-file format, and the
+ * frozen archive. These are the single-language port of `vendor/dsh/.agents/notes` machinery
+ * (`.agents/notes/README.md` § The file format there) — the rules themselves live in
+ * `notes/README.md`, `notes/AGENTS.md`, `notes/implemented/AGENTS.md` and `notes/archived/AGENTS.md`.
+ *
+ * Classification and filenames belong here; skill homes belong to `docs-collab.mjs`.
+ */
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { join, relative, sep } from 'node:path'
+
+/** Closed set of active lifecycles (top-level folders under `notes/`). */
+export const NOTE_LIFECYCLES = ['proposed', 'implemented', 'rejected']
+
+/** Closed set of note classes (nested folder under each lifecycle). */
+export const NOTE_CLASSES = ['feature', 'bug-fix', 'simplification', 'architecture', 'process', 'testing']
+
+/** Frozen history lives outside the active lifecycle tree; `implemented` is deliberately absent. */
+const ARCHIVE = 'archived'
+
+/** Non-note Markdown allowed directly at a lifecycle root. */
+const ROOT_ALLOWLIST = new Set(['AGENTS.md', 'CLAUDE.md'])
+
+/** Files allowed directly at the archive root. */
+const ARCHIVE_ROOT_ALLOWLIST = new Set(['AGENTS.md', 'manifest.json'])
+
+/** `yyyy-mm-dd-topic.md`, lowercase kebab topic. */
+const NOTE_FILENAME = /^\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]*\.md$/
+
+/** Machine-checked header token; the body language is free. */
+const NOTE_HEADER = /^# Agent Note: \S/
+
+/** Status-line grammar per lifecycle folder. */
+export const NOTE_STATUS = {
+  proposed: /^Status: proposed$/,
+  implemented: /^Status: implemented$/,
+  rejected: /^Status: rejected — .+$/,
+}
+
+/** Required `##` headings per lifecycle, beyond the universal `## Problem` opener. */
+const REQUIRED_SECTIONS = {
+  proposed: ['## Proposal', '## Acceptance criteria', '## Risks'],
+  implemented: ['## Decision', '## Consequences'],
+  rejected: ['## Proposal'],
+}
+
+/** Headings banned in `implemented/`: proposal-era spec-speak once the decision has shipped. */
+const BANNED_IMPLEMENTED = /^## (?:Proposal\b|Plan\b|Migration plan\b|Acceptance criteria\b)/i
+
+/** Bilingual counterparts are a DSH artifact; this repository is single-language. */
+const BILINGUAL_UNSUPPORTED = /\.zh\.md$/
+
+/**
+ * List every file under `directory`, relative to it, with `/` separators, sorted.
+ * @param {string} directory
+ * @returns {string[]}
+ */
+function listRelative(directory, base = directory) {
+  const out = []
+  for (const entry of readdirSync(directory)) {
+    const path = join(directory, entry)
+    if (statSync(path).isDirectory()) out.push(...listRelative(path, base))
+    else out.push(relative(base, path).split(sep).join('/'))
+  }
+  return out.sort()
+}
+
+/**
+ * Walk one lifecycle (or the archive) and enforce depth, class and filename.
+ * @param {string} notesRoot
+ * @param {string} lifecycle
+ * @param {string[]} errors
+ * @returns {Array<{ lifecycle: string, cls: string, rel: string, date: string }>}
+ */
+function walkLifecycle(notesRoot, lifecycle, errors) {
+  const notes = []
+  const root = join(notesRoot, lifecycle)
+  if (!existsSync(root)) return notes
+  for (const rel of listRelative(root)) {
+    if (!rel.endsWith('.md')) continue
+    const segs = rel.split('/')
+    const base = segs[segs.length - 1] ?? ''
+    if (BILINGUAL_UNSUPPORTED.test(base)) {
+      errors.push(`${lifecycle}/${rel}: bilingual counterparts are not part of this tree (it is single-language; keep the note Chinese-only)`)
+      continue
+    }
+    if (segs.length === 1 && ROOT_ALLOWLIST.has(base)) continue
+    if (segs.length === 1) {
+      errors.push(`${lifecycle}/${rel}: expected {lifecycle}/{class}/file.md — a file directly in a lifecycle folder is not a note (rules live in notes/README.md and notes/AGENTS.md)`)
+      continue
+    }
+    const cls = segs[0]
+    if (segs.length !== 2) {
+      errors.push(`${lifecycle}/${rel}: expected {lifecycle}/{class}/file.md (got depth ${segs.length + 1})`)
+      continue
+    }
+    if (lifecycle === ARCHIVE && cls === 'implemented') {
+      errors.push(`${lifecycle}/${rel}: the archive path is archived/{class}/, never archived/implemented/`)
+      continue
+    }
+    if (!NOTE_CLASSES.includes(cls)) {
+      errors.push(`${lifecycle}/${rel}: unknown class folder "${cls}" (allowed: ${NOTE_CLASSES.join(', ')})`)
+      continue
+    }
+    if (!NOTE_FILENAME.test(base)) {
+      errors.push(`${lifecycle}/${rel}: filename must be yyyy-mm-dd-topic.md`)
+      continue
+    }
+    notes.push({ lifecycle, cls, rel: `${lifecycle}/${rel}`, date: base.slice(0, 10) })
+  }
+  return notes
+}
+
+/**
+ * Gate 16a: the closed lifecycle/class tree, filenames, and the banned central index.
+ * @param {{ notesRoot: string }} input
+ * @returns {string[]}
+ */
+export function noteTreeProblems({ notesRoot }) {
+  const errors = []
+  if (!existsSync(notesRoot)) return [`notes/: missing notes root`]
+
+  for (const entry of readdirSync(notesRoot, { withFileTypes: true })) {
+    if (entry.name === 'INDEX.md') {
+      errors.push('notes/INDEX.md: centralized note indexes are forbidden — browse the lifecycle/class tree or search the repository')
+      continue
+    }
+    if (!entry.isDirectory()) continue
+    if (!NOTE_LIFECYCLES.includes(entry.name) && entry.name !== ARCHIVE) {
+      errors.push(`notes/${entry.name}/: unknown lifecycle folder (allowed: ${NOTE_LIFECYCLES.join(', ')}, plus ${ARCHIVE}/)`)
+    }
+  }
+
+  for (const lifecycle of NOTE_LIFECYCLES) walkLifecycle(notesRoot, lifecycle, errors)
+
+  const archiveRoot = join(notesRoot, ARCHIVE)
+  if (existsSync(archiveRoot)) {
+    for (const entry of readdirSync(archiveRoot, { withFileTypes: true })) {
+      if (entry.isFile() && !ARCHIVE_ROOT_ALLOWLIST.has(entry.name)) {
+        errors.push(`notes/${ARCHIVE}/${entry.name}: unexpected root file (allowed: ${[...ARCHIVE_ROOT_ALLOWLIST].join(', ')})`)
+      }
+    }
+    walkLifecycle(notesRoot, ARCHIVE, errors)
+  }
+  return errors
+}
+
+/**
+ * Gate 16b: header block, lifecycle skeleton, and the mandatory alternatives section.
+ * Archived notes are frozen history and keep whatever format they were sealed with.
+ * @param {{ notesRoot: string }} input
+ * @returns {string[]}
+ */
+export function noteFormatProblems({ notesRoot }) {
+  const errors = []
+  for (const lifecycle of NOTE_LIFECYCLES) {
+    for (const note of walkLifecycle(notesRoot, lifecycle, [])) {
+      const fail = (message) => errors.push(`notes/${note.rel}: ${message}`)
+      const lines = readFileSync(join(notesRoot, note.rel), 'utf8').split('\n')
+      if (!NOTE_HEADER.test(lines[0] ?? '')) fail('line 1 must be `# Agent Note: <title>`')
+      if (lines[1] !== '') fail('line 2 must be blank')
+      const status = NOTE_STATUS[note.lifecycle]
+      if (status !== undefined && !status.test(lines[2] ?? '')) {
+        fail(`line 3 must match the ${note.lifecycle} status grammar (${String(status)})`)
+      }
+      if (lines[3] !== '') fail('line 4 must be blank')
+
+      let inFence = false
+      const prose = lines.filter((line) => {
+        if (line.startsWith('```')) {
+          inFence = !inFence
+          return false
+        }
+        return !inFence
+      })
+      if (prose.filter(line => line.startsWith('Status:')).length !== 1) {
+        fail('the line-3 `Status:` line must be the only one in the file')
+      }
+
+      const h2s = prose.filter(line => line.startsWith('## ')).map(line => line.trimEnd())
+      if (h2s[0] !== '## Problem') fail(`the first section must be \`## Problem\` (got ${JSON.stringify(h2s[0] ?? '<none>')})`)
+      for (const required of REQUIRED_SECTIONS[note.lifecycle] ?? []) {
+        if (!h2s.includes(required)) fail(`missing the required \`${required}\` section`)
+      }
+      if (note.lifecycle === 'implemented') {
+        for (const h2 of h2s.filter(h => BANNED_IMPLEMENTED.test(h))) {
+          fail(`\`${h2}\` is proposal-era spec-speak; an implemented note states what is (fold it into Decision/Consequences)`)
+        }
+      }
+      if (!h2s.includes('## Alternatives considered')) {
+        fail('missing `## Alternatives considered` — a decision recorded without what it beat invites re-litigation')
+      }
+    }
+  }
+  return errors
+}
+
+/**
+ * Hash one archived artifact independently of the repository's Git object format.
+ * @param {Buffer} content
+ * @returns {string}
+ */
+export function noteContentHash(content) {
+  return `sha256:${createHash('sha256').update(content).digest('hex')}`
+}
+
+/**
+ * Every sealed artifact, keyed by its path relative to `notes/archived/`.
+ * @param {{ notesRoot: string }} input
+ * @returns {Map<string, Buffer>}
+ */
+export function readArchivedArtifacts({ notesRoot }) {
+  const archiveRoot = join(notesRoot, ARCHIVE)
+  const artifacts = new Map()
+  if (!existsSync(archiveRoot)) return artifacts
+  for (const entry of readdirSync(archiveRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    for (const name of readdirSync(join(archiveRoot, entry.name))) {
+      const path = join(archiveRoot, entry.name, name)
+      if (statSync(path).isFile()) artifacts.set(`${entry.name}/${name}`, readFileSync(path))
+    }
+  }
+  return artifacts
+}
+
+/**
+ * Parse the archive manifest, rejecting fields or hashes outside its closed schema.
+ * @param {string} content
+ * @returns {{ version: 1, files: Record<string, string> }}
+ */
+export function parseNoteArchiveManifest(content) {
+  const value = JSON.parse(content)
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('expected a JSON object')
+  if (Object.keys(value).sort().join(',') !== 'files,version') throw new Error('expected exactly the fields `version` and `files`')
+  if (value.version !== 1) throw new Error('unsupported manifest version (expected 1)')
+  const files = value.files
+  if (typeof files !== 'object' || files === null || Array.isArray(files)) throw new Error('`files` must be an object')
+  for (const [path, hash] of Object.entries(files)) {
+    if (typeof hash !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(hash)) throw new Error(`invalid content hash for ${path}`)
+  }
+  return { version: 1, files }
+}
+
+/**
+ * Render the manifest with deterministic path ordering.
+ * @param {Record<string, string>} files
+ * @returns {string}
+ */
+export function renderNoteArchiveManifest(files) {
+  return `${JSON.stringify({
+    version: 1,
+    files: Object.fromEntries(Object.entries(files).sort(([left], [right]) => left.localeCompare(right))),
+  }, null, 2)}\n`
+}
+
+/**
+ * A sealed artifact may never change: every existing entry must still hash to its sealed value.
+ * @param {Record<string, string>} sealed
+ * @param {ReadonlyMap<string, Buffer>} artifacts
+ * @returns {string[]}
+ */
+export function noteArchiveExtensionProblems(sealed, artifacts) {
+  const errors = []
+  for (const [path, expected] of Object.entries(sealed)) {
+    const content = artifacts.get(path)
+    if (content === undefined) errors.push(`notes/${ARCHIVE}/${path}: sealed artifact is missing`)
+    else if (noteContentHash(content) !== expected) errors.push(`notes/${ARCHIVE}/${path}: sealed content hash changed (a sealed artifact is frozen)`)
+  }
+  return errors
+}
+
+/**
+ * Archive tree and per-artifact metadata: class folder, filename, `Status: implemented` and
+ * `Archived: YYYY-MM-DD`. Manifest-independent, so the seal tool can validate before it creates
+ * or extends a manifest.
+ * @param {{ notesRoot: string }} input
+ * @returns {string[]}
+ */
+export function noteArchiveArtifactProblems({ notesRoot }) {
+  const errors = []
+  const archiveRoot = join(notesRoot, ARCHIVE)
+  if (!existsSync(archiveRoot)) return errors
+  if (!existsSync(join(archiveRoot, 'AGENTS.md'))) errors.push(`notes/${ARCHIVE}/AGENTS.md is required (owning the frozen-archive rules)`)
+
+  for (const [rel, content] of readArchivedArtifacts({ notesRoot })) {
+    const segs = rel.split('/')
+    const cls = segs[0]
+    const base = segs[1] ?? ''
+    if (segs.length !== 2) {
+      errors.push(`notes/${ARCHIVE}/${rel}: expected {class}/yyyy-mm-dd-topic.md`)
+      continue
+    }
+    if (cls === 'implemented') {
+      errors.push(`notes/${ARCHIVE}/${rel}: the archive path is archived/{class}/, never archived/implemented/`)
+      continue
+    }
+    if (!NOTE_CLASSES.includes(cls)) {
+      errors.push(`notes/${ARCHIVE}/${rel}: unknown class folder "${cls}" (allowed: ${NOTE_CLASSES.join(', ')})`)
+      continue
+    }
+    if (!base.endsWith('.md') || !NOTE_FILENAME.test(base)) {
+      errors.push(`notes/${ARCHIVE}/${rel}: filename must be yyyy-mm-dd-topic.md`)
+      continue
+    }
+    const lines = content.toString('utf8').split('\n')
+    const status = lines.findIndex(line => line.startsWith('Status:'))
+    if (status < 0 || lines[status] !== 'Status: implemented') {
+      errors.push(`notes/${ARCHIVE}/${rel}: requires \`Status: implemented\``)
+      continue
+    }
+    const archived = /^Archived: (\d{4}-\d{2}-\d{2})$/.exec(lines[status + 1] ?? '')?.[1]
+    if (archived === undefined || !validDate(archived)) {
+      errors.push(`notes/${ARCHIVE}/${rel}: requires \`Archived: YYYY-MM-DD\` with a valid date immediately after the status`)
+    } else if (archived < base.slice(0, 10)) {
+      errors.push(`notes/${ARCHIVE}/${rel}: archive date ${archived} predates the note filename`)
+    }
+  }
+  return errors
+}
+
+/**
+ * Gate 16c: the frozen archive — artifact metadata plus a manifest that seals every artifact, so
+ * that a changed, missing, or unsealed artifact fails `pnpm verify`.
+ * @param {{ notesRoot: string }} input
+ * @returns {string[]}
+ */
+export function noteArchiveProblems({ notesRoot }) {
+  const errors = noteArchiveArtifactProblems({ notesRoot })
+  const archiveRoot = join(notesRoot, ARCHIVE)
+  if (!existsSync(archiveRoot)) return errors
+
+  const artifacts = readArchivedArtifacts({ notesRoot })
+  const manifestPath = join(archiveRoot, 'manifest.json')
+  if (!existsSync(manifestPath)) {
+    errors.push(`notes/${ARCHIVE}/manifest.json: missing seal manifest (create it with \`pnpm verify-notes-archive --write\`)`)
+    return errors
+  }
+  let manifest
+  try {
+    manifest = parseNoteArchiveManifest(readFileSync(manifestPath, 'utf8'))
+  } catch (error) {
+    errors.push(`notes/${ARCHIVE}/manifest.json: ${error.message}`)
+    return errors
+  }
+  errors.push(...noteArchiveExtensionProblems(manifest.files, artifacts))
+  for (const rel of artifacts.keys()) {
+    if (manifest.files[rel] === undefined) {
+      errors.push(`notes/${ARCHIVE}/${rel}: not sealed in manifest.json (run \`pnpm verify-notes-archive --write\`)`)
+    }
+  }
+  return errors
+}
+
+/**
+ * Is this a real calendar date?
+ * @param {string} value
+ * @returns {boolean}
+ */
+function validDate(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  if (match === null) return false
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const date = new Date(Date.UTC(year, month - 1, day))
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+}

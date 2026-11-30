@@ -22,6 +22,7 @@
     "test:e2e": "node checks/test/run.mjs --lane e2e",
     "verify": "node checks/verify/run.mjs",
     "verify:fast": "node checks/verify/run.mjs --fast",
+    "verify-notes-archive": "node checks/verify/seal-notes-archive.mjs",
     "check": "pnpm typecheck && pnpm test && pnpm verify",
     "release-smoke": "node checks/release/release-smoke.mjs",
     "install-parity": "node checks/release/install-parity.mjs",

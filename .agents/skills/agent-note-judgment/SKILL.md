@@ -1,0 +1,91 @@
+---
+name: agent-note-judgment
+description: The calibrated judgment for Agent Notes — whether a change deserves one at all, which lifecycle and class it belongs to, when an existing note owns the decision instead of a new one, and whether an implemented note is kept, deleted, or frozen. Use when writing or reviewing a note, when notes/implemented/ has grown, when a campaign or remediation ends, or when a decision seems to belong "somewhere" and you need to say where.
+whenToUse: Deciding write-vs-skip, placing a note, auditing supersession, or judging keep/delete/archive. Not for restating the format — that is notes/README.md and the gate.
+---
+
+# Judge an Agent Note
+
+Reduce the decision corpus to what still guides future work, without erasing history that still does. Judge every note semantically; word count and age are discovery aids, never criteria.
+
+## Read the contracts first
+
+[`notes/README.md`](../../../notes/README.md) owns the retention criteria, the path encoding, the classes, and the file format. [`notes/AGENTS.md`](../../../notes/AGENTS.md) owns intake and the supersession sweep. [`notes/implemented/AGENTS.md`](../../../notes/implemented/AGENTS.md) owns the freshness obligation. [`notes/archived/AGENTS.md`](../../../notes/archived/AGENTS.md) owns the freeze and the seal. Use current code, config, docs, newer notes, and inbound links to establish whether a rationale still owns or constrains anything.
+
+The mechanical floor is gate 16 in `pnpm verify` ([`checks/gates/notes.mjs`](../../../checks/gates/notes.mjs)). It checks structure and freshness of shape, never whether a note deserved to exist — that is this skill.
+
+## 1. Does it deserve a note at all?
+
+Eligible only when **all three** hold:
+
+1. a future change could trigger one of the four mistakes in `notes/README.md` § 何时写一条 note (re-walk a rejected road, invent a motive from the code, carry a constraint nobody can explain, need git history to learn why);
+2. code, tests, and current docs cannot explain it on their own;
+3. you can name what it beat — a real alternative, not a hypothetical.
+
+Not eligible, even when the change is large:
+
+- a defect, its reproduction, or its authorization → `_backlog/bugs/`;
+- acceptance criteria, slice ledgers, run counts, commit SHAs, screenshot paths, review verdicts → the closure card and `docs/testing.md`;
+- procedures (start, troubleshoot, release) → `docs/guides/`;
+- what is true now: contracts, presets, data layout, gate lists → `docs/contracts/`, `docs/policy.md`, `docs/testing.md`;
+- one-off research and intermediate comparison drafts → `_backlog/research/`;
+- deferred work and triggers → `_backlog/triggers.md`;
+- local UI presentation, renames, formatting, dependency bumps → nothing; the diff is the record.
+
+If a note already owns the decision, **update it**; do not create a duplicate.
+
+## 2. Where does it go?
+
+Lifecycle by state: shipped → `implemented/`; planned but unbuilt → `proposed/`; considered and declined → `rejected/`. `archived/` is not a fourth state.
+
+Class by **what changed**, not by how it was implemented:
+
+| Class | Test |
+|---|---|
+| `feature` | A user- or model-facing capability was added, even if the implementation also moved structure. |
+| `architecture` | Observable behavior is unchanged; the decision is about how the shipped source is organized or what its runtime vocabulary is. |
+| `simplification` | Behavior or surface area was removed, with no capability added. |
+| `bug-fix` | A defect or a gap a postmortem surfaced was closed, even if the fix was large. |
+| `process` | The change is tooling, policy, docs system, vendoring, build or release — not runtime behavior. |
+| `testing` | Test infrastructure, goldens, replay, evaluation. |
+
+Tie-break order: did observable behavior change? If no, choose between `process` and `simplification`. If yes, is it a fix (`bug-fix`) or a capability (`feature`)? For a capability, ask whether the decision is about structure (`architecture`) or about the capability itself (`feature`).
+
+## 3. Check supersession when adding
+
+Every new note triggers a scoped audit of active notes covering the same decision, mechanism, or rejected alternative. Classify each hit while writing the new note — do not defer a known match to a later corpus audit.
+
+- full supersession of an implemented note → archive or delete it in the same change, per §4;
+- partial supersession → keep both active and cross-link them; update the facts that remain current;
+- an obsolete proposal → reject it with an honest reason on the `Status:` line;
+- a rejected note that no longer prevents a plausible mistake → delete it.
+
+## 4. Classify implemented notes
+
+- **Delete** when the note only describes a small UI adjustment or a purely mechanical change (a rename, a relocation, an import rewiring with unchanged behavior), or when the shipped decision was superseded and nothing in it still guides a future change. Repair or remove inbound links in the same change. Delete the `_backlog` closure card's link to it too, or redirect it.
+- **Keep active** when its rationale, alternatives, negative guarantees, durable or wire semantics, ownership boundary, security rule, or reintroduction condition is likely to guide a future change. Classify the decision, not the mechanics: a mechanical rename can still record a lasting naming or compatibility rule. Length does not matter.
+- **Archive** a substantive historical decision that is complete and unlikely to guide future work, but whose record still has historical value. Never archive a `proposed/` note.
+
+Calibrated against this corpus:
+
+- **Keep** [`2026-11-28-v2-cabinet-epoch-cutover.md`](../../../notes/implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md) — foundational ownership and layering; gates 1–4, 7b and 12 only make sense against it.
+- **Keep** [`2026-11-29-v5-matter-threads-and-native-subagents.md`](../../../notes/implemented/feature/2026-11-29-v5-matter-threads-and-native-subagents.md) — durable topology and wire semantics, plus the reintroduction conditions for `fork` and DOM hiding.
+- **Keep** [`2026-11-29-native-runtime-observability-and-diagnostics.md`](../../../notes/implemented/feature/2026-11-29-native-runtime-observability-and-diagnostics.md) — the multi-frame zstd and v4 event contracts are negative knowledge that a future reader would otherwise rediscover by breaking them.
+- **Keep** [`2026-11-27-v1-pivot.md`](../../../notes/rejected/architecture/2026-11-27-v1-pivot.md) — "add an external memory/orchestration service" and "draw our own sidebar" remain tempting; the note is the only thing that makes them expensive to re-propose.
+- **Archive** [`archived/feature/2026-11-29-v3-quick-chat-and-first-mile-ux.md`](../../../notes/archived/feature/2026-11-29-v3-quick-chat-and-first-mile-ux.md) — its decisions were the transport for decisions that now live in V3.5/V4/V5; the tradeoff is not lost.
+- **Borderline, kept** [`2026-11-30-committed-scenario-transcripts.md`](../../../notes/implemented/testing/2026-11-30-committed-scenario-transcripts.md) — it reads like a fixture recipe, but it records three rules a future re-recorder would re-litigate (one scenario vs two, token ownership, no test hooks in production). Mechanical-looking ≠ mechanical.
+- **Delete, no current sample** — the bar is a note whose whole content is a rename/relocation, or a pixel-and-copy change. "Local UI changes are exempt" means such a note should not exist; if one does, delete it rather than accumulate it.
+
+Do not archive toward a quota. Inspect every note in scope, classify analogous groups under one principle, and record genuinely borderline calls in the handoff.
+
+## 5. Archive one note
+
+1. `git mv notes/implemented/{class}/<name>.md notes/archived/{class}/<name>.md` — never `archived/implemented/`.
+2. No body edits. Insert only `Archived: YYYY-MM-DD` immediately below `Status: implemented`.
+3. Run `pnpm verify-notes-archive --write`: it first proves every existing seal still matches, then appends the new hash. Run `pnpm verify-notes-archive` afterwards; gate 16 runs the same read-only check.
+4. Repair inbound links from active prose: redirect to the current authority, retarget to the archived path only when the historical snapshot is intentionally cited, or delete. Never verify or repair links *out of* an archived note.
+5. After sealing, never edit, move, translate, reformat, or delete it. Archived notes are frozen history, not authority.
+
+## 6. Validate and report
+
+Run `pnpm verify` (gate 16) and, when the archive changed, `pnpm verify-notes-archive`. Report: notes kept active, notes deleted, notes archived, rejected notes kept or deleted, and every genuinely borderline case with the outcome. Never claim an archived note's outbound links are valid — they are intentionally unchecked.

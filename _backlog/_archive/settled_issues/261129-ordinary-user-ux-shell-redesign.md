@@ -8,7 +8,7 @@ opened: 2026-11-29
 > 立卡：2026-11-29 ｜ 状态：已结 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：implemented ｜ 审查：agent ｜ 可关闭：是 ｜ 结案：2026-11-29
 
 **问题与期望结果：** V3 在脚本化 CDP 验收下全绿，但 2026-11-29 真实用户 5 分钟连续试用暴露出显著心智断层：原生 `+ 新会话` 与左上角 Logo 造出失忆分身且冒充私人幕僚；进入无席位会话后顶栏丢失 `← 返回私人主理人` 回家键；工程师调试视图 `轨迹`（`ui-trajectory`）、`DSH 本地构建` 与 `Finder` 图标占据 C 位；主理人后台静默强压 `effort=low` 却在界面显示 `High` 导致复杂问题敷衍抛问卷；记忆冲突静默冻结在二级管理后台不可见；`tools/dev/start.sh` 重启漏杀旧实例导致 `session.lock` 抢锁。本卡在不改动 `vendor/dsh`、不破坏物理三档隔离的前提下，把产品真正重塑为**「始终认识你的同一位私人助理 + 零工程师调试噪音 + 4 块原生黄金槽位按真实操作动线各归其位」**的普通用户桌面体验。
-**当前情况：** `S1–S4` 四个垂直切片已在分支 `v3.5/ordinary-user-ux` 全量落地并通过全新隔离 Day-0 `M1–M6` 真实 LLM + 无头 Chrome CDP 逐屏审图验收（详见研究专题 [261129-executive-shell-ux-redesign](../research/261129-executive-shell-ux-redesign/README.md) 与正式决定笔记 [2026-11-29-ordinary-user-ux-shell-redesign.md](../../../notes/implemented/2026-11-29-ordinary-user-ux-shell-redesign.md)）；全部 12 条验收标准（`AC-01`–`AC-12`）、`pnpm check`、`pnpm export-dist` 与 `pnpm release-smoke` 全绿，本卡与关联研究专题同步归档。
+**当前情况：** `S1–S4` 四个垂直切片已在分支 `v3.5/ordinary-user-ux` 全量落地并通过全新隔离 Day-0 `M1–M6` 真实 LLM + 无头 Chrome CDP 逐屏审图验收（详见研究专题 [261129-executive-shell-ux-redesign](../research/261129-executive-shell-ux-redesign/README.md) 与正式决定笔记 [2026-11-29-ordinary-user-ux-shell-redesign.md](../../../notes/implemented/feature/2026-11-29-ordinary-user-ux-shell-redesign.md)）；全部 12 条验收标准（`AC-01`–`AC-12`）、`pnpm check`、`pnpm export-dist` 与 `pnpm release-smoke` 全绿，本卡与关联研究专题同步归档。
 **未决问题：** 无（12 条验收标准与 `M1–M6` 真机逐屏审图均已闭环；审图期间就地修复左栏三红点重复、Markdown `**粗体**` 星号裸露及新建 `primary-topic` 客户端自动刷新竞态，最终客户端 **1,701 / 1,800 行**）。
 **下一步：** 已结案归档并合入 `master`；后续体验迭代按新 issue 立卡推进。
 
@@ -62,7 +62,7 @@ opened: 2026-11-29
 | **S1** | 去噪 + 回家闭环 + 同源主理人分话题 + 启动器止漏 | **已完成** | `cordis.patch.yml` 禁用 `ui-trajectory`/`ui-brand-official`/`ui-open-in-app` 并登记 `docs/contracts/product.md`；新增 `brand-and-home.ts` 注册中文品牌 `私人幕僚台`（`sidebar.brand.mark/name`）与左栏第 1 项 `私人助理` 一键回家入口；`sidebar-slots.ts` 全场景常驻主色 `← 回到...` + 活态幕僚胶囊 + `primary-topic` 行首/Hero 标示；`service.ts` + `snapshot.ts` + `brain-hooks.ts` + `cabinet-routes.ts` 落地 `<deskDir>` 下 `cabinet-general` 同源 `primary-topic` 与非 desk 临时会话防冒充规则；`tools/dev/start.sh` 新起前先收旧实例；薄客户端预算调至 `<= 1,800` 行。**实测证据**：`src/client/**/*.ts` 1,170 / 1,800 行；`pnpm check` 17 套件 93/93 + 17/17 门禁全绿；连续 2 次 `pnpm start --fresh` 自动收旧（`33300→85372→86122`），`webui-preflight.mjs` 绿（64 entries），`ps` 仅存 1 个 dev 实例 | `c6711d8` |
 | **S2** | 绿框 2 伴随 Tab（`进展与成果` + `TA 记得的`）+ 冲突即时浮出 | **已完成** | 新增 `session-views.ts` 注册 `conversation.view` 两个 per-session Tab（`cabinet-progress` 展示后台幕僚任务/审批入口、收件箱、交付物一键右栏溯源与承诺日程；`cabinet-memory` 在主理人/分话题展示画像、长期记忆与冲突一键裁决，在专席展示白话三档隔离边界与专项记忆，在外部临时会话明示不连长期记忆并引导一键回主理人）；`ambient-dock.ts` 补齐 `pendingConflicts` 1 行即时采纳/保留裁决条。**实测证据**：`src/client/**/*.ts` 1,422 / 1,800 行；`pnpm check` 17 套件 94/94 + 17/17 门禁全绿（实机 CDP 截图将在 S4 全路径 M1–M6 一并取证） | `62a5307` |
 | **S3** | 绿框 4 输入栏微调（`快答 / 深想` + `🤝 请幕僚`）+ 真实深度联动 | **已完成** | 新增 `composer-controls.ts` 注册 `conversation.input.left` 双克制胶囊（`⚡ 快答 / 🧠 深想` + 动态读取 `canConsult` 的 `🤝 幕僚：自动 / 请 <专席>`，零硬编码）；新增认证端点 `POST /api/cabinet.turn-intent` 并在 `/api/cabinet.state` 透出 `turnIntentBySession`；`service.ts` + `roster-bridge.ts` + `brain-hooks.ts` 联动：选择 `deep` 时解除 `primary_default_low` 压制（`reason: 'user_deep_mode'`）并通过 B8 安全 `agent/pre-step` 每轮单次注入系统拆解与单次点将指引（发单后自动清回自动）。**实测证据**：`src/client/**/*.ts` 1,511 / 1,800 行；`pnpm check` 17 套件 95/95 + 17/17 门禁全绿 | `f9a6f3b` |
-| **S4** | 绿框 1 全局面板人话重组（`记忆与日程` + `我的幕僚`）+ M1–M6 真机 CDP 终验与收口 | **已完成** | 新增 `memory-hub-panel.ts` 独立人话卡片化 `记忆与日程` 面板（画像偏好、共享背景、置顶冲突裁决、承诺日程、收件箱与历史交付物，按需展开编辑）；`cabinet-panel.ts` 聚焦 `我的幕僚` 并将工作台搬家折入 `<details>` 高级区；真机审图就地修复左栏红点单一归属、`**粗体**` 渲染与新建 `primary-topic` 客户端自动刷新竞态（`store.probeUnknownSession` + Host `ctx.agents.list()` 合并）。**实测证据**：全新隔离 Day-0 `M1–M6` CDP + 真实 DeepSeek LLM（`runtime/tmp/v35-cdp-verify/report.json` + `01..07.png`）全绿（`consoleProblems=0`、`exceptions=0`、`boot graph=64`、主理人 `user_deep_mode`、新话题 `Dedicated topic thread` 且 `ephemeralTag=null`/`composerControlsVisible=true`、`TA 记得的` 1 键采纳冲突落盘）；`src/client/**/*.ts` **1,701 / 1,800 行**；同步 `docs/` 与决定笔记 [2026-11-29-ordinary-user-ux-shell-redesign.md](../../../notes/implemented/2026-11-29-ordinary-user-ux-shell-redesign.md)；`pnpm check`（17 套件 96/96 + 17/17 门禁）、`pnpm export-dist`、`pnpm release-smoke` 全绿 | 本次结案提交 |
+| **S4** | 绿框 1 全局面板人话重组（`记忆与日程` + `我的幕僚`）+ M1–M6 真机 CDP 终验与收口 | **已完成** | 新增 `memory-hub-panel.ts` 独立人话卡片化 `记忆与日程` 面板（画像偏好、共享背景、置顶冲突裁决、承诺日程、收件箱与历史交付物，按需展开编辑）；`cabinet-panel.ts` 聚焦 `我的幕僚` 并将工作台搬家折入 `<details>` 高级区；真机审图就地修复左栏红点单一归属、`**粗体**` 渲染与新建 `primary-topic` 客户端自动刷新竞态（`store.probeUnknownSession` + Host `ctx.agents.list()` 合并）。**实测证据**：全新隔离 Day-0 `M1–M6` CDP + 真实 DeepSeek LLM（`runtime/tmp/v35-cdp-verify/report.json` + `01..07.png`）全绿（`consoleProblems=0`、`exceptions=0`、`boot graph=64`、主理人 `user_deep_mode`、新话题 `Dedicated topic thread` 且 `ephemeralTag=null`/`composerControlsVisible=true`、`TA 记得的` 1 键采纳冲突落盘）；`src/client/**/*.ts` **1,701 / 1,800 行**；同步 `docs/` 与决定笔记 [2026-11-29-ordinary-user-ux-shell-redesign.md](../../../notes/implemented/feature/2026-11-29-ordinary-user-ux-shell-redesign.md)；`pnpm check`（17 套件 96/96 + 17/17 门禁）、`pnpm export-dist`、`pnpm release-smoke` 全绿 | 本次结案提交 |
 
 ---
 
@@ -93,7 +93,7 @@ opened: 2026-11-29
 | **AC-09** | `tools/dev/start.sh` 连续执行 `pnpm start --fresh` 或产物更新后重跑时自动停止旧账本 dev 实例，磁盘与进程表仅存 1 个 dev 实例、`0` 个遗留 `session.lock` 抢锁 | 启动器单测 / 实机连续 `--fresh` 验证 `ps` + `lsof` 仅 1 实例 |
 | **AC-10** | 全部工程底线与安全隔离零倒退：`vendor/dsh` 洁净（Gate 5）、`ui-sidebar` 保留（Gate 3）、零示范席位硬编码（Gate 1）、三档物理隔离（Gate 4）、薄客户端 `src/client/**/*.ts <= 1800` 行（Gate 7b） | `pnpm check` 全套件与全门禁全绿 |
 | **AC-11** | 全新隔离 Day-0 实例下走完 `M1–M6` 6 条普通用户路径，无头 Chrome CDP 全程 `consoleProblems=0`、`exceptions=0`，逐屏审图确认无布局错位或黑话裸露 | CDP 走查报告 + 逐屏截图审图记录 |
-| **AC-12** | 现行文档契约同步更新（`docs/contracts/product.md`、`docs/architecture.md`、`docs/policy.md`、`docs/decisions.md`），交付包构建与发包冒烟通过，沉淀决定笔记 `notes/implemented/2026-11-29-ordinary-user-ux-shell-redesign.md` | `pnpm export-dist` + `pnpm release-smoke` + `pnpm check` 全绿 |
+| **AC-12** | 现行文档契约同步更新（`docs/contracts/product.md`、`docs/architecture.md`、`docs/policy.md`、`docs/decisions.md`），交付包构建与发包冒烟通过，沉淀决定笔记 `notes/implemented/feature/2026-11-29-ordinary-user-ux-shell-redesign.md` | `pnpm export-dist` + `pnpm release-smoke` + `pnpm check` 全绿 |
 
 ---
 
@@ -105,5 +105,5 @@ opened: 2026-11-29
 
 - `S1–S4` 全部交付并在 `## 切片台账` 记录真证据与提交锚点；
 - `AC-01` 至 `AC-12` 全部核验通过；
-- 沉淀决定笔记 `notes/implemented/2026-11-29-ordinary-user-ux-shell-redesign.md` 并完成 `审查：` 记录；
+- 沉淀决定笔记 `notes/implemented/feature/2026-11-29-ordinary-user-ux-shell-redesign.md` 并完成 `审查：` 记录；
 - 本卡 `git mv` 归档至 `_backlog/_archive/settled_issues/`，同步将关联研究题 `261129-executive-shell-ux-redesign` 整目录归档至 `_backlog/_archive/research/`，全仓 `pnpm check` 全绿。

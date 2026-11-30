@@ -18,10 +18,10 @@ Backlog and notes are not one pipeline. A conclusion has two possible downstream
 handoffs:
 
 - **Work handoff** — the conclusion is "do it" and needs authorization/execution. The work goes to a
-  `notes/proposed/` card for approval (or the card records an authorization already given), then to a
+  `notes/proposed/{class}/` card for approval (or the card records an authorization already given), then to a
   **closure card** in [`_backlog/issues/`](../issues/README.md) that owns the slice ledger, acceptance
   evidence and open work. The decision note is optional; it is written only when
-  [`notes/README.md`](../../notes/README.md) §〇 says a persistent tradeoff remains.
+  [`notes/README.md`](../../notes/README.md) § 何时写一条 note says a persistent tradeoff remains.
 - **Memory handoff** — the conclusion is "do it later", "do not do it", or "an existing decision answers
   it". The decision goes to a note in `notes/` or a trigger row; no work card is needed.
 
@@ -77,7 +77,7 @@ statements.
 never land, whereas `notes/` holds durable decisions, proposals, and postmortems that are far more
 likely to land or have already shipped, and `docs/` is the single long-lived present-state backbone for
 both humans and agents. If a backlog finding, architectural decision, or postmortem is going to be cited
-or depended upon by `docs/` (including `docs/decisions.md` and `docs/contracts/`), extract and migrate that
+or depended upon by `docs/` (including `docs/contracts/` and `notes/`), extract and migrate that
 conclusion into `notes/` before closing the backlog card, and link `docs/` to `notes/` — never leave
 `docs/` linking directly back into `_backlog/`.
 

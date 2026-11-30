@@ -5,10 +5,10 @@ opened: 2026-11-29
 
 # 收口卡：V5 多事项上下文隔离（客厅接单 → 一事一专事 + DSH 原生隔离专席子代理）与配套 UI/UX
 
-> 立卡：2026-11-29 ｜ 状态：已结（做现在 · V5 `V5-S1..V5-S4` 全量交付并通过真实 DeepSeek LLM「3 件事并发」Light+Dark 双主题 CDP 终验） ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：implemented（[2026-11-29-v5-matter-threads-and-native-subagents.md](../../../notes/implemented/2026-11-29-v5-matter-threads-and-native-subagents.md)） ｜ 审查：user — 2026-11-29 实机连续交办 3 件事暴露串台问题，经生态与 `vendor/dsh` 深度调研后明确要求技术与 UI/UX 同步设计并由 `/goal` 全自主闭环交付 ｜ 可关闭：是
+> 立卡：2026-11-29 ｜ 状态：已结（做现在 · V5 `V5-S1..V5-S4` 全量交付并通过真实 DeepSeek LLM「3 件事并发」Light+Dark 双主题 CDP 终验） ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：implemented（[2026-11-29-v5-matter-threads-and-native-subagents.md](../../../notes/implemented/feature/2026-11-29-v5-matter-threads-and-native-subagents.md)） ｜ 审查：user — 2026-11-29 实机连续交办 3 件事暴露串台问题，经生态与 `vendor/dsh` 深度调研后明确要求技术与 UI/UX 同步设计并由 `/goal` 全自主闭环交付 ｜ 可关闭：是
 
 **问题与期望结果：** V4 实机试用中，用户在主理人对话里连续嘱咐 3 件完全无关的事（家庭 Party + 收购公司 + 技术培训）后，暴露出当前「单席单长会话 + 异步结果全回流客厅」的 4 重结构性缺陷：① 3 份无关交付长文交错倾倒进同一条客厅对话流，人眼翻乱且后续追问上下文彻底串台；② 后台专席绑死单一永生根会话，导致同专席（如 `research`）两件无关任务硬生生串行排队 90 秒、312 事件上下文混杂；③ Lite-IFC 污点按 `sessionId` 记账，外联 Party 的 `web-tainted` 直接传染同会话机密级收购事务；④ 左栏容易被后台机器会话塞乱。本卡在**零改动 `vendor/dsh`、保留原生 `ui-sidebar` 与三档物理隔离、吃透 DSH 原生 `dsh-subagent(spawn+agentPreset)` / `ui-subagent` / `tool.call.toolview` / `ui-workspace` / `dsh-session-reference`** 的前提下，交付一套**技术上下文彻底干净、UI/UX 丝滑直觉的两层原生协同驾驶舱**：客厅接单分诊只出卡片不刷屏、每件重事各自独立原生根会话（一事一窗、独立污点域、办完一键归档）、后台专席走 DSH 原生 `spawn(agentPreset)` 隔离子代理（同专席跨事项真并行零堵车、左栏原生隐藏、页头随时右栏分栏透视）。
-**当前情况：** `V5-S1..V5-S4` 四个垂直切片已全量交付并满足全部 12 条验收标准（`AC-01..AC-12`）；研究专题 [261129-multi-matter-thread-isolation](../research/261129-multi-matter-thread-isolation/README.md) 已同步归档；决定笔记已落盘至 [2026-11-29-v5-matter-threads-and-native-subagents.md](../../../notes/implemented/2026-11-29-v5-matter-threads-and-native-subagents.md)。
+**当前情况：** `V5-S1..V5-S4` 四个垂直切片已全量交付并满足全部 12 条验收标准（`AC-01..AC-12`）；研究专题 [261129-multi-matter-thread-isolation](../research/261129-multi-matter-thread-isolation/README.md) 已同步归档；决定笔记已落盘至 [2026-11-29-v5-matter-threads-and-native-subagents.md](../../../notes/implemented/feature/2026-11-29-v5-matter-threads-and-native-subagents.md)。
 **未决问题：** 无。
 **下一步：** 已结案归档，后续由用户在实机日常使用中持续观察拆窗节奏与体验微调。
 
@@ -93,7 +93,7 @@ opened: 2026-11-29
 | **AC-09** | `decision-routing` 技能与 `cabinet-general` 提示词明确三档分流律，且 Day-0 3 张起手卡对齐为高价值动作（深想拆解 / 交办多件事分窗 / 常规流程）；用户仍可通过 `我的幕僚 → 1v1 直连` 单独与专席对话 | Prompt/Client 单测 + Day-0 CDP 实测 |
 | **AC-10** | 真实 DeepSeek LLM + 无头 Chrome CDP（**Light + Dark 双主题**）完整重演「客厅一次嘱咐 3 件无关事项（家庭 Party + 收购公司 + 技术培训）」端到端实测：产出 3 张卡片 + 3 条独立专事 + 两路调研真并行 + 零长文刷屏 + `consoleProblems=0`、`exceptions=0` | 逐屏 CDP 截图审图 + 会话日志取证 |
 | **AC-11** | 实机验证 `/routine` 与 `/goal` 斜杠命令及 `dev-task` headless 组合零回归；三档物理隔离（Gate 4：`cabinet-external`/`cabinet-sealed` 无提权工具且 YAML `tool-subagent` 无 `agentPreset`）全绿 | Gate 4/8 校验 + CDP 实敲 + `dev-task` 验证 |
-| **AC-12** | 全部仓库红线与发版地板全绿：`vendor/dsh` 洁净（Gate 5）、`ui-sidebar` 保留（Gate 3）、薄客户端预算守卫（Gate 7b `<= 2,500` 行）、现行 `docs/` 更新、沉淀决定笔记 `` `notes/implemented/2026-11-29-v5-matter-threads-and-native-subagents.md` ``、本卡与研究专题双归档 | `pnpm check` + `pnpm export-dist` + `pnpm release-smoke` 全绿 |
+| **AC-12** | 全部仓库红线与发版地板全绿：`vendor/dsh` 洁净（Gate 5）、`ui-sidebar` 保留（Gate 3）、薄客户端预算守卫（Gate 7b `<= 2,500` 行）、现行 `docs/` 更新、沉淀决定笔记 `` `notes/implemented/feature/2026-11-29-v5-matter-threads-and-native-subagents.md` ``、本卡与研究专题双归档 | `pnpm check` + `pnpm export-dist` + `pnpm release-smoke` 全绿 |
 
 ---
 
@@ -105,5 +105,5 @@ opened: 2026-11-29
 
 - `V5-S1` 至 `V5-S4` 全部交付并在 `## 切片台账` 记录真证据与提交锚点；
 - `AC-01` 至 `AC-12` 全部核验通过（含「3 件事并发」Light + Dark 双态真实 LLM + CDP 逐屏审图）；
-- 沉淀决定笔记 `notes/implemented/2026-11-29-v5-matter-threads-and-native-subagents.md` 并完成 `审查：` 记录；
+- 沉淀决定笔记 `notes/implemented/feature/2026-11-29-v5-matter-threads-and-native-subagents.md` 并完成 `审查：` 记录；
 - 本卡 `git mv` 归档至 `_backlog/_archive/settled_issues/`，同步将研究题 `261129-multi-matter-thread-isolation` 整目录归档至 `_backlog/_archive/research/`，全仓 `pnpm check`、`pnpm export-dist`、`pnpm release-smoke` 全绿并合入 `master`。

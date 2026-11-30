@@ -1,6 +1,6 @@
 # AGENTS.md —— 本 repo 的常驻规则与入口链（V2）
 
-> 给代码维护 Agent 的常驻开工指南：V2 架构入口、布局归属、启动命令与十条硬规则。
+> 给代码维护 Agent 的常驻开工指南：V2 架构入口、布局归属、启动命令与十一条硬规则。
 > **身份边界**：你是**本仓库的维护工程师**，不是运行态幕僚角色。
 
 ## 这是什么 & 3 步开工路径
@@ -28,8 +28,8 @@
 |---|---|---|
 | [`packages/cabinet-core/`](packages/cabinet-core/package.json) | 零 `@deepseek-ai/*` 依赖纯核（`safety/` · `verify/` · `roster/` · `brain/` · `ifc/`） | 领域纯核、安全与核验动这里 |
 | [`packages/dsh-smart-assistant/`](packages/dsh-smart-assistant/AGENTS.md) | 极薄 DSH 分发包（`cabinet-host` · `cabinet-roster` · `src/host/` · `src/client/` · `seeds/` · `cordis.patch.yml` · `presets/`） | 宿主适配、客户端槽位、组合与技能动这里 |
-| [`docs/`](docs/README.md) | 人机共读现态主干（`contracts/` · `guides/` · `reference/` · `decisions.md` · `policy.md` · `testing.md`） | 现行契约与指南进这里（禁回链 `_backlog/`） |
-| [`notes/`](notes/README.md) | 持久决策理由与负知识（`proposed/` · `implemented/` · `archived/` · `rejected/`） | 提案与负知识复盘进这里 |
+| [`docs/`](docs/README.md) | 人机共读现态主干（`contracts/` · `guides/` · `reference/` · `policy.md` · `testing.md`） | 现行契约与指南进这里（禁回链 `_backlog/`，禁写决策理由） |
+| [`notes/`](notes/README.md) | Agent Note：持久决策理由、备选与负知识（`{lifecycle}/{class}/`：`proposed/` · `implemented/` · `archived/` · `rejected/`） | 提案、决定理由与负知识复盘进这里 |
 | [`_backlog/`](_backlog/AGENTS.md) | 推敲与切片台账（`issues/` · `bugs/` · `research/` · `methods/` · `_archive/`） | 活跃收口卡、缺陷与调研进这里 |
 | [`tests/`](tests/README.md) | 全仓 Vitest 测试根（`core/` · `host/` · `client/` · `composition/` · `checks/`） | 单元、对抗与门禁负例测试动这里 |
 | [`checks/`](checks/README.md) | 精兵机械门禁（`gates/` · `verify/`）、测试跑器（`test/`）、Opt-in 行为评测（`eval/`）与发布验包（`release/`） | 门禁与只读验收动这里 |
@@ -69,7 +69,7 @@ pnpm check      # typecheck → test → verify
 
 完整命令清单见 [`docs/reference/commands.md`](docs/reference/commands.md)。
 
-## 十条硬规则
+## 十一条硬规则
 
 1. **绝不碰 `vendor/dsh`（铁律底线）**：`vendor/dsh/` 是只读上游子模块，任何情况下严禁修改、新增、删除或打补丁改动其中任何文件（含源码、配置、测试与未忽略文件），也严禁私动其 git HEAD；遇到上游限制或缺陷只能在本仓适配层绕行或登记上游反馈。唯一允许推进钉位的途径是经明确批准后执行 `pnpm sync-dsh -- --tag <tag>`（Gate 5 在 `pnpm verify` 与 `pnpm verify:fast` 中均机械阻断）。
 2. **双 home**：`pnpm dsh`（`tools/dev/dsh.mjs`）永远强制 `DSH_HOME=<repo>/runtime/harness-home`（显式出口 `ASSISTANT_DSH_HOME`），绝不碰日用 `~/.dsh`。
@@ -81,3 +81,4 @@ pnpm check      # typecheck → test → verify
 8. **生态只借思路，不装重包**：核心 4 支柱零第三方包、零非闭包实验包硬依赖；评测与回放底座直接复用 `vendor/dsh` 原生能力，不引入外部重型 Eval 框架。
 9. **临时文件只落 `runtime/tmp/`**：所有脚本、夹具与 scratch 产物一律落 `runtime/tmp/<用途>/`（通过 `tools/dev/tmp.mjs`）。
 10. **入库边界**：构建产物 `lib/`、运行态 `runtime/`、凭据 `.env.local`、tarball `*.tgz` 一律 `.gitignore`；已被证伪或取代的旧代码与死文档不滞留 HEAD。
+11. **决策记忆的家**：只在有**持久决策理由**时才建 Agent Note——机械改动与局部改动（含本地 UI 呈现与交互）豁免，已有 owner 就地更新、不建重复。**决定不写第二份**：理由与备选住 `notes/`，现态契约住 `docs/`，验收证据住 `_backlog` 收口卡。每条新 note 触发一次取代巡检；归档 note 冻结，永不编辑也不当现行权威。判据与去向见 [`agent-note-judgment`](.agents/skills/agent-note-judgment/SKILL.md) 与 [`notes/README.md`](notes/README.md)。

@@ -5,10 +5,10 @@ opened: 2026-11-29
 
 # 收口卡：V4 Grok Bot 风格明/暗双态 UX 与 DSH 原生协同 / Routines 引擎落地
 
-> 立卡：2026-11-29 ｜ 状态：已结 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：[2026-11-29-v4-grokbot-ux-and-native-routines.md](../../../notes/implemented/2026-11-29-v4-grokbot-ux-and-native-routines.md) ｜ 审查：user + agent — 2026-11-29 用户拍板原型 C 明/暗双态口径并授权 `/goal` 全量交付，已完成 `V4-S1..V4-S4` 及 Light+Dark 真机 LLM + CDP 逐屏审图终验 ｜ 可关闭：是
+> 立卡：2026-11-29 ｜ 状态：已结 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：[2026-11-29-v4-grokbot-ux-and-native-routines.md](../../../notes/implemented/feature/2026-11-29-v4-grokbot-ux-and-native-routines.md) ｜ 审查：user + agent — 2026-11-29 用户拍板原型 C 明/暗双态口径并授权 `/goal` 全量交付，已完成 `V4-S1..V4-S4` 及 Light+Dark 真机 LLM + CDP 逐屏审图终验 ｜ 可关闭：是
 
 **问题与期望结果：** V3.5 已清掉工程师壳子并跑通普通用户基础动线，但对照 2026 代常驻 Personal Agent（Meta Muse / OpenAI Dots / xAI Grok Bot）仍有明显体感差距：全局仍是冷白通用工具底色且底栏露出 `tok/s` 与工具流噪音；后台委派只有静态“进行中”而看不到幕僚长 → 专席的结构化协同交接轨；原生 `ctx.schedule` / `dsh-skill` / `DeskInboxWatcher` 各自孤立，未沉淀为普通人一键可开关、可试跑的 **Routines 常规流程**；`我的幕僚` 仍保留 5 按钮 CRUD 后台排布。本卡在**零改动 `vendor/dsh`、保留原生 `ui-sidebar` 与物理三档隔离、充分复用 DSH 官方基线闭包原生能力**的前提下，交付一套 **Grok Bot 风格明/暗双态同等精致的桌面私人幕僚驾驶舱**（含全局明暗主题换肤、对话流减噪与上方漂浮托盘、结构化协同交接轨 + 回复句尾 `✦ 记住这条`、基于 DSH 原生能力构建的 Routines 常规流程 + 原生 `dsh-goal` 持久目标、以及画廊化瘦身的幕僚面板）。
-**当前情况：** `V4-S1 → V4-S4` 四个垂直切片已全量交付，全部 12 条 AC（`AC-01..AC-12`）均经单测、17 项机械门禁、真实 DeepSeek LLM + Light/Dark 双主题无头 Chrome CDP 逐屏审图（`consoleProblems=0`、`exceptions=0`）与 `pnpm export-dist` / `pnpm release-smoke` 实证通过；决定笔记已落盘 [notes/implemented/2026-11-29-v4-grokbot-ux-and-native-routines.md](../../../notes/implemented/2026-11-29-v4-grokbot-ux-and-native-routines.md)。
+**当前情况：** `V4-S1 → V4-S4` 四个垂直切片已全量交付，全部 12 条 AC（`AC-01..AC-12`）均经单测、17 项机械门禁、真实 DeepSeek LLM + Light/Dark 双主题无头 Chrome CDP 逐屏审图（`consoleProblems=0`、`exceptions=0`）与 `pnpm export-dist` / `pnpm release-smoke` 实证通过；决定笔记已落盘 [notes/implemented/feature/2026-11-29-v4-grokbot-ux-and-native-routines.md](../../../notes/implemented/feature/2026-11-29-v4-grokbot-ux-and-native-routines.md)。
 **未决问题：** 无。
 **下一步：** 已结案归档并合入 `master`。
 
@@ -92,7 +92,7 @@ opened: 2026-11-29
 | **AC-09** | `preset-cabinet-general` 接入 DSH 基线闭包原生 **`dsh-goal` + `dsh-goal-round-driver` + `dsh-tool-goal` + `dsh-command-goal`**，专席（`cabinet-external`/`cabinet-sealed`）与 headless（`dev-task`）保持严格物理隔离与零回归 | Gate 4 / Gate 8 校验 + `pnpm dsh --profile dev-task` 冒烟 + Web preflight 绿 |
 | **AC-10** | 左栏专席行与 **`我的幕僚`** 完成画廊化瘦身：突出状态灯与隔离签，彻底移除每卡 5 按钮 CRUD 排布，收敛为 **唯一主按钮 + `⋯` 更多菜单**，将工作台搬家/原始档案/审计流水收纳进高级折叠区 | 客户端单测 + CDP 截图审图（含 `⋯` 菜单展开与 1v1 专席安全边界卡） |
 | **AC-11** | 全新隔离 Day-0 实例下完成 **Light + Dark 双主题** 全路径真机 CDP + 真实 DeepSeek LLM 走查，全程 `consoleProblems=0`、`exceptions=0`，零布局遮挡或黑话裸露 | CDP 走查报告 + Light/Dark 双套逐屏审图记录 |
-| **AC-12** | 全部仓库红线与发版地板全绿：`vendor/dsh` 洁净（Gate 5）、`ui-sidebar` 保留（Gate 3）、零硬编码示范席位（Gate 1）、三档物理隔离（Gate 4）、薄客户端先去重再控预算（Gate 7b）、现行 `docs/` 契约同步更新、沉淀决定笔记 `` `notes/implemented/2026-11-29-v4-grokbot-ux-and-native-routines.md` `` | `pnpm check` + `pnpm export-dist` + `pnpm release-smoke` 全绿 |
+| **AC-12** | 全部仓库红线与发版地板全绿：`vendor/dsh` 洁净（Gate 5）、`ui-sidebar` 保留（Gate 3）、零硬编码示范席位（Gate 1）、三档物理隔离（Gate 4）、薄客户端先去重再控预算（Gate 7b）、现行 `docs/` 契约同步更新、沉淀决定笔记 `` `notes/implemented/feature/2026-11-29-v4-grokbot-ux-and-native-routines.md` `` | `pnpm check` + `pnpm export-dist` + `pnpm release-smoke` 全绿 |
 
 ---
 
@@ -104,5 +104,5 @@ opened: 2026-11-29
 
 - `V4-S1` 至 `V4-S4` 全部交付并在 `## 切片台账` 记录真证据与提交锚点；
 - `AC-01` 至 `AC-12` 全部核验通过（含 Light + Dark 双态 CDP 逐屏审图）；
-- 沉淀决定笔记 `notes/implemented/2026-11-29-v4-grokbot-ux-and-native-routines.md` 并完成 `审查：` 记录；
+- 沉淀决定笔记 `notes/implemented/feature/2026-11-29-v4-grokbot-ux-and-native-routines.md` 并完成 `审查：` 记录；
 - 本卡 `git mv` 归档至 `_backlog/_archive/settled_issues/`，同步将关联研究题 `261129-v4-companion-ux-aesthetic` 整目录归档至 `_backlog/_archive/research/`，全仓 `pnpm check`、`pnpm export-dist`、`pnpm release-smoke` 全绿。

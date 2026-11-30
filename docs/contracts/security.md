@@ -17,9 +17,10 @@
    - 45s 后台无工具巩固仅提取直接人类原话（`source.kind === 'user'`），冲突冻结进 `shared/conflicts.json` 交人二选一；
    - 异步 `cabinet_ask`（默认 `wait: false`）经 `primaryAgent.followup()`（`cabinet-dispatch-result`, `form: 'notice'`，绝不用 `inject()`）与 1.5s 合并窗回流，设 `maxConsecutiveWakes = 3` 硬熔断（仅人类发新消息重置）；显式 `wait: true` 仍监听 `approval/asked` 与 `ask_user_question` 杜绝死锁。
 
-## 二、4 条 DSH 跨版本护栏 + 防拆会话铁律（Gate 2 硬守）
+## 二、5 条 DSH 跨版本护栏 + 防拆会话铁律（Gate 2 硬守）
 
 1. 枚举活跃会话只用 `ctx.agents.list()`，**严禁**调 `agents.roots()`；
 2. 冷唤醒走 `sessionController`，**严禁**调 `agents.resume()`；
 3. 配置用 Cordis `Schema`，**严禁**调 `settings.register()`；
-4. **绝不**直接读写 DSH 会话 JSONL 文件或写入非 `ignorable` 业务事件；只读诊断迹线仅允许经 `@deepseek-ai/dsh-session` 官方 `appendPluginRecord(session, 'plugin:cabinet/...', data)`（`ignorable: true`）追加，自定义消息源须走 v4 `MessageSourceMap` 声明合并且交叉 `& ContextFormed`。
+4. **绝不**直接读写 DSH 会话 JSONL 文件或写入非 `ignorable` 业务事件；只读诊断迹线仅允许经 `@deepseek-ai/dsh-session` 官方 `appendPluginRecord(session, 'plugin:cabinet/...', data)`（`ignorable: true`）追加，自定义消息源须走 v4 `MessageSourceMap` 声明合并且交叉 `& ContextFormed`；
+5. function 插件入口只用具名导出 `name` / `inject` / `apply`，**严禁** `export default`（`Loader.unwrapExports` 优先取 `.default`，会绕过 `inject` 声明；DSH postmortem 0001）。

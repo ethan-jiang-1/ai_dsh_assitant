@@ -1,25 +1,168 @@
-# `notes/` —— 开发记忆、决策理由与负知识（V2）
+# Agent Notes（`notes/`）
 
-> 收件时机与验证对账见 [`AGENTS.md`](AGENTS.md)；本文件拥有 **留存判据、生命周期目录与归档规则**。
+> 本文件拥有 **留存判据、路径编码、类目、归档/删除规则与文件格式**。
+> 收件与写入时机见 [`AGENTS.md`](AGENTS.md)；`implemented/` 的维护义务见 [`implemented/AGENTS.md`](implemented/AGENTS.md)；冻结归档见 [`archived/AGENTS.md`](archived/AGENTS.md)。
+>
+> 本目录体系整体照搬上游 `vendor/dsh/.agents/notes/`（同一套生命周期、类目、格式门禁与冻结归档）。采纳过程与被否决的变体见 [Agent Note 体系采纳](implemented/process/2026-11-30-agent-note-system-adoption.md)。
 
-## 〇、何时必须写 note（留存四判据）
+## 这是什么
 
-代码与 `docs/` 说明系统**现在怎么做**；只有当未来改动容易触发以下四类错误之一时，才需要留下一篇 note 记录**为什么这样取舍**：
+Agent Note 是**代理写的 RFC**：一条影响本仓的决定，连同它的理由、被否掉的备选、代价与验证义务。它记录代码、测试与现行文档都装不下的那部分——**为什么这样取舍、放弃了什么**。
 
-1. **走回已经否决的死路**（把曾被证伪或淘汰的方案重新带回来）；
-2. **看着现代码自行编造动机**并朝错误方向重构；
-3. **留下没人说得清保护什么的约束**（或误删一道仍在护盘的约束）；
-4. **必须翻看 git 历史才能搞懂为什么**。
+## 布局与命名
 
-## 一、生命周期与四目录（Gate 16 校核）
+每条 note 的两个轴都编码在**路径**里——`{lifecycle}/{class}/yyyy-mm-dd-topic.md`：
 
-- [`proposed/`](proposed/README.md)：尚未生效的跨切片提案（生效即改写为事实迁入 `implemented/`，被否即带一行原因迁入 `rejected/`）；
-- [`implemented/`](implemented/README.md)：已落地且仍作为当前决策理由权威的持久笔记（文件名 `YYYY-MM-DD-topic.md`）；
-- [`archived/`](archived/README.md)：已被新决定取代或不再具备未来决策价值的冻结历史笔记（保留 `状态：**implemented**`，并在状态行后补 `已归档：YYYY-MM-DD（一句理由）`）；
-- [`rejected/`](rejected/README.md)：被证伪的路线与负知识复盘，防止重复踩坑。
+- **lifecycle**（顶层目录）是 note 的状态，状态变化时 note 在目录间移动：
+  - **`proposed/`**——已成形、待评审的提案；尚未落地或只部分落地。
+  - **`implemented/`**——决定已发布。文件记录决定了什么、否决了什么，并**与真实交付保持同步**：代码后来改了路径、包名或关键默认值时，note 在同一次变更里跟上（只改事实——路径、名称、结构——不改决定本身）。见 [`implemented/AGENTS.md`](implemented/AGENTS.md)。
+  - **`rejected/`**——提案被认真考虑后否决。只在它还能挡住一个诱人的具体错误时保留，否则删除。
+- **class**（内层目录）是决定的**种类**，取值是封闭集合（见下）。文件名里的日期取该主题**首次被提出**的日期。
 
-## 二、规模与维护约定
+note 之间的交叉引用用相对 Markdown 链接（`[主题](implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md)`），绝不写裸编号或散文指代——这样它们可被机械校验，且能随目录移动存活。
 
-- 保持目录扁平（单目录不超过 ~15 篇前不拆二级子目录）；
-- 归档判定以**未来决策价值**为轴，不以时间或“做完了”为由批量归档（见 [note-archive-judgment](../.agents/skills/note-archive-judgment/SKILL.md)）；
-- 归档或移动笔记时，在同一变更内修复全仓入链并跑通 `pnpm verify`。
+活跃生命周期树就是工作清单：浏览 lifecycle/class 目录，或全仓搜索。**禁止新增中心化 `INDEX.md`**：它重复路径元数据，还让无关的 note 变更争抢同一个文件。
+
+## 类目
+
+每条 note 属于下列封闭集合中的一个类目；`checks/gates/notes.mjs` 拒绝集合外的目录。新增类目要同时改代码里的集合与本表。
+
+| 类目 | 覆盖什么 |
+|---|---|
+| `feature` | 新的用户可见或模型可见能力。 |
+| `bug-fix` | 修复缺陷，或补上事后复盘暴露的窟窿。 |
+| `simplification` | 移除代码、行为或表面积，不新增能力。 |
+| `architecture` | 关于**已发布源码**的结构决定——包之间如何关联、运行时词汇是什么。 |
+| `process` | 围绕代码的**工具、政策或工作流**——门禁、包管理器、vendoring、文档体系，不是运行时行为。 |
+| `testing` | 测试基础设施与策略。 |
+
+`architecture` 与 `process` 的分界线：**architecture** 讲我们发布的源码；**process** 讲围绕它的工具与工作流。（故意没有 `refactor`——它与 `simplification` 重叠，而后者的判别条件「可观察行为是否改变」已经覆盖了它。）
+
+## 何时写一条 note
+
+只在**代码、测试与现行文档都解释不了的持久理由**上，在同一次变更里新增或更新 Agent Note。实质性的未来工作从 `proposed/` 开始；已经做出的决定从 `implemented/` 开始。
+
+写之前先过**留存四判据**——只有未来改动容易触发下列之一时，才值得留一篇 note：
+
+1. 走回**已经否决的死路**（把被证伪或淘汰的方案重新带回来）；
+2. **看着现代码自行编造动机**，朝错误方向重构；
+3. 留下**没人说得清保护什么的约束**，或误删一道仍在护盘的约束；
+4. 必须**翻 git 历史才能搞懂为什么**。
+
+已经拥有该决定的 note，就地更新即可满足要求；**不要新开一条重复的**。机械性改动或局部改动（含本地 UI 呈现与交互调整）豁免。note 永远不被编辑成**另一个决定**：要推翻就用新 note 取代它，并把两者互相链接——除非旧 note 满足下面的合并规则。
+
+### 什么不算 note（不进这里）
+
+四判据只负责「值不值得记」；下面这些即使值得记，也**不住 `notes/`**：
+
+| 内容 | 家 |
+|---|---|
+| 缺陷、复现、修复授权 | `_backlog/bugs/` |
+| 验收标准、切片流水、跑数、提交 SHA、截图路径、盲审裁决 | `_backlog` 收口卡与 `docs/testing.md` |
+| 操作步骤（怎么起、怎么排障、怎么发版） | `docs/guides/` |
+| 现在是什么：契约、预设、数据布局、门禁清单 | `docs/contracts/` · `docs/policy.md` · `docs/testing.md` |
+| 一次性调研、方案对比的中间稿 | `_backlog/research/` |
+| 延后与触发条件 | `_backlog/triggers.md` |
+| 纯本地 UI 调整、改名、格式化、依赖小版本 | 不写（改动本身即是记录） |
+
+判断口诀：**note 记「为什么当初这样取舍、放弃了什么」；凡是会随一次重跑而失效的东西，都不是 note。**
+
+### 怎么放（判断顺序）
+
+1. **先过四判据**——过不了就不写。写不出 `## Alternatives considered`，通常说明这个决定还不该被记成 note（真的没有备选，说明当时没在取舍）。
+2. **再定 lifecycle**——已发布 → `implemented/`；未落地 → `proposed/`；被认真考虑后否决 → `rejected/`。`archived/` 不是第四个状态，只是 `implemented/` 的冻结终点。
+3. **最后定 class——按「改了什么」判，不按「怎么实现的」判**：
+   - 新增了用户或模型可见的能力 → `feature`（即使实现里顺手改了结构）；
+   - 行为不变、只改组织与运行时词汇 → `architecture`；
+   - 移除行为或表面积、不新增能力 → `simplification`；
+   - 修的是缺陷或复盘暴露的窟窿 → `bug-fix`（即使修法很大）；
+   - 动的是门禁、工具、文档体系、vendoring、构建与发布流程 → `process`；
+   - 动的是测试基础设施、金样、评测与回放 → `testing`。
+4. **判不准时的先后**：问「可观察行为变了吗」——没变，就在 `process` 与 `simplification` 之间选；变了，问「是新增能力还是修缺陷」——修缺陷走 `bug-fix`，新增能力再问「结构决定还是能力」——能力走 `feature`，结构走 `architecture`。
+5. **最后做取代巡检**——已有 note 拥有这个决定就就地更新；被完全取代的旧 note 在同一次变更里归档或删除。
+
+一条已落地 note 被完全取代时，可以并入当前权威 note 并删除。删除前，权威 note 必须保住每一条独有理由、备选、后果、验证义务与具名覆盖缺口；修好每一处入链；并在同一变更里删掉旧文件。部分取代不算：两者互相链接保留，并更新仍然现行的事实。合并不得把旧 note 改写成它的反面，也不得把 git 历史当作理由的唯一副本。
+
+## 归档与删除
+
+**先判删除，再判归档。** 纯属局部 UI 调整或纯机械改动的 `implemented` note 直接**删除**，并在同一次变更里修好或移除入链。局部修 bug、性能改动、新能力，或任何有实质内容的行为/所有权决定，不因「实现很小」而够格删除。
+
+其余 `implemented` note 只在**决定已完成、其理由不太可能再指导未来工作、但记录仍有历史价值**时归档。下列任一仍有用时保持活跃：备选方案、所有权边界、负向保证、持久或线缆语义、安全规则、复现条件。
+
+绝不归档 `proposed/`：过时的提案走 `rejected/`。`rejected` 只在还能阻止一个可信错误时保留，否则删除。
+
+判据按**未来决策价值**，不按字数、年龄或配额；细调用 [`agent-note-judgment`](../.agents/skills/agent-note-judgment/SKILL.md) 标尺。归档的完整动作见 [`archived/AGENTS.md`](archived/AGENTS.md)。
+
+## 文件格式
+
+活跃 note 一律使用同一种格式，由门禁 16（`checks/gates/notes.mjs`）机械校验。归档 note 保留封存时的格式，外加归档日期行。
+
+### 头部块
+
+每条活跃 note 的前四行精确为：
+
+```markdown
+# Agent Note: <title>
+
+Status: <status>
+
+```
+
+`Status:` 只有三种形式，且必须与所在生命周期目录一致（门禁交叉校验）：
+
+- `Status: proposed`
+- `Status: implemented`
+- `Status: rejected — <一句话原因>`
+
+状态行不带日期、不带括号补充：日期在文件名里，其余在 git 里；「以修正后的形式通过」属于正文内容，写在决定处。只有 `rejected` 的状态行带内容，因为读者来就是看那句否决理由的。
+
+### 正文本体
+
+每条活跃 note 的正文以 `## Problem` 开头——动机，要能脱离解决方案单独读懂。之后按生命周期取骨架；**复现段的名称是固定的**，真正专属于该主题的技术小节（包拓扑、线缆契约、数据结构、负知识）自由发挥，夹在必需段之间。
+
+#### `proposed/`
+
+```markdown
+## Problem
+## Proposal
+…专属小节…
+## Alternatives considered
+## Acceptance criteria
+## Risks
+```
+
+`## Proposal` 是打算做的事，允许用将来时——计划、迁移步骤与未决问题在未落地前都属于这里。`## Acceptance criteria` 说明什么可观察状态算完成。`## Risks` 既覆盖可能出什么岔子，也覆盖这次改动明知要放弃什么。
+
+#### `implemented/`
+
+```markdown
+## Problem
+## Decision
+…专属小节…
+## Alternatives considered
+## Consequences
+```
+
+`## Decision` 用现在时描述**已发布的现实**，整个文件按 [`implemented/AGENTS.md`](implemented/AGENTS.md) 与其保持一致。`## Consequences` 记录这次取舍**付出了什么、换来了什么**。提案期的标题在 `implemented/` 里是 spec 腔，门禁直接拒绝：`## Proposal`、`## Plan`、`## Migration plan`、`## Acceptance criteria` 都不得出现。`## Testing`、`## Deferred`、`## Related` 允许，前提是陈述现在时的事实。
+
+#### `rejected/`
+
+rejected note 是**被冻结的提案**：保留它提出时的任何小节（含 `## Acceptance criteria` 或 `## Plan`），裁决写在 `Status:` 行。只有头部块、`## Problem` 开头、一个 `## Proposal` 小节，以及下面的备选强制项适用。
+
+### `## Alternatives considered`——强制
+
+每条 note 都带 `## Alternatives considered` 小节：列出每一项真正的备选以及它为什么输了，每个备选一段粗体引导，或有争议的用 `### 为什么不选 <X>？` 子节。**不记录被它击败了什么，就是邀请重新论证**——而这正是 Agent Note 要防的失败。
+
+备选**只记录，不发明**。旧 note 若备选确实无法从记录中重建，就在该位置写一行诚实的「备选不可重建」说明；不要把事后想到的选项冒充成当时的考虑。
+
+### 生命周期之间移动
+
+在生命周期目录之间移动文件，意味着在同一次变更里改 `Status:` 行并重新满足目标目录的骨架——否则门禁直接失败。具体地：`proposed/` → `implemented/` 要把 `## Proposal` 改写成现在时的 `## Decision`，并把 `## Acceptance criteria` 与 `## Risks` 折进 `## Consequences`（或折进现在时的 `## Testing`），把计划换成已交付的事实；`proposed/` → `rejected/` 只往状态行补原因并冻结文件。
+
+## 单一语言（与上游的唯一结构性差异）
+
+本仓的 note **只有中文一种**：机器可校验的头部 token（`# Agent Note: `、`Status: …`）与固定小节名（`## Problem`、`## Decision`、`## Alternatives considered`、`## Consequences`）保持英文原样，正文用中文——这也是上游 `.zh.md` 对照文件本来的做法。
+
+上游的 note 是 en/zh 双语对，外加一份 `.i18n.yaml` 逐节哈希一致性记录。那层机制服务「同一批文档要同时发行中英两个市场」；本仓的产品与维护者都只有中文读者，双语层只会把每次编辑变成一次配对操作、把文件数翻三倍而无人受益。因此 `checks/gates/notes.mjs` **拒绝** `.zh.md`——半采纳的双语层比不采纳更糟。
+
+重新引入的条件：本仓开始对外发布英文文档。届时按上游 `docs/i18n/README.md` 整体照搬，不要自创变体。

@@ -3,7 +3,7 @@
  *  13. Current docs relative links & backticked repo paths exist.
  *  14. `docs/` never links back into exploratory `_backlog/`.
  *  15. `_backlog/` active issue cards & research topics match their README indexes.
- *  16. `notes/` lifecycle directories & naming + skill frontmatter & pure-English curated skills.
+ *  16. skill frontmatter & pure-English curated skills (the Agent Note half lives in `notes.mjs`).
  */
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -104,35 +104,16 @@ export function backlogConsistencyProblems(backlogRoot) {
   return problems
 }
 
-const ALLOWED_NOTE_DIRS = new Set(['proposed', 'implemented', 'archived', 'rejected'])
-const NOTE_FILENAME = /^\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]*\.md$/
 const SKILL_NAME = /^[a-z0-9][a-z0-9-]*$/
 
 /**
- * Gate 16: `notes/` lifecycle directories & filename grammar + skill frontmatter & English-only curated skills.
- * @param {{ notesRoot: string, curatedSkillsDir: string, devSkillsDir: string }} input
+ * Gate 16 (skill half): every skill folder carries matching kebab-case frontmatter and a
+ * description, and model-facing curated skills stay English-only.
+ * @param {{ curatedSkillsDir: string, devSkillsDir: string }} input
  * @returns {string[]}
  */
-export function notesAndSkillsProblems({ notesRoot, curatedSkillsDir, devSkillsDir }) {
+export function skillsHomeProblems({ curatedSkillsDir, devSkillsDir }) {
   const problems = []
-
-  if (existsSync(notesRoot)) {
-    for (const entry of readdirSync(notesRoot, { withFileTypes: true })) {
-      if (entry.isDirectory() && !ALLOWED_NOTE_DIRS.has(entry.name)) {
-        problems.push(`notes/${entry.name}/: unexpected top-level directory (allowed: proposed, implemented, archived, rejected)`)
-      }
-    }
-    for (const dir of ALLOWED_NOTE_DIRS) {
-      const fullDir = join(notesRoot, dir)
-      if (!existsSync(fullDir)) continue
-      for (const name of readdirSync(fullDir).sort()) {
-        if (name === 'README.md' || name === '.gitkeep') continue
-        if (!NOTE_FILENAME.test(name)) {
-          problems.push(`notes/${dir}/${name}: filename must follow YYYY-MM-DD-topic.md`)
-        }
-      }
-    }
-  }
 
   const checkSkillHome = (root, requireEnglish) => {
     if (!existsSync(root)) return

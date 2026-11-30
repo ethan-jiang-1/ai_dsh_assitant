@@ -7,7 +7,7 @@ opened: 2026-11-28
 
 > 状态：已定性 ｜ 立题：2026-11-28 ｜ 定性：2026-11-28
 > 问题：V2 架构切换为「Option 5+3 极薄原生槽位（<1,000 行）」后，我们的预期 UI/UX 交互与真实跑起来的 V2 应用是否一致？能否满足最初的产品与工程预算思考，还有哪些关键落差？
-> 历史消费者：[产品契约（product.md）](../../../../docs/contracts/product.md) · [V2 纪元切换落定记录](../../../../notes/implemented/2026-11-28-v2-cabinet-epoch-cutover.md)
+> 历史消费者：[产品契约（product.md）](../../../../docs/contracts/product.md) · [V2 纪元切换落定记录](../../../../notes/implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md)
 > 产出的卡：—（P0/P1 共 5 项落差已原地修复并实机复核；后续体验范式演进交棒至 [V3 Personal Agent 研究](../261128-v3-personal-agent-ui-ux-architecture/README.md)）
 > 归档：2026-11-28（V2 UI/UX 预期对照与 P0/P1 修复已全部落地验收闭环，准备进入 V3 推敲）
 > 结论：V2 极薄原生槽位方案（客户端严格 `<1,000` 行，完整复用 DSH 原生三栏）经实机验证完全成立；逐屏对照抓出的 2 项 P0 断链（同目录引用丢失行号高亮、右栏机械复核表空转）与 3 项 P1 体验落差（Day-0 自动引导、去代码黑话与 `~/` 路径展开、提示横幅跨 Tab 粘滞）已一次性修复并通过真机 CDP 复核与 `pnpm check` 全绿，V2 阶段评价正式结案。

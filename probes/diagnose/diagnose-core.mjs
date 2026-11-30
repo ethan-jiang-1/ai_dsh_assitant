@@ -31,7 +31,7 @@ const DEV_SKILL_MARKERS = [
   'pre-push-evidence',
   'repo-live-probe',
   'semantic-drift-audit',
-  'note-archive-judgment',
+  'agent-note-judgment',
   'client-ui-contribution',
 ]
 

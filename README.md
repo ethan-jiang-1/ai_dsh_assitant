@@ -34,6 +34,6 @@ pnpm check      # typecheck + test + verify 收尾地板
 - 维护者入口规则：[AGENTS.md](AGENTS.md)
 - 文档总地图：[docs/README.md](docs/README.md)
 - V2 架构总览：[docs/architecture.md](docs/architecture.md)
-- 决策账本：[docs/decisions.md](docs/decisions.md)
+- 决策理由与备选：[notes/README.md](notes/README.md)
 - 发行版使用与安装说明：[packages/dsh-smart-assistant/README.md](packages/dsh-smart-assistant/README.md) · [_dist/安装手册.md](_dist/安装手册.md)
-- 架构选型与防复犯复盘：[notes/rejected/2026-11-27-v1-pivot.md](notes/rejected/2026-11-27-v1-pivot.md)
+- 架构选型与防复犯复盘：[notes/rejected/architecture/2026-11-27-v1-pivot.md](notes/rejected/architecture/2026-11-27-v1-pivot.md)

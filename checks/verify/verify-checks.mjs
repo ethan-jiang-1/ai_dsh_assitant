@@ -41,5 +41,10 @@ export {
   docsLinksAndPathsProblems,
   docsBacklogLinkProblems,
   backlogConsistencyProblems,
-  notesAndSkillsProblems,
+  skillsHomeProblems,
 } from '../gates/docs-collab.mjs'
+export {
+  noteTreeProblems,
+  noteFormatProblems,
+  noteArchiveProblems,
+} from '../gates/notes.mjs'

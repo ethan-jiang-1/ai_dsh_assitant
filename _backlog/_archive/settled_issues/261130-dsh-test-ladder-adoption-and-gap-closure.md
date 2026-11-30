@@ -5,7 +5,7 @@ opened: 2026-11-30
 
 # 收口卡：DSH 插件测试五级台阶内化与测试策略缺口收口
 
-> 立卡：2026-11-30 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：implemented（[2026-11-30-dsh-test-ladder-adoption.md](../../../notes/implemented/2026-11-30-dsh-test-ladder-adoption.md)） ｜ 审查：agent（PASS，`pnpm typecheck` / `pnpm test` 161 / `pnpm verify` 17/17 全绿，`vendor/dsh` 零改动；四条负控逐一见过红；`cdp:journeys` 既存红如实记 BUG-094 并把 CI 接成观察性 gate；`live` lane 无 Key 自跳记 SKIP） ｜ 可关闭：是 ｜ 结案：2026-11-30
+> 立卡：2026-11-30 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：implemented（[2026-11-30-dsh-test-ladder-adoption.md](../../../notes/implemented/testing/2026-11-30-dsh-test-ladder-adoption.md)） ｜ 审查：agent（PASS，`pnpm typecheck` / `pnpm test` 161 / `pnpm verify` 17/17 全绿，`vendor/dsh` 零改动；四条负控逐一见过红；`cdp:journeys` 既存红如实记 BUG-094 并把 CI 接成观察性 gate；`live` lane 无 Key 自跳记 SKIP） ｜ 可关闭：是 ｜ 结案：2026-11-30
 
 **授权来源：** 2026-11-30 本轮用户点名——「弥补 gap，同时内化 DSH 原生测试思想；整个过程静默、自主推动、遇到困难自我克服；至少出现一张 issue，沿本仓流程推动落地」。授权范围 = 本卡 `## 验收标准` 全部切片。
 
@@ -21,7 +21,7 @@ opened: 2026-11-30
 
 - **触发：** 维护者或 Agent 在本仓新增/修改测试、新建插件入口、改 `cordis.patch.yml`、或为本插件选测试策略时。
 - **用户得到：** ① `docs/testing.md` 有五级台阶与按插件类型选级表，`AGENTS.md` 规则 4 一行指过去，`.agents/skills/test-asset-ladder` 在写测试时自动加载并给出本仓样板与 `vendor/dsh` 样板索引；② 门禁 2 机械拒绝 function 插件入口的 `export default`；③ PR 车道多出三类证据：`cabinet-host` 每个注册表贡献的 dispose 测试、`boot()` 驱动的真 composition spec（覆盖非 preset 行）、Session 日志金样 + `DSH_SNAPSHOT` 只读 replay；④ `cdp:journeys` 进 CI；⑤ with-key 冒烟车道存在且缺 key 诚实自跳。
-- **完成条件：** `## 验收标准` 全部为真 + `pnpm check` 全绿 + 卡关闭时 `notes/implemented/2026-11-30-dsh-test-ladder-adoption.md` 同变更落地 + 卡归档。
+- **完成条件：** `## 验收标准` 全部为真 + `pnpm check` 全绿 + 卡关闭时 `notes/implemented/testing/2026-11-30-dsh-test-ladder-adoption.md` 同变更落地 + 卡归档。
 
 ## 方案与取舍
 
@@ -58,7 +58,7 @@ opened: 2026-11-30
 | **TL-S7** | with-key 冒烟 e2e 车道 + `e2e.yml` + secret preflight | 已交付 | 新 lane `live`（`*.live.e2e.ts`，`describe.skipIf(!DEEPSEEK_API_KEY)`，boot 真 profile 发一句 prompt 验磁盘——DSH「smoke tests that boot a shipped profile, send one prompt, check the world」）；`lanes.mjs` 为该 lane 开 `allowSkip` 且跑器打印 SKIP 明细；`.github/workflows/e2e.yml` 独立 workflow + 缺 key **硬失败** preflight（fork/Dependabot 条件跳过）。实证：`node checks/test/run.mjs --lane live` 无 Key → `SKIP 1 suite(s)…（no model evidence was collected）` + exit 0（`live` lane 是唯一允许 skip-only 的车道；其余车道 `executed>0` 严格地板不变，已回归 `--lane checks` 44 passed）；`e2e.yml` 先跑 preflight，可信事件缺 secret 直接 `::error::` + exit 1，fork/Dependabot 在 job 条件层跳过 | 见本分支 `git log`（TL-S7） |
 | **TL-S8** | CI 装 Chrome 跑 `pnpm cdp:journeys` | 已交付（观察性） | `ci.yml` 增 `browser-actions/setup-chrome` + `tools/dev/setup.sh` + `pnpm cdp:journeys`。实证：本地 `pnpm cdp:journeys` **红**（J1 等 `dsha-turn-matter-open-*` 超时，主会话只有 `session/title`，提交未触达模型）——查证为 `9a07e21` 客户端原语重构后的既存漂移，本分支零改动 `src/client` 与 `probes/cdp`，已开 [BUG-094](../bugs/BUG-094-cdp-journey-j1-composer-drift.md)（P1，排查中）。因此 CI 按 DSH `allowFailure` 观察性 gate 接入（`continue-on-error: true` + outcome 报告 + `::warning` 指向 BUG-094），**不阻塞 PR**；关闭 BUG-094 的同一次改动里才翻成阻塞。TL-S9 已把 `pool: 'forks'` + `isolate` 显式钉死并加配置回归测试（`tests/checks/test-runner.test.mjs`） | 见本分支 `git log`（TL-S8/S9） |
 | **TL-S9** | vitest 进程隔离显式化 | 已交付 | `vitest.config.ts` 显式 `pool: 'forks'` + `isolate: true` + `fileParallelism: true` 并写明理由（`tests/host/**` 改 `process.env.DSH_HOME`、起端口，共享 worker 线程会串味），`tests/checks/test-runner.test.mjs` 新增配置回归钉死两行。**否决了独立 `process-bound` project**：跑器依赖根级 `--reporter=json` + `outputFile` 的真实执行数（反假绿底座），拆 project 需额外做 per-project 报告合并，收益（inventory 控制）不抵成本；DSH 拆 project 的首要理由也是清单归属而非隔离。实证：`--lane checks` 45 passed、`--lane spec` 115 passed | 见本分支 `git log`（TL-S8/S9） |
-| **TL-S10** | README Known Limitations + note + 归档 | 已交付 | `packages/dsh-smart-assistant/README.md` 增 `## Known Limitations and Deferred Work`（mock 模型证明不了模型选择 / happy-dom 证明不了真实布局 / harness 直挂证明不了裸包名解析）；写 `notes/implemented/2026-11-30-dsh-test-ladder-adoption.md`；卡 `git mv` 归档 + 两边清单。实证：`packages/dsh-smart-assistant/README.md` 增 `## Known Limitations and Deferred Work`（6 条：脚本化模型证明不了模型选择 / happy-dom 证明不了真实布局 / 该 spec 是单元级证据 / composition spec 只证 host 面 / 封密档零网络由结构保证 / 延后项指针）；`notes/implemented/2026-11-30-dsh-test-ladder-adoption.md` 与卡归档同变更；`pnpm check` 与 `git -C vendor/dsh status --porcelain` 见审查行 | 见本分支 `git log`（TL-S10） |
+| **TL-S10** | README Known Limitations + note + 归档 | 已交付 | `packages/dsh-smart-assistant/README.md` 增 `## Known Limitations and Deferred Work`（mock 模型证明不了模型选择 / happy-dom 证明不了真实布局 / harness 直挂证明不了裸包名解析）；写 `notes/implemented/testing/2026-11-30-dsh-test-ladder-adoption.md`；卡 `git mv` 归档 + 两边清单。实证：`packages/dsh-smart-assistant/README.md` 增 `## Known Limitations and Deferred Work`（6 条：脚本化模型证明不了模型选择 / happy-dom 证明不了真实布局 / 该 spec 是单元级证据 / composition spec 只证 host 面 / 封密档零网络由结构保证 / 延后项指针）；`notes/implemented/testing/2026-11-30-dsh-test-ladder-adoption.md` 与卡归档同变更；`pnpm check` 与 `git -C vendor/dsh status --porcelain` 见审查行 | 见本分支 `git log`（TL-S10） |
 
 ## 验收标准
 

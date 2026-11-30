@@ -11,7 +11,7 @@ opened: 2026-11-30
 
 **问题与期望结果：** 台阶 5 原本只有单轮 "ok" 金样，只证明 prompt/schema 组装对了；产品的真实行为——`cabinet_open_matter` → `cabinet_ask` → sealed 子代理真跑 `cabinet_calc`——只以代码内手写 `StreamChunk[]` 的形式住在 chaos spec 里，PR diff 不可读、不能 refresh、浏览器旅程还得再抄一遍。期望：整条旅程的父子会话日志作为**文件**提交，同一文件既是 `dsh-llm-replay` 输入又是期望输出（照 `vendor/dsh/snapshots/AGENTS.md` 的归一化不动点），`replay` 逐字节比对、`refresh` 写回。
 
-**当前情况：** 已落地。见 [`notes/implemented/2026-11-30-committed-scenario-transcripts.md`](../../../notes/implemented/2026-11-30-committed-scenario-transcripts.md)。
+**当前情况：** 已落地。见 [`notes/implemented/testing/2026-11-30-committed-scenario-transcripts.md`](../../../notes/implemented/testing/2026-11-30-committed-scenario-transcripts.md)。
 
 ## 外部结果三要素
 

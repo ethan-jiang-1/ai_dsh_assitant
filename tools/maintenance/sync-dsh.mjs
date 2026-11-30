@@ -170,7 +170,7 @@ Next, in the same change:
   4. pnpm build && pnpm release-smoke
   5. Re-check the inherited discipline table row by row against the new pin: docs/policy.md
       (DSH's own practices evolve; the inheritance must move with the pin).
-  6. Move the note in notes/proposed/ to notes/implemented/ if this upgrade was its subject.
+  6. Move the note in notes/proposed/{class}/ to notes/implemented/{class}/ if this upgrade was its subject.
 `)
 }
 

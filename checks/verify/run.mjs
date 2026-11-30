@@ -22,7 +22,7 @@
  *  13. Current docs relative links & backticked repo paths exist
  *  14. docs/ never links back into _backlog/
  *  15. _backlog/ active issues & research indexes consistent
- *  16. notes/ lifecycle & curated skills frontmatter / English-only
+ *  16. Agent Note tree/format/archive (`checks/gates/notes.mjs`) & skill frontmatter / English-only
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
@@ -55,7 +55,10 @@ import {
   docsLinksAndPathsProblems,
   docsBacklogLinkProblems,
   backlogConsistencyProblems,
-  notesAndSkillsProblems,
+  skillsHomeProblems,
+  noteTreeProblems,
+  noteFormatProblems,
+  noteArchiveProblems,
 } from './verify-checks.mjs'
 import { MAINTENANCE_SCAN_ROOTS, read, walk } from '../gates/shared.mjs'
 import { pathsFreshnessProblems } from '../../tools/build/gen-paths.mjs'
@@ -261,7 +264,15 @@ check('gate 12: published package self-containment & bare Node ESM exports', () 
 
 check('gate 13: docs relative links & backticked repo paths exist', () => {
   const docsFiles = walk(join(repoRoot, 'docs'), ['.md']).map(file => ({ file, where: relative(repoRoot, file) }))
-  const entryFiles = ['AGENTS.md', 'README.md', 'packages/dsh-smart-assistant/README.md', 'notes/README.md']
+  const entryFiles = [
+    'AGENTS.md',
+    'README.md',
+    'packages/dsh-smart-assistant/README.md',
+    'notes/README.md',
+    'notes/AGENTS.md',
+    'notes/implemented/AGENTS.md',
+    'notes/archived/AGENTS.md',
+  ]
     .map(rel => join(repoRoot, rel))
     .filter(existsSync)
     .map(file => ({ file, where: relative(repoRoot, file) }))
@@ -278,12 +289,15 @@ check('gate 14: docs/ never links back into _backlog/', () =>
 check('gate 15: _backlog/ active issues & research indexes match disk', () =>
   backlogConsistencyProblems(join(repoRoot, '_backlog')))
 
-check('gate 16: notes/ lifecycle & skills frontmatter / pure-English curated skills', () =>
-  notesAndSkillsProblems({
-    notesRoot: join(repoRoot, 'notes'),
+check('gate 16: Agent Note tree/format/archive & skills frontmatter / pure-English curated skills', () => [
+  ...noteTreeProblems({ notesRoot: join(repoRoot, 'notes') }),
+  ...noteFormatProblems({ notesRoot: join(repoRoot, 'notes') }),
+  ...noteArchiveProblems({ notesRoot: join(repoRoot, 'notes') }),
+  ...skillsHomeProblems({
     curatedSkillsDir: join(packageDir, 'presets', 'assistant', 'skills'),
     devSkillsDir: join(repoRoot, '.agents', 'skills'),
-  }))
+  }),
+])
 
 const fast = process.argv.includes('--fast')
 const code = runChecks(checks, line => console.log(line), { fast })

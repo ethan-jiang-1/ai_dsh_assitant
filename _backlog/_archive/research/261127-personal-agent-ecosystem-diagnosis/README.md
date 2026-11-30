@@ -7,7 +7,7 @@ opened: 2026-11-27
 
 > 状态：已定性 ｜ 立题：2026-11-27 ｜ 定性：2026-11-27
 > 问题：诊断以 `dsh-superagent` + `openviking` 为底座做企业/高管 Personal Agent 的结构错位，确立不破不立的长远架构、生态轻插件借力边界与同仓历史噪声治理策略。
-> 历史消费者：[docs/decisions.md](../../../../docs/decisions.md)（V2-D1 切代立项与落实）· [2026-11-28-v2-cabinet-epoch-cutover.md](../../../../notes/implemented/2026-11-28-v2-cabinet-epoch-cutover.md)
+> 历史消费者：[docs/decisions.md](../../../../docs/decisions.md)（V2-D1 切代立项与落实）· [2026-11-28-v2-cabinet-epoch-cutover.md](../../../../notes/implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md)
 > 产出的卡：[261127-v2-cabinet-epoch-cutover-plan.md](../../settled_issues/261127-v2-cabinet-epoch-cutover-plan.md)
 > 归档：2026-11-28（Phase 0–4 全阶段验收完成、收口卡已结案归档且提案已升格至 `notes/implemented/`）
 > 结论：彻底弃用 `vendor/thirdparty/dsh-superagent` 与 `vendor/thirdparty/openviking`；从备选路线中拍定桌面先行的 **Option 5 + 3**（零耦合纯核 `cabinet-core/` + 保留外层包名 `packages/dsh-smart-assistant/` 升 `0.2.0` × **规矩硬守、席位可配可复制的原生根会话幕僚团**（默认 4 席高管示范编成）+ 三档物理能力预设拆散致命三要素 + 轻量本地文件脑 + **缺省有货、路径与内容全可调的干净工作台**），核心仅依赖 `vendor/dsh`（`0.2.1-rc.5`）发布闭包内置原生插件、零第三方包（内化 B1–B15 源码模式），实验性官方扩展与社区轻外挂全部按需独立加装；仓库治理坚定走 **路线 B（同仓打 Tag 封存 V1 → 一次性硬清场与构建/门禁瘦身 → 无菌 HEAD 重立 V2 骨架）**。
