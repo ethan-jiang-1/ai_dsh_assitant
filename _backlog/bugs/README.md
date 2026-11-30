@@ -4,7 +4,7 @@
 
 提交只改这个目录：新建 `BUG-<NNN>-<slug>.md`，并在下面的表加一行。号在本文件取，不和 [`../issues/`](../issues/README.md) 的推敲卡混。
 
-**下一个缺陷号**：已分配到 BUG-114，Next BUG ID = 115。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md) 和 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 一起算，取最大号加一。
+**下一个缺陷号**：已分配到 BUG-117，Next BUG ID = 118。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md) 和 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 一起算，取最大号加一。
 
 ## 修复通道与授权
 
@@ -51,3 +51,6 @@ frontmatter `status` 是当前阶段的唯一家；状态行镜像它（`状态�
 | [BUG-112](BUG-112-memory-silent-write-fake-explicit-and-crud-ui.md) | 长期记忆静默直写且将模型引申虚标为 `user-explicit`，面板缺来源质询并退化为纯文本行 CRUD | P1 | 2026-12-01 |
 | [BUG-113](BUG-113-opaque-dispatch-progress-and-blank-specialist-onboarding.md) | 后台多专席执行期呈「黑盒干等」，首次点开懒启专席空窗缺少自述与引导 | P2 | 2026-12-01 |
 | [BUG-114](BUG-114-routines-schedules-no-provenance-and-opaque-trigger.md) | 常规流程（例程）与日程缺少来源反查，触发原因与空收件箱试跑不透明 | P2 | 2026-12-01 |
+| [BUG-115](BUG-115-arithmetic-gate-never-recomputes-scripts.md) | 算术闸只比对自报数字：`verify_deliverable` 从不执行 `script`，`missing-script` 生产不可达 | P1 | 2026-12-01 |
+| [BUG-116](BUG-116-reader-trusts-seat-written-verification-json.md) | 阅读器「机械复核结果」采信席位自写的 `verification.json`，宿主不复算、不签名 | P1 | 2026-12-01 |
+| [BUG-117](BUG-117-memo-gate-english-only-headings-and-daibu-placeholder.md) | 决策备忘结构门只认英文小标题、把「待补」判成占位违规，中文交付一次挂 17 条 | P2 | 2026-12-01 |
