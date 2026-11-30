@@ -8,6 +8,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { describe, expect, it } from 'vitest'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
@@ -42,6 +43,25 @@ describe('V2 built bundle self-containment & exports', () => {
     expect(typeof builtMod.apply).toBe('function')
     expect(typeof builtMod.CabinetHostService).toBe('function')
     expect('checkDecisionMemo' in builtMod).toBe(false)
+  })
+
+  it('keeps both function-plugin entries namespace-only through Loader.unwrapExports (DSH postmortem 0001 guard)', async () => {
+    // A stray `export default` makes Loader.unwrapExports prefer `.default` over the module namespace,
+    // so production and tests can run two different plugin definitions. Mirror the upstream guard
+    // (vendor/dsh/packages/lsp/tool-lsp/tests/load-path.spec.ts) against the built artifact.
+    const loader = Object.create(Loader.prototype) as Loader
+    for (const [file, expected] of [
+      ['index.js', { name: 'cabinet-host', inject: ['tools', 'agents', 'systemPrompt'] }],
+      ['roster.js', { name: 'cabinet-roster', inject: ['cabinetHost', 'cabinetBrain', 'sessionController', 'workspaceRegistry', 'schedule', 'agents', 'tools'] }],
+    ] as const) {
+      const mod = await import(pathToFileURL(join(libDir, file)).href)
+      expect('default' in mod, `${file} must not have a default export`).toBe(false)
+      const unwrapped = loader.unwrapExports(mod) as Record<string, unknown>
+      expect(unwrapped, `${file} namespace must survive unwrapExports`).toBe(mod)
+      expect(unwrapped.name).toBe(expected.name)
+      expect(Array.isArray(unwrapped.inject) ? [...unwrapped.inject] : unwrapped.inject).toEqual(expected.inject)
+      expect(typeof unwrapped.apply).toBe('function')
+    }
   })
 
   it('builds lib/client/index.js as a classic script registering under dsh-smart-assistant', () => {

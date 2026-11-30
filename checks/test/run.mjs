@@ -138,7 +138,10 @@ export function evaluateVitestReport(report, targets, workspaceRoot = ROOT, opti
   const todo = typeof report.numTodoTests === 'number' ? report.numTodoTests : 0;
   const executed = passed + failed;
 
-  if (executed <= 0) {
+  // A self-skipping lane (`live`) has nothing to execute without a key; that is a visible skip, not a
+  // pass. Every other lane keeps the strict `executed > 0` floor.
+  const skippedOnlyAllowed = options.allowSkipOnly === true && skipped > 0 && failed === 0;
+  if (executed <= 0 && !skippedOnlyAllowed) {
     problems.push(`0 test cases executed (total=${String(report.numTotalTests ?? 0)}, skipped=${skipped}, todo=${todo}) — empty test run cannot pass`);
   }
   if (options.allowSkipOnly !== true && (skipped > 0 || todo > 0)) {
@@ -168,7 +171,7 @@ export function evaluateVitestReport(report, targets, workspaceRoot = ROOT, opti
     const suite = byRel.get(rel);
     const assertions = Array.isArray(suite?.assertionResults) ? suite.assertionResults : [];
     const fileExecuted = assertions.filter((a) => a?.status === 'passed' || a?.status === 'failed').length;
-    if (fileExecuted <= 0) {
+    if (fileExecuted <= 0 && !skippedOnlyAllowed) {
       problems.push(`${rel}: 0 test cases executed in suite`);
     }
   }
@@ -178,7 +181,7 @@ export function evaluateVitestReport(report, targets, workspaceRoot = ROOT, opti
   }
 
   return {
-    ok: problems.length === 0 && report.success === true && executed > 0,
+    ok: problems.length === 0 && report.success === true && (executed > 0 || skippedOnlyAllowed),
     executed,
     passed,
     failed,
@@ -277,6 +280,9 @@ function main() {
     return;
   }
 
+  // A lane that documents self-skip (the with-key `live` lane) keeps the run green without a key, but
+  // the skip is printed afterwards so missing evidence never reads as passing evidence.
+  const skipAllowed = selected.some((id) => LANES.find((lane) => lane.id === id)?.allowSkip === true);
   const targets = resolveTargets(files, byLane, selected, options.filters);
   if (targets.length === 0) {
     fail(options.filters.length > 0
@@ -353,7 +359,7 @@ function main() {
   }
 
   const reportEval = evaluateVitestReport(report, targets, workspaceRoot, {
-    allowSkipOnly: options.allowSkipOnly,
+    allowSkipOnly: options.allowSkipOnly === true || skipAllowed,
   });
   const wall = (Date.now() - started) / 1000;
   const laneCounts = selected
@@ -376,6 +382,10 @@ function main() {
       }
     }
     process.stdout.write(`\ntest: ${reportEval.executed} executed (${reportEval.passed} passed, ${reportEval.failed} failed) across ${targets.length} file(s) ${options.coverage ? 'with coverage ' : ''}(${laneCounts}) in ${wall.toFixed(1)}s\n`);
+  }
+
+  if (skipAllowed && reportEval.skipped > 0) {
+    process.stdout.write(`SKIP ${reportEval.skipped} suite(s)/case(s) in a self-skipping lane (no model evidence was collected)\n`);
   }
 
   for (const lane of empty) {

@@ -8,9 +8,10 @@
 ## 一、五条质量宪法（不可违背的工程底线）
 
 1. **DSH-First 测试底座律（绝不重复造轮子，也不装外部重型 Eval 包）**
-   - 优先复用钉住的 `vendor/dsh/` 公开发布测试与观测原语（`@deepseek-ai/dsh-agent-loop-testkit`、`@deepseek-ai/dsh-llm-replay`、`@deepseek-ai/dsh-llm-mock-server`、`@deepseek-ai/dsh-session-snapshot`、`@deepseek-ai/dsh-loader-smoke`、`@deepseek-ai/dsh-sdk-client`、`@deepseek-ai/dsh-client-test-runtime`、`@deepseek-ai/dsh-remote-mock`、`@deepseek-ai/dsh-session-stats`、`@deepseek-ai/dsh-token-meter`、`@deepseek-ai/dsh-session-query`、`@deepseek-ai/dsh-session-telemetry`）。
+   - 优先复用钉住的 `vendor/dsh/` 公开发布测试与观测原语（`@deepseek-ai/dsh-agent-loop-testkit`、`@deepseek-ai/dsh-llm-replay`、`@deepseek-ai/dsh-llm-mock-server`、`@deepseek-ai/dsh-session-snapshot`、`@deepseek-ai/dsh-sdk-client`、`@deepseek-ai/dsh-client-test-runtime`、`@deepseek-ai/dsh-remote-mock`、`@deepseek-ai/dsh-session-stats`、`@deepseek-ai/dsh-token-meter`、`@deepseek-ai/dsh-session-query`、`@deepseek-ai/dsh-session-telemetry`）；`@deepseek-ai/dsh-loader-smoke` 面向 example bin 子进程冒烟，本仓无 bin 故不接入（子进程面由 `release-smoke` 与 `cdp:journeys` 承担，见 §八）。
    - **只 Mock 昂贵或非确定性边界（LLM、外网、时钟），其下游一律走真实实现**：真实 `AgentLoop`、真实 `ToolRuntime`、真实 `SessionStore`、真实 `SlotRegistry` 与真实构建产物 `lib/`；仅将测试专用 `@deepseek-ai/*` 包写入测试/根 `devDependencies`，绝不污染 `packages/cabinet-core/` 或分发包 `dependencies`/`peerDependencies`，且绝不改动 `vendor/dsh/`（Gate 5）。
    - 严禁引入重型外部 Eval 框架（如 `promptfoo`、`deepeval`、`ragas`、`inspect_ai`）：一方面遵守硬规则 8，另一方面规避其默认缓存、静默自评、宿主机直跑与吞错重试陷阱。
+    - **插件按五级台阶交付**（§五）：导出形态守卫 → 行为 spec → 注册生命周期（HMR-safety）→ REAL composition → 组装转录；hand-built `ctx.plugin()` 不算组装证据，function 插件入口禁 `export default`（门禁 2 硬守）。
 
 2. **验证真实世界，拒绝假绿与脆弱指标**
    - **防空跑与吞码**：测试跑器必须核验真实执行用例数 `> 0`，脚本管道强制 `set -o pipefail`，绝不把 `| head`/`| tail` 或 `0` 用例空跑当作 PASS；阻断在 PR 中无故新增 `.skip`/`.only` 或文件级宽抑制注释。
@@ -38,16 +39,18 @@
 
 ## 二、测试分层与车道（`checks/test/run.mjs`）
 
-| 目录 / 模式 | Lane | 测什么 | 命令 |
-|---|---|---|---|
-| `tests/core/*.spec.ts` | `spec` | `cabinet-core` 零依赖纯核（安全边界 FS、混沌解析、名册/6 步轮转、文件脑/冲突冻结、Lite-IFC/离线算术、确定性核验与交付读取） | `pnpm test:spec` |
-| `tests/host/*.spec.ts` | `spec` | Cordis 宿主与认证路由集成测试（双防线硬拒、冻结快照、工具按档挂载与卸载清理、`cabinet_ask` / `cabinet_open_matter`、6 步轮转、`/api/cabinet.*`、DSH 闭环回放与诊断核） | `pnpm test:spec` |
-| `tests/client/*.spec.ts` | `spec` | 浏览器原生槽位组件（侧栏头像/悬停/轮转/事项语法、`Cabinet` 主面板、两阶段右栏 `SourceLinkedReader` 与 `MarkdownSafe`） | `pnpm test:spec` |
-| `tests/composition/*.spec.ts` | `spec` | 构建后 `lib/` 自闭性、根导出收敛与 classic-script 校验 | `pnpm test` |
-| `tests/composition/*.e2e.mjs` | `e2e` | **裸 Node ESM**（无 `tsx`、无 Vitest alias）直接 `import()` `lib/index.js` / `lib/roster.js`、核验全部 `@deepseek-ai/*` 运行时导出并挂卸真实 `Context` | `pnpm test:e2e` |
-| `tests/checks/*.test.mjs` | `checks` | V2 机械门禁负例（prove-it-red）、测试跑器防空跑与静音背压、冻结 CDP 旅程纯核、[`checks/eval/`](../checks/eval/README.md) 评分/配置/统计/蜕变与校准 Judge 负例单测 | `pnpm test:checks` |
-| `probes/cdp/webui-frozen-journeys.mjs` | `cdp`（Opt-in） | 无真实 API Key 回放驱动的 5 条冻结 Web 旅程（多事项卡、右栏溯源、AmbientDock、Routine 与归档，前后端双核验） | `pnpm cdp:journeys` |
-| `checks/eval/run.mjs` | `eval`（Opt-in） | 25 题 behavioral suite + 1998 蜕变等价触发回归（`--mode replay\|noop\|live`、`--metamorphic`） | `pnpm eval` |
+| 目录 / 模式 | Lane | 台阶（§五） | 测什么 | 命令 |
+|---|---|---|---|---|
+| `tests/core/*.spec.ts` | `spec` | 2 | `cabinet-core` 零依赖纯核（安全边界 FS、混沌解析、名册/6 步轮转、文件脑/冲突冻结、Lite-IFC/离线算术、确定性核验与交付读取） | `pnpm test:spec` |
+| `tests/host/*.spec.ts` | `spec` | 2 · 3（部分）· 5 | Cordis 宿主与认证路由集成测试（双防线硬拒、冻结快照、工具按档挂载与卸载清理、`cabinet_ask` / `cabinet_open_matter`、6 步轮转、`/api/cabinet.*`、DSH 闭环回放与诊断核）；prompt / tool-schema / initial-context 金样 | `pnpm test:spec` |
+| `tests/client/*.spec.ts` | `spec` | 2 · 3 | 浏览器原生槽位组件（侧栏头像/悬停/轮转/事项语法、`Cabinet` 主面板、两阶段右栏 `SourceLinkedReader` 与 `MarkdownSafe`）；`SlotTestRuntime` 挂卸 HMR-safety | `pnpm test:spec` |
+| `tests/composition/*.spec.ts` | `spec` | 1 | 构建后 `lib/` 自闭性、根导出收敛、`Loader.unwrapExports` round-trip 导出守卫与 classic-script 校验 | `pnpm test` |
+| `tests/composition/*.e2e.mjs` | `e2e` | 1 · 4（产物面） | **裸 Node ESM**（无 `tsx`、无 Vitest alias）直接 `import()` `lib/index.js` / `lib/roster.js`、核验无 default export、全部 `@deepseek-ai/*` 运行时导出并挂卸真实 `Context` | `pnpm test:e2e` |
+| `tests/checks/*.test.mjs` | `checks` | 门禁负控 | V2 机械门禁负例（prove-it-red）、测试跑器防空跑与静音背压、冻结 CDP 旅程纯核、[`checks/eval/`](../checks/eval/README.md) 评分/配置/统计/蜕变与校准 Judge 负例单测 | `pnpm test:checks` |
+| `probes/cdp/webui-frozen-journeys.mjs` | `cdp`（Opt-in） | 4 · 5（浏览器面） | 真 `bin` + 真 profile + `--patch` 回放驱动的 5 条冻结 Web 旅程（多事项卡、右栏溯源、AmbientDock、Routine 与归档，前后端双核验） | `pnpm cdp:journeys` |
+| `tests/live/*.live.e2e.ts` | `live`（Opt-in，缺 Key 自跳） | 4·5（真模型面） | 真 `deepseek-official` provider 跑一条封密档顾问冒烟：真模型回话 + 磁盘会话日志可独立重读 + 计量非零 | `node checks/test/run.mjs --lane live` |
+| `checks/release/release-smoke.mjs` | 发版地板 | 4（子进程产物面） | `pnpm pack` → 干净 profile 真安装 → 证明 `cabinet-host` + `cabinet-roster` 经裸包名解析后 ACTIVE | `pnpm release-smoke` |
+| `checks/eval/run.mjs` | `eval`（Opt-in） | — | 25 题 behavioral suite + 1998 蜕变等价触发回归（`--mode replay\|noop\|live`、`--metamorphic`） | `pnpm eval` |
 
 ---
 
@@ -69,3 +72,50 @@
 
 - `tools/dev/dsh.mjs`（[`tools/dev/launch-mode.mjs`](../tools/dev/launch-mode.mjs)）默认优先走已构建的 `vendor/dsh/apps/cli/lib/bin.js`（`built` 模式）；若 `vendor/UPSTREAM.md` 比构建产物新或尚未构建，会静默回落 `tsx` 源码模式（通过 `tsconfig.tsx.json` 映射 `@deepseek-ai/*` 到 `src/`，会掩盖 `const enum` 擦除类构建缺陷）。
 - 强制验证真实 `built` 运行态时，请使用 `ASSISTANT_DSH_FROM_SOURCE=0 pnpm dsh --profile dev --dump-config` 或直接运行 `pnpm test:e2e` / `pnpm release-smoke`。
+
+---
+
+## 五、插件测试五级台阶（DSH 政策投影）
+
+> 本节是 `vendor/dsh/docs/testing.md`「Test the real entry path」与 `vendor/dsh/packages/AGENTS.md`「Plugin exports」在本仓的投影。台阶按**事故成本**排：越便宜的越挡贵事故。台阶不是新车道——1 落 `composition`，2–3 落 `spec`，4 落 `spec`（进程内）与 `e2e` / `cdp` / 发版地板（子进程与浏览器），5 落 `spec` 金样。
+
+| 台阶 | 抓什么失败 | 本仓最小形态 | 反例 |
+|---|---|---|---|
+| **1 导出形态守卫** | Loader 丢弃命名空间；`default` 与 named 两份定义漂移；`inject` 丢失 | 门禁 2 机械拒 `export default`（含 `export { x as default }`）并要求具名 `name` / `inject` / `apply`；[`v2-bundle.spec.ts`](../tests/composition/v2-bundle.spec.ts) 对 built `lib/` 做 `Loader.unwrapExports` round-trip | 只测 `apply` 的行为 |
+| **2 行为 spec** | 逻辑、边界、错误路径、事件顺序、竞态 | 真依赖（`mountAgentLoopTestDependencies`），只 stand-in 模型 / 网络 / 时钟；从注册后的**真入口**调（`ctx.tools.execute()`、`agent.followup()`）；`installLlmReplay` 必 `assertConsumed()`；断言落 session log 与磁盘 | `ctx.provide('tools', 假对象)` + 手搓 `FakeAgent`——只证明"桥能过字节" |
+| **3 注册生命周期** | dispose 后贡献残留；原生 built-in 被误删 | 注册 → 断言存在 → `fiber.dispose()` → 断言移除，且 `read` / `glob` / `ui-sidebar` 等原生 built-in 不受影响 | 只测 register，不测 dispose |
+| **4 REAL composition** | 插件在真实 Loader / 组合下不工作；`cordis.patch.yml` 行不生效 | 进程内 `boot()` 读真 profile + bundle patches（照 `vendor/dsh/apps/cli/tests/web-agent-presets.e2e.ts` 的 `bootWeb`），禁 webserver / hmr / telemetry、钉 storage 根；断言 fiber ACTIVE、registry 内部状态、持久化与模型可见面。子进程产物面由 `release-smoke`（发版地板）承担，浏览器面由 `cdp:journeys` 承担 | hand-built `ctx.plugin()` 当作**唯一**组装证据 |
+| **5 组装转录** | 模型可见 schema / prompt / 日志漂移 | 同 PR 更新金样（prompt / tool-schemas / initial-context / session-log），用 `dsh-session-snapshot` 规范化器；`DSH_SNAPSHOT=replay` 只读进 CI，`refresh` 后每个 diff 人工过目 | 用单测断言字符串常量；refresh 不看 diff |
+
+**每个新测试文件必须能回答**：它守哪一级台阶；引入目标回归时哪条断言会红（§七「负控」）。
+
+## 六、按插件类型选级
+
+| 本仓面 | 类型 | 必选台阶 | 当前载体 |
+|---|---|---|---|
+| `cabinet-host`（`src/index.ts`） | tool + service 混合，进模型可见面 | 1 + 2 + 3 + 4 + 5 | 1：门禁 2 + `v2-bundle.spec`；2：`real-loop-replay-and-chaos` / `cabinet-host-and-roster`；5：`prompt-and-schema-snapshot` |
+| `cabinet-roster`（`src/roster.ts`） | service（认证路由 / 根会话桥），用户可见 | 1 + 2 + 3 + 4 | 1：门禁 2；2：`cabinet-routes.spec`；3：客户端半边 `slot-runtime-integration`；4：`cdp:journeys` |
+| 客户端半边（`src/client/`） | client UI | 2 + 3 + 浏览器面 | `cabinet-ui-slots` / `reader-and-markdown`（happy-dom）；`slot-runtime-integration`（真 `SlotTestRuntime` 挂卸）；浏览器面 `cdp:journeys` |
+| `cordis.patch.yml` 组合层 | bundle | 4 + 静态门 | 门禁 3 / 4 / 8；浏览器面 `cdp:journeys`；子进程产物面 `release-smoke` |
+| `packages/cabinet-core` | 零依赖纯核 | 2 | `tests/core/*.spec.ts` |
+
+## 七、跳过、负控与世界验证语义
+
+- **跳过 ≠ 通过。** 跑器对 `skipped > 0` / `todo > 0` 直接判 fail（比 DSH 的 with-key 自跳更严）；`BLOCKED` 必须带原因（缺 Key、缺 Chrome）且绝不进绿名单；`cdp:journeys` 的 exit 2 就是 BLOCKED 而非 PASS。
+- **负控是义务，不是美德。** 新门禁必在 [`tests/checks/`](../tests/README.md) 配红测；新守卫要"见过红"（临时引入目标回归看红，再恢复）才算证据；"应该会红"不算。
+- **验世界，不信自报。** 断言读磁盘、读 session log、读 registry，不读 assistant 说的"已完成"；未涉文件逐字节相同（`Mb == 0`）；UI 确认页 ≠ 后端落盘。
+- **金样三模式。** `DSH_SNAPSHOT=replay`（默认，CI 已钉死）只读比较；`refresh` 写回 `tests/fixtures/prompt-snapshots/` 下的期望，**每个 diff 必须人工过目**——金样是场景作者拥有的期望，不是实现自产的答案；`record` 模式本仓暂未接入（回放已覆盖模型流，真模证据走 §三 e2e 行）。计量边界（wall clock、临时路径、会话 ID）由 `dsh-session-snapshot` 规范化器与 `{{timestamp}}` token 吸收，不得靠放宽期望来消抖。
+- **mock 白名单。** 只 mock LLM（`installLlmReplay` / `MockLlmServer`）、外网、时钟；`ctx.provide('tools' | 'agents' | 'systemPrompt', 假对象)` 与手搓 `FakeAgent` 是私域脆 Mock，新测试禁用，存量按收口卡逐步替换。
+
+## 八、有意分歧登记
+
+与 DSH 原生做法不同、且经拍板维持的本仓立场（改立场先改这一节）：
+
+| DSH 做法 | 本仓立场 | 理由 |
+|---|---|---|
+| per-file 100% 覆盖率门（死代码探测器） | 拒覆盖率 KPI；`pnpm test:coverage` 只出报告不设阈值 | 宪法第 2 条；`packages/cabinet-core/src` 纯核可单独评估 per-file 阈值（未拍板） |
+| e2e 层 `retry 2` | 全层禁 retry | 反假绿；抖动靠 `repeat >= 3` 并列报 `pass@k` / `pass^k`，不靠重试遮蔽 |
+| `describe.skipIf(!key)` 自跳保持 CI 绿 | 跑器 skipped 即 fail；with-key 冒烟若接入须单独车道并打印 SKIP 明细 | 跳过必须可见，不能混进绿名单 |
+| `dsh-loader-smoke` 子进程冒烟 | 不接入 | 面向 example bin；本仓无 bin，子进程面由 `release-smoke` / `cdp:journeys` 承担 |
+| benchmarks 性能门 | 不做 | 本仓无热路径预算需求 |
+| 8 份 vitest 车道配置 | 单配置 + [`lanes.mjs`](../checks/test/lanes.mjs) 后缀语法（孤儿 / 歧义报错、`spec` 车道禁 `child_process`） | 本仓规模；车道语法比 DSH 更严 |

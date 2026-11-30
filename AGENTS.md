@@ -74,8 +74,8 @@ pnpm check      # typecheck → test → verify
 1. **绝不碰 `vendor/dsh`（铁律底线）**：`vendor/dsh/` 是只读上游子模块，任何情况下严禁修改、新增、删除或打补丁改动其中任何文件（含源码、配置、测试与未忽略文件），也严禁私动其 git HEAD；遇到上游限制或缺陷只能在本仓适配层绕行或登记上游反馈。唯一允许推进钉位的途径是经明确批准后执行 `pnpm sync-dsh -- --tag <tag>`（Gate 5 在 `pnpm verify` 与 `pnpm verify:fast` 中均机械阻断）。
 2. **双 home**：`pnpm dsh`（`tools/dev/dsh.mjs`）永远强制 `DSH_HOME=<repo>/runtime/harness-home`（显式出口 `ASSISTANT_DSH_HOME`），绝不碰日用 `~/.dsh`。
 3. **探索路由**：平台事实读钉住的 `vendor/dsh` 源码；查组合用 `pnpm dsh --profile dev --dump-config`；搜代码用 `git grep`（排除 `runtime/`、`lib/`）。
-4. **窄证据、DSH-First 测试与反假绿**：垂直切片交付（代码 + 测试 + 合同同 diff）；遵循 [`docs/testing.md`](docs/testing.md) 宪法——测试优先复用 `vendor/dsh` 官方测试/回放/快照原语（只 mock LLM/外网/时钟），验真实落盘与真实执行数，拒绝覆盖率 KPI、单跑均分与未校准 Judge 阻断；报告只列真跑过的命令；提交只 `git add` 本次改动路径（严禁 `git add -A`）。
-5. **物理分层与零硬编码**：`cabinet-core` 零 `@deepseek-ai/*` 依赖；核心运行时零示范席位 ID 硬编码；严禁禁用原生 `ui-sidebar`；遵守 4 条 DSH 跨版本护栏。
+4. **窄证据、DSH-First 测试与反假绿**：垂直切片交付（代码 + 测试 + 合同同 diff）；遵循 [`docs/testing.md`](docs/testing.md) 宪法——测试优先复用 `vendor/dsh` 官方测试/回放/快照原语（只 mock LLM/外网/时钟），验真实落盘与真实执行数，拒绝覆盖率 KPI、单跑均分与未校准 Judge 阻断；**插件测试按宪法 §五五级台阶交付**（导出守卫 → 行为 spec → HMR-safety → REAL composition → 组装转录；写测试前加载 [`test-asset-ladder`](.agents/skills/test-asset-ladder/SKILL.md) 技能），hand-built `ctx.plugin()` 不算组装证据，function 插件入口禁 `export default`（门禁 2）；报告只列真跑过的命令；提交只 `git add` 本次改动路径（严禁 `git add -A`）。
+5. **物理分层与零硬编码**：`cabinet-core` 零 `@deepseek-ai/*` 依赖；核心运行时零示范席位 ID 硬编码；严禁禁用原生 `ui-sidebar`；遵守 5 条 DSH 跨版本护栏（门禁 2）。
 6. **轮内任务面**：复杂任务先呈批再动手，实施期维护活 checklist。
 7. **步步为营，死路回退**：每阶段达标即落提交锚点；死路回退并留负知识 note，不留半成品。
 8. **生态只借思路，不装重包**：核心 4 支柱零第三方包、零非闭包实验包硬依赖；评测与回放底座直接复用 `vendor/dsh` 原生能力，不引入外部重型 Eval 框架。

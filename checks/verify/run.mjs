@@ -5,6 +5,7 @@
  * Group A (Architecture Boundary):
  *   1. cabinet-core zero @deepseek-ai/* + zero hardcoded showcase seat IDs
  *   2. 4 DSH cross-version guardrails + anti-session-corruption
+ *      + function plugin entries named-export name/inject/apply with no `export default` (DSH postmortem 0001)
  *   3. Native ui-sidebar preservation (never disabled)
  *   4. Three-tier capability preset physical isolation
  * Group B (Host & Build Consistency):
@@ -32,6 +33,7 @@ import * as gateCores from './verify-checks.mjs'
 import {
   corePurityAndSeatHardcodingProblems,
   dshCrossVersionGuardrailProblems,
+  functionPluginExportShapeProblems,
   sidebarPreservationProblems,
   presetIsolationProblems,
   pinProblems,
@@ -84,13 +86,28 @@ check('gate 01: cabinet-core zero @deepseek-ai/* deps & zero hardcoded showcase 
     ]),
   }))
 
-check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/JSONL writes)', () =>
-  dshCrossVersionGuardrailProblems({
+/** Node function-plugin entries: every non-client `exports` target under `./lib/` maps back to its `src/*.ts`. */
+function functionPluginEntryFiles() {
+  const manifest = JSON.parse(read(join(packageDir, 'package.json')))
+  const out = []
+  for (const [sub, target] of Object.entries(manifest.exports ?? {})) {
+    const defaultTarget = typeof target === 'string' ? target : target?.default
+    if (typeof defaultTarget !== 'string' || !defaultTarget.startsWith('./lib/') || defaultTarget.startsWith('./lib/client/')) continue
+    const source = join(packageDir, 'src', defaultTarget.replace('./lib/', '').replace(/\.js$/, '.ts'))
+    if (existsSync(source)) out.push(source)
+  }
+  return out
+}
+
+check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/JSONL writes; function plugin entries: named name/inject/apply, no export default)', () => [
+  ...dshCrossVersionGuardrailProblems({
     sources: readFileObjs([
       ...walk(join(coreDir, 'src'), ['.ts']),
       ...walk(join(packageDir, 'src'), ['.ts']),
     ]),
-  }))
+  }),
+  ...functionPluginExportShapeProblems({ entries: readFileObjs(functionPluginEntryFiles()) }),
+])
 
 check('gate 03: native ui-sidebar is never disabled', () =>
   sidebarPreservationProblems({

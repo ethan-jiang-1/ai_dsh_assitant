@@ -7,7 +7,7 @@
 | 编号 | 分组 | 门禁职责 | 实现核 |
 |---:|---|---|---|
 | 01 | 架构边界 | `cabinet-core` 零 `@deepseek-ai/*` 依赖 + 运行时核心零示范席位 ID 硬编码 | `checks/gates/architecture-boundary.mjs` |
-| 02 | 架构边界 | 4 条 DSH 跨版本护栏（禁 `agents.roots()` / `agents.resume()` / `settings.register()` / 直写会话 JSONL 文件；官方 `ignorable: true` `appendPluginRecord` 只读迹线除外；`MessageSourceMap` 交叉 `& ContextFormed`） | `checks/gates/architecture-boundary.mjs` |
+| 02 | 架构边界 | 5 条 DSH 跨版本护栏（禁 `agents.roots()` / `agents.resume()` / `settings.register()` / 直写会话 JSONL 文件；官方 `ignorable: true` `appendPluginRecord` 只读迹线除外；`MessageSourceMap` 交叉 `& ContextFormed`；function 插件入口 `src/index.ts` / `src/roster.ts` 只具名导出 `name` / `inject` / `apply` 且禁 `export default`——`Loader.unwrapExports` 偏取 `.default`，DSH postmortem 0001） | `checks/gates/architecture-boundary.mjs` |
 | 03 | 架构边界 | 严禁禁用原生 `ui-sidebar` | `checks/gates/architecture-boundary.mjs` |
 | 04 | 架构边界 | 三档能力预设物理隔离（禁全局 `tool-working-directory`、`external` 无 Shell/跨库检索、`sealed` 无外网/Shell、`tool-subagent` 禁选外部预设） | `checks/gates/architecture-boundary.mjs` |
 | 05 | 宿主构建 | `vendor/dsh` 只读洁净（禁任何修改与未跟踪文件）与钉位校验 + semver 发布 Tag 一致性（`pnpm verify:fast` 必跑，豁免 `archive/*`；打发布 tag 后自动激活校核） | `checks/gates/vendor-release.mjs` |

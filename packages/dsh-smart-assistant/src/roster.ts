@@ -54,5 +54,3 @@ export function apply(ctx: Context): void {
     })
   })
 }
-
-export default { name, inject, apply }

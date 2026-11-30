@@ -81,5 +81,3 @@ export function apply(ctx: Context, config: Config = {}): void {
   installVerifyTools(ctx, host)
   installDiagnosticsCommand(ctx, host)
 }
-
-export default { name, inject, Config, apply }

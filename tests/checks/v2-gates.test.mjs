@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   corePurityAndSeatHardcodingProblems,
   dshCrossVersionGuardrailProblems,
+  functionPluginExportShapeProblems,
   sidebarPreservationProblems,
   presetIsolationProblems,
   pinProblems,
@@ -68,6 +69,47 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
       }],
     })
     expect(problems).toHaveLength(5)
+  })
+
+  it('gate 2 (5th guardrail) rejects a default export on a function plugin entry and a missing named export, and passes a namespace-only entry', () => {
+    const withDefault = functionPluginExportShapeProblems({
+      entries: [{
+        path: 'packages/dsh-smart-assistant/src/index.ts',
+        text: [
+          "export const name = 'cabinet-host'",
+          "export const inject = ['tools'] as const",
+          'export function apply(ctx) {}',
+          'export default { name, inject, apply }',
+          '// export default commented out must not count',
+        ].join('\n'),
+      }],
+    })
+    expect(withDefault).toHaveLength(1)
+    expect(withDefault[0]).toContain('export default')
+    expect(withDefault[0]).toContain('postmortem 0001')
+
+    const asDefault = functionPluginExportShapeProblems({
+      entries: [{ path: 'x.ts', text: 'export { apply as default }' }],
+    })
+    expect(asDefault.filter(p => p.includes('export default'))).toHaveLength(1)
+
+    const missingInject = functionPluginExportShapeProblems({
+      entries: [{ path: 'x.ts', text: "export const name = 'x'\nexport function apply() {}" }],
+    })
+    expect(missingInject).toEqual(['x.ts: function plugin entry must named-export inject'])
+
+    const namespaceOnly = functionPluginExportShapeProblems({
+      entries: [{
+        path: 'ok.ts',
+        text: "export const name = 'ok'\nexport const inject = ['tools'] as const\nexport function apply() {}",
+      }],
+    })
+    expect(namespaceOnly).toEqual([])
+
+    const viaExportList = functionPluginExportShapeProblems({
+      entries: [{ path: 'list.ts', text: "const n = 'x'\nconst i = ['a']\nfunction a() {}\nexport { n as name, i as inject, a as apply }" }],
+    })
+    expect(viaExportList).toEqual([])
   })
 
   it('gate 3 forbids disabling native ui-sidebar', () => {

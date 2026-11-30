@@ -1,7 +1,8 @@
 /**
  * V2 Group A — Architecture Boundary Gates (Gates 1–4):
  *   1. `cabinet-core` zero `@deepseek-ai/*` dependency + zero hardcoded showcase seat IDs in runtime code.
- *   2. 4 DSH cross-version guardrails + anti-session-corruption + v4 `MessageSourceMap & ContextFormed`.
+ *   2. 4 DSH cross-version guardrails + anti-session-corruption + v4 `MessageSourceMap & ContextFormed`
+ *      + 5th guardrail: function plugin entries named-export `name`/`inject`/`apply` and never `export default`.
  *   3. Native `ui-sidebar` preservation (never `disabled: true`).
  *   4. Three-tier capability preset physical isolation (`cabinet-general` / `cabinet-external` / `cabinet-sealed`).
  */
@@ -81,6 +82,46 @@ export function dshCrossVersionGuardrailProblems({ sources }) {
       const body = code.slice(startIdx, Math.max(startIdx, pos - 1))
       if (body.trim() !== '' && !body.includes('ContextFormed')) {
         problems.push(`${file.path}: MessageSourceMap declaration must intersect & ContextFormed`)
+      }
+    }
+  }
+  return problems
+}
+
+/** True when `code` publishes `binding` as a named export (declaration or `export { … }` list). */
+function hasNamedExport(code, binding) {
+  const declaration = new RegExp(`^export\\s+(?:const|let|var|(?:async\\s+)?function)\\s+${binding}\\b`, 'm')
+  if (declaration.test(code)) return true
+  for (const match of code.matchAll(/^export\s*\{([^}]*)\}/gm)) {
+    for (const clause of match[1].split(',')) {
+      const parts = clause.trim().split(/\s+as\s+/)
+      const exported = (parts[1] ?? parts[0] ?? '').trim().replace(/^type\s+/, '')
+      if (exported === binding) return true
+    }
+  }
+  return false
+}
+
+/**
+ * Gate 2 (5th DSH guardrail): a function plugin entry must publish `name` / `inject` / `apply` as named
+ * exports and must NOT have a default export. `Loader.unwrapExports` prefers `.default`, so a default
+ * export beside the named ones becomes the only thing the Loader sees in production while tests import
+ * the named exports — the two definitions can drift, and a bare `export default apply` drops `inject`
+ * outright (vendor/dsh postmortem 0001; `vendor/dsh/packages/AGENTS.md` "Plugin exports").
+ * @param {{ entries: Array<{ path: string, text: string }> }} input
+ * @returns {string[]}
+ */
+export function functionPluginExportShapeProblems({ entries }) {
+  const problems = []
+  for (const file of entries) {
+    const code = stripCodeComments(file.text)
+    const hasDefault = /^export\s+default\b/m.test(code) || /^export\s*\{[^}]*\bas\s+default\b[^}]*\}/m.test(code)
+    if (hasDefault) {
+      problems.push(`${file.path}: function plugin entry must not have an export default — Loader.unwrapExports prefers .default over the named exports (DSH postmortem 0001)`)
+    }
+    for (const binding of ['name', 'inject', 'apply']) {
+      if (!hasNamedExport(code, binding)) {
+        problems.push(`${file.path}: function plugin entry must named-export ${binding}`)
       }
     }
   }

@@ -5,6 +5,7 @@
 export {
   corePurityAndSeatHardcodingProblems,
   dshCrossVersionGuardrailProblems,
+  functionPluginExportShapeProblems,
   sidebarPreservationProblems,
   presetIsolationProblems,
 } from '../gates/architecture-boundary.mjs'

@@ -23,7 +23,15 @@ import {
 } from './helpers/real-cabinet-harness.ts'
 
 const SNAPSHOT_DIR = join(REPO_ROOT, 'tests', 'fixtures', 'prompt-snapshots')
-const UPDATE_SNAPSHOTS = process.env.CABINET_UPDATE_SNAPSHOTS === '1'
+/** ISO-8601 instants written by the wall-clock boundary (`time-context`). */
+const ISO_TIMESTAMP_RE = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g
+/**
+ * Golden mode, mirroring DSH's snapshot tier: `replay` (the default, and what CI pins) compares
+ * read-only; `refresh` rewrites the committed expectations and every resulting diff is reviewed by a
+ * human in the same PR. `CABINET_UPDATE_SNAPSHOTS=1` is accepted as a legacy alias.
+ */
+const SNAPSHOT_MODE = process.env.DSH_SNAPSHOT ?? (process.env.CABINET_UPDATE_SNAPSHOTS === '1' ? 'refresh' : 'replay')
+const UPDATE_SNAPSHOTS = SNAPSHOT_MODE === 'refresh'
 const DEV_LEAK_MARKERS = [
   '本仓库的维护工程师',
   'code-review',
@@ -44,6 +52,7 @@ interface CapturedSurface {
   readonly promptSnapshot: string
   readonly toolSchemasSnapshot: string
   readonly initialContextSnapshot: string
+  readonly sessionLogSnapshot: string
   readonly toolNames: readonly string[]
   readonly rawSystemPrompt: string
   readonly cabinetBrainChars: number
@@ -184,6 +193,7 @@ async function captureSurface(
       promptSnapshot,
       toolSchemasSnapshot,
       initialContextSnapshot,
+      sessionLogSnapshot: projectStableSessionLog(rawLog, normCtx),
       toolNames,
       rawSystemPrompt: stabilizedPrompt,
       cabinetBrainChars: brainText.length,
@@ -191,6 +201,29 @@ async function captureSurface(
   } finally {
     replay.dispose()
   }
+}
+
+if (SNAPSHOT_MODE !== 'replay' && SNAPSHOT_MODE !== 'refresh') {
+  throw new Error(`DSH_SNAPSHOT must be "replay" or "refresh", received "${SNAPSHOT_MODE}"`)
+}
+
+/**
+ * Stable projection of a normalized session log for the log golden: the normalizer already redacts
+ * ids, cwd and prompt/tool bodies, so only wall-clock `time` is left non-deterministic. Dropping it
+ * keeps every event, ordering and payload that the transcript actually owns.
+ */
+function projectStableSessionLog(rawLog: string, ctx: { sessionIds: string[]; cwd: string }): string {
+  return normalizeSessionLog(rawLog, ctx)
+    .split('\n')
+    .filter(line => line.trim().length > 0)
+    .map((line) => {
+      const record = JSON.parse(line) as Record<string, unknown>
+      delete record.time
+      // The `time-context` section carries the wall clock — a non-deterministic boundary in the same
+      // class as network and LLM (docs/testing.md §一.2), so it is tokenized rather than recorded.
+      return JSON.stringify(record).replace(ISO_TIMESTAMP_RE, '{{timestamp}}')
+    })
+    .join('\n') + '\n'
 }
 
 function assertMatchesGolden(filePath: string, actual: string): void {
@@ -278,6 +311,7 @@ describe('Real prompt and tool-schema golden snapshots (AC-03)', () => {
     assertMatchesGolden(join(SNAPSHOT_DIR, `${surface}.system-prompt.expected.md`), captured.promptSnapshot)
     assertMatchesGolden(join(SNAPSHOT_DIR, `${surface}.tool-schemas.expected.json`), captured.toolSchemasSnapshot)
     assertMatchesGolden(join(SNAPSHOT_DIR, `${surface}.initial-context.expected.md`), captured.initialContextSnapshot)
+    assertMatchesGolden(join(SNAPSHOT_DIR, `${surface}.session-log.expected.jsonl`), captured.sessionLogSnapshot)
   })
 
   it('negative control: detects decoy AGENTS.md and ancestor leak when .cabinet-desk boundary is removed', async () => {

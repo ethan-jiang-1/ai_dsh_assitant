@@ -1,3 +1,24 @@
+/**
+ * Rung 2 unit-level spec for `CabinetHostService` / `CabinetRosterService` service internals:
+ * seat manifest, six-step rotation, dispatch bookkeeping, IFC audit, taint bookkeeping, desk
+ * relocation, preset rotation and matter lifecycle.
+ *
+ * Stand-ins, and what this file therefore cannot prove — read before citing it as assembly evidence:
+ * - `makeFakeAgent` is a minimal agent shell (`tools.register` / `ctx.on` / `session.header`). It is a
+ *   unit double for the agent registry, NOT a real `Agent` with a real `Session`, so no assertion here
+ *   is evidence about the shipping tool pipeline, session log or prompt assembly.
+ * - `ctx.provide('tools' | 'agents' | 'systemPrompt' | 'sessionController' | 'workspaceRegistry' |
+ *   'schedule' | 'llm')` are registry stand-ins; they pin service contracts, not Loader composition.
+ * - Real-stack evidence for the same surfaces lives elsewhere and must be cited from there:
+ *   `cabinet-host-hmr-safety.spec.ts` (rung 3, real `ToolRuntime`/`SystemPrompt`/`CommandRuntime`),
+ *   `cabinet-composition.spec.ts` (rung 4, real Loader + shipped patch), `real-loop-replay-and-chaos.spec.ts`
+ *   (rung 2 end-to-end through `AgentLoop` with replayed model streams), `prompt-and-schema-snapshot.spec.ts`
+ *   (rung 5), `cabinet-service-contracts.spec.ts` (rung 2 real stack: BUG-079 relocation and
+ *   BUG-083 preset rotation re-proved through the shipping services), `release-smoke` (installed
+ *   artifact) and `pnpm cdp:journeys` (browser).
+ * De-mocking this file onto the real harness is tracked in the backlog card as TL-S6b; it is a bounded
+ * rewrite of 13 contract regressions, not a mechanical substitution.
+ */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'

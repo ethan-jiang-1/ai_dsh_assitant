@@ -8,5 +8,7 @@
 2. **零示范席位硬编码**：`src/` 下严禁硬编码示范席位 ID（Gate 1 硬守）；默认 4 席模板仅住 `seeds/default-showcase/`。
 3. **保留原生侧栏**：`cordis.patch.yml` 严禁禁用 `ui-sidebar`（Gate 3 硬守）。
 4. **Host 拆行保活 Headless**：通用逻辑放 `src/index.ts`（`cabinet-host`），Web 专有根会话/日程桥放 `src/roster.ts`（`cabinet-roster`）。
-5. **双端 `tsdown` 自闭构建**：`pnpm build` 经 `tsdown.node.config.ts` 内联 `cabinet-core` JS/`.d.ts`，经 `tsdown.config.ts` 输出 classic-script IIFE `lib/client/index.js`；`pnpm typecheck` 走纯 `--noEmit` 不碰 `lib/`。
-6. **模型可见内容用英文**：`presets/assistant/skills/*/SKILL.md` 与工具 description 全英文（Gate 16 硬守）。
+5. **function 插件入口只具名导出**：`src/index.ts` 与 `src/roster.ts` 具名导出 `name` / `inject` / `Config` / `apply`，**绝不 `export default`**——`Loader.unwrapExports` 偏取 `.default`，两份定义会在生产与测试间漂移（`vendor/dsh` postmortem 0001）。门禁 2 机械硬守；`tests/composition/v2-bundle.spec.ts` 守 built 产物的 `unwrapExports` round-trip。
+6. **双端 `tsdown` 自闭构建**：`pnpm build` 经 `tsdown.node.config.ts` 内联 `cabinet-core` JS/`.d.ts`，经 `tsdown.config.ts` 输出 classic-script IIFE `lib/client/index.js`；`pnpm typecheck` 走纯 `--noEmit` 不碰 `lib/`。
+7. **模型可见内容用英文**：`presets/assistant/skills/*/SKILL.md` 与工具 description 全英文（Gate 16 硬守）。
+8. **测试按五级台阶交付**：导出守卫 → 行为 spec → HMR-safety → REAL composition → 组装转录，细则与样板见 [`../../docs/testing.md`](../../docs/testing.md) §五；hand-built `ctx.plugin()` 不算组装证据。

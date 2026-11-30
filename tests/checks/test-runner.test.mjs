@@ -116,6 +116,16 @@ describe('Test runner anti-false-green & testCount accuracy (AC-01)', () => {
     expect(partialZeroEval.problems.some(p => p.includes('tests/checks/b.test.mjs: 0 test cases executed'))).toBe(true)
   })
 
+  it('pins explicit process isolation in vitest.config.ts (forks + isolate) instead of a movable default', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { fileURLToPath } = await import('node:url')
+    const config = readFileSync(fileURLToPath(new URL('../../vitest.config.ts', import.meta.url)), 'utf8')
+    // `tests/host/**` rewrites process.env.DSH_HOME and binds ports; a worker-thread default would put
+    // suites from different files in the same process and let one leak into another.
+    expect(config).toMatch(/\n\s*pool:\s*'forks',/)
+    expect(config).toMatch(/\n\s*isolate:\s*true,/)
+  })
+
   it('blocks empty/RegExp.test-only and .skip suites in real subprocess runs, and supports --quiet backpressure', () => {
     // 1. Negative: empty / RegExp.test(-only suite MUST exit non-zero
     const wsEmpty = makeWorkspace()

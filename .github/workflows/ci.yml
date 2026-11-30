@@ -17,6 +17,8 @@ jobs:
     env:
       CI: 'true'
       DSH_TELEMETRY_DISABLED: '1'
+      # Snapshot tier is read-only on CI; record/refresh stay local and every diff is reviewed.
+      DSH_SNAPSHOT: 'replay'
     steps:
       - name: Checkout repository with read-only vendor/dsh submodule
         uses: actions/checkout@v4
@@ -40,6 +42,28 @@ jobs:
 
       - name: Run full check floor (typecheck + build + Vitest + 17 verify gates)
         run: pnpm check
+
+      # Observational gate (vendor/dsh run-gates `allowFailure`): the frozen browser journeys are wired
+      # in so their result is visible on every PR, but they are NOT blocking yet — BUG-094 tracks the
+      # J1 composer drift introduced by the client refactor. Flip `continue-on-error` off in the same
+      # change that closes BUG-094, never before.
+      - name: Setup Chrome for the CDP journeys
+        uses: browser-actions/setup-chrome@v1
+
+      - name: Prepare the isolated dev profile
+        run: bash tools/dev/setup.sh
+
+      - name: Run the frozen browser journeys (DOM + disk, keyless replay) [observational — BUG-094]
+        id: journeys
+        continue-on-error: true
+        run: pnpm cdp:journeys
+
+      - name: Report the journey result (never blocks while BUG-094 is open)
+        run: |
+          echo "cdp:journeys outcome: ${{ steps.journeys.outcome }}"
+          if [ "${{ steps.journeys.outcome }}" != "success" ]; then
+            echo "::warning title=cdp:journeys::frozen browser journeys failed — see BUG-094 (observational gate, not blocking)"
+          fi
 
       - name: Verify pnpm/npm tarball & manifest parity
         run: pnpm pack-parity

@@ -33,6 +33,8 @@ import { sessionFormatCatalog } from '@deepseek-ai/dsh-session-format-catalog'
 
 export type OverlayPatch = ReturnType<typeof loadOverlayPatches>[number]
 export type OverlayEntry = NonNullable<OverlayPatch['insert']>[number]
+/** What `ctx.plugin()` resolves to — only `dispose()` is needed by HMR-safety assertions. */
+export type PluginFiber = Awaited<ReturnType<Context['plugin']>>
 type SessionFormatEvent = Parameters<typeof sessionFormatCatalog.encodeCurrentEvent>[0]
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
@@ -49,8 +51,10 @@ import { ApprovalService } from '@deepseek-ai/dsh-user-approval'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import WebRuntime from '@deepseek-ai/dsh-web'
 import WorkspaceRegistry from '@deepseek-ai/dsh-workspace'
-import cabinetHost, { CabinetHostService } from '../../../packages/dsh-smart-assistant/src/index.ts'
-import cabinetRoster, { CabinetRosterService } from '../../../packages/dsh-smart-assistant/src/roster.ts'
+import * as cabinetHost from '../../../packages/dsh-smart-assistant/src/index.ts'
+import { type CabinetHostService } from '../../../packages/dsh-smart-assistant/src/index.ts'
+import * as cabinetRoster from '../../../packages/dsh-smart-assistant/src/roster.ts'
+import { type CabinetRosterService } from '../../../packages/dsh-smart-assistant/src/roster.ts'
 
 export const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
 export const BUNDLE_PKG_DIR = join(REPO_ROOT, 'packages', 'dsh-smart-assistant')
@@ -85,6 +89,8 @@ export interface RealCabinetHarnessOptions {
   readonly seededSearchHits?: SeededSessionHit[]
   /** Optional confidential seed file created under `<cabinetHome>/shared/confidential/<relPath>`. */
   readonly confidentialSeed?: { readonly relPath: string; readonly content: string }
+  /** Mount the real DeepSeek provider adapter so `live` suites can drive the shipping path. */
+  readonly realProvider?: boolean
   /** Mount real DeepSeek HTTP adapter + LlmRetry pointed at a local MockLlmServer. */
   readonly mockLlmServer?: {
     readonly baseURL: string
@@ -103,7 +109,11 @@ export interface RealCabinetHarness {
   readonly dataDir: string
   readonly deskDir: string
   readonly host: CabinetHostService
+  /** Fiber of the mounted `cabinet-host` plugin — dispose it to assert HMR safety (rung 3). */
+  readonly hostFiber: PluginFiber
   readonly roster: CabinetRosterService | undefined
+  /** Fiber of the mounted `cabinet-roster` plugin (undefined when `mountRoster: false`). */
+  readonly rosterFiber: PluginFiber | undefined
   createAgent(params: {
     readonly sessionId: string
     readonly cwd?: string
@@ -364,6 +374,11 @@ export async function createRealCabinetHarness(
     })
     await mountAgentLoopTestHarness(ctx)
 
+    if (options.realProvider === true) {
+      await ctx.plugin(LlmDeepSeek, {})
+      await ctx.plugin(Retry)
+    }
+
     if (options.mockLlmServer !== undefined) {
       await ctx.plugin(LlmDeepSeek, {
         baseURL: options.mockLlmServer.baseURL,
@@ -427,7 +442,7 @@ export async function createRealCabinetHarness(
       },
     } as never)
 
-    const defaultProvider = options.mockLlmServer !== undefined ? 'deepseek-official' : 'mock'
+    const defaultProvider = options.mockLlmServer !== undefined || options.realProvider === true ? 'deepseek-official' : 'mock'
     const defaultModel = options.mockLlmServer !== undefined ? 'mock-model' : 'mock'
 
     const createViaController = async (req: { workspaceId?: string; cwd?: string; agentPreset?: string; title?: string }) => {
@@ -483,12 +498,13 @@ export async function createRealCabinetHarness(
     }
 
     await ctx.plugin(ToolSkill, {})
-    await ctx.plugin(cabinetHost, { dataDir, deskDir })
+    const hostFiber = await ctx.plugin(cabinetHost, { dataDir, deskDir })
 
     const host = ctx.get('cabinetHost') as CabinetHostService
     let roster: CabinetRosterService | undefined
+    let rosterFiber: PluginFiber | undefined
     if (options.mountRoster !== false) {
-      await ctx.plugin(cabinetRoster)
+      rosterFiber = await ctx.plugin(cabinetRoster)
       roster = ctx.get('cabinetRoster') as CabinetRosterService
       if (options.reconcileRoster === true || options.removeDeskMarker === true) {
         await roster.reconcileSeats()
@@ -525,7 +541,9 @@ export async function createRealCabinetHarness(
       dataDir: host.dataDir,
       deskDir: host.deskDir,
       host,
+      hostFiber,
       roster,
+      rosterFiber,
       async createAgent(params) {
         const sid = SessionId(params.sessionId)
         const targetCwd = params.cwd ?? host.deskDir

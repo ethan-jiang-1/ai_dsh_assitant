@@ -12,6 +12,7 @@
 | `pnpm test:coverage` | `pnpm build` + Vitest 全量覆盖率报告 |
 | `pnpm test:spec` | 仅跑 `spec` lane（纯核、宿主、客户端与组合单测） |
 | `pnpm test:e2e` | 仅跑 `e2e` lane（裸 Node ESM 加载与运行时导出子进程校验） |
+| `node checks/test/run.mjs --lane live` | 仅跑 `live` lane（真模型顾问冒烟；缺 `DEEPSEEK_API_KEY` 自跳并打印 SKIP） |
 | `pnpm test:checks` | 仅跑 `checks` lane（V2 门禁负例 + bootstrap/release 纯逻辑） |
 | `pnpm verify` | 跑全量 V2 精兵门禁（总表见 `docs/policy.md`） |
 | `pnpm verify:fast` | 跳过慢速重建门禁的快速校验 |

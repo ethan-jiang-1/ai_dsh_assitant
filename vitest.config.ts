@@ -136,6 +136,17 @@ export default defineConfig({
       'tests/helpers/**',
     ],
     setupFiles: [fileURLToPath(new URL('checks/test/preload.mjs', repositoryRoot))],
+    /**
+     * Process-global state is a shared-world invariant (vendor/dsh docs/testing.md "How specs execute").
+     * `tests/host/**` rewrites `process.env.DSH_HOME`, allocates temp homes and binds ports, so every
+     * suite must run in its own forked process: `forks` gives each file a real child process, `isolate`
+     * keeps module registries per file, and `fileParallelism` keeps the lanes concurrent without sharing
+     * a worker thread. Declared explicitly instead of relying on a default that can move between major
+     * versions; `tests/checks/test-runner.test.mjs` pins it.
+     */
+    pool: 'forks',
+    isolate: true,
+    fileParallelism: true,
     testTimeout: 20_000,
     coverage: {
       provider: 'v8',

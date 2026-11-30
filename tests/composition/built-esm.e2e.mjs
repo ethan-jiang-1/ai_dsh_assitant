@@ -47,8 +47,10 @@ describe('V2 built Node ESM loader & runtime exports (bare node)', () => {
         hostName: host.name,
         hostApply: typeof host.apply,
         hostHasConfig: Boolean(host.Config),
+        hostHasDefault: 'default' in host,
         rosterName: roster.name,
         rosterApply: typeof roster.apply,
+        rosterHasDefault: 'default' in roster,
       }));
     `)
     expect(res.status, res.stderr).toBe(0)
@@ -57,8 +59,10 @@ describe('V2 built Node ESM loader & runtime exports (bare node)', () => {
       hostName: 'cabinet-host',
       hostApply: 'function',
       hostHasConfig: true,
+      hostHasDefault: false,
       rosterName: 'cabinet-roster',
       rosterApply: 'function',
+      rosterHasDefault: false,
     })
   })
 
@@ -114,7 +118,7 @@ describe('V2 built Node ESM loader & runtime exports (bare node)', () => {
         ctx.provide('tools', { guard: () => () => {} });
         ctx.provide('agents', { list: () => [] });
         ctx.provide('systemPrompt', { section: () => () => {} });
-        const fork = ctx.plugin(hostPlugin.default, { dataDir: join(tmp, 'cabinet'), deskDir: join(tmp, 'desk') });
+        const fork = ctx.plugin(hostPlugin, { dataDir: join(tmp, 'cabinet'), deskDir: join(tmp, 'desk') });
         await new Promise(resolve => setTimeout(resolve, 20));
         const ready = Boolean(ctx.get('cabinetHost'));
         await fork.dispose();

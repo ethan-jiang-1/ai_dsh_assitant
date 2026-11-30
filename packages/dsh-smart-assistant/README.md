@@ -66,3 +66,14 @@ node bootstrap.mjs --cleanup-legacy --home ~/.dsh-smart-assistant --profile assi
 - **装完界面未变化**：重启 `dsh` 进程并硬刷新浏览器（⌘⇧R / Ctrl⇧R）；
 - **卸载或从 V1 升级报 `agent-preset/not-found`**：运行 `bootstrap.mjs --cleanup-legacy` 或在 Settings → Agent 预设重新选择可用档；
 - **Headless 出现 pending 行**：确认 profile patch 已将 `cabinet-roster` 置为 `disabled: true`。
+
+## Known Limitations and Deferred Work
+
+本包的自研测试证据**证明不了什么**，采购/集成前请按此清单扣减信心（对应 [`docs/testing.md`](../../docs/testing.md) §五台阶与 §七语义）：
+
+- **脚本化模型证明不了模型选择。** 回放（`dsh-llm-replay`）与 `dsh-llm-mock-server` 固定了已有决策、只重跑当前实现；它们不能说明当前模型会不会自己选用 `cabinet_ask`、`cabinet_open_matter` 或遵守新 persona。真模型证据只有 `tests/live/*.live.e2e.ts`（需 `DEEPSEEK_API_KEY`）与 `pnpm eval -- --mode live`，两者缺 Key 时都是可见的 SKIP/BLOCKED，不是通过。
+- **`happy-dom` 组件 spec 证明不了真实布局。** `tests/client/*.spec.ts` 只锁槽位注册、读路径与安全 Markdown；真实渲染、窄宽右栏、主题变量与中文文案仍靠浏览器面（`pnpm cdp:journeys`，当前为观察性 gate，见 `_backlog/bugs/BUG-094`）。
+- **`tests/host/cabinet-host-and-roster.spec.ts` 是单元级证据。** 它用手搓 `FakeAgent` 与服务替身钉服务契约，不覆盖真实 `Agent`/`Session`、工具流水线或提示词装配；换目录与预设切换两条最易复发的契约另有真栈证据 `cabinet-service-contracts.spec.ts`，其余真栈证据在 `cabinet-host-hmr-safety.spec.ts`（rung 3）、`cabinet-composition.spec.ts`（rung 4，真 Loader + 真 patch）、`real-loop-replay-and-chaos.spec.ts`（rung 2 端到端）与 `pnpm release-smoke`（安装产物）。
+- **`cabinet-composition.spec.ts` 只证明 host 面。** 它用 test-only `cordis.yml` + 真 patch 证明发布出口解析、默认 config 推导与三档注册；**逐档工具枚举**需要 launcher 提供的 `dshHome`/`agentsHome` 闭包（当前 `skill-filesystem` 在 test-only 组合里 never started），仍由 rung 2/5 与发版地板承担。
+- **`cabinet-sealed` 的"零网络"由结构保证，非运行时封堵。** `node:vm` 沙箱去掉 `fetch`，但整机断网依赖 DSH 原生 sandbox 能力；本包的测试只断言工具面不挂 `web_*`。
+- 延后项：per-file 覆盖率阈值（`cabinet-core/src`）、持久化格式变更登记（tombstone 等价物）、pre-push Git hooks、性能预算门。详见 `_backlog` 收口卡 TL-S10 `## 仍未取`。

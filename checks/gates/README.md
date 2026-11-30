@@ -4,7 +4,7 @@
 
 | 文件 | 守卫主题 |
 |---|---|
-| `architecture-boundary.mjs` | 门禁 1–4：核心零硬编码示范席位 ID、`cabinet-core` 零 DSH 依赖、零非闭包实验包硬依赖、生产代码零裸 `node:fs` / 空 `catch` / 裸 `JSON.parse` / `as unknown as` |
+| `architecture-boundary.mjs` | 门禁 1–4：核心零硬编码示范席位 ID、`cabinet-core` 零 DSH 依赖、零非闭包实验包硬依赖、生产代码零裸 `node:fs` / 空 `catch` / 裸 `JSON.parse` / `as unknown as`；门禁 2 第 5 条护栏：function 插件入口只具名导出且禁 `export default` |
 | `vendor-release.mjs` | 门禁 5 & 6a：`vendor/dsh` pin 簿记一致、git tag 版本对齐（豁免 `archive/*`）与安装手册校验 |
 | `resolution.mjs` | 门禁 6b & 元检查：`@deepseek-ai/*` import 与 `tsconfig.tsx.json` 解析入口一致、`verify-checks.mjs` 接线零漏接 |
 | `build-freshness.mjs` | 门禁 7：Node + Browser 双端 `tsdown` scratch 字节新鲜度与 classic-script 安全 |

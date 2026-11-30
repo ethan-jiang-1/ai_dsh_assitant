@@ -9,7 +9,7 @@
 | [architecture.md](architecture.md) | V2 `Option 5 + 3` 物理分层、组合树、构建与运行面边界 |
 | [decisions.md](decisions.md) | 架构与工程决策账本（`V2..V5` + `TE-D1..TE-D2`） |
 | [policy.md](policy.md) | V2 精兵机械门禁清单与 DSH 流程对齐表 |
-| [testing.md](testing.md) | 测试、Harness 与 Agent 评测宪法（五条铁律、四平面分工、测试车道与最小可信证据地图） |
+| [testing.md](testing.md) | 测试、Harness 与 Agent 评测宪法（五条铁律、四平面分工、测试车道与最小可信证据地图、插件测试五级台阶与按类型选级、跳过/负控语义、与 DSH 的有意分歧登记） |
 | [AGENTS.md](AGENTS.md) | `docs/` 写作规范与目录边界 |
 
 ## 二、4 份薄合同（`contracts/`）

@@ -30,6 +30,17 @@ export const LANES = [
     suffixes: ['.e2e.ts', '.e2e.mjs'],
     required: true,
   },
+  {
+    id: 'live',
+    describe: 'with-key real-model smoke; every suite self-skips without DEEPSEEK_API_KEY',
+    owner: 'tests/live/',
+    suffix: '.live.e2e.ts',
+    suffixes: ['.live.e2e.ts'],
+    required: false,
+    // Skipping is the documented keyless behaviour here, so the runner must not fail the lane on it —
+    // but it must still print the skip so the empty evidence is visible (docs/testing.md §七).
+    allowSkip: true,
+  },
 ];
 
 export const PRELOAD = 'checks/test/preload.mjs';
