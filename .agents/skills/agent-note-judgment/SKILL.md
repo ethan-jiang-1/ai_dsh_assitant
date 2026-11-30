@@ -12,7 +12,7 @@ Reduce the decision corpus to what still guides future work, without erasing his
 
 [`notes/README.md`](../../../notes/README.md) owns the retention criteria, the path encoding, the classes, and the file format. [`notes/AGENTS.md`](../../../notes/AGENTS.md) owns intake and the supersession sweep. [`notes/implemented/AGENTS.md`](../../../notes/implemented/AGENTS.md) owns the freshness obligation. [`notes/archived/AGENTS.md`](../../../notes/archived/AGENTS.md) owns the freeze and the seal. Use current code, config, docs, newer notes, and inbound links to establish whether a rationale still owns or constrains anything.
 
-The mechanical floor is gate 16 in `pnpm verify` ([`checks/gates/notes.mjs`](../../../checks/gates/notes.mjs)). It checks structure and freshness of shape, never whether a note deserved to exist — that is this skill.
+The mechanical floor is gate 16 in `pnpm verify` ([`checks/gates/notes.mjs`](../../../checks/gates/notes.mjs)). It checks structure, the resolution of an implemented note's own cross-references, and the shape of freshness — never whether a note deserved to exist — that is this skill.
 
 ## 1. Does it deserve a note at all?
 

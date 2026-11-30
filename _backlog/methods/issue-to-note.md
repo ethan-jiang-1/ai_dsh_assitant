@@ -12,7 +12,8 @@ evidence. For work that will be done, include its scope, alternatives and execut
 uncertain choices through [requirements confirmation](requirements-elicitation.md) before treating them as
 decisions.
 
-**Output:** a recorded destination in the right tree, or an explicit gap preventing the handoff.
+**Output:** a recorded destination in the right tree (`none` is a destination), or an explicit gap
+preventing the handoff.
 
 Backlog and notes are not one pipeline. A conclusion has two possible downstreams, and they are different
 handoffs:
@@ -27,6 +28,24 @@ handoffs:
 
 The work handoff's receiver is the closure/implementation, not the notes shelf. The memory handoff's
 receiver is a future decision-maker reading the note. Neither handoff creates the other's artifact.
+
+## 0. Answer "is a note even needed" before routing
+
+The default destination is `none`; a note is the exception. Before choosing a `去向`, answer one
+question: **does an existing note already own this decision?** Search the lifecycle/class tree and grep
+the decision's nouns, read the hits, then:
+
+- **owned** → `去向：none`, link the owner, and say which claim it settles. This is the common case.
+- **partly owned** → update that note in place and record `去向：none`: the update is the delivery, not
+  a second note.
+- **not owned**, and all four retention tests in
+  [`notes/README.md`](../../notes/README.md) § 何时写一条 note hold → `implemented` (shipped) or
+  `proposed` (planned).
+
+Bug cards start at `none`. A defect's why lives in the card's root cause and the regression test; a
+`bug-fix` note is written only when the repair exposed a persistent trade-off a future change would
+re-litigate. Upstream's corpus is 11 `bug-fix` notes against 296 implemented ones; our intake is
+bug-driven, so the class has to stay the exception rather than the default.
 
 ## 1. Prepare the materials
 

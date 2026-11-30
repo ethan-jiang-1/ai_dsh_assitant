@@ -46,5 +46,6 @@ export {
 export {
   noteTreeProblems,
   noteFormatProblems,
+  noteBodyProblems,
   noteArchiveProblems,
 } from '../gates/notes.mjs'

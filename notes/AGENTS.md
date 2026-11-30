@@ -12,6 +12,8 @@ Agent Note 是**代理写的 RFC**：持久的提案与决定记录，保存理�
 
 只从 `_backlog` 的 `待落地` issue 卡或 `修复落地` bug 卡进来；卡上 `去向` 已选（值见 [`_backlog/AGENTS.md`](../_backlog/AGENTS.md)）。`待落地` 不写 note；issue 卡没有 `待落地` 不在这里写 note；bug 卡在 `修复落地` 出口按去向处理。
 
+**默认是 `none`，note 是例外。** 出口先答「现有 note 是否已经拥有这个决定」：拥有就只链过去，部分重叠就就地更新那篇，都没有才过 [`README.md`](README.md) 的四判据。`bug-fix` 尤其如此——缺陷的 why 住卡的根因与复现测试，只有修复暴露了持久权衡才写 note。零 note 是一次合法且常见的收尾。
+
 ## 按去向做
 
 | 去向 | 写入时机 | 动作 |

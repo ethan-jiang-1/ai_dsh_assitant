@@ -33,6 +33,7 @@ import {
   skillsHomeProblems,
   noteTreeProblems,
   noteFormatProblems,
+  noteBodyProblems,
   noteArchiveProblems,
 } from '../../checks/verify/verify-checks.mjs'
 import { vendorStatusProblems } from '../../checks/gates/vendor-release.mjs'
@@ -481,6 +482,37 @@ describe('Gate 16 (Agent Notes): tree, format and frozen archive', () => {
     expect(problems.some(p => p.includes('missing the required `## Proposal`'))).toBe(true)
     expect(problems.some(p => p.includes('must be the only one in the file'))).toBe(true)
     expect(problems.some(p => p.includes('proposed/feature/2026-11-30-wrong-status.md') && p.includes('status grammar'))).toBe(true)
+  })
+
+  it('rejects body references that do not resolve or that depend on exploratory and frozen layers', () => {
+    const notesRoot = freshNotesRoot()
+    const repoRoot = dirname(notesRoot)
+    writeFixture(repoRoot, 'docs/policy.md', '# policy\n')
+    writeFixture(repoRoot, 'packages/dsh-smart-assistant/src/index.ts', 'export const name = "x"\n')
+    writeFixture(repoRoot, '_backlog/issues/261130-x.md', '# card\n')
+
+    /** The valid note with its Decision replaced, so the fixture cites something on purpose. */
+    const citing = (decision) => VALID_IMPLEMENTED_NOTE.replace('What.', decision)
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-live.md', citing('See `docs/policy.md` and `src/index.ts`.'))
+    expect(noteBodyProblems({ notesRoot, repoRoot })).toEqual([])
+
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-dead.md', citing('See `docs/gone.md`.'))
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-dead-link.md', citing('See [policy](../../../docs/gone.md).'))
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-backlog.md', citing('See [card](../../../_backlog/issues/261130-x.md).'))
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-layers.md', citing('Never point at `_backlog/`, `notes/proposed/` or `notes/archived/`; point at a file only when it exists.'))
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-frozen.md', citing('See `notes/archived/feature/2026-11-29-old.md`.'))
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-fenced.md', citing('```sh\ncat docs/gone.md\n```'))
+    writeFixture(notesRoot, 'proposed/feature/2026-11-30-planned.md',
+      VALID_IMPLEMENTED_NOTE.replace('Status: implemented', 'Status: proposed').replace('What.', 'See `docs/not-yet.md`.'))
+
+    const problems = noteBodyProblems({ notesRoot, repoRoot })
+    expect(problems.some(p => p.includes('`docs/gone.md` does not resolve'))).toBe(true)
+    expect(problems.some(p => p.includes('`../../../docs/gone.md` does not resolve'))).toBe(true)
+    expect(problems.some(p => p.includes('points into the exploratory backlog'))).toBe(true)
+    expect(problems.some(p => p.includes('points into frozen history'))).toBe(true)
+    expect(problems.some(p => p.includes('layers.md'))).toBe(false)
+    expect(problems.some(p => p.includes('fenced.md'))).toBe(false)
+    expect(problems.some(p => p.includes('planned.md'))).toBe(false)
   })
 
   it('seals the archive and rejects metadata, unsealed, missing and tampered artifacts', () => {

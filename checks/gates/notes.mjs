@@ -1,14 +1,15 @@
 /**
- * Gate 16 (Agent Note half): the closed `{lifecycle}/{class}/` tree, the in-file format, and the
- * frozen archive. These are the single-language port of `vendor/dsh/.agents/notes` machinery
- * (`.agents/notes/README.md` § The file format there) — the rules themselves live in
- * `notes/README.md`, `notes/AGENTS.md`, `notes/implemented/AGENTS.md` and `notes/archived/AGENTS.md`.
+ * Gate 16 (Agent Note half): the closed `{lifecycle}/{class}/` tree, the in-file format, the body's
+ * cross-references, and the frozen archive. These are the single-language port of
+ * `vendor/dsh/.agents/notes` machinery (`.agents/notes/README.md` § The file format there) — the
+ * rules themselves live in `notes/README.md`, `notes/AGENTS.md`, `notes/implemented/AGENTS.md` and
+ * `notes/archived/AGENTS.md`.
  *
  * Classification and filenames belong here; skill homes belong to `docs-collab.mjs`.
  */
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { join, relative, sep } from 'node:path'
+import { join, relative, resolve, sep } from 'node:path'
 
 /** Closed set of active lifecycles (top-level folders under `notes/`). */
 const NOTE_LIFECYCLES = ['proposed', 'implemented', 'rejected']
@@ -196,6 +197,100 @@ export function noteFormatProblems({ notesRoot }) {
       }
       if (!h2s.includes('## Alternatives considered')) {
         fail('missing `## Alternatives considered` — a decision recorded without what it beat invites re-litigation')
+      }
+    }
+  }
+  return errors
+}
+
+/** A repo-rooted path as an implemented note cites it: `docs/x.md`, `checks/gates/y.mjs`, `.agents/z`. */
+const CITED_PATH = /^(?:AGENTS\.md|README\.md|CLAUDE\.md|package\.json|pnpm-workspace\.yaml|vitest\.config\.ts|(?:packages|docs|notes|_backlog|tests|checks|probes|tools|vendor|_dist|\.agents)\/[A-Za-z0-9_./-]+)$/
+
+/** A package-rooted path (`seeds/…`, `presets/…`, `src/…`), resolved under `packages/`. */
+const PACKAGE_CITED_PATH = /^(?:seeds|presets|src)\/[A-Za-z0-9_./-]+$/
+
+/** Layers an implemented note may not depend on: the backlog's movable subtrees, unbuilt proposals,
+ * frozen history. Layer rulebooks (`_backlog/AGENTS.md`) are contracts and stay readable. */
+const OFF_LIMITS = [
+  ['_backlog/issues/', 'the exploratory backlog'],
+  ['_backlog/bugs/', 'the exploratory backlog'],
+  ['_backlog/research/', 'the exploratory backlog'],
+  ['_backlog/_archive/', 'the exploratory backlog'],
+  ['notes/proposed/', 'an unbuilt proposal'],
+  ['notes/archived/', 'frozen history'],
+]
+
+/** Rule files that live inside an off-limits layer but are contracts, not notes. */
+const OFF_LIMITS_ALLOWED = new Set(['notes/archived/AGENTS.md', 'notes/archived/manifest.json'])
+
+/** The layer names themselves — vocabulary a note may name without claiming a file exists. */
+const OFF_LIMIT_NAMES = new Set(['_backlog/', 'notes/proposed/', 'notes/archived/'])
+
+/**
+ * The layer a repo-relative path belongs to, when that layer may not be a dependency of an
+ * implemented note. Naming a layer is allowed — the three names are the vocabulary of the rule;
+ * pointing at a file inside one is the dependency. Rule files that own those layers stay readable.
+ * @param {string} path
+ * @returns {string | undefined}
+ */
+function offLimitLayer(path) {
+  if (OFF_LIMITS_ALLOWED.has(path)) return undefined
+  return OFF_LIMITS.find(([prefix]) => path.length > prefix.length && path.startsWith(prefix))?.[1]
+}
+
+/**
+ * Gate 16d/16e: an implemented note states what is, so every repo path and relative link in its body
+ * must resolve, and none may point into the exploratory backlog, an unbuilt proposal, or the frozen
+ * archive. Without this, a renamed or deleted artifact leaves a live cross-reference that no other
+ * gate ever reads — `docs/` has that check (gate 13); note bodies did not.
+ * @param {{ notesRoot: string, repoRoot: string }} input
+ * @returns {string[]}
+ */
+export function noteBodyProblems({ notesRoot, repoRoot }) {
+  const errors = []
+  const packageRoots = ['dsh-smart-assistant', 'cabinet-core'].map(name => join(repoRoot, 'packages', name))
+  const resolves = (cited) => [join(repoRoot, cited), ...packageRoots.map(root => join(root, cited))].some(existsSync)
+
+  for (const note of walkLifecycle(notesRoot, 'implemented', [])) {
+    const fail = (message) => errors.push(`notes/${note.rel}: ${message}`)
+    const noteDir = join(notesRoot, note.rel, '..')
+    let inFence = false
+    for (const line of readFileSync(join(notesRoot, note.rel), 'utf8').split('\n')) {
+      if (line.trimStart().startsWith('```')) {
+        inFence = !inFence
+        continue
+      }
+      if (inFence) continue
+
+      for (const span of line.matchAll(/`([^`\n]+)`/g)) {
+        const cited = span[1].replace(/[.,;:）)]+$/, '')
+        if (!CITED_PATH.test(cited) && !PACKAGE_CITED_PATH.test(cited)) continue
+        if (OFF_LIMIT_NAMES.has(cited)) continue
+        const layer = offLimitLayer(cited)
+        if (layer !== undefined) {
+          fail(`cited path \`${cited}\` points into ${layer} — an implemented note may depend only on the current state; cite the owner contract instead`)
+          continue
+        }
+        if (!resolves(cited)) {
+          fail(`cited path \`${cited}\` does not resolve — an implemented note states what is; cite what exists, or name the reason without the path`)
+        }
+      }
+
+      for (const link of line.matchAll(/\[[^\]\n]*\]\(([^)\s]+)\)/g)) {
+        const target = link[1].split('#')[0]
+        if (target === '' || /^[a-z][a-z0-9+.-]*:/i.test(target)) continue
+        const absolute = resolve(noteDir, target)
+        const path = relative(repoRoot, absolute).split(sep).join('/')
+        if (path.startsWith('..')) {
+          fail(`link target \`${target}\` escapes the repository`)
+          continue
+        }
+        const layer = offLimitLayer(path)
+        if (layer !== undefined) {
+          fail(`link target \`${target}\` points into ${layer} — an implemented note may depend only on the current state; cite the owner contract instead`)
+          continue
+        }
+        if (!existsSync(absolute)) fail(`link target \`${target}\` does not resolve`)
       }
     }
   }

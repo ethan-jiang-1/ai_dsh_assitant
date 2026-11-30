@@ -4,7 +4,7 @@ Status: implemented
 
 ## Problem
 
-本仓是 DSH 插件开发仓。对照上游反复敲打成熟的测试策略（钉住的 `vendor/dsh` 原文 `docs/testing.md`、`packages/AGENTS.md`、`packages/test-support/*`），本仓在「用什么原语测」上已经是 DSH-First——`agent-loop-testkit`、`llm-replay` 的 `assertConsumed()`、`llm-mock-server` 故障注入、`session-snapshot` 规范化器、`client-test-runtime` 与 `remote-mock` 都已接入，车道语法与防空跑甚至比上游更严。真正的缺口在「**从哪个入口测**」与「**规则写没写下来**」：
+本仓是 DSH 插件开发仓。对照上游反复敲打成熟的测试策略（钉住的 `vendor/dsh` 原文 `vendor/dsh/docs/testing.md`、`vendor/dsh/packages/AGENTS.md`、`vendor/dsh/packages/test-support/*`），本仓在「用什么原语测」上已经是 DSH-First——`agent-loop-testkit`、`llm-replay` 的 `assertConsumed()`、`llm-mock-server` 故障注入、`session-snapshot` 规范化器、`client-test-runtime` 与 `remote-mock` 都已接入，车道语法与防空跑甚至比上游更严。真正的缺口在「**从哪个入口测**」与「**规则写没写下来**」：
 
 1. 导出形态守卫 0 处，且两个 function 插件入口同时带 named 与 `export default`（上游明令禁止）；
 2. REAL composition 缺位——harness 手挂插件，生产走的裸包名解析、`unwrapExports`、默认 config 推导在 PR 车道零覆盖；

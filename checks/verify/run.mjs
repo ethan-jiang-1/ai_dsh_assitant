@@ -22,7 +22,7 @@
  *  13. Current docs relative links & backticked repo paths exist
  *  14. docs/ never links back into _backlog/
  *  15. _backlog/ active issues & research indexes consistent
- *  16. Agent Note tree/format/archive (`checks/gates/notes.mjs`) & skill frontmatter / English-only
+ *  16. Agent Note tree/format/body refs/archive (`checks/gates/notes.mjs`) & skill frontmatter / English-only
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
@@ -58,6 +58,7 @@ import {
   skillsHomeProblems,
   noteTreeProblems,
   noteFormatProblems,
+  noteBodyProblems,
   noteArchiveProblems,
 } from './verify-checks.mjs'
 import { MAINTENANCE_SCAN_ROOTS, read, walk } from '../gates/shared.mjs'
@@ -289,9 +290,10 @@ check('gate 14: docs/ never links back into _backlog/', () =>
 check('gate 15: _backlog/ active issues & research indexes match disk', () =>
   backlogConsistencyProblems(join(repoRoot, '_backlog')))
 
-check('gate 16: Agent Note tree/format/archive & skills frontmatter / pure-English curated skills', () => [
+check('gate 16: Agent Note tree/format/body/archive & skills frontmatter / pure-English curated skills', () => [
   ...noteTreeProblems({ notesRoot: join(repoRoot, 'notes') }),
   ...noteFormatProblems({ notesRoot: join(repoRoot, 'notes') }),
+  ...noteBodyProblems({ notesRoot: join(repoRoot, 'notes'), repoRoot }),
   ...noteArchiveProblems({ notesRoot: join(repoRoot, 'notes') }),
   ...skillsHomeProblems({
     curatedSkillsDir: join(packageDir, 'presets', 'assistant', 'skills'),

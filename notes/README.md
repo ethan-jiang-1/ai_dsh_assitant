@@ -137,6 +137,17 @@ Status: <status>
 
 `## Decision` 用现在时描述**已发布的现实**，整个文件按 [`implemented/AGENTS.md`](implemented/AGENTS.md) 与其保持一致。`## Consequences` 记录这次取舍**付出了什么、换来了什么**。提案期的标题在 `implemented/` 里是 spec 腔，门禁直接拒绝：`## Proposal`、`## Plan`、`## Migration plan`、`## Acceptance criteria` 及其对应的中文标题（`## 提案`、`## 计划`、`## 迁移计划`、`## 验收标准`）都不得出现。`## Testing`、`## Deferred`、`## Related` 允许，前提是陈述现在时的事实。
 
+### 正文里的仓内引用（`implemented/` 硬校验）
+
+`implemented/` 是现在时，所以它引用的东西必须现在存在。门禁 16 对 `implemented/` 正文做两项检查；`proposed/` 允许引用还没建的文件，`rejected/` 与 `archived/` 是冻结快照，三者都不查：
+
+- **反引号里的仓内路径与相对链接必须解析**——相对仓根，或相对两个包根（`src/` · `seeds/` · `presets/` 这类包内路径）。fenced 代码块除外：那里是命令与样例，不是断言。
+- **不得指向会搬家的层里的文件**——`_backlog/` 的四个会归档的子树（`issues/` · `bugs/` · `research/` · `_archive/`）、`notes/proposed/`、`notes/archived/{class}/`。这几处会被移动：收口卡归档进 `_backlog/_archive/`、提案毕业、note 封存；任何一处移动都会让现态 note 的链接变成死指针，而没人会回来修。点名层本身可以（它们是这条规则的词汇），指到层里的某个文件不行；各层的门牌（如 `_backlog/AGENTS.md`）与方法文档是稳定契约，不在此列——`notes/archived/AGENTS.md` 与 `notes/archived/manifest.json` 同理。
+
+`docs/` 的同类检查住在门禁 13；note 正文此前不在任何门禁的作用域里——「与交付保持一致」因此只是义务。这一条把它的一半变成红灯：**路径与链接由门禁记着，语义仍由 [`implemented/AGENTS.md`](implemented/AGENTS.md) 的判据与人读负责**。
+
+一条被删除的构件不写路径，写理由：路径消失后它只会骗下一个读者，而名字在 git 里。
+
 #### `rejected/`
 
 rejected note 是**被冻结的提案**：保留它提出时的任何小节（含 `## Acceptance criteria` 或 `## Plan`），裁决写在 `Status:` 行。只有头部块、`## Problem` 开头、一个 `## Proposal` 小节，以及下面的备选强制项适用。

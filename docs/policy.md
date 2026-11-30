@@ -21,7 +21,7 @@
 | 13 | 文档协作 | 现行 `docs/` 与入口文档的相对链接、反引号仓内路径全部存在 | `checks/gates/docs-collab.mjs` |
 | 14 | 文档协作 | `docs/` 严禁链接回 `_backlog/` | `checks/gates/docs-collab.mjs` |
 | 15 | 文档协作 | `_backlog/` 活跃 issue 状态与索引、活跃 research 目录与索引一致 | `checks/gates/docs-collab.mjs` |
-| 16 | 文档协作 | Agent Note 树/格式/冻结归档（`notes.mjs`）+ 技能 frontmatter 与策展技能纯英文校验（`docs-collab.mjs`） | `checks/gates/notes.mjs` + `checks/gates/docs-collab.mjs` |
+| 16 | 文档协作 | Agent Note 树/格式/正文引用/冻结归档（`notes.mjs`）+ 技能 frontmatter 与策展技能纯英文校验（`docs-collab.mjs`） | `checks/gates/notes.mjs` + `checks/gates/docs-collab.mjs` |
 
 外加 1 条元门禁（`wiring`）：确保 `checks/verify/verify-checks.mjs` 导出的每个门禁核都被 `checks/verify/run.mjs` 真实调用，绝无空转死门禁。
 
