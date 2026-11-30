@@ -44,6 +44,7 @@
 | `tests/core/*.spec.ts` | `spec` | 2 | `cabinet-core` 零依赖纯核（安全边界 FS、混沌解析、名册/6 步轮转、文件脑/冲突冻结、Lite-IFC/离线算术、确定性核验与交付读取） | `pnpm test:spec` |
 | `tests/host/*.spec.ts` | `spec` | 2 · 3（部分）· 5 | Cordis 宿主与认证路由集成测试（双防线硬拒、冻结快照、工具按档挂载与卸载清理、`cabinet_ask` / `cabinet_open_matter`、6 步轮转、`/api/cabinet.*`、DSH 闭环回放与诊断核）；prompt / tool-schema / initial-context 金样 | `pnpm test:spec` |
 | `tests/client/*.spec.ts` | `spec` | 2 · 3 | 浏览器原生槽位组件（侧栏头像/悬停/轮转/事项语法、`Cabinet` 主面板、两阶段右栏 `SourceLinkedReader` 与 `MarkdownSafe`）；`SlotTestRuntime` 挂卸 HMR-safety | `pnpm test:spec` |
+| [`tests/host/scenario-transcript.spec.ts`](../tests/host/scenario-transcript.spec.ts) + [`tests/fixtures/scenarios/`](../tests/fixtures/scenarios/) | `spec` | 5 · 2 | **提交的多轮会话转录**：一条 cabinet 旅程的三份 `session[.N].v4.jsonl`（Lobby → Matter → sealed 子代理），同一文件既是 `dsh-llm-replay` 输入又是期望输出（归一化不动点，照 `vendor/dsh/snapshots/AGENTS.md`）；`DSH_SNAPSHOT=replay` 逐字节比对、`refresh` 写回；附磁盘与会话日志世界断言 | `pnpm test:spec` |
 | `tests/composition/*.spec.ts` | `spec` | 1 | 构建后 `lib/` 自闭性、根导出收敛、`Loader.unwrapExports` round-trip 导出守卫与 classic-script 校验 | `pnpm test` |
 | `tests/composition/*.e2e.mjs` | `e2e` | 1 · 4（产物面） | **裸 Node ESM**（无 `tsx`、无 Vitest alias）直接 `import()` `lib/index.js` / `lib/roster.js`、核验无 default export、全部 `@deepseek-ai/*` 运行时导出并挂卸真实 `Context` | `pnpm test:e2e` |
 | `tests/checks/*.test.mjs` | `checks` | 门禁负控 | V2 机械门禁负例（prove-it-red）、测试跑器防空跑与静音背压、冻结 CDP 旅程纯核、[`checks/eval/`](../checks/eval/README.md) 评分/配置/统计/蜕变与校准 Judge 负例单测 | `pnpm test:checks` |
@@ -85,7 +86,7 @@
 | **2 行为 spec** | 逻辑、边界、错误路径、事件顺序、竞态 | 真依赖（`mountAgentLoopTestDependencies`），只 stand-in 模型 / 网络 / 时钟；从注册后的**真入口**调（`ctx.tools.execute()`、`agent.followup()`）；`installLlmReplay` 必 `assertConsumed()`；断言落 session log 与磁盘 | `ctx.provide('tools', 假对象)` + 手搓 `FakeAgent`——只证明"桥能过字节" |
 | **3 注册生命周期** | dispose 后贡献残留；原生 built-in 被误删 | 注册 → 断言存在 → `fiber.dispose()` → 断言移除，且 `read` / `glob` / `ui-sidebar` 等原生 built-in 不受影响 | 只测 register，不测 dispose |
 | **4 REAL composition** | 插件在真实 Loader / 组合下不工作；`cordis.patch.yml` 行不生效 | 进程内 `boot()` 读真 profile + bundle patches（照 `vendor/dsh/apps/cli/tests/web-agent-presets.e2e.ts` 的 `bootWeb`），禁 webserver / hmr / telemetry、钉 storage 根；断言 fiber ACTIVE、registry 内部状态、持久化与模型可见面。子进程产物面由 `release-smoke`（发版地板）承担，浏览器面由 `cdp:journeys` 承担 | hand-built `ctx.plugin()` 当作**唯一**组装证据 |
-| **5 组装转录** | 模型可见 schema / prompt / 日志漂移 | 同 PR 更新金样（prompt / tool-schemas / initial-context / session-log），用 `dsh-session-snapshot` 规范化器；`DSH_SNAPSHOT=replay` 只读进 CI，`refresh` 后每个 diff 人工过目 | 用单测断言字符串常量；refresh 不看 diff |
+| **5 组装转录** | 模型可见 schema / prompt / 日志漂移；多轮旅程里工具**结果**漂移（世界断言只证"算成功"，金样证"算出的是这个数"） | 单轮金样：`prompt-and-schema-snapshot` 冻结每面 prompt / tool-schemas / initial-context / session-log；多轮金样：`scenario-transcript` 冻结整条旅程的父子会话日志（[`tests/fixtures/scenarios/`](../tests/fixtures/scenarios/)，一份 JSONL 既是回放输入又是期望输出）；均用 `dsh-session-snapshot` 规范化器 + 本仓类型化 token（`{{dshHome}}` / `{{tempRoot}}` / `{{timestamp}}` / `{{mtr:N}}` / `{{dsp:N}}`）；`DSH_SNAPSHOT=replay` 只读进 CI，`refresh` 后每个 diff 人工过目 | 用单测断言字符串常量；refresh 不看 diff；只断言"工具被调用"而不看它的 `tool/result`（曾放过 `cabinet_calc` 参数形状错误） |
 
 **每个新测试文件必须能回答**：它守哪一级台阶；引入目标回归时哪条断言会红（§七「负控」）。
 
@@ -93,7 +94,7 @@
 
 | 本仓面 | 类型 | 必选台阶 | 当前载体 |
 |---|---|---|---|
-| `cabinet-host`（`src/index.ts`） | tool + service 混合，进模型可见面 | 1 + 2 + 3 + 4 + 5 | 1：门禁 2 + `v2-bundle.spec`；2：`real-loop-replay-and-chaos` / `cabinet-host-and-roster`；5：`prompt-and-schema-snapshot` |
+| `cabinet-host`（`src/index.ts`） | tool + service 混合，进模型可见面 | 1 + 2 + 3 + 4 + 5 | 1：门禁 2 + `v2-bundle.spec`；2：`real-loop-replay-and-chaos` / `cabinet-host-and-roster` / `scenario-transcript`（世界断言）；5：`prompt-and-schema-snapshot`（单轮）+ `scenario-transcript`（多轮） |
 | `cabinet-roster`（`src/roster.ts`） | service（认证路由 / 根会话桥），用户可见 | 1 + 2 + 3 + 4 | 1：门禁 2；2：`cabinet-routes.spec`；3：客户端半边 `slot-runtime-integration`；4：`cdp:journeys` |
 | 客户端半边（`src/client/`） | client UI | 2 + 3 + 浏览器面 | `cabinet-ui-slots` / `reader-and-markdown`（happy-dom）；`slot-runtime-integration`（真 `SlotTestRuntime` 挂卸）；浏览器面 `cdp:journeys` |
 | `cordis.patch.yml` 组合层 | bundle | 4 + 静态门 | 门禁 3 / 4 / 8；浏览器面 `cdp:journeys`；子进程产物面 `release-smoke` |
@@ -104,7 +105,7 @@
 - **跳过 ≠ 通过。** 跑器对 `skipped > 0` / `todo > 0` 直接判 fail（比 DSH 的 with-key 自跳更严）；`BLOCKED` 必须带原因（缺 Key、缺 Chrome）且绝不进绿名单；`cdp:journeys` 的 exit 2 就是 BLOCKED 而非 PASS。
 - **负控是义务，不是美德。** 新门禁必在 [`tests/checks/`](../tests/README.md) 配红测；新守卫要"见过红"（临时引入目标回归看红，再恢复）才算证据；"应该会红"不算。
 - **验世界，不信自报。** 断言读磁盘、读 session log、读 registry，不读 assistant 说的"已完成"；未涉文件逐字节相同（`Mb == 0`）；UI 确认页 ≠ 后端落盘。
-- **金样三模式。** `DSH_SNAPSHOT=replay`（默认，CI 已钉死）只读比较；`refresh` 写回 `tests/fixtures/prompt-snapshots/` 下的期望，**每个 diff 必须人工过目**——金样是场景作者拥有的期望，不是实现自产的答案；`record` 模式本仓暂未接入（回放已覆盖模型流，真模证据走 §三 e2e 行）。计量边界（wall clock、临时路径、会话 ID）由 `dsh-session-snapshot` 规范化器与 `{{timestamp}}` token 吸收，不得靠放宽期望来消抖。
+- **金样三模式。** `DSH_SNAPSHOT=replay`（默认，CI 已钉死）只读比较；`refresh` 写回 `tests/fixtures/prompt-snapshots/`（单轮五面金样）与 `tests/fixtures/scenarios/<name>/session[.N].v4.jsonl`（多轮旅程转录）下的期望，**每个 diff 必须人工过目**——金样是场景作者拥有的期望，不是实现自产的答案；`record` 模式本仓暂未接入（回放已覆盖模型流，真模证据走 §三 e2e 行）。多轮场景是**归一化不动点**：提交的 `session.vN.jsonl` 经 `dsh-llm-replay` 的 `file` 路径读入当假 LLM，真循环跑一遍后收割、用与写回同一条管线规范化，结果必须与提交文件逐字节相等；`refresh` 连跑两次零 diff 才算不动点成立。写回用逐角色 `normalizeSessionSnapshot` + 跨日志 `redactSessionSnapshotIds`（保留 header `version`，文件才是合法回放输入），**不用** `normalizeSessionSnapshots`（它剥掉 `version` 以便 v3/v4 可比，故不可回放）。计量边界（wall clock、临时路径、会话 ID）由 `dsh-session-snapshot` 规范化器与 `{{timestamp}}` token 吸收，本仓领域身份（`mtr-` / `dsp-` / `mp-` / `pin-` 前缀的随机 ID）由 `tokenizeDomainIds` 按首次出现分配 `{{mtr:N}}` 等类型化 token；不得靠放宽期望来消抖。
 - **mock 白名单。** 只 mock LLM（`installLlmReplay` / `MockLlmServer`）、外网、时钟；`ctx.provide('tools' | 'agents' | 'systemPrompt', 假对象)` 与手搓 `FakeAgent` 是私域脆 Mock，新测试禁用，存量按收口卡逐步替换。
 
 ## 八、有意分歧登记

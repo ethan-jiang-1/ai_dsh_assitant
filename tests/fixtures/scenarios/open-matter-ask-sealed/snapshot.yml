@@ -1,0 +1,13 @@
+# Recorded-session scenario manifest — closed schema per
+# vendor/dsh/packages/test-support/session-snapshot/src/manifest.ts (parseSnapshotManifest).
+# Owned by tests/host/scenario-transcript.spec.ts; replayed in-process through
+# createRealCabinetHarness (the headless form: no web / ACP / SDK surface).
+version: 1
+scenario: open-matter-ask-sealed
+profile: headless
+recording: authored
+header:
+  # Lobby seat on the `cabinet-general` preset. Sidecar pinning against
+  # tests/fixtures/prompt-snapshots/cabinet-general.*.expected.* is deferred until byte-identity
+  # of the assembled request header is verified; the class name records the composition only.
+  class: cabinet-general

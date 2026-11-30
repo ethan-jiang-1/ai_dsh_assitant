@@ -3,8 +3,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { startMockLlmServer, type MockLlmBehavior, type MockLlmServer } from '@deepseek-ai/dsh-llm-mock-server'
-import { SessionId } from '@deepseek-ai/dsh-session'
-import { loadMatters, loadMemoryProposals, saveRoutines } from 'cabinet-core'
+import { loadMemoryProposals, saveRoutines } from 'cabinet-core'
 import {
   createRealCabinetHarness,
   textStreamChunks,
@@ -38,110 +37,6 @@ async function waitForSubagentSettlement(fn: () => boolean, timeoutMs = 4_000): 
 }
 
 describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () => {
-  it('orchestrates cabinet_open_matter and single-hop cabinet_ask into a real sealed subagent cleanly', async () => {
-    const harness = await createRealCabinetHarness({ reconcileRoster: true })
-    activeHarnesses.push(harness)
-
-    const primarySeat = harness.host.getManifest().seats.find(s => s.primary)!
-    const primaryAgent = harness.ctx.agents.get(primarySeat.currentSessionId as never)!
-    expect(primaryAgent).toBeDefined()
-
-    // Phase 1: Lobby calls cabinet_open_matter -> spawns Matter thread -> both finish deterministically
-    const openReplay = harness.installReplay({
-      entries: [
-        {
-          kind: 'chunks',
-          chunks: toolCallStreamChunks('call-open-matter-1', 'cabinet_open_matter', {
-            title: 'Q4 投资回报测算',
-            brief: '仅核算 Q4 投资项目回报率，保持单事隔离。',
-          }),
-        },
-        {
-          kind: 'chunks',
-          chunks: textStreamChunks('已为您开启专事对话，请点击下方卡片进入查看详情。'),
-        },
-      ],
-      childEntries: [
-        [textStreamChunks('已进入 Q4 投资回报测算专事窗口，准备就绪。')],
-      ],
-    })
-
-    primaryAgent.followup(createUserMessage({
-      content: [{ type: 'text', text: '帮我单开一件事测算 Q4 投资回报' }],
-      source: { kind: 'user' },
-    }))
-    await primaryAgent.whenIdle()
-
-    const matters = loadMatters(harness.dataDir)
-    expect(matters.kind).toBe('ok')
-    const matterRecord = (matters.kind === 'ok' ? matters.value : []).find(m => m.title === 'Q4 投资回报测算')
-    expect(matterRecord).toBeDefined()
-    const matterAgent = harness.ctx.agents.get(matterRecord!.sessionId as never)!
-    expect(matterAgent).toBeDefined()
-    await matterAgent.whenIdle()
-    openReplay.assertConsumed()
-    openReplay.dispose()
-
-    // Phase 2: Dedicated Matter thread dispatches to `finance` (`cabinet-sealed`, wait: true),
-    // which executes real `cabinet_calc` inside the spawned subagent and never exposes `cabinet_ask` inside child.
-    const financeSeat = harness.host.getManifest().seats.find(s => s.preset === 'cabinet-sealed')!
-    const askReplay = harness.installReplay({
-      entries: [
-        {
-          kind: 'chunks',
-          chunks: toolCallStreamChunks('call-ask-fin-1', 'cabinet_ask', {
-            to: financeSeat.id,
-            title: 'ROI 复合测算',
-            brief: '请使用 cabinet_calc 核算 1000 * 1.08 ^ 3 并返回确定性结论。',
-            wait: true,
-          }),
-        },
-        {
-          kind: 'chunks',
-          chunks: textStreamChunks('已完成确定性复合收益测算：1000 * 1.08^3 = 1259.712。'),
-        },
-      ],
-      childEntries: [
-        [
-          toolCallStreamChunks('call-calc-1', 'cabinet_calc', {
-            mode: 'expression',
-            expression: '1000 * (1 + 0.08) ^ 3',
-          }),
-          textStreamChunks('经 cabinet_calc 计算，1000 * (1 + 0.08)^3 = 1259.712。'),
-        ],
-      ],
-    })
-
-    matterAgent.followup(createUserMessage({
-      content: [{ type: 'text', text: '请财务席核对 1000 本金按 8% 年化复利 3 年的结果。' }],
-      source: { kind: 'user' },
-    }))
-    await matterAgent.whenIdle()
-    askReplay.assertConsumed()
-    askReplay.dispose()
-
-    expect(finalAssistantText(matterAgent.session)).toContain('1259.712')
-    const updatedMatter = harness.host.getMatterById(matterRecord!.matterId)!
-    const childSessionId = updatedMatter.specialistChildren?.[financeSeat.id]
-    expect(childSessionId).toBeDefined()
-
-    // Child agent disposes on settlement; read persisted JSONL events cleanly via SessionPersistence.
-    const liveChild = harness.ctx.sessions.get(SessionId(childSessionId!))
-    const childEvents = liveChild !== undefined
-      ? liveChild.snapshotEvents()
-      : await (async () => {
-        const handle = await harness.ctx.sessionPersistence.open(SessionId(childSessionId!), 'read')
-        try {
-          return (await handle.read()).events
-        } finally {
-          await handle.close()
-        }
-      })()
-    const childToolCalls = childEvents.filter(e => e.type === 'tool/call')
-    expect(childToolCalls.some(e => e.data.name === 'cabinet_calc')).toBe(true)
-    expect(childToolCalls.some(e => e.data.name === 'cabinet_ask')).toBe(false)
-  })
-
   it('negative control: dsh-llm-replay assertConsumed throws when fewer calls are driven than scripted', async () => {
     const harness = await createRealCabinetHarness({ reconcileRoster: false })
     activeHarnesses.push(harness)

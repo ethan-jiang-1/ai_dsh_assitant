@@ -32,7 +32,7 @@ postmortems 0001–0003; we borrow it rather than re-derive it.
 | **3 HMR-safety** | `spec` · name it `… (HMR safety)` | `tests/client/slot-runtime-integration.spec.ts` — mount → assert → `dispose` → assert removal | `packages/todo/tool-todo/tests/projection.spec.ts`; DSH has 67 such cases — every registry contribution gets one |
 | **4 REAL composition (in-process)** | `spec` | `tests/host/helpers/real-cabinet-harness.ts` for preset-plane replay (it hand-mounts the base stack — fine for rung 2, not sufficient alone for rung 4) | `apps/cli/tests/web-agent-presets.e2e.ts` → `bootWeb()`: `initProfile` → `loadProfile` → `createRuntimeResolution` → `boot('dsh-test', rootConfig, [...bundlePatches, ...overrides])`; disable `webserver`/`hmr`/telemetry rows, pin storage roots to the temp profile |
 | **4 REAL composition (subprocess · browser)** | `e2e` · `cdp` · release floor | `tests/composition/built-esm.e2e.mjs` (bare Node on `lib/`), `probes/cdp/webui-frozen-journeys.mjs` (real bin + profile + `--patch` replay, DOM + disk), `checks/release/release-smoke.mjs` (real install, rows ACTIVE) | `packages/subagent/subagent-codex/tests/loader-composition.e2e.ts` — `PATH: ''` proves optionality |
-| **5 Assembled transcript** | `spec` golden · `tests/fixtures/**` | `tests/host/prompt-and-schema-snapshot.spec.ts` — `normalizedSystemPrompts` / `normalizedToolSchemas` / `normalizeSessionLog` from `@deepseek-ai/dsh-session-snapshot` | `packages/test-support/session-snapshot/README.md` (sidecar pins, `workspace.expected/`, replay/refresh/record) |
+| **5 Assembled transcript** | `spec` golden · `tests/fixtures/**` | **单轮**：`tests/host/prompt-and-schema-snapshot.spec.ts` — `normalizedSystemPrompts` / `normalizedToolSchemas` / `normalizeSessionLog` 冻结每面 prompt / schema / initial-context。**多轮**：`tests/host/scenario-transcript.spec.ts` + `tests/host/helpers/scenario-transcript.ts` — 一条旅程的父子 `session[.N].v4.jsonl` 提交到 `tests/fixtures/scenarios/<name>/`，经 `harness.installScenarioReplay(dir)` 走 `dsh-llm-replay` 的 `file` 路径（不是 override），收割后 `normalizeSessionSnapshot` + `redactSessionSnapshotIds` + `tokenizeDomainIds` 与提交文件逐字节比对（归一化不动点）。新建场景：先用临时 `it` 从手写 chunk bootstrap 出 JSONL，再删掉临时 `it`；`DSH_SNAPSHOT=refresh` 连跑两次零 diff 才成立 | `packages/test-support/session-snapshot/README.md` (sidecar pins, `workspace.expected/`, replay/refresh/record)；`snapshots/session/headless.snapshot.ts` → `writeSessionFixtures` 是写回管线的权威样板（复数形 `normalizeSessionSnapshots` 剥 `version`、不可回放，勿用于写回） |
 | **Guard / gate negative control** | `checks` · `*.test.mjs` | `tests/checks/v2-gates.test.mjs` — introduce the regression in a fixture, watch red, keep the fixture | `scripts/run-gates.spec.ts` |
 
 Guard-plugin pattern (for "what it must *not* do"): list the pass-through / restore / preserve cases
@@ -77,7 +77,11 @@ Normalize with `dsh-session-snapshot` before comparing. Replay is read-only and 
 (`DSH_SNAPSHOT=replay`). `DSH_SNAPSHOT=refresh` writes goldens back and **every diff is reviewed by a
 human in the same PR** — a golden is an expectation owned by the scenario author, never auto-accepted
 from the implementation. If the prompt or skill changed, replay proves nothing about the live model;
-say so in the ledger.
+say so in the ledger. A multi-turn scenario golden is a **normalization fixed point**: the committed
+JSONL is both the replay input and the expected output, so a change to the scripted tool-call that is
+applied consistently to input and output stays green by construction — prove the golden with a change
+the real tool answers differently (edit the `cabinet_calc` `code`, watch `CALC RESULT:` drift), and
+always pair it with a world assertion that the tool **succeeded** (`isError: false`), not merely ran.
 
 ## PR evidence ledger (paste into the PR / commit body)
 

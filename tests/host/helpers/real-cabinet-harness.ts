@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
@@ -30,6 +30,23 @@ import {
 import ScheduleService from '@deepseek-ai/dsh-schedule'
 import { SESSION_FORMAT_VERSION, SessionId, SessionSeq, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { sessionFormatCatalog } from '@deepseek-ai/dsh-session-format-catalog'
+import { sessionFixtureFiles } from '@deepseek-ai/dsh-session-snapshot'
+
+/** Canonical vendor fixture grammar: `session[.vN].jsonl` and `session.<ordinal>[.vN].jsonl`. */
+const SESSION_FIXTURE_RE = /^session(?:\.[1-9]\d*)?(?:\.v[1-9]\d*)?\.jsonl$/
+
+/** Replay-only provider catalog shared by every replay mount in this harness. */
+const DEFAULT_REPLAY_PROVIDERS: ReplayProviderConfig[] = [{
+  id: 'mock',
+  name: 'Mock',
+  models: [{
+    id: 'mock',
+    name: 'Mock Model',
+    contextWindow: 128_000,
+    reasoningEfforts: ['off', 'low', 'medium', 'high'],
+    defaultReasoningEffort: 'low',
+  }],
+}]
 
 export type OverlayPatch = ReturnType<typeof loadOverlayPatches>[number]
 export type OverlayEntry = NonNullable<OverlayPatch['insert']>[number]
@@ -128,7 +145,42 @@ export interface RealCabinetHarness {
     readonly childEntries?: StreamChunk[][][]
     readonly providers?: ReplayProviderConfig[]
   }): ReplayHandle
+  /**
+   * Replay a committed scenario directory (`tests/fixtures/scenarios/<name>/`) through the vendor
+   * `dsh-llm-replay` `file` path: the highest-generation `session[.vN].jsonl` is the primary script and
+   * every contiguous `session.<ordinal>[.vN].jsonl` is a child script. No override — the committed
+   * log is both the replay input and the transcript golden (normalization fixed point).
+   */
+  installScenarioReplay(scenarioDir: string): ReplayHandle
+  /** Read a persisted session's raw current-format JSONL, including a child that already disposed. */
+  readPersistedSessionJsonl(sessionId: string): Promise<string>
   dispose(): Promise<void>
+}
+
+/** Absolute paths of one scenario directory's selected fixture roles: parent first, then contiguous children. */
+export interface ScenarioFixturePaths {
+  readonly primary: string
+  readonly children: readonly string[]
+}
+
+/**
+ * Select a scenario directory's replay inputs with the vendor canonical grammar
+ * (`sessionFixtureFiles` from `@deepseek-ai/dsh-session-snapshot`): highest generation per role,
+ * parent first, children in ordinal order. Fails loud on an orphan child or a non-canonical name.
+ */
+export function scenarioFixturePaths(scenarioDir: string): ScenarioFixturePaths {
+  const names = readdirSync(scenarioDir).filter(name => SESSION_FIXTURE_RE.test(name))
+  const files = sessionFixtureFiles(names)
+  const primary = files.find(file => file.index === 0)
+  if (primary === undefined) throw new Error(`${scenarioDir}: no parent session fixture`)
+  const children = files.filter(file => file.index > 0)
+  for (const [position, child] of children.entries()) {
+    if (child.index !== position + 1) throw new Error(`${scenarioDir}: child ordinals must be contiguous`)
+  }
+  return {
+    primary: join(scenarioDir, primary.name),
+    children: children.map(child => join(scenarioDir, child.name)),
+  }
 }
 
 export function textStreamChunks(text: string): StreamChunk[] {
@@ -593,20 +645,36 @@ export async function createRealCabinetHarness(
           file: overrideFile,
           overrideFile,
           childFiles,
-          providers: providers ?? [{
-            id: 'mock',
-            name: 'Mock',
-            models: [{
-              id: 'mock',
-              name: 'Mock Model',
-              contextWindow: 128_000,
-              reasoningEfforts: ['off', 'low', 'medium', 'high'],
-              defaultReasoningEffort: 'low',
-            }],
-          }],
+          providers: providers ?? DEFAULT_REPLAY_PROVIDERS,
         })
         replays.push(handle)
         return handle
+      },
+      installScenarioReplay(scenarioDir) {
+        const paths = scenarioFixturePaths(scenarioDir)
+        const handle = installLlmReplay(ctx, {
+          file: paths.primary,
+          childFiles: [...paths.children],
+          providers: DEFAULT_REPLAY_PROVIDERS,
+        })
+        replays.push(handle)
+        return handle
+      },
+      async readPersistedSessionJsonl(sessionId) {
+        const handle = await ctx.sessionPersistence.open(SessionId(sessionId), 'read')
+        try {
+          const { events } = await handle.read()
+          return [
+            JSON.stringify(sessionFormatCatalog.encodeCurrentHeader(
+              { ...handle.header, delegationDepth: handle.header.delegationDepth ?? 0 },
+              handle.inheritedEventCount,
+            )),
+            ...events.map(event => JSON.stringify(sessionFormatCatalog.encodeCurrentEvent(event as never))),
+            '',
+          ].join('\n')
+        } finally {
+          await handle.close()
+        }
       },
       async dispose() {
         for (const r of replays.splice(0)) {
