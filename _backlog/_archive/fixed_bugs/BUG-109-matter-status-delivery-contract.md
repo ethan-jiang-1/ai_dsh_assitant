@@ -8,7 +8,7 @@ opened: 2026-12-01
 
 > 严重级别：P1（信任级）｜发现：2026-12-01（重启后 4 张派单全程盯审）｜状态：已修（审查：agent — 读码复核交付契约链路 + 全量 `node checks/test/run.mjs --all`（190 passed）与 `pnpm verify`（17 checks） ｜ 去向：none）
 
-前科：[BUG-098](BUG-098-matter-done-means-turn-finished.md)（已修）修的是「无文件也显示已交付」；
+前科：[BUG-098](BUG-098-matter-done-status-means-turn-end-not-delivered.md)（已修）修的是「无文件也显示已交付」；
 本卡是它没接的另一半：**有文件也不等于已交付**——交付文件自述 `draft`/`for review` 时，事项状态照样翻 `delivered`。
 同时暴露同族新症状：`deliverableDir` 靠**从回复散文里正则抠**，抠不到就整条目录丢失，真实交付物在面板上不可见。
 期望状态契约（draft → pending_confirm → confirmed → delivered，以文件自述为准）由主理人席
@@ -87,7 +87,7 @@ opened: 2026-12-01
 
 ## 关联
 
-- 前科：BUG-098（已修归档，`_archive/fixed_bugs/`）——本卡是其判定残余；修复时两卡判据需合并考虑。
+- 前科：[BUG-098](BUG-098-matter-done-status-means-turn-end-not-delivered.md)（已修归档）——本卡是其判定残余；修复时两卡判据需合并考虑。
 - 期望契约出处：`runtime/harness-home/cabinet/desk/cabinet-ux-defects-2026-11-30.md`（缺陷 1/2/3，含验收标准）。
 - 本轮盯审四单执行质量本身无问题（skills 对口、cabinet_calc 确定性测算、verify 闭环、回流正常），
   缺陷集中在状态契约层，不影响交付文件内容。
