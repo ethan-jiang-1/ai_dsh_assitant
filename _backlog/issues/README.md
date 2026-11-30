@@ -6,8 +6,7 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
-| [261130-notes-corpus-recut.md](261130-notes-corpus-recut.md) | 待落地 | 11 篇纪元 note 按「可被单独推翻的决定」重切；先逐段核对成立/过期/被取代，再定合并粒度 |
-| [261130-note-admission-standard.md](261130-note-admission-standard.md) | 待落地 | 把决策库准入门槛换回标准原文并做成可移植案例：RFC 是定义、他证才是门槛；自创判据退场，附两张逐句对照表与四步复用流程 |
+| [261130-notes-signal-to-noise-remediation.md](261130-notes-signal-to-noise-remediation.md) | 待落地 | notes 信噪比整改总卡：准入判据回归标准（S1–S3）→ 存量逐段核对与重切（S4–S5）→ 首次体检（S6） |
 
 ## 写一张卡
 

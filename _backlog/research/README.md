@@ -78,7 +78,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| [261130-notes-signal-to-noise](261130-notes-signal-to-noise/README.md) | notes 会不会退化成越积越多的博客：漂移、堆积、噪声各自的机制与哪一半能机械化 | [重切卡](../issues/261130-notes-corpus-recut.md) · [体检卡](../issues/261130-notes-forgetting-cadence.md) | [诊断](261130-notes-signal-to-noise/261130-notes-drift-and-intake-diagnosis.md) |
+| [261130-notes-signal-to-noise](261130-notes-signal-to-noise/README.md) | notes 会不会退化成越积越多的博客：漂移、堆积、噪声各自的机制与哪一半能机械化 | [整改卡](../issues/261130-notes-signal-to-noise-remediation.md) · [体检卡](../_archive/settled_issues/261130-notes-forgetting-cadence.md) | [诊断](261130-notes-signal-to-noise/261130-notes-drift-and-intake-diagnosis.md) |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 
