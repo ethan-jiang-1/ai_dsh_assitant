@@ -15,4 +15,4 @@
 | 对象 | 裁决 | 触发条件（一次观察，出现在哪） | 家 |
 |---|---|---|---|
 | 文档词数预算 | 维持精简主干；全仓逐文档词数门禁不做 | `docs/` 里**同一类腐化再出现** | [policy.md](../docs/policy.md) |
-| notes 扁平结构的规模 | 维持扁平 | 一次笔记审计里 `implemented`/`archived` 的浏览明显受阻（超过 ~15 篇需要翻目录） | [notes/README](../notes/README.md) §二 |
+| notes 树的深度 | 维持三层，不加第四层、不设集中索引 | 单一 `{lifecycle}/{class}` 目录超过约 15 篇，或一次体检里「找一条决定」要连读三篇以上（先查 note 粒度，再谈加层） | [2026-11-30-flat-note-tree-and-subdirectory-threshold.md](../notes/implemented/architecture/2026-11-30-flat-note-tree-and-subdirectory-threshold.md) |

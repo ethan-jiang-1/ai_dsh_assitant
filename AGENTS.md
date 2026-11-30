@@ -81,4 +81,4 @@ pnpm check      # typecheck → test → verify
 8. **生态只借思路，不装重包**：核心 4 支柱零第三方包、零非闭包实验包硬依赖；评测与回放底座直接复用 `vendor/dsh` 原生能力，不引入外部重型 Eval 框架。
 9. **临时文件只落 `runtime/tmp/`**：所有脚本、夹具与 scratch 产物一律落 `runtime/tmp/<用途>/`（通过 `tools/dev/tmp.mjs`）。
 10. **入库边界**：构建产物 `lib/`、运行态 `runtime/`、凭据 `.env.local`、tarball `*.tgz` 一律 `.gitignore`；已被证伪或取代的旧代码与死文档不滞留 HEAD。
-11. **决策记忆的家**：只在有**持久决策理由**时才建 Agent Note——机械改动与局部改动（含本地 UI 呈现与交互）豁免，已有 owner 就地更新、不建重复。**决定不写第二份**：理由与备选住 `notes/`，现态契约住 `docs/`，验收证据住 `_backlog` 收口卡。每条新 note 触发一次取代巡检；归档 note 冻结，永不编辑也不当现行权威。判据与去向见 [`agent-note-judgment`](.agents/skills/agent-note-judgment/SKILL.md) 与 [`notes/README.md`](notes/README.md)。
+11. **决策记忆的家**：只在有**持久决策理由**时才建 Agent Note——机械改动与局部改动（含本地 UI 呈现与交互）豁免，已有 owner 就地更新、不建重复。**决定不写第二份**：理由与备选住 `notes/`，现态契约住 `docs/`，验收证据住 `_backlog` 收口卡。每条新 note 触发一次取代巡检；每个阶段收口（一次 campaign 的最后一张卡归档）跑一次全量体检，四类动作与报告记进当次收口卡；归档 note 冻结，永不编辑也不当现行权威。判据、体检步骤与去向见 [`agent-note-judgment`](.agents/skills/agent-note-judgment/SKILL.md) 与 [`notes/README.md`](notes/README.md)。

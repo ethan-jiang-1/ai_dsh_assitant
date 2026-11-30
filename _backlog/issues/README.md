@@ -7,7 +7,6 @@
 | 卡 | 状态 | 一句话 |
 |---|---|---|
 | [261130-notes-corpus-recut.md](261130-notes-corpus-recut.md) | 待落地 | 11 篇纪元 note 按「可被单独推翻的决定」重切；先逐段核对成立/过期/被取代，再定合并粒度 |
-| [261130-notes-forgetting-cadence.md](261130-notes-forgetting-cadence.md) | 推敲中 | 给归档四分法一个执行者：体检的触发点、产出与悬空触发器行的处置 |
 
 ## 写一张卡
 

@@ -82,6 +82,15 @@ Do not archive toward a quota. Inspect every note in scope, classify analogous g
 4. Repair inbound links from active prose: redirect to the current authority, retarget to the archived path only when the historical snapshot is intentionally cited, or delete. Never verify or repair links *out of* an archived note.
 5. After sealing, never edit, move, translate, reformat, or delete it. Archived notes are frozen history, not authority.
 
-## 6. Validate and report
+## 6. Run it: one note, or the whole active corpus
 
-Run `pnpm verify` (gate 16) and, when the archive changed, `pnpm verify-notes-archive`. Report: notes kept active, notes deleted, notes archived, rejected notes kept or deleted, and every genuinely borderline case with the outcome. Never claim an archived note's outbound links are valid — they are intentionally unchecked.
+Two shapes of the same judgement. Pick by the trigger, not by taste:
+
+| Shape | Trigger | Scope |
+|---|---|---|
+| **Supersession sweep** | you are writing or updating a note | every active note covering the same decision, mechanism, or rejected alternative (§3) |
+| **Corpus audit** | a stage closes: the last card of a campaign archives, or a new campaign starts | every active note, `proposed/` and `rejected/` included |
+
+Both run the four fates — delete, keep active, archive, reject (and delete a rejected note that no longer blocks anyone). Do not audit toward a quota, and do not turn a finding into a new file: **the report is not an artifact.** It goes where the stage's evidence already lives — the closing card's ledger, or the commit message when no card closes. A separate audit report would be a second ledger, and a second ledger drifts.
+
+Run `pnpm verify` (gate 16 covers shape and whether an implemented note's own cross-references still resolve) and, when the archive changed, `pnpm verify-notes-archive`. Report: notes kept active, notes deleted, notes archived, rejected notes kept or deleted, and every genuinely borderline case with the outcome. **A clean audit is a result** — say so instead of inventing work. Never claim an archived note's outbound links are valid: they are intentionally unchecked.

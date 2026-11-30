@@ -46,8 +46,11 @@ expire silently. Every drift found so far was invisible to `pnpm verify`.
 
 ## Hard-won details
 
-- **The entry chain is the corpus.** A drift that only a `notes/` reader would meet is history, not a
-  bug — notes record what was true when written. Fix `docs/`, `AGENTS.md`, `_backlog/` READMEs, `README.md`.
+- **The entry chain is the corpus.** Fix `docs/`, `AGENTS.md`, `_backlog/` READMEs, `README.md` here.
+  Notes are not "history": an implemented note states what is, gate 16 reds its dead paths, and a
+  stale claim it makes about the present is a defect too — but it belongs to the
+  `agent-note-judgment` corpus audit at a stage close, not to this read-only entry-chain pass.
+  Report what you see; do not rewrite notes here.
 - **Same-day self-contradiction is the cheapest signal.** A queue line saying "IM still pending" two
   lines under "IM decided, entry dropped" needed no code reading at all.
 - **Numbers in prose expire silently.** Prefer "the count lives in the generated file" over a copied
