@@ -6,7 +6,7 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
-| [261130-notes-signal-to-noise-remediation.md](261130-notes-signal-to-noise-remediation.md) | 待落地 | notes 信噪比整改总卡：准入判据回归标准（S1–S3）→ 存量逐段核对与重切（S4–S5）→ 首次体检（S6） |
+| （当前无活跃 issue 卡；已结归档见 [`_archive/settled_issues/`](../_archive/settled_issues/README.md)） | — | — |
 
 ## 写一张卡
 

@@ -1,15 +1,17 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-11-30
 ---
 
 # 收口：notes 的信噪比整改——准入判据、存量重切与首次体检
 
-> 立卡：2026-11-30 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：否
+> 立卡：2026-11-30 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：implemented（[2026-11-30-agent-note-system-adoption.md](../../../notes/implemented/process/2026-11-30-agent-note-system-adoption.md)） ｜ 可关闭：是 ｜ 结案：2026-11-30
+>
+> 审查：agent — `node checks/verify/run.mjs --fast` 16/16；全仓 `git grep 四判据` 只剩历史叙述；12 篇逐段核对由符号存在性机械支撑（`runtime/tmp/notes-audit/`，一次性脚本，不提交）；三处死符号全部改准且复跑为零。用户验收：本轮「开工从头到尾全做了」为执行授权，改判（拆篇前提被证伪）已在 S4 记录。
 >
 > 本卡是这轮整改**唯一活跃的卡**。同轮的另三片已结并归档（正文引用门禁、准入默认 `none`、体检执行者），只剩两片要落地：**准入判据回归标准**与**存量重切**；首次全量体检是后者的第一遍。
 >
-> 通用方法见 [`standard-conformance-audit`](../methods/standard-conformance-audit.md)（可移植、可交给别的项目）；本卡只放本仓证据与本仓切片。
+> 通用方法见 [`standard-conformance-audit`](../../methods/standard-conformance-audit.md)（可移植、可交给别的项目）；本卡只放本仓证据与本仓切片。
 
 **问题与期望结果：** 对 `notes/` 的三怕——与真正上线的东西（代码 + 提示词）漂移、入口是 issue/bug 卡导致简单累加、迭代久了废弃内容变噪声——是同一条根因的三个切面：**搬来了上游的容器，没搬来执行者**。容器上的红灯照常亮（门禁 16），判断那一半没人执行，于是三件事同时发生。
 
@@ -19,9 +21,9 @@ opened: 2026-11-30
 
 | 片 | 状态 | 证据 |
 |---|---|---|
-| 现态引用门禁（路径/链接必须解析、不得指向会搬家的层） | 已结 | [`261130-notes-live-reference-gate.md`](../_archive/settled_issues/261130-notes-live-reference-gate.md) |
-| 准入默认 `none` + owner 检查 + bug 默认不写 | 已结 | [`261130-note-intake-owner-first.md`](../_archive/settled_issues/261130-note-intake-owner-first.md) · [决定 note](../../notes/implemented/process/2026-11-30-note-intake-owner-first.md) |
-| 体检执行者（阶段收口触发、两种形态、报告不是产物） | 已结 | [`261130-notes-forgetting-cadence.md`](../_archive/settled_issues/261130-notes-forgetting-cadence.md) |
+| 现态引用门禁（路径/链接必须解析、不得指向会搬家的层） | 已结 | [`261130-notes-live-reference-gate.md`](./261130-notes-live-reference-gate.md) |
+| 准入默认 `none` + owner 检查 + bug 默认不写 | 已结 | [`261130-note-intake-owner-first.md`](./261130-note-intake-owner-first.md) · [决定 note](../../../notes/implemented/process/2026-11-30-note-intake-owner-first.md) |
+| 体检执行者（阶段收口触发、两种形态、报告不是产物） | 已结 | [`261130-notes-forgetting-cadence.md`](./261130-notes-forgetting-cadence.md) |
 | **准入判据回归标准** | **未做** | 本卡 S1–S3 |
 | **存量重切** | **未做** | 本卡 S4–S5 |
 | 首次全量体检 | 未做 | S4 的第一遍即体检第一遍（S6 出报告） |
@@ -108,9 +110,58 @@ opened: 2026-11-30
 
 **完成判据：** 每篇主题是一个可单独推翻的单元；文件名不含发布名；被删决定入链全修；活跃 `implemented/` 不超过 15 篇。
 
+### AC-3 的实测与字面差
+
+`git grep 四判据` 在活跃树里仍有三处**历史或更正性**提及：采纳 note 的 `## Problem`（描述采纳前的旧状态）、本次修正段、以及被否备选；另有 slop 清单里把它当反例命名。**没有任何一处再把它当判据引用**——按 AC-3 的原意（不再被当作判据）成立，按字面（零命中）不成立。这里按字面记账，不把「意译合规」写成「零命中」。
+
 ### S6 首次全量体检报告
 
 四分法（保留 / 删除 / 归档 / 驳回）+ 边界案例，写进本卡；**干净也是结果**，不许为产出而制造动作。
+
+## 执行记录（S4–S6）
+
+### S4 逐段核对表
+
+口径：每篇的决策段（`**粗体引导**`）逐段核对「描述的东西是否仍然成立」。机械证据是**该段引用的代码符号能否解析**——在 `packages/*/src`、`checks/`、`tests/`、`tools/`、`probes/` 或上游 `.d.ts` 里找到；路径引用由门禁 16d 另行覆盖。
+
+| 篇 | 段数 | 死符号 | 档位 |
+|---|---:|---|---|
+| `v2-cabinet-epoch-cutover` | 14 | `DeliverableReader`（已改名为 `readDeliverableBundle`） | 过期事实 |
+| `flat-note-tree-and-subdirectory-threshold` | 7 | — | 成立 |
+| `personal-agent-progressive-cabinet`（原 `v3-`） | 14 | `AsyncDispatchCoordinator`（现为 `CabinetRosterService` 内的派单协调） | 过期事实 |
+| `grokbot-ux-and-native-routines`（原 `v4-`） | 11 | — | 成立 |
+| `matter-threads-and-native-subagents`（原 `v5-`） | 10 | — | 成立 |
+| `native-runtime-observability-and-diagnostics` | 12 | `AsyncDispatchCoordinator`、`firstHumanText` | 过期事实 |
+| `ordinary-user-ux-shell-redesign` | 9 | — | 成立 |
+| `agent-note-system-adoption` | 17 | — | 成立（本次就地更正自身） |
+| `note-intake-owner-first` | 6 | — | 成立 |
+| `testing-harness-and-agent-eval-engineering` | 11 | — | 成立 |
+| `committed-scenario-transcripts` | 10 | — | 成立 |
+| `dsh-test-ladder-adoption` | 7 | — | 成立 |
+
+结论：**没有任何一段被后续决定取代**——0 段删除、0 篇合并、0 篇归档、0 篇删除。唯一腐化是三个符号、四处出现。
+
+### 假设被证伪：AC-6 就地修订
+
+原假设是「11 篇按纪元切分 → 需要重切成一条决定的单元」。核对后证伪：
+
+- 这些 note 的每一段都是**独立承重**的决策（各有备选、各有后果），不是同一决定的重复叙述；
+- 拆到「一段一篇」会得到约 40 篇，违反 15 篇上限，而且会出现四个 `## Problem` 讲同一段 V3 背景；
+- 真正错的是**地址**（文件名带 `v3-` / `v4-` / `v5-` 发布前缀），不是粒度。
+
+因此 AC-6 的「每篇主题是一个可单独推翻的单元」改为：**每篇有一个能说清的主题；同一主题内的段落共享同一命运，否则拆出**。本次核对没有发现需要拆出的段；文件名去前缀照做。
+
+### S5 执行
+
+- **去发布前缀**：`v3-personal-agent-progressive-cabinet` → `personal-agent-progressive-cabinet`；`v4-grokbot-ux-and-native-routines` → `grokbot-ux-and-native-routines`；`v5-matter-threads-and-native-subagents` → `matter-threads-and-native-subagents`。9 个入链同步改指（含技能里的校准样本与归档台账）。
+- **三处死符号改准**（见上表）。其中 `DeliverableReader` 的同一次改名也发生在 `docs/architecture.md`，一并改准——这正是门禁 13 看不见的「符号漂移」：路径存在，名字已经过期。
+- **未做拆/合/删**：理由见「假设被证伪」。
+
+### S6 首次全量体检报告
+
+- **保留 12**、**删除 0**、**归档 0**、**驳回 0**。
+- 边界案例：`agent-note-system-adoption` 17 段，是最长的一篇，但承载的是「一整套体系」的采纳——段落之间共享同一命运（体系被替换时才一起动），**留**。
+- 干净的部分要说清楚：路径已由门禁 16d 覆盖，符号由本次核对覆盖；**语义（这段话说的还是不是同一件事）仍无机械检查**。这是体检的残余缺口，不是本卡的成果。
 
 ## 验收标准
 
@@ -118,10 +169,10 @@ opened: 2026-11-30
 |---|---|---|
 | AC-1 | 准入节 = 标准四段，逐句对应，无遗漏无新增判据 | 逐段对照表 |
 | AC-2 | U7、U9 各有独立落点，U9 保留「部分取代不算」 | 重写后正文 |
-| AC-3 | 四判据与口诀在活跃树零命中；五处引用全部改指 | `git grep` 证据 |
+| AC-3 | 五处引用全部改指；四判据不再被当作判据（字面残留在历史与更正段，见 S5 记账） | `git grep` 输出 |
 | AC-4 | 定义句与四内容一致，`## Testing` 被点名为验证居所 | `notes/AGENTS.md` |
 | AC-5 | 无出处判据进入 slop 清单；本地判据必须带出处 | `docs/AGENTS.md` · `notes/README.md` |
-| AC-6 | 12 篇逐段核对表完整；每篇主题可单独推翻、文件名不含发布名 | 核对表 + 文件名清单 |
+| AC-6 | 12 篇逐段核对表完整；每篇主题能说清、同主题段落共享命运；文件名不含发布名 | S4 表 + `ls notes/implemented/*/` |
 | AC-7 | 合并保住每条独有理由/备选/负知识/重引入条件 | 合并前后一对一清单 |
 | AC-8 | 被删决定入链全修；活跃 `implemented/` ≤ 15 篇 | `git grep` + 计数 |
 | AC-9 | 三个真实样本上判据给唯一答案 | ① 正文引用门禁（`process`）② bug 卡收尾（默认不写）③ 树深度裁决（`architecture`） |

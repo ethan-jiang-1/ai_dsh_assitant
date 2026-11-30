@@ -21,6 +21,10 @@ Status: implemented
 
 **格式机械校验。** 头部块固定为 `# Agent Note: <title>` / 空行 / `Status: …` / 空行；`Status:` 三种文法由目录交叉校验；正文首段必须是 `## Problem`；`implemented/` 必须有 `## Decision` 与 `## Consequences`，并禁止提案期标题（`## Proposal`、`## Plan`、`## Migration plan`、`## Acceptance criteria`）；`## Alternatives considered` **每篇强制**。全部折进**门禁 16**，不新开第 17 条。
 
+**准入按上游原文，不自加判据。** 准入只用上游那一句——代码、测试与现行文档解释不了的持久决策理由——本仓不再自加判据。同步补回两条此前遗漏的原文：**为了让 note 跟上已交付的事实而编辑它，是被要求而非被禁止**；以及 **feature 被移除时的负向证明**——功能必须从生产代码、配置、schema、持久或线缆格式、迁移与兼容行为里全部消失，且无现行文档称其可用、无测试把它当作受支持行为，才能被移除 note 吸收，部分取代不算。
+
+**本次修正。** 采纳时把本仓旧有的「留存四判据」一并留在了准入节，与「整体照搬」的声明不符：它回答的是「这份文档长得像不像记录」，任何作者都能满足，拦不住任何东西。判据已退场，现行规则见 [`notes/README.md`](../../../notes/README.md) § 何时写一条 note。
+
 **正文引用可核验。** 门禁 16 另查 `implemented/` 正文的两件事：反引号里的仓内路径与相对链接必须解析；不得指向 `_backlog/`、`notes/proposed/` 与 `notes/archived/{class}/`——这三层都会移动，指过去就是死指针。这是「与交付保持一致」义务里唯一能机械判的那一半：此前 `docs/` 有门禁 13，而 note 正文不在任何门禁的作用域里，所以它只能靠人记得。
 
 **归档冻结。** `archived/{class}/` 只允许「移动 + 插入 `Archived: YYYY-MM-DD`」这一种变更；`notes/archived/manifest.json` 逐文件 `sha256` 只追加，[`checks/verify/seal-notes-archive.mjs`](../../../checks/verify/seal-notes-archive.mjs)（`pnpm verify-notes-archive --write`）先证明既有封条仍然匹配再追加新哈希，门禁 16 用只读路径复核。归档 note 的出链永不检查、永不修复。封条防的是误改而非蓄意伪造：清单与内容同仓，两者被协调改写时只有 git 历史能发现——这条边界写在 [`notes/archived/AGENTS.md`](../../../notes/archived/AGENTS.md)。
@@ -46,6 +50,8 @@ Status: implemented
 **只约束新 note，存量暂不动**——否决。存量正是问题的载体：那篇写着 `<1,000` 的活 note 会继续被当作权威，而它已经错了 2.2 倍。迁移成本一次性，漂移成本是持续的。
 
 **保留 note 里的验收流水作为「证据」**——否决。证据属于会随时间被重跑的车道（`_backlog` 收口卡、`docs/testing.md`、CI），note 属于不会被重跑的理由。把两者混在一处，就是让理由被过期数字淹没。
+
+**把本仓自创的「留存四判据」留在准入节（标注为本地读法）**——否决。它测的是文档形状，作者单方面就能满足，因此拦不住任何东西；而它一旦被引用（当时已扩散到五处）就变成事实上的合同，比标准活得更久。本地判据不是不能有，但必须写明谁的决定、在哪篇 note。
 
 **用门禁禁止 note 正文里的数字**——否决。判据本身是对的（会随一次重跑失效的东西都不是 note），但它只能靠正则逼近中文散文：`Day-0 行为` 会被读成「0 行」，而 `1,000 行以内` 这种真正会腐烂的旧预算反而漏掉；更糟的是同句里出现任意一个路径就能静默通过。一个既会误报又能被一行无关链接绕过的门禁，只会训练出「加个路径让它闭嘴」。数字禁令留在判据侧——[`notes/README.md`](../../../notes/README.md) 的「什么不算 note」与 [`implemented/AGENTS.md`](../../../notes/implemented/AGENTS.md) 的「不属于这里的内容」，靠评审而不是红灯。
 

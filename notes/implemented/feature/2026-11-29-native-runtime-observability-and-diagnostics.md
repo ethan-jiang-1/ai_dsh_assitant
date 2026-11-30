@@ -4,7 +4,7 @@ Status: implemented
 
 ## Problem
 
-`dsh-smart-assistant` 在 V3 演进为「前台唯一主理人 + 后台异步隔离幕僚室」后，运行态控制面包含 `AsyncDispatchCoordinator`、动态 `confidentialRead` Lite-IFC、来源分轨活记忆、`DeskInboxWatcher` 与主理人默认 `reasoningEffort: 'low'` 覆写。此前存在两处系统性可观测盲区：
+`dsh-smart-assistant` 在 V3 演进为「前台唯一主理人 + 后台异步隔离幕僚室」后，运行态控制面包含 `CabinetRosterService` 的派单协调、动态 `confidentialRead` Lite-IFC、来源分轨活记忆、`DeskInboxWatcher` 与主理人默认 `reasoningEffort: 'low'` 覆写。此前存在两处系统性可观测盲区：
 
 1. **Cordis `WARN(2)` 黑洞**——上游 logger 按 `targetLevel < level` 过滤，内建 `ctx.logger.buffer` 默认 `INFO(1)`，而 `app-boot` 的 `levels: { default: 2 }` exporter 在 `boot()` 结束时就被 dispose；结果是全仓 11 处 `ctx.logger.warn(...)` 在运行期全部静默丢失，也没有轮转落盘；
 2. **跨席异步现场难以还原**——事后复盘一次多席派单、审批阻塞、提示头漂移或记忆误写仍要靠手写一次性脚本解包，且缺少与原生 Session Inspector / `/export` 对齐的统一因果时间线。
@@ -41,7 +41,7 @@ Status: implemented
 
 **v4 的 `request/header` 与 `system/message` 契约。** `reasoningEffort` 在 `request/header` 的 `data.header.config.reasoningEffort`（`EpochHeader.system` 已退役），渲染后的系统提示落在独立事件 `system/message` 的 `data.message.content`；重启后的 `request/header` 带 `reason: 'resume'`，不应判为 `b8-header-drift`。
 
-**长驻根会话的反模式必须按当轮判定。** 主理人是长期单根会话，第 1 轮往往只是寒暄或 Hero 起手胶囊；`l0-overwrite-or-effort-miss` 若跨轮复用 `firstHumanText`，会对后续正式交付产生系统性误报。按每轮的人类输入（`currentTurnHumanText` / `currentTurnSawFileInput`）判定。
+**长驻根会话的反模式必须按当轮判定。** 主理人是长期单根会话，第 1 轮往往只是寒暄或 Hero 起手胶囊；`l0-overwrite-or-effort-miss` 若跨轮复用上一轮的人类输入，会对后续正式交付产生系统性误报。按每轮的人类输入（`currentTurnHumanText` / `currentTurnSawFileInput`）判定。
 
 ## Testing
 

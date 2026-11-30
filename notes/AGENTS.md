@@ -1,6 +1,6 @@
 # AGENTS.md —— Agent Notes 收件与写入
 
-Agent Note 是**代理写的 RFC**：持久的提案与决定记录，保存理由、备选、后果与验证义务。遵守 [`README.md`](README.md) 的格式与类目规则；本文件拥有 `notes/` 的**收件、写入时机与验证对账**。
+Agent Note **实际上就是代理写的 RFC**：持久的提案与决定记录，保存理由、备选、后果与**必须验证什么**——最后一项通常落在 `## Testing`。遵守 [`README.md`](README.md) 的格式与类目规则；本文件拥有 `notes/` 的**收件、写入时机与验证对账**。
 
 [`archived/`](archived/AGENTS.md) 下的文件是冻结的历史快照：绝不编辑，也绝不当作现行权威。
 
@@ -12,7 +12,7 @@ Agent Note 是**代理写的 RFC**：持久的提案与决定记录，保存理�
 
 只从 `_backlog` 的 `待落地` issue 卡或 `修复落地` bug 卡进来；卡上 `去向` 已选（值见 [`_backlog/AGENTS.md`](../_backlog/AGENTS.md)）。`待落地` 不写 note；issue 卡没有 `待落地` 不在这里写 note；bug 卡在 `修复落地` 出口按去向处理。
 
-**默认是 `none`，note 是例外。** 出口先答「现有 note 是否已经拥有这个决定」：拥有就只链过去，部分重叠就就地更新那篇，都没有才过 [`README.md`](README.md) 的四判据。`bug-fix` 尤其如此——缺陷的 why 住卡的根因与复现测试，只有修复暴露了持久权衡才写 note。零 note 是一次合法且常见的收尾。
+**默认是 `none`，note 是例外。** 出口先答「现有 note 是否已经拥有这个决定」：拥有就只链过去，部分重叠就就地更新那篇，都没有才回到准入判据（[`README.md`](README.md) § 何时写一条 note 的那一句）。`bug-fix` 尤其如此——缺陷的 why 住卡的根因与复现测试，只有修复暴露了持久权衡才写 note。零 note 是一次合法且常见的收尾。
 
 ## 按去向做
 

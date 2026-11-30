@@ -57,7 +57,7 @@ research: 调研中 → 已定性
 
 `去向` 在结论确定时写：issue 的 `待落地` 或 `推敲中 → 已结` 同一次改动，bug 的 `修复落地` 出口；值 = `implemented | proposed | rejected | deferred | none`。它决定结论住哪，不是授权。写入时机与对账见 [`notes/AGENTS.md`](../notes/AGENTS.md)：
 
-**默认 `none`。** note 是例外，不是收尾动作。出口先答一句「现有 note 是否已经拥有这个决定」：拥有就只链过去；部分重叠就就地更新那篇；都没有，才轮到 [`notes/README.md`](../notes/README.md) § 何时写一条 note 的四判据。
+**默认 `none`。** note 是例外，不是收尾动作。出口先答一句「现有 note 是否已经拥有这个决定」：拥有就只链过去；部分重叠就就地更新那篇；都没有，才回到 [`notes/README.md`](../notes/README.md) § 何时写一条 note 的准入判据。
 
 - `implemented` → 结论进 note；`proposed` → 进 proposed 卡（**卡关闭 ≠ 批准**，毕业才写 implemented）；`rejected` → 仅防复犯价值；`deferred` → trigger/owner；`none` → 只链已有载体。
 - **bug 卡默认 `none`。** 缺陷的 why 住卡的 `## 根因` 与复现测试；只有修复暴露了一条会重复踩的持久权衡，才写 `bug-fix` note。

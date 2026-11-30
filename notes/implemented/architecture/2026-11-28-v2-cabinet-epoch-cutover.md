@@ -13,7 +13,7 @@ V1 围绕三块重资产演化到约 13.6 万行代码、测试与过程文档�
 
 ## Decision
 
-**路线 B · 同仓硬切代。** 原地抢救并去耦可复用的确定性核（`SafeBoundaryFs`、`DeliverableReader`、算术/引用/备忘录核验、`SourceLinkedReader`、`MarkdownSafe` 与高管方法论技能），一次性移除错配的第三方底座、工单运行时、自绘外壳、旧测试快照与历史过程文档，把 V1 门禁瘦身为精兵门禁（清单以 [`docs/policy.md`](../../../docs/policy.md) 为唯一真源）。旧纪元以附注 Tag 封存，不另开仓库。
+**路线 B · 同仓硬切代。** 原地抢救并去耦可复用的确定性核（`SafeBoundaryFs`、`readDeliverableBundle` 的交付物读取、算术/引用/备忘录核验、`SourceLinkedReader`、`MarkdownSafe` 与高管方法论技能），一次性移除错配的第三方底座、工单运行时、自绘外壳、旧测试快照与历史过程文档，把 V1 门禁瘦身为精兵门禁（清单以 [`docs/policy.md`](../../../docs/policy.md) 为唯一真源）。旧纪元以附注 Tag 封存，不另开仓库。
 
 **Q1 · 物理分层与发包自闭。** 内部零 `@deepseek-ai/*` 依赖纯核 [`packages/cabinet-core/`](../../../packages/cabinet-core/package.json)（`private: true`，含 `safety/` · `roster/` · `brain/` · `ifc/` · `verify/`），外层分发包名保持 [`packages/dsh-smart-assistant/`](../../../packages/dsh-smart-assistant/package.json)，构建期由 `tsdown` 把纯核 JS 与 `.d.ts` 完整内联进 `lib/`，浏览器端打出 classic-script IIFE。`pnpm typecheck` 走纯 `--noEmit`，绝不污染 `lib/`。
 

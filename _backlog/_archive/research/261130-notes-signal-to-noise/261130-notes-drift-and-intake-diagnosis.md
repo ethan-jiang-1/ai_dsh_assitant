@@ -80,10 +80,10 @@ grep -rhoE '`(packages|docs|notes|_backlog|vendor|tests|checks|tools|probes|\.ag
 
 | 片 | 动作 | 卡 |
 |---|---|---|
-| M1 现态引用 | `implemented/` 正文的仓内路径与相对链接必须解析；不得指向 `_backlog/`、`proposed/`、`archived/{class}/`（折进门禁 16） | 已落地，见 [`261130-notes-live-reference-gate.md`](../../_archive/settled_issues/261130-notes-live-reference-gate.md) |
-| M2 准入 | 去向默认 `none`；写 note 前必答「现有 note 是否已拥有该决定」；bug 卡默认不写 note | [`261130-note-intake-owner-first.md`](../../issues/261130-note-intake-owner-first.md) |
-| M3 存量 | 11 篇按纪元切分的 note 按「一条决定」重切：合并、拆分或删除 | [`261130-notes-signal-to-noise-remediation.md`](../../issues/261130-notes-signal-to-noise-remediation.md) |
-| M4 遗忘 | 给四分法一个执行者：阶段收口的体检、触发器有真家、删除有触发条件（已落地） | [`261130-notes-forgetting-cadence.md`](../../_archive/settled_issues/261130-notes-forgetting-cadence.md) |
+| M1 现态引用 | `implemented/` 正文的仓内路径与相对链接必须解析；不得指向 `_backlog/`、`proposed/`、`archived/{class}/`（折进门禁 16） | 已落地，见 [`261130-notes-live-reference-gate.md`](../../settled_issues/261130-notes-live-reference-gate.md) |
+| M2 准入 | 去向默认 `none`；写 note 前必答「现有 note 是否已拥有该决定」；bug 卡默认不写 note | [`261130-note-intake-owner-first.md`](../../settled_issues/261130-note-intake-owner-first.md) |
+| M3 存量 | 11 篇按纪元切分的 note 按「一条决定」重切：合并、拆分或删除 | [`261130-notes-signal-to-noise-remediation.md`](../../settled_issues/261130-notes-signal-to-noise-remediation.md) |
+| M4 遗忘 | 给四分法一个执行者：阶段收口的体检、触发器有真家、删除有触发条件（已落地） | [`261130-notes-forgetting-cadence.md`](../../settled_issues/261130-notes-forgetting-cadence.md) |
 
 ## 被否决的路线
 

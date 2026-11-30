@@ -1,4 +1,4 @@
-# Agent Note: V3 体验架构——前台唯一私人主理人、异步并行回流与后台隔离幕僚室
+# Agent Note: 前台唯一私人主理人、非阻塞回流与懒创建的隔离幕僚室
 
 Status: implemented
 
@@ -16,7 +16,7 @@ V2 确立了零耦合纯核、三档物理隔离与极薄原生客户端，但�
 
 **两层渐进显露与无菌工作台。** 声明式 `SeatSpec.primary` + `resolvePrimarySeat`：没有 `primary` 的 V2 旧 `cabinet.yaml` 回退首个 `canDispatch` 席，`cloneSeatSafe` 强制剥离 `primary`。Day-0 由 `maybeFocusPrimaryOnDay0` 直接聚焦主理人对话，左栏只置顶 `primary`，其余专席经 `ensureSeatSession` 按需懒创建；顶栏 `conversation.session.header.utilities` 挂 `幕僚室 · N 专席`，1v1 专席显示 `← 返回私人主理人`。干净工作台落 `.cabinet-desk` 边界标记，三档预设声明 `projectRootMarkers: ['.cabinet-desk', '.git']` 且 `skill-filesystem` 设 `includeDefaultRoots: false`。
 
-**非阻塞异步接单、并行/FIFO 与安全回流。** `cabinet_ask` 默认 `wait: false`（毫秒级返单）；跨席真并行，同席走原生 `targetAgent.followup()` 严格 FIFO，仅当目标处于真实人类 1v1 会话或待审批状态时才拒收 `busy_with_user`。`AsyncDispatchCoordinator` 监听 `'session/event'` 追踪 `dispatchId`，处理 `waiting_approval` 即时提醒与污点同步，1.5s 合并窗后经 `sessionController.resolveAgent` + `primaryAgent.followup()`（`cabinet-dispatch-result`，`form: 'notice'`，绝不用 `inject()`）回流，并以 `maxConsecutiveWakes = 3` 熔断防循环；`dispatches.json` 在进程重启时把未完任务标为 `interrupted`。
+**非阻塞异步接单、并行/FIFO 与安全回流。** `cabinet_ask` 默认 `wait: false`（毫秒级返单）；跨席真并行，同席走原生 `targetAgent.followup()` 严格 FIFO，仅当目标处于真实人类 1v1 会话或待审批状态时才拒收 `busy_with_user`。`CabinetRosterService`（`roster-bridge.ts`）监听 `'session/event'` 追踪 `dispatchId`，处理 `waiting_approval` 即时提醒与污点同步，1.5s 合并窗后经 `sessionController.resolveAgent` + `primaryAgent.followup()`（`cabinet-dispatch-result`，`form: 'notice'`，绝不用 `inject()`）回流，并以 `maxConsecutiveWakes = 3` 熔断防循环；`dispatches.json` 在进程重启时把未完任务标为 `interrupted`。
 
 **动态 `confidentialRead` Lite-IFC。** 读 `shared/confidential/`、任何显式授权私有目录，或收到 `cabinet-sealed` 席 `cabinet_ask` 结果时置位 `confidentialRead`；未触密且无附件/敏感载荷的纯公网查询直接放行并记 `allowed-clean-query`。一旦触密，外发公网 100% 触发原生 SHA-256 审批卡（规则所有权在 [`docs/contracts/security.md`](../../../docs/contracts/security.md)）。
 
@@ -38,7 +38,7 @@ V2 确立了零耦合纯核、三档物理隔离与极薄原生客户端，但�
 
 ## Consequences
 
-主理人成为唯一的日常入口，后台专席变成可懒创建、可直连、可忽略的存在；异步接单把「一句话交办」的时间成本降到毫秒级，代价是引入 `AsyncDispatchCoordinator` 这一层协调状态、合并窗与熔断，以及 `dispatches.json` 的重启恢复语义。动态 IFC 让安全检查只在真的触密时出现，代价是污点状态的正确性必须由事件流支撑，不能靠单点判断。
+主理人成为唯一的日常入口，后台专席变成可懒创建、可直连、可忽略的存在；异步接单把「一句话交办」的时间成本降到毫秒级，代价是引入 `CabinetRosterService` 里的派单协调状态、合并窗与熔断，以及 `dispatches.json` 的重启恢复语义。动态 IFC 让安全检查只在真的触密时出现，代价是污点状态的正确性必须由事件流支撑，不能靠单点判断。
 
 ## Negative knowledge
 

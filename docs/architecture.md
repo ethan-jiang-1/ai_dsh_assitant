@@ -9,7 +9,7 @@ packages/
 ├── cabinet-core/                  # private: true；0 @deepseek-ai/* 依赖；0 示范席位硬编码
 │   └── src/
 │       ├── safety/                # SafeBoundaryFs、branded paths、严格 JSON/YAML 解析、原子写
-│       ├── verify/                # DeliverableReader（:L14-L16）、算术/引用/备忘录核验、脏源追踪与只读文档提取
+│       ├── verify/                # 交付物读取（readDeliverableBundle / readDeliverableFile）、算术/引用/备忘录核验、脏源追踪与只读文档提取
 │       ├── roster/                # 声明式名册与 primary 解析、乐观锁原子写、安全克隆、路径校验、6 步轮转、matters.json（独立专事与 specialistChildren）、结构化 dispatches.json（steps[]/matterId/executionMode/childSessionId）与 routines.json
 │       ├── brain/                 # 幂等种子（.cabinet-desk）、文件脑、中文 2-gram 召回、200 行守卫、来源分轨记忆提案与无工具巩固
 │       └── ifc/                   # 纯同步 checkHardGuard、动态 confidentialRead + 载荷检测 IFC、单事项污点隔离、5 条件 WriteApprover、侧文件审计与离线 cabinet_calc

@@ -38,9 +38,8 @@ the decision's nouns, read the hits, then:
 - **owned** → `去向：none`, link the owner, and say which claim it settles. This is the common case.
 - **partly owned** → update that note in place and record `去向：none`: the update is the delivery, not
   a second note.
-- **not owned**, and all four retention tests in
-  [`notes/README.md`](../../notes/README.md) § 何时写一条 note hold → `implemented` (shipped) or
-  `proposed` (planned).
+- **not owned**, and the admission test in [`notes/README.md`](../../notes/README.md) § When to
+  write one holds → `implemented` (shipped) or `proposed` (planned).
 
 Bug cards start at `none`. A defect's why lives in the card's root cause and the regression test; a
 `bug-fix` note is written only when the repair exposed a persistent trade-off a future change would

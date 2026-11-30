@@ -14,7 +14,7 @@ Status: implemented
 
 - **已拥有** → 只链过去，写 `none`；
 - **部分重叠** → 就地更新那篇，写 `none`——更新本身就是交付；
-- **都没有** → 才轮到留存四判据，过则 `implemented` / `proposed`。
+- **都没有** → 才回到准入判据（`notes/README.md` § 何时写一条 note 的那一句），过则 `implemented` / `proposed`。
 
 **`bug-fix` 是例外中的例外。** 缺陷的 why 住卡的根因与复现测试；只有修复暴露了一条会让未来改动反复重吵的持久权衡，才写 `bug-fix` note。零 note 是一次合法且常见的收尾。
 
