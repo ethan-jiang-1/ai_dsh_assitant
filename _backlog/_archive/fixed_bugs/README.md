@@ -23,3 +23,4 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-091](BUG-091-ambient-dock-action-error-silent-in-chat-view.md) | 主对话视图操作 Ambient Dock 失败时静默吞错、对话界面零报错反馈 | 2026-11-29 |
 | [BUG-092](BUG-092-seat-direct-open-double-click-race.md) | 幕僚室「1v1 直连」按钮缺少同步重入锁，双击并发发出两次 `/api/cabinet.seat-direct` | 2026-11-29 |
 | [BUG-093](BUG-093-ambient-dock-overflow-squeezes-stats-and-hides-counts.md) | Ambient Dock 长文本同现 + 右栏分栏挤扁原生统计条且隐藏多项 Inbox/记忆提案待办计数 | 2026-11-29 |
+| [BUG-094](BUG-094-cdp-journey-j1-composer-drift.md) | `pnpm cdp:journeys` J1 超时：探针 `submitComposerPrompt()` 单发假设撞上 Lexical 视图切换竞态，改为可验证重试循环（焦点核对 / 落字校验 / 按钮可用性 / 草稿释放）并翻 CI 为阻塞门 | 2026-11-30 |

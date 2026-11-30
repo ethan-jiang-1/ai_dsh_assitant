@@ -578,27 +578,38 @@ export async function launchFrozenCdpPage({
   }
 
   /**
-   * Focus a matching selector with real pointer events (required for Lexical contenteditable
-   * selection activation), insert text via CDP `Input.insertText`, and press Enter.
+   * Submit one prompt through the composer, verifying every step instead of assuming it worked.
+   *
+   * The native composer is a Lexical contenteditable whose send button stays disabled until the editor
+   * state updates, and focusing it right after a view transition can race the transition. A single
+   * `Input.insertText` + click therefore succeeds or silently no-ops depending on timing (BUG-094).
+   * This helper retries the whole focus → insert → verify → submit cycle and fails loud instead of
+   * leaving a journey waiting 20s for a card that will never appear.
    * @param {string} selector
    * @param {string} text
    */
   const submitComposerPrompt = async (selector, text) => {
     await waitFor(`return Boolean(document.querySelector(${JSON.stringify(selector)}))`, `composer ${selector}`)
-    const rect = await evaluate(`(() => {
-      const el = document.querySelector(${JSON.stringify(selector)})
-      if (!el) throw new Error('composer not found')
-      el.scrollIntoView({ block: 'center', inline: 'center' })
-      const r = el.getBoundingClientRect()
-      return { x: Math.round(r.left + Math.max(8, r.width / 2)), y: Math.round(r.top + Math.max(8, r.height / 2)) }
-    })()`, false)
-    const pt = /** @type {{ x: number, y: number }} */ (rect)
-    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 1 })
-    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', clickCount: 1 })
-    await delay(120)
-    await evaluate(`(() => {
-      const el = document.querySelector(${JSON.stringify(selector)})
-      if (el) {
+    const deadline = Date.now() + 8_000
+    let lastDiagnostic = 'no attempt recorded'
+    while (Date.now() < deadline) {
+      const rect = await evaluate(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)})
+        if (!el) return null
+        el.scrollIntoView({ block: 'center', inline: 'center' })
+        const r = el.getBoundingClientRect()
+        return { x: Math.round(r.left + Math.max(8, r.width / 2)), y: Math.round(r.top + Math.max(8, r.height / 2)) }
+      })()`, false)
+      if (rect === null) { await delay(120); continue }
+      const pt = /** @type {{ x: number, y: number }} */ (rect)
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 1 })
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', clickCount: 1 })
+      await delay(140)
+
+      // Focus through the DOM as well: a lost pointer focus is the failure this retry exists for.
+      await evaluate(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)})
+        if (!el) return false
         el.focus()
         const sel = window.getSelection()
         if (sel) {
@@ -608,24 +619,76 @@ export async function launchFrozenCdpPage({
           sel.removeAllRanges()
           sel.addRange(range)
         }
-      }
-      return document.activeElement === el
-    })()`, false)
-    await delay(100)
-    await send('Input.insertText', { text })
-    await delay(180)
-    const sendClicked = await evaluate(`(() => {
-      const btn = document.querySelector('button[aria-label="发送消息"], button[aria-label="Send message"], button[aria-label="排队发送"], button[aria-label="Send"]')
-      if (btn && !btn.disabled) {
-        btn.click()
+        return document.activeElement === el
+      })()`, false)
+      await delay(120)
+
+      // Clear any residue, then insert. `Input.insertText` is the primary path; execCommand is the
+      // fallback for an editor that dropped the synthesized composition event.
+      await evaluate(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)})
+        if (!el) return false
+        el.focus()
+        document.execCommand('selectAll', false)
+        document.execCommand('delete', false)
         return true
+      })()`, false)
+      await send('Input.insertText', { text })
+      await delay(220)
+
+      const landed = await evaluate(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)})
+        const want = ${JSON.stringify(text)}
+        const got = (el && el.innerText) || ''
+        if (got.includes(want)) return { ok: true, via: 'insertText' }
+        el && el.focus()
+        return { ok: false, got: got.slice(0, 80) }
+      })()`, false)
+      if (landed.ok !== true && landed.via === undefined) {
+        await evaluate(`(() => {
+          const el = document.querySelector(${JSON.stringify(selector)})
+          if (!el) return false
+          el.focus()
+          document.execCommand('insertText', false, ${JSON.stringify(text)})
+          return true
+        })()`, false)
+        await delay(220)
       }
-      return false
-    })()`, false)
-    if (!sendClicked) {
-      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', text: '\\r', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 })
-      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 })
+
+      const state = await evaluate(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)})
+        const got = (el && el.innerText) || ''
+        const btn = document.querySelector('button[aria-label="发送消息"], button[aria-label="Send message"], button[aria-label="排队发送"], button[aria-label="Send"]')
+        return { hasText: got.includes(${JSON.stringify(text)}), canSend: Boolean(btn && !btn.disabled) }
+      })()`, false)
+      lastDiagnostic = JSON.stringify(state)
+      if (state.hasText !== true) { await delay(200); continue }
+
+      if (state.canSend === true) {
+        await evaluate(`(() => {
+          const btn = document.querySelector('button[aria-label="发送消息"], button[aria-label="Send message"], button[aria-label="排队发送"], button[aria-label="Send"]')
+          if (btn && !btn.disabled) { btn.click(); return true }
+          return false
+        })()`, false)
+      } else {
+        await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', text: '\r', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 })
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', text: '\r', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 })
+      }
+      await delay(450)
+
+      // Accepted means the composer released the draft; anything else retries the whole cycle.
+      const cleared = await evaluate(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)})
+        const got = (el && el.innerText) || ''
+        return { cleared: !got.includes(${JSON.stringify(text)}) }
+      })()`, false)
+      if (cleared.cleared === true) {
+        if (process.env.DSH_PROBE_DEBUG === '1') console.error(`PROBE-DEBUG submit ok: ${text.slice(0, 24)}`)
+        return
+      }
+      await delay(200)
     }
+    throw new Error(`composer submit never took for ${selector} (last state ${lastDiagnostic})`)
   }
 
   try {

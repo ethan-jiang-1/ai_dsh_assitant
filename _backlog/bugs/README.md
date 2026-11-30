@@ -45,7 +45,6 @@ frontmatter `status` 是当前阶段的唯一家；状态行镜像它（`状态�
 
 | Bug | 标题 | 严重级 | 发现 |
 |---|---|---|---|
-| [BUG-094](BUG-094-cdp-journey-j1-composer-drift.md) | `pnpm cdp:journeys` J1 在客户端重构后超时——冻结旅程与当前 UI 漂移 | P1 | 2026-11-30 |
 
 ## frontmatter
 

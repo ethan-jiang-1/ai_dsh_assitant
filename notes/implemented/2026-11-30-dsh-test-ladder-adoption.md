@@ -47,5 +47,5 @@
 
 - `pnpm typecheck` 0 错；`pnpm test`（checks 45 / spec 115 / e2e 1）；`pnpm verify` 17/17；`git -C vendor/dsh status --porcelain` 空。
 - 负控逐一记在收口卡 `## 切片台账`：门禁 2 红、`verify:tools` 清理 no-op 红、改一字 prompt 红、无 patch 组合无服务无工具。
-- **诚实记红的**：`pnpm cdp:journeys` 在本机红（J1 等卡片超时，主会话只有 `session/title`），查证为 `9a07e21` 客户端重构后的**既存漂移**（本分支零改动 `src/client`、`probes/cdp`），已开缺陷卡 `BUG-094`（P1）；因此 CI 只把它接成观察性 gate，关闭 BUG-094 的同一次改动里才翻成阻塞。
+- **`cdp:journeys` 的既存红已修**：J1 超时的根因是探针 `submitComposerPrompt()` 的单发假设——原生 composer 是 Lexical contenteditable，焦点在视图切换中可能丢失、发送按钮随编辑器 state 才可用，旧助手一次点击 + 一次 `insertText` + 一次提交，任何竞态都会静默 no-op 再空等卡片。改为可验证重试循环（核对焦点 → 落字校验 + `execCommand` 兜底 → 只在按钮可用时点击 → 核对草稿已释放），并在预算耗尽时抛 `composer submit never took …`。连跑两次 5/5 全绿、负控见红后，CI 的观察性 gate 已翻成**阻塞门**（缺陷卡 `BUG-094` 归档 `已修`）。
 - `tests/live` 因无 `DEEPSEEK_API_KEY` 自跳，如实记 SKIP 而非通过；`pnpm eval -- --mode live` 沿用「缺 Key 记 BLOCKED」。
