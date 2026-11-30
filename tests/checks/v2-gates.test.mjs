@@ -420,7 +420,7 @@ describe('V2 Group C–D gates (9–16): safety, self-containment & docs', () =>
   })
 })
 
-describe('Gate 16 (Agent Notes): tree, format and frozen archive', () => {
+describe('Gate 16 (Agent Notes): tree, format, body references and frozen archive', () => {
   /** A fresh `notes/` root registered for cleanup. */
   const freshNotesRoot = () => {
     const root = mkdtempSync(join(tmpdir(), 'agent-notes-'))
