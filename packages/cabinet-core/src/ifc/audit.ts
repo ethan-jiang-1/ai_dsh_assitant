@@ -13,7 +13,13 @@ export const IFC_AUDIT_REL_PATH = 'audit/ifc-approvals.jsonl'
 
 export interface IfcAuditEntry {
   readonly timestamp: string
-  readonly kind: 'hard-deny' | 'ifc-transfer' | 'write-auto-approved' | 'write-budget-ask' | 'memory-conflict'
+  readonly kind:
+    | 'hard-deny'
+    | 'ifc-transfer'
+    | 'write-auto-approved'
+    | 'write-budget-ask'
+    | 'write-budget-overflow-allowed'
+    | 'memory-conflict'
   readonly seatId: string
   readonly sessionId: string
   readonly toolName: string

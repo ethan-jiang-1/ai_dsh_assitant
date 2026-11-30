@@ -32,6 +32,7 @@ import {
   EXTERNAL_SEND_UNKNOWN_GUIDANCE,
   RevisionConflictError,
   appendDispatchStep,
+  DISPATCH_RESULT_SOURCE_KIND,
   ensureDeskBoundaryMarker,
   executeDeskRelocation,
   executeSeatRotation,
@@ -43,6 +44,7 @@ import {
   saveDispatchRecords,
   saveRoutines,
   toRoutineSchedulePayload,
+  TURN_INITIATING_SOURCE_KINDS,
   validateDeskDir,
   wrapUntrustedExternalContent,
   type CabinetPresetId,
@@ -87,13 +89,19 @@ interface PendingSettlement {
   readonly record: DispatchRecord
   readonly reply: string
   readonly preset?: CabinetPresetId
+  /** Settled approval verdict for a queued waiting notice that resumed before flushing (BUG-099/106). */
+  readonly decisionOutcome?: 'approved' | 'rejected' | 'answered'
 }
 
 const DEFAULT_WAIT_TIMEOUT_MS = 90_000
 const RELOCATE_CONSOLIDATE_TIMEOUT_MS = 8_000
 const DEFAULT_COALESCE_WINDOW_MS = 1_500
 const DEFAULT_MAX_CONSECUTIVE_WAKES = 3
-const TURN_INITIATING_SOURCES = new Set(['user', 'cabinet-consult', 'cabinet-dispatch-result', 'schedule'])
+const TURN_INITIATING_SOURCES = new Set(TURN_INITIATING_SOURCE_KINDS)
+/** Timeline step for an interactive approval verdict that landed on a waiting dispatch (BUG-099). */
+const APPROVAL_REJECTED_STEP = '审批被拒，按拒绝继续'
+/** Timeline step for an auto-rejected ask on a no-approval (delegated subagent) dispatch (BUG-095). */
+const NEVER_APPROVAL_REJECTED_STEP = '审批被拒，按拒绝继续（该席位无审批通道）'
 
 function nowIso(): string {
   return new Date().toISOString()
@@ -165,6 +173,8 @@ export class CabinetRosterService extends Service {
   private readonly pendingSettlements = new Map<string, PendingSettlement[]>()
   private readonly coalesceTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly consecutiveWakes = new Map<string, number>()
+  /** Dispatches whose waiting notice already woke the caller once (per dispatch lifetime, BUG-106). */
+  private readonly waitingNoticeSent = new Set<string>()
 
   private reconcileInFlight: Promise<void> | undefined
   private relocateInFlight: Promise<readonly SeatRotationOutcome[]> | undefined
@@ -202,7 +212,7 @@ export class CabinetRosterService extends Service {
       if (event.type === 'user/message') {
         const sourceKind = event.data.source.kind
         // Only track turn-initiating message sources; ignore injected context snapshots
-        // (`runtime-context`, `skill-catalog`, `time-context`, `agent-instructions`, `cabinet-memory-notice`).
+        // (`runtime-context`, `skill-catalog`, `time-context`, `agent-instructions`, `系统通知`).
         if (TURN_INITIATING_SOURCES.has(sourceKind)) {
           this.activeTurnSource.set(sid, sourceKind)
         }
@@ -250,8 +260,10 @@ export class CabinetRosterService extends Service {
       }
 
       if (event.type === 'approval/decided') {
+        const rawOutcome = String(event.data.outcome)
+        const outcome: 'approved' | 'rejected' = rawOutcome === 'allowed-once' ? 'approved' : 'rejected'
         this.pendingInteractions.get(sid)?.delete(`approval:${String(event.data.id)}`)
-        this.maybeResumeRunningAfterInteraction(sid)
+        this.handleApprovalDecided(sid, outcome)
         return
       }
 
@@ -267,7 +279,7 @@ export class CabinetRosterService extends Service {
       if (event.type === 'tool/result') {
         const callId = String(event.data.message.toolCallId)
         this.pendingInteractions.get(sid)?.delete(`question:${callId}`)
-        this.maybeResumeRunningAfterInteraction(sid)
+        this.maybeResumeRunningAfterInteraction(sid, 'answered')
         return
       }
 
@@ -352,6 +364,7 @@ export class CabinetRosterService extends Service {
     this.dispatches.delete(dispatchId)
     this.asyncDispatchIds.delete(dispatchId)
     this.latestReplyByDispatch.delete(dispatchId)
+    this.waitingNoticeSent.delete(dispatchId)
     this.persistDispatches()
     return true
   }
@@ -447,6 +460,11 @@ export class CabinetRosterService extends Service {
     })
   }
 
+  /** Delegated subagent dispatches can never receive a human approval (upstream pins `approvalPolicy: 'never'`). */
+  private isNeverApprovalDispatch(record: DispatchRecord): boolean {
+    return record.executionMode === 'subagent'
+  }
+
   private handleAsyncWaitingApproval(sessionId: string, reason: string): void {
     const dispatchId = this.activeDispatchBySession.get(sessionId)
     if (dispatchId === undefined) return
@@ -454,6 +472,26 @@ export class CabinetRosterService extends Service {
     if (!isTracked) return
     const existing = this.dispatches.get(dispatchId)
     if (existing === undefined || existing.status === 'waiting_approval') return
+    // BUG-095: delegated subagents are hard-pinned `approvalPolicy: 'never'` upstream, so an
+    // `approval/asked` auto-rejects within milliseconds and NO human can ever approve it.
+    // Escalating to `waiting_approval` would broadcast a fake "go click approve" errand to the
+    // principal. Genuine human interactions (`ask_user_question`) still escalate — the
+    // principal CAN answer those in the split pane.
+    if (this.isNeverApprovalDispatch(existing) && reason.startsWith('approval_asked:')) {
+      recordCabinetTrace(this.liveSessionOf(sessionId), 'plugin:cabinet/dispatch', {
+        phase: 'approval_auto_rejection_expected',
+        dispatchId,
+        fromSeatId: existing.fromSeatId,
+        toSeatId: existing.toSeatId,
+        toSessionId: sessionId,
+        mode: 'async',
+        reason,
+      }, { defer: true, logger: this.dispatchLog })
+      this.dispatchLog.info(
+        `dispatch ${dispatchId} (${existing.toSeatId}) approval ask will auto-reject (subagent approvalPolicy=never): ${reason}`,
+      )
+      return
+    }
     const updated: DispatchRecord = {
       ...existing,
       status: 'waiting_approval',
@@ -473,26 +511,80 @@ export class CabinetRosterService extends Service {
       reason,
     }, { defer: true, logger: this.dispatchLog })
     this.dispatchLog.warn(`dispatch ${dispatchId} (${existing.toSeatId}) waiting_approval: ${reason}`)
-    // Notify caller immediately (bypass coalesce delay) so user sees the pending specialist approval right away
-    this.enqueueSettlement(updated, '', true)
+    // Notify caller immediately (bypass coalesce delay) so user sees the pending specialist approval
+    // right away — but at most ONCE per dispatch lifetime: a second `approval/asked` on the same
+    // dispatch (e.g. write then edit) must not stack duplicate "go approve" errands (BUG-106).
+    if (!this.waitingNoticeSent.has(dispatchId)) {
+      this.enqueueSettlement(updated, '', true)
+    }
   }
 
-  private maybeResumeRunningAfterInteraction(sessionId: string): void {
+  /** Consume the `approval/decided` outcome: never-approval dispatches record the verdict silently (BUG-095/099). */
+  private handleApprovalDecided(sessionId: string, outcome: 'approved' | 'rejected'): void {
+    const dispatchId = this.activeDispatchBySession.get(sessionId)
+    if (dispatchId === undefined) return
+    const existing = this.dispatches.get(dispatchId)
+    if (existing === undefined) return
+    if (existing.status === 'waiting_approval') {
+      this.maybeResumeRunningAfterInteraction(sessionId, outcome)
+      return
+    }
+    if (outcome === 'rejected' && this.isNeverApprovalDispatch(existing)) {
+      // The ask auto-rejected upstream; coalesce identical consecutive verdicts onto ONE
+      // timeline step so a burst of denied writes does not spam the Handoff Rail (BUG-106).
+      const last = existing.steps?.[existing.steps.length - 1]
+      if (last?.label === NEVER_APPROVAL_REJECTED_STEP) return
+      const updated: DispatchRecord = {
+        ...existing,
+        steps: appendDispatchStep(existing, NEVER_APPROVAL_REJECTED_STEP, 'warn', nowIso()),
+      }
+      this.dispatches.set(dispatchId, updated)
+      this.persistDispatches()
+      this.syncMatterFromDispatch(updated)
+    }
+  }
+
+  private maybeResumeRunningAfterInteraction(
+    sessionId: string,
+    resolution: 'approved' | 'rejected' | 'answered',
+  ): void {
     const remaining = this.pendingInteractions.get(sessionId)
     if (remaining !== undefined && remaining.size > 0) return
     const dispatchId = this.activeDispatchBySession.get(sessionId)
     if (dispatchId === undefined) return
     const existing = this.dispatches.get(dispatchId)
-    if (existing !== undefined && existing.status === 'waiting_approval') {
-      const { reason: _cleared, ...rest } = existing
-      const resumed: DispatchRecord = {
-        ...rest,
-        status: 'running',
-        steps: appendDispatchStep(existing, '审批通过，继续执行', 'running', nowIso()),
-      }
-      this.dispatches.set(dispatchId, resumed)
-      this.persistDispatches()
-      this.syncMatterFromDispatch(resumed)
+    if (existing === undefined || existing.status !== 'waiting_approval') return
+    // BUG-099: the resume step must tell the truth about the verdict — the old copy was
+    // hardcoded to「审批通过，继续执行」even when the audit trail said `denied`.
+    const stepLabel = resolution === 'approved'
+      ? '审批通过，继续执行'
+      : resolution === 'rejected' ? APPROVAL_REJECTED_STEP : '问题已答复，继续执行'
+    const { reason: _cleared, ...rest } = existing
+    const resumed: DispatchRecord = {
+      ...rest,
+      status: 'running',
+      steps: appendDispatchStep(existing, stepLabel, 'running', nowIso()),
+    }
+    this.dispatches.set(dispatchId, resumed)
+    this.persistDispatches()
+    this.syncMatterFromDispatch(resumed)
+    // A queued waiting notice may still be inside the coalesce window: retarget it so the
+    // flushed text reflects the verdict instead of the stale "waiting" copy (BUG-106).
+    this.retargetQueuedSettlement(resumed, resolution === 'answered' ? 'answered' : resolution)
+  }
+
+  /** Retarget (at most) one queued settlement for `record.dispatchId` to the post-decision state. */
+  private retargetQueuedSettlement(record: DispatchRecord, decisionOutcome: 'approved' | 'rejected' | 'answered'): void {
+    for (const [fromSid, queue] of this.pendingSettlements) {
+      const idx = queue.findIndex(e => e.record.dispatchId === record.dispatchId)
+      if (idx === -1) continue
+      const entry = queue[idx]!
+      this.pendingSettlements.set(fromSid, queue.map((e, i) => (
+        i === idx
+          ? { record, reply: entry.reply, ...(entry.preset !== undefined ? { preset: entry.preset } : {}), decisionOutcome }
+          : e
+      )))
+      return
     }
   }
 
@@ -505,6 +597,7 @@ export class CabinetRosterService extends Service {
       this.activeDispatchBySession.delete(sessionId)
     }
     this.latestReplyByDispatch.delete(dispatchId)
+    this.waitingNoticeSent.delete(dispatchId)
 
     const targetSeat = this.ctx.cabinetHost.getSeatById(existing.toSeatId)
     const now = nowIso()
@@ -580,7 +673,9 @@ export class CabinetRosterService extends Service {
     preset?: CabinetPresetId,
   ): void {
     const fromSid = record.fromSessionId
-    const queue = this.pendingSettlements.get(fromSid) ?? []
+    // BUG-106: at most ONE queued notice per dispatch — a fresh entry for the same
+    // dispatchId replaces the stale one instead of stacking duplicate wakeups.
+    const queue = (this.pendingSettlements.get(fromSid) ?? []).filter(e => e.record.dispatchId !== record.dispatchId)
     queue.push({ record, reply, ...(preset !== undefined ? { preset } : {}) })
     this.pendingSettlements.set(fromSid, queue)
 
@@ -637,17 +732,26 @@ export class CabinetRosterService extends Service {
       return
     }
 
-    const sections = batch.map(({ record, reply, preset }) => {
-      if (record.status === 'waiting_approval') {
-        return `[${record.dispatchId}] ${record.toDisplayName} 在处理「${record.title}」时暂停，正在等待主人审批/确认（${record.reason ?? 'approval'}）。请简短提醒主人前往「${record.toDisplayName}」会话（侧栏橙点或幕僚室）确认，切勿重新派单。`
+    const sections = batch.map(({ record, reply, preset, decisionOutcome }) => {
+      // Regenerate from the LIVE record: a queued waiting notice may have been superseded by an
+      // approval verdict (or the settlement itself) before the coalesce window flushed (BUG-106).
+      const live = this.dispatches.get(record.dispatchId) ?? record
+      if (live.status === 'waiting_approval') {
+        return `[${live.dispatchId}] ${live.toDisplayName} 在处理「${live.title}」时暂停，正在等待主人审批/确认（${live.reason ?? 'approval'}）。请简短提醒主人前往「${live.toDisplayName}」会话（侧栏橙点或幕僚室）确认，切勿重新派单。`
+      }
+      if (decisionOutcome !== undefined && live.status === 'running') {
+        const verdict = decisionOutcome === 'approved'
+          ? '审批通过'
+          : decisionOutcome === 'rejected' ? '审批被拒，专席按拒绝继续' : '问题已答复'
+        return `[${live.dispatchId}] ${live.toDisplayName} 的${decisionOutcome === 'answered' ? '提问' : '审批'}已有结果（${verdict}），继续执行中，完成后自动回传，请勿重新派单。`
       }
       const body = preset === 'cabinet-external'
-        ? wrapUntrustedExternalContent(`${record.toSeatId}:${record.dispatchId}`, reply)
+        ? wrapUntrustedExternalContent(`${live.toSeatId}:${live.dispatchId}`, reply)
         : reply
-      return `[${record.dispatchId}] ${record.toDisplayName}（${preset ?? 'specialist'}）已完成「${record.title}」:\n${body}`
+      return `[${live.dispatchId}] ${live.toDisplayName}（${preset ?? 'specialist'}）已完成「${live.title}」:\n${body}`
     })
 
-    const hasWaiting = batch.some(b => b.record.status === 'waiting_approval')
+    const hasWaiting = batch.some(b => (this.dispatches.get(b.record.dispatchId) ?? b.record).status === 'waiting_approval')
     const summaryTitles = batch.map(b => b.record.title).join(' / ')
     const summary = hasWaiting
       ? `后台幕僚需要主人确认: ${summaryTitles}`
@@ -656,14 +760,14 @@ export class CabinetRosterService extends Service {
     const envelope = [
       '[CABINET_DISPATCH_RESULT]',
       sections.join('\n\n'),
-      '[Instructions: Summarize the completed or pending specialist result(s) clearly and naturally in Chinese for the Principal. Do NOT call cabinet_ask again in response to this notice unless the Principal explicitly asks for another follow-up.]',
+      '（请用中文向主人清晰转述以上幕僚结果与待办；除非主人明确要求，请勿再次派单。）',
     ].join('\n\n')
 
     // Deliver strictly via primaryAgent.followup() (NEVER inject() — avoids driver retirement race)
     resolved.agent.followup(createUserMessage({
       content: [{ type: 'text', text: envelope }],
       source: {
-        kind: 'cabinet-dispatch-result',
+        kind: DISPATCH_RESULT_SOURCE_KIND,
         form: 'notice',
         summary: summary.slice(0, 120),
         dispatchIds: batch.map(b => b.record.dispatchId),
@@ -678,6 +782,13 @@ export class CabinetRosterService extends Service {
       batchSize: batch.length,
       mode: 'async',
     }, { logger: this.dispatchLog })
+    // Delivered a waiting notice: further `approval/asked` on these dispatches must not
+    // stack duplicate wakeups before the verdict lands (BUG-106).
+    for (const { record } of batch) {
+      if ((this.dispatches.get(record.dispatchId) ?? record).status === 'waiting_approval') {
+        this.waitingNoticeSent.add(record.dispatchId)
+      }
+    }
   }
 
   private isPrimarySeatId(seatId: string): boolean {
@@ -1717,7 +1828,7 @@ export class CabinetRosterService extends Service {
               // Sync `wait: true` on continuable child (unwinds to async callback if it times out or needs approval)
               const syncOutcome = await this.waitForSessionTurn(existingChildId, dispatchId, targetSeat, taskTitle, sid, exec.signal, async () => {
                 await subagents.sendMessage(agent, SessionId(existingChildId), [{ type: 'text', text: envelope }], { signal: exec.signal })
-              })
+              }, true)
               if (syncOutcome.status === 'completed') {
                 this.settleSyncDispatchRecord(record, syncOutcome.reply ?? '', existingChildId)
               } else if (syncOutcome.status === 'awaiting_principal_in_advisor_session') {
@@ -1890,7 +2001,9 @@ export class CabinetRosterService extends Service {
                     title: taskTitle,
                     sessionId: childSid,
                     reason: `approval_asked:${event.data.toolName}`,
-                    guidance: `Advisor "${targetSeat.displayName}" requires principal approval (click subagent badge in header). ${EXTERNAL_SEND_UNKNOWN_GUIDANCE}`,
+                    // Delegated subagent approvals auto-reject (approvalPolicy=never): never
+                    // point the principal at an approval button that cannot exist (BUG-095).
+                    guidance: `Advisor "${targetSeat.displayName}" has no principal approval channel (delegated approvalPolicy=never); its request will be auto-rejected and it continues per rejection. ${EXTERNAL_SEND_UNKNOWN_GUIDANCE}`,
                   })
                   return
                 }
@@ -2100,6 +2213,7 @@ export class CabinetRosterService extends Service {
     if (this.activeDispatchBySession.get(sessionId) === record.dispatchId) {
       this.activeDispatchBySession.delete(sessionId)
     }
+    this.waitingNoticeSent.delete(record.dispatchId)
     this.persistDispatches()
     this.syncMatterFromDispatch(updated, rawReply)
   }
@@ -2112,6 +2226,7 @@ export class CabinetRosterService extends Service {
     callerSid: string,
     signal: AbortSignal,
     trigger: () => void | Promise<void>,
+    isSubagentChild = false,
   ): Promise<{
     status: string
     to: string
@@ -2183,7 +2298,11 @@ export class CabinetRosterService extends Service {
             title: taskTitle,
             sessionId: targetSid,
             reason: `approval_asked:${event.data.toolName}`,
-            guidance: `Advisor "${targetSeat.displayName}" requires principal approval in its sidebar session (orange dot). ${EXTERNAL_SEND_UNKNOWN_GUIDANCE}`,
+            guidance: isSubagentChild
+              // Delegated subagent approvals auto-reject (approvalPolicy=never): never point the
+              // principal at an approval button that cannot exist (BUG-095).
+              ? `Advisor "${targetSeat.displayName}" has no principal approval channel (delegated approvalPolicy=never); its request will be auto-rejected and it continues per rejection. ${EXTERNAL_SEND_UNKNOWN_GUIDANCE}`
+              : `Advisor "${targetSeat.displayName}" requires principal approval in its sidebar session (orange dot). ${EXTERNAL_SEND_UNKNOWN_GUIDANCE}`,
           })
           return
         }

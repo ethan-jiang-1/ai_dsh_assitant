@@ -4,7 +4,12 @@
  * - Counts persistent file writes per session turn (reset on each new user turn).
  * - `count <= freeLimit` (default 3): `'silent'`
  * - `freeLimit < count < hardLimit` (default 6): `'warn-post'` (attach post-execute feedback)
- * - `count >= hardLimit`: `'ask-pre'` (ask principal confirmation in `tools/pre-execute`)
+ * - `count >= hardLimit` on an interactive session: `'ask-pre'` (ask principal confirmation)
+ * - `count >= hardLimit` on a `never`-approval session (delegated subagent — no human can
+ *   ever approve, upstream pins `approvalPolicy: 'never'`): `'overflow-allow'` — degrade to
+ *   allow + audit instead of a guaranteed-auto-rejected ask that silently truncates
+ *   multi-file deliverables mid-flight (BUG-096). The hard guard, not the budget, is the
+ *   security boundary; every overflow pass is auditable by the host adapter.
  * - Sensitive actions (deletes, credential paths, external sends, system paths) NEVER get
  *   budget-discounted and NEVER deduplicate repeated or malformed escalations.
  *
@@ -16,7 +21,10 @@ export interface TurnWriteBudgetConfig {
   readonly hardLimit?: number
 }
 
-export type WriteBudgetStage = 'silent' | 'warn-post' | 'ask-pre'
+export type WriteBudgetStage = 'silent' | 'warn-post' | 'ask-pre' | 'overflow-allow'
+
+/** Whether a human can ever approve an ask from this session (`never` = delegated subagent). */
+export type WriteBudgetApprovalPolicy = 'interactive' | 'never'
 
 export interface WriteBudgetEvaluation {
   readonly stage: WriteBudgetStage
@@ -50,16 +58,23 @@ export class TurnWriteBudget {
   /**
    * Evaluate the pre-execute stage for a write call (WITHOUT mutating the count yet — count
    * increments on commit via `recordCommittedWrite`).
-   * Sensitive operations always return `'ask-pre'` regardless of remaining free budget.
+   * Sensitive operations always return `'ask-pre'` regardless of remaining free budget;
+   * `never`-approval sessions (delegated subagents) degrade the hard-limit ask to
+   * `'overflow-allow'` so the adapter can pass the write through with an audit entry.
    */
   evaluatePreExecute(
     sessionId: string,
     toolName: string,
-    options: { readonly sensitive?: boolean; readonly targetLabel?: string } = {},
+    options: {
+      readonly sensitive?: boolean
+      readonly targetLabel?: string
+      readonly approvalPolicy?: WriteBudgetApprovalPolicy
+    } = {},
   ): WriteBudgetEvaluation {
     const current = this.currentCount(sessionId)
     const nextCount = current + 1
     const target = options.targetLabel ?? toolName
+    const approvalPolicy = options.approvalPolicy ?? 'interactive'
 
     if (options.sensitive === true) {
       return {
@@ -78,6 +93,17 @@ export class TurnWriteBudget {
     }
 
     if (nextCount >= this.hardLimit) {
+      if (approvalPolicy === 'never') {
+        return {
+          stage: 'overflow-allow',
+          nextCount,
+          reason: `Per-turn write budget overflown (${nextCount} >= ${this.hardLimit}) on ${target}; no-approval session degraded to allow + audit (BUG-096)`,
+          displayReason: {
+            en: `Write budget overflow (${nextCount} >= ${this.hardLimit}) auto-allowed with audit on no-approval session for ${target}.`,
+            zh: `本回合持久化写文件已达 ${nextCount} 次（阈值 ${this.hardLimit}）；本席位无审批通道，已降级放行并审计：${target}。`,
+          },
+        }
+      }
       return {
         stage: 'ask-pre',
         nextCount,

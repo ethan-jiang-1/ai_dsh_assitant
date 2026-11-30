@@ -1221,7 +1221,7 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     await new Promise(r => setTimeout(r, 20))
     expect(primaryAgent.followups).toHaveLength(1)
     const approvalNotice = primaryAgent.followups[0] as { source: { kind: string; form: string; dispatchIds: string[] }; content: Array<{ text: string }> }
-    expect(approvalNotice.source.kind).toBe('cabinet-dispatch-result')
+    expect(approvalNotice.source.kind).toBe('派单回传')
     expect(approvalNotice.source.form).toBe('notice')
     expect(approvalNotice.source.dispatchIds).toEqual([f1.dispatchId])
     expect(approvalNotice.content[0]?.text).toContain('等待主人审批')
@@ -1259,7 +1259,7 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     await new Promise(r => setTimeout(r, 80))
     expect(primaryAgent.followups).toHaveLength(2)
     const coalesced = primaryAgent.followups[1] as { source: { kind: string; form: string; dispatchIds: string[] }; content: Array<{ text: string }> }
-    expect(coalesced.source.kind).toBe('cabinet-dispatch-result')
+    expect(coalesced.source.kind).toBe('派单回传')
     expect(coalesced.source.form).toBe('notice')
     expect(coalesced.source.dispatchIds).toEqual([r1.dispatchId, f1.dispatchId])
     expect(coalesced.content[0]?.text).toContain('<untrusted_external_data')
@@ -1388,7 +1388,7 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     }
     expect(d1.startsRequestSeries).toBe(true)
     expect(d1.messages).toHaveLength(1)
-    expect(d1.messages[0]?.source.kind).toBe('cabinet-memory-notice')
+    expect(d1.messages[0]?.source.kind).toBe('系统通知')
     expect(d1.messages[0]?.source.form).toBe('notice')
     expect(d1.messages[0]?.content[0]?.text).toContain('财务数字一律保留两位小数')
     expect((d1.messages[0]?.content[0]?.text ?? '').length).toBeLessThanOrEqual(400)
@@ -1415,7 +1415,7 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     primaryAgent.session.ownEvents = () => [
       { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '以后周报周五发' }] } },
       { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'ASSISTANT_SHOULD_NOT_APPEAR' }] } } },
-      { type: 'user/message', data: { source: { kind: 'cabinet-dispatch-result', form: 'notice' }, content: [{ type: 'text', text: 'EXTERNAL_NOTICE_SHOULD_NOT_APPEAR' }] } },
+      { type: 'user/message', data: { source: { kind: '派单回传', form: 'notice' }, content: [{ type: 'text', text: 'EXTERNAL_NOTICE_SHOULD_NOT_APPEAR' }] } },
     ]
     await brain.consolidateSessionNow(primaryAgent as never, primarySeat)
     expect(capturedReflectionPrompt).toContain('以后周报周五发')
@@ -1953,6 +1953,347 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     expect(lateAgent.followups.length).toBeGreaterThan(lateWakeBefore)
     expect(JSON.stringify(lateAgent.followups.at(-1))).toContain('4,749 万')
     expect(host.getMatterById(mLate.matterId)?.status).toBe('done')
+
+    await ctx.fiber.dispose()
+  })
+
+  it('BUG-095/096/105: subagent approval asks never broadcast a fake errand, rejected verdicts land deduped on the timeline, and overflow writes degrade with audit + Chinese notices', async () => {
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+
+    const ctx = new Context()
+    const liveAgents: FakeAgent[] = []
+    const pinned: string[] = []
+    let seq = 0
+    interface DeferredSpawn { readonly childId: string; resolveResult: (res: { output: Array<{ type: 'text'; text: string }>; stopReason: 'completed' }) => void }
+    const spawnCalls: DeferredSpawn[] = []
+
+    ctx.provide('tools', { guard: () => () => {} } as never)
+    ctx.provide('agents', { list: () => liveAgents } as never)
+    ctx.provide('systemPrompt', { section: () => () => {} } as never)
+    ctx.provide('schedule', { list: async () => [], create: async () => ({ id: 's1' }), delete: async () => ({ deleted: true }) } as never)
+    ctx.provide('workspaceRegistry', {
+      archivedSessionIds: [],
+      list: () => [],
+      create: async (dir: string, title = '高管幕僚台') => ({ id: `ws-${dir}`, path: dir, title, sessionIds: [] }),
+      pinSession: async (sid: unknown) => { pinned.push(String(sid)) },
+      archiveSession: async () => {},
+    } as never)
+    ctx.provide('sessionController', {
+      create: async ({ agentPreset }: { workspaceId: string; agentPreset: string }) => {
+        seq += 1
+        const sid = `sess-bug95-${seq}-${agentPreset}`
+        const agent = makeFakeAgent(sid, deskDir, agentPreset)
+        liveAgents.push(agent)
+        await ctx.serial('agent/created', { agent: agent as never, source: 'startup' })
+        return { sessionId: SessionId(sid), agentPreset }
+      },
+      rename: async () => {},
+      resolveAgent: async (sid: unknown) => {
+        const found = liveAgents.find(a => String(a.id) === String(sid))
+        return found ? { agent: found } : { error: new Error(`not found: ${String(sid)}`) }
+      },
+    } as never)
+    ctx.provide('subagents', {
+      startActivation: async (spec: { childId?: unknown }) => {
+        const cid = String(spec.childId)
+        let resolveResult!: DeferredSpawn['resolveResult']
+        const result = new Promise<{ output: Array<{ type: 'text'; text: string }>; stopReason: 'completed' }>((res) => {
+          resolveResult = res
+        })
+        spawnCalls.push({ childId: cid, resolveResult })
+        return { childId: SessionId(cid), messageId: `msg-${cid}`, result, dispose: async () => {} }
+      },
+      sendMessage: async () => 'msg-cont-1',
+    } as never)
+
+    const host = new CabinetHostService(ctx, { dataDir, deskDir })
+    installIfcHooks(ctx, host)
+    const roster = new CabinetRosterService(ctx, undefined, { coalesceWindowMs: 40, maxConsecutiveWakes: 3 })
+    await roster.reconcileSeats()
+
+    const manifest = host.getManifest()
+    const primarySeat = manifest.seats.find(s => s.primary === true)!
+    const extSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
+    const primaryAgent = liveAgents.find(a => String(a.id) === primarySeat.currentSessionId)!
+
+    // Spawn-path dispatch -> executionMode 'subagent' (delegated approvalPolicy=never upstream)
+    const askTool = primaryAgent.tools.get('cabinet_ask')!
+    const dispatched = await askTool.execute(
+      { to: extSeat.id, title: '八文件交付', brief: 'Produce 8 markdown files' },
+      { signal: new AbortController().signal } as never,
+    ) as { status: string; dispatchId: string; sessionId: string }
+    expect(dispatched.status).toBe('dispatched')
+    const childSid = dispatched.sessionId
+    const childAgent = makeFakeAgent(childSid, deskDir, 'cabinet-external', { origin: 'subagent', parentSession: String(primaryAgent.id) })
+    liveAgents.push(childAgent)
+
+    interface BudgetNotice { readonly content?: Array<{ readonly text?: string }>; readonly source?: { readonly kind?: string; readonly summary?: string } }
+    const runWrite = async (agent: FakeAgent, i: number): Promise<{ decision: PreToolDecision; notice: BudgetNotice | undefined }> => {
+      const exec = {
+        callId: `${String(agent.id)}-w-${i}` as never,
+        rootCallId: `${String(agent.id)}-w-${i}` as never,
+        token: Symbol(`tok-${i}`) as never,
+        name: 'write',
+        arguments: { file_path: join(deskDir, `probe-${String(agent.id)}-${i}.md`), content: 'x' },
+        agent: agent as never,
+        signal: new AbortController().signal,
+      }
+      const decision = await ctx.waterfall('tools/pre-execute', exec, async (): Promise<PreToolDecision> => ({ kind: 'accept' })) as PreToolDecision
+      const post = await ctx.waterfall(
+        'tools/post-execute',
+        { ...exec },
+        { isError: false, content: [], value: {} } as never,
+        async () => ({ kind: 'accept' as const }),
+      ) as { kind: string; additionalContexts?: BudgetNotice[] }
+      return { decision, notice: post.additionalContexts?.[0] }
+    }
+
+    // 1. BUG-096/105: a no-approval subagent writes 8 files in ONE turn — every write lands.
+    for (let i = 1; i <= 3; i += 1) {
+      const r = await runWrite(childAgent, i)
+      expect(r.decision.kind).toBe('accept')
+      expect(r.notice).toBeUndefined()
+    }
+    for (let i = 4; i <= 5; i += 1) {
+      const r = await runWrite(childAgent, i)
+      expect(r.decision.kind).toBe('accept')
+      expect(r.notice?.source?.kind).toBe('系统通知')
+      expect(r.notice?.source?.summary).toBe(`写盘额度 ${i}/5`)
+      expect(r.notice?.content?.[0]?.text).toContain('写盘额度提示')
+      expect(r.notice?.content?.[0]?.text).not.toContain('Write budget notice')
+    }
+    for (let i = 6; i <= 8; i += 1) {
+      const r = await runWrite(childAgent, i)
+      expect(r.decision.kind).toBe('accept') // overflow-allowed, never 'ask'
+      expect(r.notice?.source?.kind).toBe('系统通知')
+      expect(r.notice?.content?.[0]?.text).toContain('已放行并审计')
+    }
+    const audit = readIfcAuditEntries(dataDir, 20).filter(e => e.kind === 'write-budget-overflow-allowed')
+    expect(audit).toHaveLength(3)
+    expect(audit.every(e => e.outcome === 'allowed-once')).toBe(true)
+
+    // 2. Contrast: an interactive root session still asks for real at the wall (a human CAN approve).
+    for (let i = 1; i <= 5; i += 1) {
+      await runWrite(primaryAgent, i)
+    }
+    const interactiveWall = await runWrite(primaryAgent, 6)
+    expect(interactiveWall.decision.kind).toBe('ask')
+
+    // 3. BUG-096 hidden driver: a dispatch-result wakeup starts a NEW turn and resets the budget.
+    ctx.emit('session/event', primaryAgent.session as never, {
+      type: 'user/message',
+      seq: 1,
+      time: Date.now(),
+      data: { source: { kind: '派单回传', form: 'notice' }, content: [] },
+    } as never)
+    const afterReset = await runWrite(primaryAgent, 7)
+    expect(afterReset.decision.kind).toBe('accept')
+    expect(afterReset.notice).toBeUndefined()
+
+    // 4. BUG-095: asked->decided(rejected) on the subagent never escalates waiting_approval nor wakes the caller.
+    const followupsBefore = primaryAgent.followups.length
+    const dispatchRecord = () => roster.getDispatches().find(d => d.dispatchId === dispatched.dispatchId)!
+    ctx.emit('session/event', childAgent.session as never, {
+      type: 'approval/asked',
+      seq: 2,
+      time: Date.now(),
+      data: { id: 'ap-sub-1', toolName: 'write' },
+    } as never)
+    await new Promise(r => setTimeout(r, 20))
+    expect(dispatchRecord().status).toBe('running')
+    expect(primaryAgent.followups.length).toBe(followupsBefore)
+    ctx.emit('session/event', childAgent.session as never, {
+      type: 'approval/decided',
+      seq: 3,
+      time: Date.now(),
+      data: { id: 'ap-sub-1', outcome: 'rejected' },
+    } as never)
+    await new Promise(r => setTimeout(r, 20))
+    const steps = [...(dispatchRecord().steps ?? [])]
+    const rejectedSteps = steps.filter(s => s.label === '审批被拒，按拒绝继续（该席位无审批通道）')
+    expect(rejectedSteps).toHaveLength(1)
+    expect(primaryAgent.followups.length).toBe(followupsBefore)
+
+    // 5. BUG-106: a second same-tick rejection appends nothing (label dedupe) and never wakes.
+    ctx.emit('session/event', childAgent.session as never, {
+      type: 'approval/asked',
+      seq: 4,
+      time: Date.now(),
+      data: { id: 'ap-sub-2', toolName: 'edit' },
+    } as never)
+    ctx.emit('session/event', childAgent.session as never, {
+      type: 'approval/decided',
+      seq: 5,
+      time: Date.now(),
+      data: { id: 'ap-sub-2', outcome: 'rejected' },
+    } as never)
+    await new Promise(r => setTimeout(r, 20))
+    expect([...(dispatchRecord().steps ?? [])].filter(s => s.label === '审批被拒，按拒绝继续（该席位无审批通道）')).toHaveLength(1)
+    expect(primaryAgent.followups.length).toBe(followupsBefore)
+
+    // 6. Settlement after subagent completion: Chinese readable label, no English instructions,
+    //    no stale "waiting for approval" copy (BUG-095/105).
+    spawnCalls[0]!.resolveResult({
+      output: [{ type: 'text', text: '8 份文件全部落盘（deliverables/2026-11-30-eight/）。' }],
+      stopReason: 'completed',
+    })
+    await new Promise(r => setTimeout(r, 80))
+    expect(primaryAgent.followups.length).toBe(followupsBefore + 1)
+    const settled = primaryAgent.followups[primaryAgent.followups.length - 1] as { source: { kind: string; form: string }; content: Array<{ text: string }> }
+    expect(settled.source.kind).toBe('派单回传')
+    expect(settled.source.form).toBe('notice')
+    expect(settled.content[0]?.text).toContain('已完成「八文件交付」')
+    expect(settled.content[0]?.text).toContain('8 份文件全部落盘')
+    expect(settled.content[0]?.text).not.toContain('等待主人审批')
+    expect(settled.content[0]?.text).not.toContain('[Instructions:')
+    expect(dispatchRecord().status).toBe('done')
+
+    await ctx.fiber.dispose()
+  })
+
+  it('BUG-099/106: interactive root-session asks really wait, decided(rejected) retargets the queued notice, and a second waiting ask never re-wakes the caller', async () => {
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+
+    const ctx = new Context()
+    const liveAgents: FakeAgent[] = []
+    let seq = 0
+    ctx.provide('tools', { guard: () => () => {} } as never)
+    ctx.provide('agents', { list: () => liveAgents } as never)
+    ctx.provide('systemPrompt', { section: () => () => {} } as never)
+    ctx.provide('schedule', { list: async () => [], create: async () => ({ id: 's1' }), delete: async () => ({ deleted: true }) } as never)
+    ctx.provide('workspaceRegistry', {
+      archivedSessionIds: [],
+      list: () => [],
+      create: async (dir: string, title = '高管幕僚台') => ({ id: `ws-${dir}`, path: dir, title, sessionIds: [] }),
+      pinSession: async () => {},
+      archiveSession: async () => {},
+    } as never)
+    ctx.provide('sessionController', {
+      create: async ({ agentPreset }: { workspaceId: string; agentPreset: string }) => {
+        seq += 1
+        const sid = `sess-bug99-${seq}-${agentPreset}`
+        const agent = makeFakeAgent(sid, deskDir, agentPreset)
+        liveAgents.push(agent)
+        await ctx.serial('agent/created', { agent: agent as never, source: 'startup' })
+        return { sessionId: SessionId(sid), agentPreset }
+      },
+      rename: async () => {},
+      resolveAgent: async (sid: unknown) => {
+        const found = liveAgents.find(a => String(a.id) === String(sid))
+        return found ? { agent: found } : { error: new Error(`not found: ${String(sid)}`) }
+      },
+    } as never)
+
+    const host = new CabinetHostService(ctx, { dataDir, deskDir })
+    installIfcHooks(ctx, host)
+    const roster = new CabinetRosterService(ctx, undefined, { coalesceWindowMs: 40, maxConsecutiveWakes: 3 })
+    await roster.reconcileSeats()
+
+    const manifest = host.getManifest()
+    const primarySeat = manifest.seats.find(s => s.primary === true)!
+    const extSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
+    const primaryAgent = liveAgents.find(a => String(a.id) === primarySeat.currentSessionId)!
+
+    // Legacy root-session dispatch (interactive approvals: a human CAN click approve here)
+    const askTool = primaryAgent.tools.get('cabinet_ask')!
+    const dispatched = await askTool.execute(
+      { to: extSeat.id, title: '公开信息核查', brief: 'Verify public filings' },
+      { signal: new AbortController().signal } as never,
+    ) as { status: string; dispatchId: string; sessionId: string }
+    expect(dispatched.status).toBe('dispatched')
+    const targetAgent = liveAgents.find(a => String(a.id) === dispatched.sessionId)!
+    const dispatchRecord = () => roster.getDispatches().find(d => d.dispatchId === dispatched.dispatchId)!
+
+    ctx.emit('session/event', targetAgent.session as never, {
+      type: 'user/message',
+      seq: 1,
+      time: Date.now(),
+      data: { source: { kind: 'cabinet-consult', form: 'relay', dispatchId: dispatched.dispatchId, fromSeatId: primarySeat.id }, content: [] },
+    } as never)
+    expect(dispatchRecord().status).toBe('running')
+
+    // 1. Same-tick asked -> decided(rejected): the queued waiting notice is RETARGETED, so the
+    //    single wake tells the verdict instead of promising a human approval (BUG-099).
+    ctx.emit('session/event', targetAgent.session as never, {
+      type: 'approval/asked',
+      seq: 2,
+      time: Date.now(),
+      data: { id: 'ap-int-1', toolName: 'write' },
+    } as never)
+    ctx.emit('session/event', targetAgent.session as never, {
+      type: 'approval/decided',
+      seq: 3,
+      time: Date.now(),
+      data: { id: 'ap-int-1', outcome: 'rejected' },
+    } as never)
+    await new Promise(r => setTimeout(r, 80))
+    expect(dispatchRecord().status).toBe('running')
+    const stepLabels = [...(dispatchRecord().steps ?? [])].map(s => s.label)
+    expect(stepLabels).toContain('等待人工审批确认')
+    expect(stepLabels).toContain('审批被拒，按拒绝继续')
+    expect(primaryAgent.followups).toHaveLength(1)
+    const verdictNotice = primaryAgent.followups[0] as { source: { kind: string }; content: Array<{ text: string }> }
+    expect(verdictNotice.source.kind).toBe('派单回传')
+    expect(verdictNotice.content[0]?.text).toContain('审批已有结果（审批被拒')
+    expect(verdictNotice.content[0]?.text).not.toContain('等待主人审批')
+    expect(verdictNotice.content[0]?.text).not.toContain('审批通过')
+
+    // 2. A second ask escalates waiting again with exactly ONE new notice...
+    ctx.emit('session/event', targetAgent.session as never, {
+      type: 'approval/asked',
+      seq: 4,
+      time: Date.now(),
+      data: { id: 'ap-int-2', toolName: 'edit' },
+    } as never)
+    await new Promise(r => setTimeout(r, 80))
+    expect(dispatchRecord().status).toBe('waiting_approval')
+    expect(primaryAgent.followups).toHaveLength(2)
+    expect((primaryAgent.followups[1] as { content: Array<{ text: string }> }).content[0]?.text).toContain('等待主人审批')
+
+    // 3. ...and a THIRD ask on the same dispatch is suppressed (BUG-106: one waiting notice per dispatch).
+    ctx.emit('session/event', targetAgent.session as never, {
+      type: 'approval/asked',
+      seq: 5,
+      time: Date.now(),
+      data: { id: 'ap-int-3', toolName: 'write' },
+    } as never)
+    await new Promise(r => setTimeout(r, 80))
+    expect(primaryAgent.followups).toHaveLength(2)
+
+    // 4. Approved verdict resumes with the truth branch and settles with ONE completion notice.
+    ctx.emit('session/event', targetAgent.session as never, {
+      type: 'approval/decided',
+      seq: 6,
+      time: Date.now(),
+      data: { id: 'ap-int-2', outcome: 'allowed-once' },
+    } as never)
+    ctx.emit('session/event', targetAgent.session as never, {
+      type: 'approval/decided',
+      seq: 7,
+      time: Date.now(),
+      data: { id: 'ap-int-3', outcome: 'allowed-once' },
+    } as never)
+    await new Promise(r => setTimeout(r, 20))
+    expect([...(dispatchRecord().steps ?? [])].at(-1)?.label).toBe('审批通过，继续执行')
+    expect(dispatchRecord().status).toBe('running')
+
+    ctx.emit('session/event', targetAgent.session as never, {
+      type: 'assistant/message',
+      seq: 8,
+      time: Date.now(),
+      data: { message: createAssistantMessage({ content: [{ type: 'text', text: 'Public filings verified: 3 matches.' }], source: { provider: 'm', model: 'm' } }) },
+    } as never)
+    ctx.emit('session/event', targetAgent.session as never, { type: 'turn/end', seq: 9, time: Date.now(), data: { turn: 1 } } as never)
+    await new Promise(r => setTimeout(r, 80))
+    expect(primaryAgent.followups).toHaveLength(3)
+    const completion = primaryAgent.followups[2] as { content: Array<{ text: string }> }
+    expect(completion.content[0]?.text).toContain('已完成「公开信息核查」')
+    expect(completion.content[0]?.text).toContain('Public filings verified')
+    expect(roster.getActiveDispatches().some(d => d.dispatchId === dispatched.dispatchId)).toBe(false)
 
     await ctx.fiber.dispose()
   })

@@ -8,7 +8,7 @@
  *        atomically to `USER.md` / `shared/MEMORY.md` with 1-click revert receipt; untrusted turns
  *        queue a `pending` proposal for 1-click UI confirmation (never silent overwrite, never lost
  *        in invisible drafts; prompt-injection patterns hard-rejected).
- *     2. B8-safe incremental delta injection via `agent/pre-step` (`cabinet-memory-notice`, <= 400
+ *     2. B8-safe incremental delta injection via `agent/pre-step` (`系统通知` inject, <= 400
  *        chars) whenever `memoryRev` advances, without mutating the frozen system prompt prefix.
  *     3. Active-state-only tool-less background consolidation restricted to direct human
  *        `user/message` (`source.kind === 'user'`) utterances so external/assistant text never
@@ -31,9 +31,11 @@ import {
   buildFrozenPromptSnapshot,
   buildReflectionPrompt,
   createMemoryProposal,
+  DISPATCH_RESULT_SOURCE_KIND,
   enqueueConflict,
   loadConflicts,
   loadMemoryProposals,
+  MEMORY_NOTICE_SOURCE_KIND,
   normalizeMemoryBullet,
   parseAndApplyConsolidation,
   resolvePrimarySeat,
@@ -48,7 +50,7 @@ import type { CabinetHostService } from './service.ts'
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     /** Budget or memory consolidation notice attached to a turn. */
-    'cabinet-memory-notice': { readonly kind: 'cabinet-memory-notice' } & ContextFormed
+    [MEMORY_NOTICE_SOURCE_KIND]: { readonly kind: typeof MEMORY_NOTICE_SOURCE_KIND } & ContextFormed
     /** Single-hop cross-seat consultation envelope delivered via `cabinet_ask`. */
     'cabinet-consult': {
       readonly kind: 'cabinet-consult'
@@ -56,8 +58,8 @@ declare module '@deepseek-ai/dsh-llm' {
       readonly fromSeatId: string
     } & ContextFormed
     /** Coalesced async dispatch completion or approval notice delivered back to the primary seat. */
-    'cabinet-dispatch-result': {
-      readonly kind: 'cabinet-dispatch-result'
+    [DISPATCH_RESULT_SOURCE_KIND]: {
+      readonly kind: typeof DISPATCH_RESULT_SOURCE_KIND
       readonly dispatchIds: readonly string[]
     } & ContextFormed
   }
@@ -142,7 +144,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
         extra.push(createUserMessage({
           content: [{ type: 'text', text: delta }],
           source: {
-            kind: 'cabinet-memory-notice',
+            kind: MEMORY_NOTICE_SOURCE_KIND,
             form: 'notice',
             summary: '长期记忆更新同步',
           },
@@ -163,7 +165,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           extra.push(createUserMessage({
             content: [{ type: 'text', text: guidance }],
             source: {
-              kind: 'cabinet-memory-notice',
+              kind: MEMORY_NOTICE_SOURCE_KIND,
               form: 'notice',
               summary: '本轮思考深度与幕僚协作偏好',
             },
@@ -401,7 +403,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           createSystemMessage('You are a strict JSON memory consolidator. Never call tools.'),
           createUserMessage({
             content: [{ type: 'text', text: prompt }],
-            source: { kind: 'cabinet-memory-notice', form: 'notice', summary: 'Background consolidation input' },
+            source: { kind: MEMORY_NOTICE_SOURCE_KIND, form: 'notice', summary: '后台记忆巩固输入' },
           }),
         ],
       })

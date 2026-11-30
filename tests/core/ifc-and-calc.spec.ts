@@ -322,18 +322,42 @@ describe('cabinet-core Lite-IFC pure synchronous checkHardGuardSync (adversarial
     // Sensitive ops ALWAYS require ask-pre even at count 0
     expect(budget.evaluatePreExecute('s1', 'write', { sensitive: true }).stage).toBe('ask-pre')
 
+    // BUG-096 (option B): a never-approval session (delegated subagent) degrades the
+    // hard-limit ask to overflow-allow so multi-file deliverables are not truncated
+    // by a guaranteed-auto-rejected ask; sensitive ops are never degraded.
+    budget.resetTurn('s1')
+    budget.recordCommittedWrite('s1', 'write')
+    budget.recordCommittedWrite('s1', 'write')
+    budget.recordCommittedWrite('s1', 'write')
+    const neverEval = budget.evaluatePreExecute('s1', 'write', { approvalPolicy: 'never' })
+    expect(neverEval.stage).toBe('overflow-allow')
+    expect(neverEval.displayReason?.zh).toContain('降级放行并审计')
+    expect(budget.evaluatePreExecute('s1', 'edit', { approvalPolicy: 'never' }).stage).toBe('overflow-allow')
+    expect(budget.evaluatePreExecute('s1', 'write', { sensitive: true, approvalPolicy: 'never' }).stage).toBe('ask-pre')
+    // Interactive sessions keep the real ask (a human CAN approve them)
+    budget.resetTurn('s1')
+    budget.recordCommittedWrite('s1', 'write')
+    budget.recordCommittedWrite('s1', 'write')
+    budget.recordCommittedWrite('s1', 'write')
+    expect(budget.evaluatePreExecute('s1', 'write', { approvalPolicy: 'interactive' }).stage).toBe('ask-pre')
+    // Below the wall the policy makes no difference
+    budget.resetTurn('s1')
+    budget.recordCommittedWrite('s1', 'write')
+    expect(budget.evaluatePreExecute('s1', 'write', { approvalPolicy: 'never' }).stage).toBe('silent')
+
     appendIfcAuditEntry(env.dataDir, {
       timestamp: '2026-11-28T00:00:00Z',
-      kind: 'hard-deny',
+      kind: 'write-budget-overflow-allowed',
       seatId: 'ext-seat',
       sessionId: 's1',
-      toolName: 'read',
-      outcome: 'denied',
-      detail: 'Blocked sessions read',
+      toolName: 'write',
+      outcome: 'allowed-once',
+      detail: 'overflow-allowed probe',
     })
     const entries = readIfcAuditEntries(env.dataDir)
     expect(entries).toHaveLength(1)
-    expect(entries[0]?.kind).toBe('hard-deny')
+    expect(entries[0]?.kind).toBe('write-budget-overflow-allowed')
+    expect(entries[0]?.outcome).toBe('allowed-once')
   })
 
   it('runOfflineCalc executes deterministic CSV arithmetic and blocks fetch/process/require/escape', () => {

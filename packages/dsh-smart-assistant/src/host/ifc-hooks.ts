@@ -24,6 +24,8 @@ import {
   extractToolPathArgs,
   isInsideDir,
   resolveCanonicalSync,
+  DISPATCH_RESULT_SOURCE_KIND,
+  MEMORY_NOTICE_SOURCE_KIND,
 } from 'cabinet-core'
 import { cabinetLogger, recordCabinetTrace } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
@@ -62,10 +64,20 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     return checkHardGuardSync(guardCtx, exec.name, asRecord(exec.arguments))
   }
 
-  // Track new principal user turns (B13) & correlate interactive approval/asked -> approval/decided outcomes
+  // Track new principal user turns (B13) & correlate interactive approval/asked -> approval/decided outcomes.
+  // A new turn begins for EVERY turn-initiating source: direct human turns, cabinet-consult relays,
+  // dispatch-result wakeups, and scheduled routine runs. Missing sources here silently carried the
+  // previous turn's write count across turns (BUG-096 hidden driver: the principal seat woke by a
+  // dispatch callback and hit "budget exhausted" with a fresh turn).
+  const TURN_BUDGET_RESET_SOURCES = new Set([
+    'user',
+    'cabinet-consult',
+    DISPATCH_RESULT_SOURCE_KIND,
+    'schedule',
+  ])
   ctx.on('session/event', (session, event) => {
     const sid = String(session.id)
-    if (event.type === 'user/message' && (event.data.source.kind === 'user' || event.data.source.kind === 'cabinet-consult')) {
+    if (event.type === 'user/message' && TURN_BUDGET_RESET_SOURCES.has(event.data.source.kind)) {
       host.writeBudget.resetTurn(sid)
       return
     }
@@ -280,7 +292,33 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       const targetPath = typeof args.file_path === 'string'
         ? args.file_path
         : (typeof args.path === 'string' ? args.path : exec.name)
-      const evalRes = host.writeBudget.evaluatePreExecute(sid, exec.name, { targetLabel: targetPath })
+      // Delegated subagents are hard-pinned `approvalPolicy: 'never'` upstream (vendor
+      // child-agent.ts) — no human can ever approve their ask, so the hard-limit ask would
+      // auto-reject within milliseconds and silently truncate multi-file deliverables
+      // mid-flight (BUG-095/096). Degrade to allow + audit; the hard guard remains the
+      // security boundary for sensitive operations and unauthorized paths.
+      const approvalPolicy = exec.agent.session?.header?.origin === 'subagent' ? 'never' as const : 'interactive' as const
+      const evalRes = host.writeBudget.evaluatePreExecute(sid, exec.name, { targetLabel: targetPath, approvalPolicy })
+      if (evalRes.stage === 'overflow-allow' && evalRes.reason !== undefined) {
+        const detail = (evalRes.displayReason?.zh || evalRes.reason).slice(0, 240)
+        appendIfcAuditEntry(host.dataDir, {
+          timestamp: nowIso(),
+          kind: 'write-budget-overflow-allowed',
+          seatId: seat.id,
+          sessionId: sid,
+          toolName: exec.name,
+          outcome: 'allowed-once',
+          detail,
+        })
+        recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
+          kind: 'write-budget-overflow-allowed',
+          outcome: 'allowed-once',
+          seatId: seat.id,
+          toolName: exec.name,
+          reason: detail,
+        }, { logger: log })
+        return next()
+      }
       if (evalRes.stage === 'ask-pre' && evalRes.reason !== undefined && evalRes.displayReason !== undefined) {
         const detail = (evalRes.displayReason.zh || evalRes.reason).slice(0, 240)
         pendingAskByCall.set(`${sid}:${String(exec.callId)}`, {
@@ -418,16 +456,30 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     // 4b. Committed write budget tracking & soft reminder via `additionalContexts`
     if (exec.name === 'write' || exec.name === 'edit') {
       const committed = host.writeBudget.recordCommittedWrite(sid, exec.name)
-      if (committed > host.writeBudget.freeLimit && committed < host.writeBudget.hardLimit) {
+      const isNeverSeat = exec.agent.session?.header?.origin === 'subagent'
+      const cap = host.writeBudget.hardLimit - 1
+      // Warn inside the free band, and after the wall: never-seats are overflow-allowed
+      // (BUG-096), interactive seats may be approved past the ask — the seat deserves the
+      // same situational awareness either way. Chinese text: this row is user-visible
+      // (BUG-105) — never inject English protocol copy into the principal's flow.
+      if (committed > host.writeBudget.freeLimit && (isNeverSeat || committed < host.writeBudget.hardLimit || decision.kind === 'accept')) {
+        const overflow = committed >= host.writeBudget.hardLimit
+        const text = overflow
+          ? (isNeverSeat
+            ? `写盘额度提示：本回合已自动写入 ${committed} 次（已超过 ${cap} 次上限；本席位无审批通道，已放行并审计），请保持后续修改聚焦。`
+            : `写盘额度提示：本回合已自动写入 ${committed} 次（已超过 ${cap} 次上限并获主人批准），请保持后续修改聚焦。`)
+          : `写盘额度提示：本回合已自动写入 ${committed}/${cap} 次，请保持后续修改聚焦。`
         const notice = createUserMessage({
           content: [{
             type: 'text',
-            text: `Write budget notice: ${committed}/${host.writeBudget.hardLimit - 1} automatic persistent file writes used in this turn. Keep remaining edits tightly scoped.`,
+            text,
           }],
           source: {
-            kind: 'cabinet-memory-notice',
+            kind: MEMORY_NOTICE_SOURCE_KIND,
             form: 'notice',
-            summary: `Write budget ${committed}/${host.writeBudget.hardLimit - 1}`,
+            summary: overflow
+              ? (isNeverSeat ? `写盘额度 ${committed} 次（已放行）` : `写盘额度 ${committed}/${cap}（已获批准）`)
+              : `写盘额度 ${committed}/${cap}`,
           },
         })
         if (decision.kind === 'accept') {

@@ -31,7 +31,13 @@ export const CABINET_HOST_LOG_MAX_BYTES = 256 * 1024
 export const CABINET_HOST_LOG_RING_LIMIT = 200
 
 export interface CabinetIfcGateTrace {
-  readonly kind: 'hard-deny' | 'ifc-transfer' | 'write-budget-ask' | 'approval-decided' | 'taint'
+  readonly kind:
+    | 'hard-deny'
+    | 'ifc-transfer'
+    | 'write-budget-ask'
+    | 'write-budget-overflow-allowed'
+    | 'approval-decided'
+    | 'taint'
   readonly outcome: string
   readonly seatId: string
   readonly toolName: string
@@ -49,6 +55,7 @@ export interface CabinetDispatchTrace {
     | 'sync_wait'
     | 'busy'
     | 'waiting_approval'
+    | 'approval_auto_rejection_expected'
     | 'settled'
     | 'wakeup'
     | 'circuit_break'
