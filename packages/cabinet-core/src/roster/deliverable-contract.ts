@@ -1,0 +1,112 @@
+/**
+ * Delivery-contract state of a deliverable bundle (BUG-109): does the work declare itself
+ * final, or does it still sit at `draft` / `for review` waiting for the principal?
+ *
+ * Pure text parsing over the bundle's own self-declaration plus pure path normalization for
+ * tool-event paths — zero DSH imports, zero filesystem access.
+ *
+ * @module cabinet-core/roster/deliverable-contract
+ */
+import { DELIVERABLES_ROOT } from '../verify/reader.ts'
+
+/**
+ * `draft` — the file says「草案 / draft」; `review` — the file says「待主人拍板 / for review」;
+ * `confirmed` — the file declares itself final. Absent means the file never declares a state,
+ * which callers must read as `confirmed` for backward compatibility (BUG-098 semantics).
+ */
+export type DeliverableContractState = 'draft' | 'review' | 'confirmed'
+
+/** Explicit declaration line, e.g. `状态：draft（待主人拍板）` or `Status: for review`. */
+const STATE_LINE_RE = /(?:^|\n)[ \t>*_-]*(?:交付状态|状态|status)[ \t]*[:：][ \t]*([^\n]{1,90})/iu
+const CONFIRMED_RE = /(?<![\p{L}])(?:confirmed|approved|finali[sz]ed|final)(?![\p{L}])|已(?:定稿|确认|拍板|批准)|定稿|终稿/iu
+const REVIEW_RE = /(?<![\p{L}])(?:for[ \t]+review|in[ \t]+review|review)(?![\p{L}])|待(?:主人|你|您)?[ \t]*(?:拍板|确认|审阅|审批|核定|回填)|待回填|待补充|待核定|未定稿|草案|草稿|draft/iu
+
+function classifySnippet(text: string): DeliverableContractState | undefined {
+  if (REVIEW_RE.test(text)) return /for[ \t]+review|review|待(?:主人|你|您)?[ \t]*(?:拍板|确认|审阅|审批)/iu.test(text) ? 'review' : 'draft'
+  if (CONFIRMED_RE.test(text)) return 'confirmed'
+  return undefined
+}
+
+/**
+ * Classify one deliverable text. An explicit `状态/status` line wins; otherwise the whole text
+ * is scanned. `draft` markers beat `confirmed` markers (never claim delivery on a mixed file).
+ */
+export function classifyDeliverableText(text: string): DeliverableContractState | undefined {
+  if (text.trim() === '') return undefined
+  const explicit = STATE_LINE_RE.exec(text)?.[1]
+  if (explicit !== undefined) {
+    const fromLine = classifySnippet(explicit)
+    if (fromLine !== undefined) return fromLine
+  }
+  return classifySnippet(text)
+}
+
+/**
+ * Classify a bundle from its texts (README first, then the primary document). The most
+ * conservative declaration wins: any `draft`/`review` declaration makes the whole bundle
+ * non-final, because the principal must not be told「已交付」while one part still asks for a verdict.
+ */
+export function classifyDeliverableTexts(texts: readonly string[]): DeliverableContractState | undefined {
+  let confirmed = false
+  for (const text of texts) {
+    const state = classifyDeliverableText(text)
+    if (state === 'draft' || state === 'review') return state
+    if (state === 'confirmed') confirmed = true
+  }
+  return confirmed ? 'confirmed' : undefined
+}
+
+const MAX_DELIVERABLE_SLUG = 96
+const MAX_WALK_NODES = 400
+const MAX_WALK_DEPTH = 6
+
+/**
+ * Normalize a tool-argument path into a desk-relative `deliverables/<slug>` directory.
+ * Absolute paths outside the desk, bare directories, and traversal attempts return `undefined`.
+ */
+export function toDeskDeliverableDir(candidate: string, deskDir: string): string | undefined {
+  const raw = candidate.trim().replace(/^file:\/\//u, '')
+  if (raw === '') return undefined
+  const withoutQuery = raw.split(/[?#]/u)[0] ?? ''
+  if (withoutQuery === '') return undefined
+  const desk = deskDir.trim().replace(/\/+$/u, '')
+  let rel = withoutQuery.replace(/\\/gu, '/')
+  if (desk !== '' && (rel === desk || rel.startsWith(`${desk}/`))) {
+    rel = rel === desk ? '' : rel.slice(desk.length + 1)
+  } else if (rel.startsWith('/')) {
+    return undefined
+  }
+  rel = rel.replace(/^\.\//u, '').replace(/^\/+/u, '')
+  const segments = rel.split('/').filter(segment => segment !== '')
+  if (segments[0] !== DELIVERABLES_ROOT || segments.length < 2) return undefined
+  const slug = segments[1]
+  if (slug === undefined || slug === '.' || slug === '..' || slug.length > MAX_DELIVERABLE_SLUG) return undefined
+  return `${DELIVERABLES_ROOT}/${slug}`
+}
+
+/**
+ * Collect desk-relative deliverable directories from a tool's parsed arguments
+ * (`present` file paths, `write`/`verify_deliverable` paths, `deliverables/presented` payloads).
+ * Walks nested arrays/objects, bounded by depth and node count.
+ */
+export function collectDeliverableDirs(value: unknown, deskDir: string): readonly string[] {
+  const found = new Set<string>()
+  let nodes = 0
+  const walk = (node: unknown, depth: number): void => {
+    if (node === null || node === undefined || nodes >= MAX_WALK_NODES || depth > MAX_WALK_DEPTH) return
+    nodes += 1
+    if (typeof node === 'string') {
+      const dir = toDeskDeliverableDir(node, deskDir)
+      if (dir !== undefined) found.add(dir)
+      return
+    }
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item, depth + 1)
+      return
+    }
+    if (typeof node !== 'object') return
+    for (const item of Object.values(node as Record<string, unknown>)) walk(item, depth + 1)
+  }
+  walk(value, 0)
+  return [...found].sort()
+}

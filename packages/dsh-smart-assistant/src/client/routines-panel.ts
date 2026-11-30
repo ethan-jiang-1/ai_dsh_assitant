@@ -35,8 +35,11 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
       if (busyId !== undefined) return
       setBusyId(id)
       void store.runRoutine(id).then(res => {
+        // BUG-114: an empty-inbox routine never pretends it dispatched anything.
+        if (res.skipped === true) { showCabinetToast(res.notice ?? tr('当前没有可处理的新文件。', 'Nothing to process right now.', lang), { tone: 'warning', holdMs: 4200 }); return }
         showCabinetToast(tr(`已触发「${res.routine.title}」，正在切换至负责幕僚…`, `Triggered "${res.routine.title}"…`, lang), { tone: 'success' })
-        ctx.uiWorkspace?.openSession(res.sessionId); ctx.layout?.selectPanel(null)
+        if (res.sessionId !== undefined) ctx.uiWorkspace?.openSession(res.sessionId)
+        ctx.layout?.selectPanel(null)
       }, (e: unknown) => showCabinetToast(fmtErr(e, lang), { tone: 'warning', holdMs: 4500 })).finally(() => setBusyId(undefined))
     }
 
@@ -64,8 +67,16 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
                   NTag({ tone: 'neutral', children: ce('span', { className: 'dsha-cab-row', style: { gap: '4px' } }, trigIcon, r.triggerLabel) }),
                   seat ? NTag({ tone: 'outline', children: `${seat.displayName} · ${tierBadge(seat.preset)}` }) : null,
                   NTag({ tone: 'quiet', children: `/routine ${r.id}` })),
+                // BUG-114: the trigger reason and the provenance are first-class card content.
+                r.lastTrigger !== undefined || r.sourceSessionId !== undefined || r.sourceQuote !== undefined
+                  ? ce('div', { className: 'dsha-cab-row', style: { flexWrap: 'wrap', gap: '4px' } },
+                    r.lastTrigger !== undefined ? NTag({ tone: 'info', 'data-testid': `dsha-routine-trigger-${r.id}`, children: `${r.lastTrigger.reason} · ${r.lastTrigger.at.slice(5, 16).replace('T', ' ')}` }) : null,
+                    r.sourceSessionId !== undefined
+                      ? NButton({ variant: 'ghost', size: 'sm', 'data-testid': `dsha-routine-source-${r.id}`, title: r.sourceQuote ?? '', onClick: () => { ctx.uiWorkspace?.openSession(r.sourceSessionId!); ctx.layout?.selectPanel(null) }, children: tr(`来源对话 ${r.sourceSessionId.slice(0, 8)}`, `From ${r.sourceSessionId.slice(0, 8)}`, lang) })
+                      : NTag({ tone: 'quiet', 'data-testid': `dsha-routine-source-${r.id}`, children: tr('内置默认例程', 'Built-in default', lang) }))
+                  : null,
                 ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between', marginTop: 'auto', paddingTop: '4px' } },
-                  ce('span', { className: 'dsha-view-muted', style: { fontSize: '12px' } }, r.lastRunAt ? tr(`上次：${r.lastRunAt.slice(0, 16).replace('T', ' ')}${r.lastSummary ? ` · ${r.lastSummary}` : ''}`, `Last: ${r.lastRunAt.slice(0, 16).replace('T', ' ')}`, lang) : tr('尚未试跑', 'Never run yet', lang)),
+                  ce('span', { className: 'dsha-view-muted', style: { fontSize: '12px' } }, r.lastRunAt ? tr(`上次：${r.lastRunAt.slice(0, 16).replace('T', ' ')}${r.lastSummary ? ` · ${r.lastSummary}` : ''}`, `Last: ${r.lastRunAt.slice(0, 16).replace('T', ' ')}${r.lastSummary ? ` · ${r.lastSummary}` : ''}`, lang) : tr('尚未试跑', 'Never run yet', lang)),
                   NButton({ variant: 'primary', size: 'sm', disabled: busyId !== undefined, 'data-testid': `dsha-routine-run-${r.id}`, onClick: () => onRun(r.id), children: busyId === r.id ? tr('触发中…', 'Running…', lang) : tr('立即试跑', 'Run now', lang) })))
             })))))
   }

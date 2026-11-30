@@ -4,9 +4,10 @@ import { findMatterBySession, findPrimarySeat, findSeatBySession, isMatterUnread
 import { CABINET_PANEL_ID } from './cabinet-panel'
 import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
 import type { ClientContext } from './chrome/contracts'
-import { matterStatusInfo } from './chrome/cards'
+import { lobbyAwaitingTotals, matterView } from './chrome/cards'
 import { tr, useProductLang } from './chrome/i18n'
 import { createElement as ce, reactSurface } from './chrome/runtime'
+import type { SeatSpec } from 'cabinet-core'
 
 const TIER_ZH: Readonly<Record<string, string>> = { 'cabinet-general': '综合协调档', 'cabinet-external': '情报外联档', 'cabinet-sealed': '内密核算档' }
 export const tierLabel = (preset: string, lang: 'zh' | 'en'): string => lang === 'zh' ? (TIER_ZH[preset] ?? preset) : preset
@@ -132,6 +133,35 @@ const HERO_STARTERS: ReadonlyArray<readonly [string, string, string, string, str
 const PRESET_PROMPTS = new Set(HERO_STARTERS.flatMap(([, , , , , z, e]) => [z.trim(), e.trim()]))
 const hasCabAlert = (s: ReturnType<CabinetClientStore['getSnapshot']>): boolean => s.conflicts.some(c => c.status === 'pending') || (s.activeDispatches ?? []).some(d => d.status === 'waiting_approval' || d.status === 'interrupted')
 
+interface SpecialistStarter { readonly kicker: string; readonly title: string; readonly detail: string; readonly prompt: string }
+
+/**
+ * BUG-113: preset-shaped first tasks for a blank specialist session. Each one is a real,
+ * small assignment the seat's capability tier can actually finish, so the first click teaches
+ * what this seat is for instead of dropping the principal into an empty box.
+ */
+function specialistStarters(seat: SeatSpec, lang: 'zh' | 'en'): readonly SpecialistStarter[] {
+  if (seat.preset === 'cabinet-external') {
+    return [
+      { kicker: 'RESEARCH · BRIEF', title: tr('帮我查清一个外部问题', 'Research an outside question', lang), detail: tr('公开信息检索 + 来源标注 + 结论摘要', 'Public sources, citations, and a conclusion', lang), prompt: tr('请帮我调研这个问题的公开资料，给出带来源链接的结论摘要：', 'Research this question from public sources and give me a cited summary: ', lang) },
+      { kicker: 'RESEARCH · COMPARE', title: tr('对比两三个可选方案', 'Compare shortlisted options', lang), detail: tr('列出维度、优劣势与推荐项', 'Criteria, trade-offs, and a recommendation', lang), prompt: tr('请对比这几个可选方案，按维度列出优劣势并给出推荐：', 'Compare these options by criteria and recommend one: ', lang) },
+      { kicker: 'SOURCES · CHECK', title: tr('核对我手头这些说法', 'Fact-check claims I have', lang), detail: tr('逐条标注可信 / 存疑 / 无法证实', 'Mark each claim verified, doubtful, or unverifiable', lang), prompt: tr('请核对我下面这些说法，逐条标注可信度与来源：', 'Verify these claims and mark each with a confidence and source: ', lang) },
+    ]
+  }
+  if (seat.preset === 'cabinet-sealed') {
+    return [
+      { kicker: 'CALC · VERIFY', title: tr('帮我复算一组数字', 'Recompute a set of numbers', lang), detail: tr('离线确定性测算，不联网', 'Deterministic offline arithmetic', lang), prompt: tr('请用离线测算复算这组数字，并指出与我的口径是否一致：', 'Recompute these numbers offline and tell me whether they match my figures: ', lang) },
+      { kicker: 'DOC · CHECK', title: tr('核验一份表格或方案', 'Verify a sheet or plan', lang), detail: tr('金额一致性、引用、结构与口径', 'Totals, citations, structure, and definitions', lang), prompt: tr('请核验工作台里这份交付文档的口径一致性：', 'Verify the internal consistency of this deliverable: ', lang) },
+      { kicker: 'BUDGET · MODEL', title: tr('做一版预算敏感性测算', 'Model budget sensitivity', lang), detail: tr('按三档假设给出结果区间', 'Range under three assumption tiers', lang), prompt: tr('请基于这几项假设做一版预算敏感性测算，给出三档结果：', 'Model budget sensitivity under three assumption tiers: ', lang) },
+    ]
+  }
+  return [
+    { kicker: 'DRAFT · MEMO', title: tr('立一份决策备忘', 'Draft a decision memo', lang), detail: tr('结论、依据、代价、下一步', 'Conclusion, evidence, cost, next step', lang), prompt: tr('请就这件事写一份决策备忘，包含结论、依据、代价与下一步：', 'Draft a decision memo for this: conclusion, evidence, cost, next step: ', lang) },
+    { kicker: 'PLAN · SPLIT', title: tr('把一件事拆成可执行步骤', 'Break one job into steps', lang), detail: tr('排序、负责人、时间点与验收', 'Ordering, owner, timing, acceptance', lang), prompt: tr('请把这件事拆成可执行步骤，标明顺序、负责人与验收标准：', 'Break this into executable steps with ordering, owners, and acceptance: ', lang) },
+    { kicker: 'REVIEW · RISK', title: tr('挑出方案里的风险', 'Surface the risks', lang), detail: tr('最坏情况、触发条件与兜底', 'Worst case, triggers, and fallbacks', lang), prompt: tr('请挑出这个方案的主要风险，说明触发条件与兜底动作：', 'Surface the main risks with triggers and fallbacks: ', lang) },
+  ]
+}
+
 function focusComposerEnd(): void {
   const el = typeof document !== 'undefined' ? document.querySelector('[contenteditable="true"], textarea') as HTMLElement | null : null
   if (el === null) return
@@ -153,6 +183,15 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
     const primary = findPrimarySeat(state), specialists = state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary?.id)
     const cabBtn = ce('button', { type: 'button', className: 'dsha-util-pill', 'data-testid': 'dsha-hero-cabinet-btn', onClick: () => ctx.layout?.selectPanel(CABINET_PANEL_ID) }, tr(`我的幕僚 · ${String(specialists.length)} 专席`, `My Team · ${String(specialists.length)}`, lang), hasCabAlert(state) ? ce('span', { className: 'dsha-util-dot' }) : null)
     const backBtn = (lbl: string) => primary?.currentSessionId === undefined ? null : ce('button', { type: 'button', className: 'dsha-hero-starter pri', 'data-testid': 'dsha-hero-back-primary', title: lbl, onClick: () => ctx.uiWorkspace?.openSession(primary.currentSessionId!) }, lbl)
+    const trigger = (prompt: string, autoSend: boolean, deepMode = false): void => {
+      const dom = props?.useInput !== undefined || typeof document === 'undefined' ? '' : (document.querySelector('[contenteditable="true"]')?.textContent ?? (document.querySelector('textarea') as HTMLTextAreaElement | null)?.value ?? '')
+      const cur = (props?.useInput !== undefined ? liveDraft : dom).trim()
+      if (cur !== '' && !PRESET_PROMPTS.has(cur) && !cur.startsWith('帮我拆解桌台 inbox') && !cur.startsWith('Analyze new desk inbox')) { focusComposerEnd(); return }
+      if (deepMode && activeSid !== undefined) void store.setTurnIntent(activeSid, { depthMode: 'deep' }).catch(() => {})
+      props?.inputActions?.setDraft?.(prompt)
+      if (autoSend && typeof props?.inputActions?.submit === 'function') { queueMicrotask(() => { props.inputActions?.submit?.() }); return }
+      queueMicrotask(focusComposerEnd)
+    }
     const matter = findMatterBySession(state, activeSid)
     const isTopic = isPrimaryTopicSession(state, activeSid)
     if (seat === undefined) {
@@ -160,11 +199,11 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
       if (matter !== undefined) {
         // BUG-107: persistent identity anchor — title, live status, and deliverable count
         // answer「我在哪 / 事情到哪一步了 / 有没有产出」without scrolling.
-        const st = matter.pendingQuestion === true
-          ? { cls: 'warn', txt: tr('待你回答', 'Awaiting your answer', lang) }
-          : matterStatusInfo(matter.status, lang)
-        const dlvTxt = matter.deliverableDirs.length > 0
-          ? tr(`${String(matter.deliverableDirs.length)} 份交付物`, `${String(matter.deliverableDirs.length)} file(s)`, lang)
+        // BUG-111: the matter Hero consumes the same derived view as every other surface.
+        const mv = matterView(matter, lang)
+        const st = { cls: mv.cls, txt: mv.label }
+        const dlvTxt = mv.deliverableDirs.length > 0
+          ? tr(`${String(mv.deliverableDirs.length)} 份交付物`, `${String(mv.deliverableDirs.length)} file(s)`, lang)
           : tr('尚无交付', 'No deliverables yet', lang)
         return ce('div', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' },
           ce('div', { className: 'dsha-hero-row' },
@@ -199,16 +238,24 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
           : tr('🧭 独立专席 1v1 直连', '🧭 Dedicated 1v1 specialist session', lang)
       return ce('div', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' },
         ce('div', { className: 'dsha-hero-row' }, chip, backBtn(tr(`← 返回${primary?.displayName ?? ''}`, `← Back to ${primary?.displayName ?? ''}`, lang)), cabBtn),
-        ce('div', { className: 'dsha-seal-banner', 'data-testid': 'dsha-specialist-boundary' }, sealMsg))
-    }
-    const trigger = (prompt: string, autoSend: boolean, deepMode = false): void => {
-      const dom = props?.useInput !== undefined || typeof document === 'undefined' ? '' : (document.querySelector('[contenteditable="true"]')?.textContent ?? (document.querySelector('textarea') as HTMLTextAreaElement | null)?.value ?? '')
-      const cur = (props?.useInput !== undefined ? liveDraft : dom).trim()
-      if (cur !== '' && !PRESET_PROMPTS.has(cur) && !cur.startsWith('帮我拆解桌台 inbox') && !cur.startsWith('Analyze new desk inbox')) { focusComposerEnd(); return }
-      if (deepMode && activeSid !== undefined) void store.setTurnIntent(activeSid, { depthMode: 'deep' }).catch(() => {})
-      props?.inputActions?.setDraft?.(prompt)
-      if (autoSend && typeof props?.inputActions?.submit === 'function') { queueMicrotask(() => { props.inputActions?.submit?.() }); return }
-      queueMicrotask(focusComposerEnd)
+        ce('div', { className: 'dsha-seal-banner', 'data-testid': 'dsha-specialist-boundary' }, sealMsg),
+        // BUG-113: a first-time blank specialist explains itself and offers task-shaped entrances
+        // instead of a mute empty window; once the thread starts it disappears on its own.
+        state.seatBlankById?.[seat.id] === true
+          ? ce('div', { className: 'dsha-hero-cards', 'data-testid': 'dsha-specialist-onboarding' },
+            ce('div', { className: 'dsha-seal-banner', 'data-testid': 'dsha-specialist-intro', style: { display: 'block', lineHeight: '1.6', maxWidth: 'none' } },
+              ce('strong', undefined, tr(`${seat.displayName} 还没接到过任务`, `${seat.displayName} has no work yet`, lang)),
+              ce('div', undefined, tr(`这里是 ${seat.displayName} 的独立专席会话：${seat.roleSummary ?? tr('专职处理分配到的活', 'Handles assigned work', lang)}。现在空白，是因为还没有人交办；你在这里说的话只有它读得到，${primary?.displayName ?? ''} 在客厅可以把活派过来。`, `This is ${seat.displayName}'s dedicated session: ${seat.roleSummary ?? 'handles assigned work'}. It is empty because nothing has been assigned yet — anything you say here stays in this thread, and ${primary?.displayName ?? 'the assistant'} can dispatch work to it from the Lobby.`, lang))),
+            ...specialistStarters(seat, lang).map((starter, index) => ce('button', {
+              key: String(index), type: 'button', className: 'dsha-hero-card dsha-hero-starter',
+              'data-testid': `dsha-specialist-starter-${String(index)}`,
+              title: tr('点击填入并聚焦输入框', 'Click to prefill and focus', lang),
+              onClick: () => trigger(starter.prompt, false),
+            },
+              ce('span', { className: 'dsha-hero-card-k' }, starter.kicker),
+              ce('span', { className: 'dsha-hero-card-t' }, starter.title),
+              ce('span', { className: 'dsha-hero-card-d' }, starter.detail))) )
+          : null)
     }
     const starters = arr !== undefined ? HERO_STARTERS.slice(0, 2) : HERO_STARTERS
     return ce('div', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' },
@@ -247,7 +294,9 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
     const dispatches = state.activeDispatches ?? []
     const waitingCount = dispatches.filter(d => d.status === 'waiting_approval' || d.status === 'interrupted').length
     const runningCount = dispatches.filter(d => d.status === 'queued' || d.status === 'running').length
-    const alertCount = pendingConflicts + pendingProposals + waitingCount
+    // BUG-110: matters awaiting a verdict / backfill are alerts too, not a calm「待命」.
+    const awaitingTotals = lobbyAwaitingTotals(state.matters)
+    const alertCount = pendingConflicts + pendingProposals + waitingCount + awaitingTotals.items
     const dot = alertCount > 0 ? ce('span', { className: 'dsha-util-dot', 'data-testid': 'dsha-header-alert-dot' }) : null
 
     const isPrimaryMain = primary?.currentSessionId !== undefined && activeSid === primary.currentSessionId
@@ -276,11 +325,13 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
         }, tr('我的幕僚', 'Team', lang), dot))
     }
 
-    const liveLabel = alertCount > 0
-      ? tr(`${String(alertCount)} 项待确认`, `${String(alertCount)} needs review`, lang)
-      : runningCount > 0
-        ? tr(`⏳ ${String(runningCount)} 项进行中`, `⏳ ${String(runningCount)} working`, lang)
-        : tr(`幕僚团 · ${String(specialists.length)} 位待命`, `Team · ${String(specialists.length)} ready`, lang)
+    const liveLabel = awaitingTotals.items > 0
+      ? tr(`${String(awaitingTotals.matters)} 个事项在等你 · ${String(awaitingTotals.items)} 项`, `${String(awaitingTotals.matters)} matter(s) await you · ${String(awaitingTotals.items)}`, lang)
+      : alertCount > 0
+        ? tr(`${String(alertCount)} 项待确认`, `${String(alertCount)} needs review`, lang)
+        : runningCount > 0
+          ? tr(`⏳ ${String(runningCount)} 项进行中`, `⏳ ${String(runningCount)} working`, lang)
+          : tr(`幕僚团 · ${String(specialists.length)} 位待命`, `Team · ${String(specialists.length)} ready`, lang)
     const targetPanelId = waitingCount === 0 && (pendingConflicts > 0 || pendingProposals > 0) ? CABINET_MEMORY_PANEL_ID : CABINET_PANEL_ID
     return ce('button', {
       type: 'button',

@@ -38,3 +38,9 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-106](BUG-106-duplicate-wakeup-per-dispatch-approval-wait.md) | 同一派单连续等待态各自立即唤醒，修复为队列按 dispatchId 去重 + waitingNoticeSent 抑制 + 时间线同标签去重 | 2026-11-30 |
 | [BUG-107](BUG-107-matter-thread-has-no-identity-anchor.md) | 专事会话无身份锚点，修复为 hero 常驻 独立专事·标题·状态·交付物数（尚无交付）+ 回客厅入口 | 2026-11-30 |
 | [BUG-108](BUG-108-lobby-chief-attempts-product-gui-edit-from-desk.md) | 客厅主理人在 desk 连撞 13 次空 glob 后宣布改不了 GUI，修复为 persona 能力边界（不改产品源码、缺陷登记转交）+ 探测诚实条款 | 2026-11-30 |
+| [BUG-109](BUG-109-matter-status-delivery-contract.md) | 交付契约与目录来源脱节：draft 文件被虚标 delivered、派单目录靠散文正则丢失；修复为契约状态解析（draft/review → `pending_confirm`）+ 工具事件取目录 | 2026-12-01 |
+| [BUG-110](BUG-110-pending-decisions-invisible-in-lobby.md) | 专事待拍板项在客厅完全隐身且回合结束强清；修复为结构化 `pendingItems` + 顶栏/事项卡/总览板角标 + 原地作答与一键默认确认 | 2026-12-01 |
+| [BUG-111](BUG-111-matter-cards-no-direct-deliverable-and-corrupted-summary.md) | 事项卡与总览板无交付物直达、摘要被对话碎片覆盖、多面口径割裂；修复为单一 `matterView` 派生 + 交付卡直达 + 交付结论优先摘要 | 2026-12-01 |
+| [BUG-112](BUG-112-memory-silent-write-fake-explicit-and-crud-ui.md) | 记忆静默直写并把引申虚标 `user-explicit`、面板退化为文本 CRUD；修复为来源诚实标签 + 同名冲突冻结 + 溯源四动作（对/改/别记/为什么） | 2026-12-01 |
+| [BUG-113](BUG-113-opaque-dispatch-progress-and-blank-specialist-onboarding.md) | 后台执行期黑盒干等、首次点开懒启专席空白；修复为工具里程碑写进 `dispatch.steps` + 专席空窗自述与预设化开场卡 | 2026-12-01 |
+| [BUG-114](BUG-114-routines-schedules-no-provenance-and-opaque-trigger.md) | 例程与日程无来源反查、触发原因与空收件箱试跑不透明；修复为结构化 `lastTrigger` + 来源会话反查 + 空收件箱不唤醒 + 到期复审区 | 2026-12-01 |

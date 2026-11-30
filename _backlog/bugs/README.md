@@ -45,12 +45,6 @@ frontmatter `status` 是当前阶段的唯一家；状态行镜像它（`状态�
 
 | Bug | 标题 | 严重级 | 发现 |
 |---|---|---|---|
-| [BUG-109](BUG-109-matter-status-delivery-contract.md) | 事项「已交付」与交付契约脱节：draft 被虚标 delivered ＋ 派单目录靠散文正则丢失 | P1 | 2026-12-01 |
-| [BUG-110](BUG-110-pending-decisions-invisible-in-lobby.md) | 专事「待主人拍板 / 待回填项」在客厅、事项卡与顶栏完全隐身，回合结束强清 `pendingQuestion` | P1 | 2026-12-01 |
-| [BUG-111](BUG-111-matter-cards-no-direct-deliverable-and-corrupted-summary.md) | 事项卡与总览板缺少交付物直达入口、摘要被对话碎片覆盖且多面口径割裂（「跳窗探案」） | P1 | 2026-12-01 |
-| [BUG-112](BUG-112-memory-silent-write-fake-explicit-and-crud-ui.md) | 长期记忆静默直写且将模型引申虚标为 `user-explicit`，面板缺来源质询并退化为纯文本行 CRUD | P1 | 2026-12-01 |
-| [BUG-113](BUG-113-opaque-dispatch-progress-and-blank-specialist-onboarding.md) | 后台多专席执行期呈「黑盒干等」，首次点开懒启专席空窗缺少自述与引导 | P2 | 2026-12-01 |
-| [BUG-114](BUG-114-routines-schedules-no-provenance-and-opaque-trigger.md) | 常规流程（例程）与日程缺少来源反查，触发原因与空收件箱试跑不透明 | P2 | 2026-12-01 |
 | [BUG-115](BUG-115-arithmetic-gate-never-recomputes-scripts.md) | 算术闸只比对自报数字：`verify_deliverable` 从不执行 `script`，`missing-script` 生产不可达 | P1 | 2026-12-01 |
 | [BUG-116](BUG-116-reader-trusts-seat-written-verification-json.md) | 阅读器「机械复核结果」采信席位自写的 `verification.json`，宿主不复算、不签名 | P1 | 2026-12-01 |
 | [BUG-117](BUG-117-memo-gate-english-only-headings-and-daibu-placeholder.md) | 决策备忘结构门只认英文小标题、把「待补」判成占位违规，中文交付一次挂 17 条 | P2 | 2026-12-01 |

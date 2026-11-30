@@ -336,7 +336,7 @@
     },
     {
       "name": "remember_preference",
-      "description": "ALWAYS use this tool instead of fs edit/write when saving or updating standing preferences or durable facts in USER.md or shared/MEMORY.md (direct fs edit/write on those files is blocked to avoid workspace sandbox escalation). Supports clean in-place supersede via optional `replaces` or matching bold heading (e.g. `**沟通偏好**：...`) with lossless 1-click Undo; in clean sessions it applies immediately, and in web-tainted sessions it queues a 1-click confirmation banner above the composer.",
+      "description": "ALWAYS use this tool instead of fs edit/write when saving or updating standing preferences or durable facts in USER.md or shared/MEMORY.md (direct fs edit/write on those files is blocked to avoid workspace sandbox escalation). Provenance must stay honest: pass `sourceQuote` with the principal's VERBATIM words when they exist, and put anything YOU generalised into `synthesis` — a memory with no verbatim quote is recorded as assistant synthesis, never as an explicit user statement. An existing bullet with the same heading is never silently overwritten: the tool freezes a conflict for the principal to choose. Supports clean in-place supersede via optional `replaces`. In clean sessions it applies immediately; in web-tainted sessions it queues a 1-click confirmation banner above the composer.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -351,6 +351,26 @@
           "replaces": {
             "type": "string",
             "description": "Optional heading or phrase from an existing bullet line to replace in-place instead of appending a duplicate."
+          },
+          "sourceQuote": {
+            "type": "string",
+            "description": "The principal's verbatim words this memory rests on (copy the actual sentence; never paraphrase). Omit when the principal never said it directly."
+          },
+          "synthesis": {
+            "type": "string",
+            "description": "Anything you inferred beyond the verbatim quote — scope, rules, trade-offs you added. Required when the rule is your generalisation."
+          },
+          "scope": {
+            "type": "string",
+            "description": "Where this rule applies, e.g. 研发团队预算 or 对外沟通."
+          },
+          "confidence": {
+            "type": "number",
+            "description": "Confidence 0–1 that this is a durable standing rule rather than a one-off mood."
+          },
+          "reviewTrigger": {
+            "type": "string",
+            "description": "When this should be re-examined (e.g. 下季度预算复核时). Required for assumption-like memories."
           }
         },
         "required": [

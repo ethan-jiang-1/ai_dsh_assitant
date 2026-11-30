@@ -30,8 +30,10 @@ import {
   atomicWriteFileSync,
   buildFrozenPromptSnapshot,
   buildReflectionPrompt,
+  composeMemoryBullet,
   createMemoryProposal,
   DISPATCH_RESULT_SOURCE_KIND,
+  findConflictingLine,
   enqueueConflict,
   loadConflicts,
   loadMemoryProposals,
@@ -41,6 +43,7 @@ import {
   resolvePrimarySeat,
   saveConflicts,
   saveMemoryProposals,
+  type MemoryProposalOrigin,
   type MemoryProposalTarget,
   type SeatSpec,
 } from 'cabinet-core'
@@ -190,11 +193,16 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
 
     const dispose = agent.ctx.tools.register(defineTool({
       name: 'remember_preference',
-      description: 'ALWAYS use this tool instead of fs edit/write when saving or updating standing preferences or durable facts in USER.md or shared/MEMORY.md (direct fs edit/write on those files is blocked to avoid workspace sandbox escalation). Supports clean in-place supersede via optional `replaces` or matching bold heading (e.g. `**沟通偏好**：...`) with lossless 1-click Undo; in clean sessions it applies immediately, and in web-tainted sessions it queues a 1-click confirmation banner above the composer.',
+      description: 'ALWAYS use this tool instead of fs edit/write when saving or updating standing preferences or durable facts in USER.md or shared/MEMORY.md (direct fs edit/write on those files is blocked to avoid workspace sandbox escalation). Provenance must stay honest: pass `sourceQuote` with the principal\'s VERBATIM words when they exist, and put anything YOU generalised into `synthesis` — a memory with no verbatim quote is recorded as assistant synthesis, never as an explicit user statement. An existing bullet with the same heading is never silently overwritten: the tool freezes a conflict for the principal to choose. Supports clean in-place supersede via optional `replaces`. In clean sessions it applies immediately; in web-tainted sessions it queues a 1-click confirmation banner above the composer.',
       parameters: {
         bullet: { type: 'string', required: true, description: 'Concise single-line preference or standing fact (<= 220 chars). To supersede an existing bold-labeled bullet cleanly, start with the same label (e.g. `**沟通偏好**：...`) or pass `replaces`.' },
         targetFile: { type: 'string', description: 'Either "USER.md" (default, principal habits/preferences) or "shared/MEMORY.md" (standing facts/policies).' },
         replaces: { type: 'string', description: 'Optional heading or phrase from an existing bullet line to replace in-place instead of appending a duplicate.' },
+        sourceQuote: { type: 'string', description: 'The principal\'s verbatim words this memory rests on (copy the actual sentence; never paraphrase). Omit when the principal never said it directly.' },
+        synthesis: { type: 'string', description: 'Anything you inferred beyond the verbatim quote — scope, rules, trade-offs you added. Required when the rule is your generalisation.' },
+        scope: { type: 'string', description: 'Where this rule applies, e.g. 研发团队预算 or 对外沟通.' },
+        confidence: { type: 'number', description: 'Confidence 0–1 that this is a durable standing rule rather than a one-off mood.' },
+        reviewTrigger: { type: 'string', description: 'When this should be re-examined (e.g. 下季度预算复核时). Required for assumption-like memories.' },
       },
       output: {
         schema: {
@@ -215,13 +223,25 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
             ? `[remember_preference ${value.replaced === true ? 'updated' : 'applied'} | ${value.targetFile}] ${value.bullet}`
             : value.status === 'pending_confirmation'
               ? `[remember_preference pending_confirmation | ${value.targetFile}] ${value.bullet} — ${value.reason ?? ''}`
-              : `[remember_preference rejected] ${value.reason ?? 'Invalid memory bullet.'}`,
+              : value.status === 'conflict_queued'
+                ? `[remember_preference conflict_queued | ${value.targetFile}] ${value.bullet} — ${value.reason ?? ''}`
+                : `[remember_preference rejected] ${value.reason ?? 'Invalid memory bullet.'}`,
         }],
       },
-      execute: async ({ bullet, targetFile, replaces }) => {
+      execute: async ({ bullet, targetFile, replaces, sourceQuote, synthesis, scope, confidence, reviewTrigger }) => {
         const target: MemoryProposalTarget = targetFile === 'shared/MEMORY.md' ? 'shared/MEMORY.md' : 'USER.md'
         const taint = host.taint.effective(sid, host.parentChainOf(sid))
-        const norm = normalizeMemoryBullet(bullet, { untrustedContext: taint.untrustedInput })
+        const quote = typeof sourceQuote === 'string' ? sourceQuote.trim() : ''
+        const derived = typeof synthesis === 'string' ? synthesis.trim() : ''
+        // BUG-112: only verbatim principal words may claim `user-explicit`; anything generalised
+        // by the assistant is recorded as synthesis and cannot masquerade as the principal's words.
+        const origin: MemoryProposalOrigin = quote !== '' && derived === '' ? 'user-explicit' : 'model-synthesis'
+        const composed = composeMemoryBullet({
+          bullet,
+          ...(quote !== '' ? { sourceQuote: quote } : {}),
+          ...(derived !== '' ? { synthesis: derived } : {}),
+        })
+        const norm = normalizeMemoryBullet(composed, { untrustedContext: taint.untrustedInput })
         if (!norm.ok) {
           recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
             op: 'reject',
@@ -236,14 +256,23 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
         const existingList = loaded.kind === 'ok' ? [...loaded.value] : []
         const replaceHint = typeof replaces === 'string' && replaces.trim() !== '' ? replaces.trim() : undefined
 
+        const provenance = {
+          ...(quote !== '' ? { sourceQuote: quote } : {}),
+          ...(derived !== '' ? { synthesis: derived } : {}),
+          ...(typeof scope === 'string' && scope.trim() !== '' ? { scope: scope.trim() } : {}),
+          ...(typeof confidence === 'number' && Number.isFinite(confidence) ? { confidence } : {}),
+          ...(typeof reviewTrigger === 'string' && reviewTrigger.trim() !== '' ? { reviewTrigger: reviewTrigger.trim() } : {}),
+        }
+
         if (taint.untrustedInput) {
           const proposal = createMemoryProposal({
             targetFile: target,
             bullet: norm.bullet,
-            origin: 'user-explicit',
+            origin,
             untrustedContext: true,
             status: 'pending',
             sessionId: sid,
+            ...provenance,
             ...(replaceHint !== undefined ? { replaces: replaceHint } : {}),
           })
           saveMemoryProposals(host.dataDir, [...existingList, proposal])
@@ -263,6 +292,36 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
 
         const fullPath = join(host.dataDir, target)
         const currentText = readSafeUtf8(fullPath)
+        // BUG-112: a same-heading standing rule with different content must never be silently
+        // overwritten — freeze a conflict for the principal to choose, unless they named `replaces`.
+        if (replaceHint === undefined) {
+          const conflicting = findConflictingLine(currentText, norm.bullet)
+          if (conflicting !== undefined) {
+            const loadedConflicts = loadConflicts(host.dataDir)
+            const conflictList = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
+            const queued = enqueueConflict(conflictList, {
+              targetFile: target,
+              existingClaim: conflicting,
+              proposedClaim: norm.bullet,
+              sourceSessionId: sid,
+              untrusted: false,
+            })
+            saveConflicts(host.dataDir, queued)
+            const conflictId = queued[queued.length - 1]?.id
+            recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
+              op: 'conflict',
+              targetFile: target,
+              reason: 'same_heading_conflict',
+            }, { logger: log })
+            return {
+              status: 'conflict_queued',
+              targetFile: target,
+              bullet: norm.bullet,
+              ...(conflictId !== undefined ? { proposalId: conflictId } : {}),
+              reason: 'An existing standing rule with the same label differs; frozen for your decision in the memory panel instead of overwriting it.',
+            }
+          }
+        }
         const applied = applyMemoryBullet(currentText, norm.bullet, target, {
           ...(replaceHint !== undefined ? { replaces: replaceHint } : {}),
         })
@@ -283,10 +342,11 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
         const proposal = createMemoryProposal({
           targetFile: target,
           bullet: applied.normalizedBullet,
-          origin: 'user-explicit',
+          origin,
           untrustedContext: false,
           status: 'applied',
           sessionId: sid,
+          ...provenance,
           ...(replaceHint !== undefined ? { replaces: replaceHint } : {}),
           ...(applied.replacedLine !== undefined ? { previousLine: applied.replacedLine } : {}),
         })

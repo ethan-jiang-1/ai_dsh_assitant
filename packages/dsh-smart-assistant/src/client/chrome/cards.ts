@@ -1,6 +1,7 @@
 /** Shared DSH-native UI helpers: memory bullet editing, DiffBlock conflicts, PresentedFileCard deliverables, and panel registration. */
-import type { MemoryConflict, MemoryProposalRecord } from 'cabinet-core'
+import type { MatterPendingItem, MatterRecord, MemoryConflict, MemoryProposalRecord } from 'cabinet-core'
 import type { CabinetClientStore, CabinetDeliverableSummary, CabinetStateSnapshot } from '../api'
+import { isMatterUnread } from '../api'
 import type { ClientContext } from './contracts'
 import { tr } from './i18n'
 import { NButton, NDiffBlock, NFileIcon, NIcon, NTag } from './primitives'
@@ -11,11 +12,159 @@ export const tierBadge = (preset?: string): string => preset === 'cabinet-sealed
 export function matterStatusInfo(status: string, lang: 'zh' | 'en'): { readonly cls: string; readonly txt: string } {
   if (status === 'opening') return { cls: 'run', txt: tr('立项中…', 'Opening…', lang) }
   if (status === 'delivered' || status === 'done') return { cls: 'ok', txt: tr('✓ 已交付', '✓ Ready', lang) }
+  // BUG-109: files exist but they still ask the principal for a verdict.
+  if (status === 'pending_confirm') return { cls: 'warn', txt: tr('待你拍板', 'Awaiting your call', lang) }
   if (status === 'waiting_approval') return { cls: 'warn', txt: tr('待你确认', 'Needs review', lang) }
   if (status === 'turned') return { cls: 'run', txt: tr('对话中', 'In conversation', lang) }
   if (status === 'error') return { cls: 'warn', txt: tr('立项失败', 'Failed', lang) }
   if (status === 'archived') return { cls: '', txt: tr('已归档', 'Archived', lang) }
   return { cls: 'run', txt: tr('执行中', 'Active', lang) }
+}
+
+/**
+ * Single derived view of a matter (BUG-111): every surface — sidebar hover, matter Hero, Lobby
+ * card, and the Active Matters board — renders this instead of re-deriving status words and counts.
+ */
+export interface MatterView {
+  readonly status: MatterRecord['status']
+  readonly label: string
+  readonly cls: string
+  readonly awaiting: boolean
+  readonly pendingItems: readonly MatterPendingItem[]
+  readonly pendingCount: number
+  readonly deliverableDirs: readonly string[]
+  /** `none` when nothing landed, `draft` when the files still await a verdict, `final` once confirmed. */
+  readonly delivery: 'none' | 'draft' | 'final'
+  readonly unread: boolean
+}
+
+export function matterView(
+  matter: Pick<MatterRecord, 'status' | 'pendingQuestion' | 'pendingItems' | 'deliverableDirs' | 'deliverableState' | 'lastReplyAt' | 'lastSeenAt'>,
+  lang: 'zh' | 'en',
+): MatterView {
+  const pendingItems = matter.pendingItems ?? []
+  const awaiting = matter.status === 'waiting_approval'
+    || matter.status === 'pending_confirm'
+    || matter.pendingQuestion === true
+    || pendingItems.length > 0
+  const delivery: MatterView['delivery'] = matter.deliverableDirs.length === 0
+    ? 'none'
+    : (matter.status === 'delivered' && matter.deliverableState !== 'draft' && matter.deliverableState !== 'review' ? 'final' : 'draft')
+  const base = matterStatusInfo(matter.status, lang)
+  const label = pendingItems.length > 0 && (matter.status === 'delivered' || matter.status === 'turned')
+    ? tr(`待你拍板 ${String(pendingItems.length)} 项`, `${String(pendingItems.length)} awaiting you`, lang)
+    : base.txt
+  return {
+    status: matter.status,
+    label,
+    cls: pendingItems.length > 0 && base.cls !== 'warn' ? 'warn' : base.cls,
+    awaiting,
+    pendingItems,
+    pendingCount: pendingItems.length,
+    deliverableDirs: matter.deliverableDirs,
+    delivery,
+    unread: isMatterUnread(matter as MatterRecord),
+  }
+}
+
+/** One open commitment line as the browser safe layer needs it (mirror of the core entry). */
+export interface OverdueCommitment {
+  readonly id: string
+  readonly text: string
+  readonly dueAt: string
+  readonly quote: string
+  readonly sourceSessionId: string
+}
+
+const COMMITMENT_LINE_RE = /^- \[( |x|-)\]\s+`([^`]+)`\s+(.+?)\s+<!--\s*(.+?)\s*-->$/u
+
+/**
+ * Commitments whose due date has passed and that nobody closed (BUG-114). They must surface in an
+ * explicit「待复审」queue instead of silently ageing out of the ledger.
+ *
+ * Deliberately a browser-safe mirror of `cabinet-core`'s parser: the client bundle is a classic
+ * script with no node built-ins, so it cannot import the core barrel (which pulls `node:crypto`).
+ */
+export function overdueCommitments(markdown: string, now: number = Date.now()): readonly OverdueCommitment[] {
+  const out: OverdueCommitment[] = []
+  for (const rawLine of markdown.split(/\r?\n/u)) {
+    const match = COMMITMENT_LINE_RE.exec(rawLine.trim())
+    if (match === null || match[1] !== ' ') continue
+    const fields = new Map<string, string>()
+    for (const part of (match[4] ?? '').split('|')) {
+      const eq = part.indexOf('=')
+      if (eq > 0) fields.set(part.slice(0, eq).trim(), part.slice(eq + 1).trim())
+    }
+    const dueAt = fields.get('due')
+    if (dueAt === undefined || dueAt === '') continue
+    const due = Date.parse(dueAt)
+    if (!Number.isFinite(due) || due >= now) continue
+    out.push({ id: match[2] ?? '', text: (match[3] ?? '').trim(), dueAt, quote: fields.get('quote') ?? '', sourceSessionId: fields.get('session') ?? 'unknown' })
+  }
+  return out
+}
+
+/**
+ * Match one rendered memory line back to its provenance record (BUG-112) — browser-safe mirror of
+ * `findProposalForLine` in cabinet-core.
+ */
+export function matchMemoryProposal(proposals: readonly MemoryProposalRecord[], line: string): MemoryProposalRecord | undefined {
+  const normalize = (text: string): string => text.replace(/^[-*•]\s+/u, '').replace(/\s+/gu, '').toLowerCase()
+  const normalized = normalize(line)
+  if (normalized === '') return undefined
+  for (let index = proposals.length - 1; index >= 0; index -= 1) {
+    const proposal = proposals[index]
+    if (proposal === undefined) continue
+    const candidate = normalize(proposal.bullet)
+    if (candidate !== '' && (normalized === candidate || normalized.startsWith(candidate))) return proposal
+  }
+  return undefined
+}
+
+/** Lobby aggregate: how many matters wait on the principal and how many decisions they hold (BUG-110). */
+export function lobbyAwaitingTotals(matters: readonly MatterRecord[] | undefined): { readonly matters: number; readonly items: number } {
+  let matterCount = 0
+  let itemCount = 0
+  for (const matter of matters ?? []) {
+    if (matter.status === 'archived') continue
+    const view = matterView(matter, 'zh')
+    if (!view.awaiting) continue
+    matterCount += 1
+    itemCount += Math.max(view.pendingCount, matter.status === 'waiting_approval' || matter.status === 'pending_confirm' ? 1 : 0)
+  }
+  return { matters: matterCount, items: itemCount }
+}
+
+/**
+ * Inline pending-decision list a Lobby surface can render and resolve in place (BUG-110).
+ * Every row takes a free-text answer or the recommended default; the header resolves the list.
+ */
+export function renderPendingItemsBlock(opts: {
+  readonly matter: Pick<MatterRecord, 'matterId' | 'pendingItems'>
+  readonly lang: 'zh' | 'en'
+  readonly busy?: boolean
+  readonly answers: Readonly<Record<string, string>>
+  readonly onAnswerChange: (itemId: string, value: string) => void
+  readonly onSubmitItem: (itemId: string) => void
+  readonly onSubmitAll: () => void
+  readonly testIdPrefix: string
+}): ReturnType<typeof ce> | null {
+  const { matter, lang, busy = false, answers, onAnswerChange, onSubmitItem, onSubmitAll, testIdPrefix } = opts
+  const items = matter.pendingItems ?? []
+  if (items.length === 0) return null
+  return ce('div', { className: 'dsha-pending-block', 'data-testid': `${testIdPrefix}-pending-${matter.matterId}` },
+    ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
+      ce('span', { className: 'dsha-sec-title' }, NIcon('Warning', 13), tr(`待你拍板 / 回填 ${String(items.length)} 项`, `${String(items.length)} decision(s) awaiting you`, lang)),
+      NButton({ variant: 'primary', size: 'sm', disabled: busy, 'data-testid': `${testIdPrefix}-pending-all-${matter.matterId}`, onClick: onSubmitAll, children: tr('全部按默认确认', 'Confirm all defaults', lang) })),
+    ce('ul', { className: 'dsha-view-list', style: { margin: 0 } }, ...items.map(item => ce('li', { key: item.id, className: 'dsha-pending-row' },
+      ce('span', { className: 'dsha-pending-label' }, item.label),
+      ce('input', {
+        className: 'dsha-pending-input', 'aria-label': tr(`回复：${item.label}`, `Answer: ${item.label}`, lang),
+        'data-testid': `${testIdPrefix}-pending-input-${item.id}`, value: answers[item.id] ?? '',
+        placeholder: tr('直接写下你的决定，留空按默认方案', 'Your call — leave blank to accept the recommendation', lang),
+        onChange: (e: { target: { value: string } }) => onAnswerChange(item.id, e.target.value),
+      }),
+      NButton({ variant: 'outline', size: 'sm', disabled: busy, 'data-testid': `${testIdPrefix}-pending-send-${item.id}`, onClick: () => onSubmitItem(item.id), children: tr('回复', 'Send', lang) })))))
 }
 
 export function flattenSchedules(state: CabinetStateSnapshot) {

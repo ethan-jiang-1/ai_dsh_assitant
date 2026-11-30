@@ -1,0 +1,187 @@
+/**
+ * BUG-109/110/111/112/114 pure-domain regressions: delivery-contract parsing, tool-path
+ * normalization, pending-decision extraction, deliverable conclusion ranking, memory provenance
+ * honesty, and routine trigger records. Zero I/O on the DSH side — every assertion is a pure
+ * function contract, so a failure here localizes to the domain kernel, never to a mock.
+ */
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import {
+  classifyDeliverableText,
+  classifyDeliverableTexts,
+  collectDeliverableDirs,
+  composeMemoryBullet,
+  extractPendingItems,
+  findConflictingLine,
+  findProposalForLine,
+  loadRoutines,
+  mergePendingItems,
+  parseCommitmentsMarkdown,
+  resolveDeliveredStatus,
+  summarizeDeliverableConclusion,
+  toDeskDeliverableDir,
+  type MemoryProposalRecord,
+} from '../../packages/cabinet-core/src/index.ts'
+
+const DESK = '/tmp/cabinet/desk'
+
+describe('BUG-109 delivery contract', () => {
+  it('classifies explicit state lines and prefers the most conservative declaration', () => {
+    expect(classifyDeliverableText('# 方案\n\n状态：draft（待主人拍板）\n正文')).toBe('review')
+    expect(classifyDeliverableText('Status: for review\n草案')).toBe('review')
+    expect(classifyDeliverableText('# 定稿\n\n状态：confirmed\n')).toBe('confirmed')
+    expect(classifyDeliverableText('# 纯正文，没有状态声明\n')).toBeUndefined()
+    // A draft anywhere in the bundle keeps the whole bundle non-final.
+    expect(classifyDeliverableTexts(['# A\n状态：confirmed', '# B\n状态：draft'])).toBe('draft')
+    expect(classifyDeliverableTexts(['# A\n状态：confirmed'])).toBe('confirmed')
+    expect(classifyDeliverableTexts(['# A\n无声明'])).toBeUndefined()
+  })
+
+  it('maps files + contract state to exactly one matter status', () => {
+    expect(resolveDeliveredStatus(false, undefined)).toBe('turned')
+    expect(resolveDeliveredStatus(true, undefined)).toBe('delivered')
+    expect(resolveDeliveredStatus(true, 'confirmed')).toBe('delivered')
+    expect(resolveDeliveredStatus(true, 'draft')).toBe('pending_confirm')
+    expect(resolveDeliveredStatus(true, 'review')).toBe('pending_confirm')
+  })
+
+  it('normalizes tool paths to desk-relative deliverables dirs and rejects escapes', () => {
+    expect(toDeskDeliverableDir('deliverables/2026-12-01-party/01-plan.md', DESK)).toBe('deliverables/2026-12-01-party')
+    expect(toDeskDeliverableDir(`${DESK}/deliverables/2026-12-01-ops/README.md`, DESK)).toBe('deliverables/2026-12-01-ops')
+    expect(toDeskDeliverableDir('/other/desk/deliverables/x/a.md', DESK)).toBeUndefined()
+    expect(toDeskDeliverableDir('deliverables/../secret', DESK)).toBeUndefined()
+    expect(toDeskDeliverableDir('notes/plain.md', DESK)).toBeUndefined()
+  })
+
+  it('collects dirs out of nested tool arguments (present files, write paths)', () => {
+    const args = {
+      files: [
+        { path: `${DESK}/deliverables/2026-12-01-party/01-plan.md`, description: '主方案' },
+        { path: `${DESK}/deliverables/2026-12-01-party/02-list.md` },
+      ],
+      unrelated: 'notes/scratch.md',
+    }
+    expect(collectDeliverableDirs(args, DESK)).toEqual(['deliverables/2026-12-01-party'])
+  })
+})
+
+describe('BUG-110 pending decisions', () => {
+  const readme = [
+    '# 销售团队外出 Party 方案',
+    '',
+    '## 需要你拍板的三件事',
+    '',
+    '- 预算档位：A 档 8,000 / B 档 15,000 / C 档 22,000',
+    '- 参加人数上限',
+    '',
+    '## 待回填',
+    '',
+    '- 具体出发日期',
+    '',
+    '## 附录',
+    '',
+    '- 这个列表不属于待办',
+  ].join('\n')
+
+  it('extracts decisions and backfills, and stops at the next top-level section', () => {
+    const items = extractPendingItems([readme])
+    expect(items.map(item => item.label)).toEqual([
+      '预算档位：A 档 8,000 / B 档 15,000 / C 档 22,000',
+      '参加人数上限',
+      '具体出发日期',
+    ])
+    expect(items[0]?.id).toBe('pi-1')
+    expect(items.every(item => item.source === 'deliverable')).toBe(true)
+  })
+
+  it('falls back to an inline「N 项」sentence and merges without resurrecting resolved rows', () => {
+    const inline = extractPendingItems([undefined, '方案已出，但还有 3 项待主人拍板。'])
+    expect(inline).toHaveLength(1)
+    expect(inline[0]?.source).toBe('reply')
+
+    const previous = [{ id: 'pi-9', label: '参加人数上限', source: 'deliverable' }]
+    const merged = mergePendingItems(previous, extractPendingItems([readme]), false)
+    expect(merged.find(item => item.label === '参加人数上限')?.id).toBe('pi-9')
+    expect(mergePendingItems(previous, extractPendingItems([readme]), true)).toEqual([])
+  })
+})
+
+describe('BUG-111 deliverable conclusion + BUG-114 overdue commitments', () => {
+  it('prefers the conclusion section over the first line', () => {
+    const doc = [
+      '# 采购方案',
+      '',
+      '本文件按流程整理。',
+      '',
+      '## 结论与建议',
+      '',
+      '推荐 B 档预算 15,000 元，覆盖 40 人且留出 10% 弹性。',
+    ].join('\n')
+    expect(summarizeDeliverableConclusion(doc)).toBe('推荐 B 档预算 15,000 元，覆盖 40 人且留出 10% 弹性。')
+    expect(summarizeDeliverableConclusion('# 只有标题\n\n没有结论段。')).toBeUndefined()
+  })
+
+  it('parses overdue open commitments only', () => {
+    const past = new Date(Date.now() - 86_400_000).toISOString()
+    const future = new Date(Date.now() + 86_400_000).toISOString()
+    const markdown = [
+      '# 承诺与待办账本（Commitments）',
+      `- [ ] \`cm-1\` 给研发加预算 <!-- session=s1 | turn=2 | quote=给他们高兴一下 | due=${past} | created=${past} | updated=${past} -->`,
+      `- [ ] \`cm-2\` 下周复盘 <!-- session=s1 | turn=3 | quote=下周再说 | due=${future} | created=${past} | updated=${past} -->`,
+      `- [x] \`cm-3\` 已办事项 <!-- session=s1 | turn=4 | quote=办完了 | due=${past} | created=${past} | updated=${past} -->`,
+    ].join('\n')
+    const entries = parseCommitmentsMarkdown(markdown)
+    expect(entries).toHaveLength(3)
+    const openOverdue = entries.filter(entry => entry.status === 'open' && entry.dueAt !== undefined && Date.parse(entry.dueAt) < Date.now())
+    expect(openOverdue.map(entry => entry.id)).toEqual(['cm-1'])
+  })
+})
+
+describe('BUG-112 memory provenance honesty', () => {
+  it('marks assistant generalisations inside the written line', () => {
+    const line = composeMemoryBullet({
+      bullet: '**研发团队定位**：研发是核心生力军，投入优先考虑士气',
+      sourceQuote: '研发是生力军，一定要让他们高兴',
+      synthesis: '预算纪律仍要守，用先给态度+替代路径的方式处理',
+    })
+    expect(line).toContain('原话：「研发是生力军，一定要让他们高兴」')
+    expect(line).toContain('引申：预算纪律仍要守')
+    expect(composeMemoryBullet({ bullet: '**称呼**：叫我老板' })).toBe('**称呼**：叫我老板')
+  })
+
+  it('detects a same-heading standing rule that would otherwise be overwritten', () => {
+    const existing = '- **沟通偏好**：先给结论，再给三条依据\n'
+    expect(findConflictingLine(existing, '**沟通偏好**：先给背景，再给结论')).toBe('**沟通偏好**：先给结论，再给三条依据')
+    expect(findConflictingLine(existing, '**沟通偏好**：先给结论，再给三条依据')).toBeUndefined()
+    expect(findConflictingLine(existing, '**会议偏好**：站着开')).toBeUndefined()
+  })
+
+  it('resolves the provenance record behind a rendered line', () => {
+    const records = [
+      { id: 'mp-1', targetFile: 'USER.md', bullet: '**研发团队定位**：研发是核心生力军', origin: 'model-synthesis', untrustedContext: false, status: 'applied', createdAt: '2026-12-01T00:00:00Z', sessionId: 'sess-1', sourceQuote: '研发是生力军' },
+      { id: 'mp-2', targetFile: 'USER.md', bullet: '**称呼**：叫我老板', origin: 'user-explicit', untrustedContext: false, status: 'applied', createdAt: '2026-12-01T00:01:00Z', sessionId: 'sess-1' },
+    ] as readonly MemoryProposalRecord[]
+    expect(findProposalForLine(records, '- **研发团队定位**：研发是核心生力军 ｜ 原话：「研发是生力军」')?.id).toBe('mp-1')
+    expect(findProposalForLine(records, '- **称呼**：叫我老板')?.origin).toBe('user-explicit')
+    expect(findProposalForLine(records, '- 手动加的一条')).toBeUndefined()
+  })
+})
+
+describe('BUG-114 routine trigger provenance', () => {
+  it('loads legacy routines without a trigger record and keeps a structured reason', () => {
+    const dir = join(DESK, '..', 'cabinet-routine-test')
+    mkdirSync(join(dir, 'shared'), { recursive: true })
+    const legacy = [{ id: 'inbox-finance-check', title: '桌台表格离线核验', trigger: 'desk-inbox', triggerLabel: '收件箱新文件', prompt: '核验', enabled: true }]
+    writeFileSync(join(dir, 'shared', 'routines.json'), JSON.stringify(legacy), 'utf8')
+    const loadedLegacy = loadRoutines(dir)
+    expect(loadedLegacy.kind).toBe('ok')
+    expect(loadedLegacy.kind === 'ok' ? loadedLegacy.value[0]?.lastTrigger : undefined).toBeUndefined()
+
+    const withTrigger = [{ ...legacy[0], lastTrigger: { kind: 'desk-inbox', reason: '手动试跑（收件箱当前为空）', at: '2026-12-01T00:35:50.000Z' } }]
+    writeFileSync(join(dir, 'shared', 'routines.json'), JSON.stringify(withTrigger), 'utf8')
+    const loaded = loadRoutines(dir)
+    expect(loaded.kind === 'ok' ? loaded.value[0]?.lastTrigger?.reason : undefined).toBe('手动试跑（收件箱当前为空）')
+    rmSync(dir, { recursive: true, force: true })
+  })
+})

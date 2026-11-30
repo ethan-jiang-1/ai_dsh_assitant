@@ -2,7 +2,7 @@
 import type { MemoryConflict } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, useCabinetState } from './api'
-import { appendMemoryLine, flattenSchedules, loadFilesMap, parseMemoryItems, registerNavPanel, renderConflictDiffCard, renderDeliverableCard, renderInlineBold, renderProposalsCard, updateMemoryLine } from './chrome/cards'
+import { appendMemoryLine, flattenSchedules, loadFilesMap, matchMemoryProposal, overdueCommitments, parseMemoryItems, registerNavPanel, renderConflictDiffCard, renderDeliverableCard, renderInlineBold, renderProposalsCard, updateMemoryLine } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { NButton, NFileIcon, NIcon, NInlineEditor, NInput, NRiskConfirm, NTag, showCabinetToast } from './chrome/primitives'
@@ -25,6 +25,8 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const [editingKey, setEditingKey] = useState<string | undefined>(), [draftText, setDraftText] = useState('')
     const [inlineEdit, setInlineEdit] = useState<{ readonly key: string; readonly lineIndex: number; readonly value: string } | undefined>()
     const [armedConflictId, setArmedConflictId] = useState<string | undefined>(), [riskConflict, setRiskConflict] = useState<MemoryConflict | undefined>(), [riskAck, setRiskAck] = useState(false), [busy, setBusy] = useState(false)
+    const [expandedProv, setExpandedProv] = useState<readonly string[]>([])
+    const [restating, setRestating] = useState<{ readonly id: string; readonly text: string } | undefined>()
     const armTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
     const loadAll = (): Promise<void> => loadFilesMap(store, HUB_KEYS).then(setFiles)
@@ -58,6 +60,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     }
 
     const primary = findPrimarySeat(state), arrivals = state.inboxArrivals ?? [], schedules = flattenSchedules(state)
+    const history = state.memoryProposalHistory ?? []
     const pendingConflicts = state.conflicts.filter(c => c.status === 'pending'), pendingProposals = (state.memoryProposals ?? []).filter(p => p.status === 'pending')
     const q = query.trim().toLowerCase(), matchText = (t: string): boolean => q === '' || t.toLowerCase().includes(q)
     const openNativeSchedules = (): void => { try { ctx.layout?.selectPanel('schedules') } catch { /* optional */ } }
@@ -81,9 +84,47 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               ? ce('div', { className: 'dsha-view-muted' }, q !== '' ? tr('无匹配条目。', 'No matching items.', lang) : emptyHint)
               : ce('ul', { className: 'dsha-mem-list' }, ...items.map(item => {
                 const isInline = inlineEdit?.key === key && inlineEdit.lineIndex === item.lineIndex
-                return ce('li', { key: String(item.lineIndex), className: 'dsha-mem-item' },
-                  isInline ? ce('div', { style: { flex: 1, minWidth: 0 } }, NInlineEditor({ value: inlineEdit.value, label: title, onChange: v => setInlineEdit({ ...inlineEdit, value: v }), onSave: saveInlineLine, onCancel: () => setInlineEdit(undefined) })) : ce('span', { style: { flex: 1, minWidth: 0 } }, ...renderInlineBold(item.text)),
-                  !isInline ? ce('span', { className: 'dsha-mem-act' }, NButton({ variant: 'ghost', size: 'sm', 'aria-label': tr('行内编辑', 'Edit item', lang), title: tr('点击原地修改', 'Edit inline', lang), onClick: () => setInlineEdit({ key, lineIndex: item.lineIndex, value: item.text }), children: NIcon('Edit', 13) })) : null)
+                // BUG-112: every line answers「它凭什么记这个」with its provenance, and carries
+                // 对 / 改 / 别记 / 为什么记这个 without leaving the panel.
+                const proposal = matchMemoryProposal(history, item.text)
+                const provKey = `${key}:${String(item.lineIndex)}`
+                const expanded = expandedProv.includes(provKey)
+                const originLabel = proposal === undefined
+                  ? tr('来源未记录', 'Provenance unknown', lang)
+                  : proposal.origin === 'user-explicit'
+                    ? tr('你的原话', 'Your verbatim words', lang)
+                    : proposal.origin === 'reflection'
+                      ? tr('后台归纳', 'Background reflection', lang)
+                      : tr('主理人引申', 'Assistant synthesis', lang)
+                return ce('li', { key: String(item.lineIndex), className: 'dsha-mem-item', style: { flexDirection: 'column', alignItems: 'stretch', gap: '4px' } },
+                  ce('div', { className: 'dsha-cab-row', style: { gap: '8px', alignItems: 'flex-start' } },
+                    isInline ? ce('div', { style: { flex: 1, minWidth: 0 } }, NInlineEditor({ value: inlineEdit.value, label: title, onChange: v => setInlineEdit({ ...inlineEdit, value: v }), onSave: saveInlineLine, onCancel: () => setInlineEdit(undefined) })) : ce('span', { style: { flex: 1, minWidth: 0 } }, ...renderInlineBold(item.text)),
+                    !isInline ? ce('span', { className: 'dsha-mem-act' }, NButton({ variant: 'ghost', size: 'sm', 'aria-label': tr('行内编辑', 'Edit item', lang), title: tr('点击原地修改', 'Edit inline', lang), onClick: () => setInlineEdit({ key, lineIndex: item.lineIndex, value: item.text }), children: NIcon('Edit', 13) })) : null),
+                  ce('div', { className: 'dsha-mem-prov', 'data-testid': `${testId}-prov-${String(item.lineIndex)}` },
+                    NTag({ tone: proposal === undefined ? 'quiet' : proposal.origin === 'user-explicit' ? 'success' : 'warning', children: originLabel }),
+                    proposal?.scope !== undefined ? NTag({ tone: 'quiet', children: tr(`作用域 ${proposal.scope}`, `Scope ${proposal.scope}`, lang) }) : null,
+                    proposal?.confidence !== undefined ? NTag({ tone: 'quiet', children: tr(`置信 ${String(Math.round(proposal.confidence * 100))}%`, `Confidence ${String(Math.round(proposal.confidence * 100))}%`, lang) }) : null,
+                    proposal?.reviewTrigger !== undefined ? NTag({ tone: 'quiet', children: tr(`复审 ${proposal.reviewTrigger}`, `Review ${proposal.reviewTrigger}`, lang) }) : null,
+                    proposal !== undefined ? ce('span', { className: 'dsha-view-muted' }, tr(`来源会话 ${proposal.sessionId.slice(0, 8)}`, `From ${proposal.sessionId.slice(0, 8)}`, lang)) : ce('span', { className: 'dsha-view-muted' }, tr('（手动编辑或内建模板）', '(manual edit or built-in)', lang)),
+                    ce('span', { className: 'dsha-mem-act', style: { marginLeft: 'auto' } },
+                      proposal !== undefined && proposal.status === 'pending'
+                        ? NButton({ variant: 'primary', size: 'sm', disabled: busy, 'data-testid': `${testId}-accept-${String(item.lineIndex)}`, onClick: () => run(store.resolveMemoryProposal(proposal.id, 'confirm'), tr('已确认记住', 'Confirmed', lang)), children: tr('对', 'Accept', lang) })
+                        : null,
+                      NButton({ variant: 'ghost', size: 'sm', disabled: busy || isInline, 'data-testid': `${testId}-edit-${String(item.lineIndex)}`, onClick: () => setInlineEdit({ key, lineIndex: item.lineIndex, value: item.text }), children: tr('改', 'Edit', lang) }),
+                      proposal !== undefined && proposal.status === 'applied'
+                        ? NButton({ variant: 'ghost', size: 'sm', disabled: busy, 'data-testid': `${testId}-forget-${String(item.lineIndex)}`, onClick: () => run(store.resolveMemoryProposal(proposal.id, 'revert'), tr('已剔除这条记忆', 'Forgotten', lang)), children: tr('别记', 'Forget', lang) })
+                        : null,
+                      proposal !== undefined
+                        ? NButton({ variant: 'ghost', size: 'sm', 'aria-expanded': expanded, 'data-testid': `${testId}-why-${String(item.lineIndex)}`, onClick: () => setExpandedProv(prev => (expanded ? prev.filter(k => k !== provKey) : [...prev, provKey])), children: tr('为什么记这个', 'Why this?', lang) })
+                        : null,
+                      expanded && proposal !== undefined && ctx.uiWorkspace !== undefined
+                        ? NButton({ variant: 'ghost', size: 'sm', 'data-testid': `${testId}-jump-${String(item.lineIndex)}`, onClick: () => { ctx.uiWorkspace?.openSession(proposal.sessionId); ctx.layout?.selectPanel(null) }, children: tr('跳回源会话', 'Open source chat', lang) })
+                        : null)),
+                  expanded && proposal !== undefined
+                    ? ce('div', { className: 'dsha-view-muted', 'data-testid': `${testId}-prov-detail-${String(item.lineIndex)}` },
+                      proposal.sourceQuote !== undefined ? tr(`原话：「${proposal.sourceQuote}」`, `Verbatim: "${proposal.sourceQuote}"`, lang) : tr('没有逐字原话：这条是主理人的综合判断。', 'No verbatim quote: this line is assistant synthesis.', lang),
+                      proposal.synthesis !== undefined ? tr(` · 引申：${proposal.synthesis}`, ` · Inferred: ${proposal.synthesis}`, lang) : null)
+                    : null)
               }))))
     }
 
@@ -122,6 +163,25 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
           renderProposalsCard(pendingProposals, { testId: 'dsha-memhub-proposals', busy, lang, onConfirm: id => run(store.resolveMemoryProposal(id, 'confirm'), tr('已确认记住', 'Saved to memory', lang)), onDismiss: id => run(store.resolveMemoryProposal(id, 'dismiss'), tr('已忽略', 'Ignored', lang)) }),
           (tab === 'all' || tab === 'memory') ? renderMemoryCard('dsha-memhub-user', tr('我的画像与偏好', 'About Me & Preferences', lang), 'USER.md', tr('尚未记录个人偏好；可在上方输入一句回车即记，或在对话里说「记住：…」。', 'No preferences yet. Use the bar above or say "Remember: ..." in chat.', lang)) : null,
           (tab === 'all' || tab === 'memory') ? renderMemoryCard('dsha-memhub-shared', tr('跨幕僚共享背景', 'Shared Background', lang), 'shared/MEMORY.md', tr('暂无跨幕僚共享共识；确认后的重要背景会自动同步给各专业幕僚。', 'No shared notes yet.', lang)) : null,
+
+          // BUG-114: due promises land in an explicit review queue instead of disappearing.
+          (tab === 'all' || tab === 'commitments') && overdueCommitments(files['shared/commitments.md'] ?? '').length > 0
+            ? ce('section', { className: 'dsha-section', 'data-testid': 'dsha-memhub-overdue' },
+              ce('div', { className: 'dsha-sec-hd' }, ce('span', { className: 'dsha-sec-title' }, NIcon('Warning', 14), tr(`到期待复审（${String(overdueCommitments(files['shared/commitments.md'] ?? '').length)}）`, `Overdue for review (${String(overdueCommitments(files['shared/commitments.md'] ?? '').length)})`, lang))),
+              ce('div', { className: 'dsha-view-stack' }, ...overdueCommitments(files['shared/commitments.md'] ?? '').map(entry => ce('div', { key: entry.id, className: 'dsha-view-item', 'data-testid': `dsha-overdue-${entry.id}` },
+                ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
+                  ce('strong', { style: { fontWeight: 500 } }, entry.text),
+                  NTag({ tone: 'warning', children: tr(`到期 ${entry.dueAt?.slice(0, 10) ?? ''}`, `Due ${entry.dueAt?.slice(0, 10) ?? ''}`, lang) })),
+                entry.quote !== '' ? ce('div', { className: 'dsha-view-muted' }, tr(`原话：「${entry.quote}」`, `Verbatim: "${entry.quote}"`, lang)) : null,
+                restating?.id === entry.id
+                  ? NInlineEditor({ value: restating.text, label: entry.text, onChange: v => setRestating({ id: entry.id, text: v }), onSave: () => { const draft = restating; if (draft === undefined) return; run(store.commitmentsOp({ action: 'edit', id: entry.id, text: draft.text }), tr('已改口径', 'Restated', lang), () => setRestating(undefined)) }, onCancel: () => setRestating(undefined) })
+                  : ce('div', { className: 'dsha-cab-row' },
+                    NButton({ variant: 'outline', size: 'sm', disabled: busy, 'data-testid': `dsha-overdue-postpone-${entry.id}`, onClick: () => run(store.commitmentsOp({ action: 'postpone', id: entry.id, days: 1 }), tr('已延期一天', 'Postponed one day', lang)), children: tr('延期 1 天', 'Postpone 1 day', lang) }),
+                    NButton({ variant: 'ghost', size: 'sm', disabled: busy, 'data-testid': `dsha-overdue-restate-${entry.id}`, onClick: () => setRestating({ id: entry.id, text: entry.text }), children: tr('改口径', 'Restate', lang) }),
+                    NButton({ variant: 'ghost', size: 'sm', disabled: busy, 'data-testid': `dsha-overdue-cancel-${entry.id}`, onClick: () => run(store.commitmentsOp({ action: 'cancel', id: entry.id }), tr('已作废并留痕', 'Cancelled with a trace', lang)), children: tr('作废', 'Cancel', lang) }),
+                    entry.sourceSessionId !== 'unknown' && ctx.uiWorkspace !== undefined
+                      ? NButton({ variant: 'ghost', size: 'sm', onClick: () => { ctx.uiWorkspace?.openSession(entry.sourceSessionId); ctx.layout?.selectPanel(null) }, children: tr('来源会话', 'Source chat', lang) })
+                      : null))))) : null,
 
           (tab === 'all' || tab === 'commitments') ? ce('section', { className: 'dsha-section', 'data-testid': 'dsha-memhub-schedules' },
             ce('div', { className: 'dsha-sec-hd' }, ce('span', { className: 'dsha-sec-title' }, NIcon('Clock', 14), tr('承诺待办与定时提醒', 'Commitments & Reminders', lang)), NButton({ variant: 'ghost', size: 'sm', onClick: openNativeSchedules, children: tr('管理定时任务 →', 'Manage schedules →', lang) })),

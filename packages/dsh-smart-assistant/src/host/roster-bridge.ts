@@ -33,28 +33,38 @@ import {
   EXTERNAL_SEND_UNKNOWN_GUIDANCE,
   RevisionConflictError,
   appendDispatchStep,
+  classifyDeliverableTexts,
+  collectDeliverableDirs,
   DISPATCH_RESULT_SOURCE_KIND,
   ensureDeskBoundaryMarker,
   executeDeskRelocation,
   executeSeatRotation,
+  extractPendingItems,
   findRoutineByQuery,
   isSubstantiveSummary,
   loadDispatchRecords,
   loadRoutines,
   markInterruptedDispatchesOnBoot,
+  mergePendingItems,
+  readDeliverableBundle,
+  resolveDeliveredStatus,
   resolvePrimarySeat,
   saveDispatchRecords,
   saveRoutines,
+  summarizeDeliverableConclusion,
   summarizeMatterReply,
   toRoutineSchedulePayload,
   TURN_INITIATING_SOURCE_KINDS,
   validateDeskDir,
   wrapUntrustedExternalContent,
   type CabinetPresetId,
+  type DeliverableContractState,
   type DispatchRecord,
+  type MatterPendingItem,
   type MatterRecord,
   type MatterStatus,
   type RoutineSpec,
+  type RoutineTriggerKind,
   type ScheduleRecordInput,
   type SeatRotationOutcome,
   type SeatSpec,
@@ -110,8 +120,16 @@ function nowIso(): string {
   return new Date().toISOString()
 }
 
-function isPendingQuestionCall(event: { readonly type: string; readonly data?: unknown }): boolean {
-  if (event.type !== 'tool/call') return false
+/** Milestone labels written onto a live dispatch's timeline (BUG-113), keyed by tool name. */
+const DISPATCH_MILESTONE_LABELS: Readonly<Record<string, string>> = {
+  web_search: '联网检索资料中',
+  read_document: '读取外部资料中',
+  cabinet_calc: '离线测算中',
+  verify_deliverable: '交付核验中',
+  present: '交付文件已声明',
+}
+
+function isPendingQuestionCall(event: { readonly type: string; readonly data?: unknown }): boolean {  if (event.type !== 'tool/call') return false
   const data = event.data as { name?: unknown } | undefined
   return data?.name === 'ask_user_question' || data?.name === 'ask_user'
 }
@@ -154,6 +172,8 @@ export class CabinetRosterService extends Service {
   private readonly consecutiveWakes = new Map<string, number>()
   /** Dispatches whose waiting notice already woke the caller once (per dispatch lifetime, BUG-106). */
   private readonly waitingNoticeSent = new Set<string>()
+  /** BUG-109: desk-relative deliverable dirs observed from tool events, per seat/matter session. */
+  private readonly sessionDeliverableDirs = new Map<string, string[]>()
 
   private reconcileInFlight: Promise<void> | undefined
   private relocateInFlight: Promise<readonly SeatRotationOutcome[]> | undefined
@@ -259,9 +279,25 @@ export class CabinetRosterService extends Service {
         return
       }
 
+      if ((event as { type: string }).type === 'deliverables/presented') {
+        // Appended by the native `present` tool; not part of the core union this build types against.
+        this.noteDeliverableArgs(sid, (event.data as { files?: unknown }).files)
+        return
+      }
+
+      if (event.type === 'tool/call') {
+        // BUG-109: the real deliverable path lives in tool arguments, never in reply prose.
+        const observed = this.noteDeliverableArgs(sid, (event.data as { arguments?: unknown }).arguments)
+        // BUG-113: surface the running seat's milestones on the dispatch timeline.
+        this.noteDispatchMilestone(sid, String((event.data as { name?: unknown }).name ?? ''), observed.length > 0)
+        return
+      }
+
       if (event.type === 'tool/result') {
         const callId = String(event.data.message.toolCallId)
         this.pendingInteractions.get(sid)?.delete(`question:${callId}`)
+        // BUG-113: record the verification verdict with its real figure/citation counts.
+        this.noteDispatchToolResult(sid, event.data.message)
         this.clearMatterPendingQuestion(sid)
         this.maybeResumeRunningAfterInteraction(sid, 'answered')
         return
@@ -413,25 +449,222 @@ export class CabinetRosterService extends Service {
   }
 
   /**
-   * Summary overwrite gate (BUG-103): with an existing summary, only substantive candidates
-   * (deliverable path / conclusion markers) may replace it. For matters with deliverables the
-   * candidate prefers the sentence naming the deliverable.
+   * BUG-109: record deliverable directories observed from a tool event (`tool/call` arguments or
+   * `deliverables/presented` files) and stamp the live dispatch / matter immediately, so the board
+   * shows the bundle while the seat is still running instead of waiting for prose that names it.
+   */
+  private noteDeliverableArgs(sessionId: string, raw: unknown): readonly string[] {
+    if (raw === undefined) return []
+    let payload: unknown = raw
+    if (typeof raw === 'string') {
+      if (raw.trim() === '') return []
+      try { payload = JSON.parse(raw) } catch { return [] }
+    }
+    const dirs = collectDeliverableDirs(payload, this.ctx.cabinetHost.deskDir)
+    if (dirs.length === 0) return []
+    const known = this.sessionDeliverableDirs.get(sessionId) ?? []
+    const next = [...known]
+    for (const dir of dirs) if (!next.includes(dir)) next.push(dir)
+    if (next.length !== known.length) {
+      this.sessionDeliverableDirs.set(sessionId, next.slice(-8))
+      this.stampDeliverableDirs(sessionId, next)
+    }
+    return dirs
+  }
+
+  private stampDeliverableDirs(sessionId: string, dirs: readonly string[]): void {
+    const dispatchId = this.activeDispatchBySession.get(sessionId)
+    const existing = dispatchId !== undefined ? this.dispatches.get(dispatchId) : undefined
+    const first = dirs[0]
+    if (existing !== undefined && first !== undefined && (existing.deliverableDir === undefined || !dirs.includes(existing.deliverableDir))) {
+      this.dispatches.set(existing.dispatchId, { ...existing, deliverableDir: first })
+      this.persistDispatches()
+    }
+    const matter = this.ctx.cabinetHost.getMatterBySessionId(sessionId)
+    if (matter === undefined || matter.status === 'archived') return
+    const merged = [...matter.deliverableDirs]
+    let changed = false
+    for (const dir of dirs) if (!merged.includes(dir)) { merged.push(dir); changed = true }
+    if (!changed) return
+    this.ctx.cabinetHost.commitMatter({ ...matter, deliverableDirs: merged, updatedAt: nowIso() })
+  }
+
+  private observedDeliverableDirs(sessionId: string | undefined): readonly string[] {
+    return sessionId === undefined ? [] : (this.sessionDeliverableDirs.get(sessionId) ?? [])
+  }
+
+  /**
+   * Inspect the deliverable bundles on disk: self-declared contract state (BUG-109), README texts
+   * for pending-item extraction (BUG-110), and the primary document for the conclusion summary (BUG-111).
+   */
+  private inspectDeliverables(dirs: readonly string[]): {
+    readonly state: DeliverableContractState | undefined
+    readonly texts: readonly string[]
+    readonly primary?: string
+  } {
+    const deskDir = this.ctx.cabinetHost.deskDir
+    const texts: string[] = []
+    let primary: string | undefined
+    for (const dir of dirs) {
+      const bundle = readDeliverableBundle(deskDir, dir)
+      if (!bundle.ok) continue
+      if (bundle.readmeContent !== undefined) texts.push(bundle.readmeContent)
+      if (bundle.primaryContent !== bundle.readmeContent) {
+        texts.push(bundle.primaryContent)
+        if (primary === undefined) primary = bundle.primaryContent
+      }
+    }
+    return {
+      state: texts.length === 0 ? undefined : classifyDeliverableTexts(texts),
+      texts,
+      ...(primary !== undefined ? { primary } : {}),
+    }
+  }
+
+  /**
+   * BUG-113: write the running seat's real milestones onto the dispatch timeline so the Lobby and
+   * the Handoff Rail show「检索中 / 测算中 / 成文落盘 / 核验通过」instead of one frozen line.
+   */
+  private noteDispatchMilestone(sessionId: string, toolName: string, touchedDeliverable: boolean): void {
+    const dispatchId = this.activeDispatchBySession.get(sessionId)
+    if (dispatchId === undefined) return
+    const record = this.dispatches.get(dispatchId)
+    if (record === undefined || record.status === 'done' || record.status === 'error') return
+    const label = toolName === 'write' || toolName === 'edit'
+      ? (touchedDeliverable ? '成文落盘中' : undefined)
+      : DISPATCH_MILESTONE_LABELS[toolName]
+    if (label === undefined) return
+    const last = (record.steps ?? []).at(-1)
+    if (last !== undefined && last.label === label && last.status === 'running') return
+    this.dispatches.set(dispatchId, { ...record, steps: appendDispatchStep(record, label, 'running', nowIso()) })
+    this.persistDispatches()
+  }
+
+  /** BUG-113: close the milestone with its real verdict (e.g. `verify_deliverable` figure count). */
+  private noteDispatchToolResult(sessionId: string, message: unknown): void {
+    const dispatchId = this.activeDispatchBySession.get(sessionId)
+    if (dispatchId === undefined) return
+    const record = this.dispatches.get(dispatchId)
+    if (record === undefined || record.status === 'done' || record.status === 'error') return
+    const payload = message as {
+      readonly name?: unknown
+      readonly isError?: unknown
+      readonly content?: readonly { readonly type?: string; readonly text?: string }[]
+    }
+    if (payload.name !== 'verify_deliverable') return
+    const text = Array.isArray(payload.content)
+      ? payload.content.map(c => (c.type === 'text' && typeof c.text === 'string' ? c.text : '')).join('\n')
+      : ''
+    const failed = payload.isError === true
+    let label = '交付核验通过'
+    if (failed) {
+      label = '交付核验未通过'
+    } else {
+      const figures = /figures=(\d+)/u.exec(text)?.[1]
+      const citations = /citations=(\d+)/u.exec(text)?.[1]
+      const detail = [
+        figures !== undefined ? `${figures} 项金额` : undefined,
+        citations !== undefined ? `${citations} 处引用` : undefined,
+      ].filter((part): part is string => part !== undefined).join(' · ')
+      if (detail !== '') label = `交付核验通过（${detail}）`
+    }
+    this.dispatches.set(dispatchId, { ...record, steps: appendDispatchStep(record, label, failed ? 'warn' : 'done', nowIso()) })
+    this.persistDispatches()
+  }
+
+  /**
+   * BUG-110: answer a matter's pending decisions from the Lobby without opening the thread.
+   * With an `itemId` only that row resolves; without one, the whole list is acknowledged and the
+   * seat is told to proceed on its recommended defaults. The reply lands as a normal user turn
+   * in the matter session, so the specialist continues in-thread and the badge clears instantly.
+   */
+  async answerMatterPendingItems(input: {
+    readonly matterId: string
+    readonly itemId?: string
+    readonly answer?: string
+  }): Promise<MatterRecord> {
+    const host = this.ctx.cabinetHost
+    const matter = host.getMatterById(input.matterId)
+    if (matter === undefined) throw new CabinetDomainError('NOT_FOUND', 404, `Matter not found: ${input.matterId}`)
+    const items = matter.pendingItems ?? []
+    if (items.length === 0) return matter
+    const target = input.itemId !== undefined ? items.find(item => item.id === input.itemId) : undefined
+    if (input.itemId !== undefined && target === undefined) {
+      throw new CabinetDomainError('NOT_FOUND', 404, `Pending item not found: ${input.itemId}`)
+    }
+    const resolved = await this.ctx.sessionController.resolveAgent(SessionId(matter.sessionId))
+    if ('error' in resolved) {
+      throw new CabinetDomainError('NOT_FOUND', 404, `Matter session unavailable: ${matter.sessionId}`)
+    }
+    const answer = input.answer?.trim() ?? ''
+    const heading = target !== undefined
+      ? `[专事待决项回复] ${target.label}`
+      : '[专事待决项回复] 我确认下列待决项按你的建议默认方案全部推进，不需要再逐项等我拍板：'
+    const lines = target !== undefined
+      ? [heading, answer !== '' ? answer : '按你的建议默认方案处理，继续推进。']
+      : [heading, ...items.map((item, index) => `${String(index + 1)}. ${item.label}`)]
+    resolved.agent.followup(createUserMessage({
+      content: [{ type: 'text', text: lines.join('\n') }],
+      source: { kind: 'user' },
+    }))
+    const remaining = target !== undefined ? items.filter(item => item.id !== target.id) : []
+    const next: MatterRecord = {
+      ...matter,
+      updatedAt: nowIso(),
+      pendingItems: remaining,
+      pendingQuestion: remaining.length > 0,
+      status: remaining.length === 0 && matter.status === 'pending_confirm' ? 'turned' : matter.status,
+    }
+    return host.commitMatter(next)
+  }
+
+  /**
+   * Summary overwrite gate (BUG-103 + BUG-111): for matters with deliverables the candidate
+   * prefers the sentence naming the deliverable, and a deliverable README conclusion always
+   * outranks thread chatter. A substantive existing summary is never replaced by a
+   * non-substantive reply (the「分两处看，我说明白：」class of fragment).
    */
   private matterSummaryCandidate(
     current: MatterRecord,
     reply: string | undefined,
     hasDeliverables: boolean,
+    conclusion?: string,
   ): string | undefined {
-    if (reply === undefined) return current.summary
+    const existing = current.summary
+    // BUG-111: the deliverable's own conclusion IS the matter's answer — thread chatter, meta
+    // Q&A and half-sentence fragments never replace it once the bundle states one.
+    if (conclusion !== undefined) return conclusion
+    if (reply === undefined) return existing
     let candidate: string | undefined
     if (hasDeliverables) {
       const line = reply.split(/\r?\n/u).find(l => /deliverables\//u.test(l))
       if (line !== undefined) candidate = summarizeMatterReply(line)
     }
     if (candidate === undefined) candidate = summarizeMatterReply(reply)
-    if (candidate === undefined) return current.summary
-    if (current.summary !== undefined && !isSubstantiveSummary(candidate)) return current.summary
+    if (candidate === undefined) return existing
+    if (existing !== undefined && !isSubstantiveSummary(candidate)) return existing
     return candidate
+  }
+
+  /** Union desk-relative deliverable dirs, bounded and de-duplicated (BUG-109). */
+  private mergeDeliverableDirs(base: readonly string[], extra: readonly string[]): readonly string[] {
+    const out = [...base]
+    for (const dir of extra) if (dir !== '' && !out.includes(dir)) out.push(dir)
+    return out
+  }
+
+  /** Last-resort prose fallback for a reply that names `deliverables/<slug>` literally (BUG-109). */
+  private proseDeliverableDirs(reply: string): readonly string[] {
+    return [...reply.matchAll(/(deliverables\/[a-zA-Z0-9._-]+)/gu)].map(match => match[1]!).slice(0, 4)
+  }
+
+  /** Decisions/backfills a matter still owes the principal (BUG-110). */
+  private extractMatterPendingItems(
+    inspected: { readonly texts: readonly string[] } | undefined,
+    reply: string | undefined,
+  ): readonly MatterPendingItem[] {
+    const texts: Array<string | undefined> = [...(inspected?.texts ?? []), reply]
+    return extractPendingItems(texts)
   }
 
   private syncMatterFromDispatch(record: DispatchRecord, reply?: string): void {
@@ -442,23 +675,35 @@ export class CabinetRosterService extends Service {
     const linkedDispatchIds = current.linkedDispatchIds.includes(record.dispatchId)
       ? current.linkedDispatchIds
       : [...current.linkedDispatchIds, record.dispatchId]
-    const deliverableDirs = record.deliverableDir !== undefined && !current.deliverableDirs.includes(record.deliverableDir)
-      ? [...current.deliverableDirs, record.deliverableDir]
-      : current.deliverableDirs
+    const deliverableDirs = this.mergeDeliverableDirs(current.deliverableDirs, [
+      ...(record.deliverableDir !== undefined ? [record.deliverableDir] : []),
+      ...this.observedDeliverableDirs(record.childSessionId),
+      ...this.observedDeliverableDirs(record.toSessionId),
+    ])
     const hasDeliverables = this.hasLiveDeliverables(current, deliverableDirs)
-    // BUG-098: a finished dispatch means「已交付」ONLY when real deliverable files exist;
-    // otherwise the matter is merely「对话中」(turned).
+    const inspected = hasDeliverables ? this.inspectDeliverables(deliverableDirs) : undefined
+    // BUG-098 + BUG-109: a finished dispatch means「已交付」ONLY when real deliverable files exist
+    // AND their own self-declaration is final; a draft awaiting the principal reads「待你拍板」.
     const fallback: MatterStatus = record.status === 'done'
-      ? (hasDeliverables ? 'delivered' : 'turned')
+      ? resolveDeliveredStatus(hasDeliverables, inspected?.state)
       : record.status === 'waiting_approval' ? 'waiting_approval' : 'active'
     const status = this.computeMatterStatus(current.matterId, fallback)
-    const summary = this.matterSummaryCandidate(current, reply, hasDeliverables)
+    const conclusion = inspected?.primary !== undefined ? summarizeDeliverableConclusion(inspected.primary) : undefined
+    const summary = this.matterSummaryCandidate(current, reply, hasDeliverables, conclusion)
+    const pendingItems = mergePendingItems(
+      current.pendingItems,
+      this.extractMatterPendingItems(inspected, reply),
+      inspected?.state === 'confirmed' || status === 'delivered',
+    )
     host.commitMatter({
       ...current,
       status,
       updatedAt: nowIso(),
       linkedDispatchIds,
       deliverableDirs,
+      ...(inspected?.state !== undefined ? { deliverableState: inspected.state } : {}),
+      pendingItems,
+      ...(pendingItems.length > 0 ? { pendingQuestion: true } : {}),
       ...(summary !== undefined ? { summary } : {}),
     })
   }
@@ -468,20 +713,30 @@ export class CabinetRosterService extends Service {
     const current = host.getMatterBySessionId(sessionId)
     if (current === undefined || current.status === 'archived') return
     const reply = this.latestMatterReply.get(sessionId)
-    const dlvMatch = reply !== undefined ? /(deliverables\/[a-zA-Z0-9._-]+)/u.exec(reply) : null
-    const deliverableDirs = dlvMatch?.[1] && !current.deliverableDirs.includes(dlvMatch[1])
-      ? [...current.deliverableDirs, dlvMatch[1]]
-      : current.deliverableDirs
+    const deliverableDirs = this.mergeDeliverableDirs(current.deliverableDirs, [
+      ...this.observedDeliverableDirs(sessionId),
+      ...(reply !== undefined ? this.proseDeliverableDirs(reply) : []),
+    ])
     const hasDeliverables = this.hasLiveDeliverables(current, deliverableDirs)
-    // BUG-098: a plain conversational turn never means delivered.
-    const status = this.computeMatterStatus(current.matterId, hasDeliverables ? 'delivered' : 'turned')
-    const summary = this.matterSummaryCandidate(current, reply, hasDeliverables)
+    const inspected = hasDeliverables ? this.inspectDeliverables(deliverableDirs) : undefined
+    // BUG-098 + BUG-109: a plain conversational turn never means delivered.
+    const status = this.computeMatterStatus(current.matterId, resolveDeliveredStatus(hasDeliverables, inspected?.state))
+    const conclusion = inspected?.primary !== undefined ? summarizeDeliverableConclusion(inspected.primary) : undefined
+    const summary = this.matterSummaryCandidate(current, reply, hasDeliverables, conclusion)
+    const pendingItems = mergePendingItems(
+      current.pendingItems,
+      this.extractMatterPendingItems(inspected, reply),
+      status === 'delivered',
+    )
     host.commitMatter({
       ...current,
       status,
       updatedAt: nowIso(),
       deliverableDirs,
-      pendingQuestion: false,
+      ...(inspected?.state !== undefined ? { deliverableState: inspected.state } : {}),
+      pendingItems,
+      // BUG-110: a turn end never erases items the principal still has to decide.
+      pendingQuestion: pendingItems.length > 0 ? true : false,
       ...(summary !== undefined ? { summary } : {}),
     })
   }
@@ -655,7 +910,10 @@ export class CabinetRosterService extends Service {
     const targetSeat = this.ctx.cabinetHost.getSeatById(existing.toSeatId)
     const now = nowIso()
     const reply = rawReply.trim() || '(completed with no text output)'
-    const dlvMatch = /(deliverables\/[a-zA-Z0-9._-]+)/u.exec(reply)
+    // BUG-109: the directory comes from observed tool events first; prose is the last resort.
+    const deliverableDir = this.observedDeliverableDirs(existing.childSessionId)[0]
+      ?? this.observedDeliverableDirs(existing.toSessionId)[0]
+      ?? /(deliverables\/[a-zA-Z0-9._-]+)/u.exec(reply)?.[1]
     const tainted = targetSeat?.preset === 'cabinet-external' || this.ctx.cabinetHost.taint.effective(sessionId).untrustedInput
     const isErr = errorReason !== undefined
     const updated: DispatchRecord = {
@@ -666,7 +924,7 @@ export class CabinetRosterService extends Service {
       ...(isErr ? { reason: errorReason } : {}),
       ...(targetSeat !== undefined ? { toPreset: targetSeat.preset } : {}),
       taintProvenance: tainted ? 'web-tainted' : 'local-trusted',
-      ...(dlvMatch?.[1] ? { deliverableDir: dlvMatch[1] } : {}),
+      ...(deliverableDir !== undefined ? { deliverableDir } : {}),
       steps: appendDispatchStep(
         existing,
         isErr ? `执行中断（${errorReason}）` : (existing.matterId ? '复核完成并回流专事会话' : '复核完成并回流主对话'),
@@ -1012,8 +1270,29 @@ export class CabinetRosterService extends Service {
     return this.getRoutines().find(r => r.id === id)
   }
 
+  /** Files currently sitting in `<deskDir>/inbox/` (BUG-114: never wake a seat for an empty inbox). */
+  private deskInboxFiles(): readonly string[] {
+    try {
+      const root = join(this.ctx.cabinetHost.deskDir, 'inbox')
+      return readdirSync(root).filter(name => !name.startsWith('.')).slice(0, 8)
+    } catch {
+      return []
+    }
+  }
+
   /** V4-S3: Immediately execute a routine (UI `▶ 立即试跑` or `/routine <id>`). */
-  async runRoutineNow(queryOrId: string, triggerContext?: string): Promise<{ readonly routine: RoutineSpec; readonly sessionId: string; readonly seatId: string }> {
+  async runRoutineNow(
+    queryOrId: string,
+    triggerContext?: string,
+    trigger?: { readonly kind: RoutineTriggerKind; readonly files?: readonly string[] },
+  ): Promise<{
+    readonly routine: RoutineSpec
+    readonly sessionId?: string
+    readonly seatId: string
+    /** True when nothing was dispatched because there was nothing to do (BUG-114). */
+    readonly skipped?: boolean
+    readonly notice?: string
+  }> {
     const host = this.ctx.cabinetHost
     const list = this.getRoutines()
     const routine = findRoutineByQuery(list, queryOrId)
@@ -1024,6 +1303,27 @@ export class CabinetRosterService extends Service {
     const explicitSeat = routine.seatId !== undefined ? manifest.seats.find(s => s.id === routine.seatId && s.disabled !== true) : undefined
     const targetSeat = explicitSeat ?? primary
     if (targetSeat === undefined) throw new Error('No enabled seat available to run routine.')
+    const now = nowIso()
+    const triggerKind: RoutineTriggerKind = trigger?.kind ?? 'manual'
+
+    // BUG-114: an inbox-driven routine with an empty inbox explains itself instead of spinning up
+    // a seat that can only answer「就绪，无待核数据」.
+    if (routine.trigger === 'desk-inbox') {
+      const files = trigger?.files ?? this.deskInboxFiles()
+      if (files.length === 0) {
+        const reason = '手动试跑（收件箱当前为空）'
+        const updated = list.map(r => (r.id === routine.id
+          ? { ...r, lastRunAt: now, lastStatus: 'ok' as const, lastSummary: reason, lastTrigger: { kind: triggerKind, reason, at: now } }
+          : r))
+        saveRoutines(host.dataDir, updated)
+        return {
+          routine: updated.find(r => r.id === routine.id)!,
+          seatId: targetSeat.id,
+          skipped: true,
+          notice: `收件箱当前为空，未唤醒${targetSeat.displayName}。`,
+        }
+      }
+    }
 
     const targetSid = await this.ensureSeatSession(targetSeat.id)
     const resolved = await this.ctx.sessionController.resolveAgent(SessionId(targetSid))
@@ -1041,9 +1341,17 @@ export class CabinetRosterService extends Service {
       source: { kind: 'user' },
     }))
 
-    const now = nowIso()
-    const summary = `已派发至 ${targetSeat.displayName}`
-    const updated = list.map(r => (r.id === routine.id ? { ...r, lastRunAt: now, lastStatus: 'ok' as const, lastSummary: summary } : r))
+    // BUG-114: persist WHY this run happened, not a content-free「已派发至 X」.
+    const inboxFiles = routine.trigger === 'desk-inbox' ? (trigger?.files ?? this.deskInboxFiles()) : []
+    const reason = triggerKind === 'schedule'
+      ? `定时命中（${routine.triggerLabel}）`
+      : routine.trigger === 'desk-inbox'
+        ? `收到 inbox/${(inboxFiles.length > 0 ? inboxFiles : ['新文件']).slice(0, 3).join('、')}`
+        : `手动试跑（本来触发方式：${routine.triggerLabel}）`
+    const summary = `${reason} · 已派发至 ${targetSeat.displayName}`
+    const updated = list.map(r => (r.id === routine.id
+      ? { ...r, lastRunAt: now, lastStatus: 'ok' as const, lastSummary: summary, lastTrigger: { kind: triggerKind, reason, at: now, ...(inboxFiles.length > 0 ? { files: inboxFiles } : {}) } }
+      : r))
     saveRoutines(host.dataDir, updated)
     return {
       routine: updated.find(r => r.id === routine.id)!,
@@ -2253,13 +2561,15 @@ export class CabinetRosterService extends Service {
 
   private settleSyncDispatchRecord(record: DispatchRecord, rawReply: string, sessionId: string): void {
     const now = nowIso()
-    const dlvMatch = /(deliverables\/[a-zA-Z0-9._-]+)/u.exec(rawReply)
+    const deliverableDir = this.observedDeliverableDirs(sessionId)[0]
+      ?? this.observedDeliverableDirs(record.childSessionId)[0]
+      ?? /(deliverables\/[a-zA-Z0-9._-]+)/u.exec(rawReply)?.[1]
     const updated: DispatchRecord = {
       ...record,
       status: 'done',
       finishedAt: now,
       replyPreview: rawReply.slice(0, 240),
-      ...(dlvMatch?.[1] ? { deliverableDir: dlvMatch[1] } : {}),
+      ...(deliverableDir !== undefined ? { deliverableDir } : {}),
       steps: appendDispatchStep(record, '复核完成', 'done', now),
     }
     this.dispatches.set(record.dispatchId, updated)

@@ -27,6 +27,8 @@ import {
   isInsideDir,
   loadConflicts,
   loadMemoryProposals,
+  parseCommitmentsMarkdown,
+  renderCommitmentsMarkdown,
   readCitedSource,
   readDeliverableBundle,
   readDeliverableFile,
@@ -155,6 +157,15 @@ function resolveEditableBrainPath(host: CabinetHostService, key: string): string
 
 const RECEIPT_TTL_MS = 10 * 60_000
 
+const MEMORY_HISTORY_LIMIT = 40
+
+/** BUG-112: recent memory provenance of every status, never TTL-truncated. */
+function selectMemoryProposalHistory(dataDir: string): readonly MemoryProposalRecord[] {
+  const loaded = loadMemoryProposals(dataDir)
+  if (loaded.kind !== 'ok') return []
+  return loaded.value.slice(-MEMORY_HISTORY_LIMIT)
+}
+
 function selectActiveMemoryProposals(dataDir: string): readonly MemoryProposalRecord[] {
   const loaded = loadMemoryProposals(dataDir)
   if (loaded.kind !== 'ok') return []
@@ -182,6 +193,9 @@ async function handleGetState(ctx: Context, host: CabinetHostService, roster: Ca
   const activeDispatches = roster.getActiveDispatches()
   const recentDispatches = roster.getDispatches().slice(-10).reverse()
   const memoryProposals = selectActiveMemoryProposals(host.dataDir)
+  // BUG-112: provenance survives the transient receipt — the panel reads the full recent history,
+  // so「为什么记这个」still answers hours later instead of expiring after 10 minutes.
+  const memoryProposalHistory = selectMemoryProposalHistory(host.dataDir)
   const inboxArrivals = roster.getInboxArrivals()
 
   const schedulesBySeat: Record<string, readonly { readonly id: string; readonly title: string; readonly scheduledAt?: string; readonly kind?: string }[]> = {}
@@ -267,6 +281,7 @@ async function handleGetState(ctx: Context, host: CabinetHostService, roster: Ca
     activeDispatches,
     recentDispatches,
     memoryProposals,
+    memoryProposalHistory,
     inboxArrivals,
     routines: roster.getRoutines(),
     ...(reconcileError !== undefined ? { reconcileError } : {}),
@@ -872,18 +887,58 @@ async function handleRoutine(roster: CabinetRosterService, request: Request): Pr
     return jsonRes({ ok: true, routine: updated, routines: roster.getRoutines() })
   }
   try {
+    // BUG-114: an inbox routine with nothing to chew on answers with a reason instead of a fanfare.
     const res = await roster.runRoutineNow(id)
     return jsonRes({
       ok: true,
       routine: res.routine,
-      sessionId: res.sessionId,
+      ...(res.sessionId !== undefined ? { sessionId: res.sessionId } : {}),
       seatId: res.seatId,
+      ...(res.skipped === true ? { skipped: true } : {}),
+      ...(res.notice !== undefined ? { notice: res.notice } : {}),
       routines: roster.getRoutines(),
     })
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     return jsonRes({ ok: false, error: msg }, err instanceof CabinetDomainError ? err.status : 500)
   }
+}
+
+/**
+ * BUG-114: due-review loop for the commitments ledger — postpone, cancel (soft delete), or restate.
+ * Overdue promises never vanish silently; the principal always picks one of the three.
+ */
+async function handleCommitments(host: CabinetHostService, request: Request): Promise<Response> {
+  const body = await readJsonBody(request)
+  if (body === undefined) return jsonRes({ ok: false, error: 'Invalid JSON body.' }, 400)
+  const id = typeof body.id === 'string' ? body.id.trim() : ''
+  const action = body.action
+  if (id === '' || (action !== 'postpone' && action !== 'cancel' && action !== 'edit')) {
+    return jsonRes({ ok: false, error: 'id and one of postpone/cancel/edit are required.' }, 400)
+  }
+  const path = join(host.dataDir, 'shared', 'commitments.md')
+  const current = existsSync(path) ? readFileSync(path, 'utf8') : ''
+  const entries = parseCommitmentsMarkdown(current)
+  const target = entries.find(entry => entry.id === id)
+  if (target === undefined) return jsonRes({ ok: false, error: `Commitment not found: ${id}` }, 404)
+  const now = new Date()
+  const nowIso = now.toISOString()
+  const next = entries.map(entry => {
+    if (entry.id !== id) return entry
+    if (action === 'cancel') return { ...entry, status: 'cancelled' as const, updatedAt: nowIso }
+    if (action === 'postpone') {
+      const days = typeof body.days === 'number' && Number.isFinite(body.days) ? Math.min(365, Math.max(1, Math.round(body.days))) : 1
+      const base = entry.dueAt !== undefined && Number.isFinite(Date.parse(entry.dueAt)) ? Date.parse(entry.dueAt) : now.getTime()
+      const nextDue = new Date(Math.max(base, now.getTime()) + days * 86_400_000).toISOString()
+      return { ...entry, dueAt: nextDue, updatedAt: nowIso }
+    }
+    const text = typeof body.text === 'string' ? body.text.trim() : ''
+    if (text === '') return entry
+    return { ...entry, text: text.slice(0, 200), updatedAt: nowIso }
+  })
+  atomicWriteFileSync(path, renderCommitmentsMarkdown(next))
+  host.recordMemoryChange(`commitments.md: ${action} ${id}`)
+  return jsonRes({ ok: true, commitments: next })
 }
 
 async function handleMatter(host: CabinetHostService, roster: CabinetRosterService, request: Request): Promise<Response> {
@@ -925,6 +980,20 @@ async function handleMatter(host: CabinetHostService, roster: CabinetRosterServi
       const matter = host.commitMatter({ ...current, lastSeenAt: now, updatedAt: now })
       return jsonRes({ ok: true, matter, matters: host.getMatters() })
     }
+    if (action === 'answer-pending') {
+      // BUG-110: resolve one pending decision (or acknowledge the whole list on recommended defaults)
+      // straight from the Lobby; the answer is delivered as a real user turn in the matter thread.
+      const matterId = typeof body.matterId === 'string' ? body.matterId.trim() : ''
+      if (matterId === '') return jsonRes({ ok: false, error: 'matterId is required.' }, 400)
+      const itemId = typeof body.itemId === 'string' && body.itemId.trim() !== '' ? body.itemId.trim() : undefined
+      const answer = typeof body.answer === 'string' && body.answer.trim() !== '' ? body.answer.trim() : undefined
+      const matter = await roster.answerMatterPendingItems({
+        matterId,
+        ...(itemId !== undefined ? { itemId } : {}),
+        ...(answer !== undefined ? { answer } : {}),
+      })
+      return jsonRes({ ok: true, matter, matters: host.getMatters() })
+    }
     return jsonRes({ ok: false, error: `Unsupported matter action: ${String(action)}` }, 400)
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
@@ -952,6 +1021,7 @@ export function registerCabinetRoutes(
     { path: '/api/cabinet.pin-memory', methods: ['POST'] as const, handler: (req: Request) => handlePinMemory(ctx, host, req) },
     { path: '/api/cabinet.routine', methods: ['POST'] as const, handler: (req: Request) => handleRoutine(roster, req) },
     { path: '/api/cabinet.matter', methods: ['POST'] as const, handler: (req: Request) => handleMatter(host, roster, req) },
+    { path: '/api/cabinet.commitments', methods: ['POST'] as const, handler: (req: Request) => handleCommitments(host, req) },
     { path: '/api/cabinet.deliverable', methods: ['GET'] as const, handler: (req: Request) => Promise.resolve(handleDeliverable(host, req)) },
     { path: '/api/cabinet.source', methods: ['GET'] as const, handler: (req: Request) => Promise.resolve(handleSource(host, req)) },
   ]

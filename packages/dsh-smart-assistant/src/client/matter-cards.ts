@@ -5,7 +5,7 @@
 import type { DispatchRecord } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
 import { findMatterById, findMatterBySession, useCabinetState } from './api'
-import { matterStatusInfo, tierBadge } from './chrome/cards'
+import { matterStatusInfo, matterView, renderDeliverableCard, renderPendingItemsBlock, tierBadge } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { tr, useProductLang } from './chrome/i18n'
 import { createElement as ce, reactSurface } from './chrome/runtime'
@@ -47,10 +47,12 @@ export function openSpecialistTarget(ctx: ClientContext, dispatch: Pick<Dispatch
 }
 
 function renderMatterCard(ctx: ClientContext, store: CabinetClientStore, phase: 'preparing' | 'start' | 'result', block: ToolViewBlock, keyPrefix: string): ReturnType<typeof ce> {
-  const lang = useProductLang(), { useEffect } = reactSurface(), state = useCabinetState(store)
+  const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store)
   const args = parseArgs(block), kv = phase === 'result' ? parseKV(resultText(block)) : {}
   const matterId = kv.matterId || undefined, sessionId = kv.sessionId || undefined
   const matter = findMatterById(state, matterId) ?? findMatterBySession(state, sessionId)
+  const [pendingAnswers, setPendingAnswers] = useState<Readonly<Record<string, string>>>({})
+  const [busy, setBusy] = useState(false)
   useEffect(() => { if (phase === 'result' && (matterId || sessionId) && matter === undefined) void store.refresh(true) }, [phase, matterId, sessionId, matter === undefined])
 
   const title = matter?.title ?? kv.title ?? (typeof args.title === 'string' && args.title.trim() ? args.title.trim() : tr('新独立专事', 'New Matter', lang))
@@ -60,17 +62,40 @@ function renderMatterCard(ctx: ClientContext, store: CabinetClientStore, phase: 
   const targetSid = matter?.sessionId ?? sessionId
   const isErr = phase === 'result' && (block.isError === true || resultText(block).startsWith('[cabinet_open_matter error]'))
   const status = isErr ? 'error' : phase !== 'result' ? 'opening' : (matter?.status ?? 'active')
-  const st = matterStatusInfo(status, lang)
+  // BUG-111: one derived view drives the label, the pending badge, and the delivery entry.
+  const view = matter !== undefined ? matterView(matter, lang) : undefined
+  const st = view !== undefined ? { cls: view.cls, txt: view.label } : matterStatusInfo(status, lang)
+  const readerSid = ctx.sidebarRight?.mounted?.getSnapshot() ?? targetSid
+  const runPending = (work: Promise<unknown>): void => { if (busy) return; setBusy(true); void work.catch(() => {}).finally(() => setBusy(false)) }
+  const deliverableCards = matter !== undefined && targetSid !== undefined
+    ? matter.deliverableDirs
+      .map(dir => state.deliverables.find(item => item.dir === dir) ?? { dir, title: dir.split('/').pop() ?? dir, files: [], updatedAt: '' })
+      .slice(0, 3)
+      .map(item => renderDeliverableCard(item, {
+        testId: `${keyPrefix}-deliv-${item.dir}`, lang,
+        disabled: readerSid === undefined,
+        onOpen: () => { if (readerSid !== undefined) openDeliverableInReader(ctx, readerSid, { dir: item.dir, title: item.title }) },
+      }))
+    : []
 
   return ce('div', { className: `dsha-matter-card${status === 'archived' ? ' muted' : ''}`, 'data-testid': `${keyPrefix}-${matterId ?? 'pending'}`, 'data-status': status },
     ce('div', { className: 'dsha-matter-hd' },
-      ce('span', { className: `dsha-matter-dot${status === 'active' ? ' running' : status === 'waiting_approval' ? ' warn' : ''}` }, tr('事', 'M', lang)),
+      ce('span', { className: `dsha-matter-dot${status === 'active' ? ' running' : status === 'waiting_approval' || view?.awaiting === true ? ' warn' : ''}` }, tr('事', 'M', lang)),
       ce('strong', { className: 'dsha-matter-title' }, title),
       ce('span', { className: `dsha-cab-tag ${st.cls}` }, st.txt),
+      view !== undefined && view.deliverableDirs.length > 0 ? ce('span', { className: 'dsha-cab-tag ok' }, tr(`📎 ${String(view.deliverableDirs.length)} 份交付物`, `📎 ${String(view.deliverableDirs.length)} file(s)`, lang)) : null,
       initSeat ? ce('span', { className: 'dsha-cab-tag' }, `${initSeat.displayName} · ${tierBadge(initSeat.preset)}`) : null),
     summary ? ce('div', { className: 'dsha-matter-sum' }, summary) : null,
+    deliverableCards.length > 0 ? ce('div', { className: 'dsha-file-grid', 'data-testid': `${keyPrefix}-delivs-${matterId ?? 'pending'}` }, ...deliverableCards) : null,
+    matter !== undefined && (matter.pendingItems?.length ?? 0) > 0
+      ? renderPendingItemsBlock({
+        matter, lang, busy, answers: pendingAnswers, testIdPrefix: keyPrefix,
+        onAnswerChange: (itemId, value) => setPendingAnswers(prev => ({ ...prev, [itemId]: value })),
+        onSubmitItem: itemId => runPending(store.answerMatterPendingItems({ matterId: matter.matterId, itemId, ...(pendingAnswers[itemId] ? { answer: pendingAnswers[itemId] } : {}) })),
+        onSubmitAll: () => runPending(store.answerMatterPendingItems({ matterId: matter.matterId })),
+      })
+      : null,
     ce('div', { className: 'dsha-matter-act' },
-      matter && matter.deliverableDirs.length > 0 ? ce('span', { className: 'dsha-cab-tag ok' }, tr(`📎 ${String(matter.deliverableDirs.length)} 份交付物`, `📎 ${String(matter.deliverableDirs.length)} file(s)`, lang)) : null,
       targetSid
         ? ce('button', { type: 'button', className: 'dsha-reader-btn pri', style: { marginLeft: 'auto' }, 'data-testid': `${keyPrefix}-open-${matterId ?? targetSid}`, onClick: () => ctx.uiWorkspace?.openSession(targetSid) }, tr('进入独立对话 →', 'Open Matter →', lang))
         : ce('span', { className: 'dsha-view-muted' }, isErr ? resultText(block) : tr('正在准备独立会话…', 'Preparing thread…', lang))))

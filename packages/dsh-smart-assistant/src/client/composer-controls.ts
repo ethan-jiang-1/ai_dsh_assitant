@@ -77,7 +77,7 @@ export function registerCabinetCommands(ctx: ClientContext, store: CabinetClient
           kind: 'popupSelect', searchMode: 'fuzzy-label',
           searchLabels: () => ({ placeholder: tr('搜索并立即试跑常规流程…', 'Search routines to run…'), empty: tr('暂无常规流程', 'No routines'), noResults: tr('无匹配流程', 'No match') }),
           options: async () => (store.getSnapshot().routines ?? []).map(r => ({ id: r.id, label: r.title, badge: r.enabled ? tr('已开启', 'ON') : tr('已暂停', 'OFF'), detail: r.triggerLabel })),
-          onSelect: async opt => { try { const res = await store.runRoutine(opt.id); showCabinetToast(tr(`已触发「${res.routine.title}」`, `Triggered "${res.routine.title}"`), { tone: 'success' }); ctx.uiWorkspace?.openSession(res.sessionId); ctx.layout?.selectPanel(null) } catch (e) { showCabinetToast(fmtErr(e, 'zh'), { tone: 'warning' }) } },
+          onSelect: async opt => { try { const res = await store.runRoutine(opt.id); if (res.skipped === true) { showCabinetToast(res.notice ?? '当前没有可处理的新文件。', { tone: 'warning' }); return } showCabinetToast(tr(`已触发「${res.routine.title}」`, `Triggered "${res.routine.title}"`), { tone: 'success' }); if (res.sessionId !== undefined) ctx.uiWorkspace?.openSession(res.sessionId); ctx.layout?.selectPanel(null) } catch (e) { showCabinetToast(fmtErr(e, 'zh'), { tone: 'warning' }) } },
         },
       }))
     } catch { /* optional host decoration */ }

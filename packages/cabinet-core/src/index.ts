@@ -23,6 +23,7 @@ export * from './roster/rotation.ts'
 export * from './roster/dispatches.ts'
 export * from './roster/routines.ts'
 export * from './roster/matters.ts'
+export * from './roster/deliverable-contract.ts'
 
 export * from './brain/seed.ts'
 export * from './brain/recall.ts'

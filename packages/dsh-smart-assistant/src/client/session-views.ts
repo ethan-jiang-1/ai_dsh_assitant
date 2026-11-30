@@ -3,7 +3,7 @@ import type { SeatSpec } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
 import { findMatterBySession, findPrimarySeat, findSeatBySession, isPrimarySurfaceSession, useCabinetState } from './api'
 import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
-import { flattenSchedules, loadFilesMap, matterStatusInfo, renderConflictDiffCard, renderDeliverableCard, renderProposalsCard, renderReadableBullets, tierBadge } from './chrome/cards'
+import { flattenSchedules, loadFilesMap, matterView, renderConflictDiffCard, renderDeliverableCard, renderPendingItemsBlock, renderProposalsCard, renderReadableBullets, tierBadge } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { createElement as ce, reactSurface } from './chrome/runtime'
@@ -28,6 +28,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
     const [commitments, setCommitments] = useState('')
     const [busy, setBusy] = useState(false)
     const [err, setErr] = useState<string | undefined>()
+    const [pendingAnswers, setPendingAnswers] = useState<Readonly<Record<string, string>>>({})
 
     useEffect(() => {
       let off = false; void store.refresh(true)
@@ -45,14 +46,23 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
     const activeMatters = (state.matters ?? []).filter(m => m.status !== 'archived')
     const arrivals = state.inboxArrivals ?? [], schedules = flattenSchedules(state)
     const run = (work: Promise<unknown>): void => { if (busy) return; setBusy(true); setErr(undefined); void work.catch((e: unknown) => setErr(fmtErr(e, lang))).finally(() => setBusy(false)) }
+    const openDeliverable = (dir: string, title: string): void => {
+      const sid = activeSid ?? currentMatter?.sessionId
+      if (sid !== undefined) openDeliverableInReader(ctx, sid, { dir, title })
+    }
+    const submitPending = (matterId: string, itemId?: string): void => {
+      const key = itemId !== undefined ? `${matterId}:${itemId}` : matterId
+      const answer = itemId !== undefined ? (pendingAnswers[key] ?? '') : ''
+      run(store.answerMatterPendingItems({ matterId, ...(itemId !== undefined ? { itemId } : {}), ...(answer !== '' ? { answer } : {}) }))
+    }
 
     return ce('div', { className: 'dsha-view-wrap', 'data-testid': 'dsha-view-progress' },
       err ? ce('div', { className: 'dsha-cab-notice err' }, err) : null,
       currentMatter !== undefined ? (() => {
-        const ms = matterStatusInfo(currentMatter.status, lang)
+        const mv = matterView(currentMatter, lang)
         return ce('div', { className: 'dsha-cab-card', 'data-testid': 'dsha-view-matter-scope' },
           ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
-            ce('div', { className: 'dsha-cab-row' }, ce('span', { className: 'dsha-matter-dot' }, tr('事', 'M', lang)), ce('strong', undefined, `${tr('独立专事', 'Matter', lang)} · ${currentMatter.title}`), ce('span', { className: `dsha-cab-tag ${ms.cls}` }, ms.txt)),
+            ce('div', { className: 'dsha-cab-row' }, ce('span', { className: 'dsha-matter-dot' }, tr('事', 'M', lang)), ce('strong', undefined, `${tr('独立专事', 'Matter', lang)} · ${currentMatter.title}`), ce('span', { className: `dsha-cab-tag ${mv.cls}` }, mv.label)),
             currentMatter.status !== 'archived' ? ce('button', { type: 'button', className: 'dsha-reader-btn', disabled: busy, 'data-testid': 'dsha-view-close-matter', onClick: () => run(store.closeMatter(currentMatter.matterId).then(() => { if (primary?.currentSessionId) ctx.uiWorkspace?.openSession(primary.currentSessionId) })) }, tr('✓ 结案沉淀并归档', '✓ Close & archive', lang)) : null),
           ce('div', { className: 'dsha-view-muted' }, currentMatter.summary ?? tr('仅展示本专事内部的幕僚交接与成果，与其他专事完全隔离。', 'Scoped strictly to this matter; isolated from other threads.', lang)))
       })() : null,
@@ -61,14 +71,29 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
           ce('strong', undefined, tr(`活跃专事总览（${String(activeMatters.length)}）`, `Active Matters (${String(activeMatters.length)})`, lang)),
           ce('span', { className: 'dsha-view-muted' }, tr('每件重事各自独立窗口与污点隔离', 'Each matter runs in its own isolated thread', lang))),
         ce('div', { className: 'dsha-view-stack' }, ...activeMatters.map(m => {
-          const ms = matterStatusInfo(m.status, lang)
+          const mv = matterView(m, lang)
           return ce('div', { key: m.matterId, className: 'dsha-view-item', 'data-testid': `dsha-board-matter-${m.matterId}` },
             ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
-              ce('div', { className: 'dsha-cab-row' }, ce('span', { className: 'dsha-matter-dot' }, tr('事', 'M', lang)), ce('strong', undefined, m.title), ce('span', { className: `dsha-cab-tag ${ms.cls}` }, ms.txt)),
+              ce('div', { className: 'dsha-cab-row' }, ce('span', { className: 'dsha-matter-dot' }, tr('事', 'M', lang)), ce('strong', undefined, m.title), ce('span', { className: `dsha-cab-tag ${mv.cls}` }, mv.label),
+                mv.deliverableDirs.length > 0 ? ce('span', { className: 'dsha-cab-tag ok' }, tr(`📎 ${String(mv.deliverableDirs.length)} 份`, `📎 ${String(mv.deliverableDirs.length)}`, lang)) : null),
               ce('div', { className: 'dsha-cab-row' },
                 ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': `dsha-board-open-${m.matterId}`, onClick: () => ctx.uiWorkspace?.openSession(m.sessionId) }, tr('进入独立对话 →', 'Open →', lang)),
                 ce('button', { type: 'button', className: 'dsha-reader-btn', disabled: busy, 'data-testid': `dsha-board-close-${m.matterId}`, onClick: () => run(store.closeMatter(m.matterId)) }, tr('结案归档', 'Archive', lang)))),
-            m.summary ? ce('div', { className: 'dsha-view-muted' }, m.summary) : null)
+            m.summary ? ce('div', { className: 'dsha-view-muted' }, m.summary) : null,
+            // BUG-111: deliverables open straight from the board; no window hopping required.
+            mv.deliverableDirs.length > 0
+              ? ce('div', { className: 'dsha-file-grid' }, ...mv.deliverableDirs.map(dir => renderDeliverableCard(
+                state.deliverables.find(item => item.dir === dir) ?? { dir, title: dir.split('/').pop() ?? dir, files: [], updatedAt: '' },
+                { testId: `dsha-board-deliv-${m.matterId}-${dir}`, lang, disabled: activeSid === undefined && m.sessionId === undefined, onOpen: () => openDeliverable(dir, m.title) },
+              )))
+              : null,
+            // BUG-110: the board expands the decisions in place and sends them without opening the thread.
+            renderPendingItemsBlock({
+              matter: m, lang, busy, answers: pendingAnswers, testIdPrefix: 'dsha-board',
+              onAnswerChange: (itemId, value) => setPendingAnswers(prev => ({ ...prev, [`${m.matterId}:${itemId}`]: value })),
+              onSubmitItem: itemId => submitPending(m.matterId, itemId),
+              onSubmitAll: () => submitPending(m.matterId),
+            }))
         }))) : null,
       ce('div', { className: 'dsha-cab-card', 'data-testid': 'dsha-handoff-rail' },
         ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },

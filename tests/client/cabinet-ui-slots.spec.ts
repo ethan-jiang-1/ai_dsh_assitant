@@ -2830,4 +2830,134 @@ describe('Phase 3 native desktop UI slots', () => {
     await rtCmd!.ui.onSelect!(rtOpts[0]!, { sessionId: 'sess-alpha' })
     expect(routineRuns).toEqual(['rt-morning'])
   })
+
+  it('BUG-109/110/111/112/113/114: drafts read「待你拍板」from every Lobby surface, pending decisions resolve in place, deliverables open without a mount gate, memory shows provenance, blank specialists onboard themselves, and overdue commitments enter a review queue', async () => {
+    const matters = [{
+      matterId: 'mtr-party', title: '户外 Party 采购', summary: '推荐 B 档 15,000 元',
+      originSessionId: 'sess-alpha', sessionId: 'sess-mtr-party', status: 'pending_confirm',
+      createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:30:00Z',
+      linkedDispatchIds: [], deliverableDirs: ['deliverables/2026-12-01-outdoor-party-procurement'], deliverableState: 'review',
+      pendingItems: [{ id: 'pi-1', label: '预算档位：A 档 8,000 / B 档 15,000', source: 'deliverable' }, { id: 'pi-2', label: '采购截止日期', source: 'deliverable' }],
+      pendingQuestion: true, lastReplyAt: '2026-12-01T00:30:00Z',
+    }]
+    const buyerCalls: Array<Record<string, unknown>> = []
+    const commitmentCalls: Array<Record<string, unknown>> = []
+    const memoryActions: Array<Record<string, unknown>> = []
+    const files: Record<string, string> = {
+      'USER.md': '- **研发团队定位**：研发是核心生力军 ｜ 原话：「研发是生力军」 ｜ 引申：预算纪律仍要守\n',
+      'shared/MEMORY.md': '',
+      'shared/commitments.md': `# 承诺与待办账本（Commitments）\n\n- [ ] \`cm-1\` 给研发加预算 <!-- session=sess-alpha | turn=2 | quote=给他们高兴一下 | due=2026-11-01T00:00:00.000Z | created=2026-10-01T00:00:00.000Z | updated=2026-10-01T00:00:00.000Z -->\n`,
+    }
+    const store = new CabinetClientStore(async (input, init) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      if (url.startsWith('api/cabinet.file') && method === 'GET') {
+        const key = new URL(`http://x/${url}`).searchParams.get('key') ?? ''
+        return Response.json({ ok: true, key, content: files[key] ?? '' })
+      }
+      if (url === 'api/cabinet.matter' && method === 'POST') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        buyerCalls.push(body)
+        return Response.json({ ok: true, matter: matters[0], matters })
+      }
+      if (url === 'api/cabinet.commitments' && method === 'POST') {
+        commitmentCalls.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
+        return Response.json({ ok: true, commitments: [] })
+      }
+      if (url === 'api/cabinet.memory-proposal' && method === 'POST') {
+        memoryActions.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
+        return Response.json({ ok: true })
+      }
+      return Response.json({
+        ok: true, dataDir: '/tmp/cab', deskDir: '/tmp/desk', primarySeatId: 'advisor-alpha',
+        manifest: {
+          schemaVersion: 1, revision: 1, deskDir: '/tmp/desk',
+          seats: [
+            { id: 'advisor-alpha', displayName: '私人主理人', roleSummary: '统筹', preset: 'cabinet-general', clearance: 'confidential', canDispatch: true, canConsult: [], authorizedDirs: [], skills: [], badge: '首', color: '#4176e6', primary: true, currentSessionId: 'sess-alpha' },
+            { id: 'advisor-ext', displayName: '调研官', roleSummary: '公开情报检索与来源标注', preset: 'cabinet-external', clearance: 'internal', canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '研', color: '#0891b2', currentSessionId: 'sess-ext' },
+          ],
+        },
+        conflicts: [], auditTail: [],
+        deliverables: [{ dir: 'deliverables/2026-12-01-outdoor-party-procurement', title: '户外 Party 采购', files: ['README.md'], updatedAt: '2026-12-01T00:20:00Z' }],
+        schedulesBySeat: {}, activeDispatches: [], memoryProposals: [],
+        memoryProposalHistory: [{
+          id: 'mp-1', targetFile: 'USER.md', bullet: '**研发团队定位**：研发是核心生力军',
+          origin: 'model-synthesis', untrustedContext: false, status: 'applied', createdAt: '2026-12-01T00:00:00Z', sessionId: 'sess-alpha',
+          sourceQuote: '研发是生力军', synthesis: '预算纪律仍要守', scope: '研发预算', confidence: 0.7, reviewTrigger: '下季度预算复核时',
+        }],
+        inboxArrivals: [], matters,
+        seatBlankById: { 'advisor-ext': true },
+        routines: [{ id: 'inbox-finance-check', title: '桌台表格离线核验', trigger: 'desk-inbox', triggerLabel: '收件箱新文件', seatId: 'advisor-alpha', prompt: 'p', enabled: true, lastRunAt: '2026-12-01T00:35:50.000Z', lastSummary: '手动试跑（收件箱当前为空）', lastTrigger: { kind: 'manual', reason: '手动试跑（收件箱当前为空）', at: '2026-12-01T00:35:50.000Z' }, sourceSessionId: 'sess-alpha', sourceQuote: '桌台表格记得每天核一下' }],
+      })
+    })
+    await store.refresh()
+
+    const reg = new Map<string, (props: never) => unknown>()
+    const ctx: ClientContext = {
+      root: {},
+      effect: fn => fn(),
+      slots: { inject: (_n, fn) => fn(), register: (decl, comp) => { reg.set(`${decl.name}:${String(decl.id ?? decl.key ?? 'single')}`, comp); return () => {} } },
+      uiWorkspace: { openSession: () => {} },
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+    }
+    registerSessionViews(ctx, store)
+    registerAmbientDock(ctx, store)
+    registerSidebarSlots(ctx, store)
+    registerMemoryHubPanel(ctx, store)
+
+    // 1. BUG-109/110/111: the Active Matters board carries the derived「待你拍板」state, a clickable
+    // deliverable card, and the in-place decision block.
+    const Progress = reg.get(`conversation.view:${CABINET_PROGRESS_VIEW_ID}`) as (props: { sessionId?: string }) => React.ReactElement
+    const board = mount(React.createElement(Progress, { sessionId: 'sess-alpha' }))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    const row = board.el.querySelector('[data-testid="dsha-board-matter-mtr-party"]')!
+    expect(row.textContent).toContain('待你拍板')
+    expect(row.querySelector('[data-testid="dsha-board-deliv-mtr-party-deliverables/2026-12-01-outdoor-party-procurement"] .dsha-file-hit')).not.toBeNull()
+    expect(row.querySelector('[data-testid="dsha-board-pending-mtr-party"]')).not.toBeNull()
+    await act(async () => { (row.querySelector('[data-testid="dsha-board-pending-all-mtr-party"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    expect(buyerCalls.at(-1)).toMatchObject({ action: 'answer-pending', matterId: 'mtr-party' })
+    board.unmount()
+
+    // 2. BUG-110: the dock aggregates every waiting matter and confirms defaults in place.
+    const Dock = reg.get('conversation.input.dock:dsh-smart-assistant.ambient-dock') as (props: { sessionId?: string }) => React.ReactElement
+    const dock = mount(React.createElement(Dock, { sessionId: 'sess-alpha' }))
+    await act(async () => { await Promise.resolve() })
+    expect(dock.el.querySelector('[data-testid="dsha-dock-matter"]')?.textContent).toContain('1 个事项在等你')
+    await act(async () => { (dock.el.querySelector('[data-testid="dsha-dock-matter-expand"]') as HTMLButtonElement).click() })
+    expect(dock.el.querySelector('[data-testid="dsha-dock-matter-list"]')).not.toBeNull()
+    await act(async () => { (dock.el.querySelector('[data-testid="dsha-dock-matter-confirm-mtr-party"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    expect(buyerCalls.at(-1)).toMatchObject({ action: 'answer-pending', matterId: 'mtr-party' })
+    dock.unmount()
+
+    // 3. BUG-113: a blank specialist explains itself with preset-shaped starters; the primary stays clean.
+    const Hero = reg.get('conversation.hero.options:dsh-smart-assistant.hero-seat') as (props: { sessionId?: string }) => React.ReactElement
+    const specialist = mount(React.createElement(Hero, { sessionId: 'sess-ext' }))
+    expect(specialist.el.querySelector('[data-testid="dsha-specialist-onboarding"]')).not.toBeNull()
+    expect(specialist.el.querySelector('[data-testid="dsha-specialist-intro"]')?.textContent).toContain('调研官')
+    expect(specialist.el.querySelectorAll('[data-testid^="dsha-specialist-starter-"]').length).toBe(3)
+    specialist.unmount()
+    const lobbyHero = mount(React.createElement(Hero, { sessionId: 'sess-alpha' }))
+    expect(lobbyHero.el.querySelector('[data-testid="dsha-specialist-onboarding"]')).toBeNull()
+    lobbyHero.unmount()
+
+    // 4. BUG-112: every memory line carries provenance plus 对/改/别记/为什么记这个.
+    const Hub = reg.get(`main:${CABINET_MEMORY_PANEL_ID}`) as () => React.ReactElement
+    const hub = mount(React.createElement(Hub))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    const prov = hub.el.querySelector('[data-testid="dsha-memhub-user-prov-0"]')!
+    expect(prov.textContent).toContain('主理人引申')
+    expect(prov.textContent).toContain('作用域 研发预算')
+    expect(prov.textContent).toContain('置信 70%')
+    expect(prov.textContent).toContain('复审 下季度预算复核时')
+    await act(async () => { (hub.el.querySelector('[data-testid="dsha-memhub-user-why-0"]') as HTMLButtonElement).click() })
+    expect(hub.el.querySelector('[data-testid="dsha-memhub-user-prov-detail-0"]')?.textContent).toContain('原话：「研发是生力军」')
+    await act(async () => { (hub.el.querySelector('[data-testid="dsha-memhub-user-forget-0"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    expect(memoryActions.at(-1)).toMatchObject({ id: 'mp-1', action: 'revert' })
+
+    // 5. BUG-114: overdue commitments sit in an explicit review queue with postpone / restate / cancel.
+    expect(hub.el.querySelector('[data-testid="dsha-memhub-overdue"]')?.textContent).toContain('到期待复审（1）')
+    await act(async () => { (hub.el.querySelector('[data-testid="dsha-overdue-postpone-cm-1"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    expect(commitmentCalls.at(-1)).toMatchObject({ action: 'postpone', id: 'cm-1', days: 1 })
+    hub.unmount()
+  })
 })

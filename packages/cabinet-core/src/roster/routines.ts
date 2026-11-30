@@ -22,6 +22,14 @@ export interface RoutineScheduleSpec {
   readonly timeZone?: string
 }
 
+/** Why a routine fired this time (BUG-114): manual trial, an inbox file, or a schedule hit. */
+export interface RoutineTriggerRecord {
+  readonly kind: RoutineTriggerKind
+  readonly reason: string
+  readonly at: string
+  readonly files?: readonly string[]
+}
+
 export interface RoutineSpec {
   readonly id: string
   readonly title: string
@@ -36,6 +44,11 @@ export interface RoutineSpec {
   readonly lastRunAt?: string
   readonly lastStatus?: 'ok' | 'running' | 'error'
   readonly lastSummary?: string
+  /** Where this routine came from: the chat that created it, with the verbatim ask (BUG-114). */
+  readonly sourceSessionId?: string
+  readonly sourceQuote?: string
+  /** Structured reason for the latest run, so the card never says only「已派发至 X」. */
+  readonly lastTrigger?: RoutineTriggerRecord
 }
 
 export const ROUTINES_RELATIVE_PATH = join('shared', 'routines.json')
@@ -59,6 +72,22 @@ function parseSchedule(raw: unknown): RoutineScheduleSpec | undefined {
     ...(weekdays && weekdays.length > 0 ? { weekdays } : {}),
     ...(typeof raw.expression === 'string' && raw.expression.trim() !== '' ? { expression: raw.expression.trim() } : {}),
     ...(typeof raw.timeZone === 'string' && raw.timeZone.trim() !== '' ? { timeZone: raw.timeZone.trim() } : {}),
+  }
+}
+
+function parseTriggerRecord(raw: unknown): RoutineTriggerRecord | undefined {
+  if (!isRecord(raw)) return undefined
+  const kind = raw.kind
+  if (kind !== 'schedule' && kind !== 'desk-inbox' && kind !== 'manual') return undefined
+  if (typeof raw.reason !== 'string' || raw.reason.trim() === '') return undefined
+  const files = Array.isArray(raw.files)
+    ? raw.files.filter((f): f is string => typeof f === 'string' && f.trim() !== '').slice(0, 8)
+    : undefined
+  return {
+    kind,
+    reason: raw.reason.trim().slice(0, 240),
+    at: typeof raw.at === 'string' && raw.at.trim() !== '' ? raw.at.trim() : new Date(0).toISOString(),
+    ...(files !== undefined && files.length > 0 ? { files } : {}),
   }
 }
 
@@ -94,6 +123,13 @@ export function loadRoutines(dataDir: string): ReadResult<readonly RoutineSpec[]
         ...(typeof item.lastRunAt === 'string' ? { lastRunAt: item.lastRunAt } : {}),
         ...(item.lastStatus === 'ok' || item.lastStatus === 'running' || item.lastStatus === 'error' ? { lastStatus: item.lastStatus } : {}),
         ...(typeof item.lastSummary === 'string' ? { lastSummary: item.lastSummary } : {}),
+        ...(typeof item.sourceSessionId === 'string' && item.sourceSessionId.trim() !== ''
+          ? { sourceSessionId: item.sourceSessionId.trim() }
+          : {}),
+        ...(typeof item.sourceQuote === 'string' && item.sourceQuote.trim() !== ''
+          ? { sourceQuote: item.sourceQuote.trim().slice(0, 200) }
+          : {}),
+        ...(parseTriggerRecord(item.lastTrigger) !== undefined ? { lastTrigger: parseTriggerRecord(item.lastTrigger)! } : {}),
       })
     }
     return { kind: 'ok', value: out }

@@ -14,6 +14,7 @@
    - 接收 `cabinet-external` 结果时同步置位 `untrustedInput` 并以 `<untrusted_external_data>` 隔离包装。
 6. **反投毒活记忆与异步防循环**：
    - `remember_preference` 按污点分轨：干净轮原子写入 `USER.md`/`shared/MEMORY.md` 并给 1-click 撤回回执；污点轮入 `shared/memory-proposals.json` 轻确认队列（绝不静默改写，亦不丢进不可见草稿箱），硬拒提示注入与不可信 URL；
+   - **来源诚实**：只有主人逐字原话才可标 `origin: user-explicit`；主理人引申必须写入 `synthesis` 并在落盘行内显式分离「原话 / 引申」（`model-synthesis`）。同名标题的既有口径与新口径不一致时**不静默覆盖**，改冻结进 `shared/conflicts.json` 交主人在面板二选一；
    - 45s 后台无工具巩固仅提取直接人类原话（`source.kind === 'user'`），冲突冻结进 `shared/conflicts.json` 交人二选一；
    - 异步 `cabinet_ask`（默认 `wait: false`）经 `primaryAgent.followup()`（`cabinet-dispatch-result`, `form: 'notice'`，绝不用 `inject()`）与 1.5s 合并窗回流，设 `maxConsecutiveWakes = 3` 硬熔断（仅人类发新消息重置）；显式 `wait: true` 仍监听 `approval/asked` 与 `ask_user_question` 杜绝死锁。
 

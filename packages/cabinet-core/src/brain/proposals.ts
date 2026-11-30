@@ -16,7 +16,12 @@ export const MEMORY_PROPOSALS_FILE = 'shared/memory-proposals.json'
 const MAX_PROPOSALS = 40
 
 export type MemoryProposalTarget = 'USER.md' | 'shared/MEMORY.md'
-export type MemoryProposalOrigin = 'user-explicit' | 'reflection'
+/**
+ * `user-explicit` — the bullet IS the principal's verbatim words (BUG-112: only this qualifies).
+ * `reflection` — background consolidation derived from direct human utterances.
+ * `model-synthesis` — the principal said something, the assistant generalised a standing rule.
+ */
+export type MemoryProposalOrigin = 'user-explicit' | 'reflection' | 'model-synthesis'
 export type MemoryProposalStatus = 'pending' | 'applied' | 'reverted' | 'dismissed'
 
 export interface MemoryProposalRecord {
@@ -28,6 +33,16 @@ export interface MemoryProposalRecord {
   readonly status: MemoryProposalStatus
   readonly createdAt: string
   readonly sessionId: string
+  /** Verbatim principal words this memory rests on (BUG-112 provenance). */
+  readonly sourceQuote?: string
+  /** The part the assistant derived on its own, separable from the quote. */
+  readonly synthesis?: string
+  /** Where the rule applies (`全员沟通` / `研发预算` …). */
+  readonly scope?: string
+  /** 0–1 self-reported confidence; assumption-like memories also carry `reviewTrigger`. */
+  readonly confidence?: number
+  /** When this should be re-examined (e.g. `下季度预算复核时`). */
+  readonly reviewTrigger?: string
   /** Optional substring/heading target to replace an existing bullet in-place instead of appending. */
   readonly replaces?: string
   /** Original bullet line overwritten during in-place supersede, restored verbatim on 1-click Undo. */
@@ -153,10 +168,22 @@ export function createMemoryProposal(input: {
   readonly untrustedContext: boolean
   readonly status: MemoryProposalStatus
   readonly sessionId: string
+  readonly sourceQuote?: string
+  readonly synthesis?: string
+  readonly scope?: string
+  readonly confidence?: number
+  readonly reviewTrigger?: string
   readonly replaces?: string
   readonly previousLine?: string
   readonly nowIso?: string
 }): MemoryProposalRecord {
+  const trimTo = (value: string | undefined, max: number): string | undefined => {
+    const trimmed = value?.trim()
+    if (trimmed === undefined || trimmed === '') return undefined
+    return trimmed.length > max ? `${trimmed.slice(0, max - 1)}…` : trimmed
+  }
+  const sourceQuote = trimTo(input.sourceQuote, 220)
+  const synthesis = trimTo(input.synthesis, 220)
   return {
     id: `mp-${randomUUID().slice(0, 10)}`,
     targetFile: input.targetFile,
@@ -166,6 +193,13 @@ export function createMemoryProposal(input: {
     status: input.status,
     createdAt: input.nowIso ?? new Date().toISOString(),
     sessionId: input.sessionId,
+    ...(sourceQuote !== undefined ? { sourceQuote } : {}),
+    ...(synthesis !== undefined ? { synthesis } : {}),
+    ...(trimTo(input.scope, 60) !== undefined ? { scope: trimTo(input.scope, 60)! } : {}),
+    ...(input.confidence !== undefined && Number.isFinite(input.confidence)
+      ? { confidence: Math.min(1, Math.max(0, input.confidence)) }
+      : {}),
+    ...(trimTo(input.reviewTrigger, 120) !== undefined ? { reviewTrigger: trimTo(input.reviewTrigger, 120)! } : {}),
     ...(input.replaces !== undefined && input.replaces.trim() !== '' ? { replaces: input.replaces.trim() } : {}),
     ...(input.previousLine !== undefined ? { previousLine: input.previousLine } : {}),
   }
@@ -177,13 +211,88 @@ function isProposalRecord(value: unknown): value is MemoryProposalRecord {
   return typeof r.id === 'string'
     && (r.targetFile === 'USER.md' || r.targetFile === 'shared/MEMORY.md')
     && typeof r.bullet === 'string'
-    && (r.origin === 'user-explicit' || r.origin === 'reflection')
+    && (r.origin === 'user-explicit' || r.origin === 'reflection' || r.origin === 'model-synthesis')
     && typeof r.untrustedContext === 'boolean'
     && (r.status === 'pending' || r.status === 'applied' || r.status === 'reverted' || r.status === 'dismissed')
     && typeof r.createdAt === 'string'
     && typeof r.sessionId === 'string'
+    && (r.sourceQuote === undefined || typeof r.sourceQuote === 'string')
+    && (r.synthesis === undefined || typeof r.synthesis === 'string')
+    && (r.scope === undefined || typeof r.scope === 'string')
+    && (r.confidence === undefined || typeof r.confidence === 'number')
+    && (r.reviewTrigger === undefined || typeof r.reviewTrigger === 'string')
     && (r.replaces === undefined || typeof r.replaces === 'string')
     && (r.previousLine === undefined || typeof r.previousLine === 'string')
+}
+
+const PROVENANCE_SEPARATOR = ' ｜ '
+
+/**
+ * Compose the single bullet line actually written into `USER.md` / `shared/MEMORY.md` (BUG-112).
+ * Verbatim principal words stay attributable and any assistant generalisation is explicitly marked,
+ * so a later reader can tell「用户原话」from「主理人引申」without archaeology. Bounded to 320 chars.
+ */
+export function composeMemoryBullet(input: {
+  readonly bullet: string
+  readonly sourceQuote?: string
+  readonly synthesis?: string
+}): string {
+  const bullet = input.bullet.trim()
+  const quote = input.sourceQuote?.trim()
+  const synthesis = input.synthesis?.trim()
+  const parts = [
+    quote !== undefined && quote !== '' ? `原话：「${quote.slice(0, 60)}」` : undefined,
+    synthesis !== undefined && synthesis !== '' ? `引申：${synthesis.slice(0, 70)}` : undefined,
+  ].filter((part): part is string => part !== undefined)
+  if (parts.length === 0) return bullet
+  const line = `${bullet}${PROVENANCE_SEPARATOR}${parts.join(' ｜ ')}`
+  return line.length > 320 ? `${line.slice(0, 319)}…` : line
+}
+
+const normalizeForMatch = (text: string): string => text
+  .replace(/^[-*•]\s+/u, '')
+  .replace(/\s+/gu, '')
+  .toLowerCase()
+
+/**
+ * Find an existing bullet that would be silently overwritten (BUG-112): the same bold/plain heading
+ * already carries a materially different standing rule. Callers must freeze a conflict instead of
+ * applying, unless the caller explicitly passed `replaces`.
+ */
+export function findConflictingLine(currentText: string, rawBullet: string): string | undefined {
+  const norm = normalizeMemoryBullet(rawBullet)
+  if (!norm.ok) return undefined
+  const newHeading = extractBulletHeading(norm.bullet)?.toLowerCase()
+  if (newHeading === undefined) return undefined
+  const target = norm.bullet.replace(/\s+/gu, '')
+  for (const line of currentText.split(/\r?\n/)) {
+    if (!/^\s*[-*•]\s+/u.test(line)) continue
+    const body = line.replace(/^\s*[-*•]\s+/u, '')
+    const heading = extractBulletHeading(body)?.toLowerCase()
+    if (heading !== newHeading) continue
+    const comparable = body.split('｜ 原话')[0]!.replace(/\s+/gu, '')
+    if (comparable !== target && !comparable.includes(target) && !target.includes(comparable)) return body.trim()
+  }
+  return undefined
+}
+
+/**
+ * Find the provenance record behind one rendered memory line (BUG-112): the newest proposal whose
+ * bullet is the prefix of the line (provenance is appended after the bullet) or matches it exactly.
+ */
+export function findProposalForLine(  proposals: readonly MemoryProposalRecord[],
+  line: string,
+): MemoryProposalRecord | undefined {
+  const normalized = normalizeForMatch(line)
+  if (normalized === '') return undefined
+  for (let index = proposals.length - 1; index >= 0; index -= 1) {
+    const proposal = proposals[index]
+    if (proposal === undefined) continue
+    const candidate = normalizeForMatch(proposal.bullet)
+    if (candidate === '') continue
+    if (normalized === candidate || normalized.startsWith(candidate)) return proposal
+  }
+  return undefined
 }
 
 export function loadMemoryProposals(dataDir: string): ReadResult<readonly MemoryProposalRecord[]> {

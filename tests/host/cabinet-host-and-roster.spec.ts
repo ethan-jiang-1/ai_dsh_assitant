@@ -2496,4 +2496,154 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
 
     await ctx.fiber.dispose()
   })
+  it('BUG-109/110/111/113/114: tool-event deliverable dirs, draft→待你拍板 with structured pending items, real dispatch milestones, and an empty-inbox routine that refuses to wake a seat', async () => {
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    mkdirSync(join(deskDir, 'inbox'), { recursive: true })
+
+    const ctx = new Context()
+    const liveAgents: FakeAgent[] = []
+    let seq = 0
+    ctx.provide('tools', { guard: () => () => {} } as never)
+    ctx.provide('agents', { list: () => liveAgents } as never)
+    ctx.provide('systemPrompt', { section: () => () => {} } as never)
+    ctx.provide('schedule', { list: async () => [], create: async () => ({ id: 's1' }), delete: async () => ({ deleted: true }), update: async () => ({ updated: true }) } as never)
+    ctx.provide('workspaceRegistry', {
+      list: () => [],
+      create: async (dir: string, title = '高管幕僚台') => ({ id: `ws-${dir}`, path: dir, title, sessionIds: [] }),
+      pinSession: async () => {},
+      archiveSession: async () => {},
+    } as never)
+    ctx.provide('sessionController', {
+      create: async ({ agentPreset }: { workspaceId: string; agentPreset: string }) => {
+        seq += 1
+        const sid = `sess-bug109-${seq}-${agentPreset}`
+        const agent = makeFakeAgent(sid, deskDir, agentPreset)
+        liveAgents.push(agent)
+        await ctx.serial('agent/created', { agent: agent as never, source: 'startup' })
+        return { sessionId: SessionId(sid), agentPreset }
+      },
+      rename: async () => {},
+      resolveAgent: async (sid: unknown) => {
+        const found = liveAgents.find(a => String(a.id) === String(sid))
+        return found ? { agent: found } : { error: new Error(`not found: ${String(sid)}`) }
+      },
+    } as never)
+
+    const host = new CabinetHostService(ctx, { dataDir, deskDir })
+    installIfcHooks(ctx, host)
+    const roster = new CabinetRosterService(ctx, undefined, { coalesceWindowMs: 40 })
+    await roster.reconcileSeats()
+    const primaryAgent = liveAgents[0]!
+    const primarySeatId = host.getManifest().seats.find(seat => seat.id === host.resolveEffectiveSeat(primaryAgent as never).id)!.id
+
+    const { matter } = await roster.openMatter({
+      title: '户外 Party 采购',
+      brief: '为销售团队外出 Party 做采购方案',
+      originSessionId: String(primaryAgent.id),
+    })
+    const matterAgent = liveAgents.find(a => String(a.id) === matter.sessionId)!
+    const current = () => host.getMatterById(matter.matterId)!
+
+    // The real bundle self-declares a draft and holds two open decisions.
+    const dir = join(deskDir, 'deliverables', '2026-12-01-outdoor-party-procurement')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'README.md'), [
+      '# 户外 Party 采购',
+      '',
+      '状态：for review（待主人拍板）',
+      '',
+      '## 需要你拍板',
+      '',
+      '- 预算档位：A 档 8,000 / B 档 15,000',
+      '- 采购截止日期',
+    ].join('\n'), 'utf8')
+    writeFileSync(join(dir, '01-主方案.md'), [
+      '# 主方案',
+      '',
+      '## 结论与建议',
+      '',
+      '推荐 B 档 15,000 元，覆盖 40 人并留出 10% 弹性。',
+    ].join('\n'), 'utf8')
+
+    // The dispatch only ever names the bundle in the `present` arguments — never in prose.
+    ctx.emit('session/event', matterAgent.session as never, {
+      type: 'tool/call',
+      seq: 1,
+      time: Date.now(),
+      data: { name: 'present', callId: 'p-1', arguments: JSON.stringify({ files: [{ path: join(dir, '01-主方案.md') }, { path: join(dir, 'README.md') }] }) },
+    } as never)
+    expect(current().deliverableDirs).toEqual(['deliverables/2026-12-01-outdoor-party-procurement'])
+
+    ctx.emit('session/event', matterAgent.session as never, {
+      type: 'assistant/message',
+      seq: 2,
+      time: Date.now(),
+      data: { message: createAssistantMessage({ content: [{ type: 'text', text: '方案已经整理好了，细节都在文件里。' }], source: { provider: 'm', model: 'm' } }) },
+    } as never)
+    ctx.emit('session/event', matterAgent.session as never, { type: 'turn/end', seq: 3, time: Date.now(), data: { turn: 1 } } as never)
+
+    const afterDraft = current()
+    // BUG-109: live files but a draft self-declaration must never read「已交付」.
+    expect(afterDraft.status).toBe('pending_confirm')
+    expect(afterDraft.deliverableState).toBe('review')
+    // BUG-110: the decisions survive the turn end as structured rows.
+    expect(afterDraft.pendingItems?.map(item => item.label)).toEqual(['预算档位：A 档 8,000 / B 档 15,000', '采购截止日期'])
+    expect(afterDraft.pendingQuestion).toBe(true)
+    // BUG-111: the deliverable conclusion outranks the chat sentence as the matter summary.
+    expect(afterDraft.summary).toBe('推荐 B 档 15,000 元，覆盖 40 人并留出 10% 弹性。')
+
+    // BUG-110: answering from the Lobby sends one real user turn and clears the rows.
+    const followupsBefore = matterAgent.followups.length
+    const answered = await roster.answerMatterPendingItems({ matterId: matter.matterId })
+    expect(matterAgent.followups.length).toBe(followupsBefore + 1)
+    expect(answered.pendingItems).toEqual([])
+    expect(answered.pendingQuestion).toBe(false)
+    expect(answered.status).toBe('turned')
+
+    // BUG-113: real milestones land on the dispatch rail, including the verification verdict.
+    const internals = roster as unknown as {
+      dispatches: Map<string, Record<string, unknown> & { dispatchId: string; steps?: readonly { label: string; status: string }[] }>
+      activeDispatchBySession: Map<string, string>
+    }
+    internals.dispatches.set('dsp-bug113', {
+      dispatchId: 'dsp-bug113',
+      fromSeatId: primarySeatId,
+      fromSessionId: String(primaryAgent.id),
+      toSeatId: primarySeatId,
+      toDisplayName: '主理人',
+      title: '核验户外 Party 预算',
+      status: 'running',
+      queuedAt: new Date().toISOString(),
+      steps: [],
+    })
+    internals.activeDispatchBySession.set(String(primaryAgent.id), 'dsp-bug113')
+    ctx.emit('session/event', primaryAgent.session as never, {
+      type: 'tool/call', seq: 4, time: Date.now(), data: { name: 'verify_deliverable', callId: 'v-1', arguments: JSON.stringify({ file_path: join(dir, 'README.md') }) },
+    } as never)
+    expect(roster.getDispatches().find(d => d.dispatchId === 'dsp-bug113')?.steps?.at(-1)).toMatchObject({ label: '交付核验中', status: 'running' })
+    ctx.emit('session/event', primaryAgent.session as never, {
+      type: 'tool/result', seq: 5, time: Date.now(),
+      data: { message: { toolCallId: 'v-1', name: 'verify_deliverable', content: [{ type: 'text', text: 'VERIFIED OK (README.md): figures=79, citations=3 verified, 0 issues.' }] } },
+    } as never)
+    expect(roster.getDispatches().find(d => d.dispatchId === 'dsp-bug113')?.steps?.at(-1)).toMatchObject({ label: '交付核验通过（79 项金额 · 3 处引用）', status: 'done' })
+
+    // BUG-114: an inbox routine with an empty inbox says so and never wakes the seat.
+    mkdirSync(join(dataDir, 'shared'), { recursive: true })
+    writeFileSync(join(dataDir, 'shared', 'routines.json'), JSON.stringify([{
+      id: 'inbox-finance-check', title: '桌台表格离线核验', trigger: 'desk-inbox', triggerLabel: '收件箱新文件',
+      seatId: primarySeatId, prompt: '核验桌台表格', enabled: true,
+    }]), 'utf8')
+    const seatAgent = liveAgents.find(a => String(a.id) === primaryAgent.id)!
+    const seatFollowups = seatAgent.followups.length
+    const run = await roster.runRoutineNow('inbox-finance-check')
+    expect(run.skipped).toBe(true)
+    expect(run.notice).toContain('收件箱当前为空')
+    expect(seatAgent.followups.length).toBe(seatFollowups)
+    const persisted = JSON.parse(readFileSync(join(dataDir, 'shared', 'routines.json'), 'utf8')) as Array<{ lastTrigger?: { kind: string; reason: string } }>
+    expect(persisted[0]?.lastTrigger).toMatchObject({ kind: 'manual', reason: '手动试跑（收件箱当前为空）' })
+
+    await ctx.fiber.dispose()
+  })
 })

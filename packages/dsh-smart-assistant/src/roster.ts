@@ -46,7 +46,12 @@ export function apply(ctx: Context): void {
         }
         try {
           const res = await roster.runRoutineNow(q)
-          return { kind: 'success', text: `已触发 Routine「${res.routine.title}」→ ${res.routine.lastSummary ?? res.seatId}` }
+          return {
+            kind: 'success',
+            text: res.skipped === true
+              ? `Routine「${res.routine.title}」未执行：${res.notice ?? res.routine.lastSummary ?? '当前无事可做'}`
+              : `已触发 Routine「${res.routine.title}」→ ${res.routine.lastSummary ?? res.seatId}`,
+          }
         } catch (err) {
           return { kind: 'error', text: err instanceof Error ? err.message : String(err) }
         }
