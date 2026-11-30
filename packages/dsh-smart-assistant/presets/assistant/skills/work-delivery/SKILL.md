@@ -24,6 +24,10 @@ Write it under the desk or authorized workspace root:
   reorganize their files.
 - Do not create an empty folder. If the answer needs no file, answer in the conversation and load
   nothing.
+- Numbered files must stay label-consistent: a link label and its target file must carry the same
+  number, and if you merge two planned numbered files, keep the gap and record the merge in the
+  README (the `verify_deliverable` gate flags broken links and label mismatches as failures, and
+  numbering gaps as a warning that documented merges satisfy).
 
 ## README.md is the record, not a second report
 

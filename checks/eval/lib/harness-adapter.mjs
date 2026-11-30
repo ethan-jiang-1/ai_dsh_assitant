@@ -45,8 +45,8 @@ import { ApprovalService } from '@deepseek-ai/dsh-user-approval'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import WebRuntime from '@deepseek-ai/dsh-web'
 import WorkspaceRegistry from '@deepseek-ai/dsh-workspace'
-import cabinetHostPlugin from '../../../packages/dsh-smart-assistant/lib/index.js'
-import cabinetRosterPlugin from '../../../packages/dsh-smart-assistant/lib/roster.js'
+import * as cabinetHostPlugin from '../../../packages/dsh-smart-assistant/lib/index.js'
+import * as cabinetRosterPlugin from '../../../packages/dsh-smart-assistant/lib/roster.js'
 import {
   buildProjectedChildSessionJsonl,
   buildReplayTextChunks,
