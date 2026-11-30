@@ -11,6 +11,7 @@ import { MarkdownSafe, stripUnsafeHtml } from '../../packages/dsh-smart-assistan
 import {
   buildReaderViewProps,
   buildSourceLines,
+  buildVerifyRows,
   parseCsvDraftTable,
   parseDeliverableSections,
 } from '../../packages/dsh-smart-assistant/src/client/home/reader-model'
@@ -88,6 +89,21 @@ describe('salvaged client primitives', () => {
     )
     expect(props.attributionBadge).toContain('财务顾问')
     expect(props.verificationRows[0]?.label).toBe('net')
+    // BUG-116: nothing host-checked here — the fallback rows carry no green tick.
+    expect(buildVerifyRows({
+      title: 't', dir: 'd',
+      arithmetic: { figures: [{ label: 'g', value: 1300, script: '1000+300' }], totals: [] },
+    }).every(row => row.ok === undefined)).toBe(true)
+    // BUG-116: a seat-declared record travels with its reason, so the reader can say「席位自报」.
+    const seatDeclared = buildReaderViewProps({
+      target: { title: 'Q3 经营复核', dir: 'deliverables/2026-11-28-q3' },
+      verificationRows: [{ label: '营收合计', value: '¥9,999 万' }],
+      verificationTrust: 'seat-declared',
+      verificationTrustReason: '「营收合计」= 9999 在交付正文里找不到，宿主无法复算',
+      scriptLines: [], sourceLines: [],
+    }, { onSelectFact: () => {} })
+    expect(seatDeclared.verificationTrust).toBe('seat-declared')
+    expect(seatDeclared.verificationTrustReason).toContain('找不到')
     expect(typeof MarkdownSafe({ content: '# Heading\n\nBody' })).toBe('object')
     expect(typeof SourceLinkedReader).toBe('function')
   })

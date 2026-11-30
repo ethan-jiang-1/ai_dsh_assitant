@@ -1,6 +1,15 @@
 /**
- * The arithmetic gate: a number without a shipped script or verifiable computation behind it is
- * not evidence, and a total whose stated sum disagrees with its declared figures is refused.
+ * The arithmetic gate: a number without a verifiable computation behind it is not evidence, and a
+ * total whose stated sum disagrees with its declared figures is refused.
+ *
+ * BUG-115: `script` used to be free text that the gate never ran, while the receipt said
+ * `verified`. It now has exactly two accepted forms and both are really checked here:
+ * - a **restricted arithmetic expression** (`360+120+90`, `(2500*0.03)+2000`), evaluated by a
+ *   tiny parser — never `eval`/`Function`, so no seat-authored JS runs in the host;
+ * - a **shipped script path** (`calc.py`, `scripts/sum.mjs`), whose existence must be provable
+ *   through {@link ArithmeticOptions.scriptExists} (wired to the bundle on the host side).
+ * Anything else — prose such as `3.5kg x 168` — is refused as `not-computable` instead of being
+ * counted as a script.
  *
  * @module cabinet-core/verify/arithmetic-gate
  */
@@ -21,10 +30,22 @@ export interface FigureTotal {
   readonly script: string
 }
 
-/** Why the arithmetic gate refused. */
+/** Why the arithmetic gate refused one entry. */
+export type ArithmeticProblemReason =
+  | 'no-script'
+  | 'missing-script'
+  | 'not-computable'
+  | 'expression-invalid'
+  | 'expression-mismatch'
+  | 'unknown-member'
+  | 'total-mismatch'
+  | 'not-finite'
+  | 'duplicate-label'
+
+/** One refused entry. */
 export interface ArithmeticProblem {
   readonly label: string
-  readonly reason: 'no-script' | 'missing-script' | 'unknown-member' | 'total-mismatch' | 'not-finite' | 'duplicate-label'
+  readonly reason: ArithmeticProblemReason
   readonly detail: string
 }
 
@@ -36,10 +57,92 @@ export interface ArithmeticOptions {
 /** The gate's verdict. */
 export interface ArithmeticVerdict {
   readonly figures: number
+  /** How many declared entries the gate actually recomputed from their expression. */
+  readonly recomputed: number
   readonly problems: readonly ArithmeticProblem[]
 }
 
-/** Check the numeric part of a delivery. */
+/** How a `script` string is read: a computable expression, a shipped file, or useless prose. */
+export type ScriptShape = 'expression' | 'path' | 'prose'
+
+const EXPRESSION_CHARS_RE = /^[\d\s+\-*/().%,]+$/u
+const SCRIPT_PATH_RE = /[/\\]|\.(?:mjs|cjs|js|ts|py|sh|rb|xlsx?|csv)$/iu
+
+/** Classify one `script` argument without touching the filesystem. */
+export function classifyScript(script: string): ScriptShape {
+  const trimmed = script.trim()
+  if (trimmed === '') return 'prose'
+  if (SCRIPT_PATH_RE.test(trimmed)) return 'path'
+  if (EXPRESSION_CHARS_RE.test(trimmed) && /\d/u.test(trimmed)) return 'expression'
+  return 'prose'
+}
+
+/**
+ * Evaluate a restricted arithmetic expression. Returns `undefined` for anything that is not a
+ * well-formed `+ - * / %` expression over decimal numbers and parentheses. Pure parser — no
+ * `eval`, no `Function`, no host access.
+ */
+export function evaluateArithmeticExpression(expression: string): number | undefined {
+  const source = expression.replace(/[\s,]/gu, '')
+  if (source === '' || !EXPRESSION_CHARS_RE.test(source)) return undefined
+  let pos = 0
+  const eat = (char: string): boolean => {
+    if (source[pos] === char) { pos += 1; return true }
+    return false
+  }
+  const parseExpression = (): number => {
+    let value = parseTerm()
+    for (;;) {
+      if (eat('+')) value += parseTerm()
+      else if (eat('-')) value -= parseTerm()
+      else return value
+    }
+  }
+  const parseTerm = (): number => {
+    let value = parseFactor()
+    for (;;) {
+      if (eat('*')) value *= parseFactor()
+      else if (eat('/')) {
+        const divisor = parseFactor()
+        if (divisor === 0) throw new Error('division by zero')
+        value /= divisor
+      } else if (eat('%')) {
+        const divisor = parseFactor()
+        if (divisor === 0) throw new Error('division by zero')
+        value %= divisor
+      } else return value
+    }
+  }
+  const parseFactor = (): number => {
+    if (eat('-')) return -parseFactor()
+    if (eat('+')) return parseFactor()
+    if (eat('(')) {
+      const value = parseExpression()
+      if (!eat(')')) throw new Error('unbalanced parenthesis')
+      return value
+    }
+    const match = /^\d+(?:\.\d+)?/u.exec(source.slice(pos))
+    if (match === null) throw new Error('expected a number')
+    pos += match[0].length
+    return Number(match[0])
+  }
+  try {
+    const value = parseExpression()
+    if (pos !== source.length || !Number.isFinite(value)) return undefined
+    return value
+  } catch {
+    return undefined
+  }
+}
+
+function nearEnough(actual: number, expected: number): boolean {
+  return Math.abs(actual - expected) <= Math.max(Math.abs(expected) * 1e-9, 1e-9)
+}
+
+/**
+ * Check the numeric part of a delivery. Every declared entry must carry a computable expression or
+ * an existing shipped script; expressions are evaluated and compared with the declared value.
+ */
 export function checkArithmetic(
   figures: readonly Figure[],
   totals: readonly FigureTotal[] = [],
@@ -48,16 +151,44 @@ export function checkArithmetic(
   if (figures.length === 0) return corrupt('no figures declared — an arithmetic delivery must declare at least one figure')
   const problems: ArithmeticProblem[] = []
   const byLabel = new Map<string, number>()
-  const checkScript = (label: string, script: string): void => {
+  let recomputed = 0
+
+  const checkSupport = (label: string, value: number, script: string): void => {
     const trimmed = script.trim()
     if (trimmed === '') {
-      problems.push({ label, reason: 'no-script', detail: `${label} has no script behind it` })
+      problems.push({ label, reason: 'no-script', detail: `${label} 没有给出可复算算式或随包脚本文件名` })
       return
     }
-    if (options.scriptExists !== undefined && !options.scriptExists(trimmed)) {
-      problems.push({ label, reason: 'missing-script', detail: `${label} points to missing script "${trimmed}"` })
+    const shape = classifyScript(trimmed)
+    if (shape === 'path') {
+      if (options.scriptExists !== undefined && !options.scriptExists(trimmed)) {
+        problems.push({ label, reason: 'missing-script', detail: `${label} 指向的脚本 "${trimmed}" 在交付目录里不存在` })
+      }
+      return
+    }
+    if (shape === 'prose') {
+      problems.push({
+        label,
+        reason: 'not-computable',
+        detail: `${label} 的 script "${trimmed.slice(0, 40)}" 不是可求值算式也不是随包脚本文件名（散文无法复算）— 请写 "360+120+90" 这样的算式或 "calc.py" 这样的文件名`,
+      })
+      return
+    }
+    const evaluated = evaluateArithmeticExpression(trimmed)
+    if (evaluated === undefined) {
+      problems.push({ label, reason: 'expression-invalid', detail: `${label} 的算式 "${trimmed.slice(0, 60)}" 无法求值（只支持 + - * / % 与括号）` })
+      return
+    }
+    recomputed += 1
+    if (!nearEnough(evaluated, value)) {
+      problems.push({
+        label,
+        reason: 'expression-mismatch',
+        detail: `${label} 声明 ${String(value)}，但算式 "${trimmed.slice(0, 60)}" 求得 ${String(Number(evaluated.toFixed(6)))}`,
+      })
     }
   }
+
   for (const figure of figures) {
     if (!Number.isFinite(figure.value)) {
       problems.push({ label: figure.label, reason: 'not-finite', detail: `${figure.label} is not a finite number` })
@@ -68,10 +199,10 @@ export function checkArithmetic(
     } else {
       byLabel.set(figure.label, figure.value)
     }
-    checkScript(figure.label, figure.script)
+    checkSupport(figure.label, figure.value, figure.script)
   }
   for (const total of totals) {
-    checkScript(total.label, total.script)
+    checkSupport(total.label, total.value, total.script)
     if (!Number.isFinite(total.value)) {
       problems.push({ label: total.label, reason: 'not-finite', detail: `${total.label} is not a finite number` })
       continue
@@ -83,8 +214,7 @@ export function checkArithmetic(
       continue
     }
     const sum = members.reduce<number>((acc, value) => acc + (value ?? 0), 0)
-    const tolerance = Math.max(Math.abs(sum) * 1e-9, 1e-9)
-    if (Math.abs(sum - total.value) > tolerance) {
+    if (!nearEnough(sum, total.value)) {
       problems.push({
         label: total.label,
         reason: 'total-mismatch',
@@ -92,7 +222,7 @@ export function checkArithmetic(
       })
     }
   }
-  return ok({ figures: figures.length, problems })
+  return ok({ figures: figures.length, recomputed, problems })
 }
 
 /** Whether the gate found nothing to refuse. */

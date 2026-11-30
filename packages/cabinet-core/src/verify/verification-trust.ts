@@ -1,0 +1,122 @@
+/**
+ * Verification trust model (BUG-116): the reader must not present a seat's own
+ * `verification.json` as a host-verified result. A bundle is `host-recomputed` only when the host
+ * itself can tie every declared number back to the delivered text; otherwise the panel and the
+ * source-linked reader say「席位自报」and stop implying that anything was checked.
+ *
+ * Pure and filesystem-free so both the host routes and the browser bundle can share it.
+ *
+ * @module cabinet-core/verify/verification-trust
+ */
+
+/** One number a delivery claims, as read from its own verification record. */
+export interface DeclaredNumber {
+  readonly label: string
+  readonly value: number
+  readonly kind: 'figure' | 'total'
+}
+
+/** Why one declared number is not trustworthy. */
+export interface DeclaredNumberMismatch {
+  readonly label: string
+  readonly value: number
+  readonly kind: 'figure' | 'total'
+  readonly reason: 'not-in-document' | 'not-finite'
+}
+
+/** Outcome of tying declared numbers back to the document body. */
+export interface DeclaredNumberCheck {
+  readonly checked: number
+  readonly verified: readonly string[]
+  readonly mismatches: readonly DeclaredNumberMismatch[]
+}
+
+/** `host-recomputed` means the host found the evidence itself; `seat-declared` means it did not. */
+export type VerificationTrust = 'host-recomputed' | 'seat-declared'
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+}
+
+/** Print variants a delivery may use for one number: plain and thousands-grouped. */
+function numberVariants(value: number): readonly string[] {
+  const variants = new Set<string>()
+  const plain = String(value)
+  variants.add(plain)
+  if (Number.isInteger(value)) {
+    variants.add(value.toLocaleString('en-US'))
+    variants.add(String(value / 10_000).replace(/\.0+$/u, '') + ' 万')
+  } else {
+    variants.add(value.toLocaleString('en-US', { maximumFractionDigits: 2 }))
+  }
+  return [...variants].filter(variant => variant !== '')
+}
+
+/**
+ * Whether the delivered text prints this number as a standalone token (not as part of a longer
+ * number). Handles `7500`, `7,500` and integral values written in「万」.
+ */
+export function documentPrintsNumber(text: string, value: number): boolean {
+  if (!Number.isFinite(value)) return false
+  for (const variant of numberVariants(value)) {
+    const pattern = new RegExp(`(?<![\\d.,])${escapeRegExp(variant)}(?![\\d]|\\.\\d)`, 'u')
+    if (pattern.test(text)) return true
+  }
+  return false
+}
+
+/**
+ * Tie every declared number back to the document body. A figure that never appears in the text is a
+ * self-declaration the host cannot stand behind — the exact "少报一条错数 = 免检" hole (BUG-115/116).
+ */
+export function crossCheckDeclaredNumbers(
+  documentText: string,
+  declared: readonly DeclaredNumber[],
+): DeclaredNumberCheck {
+  const verified: string[] = []
+  const mismatches: DeclaredNumberMismatch[] = []
+  for (const entry of declared) {
+    if (!Number.isFinite(entry.value)) {
+      mismatches.push({ label: entry.label, value: entry.value, kind: entry.kind, reason: 'not-finite' })
+      continue
+    }
+    if (documentPrintsNumber(documentText, entry.value)) verified.push(entry.label)
+    else mismatches.push({ label: entry.label, value: entry.value, kind: entry.kind, reason: 'not-in-document' })
+  }
+  return { checked: declared.length, verified, mismatches }
+}
+
+/** Verdict the reader/panel renders for one bundle's verification evidence. */
+export interface SeatVerificationAssessment extends DeclaredNumberCheck {
+  readonly trust: VerificationTrust
+  /** Human-facing reason for a downgrade, empty when host-recomputed. */
+  readonly downgradeReason?: string
+}
+
+/**
+ * Decide how much a bundle's own verification record is worth. Anything the host cannot re-derive
+ * from the delivered text — a missing number, a non-finite value, or no declared numbers at all —
+ * downgrades the whole record to `seat-declared`.
+ */
+export function assessSeatVerification(input: {
+  readonly documentText: string
+  readonly declared: readonly DeclaredNumber[]
+  readonly declaredTotalProblems?: readonly string[]
+}): SeatVerificationAssessment {
+  const check = crossCheckDeclaredNumbers(input.documentText, input.declared)
+  const totalProblems = input.declaredTotalProblems ?? []
+  if (check.mismatches.length > 0) {
+    const first = check.mismatches[0]!
+    const reason = first.reason === 'not-finite'
+      ? `「${first.label}」不是有限数字`
+      : `「${first.label}」= ${String(first.value)} 在交付正文里找不到，宿主无法复算`
+    return { ...check, trust: 'seat-declared', downgradeReason: reason }
+  }
+  if (totalProblems.length > 0) {
+    return { ...check, trust: 'seat-declared', downgradeReason: totalProblems[0]! }
+  }
+  if (check.checked === 0) {
+    return { ...check, trust: 'seat-declared', downgradeReason: '核验记录没有声明任何可复算的数字' }
+  }
+  return { ...check, trust: 'host-recomputed' }
+}

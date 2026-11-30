@@ -15,8 +15,12 @@ import {
   checkArithmetic,
   checkCitations,
   checkDecisionMemo,
+  missingMemoSectionMessage,
   checkRelativeLinks,
+  assessSeatVerification,
   checkSequenceContinuity,
+  crossCheckDeclaredNumbers,
+  documentPrintsNumber,
   citationsFromRecord,
 } from 'cabinet-core'
 
@@ -47,6 +51,59 @@ describe('cabinet-core checkDecisionMemo', () => {
     if (badVerdict.kind !== 'ok') throw new Error('unexpected corrupt')
     expect(badVerdict.value.placeholders.map(p => p.line)).toEqual([3, 7])
     expect(checkDecisionMemo('   ').kind).toBe('corrupt')
+  })
+
+  it('BUG-117: judges structure not language — bilingual/numbered/compound headings pass, bare placeholders fail, explained backfills pass', () => {
+    const zh = [
+      '# 销售团队 Party 三档预算方案',
+      '',
+      '## 一、事实',
+      '',
+      '- 去年同类活动人均 380 元',
+      '',
+      '## 2. 假设',
+      '',
+      '- 参加人数 40 人',
+      '',
+      '## 备选方案：',
+      '',
+      '- A 档 8,000 / B 档 15,000',
+      '',
+      '## 建议',
+      '',
+      '- 推荐 B 档 15,000 元',
+      '',
+      '## 未决问题',
+      '',
+      '- 待补：缺 2025 年工资薪金总额，需财务补，影响 A 档测算',
+    ].join('\n')
+    const verdict = checkDecisionMemo(zh)
+    if (verdict.kind !== 'ok') throw new Error('unexpected corrupt')
+    expect(verdict.value.sectionsFound).toEqual([...MEMO_SECTIONS])
+    // Numbering and a trailing colon are stripped, so the message can echo a recognizable heading.
+    for (const heading of ['事实', '假设', '备选方案', '建议', '未决问题']) expect(verdict.value.headings).toContain(heading)
+    expect(verdict.value.placeholders).toEqual([])
+    expect(verdict.value.backfills).toHaveLength(1)
+    expect(verdict.value.backfills[0]?.detail).toContain('须财务补'.slice(1))
+
+    const compound = checkDecisionMemo('## Facts & Assumptions\n\n- 40 人\n')
+    if (compound.kind !== 'ok') throw new Error('unexpected corrupt')
+    expect(compound.value.sectionsFound).toEqual(['Facts', 'Assumptions'])
+
+    const bare = checkDecisionMemo('## 事实\n\n- 时间待定\n')
+    if (bare.kind !== 'ok') throw new Error('unexpected corrupt')
+    expect(bare.value.placeholders).toHaveLength(1)
+    expect(bare.value.backfills).toEqual([])
+
+    const explained = checkDecisionMemo('## 事实\n\n- 待补：缺 2025 年工资薪金总额，需财务补\n')
+    if (explained.kind !== 'ok') throw new Error('unexpected corrupt')
+    expect(explained.value.placeholders).toEqual([])
+    expect(explained.value.backfills).toHaveLength(1)
+
+    // The failure message teaches the door: accepted bilingual headings + what was actually seen.
+    const message = missingMemoSectionMessage('Facts', ['假设', '建议'])
+    expect(message).toContain('事实')
+    expect(message).toContain('本次识别到的标题：假设 | 建议')
   })
 })
 
@@ -131,5 +188,69 @@ describe('cabinet-core checkRelativeLinks & checkSequenceContinuity (BUG-100/102
     expect(checkSequenceContinuity(['00-结论摘要.md', '01-流程.md', '02-红旗.md']).missing).toEqual([])
     expect(checkSequenceContinuity(['04-交易结构建议与尽调清单.md', '06-首30-60-90天行动表.md', '07-待补输入与谈判问答.md']).missing).toEqual(['05'])
     expect(checkSequenceContinuity(['README.md', 'notes.txt']).missing).toEqual([])
+  })
+
+  it('BUG-115: `script` is really checked — expressions are evaluated, shipped files must exist, prose is refused', () => {
+    // A computable expression that agrees with the declared value passes and is counted as recomputed.
+    const exact = checkArithmetic(
+      [{ label: 'party', value: 450, script: '360+90' }],
+      [{ label: 'total', over: ['party'], value: 450, script: '360+90' }],
+    )
+    if (exact.kind !== 'ok') throw new Error('unexpected corrupt')
+    expect(exact.value.problems).toEqual([])
+    expect(exact.value.recomputed).toBe(2)
+
+    // A wrong expression now fails instead of being taken on faith.
+    const wrong = checkArithmetic([{ label: 'party', value: 999, script: '360+90' }])
+    if (wrong.kind !== 'ok') throw new Error('unexpected corrupt')
+    expect(wrong.value.problems.map(p => p.reason)).toEqual(['expression-mismatch'])
+
+    // Prose (`3.5kg x 168`) is not a script and is refused with actionable wording.
+    const prose = checkArithmetic([{ label: 'party', value: 588, script: '3.5kg x 168' }])
+    if (prose.kind !== 'ok') throw new Error('unexpected corrupt')
+    expect(prose.value.problems.map(p => p.reason)).toEqual(['not-computable'])
+    expect(prose.value.problems[0]?.detail).toContain('可求值算式')
+
+    // A shipped file path must really exist — `missing-script` is reachable in production.
+    const missing = checkArithmetic([{ label: 'party', value: 450, script: 'calc.py' }], [], { scriptExists: () => false })
+    if (missing.kind !== 'ok') throw new Error('unexpected corrupt')
+    expect(missing.value.problems.map(p => p.reason)).toEqual(['missing-script'])
+
+    // Unparsable expressions are named as such, not silently accepted.
+    const invalid = checkArithmetic([{ label: 'party', value: 4, script: '2+' }])
+    if (invalid.kind !== 'ok') throw new Error('unexpected corrupt')
+    expect(invalid.value.problems.map(p => p.reason)).toEqual(['expression-invalid'])
+  })
+})
+
+describe('cabinet-core verification trust (BUG-116)', () => {
+  const memo = '# Q3 简报\n\n- Q3 营收 1,300 万\n- 成本 800 万\n'
+
+  it('ties declared numbers back to the document body', () => {
+    expect(documentPrintsNumber(memo, 1300)).toBe(true)
+    expect(documentPrintsNumber(memo, 800)).toBe(true)
+    expect(documentPrintsNumber(memo, 1234)).toBe(false)
+    // Substring matches inside a longer number must not count.
+    expect(documentPrintsNumber('营收 17,500 元', 7500)).toBe(false)
+    const cross = crossCheckDeclaredNumbers(memo, [
+      { label: '营收合计', value: 1300, kind: 'figure' },
+      { label: '伪造数字', value: 9999, kind: 'figure' },
+    ])
+    expect(cross.verified).toEqual(['营收合计'])
+    expect(cross.mismatches).toEqual([{ label: '伪造数字', value: 9999, kind: 'figure', reason: 'not-in-document' }])
+  })
+
+  it('downgrades a seat-written record to 席位自报 whenever the host cannot re-derive it', () => {
+    const honest = assessSeatVerification({ documentText: memo, declared: [{ label: '营收合计', value: 1300, kind: 'figure' }] })
+    expect(honest.trust).toBe('host-recomputed')
+    expect(honest.downgradeReason).toBeUndefined()
+
+    const forged = assessSeatVerification({ documentText: memo, declared: [{ label: '营收合计', value: 9999, kind: 'figure' }] })
+    expect(forged.trust).toBe('seat-declared')
+    expect(forged.downgradeReason).toContain('找不到')
+
+    const empty = assessSeatVerification({ documentText: memo, declared: [] })
+    expect(empty.trust).toBe('seat-declared')
+    expect(empty.downgradeReason).toContain('没有声明')
   })
 })

@@ -20,6 +20,7 @@ import {
   DELIVERABLES_ROOT,
   SEAT_ID_RE,
   applyMemoryBullet,
+  assessSeatVerification,
   atomicWriteFileSync,
   checkMemoryCap,
   cloneSeatSafe,
@@ -43,8 +44,10 @@ import {
   type AuthorizedDir,
   type CabinetPresetId,
   type ClearanceLevel,
+  type DeclaredNumber,
   type MemoryProposalRecord,
   type SeatSpec,
+  type VerificationTrust,
 } from 'cabinet-core'
 import { CabinetDomainError, type CabinetRosterService } from './roster-bridge.ts'
 import { cabinetLogger } from './observability.ts'
@@ -102,13 +105,13 @@ function listDeliverableBundles(
   ctx?: Context,
 ): readonly {
   readonly dir: string; readonly title: string; readonly files: readonly string[]; readonly updatedAt: string
-  readonly verified: boolean; readonly factCount: number; readonly authorSeatId?: string; readonly authorLabel?: string
+  readonly verified: boolean; readonly verificationTrust?: VerificationTrust; readonly factCount: number; readonly authorSeatId?: string; readonly authorLabel?: string
 }[] {
   const root = join(deskDir, DELIVERABLES_ROOT)
   if (!existsSync(root)) return []
   const items: {
     readonly dir: string; readonly title: string; readonly files: readonly string[]; readonly updatedAt: string
-    readonly verified: boolean; readonly factCount: number; readonly authorSeatId?: string; readonly authorLabel?: string; readonly mtimeMs: number
+    readonly verified: boolean; readonly verificationTrust?: VerificationTrust; readonly factCount: number; readonly authorSeatId?: string; readonly authorLabel?: string; readonly mtimeMs: number
   }[] = []
   try {
     for (const entry of readdirSync(root, { withFileTypes: true })) {
@@ -119,7 +122,7 @@ function listDeliverableBundles(
       const full = join(root, entry.name)
       const st = statSync(full)
       const heading = /^#\s+(.+)$/mu.exec(bundle.primaryContent)?.[1]?.trim()
-      const verify = parseDeliverableVerification(deskDir, dirRel, bundle.files)
+      const verify = parseDeliverableVerification(deskDir, dirRel, bundle.files, bundle.primaryContent || bundle.readmeContent || '')
       const matchedById = verify?.authorSeatId ? seats.find(s => s.id === verify.authorSeatId) : undefined
       const matchedByLabel = verify?.authorLabel ? seats.find(s => s.displayName === verify.authorLabel) : undefined
       const authorSeatId = matchedById?.id ?? matchedByLabel?.id ?? verify?.authorSeatId
@@ -129,7 +132,8 @@ function listDeliverableBundles(
         title: heading ?? entry.name,
         files: bundle.files,
         updatedAt: st.mtime.toISOString(),
-        verified: verify !== undefined,
+        verified: verify?.trust === 'host-recomputed',
+        ...(verify !== undefined ? { verificationTrust: verify.trust } : {}),
         factCount: countFactBullets(bundle.primaryContent || bundle.readmeContent || ''),
         ...(authorSeatId ? { authorSeatId } : {}),
         ...(authorLabel ? { authorLabel } : {}),
@@ -550,7 +554,16 @@ function parseDeliverableVerification(
   deskDir: string,
   dir: string,
   files: readonly string[],
-): { readonly header?: string; readonly rows: readonly DeliverableVerifyRow[]; readonly authorSeatId?: string; readonly authorLabel?: string } | undefined {
+  documentText: string,
+): {
+  readonly header?: string
+  readonly rows: readonly DeliverableVerifyRow[]
+  readonly authorSeatId?: string
+  readonly authorLabel?: string
+  /** BUG-116: only `host-recomputed` may be presented as「已机械复核」. */
+  readonly trust: VerificationTrust
+  readonly trustReason?: string
+} | undefined {
   const verifyFile = files.find(f => /^verif(?:y|ication)\.json$/iu.test(f))
   if (verifyFile === undefined) return undefined
   const raw = readDeliverableFile(deskDir, dir, verifyFile)
@@ -600,11 +613,32 @@ function parseDeliverableVerification(
       }
     }
   }
-  return rows.length === 0 ? undefined : {
+  if (rows.length === 0) return undefined
+  // BUG-116: the host re-derives what it can; anything it cannot tie back to the text downgrades
+  // the whole record to「席位自报」and drops the green ticks the seat wrote for itself.
+  const declared: DeclaredNumber[] = []
+  for (const source of [arith.figures, arith.totals]) {
+    if (!Array.isArray(source)) continue
+    for (const entry of source) {
+      if (entry === null || typeof entry !== 'object') continue
+      const label = (entry as { label?: unknown }).label
+      const value = (entry as { value?: unknown }).value
+      if (typeof label === 'string' && typeof value === 'number') declared.push({ label, value, kind: 'figure' })
+    }
+  }
+  const assessment = assessSeatVerification({ documentText, declared })
+  const verifiedLabels = new Set(assessment.verified)
+  const honouredRows = assessment.trust === 'host-recomputed'
+    // Earn each tick: only rows whose number the host re-derived may show green.
+    ? rows.map(row => (verifiedLabels.has(row.label) ? { ...row, ok: true } : row))
+    : rows.map(row => ({ label: row.label, value: row.value }))
+  return {
     ...(derivedHeader === undefined ? {} : { header: derivedHeader }),
-    rows,
+    rows: honouredRows,
     ...(authorSeatId === undefined ? {} : { authorSeatId }),
     ...(authorLabel === undefined ? {} : { authorLabel }),
+    trust: assessment.trust,
+    ...(assessment.downgradeReason === undefined ? {} : { trustReason: assessment.downgradeReason }),
   }
 }
 
@@ -614,12 +648,21 @@ function handleDeliverable(host: CabinetHostService, request: Request): Response
   if (!bundle.ok) return jsonRes(bundle, 404)
   const scriptFile = bundle.files.find(f => /\.(?:mjs|js|ts|py|sh)$/iu.test(f))
   const scriptView = scriptFile === undefined ? undefined : readDeliverableFile(host.deskDir, dir, scriptFile)
-  const verification = parseDeliverableVerification(host.deskDir, dir, bundle.files)
+  const verification = parseDeliverableVerification(host.deskDir, dir, bundle.files, bundle.primaryContent || bundle.readmeContent || '')
   return jsonRes({
     ok: true,
     bundle,
     ...(scriptView !== undefined && scriptView.ok ? { scriptFile, scriptContent: scriptView.content } : {}),
-    ...(verification !== undefined ? { verification: { ...(verification.header ? { header: verification.header } : {}), rows: verification.rows } } : {}),
+    ...(verification !== undefined
+      ? {
+        verification: {
+          ...(verification.header ? { header: verification.header } : {}),
+          rows: verification.rows,
+          trust: verification.trust,
+          ...(verification.trustReason !== undefined ? { trustReason: verification.trustReason } : {}),
+        },
+      }
+      : {}),
   })
 }
 

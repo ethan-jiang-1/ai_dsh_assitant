@@ -8,6 +8,9 @@ export interface V4SourceLinkedReader {
   readonly title: string; readonly attributionBadge?: string | undefined
   readonly facts: readonly V4ReaderFact[]; readonly assumptions: readonly string[]; readonly recommendations: readonly string[]
   readonly fallbackMarkdown?: string | undefined; readonly verificationHeader?: string | undefined
+  /** BUG-116: `seat-declared` renders as「席位自报」, never as a green mechanical verdict. */
+  readonly verificationTrust?: 'host-recomputed' | 'seat-declared' | undefined
+  readonly verificationTrustReason?: string | undefined
   readonly verificationRows: readonly V4ReaderVerifyRow[]; readonly scriptTitle?: string | undefined
   readonly scriptLines: readonly V4ReaderScriptLine[]; readonly sourceTitle?: string | undefined
   readonly sourceLines: readonly V4ReaderSourceLine[]

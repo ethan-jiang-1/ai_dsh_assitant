@@ -294,7 +294,7 @@
     },
     {
       "name": "verify_deliverable",
-      "description": "Deterministically verify a deliverable document or bundle directory: checks decision-memo structure & standing placeholders, declared arithmetic figures & totals, local/URL citation existence & line bounds, optional source-file freshness, relative-link existence with line numbers, `NN-` label ↔ target-filename agreement (mismatches FAIL), and numbered-file sequence continuity (gaps WARN — legitimate merges must be recorded in the directory README; warnings never flip `ok`).",
+      "description": "Deterministically verify a deliverable document or bundle directory: checks decision-memo structure & standing placeholders, declared arithmetic figures & totals, local/URL citation existence & line bounds, optional source-file freshness, relative-link existence with line numbers, `NN-` label ↔ target-filename agreement (mismatches FAIL), and numbered-file sequence continuity (gaps WARN — legitimate merges must be recorded in the directory README; warnings never flip `ok`). Every declared `figures`/`totals` entry needs a `script` that is either a computable expression (`360+120+90`, `(2500*0.03)+2000`) or a shipped file path (`calc.py`): expressions are really evaluated and compared with `value`, paths must exist in the bundle, and prose such as `3.5kg x 168` is REFUSED. Declared numbers must also appear in the document body, and when no figures are declared the receipt says the numbers were not recomputed.",
       "parameters": {
         "type": "object",
         "properties": {

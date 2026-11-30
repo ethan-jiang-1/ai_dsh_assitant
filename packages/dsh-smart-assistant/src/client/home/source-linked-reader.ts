@@ -37,7 +37,11 @@ export function SourceLinkedReader(props: { readonly reader: V4SourceLinkedReade
   ] : []
   const evidenceNodes = showEvidence ? [
     reader.verificationRows.length > 0 ? ce('section', { key: 'ver' },
-      ce('div', { className: 'dsha-reader-label', style: { color: 'var(--dsha-success)' } }, reader.verificationHeader ?? tr('机械复核结果', 'Deterministic verification', lang)),
+      // BUG-116: green label only when the host itself re-derived the evidence.
+      ce('div', { className: 'dsha-reader-label', 'data-testid': 'dsha-reader-verification-head', style: { color: reader.verificationTrust === 'seat-declared' ? 'var(--dsha-warn)' : 'var(--dsha-success)' } },
+        reader.verificationTrust === 'seat-declared'
+          ? tr(`席位自报（未经宿主复算）${reader.verificationTrustReason !== undefined ? ` · ${reader.verificationTrustReason}` : ''}`, `Seat-declared, not recomputed by the host${reader.verificationTrustReason !== undefined ? ` · ${reader.verificationTrustReason}` : ''}`, lang)
+          : reader.verificationHeader ?? tr('机械复核结果', 'Deterministic verification', lang)),
       ce('div', { style: { overflowX: 'auto' } }, ce('table', { className: 'dsha-reader-table' }, ce('tbody', undefined, ...reader.verificationRows.map((row, i) => ce('tr', { key: String(i) },
         ce('td', undefined, row.ok === true ? ce('strong', undefined, row.label) : row.label),
         ce('td', { className: 'dsha-reader-mono', style: { textAlign: 'right', ...(row.ok === true ? { color: 'var(--dsha-success)' } : {}) } }, row.value))))))) : null,

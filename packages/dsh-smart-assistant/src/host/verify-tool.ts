@@ -13,7 +13,7 @@
  * @module dsh-smart-assistant/host/verify-tool
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-session-query'
@@ -27,7 +27,9 @@ import {
   checkSequenceContinuity,
   checkSourceFreshness,
   citationsFromRecord,
+  crossCheckDeclaredNumbers,
   extractDocumentText,
+  missingMemoSectionMessage,
   resolveCanonicalSync,
   runOfflineCalc,
   wrapUntrustedExternalContent,
@@ -104,7 +106,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
     // 2. `verify_deliverable` — all 3 cabinet presets (deterministic arithmetic + memo + citations + freshness)
     disposers.push(agent.ctx.tools.register(defineTool({
       name: 'verify_deliverable',
-      description: 'Deterministically verify a deliverable document or bundle directory: checks decision-memo structure & standing placeholders, declared arithmetic figures & totals, local/URL citation existence & line bounds, optional source-file freshness, relative-link existence with line numbers, `NN-` label ↔ target-filename agreement (mismatches FAIL), and numbered-file sequence continuity (gaps WARN — legitimate merges must be recorded in the directory README; warnings never flip `ok`).',
+      description: 'Deterministically verify a deliverable document or bundle directory: checks decision-memo structure & standing placeholders, declared arithmetic figures & totals, local/URL citation existence & line bounds, optional source-file freshness, relative-link existence with line numbers, `NN-` label ↔ target-filename agreement (mismatches FAIL), and numbered-file sequence continuity (gaps WARN — legitimate merges must be recorded in the directory README; warnings never flip `ok`). Every declared `figures`/`totals` entry needs a `script` that is either a computable expression (`360+120+90`, `(2500*0.03)+2000`) or a shipped file path (`calc.py`): expressions are really evaluated and compared with `value`, paths must exist in the bundle, and prose such as `3.5kg x 168` is REFUSED. Declared numbers must also appear in the document body, and when no figures are declared the receipt says the numbers were not recomputed.',
       parameters: {
         file_path: { type: 'string', required: true, description: 'Path to the deliverable Markdown file (or README.md inside a deliverable directory).' },
         workspace: { type: 'string', description: 'Base workspace directory for resolving relative citations (defaults to session cwd).' },
@@ -189,6 +191,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         const issues: string[] = []
         const warnings: string[] = []
         let checkedFigures = 0
+        let recomputedFigures = 0
 
         // Relative-link & label-consistency gate (BUG-100/102): broken links and
         // `NN-` label/target mismatches FAIL — both actively mislead the reader.
@@ -214,13 +217,29 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
             value: t.value,
             script: t.script,
           }))
-          const arith = checkArithmetic(figList, totList)
+          const arith = checkArithmetic(figList, totList, {
+            // BUG-115: `missing-script` is reachable in production — the named file must ship with the bundle.
+            scriptExists: (scriptPath) => existsSync(isAbsolute(scriptPath) ? scriptPath : join(fileDir, scriptPath)),
+          })
           if (arith.kind !== 'ok') {
             issues.push(`arithmetic gate failed: ${arith.kind === 'corrupt' ? arith.reason : arith.kind}`)
           } else {
             checkedFigures = arith.value.figures
+            recomputedFigures = arith.value.recomputed
             for (const p of arith.value.problems) {
               issues.push(`arithmetic[${p.label}] (${p.reason}): ${p.detail}`)
+            }
+            // BUG-115/116: a declared number the document never prints is an unverifiable self-declaration.
+            const declared = [
+              ...figList.map(f => ({ label: f.label, value: f.value, kind: 'figure' as const })),
+              ...totList.map(t => ({ label: t.label, value: t.value, kind: 'total' as const })),
+            ]
+            for (const mismatch of crossCheckDeclaredNumbers(markdown, declared).mismatches) {
+              issues.push(
+                mismatch.reason === 'not-finite'
+                  ? `declared ${mismatch.kind} "${mismatch.label}" is not a finite number`
+                  : `declared ${mismatch.kind} "${mismatch.label}" = ${String(mismatch.value)} does not appear in the document body — 正文与声明必须对得上`,
+              )
             }
           }
         }
@@ -233,10 +252,14 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           } else {
             const found = new Set(memo.value.sectionsFound)
             for (const required of MEMO_SECTIONS) {
-              if (!found.has(required)) issues.push(`missing or empty memo section: ${required}`)
+              // BUG-117: the message names the accepted bilingual headings and what was actually seen.
+              if (!found.has(required)) issues.push(missingMemoSectionMessage(required, memo.value.headings))
             }
             for (const ph of memo.value.placeholders) {
-              issues.push(`standing placeholder at L${ph.line}: "${ph.match}"`)
+              issues.push(`standing placeholder at L${ph.line}: "${ph.match}" — 裸占位必须写完；若确需回填，请写清缺什么、谁补、影响哪个结论（例：「待补：缺 2025 年工资薪金总额，需财务补，影响 A 档测算」）`)
+            }
+            for (const bf of memo.value.backfills) {
+              warnings.push(`open backfill at L${bf.line}: ${bf.detail.slice(0, 80)}`)
             }
           }
         }
@@ -267,9 +290,13 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           }
         }
 
+        // BUG-115: never imply a recomputation that did not happen.
+        const arithmeticNote = checkedFigures > 0
+          ? `figures=${String(checkedFigures)} (${String(recomputedFigures)} recomputed from expressions)`
+          : 'no arithmetic figures declared — numbers were NOT recomputed'
         const summary = issues.length === 0
-          ? `figures=${checkedFigures}, citations=${citations.length} verified, 0 issues${warnings.length > 0 ? `, ${warnings.length} warning(s)` : ''}.`
-          : `${issues.length} issue(s) found across arithmetic/citations/structure/freshness/links.`
+          ? `${arithmeticNote}, citations=${String(citations.length)} verified, 0 issues${warnings.length > 0 ? `, ${String(warnings.length)} warning(s)` : ''}.`
+          : `${String(issues.length)} issue(s) found across arithmetic/citations/structure/freshness/links.`
         const dirtySource = issues.some(i => i.startsWith('stale evidence source'))
         recordCabinetTrace(agent.session, 'plugin:cabinet/verify', {
           tool: 'verify_deliverable',

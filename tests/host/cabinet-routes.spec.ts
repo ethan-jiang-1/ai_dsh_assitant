@@ -46,7 +46,12 @@ async function setupRoutesHarness() {
   writeFileSync(join(deskDir, 'deliverables', '2026-q3-brief', 'local-q3.csv'), 'k,v\na,100\nb,200\nc,300\n', 'utf8')
   writeFileSync(
     join(deskDir, 'deliverables', '2026-q3-brief', 'verify.json'),
-    JSON.stringify({ summary: '2/2 算术核验通过', authorSeatId: 'finance', author: '财务与数据官', checks: [{ label: '营收合计', value: '¥1,300 万', ok: true }] }),
+    JSON.stringify({
+      summary: '2/2 算术核验通过', authorSeatId: 'finance', author: '财务与数据官',
+      checks: [{ label: '营收合计', value: '¥1,300 万', ok: true }],
+      // BUG-116: the declared number must be re-derivable from the delivered text.
+      arithmetic: { figures: [{ label: '营收（算术）', value: 1300, script: '1000+300' }] },
+    }),
     'utf8',
   )
 
@@ -317,7 +322,13 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(deliv.json.scriptFile).toBe('verify.mjs')
       expect(deliv.json.verification).toEqual({
         header: '2/2 算术核验通过',
-        rows: [{ label: '营收合计', value: '¥1,300 万', ok: true }],
+        rows: [
+          { label: '营收合计', value: '¥1,300 万', ok: true },
+          // The arithmetic appendix only earns its tick because 1,300 appears in the memo text.
+          { label: '营收（算术）', value: '1,300', ok: true },
+        ],
+        // BUG-116: the host re-derived 1,300 from the delivered memo, so the record keeps its weight.
+        trust: 'host-recomputed',
       })
       const src = await h.call('/api/cabinet.source?target=sources/q3.csv:L2-L2&dir=deliverables/2026-q3-brief')
       expect(src.status).toBe(200)
@@ -676,6 +687,38 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(readFileSync(commitmentsPath, 'utf8')).toContain('- [-] `cm-1`')
       const missing = await h.call('api/cabinet.commitments', 'POST', { action: 'cancel', id: 'cm-nope' })
       expect(missing.status).toBe(404)
+    } finally {
+      await h.cleanup()
+    }
+  })
+  it('BUG-116: a forged verification.json is downgraded to 席位自报 — no green tick without a host recomputation', async () => {
+    const h = await setupRoutesHarness()
+    try {
+      const dir = join(h.deskDir, 'deliverables', '2026-forged')
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'README.md'), '# 伪造核验\n\n- 营收 1,300 万\n', 'utf8')
+      writeFileSync(join(dir, 'verification.json'), JSON.stringify({
+        summary: '3/3 全部通过',
+        authorSeatId: 'finance',
+        checks: [{ label: '营收合计', value: '¥9,999 万', ok: true }],
+        // The declared number never appears in the delivered text — the host cannot re-derive it.
+        arithmetic: { figures: [{ label: '营收合计', value: 9999, script: '1000+300' }] },
+      }), 'utf8')
+
+      const state = await h.call('api/cabinet.state')
+      const items = (state.json.deliverables ?? []) as Array<{ dir: string; verified: boolean; verificationTrust?: string }>
+      const forged = items.find(item => item.dir === 'deliverables/2026-forged')!
+      expect(forged.verified).toBe(false)
+      expect(forged.verificationTrust).toBe('seat-declared')
+
+      // The fixture bundle keeps its earned trust, so the downgrade is a per-bundle judgement.
+      expect(items.find(item => item.dir === 'deliverables/2026-q3-brief')?.verified).toBe(true)
+
+      const deliv = await h.call('/api/cabinet.deliverable?dir=deliverables/2026-forged')
+      const verification = deliv.json.verification as { trust: string; trustReason?: string; rows: Array<{ label: string; ok?: boolean }> }
+      expect(verification.trust).toBe('seat-declared')
+      expect(verification.trustReason).toContain('找不到')
+      expect(verification.rows.every(row => row.ok === undefined)).toBe(true)
     } finally {
       await h.cleanup()
     }

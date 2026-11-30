@@ -3,8 +3,8 @@ import type { CabinetManifest, DeliverableBundleView, DeliverableFileView, Dispa
 import { reactSurface } from './chrome/runtime'
 
 export interface CabinetScheduleSummary { readonly id: string; readonly title: string; readonly scheduledAt?: string; readonly kind?: string }
-export interface CabinetDeliverableSummary { readonly dir: string; readonly title: string; readonly files: readonly string[]; readonly updatedAt: string; readonly verified?: boolean; readonly factCount?: number; readonly authorSeatId?: string; readonly authorLabel?: string }
-export interface CabinetVerificationPayload { readonly header?: string; readonly rows: readonly { readonly label: string; readonly value: string; readonly ok?: boolean }[] }
+export interface CabinetDeliverableSummary { readonly dir: string; readonly title: string; readonly files: readonly string[]; readonly updatedAt: string; readonly verified?: boolean; /** BUG-116: `seat-declared` means the host could not re-derive the seat's verification record. */ readonly verificationTrust?: 'host-recomputed' | 'seat-declared'; readonly factCount?: number; readonly authorSeatId?: string; readonly authorLabel?: string }
+export interface CabinetVerificationPayload { readonly header?: string; readonly rows: readonly { readonly label: string; readonly value: string; readonly ok?: boolean }[]; readonly trust?: 'host-recomputed' | 'seat-declared'; readonly trustReason?: string }
 export interface DeskRelocateFeedback { readonly state: 'relocating' | 'done'; readonly deskDir: string; readonly warnings?: readonly string[]; readonly warningCodes?: readonly string[]; readonly at: number }
 export interface InboxArrivalSummary { readonly id: string; readonly fileName: string; readonly relativePath: string; readonly sizeBytes: number; readonly detectedAt: string; readonly status: string }
 export interface SessionTurnIntentView { readonly depthMode: 'quick' | 'deep'; readonly delegateSeatId?: string }

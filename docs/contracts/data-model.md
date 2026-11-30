@@ -18,6 +18,7 @@
   - `audit/ifc-approvals.jsonl`：跨密级审批审计流水（含 `allowed-clean-query`、`asked`、`allowed-once`、`denied`、`frozen`）。
 - **干净工作台 `<deskDir>`**（默认 `<cabinetHome>/desk/`，无工程 `AGENTS.md`，可通过配置或面板随时更换）：
   - `.cabinet-desk`（工作台指令边界标记，阻断向上爬搜仓库 `AGENTS.md`）、`README.md`、`deliverables/<YYYY-MM-DD>-<slug>/`、`inbox/`（由 `DeskInboxWatcher` 实时监听 500ms 防抖，搬家自动迁移句柄）。
+  - 交付包内可自带 `verification.json`（席位自写的核验记录）与核验脚本：前者只是**自报材料**，宿主用 `crossCheckDeclaredNumbers` 逐条回溯正文后才给 `host-recomputed`，否则降级 `seat-declared`；后者只校验存在性，宿主从不执行席位提供的脚本。
 
 ## 二、声明式席位、主入口与安全克隆（Q2 / V3）
 

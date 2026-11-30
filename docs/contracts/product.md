@@ -5,7 +5,7 @@
 面向企业管理者与独立高管的**桌面个人代理与隔离幕僚团**（运行在 DSH dedicated `assistant` custom profile 或任意 Web profile）：
 - **P1 清爽客厅前台 + 一事一独立专事（Layer 1）**：左栏唯一置顶声明式 `primary` 主理人（`首 私人主理人`，接 L0 轻聊、记偏好与简单提醒）；一次交办 ≥2 件无关事务或重事项时经 `cabinet_open_matter` 按事新建干净的 DSH 原生根会话（`事 <事项名>`，Clean Handoff 零串台、独立污点域、客厅仅呈可点击 `tool.call.toolview` 事项跳转卡与 `input.dock` 轻提醒，绝不刷屏客厅）；事毕可一键 `✓ 结案沉淀并归档`；
 - **P2 原生隔离子代理真并行 + 物理安全可控（Layer 2）**：专事内 `cabinet_ask` 经宿主 Lite-IFC 门控调用 DSH 原生 `ctx.subagents.startActivation({ provider: 'spawn', agentPreset, maxDepth: 1, delivery: 'caller' })` 派生隔离专席（跨事项同专席真并行零排队、同事项同专席经 `sendMessage` 续聊、左栏原生隐藏零杂乱、页头 `ui-subagent` 一键右栏分栏透视、归档自动联停）；`我的幕僚` 继续保留按需懒启的 1v1 专席直连；三档物理裁剪继续拆散“私密数据 + 不可信外部输入 + 外发/Shell 执行”致命三要素；
-- **P3 严肃交付与活感知**：`<deskDir>/inbox/` 新落入文档与 Routines 常规流程经 `conversation.input.dock` 与原生 `ctx.schedule` / `/routine` 统一承接；算术与引用走断网 `cabinet_calc` + `verify_deliverable` 确定性核验，右栏 `SourceLinkedReader` 展示绿色机械复核表与原文行号高亮。**完成信号以交付物自述契约为准**（草稿 / 待拍板 → 待你拍板，定稿才算已交付），客厅常驻「N 个事项在等你，共 M 项」并可原地逐项作答或按默认确认；长期记忆的来源（原话 / 引申）在「记忆与成果」可查、可单条否决，到期的承诺进显式复审区。
+- **P3 严肃交付与活感知**：`<deskDir>/inbox/` 新落入文档与 Routines 常规流程经 `conversation.input.dock` 与原生 `ctx.schedule` / `/routine` 统一承接；算术与引用走断网 `cabinet_calc` + `verify_deliverable` 确定性核验：`figures`/`totals` 的 `script` 只接受**可求值算式**（`360+120+90`，宿主真实求值后与声明值比对）或**随包脚本文件名**（必须存在），散文与缺文件一律红；声明的数字还必须能出现在交付正文里。右栏 `SourceLinkedReader` 只对宿主复算通过的记录展示绿色机械复核表，席位自写的 `verification.json` 一律显示「席位自报（未经宿主复算）」与原文行号高亮。**完成信号以交付物自述契约为准**（草稿 / 待拍板 → 待你拍板，定稿才算已交付），客厅常驻「N 个事项在等你，共 M 项」并可原地逐项作答或按默认确认；长期记忆的来源（原话 / 引申）在「记忆与成果」可查、可单条否决，到期的承诺进显式复审区。
 
 ## 二、已拍定核心结构（Q1–Q3）
 

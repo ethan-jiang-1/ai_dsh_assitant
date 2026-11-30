@@ -45,6 +45,3 @@ frontmatter `status` 是当前阶段的唯一家；状态行镜像它（`状态�
 
 | Bug | 标题 | 严重级 | 发现 |
 |---|---|---|---|
-| [BUG-115](BUG-115-arithmetic-gate-never-recomputes-scripts.md) | 算术闸只比对自报数字：`verify_deliverable` 从不执行 `script`，`missing-script` 生产不可达 | P1 | 2026-12-01 |
-| [BUG-116](BUG-116-reader-trusts-seat-written-verification-json.md) | 阅读器「机械复核结果」采信席位自写的 `verification.json`，宿主不复算、不签名 | P1 | 2026-12-01 |
-| [BUG-117](BUG-117-memo-gate-english-only-headings-and-daibu-placeholder.md) | 决策备忘结构门只认英文小标题、把「待补」判成占位违规，中文交付一次挂 17 条 | P2 | 2026-12-01 |

@@ -58,6 +58,8 @@ export function createReaderTabBody(store: CabinetClientStore, openCabinet?: () 
           target, bundle,
           ...(verification?.header === undefined ? {} : { verificationHeader: verification.header }),
           ...(verification !== undefined ? { verificationRows: verification.rows } : {}),
+          ...(verification?.trust === undefined ? {} : { verificationTrust: verification.trust }),
+          ...(verification?.trustReason === undefined ? {} : { verificationTrustReason: verification.trustReason }),
           scriptTitle: scriptFile, scriptLines: scriptContent ? scriptContent.split('\n').map(text => ({ text })) : [], sourceLines: [],
         })
       }, (err: unknown) => {

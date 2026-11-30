@@ -44,3 +44,6 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-112](BUG-112-memory-silent-write-fake-explicit-and-crud-ui.md) | 记忆静默直写并把引申虚标 `user-explicit`、面板退化为文本 CRUD；修复为来源诚实标签 + 同名冲突冻结 + 溯源四动作（对/改/别记/为什么） | 2026-12-01 |
 | [BUG-113](BUG-113-opaque-dispatch-progress-and-blank-specialist-onboarding.md) | 后台执行期黑盒干等、首次点开懒启专席空白；修复为工具里程碑写进 `dispatch.steps` + 专席空窗自述与预设化开场卡 | 2026-12-01 |
 | [BUG-114](BUG-114-routines-schedules-no-provenance-and-opaque-trigger.md) | 例程与日程无来源反查、触发原因与空收件箱试跑不透明；修复为结构化 `lastTrigger` + 来源会话反查 + 空收件箱不唤醒 + 到期复审区 | 2026-12-01 |
+| [BUG-115](BUG-115-arithmetic-gate-never-recomputes-scripts.md) | 算术闸只比对自报数字、`script` 从不执行；修复为受限算式真实求值（无 eval）+ 随包脚本存在性校验（missing-script 可达）+ 正文数字回溯 + 回执区分 recomputed/未复算 | 2026-12-01 |
+| [BUG-116](BUG-116-reader-trusts-seat-written-verification-json.md) | 阅读器采信席位自写的 verification.json；修复为宿主复算才标「已机械复核」，否则「席位自报（未经宿主复算）」并附原因，绿勾逐行赚取 | 2026-12-01 |
+| [BUG-117](BUG-117-memo-gate-english-only-headings-and-daibu-placeholder.md) | 决策备忘结构门只认英文标题、把「待补」判违规；修复为双语别名标题（含编号/冒号/复合）+ 占位分级（裸占位仍红、带说明的回填放行）+ 报文点明接受哪些标题 | 2026-12-01 |

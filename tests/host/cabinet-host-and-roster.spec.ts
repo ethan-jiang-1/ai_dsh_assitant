@@ -2496,6 +2496,83 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
 
     await ctx.fiber.dispose()
   })
+  it('BUG-115: verify_deliverable recomputes expressions for real, refuses prose and missing scripts, requires the numbers in the body, and never claims verification it did not do', async () => {
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+
+    const ctx = new Context()
+    const liveAgents: FakeAgent[] = []
+    ctx.provide('tools', { guard: () => () => {} } as never)
+    ctx.provide('agents', { list: () => liveAgents } as never)
+    ctx.provide('systemPrompt', { section: () => () => {} } as never)
+    ctx.provide('schedule', { list: async () => [], create: async () => ({ id: 's1' }), delete: async () => ({ deleted: true }) } as never)
+    ctx.provide('workspaceRegistry', {
+      archivedSessionIds: [], list: () => [],
+      create: async (dir: string, title = '高管幕僚台') => ({ id: `ws-${dir}`, path: dir, title, sessionIds: [] }),
+      pinSession: async () => {}, archiveSession: async () => {},
+    } as never)
+    ctx.provide('sessionController', {
+      create: async ({ agentPreset }: { workspaceId: string; agentPreset: string }) => {
+        const agent = makeFakeAgent(`sess-arith-${agentPreset}`, deskDir, agentPreset)
+        liveAgents.push(agent)
+        await ctx.serial('agent/created', { agent: agent as never, source: 'startup' })
+        return { sessionId: SessionId(String(agent.id)), agentPreset }
+      },
+      rename: async () => {},
+      resolveAgent: async (sid: unknown) => {
+        const found = liveAgents.find(a => String(a.id) === String(sid))
+        return found ? { agent: found } : { error: new Error(`not found: ${String(sid)}`) }
+      },
+    } as never)
+
+    const host = new CabinetHostService(ctx, { dataDir, deskDir })
+    installVerifyTools(ctx, host)
+    const roster = new CabinetRosterService(ctx, undefined, { coalesceWindowMs: 40 })
+    await roster.reconcileSeats()
+    const primarySeat = host.getManifest().seats.find(seat => seat.primary === true)!
+    const primaryAgent = liveAgents.find(a => String(a.id) === primarySeat.currentSessionId)!
+    const verifyTool = primaryAgent.tools.get('verify_deliverable')!
+    const run = (args: Record<string, unknown>): Promise<{ ok: boolean; issues: string[]; warnings: string[]; summary: string }> =>
+      verifyTool.execute({ file_path: join(dir, 'README.md'), ...args }, { signal: new AbortController().signal } as never) as never
+
+    const dir = join(deskDir, 'deliverables', '2026-11-30-arith')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'README.md'), '# 算术用例\n\n- 预算 450 元\n', 'utf8')
+
+    // 1. A real expression that agrees with the declared number passes and says it was recomputed.
+    const good = await run({ figures: [{ label: '预算', value: 450, script: '360+90' }] })
+    expect(good.ok).toBe(true)
+    expect(good.summary).toContain('recomputed')
+
+    // 2. Prose is refused instead of being counted as a script.
+    const prose = await run({ figures: [{ label: '预算', value: 450, script: '3.5kg x 168' }] })
+    expect(prose.ok).toBe(false)
+    expect(prose.issues.some(issue => issue.includes('not-computable'))).toBe(true)
+
+    // 3. A wrong expression is caught (the old gate only compared the seat's own numbers).
+    const wrong = await run({ figures: [{ label: '预算', value: 999, script: '360+90' }] })
+    expect(wrong.ok).toBe(false)
+    expect(wrong.issues.some(issue => issue.includes('expression-mismatch'))).toBe(true)
+
+    // 4. A named script file that does not ship with the bundle is missing, not trusted.
+    const missingScript = await run({ figures: [{ label: '预算', value: 450, script: 'calc.py' }] })
+    expect(missingScript.ok).toBe(false)
+    expect(missingScript.issues.some(issue => issue.includes('missing-script'))).toBe(true)
+
+    // 5. A correct expression for a number the document never prints is still refused.
+    const absent = await run({ figures: [{ label: '预算', value: 777, script: '700+77' }] })
+    expect(absent.ok).toBe(false)
+    expect(absent.issues.some(issue => issue.includes('does not appear in the document body'))).toBe(true)
+
+    // 6. No figures at all: the receipt says the numbers were not recomputed.
+    const none = await run({})
+    expect(none.ok).toBe(true)
+    expect(none.summary).toContain('NOT recomputed')
+
+    await ctx.fiber.dispose()
+  })
+
   it('BUG-109/110/111/113/114: tool-event deliverable dirs, draft→待你拍板 with structured pending items, real dispatch milestones, and an empty-inbox routine that refuses to wake a seat', async () => {
     const root = makeTemp()
     const dataDir = join(root, 'cabinet')

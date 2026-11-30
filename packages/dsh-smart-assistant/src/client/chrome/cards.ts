@@ -232,7 +232,9 @@ export function renderDeliverableCard(item: CabinetDeliverableSummary, opts: { r
       ce('div', { className: 'dsha-file-meta' },
         ce('span', { className: 'dsha-file-name' }, item.title),
         ce('span', { className: 'dsha-file-sub' }, ce('span', { className: 'dsha-file-def' }, meta), ce('span', { className: 'dsha-file-hover' }, tr('在右栏溯源阅读 →', 'Open in source reader →', lang)))),
-      item.verified ? NTag({ tone: 'success', children: tr('已机械复核', 'Verified', lang) }) : null))
+      item.verified
+        ? NTag({ tone: 'success', children: tr('已机械复核', 'Verified', lang) })
+        : item.verificationTrust === 'seat-declared' ? NTag({ tone: 'warning', children: tr('席位自报', 'Seat-declared', lang) }) : null))
 }
 
 export function renderConflictDiffCard(c: MemoryConflict, opts: { readonly testIdPrefix: string; readonly busy: boolean; readonly lang: 'zh' | 'en'; readonly armed?: boolean; readonly onAccept: () => void; readonly onKeep: () => void }): ReturnType<typeof ce> {

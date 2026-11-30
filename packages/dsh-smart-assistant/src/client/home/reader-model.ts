@@ -45,7 +45,7 @@ export interface ReaderTarget {
 }
 export interface LiveReaderSession {
   readonly target: ReaderTarget; readonly bundle?: DeliverableBundleView | undefined; readonly activeFactId?: string | undefined
-  readonly verificationHeader?: string | undefined; readonly verificationRows?: readonly V4ReaderVerifyRow[] | undefined
+  readonly verificationHeader?: string | undefined; readonly verificationRows?: readonly V4ReaderVerifyRow[] | undefined; readonly verificationTrust?: 'host-recomputed' | 'seat-declared' | undefined; readonly verificationTrustReason?: string | undefined
   readonly scriptLines: readonly V4ReaderScriptLine[]; readonly scriptTitle?: string | undefined
   readonly sourceLines: readonly V4ReaderSourceLine[]; readonly sourceTitle?: string | undefined; readonly error?: string | undefined
 }
@@ -62,8 +62,9 @@ export function buildSourceLines(file: DeliverableFileView): readonly V4ReaderSo
 
 export function buildVerifyRows(target: ReaderTarget): readonly V4ReaderVerifyRow[] {
   const rows: V4ReaderVerifyRow[] = []
+  // BUG-116: nothing here is host-checked, so no row may wear a green tick.
   if (target.arithmetic !== undefined) {
-    for (const t of target.arithmetic.totals) rows.push({ label: t.label, value: t.value.toLocaleString('en-US'), ok: true })
+    for (const t of target.arithmetic.totals) rows.push({ label: t.label, value: t.value.toLocaleString('en-US') })
     for (const f of target.arithmetic.figures.slice(0, 4)) rows.push({ label: f.label, value: f.value.toLocaleString('en-US') })
   }
   return rows
@@ -94,6 +95,8 @@ export function buildReaderViewProps(
     facts, assumptions: parsed.assumptions, recommendations: parsed.recommendations,
     ...(facts.length === 0 ? { fallbackMarkdown: session.bundle?.primaryContent ?? session.error ?? tr('正在读取交付内容…', 'Loading deliverable content…', lang) } : {}),
     ...(session.verificationHeader === undefined ? {} : { verificationHeader: session.verificationHeader }), verificationRows: verifyRows,
+    ...(session.verificationTrust === undefined ? {} : { verificationTrust: session.verificationTrust }),
+    ...(session.verificationTrustReason === undefined ? {} : { verificationTrustReason: session.verificationTrustReason }),
     ...(session.scriptTitle === undefined ? {} : { scriptTitle: session.scriptTitle }), scriptLines: session.scriptLines,
     ...(session.sourceTitle === undefined ? {} : { sourceTitle: session.sourceTitle }), sourceLines: session.sourceLines,
     onSelectFact: factId => callbacks.onSelectFact(factId, facts.find(f => f.id === factId)?.citation),
