@@ -2399,7 +2399,7 @@ describe('Phase 3 native desktop UI slots', () => {
           summary: '推荐西班牙 Tapas + 自助鸡尾酒',
           originSessionId: 'sess-lobby',
           sessionId: 'sess-matter-party',
-          status: archived ? 'archived' : 'done',
+          status: archived ? 'archived' : 'delivered',
           createdAt: '2026-11-29T10:00:00Z',
           updatedAt: '2026-11-29T10:05:00Z',
           linkedDispatchIds: ['dsp-party'],
@@ -2418,6 +2418,21 @@ describe('Phase 3 native desktop UI slots', () => {
           linkedDispatchIds: ['dsp-ma'],
           deliverableDirs: ['deliverables/2026-11-29-ma'],
           specialistChildren: { 'advisor-sealed': 'sub-ma-1' },
+        },
+        {
+          matterId: 'mtr-ask',
+          title: '待办确认',
+          summary: '需要你拍板一下时间',
+          originSessionId: 'sess-lobby',
+          sessionId: 'sess-matter-ask',
+          status: 'turned',
+          createdAt: '2026-11-29T10:03:00Z',
+          updatedAt: '2026-11-29T10:06:00Z',
+          linkedDispatchIds: [],
+          deliverableDirs: [],
+          lastReplyAt: '2026-11-29T10:06:00Z',
+          lastSeenAt: '2026-11-29T10:05:00Z',
+          pendingQuestion: true,
         },
       ],
       activeDispatches: [
@@ -2543,6 +2558,16 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(mHover.el.querySelector('[data-testid="dsha-matter-hover-mtr-party"]')?.textContent).toContain('独立专事')
     mHover.unmount()
 
+    // BUG-097: an unread matter awaiting the principal's answer badges the leading dot
+    // (`data-unread`) and the hover card reads「待你回答」+「有新回复」.
+    const mLeadAsk = mount(React.createElement(Leading, { sessionId: 'sess-matter-ask' }))
+    expect(mLeadAsk.el.querySelector('[data-testid="dsha-matter-leading-mtr-ask"]')?.getAttribute('data-unread')).toBe('true')
+    mLeadAsk.unmount()
+    const mHoverAsk = mount(React.createElement(Hover, { sessionId: 'sess-matter-ask' }))
+    expect(mHoverAsk.el.querySelector('[data-testid="dsha-matter-hover-mtr-ask"]')?.textContent).toContain('待你回答')
+    expect(mHoverAsk.el.querySelector('[data-testid="dsha-matter-hover-mtr-ask"]')?.textContent).toContain('有新回复')
+    mHoverAsk.unmount()
+
     const HeaderUtil = reg.get('conversation.session.header.utilities:dsh-smart-assistant.header-cabinet') as (p: { sessionId: string }) => React.ReactElement
     const mHdr = mount(React.createElement(HeaderUtil, { sessionId: 'sess-matter-ma' }))
     expect(mHdr.el.querySelector('[data-testid="dsha-header-matter-tag"]')?.textContent).toContain('独立专事')
@@ -2565,14 +2590,17 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(mProgLobby.el.querySelector('[data-testid="dsha-board-matter-mtr-ma"]')).not.toBeNull()
     mProgLobby.unmount()
 
-    // 4. Lobby Ambient Dock pulses finished Matter (`dsha-dock-matter`) & opens on click
+    // 4. Lobby Ambient Dock pulses the pending-question Matter first (`dsha-dock-matter`) & opens on
+    //    click; clicking also marks it seen (BUG-097: 点开即清零). The delivered Party matter rides as 1/2.
     const Dock = reg.get('conversation.input.dock:dsh-smart-assistant.ambient-dock') as (p: { sessionId: string }) => React.ReactElement
     const mDock = mount(React.createElement(Dock, { sessionId: 'sess-lobby' }))
-    expect(mDock.el.querySelector('[data-testid="dsha-dock-matter"]')?.textContent).toContain('家庭 Party 方案')
+    expect(mDock.el.querySelector('[data-testid="dsha-dock-matter"]')?.textContent).toContain('待办确认')
+    expect(mDock.el.querySelector('[data-testid="dsha-dock-matter"]')?.textContent).toContain('待你回答')
+    expect(mDock.el.querySelector('[data-testid="dsha-dock-matter-count"]')?.textContent).toContain('1/2')
     await act(async () => {
       (mDock.el.querySelector('[data-testid="dsha-dock-matter-open"]') as HTMLButtonElement).click()
     })
-    expect(openedSessions.at(-1)).toBe('sess-matter-party')
+    expect(openedSessions.at(-1)).toBe('sess-matter-ask')
     mDock.unmount()
 
     // 5. Matter session gets Composer Controls & `✦ 记住这条`
@@ -2593,7 +2621,12 @@ describe('Phase 3 native desktop UI slots', () => {
       (mClose.el.querySelector('[data-testid="dsha-menu-close-matter-mtr-party"]') as HTMLButtonElement).click()
       await Promise.resolve(); await Promise.resolve()
     })
-    expect(matterPosts).toEqual([{ action: 'close-and-archive', matterId: 'mtr-party' }])
+    // Opening a matter from the dock ALSO marks it seen (BUG-097: 点开即清零), then the
+    // row menu archives the same matter.
+    expect(matterPosts).toEqual([
+      { action: 'seen', matterId: 'mtr-ask' },
+      { action: 'close-and-archive', matterId: 'mtr-party' },
+    ])
     expect(openedSessions.at(-1)).toBe('sess-lobby')
     mClose.unmount()
 

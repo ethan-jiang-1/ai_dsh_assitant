@@ -1,6 +1,6 @@
 /** V4 `conversation.input.dock` floating slim dock above composer (Day-0 + active sessions; 0px when idle). */
 import type { CabinetClientStore } from './api'
-import { findMatterBySession, findPrimarySeat, isPrimarySurfaceSession, useCabinetState } from './api'
+import { findMatterBySession, findPrimarySeat, isMatterUnread, isPrimarySurfaceSession, useCabinetState } from './api'
 import { CABINET_PANEL_ID } from './cabinet-panel'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
@@ -23,11 +23,31 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
     const proposals = (state.memoryProposals ?? []).filter(p =>
       p.status === 'pending' || (p.status === 'applied' && !seenProposals.includes(p.id) && (activeSid === undefined || p.sessionId === activeSid)))
     const pendingConflicts = state.conflicts.filter(c => c.status === 'pending')
-    const lobbyMatters = isLobbyMain ? (state.matters ?? []).filter(m => (m.status === 'waiting_approval' || m.status === 'done') && !seenMatters.includes(`${m.matterId}:${m.updatedAt}`)) : []
-    const topMatter = lobbyMatters.find(m => m.status === 'waiting_approval') ?? lobbyMatters.at(-1)
+    // BUG-097: the Lobby signals matter threads that await the principal — a pending answer,
+    // an unread reply, a genuine approval gate, or a fresh delivery — never silently.
+    const lobbyMatters = isLobbyMain
+      ? (state.matters ?? []).filter(m =>
+        m.status !== 'archived'
+        && (m.pendingQuestion === true || m.status === 'waiting_approval' || isMatterUnread(m) || m.status === 'delivered')
+        && !seenMatters.includes(`${m.matterId}:${m.updatedAt}`))
+      : []
+    const topMatter = lobbyMatters.find(m => m.status === 'waiting_approval')
+      ?? lobbyMatters.find(m => m.pendingQuestion === true)
+      ?? lobbyMatters.find(m => isMatterUnread(m))
+      ?? lobbyMatters.at(-1)
+    const activeMatter = findMatterBySession(state, activeSid)
+    const activeMatterUnread = activeMatter !== undefined && isMatterUnread(activeMatter)
+    const hasUnread = (state.matters ?? []).some(m => isMatterUnread(m))
     const hasRunning = allDispatches.some(d => d.status === 'queued' || d.status === 'running' || d.status === 'waiting_approval') || (state.matters ?? []).some(m => m.status === 'active')
 
-    useEffect(() => { if (!isPrimary) return undefined; const timer = setInterval(() => { void store.refresh(true) }, hasRunning ? 2_000 : 6_000); return () => { clearInterval(timer) } }, [isPrimary, hasRunning])
+    // Opening the matter thread IS seeing it: auto-clear the unread badge from every entry path
+    // (sidebar click, dock button, matter card). BUG-097 回归:点开对应专事即清零.
+    useEffect(() => {
+      if (!isPrimary || activeMatter === undefined || !isMatterUnread(activeMatter)) return
+      void store.markMatterSeen(activeMatter.matterId).catch(() => {})
+    }, [isPrimary, activeMatter?.matterId, activeMatterUnread])
+
+    useEffect(() => { if (!isPrimary) return undefined; const timer = setInterval(() => { void store.refresh(true) }, hasRunning || hasUnread ? 2_000 : 6_000); return () => { clearInterval(timer) } }, [isPrimary, hasRunning, hasUnread])
 
     if (!isPrimary || (dispatches.length === 0 && arrivals.length === 0 && proposals.length === 0 && pendingConflicts.length === 0 && topMatter === undefined && dockErr === undefined)) return null
     const run = (work: Promise<unknown>): void => { if (busyRef.current) return; busyRef.current = true; setBusy(true); setDockErr(undefined); store.setError(undefined); void work.catch((e: unknown) => { const m = fmtErr(e, lang); setDockErr(m); store.setError(m) }).finally(() => { busyRef.current = false; setBusy(false) }) }
@@ -38,16 +58,24 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
     const propClip = topProp ? clipText(topProp.bullet, 32) : ''
     const propTxt = topProp ? (topProp.status === 'pending' ? tr(`💡 记住「${propClip}」？`, `💡 Remember "${propClip}"?`, lang) : tr(`✓ 已记住「${propClip}」`, `✓ Remembered "${propClip}"`, lang)) : ''
     const conflictTxt = topConflict ? tr(`⚖️ 采纳新规矩「${clipText(topConflict.proposedClaim, 24)}」？`, `⚖️ Adopt "${clipText(topConflict.proposedClaim, 24)}"?`, lang) : ''
-    const matterTxt = topMatter ? (topMatter.status === 'waiting_approval' ? tr(`⚠ 专事「${clipText(topMatter.title, 20)}」等待你确认`, `⚠ Matter "${clipText(topMatter.title, 20)}" needs review`, lang) : tr(`✓ 专事「${clipText(topMatter.title, 20)}」已交付`, `✓ Matter "${clipText(topMatter.title, 20)}" ready`, lang)) : ''
+    const matterTxt = topMatter
+      ? (topMatter.status === 'waiting_approval'
+        ? tr(`⚠ 专事「${clipText(topMatter.title, 20)}」等待你确认`, `⚠ Matter "${clipText(topMatter.title, 20)}" needs review`, lang)
+        : topMatter.pendingQuestion === true
+          ? tr(`❓ 专事「${clipText(topMatter.title, 20)}」待你回答`, `❓ Matter "${clipText(topMatter.title, 20)}" awaits your answer`, lang)
+          : isMatterUnread(topMatter)
+            ? tr(`✉ 专事「${clipText(topMatter.title, 20)}」有新回复`, `✉ Matter "${clipText(topMatter.title, 20)}" has a new reply`, lang)
+            : tr(`✓ 专事「${clipText(topMatter.title, 20)}」已交付`, `✓ Matter "${clipText(topMatter.title, 20)}" ready`, lang))
+      : ''
 
     return ce('div', { className: 'dsha-dock-bar', 'data-testid': 'dsha-ambient-dock' },
       dockErr ? ce('span', { className: 'dsha-dock-pill err', role: 'alert', 'data-testid': 'dsha-dock-error' },
         ce('span', { className: 'dsha-dock-txt', title: dockErr }, `⚠️ ${dockErr}`),
         ce('button', { type: 'button', className: 'dsha-dock-btn ghost', 'data-testid': 'dsha-dock-error-close', 'aria-label': tr('关闭提示', 'Dismiss', lang), onClick: () => { setDockErr(undefined); store.setError(undefined) } }, '×')) : null,
-      topMatter ? ce('span', { className: `dsha-dock-pill${topMatter.status === 'waiting_approval' ? ' warn' : ''}`, 'data-testid': 'dsha-dock-matter' },
+      topMatter ? ce('span', { className: `dsha-dock-pill${topMatter.status === 'waiting_approval' || topMatter.pendingQuestion === true ? ' warn' : ''}`, 'data-testid': 'dsha-dock-matter' },
         ce('span', { className: 'dsha-dock-txt', title: topMatter.summary ?? topMatter.title }, matterTxt),
         lobbyMatters.length > 1 ? ce('span', { className: 'dsha-dock-cnt', 'data-testid': 'dsha-dock-matter-count' }, `1/${String(lobbyMatters.length)}`) : null,
-        ce('button', { type: 'button', className: 'dsha-dock-btn', 'data-testid': 'dsha-dock-matter-open', onClick: () => ctx.uiWorkspace?.openSession(topMatter.sessionId) }, topMatter.status === 'waiting_approval' ? tr('去处理', 'Review', lang) : tr('进入查看', 'Open', lang)),
+        ce('button', { type: 'button', className: 'dsha-dock-btn', 'data-testid': 'dsha-dock-matter-open', onClick: () => { ctx.uiWorkspace?.openSession(topMatter.sessionId); void store.markMatterSeen(topMatter.matterId).catch(() => {}) } }, topMatter.status === 'waiting_approval' ? tr('去处理', 'Review', lang) : topMatter.pendingQuestion === true ? tr('去回答', 'Answer', lang) : isMatterUnread(topMatter) ? tr('查看回复', 'Read reply', lang) : tr('进入查看', 'Open', lang)),
         ce('button', { type: 'button', className: 'dsha-dock-btn ghost', 'data-testid': 'dsha-dock-matter-dismiss', 'aria-label': tr('稍后查看', 'Dismiss', lang), onClick: () => setSeenMatters(prev => [...prev, `${topMatter.matterId}:${topMatter.updatedAt}`]) }, '×')) : null,
       topConflict ? ce('span', { className: 'dsha-dock-pill warn', 'data-testid': 'dsha-dock-conflict' },
         ce('span', { className: 'dsha-dock-txt', title: `${topConflict.existingClaim} -> ${topConflict.proposedClaim}` }, conflictTxt),

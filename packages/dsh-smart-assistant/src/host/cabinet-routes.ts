@@ -915,6 +915,16 @@ async function handleMatter(host: CabinetHostService, roster: CabinetRosterServi
       const matter = await roster.closeAndArchiveMatter(matterId)
       return jsonRes({ ok: true, matter, matters: host.getMatters() })
     }
+    if (action === 'seen') {
+      // BUG-097: viewing a matter thread clears its unread badge (`lastSeenAt`).
+      const matterId = typeof body.matterId === 'string' ? body.matterId.trim() : ''
+      if (matterId === '') return jsonRes({ ok: false, error: 'matterId is required.' }, 400)
+      const current = host.getMatterById(matterId)
+      if (current === undefined) return jsonRes({ ok: false, error: `Matter not found: ${matterId}` }, 404)
+      const now = new Date().toISOString()
+      const matter = host.commitMatter({ ...current, lastSeenAt: now, updatedAt: now })
+      return jsonRes({ ok: true, matter, matters: host.getMatters() })
+    }
     return jsonRes({ ok: false, error: `Unsupported matter action: ${String(action)}` }, 400)
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)

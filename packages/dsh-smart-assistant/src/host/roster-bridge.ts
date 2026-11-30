@@ -18,7 +18,8 @@
  * @module dsh-smart-assistant/host/roster-bridge
  */
 import { randomUUID } from 'node:crypto'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
@@ -37,12 +38,14 @@ import {
   executeDeskRelocation,
   executeSeatRotation,
   findRoutineByQuery,
+  isSubstantiveSummary,
   loadDispatchRecords,
   loadRoutines,
   markInterruptedDispatchesOnBoot,
   resolvePrimarySeat,
   saveDispatchRecords,
   saveRoutines,
+  summarizeMatterReply,
   toRoutineSchedulePayload,
   TURN_INITIATING_SOURCE_KINDS,
   validateDeskDir,
@@ -118,30 +121,6 @@ function extractAssistantText(blocks: readonly { readonly type: string; readonly
     .map(b => (b.type === 'text' && typeof b.text === 'string' ? b.text : ''))
     .join('\n')
     .trim()
-}
-
-function summarizeMatterText(raw: string): string | undefined {
-  const lines = raw.split(/\r?\n/u).map(l => l.trim()).filter(Boolean)
-  const clean = (line: string): string => line
-    .replace(/^#+\s*/u, '')
-    .replace(/^[-*•]+\s*/u, '')
-    .replace(/^\d+[.)、]\s*/u, '')
-    .replace(/\*\*/gu, '')
-    .replace(/^\*+|\*+$/gu, '')
-    .replace(/\[([^\]]+)\]\([^)]+\)/gu, '$1')
-    .trim()
-  // Prefer the first substantive non-heading, non-table line over bare section titles like "### 核心结论摘要"
-  for (const line of lines) {
-    if (line.startsWith('#') || line.startsWith('|') || line.startsWith('---') || line.startsWith('[') || line.startsWith('<')) continue
-    const c = clean(line)
-    if (c.length >= 8) return c.slice(0, 110)
-  }
-  for (const line of lines) {
-    const c = clean(line)
-    if (c.length >= 4 && !c.startsWith('[') && !c.startsWith('<')) return c.slice(0, 110)
-  }
-  const fallback = raw.replace(/\s+/gu, ' ').trim()
-  return fallback !== '' ? fallback.slice(0, 110) : undefined
 }
 
 export class CabinetRosterService extends Service {
@@ -246,6 +225,7 @@ export class CabinetRosterService extends Service {
           if (dispatchId !== undefined) this.latestReplyByDispatch.set(dispatchId, text)
           if (ctx.cabinetHost.getMatterBySessionId(sid) !== undefined) {
             this.latestMatterReply.set(sid, text)
+            this.touchMatterLastReply(sid)
           }
         }
         return
@@ -273,12 +253,16 @@ export class CabinetRosterService extends Service {
         set.add(`question:${callId}`)
         this.pendingInteractions.set(sid, set)
         this.handleAsyncWaitingApproval(sid, 'ask_user_question')
+        // BUG-097: a matter thread awaiting the principal's answer must read as
+        //「待你回答」, never「已交付」.
+        this.markMatterPendingQuestion(sid)
         return
       }
 
       if (event.type === 'tool/result') {
         const callId = String(event.data.message.toolCallId)
         this.pendingInteractions.get(sid)?.delete(`question:${callId}`)
+        this.clearMatterPendingQuestion(sid)
         this.maybeResumeRunningAfterInteraction(sid, 'answered')
         return
       }
@@ -414,6 +398,42 @@ export class CabinetRosterService extends Service {
     return fallback
   }
 
+  /** Light "real deliverables" check: at least one non-dot file inside a declared desk-relative dir. */
+  private dirHasFiles(dir: string): boolean {
+    try {
+      return readdirSync(dir).some(f => !f.startsWith('.'))
+    } catch {
+      return false
+    }
+  }
+
+  private hasLiveDeliverables(matter: MatterRecord, extraDirs: readonly string[]): boolean {
+    const dirs = extraDirs.length > 0 ? extraDirs : matter.deliverableDirs
+    return dirs.some(d => this.dirHasFiles(join(this.ctx.cabinetHost.deskDir, d)))
+  }
+
+  /**
+   * Summary overwrite gate (BUG-103): with an existing summary, only substantive candidates
+   * (deliverable path / conclusion markers) may replace it. For matters with deliverables the
+   * candidate prefers the sentence naming the deliverable.
+   */
+  private matterSummaryCandidate(
+    current: MatterRecord,
+    reply: string | undefined,
+    hasDeliverables: boolean,
+  ): string | undefined {
+    if (reply === undefined) return current.summary
+    let candidate: string | undefined
+    if (hasDeliverables) {
+      const line = reply.split(/\r?\n/u).find(l => /deliverables\//u.test(l))
+      if (line !== undefined) candidate = summarizeMatterReply(line)
+    }
+    if (candidate === undefined) candidate = summarizeMatterReply(reply)
+    if (candidate === undefined) return current.summary
+    if (current.summary !== undefined && !isSubstantiveSummary(candidate)) return current.summary
+    return candidate
+  }
+
   private syncMatterFromDispatch(record: DispatchRecord, reply?: string): void {
     if (record.matterId === undefined) return
     const host = this.ctx.cabinetHost
@@ -425,18 +445,21 @@ export class CabinetRosterService extends Service {
     const deliverableDirs = record.deliverableDir !== undefined && !current.deliverableDirs.includes(record.deliverableDir)
       ? [...current.deliverableDirs, record.deliverableDir]
       : current.deliverableDirs
-    const summaryCandidate = reply !== undefined ? summarizeMatterText(reply) : undefined
-    const status = this.computeMatterStatus(
-      current.matterId,
-      record.status === 'done' ? 'done' : record.status === 'waiting_approval' ? 'waiting_approval' : 'active',
-    )
+    const hasDeliverables = this.hasLiveDeliverables(current, deliverableDirs)
+    // BUG-098: a finished dispatch means「已交付」ONLY when real deliverable files exist;
+    // otherwise the matter is merely「对话中」(turned).
+    const fallback: MatterStatus = record.status === 'done'
+      ? (hasDeliverables ? 'delivered' : 'turned')
+      : record.status === 'waiting_approval' ? 'waiting_approval' : 'active'
+    const status = this.computeMatterStatus(current.matterId, fallback)
+    const summary = this.matterSummaryCandidate(current, reply, hasDeliverables)
     host.commitMatter({
       ...current,
       status,
       updatedAt: nowIso(),
       linkedDispatchIds,
       deliverableDirs,
-      ...(summaryCandidate !== undefined ? { summary: summaryCandidate } : {}),
+      ...(summary !== undefined ? { summary } : {}),
     })
   }
 
@@ -449,15 +472,45 @@ export class CabinetRosterService extends Service {
     const deliverableDirs = dlvMatch?.[1] && !current.deliverableDirs.includes(dlvMatch[1])
       ? [...current.deliverableDirs, dlvMatch[1]]
       : current.deliverableDirs
-    const summaryCandidate = reply !== undefined ? summarizeMatterText(reply) : undefined
-    const status = this.computeMatterStatus(current.matterId, 'done')
+    const hasDeliverables = this.hasLiveDeliverables(current, deliverableDirs)
+    // BUG-098: a plain conversational turn never means delivered.
+    const status = this.computeMatterStatus(current.matterId, hasDeliverables ? 'delivered' : 'turned')
+    const summary = this.matterSummaryCandidate(current, reply, hasDeliverables)
     host.commitMatter({
       ...current,
       status,
       updatedAt: nowIso(),
       deliverableDirs,
-      ...(summaryCandidate !== undefined ? { summary: summaryCandidate } : {}),
+      pendingQuestion: false,
+      ...(summary !== undefined ? { summary } : {}),
     })
+  }
+
+  /** BUG-097: stamp `lastReplyAt` so the Lobby can badge unread matter replies. */
+  private touchMatterLastReply(sessionId: string): void {
+    const host = this.ctx.cabinetHost
+    const current = host.getMatterBySessionId(sessionId)
+    if (current === undefined || current.status === 'archived') return
+    const now = nowIso()
+    if (current.lastReplyAt === now) return
+    host.commitMatter({ ...current, lastReplyAt: now, updatedAt: now })
+  }
+
+  /** BUG-097: a pending `ask_user_question` in a matter thread reads as「待你回答」. */
+  private markMatterPendingQuestion(sessionId: string): void {
+    const host = this.ctx.cabinetHost
+    const current = host.getMatterBySessionId(sessionId)
+    if (current === undefined || current.status === 'archived') return
+    if (current.pendingQuestion === true) return
+    host.commitMatter({ ...current, status: 'turned', updatedAt: nowIso(), pendingQuestion: true })
+  }
+
+  /** BUG-097: the pending question was answered (its tool result landed). */
+  private clearMatterPendingQuestion(sessionId: string): void {
+    const host = this.ctx.cabinetHost
+    const current = host.getMatterBySessionId(sessionId)
+    if (current === undefined || current.pendingQuestion !== true) return
+    host.commitMatter({ ...current, updatedAt: nowIso(), pendingQuestion: false })
   }
 
   /** Delegated subagent dispatches can never receive a human approval (upstream pins `approvalPolicy: 'never'`). */
@@ -1447,7 +1500,7 @@ export class CabinetRosterService extends Service {
     const matterSid = String(created.sessionId)
     const now = nowIso()
     const matterId = `mtr-${randomUUID().slice(0, 10)}`
-    const initialSummary = summarizeMatterText(cleanBrief)
+    const initialSummary = summarizeMatterReply(cleanBrief)
     const record: MatterRecord = {
       matterId,
       title: cleanTitle,

@@ -1887,6 +1887,9 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     // 4. Settle Party's external subagent: wrapped `<untrusted_external_data>` goes ONLY to Party Matter (Lobby stays 100% quiet!),
     //    and Party untrusted taint NEVER contaminates M&A Matter, Training Matter, or Lobby!
     const lobbyFollowupsBefore = lobbyAgent.followups.length
+    // The deliverable dir must really exist with a file —「已交付」requires live files on disk (BUG-098).
+    mkdirSync(join(deskDir, 'deliverables', '2026-11-29-party'), { recursive: true })
+    writeFileSync(join(deskDir, 'deliverables', '2026-11-29-party', 'README.md'), '# Party', 'utf8')
     spawnCalls[0]!.resolveResult({
       output: [{ type: 'text', text: '*推荐西班牙 [Tapas方案](deliverables/2026-11-29-party/README.md) + 自助鸡尾酒吧，方案已写入 deliverables/2026-11-29-party' }],
       stopReason: 'completed',
@@ -1903,7 +1906,7 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     expect(host.taint.effective(lobbySid).untrustedInput).toBe(false)
 
     const updatedParty = host.getMatterById(mParty.matterId)!
-    expect(updatedParty.status).toBe('done')
+    expect(updatedParty.status).toBe('delivered')
     expect(updatedParty.summary).toContain('Tapas')
     expect(updatedParty.summary?.startsWith('*')).toBe(false)
     expect(updatedParty.summary).not.toContain('(deliverables/')
@@ -1945,6 +1948,8 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     abortCtrl.abort()
     const unwound = await askLatePromise
     expect(unwound.status).toBe('awaiting_principal_in_advisor_session')
+    mkdirSync(join(deskDir, 'deliverables', '2026-11-29-late-calc'), { recursive: true })
+    writeFileSync(join(deskDir, 'deliverables', '2026-11-29-late-calc', 'README.md'), '# Late calc', 'utf8')
     spawnCalls[3]!.resolveResult({
       output: [{ type: 'text', text: '延迟 2 分半后算清结果：EV 基准 4,749 万（deliverables/2026-11-29-late-calc）。' }],
       stopReason: 'completed',
@@ -1952,7 +1957,7 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     await new Promise(r => setTimeout(r, 35))
     expect(lateAgent.followups.length).toBeGreaterThan(lateWakeBefore)
     expect(JSON.stringify(lateAgent.followups.at(-1))).toContain('4,749 万')
-    expect(host.getMatterById(mLate.matterId)?.status).toBe('done')
+    expect(host.getMatterById(mLate.matterId)?.status).toBe('delivered')
 
     await ctx.fiber.dispose()
   })
@@ -2040,25 +2045,25 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
         agent: agent as never,
         signal: new AbortController().signal,
       }
-      const decision = await ctx.waterfall('tools/pre-execute', exec, async (): Promise<PreToolDecision> => ({ kind: 'accept' })) as PreToolDecision
+      const decision = await ctx.waterfall('tools/pre-execute', exec, async (): Promise<PreToolDecision> => ({ kind: 'allow' })) as PreToolDecision
       const post = await ctx.waterfall(
         'tools/post-execute',
         { ...exec },
         { isError: false, content: [], value: {} } as never,
         async () => ({ kind: 'accept' as const }),
-      ) as { kind: string; additionalContexts?: BudgetNotice[] }
+      ) as unknown as { additionalContexts?: BudgetNotice[] }
       return { decision, notice: post.additionalContexts?.[0] }
     }
 
     // 1. BUG-096/105: a no-approval subagent writes 8 files in ONE turn — every write lands.
     for (let i = 1; i <= 3; i += 1) {
       const r = await runWrite(childAgent, i)
-      expect(r.decision.kind).toBe('accept')
+      expect(r.decision.kind).toBe('allow')
       expect(r.notice).toBeUndefined()
     }
     for (let i = 4; i <= 5; i += 1) {
       const r = await runWrite(childAgent, i)
-      expect(r.decision.kind).toBe('accept')
+      expect(r.decision.kind).toBe('allow')
       expect(r.notice?.source?.kind).toBe('系统通知')
       expect(r.notice?.source?.summary).toBe(`写盘额度 ${i}/5`)
       expect(r.notice?.content?.[0]?.text).toContain('写盘额度提示')
@@ -2066,7 +2071,7 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     }
     for (let i = 6; i <= 8; i += 1) {
       const r = await runWrite(childAgent, i)
-      expect(r.decision.kind).toBe('accept') // overflow-allowed, never 'ask'
+      expect(r.decision.kind).toBe('allow') // overflow-allowed, never 'ask'
       expect(r.notice?.source?.kind).toBe('系统通知')
       expect(r.notice?.content?.[0]?.text).toContain('已放行并审计')
     }
@@ -2089,7 +2094,7 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
       data: { source: { kind: '派单回传', form: 'notice' }, content: [] },
     } as never)
     const afterReset = await runWrite(primaryAgent, 7)
-    expect(afterReset.decision.kind).toBe('accept')
+    expect(afterReset.decision.kind).toBe('allow')
     expect(afterReset.notice).toBeUndefined()
 
     // 4. BUG-095: asked->decided(rejected) on the subagent never escalates waiting_approval nor wakes the caller.
@@ -2294,6 +2299,119 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     expect(completion.content[0]?.text).toContain('已完成「公开信息核查」')
     expect(completion.content[0]?.text).toContain('Public filings verified')
     expect(roster.getActiveDispatches().some(d => d.dispatchId === dispatched.dispatchId)).toBe(false)
+
+    await ctx.fiber.dispose()
+  })
+
+  it('BUG-097/098/103: a plain conversational matter turn reads「对话中」never「已交付」; a pending question reads「待你回答」; non-substantive replies never clobber the summary', async () => {
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+
+    const ctx = new Context()
+    const liveAgents: FakeAgent[] = []
+    let seq = 0
+    ctx.provide('tools', { guard: () => () => {} } as never)
+    ctx.provide('agents', { list: () => liveAgents } as never)
+    ctx.provide('systemPrompt', { section: () => () => {} } as never)
+    ctx.provide('schedule', { list: async () => [], create: async () => ({ id: 's1' }), delete: async () => ({ deleted: true }) } as never)
+    ctx.provide('workspaceRegistry', {
+      archivedSessionIds: [],
+      list: () => [],
+      create: async (dir: string, title = '高管幕僚台') => ({ id: `ws-${dir}`, path: dir, title, sessionIds: [] }),
+      pinSession: async () => {},
+      archiveSession: async () => {},
+    } as never)
+    ctx.provide('sessionController', {
+      create: async ({ agentPreset }: { workspaceId: string; agentPreset: string }) => {
+        seq += 1
+        const sid = `sess-bug98-${seq}-${agentPreset}`
+        const agent = makeFakeAgent(sid, deskDir, agentPreset)
+        liveAgents.push(agent)
+        await ctx.serial('agent/created', { agent: agent as never, source: 'startup' })
+        return { sessionId: SessionId(sid), agentPreset }
+      },
+      rename: async () => {},
+      resolveAgent: async (sid: unknown) => {
+        const found = liveAgents.find(a => String(a.id) === String(sid))
+        return found ? { agent: found } : { error: new Error(`not found: ${String(sid)}`) }
+      },
+    } as never)
+
+    const host = new CabinetHostService(ctx, { dataDir, deskDir })
+    installIfcHooks(ctx, host)
+    const roster = new CabinetRosterService(ctx, undefined, { coalesceWindowMs: 40 })
+    await roster.reconcileSeats()
+    const primaryAgent = liveAgents[0]!
+
+    const { matter } = await roster.openMatter({
+      title: '闲聊验证',
+      brief: '只聊天不交付',
+      originSessionId: String(primaryAgent.id),
+    })
+    const matterAgent = liveAgents.find(a => String(a.id) === matter.sessionId)!
+    const current = () => host.getMatterById(matter.matterId)!
+    expect(current().summary).toBe('只聊天不交付')
+
+    // 1. A plain user->assistant turn with zero deliverables lands on `turned`, never `delivered`.
+    ctx.emit('session/event', matterAgent.session as never, {
+      type: 'user/message',
+      seq: 1,
+      time: Date.now(),
+      data: { source: { kind: 'user' }, content: [{ type: 'text', text: '你好，这窗口是干嘛的？' }] },
+    } as never)
+    ctx.emit('session/event', matterAgent.session as never, {
+      type: 'assistant/message',
+      seq: 2,
+      time: Date.now(),
+      data: { message: createAssistantMessage({ content: [{ type: 'text', text: '这个画面没有推送通道，机制说明如下。' }], source: { provider: 'm', model: 'm' } }) },
+    } as never)
+    ctx.emit('session/event', matterAgent.session as never, { type: 'turn/end', seq: 3, time: Date.now(), data: { turn: 1 } } as never)
+    const afterChat = current()
+    expect(afterChat.status).toBe('turned')
+    expect(afterChat.lastReplyAt).toBeTypeOf('string')
+    expect(afterChat.lastSeenAt).toBeUndefined()
+    // Non-substantive mechanism-explanation replies must NOT clobber the summary (BUG-103).
+    expect(afterChat.summary).toBe('只聊天不交付')
+
+    // 2. `ask_user_question` flips the thread to「待你回答」.
+    ctx.emit('session/event', matterAgent.session as never, {
+      type: 'tool/call',
+      seq: 4,
+      time: Date.now(),
+      data: { name: 'ask_user_question', callId: 'q-98-1' },
+    } as never)
+    const afterAsk = current()
+    expect(afterAsk.status).toBe('turned')
+    expect(afterAsk.pendingQuestion).toBe(true)
+
+    // 3. The answered question clears the flag; the next reply keeps it cleared.
+    ctx.emit('session/event', matterAgent.session as never, {
+      type: 'tool/result',
+      seq: 5,
+      time: Date.now(),
+      data: { message: { toolCallId: 'q-98-1', name: 'ask_user_question', content: [] } },
+    } as never)
+    expect(current().pendingQuestion).toBe(false)
+
+    // 4. A substantive delivery sentence replaces the summary; delivered requires real files.
+    mkdirSync(join(deskDir, 'deliverables', '2026-11-30-chat'), { recursive: true })
+    writeFileSync(join(deskDir, 'deliverables', '2026-11-30-chat', 'README.md'), '# chat', 'utf8')
+    ctx.emit('session/event', matterAgent.session as never, {
+      type: 'assistant/message',
+      seq: 6,
+      time: Date.now(),
+      data: { message: createAssistantMessage({ content: [{ type: 'text', text: '已交付三份文件（deliverables/2026-11-30-chat）。' }], source: { provider: 'm', model: 'm' } }) },
+    } as never)
+    ctx.emit('session/event', matterAgent.session as never, { type: 'turn/end', seq: 7, time: Date.now(), data: { turn: 2 } } as never)
+    const afterDelivery = current()
+    expect(afterDelivery.status).toBe('delivered')
+    expect(afterDelivery.summary).toBe('已交付三份文件（deliverables/2026-11-30-chat）。')
+    expect(afterDelivery.pendingQuestion).toBe(false)
+
+    // 5. Viewing the thread stamps lastSeenAt: unread clears (route action covered in cabinet-routes.spec).
+    host.commitMatter({ ...afterDelivery, lastSeenAt: afterDelivery.lastReplyAt!, updatedAt: new Date().toISOString() })
+    expect(current().lastSeenAt).toBe(afterDelivery.lastReplyAt)
 
     await ctx.fiber.dispose()
   })

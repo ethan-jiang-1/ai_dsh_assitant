@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -23,6 +23,8 @@ import {
   saveDispatchRecords,
   saveMatters,
   saveRoutines,
+  isSubstantiveSummary,
+  summarizeMatterReply,
   toRoutineSchedulePayload,
   toScheduleCreatePayload,
   upsertMatter,
@@ -516,9 +518,32 @@ describe('cabinet-core 6-step rotation & schedule camelCase→snake_case convers
     }
 
     // Update existing matter in place without duplicating
-    const updated = upsertMatter(list2, { ...m1, status: 'done', updatedAt: '2026-11-29T08:10:00.000Z' })
+    const updated = upsertMatter(list2, { ...m1, status: 'delivered', updatedAt: '2026-11-29T08:10:00.000Z' })
     expect(updated).toHaveLength(2)
-    expect(findMatterById(updated, 'matter-ma')?.status).toBe('done')
+    expect(findMatterById(updated, 'matter-ma')?.status).toBe('delivered')
+
+    // BUG-098/097: legacy `done` records read-migrate to `delivered`; unread + pending-question
+    // fields round-trip through matters.json.
+    saveMatters(dir, [{
+      ...m2,
+      status: 'delivered',
+      updatedAt: '2026-11-29T08:11:00.000Z',
+      lastReplyAt: '2026-11-29T08:10:30.000Z',
+      lastSeenAt: '2026-11-29T08:09:00.000Z',
+      pendingQuestion: true,
+    }])
+    const legacyRaw = JSON.parse(readFileSync(join(dir, 'shared', 'matters.json'), 'utf8')) as Array<Record<string, unknown>>
+    legacyRaw[0]!.status = 'done'
+    writeFileSync(join(dir, 'shared', 'matters.json'), JSON.stringify(legacyRaw), 'utf8')
+    const migrated = loadMatters(dir)
+    expect(migrated.kind).toBe('ok')
+    if (migrated.kind === 'ok') {
+      const m = findMatterBySessionId(migrated.value, 'sess-matter-party')!
+      expect(m.status).toBe('delivered')
+      expect(m.lastReplyAt).toBe('2026-11-29T08:10:30.000Z')
+      expect(m.lastSeenAt).toBe('2026-11-29T08:09:00.000Z')
+      expect(m.pendingQuestion).toBe(true)
+    }
 
     // Corrupt matters.json is reported loudly
     saveMatters(dir, updated)
@@ -548,5 +573,23 @@ describe('cabinet-core 6-step rotation & schedule camelCase→snake_case convers
       expect(loadedDispatches.value[0]?.executionMode).toBe('subagent')
       expect(loadedDispatches.value[0]?.childSessionId).toBe('sub-child-ma-1')
     }
+  })
+
+  it('BUG-103: matter summaries cut at sentence terminators and only substantive turns overwrite', () => {
+    // First substantive line wins; the cut lands on a terminator, never mid-sentence.
+    expect(summarizeMatterReply('分两处看，我说明白：\n- 第一处…\n- 第二处…')).toBe('分两处看，我说明白：')
+    expect(summarizeMatterReply('*推荐西班牙 [Tapas方案](deliverables/2026-11-29-party/README.md) + 自助鸡尾酒吧。\n后续可再调整。'))
+      .toBe('推荐西班牙 Tapas方案 + 自助鸡尾酒吧。')
+    const long = `${'这是一段很长很长的正文'.repeat(12)}，最后一句是结论。`
+    const summed = summarizeMatterReply(long)!
+    expect(summed.endsWith('…')).toBe(true)
+    // Table / heading / list prefix lines are cleaned or skipped
+    expect(summarizeMatterReply('| 文件 | 说明 |\n|---|---|\n交付完成：三份文件已落盘。')).toBe('交付完成：三份文件已落盘。')
+    // Overwrite gate: deliverable paths and conclusion markers pass; fragments do not.
+    expect(isSubstantiveSummary('8 份文件全部落盘（deliverables/2026-11-30-eight/）。')).toBe(true)
+    expect(isSubstantiveSummary('结论：维持现有方案不动。')).toBe(true)
+    expect(isSubstantiveSummary('可以，而且不用搬——这个窗口本身就已经是这件事的独立专事了。')).toBe(false)
+    expect(isSubstantiveSummary('不会。这个画面没有“推送通道”。')).toBe(false)
+    expect(summarizeMatterReply('')).toBeUndefined()
   })
 })

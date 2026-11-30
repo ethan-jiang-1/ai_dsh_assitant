@@ -106,6 +106,11 @@ export class CabinetClientStore {
     else await this.refresh(true)
     return res.matter
   }
+  /** BUG-097: viewing a matter thread clears its unread badge. */
+  async markMatterSeen(matterId: string): Promise<void> {
+    const res = await callJson<{ readonly matter: MatterRecord; readonly matters?: readonly MatterRecord[] }>(this.fetchFn, 'api/cabinet.matter', { action: 'seen', matterId })
+    if (res.matters !== undefined) this.publish({ ...this.snapshot, matters: res.matters })
+  }
   async setTurnIntent(sessionId: string, patch: { readonly depthMode?: 'quick' | 'deep'; readonly delegateSeatId?: string | null }): Promise<SessionTurnIntentView> {
     const prevMap = this.snapshot.turnIntentBySession ?? {}
     const prev = prevMap[sessionId] ?? { depthMode: 'quick' as const }
@@ -132,6 +137,10 @@ export const findMatterById = (state: CabinetStateSnapshot, matterId: string | u
   matterId === undefined ? undefined : (state.matters ?? []).find(m => m.matterId === matterId)
 )
 export const isMatterSession = (state: CabinetStateSnapshot, sessionId: string | undefined): boolean => findMatterBySession(state, sessionId) !== undefined
+export const isMatterUnread = (m: MatterRecord): boolean =>
+  m.status !== 'archived'
+  && m.lastReplyAt !== undefined
+  && (m.lastSeenAt === undefined || m.lastReplyAt > m.lastSeenAt)
 export const isPrimaryTopicSession = (state: CabinetStateSnapshot, sessionId: string | undefined): boolean => (
   sessionId !== undefined
   && findSeatBySession(state, sessionId) === undefined

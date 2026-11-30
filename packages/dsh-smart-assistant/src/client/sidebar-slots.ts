@@ -1,9 +1,10 @@
 /** Native `ui-workspace` & `ui-conversation` slots: leading avatar, hover card, rotate menu item, hero chip, and header utility pill. */
 import type { CabinetClientStore } from './api'
-import { findMatterBySession, findPrimarySeat, findSeatBySession, isPrimaryTopicSession, useCabinetState } from './api'
+import { findMatterBySession, findPrimarySeat, findSeatBySession, isMatterUnread, isPrimaryTopicSession, useCabinetState } from './api'
 import { CABINET_PANEL_ID } from './cabinet-panel'
 import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
 import type { ClientContext } from './chrome/contracts'
+import { matterStatusInfo } from './chrome/cards'
 import { tr, useProductLang } from './chrome/i18n'
 import { createElement as ce, reactSurface } from './chrome/runtime'
 
@@ -20,11 +21,17 @@ export function createSeatLeading(store: CabinetClientStore): (props: { readonly
       if (matter !== undefined) {
         const running = (state.activeDispatches ?? []).some(d => d.matterId === matter.matterId && (d.status === 'queued' || d.status === 'running'))
         const waiting = matter.status === 'waiting_approval' || (state.activeDispatches ?? []).some(d => d.matterId === matter.matterId && d.status === 'waiting_approval')
+        const unread = isMatterUnread(matter)
+        const titleTail = matter.pendingQuestion === true
+          ? tr(' · 待你回答', ' · Awaiting your answer', lang)
+          : unread ? tr(' · 有新回复，点开查看', ' · New reply, open to clear', lang)
+            : waiting ? tr(' · 等待你确认', ' · Needs your review', lang) : ''
         return ce('span', {
-          className: `dsha-matter-dot${running ? ' running' : waiting ? ' warn' : ''}`,
+          className: `dsha-matter-dot${running ? ' running' : waiting ? ' warn' : unread ? ' unread' : ''}`,
           'data-testid': `dsha-matter-leading-${matter.matterId}`,
           ...(matter.status === 'archived' ? { style: { opacity: 0.45 } } : {}),
-          title: tr(`独立专事 · ${matter.title}`, `Matter · ${matter.title}`, lang),
+          ...(unread ? { 'data-unread': 'true' } : {}),
+          title: tr(`独立专事 · ${matter.title}${titleTail}`, `Matter · ${matter.title}${titleTail}`, lang),
         }, tr('事', 'M', lang))
       }
       if (!isPrimaryTopicSession(state, sessionId)) return null
@@ -52,14 +59,24 @@ export function createSeatHover(store: CabinetClientStore): (props: { readonly s
       const matter = findMatterBySession(state, sessionId)
       if (matter === undefined) return null
       const linked = Object.keys(matter.specialistChildren ?? {}).length
-      const statusTxt = matter.status === 'done' ? tr('✓ 已交付', '✓ Ready', lang) : matter.status === 'waiting_approval' ? tr('⚠ 待确认', '⚠ Approval', lang) : matter.status === 'archived' ? tr('已归档', 'Archived', lang) : tr('◉ 执行中', '◉ Active', lang)
+      const delivered = matter.status === 'delivered'
+      const statusTxt = matter.pendingQuestion === true
+        ? tr('❓ 待你回答', '❓ Awaiting answer', lang)
+        : delivered ? tr('✓ 已交付', '✓ Ready', lang)
+          : matter.status === 'waiting_approval' ? tr('⚠ 待确认', '⚠ Approval', lang)
+            : matter.status === 'turned' ? tr('◉ 对话中', '◉ In conversation', lang)
+              : matter.status === 'archived' ? tr('已归档', 'Archived', lang) : tr('◉ 执行中', '◉ Active', lang)
+      const statusCls = matter.pendingQuestion === true || matter.status === 'waiting_approval'
+        ? 'warn'
+        : delivered ? 'ok' : ''
       return ce('div', { className: 'dsha-seat-hover', 'data-testid': `dsha-matter-hover-${matter.matterId}` },
         ce('div', { className: 'dsha-cab-row' },
           ce('span', { className: 'dsha-cab-tag' }, tr('独立专事', 'Matter', lang)),
-          ce('span', { className: `dsha-cab-tag ${matter.status === 'done' ? 'ok' : matter.status === 'waiting_approval' ? 'warn' : ''}` }, statusTxt),
+          ce('span', { className: `dsha-cab-tag ${statusCls}` }, statusTxt),
           linked > 0 ? ce('span', { style: { fontSize: '11px' } }, tr(`${String(linked)} 位隔离专席`, `${String(linked)} specialist(s)`, lang)) : null,
           matter.deliverableDirs.length > 0 ? ce('span', { style: { fontSize: '11px' } }, tr(`${String(matter.deliverableDirs.length)} 份交付物`, `${String(matter.deliverableDirs.length)} file(s)`, lang)) : null),
-        matter.summary ? ce('div', undefined, matter.summary) : null)
+        matter.summary ? ce('div', undefined, matter.summary) : null,
+        isMatterUnread(matter) ? ce('div', { style: { fontSize: '11px', color: 'var(--dsha-accent)' } }, tr('✉ 有新回复，点开专事即清零', '✉ New reply — open the thread to clear', lang)) : null)
     }
     const nextSched = state.schedulesBySeat[seat.id]?.[0]
     const running = (state.activeDispatches ?? []).some(d => d.toSeatId === seat.id && (d.status === 'queued' || d.status === 'running'))
@@ -141,12 +158,21 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
     if (seat === undefined) {
       if (primary?.currentSessionId === undefined) return null
       if (matter !== undefined) {
+        // BUG-107: persistent identity anchor — title, live status, and deliverable count
+        // answer「我在哪 / 事情到哪一步了 / 有没有产出」without scrolling.
+        const st = matter.pendingQuestion === true
+          ? { cls: 'warn', txt: tr('待你回答', 'Awaiting your answer', lang) }
+          : matterStatusInfo(matter.status, lang)
+        const dlvTxt = matter.deliverableDirs.length > 0
+          ? tr(`${String(matter.deliverableDirs.length)} 份交付物`, `${String(matter.deliverableDirs.length)} file(s)`, lang)
+          : tr('尚无交付', 'No deliverables yet', lang)
         return ce('div', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' },
           ce('div', { className: 'dsha-hero-row' },
             ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-matter' },
-              ce('span', { className: 'dsha-matter-dot' }, tr('事', 'M', lang)),
+              ce('span', { className: `dsha-matter-dot${matter.status === 'active' ? ' running' : matter.status === 'waiting_approval' ? ' warn' : isMatterUnread(matter) ? ' unread' : ''}` }, tr('事', 'M', lang)),
               ce('strong', undefined, `${tr('独立专事', 'Matter', lang)} · ${matter.title}`),
-              ce('span', { className: 'dsha-hero-role' }, tr('· 独立上下文与污点隔离 · 后台专席可点页头分栏透视', '· Isolated context & taint boundary · inspect specialists in right pane', lang))),
+              ce('span', { className: `dsha-cab-tag ${st.cls}`, 'data-testid': 'dsha-hero-matter-status' }, st.txt),
+              ce('span', { className: 'dsha-hero-role' }, tr(`· ${dlvTxt} · 独立上下文与污点隔离 · 后台专席可点页头分栏透视`, `· ${dlvTxt} · isolated context & taint boundary · inspect specialists in right pane`, lang))),
             backBtn(tr(`← 回客厅（${primary.displayName}）`, `← Back to ${primary.displayName}`, lang)),
             cabBtn))
       }

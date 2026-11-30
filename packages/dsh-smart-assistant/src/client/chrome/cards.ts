@@ -9,8 +9,10 @@ export const tierBadge = (preset?: string): string => preset === 'cabinet-sealed
 
 export function matterStatusInfo(status: string, lang: 'zh' | 'en'): { readonly cls: string; readonly txt: string } {
   if (status === 'opening') return { cls: 'run', txt: tr('立项中…', 'Opening…', lang) }
-  if (status === 'done') return { cls: 'ok', txt: tr('✓ 已交付', '✓ Ready', lang) }
+  // `done` is the pre-V2.1 legacy value for `delivered` (read-migrated on load; raw logs may still show it)
+  if (status === 'delivered' || status === 'done') return { cls: 'ok', txt: tr('✓ 已交付', '✓ Ready', lang) }
   if (status === 'waiting_approval') return { cls: 'warn', txt: tr('⚠ 待你确认', '⚠ Needs review', lang) }
+  if (status === 'turned') return { cls: 'run', txt: tr('◉ 对话中', '◉ In conversation', lang) }
   if (status === 'error') return { cls: 'warn', txt: tr('立项失败', 'Failed', lang) }
   if (status === 'archived') return { cls: '', txt: tr('已归档', 'Archived', lang) }
   return { cls: 'run', txt: tr('◉ 执行中', '◉ Active', lang) }

@@ -561,6 +561,13 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(stateMatters.some(m => m.matterId === matterObj.matterId)).toBe(true)
       expect((stMatters.json.primaryTopicSessionIds as string[]).includes(matterObj.sessionId)).toBe(false)
 
+      // BUG-097: POST /api/cabinet.matter action 'seen' stamps `lastSeenAt` (unread badge clearing)
+      const seenRes = await h.call('/api/cabinet.matter', 'POST', { action: 'seen', matterId: matterObj.matterId })
+      expect(seenRes.status).toBe(200)
+      expect((seenRes.json.matter as { lastSeenAt?: string }).lastSeenAt).toBeTypeOf('string')
+      const seenMissing = await h.call('/api/cabinet.matter', 'POST', { action: 'seen', matterId: 'mtr-nonexistent' })
+      expect(seenMissing.status).toBe(404)
+
       const closedMatter = await h.call('/api/cabinet.matter', 'POST', {
         action: 'close-and-archive',
         matterId: matterObj.matterId,
