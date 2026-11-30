@@ -7,7 +7,7 @@
 | 卡 | 状态 | 一句话 |
 |---|---|---|
 | [261130-notes-corpus-recut.md](261130-notes-corpus-recut.md) | 待落地 | 11 篇纪元 note 按「可被单独推翻的决定」重切；先逐段核对成立/过期/被取代，再定合并粒度 |
-| [261130-note-admission-standard.md](261130-note-admission-standard.md) | 待落地 | 把准入门槛换回上游原文：RFC 是「这是什么」的定义，门槛是「代码/测试/文档解释不了」；自创的「留存四判据」退场 |
+| [261130-note-admission-standard.md](261130-note-admission-standard.md) | 待落地 | 把决策库准入门槛换回标准原文并做成可移植案例：RFC 是定义、他证才是门槛；自创判据退场，附两张逐句对照表与四步复用流程 |
 
 ## 写一张卡
 
