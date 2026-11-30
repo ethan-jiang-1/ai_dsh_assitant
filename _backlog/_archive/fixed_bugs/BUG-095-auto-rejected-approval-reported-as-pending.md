@@ -78,7 +78,7 @@ approval/decided       {"outcome":"rejected"}
 - `packages/dsh-smart-assistant/src/host/ifc-hooks.ts:419-440`（预算 `ask-pre` 的注入点）
 - `packages/cabinet-core/src/ifc/budget.ts:80-90`（`ask-pre` 判定）
 - 上游只读约束：`vendor/dsh/packages/subagent/subagent/src/child-agent.ts:253`（禁改，只能绕行）
-- 同类历史卡：[BUG-081](../_archive/fixed_bugs/BUG-081-lite-ifc-audit-missing-decision-outcome.md) 曾修「审计缺裁决记录」，本次是「裁决没被消费」
+- 同类历史卡：[BUG-081](BUG-081-lite-ifc-audit-missing-decision-outcome.md) 曾修「审计缺裁决记录」，本次是「裁决没被消费」
 
 ## 修好定义
 
