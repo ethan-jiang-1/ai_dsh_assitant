@@ -1,12 +1,12 @@
 ---
-status: 排查中
+status: 修复就绪
 severity: P1
 opened: 2026-12-01
 ---
 
 # BUG-109：事项「已交付」与交付契约脱节——draft 文件被虚标 delivered，且派单目录靠散文正则可整条丢失
 
-> 严重级别：P1（信任级）｜发现：2026-12-01（重启后 4 张派单全程盯审）｜状态：排查中
+> 严重级别：P1（信任级）｜发现：2026-12-01（重启后 4 张派单全程盯审）｜状态：修复就绪
 
 前科：[BUG-098](../_archive/fixed_bugs/BUG-098-matter-done-means-turn-finished.md)（已修）修的是「无文件也显示已交付」；
 本卡是它没接的另一半：**有文件也不等于已交付**——交付文件自述 `draft`/`for review` 时，事项状态照样翻 `delivered`。
@@ -66,6 +66,14 @@ opened: 2026-12-01
 2. 让子席最终回复**不带** `deliverables/<slug>` 字面路径（或复用本单：直接看 `dsp-b55a0640`）；
 3. 查 `cabinet/dispatches.json`：该派单 `deliverableDir` 缺失；查 `cabinet/shared/matters.json`：事项 `turned`、`dirs: []`，面板无 📎；
 4. 症状 A：任一张交付文件自述 `draft`，dispatch done 后事项即 `delivered`。
+
+## 修复方案（已选）
+
+1. `cabinet-core/roster/deliverable-contract.ts`（新）：契约状态纯解析 `classifyDeliverableTexts()`（显式 `状态/status` 行优先，其次全文标记；draft/review 与 confirmed 并存取最保守）＋ 路径归一 `toDeskDeliverableDir()` / `collectDeliverableDirs()`（绝对或相对路径 → `deliverables/<slug>`）。
+2. `matters.ts`：`MatterStatus` 增 `pending_confirm`；`MatterRecord` 增 `deliverableState`；`resolveDeliveredStatus(hasFiles, state)` 收敛为唯一映射（draft/review → `pending_confirm`，无文件 → `turned`）。
+3. `roster-bridge.ts`：订阅 `tool/call`（`present`/`verify_deliverable`/`write`/`edit` 参数）与 `deliverables/presented` 事件按会话累计交付目录，结算时写入 dispatch/事项；契约状态来自读盘，回复散文正则降为最后兜底。
+4. 客户端 `matterStatusInfo` 增 `pending_confirm`「待你拍板」。
+5. 测试：core 纯函数用例；host 复现两症状（draft 文件不翻 delivered；回复无字面路径仍记目录）。
 
 ## 修好定义（判据，非计划）
 

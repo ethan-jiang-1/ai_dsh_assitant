@@ -1,12 +1,12 @@
 ---
-status: 排查中
+status: 修复就绪
 severity: P1
 opened: 2026-12-01
 ---
 
 # BUG-112：长期记忆静默直写且将模型引申虚标为 `user-explicit`，面板缺来源质询并退化为纯文本行 CRUD
 
-> 严重级别：P1（信任与记忆治理级）｜发现：2026-12-01（12-01 实录核查 + 11-30 记忆重设计笔记对照）｜状态：排查中
+> 严重级别：P1（信任与记忆治理级）｜发现：2026-12-01（12-01 实录核查 + 11-30 记忆重设计笔记对照）｜状态：修复就绪
 
 用户只说了一句口语，系统在未经确认的情况下直接把「原话 + 模型自行引申的管理原则」整段写进 `USER.md`，并打上 `origin: "user-explicit"` 标签；10 分钟后底部「撤回」提示过期消失，用户点开「记忆与成果」面板只能看到一行没有来源、没有置信度、没有作用域、只能手动改字的纯文本，完全不知道「它凭什么记这个」。
 
@@ -34,6 +34,14 @@ opened: 2026-12-01
 1. 在干净的客厅会话中对主理人说一句口语偏好（如「研发是生力军，要让他们高兴」）；
 2. 观察 `USER.md` 与 `shared/memory-proposals.json`：未经确认已直接写入含引申的长句且 `origin` 标为 `user-explicit`；
 3. 等待超过 10 分钟或打开左侧「记忆与成果」面板查看该条记忆：界面上无来源会话、无原话/引申区分、无置信度/作用域/复审点，只有纯文本行编辑框。
+
+## 修复方案（已选）
+
+1. `brain/proposals.ts`：`MemoryProposalRecord` 增 `sourceQuote / synthesis / scope / confidence / reviewTrigger`，`origin` 增 `model-synthesis`；读取兼容旧记录。
+2. `brain-hooks.ts`：`remember_preference` schema 增上述字段；仅 `sourceQuote` 逐字原话才标 `user-explicit`，含引申即 `model-synthesis` 且写入行显式分离「原话 / 综合」；写入前跑冲突检测，冲突进 `conflicts` 队列而非静默覆盖。
+3. `cabinet-routes.ts`：回执不再 10 分钟硬过期——`state` 增 `memoryProposalHistory`（最近 40 条，含已应用），待办仍走 `memoryProposals`。
+4. `memory-hub-panel.ts` / `session-views.ts`：每条记忆按 bullet 匹配最近来源记录，展示来源会话、原话/综合标记、作用域、置信度、复审点，并提供「对 / 改 / 别记 / 为什么记这个」四动作。
+5. 测试：core 记录兼容 + host 标签诚实 + client 四动作。
 
 ## 修好定义（判据，非计划）
 
