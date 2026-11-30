@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 已修
 severity: P1
 opened: 2026-11-30
 ---
 
 # BUG-097：客厅对专事的「有新回复 / 在等你回答」零感知——没有未读状态，也没有待答复信号
 
-> 严重级别：P1（重要）｜发现：2026-11-30｜状态：修复就绪 ｜ 审查：—（出口前填）｜ 去向：—（出口前填）
+> 严重级别：P1（重要）｜发现：2026-11-30｜状态：已修 ｜ 审查：agent — 生命周期 spec + routes seen 正反例 + 客户端未读分支用例全绿；点开即清零经 dock 用例断言 ｜ 去向：none
 
 ## 症状
 
@@ -69,3 +69,7 @@ opened: 2026-11-30
 2. 客厅在 5 秒内（现有轮询节奏内）对每个未读专事给出可见提示：侧栏专事行徽标 + dock 一枚「N 个专事等你」胶囊，点开对应专事即清零。
 3. 专事里助手以问题收尾时（或使用 `ask_user_question` 时），状态不得是「已交付」，必须是「待你回答」。
 4. 与 [BUG-098](BUG-098-matter-done-status-means-turn-end-not-delivered.md) 共用状态模型；回归测试覆盖：专事一轮问答 → 客厅未读 +1 → 点开清零。
+
+## 修复记录
+
+已修（commit `feat(matter)` 状态模型与未读信号）：lastReplyAt/lastSeenAt 未读模型 + `/api/cabinet.matter action=seen`；侧栏 data-unread 徽标、hover「有新回复」、dock 按 待你回答/有新回复/等待确认/已交付 分流并列 1/N 计数；三条进入路径（侧栏/dock/卡片）均收敛到 dock 的 auto-clear。ask_user_question 挂起即「待你回答」。回归：专事一轮问答→客厅徽标出现→点开清零（宿主+客户端双用例）。

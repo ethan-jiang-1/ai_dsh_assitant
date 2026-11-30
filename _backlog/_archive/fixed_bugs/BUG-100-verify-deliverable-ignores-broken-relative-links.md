@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 已修
 severity: P1
 opened: 2026-11-30
 ---
 
 # BUG-100：`verify_deliverable` 对断链、缺文件、编号断档一律返回 VERIFIED OK
 
-> 严重级别：P1（重要）｜发现：2026-11-30｜状态：修复就绪 ｜ 审查：—（出口前填）｜ 去向：—（出口前填）
+> 严重级别：P1（重要）｜发现：2026-11-30｜状态：已修 ｜ 审查：agent — 纯核三类负例 + 宿主 execute 路径见红（断链/错位先红、修复后 ok=true 保留 warning）；工具描述写明 fail/warn 约定 ｜ 去向：none
 
 ## 症状
 
@@ -58,3 +58,7 @@ memo structure / arithmetic / citation (:L… & #pN/#section=) / dirty source-fr
 2. 交付目录内文件序号断档（如 `04` 后直接 `06`）→ fail 或 warn（按交付物约定二选一，写入工具描述）。**已定（2026-11-30，owner 裁决）：warn**——合并文件是合法操作（须在 README 显式记录），断链与标签错位才 fail；warn 在 `verify_deliverable` 输出中单列且不翻转 `ok`。
 3. 表内标签与目标文件名不一致（`05-…` 指向 `06-…`）→ fail。
 4. `figures/citations` 现有行为不变；`pnpm check` 全绿；为上述三类各补一条负例测试。
+
+## 修复记录
+
+已修（commit `feat(verify)` 四向一致性门禁）：cabinet-core verify/links.ts 新增 checkRelativeLinks（断链 missing + NN- 标签错位 mismatch，含行号）与 checkSequenceContinuity（断档）；verify_deliverable 接线，输出新增 warnings（断档不翻转 ok），figures/citations 行为不变。

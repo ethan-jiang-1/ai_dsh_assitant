@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 已修
 severity: P0
 opened: 2026-11-30
 ---
 
 # BUG-095：专席审批在 25–59ms 内被自动拒绝，派单层仍广播「等待主人审批/确认」，把主人指向一个不存在的批准按钮
 
-> 严重级别：P0（阻断）｜发现：2026-11-30｜状态：修复就绪 ｜ 审查：—（出口前填）｜ 去向：—（出口前填）
+> 严重级别：P0（阻断）｜发现：2026-11-30｜状态：已修 ｜ 审查：agent — subagent 派单 asked 不升级等待态、不广播去批准（新事件流 spec 断言）；decided 按 outcome 分流（纯核+宿主用例）；金样 diff 过目；eval replay 全绿 ｜ 去向：none
 
 ## 症状
 
@@ -87,3 +87,7 @@ approval/decided       {"outcome":"rejected"}
 3. 派单时间线与文案按 outcome 分流（与 [BUG-099](BUG-099-dispatch-timeline-says-approved-on-rejection.md) 共用判据）。
 4. 单测：构造 `asked`→`decided(rejected)` 同 tick 事件流，断言 matter 状态从不变 `waiting_approval`、且结算通知文案不含“批准/确认”。
 5. 实机复现步骤 3 的三处观察点全部符合预期。
+
+## 修复记录
+
+已修（commit `fix(host)` 审批语义与写盘预算降级）：roster-bridge 对 executionMode=subagent 的 approval/asked 不再升级 waiting_approval，decided 消费 outcome，时间线与结算文案按 通过/被拒/已答复 分流；wait:true 同步路径不再指向不存在的批准按钮。回归：`BUG-095/096/105` 宿主 spec（asked→decided 同 tick 全链断言）全绿。

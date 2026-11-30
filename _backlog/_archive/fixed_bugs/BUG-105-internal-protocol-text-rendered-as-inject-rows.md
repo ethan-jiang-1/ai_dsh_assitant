@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 已修
 severity: P2
 opened: 2026-11-30
 ---
 
 # BUG-105：面向模型的内部协议文本以 inject 行进入用户会话流（`cabinet-dispatch-result` / `cabinet-memory-notice`）
 
-> 严重级别：P2（次要）｜发现：2026-11-30｜状态：修复就绪 ｜ 审查：—（出口前填）｜ 去向：—（出口前填）
+> 严重级别：P2（次要）｜发现：2026-11-30｜状态：已修 ｜ 审查：agent — kind 改可读中文（系统通知/派单回传）并断言更新；正文/summary 中文化；回归断言不含 [Instructions: 与 Write budget notice: ｜ 去向：none
 
 ## 症状
 
@@ -62,3 +62,7 @@ Do NOT call cabinet_ask again in response to this notice unless the Principal ex
 4. 回归：跑一次带额度警告的派单，用户流里不出现 `[Instructions:` 与 `Write budget notice:` 字样。
 
 **修法拍板（2026-11-30，owner 裁决）**：标签经 vendor 契约核实为「label = `source.kind` 原样渲染，无覆盖槽位」（`event-projection.ts` 默认分支），接管 `conversation.chat.node` 的 `context` 键渲染需重实现 vendor 六种 form 展示，漂移风险大——不取。本仓两个自有 kind 改为可读中文：`cabinet-memory-notice` → `系统通知`、`cabinet-dispatch-result` → `派单回传`（消费点全在本仓：`TURN_INITIATING_SOURCES`、`brain-hooks` 的 `ContextFormed` 注册表、`ifc-hooks`；`docs/contracts/data-model.md` §四同步更新）；正文与 `summary` 中文化，英文 `[Instructions: …]` 块替换为中文转述句。旧日志中的旧 kind 照常按 vendor 默认分支原样显示，不受影响。
+
+## 修复记录
+
+已修（同上 commit）：两个自有 kind 改可读中文并经 `cabinet-core/roster/sources.ts` 常量统一出口（data-model §四 同步）；额度通知中文化（`写盘额度 n/5`）、`[Instructions: …]` 英文块替换为中文转述句；brain-hooks 注入点随常量改名。回归：宿主 spec 断言通知 source.kind=系统通知/派单回传、正文无英文协议串。

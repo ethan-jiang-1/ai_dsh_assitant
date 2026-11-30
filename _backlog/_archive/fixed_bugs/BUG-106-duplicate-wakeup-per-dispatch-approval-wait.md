@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 已修
 severity: P2
 opened: 2026-11-30
 ---
 
 # BUG-106：同一派单连续两次等待态各自立即唤醒专事，产生两条重复的「去审批」回复
 
-> 严重级别：P2（次要）｜发现：2026-11-30｜状态：修复就绪 ｜ 审查：—（出口前填）｜ 去向：—（出口前填）
+> 严重级别：P2（次要）｜发现：2026-11-30｜状态：已修 ｜ 审查：agent — 同一派单第三次 asked 不再产生新通知（用例断言 followups 计数不增）；队列按 dispatchId 替换 + waitingNoticeSent 抑制 ｜ 去向：none
 
 ## 症状
 
@@ -54,3 +54,7 @@ opened: 2026-11-30
 2. 立即通知保留（不退回合并延迟），但以「同派单去重」为前提。
 3. 通知内容随 outcome 更新（与 [BUG-095](BUG-095-auto-rejected-approval-reported-as-pending.md) 共用判据）。
 4. 回归：连续两次 `asked` → 专事只多一条回复；`decided(rejected)` 后该条文案变为“无需你处理”。
+
+## 修复记录
+
+已修（同上 commit）：enqueueSettlement 按 dispatchId 去重替换、flush 后 waitingNoticeSent 抑制同派单后续等待通知、时间线同标签去重；被拒后已在队的等待通知被 retarget 为「审批已有结果」。回归：`BUG-099/106` spec 断言 3 次 asked 仅 1 条等待通知。

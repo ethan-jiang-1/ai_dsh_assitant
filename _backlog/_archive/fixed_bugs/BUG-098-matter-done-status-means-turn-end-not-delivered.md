@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 已修
 severity: P1
 opened: 2026-11-30
 ---
 
 # BUG-098：专事 `done` 的语义是「这一轮跑完了」，却被渲染成「已交付」
 
-> 严重级别：P1（重要）｜发现：2026-11-30｜状态：修复就绪 ｜ 审查：—（出口前填）｜ 去向：—（出口前填）
+> 严重级别：P1（重要）｜发现：2026-11-30｜状态：已修 ｜ 审查：agent — 纯对话 turn 落 turned、无交付目录不显示已交付（宿主生命周期用例）；旧 done 读时迁移 delivered（纯核用例）；V5-S2 改真实目录后 delivered 断言全绿 ｜ 去向：none
 
 ## 症状
 
@@ -64,3 +64,7 @@ opened: 2026-11-30
 2. `delivered` 仅当「派单 `done` + `deliverableDirs` 非空 + 交付物校验通过」三者同时成立。
 3. 一轮普通对话结束时状态为 `turned`，UI 文案不得出现「已交付」。
 4. 与 [BUG-097](BUG-097-lobby-no-unread-signal-for-matter-replies.md) 共用状态模型，回归测试覆盖上述三种场景。
+
+## 修复记录
+
+已修（同上 commit）：MatterStatus 扩为 active/waiting_approval/turned/delivered/archived；delivered 门槛=派单 done+交付目录非空（dirHasFiles 轻校验）；每个 turn/end 不再无条件 done。卡片/悬浮/hero/dock 全渲染面随新状态分流。

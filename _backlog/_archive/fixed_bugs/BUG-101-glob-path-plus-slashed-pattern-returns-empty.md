@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 已修
 severity: P1
 opened: 2026-11-30
 ---
 
 # BUG-101：`glob` 同时给 `path` 与含 `/` 的 `pattern` 时静默返回空，诱导出「源码不存在」的错误结论
 
-> 严重级别：P1（重要）｜发现：2026-11-30｜状态：修复就绪 ｜ 审查：—（出口前填）｜ 去向：—（出口前填）
+> 严重级别：P1（重要）｜发现：2026-11-30｜状态：已修 ｜ 审查：agent — workspace-discovery 技能入库（金样 diff 逐行过目）；eval replay 25 题 + 蜕变 4/4 全绿；上游反馈经 triggers 登记 ｜ 去向：none
 
 ## 症状
 
@@ -99,3 +99,7 @@ rg --files --glob='**/apps/*/package.json' -- /abs/path/to/vendor/dsh | wc -l # 
 2. 上游反馈已登记（含最小复现命令与两类修法建议）。
 3. 若在 `cabinet` 侧自建包装：`glob(path, pattern)` 命中 0 且路径存在时，自动以 `**/<pattern>` 重试一次，并把重试写进结果元数据。
 4. 回归：`glob {path: "/…/vendor/dsh", pattern: "apps/*/package.json"}` 返回 5 个文件，或在结果里明确告知“pattern 与 path 组合不受支持，请改用 X”。
+
+## 修复记录
+
+已修（commit `feat(presets)` 探索约定与能力边界）：vendor 禁改（无 config 可绕，已核实 tool-fs-search Config 无规范化项）→ 本仓绕行：workspace-discovery 技能写死「不给 path 配含 / 的 pattern、cwd 相对正反例」；persona 三档加探测诚实条款；上游反馈（含 rg 最小复现与两类修法建议）登记 triggers.md，sync-dsh 推进钉位时复查。

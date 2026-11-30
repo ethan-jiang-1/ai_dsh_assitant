@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 已修
 severity: P1
 opened: 2026-11-30
 ---
 
 # BUG-099：派单时间线把「审批被拒」写成「审批通过，继续执行」
 
-> 严重级别：P1（重要）｜发现：2026-11-30｜状态：修复就绪 ｜ 审查：—（出口前填）｜ 去向：—（出口前填）
+> 严重级别：P1（重要）｜发现：2026-11-30｜状态：已修 ｜ 审查：agent — decided outcome 传入 resume 路径，步骤文案三分支；交互席位同 tick asked→rejected 的结算文案断言含「被拒」不含「通过」 ｜ 去向：none
 
 ## 症状
 
@@ -67,3 +67,7 @@ opened: 2026-11-30
 2. `waiting_approval` 只能在「确实存在待人工裁决项」时出现（与 [BUG-095](BUG-095-auto-rejected-approval-reported-as-pending.md) 共用判据）。
 3. 派单时间线与审计流水对同一 dispatch 的结果一致，可机械比对。
 4. 单测：`asked` + `decided(rejected)` → 断言时间线不含「通过」字样。
+
+## 修复记录
+
+已修（同上 commit）：`maybeResumeRunningAfterInteraction` 按 approved/rejected/answered 分流步骤文案；flushSettlements 按活记录重生成并输出审批结果分支；时间线与审计流水可机械对齐。回归：宿主 spec `BUG-099/106` 用例全绿。

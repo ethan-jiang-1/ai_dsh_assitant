@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 已修
 severity: P1
 opened: 2026-11-30
 ---
 
 # BUG-096：每回合 6 次写盘硬墙 + 专席无提权通道，多文件交付必然被从中间砍断，逼出跨席拼接
 
-> 严重级别：P1（重要）｜发现：2026-11-30｜状态：修复就绪 ｜ 审查：—（出口前填）｜ 去向：—（出口前填）
+> 严重级别：P1（重要）｜发现：2026-11-30｜状态：已修 ｜ 审查：agent — 纯核 overflow-allow 正反例 + 宿主 8 次写全落盘用例全绿；审计 overflow-allowed 3 条可查；turn 重置隐性缺陷一并修 ｜ 去向：none
 
 ## 症状
 
@@ -72,3 +72,7 @@ Write budget notice: 5/5 automatic persistent file writes used in this turn.
 2. 额度仍对敏感操作（删除、凭据路径、外发、系统路径）保持硬拒，且审计可查。
 3. 若仍触顶：专席能拿到明确、可执行的下一步（申请一次性额度或拆单），而不是「不能提权」。
 4. 回归测试覆盖：单 turn 8 次写 → 全部落盘；10 次写 → 第 9/10 次按既定策略处理且审计完整。
+
+## 修复记录
+
+已修（同上 commit）：budget 对 never 席位非敏感写触顶降级 overflow-allow + 审计 `write-budget-overflow-allowed`；敏感操作仍由硬护栏 ask-pre；交互席位保持真实询问；`ifc-hooks` turn 预算重置补齐「派单回传」与「schedule」两种唤醒源。回归：单 turn 8 次写全部放行落盘、第 9/10 次继续按降级策略放行并审计。

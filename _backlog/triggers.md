@@ -16,3 +16,4 @@
 |---|---|---|---|
 | 文档词数预算 | 维持精简主干；全仓逐文档词数门禁不做 | `docs/` 里**同一类腐化再出现** | [policy.md](../docs/policy.md) |
 | notes 树的深度 | 维持三层，不加第四层、不设集中索引 | 单一 `{lifecycle}/{class}` 目录超过约 15 篇，或一次体检里「找一条决定」要连读三篇以上（先查 note 粒度，再谈加层） | [2026-11-30-flat-note-tree-and-subdirectory-threshold.md](../notes/implemented/architecture/2026-11-30-flat-note-tree-and-subdirectory-threshold.md) |
+| 上游 glob 语义（`path`+含`/`组合静默返空；裸 `*` 全树匹配可撞 20MB） | 本仓绕行不补丁：workspace-discovery 技能约定 + persona 探测诚实条款；修法建议（path 给定时规范化 `**/<pattern>` 或根转相对）已登记上游 | 每次 `pnpm sync-dsh` 推进钉位后重跑 BUG-101/104 的 rg 最小复现（`rg --files --glob=...` 两式对照）；上游修好即退役技能绕行条款 | [BUG-101 归档卡](_archive/fixed_bugs/BUG-101-glob-path-plus-slashed-pattern-returns-empty.md) |

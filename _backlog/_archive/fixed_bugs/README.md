@@ -24,3 +24,17 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-092](BUG-092-seat-direct-open-double-click-race.md) | 幕僚室「1v1 直连」按钮缺少同步重入锁，双击并发发出两次 `/api/cabinet.seat-direct` | 2026-11-29 |
 | [BUG-093](BUG-093-ambient-dock-overflow-squeezes-stats-and-hides-counts.md) | Ambient Dock 长文本同现 + 右栏分栏挤扁原生统计条且隐藏多项 Inbox/记忆提案待办计数 | 2026-11-29 |
 | [BUG-094](BUG-094-cdp-journey-j1-composer-drift.md) | `pnpm cdp:journeys` J1 超时：探针 `submitComposerPrompt()` 单发假设撞上 Lexical 视图切换竞态，改为可验证重试循环（焦点核对 / 落字校验 / 按钮可用性 / 草稿释放）并翻 CI 为阻塞门 | 2026-11-30 |
+| [BUG-095](BUG-095-auto-rejected-approval-reported-as-pending.md) | 专席审批自动被拒（25–59ms）派单层仍广播「等待主人审批」，修复为 subagent 派单不升级等待态、decided 消费 outcome 分流文案 | 2026-11-30 |
+| [BUG-096](BUG-096-turn-write-budget-hard-wall-splits-deliverables.md) | 每回合 6 次写盘硬墙砍断多文件交付，修复为 never 席位非敏感写降级放行+审计，并补齐派单回传/schedule 唤醒的 turn 预算重置 | 2026-11-30 |
+| [BUG-097](BUG-097-lobby-no-unread-signal-for-matter-replies.md) | 客厅对专事回复零未读信号，修复为 lastReplyAt/lastSeenAt 模型 + 侧栏徽标 + dock 分流胶囊 + 点开即清零 + 待你回答 | 2026-11-30 |
+| [BUG-098](BUG-098-matter-done-status-means-turn-end-not-delivered.md) | done 语义是「本轮跑完」却渲染成已交付，修复为 turned/delivered 分离（delivered 须盘上真有交付文件） | 2026-11-30 |
+| [BUG-099](BUG-099-dispatch-timeline-says-approved-on-rejection.md) | 派单时间线把审批被拒写成「审批通过」，修复为按 outcome 分流步骤与结算文案 | 2026-11-30 |
+| [BUG-100](BUG-100-verify-deliverable-ignores-broken-relative-links.md) | verify_deliverable 对断链/标签错位/序号断档一律 OK，修复为三类四向一致性门禁（断链/错位 fail、断档 warn） | 2026-11-30 |
+| [BUG-101](BUG-101-glob-path-plus-slashed-pattern-returns-empty.md) | glob 同时给 path 与含 / pattern 静默返空，修复为 workspace-discovery 技能绕行约定 + persona 探测诚实条款 + triggers 上游反馈 | 2026-11-30 |
+| [BUG-102](BUG-102-cross-seat-stitched-deliverable-numbering-gaps.md) | 跨席拼接交付物编号断档与 README 标签错位，现存目录改标签+补记合并，长期由 verify 门禁与 work-delivery 约定拦截 | 2026-11-30 |
+| [BUG-103](BUG-103-matter-summary-first-line-fragment.md) | matter.summary 取首行碎句且每轮覆盖，修复为句末截断 + 结论词/交付路径覆盖门槛 + 交付句优先 | 2026-11-30 |
+| [BUG-104](BUG-104-glob-wildcard-whole-tree-raw-output-overflow.md) | glob 裸 * 在大树根触发 20MB 溢出且报错不指路，修复为技能写明全树匹配语义与替代写法（上游文案建议随 triggers 登记） | 2026-11-30 |
+| [BUG-105](BUG-105-internal-protocol-text-rendered-as-inject-rows.md) | 内部协议文本以 inject 行进用户流，修复为 kind 改可读中文（系统通知/派单回传）+ 正文与 summary 中文化 + 移除英文指令块 | 2026-11-30 |
+| [BUG-106](BUG-106-duplicate-wakeup-per-dispatch-approval-wait.md) | 同一派单连续等待态各自立即唤醒，修复为队列按 dispatchId 去重 + waitingNoticeSent 抑制 + 时间线同标签去重 | 2026-11-30 |
+| [BUG-107](BUG-107-matter-thread-has-no-identity-anchor.md) | 专事会话无身份锚点，修复为 hero 常驻 独立专事·标题·状态·交付物数（尚无交付）+ 回客厅入口 | 2026-11-30 |
+| [BUG-108](BUG-108-lobby-chief-attempts-product-gui-edit-from-desk.md) | 客厅主理人在 desk 连撞 13 次空 glob 后宣布改不了 GUI，修复为 persona 能力边界（不改产品源码、缺陷登记转交）+ 探测诚实条款 | 2026-11-30 |
