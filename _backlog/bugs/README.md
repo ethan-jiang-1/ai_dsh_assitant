@@ -6,7 +6,7 @@
 
 提交只改这个目录：新建 `BUG-<NNN>-<slug>.md`，并在下面的表加一行。号在本文件取，不和 [`../issues/`](../issues/README.md) 的推敲卡混。
 
-**下一个缺陷号**：已分配到 BUG-124，Next BUG ID = 125。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md) 和 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 一起算，取最大号加一。
+**下一个缺陷号**：已分配到 BUG-133，Next BUG ID = 134。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md) 和 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 一起算，取最大号加一。
 
 ## 修复通道与授权
 
@@ -47,4 +47,12 @@ frontmatter `status` 是当前阶段的唯一家；状态行镜像它（`状态�
 
 | Bug | 标题 | 严重级 | 发现 |
 |---|---|---|---|
-| （当前无活跃缺陷卡；已修归档见 [`_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md)） | — | — | — |
+| [BUG-125](BUG-125-stale-matters-never-rehydrated-on-boot-or-read.md) | 存量事项启动与读取时从不按交付物契约回检，历史草稿继续虚标「✓ 已交付」且待拍板聚合永不亮起 | P1 | 2026-12-01 |
+| [BUG-126](BUG-126-progress-tab-auto-scrolls-to-bottom.md) | 点开「进展与成果」页签时滚动容器自动贴底（`scrollTop = 2688px`），首屏直接藏掉「活跃专事总览」 | P1 | 2026-12-01 |
+| [BUG-127](BUG-127-memory-provenance-truncates-to-session-and-missing-css.md) | 「记忆与成果」来源会话被截成 `session-`，且 7 个新增 `dsha-*` 类缺 CSS 定义、记忆质询按钮默认 `opacity: 0` 隐身 | P1 | 2026-12-01 |
+| [BUG-128](BUG-128-sidebar-duplicate-routines-schedules-and-mixed-sessions.md) | 左栏导航并存「常规流程」与「自动化任务」、顶栏「私人助理」与「首 私人主理人」分叉，工作区混排四类会话致用户迷路 | P1 | 2026-12-01 |
+| [BUG-129](BUG-129-composer-depth-conflicts-with-native-low-and-dev-jargon.md) | 输入框「快答 / 深想」与原生模型栏「`Low`」脱节打架，且暴露「`工作区内修改`」「`Custom`」「`描述你想要构建的内容`」等开发者文案 | P1 | 2026-12-01 |
+| [BUG-130](BUG-130-blank-specialist-hero-broken-grid-double-period-and-new-chat-row.md) | 空白专席首屏呈 4 格残缺网格、残留「探索未至之境 预览版」与双重句号，刚懒启的专席左栏显示「新会话」 | P2 | 2026-12-01 |
+| [BUG-131](BUG-131-companion-tabs-occluded-by-composer-and-raw-markdown-leak.md) | 「进展与成果 / TA 记得的」底部被悬浮输入框遮挡正文，交接轨摘要泄漏截断 Markdown 表格与半截链接 | P2 | 2026-12-01 |
+| [BUG-132](BUG-132-diagnose-cabinet-misses-topic-originated-matters.md) | `pnpm diagnose --cabinet` 只追 `chief.currentSessionId` 单根，100% 漏检从「分话题 (`话`)」发起的全部专事并误报 `none (clean)` | P2 | 2026-12-01 |
+| [BUG-133](BUG-133-e2e-cdp-driver-async-eval-and-ux-walk-gaps.md) | 端到端 CDP 探针工具缺口：`cdp-driver.mjs` 异步 `evaluate` 静默返回 `{}` 且不抓网络错误，缺多页面交互巡检闭环 | P2 | 2026-12-01 |

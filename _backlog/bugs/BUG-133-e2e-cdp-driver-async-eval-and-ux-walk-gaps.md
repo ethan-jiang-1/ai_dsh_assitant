@@ -1,0 +1,38 @@
+---
+status: 排查中
+severity: P2
+opened: 2026-12-01
+---
+
+# BUG-133：端到端 CDP 探针工具缺口——`cdp-driver.mjs` 异步 `evaluate` 静默返回 `{}` 且不抓网络错误，缺多页面交互巡检闭环
+
+> 严重级别：P2（端到端验证工具链级）｜发现：2026-12-01（实际基于 `probes/cdp/` 做端到端巡检时触发）｜状态：排查中
+
+本次用本仓自有端到端工具（`probes/cdp/cdp-driver.mjs` + `pnpm shots`）做真实用户巡检时，暴露出工具链自身的两类缺口，解释了为什么历史多轮修完单测全绿、用户一上去点还是处处踩坑。
+
+## 现象与现场证据
+
+1. **`cdp-driver.mjs` 的 `evaluate()` 静默吞掉 Promise**：
+   - 在 `runtime/tmp/ux-e2e-walk/walk.mjs` 中调用 `browser.evaluate('(async () => { const r = await fetch("/api/cabinet.state"); return r.json(); })()')`，不报错但返回值恒为空对象 **`{}`**（日志：`[WALK] 01b-api-state: {}`）；
+   - 原因是 [cdp-driver.mjs:143](../../probes/cdp/cdp-driver.mjs#L143) 调用 `Runtime.evaluate` 时未传 `awaitPromise: true`，导致所有异步探针代码都静默拿回 Promise 壳。
+2. **`cdp-driver.mjs` 未捕获 HTTP 4xx/5xx 网络失败**：
+   - [cdp-driver.mjs:107-122](../../probes/cdp/cdp-driver.mjs#L107-L122) 只监听了 `Runtime.consoleAPICalled` 和 `Runtime.exceptionThrown`，没有启用 `Network` / `Log` 域记录 `/api/cabinet.*` 或静态资源失败。
+3. **缺覆盖核心路径的交互式端到端视觉/DOM 巡检脚本**：
+   - `pnpm shots`（[webui-shots.mjs](../../probes/cdp/webui-shots.mjs)）虽支持 `--dom` / `--scheme dark` / `--eval`，但默认只拍一张静态首屏图；全仓没有任何常驻探针会自动依次点开「进展与成果」「TA 记得的」「记忆与成果」「常规流程」「自动化任务」「我的幕僚」「专事」「右栏阅读器」「空白专席」并断言 `scrollTop === 0`、无未定义 `dsha-*` 类、无 `session-` 截断、无遮挡，导致 `BUG-125`～`BUG-131` 全部逃过自动化门禁。
+
+## 根因（读码确认）
+
+1. [cdp-driver.mjs:142-148](../../probes/cdp/cdp-driver.mjs#L142-L148)：`send('Runtime.evaluate', { expression, returnByValue: true })` 缺少 `awaitPromise: true`；
+2. [cdp-driver.mjs:107-140](../../probes/cdp/cdp-driver.mjs#L107-L140)：未调用 `Network.enable` / `Log.enable` 收集失败请求与浏览器日志；
+3. 现有 `probes/cdp/webui-frozen-journeys.mjs` 面向冻结回放断言功能点，缺少对真实运行态 WebUI 全部主面板的「以用户视角走一圈 + 截屏 + 布局/滚动/CSS 健康检查」探针入口。
+
+## 复现
+
+1. 使用 `probes/cdp/cdp-driver.mjs` 的 `launchCdpBrowser` 连接 `pnpm start` 启动的 URL，执行 `await browser.evaluate('Promise.resolve({ ok: 1 })')`；
+2. 实际返回 `{}` 而非 `{ ok: 1 }`；
+3. 运行 `pnpm shots <url>`，观察仅输出单张首屏截图，不覆盖伴随页签、一级面板、专席空窗与滚动位置检查。
+
+## 修复方案（候选，未选定）
+
+- **方案 A（修 `cdp-driver.mjs` + 补 `pnpm walk` / `probes/cdp/webui-ux-walk.mjs` 端到端巡检探针 + CSS 类覆写门禁）**：在 `cdp-driver.mjs` 中默认支持 `awaitPromise: true` 并增加 `failedRequests` 采集；在 `probes/cdp/` 沉淀一条可复用的多屏交互走查探针（输出全屏截图集 + 滚动/遮挡/截断/报错体检报告）；并在单测或静态门禁中校验 JSX 引用的 `dsha-*` 类都在 `theme.ts` 有定义。代价：需保持巡检脚本只读无副作用、遵循 `probes/` 边界（不碰 `vendor/dsh/`）。
+- **方案 B（仅修 `cdp-driver.mjs` 的 `awaitPromise` 与网络日志）**：先补齐底层驱动缺口，交互走查继续按需手写临时脚本放 `runtime/tmp/`。代价：后续每次发版/改 UI 仍易重复漏检 `scrollTop` 贴底、CSS 遗漏与视觉破版。

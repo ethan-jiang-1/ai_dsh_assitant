@@ -1,0 +1,35 @@
+---
+status: 排查中
+severity: P1
+opened: 2026-12-01
+---
+
+# BUG-126：点开「进展与成果」页签时滚动容器自动贴底（`scrollTop = 2688px`），首屏直接藏掉「活跃专事总览」
+
+> 严重级别：P1（核心导航交互级）｜发现：2026-12-01（端到端 CDP 实机点击与滚动盒实测）｜状态：排查中
+
+用户在客厅或任意专事窗口点击顶部 `进展与成果` 页签，期望第一眼看到最上面的「活跃专事总览」或「本专事状态 + 结案按钮」；但实际页面瞬间自动滚到 100% 最底部，首屏只露出一半交付卡片和空荡荡的「承诺待办与日程提醒」，把核心总览完全藏到视野之外。
+
+## 现象与现场证据
+
+1. 实机 CDP 点击客厅顶部 `进展与成果` 页签（`runtime/tmp/ux-e2e-walk/05-lobby-progress-tab.png` + `walk-pass2.mjs` step `23-lobby-progress-scroll`）：
+   - 切过去未做任何滚动，实测 DOM 滚动容器 `div.dWSDQq_scrollBody` 立即处于 **`scrollTop: 2688, scrollHeight: 3369, clientHeight: 681`**（恰好 `3369 - 681 = 2688`，100% 贴底）；
+   - 首屏完全看不到顶部的「活跃专事总览（7）」，用户以为「进展与成果」里只有最底部的「暂无待跟踪的承诺事项」。
+2. 实机 CDP 点击专事 `运营团队大型活动策划` 的 `进展与成果`（`21b-matter-ops-progress.png` + step `21b-matter-ops-progress`）：
+   - 实测 `div.dWSDQq_scrollBody` 同样处于 **`scrollTop: 188, scrollHeight: 869, clientHeight: 681`**（`869 - 681 = 188`，100% 贴底），顶部的专事标题与「✓ 结案沉淀并归档」按钮直接被卷出视野上方。
+
+## 根因（读码确认）
+
+1. DSH 原生会话视口把聊天流与 `conversation.view` 伴随页签装在同一类 `.scrollBody` 容器下，且对话页签带有默认贴底/保留 `scrollTop` 的行为；
+2. [session-views.ts:25-60](../../packages/dsh-smart-assistant/src/client/session-views.ts#L25-L60)（`CabinetProgressView`）与 `CabinetMemoryView` 挂载时没有把自身包裹在独立的 `height: 100%; overflow-y: auto` 滚动容器中，也没有在 `useEffect` 里将最近可滚动祖先（或自身根元素）的 `scrollTop` 重置为 `0`。
+
+## 复现
+
+1. 启动 `pnpm start` 并打开有数条对话历史的客厅（或任意已有交接轨的专事会话）；
+2. 点击会话顶栏 `进展与成果` 页签；
+3. 观察滚动条位置与首屏内容：页面直接停在最底部，必须手动向上滚 2000+ px 才能看到「活跃专事总览」。
+
+## 修复方案（候选，未选定）
+
+- **方案 A（伴随视图自带顶对齐滚动盒 + 挂载回顶）**：在 `CabinetProgressView` / `CabinetMemoryView` 的根元素上通过 `ref` 在挂载与 `sessionId` 切换时寻找最近可滚父容器并重置 `scrollTop = 0`（同时用 `requestAnimationFrame` 覆盖宿主首帧贴底）。代价：需避免干扰用户在视图内的手动滚动（仅在初次挂载与 `sessionId` 变更时触发一次）。
+- **方案 B（在 `.dsha-view-wrap` 外层接管独立滚动容器）**：让伴随视图占满可视高度自行 `overflow-y: auto`，脱离宿主 `.scrollBody` 的滚动位置继承。代价：需核实 DSH 原生 `conversation.view` 外层 flex 高度约束在 Light/Dark 与窄分栏下不会出现双滚动条。
