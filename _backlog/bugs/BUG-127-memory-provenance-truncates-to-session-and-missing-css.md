@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 修复落地
 severity: P1
 opened: 2026-12-01
 ---
 
 # BUG-127：「记忆与成果」来源会话被截成 `session-`，且 7 个新增 `dsha-*` 类缺 CSS 定义、记忆质询按钮默认 `opacity: 0` 隐身
 
-> 严重级别：P1（记忆溯源与界面可用性级）｜发现：2026-12-01（端到端截图 + CSS 全量核查）｜状态：修复就绪
+> 严重级别：P1（记忆溯源与界面可用性级）｜发现：2026-12-01（端到端截图 + CSS 全量核查）｜状态：修复落地
 
 在「记忆与成果」面板里，刚刚为 BUG-112 补上的来源会话显示成了毫无意义的 **`来源会话 session-`**；同时每条记忆的「改 / 别记 / 为什么记这个」按钮在非悬停状态下全部隐形（`opacity: 0`），且 BUG-110/112 新引入的 7 个 `dsha-*` 布局类在 `theme.ts` 中完全没有对应的 CSS 规则。
 
@@ -45,3 +45,9 @@ opened: 2026-12-01
 3. `theme.ts` 补齐 `dsha-mem-prov`、`dsha-dock-rows`、`dsha-dock-row`、`dsha-pending-block`、`dsha-pending-row`、`dsha-pending-label`、`dsha-pending-input` 七类规则；`pnpm walk` 实跑另外查出 `dsha-adv-details`（`cabinet-panel.ts:193`）同样零定义，一并补齐——界面渲染出的每个 `dsha-*` 类都能在已安装样式表命中。
 4. 顶部「记住一条偏好」「搜索记忆、待办或交付」输入框 placeholder 有显式颜色 token，浅色背景下可读（实机截图判定）。
 5. 测试：`tests/client/` 挂载记忆面板与 Ambient Dock，断言 1–3；样式覆盖用「渲染出的 `dsha-*` 类 ⊆ 样式表类集合」断言，替代一次性类名清单。
+
+## 验收证据
+
+- 代码：`memory-hub-panel.ts` 以「席位名 → 专事标题 → 去 `session-` 前缀的 8 位短码」解析来源；四动作容器 `.dsha-mem-act` 改为常显 `opacity:.72`、hover/focus 恢复 1，行内铅笔拆到独立的 `.dsha-mem-pencil` 保留悬停语义；`theme.ts` 补齐 9 个缺定义类（含 `pnpm walk` 查出的 `dsha-adv-details` 与测试查出的 `dsha-input-wrap`）并给 placeholder 显式颜色。
+- 单测：`tests/client/companion-and-provenance.spec.ts` 断言 `来源会话 9ccde8f7` / `来源会话 私人主理人`、不再出现 `来源会话 session-`，并做「渲染出的 `dsha-*` 类 ⊆ 已安装样式表类集合」覆盖断言（不再维护一次性清单）。
+- 实机：`pnpm walk` 记忆与成果屏 `dsha-classes-defined: used 36 / missing []`、`no-truncated-session-id` 绿（修前 missing `dsha-mem-prov`、文本含 `来源会话 session-`）。

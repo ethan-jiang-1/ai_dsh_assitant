@@ -1,0 +1,200 @@
+// @vitest-environment happy-dom
+/**
+ * BUG-126/127/131 regressions on the browser-facing surface:
+ * - the companion tabs open at their own top instead of inheriting the chat scroller (126);
+ * - memory provenance names a session a human can recognise, the four actions are not invisible
+ *   by default, and every rendered `dsha-*` class resolves to a rule in the installed theme (127);
+ * - the handoff rail never shows raw table pipes or a half-cut link (131).
+ *
+ * These mount the real slot components. CSS is asserted against the style element the theme
+ * actually installs, not against a copied string, so a renamed class fails here.
+ */
+import * as React from 'react'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, describe, expect, it } from 'vitest'
+import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/api'
+import type { ClientContext } from '../../packages/dsh-smart-assistant/src/client/chrome/contracts'
+import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
+import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
+import { createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
+import { cleanPreview, createProgressView } from '../../packages/dsh-smart-assistant/src/client/session-views'
+
+bindClientRequire((spec: string) => {
+  if (spec === 'react') return React
+  throw new Error(`unexpected require(${spec})`)
+})
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const containers: HTMLElement[] = []
+afterEach(() => {
+  while (containers.length > 0) containers.pop()!.remove()
+})
+
+const SEAT = {
+  id: 'chief', displayName: '私人主理人', roleSummary: '统筹客厅', preset: 'cabinet-general' as const,
+  clearance: 'confidential' as const, canDispatch: true, canConsult: ['research'], authorizedDirs: [], skills: [],
+  badge: '首', color: '#0f766e', currentSessionId: 'session-e58e2c48-6ed4-4f1f-ae57-f686bd5a89c2',
+}
+const RESEARCH = {
+  id: 'research', displayName: '调研与情报官', roleSummary: '公网情报与证据包。', preset: 'cabinet-external' as const,
+  clearance: 'internal' as const, canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '研', color: '#1d4ed8',
+}
+
+const USER_MEMORY = '# 我的画像\n- 研发团队定位：只做平台\n- 预算口径：按季度复核\n'
+const PROPOSALS = [
+  {
+    id: 'prop-1', targetFile: 'USER.md' as const, bullet: '预算口径：按季度复核', origin: 'user-explicit' as const,
+    untrustedContext: false, status: 'applied' as const, createdAt: '2026-12-01T08:00:00.000Z',
+    sessionId: 'session-9ccde8f7-0e42-422b-a9a5-f32ea188b596',
+  },
+  {
+    id: 'prop-2', targetFile: 'USER.md' as const, bullet: '研发团队定位：只做平台', origin: 'reflection' as const,
+    untrustedContext: false, status: 'applied' as const, createdAt: '2026-12-01T08:00:00.000Z',
+    sessionId: SEAT.currentSessionId,
+  },
+]
+
+function makeStore(): CabinetClientStore {
+  const payload = {
+    ok: true, dataDir: '/tmp/cabinet', deskDir: '/tmp/cabinet/desk',
+    manifest: { schemaVersion: 1 as const, revision: 2, deskDir: '/tmp/cabinet/desk', seats: [SEAT, RESEARCH] },
+    conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, seatBlankById: {},
+    matters: [], recentDispatches: [{
+      dispatchId: 'dsp-1', fromSeatId: 'chief', fromSessionId: SEAT.currentSessionId, toSeatId: 'research',
+      toSessionId: 'session-child-1', toDisplayName: '调研与情报官', toPreset: 'cabinet-external',
+      title: '核验赞助方案', status: 'done', executionMode: 'subagent',
+      replyPreview: '六份文件的核心要点\n\n| 文件 | 核心 |\n|---|---|\n| [01 一页活动总案](deliverabl',
+      createdAt: '2026-12-01T08:00:00.000Z', updatedAt: '2026-12-01T09:00:00.000Z',
+    }],
+    memoryProposalHistory: PROPOSALS, memoryProposals: [], inboxArrivals: [], routines: [],
+    turnIntentBySession: {}, activeDispatches: [],
+  }
+  const fetchFn: FetchLike = async input => {
+    if (input.startsWith('api/cabinet.state')) return Response.json(payload)
+    if (input.startsWith('api/cabinet.file')) {
+      const key = new URL(input, 'http://localhost').searchParams.get('key') ?? ''
+      return Response.json({ ok: true, key, content: key === 'USER.md' ? USER_MEMORY : '' })
+    }
+    return Response.json({ ok: false, error: 'not found' }, { status: 404 })
+  }
+  return new CabinetClientStore(fetchFn)
+}
+
+function makeCtx(): ClientContext {
+  return { root: {}, effect: install => install(), slots: { inject: (_name, contribute) => contribute(), register: () => () => {} }, uiWorkspace: { openSession: () => {} } }
+}
+
+async function mount(element: React.ReactElement, host?: HTMLElement) {
+  const el = document.createElement('div')
+  ;(host ?? document.body).appendChild(el)
+  if (host === undefined) containers.push(el)
+  const root = createRoot(el)
+  await act(async () => { root.render(element); await Promise.resolve(); await Promise.resolve() })
+  return { el, root, unmount: () => { act(() => { root.unmount() }) } }
+}
+
+describe('BUG-131 handoff preview', () => {
+  it('strips table separators, cell pipes and a link the 240-char cut left half-written', () => {
+    const cleaned = cleanPreview('六份文件的核心要点\n\n| 文件 | 核心（2–3 行） |\n|---|---|\n| [01 一页活动总案](deliverabl')
+    expect(cleaned).not.toContain('|')
+    expect(cleaned).not.toContain('](')
+    expect(cleaned).toContain('01 一页活动总案')
+    // Complete links keep their label; markup noise goes; long text ends on an ellipsis.
+    expect(cleanPreview('见 [方案 A](desk/x.md) **要点**')).toBe('见 方案 A 要点')
+    expect(cleanPreview('x'.repeat(400)).endsWith('…')).toBe(true)
+  })
+
+  it('renders the rail without raw table pipes or a truncated link', async () => {
+    const store = makeStore()
+    await store.refresh()
+    const View = createProgressView(makeCtx(), store)
+    const m = await mount(React.createElement(View, { sessionId: SEAT.currentSessionId }))
+    const rail = m.el.querySelector('[data-testid="dsha-handoff-rail"]')?.textContent ?? ''
+    expect(rail).toContain('核验赞助方案')
+    expect(rail).not.toContain('|---')
+    expect(rail).not.toContain('](deliverabl')
+    m.unmount()
+  })
+})
+
+describe('BUG-126 companion tab scroll anchor', () => {
+  it('resets the inherited scroller on mount and session switch, then leaves the user alone', async () => {
+    const store = makeStore()
+    await store.refresh()
+    const View = createProgressView(makeCtx(), store)
+
+    const host = document.createElement('div')
+    host.style.overflowY = 'auto'
+    document.body.appendChild(host)
+    containers.push(host)
+    let scrollTop = 2688
+    const writes: number[] = []
+    Object.defineProperty(host, 'scrollTop', {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => { scrollTop = value; writes.push(value) },
+    })
+
+    const el = document.createElement('div')
+    host.appendChild(el)
+    const root = createRoot(el)
+    await act(async () => { root.render(React.createElement(View, { sessionId: SEAT.currentSessionId })); await Promise.resolve() })
+    expect(scrollTop).toBe(0)
+
+    // Let the one follow-up animation frame settle before simulating a deliberate user scroll.
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 40)) })
+    scrollTop = 900
+    await act(async () => { root.render(React.createElement(View, { sessionId: SEAT.currentSessionId })); await Promise.resolve() })
+    expect(scrollTop).toBe(900)
+
+    // A different session is a different view: it starts at its own top again.
+    await act(async () => { root.render(React.createElement(View, { sessionId: 'session-other-1' })); await Promise.resolve() })
+    expect(scrollTop).toBe(0)
+    expect(writes.length).toBeGreaterThanOrEqual(2)
+    act(() => { root.unmount() })
+  })
+})
+
+describe('BUG-127 memory provenance and CSS coverage', () => {
+  it('names the source session instead of the bare `session-` prefix, and keeps actions visible', async () => {
+    let disposeTheme: (() => void) | undefined
+    installThemeVars({ effect: run => { disposeTheme = run() } })
+    const styleText = document.getElementById('dsha-theme-vars')?.textContent ?? ''
+
+    const store = makeStore()
+    await store.refresh()
+    const Panel = createMemoryHubPanel(makeCtx(), store)
+    const m = await mount(React.createElement(Panel))
+
+    const text = m.el.textContent ?? ''
+    expect(text).toContain('来源会话 9ccde8f7')
+    expect(text).toContain('来源会话 私人主理人')
+    expect(text).not.toContain('来源会话 session-')
+
+    // The four actions live in the always-on container; only the inline pencil stays hover-gated.
+    expect(m.el.querySelector('.dsha-mem-act')).not.toBeNull()
+    expect(m.el.querySelector('.dsha-mem-pencil')).not.toBeNull()
+    expect(styleText).toContain('.dsha-mem-act{display:inline-flex')
+    expect(styleText).not.toContain('.dsha-mem-act{opacity:0')
+    expect(styleText).toContain('.dsha-mem-item:hover .dsha-mem-pencil')
+
+    // Every class the panel renders has a rule in the stylesheet the theme installed.
+    const defined = new Set([...styleText.matchAll(/\.(dsha-[\w-]+)/g)].map(match => match[1]))
+    const used = new Set<string>()
+    for (const node of m.el.querySelectorAll('[class]')) for (const name of node.classList) if (name.startsWith('dsha-')) used.add(name)
+    expect(used.size).toBeGreaterThan(0)
+    expect([...used].filter(name => !defined.has(name))).toEqual([])
+
+    // The classes BUG-127 named are covered, including the one `pnpm walk` caught later.
+    for (const name of ['dsha-mem-prov', 'dsha-dock-rows', 'dsha-dock-row', 'dsha-pending-block', 'dsha-pending-row', 'dsha-pending-label', 'dsha-pending-input', 'dsha-adv-details']) {
+      expect(defined.has(name), name).toBe(true)
+    }
+    // Narrow panes collapse the deliverable grid by container width, not viewport width.
+    expect(styleText).toContain('.dsha-view-wrap,.dsha-page-content{container-type:inline-size;}')
+    expect(styleText).toContain('@container (max-width:900px){.dsha-file-grid{grid-template-columns:minmax(0,1fr);}}')
+    m.unmount()
+    disposeTheme?.()
+  })
+})

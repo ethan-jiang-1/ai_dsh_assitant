@@ -359,6 +359,15 @@ try {
   const openedReader = await clickAndWait(clickTestIdPrefix('dsha-view-deliv-'))
   if (openedReader !== null && typeof openedReader === 'object' && openedReader.ok === true) {
     await check(reader, 'dsha-classes-defined', classesProbe)
+    await check(reader, 'deliverable-titles-not-clipped', `(() => {
+      const grid = document.querySelector('.dsha-file-grid')
+      if (grid === null) return { ok: true, note: 'no deliverable grid on this screen' }
+      const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length
+      const clipped = [...grid.querySelectorAll('.dsha-file-name')]
+        .filter(el => el.scrollWidth > el.clientWidth + 1)
+        .map(el => (el.textContent || '').slice(0, 40))
+      return { ok: clipped.length === 0 && cols >= 1, cols, width: Math.round(grid.getBoundingClientRect().width), clipped: clipped.slice(0, 4) }
+    })()`)
     await shot(reader, 'right-reader')
   }
   closeStep(reader)

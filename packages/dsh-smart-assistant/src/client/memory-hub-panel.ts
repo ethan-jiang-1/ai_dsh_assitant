@@ -59,6 +59,17 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       setArmedConflictId(undefined); run(store.resolveConflict(c.id, 'accept_proposed'), tr('已采纳新规矩', 'Accepted new rule', lang))
     }
 
+    // BUG-127: `sid.slice(0, 8)` on a DSH id always yields the literal `session-`; resolve the
+    // owning seat/matter title first and fall back to the UUID stem, never to the prefix.
+    const sessionRef = (sid: string): string => {
+      const seat = state.manifest.seats.find(s => s.currentSessionId === sid)
+      if (seat !== undefined) return seat.displayName
+      const matter = (state.matters ?? []).find(m => m.sessionId === sid)
+      if (matter !== undefined) return matter.title
+      const bare = sid.startsWith('session-') ? sid.slice('session-'.length) : sid
+      return bare.slice(0, 8)
+    }
+
     const primary = findPrimarySeat(state), arrivals = state.inboxArrivals ?? [], schedules = flattenSchedules(state)
     const history = state.memoryProposalHistory ?? []
     const pendingConflicts = state.conflicts.filter(c => c.status === 'pending'), pendingProposals = (state.memoryProposals ?? []).filter(p => p.status === 'pending')
@@ -99,13 +110,13 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                 return ce('li', { key: String(item.lineIndex), className: 'dsha-mem-item', style: { flexDirection: 'column', alignItems: 'stretch', gap: '4px' } },
                   ce('div', { className: 'dsha-cab-row', style: { gap: '8px', alignItems: 'flex-start' } },
                     isInline ? ce('div', { style: { flex: 1, minWidth: 0 } }, NInlineEditor({ value: inlineEdit.value, label: title, onChange: v => setInlineEdit({ ...inlineEdit, value: v }), onSave: saveInlineLine, onCancel: () => setInlineEdit(undefined) })) : ce('span', { style: { flex: 1, minWidth: 0 } }, ...renderInlineBold(item.text)),
-                    !isInline ? ce('span', { className: 'dsha-mem-act' }, NButton({ variant: 'ghost', size: 'sm', 'aria-label': tr('行内编辑', 'Edit item', lang), title: tr('点击原地修改', 'Edit inline', lang), onClick: () => setInlineEdit({ key, lineIndex: item.lineIndex, value: item.text }), children: NIcon('Edit', 13) })) : null),
+                    !isInline ? ce('span', { className: 'dsha-mem-pencil' }, NButton({ variant: 'ghost', size: 'sm', 'aria-label': tr('行内编辑', 'Edit item', lang), title: tr('点击原地修改', 'Edit inline', lang), onClick: () => setInlineEdit({ key, lineIndex: item.lineIndex, value: item.text }), children: NIcon('Edit', 13) })) : null),
                   ce('div', { className: 'dsha-mem-prov', 'data-testid': `${testId}-prov-${String(item.lineIndex)}` },
                     NTag({ tone: proposal === undefined ? 'quiet' : proposal.origin === 'user-explicit' ? 'success' : 'warning', children: originLabel }),
                     proposal?.scope !== undefined ? NTag({ tone: 'quiet', children: tr(`作用域 ${proposal.scope}`, `Scope ${proposal.scope}`, lang) }) : null,
                     proposal?.confidence !== undefined ? NTag({ tone: 'quiet', children: tr(`置信 ${String(Math.round(proposal.confidence * 100))}%`, `Confidence ${String(Math.round(proposal.confidence * 100))}%`, lang) }) : null,
                     proposal?.reviewTrigger !== undefined ? NTag({ tone: 'quiet', children: tr(`复审 ${proposal.reviewTrigger}`, `Review ${proposal.reviewTrigger}`, lang) }) : null,
-                    proposal !== undefined ? ce('span', { className: 'dsha-view-muted' }, tr(`来源会话 ${proposal.sessionId.slice(0, 8)}`, `From ${proposal.sessionId.slice(0, 8)}`, lang)) : ce('span', { className: 'dsha-view-muted' }, tr('（手动编辑或内建模板）', '(manual edit or built-in)', lang)),
+                    proposal !== undefined ? ce('span', { className: 'dsha-view-muted' }, tr(`来源会话 ${sessionRef(proposal.sessionId)}`, `From ${sessionRef(proposal.sessionId)}`, lang)) : ce('span', { className: 'dsha-view-muted' }, tr('（手动编辑或内建模板）', '(manual edit or built-in)', lang)),
                     ce('span', { className: 'dsha-mem-act', style: { marginLeft: 'auto' } },
                       proposal !== undefined && proposal.status === 'pending'
                         ? NButton({ variant: 'primary', size: 'sm', disabled: busy, 'data-testid': `${testId}-accept-${String(item.lineIndex)}`, onClick: () => run(store.resolveMemoryProposal(proposal.id, 'confirm'), tr('已确认记住', 'Confirmed', lang)), children: tr('对', 'Accept', lang) })

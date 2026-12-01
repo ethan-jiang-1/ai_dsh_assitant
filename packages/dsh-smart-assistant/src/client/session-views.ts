@@ -20,11 +20,56 @@ function plainBoundarySummary(seat: SeatSpec, lang: 'zh' | 'en'): string {
   return tr('综合协调档：可维护长期记忆与日程，并按需单跳请托后台隔离专席并行处理重活。', 'General coordination tier: manages long-term memory and schedules, and delegates heavy work single-hop to isolated specialists.', lang)
 }
 
-const cleanPreview = (raw: string): string => raw.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*`#]+/g, '').replace(/\s+/g, ' ').trim()
+/**
+ * BUG-131: the handoff rail stores a raw Markdown slice, and a 240-char cut can land mid-link.
+ * Strip fences, links (complete OR truncated), table separator rows and cell pipes before the
+ * preview reaches the rail, then end on an ellipsis instead of a half sentence.
+ */
+export const cleanPreview = (raw: string): string => {
+  const flat = raw
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/\[([^\]]*)\]\([^)]*\)?/g, '$1')
+    .replace(/^\s*\|?[\s:|-]{3,}\|?\s*$/gm, ' ')
+    .replace(/[|*`#>]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return flat.length > 180 ? `${flat.slice(0, 180).replace(/[\s,，、;；:：.。]+$/u, '')}…` : flat
+}
+
+/**
+ * BUG-126: the host keeps ONE scroll container for the chat tab and every companion tab, so a
+ * newly mounted companion view inherits the chat's scrollTop (measured 100% at the bottom). Reset
+ * the nearest scrollable ancestor on mount and on session switch only — never on a plain
+ * re-render, or a user's own scroll would be yanked back every time a poll lands.
+ */
+function useCompanionTopAnchor(sessionId?: string): { readonly ref: (node: HTMLElement | null) => void } {
+  const { useEffect, useRef } = reactSurface()
+  const nodeRef = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    const node = nodeRef.current
+    if (node === null) return undefined
+    const toTop = (): void => {
+      if (typeof getComputedStyle !== 'function') return
+      let el: HTMLElement | null = node
+      while (el !== null) {
+        const overflow = getComputedStyle(el).overflowY
+        if (overflow === 'auto' || overflow === 'scroll') { el.scrollTop = 0; return }
+        el = el.parentElement
+      }
+    }
+    toTop()
+    // The host commits its own「scroll to bottom」in the first frame after the tab swap; a single
+    // follow-up reset covers that frame without fighting later user scrolling.
+    const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(toTop) : undefined
+    return () => { if (raf !== undefined && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf) }
+  }, [sessionId])
+  return { ref: (node) => { nodeRef.current = node } }
+}
 
 export function createProgressView(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> {
   return function CabinetProgressView({ sessionId }) {
     const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store)
+    const topAnchor = useCompanionTopAnchor(sessionId)
     const [commitments, setCommitments] = useState('')
     const [busy, setBusy] = useState(false)
     const [err, setErr] = useState<string | undefined>()
@@ -56,7 +101,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
       run(store.answerMatterPendingItems({ matterId, ...(itemId !== undefined ? { itemId } : {}), ...(answer !== '' ? { answer } : {}) }))
     }
 
-    return ce('div', { className: 'dsha-view-wrap', 'data-testid': 'dsha-view-progress' },
+    return ce('div', { className: 'dsha-view-wrap', ref: topAnchor.ref, 'data-testid': 'dsha-view-progress' },
       err ? ce('div', { className: 'dsha-cab-notice err' }, err) : null,
       currentMatter !== undefined ? (() => {
         const mv = matterView(currentMatter, lang)
@@ -142,6 +187,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
 export function createMemoryView(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> {
   return function CabinetMemoryView({ sessionId }) {
     const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store)
+    const topAnchor = useCompanionTopAnchor(sessionId)
     const [files, setFiles] = useState<Readonly<Record<string, string>>>({})
     const [busy, setBusy] = useState(false)
     const [notice, setNotice] = useState<string | undefined>()
@@ -174,7 +220,7 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
 
     const pendingConflicts = state.conflicts.filter(c => c.status === 'pending')
     const pendingProposals = (state.memoryProposals ?? []).filter(p => p.status === 'pending')
-    return ce('div', { className: 'dsha-view-wrap', 'data-testid': 'dsha-view-memory' },
+    return ce('div', { className: 'dsha-view-wrap', ref: topAnchor.ref, 'data-testid': 'dsha-view-memory' },
       notice ? ce('div', { className: 'dsha-cab-notice ok', 'data-testid': 'dsha-view-memory-notice' }, notice) : null,
       isPrimary && pendingConflicts.length > 0 ? ce('div', { className: 'dsha-cab-card', 'data-testid': 'dsha-view-conflicts' },
         ce('strong', undefined, tr(`⚖️ 待你裁决的记忆冲突（${String(pendingConflicts.length)}）`, `⚖️ Memory Conflicts (${String(pendingConflicts.length)})`, lang)),
