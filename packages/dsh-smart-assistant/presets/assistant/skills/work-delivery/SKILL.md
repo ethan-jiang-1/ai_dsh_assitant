@@ -48,9 +48,12 @@ someone finds it and checks it.
 ## Verify and declare the files with present
 
 Run `verify_deliverable` on the bundle before reporting ready so arithmetic totals, citation paths,
-and standing placeholders are checked deterministically. Then call `present` with the key files
-after they exist and are final for this turn. A file the principal cannot open from the
-conversation is not delivered.
+and standing placeholders are checked deterministically. Declare each load-bearing number twice:
+print it in the document, and pass it in `figures` with a `script` the host can recompute — the
+arithmetic that produces it (`360+120+90`) or a script shipped in the bundle (`calc.py`). Prose is
+not a script, and a declared figure the document never prints is refused. Then call `present` with
+the key files after they exist and are final for this turn. A file the principal cannot open from
+the conversation is not delivered.
 
 ## Keep the notebook out of the shelf
 

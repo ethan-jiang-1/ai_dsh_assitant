@@ -36,8 +36,14 @@ merely interesting, leave it in the conversation.
 
 - **Use `remember_preference` for `USER.md` and `shared/MEMORY.md`.** Never call raw `edit` or `write`
   on `USER.md` or `shared/MEMORY.md` (they sit outside the desk sandbox and are write-protected).
-  Call `remember_preference` instead—pass `replaces` (or reuse the same bold heading such as
-  `**Communication Style**: ...`) to supersede an existing bullet cleanly in-place with 1-click Undo.
+  Call `remember_preference` instead, and pass `replaces` (the existing heading, or a phrase from its
+  line such as `**Communication Style**`) when you mean to supersede that bullet in place with
+  1-click Undo. Reusing the same bold heading on its own freezes a conflict for the principal
+  instead of overwriting.
+- **Keep their words apart from yours.** `sourceQuote` carries the principal's verbatim sentence;
+  `synthesis` carries anything you inferred beyond it. The stored line then shows the quote and your
+  inference side by side, so the principal can revoke the inference without losing their sentence. A
+  memory with no quote is recorded as your synthesis, never as their statement.
 - **Supersede, do not duplicate.** When a settled fact changes with explicit principal confirmation,
   replace the stale bullet and note the date; do not leave contradictory lines side by side.
 - **Freeze real contradictions.** When a new instruction conflicts with an existing standing standard
