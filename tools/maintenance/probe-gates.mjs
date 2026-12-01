@@ -30,19 +30,46 @@
  * Style: checks/README.md —— 纯 ESM，Node 内置，注释写"为什么"。
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
 import { repoRoot, tmpDir } from '../dev/tmp.mjs'
 
 const VERBOSE = process.argv.includes('--verbose')
+
+/**
+ * 把工作树覆盖到克隆上。
+ *
+ * `git clone --local` 只取已提交的 HEAD。正在改、还没提交的文件在克隆里根本不存在，探针就会对着
+ * 旧代码报"没抓住"——本工具第一版正是这么骗过自己的。覆盖清单取
+ * `git ls-files --cached --others --exclude-standard`（已跟踪 + 未跟踪且未被忽略），
+ * 克隆因此等于当前工作树的真实样子，边改边验才成立。
+ */
+function overlayWorktree(dir) {
+  const listed = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  })
+    .split('\n')
+    .filter(Boolean)
+  let copied = 0
+  for (const rel of listed) {
+    const source = join(repoRoot, rel)
+    if (!existsSync(source) || !statSync(source).isFile()) continue
+    const target = join(dir, rel)
+    mkdirSync(dirname(target), { recursive: true })
+    copyFileSync(source, target)
+    copied += 1
+  }
+  return copied
+}
 
 /** 克隆 + 跑一次的容器；与探针内容无关的机械部分都收在这里。 */
 function prepareClone(root) {
   const dir = join(root, 'repo')
   rmSync(dir, { recursive: true, force: true })
   execFileSync('git', ['clone', '--quiet', '--local', '--shared', repoRoot, dir], { stdio: 'pipe' })
-  return dir
+  return { dir, overlaid: overlayWorktree(dir) }
 }
 
 /** 跑一次真入口，返回原始输出（失败也算正常路径，不抛）。 */
@@ -111,10 +138,21 @@ const PROBES = [
   {
     id: 'gate-14-回链（去斜杠）',
     gate: 14,
-    expect: 'miss', // BUG-119：判据是子串包含，少个斜杠就穿透
+    expect: 'catch', // BUG-119 已修：判据改为解析后的路径落点，而非字面包含
     marker: '__probe14b.md',
     inject: dir => {
       writeFileSync(join(dir, 'docs/__probe14b.md'), '# probe\n\n[a](../_backlog)\n')
+    },
+  },
+  {
+    id: 'gate-15-索引幽灵行',
+    gate: 15,
+    expect: 'catch', // BUG-124 已修：索引 → 磁盘 的反向检查
+    marker: '261201-ghost.md',
+    inject: dir => {
+      const target = join(dir, '_backlog/issues/README.md')
+      const text = readFileSync(target, 'utf8')
+      writeFileSync(target, text.replace('|---|---|---|\n', '|---|---|---|\n| [261201-ghost](261201-ghost.md) | 推敲中 | 幽灵 |\n'))
     },
   },
   {
@@ -142,20 +180,26 @@ const PROBES = [
 function main() {
   const root = tmpDir('gate-probes')
   let dir
+  let overlaid = 0
   try {
-    dir = prepareClone(root)
+    ;({ dir, overlaid } = prepareClone(root))
   } catch (error) {
     console.error(`克隆失败，无法做反向对照：${error.message}`)
     return 2
   }
 
   const baseline = gateStates(runGates(dir))
-  console.log(`基线（HEAD）：${[...baseline.values()].filter(s => s === 'FAIL').length} 道门本来就红（克隆缺 gitignored 产物，属预期）\n`)
+  console.log(
+    `基线（工作树快照，覆盖 ${overlaid} 个文件）：${[...baseline.values()].filter(s => s === 'FAIL').length} 道门本来就红（克隆缺 gitignored 产物，属预期）\n`,
+  )
 
   const rows = []
   for (const probe of PROBES) {
+    // 复位顺序不能换：checkout 把跟踪文件退回 HEAD；clean 扫掉落单文件；
+    // 再 overlay 一次把工作树盖回去——否则第二个探针开始就对着 HEAD 跑，overlay 白做。
     execFileSync('git', ['-C', dir, 'checkout', '--', '.'], { stdio: 'pipe' })
     execFileSync('git', ['-C', dir, 'clean', '-fdq'], { stdio: 'pipe' })
+    overlayWorktree(dir)
     probe.inject(dir)
 
     const output = runGates(dir)

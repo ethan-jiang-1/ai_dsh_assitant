@@ -285,7 +285,7 @@ check('gate 13: docs relative links & backticked repo paths exist', () => {
 })
 
 check('gate 14: docs/ never links back into _backlog/', () =>
-  docsBacklogLinkProblems(walk(join(repoRoot, 'docs'), ['.md']).map(file => ({ file, where: relative(repoRoot, file) }))))
+  docsBacklogLinkProblems({ repoRoot, docsFiles: walk(join(repoRoot, 'docs'), ['.md']).map(file => ({ file, where: relative(repoRoot, file) })) }))
 
 check('gate 15: _backlog/ active issues & research indexes match disk', () =>
   backlogConsistencyProblems(join(repoRoot, '_backlog')))

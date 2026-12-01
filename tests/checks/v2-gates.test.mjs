@@ -397,7 +397,11 @@ describe('V2 Group C–D gates (9–16): safety, self-containment & docs', () =>
     })
     expect(linkProblems.some(p => p.includes('broken relative link'))).toBe(true)
     expect(linkProblems.some(p => p.includes('docs/missing-file.md'))).toBe(true)
-    expect(docsBacklogLinkProblems([{ file: docFile, where: 'docs/x.md' }])).toHaveLength(1)
+    expect(docsBacklogLinkProblems({ repoRoot: root, docsFiles: [{ file: docFile, where: 'docs/x.md' }] })).toHaveLength(1)
+    // BUG-119: the directory link without a trailing slash is the same violation.
+    const dirDoc = join(docsDir, 'dir.md')
+    writeFileSync(dirDoc, 'Back to [explore](../_backlog) without a slash\n', 'utf8')
+    expect(docsBacklogLinkProblems({ repoRoot: root, docsFiles: [{ file: dirDoc, where: 'docs/dir.md' }] })).toHaveLength(1)
 
     // Gate 15: _backlog issues & research index consistency
     const backlogDir = join(root, '_backlog')

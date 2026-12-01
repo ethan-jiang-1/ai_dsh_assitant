@@ -48,9 +48,7 @@ frontmatter `status` 是当前阶段的唯一家；状态行镜像它（`状态�
 | Bug | 标题 | 严重级 | 发现 |
 |---|---|---|---|
 | [BUG-118](BUG-118-gate-cores-silent-exit-zero-no-entry-guard.md) | gate 文件无入口守卫，直接执行静默 exit 0（假绿） | P2 | 2026-12-01 |
-| [BUG-119](BUG-119-gate-14-backlink-bypass-via-trailing-slash.md) | gate 14 去尾斜杠即绕过，`docs/` 照样回链 `_backlog/` | P2 | 2026-12-01 |
 | [BUG-120](BUG-120-gate-11b-skips-untracked-files.md) | gate 11b 只扫已跟踪文件，新文件 `git add` 前隐形 | P2 | 2026-12-01 |
 | [BUG-121](BUG-121-gate-10-scans-only-mjs.md) | gate 10 只扫 `.mjs`，`.sh`/`.ts` 硬编码 `/tmp/` 隐形 | P2 | 2026-12-01 |
 | [BUG-122](BUG-122-gate-13-rejects-file-line-suffix.md) | gate 13 不认 `file:NN` 引用形式（当前无误红，潜在） | P2 | 2026-12-01 |
 | [BUG-123](BUG-123-gate-sampling-layer-has-no-negative-controls.md) | 取样范围层无负例，BUG-120/121 都长在这层 | P2 | 2026-12-01 |
-| [BUG-124](BUG-124-gate-15-one-directional-and-bugs-ungated.md) | gate 15 只查一个方向；`_backlog/bugs/` 完全没有门 | P2 | 2026-12-01 |
