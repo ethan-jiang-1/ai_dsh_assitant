@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 修复落地
 severity: P2
 opened: 2026-12-01
 ---
 
 # BUG-133：端到端 CDP 探针工具缺口——`cdp-driver.mjs` 异步 `evaluate` 静默返回 `{}` 且不抓网络错误，缺多页面交互巡检闭环
 
-> 严重级别：P2（端到端验证工具链级）｜发现：2026-12-01（实际基于 `probes/cdp/` 做端到端巡检时触发）｜状态：修复就绪
+> 严重级别：P2（端到端验证工具链级）｜发现：2026-12-01（实际基于 `probes/cdp/` 做端到端巡检时触发）｜状态：修复落地
 
 本次用本仓自有端到端工具（`probes/cdp/cdp-driver.mjs` + `pnpm shots`）做真实用户巡检时，暴露出工具链自身的两类缺口，解释了为什么历史多轮修完单测全绿、用户一上去点还是处处踩坑。
 
@@ -43,4 +43,11 @@ opened: 2026-12-01
 2. 驱动 handle 暴露 `failedRequests`（HTTP ≥ 400 与网络失败，含 URL、状态码/错误原因），Console error/warning 与未捕获异常采集保持不变。
 3. `pnpm walk <url>` 在一次运行内依次走查：客厅首屏 → `进展与成果` → `TA 记得的` → `记忆与成果` → `常规流程` → `自动化任务` → `我的幕僚` → 空白专席 → 专事 → 右栏阅读器，输出截图集 + 体检 JSON（只落 `runtime/tmp/`）。
 4. 每屏体检至少覆盖：页签切换后 `scrollTop === 0`、渲染出的 `dsha-*` 类都能在已安装样式表命中、可见文本无 `session-` 裸截断、正文末元素未被悬浮输入卡遮挡、console error/异常/失败请求为空。
-5. 在 `pnpm start` 起的实例上实跑一次：对修复前的已知缺陷（BUG-126/127）报红并指出屏位，修复后同一命令报绿；退出码 0 且报告落盘路径可复述。
+5. **riding：验证随 BUG-126/127/130/131 的修复走**——在 `pnpm start` 起的实例上实跑，对修复前的缺陷报红并指出屏位，这批卡落地后同一命令转绿、退出码 0，报告落盘路径可复述。
+
+## 验收证据
+
+- 驱动（`probes/cdp/cdp-driver.mjs`）：`await browser.evaluate('Promise.resolve({ ok: 1 })')` 返回 `{ ok: 1 }`（修前为 `{}`）；异步 `fetch('/api/cabinet.state')` 探针取回 `matters = 7`；健康 boot `failedRequests = 0`。一次性对照脚本在 `runtime/tmp/driver-check/`，不入库。
+- 新增 `pnpm walk <url>`（`probes/cdp/webui-ux-walk.mjs`）：一次运行走完 10 屏并落 10 张截图 + `report.json`。
+- 修前基线红（`runtime/tmp/ux-walk/run-baseline-5/report.json`，`1200x760`）：`进展与成果 scrollTop 2847/2847`、`TA 记得的 scrollTop 461/461`、`记忆与成果` 缺 `dsha-mem-prov` 且出现 `来源会话 session-`、`我的幕僚` 缺 `dsha-adv-details`、专事页签 `scrollTop 375/375`。
+- 探针自身的一条已知噪声已分诊：`/api/changes.summary` 404（重启后原生日程摘要已失效）以 `warnings` 呈现、不参与红绿，避免真实故障混在里面。

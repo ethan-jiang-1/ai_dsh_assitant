@@ -104,6 +104,9 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
 
   let seq = 0;
   const pending = new Map();
+  /** HTTP ≥ 400 and transport failures, so a probe cannot call a broken boot healthy. */
+  const failedRequests = [];
+  const requestsById = new Map();
   ws.onmessage = (event) => {
     const message = JSON.parse(event.data);
     if (message.id !== undefined && pending.has(message.id)) {
@@ -118,6 +121,22 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
     if (message.method === 'Runtime.exceptionThrown') {
       const details = message.params.exceptionDetails;
       exceptions.push(`exception: ${(details.exception?.description ?? details.text).slice(0, 300)}`);
+    }
+    if (message.method === 'Network.requestWillBeSent') {
+      requestsById.set(message.params.requestId, message.params.request?.url ?? '');
+    }
+    if (message.method === 'Network.responseReceived') {
+      const { response } = message.params;
+      if (typeof response?.status === 'number' && response.status >= 400) {
+        failedRequests.push(`http ${String(response.status)}: ${String(response.url ?? requestsById.get(message.params.requestId) ?? '').slice(0, 300)}`);
+      }
+    }
+    if (message.method === 'Network.loadingFailed') {
+      const url = requestsById.get(message.params.requestId) ?? '';
+      // A user navigation away aborts in-flight requests; that is not a product failure.
+      if (message.params.errorText !== 'net::ERR_ABORTED') {
+        failedRequests.push(`network ${String(message.params.errorText ?? 'failed')}: ${String(url).slice(0, 300)}`);
+      }
     }
   };
   const send = (method, params = {}) => new Promise((resolve) => {
@@ -138,9 +157,13 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
   });
 
   await send('Runtime.enable');
+  await send('Network.enable');
 
   const evaluate = async (expression) => {
-    const reply = await send('Runtime.evaluate', { expression, returnByValue: true });
+    // `awaitPromise` is not optional: an async probe (`fetch(...).then(...)`) otherwise returns the
+    // Promise shell serialized as `{}`, so the caller sees success and a value that means nothing
+    // (BUG-133: `/api/cabinet.state` probes all logged `{}`).
+    const reply = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
     if (reply.result?.exceptionDetails !== undefined) {
       return { error: reply.result.exceptionDetails.exception?.description ?? reply.result.exceptionDetails.text };
     }
@@ -176,6 +199,7 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
     setNetworkOffline,
     consoleProblems: problems,
     exceptions,
+    failedRequests,
     profileDir,
     close: () => { chrome.kill() },
   };

@@ -20,6 +20,7 @@
 | `pnpm check` | 收尾地板：`typecheck` → `test` → `verify` |
 | `pnpm preflight <url>` | 对运行中 Web 实例做 token、combo classic-script 与 boot graph 预检 |
 | `pnpm shots <url>` | 对运行中 Web 实例执行无头 Chrome CDP 截图与交互取证 |
+| `pnpm walk <url>` | 以用户视角走查运行中 Web 实例的全部一级面板与伴随页签，输出截图集与滚动/CSS/遮挡/报错体检报告 |
 | `pnpm cdp:journeys` | 无真实 API Key 回放模式下起隔离 Web 实例并跑 5 条冻结 CDP 关键旅程（同验 UI DOM 与磁盘落盘） |
 | `pnpm eval` | Opt-in 生产 Agent 行为与蜕变评测闭环（`checks/eval/run.mjs`，支持 `--mode replay\|noop\|live`、`--metamorphic`、`--baseline`） |
 | `pnpm diagnose` | 解析运行态会话 `.jsonl(.zstd)`、`matters.json` 与 `dispatches.json` 生成 V5 诊断与性能摘要（`probes/diagnose/diagnose-probe.mjs`） |

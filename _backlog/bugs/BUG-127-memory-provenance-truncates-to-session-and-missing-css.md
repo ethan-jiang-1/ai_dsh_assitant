@@ -42,6 +42,6 @@ opened: 2026-12-01
 
 1. 「记忆与成果」的来源会话显示可识别短码（剥掉 `session-` 前缀后的 8 位；有席位/专事标题时优先标题），不再出现 `来源会话 session-`。
 2. 「对 / 改 / 别记 / 为什么记这个」四动作在非 hover 状态可见（低饱和常态），hover / focus 时恢复强调；行内铅笔图标保持原有悬停语义不被一并翻掉。
-3. `theme.ts` 补齐 `dsha-mem-prov`、`dsha-dock-rows`、`dsha-dock-row`、`dsha-pending-block`、`dsha-pending-row`、`dsha-pending-label`、`dsha-pending-input` 七类规则；界面渲染出的每个 `dsha-*` 类都能在已安装样式表命中。
+3. `theme.ts` 补齐 `dsha-mem-prov`、`dsha-dock-rows`、`dsha-dock-row`、`dsha-pending-block`、`dsha-pending-row`、`dsha-pending-label`、`dsha-pending-input` 七类规则；`pnpm walk` 实跑另外查出 `dsha-adv-details`（`cabinet-panel.ts:193`）同样零定义，一并补齐——界面渲染出的每个 `dsha-*` 类都能在已安装样式表命中。
 4. 顶部「记住一条偏好」「搜索记忆、待办或交付」输入框 placeholder 有显式颜色 token，浅色背景下可读（实机截图判定）。
 5. 测试：`tests/client/` 挂载记忆面板与 Ambient Dock，断言 1–3；样式覆盖用「渲染出的 `dsha-*` 类 ⊆ 样式表类集合」断言，替代一次性类名清单。
