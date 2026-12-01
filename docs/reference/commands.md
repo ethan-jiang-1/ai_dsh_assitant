@@ -39,3 +39,4 @@
 | `pnpm sync-dsh -- --tag <tag>` | 升级只读 `vendor/dsh` submodule 钉位并同步簿记 |
 | `pnpm sweep` | 巡检/清理 `runtime/tmp/`（加 `--apply` 执行删除） |
 | `pnpm repair-vendor` | 修复损坏或缺失的 `vendor/dsh` 本地构建产物 |
+| `pnpm probe:gates` | 闸门反向对照：在一次性克隆里给每道门注入一条专属缺陷，验证它**能被抓住**（`--verbose` 附原始失败行）。`pnpm verify` 全绿只证明闸门跑了，这条命令证明闸门还能红 |

@@ -44,6 +44,7 @@
     "diagnose": "node probes/diagnose/diagnose-probe.mjs",
     "sync-dsh": "node tools/maintenance/sync-dsh.mjs",
     "sweep": "node tools/maintenance/sweep.mjs",
+    "probe:gates": "node tools/maintenance/probe-gates.mjs",
     "repair-vendor": "TSX_TSCONFIG_PATH=tsconfig.tsx.json node --import tsx/esm tools/maintenance/repair-vendor-artifacts.mjs"
   },
   "devDependencies": {

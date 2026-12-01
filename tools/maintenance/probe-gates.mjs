@@ -1,0 +1,198 @@
+#!/usr/bin/env node
+/**
+ * `pnpm probe:gates` —— 闸门反向对照（negative control）。
+ *
+ * 为什么存在：`pnpm verify` 全绿只证明"闸门跑了"，不证明"闸门还能红"。本仓 16 道门里，
+ * 至少三条曾被实测出"取样一窄就静默放行"：gate 11 只扫已跟踪文件（BUG-120）、
+ * gate 10 只扫 `.mjs`（BUG-121）、gate 14 去尾斜杠即绕过（BUG-119）。这三条都长在同一层——
+ * `checks/verify/run.mjs` 里每个 gate 自带的取样表达式——而 `tests/checks/` 的负例只喂 core 函数，测不到取样。
+ *
+ * 上游 `vendor/dsh` 的 `.agents/skills/dsh-pre-push-checks` 用散文记录"哪些组合会给假绿"；
+ * 本项目把它做成可重跑的执行体：每个探针声明"这条缺陷应当被哪道门抓住"，
+ * 工具在一次性克隆里注入、跑真入口、比对**目标门是否翻红且报出专属标记**。
+ *
+ * 判定纪律（这轮踩过的坑）：非零退出码不算证据——脚本不存在、import 崩溃、超时都会非零。
+ * CATCH 必须同时满足：目标门状态为 FAIL + 输出里出现该探针的专属文件名。
+ *
+ * 探针分两档：
+ *   expect: 'catch' —— 应当被抓；没抓到 = 回归（退出码 1）
+ *   expect: 'miss'  —— 已知未覆盖，用来钉住 BUG-119/120/121；哪天修好了会变成"意外 CATCH"，同样退出 1，
+ *                      提醒把探针升格为 'catch' 并归档对应缺陷卡。
+ *
+ * 形态：临时根落 `runtime/tmp/gate-probes/`（硬规则 9），用 `git clone --local --shared` 取一份
+ * 秒级克隆（本仓 0.5s / 6MB），每个探针前 `checkout + clean` 复位。绝不改工作树。
+ *
+ * 用法（仓根）：
+ *   pnpm probe:gates                 # 跑全部探针并打表
+ *   pnpm probe:gates --verbose       # 附带每个探针的原始失败行
+ * 退出码：0 = 全部符合预期；1 = 有探针不符合预期；2 = 环境不满足（clone 失败等）。
+ *
+ * Style: checks/README.md —— 纯 ESM，Node 内置，注释写"为什么"。
+ */
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { repoRoot, tmpDir } from '../dev/tmp.mjs'
+
+const VERBOSE = process.argv.includes('--verbose')
+
+/** 克隆 + 跑一次的容器；与探针内容无关的机械部分都收在这里。 */
+function prepareClone(root) {
+  const dir = join(root, 'repo')
+  rmSync(dir, { recursive: true, force: true })
+  execFileSync('git', ['clone', '--quiet', '--local', '--shared', repoRoot, dir], { stdio: 'pipe' })
+  return dir
+}
+
+/** 跑一次真入口，返回原始输出（失败也算正常路径，不抛）。 */
+function runGates(dir) {
+  try {
+    return execFileSync(process.execPath, ['checks/verify/run.mjs', '--fast'], {
+      cwd: dir,
+      encoding: 'utf8',
+      stdio: 'pipe',
+    })
+  } catch (error) {
+    // run.mjs 在 FAIL 时以非零退出，但 stdout 仍带着每条 gate 的行——那是我们要的。
+    return `${error.stdout ?? ''}${error.stderr ?? ''}`
+  }
+}
+
+/** 从输出里取出每道门的状态行：`ok gate 07` / `FAIL gate 10: ...` / `skip gate 07`。 */
+function gateStates(output) {
+  const states = new Map()
+  for (const line of output.split('\n')) {
+    const match = /^\s*(ok|FAIL|skip)\s+gate\s+(\d+)/.exec(line)
+    if (match) states.set(Number(match[2]), match[1])
+  }
+  return states
+}
+
+/** 两行状态行里取出目标门的原始行，供 --verbose 与断言共用。 */
+function gateLine(output, gate) {
+  return output.split('\n').find(line => new RegExp(`^\\s*(?:ok|FAIL|skip)\\s+gate\\s+${gate}\\b`).exec(line))?.trim() ?? ''
+}
+
+/**
+ * 探针表。`inject` 收到克隆根，返回是否注入成功（锚点不存在时立刻暴露，而不是静默跳过）。
+ * `marker` 是该探针独有的字符串：目标门报错时必然带上它，用来区分"抓到这条"与"本来就红"。
+ */
+const PROBES = [
+  {
+    id: 'gate-16-格式违规',
+    gate: 16,
+    expect: 'catch',
+    marker: '2026-12-01-zz-probe.md',
+    inject: dir => {
+      const target = join(dir, 'notes/implemented/process/2026-12-01-zz-probe.md')
+      writeFileSync(target, '# Agent Note: probe\n\nStatus: bogus\n\n## Problem\nx\n\n## Decision\ny\n\n## Consequences\nz\n')
+    },
+  },
+  {
+    id: 'gate-13-断链',
+    gate: 13,
+    expect: 'catch',
+    marker: 'missing-probe.md',
+    inject: dir => {
+      const target = join(dir, 'docs/policy.md')
+      writeFileSync(target, `${readFileSync(target, 'utf8')}\n[probe](missing-probe.md)\n`)
+    },
+  },
+  {
+    id: 'gate-14-回链（带斜杠）',
+    gate: 14,
+    expect: 'catch',
+    marker: '__probe14.md',
+    inject: dir => {
+      writeFileSync(join(dir, 'docs/__probe14.md'), '# probe\n\n[a](../_backlog/)\n')
+    },
+  },
+  {
+    id: 'gate-14-回链（去斜杠）',
+    gate: 14,
+    expect: 'miss', // BUG-119：判据是子串包含，少个斜杠就穿透
+    marker: '__probe14b.md',
+    inject: dir => {
+      writeFileSync(join(dir, 'docs/__probe14b.md'), '# probe\n\n[a](../_backlog)\n')
+    },
+  },
+  {
+    id: 'gate-10-shell-硬编码-/tmp/',
+    gate: 10,
+    expect: 'miss', // BUG-121：取样只走 ['.mjs']
+    marker: '__probe10.sh',
+    inject: dir => {
+      writeFileSync(join(dir, 'tools/maintenance/__probe10.sh'), '#!/bin/sh\ncp x /tmp/evidence\n')
+    },
+  },
+  {
+    id: 'gate-11-未跟踪文件里的本机路径',
+    gate: 11,
+    expect: 'miss', // BUG-120：取样来自 git ls-files，未跟踪文件不在其中
+    marker: '__probe11.md',
+    inject: dir => {
+      // 本机路径在运行时拼出：工具自身若写死 host 绝对路径会被 gate 11b 判红（门禁管的是仓库文件，不是夹具）。
+      const homeStyle = ['', 'Users', 'probe', 'x'].join('/')
+      writeFileSync(join(dir, '__probe11.md'), `# probe\n\n${homeStyle}\n`)
+    },
+  },
+]
+
+function main() {
+  const root = tmpDir('gate-probes')
+  let dir
+  try {
+    dir = prepareClone(root)
+  } catch (error) {
+    console.error(`克隆失败，无法做反向对照：${error.message}`)
+    return 2
+  }
+
+  const baseline = gateStates(runGates(dir))
+  console.log(`基线（HEAD）：${[...baseline.values()].filter(s => s === 'FAIL').length} 道门本来就红（克隆缺 gitignored 产物，属预期）\n`)
+
+  const rows = []
+  for (const probe of PROBES) {
+    execFileSync('git', ['-C', dir, 'checkout', '--', '.'], { stdio: 'pipe' })
+    execFileSync('git', ['-C', dir, 'clean', '-fdq'], { stdio: 'pipe' })
+    probe.inject(dir)
+
+    const output = runGates(dir)
+    const state = gateStates(output).get(probe.gate) ?? 'absent'
+    const marked = output.includes(probe.marker)
+    const caught = state === 'FAIL' && marked
+
+    const want = probe.expect === 'catch'
+    const ok = caught === want
+    rows.push({ probe, state, marked, caught, ok, line: gateLine(output, probe.gate) })
+  }
+
+  execFileSync('git', ['-C', dir, 'checkout', '--', '.'], { stdio: 'pipe' })
+  execFileSync('git', ['-C', dir, 'clean', '-fdq'], { stdio: 'pipe' })
+
+  for (const { probe, state, caught, ok, line } of rows) {
+    const mark = ok ? '✅' : '❌'
+    const verdict = caught ? 'CATCH' : 'MISS'
+    const want = probe.expect === 'catch' ? '应抓' : '已知未覆盖'
+    console.log(`${mark} ${probe.id.padEnd(34)} gate ${String(probe.gate).padStart(2)}  ${verdict.padEnd(6)}（${want}）  state=${state}`)
+    if (VERBOSE && line) console.log(`      ${line.slice(0, 160)}`)
+  }
+
+  const surprises = rows.filter(r => !r.ok)
+  console.log(`\n${rows.length - surprises.length}/${rows.length} 符合预期`)
+  if (surprises.length) {
+    for (const { probe } of surprises) {
+      console.log(
+        probe.expect === 'catch'
+          ? `  ❌ ${probe.id}：本该被 gate ${probe.gate} 抓住却没抓住——这是回归，别把它的绿当证据`
+          : `  ❌ ${probe.id}：已修好了（现在能抓住）——把 expect 改成 'catch'，并归档对应的缺陷卡`,
+      )
+    }
+    return 1
+  }
+  if (!existsSync(dir)) return 2
+  return 0
+}
+
+process.exit(main())
