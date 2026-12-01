@@ -196,15 +196,20 @@ check('gate 09: dual-home iron rule (no ambient DSH_HOME / ~/.dsh inheritance)',
   ])))
 
 check('gate 10: temporary files confined to runtime/tmp/', () =>
-  scratchPathProblems(readFileObjs(MAINTENANCE_SCAN_ROOTS.flatMap(root => walk(join(repoRoot, root), ['.mjs'])))))
+  // Hard rule 9 fixes "scripts, fixtures and scratch output", not one extension: a shell or TS
+  // helper writing to /tmp escaped the gate entirely while it only walked `.mjs` (BUG-121).
+  scratchPathProblems(readFileObjs(MAINTENANCE_SCAN_ROOTS.flatMap(root => walk(join(repoRoot, root), ['.mjs', '.ts', '.sh', '.py', '.cjs', '.js'])))))
 
 check('gate 11: commit safety, tracked residue & zero machine-local paths', () => {
   const isIgnored = (path) => spawnSync('git', ['check-ignore', '-q', '--no-index', path], { cwd: repoRoot }).status === 0
-  const tracked = execFileSync('git', ['ls-files'], { cwd: repoRoot, encoding: 'utf8' }).split('\n').filter(Boolean)
-  const trackedFiles = tracked
+  // Sampling must cover the WORKING TREE, not just the index: a brand-new file passed the gate
+  // and only turned red after `git add` — i.e. once the author had already decided to commit it,
+  // with no pre-commit hook behind it (BUG-120).
+  const listed = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd: repoRoot, encoding: 'utf8' }).split('\n').filter(Boolean)
+  const trackedFiles = listed
     .filter(p => existsSync(join(repoRoot, p)) && statSync(join(repoRoot, p)).isFile())
     .map(p => ({ path: p, size: statSync(join(repoRoot, p)).size }))
-  const pathScanFiles = tracked
+  const pathScanFiles = listed
     .filter(p => !p.startsWith('vendor/') && !p.startsWith('notes/rejected/') && !p.startsWith('_backlog/') && /\.(?:ts|mjs|json|ya?ml|md|sh)$/.test(p) && p !== 'pnpm-lock.yaml' && existsSync(join(repoRoot, p)))
     .map(p => ({ path: p, text: read(join(repoRoot, p)) }))
   return [

@@ -1,12 +1,12 @@
 ---
-status: 排查中
+status: 已修
 severity: P2
 opened: 2026-12-01
 ---
 
 # BUG-120：gate 11b 只扫已跟踪文件——新文件在 `git add` 之前对它完全隐形
 
-> 严重级别：P2（门禁有效性）｜发现：2026-12-01（自主审计 + 用本轮新建 note 实测）｜状态：排查中
+> 严重级别：P2（门禁有效性）｜发现：2026-12-01（自主审计 + 用本轮新建 note 实测）｜状态：已修（授权：user 2026-12-01「把所有的bug都要修好」｜审查：agent — 探针 + vitest + 全门禁 ｜ 去向：none）
 
 `pnpm check` 全绿 → `git add` → commit，是 [AGENTS.md](../../AGENTS.md) 认可的收尾序列。但 gate 11b 的取样来自 `git ls-files`，**新文件在入索引前根本没被看过**；等它被看过时，人已经决定要提交了。仓库又没有 pre-commit 兜底。
 
@@ -47,3 +47,14 @@ const pathScanFiles = tracked.filter(…)
 3. 或两者：取样修正 + 钩子兜底。
 
 选 1 需同步考虑未跟踪但被忽略的路径（`runtime/`、`lib/`）不得进入扫描，否则会误红。
+
+## 修好定义
+
+- `pnpm probe:gates` 中 `gate-11-未跟踪文件里的本机路径` 由 `expect: 'miss'` 升为 `'catch'`；
+- `tests/checks/gate-sampling.test.mjs` 通过（它端到端跑探针表）；
+- `pnpm verify` 全绿。
+
+## 修复结论
+
+取样改为 `git ls-files --cached --others --exclude-standard`（索引 ∪ 未跟踪、排除 ignored）。
+实测：新建一个含 host 绝对路径的未跟踪 md，`verify` 现在直接红，不再等到 `git add`。

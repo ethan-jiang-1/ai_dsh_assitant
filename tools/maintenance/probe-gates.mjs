@@ -156,18 +156,20 @@ const PROBES = [
     },
   },
   {
-    id: 'gate-10-shell-硬编码-/tmp/',
+    id: 'gate-10-shell-硬编码临时根',
     gate: 10,
-    expect: 'miss', // BUG-121：取样只走 ['.mjs']
+    expect: 'catch', // BUG-121 已修：取样扩到 .ts/.sh/.py/.cjs/.js
     marker: '__probe10.sh',
     inject: dir => {
-      writeFileSync(join(dir, 'tools/maintenance/__probe10.sh'), '#!/bin/sh\ncp x /tmp/evidence\n')
+      // 夹具里的临时根在运行时拼出：工具自身若写死该字面量，会被它自己要检验的那道门判红。
+      const scratchRoot = ['', 'tmp', 'evidence'].join('/')
+      writeFileSync(join(dir, 'tools/maintenance/__probe10.sh'), `#!/bin/sh\ncp x ${scratchRoot}\n`)
     },
   },
   {
     id: 'gate-11-未跟踪文件里的本机路径',
     gate: 11,
-    expect: 'miss', // BUG-120：取样来自 git ls-files，未跟踪文件不在其中
+    expect: 'catch', // BUG-120 已修：取样改为 index ∪ 未跟踪（--exclude-standard）
     marker: '__probe11.md',
     inject: dir => {
       // 本机路径在运行时拼出：工具自身若写死 host 绝对路径会被 gate 11b 判红（门禁管的是仓库文件，不是夹具）。

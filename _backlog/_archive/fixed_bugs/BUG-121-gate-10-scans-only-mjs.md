@@ -1,12 +1,12 @@
 ---
-status: 排查中
+status: 已修
 severity: P2
 opened: 2026-12-01
 ---
 
 # BUG-121：gate 10 只扫 `.mjs`——`.sh` / `.ts` 硬编码 `/tmp/` 完全隐形
 
-> 严重级别：P2（门禁有效性）｜发现：2026-12-01（自主审计 + 实测）｜状态：排查中
+> 严重级别：P2（门禁有效性）｜发现：2026-12-01（自主审计 + 实测）｜状态：已修（授权：user 2026-12-01「把所有的bug都要修好」｜审查：agent — 探针 + vitest + 全门禁 ｜ 去向：none）
 
 硬规则 9 的措辞是「所有**脚本、夹具与 scratch 产物**一律落 `runtime/tmp/`」，约束对象远大于一种扩展名。gate 10 只认识 `.mjs`。
 
@@ -35,3 +35,18 @@ scratchPathProblems(readFileObjs(MAINTENANCE_SCAN_ROOTS.flatMap(root => walk(joi
 扩展名集合改为 `['.mjs', '.ts', '.sh', '.py', '.js', '.cjs']`，并为「哪些目录算维护面」补一条显式清单（`MAINTENANCE_SCAN_ROOTS` 目前只覆盖部分目录，与扩展名是同一层的取样问题）。
 
 与 [BUG-123](BUG-123-gate-sampling-layer-has-no-negative-controls.md) 同源：正确性取决于取样，而取样层没有负例。
+
+## 修好定义
+
+- `pnpm probe:gates` 中 `gate-10-shell-硬编码临时根` 由 `expect: 'miss'` 升为 `'catch'`；
+- `tests/checks/gate-sampling.test.mjs` 通过；
+- `pnpm verify` 全绿。
+
+## 修复结论
+
+两层都要改，只改取样仍抓不到：
+
+1. **取样**：`walk(..., ['.mjs'])` → `['.mjs', '.ts', '.sh', '.py', '.cjs', '.js']`。
+2. **判据**（本卡原判断漏掉的一层）：检测正则原为 `['"]\/tmp\//`，要求 `/tmp/` 前带引号——那本是为了不误伤 `runtime/tmp/`。于是 shell 里最自然的裸写 `cp x /tmp/y` 即便被扫到也仍不报。改为 `(^|[^\w/])\/tmp\//m`：按「路径根」判定，`runtime/tmp/` 合法，裸写与带引号都命中。
+
+补记：工具自身的夹具改为运行时拼出临时根，避免探针工具被它自己检验的那条规则判红。

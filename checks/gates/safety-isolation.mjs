@@ -31,6 +31,11 @@ export function dshHomeInheritanceProblems(files) {
 /**
  * Gate 10: Owned maintenance/check/probe scripts keep temporary artifacts inside `runtime/tmp/`,
  * never writing directly to `/tmp/` or bare `os.tmpdir()`.
+ *
+ * The `/tmp/` test matches a path ROOT, not the substring: `runtime/tmp/` stays legal, while
+ * `"/tmp/x"`, `'/tmp/x'` and a bare `cp x /tmp/y` all trip it. Requiring a quote in front (the
+ * original rule) meant a shell script's natural spelling stayed invisible even after the sampler
+ * began reading `.sh` files (BUG-121).
  * @param {Array<{ path: string, text: string }>} files
  * @returns {string[]}
  */
@@ -42,7 +47,7 @@ export function scratchPathProblems(files) {
     if (/\btmpdir\s*\(\s*\)/.test(code)) {
       problems.push(`${file.path}: calls os.tmpdir() — use tools/dev/tmp.mjs (runtime/tmp/<purpose>/) instead`)
     }
-    if (/['"]\/tmp\//.test(code)) {
+    if (/(^|[^\w/])\/tmp\//m.test(code)) {
       problems.push(`${file.path}: hardcodes /tmp/ — use tools/dev/tmp.mjs (runtime/tmp/<purpose>/) instead`)
     }
   }
