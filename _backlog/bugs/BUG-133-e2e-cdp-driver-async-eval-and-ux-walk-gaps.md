@@ -1,12 +1,12 @@
 ---
-status: 排查中
+status: 修复就绪
 severity: P2
 opened: 2026-12-01
 ---
 
 # BUG-133：端到端 CDP 探针工具缺口——`cdp-driver.mjs` 异步 `evaluate` 静默返回 `{}` 且不抓网络错误，缺多页面交互巡检闭环
 
-> 严重级别：P2（端到端验证工具链级）｜发现：2026-12-01（实际基于 `probes/cdp/` 做端到端巡检时触发）｜状态：排查中
+> 严重级别：P2（端到端验证工具链级）｜发现：2026-12-01（实际基于 `probes/cdp/` 做端到端巡检时触发）｜状态：修复就绪
 
 本次用本仓自有端到端工具（`probes/cdp/cdp-driver.mjs` + `pnpm shots`）做真实用户巡检时，暴露出工具链自身的两类缺口，解释了为什么历史多轮修完单测全绿、用户一上去点还是处处踩坑。
 
@@ -32,7 +32,15 @@ opened: 2026-12-01
 2. 实际返回 `{}` 而非 `{ ok: 1 }`；
 3. 运行 `pnpm shots <url>`，观察仅输出单张首屏截图，不覆盖伴随页签、一级面板、专席空窗与滚动位置检查。
 
-## 修复方案（候选，未选定）
+## 修复方案（选定）
 
-- **方案 A（修 `cdp-driver.mjs` + 补 `pnpm walk` / `probes/cdp/webui-ux-walk.mjs` 端到端巡检探针 + CSS 类覆写门禁）**：在 `cdp-driver.mjs` 中默认支持 `awaitPromise: true` 并增加 `failedRequests` 采集；在 `probes/cdp/` 沉淀一条可复用的多屏交互走查探针（输出全屏截图集 + 滚动/遮挡/截断/报错体检报告）；并在单测或静态门禁中校验 JSX 引用的 `dsha-*` 类都在 `theme.ts` 有定义。代价：需保持巡检脚本只读无副作用、遵循 `probes/` 边界（不碰 `vendor/dsh/`）。
-- **方案 B（仅修 `cdp-driver.mjs` 的 `awaitPromise` 与网络日志）**：先补齐底层驱动缺口，交互走查继续按需手写临时脚本放 `runtime/tmp/`。代价：后续每次发版/改 UI 仍易重复漏检 `scrollTop` 贴底、CSS 遗漏与视觉破版。
+- **方案 A（选定）**（修 `cdp-driver.mjs` + 补 `pnpm walk` / `probes/cdp/webui-ux-walk.mjs` 端到端巡检探针 + CSS 类覆写门禁）：在 `cdp-driver.mjs` 中默认支持 `awaitPromise: true` 并增加 `failedRequests` 采集；在 `probes/cdp/` 沉淀一条可复用的多屏交互走查探针（输出全屏截图集 + 滚动/遮挡/截断/报错体检报告）；并在单测或静态门禁中校验 JSX 引用的 `dsha-*` 类都在 `theme.ts` 有定义。代价：需保持巡检脚本只读无副作用、遵循 `probes/` 边界（不碰 `vendor/dsh/`）。
+- **方案 B（未选，理由见下）**（仅修 `cdp-driver.mjs` 的 `awaitPromise` 与网络日志）：先补齐底层驱动缺口，交互走查继续按需手写临时脚本放 `runtime/tmp/`。代价：后续每次发版/改 UI 仍易重复漏检 `scrollTop` 贴底、CSS 遗漏与视觉破版。
+
+## 修好定义
+
+1. `evaluate` 对已 settle 的 Promise 返回真实值：`await browser.evaluate('Promise.resolve({ ok: 1 })')` 得到 `{ ok: 1 }`，不再是 `{}`；超时仍以 `{ error }` 显式失败，不静默。
+2. 驱动 handle 暴露 `failedRequests`（HTTP ≥ 400 与网络失败，含 URL、状态码/错误原因），Console error/warning 与未捕获异常采集保持不变。
+3. `pnpm walk <url>` 在一次运行内依次走查：客厅首屏 → `进展与成果` → `TA 记得的` → `记忆与成果` → `常规流程` → `自动化任务` → `我的幕僚` → 空白专席 → 专事 → 右栏阅读器，输出截图集 + 体检 JSON（只落 `runtime/tmp/`）。
+4. 每屏体检至少覆盖：页签切换后 `scrollTop === 0`、渲染出的 `dsha-*` 类都能在已安装样式表命中、可见文本无 `session-` 裸截断、正文末元素未被悬浮输入卡遮挡、console error/异常/失败请求为空。
+5. 在 `pnpm start` 起的实例上实跑一次：对修复前的已知缺陷（BUG-126/127）报红并指出屏位，修复后同一命令报绿；退出码 0 且报告落盘路径可复述。

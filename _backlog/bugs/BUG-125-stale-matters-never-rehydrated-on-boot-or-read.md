@@ -1,12 +1,12 @@
 ---
-status: 排查中
+status: 修复就绪
 severity: P1
 opened: 2026-12-01
 ---
 
 # BUG-125：存量事项启动与读取时从不按交付物契约回检，历史草稿继续虚标「✓ 已交付」且待拍板聚合永不亮起
 
-> 严重级别：P1（信任与升级实效级）｜发现：2026-12-01（HEAD `f91db37` 端到端实机 CDP 截图实测）｜状态：排查中
+> 严重级别：P1（信任与升级实效级）｜发现：2026-12-01（HEAD `f91db37` 端到端实机 CDP 截图实测）｜状态：修复就绪
 
 尽管 BUG-109/110/111 已合入修复，但用户打开已有工作台（`runtime/harness-home`）时，界面依然满屏虚假「✓ 已交付」、客厅毫无「待你拍板」汇总条、`户外Party采购方案` 仍显示 0 份交付物、老脏摘要 `"分两处看，我说明白："` 仍钉在总览板上——用户升级后体验与修前几乎无异。
 
@@ -29,7 +29,16 @@ opened: 2026-12-01
 2. 打开浏览器查看客厅底栏 Dock、顶栏胶囊与「进展与成果 → 活跃专事总览」；
 3. 观察：所有存量草稿事项仍标 `✓ 已交付`，待拍板聚合条不出现，老脏摘要与丢失目录无自愈。
 
-## 修复方案（候选，未选定）
+## 修复方案（选定）
 
-- **方案 A（启动一次幂等回检 + 读取时轻量校验）**：在 `reconcileSeats()` 或 `CabinetHostService` 加载活跃 `matters` 时，对未归档事项跑一次 `inspectDeliverables()`，当文件自述 `draft`/`for review` 或存在未决项时幂等刷新 `status`/`pendingItems` 并按派单关联补齐 `deliverableDirs`。代价：启动多一次毫秒级本地文件头扫描（仅活跃事项，不扫归档）。
-- **方案 B（仅在 `/api/cabinet.state` 派生叠加态，不改写磁盘）**：保留 `matters.json` 原样，仅在返回前端 JSON 时基于 `listDeliverableBundles()` 动态覆盖展示态与待拍板项。代价：磁盘 `matters.json` 与界面视图长期分裂，且 `pnpm diagnose` 等离线工具仍看到旧假状态。
+- **方案 A（选定）**（启动一次幂等回检 + 读取时轻量校验）：在 `reconcileSeats()` 或 `CabinetHostService` 加载活跃 `matters` 时，对未归档事项跑一次 `inspectDeliverables()`，当文件自述 `draft`/`for review` 或存在未决项时幂等刷新 `status`/`pendingItems` 并按派单关联补齐 `deliverableDirs`。代价：启动多一次毫秒级本地文件头扫描（仅活跃事项，不扫归档）。
+- **方案 B（未选，理由见下）**（仅在 `/api/cabinet.state` 派生叠加态，不改写磁盘）：保留 `matters.json` 原样，仅在返回前端 JSON 时基于 `listDeliverableBundles()` 动态覆盖展示态与待拍板项。代价：磁盘 `matters.json` 与界面视图长期分裂，且 `pnpm diagnose` 等离线工具仍看到旧假状态。
+
+## 修好定义
+
+1. 已有 home（历史 `status: delivered` 但交付 README 自述 `draft` / `for review`）启动并首次读取 `/api/cabinet.state` 后，未归档事项状态为 `pending_confirm`、`deliverableState` 与该自述一致；界面 0 条虚假「✓ 已交付」。
+2. 历史遗失 `deliverableDirs` 的事项，按 `dispatches.json` 已落盘的目录补齐；「成果与正式文档」计数与磁盘实际文件一致。
+3. 回检提取的待拍板项进入 `pendingItems`，客厅顶栏出现「N 个事项在等你 · M 项」聚合条。
+4. 幂等：无变化时 `matters.json` 不被重写（内容与 mtime 不变）；归档事项永不复查。
+5. 磁盘 `matters.json` 与 `/api/cabinet.state`、`pnpm diagnose --cabinet` 三处看到同一状态，不再出现「界面绿、文件草稿」的分裂。
+6. 测试：`tests/host/` 一条 spec 用临时 home 构造脏 `matters.json` + 真实交付文件，断言 1–4；并有一条「干净 home 二次读取零写入」的幂等用例。
