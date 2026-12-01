@@ -398,6 +398,13 @@ describe('V2 Group C–D gates (9–16): safety, self-containment & docs', () =>
     expect(linkProblems.some(p => p.includes('broken relative link'))).toBe(true)
     expect(linkProblems.some(p => p.includes('docs/missing-file.md'))).toBe(true)
     expect(docsBacklogLinkProblems({ repoRoot: root, docsFiles: [{ file: docFile, where: 'docs/x.md' }] })).toHaveLength(1)
+    // BUG-122: a position suffix cites the file, not a different one — but a missing file still fails.
+    const positioned = join(docsDir, 'positioned.md')
+    writeFileSync(positioned, 'See `docs/doc.md:24`, `docs/doc.md:24-30` and `docs/doc.md#L24`\n', 'utf8')
+    expect(docsLinksAndPathsProblems({ repoRoot: root, markdownFiles: [], docsFiles: [{ file: positioned, where: 'docs/positioned.md' }] })).toHaveLength(0)
+    const missingPositioned = join(docsDir, 'missing-positioned.md')
+    writeFileSync(missingPositioned, 'See `docs/nope.md:9`\n', 'utf8')
+    expect(docsLinksAndPathsProblems({ repoRoot: root, markdownFiles: [], docsFiles: [{ file: missingPositioned, where: 'docs/missing-positioned.md' }] })).toHaveLength(1)
     // BUG-119: the directory link without a trailing slash is the same violation.
     const dirDoc = join(docsDir, 'dir.md')
     writeFileSync(dirDoc, 'Back to [explore](../_backlog) without a slash\n', 'utf8')

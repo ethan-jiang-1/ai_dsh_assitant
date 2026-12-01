@@ -7,7 +7,7 @@
  */
 import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
-import { frontmatterBlock, read } from './shared.mjs'
+import { frontmatterBlock, guardDirectExecution, read } from './shared.mjs'
 
 const LINK_RE = /\[[^\]]*\]\(([^)#\s]+)(?:#[^)\s]*)?\)/g
 const REPO_PREFIX = /^(?:AGENTS\.md|README\.md|CLAUDE\.md|package\.json|pnpm-workspace\.yaml|tsconfig[^/`\s]*\.json|vitest\.config\.ts|(?:packages|docs|notes|_backlog|tests|checks|probes|tools|snapshots|vendor|_dist|\.agents)\/[A-Za-z0-9_./-]+)/
@@ -39,7 +39,9 @@ export function docsLinksAndPathsProblems({ repoRoot, markdownFiles, docsFiles }
       const token = match[1]?.trim() ?? ''
       if (!REPO_PREFIX.test(token)) continue
       if (/[*?<>|{}]/.test(token) || token.includes('...')) continue
-      const clean = token.replace(/\/+$/, '')
+      // A backticked path may carry a position: `path:24`, `path:24-30` or `path#L24`. Those are
+      // citations of the file, not different files — probe the path, quote the whole token (BUG-122).
+      const clean = token.replace(/:(\d+)(?:-\d+)?$/, '').replace(/#.*$/, '').replace(/\/+$/, '')
       if (!existsSync(join(repoRoot, clean))) {
         problems.push(`${where}: backticked repo path \`${token}\` does not exist`)
       }
@@ -247,3 +249,5 @@ export function skillsHomeProblems({ curatedSkillsDir, devSkillsDir }) {
   checkSkillHome(devSkillsDir, false)
   return problems
 }
+// 库模块：单独执行时必须响亮失败，绝不静默 exit 0（BUG-118）。
+guardDirectExecution(import.meta.url)

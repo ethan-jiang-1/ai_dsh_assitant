@@ -6,7 +6,7 @@
  *   3. Native `ui-sidebar` preservation (never `disabled: true`).
  *   4. Three-tier capability preset physical isolation (`cabinet-general` / `cabinet-external` / `cabinet-sealed`).
  */
-import { parseCordisYaml, stripCodeComments } from './shared.mjs'
+import { guardDirectExecution, parseCordisYaml, stripCodeComments } from './shared.mjs'
 
 const SHOWCASE_SEAT_LITERAL = /['"](?:chief|secretary|research|finance)['"]/g
 
@@ -222,3 +222,5 @@ export function presetIsolationProblems({ patchText }) {
 
   return problems
 }
+// 库模块：单独执行时必须响亮失败，绝不静默 exit 0（BUG-118）。
+guardDirectExecution(import.meta.url)

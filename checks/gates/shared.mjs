@@ -3,8 +3,27 @@
  * Not re-exported by `checks/verify/verify-checks.mjs`.
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { parse as parseYaml } from 'yaml'
+
+/**
+ * Refuse to run as a bare script.
+ *
+ * Every `checks/gates/*.mjs` is a library: the sampling lives in `checks/verify/run.mjs`, and only
+ * that entry point can run a gate. Executing one directly used to print nothing and exit 0 —
+ * indistinguishable from "the gate passed", which is how a false green got reported and trusted
+ * (BUG-118). Exit 2 rather than 0 so the mistake is loud.
+ * @param {string} moduleUrl - the calling module's `import.meta.url`.
+ * @returns {void}
+ */
+export function guardDirectExecution(moduleUrl) {
+  const entry = process.argv[1]
+  if (!entry) return
+  if (moduleUrl !== pathToFileURL(resolve(entry)).href) return
+  console.error('本文件是 gate 库模块，不能单独执行。请用 `pnpm verify` 或 `node checks/verify/run.mjs`（加 `--fast` 跳过重构建门）。')
+  process.exit(2)
+}
 
 const CORDIS_JS_TAG = {
   tag: 'tag:yaml.org,2002:js',
@@ -96,3 +115,6 @@ export function stripCodeComments(source) {
   }
   return out
 }
+
+// 库模块：单独执行时必须响亮失败，绝不静默 exit 0（BUG-118）。
+guardDirectExecution(import.meta.url)

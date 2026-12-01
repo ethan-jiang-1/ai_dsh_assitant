@@ -6,7 +6,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { stripCodeComments, walk } from './shared.mjs'
+import { guardDirectExecution, stripCodeComments, walk } from './shared.mjs'
 
 function listFiles(dir) {
   if (!existsSync(dir)) return []
@@ -138,3 +138,5 @@ export function clientScriptSafetyProblems({ clientDir, bundlePath, maxClientLin
   }
   return problems
 }
+// 库模块：单独执行时必须响亮失败，绝不静默 exit 0（BUG-118）。
+guardDirectExecution(import.meta.url)

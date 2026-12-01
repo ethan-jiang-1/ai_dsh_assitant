@@ -10,6 +10,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
+import { guardDirectExecution } from './shared.mjs'
 
 /** Closed set of active lifecycles (top-level folders under `notes/`). */
 const NOTE_LIFECYCLES = ['proposed', 'implemented', 'rejected']
@@ -472,3 +473,5 @@ function validDate(value) {
   const date = new Date(Date.UTC(year, month - 1, day))
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
 }
+// 库模块：单独执行时必须响亮失败，绝不静默 exit 0（BUG-118）。
+guardDirectExecution(import.meta.url)

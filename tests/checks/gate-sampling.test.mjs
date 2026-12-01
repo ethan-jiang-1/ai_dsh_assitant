@@ -11,12 +11,27 @@
  * only inside a specific gate's sampling range and asserts the gate turns red for it.
  * A sampler regression turns this file red instead of turning a defect green.
  */
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
+
+describe('gate entry points', () => {
+  it('every gate module refuses standalone execution instead of exiting 0', () => {
+    // BUG-118: a module that prints nothing and exits 0 is indistinguishable from "the gate
+    // passed". Each gate must therefore fail loudly when it is not run through the real entry.
+    const modules = readdirSync(join(repoRoot, 'checks/gates')).filter(name => name.endsWith('.mjs'))
+    expect(modules.length).toBeGreaterThan(0)
+    for (const name of modules) {
+      const result = spawnSync(process.execPath, [join('checks/gates', name)], { cwd: repoRoot, encoding: 'utf8' })
+      expect(result.status, `${name} exited ${result.status}; it must refuse standalone execution`).toBe(2)
+    }
+  }, 60_000)
+})
 
 describe('gate sampling layer', () => {
   it('every probe in the table matches its declared expectation', () => {

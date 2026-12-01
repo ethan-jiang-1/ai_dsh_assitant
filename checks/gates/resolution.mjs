@@ -2,6 +2,7 @@
  * Gate 6 (tsconfig resolution) & Gate wiring self-check.
  */
 import { join } from 'node:path'
+import { guardDirectExecution } from './shared.mjs'
 
 /**
  * Every `@deepseek-ai/*` import in `sources` has a paths entry in `tsconfig.base.json` whose target
@@ -68,3 +69,5 @@ export function gateWiringProblems({ exportedCores, verifySource }) {
   }
   return problems
 }
+// 库模块：单独执行时必须响亮失败，绝不静默 exit 0（BUG-118）。
+guardDirectExecution(import.meta.url)

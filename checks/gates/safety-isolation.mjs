@@ -4,7 +4,7 @@
  *  10. Temp files stay inside `runtime/tmp/`: scripts never write to `/tmp` or bare `os.tmpdir()`.
  *  11b. No machine-local absolute user home paths in tracked files.
  */
-import { stripCodeComments } from './shared.mjs'
+import { guardDirectExecution, stripCodeComments } from './shared.mjs'
 
 const HOST_ABS_PATH = /(?:\/Users\/[^/\s"'`]+\/|\/home\/[^/\s"'`]+\/|[A-Za-z]:\\Users\\[^\\\s"'`]+\\)/
 
@@ -69,3 +69,5 @@ export function machineLocalPathProblems(files) {
   }
   return problems
 }
+// 库模块：单独执行时必须响亮失败，绝不静默 exit 0（BUG-118）。
+guardDirectExecution(import.meta.url)

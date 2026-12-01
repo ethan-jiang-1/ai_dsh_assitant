@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { pinnedTagFrom } from '../../tools/maintenance/sync-bookkeeping.mjs'
-import { read } from './shared.mjs'
+import { guardDirectExecution, read } from './shared.mjs'
 
 function tryGit(args, cwd) {
   try {
@@ -139,3 +139,5 @@ export function dependencyPoseProblems({
   }
   return problems
 }
+// 库模块：单独执行时必须响亮失败，绝不静默 exit 0（BUG-118）。
+guardDirectExecution(import.meta.url)

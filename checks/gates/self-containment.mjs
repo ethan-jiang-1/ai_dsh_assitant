@@ -6,6 +6,7 @@
  *      actual runtime ESM exports (catches erased TypeScript `const enum` imports like `FiberState`).
  */
 import { dirname, relative, resolve } from 'node:path'
+import { guardDirectExecution } from './shared.mjs'
 
 const CORE_SPECIFIER = /(?:from\s+|import\s*\(|require\s*\(|import\s+)['"]cabinet-core(?:\/[^'"]*)?['"]/
 const DSH_NAMED_IMPORT = /import\s+(?:[A-Za-z_$][\w$]*\s*,\s*)?\{([^}]+)\}\s+from\s+['"](@deepseek-ai\/[^'"]+)['"]/g
@@ -72,3 +73,5 @@ export function builtEsmExportProblems({ libFiles, resolvePackageExports }) {
   }
   return problems
 }
+// 库模块：单独执行时必须响亮失败，绝不静默 exit 0（BUG-118）。
+guardDirectExecution(import.meta.url)

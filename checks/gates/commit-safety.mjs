@@ -4,6 +4,7 @@
  * stay tracked. The runner supplies the lists and the ignore predicate (a `git check-ignore` call,
  * which is I/O); the core only judges the answers.
  */
+import { guardDirectExecution } from './shared.mjs'
 
 /**
  * Judge the two lists against one ignore predicate.
@@ -59,3 +60,5 @@ export function trackedDataPaths(tracked) {
     /\.(?:json|jsonl|ya?ml)$/.test(path)
     && !/^(?:dev|tests)\/fixtures\/.+\/session\.[^/]+\.jsonl$/.test(path))
 }
+// 库模块：单独执行时必须响亮失败，绝不静默 exit 0（BUG-118）。
+guardDirectExecution(import.meta.url)

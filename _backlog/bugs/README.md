@@ -47,5 +47,4 @@ frontmatter `status` 是当前阶段的唯一家；状态行镜像它（`状态�
 
 | Bug | 标题 | 严重级 | 发现 |
 |---|---|---|---|
-| [BUG-118](BUG-118-gate-cores-silent-exit-zero-no-entry-guard.md) | gate 文件无入口守卫，直接执行静默 exit 0（假绿） | P2 | 2026-12-01 |
-| [BUG-122](BUG-122-gate-13-rejects-file-line-suffix.md) | gate 13 不认 `file:NN` 引用形式（当前无误红，潜在） | P2 | 2026-12-01 |
+| （当前无活跃缺陷卡；已修归档见 [`_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md)） | — | — | — |

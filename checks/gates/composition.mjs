@@ -5,7 +5,7 @@
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { parseCordisYaml } from './shared.mjs'
+import { guardDirectExecution, parseCordisYaml } from './shared.mjs'
 
 const FORBIDDEN_CORE_PACKAGES = [
   '@deepseek-ai/dsh-tool-session-query',
@@ -100,3 +100,5 @@ export function compositionHygieneProblems({
 
   return problems
 }
+// 库模块：单独执行时必须响亮失败，绝不静默 exit 0（BUG-118）。
+guardDirectExecution(import.meta.url)
