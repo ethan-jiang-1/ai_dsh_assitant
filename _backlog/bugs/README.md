@@ -6,7 +6,7 @@
 
 提交只改这个目录：新建 `BUG-<NNN>-<slug>.md`，并在下面的表加一行。号在本文件取，不和 [`../issues/`](../issues/README.md) 的推敲卡混。
 
-**下一个缺陷号**：已分配到 BUG-123，Next BUG ID = 124。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md) 和 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 一起算，取最大号加一。
+**下一个缺陷号**：已分配到 BUG-124，Next BUG ID = 125。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md) 和 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 一起算，取最大号加一。
 
 ## 修复通道与授权
 
@@ -53,3 +53,4 @@ frontmatter `status` 是当前阶段的唯一家；状态行镜像它（`状态�
 | [BUG-121](BUG-121-gate-10-scans-only-mjs.md) | gate 10 只扫 `.mjs`，`.sh`/`.ts` 硬编码 `/tmp/` 隐形 | P2 | 2026-12-01 |
 | [BUG-122](BUG-122-gate-13-rejects-file-line-suffix.md) | gate 13 不认 `file:NN` 引用形式（当前无误红，潜在） | P2 | 2026-12-01 |
 | [BUG-123](BUG-123-gate-sampling-layer-has-no-negative-controls.md) | 取样范围层无负例，BUG-120/121 都长在这层 | P2 | 2026-12-01 |
+| [BUG-124](BUG-124-gate-15-one-directional-and-bugs-ungated.md) | gate 15 只查一个方向；`_backlog/bugs/` 完全没有门 | P2 | 2026-12-01 |
