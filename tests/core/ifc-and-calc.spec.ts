@@ -1,8 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  TAINT_STATE_RELATIVE_PATH,
   TaintTracker,
   TurnWriteBudget,
   WriteApproverState,
@@ -383,6 +384,81 @@ describe('cabinet-core Lite-IFC pure synchronous checkHardGuardSync (adversarial
     const escRes = runOfflineCalc(`return readText('${join(env.dshHome, '.credentials.json')}')`, [env.deskDir], env.deskDir, { dshHome: env.dshHome })
     expect(escRes.ok).toBe(false)
   })
+
+  it('BUG-137: hard-contains cabinet_calc — no host realm, no prototype pollution, no this/arguments/Function escape', () => {
+    const env = buildSandboxEnv()
+    const calc = (code: string, timeoutMs?: number) => runOfflineCalc(code, [env.deskDir], env.deskDir, {
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      dshHome: env.dshHome,
+      userHome: env.userHome,
+    })
+    const pollutionMarker = 'bug137HostPolluted'
+
+    // Baseline: ordinary deterministic arithmetic keeps working.
+    expect(calc('return 2 + 2')).toEqual({ ok: true, result: 4, filesRead: [] })
+    const readBack = calc("return readText('brief.md')")
+    expect(readBack.ok).toBe(true)
+    expect(readBack.result).toBe('ok')
+    expect(readBack.filesRead).toHaveLength(1)
+    expect(readBack.filesRead[0]?.endsWith('/brief.md')).toBe(true)
+
+    // (a) No host global is reachable, and no injected helper carries a host constructor chain.
+    const globals = calc('return { process: typeof process, require: typeof require, fetch: typeof fetch, fs: typeof fs }')
+    expect(globals.ok).toBe(true)
+    expect(globals.result).toEqual({ process: 'undefined', require: 'undefined', fetch: 'undefined', fs: 'undefined' })
+
+    const escapeAttempts = [
+      "const HostFunction = readText.constructor; return HostFunction('return process')()",
+      "const HostFunction = round.constructor; return HostFunction(\"return process.getBuiltinModule('node:fs')\")()",
+      "const HostFunction = sum.constructor; return HostFunction('return fetch')()",
+      "return ({}).constructor.constructor('return process')()",
+      "return (async () => {}).constructor('return process')()",
+      "return (function* () {}).constructor('return process')()",
+      "return Reflect.construct(Function, ['return process'])()",
+      "return this.constructor.constructor('return process')()",
+      "return arguments.callee.constructor('return process')()",
+      "return __runCalc.constructor('return process')()",
+      "return globalThis.constructor.constructor('return process')()",
+      "try { readText(5) } catch (error) { return error.constructor.constructor('return process')() }",
+    ]
+    for (const code of escapeAttempts) {
+      const res = calc(code)
+      expect(res.ok, code).toBe(false)
+      expect(JSON.stringify(res), code).not.toContain('pid')
+      expect(JSON.stringify(res), code).not.toContain('getBuiltinModule')
+    }
+
+    // (b) Object.prototype pollution is impossible from either the global or a helper-returned row.
+    expect(pollutionMarker in {}).toBe(false)
+    for (const code of [
+      `Object.prototype.${pollutionMarker} = 'PWNED'; return 1`,
+      `const row = readCsv('numbers.csv')[0]; Object.getPrototypeOf(row).${pollutionMarker} = 'PWNED'; return 1`,
+      `const row = readCsv('numbers.csv')[0]; row.__proto__.${pollutionMarker} = 'PWNED'; return 1`,
+      `Object.prototype.constructor.${pollutionMarker} = 'PWNED'; return 1`,
+      `Function.prototype.${pollutionMarker} = 'PWNED'; return 1`,
+    ]) {
+      expect(calc(code).ok, code).toBe(false)
+    }
+    expect(pollutionMarker in {}).toBe(false)
+    expect((Object.prototype as unknown as Record<string, unknown>)[pollutionMarker]).toBeUndefined()
+
+    // Realm hardening is observable: intrinsics are frozen and constructor access is gone.
+    expect(calc('return Object.isFrozen(Object.prototype)').result).toBe(true)
+    expect(calc('return typeof ({}).constructor').result).toBe('undefined')
+    expect(calc('readText = 1; return 1').ok).toBe(false)
+    expect(calc("Error.prepareStackTrace = () => 'x'; return 1").ok).toBe(false)
+
+    // Dynamic import() is refused before evaluation (its rejection reason is a host TypeError).
+    const imported = calc("return import('node:fs')")
+    expect(imported.ok).toBe(false)
+    expect(imported.error).toContain('import()')
+    expect(calc("return import /* comment */ ('node:fs')").ok).toBe(false)
+
+    // Runaway calculation is still bounded by the timeout.
+    const timedOut = calc('while (true) {}', 150)
+    expect(timedOut.ok).toBe(false)
+    expect(timedOut.error).toContain('timed out')
+  })
 })
 
 describe('BUG-139/143: path extraction, freshness boundary and the host-owned write fence', () => {
@@ -420,5 +496,97 @@ describe('BUG-139/143: path extraction, freshness boundary and the host-owned wr
     expect(checkHardGuardSync(ctx, 'write', { file_path: join(env.dataDir, 'cabinet.yaml') })).toContain('[拒绝原因]')
     expect(checkHardGuardSync(ctx, 'write', { file_path: join(env.deskDir, 'deliverables', 'x', 'memo.md') })).toBeUndefined()
     expect(checkHardGuardSync(ctx, 'write', { file_path: join(env.dataDir, 'shared', 'MEMORY.md') })).toContain('[拒绝原因]')
+  })
+})
+
+describe('BUG-145: Lite-IFC taint durability (explicit atomic sidecar, reload on boot)', () => {
+  it('persists marks to an explicit sidecar and a fresh tracker hydrates them (restart / HMR)', () => {
+    const root = makeTemp()
+    const statePath = join(root, TAINT_STATE_RELATIVE_PATH)
+    const first = new TaintTracker({ path: statePath })
+    first.markConfidential('sess-chief', 'shared/confidential/payroll.txt')
+    first.markUntrusted('sess-chief-sub-1', 'web_fetch')
+
+    expect(existsSync(statePath)).toBe(true)
+    // Atomic replace: no sibling temp file may survive the commit.
+    expect(readdirSync(join(root, 'shared')).filter(name => name.endsWith('.tmp'))).toEqual([])
+    const persisted = JSON.parse(readFileSync(statePath, 'utf8')) as {
+      version: number
+      sessions: Record<string, { untrustedInput: boolean; confidentialRead: boolean; untrustedSources: string[]; confidentialSources: string[] }>
+    }
+    expect(persisted.version).toBe(1)
+    expect(persisted.sessions['sess-chief']?.confidentialRead).toBe(true)
+    expect(persisted.sessions['sess-chief-sub-1']?.untrustedSources).toEqual(['web_fetch'])
+
+    // Process restart / HMR reload: same explicit path, empty memory, taint restored.
+    const reloaded = new TaintTracker({ path: statePath })
+    expect(reloaded.effective('sess-chief').confidentialRead).toBe(true)
+    expect(reloaded.effective('sess-chief').confidentialSources).toEqual(['shared/confidential/payroll.txt'])
+    expect(reloaded.effective('sess-chief-sub-1').untrustedInput).toBe(true)
+    // Lineage inheritance is reconstructed from the restored per-session entries.
+    const childEffective = reloaded.effective('sess-chief-sub-1', ['sess-chief'])
+    expect(childEffective.confidentialRead).toBe(true)
+    expect(childEffective.untrustedInput).toBe(true)
+
+    // `clear()` is durable too — a rotated/unbound session must not resurrect its taint on reboot.
+    reloaded.clear('sess-chief-sub-1')
+    const afterClear = new TaintTracker({ path: statePath })
+    expect(afterClear.effective('sess-chief-sub-1').untrustedInput).toBe(false)
+    expect(afterClear.effective('sess-chief').confidentialRead).toBe(true)
+  })
+
+  it('keeps the in-memory fast path (clean lookups never write) and bounds the sidecar to newest sessions', async () => {
+    const root = makeTemp()
+    const statePath = join(root, TAINT_STATE_RELATIVE_PATH)
+    const tracker = new TaintTracker({ path: statePath, maxSessions: 3 })
+    expect(tracker.effective('never-marked')).toEqual({
+      untrustedInput: false,
+      confidentialRead: false,
+      untrustedSources: [],
+      confidentialSources: [],
+    })
+    expect(existsSync(statePath)).toBe(false)
+    // A repeated identical mark is not an observable transition: no rewrite / no growth.
+    tracker.markUntrusted('sess-a', 'web_fetch')
+    const afterFirst = readFileSync(statePath, 'utf8')
+    tracker.markUntrusted('sess-a', 'web_fetch')
+    expect(readFileSync(statePath, 'utf8')).toBe(afterFirst)
+
+    // Bounded store: the newest `updatedAt` wins when the cap is exceeded.
+    for (const sid of ['sess-b', 'sess-c', 'sess-d']) {
+      await new Promise<void>(resolve => setTimeout(resolve, 2))
+      tracker.markUntrusted(sid, 'web_fetch')
+    }
+    const persisted = JSON.parse(readFileSync(statePath, 'utf8')) as { sessions: Record<string, unknown> }
+    expect(Object.keys(persisted.sessions).sort()).toEqual(['sess-b', 'sess-c', 'sess-d'])
+    expect(new TaintTracker({ path: statePath }).effective('sess-a').untrustedInput).toBe(false)
+  })
+
+  it('fails open on a corrupt or hostile sidecar instead of breaking the security boot path', () => {
+    const root = makeTemp()
+    const statePath = join(root, TAINT_STATE_RELATIVE_PATH)
+    mkdirSync(join(root, 'shared'), { recursive: true })
+    writeFileSync(statePath, '{"version":1,"sessions":{"sess-x":{"untrustedInput":true', 'utf8')
+    expect(new TaintTracker({ path: statePath }).effective('sess-x').untrustedInput).toBe(false)
+    writeFileSync(statePath, JSON.stringify({
+      version: 1,
+      sessions: {
+        'sess-ok': { untrustedInput: true, untrustedSources: ['web_fetch', 42, ''], confidentialRead: 'yes' },
+        'sess-hostile': 'not-an-object',
+        'sess-empty': { untrustedInput: false, confidentialRead: false },
+        '': { untrustedInput: true },
+      },
+    }), 'utf8')
+    const tracker = new TaintTracker({ path: statePath })
+    expect(tracker.effective('sess-ok').untrustedSources).toEqual(['web_fetch'])
+    expect(tracker.effective('sess-ok').confidentialRead).toBe(false)
+    expect(tracker.effective('sess-hostile').untrustedInput).toBe(false)
+    expect(tracker.effective('sess-empty').untrustedInput).toBe(false)
+    // A tracker without an explicit path never touches the disk (pure in-memory default).
+    const beforePure = readFileSync(statePath, 'utf8')
+    const pure = new TaintTracker()
+    pure.markUntrusted('sess-pure', 'web_fetch')
+    expect(pure.effective('sess-pure').untrustedInput).toBe(true)
+    expect(readFileSync(statePath, 'utf8')).toBe(beforePure)
   })
 })

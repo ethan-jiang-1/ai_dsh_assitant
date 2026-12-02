@@ -1,11 +1,14 @@
 /**
- * Lite-IFC taint tracking (with subagent parent inheritance), cross-seat transfer approval
- * evaluation, and external untrusted content boundary helpers (B11 + B14).
+ * Lite-IFC taint tracking (with subagent parent inheritance and an optional durable sidecar),
+ * cross-seat transfer approval evaluation, and external untrusted content boundary helpers
+ * (B11 + B14 + BUG-145).
  *
  * @module cabinet-core/ifc/taint
  */
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import type { SeatSpec } from '../roster/types.ts'
+import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 
 export interface SessionTaintState {
   readonly untrustedInput: boolean
@@ -21,17 +24,134 @@ const CLEAN_TAINT: SessionTaintState = Object.freeze({
   confidentialSources: [],
 })
 
+/** Max distinct provenance labels retained per taint kind (bounds both memory and the sidecar). */
+const MAX_SOURCES_PER_KIND = 20
+/** Max tainted sessions retained in the sidecar, newest `updatedAt` first. */
+const MAX_PERSISTED_SESSIONS = 200
+const TAINT_STATE_VERSION = 1
+
 /**
- * In-memory per-session taint tracker that propagates parent root advisor taint down to
- * delegated subagents (`parentSession`).
+ * Host-relative path of the durable taint sidecar (BUG-145); the host joins it onto the resolved
+ * cabinet home. Kept here so the tracker and its one production owner agree on a single constant.
+ */
+export const TAINT_STATE_RELATIVE_PATH = 'shared/session-taint.json'
+
+/**
+ * Optional durable store for {@link TaintTracker} (BUG-145).
+ *
+ * Taint is security state, not conversation history: it must never be rebuilt by scanning the
+ * session event stream (compaction truncates that stream, and plugin records are `ignorable`).
+ * A tiny host-owned JSON sidecar is reloaded on boot and rewritten atomically on the first mark of
+ * each session, so a service restart or an HMR reload cannot hand a still-poisoned long-lived root
+ * session a clean bill of health.
+ */
+export interface TaintStoreOptions {
+  /** Absolute path of the JSON sidecar. */
+  readonly path: string
+  /** Hard bound on persisted sessions, newest `updatedAt` first (default 200). */
+  readonly maxSessions?: number
+}
+
+interface MutableTaintEntry {
+  untrustedInput: boolean
+  confidentialRead: boolean
+  untrustedSources: Set<string>
+  confidentialSources: Set<string>
+  /** Last successful mark (ISO); drives bounded-store trimming. Empty for freshly created entries. */
+  updatedAt: string
+}
+
+interface PersistedTaintEntry {
+  readonly untrustedInput: boolean
+  readonly confidentialRead: boolean
+  readonly untrustedSources: readonly string[]
+  readonly confidentialSources: readonly string[]
+  readonly updatedAt: string
+}
+
+interface PersistedTaintFile {
+  readonly version: number
+  readonly sessions: Readonly<Record<string, PersistedTaintEntry>>
+}
+
+function readSourceList(value: unknown): readonly string[] {
+  if (!Array.isArray(value)) return []
+  const out: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string' || item === '') continue
+    if (out.length >= MAX_SOURCES_PER_KIND) break
+    out.push(item)
+  }
+  return out
+}
+
+/** Best-effort read: an absent, corrupt, or partially hostile sidecar hydrates whatever is valid. */
+function readPersistedTaint(path: string): ReadonlyMap<string, PersistedTaintEntry> {
+  const out = new Map<string, PersistedTaintEntry>()
+  let raw: string
+  try {
+    raw = readFileSync(path, 'utf8')
+  } catch {
+    return out
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return out
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return out
+  const sessions = (parsed as Record<string, unknown>).sessions
+  if (sessions === null || typeof sessions !== 'object' || Array.isArray(sessions)) return out
+  for (const [sessionId, value] of Object.entries(sessions as Record<string, unknown>)) {
+    if (sessionId.trim() === '') continue
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) continue
+    const entry = value as Record<string, unknown>
+    const untrustedInput = entry.untrustedInput === true
+    const confidentialRead = entry.confidentialRead === true
+    if (!untrustedInput && !confidentialRead) continue
+    out.set(sessionId, {
+      untrustedInput,
+      confidentialRead,
+      untrustedSources: readSourceList(entry.untrustedSources),
+      confidentialSources: readSourceList(entry.confidentialSources),
+      updatedAt: typeof entry.updatedAt === 'string' && entry.updatedAt !== '' ? entry.updatedAt : '',
+    })
+  }
+  return out
+}
+
+/**
+ * Per-session taint tracker that propagates parent root advisor taint down to delegated
+ * subagents (`parentSession`), and — when constructed with a `path` — persists its marks so they
+ * survive a restart/HMR reload. The in-memory `Map` stays the read path: `effective()` never
+ * touches disk.
  */
 export class TaintTracker {
-  private readonly states = new Map<string, {
-    untrustedInput: boolean
-    confidentialRead: boolean
-    untrustedSources: Set<string>
-    confidentialSources: Set<string>
-  }>()
+  private readonly states = new Map<string, MutableTaintEntry>()
+  private readonly storePath: string | undefined
+  private readonly maxPersistedSessions: number
+
+  constructor(options: TaintStoreOptions | undefined = undefined) {
+    this.storePath = options?.path
+    this.maxPersistedSessions = options?.maxSessions ?? MAX_PERSISTED_SESSIONS
+    if (this.storePath !== undefined) this.hydrate(this.storePath)
+  }
+
+  private hydrate(path: string): void {
+    for (const [sessionId, persisted] of readPersistedTaint(path)) {
+      const entry = this.ensure(sessionId)
+      if (persisted.untrustedInput) entry.untrustedInput = true
+      if (persisted.confidentialRead) entry.confidentialRead = true
+      for (const source of persisted.untrustedSources) {
+        if (entry.untrustedSources.size < MAX_SOURCES_PER_KIND) entry.untrustedSources.add(source)
+      }
+      for (const source of persisted.confidentialSources) {
+        if (entry.confidentialSources.size < MAX_SOURCES_PER_KIND) entry.confidentialSources.add(source)
+      }
+      if (persisted.updatedAt > entry.updatedAt) entry.updatedAt = persisted.updatedAt
+    }
+  }
 
   private ensure(sessionId: string) {
     let entry = this.states.get(sessionId)
@@ -41,6 +161,7 @@ export class TaintTracker {
         confidentialRead: false,
         untrustedSources: new Set(),
         confidentialSources: new Set(),
+        updatedAt: '',
       }
       this.states.set(sessionId, entry)
     }
@@ -48,19 +169,73 @@ export class TaintTracker {
   }
 
   markUntrusted(sessionId: string, source: string): void {
-    const entry = this.ensure(sessionId)
-    entry.untrustedInput = true
-    if (entry.untrustedSources.size < 20) entry.untrustedSources.add(source)
+    this.mark(sessionId, 'untrusted', source)
   }
 
   markConfidential(sessionId: string, source: string): void {
-    const entry = this.ensure(sessionId)
-    entry.confidentialRead = true
-    if (entry.confidentialSources.size < 20) entry.confidentialSources.add(source)
+    this.mark(sessionId, 'confidential', source)
   }
 
   clear(sessionId: string): void {
-    this.states.delete(sessionId)
+    if (!this.states.delete(sessionId)) return
+    this.persist()
+  }
+
+  private mark(sessionId: string, kind: 'untrusted' | 'confidential', source: string): void {
+    const entry = this.ensure(sessionId)
+    let changed = false
+    if (kind === 'untrusted') {
+      if (!entry.untrustedInput) {
+        entry.untrustedInput = true
+        changed = true
+      }
+      if (entry.untrustedSources.size < MAX_SOURCES_PER_KIND && !entry.untrustedSources.has(source)) {
+        entry.untrustedSources.add(source)
+        changed = true
+      }
+    } else {
+      if (!entry.confidentialRead) {
+        entry.confidentialRead = true
+        changed = true
+      }
+      if (entry.confidentialSources.size < MAX_SOURCES_PER_KIND && !entry.confidentialSources.has(source)) {
+        entry.confidentialSources.add(source)
+        changed = true
+      }
+    }
+    // Only observable transitions hit the disk: the common `effective()` read path stays
+    // allocation-free and a repeated identical mark never rewrites the sidecar.
+    if (!changed) return
+    entry.updatedAt = new Date().toISOString()
+    this.persist()
+  }
+
+  private snapshot(): PersistedTaintFile {
+    const tainted = [...this.states.entries()]
+      .filter(([, entry]) => entry.untrustedInput || entry.confidentialRead)
+      .sort((a, b) => (a[1].updatedAt < b[1].updatedAt ? 1 : a[1].updatedAt > b[1].updatedAt ? -1 : 0))
+    const sessions: Record<string, PersistedTaintEntry> = {}
+    for (const [sessionId, entry] of tainted.slice(0, this.maxPersistedSessions)) {
+      sessions[sessionId] = {
+        untrustedInput: entry.untrustedInput,
+        confidentialRead: entry.confidentialRead,
+        untrustedSources: [...entry.untrustedSources],
+        confidentialSources: [...entry.confidentialSources],
+        updatedAt: entry.updatedAt,
+      }
+    }
+    return { version: TAINT_STATE_VERSION, sessions }
+  }
+
+  private persist(): void {
+    const path = this.storePath
+    if (path === undefined) return
+    try {
+      atomicWriteFileSync(path, `${JSON.stringify(this.snapshot(), null, 2)}\n`)
+    } catch {
+      // Best-effort durability: the mark already took effect in memory and a read-only home or a
+      // full disk must never turn a security mark into a tool-call failure.
+    }
   }
 
   /**

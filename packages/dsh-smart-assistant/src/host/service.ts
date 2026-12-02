@@ -19,6 +19,7 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import {
+  TAINT_STATE_RELATIVE_PATH,
   TaintTracker,
   TurnWriteBudget,
   WriteApproverState,
@@ -99,7 +100,7 @@ export class CabinetHostService extends Service {
   readonly packageDir: string
   readonly dataDir: string
   readonly confidentialDir: string
-  readonly taint = new TaintTracker()
+  readonly taint: TaintTracker
   readonly writeApprover = new WriteApproverState()
   readonly writeBudget = new TurnWriteBudget()
   readonly observability: CabinetHostLogger
@@ -127,6 +128,11 @@ export class CabinetHostService extends Service {
     this.packageDir = resolvePackageRoot()
     this.dataDir = resolve(config.dataDir ?? join(this.dshHome, 'cabinet'))
     this.confidentialDir = join(this.dataDir, 'shared', 'confidential')
+    // BUG-145: 1 seat = 1 long-lived root session, so a restart or HMR reload would otherwise drop
+    // every mark while the still-poisoned transcript stays in the model context. The sidecar is
+    // read once here (boot) and rewritten atomically on each observable taint transition; the
+    // in-memory `Map` remains the read path. Explicit path: `<cabinetHome>/shared/session-taint.json`.
+    this.taint = new TaintTracker({ path: join(this.dataDir, TAINT_STATE_RELATIVE_PATH) })
 
     // BUG-155: read the manifest BEFORE scaffolding. Bootstrapping the default `desk/` first either
     // skipped the real `deskDir` (custom/relocated desk never got its marker and subdirs) or

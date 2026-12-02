@@ -7,8 +7,9 @@
  * - `cabinet_calc` (`cabinet-sealed` ONLY): zero-network deterministic `node:vm` calculation tool.
  * - `session_recall` (`cabinet-general` ONLY, Phase 0 Contract #1): queries built-in
  *   `ctx.sessionQuery.searchSessions(...)` (NEVER imports `@deepseek-ai/dsh-tool-session-query`),
- *   wraps external-seat hits with untrusted boundaries, and taints the caller when external content
- *   is recalled.
+ *   wraps external-seat hits with untrusted boundaries, and taints the caller (and its ancestors)
+ *   when external content is recalled; `cabinet-sealed`/unlabeled hits mark `confidentialRead`
+ *   (BUG-144c).
  *
  * @module dsh-smart-assistant/host/verify-tool
  */
@@ -409,10 +410,17 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
             return { ok: true, hitCount: 0, text: `No historical sessions matched "${query}".` }
           }
           let touchedExternal = false
+          let touchedSealed = false
           const formatted = page.items.map((hit) => {
-            const preset = hit.header.agentPreset ?? 'unknown'
+            const rawPreset = hit.header.agentPreset
+            const preset = rawPreset === undefined || rawPreset === '' ? 'unknown' : rawPreset
             const isExternal = preset === 'cabinet-external'
             if (isExternal) touchedExternal = true
+            // BUG-144(c): a `cabinet-sealed` hit is high-clearance content; pulling it into a
+            // general-tier context is a confidential read, exactly like opening
+            // `shared/confidential/`. A session with no preset cannot prove it is clean, so it is
+            // treated the same way (fail closed).
+            if (preset === 'cabinet-sealed' || preset === 'unknown') touchedSealed = true
             const excerpt = hit.bestMatch.snippet.trim()
             const body = isExternal
               ? wrapUntrustedExternalContent(`session:${hit.header.id}`, excerpt)
@@ -421,6 +429,17 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           })
           if (touchedExternal) {
             host.taint.markUntrusted(sid, 'session_recall:external-session')
+            for (const ancestor of host.parentChainOf(sid)) {
+              host.taint.markUntrusted(ancestor, 'session_recall:external-session')
+            }
+          }
+          if (touchedSealed) {
+            host.taint.markConfidential(sid, 'session_recall:sealed-session')
+            // A delegated child can call `session_recall` too (it inherits the general-tier tool
+            // surface), so the recall must reach its caller or the parent could launder it.
+            for (const ancestor of host.parentChainOf(sid)) {
+              host.taint.markConfidential(ancestor, 'session_recall:sealed-session')
+            }
           }
           return {
             ok: true,

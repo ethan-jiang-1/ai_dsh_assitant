@@ -32,6 +32,8 @@ import type { CabinetHostService } from './service.ts'
 
 const UNTRUSTED_PRODUCER_TOOLS = new Set(['web_search', 'web_fetch'])
 const READ_TOOLS = new Set(['read', 'read_image', 'read_document', 'glob', 'grep'])
+/** Tools that walk every file UNDER their target directory (reverse containment matters, BUG-144a). */
+const RECURSIVE_SEARCH_TOOLS = new Set(['grep', 'glob'])
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -405,6 +407,17 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     return next()
   })
 
+  // BUG-144(b): a delegated subagent's tool output flows back into its caller's context, but the
+  // caller never sees that content through its own hooks — so without an upward hop a child could
+  // read `shared/confidential/` or an external page and hand the parent a "clean" report. Mark the
+  // whole ancestor chain for plain subagents. V5 specialist subagents (`cabinet_ask` ->
+  // spawn(preset)) keep their precise matter-scoped boundary: `roster-bridge
+  // .propagateDispatchResultTaint` taints the exact caller when that dispatch settles.
+  const taintAncestors = (fromSid: string, mark: (ancestor: string) => void): void => {
+    if (host.getSubagentSeatBinding(fromSid) !== undefined) return
+    for (const ancestor of host.parentChainOf(fromSid)) mark(ancestor)
+  }
+
   // 4. Post-execute: taint propagation + write budget in-turn correction (NEVER agent.inject())
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = await next()
@@ -412,11 +425,16 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
 
     const sid = String(exec.agent.id)
     const args = asRecord(exec.arguments)
+    // Lineage must be registered before `parentChainOf()` is consulted; the real pipeline gives
+    // this for free on `tools/pre-execute`, but observing explicitly keeps the upward hop
+    // independent of hook ordering.
+    host.observeAgent(exec.agent)
 
     // 4a. Taint tracking
     if (UNTRUSTED_PRODUCER_TOOLS.has(exec.name) || exec.name.startsWith('mcp__')) {
       const before = host.taint.effective(sid, host.parentChainOf(sid))
       host.taint.markUntrusted(sid, exec.name)
+      taintAncestors(sid, (ancestor) => host.taint.markUntrusted(ancestor, `subagent:${exec.name}`))
       if (!before.untrustedInput) {
         recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
           kind: 'taint',
@@ -432,14 +450,26 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       const seat = host.resolveEffectiveSeat(exec.agent)
       const confCanonical = resolveCanonicalSync(host.confidentialDir, cwd)
       const privateDirs = seat.authorizedDirs.map(d => resolveCanonicalSync(d.path, cwd))
+      const recursiveSearch = RECURSIVE_SEARCH_TOOLS.has(exec.name)
       const before = host.taint.effective(sid, host.parentChainOf(sid))
       let newlyMarked = false
       for (const rawPath of extractToolPathArgs(exec.name, args, cwd)) {
         const canonical = resolveCanonicalSync(rawPath, cwd)
-        if (isInsideDir(canonical, confCanonical) || privateDirs.some(dir => isInsideDir(canonical, dir))) {
-          host.taint.markConfidential(sid, rawPath)
-          newlyMarked = true
-        }
+        const insideConfidential = isInsideDir(canonical, confCanonical)
+        const insidePrivate = privateDirs.some(dir => isInsideDir(canonical, dir))
+        // BUG-144(a): `grep`/`glob` walk the WHOLE subtree they are rooted at. A directory that is
+        // an ancestor of the confidential vault (or of an explicitly authorized private dir) can
+        // therefore return that content without ever naming it, so reverse containment is a read
+        // too. Conservative by design: an ancestor-rooted search taints even when it found nothing.
+        const scopeCoversSecretRoot = recursiveSearch
+          && (isInsideDir(confCanonical, canonical) || privateDirs.some(dir => isInsideDir(dir, canonical)))
+        if (!insideConfidential && !insidePrivate && !scopeCoversSecretRoot) continue
+        const source = insideConfidential || insidePrivate
+          ? rawPath
+          : `${exec.name}:scope:${rawPath}`
+        host.taint.markConfidential(sid, source)
+        taintAncestors(sid, (ancestor) => host.taint.markConfidential(ancestor, `subagent:${source}`))
+        newlyMarked = true
       }
       if (newlyMarked && !before.confidentialRead) {
         recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
