@@ -186,13 +186,23 @@ export function checkHardGuardSync(
           howToFix: '仅可访问本席目录、共享工作台或经主人显式授权的目录。',
         })
       }
-      // Strict positive allowlist for external tier: deskDir, own advisor dir, shared non-confidential, or explicit authorizedDirs
-      const allowedExternal =
-        isInsideDir(canonical, deskDirCanonical)
-        || isInsideDir(canonical, ownAdvisorCanonical)
-        || (isInsideDir(canonical, join(dataDirCanonical, 'shared')) && !isInsideDir(canonical, confidentialCanonical))
-        || canonical === join(dataDirCanonical, 'USER.md')
-        || authorizedCanonical.some(dir => isInsideDir(canonical, dir.canonical))
+      // Strict positive allowlist for external tier. Reads may reach the desk, this seat's own
+      // directory and non-confidential shared notes; writes reach ONLY the desk and explicitly
+      // read-write authorized dirs. The host's control plane (shared/*.json, cabinet.yaml,
+      // dispatches.json, audit) is never a writable surface for any seat (BUG-143).
+      const sharedRoot = join(dataDirCanonical, 'shared')
+      const controlPlane =
+        canonical === join(dataDirCanonical, 'cabinet.yaml')
+        || canonical === join(dataDirCanonical, 'dispatches.json')
+        || isInsideDir(canonical, join(dataDirCanonical, 'audit'))
+        || (isInsideDir(canonical, sharedRoot) && canonical.endsWith('.json'))
+      const allowedExternal = controlPlane
+        ? !isWrite
+        : isInsideDir(canonical, deskDirCanonical)
+          || (!isWrite && isInsideDir(canonical, ownAdvisorCanonical))
+          || (!isWrite && isInsideDir(canonical, sharedRoot) && !isInsideDir(canonical, confidentialCanonical))
+          || (!isWrite && canonical === join(dataDirCanonical, 'USER.md'))
+          || authorizedCanonical.some(dir => isInsideDir(canonical, dir.canonical) && (!isWrite || dir.mode !== 'read'))
       if (!allowedExternal) {
         return formatThreePartRefusal({
           reason: `路径 "${rawPath}" 不在情报外联档的允许访问边界内。`,
@@ -206,6 +216,21 @@ export function checkHardGuardSync(
     if (isWrite) {
       const userMdCanonical = join(dataDirCanonical, 'USER.md')
       const sharedMemCanonical = join(dataDirCanonical, 'shared', 'MEMORY.md')
+      // Host-owned state and personas are not agent-writable surfaces: the UI/API owns them, and a
+      // file-tool write here bypasses validation, audit and the memory guard (BUG-143).
+      const hostOwned =
+        canonical === join(dataDirCanonical, 'cabinet.yaml')
+        || canonical === join(dataDirCanonical, 'dispatches.json')
+        || isInsideDir(canonical, join(dataDirCanonical, 'audit'))
+        || (isInsideDir(canonical, join(dataDirCanonical, 'shared')) && canonical.endsWith('.json'))
+        || (isInsideDir(canonical, join(dataDirCanonical, 'advisors')) && /(?:SOUL|MEMORY)\.md$/u.test(canonical))
+      if (hostOwned) {
+        return formatThreePartRefusal({
+          reason: `宿主拥有的控制面/人设文件（${toolName} → ${rawPath}）禁止通过底层文件工具改写。`,
+          impact: '本次写入已被同步硬拒，宿主状态与席位人设保持不变。',
+          howToFix: '请在 Cabinet 面板/记忆面板中操作；记忆条目走 remember_preference，人设与配置走宿主 API。',
+        })
+      }
       if (canonical === userMdCanonical || canonical === sharedMemCanonical) {
         const fileLabel = canonical === userMdCanonical ? 'USER.md' : 'shared/MEMORY.md'
         return formatThreePartRefusal({

@@ -38,17 +38,24 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
 }
 
-/** Print variants a delivery may use for one number: plain and thousands-grouped. */
+/**
+ * Print variants a delivery may use for one number (BUG-136): plain, thousands-grouped with the
+ * value's real precision, and the Chinese `万` / `亿` forms WITH or WITHOUT the space. Finance
+ * writes `1,234.567` and `7.5万`; forcing two decimals or a space rejected legal documents.
+ */
 function numberVariants(value: number): readonly string[] {
   const variants = new Set<string>()
-  const plain = String(value)
-  variants.add(plain)
-  if (Number.isInteger(value)) {
-    variants.add(value.toLocaleString('en-US'))
-    variants.add(String(value / 10_000).replace(/\.0+$/u, '') + ' 万')
-  } else {
-    variants.add(value.toLocaleString('en-US', { maximumFractionDigits: 2 }))
+  const addUnit = (unitValue: number, unit: string): void => {
+    const text = String(Number(unitValue.toFixed(6)))
+    variants.add(`${text} ${unit}`)
+    variants.add(`${text}${unit}`)
   }
+  variants.add(String(value))
+  variants.add(Number.isInteger(value)
+    ? value.toLocaleString('en-US')
+    : value.toLocaleString('en-US', { maximumFractionDigits: 20 }))
+  addUnit(value / 10_000, '万')
+  addUnit(value / 100_000_000, '亿')
   return [...variants].filter(variant => variant !== '')
 }
 
@@ -59,7 +66,9 @@ function numberVariants(value: number): readonly string[] {
 export function documentPrintsNumber(text: string, value: number): boolean {
   if (!Number.isFinite(value)) return false
   for (const variant of numberVariants(value)) {
-    const pattern = new RegExp(`(?<![\\d.,])${escapeRegExp(variant)}(?![\\d]|\\.\\d)`, 'u')
+    // `1,234.00` still prints 1234: only a fractional part carrying a non-zero digit makes the
+    // token a different number.
+    const pattern = new RegExp(`(?<![\\d.,])${escapeRegExp(variant)}(?![\\d]|\\.\\d*[1-9])`, 'u')
     if (pattern.test(text)) return true
   }
   return false

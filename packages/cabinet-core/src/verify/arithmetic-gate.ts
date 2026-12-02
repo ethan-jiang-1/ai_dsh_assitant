@@ -72,8 +72,11 @@ const SCRIPT_PATH_RE = /[/\\]|\.(?:mjs|cjs|js|ts|py|sh|rb|xlsx?|csv)$/iu
 export function classifyScript(script: string): ScriptShape {
   const trimmed = script.trim()
   if (trimmed === '') return 'prose'
-  if (SCRIPT_PATH_RE.test(trimmed)) return 'path'
+  // Arithmetic wins over the path probe: `/` is division far more often than a directory separator,
+  // and the old order sent every `a / b` expression down the file branch (BUG-134).
   if (EXPRESSION_CHARS_RE.test(trimmed) && /\d/u.test(trimmed)) return 'expression'
+  // A path has no spaces; prose that happens to contain a slash（「按 3 / 5 估算」）is prose.
+  if (!/\s/u.test(trimmed) && SCRIPT_PATH_RE.test(trimmed)) return 'path'
   return 'prose'
 }
 

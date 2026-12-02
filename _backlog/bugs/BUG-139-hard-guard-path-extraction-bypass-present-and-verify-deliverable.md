@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 修复落地
 severity: P0
 opened: 2026-12-02
 ---
 
 # BUG-139：`extractToolPathArgs` 漏提对象数组路径且 `freshness` 无边界校验，导致 `present` 与 `verify_deliverable` 绕过 `checkHardGuardSync` 凭据硬拒与读围栏
 
-> 严重级别：P0（双防线安全守卫被绕过，跨围栏暴露凭据与机密文件及 SHA-256 哈希预言机）｜发现：2026-12-02（RE-03 探索式测试 E1 与 E3 双路独立复现确认）｜状态：修复就绪
+> 严重级别：P0（双防线安全守卫被绕过，跨围栏暴露凭据与机密文件及 SHA-256 哈希预言机）｜发现：2026-12-02（RE-03 探索式测试 E1 与 E3 双路独立复现确认）｜状态：修复落地
 
 [security.md](../../docs/contracts/security.md) §一.1 与 §一.2 要求全席硬拒读写 `<dshHome>/.credentials*`、`~/.ssh` 等敏感路径，且 `cabinet-external` 严禁触及 `shared/confidential/`、`<dshHome>/sessions/` 与未授权外部路径。实测证明 `present` 与 `verify_deliverable` 的对象数组路径参数完全绕过 `checkHardGuardSync`，其中 `verify_deliverable` 还会直接对越界敏感文件执行 `readFileSync` 并返回 `modified` / `missing` / `fresh` 与 SHA-256 对比结果，构成任意文件存在性与内容哈希预言机。
 
@@ -47,3 +47,8 @@ opened: 2026-12-02
 2. `freshness` 只对工作台内的路径落指纹/比对；绝对路径与 `../` 越界一律不读、按缺失处理。
 3. `verify_deliverable` 的 `scriptExists` 同样拒绝绝对路径与越界（与 BUG-134 同源）。
 4. 测试：`present({files:[{path:凭据文件}]})` 被硬拒；`snapshotSourceFiles` 对越界路径返回空。
+
+## 验收证据
+
+- 代码：`extractToolPathArgs` 支持 `{path}` 对象数组并新增 `figures/totals/checks.script` 与 `source_fingerprints.path`；`freshness.resolveTarget` 用 `isInsideDir` 划定工作台边界，越界不读；`verify-tool` 的 `scriptExists` 同步收紧。
+- 单测：`tests/core/ifc-and-calc.spec.ts` 断言 `present({files:[{path:凭据}]})` 被硬拒、`cabinet_calc` 的 `figures[].script` 被提取、`snapshotSourceFiles` 对 `../outside.csv` 与 `/etc/hosts` 返回空。

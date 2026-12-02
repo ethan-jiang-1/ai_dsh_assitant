@@ -58,6 +58,8 @@ const SINGLE_PATH_KEYS = [
 ] as const
 
 const ARRAY_PATH_KEYS = ['paths', 'files', 'file_paths', 'filePaths', 'contextFiles', 'attachments'] as const
+/** `[container, field]` pairs whose field names a path (BUG-139: `present`/`cabinet_calc` shapes). */
+const NESTED_PATH_KEYS: ReadonlyArray<readonly [string, string]> = [['figures', 'script'], ['totals', 'script'], ['checks', 'script'], ['source_fingerprints', 'path']] as const
 
 const PATH_DEFAULTING_TOOLS = new Set([
   'read',
@@ -91,10 +93,26 @@ export function extractToolPathArgs(
   }
   for (const key of ARRAY_PATH_KEYS) {
     const val = args[key]
-    if (Array.isArray(val)) {
-      for (const item of val) {
-        if (typeof item === 'string' && item.trim() !== '') found.push(item.trim())
+    if (!Array.isArray(val)) continue
+    for (const item of val) {
+      if (typeof item === 'string' && item.trim() !== '') { found.push(item.trim()); continue }
+      // `present` passes `{ path, description }` objects; a string-only reader was blind to them
+      // (BUG-139), so the hard guard never saw the real target.
+      if (item !== null && typeof item === 'object') {
+        for (const nested of ['path', 'file_path', 'filePath', 'dir', 'directory'] as const) {
+          const value = (item as Record<string, unknown>)[nested]
+          if (typeof value === 'string' && value.trim() !== '') { found.push(value.trim()); break }
+        }
       }
+    }
+  }
+  for (const [key, inner] of NESTED_PATH_KEYS) {
+    const val = args[key]
+    if (!Array.isArray(val)) continue
+    for (const item of val) {
+      if (item === null || typeof item !== 'object') continue
+      const value = (item as Record<string, unknown>)[inner]
+      if (typeof value === 'string' && value.trim() !== '') found.push(value.trim())
     }
   }
   if (found.length === 0 && PATH_DEFAULTING_TOOLS.has(toolName)) {

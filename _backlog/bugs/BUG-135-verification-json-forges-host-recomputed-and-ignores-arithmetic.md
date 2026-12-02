@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 修复落地
 severity: P1
 opened: 2026-12-02
 ---
 
 # BUG-135：`/api/cabinet.deliverable` 解析 `verification.json` 不复算算式与合计、且保留未核验 `checks` 的 `ok: true`，可伪造「已机械复核」绿标
 
-> 严重级别：P1（核验可信度防线击穿）｜发现：2026-12-02（RE-03 探索式测试 E3 实跑路由确认）｜状态：修复就绪
+> 严重级别：P1（核验可信度防线击穿）｜发现：2026-12-02（RE-03 探索式测试 E3 实跑路由确认）｜状态：修复落地
 
 [security.md](../../docs/contracts/security.md) 与 [data-model.md](../../docs/contracts/data-model.md) 明确规定交付目录中的 `verification.json` 只是席位自写材料，宿主必须复算后才可给 `host-recomputed`（「已机械复核」）。实测表明席位可在不运行任何工具的情况下直接写出明显错误的合计（如 `100 + 200 = 99999`）或虚构的 `checks[].ok = true`，路由仍照单全收返回 `trust: "host-recomputed"` 与绿勾。
 
@@ -43,3 +43,8 @@ opened: 2026-12-02
 1. `/api/cabinet.deliverable` 在交付目录内对 `verification.json` 的 `figures`/`totals` 真跑 `checkArithmetic`（脚本存在性同 BUG-134 收紧）。
 2. 算术不通过或无法复算时，整条记录降级为 `席位自报` 并给出原因；未通过宿主复算的行不再保留席位自写的 `ok: true`。
 3. 测试：数字出现在正文但算式算错（`1300` vs `1000+200`）的伪造记录 → `trust: seat-declared`、原因含「算术复核未通过」、无任何绿勾。
+
+## 验收证据
+
+- 代码：`/api/cabinet.deliverable` 在 bundle 目录内跑 `checkArithmetic`，把 `figures`/`totals` 的算错/缺脚本转为 `declaredTotalProblems` 传入 `assessSeatVerification`；`host-recomputed` 分支下未通过正文回溯的行不再保留席位的 `ok: true`。
+- 单测：`tests/host/cabinet-routes.spec.ts` 新增「正文有 1,300 万但算式 `1000+200`」用例 → `trust: seat-declared`、原因含「算术复核未通过」、零绿勾；原 BUG-116 直通用例改为「无法复算的 check 行不授绿」。

@@ -126,20 +126,33 @@ function classifyPlaceholder(line: string, match: string): Backfill | undefined 
 export function checkDecisionMemo(text: string): ReadResult<MemoVerdict> {
   if (text.trim() === '') return corrupt('the memo is empty')
   const lines = text.split('\n')
-  const headingLines: Array<{ readonly index: number; readonly raw: string; readonly sections: readonly MemoSection[] }> = []
+  // Fenced code holds examples, not memo structure (BUG-140).
+  const fenced: boolean[] = []
+  let inFence = false
   lines.forEach((line, index) => {
-    if (!/^#{1,6}\s+/u.test(line.trim())) return
-    const sections = sectionsOfHeading(line.trim())
-    headingLines.push({ index, raw: normalizeHeading(line.trim()), sections })
+    if (/^(?:```|~~~)/u.test(line.trim())) { fenced[index] = true; inFence = !inFence; return }
+    fenced[index] = inFence
+  })
+  const headingLines: Array<{ readonly index: number; readonly level: number; readonly raw: string; readonly sections: readonly MemoSection[] }> = []
+  lines.forEach((line, index) => {
+    if (fenced[index] === true) return
+    const match = /^(#{1,6})\s+/u.exec(line.trim())
+    if (match === null) return
+    headingLines.push({ index, level: match[1]!.length, raw: normalizeHeading(line.trim()), sections: sectionsOfHeading(line.trim()) })
   })
 
   const sectionsFound = MEMO_SECTIONS.filter((section) => {
-    const heading = headingLines.find(entry => entry.sections.includes(section))
-    if (heading === undefined) return false
-    for (let index = heading.index + 1; index < lines.length; index += 1) {
-      const candidate = (lines[index] ?? '').trim()
-      if (/^#{1,6}\s+/u.test(candidate)) break
-      if (candidate !== '') return true
+    // Every alias hit counts, not just the first; the H1 document title is never a section, and a
+    // deeper subheading inside a section is content, not the end of it (BUG-140).
+    for (const heading of headingLines) {
+      if (heading.level === 1 || !heading.sections.includes(section)) continue
+      for (let index = heading.index + 1; index < lines.length; index += 1) {
+        if (fenced[index] === true) continue
+        const candidate = (lines[index] ?? '').trim()
+        const next = /^(#{1,6})\s+/u.exec(candidate)
+        if (next !== null && next[1]!.length <= heading.level) break
+        if (candidate !== '' && next === null) return true
+      }
     }
     return false
   })
@@ -147,6 +160,7 @@ export function checkDecisionMemo(text: string): ReadResult<MemoVerdict> {
   const placeholders: Placeholder[] = []
   const backfills: Backfill[] = []
   lines.forEach((line, index) => {
+    if (fenced[index] === true) return
     for (const pattern of PLACEHOLDER_PATTERNS) {
       const match = pattern.exec(line)
       if (match === null) continue

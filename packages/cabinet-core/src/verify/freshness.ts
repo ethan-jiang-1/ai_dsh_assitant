@@ -8,7 +8,8 @@
  */
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
+import { isInsideDir } from '../ifc/paths.ts'
 
 export interface SourceFingerprint {
   readonly path: string
@@ -28,8 +29,14 @@ export interface SourceFreshnessVerdict {
   readonly entries: readonly SourceFreshnessEntry[]
 }
 
-function resolveTarget(workspace: string, filePath: string): string {
-  return isAbsolute(filePath) ? filePath : join(workspace, filePath)
+/**
+ * Resolve one cited source path, refusing anything that leaves the workspace (BUG-139: absolute
+ * paths and `../` escapes let a deliverable fingerprint arbitrary host files).
+ */
+function resolveTarget(workspace: string, filePath: string): string | undefined {
+  const root = resolve(workspace)
+  const abs = isAbsolute(filePath) ? resolve(filePath) : resolve(root, filePath)
+  return isInsideDir(abs, root) ? abs : undefined
 }
 
 /** Snapshot mtime + SHA-256 of existing source files for later freshness checks. */
@@ -37,7 +44,7 @@ export function snapshotSourceFiles(workspace: string, paths: readonly string[])
   const out: SourceFingerprint[] = []
   for (const p of paths) {
     const abs = resolveTarget(workspace, p)
-    if (!existsSync(abs)) continue
+    if (abs === undefined || !existsSync(abs)) continue
     const st = statSync(abs)
     if (!st.isFile()) continue
     const sha256 = createHash('sha256').update(readFileSync(abs)).digest('hex')
@@ -55,7 +62,7 @@ export function checkSourceFreshness(
   let staleCount = 0
   for (const snap of snapshots) {
     const abs = resolveTarget(workspace, snap.path)
-    if (!existsSync(abs)) {
+    if (abs === undefined || !existsSync(abs)) {
       entries.push({ path: snap.path, status: 'missing' })
       staleCount += 1
       continue

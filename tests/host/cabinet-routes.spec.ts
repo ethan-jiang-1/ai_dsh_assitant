@@ -323,8 +323,9 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(deliv.json.verification).toEqual({
         header: '2/2 算术核验通过',
         rows: [
-          { label: '营收合计', value: '¥1,300 万', ok: true },
-          // The arithmetic appendix only earns its tick because 1,300 appears in the memo text.
+          // BUG-135: a seat-written check row the host cannot recompute keeps its text but loses
+          // the green tick — only the arithmetic appendix below earns one.
+          { label: '营收合计', value: '¥1,300 万' },
           { label: '营收（算术）', value: '1,300', ok: true },
         ],
         // BUG-116: the host re-derived 1,300 from the delivered memo, so the record keeps its weight.
@@ -687,6 +688,28 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(readFileSync(commitmentsPath, 'utf8')).toContain('- [-] `cm-1`')
       const missing = await h.call('api/cabinet.commitments', 'POST', { action: 'cancel', id: 'cm-nope' })
       expect(missing.status).toBe(404)
+    } finally {
+      await h.cleanup()
+    }
+  })
+  it('BUG-135: recomputes the bundle arithmetic — a wrong script cannot keep the green mark', async () => {
+    const h = await setupRoutesHarness()
+    try {
+      const dir = join(h.deskDir, 'deliverables', '2026-arith-forge')
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'README.md'), '# 预算核验\n\n- 合计 1,300 万\n', 'utf8')
+      writeFileSync(join(dir, 'verification.json'), JSON.stringify({
+        summary: '1/1 通过',
+        checks: [{ label: '人工核对', value: '通过', ok: true }],
+        // The number appears in the text, so the old code kept host trust — but 1000+200 is 1200.
+        arithmetic: { figures: [{ label: '合计', value: 1300, script: '1000+200' }] },
+      }), 'utf8')
+
+      const deliv = await h.call('api/cabinet.deliverable?dir=deliverables/2026-arith-forge')
+      const verification = deliv.json.verification as { trust: string; trustReason?: string; rows: Array<{ label: string; ok?: boolean }> }
+      expect(verification.trust).toBe('seat-declared')
+      expect(verification.trustReason).toContain('算术复核未通过')
+      expect(verification.rows.some(row => row.ok === true)).toBe(false)
     } finally {
       await h.cleanup()
     }

@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 修复落地
 severity: P1
 opened: 2026-12-02
 ---
 
 # BUG-141：`checkRelativeLinks` 遇含字面量 `%` 文件名抛未捕获 `URIError` 崩溃、URL 编码中文路径误报断链，且误检代码块内示例链接
 
-> 严重级别：P1（工具运行期崩溃与合法交付断链误报）｜发现：2026-12-02（RE-03 探索式测试 E3 实跑探针确认）｜状态：修复就绪
+> 严重级别：P1（工具运行期崩溃与合法交付断链误报）｜发现：2026-12-02（RE-03 探索式测试 E3 实跑探针确认）｜状态：修复落地
 
 在真实业务交付中，文件名包含百分比符号（如 `100%_budget.md`、`50%折扣测算.md`）或 Markdown 编辑器自动写入 URL 编码中文路径（`%E6%8A%A5%E5%91%8A.md`）十分常见。实测表明 `checkRelativeLinks` 遇到字面量 `%` 会直接抛出未捕获 `URIError` 令整次 `verify_deliverable` 崩溃，遇到 URL 编码中文路径、带 `?query` 相对链接或代码块内示例链接全部误报断链，同时对 `../../etc/hosts` 越界相对链接未做目录边界校验。
 
@@ -43,3 +43,8 @@ opened: 2026-12-02
 3. 解析结果必须落在交付目录内，越界链接按断链报告。
 4. fenced code block 与行内 code 内的示例链接不参与检查。
 5. 测试：`100% 进展.md`、`%E6%96%B9%E6%A1%88.md` 命中；`../../etc/passwd` 报断链；代码块示例被忽略。
+
+## 验收证据
+
+- 代码：`checkRelativeLinks` 用 `safeDecode`（`try/catch`）解析目标、剥 `#`/`?`、要求解析结果落在交付目录内；fenced code 与行内 code 在扫描前剥离。
+- 单测：`tests/core/verify-gates.spec.ts` 断言 `100% 进展.md` 与 `%E6%96%B9%E6%A1%88.md` 命中、`../../etc/passwd` 报 `missing`、代码块示例不在结果里。

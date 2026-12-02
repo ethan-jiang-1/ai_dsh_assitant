@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 修复落地
 severity: P1
 opened: 2026-12-02
 ---
 
 # BUG-143：`checkHardGuardSync` 放行 `cabinet-external` 读写 `shared/` 控制面文件及直写自身 `SOUL.md`/`MEMORY.md`
 
-> 严重级别：P1（控制面与记忆防投毒边界缺口）｜发现：2026-12-02（RE-03 探索式测试 E1 实跑探针确认）｜状态：修复就绪
+> 严重级别：P1（控制面与记忆防投毒边界缺口）｜发现：2026-12-02（RE-03 探索式测试 E1 实跑探针确认）｜状态：修复落地
 
 [security.md](../../docs/contracts/security.md) §一.2 与 §一.6 规定直接接触不可信公网输入的 `cabinet-external` 须受严格读写围栏隔离，不得静默改写长期记忆或操纵控制面。实测表明 `checkHardGuardSync` 对 `cabinet-external` 放行 `write`/`edit` `shared/routines.json`、`shared/matters.json`、`shared/memory-proposals.json`、自身 `SOUL.md` 与 `MEMORY.md`（以及读取可能含内密专事摘要的 `shared/matters.json`）；且对全部席位均未硬拒底层文件工具直写 `cabinet.yaml`、`dispatches.json`、`audit/ifc-approvals.jsonl` 与 `advisors/*/SOUL.md`。
 
@@ -41,3 +41,8 @@ opened: 2026-12-02
 1. 外联档：读仍可达共享非机密笔记，写只允许干净工作台与显式 read-write 授权目录。
 2. 所有档位：`cabinet.yaml`、`dispatches.json`、`audit/**`、`shared/*.json`、`advisors/*/{SOUL,MEMORY}.md` 的文件工具写入一律硬拒并给出三段式理由。
 3. 测试：外联写 `shared/routines.json` / 自身 `SOUL.md` / `cabinet.yaml` 被拒；写交付目录放行；`shared/MEMORY.md` 仍按原规则硬拒。
+
+## 验收证据
+
+- 代码：外联档白名单按读/写分权（写只到工作台与 read-write 授权）；新增宿主控制面禁写集（`cabinet.yaml`、`dispatches.json`、`audit/**`、`shared/*.json`、`advisors/*/{SOUL,MEMORY}.md`），三处分支统一三段式拒绝。
+- 单测：`tests/core/ifc-and-calc.spec.ts` 断言外联写 `shared/routines.json`、自身 `SOUL.md`、`cabinet.yaml` 均被拒，读 `shared/routines.json` 放行，写交付目录放行，`shared/MEMORY.md` 仍拒。

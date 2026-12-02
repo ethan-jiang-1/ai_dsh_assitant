@@ -12,8 +12,8 @@
  *
  * @module dsh-smart-assistant/host/verify-tool
  */
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { dirname, isAbsolute, join } from 'node:path'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-session-query'
@@ -27,6 +27,7 @@ import {
   checkSequenceContinuity,
   checkSourceFreshness,
   citationsFromRecord,
+  isInsideDir,
   crossCheckDeclaredNumbers,
   extractDocumentText,
   missingMemoSectionMessage,
@@ -218,8 +219,14 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
             script: t.script,
           }))
           const arith = checkArithmetic(figList, totList, {
-            // BUG-115: `missing-script` is reachable in production — the named file must ship with the bundle.
-            scriptExists: (scriptPath) => existsSync(isAbsolute(scriptPath) ? scriptPath : join(fileDir, scriptPath)),
+            // BUG-115/134/139: the named file must be a real file INSIDE the deliverable directory —
+            // an absolute path, a `..` escape or a bare directory name is not a shipped script.
+            scriptExists: (scriptPath) => {
+              if (isAbsolute(scriptPath)) return false
+              const resolved = resolve(fileDir, scriptPath)
+              if (!isInsideDir(resolved, resolve(fileDir))) return false
+              try { return statSync(resolved).isFile() } catch { return false }
+            },
           })
           if (arith.kind !== 'ok') {
             issues.push(`arithmetic gate failed: ${arith.kind === 'corrupt' ? arith.reason : arith.kind}`)

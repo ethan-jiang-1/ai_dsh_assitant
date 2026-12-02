@@ -12,6 +12,7 @@
  * @module cabinet-core/verify/links
  */
 import { existsSync } from 'node:fs'
+import { isInsideDir } from '../ifc/paths.ts'
 import { resolve } from 'node:path'
 
 export interface LinkProblem {
@@ -38,24 +39,38 @@ function basename(p: string): string {
  * @param baseDir - Absolute directory the markdown file lives in (relative links resolve here).
  * @returns Problems in document order; `missing` targets and `NN-` label/target mismatches.
  */
+/** Decode a URL fragment without ever throwing: a literal `%` is a legal filename (BUG-141). */
+function safeDecode(value: string): string {
+  try { return decodeURIComponent(value) } catch { return value }
+}
+
 export function checkRelativeLinks(markdown: string, baseDir: string): { readonly problems: readonly LinkProblem[] } {
   const problems: LinkProblem[] = []
   const lines = markdown.split(/\r?\n/u)
+  const root = resolve(baseDir)
+  let fence: string | undefined
   for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i]!.trim()
+    // Fenced blocks hold examples, not links; inline code holds literals, not targets.
+    if (/^(?:```|~~~)/u.test(trimmed)) { fence = fence === undefined ? trimmed.slice(0, 3) : undefined; continue }
+    if (fence !== undefined) continue
     INLINE_LINK_RE.lastIndex = 0
-    for (const m of lines[i]!.matchAll(INLINE_LINK_RE)) {
+    const scanLine = lines[i]!.replace(/`[^`]*`/gu, '')
+    for (const m of scanLine.matchAll(INLINE_LINK_RE)) {
       const label = m[1] ?? ''
-      const target = (m[2] ?? '').split('#')[0] ?? ''
-      if (target === '' || EXTERNAL_TARGET_RE.test(target)) continue
-      const resolved = resolve(baseDir, target)
-      if (!existsSync(resolved)) {
-        problems.push({ line: i + 1, label, target, reason: 'missing' })
+      const raw = (m[2] ?? '').split('#')[0]?.split('?')[0] ?? ''
+      if (raw === '' || EXTERNAL_TARGET_RE.test(raw)) continue
+      const target = safeDecode(raw)
+      const resolved = resolve(root, target)
+      // A link that leaves the bundle is not a shipped file (BUG-141: `../../etc/passwd`).
+      if (!isInsideDir(resolved, root) || !existsSync(resolved)) {
+        problems.push({ line: i + 1, label, target: raw, reason: 'missing' })
         continue
       }
       const labelNum = LABEL_NUMBER_RE.exec(label)?.[1]
-      const fileNum = FILE_NUMBER_RE.exec(decodeURIComponent(basename(target)))?.[1]
+      const fileNum = FILE_NUMBER_RE.exec(basename(target))?.[1]
       if (labelNum !== undefined && fileNum !== undefined && labelNum !== fileNum) {
-        problems.push({ line: i + 1, label, target, reason: 'mismatch' })
+        problems.push({ line: i + 1, label, target: raw, reason: 'mismatch' })
       }
     }
   }

@@ -9,7 +9,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@deepseek-ai/dsh-client-connection'
@@ -22,6 +22,7 @@ import {
   applyMemoryBullet,
   assessSeatVerification,
   atomicWriteFileSync,
+  checkArithmetic,
   checkMemoryCap,
   cloneSeatSafe,
   expandHomePrefix,
@@ -43,6 +44,8 @@ import {
   validateDeskDir,
   type AuthorizedDir,
   type CabinetPresetId,
+  type Figure,
+  type FigureTotal,
   type ClearanceLevel,
   type DeclaredNumber,
   type MemoryProposalRecord,
@@ -602,38 +605,59 @@ function parseDeliverableVerification(
   }
   const derivedHeader = header ?? (rows.length > 0 && passCount > 0 ? `${String(passCount)}/${String(rows.length)} 机械核验通过` : undefined)
   const arith = (rec.arithmetic !== null && typeof rec.arithmetic === 'object' ? rec.arithmetic : rec) as Record<string, unknown>
+  const figures: Figure[] = []
+  const totals: FigureTotal[] = []
   if (Array.isArray(arith.totals)) {
     for (const t of arith.totals) {
-      if (t !== null && typeof t === 'object' && typeof (t as { label?: unknown }).label === 'string' && typeof (t as { value?: unknown }).value === 'number') {
-        rows.push({ label: (t as { label: string }).label, value: (t as { value: number }).value.toLocaleString('en-US'), ok: true })
-      }
+      if (t === null || typeof t !== 'object') continue
+      const label = (t as { label?: unknown }).label, value = (t as { value?: unknown }).value
+      if (typeof label !== 'string' || typeof value !== 'number') continue
+      const over = Array.isArray((t as { over?: unknown }).over) ? ((t as { over: unknown[] }).over).filter((x): x is string => typeof x === 'string') : []
+      const script = typeof (t as { script?: unknown }).script === 'string' ? (t as { script: string }).script : ''
+      totals.push({ label, value, over, script })
     }
   }
   if (Array.isArray(arith.figures)) {
     for (const f of arith.figures.slice(0, 6)) {
-      if (f !== null && typeof f === 'object' && typeof (f as { label?: unknown }).label === 'string' && typeof (f as { value?: unknown }).value === 'number') {
-        rows.push({ label: (f as { label: string }).label, value: (f as { value: number }).value.toLocaleString('en-US') })
-      }
+      if (f === null || typeof f !== 'object') continue
+      const label = (f as { label?: unknown }).label, value = (f as { value?: unknown }).value
+      if (typeof label !== 'string' || typeof value !== 'number') continue
+      const script = typeof (f as { script?: unknown }).script === 'string' ? (f as { script: string }).script : ''
+      figures.push({ label, value, script })
     }
   }
+  // BUG-135: a `verification.json` is a CLAIM. Recompute its arithmetic here, inside the bundle
+  // directory, instead of trusting the seat's self-reported ticks.
+  const bundleDir = resolve(deskDir, dir)
+  const arithmetic = figures.length > 0
+    ? checkArithmetic(figures, totals, {
+        scriptExists: (scriptPath) => {
+          if (typeof scriptPath !== 'string' || isAbsolute(scriptPath)) return false
+          const resolved = resolve(bundleDir, scriptPath)
+          if (!isInsideDir(resolved, bundleDir)) return false
+          try { return statSync(resolved).isFile() } catch { return false }
+        },
+      })
+    : undefined
+  const arithmeticProblems = arithmetic === undefined
+    ? []
+    : arithmetic.kind === 'ok'
+      ? arithmetic.value.problems.map(problem => `算术复核未通过「${problem.label}」（${problem.reason}）：${problem.detail}`)
+      : [arithmetic.kind === 'corrupt' ? `算术复核无法执行：${arithmetic.reason}` : `算术复核结论：${arithmetic.kind}`]
+  const badLabels = new Set(arithmetic?.kind === 'ok' ? arithmetic.value.problems.map(problem => problem.label) : figures.concat(totals).map(entry => entry.label))
+  for (const entry of totals) rows.push({ label: entry.label, value: entry.value.toLocaleString('en-US'), ...(badLabels.has(entry.label) ? {} : { ok: true }) })
+  for (const entry of figures) rows.push({ label: entry.label, value: entry.value.toLocaleString('en-US') })
   if (rows.length === 0) return undefined
-  // BUG-116: the host re-derives what it can; anything it cannot tie back to the text downgrades
-  // the whole record to「席位自报」and drops the green ticks the seat wrote for itself.
-  const declared: DeclaredNumber[] = []
-  for (const source of [arith.figures, arith.totals]) {
-    if (!Array.isArray(source)) continue
-    for (const entry of source) {
-      if (entry === null || typeof entry !== 'object') continue
-      const label = (entry as { label?: unknown }).label
-      const value = (entry as { value?: unknown }).value
-      if (typeof label === 'string' && typeof value === 'number') declared.push({ label, value, kind: 'figure' })
-    }
-  }
-  const assessment = assessSeatVerification({ documentText, declared })
+  // BUG-116/135: the host re-derives what it can; anything it cannot tie back to the text (or
+  // recompute) downgrades the whole record to「席位自报」and drops every tick the seat wrote for itself.
+  const declared: DeclaredNumber[] = [
+    ...figures.map(entry => ({ label: entry.label, value: entry.value, kind: 'figure' as const })),
+    ...totals.map(entry => ({ label: entry.label, value: entry.value, kind: 'total' as const })),
+  ]
+  const assessment = assessSeatVerification({ documentText, declared, declaredTotalProblems: arithmeticProblems })
   const verifiedLabels = new Set(assessment.verified)
   const honouredRows = assessment.trust === 'host-recomputed'
-    // Earn each tick: only rows whose number the host re-derived may show green.
-    ? rows.map(row => (verifiedLabels.has(row.label) ? { ...row, ok: true } : row))
+    ? rows.map(row => (verifiedLabels.has(row.label) ? { ...row, ok: true } : { label: row.label, value: row.value }))
     : rows.map(row => ({ label: row.label, value: row.value }))
   return {
     ...(derivedHeader === undefined ? {} : { header: derivedHeader }),

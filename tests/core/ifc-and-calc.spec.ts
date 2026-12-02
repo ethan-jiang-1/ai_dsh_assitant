@@ -9,6 +9,8 @@ import {
   appendIfcAuditEntry,
   checkHardGuardSync,
   evaluateCrossSeatTransfer,
+  extractToolPathArgs,
+  snapshotSourceFiles,
   readIfcAuditEntries,
   runOfflineCalc,
   wrapUntrustedExternalContent,
@@ -380,5 +382,43 @@ describe('cabinet-core Lite-IFC pure synchronous checkHardGuardSync (adversarial
     // Reading outside allowed roots is rejected
     const escRes = runOfflineCalc(`return readText('${join(env.dshHome, '.credentials.json')}')`, [env.deskDir], env.deskDir, { dshHome: env.dshHome })
     expect(escRes.ok).toBe(false)
+  })
+})
+
+describe('BUG-139/143: path extraction, freshness boundary and the host-owned write fence', () => {
+  it('extracts object-shaped `present` paths and refuses unchecked verification scripts', () => {
+    const env = buildSandboxEnv()
+    const creds = join(env.dshHome, '.credentials.json')
+    const args = { files: [{ path: creds, description: 'secrets' }, { file_path: join(env.deskDir, 'ok.md') }] }
+    expect(extractToolPathArgs('present', args, env.deskDir)).toEqual([creds, join(env.deskDir, 'ok.md')])
+    expect(extractToolPathArgs('cabinet_calc', { figures: [{ label: 'x', value: 1, script: creds }] }, env.deskDir)).toEqual([creds])
+
+    const extCtx: HardGuardContext = {
+      dshHome: env.dshHome, userHome: env.userHome, dataDir: env.dataDir, deskDir: env.deskDir,
+      confidentialDir: env.confidentialDir, seat: env.externalSeat, sessionCwd: env.deskDir,
+    }
+    expect(checkHardGuardSync(extCtx, 'present', args)).toContain('[拒绝原因]')
+  })
+
+  it('never fingerprints a source file outside the workspace', () => {
+    const env = buildSandboxEnv()
+    writeFileSync(join(env.deskDir, 'inside.csv'), 'a,1\n')
+    const snaps = snapshotSourceFiles(env.deskDir, ['inside.csv', '../outside.csv', '/etc/hosts'])
+    expect(snaps.map(s => s.path)).toEqual(['inside.csv'])
+  })
+
+  it('denies external-tier writes to host-owned state while keeping reads and the desk writable', () => {
+    const env = buildSandboxEnv()
+    const ctx: HardGuardContext = {
+      dshHome: env.dshHome, userHome: env.userHome, dataDir: env.dataDir, deskDir: env.deskDir,
+      confidentialDir: env.confidentialDir, seat: env.externalSeat, sessionCwd: env.deskDir,
+    }
+    const routines = join(env.dataDir, 'shared', 'routines.json')
+    expect(checkHardGuardSync(ctx, 'write', { file_path: routines })).toContain('[拒绝原因]')
+    expect(checkHardGuardSync(ctx, 'read', { file_path: routines })).toBeUndefined()
+    expect(checkHardGuardSync(ctx, 'write', { file_path: join(env.dataDir, 'advisors', env.externalSeat.id, 'SOUL.md') })).toContain('[拒绝原因]')
+    expect(checkHardGuardSync(ctx, 'write', { file_path: join(env.dataDir, 'cabinet.yaml') })).toContain('[拒绝原因]')
+    expect(checkHardGuardSync(ctx, 'write', { file_path: join(env.deskDir, 'deliverables', 'x', 'memo.md') })).toBeUndefined()
+    expect(checkHardGuardSync(ctx, 'write', { file_path: join(env.dataDir, 'shared', 'MEMORY.md') })).toContain('[拒绝原因]')
   })
 })

@@ -13,6 +13,7 @@ import {
   RESEARCH_SYNTHESIS_CRITERION,
   arithmeticClean,
   checkArithmetic,
+  classifyScript,
   checkCitations,
   checkDecisionMemo,
   missingMemoSectionMessage,
@@ -252,5 +253,82 @@ describe('cabinet-core verification trust (BUG-116)', () => {
     const empty = assessSeatVerification({ documentText: memo, declared: [] })
     expect(empty.trust).toBe('seat-declared')
     expect(empty.downgradeReason).toContain('没有声明')
+  })
+})
+
+describe('BUG-134/136/140/141: arithmetic, numbers, memo and links admit legal input and block the bypass', () => {
+  it('classifies a pure division as an expression, never as a script path', () => {
+    expect(classifyScript('120 / 3')).toBe('expression')
+    expect(classifyScript('(360+120+90)/100')).toBe('expression')
+    expect(classifyScript('calc.mjs')).toBe('path')
+    expect(classifyScript('scripts/calc.mjs')).toBe('path')
+    expect(classifyScript('按 120 / 3 测算')).toBe('prose')
+    const verdict = checkArithmetic([{ label: '人均', value: 40, script: '120 / 3' }])
+    expect(verdict.kind).toBe('ok')
+    if (verdict.kind === 'ok') {
+      expect(verdict.value.recomputed).toBe(1)
+      expect(verdict.value.problems).toEqual([])
+    }
+  })
+
+  it('matches Chinese 万/亿 without a space, precise finance decimals and `.00` trailing zeros', () => {
+    expect(documentPrintsNumber('预算约 7.5万 元', 75_000)).toBe(true)
+    expect(documentPrintsNumber('预算约 7.5 万 元', 75_000)).toBe(true)
+    expect(documentPrintsNumber('营收 1.2亿', 120_000_000)).toBe(true)
+    expect(documentPrintsNumber('金额 1,234.567 元', 1234.567)).toBe(true)
+    expect(documentPrintsNumber('金额 1,234.00 元', 1234)).toBe(true)
+    expect(documentPrintsNumber('金额 1,234.5 元', 1234)).toBe(false)
+    expect(documentPrintsNumber('金额 1,2345 元', 1234)).toBe(false)
+  })
+
+  it('reads a section whose body starts with a deeper subheading, ignores the H1 alias and fenced examples', () => {
+    const memo = [
+      '# 决策备忘：备选方案',
+      '',
+      '## 事实与依据',
+      '',
+      '净营收 1,300 万（来源：Q3 报表）。',
+      '',
+      '## 备选方案',
+      '',
+      '### 方案 A：先试点',
+      '',
+      '试点三个月再铺开，成本最低。',
+      '',
+      '## 建议与取舍',
+      '',
+      '建议选方案 A。',
+      '',
+      '```md',
+      '## 待补充',
+      '（模板示例，不是正文占位）',
+      '```',
+    ].join('\n')
+    const verdict = checkDecisionMemo(memo)
+    expect(verdict.kind).toBe('ok')
+    if (verdict.kind === 'ok') {
+      expect(verdict.value.sectionsFound).toContain('Options')
+      expect(verdict.value.placeholders).toEqual([])
+    }
+  })
+
+  it('survives literal % names, decodes Chinese targets, skips code blocks and refuses escapes', () => {
+    const root = mkdtempSync(join(tmpdir(), 'links-'))
+    dirs.push(root)
+    writeFileSync(join(root, '100% 进展.md'), '# done\n')
+    writeFileSync(join(root, '方案.md'), '# plan\n')
+    const markdown = [
+      '- [百分百](100% 进展.md)',
+      '- [编码中文](%E6%96%B9%E6%A1%88.md)',
+      '- [越界](../../etc/passwd)',
+      '',
+      '```md',
+      '- [示例](missing-example.md)',
+      '```',
+      '',
+      '行内 `[示例](missing-inline.md)` 不算链接。',
+    ].join('\n')
+    const result = checkRelativeLinks(markdown, root)
+    expect(result.problems).toEqual([{ line: 3, label: '越界', target: '../../etc/passwd', reason: 'missing' }])
   })
 })
