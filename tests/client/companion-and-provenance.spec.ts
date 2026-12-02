@@ -19,6 +19,7 @@ import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client
 import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
 import { createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
 import { cleanPreview, createProgressView } from '../../packages/dsh-smart-assistant/src/client/session-views'
+import { createHeroSeatChip } from '../../packages/dsh-smart-assistant/src/client/sidebar-slots'
 
 bindClientRequire((spec: string) => {
   if (spec === 'react') return React
@@ -40,6 +41,7 @@ const SEAT = {
 const RESEARCH = {
   id: 'research', displayName: '调研与情报官', roleSummary: '公网情报与证据包。', preset: 'cabinet-external' as const,
   clearance: 'internal' as const, canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '研', color: '#1d4ed8',
+  currentSessionId: 'session-research-blank',
 }
 
 const USER_MEMORY = '# 我的画像\n- 研发团队定位：只做平台\n- 预算口径：按季度复核\n'
@@ -56,11 +58,11 @@ const PROPOSALS = [
   },
 ]
 
-function makeStore(): CabinetClientStore {
+function makeStore(blankSeat = false): CabinetClientStore {
   const payload = {
     ok: true, dataDir: '/tmp/cabinet', deskDir: '/tmp/cabinet/desk',
     manifest: { schemaVersion: 1 as const, revision: 2, deskDir: '/tmp/cabinet/desk', seats: [SEAT, RESEARCH] },
-    conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, seatBlankById: {},
+    conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, seatBlankById: blankSeat ? { research: true } : {},
     matters: [], recentDispatches: [{
       dispatchId: 'dsp-1', fromSeatId: 'chief', fromSessionId: SEAT.currentSessionId, toSeatId: 'research',
       toSessionId: 'session-child-1', toDisplayName: '调研与情报官', toPreset: 'cabinet-external',
@@ -194,6 +196,33 @@ describe('BUG-127 memory provenance and CSS coverage', () => {
     // Narrow panes collapse the deliverable grid by container width, not viewport width.
     expect(styleText).toContain('.dsha-view-wrap,.dsha-page-content{container-type:inline-size;}')
     expect(styleText).toContain('@container (max-width:900px){.dsha-file-grid{grid-template-columns:minmax(0,1fr);}}')
+    m.unmount()
+    disposeTheme?.()
+  })
+})
+
+describe('BUG-130 blank specialist first screen', () => {
+  it('gives the explainer a full row, keeps three starters on one line, and never doubles the stop', async () => {
+    let disposeTheme: (() => void) | undefined
+    installThemeVars({ effect: run => { disposeTheme = run() } })
+    const store = makeStore(true)
+    await store.refresh()
+    const Hero = createHeroSeatChip({ ...makeCtx(), layout: { selectPanel: () => {} } }, store)
+    const m = await mount(React.createElement(Hero, { sessionId: 'session-research-blank' }))
+
+    const onboard = m.el.querySelector('[data-testid="dsha-specialist-onboarding"]')
+    expect(onboard).not.toBeNull()
+    const intro = m.el.querySelector('[data-testid="dsha-specialist-intro"]')
+    expect(intro?.className).toContain('dsha-specialist-intro')
+    expect(onboard?.querySelectorAll('.dsha-hero-starter').length).toBe(3)
+    expect(m.el.querySelectorAll('.dsha-hero-starter').length).toBe(4) // 3 starters +「← 返回」
+
+    const text = m.el.textContent ?? ''
+    expect(text).toContain('公网情报与证据包。现在空白')
+    expect(text).not.toContain('。。')
+
+    const styleText = document.getElementById('dsha-theme-vars')?.textContent ?? ''
+    expect(styleText).toContain('.dsha-specialist-intro{grid-column:1/-1;')
     m.unmount()
     disposeTheme?.()
   })

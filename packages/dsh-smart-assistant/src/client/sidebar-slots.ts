@@ -243,9 +243,11 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
         // instead of a mute empty window; once the thread starts it disappears on its own.
         state.seatBlankById?.[seat.id] === true
           ? ce('div', { className: 'dsha-hero-cards', 'data-testid': 'dsha-specialist-onboarding' },
-            ce('div', { className: 'dsha-seal-banner', 'data-testid': 'dsha-specialist-intro', style: { display: 'block', lineHeight: '1.6', maxWidth: 'none' } },
+            // BUG-130: the explainer spans the whole row; sharing a 3-column grid with the three
+            // starters left the fourth card stranded on its own line.
+            ce('div', { className: 'dsha-seal-banner dsha-specialist-intro', 'data-testid': 'dsha-specialist-intro' },
               ce('strong', undefined, tr(`${seat.displayName} 还没接到过任务`, `${seat.displayName} has no work yet`, lang)),
-              ce('div', undefined, tr(`这里是 ${seat.displayName} 的独立专席会话：${seat.roleSummary ?? tr('专职处理分配到的活', 'Handles assigned work', lang)}。现在空白，是因为还没有人交办；你在这里说的话只有它读得到，${primary?.displayName ?? ''} 在客厅可以把活派过来。`, `This is ${seat.displayName}'s dedicated session: ${seat.roleSummary ?? 'handles assigned work'}. It is empty because nothing has been assigned yet — anything you say here stays in this thread, and ${primary?.displayName ?? 'the assistant'} can dispatch work to it from the Lobby.`, lang))),
+              ce('div', undefined, tr(`这里是 ${seat.displayName} 的独立专席会话：${withoutTrailingStop(seat.roleSummary ?? tr('专职处理分配到的活', 'Handles assigned work', lang))}。现在空白，是因为还没有人交办；你在这里说的话只有它读得到，${primary?.displayName ?? ''} 在客厅可以把活派过来。`, `This is ${seat.displayName}'s dedicated session: ${withoutTrailingStop(seat.roleSummary ?? 'handles assigned work')}. It is empty because nothing has been assigned yet — anything you say here stays in this thread, and ${primary?.displayName ?? 'the assistant'} can dispatch work to it from the Lobby.`, lang))),
             ...specialistStarters(seat, lang).map((starter, index) => ce('button', {
               key: String(index), type: 'button', className: 'dsha-hero-card dsha-hero-starter',
               'data-testid': `dsha-specialist-starter-${String(index)}`,
@@ -280,6 +282,12 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
           ce('span', { className: 'dsha-hero-card-d' }, tr('交给幕僚团并行拆解', 'Analyze with team', lang)))))
   }
 }
+
+/**
+ * BUG-130: seed role summaries already end with a full stop, so `…${roleSummary}。现在空白` produced
+ * `。。`. Trim the tail before joining instead of editing every seed.
+ */
+const withoutTrailingStop = (text: string): string => text.replace(/[。．.!！?？\s]+$/u, '')
 
 export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> | null {
   return function CabinetHeaderUtility({ sessionId }) {

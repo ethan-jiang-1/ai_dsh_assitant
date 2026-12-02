@@ -175,16 +175,20 @@ const composerClearanceProbe = selector => `(() => {
 })()`
 
 const heroProbe = `(() => {
-  const onboard = document.querySelector('[data-testid="dsha-specialist-onboarding"]')
-  if (onboard === null) return { ok: true, note: 'seat already has history (no blank onboarding)' }
-  const grid = onboard.querySelector('.dsha-hero-cards')
-  const cards = grid === null ? [] : [...grid.children]
+  const grid = document.querySelector('[data-testid="dsha-specialist-onboarding"]')
+  if (grid === null) return { ok: true, note: 'seat already has history (no blank onboarding)' }
+  const onboard = grid
+  const starters = [...grid.querySelectorAll('.dsha-hero-starter')]
+  const intro = onboard.querySelector('[data-testid="dsha-specialist-intro"]')
+  const row = onboard.previousElementSibling
+  const rowHeight = row === null ? null : Math.round(row.getBoundingClientRect().height)
   const text = document.body.innerText || ''
-  const spansFull = cards.length > 0 && getComputedStyle(cards[0]).gridColumnEnd === '-1'
+  const spansFull = intro !== null && getComputedStyle(intro).gridColumnEnd === '-1'
   return {
-    ok: cards.length === 3 && !/。。/.test(text) && (cards.length !== 4 || spansFull),
-    children: cards.length,
+    ok: starters.length === 3 && spansFull && !/。。/.test(text) && (rowHeight === null || rowHeight < 52),
+    starters: starters.length,
     introSpansFull: spansFull,
+    heroRowHeight: rowHeight,
     doublePeriod: /。。/.test(text),
   }
 })()`
@@ -326,10 +330,17 @@ try {
   await shot(cabinet, 'panel-cabinet')
   closeStep(cabinet)
 
-  // The blank-specialist first screen is data-dependent (only a seat with no history shows it).
+  // The blank-specialist first screen is data-dependent: walk the seat buttons until one lands on a
+  // seat with no history (opening a bound seat is harmless; it only switches the conversation).
   const seat = await newStep('专席 · 1v1 直连首屏', { optional: true })
-  const openedSeat = await clickAndWait(clickTestIdPrefix('dsha-seat-open-'))
-  if (openedSeat !== null && typeof openedSeat === 'object' && openedSeat.ok === true) {
+  const seatIds = await browser.evaluate(`(() => [...document.querySelectorAll('[data-testid^="dsha-seat-open-"]')].filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 }).map(el => el.getAttribute('data-testid')))()`)
+  for (const testId of Array.isArray(seatIds) ? seatIds.slice(0, 4) : []) {
+    const opened = await clickAndWait(clickTestIdPrefix(String(testId)))
+    if (opened === null || typeof opened !== 'object' || opened.ok !== true) continue
+    if (await browser.evaluate(`document.querySelector('[data-testid="dsha-specialist-onboarding"]') !== null`)) break
+    await clickAndWait(clickText('我的幕僚', NAV, false))
+  }
+  if (await browser.evaluate(`document.querySelector('[data-testid^="dsha-hero-seat"], [data-testid="dsha-hero-wrap"]') !== null`)) {
     await check(seat, 'hero-grid-single-row', heroProbe)
     await check(seat, 'dsha-classes-defined', classesProbe)
     await shot(seat, 'seat-blank')
