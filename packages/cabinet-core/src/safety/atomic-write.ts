@@ -4,7 +4,7 @@
  * @module cabinet-core/safety/atomic-write
  */
 
-import { closeSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { open, rename, rm } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
@@ -62,5 +62,22 @@ export function atomicWriteFileSync(path: string, content: string, mode = 0o600)
   } catch (error) {
     rmSync(temporary, { force: true })
     throw error
+  }
+}
+
+/**
+ * Keep a sidecar that could not be parsed instead of overwriting it (BUG-154). The next write
+ * would otherwise replace unreadable user data with an empty table and leave no trace.
+ * @param path - absolute sidecar file.
+ * @returns the backup path, or undefined when there was nothing (or nothing could be moved).
+ */
+export function quarantineCorruptFile(path: string): string | undefined {
+  if (!existsSync(path)) return undefined
+  const backup = `${path}.corrupt-${String(Date.now())}`
+  try {
+    renameSync(path, backup)
+    return backup
+  } catch {
+    return undefined
   }
 }

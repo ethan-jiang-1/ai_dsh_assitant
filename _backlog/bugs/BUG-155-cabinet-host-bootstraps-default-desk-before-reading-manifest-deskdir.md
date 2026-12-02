@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 修复落地
 severity: P1
 opened: 2026-12-02
 ---
 
 # BUG-155：`CabinetHostService` 在读取 `cabinet.yaml` 的 `deskDir` 之前就执行 `bootstrapCabinetHome`，致搬家/自定义工作台缺失 `.cabinet-desk` 与子目录并幽灵重建旧 `desk/`
 
-> 严重级别：P1（自定义工作台缺少 `.cabinet-desk` 边界标记致祖先 `AGENTS.md` 泄漏风险，并破坏 `inbox/` 与 `deliverables/` 就绪保证）｜发现：2026-12-02（RE-03 探索式测试 E5 实跑探针确认）｜状态：修复就绪
+> 严重级别：P1（自定义工作台缺少 `.cabinet-desk` 边界标记致祖先 `AGENTS.md` 泄漏风险，并破坏 `inbox/` 与 `deliverables/` 就绪保证）｜发现：2026-12-02（RE-03 探索式测试 E5 实跑探针确认）｜状态：修复落地
 
 [data-model.md](../../docs/contracts/data-model.md) §一与 [architecture.md](../../docs/architecture.md) 明确规定 `<deskDir>` 必须存在 `.cabinet-desk` 边界标记以阻断向上爬搜仓库 `AGENTS.md`，并具备 `deliverables/` 与 `inbox/` 目录。实测表明当用户在 `cabinet.yaml` 配置了自定义 `deskDir`（或工作台搬家后重启）时，宿主不仅从未初始化真实 `deskDir`，还会在每次启动时把已经搬走的默认 `<dataDir>/desk` 幽灵重建出来。
 
@@ -45,3 +45,8 @@ opened: 2026-12-02
 2. 自定义/搬家后的工作台一定拿到 `.cabinet-desk`、`deliverables/`、`inbox/`；被弃用的默认 `desk/` 不再被重启复活。
 3. 数据目录尚不存在时按 `absent` 处理（先引导再读），损坏的 `cabinet.yaml` 仍然拒绝启动。
 4. 测试：先建自定义工作台并写进 manifest，删掉默认 `desk/`，再以无 desk 覆盖的配置构造 host → `deskDir` 为自定义值、标记与子目录存在、默认 `desk/` 不存在。
+
+## 验收证据
+
+- 代码：`CabinetHostService` 构造顺序改为「读 manifest → 解析 deskHint → 引导该工作台 → 必要时重读 manifest」；数据目录不存在时按 `absent` 处理，损坏的 `cabinet.yaml` 仍在引导前拒绝。
+- 单测：`tests/host/cabinet-bootstrap-order.spec.ts`（自定义工作台写进 manifest、删除默认 `desk/` 后重启 → `deskDir` 仍为自定义值，`.cabinet-desk`/`deliverables/` 在位，默认 `desk/` 未被重建）。

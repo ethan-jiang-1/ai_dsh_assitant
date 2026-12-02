@@ -9,7 +9,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { atomicWriteFileSync } from '../safety/atomic-write.ts'
+import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
 import type { ReadResult } from '../safety/result.ts'
 
 export type RoutineTriggerKind = 'schedule' | 'desk-inbox' | 'manual'
@@ -139,6 +139,8 @@ export function loadRoutines(dataDir: string): ReadResult<readonly RoutineSpec[]
 }
 
 export function saveRoutines(dataDir: string, routines: readonly RoutineSpec[]): void {
+  const loaded = loadRoutines(dataDir)
+  if (loaded.kind !== 'ok' && loaded.kind !== 'absent') quarantineCorruptFile(join(dataDir, ROUTINES_RELATIVE_PATH))
   atomicWriteFileSync(join(dataDir, ROUTINES_RELATIVE_PATH), `${JSON.stringify(routines, null, 2)}\n`)
 }
 

@@ -10,7 +10,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { atomicWriteFileSync } from '../safety/atomic-write.ts'
+import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
 import type { ReadResult } from '../safety/result.ts'
 import type { DeliverableContractState } from './deliverable-contract.ts'
 
@@ -159,6 +159,8 @@ export function loadMatters(dataDir: string): ReadResult<readonly MatterRecord[]
 
 export function saveMatters(dataDir: string, matters: readonly MatterRecord[]): void {
   const trimmed = matters.length > MAX_MATTERS ? matters.slice(-MAX_MATTERS) : matters
+  const loaded = loadMatters(dataDir)
+  if (loaded.kind !== 'ok' && loaded.kind !== 'absent') quarantineCorruptFile(join(dataDir, MATTERS_RELATIVE_PATH))
   atomicWriteFileSync(join(dataDir, MATTERS_RELATIVE_PATH), `${JSON.stringify(trimmed, null, 2)}\n`)
 }
 

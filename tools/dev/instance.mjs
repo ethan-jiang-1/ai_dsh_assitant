@@ -18,6 +18,8 @@
  *   node tools/dev/instance.mjs --stop   <repoRoot>             # 收掉账本里的实例（连带进程组）
  *   node tools/dev/instance.mjs --clear  <repoRoot>
  */
+import { createHash } from 'node:crypto'
+import { execSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -38,8 +40,19 @@ const ARTIFACT_ROOTS = ['packages/dsh-smart-assistant/lib']
  */
 const PIN_FILES = ['vendor/UPSTREAM.md']
 
-export function registryPath(repoRoot) {
-  return join(repoRoot, 'runtime', 'tmp', 'start', 'instance.json')
+/**
+ * The dev home this start works under (BUG-156): an explicit `ASSISTANT_DSH_HOME` wins, exactly
+ * like the launcher. Two homes must never share one registry entry.
+ */
+export function devHome(repoRoot) {
+  const explicit = process.env.ASSISTANT_DSH_HOME
+  return typeof explicit === 'string' && explicit !== '' ? explicit : join(repoRoot, 'runtime', 'harness-home')
+}
+
+/** One registry entry per (profile, home) pair, so a custom home cannot be handed a foreign URL. */
+export function registryPath(repoRoot, profile = 'dev', home = devHome(repoRoot)) {
+  const tag = createHash('sha256').update(`${profile}:${home}`).digest('hex').slice(0, 10)
+  return join(repoRoot, 'runtime', 'tmp', 'start', `instance-${profile}-${tag}.json`)
 }
 
 /** 目录/文件树里最新的 mtime（ms）；不存在算 0。 */
@@ -63,8 +76,8 @@ export function newestMtime(path) {
   return newest
 }
 
-export function readRegistry(repoRoot) {
-  const file = registryPath(repoRoot)
+export function readRegistry(repoRoot, profile = 'dev', home = devHome(repoRoot)) {
+  const file = registryPath(repoRoot, profile, home)
   if (!existsSync(file)) return null
   try {
     return JSON.parse(readFileSync(file, 'utf8'))
@@ -73,14 +86,22 @@ export function readRegistry(repoRoot) {
   }
 }
 
+/**
+ * Alive AND ours: a recycled pid must never be handed over as the dev instance, so the command
+ * line has to look like the dsh CLI (BUG-156).
+ */
 function pidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false
   try {
     process.kill(pid, 0)
-    return true
   } catch (error) {
-    // EPERM 说明进程在、只是不归我们；那也算活着（复用判据只关心"还有没有人在服务"）。
-    return error?.code === 'EPERM'
+    if (error?.code !== 'EPERM') return false
+  }
+  try {
+    const command = execSync(`ps -p ${String(pid)} -o command=`, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+    return /(?:^|\s)(?:node\s+)?\S*(?:dsh|bin\.js)/u.test(command) || command.includes('dsh web')
+  } catch {
+    return false
   }
 }
 
@@ -89,10 +110,11 @@ function pidAlive(pid) {
  * @param {{ repoRoot: string, profile: string, entry: { profile?: unknown, url?: unknown, pid?: unknown, startedAt?: unknown } | null | undefined }} input
  * @returns {{ reusable: boolean, reasons: string[] }}
  */
-export function instanceReusable({ repoRoot, profile, entry }) {
+export function instanceReusable({ repoRoot, profile, home = devHome(repoRoot), entry }) {
   if (!entry || typeof entry !== 'object') return { reusable: false, reasons: ['no instance recorded'] }
   const reasons = []
   if (entry.profile !== profile) reasons.push(`recorded profile is ${String(entry.profile)}, expected ${profile}`)
+  if (entry.home !== home) reasons.push(`recorded home is ${String(entry.home)}, expected ${home}`)
   if (typeof entry.url !== 'string' || !/^http:\/\/127\.0\.0\.1:\d+\/\?token=/.test(entry.url)) {
     reasons.push('recorded url is not a tokenised 127.0.0.1 URL')
   }
@@ -104,9 +126,9 @@ export function instanceReusable({ repoRoot, profile, entry }) {
     const artifacts = [
       ...ARTIFACT_ROOTS.map(root => join(repoRoot, root)),
       ...PIN_FILES.map(file => join(repoRoot, file)),
-      join(repoRoot, 'runtime', 'harness-home', `dev-overlay-${profile}.yml`),
-      join(repoRoot, 'runtime', 'harness-home', 'profiles', profile, 'cordis.patch.yml'),
-      join(repoRoot, 'runtime', 'harness-home', 'profiles', profile, 'package.json'),
+      join(home, `dev-overlay-${profile}.yml`),
+      join(home, 'profiles', profile, 'cordis.patch.yml'),
+      join(home, 'profiles', profile, 'package.json'),
     ]
     const newest = artifacts.reduce((latest, path) => Math.max(latest, newestMtime(path)), 0)
     if (newest > startedAt) {
@@ -117,17 +139,18 @@ export function instanceReusable({ repoRoot, profile, entry }) {
 }
 
 function record(repoRoot, profile, url, pid) {
-  const file = registryPath(repoRoot)
+  const home = devHome(repoRoot)
+  const file = registryPath(repoRoot, profile, home)
   mkdirSync(dirname(file), { recursive: true })
-  writeFileSync(file, `${JSON.stringify({ profile, url, pid: Number(pid), startedAt: Date.now() }, null, 2)}\n`)
+  writeFileSync(file, `${JSON.stringify({ profile, home, url, pid: Number(pid), startedAt: Date.now() }, null, 2)}\n`)
 }
 
-function clear(repoRoot) {
-  rmSync(registryPath(repoRoot), { force: true })
+function clear(repoRoot, profile = 'dev') {
+  rmSync(registryPath(repoRoot, profile), { force: true })
 }
 
-function stop(repoRoot) {
-  const entry = readRegistry(repoRoot)
+function stop(repoRoot, profile = 'dev') {
+  const entry = readRegistry(repoRoot, profile)
   if (entry && pidAlive(entry.pid)) {
     try {
       // 负 pid = 连进程组一起收（detach 出来的 CLI 自成一个组）。
@@ -140,14 +163,14 @@ function stop(repoRoot) {
       }
     }
   }
-  clear(repoRoot)
+  clear(repoRoot, profile)
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [, , command, ...rest] = process.argv
   if (command === '--check') {
     const [repoRoot, profile] = rest
-    const entry = readRegistry(repoRoot)
+    const entry = readRegistry(repoRoot, profile)
     const { reusable, reasons } = instanceReusable({ repoRoot, profile, entry })
     if (!reusable) {
       console.error(reasons[0] ?? 'instance is not reusable')
@@ -158,13 +181,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const [repoRoot, profile, url, pid] = rest
     record(repoRoot, profile, url, pid)
   } else if (command === '--stop') {
-    stop(rest[0])
+    stop(rest[0], rest[1] ?? 'dev')
   } else if (command === '--print-pid') {
-    const entry = readRegistry(rest[0])
+    const entry = readRegistry(rest[0], rest[1] ?? 'dev')
     if (!entry) process.exit(1)
     console.log(String(entry.pid))
   } else if (command === '--clear') {
-    clear(rest[0])
+    clear(rest[0], rest[1] ?? 'dev')
   } else {
     console.error('usage: instance.mjs --check|--record|--stop|--clear ...')
     process.exit(2)

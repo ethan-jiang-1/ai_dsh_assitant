@@ -6,7 +6,7 @@
  * @module cabinet-core/roster/dispatches
  */
 import { join, resolve } from 'node:path'
-import { atomicWriteFileSync } from '../safety/atomic-write.ts'
+import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { ok, type ReadResult } from '../safety/result.ts'
@@ -87,6 +87,8 @@ export function loadDispatchRecords(dataDir: string): ReadResult<readonly Dispat
 
 export function saveDispatchRecords(dataDir: string, records: readonly DispatchRecord[]): void {
   const trimmed = records.slice(-MAX_DISPATCH_RECORDS)
+  const loaded = loadDispatchRecords(dataDir)
+  if (loaded.kind !== 'ok' && loaded.kind !== 'absent') quarantineCorruptFile(join(resolve(dataDir), CABINET_DISPATCHES_FILE))
   atomicWriteFileSync(join(resolve(dataDir), CABINET_DISPATCHES_FILE), `${JSON.stringify(trimmed, null, 2)}\n`)
 }
 

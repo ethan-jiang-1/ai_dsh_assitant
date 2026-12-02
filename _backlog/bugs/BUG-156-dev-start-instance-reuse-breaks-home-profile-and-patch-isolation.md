@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 修复落地
 severity: P1
 opened: 2026-12-02
 ---
 
 # BUG-156：`tools/dev/start.sh` 与 `instance.mjs` 复用账本无视 `ASSISTANT_DSH_HOME` / 附加 `--patch`、硬编码 `--profile dev`，且未校验 PID 归属即强杀无关进程组
 
-> 严重级别：P1（打破双 home 隔离硬规则、跨 home 串台交接及 PID 复用误杀无关进程风险）｜发现：2026-12-02（RE-03 探索式测试 E5 实跑探针确认）｜状态：修复就绪
+> 严重级别：P1（打破双 home 隔离硬规则、跨 home 串台交接及 PID 复用误杀无关进程风险）｜发现：2026-12-02（RE-03 探索式测试 E5 实跑探针确认）｜状态：修复落地
 
 根 `AGENTS.md` 硬规则 #2 承诺通过 `ASSISTANT_DSH_HOME` 提供隔离出口，[dev-startup](../../.agents/skills/dev-startup/SKILL.md) 承诺带 `--patch` 等转发参数跳过复用、实例账本仅复用健康匹配的同环境实例。实测表明 `tools/dev/instance.mjs` 与 `tools/dev/start.sh` 共享全局单一账本且硬编码 `runtime/harness-home` 与 `--profile dev`，造成隔离 home 串台、实验 patch 污染默认复用槽以及未校验进程归属直接强杀无关进程。
 
@@ -44,3 +44,8 @@ opened: 2026-12-02
 2. 账本里的 pid 必须真的是 dsh CLI 进程（`ps` 命令行核对），回收后的无关 pid 不会被当作实例交接或杀掉。
 3. `start.sh` 用 `--profile "$profile"` 启动，`--check/--record/--stop/--clear/--print-pid` 全部按 profile 定位账本。
 4. 测试：不同 home/profile 得到不同账本路径；home/profile 不匹配时 `reusable=false`；把 vitest 自己的 pid 当实例 pid 时判定不可复用。
+
+## 验收证据
+
+- 代码：`tools/dev/instance.mjs` 账本改为 `instance-<profile>-<sha256(profile:home)[:10]>.json`，条目记录 `home` 并在复用前比对；`pidAlive` 用 `ps -p <pid> -o command=` 核对命令行确实是 dsh CLI；`start.sh` 用 `--profile "$profile"` 启动，全部账本子命令按 profile 定位。
+- 单测：`tests/host/dev-instance-registry.spec.ts`（不同 home/profile 不同路径；home/profile 不匹配不可复用；无关活 pid 不被当作实例）。

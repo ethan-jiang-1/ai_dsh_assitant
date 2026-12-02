@@ -99,16 +99,16 @@ if [ "$fresh" = 0 ] && [ "${#dsh_args[@]}" = 0 ]; then
   if [ -n "$existing" ]; then
     echo "▸ 已有健康的 $profile 实例（复用；--fresh 可强制新起）"
     if pnpm preflight "$existing"; then
-      handover "$existing" "$(instance --print-pid "$repo_root" 2>/dev/null || true)" "复用已有实例"
+      handover "$existing" "$(instance --print-pid "$repo_root" "$profile" 2>/dev/null || true)" "复用已有实例"
     fi
     echo "▸ 该实例 preflight 不绿——收掉它，重起一个"
   fi
 fi
 # 凡走到新起路径（--fresh / 产物变更 / preflight 失败），先收掉账本里仍在跑的旧实例，防止 session.lock 争抢。
-old_pid="$(instance --print-pid "$repo_root" 2>/dev/null || true)"
+old_pid="$(instance --print-pid "$repo_root" "$profile" 2>/dev/null || true)"
 if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
   echo "▸ 收掉旧 dev 实例（pid ${old_pid}），释放会话锁"
-  instance --stop "$repo_root" || true
+  instance --stop "$repo_root" "$profile" || true
   for _ in $(seq 1 20); do
     kill -0 "$old_pid" 2>/dev/null || break
     sleep 0.25
@@ -141,7 +141,7 @@ trap cleanup EXIT INT TERM
 printf '▸ 起 dev Web（--port 0 = OS 分配端口 + token 鉴权；detach = 交接后独立存活）\n'
 : > "$log"
 boot_start="$(now_ms)"
-ASSISTANT_DSH_DETACH=1 pnpm dsh --profile dev ${dsh_args[@]+"${dsh_args[@]}"} --port 0 --no-open > "$log" 2>&1 &
+ASSISTANT_DSH_DETACH=1 pnpm dsh --profile "$profile" ${dsh_args[@]+"${dsh_args[@]}"} --port 0 --no-open > "$log" 2>&1 &
 server_pid=$!
 
 # 抓 URL：CLI 打出 `dsh web: http://127.0.0.1:<port>/?token=<...>`（Rust 侧与 CLI 都可能在
@@ -168,7 +168,7 @@ fi
 printf '   ⏱ boot→URL %s\n' "$(fmt_ms "$(( $(now_ms) - boot_start ))")"
 echo "▸ preflight（开屏前门禁：装得上才算数，不证明渲染）"
 if ! pnpm preflight "$url"; then
-  instance --clear "$repo_root" || true
+  instance --clear "$repo_root" "$profile" || true
   echo "✗ preflight 红——不交这个实例，服务已收掉。" >&2
   exit 1
 fi

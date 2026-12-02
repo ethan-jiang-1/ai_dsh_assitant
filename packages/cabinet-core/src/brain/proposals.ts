@@ -6,7 +6,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { join, resolve } from 'node:path'
-import { atomicWriteFileSync } from '../safety/atomic-write.ts'
+import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { ok, type ReadResult } from '../safety/result.ts'
@@ -310,5 +310,7 @@ export function loadMemoryProposals(dataDir: string): ReadResult<readonly Memory
 
 export function saveMemoryProposals(dataDir: string, records: readonly MemoryProposalRecord[]): void {
   const trimmed = records.slice(-MAX_PROPOSALS)
+  const loaded = loadMemoryProposals(dataDir)
+  if (loaded.kind !== 'ok' && loaded.kind !== 'absent') quarantineCorruptFile(join(resolve(dataDir), MEMORY_PROPOSALS_FILE))
   atomicWriteFileSync(join(resolve(dataDir), MEMORY_PROPOSALS_FILE), `${JSON.stringify(trimmed, null, 2)}\n`)
 }

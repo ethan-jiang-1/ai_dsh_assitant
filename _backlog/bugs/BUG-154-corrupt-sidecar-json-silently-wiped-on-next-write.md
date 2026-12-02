@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 修复落地
 severity: P1
 opened: 2026-12-02
 ---
 
 # BUG-154：损坏的侧车 JSON 在读入时被静默视为空表，并在下一次写入时无告警无备份直接覆写清零用户数据
 
-> 严重级别：P1（静默销毁可恢复的用户状态数据，且内存与磁盘截断水位分裂）｜发现：2026-12-02（RE-03 探索式测试 E5 与 E2 双路探针确认）｜状态：修复就绪
+> 严重级别：P1（静默销毁可恢复的用户状态数据，且内存与磁盘截断水位分裂）｜发现：2026-12-02（RE-03 探索式测试 E5 与 E2 双路探针确认）｜状态：修复落地
 
 与 `saveCabinetManifest` 拒绝覆写损坏 `cabinet.yaml` 的 fail-loud 纪律相反，其余侧车持久化文件（`shared/matters.json`、`dispatches.json`、`shared/conflicts.json`、`shared/memory-proposals.json`）在遭遇意外截断或损坏时，宿主启动和工具写入路径均零日志告警将其静默降级为 `[]`，并在紧接着的任意一次正常写操作中直接覆写原文件，彻底销毁全部历史用户数据。此外 `saveMatters` 落盘按 `MAX_MATTERS=200` 截断，但内存 `mattersCache` 保留全量（501 条），造成内存与磁盘视图分裂。
 
@@ -43,3 +43,8 @@ opened: 2026-12-02
 1. 任何侧车 JSON（`matters.json`、`dispatches.json`、`routines.json`、`memory-proposals.json`、`conflicts.json`）在解析失败后被写入时，原文件先改名为 `<name>.corrupt-<epoch>` 保留，不再无痕覆写。
 2. 健康或缺失的侧车不会被误备份（不产生 `.corrupt-*` 噪声）。
 3. 测试：损坏 `matters.json`/`memory-proposals.json` → 写入后新表可读且旧字节在备份里；健康表二次写入无备份。
+
+## 验收证据
+
+- 代码：`cabinet-core` 新增 `quarantineCorruptFile`；`saveMatters` / `saveDispatchRecords` / `saveRoutines` / `saveMemoryProposals` / `saveConflicts` 在写入前用各自 loader 复读，非 `ok`/`absent` 就把原文件改名成 `<name>.corrupt-<epoch>` 再写。
+- 单测：`tests/core/bug-154-sidecar-quarantine.spec.ts`（损坏 matters → 备份保留原字节、新表可读；健康 proposals 二次写入零备份；损坏 proposals 同样备份）。

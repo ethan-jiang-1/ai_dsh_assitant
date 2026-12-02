@@ -128,24 +128,35 @@ export class CabinetHostService extends Service {
     this.dataDir = resolve(config.dataDir ?? join(this.dshHome, 'cabinet'))
     this.confidentialDir = join(this.dataDir, 'shared', 'confidential')
 
-    const defaultDesk = resolve(config.deskDir ?? join(this.dataDir, 'desk'))
+    // BUG-155: read the manifest BEFORE scaffolding. Bootstrapping the default `desk/` first either
+    // skipped the real `deskDir` (custom/relocated desk never got its marker and subdirs) or
+    // re-created the abandoned default on every restart.
+    // A missing data directory reads as `absent` (there is nothing to parse yet); only a present
+    // directory that fails to resolve is a real refusal.
+    const load = (): ReturnType<typeof loadCabinetManifest> =>
+      existsSync(this.dataDir) ? loadCabinetManifest(this.dataDir) : { kind: 'absent' }
+    let loaded = load()
+    if (loaded.kind === 'corrupt') {
+      throw new Error(`cabinet-host: refusing to start with invalid cabinet.yaml (${loaded.reason})`)
+    }
+    const loadedDesk = loaded.kind === 'ok' ? loaded.value.deskDir : undefined
+    const deskHint = resolve(config.deskDir ?? (typeof loadedDesk === 'string' && loadedDesk !== '' ? loadedDesk : join(this.dataDir, 'desk')))
     const seedDir = join(this.packageDir, 'seeds', 'default-showcase')
     bootstrapCabinetHome({
       dataDir: this.dataDir,
-      deskDir: defaultDesk,
+      deskDir: deskHint,
       ...(existsSync(seedDir) ? { showcaseSeedDir: seedDir } : {}),
     })
-
-    const loaded = loadCabinetManifest(this.dataDir)
+    if (loaded.kind === 'absent') loaded = load()
     if (loaded.kind === 'ok') {
       this.manifest = loaded.value
     } else if (loaded.kind === 'absent') {
-      this.manifest = { schemaVersion: 1, revision: 0, deskDir: defaultDesk, seats: [] }
+      this.manifest = { schemaVersion: 1, revision: 0, deskDir: deskHint, seats: [] }
     } else {
-      throw new Error(`cabinet-host: refusing to start with invalid cabinet.yaml (${loaded.kind === 'corrupt' ? loaded.reason : loaded.kind})`)
+      throw new Error(`cabinet-host: refusing to start with invalid cabinet.yaml (${'reason' in loaded ? loaded.reason : loaded.kind})`)
     }
 
-    this.activeDeskDir = resolve(config.deskDir ?? this.manifest.deskDir ?? defaultDesk)
+    this.activeDeskDir = resolve(config.deskDir ?? this.manifest.deskDir ?? deskHint)
     this.observability = installCabinetHostLogger(ctx, this.dshHome, { deskDir: this.activeDeskDir })
     this.reindexManifestSessions()
     this.reloadMattersAndBindings()
