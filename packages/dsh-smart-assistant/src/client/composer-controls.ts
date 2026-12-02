@@ -18,7 +18,9 @@ let modelDirectories: { readonly directoryFor: (sid: string) => NativeModelDirec
 
 /** Move the native effort to the tier the toggle claims; `high` mirrors what the row actually shows. */
 async function syncDepthToNative(sid: string, deep: boolean): Promise<{ readonly ok: boolean; readonly high?: boolean }> {
-  if (modelDirectories === undefined) return { ok: false }
+  // No vendor selection service (headless/harness): the intent is the only mechanism and there is
+  // no native row to contradict — success, not a failed sync.
+  if (modelDirectories === undefined) return { ok: true }
   try {
     const directory = modelDirectories.directoryFor(sid), snapshot = directory.store.getSnapshot(), current = snapshot.current
     if (current === null) return { ok: false }
@@ -33,13 +35,11 @@ async function syncDepthToNative(sid: string, deep: boolean): Promise<{ readonly
 }
 export function createComposerControls(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> | null {
   return function CabinetComposerControls({ sessionId }) {
-    const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store), [busy, setBusy] = useState(false), [menuOpen, setMenuOpen] = useState(false)
-    const activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot()
+    const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store), [busy, setBusy] = useState(false), [menuOpen, setMenuOpen] = useState(false), activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot()
     useEffect(() => { store.probeUnknownSession(activeSid) }, [activeSid, state.ready])
     if (activeSid === undefined) return null
     const primary = findPrimarySeat(state)
     if (primary === undefined || !isPrimarySurfaceSession(state, activeSid)) return null
-
     const intent = state.turnIntentBySession?.[activeSid] ?? { depthMode: 'quick' as const }, isDeep = intent.depthMode === 'deep'
     const consultable = primary.canDispatch ? state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary.id && primary.canConsult.includes(s.id)) : []
     const activeSeat = consultable.find(s => s.id === intent.delegateSeatId)
