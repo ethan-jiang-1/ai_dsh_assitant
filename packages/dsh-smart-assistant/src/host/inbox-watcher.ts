@@ -6,7 +6,8 @@
  *
  * @module dsh-smart-assistant/host/inbox-watcher
  */
-import { existsSync, mkdirSync, readdirSync, statSync, watch, type FSWatcher } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, lstatSync, mkdirSync, readdirSync, watch, type FSWatcher } from 'node:fs'
 import { extname, join, resolve } from 'node:path'
 
 export type InboxArrivalStatus = 'new' | 'dispatched' | 'dismissed'
@@ -182,18 +183,21 @@ export class DeskInboxWatcher {
     if (!existsSync(full)) return
     let st
     try {
-      st = statSync(full)
+      // `lstat`: a symlink dropped into the inbox must not be followed to whatever it points at.
+      st = lstatSync(full)
     } catch {
       return
     }
-    if (!st.isFile() || st.size === 0) return
+    if (st.isSymbolicLink() || !st.isFile() || st.size === 0) return
     const fingerprint = `${fileName}:${st.size}:${Math.floor(st.mtimeMs)}`
     if (this.seenFingerprints.has(fingerprint)) return
     this.seenFingerprints.add(fingerprint)
     if (baselineOnly) return
 
     const relativePath = `inbox/${fileName}`
-    const id = `inb-${Buffer.from(fingerprint).toString('base64url').slice(0, 14)}`
+    // BUG-157: hashing the fingerprint keeps ids stable but collision-resistant; encoding the
+    // plaintext and truncating made two files with a shared prefix overwrite each other.
+    const id = `inb-${createHash('sha256').update(fingerprint).digest('hex').slice(0, 14)}`
     this.arrivals.set(id, {
       id,
       fileName,
