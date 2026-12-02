@@ -6,7 +6,7 @@
 
 提交只改这个目录：新建 `BUG-<NNN>-<slug>.md`，并在下面的表加一行。号在本文件取，不和 [`../issues/`](../issues/README.md) 的推敲卡混。
 
-**下一个缺陷号**：已分配到 BUG-156，Next BUG ID = 157。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md) 和 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 一起算，取最大号加一。
+**下一个缺陷号**：已分配到 BUG-175，Next BUG ID = 176。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md) 和 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 一起算，取最大号加一。
 
 ## 修复通道与授权
 
@@ -79,3 +79,22 @@ frontmatter `status` 是当前阶段的唯一家；状态行镜像它（`状态�
 | [BUG-154](BUG-154-corrupt-sidecar-json-silently-wiped-on-next-write.md) | 损坏的侧车 JSON 在读入时被静默视为空表，并在下一次写入时无告警无备份直接覆写清零用户数据 | P1 | 2026-12-02 |
 | [BUG-155](BUG-155-cabinet-host-bootstraps-default-desk-before-reading-manifest-deskdir.md) | `CabinetHostService` 在读取 `cabinet.yaml` 的 `deskDir` 之前就执行 `bootstrapCabinetHome`，致搬家/自定义工作台缺失 `.cabinet-desk` 与子目录并幽灵重建旧 `desk/` | P1 | 2026-12-02 |
 | [BUG-156](BUG-156-dev-start-instance-reuse-breaks-home-profile-and-patch-isolation.md) | `tools/dev/start.sh` 与 `instance.mjs` 复用账本无视 `ASSISTANT_DSH_HOME` / 附加 `--patch`、硬编码 `--profile dev`，且未校验 PID 归属即强杀无关进程组 | P1 | 2026-12-02 |
+| [BUG-157](BUG-157-inbox-watcher-id-collision-drops-files-and-symlink-watch-bypass.md) | `DeskInboxWatcher` 用文件名明文 base64url 前 14 字符作 ID 致同前缀文件碰撞永久丢失，且实时监听接收越界符号链接 | P1 | 2026-12-02 |
+| [BUG-158](BUG-158-remember-preference-conflict-substring-bypass-and-provenance-length-bugs.md) | `remember_preference` 存在三处契约漏洞：子串放行致语义反转扩写静默覆盖旧规矩、320/220 长度自相矛盾误拒合法条目、脏会话溯源字段未检注入与 URL 落盘 | P1 | 2026-12-02 |
+| [BUG-159](BUG-159-reconcile-active-matters-wipes-pending-question-and-resurrects-answered-items.md) | `reconcileActiveMatters`（BUG-125 工作区实现）在每次 `/api/cabinet.state` 轮询时抹除待答标记与回复态待决项、复活已答复项，且干净启动非幂等重写 `matters.json` | P1 | 2026-12-02 |
+| [BUG-160](BUG-160-roster-async-rmw-lost-updates-duplicate-schedules-and-reconcile-orphan-session.md) | `CabinetRosterService` 多处跨 `await` 读改写缺少并发串行化与重读，致重复原生定时任务、丢开关状态、复活已答复待决项、归档丢交付物与启动泄漏置顶孤儿会话 | P1 | 2026-12-02 |
+| [BUG-161](BUG-161-validate-desk-dir-allows-cabinet-home-and-confidential-vault.md) | `validateDeskDir` 与 `/api/cabinet.desk` 允许将工作台搬家至 `<cabinetHome>/shared/confidential` 或 `<cabinetHome>` 根目录，致机密区被 `/api/cabinet.source` 越权读取 | P1 | 2026-12-02 |
+| [BUG-162](BUG-162-diagnose-core-stale-dispatch-result-source-kind-causes-false-positive-calc-smell.md) | `diagnose-core.mjs` 仍匹配已废弃 `'cabinet-dispatch-result'` 致合法财务汇报 100% 误报 `v5-skipped-cabinet-calc` 且丢失 `linkedDispatchIds`，并漏检 `request/header.header.system` 泄漏 | P1 | 2026-12-02 |
+| [BUG-163](BUG-163-relocate-desk-leaves-disabled-seat-stale-session-and-archive-matter-orphans-dispatches.md) | 工作台搬家跳过已停用席位致重新启用后仍绑旧工作台会话；专事结案归档未清理关联派单致 `activeDispatches` 长期残留孤儿 | P2 | 2026-12-02 |
+| [BUG-164](BUG-164-diagnose-probe-crashes-on-null-matter-shadowed-zstd-and-fragile-yaml-regex.md) | `probes/diagnose/diagnose-probe.mjs` 在脏 `matters.json` 下单会话诊断崩溃、0 字节 `.zstd` 遮蔽合法 `.jsonl`，且正则 `readManifestLite` 破坏合法 YAML | P2 | 2026-12-02 |
+| [BUG-165](BUG-165-cabinet-calc-readcsv-corrupts-quoted-multiline-rows.md) | `cabinet_calc` 的 `readCsv` 按换行硬切分再解析引号，遇 RFC 4180 单元格内换行静默截断并错位金额列 | P2 | 2026-12-02 |
+| [BUG-166](BUG-166-citations-accepts-directories-and-misses-zh-evidence-heading.md) | `checkCitations` 静默放行指向目录的引用，且 `citationsFromRecord` 仅认英文 `## Evidence` 致中文交付引用门空转 | P2 | 2026-12-02 |
+| [BUG-167](BUG-167-consolidate-broad-delete-and-commitments-html-comment-corruption.md) | 后台记忆巩固 `delete` 凭子串误删多条无关记忆、`rewrite` 受 `$&` 污染，且 `commitments.md` 含 `<!--` 往返损坏 `sourceSessionId` | P2 | 2026-12-02 |
+| [BUG-168](BUG-168-ifc-hooks-missing-prepend-and-hard-guard-url-nested-dir-case-bypasses.md) | `ifc-hooks` 缺少 `prepend` 致守卫与 `WriteApprover` 失去最前端优先级，且 `checkHardGuardSync` 存在 `view-source:file://`、嵌套授权目录与 macOS ENOENT 大小写绕过 | P2 | 2026-12-02 |
+| [BUG-169](BUG-169-untrusted-conflict-risk-guard-bypassed-in-three-surfaces.md) | 外部不可信来源记忆冲突（`untrusted: true`）在 AmbientDock、「TA 记得的」与「我的幕僚→档案与冲突」三处可一键覆写落盘，完全绕过 `NRiskConfirm` 风险弹窗 | P1 | 2026-12-02 |
+| [BUG-170](BUG-170-markdown-safe-corrupts-math-emails-and-code-blocks-in-reader.md) | `MarkdownSafe` 交付物阅读器静默篡改财务不等式（`0 < margin && margin > 0.15` → `0 0.15`）、邮箱与代码块内 `on*=` 标识符（`const one = 1` → `const  1`） | P1 | 2026-12-02 |
+| [BUG-171](BUG-171-memory-views-stale-after-proposal-confirm-or-revert.md) | 「TA 记得的」与「记忆与成果」在经 AmbientDock 确认或撤回记忆提案后不刷新正文，界面与磁盘 `USER.md` 长期脱节 | P2 | 2026-12-02 |
+| [BUG-172](BUG-172-headless-dev-task-ignores-cabinet-presets-leaks-coding-tools-and-repo-skills.md) | Headless（`dev-task` + `profile-patch-headless.yml`）未激活 `cabinet-general` 预设，仍挂载编程 Agent 人格与 `bash`/`web_search` 并泄漏仓内 `AGENTS.md` 与开发技能 | P1 | 2026-12-02 |
+| [BUG-173](BUG-173-bootstrap-zero-byte-pid-file-causes-start-stop-deadlock.md) | `bootstrap.mjs` 遇 0 字节损坏 `bootstrap.pid` 因 `process.kill(0, 0)` 误判存活，陷入启动与 `--stop` 死锁 | P2 | 2026-12-02 |
+| [BUG-174](BUG-174-progress-board-pending-input-key-mismatch-drops-keystrokes.md) | 「进展与成果」活跃专事总览待拍板输入框因 key 不匹配每次按键清空输入，提交仅发出最后一个残字符 | P0 | 2026-12-02 |
+| [BUG-175](BUG-175-ambient-dock-translucent-warn-pill-bleeds-scrolled-text.md) | AmbientDock 警告与错误胶囊使用半透明背景，在「进展与成果」等滚动视图中下方卡片正文直接透字重叠 | P2 | 2026-12-02 |
