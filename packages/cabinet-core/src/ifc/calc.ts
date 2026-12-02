@@ -8,7 +8,8 @@
  * 1. The read helpers (`readText` / `readCsv`) are defined *inside* the realm and reach the host
  *    only through a closure over a private bridge. The bridge accepts and returns strings only
  *    (a JSON envelope), so no host function, constructor, prototype, or error object ever
- *    crosses into the realm. Injected helpers are frozen.
+ *    crosses into the realm. Injected helpers are frozen. `readCsv` therefore parses RFC 4180 CSV
+ *    in-realm from the raw text (BUG-165) instead of asking the host for parsed rows.
  * 2. The realm's own intrinsics are hardened before user code runs: every reachable `constructor`
  *    is removed, intrinsic prototypes/constructors and the `__proto__` accessor are neutralized,
  *    and every global binding is made non-writable/non-configurable. Only the realm's own
@@ -70,12 +71,12 @@ const CALC_BOOTSTRAP = `(function install(hostBridge) {
   var StringCtor = String;
 
   var makeReadHelper = (kind) => (arg) => {
-    if (typeof arg !== 'string') {
-      throw new ErrorCtor(kind + ' requires a single string path argument');
+    if (typeof arg !== 'string' || arg.trim() === '') {
+      throw new ErrorCtor(kind + ' requires a single non-empty file path argument');
     }
-    var envelope = parse(hostBridge(kind, arg));
+    var envelope = parse(hostBridge('readText', arg));
     if (envelope === null || envelope.ok !== true) {
-      throw new ErrorCtor(typeof envelope.error === 'string' ? envelope.error : kind + ' failed');
+      throw new ErrorCtor(envelope !== null && typeof envelope.error === 'string' ? envelope.error : kind + ' failed');
     }
     return envelope.value;
   };
@@ -93,9 +94,112 @@ const CALC_BOOTSTRAP = `(function install(hostBridge) {
     return values.length === 0 ? 0 : sum(values) / values.length;
   };
 
+  // RFC 4180 CSV parsing lives HERE, inside the realm (BUG-165): the bridge only ever hands over one
+  // string, so no host helper (and no host object) is needed to turn a quoted, multi-line cell into
+  // records. Only a comma or a line break OUTSIDE a quoted field is structural; inside a quoted field
+  // a newline is content and a doubled quote is one literal quote.
+  var CSV_LF = StringCtor.fromCharCode(10);
+  var CSV_LF_CODE = 10;
+  var CSV_SPACE = 32;
+  var CSV_TAB = 9;
+  var CSV_CR = 13;
+  var CSV_QUOTE = 34;
+  var CSV_COMMA = 44;
+
+  var parseCsvRows = (text) => {
+    var rows = [];
+    var row = [];
+    var field = '';
+    var inQuotes = false;
+    var quotedField = false;
+    var afterQuote = false;
+    var index = 0;
+    var length = text.length;
+
+    var endField = () => {
+      row.push(quotedField ? field : field.trim());
+      field = '';
+      quotedField = false;
+      afterQuote = false;
+    };
+    var endRow = () => {
+      endField();
+      // A physically blank line stays a non-record, exactly like the previous line-based reader.
+      if (!(row.length === 1 && row[0] === '')) rows.push(row);
+      row = [];
+    };
+
+    while (index < length) {
+      var code = text.charCodeAt(index);
+      if (inQuotes) {
+        if (code === CSV_QUOTE) {
+          if (text.charCodeAt(index + 1) === CSV_QUOTE) { field += '"'; index += 2; continue; }
+          inQuotes = false;
+          afterQuote = true;
+          index += 1;
+          continue;
+        }
+        if (code === CSV_CR) {
+          field += CSV_LF;
+          index += text.charCodeAt(index + 1) === CSV_LF_CODE ? 2 : 1;
+          continue;
+        }
+        if (code === CSV_LF_CODE) { field += CSV_LF; index += 1; continue; }
+        field += text.charAt(index);
+        index += 1;
+        continue;
+      }
+      if (code === CSV_QUOTE) {
+        // Only a field that opens with a quote starts quoted data, so 5" NPS keeps its inch mark.
+        if (!quotedField && field.trim() === '') {
+          quotedField = true;
+          inQuotes = true;
+          field = '';
+          index += 1;
+          continue;
+        }
+        field += '"';
+        index += 1;
+        continue;
+      }
+      if (code === CSV_COMMA) { endField(); index += 1; continue; }
+      if (code === CSV_CR || code === CSV_LF_CODE) {
+        endRow();
+        index += code === CSV_CR && text.charCodeAt(index + 1) === CSV_LF_CODE ? 2 : 1;
+        continue;
+      }
+      // Whitespace between a closing quote and the delimiter is formatting, not data.
+      if (afterQuote && (code === CSV_SPACE || code === CSV_TAB)) { index += 1; continue; }
+      field += text.charAt(index);
+      index += 1;
+    }
+    if (inQuotes) {
+      throw new ErrorCtor('unterminated quoted field in the CSV data — the file does not follow RFC 4180 quoting');
+    }
+    if (field !== '' || row.length > 0) endRow();
+    return rows;
+  };
+
+  var csvRecords = (text) => {
+    var rows = parseCsvRows(text);
+    if (rows.length < 2) return [];
+    var headers = rows[0];
+    var records = [];
+    for (var r = 1; r < rows.length; r += 1) {
+      var record = {};
+      for (var c = 0; c < headers.length; c += 1) {
+        var cell = rows[r][c];
+        record[headers[c]] = cell === undefined ? '' : cell;
+      }
+      records.push(record);
+    }
+    return records;
+  };
+
+  var readCsvText = makeReadHelper('readCsv');
   var helpers = {
     readText: freeze(makeReadHelper('readText')),
-    readCsv: freeze(makeReadHelper('readCsv')),
+    readCsv: freeze((arg) => csvRecords(readCsvText(arg))),
     round: freeze(round),
     sum: freeze(sum),
     mean: freeze(mean),
@@ -188,39 +292,6 @@ const CALC_BOOTSTRAP = `(function install(hostBridge) {
   });
 })`
 
-function parseCsvSimple(text: string): Record<string, string>[] {
-  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0)
-  if (lines.length < 2) return []
-  const splitRow = (row: string): string[] => {
-    const cells: string[] = []
-    let cur = ''
-    let quoted = false
-    for (let i = 0; i < row.length; i += 1) {
-      const ch = row[i]
-      if (ch === '"') {
-        if (quoted && row[i + 1] === '"') { cur += '"'; i += 1 }
-        else quoted = !quoted
-      } else if (ch === ',' && !quoted) {
-        cells.push(cur.trim())
-        cur = ''
-      } else {
-        cur += ch
-      }
-    }
-    cells.push(cur.trim())
-    return cells
-  }
-  const headers = splitRow(lines[0]!)
-  return lines.slice(1).map((line) => {
-    const vals = splitRow(line)
-    const obj: Record<string, string> = {}
-    for (let i = 0; i < headers.length; i += 1) {
-      obj[headers[i]!] = vals[i] ?? ''
-    }
-    return obj
-  })
-}
-
 /** JSON envelope used on BOTH sides of the bridge — primitives only, never objects. */
 function envelope(payload: Record<string, unknown>): string {
   return JSON.stringify(payload) ?? '{"ok":false,"error":"calculation bridge failed"}'
@@ -304,18 +375,16 @@ export function runOfflineCalc(
     return content
   }
 
-  const readCsv = (relPath: string): Record<string, string>[] => parseCsvSimple(readText(relPath))
-
   // The only host value that ever enters the realm: a function taking/returning plain strings.
   // It must never throw (a host error would hand user code a host-realm prototype chain) and must
-  // never return an object.
+  // never return an object. CSV parsing is NOT done here: `readCsv` asks for the raw text and parses
+  // it in-realm (BUG-165), so the realm never needs a host tabular helper to be injected.
   const hostBridge = (kind: unknown, arg: unknown): string => {
     try {
       if (typeof kind !== 'string' || typeof arg !== 'string') {
         return envelope({ ok: false, error: 'invalid calculation bridge request' })
       }
       if (kind === 'readText') return envelope({ ok: true, value: readText(arg) })
-      if (kind === 'readCsv') return envelope({ ok: true, value: readCsv(arg) })
       return envelope({ ok: false, error: `unknown calculation helper: ${kind}` })
     } catch (error) {
       return envelope({ ok: false, error: describeError(error) })

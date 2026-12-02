@@ -1,9 +1,15 @@
 /**
  * The citations gate (enhanced for B15): a claim that names evidence must name evidence that exists.
  *
- * Refuses missing local paths, paths escaping the workspace boundary, malformed URLs, unsupported
- * URI schemes (`file:`), and out-of-range `:L<start>-L<end>` line anchors. Supports `#p<N>`,
- * `#page=<N>`, `#section=<name>`, and `:L<start>[-L<end>]` locators on local citations.
+ * Refuses missing local paths, paths escaping the workspace boundary, paths that exist but are not a
+ * readable regular FILE (a directory is not evidence — BUG-166), malformed URLs, unsupported URI
+ * schemes (`file:`), and out-of-range `:L<start>-L<end>` line anchors. Supports `#p<N>`, `#page=<N>`,
+ * `#section=<name>`, and `:L<start>[-L<end>]` locators on local citations.
+ *
+ * The evidence list itself is read from a heading, and that heading may be Chinese-first
+ * (`## 事实与依据` / `## 证据` / `## 引用` …) exactly like the memo gate's bilingual sections: a gate
+ * that only understood English `## Evidence` reported「citations=0 verified」on every Chinese
+ * deliverable (BUG-166).
  *
  * @module cabinet-core/verify/citations
  */
@@ -32,7 +38,18 @@ export interface ParsedCitationLocator {
 /** Why a citation was rejected. */
 export interface CitationProblem {
   readonly citation: Citation
-  readonly reason: 'missing-local-file' | 'outside-workspace' | 'malformed-url' | 'unsupported-scheme' | 'line-out-of-range'
+  /**
+   * `unreadable-local-file` means the path exists inside the workspace but is not a readable regular
+   * file — a directory, a device, or a permission error. It is deliberately distinct from
+   * `missing-local-file` so a cited directory is refused as "not evidence", not reported as absent.
+   */
+  readonly reason:
+    | 'missing-local-file'
+    | 'unreadable-local-file'
+    | 'outside-workspace'
+    | 'malformed-url'
+    | 'unsupported-scheme'
+    | 'line-out-of-range'
 }
 
 /** The gate's verdict. */
@@ -127,7 +144,14 @@ export function checkCitations(workspace: string, citations: readonly Citation[]
       problems.push({ citation, reason: 'outside-workspace' })
       continue
     }
-    if (read.kind === 'ok' && locator.startLine !== undefined) {
+    // BUG-166: `SafeBoundaryFs.readText` answers `unreadable` for a directory (`X is not a regular
+    // file`) and for a file this process may not read. Evidence must be a readable FILE, so never
+    // fall through here: the old code dropped this branch and silently accepted `subdir` as evidence.
+    if (read.kind !== 'ok') {
+      problems.push({ citation, reason: 'unreadable-local-file' })
+      continue
+    }
+    if (locator.startLine !== undefined) {
       const lineCount = read.value.split('\n').length
       const end = locator.endLine ?? locator.startLine
       if (locator.startLine < 1 || end < locator.startLine || end > lineCount) {
@@ -138,15 +162,59 @@ export function checkCitations(workspace: string, citations: readonly Citation[]
   return ok({ checked: citations.length, problems })
 }
 
-/** Read the citations a deliverable bundle's README declares under its `Evidence` heading. */
+/**
+ * Evidence-list headings (BUG-166), Chinese-first plus the English one this gate always accepted.
+ *
+ * English matches EXACTLY, so `## Evidence-based approach` stays prose and `## Evidence` keeps
+ * behaving exactly as before. Chinese matches as a prefix, because a Chinese deliverable writes
+ * `证据` / `证据清单` / `引用来源` / `参考资料` for the same structural section. `事实` alone is a
+ * *facts* section; only its compound form (`事实与依据`) opens an evidence list.
+ */
+const EVIDENCE_HEADINGS_EXACT: readonly string[] = ['evidence']
+const EVIDENCE_HEADINGS_PREFIX: readonly string[] = ['依据', '证据', '引用', '参考']
+
+/**
+ * Normalise one heading to its bare title: markdown hashes, emphasis, numbering (`1.` / `一、`) and a
+ * trailing colon are formatting, not meaning — the same structural judgement `memo-gate.ts` makes for
+ * memo sections (BUG-117), applied here to the evidence heading.
+ */
+function headingTitle(raw: string): string {
+  return raw
+    .replace(/^#{1,6}\s+/u, '')
+    .replace(/^\d+\s*[.)、]\s*/u, '')
+    .replace(/^[一二三四五六七八九十]+\s*[、.)]\s*/u, '')
+    .replace(/[：:]\s*$/u, '')
+    .replace(/^[*_`\s]+|[*_`\s]+$/gu, '')
+    .trim()
+}
+
+/** Does this line open an evidence list (`## Evidence`, `## 事实与依据`, `### 2. 证据：` …)? */
+function isEvidenceHeading(line: string): boolean {
+  if (!/^#{1,3}\s+/u.test(line)) return false
+  const title = headingTitle(line).toLowerCase()
+  if (title === '') return false
+  // Compound headings count: `事实与依据`, `证据、附录`, `Evidence & Sources`.
+  const parts = title.split(/\s*(?:&|＆|、|\/|和|与|及)\s*/u).filter(part => part !== '')
+  return parts.some(part => EVIDENCE_HEADINGS_EXACT.includes(part)
+    || EVIDENCE_HEADINGS_PREFIX.some(prefix => part.startsWith(prefix)))
+}
+
+/**
+ * Read the citations a deliverable declares under its evidence heading(s).
+ *
+ * Every evidence section is read, not only the first one: with several accepted aliases a document
+ * can legitimately carry more than one, and a second `## 证据` must not become a place to park
+ * unchecked citations. A section ends at the next level 1–3 heading.
+ */
 export function citationsFromRecord(record: string): readonly Citation[] {
-  const lines = record.split('\n')
-  const headingIndex = lines.findIndex(line => /^#{1,3}\s+Evidence\s*$/iu.test(line))
-  if (headingIndex === -1) return []
   const citations: Citation[] = []
-  for (let index = headingIndex + 1; index < lines.length; index += 1) {
-    const line = lines[index] ?? ''
-    if (/^#{1,3}\s+/u.test(line)) break
+  let inEvidenceSection = false
+  for (const line of record.split('\n')) {
+    if (/^#{1,3}\s+/u.test(line)) {
+      inEvidenceSection = isEvidenceHeading(line)
+      continue
+    }
+    if (!inEvidenceSection) continue
     const bullet = /^\s*[-*]\s+(.+)$/u.exec(line)
     if (bullet === null) continue
     const body = bullet[1]?.trim() ?? ''
