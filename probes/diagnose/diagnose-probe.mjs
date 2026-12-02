@@ -163,6 +163,36 @@ function loadBucketSessions(sessionsRoot, deskDir, explicitSessionId) {
   return { bucketDir, sessionsById, mtimes }
 }
 
+/**
+ * Every workspace entry point a cabinet federation must scan (BUG-132). Order matters: the primary
+ * seat first (it is the report's headline root), then bound seats, matters and topic roots.
+ * @param {{ manifest: { seats?: readonly { currentSessionId?: string }[], deskDir?: string }, matters: readonly unknown[], sessionsById: Map<string, unknown[]>, primarySeat?: { currentSessionId?: string } }} input
+ * @returns {string[]}
+ */
+function collectCabinetRoots({ manifest, matters, sessionsById, primarySeat }) {
+  const roots = []
+  const add = (sid) => {
+    if (typeof sid !== 'string' || sid === '' || !sessionsById.has(sid) || roots.includes(sid)) return
+    roots.push(sid)
+  }
+  add(primarySeat?.currentSessionId)
+  for (const seat of manifest.seats ?? []) add(seat.currentSessionId)
+  for (const m of matters) {
+    if (!m || typeof m !== 'object' || m.status === 'archived') continue
+    add(m.sessionId)
+    add(m.originSessionId)
+  }
+  for (const [sid, recs] of sessionsById.entries()) {
+    const hdr = recs.find(r => r?.type === 'session')
+    const parent = hdr?.parentSession ?? hdr?.data?.parentSession
+    const cwd = hdr?.cwd ?? hdr?.data?.cwd
+    if (parent !== undefined && parent !== '') continue
+    if (typeof manifest.deskDir === 'string' && cwd !== manifest.deskDir) continue
+    add(sid)
+  }
+  return roots
+}
+
 const opts = parseCliArgs(process.argv.slice(2))
 const cabinetDir = join(opts.home, 'cabinet')
 const manifest = readManifestLite(cabinetDir)
@@ -173,6 +203,13 @@ if (sessionsById.size === 0) {
   process.exit(2)
 }
 
+const dispatchesRaw = readJsonFileSafe(join(cabinetDir, 'dispatches.json'), [])
+const dispatches = Array.isArray(dispatchesRaw) ? dispatchesRaw : (Array.isArray(dispatchesRaw?.records) ? dispatchesRaw.records : [])
+const mattersRaw = readJsonFileSafe(join(cabinetDir, 'shared', 'matters.json'), [])
+const matters = Array.isArray(mattersRaw) ? mattersRaw : []
+const hostLogs = readJsonlFileSafe(join(opts.home, 'logs', 'cabinet-host.log'))
+const ifcAudit = readJsonlFileSafe(join(cabinetDir, 'audit', 'ifc-approvals.jsonl'))
+
 const primarySeat = manifest.seats.find(s => s.primary === true) ?? manifest.seats[0]
 let targetSid = opts.session
 if (!targetSid) {
@@ -182,21 +219,28 @@ if (!targetSid) {
     targetSid = [...mtimes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
   }
 }
-if (!targetSid || !sessionsById.has(targetSid)) {
+
+// BUG-132: `--cabinet` is a federation of the whole workspace, not the reachable tree under one
+// root. Roots = the primary seat, every bound seat, every unarchived matter (session + origin) and
+// every workspace-level root session (a `+ 新会话` topic has no parent and no seat binding).
+const cabinetRoots = opts.cabinet
+  ? (opts.session ? [opts.session] : collectCabinetRoots({ manifest, matters, sessionsById, primarySeat }))
+  : []
+if (opts.cabinet) {
+  if (cabinetRoots.length === 0) {
+    console.error(`diagnose: no cabinet root session found in bucket ${String(bucketDir)}`)
+    process.exit(2)
+  }
+  targetSid = cabinetRoots[0]
+} else if (!targetSid || !sessionsById.has(targetSid)) {
   console.error(`diagnose: session "${String(targetSid)}" not found in bucket ${String(bucketDir)}`)
   process.exit(2)
 }
 
-const dispatchesRaw = readJsonFileSafe(join(cabinetDir, 'dispatches.json'), [])
-const dispatches = Array.isArray(dispatchesRaw) ? dispatchesRaw : (Array.isArray(dispatchesRaw?.records) ? dispatchesRaw.records : [])
-const mattersRaw = readJsonFileSafe(join(cabinetDir, 'shared', 'matters.json'), [])
-const matters = Array.isArray(mattersRaw) ? mattersRaw : []
-const hostLogs = readJsonlFileSafe(join(opts.home, 'logs', 'cabinet-host.log'))
-const ifcAudit = readJsonlFileSafe(join(cabinetDir, 'audit', 'ifc-approvals.jsonl'))
-
 const report = opts.cabinet
   ? summarizeCabinetFederation({
       rootSessionId: targetSid,
+      rootSessionIds: cabinetRoots,
       sessionsById,
       manifest,
       dispatches,

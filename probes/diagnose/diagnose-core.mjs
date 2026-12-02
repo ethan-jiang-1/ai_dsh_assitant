@@ -805,6 +805,7 @@ export function summarizeCabinetSession(records, options = {}) {
  */
 export function summarizeCabinetFederation({
   rootSessionId,
+  rootSessionIds = [],
   sessionsById,
   manifest,
   dispatches = [],
@@ -871,11 +872,16 @@ export function summarizeCabinetFederation({
     }
   }
 
-  // BFS discovery: root -> subagent descendants + linked specialist roots + V5 Matters & specialist children
+  // BFS discovery: every seed root -> subagent descendants + linked specialist roots + V5 Matters.
+  // A single root silently dropped every matter opened from a `+ 新会话` topic thread, so the
+  // cabinet federation mode passes one root per workspace entry point (BUG-132).
+  const roots = [rootSessionId, ...rootSessionIds]
+    .filter(sid => typeof sid === 'string' && sid !== '')
+    .filter((sid, index, all) => all.indexOf(sid) === index)
   const orderedIds = []
   const visited = new Set()
   const summariesById = new Map()
-  const queue = [{ sid: rootSessionId, ownOnly: false }]
+  const queue = roots.map(sid => ({ sid, ownOnly: false }))
 
   while (queue.length > 0) {
     const item = queue.shift()
@@ -1009,6 +1015,24 @@ export function summarizeCabinetFederation({
   )
   totals.matters = relevantMatters.length
 
+  // BUG-125/132: the audit surface has to see the same lies the Lobby was showing — a matter
+  // declared delivered over a draft, a delivery with no files, a summary that is a fragment.
+  for (const m of relevantMatters) {
+    const label = `matter:${String(m.matterId ?? '')}`
+    const dirs = Array.isArray(m.deliverableDirs) ? m.deliverableDirs.length : 0
+    if (m.status === 'delivered' && (m.deliverableState === 'draft' || m.deliverableState === 'review')) {
+      allSmells.push({ sessionId: String(m.sessionId ?? ''), seatId: label, code: 'matter-delivered-contradicts-contract', severity: 'warn', detail: `"${String(m.title ?? '')}" says delivered but its deliverable declares ${String(m.deliverableState)}` })
+    }
+    if (m.status === 'delivered' && dirs === 0) {
+      allSmells.push({ sessionId: String(m.sessionId ?? ''), seatId: label, code: 'matter-delivered-without-deliverables', severity: 'warn', detail: `"${String(m.title ?? '')}" says delivered but declares no deliverable directory` })
+    }
+    const summary = typeof m.summary === 'string' ? m.summary.trim() : ''
+    // An absent summary is not a smell (most matters never carry one); a present-but-fragment one is.
+    if (summary !== '' && (/[：:]$/u.test(summary) || summary.startsWith('>'))) {
+      allSmells.push({ sessionId: String(m.sessionId ?? ''), seatId: label, code: 'matter-summary-fragment', severity: 'warn', detail: `"${String(m.title ?? '')}" summary is empty, a metadata line or a cut fragment: "${summary.slice(0, 60)}"` })
+    }
+  }
+
   // Correlate dispatches belonging to any session in this federation
   const relevantDispatches = dispatches.filter(
     d => visited.has(d?.fromSessionId) || visited.has(d?.toSessionId) || visited.has(d?.childSessionId),
@@ -1051,6 +1075,7 @@ export function summarizeCabinetFederation({
   return {
     mode: 'cabinet-federation',
     rootSessionId,
+    rootSessionIds: roots,
     timeWindow: { firstEventAt, lastEventAt, wallClockMs: totals.wallClockMs },
     totals,
     sessions,
@@ -1070,7 +1095,9 @@ export function formatDiagnosisText(report) {
   const lines = []
   if (isFed) {
     const t = report.totals
-    lines.push(`=== Cabinet Federated Diagnosis (root=${report.rootSessionId}) ===`)
+    const rootList = report.rootSessionIds ?? [report.rootSessionId]
+    lines.push(`=== Cabinet Federated Diagnosis (roots=${rootList.length}) ===`)
+    if (rootList.length > 1) lines.push(`ROOTS: ${rootList.join(', ')}`)
     lines.push(
       `TOTAL: sessions=${t.sessions} matters=${t.matters ?? 0} turns=${t.turns} steps=${t.steps} tools=${t.toolCalls} (err=${t.toolErrors}) `
       + `llmMs=${t.llmMs} toolMs=${t.toolMs} ttftMs=${t.ttftMs ?? 0} wallMs=${t.wallClockMs} `

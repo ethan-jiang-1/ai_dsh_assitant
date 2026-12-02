@@ -2,5 +2,5 @@
 
 > 纯只读、零模型调用、遵守双 home 铁律（默认指向 `runtime/harness-home`，绝不隐式读取 `~/.dsh`）。
 
-- `diagnose-core.mjs`：纯逻辑分析核（解码原生 `.jsonl` / `.jsonl.zstd`、对齐 `@deepseek-ai/dsh-session` 与 `dsh-session-stats` 口径含 `ttftMs`/`decodeMs`/`decodeTokens`、消费 `command/*` 与 `plugin:cabinet/*`、关联 V5 `shared/matters.json` + 专事子代理联邦拓扑并扫描 V3 + V5 共 10 类反模式异味与时间窗日志关联）。
-- `diagnose-probe.mjs`：`pnpm diagnose` CLI 入口（支持 `--cabinet`、`--session <id>`、`--home <dir>`、`--json`）。
+- `diagnose-core.mjs`：纯逻辑分析核（解码原生 `.jsonl` / `.jsonl.zstd`、对齐 `@deepseek-ai/dsh-session` 与 `dsh-session-stats` 口径含 `ttftMs`/`decodeMs`/`decodeTokens`、消费 `command/*` 与 `plugin:cabinet/*`、关联 V5 `shared/matters.json` + 专事子代理联邦拓扑并扫描 V3 + V5 共 13 类反模式异味与时间窗日志关联；`--cabinet` 以「主席位 + 全部绑定席位 + 全部未归档专事 + 同工作台根会话」多根联邦扫描，不再只追单棵可达树）。
+- `diagnose-probe.mjs`：`pnpm diagnose` CLI 入口（支持 `--cabinet`、`--session <id>`、`--home <dir>`、`--json`；显式 `--session` 时维持单根语义）。

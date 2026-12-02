@@ -185,6 +185,51 @@ describe('Offline multi-seat diagnosis & incident reconstruction (O3)', () => {
     expect(formatted).toContain('context-leak')
   })
 
+  it('federates every workspace root, so matters opened from a `+ 新会话` topic are never silently missed (BUG-132)', () => {
+    const primaryEvents = [
+      { type: 'session', version: 4, id: 'sess-primary', cwd: '/desk', agentPreset: 'cabinet-general', createdAt: 1000 },
+      { type: 'assistant/message', time: 1100, data: { turn: 1, step: 1, usage: { inputTokens: 100, outputTokens: 10 }, message: { content: [{ type: 'text', text: '客厅正常' }] } } },
+    ]
+    const topicEvents = [
+      { type: 'session', version: 4, id: 'sess-topic', cwd: '/desk', agentPreset: 'cabinet-general', createdAt: 2000 },
+      { type: 'assistant/message', time: 2100, data: { turn: 1, step: 1, usage: { inputTokens: 200, outputTokens: 20 }, message: { content: [{ type: 'text', text: '分话题里派的活' }] } } },
+    ]
+    const matterEvents = [
+      { type: 'session', version: 4, id: 'sess-matter', cwd: '/desk', agentPreset: 'cabinet-general', createdAt: 3000 },
+      { type: 'assistant/message', time: 3100, data: { turn: 1, step: 1, usage: { inputTokens: 300, outputTokens: 30 }, message: { content: [{ type: 'text', text: '方案已出' }] } } },
+    ]
+    const sessionsById = new Map<string, readonly Record<string, unknown>[]>([
+      ['sess-primary', primaryEvents],
+      ['sess-topic', topicEvents],
+      ['sess-matter', matterEvents],
+    ])
+    const manifest = { deskDir: '/desk', seats: [{ id: 'chief', displayName: '私人主理人', preset: 'cabinet-general', primary: true, currentSessionId: 'sess-primary' }] }
+    const matters = [{
+      matterId: 'mtr-topic-1', title: '分话题开立的专事', sessionId: 'sess-matter', originSessionId: 'sess-topic',
+      status: 'delivered', deliverableState: 'draft', deliverableDirs: [], summary: '分两处看，我说明白：',
+    }]
+    const dispatches = [{ dispatchId: 'dsp-topic-1', fromSeatId: 'chief', fromSessionId: 'sess-topic', toSeatId: 'chief', toSessionId: 'sess-matter', title: '开专事', status: 'done' }]
+
+    // Old behaviour: one root (the Lobby) cannot reach a matter opened from another root.
+    const single = summarizeCabinetFederation({ rootSessionId: 'sess-primary', sessionsById, manifest, matters, dispatches })
+    expect(single.totals.sessions).toBe(1)
+    expect(single.totals.matters).toBe(0)
+
+    const fed = summarizeCabinetFederation({ rootSessionId: 'sess-primary', rootSessionIds: ['sess-topic'], sessionsById, manifest, matters, dispatches })
+    expect(fed.totals.sessions).toBe(3)
+    expect(fed.totals.matters).toBe(1)
+    expect(fed.matters[0]?.matterId).toBe('mtr-topic-1')
+    const codes = new Set(fed.smells.map(s => s.code))
+    expect(codes.has('matter-delivered-contradicts-contract')).toBe(true)
+    expect(codes.has('matter-delivered-without-deliverables')).toBe(true)
+    expect(codes.has('matter-summary-fragment')).toBe(true)
+
+    const text = formatDiagnosisText(fed)
+    expect(text).toContain('roots=2')
+    expect(text).toContain('ROOTS: sess-primary, sess-topic')
+    expect(text).toContain('Matters (1)')
+  })
+
   it('avoids false positives on multi-turn greeting -> formal deliverable & resume headers, and tolerates corrupt trailing zstd frames', () => {
     const dir = makeTemp()
     const multiTurnEvents = [

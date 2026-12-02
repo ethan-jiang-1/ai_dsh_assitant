@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 修复落地
 severity: P2
 opened: 2026-12-01
 ---
 
 # BUG-132：`pnpm diagnose --cabinet` 只追 `chief.currentSessionId` 单根，100% 漏检从「分话题 (`话`)」发起的全部专事并误报 `none (clean)`
 
-> 严重级别：P2（端到端诊断工具失明级）｜发现：2026-12-01（端到端工具实跑 `pnpm diagnose --cabinet` 核查）｜状态：修复就绪
+> 严重级别：P2（端到端诊断工具失明级）｜发现：2026-12-01（端到端工具实跑 `pnpm diagnose --cabinet` 核查）｜状态：修复落地
 
 `pnpm diagnose --cabinet` 本应是复盘多席运行现场与捕捉反模式的离线诊断工具；但在真实 `runtime/harness-home` 上实跑时，它只扫描了老的 11-29 客厅会话（3 个专事），把 12-01 从「分话题 (`话`)」发起的 4 个最新专事（含 `户外Party` 丢失交付目录等故障）完全漏掉，并自信地输出 `--- Diagnostic Smells (0) --- none (clean)`。
 
@@ -38,3 +38,10 @@ opened: 2026-12-01
 2. 在含「分话题发起专事」的 home 上实跑，`Matters (N)` 等于 `matters.json` 未归档数；漏标 / 草稿 / 脏摘要类问题给出具体条目，不再输出 `none (clean)`。
 3. 显式 `--session` 时单根语义与输出保持不变。
 4. 测试：`tests/host/session-diagnose.spec.ts` 增加多根联邦用例（分话题根 + 专事根），断言 1–2。
+
+## 验收证据
+
+- 代码：`diagnose-probe.mjs` 新增 `collectCabinetRoots()`——`--cabinet` 未显式给 `--session` 时，根集合 = 主席位 + 全部绑定席位 + 全部未归档专事的 `sessionId`/`originSessionId` + 同 `deskDir` 的无父根会话（`+ 新会话` 分话题）；`summarizeCabinetFederation` 接受 `rootSessionIds` 多根入队，报告头打印 `roots=N` 与 `ROOTS:` 清单。显式 `--session` 仍是单根。
+- 新增三类专事 UX smell（这次一并补上，正是 BUG-125 那类漂移）：`matter-delivered-contradicts-contract`、`matter-delivered-without-deliverables`、`matter-summary-fragment`（空摘要不算，只有「存在但是碎片/元信息」才算）。
+- 单测：`tests/host/session-diagnose.spec.ts` 新增多根用例——单根（旧行为）`sessions=1 / matters=0`，多根 `sessions=3 / matters=1` 且三条 smell 全中，文本头含 `roots=2` 与 `ROOTS: …`。
+- 实机：`pnpm diagnose --cabinet`（`runtime/harness-home`）由修前 `roots=1 / sessions=7 / matters=3 / none (clean)` 变为 `roots=13 / sessions=20 / matters=7`，从「分话题 (`话`)」发起的 4 个专事及其子席全部入报告，并报出 8 条异味（含一条摘要碎片）。
