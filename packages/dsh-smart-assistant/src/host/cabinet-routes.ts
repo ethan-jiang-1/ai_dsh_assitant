@@ -965,10 +965,13 @@ async function handleMemoryProposal(host: CabinetHostService, request: Request):
     }
     const current = existsSync(targetPath) ? readFileSync(targetPath, 'utf8') : ''
     const reverted = revertMemoryBullet(current, target.bullet, target.previousLine)
-    if (reverted.removed) {
-      atomicWriteFileSync(targetPath, reverted.nextText)
-      host.recordMemoryChange(`Reverted from ${target.targetFile}: ${target.bullet}`)
+    // BUG-167: claiming「已撤回」without touching the file is a lie; if the bullet is no longer on
+    // disk, say so instead of marking the proposal reverted.
+    if (!reverted.removed) {
+      return jsonRes({ ok: false, error: `Proposal ${target.id} is no longer present in ${target.targetFile}; nothing to revert.` }, 409)
     }
+    atomicWriteFileSync(targetPath, reverted.nextText)
+    host.recordMemoryChange(`Reverted from ${target.targetFile}: ${target.bullet}`)
     updated = { ...target, status: 'reverted' }
   } else {
     // BUG-147: an applied proposal may only be reverted. Dismissing it would drop the 1-click

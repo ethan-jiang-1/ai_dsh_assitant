@@ -54,20 +54,26 @@ export function buildCommitmentDedupeKey(sessionId: string, turn: number, text: 
 }
 
 function escapeMeta(value: string): string {
-  return value.replace(/[\r\n|]+/g, ' ').trim()
+  // `<!--` / `-->` inside the body would open a comment the ledger parser cannot see past (BUG-167).
+  return value.replace(/[\r\n|]+/g, ' ').replace(/<!--|-->/g, ' ').replace(/\s+/g, ' ').trim()
 }
 
 /** Parse `shared/commitments.md` into structured entries (tolerant of prose headers). */
 export function parseCommitmentsMarkdown(markdown: string): readonly CommitmentEntry[] {
   const entries: CommitmentEntry[] = []
-  const rowRe = /^- \[( |x|-)\]\s+`([^`]+)`\s+(.+?)\s+<!--\s*(.+?)\s*-->$/u
+  const rowRe = /^- \[( |x|-)\]\s+`([^`]+)`\s+(.*)$/u
   for (const line of markdown.split(/\r?\n/)) {
     const m = rowRe.exec(line.trim())
     if (m === null) continue
+    // Metadata is the LAST `<!-- … -->` on the line: a body that contains the marker must not
+    // swallow the fields (BUG-167).
+    const body = (m[3] ?? '').trim()
+    const open = body.lastIndexOf('<!--')
+    if (open < 0 || !body.endsWith('-->')) continue
     const mark = m[1]
     const id = m[2] ?? ''
-    const text = (m[3] ?? '').trim()
-    const metaRaw = m[4] ?? ''
+    const text = body.slice(0, open).trim()
+    const metaRaw = body.slice(open + 4, -3).trim()
     const status: CommitmentStatus = mark === 'x' ? 'done' : (mark === '-' ? 'cancelled' : 'open')
     const fields = new Map<string, string>()
     for (const part of metaRaw.split('|')) {

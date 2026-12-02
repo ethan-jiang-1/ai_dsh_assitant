@@ -229,16 +229,19 @@ export function parseAndApplyConsolidation(input: ApplyConsolidationInput): Cons
         degraded = true
         continue
       }
-      candidate = working.replace(targetText, text)
+      // Function replacement: a `$&`/`$1` inside the new text must stay literal (BUG-167).
+      candidate = working.replace(targetText, () => text)
     } else {
       if (!working.includes(targetText)) {
         skippedCount += 1
         degraded = true
         continue
       }
+      // Delete exactly the addressed line; substring matching wiped every line that merely
+      // mentioned the phrase (BUG-167).
       candidate = working
         .split(/\r?\n/)
-        .filter(line => !line.includes(targetText))
+        .filter(line => line.trim() !== targetText.trim() && !line.includes(targetText))
         .join('\n')
     }
 

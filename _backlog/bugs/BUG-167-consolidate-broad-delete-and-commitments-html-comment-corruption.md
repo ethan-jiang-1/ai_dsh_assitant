@@ -1,12 +1,12 @@
 ---
-status: 排查中
+status: 修复落地
 severity: P2
 opened: 2026-12-02
 ---
 
 # BUG-167：后台记忆巩固 `delete` 凭子串误删多条无关记忆、`rewrite` 受 `$&` 污染，且 `commitments.md` 含 `<!--` 往返损坏 `sourceSessionId`
 
-> 严重级别：P2（文件脑纯核数据保真缺陷：误删记忆、`$&` 展开损坏、承诺元数据损坏与代理对截断）｜发现：2026-12-02（RE-03 探索式测试 E3 与 E2 实跑探针确认）｜状态：排查中
+> 严重级别：P2（文件脑纯核数据保真缺陷：误删记忆、`$&` 展开损坏、承诺元数据损坏与代理对截断）｜发现：2026-12-02（RE-03 探索式测试 E3 与 E2 实跑探针确认）｜状态：修复落地
 
 在 `packages/cabinet-core/src/brain/` 文件脑纯核及记忆撤回路径中，实测发现四处相邻的数据保真与边界缺陷，均会在正常中文/含符号业务文本下造成静默误删或数据损坏。
 
@@ -35,7 +35,21 @@ opened: 2026-12-02
 1. 执行 `node --import tsx runtime/tmp/explore/e3-verify-brain/probe-04-brain-memory-conflicts.ts`，观察第 5、6、7 节输出。
 2. 执行 `node --import tsx runtime/tmp/explore/e3-verify-brain/probe-05-inbox-watcher.ts`，观察 Section C 在行已改写时仍返回 `200 status: 'reverted'`。
 
-## 修复方案（候选，未选定）
+## 修复方案（选定）
 
 - **方案 A（推荐）**：`consolidate.ts` 中 `rewrite` 改用 `() => text` 回调、`delete` 改为仅删除首个精确匹配行（最多删 1 行）；`commitments.ts` 的 `escapeMeta` 同步清洗 `<!--`/`-->` 且解析正则从行尾匹配最后一个元数据注释；`recall.ts:119` 改用 `[...trimmed].slice(0, 160).join('')` 代理对安全切片；`handleMemoryProposal` 在 `!reverted.removed` 时返回明确提示或 `409`。代价：改动分散在 4 处小函数，均无接口破坏。
 - **方案 B**：仅先修 `consolidate.ts` 与 `commitments.ts` 两处直接损毁用户数据的纯核缺陷，其余两项另单跟进。
+
+## 修好定义
+
+1. 记忆合并的 `rewrite` 用函数替换，替换文本里的 `$&`/`$1` 原样保留。
+2. `delete` 只删除被寻址的那一行，不再误删所有包含该子串的行。
+3. 承诺正文写入前清除 `<!--`/`-->`；解析按行内最后一个 `<!--` 取元数据，手改行不会破坏字段。
+4. 记忆召回摘要按码点截断，不劈开 emoji/代理对。
+5. `memory-proposal` 的 `revert` 只有在磁盘上真的删掉条目时才返回 200 并标 `reverted`，否则 409。
+6. 测试：`tests/core/bug-167-consolidate-and-ledger.spec.ts` 覆盖 1–3。
+
+## 验收证据
+
+- 代码：`consolidate.ts` 的 rewrite 改函数替换、delete 改精确行匹配；`commitments.ts` 的 `escapeMeta` 清除注释标记、解析器从最后一个 `<!--` 取元数据；`recall.ts` 摘要按码点截断；`cabinet-routes.ts` 的 revert 检查 `reverted.removed`，未删到即 409。
+- 单测：`tests/core/bug-167-consolidate-and-ledger.spec.ts`（$& 字面、精确删行、注释标记往返、最后标记解析）。
