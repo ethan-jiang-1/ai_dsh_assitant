@@ -156,6 +156,9 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
   })
 
   // 1. Front of `tools/pre-execute`: hard deny FIRST, then Lite-IFC cross-seat ask, then write budget
+  // `prepend: true` is the contract (security.md §一.1): this listener must own the FIRST slot no
+  // matter when it mounted, so a listener registered earlier (a stale HMR-reloaded gate, another
+  // plugin's `ask`) can never answer ahead of the hard guard (BUG-168).
   ctx.on('tools/pre-execute', async (exec, next) => {
     if (exec.agent === undefined) return next()
     const sid = String(exec.agent.id)
@@ -355,7 +358,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     }
 
     return next()
-  })
+  }, { prepend: true })
 
   // 2. Irrevocable synchronous ToolGuard backstop
   ctx.effect(() => ctx.tools.guard(evaluateHardGuard), 'cabinet-host.hardGuard')
@@ -380,6 +383,9 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     return next()
   })
 
+  // The UI approval row (`ui-approval`) also listens here; `prepend` keeps the auto-approver ahead of
+  // it, so an authorized write can never be popped to a human or rejected by a stale gate that
+  // mounted before this one (BUG-168).
   ctx.on('approval/request', async (req, next) => {
     const agent = req.agent
     const sid = String(agent.id)
@@ -405,7 +411,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       return 'allowed-once'
     }
     return next()
-  })
+  }, { prepend: true })
 
   // BUG-144(b): a delegated subagent's tool output flows back into its caller's context, but the
   // caller never sees that content through its own hooks — so without an upward hop a child could

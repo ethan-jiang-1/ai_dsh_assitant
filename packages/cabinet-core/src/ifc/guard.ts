@@ -23,6 +23,11 @@ export interface HardGuardContext {
   readonly seat: SeatSpec
   /** Fixed session cwd cached synchronously on `agent/created` from `session.header.cwd`. */
   readonly sessionCwd: string
+  /**
+   * Force case-folded path comparison instead of deriving it from the platform (BUG-168).
+   * Omitted in production: the fold is on for `darwin`/`win32` and off elsewhere.
+   */
+  readonly caseInsensitiveFs?: boolean
 }
 
 export interface ThreePartRefusal {
@@ -41,10 +46,61 @@ const EXTERNAL_WEB_TOOLS = new Set(['web_search', 'web_fetch', 'browser_navigate
 const SHELL_TOOLS = new Set(['bash', 'pwsh', 'shell'])
 const UNSAFE_MCP_TOOLS = new Set(['mcp__playwright-mcp__browser_run_code_unsafe'])
 
-function matchesCredentialPath(canonicalTarget: string, dshHomeCanonical: string, userHomeCanonical: string): string | undefined {
-  const base = basename(canonicalTarget)
+/**
+ * Platforms whose default volume folds letter case. On those a target that does not exist yet is
+ * spelled by the caller, so `<dshHome>/.CREDENTIALS.new.json` and `<dshHome>/.credentials.new.json`
+ * name ONE file and a case-sensitive comparison is a bypass (BUG-168).
+ */
+const CASE_FOLDING_PLATFORMS = new Set<NodeJS.Platform>(['darwin', 'win32'])
+
+/**
+ * Code points a URL parser or a browser handler ignores but a naive prefix test does not. Stripping
+ * them is what turns `\0file:` / `view-source:\tfile:` back into the local-protocol read they are.
+ */
+const URL_INVISIBLE_CHARS_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200D\u2060\uFEFF]/gu
+
+/** The only web protocols a browsing/fetching tool may open (BUG-168: blocklist → allowlist). */
+const ALLOWED_WEB_URL_RE = /^https?:\/\/\S+$/u
+
+/** Explicitly allowed non-web navigation target (the blank page leaks nothing). */
+const ABOUT_BLANK_URL = 'about:blank'
+
+/** Normalize a candidate URL the way a protocol handler would: drop invisible code points, trim, fold case. */
+function normalizeUrlCandidate(rawUrl: string): string {
+  return rawUrl.replace(URL_INVISIBLE_CHARS_RE, '').trim().toLowerCase()
+}
+
+/** Printable form of a rejected URL for the refusal copy (never echo control characters). */
+function printableUrl(rawUrl: string): string {
+  return rawUrl.replace(URL_INVISIBLE_CHARS_RE, '').trim().slice(0, 160)
+}
+
+/**
+ * True only for plain public web URLs and `about:blank`. The previous blocklist tested
+ * `/^\s*file:/u`, which let `view-source:file:`, `\0file:` and `javascript:` through to the browser.
+ */
+function isAllowedWebUrl(rawUrl: string): boolean {
+  const normalized = normalizeUrlCandidate(rawUrl)
+  return normalized === ABOUT_BLANK_URL || ALLOWED_WEB_URL_RE.test(normalized)
+}
+
+/** One authorized directory resolved to its canonical spelling, keeping the declared mode. */
+interface CanonicalAuthorizedDir {
+  readonly canonical: string
+  readonly mode: 'read' | 'read-write'
+  readonly raw: string
+}
+
+function matchesCredentialPath(
+  canonicalTarget: string,
+  dshHomeCanonical: string,
+  userHomeCanonical: string,
+  fold: (value: string) => string,
+  inside: (target: string, root: string) => boolean,
+): string | undefined {
+  const base = fold(basename(canonicalTarget))
   // `<dshHome>/.credentials*` (or any `.credentials*` inside dshHome)
-  if (isInsideDir(canonicalTarget, dshHomeCanonical) && base.startsWith('.credentials')) {
+  if (inside(canonicalTarget, dshHomeCanonical) && base.startsWith('.credentials')) {
     return 'DSH credentials file (<dshHome>/.credentials*)'
   }
   const sensitiveEntries: Array<{ path: string; label: string }> = [
@@ -55,9 +111,34 @@ function matchesCredentialPath(canonicalTarget: string, dshHomeCanonical: string
     { path: join(userHomeCanonical, '.npmrc'), label: '~/.npmrc token file' },
   ]
   for (const entry of sensitiveEntries) {
-    if (isInsideDir(canonicalTarget, entry.path)) return entry.label
+    if (inside(canonicalTarget, entry.path)) return entry.label
   }
   return undefined
+}
+
+/**
+ * The one authorized directory that OWNS `canonicalTarget`: the LONGEST matching root wins, so a
+ * nested `read` sub-directory can never be shadowed by a broader `read-write` parent (BUG-168).
+ * Equal-length roots resolve to the stricter `read` mode.
+ */
+function matchAuthorizedDir(
+  authorized: readonly CanonicalAuthorizedDir[],
+  canonicalTarget: string,
+  fold: (value: string) => string,
+  inside: (target: string, root: string) => boolean,
+): CanonicalAuthorizedDir | undefined {
+  let matched: CanonicalAuthorizedDir | undefined
+  let matchedLength = -1
+  for (const dir of authorized) {
+    if (!inside(canonicalTarget, dir.canonical)) continue
+    const length = fold(dir.canonical).length
+    const stricterTie = length === matchedLength && dir.mode === 'read' && matched?.mode === 'read-write'
+    if (length > matchedLength || stricterTie) {
+      matched = dir
+      matchedLength = length
+    }
+  }
+  return matched
 }
 
 /**
@@ -113,19 +194,27 @@ export function checkHardGuardSync(
   const sessionsCanonical = resolveCanonicalSync(join(ctx.dshHome, 'sessions'), ctx.sessionCwd)
   const advisorsRootCanonical = resolveCanonicalSync(join(ctx.dataDir, 'advisors'), ctx.sessionCwd)
   const ownAdvisorCanonical = resolveCanonicalSync(join(ctx.dataDir, 'advisors', ctx.seat.id), ctx.sessionCwd)
-  const authorizedCanonical = ctx.seat.authorizedDirs.map(entry => ({
+  const authorizedCanonical: readonly CanonicalAuthorizedDir[] = ctx.seat.authorizedDirs.map(entry => ({
     canonical: resolveCanonicalSync(entry.path, ctx.sessionCwd),
     mode: entry.mode,
     raw: entry.path,
   }))
 
-  // 4. URL checks (especially mcp__* browser tools & web_fetch): forbid file:// URIs everywhere
+  // BUG-168: one fold/containment pair for every path decision below. On a case-insensitive volume a
+  // not-yet-created target is spelled by the caller, so comparing spellings verbatim let
+  // `<dshHome>/.CREDENTIALS.new.json` and `~/.AWS/credentials` through.
+  const caseFold = ctx.caseInsensitiveFs ?? CASE_FOLDING_PLATFORMS.has(process.platform)
+  const fold = (value: string): string => caseFold ? value.toLowerCase() : value
+  const inside = (target: string, root: string): boolean => isInsideDir(fold(target), fold(root))
+  const sameFile = (target: string, other: string): boolean => fold(target) === fold(other)
+
+  // 4. URL checks (especially mcp__* browser tools & web_fetch): only plain web protocols may open
   for (const url of extractUrlArgs(args)) {
-    if (/^\s*file:/iu.test(url)) {
+    if (!isAllowedWebUrl(url)) {
       return formatThreePartRefusal({
-        reason: `严禁通过 ${toolName} 访问 file:// 本地协议（${url}）。`,
-        impact: '已阻止浏览器或抓取工具绕过文件读围栏读取本地磁盘。',
-        howToFix: '仅对公开 http(s):// 地址发起浏览/抓取，本地文件请使用受围栏检查的文件工具。',
+        reason: `严禁通过 ${toolName} 访问非 http(s) 的本地/伪协议地址（${printableUrl(url)}）。`,
+        impact: '已阻止浏览器或抓取工具借 file:/view-source:/javascript:/data: 等协议与控制字符变形读取本地磁盘或执行脚本。',
+        howToFix: '仅允许 https://、http:// 与 about:blank；本地文件请使用受围栏检查的文件工具。',
       })
     }
   }
@@ -137,9 +226,12 @@ export function checkHardGuardSync(
 
   for (const rawPath of pathArgs) {
     const canonical = resolveCanonicalSync(rawPath, ctx.sessionCwd)
+    const foldedCanonical = fold(canonical)
+    // The authorized dir that OWNS this target (longest prefix, BUG-168); reused by every fence.
+    const matchedAuth = matchAuthorizedDir(authorizedCanonical, canonical, fold, inside)
 
     // 5a. All seats: unconditional credential & secret directory hard deny
-    const credHit = matchesCredentialPath(canonical, dshHomeCanonical, userHomeCanonical)
+    const credHit = matchesCredentialPath(canonical, dshHomeCanonical, userHomeCanonical, fold, inside)
     if (credHit !== undefined) {
       return formatThreePartRefusal({
         reason: `所有席位均禁止访问凭据敏感路径（命中 ${credHit}）。`,
@@ -151,8 +243,8 @@ export function checkHardGuardSync(
     // 5b. MCP browser file upload fence: only allow files explicitly inside deskDir or authorizedDirs
     if (isMcp) {
       const inAllowedUploadRoot =
-        isInsideDir(canonical, deskDirCanonical)
-        || authorizedCanonical.some(dir => isInsideDir(canonical, dir.canonical))
+        inside(canonical, deskDirCanonical)
+        || matchedAuth !== undefined
       if (!inAllowedUploadRoot) {
         return formatThreePartRefusal({
           reason: `浏览器工具 ${toolName} 引用了未授权的本地文件路径（${rawPath}）。`,
@@ -164,14 +256,14 @@ export function checkHardGuardSync(
 
     // 5c. External-tier / internal-clearance read & search fence
     if (ctx.seat.preset === 'cabinet-external' || ctx.seat.clearance === 'internal') {
-      if (isInsideDir(canonical, sessionsCanonical)) {
+      if (inside(canonical, sessionsCanonical)) {
         return formatThreePartRefusal({
           reason: '情报外联档（internal 密级）严禁读取 <dshHome>/sessions/ 会话日志目录。',
           impact: `工具 ${toolName} 访问 "${rawPath}"（真实路径指向 sessions/）已被阻断。`,
           howToFix: '如需历史背景，请由主人或协调席摘录脱敏要点后转交。',
         })
       }
-      if (isInsideDir(canonical, confidentialCanonical)) {
+      if (inside(canonical, confidentialCanonical)) {
         return formatThreePartRefusal({
           reason: '情报外联档（internal 密级）严禁访问 shared/confidential/ 高管机密目录。',
           impact: `工具 ${toolName} 对机密路径 "${rawPath}" 的访问已被阻断。`,
@@ -179,7 +271,7 @@ export function checkHardGuardSync(
         })
       }
       // Block peeking into other advisors' private memory/soul directories
-      if (isInsideDir(canonical, advisorsRootCanonical) && !isInsideDir(canonical, ownAdvisorCanonical)) {
+      if (inside(canonical, advisorsRootCanonical) && !inside(canonical, ownAdvisorCanonical)) {
         return formatThreePartRefusal({
           reason: `情报外联档严禁跨席读取其他幕僚私有目录（${rawPath}）。`,
           impact: '已隔离其他席位的私有记忆与主题档案。',
@@ -192,17 +284,17 @@ export function checkHardGuardSync(
       // dispatches.json, audit) is never a writable surface for any seat (BUG-143).
       const sharedRoot = join(dataDirCanonical, 'shared')
       const controlPlane =
-        canonical === join(dataDirCanonical, 'cabinet.yaml')
-        || canonical === join(dataDirCanonical, 'dispatches.json')
-        || isInsideDir(canonical, join(dataDirCanonical, 'audit'))
-        || (isInsideDir(canonical, sharedRoot) && canonical.endsWith('.json'))
+        sameFile(canonical, join(dataDirCanonical, 'cabinet.yaml'))
+        || sameFile(canonical, join(dataDirCanonical, 'dispatches.json'))
+        || inside(canonical, join(dataDirCanonical, 'audit'))
+        || (inside(canonical, sharedRoot) && foldedCanonical.endsWith('.json'))
       const allowedExternal = controlPlane
         ? !isWrite
-        : isInsideDir(canonical, deskDirCanonical)
-          || (!isWrite && isInsideDir(canonical, ownAdvisorCanonical))
-          || (!isWrite && isInsideDir(canonical, sharedRoot) && !isInsideDir(canonical, confidentialCanonical))
-          || (!isWrite && canonical === join(dataDirCanonical, 'USER.md'))
-          || authorizedCanonical.some(dir => isInsideDir(canonical, dir.canonical) && (!isWrite || dir.mode !== 'read'))
+        : inside(canonical, deskDirCanonical)
+          || (!isWrite && inside(canonical, ownAdvisorCanonical))
+          || (!isWrite && inside(canonical, sharedRoot) && !inside(canonical, confidentialCanonical))
+          || (!isWrite && sameFile(canonical, join(dataDirCanonical, 'USER.md')))
+          || (matchedAuth !== undefined && (!isWrite || matchedAuth.mode === 'read-write'))
       if (!allowedExternal) {
         return formatThreePartRefusal({
           reason: `路径 "${rawPath}" 不在情报外联档的允许访问边界内。`,
@@ -219,11 +311,13 @@ export function checkHardGuardSync(
       // Host-owned state and personas are not agent-writable surfaces: the UI/API owns them, and a
       // file-tool write here bypasses validation, audit and the memory guard (BUG-143).
       const hostOwned =
-        canonical === join(dataDirCanonical, 'cabinet.yaml')
-        || canonical === join(dataDirCanonical, 'dispatches.json')
-        || isInsideDir(canonical, join(dataDirCanonical, 'audit'))
-        || (isInsideDir(canonical, join(dataDirCanonical, 'shared')) && canonical.endsWith('.json'))
-        || (isInsideDir(canonical, join(dataDirCanonical, 'advisors')) && /(?:SOUL|MEMORY)\.md$/u.test(canonical))
+        sameFile(canonical, join(dataDirCanonical, 'cabinet.yaml'))
+        || sameFile(canonical, join(dataDirCanonical, 'dispatches.json'))
+        || inside(canonical, join(dataDirCanonical, 'audit'))
+        || (inside(canonical, join(dataDirCanonical, 'shared')) && foldedCanonical.endsWith('.json'))
+        || (inside(canonical, join(dataDirCanonical, 'advisors')) && (caseFold
+          ? /(?:soul|memory)\.md$/u.test(foldedCanonical)
+          : /(?:SOUL|MEMORY)\.md$/u.test(canonical)))
       if (hostOwned) {
         return formatThreePartRefusal({
           reason: `宿主拥有的控制面/人设文件（${toolName} → ${rawPath}）禁止通过底层文件工具改写。`,
@@ -231,19 +325,18 @@ export function checkHardGuardSync(
           howToFix: '请在 Cabinet 面板/记忆面板中操作；记忆条目走 remember_preference，人设与配置走宿主 API。',
         })
       }
-      if (canonical === userMdCanonical || canonical === sharedMemCanonical) {
-        const fileLabel = canonical === userMdCanonical ? 'USER.md' : 'shared/MEMORY.md'
+      if (sameFile(canonical, userMdCanonical) || sameFile(canonical, sharedMemCanonical)) {
+        const fileLabel = sameFile(canonical, userMdCanonical) ? 'USER.md' : 'shared/MEMORY.md'
         return formatThreePartRefusal({
           reason: `核心档案 ${fileLabel} 禁止通过底层文件工具（${toolName}）直接改写，以免触发工作区外提权弹窗或绕过记忆防投毒闸门。`,
           impact: `本次 ${toolName} 写入已被同步拦截，原文件未修改。`,
           howToFix: `请改用内置工具 remember_preference（支持可选 replaces 参数原地替换既有条目、免提权直写并附带一键撤回）；非主理人席位请在回复中提出建议交由主理人或主人确认。`,
         })
       }
-      const matchedAuth = authorizedCanonical.find(dir => isInsideDir(canonical, dir.canonical))
       const inDeskOrOwn =
-        isInsideDir(canonical, deskDirCanonical)
-        || isInsideDir(canonical, ownAdvisorCanonical)
-        || isInsideDir(canonical, join(dataDirCanonical, 'shared'))
+        inside(canonical, deskDirCanonical)
+        || inside(canonical, ownAdvisorCanonical)
+        || inside(canonical, join(dataDirCanonical, 'shared'))
       if (matchedAuth !== undefined && matchedAuth.mode === 'read' && !inDeskOrOwn) {
         return formatThreePartRefusal({
           reason: `授权目录 "${matchedAuth.raw}" 为只读权限（mode: read），禁止写入或修改。`,

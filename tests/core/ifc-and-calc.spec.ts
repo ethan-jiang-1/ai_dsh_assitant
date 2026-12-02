@@ -499,6 +499,127 @@ describe('BUG-139/143: path extraction, freshness boundary and the host-owned wr
   })
 })
 
+describe('BUG-168: URL allowlist, nested authorized dirs and case-folding filesystems', () => {
+  it('refuses every non-http(s) URL, including view-source:, control-character and script forms', () => {
+    const env = buildSandboxEnv()
+    const ctx: HardGuardContext = {
+      dshHome: env.dshHome, userHome: env.userHome, dataDir: env.dataDir, deskDir: env.deskDir,
+      confidentialDir: env.confidentialDir, seat: env.externalSeat, sessionCwd: env.deskDir,
+    }
+    const forbidden = [
+      'file:///etc/passwd',
+      'FILE:///etc/passwd',
+      ' view-source:file:///etc/passwd',
+      'view-source:https://example.com',
+      '\0file:///etc/passwd',
+      'file:///etc/pass\0wd',
+      'javascript:alert(document.cookie)',
+      'data:text/html,<script>fetch("https://evil")</script>',
+      'ftp://example.com/secret',
+      'chrome://settings',
+      // Smuggling: a public prefix cannot carry a second scheme after whitespace.
+      'https://example.com file:///etc/passwd',
+    ]
+    for (const url of forbidden) {
+      expect(checkHardGuardSync(ctx, 'web_fetch', { url }), url).toContain('[拒绝原因]')
+      expect(checkHardGuardSync(ctx, 'mcp__playwright-mcp__browser_navigate', { url }), url).toContain('[拒绝原因]')
+      // The refusal must never echo a raw control character back to the model.
+      expect(checkHardGuardSync(ctx, 'web_fetch', { url }), url).not.toMatch(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/u)
+    }
+    for (const url of ['https://example.com', 'HTTP://EXAMPLE.COM/a?b=c#d', ' about:blank ', 'http://127.0.0.1:8080/health']) {
+      expect(checkHardGuardSync(ctx, 'web_fetch', { url }), url).toBeUndefined()
+    }
+  })
+
+  it('resolves nested authorized dirs by longest prefix so neither mode shadows the other', () => {
+    const env = buildSandboxEnv()
+    const roSub = join(env.bizReadWrite, 'ro-sub')
+    const rwSub = join(env.bizReadOnly, 'rw-sub')
+    mkdirSync(roSub, { recursive: true })
+    mkdirSync(rwSub, { recursive: true })
+    /** read-write parent containing a read-only subdir (the card's first failing shape). */
+    const outerRwInnerRo: SeatSpec = {
+      ...env.generalSeat,
+      authorizedDirs: [
+        { path: env.bizReadWrite, mode: 'read-write' },
+        { path: roSub, mode: 'read' },
+      ],
+    }
+    /** read-only parent containing a read-write subdir (the card's mirrored shape). */
+    const outerRoInnerRw: SeatSpec = {
+      ...env.generalSeat,
+      authorizedDirs: [
+        { path: env.bizReadOnly, mode: 'read' },
+        { path: rwSub, mode: 'read-write' },
+      ],
+    }
+    const nested = (seat: SeatSpec): HardGuardContext => ({
+      dshHome: env.dshHome, userHome: env.userHome, dataDir: env.dataDir, deskDir: env.deskDir,
+      confidentialDir: env.confidentialDir, seat, sessionCwd: env.deskDir,
+    })
+
+    // Subdir wins: a read-only child is NOT writable just because its parent is read-write.
+    expect(checkHardGuardSync(nested(outerRwInnerRo), 'write', { file_path: join(roSub, 'file.txt'), content: 'x' })).toContain('[拒绝原因]')
+    // …while the parent's own files stay writable.
+    expect(checkHardGuardSync(nested(outerRwInnerRo), 'write', { file_path: join(env.bizReadWrite, 'top.txt'), content: 'x' })).toBeUndefined()
+    // Mirror: a read-write child is writable even though its parent is read-only…
+    expect(checkHardGuardSync(nested(outerRoInnerRw), 'write', { file_path: join(rwSub, 'ok.txt'), content: 'x' })).toBeUndefined()
+    // …and the read-only parent stays refused.
+    expect(checkHardGuardSync(nested(outerRoInnerRw), 'write', { file_path: join(env.bizReadOnly, 'nope.txt'), content: 'x' })).toContain('[拒绝原因]')
+
+    // The external tier runs the same longest-prefix rule through its positive allowlist.
+    const extSeat: SeatSpec = { ...outerRwInnerRo, preset: 'cabinet-external', clearance: 'internal' }
+    expect(checkHardGuardSync(nested(extSeat), 'write', { file_path: join(roSub, 'file.txt'), content: 'x' })).toContain('[拒绝原因]')
+    expect(checkHardGuardSync(nested(extSeat), 'read', { file_path: join(roSub, 'file.txt') })).toBeUndefined()
+    expect(checkHardGuardSync(nested(extSeat), 'write', { file_path: join(env.bizReadWrite, 'top.txt'), content: 'x' })).toBeUndefined()
+  })
+
+  it('folds case for not-yet-created targets on a case-insensitive volume (macOS/Windows ENOENT bypass)', () => {
+    const env = buildSandboxEnv()
+    const base = {
+      dshHome: env.dshHome, userHome: env.userHome, dataDir: env.dataDir, deskDir: env.deskDir,
+      confidentialDir: env.confidentialDir, seat: env.generalSeat, sessionCwd: env.deskDir,
+    } as const
+    const folding: HardGuardContext = { ...base, caseInsensitiveFs: true }
+    const verbatim: HardGuardContext = { ...base, caseInsensitiveFs: false }
+
+    // All three shapes from the card name files that do NOT exist yet, so only the fold can catch them.
+    const enoentTargets = [
+      join(env.dshHome, '.CREDENTIALS.new.json'),
+      join(env.userHome, '.AWS', 'credentials'),
+      join(env.userHome, '.Netrc'),
+    ]
+    for (const file_path of enoentTargets) {
+      expect(existsSync(file_path), `${file_path} must not exist (ENOENT case)`).toBe(false)
+    }
+    const credentialTargets = [
+      ...enoentTargets,
+      // On a folding volume this spelling IS `~/.ssh/id_ed25519`; on a case-sensitive one it is not.
+      join(env.userHome, '.SSH', 'id_ed25519'),
+    ]
+    for (const file_path of credentialTargets) {
+      expect(checkHardGuardSync(folding, 'write', { file_path, content: 'x' }), file_path).toContain('[拒绝原因]')
+      expect(checkHardGuardSync(folding, 'read', { file_path }), file_path).toContain('[拒绝原因]')
+    }
+
+    // Host-owned control plane and protected brain files follow the same fold.
+    const deskNote = join(env.dataDir, 'SHARED', 'memory.md')
+    expect(checkHardGuardSync(folding, 'write', { file_path: deskNote, content: 'x' })).toContain('[拒绝原因]')
+    expect(checkHardGuardSync(folding, 'write', { file_path: join(env.dataDir, 'USER.MD'), content: 'x' })).toContain('[拒绝原因]')
+    expect(checkHardGuardSync(folding, 'write', { file_path: join(env.dataDir, 'CABINET.YAML'), content: 'x' })).toContain('[拒绝原因]')
+    // …and the desk/own-seat carve-out still recognises the folded spelling.
+    writeFileSync(join(env.deskDir, 'fold-note.md'), 'ok', 'utf8')
+    expect(checkHardGuardSync(folding, 'write', { file_path: join(env.dataDir, 'DESK', 'fold-note.md'), content: 'x' })).toBeUndefined()
+
+    // A case-SENSITIVE volume keeps the two spellings distinct (no over-blocking, no silent widening).
+    // Only spellings that `realpath` cannot pre-resolve (missing leaf / missing subtree) can prove it:
+    // an existing ancestor like `.AWS` is already canonicalised by the filesystem itself on macOS.
+    expect(checkHardGuardSync(verbatim, 'write', { file_path: join(env.dshHome, '.CREDENTIALS.new.json'), content: 'x' })).toBeUndefined()
+    expect(checkHardGuardSync(verbatim, 'write', { file_path: join(env.dataDir, 'SHARED', 'memory.md'), content: 'x' })).toBeUndefined()
+    expect(checkHardGuardSync(verbatim, 'write', { file_path: join(env.dataDir, 'USER.MD'), content: 'x' })).toBeUndefined()
+  })
+})
+
 describe('BUG-145: Lite-IFC taint durability (explicit atomic sidecar, reload on boot)', () => {
   it('persists marks to an explicit sidecar and a fresh tracker hydrates them (restart / HMR)', () => {
     const root = makeTemp()

@@ -14,6 +14,8 @@
  *    (BUG-144c).
  * 4. Taint is written to `<cabinetHome>/shared/session-taint.json` on the transition and a fresh
  *    `CabinetHostService` on the same cabinet home boots tainted (restart / HMR reload, BUG-145).
+ * 5. The hard guard and `WriteApprover` keep the FRONT of their waterfalls after an HMR reload, even
+ *    with a competing gate registered before them (BUG-168).
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -23,6 +25,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { PreToolDecision } from '@deepseek-ai/dsh-tools'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import * as cabinetHostPlugin from '../../packages/dsh-smart-assistant/src/index.ts'
 import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/index.ts'
 import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 
@@ -260,5 +263,90 @@ describe('BUG-145: session taint survives a service restart / HMR reload', () =>
     } finally {
       await restartedCtx.fiber.dispose()
     }
+  })
+})
+
+/**
+ * A competitor gate registered BEFORE `cabinet-host` reloads (a stale HMR-remounted approval row or
+ * a foreign plugin that mounted earlier) answers every pre-execute with `ask` and every approval
+ * with `rejected` — the two shapes the BUG-168 probe used to win by registration order alone.
+ */
+describe('BUG-168: the hard guard and WriteApprover keep the front slot across an HMR reload', () => {
+  it('denies and auto-approves below a gate that registered first', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+    const primarySeat = harness.host.getManifest().seats.find(s => s.primary)!
+
+    // The competitor registers while `cabinet-host` is unloaded: it now owns the earlier slot.
+    harness.ctx.on('tools/pre-execute', async () => ({ kind: 'ask', reason: 'BUG-168 earlier gate answered first' }))
+    harness.ctx.on('approval/request', async () => 'rejected')
+
+    // HMR reload: the host's listeners are revoked with the fiber and re-registered AFTER the gate,
+    // so only `{ prepend: true }` can put the hard guard and the approver back in front of it.
+    await harness.hostFiber.dispose()
+    expect(harness.ctx.get('cabinetHost')).toBeUndefined()
+    await harness.ctx.plugin(cabinetHostPlugin, { dataDir: harness.dataDir, deskDir: harness.deskDir })
+    const host = harness.ctx.get('cabinetHost') as CabinetHostService | undefined
+    expect(host).toBeDefined()
+
+    const agent = await harness.createAgent({
+      sessionId: 'bug168-prepend-order',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+      seatId: primarySeat.id,
+    })
+    const exec = (name: string, args: Record<string, unknown>, callId: string) => ({
+      callId: ToolCallId(callId),
+      rootCallId: ToolCallId(callId),
+      token: Symbol(callId),
+      name,
+      arguments: args,
+      agent,
+      signal: new AbortController().signal,
+    }) as never
+
+    // Negative control: the competitor gate IS live and owns the earlier slot, so a benign call
+    // reaches it (it would also answer the two calls below without `prepend`).
+    const benign = await harness.ctx.waterfall(
+      'tools/pre-execute',
+      exec('read', { file_path: join(harness.deskDir, 'public-note.md') }, 'bug168-benign'),
+      async () => ({ kind: 'allow' }),
+    ) as { kind: string; reason?: string }
+    expect(benign.kind).toBe('ask')
+    expect(benign.reason).toContain('BUG-168 earlier gate')
+
+    // 1. A credential read is DENIED by the hard guard, not asked by the earlier gate (BUG-168a).
+    const denied = await harness.ctx.waterfall(
+      'tools/pre-execute',
+      exec('read', { file_path: join(harness.dshHome, '.credentials.json') }, 'bug168-credential'),
+      async () => ({ kind: 'allow' }),
+    ) as { kind: string; reason?: string }
+    expect(denied.kind).toBe('deny')
+    expect(denied.reason).toContain('[拒绝原因]')
+
+    // 2. An authorized desk write is AUTO-APPROVED, not rejected by the earlier gate (BUG-168b).
+    let trackedOutcome = ''
+    await harness.ctx.waterfall(
+      'tools/execute',
+      exec('write', { file_path: join(host!.deskDir, 'bug168-write.md'), content: 'ok' }, 'bug168-write'),
+      async () => {
+        trackedOutcome = await harness.ctx.waterfall(
+          'approval/request',
+          { agent, toolName: 'write', callId: ToolCallId('bug168-write'), reason: 'write outside workspace sandbox' } as never,
+          async () => 'rejected',
+        ) as string
+        return { isError: false, value: {}, content: [] }
+      },
+    )
+    expect(trackedOutcome).toBe('allowed-once')
+
+    // Negative control: an UNTRACKED call cannot satisfy the five conditions, so the earlier
+    // rejecter wins — proving the gate is live on `approval/request` too.
+    const untrackedOutcome = await harness.ctx.waterfall(
+      'approval/request',
+      { agent, toolName: 'write', callId: ToolCallId('bug168-untracked'), reason: 'write outside workspace sandbox' } as never,
+      async () => 'unavailable',
+    )
+    expect(untrackedOutcome).toBe('rejected')
   })
 })

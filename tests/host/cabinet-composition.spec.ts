@@ -17,21 +17,36 @@
  * - `cabinet-roster` is a Web-only row and stays pending without `sessionController` — asserting its
  *   absence *is* the headless contract, not a gap.
  */
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
+import type { Context } from '@deepseek-ai/cordis'
+import { assembleContextFor } from '@deepseek-ai/dsh-agent'
 import { boot, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { installLlmReplay } from '@deepseek-ai/dsh-llm-replay'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { buildReplaySessionJsonl, textStreamChunks } from './helpers/real-cabinet-harness.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const BUNDLE_DIR = join(REPO_ROOT, 'packages', 'dsh-smart-assistant')
 const PATCH_PATH = join(BUNDLE_DIR, 'cordis.patch.yml')
+/** The `dev-task` headless overlay: a `--patch` layer, not a bundle patch (BUG-172). */
+const HEADLESS_OVERLAY_PATH = join(REPO_ROOT, 'tools', 'dev', 'overlays', 'profile-patch-headless.yml')
+/** The vendor planes the overlay patches, read as the rename/typo guard for every disabled row id. */
+const VENDOR_PLANE_PATCHES = [
+  join(REPO_ROOT, 'vendor', 'dsh', 'packages', 'bundle', 'base', 'cordis.patch.yml'),
+  join(REPO_ROOT, 'vendor', 'dsh', 'packages', 'bundle', 'headless', 'cordis.patch.yml'),
+] as const
 const TMP_ROOT = join(REPO_ROOT, 'runtime', 'tmp', 'vitest')
 
+/** One test-only plane row: id, package name, and optional raw YAML `config:` block. */
+type PlaneRow = readonly [id: string, name: string, config?: string]
+
 /** Host-plane rows the shipped patch overrides or that the plugin injects; every name resolves locally. */
-const HOST_PLANE: ReadonlyArray<readonly [string, string]> = [
+const HOST_PLANE: ReadonlyArray<PlaneRow> = [
   ['tools', '@deepseek-ai/dsh-tools'],
   ['system-prompt', '@deepseek-ai/dsh-system-prompt'],
   ['session', '@deepseek-ai/dsh-session'],
@@ -62,29 +77,67 @@ function makeHome(label: string): string {
   return home
 }
 
-function writeHostPlaneConfig(home: string): string {
+function writeHostPlaneConfig(home: string, plane: ReadonlyArray<PlaneRow> = HOST_PLANE): string {
   const configPath = join(home, 'cordis.yml')
-  const rows = HOST_PLANE.map(([id, name]) => {
-    const config = id === 'fs' ? `\n  config:\n    cwd: '${join(home, 'desk')}'` : ''
-    return `- id: ${id}\n  name: '${name}'${config}`
+  const rows = plane.map(([id, name, config]) => {
+    const block = config ?? (id === 'fs' ? `  config:\n    cwd: '${join(home, 'desk')}'` : '')
+    return `- id: ${id}\n  name: '${name}'${block === '' ? '' : `\n${block}`}`
   })
   writeFileSync(configPath, `${rows.join('\n')}\n`, 'utf8')
   return configPath
 }
 
-async function bootHostPlane(label: string, withPatch: boolean) {
-  const home = makeHome(label)
+async function bootPlaneAt(
+  home: string,
+  patches: ReturnType<typeof loadOverlayPatches>,
+  plane: ReadonlyArray<PlaneRow> = HOST_PLANE,
+) {
   const savedHome = process.env.DSH_HOME
   process.env.DSH_HOME = home
   try {
-    const configPath = writeHostPlaneConfig(home)
-    const patches = withPatch ? loadOverlayPatches('cabinet-composition', PATCH_PATH) : []
+    const configPath = writeHostPlaneConfig(home, plane)
     const ctx = await boot('cabinet-composition', configPath, patches, () => {}, pathToFileURL(join(BUNDLE_DIR, 'package.json')).href)
     booted.push({ dispose: () => ctx.fiber.dispose() })
     return { ctx, home }
   } finally {
     if (savedHome === undefined) Reflect.deleteProperty(process.env, 'DSH_HOME')
     else process.env.DSH_HOME = savedHome
+  }
+}
+
+async function bootPlane(
+  label: string,
+  patches: ReturnType<typeof loadOverlayPatches>,
+  plane: ReadonlyArray<PlaneRow> = HOST_PLANE,
+) {
+  return bootPlaneAt(makeHome(label), patches, plane)
+}
+
+async function bootHostPlane(label: string, withPatch: boolean) {
+  return bootPlane(label, withPatch ? loadOverlayPatches('cabinet-composition', PATCH_PATH) : [])
+}
+
+/** Simulate `dsh plugin add` into a profile: the overlay's `!!js` roots resolve from here. */
+function linkProfilePackage(home: string, name: string, target: string): void {
+  const link = join(home, 'node_modules', ...name.split('/'))
+  mkdirSync(dirname(link), { recursive: true })
+  symlinkSync(target, link, 'dir')
+}
+
+/** The assembled model-facing system prompt for one ephemeral agent in a booted plane. */
+async function assembledPrompt(ctx: Context, options: { readonly sessionId: string; readonly cwd: string }): Promise<string> {
+  const handle = await ctx.agents.create({
+    sessionId: SessionId(options.sessionId),
+    meta: { cwd: options.cwd },
+    agentOptions: { provider: 'mock', model: 'mock' },
+  })
+  try {
+    const assembled = await ctx.systemPrompt.assemble(assembleContextFor(handle.agent))
+    return assembled.sections
+      .map(section => typeof section.text === 'string' ? section.text : '')
+      .join('\n\n')
+  } finally {
+    await handle.dispose()
   }
 }
 
@@ -152,6 +205,198 @@ describe('shipped composition boots through the real Loader (REAL composition)',
       expect(names).not.toContain('session_recall')
     } finally {
       await handle.dispose()
+    }
+  })
+})
+
+/**
+ * BUG-172: `headless-runner` never consumes `agent-preset-registry`, so the `dev-task` profile only
+ * honours the cabinet surface when `tools/dev/overlays/profile-patch-headless.yml` states it for the
+ * root plane. These specs pin that overlay two ways: the patch list itself (ids + exact parity with
+ * the `cabinet-general` preset) and a REAL boot of the headless-shaped plane, where the leaked
+ * `AGENTS.md`, the leaked developer skills and the coding persona must all be gone.
+ */
+
+/** Coding-agent rows the desktop tiers never mount; every id must exist in the vendor plane. */
+const CODING_ROWS = [
+  'tool-bash',
+  'tool-pwsh',
+  'tool-jobs',
+  'tool-web',
+  'plan-mode',
+  'tool-subagent-fork',
+  'tool-workflow',
+] as const
+
+/**
+ * The headless coding plane: `HOST_PLANE` with the `dsh-headless` bundle patch's coding persona
+ * (`bundle/headless/cordis.patch.yml`) plus the three model-facing rows the overlay rewrites.
+ */
+const HEADLESS_PLANE: ReadonlyArray<PlaneRow> = [
+  ...HOST_PLANE.map((row): PlaneRow => row[0] === 'system-prompt'
+    ? ['system-prompt', row[1], "  config:\n    personaPrefix: 'You are a coding agent powered by the {{model}} model.'"]
+    : row),
+  ['working-directory', '@deepseek-ai/dsh-working-directory'],
+  ['agent-instructions', '@deepseek-ai/dsh-agent-instructions', '  config:\n    maxBytes: 65536'],
+  ['skill-filesystem', '@deepseek-ai/dsh-skill-filesystem'],
+]
+
+const overlayPatch = (): ReturnType<typeof loadOverlayPatches> =>
+  loadOverlayPatches('dev-task', HEADLESS_OVERLAY_PATH)
+
+/** The `cabinet-general` preset rows from the shipped bundle patch. */
+function cabinetGeneralPlugins(): Array<{ id?: string; config?: unknown }> {
+  const presets = loadOverlayPatches('shipped', PATCH_PATH)
+    .flatMap(patch => patch.insert ?? [])
+    .filter(row => row.id === 'preset-cabinet-general')
+  expect(presets).toHaveLength(1)
+  return ((presets[0]?.config as { plugins?: Array<{ id?: string; config?: unknown }> }).plugins ?? [])
+}
+
+/**
+ * A repository ancestor of a `.cabinet-desk` desk: `AGENTS.md` plus a developer skill reachable
+ * through the project root — exactly the shape the card measured
+ * (`AGENT_INSTRUCTIONS leaked AGENTS.md?: true`, `dev-startup?: true`).
+ */
+function makeRepoWithDesk(home: string): { readonly repo: string; readonly desk: string } {
+  const repo = join(home, 'repo')
+  const desk = join(repo, 'desk')
+  mkdirSync(join(repo, '.git'), { recursive: true })
+  mkdirSync(join(repo, '.agents', 'skills', 'dev-startup'), { recursive: true })
+  mkdirSync(desk, { recursive: true })
+  writeFileSync(join(repo, '.agents', 'skills', 'dev-startup', 'SKILL.md'), '---\nname: dev-startup\ndescription: leaked developer skill\n---\nbody\n', 'utf8')
+  writeFileSync(join(repo, 'AGENTS.md'), 'BUG172_REPO_AGENTS_MARKER maintainer rules\n', 'utf8')
+  writeFileSync(join(desk, '.cabinet-desk'), '', 'utf8')
+  return { repo, desk }
+}
+
+/** Simulate `dsh plugin add` into a profile: the overlay's `!!js` roots resolve from here. */
+function installProfileClosure(home: string): void {
+  const resolveFromBundle = createRequire(pathToFileURL(join(BUNDLE_DIR, 'package.json')))
+  linkProfilePackage(home, 'dsh-smart-assistant', BUNDLE_DIR)
+  linkProfilePackage(home, '@deepseek-ai/dsh-home-paths', dirname(resolveFromBundle.resolve('@deepseek-ai/dsh-home-paths/package.json')))
+}
+
+describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)', () => {
+  it('disables exactly the coding rows, and every id still exists in the vendor plane', () => {
+    const disabled = overlayPatch()
+      .filter(patch => patch.disabled === true)
+      .map(patch => String(patch.id))
+      .sort()
+    // `cabinet-roster` is Web-only; everything else is a coding-agent tool row.
+    expect(disabled).toEqual([...CODING_ROWS, 'cabinet-roster'].sort())
+
+    const vendorIds = new Set<string>()
+    for (const file of VENDOR_PLANE_PATCHES) {
+      for (const patch of loadOverlayPatches('vendor', file)) {
+        if (typeof patch.id === 'string') vendorIds.add(patch.id)
+        for (const row of patch.insert ?? []) if (typeof row.id === 'string') vendorIds.add(row.id)
+      }
+    }
+    for (const id of CODING_ROWS) {
+      // A patch that targets a renamed row only WARNS and is skipped, so pin the id itself.
+      expect(vendorIds.has(id), `${id} is not a vendor row — a rename would silently leave it live`).toBe(true)
+    }
+    // The registry insert is what makes `cabinet-host` resolve `cabinet-general` in headless runs.
+    expect(overlayPatch().flatMap(patch => patch.insert ?? [])).toEqual([
+      {
+        id: 'agent-preset-registry',
+        name: '@deepseek-ai/dsh-agent-preset-registry',
+        config: { default: 'cabinet-general' },
+      },
+    ])
+  })
+
+  it('states the cabinet-general persona, instruction boundary and skill roots verbatim', () => {
+    const plugins = cabinetGeneralPlugins()
+    const row = (id: string): { id?: string; config?: unknown } | undefined => plugins.find(plugin => plugin.id === id)
+    const overlayRow = (id: string): { id?: string; config?: unknown } | undefined => overlayPatch().find(patch => patch.id === id)
+
+    // Persona: the headless template's "coding agent" text is replaced by the preset's prefix.
+    const persona = row('persona')?.config as { prefix?: string } | undefined
+    expect(typeof persona?.prefix).toBe('string')
+    expect((overlayRow('system-prompt')?.config as { personaPrefix?: string }).personaPrefix).toBe(persona?.prefix)
+
+    // Instruction boundary: `.cabinet-desk` stops the project-root walk before a repo ancestor.
+    const instructions = row('agent-instructions')?.config as { maxBytes?: number; projectRootMarkers?: string[] }
+    expect(instructions.projectRootMarkers).toContain('.cabinet-desk')
+    expect(overlayRow('agent-instructions')?.config).toEqual(instructions)
+
+    // Skill roots: default roots off (no repo skills, no `~/.agents/skills`), cabinet skills + the
+    // bundled advisor skills on. Deep equality also pins the `!!js` expressions.
+    const skills = row('skill-filesystem')?.config as { includeDefaultRoots?: boolean }
+    expect(skills.includeDefaultRoots).toBe(false)
+    expect(overlayRow('skill-filesystem')?.config).toEqual(skills)
+  })
+
+  it('a REAL headless-plane boot leaks no repo AGENTS.md, no developer skill and no coding persona', async () => {
+    const home = makeHome('bug172')
+    const savedAgentsHome = process.env.DSH_AGENTS_HOME
+    process.env.DSH_AGENTS_HOME = join(home, 'agents-home')
+    mkdirSync(join(home, 'agents-home'), { recursive: true })
+    installProfileClosure(home)
+    try {
+      // The leaked plane first: the same rows a `dev-task` run composes without the overlay.
+      const { ctx } = await bootPlaneAt(home, [], HEADLESS_PLANE)
+      const leaked = makeRepoWithDesk(home)
+      expect((await ctx.skills.list({ cwd: leaked.desk })).map(skill => skill.name)).toContain('dev-startup')
+      expect(await assembledPrompt(ctx, { sessionId: 'bug172-leak', cwd: leaked.desk })).toContain('coding agent')
+
+      // Same plane + the overlay = what `pnpm dsh --profile dev-task` composes.
+      const patchedHome = makeHome('bug172-overlay')
+      process.env.DSH_AGENTS_HOME = join(patchedHome, 'agents-home')
+      mkdirSync(join(patchedHome, 'agents-home'), { recursive: true })
+      installProfileClosure(patchedHome)
+      const { ctx: patchedCtx } = await bootPlaneAt(patchedHome, overlayPatch(), HEADLESS_PLANE)
+      const desk = makeRepoWithDesk(patchedHome).desk
+
+      const skillNames = (await patchedCtx.skills.list({ cwd: desk })).map(skill => skill.name)
+      expect(skillNames, 'developer skills must not leak through project/user roots').not.toContain('dev-startup')
+      expect(skillNames, 'the 13 cabinet advisor skills must be mounted').toContain('decision-routing')
+
+      const prompt = await assembledPrompt(patchedCtx, { sessionId: 'bug172-patched', cwd: desk })
+      expect(prompt).toContain('long-lived personal advisor')
+      expect(prompt).not.toContain('coding agent')
+
+      // A real turn: the repo `AGENTS.md` above the desk must never reach the model-facing context.
+      const replayDir = join(patchedHome, 'replay')
+      mkdirSync(replayDir, { recursive: true })
+      const replayFile = join(replayDir, 'session.v4.jsonl')
+      writeFileSync(replayFile, buildReplaySessionJsonl([textStreamChunks('ok')], { id: 'bug172-fixture' }), 'utf8')
+      const replay = installLlmReplay(patchedCtx, {
+        file: replayFile,
+        providers: [{
+          id: 'mock',
+          name: 'Mock',
+          models: [{ id: 'mock', name: 'Mock Model', contextWindow: 128_000 }],
+        }],
+      })
+      try {
+        const handle = await patchedCtx.agents.create({
+          sessionId: SessionId('bug172-turn'),
+          meta: { cwd: desk },
+          agentOptions: { provider: 'mock', model: 'mock' },
+        })
+        try {
+          handle.agent.followup(createUserMessage({
+            content: [{ type: 'text', text: 'ping' }],
+            source: { kind: 'user' },
+          }))
+          await handle.agent.whenIdle()
+          const instructions = handle.agent.session.snapshotEvents()
+            .filter(event => event.type === 'user/message' && (event.data.source as { kind?: string }).kind === 'agent-instructions')
+            .map(event => JSON.stringify(event.data))
+            .join('\n')
+          expect(instructions).not.toContain('BUG172_REPO_AGENTS_MARKER')
+        } finally {
+          await handle.dispose()
+        }
+      } finally {
+        replay.dispose()
+      }
+    } finally {
+      if (savedAgentsHome === undefined) Reflect.deleteProperty(process.env, 'DSH_AGENTS_HOME')
+      else process.env.DSH_AGENTS_HOME = savedAgentsHome
     }
   })
 })
