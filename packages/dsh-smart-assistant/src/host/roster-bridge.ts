@@ -806,20 +806,23 @@ export class CabinetRosterService extends Service {
         ])
         const hasDeliverables = this.hasLiveDeliverables(current, deliverableDirs)
         const inspected = hasDeliverables ? this.inspectDeliverables(deliverableDirs) : undefined
-        // BUG-159: a freshly opened matter with no deliverables is `active`, not «对话中»; only a
-        // record that already claimed a delivery may be re-derived downward.
+        // BUG-159: a freshly opened matter or a reply-only `pending_confirm` matter with no
+        // deliverables yet keeps its live status; only a record claiming `delivered` without live
+        // deliverables is re-derived downward.
         const derived = resolveDeliveredStatus(hasDeliverables, inspected?.state)
         const status = this.computeMatterStatus(
           current.matterId,
-          !hasDeliverables && current.status === 'active' ? 'active' : derived,
+          !hasDeliverables && (current.status === 'active' || current.status === 'pending_confirm')
+            ? current.status
+            : derived,
         )
         const conclusion = inspected?.primary !== undefined ? summarizeDeliverableConclusion(inspected.primary) : undefined
         const summary = this.matterSummaryCandidate(current, undefined, hasDeliverables, conclusion)
-        // BUG-159: an answer the principal just gave outranks the old draft still on disk. When the
-        // record was updated after the newest deliverable file, do not re-extract those items.
+        // BUG-159: an answer the principal just gave outranks the old draft still on disk; and when
+        // there are no deliverables on disk yet, reply-sourced pending items must never be wiped.
         const newestDeliverableAt = this.newestDeliverableMtime(deliverableDirs)
         const answeredSinceDelivery = newestDeliverableAt !== undefined && Date.parse(current.updatedAt) >= newestDeliverableAt
-        const pendingItems = answeredSinceDelivery
+        const pendingItems = !hasDeliverables || answeredSinceDelivery
           ? (current.pendingItems ?? [])
           : mergePendingItems(
               current.pendingItems,

@@ -21,7 +21,7 @@
 3. **四平面正交分工（Tests Enforce Journeys, Agents Verify Goals）**
    - **Plane 1 · 静态门禁、纯核单测与裸 ESM 契约**（`checks/verify/`、`tests/core/`、`tests/composition/`、`tests/checks/`）：PR 硬阻断门，0 LLM，秒级完成。
    - **Plane 2 · 零费真实 DSH 闭环回放、故障注入与真槽位组件层**（`tests/host/`、`tests/client/`）：用 `dsh-agent-loop-testkit` + `dsh-llm-replay`（须调用 `assertConsumed()`）+ `dsh-llm-mock-server` + `dsh-session-snapshot` + `dsh-client-test-runtime` + `dsh-remote-mock` 驱动真实 DSH 循环、三档 + `matter` + `ephemeral` Prompt/Tool 黄金快照（`<= 14,000` chars 预算）与槽位注册，PR / 发版必跑，0 LLM 成本。
-   - **Plane 3 · 冻结的确定性浏览器关键旅程**（`probes/cdp/`）：保留 `webui-preflight.mjs` 与 [`probes/cdp/webui-frozen-journeys.mjs`](../probes/cdp/webui-frozen-journeys.mjs)（`pnpm cdp:journeys`，基于回放 + 禁标题生成 + `port: 0` + 非压缩 JSONL 账本的 5 条确定性旅程，同验 UI DOM 与磁盘持久化；CI 阻塞门）；**严禁**把高成本、低一致率的在线 Browser Agent 或未校准 VLM 截屏自判接入 PR 阻断门。
+   - **Plane 3 · 冻结的确定性浏览器关键旅程**（`probes/cdp/`）：保留 `webui-preflight.mjs`、[`probes/cdp/webui-frozen-journeys.mjs`](../probes/cdp/webui-frozen-journeys.mjs)（`pnpm cdp:journeys`，基于回放 + 禁标题生成 + `port: 0` + 非压缩 JSONL 账本的 5 条确定性旅程，同验 UI DOM 与磁盘持久化；CI 阻塞门）与脏态隔离体检走查 `pnpm walk:dirty`（[`probes/cdp/webui-ux-walk.mjs`](../probes/cdp/webui-ux-walk.mjs) `--dirty-seed`，预埋逾期/作废承诺、不可信冲突、待确认专事与边界交付物并实测 UI↔落盘闭环）；**严禁**把高成本、低一致率的在线 Browser Agent 或未校准 VLM 截屏自判接入 PR 阻断门。
    - **Plane 4 · Opt-in 真模型行为评测**（[`checks/eval/`](../checks/eval/README.md)，`pnpm eval`；仅在修改 Prompt / 技能 / 预设 / 路由策略或升级底座模型时触发，不阻塞普通代码 PR）：声明式 6 簇 25 题错题集 + 4 组核心路由 1998 蜕变等价改写（`--metamorphic` + `MR0` 基线），基于 `dsh-sdk-client` + `dsh-session-snapshot` + `dsh-session-stats` + `diagnose-core` 规则核与克制离线校准评委诊断门禁（`REJECT_FALLBACK_HUMAN_OR_CODE`，绝不阻断 PR）。
 
 4. **生产 Agent 评测四条硬底盘（防尺子自身撒谎）**
@@ -32,7 +32,7 @@
 
 5. **减法先行、人工看 Trace 与探索冻结闭环**
    - **Error-Analysis-First**：评测题库从 `20–50` 条真实失败 Trace 冷启动（配合 `pnpm diagnose` 定期人工抽读与错因编码），不空想数百条合成题。
-   - **探索必经分诊再冻结**：人工或代理探索发现的异常必须经「可复现证据包 → 人工分诊 → 冻结为低层确定性单测 / 回放快照 / Eval 用例」漏斗入仓，绝不将高误报探索流直通 CI 门禁。
+   - **探索必经分诊再冻结（里程碑 SBTM 节奏）**：在阶段收口、大重构或发版前安排限时、非阻断的 SBTM 分面探索（安全/IFC、路由并发、核验/文件脑、实时 WebUI、脏态运维），发现的异常必须经「`BUG-NNN` 卡 + 可复现证据包 → 人工分诊 → 冻结为台阶 1–2 确定性单测 / 矩阵测试 / `walk:dirty` 绊线 / Eval 用例」漏斗入仓，绝不将高误报探索流直通 CI 门禁。
    - **换代拆脚手架（Stress-test & Strip）**：每逢底座模型大版本升级，对存量提示词约束与脚手架跑消融核验，删掉已被模型原生吸收的旧拐杖，防止规则腐化。
 
 ---
@@ -41,14 +41,15 @@
 
 | 目录 / 模式 | Lane | 台阶（§五） | 测什么 | 命令 |
 |---|---|---|---|---|
-| `tests/core/*.spec.ts` | `spec` | 2 | `cabinet-core` 零依赖纯核（安全边界 FS、混沌解析、名册/6 步轮转、文件脑/冲突冻结、Lite-IFC/离线算术、确定性核验与交付读取） | `pnpm test:spec` |
-| `tests/host/*.spec.ts` | `spec` | 2 · 3（部分）· 5 | Cordis 宿主与认证路由集成测试（双防线硬拒、冻结快照、工具按档挂载与卸载清理、`cabinet_ask` / `cabinet_open_matter`、6 步轮转、`/api/cabinet.*`、DSH 闭环回放与诊断核）；prompt / tool-schema / initial-context 金样 | `pnpm test:spec` |
-| `tests/client/*.spec.ts` | `spec` | 2 · 3 | 浏览器原生槽位组件（侧栏头像/悬停/轮转/事项语法、`Cabinet` 主面板、两阶段右栏 `SourceLinkedReader` 与 `MarkdownSafe`）；`SlotTestRuntime` 挂卸 HMR-safety | `pnpm test:spec` |
+| `tests/core/*.spec.ts` | `spec` | 2 | `cabinet-core` 零依赖纯核（安全边界 FS、混沌解析、名册/6 步轮转、文件脑/冲突冻结、Lite-IFC/离线算术、确定性核验、交付读取与中英高管对抗语料矩阵） | `pnpm test:spec` |
+| `tests/host/*.spec.ts` | `spec` | 2 · 3（部分）· 5 | Cordis 宿主与认证路由集成测试（双防线硬拒、全档位 schema 驱动安全工具矩阵、全 POST 路由不变量矩阵、冻结快照、工具按档挂载与卸载清理、`cabinet_ask` / `cabinet_open_matter`、6 步轮转、`/api/cabinet.*`、DSH 闭环回放与诊断核）；prompt / tool-schema / initial-context 金样 | `pnpm test:spec` |
+| `tests/client/*.spec.ts` | `spec` | 2 · 3 | 浏览器原生槽位组件（侧栏头像/悬停/轮转/事项语法、`Cabinet` 主面板、两阶段右栏 `SourceLinkedReader` 与 `MarkdownSafe` 对抗语料）；`SlotTestRuntime` 挂卸 HMR-safety | `pnpm test:spec` |
 | [`tests/host/scenario-transcript.spec.ts`](../tests/host/scenario-transcript.spec.ts) + [`tests/fixtures/scenarios/`](../tests/fixtures/scenarios/) | `spec` | 5 · 2 | **提交的多轮会话转录**：一条 cabinet 旅程的三份 `session[.N].v4.jsonl`（Lobby → Matter → sealed 子代理），同一文件既是 `dsh-llm-replay` 输入又是期望输出（归一化不动点，照 `vendor/dsh/snapshots/AGENTS.md`）；`DSH_SNAPSHOT=replay` 逐字节比对、`refresh` 写回；附磁盘与会话日志世界断言 | `pnpm test:spec` |
 | `tests/composition/*.spec.ts` | `spec` | 1 | 构建后 `lib/` 自闭性、根导出收敛、`Loader.unwrapExports` round-trip 导出守卫与 classic-script 校验 | `pnpm test` |
 | `tests/composition/*.e2e.mjs` | `e2e` | 1 · 4（产物面） | **裸 Node ESM**（无 `tsx`、无 Vitest alias）直接 `import()` `lib/index.js` / `lib/roster.js`、核验无 default export、全部 `@deepseek-ai/*` 运行时导出并挂卸真实 `Context` | `pnpm test:e2e` |
 | `tests/checks/*.test.mjs` | `checks` | 门禁负控 | V2 机械门禁负例（prove-it-red）、测试跑器防空跑与静音背压、冻结 CDP 旅程纯核、[`checks/eval/`](../checks/eval/README.md) 评分/配置/统计/蜕变与校准 Judge 负例单测 | `pnpm test:checks` |
 | `probes/cdp/webui-frozen-journeys.mjs` | `cdp`（Opt-in） | 4 · 5（浏览器面） | 真 `bin` + 真 profile + `--patch` 回放驱动的 5 条冻结 Web 旅程（多事项卡、右栏溯源、AmbientDock、Routine 与归档，前后端双核验） | `pnpm cdp:journeys` |
+| `probes/cdp/webui-ux-walk.mjs`（`--dirty-seed`） | `cdp`（Opt-in） | 4（浏览器脏态面） | 隔离临时 home 预埋逾期/作废承诺、不可信冲突、待拍板专事与边界交付物，走查全一级面并实测 UI↔落盘闭环与 DOM 绊线 | `pnpm walk:dirty` |
 | `tests/live/*.live.e2e.ts` | `live`（Opt-in，缺 Key 自跳） | 4·5（真模型面） | 真 `deepseek-official` provider 跑一条封密档顾问冒烟：真模型回话 + 磁盘会话日志可独立重读 + 计量非零 | `node checks/test/run.mjs --lane live` |
 | `checks/release/release-smoke.mjs` | 发版地板 | 4（子进程产物面） | `pnpm pack` → 干净 profile 真安装 → 证明 `cabinet-host` + `cabinet-roster` 经裸包名解析后 ACTIVE | `pnpm release-smoke` |
 | `checks/eval/run.mjs` | `eval`（Opt-in） | — | 25 题 behavioral suite + 1998 蜕变等价触发回归（`--mode replay\|noop\|live`、`--metamorphic`） | `pnpm eval` |
@@ -61,7 +62,7 @@
 |---|---|---|
 | `packages/cabinet-core/**` | `pnpm typecheck && pnpm build && pnpm test:spec` | 补对应边界/互补反例单测 |
 | `packages/dsh-smart-assistant/src/host/**` | `pnpm typecheck && pnpm build && pnpm test && pnpm verify` | 触及 Prompt/工具/路由/IFC 时补真实 DSH 闭环回放或黄金快照 |
-| `packages/dsh-smart-assistant/src/client/**` | `pnpm typecheck && pnpm build && pnpm test && pnpm verify` | 触及布局/路由/交互时补 `pnpm preflight` + `pnpm cdp:journeys`（同验 DOM 与落盘） |
+| `packages/dsh-smart-assistant/src/client/**` | `pnpm typecheck && pnpm build && pnpm test && pnpm verify` | 触及布局/路由/交互时补 `pnpm preflight` + `pnpm walk:dirty` 或 `pnpm cdp:journeys`（同验 DOM 与落盘） |
 | `cordis.patch.yml` / `presets/assistant/skills/**` / `seeds/**` | `pnpm verify` + Prompt/Tool 快照 + `pnpm eval -- --mode replay --metamorphic` | 改模型可见行为契约且具备可用 Key 时，补跑 `pnpm eval -- --mode live` 多轮验证（无 Key 如实记 `BLOCKED`） |
 | `checks/**` / `tools/**` / `probes/**` | `pnpm typecheck && pnpm test:checks && pnpm verify` | 新增门禁须在 `tests/checks/` 配负例红测 |
 | `docs/**` / `notes/**` | `pnpm verify` | 保持链接、路径与生命周期一致 |

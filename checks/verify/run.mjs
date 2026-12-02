@@ -36,6 +36,8 @@ import {
   functionPluginExportShapeProblems,
   sidebarPreservationProblems,
   presetIsolationProblems,
+  protocolConstantSyncProblems,
+  clientAntiPatternProblems,
   pinProblems,
   tagVersionProblems,
   dependencyPoseProblems,
@@ -103,7 +105,7 @@ function functionPluginEntryFiles() {
   return out
 }
 
-check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/JSONL writes; function plugin entries: named name/inject/apply, no export default)', () => [
+check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/JSONL writes; function plugin entries: named name/inject/apply, no export default; protocol constant sync & client anti-patterns)', () => [
   ...dshCrossVersionGuardrailProblems({
     sources: readFileObjs([
       ...walk(join(coreDir, 'src'), ['.ts']),
@@ -111,6 +113,13 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
     ]),
   }),
   ...functionPluginExportShapeProblems({ entries: readFileObjs(functionPluginEntryFiles()) }),
+  ...protocolConstantSyncProblems({
+    sourcesTsText: read(join(coreDir, 'src', 'roster', 'sources.ts')),
+    probeFiles: readFileObjs(walk(join(repoRoot, 'probes'), ['.mjs'])),
+  }),
+  ...clientAntiPatternProblems({
+    clientSources: readFileObjs(walk(join(packageDir, 'src', 'client'), ['.ts'])),
+  }),
 ])
 
 check('gate 03: native ui-sidebar is never disabled', () =>

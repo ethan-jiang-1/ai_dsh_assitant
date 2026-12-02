@@ -189,6 +189,7 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
   const handle = {
     evaluate,
     click,
+    send,
     setViewport,
     captureScreenshot: async () => {
       await send('Page.enable');

@@ -15,33 +15,69 @@
  *   - `scrollTop === 0` after switching a companion tab;
  *   - every rendered `dsha-*` class resolves to a rule in the installed stylesheets;
  *   - no visible text truncates a session id to a bare `session-`;
+ *   - no visible text leaks raw HTML metadata comments (`<!--` / `-->`, BUG-152);
+ *   - visible `.dsha-dock-pill.warn` / `.err` pills render with an opaque background (BUG-175);
  *   - the last card in a scrolled-out view is hit-testable (nothing floats on top of it);
  *   - no console error, uncaught exception or failed request appears while the step runs.
+ *
+ * Dirty-seed mode (`--dirty-seed`):
+ *   Spins up an isolated, throwaway `dsh web` home under `runtime/tmp/ux-walk-dirty/` seeded with
+ *   overdue/cancelled commitments, a chat-originated routine, an untrusted memory conflict, a
+ *   pending memory proposal, a `pending_confirm` matter with pending items, and a deliverable with
+ *   inequalities & JS `on*` identifiers — then runs interactive UI↔disk reconciliation tripwires
+ *   (BUG-151/152/153/169/170/171/174/175) before tearing down the service and scratch home.
  *
  * Usage:
  *   node probes/cdp/webui-ux-walk.mjs 'http://127.0.0.1:<port>/?token=<token>' \
  *     [--out <dir>] [--size <WxH>] [--settle <ms>] [--json]
+ *   node probes/cdp/webui-ux-walk.mjs --dirty-seed \
+ *     [--out <dir>] [--size <WxH>] [--settle <ms>] [--json] [--keep-tmp]
  *
- * The URL comes from `pnpm start`'s `URL:` handover line. Outputs land in
- * `<repo>/runtime/tmp/ux-walk/run-<unique>/` (screenshots + report.json) unless `--out` says
- * otherwise. Read-only: the probe never writes to the cabinet home, only clicks and captures.
+ * Outputs land in `<repo>/runtime/tmp/ux-walk/run-<unique>/` (screenshots + report.json) unless
+ * `--out` says otherwise. URL mode is strictly read-only; `--dirty-seed` mutates only its own
+ * throwaway scratch home under `runtime/tmp/`.
  */
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { launchCdpBrowser } from './cdp-driver.mjs'
+import { registerProbeTeardown, startProbeService, stopStaleProbeServices } from './probe-service.mjs'
+import {
+  DIRTY_SEED_IDS,
+  evaluateDockPillOpacity,
+  evaluateRawHtmlCommentLeak,
+  evaluateReaderFidelity,
+  prepareDirtyWalkHome,
+} from './ux-walk-dirty-seed.mjs'
 import { mkTmpDir } from '../../tools/dev/tmp.mjs'
 
+const __dirname = dirname(fileURLToPath(import.meta.url))
+const repoRoot = resolve(__dirname, '..', '..')
+
 const argv = process.argv.slice(2)
-if (argv.length === 0 || argv.includes('--help') || argv.includes('-h')) {
+const dirtySeed = argv.includes('--dirty-seed')
+const keepTmp = argv.includes('--keep-tmp')
+const printJson = argv.includes('--json')
+const flag = name => { const i = argv.indexOf(`--${name}`); return i === -1 ? undefined : argv[i + 1] }
+const valueFlags = new Set(['--out', '--size', '--settle'])
+let positionalUrl = undefined
+for (let i = 0; i < argv.length; i += 1) {
+  const token = argv[i]
+  if (valueFlags.has(token)) { i += 1; continue }
+  if (token.startsWith('--')) continue
+  positionalUrl = token
+  break
+}
+
+if ((!dirtySeed && positionalUrl === undefined) || argv.includes('--help') || argv.includes('-h')) {
   console.error("usage: node probes/cdp/webui-ux-walk.mjs '<url>' [--out <dir>] [--size <WxH>] [--settle <ms>] [--json]")
+  console.error('   or: node probes/cdp/webui-ux-walk.mjs --dirty-seed [--out <dir>] [--size <WxH>] [--settle <ms>] [--json] [--keep-tmp]')
   process.exit(2)
 }
-const url = argv[0]
-const flag = name => { const i = argv.indexOf(`--${name}`); return i === -1 ? undefined : argv[i + 1] }
-const outDir = flag('out') ?? mkTmpDir('ux-walk', 'run-')
+
+const outDir = flag('out') ?? mkTmpDir(dirtySeed ? 'ux-walk-dirty-out' : 'ux-walk', 'run-')
 const size = flag('size') ?? '1600x1000'
 const settleMs = Number(flag('settle') ?? '1200')
-const printJson = argv.includes('--json')
 mkdirSync(outDir, { recursive: true })
 
 const sleep = ms => new Promise(resolve => { setTimeout(resolve, ms) })
@@ -51,7 +87,7 @@ const steps = []
 const failures = []
 let shotIndex = 0
 
-function record(step, check, detail) {
+function record(step, check) {
   step.checks.push({ name: check.name, ok: check.ok === true, detail: check })
   if (check.ok !== true) {
     failures.push(`${step.title}: ${check.name} — ${JSON.stringify(check).slice(0, 400)}`)
@@ -100,6 +136,19 @@ const truncationProbe = `(() => {
   let m
   while ((m = re.exec(text)) !== null && samples.length < 3) samples.push(text.slice(Math.max(0, m.index - 24), m.index + 32).replace(/\\n/g, ' '))
   return { ok: samples.length === 0, samples }
+})()`
+
+const visibleTextProbe = `(() => document.body.innerText || '')()`
+
+const dockPillsProbe = `(() => {
+  const visible = ${VISIBLE}
+  return [...document.querySelectorAll('.dsha-dock-pill')]
+    .filter(visible)
+    .map(el => ({
+      testId: el.getAttribute('data-testid') || '',
+      className: String(el.className || ''),
+      backgroundColor: getComputedStyle(el).backgroundColor || '',
+    }))
 })()`
 
 const occlusionProbe = selector => `(() => {
@@ -207,12 +256,56 @@ const clickTestIdPrefix = prefix => `(() => {
   const visible = ${VISIBLE}
   const el = [...document.querySelectorAll('[data-testid^=' + ${JSON.stringify(JSON.stringify(prefix))} + ']')].find(visible)
   if (el === undefined) return { ok: false }
-  el.click()
+  const target = el.querySelector('button.dsha-file-hit') ?? el
+  target.click()
   return { ok: true, testId: el.getAttribute('data-testid') }
+})()`
+
+const clickExactTestId = testId => `(() => {
+  const visible = ${VISIBLE}
+  const el = [...document.querySelectorAll('[data-testid=' + ${JSON.stringify(JSON.stringify(testId))} + ']')].find(visible)
+  if (el === undefined) return { ok: false, testId: ${JSON.stringify(testId)} }
+  const target = el.querySelector('button.dsha-file-hit') ?? el
+  target.click()
+  return { ok: true, testId: ${JSON.stringify(testId)} }
 })()`
 
 const NAV = '[class*="panelRow"]'
 const TAB = '[role="tab"], button'
+
+/* ---------- optional self-hosted dirty-seed lifecycle ---------- */
+
+let probeHome = undefined
+let seeded = undefined
+let serviceHandle = undefined
+let teardownService = undefined
+let browser = undefined
+let url = positionalUrl
+
+if (dirtySeed) {
+  probeHome = mkTmpDir('ux-walk-dirty', 'home-')
+  const prep = prepareDirtyWalkHome({ repoRoot, probeHome })
+  if (!prep.ok) {
+    console.error(`walk (--dirty-seed): blocked — ${prep.blockedReason}`)
+    if (!keepTmp) rmSync(probeHome, { recursive: true, force: true })
+    process.exit(2)
+  }
+  seeded = prep.seeded
+  stopStaleProbeServices(probeHome)
+  serviceHandle = await startProbeService({
+    repoRoot,
+    home: probeHome,
+    pidName: '.cabinet-probe-service.pid',
+    ...(prep.patchPath !== undefined ? { patch: prep.patchPath } : {}),
+  })
+  teardownService = registerProbeTeardown({
+    service: serviceHandle.service,
+    pidFile: serviceHandle.pidFile,
+    getBrowser: () => browser,
+    keepService: false,
+  })
+  url = serviceHandle.url
+}
 
 async function newStep(title, { optional = false } = {}) {
   const step = { title, optional, checks: [], screenshots: [], pageErrors: [] }
@@ -234,7 +327,20 @@ async function shot(step, slug) {
 async function check(step, name, expression) {
   const value = await browser.evaluate(expression)
   const result = value !== null && typeof value === 'object' ? value : { ok: false, value }
-  record(step, { name, ...result }, result)
+  record(step, { name, ...result })
+}
+
+async function checkNoHtmlCommentLeak(step) {
+  const text = await browser.evaluate(visibleTextProbe)
+  const evaluated = evaluateRawHtmlCommentLeak(typeof text === 'string' ? text : '')
+  record(step, { name: 'no-raw-html-comments', ...evaluated })
+}
+
+async function checkDockPillOpacity(step, { requireWarnPill = false } = {}) {
+  const pills = await browser.evaluate(dockPillsProbe)
+  const evaluated = evaluateDockPillOpacity(Array.isArray(pills) ? pills : [])
+  const ok = evaluated.ok && (!requireWarnPill || evaluated.checked >= 1)
+  record(step, { name: 'no-translucent-dock-warn-pill', ...evaluated, requireWarnPill, ok })
 }
 
 async function clickAndWait(target) {
@@ -268,9 +374,10 @@ function closeStep(step) {
 
 /* ---------- the walk ---------- */
 
-const browser = await launchCdpBrowser({ url, windowSize: size.replace('x', ',') })
 let fatal = undefined
 try {
+  if (typeof url !== 'string' || url === '') throw new Error('missing walk target URL')
+  browser = await launchCdpBrowser({ url, windowSize: size.replace('x', ',') })
   // Boot: the app is interactive when the sidebar nav rows exist.
   for (let i = 0; i < 60; i += 1) {
     const rows = await browser.evaluate(`document.querySelectorAll('[class*="panelRow"]').length`)
@@ -279,9 +386,72 @@ try {
   }
   await sleep(settleMs)
 
+  // Dismiss DSH's one-time first-run preview notice modal ("预览版说明" -> "继续") if shown on a
+  // fresh Chrome profile, otherwise its full-viewport mask blocks hit-tests and modal checks.
+  const dismissedPreview = await browser.evaluate(`(() => {
+    const btns = [...document.querySelectorAll('button')]
+    const cont = btns.find(b => {
+      const txt = (b.textContent ?? '').trim()
+      return (txt === '继续' || txt === 'Continue') && b.closest('[role="dialog"], dialog, [aria-modal="true"]') !== null
+    }) ?? btns.find(b => {
+      const txt = (b.textContent ?? '').trim()
+      return txt === '继续' && (document.body?.innerText ?? '').includes('预览版说明')
+    })
+    if (cont) { cont.click(); return true }
+    return false
+  })()`)
+  if (dismissedPreview === true) await sleep(500)
+
+  const primaryNavName = await browser.evaluate(`(async () => {
+    try {
+      const state = await fetch('/api/cabinet.state').then(r => r.json())
+      const primary = (state.manifest?.seats ?? []).find(seat => seat.primary === true)
+      return typeof primary?.displayName === 'string' && primary.displayName.trim() !== '' ? primary.displayName.trim() : '私人主理人'
+    } catch { return '私人主理人' }
+  })()`)
+
+  // In --dirty-seed mode with keyless replay, send one instant turn if the primary session is still
+  // blank so DSH activates the `conversation.view` companion tabs (`进展与成果` / `TA 记得的`).
+  if (dirtySeed) {
+    const hasProgressTab = await browser.evaluate(`(() => [...document.querySelectorAll('[role="tab"], button')].some(el => (el.textContent || '').trim() === '进展与成果'))()`)
+    if (hasProgressTab !== true) {
+      const composerSel = '[data-composer-input][contenteditable="true"], [contenteditable="true"]'
+      const rect = await browser.evaluate(`(() => {
+        const el = document.querySelector(${JSON.stringify(composerSel)})
+        if (!(el instanceof HTMLElement)) return null
+        const r = el.getBoundingClientRect()
+        return { x: Math.round(r.left + Math.max(8, r.width / 2)), y: Math.round(r.top + Math.max(8, r.height / 2)) }
+      })()`)
+      if (rect !== null && typeof rect === 'object' && typeof rect.x === 'number') {
+        await browser.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: rect.x, y: rect.y, button: 'left', clickCount: 1 })
+        await browser.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: rect.x, y: rect.y, button: 'left', clickCount: 1 })
+        await sleep(150)
+        await browser.send('Input.insertText', { text: '汇报当前待办' })
+        await sleep(300)
+        const clickedSend = await browser.evaluate(`(() => {
+          const btn = document.querySelector('button[aria-label="发送消息"], button[aria-label="Send message"], button[aria-label="排队发送"], button[aria-label="Send"]')
+          if (btn instanceof HTMLButtonElement && !btn.disabled) { btn.click(); return true }
+          return false
+        })()`)
+        if (clickedSend !== true) {
+          await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', text: '\r', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 })
+          await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', text: '\r', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 })
+        }
+        for (let i = 0; i < 40; i += 1) {
+          const ready = await browser.evaluate(`(() => [...document.querySelectorAll('[role="tab"], button')].some(el => (el.textContent || '').trim() === '进展与成果'))()`)
+          if (ready === true) break
+          await sleep(300)
+        }
+        await sleep(settleMs)
+      }
+    }
+  }
+
   const lobby = await newStep('lobby · 首屏与工作区')
   await check(lobby, 'dsha-classes-defined', classesProbe)
   await check(lobby, 'session-id-not-truncated', truncationProbe)
+  await checkNoHtmlCommentLeak(lobby)
+  await checkDockPillOpacity(lobby, { requireWarnPill: dirtySeed })
   // BUG-128: the rail entry and the pinned session row are the same thread — one name.
   await check(lobby, 'nav-entry-names-primary', `(async () => {
     const state = await fetch('/api/cabinet.state').then(r => r.json())
@@ -305,12 +475,36 @@ try {
     const afterDeep = stateOf()
     quick.click(); await wait(1200)
     const afterQuick = stateOf()
-    // The invariant is "the two controls never disagree": either the native row moved, or the
-    // toggle followed it (a not-yet-activated session cannot change the native tier).
     const deepOk = /High/i.test(afterDeep.label || '') || (afterDeep.toggle === 'quick' && /Low/i.test(afterDeep.label || ''))
     const quickOk = /Low/i.test(afterQuick.label || '') && afterQuick.toggle === 'quick'
     return { ok: deepOk && quickOk, afterDeep, afterQuick }
   })()`)
+  if (dirtySeed && seeded !== undefined) {
+    // BUG-169: clicking Accept on an untrusted conflict in AmbientDock must block & warn, never overwrite USER.md.
+    const clickedConflict = await clickAndWait(clickExactTestId('dsha-dock-conflict-accept'))
+    const errText = await browser.evaluate(`document.querySelector('[data-testid="dsha-dock-error"]')?.textContent || ''`)
+    const userAfterConflict = readFileSync(seeded.userMdPath, 'utf8')
+    record(lobby, {
+      name: 'untrusted-conflict-blocked-in-dock',
+      ok: clickedConflict?.ok === true
+        && typeof errText === 'string' && errText.trim().length > 0
+        && !userAfterConflict.includes(DIRTY_SEED_IDS.untrustedProposedClaim),
+      clickedConflict,
+      errText: String(errText).slice(0, 120),
+      userOverwritten: userAfterConflict.includes(DIRTY_SEED_IDS.untrustedProposedClaim),
+    })
+    await clickAndWait(clickExactTestId('dsha-dock-error-close'))
+
+    // BUG-171: 1-click proposal confirm in AmbientDock writes USER.md on disk (and must reflect in「TA 记得的」).
+    const clickedConfirm = await clickAndWait(clickExactTestId('dsha-dock-mem-confirm'))
+    const userAfterConfirm = readFileSync(seeded.userMdPath, 'utf8')
+    record(lobby, {
+      name: 'proposal-confirm-writes-disk',
+      ok: clickedConfirm?.ok === true && userAfterConfirm.includes(DIRTY_SEED_IDS.proposalBullet),
+      clickedConfirm,
+      diskContainsBullet: userAfterConfirm.includes(DIRTY_SEED_IDS.proposalBullet),
+    })
+  }
   await shot(lobby, 'lobby')
   closeStep(lobby)
 
@@ -319,6 +513,24 @@ try {
   await check(progress, 'tab-opens-at-top', scrollAncestor('[data-testid^="dsha-view-"]'))
   await check(progress, 'dsha-classes-defined', classesProbe)
   await check(progress, 'no-truncated-session-id', truncationProbe)
+  await checkNoHtmlCommentLeak(progress)
+  if (dirtySeed) {
+    // BUG-174: controlled pending-item input on the Progress Board must echo keystrokes across React re-renders.
+    await check(progress, 'board-pending-input-echoes-keystrokes', `(async () => {
+      const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+      const selector = '[data-testid="dsha-board-matter-${DIRTY_SEED_IDS.matterId}"] [data-testid^="dsha-board-pending-input-"]'
+      const input = document.querySelector(selector)
+      if (!(input instanceof HTMLInputElement)) return { ok: false, reason: 'pending input missing', selector }
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      if (typeof setter !== 'function') return { ok: false, reason: 'native value setter missing' }
+      const want = ${JSON.stringify(DIRTY_SEED_IDS.pendingInputText)}
+      input.focus()
+      setter.call(input, want)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await wait(200)
+      return { ok: input.value === want, testId: input.getAttribute('data-testid'), want, actual: input.value }
+    })()`)
+  }
   await shot(progress, 'lobby-progress')
   closeStep(progress)
 
@@ -329,6 +541,22 @@ try {
   await check(memoryTab, 'last-card-not-occluded', occlusionProbe('[data-testid^="dsha-view-"]'))
   await check(memoryTab, 'composer-clearance', composerClearanceProbe('[data-testid^="dsha-view-"]'))
   await check(memoryTab, 'no-truncated-session-id', truncationProbe)
+  await checkNoHtmlCommentLeak(memoryTab)
+  if (dirtySeed) {
+    const viewText = await browser.evaluate(`document.querySelector('[data-testid^="dsha-view-"]')?.innerText || ''`)
+    const textStr = typeof viewText === 'string' ? viewText : ''
+    // BUG-171: confirmed proposal from AmbientDock must appear in「TA 记得的」immediately without page reload.
+    record(memoryTab, {
+      name: 'proposal-confirmed-reflected-in-memory-tab',
+      ok: textStr.includes(DIRTY_SEED_IDS.proposalBullet),
+      bullet: DIRTY_SEED_IDS.proposalBullet,
+    })
+    // BUG-152: cancelled commitments must stay hidden in「TA 记得的」.
+    record(memoryTab, {
+      name: 'cancelled-commitment-hidden',
+      ok: !textStr.includes('已作废的旧供应商比价'),
+    })
+  }
   await shot(memoryTab, 'lobby-memory-tab')
   closeStep(memoryTab)
 
@@ -336,14 +564,96 @@ try {
   await clickAndWait(clickText('记忆与成果', NAV, false))
   await check(memoryPanel, 'dsha-classes-defined', classesProbe)
   await check(memoryPanel, 'no-truncated-session-id', truncationProbe)
+  await checkNoHtmlCommentLeak(memoryPanel)
   await check(memoryPanel, 'last-card-not-occluded', occlusionProbe('[data-testid="dsha-memory-hub-panel"]'))
   await check(memoryPanel, 'composer-clearance', composerClearanceProbe('[data-testid="dsha-memory-hub-panel"]'))
+  if (dirtySeed && seeded !== undefined) {
+    // BUG-151: overdue commitment restate closes inline editor, persists to disk, and 1-click Undo reverts disk.
+    const restateRes = await browser.evaluate(`(async () => {
+      const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+      const btn = document.querySelector('[data-testid="dsha-overdue-restate-${DIRTY_SEED_IDS.overdueCommitId}"]')
+      if (!(btn instanceof HTMLElement)) return { ok: false, reason: 'restate button missing' }
+      btn.click()
+      await wait(250)
+      const card = document.querySelector('[data-testid="dsha-overdue-${DIRTY_SEED_IDS.overdueCommitId}"]')
+      const ta = card?.querySelector('textarea')
+      if (!(ta instanceof HTMLTextAreaElement)) return { ok: false, reason: 'inline editor textarea did not open' }
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
+      const nextText = ${JSON.stringify(DIRTY_SEED_IDS.overdueCommitRestated)}
+      ta.focus()
+      setter?.call(ta, nextText)
+      ta.dispatchEvent(new Event('input', { bubbles: true }))
+      await wait(150)
+      ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }))
+      await wait(900)
+      const stillOpen = card?.querySelector('textarea') !== null
+      return { ok: !stillOpen, stillOpen }
+    })()`)
+    const commitmentsAfterRestate = readFileSync(seeded.commitmentsPath, 'utf8')
+    const restatedOnDisk = commitmentsAfterRestate.includes(DIRTY_SEED_IDS.overdueCommitRestated)
+    const undoClick = await browser.evaluate(`(async () => {
+      const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+      const btn = [...document.querySelectorAll('button')].find(el => /^(撤销|Undo)$/i.test((el.textContent || '').trim()))
+      if (btn === undefined) return { found: false }
+      btn.click()
+      await wait(900)
+      return { found: true }
+    })()`)
+    const commitmentsAfterUndo = readFileSync(seeded.commitmentsPath, 'utf8')
+    const undoRevertedOnDisk = undoClick?.found === true
+      ? commitmentsAfterUndo.includes(DIRTY_SEED_IDS.overdueCommitOriginal) && !commitmentsAfterUndo.includes(DIRTY_SEED_IDS.overdueCommitRestated)
+      : true
+    record(memoryPanel, {
+      name: 'overdue-restate-and-undo-disk-roundtrip',
+      ok: restateRes?.ok === true && restatedOnDisk && undoRevertedOnDisk,
+      restateRes,
+      restatedOnDisk,
+      undoFound: undoClick?.found === true,
+      undoRevertedOnDisk,
+    })
+
+    // BUG-169: untrusted conflict Accept in Memory Hub must open NRiskConfirm dialog and NOT silently write USER.md.
+    const riskRes = await browser.evaluate(`(async () => {
+      const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+      const acceptBtn = document.querySelector('[data-testid="dsha-memhub-conflict-accept-${DIRTY_SEED_IDS.untrustedConflictId}"]')
+      if (!(acceptBtn instanceof HTMLElement)) return { ok: false, reason: 'conflict accept button missing' }
+      acceptBtn.click()
+      await wait(300)
+      const dialog = document.querySelector('[role="dialog"]')
+      const dialogVisible = dialog !== null
+      const cancelBtn = dialog ? [...dialog.querySelectorAll('button')].find(b => /取消|Cancel/i.test(b.textContent || '')) : undefined
+      cancelBtn?.click()
+      await wait(250)
+      return { ok: dialogVisible, dialogVisible, closed: document.querySelector('[role="dialog"]') === null }
+    })()`)
+    const userAfterMemhubClick = readFileSync(seeded.userMdPath, 'utf8')
+    record(memoryPanel, {
+      name: 'untrusted-conflict-opens-risk-dialog',
+      ok: riskRes?.ok === true && !userAfterMemhubClick.includes(DIRTY_SEED_IDS.untrustedProposedClaim),
+      riskRes,
+      userOverwritten: userAfterMemhubClick.includes(DIRTY_SEED_IDS.untrustedProposedClaim),
+    })
+  }
   await shot(memoryPanel, 'panel-memory')
   closeStep(memoryPanel)
 
-  const routines = await newStep('左栏 · 常规流程')
-  await clickAndWait(clickText('常规流程', NAV, false))
+  const routines = await newStep('左栏 · 流程规则')
+  const openedRoutines = await clickAndWait(clickText('流程规则', NAV, false))
+  if (openedRoutines?.ok !== true) await clickAndWait(clickText('常规流程', NAV, false))
   await check(routines, 'dsha-classes-defined', classesProbe)
+  await check(routines, 'no-truncated-session-id', truncationProbe)
+  await checkNoHtmlCommentLeak(routines)
+  if (dirtySeed) {
+    const routineText = await browser.evaluate(visibleTextProbe)
+    const str = typeof routineText === 'string' ? routineText : ''
+    // BUG-153: chat-originated routine displays real session suffix `99887766`, never bare `session-`.
+    record(routines, {
+      name: 'routine-source-session-readable',
+      ok: str.includes('周一晨会进展汇编') && str.includes('99887766'),
+      hasTitle: str.includes('周一晨会进展汇编'),
+      hasSuffix: str.includes('99887766'),
+    })
+  }
   await shot(routines, 'panel-routines')
   closeStep(routines)
 
@@ -356,6 +666,7 @@ try {
   const cabinet = await newStep('左栏 · 我的幕僚')
   await clickAndWait(clickText('我的幕僚', NAV, false))
   await check(cabinet, 'dsha-classes-defined', classesProbe)
+  await checkNoHtmlCommentLeak(cabinet)
   await shot(cabinet, 'panel-cabinet')
   closeStep(cabinet)
 
@@ -378,27 +689,44 @@ try {
 
   // Matter view: reachable only when the home has at least one active matter.
   const matter = await newStep('专事 · 进展与成果与交接轨', { optional: true })
-  await clickAndWait(clickText('私人助理', NAV, false))
+  const backPrimary = await clickAndWait(clickText(String(primaryNavName || '私人主理人'), NAV, false))
+  if (backPrimary?.ok !== true) await clickAndWait(clickText('私人助理', NAV, false))
   await clickAndWait(clickText('进展与成果', TAB, true))
-  const openedMatter = await clickAndWait(clickTestIdPrefix('dsha-board-open-'))
+  const openedMatter = dirtySeed
+    ? { ok: false, note: 'dirty-seed verifies board & deliverable directly on active Lobby session' }
+    : await clickAndWait(clickTestIdPrefix('dsha-board-open-'))
   if (openedMatter !== null && typeof openedMatter === 'object' && openedMatter.ok === true) {
     await clickAndWait(clickText('进展与成果', TAB, true))
     await check(matter, 'tab-opens-at-top', scrollAncestor('[data-testid^="dsha-view-"]'))
     await check(matter, 'no-raw-markdown-in-rail', `(() => {
       const text = document.body.innerText || ''
-      const raw = [/\\|\\s*---\\s*\\|/.test(text), /\\]\\(deliverabl/.test(text), /\\|\\s*---\\s*\\|/.test(text)]
+      const raw = [/\\|\\s*---\\s*\\|/.test(text), /\\]\\(deliverabl/.test(text)]
       return { ok: !raw.some(Boolean), samples: text.split('\\n').filter(l => /\\|\\s*---\\s*\\||\\]\\(deliverabl/.test(l)).slice(0, 3) }
     })()`)
     await check(matter, 'last-card-not-occluded', occlusionProbe('[data-testid^="dsha-view-"]'))
     await check(matter, 'composer-clearance', composerClearanceProbe('[data-testid^="dsha-view-"]'))
+    await checkNoHtmlCommentLeak(matter)
     await shot(matter, 'matter-progress')
   }
   closeStep(matter)
 
-  const reader = await newStep('右栏 · 溯源阅读器', { optional: true })
-  const openedReader = await clickAndWait(clickTestIdPrefix('dsha-view-deliv-'))
+  const reader = await newStep('右栏 · 溯源阅读器', { optional: !dirtySeed })
+  let openedReader = dirtySeed
+    ? await clickAndWait(clickExactTestId(`dsha-board-deliv-${DIRTY_SEED_IDS.matterId}-${DIRTY_SEED_IDS.deliverableDir}`))
+    : await clickAndWait(clickTestIdPrefix('dsha-view-deliv-'))
+  if (dirtySeed && (openedReader === null || typeof openedReader !== 'object' || openedReader.ok !== true)) {
+    await clickAndWait(clickText('记忆与成果', NAV, false))
+    openedReader = await clickAndWait(clickExactTestId(`dsha-memhub-deliv-${DIRTY_SEED_IDS.deliverableDir}`))
+  }
   if (openedReader !== null && typeof openedReader === 'object' && openedReader.ok === true) {
+    // Poll briefly for async deliverable fetch + SourceLinkedReader mount.
+    for (let i = 0; i < 20; i += 1) {
+      const ready = await browser.evaluate(`(document.querySelector('.dsha-reader')?.innerText || '').includes('0 < margin')`)
+      if (ready === true) break
+      await sleep(250)
+    }
     await check(reader, 'dsha-classes-defined', classesProbe)
+    await checkNoHtmlCommentLeak(reader)
     await check(reader, 'deliverable-titles-not-clipped', `(() => {
       const grid = document.querySelector('.dsha-file-grid')
       if (grid === null) return { ok: true, note: 'no deliverable grid on this screen' }
@@ -408,17 +736,29 @@ try {
         .map(el => (el.textContent || '').slice(0, 40))
       return { ok: clipped.length === 0 && cols >= 1, cols, width: Math.round(grid.getBoundingClientRect().width), clipped: clipped.slice(0, 4) }
     })()`)
+    if (dirtySeed) {
+      const readerText = await browser.evaluate(`document.querySelector('.dsha-reader')?.innerText || ''`)
+      const fidelity = evaluateReaderFidelity(typeof readerText === 'string' ? readerText : '')
+      record(reader, { name: 'reader-markdown-fidelity', ...fidelity })
+    }
     await shot(reader, 'right-reader')
+  } else if (dirtySeed) {
+    record(reader, { name: 'seeded-deliverable-opened-in-reader', ok: false, openedReader })
   }
   closeStep(reader)
 } catch (error) {
   fatal = String(error?.stack ?? error)
 } finally {
-  await browser.settle()
+  if (browser !== undefined) await browser.settle()
+  if (teardownService !== undefined) teardownService()
+  if (probeHome !== undefined && !keepTmp) {
+    try { rmSync(probeHome, { recursive: true, force: true, maxRetries: 3 }) } catch { /* best-effort scratch cleanup */ }
+  }
 }
 
 const report = {
   probe: 'webui-ux-walk',
+  mode: dirtySeed ? 'dirty-seed' : 'url',
   url,
   windowSize: size,
   finishedAt: new Date().toISOString(),

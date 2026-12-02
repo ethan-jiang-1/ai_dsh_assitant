@@ -66,9 +66,10 @@ function numberVariants(value: number): readonly string[] {
 export function documentPrintsNumber(text: string, value: number): boolean {
   if (!Number.isFinite(value)) return false
   for (const variant of numberVariants(value)) {
-    // `1,234.00` still prints 1234: only a fractional part carrying a non-zero digit makes the
-    // token a different number.
-    const pattern = new RegExp(`(?<![\\d.,])${escapeRegExp(variant)}(?![\\d]|\\.\\d*[1-9])`, 'u')
+    // `1,234.00` still prints 1234 and `12.50` still prints 12.5: only a non-zero trailing digit
+    // makes the token a different number.
+    const suffix = /\.\d+$/u.test(variant) ? '0*(?![\\d])' : '(?![\\d]|\\.\\d*[1-9])'
+    const pattern = new RegExp(`(?<![\\d.,])${escapeRegExp(variant)}${suffix}`, 'u')
     if (pattern.test(text)) return true
   }
   return false

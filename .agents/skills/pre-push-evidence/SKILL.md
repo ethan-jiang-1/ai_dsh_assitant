@@ -35,8 +35,17 @@ harness commands. This skill selects this repo's commands.
 - **Browser rendering is not proven by unit tests alone.** `tests/client/*.spec.ts` exercises the
   slot registrations, Cabinet panel, and `SourceLinkedReader` in Vitest, which is fast and repeatable
   but does not render the live DSH bundle. When changing browser layout, routes, or client slots,
-  also run `pnpm start` (`webui-preflight.mjs`) and, for visual/DOM checks, `pnpm shots`
-  (`probes/cdp/webui-shots.mjs`) or a focused CDP probe using `probes/cdp/cdp-driver.mjs`.
+  also run `pnpm start` (`webui-preflight.mjs`) plus `pnpm walk:dirty` (isolated dirty-state CDP
+  walk checking UI↔disk reconciliation, opaque dock banners, raw `<!--` leaks, and Reader fidelity)
+  or `pnpm cdp:journeys` / `pnpm shots`.
+- **Sweep sibling surfaces before closing a fix.** When fixing a bug in a UI control, security
+  guard, parser, or protocol constant, `git grep` all sibling surfaces that implement the same
+  pattern (e.g. AmbientDock / MemoryHub / CabinetPanel / SessionViews; every tool parameter shape
+  across all three presets; every `probes/` constant mirror) and verify them in the same slice.
+- **Keep branches exhaustive — never silently skip failures.** Handle every variant of `ReadResult`
+  (`ok` / `missing` / `corrupt` / `io-error`), return an explicit `4xx`/`5xx` early when a guard or
+  precondition fails (avoid `if (ok) write()` without an error return), and verify failed or
+  illegal-transition writes leave disk untouched (`Mb == 0`).
 - **Build before trusting `lib/`-consuming tests.** Composition tests, `pnpm start`, and
   `pnpm release-smoke` read `packages/dsh-smart-assistant/lib/`; without `pnpm build` they test
   yesterday's artifact and can go green anyway.

@@ -8,6 +8,8 @@ export {
   functionPluginExportShapeProblems,
   sidebarPreservationProblems,
   presetIsolationProblems,
+  protocolConstantSyncProblems,
+  clientAntiPatternProblems,
 } from '../gates/architecture-boundary.mjs'
 export {
   pinProblems,

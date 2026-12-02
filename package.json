@@ -40,6 +40,7 @@
     "preflight": "node probes/cdp/webui-preflight.mjs",
     "shots": "node probes/cdp/webui-shots.mjs",
     "walk": "node probes/cdp/webui-ux-walk.mjs",
+    "walk:dirty": "node probes/cdp/webui-ux-walk.mjs --dirty-seed",
     "cdp:journeys": "node probes/cdp/webui-frozen-journeys.mjs",
     "eval": "node checks/eval/run.mjs",
     "diagnose": "node probes/diagnose/diagnose-probe.mjs",

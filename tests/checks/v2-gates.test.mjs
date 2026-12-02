@@ -11,6 +11,8 @@ import {
   functionPluginExportShapeProblems,
   sidebarPreservationProblems,
   presetIsolationProblems,
+  protocolConstantSyncProblems,
+  clientAntiPatternProblems,
   pinProblems,
   tagVersionProblems,
   dependencyPoseProblems,
@@ -560,5 +562,33 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     expect(problems.some(p => p.includes('the archive path is archived/{class}/'))).toBe(true)
     expect(problems.some(p => p.includes('sealed content hash changed'))).toBe(true)
     expect(problems.some(p => p.includes('sealed artifact is missing'))).toBe(true)
+  })
+
+  it('Gate 2 extensions catch protocol-constant drift (BUG-162) and client XSS / session-.slice(0,8) anti-patterns (BUG-127/153)', () => {
+    const sourcesTs = `export const DISPATCH_RESULT_SOURCE_KIND = '派单回传' as const\n`
+    expect(protocolConstantSyncProblems({
+      sourcesTsText: sourcesTs,
+      probeFiles: [{ path: 'probes/diagnose/diagnose-core.mjs', text: `const DISPATCH_RESULT_SOURCE_KINDS = new Set(['派单回传', 'cabinet-dispatch-result'])\n` }],
+    })).toEqual([])
+
+    const drifted = protocolConstantSyncProblems({
+      sourcesTsText: sourcesTs,
+      probeFiles: [{ path: 'probes/diagnose/diagnose-core.mjs', text: `if (kind === 'cabinet-dispatch-result') {}\n` }],
+    })
+    expect(drifted.some(p => p.includes("canonical '派单回传'"))).toBe(true)
+
+    expect(clientAntiPatternProblems({
+      clientSources: [{ path: 'packages/dsh-smart-assistant/src/client/ok.ts', text: `const label = readableSessionRef(state, r.sourceSessionId)\n` }],
+    })).toEqual([])
+
+    const clientBad = clientAntiPatternProblems({
+      clientSources: [
+        { path: 'packages/dsh-smart-assistant/src/client/bad-slice.ts', text: `const s = r.sourceSessionId.slice(0, 8)\n` },
+        { path: 'packages/dsh-smart-assistant/src/client/bad-xss.ts', text: `el.innerHTML = raw; const x = { dangerouslySetInnerHTML: { __html: raw } }\n` },
+      ],
+    })
+    expect(clientBad.some(p => p.includes('literal "session-"'))).toBe(true)
+    expect(clientBad.some(p => p.includes('dangerouslySetInnerHTML'))).toBe(true)
+    expect(clientBad.some(p => p.includes('.innerHTML'))).toBe(true)
   })
 })

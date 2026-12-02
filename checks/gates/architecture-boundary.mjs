@@ -222,5 +222,57 @@ export function presetIsolationProblems({ patchText }) {
 
   return problems
 }
+
+/**
+ * Gate 2 (protocol single-source guard, BUG-162): standalone `.mjs` probes that mirror durable
+ * `MessageSourceMap` kind literals (such as `probes/diagnose/diagnose-core.mjs`) must include the
+ * live `DISPATCH_RESULT_SOURCE_KIND` value declared in `packages/cabinet-core/src/roster/sources.ts`.
+ * @param {{ sourcesTsText: string, probeFiles: Array<{ path: string, text: string }> }} input
+ * @returns {string[]}
+ */
+export function protocolConstantSyncProblems({ sourcesTsText, probeFiles }) {
+  const problems = []
+  const match = /export\s+const\s+DISPATCH_RESULT_SOURCE_KIND\s*=\s*['"]([^'"]+)['"]/.exec(stripCodeComments(sourcesTsText))
+  if (match === null) {
+    return ['packages/cabinet-core/src/roster/sources.ts: missing exported string literal DISPATCH_RESULT_SOURCE_KIND']
+  }
+  const canonicalKind = match[1]
+  for (const file of probeFiles) {
+    const code = stripCodeComments(file.text)
+    if (!/DISPATCH_RESULT_SOURCE_KINDS?|cabinet-dispatch-result/.test(code)) continue
+    if (!code.includes(`'${canonicalKind}'`) && !code.includes(`"${canonicalKind}"`)) {
+      problems.push(`${file.path}: mirrors dispatch-result source.kind without live canonical '${canonicalKind}' from packages/cabinet-core/src/roster/sources.ts (BUG-162)`)
+    }
+  }
+  return problems
+}
+
+/**
+ * Gate 2 (client anti-regression guard, BUG-127 / BUG-153 / XSS floor): browser client source must
+ * never introduce `dangerouslySetInnerHTML`, `.innerHTML =`, `document.write(`, or bare
+ * `.slice(0, 8)` on a `*sessionId` / `*SessionId` (every real DSH session ID starts with the 8-char
+ * prefix `session-`, so `.slice(0, 8)` strips 100% of the UUID).
+ * @param {{ clientSources: Array<{ path: string, text: string }> }} input
+ * @returns {string[]}
+ */
+export function clientAntiPatternProblems({ clientSources }) {
+  const problems = []
+  for (const file of clientSources) {
+    const code = stripCodeComments(file.text)
+    if (/\bdangerouslySetInnerHTML\b/.test(code)) {
+      problems.push(`${file.path}: forbids dangerouslySetInnerHTML in client slots — render via React text nodes / MarkdownSafe`)
+    }
+    if (/\.innerHTML\s*=/.test(code)) {
+      problems.push(`${file.path}: forbids .innerHTML assignment in client slots — render via React elements`)
+    }
+    if (/\bdocument\.write\s*\(/.test(code)) {
+      problems.push(`${file.path}: forbids document.write() in client slots`)
+    }
+    if (/\b[A-Za-z0-9_$]*[sS]essionId[?!]?\s*\.\s*slice\s*\(\s*0\s*,\s*8\s*\)/.test(code)) {
+      problems.push(`${file.path}: truncates a sessionId with .slice(0, 8) (yields literal "session-") — use readableSessionRef / strip "session-" first (BUG-127/153)`)
+    }
+  }
+  return problems
+}
 // 库模块：单独执行时必须响亮失败，绝不静默 exit 0（BUG-118）。
 guardDirectExecution(import.meta.url)

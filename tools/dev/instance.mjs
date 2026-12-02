@@ -99,7 +99,7 @@ function pidAlive(pid) {
   }
   try {
     const command = execSync(`ps -p ${String(pid)} -o command=`, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
-    return /(?:^|\s)(?:node\s+)?\S*(?:dsh|bin\.js)/u.test(command) || command.includes('dsh web')
+    return /(?:^|[/\s])(?:dsh(?:\.mjs)?|bin\.[jt]s)(?:\s|$)/u.test(command) || /\bdsh\s+web\b/u.test(command)
   } catch {
     return false
   }
