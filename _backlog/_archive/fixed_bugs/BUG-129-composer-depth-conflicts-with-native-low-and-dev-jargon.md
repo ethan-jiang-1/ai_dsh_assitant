@@ -49,3 +49,5 @@ opened: 2026-12-01
 - 单测：`tests/client/companion-and-provenance.spec.ts` 经真实 `registerComposerControls` 注入假目录，断言「深想 → `{reasoningEffort:'high'}`」「快答 → `low`」。
 - 实机：`pnpm walk` `depth-toggle-agrees-with-native` 绿——点深想后原生胶囊 `DeepSeek-V4.1-Flash 1017 High`，点快答回 `Low`。
 - 上游限制（登记 triggers）：`ctx.locale.register` 对已注册 namespace 直接 `throw`，本仓无法覆盖 `placeholder.hero`（「描述你想要构建的内容」）与权限胶囊（「工作区内修改 / Custom」）；权限胶囊是审批入口，本仓不隐身。
+
+> 2026-12-03 补记（归档后实机复核）：会话尚未激活时（页面刚打开、还没有任何一轮），宿主 `selectModel` 会因「session is already owned by an active write handle」拒绝切换原生档位。此时客户端不再硬留「深想」高亮，而是让开关回落到原生档位并提示「本轮已跟随右侧显示」——两处信号仍然一致；会话激活后点击即真正同步。

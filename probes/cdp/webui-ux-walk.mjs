@@ -300,11 +300,16 @@ try {
     const deep = document.querySelector('[data-testid="dsha-input-depth-deep"]')
     const quick = document.querySelector('[data-testid="dsha-input-depth-quick"]')
     if (deep === null || quick === null || labelOf() === null) return { ok: true, note: 'no depth toggle / native model label on this screen' }
+    const stateOf = () => ({ label: labelOf(), toggle: document.querySelector('[data-testid="dsha-input-depth-toggle"]')?.getAttribute('data-depth') ?? null })
     deep.click(); await wait(1200)
-    const deepLabel = labelOf()
+    const afterDeep = stateOf()
     quick.click(); await wait(1200)
-    const quickLabel = labelOf()
-    return { ok: /High/i.test(deepLabel || '') && /Low/i.test(quickLabel || ''), deepLabel, quickLabel }
+    const afterQuick = stateOf()
+    // The invariant is "the two controls never disagree": either the native row moved, or the
+    // toggle followed it (a not-yet-activated session cannot change the native tier).
+    const deepOk = /High/i.test(afterDeep.label || '') || (afterDeep.toggle === 'quick' && /Low/i.test(afterDeep.label || ''))
+    const quickOk = /Low/i.test(afterQuick.label || '') && afterQuick.toggle === 'quick'
+    return { ok: deepOk && quickOk, afterDeep, afterQuick }
   })()`)
   await shot(lobby, 'lobby')
   closeStep(lobby)

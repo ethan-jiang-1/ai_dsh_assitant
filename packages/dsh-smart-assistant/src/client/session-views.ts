@@ -70,8 +70,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
   return function CabinetProgressView({ sessionId }) {
     const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store)
     const topAnchor = useCompanionTopAnchor(sessionId)
-    const [commitments, setCommitments] = useState('')
-    const [busy, setBusy] = useState(false)
+    const [commitments, setCommitments] = useState(''), [busy, setBusy] = useState(false)
     const [err, setErr] = useState<string | undefined>()
     const [pendingAnswers, setPendingAnswers] = useState<Readonly<Record<string, string>>>({})
 

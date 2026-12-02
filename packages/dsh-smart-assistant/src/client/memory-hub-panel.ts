@@ -21,12 +21,10 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
   return function CabinetMemoryHubPanel() {
     const lang = useProductLang(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store)
     const [files, setFiles] = useState<Readonly<Record<string, string>>>({}), [tab, setTab] = useState<HubTab>('all'), [query, setQuery] = useState('')
-    const [quickText, setQuickText] = useState(''), [quickTarget, setQuickTarget] = useState<'USER.md' | 'shared/MEMORY.md'>('USER.md')
-    const [editingKey, setEditingKey] = useState<string | undefined>(), [draftText, setDraftText] = useState('')
+    const [quickText, setQuickText] = useState(''), [quickTarget, setQuickTarget] = useState<'USER.md' | 'shared/MEMORY.md'>('USER.md'), [editingKey, setEditingKey] = useState<string | undefined>(), [draftText, setDraftText] = useState('')
     const [inlineEdit, setInlineEdit] = useState<{ readonly key: string; readonly lineIndex: number; readonly value: string } | undefined>()
     const [armedConflictId, setArmedConflictId] = useState<string | undefined>(), [riskConflict, setRiskConflict] = useState<MemoryConflict | undefined>(), [riskAck, setRiskAck] = useState(false), [busy, setBusy] = useState(false)
-    const [expandedProv, setExpandedProv] = useState<readonly string[]>([])
-    const [restating, setRestating] = useState<{ readonly id: string; readonly text: string } | undefined>()
+    const [expandedProv, setExpandedProv] = useState<readonly string[]>([]), [restating, setRestating] = useState<{ readonly id: string; readonly text: string } | undefined>()
     const armTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
     const loadAll = (): Promise<void> => loadFilesMap(store, HUB_KEYS).then(setFiles)
