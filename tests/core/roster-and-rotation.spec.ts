@@ -18,6 +18,7 @@ import {
   loadMatters,
   loadRoutines,
   markInterruptedDispatchesOnBoot,
+  toDeskDeliverableDir,
   resolvePrimarySeat,
   saveCabinetManifest,
   saveDispatchRecords,
@@ -501,7 +502,7 @@ describe('cabinet-core 6-step rotation & schedule camelCase→snake_case convers
     expect(trace.filter(t => t.startsWith('ws:'))).toHaveLength(1)
     // Single atomic manifest revision bump for all relocated seats; disabled seat untouched
     expect(trace.filter(t => t.startsWith('save:'))).toEqual([
-      'save:rev5:/desk/new-clean:seat-a=sess-new-1,seat-b=sess-new-2,seat-off=sess-off-1',
+      'save:rev5:/desk/new-clean:seat-a=sess-new-1,seat-b=sess-new-2,seat-off=',
     ])
     expect(outcomes).toHaveLength(2)
     expect(outcomes[0]?.manifest.revision).toBe(6)
@@ -632,5 +633,12 @@ describe('cabinet-core 6-step rotation & schedule camelCase→snake_case convers
     expect(isSubstantiveSummary('可以，而且不用搬——这个窗口本身就已经是这件事的独立专事了。')).toBe(false)
     expect(isSubstantiveSummary('不会。这个画面没有“推送通道”。')).toBe(false)
     expect(summarizeMatterReply('')).toBeUndefined()
+  })
+})
+
+describe('BUG-163 path hardening', () => {
+  it('rejects traversal segments in deliverable dirs and reads', () => {
+    expect(toDeskDeliverableDir('deliverables/ok/../../../etc/passwd', '/desk')).toBeUndefined()
+    expect(toDeskDeliverableDir('deliverables/ok/memo.md', '/desk')).toBe('deliverables/ok')
   })
 })

@@ -88,3 +88,18 @@ describe('BUG-138 rotation rollback', () => {
     })).rejects.toThrow('concurrently rotated')
   })
 })
+
+describe('BUG-163 relocation retires disabled seats', () => {
+  it('strips the disabled seat binding and archives its stale session after the move', async () => {
+    const p = ports()
+    const outcome = await executeDeskRelocation(p, {
+      manifest: manifest([
+        seat('live', 'cabinet-general', 'sess-live'),
+        { ...seat('off', 'cabinet-general', 'sess-off'), disabled: true },
+      ]) as never,
+      targetDeskDir: '/desk-v2',
+    })
+    expect(outcome).toHaveLength(1)
+    expect(p.log.filter(entry => entry === 'archiveSession').length).toBeGreaterThanOrEqual(2)
+  })
+})

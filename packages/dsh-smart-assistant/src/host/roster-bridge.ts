@@ -2041,10 +2041,28 @@ export class CabinetRosterService extends Service {
       updatedAt: nowIso(),
     }
     host.commitMatter(archived)
+    this.interruptOpenDispatchesForMatter(matterId)
     await this.ctx.workspaceRegistry.archiveSession(SessionId(current.sessionId)).catch((err: unknown) => {
       this.log.warn(`archiveSession failed for matter ${matterId}: ${err instanceof Error ? err.message : String(err)}`)
     })
     return archived
+  }
+
+  /**
+   * BUG-163: archiving a matter must terminate the dispatches it owns — a queued/running/awaiting
+   * row would otherwise spin forever with no thread left to settle it.
+   * @returns how many rows were interrupted.
+   */
+  interruptOpenDispatchesForMatter(matterId: string): number {
+    let interrupted = 0
+    for (const [dispatchId, record] of this.dispatches) {
+      if (record.matterId !== matterId) continue
+      if (record.status !== 'queued' && record.status !== 'running' && record.status !== 'waiting_approval') continue
+      this.dispatches.set(dispatchId, { ...record, status: 'interrupted', finishedAt: nowIso() })
+      interrupted += 1
+    }
+    if (interrupted > 0) this.persistDispatches()
+    return interrupted
   }
 
   /** Reconcile `cabinet_ask`, `cabinet_open_matter`, primary low-effort hook, & blank-session presets across live agents. */

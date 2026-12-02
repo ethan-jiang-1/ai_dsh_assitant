@@ -78,6 +78,8 @@ export function toDeskDeliverableDir(candidate: string, deskDir: string): string
   }
   rel = rel.replace(/^\.\//u, '').replace(/^\/+/u, '')
   const segments = rel.split('/').filter(segment => segment !== '')
+  // BUG-163: a traversal segment anywhere in the path is a refusal, not something to drop later.
+  if (segments.some(segment => segment === '..')) return undefined
   if (segments[0] !== DELIVERABLES_ROOT || segments.length < 2) return undefined
   const slug = segments[1]
   if (slug === undefined || slug === '.' || slug === '..' || slug.length > MAX_DELIVERABLE_SLUG) return undefined

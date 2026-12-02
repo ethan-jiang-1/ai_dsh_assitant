@@ -288,6 +288,11 @@ export async function executeDeskRelocation(
   const activeSeats = input.manifest.seats.filter(
     s => s.disabled !== true && (s.currentSessionId !== undefined || s.id === primarySeat?.id),
   )
+  // BUG-163: a disabled seat keeps pointing at its old session forever otherwise — after the desk
+  // moves it is a stale binding to a session in the abandoned workspace.
+  const disabledSeatSessions = input.manifest.seats
+    .filter(seat => seat.disabled === true && seat.currentSessionId !== undefined)
+    .map(seat => seat.currentSessionId!)
 
   if (activeSeats.length === 0) {
     await ports.ensureWorkspace(input.targetDeskDir)
@@ -377,7 +382,12 @@ export async function executeDeskRelocation(
     }
     const nextSeats = base.seats.map(seat => {
       const nextSid = newSidBySeatId.get(seat.id)
-      return nextSid !== undefined ? { ...seat, currentSessionId: nextSid } : seat
+      if (nextSid !== undefined) return { ...seat, currentSessionId: nextSid }
+      if (seat.disabled === true && seat.currentSessionId !== undefined) {
+        const { currentSessionId: _stale, ...rest } = seat
+        return rest
+      }
+      return seat
     })
     try {
       committed = await ports.saveManifest(
@@ -403,6 +413,11 @@ export async function executeDeskRelocation(
       }
     }
     throw commitError ?? new Error('executeDeskRelocation: failed to commit manifest')
+  }
+
+  // BUG-163: the disabled seats' stale sessions belong to the abandoned desk; archive them too.
+  for (const staleSessionId of disabledSeatSessions) {
+    await ports.archiveSession(staleSessionId).catch(() => {})
   }
 
   // Phase 5-6: delete old schedules ONLY after manifest commit succeeds, then archive old sessions

@@ -88,7 +88,11 @@ function parseAuthorizedDirs(raw: unknown, userHome: string): readonly Authorize
     const rec = item as Record<string, unknown>
     if (typeof rec.path !== 'string' || rec.path.trim() === '') return undefined
     if (rec.mode !== 'read' && rec.mode !== 'read-write') return undefined
-    out.push({ path: resolve(expandHomePrefix(rec.path, userHome)), mode: rec.mode })
+    const expanded = expandHomePrefix(rec.path.trim(), userHome)
+    // BUG-163: a relative authorized dir silently resolves against the host cwd — reject it instead
+    // of granting whatever directory the process happens to sit in.
+    if (!isAbsolute(expanded)) return undefined
+    out.push({ path: resolve(expanded), mode: rec.mode })
   }
   return out
 }
