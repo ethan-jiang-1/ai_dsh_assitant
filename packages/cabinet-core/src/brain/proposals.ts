@@ -69,7 +69,8 @@ export function normalizeMemoryBullet(
   if (PROMPT_INJECTION_RE.test(cleaned)) {
     return { ok: false, error: 'Rejected suspicious instruction-like pattern in memory bullet.' }
   }
-  if (options.untrustedContext === true && /https?:\/\/|file:\/\//iu.test(cleaned)) {
+  // Every scheme that can exfiltrate or execute, plus protocol-relative hosts (BUG-158).
+  if (options.untrustedContext === true && /(?:https?|file|ftp|javascript|data|vbscript):|\/\/[a-z0-9-]+\.[a-z]{2,}/iu.test(cleaned)) {
     return { ok: false, error: 'Untrusted context memory proposals may not embed raw URLs.' }
   }
   return { ok: true, bullet: cleaned }
@@ -226,6 +227,7 @@ function isProposalRecord(value: unknown): value is MemoryProposalRecord {
 }
 
 const PROVENANCE_SEPARATOR = ' ｜ '
+const MAX_MEMORY_BULLET = 220
 
 /**
  * Compose the single bullet line actually written into `USER.md` / `shared/MEMORY.md` (BUG-112).
@@ -245,8 +247,38 @@ export function composeMemoryBullet(input: {
     synthesis !== undefined && synthesis !== '' ? `引申：${synthesis.slice(0, 70)}` : undefined,
   ].filter((part): part is string => part !== undefined)
   if (parts.length === 0) return bullet
-  const line = `${bullet}${PROVENANCE_SEPARATOR}${parts.join(' ｜ ')}`
-  return line.length > 320 ? `${line.slice(0, 319)}…` : line
+  // BUG-158: the persisted line must respect the same 220-char limit the bullet was validated
+  // against; the old 320 budget produced lines the normalizer would reject.
+  const compose = (items: readonly string[]): string => items.length === 0 ? bullet : `${bullet}${PROVENANCE_SEPARATOR}${items.join(' ｜ ')}`
+  let line = compose(parts)
+  if (line.length > MAX_MEMORY_BULLET) line = compose(parts.slice(0, 1))
+  return line.length > MAX_MEMORY_BULLET ? `${line.slice(0, MAX_MEMORY_BULLET - 1)}…` : line
+}
+
+/**
+ * Bound and clean the provenance fields written to `memory-proposals.json` (BUG-158): raw hook
+ * output used to reach disk unvalidated while only the composed line was normalized.
+ */
+export function sanitizeProvenance(input: {
+  readonly sourceQuote?: string
+  readonly synthesis?: string
+  readonly scope?: string
+  readonly reviewTrigger?: string
+}): { readonly sourceQuote?: string; readonly synthesis?: string; readonly scope?: string; readonly reviewTrigger?: string } {
+  const clean = (value: string | undefined, max: number): string | undefined => {
+    const trimmed = value?.replace(/[\u0000-\u001f\u007f]+/gu, ' ').trim()
+    return trimmed === undefined || trimmed === '' ? undefined : trimmed.length > max ? `${trimmed.slice(0, max - 1)}…` : trimmed
+  }
+  const sourceQuote = clean(input.sourceQuote, 120)
+  const synthesis = clean(input.synthesis, 160)
+  const scope = clean(input.scope, 40)
+  const reviewTrigger = clean(input.reviewTrigger, 60)
+  return {
+    ...(sourceQuote !== undefined ? { sourceQuote } : {}),
+    ...(synthesis !== undefined ? { synthesis } : {}),
+    ...(scope !== undefined ? { scope } : {}),
+    ...(reviewTrigger !== undefined ? { reviewTrigger } : {}),
+  }
 }
 
 const normalizeForMatch = (text: string): string => text
@@ -270,8 +302,12 @@ export function findConflictingLine(currentText: string, rawBullet: string): str
     const body = line.replace(/^\s*[-*•]\s+/u, '')
     const heading = extractBulletHeading(body)?.toLowerCase()
     if (heading !== newHeading) continue
-    const comparable = body.split('｜ 原话')[0]!.replace(/\s+/gu, '')
-    if (comparable !== target && !comparable.includes(target) && !target.includes(comparable)) return body.trim()
+    // Strip whichever provenance marker was appended (`原话` or `引申`) from both sides, then treat
+    // ANY differing body under the same heading as a conflict: «new contains old» used to slip
+    // through and applyMemoryBullet silently overwrote the standing rule (BUG-158).
+    const stripProvenance = (text: string): string => text.split(/｜\s*(?:原话|引申)/u)[0]!.replace(/\s+/gu, '')
+    const comparable = stripProvenance(body)
+    if (comparable !== target) return body.trim()
   }
   return undefined
 }
