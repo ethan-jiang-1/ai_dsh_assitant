@@ -377,3 +377,73 @@ describe('client audit batch (BUG-128/129/151/152/153)', () => {
     await overlay?.then(entry => { entry.unmount() })
   })
 })
+
+describe('client audit batch 2 (BUG-171/174/175)', () => {
+  function mutableStore() {
+    let userContent = '# 我的画像\n- 预算口径：按季度复核\n'
+    let proposalStatus: 'pending' | 'applied' = 'pending'
+    const payload = {
+      ok: true, dataDir: '/tmp/cabinet', deskDir: '/tmp/cabinet/desk',
+      manifest: { schemaVersion: 1 as const, revision: 2, deskDir: '/tmp/cabinet/desk', seats: [SEAT, RESEARCH] },
+      conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, seatBlankById: {},
+      matters: [{
+        matterId: 'mtr-1', title: '活动预算', originSessionId: SEAT.currentSessionId, sessionId: 'session-matter-1',
+        status: 'pending_confirm' as const, createdAt: '2026-12-01T08:00:00.000Z', updatedAt: '2026-12-01T08:00:00.000Z',
+        linkedDispatchIds: [], deliverableDirs: [], pendingItems: [{ id: 'i1', label: '预算档位', source: 'deliverable' }],
+      }],
+      recentDispatches: [], activeDispatches: [], inboxArrivals: [], routines: [], turnIntentBySession: {},
+      memoryProposals: [{ id: 'p1', targetFile: 'USER.md', bullet: '预算口径：按季度复核', origin: 'user-explicit', untrustedContext: false, status: proposalStatus, createdAt: '2026-12-01T08:00:00.000Z', sessionId: SEAT.currentSessionId }],
+      memoryProposalHistory: [],
+    }
+    const fetchFn: FetchLike = async input => {
+      if (input.startsWith('api/cabinet.state')) return Response.json({ ...payload, memoryProposals: [{ ...payload.memoryProposals[0], status: proposalStatus }] })
+      if (input.startsWith('api/cabinet.file')) {
+        const key = new URL(input, 'http://localhost').searchParams.get('key') ?? ''
+        return Response.json({ ok: true, key, content: key === 'USER.md' ? userContent : '' })
+      }
+      if (input.startsWith('api/cabinet.memory-proposal')) { proposalStatus = 'applied'; return Response.json({ ok: true }) }
+      return Response.json({ ok: false, error: 'not found' }, { status: 404 })
+    }
+    return { store: new CabinetClientStore(fetchFn), setContent: (next: string) => { userContent = next }, setStatus: (next: 'pending' | 'applied') => { proposalStatus = next } }
+  }
+
+  it('BUG-171: refetches memory files after a proposal is confirmed', async () => {
+    const { store, setContent, setStatus } = mutableStore()
+    await store.refresh()
+    const Panel = createMemoryHubPanel(makeCtx(), store)
+    const m = await mount(React.createElement(Panel))
+    expect(m.el.textContent).toContain('按季度复核')
+    setContent('# 我的画像\n- 预算口径：按半年复核\n')
+    setStatus('applied')
+    await act(async () => { await store.refresh(true); await Promise.resolve() })
+    expect(m.el.textContent).toContain('按半年复核')
+    m.unmount()
+  })
+
+  it('BUG-174: a typed pending answer survives a re-render (same composite key)', async () => {
+    const { store } = mutableStore()
+    await store.refresh()
+    const View = createProgressView(makeCtx(), store)
+    const m = await mount(React.createElement(View, { sessionId: SEAT.currentSessionId }))
+    const find = () => m.el.querySelector('[data-testid="dsha-board-pending-input-i1"]') as HTMLInputElement | null
+    const input = find()
+    expect(input).not.toBeNull()
+    // React's value tracker ignores a plain `.value =` write; go through the native setter.
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    setter?.call(input, 'B 档')
+    await act(async () => { input!.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
+    await act(async () => { await store.refresh(true); await Promise.resolve() })
+    expect(find()?.value).toBe('B 档')
+    m.unmount()
+  })
+
+  it('BUG-175: warn/err dock pills paint on an opaque base instead of a translucent tint', () => {
+    let dispose: (() => void) | undefined
+    installThemeVars({ effect: run => { dispose = run() } })
+    const css = document.getElementById('dsha-theme-vars')?.textContent ?? ''
+    expect(css).toContain('.dsha-dock-pill.warn{background:linear-gradient(var(--dsha-warn-tint),var(--dsha-warn-tint)),var(--dsw-alias-bg-layer-1)')
+    expect(css).toContain('.dsha-dock-pill.err{background:linear-gradient(rgba(239,68,68,.09),rgba(239,68,68,.09)),var(--dsw-alias-bg-layer-1)')
+    expect(css).toContain('backdrop-filter:blur(8px)')
+    dispose?.()
+  })
+})

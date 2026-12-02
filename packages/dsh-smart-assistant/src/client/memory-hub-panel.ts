@@ -30,7 +30,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const armTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
     const loadAll = (): Promise<void> => loadFilesMap(store, HUB_KEYS).then(setFiles)
-    useEffect(() => { let off = false; void store.refresh(true); void loadFilesMap(store, HUB_KEYS).then(map => { if (!off) setFiles(map) }); return () => { off = true } }, [state.manifest.revision, state.conflicts.length])
+    useEffect(() => { let off = false; void store.refresh(true); void loadFilesMap(store, HUB_KEYS).then(map => { if (!off) setFiles(map) }); return () => { off = true } }, [state.manifest.revision, state.conflicts.length, (state.memoryProposals ?? []).map(proposal => proposal.status).join('')])
     useEffect(() => () => { if (armTimerRef.current !== undefined) clearTimeout(armTimerRef.current) }, [])
 
     const run = (work: Promise<unknown>, okMsg: string, undo?: () => void): void => {

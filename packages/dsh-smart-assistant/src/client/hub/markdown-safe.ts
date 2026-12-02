@@ -1,20 +1,21 @@
 /**
- * Zero-HTML XSS-safe Markdown renderer (triple-pass tag/handler strip, React text nodes only).
+ * Zero-HTML XSS-safe Markdown renderer (targeted tag strip, React text nodes only).
  * @module dsh-smart-assistant/client/hub/markdown-safe
  */
 import { createElement as ce } from '../chrome/runtime'
 
+/**
+ * BUG-170: React renders every node as an escaped text child (no `dangerouslySetInnerHTML`, no
+ * hrefs), so the only job here is to drop markup that LOOKS like HTML. A greedy `<[^>]+>` and a
+ * bare `on\w+=` bit legitimate prose (`a < b`, `one = 1`, `<占位符>`); matching real tag shapes
+ * does not.
+ */
 export function stripUnsafeHtml(raw: string): string {
-  let clean = raw
-  for (let pass = 0; pass < 3; pass++) {
-    clean = clean
-      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/giu, '')
-      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/giu, '')
-      .replace(/<[^>]+>/gu, '')
-      .replace(/\bon[a-z]+\s*=/giu, '')
-      .replace(/javascript\s*:/giu, '')
-  }
-  return clean
+  return raw
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/giu, '')
+    .replace(/<\/?(?:img|svg|iframe|object|embed|link|meta|source|video|audio|form|input|button)\b[^>]*>/giu, '')
+    .replace(/<\/?[a-z][a-z0-9-]*(?:\s[^<>]*)?\/?>/giu, '')
+    .replace(/javascript\s*:/giu, '')
 }
 
 function renderInline(line: string, prefix: string, onOpenCitation?: (target: string) => void): Array<string | ReturnType<typeof ce>> {

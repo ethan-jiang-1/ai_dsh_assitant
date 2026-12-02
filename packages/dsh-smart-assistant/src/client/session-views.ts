@@ -173,10 +173,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
         ce('strong', undefined, tr(`成果与正式文档（${String(deliverables.length)}）`, `Deliverables (${String(deliverables.length)})`, lang)),
         deliverables.length === 0
           ? ce('div', { className: 'dsha-view-muted' }, currentMatter !== undefined ? tr('本专事暂未生成正式交付文档；生成后会仅归集在这里，不与其他专事混淆。', 'No formal deliverables in this matter yet.', lang) : tr('工作台暂无正式交付文档；需要成文方案或财务核验包时，产出会汇总在这里。', 'No formal deliverables yet.', lang))
-          : ce('div', { className: 'dsha-file-grid' }, ...deliverables.map(item => renderDeliverableCard(item, {
-            testId: `dsha-view-deliv-${item.dir}`, lang, disabled: activeSid === undefined,
-            onOpen: () => { if (activeSid) openDeliverableInReader(ctx, activeSid, { dir: item.dir, title: item.title, ...(item.authorLabel ? { authorLabel: item.authorLabel } : {}) }) },
-          })))),
+          : ce('div', { className: 'dsha-file-grid' }, ...deliverables.map(item => renderDeliverableCard(item, { testId: `dsha-view-deliv-${item.dir}`, lang, disabled: activeSid === undefined, onOpen: () => { if (activeSid) openDeliverableInReader(ctx, activeSid, { dir: item.dir, title: item.title, ...(item.authorLabel ? { authorLabel: item.authorLabel } : {}) }) } })))),
       ce('div', { className: 'dsha-cab-card', 'data-testid': 'dsha-view-commitments' },
         ce('strong', undefined, tr('承诺待办与日程提醒', 'Commitments & Schedules', lang)),
         schedules.length > 0 ? ce('div', { className: 'dsha-cab-row' }, ...schedules.slice(0, 6).map(s => ce('span', { key: s.id, className: 'dsha-cab-tag' }, `🕒 ${s.title}${s.scheduledAt ? ` (${s.scheduledAt})` : ''}`))) : null,
@@ -197,12 +194,14 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
     const keysToLoad = isPrimary && primary !== undefined ? ['USER.md', 'shared/MEMORY.md', `advisors/${primary.id}/MEMORY.md`] : (effectiveSeat !== undefined ? [`advisors/${effectiveSeat.id}/MEMORY.md`] : [])
     const keysSig = keysToLoad.join('|')
 
+    // BUG-171: confirm/undo changes proposal state, not manifest.revision.
+    const proposalSig = (state.memoryProposals ?? []).map(proposal => `${proposal.id}:${proposal.status}`).join(',')
     useEffect(() => {
       if (keysToLoad.length === 0) return undefined
       let off = false
       void loadFilesMap(store, keysToLoad).then(map => { if (!off) setFiles(map) })
       return () => { off = true }
-    }, [keysSig, state.manifest.revision, state.conflicts.length])
+    }, [keysSig, state.manifest.revision, state.conflicts.length, proposalSig])
 
     const run = (work: Promise<unknown>, okMsg: string): void => {
       if (busy) return

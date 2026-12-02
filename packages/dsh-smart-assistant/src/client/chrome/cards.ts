@@ -192,7 +192,7 @@ export function renderPendingItemsBlock(opts: {
       ce('span', { className: 'dsha-pending-label' }, item.label),
       ce('input', {
         className: 'dsha-pending-input', 'aria-label': tr(`回复：${item.label}`, `Answer: ${item.label}`, lang),
-        'data-testid': `${testIdPrefix}-pending-input-${item.id}`, value: answers[item.id] ?? '',
+        'data-testid': `${testIdPrefix}-pending-input-${item.id}`, value: answers[`${matter.matterId}:${item.id}`] ?? '',
         placeholder: tr('直接写下你的决定，留空按默认方案', 'Your call — leave blank to accept the recommendation', lang),
         onChange: (e: { target: { value: string } }) => onAnswerChange(item.id, e.target.value),
       }),

@@ -31,6 +31,16 @@ describe('salvaged client primitives', () => {
     expect(clean).toContain('Safe **bold**')
   })
 
+  it('BUG-170: keeps maths, emails, placeholders and `on…=` words that are not tags', () => {
+    const prose = '当 a < b 且 b > c 时，邮件 a<b@corp.com>，占位符 <你的名字>，one = 1 online = true'
+    const clean = stripUnsafeHtml(prose)
+    expect(clean).toContain('a < b')
+    expect(clean).toContain('a<b@corp.com>')
+    expect(clean).toContain('<你的名字>')
+    expect(clean).toContain('one = 1')
+    expect(clean).toContain('online = true')
+  })
+
   it('parses structured deliverable markdown, highlights source lines, and projects seat-agnostic reader props', () => {
     const md = [
       '## 事实',
