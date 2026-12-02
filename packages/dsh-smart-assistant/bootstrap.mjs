@@ -85,6 +85,17 @@ export function stripLegacyPatchBlock(text) {
 export const RETIRED_PRESET_IDS = ['assistant']
 export const OWNED_PRESET_IDS = ['assistant', 'cabinet-general', 'cabinet-external', 'cabinet-sealed']
 
+/**
+ * Parse a recorded pid file (BUG-173): an empty or non-integer file is NOT pid 0 — `kill(0, 0)`
+ * signals our own process group and always succeeds, which used to brick every start.
+ * @param {string} raw
+ * @returns {number | undefined}
+ */
+export function recordedPid(raw) {
+  const pid = Number(String(raw).trim())
+  return Number.isInteger(pid) && pid > 0 ? pid : undefined
+}
+
 export function stripPresetSelection(text, options = {}) {
   const targetIds = options.presetIds ?? OWNED_PRESET_IDS
   if (targetIds.length === 0) return { text, action: 'none' }
@@ -399,8 +410,14 @@ async function stopInstance() {
     console.log(`bootstrap: no running instance recorded at ${pidFile}`)
     return
   }
-  const pid = Number(readFileSync(pidFile, 'utf8').trim())
-  if (!Number.isInteger(pid) || pid <= 0) fail(`invalid pid file ${pidFile}`)
+  const pid = recordedPid(readFileSync(pidFile, 'utf8'))
+  if (pid === undefined) {
+    // BUG-173: an empty/corrupt pid file is exactly what --stop has to clean up.
+    rmSync(pidFile, { force: true })
+    rmSync(stateFile, { force: true })
+    console.log(`bootstrap: removed invalid pid file ${pidFile}`)
+    return
+  }
   terminateTree(pid)
   // Do not hand the home to the next instance while the old one still owns data locks.
   for (let attempt = 0; attempt < 50 && processAlive(pid); attempt += 1) {
@@ -564,11 +581,13 @@ if (noStart) {
 }
 
 if (existsSync(pidFile)) {
-  const old = Number(readFileSync(pidFile, 'utf8').trim())
-  try {
-    process.kill(old, 0)
-    fail(`another instance is already recorded at ${pidFile}; run --stop first`)
-  } catch { /* stale pid: continue */ }
+  const old = recordedPid(readFileSync(pidFile, 'utf8'))
+  if (old !== undefined) {
+    try {
+      process.kill(old, 0)
+      fail(`another instance is already recorded at ${pidFile}; run --stop first`)
+    } catch { /* stale pid: continue */ }
+  }
   rmSync(pidFile, { force: true })
 }
 
@@ -601,12 +620,18 @@ while (Date.now() < deadline) {
     process.kill(child.pid, 0)
   } catch {
     redactLogFile()
+    rmSync(pidFile, { force: true })
     fail(`the dsh process exited before printing a URL; log tail:\n${redactToken(text).split('\n').slice(-12).join('\n')}`)
   }
   await new Promise(resolve => setTimeout(resolve, 500))
 }
 if (url === undefined) {
   redactLogFile()
+  // BUG-173: a wedged child must not keep the home locked behind a pid file.
+  if (child.pid !== undefined) {
+    try { process.kill(-child.pid, 'SIGTERM') } catch { try { process.kill(child.pid, 'SIGTERM') } catch { /* gone */ } }
+  }
+  rmSync(pidFile, { force: true })
   fail(`no URL within 90s; see ${logFile}`)
 }
 

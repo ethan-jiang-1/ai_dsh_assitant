@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import {
   OWNED_PRESET_IDS,
   RETIRED_PRESET_IDS,
+  recordedPid,
   stripLegacyPatchBlock,
   stripPresetSelection,
 } from '../../packages/dsh-smart-assistant/bootstrap.mjs'
@@ -53,5 +54,16 @@ describe('checks/release pure judges', () => {
     expect(manifestShapeProblems({ private: true }).length).toBeGreaterThan(0)
     expect(manualProfileCreateProblems('dsh --profile assistant --from-default-profile web\n')).toHaveLength(1)
     expect(manualProfileCreateProblems('dsh --profile assistant --from-default-profile web --dump-config\n')).toHaveLength(0)
+  })
+})
+
+describe('BUG-173 recorded pid parsing', () => {
+  it('never turns an empty or malformed pid file into pid 0', () => {
+    expect(recordedPid('')).toBeUndefined()
+    expect(recordedPid('   \n')).toBeUndefined()
+    expect(recordedPid('0')).toBeUndefined()
+    expect(recordedPid('-7')).toBeUndefined()
+    expect(recordedPid('abc')).toBeUndefined()
+    expect(recordedPid('1234')).toBe(1234)
   })
 })
