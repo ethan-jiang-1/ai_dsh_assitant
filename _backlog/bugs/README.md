@@ -6,7 +6,7 @@
 
 提交只改这个目录：新建 `BUG-<NNN>-<slug>.md`，并在下面的表加一行。号在本文件取，不和 [`../issues/`](../issues/README.md) 的推敲卡混。
 
-**下一个缺陷号**：已分配到 BUG-133，Next BUG ID = 134。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md) 和 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 一起算，取最大号加一。
+**下一个缺陷号**：已分配到 BUG-156，Next BUG ID = 157。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md) 和 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 一起算，取最大号加一。
 
 ## 修复通道与授权
 
@@ -56,3 +56,26 @@ frontmatter `status` 是当前阶段的唯一家；状态行镜像它（`状态�
 | [BUG-131](BUG-131-companion-tabs-occluded-by-composer-and-raw-markdown-leak.md) | 「进展与成果 / TA 记得的」底部被悬浮输入框遮挡正文，交接轨摘要泄漏截断 Markdown 表格与半截链接 | P2 | 2026-12-01 |
 | [BUG-132](BUG-132-diagnose-cabinet-misses-topic-originated-matters.md) | `pnpm diagnose --cabinet` 只追 `chief.currentSessionId` 单根，100% 漏检从「分话题 (`话`)」发起的全部专事并误报 `none (clean)` | P2 | 2026-12-01 |
 | [BUG-133](BUG-133-e2e-cdp-driver-async-eval-and-ux-walk-gaps.md) | 端到端 CDP 探针工具缺口：`cdp-driver.mjs` 异步 `evaluate` 静默返回 `{}` 且不抓网络错误，缺多页面交互巡检闭环 | P2 | 2026-12-01 |
+| [BUG-134](BUG-134-arithmetic-gate-division-misclassified-and-path-bypass.md) | 算术核验门将所有除法表达式误判为脚本路径导致合法除法被拒，且 `script="./"` / `"/"` 可完全绕过算术复算 | P1 | 2026-12-02 |
+| [BUG-135](BUG-135-verification-json-forges-host-recomputed-and-ignores-arithmetic.md) | `/api/cabinet.deliverable` 解析 `verification.json` 不复算算式与合计、且保留未核验 `checks` 的 `ok: true`，可伪造「已机械复核」绿标 | P1 | 2026-12-02 |
+| [BUG-136](BUG-136-cross-check-declared-numbers-rejects-cn-wan-and-decimals.md) | `documentPrintsNumber` 正文数字回溯漏认中文无空格「万/亿」、财务 `.00` 尾零与三位小数千分位，误杀合规中文与财务交付 | P2 | 2026-12-02 |
+| [BUG-137](BUG-137-cabinet-calc-vm-sandbox-escape-and-host-prototype-pollution.md) | `cabinet_calc` 的 `node:vm` 沙箱可经宿主函数 `constructor` 逃逸获取完整 `process`/`fetch`/`fs` 权限并污染宿主 `Object.prototype` | P0 | 2026-12-02 |
+| [BUG-138](BUG-138-rotation-and-relocate-missing-step1-3-rollback-and-concurrent-seat-clobber.md) | 6 步会话轮转与工作台搬家在步骤 1–3 失败时零回滚泄漏置顶孤儿会话与重复日程，且搬家重试盲覆盖并发轮转会话 | P1 | 2026-12-02 |
+| [BUG-139](BUG-139-hard-guard-path-extraction-bypass-present-and-verify-deliverable.md) | `extractToolPathArgs` 漏提对象数组路径且 `freshness` 无边界校验，导致 `present` 与 `verify_deliverable` 绕过 `checkHardGuardSync` 凭据硬拒与读围栏 | P0 | 2026-12-02 |
+| [BUG-140](BUG-140-memo-gate-rejects-subheadings-and-h1-alias-collision.md) | 决策备忘结构门将带子标题的合法章节及 H1 标题命中别名的正文误判为「空节/缺失」，且未跳过 Markdown 代码块 | P1 | 2026-12-02 |
+| [BUG-141](BUG-141-relative-links-uri-crash-encoded-zh-and-codeblock.md) | `checkRelativeLinks` 遇含字面量 `%` 文件名抛未捕获 `URIError` 崩溃、URL 编码中文路径误报断链，且误检代码块内示例链接 | P1 | 2026-12-02 |
+| [BUG-142](BUG-142-seat-update-preset-rollback-leaves-external-session-with-confidential-clearance.md) | 编辑活跃席位能力档位失败时的回滚只还原 `preset` 导致校验失败或权限丢失，使外联会话永久获得 `confidential` 机密读权限 | P0 | 2026-12-02 |
+| [BUG-143](BUG-143-hard-guard-allows-external-and-agent-writes-to-cabinet-control-files-and-soul.md) | `checkHardGuardSync` 放行 `cabinet-external` 读写 `shared/` 控制面文件及直写自身 `SOUL.md`/`MEMORY.md` | P1 | 2026-12-02 |
+| [BUG-144](BUG-144-lite-ifc-taint-bypass-parent-grep-subagent-launder-and-session-recall.md) | Lite-IFC 污点追踪存在三处绕过：父目录 `grep`/`glob`、子代理回传洗白与 `session_recall` 读 `cabinet-sealed` 均不置位污点 | P1 | 2026-12-02 |
+| [BUG-145](BUG-145-lite-ifc-taint-state-lost-on-restart-or-hmr-reload.md) | Lite-IFC 会话污点仅存内存，服务重启或插件重载后全部清零，长寿命席位会话即刻绕过审批与记忆防投毒闸门 | P1 | 2026-12-02 |
+| [BUG-146](BUG-146-cabinet-file-route-trailing-space-memory-cap-bypass-and-symlink-escape.md) | `/api/cabinet.file` 尾随空格绕过 `MEMORY.md` 200 行/25 KB 硬上限与增量同步，且 `GET` 跟随符号链接越界读任意文件 | P1 | 2026-12-02 |
+| [BUG-147](BUG-147-conflict-accept-silent-drop-at-cap-and-duplicate-resolution-and-proposal-dismiss-break.md) | `/api/cabinet.conflict` 采纳时不替换旧条目、将 `[delete]` 原文写入记忆、触顶静默丢弃却返 200 且允许重复采纳；`/api/cabinet.memory-proposal` 允许 `dismiss` 已生效提案阻断撤回 | P1 | 2026-12-02 |
+| [BUG-148](BUG-148-seat-create-and-clone-mutate-disk-before-manifest-validation.md) | `/api/cabinet.seat` 的 `create` / `clone` 在 `cabinet.yaml` 校验与提交前先写盘，失败时在磁盘残留孤儿 `advisors/<id>/{SOUL,MEMORY}.md` | P2 | 2026-12-02 |
+| [BUG-149](BUG-149-document-reader-zip-bomb-unbounded-inflate-and-maxchars-bypass.md) | `extractDocumentText`（`read_document`）存在无上限 ZIP/PDF 解压放大，且单行超长文本完全击穿 `maxChars` 上限 | P1 | 2026-12-02 |
+| [BUG-150](BUG-150-document-reader-xml-entity-crash-double-unescape-and-hex.md) | `document-reader` 的 `decodeXmlEntities` 遇越界数字实体抛未捕获 `RangeError` 崩溃、先解 `&amp;` 致二次反转义，且未解码十六进制实体 | P2 | 2026-12-02 |
+| [BUG-151](BUG-151-memory-hub-overdue-restate-stuck-editor-and-fake-undo.md) | 「记忆与成果」到期承诺「改口径」保存后编辑器卡死不关闭，且弹出假「撤销」按钮（点击仅关编辑器不回滚磁盘） | P1 | 2026-12-02 |
+| [BUG-152](BUG-152-commitments-ledger-renders-raw-html-comments-and-cancelled-rows.md) | 「承诺待办与定时提醒」直接渲染 `commitments.md` 原始 HTML 注释元数据、反引号 ID 及已作废/已完成条目 | P1 | 2026-12-02 |
+| [BUG-153](BUG-153-routines-panel-source-session-truncated-to-literal-session-dash.md) | 「常规流程」面板来源对话按钮仍截断为 `来源对话 session-`（BUG-127 同源漏修） | P2 | 2026-12-02 |
+| [BUG-154](BUG-154-corrupt-sidecar-json-silently-wiped-on-next-write.md) | 损坏的侧车 JSON 在读入时被静默视为空表，并在下一次写入时无告警无备份直接覆写清零用户数据 | P1 | 2026-12-02 |
+| [BUG-155](BUG-155-cabinet-host-bootstraps-default-desk-before-reading-manifest-deskdir.md) | `CabinetHostService` 在读取 `cabinet.yaml` 的 `deskDir` 之前就执行 `bootstrapCabinetHome`，致搬家/自定义工作台缺失 `.cabinet-desk` 与子目录并幽灵重建旧 `desk/` | P1 | 2026-12-02 |
+| [BUG-156](BUG-156-dev-start-instance-reuse-breaks-home-profile-and-patch-isolation.md) | `tools/dev/start.sh` 与 `instance.mjs` 复用账本无视 `ASSISTANT_DSH_HOME` / 附加 `--patch`、硬编码 `--profile dev`，且未校验 PID 归属即强杀无关进程组 | P1 | 2026-12-02 |
