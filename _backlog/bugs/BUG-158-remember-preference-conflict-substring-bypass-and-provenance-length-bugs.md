@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 修复落地
 severity: P1
 opened: 2026-12-02
 ---
 
 # BUG-158：`remember_preference` 存在三处契约漏洞：子串放行致语义反转扩写静默覆盖旧规矩、320/220 长度自相矛盾误拒合法条目、脏会话溯源字段未检注入与 URL 落盘
 
-> 严重级别：P1（长期记忆冲突冻结绕过、合法记忆误拒与防投毒字段漏检）｜发现：2026-12-02（RE-03 探索式测试 E1 与 E3 双路实跑探针确认）｜状态：修复就绪
+> 严重级别：P1（长期记忆冲突冻结绕过、合法记忆误拒与防投毒字段漏检）｜发现：2026-12-02（RE-03 探索式测试 E1 与 E3 双路实跑探针确认）｜状态：修复落地
 
 [security.md](../../docs/contracts/security.md) §一.6 明确规定：同名标题的新旧口径不一致时必须冻结进 `shared/conflicts.json` 不静默覆盖，且 `remember_preference` 必须硬拒提示注入与不可信 URL。实测发现该链路存在三处紧耦合漏洞，同时破坏冲突防线、正常可用性与溯源防投毒。
 
@@ -49,3 +49,9 @@ opened: 2026-12-02
 3. 未校验上下文一律拒绝 `javascript:/ftp:/data:/vbscript:/file:` 与协议相对主机。
 4. 写入 `shared/memory-proposals.json` 的 `sourceQuote/synthesis/scope/reviewTrigger` 先经 `sanitizeProvenance` 截断与去控制字符。
 5. 测试：`tests/core/bug-158-proposals.spec.ts` 覆盖 1–4；宿主侧 `remember_preference` 的写入路径在加工后同样受约束。
+
+## 验收证据
+
+- 代码（核心）：`composeMemoryBullet` 与 `normalizeMemoryBullet` 共用 220 字预算（超长先丢引申再丢原话）；`normalizeMemoryBullet` 的未校验 URL 拒绝扩展到 `javascript:/ftp:/data:/vbscript:` 与协议相对主机；`findConflictingLine` 两侧剥 `原话`/`引申` 后，同标题下任何不同正文（含包含关系）都判冲突；新增 `sanitizeProvenance` 截断并去控制字符。
+- 代码（宿主）：`remember_preference` 的两条写入路径都经 `sanitizeProvenance` 后再 `createMemoryProposal`，未校验字段不再原样落盘。
+- 单测：`tests/core/bug-158-proposals.spec.ts` 四条（220 预算、四种外发协议、包含关系冲突、溯源字段截断去控制符）；既有 BUG-112 提案/冲突用例保持绿。

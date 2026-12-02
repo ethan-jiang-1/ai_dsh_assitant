@@ -31,6 +31,7 @@ import {
   buildFrozenPromptSnapshot,
   buildReflectionPrompt,
   composeMemoryBullet,
+  sanitizeProvenance,
   createMemoryProposal,
   DISPATCH_RESULT_SOURCE_KIND,
   findConflictingLine,
@@ -256,12 +257,16 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
         const existingList = loaded.kind === 'ok' ? [...loaded.value] : []
         const replaceHint = typeof replaces === 'string' && replaces.trim() !== '' ? replaces.trim() : undefined
 
+        // BUG-158: provenance reaches disk only through the bounded sanitizer, so the record can
+        // never carry a longer/uncleaner quote than the line it annotates.
         const provenance = {
-          ...(quote !== '' ? { sourceQuote: quote } : {}),
-          ...(derived !== '' ? { synthesis: derived } : {}),
-          ...(typeof scope === 'string' && scope.trim() !== '' ? { scope: scope.trim() } : {}),
+          ...sanitizeProvenance({
+            ...(quote !== '' ? { sourceQuote: quote } : {}),
+            ...(derived !== '' ? { synthesis: derived } : {}),
+            ...(typeof scope === 'string' ? { scope } : {}),
+            ...(typeof reviewTrigger === 'string' ? { reviewTrigger } : {}),
+          }),
           ...(typeof confidence === 'number' && Number.isFinite(confidence) ? { confidence } : {}),
-          ...(typeof reviewTrigger === 'string' && reviewTrigger.trim() !== '' ? { reviewTrigger: reviewTrigger.trim() } : {}),
         }
 
         if (taint.untrustedInput) {
