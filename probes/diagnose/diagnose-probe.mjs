@@ -166,7 +166,7 @@ function loadBucketSessions(sessionsRoot, deskDir, explicitSessionId) {
 /**
  * Every workspace entry point a cabinet federation must scan (BUG-132). Order matters: the primary
  * seat first (it is the report's headline root), then bound seats, matters and topic roots.
- * @param {{ manifest: { seats?: readonly { currentSessionId?: string }[], deskDir?: string }, matters: readonly unknown[], sessionsById: Map<string, unknown[]>, primarySeat?: { currentSessionId?: string } }} input
+ * @param {{ manifest: { seats?: readonly { currentSessionId?: string }[], deskDir?: string }, matters: readonly Record<string, any>[], sessionsById: Map<string, readonly Record<string, any>[]>, primarySeat?: { currentSessionId?: string } }} input
  * @returns {string[]}
  */
 function collectCabinetRoots({ manifest, matters, sessionsById, primarySeat }) {

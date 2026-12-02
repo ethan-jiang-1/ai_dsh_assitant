@@ -1,0 +1,126 @@
+/**
+ * BUG-159/160 regressions on the host side:
+ * - rehydration must not erase a pending `ask_user_question`, resurrect items the principal already
+ *   answered, or downgrade a freshly opened matter to「对话中」;
+ * - concurrent routine projection must not create duplicate schedules or overwrite each other's
+ *   `routines.json`.
+ */
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterEach, describe, expect, it } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import { loadMatters, loadRoutines, saveMatters, saveRoutines, type MatterRecord, type RoutineSpec } from 'cabinet-core'
+import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/index.ts'
+import { CabinetRosterService } from '../../packages/dsh-smart-assistant/src/roster.ts'
+
+const tmpRoot = process.env.DSH_HOME ?? join(fileURLToPath(new URL('../..', import.meta.url)), 'runtime', 'tmp', 'vitest')
+const temps: string[] = []
+function makeTemp(): string {
+  mkdirSync(tmpRoot, { recursive: true })
+  const d = mkdtempSync(join(tmpRoot, 'rmw-'))
+  temps.push(d)
+  return d
+}
+afterEach(() => {
+  while (temps.length > 0) rmSync(temps.pop()!, { recursive: true, force: true })
+})
+
+function matter(over: Partial<MatterRecord> & Pick<MatterRecord, 'matterId' | 'sessionId' | 'status'>): MatterRecord {
+  return { title: over.matterId, originSessionId: 'session-primary', createdAt: '2026-12-01T08:00:00.000Z', updatedAt: '2026-12-01T08:00:00.000Z', linkedDispatchIds: [], deliverableDirs: [], ...over }
+}
+
+const README = ['# 活动方案', '', '状态：for review', '', '## 需要你拍板', '', '- 预算档位：A 档 / B 档', ''].join('\n')
+
+function makeHost(dataDir: string, deskDir: string): CabinetHostService {
+  const ctx = new Context()
+  ctx.provide('tools', { guard: () => () => {} } as never)
+  ctx.provide('agents', { list: () => [] } as never)
+  ctx.provide('systemPrompt', { section: () => () => {} } as never)
+  return new CabinetHostService(ctx, { dataDir, deskDir })
+}
+
+describe('BUG-159 reconcile keeps what the principal already said', () => {
+  it('keeps a fresh active matter active, preserves pendingQuestion, and uses the delivery watermark', () => {
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    const dir = 'deliverables/2026-12-02-live'
+    mkdirSync(join(deskDir, dir), { recursive: true })
+    writeFileSync(join(deskDir, dir, 'README.md'), README)
+    saveMatters(dataDir, [
+      matter({ matterId: 'mtr-fresh', sessionId: 'session-fresh', status: 'active', pendingQuestion: true }),
+      // Answered after the file was written: the old draft must not resurrect the items.
+      matter({ matterId: 'mtr-answered', sessionId: 'session-answered', status: 'pending_confirm', deliverableDirs: [dir], deliverableState: 'review', pendingItems: [], updatedAt: new Date(Date.now() + 5_000).toISOString() }),
+      // Record is older than the delivered draft: re-extraction is the right behaviour.
+      matter({ matterId: 'mtr-stale', sessionId: 'session-stale', status: 'pending_confirm', deliverableDirs: [dir], deliverableState: 'review', pendingItems: [], updatedAt: '2020-01-01T00:00:00.000Z' }),
+    ])
+
+    const host = makeHost(dataDir, deskDir)
+    const ctx2 = new Context()
+    ctx2.provide('tools', { guard: () => () => {} } as never)
+    ctx2.provide('agents', { list: () => [] } as never)
+    ctx2.provide('systemPrompt', { section: () => () => {} } as never)
+    ctx2.provide('cabinetHost', host)
+    const roster = new CabinetRosterService(ctx2)
+    roster.reconcileActiveMatters()
+
+    const fresh = host.getMatterById('mtr-fresh')!
+    expect(fresh.status).toBe('active')
+    expect(fresh.pendingQuestion).toBe(true)
+    expect(host.getMatterById('mtr-answered')?.pendingItems ?? []).toEqual([])
+    expect((host.getMatterById('mtr-stale')?.pendingItems ?? []).length).toBeGreaterThan(0)
+    expect(loadMatters(dataDir).kind).toBe('ok')
+  })
+})
+
+describe('BUG-160 routine projection is single-flight and merge-safe', () => {
+  it('creates one native schedule under concurrent syncs and keeps a single scheduleId', async () => {
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    const host = makeHost(dataDir, deskDir)
+    const primary = host.getManifest().seats.find(seat => seat.primary === true)
+    expect(primary).toBeDefined()
+    host.commitManifest({ ...host.getManifest(), seats: host.getManifest().seats.map(seat => (seat.primary === true ? { ...seat, currentSessionId: 'sess-primary' } : seat)) }, host.getManifest().revision)
+
+    const routine: RoutineSpec = {
+      id: 'morning', title: '晨报', prompt: '汇总', trigger: 'schedule', triggerLabel: '每天 08:00',
+      schedule: { kind: 'daily', time: '08:00' }, enabled: true,
+    }
+    saveRoutines(dataDir, [routine])
+
+    let created = 0
+    const schedules: Array<{ id: string; title: string }> = []
+    const ctx = new Context()
+    ctx.provide('tools', { guard: () => () => {} } as never)
+    ctx.provide('agents', { list: () => [] } as never)
+    ctx.provide('systemPrompt', { section: () => () => {} } as never)
+    ctx.provide('cabinetHost', host)
+    ctx.provide('schedule', {
+      // A faithful stand-in: a created row IS listed on the next pass, which is what lets the
+      // queued re-run converge instead of duplicating.
+      list: async () => schedules,
+      create: async (_sid: unknown, payload: { title?: string }) => {
+        created += 1
+        await new Promise(resolve => { setTimeout(resolve, 25) })
+        const row = { id: `sch-${String(created)}`, title: String(payload.title ?? '') }
+        schedules.push(row)
+        return row
+      },
+      delete: async () => ({}),
+    } as never)
+    const roster = new CabinetRosterService(ctx)
+    await Promise.all([roster.syncRoutineSchedules(), roster.syncRoutineSchedules()])
+
+    expect(created).toBe(1)
+    const saved = loadRoutines(dataDir)
+    expect(saved.kind).toBe('ok')
+    if (saved.kind === 'ok') {
+      expect(saved.value).toHaveLength(1)
+      expect(saved.value[0]?.scheduleId).toBe('sch-1')
+    }
+    expect(readFileSync(join(dataDir, 'shared', 'routines.json'), 'utf8')).toContain('sch-1')
+    expect(existsSync(join(dataDir, 'shared', 'routines.json.corrupt-1'))).toBe(false)
+  })
+})

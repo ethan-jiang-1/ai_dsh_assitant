@@ -70,6 +70,7 @@ export interface SessionDiagnosisSummary {
 export interface CabinetFederationReport {
   readonly mode: 'cabinet-federation'
   readonly rootSessionId: string
+  readonly rootSessionIds: readonly string[]
   readonly timeWindow: { readonly firstEventAt: number | null; readonly lastEventAt: number | null; readonly wallClockMs: number }
   readonly totals: {
     readonly sessions: number
@@ -120,6 +121,7 @@ export function summarizeCabinetSession(
 
 export function summarizeCabinetFederation(input: {
   readonly rootSessionId: string
+  readonly rootSessionIds?: readonly string[]
   readonly sessionsById: Map<string, readonly Record<string, unknown>[]>
   readonly manifest?: { readonly seats?: readonly { readonly id: string; readonly displayName: string; readonly preset: string; readonly primary?: boolean; readonly currentSessionId?: string }[] }
   readonly dispatches?: readonly Record<string, unknown>[]

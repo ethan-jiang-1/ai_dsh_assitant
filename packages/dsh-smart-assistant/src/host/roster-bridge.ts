@@ -18,7 +18,7 @@
  * @module dsh-smart-assistant/host/roster-bridge
  */
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readdirSync } from 'node:fs'
+import { mkdirSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -127,7 +127,7 @@ function nowIso(): string {
 function sameMatterState(a: MatterRecord, b: MatterRecord): boolean {
   return a.status === b.status
     && a.summary === b.summary
-    && a.pendingQuestion === b.pendingQuestion
+    && (a.pendingQuestion === true) === (b.pendingQuestion === true)
     && a.deliverableState === b.deliverableState
     && JSON.stringify(a.deliverableDirs) === JSON.stringify(b.deliverableDirs)
     && JSON.stringify(a.pendingItems ?? []) === JSON.stringify(b.pendingItems ?? [])
@@ -164,6 +164,8 @@ export class CabinetRosterService extends Service {
   private readonly effortDisposers = new Map<string, () => void>()
   private readonly rotatingSeats = new Set<string>()
   private readonly ensuringSeats = new Map<string, Promise<string>>()
+  private routineSyncInFlight: Promise<void> | undefined
+  private routineSyncQueued = false
   private readonly brainHooks: BrainHooksHandle | undefined
   private readonly inboxWatcher: DeskInboxWatcher
   private readonly coalesceWindowMs: number
@@ -510,6 +512,24 @@ export class CabinetRosterService extends Service {
    * Inspect the deliverable bundles on disk: self-declared contract state (BUG-109), README texts
    * for pending-item extraction (BUG-110), and the primary document for the conclusion summary (BUG-111).
    */
+  /** Newest mtime among the deliverable files, used as the「answered after delivery」watermark. */
+  private newestDeliverableMtime(dirs: readonly string[]): number | undefined {
+    let newest: number | undefined
+    for (const dir of dirs) {
+      try {
+        for (const name of readdirSync(join(this.ctx.cabinetHost.deskDir, dir))) {
+          if (name.startsWith('.')) continue
+          try {
+            const stat = statSync(join(this.ctx.cabinetHost.deskDir, dir, name))
+            if (!stat.isFile()) continue
+            if (newest === undefined || stat.mtimeMs > newest) newest = stat.mtimeMs
+          } catch { continue }
+        }
+      } catch { continue }
+    }
+    return newest
+  }
+
   private inspectDeliverables(dirs: readonly string[]): {
     readonly state: DeliverableContractState | undefined
     readonly texts: readonly string[]
@@ -620,13 +640,17 @@ export class CabinetRosterService extends Service {
       content: [{ type: 'text', text: lines.join('\n') }],
       source: { kind: 'user' },
     }))
-    const remaining = target !== undefined ? items.filter(item => item.id !== target.id) : []
+    // BUG-160: the agent lookup awaited — commit onto the CURRENT record, not the pre-await copy,
+    // or a concurrent turn-end silently loses both answers.
+    const latest = host.getMatterById(input.matterId) ?? matter
+    const itemsNow = latest.pendingItems ?? []
+    const remaining = target !== undefined ? itemsNow.filter(item => item.id !== input.itemId) : []
     const next: MatterRecord = {
-      ...matter,
+      ...latest,
       updatedAt: nowIso(),
       pendingItems: remaining,
       pendingQuestion: remaining.length > 0,
-      status: remaining.length === 0 && matter.status === 'pending_confirm' ? 'turned' : matter.status,
+      status: remaining.length === 0 && latest.status === 'pending_confirm' ? 'turned' : latest.status,
     }
     return host.commitMatter(next)
   }
@@ -782,14 +806,26 @@ export class CabinetRosterService extends Service {
         ])
         const hasDeliverables = this.hasLiveDeliverables(current, deliverableDirs)
         const inspected = hasDeliverables ? this.inspectDeliverables(deliverableDirs) : undefined
-        const status = this.computeMatterStatus(current.matterId, resolveDeliveredStatus(hasDeliverables, inspected?.state))
+        // BUG-159: a freshly opened matter with no deliverables is `active`, not «对话中»; only a
+        // record that already claimed a delivery may be re-derived downward.
+        const derived = resolveDeliveredStatus(hasDeliverables, inspected?.state)
+        const status = this.computeMatterStatus(
+          current.matterId,
+          !hasDeliverables && current.status === 'active' ? 'active' : derived,
+        )
         const conclusion = inspected?.primary !== undefined ? summarizeDeliverableConclusion(inspected.primary) : undefined
         const summary = this.matterSummaryCandidate(current, undefined, hasDeliverables, conclusion)
-        const pendingItems = mergePendingItems(
-          current.pendingItems,
-          this.extractMatterPendingItems(inspected, undefined),
-          inspected?.state === 'confirmed' || status === 'delivered',
-        )
+        // BUG-159: an answer the principal just gave outranks the old draft still on disk. When the
+        // record was updated after the newest deliverable file, do not re-extract those items.
+        const newestDeliverableAt = this.newestDeliverableMtime(deliverableDirs)
+        const answeredSinceDelivery = newestDeliverableAt !== undefined && Date.parse(current.updatedAt) >= newestDeliverableAt
+        const pendingItems = answeredSinceDelivery
+          ? (current.pendingItems ?? [])
+          : mergePendingItems(
+              current.pendingItems,
+              this.extractMatterPendingItems(inspected, undefined),
+              inspected?.state === 'confirmed' || status === 'delivered',
+            )
         const { deliverableState: _previousState, summary: _previousSummary, ...base } = current
         // A bundle header (`> 版本 v1.0 · 状态：draft`) is not a summary; when the record only ever
         // captured one, drop it rather than keep a metadata fragment on the board.
@@ -800,7 +836,8 @@ export class CabinetRosterService extends Service {
           deliverableDirs,
           ...(inspected?.state !== undefined ? { deliverableState: inspected.state } : {}),
           pendingItems,
-          pendingQuestion: pendingItems.length > 0,
+          // A pending `ask_user_question` is not cleared by a re-read; only a turn end owns that.
+          pendingQuestion: current.pendingQuestion === true || pendingItems.length > 0,
           ...(repairedSummary !== undefined ? { summary: repairedSummary } : {}),
         }
         if (sameMatterState(current, next)) continue
@@ -1206,6 +1243,7 @@ export class CabinetRosterService extends Service {
     const primarySeat = resolvePrimarySeat(manifest)
     let changed = false
     const updatedSeats: SeatSpec[] = []
+    const createdBindings = new Map<string, string>()
 
     for (const seat of manifest.seats) {
       if (seat.disabled === true) {
@@ -1235,14 +1273,27 @@ export class CabinetRosterService extends Service {
       const sid = String(created.sessionId)
       host.bindSeatSession(seat.id, sid, host.deskDir)
       updatedSeats.push({ ...seat, currentSessionId: sid })
+      createdBindings.set(seat.id, sid)
       changed = true
     }
 
+    // BUG-160: commit onto the latest manifest and retry on a concurrent edit instead of writing a
+    // stale snapshot over a seat the API just changed.
     if (changed) {
-      manifest = host.commitManifest(
-        { ...manifest, deskDir: host.deskDir, seats: updatedSeats },
-        manifest.revision,
-      )
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        manifest = host.getManifest()
+        const seats = manifest.seats.map(seat => {
+          const sid = createdBindings.get(seat.id)
+          return sid !== undefined && seat.currentSessionId === undefined ? { ...seat, currentSessionId: sid } : seat
+        })
+        try {
+          manifest = host.commitManifest({ ...manifest, deskDir: host.deskDir, seats }, manifest.revision)
+          break
+        } catch (err) {
+          if (err instanceof RevisionConflictError && attempt < 3) continue
+          throw err
+        }
+      }
     }
     await this.pruneStaleCabinetWorkspaces(String(ws.id))
     this.syncDispatchTools()
@@ -1267,8 +1318,30 @@ export class CabinetRosterService extends Service {
     return this.getRoutines().find(r => r.enabled && r.trigger === 'desk-inbox')
   }
 
-  /** V4-S3: Project enabled `schedule` routines onto native DSH `ctx.schedule` on the primary seat (idempotent). */
+  /**
+   * V4-S3: Project enabled `schedule` routines onto native DSH `ctx.schedule` on the primary seat.
+   * Single-flight with one queued rerun (BUG-160): two concurrent callers used to read the same
+   * empty schedule list, create duplicates, then overwrite each other's `routines.json`.
+   */
   async syncRoutineSchedules(): Promise<void> {
+    if (this.routineSyncInFlight !== undefined) {
+      this.routineSyncQueued = true
+      return this.routineSyncInFlight
+    }
+    const run = this.runSyncRoutineSchedules().finally(() => {
+      if (this.routineSyncInFlight === run) this.routineSyncInFlight = undefined
+      if (this.routineSyncQueued) {
+        this.routineSyncQueued = false
+        void this.syncRoutineSchedules().catch((err: unknown) => {
+          this.log.warn(`queued syncRoutineSchedules failed: ${err instanceof Error ? err.message : String(err)}`)
+        })
+      }
+    })
+    this.routineSyncInFlight = run
+    return run
+  }
+
+  private async runSyncRoutineSchedules(): Promise<void> {
     const host = this.ctx.cabinetHost
     const primary = resolvePrimarySeat(host.getManifest())
     if (primary?.currentSessionId === undefined) return
@@ -1331,7 +1404,28 @@ export class CabinetRosterService extends Service {
       }
     }
 
-    if (dirty) saveRoutines(host.dataDir, next)
+    if (!dirty) return
+    // Merge only the `scheduleId` this pass owns; a concurrent toggle/run must not be clobbered.
+    const latest = this.getRoutines()
+    const merged = latest.map(routine => {
+      const projected = next.find(entry => entry.id === routine.id)
+      if (projected === undefined) return routine
+      if (projected.scheduleId === undefined) {
+        const { scheduleId: _dropped, ...rest } = routine
+        return rest
+      }
+      return routine.scheduleId === projected.scheduleId ? routine : { ...routine, scheduleId: projected.scheduleId }
+    })
+    saveRoutines(host.dataDir, merged)
+  }
+
+  /** Apply one routine's field patch onto the latest `routines.json` (BUG-160 lost-update fix). */
+  private commitRoutineFields(id: string, patch: Partial<RoutineSpec>): RoutineSpec | undefined {
+    const latest = this.getRoutines()
+    if (!latest.some(routine => routine.id === id)) return undefined
+    const next = latest.map(routine => (routine.id === id ? { ...routine, ...patch } : routine))
+    saveRoutines(this.ctx.cabinetHost.dataDir, next)
+    return next.find(routine => routine.id === id)
   }
 
   /** V4-S3: Toggle a routine on/off and sync with native DSH `ctx.schedule`. */
@@ -1389,12 +1483,9 @@ export class CabinetRosterService extends Service {
       const files = trigger?.files ?? this.deskInboxFiles()
       if (files.length === 0) {
         const reason = '手动试跑（收件箱当前为空）'
-        const updated = list.map(r => (r.id === routine.id
-          ? { ...r, lastRunAt: now, lastStatus: 'ok' as const, lastSummary: reason, lastTrigger: { kind: triggerKind, reason, at: now } }
-          : r))
-        saveRoutines(host.dataDir, updated)
+        const committed = this.commitRoutineFields(routine.id, { lastRunAt: now, lastStatus: 'ok', lastSummary: reason, lastTrigger: { kind: triggerKind, reason, at: now } }) ?? routine
         return {
-          routine: updated.find(r => r.id === routine.id)!,
+          routine: committed,
           seatId: targetSeat.id,
           skipped: true,
           notice: `收件箱当前为空，未唤醒${targetSeat.displayName}。`,
@@ -1426,12 +1517,9 @@ export class CabinetRosterService extends Service {
         ? `收到 inbox/${(inboxFiles.length > 0 ? inboxFiles : ['新文件']).slice(0, 3).join('、')}`
         : `手动试跑（本来触发方式：${routine.triggerLabel}）`
     const summary = `${reason} · 已派发至 ${targetSeat.displayName}`
-    const updated = list.map(r => (r.id === routine.id
-      ? { ...r, lastRunAt: now, lastStatus: 'ok' as const, lastSummary: summary, lastTrigger: { kind: triggerKind, reason, at: now, ...(inboxFiles.length > 0 ? { files: inboxFiles } : {}) } }
-      : r))
-    saveRoutines(host.dataDir, updated)
+    const committed = this.commitRoutineFields(routine.id, { lastRunAt: now, lastStatus: 'ok', lastSummary: summary, lastTrigger: { kind: triggerKind, reason, at: now, ...(inboxFiles.length > 0 ? { files: inboxFiles } : {}) } }) ?? routine
     return {
-      routine: updated.find(r => r.id === routine.id)!,
+      routine: committed,
       sessionId: targetSid,
       seatId: targetSeat.id,
     }

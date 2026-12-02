@@ -795,6 +795,7 @@ export function summarizeCabinetSession(records, options = {}) {
  * dedicated Matter threads (`matters.json`) + spawned/forked subagents.
  * @param {{
  *   rootSessionId: string,
+ *   rootSessionIds?: readonly string[],
  *   sessionsById: Map<string, readonly Record<string, any>[]>,
  *   manifest?: { seats?: readonly { id: string, displayName: string, preset: string, primary?: boolean, currentSessionId?: string }[] },
  *   dispatches?: readonly Record<string, any>[],

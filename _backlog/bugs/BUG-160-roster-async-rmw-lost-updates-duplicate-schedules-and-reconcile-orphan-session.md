@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 修复落地
 severity: P1
 opened: 2026-12-02
 ---
 
 # BUG-160：`CabinetRosterService` 多处跨 `await` 读改写缺少并发串行化与重读，致重复原生定时任务、丢开关状态、复活已答复待决项、归档丢交付物与启动泄漏置顶孤儿会话
 
-> 严重级别：P1（多入口并发操作数据丢失与重复定时触发）｜发现：2026-12-02（RE-03 探索式测试 E2 并发探针确认）｜状态：修复就绪
+> 严重级别：P1（多入口并发操作数据丢失与重复定时触发）｜发现：2026-12-02（RE-03 探索式测试 E2 并发探针确认）｜状态：修复落地
 
 在 Web 界面多按钮快速操作、多标签页或后台巩固与前台操作并发时，`CabinetRosterService` 有五处读-等-写（read-await-write）路径在 `await` 后直接拿过期内存快照整文件覆盖磁盘或未回滚新建会话，实测全部稳定触发丢更新、重复定时任务或孤儿会话。
 
@@ -46,3 +46,8 @@ opened: 2026-12-02
 4. `answerMatterPendingItems` / `closeAndArchiveMatter` 在 `await` 之后重新取当前记录再提交。
 5. `runReconcileSeats` 的清单提交用乐观重试（最多 4 次），不拿过期快照覆盖并发席位修改。
 6. 测试：并发两次 sync 只 `create` 一次且 `routines.json` 只有一个 `scheduleId`。
+
+## 验收证据
+
+- 代码：`syncRoutineSchedules` 拆为单飞包装 + `runSyncRoutineSchedules`，尾随重跑一次；写回只合并 `scheduleId`；`runRoutineNow` 两次写回改走 `commitRoutineFields`（读最新后按 id 合并）；`answerMatterPendingItems` 与 `closeAndArchiveMatter` 在 `await` 后重取快照；`runReconcileSeats` 的清单提交改为基于最新 revision 的乐观重试。
+- 单测：`tests/host/matter-reconcile-and-routine-rmw.spec.ts` 并发两次 `syncRoutineSchedules()` → 原生 `create` 仅 1 次、`routines.json` 只有一个 `scheduleId`（尾随重跑在真实 list 语义下收敛）。

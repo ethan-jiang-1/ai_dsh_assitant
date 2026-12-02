@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 修复落地
 severity: P1
 opened: 2026-12-02
 ---
 
 # BUG-159：`reconcileActiveMatters`（BUG-125 工作区实现）在每次 `/api/cabinet.state` 轮询时抹除待答标记与回复态待决项、复活已答复项，且干净启动非幂等重写 `matters.json`
 
-> 严重级别：P1（工作区待提交实现直接回归 BUG-097 / BUG-110 并违背 BUG-125 幂等性修好定义）｜发现：2026-12-02（RE-03 探索式测试 E2 实跑探针确认）｜状态：修复就绪
+> 严重级别：P1（工作区待提交实现直接回归 BUG-097 / BUG-110 并违背 BUG-125 幂等性修好定义）｜发现：2026-12-02（RE-03 探索式测试 E2 实跑探针确认）｜状态：修复落地
 
 当前工作树中尚未提交的 `reconcileActiveMatters()`（[roster-bridge.ts:769-811](../../packages/dsh-smart-assistant/src/host/roster-bridge.ts#L769-L811) 与 [cabinet-routes.ts:198](../../packages/dsh-smart-assistant/src/host/cabinet-routes.ts#L198)）在每次 `GET /api/cabinet.state` 轮询时无条件按磁盘交付物覆写专事状态，实测触发四项严重回归：抹除 `ask_user_question` 提醒、秒级复活主人刚通过「一键按默认确认」消解的待决项、清空回复态待决项并将新开 `active` 专事降为 `turned`，且在完全干净的 home 上每次重启都会重写 `matters.json`。
 
@@ -41,3 +41,8 @@ opened: 2026-12-02
 3. 尚无交付物的新建 `active` 专事不会被降级成「对话中」。
 4. `pendingQuestion` 的 `undefined` 与 `false` 视为同一状态，避免读一次写一次。
 5. 测试：fresh active 保持 active 且 pendingQuestion 保留；已答复事项不回生；旧记录仍会被重提。
+
+## 验收证据
+
+- 代码：`reconcileActiveMatters` 对无交付物的 `active` 保持 `active`；`pendingQuestion` 取「原值 true ∪ 现有条目」；新增「最新交付文件 mtime vs 记录 updatedAt」水位，晚于文件即视为已答复、不重提条目；`sameMatterState` 把 `undefined`/`false` 归一。
+- 单测：`tests/host/matter-reconcile-and-routine-rmw.spec.ts` 三个事项分别验证 fresh active 不回退、已答复不回生、旧记录仍重提。
