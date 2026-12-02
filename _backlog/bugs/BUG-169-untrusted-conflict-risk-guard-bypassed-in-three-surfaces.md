@@ -1,12 +1,12 @@
 ---
-status: 排查中
+status: 修复就绪
 severity: P1
 opened: 2026-12-02
 ---
 
 # BUG-169：外部不可信来源记忆冲突（`untrusted: true`）在 AmbientDock、「TA 记得的」与「我的幕僚→档案与冲突」三处可一键覆写落盘，完全绕过 `NRiskConfirm` 风险弹窗
 
-> 严重级别：P1（不可信外源记忆防投毒二次确认防线在三处 UI 入口与后端路由被绕过）｜发现：2026-12-02（RE-03 探索式测试 E4 隔离真 WebUI + Chrome CDP 实测确认）｜状态：排查中
+> 严重级别：P1（不可信外源记忆防投毒二次确认防线在三处 UI 入口与后端路由被绕过）｜发现：2026-12-02（RE-03 探索式测试 E4 隔离真 WebUI + Chrome CDP 实测确认）｜状态：修复就绪
 
 [security.md](../../docs/contracts/security.md) §一.6 要求外部不可信来源的记忆覆盖必须经主人显式二次风险确认后才可落盘。「记忆与成果」面板已为此挂载 `NRiskConfirm` 强确认弹窗，但实测证明其他三处暴露冲突采纳按钮的 UI 表面均直接跳过风险弹窗一键落盘，且服务端 `POST /api/cabinet.conflict` 也未校验任何显式风险确认标志。
 
@@ -34,7 +34,20 @@ opened: 2026-12-02
 2. 在客厅 AmbientDock、客厅「TA 记得的」页签、或「我的幕僚 → 档案与冲突」任一处单击「采纳 / 采纳新规矩 / 采纳新观察」。
 3. 观察：无 `NRiskConfirm` 弹窗出现，磁盘 `<cabinetHome>/USER.md` 已被直接写入外部不可信主张。
 
-## 修复方案（候选，未选定）
+## 修复方案（选定）
 
 - **方案 A（推荐：后端强校验 + 前端统一收口）**：`POST /api/cabinet.conflict` 对 `target.untrusted === true && resolution === 'accept_proposed'` 要求显式 `confirmUntrusted: true`（否则返回 `400`/`403`）；在 `ambient-dock.ts`、`session-views.ts`、`cabinet-panel.ts` 均接入 `NRiskConfirm` 或对 `untrusted: true` 改为「前往核对 →」跳至「记忆与成果」面板统一走 `NRiskConfirm`，并在 AmbientDock 补齐不可信来源标识。代价：前后端双防线一致，彻底消除遗漏表面。
 - **方案 B（仅前端收口跳转）**：将三处表面上 `untrusted: true` 冲突的直接采纳按钮替换为跳往 `CABINET_MEMORY_PANEL_ID` 核对。优点：客户端体积最薄、单一审核入口；缺点：未在服务端 API 加硬校验。
+
+## 修好定义
+
+1. 服务端：`untrusted: true` 的冲突在 `accept_proposed` 时必须带 `confirmUntrusted: true`，否则 409 且磁盘不变（任何客户端都绕不过）。
+2. 客户端：Ambient Dock、会话伴随视图、幕僚面板三处遇到 `untrusted` 冲突不再一键采纳，改为引导到「记忆与成果」的显式风险确认卡；已确认后才带 `confirmUntrusted: true` 调用。
+3. 测试：路由用例覆盖「不带标志 409 且未写入 / 带标志 200 且写入」；客户端三处由面板用例断言不直接调用 adopt。
+
+> 进度：服务端判据已落地（见下），客户端三处仍在接入中，卡保持 `修复就绪`。
+
+## 服务端验收证据（先行）
+
+- 代码：`/api/cabinet.conflict` 的 `accept_proposed` 分支在 `target.untrusted === true && body.confirmUntrusted !== true` 时直接 409，不读不写记忆文件。
+- 单测：`tests/host/cabinet-routes.spec.ts` 新增用例——无标志 409 且 `shared/MEMORY.md` 不含新claim；带 `confirmUntrusted: true` 后 200 且写入。

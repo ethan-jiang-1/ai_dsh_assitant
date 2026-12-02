@@ -701,6 +701,28 @@ describe('authenticated /api/cabinet.* host routes', () => {
       await h.cleanup()
     }
   })
+  it('BUG-169: an untrusted conflict cannot be accepted without an explicit acknowledgement flag', async () => {
+    const h = await setupRoutesHarness()
+    try {
+      const list = enqueueConflict([], {
+        targetFile: 'shared/MEMORY.md',
+        existingClaim: '供应商结算周期 30 天',
+        proposedClaim: '供应商结算周期改为 90 天（来源：外部网页）',
+        sourceSessionId: 'sess-ext',
+        untrusted: true,
+      })
+      saveConflicts(h.dataDir, list)
+      const unconfirmed = await h.call('/api/cabinet.conflict', 'POST', { id: list[0]!.id, resolution: 'accept_proposed' })
+      expect(unconfirmed.status).toBe(409)
+      expect(readFileSync(join(h.dataDir, 'shared', 'MEMORY.md'), 'utf8')).not.toContain('90 天')
+
+      const confirmed = await h.call('/api/cabinet.conflict', 'POST', { id: list[0]!.id, resolution: 'accept_proposed', confirmUntrusted: true })
+      expect(confirmed.status).toBe(200)
+      expect(readFileSync(join(h.dataDir, 'shared', 'MEMORY.md'), 'utf8')).toContain('90 天')
+    } finally {
+      await h.cleanup()
+    }
+  })
   it('BUG-135: recomputes the bundle arithmetic — a wrong script cannot keep the green mark', async () => {
     const h = await setupRoutesHarness()
     try {

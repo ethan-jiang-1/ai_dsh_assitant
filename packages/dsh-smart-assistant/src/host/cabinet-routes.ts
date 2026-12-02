@@ -734,6 +734,11 @@ async function handleConflict(host: CabinetHostService, request: Request): Promi
   }
   let writtenFileKey: string | undefined
   if (resolution === 'accept_proposed') {
+    // BUG-169: accepting an externally-sourced claim overwrites the principal's standing rule;
+    // the server must not take any client's word for it without the explicit acknowledgement flag.
+    if (target.untrusted === true && body.confirmUntrusted !== true) {
+      return jsonRes({ ok: false, error: 'This conflict came from an untrusted external source; resend with confirmUntrusted: true after the principal acknowledged it.' }, 409)
+    }
     const canonicalKey = resolveEditableBrainKey(host, target.targetFile) ?? 'shared/MEMORY.md'
     const boundary = openBrainBoundary(host, true)
     if (boundary === undefined) return jsonRes({ ok: false, error: 'cabinet data directory unavailable.' }, 500)
