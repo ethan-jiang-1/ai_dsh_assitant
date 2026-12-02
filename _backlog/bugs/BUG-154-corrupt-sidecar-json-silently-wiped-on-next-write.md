@@ -1,12 +1,12 @@
 ---
-status: 排查中
+status: 修复就绪
 severity: P1
 opened: 2026-12-02
 ---
 
 # BUG-154：损坏的侧车 JSON 在读入时被静默视为空表，并在下一次写入时无告警无备份直接覆写清零用户数据
 
-> 严重级别：P1（静默销毁可恢复的用户状态数据，且内存与磁盘截断水位分裂）｜发现：2026-12-02（RE-03 探索式测试 E5 与 E2 双路探针确认）｜状态：排查中
+> 严重级别：P1（静默销毁可恢复的用户状态数据，且内存与磁盘截断水位分裂）｜发现：2026-12-02（RE-03 探索式测试 E5 与 E2 双路探针确认）｜状态：修复就绪
 
 与 `saveCabinetManifest` 拒绝覆写损坏 `cabinet.yaml` 的 fail-loud 纪律相反，其余侧车持久化文件（`shared/matters.json`、`dispatches.json`、`shared/conflicts.json`、`shared/memory-proposals.json`）在遭遇意外截断或损坏时，宿主启动和工具写入路径均零日志告警将其静默降级为 `[]`，并在紧接着的任意一次正常写操作中直接覆写原文件，彻底销毁全部历史用户数据。此外 `saveMatters` 落盘按 `MAX_MATTERS=200` 截断，但内存 `mattersCache` 保留全量（501 条），造成内存与磁盘视图分裂。
 
@@ -33,7 +33,13 @@ opened: 2026-12-02
 1. 运行 `TSX_TSCONFIG_PATH=tsconfig.tsx.json node --import tsx/esm runtime/tmp/explore/e5-dirty-home-ops/probe1-dirty-corrupt-large-home.ts`，观察 Test 1A（零日志启动 + 写入即销毁原损坏文件内容）与 Test 1D.4（`mattersCache=501` vs `onDisk=200`）。
 2. 运行 `node --import tsx runtime/tmp/explore/e2-routes-concurrency/probe-02-routes-security-and-mutations.ts`，观察 CASE 6：`POST /api/cabinet.pin-memory` 在损坏文件上返回 `200` 并覆写原文件。
 
-## 修复方案（候选，未选定）
+## 修复方案（选定）
 
 - **方案 A（推荐：隔离备份 + `warn` 告警 + 内存与磁盘截断水位对齐）**：在 `cabinet-core` 侧车 `save*` 写入前检查目标文件是否存在且当前无法合法解析，若是则先原子拷贝备份至 `<file>.corrupt.<timestamp>.bak` 再写新内容；所有宿主加载点在 `loaded.kind === 'corrupt'` 时必打 `warn` 日志并暴露进 `/cabinet-diagnostics`；同时 `commitMatter` 将 `this.mattersCache` 与 `saveMatters` 截断结果保持一致。优点：不因单侧车损坏瘫痪系统，同时绝不静默销毁可抢救数据。
 - **方案 B（严格 fail-loud 拒写，与 `saveCabinetManifest` 一致）**：`save*` 与 `handlePinMemory` 遇现有磁盘文件 `corrupt` 时直接抛错 / 返 `500` 拒绝覆写，待人工修复或清除后恢复写入。缺点：单一非关键侧车损坏会阻断对应新写入直至人工介入。
+
+## 修好定义
+
+1. 任何侧车 JSON（`matters.json`、`dispatches.json`、`routines.json`、`memory-proposals.json`、`conflicts.json`）在解析失败后被写入时，原文件先改名为 `<name>.corrupt-<epoch>` 保留，不再无痕覆写。
+2. 健康或缺失的侧车不会被误备份（不产生 `.corrupt-*` 噪声）。
+3. 测试：损坏 `matters.json`/`memory-proposals.json` → 写入后新表可读且旧字节在备份里；健康表二次写入无备份。
