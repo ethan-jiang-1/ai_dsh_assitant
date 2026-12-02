@@ -85,7 +85,8 @@ export function normalizeMemoryBullet(
 export function applyMemoryBullet(
   currentText: string,
   rawBullet: string,
-  fileLabel: MemoryProposalTarget = 'USER.md',
+  /** Cap label; an `advisors/<id>/MEMORY.md` key is allowed when a frozen conflict is accepted (BUG-147). */
+  fileLabel: string = 'USER.md',
   options: { readonly untrustedContext?: boolean; readonly replaces?: string } = {},
 ): {
   readonly ok: true

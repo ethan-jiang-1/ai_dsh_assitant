@@ -8,7 +8,7 @@
  * @module dsh-smart-assistant/host/cabinet-routes
  */
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
@@ -19,12 +19,16 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import {
   DELIVERABLES_ROOT,
   SEAT_ID_RE,
+  SafeBoundaryFs,
+  applyConflictClaim,
   applyMemoryBullet,
+  asRelativePath,
   assessSeatVerification,
   atomicWriteFileSync,
   checkArithmetic,
   checkMemoryCap,
   cloneSeatSafe,
+  describeFailure,
   expandHomePrefix,
   isInsideDir,
   loadConflicts,
@@ -41,7 +45,9 @@ import {
   revertMemoryBullet,
   saveConflicts,
   saveMemoryProposals,
+  validateCabinetManifest,
   validateDeskDir,
+  RevisionConflictError,
   type AuthorizedDir,
   type CabinetPresetId,
   type Figure,
@@ -150,16 +156,74 @@ function listDeliverableBundles(
   return items.sort((a, b) => b.mtimeMs - a.mtimeMs).map(({ mtimeMs: _m, ...rest }) => rest)
 }
 
-function resolveEditableBrainPath(host: CabinetHostService, key: string): string | undefined {
-  const trimmed = key.trim()
-  if (trimmed === 'USER.md' || trimmed === 'shared/MEMORY.md' || trimmed === 'shared/commitments.md') {
-    return join(host.dataDir, trimmed)
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * BUG-146: resolve one allowlisted brain key to its canonical spelling. The SAME canonical key
+ * drives the memory cap, the incremental memory revision and every response echo, so a
+ * `"shared/MEMORY.md "` variant can never write the real file while bypassing the ceiling.
+ */
+function resolveEditableBrainKey(host: CabinetHostService, key: string): string | undefined {
+  const canonicalKey = key.trim()
+  if (canonicalKey === 'USER.md' || canonicalKey === 'shared/MEMORY.md' || canonicalKey === 'shared/commitments.md') {
+    return canonicalKey
   }
-  const match = /^advisors\/([^/]+)\/(SOUL|MEMORY)\.md$/u.exec(trimmed)
+  const match = /^advisors\/([^/]+)\/(SOUL|MEMORY)\.md$/u.exec(canonicalKey)
   if (match === null) return undefined
   const seatId = match[1]!
   if (!SEAT_ID_RE.test(seatId) || host.getSeatById(seatId) === undefined) return undefined
-  return join(host.dataDir, 'advisors', seatId, `${match[2]!}.md`)
+  return canonicalKey
+}
+
+type BrainFileRead =
+  | { readonly kind: 'ok'; readonly content: string }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'refused'; readonly status: 403 | 500; readonly error: string }
+
+function openBrainBoundary(host: CabinetHostService, createRoot: boolean): SafeBoundaryFs | undefined {
+  if (!existsSync(host.dataDir)) {
+    if (!createRoot) return undefined
+    try {
+      mkdirSync(host.dataDir, { recursive: true })
+    } catch {
+      return undefined
+    }
+  }
+  const opened = SafeBoundaryFs.open({ root: host.dataDir, label: 'cabinet data directory' })
+  return opened.kind === 'ok' ? opened.value : undefined
+}
+
+/** Read through `SafeBoundaryFs`: a symlinked brain file (or symlinked parent) is a 403, never a leak. */
+function readBrainFile(boundary: SafeBoundaryFs | undefined, canonicalKey: string): BrainFileRead {
+  if (boundary === undefined) return { kind: 'absent' }
+  const rel = asRelativePath(canonicalKey)
+  if (rel.kind !== 'ok') return { kind: 'refused', status: 403, error: rel.reason }
+  const read = boundary.readText(rel.value)
+  if (read.kind === 'ok') return { kind: 'ok', content: read.value }
+  if (read.kind === 'absent') return { kind: 'absent' }
+  if (read.kind === 'escaped') {
+    return { kind: 'refused', status: 403, error: describeFailure(read) ?? 'path escapes the cabinet data directory' }
+  }
+  return { kind: 'refused', status: 500, error: describeFailure(read) ?? 'cannot read brain file' }
+}
+
+async function writeBrainFile(
+  boundary: SafeBoundaryFs | undefined,
+  canonicalKey: string,
+  content: string,
+): Promise<{ readonly ok: true } | { readonly ok: false; readonly status: 403 | 500; readonly error: string }> {
+  if (boundary === undefined) return { ok: false, status: 500, error: 'cabinet data directory unavailable.' }
+  const rel = asRelativePath(canonicalKey)
+  if (rel.kind !== 'ok') return { ok: false, status: 403, error: rel.reason }
+  const written = await boundary.writeText(rel.value, content)
+  if (written.kind === 'ok') return { ok: true }
+  return {
+    ok: false,
+    status: written.kind === 'escaped' ? 403 : 500,
+    error: describeFailure(written) ?? 'cannot write brain file',
+  }
 }
 
 const RECEIPT_TTL_MS = 10 * 60_000
@@ -298,6 +362,97 @@ async function handleGetState(ctx: Context, host: CabinetHostService, roster: Ca
   })
 }
 
+/**
+ * BUG-148: refuse a seat mutation before it touches disk. `saveCabinetManifest` already validates,
+ * but it runs AFTER `advisors/<id>/{SOUL,MEMORY}.md` were written — an invalid color or an
+ * `(cabinet-external, confidential)` tier used to leave an orphan advisor directory behind.
+ */
+function seatCandidateRejection(candidate: unknown): string | undefined {
+  const validated = validateCabinetManifest(candidate)
+  if (validated.kind === 'ok') return undefined
+  return `refusing to write invalid cabinet.yaml: ${validated.kind === 'corrupt' ? validated.reason : validated.kind}`
+}
+
+interface SeatArtifactSnapshot {
+  readonly advisorDir: string
+  readonly dirExisted: boolean
+  readonly files: readonly { readonly path: string; readonly previous: string | undefined }[]
+}
+
+/** Stage `<cabinetHome>/advisors/<id>/*`, remembering prior bytes so a failed commit can undo it. */
+function writeSeatArtifacts(advisorDir: string, files: Readonly<Record<string, string>>): SeatArtifactSnapshot {
+  const dirExisted = existsSync(advisorDir)
+  mkdirSync(advisorDir, { recursive: true })
+  const snapshots: Array<{ path: string; previous: string | undefined }> = []
+  for (const [name, content] of Object.entries(files)) {
+    const path = join(advisorDir, name)
+    const previous = existsSync(path) ? readFileSync(path, 'utf8') : undefined
+    atomicWriteFileSync(path, content)
+    snapshots.push({ path, previous })
+  }
+  return { advisorDir, dirExisted, files: snapshots }
+}
+
+function rollbackSeatArtifacts(ctx: Context, seatId: string, snapshot: SeatArtifactSnapshot): void {
+  try {
+    for (const file of snapshot.files) {
+      if (file.previous === undefined) rmSync(file.path, { force: true })
+      else atomicWriteFileSync(file.path, file.previous)
+    }
+    if (!snapshot.dirExisted) rmSync(snapshot.advisorDir, { recursive: true, force: true })
+  } catch (err) {
+    cabinetLogger(ctx, 'routes').error(`seat artifact rollback failed for seat=${seatId}: ${errorMessage(err)}`)
+  }
+}
+
+/**
+ * BUG-142: restore the WHOLE previous seat spec (preset, clearance, canDispatch, primary, persona,
+ * authorized dirs) after a failed preset rotation. Restoring `preset` alone could either re-create
+ * the forbidden `(cabinet-external, confidential)` pair (rollback throws, escalation becomes
+ * permanent) or silently strip the principal's `primary` / dispatch authority.
+ *
+ * Optimistic-lock retries re-read the latest manifest so a concurrent unrelated commit is never
+ * clobbered; a session rebound by another path is kept rather than resurrecting an archived one.
+ */
+async function restoreSeatSpec(
+  ctx: Context,
+  host: CabinetHostService,
+  roster: CabinetRosterService,
+  seatId: string,
+  existing: SeatSpec,
+): Promise<boolean> {
+  const { primary: existingPrimary, ...existingRest } = existing
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const current = host.getManifest()
+    const index = current.seats.findIndex(seat => seat.id === seatId)
+    if (index === -1) {
+      cabinetLogger(ctx, 'routes').error(`preset rollback failed for seat=${seatId}: seat disappeared from cabinet.yaml`)
+      return false
+    }
+    const latest = current.seats[index]!
+    const otherPrimary = current.seats.some(seat => seat.id !== seatId && seat.disabled !== true && seat.primary === true)
+    let restored: SeatSpec = otherPrimary && existingPrimary === true ? { ...existingRest } : { ...existing }
+    const latestSessionId = latest.currentSessionId
+    if (latestSessionId !== undefined && latestSessionId !== existing.currentSessionId) {
+      restored = { ...restored, currentSessionId: latestSessionId }
+    }
+    const nextSeats = current.seats.map((seat, i) => (i === index ? restored : seat))
+    try {
+      host.commitManifest({ ...current, seats: nextSeats }, current.revision)
+      roster.syncDispatchTools()
+      return true
+    } catch (err) {
+      if (err instanceof RevisionConflictError && attempt + 1 < 4) continue
+      cabinetLogger(ctx, 'routes').error(
+        `preset rollback failed for seat=${seatId} rev=${current.revision}: ${errorMessage(err)}`,
+      )
+      return false
+    }
+  }
+  cabinetLogger(ctx, 'routes').error(`preset rollback failed for seat=${seatId}: optimistic-lock retries exhausted`)
+  return false
+}
+
 async function handlePostSeat(ctx: Context, host: CabinetHostService, roster: CabinetRosterService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
   if (body === undefined) return jsonRes({ ok: false, error: 'Invalid JSON body.' }, 400)
@@ -329,16 +484,31 @@ async function handlePostSeat(ctx: Context, host: CabinetHostService, roster: Ca
         ...(typeof body.badge === 'string' && body.badge.trim() !== '' ? { badge: body.badge.trim().slice(0, 4) } : {}),
         ...(typeof body.color === 'string' && body.color.trim() !== '' ? { color: body.color.trim() } : {}),
       })
+      const candidate = { ...manifest, seats: [...manifest.seats, cloned] }
+      const rejection = seatCandidateRejection(candidate)
+      if (rejection !== undefined) return jsonRes({ ok: false, error: rejection }, 400)
       const advisorDir = join(host.dataDir, 'advisors', cloned.id)
-      mkdirSync(advisorDir, { recursive: true })
+      const staged: Record<string, string> = {}
       const srcSoul = join(host.dataDir, 'advisors', source.id, 'SOUL.md')
       if (existsSync(srcSoul) && !existsSync(join(advisorDir, 'SOUL.md'))) {
-        atomicWriteFileSync(join(advisorDir, 'SOUL.md'), readFileSync(srcSoul, 'utf8'))
+        staged['SOUL.md'] = readFileSync(srcSoul, 'utf8')
       }
       if (!existsSync(join(advisorDir, 'MEMORY.md'))) {
-        atomicWriteFileSync(join(advisorDir, 'MEMORY.md'), `# ${cloned.displayName} — Memory\n`)
+        staged['MEMORY.md'] = `# ${cloned.displayName} — Memory\n`
       }
-      host.commitManifest({ ...manifest, seats: [...manifest.seats, cloned] }, manifest.revision)
+      let snapshot: SeatArtifactSnapshot
+      try {
+        snapshot = writeSeatArtifacts(advisorDir, staged)
+      } catch (err) {
+        return jsonRes({ ok: false, error: errorMessage(err) }, 500)
+      }
+      try {
+        host.commitManifest(candidate, manifest.revision)
+      } catch (err) {
+        rollbackSeatArtifacts(ctx, cloned.id, snapshot)
+        if (err instanceof RevisionConflictError) throw err
+        return jsonRes({ ok: false, error: errorMessage(err) }, 500)
+      }
       await roster.reconcileSeats()
       return jsonRes({ ok: true, seat: host.getSeatById(cloned.id), manifest: host.getManifest() })
     }
@@ -370,11 +540,26 @@ async function handlePostSeat(ctx: Context, host: CabinetHostService, roster: Ca
         badge: typeof body.badge === 'string' && body.badge.trim() !== '' ? body.badge.trim().slice(0, 4) : displayName.slice(0, 1),
         color: typeof body.color === 'string' && body.color.trim() !== '' ? body.color.trim() : '#0f766e',
       }
+      const candidate = { ...manifest, seats: [...manifest.seats, nextSeat] }
+      const rejection = seatCandidateRejection(candidate)
+      if (rejection !== undefined) return jsonRes({ ok: false, error: rejection }, 400)
       const advisorDir = join(host.dataDir, 'advisors', id)
-      mkdirSync(advisorDir, { recursive: true })
-      atomicWriteFileSync(join(advisorDir, 'SOUL.md'), `# ${displayName}\n\n${nextSeat.roleSummary}\n`)
-      atomicWriteFileSync(join(advisorDir, 'MEMORY.md'), `# ${displayName} — Memory\n`)
-      host.commitManifest({ ...manifest, seats: [...manifest.seats, nextSeat] }, manifest.revision)
+      let snapshot: SeatArtifactSnapshot
+      try {
+        snapshot = writeSeatArtifacts(advisorDir, {
+          'SOUL.md': `# ${displayName}\n\n${nextSeat.roleSummary}\n`,
+          'MEMORY.md': `# ${displayName} — Memory\n`,
+        })
+      } catch (err) {
+        return jsonRes({ ok: false, error: errorMessage(err) }, 500)
+      }
+      try {
+        host.commitManifest(candidate, manifest.revision)
+      } catch (err) {
+        rollbackSeatArtifacts(ctx, id, snapshot)
+        if (err instanceof RevisionConflictError) throw err
+        return jsonRes({ ok: false, error: errorMessage(err) }, 500)
+      }
       await roster.reconcileSeats()
       roster.syncDispatchTools()
       return jsonRes({ ok: true, seat: host.getSeatById(id), manifest: host.getManifest() })
@@ -428,14 +613,13 @@ async function handlePostSeat(ctx: Context, host: CabinetHostService, roster: Ca
         try {
           presetSync = await roster.syncSeatPresetOrRotate(seatId)
         } catch (err) {
-          // Roll back preset so manifest never advertises a tier that diverges from the bound session
-          const cur = host.getManifest()
-          const rolledBack = cur.seats.map(s => (s.id === seatId ? { ...s, preset: existing.preset } : s))
-          try {
-            host.commitManifest({ ...cur, seats: rolledBack }, cur.revision)
-          } catch (rollbackErr) {
+          // BUG-142: a preset-only rollback can re-create the forbidden external+confidential pair
+          // (the rollback then throws and the escalation becomes permanent), or silently strip the
+          // principal's primary/canDispatch authority. Restore the WHOLE previous seat snapshot.
+          const restored = await restoreSeatSpec(ctx, host, roster, seatId, existing)
+          if (!restored) {
             cabinetLogger(ctx, 'routes').error(
-              `preset rollback failed for seat=${seatId} rev=${cur.revision}: ${rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr)}`,
+              `seat=${seatId} may still advertise a preset that diverges from its bound session; manual review required`,
             )
           }
           throw err
@@ -476,6 +660,9 @@ async function handlePostDesk(host: CabinetHostService, roster: CabinetRosterSer
     dshHome: host.dshHome,
     userHome: host.userHome,
     packageDir: host.packageDir,
+    // BUG-161: without the live `<cabinetHome>` a custom data root stayed unprotected, so the
+    // confidential vault could be adopted as the desk and read through `/api/cabinet.source`.
+    dataDir: host.dataDir,
   })
   if (body.action === 'validate') {
     return jsonRes(validation)
@@ -494,29 +681,33 @@ async function handlePostDesk(host: CabinetHostService, roster: CabinetRosterSer
 
 async function handleFile(host: CabinetHostService, request: Request): Promise<Response> {
   if (request.method === 'GET') {
-    const key = new URL(request.url).searchParams.get('key') ?? ''
-    const resolvedPath = resolveEditableBrainPath(host, key)
-    if (resolvedPath === undefined) return jsonRes({ ok: false, error: `File key not allowed: ${key}` }, 403)
-    const content = existsSync(resolvedPath) ? readFileSync(resolvedPath, 'utf8') : ''
-    return jsonRes({ ok: true, key, content })
+    const rawKey = new URL(request.url).searchParams.get('key') ?? ''
+    const canonicalKey = resolveEditableBrainKey(host, rawKey)
+    if (canonicalKey === undefined) return jsonRes({ ok: false, error: `File key not allowed: ${rawKey}` }, 403)
+    const read = readBrainFile(openBrainBoundary(host, false), canonicalKey)
+    if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
+    return jsonRes({ ok: true, key: canonicalKey, content: read.kind === 'ok' ? read.content : '' })
   }
   const body = await readJsonBody(request)
   if (body === undefined || typeof body.key !== 'string' || typeof body.content !== 'string') {
     return jsonRes({ ok: false, error: 'key and content strings are required.' }, 400)
   }
-  const resolvedPath = resolveEditableBrainPath(host, body.key)
-  if (resolvedPath === undefined) return jsonRes({ ok: false, error: `File key not allowed: ${body.key}` }, 403)
-  if (body.key.endsWith('MEMORY.md')) {
-    const current = existsSync(resolvedPath) ? readFileSync(resolvedPath, 'utf8') : ''
-    const denied = checkMemoryCap(current, body.content, body.key)
+  const canonicalKey = resolveEditableBrainKey(host, body.key)
+  if (canonicalKey === undefined) return jsonRes({ ok: false, error: `File key not allowed: ${body.key}` }, 403)
+  const boundary = openBrainBoundary(host, true)
+  if (boundary === undefined) return jsonRes({ ok: false, error: 'cabinet data directory unavailable.' }, 500)
+  const current = readBrainFile(boundary, canonicalKey)
+  if (current.kind === 'refused') return jsonRes({ ok: false, error: current.error }, current.status)
+  if (canonicalKey.endsWith('MEMORY.md')) {
+    const denied = checkMemoryCap(current.kind === 'ok' ? current.content : '', body.content, canonicalKey)
     if (denied !== undefined) return jsonRes({ ok: false, error: denied }, 422)
   }
-  mkdirSync(dirname(resolvedPath), { recursive: true })
-  atomicWriteFileSync(resolvedPath, body.content)
-  if (body.key === 'USER.md' || body.key.endsWith('MEMORY.md')) {
-    host.recordMemoryChange(`Updated ${body.key}`)
+  const written = await writeBrainFile(boundary, canonicalKey, body.content)
+  if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
+  if (canonicalKey === 'USER.md' || canonicalKey.endsWith('MEMORY.md')) {
+    host.recordMemoryChange(`Updated ${canonicalKey}`)
   }
-  return jsonRes({ ok: true, key: body.key })
+  return jsonRes({ ok: true, key: canonicalKey })
 }
 
 async function handleConflict(host: CabinetHostService, request: Request): Promise<Response> {
@@ -532,18 +723,33 @@ async function handleConflict(host: CabinetHostService, request: Request): Promi
   if (loaded.kind !== 'ok') return jsonRes({ ok: false, error: 'conflicts.json unreadable.' }, 500)
   const target = loaded.value.find(c => c.id === body.id)
   if (target === undefined) return jsonRes({ ok: false, error: `Conflict not found: ${body.id}` }, 404)
+  // BUG-147: resolution is a one-shot state transition. Re-accepting a resolved conflict used to
+  // append the same claim again while reporting success.
+  if (target.status !== 'pending') {
+    return jsonRes({ ok: false, error: `Conflict ${target.id} is already resolved (${target.status}).` }, 409)
+  }
   let writtenFileKey: string | undefined
   if (resolution === 'accept_proposed') {
-    const resolvedPath = resolveEditableBrainPath(host, target.targetFile)
-    writtenFileKey = resolvedPath !== undefined ? target.targetFile.trim() : 'shared/MEMORY.md'
-    const targetPath = resolvedPath ?? join(host.dataDir, 'shared', 'MEMORY.md')
-    const current = existsSync(targetPath) ? readFileSync(targetPath, 'utf8') : ''
-    const next = `${current.trimEnd()}\n- ${target.proposedClaim}\n`
-    if (checkMemoryCap(current, next, target.targetFile) === undefined) {
-      mkdirSync(dirname(targetPath), { recursive: true })
-      atomicWriteFileSync(targetPath, next)
-      host.recordMemoryChange(`${writtenFileKey}: ${target.proposedClaim}`)
+    const canonicalKey = resolveEditableBrainKey(host, target.targetFile) ?? 'shared/MEMORY.md'
+    const boundary = openBrainBoundary(host, true)
+    if (boundary === undefined) return jsonRes({ ok: false, error: 'cabinet data directory unavailable.' }, 500)
+    const read = readBrainFile(boundary, canonicalKey)
+    if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
+    const applied = applyConflictClaim({
+      currentText: read.kind === 'ok' ? read.content : '',
+      existingClaim: target.existingClaim,
+      proposedClaim: target.proposedClaim,
+      fileLabel: canonicalKey,
+    })
+    // A cap refusal is a hard 422 with conflicts.json untouched: the principal never sees a
+    //「已采纳」mark over a write that never happened.
+    if (!applied.ok) return jsonRes({ ok: false, error: applied.error }, 422)
+    if (applied.changed) {
+      const written = await writeBrainFile(boundary, canonicalKey, applied.nextText)
+      if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
+      host.recordMemoryChange(`${canonicalKey}: ${applied.normalizedClaim}`)
     }
+    writtenFileKey = canonicalKey
   }
   const updated = resolveConflict(loaded.value, body.id, resolution)
   saveConflicts(host.dataDir, updated)
@@ -761,6 +967,11 @@ async function handleMemoryProposal(host: CabinetHostService, request: Request):
     }
     updated = { ...target, status: 'reverted' }
   } else {
+    // BUG-147: an applied proposal may only be reverted. Dismissing it would drop the 1-click
+    // undo (`revert` rejects non-applied records) while leaving the bullet on disk forever.
+    if (target.status !== 'pending') {
+      return jsonRes({ ok: false, error: `Proposal ${target.id} is not pending (${target.status}).` }, 409)
+    }
     updated = { ...target, status: 'dismissed' }
   }
 

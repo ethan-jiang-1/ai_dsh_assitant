@@ -160,6 +160,47 @@ describe('cabinet-core roster store, safe clone & desk validation', () => {
     expect(cleanCheck.warnings).toEqual([])
   })
 
+  it('BUG-161: refuses <cabinetHome>, its ancestors and its reserved subdirectories as the clean desk', () => {
+    const root = makeTemp()
+    const dshHome = join(root, 'dsh')
+    const userHome = join(root, 'home')
+    const dataDir = join(dshHome, 'cabinet')
+    for (const dir of [
+      join(dataDir, 'shared', 'confidential'),
+      join(dataDir, 'advisors', 'chief'),
+      join(dataDir, 'audit'),
+      join(dataDir, 'skills'),
+      join(dataDir, 'desk'),
+    ]) {
+      mkdirSync(dir, { recursive: true })
+    }
+    const ctx = { dshHome, userHome, dataDir }
+
+    for (const bad of [
+      dataDir,
+      join(dataDir, 'shared'),
+      join(dataDir, 'shared', 'confidential'),
+      join(dataDir, 'advisors'),
+      join(dataDir, 'advisors', 'chief'),
+      join(dataDir, 'audit'),
+      join(dataDir, 'skills'),
+      dshHome,
+      root,
+    ]) {
+      const check = validateDeskDir(bad, ctx)
+      expect(check.ok, bad).toBe(false)
+      expect(check.errorCode, bad).toBe(bad === dshHome ? 'root_home' : 'forbidden_root')
+    }
+
+    // The default clean desk stays legal, so the guard never bricks a standard install.
+    expect(validateDeskDir(join(dataDir, 'desk'), ctx).ok).toBe(true)
+
+    // Callers that do not yet pass dataDir still protect the documented default <dshHome>/cabinet.
+    const legacyCtx = { dshHome, userHome }
+    expect(validateDeskDir(join(dataDir, 'shared', 'confidential'), legacyCtx).ok).toBe(false)
+    expect(validateDeskDir(join(dataDir, 'desk'), legacyCtx).ok).toBe(true)
+  })
+
   it('resolves declarative primary seat (V3), falls back for V2 manifests without primary, rejects dual/non-general primary, and strips primary on clone (S1)', () => {
     const v2Manifest: CabinetManifest = {
       schemaVersion: 1,

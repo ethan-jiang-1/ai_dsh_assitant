@@ -12,6 +12,7 @@ import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-wri
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
+import { applyMemoryBullet, revertMemoryBullet } from './proposals.ts'
 
 export const CONFLICTS_REL_PATH = 'shared/conflicts.json'
 
@@ -123,4 +124,88 @@ export function resolveConflict(
   return conflicts.map(entry =>
     entry.id === conflictId ? { ...entry, status: resolution, resolvedAt: nowIso } : entry,
   )
+}
+
+/** Consolidation marks a deletion by prefixing the claim; it is an instruction, never memory text. */
+const DELETE_CLAIM_PREFIX_RE = /^\[delete\]\s*/iu
+
+export interface ApplyConflictClaimInput {
+  readonly currentText: string
+  readonly existingClaim: string
+  readonly proposedClaim: string
+  /** Human-readable target label used by the 200-line / 25 KB cap message. */
+  readonly fileLabel: string
+}
+
+export type ApplyConflictClaimResult =
+  | {
+    readonly ok: true
+    readonly nextText: string
+    /** The normalized claim actually persisted (never carries a `[delete]` marker). */
+    readonly normalizedClaim: string
+    readonly changed: boolean
+    readonly deleted: boolean
+    readonly replacedLine?: string
+  }
+  | { readonly ok: false; readonly error: string }
+
+function normalizeClaimForMatch(claim: string): string {
+  return claim.replace(/\s+/gu, ' ').trim().toLowerCase()
+}
+
+/** Remove one bullet line carrying `claim` (exact line first, then a whitespace-tolerant body match). */
+function removeClaimLine(currentText: string, claim: string): { readonly nextText: string; readonly removed: boolean } {
+  const exact = revertMemoryBullet(currentText, claim)
+  if (exact.removed) return exact
+  const needle = normalizeClaimForMatch(claim)
+  if (needle === '') return { nextText: currentText, removed: false }
+  const lines = currentText.split(/\r?\n/)
+  const index = lines.findIndex((line) => {
+    if (!/^\s*[-*•]\s+/u.test(line)) return false
+    return normalizeClaimForMatch(line.replace(/^\s*[-*•]\s+/u, '')).includes(needle)
+  })
+  if (index === -1) return { nextText: currentText, removed: false }
+  const kept = [...lines.slice(0, index), ...lines.slice(index + 1)]
+  const joined = kept.join('\n').replace(/\n+$/u, '')
+  return { nextText: joined === '' ? '' : `${joined}\n`, removed: true }
+}
+
+/**
+ * Purely apply one accepted conflict to the target memory file (BUG-147).
+ *
+ * - `accept_proposed` SUPERSEDES `existingClaim` in place instead of appending beside it, so a
+ *   resolved contradiction never leaves two mutually exclusive bullets in the same file;
+ * - a `[delete] <claim>` proposed claim removes the frozen line and never lands as literal text;
+ * - the shared bullet normalizer + 200-line / 25 KB cap run first, so a refused write is reported
+ *   to the caller instead of being silently dropped.
+ */
+export function applyConflictClaim(input: ApplyConflictClaimInput): ApplyConflictClaimResult {
+  const proposed = input.proposedClaim.trim()
+  const deleteMatch = DELETE_CLAIM_PREFIX_RE.exec(proposed)
+  if (deleteMatch !== null) {
+    const claim = proposed.slice(deleteMatch[0].length).trim() || input.existingClaim.trim()
+    if (claim === '') return { ok: false, error: 'Conflict deletion carries no claim to remove.' }
+    const removed = removeClaimLine(input.currentText, claim)
+    return {
+      ok: true,
+      nextText: removed.nextText,
+      normalizedClaim: claim,
+      changed: removed.removed,
+      deleted: true,
+    }
+  }
+
+  const existing = input.existingClaim.trim()
+  const applied = applyMemoryBullet(input.currentText, proposed, input.fileLabel, {
+    ...(existing !== '' ? { replaces: existing } : {}),
+  })
+  if (!applied.ok) return applied
+  return {
+    ok: true,
+    nextText: applied.nextText,
+    normalizedClaim: applied.normalizedBullet,
+    changed: !applied.alreadyPresent,
+    deleted: false,
+    ...(applied.replacedLine !== undefined ? { replacedLine: applied.replacedLine } : {}),
+  }
 }

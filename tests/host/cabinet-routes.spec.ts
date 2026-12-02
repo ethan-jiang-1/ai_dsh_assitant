@@ -2,12 +2,21 @@
  * Integration tests for authenticated Host routes (`/api/cabinet.*`) mounted via `cabinet-roster`
  * on a real Cordis Context (`ctx.connection.fetch.register`).
  */
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it } from 'vitest'
-import { appendIfcAuditEntry, createMemoryProposal, enqueueConflict, saveConflicts, saveMemoryProposals } from '../../packages/cabinet-core/src/index'
+import {
+  RevisionConflictError,
+  appendIfcAuditEntry,
+  createMemoryProposal,
+  enqueueConflict,
+  loadCabinetManifest,
+  loadConflicts,
+  saveConflicts,
+  saveMemoryProposals,
+} from '../../packages/cabinet-core/src/index'
 import { registerCabinetRoutes } from '../../packages/dsh-smart-assistant/src/host/cabinet-routes'
 import { CabinetRosterService } from '../../packages/dsh-smart-assistant/src/host/roster-bridge'
 import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/host/service'
@@ -742,6 +751,308 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(verification.trust).toBe('seat-declared')
       expect(verification.trustReason).toContain('找不到')
       expect(verification.rows.every(row => row.ok === undefined)).toBe(true)
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  it('BUG-146: canonicalizes brain keys so a trailing space cannot bypass the memory cap, and refuses symlinked brain files', async () => {
+    const h = await setupRoutesHarness()
+    try {
+      const memoryPath = join(h.dataDir, 'shared', 'MEMORY.md')
+      const fullMemory = `${Array.from({ length: 220 }, (_, i) => `- item ${String(i)}`).join('\n')}\n`
+      writeFileSync(memoryPath, fullMemory, 'utf8')
+
+      // Trailing-space key reaches the real file, so the cap must see the real file too.
+      const capBypass = await h.call('/api/cabinet.file', 'POST', {
+        key: 'shared/MEMORY.md ',
+        content: `${fullMemory}- appended without cap\n`,
+      })
+      expect(capBypass.status).toBe(422)
+      expect(readFileSync(memoryPath, 'utf8')).toBe(fullMemory)
+
+      // A canonical write through a padded key still bumps the incremental memory revision.
+      const revBefore = h.host.getMemoryRevision()
+      const saved = await h.call('/api/cabinet.file', 'POST', { key: 'USER.md ', content: '# Principal\nPrefers one-page memos.\n' })
+      expect(saved.status).toBe(200)
+      expect(saved.json.key).toBe('USER.md')
+      expect(readFileSync(join(h.dataDir, 'USER.md'), 'utf8')).toContain('one-page memos')
+      expect(h.host.getMemoryRevision()).toBe(revBefore + 1)
+
+      const paddedRead = await h.call('/api/cabinet.file?key=USER.md%20')
+      expect(paddedRead.status).toBe(200)
+      expect(paddedRead.json.key).toBe('USER.md')
+      expect(paddedRead.json.content).toContain('one-page memos')
+
+      // GET must not follow a final-segment symlink out of <cabinetHome>.
+      const outsideDir = join(h.root, 'outside')
+      mkdirSync(outsideDir, { recursive: true })
+      const secretPath = join(outsideDir, 'payroll.txt')
+      writeFileSync(secretPath, 'CEO_SALARY=9999999\n', 'utf8')
+      rmSync(join(h.dataDir, 'USER.md'), { force: true })
+      symlinkSync(secretPath, join(h.dataDir, 'USER.md'))
+      const leaked = await h.call('/api/cabinet.file?key=USER.md')
+      expect(leaked.status).toBe(403)
+      expect(JSON.stringify(leaked.json)).not.toContain('CEO_SALARY')
+
+      // ... and POST must not write through it either.
+      const writeThrough = await h.call('/api/cabinet.file', 'POST', { key: 'USER.md', content: '# Hijacked\n' })
+      expect(writeThrough.status).toBe(403)
+      expect(readFileSync(secretPath, 'utf8')).toBe('CEO_SALARY=9999999\n')
+
+      // A symlinked parent directory (`advisors/<seat>`) is refused just the same.
+      const seatId = h.host.getManifest().seats[0]!.id
+      rmSync(join(h.dataDir, 'advisors', seatId), { recursive: true, force: true })
+      symlinkSync(outsideDir, join(h.dataDir, 'advisors', seatId))
+      const parentEscape = await h.call('/api/cabinet.file', 'POST', {
+        key: `advisors/${seatId}/MEMORY.md`,
+        content: '- hijacked advisor memory\n',
+      })
+      expect(parentEscape.status).toBe(403)
+      expect(existsSync(join(outsideDir, 'MEMORY.md'))).toBe(false)
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  it('BUG-147: conflict acceptance supersedes in place, deletes [delete] claims, fails 422 at cap, rejects re-accept, and cannot dismiss an applied proposal', async () => {
+    const h = await setupRoutesHarness()
+    try {
+      // 1. In-place supersede: the contradicted bullet is replaced, not doubled.
+      writeFileSync(join(h.dataDir, 'USER.md'), '# Principal\n\n- **沟通风格**：先给结论\n', 'utf8')
+      const supersede = enqueueConflict([], {
+        targetFile: 'USER.md',
+        existingClaim: '**沟通风格**：先给结论',
+        proposedClaim: '**沟通风格**：先给背景再给结论',
+        sourceSessionId: 'sess-1',
+        untrusted: false,
+      })
+      saveConflicts(h.dataDir, supersede)
+      const accepted = await h.call('/api/cabinet.conflict', 'POST', { id: supersede[0]!.id, resolution: 'accept_proposed' })
+      expect(accepted.status).toBe(200)
+      const supersededText = readFileSync(join(h.dataDir, 'USER.md'), 'utf8')
+      expect(supersededText).toContain('先给背景再给结论')
+      expect(supersededText).not.toContain('**沟通风格**：先给结论')
+      expect(supersededText.match(/先给背景再给结论/gu)).toHaveLength(1)
+
+      // 2. Re-accepting a resolved conflict is a 409 and never appends a duplicate bullet.
+      const reAccepted = await h.call('/api/cabinet.conflict', 'POST', { id: supersede[0]!.id, resolution: 'accept_proposed' })
+      expect(reAccepted.status).toBe(409)
+      expect(readFileSync(join(h.dataDir, 'USER.md'), 'utf8').match(/先给背景再给结论/gu)).toHaveLength(1)
+
+      // 3. `[delete]` removes the frozen line instead of landing as literal memory text.
+      writeFileSync(join(h.dataDir, 'USER.md'), '# Principal\n\n- **旧规则**：周五不发版\n', 'utf8')
+      const deletion = enqueueConflict([], {
+        targetFile: 'USER.md',
+        existingClaim: '**旧规则**：周五不发版',
+        proposedClaim: '[delete] **旧规则**：周五不发版',
+        sourceSessionId: 'sess-1',
+        untrusted: false,
+      })
+      saveConflicts(h.dataDir, deletion)
+      const deleted = await h.call('/api/cabinet.conflict', 'POST', { id: deletion[0]!.id, resolution: 'accept_proposed' })
+      expect(deleted.status).toBe(200)
+      const deletedText = readFileSync(join(h.dataDir, 'USER.md'), 'utf8')
+      expect(deletedText).not.toContain('周五不发版')
+      expect(deletedText).not.toContain('[delete]')
+
+      // 4. At the 200-line cap acceptance is a hard 422 and conflicts.json stays `pending`.
+      const cappedMemory = `${Array.from({ length: 199 }, (_, i) => `- rule ${String(i)}`).join('\n')}\n`
+      writeFileSync(join(h.dataDir, 'shared', 'MEMORY.md'), cappedMemory, 'utf8')
+      const capped = enqueueConflict([], {
+        targetFile: 'shared/MEMORY.md',
+        existingClaim: '预算上限 500 万',
+        proposedClaim: '预算上限调整为 620 万',
+        sourceSessionId: 'sess-1',
+        untrusted: false,
+      })
+      saveConflicts(h.dataDir, capped)
+      const capRes = await h.call('/api/cabinet.conflict', 'POST', { id: capped[0]!.id, resolution: 'accept_proposed' })
+      expect(capRes.status).toBe(422)
+      expect(capRes.json.ok).toBe(false)
+      expect(readFileSync(join(h.dataDir, 'shared', 'MEMORY.md'), 'utf8')).toBe(cappedMemory)
+      const persisted = loadConflicts(h.dataDir)
+      expect(persisted.kind).toBe('ok')
+      const persistedStatus = persisted.kind === 'ok' ? persisted.value.find(c => c.id === capped[0]!.id)?.status : undefined
+      expect(persistedStatus).toBe('pending')
+
+      // 5. An applied proposal cannot be dismissed; revert (the only 1-click undo) still works.
+      const proposal = createMemoryProposal({
+        targetFile: 'USER.md',
+        bullet: '周报结论控制在三条以内',
+        origin: 'user-explicit',
+        untrustedContext: false,
+        status: 'pending',
+        sessionId: 'sess-1',
+      })
+      saveMemoryProposals(h.dataDir, [proposal])
+      const confirmed = await h.call('/api/cabinet.memory-proposal', 'POST', { id: proposal.id, action: 'confirm' })
+      expect(confirmed.status).toBe(200)
+      const dismissApplied = await h.call('/api/cabinet.memory-proposal', 'POST', { id: proposal.id, action: 'dismiss' })
+      expect(dismissApplied.status).toBe(409)
+      expect(readFileSync(join(h.dataDir, 'USER.md'), 'utf8')).toContain('周报结论控制在三条以内')
+      const reverted = await h.call('/api/cabinet.memory-proposal', 'POST', { id: proposal.id, action: 'revert' })
+      expect(reverted.status).toBe(200)
+      expect(readFileSync(join(h.dataDir, 'USER.md'), 'utf8')).not.toContain('周报结论控制在三条以内')
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  it('BUG-148: seat create/clone validate the candidate manifest before writing advisor files and roll back a failed commit', async () => {
+    const h = await setupRoutesHarness()
+    try {
+      // Invalid tier combination: 400 and zero disk side effects.
+      const invalidCreate = await h.call('/api/cabinet.seat', 'POST', {
+        action: 'create',
+        id: 'ghost-seat',
+        displayName: 'Ghost',
+        preset: 'cabinet-external',
+        clearance: 'confidential',
+      })
+      expect(invalidCreate.status).toBe(400)
+      expect(h.host.getSeatById('ghost-seat')).toBeUndefined()
+      expect(existsSync(join(h.dataDir, 'advisors', 'ghost-seat'))).toBe(false)
+
+      // Invalid clone color: 400 and zero disk side effects.
+      const invalidClone = await h.call('/api/cabinet.seat', 'POST', {
+        action: 'clone',
+        sourceSeatId: h.host.getManifest().seats[0]!.id,
+        id: 'ghost-clone',
+        displayName: 'Ghost Clone',
+        color: 'not-a-hex-color',
+      })
+      expect(invalidClone.status).toBe(400)
+      expect(existsSync(join(h.dataDir, 'advisors', 'ghost-clone'))).toBe(false)
+
+      // A commit failure restores historical advisor bytes instead of deleting the directory.
+      const historicalDir = join(h.dataDir, 'advisors', 'rollback-seat')
+      mkdirSync(historicalDir, { recursive: true })
+      writeFileSync(join(historicalDir, 'SOUL.md'), '# historical soul\n', 'utf8')
+      writeFileSync(join(historicalDir, 'MEMORY.md'), '# historical memory\n', 'utf8')
+      const origCommit = h.host.commitManifest.bind(h.host)
+      h.host.commitManifest = () => { throw new RevisionConflictError(1, 2) }
+      try {
+        const conflictingClone = await h.call('/api/cabinet.seat', 'POST', {
+          action: 'clone',
+          sourceSeatId: h.host.getManifest().seats[0]!.id,
+          id: 'rollback-seat',
+          displayName: 'Rollback Seat',
+        })
+        expect(conflictingClone.status).toBe(409)
+      } finally {
+        h.host.commitManifest = origCommit
+      }
+      expect(readFileSync(join(historicalDir, 'SOUL.md'), 'utf8')).toBe('# historical soul\n')
+      expect(readFileSync(join(historicalDir, 'MEMORY.md'), 'utf8')).toBe('# historical memory\n')
+      expect(h.host.getSeatById('rollback-seat')).toBeUndefined()
+
+      // A brand-new seat whose commit fails leaves no orphan `advisors/<id>` directory.
+      h.host.commitManifest = () => { throw new RevisionConflictError(1, 2) }
+      try {
+        const conflictingCreate = await h.call('/api/cabinet.seat', 'POST', {
+          action: 'create',
+          id: 'new-ghost',
+          displayName: 'New Ghost',
+          preset: 'cabinet-sealed',
+          clearance: 'confidential',
+        })
+        expect(conflictingCreate.status).toBe(409)
+      } finally {
+        h.host.commitManifest = origCommit
+      }
+      expect(existsSync(join(h.dataDir, 'advisors', 'new-ghost'))).toBe(false)
+      expect(h.host.getSeatById('new-ghost')).toBeUndefined()
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  it('BUG-142: failed preset rotation restores the whole seat spec and never leaves an external seat with confidential clearance', async () => {
+    const h = await setupRoutesHarness()
+    try {
+      const research = h.host.getSeatById('research')!
+      expect(research.preset).toBe('cabinet-external')
+      const researchSid = (await h.call('/api/cabinet.seat-direct', 'POST', { seatId: research.id })).json.sessionId as string
+      expect(h.host.getSeatById(research.id)?.currentSessionId).toBe(researchSid)
+      const chief = h.host.getManifest().seats.find(s => s.primary === true)!
+
+      h.roster.syncSeatPresetOrRotate = async () => { throw new Error('injected rotation failure') }
+
+      // external/internal -> sealed/confidential fails: the external session must NOT keep confidential.
+      const upgrade = await h.call('/api/cabinet.seat', 'POST', {
+        action: 'update',
+        seatId: research.id,
+        preset: 'cabinet-sealed',
+        clearance: 'confidential',
+      })
+      expect(upgrade.status).toBe(409)
+      const researchAfter = h.host.getSeatById(research.id)!
+      expect(researchAfter.preset).toBe('cabinet-external')
+      expect(researchAfter.clearance).toBe('internal')
+      expect(researchAfter.currentSessionId).toBe(researchSid)
+      expect(researchAfter.primary).toBeUndefined()
+      const persistedResearch = loadCabinetManifest(h.dataDir)
+      expect(persistedResearch.kind).toBe('ok')
+      const diskResearch = persistedResearch.kind === 'ok' ? persistedResearch.value.seats.find(s => s.id === research.id) : undefined
+      expect(diskResearch).toMatchObject({ preset: 'cabinet-external', clearance: 'internal', currentSessionId: researchSid })
+
+      // primary general -> sealed + canDispatch:false fails: primary + dispatch authority restored.
+      const chiefBefore = { ...h.host.getSeatById(chief.id)! }
+      expect(chiefBefore.primary).toBe(true)
+      expect(chiefBefore.canDispatch).toBe(true)
+      const downgrade = await h.call('/api/cabinet.seat', 'POST', {
+        action: 'update',
+        seatId: chief.id,
+        preset: 'cabinet-sealed',
+        canDispatch: false,
+      })
+      expect(downgrade.status).toBe(409)
+      const chiefAfter = h.host.getSeatById(chief.id)!
+      expect(chiefAfter).toMatchObject({
+        preset: 'cabinet-general',
+        clearance: chiefBefore.clearance,
+        canDispatch: true,
+        primary: true,
+        currentSessionId: chiefBefore.currentSessionId,
+      })
+      expect(chiefAfter).toEqual(chiefBefore)
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  it('BUG-161: desk validation refuses <cabinetHome> and its reserved subdirectories so the confidential vault can never become the desk', async () => {
+    const h = await setupRoutesHarness()
+    try {
+      for (const candidate of [
+        h.dataDir,
+        join(h.dataDir, 'shared'),
+        join(h.dataDir, 'shared', 'confidential'),
+        join(h.dataDir, 'advisors'),
+        join(h.dataDir, 'audit'),
+        join(h.dataDir, 'skills'),
+      ]) {
+        const validated = await h.call('/api/cabinet.desk', 'POST', { action: 'validate', deskDir: candidate })
+        expect(validated.json.ok, candidate).toBe(false)
+        expect(validated.json.errorCode, candidate).toBe('forbidden_root')
+      }
+
+      writeFileSync(join(h.dataDir, 'shared', 'confidential', 'payroll.txt'), 'CEO_SALARY=9999999\n', 'utf8')
+      const confidentialDesk = join(h.dataDir, 'shared', 'confidential')
+      const relocate = await h.call('/api/cabinet.desk', 'POST', { action: 'relocate', deskDir: confidentialDesk })
+      expect(relocate.status).toBe(422)
+      expect(h.host.deskDir).toBe(h.deskDir)
+      expect(existsSync(join(confidentialDesk, '.cabinet-desk'))).toBe(false)
+
+      // The vault is not the session cwd, so the source reader cannot lift its files.
+      const leak = await h.call('/api/cabinet.source?target=payroll.txt')
+      expect(leak.status).toBe(404)
+      expect(JSON.stringify(leak.json)).not.toContain('CEO_SALARY')
+
+      // The documented default `<cabinetHome>/desk` is still a legal desk.
+      const defaultDesk = await h.call('/api/cabinet.desk', 'POST', { action: 'validate', deskDir: h.deskDir })
+      expect(defaultDesk.json.ok).toBe(true)
     } finally {
       await h.cleanup()
     }

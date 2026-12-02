@@ -319,7 +319,16 @@ export interface ValidateDeskDirContext {
   readonly dshHome: string
   readonly userHome: string
   readonly packageDir?: string
+  /**
+   * `<cabinetHome>` root (`cabinet.yaml`, `shared/`, `shared/confidential/`, `advisors/`, `audit/`,
+   * `skills/`). When omitted the documented default `<dshHome>/cabinet` is assumed, so callers that
+   * have not been updated still protect a default install (BUG-161).
+   */
+  readonly dataDir?: string
 }
+
+/** Directories under `<cabinetHome>` that must never be adopted as the clean desk workspace. */
+const RESERVED_CABINET_SUBDIRS = ['shared', 'advisors', 'audit', 'skills'] as const
 
 export function expandHomePrefix(rawPath: string, userHome: string): string {
   const trimmed = rawPath.trim()
@@ -333,7 +342,10 @@ export function expandHomePrefix(rawPath: string, userHome: string): string {
 /**
  * Validate a user-chosen clean desk directory:
  * - Expands leading `~` against `ctx.userHome`, then hard-refuses relative paths, plugin source dir,
- *   `<dshHome>/sessions`, and credential directories.
+ *   `<dshHome>/sessions`, credential directories, and anything that would turn the cabinet data
+ *   directory itself, one of its ancestors, or a reserved subdirectory (`shared/`, `advisors/`,
+ *   `audit/`, `skills/`) into the session workspace (BUG-161: the desk must stay disjoint from
+ *   `<cabinetHome>`, otherwise `/api/cabinet.source` turns the confidential vault into a readable desk).
  * - Emits gentle non-blocking warnings when the directory contains engineering `AGENTS.md` or `.git`.
  */
 export function validateDeskDir(candidatePath: string, ctx: ValidateDeskDirContext): DeskPathValidation {
@@ -375,6 +387,28 @@ export function validateDeskDir(candidatePath: string, ctx: ValidateDeskDirConte
         ok: false,
         errorCode: 'forbidden_root',
         error: `Desk directory "${candidatePath}" conflicts with forbidden ${label}. Choose a dedicated clean directory.`,
+        warnings: [],
+      }
+    }
+  }
+
+  // BUG-161: the desk workspace must be disjoint from the cabinet data directory. Adopting
+  // `<cabinetHome>` (or its ancestor) would hand every seat the confidential vault as its cwd.
+  const cabinetHome = canonicalOrResolved(ctx.dataDir ?? join(dshHome, 'cabinet'))
+  if (canonical === cabinetHome || isSameOrInside(cabinetHome, canonical)) {
+    return {
+      ok: false,
+      errorCode: 'forbidden_root',
+      error: `Desk directory "${candidatePath}" conflicts with the cabinet data directory "${cabinetHome}". Choose a dedicated clean directory outside <cabinetHome>.`,
+      warnings: [],
+    }
+  }
+  for (const reserved of RESERVED_CABINET_SUBDIRS) {
+    if (isSameOrInside(canonical, join(cabinetHome, reserved))) {
+      return {
+        ok: false,
+        errorCode: 'forbidden_root',
+        error: `Desk directory "${candidatePath}" falls inside the reserved cabinet data subdirectory "${reserved}/". Choose a dedicated clean directory.`,
         warnings: [],
       }
     }
