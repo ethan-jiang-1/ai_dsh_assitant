@@ -598,11 +598,11 @@ describe('Offline multi-seat diagnosis & incident reconstruction (O3)', () => {
       "  - displayName: '调研 与 情报官'",
       '    id: research',
       '    preset: cabinet-external',
-      'deskDir: "/Users/test/O\'Brien\'s Desk"',
+      'deskDir: "/tmp/fixture/O\'Brien\'s Desk"',
     ].join('\n'))
 
     const quoted = readManifestLite(dir)
-    expect(quoted.deskDir).toBe("/Users/test/O'Brien's Desk")
+    expect(quoted.deskDir).toBe("/tmp/fixture/O'Brien's Desk")
     // Nested `canConsult` list items never become phantom seats.
     expect(quoted.seats.map(s => s.id)).toEqual(['chief', 'research'])
     expect(quoted.seats[0]).toMatchObject({ displayName: '私人主理人', preset: 'cabinet-general', primary: true, currentSessionId: 'sess-chief' })
@@ -611,7 +611,7 @@ describe('Offline multi-seat diagnosis & incident reconstruction (O3)', () => {
 
     // Plain (unquoted) path with an apostrophe is legal YAML; `-` alone starts a seat block.
     writeFileSync(join(dir, 'cabinet.yaml'), [
-      "deskDir: /Users/test/O'Brien's Desk",
+      "deskDir: /tmp/fixture/O'Brien's Desk",
       'seats:',
       '  -',
       '    id: chief',
@@ -619,15 +619,15 @@ describe('Offline multi-seat diagnosis & incident reconstruction (O3)', () => {
       '    primary: true',
       '    currentSessionId: sess-chief',
     ].join('\n'))
-    expect(readManifestLite(dir).deskDir).toBe("/Users/test/O'Brien's Desk")
+    expect(readManifestLite(dir).deskDir).toBe("/tmp/fixture/O'Brien's Desk")
     expect(readManifestLite(dir).seats.map(s => s.id)).toEqual(['chief'])
 
     // Single-quoted YAML escapes an apostrophe by doubling it.
     writeFileSync(join(dir, 'cabinet.yaml'), [
-      "deskDir: '/Users/test/O''Brien''s Desk'",
+      "deskDir: '/tmp/fixture/O''Brien''s Desk'",
       'seats: []',
     ].join('\n'))
-    expect(readManifestLite(dir).deskDir).toBe("/Users/test/O'Brien's Desk")
+    expect(readManifestLite(dir).deskDir).toBe("/tmp/fixture/O'Brien's Desk")
     expect(readManifestLite(dir).seats).toEqual([])
 
     // Missing manifest keeps the fallback desk next to the cabinet directory.

@@ -2801,7 +2801,8 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(resolvedConflicts).toHaveLength(0)
     expect(safeAccept.textContent).toContain('再次点击确认覆盖')
     await act(async () => { safeAccept.click(); await Promise.resolve(); await Promise.resolve() })
-    expect(resolvedConflicts).toEqual([{ id: 'cfl-safe', resolution: 'accept_proposed' }])
+    // BUG-169: the acknowledged risk path is the only one that may carry the explicit flag.
+    expect(resolvedConflicts).toEqual([{ id: 'cfl-safe', resolution: 'accept_proposed', confirmUntrusted: true }])
 
     const webAccept = m.el.querySelector('[data-testid="dsha-memhub-conflict-accept-cfl-web"]') as HTMLButtonElement
     await act(async () => { webAccept.click(); await Promise.resolve() })
