@@ -93,7 +93,8 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
         const m = tr('已采纳新观察。', 'Accepted proposed.', lang); setNotice({ text: m, tone: 'ok' }); showCabinetToast(m, { tone: 'success' })
       }, (e: unknown) => setNotice({ text: fmtErr(e, lang), tone: 'err' }))
     }
-    const acceptConflict = (c: { readonly id: string; readonly targetFile: string }): void => {
+    const acceptConflict = (c: { readonly id: string; readonly targetFile: string; readonly untrusted?: boolean }): void => {
+      if (c.untrusted === true) { setNotice({ text: tr('外部来源的覆盖请在「记忆与成果」里确认后再采纳。', 'External-source overwrite: confirm in Memory & Vault.', lang), tone: 'warn' }); return }
       const fb = fileKeys.includes(c.targetFile.trim()) ? c.targetFile.trim() : 'shared/MEMORY.md'
       if (fileKeyRef.current === fb && fileDirty) {
         guardDirty('当前文件有未保存的修改，采纳新观察将用磁盘最新内容刷新编辑器并放弃未保存改动，是否继续？', 'Discard unsaved edits in this file and accept the proposed claim?', () => doAcceptConflict(c, true))

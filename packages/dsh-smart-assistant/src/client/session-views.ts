@@ -225,7 +225,7 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
         ce('strong', undefined, tr(`⚖️ 待你裁决的记忆冲突（${String(pendingConflicts.length)}）`, `⚖️ Memory Conflicts (${String(pendingConflicts.length)})`, lang)),
         ce('div', { className: 'dsha-view-stack' }, ...pendingConflicts.map(c => renderConflictDiffCard(c, {
           testIdPrefix: 'dsha-view-conflict', busy, lang,
-          onAccept: () => run(store.resolveConflict(c.id, 'accept_proposed'), tr('已采纳新规矩并落盘生效。', 'Accepted and saved.', lang)),
+          onAccept: () => { if (c.untrusted) { setNotice(tr('外部来源的覆盖请在「记忆与成果」里确认后再采纳。', 'External-source overwrite: confirm in Memory & Vault.', lang)); return } run(store.resolveConflict(c.id, 'accept_proposed'), tr('已采纳新规矩并落盘生效。', 'Accepted and saved.', lang)) },
           onKeep: () => run(store.resolveConflict(c.id, 'keep_existing'), tr('已保留原规矩。', 'Kept existing.', lang)),
         })))) : null,
       isPrimary ? renderProposalsCard(pendingProposals, {

@@ -447,3 +447,48 @@ describe('client audit batch 2 (BUG-171/174/175)', () => {
     dispose?.()
   })
 })
+
+describe('BUG-169 client half', () => {
+  it('routes an untrusted overwrite through the risk acknowledgement and sends confirmUntrusted', async () => {
+    const posts: Array<Record<string, unknown>> = []
+    const conflict = {
+      id: 'cfl-ext', targetFile: 'shared/MEMORY.md', existingClaim: '结算周期 30 天', proposedClaim: '结算周期 90 天',
+      sourceSessionId: 'sess-ext', untrusted: true, detectedAt: '2026-12-01T08:00:00.000Z', status: 'pending',
+    }
+    const payload = {
+      ok: true, dataDir: '/tmp/cabinet', deskDir: '/tmp/cabinet/desk',
+      manifest: { schemaVersion: 1 as const, revision: 2, deskDir: '/tmp/cabinet/desk', seats: [SEAT, RESEARCH] },
+      conflicts: [conflict], auditTail: [], deliverables: [], schedulesBySeat: {}, seatBlankById: {}, matters: [],
+      recentDispatches: [], activeDispatches: [], inboxArrivals: [], routines: [], turnIntentBySession: {},
+      memoryProposals: [], memoryProposalHistory: [],
+    }
+    const fetchFn: FetchLike = async (input, init) => {
+      if (input.startsWith('api/cabinet.state')) return Response.json(payload)
+      if (input.startsWith('api/cabinet.file')) {
+        const key = new URL(input, 'http://localhost').searchParams.get('key') ?? ''
+        return Response.json({ ok: true, key, content: '' })
+      }
+      if (input.startsWith('api/cabinet.conflict')) {
+        posts.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
+        return Response.json({ ok: true, conflicts: [] })
+      }
+      return Response.json({ ok: false, error: 'not found' }, { status: 404 })
+    }
+    const store = new CabinetClientStore(fetchFn)
+    await store.refresh()
+    const Panel = createMemoryHubPanel(makeCtx(), store)
+    const m = await mount(React.createElement(Panel))
+
+    const accept = m.el.querySelector('[data-testid="dsha-memhub-conflict-accept-cfl-ext"]') as HTMLButtonElement
+    await act(async () => { accept.click(); await Promise.resolve() })
+    expect(posts).toHaveLength(0)
+
+    const checkbox = document.querySelector('input[type="checkbox"]') as HTMLInputElement
+    await act(async () => { checkbox.click(); await Promise.resolve() })
+    const confirm = [...document.querySelectorAll('button')].find(button => button.textContent === '确认采纳') as HTMLButtonElement
+    expect(confirm).toBeDefined()
+    await act(async () => { confirm.click(); await Promise.resolve(); await Promise.resolve() })
+    expect(posts[0]?.confirmUntrusted).toBe(true)
+    m.unmount()
+  })
+})

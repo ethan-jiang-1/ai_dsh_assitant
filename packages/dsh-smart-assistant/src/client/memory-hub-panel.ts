@@ -56,7 +56,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
         setArmedConflictId(c.id); if (armTimerRef.current !== undefined) clearTimeout(armTimerRef.current)
         armTimerRef.current = setTimeout(() => setArmedConflictId(prev => (prev === c.id ? undefined : prev)), 4000); return
       }
-      setArmedConflictId(undefined); run(store.resolveConflict(c.id, 'accept_proposed'), tr('已采纳新规矩', 'Accepted new rule', lang))
+      setArmedConflictId(undefined); run(store.resolveConflict(c.id, 'accept_proposed', true), tr('已采纳新规矩', 'Accepted new rule', lang))
     }
 
     const primary = findPrimarySeat(state), arrivals = state.inboxArrivals ?? [], schedules = flattenSchedules(state)
@@ -205,7 +205,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
         cancelLabel: tr('取消', 'Cancel', lang), closeLabel: tr('关闭', 'Close', lang), confirmLabel: tr('确认采纳', 'Confirm overwrite', lang),
         acknowledged: riskAck, disabled: busy, onAcknowledgedChange: setRiskAck,
         onCancel: () => { setRiskConflict(undefined); setRiskAck(false) },
-        onConfirm: () => { const target = riskConflict; if (target === undefined) return; setRiskConflict(undefined); setRiskAck(false); run(store.resolveConflict(target.id, 'accept_proposed'), tr('已采纳新规矩', 'Accepted new rule', lang)) },
+        onConfirm: () => { const target = riskConflict; if (target === undefined) return; setRiskConflict(undefined); setRiskAck(false); run(store.resolveConflict(target.id, 'accept_proposed', true), tr('已采纳新规矩', 'Accepted new rule', lang)) },
       }))
   }
 }
