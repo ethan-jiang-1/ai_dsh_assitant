@@ -1,12 +1,12 @@
 ---
-status: 排查中
+status: 修复就绪
 severity: P1
 opened: 2026-12-02
 ---
 
 # BUG-151：「记忆与成果」到期承诺「改口径」保存后编辑器卡死不关闭，且弹出假「撤销」按钮（点击仅关编辑器不回滚磁盘）
 
-> 严重级别：P1（核心交互假撤销与控件卡死）｜发现：2026-12-02（RE-03 探索式测试 E4 隔离真 WebUI + Chrome CDP 实测确认）｜状态：排查中
+> 严重级别：P1（核心交互假撤销与控件卡死）｜发现：2026-12-02（RE-03 探索式测试 E4 隔离真 WebUI + Chrome CDP 实测确认）｜状态：修复就绪
 
 在「记忆与成果 → 到期待复审」中点击某条到期承诺的「改口径」并保存后，行内输入框不会关闭，同时底部弹出「已改口径 · 撤销」提示；用户点击「撤销」只会把卡住的输入框关掉，磁盘上的 `shared/commitments.md` 完全没有回滚。
 
@@ -38,7 +38,13 @@ opened: 2026-12-02
 2. 在「到期待复审」区点击「改口径」，修改文本并按回车保存。
 3. 观察：（a）行内编辑器未关闭；（b）出现「已改口径 · 撤销」提示；（c）点击「撤销」后编辑器关闭，但磁盘 `shared/commitments.md` 仍保留修改后的新文本，并未回滚。
 
-## 修复方案（候选，未选定）
+## 修复方案（选定）
 
-- **方案 A（推荐）**：将 `store.commitmentsOp(...).then(() => setRestating(undefined))` 链式传入 `run` 以确保保存即关闭编辑器，并把真正的回滚回调 `() => { void run(store.commitmentsOp({ action: 'edit', id: entry.id, text: entry.text }), tr('已撤销改口径', 'Reverted', lang)) }` 作为第 3 参数（与第 41–44 行 `saveWithUndo` 对齐）。代价：极小（约 3 行），且兑现真实一键撤销。
-- **方案 B**：仅在 `work` 后链式 `.then(() => setRestating(undefined))` 并省略第 3 参数，不在改口径提示里展示「撤销」按钮。代价：最简但缺少一键撤销便利。
+- **方案 A（推荐）（选定）**：将 `store.commitmentsOp(...).then(() => setRestating(undefined))` 链式传入 `run` 以确保保存即关闭编辑器，并把真正的回滚回调 `() => { void run(store.commitmentsOp({ action: 'edit', id: entry.id, text: entry.text }), tr('已撤销改口径', 'Reverted', lang)) }` 作为第 3 参数（与第 41–44 行 `saveWithUndo` 对齐）。代价：极小（约 3 行），且兑现真实一键撤销。
+- **方案 B（未选，理由见下）**：仅在 `work` 后链式 `.then(() => setRestating(undefined))` 并省略第 3 参数，不在改口径提示里展示「撤销」按钮。代价：最简但缺少一键撤销便利。
+
+## 修好定义
+
+1. 在「到期待复审」里「改口径」保存成功后，行内编辑器立即关闭。
+2. 提示里的「撤销」是真正的回滚：点击后再次调用 `commitmentsOp({action:'edit', id, text: 原文})`，磁盘回到改前文本，而不是只关编辑器。
+3. 测试：客户端 spec 打开编辑器 → 回车保存 → 断言编辑器关闭且产生一次 edit；点击 Toast 撤销 → 断言产生第二次 edit 调用。

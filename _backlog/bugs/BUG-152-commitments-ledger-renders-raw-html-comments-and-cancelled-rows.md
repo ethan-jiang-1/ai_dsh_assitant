@@ -1,12 +1,12 @@
 ---
-status: 排查中
+status: 修复就绪
 severity: P1
 opened: 2026-12-02
 ---
 
 # BUG-152：「承诺待办与定时提醒」直接渲染 `commitments.md` 原始 HTML 注释元数据、反引号 ID 及已作废/已完成条目
 
-> 严重级别：P1（高频面板直接泄露内部协议注释且混显已作废条目）｜发现：2026-12-02（RE-03 探索式测试 E4 隔离真 WebUI + Chrome CDP 实测确认）｜状态：排查中
+> 严重级别：P1（高频面板直接泄露内部协议注释且混显已作废条目）｜发现：2026-12-02（RE-03 探索式测试 E4 隔离真 WebUI + Chrome CDP 实测确认）｜状态：修复就绪
 
 `cabinet-core` 将承诺账本按结构化行格式写入 `shared/commitments.md`（含 `[ ]`/`[-]`/`[x]` 状态、反引号 `cmt-...` ID 与 `<!-- session=... | turn=... | quote=... | dedupe=... -->` HTML 注释元数据）。实测表明「记忆与成果」与客厅「进展与成果」中的承诺列表均直接把这些原始协议注释逐字渲染给用户，并把已作废（`[-]`）和已完成（`[x]`）条目一并混显为活跃待办。
 
@@ -32,7 +32,14 @@ opened: 2026-12-02
 2. 打开 WebUI → 「记忆与成果」→ 滚动至「承诺待办与定时提醒」（或客厅 → 「进展与成果」→ 「承诺待办与日程提醒」）。
 3. 观察界面直接暴露 `[ ] \`cmt-...\`` 与完整 `<!-- session=... | dedupe=... -->` 注释，并混显 `[-]` 已作废记录。
 
-## 修复方案（候选，未选定）
+## 修复方案（选定）
 
-- **方案 A（推荐：由 `/api/cabinet.state` 直接返回 `cabinet-core` 解析后的结构化 `commitments[]`）**：服务端用单一事实源 `loadCommitments(host.dataDir)` 解析并返回结构化列表，客户端直接按状态过滤（隐藏 `cancelled`、分组或徽标区分 `done`）并渲染干净文案与到期时间标签，彻底消除客户端影子正则解析器。代价：略微增加 `/api/cabinet.state` 响应体积，需保持对用户手写纯 bullet 行的兼容。
-- **方案 B（纯客户端解析）**：在 `chrome/cards.ts` 复用 `COMMITMENT_LINE_RE` 提取 `parseCommitmentRows(markdown)`，在 `memory-hub-panel.ts` 与 `session-views.ts` 中过滤 `cancelled` 并剥离注释/ID 仅展示正文与到期标签。代价：保留客户端与 `cabinet-core` 两份正则同步维护成本。
+- **方案 A（推荐：由 `/api/cabinet.state` 直接返回 `cabinet-core` 解析后的结构化 `commitments[]`）（选定）**：服务端用单一事实源 `loadCommitments(host.dataDir)` 解析并返回结构化列表，客户端直接按状态过滤（隐藏 `cancelled`、分组或徽标区分 `done`）并渲染干净文案与到期时间标签，彻底消除客户端影子正则解析器。代价：略微增加 `/api/cabinet.state` 响应体积，需保持对用户手写纯 bullet 行的兼容。
+- **方案 B（纯客户端解析）（未选，理由见下）**：在 `chrome/cards.ts` 复用 `COMMITMENT_LINE_RE` 提取 `parseCommitmentRows(markdown)`，在 `memory-hub-panel.ts` 与 `session-views.ts` 中过滤 `cancelled` 并剥离注释/ID 仅展示正文与到期标签。代价：保留客户端与 `cabinet-core` 两份正则同步维护成本。
+
+## 修好定义
+
+1. 「记忆与成果 → 承诺待办与定时提醒」与客厅「进展与成果 → 承诺待办与日程提醒」都不再出现 `<!-- … -->` 元信息、反引号 `cmt-…` ID。
+2. 已作废（`[-]`）条目不再显示；已完成（`[x]`）条目标注「已完成」而非混作待办。
+3. 模板逐行解析收口到 `chrome/cards.ts` 的 `parseCommitmentRows`（浏览器安全镜像），两处面板共用同一渲染语义。
+4. 测试：客户端 spec 用含 open/作废/完成三行的账本，断言无注释、无 ID、无作废行，且完成行带「已完成」。
