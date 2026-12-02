@@ -120,6 +120,11 @@ describe('BUG-111 deliverable conclusion + BUG-114 overdue commitments', () => {
     ].join('\n')
     expect(summarizeDeliverableConclusion(doc)).toBe('推荐 B 档预算 15,000 元，覆盖 40 人且留出 10% 弹性。')
     expect(summarizeDeliverableConclusion('# 只有标题\n\n没有结论段。')).toBeUndefined()
+    // A bolded one-liner under a conclusion heading IS the conclusion, not a new section title
+    // (BUG-125 rehydration: live bundles bold their verdict).
+    expect(summarizeDeliverableConclusion('## 1. 结论（先给判断）\n\n**有条件批准：先批小额，大额分期。**\n\n三条理由：')).toBe('有条件批准：先批小额，大额分期。')
+    // A metadata blockquote above the conclusion is not the conclusion (BUG-125 rehydration).
+    expect(summarizeDeliverableConclusion('## 结论\n\n> 版本 v1.0 · 状态：draft\n\n建议采用 B 档预算。')).toBe('建议采用 B 档预算。')
   })
 
   it('parses overdue open commitments only', () => {

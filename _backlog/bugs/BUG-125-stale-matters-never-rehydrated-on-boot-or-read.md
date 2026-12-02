@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 修复落地
 severity: P1
 opened: 2026-12-01
 ---
 
 # BUG-125：存量事项启动与读取时从不按交付物契约回检，历史草稿继续虚标「✓ 已交付」且待拍板聚合永不亮起
 
-> 严重级别：P1（信任与升级实效级）｜发现：2026-12-01（HEAD `f91db37` 端到端实机 CDP 截图实测）｜状态：修复就绪
+> 严重级别：P1（信任与升级实效级）｜发现：2026-12-01（HEAD `f91db37` 端到端实机 CDP 截图实测）｜状态：修复落地
 
 尽管 BUG-109/110/111 已合入修复，但用户打开已有工作台（`runtime/harness-home`）时，界面依然满屏虚假「✓ 已交付」、客厅毫无「待你拍板」汇总条、`户外Party采购方案` 仍显示 0 份交付物、老脏摘要 `"分两处看，我说明白："` 仍钉在总览板上——用户升级后体验与修前几乎无异。
 
@@ -42,3 +42,11 @@ opened: 2026-12-01
 4. 幂等：无变化时 `matters.json` 不被重写（内容与 mtime 不变）；归档事项永不复查。
 5. 磁盘 `matters.json` 与 `/api/cabinet.state`、`pnpm diagnose --cabinet` 三处看到同一状态，不再出现「界面绿、文件草稿」的分裂。
 6. 测试：`tests/host/` 一条 spec 用临时 home 构造脏 `matters.json` + 真实交付文件，断言 1–4；并有一条「干净 home 二次读取零写入」的幂等用例。
+
+## 验收证据
+
+- 代码：`CabinetRosterService.reconcileActiveMatters()` 对每个未归档事项以「自身声明的目录 ∪ 派单记录到的目录」为准，重算 `status` / `deliverableDirs` / `deliverableState` / `pendingItems` / `pendingQuestion` / `summary`；`runReconcileSeats()` 收尾与 `handleGetState()` 各调一次，后者覆盖首次打开与后续读取。字段级比较决定是否落盘，扛住「读取即写」。
+- 两处结论提取修正（修后才有可用摘要）：`summarizeDeliverableConclusion` 跳过 header 元信息引用行（`> 版本 v1.0 · 状态：draft`），并把「加粗的一句话结论」当内容而非小节标题（真实交付物正是这么写的）；否则回检会把元信息当摘要、或什么也抽不到。
+- 单测：`tests/host/matter-rehydrate.spec.ts`（脏 `matters.json` + 真实交付目录 + 派单目录回填 + 归档豁免 + 二次调用零写入且 mtime 不变）；`tests/core/bug-109-114-contracts.spec.ts` 追加两条结论提取断言。
+- 实机（复用 `runtime/harness-home`，`pnpm walk` 同轮转绿）：修前 6 个事项 `status: delivered` / `deliverableState: null` / `pending 0` / 摘要为 `"分两处看，我说明白："` 等碎片；修后这批全部 `pending_confirm`，`state` 为 `review`/`draft`，3 个事项回检出 4 条待拍板项，摘要换成交付物自己的结论句（`有条件批准：…` / `不要现在签年度框架合同：…` / `开一场 300 人…`），仅捕获过 header 元信息的那条按「元信息不是摘要」清空。
+- **残余（未修，记录在案）**：`户外Party采购方案（水果+烧烤）` 的派单记录 `deliverableDir` 为空、磁盘目录也未被任何派单认领，本仓不按相似目录名猜测，故该项仍显示 0 份交付物；这属于派单落库时丢了目录（另一条缺陷面），不在本卡「按记录回填」的射程内。

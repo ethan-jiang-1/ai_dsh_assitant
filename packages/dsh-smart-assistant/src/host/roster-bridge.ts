@@ -120,6 +120,19 @@ function nowIso(): string {
   return new Date().toISOString()
 }
 
+/**
+ * Field-level equality for {@link CabinetRosterService.reconcileActiveMatters}: `updatedAt` is the
+ * write itself, so it never counts as a change — otherwise every read would rewrite the file.
+ */
+function sameMatterState(a: MatterRecord, b: MatterRecord): boolean {
+  return a.status === b.status
+    && a.summary === b.summary
+    && a.pendingQuestion === b.pendingQuestion
+    && a.deliverableState === b.deliverableState
+    && JSON.stringify(a.deliverableDirs) === JSON.stringify(b.deliverableDirs)
+    && JSON.stringify(a.pendingItems ?? []) === JSON.stringify(b.pendingItems ?? [])
+}
+
 /** Milestone labels written onto a live dispatch's timeline (BUG-113), keyed by tool name. */
 const DISPATCH_MILESTONE_LABELS: Readonly<Record<string, string>> = {
   web_search: '联网检索资料中',
@@ -741,6 +754,65 @@ export class CabinetRosterService extends Service {
     })
   }
 
+  /**
+   * BUG-125: a persisted matter keeps whatever its last live turn wrote. After an upgrade — or a
+   * hand edit of a deliverable README — the record can still say `delivered` while the bundle's own
+   * contract says draft / for review, and a directory reported by a dispatch never reaches the
+   * matter. Re-derive status, deliverable dirs, contract state and pending decisions for every
+   * unarchived matter from what is actually on disk.
+   *
+   * Idempotent by construction: only real field changes are committed, archived matters are never
+   * inspected, and the dir set is the union of declared dirs + dispatch-reported dirs — never a
+   * guess from a similar-looking directory name.
+   * @returns the number of matters whose record changed (0 = nothing to do).
+   */
+  reconcileActiveMatters(): number {
+    const host = this.ctx.cabinetHost
+    let changed = 0
+    for (const current of host.getMatters()) {
+      if (current.status === 'archived') continue
+      try {
+        const dispatchDirs = [...this.dispatches.values()]
+          .filter(rec => rec.matterId === current.matterId && rec.deliverableDir !== undefined)
+          .map(rec => rec.deliverableDir)
+          .filter((dir): dir is string => typeof dir === 'string' && dir !== '')
+        const deliverableDirs = this.mergeDeliverableDirs(current.deliverableDirs, [
+          ...dispatchDirs,
+          ...this.observedDeliverableDirs(current.sessionId),
+        ])
+        const hasDeliverables = this.hasLiveDeliverables(current, deliverableDirs)
+        const inspected = hasDeliverables ? this.inspectDeliverables(deliverableDirs) : undefined
+        const status = this.computeMatterStatus(current.matterId, resolveDeliveredStatus(hasDeliverables, inspected?.state))
+        const conclusion = inspected?.primary !== undefined ? summarizeDeliverableConclusion(inspected.primary) : undefined
+        const summary = this.matterSummaryCandidate(current, undefined, hasDeliverables, conclusion)
+        const pendingItems = mergePendingItems(
+          current.pendingItems,
+          this.extractMatterPendingItems(inspected, undefined),
+          inspected?.state === 'confirmed' || status === 'delivered',
+        )
+        const { deliverableState: _previousState, summary: _previousSummary, ...base } = current
+        // A bundle header (`> 版本 v1.0 · 状态：draft`) is not a summary; when the record only ever
+        // captured one, drop it rather than keep a metadata fragment on the board.
+        const repairedSummary = conclusion === undefined && /^>\s*/u.test(current.summary ?? '') ? undefined : summary
+        const next: MatterRecord = {
+          ...base,
+          status,
+          deliverableDirs,
+          ...(inspected?.state !== undefined ? { deliverableState: inspected.state } : {}),
+          pendingItems,
+          pendingQuestion: pendingItems.length > 0,
+          ...(repairedSummary !== undefined ? { summary: repairedSummary } : {}),
+        }
+        if (sameMatterState(current, next)) continue
+        host.commitMatter({ ...next, updatedAt: nowIso() })
+        changed += 1
+      } catch (err) {
+        this.log.warn(`matter rehydrate failed id=${current.matterId}: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+    return changed
+  }
+
   /** BUG-097: stamp `lastReplyAt` so the Lobby can badge unread matter replies. */
   private touchMatterLastReply(sessionId: string): void {
     const host = this.ctx.cabinetHost
@@ -1177,6 +1249,11 @@ export class CabinetRosterService extends Service {
     await this.syncRoutineSchedules().catch((err: unknown) => {
       this.log.warn(`syncRoutineSchedules failed: ${err instanceof Error ? err.message : String(err)}`)
     })
+    try {
+      this.reconcileActiveMatters()
+    } catch (err) {
+      this.log.warn(`reconcileActiveMatters failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
   }
 
   /** V4-S3: Return declarative Routines from `<cabinetHome>/shared/routines.json`. */

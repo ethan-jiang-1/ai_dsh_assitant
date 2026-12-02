@@ -371,11 +371,16 @@ export function summarizeDeliverableConclusion(raw: string, maxChars = 110): str
   for (const line of raw.split(/\r?\n/u)) {
     const trimmed = line.trim()
     if (trimmed === '') continue
-    if (/^#{1,6}\s+/u.test(trimmed) || /^\*\*[^*]{2,80}\*\*[ \t]*$/u.test(trimmed)) {
+    // A bold TITLE is a section boundary; a bold SENTENCE (ends with 。！？) is the conclusion itself
+    // — treating it as a heading reset the scan and dropped every doc that bolded its one-liner.
+    const boldTitle = /^\*\*[^*]{2,80}\*\*[ \t]*$/u.test(trimmed) && !/[。！？!?…]\**\s*$/u.test(trimmed)
+    if (/^#{1,6}\s+/u.test(trimmed) || boldTitle) {
       inConclusion = CONCLUSION_HEADING_RE.test(trimmed)
       continue
     }
-    if (trimmed.startsWith('|') || trimmed.startsWith('---') || trimmed.startsWith('<')) continue
+    // Blockquote lines in a bundle header carry metadata (`> 版本 v1.0 · 状态：draft`), never the
+    // conclusion itself; taking one made a rehydrated matter summary worse than the stale fragment.
+    if (trimmed.startsWith('|') || trimmed.startsWith('---') || trimmed.startsWith('<') || trimmed.startsWith('>')) continue
     if (!inConclusion) continue
     const sentence = summarizeMatterReply(trimmed, maxChars)
     // Inside an explicit conclusion section the sentence itself is the conclusion; keyword

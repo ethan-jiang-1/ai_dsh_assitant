@@ -193,6 +193,9 @@ async function handleGetState(ctx: Context, host: CabinetHostService, roster: Ca
   const auditTail = readIfcAuditEntries(host.dataDir, 40)
   const deliverables = listDeliverableBundles(host.deskDir, manifest.seats, ctx)
   roster.scanInboxNow()
+  // BUG-125: reads re-validate active matters against what the deliverables actually declare, so an
+  // upgraded home stops showing「✓ 已交付」over a README that still says draft / for review.
+  roster.reconcileActiveMatters()
   const primarySeatId = resolvePrimarySeat(manifest)?.id
   const activeDispatches = roster.getActiveDispatches()
   const recentDispatches = roster.getDispatches().slice(-10).reverse()
