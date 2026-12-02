@@ -8,6 +8,28 @@ import { createElement as ce, reactSurface } from './chrome/runtime'
 
 const tierCode = (preset: string, lang: 'zh' | 'en'): string => preset === 'cabinet-sealed' ? tr('断网', 'SEALED', lang) : preset === 'cabinet-external' ? tr('外联', 'EXT', lang) : tr('协调', 'COORD', lang)
 
+type NativeModelDirectory = {
+  readonly store: { getSnapshot: () => { readonly current: { readonly provider: string; readonly model: string; readonly reasoningEffort?: string } | null; readonly groups: readonly { readonly models: readonly { readonly id: string; readonly reasoning?: { readonly efforts: readonly { readonly id: string }[] } }[] }[] } }
+  select: (selection: { readonly provider: string; readonly model: string; readonly reasoningEffort?: string }) => Promise<unknown>
+}
+
+/** BUG-129: the vendor per-session model selection service, bound once (optional dependency). */
+let modelDirectories: { readonly directoryFor: (sid: string) => NativeModelDirectory } | undefined
+
+/** Move the native effort to the tier the toggle claims; `false` = the row still disagrees. */
+async function syncDepthToNative(sid: string, deep: boolean): Promise<boolean> {
+  if (modelDirectories === undefined) return false
+  try {
+    const directory = modelDirectories.directoryFor(sid), snapshot = directory.store.getSnapshot(), current = snapshot.current
+    if (current === null) return false
+    const efforts = snapshot.groups.flatMap(group => group.models).find(item => item.id === current.model)?.reasoning?.efforts ?? []
+    const target = deep ? efforts.find(level => level.id === 'high') ?? efforts[efforts.length - 1] : efforts.find(level => level.id === 'low') ?? efforts[0]
+    if (target === undefined) return false
+    if (target.id === current.reasoningEffort) return true
+    await directory.select({ provider: current.provider, model: current.model, reasoningEffort: target.id })
+    return true
+  } catch { return false }
+}
 export function createComposerControls(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> | null {
   return function CabinetComposerControls({ sessionId }) {
     const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store), [busy, setBusy] = useState(false), [menuOpen, setMenuOpen] = useState(false)
@@ -21,7 +43,12 @@ export function createComposerControls(ctx: ClientContext, store: CabinetClientS
     const consultable = primary.canDispatch ? state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary.id && primary.canConsult.includes(s.id)) : []
     const activeSeat = consultable.find(s => s.id === intent.delegateSeatId)
     const update = (patch: { readonly depthMode?: 'quick' | 'deep'; readonly delegateSeatId?: string | null }): void => {
-      if (busy) return; setBusy(true); void store.setTurnIntent(activeSid, patch).catch(() => {}).finally(() => setBusy(false))
+      if (busy) return
+      setBusy(true)
+      const synced = patch.depthMode === undefined ? Promise.resolve(true) : syncDepthToNative(activeSid, patch.depthMode === 'deep')
+      void Promise.all([store.setTurnIntent(activeSid, patch), synced])
+        .then(([, ok]) => { if (!ok) showCabinetToast(tr('已记录本轮思考模式，但原生模型档位未能同步（可手动在右侧选择）。', 'Depth recorded for this turn, but the native effort could not be synced — set it on the right.', lang), { tone: 'warning', holdMs: 4200 }) })
+        .catch(() => {}).finally(() => setBusy(false))
     }
     const menuItems = [{ id: '__auto__', label: tr('幕僚：自动路由', 'Team: Auto', lang) }, ...consultable.map(s => ({ id: s.id, label: `${s.displayName} [${tierCode(s.preset, lang)}]` }))]
 
@@ -44,6 +71,10 @@ export function createComposerControls(ctx: ClientContext, store: CabinetClientS
 
 export function registerComposerControls(ctx: ClientContext, store: CabinetClientStore): void {
   const slots = ctx.slots; if (slots === undefined) return
+  if (typeof ctx.inject === 'function') ctx.inject(['modelDirectories'], scope => {
+    const service = (typeof scope.get === 'function' ? scope.get('modelDirectories') : undefined) as { readonly directoryFor?: (sid: string) => NativeModelDirectory } | undefined
+    if (service !== undefined && typeof service.directoryFor === 'function') modelDirectories = service as { readonly directoryFor: (sid: string) => NativeModelDirectory }
+  })
   ctx.effect(() => { const d = slots.inject('conversation.input.left', () => slots.register({ name: 'conversation.input.left', id: 'dsh-smart-assistant.composer-controls', order: 10 }, createComposerControls(ctx, store) as never)); return () => { if (typeof d === 'function') (d as () => void)() } }, 'cabinet-client: composer controls')
 }
 

@@ -3,7 +3,7 @@ import type { SeatSpec } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
 import { findMatterBySession, findPrimarySeat, findSeatBySession, isPrimarySurfaceSession, useCabinetState } from './api'
 import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
-import { flattenSchedules, loadFilesMap, matterView, renderConflictDiffCard, renderDeliverableCard, renderPendingItemsBlock, renderProposalsCard, renderReadableBullets, tierBadge } from './chrome/cards'
+import { flattenSchedules, loadFilesMap, matterView, renderCommitmentList, renderConflictDiffCard, renderDeliverableCard, renderPendingItemsBlock, renderProposalsCard, renderReadableBullets, tierBadge } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { createElement as ce, reactSurface } from './chrome/runtime'
@@ -180,7 +180,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
       ce('div', { className: 'dsha-cab-card', 'data-testid': 'dsha-view-commitments' },
         ce('strong', undefined, tr('承诺待办与日程提醒', 'Commitments & Schedules', lang)),
         schedules.length > 0 ? ce('div', { className: 'dsha-cab-row' }, ...schedules.slice(0, 6).map(s => ce('span', { key: s.id, className: 'dsha-cab-tag' }, `🕒 ${s.title}${s.scheduledAt ? ` (${s.scheduledAt})` : ''}`))) : null,
-        renderReadableBullets(commitments, tr('暂无待跟踪的承诺事项。', 'No open commitments yet.', lang), 12)))
+        renderCommitmentList(commitments, tr('暂无待跟踪的承诺事项。', 'No open commitments yet.', lang), lang, 12)))
   }
 }
 

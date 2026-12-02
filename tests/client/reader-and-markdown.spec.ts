@@ -6,7 +6,7 @@ import * as React from 'react'
 import { describe, expect, it } from 'vitest'
 import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
 import { bindLocaleSource, currentProductLang, resolveProductLang, tr } from '../../packages/dsh-smart-assistant/src/client/chrome/i18n'
-import { MARK_TEAL, installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
+import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
 import { MarkdownSafe, stripUnsafeHtml } from '../../packages/dsh-smart-assistant/src/client/hub/markdown-safe'
 import {
   buildReaderViewProps,
@@ -119,7 +119,6 @@ describe('salvaged client primitives', () => {
     expect(currentProductLang()).toBe('en')
     unbind()
     expect(currentProductLang()).toBe('zh')
-    expect(MARK_TEAL).toBe('var(--dsha-accent)')
     // Headless no-DOM call is a safe no-op
     expect(() => installThemeVars({ effect: () => {} })).not.toThrow()
   })

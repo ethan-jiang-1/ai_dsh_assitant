@@ -1,7 +1,7 @@
 /** Native DSH `sidebar.panellist` order 4: Routines panel (Switch toggles, native Schedule bridge, 1-click run + Toast). */
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, useCabinetState } from './api'
-import { registerNavPanel, tierBadge } from './chrome/cards'
+import { readableSessionRef, registerNavPanel, tierBadge } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { NButton, NIcon, NSwitch, NTag, showCabinetToast } from './chrome/primitives'
@@ -48,13 +48,13 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
         ce('div', { className: 'dsha-page-content' },
           ce('div', { className: 'dsha-page-head' },
             ce('div', undefined,
-              ce('h1', undefined, tr('常规流程', 'Routines', lang)),
-              ce('p', { className: 'dsha-page-sub' }, tr('直连 DSH 原生定时日程、桌台收件箱与 /routine 斜杠命令，一键开关或立即试跑。', 'Backed by native DSH schedules, desk inbox watcher, and /routine slash command.', lang))),
+              ce('h1', undefined, tr('流程规则', 'Flow rules', lang)),
+              ce('p', { className: 'dsha-page-sub' }, tr('这里是你定义的流程规则：收件箱有新文件或到点自动跑，也可 /routine 立即试跑。一次性的提醒与日程在「自动化任务」里管理。', 'Rules you define: they run on new desk-inbox files or on schedule, and /routine runs one now. One-off reminders live in Automations.', lang))),
             ce('div', { className: 'dsha-cab-row' },
-              NButton({ variant: 'ghost', size: 'sm', icon: NIcon('Clock', 14), onClick: openNativeSchedules, children: tr('定时规则管理', 'Manage Schedules', lang) }),
+              NButton({ variant: 'ghost', size: 'sm', icon: NIcon('Clock', 14), 'data-testid': 'dsha-routines-open-schedules', onClick: openNativeSchedules, children: tr('去「自动化任务」', 'Open Automations', lang) }),
               primary?.currentSessionId ? NButton({ variant: 'outline', size: 'sm', 'data-testid': 'dsha-routines-back-primary', onClick: () => { ctx.uiWorkspace?.openSession(primary.currentSessionId!); ctx.layout?.selectPanel(null) }, children: tr(`回到${primary.displayName}`, `Back to ${primary.displayName}`, lang) }) : null)),
           routines.length === 0
-            ? ce('div', { className: 'dsha-empty-row' }, ce('span', undefined, tr('当前尚未配置常规流程（可在 shared/routines.json 中声明）。', 'No routines configured yet.', lang)))
+            ? ce('div', { className: 'dsha-empty-row' }, ce('span', undefined, tr('当前尚未配置流程规则（可在 shared/routines.json 中声明）。', 'No routines configured yet.', lang)))
             : ce('div', { className: 'dsha-cab-grid' }, ...routines.map(r => {
               const seat = state.manifest.seats.find(s => s.id === r.seatId) ?? primary
               const trigIcon = r.trigger === 'schedule' ? NIcon('Clock', 13) : r.trigger === 'desk-inbox' ? NIcon('DeliverDoc', 13) : NIcon('Think', 13)
@@ -72,7 +72,7 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
                   ? ce('div', { className: 'dsha-cab-row', style: { flexWrap: 'wrap', gap: '4px' } },
                     r.lastTrigger !== undefined ? NTag({ tone: 'info', 'data-testid': `dsha-routine-trigger-${r.id}`, children: `${r.lastTrigger.reason} · ${r.lastTrigger.at.slice(5, 16).replace('T', ' ')}` }) : null,
                     r.sourceSessionId !== undefined
-                      ? NButton({ variant: 'ghost', size: 'sm', 'data-testid': `dsha-routine-source-${r.id}`, title: r.sourceQuote ?? '', onClick: () => { ctx.uiWorkspace?.openSession(r.sourceSessionId!); ctx.layout?.selectPanel(null) }, children: tr(`来源对话 ${r.sourceSessionId.slice(0, 8)}`, `From ${r.sourceSessionId.slice(0, 8)}`, lang) })
+                      ? NButton({ variant: 'ghost', size: 'sm', 'data-testid': `dsha-routine-source-${r.id}`, title: r.sourceQuote ?? '', onClick: () => { ctx.uiWorkspace?.openSession(r.sourceSessionId!); ctx.layout?.selectPanel(null) }, children: tr(`来源对话 ${readableSessionRef(state, r.sourceSessionId)}`, `From ${readableSessionRef(state, r.sourceSessionId)}`, lang) })
                       : NTag({ tone: 'quiet', 'data-testid': `dsha-routine-source-${r.id}`, children: tr('内置默认例程', 'Built-in default', lang) }))
                   : null,
                 ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between', marginTop: 'auto', paddingTop: '4px' } },
@@ -87,5 +87,5 @@ export function registerRoutinesPanel(ctx: ClientContext, store: CabinetClientSt
     const active = (useCabinetState(store).routines ?? []).filter(r => r.enabled).length
     return ce('span', { style: { position: 'relative', display: 'inline-flex' } }, ce(RoutinesIcon, props), active > 0 ? ce('span', { className: 'dsha-nav-badge info', 'data-testid': 'dsha-nav-routines-badge' }, String(active)) : null)
   }
-  registerNavPanel(ctx, { id: CABINET_ROUTINES_PANEL_ID, order: 4, label: () => tr('常规流程', 'Routines'), icon: NavIcon, body: createRoutinesPanel(ctx, store), effectLabel: 'cabinet-client: routines panel' })
+  registerNavPanel(ctx, { id: CABINET_ROUTINES_PANEL_ID, order: 4, label: () => tr('流程规则', 'Flow rules'), icon: NavIcon, body: createRoutinesPanel(ctx, store), effectLabel: 'cabinet-client: routines panel' })
 }

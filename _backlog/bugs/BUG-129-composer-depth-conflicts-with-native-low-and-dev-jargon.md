@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 修复落地
 severity: P1
 opened: 2026-12-01
 ---
 
 # BUG-129：输入框「快答 / 深想」与原生模型栏「`Low`」脱节打架，且暴露「`工作区内修改`」「`Custom`」「`描述你想要构建的内容`」等开发者文案
 
-> 严重级别：P1（高频交互困惑级）｜发现：2026-12-01（端到端点击实测 + 截图核查）｜状态：修复就绪
+> 严重级别：P1（高频交互困惑级）｜发现：2026-12-01（端到端点击实测 + 截图核查）｜状态：修复落地
 
 用户在聊天输入框下方点击「深想」后，右侧同一行的模型状态胶囊仍然稳稳显示 **`DeepSeek-V4.1-Flash 1017 Low`**；同时输入框左下角和空窗提示充斥着面向程序员的权限/编程术语（`工作区内修改`、`Custom`、`描述你想要构建的内容`），让非技术高管无所适从。
 
@@ -42,3 +42,10 @@ opened: 2026-12-01
 2. 原生控件仍是唯一的档位真相：本仓不再只写隐藏的 turn intent，而是调用 vendor 的 per-session 模型选择服务（可选依赖，缺失时退化为旧行为并提示，不静默）。
 3. 开发者文案按上游限制处理：`ctx.locale.register` 对已注册 namespace 直接 `throw`，本仓无法覆盖「描述你想要构建的内容」等原生占位与「工作区内修改 / Custom」权限胶囊；登记 [`_backlog/triggers.md`](../../triggers.md) 上游反馈，权限胶囊保留（审批入口不可隐身）。
 4. 测试：客户端 spec 用假 `modelDirectories` 断言「深想 → select(high)、快答 → select(low)」，并经由真实 `registerComposerControls` 注入路径。
+
+## 验收证据
+
+- 代码：`composer-controls.ts` 通过可选注入 `modelDirectories` 调用 vendor 的 per-session 模型选择服务；「深想」选该模型的 `high` 档、「快答」选 `low` 档，与 turn intent 同一次点击发出；服务缺失或选择失败时保留原档并弹出提示（不静默）。
+- 单测：`tests/client/companion-and-provenance.spec.ts` 经真实 `registerComposerControls` 注入假目录，断言「深想 → `{reasoningEffort:'high'}`」「快答 → `low`」。
+- 实机：`pnpm walk` `depth-toggle-agrees-with-native` 绿——点深想后原生胶囊 `DeepSeek-V4.1-Flash 1017 High`，点快答回 `Low`。
+- 上游限制（登记 triggers）：`ctx.locale.register` 对已注册 namespace 直接 `throw`，本仓无法覆盖 `placeholder.hero`（「描述你想要构建的内容」）与权限胶囊（「工作区内修改 / Custom」）；权限胶囊是审批入口，本仓不隐身。

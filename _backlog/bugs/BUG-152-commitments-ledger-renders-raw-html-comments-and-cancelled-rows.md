@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 修复落地
 severity: P1
 opened: 2026-12-02
 ---
 
 # BUG-152：「承诺待办与定时提醒」直接渲染 `commitments.md` 原始 HTML 注释元数据、反引号 ID 及已作废/已完成条目
 
-> 严重级别：P1（高频面板直接泄露内部协议注释且混显已作废条目）｜发现：2026-12-02（RE-03 探索式测试 E4 隔离真 WebUI + Chrome CDP 实测确认）｜状态：修复就绪
+> 严重级别：P1（高频面板直接泄露内部协议注释且混显已作废条目）｜发现：2026-12-02（RE-03 探索式测试 E4 隔离真 WebUI + Chrome CDP 实测确认）｜状态：修复落地
 
 `cabinet-core` 将承诺账本按结构化行格式写入 `shared/commitments.md`（含 `[ ]`/`[-]`/`[x]` 状态、反引号 `cmt-...` ID 与 `<!-- session=... | turn=... | quote=... | dedupe=... -->` HTML 注释元数据）。实测表明「记忆与成果」与客厅「进展与成果」中的承诺列表均直接把这些原始协议注释逐字渲染给用户，并把已作废（`[-]`）和已完成（`[x]`）条目一并混显为活跃待办。
 
@@ -43,3 +43,8 @@ opened: 2026-12-02
 2. 已作废（`[-]`）条目不再显示；已完成（`[x]`）条目标注「已完成」而非混作待办。
 3. 模板逐行解析收口到 `chrome/cards.ts` 的 `parseCommitmentRows`（浏览器安全镜像），两处面板共用同一渲染语义。
 4. 测试：客户端 spec 用含 open/作废/完成三行的账本，断言无注释、无 ID、无作废行，且完成行带「已完成」。
+
+## 验收证据
+
+- 代码：`chrome/cards.ts` 新增 `parseCommitmentRows`（浏览器安全镜像，`overdueCommitments` 复用它）；`memory-hub-panel.ts` 与 `session-views.ts` 改由结构化行渲染，「记忆与成果」隐藏 `cancelled`、`done` 标注「已完成」并显示到期日；无注释、无反引号 ID。
+- 单测：`tests/client/companion-and-provenance.spec.ts` 用 open/作废/完成三行账本断言：正文保留、无 `<!--`、无 `cmt-1`、作废行不出现、完成行在列。

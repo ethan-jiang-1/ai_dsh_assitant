@@ -16,15 +16,30 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/api'
 import type { ClientContext } from '../../packages/dsh-smart-assistant/src/client/chrome/contracts'
 import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
+import { resetPrimitivesCache } from '../../packages/dsh-smart-assistant/src/client/chrome/primitives'
 import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
 import { createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
+import { registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/brand-and-home'
+import { registerComposerControls } from '../../packages/dsh-smart-assistant/src/client/composer-controls'
+import { registerToastOverlay } from '../../packages/dsh-smart-assistant/src/client/chrome/primitives'
+import { createRoutinesPanel } from '../../packages/dsh-smart-assistant/src/client/routines-panel'
 import { cleanPreview, createProgressView } from '../../packages/dsh-smart-assistant/src/client/session-views'
 import { createHeroSeatChip } from '../../packages/dsh-smart-assistant/src/client/sidebar-slots'
 
 bindClientRequire((spec: string) => {
   if (spec === 'react') return React
+  if (spec === '@deepseek-ai/dsh-client-ui-primitives') {
+    // Only the Toast is faked: it is the surface BUG-151's undo button lives on, and the shipped
+    // component is a vendor slot we do not render in happy-dom.
+    return {
+      Toast: (props: { readonly text: string; readonly actions?: readonly { readonly label: string; readonly onClick: () => void }[]; readonly onDone?: () => void }) =>
+        React.createElement('div', { 'data-testid': 'toast' }, props.text,
+          ...(props.actions ?? []).map((action, index) => React.createElement('button', { key: String(index), type: 'button', 'data-testid': 'toast-action', onClick: () => { props.onDone?.(); action.onClick() } }, action.label))),
+    }
+  }
   throw new Error(`unexpected require(${spec})`)
 })
+resetPrimitivesCache()
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -85,7 +100,12 @@ function makeStore(blankSeat = false): CabinetClientStore {
 }
 
 function makeCtx(): ClientContext {
-  return { root: {}, effect: install => install(), slots: { inject: (_name, contribute) => contribute(), register: () => () => {} }, uiWorkspace: { openSession: () => {} } }
+  return {
+    root: {}, effect: install => install(),
+    slots: { inject: (_name, contribute) => contribute(), register: () => () => {} },
+    uiWorkspace: { openSession: () => {} },
+    layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+  }
 }
 
 async function mount(element: React.ReactElement, host?: HTMLElement) {
@@ -207,7 +227,7 @@ describe('BUG-130 blank specialist first screen', () => {
     installThemeVars({ effect: run => { disposeTheme = run() } })
     const store = makeStore(true)
     await store.refresh()
-    const Hero = createHeroSeatChip({ ...makeCtx(), layout: { selectPanel: () => {} } }, store)
+    const Hero = createHeroSeatChip(makeCtx(), store) as (props: { sessionId?: string }) => React.ReactElement | null
     const m = await mount(React.createElement(Hero, { sessionId: 'session-research-blank' }))
 
     const onboard = m.el.querySelector('[data-testid="dsha-specialist-onboarding"]')
@@ -225,5 +245,135 @@ describe('BUG-130 blank specialist first screen', () => {
     expect(styleText).toContain('.dsha-specialist-intro{grid-column:1/-1;')
     m.unmount()
     disposeTheme?.()
+  })
+})
+
+describe('client audit batch (BUG-128/129/151/152/153)', () => {
+  const LEDGER = [
+    '- [ ] `cmt-1` 周五前把预算表发给财务总监 <!-- session=session-99887766-5544-3322-1100-aabbccddeeff | turn=2 | quote=周五前一定发 | due=2026-11-20T00:00:00.000Z | dedupe=aaaa -->',
+    '- [-] `cmt-2` 已作废的旧任务 <!-- session=session-x | turn=1 | quote=q | dedupe=bbbb -->',
+    '- [x] `cmt-3` 已完成的简报 <!-- session=session-x | turn=1 | quote=q | dedupe=cccc -->',
+  ].join('\n')
+
+  function storeWithRoutines(): CabinetClientStore {
+    const base = makeStore()
+    const payload = {
+      ok: true, dataDir: '/tmp/cabinet', deskDir: '/tmp/cabinet/desk',
+      manifest: { schemaVersion: 1 as const, revision: 2, deskDir: '/tmp/cabinet/desk', seats: [SEAT, RESEARCH] },
+      conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, seatBlankById: {},
+      matters: [], recentDispatches: [], memoryProposalHistory: PROPOSALS, memoryProposals: [], inboxArrivals: [], activeDispatches: [],
+      turnIntentBySession: {},
+      routines: [{
+        id: 'morning-brief', title: '晨报', description: '每天汇总', trigger: 'desk-inbox' as const, triggerLabel: '收件箱新文件',
+        prompt: '汇总', enabled: true, sourceSessionId: 'session-99887766-5544-3322-1100-aabbccddeeff', sourceQuote: '每天给我晨报',
+      }],
+    }
+    const fetchFn: FetchLike = async input => {
+      if (input.startsWith('api/cabinet.state')) return Response.json(payload)
+      if (input.startsWith('api/cabinet.file')) {
+        const key = new URL(input, 'http://localhost').searchParams.get('key') ?? ''
+        const content = key === 'USER.md' ? USER_MEMORY : key === 'shared/commitments.md' ? LEDGER : ''
+        return Response.json({ ok: true, key, content })
+      }
+      if (input.startsWith('api/cabinet.commitments')) return Response.json({ ok: true })
+      return Response.json({ ok: false, error: 'not found' }, { status: 404 })
+    }
+    const store = new CabinetClientStore(fetchFn)
+    void base
+    return store
+  }
+
+  it('BUG-128: the rail entry carries the primary name and the routines panel states its boundary', async () => {
+    const store = storeWithRoutines()
+    await store.refresh()
+    const registered: Array<{ decl: { label?: () => string }; comp: unknown }> = []
+    const ctx = {
+      ...makeCtx(),
+      slots: { inject: (_name: string, contribute: () => unknown) => contribute(), register: (decl: { label?: () => string }, comp: unknown) => { registered.push({ decl, comp }); return () => {} } },
+    } as unknown as ClientContext
+    registerBrandAndHome(ctx, store)
+    const home = registered.find(entry => entry.decl.label?.() === '私人主理人')
+    expect(home).toBeDefined()
+
+    const Panel = createRoutinesPanel(ctx, store)
+    const m = await mount(React.createElement(Panel))
+    expect(m.el.querySelector('h1')?.textContent).toBe('流程规则')
+    expect(m.el.textContent).toContain('自动化任务')
+    expect(m.el.querySelector('[data-testid="dsha-routines-open-schedules"]')).not.toBeNull()
+    expect(m.el.querySelector('[data-testid="dsha-routine-source-morning-brief"]')?.textContent).toBe('来源对话 99887766')
+    m.unmount()
+  })
+
+  it('BUG-129: 深想 moves the native effort to high and 快答 returns to low', async () => {
+    const selections: Array<{ reasoningEffort?: string }> = []
+    let effort = 'low'
+    const directory = {
+      store: { getSnapshot: () => ({ current: { provider: 'deepseek', model: 'v4', reasoningEffort: effort }, groups: [{ models: [{ id: 'v4', reasoning: { efforts: [{ id: 'low' }, { id: 'high' }] } }] }] }) },
+      select: async (selection: { reasoningEffort?: string }) => { selections.push(selection); effort = selection.reasoningEffort ?? effort; return { ok: true } },
+    }
+    const registered: Array<{ comp: unknown }> = []
+    const ctx: ClientContext = {
+      ...makeCtx(),
+      slots: { inject: (_name, contribute) => contribute(), register: (_decl, comp) => { registered.push({ comp }); return () => {} } },
+      inject: (deps, callback) => { if (deps.includes('modelDirectories')) callback({ ...makeCtx(), get: () => ({ directoryFor: () => directory }) }); return undefined },
+    }
+    const store = storeWithRoutines()
+    await store.refresh()
+    registerComposerControls(ctx, store)
+    const Composer = registered[0]?.comp as (props: { sessionId?: string }) => React.ReactElement | null
+    const m = await mount(React.createElement(Composer, { sessionId: SEAT.currentSessionId }))
+
+    const deep = m.el.querySelector('[data-testid="dsha-input-depth-deep"]') as HTMLButtonElement
+    await act(async () => { deep.click(); await Promise.resolve(); await Promise.resolve() })
+    expect(selections.at(-1)?.reasoningEffort).toBe('high')
+
+    const quick = m.el.querySelector('[data-testid="dsha-input-depth-quick"]') as HTMLButtonElement
+    await act(async () => { quick.click(); await Promise.resolve(); await Promise.resolve() })
+    expect(selections.at(-1)?.reasoningEffort).toBe('low')
+    m.unmount()
+  })
+
+  it('BUG-151/152: restate closes the editor and its undo really writes back; ledger rows render clean', async () => {
+    let overlay: Promise<{ unmount: () => void }> | undefined
+    const ctx = {
+      ...makeCtx(),
+      slots: { inject: (_name: string, contribute: () => unknown) => contribute(), register: (_decl: unknown, comp: unknown) => { overlay = mount(React.createElement(comp as () => React.ReactElement)); return () => {} } },
+    } as unknown as ClientContext
+    registerToastOverlay(ctx)
+    await overlay
+
+    const calls: Array<Record<string, unknown>> = []
+    const store = storeWithRoutines()
+    await store.refresh()
+    const original = store.commitmentsOp.bind(store)
+    store.commitmentsOp = (payload: never) => { calls.push(payload as unknown as Record<string, unknown>); return original(payload) }
+
+    const Panel = createMemoryHubPanel(ctx, store)
+    const m = await mount(React.createElement(Panel))
+
+    const text = m.el.textContent ?? ''
+    expect(text).toContain('周五前把预算表发给财务总监')
+    expect(text).not.toContain('<!--')
+    expect(text).not.toContain('cmt-1')
+    expect(text).not.toContain('已作废的旧任务')
+    expect(text).toContain('已完成的简报')
+
+    const restate = m.el.querySelector('[data-testid="dsha-overdue-restate-cmt-1"]') as HTMLButtonElement
+    await act(async () => { restate.click(); await Promise.resolve() })
+    const editor = m.el.querySelector('textarea') as HTMLTextAreaElement
+    expect(editor).not.toBeNull()
+    await act(async () => {
+      editor.dispatchEvent(Object.assign(new Event('keydown', { bubbles: true }), { key: 'Enter', shiftKey: false, preventDefault: () => {} }))
+      await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+    })
+    expect(m.el.querySelector('textarea')).toBeNull()
+    expect(calls.some(call => call.action === 'edit' && call.id === 'cmt-1')).toBe(true)
+
+    const undo = document.querySelector('[data-testid="toast-action"]') as HTMLButtonElement | null
+    expect(undo).not.toBeNull()
+    await act(async () => { undo!.click(); await Promise.resolve(); await Promise.resolve() })
+    expect(calls.filter(call => call.action === 'edit' && call.id === 'cmt-1').length).toBe(2)
+    m.unmount()
+    await overlay?.then(entry => { entry.unmount() })
   })
 })

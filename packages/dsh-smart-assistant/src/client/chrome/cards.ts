@@ -76,7 +76,52 @@ export interface OverdueCommitment {
   readonly sourceSessionId: string
 }
 
+/** BUG-152: one parsed ledger row — the raw `<!-- … -->` metadata never reaches the screen. */
+export interface CommitmentRow {
+  readonly id: string
+  readonly status: 'open' | 'done' | 'cancelled'
+  readonly text: string
+  readonly dueAt: string
+  readonly quote: string
+  readonly sourceSessionId: string
+}
+
 const COMMITMENT_LINE_RE = /^- \[( |x|-)\]\s+`([^`]+)`\s+(.+?)\s+<!--\s*(.+?)\s*-->$/u
+
+/**
+ * Parse `<sharedDir>/commitments.md` into rows (BUG-152). Kept here as the browser-safe mirror of
+ * the core ledger format: the client bundle is a classic script with no node built-ins.
+ */
+export function parseCommitmentRows(markdown: string): readonly CommitmentRow[] {
+  const out: CommitmentRow[] = []
+  for (const rawLine of markdown.split(/\r?\n/u)) {
+    const match = COMMITMENT_LINE_RE.exec(rawLine.trim())
+    if (match === null) continue
+    const fields = new Map<string, string>()
+    for (const part of (match[4] ?? '').split('|')) {
+      const eq = part.indexOf('=')
+      if (eq > 0) fields.set(part.slice(0, eq).trim(), part.slice(eq + 1).trim())
+    }
+    out.push({
+      id: match[2] ?? '',
+      status: match[1] === ' ' ? 'open' : match[1] === 'x' ? 'done' : 'cancelled',
+      text: (match[3] ?? '').trim(),
+      dueAt: fields.get('due') ?? '',
+      quote: fields.get('quote') ?? '',
+      sourceSessionId: fields.get('session') ?? 'unknown',
+    })
+  }
+  return out
+}
+
+/** BUG-127/153: a DSH id starts with the literal `session-`, so slicing it shows a meaningless label. */
+export function readableSessionRef(state: CabinetStateSnapshot, sid: string): string {
+  const seat = state.manifest.seats.find(s => s.currentSessionId === sid)
+  if (seat !== undefined) return seat.displayName
+  const matter = (state.matters ?? []).find(m => m.sessionId === sid)
+  if (matter !== undefined) return matter.title
+  return (sid.startsWith('session-') ? sid.slice('session-'.length) : sid).slice(0, 8)
+}
 
 /**
  * Commitments whose due date has passed and that nobody closed (BUG-114). They must surface in an
@@ -86,22 +131,9 @@ const COMMITMENT_LINE_RE = /^- \[( |x|-)\]\s+`([^`]+)`\s+(.+?)\s+<!--\s*(.+?)\s*
  * script with no node built-ins, so it cannot import the core barrel (which pulls `node:crypto`).
  */
 export function overdueCommitments(markdown: string, now: number = Date.now()): readonly OverdueCommitment[] {
-  const out: OverdueCommitment[] = []
-  for (const rawLine of markdown.split(/\r?\n/u)) {
-    const match = COMMITMENT_LINE_RE.exec(rawLine.trim())
-    if (match === null || match[1] !== ' ') continue
-    const fields = new Map<string, string>()
-    for (const part of (match[4] ?? '').split('|')) {
-      const eq = part.indexOf('=')
-      if (eq > 0) fields.set(part.slice(0, eq).trim(), part.slice(eq + 1).trim())
-    }
-    const dueAt = fields.get('due')
-    if (dueAt === undefined || dueAt === '') continue
-    const due = Date.parse(dueAt)
-    if (!Number.isFinite(due) || due >= now) continue
-    out.push({ id: match[2] ?? '', text: (match[3] ?? '').trim(), dueAt, quote: fields.get('quote') ?? '', sourceSessionId: fields.get('session') ?? 'unknown' })
-  }
-  return out
+  return parseCommitmentRows(markdown)
+    .filter(row => row.status === 'open' && row.dueAt !== '' && Number.isFinite(Date.parse(row.dueAt)) && Date.parse(row.dueAt) < now)
+    .map(({ id, text, dueAt, quote, sourceSessionId }) => ({ id, text, dueAt, quote, sourceSessionId }))
 }
 
 /**
@@ -213,6 +245,17 @@ export function appendMemoryLine(raw: string, text: string): string {
   const clean = text.replace(/\r?\n/gu, ' ').trim(); if (clean === '') return raw
   const body = raw.split(/\r?\n/u).filter(l => !PLACEHOLDER_RE.test(l.trim().replace(/^[-*]\s+/u, '').trim())).join('\n').replace(/\n+$/u, '')
   return `${body === '' ? '' : `${body}\n`}- ${clean}\n`
+}
+
+/** BUG-152: commitments rendered from parsed rows — no `<!-- … -->` metadata, no cancelled rows. */
+export function renderCommitmentList(markdown: string | undefined, emptyHint: string, lang: 'zh' | 'en', maxRows = 12): ReturnType<typeof ce> {
+  const rows = parseCommitmentRows(markdown ?? '').filter(row => row.status !== 'cancelled')
+  if (rows.length === 0) return ce('div', { className: 'dsha-view-muted' }, emptyHint)
+  return ce('ul', { className: 'dsha-view-list' }, ...rows.slice(0, maxRows).map(row => ce('li', { key: row.id, 'data-testid': `dsha-commit-${row.id}` },
+    ce('span', undefined, ...renderInlineBold(row.text)),
+    row.status === 'done'
+      ? NTag({ tone: 'quiet', children: tr('已完成', 'Done', lang) })
+      : row.dueAt !== '' ? NTag({ tone: 'info', children: tr(`到期 ${row.dueAt.slice(0, 10)}`, `Due ${row.dueAt.slice(0, 10)}`, lang) }) : null)))
 }
 
 export function renderReadableBullets(text: string | undefined, emptyHint: string, maxLines = 16): ReturnType<typeof ce> {

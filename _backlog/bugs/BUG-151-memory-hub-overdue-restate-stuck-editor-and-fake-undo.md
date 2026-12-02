@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 修复落地
 severity: P1
 opened: 2026-12-02
 ---
 
 # BUG-151：「记忆与成果」到期承诺「改口径」保存后编辑器卡死不关闭，且弹出假「撤销」按钮（点击仅关编辑器不回滚磁盘）
 
-> 严重级别：P1（核心交互假撤销与控件卡死）｜发现：2026-12-02（RE-03 探索式测试 E4 隔离真 WebUI + Chrome CDP 实测确认）｜状态：修复就绪
+> 严重级别：P1（核心交互假撤销与控件卡死）｜发现：2026-12-02（RE-03 探索式测试 E4 隔离真 WebUI + Chrome CDP 实测确认）｜状态：修复落地
 
 在「记忆与成果 → 到期待复审」中点击某条到期承诺的「改口径」并保存后，行内输入框不会关闭，同时底部弹出「已改口径 · 撤销」提示；用户点击「撤销」只会把卡住的输入框关掉，磁盘上的 `shared/commitments.md` 完全没有回滚。
 
@@ -48,3 +48,8 @@ opened: 2026-12-02
 1. 在「到期待复审」里「改口径」保存成功后，行内编辑器立即关闭。
 2. 提示里的「撤销」是真正的回滚：点击后再次调用 `commitmentsOp({action:'edit', id, text: 原文})`，磁盘回到改前文本，而不是只关编辑器。
 3. 测试：客户端 spec 打开编辑器 → 回车保存 → 断言编辑器关闭且产生一次 edit；点击 Toast 撤销 → 断言产生第二次 edit 调用。
+
+## 验收证据
+
+- 代码：`onSave` 改为 `store.commitmentsOp(...).then(() => setRestating(undefined))`，保存即关闭编辑器；第三参数改为真正的回滚 `run(commitmentsOp({action:'edit', id, text: entry.text}), '已撤销改口径')`。
+- 单测：`tests/client/companion-and-provenance.spec.ts` 打开「改口径」→ 回车保存 → 断言编辑器消失且产生一次 `edit`；点击 Toast「撤销」→ 断言产生第二次 `edit`（修前点击撤销零磁盘调用）。

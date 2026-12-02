@@ -6,8 +6,6 @@
  */
 import type { ThemeRegistrySurface, ThemeTokenPair } from './contracts'
 
-export const MARK_TEAL = 'var(--dsha-accent)'
-
 /** Subtle neutral surface refinement; preserves DSH's native monochrome primary button & DeepSeek blue accent. */
 export const GROK_BOT_DSW_TOKENS: Readonly<Record<string, ThemeTokenPair>> = Object.freeze({
   '--dsw-alias-bg-base': { light: '#f8f9fb', dark: '#09090b' },

@@ -75,9 +75,7 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
 
   const NavIcon = (props: { readonly size?: number }) => {
     const alertCount = countPrimaryAlerts(useCabinetState(store))
-    return ce('span', { style: { position: 'relative', display: 'inline-flex' } },
-      ce(HomeIcon, props),
-      alertCount > 0 ? ce('span', { className: 'dsha-nav-badge', 'data-testid': 'dsha-nav-home-badge' }, String(alertCount)) : null)
+    return ce('span', { style: { position: 'relative', display: 'inline-flex' } }, ce(HomeIcon, props), alertCount > 0 ? ce('span', { className: 'dsha-nav-badge', 'data-testid': 'dsha-nav-home-badge' }, String(alertCount)) : null)
   }
 
   ctx.effect(() => {
@@ -85,14 +83,20 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
       slots.inject('sidebar.brand.mark', () => slots.register({ name: 'sidebar.brand.mark' }, CabinetBrandMark as never)),
       slots.inject('sidebar.brand.name', () => slots.register({ name: 'sidebar.brand.name' }, CabinetBrandName as never)),
       slots.inject('conversation.hero.brand.mark', () => slots.register({ name: 'conversation.hero.brand.mark' }, CabinetHeroBrandMark as never)),
-      slots.inject('sidebar.panellist', () => slots.register({
-        name: 'sidebar.panellist',
-        id: CABINET_HOME_PANEL_ID,
-        order: 1,
-        label: () => tr('私人助理', 'Personal Assistant'),
-      }, NavIcon as never)),
       slots.inject('main', () => slots.register({ name: 'main', key: CABINET_HOME_PANEL_ID }, createHomeRedirectPanel(ctx, store) as never)),
     ]
+    // BUG-128: the rail entry and the pinned workspace row are the same session, so it carries the
+    // primary's name. The sidebar projects labels once at mount, so re-register on a real change.
+    let navName = '', navStop: (() => void) | undefined
+    const syncNav = (): void => {
+      const name = findPrimarySeat(store.getSnapshot())?.displayName ?? tr('私人助理', 'Personal Assistant')
+      if (name === navName) return
+      navName = name
+      if (navStop !== undefined) navStop()
+      navStop = slots.inject('sidebar.panellist', () => slots.register({ name: 'sidebar.panellist', id: CABINET_HOME_PANEL_ID, order: 1, label: () => navName }, NavIcon as never)) as (() => void) | undefined
+    }
+    syncNav()
+    const stopNav = store.subscribe(syncNav)
     const stopLayout = ctx.layout?.panelInfo?.subscribe?.(() => {
       try {
         if (ctx.layout?.panelInfo.getSnapshot().activePanelId === CABINET_HOME_PANEL_ID) {
@@ -103,6 +107,7 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
       }
     })
     return () => {
+      stopNav(); navStop?.()
       if (typeof stopLayout === 'function') stopLayout()
       for (const d of disposers) if (typeof d === 'function') (d as () => void)()
     }

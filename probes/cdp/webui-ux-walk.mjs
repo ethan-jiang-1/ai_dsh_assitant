@@ -282,6 +282,30 @@ try {
   const lobby = await newStep('lobby · 首屏与工作区')
   await check(lobby, 'dsha-classes-defined', classesProbe)
   await check(lobby, 'session-id-not-truncated', truncationProbe)
+  // BUG-128: the rail entry and the pinned session row are the same thread — one name.
+  await check(lobby, 'nav-entry-names-primary', `(async () => {
+    const state = await fetch('/api/cabinet.state').then(r => r.json())
+    const primary = (state.manifest?.seats ?? []).find(seat => seat.primary === true)
+    const nav = [...document.querySelectorAll('[class*="panelRow"]')].map(el => (el.textContent || '').replace(/\\s+/g, ' ').trim())
+    if (primary === undefined) return { ok: true, note: 'no primary seat declared' }
+    return { ok: nav.some(label => label.includes(primary.displayName)), nav, primary: primary.displayName }
+  })()`)
+  // BUG-129: the toggle must move the native effort row, not only a hidden intent.
+  await check(lobby, 'depth-toggle-agrees-with-native', `(async () => {
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+    const labelOf = () => {
+      const el = [...document.querySelectorAll('button')].find(node => /High|Low|Off|Max/.test(node.textContent || '') && /DeepSeek|Claude|GPT|Qwen|Kimi/i.test(node.textContent || ''))
+      return el === undefined ? null : (el.textContent || '').replace(/\\s+/g, ' ').trim()
+    }
+    const deep = document.querySelector('[data-testid="dsha-input-depth-deep"]')
+    const quick = document.querySelector('[data-testid="dsha-input-depth-quick"]')
+    if (deep === null || quick === null || labelOf() === null) return { ok: true, note: 'no depth toggle / native model label on this screen' }
+    deep.click(); await wait(1200)
+    const deepLabel = labelOf()
+    quick.click(); await wait(1200)
+    const quickLabel = labelOf()
+    return { ok: /High/i.test(deepLabel || '') && /Low/i.test(quickLabel || ''), deepLabel, quickLabel }
+  })()`)
   await shot(lobby, 'lobby')
   closeStep(lobby)
 

@@ -2,7 +2,7 @@
 import type { MemoryConflict } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, useCabinetState } from './api'
-import { appendMemoryLine, flattenSchedules, loadFilesMap, matchMemoryProposal, overdueCommitments, parseMemoryItems, registerNavPanel, renderConflictDiffCard, renderDeliverableCard, renderInlineBold, renderProposalsCard, updateMemoryLine } from './chrome/cards'
+import { appendMemoryLine, flattenSchedules, loadFilesMap, matchMemoryProposal, overdueCommitments, parseCommitmentRows, parseMemoryItems, readableSessionRef, registerNavPanel, renderConflictDiffCard, renderDeliverableCard, renderInlineBold, renderProposalsCard, updateMemoryLine } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { NButton, NFileIcon, NIcon, NInlineEditor, NInput, NRiskConfirm, NTag, showCabinetToast } from './chrome/primitives'
@@ -59,17 +59,6 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       setArmedConflictId(undefined); run(store.resolveConflict(c.id, 'accept_proposed'), tr('已采纳新规矩', 'Accepted new rule', lang))
     }
 
-    // BUG-127: `sid.slice(0, 8)` on a DSH id always yields the literal `session-`; resolve the
-    // owning seat/matter title first and fall back to the UUID stem, never to the prefix.
-    const sessionRef = (sid: string): string => {
-      const seat = state.manifest.seats.find(s => s.currentSessionId === sid)
-      if (seat !== undefined) return seat.displayName
-      const matter = (state.matters ?? []).find(m => m.sessionId === sid)
-      if (matter !== undefined) return matter.title
-      const bare = sid.startsWith('session-') ? sid.slice('session-'.length) : sid
-      return bare.slice(0, 8)
-    }
-
     const primary = findPrimarySeat(state), arrivals = state.inboxArrivals ?? [], schedules = flattenSchedules(state)
     const history = state.memoryProposalHistory ?? []
     const pendingConflicts = state.conflicts.filter(c => c.status === 'pending'), pendingProposals = (state.memoryProposals ?? []).filter(p => p.status === 'pending')
@@ -116,7 +105,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                     proposal?.scope !== undefined ? NTag({ tone: 'quiet', children: tr(`作用域 ${proposal.scope}`, `Scope ${proposal.scope}`, lang) }) : null,
                     proposal?.confidence !== undefined ? NTag({ tone: 'quiet', children: tr(`置信 ${String(Math.round(proposal.confidence * 100))}%`, `Confidence ${String(Math.round(proposal.confidence * 100))}%`, lang) }) : null,
                     proposal?.reviewTrigger !== undefined ? NTag({ tone: 'quiet', children: tr(`复审 ${proposal.reviewTrigger}`, `Review ${proposal.reviewTrigger}`, lang) }) : null,
-                    proposal !== undefined ? ce('span', { className: 'dsha-view-muted' }, tr(`来源会话 ${sessionRef(proposal.sessionId)}`, `From ${sessionRef(proposal.sessionId)}`, lang)) : ce('span', { className: 'dsha-view-muted' }, tr('（手动编辑或内建模板）', '(manual edit or built-in)', lang)),
+                    proposal !== undefined ? ce('span', { className: 'dsha-view-muted' }, tr(`来源会话 ${readableSessionRef(state, proposal.sessionId)}`, `From ${readableSessionRef(state, proposal.sessionId)}`, lang)) : ce('span', { className: 'dsha-view-muted' }, tr('（手动编辑或内建模板）', '(manual edit or built-in)', lang)),
                     ce('span', { className: 'dsha-mem-act', style: { marginLeft: 'auto' } },
                       proposal !== undefined && proposal.status === 'pending'
                         ? NButton({ variant: 'primary', size: 'sm', disabled: busy, 'data-testid': `${testId}-accept-${String(item.lineIndex)}`, onClick: () => run(store.resolveMemoryProposal(proposal.id, 'confirm'), tr('已确认记住', 'Confirmed', lang)), children: tr('对', 'Accept', lang) })
@@ -139,7 +128,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               }))))
     }
 
-    const filteredCommitments = parseMemoryItems(files['shared/commitments.md']).filter(it => matchText(it.text))
+    const commitmentRows = parseCommitmentRows(files['shared/commitments.md'] ?? '').filter(row => row.status !== 'cancelled' && matchText(row.text))
     const filteredSchedules = schedules.filter(s => matchText(`${s.title} ${s.scheduledAt ?? ''}`))
     const filteredArrivals = arrivals.filter(a => matchText(a.fileName)), filteredDeliverables = state.deliverables.filter(d => matchText(`${d.title} ${d.dir} ${d.authorLabel ?? ''}`))
     const delivTotal = arrivals.length + state.deliverables.length
@@ -185,7 +174,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                   NTag({ tone: 'warning', children: tr(`到期 ${entry.dueAt?.slice(0, 10) ?? ''}`, `Due ${entry.dueAt?.slice(0, 10) ?? ''}`, lang) })),
                 entry.quote !== '' ? ce('div', { className: 'dsha-view-muted' }, tr(`原话：「${entry.quote}」`, `Verbatim: "${entry.quote}"`, lang)) : null,
                 restating?.id === entry.id
-                  ? NInlineEditor({ value: restating.text, label: entry.text, onChange: v => setRestating({ id: entry.id, text: v }), onSave: () => { const draft = restating; if (draft === undefined) return; run(store.commitmentsOp({ action: 'edit', id: entry.id, text: draft.text }), tr('已改口径', 'Restated', lang), () => setRestating(undefined)) }, onCancel: () => setRestating(undefined) })
+                  ? NInlineEditor({ value: restating.text, label: entry.text, onChange: v => setRestating({ id: entry.id, text: v }), onSave: () => { const draft = restating; if (draft === undefined) return; run(store.commitmentsOp({ action: 'edit', id: entry.id, text: draft.text }).then(() => setRestating(undefined)), tr('已改口径', 'Restated', lang), () => { void run(store.commitmentsOp({ action: 'edit', id: entry.id, text: entry.text }), tr('已撤销改口径', 'Reverted', lang)) }) }, onCancel: () => setRestating(undefined) })
                   : ce('div', { className: 'dsha-cab-row' },
                     NButton({ variant: 'outline', size: 'sm', disabled: busy, 'data-testid': `dsha-overdue-postpone-${entry.id}`, onClick: () => run(store.commitmentsOp({ action: 'postpone', id: entry.id, days: 1 }), tr('已延期一天', 'Postponed one day', lang)), children: tr('延期 1 天', 'Postpone 1 day', lang) }),
                     NButton({ variant: 'ghost', size: 'sm', disabled: busy, 'data-testid': `dsha-overdue-restate-${entry.id}`, onClick: () => setRestating({ id: entry.id, text: entry.text }), children: tr('改口径', 'Restate', lang) }),
@@ -196,9 +185,11 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
 
           (tab === 'all' || tab === 'commitments') ? ce('section', { className: 'dsha-section', 'data-testid': 'dsha-memhub-schedules' },
             ce('div', { className: 'dsha-sec-hd' }, ce('span', { className: 'dsha-sec-title' }, NIcon('Clock', 14), tr('承诺待办与定时提醒', 'Commitments & Reminders', lang)), NButton({ variant: 'ghost', size: 'sm', onClick: openNativeSchedules, children: tr('管理定时任务 →', 'Manage schedules →', lang) })),
-            filteredSchedules.length === 0 && filteredCommitments.length === 0
+            filteredSchedules.length === 0 && commitmentRows.length === 0
               ? ce('div', { className: 'dsha-empty-row' }, ce('span', undefined, q !== '' ? tr('无匹配的待办或提醒。', 'No matching commitments.', lang) : tr('暂无待跟踪的承诺事项，定时提醒由左侧「自动化任务」统一管理。', 'No open commitments. Manage recurring reminders in Automations.', lang)), NButton({ variant: 'outline', size: 'sm', onClick: openNativeSchedules, children: tr('查看自动化任务', 'Open Automations', lang) }))
-              : ce('div', { className: 'dsha-cab-card' }, filteredSchedules.length > 0 ? ce('div', { className: 'dsha-cab-row' }, ...filteredSchedules.map(s => NTag({ tone: 'info', children: `${s.title}${s.scheduledAt ? ` · ${s.scheduledAt}` : ''}` }))) : null, filteredCommitments.length > 0 ? ce('ul', { className: 'dsha-mem-list' }, ...filteredCommitments.map(it => ce('li', { key: String(it.lineIndex), className: 'dsha-mem-item' }, ce('span', undefined, ...renderInlineBold(it.text))))) : null)) : null,
+              : ce('div', { className: 'dsha-cab-card' }, filteredSchedules.length > 0 ? ce('div', { className: 'dsha-cab-row' }, ...filteredSchedules.map(s => NTag({ tone: 'info', children: `${s.title}${s.scheduledAt ? ` · ${s.scheduledAt}` : ''}` }))) : null, commitmentRows.length > 0 ? ce('ul', { className: 'dsha-mem-list' }, ...commitmentRows.map(row => ce('li', { key: row.id, className: 'dsha-mem-item', 'data-testid': `dsha-commit-${row.id}` },
+              ce('span', undefined, ...renderInlineBold(row.text)),
+              row.status === 'done' ? NTag({ tone: 'quiet', children: tr('已完成', 'Done', lang) }) : row.dueAt !== '' ? NTag({ tone: 'info', children: tr(`到期 ${row.dueAt.slice(0, 10)}`, `Due ${row.dueAt.slice(0, 10)}`, lang) }) : null))) : null)) : null,
 
           (tab === 'all' || tab === 'deliverables') ? ce('section', { className: 'dsha-section', 'data-testid': 'dsha-memhub-deliverables' },
             ce('div', { className: 'dsha-sec-hd' }, ce('span', { className: 'dsha-sec-title' }, NIcon('DeliverDoc', 14), tr(`收件箱与正式交付文档（${String(delivTotal)}）`, `Inbox & Deliverables (${String(delivTotal)})`, lang))),
