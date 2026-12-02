@@ -24,7 +24,7 @@ packages/
         ├── index.ts               # 通用宿主入口 cabinet-host（Web + Headless 皆可激活；含 pre-bound 子代理席位解析）
         ├── roster.ts              # Web 专有入口 cabinet-roster（Headless overlay 显式禁用；含 cabinet_open_matter / spawn(agentPreset) cabinet_ask / `/routine`）
         ├── host/                  # 薄宿主适配（service / ifc-hooks / brain-hooks / verify-tool / roster-bridge / inbox-watcher / cabinet-routes）
-        └── client/                # 极薄原生槽位客户端（<= 3,000 行：Light/Dark ctx.theme.overrideTokens、tool.call.toolview 事项跳转卡与交接卡、左栏 首/事/话/专席 语法与结案归档、专事级隔离进展视图与客厅活跃专事总览板、记忆与日程/常规流程/画廊化我的幕僚、input.dock 上方浮条与右栏溯源阅读器）
+        └── client/                # 极薄原生槽位客户端（<= 3,000 行：Light/Dark ctx.theme.overrideTokens、tool.call.toolview 事项跳转卡与交接卡、左栏 首/事/话/专席 语法与结案归档、专事级隔离进展视图与客厅活跃专事总览板、记忆与日程/流程规则/画廊化我的幕僚、input.dock 上方浮条与右栏溯源阅读器）
 ```
 
 **发包自闭契约**：
