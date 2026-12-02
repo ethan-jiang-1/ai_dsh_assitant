@@ -9,6 +9,10 @@
  * - `.pdf`: lightweight text-object extractor (`BT ... ET` / literal string tokens) with page
  *   markers (`[Page N]`), degrading cleanly with metadata if encrypted/scanned.
  *
+ * Untrusted input is bounded twice: decompression is charged to a per-document budget so a ZIP or
+ * FlateDecode bomb cannot balloon memory, and the numbered output never exceeds `maxChars`
+ * (over-long lines are clipped and reported through `truncated`).
+ *
  * @module cabinet-core/verify/document-reader
  */
 import { existsSync, readFileSync, statSync } from 'node:fs'
@@ -32,6 +36,10 @@ export interface DocumentExtractResult {
 }
 
 const MAX_FILE_BYTES = 15 * 1024 * 1024
+/** Per-member ceiling for a single decompressed ZIP entry or PDF FlateDecode stream. */
+const MAX_INFLATED_ENTRY_BYTES = 20 * 1024 * 1024
+/** Ceiling for the sum of every decompressed payload charged while reading one document. */
+const MAX_INFLATED_DOCUMENT_BYTES = 20 * 1024 * 1024
 const TEXT_EXTENSIONS = new Set([
   '.txt', '.md', '.markdown', '.csv', '.tsv', '.json', '.jsonl', '.yml', '.yaml', '.xml', '.html', '.htm', '.log',
 ])
@@ -41,8 +49,51 @@ interface ZipEntry {
   readonly data: Buffer
 }
 
-/** Minimal pure-JS ZIP reader using `node:zlib` (handles stored & deflate entries). */
-function readZipEntries(buf: Buffer): readonly ZipEntry[] {
+/**
+ * Decompression allowance shared by every ZIP member and PDF stream of one document, so a
+ * compressed payload cannot inflate past {@link MAX_INFLATED_DOCUMENT_BYTES}. `exceeded` records
+ * that a payload was dropped for hitting the budget; callers surface it as `truncated`.
+ */
+interface InflateBudget {
+  remaining: number
+  exceeded: boolean
+}
+
+function createInflateBudget(): InflateBudget {
+  return { remaining: MAX_INFLATED_DOCUMENT_BYTES, exceeded: false }
+}
+
+/**
+ * Inflate one raw-deflate payload and charge it to `budget`. Returns `undefined` when the payload
+ * is not valid deflate (silently skipped, as before) or would cross the member/document cap
+ * (flagged on the budget). The zip central directory may lie about sizes, so `maxOutputLength`
+ * is the authoritative backstop.
+ */
+function inflateWithinBudget(payload: Buffer, budget: InflateBudget): Buffer | undefined {
+  if (budget.remaining <= 0) {
+    budget.exceeded = true
+    return undefined
+  }
+  const limit = Math.min(budget.remaining, MAX_INFLATED_ENTRY_BYTES)
+  try {
+    const data = inflateRawSync(payload, { maxOutputLength: limit })
+    budget.remaining -= data.length
+    return data
+  } catch (error) {
+    if ((error as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE') budget.exceeded = true
+    return undefined
+  }
+}
+
+/**
+ * Minimal pure-JS ZIP reader using `node:zlib` (handles stored & deflate entries). Only members
+ * accepted by `accepts` are materialised, so unused media parts are never inflated.
+ */
+function readZipEntries(
+  buf: Buffer,
+  accepts: (name: string) => boolean,
+  budget: InflateBudget,
+): ZipEntry[] {
   // Locate End-of-Central-Directory signature (0x06054b50) scanning backwards
   const minOffset = Math.max(0, buf.length - 65557)
   let eocd = -1
@@ -63,6 +114,7 @@ function readZipEntries(buf: Buffer): readonly ZipEntry[] {
     if (buf.readUInt32LE(pos) !== 0x02014b50) break
     const method = buf.readUInt16LE(pos + 10)
     const compSize = buf.readUInt32LE(pos + 20)
+    const declaredSize = buf.readUInt32LE(pos + 24)
     const nameLen = buf.readUInt16LE(pos + 28)
     const extraLen = buf.readUInt16LE(pos + 30)
     const commentLen = buf.readUInt16LE(pos + 32)
@@ -70,34 +122,67 @@ function readZipEntries(buf: Buffer): readonly ZipEntry[] {
     const name = buf.subarray(pos + 46, pos + 46 + nameLen).toString('utf8')
     pos += 46 + nameLen + extraLen + commentLen
 
+    if (!accepts(name)) continue
     if (localHeaderOffset + 30 > buf.length) continue
     if (buf.readUInt32LE(localHeaderOffset) !== 0x04034b50) continue
     const localNameLen = buf.readUInt16LE(localHeaderOffset + 26)
     const localExtraLen = buf.readUInt16LE(localHeaderOffset + 28)
     const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen
     const slice = buf.subarray(dataStart, dataStart + compSize)
-    try {
-      const data = method === 0 ? slice : (method === 8 ? inflateRawSync(slice) : Buffer.alloc(0))
-      if (data.length > 0 || compSize === 0) entries.push({ name, data })
-    } catch {
-      // Skip unreadable compressed member
+    let data: Buffer | undefined
+    if (method === 0) {
+      if (slice.length > budget.remaining) {
+        budget.exceeded = true
+      } else {
+        data = slice
+        budget.remaining -= slice.length
+      }
+    } else if (method === 8) {
+      // Trust the central directory only as a cheap pre-check; `maxOutputLength` is the real guard.
+      if (declaredSize > MAX_INFLATED_ENTRY_BYTES || declaredSize > budget.remaining) {
+        budget.exceeded = true
+        continue
+      }
+      data = inflateWithinBudget(slice, budget)
+    } else {
+      continue
     }
+    if (data !== undefined && (data.length > 0 || compSize === 0)) entries.push({ name, data })
   }
   return entries
 }
 
-function decodeXmlEntities(text: string): string {
-  return text
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
+const NAMED_XML_ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+const XML_ENTITY_RE = /&(?:(amp|lt|gt|quot|apos)|#(\d+)|#x([0-9a-fA-F]+));/gi
+
+/**
+ * True for code points the XML 1.0 `Char` production accepts. Keeps `&#...;` from injecting
+ * control characters or lone surrogates, and from throwing `RangeError` on out-of-range values.
+ */
+function isXmlCharCodePoint(cp: number): boolean {
+  if (!Number.isInteger(cp)) return false
+  return cp === 0x9 || cp === 0xa || cp === 0xd
+    || (cp >= 0x20 && cp <= 0xd7ff)
+    || (cp >= 0xe000 && cp <= 0xfffd)
+    || (cp >= 0x10000 && cp <= 0x10ffff)
 }
 
-function extractDocxLines(buf: Buffer): string[] {
-  const doc = readZipEntries(buf).find(e => e.name === 'word/document.xml')
+/**
+ * Decode XML character references in a single pass. One pass is what keeps `&amp;lt;` a literal
+ * `&lt;` instead of double-unescaping it to `<`; invalid references are preserved verbatim rather
+ * than throwing or emitting non-XML characters.
+ */
+function decodeXmlEntities(text: string): string {
+  return text.replace(XML_ENTITY_RE, (match: string, named: string | undefined, dec: string | undefined, hex: string | undefined) => {
+    if (named !== undefined) return NAMED_XML_ENTITIES[named.toLowerCase()] ?? match
+    const cp = dec !== undefined ? Number(dec) : Number.parseInt(hex ?? '', 16)
+    return isXmlCharCodePoint(cp) ? String.fromCodePoint(cp) : match
+  })
+}
+
+function extractDocxLines(buf: Buffer, budget: InflateBudget): string[] {
+  const doc = readZipEntries(buf, name => name === 'word/document.xml', budget)
+    .find(e => e.name === 'word/document.xml')
   if (doc === undefined) return []
   const xml = doc.data.toString('utf8')
   const paragraphs = xml.split(/<\/w:p>/i)
@@ -110,9 +195,8 @@ function extractDocxLines(buf: Buffer): string[] {
   return lines
 }
 
-function extractPptxLines(buf: Buffer): string[] {
-  const entries = readZipEntries(buf)
-    .filter(e => /^ppt\/slides\/slide\d+\.xml$/i.test(e.name))
+function extractPptxLines(buf: Buffer, budget: InflateBudget): string[] {
+  const entries = readZipEntries(buf, name => /^ppt\/slides\/slide\d+\.xml$/i.test(name), budget)
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
   const lines: string[] = []
   entries.forEach((slide, idx) => {
@@ -130,8 +214,12 @@ function extractPptxLines(buf: Buffer): string[] {
   return lines
 }
 
-function extractXlsxLines(buf: Buffer): string[] {
-  const entries = readZipEntries(buf)
+function extractXlsxLines(buf: Buffer, budget: InflateBudget): string[] {
+  const entries = readZipEntries(
+    buf,
+    name => name === 'xl/sharedStrings.xml' || /^xl\/worksheets\/sheet\d+\.xml$/i.test(name),
+    budget,
+  )
   const sharedStringsXml = entries.find(e => e.name === 'xl/sharedStrings.xml')?.data.toString('utf8') ?? ''
   const sharedStrings = [...sharedStringsXml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/gi)].map(m =>
     [...(m[1] ?? '').matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/gi)].map(t => decodeXmlEntities(t[1] ?? '')).join(''),
@@ -164,7 +252,7 @@ function extractXlsxLines(buf: Buffer): string[] {
   return lines
 }
 
-function extractPdfLines(buf: Buffer): string[] {
+function extractPdfLines(buf: Buffer, budget: InflateBudget): string[] {
   const latin = buf.toString('latin1')
   const chunks: string[] = []
   // Decompress FlateDecode streams when present, and also scan raw uncompressed BT..ET blocks
@@ -174,14 +262,10 @@ function extractPdfLines(buf: Buffer): string[] {
     const start = (m.index ?? 0) + m[0].indexOf('\n') + 1
     const rawStr = m[1] ?? ''
     const rawBuf = buf.subarray(start, start + rawStr.length)
-    try {
-      // Standard zlib stream starts with 0x78
-      if (rawBuf.length > 2 && rawBuf[0] === 0x78) {
-        const inflated = inflateRawSync(rawBuf.subarray(2)).toString('latin1')
-        textBlobs.push(inflated)
-      }
-    } catch {
-      // Ignore non-flate or encrypted streams
+    // Standard zlib stream starts with 0x78
+    if (rawBuf.length > 2 && rawBuf[0] === 0x78) {
+      const inflated = inflateWithinBudget(rawBuf.subarray(2), budget)
+      if (inflated !== undefined) textBlobs.push(inflated.toString('latin1'))
     }
   }
   let page = 1
@@ -220,23 +304,24 @@ export function extractDocumentText(canonicalPath: string, options: DocumentExtr
   const ext = extname(canonicalPath).toLowerCase()
   let format: DocumentExtractResult['format'] = 'unsupported'
   let rawLines: string[] = []
+  const budget = createInflateBudget()
 
   if (TEXT_EXTENSIONS.has(ext) || ext === '') {
     format = 'text'
     rawLines = readFileSync(canonicalPath, 'utf8').split(/\r?\n/)
   } else if (ext === '.docx') {
     format = 'docx'
-    rawLines = extractDocxLines(readFileSync(canonicalPath))
+    rawLines = extractDocxLines(readFileSync(canonicalPath), budget)
   } else if (ext === '.xlsx') {
     format = 'xlsx'
-    rawLines = extractXlsxLines(readFileSync(canonicalPath))
+    rawLines = extractXlsxLines(readFileSync(canonicalPath), budget)
   } else if (ext === '.pptx') {
     format = 'pptx'
-    rawLines = extractPptxLines(readFileSync(canonicalPath))
+    rawLines = extractPptxLines(readFileSync(canonicalPath), budget)
   } else if (ext === '.pdf') {
     format = 'pdf'
-    rawLines = extractPdfLines(readFileSync(canonicalPath))
-    if (rawLines.length === 0) {
+    rawLines = extractPdfLines(readFileSync(canonicalPath), budget)
+    if (rawLines.length === 0 && !budget.exceeded) {
       rawLines = ['[PDF contains no extractable plain text streams — may be scanned image or encrypted; ask principal to open in right-sidebar preview.]']
     }
   } else {
@@ -250,16 +335,23 @@ export function extractDocumentText(canonicalPath: string, options: DocumentExtr
   const slice = rawLines.slice(startLine - 1, startLine - 1 + maxLines)
   const numbered: string[] = []
   let chars = 0
-  let truncated = startLine - 1 + slice.length < rawLines.length
+  let truncated = budget.exceeded || startLine - 1 + slice.length < rawLines.length
 
   for (let i = 0; i < slice.length; i += 1) {
-    const formatted = `L${startLine + i}: ${slice[i] ?? ''}`
-    if (chars + formatted.length + 1 > maxChars && numbered.length > 0) {
-      truncated = true
-      break
+    const prefix = `L${startLine + i}: `
+    const text = slice[i] ?? ''
+    // One reserved char per line keeps the joined content within `maxChars` including newlines.
+    const room = maxChars - chars - 1 - prefix.length
+    if (text.length <= room) {
+      numbered.push(prefix + text)
+      chars += prefix.length + text.length + 1
+      continue
     }
-    numbered.push(formatted)
-    chars += formatted.length + 1
+    // A line that overflows the remaining budget is clipped where it stops fitting, then we stop;
+    // this is what stops one minified line from returning megabytes of text.
+    if (room > 0) numbered.push(prefix + text.slice(0, room))
+    truncated = true
+    break
   }
 
   return {
