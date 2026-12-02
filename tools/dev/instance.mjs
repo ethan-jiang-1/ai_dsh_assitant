@@ -107,7 +107,7 @@ function pidAlive(pid) {
 
 /**
  * 账本条目是否还能直接交接。
- * @param {{ repoRoot: string, profile: string, entry: { profile?: unknown, url?: unknown, pid?: unknown, startedAt?: unknown } | null | undefined }} input
+ * @param {{ repoRoot: string, profile: string, home?: string, entry: { profile?: unknown, home?: unknown, url?: unknown, pid?: unknown, startedAt?: unknown } | null | undefined }} input
  * @returns {{ reusable: boolean, reasons: string[] }}
  */
 export function instanceReusable({ repoRoot, profile, home = devHome(repoRoot), entry }) {
