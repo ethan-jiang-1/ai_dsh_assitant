@@ -1685,6 +1685,11 @@ export class CabinetRosterService extends Service {
     if (this.rotatingSeats.has(seatId)) {
       throw new Error('该席位正在开启新篇章，请等待当前轮转完成。')
     }
+    // BUG-138: a desk relocation rewrites every seat binding; rotating one seat underneath it
+    // either loses the rotation or overwrites the relocation.
+    if (this.relocateInFlight !== undefined) {
+      throw new Error('工作台搬家正在进行中，请等待本次搬家完成后再轮转席位。')
+    }
     this.rotatingSeats.add(seatId)
     try {
       const host = this.ctx.cabinetHost
@@ -1777,6 +1782,9 @@ export class CabinetRosterService extends Service {
   async relocateDeskDir(newDeskDir: string): Promise<readonly SeatRotationOutcome[]> {
     if (this.relocateInFlight !== undefined) {
       throw new Error('工作台搬家正在进行中，请等待本次搬家完成。')
+    }
+    if (this.rotatingSeats.size > 0) {
+      throw new Error('有席位正在开启新篇章，请等待轮转完成后再搬家。')
     }
     const run = this.runRelocateDeskDir(newDeskDir).finally(() => {
       if (this.relocateInFlight === run) this.relocateInFlight = undefined

@@ -160,29 +160,38 @@ export async function executeSeatRotation(
     throw new Error(`executeSeatRotation: seat "${input.seatId}" was concurrently rotated`)
   }
 
-  // Step 1: workspaceRegistry.create -> sessionController.create({ workspaceId }) -> rename
+  // Steps 1-3 are staged mutations: any failure must leave no orphan session or duplicate schedule
+  // behind (BUG-138: step 4 was the only guarded step).
   const ws = await ports.ensureWorkspace(input.targetDeskDir)
-  const created = await ports.createSession({ workspaceId: ws.id, agentPreset: seat.preset })
-  const newSessionId = created.sessionId
-  await ports.renameSession({ sessionId: newSessionId, title: seat.displayName })
-
-  // Step 2: pinSession(newId)
-  await ports.pinSession(newSessionId, seat)
-
-  // Step 3: copy active schedules to new session WITHOUT deleting old ones yet
+  let newSessionId: string | undefined
   let oldSchedules: readonly ScheduleRecordInput[] = []
   const createdNewScheduleIds: string[] = []
   let migratedScheduleCount = 0
-  if (oldSessionId !== undefined && oldSessionId !== newSessionId) {
-    oldSchedules = await ports.listSchedules(oldSessionId)
-    const nowMs = ports.now ? ports.now() : Date.now()
-    for (const rec of oldSchedules) {
-      const payload = toScheduleCreatePayload(rec, nowMs)
-      const createdSched = await ports.createSchedule(newSessionId, payload)
-      createdNewScheduleIds.push(createdSched.id)
-      migratedScheduleCount += 1
+  try {
+    const created = await ports.createSession({ workspaceId: ws.id, agentPreset: seat.preset })
+    newSessionId = created.sessionId
+    await ports.renameSession({ sessionId: newSessionId, title: seat.displayName })
+    await ports.pinSession(newSessionId, seat)
+    if (oldSessionId !== undefined && oldSessionId !== newSessionId) {
+      oldSchedules = await ports.listSchedules(oldSessionId)
+      const nowMs = ports.now ? ports.now() : Date.now()
+      for (const rec of oldSchedules) {
+        const payload = toScheduleCreatePayload(rec, nowMs)
+        const createdSched = await ports.createSchedule(newSessionId, payload)
+        createdNewScheduleIds.push(createdSched.id)
+        migratedScheduleCount += 1
+      }
     }
+  } catch (err) {
+    if (newSessionId !== undefined) {
+      for (const newSchedId of createdNewScheduleIds) {
+        await ports.deleteSchedule({ sessionId: newSessionId, id: newSchedId }).catch(() => {})
+      }
+      if (newSessionId !== oldSessionId) await ports.archiveSession(newSessionId).catch(() => {})
+    }
+    throw err
   }
+  if (newSessionId === undefined) throw new Error(`executeSeatRotation: no session created for seat "${input.seatId}"`)
 
   // Step 4: optimistic atomic update of cabinet.yaml (retry on concurrent unrelated revision bumps)
   const maxAttempts = ports.readManifest !== undefined ? 4 : 1
@@ -233,14 +242,17 @@ export async function executeSeatRotation(
   let deletedOldScheduleCount = 0
   if (oldSessionId !== undefined && oldSessionId !== newSessionId) {
     for (const rec of oldSchedules) {
-      const res = await ports.deleteSchedule({ sessionId: oldSessionId, id: rec.id })
-      if (res.deleted) deletedOldScheduleCount += 1
+      // One stale row must not abort the rest of the cleanup and the archive (BUG-138).
+      try {
+        const res = await ports.deleteSchedule({ sessionId: oldSessionId, id: rec.id })
+        if (res.deleted) deletedOldScheduleCount += 1
+      } catch { continue }
     }
   }
 
   // Step 6: safe archiveSession(oldId) after schedules are deleted and manifest points to newId
   if (oldSessionId !== undefined && oldSessionId !== newSessionId) {
-    await ports.archiveSession(oldSessionId)
+    await ports.archiveSession(oldSessionId).catch(() => {})
   }
 
   return {
@@ -305,34 +317,48 @@ export async function executeDeskRelocation(
   }> = []
 
   const nowMs = ports.now ? ports.now() : Date.now()
-  for (const seat of activeSeats) {
-    const oldSessionId = seat.currentSessionId
-    const created = await ports.createSession({ workspaceId: ws.id, agentPreset: seat.preset })
-    const newSessionId = created.sessionId
-    await ports.renameSession({ sessionId: newSessionId, title: seat.displayName })
-    await ports.pinSession(newSessionId, seat)
-
-    let oldSchedules: readonly ScheduleRecordInput[] = []
-    const createdNewScheduleIds: string[] = []
-    let migratedScheduleCount = 0
-    if (oldSessionId !== undefined && oldSessionId !== newSessionId) {
-      oldSchedules = await ports.listSchedules(oldSessionId)
-      for (const rec of oldSchedules) {
-        const payload = toScheduleCreatePayload(rec, nowMs)
-        const createdSched = await ports.createSchedule(newSessionId, payload)
-        createdNewScheduleIds.push(createdSched.id)
-        migratedScheduleCount += 1
+  const rollbackStaged = async (items: typeof staged): Promise<void> => {
+    for (const item of items) {
+      for (const newSchedId of item.createdNewScheduleIds) {
+        await ports.deleteSchedule({ sessionId: item.newSessionId, id: newSchedId }).catch(() => {})
       }
+      if (item.newSessionId !== item.oldSessionId) await ports.archiveSession(item.newSessionId).catch(() => {})
     }
+  }
+  try {
+    for (const seat of activeSeats) {
+      const oldSessionId = seat.currentSessionId
+      const created = await ports.createSession({ workspaceId: ws.id, agentPreset: seat.preset })
+      const newSessionId = created.sessionId
+      await ports.renameSession({ sessionId: newSessionId, title: seat.displayName })
+      await ports.pinSession(newSessionId, seat)
 
-    staged.push({
-      seat,
-      oldSessionId,
-      newSessionId,
-      oldSchedules,
-      createdNewScheduleIds,
-      migratedScheduleCount,
-    })
+      let oldSchedules: readonly ScheduleRecordInput[] = []
+      const createdNewScheduleIds: string[] = []
+      let migratedScheduleCount = 0
+      if (oldSessionId !== undefined && oldSessionId !== newSessionId) {
+        oldSchedules = await ports.listSchedules(oldSessionId)
+        for (const rec of oldSchedules) {
+          const payload = toScheduleCreatePayload(rec, nowMs)
+          const createdSched = await ports.createSchedule(newSessionId, payload)
+          createdNewScheduleIds.push(createdSched.id)
+          migratedScheduleCount += 1
+        }
+      }
+
+      staged.push({
+        seat,
+        oldSessionId,
+        newSessionId,
+        oldSchedules,
+        createdNewScheduleIds,
+        migratedScheduleCount,
+      })
+    }
+  } catch (err) {
+    // A half-relocated desk leaks every previously staged session and schedule (BUG-138).
+    await rollbackStaged(staged)
+    throw err
   }
 
   // Phase 4: single atomic optimistic commit of cabinet.yaml across all relocated seats (with fresh-manifest retry & rollback)
@@ -342,6 +368,13 @@ export async function executeDeskRelocation(
   let commitError: unknown
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const base = ports.readManifest !== undefined ? ports.readManifest() : input.manifest
+    // A seat rotated by another writer since staging must not be overwritten with our stale target.
+    for (const item of staged) {
+      const current = base.seats.find(seat => seat.id === item.seat.id)
+      if (current !== undefined && current.currentSessionId !== item.oldSessionId) {
+        throw new Error(`executeDeskRelocation: seat "${item.seat.id}" was concurrently rotated`)
+      }
+    }
     const nextSeats = base.seats.map(seat => {
       const nextSid = newSidBySeatId.get(seat.id)
       return nextSid !== undefined ? { ...seat, currentSessionId: nextSid } : seat
@@ -378,10 +411,12 @@ export async function executeDeskRelocation(
     let deletedOldScheduleCount = 0
     if (item.oldSessionId !== undefined && item.oldSessionId !== item.newSessionId) {
       for (const rec of item.oldSchedules) {
-        const res = await ports.deleteSchedule({ sessionId: item.oldSessionId, id: rec.id })
-        if (res.deleted) deletedOldScheduleCount += 1
+        try {
+          const res = await ports.deleteSchedule({ sessionId: item.oldSessionId, id: rec.id })
+          if (res.deleted) deletedOldScheduleCount += 1
+        } catch { continue }
       }
-      await ports.archiveSession(item.oldSessionId)
+      await ports.archiveSession(item.oldSessionId).catch(() => {})
     }
     outcomes.push({
       seatId: item.seat.id,
