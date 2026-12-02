@@ -1,6 +1,40 @@
 export function redactDiagnosticText(text: unknown): string
 export function parseSessionJsonl(text: unknown): Record<string, unknown>[]
 export function readSessionLogFile(filePath: string): Record<string, unknown>[]
+export function findSessionLogFilesInDir(dir: string): string[]
+export function encodeBucketDir(cwd: unknown): string
+
+export interface CabinetManifestSeat {
+  readonly id: string
+  readonly displayName: string
+  readonly preset: string
+  readonly primary?: boolean
+  readonly currentSessionId?: string
+}
+
+export interface CabinetManifestLite {
+  readonly deskDir: string
+  readonly seats: readonly CabinetManifestSeat[]
+}
+
+/** Tolerant line parser for `cabinet.yaml` (key-order agnostic, apostrophe-safe paths). */
+export function readManifestLite(cabinetDir: string): CabinetManifestLite
+
+/** Keep only plain-object matter records from a dirty `matters.json`. */
+export function sanitizeMatters(raw: unknown): Record<string, unknown>[]
+
+export function loadBucketSessions(
+  sessionsRoot: string,
+  deskDir: string,
+  explicitSessionId?: string,
+): {
+  readonly bucketDir: string | undefined
+  readonly sessionsById: Map<string, readonly Record<string, unknown>[]>
+  readonly mtimes: Map<string, number>
+}
+
+/** Raised when a home holds no usable session (the CLI maps it to its exit-2 contract). */
+export class DiagnosisInputError extends Error {}
 
 export interface SessionSmell {
   readonly code: string
@@ -131,3 +165,10 @@ export function summarizeCabinetFederation(input: {
 }): CabinetFederationReport
 
 export function formatDiagnosisText(report: SessionDiagnosisSummary | CabinetFederationReport): string
+
+/** Read one DSH home and build the single-session or cabinet-federation report. */
+export function buildDiagnosisReport(options: {
+  readonly home: string
+  readonly cabinet?: boolean
+  readonly session?: string
+}): SessionDiagnosisSummary | CabinetFederationReport

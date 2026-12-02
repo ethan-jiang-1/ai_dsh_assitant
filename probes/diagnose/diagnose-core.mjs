@@ -15,10 +15,14 @@
  *   `<cabinetHome>/audit/ifc-approvals.jsonl` within the incident time window.
  * - Detects 5 V3 smells + 5 V5 trajectory smells (Clean Handoff cross-matter leak, Lobby internal
  *   ID leak, Lobby calling `cabinet_ask`, skipped `cabinet_calc`, nested `cabinet_open_matter`).
+ * - Reads a cabinet home tolerantly: `cabinet.yaml` is parsed line-by-line without a YAML
+ *   dependency, dirty `matters.json` entries are filtered, and a `.zstd` file that decodes to zero
+ *   records falls through to the next candidate log in the same session directory.
  *
  * Strictly read-only, zero model calls, zero side effects.
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 import { zstdDecompressSync } from 'node:zlib'
 
 const TOKEN_QUERY = /((?:[?&]|\b)token=)[^\s&"'<>]+/gi
@@ -37,6 +41,16 @@ const DEV_SKILL_MARKERS = [
 
 const MEMORY_PROTECTED_RE = /(?:^|[/\\])(?:USER\.md|shared[/\\]MEMORY\.md)$/i
 const DELIVERABLES_PATH_RE = /(?:^|[/\\])deliverables[/\\]/i
+
+/**
+ * Durable dispatch-result `source.kind` values. The live value mirrors
+ * `DISPATCH_RESULT_SOURCE_KIND` in `packages/cabinet-core/src/roster/sources.ts` (`'派单回传'`);
+ * this probe stays a standalone Node ESM script, so the literal is mirrored here instead of
+ * imported from TypeScript, and `tests/host/session-diagnose.spec.ts` pins it against the real
+ * constant so the two can never drift again (BUG-162). `'cabinet-dispatch-result'` is the
+ * pre-BUG-105 value still present in archived session logs.
+ */
+const DISPATCH_RESULT_SOURCE_KINDS = new Set(['派单回传', 'cabinet-dispatch-result'])
 
 // V5 smell detectors
 const INTERNAL_ID_LEAK_RE = /\b(?:mtr-[a-z0-9-]{4,}|dsp-[a-z0-9-]{4,}|session-(?:[0-9a-f]{6,}|(?=[a-z0-9-]*\d)[a-z0-9-]{4,}))\b/gi
@@ -247,6 +261,365 @@ export function readSessionLogFile(filePath) {
   return parseSessionJsonl(text)
 }
 
+const SESSION_LOG_CANDIDATES = ['session.v4.jsonl.zstd', 'session.v4.jsonl', 'session.v3.jsonl.zstd', 'session.v3.jsonl']
+
+/** Every session log file inside one session directory, in preference order. */
+export function findSessionLogFilesInDir(dir) {
+  return SESSION_LOG_CANDIDATES
+    .map(name => join(dir, name))
+    .filter(candidate => existsSync(candidate))
+}
+
+/** Encode a workspace cwd to DSH's canonical session bucket directory name (matches `session-persistence-jsonl` `projectKey`). */
+export function encodeBucketDir(cwd) {
+  const str = String(cwd)
+  if (str.length === 0) return '--root--'
+  let readable = ''
+  let separatorRun = false
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i)
+    const ch = String.fromCharCode(code)
+    if (ch === '/' || ch === '\\' || ch === ':') {
+      if (!separatorRun) readable += '-'
+      separatorRun = true
+    } else if (ch !== '~' && /^[A-Za-z0-9._-]$/.test(ch)) {
+      readable += ch
+      separatorRun = false
+    } else {
+      readable += `~${code.toString(16).toUpperCase().padStart(4, '0')}`
+      separatorRun = false
+    }
+  }
+  const slug = readable.replace(/^-+/, '') || 'root'
+  return `--${slug.slice(0, 251)}--`
+}
+
+/**
+ * Parse the right-hand side of one `key: value` line as a YAML scalar.
+ * Handles double-quoted values, single-quoted values with `''` escapes, and plain scalars with
+ * trailing `# comments`. Apostrophes inside quoted or plain values are preserved.
+ * @param {unknown} raw
+ */
+function parseYamlScalar(raw) {
+  const text = String(raw ?? '').trim()
+  if (text === '') return ''
+  const quote = text[0]
+  if (quote === '"' || quote === "'") {
+    let out = ''
+    for (let i = 1; i < text.length; i += 1) {
+      const ch = text[i]
+      if (quote === '"' && ch === '\\' && i + 1 < text.length) {
+        const next = text[i + 1] ?? ''
+        const escapes = { n: '\n', t: '\t', r: '\r', '"': '"', '\\': '\\', '/': '/' }
+        out += escapes[/** @type {keyof typeof escapes} */ (next)] ?? next
+        i += 1
+        continue
+      }
+      if (ch === quote) {
+        if (quote === "'" && text[i + 1] === "'") {
+          out += "'"
+          i += 1
+          continue
+        }
+        return out.trim()
+      }
+      out += ch
+    }
+    // Unterminated quote: stay tolerant and treat the rest of the line as the value.
+    return text.slice(1).trim()
+  }
+  const commentAt = text.search(/\s#/)
+  return (commentAt >= 0 ? text.slice(0, commentAt) : text).trim()
+}
+
+/**
+ * Tolerant line parser for `cabinet.yaml`: extracts `deskDir` plus seat
+ * `id`/`displayName`/`preset`/`primary`/`currentSessionId` without a YAML dependency.
+ *
+ * Deliberately key-order agnostic (`id` need not be the first key), dot-path safe (quoted paths
+ * with apostrophes), and nested-sequence safe (`canConsult`, `skills`, `authorizedDirs` list items
+ * never become seats). Includes are ignored; a missing or unreadable manifest falls back to
+ * `<cabinetDir>/desk` with no seats (BUG-164).
+ * @param {string} cabinetDir
+ * @returns {{ deskDir: string, seats: { id: string, displayName: string, preset: string, primary?: boolean, currentSessionId?: string }[] }}
+ */
+export function readManifestLite(cabinetDir) {
+  const fallbackDeskDir = join(cabinetDir, 'desk')
+  const file = join(cabinetDir, 'cabinet.yaml')
+  if (!existsSync(file)) return { deskDir: fallbackDeskDir, seats: [] }
+  let text = ''
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch {
+    return { deskDir: fallbackDeskDir, seats: [] }
+  }
+
+  /** @type {{ id: string, displayName: string, preset: string, primary?: boolean, currentSessionId?: string }[]} */
+  const seats = []
+  /** @type {Record<string, string> | null} */
+  let current = null
+  let deskDir = ''
+  let inSeats = false
+  let seatItemIndent = -1
+  let seatPropIndent = -1
+
+  const flushSeat = () => {
+    if (current === null) return
+    const id = (current.id ?? '').trim()
+    if (id !== '') {
+      seats.push({
+        id,
+        displayName: current.displayName ?? id,
+        preset: current.preset ?? 'cabinet-general',
+        ...((current.primary ?? '').toLowerCase() === 'true' ? { primary: true } : {}),
+        ...(current.currentSessionId !== undefined && current.currentSessionId !== '' ? { currentSessionId: current.currentSessionId } : {}),
+      })
+    }
+    current = null
+  }
+
+  for (const rawLine of text.replace(/^\uFEFF/u, '').split(/\r?\n/u)) {
+    const trimmed = rawLine.trim()
+    if (trimmed === '' || trimmed.startsWith('#')) continue
+    const indent = rawLine.length - rawLine.trimStart().length
+    const content = rawLine.trim()
+
+    // Seat sequence items: only dashes at the sequence indent start a new seat; deeper dashes are
+    // nested sequences (`canConsult`, `skills`, `authorizedDirs`) and must not flush one.
+    if (inSeats && content.startsWith('-')) {
+      if (seatItemIndent < 0) seatItemIndent = indent
+      if (indent !== seatItemIndent) continue
+      flushSeat()
+      current = {}
+      seatPropIndent = -1
+      const pair = /^([A-Za-z_][\w-]*)\s*:\s*(.*)$/.exec(content.slice(1).trim())
+      if (pair !== null) current[pair[1]] = parseYamlScalar(pair[2])
+      continue
+    }
+
+    if (indent === 0) {
+      flushSeat()
+      inSeats = false
+      const pair = /^([A-Za-z_][\w-]*)\s*:\s*(.*)$/.exec(content)
+      if (pair === null) continue
+      if (pair[1] === 'deskDir') {
+        deskDir = parseYamlScalar(pair[2])
+      } else if (pair[1] === 'seats') {
+        inSeats = pair[2].trim() !== '[]'
+      }
+      continue
+    }
+
+    if (!inSeats || current === null) continue
+    if (seatPropIndent < 0) seatPropIndent = indent
+    if (indent !== seatPropIndent) continue
+    const pair = /^([A-Za-z_][\w-]*)\s*:\s*(.*)$/.exec(content)
+    if (pair !== null) current[pair[1]] = parseYamlScalar(pair[2])
+  }
+  flushSeat()
+
+  return { deskDir: deskDir !== '' ? deskDir : fallbackDeskDir, seats }
+}
+
+/**
+ * Keep only plain-object matter records: a dirty `shared/matters.json` may carry `null`, strings,
+ * numbers or arrays, and every downstream `.sessionId`/`.matterId` read must stay safe (BUG-164).
+ * @param {unknown} raw
+ * @returns {Record<string, any>[]}
+ */
+export function sanitizeMatters(raw) {
+  const rec = raw !== null && typeof raw === 'object' ? /** @type {Record<string, unknown>} */ (raw) : {}
+  const list = Array.isArray(raw) ? raw : (Array.isArray(rec.records) ? rec.records : [])
+  return /** @type {Record<string, any>[]} */ (list.filter(m => m !== null && typeof m === 'object' && !Array.isArray(m)))
+}
+
+/**
+ * Load all sessions inside ONLY the target workspace bucket (never scans unrelated buckets).
+ * Each session directory may hold a shadowing `.zstd` file that decodes to zero records; candidates
+ * are tried in preference order until one yields records (BUG-164).
+ * @param {string} sessionsRoot
+ * @param {string} deskDir
+ * @param {string} [explicitSessionId]
+ * @returns {{ bucketDir: string | undefined, sessionsById: Map<string, readonly Record<string, any>[]>, mtimes: Map<string, number> }}
+ */
+export function loadBucketSessions(sessionsRoot, deskDir, explicitSessionId) {
+  const sessionsById = new Map()
+  const mtimes = new Map()
+  if (!existsSync(sessionsRoot)) return { bucketDir: undefined, sessionsById, mtimes }
+
+  // Prefer the encoded bucket matching deskDir; if absent (e.g. unpacked export), check single bucket containing explicitSessionId
+  let bucketDir = join(sessionsRoot, encodeBucketDir(deskDir))
+  if (!existsSync(bucketDir)) {
+    const dirs = readdirSync(sessionsRoot, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => join(sessionsRoot, d.name))
+    if (explicitSessionId) {
+      bucketDir = dirs.find(d => existsSync(join(d, explicitSessionId))) ?? dirs[0] ?? ''
+    } else {
+      bucketDir = dirs.find(d => d.includes('cabinet-desk')) ?? dirs[0] ?? ''
+    }
+  }
+  if (!bucketDir || !existsSync(bucketDir)) return { bucketDir: undefined, sessionsById, mtimes }
+
+  for (const entry of readdirSync(bucketDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    const sessionDir = join(bucketDir, entry.name)
+    /** @type {string | undefined} */
+    let logFile
+    /** @type {Record<string, any>[]} */
+    let recs = []
+    for (const candidate of findSessionLogFilesInDir(sessionDir)) {
+      recs = readSessionLogFile(candidate)
+      if (recs.length > 0) {
+        logFile = candidate
+        break
+      }
+    }
+    if (logFile === undefined) continue
+    const hdr = /** @type {{ id?: unknown, data?: { id?: unknown } } | undefined} */ (recs.find(r => r?.type === 'session'))
+    const sid = String(hdr?.id ?? hdr?.data?.id ?? entry.name)
+    sessionsById.set(sid, recs)
+    try { mtimes.set(sid, statSync(logFile).mtimeMs) } catch { mtimes.set(sid, 0) }
+  }
+  return { bucketDir, sessionsById, mtimes }
+}
+
+/**
+ * Read a JSON file, returning `fallback` when it is absent or corrupt.
+ * @param {string} filePath
+ * @param {any} fallback
+ */
+function readJsonFileSafe(filePath, fallback) {
+  if (!existsSync(filePath)) return fallback
+  try {
+    return JSON.parse(readFileSync(filePath, 'utf8'))
+  } catch {
+    return fallback
+  }
+}
+
+/**
+ * Read a JSONL file, returning `[]` when it is absent or unreadable.
+ * @param {string} filePath
+ * @returns {Record<string, any>[]}
+ */
+function readJsonlFileSafe(filePath) {
+  if (!existsSync(filePath)) return []
+  try {
+    return parseSessionJsonl(readFileSync(filePath, 'utf8'))
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Every workspace entry point a cabinet federation must scan (BUG-132). Order matters: the primary
+ * seat first (it is the report's headline root), then bound seats, matters and topic roots.
+ * @param {{ manifest: { seats?: readonly { currentSessionId?: string }[], deskDir?: string }, matters: readonly Record<string, any>[], sessionsById: Map<string, readonly Record<string, any>[]>, primarySeat?: { currentSessionId?: string } }} input
+ * @returns {string[]}
+ */
+function collectCabinetRoots({ manifest, matters, sessionsById, primarySeat }) {
+  const roots = []
+  const add = (sid) => {
+    if (typeof sid !== 'string' || sid === '' || !sessionsById.has(sid) || roots.includes(sid)) return
+    roots.push(sid)
+  }
+  add(primarySeat?.currentSessionId)
+  for (const seat of manifest.seats ?? []) add(seat.currentSessionId)
+  for (const m of matters) {
+    if (!m || typeof m !== 'object' || m.status === 'archived') continue
+    add(m.sessionId)
+    add(m.originSessionId)
+  }
+  for (const [sid, recs] of sessionsById.entries()) {
+    const hdr = recs.find(r => r?.type === 'session')
+    const parent = hdr?.parentSession ?? hdr?.data?.parentSession
+    const cwd = hdr?.cwd ?? hdr?.data?.cwd
+    if (parent !== undefined && parent !== '') continue
+    if (typeof manifest.deskDir === 'string' && cwd !== manifest.deskDir) continue
+    add(sid)
+  }
+  return roots
+}
+
+/** Raised for a home that holds no usable session (the CLI maps it to its exit-2 contract). */
+export class DiagnosisInputError extends Error {
+  /** @param {string} message */
+  constructor(message) {
+    super(message)
+    this.name = 'DiagnosisInputError'
+  }
+}
+
+/**
+ * Read one DSH home and build the single-session or cabinet-federation diagnosis report.
+ * The home is never mutated; every input is optional and every malformed file degrades safely.
+ * @param {{ home: string, cabinet?: boolean, session?: string }} options
+ * @returns {any}
+ */
+export function buildDiagnosisReport(options) {
+  const home = String(options.home ?? '')
+  const cabinetDir = join(home, 'cabinet')
+  const manifest = readManifestLite(cabinetDir)
+  const sessionsRoot = join(home, 'sessions')
+  const { bucketDir, sessionsById, mtimes } = loadBucketSessions(sessionsRoot, manifest.deskDir, options.session)
+
+  if (sessionsById.size === 0) {
+    throw new DiagnosisInputError(`no sessions found under ${sessionsRoot} (deskDir=${manifest.deskDir})`)
+  }
+
+  const dispatchesRaw = readJsonFileSafe(join(cabinetDir, 'dispatches.json'), [])
+  const dispatches = Array.isArray(dispatchesRaw) ? dispatchesRaw : (Array.isArray(dispatchesRaw?.records) ? dispatchesRaw.records : [])
+  const matters = sanitizeMatters(readJsonFileSafe(join(cabinetDir, 'shared', 'matters.json'), []))
+  const hostLogs = readJsonlFileSafe(join(home, 'logs', 'cabinet-host.log'))
+  const ifcAudit = readJsonlFileSafe(join(cabinetDir, 'audit', 'ifc-approvals.jsonl'))
+
+  const primarySeat = manifest.seats.find(s => s.primary === true) ?? manifest.seats[0]
+  let targetSid = options.session
+  if (targetSid === undefined || targetSid === '') {
+    if (primarySeat?.currentSessionId && sessionsById.has(primarySeat.currentSessionId)) {
+      targetSid = primarySeat.currentSessionId
+    } else {
+      targetSid = [...mtimes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
+    }
+  }
+
+  // BUG-132: `--cabinet` is a federation of the whole workspace, not the reachable tree under one
+  // root. Roots = the primary seat, every bound seat, every unarchived matter (session + origin) and
+  // every workspace-level root session (a `+ 新会话` topic has no parent and no seat binding).
+  if (options.cabinet === true) {
+    const cabinetRoots = options.session
+      ? [options.session]
+      : collectCabinetRoots({ manifest, matters, sessionsById, primarySeat })
+    if (cabinetRoots.length === 0) {
+      throw new DiagnosisInputError(`no cabinet root session found in bucket ${String(bucketDir)}`)
+    }
+    return summarizeCabinetFederation({
+      rootSessionId: cabinetRoots[0],
+      rootSessionIds: cabinetRoots,
+      sessionsById,
+      manifest,
+      dispatches,
+      matters,
+      hostLogs,
+      ifcAudit,
+    })
+  }
+
+  if (targetSid === undefined || !sessionsById.has(targetSid)) {
+    throw new DiagnosisInputError(`session "${String(targetSid)}" not found in bucket ${String(bucketDir)}`)
+  }
+  const seat = manifest.seats.find(s => s.currentSessionId === targetSid)
+  const matter = matters.find(m => m.sessionId === targetSid)
+  const single = summarizeCabinetSession(sessionsById.get(targetSid) ?? [], {
+    ...(seat ? { seatId: seat.id, seatDisplayName: seat.displayName, isPrimary: primarySeat?.id === seat.id && matter === undefined } : {}),
+    ...(matter ? { isMatter: true, matterId: matter.matterId, matterTitle: matter.title } : {}),
+    siblingMatters: matters.map(m => ({ matterId: m.matterId, title: m.title, sessionId: m.sessionId })),
+  })
+  return {
+    ...single,
+    hostLogs: hostLogs.slice(-20),
+  }
+}
+
 /**
  * Summarize one DSH session's event log into metrics, traces, commands, and V3 + V5 smells.
  * @param {readonly Record<string, any>[]} records
@@ -394,7 +767,7 @@ export function summarizeCabinetSession(records, options = {}) {
           addSmell('v5-matter-nested-open', 'error', 'Dedicated Matter thread mounted `cabinet_open_matter` in request/header tools')
         }
       }
-      scanLeakedMarkers(extractText(data.system ?? data.systemPrompt ?? ''))
+      scanLeakedMarkers(extractText([data.system, data.systemPrompt, data.header?.system]))
       continue
     }
 
@@ -425,7 +798,7 @@ export function summarizeCabinetSession(records, options = {}) {
         if (isMatterSession) {
           checkSiblingMatterLeak(text, 'Matter consult message')
         }
-      } else if (sourceKind === 'cabinet-dispatch-result') {
+      } else if (DISPATCH_RESULT_SOURCE_KINDS.has(sourceKind)) {
         currentTurnSawDispatchResult = true
         if (Array.isArray(source.dispatchIds)) {
           for (const id of source.dispatchIds) {
@@ -826,12 +1199,14 @@ export function summarizeCabinetFederation({
     }
   }
   const primarySeat = seats.find(s => s.primary === true) ?? seats[0]
+  // Dirty `matters.json` (null / primitives / arrays) must never reach a `.sessionId` read (BUG-164).
+  const safeMatters = sanitizeMatters(matters)
 
   // V5 Matter indexes + subagent seat bindings
   const mattersBySessionId = new Map()
   const mattersByOrigin = new Map()
   const subagentSeatByChildId = new Map()
-  for (const m of matters) {
+  for (const m of safeMatters) {
     if (!m || typeof m !== 'object') continue
     if (typeof m.sessionId === 'string' && m.sessionId !== '') {
       mattersBySessionId.set(m.sessionId, m)
@@ -857,7 +1232,7 @@ export function summarizeCabinetFederation({
     }
   }
 
-  const siblingMatters = matters
+  const siblingMatters = safeMatters
     .filter(m => m && typeof m.title === 'string' && m.title.trim() !== '')
     .map(m => ({ matterId: m.matterId, title: m.title, sessionId: m.sessionId }))
 
@@ -1011,7 +1386,7 @@ export function summarizeCabinetFederation({
   totals.wallClockMs = firstEventAt !== null && lastEventAt !== null ? Math.max(0, lastEventAt - firstEventAt) : 0
 
   // Correlate V5 Matters belonging to any session in this federation
-  const relevantMatters = matters.filter(
+  const relevantMatters = safeMatters.filter(
     m => m && (visited.has(m.originSessionId) || visited.has(m.sessionId)),
   )
   totals.matters = relevantMatters.length

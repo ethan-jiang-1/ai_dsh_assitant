@@ -3,11 +3,19 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { constants as zlibConstants, zstdCompressSync } from 'node:zlib'
 import { KNOWN_SESSION_EVENT_TYPES } from '@deepseek-ai/dsh-session'
+import { DISPATCH_RESULT_SOURCE_KIND } from 'cabinet-core'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  buildDiagnosisReport,
+  DiagnosisInputError,
+  encodeBucketDir,
+  findSessionLogFilesInDir,
   formatDiagnosisText,
+  loadBucketSessions,
+  readManifestLite,
   readSessionLogFile,
   redactDiagnosticText,
+  sanitizeMatters,
   summarizeCabinetFederation,
   summarizeCabinetSession,
 } from '../../probes/diagnose/diagnose-core.mjs'
@@ -534,5 +542,157 @@ describe('Offline multi-seat diagnosis & incident reconstruction (O3)', () => {
 
     const sealedOnly = summarizeCabinetSession(sealedNoCalc, { seatId: 'finance', isPrimary: false })
     expect(sealedOnly.smells.some(s => s.code === 'v5-skipped-cabinet-calc')).toBe(true)
+  })
+
+  it('recognizes the shared 派单回传 dispatch-result source kind without a false-positive cabinet_calc smell (BUG-162)', () => {
+    // Pin the mirror constant in diagnose-core.mjs to the real cabinet-core value: a rename there
+    // must fail this test instead of silently re-breaking the probe.
+    expect(DISPATCH_RESULT_SOURCE_KIND).toBe('派单回传')
+
+    const dispatchRun = (kind: string, dispatchIds: string[]) => [
+      { type: 'session', version: 4, id: 'sess-lobby', cwd: '/desk', agentPreset: 'cabinet-general', createdAt: 1000 },
+      { type: 'user/message', time: 1010, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '让财务官核算 Q4 毛利' }] } },
+      { type: 'tool/call', time: 1020, data: { callId: 'ask-fin', name: 'cabinet_ask', arguments: JSON.stringify({ to: 'finance', title: 'Q4 毛利核算', brief: '核算 Q4 营收与毛利' }) } },
+      { type: 'tool/result', time: 1030, data: { message: { source: { callId: 'ask-fin' }, isError: false } } },
+      // The specialist settlement wake is a `user/message` whose source.kind is the shared constant.
+      { type: 'user/message', time: 1100, data: { source: { kind, dispatchIds }, content: [{ type: 'text', text: '财务官回传：毛利 ¥120,000。' }] } },
+      { type: 'assistant/message', time: 1200, data: { turn: 1, step: 1, usage: { inputTokens: 100, outputTokens: 20 }, message: { content: [{ type: 'text', text: '财务官已回传核算结果：Q4 毛利 ¥120,000。' }] } } },
+    ]
+
+    const live = summarizeCabinetSession(dispatchRun(DISPATCH_RESULT_SOURCE_KIND, ['dsp-fin-001']), { seatId: 'alpha', isPrimary: true })
+    expect(live.linkedDispatchIds).toEqual(['dsp-fin-001'])
+    expect(live.smells.some(s => s.code === 'v5-skipped-cabinet-calc')).toBe(false)
+
+    // Archived logs still carry the pre-BUG-105 English literal; it must link and suppress too.
+    const legacy = summarizeCabinetSession(dispatchRun('cabinet-dispatch-result', ['dsp-fin-legacy']), { seatId: 'alpha', isPrimary: true })
+    expect(legacy.linkedDispatchIds).toEqual(['dsp-fin-legacy'])
+    expect(legacy.smells.some(s => s.code === 'v5-skipped-cabinet-calc')).toBe(false)
+  })
+
+  it('scans the historical data.header.system field for dev-instruction leaks (BUG-162)', () => {
+    const records = (system: string) => [
+      { type: 'session', version: 4, id: 'sess-hdr', cwd: '/desk', agentPreset: 'cabinet-general', createdAt: 1000 },
+      { type: 'request/header', time: 1010, data: { header: { system, config: { reasoningEffort: 'low' } }, reason: 'initial' } },
+    ]
+    const leaked = summarizeCabinetSession(records('AGENTS.md —— 本 repo 的常驻规则'), { seatId: 'alpha', isPrimary: true })
+    expect(leaked.smells.some(s => s.code === 'context-leak')).toBe(true)
+
+    const clean = summarizeCabinetSession(records('Clean executive advisor prompt'), { seatId: 'alpha', isPrimary: true })
+    expect(clean.smells.some(s => s.code === 'context-leak')).toBe(false)
+  })
+
+  it('parses a hand-edited cabinet.yaml tolerantly: apostrophe paths, quoted values, id after the first line, nested lists (BUG-164)', () => {
+    const dir = makeTemp()
+    writeFileSync(join(dir, 'cabinet.yaml'), [
+      '# hand-edited manifest',
+      'schemaVersion: 1',
+      'seats:',
+      '  - displayName: 私人主理人',
+      '    id: chief',
+      '    preset: cabinet-general',
+      '    primary: true',
+      '    canConsult:',
+      '      - secretary',
+      '      - finance',
+      '    currentSessionId: sess-chief',
+      "  - displayName: '调研 与 情报官'",
+      '    id: research',
+      '    preset: cabinet-external',
+      'deskDir: "/Users/test/O\'Brien\'s Desk"',
+    ].join('\n'))
+
+    const quoted = readManifestLite(dir)
+    expect(quoted.deskDir).toBe("/Users/test/O'Brien's Desk")
+    // Nested `canConsult` list items never become phantom seats.
+    expect(quoted.seats.map(s => s.id)).toEqual(['chief', 'research'])
+    expect(quoted.seats[0]).toMatchObject({ displayName: '私人主理人', preset: 'cabinet-general', primary: true, currentSessionId: 'sess-chief' })
+    expect(quoted.seats[1]).toMatchObject({ displayName: '调研 与 情报官', preset: 'cabinet-external' })
+    expect(quoted.seats[1]?.primary).toBeUndefined()
+
+    // Plain (unquoted) path with an apostrophe is legal YAML; `-` alone starts a seat block.
+    writeFileSync(join(dir, 'cabinet.yaml'), [
+      "deskDir: /Users/test/O'Brien's Desk",
+      'seats:',
+      '  -',
+      '    id: chief',
+      "    displayName: '私人主理人'",
+      '    primary: true',
+      '    currentSessionId: sess-chief',
+    ].join('\n'))
+    expect(readManifestLite(dir).deskDir).toBe("/Users/test/O'Brien's Desk")
+    expect(readManifestLite(dir).seats.map(s => s.id)).toEqual(['chief'])
+
+    // Single-quoted YAML escapes an apostrophe by doubling it.
+    writeFileSync(join(dir, 'cabinet.yaml'), [
+      "deskDir: '/Users/test/O''Brien''s Desk'",
+      'seats: []',
+    ].join('\n'))
+    expect(readManifestLite(dir).deskDir).toBe("/Users/test/O'Brien's Desk")
+    expect(readManifestLite(dir).seats).toEqual([])
+
+    // Missing manifest keeps the fallback desk next to the cabinet directory.
+    const emptyDir = makeTemp()
+    expect(readManifestLite(emptyDir)).toEqual({ deskDir: join(emptyDir, 'desk'), seats: [] })
+  })
+
+  it('tries every candidate log in a session directory when a shadowing .zstd file decodes to zero records (BUG-164)', () => {
+    const home = makeTemp()
+    const deskDir = join(home, 'desk')
+    const sessionDir = join(home, 'sessions', encodeBucketDir(deskDir), 'sess-shadow')
+    mkdirSync(sessionDir, { recursive: true })
+    // 0-byte zstd shadow: it exists and wins the old "first existing file" check, but decodes to 0 records.
+    writeFileSync(join(sessionDir, 'session.v4.jsonl.zstd'), Buffer.alloc(0))
+    const events = [
+      { type: 'session', version: 4, id: 'sess-shadow', cwd: deskDir, agentPreset: 'cabinet-general', createdAt: 1000 },
+      { type: 'assistant/message', time: 1100, data: { turn: 1, step: 1, usage: { inputTokens: 10, outputTokens: 2 }, message: { content: [{ type: 'text', text: 'ok' }] } } },
+    ]
+    writeFileSync(join(sessionDir, 'session.v4.jsonl'), `${events.map(e => JSON.stringify(e)).join('\n')}\n`, 'utf8')
+
+    expect(findSessionLogFilesInDir(sessionDir)).toEqual([
+      join(sessionDir, 'session.v4.jsonl.zstd'),
+      join(sessionDir, 'session.v4.jsonl'),
+    ])
+
+    const { sessionsById, mtimes } = loadBucketSessions(join(home, 'sessions'), deskDir)
+    expect([...sessionsById.keys()]).toEqual(['sess-shadow'])
+    expect(sessionsById.get('sess-shadow')?.length).toBe(2)
+    expect(mtimes.get('sess-shadow')).toBeGreaterThan(0)
+  })
+
+  it('filters null/non-object matters and diagnoses a dirty home end-to-end without crashing (BUG-164)', () => {
+    const home = makeTemp()
+    const deskDir = join(home, 'desk')
+    const cabinetDir = join(home, 'cabinet')
+    const sessionDir = join(home, 'sessions', encodeBucketDir(deskDir), 'sess-dirty')
+    mkdirSync(sessionDir, { recursive: true })
+    mkdirSync(join(cabinetDir, 'shared'), { recursive: true })
+    writeFileSync(join(cabinetDir, 'cabinet.yaml'), [
+      'schemaVersion: 1',
+      `deskDir: "${deskDir}"`,
+      'seats:',
+      '  - displayName: 私人主理人',
+      '    id: chief',
+      '    preset: cabinet-general',
+      '    primary: true',
+      '    currentSessionId: sess-dirty',
+    ].join('\n'))
+    writeFileSync(join(cabinetDir, 'shared', 'matters.json'), JSON.stringify([null, 7, 'junk', [], { matterId: 'mtr-1', title: '报销制度', sessionId: 'sess-other' }]))
+    writeFileSync(join(sessionDir, 'session.v4.jsonl.zstd'), Buffer.alloc(0))
+    writeFileSync(join(sessionDir, 'session.v4.jsonl'), `${[
+      { type: 'session', version: 4, id: 'sess-dirty', cwd: deskDir, agentPreset: 'cabinet-general', createdAt: 1000 },
+      { type: 'assistant/message', time: 1100, data: { turn: 1, step: 1, usage: { inputTokens: 10, outputTokens: 2 }, message: { content: [{ type: 'text', text: 'dirty home ok' }] } } },
+    ].map(e => JSON.stringify(e)).join('\n')}\n`, 'utf8')
+
+    expect(sanitizeMatters([null, 7, 'junk', [], { matterId: 'mtr-1' }])).toEqual([{ matterId: 'mtr-1' }])
+    expect(sanitizeMatters(null)).toEqual([])
+
+    const report = buildDiagnosisReport({ home })
+    if (!('session' in report)) throw new Error('expected a single-session report')
+    expect(report.session.id).toBe('sess-dirty')
+    expect(report.session.seatId).toBe('chief')
+    expect(report.smells).toEqual([])
+
+    // Empty home keeps the CLI's exit-2 contract through a typed error instead of a null crash.
+    expect(() => buildDiagnosisReport({ home: makeTemp() })).toThrow(DiagnosisInputError)
   })
 })
