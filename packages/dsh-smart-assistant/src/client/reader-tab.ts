@@ -14,29 +14,20 @@ const rememberedTargets = new Map<string, ReaderTarget>()
 
 function extractTarget(params: unknown, key: string): ReaderTarget | undefined {
   if (params !== null && typeof params === 'object' && typeof (params as { dir?: unknown }).dir === 'string') {
-    const p = params as ReaderOpenParams
-    const next: ReaderTarget = { dir: p.dir, title: p.title ?? p.dir.split('/').pop() ?? p.dir, ...(p.authorLabel === undefined ? {} : { authorLabel: p.authorLabel }) }
-    rememberedTargets.set(key, next)
-    return next
+    const p = params as ReaderOpenParams, next: ReaderTarget = { dir: p.dir, title: p.title ?? p.dir.split('/').pop() ?? p.dir, ...(p.authorLabel === undefined ? {} : { authorLabel: p.authorLabel }) }
+    rememberedTargets.set(key, next); return next
   }
   return rememberedTargets.get(key)
 }
 
 /** P1-2 two-step handoff from a global panel: open advisor session first, then open right-sidebar tab. */
 export function openDeliverableInReader(ctx: ClientContext, sessionId: string, params: ReaderOpenParams): void {
-  ctx.uiWorkspace?.openSession(sessionId)
-  const sr = ctx.sidebarRight
-  if (sr === undefined) return
-  let attempts = 0
-  const sched = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn: () => void) => setTimeout(fn, 15)
+  ctx.uiWorkspace?.openSession(sessionId); const sr = ctx.sidebarRight; if (sr === undefined) return
+  let attempts = 0; const sched = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn: () => void) => setTimeout(fn, 15)
   const tryOpen = (): void => {
     attempts += 1
-    try {
-      if (sr.mounted === undefined || sr.mounted.getSnapshot() === sessionId || attempts >= 8) {
-        sr.openTab(CABINET_READER_KIND, { params, revealIfOpened: true })
-        return
-      }
-    } catch { if (attempts >= 8) return }
+    try { if (sr.mounted === undefined || sr.mounted.getSnapshot() === sessionId || attempts >= 8) { sr.openTab(CABINET_READER_KIND, { params, revealIfOpened: true }); return } }
+    catch { if (attempts >= 8) return }
     if (attempts < 8) sched(tryOpen)
   }
   sched(tryOpen)
@@ -44,42 +35,27 @@ export function openDeliverableInReader(ctx: ClientContext, sessionId: string, p
 
 export function createReaderTabBody(store: CabinetClientStore, openCabinet?: () => void): (props: { readonly sessionId?: string; readonly useTabInfo: () => SidebarRightTabInfo }) => ReturnType<typeof ce> {
   return function CabinetReaderTab({ sessionId, useTabInfo }) {
-    const lang = useProductLang()
-    const { useEffect, useRef, useState } = reactSurface()
-    const { sidebar, tab } = useTabInfo()
+    const lang = useProductLang(), { useEffect, useRef, useState } = reactSurface(), { sidebar, tab } = useTabInfo()
     const target = extractTarget(tab.navigation.params, `${sessionId ?? 'root'}:${tab.id}`)
     const [live, setLive] = useState<LiveReaderSession>(() => ({ target: target ?? { title: tr('交付溯源阅读器', 'Source-Linked Reader', lang), dir: '' }, scriptLines: [], sourceLines: [] }))
     const sourceReqRef = useRef(0)
 
     useEffect(() => {
-      sourceReqRef.current += 1
-      if (target === undefined || target.dir === '') return
-      let cancelled = false
-      setLive(prev => prev.target.dir === target.dir ? prev : { target, scriptLines: [], sourceLines: [] })
+      sourceReqRef.current += 1; if (target === undefined || target.dir === '') return undefined
+      let cancelled = false; setLive(prev => prev.target.dir === target.dir ? prev : { target, scriptLines: [], sourceLines: [] })
       void store.readDeliverable(target.dir).then(({ bundle, scriptFile, scriptContent, verification }) => {
-        if (!cancelled) setLive({
-          target, bundle,
-          ...(verification?.header === undefined ? {} : { verificationHeader: verification.header }),
-          ...(verification !== undefined ? { verificationRows: verification.rows } : {}),
-          ...(verification?.trust === undefined ? {} : { verificationTrust: verification.trust }),
-          ...(verification?.trustReason === undefined ? {} : { verificationTrustReason: verification.trustReason }),
-          scriptTitle: scriptFile, scriptLines: scriptContent ? scriptContent.split('\n').map(text => ({ text })) : [], sourceLines: [],
-        })
-      }, (err: unknown) => {
-        if (!cancelled) setLive({ target, scriptLines: [], sourceLines: [], error: err instanceof Error ? err.message : String(err) })
-      })
+        if (!cancelled) setLive({ target, bundle, ...(verification?.header === undefined ? {} : { verificationHeader: verification.header }), ...(verification !== undefined ? { verificationRows: verification.rows } : {}), ...(verification?.trust === undefined ? {} : { verificationTrust: verification.trust }), ...(verification?.trustReason === undefined ? {} : { verificationTrustReason: verification.trustReason }), scriptTitle: scriptFile, scriptLines: scriptContent ? scriptContent.split('\n').map(text => ({ text })) : [], sourceLines: [] })
+      }, (err: unknown) => { if (!cancelled) setLive({ target, scriptLines: [], sourceLines: [], error: err instanceof Error ? err.message : String(err) }) })
       return () => { cancelled = true; sourceReqRef.current += 1 }
     }, [target?.dir, tab.navigation.revision])
 
     if (target === undefined || target.dir === '') {
-      return ce('div', { className: 'dsha-reader' },
-        ce('div', { className: 'dsha-reader-body', 'data-testid': 'dsha-reader-empty' },
-          ce('div', undefined, tr('请从「幕僚与档案 → 交付物」中选择一份成果以展开溯源核验。', 'Pick a deliverable in Cabinet → Deliverables to inspect verified facts and source lines.', lang)),
-          openCabinet === undefined ? null : ce('div', undefined, ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': 'dsha-reader-open-cabinet', onClick: openCabinet }, tr('前往幕僚与档案', 'Open Cabinet & Files', lang)))))
+      return ce('div', { className: 'dsha-reader' }, ce('div', { className: 'dsha-reader-body', 'data-testid': 'dsha-reader-empty' },
+        ce('div', undefined, tr('请从「幕僚与档案 → 交付物」中选择一份成果以展开溯源核验。', 'Pick a deliverable in Cabinet → Deliverables to inspect verified facts and source lines.', lang)),
+        openCabinet === undefined ? null : ce('div', undefined, ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': 'dsha-reader-open-cabinet', onClick: openCabinet }, tr('前往幕僚与档案', 'Open Cabinet & Files', lang)))))
     }
     const loadSource = (citation: string, factId?: string): void => { const reqId = ++sourceReqRef.current; void store.readSource(citation, target.dir).then(file => { if (sourceReqRef.current === reqId) setLive(prev => ({ ...prev, ...(factId ? { activeFactId: factId } : {}), sourceTitle: citation, sourceLines: buildSourceLines(file) })) }, (err: unknown) => { if (sourceReqRef.current !== reqId) return; const m = err instanceof Error ? err.message : String(err); const missing = err instanceof CabinetApiError && (err.errorCode === 'not_found' || err.status === 404); setLive(prev => ({ ...prev, ...(factId ? { activeFactId: factId } : {}), sourceTitle: citation, sourceLines: [{ text: missing ? tr(`未找到引用的原文文件：${citation}`, `Referenced source file not found: ${citation}`, lang) : m }] })) }) }
-    const view = buildReaderViewProps(live, { onSelectFact: (factId, citation) => { setLive(prev => ({ ...prev, activeFactId: factId })); if (citation !== undefined) loadSource(citation, factId) }, onOpenCitation: citation => loadSource(citation), onClose: () => tab.actions.close() })
-    return ce(SourceLinkedReader, { reader: view, wide: sidebar.fullscreen })
+    return ce(SourceLinkedReader, { reader: buildReaderViewProps(live, { onSelectFact: (factId, citation) => { setLive(prev => ({ ...prev, activeFactId: factId })); if (citation !== undefined) loadSource(citation, factId) }, onOpenCitation: citation => loadSource(citation), onClose: () => tab.actions.close() }), wide: sidebar.fullscreen })
   }
 }
 

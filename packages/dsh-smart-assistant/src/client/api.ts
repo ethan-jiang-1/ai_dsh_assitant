@@ -120,24 +120,17 @@ export class CabinetClientStore {
   readDeliverable(dir: string): Promise<{ readonly bundle: DeliverableBundleView; readonly scriptFile?: string; readonly scriptContent?: string; readonly verification?: CabinetVerificationPayload }> { return callJson(this.fetchFn, `api/cabinet.deliverable?${new URLSearchParams({ dir })}`) }
   readSource(target: string, dir?: string): Promise<DeliverableFileView> { return callJson(this.fetchFn, `api/cabinet.source?${new URLSearchParams({ target, ...(dir ? { dir } : {}) })}`) }
 }
+export const isDispatchRunning = (d: Pick<DispatchRecord, 'status'>): boolean => d.status === 'queued' || d.status === 'running'
+export const isDispatchAlert = (d: Pick<DispatchRecord, 'status'>): boolean => d.status === 'waiting_approval' || d.status === 'interrupted'
+export const isSeatRunning = (state: CabinetStateSnapshot, seatId: string): boolean => (state.activeDispatches ?? []).some(d => d.toSeatId === seatId && isDispatchRunning(d))
+export const countAlertDispatches = (state: CabinetStateSnapshot): number => (state.activeDispatches ?? []).filter(isDispatchAlert).length
+
 export const findSeatBySession = (state: CabinetStateSnapshot, sessionId: string): SeatSpec | undefined => state.manifest.seats.find(s => s.currentSessionId === sessionId)
-export const findMatterBySession = (state: CabinetStateSnapshot, sessionId: string | undefined): MatterRecord | undefined => (
-  sessionId === undefined ? undefined : (state.matters ?? []).find(m => m.sessionId === sessionId)
-)
-export const findMatterById = (state: CabinetStateSnapshot, matterId: string | undefined): MatterRecord | undefined => (
-  matterId === undefined ? undefined : (state.matters ?? []).find(m => m.matterId === matterId)
-)
-export const isMatterSession = (state: CabinetStateSnapshot, sessionId: string | undefined): boolean => findMatterBySession(state, sessionId) !== undefined
-export const isMatterUnread = (m: MatterRecord): boolean =>
-  m.status !== 'archived'
-  && m.lastReplyAt !== undefined
-  && (m.lastSeenAt === undefined || m.lastReplyAt > m.lastSeenAt)
-export const isPrimaryTopicSession = (state: CabinetStateSnapshot, sessionId: string | undefined): boolean => (
-  sessionId !== undefined
-  && findSeatBySession(state, sessionId) === undefined
-  && findMatterBySession(state, sessionId) === undefined
-  && (state.primaryTopicSessionIds?.includes(sessionId) ?? false)
-)
+export const findMatterBySession = (state: CabinetStateSnapshot, sessionId?: string): MatterRecord | undefined => sessionId === undefined ? undefined : (state.matters ?? []).find(m => m.sessionId === sessionId)
+export const findMatterById = (state: CabinetStateSnapshot, matterId?: string): MatterRecord | undefined => matterId === undefined ? undefined : (state.matters ?? []).find(m => m.matterId === matterId)
+export const isMatterSession = (state: CabinetStateSnapshot, sessionId?: string): boolean => findMatterBySession(state, sessionId) !== undefined
+export const isMatterUnread = (m: MatterRecord): boolean => m.status !== 'archived' && m.lastReplyAt !== undefined && (m.lastSeenAt === undefined || m.lastReplyAt > m.lastSeenAt)
+export const isPrimaryTopicSession = (state: CabinetStateSnapshot, sessionId?: string): boolean => sessionId !== undefined && findSeatBySession(state, sessionId) === undefined && findMatterBySession(state, sessionId) === undefined && (state.primaryTopicSessionIds?.includes(sessionId) ?? false)
 export const isPrimarySurfaceSession = (state: CabinetStateSnapshot, sessionId: string | undefined): boolean => {
   if (sessionId === undefined) return false
   const primary = findPrimarySeat(state)

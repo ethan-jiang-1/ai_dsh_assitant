@@ -5,7 +5,7 @@
 import type { DispatchRecord } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
 import { findMatterById, findMatterBySession, useCabinetState } from './api'
-import { injectSlots, matterStatusInfo, matterView, renderDeliverableCard, renderPendingItemsBlock, tierBadge } from './chrome/cards'
+import { deliverableOrFallback, injectSlots, matterStatusInfo, matterView, renderDeliverableCard, renderMatterPendingBlock, tierBadge } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { tr, useProductLang } from './chrome/i18n'
 import { createElement as ce, reactSurface } from './chrome/runtime'
@@ -68,14 +68,10 @@ function renderMatterCard(ctx: ClientContext, store: CabinetClientStore, phase: 
   const readerSid = ctx.sidebarRight?.mounted?.getSnapshot() ?? targetSid
   const runPending = (work: Promise<unknown>): void => { if (busy) return; setBusy(true); void work.catch(() => {}).finally(() => setBusy(false)) }
   const deliverableCards = matter !== undefined && targetSid !== undefined
-    ? matter.deliverableDirs
-      .map(dir => state.deliverables.find(item => item.dir === dir) ?? { dir, title: dir.split('/').pop() ?? dir, files: [], updatedAt: '' })
-      .slice(0, 3)
-      .map(item => renderDeliverableCard(item, {
-        testId: `${keyPrefix}-deliv-${item.dir}`, lang,
-        disabled: readerSid === undefined,
-        onOpen: () => { if (readerSid !== undefined) openDeliverableInReader(ctx, readerSid, { dir: item.dir, title: item.title }) },
-      }))
+    ? matter.deliverableDirs.slice(0, 3).map(dir => {
+      const item = deliverableOrFallback(state, dir)
+      return renderDeliverableCard(item, { testId: `${keyPrefix}-deliv-${dir}`, lang, disabled: readerSid === undefined, onOpen: () => { if (readerSid !== undefined) openDeliverableInReader(ctx, readerSid, { dir, title: item.title }) } })
+    })
     : []
 
   return ce('div', { className: `dsha-matter-card${status === 'archived' ? ' muted' : ''}`, 'data-testid': `${keyPrefix}-${matterId ?? 'pending'}`, 'data-status': status },
@@ -88,12 +84,7 @@ function renderMatterCard(ctx: ClientContext, store: CabinetClientStore, phase: 
     summary ? ce('div', { className: 'dsha-matter-sum' }, summary) : null,
     deliverableCards.length > 0 ? ce('div', { className: 'dsha-file-grid', 'data-testid': `${keyPrefix}-delivs-${matterId ?? 'pending'}` }, ...deliverableCards) : null,
     matter !== undefined && (matter.pendingItems?.length ?? 0) > 0
-      ? renderPendingItemsBlock({
-        matter, lang, busy, answers: pendingAnswers, testIdPrefix: keyPrefix,
-        onAnswerChange: (itemId, value) => setPendingAnswers(prev => ({ ...prev, [`${matter.matterId}:${itemId}`]: value })),
-        onSubmitItem: itemId => { const val = pendingAnswers[`${matter.matterId}:${itemId}`]; runPending(store.answerMatterPendingItems({ matterId: matter.matterId, itemId, ...(val ? { answer: val } : {}) })) },
-        onSubmitAll: () => runPending(store.answerMatterPendingItems({ matterId: matter.matterId })),
-      })
+      ? renderMatterPendingBlock({ store, matter, lang, busy, answers: pendingAnswers, setAnswers: setPendingAnswers, testIdPrefix: keyPrefix, run: runPending })
       : null,
     ce('div', { className: 'dsha-matter-act' },
       targetSid
@@ -133,31 +124,27 @@ export function createMatterTurnTail(ctx: ClientContext, store: CabinetClientSto
   }
 }
 
+const ASK_STATUS: Readonly<Record<string, readonly [cls: string, zh: string, en: string]>> = {
+  done: ['ok', '✓ 已回流', '✓ Settled'],
+  waiting_approval: ['warn', '⚠ 待确认', '⚠ Approval'],
+  error: ['warn', '中断', 'Error'],
+  interrupted: ['warn', '中断', 'Error'],
+}
 export function createCabinetAskToolView(ctx: ClientContext, store: CabinetClientStore): (props: CabinetToolViewProps) => ReturnType<typeof ce> {
   return function CabinetAskCard({ phase, block }) {
-    const lang = useProductLang(), state = useCabinetState(store)
-    const args = parseArgs(block), kv = phase === 'result' ? parseKV(resultText(block)) : {}
-    const dispatchId = kv.dispatchId || undefined, toId = kv.to ?? (typeof args.to === 'string' ? args.to.trim() : '')
-    const seat = state.manifest.seats.find(s => s.id === toId)
+    const lang = useProductLang(), state = useCabinetState(store), args = parseArgs(block), kv = phase === 'result' ? parseKV(resultText(block)) : {}
+    const dispatchId = kv.dispatchId || undefined, toId = kv.to ?? (typeof args.to === 'string' ? args.to.trim() : ''), seat = state.manifest.seats.find(s => s.id === toId)
     const dispatch = dispatchId ? (state.recentDispatches ?? []).find(d => d.dispatchId === dispatchId) ?? (state.activeDispatches ?? []).find(d => d.dispatchId === dispatchId) : undefined
     const title = dispatch?.title ?? kv.title ?? (typeof args.title === 'string' && args.title.trim() ? args.title.trim() : tr('专席隔离委派', 'Specialist Handoff', lang))
     const status = dispatch?.status ?? (phase !== 'result' ? 'running' : (block.isError ? 'error' : 'running'))
-    const statusCls = status === 'done' ? 'ok' : status === 'waiting_approval' || status === 'error' || status === 'interrupted' ? 'warn' : 'run'
-    const statusTxt = status === 'done' ? tr('✓ 已回流', '✓ Settled', lang) : status === 'waiting_approval' ? tr('⚠ 待确认', '⚠ Approval', lang) : status === 'error' || status === 'interrupted' ? tr('中断', 'Error', lang) : tr('◉ 隔离执行中', '◉ Isolated run', lang)
+    const [statusCls, statusZh, statusEn] = ASK_STATUS[status] ?? ['run', '◉ 隔离执行中', '◉ Isolated run']
     const activeSid = ctx.sidebarRight?.mounted?.getSnapshot()
-
     return ce('div', { className: 'dsha-ask-card', 'data-testid': `dsha-ask-card-${dispatchId ?? (toId || 'pending')}`, 'data-status': status },
-      ce('div', { className: 'dsha-matter-hd' },
-        ce('span', { className: 'dsha-seat-dot', style: { background: seat?.color || 'var(--dsha-accent)' } }, seat?.badge || '专'),
-        ce('strong', { className: 'dsha-matter-title' }, `${seat?.displayName ?? toId} · ${title}`),
-        ce('span', { className: 'dsha-cab-tag' }, tierBadge(dispatch?.toPreset ?? seat?.preset)),
-        ce('span', { className: `dsha-cab-tag ${statusCls}` }, statusTxt)),
+      ce('div', { className: 'dsha-matter-hd' }, ce('span', { className: 'dsha-seat-dot', style: { background: seat?.color || 'var(--dsha-accent)' } }, seat?.badge || '专'), ce('strong', { className: 'dsha-matter-title' }, `${seat?.displayName ?? toId} · ${title}`), ce('span', { className: 'dsha-cab-tag' }, tierBadge(dispatch?.toPreset ?? seat?.preset)), ce('span', { className: `dsha-cab-tag ${statusCls}` }, tr(statusZh, statusEn, lang))),
       dispatch?.replyPreview ? ce('div', { className: 'dsha-matter-sum' }, dispatch.replyPreview) : null,
-      dispatch && (dispatch.toSessionId || (dispatch.deliverableDir && activeSid))
-        ? ce('div', { className: 'dsha-matter-act' },
-            dispatch.toSessionId ? ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => openSpecialistTarget(ctx, dispatch) }, dispatch.executionMode === 'subagent' ? tr('右栏透视专席', 'Inspect in right pane', lang) : tr('查看专席', 'Open seat', lang)) : null,
-            dispatch.deliverableDir && activeSid ? ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => openDeliverableInReader(ctx, activeSid, { dir: dispatch.deliverableDir!, title: dispatch.title, authorLabel: dispatch.toDisplayName }) }, tr('右栏溯源阅读', 'Open in reader', lang)) : null)
-        : null)
+      dispatch && (dispatch.toSessionId || (dispatch.deliverableDir && activeSid)) ? ce('div', { className: 'dsha-matter-act' },
+        dispatch.toSessionId ? ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => openSpecialistTarget(ctx, dispatch) }, dispatch.executionMode === 'subagent' ? tr('右栏透视专席', 'Inspect in right pane', lang) : tr('查看专席', 'Open seat', lang)) : null,
+        dispatch.deliverableDir && activeSid ? ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => openDeliverableInReader(ctx, activeSid, { dir: dispatch.deliverableDir!, title: dispatch.title, authorLabel: dispatch.toDisplayName }) }, tr('右栏溯源阅读', 'Open in reader', lang)) : null) : null)
   }
 }
 

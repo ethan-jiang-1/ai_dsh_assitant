@@ -1,7 +1,7 @@
 /** Native DSH `sidebar.panellist` order 4: Routines panel (Switch toggles, native Schedule bridge, 1-click run + Toast). */
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, useCabinetState } from './api'
-import { navBadgeIcon, openSessionAndClose, readableSessionRef, registerNavPanel, tierBadge } from './chrome/cards'
+import { navBadgeIcon, openSchedulesPanel, openSessionAndClose, readableSessionRef, registerNavPanel, svgBox, tierBadge } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { NButton, NIcon, NSwitch, NTag, showCabinetToast } from './chrome/primitives'
@@ -9,20 +9,13 @@ import { createElement as ce, reactSurface } from './chrome/runtime'
 
 export const CABINET_ROUTINES_PANEL_ID = 'cabinet-routines'
 
-function RoutinesIcon({ size = 16 }: { readonly size?: number }): ReturnType<typeof ce> {
-  return ce('svg', { width: size, height: size, viewBox: '0 0 20 20', fill: 'none', 'aria-hidden': true },
-    ce('circle', { cx: 10, cy: 10, r: 6.8, stroke: 'currentColor', strokeWidth: 1.4 }),
-    ce('path', { d: 'M10 6.2v4.1l2.7 1.6', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' }))
-}
+const RoutinesIcon = ({ size = 16 }: { readonly size?: number }) => svgBox(size, '0 0 20 20', {}, ce('circle', { cx: 10, cy: 10, r: 6.8, stroke: 'currentColor', strokeWidth: 1.4 }), ce('path', { d: 'M10 6.2v4.1l2.7 1.6', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' }))
 
 export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStore): () => ReturnType<typeof ce> {
   return function CabinetRoutinesPanel() {
-    const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store)
-    const [busyId, setBusyId] = useState<string | undefined>()
+    const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store), [busyId, setBusyId] = useState<string | undefined>()
     useEffect(() => { void store.refresh(true) }, [])
-
-    const primary = findPrimarySeat(state), routines = state.routines ?? []
-    const openNativeSchedules = (): void => { try { ctx.layout?.selectPanel('schedules') } catch { /* optional */ } }
+    const primary = findPrimarySeat(state), routines = state.routines ?? [], openNativeSchedules = () => openSchedulesPanel(ctx)
     const onToggle = (id: string, next: boolean): void => {
       if (busyId !== undefined) return
       setBusyId(id)

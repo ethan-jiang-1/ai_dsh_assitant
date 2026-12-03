@@ -2,7 +2,7 @@
 import type { MemoryConflict } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, useCabinetState } from './api'
-import { appendMemoryLine, flattenSchedules, loadFilesMap, matchMemoryProposal, navBadgeIcon, openSessionAndClose, overdueCommitments, parseCommitmentRows, parseMemoryItems, readableSessionRef, registerNavPanel, renderConflictDiffCard, renderDeliverableCard, renderInlineBold, renderProposalsCard, updateMemoryLine } from './chrome/cards'
+import { appendMemoryLine, flattenSchedules, loadFilesMap, matchMemoryProposal, navBadgeIcon, openSchedulesPanel, openSessionAndClose, overdueCommitments, parseCommitmentRows, parseMemoryItems, readableSessionRef, registerNavPanel, renderConflictDiffCard, renderDeliverableCard, renderInlineBold, renderProposalsCard, svgBox, updateMemoryLine } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { NButton, NFileIcon, NIcon, NInlineEditor, NInput, NRiskConfirm, NTag, showCabinetToast } from './chrome/primitives'
@@ -13,8 +13,12 @@ export const CABINET_MEMORY_PANEL_ID = 'cabinet-memory-hub'
 const HUB_KEYS = ['USER.md', 'shared/MEMORY.md', 'shared/commitments.md'] as const
 type HubTab = 'all' | 'memory' | 'commitments' | 'deliverables'
 
+const ORIGIN_LABEL: Readonly<Record<string, readonly [zh: string, en: string]>> = {
+  'user-explicit': ['你的原话', 'Your verbatim words'],
+  reflection: ['后台归纳', 'Background reflection'],
+}
 function MemoryHubIcon({ size = 16 }: { readonly size?: number }): ReturnType<typeof ce> {
-  return ce('svg', { width: size, height: size, viewBox: '0 0 20 20', fill: 'none', 'aria-hidden': true }, ce('rect', { x: 3.5, y: 3, width: 13, height: 14, rx: 2.5, stroke: 'currentColor', strokeWidth: 1.4 }), ce('path', { d: 'M6.8 7.4h6.4M6.8 10.6h6.4M6.8 13.8h4', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' }))
+  return svgBox(size, '0 0 20 20', {}, ce('rect', { x: 3.5, y: 3, width: 13, height: 14, rx: 2.5, stroke: 'currentColor', strokeWidth: 1.4 }), ce('path', { d: 'M6.8 7.4h6.4M6.8 10.6h6.4M6.8 13.8h4', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' }))
 }
 
 export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientStore): () => ReturnType<typeof ce> {
@@ -60,8 +64,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const primary = findPrimarySeat(state), arrivals = state.inboxArrivals ?? [], schedules = flattenSchedules(state)
     const history = state.memoryProposalHistory ?? []
     const pendingConflicts = state.conflicts.filter(c => c.status === 'pending'), pendingProposals = (state.memoryProposals ?? []).filter(p => p.status === 'pending')
-    const q = query.trim().toLowerCase(), matchText = (t: string): boolean => q === '' || t.toLowerCase().includes(q)
-    const openNativeSchedules = (): void => { try { ctx.layout?.selectPanel('schedules') } catch { /* optional */ } }
+    const q = query.trim().toLowerCase(), matchText = (t: string): boolean => q === '' || t.toLowerCase().includes(q), openNativeSchedules = () => openSchedulesPanel(ctx)
 
     const renderMemoryCard = (testId: string, title: string, key: 'USER.md' | 'shared/MEMORY.md', emptyHint: string) => {
       const items = parseMemoryItems(files[key]).filter(it => matchText(it.text)), isEditing = editingKey === key
@@ -82,47 +85,27 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               ? ce('div', { className: 'dsha-view-muted' }, q !== '' ? tr('无匹配条目。', 'No matching items.', lang) : emptyHint)
               : ce('ul', { className: 'dsha-mem-list' }, ...items.map(item => {
                 const isInline = inlineEdit?.key === key && inlineEdit.lineIndex === item.lineIndex
-                // BUG-112: every line answers「它凭什么记这个」with its provenance, and carries
-                // 对 / 改 / 别记 / 为什么记这个 without leaving the panel.
-                const proposal = matchMemoryProposal(history, item.text)
-                const provKey = `${key}:${String(item.lineIndex)}`
-                const expanded = expandedProv.includes(provKey)
-                const originLabel = proposal === undefined
-                  ? tr('来源未记录', 'Provenance unknown', lang)
-                  : proposal.origin === 'user-explicit'
-                    ? tr('你的原话', 'Your verbatim words', lang)
-                    : proposal.origin === 'reflection'
-                      ? tr('后台归纳', 'Background reflection', lang)
-                      : tr('主理人引申', 'Assistant synthesis', lang)
+                // BUG-112: every line answers「它凭什么记这个」with its provenance, and carries 对/改/别记/为什么记这个 in place.
+                const proposal = matchMemoryProposal(history, item.text), provKey = `${key}:${String(item.lineIndex)}`, expanded = expandedProv.includes(provKey)
+                const origPair = proposal === undefined ? ['来源未记录', 'Provenance unknown'] as const : (ORIGIN_LABEL[proposal.origin] ?? ['主理人引申', 'Assistant synthesis'] as const)
+                const metaTags = [proposal?.scope !== undefined ? tr(`作用域 ${proposal.scope}`, `Scope ${proposal.scope}`, lang) : undefined, proposal?.confidence !== undefined ? tr(`置信 ${String(Math.round(proposal.confidence * 100))}%`, `Confidence ${String(Math.round(proposal.confidence * 100))}%`, lang) : undefined, proposal?.reviewTrigger !== undefined ? tr(`复审 ${proposal.reviewTrigger}`, `Review ${proposal.reviewTrigger}`, lang) : undefined].filter((t): t is string => t !== undefined)
                 return ce('li', { key: String(item.lineIndex), className: 'dsha-mem-item', style: { flexDirection: 'column', alignItems: 'stretch', gap: '4px' } },
                   ce('div', { className: 'dsha-cab-row', style: { gap: '8px', alignItems: 'flex-start' } },
                     isInline ? ce('div', { style: { flex: 1, minWidth: 0 } }, NInlineEditor({ value: inlineEdit.value, label: title, onChange: v => setInlineEdit({ ...inlineEdit, value: v }), onSave: saveInlineLine, onCancel: () => setInlineEdit(undefined) })) : ce('span', { style: { flex: 1, minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' } }, ...renderInlineBold(item.text)),
                     !isInline ? ce('span', { className: 'dsha-mem-pencil' }, NButton({ variant: 'ghost', size: 'sm', 'aria-label': tr('行内编辑', 'Edit item', lang), title: tr('点击原地修改', 'Edit inline', lang), onClick: () => setInlineEdit({ key, lineIndex: item.lineIndex, value: item.text }), children: NIcon('Edit', 13) })) : null),
                   ce('div', { className: 'dsha-mem-prov', 'data-testid': `${testId}-prov-${String(item.lineIndex)}` },
-                    NTag({ tone: proposal === undefined ? 'quiet' : proposal.origin === 'user-explicit' ? 'success' : 'warning', children: originLabel }),
-                    proposal?.scope !== undefined ? NTag({ tone: 'quiet', children: tr(`作用域 ${proposal.scope}`, `Scope ${proposal.scope}`, lang) }) : null,
-                    proposal?.confidence !== undefined ? NTag({ tone: 'quiet', children: tr(`置信 ${String(Math.round(proposal.confidence * 100))}%`, `Confidence ${String(Math.round(proposal.confidence * 100))}%`, lang) }) : null,
-                    proposal?.reviewTrigger !== undefined ? NTag({ tone: 'quiet', children: tr(`复审 ${proposal.reviewTrigger}`, `Review ${proposal.reviewTrigger}`, lang) }) : null,
-                    proposal !== undefined ? ce('span', { className: 'dsha-view-muted' }, tr(`来源会话 ${readableSessionRef(state, proposal.sessionId)}`, `From ${readableSessionRef(state, proposal.sessionId)}`, lang)) : ce('span', { className: 'dsha-view-muted' }, tr('（手动编辑或内建模板）', '(manual edit or built-in)', lang)),
+                    NTag({ tone: proposal === undefined ? 'quiet' : proposal.origin === 'user-explicit' ? 'success' : 'warning', children: tr(origPair[0], origPair[1], lang) }),
+                    ...metaTags.map(t => NTag({ tone: 'quiet', children: t })),
+                    ce('span', { className: 'dsha-view-muted' }, proposal !== undefined ? tr(`来源会话 ${readableSessionRef(state, proposal.sessionId)}`, `From ${readableSessionRef(state, proposal.sessionId)}`, lang) : tr('（手动编辑或内建模板）', '(manual edit or built-in)', lang)),
                     ce('span', { className: 'dsha-mem-act', style: { marginLeft: 'auto' } },
-                      proposal !== undefined && proposal.status === 'pending'
-                        ? NButton({ variant: 'primary', size: 'sm', disabled: busy, 'data-testid': `${testId}-accept-${String(item.lineIndex)}`, onClick: () => run(store.resolveMemoryProposal(proposal.id, 'confirm'), tr('已确认记住', 'Confirmed', lang)), children: tr('对', 'Accept', lang) })
-                        : null,
+                      proposal?.status === 'pending' ? NButton({ variant: 'primary', size: 'sm', disabled: busy, 'data-testid': `${testId}-accept-${String(item.lineIndex)}`, onClick: () => run(store.resolveMemoryProposal(proposal.id, 'confirm'), tr('已确认记住', 'Confirmed', lang)), children: tr('对', 'Accept', lang) }) : null,
                       NButton({ variant: 'ghost', size: 'sm', disabled: busy || isInline, 'data-testid': `${testId}-edit-${String(item.lineIndex)}`, onClick: () => setInlineEdit({ key, lineIndex: item.lineIndex, value: item.text }), children: tr('改', 'Edit', lang) }),
-                      proposal !== undefined && proposal.status === 'applied'
-                        ? NButton({ variant: 'ghost', size: 'sm', disabled: busy, 'data-testid': `${testId}-forget-${String(item.lineIndex)}`, onClick: () => run(store.resolveMemoryProposal(proposal.id, 'revert'), tr('已剔除这条记忆', 'Forgotten', lang)), children: tr('别记', 'Forget', lang) })
-                        : null,
-                      proposal !== undefined
-                        ? NButton({ variant: 'ghost', size: 'sm', 'aria-expanded': expanded, 'data-testid': `${testId}-why-${String(item.lineIndex)}`, onClick: () => setExpandedProv(prev => (expanded ? prev.filter(k => k !== provKey) : [...prev, provKey])), children: tr('为什么记这个', 'Why this?', lang) })
-                        : null,
-                      expanded && proposal !== undefined && ctx.uiWorkspace !== undefined
-                        ? NButton({ variant: 'ghost', size: 'sm', 'data-testid': `${testId}-jump-${String(item.lineIndex)}`, onClick: () => openSessionAndClose(ctx, proposal.sessionId), children: tr('跳回源会话', 'Open source chat', lang) })
-                        : null)),
-                  expanded && proposal !== undefined
-                    ? ce('div', { className: 'dsha-view-muted', 'data-testid': `${testId}-prov-detail-${String(item.lineIndex)}` },
-                      proposal.sourceQuote !== undefined ? tr(`原话：「${proposal.sourceQuote}」`, `Verbatim: "${proposal.sourceQuote}"`, lang) : tr('没有逐字原话：这条是主理人的综合判断。', 'No verbatim quote: this line is assistant synthesis.', lang),
-                      proposal.synthesis !== undefined ? tr(` · 引申：${proposal.synthesis}`, ` · Inferred: ${proposal.synthesis}`, lang) : null)
-                    : null)
+                      proposal?.status === 'applied' ? NButton({ variant: 'ghost', size: 'sm', disabled: busy, 'data-testid': `${testId}-forget-${String(item.lineIndex)}`, onClick: () => run(store.resolveMemoryProposal(proposal.id, 'revert'), tr('已剔除这条记忆', 'Forgotten', lang)), children: tr('别记', 'Forget', lang) }) : null,
+                      proposal !== undefined ? NButton({ variant: 'ghost', size: 'sm', 'aria-expanded': expanded, 'data-testid': `${testId}-why-${String(item.lineIndex)}`, onClick: () => setExpandedProv(prev => (expanded ? prev.filter(k => k !== provKey) : [...prev, provKey])), children: tr('为什么记这个', 'Why this?', lang) }) : null,
+                      expanded && proposal !== undefined && ctx.uiWorkspace !== undefined ? NButton({ variant: 'ghost', size: 'sm', 'data-testid': `${testId}-jump-${String(item.lineIndex)}`, onClick: () => openSessionAndClose(ctx, proposal.sessionId), children: tr('跳回源会话', 'Open source chat', lang) }) : null)),
+                  expanded && proposal !== undefined ? ce('div', { className: 'dsha-view-muted', 'data-testid': `${testId}-prov-detail-${String(item.lineIndex)}` },
+                    proposal.sourceQuote !== undefined ? tr(`原话：「${proposal.sourceQuote}」`, `Verbatim: "${proposal.sourceQuote}"`, lang) : tr('没有逐字原话：这条是主理人的综合判断。', 'No verbatim quote: this line is assistant synthesis.', lang),
+                    proposal.synthesis !== undefined ? tr(` · 引申：${proposal.synthesis}`, ` · Inferred: ${proposal.synthesis}`, lang) : null) : null)
               }))))
     }
 
