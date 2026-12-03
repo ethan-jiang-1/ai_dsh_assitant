@@ -1,0 +1,197 @@
+/**
+ * Unit and sandbox execution tests for `tools/maintenance/install-hooks.mjs`.
+ */
+import { execFileSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  MANAGED_HOOK_MARKER,
+  checkPrePushHook,
+  classifyChangedSurfaces,
+  installPrePushHook,
+  resolveHooksDir,
+  uninstallPrePushHook,
+} from '../../tools/maintenance/install-hooks.mjs'
+
+const REPO_ROOT = resolve(import.meta.dirname, '..', '..')
+const tempDirs = []
+
+function makeTempDir(prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop(), { recursive: true, force: true })
+  }
+})
+
+describe('classifyChangedSurfaces', () => {
+  it('detects packaging, client/CDP, presets/eval, and gates/verify high-blast surfaces', () => {
+    const advice = classifyChangedSurfaces([
+      'packages/dsh-smart-assistant/src/client/index.ts',
+      'tools/release/bootstrap.mjs',
+      'packages/dsh-smart-assistant/presets/assistant/skills/handoff/SKILL.md',
+      'checks/gates/build-freshness.mjs',
+      'docs/README.md',
+    ])
+    const commands = advice.map(item => item.command)
+    expect(commands).toContain('pnpm pack-parity && pnpm release-smoke')
+    expect(commands).toContain('pnpm cdp:journeys')
+    expect(commands).toContain('pnpm eval -- --mode replay')
+    expect(commands).toContain('pnpm probe:gates')
+  })
+
+  it('returns no supplemental advice for routine docs-only changes', () => {
+    expect(classifyChangedSurfaces(['docs/policy.md', '_backlog/issues/README.md'])).toEqual([])
+  })
+})
+
+describe('install-hooks lifecycle & foreign-hook protection', () => {
+  it('installs, inspects, refuses foreign overwrite without --force, and cleanly uninstalls', () => {
+    const fakeRoot = makeTempDir('hooks-repo-')
+    mkdirSync(join(fakeRoot, '.git', 'hooks'), { recursive: true })
+
+    expect(checkPrePushHook({ root: fakeRoot }).status).toBe('absent')
+
+    const first = installPrePushHook({ root: fakeRoot })
+    expect(first.status).toBe('installed')
+    expect(first.overwritten).toBe(false)
+    expect(checkPrePushHook({ root: fakeRoot })).toMatchObject({
+      status: 'installed',
+      executable: true,
+    })
+
+    const second = installPrePushHook({ root: fakeRoot })
+    expect(second.status).toBe('installed')
+    expect(second.overwritten).toBe(true)
+
+    const removed = uninstallPrePushHook({ root: fakeRoot })
+    expect(removed.status).toBe('removed')
+    expect(checkPrePushHook({ root: fakeRoot }).status).toBe('absent')
+    expect(uninstallPrePushHook({ root: fakeRoot }).status).toBe('absent')
+
+    // Foreign hook protection
+    const hookPath = join(fakeRoot, '.git', 'hooks', 'pre-push')
+    writeFileSync(hookPath, '#!/usr/bin/env sh\necho custom hook\n', { mode: 0o755 })
+    expect(checkPrePushHook({ root: fakeRoot }).status).toBe('unmanaged')
+    expect(installPrePushHook({ root: fakeRoot }).status).toBe('refused-unmanaged')
+    expect(uninstallPrePushHook({ root: fakeRoot }).status).toBe('refused-unmanaged')
+    expect(readFileSync(hookPath, 'utf8')).toContain('custom hook')
+
+    // Explicit --force overrides cleanly
+    expect(installPrePushHook({ root: fakeRoot, force: true }).status).toBe('installed')
+    expect(readFileSync(hookPath, 'utf8')).toContain(MANAGED_HOOK_MARKER)
+    expect(uninstallPrePushHook({ root: fakeRoot, force: true }).status).toBe('removed')
+  })
+
+  it('resolves worktree gitdir file hooks paths', () => {
+    const worktreeRoot = makeTempDir('hooks-wt-')
+    const realGitDir = makeTempDir('hooks-gitdir-')
+    writeFileSync(join(worktreeRoot, '.git'), `gitdir: ${realGitDir}\n`)
+    expect(resolveHooksDir({ root: worktreeRoot })).toBe(join(realGitDir, 'hooks'))
+    const res = installPrePushHook({ root: worktreeRoot })
+    expect(res.path).toBe(join(realGitDir, 'hooks', 'pre-push'))
+    expect(existsSync(res.path)).toBe(true)
+  })
+
+  it('defaults to the live repository root without throwing when options are omitted', () => {
+    const status = checkPrePushHook()
+    expect(['installed', 'absent', 'unmanaged', 'not-executable']).toContain(status.status)
+    expect(status.path.endsWith('/hooks/pre-push')).toBe(true)
+  })
+})
+
+describe('rendered pre-push hook execution', () => {
+  function setupSandboxHook(binScripts) {
+    const fakeRepo = makeTempDir('hooks-exec-repo-')
+    const fakeBin = makeTempDir('hooks-exec-bin-')
+    mkdirSync(join(fakeRepo, '.git', 'hooks'), { recursive: true })
+    symlinkSync(join(REPO_ROOT, 'tools'), join(fakeRepo, 'tools'))
+    const logFile = join(fakeRepo, 'pnpm-calls.log')
+
+    for (const [name, content] of Object.entries(binScripts)) {
+      const target = join(fakeBin, name)
+      writeFileSync(target, content, { mode: 0o755 })
+      chmodSync(target, 0o755)
+    }
+
+    const { path: hookPath } = installPrePushHook({ root: fakeRepo })
+    const env = {
+      ...process.env,
+      PATH: `${fakeBin}:${process.env.PATH ?? ''}`,
+      FAKE_REPO_ROOT: fakeRepo,
+      PNPM_LOG: logFile,
+    }
+    return { fakeRepo, hookPath, logFile, env }
+  }
+
+  it('fails closed when pnpm verify:fast fails, supports skip flag, and runs strict extra checks', () => {
+    const pnpmStub = `#!/usr/bin/env sh
+echo "$*" >> "$PNPM_LOG"
+if [ "\${FAIL_VERIFY:-0}" = "1" ] && [ "$1" = "verify:fast" ]; then
+  echo "simulated gate failure" >&2
+  exit 1
+fi
+exit 0
+`
+    const gitStub = `#!/usr/bin/env sh
+if [ "$1" = "rev-parse" ] && [ "$2" = "--show-toplevel" ]; then
+  echo "$FAKE_REPO_ROOT"
+  exit 0
+fi
+if [ "$1" = "diff" ] && [ "$2" = "--name-only" ]; then
+  echo "packages/dsh-smart-assistant/src/client/panel.ts"
+  exit 0
+fi
+exit 0
+`
+    const { hookPath, logFile, env } = setupSandboxHook({ pnpm: pnpmStub, git: gitStub })
+    const pushStdin = 'refs/heads/main aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa refs/heads/main bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n'
+
+    // 1. Fails when verify:fast fails
+    expect(() =>
+      execFileSync('sh', [hookPath], {
+        input: pushStdin,
+        env: { ...env, FAIL_VERIFY: '1' },
+        encoding: 'utf8',
+      }),
+    ).toThrow()
+
+    // 2. Advisory mode runs baseline + prints recommendation without executing cdp:journeys
+    writeFileSync(logFile, '')
+    const advisoryOut = execFileSync('sh', [hookPath], {
+      input: pushStdin,
+      env,
+      encoding: 'utf8',
+    })
+    expect(advisoryOut).toContain('pnpm cdp:journeys')
+    const callsAdvisory = readFileSync(logFile, 'utf8')
+    expect(callsAdvisory).toContain('typecheck')
+    expect(callsAdvisory).toContain('verify:fast')
+    expect(callsAdvisory).not.toContain('cdp:journeys')
+
+    // 3. Strict mode executes supplemental check too
+    writeFileSync(logFile, '')
+    execFileSync('sh', [hookPath], {
+      input: pushStdin,
+      env: { ...env, CABINET_HOOK_STRICT: '1' },
+      encoding: 'utf8',
+    })
+    expect(readFileSync(logFile, 'utf8')).toContain('cdp:journeys')
+
+    // 4. Bypass flag skips cleanly
+    writeFileSync(logFile, '')
+    const skipOut = execFileSync('sh', [hookPath], {
+      input: pushStdin,
+      env: { ...env, CABINET_SKIP_PRE_PUSH_HOOK: '1' },
+      encoding: 'utf8',
+    })
+    expect(skipOut).toContain('CABINET_SKIP_PRE_PUSH_HOOK=1')
+    expect(readFileSync(logFile, 'utf8')).toBe('')
+  })
+})

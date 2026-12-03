@@ -77,6 +77,7 @@ function listRelative(directory, base = directory) {
  * @returns {Array<{ lifecycle: string, cls: string, rel: string, date: string }>}
  */
 function walkLifecycle(notesRoot, lifecycle, errors) {
+  /** @type {Array<{ lifecycle: string, cls: string, rel: string, date: string }>} */
   const notes = []
   const root = join(notesRoot, lifecycle)
   if (!existsSync(root)) return notes
@@ -161,14 +162,16 @@ export function noteTreeProblems({ notesRoot }) {
  * @returns {string[]}
  */
 export function noteFormatProblems({ notesRoot }) {
+  /** @type {string[]} */
   const errors = []
   for (const lifecycle of NOTE_LIFECYCLES) {
     for (const note of walkLifecycle(notesRoot, lifecycle, [])) {
+      /** @param {string} message */
       const fail = (message) => errors.push(`notes/${note.rel}: ${message}`)
       const lines = readFileSync(join(notesRoot, note.rel), 'utf8').split('\n')
       if (!NOTE_HEADER.test(lines[0] ?? '')) fail('line 1 must be `# Agent Note: <title>`')
       if (lines[1] !== '') fail('line 2 must be blank')
-      const status = NOTE_STATUS[note.lifecycle]
+      const status = NOTE_STATUS[/** @type {keyof typeof NOTE_STATUS} */ (note.lifecycle)]
       if (status !== undefined && !status.test(lines[2] ?? '')) {
         fail(`line 3 must match the ${note.lifecycle} status grammar (${String(status)})`)
       }
@@ -188,7 +191,7 @@ export function noteFormatProblems({ notesRoot }) {
 
       const h2s = prose.filter(line => line.startsWith('## ')).map(line => line.trimEnd())
       if (h2s[0] !== '## Problem') fail(`the first section must be \`## Problem\` (got ${JSON.stringify(h2s[0] ?? '<none>')})`)
-      for (const required of REQUIRED_SECTIONS[note.lifecycle] ?? []) {
+      for (const required of REQUIRED_SECTIONS[/** @type {keyof typeof REQUIRED_SECTIONS} */ (note.lifecycle)] ?? []) {
         if (!h2s.includes(required)) fail(`missing the required \`${required}\` section`)
       }
       if (note.lifecycle === 'implemented') {
@@ -248,11 +251,14 @@ function offLimitLayer(path) {
  * @returns {string[]}
  */
 export function noteBodyProblems({ notesRoot, repoRoot }) {
+  /** @type {string[]} */
   const errors = []
   const packageRoots = ['dsh-smart-assistant', 'cabinet-core'].map(name => join(repoRoot, 'packages', name))
+  /** @param {string} cited */
   const resolves = (cited) => [join(repoRoot, cited), ...packageRoots.map(root => join(root, cited))].some(existsSync)
 
   for (const note of walkLifecycle(notesRoot, 'implemented', [])) {
+    /** @param {string} message */
     const fail = (message) => errors.push(`notes/${note.rel}: ${message}`)
     const noteDir = join(notesRoot, note.rel, '..')
     let inFence = false
@@ -380,6 +386,7 @@ export function noteArchiveExtensionProblems(sealed, artifacts) {
  * @returns {string[]}
  */
 export function noteArchiveArtifactProblems({ notesRoot }) {
+  /** @type {string[]} */
   const errors = []
   const archiveRoot = join(notesRoot, ARCHIVE)
   if (!existsSync(archiveRoot)) return errors
@@ -447,7 +454,8 @@ export function noteArchiveProblems({ notesRoot }) {
   try {
     manifest = parseNoteArchiveManifest(readFileSync(manifestPath, 'utf8'))
   } catch (error) {
-    errors.push(`notes/${ARCHIVE}/manifest.json: ${error.message}`)
+    const msg = error instanceof Error ? error.message : String(error)
+    errors.push(`notes/${ARCHIVE}/manifest.json: ${msg}`)
     return errors
   }
   errors.push(...noteArchiveExtensionProblems(manifest.files, artifacts))

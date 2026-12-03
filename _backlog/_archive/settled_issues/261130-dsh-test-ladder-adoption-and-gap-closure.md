@@ -5,6 +5,8 @@ opened: 2026-11-30
 
 # 收口卡：DSH 插件测试五级台阶内化与测试策略缺口收口
 
+> **2026-12-03 历史补注（后继卡接管清零）**：本卡当时标为 `待推进` 的 `TL-S6`（清理 `FakeAgent` 与 `ctx.provide` 假对象）已由 [261203-12-dim-health-remediation-and-anti-drift-guardrails.md](261203-12-dim-health-remediation-and-anti-drift-guardrails.md) 全量清零并用门禁 2 机械封堵；`## 仍未取` 中的 `Git hooks（pre-push typecheck）` 已由 [261203-anti-drift-discipline-and-proactive-guardrails.md](261203-anti-drift-discipline-and-proactive-guardrails.md) 交付 `pnpm install-hooks` 与收紧脚本类型检查结清。
+
 > 立卡：2026-11-30 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：implemented（[2026-11-30-dsh-test-ladder-adoption.md](../../../notes/implemented/testing/2026-11-30-dsh-test-ladder-adoption.md)） ｜ 审查：agent（PASS，`pnpm typecheck` / `pnpm test` 161 / `pnpm verify` 17/17 全绿，`vendor/dsh` 零改动；四条负控逐一见过红；`cdp:journeys` 既存红如实记 BUG-094 并把 CI 接成观察性 gate；`live` lane 无 Key 自跳记 SKIP） ｜ 可关闭：是 ｜ 结案：2026-11-30
 
 **授权来源：** 2026-11-30 本轮用户点名——「弥补 gap，同时内化 DSH 原生测试思想；整个过程静默、自主推动、遇到困难自我克服；至少出现一张 issue，沿本仓流程推动落地」。授权范围 = 本卡 `## 验收标准` 全部切片。

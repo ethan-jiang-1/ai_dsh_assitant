@@ -181,6 +181,7 @@ const BUG_ID_RE = /^BUG-(\d+)-/
  * @returns {string[]}
  */
 function bugCardProblems(backlogRoot) {
+  /** @type {string[]} */
   const problems = []
   const bugsDir = join(backlogRoot, 'bugs')
   const indexFile = join(bugsDir, 'README.md')
@@ -233,8 +234,13 @@ const SKILL_NAME = /^[a-z0-9][a-z0-9-]*$/
  * @returns {string[]}
  */
 export function skillsHomeProblems({ curatedSkillsDir, devSkillsDir }) {
+  /** @type {string[]} */
   const problems = []
 
+  /**
+   * @param {string} root
+   * @param {boolean} requireEnglish
+   */
   const checkSkillHome = (root, requireEnglish) => {
     if (!existsSync(root)) return
     for (const entry of readdirSync(root, { withFileTypes: true })) {

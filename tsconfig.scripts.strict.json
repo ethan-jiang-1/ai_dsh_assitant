@@ -1,0 +1,20 @@
+{
+  "extends": "./tsconfig.scripts.json",
+  "compilerOptions": {
+    "strict": true,
+    "noImplicitAny": true
+  },
+  "include": [
+    "probes/cdp/frozen-journeys-core.mjs",
+    "probes/cdp/webui-frozen-journeys.mjs",
+    "probes/cdp/ux-walk-dirty-seed.mjs",
+    "tools/maintenance/install-hooks.mjs",
+    "tools/maintenance/sync-bookkeeping.mjs",
+    "checks/gates/resolution.mjs",
+    "checks/gates/safety-isolation.mjs",
+    "checks/gates/commit-safety.mjs",
+    "checks/gates/self-containment.mjs",
+    "checks/gates/composition.mjs",
+    "checks/verify/verify-checks.mjs"
+  ]
+}

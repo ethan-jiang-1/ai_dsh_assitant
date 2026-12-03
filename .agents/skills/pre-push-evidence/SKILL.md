@@ -70,8 +70,21 @@ harness commands. This skill selects this repo's commands.
   served instance through its authenticated cookie (boot graph, bundle registration, Remote
   namespaces); it must not be pointed at a different instance or an unrelated DSH home.
 
+## Change-surface supplemental gates (beyond `pnpm check`)
+
+`pnpm check` (`typecheck` → `test` → `verify`) is the universal floor, NOT the ceiling for packaging, browser, or script surfaces:
+
+| If your diff touches… | Mandatory extra verification before commit/push |
+|---|---|
+| `packages/dsh-smart-assistant/package.json`, `bootstrap.mjs`, `cordis.patch.yml`, `README.md` | `pnpm pack-parity && pnpm release-smoke && pnpm bootstrap-guards-smoke` |
+| `packages/dsh-smart-assistant/src/client/`, `probes/cdp/` | `pnpm cdp:journeys` (plus `pnpm start` when inspecting visuals) |
+| `checks/`, `tools/`, `tsconfig*.json` | `tsc -p tsconfig.scripts.json --noEmit && pnpm probe:gates` |
+| Any multi-file / remediation goal (`>= 3` files) | Confirm an active `_backlog/` card tracks every slice before closing (`pnpm verify`) |
+
+Optional local safety net: `pnpm install-hooks -- --install` wires `.git/hooks/pre-push` to run `pnpm typecheck && pnpm verify:fast` and flag any high-blast-radius change surfaces above automatically (`CABINET_HOOK_STRICT=1` enforces them cleanly).
+
 ## Finish line
 
 `pnpm check` (`typecheck` → `test` → `verify`) is the floor for every slice. Add the extra live
-rows from [docs/testing.md](../../../docs/testing.md) that actually catch *this* regression
-(`pnpm start` / `pnpm shots` / `pnpm release-smoke` / `pnpm export-dist`), and stop there.
+rows from [docs/testing.md](../../../docs/testing.md) and the table above that actually catch *this*
+regression, and stop there.

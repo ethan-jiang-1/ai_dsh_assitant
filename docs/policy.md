@@ -11,8 +11,8 @@
 | 03 | 架构边界 | 严禁禁用原生 `ui-sidebar` | `checks/gates/architecture-boundary.mjs` |
 | 04 | 架构边界 | 三档能力预设物理隔离（禁全局 `tool-working-directory`、`external` 无 Shell/跨库检索、`sealed` 无外网/Shell、`tool-subagent` 禁选外部预设） | `checks/gates/architecture-boundary.mjs` |
 | 05 | 宿主构建 | `vendor/dsh` 只读洁净（禁任何修改与未跟踪文件）与钉位校验 + semver 发布 Tag 一致性（`pnpm verify:fast` 必跑，豁免 `archive/*`；打发布 tag 后自动激活校核） | `checks/gates/vendor-release.mjs` |
-| 06 | 宿主构建 | `@deepseek-ai/*` peer 依赖、`cabinet-core` 不进 `dependencies`、`--noEmit` typecheck、`prepack` 产物防线、`tsconfig.base.json` 双向路径对齐、`tsconfig.tsx.json` 新鲜度与 `tsconfig.scripts.json` 零 `exclude` 盲区 | `checks/gates/vendor-release.mjs` · `checks/gates/resolution.mjs` |
-| 07 | 宿主构建 | 双端 `tsdown` scratch 字节新鲜度校验（缺失 `lib/` 必红，Node + Browser）、浏览器 classic-script 安全与客户端 `<= 3,000` 行预算及入口注释一致校验（`Gate 7b`） | `checks/gates/build-freshness.mjs` |
+| 06 | 宿主构建 | `@deepseek-ai/*` peer 依赖、`cabinet-core` 不进 `dependencies`、`--noEmit` typecheck（含 `tsconfig.scripts.json` 与 `tsconfig.scripts.strict.json`）、`prepack` 产物防线、`tsconfig.base.json` 双向路径对齐、`tsconfig.tsx.json` 新鲜度与 `tsconfig.scripts.json` 零 `exclude` 盲区 | `checks/gates/vendor-release.mjs` · `checks/gates/resolution.mjs` |
+| 07 | 宿主构建 | 双端 `tsdown` scratch 字节新鲜度校验（缺失 `lib/` 必红，Node + Browser）、浏览器 classic-script 安全与客户端 `<= 3,000` 行预算及入口注释一致校验（`Gate 7b`，达 90% 即 `2,700` 行触发余量预警） | `checks/gates/build-freshness.mjs` |
 | 08 | 宿主构建 | YAML 组合解析、核心零非闭包实验包/目录选择器/`office-to-pdf`、override 台账与 `vendor/UPSTREAM.md` 双向一致、exports 目标无条件存在校验、Headless 禁用 `cabinet-roster` | `checks/gates/composition.mjs` |
 | 09 | 安全隔离 | 双 home 铁律：维护与探针脚本永不继承日用 `~/.dsh` | `checks/gates/safety-isolation.mjs` |
 | 10 | 安全隔离 | 临时文件只落 `runtime/tmp/` 且经 `tools/dev/tmp.mjs` 单一入口登记分配（禁裸 `/tmp/`、`os.tmpdir()` 与绕过 `tmp.mjs` 手拼路径） | `checks/gates/safety-isolation.mjs` |

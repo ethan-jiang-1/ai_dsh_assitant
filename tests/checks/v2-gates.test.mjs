@@ -19,6 +19,7 @@ import {
   dependencyPoseProblems,
   packageBuildFreshnessProblems,
   clientScriptSafetyProblems,
+  clientBudgetNotice,
   importResolutionProblems,
   runtimeTsconfigProblems,
   gateWiringProblems,
@@ -630,6 +631,16 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     writeFileSync(bundlePath, 'void 0;\n', 'utf8')
     const locCommentProblems = clientScriptSafetyProblems({ clientDir, bundlePath, maxClientLines: 3000 })
     expect(locCommentProblems.some(p => p.includes('declares 2500 LOC budget, but Gate 7b enforces 3000'))).toBe(true)
+
+    // 3b. Gate 7b 90% early-warning headroom check
+    const warnClientDir = join(root, 'src-warn', 'client')
+    mkdirSync(warnClientDir, { recursive: true })
+    writeFileSync(join(warnClientDir, 'index.ts'), `${'// line\n'.repeat(89)}`, 'utf8')
+    expect(clientBudgetNotice({ clientDir: warnClientDir, maxClientLines: 100 })).toBeNull()
+    writeFileSync(join(warnClientDir, 'index.ts'), `${'// line\n'.repeat(90)}`, 'utf8')
+    expect(clientBudgetNotice({ clientDir: warnClientDir, maxClientLines: 100 })).toContain('90/100 LOC')
+    writeFileSync(join(warnClientDir, 'index.ts'), `${'// line\n'.repeat(101)}`, 'utf8')
+    expect(clientBudgetNotice({ clientDir: warnClientDir, maxClientLines: 100 })).toBeNull()
 
     // 4. Gate 8: bidirectional override ledger & UPSTREAM count parity
     const pkgDir = join(root, 'pkg')

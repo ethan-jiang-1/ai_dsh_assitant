@@ -88,7 +88,12 @@ export function dshCrossVersionGuardrailProblems({ sources }) {
   return problems
 }
 
-/** True when `code` publishes `binding` as a named export (declaration or `export { … }` list). */
+/**
+ * True when `code` publishes `binding` as a named export (declaration or `export { … }` list).
+ * @param {string} code
+ * @param {string} binding
+ * @returns {boolean}
+ */
 function hasNamedExport(code, binding) {
   const declaration = new RegExp(`^export\\s+(?:const|let|var|(?:async\\s+)?function)\\s+${binding}\\b`, 'm')
   if (declaration.test(code)) return true
@@ -152,8 +157,13 @@ export function sidebarPreservationProblems({ yamlFiles }) {
   return problems
 }
 
-/** Collect all plugin rows recursively inside a preset's `config.plugins` array. */
+/**
+ * Collect all plugin rows recursively inside a preset's `config.plugins` array.
+ * @param {unknown} plugins
+ * @returns {Array<Record<string, unknown>>}
+ */
 function collectPresetPlugins(plugins) {
+  /** @type {Array<Record<string, unknown>>} */
   const out = []
   if (!Array.isArray(plugins)) return out
   for (const entry of plugins) {

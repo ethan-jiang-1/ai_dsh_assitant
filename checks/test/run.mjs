@@ -214,7 +214,7 @@ function main() {
   try {
     options = parse(process.argv.slice(2));
   } catch (error) {
-    fail(error.message);
+    fail(error instanceof Error ? error.message : String(error));
     usage();
     return;
   }

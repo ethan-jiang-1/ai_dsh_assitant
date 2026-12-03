@@ -11,7 +11,7 @@
  * - Captures before/after workspace trees via `@deepseek-ai/dsh-session-snapshot` (`captureDeskSnapshot`).
  * - In `replay` / `noop` modes, enforces `@deepseek-ai/dsh-llm-replay`'s `replay.assertConsumed()` or disk check.
  */
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
@@ -23,7 +23,7 @@ import { loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
 import FsLocal from '@deepseek-ai/dsh-fs-local'
 import GoalService from '@deepseek-ai/dsh-goal'
-import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import * as LlmDeepSeek from '@deepseek-ai/dsh-llm-deepseek-api-key'
 import { installLlmReplay } from '@deepseek-ai/dsh-llm-replay'
 import * as Retry from '@deepseek-ai/dsh-llm-retry'

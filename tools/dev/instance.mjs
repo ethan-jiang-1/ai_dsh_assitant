@@ -95,7 +95,7 @@ function pidAlive(pid) {
   try {
     process.kill(pid, 0)
   } catch (error) {
-    if (error?.code !== 'EPERM') return false
+    if (!(typeof error === 'object' && error !== null && 'code' in error && error.code === 'EPERM')) return false
   }
   try {
     const command = execSync(`ps -p ${String(pid)} -o command=`, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })

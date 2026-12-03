@@ -16,7 +16,7 @@
  * Usage: pnpm pnpm-matrix -- --pnpm <version> --expect install|reject [--dsh <path>] [--keep]
  * Exit 0 = the expected install/reject outcome, and for install the composition carries the preset.
  */
-import { execFileSync, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'

@@ -8,9 +8,16 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } fr
 import { join, relative } from 'node:path'
 import { guardDirectExecution, stripCodeComments, walk } from './shared.mjs'
 
+/**
+ * Recursively list sorted relative POSIX file paths under `dir`.
+ * @param {string} dir
+ * @returns {string[]}
+ */
 function listFiles(dir) {
   if (!existsSync(dir)) return []
+  /** @type {string[]} */
   const out = []
+  /** @param {string} current */
   const visit = (current) => {
     for (const name of readdirSync(current)) {
       const full = join(current, name)
@@ -54,7 +61,8 @@ export function packageBuildFreshnessProblems({
         stdio: 'ignore',
       })
     } catch (error) {
-      problems.push(`\`${label}\`: Node tsdown rebuild failed (${String(error.message).split('\n')[0]})`)
+      const msg = error instanceof Error ? error.message : String(error)
+      problems.push(`\`${label}\`: Node tsdown rebuild failed (${msg.split('\n')[0]})`)
     }
     const nodeFiles = listFiles(nodeScratch).filter(rel => !rel.endsWith('.map'))
     if (nodeFiles.length === 0) {
@@ -82,7 +90,8 @@ export function packageBuildFreshnessProblems({
         stdio: 'ignore',
       })
     } catch (error) {
-      problems.push(`\`${label}\`: browser tsdown rebuild failed (${String(error.message).split('\n')[0]})`)
+      const msg = error instanceof Error ? error.message : String(error)
+      problems.push(`\`${label}\`: browser tsdown rebuild failed (${msg.split('\n')[0]})`)
     }
     const rebuilt = join(clientScratch, 'index.js')
     if (!existsSync(rebuilt)) {
@@ -98,6 +107,37 @@ export function packageBuildFreshnessProblems({
 }
 
 /**
+ * Count total physical source lines across all `.ts` / `.tsx` files under `clientDir`.
+ * @param {string} clientDir
+ * @returns {number}
+ */
+function countClientSourceLines(clientDir) {
+  let totalLines = 0
+  for (const file of walk(clientDir, ['.ts', '.tsx'])) {
+    const raw = readFileSync(file, 'utf8')
+    totalLines += raw === '' ? 0 : raw.split('\n').length - (raw.endsWith('\n') ? 1 : 0)
+  }
+  return totalLines
+}
+
+/**
+ * Gate 7b early-warning headroom check: returns an advisory notice once the client source tree
+ * reaches `warnRatio` (default 90%, i.e., `2,700 / 3,000` LOC) so thin-UI growth is caught before
+ * hitting the hard ceiling. Returns `null` below `warnRatio` or above `maxClientLines` (where the
+ * hard Gate 7b failure already fires).
+ * @param {{ clientDir: string, maxClientLines?: number, warnRatio?: number }} input
+ * @returns {string | null}
+ */
+export function clientBudgetNotice({ clientDir, maxClientLines = 3000, warnRatio = 0.9 }) {
+  const totalLines = countClientSourceLines(clientDir)
+  const threshold = Math.floor(maxClientLines * warnRatio)
+  if (totalLines >= threshold && totalLines <= maxClientLines) {
+    return `client source tree is ${totalLines}/${maxClientLines} LOC (>= ${Math.round(warnRatio * 100)}% threshold ${threshold}) — extract/trim before hitting Gate 7b hard cap`
+  }
+  return null
+}
+
+/**
  * Gate 7b: Client source tree stays free of bare external runtime imports, stays within the
  * `<= 3,000`-line thin-UI budget (V5), registers via `__ModuleLoader__`, and parses cleanly as a
  * classic script (`new Function`).
@@ -107,10 +147,8 @@ export function packageBuildFreshnessProblems({
 export function clientScriptSafetyProblems({ clientDir, bundlePath, maxClientLines = 3000 }) {
   const problems = []
   const sources = walk(clientDir, ['.ts', '.tsx'])
-  let totalLines = 0
   for (const file of sources) {
     const raw = readFileSync(file, 'utf8')
-    totalLines += raw === '' ? 0 : raw.split('\n').length - (raw.endsWith('\n') ? 1 : 0)
     const code = stripCodeComments(raw)
     for (const match of code.matchAll(/^\s*import\s+(?!type\b)(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/gm)) {
       const spec = match[1] ?? ''
@@ -119,6 +157,7 @@ export function clientScriptSafetyProblems({ clientDir, bundlePath, maxClientLin
       }
     }
   }
+  const totalLines = countClientSourceLines(clientDir)
   if (totalLines > maxClientLines) {
     problems.push(`client source tree is ${totalLines} lines, exceeding the ${maxClientLines}-line thin-UI budget`)
   }

@@ -44,6 +44,15 @@ expire silently. Every drift found so far was invisible to `pnpm verify`.
    `checks/gates/` and wire it into `checks/verify/run.mjs`, paired with a prove-it-red negative
    fixture in `tests/checks/v2-gates.test.mjs`.
 
+## Stage close 60-second pre-archive checklist
+
+Before marking any multi-slice card `可关闭：是` or moving it into `_backlog/_archive/settled_issues/`:
+
+1. **Archive & note seal**: if you touched `notes/archived/`, run `pnpm verify-notes-archive`; if you added or updated a note in `notes/{proposed,implemented,rejected}/`, run the `agent-note-judgment` check (no `_backlog/` links inside `docs/` or `notes/`, single-owner decision rationale).
+2. **Prose vs code drift spot-check**: verify that any path, command, count, or budget mentioned in `AGENTS.md`, `docs/`, `_backlog/`, or `packages/dsh-smart-assistant/README.md` matches the touched files on disk (`rg` the changed symbol or count).
+3. **Artifact freshness**: if `package.json`, `src/`, `tools/release/bootstrap.mjs`, or `presets/` changed, rebuild (`pnpm build`) and run `pnpm check` + any matching supplemental surface gates (`pnpm cdp:journeys`, `pnpm pack-parity`, `pnpm release-smoke`, or `pnpm export-dist` when `_dist/` is stale).
+4. **Upstream read-only & scratch cleanliness**: confirm `git -C vendor/dsh status --porcelain` is empty and no stray files sit directly under `runtime/tmp/`.
+
 ## Hard-won details
 
 - **The entry chain is the corpus.** Fix `docs/`, `AGENTS.md`, `_backlog/` READMEs, `README.md` here.

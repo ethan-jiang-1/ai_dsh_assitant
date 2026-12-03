@@ -747,7 +747,7 @@ try {
   }
   closeStep(reader)
 } catch (error) {
-  fatal = String(error?.stack ?? error)
+  fatal = error instanceof Error ? String(error.stack ?? error.message) : String(error)
 } finally {
   if (browser !== undefined) await browser.settle()
   if (teardownService !== undefined) teardownService()

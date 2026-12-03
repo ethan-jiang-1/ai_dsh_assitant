@@ -2,7 +2,7 @@
 
 ## 一、构建与类型检查彻底解耦
 
-- **`pnpm typecheck`（纯 `--noEmit`）**：依次检查 `packages/cabinet-core`、`packages/dsh-smart-assistant`、`tsconfig.test.json` 与 `tsconfig.scripts.json`，**绝不向 `lib/` 发射或覆盖文件**。
+- **`pnpm typecheck`（纯 `--noEmit`）**：依次检查 `packages/cabinet-core`、`packages/dsh-smart-assistant`、`tsconfig.test.json`、`tsconfig.scripts.json` 与 `tsconfig.scripts.strict.json`，**绝不向 `lib/` 发射或覆盖文件**。
 - **`pnpm build`（双端 `tsdown`）**：
   1. Node 端（[`packages/dsh-smart-assistant/tsdown.node.config.ts`](../../packages/dsh-smart-assistant/tsdown.node.config.ts)）：打包 `src/index.ts` 与 `src/roster.ts`，通过 `deps.alwaysBundle: ['cabinet-core']` 与 `dts: { resolve: ['cabinet-core'] }` 将纯核代码与 `.d.ts` 完整内联进 `lib/`；
   2. Browser 端（[`packages/dsh-smart-assistant/tsdown.config.ts`](../../packages/dsh-smart-assistant/tsdown.config.ts)）：将 `src/client/index.ts` 打为单文件 classic-script IIFE `lib/client/index.js`（零 sourcemap）。

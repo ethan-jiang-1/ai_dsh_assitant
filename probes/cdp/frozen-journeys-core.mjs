@@ -456,9 +456,25 @@ export function delay(ms) {
 }
 
 /**
+ * Explicit return contract for `launchFrozenCdpPage` so `tsc -p tsconfig.scripts.strict.json`
+ * catches any caller/provider drift (e.g. a missing `settle()` cleanup method) at `--noEmit` time.
+ * @typedef {{
+ *   evaluate: (expression: string, awaitPromise?: boolean) => Promise<unknown>,
+ *   waitFor: (predicateJs: string, label: string, timeoutMs?: number) => Promise<unknown>,
+ *   click: (selector: string, label?: string) => Promise<void>,
+ *   submitComposerPrompt: (selector: string, text: string) => Promise<void>,
+ *   consoleProblems: string[],
+ *   exceptions: string[],
+ *   close: () => Promise<void>,
+ *   settle: () => Promise<void>,
+ * }} FrozenCdpPage
+ */
+
+/**
  * Minimal Promise-capable CDP WebSocket page controller matching Chrome 153 headless flags
  * established in `webui-shots.mjs` (group cleanup, `--no-proxy-server`, `--crash-dumps-dir`).
  * @param {{ chromeBin: string, url: string, userDataDir: string, lang?: string, viewport?: { width: number, height: number }, bootTimeoutMs?: number }} options
+ * @returns {Promise<FrozenCdpPage>}
  */
 export async function launchFrozenCdpPage({
   chromeBin,

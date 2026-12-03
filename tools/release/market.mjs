@@ -11,7 +11,7 @@
 // 自己拼一份就是第二套实现，且必须跟着 format 走（docs 明确：generator 的违约读者查不出来）。
 //
 // 产物：_dist/market/{index.json, icons/…}——把整个目录静态托管到 https 即可。
-import { execFileSync, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'

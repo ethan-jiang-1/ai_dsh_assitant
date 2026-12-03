@@ -13,7 +13,7 @@
  * Reports go to runtime/tmp/release/compat-matrix/<version>.json; a failed run keeps its home for inspection.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { mkTmpDir, tmpDir } from '../../tools/dev/tmp.mjs'

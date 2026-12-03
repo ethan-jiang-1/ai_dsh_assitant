@@ -39,6 +39,7 @@
 | `pnpm compat-matrix` | 指定版本 `dsh` CLI 的安装接受/拒绝兼容矩阵测试 |
 | `pnpm pack-parity` | 验证 `pnpm pack` 与 `npm pack` 文件集合、非 manifest 字节及规范化清单一致性 |
 | `pnpm sync-dsh -- --tag <tag>` | 升级只读 `vendor/dsh` submodule 钉位并同步簿记 |
+| `pnpm install-hooks` | 检查、安装或卸载可选本地 Git `pre-push` 防线（`-- --install` / `-- --uninstall`） |
 | `pnpm sweep` | 分级巡检/清理 `runtime/tmp/` 与 `runtime/reports/evals/`（加 `--apply`、`--scratch`、`--all-tmp`、`--reports`） |
 | `pnpm repair-vendor` | 修复损坏或缺失的 `vendor/dsh` 本地构建产物 |
 | `pnpm probe:gates` | 闸门反向对照：在一次性克隆里给每道门注入一条专属缺陷，验证它**能被抓住**（`--verbose` 附原始失败行）。`pnpm verify` 全绿只证明闸门跑了，这条命令证明闸门还能红 |

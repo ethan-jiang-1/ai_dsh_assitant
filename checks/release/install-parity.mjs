@@ -17,7 +17,7 @@
  * Exit 1 = a check failed. Exit 2 = the lane could not run (no vendor checkout / no pnpm).
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { mkTmpDir } from '../../tools/dev/tmp.mjs'

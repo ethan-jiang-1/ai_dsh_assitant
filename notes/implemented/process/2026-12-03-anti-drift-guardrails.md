@@ -24,6 +24,9 @@ Status: implemented
 | 脚本型 tsconfig 豁免逃逸 | 门禁 6（[`checks/gates/resolution.mjs`](../../../checks/gates/resolution.mjs)） | `tsconfig.scripts.json` 出现非空 `exclude` 即红 |
 | 客户端行数上限注释与真实门禁脱节 | 门禁 7b（[`checks/gates/build-freshness.mjs`](../../../checks/gates/build-freshness.mjs)） | `packages/dsh-smart-assistant/src/client/index.ts` 头注释声明的 LOC 上限必须与门禁实际阈值严格相等 |
 | override 台账单向盲区与上游计数漂移 | 门禁 8（[`checks/gates/composition.mjs`](../../../checks/gates/composition.mjs)） | `cordis.patch.yml` 裸 override 与 `docs/contracts/product.md` 覆盖表双向互验；若 `vendor/UPSTREAM.md` 写明条数须与实际相等 |
+| 先改后立卡与高爆面漏验证 | 过程纪律 + 可选本地 hook（[`AGENTS.md`](../../../AGENTS.md)、[`.agents/skills/pre-push-evidence/SKILL.md`](../../../.agents/skills/pre-push-evidence/SKILL.md)、[`tools/maintenance/install-hooks.mjs`](../../../tools/maintenance/install-hooks.mjs)） | 跨层/多文件治理工作硬性要求先立卡后改第一行源码；`pnpm install-hooks -- --install` 提供可选 `.git/hooks/pre-push` 自动拦停 `typecheck && verify:fast` 并按改动面给出补充验证/严格执行 |
+| 绿灯余量见底却无预警与归档前漏查 | 门禁 7b 余量预警 + 收口快检（[`checks/gates/build-freshness.mjs`](../../../checks/gates/build-freshness.mjs)、[`.agents/skills/semantic-drift-audit/SKILL.md`](../../../.agents/skills/semantic-drift-audit/SKILL.md)） | 客户端源码达 90% 预算（`2,700 / 3,000` LOC）时在 `pnpm verify` / `pnpm verify:fast` 打印显性 `warn` 余量提示；阶段收口前强制走完 60 秒自检清单 |
+| `.mjs` 脚本缺失方法/隐式 `any` 逃过静态检查 | 严格脚本 tsconfig 分层（`tsconfig.scripts.json` + [`probes/cdp/frozen-journeys-core.mjs`](../../../probes/cdp/frozen-journeys-core.mjs) `FrozenCdpPage`） | 全局脚本启用 `useUnknownInCatchVariables`、`noUnusedLocals`、`noImplicitReturns` 等，并对核心 probe/门禁/维护脚本在 `pnpm typecheck` 串联 `strict: true`（`noImplicitAny: true`）校验 |
 
 配套把 `tests/host/cabinet-host-and-roster.spec.ts` 与路由测试全量迁到 DSH 原生 `createRealCabinetHarness` / `mountAgentLoopTestDependencies` + 真实 `Agent`，清零全部遗留私 mock（部分取代 [`2026-11-30-dsh-test-ladder-adoption.md`](../testing/2026-11-30-dsh-test-ladder-adoption.md) 当时收窄保留 `FakeAgent` 的权宜取舍）；CI（[`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml)）补齐 `pnpm release-smoke`；`packages/dsh-smart-assistant/bootstrap.mjs` 识别工作区 `workspace:` 协议并切走 `pnpm pack`，消除直接对源码目录运行自举脚本时的隐形坏包。
 
@@ -38,7 +41,8 @@ Status: implemented
 
 ## Testing
 
-- [`tests/checks/v2-gates.test.mjs`](../../../tests/checks/v2-gates.test.mjs) 为上述全部防漂移规则新增真实负例单测；
+- [`tests/checks/v2-gates.test.mjs`](../../../tests/checks/v2-gates.test.mjs) 为上述全部防漂移规则及 Gate 7b 90% 余量告警 `clientBudgetNotice` 新增真实负例/边界单测；
+- [`tests/checks/install-hooks.test.mjs`](../../../tests/checks/install-hooks.test.mjs) 验证 `pnpm install-hooks` 的安装/检查/卸载、非托管 hook 保护、worktree `.git` 解析及沙箱执行 fail-closed 与严格模式；
 - [`tests/host/cabinet-host-and-roster.spec.ts`](../../../tests/host/cabinet-host-and-roster.spec.ts) 等宿主机测试全量在真实 `Context` / `Agent` / `ToolRuntime` 上通过；
 - [`tests/checks/bootstrap-and-release.test.mjs`](../../../tests/checks/bootstrap-and-release.test.mjs) 验证 `hasWorkspaceProtocol`；
-- 全量执行 `pnpm check`、`pnpm pack-parity`、`pnpm release-smoke`、`pnpm install-parity` 与 `pnpm bootstrap-guards-smoke` 验证。
+- 全量执行 `pnpm check`（含严格脚本 `typecheck`）、`pnpm cdp:journeys`、`pnpm probe:gates`、`pnpm pack-parity` 与 `pnpm release-smoke` 验证。

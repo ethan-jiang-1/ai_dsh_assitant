@@ -20,6 +20,7 @@ export {
 export {
   packageBuildFreshnessProblems,
   clientScriptSafetyProblems,
+  clientBudgetNotice,
 } from '../gates/build-freshness.mjs'
 export {
   importResolutionProblems,

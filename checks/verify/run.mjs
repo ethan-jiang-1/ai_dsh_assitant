@@ -44,6 +44,7 @@ import {
   dependencyPoseProblems,
   packageBuildFreshnessProblems,
   clientScriptSafetyProblems,
+  clientBudgetNotice,
   importResolutionProblems,
   runtimeTsconfigProblems,
   gateWiringProblems,
@@ -97,7 +98,7 @@ check('gate 01: cabinet-core zero @deepseek-ai/* deps & zero hardcoded showcase 
 function functionPluginEntryFiles() {
   const manifest = JSON.parse(read(join(packageDir, 'package.json')))
   const out = []
-  for (const [sub, target] of Object.entries(manifest.exports ?? {})) {
+  for (const target of Object.values(manifest.exports ?? {})) {
     const defaultTarget = typeof target === 'string' ? target : target?.default
     if (typeof defaultTarget !== 'string' || !defaultTarget.startsWith('./lib/') || defaultTarget.startsWith('./lib/client/')) continue
     const source = join(packageDir, 'src', defaultTarget.replace('./lib/', '').replace(/\.js$/, '.ts'))
@@ -327,4 +328,8 @@ check('gate 16: Agent Note tree/format/body/archive & skills frontmatter / pure-
 
 const fast = process.argv.includes('--fast')
 const code = runChecks(checks, line => console.log(line), { fast })
+const budgetNotice = clientBudgetNotice({ clientDir: join(packageDir, 'src', 'client') })
+if (budgetNotice !== null) {
+  console.log(`  warn gate 07b headroom: ${budgetNotice}`)
+}
 process.exit(code)

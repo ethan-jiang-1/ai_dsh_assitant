@@ -82,7 +82,10 @@ function runGates(dir) {
     })
   } catch (error) {
     // run.mjs 在 FAIL 时以非零退出，但 stdout 仍带着每条 gate 的行——那是我们要的。
-    return `${error.stdout ?? ''}${error.stderr ?? ''}`
+    const out = typeof error === 'object' && error !== null
+      ? `${'stdout' in error ? (error.stdout ?? '') : ''}${'stderr' in error ? (error.stderr ?? '') : ''}`
+      : ''
+    return out
   }
 }
 
@@ -186,7 +189,7 @@ function main() {
   try {
     ;({ dir, overlaid } = prepareClone(root))
   } catch (error) {
-    console.error(`克隆失败，无法做反向对照：${error.message}`)
+    console.error(`克隆失败，无法做反向对照：${error instanceof Error ? error.message : String(error)}`)
     return 2
   }
 

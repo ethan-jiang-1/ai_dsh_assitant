@@ -422,7 +422,7 @@ function processAlive(pid) {
     process.kill(pid, 0)
     return true
   } catch (error) {
-    return error?.code === 'EPERM'
+    return typeof error === 'object' && error !== null && 'code' in error && error.code === 'EPERM'
   }
 }
 

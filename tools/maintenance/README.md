@@ -4,6 +4,7 @@
 
 | 文件 | 用途 |
 |---|---|
+| `install-hooks.mjs` | `pnpm install-hooks`：安装/检查/卸载可选本地 `.git/hooks/pre-push` 防漂移防线 |
 | `repair-vendor-artifacts.mjs` | `pnpm repair-vendor`：修补干净或半构建 `vendor/dsh` 缺失产物 |
 | `sweep.mjs` | `pnpm sweep`：分级回收 `runtime/tmp/`（含容器展开）与 `runtime/reports/evals/` 历史产物（默认 dry-run） |
 | `sync-bookkeeping.mjs` | `sync-dsh` 使用的 `vendor/UPSTREAM.md` 簿记改写与释放声明纯核 |

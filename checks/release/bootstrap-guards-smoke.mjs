@@ -13,7 +13,7 @@
  * Usage: pnpm bootstrap-guards-smoke [--keep]
  * Exit 0 = every guard refused the input without touching the victim or creating the home.
  */
-import { execFileSync, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { dirname } from 'node:path'
@@ -55,7 +55,7 @@ try {
   else {
     const extracted = join(root, 'pkg')
     mkdirSync(extracted, { recursive: true })
-    const untar = run('tar', ['-xzf', tarball, '-C', extracted])
+    run('tar', ['-xzf', tarball, '-C', extracted])
     // The installer is its own release asset; the extracted package must NOT contain it.
     if (existsSync(join(extracted, 'package', 'bootstrap.mjs'))) fail('the bundle still ships bootstrap.mjs — the installer is a separate asset')
     else ok('bundle ships no installer')

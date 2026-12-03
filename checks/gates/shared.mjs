@@ -41,6 +41,11 @@ export function parseCordisYaml(text) {
   return parseYaml(text, { customTags: [CORDIS_JS_TAG] })
 }
 
+/**
+ * Read a UTF-8 text file synchronously.
+ * @param {string} path
+ * @returns {string}
+ */
 export const read = path => readFileSync(path, 'utf8')
 
 export const MAINTENANCE_SCAN_ROOTS = ['checks', 'probes', 'tools']

@@ -75,8 +75,11 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
     url,
   ], { stdio: 'ignore' });
 
+  /** @param {number} ms */
   const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms) });
+  /** @type {string[]} */
   const problems = [];
+  /** @type {string[]} */
   const exceptions = [];
 
   // Port 0: the OS picks the debugging port and Chrome writes it here.
@@ -93,7 +96,7 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
   for (let i = 0; i < 20 && target === undefined; i++) {
     try {
       const list = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
-      target = list.find(entry => entry.type === 'page' && entry.webSocketDebuggerUrl !== undefined);
+      target = list.find((/** @type {{ type?: string, webSocketDebuggerUrl?: string }} */ entry) => entry.type === 'page' && entry.webSocketDebuggerUrl !== undefined);
     } catch {}
     if (target === undefined) await sleep(500);
   }
@@ -105,6 +108,7 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
   let seq = 0;
   const pending = new Map();
   /** HTTP ≥ 400 and transport failures, so a probe cannot call a broken boot healthy. */
+  /** @type {string[]} */
   const failedRequests = [];
   const requestsById = new Map();
   ws.onmessage = (event) => {
@@ -115,7 +119,7 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
       return;
     }
     if (message.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(message.params.type)) {
-      const text = message.params.args.map(arg => arg.value ?? arg.description ?? '').join(' ');
+      const text = message.params.args.map((/** @type {{ value?: unknown, description?: string }} */ arg) => arg.value ?? arg.description ?? '').join(' ');
       problems.push(`console.${message.params.type}: ${text.slice(0, 300)}`);
     }
     if (message.method === 'Runtime.exceptionThrown') {
@@ -139,6 +143,11 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
       }
     }
   };
+  /**
+   * @param {string} method
+   * @param {Record<string, unknown>} [params]
+   * @returns {Promise<{ result?: { data?: string, result?: { value?: unknown }, exceptionDetails?: { text?: string, exception?: { description?: string } } }, [key: string]: any }>}
+   */
   const send = (method, params = {}) => new Promise((resolve) => {
     const id = ++seq;
     pending.set(id, resolve);
@@ -159,6 +168,7 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
   await send('Runtime.enable');
   await send('Network.enable');
 
+  /** @param {string} expression */
   const evaluate = async (expression) => {
     // `awaitPromise` is not optional: an async probe (`fetch(...).then(...)`) otherwise returns the
     // Promise shell serialized as `{}`, so the caller sees success and a value that means nothing
@@ -169,6 +179,7 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
     }
     return reply.result?.result?.value;
   };
+  /** @param {string} selector */
   const click = async (selector) => evaluate(`(() => {
     const el = document.querySelector(${JSON.stringify(selector)});
     if (el === null) return 'no-element';
@@ -178,11 +189,13 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
 
   // Viewport emulation: the projection panel's narrow-pane layout is container-query driven,
   // so a real metrics override — not a CSS trick — is the honest resize.
+  /** @param {number} width @param {number} height */
   const setViewport = (width, height) => send('Emulation.setDeviceMetricsOverride', {
     width, height, deviceScaleFactor: 1, mobile: false,
   });
   // Offline/online emulation for live Connection disconnect/recovery probes: the page's
   // fetch and event channel fail while offline and re-establish when back online.
+  /** @param {boolean} offline */
   const setNetworkOffline = (offline) => send('Network.enable').then(() =>
     send('Network.emulateNetworkConditions', { offline, latency: 0, downloadThroughput: 0, uploadThroughput: 0 }));
 
@@ -218,13 +231,13 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
       const timer = setTimeout(cleanupProfile, 500);
       timer.unref();
     },
-  };
-  handle.settle = async () => {
-    chrome.kill();
-    // Chrome releases the throwaway profile asynchronously; a plain settle —
-    // an unref'd timer would let node drain the loop before this resolves.
-    await new Promise((resolve) => { setTimeout(resolve, 1200) });
-    cleanupProfile();
+    settle: async () => {
+      chrome.kill();
+      // Chrome releases the throwaway profile asynchronously; a plain settle —
+      // an unref'd timer would let node drain the loop before this resolves.
+      await new Promise((resolve) => { setTimeout(resolve, 1200) });
+      cleanupProfile();
+    },
   };
   void bootTimeoutMs;
   return handle;

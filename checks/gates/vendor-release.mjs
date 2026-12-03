@@ -8,6 +8,12 @@ import { join, dirname } from 'node:path'
 import { pinnedTagFrom } from '../../tools/maintenance/sync-bookkeeping.mjs'
 import { guardDirectExecution, read } from './shared.mjs'
 
+/**
+ * Run a git read command against `cwd` and return trimmed stdout or `undefined` on failure.
+ * @param {string[]} args
+ * @param {string} cwd
+ * @returns {string | undefined}
+ */
 function tryGit(args, cwd) {
   try {
     return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim()
