@@ -86,7 +86,7 @@ not something to slip into `start.sh`.
 
 ## What makes a start fast: reuse
 
-The handed-over instance is recorded in `runtime/tmp/start/instance.json`. The next `pnpm start` reuses it
+The handed-over instance is recorded in `runtime/state/start/instance-<profile>-<hash>.json`. The next `pnpm start` reuses it
 (≈1.5s) when the pid is alive **and** nothing it loaded has changed. Invalidates:
 
 - `packages/dsh-smart-assistant/lib/` (any rebuild), the dev overlay, the profile `cordis.patch.yml`,

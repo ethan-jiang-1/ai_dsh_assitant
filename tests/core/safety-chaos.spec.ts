@@ -7,7 +7,9 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SafeBoundaryFs, asRelativePath, isRecord, parseJson, parseYamlDocument } from 'cabinet-core'
 
-const CHAOS_TMP_ROOT = fileURLToPath(new URL('../../runtime/tmp/safety-chaos', import.meta.url))
+const CHAOS_TMP_ROOT = process.env.TMPDIR && process.env.TMPDIR.length > 0
+  ? join(process.env.TMPDIR, 'safety-chaos')
+  : fileURLToPath(new URL('../../runtime/tmp/vitest/safety-chaos', import.meta.url))
 function mkChaosDir(prefix: string): string {
   mkdirSync(CHAOS_TMP_ROOT, { recursive: true })
   return mkdtempSync(join(CHAOS_TMP_ROOT, prefix))

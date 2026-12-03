@@ -40,3 +40,29 @@ pnpm sweep                # 预览 runtime/tmp/ 过期临时文件（加 --apply
 | 旧 V1 profile 升级后报 `agent-preset/not-found` | 运行 `bash tools/dev/setup.sh`（dev）或 `node packages/dsh-smart-assistant/bootstrap.mjs --cleanup-legacy` 清理旧 `selectedDefault: assistant` |
 | `vendor/dsh` 产物缺失导致起不来 | 执行 `bash tools/dev/prepare.sh`（或 `pnpm repair-vendor`） |
 | `dsh plugin add` 报 `ERR_PNPM_UNEXPECTED_STORE` | profile 的 `node_modules` 记录的 pnpm store 与 `setup.sh` 钉的 `<repo>/.pnpm-store` 不一致（例如上一次装来自全局 store）。`bash tools/dev/setup.sh` 重装前会自动 `pnpm install --force --config.store-dir=<repo>/.pnpm-store` 对齐；手工修法同上 |
+
+## 四、`runtime/` 目录布局与清扫规程
+
+`runtime/` 全量被 `.gitignore` 忽略，按生命周期严格划分为 4 个顶层分区（决策理由见 [Agent Note](../../notes/implemented/process/2026-12-03-runtime-layout-and-sweep-governance.md)）：
+
+| 顶层目录 | 定位 | 所有者 | 清理策略 |
+|---|---|---|---|
+| `runtime/harness-home/` | 隔离 Dev Home（profiles、凭据、sessions、`cabinet/`） | `tools/dev/setup.sh`、`pnpm dsh` | 持久态；`pnpm sweep` 永不碰，需要复位时重建 profile 或显式清理 |
+| `runtime/state/` | 运行中控制面账本（`start/instance-*.json`、`server.log`） | `tools/dev/start.sh`、`tools/dev/instance.mjs` | 活态控制面；由启停脚本自管 |
+| `runtime/reports/` | 可审阅离线报告（`evals/*.json`、`coverage/`） | `pnpm eval`、`pnpm test:coverage` | 通过 `pnpm sweep --reports [--keep-reports 5] --apply` 按最新份数轮替 |
+| `runtime/tmp/` | 纯临时、可随时回收的 scratch 根 | `tools/dev/tmp.mjs`、测试、探针 | 全部可由 `pnpm sweep` 回收 |
+
+`runtime/tmp/` 内部只允许两类目录，**禁止直接往 `runtime/tmp/` 根部丢散装 `.log`/`.txt` 文件或随机名目录**：
+
+- **固定工具槽**（登记于 [`tools/dev/tmp.mjs`](../../tools/dev/tmp.mjs) `RUNTIME_TMP_BUCKETS`，Gate 10 禁止脚本绕过手拼）：`vitest/`（测试 `TMPDIR` 与 worker home）、`host/`（`pnpm dsh` `TMPDIR`）、`build-check/`、`verify-bundle/`、`gate-probes/`、`cdp/`（`chrome-profile/`、`shots/`、`frozen/`、`ux-walk/` 等）、`release/`、`evals/`、`npm-cache/`；
+- **手工 / Agent 临时排查槽**：`runtime/tmp/scratch/<topic>/`（脚本里通过 `scratchDir('<topic>')` 获取）。
+
+日常清扫套路：
+
+```sh
+pnpm sweep                                    # 默认 dry-run，预览各槽位可回收项与 lsof 占用提示
+pnpm sweep --apply                            # 常规清扫（保护窗默认 60 分钟 + lsof fail-closed）
+pnpm sweep --scratch --apply                  # 只清 scratch/ 与根层误放散文件，不动工具槽
+pnpm sweep --all-tmp --apply                  # 大扫除（保护窗归零，仅保留 lsof 活句柄目录）
+pnpm sweep --reports --keep-reports 5 --apply # 仅保留最新 5 份 runtime/reports/evals/ 报告
+```

@@ -10,12 +10,13 @@
  * without changing the profile. It does not install DSH itself and does not call a model: that is
  * the difference between this matrix and the range test / release smoke.
  *
- * Reports go to runtime/tmp/compat-matrix/<version>.json; a failed run keeps its home for inspection.
+ * Reports go to runtime/tmp/release/compat-matrix/<version>.json; a failed run keeps its home for inspection.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { mkTmpDir, tmpDir } from '../../tools/dev/tmp.mjs'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const argv = process.argv.slice(2)
@@ -37,9 +38,8 @@ if (!existsSync(dshPath)) {
   process.exit(2)
 }
 
-const root = join(repoRoot, 'runtime', 'tmp', 'compat-matrix')
-mkdirSync(root, { recursive: true })
-const home = mkdtempSync(join(root, 'home-'))
+const root = tmpDir('release/compat-matrix')
+const home = mkTmpDir('release/compat-matrix', 'home-')
 const agentsHome = join(home, 'agents-home')
 const env = { ...process.env, DSH_HOME: home, DSH_AGENTS_HOME: agentsHome }
 const failures = []

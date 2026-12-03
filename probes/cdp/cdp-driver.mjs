@@ -59,7 +59,7 @@ export function findChromeBinary() {
 export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000', bootTimeoutMs = 20000, evaluateTimeoutMs = 20000 }) {
   const bin = chromeBin ?? findChromeBinary();
   if (bin === undefined) throw new Error('no Chrome/Edge binary found (set DSH_PROBE_CHROME or CHROME_BIN)');
-  const profileDir = mkTmpDir('chrome-profile', 'cdp-driver-');
+  const profileDir = mkTmpDir('cdp/chrome-profile', 'cdp-driver-');
   const chrome = spawn(bin, [
     '--headless=new',
     '--no-sandbox',
@@ -186,6 +186,17 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
   const setNetworkOffline = (offline) => send('Network.enable').then(() =>
     send('Network.emulateNetworkConditions', { offline, latency: 0, downloadThroughput: 0, uploadThroughput: 0 }));
 
+  let settled = false;
+  const cleanupProfile = () => {
+    if (settled) return;
+    settled = true;
+    try { fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 3 }) } catch {}
+  };
+  process.once('exit', () => {
+    try { chrome.kill() } catch {}
+    cleanupProfile();
+  });
+
   const handle = {
     evaluate,
     click,
@@ -202,14 +213,18 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
     exceptions,
     failedRequests,
     profileDir,
-    close: () => { chrome.kill() },
+    close: () => {
+      chrome.kill();
+      const timer = setTimeout(cleanupProfile, 500);
+      timer.unref();
+    },
   };
   handle.settle = async () => {
     chrome.kill();
     // Chrome releases the throwaway profile asynchronously; a plain settle —
     // an unref'd timer would let node drain the loop before this resolves.
     await new Promise((resolve) => { setTimeout(resolve, 1200) });
-    try { fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 3 }) } catch {}
+    cleanupProfile();
   };
   void bootTimeoutMs;
   return handle;

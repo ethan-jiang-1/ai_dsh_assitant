@@ -45,7 +45,7 @@ function dshCommand() {
   return { command: process.execPath, prefix: ['--import', 'tsx/esm', srcBin] }
 }
 
-const home = mkTmpDir('release-smoke', 'cabinet-smoke-')
+const home = mkTmpDir('release/release-smoke', 'cabinet-smoke-')
 const env = {
   ...process.env,
   DSH_HOME: home,

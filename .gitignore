@@ -18,7 +18,7 @@ node_modules/
 .pnpm-store/
 
 # ── 运行残留 ────────────────────────────────────────────────────────────────
-# 统一运行态根（硬规则 8）：harness-home、trial-home*、tmp、gui.state、reports、e2e 全落这里，绝不入库。
+# 统一运行态根（硬规则 9）：harness-home（持久态）、state（活账本）、reports（报告）、tmp（纯临时）全落这里，绝不入库。
 runtime/
 # 过渡兼容保留（历史脚本残余写往旧根时同样忽略）
 dev/harness-home/
@@ -31,7 +31,7 @@ _dist/bootstrap.mjs
 _dist/bootstrap.mjs.sha256
 _dist/*.tgz.sha256
 _dist/market/
-# 遗留临时根（硬规则 8 的活落点已统一到 runtime/tmp/）：保留这条 ignore 只为老 checkout 的残料
+# 遗留临时根（硬规则 9 的活落点已统一到 runtime/tmp/）：保留这条 ignore 只为老 checkout 的残料
 # 不误入库。脚本、探针、夹具与插件运行时的临时产物一律写 runtime/tmp/<用途>/，不再写这里。
 .tmp/
 
@@ -56,8 +56,6 @@ coverage/
 # vendor/dsh 是 git submodule：父仓库只记一个 gitlink + .gitmodules，
 # 它的内容由它自己的仓库管。**不要**在这里 ignore vendor/ 或 vendor/dsh，
 # 那会让 submodule 失效，也会顺手把 vendor/UPSTREAM.md 排除掉。
-
-# 领域评测集运行产物（questions.local.md、sheet-*.md、.runs/）已迁入 runtime/eval/domain/（由上方 runtime/ 统一忽略）。
 
 # Session-written deliverables (cwd=repo by design; uncommitted handoff, see .desk rule)
 /deliverables/

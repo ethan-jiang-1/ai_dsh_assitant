@@ -16,11 +16,12 @@ loop that answers "did it actually ride in the request?" without guessing.
    yesterday's behavior.
 2. **Run a headless one-shot from the repo root**:
    ```sh
-   pnpm dsh --profile dev-task "<probe task>" > runtime/tmp/probe.log 2>&1
+   mkdir -p runtime/tmp/scratch/live-probe
+   pnpm dsh --profile dev-task "<probe task>" > runtime/tmp/scratch/live-probe/probe.log 2>&1
    ```
-   Root matters: `tools/dev/dsh.mjs` pins `DSH_HOME` to `<repo>/runtime/harness-home` (hard rule 1)
-   and resolves the profile from the repo root. All scratch files stay under `runtime/tmp/`
-   (hard rule 8).
+   Root matters: `tools/dev/dsh.mjs` pins `DSH_HOME` to `<repo>/runtime/harness-home` (hard rule 2)
+   and resolves the profile from the repo root. All ad-hoc probe files stay under `runtime/tmp/scratch/<topic>/`
+   (hard rule 9).
 3. **Write the probe task so it can only answer from resident context** — e.g. "do not call any
    tool; answer only from what is already in front of you; if it is not there, say so." That turns
    the request into a clean measurement: an honest "I do not have it" is a finding, not a failure.
@@ -28,19 +29,19 @@ loop that answers "did it actually ride in the request?" without guessing.
    another conversation. Snapshot the session directories before the probe and diff after — the
    new directory is yours:
    ```sh
-   find runtime/harness-home/sessions -mindepth 2 -maxdepth 2 -type d 2>/dev/null | sort > runtime/tmp/sessions-before.txt
+   find runtime/harness-home/sessions -mindepth 2 -maxdepth 2 -type d 2>/dev/null | sort > runtime/tmp/scratch/live-probe/sessions-before.txt
    # …run the probe…
-   comm -13 runtime/tmp/sessions-before.txt <(find runtime/harness-home/sessions -mindepth 2 -maxdepth 2 -type d | sort)
+   comm -13 runtime/tmp/scratch/live-probe/sessions-before.txt <(find runtime/harness-home/sessions -mindepth 2 -maxdepth 2 -type d | sort)
    ```
-   Unpack the compressed session log into `runtime/tmp/`:
+   Unpack the compressed session log into `runtime/tmp/scratch/live-probe/`:
    ```sh
-   zstd -dc runtime/harness-home/sessions/<project>/session-<uuid>/session.v*.jsonl.zstd > runtime/tmp/probe.jsonl
+   zstd -dc runtime/harness-home/sessions/<project>/session-<uuid>/session.v*.jsonl.zstd > runtime/tmp/scratch/live-probe/probe.jsonl
    ```
    (List the directory first — do not hardcode the `v<n>` generation in scripts.)
 5. **Enumerate the event types before reading any field.** Event shapes differ per type and
    guessing costs a round trip:
    ```sh
-   python3 -c "import json,collections; c=collections.Counter(json.loads(l)['type'] for l in open('runtime/tmp/probe.jsonl') if l.strip()); print(c)"
+   python3 -c "import json,collections; c=collections.Counter(json.loads(l)['type'] for l in open('runtime/tmp/scratch/live-probe/probe.jsonl') if l.strip()); print(c)"
    ```
    Verified paths: the assembled system prompt is in `system/message` → `data.message.content[].text`;
    an inbound task is in `user/message` → `data.content[].text` (a different nesting). Tool calls

@@ -28,7 +28,7 @@ if (oldArg >= 0 && (suppliedOld === undefined || !existsSync(suppliedOld))) {
   console.error('upgrade-smoke: --old needs an existing tarball path')
   process.exit(2)
 }
-const root = mkTmpDir('upgrade-smoke', 'run-')
+const root = mkTmpDir('release/upgrade-smoke', 'run-')
 const failures = []
 const step = message => console.log(`\n▸ ${message}`)
 const ok = message => console.log(`  ok   ${message}`)

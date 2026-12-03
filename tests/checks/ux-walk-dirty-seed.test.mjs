@@ -19,7 +19,7 @@ import { mkTmpDir } from '../../tools/dev/tmp.mjs'
 
 describe('ux-walk-dirty-seed', () => {
   it('seeds schema-valid dirty cabinet artifacts under an isolated scratch home', () => {
-    const tmpHome = mkTmpDir('test-ux-walk-dirty', 'home-')
+    const tmpHome = mkTmpDir('vitest/test-ux-walk-dirty', 'home-')
     try {
       const seeded = seedDirtyWalkCabinetHome(tmpHome)
       expect(existsSync(seeded.userMdPath)).toBe(true)

@@ -2,7 +2,7 @@
 /**
  * Keyless frozen-replay CDP Web journey harness (`TE-S3` / `AC-06`).
  *
- * Boots a 100% isolated temporary `DSH_HOME` under `runtime/tmp/cdp-frozen/`
+ * Boots a 100% isolated temporary `DSH_HOME` under `runtime/tmp/cdp/frozen/`
  * with `@deepseek-ai/dsh-llm-replay` mounted via `--patch` (zero live API keys)
  * and plain `compression: 'none'` JSONL logging, drives headless Chrome through 5
  * end-to-end Desktop Cabinet journeys via CDP, and verifies BOTH browser DOM state
@@ -50,7 +50,7 @@ if (chromeBin === undefined) {
   process.exit(2)
 }
 
-const probeHome = mkTmpDir('cdp-frozen', 'home-')
+const probeHome = mkTmpDir('cdp/frozen', 'home-')
 const fixtureDir = join(probeHome, 'fixtures')
 mkdirSync(fixtureDir, { recursive: true })
 
@@ -338,7 +338,7 @@ try {
 
   const consoleProblems = [...page.consoleProblems]
   const exceptions = [...page.exceptions]
-  await page.close()
+  await page.settle()
   page = undefined
 
   booted.service.kill('SIGTERM')
@@ -405,7 +405,7 @@ try {
   process.exitCode = 1
 } finally {
   if (page !== undefined) {
-    try { await page.close() } catch {}
+    try { await page.settle() } catch {}
   }
   if (booted !== undefined) {
     try { booted.service.kill('SIGKILL') } catch {}

@@ -12,9 +12,10 @@ import { TEST_HOME_ENV } from './home.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const tmpRoot = path.join(repoRoot, 'runtime', 'tmp', 'vitest');
-fs.mkdirSync(tmpRoot, { recursive: true });
+const workerBase = process.env.ASSISTANT_VITEST_RUN_DIR || tmpRoot;
+fs.mkdirSync(workerBase, { recursive: true });
 
-const home = fs.mkdtempSync(path.join(tmpRoot, 'assistant-test-home-'));
+const home = fs.mkdtempSync(path.join(workerBase, 'assistant-test-home-'));
 process.env.DSH_HOME = home;
 process.env[TEST_HOME_ENV] = home;
 process.env.ASSISTANT_INHERIT_CREDENTIALS = '0';

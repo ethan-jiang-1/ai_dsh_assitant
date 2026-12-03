@@ -223,7 +223,7 @@ check('gate 11: commit safety, tracked residue & zero machine-local paths', () =
     .map(p => ({ path: p, text: read(join(repoRoot, p)) }))
   return [
     ...commitSafetyProblems({
-      mustIgnore: ['runtime/harness-home/x', 'runtime/tmp/x', 'node_modules/x', 'packages/dsh-smart-assistant/lib/index.js', '.env.local', '_dist/dsh-smart-assistant-0.2.0.tgz'],
+      mustIgnore: ['runtime/harness-home/x', 'runtime/state/x', 'runtime/reports/x', 'runtime/tmp/x', 'node_modules/x', 'packages/dsh-smart-assistant/lib/index.js', '.env.local', '_dist/dsh-smart-assistant-0.2.0.tgz'],
       mustTrack: ['AGENTS.md', 'vendor/UPSTREAM.md', 'packages/dsh-smart-assistant/cordis.patch.yml', '_dist/安装手册.md'],
       isIgnored,
     }),

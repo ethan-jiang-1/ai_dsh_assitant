@@ -24,7 +24,7 @@
  *      198.18.0.0/15 保留段，直连 hop 的 SSRF 预解析全拒。端口候选：`ASSISTANT_PROXY_URL`
  *      显式指定（置空串=禁用注入）＞ 系统代理设置（macOS `scutil --proxy` 的 HTTP 口）＞
  *      常见混合口 7897，先探测先得；显式导出过 `HTTP(S)_PROXY` 的调用者不被覆盖。
- *   5. 临时文件收进仓内：三个临时根变量指向 `<repo>/runtime/tmp/host/`（硬规则 8：仓外写会被
+ *   5. 临时文件收进仓内：三个临时根变量指向 `<repo>/runtime/tmp/host/`（硬规则 9：仓外写会被
  *      文件沙箱挡成 approval）。显式导出过的调用者不被覆盖。
  *   6. 默认随调用者一起死，显式 `ASSISTANT_DSH_DETACH=1` 才脱离终端独立存活：不脱离时收到
  *      挂断（SIGHUP）就跟 CLI 一起收场，且**任何退出都带走 CLI**——否则一个用完即弃的调用者
@@ -81,7 +81,7 @@ process.env.DSH_AGENTS_HOME ??= join(process.env.DSH_HOME, 'agents-home')
 // dev 不出遥测（默认 FEEDBACK_ONLY；显式设置过就尊重）。
 process.env.DSH_TELEMETRY_DISABLED ??= '1'
 
-// ── 临时文件收进仓内（硬规则 8）──────────────────────────────────────────────
+// ── 临时文件收进仓内（硬规则 9）──────────────────────────────────────────────
 // 文件沙箱只放行会话工作目录：vendor 默认把 spill 写进系统临时根，dev 会话里那就是仓外，
 // 每次落盘都要人点一次 approval。启动器把三个临时根变量指到 `runtime/tmp/host/`，spill 与任何
 // 走 TMPDIR 的临时产物随之入仓；`TMP`/`TEMP` 是 Windows 与部分工具的取值名。

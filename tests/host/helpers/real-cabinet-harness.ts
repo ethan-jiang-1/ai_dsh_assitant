@@ -373,7 +373,9 @@ export function parseCordisPresetDefinitions(options: {
 export async function createRealCabinetHarness(
   options: RealCabinetHarnessOptions = {},
 ): Promise<RealCabinetHarness> {
-  const tmpParent = join(REPO_ROOT, 'runtime', 'tmp')
+  const tmpParent = process.env.TMPDIR && process.env.TMPDIR.length > 0
+    ? process.env.TMPDIR
+    : join(REPO_ROOT, 'runtime', 'tmp', 'vitest')
   mkdirSync(tmpParent, { recursive: true })
   const tempRoot = realpathSync(mkdtempSync(join(tmpParent, 'cabinet-real-')))
   const dshHome = join(tempRoot, 'dsh-home')

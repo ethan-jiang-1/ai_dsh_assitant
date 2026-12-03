@@ -14,9 +14,9 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { mkTmpDir } from '../../tools/dev/tmp.mjs'
+import { mkTmpDir, tmpDir } from '../../tools/dev/tmp.mjs'
 
-const root = mkTmpDir('pack-parity', 'run-')
+const root = mkTmpDir('release/pack-parity', 'run-')
 const keep = process.argv.includes('--keep')
 const repoRoot = join(import.meta.dirname, '..', '..')
 const packageDir = join(repoRoot, 'packages', 'dsh-smart-assistant')
@@ -58,7 +58,7 @@ try {
   mkdirSync(pnpmDir, { recursive: true })
   mkdirSync(npmDir, { recursive: true })
   const pnpmPack = run('pnpm', ['pack', '--pack-destination', pnpmDir], packageDir)
-  const npmPack = run('npm', ['pack', '--pack-destination', npmDir, '--cache', join(repoRoot, 'runtime', 'tmp', 'npm-cache')], packageDir)
+  const npmPack = run('npm', ['pack', '--pack-destination', npmDir, '--cache', tmpDir('npm-cache')], packageDir)
   if (pnpmPack.status !== 0) fail(`pnpm pack failed: ${(pnpmPack.stderr ?? '').trim().slice(0, 300)}`)
   if (npmPack.status !== 0) fail(`npm pack failed: ${(npmPack.stderr ?? '').trim().slice(0, 300)}`)
 

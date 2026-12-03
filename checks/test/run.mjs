@@ -338,6 +338,7 @@ function main() {
       env: {
         ...process.env,
         DSH_HOME: parentHome,
+        ASSISTANT_VITEST_RUN_DIR: parentHome,
         TMPDIR: TMP_ROOT,
         TMP: TMP_ROOT,
         TEMP: TMP_ROOT,
@@ -356,6 +357,23 @@ function main() {
     }
   } finally {
     fs.rmSync(parentHome, { recursive: true, force: true });
+    // Workers killed by pool shutdown may skip `process.on('exit')`, leaving empty
+    // `assistant-test-home-*` dirs behind; reap stale ones (>10m) so parallel runs stay safe.
+    const cutoffMs = Date.now() - 10 * 60_000;
+    try {
+      for (const name of fs.readdirSync(TMP_ROOT)) {
+        if (!name.startsWith('assistant-test-home-') && !name.startsWith('assistant-runner-home-')) continue;
+        const candidate = path.join(TMP_ROOT, name);
+        try {
+          const st = fs.lstatSync(candidate);
+          if (st.mtimeMs < cutoffMs) fs.rmSync(candidate, { recursive: true, force: true });
+        } catch {
+          /* ignore race */
+        }
+      }
+    } catch {
+      /* ignore */
+    }
   }
 
   const reportEval = evaluateVitestReport(report, targets, workspaceRoot, {

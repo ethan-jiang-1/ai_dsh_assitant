@@ -25,7 +25,7 @@
 # 两件后来加的事（2026-11-05，起因是"这次启动怎么这么久"）：
 #   · **计时**：每一步打印耗时。那次坏样本 36.8s vs 热启动 12.4s，而脚本此前不留任何分段证据，
 #     只能事后猜；现在"为什么慢"当场可读（哪一步、几秒）。
-#   · **复用**：实例账本（`runtime/tmp/start/instance.json`，判据 = `tools/dev/instance.mjs`）里记着
+#   · **复用**：实例账本（`runtime/state/start/instance-<profile>-<tag>.json`，判据 = `tools/dev/instance.mjs`）里记着
 #     还活着、且**产物没有比它更新**的实例时，直接跑 preflight 交它的 URL（≈1.1s），
 #     不再重造一个（≈12.4s）。带任何 dsh 旗标（组合变了）或 `--fresh` 时照旧新起。
 set -euo pipefail
@@ -81,7 +81,7 @@ if [ ! -f node_modules/.modules.yaml ]; then
   pnpm install
 fi
 
-log_dir="$repo_root/runtime/tmp/start"
+log_dir="$repo_root/runtime/state/start"
 mkdir -p "$log_dir"
 log="$log_dir/server.log"
 

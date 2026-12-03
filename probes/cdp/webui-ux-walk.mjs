@@ -21,7 +21,7 @@
  *   - no console error, uncaught exception or failed request appears while the step runs.
  *
  * Dirty-seed mode (`--dirty-seed`):
- *   Spins up an isolated, throwaway `dsh web` home under `runtime/tmp/ux-walk-dirty/` seeded with
+ *   Spins up an isolated, throwaway `dsh web` home under `runtime/tmp/cdp/ux-walk-dirty/` seeded with
  *   overdue/cancelled commitments, a chat-originated routine, an untrusted memory conflict, a
  *   pending memory proposal, a `pending_confirm` matter with pending items, and a deliverable with
  *   inequalities & JS `on*` identifiers — then runs interactive UI↔disk reconciliation tripwires
@@ -33,7 +33,7 @@
  *   node probes/cdp/webui-ux-walk.mjs --dirty-seed \
  *     [--out <dir>] [--size <WxH>] [--settle <ms>] [--json] [--keep-tmp]
  *
- * Outputs land in `<repo>/runtime/tmp/ux-walk/run-<unique>/` (screenshots + report.json) unless
+ * Outputs land in `<repo>/runtime/tmp/cdp/ux-walk/run-<unique>/` (screenshots + report.json) unless
  * `--out` says otherwise. URL mode is strictly read-only; `--dirty-seed` mutates only its own
  * throwaway scratch home under `runtime/tmp/`.
  */
@@ -75,7 +75,7 @@ if ((!dirtySeed && positionalUrl === undefined) || argv.includes('--help') || ar
   process.exit(2)
 }
 
-const outDir = flag('out') ?? mkTmpDir(dirtySeed ? 'ux-walk-dirty-out' : 'ux-walk', 'run-')
+const outDir = flag('out') ?? mkTmpDir(dirtySeed ? 'cdp/ux-walk-dirty-out' : 'cdp/ux-walk', 'run-')
 const size = flag('size') ?? '1600x1000'
 const settleMs = Number(flag('settle') ?? '1200')
 mkdirSync(outDir, { recursive: true })
@@ -283,7 +283,7 @@ let browser = undefined
 let url = positionalUrl
 
 if (dirtySeed) {
-  probeHome = mkTmpDir('ux-walk-dirty', 'home-')
+  probeHome = mkTmpDir('cdp/ux-walk-dirty', 'home-')
   const prep = prepareDirtyWalkHome({ repoRoot, probeHome })
   if (!prep.ok) {
     console.error(`walk (--dirty-seed): blocked — ${prep.blockedReason}`)

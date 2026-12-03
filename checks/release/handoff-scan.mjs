@@ -62,7 +62,7 @@ let scanRoot = abs
 let tempDir
 try {
   if (statSync(abs).isFile()) {
-    tempDir = mkTmpDir('handoff-scan', 'scan-')
+    tempDir = mkTmpDir('release/handoff-scan', 'scan-')
     const extracted = spawnSync('tar', ['-xzf', abs, '-C', tempDir], { encoding: 'utf8' })
     if (extracted.status !== 0) {
       console.error(`handoff-scan: cannot extract ${abs}: ${(extracted.stderr ?? '').trim()}`)

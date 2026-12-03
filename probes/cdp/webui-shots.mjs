@@ -30,7 +30,7 @@
  *     [--out <dir>] [--name <base>] [--size <WxH>]... [--budget <ms>] [--settle <ms>]
  *     [--dom] [--lang <bcp47>] [--scheme <light|dark>]
  *
- *   --out     target directory (default <repo>/runtime/tmp/shots via tools/dev/tmp.mjs, created if missing).
+ *   --out     target directory (default <repo>/runtime/tmp/cdp/shots via tools/dev/tmp.mjs, created if missing).
  *             One-off captures stay under runtime/tmp/; notes/ holds decisions, not screenshot folders.
  *   --name    file base name (default shot-<unix-ms>); one pair per --size.
  *   --size    viewport, repeatable (default 1600x1000). Use a narrow one (e.g. 420x900)
@@ -92,7 +92,7 @@ const evals = args.flatMap((a, i) => (a === '--eval' && i + 1 < args.length ? [a
 // eval's return value must contain the text, so a scene's readiness token becomes a real gate.
 const requireEval = option(args, 'require-eval', undefined)
 
-const outDir = option(args, 'out', tmpDir('shots')) ?? tmpDir('shots')
+const outDir = option(args, 'out', tmpDir('cdp/shots')) ?? tmpDir('cdp/shots')
 const name = option(args, 'name', `shot-${Date.now()}`) ?? `shot-${Date.now()}`
 const budget = Number(option(args, 'budget', '20000'))
 const settle = Number(option(args, 'settle', '4000'))

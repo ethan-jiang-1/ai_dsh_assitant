@@ -19,7 +19,7 @@ import { mkTmpDir } from '../../tools/dev/tmp.mjs'
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const packageDir = join(repoRoot, 'packages', 'dsh-smart-assistant')
 const keep = process.argv.includes('--keep')
-const root = mkTmpDir('standalone-smoke', 'run-')
+const root = mkTmpDir('release/standalone-smoke', 'run-')
 const failures = []
 const blocked = []
 const step = message => console.log(`\n▸ ${message}`)

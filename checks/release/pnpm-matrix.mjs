@@ -11,7 +11,7 @@
  * This is release evidence, not a default gate: Corepack needs the network to fetch the requested
  * pnpm, and V8/registry conditions vary by machine. The supported floor is 10.6.0 (the first pnpm
  * that reads `nodeLinker`/`autoInstallPeers` from the profile's pnpm-workspace.yaml); 10.4 and
- * older fail the add with ERR_PNPM_ADDING_TO_ROOT. Reports land under runtime/tmp/pnpm-matrix/reports/.
+ * older fail the add with ERR_PNPM_ADDING_TO_ROOT. Reports land under runtime/tmp/release/pnpm-matrix/reports/.
  *
  * Usage: pnpm pnpm-matrix -- --pnpm <version> --expect install|reject [--dsh <path>] [--keep]
  * Exit 0 = the expected install/reject outcome, and for install the composition carries the preset.
@@ -20,6 +20,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { tmpDir } from '../../tools/dev/tmp.mjs'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const packageDir = join(repoRoot, 'packages', 'dsh-smart-assistant')
@@ -55,7 +56,7 @@ if (dshArgument !== undefined && !existsSync(dsh)) {
   process.exit(2)
 }
 
-const root = join(repoRoot, 'runtime', 'tmp', 'pnpm-matrix')
+const root = tmpDir('release/pnpm-matrix')
 const corepackHome = join(root, 'corepack')
 const versionDir = join(root, `pnpm-${pnpmVersion}`)
 const home = join(versionDir, 'dsh-home')

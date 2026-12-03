@@ -18,6 +18,8 @@ const ROOT_DIRECTORIES = [
   'logs',
   'dev/harness-home',
   'runtime/harness-home',
+  'runtime/state',
+  'runtime/reports',
   'runtime/tmp',
   '.tmp',
   '.desk',

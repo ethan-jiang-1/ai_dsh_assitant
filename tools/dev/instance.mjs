@@ -11,7 +11,7 @@
  * 启动时刻，就判定该实例已经过期，交回调用方去新起一个（`tools/dev/start.sh` 会顺手收掉旧的）。
  * 技能正文（`presets/assistant/skills/**`）刻意不在判据里：它是活根，改技能不需要新进程。
  *
- * 账本住仓库内 `runtime/tmp/start/instance.json`（硬规则 8；`runtime/` 不入库）。
+ * 账本住仓库内 `runtime/state/start/instance-<profile>-<tag>.json`（硬规则 9；`runtime/` 不入库）。
  * CLI（供 start.sh 调用，不给人敲）：
  *   node tools/dev/instance.mjs --check  <repoRoot> <profile>   # 可复用→stdout 打 URL、exit 0
  *   node tools/dev/instance.mjs --record <repoRoot> <profile> <url> <pid>
@@ -52,7 +52,7 @@ export function devHome(repoRoot) {
 /** One registry entry per (profile, home) pair, so a custom home cannot be handed a foreign URL. */
 export function registryPath(repoRoot, profile = 'dev', home = devHome(repoRoot)) {
   const tag = createHash('sha256').update(`${profile}:${home}`).digest('hex').slice(0, 10)
-  return join(repoRoot, 'runtime', 'tmp', 'start', `instance-${profile}-${tag}.json`)
+  return join(repoRoot, 'runtime', 'state', 'start', `instance-${profile}-${tag}.json`)
 }
 
 /** 目录/文件树里最新的 mtime（ms）；不存在算 0。 */

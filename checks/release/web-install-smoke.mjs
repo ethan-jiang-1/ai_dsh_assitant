@@ -15,6 +15,7 @@ import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, 
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { mkTmpDir } from '../../tools/dev/tmp.mjs'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const argv = process.argv.slice(2)
@@ -59,9 +60,7 @@ if (chrome === undefined || !existsSync(chrome)) {
   process.exit(2)
 }
 
-const smokeRoot = join(repoRoot, 'runtime', 'tmp', 'web-install-smoke')
-mkdirSync(smokeRoot, { recursive: true })
-const root = mkdtempSync(join(smokeRoot, 'run-'))
+const root = mkTmpDir('release/web-install-smoke', 'run-')
 const home = join(root, 'home')
 const dshHome = join(root, 'dsh-home')
 const agents = join(root, 'agents')

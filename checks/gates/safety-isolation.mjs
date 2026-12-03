@@ -1,7 +1,7 @@
 /**
  * V2 Group C — Safety & Isolation Gates (Gates 9, 10, 11b):
  *   9. Dual-home iron rule: maintenance scripts never inherit ambient `DSH_HOME` / `~/.dsh`.
- *  10. Temp files stay inside `runtime/tmp/`: scripts never write to `/tmp` or bare `os.tmpdir()`.
+ *  10. Temp files stay inside `runtime/tmp/` via `tools/dev/tmp.mjs`: scripts never write to `/tmp`, bare `os.tmpdir()`, or manual `join(..., 'runtime', 'tmp', ...)`.
  *  11b. No machine-local absolute user home paths in tracked files.
  */
 import { guardDirectExecution, stripCodeComments } from './shared.mjs'
@@ -29,8 +29,27 @@ export function dshHomeInheritanceProblems(files) {
 }
 
 /**
+ * Scripts that legitimately define or pin the `runtime/tmp` root itself (launcher env,
+ * Vitest runner/preload, sweep default, and gate self-checks). Everything else under
+ * `checks/`, `probes/`, and `tools/` must allocate via `tools/dev/tmp.mjs`.
+ */
+const TMP_ROOT_OWNER_ALLOWLIST = new Set([
+  'tools/dev/tmp.mjs',
+  'tools/dev/dsh.mjs',
+  'tools/maintenance/sweep.mjs',
+  'checks/test/run.mjs',
+  'checks/test/preload.mjs',
+  'checks/gates/safety-isolation.mjs',
+  'checks/verify/run.mjs',
+  'checks/release/handoff-core.mjs',
+])
+
+const MANUAL_RUNTIME_TMP_JOIN = /\b(?:join|resolve)\s*\([^)]*['"]runtime['"]\s*,\s*['"]tmp['"]/
+
+/**
  * Gate 10: Owned maintenance/check/probe scripts keep temporary artifacts inside `runtime/tmp/`,
- * never writing directly to `/tmp/` or bare `os.tmpdir()`.
+ * never writing directly to `/tmp/` or bare `os.tmpdir()`, and never bypassing `tools/dev/tmp.mjs`
+ * with ad-hoc `join(..., 'runtime', 'tmp', ...)` paths.
  *
  * The `/tmp/` test matches a path ROOT, not the substring: `runtime/tmp/` stays legal, while
  * `"/tmp/x"`, `'/tmp/x'` and a bare `cp x /tmp/y` all trip it. Requiring a quote in front (the
@@ -42,13 +61,17 @@ export function dshHomeInheritanceProblems(files) {
 export function scratchPathProblems(files) {
   const problems = []
   for (const file of files) {
-    if (file.path.endsWith('tools/dev/tmp.mjs') || file.path.endsWith('tools/maintenance/sweep.mjs') || file.path.endsWith('checks/gates/safety-isolation.mjs')) continue
+    const normalized = file.path.replaceAll('\\', '/')
+    if (normalized.endsWith('tools/dev/tmp.mjs') || normalized.endsWith('tools/maintenance/sweep.mjs') || normalized.endsWith('checks/gates/safety-isolation.mjs')) continue
     const code = stripCodeComments(file.text)
     if (/\btmpdir\s*\(\s*\)/.test(code)) {
       problems.push(`${file.path}: calls os.tmpdir() — use tools/dev/tmp.mjs (runtime/tmp/<purpose>/) instead`)
     }
     if (/(^|[^\w/])\/tmp\//m.test(code)) {
       problems.push(`${file.path}: hardcodes /tmp/ — use tools/dev/tmp.mjs (runtime/tmp/<purpose>/) instead`)
+    }
+    if (![...TMP_ROOT_OWNER_ALLOWLIST].some(allowed => normalized.endsWith(allowed)) && MANUAL_RUNTIME_TMP_JOIN.test(code)) {
+      problems.push(`${file.path}: constructs runtime/tmp/ directly — use tmpDir()/mkTmpDir()/scratchDir() from tools/dev/tmp.mjs instead`)
     }
   }
   return problems

@@ -18,6 +18,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { tmpDir } from '../dev/tmp.mjs'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const packageDir = join(repoRoot, 'packages', 'dsh-smart-assistant')
@@ -49,7 +50,7 @@ else if (publish) bad('clean worktree', `${dirty.split('\n').length} path(s) unc
 else ok('clean worktree (warn only in dry mode)', `${dirty.split('\n').length} path(s) uncommitted`)
 
 // 3. 版本没发过：同一个版本不能被两个不同的 tarball 占用。
-const published = run('npm', ['view', spec, 'version', '--cache', join(repoRoot, 'runtime', 'tmp', 'npm-cache')])
+const published = run('npm', ['view', spec, 'version', '--cache', tmpDir('npm-cache')])
 const registrySaid = `${published.stdout ?? ''}${published.stderr ?? ''}`
 if (published.status === 0 && (published.stdout ?? '').trim() === packageManifest.version) {
   bad('version not already published', `${spec} already exists on the registry — bump the version`)
@@ -96,7 +97,7 @@ if (!publish) {
   process.exit(0)
 }
 
-const published_ = run('npm', ['publish', tarball, '--access', 'public', '--cache', join(repoRoot, 'runtime', 'tmp', 'npm-cache')], { cwd: repoRoot })
+const published_ = run('npm', ['publish', tarball, '--access', 'public', '--cache', tmpDir('npm-cache')], { cwd: repoRoot })
 if (published_.status !== 0) {
   console.error(`publish: npm publish failed — ${(published_.stderr ?? '').trim().split('\n').slice(-8).join('\n')}`)
   process.exit(1)

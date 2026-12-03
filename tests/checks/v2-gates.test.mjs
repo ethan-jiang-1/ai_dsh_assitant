@@ -351,6 +351,7 @@ describe('V2 Group C–D gates (9–16): safety, self-containment & docs', () =>
     // Gates 9 & 10
     expect(dshHomeInheritanceProblems([{ path: 'tools/x.mjs', text: 'const h = process.env.DSH_HOME || homedir()' }])).toHaveLength(1)
     expect(scratchPathProblems([{ path: 'tools/x.mjs', text: 'const d = tmpdir()' }])).toHaveLength(1)
+    expect(scratchPathProblems([{ path: 'tools/x.mjs', text: "const d = join(repoRoot, 'runtime', 'tmp', 'rogue')" }])).toHaveLength(1)
 
     // Gate 11: commit safety, residue, oversized blob, machine-local paths
     expect(commitSafetyProblems({

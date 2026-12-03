@@ -53,7 +53,7 @@ function dshCommand() {
 }
 
 const packageJson = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8'))
-const home = mkTmpDir('install-parity', 'run-')
+const home = mkTmpDir('release/install-parity', 'run-')
 const profile = 'parity'
 const env = {
   ...process.env,

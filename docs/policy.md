@@ -15,7 +15,7 @@
 | 07 | 宿主构建 | 双端 `tsdown` scratch 字节新鲜度校验（缺失 `lib/` 必红，Node + Browser）、浏览器 classic-script 安全与客户端 `<= 3,000` 行预算校验（客户端预算子项在源码中标记为 `Gate 7b`） | `checks/gates/build-freshness.mjs` |
 | 08 | 宿主构建 | YAML 组合解析、核心零非闭包实验包/目录选择器/`office-to-pdf`、override 台账一致、exports 目标无条件存在校验、Headless 禁用 `cabinet-roster` | `checks/gates/composition.mjs` |
 | 09 | 安全隔离 | 双 home 铁律：维护与探针脚本永不继承日用 `~/.dsh` | `checks/gates/safety-isolation.mjs` |
-| 10 | 安全隔离 | 临时文件只落 `runtime/tmp/`（禁裸 `/tmp/` 与 `os.tmpdir()`） | `checks/gates/safety-isolation.mjs` |
+| 10 | 安全隔离 | 临时文件只落 `runtime/tmp/` 且经 `tools/dev/tmp.mjs` 单一入口登记分配（禁裸 `/tmp/`、`os.tmpdir()` 与绕过 `tmp.mjs` 手拼路径） | `checks/gates/safety-isolation.mjs` |
 | 11 | 安全隔离 | `.gitignore` / 跟踪残留 / 文件体积上限 + 零本机绝对用户路径 | `checks/gates/commit-safety.mjs` · `checks/gates/safety-isolation.mjs` |
 | 12 | 安全隔离 | 发布包自闭性与裸 ESM 导出：`src/` 不越界不提 `vendor/`，`lib/` 零残留 `cabinet-core` 说明符，且 Node 产物对 `@deepseek-ai/*` 的全部具名导入必须在真实运行时导出中存在 | `checks/gates/self-containment.mjs` |
 | 13 | 文档协作 | 现行 `docs/` 与入口文档的相对链接、反引号仓内路径全部存在 | `checks/gates/docs-collab.mjs` |

@@ -12,9 +12,9 @@
 | `setup.sh` | 在目标 `DSH_HOME` 建立 `dev` / `dev-task` profile、清理淘汰 V1 默认预设并挂载 `--patch` overlay |
 | `ensure-build.mjs` | 启动前复核包构建新鲜度并按需补 build |
 | `home.mjs` | 解析隔离 dev home 路径（`runtime/harness-home`） |
-| `instance.mjs` | `pnpm start` 实例账本与指纹失效判据 |
+| `instance.mjs` | `pnpm start` 实例账本（`runtime/state/start/`）与指纹失效判据 |
 | `launch-mode.mjs` | vendor CLI 预编译 vs 源码启动判据 |
 | `plugin-link.mjs` | plugin symlink / 依赖指纹对比辅助 |
-| `tmp.mjs` | `runtime/tmp/<用途>` 仓内临时路径单一入口 |
+| `tmp.mjs` | `runtime/tmp/<用途>` 与 `scratch/<topic>` 仓内临时路径单一入口 |
 | `overlays/` | 仅通过 `--patch` 注入的开发期 overlay YAML（`profile-patch-dev.yml`、`profile-patch-headless.yml`） |
 | `lib/` | `dev-credentials.mjs` 等隔离凭证读取辅助 |
