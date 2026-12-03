@@ -2100,16 +2100,39 @@ describe('Phase 3 native desktop UI slots', () => {
     }
     expect(overrides[0]?.tokens['--dsw-alias-bg-base']).toEqual({ light: '#f8f9fb', dark: '#09090b' })
 
+    const styleEl = document.getElementById('dsha-theme-vars')
+    expect(styleEl?.textContent).toContain('[class*="headline"]:has([data-testid="dsha-hero-brand-mark"])>[class*="titleGroup"]{display:none;}')
+    expect(styleEl?.textContent).toContain('[class*="fishHitbox"]:has([data-testid="dsha-hero-brand-mark"]){flex:0 1 auto;min-width:0;max-width:100%;}')
+
+    let activeLocale = 'zh-CN'
+    const localeListeners = new Set<() => void>()
+    const stopLocale = bindLocaleSource({
+      register: () => () => {},
+      getSnapshot: () => ({ active: activeLocale }),
+      subscribe: (fn) => { localeListeners.add(fn); return () => { localeListeners.delete(fn) } },
+    })
+
     const store = new CabinetClientStore(async () => Response.json({ ok: true, dataDir: '/tmp', deskDir: '/tmp/desk', manifest: { schemaVersion: 1, revision: 1, deskDir: '/tmp/desk', seats: [] }, conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {} }))
     registerBrandAndHome(ctx, store)
     const HeroMark = reg.get('conversation.hero.brand.mark:single') as ((p: { size?: number }) => React.ReactElement) | undefined
     expect(HeroMark).toBeTypeOf('function')
     const mMark = mount(React.createElement(HeroMark!, { size: 34 }))
     expect(mMark.el.querySelector('[data-testid="dsha-hero-brand-mark"]')).not.toBeNull()
+    expect(mMark.el.querySelector('[data-testid="dsha-hero-brand-name"]')?.textContent).toBe('私人幕僚台')
+    expect(mMark.el.textContent).not.toContain('探索未至之境')
+    expect(mMark.el.textContent).not.toContain('预览版')
+
+    act(() => {
+      activeLocale = 'en-US'
+      for (const fn of localeListeners) fn()
+    })
+    expect(mMark.el.querySelector('[data-testid="dsha-hero-brand-name"]')?.textContent).toBe('Executive Cabinet')
     mMark.unmount()
+    stopLocale()
 
     for (const d of disposers) d()
     expect(disposedOverride).toBe(true)
+    expect(document.getElementById('dsha-theme-vars')).toBeNull()
   })
 
   it('V4-S2: renders Handoff Rail steps + SEALED/taint badges + 1-click reader open, and registers ✦ 记住这条 assistant-actions button', async () => {

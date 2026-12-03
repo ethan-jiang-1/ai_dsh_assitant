@@ -8,14 +8,19 @@ import { createElement as ce, reactSurface } from './chrome/runtime'
 
 export const CABINET_HOME_PANEL_ID = 'cabinet-home'
 
+const productBrandTitle = (lang: ReturnType<typeof useProductLang>): string => tr('私人幕僚台', 'Executive Cabinet', lang)
+
 export function CabinetBrandMark({ size = 20 }: { readonly size?: number }): ReturnType<typeof ce> {
   return svgBox(size, '0 0 24 24', { 'data-testid': 'dsha-brand-mark' }, ce('rect', { x: 2.5, y: 2.5, width: 19, height: 19, rx: 5.5, fill: 'var(--dsha-accent)' }), ce('path', { d: 'M8 8.5h8M8 12.2h5.2M8 15.8h8', stroke: '#ffffff', strokeWidth: 2, strokeLinecap: 'round' }), ce('circle', { cx: 16.2, cy: 12.2, r: 1.4, fill: '#ffffff' }))
 }
 export function CabinetHeroBrandMark({ size = 34 }: { readonly size?: number }): ReturnType<typeof ce> {
-  return svgBox(size, '0 0 36 36', { 'data-testid': 'dsha-hero-brand-mark' }, ce('rect', { x: 2.5, y: 2.5, width: 31, height: 31, rx: 9, fill: 'var(--dsha-accent-tint)', stroke: 'var(--dsha-accent-line)', strokeWidth: 1.5 }), ce('path', { d: 'M11 12.5h14M11 18h9.2M11 23.5h14', stroke: 'var(--dsha-accent)', strokeWidth: 2.4, strokeLinecap: 'round' }), ce('circle', { cx: 24.5, cy: 18, r: 2.1, fill: 'var(--dsha-accent)' }))
+  const title = productBrandTitle(useProductLang())
+  return ce('span', { className: 'dsha-hero-brand', 'data-testid': 'dsha-hero-brand' },
+    svgBox(size, '0 0 36 36', { 'data-testid': 'dsha-hero-brand-mark', style: { flexShrink: 0 } }, ce('rect', { x: 2.5, y: 2.5, width: 31, height: 31, rx: 9, fill: 'var(--dsha-accent-tint)', stroke: 'var(--dsha-accent-line)', strokeWidth: 1.5 }), ce('path', { d: 'M11 12.5h14M11 18h9.2M11 23.5h14', stroke: 'var(--dsha-accent)', strokeWidth: 2.4, strokeLinecap: 'round' }), ce('circle', { cx: 24.5, cy: 18, r: 2.1, fill: 'var(--dsha-accent)' })),
+    ce('span', { className: 'dsha-hero-brand-name', 'data-testid': 'dsha-hero-brand-name' }, title))
 }
 export function CabinetBrandName(): ReturnType<typeof ce> {
-  return ce('span', { className: 'dsha-brand-name', 'data-testid': 'dsha-brand-name' }, tr('私人幕僚台', 'Executive Cabinet', useProductLang()))
+  return ce('span', { className: 'dsha-brand-name', 'data-testid': 'dsha-brand-name' }, productBrandTitle(useProductLang()))
 }
 const HomeIcon = ({ size = 16 }: { readonly size?: number }) => svgBox(size, '0 0 20 20', {}, ce('path', { d: 'M3.5 9.2L10 3.8l6.5 5.4V16a1.5 1.5 0 0 1-1.5 1.5h-3.3v-4.2a1.7 1.7 0 0 0-3.4 0v4.2H5A1.5 1.5 0 0 1 3.5 16V9.2Z', stroke: 'currentColor', strokeWidth: 1.55, strokeLinejoin: 'round' }))
 

@@ -190,6 +190,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     await runtime.declare({
       'sidebar.brand.mark': { kind: 'single', scope: 'root' },
       'sidebar.brand.name': { kind: 'single', scope: 'root' },
+      'conversation.hero.brand.mark': { kind: 'single', scope: 'root' },
       'sidebar.panellist': { kind: 'list', scope: 'root' },
       main: { kind: 'keyed', scope: 'root' },
       'conversation.input.dock': { kind: 'list', scope: 'root' },
@@ -202,9 +203,12 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     // Mount generation 1
     const handle1 = await runtime.mount(pluginDef)
 
-    // Real SlotRegistry renders brand, panellist icons, main panels, and right-sidebar reader
+    // Real SlotRegistry renders brand, hero brand, panellist icons, main panels, and right-sidebar reader
     const brandSlot = runtime.renderSlot('sidebar.brand.name' as never, {} as never)
     expect(brandSlot.container.textContent?.length).toBeGreaterThan(0)
+    const heroSlot = runtime.renderSlot('conversation.hero.brand.mark' as never, { size: 34 } as never)
+    expect(heroSlot.container.querySelector('[data-testid="dsha-hero-brand-mark"]')).not.toBeNull()
+    expect(heroSlot.container.querySelector('[data-testid="dsha-hero-brand-name"]')?.textContent).toBe('私人幕僚台')
 
     const navSlot = runtime.renderSlot('sidebar.panellist' as never, {} as never)
     expect(navSlot.container.querySelectorAll('svg').length).toBeGreaterThanOrEqual(4)
@@ -257,12 +261,14 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     await handle1.dispose()
     await runtime.flush()
     expect(runtime.slots.entries('sidebar.panellist' as never)).toHaveLength(0)
+    expect(runtime.slots.entries('conversation.hero.brand.mark' as never)).toHaveLength(0)
     expect(runtime.slots.entries('main' as never)).toHaveLength(0)
     expect(runtime.slots.entries('sidebar.right.pane.tab' as never)).toHaveLength(0)
     expect(disposers.rightTab).toBe(1)
     expect(disposers.locale).toBe(1)
     expect(disposers.theme).toBe(1)
     expect(brandSlot.container.textContent).toBe('')
+    expect(heroSlot.container.textContent).toBe('')
 
     // HMR reload generation 2: remounts cleanly with zero duplicate registrations
     const handle2 = await runtime.mount(pluginDef)
