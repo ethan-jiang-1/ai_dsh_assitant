@@ -16,6 +16,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
+import FsLocal from '@deepseek-ai/dsh-fs-local'
+import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   createMemoryProposal,
@@ -69,13 +71,17 @@ async function createRouteMatrixHarness(opts?: { readonly failCreateSession?: ()
   process.env.DSH_HOME = dshHome
 
   const ctx = new Context()
+  mkdirSync(deskDir, { recursive: true })
+  await ctx.plugin(FsLocal, { cwd: deskDir })
+  await mountAgentLoopTestDependencies(ctx, {
+    tools: { mode: 'native' },
+    workingDirectory: true,
+    systemPrompt: { personaPrefix: '', includeRuntimeContext: false },
+  })
   let seq = 0
   const routes = new Map<string, RegisteredRoute>()
   const followups = new Map<string, unknown[]>()
 
-  ctx.provide('tools', { guard: () => () => {}, register: () => () => {}, schemas: () => [] })
-  ctx.provide('agents', { list: () => [] })
-  ctx.provide('systemPrompt', { section: () => () => {} })
   ctx.provide('workspaceRegistry', {
     archivedSessionIds: [],
     create: async (dir: string) => ({ id: `ws-${dir}` }),
@@ -141,7 +147,8 @@ async function createRouteMatrixHarness(opts?: { readonly failCreateSession?: ()
     roster,
     routes,
     call,
-    cleanup: () => {
+    cleanup: async () => {
+      await ctx.fiber.dispose()
       if (prevHome === undefined) Reflect.deleteProperty(process.env, 'DSH_HOME')
       else process.env.DSH_HOME = prevHome
     },
@@ -166,7 +173,7 @@ describe('HTTP route invariants matrix (/api/cabinet.*)', () => {
       }
       expect(snapshotDir(h.dataDir)).toEqual(before)
     } finally {
-      h.cleanup()
+      await h.cleanup()
     }
   })
 
@@ -269,7 +276,7 @@ describe('HTTP route invariants matrix (/api/cabinet.*)', () => {
       expect(rCommitSym.status).toBe(403)
       expect(readFileSync(outsideFile, 'utf8')).toBe('OUTSIDE_LEAK_CANARY')
     } finally {
-      h.cleanup()
+      await h.cleanup()
     }
   })
 
@@ -336,7 +343,7 @@ describe('HTTP route invariants matrix (/api/cabinet.*)', () => {
       expect((await h.call('/api/cabinet.memory-proposal', 'POST', { id: proposal.id, action: 'confirm' })).status).toBe(200)
       expect((await h.call('/api/cabinet.memory-proposal', 'POST', { id: proposal.id, action: 'dismiss' })).status).toBe(409)
     } finally {
-      h.cleanup()
+      await h.cleanup()
     }
   })
 
@@ -387,7 +394,7 @@ describe('HTTP route invariants matrix (/api/cabinet.*)', () => {
       const mFresh = h.host.getMatterById('mtr-fresh-active')!
       expect(mFresh.status).toBe('active')
     } finally {
-      h.cleanup()
+      await h.cleanup()
     }
   })
 })

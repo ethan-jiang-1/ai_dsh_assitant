@@ -59,7 +59,12 @@ describe('cabinet-core deliverable reader', () => {
       expect(range.content).toContain('row-14,val-140')
     }
 
-    expect(readCitedSource(ws, '../outside/secret.txt:L1-L2').ok).toBe(false)
+    const missing = readCitedSource(ws, 'sources/missing.csv:L1')
+    expect(missing.ok).toBe(false)
+    if (!missing.ok) expect(missing.errorCode).toBe('not_found')
+    const escaped = readCitedSource(ws, '../outside/secret.txt:L1-L2')
+    expect(escaped.ok).toBe(false)
+    if (!escaped.ok) expect(escaped.errorCode).toBe('invalid')
     expect(readCitedSource(ws, '/etc/passwd:L1').ok).toBe(false)
     expect(readCitedSource(ws, 'sources/escape.csv:L1').ok).toBe(false)
     expect(readCitedSource(ws, 'sources/q3.csv:L0').ok).toBe(false)

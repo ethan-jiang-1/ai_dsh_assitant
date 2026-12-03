@@ -26,7 +26,6 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { WorkspaceTypertGenerator } from '../../vendor/dsh/packages/typert/generator/src/workspace.ts'
 
 // fileURLToPath returns a FILE path; resolving it against a relative segment treats the file as a
 // directory (tools/maintenance/repair-vendor-artifacts.mjs/vendor/dsh). dirname first: the move to
@@ -42,7 +41,7 @@ const SUBPATH_PACKAGES = [
 
 /**
  * Packages whose built libs the real-loader preset import walks into. The composition suite
- * (tests/composition/preset-composition.spec.ts) loads this package's four tool
+ * (tests/host/cabinet-composition.spec.ts) loads this package's four tool
  * rows through the Loader, whose internal.import resolves with plain Node — realpath into vendor
  * `lib/`, not the src tree tsx/vitest alias. Those rows import `@deepseek-ai/dsh-tools` and
  * `@deepseek-ai/dsh-skill-filesystem` as peers, and the built dsh-tools imports
@@ -58,12 +57,13 @@ const LOADER_PEER_PACKAGES = [
   { directory: 'packages/skill/skill-filesystem', entry: 'index' },
 ]
 
-function step(name, run) {
+async function step(name, run) {
   process.stdout.write(`▸ ${name}\n`)
-  run()
+  await run()
 }
 
-step('typert: regenerate per-package artifacts (host face)', () => {
+await step('typert: regenerate per-package artifacts (host face)', async () => {
+  const { WorkspaceTypertGenerator } = await import(new URL('../../vendor/dsh/packages/typert/generator/src/workspace.ts', import.meta.url).href)
   const hasTypertExport = exports => exports !== null && typeof exports === 'object' && './typert' in exports
   const generator = new WorkspaceTypertGenerator(vendorRoot, { checkDiagnostics: false })
   const packages = generator.discover(['host'])
@@ -89,14 +89,14 @@ step('typert: regenerate per-package artifacts (host face)', () => {
   process.stdout.write(`  ok   ${emitted} artifact set(s) across ${packages.length} package(s)\n`)
 })
 
-step('tsc: emit the packages the loader imports by path', () => {
+await step('tsc: emit the packages the loader imports by path', () => {
   const directories = [...new Set([...SUBPATH_PACKAGES, ...LOADER_PEER_PACKAGES].map(item => item.directory))]
   for (const directory of directories) {
     execFileSync('npx', ['tsc', '-b', join(vendorRoot, directory, 'tsconfig.json')], { cwd: vendorRoot, stdio: 'inherit' })
   }
 })
 
-step('shims: bridge lib/<entry>.js → lib/types/<entry>.js', () => {
+await step('shims: bridge lib/<entry>.js → lib/types/<entry>.js', () => {
   // `export *` deliberately excludes `default`, so a shim only carries a module's default when it
   // re-exports it by name. The original shim assumed none of these modules had one; 0.2.1-rc.2
   // broke that — dsh-llm's src ends in `export default LlmRuntime`, and without the forward the
@@ -117,7 +117,7 @@ step('shims: bridge lib/<entry>.js → lib/types/<entry>.js', () => {
   }
 })
 
-step('fixup: llm attribution must reach the manifest through the tsc outDir', () => {
+await step('fixup: llm attribution must reach the manifest through the tsc outDir', () => {
   // Upstream layout bug at our pin: src/attribution.ts reads '../package.json' — correct from
   // src/, but the package tsconfig emits at lib/types/, one level deeper, and tsc does not
   // rewrite createRequire string arguments. The tsdown bundle inlines the manifest, so only

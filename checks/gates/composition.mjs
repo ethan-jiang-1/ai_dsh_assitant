@@ -26,6 +26,7 @@ const FORBIDDEN_CORE_PACKAGES = [
  *   packageManifest: Record<string, any>,
  *   productDocText: string,
  *   packageDir: string,
+ *   upstreamDocText?: string,
  * }} input
  * @returns {string[]}
  */
@@ -36,6 +37,7 @@ export function compositionHygieneProblems({
   packageManifest,
   productDocText,
   packageDir,
+  upstreamDocText,
 }) {
   const problems = []
   for (const file of yamlFiles) {
@@ -62,15 +64,29 @@ export function compositionHygieneProblems({
     }
   } catch { /* reported above */ }
 
-  // Bare vendor overrides in cordis.patch.yml must be recorded in docs/contracts/product.md.
+  // Bare vendor overrides in cordis.patch.yml and docs/contracts/product.md override ledger must match in BOTH directions.
   try {
     const patchRows = parseCordisYaml(patchText)
     if (Array.isArray(patchRows)) {
+      const bareIds = new Set()
       for (const row of patchRows) {
         if (row && typeof row === 'object' && typeof row.id === 'string' && !('insert' in row)) {
+          bareIds.add(row.id)
           if (!productDocText.includes(`\`${row.id}\``)) {
             problems.push(`cordis.patch.yml: bare vendor override "${row.id}" is missing from docs/contracts/product.md override ledger`)
           }
+        }
+      }
+      for (const match of productDocText.matchAll(/^\|\s*`([a-z0-9-]+)`\s*\|/gm)) {
+        const ledgerId = match[1]
+        if (ledgerId !== undefined && !bareIds.has(ledgerId)) {
+          problems.push(`docs/contracts/product.md: override ledger row "${ledgerId}" does not match any bare override in cordis.patch.yml`)
+        }
+      }
+      if (upstreamDocText !== undefined) {
+        const countMatch = /(\d+)\s*条裸\s*`?- id:`?/.exec(upstreamDocText)
+        if (countMatch !== null && Number(countMatch[1]) !== bareIds.size) {
+          problems.push(`vendor/UPSTREAM.md: declares ${countMatch[1]} bare overrides, but cordis.patch.yml has ${bareIds.size}`)
         }
       }
       // Subpath rows pointing at `dsh-smart-assistant/...` must match package.json exports.

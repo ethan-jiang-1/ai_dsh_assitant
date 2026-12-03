@@ -7,20 +7,20 @@
 | 编号 | 分组 | 门禁职责 | 实现核 |
 |---:|---|---|---|
 | 01 | 架构边界 | `cabinet-core` 零 `@deepseek-ai/*` 依赖 + 运行时核心零示范席位 ID 硬编码 | `checks/gates/architecture-boundary.mjs` |
-| 02 | 架构边界 | 5 条 DSH 跨版本护栏（禁 `agents.roots()` / `agents.resume()` / `settings.register()` / 直写会话 JSONL 文件；官方 `ignorable: true` `appendPluginRecord` 只读迹线除外；`MessageSourceMap` 交叉 `& ContextFormed`；function 插件入口 `src/index.ts` / `src/roster.ts` 只具名导出 `name` / `inject` / `apply` 且禁 `export default`——`Loader.unwrapExports` 偏取 `.default`，DSH postmortem 0001） | `checks/gates/architecture-boundary.mjs` |
+| 02 | 架构边界 | 5 条 DSH 跨版本护栏（禁 `agents.roots()` / `agents.resume()` / `settings.register()` / 直写会话 JSONL 文件；官方 `ignorable: true` `appendPluginRecord` 只读迹线除外；`MessageSourceMap` 交叉 `& ContextFormed`；function 插件入口 `src/index.ts` / `src/roster.ts` 只具名导出 `name` / `inject` / `apply` 且禁 `export default`——`Loader.unwrapExports` 偏取 `.default`，DSH postmortem 0001）；外加协议常量防漂移、客户端 XSS / API 错误正则防回潮与 `tests/` 全仓禁止 `FakeAgent` / `ctx.provide('tools'\|'agents'\|'systemPrompt', fake)` | `checks/gates/architecture-boundary.mjs` |
 | 03 | 架构边界 | 严禁禁用原生 `ui-sidebar` | `checks/gates/architecture-boundary.mjs` |
 | 04 | 架构边界 | 三档能力预设物理隔离（禁全局 `tool-working-directory`、`external` 无 Shell/跨库检索、`sealed` 无外网/Shell、`tool-subagent` 禁选外部预设） | `checks/gates/architecture-boundary.mjs` |
 | 05 | 宿主构建 | `vendor/dsh` 只读洁净（禁任何修改与未跟踪文件）与钉位校验 + semver 发布 Tag 一致性（`pnpm verify:fast` 必跑，豁免 `archive/*`；打发布 tag 后自动激活校核） | `checks/gates/vendor-release.mjs` |
-| 06 | 宿主构建 | `@deepseek-ai/*` peer 依赖、`cabinet-core` 不进 `dependencies`、`--noEmit` typecheck、`prepack` 产物防线、`tsconfig.base.json` 双向路径对齐与 `tsconfig.tsx.json` 新鲜度 | `checks/gates/vendor-release.mjs` · `checks/gates/resolution.mjs` |
-| 07 | 宿主构建 | 双端 `tsdown` scratch 字节新鲜度校验（缺失 `lib/` 必红，Node + Browser）、浏览器 classic-script 安全与客户端 `<= 3,000` 行预算校验（客户端预算子项在源码中标记为 `Gate 7b`） | `checks/gates/build-freshness.mjs` |
-| 08 | 宿主构建 | YAML 组合解析、核心零非闭包实验包/目录选择器/`office-to-pdf`、override 台账一致、exports 目标无条件存在校验、Headless 禁用 `cabinet-roster` | `checks/gates/composition.mjs` |
+| 06 | 宿主构建 | `@deepseek-ai/*` peer 依赖、`cabinet-core` 不进 `dependencies`、`--noEmit` typecheck、`prepack` 产物防线、`tsconfig.base.json` 双向路径对齐、`tsconfig.tsx.json` 新鲜度与 `tsconfig.scripts.json` 零 `exclude` 盲区 | `checks/gates/vendor-release.mjs` · `checks/gates/resolution.mjs` |
+| 07 | 宿主构建 | 双端 `tsdown` scratch 字节新鲜度校验（缺失 `lib/` 必红，Node + Browser）、浏览器 classic-script 安全与客户端 `<= 3,000` 行预算及入口注释一致校验（`Gate 7b`） | `checks/gates/build-freshness.mjs` |
+| 08 | 宿主构建 | YAML 组合解析、核心零非闭包实验包/目录选择器/`office-to-pdf`、override 台账与 `vendor/UPSTREAM.md` 双向一致、exports 目标无条件存在校验、Headless 禁用 `cabinet-roster` | `checks/gates/composition.mjs` |
 | 09 | 安全隔离 | 双 home 铁律：维护与探针脚本永不继承日用 `~/.dsh` | `checks/gates/safety-isolation.mjs` |
 | 10 | 安全隔离 | 临时文件只落 `runtime/tmp/` 且经 `tools/dev/tmp.mjs` 单一入口登记分配（禁裸 `/tmp/`、`os.tmpdir()` 与绕过 `tmp.mjs` 手拼路径） | `checks/gates/safety-isolation.mjs` |
 | 11 | 安全隔离 | `.gitignore` / 跟踪残留 / 文件体积上限 + 零本机绝对用户路径 | `checks/gates/commit-safety.mjs` · `checks/gates/safety-isolation.mjs` |
 | 12 | 安全隔离 | 发布包自闭性与裸 ESM 导出：`src/` 不越界不提 `vendor/`，`lib/` 零残留 `cabinet-core` 说明符，且 Node 产物对 `@deepseek-ai/*` 的全部具名导入必须在真实运行时导出中存在 | `checks/gates/self-containment.mjs` |
 | 13 | 文档协作 | 现行 `docs/` 与入口文档的相对链接、反引号仓内路径全部存在 | `checks/gates/docs-collab.mjs` |
-| 14 | 文档协作 | `docs/` 严禁链接回 `_backlog/` | `checks/gates/docs-collab.mjs` |
-| 15 | 文档协作 | `_backlog/` 活跃 issue 状态与索引、活跃 research 目录与索引一致 | `checks/gates/docs-collab.mjs` |
+| 14 | 文档协作 | `docs/` 与随包分发的 `packages/dsh-smart-assistant/README.md` 严禁链接或指向内部 `_backlog/` | `checks/gates/docs-collab.mjs` |
+| 15 | 文档协作 | `_backlog/` 活跃 issue 状态与索引、活跃 research 目录与索引一致，且切片台账仍有未竟项的 issue 卡禁止标 `已落地`/`可关闭：是` | `checks/gates/docs-collab.mjs` |
 | 16 | 文档协作 | Agent Note 树/格式/正文引用/冻结归档（`notes.mjs`）+ 技能 frontmatter 与策展技能纯英文校验（`docs-collab.mjs`） | `checks/gates/notes.mjs` + `checks/gates/docs-collab.mjs` |
 
 外加 1 条元门禁（`wiring`）：确保 `checks/verify/verify-checks.mjs` 导出的每个门禁核都被 `checks/verify/run.mjs` 真实调用，绝无空转死门禁。

@@ -1,4 +1,4 @@
-/** V5 Browser client entry (`dsh-smart-assistant/client`): mounts native DSH slots (<= 2,500 LOC). */
+/** V5 Browser client entry (`dsh-smart-assistant/client`): mounts native DSH slots (<= 3,000 LOC budget). */
 import { registerAmbientDock } from './ambient-dock'
 import { CabinetClientStore } from './api'
 import { registerAssistantActions } from './assistant-actions'

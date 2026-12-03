@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import {
   OWNED_PRESET_IDS,
   RETIRED_PRESET_IDS,
+  hasWorkspaceProtocol,
   inspectProfileManifest,
   recordedPid,
   stripLegacyPatchBlock,
@@ -37,6 +38,13 @@ describe('bootstrap.mjs V1->V2 preset selection cleanup', () => {
     const uninstalled = stripPresetSelection(v2Patch, { presetIds: OWNED_PRESET_IDS })
     expect(uninstalled.action).toBe('removed')
     expect(uninstalled.text).not.toContain('cabinet-sealed')
+  })
+
+  it('detects workspace: protocol ranges before packing a directory with npm vs pnpm', () => {
+    expect(hasWorkspaceProtocol({ peerDependencies: { '@deepseek-ai/cordis': 'workspace:^' } })).toBe(true)
+    expect(hasWorkspaceProtocol({ dependencies: { yaml: '^2.8.1', 'cabinet-core': 'workspace:*' } })).toBe(true)
+    expect(hasWorkspaceProtocol({ peerDependencies: { '@deepseek-ai/cordis': '^0.2.1-rc.5' }, dependencies: { yaml: '^2.8.1' } })).toBe(false)
+    expect(hasWorkspaceProtocol(null)).toBe(false)
   })
 
   it('removes exact pre-0.2.0 legacy marker block and refuses edited marker blocks', () => {

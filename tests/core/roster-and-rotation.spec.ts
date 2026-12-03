@@ -141,14 +141,21 @@ describe('cabinet-core roster store, safe clone & desk validation', () => {
     mkdirSync(join(engDir, '.git'), { recursive: true })
 
     const ctx = { dshHome, userHome, packageDir: pkgDir }
-    expect(validateDeskDir(join(dshHome, 'sessions'), ctx).ok).toBe(false)
-    expect(validateDeskDir(join(userHome, '.ssh'), ctx).ok).toBe(false)
+    const sessionsCheck = validateDeskDir(join(dshHome, 'sessions'), ctx)
+    expect(sessionsCheck.ok).toBe(false)
+    expect(sessionsCheck.forbiddenReason).toBe('sessions')
+    const sshCheck = validateDeskDir(join(userHome, '.ssh'), ctx)
+    expect(sshCheck.ok).toBe(false)
+    expect(sshCheck.forbiddenReason).toBe('credentials')
     // Leading `~` expands against userHome so ~/.ssh hits the real forbidden_root guard
     const tildeSsh = validateDeskDir('~/.ssh', ctx)
     expect(tildeSsh.ok).toBe(false)
     expect(tildeSsh.errorCode).toBe('forbidden_root')
+    expect(tildeSsh.forbiddenReason).toBe('credentials')
     expect(validateDeskDir('~', ctx).errorCode).toBe('root_home')
-    expect(validateDeskDir(pkgDir, ctx).ok).toBe(false)
+    const pkgCheck = validateDeskDir(pkgDir, ctx)
+    expect(pkgCheck.ok).toBe(false)
+    expect(pkgCheck.forbiddenReason).toBe('plugin_package')
     expect(validateDeskDir(userHome, ctx).ok).toBe(false)
 
     const engCheck = validateDeskDir(engDir, ctx)

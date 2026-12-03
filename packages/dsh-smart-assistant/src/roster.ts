@@ -32,7 +32,7 @@ export function apply(ctx: Context): void {
     registerCabinetRoutes(connCtx, connCtx.cabinetHost, roster)
   })
   ctx.inject(['commands'], (cmdCtx) => {
-    cmdCtx.commands.register({
+    cmdCtx.effect(() => cmdCtx.commands.register({
       name: 'routine',
       description: 'List or trigger configured cabinet Routines (e.g. /routine or /routine morning-brief).',
       input: { hint: '[routine-id]' },
@@ -56,6 +56,6 @@ export function apply(ctx: Context): void {
           return { kind: 'error', text: err instanceof Error ? err.message : String(err) }
         }
       },
-    })
+    }), 'cabinet-roster.routineCommand')
   })
 }

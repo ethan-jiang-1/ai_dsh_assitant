@@ -2,7 +2,7 @@
 import type { AuthorizedDir, CabinetPresetId, ClearanceLevel, SeatSpec } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, useCabinetState } from './api'
-import { renderDeliverableCard } from './chrome/cards'
+import { navBadgeIcon, registerNavPanel, renderDeliverableCard } from './chrome/cards'
 import type { ClientContext, DirectoryListingView } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { NButton, NDiffBlock, NIcon, NMenu, NModal, NStateDot, NTag, NTextShimmer, showCabinetToast } from './chrome/primitives'
@@ -10,10 +10,15 @@ import { createElement as ce, reactSurface } from './chrome/runtime'
 import { openDeliverableInReader } from './reader-tab'
 import { clearanceLabel, seatBadge, tierLabel } from './sidebar-slots'
 
-function deskErrText(r: { readonly error?: string; readonly errorCode?: string }, lang: 'zh' | 'en'): string {
+function deskErrText(r: { readonly error?: string; readonly errorCode?: string; readonly forbiddenReason?: string }, lang: 'zh' | 'en'): string {
   if (lang === 'en') return r.error ?? 'Invalid desk path.'
   if (r.errorCode === 'empty_or_relative') return '请输入有效的绝对路径（支持 ~/ 开头）。'
-  if (r.errorCode === 'forbidden_root') return /plugin package/i.test(r.error ?? '') ? '不能将包含插件源码的目录设为工作台，请改选独立干净目录。' : /sessions directory/i.test(r.error ?? '') ? '禁止将 DSH 会话目录设为工作台，请改选独立干净目录。' : '禁止将系统凭据目录（如 ~/.ssh）设为工作台，请改选独立干净目录。'
+  if (r.errorCode === 'forbidden_root') {
+    if (r.forbiddenReason === 'plugin_package') return '不能将包含插件源码的目录设为工作台，请改选独立干净目录。'
+    if (r.forbiddenReason === 'sessions') return '禁止将 DSH 会话目录设为工作台，请改选独立干净目录。'
+    if (r.forbiddenReason === 'cabinet_home' || r.forbiddenReason === 'reserved_subdir') return '不能将幕僚数据目录或保留子目录设为工作台，请改选独立干净目录。'
+    return '禁止将系统凭据目录（如 ~/.ssh）设为工作台，请改选独立干净目录。'
+  }
   return r.errorCode === 'root_home' ? '不能直接把家目录或 DSH 根目录设为工作台，请选择子目录。' : (r.error ?? '工作台路径无效。')
 }
 const deskWarnText = (r: { readonly warnings?: readonly string[]; readonly warningCodes?: readonly string[] }, lang: 'zh' | 'en'): readonly string[] => (lang === 'en' || !r.warningCodes?.length) ? (r.warnings ?? []) : r.warningCodes.map(c => c === 'agents_md' ? '所选目录含 AGENTS.md，工程指令可能影响幕僚行为' : '所选目录含 .git 仓库，建议改用独立干净子目录')
@@ -45,7 +50,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     useEffect(() => { if (tab !== 'brain') return undefined; let off = false; void store.readFile(fileKey).then(r => { if (!off) { setFileText(r.content); setSavedText(r.content) } }, (e: unknown) => { if (!off) setNotice({ text: fmtErr(e, lang), tone: 'err' }) }); return () => { off = true } }, [tab, fileKey])
 
     const runAction = (work: Promise<unknown>, okMsg: string): void => { setNotice(undefined); store.setError(undefined); void work.then(() => { setNotice({ text: okMsg, tone: 'ok' }); showCabinetToast(okMsg, { tone: 'success' }) }, (e: unknown) => { const m = fmtErr(e, lang); setNotice({ text: m, tone: 'err' }); showCabinetToast(m, { tone: 'warning' }) }) }
-    const browseErr = (e: unknown): void => setNotice({ text: /browse capability/i.test(String(e)) ? tr('未选择目录（当前环境不支持网页目录浏览，请在系统弹窗选择或直接填写路径）。', 'No directory chosen (in-browser listing unavailable here; enter path directly).', lang) : fmtErr(e, lang), tone: 'warn' })
+    const browseErr = (e: unknown): void => setNotice({ text: (e instanceof Error && (e.name === 'DirectoryBrowseError' || e.message.includes('browse capability'))) ? tr('未选择目录（当前环境不支持网页目录浏览，请在系统弹窗选择或直接填写路径）。', 'No directory chosen (in-browser listing unavailable here; enter path directly).', lang) : fmtErr(e, lang), tone: 'warn' })
     const browseDir = (): void => { ctx.uiWorkspace?.listDirectory?.(deskInput || undefined).then(setBrowse, browseErr) }
     const pickDir = (onPicked: (p: string) => void): void => { if (picking) return; const uiw = ctx.uiWorkspace; if (uiw?.pickDirectory !== undefined) { setPicking(true); void uiw.pickDirectory().then(p => { if (p) onPicked(p); else browseDir() }, browseDir).finally(() => setPicking(false)) } else browseDir() }
     const startRelocate = (): void => {
@@ -255,7 +260,6 @@ export function maybeFocusPrimaryOnDay0(ctx: ClientContext, store: CabinetClient
   try { ctx.uiWorkspace?.openSession(sid) } catch (firstErr) { setTimeout(() => { try { if (ctx.layout?.panelInfo.getSnapshot().activePanelId === null) ctx.uiWorkspace?.openSession(sid) } catch (retryErr) { store.setError(retryErr instanceof Error ? retryErr.message : String(firstErr)) } }, 450) }
 }
 export function registerCabinetPanel(ctx: ClientContext, store: CabinetClientStore): void {
-  const slots = ctx.slots; if (slots === undefined) return
-  const Icon = (props: { readonly size?: number }) => { const st = useCabinetState(store); const p = (st.activeDispatches ?? []).filter(d => d.status === 'waiting_approval' || d.status === 'interrupted').length; return ce('span', { style: { position: 'relative', display: 'inline-flex' } }, ce(CabinetPanelIcon, props), p > 0 ? ce('span', { className: 'dsha-nav-badge', 'data-testid': 'dsha-nav-conflict-badge' }, String(p)) : null) }
-  ctx.effect(() => { const d1 = slots.inject('sidebar.panellist', () => slots.register({ name: 'sidebar.panellist', id: CABINET_PANEL_ID, order: 5, label: () => tr('我的幕僚', 'My Team') }, Icon as never)), d2 = slots.inject('main', () => slots.register({ name: 'main', key: CABINET_PANEL_ID }, createCabinetPanel(ctx, store) as never)); return () => { if (typeof d1 === 'function') (d1 as () => void)(); if (typeof d2 === 'function') (d2 as () => void)() } }, 'cabinet-client: panel & nav')
+  const Icon = (props: { readonly size?: number }) => navBadgeIcon(ce(CabinetPanelIcon, props), (useCabinetState(store).activeDispatches ?? []).filter(d => d.status === 'waiting_approval' || d.status === 'interrupted').length, 'dsha-nav-conflict-badge')
+  registerNavPanel(ctx, { id: CABINET_PANEL_ID, order: 5, label: () => tr('我的幕僚', 'My Team'), icon: Icon, body: createCabinetPanel(ctx, store), effectLabel: 'cabinet-client: panel & nav' })
 }

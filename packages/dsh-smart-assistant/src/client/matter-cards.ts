@@ -5,7 +5,7 @@
 import type { DispatchRecord } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
 import { findMatterById, findMatterBySession, useCabinetState } from './api'
-import { matterStatusInfo, matterView, renderDeliverableCard, renderPendingItemsBlock, tierBadge } from './chrome/cards'
+import { injectSlots, matterStatusInfo, matterView, renderDeliverableCard, renderPendingItemsBlock, tierBadge } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { tr, useProductLang } from './chrome/i18n'
 import { createElement as ce, reactSurface } from './chrome/runtime'
@@ -162,13 +162,9 @@ export function createCabinetAskToolView(ctx: ClientContext, store: CabinetClien
 }
 
 export function registerMatterCards(ctx: ClientContext, store: CabinetClientStore): void {
-  const slots = ctx.slots; if (slots === undefined) return
-  ctx.effect(() => {
-    const disposers = [
-      slots.inject('conversation.chat.turnTail', () => slots.register({ name: 'conversation.chat.turnTail', id: 'dsh-smart-assistant.matter-turn-cards', order: 15 }, createMatterTurnTail(ctx, store) as never)),
-      slots.inject('tool.call.toolview', () => slots.register({ name: 'tool.call.toolview', key: 'cabinet_open_matter' }, createOpenMatterToolView(ctx, store) as never)),
-      slots.inject('tool.call.toolview', () => slots.register({ name: 'tool.call.toolview', key: 'cabinet_ask' }, createCabinetAskToolView(ctx, store) as never)),
-    ]
-    return () => { for (const d of disposers) if (typeof d === 'function') (d as () => void)() }
-  }, 'cabinet-client: toolview & turnTail matter cards')
+  injectSlots(ctx, 'cabinet-client: toolview & turnTail matter cards', slots => [
+    slots.inject('conversation.chat.turnTail', () => slots.register({ name: 'conversation.chat.turnTail', id: 'dsh-smart-assistant.matter-turn-cards', order: 15 }, createMatterTurnTail(ctx, store) as never)),
+    slots.inject('tool.call.toolview', () => slots.register({ name: 'tool.call.toolview', key: 'cabinet_open_matter' }, createOpenMatterToolView(ctx, store) as never)),
+    slots.inject('tool.call.toolview', () => slots.register({ name: 'tool.call.toolview', key: 'cabinet_ask' }, createCabinetAskToolView(ctx, store) as never)),
+  ])
 }

@@ -210,13 +210,25 @@ export function loadFilesMap(store: CabinetClientStore, keys: readonly string[])
   return Promise.all(keys.map(k => store.readFile(k).then(r => [k, r.content] as const, () => [k, ''] as const))).then(Object.fromEntries)
 }
 
-export function registerNavPanel(ctx: ClientContext, opts: { readonly id: string; readonly order: number; readonly label: () => string; readonly icon: unknown; readonly body: unknown; readonly effectLabel: string }): void {
+export function injectSlots(ctx: ClientContext, label: string, install: (slots: NonNullable<ClientContext['slots']>) => ReadonlyArray<unknown>): void {
   const slots = ctx.slots; if (slots === undefined) return
-  ctx.effect(() => {
-    const d1 = slots.inject('sidebar.panellist', () => slots.register({ name: 'sidebar.panellist', id: opts.id, order: opts.order, label: opts.label }, opts.icon as never))
-    const d2 = slots.inject('main', () => slots.register({ name: 'main', key: opts.id }, opts.body as never))
-    return () => { if (typeof d1 === 'function') (d1 as () => void)(); if (typeof d2 === 'function') (d2 as () => void)() }
-  }, opts.effectLabel)
+  ctx.effect(() => { const ds = install(slots); return () => { for (const d of ds) if (typeof d === 'function') (d as () => void)() } }, label)
+}
+
+export function openSessionAndClose(ctx: ClientContext, sessionId: string | undefined): void {
+  if (sessionId === undefined) return
+  ctx.uiWorkspace?.openSession(sessionId); ctx.layout?.selectPanel(null)
+}
+
+export function registerNavPanel(ctx: ClientContext, opts: { readonly id: string; readonly order: number; readonly label: () => string; readonly icon: unknown; readonly body: unknown; readonly effectLabel: string }): void {
+  injectSlots(ctx, opts.effectLabel, slots => [
+    slots.inject('sidebar.panellist', () => slots.register({ name: 'sidebar.panellist', id: opts.id, order: opts.order, label: opts.label }, opts.icon as never)),
+    slots.inject('main', () => slots.register({ name: 'main', key: opts.id }, opts.body as never)),
+  ])
+}
+
+export function navBadgeIcon(icon: ReturnType<typeof ce>, count: number, testId: string, cls = 'dsha-nav-badge'): ReturnType<typeof ce> {
+  return ce('span', { style: { position: 'relative', display: 'inline-flex' } }, icon, count > 0 ? ce('span', { className: cls, 'data-testid': testId }, String(count)) : null)
 }
 
 export function renderInlineBold(text: string): readonly (string | ReturnType<typeof ce>)[] {

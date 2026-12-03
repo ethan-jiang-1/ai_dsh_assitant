@@ -18,12 +18,19 @@ export interface CabinetStateSnapshot {
 const EMPTY_STATE: CabinetStateSnapshot = { ready: false, loading: false, dataDir: '', deskDir: '', manifest: { schemaVersion: 1, revision: 0, seats: [] }, conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, primaryTopicSessionIds: [], matters: [], turnIntentBySession: {}, activeDispatches: [], recentDispatches: [], memoryProposals: [], memoryProposalHistory: [], inboxArrivals: [], routines: [] }
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 
-async function readJsonPayload<T>(res: Response): Promise<T & { ok?: boolean; error?: string }> {
-  const raw = await res.text(); try { return JSON.parse(raw) as T & { ok?: boolean; error?: string } } catch { throw new Error(`HTTP ${String(res.status)}`) }
+export class CabinetApiError extends Error {
+  constructor(message: string, readonly status: number, readonly errorCode?: string) {
+    super(message)
+    this.name = 'CabinetApiError'
+  }
+}
+
+async function readJsonPayload<T>(res: Response): Promise<T & { ok?: boolean; error?: string; errorCode?: string }> {
+  const raw = await res.text(); try { return JSON.parse(raw) as T & { ok?: boolean; error?: string; errorCode?: string } } catch { throw new CabinetApiError(`HTTP ${String(res.status)}`, res.status) }
 }
 async function callJson<T>(fetchFn: FetchLike, url: string, body?: unknown): Promise<T> {
   const res = await fetchFn(url, body === undefined ? { method: 'GET' } : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
-  const data = await readJsonPayload<T>(res); if (!res.ok || data.ok === false) throw new Error(data.error ?? `HTTP ${String(res.status)}`); return data
+  const data = await readJsonPayload<T>(res); if (!res.ok || data.ok === false) throw new CabinetApiError(data.error ?? `HTTP ${String(res.status)}`, res.status, data.errorCode); return data
 }
 
 export class CabinetClientStore {
@@ -63,13 +70,13 @@ export class CabinetClientStore {
       if (rotId && this.snapshot.rotatingSeatId === rotId) this.publish({ ...this.snapshot, rotatingSeatId: undefined })
     })
   }
-  deskOp(payload: { readonly action: 'validate' | 'relocate'; readonly deskDir: string }): Promise<{ readonly ok: boolean; readonly error?: string; readonly errorCode?: string; readonly warnings?: readonly string[]; readonly warningCodes?: readonly string[]; readonly deskDir?: string }> {
+  deskOp(payload: { readonly action: 'validate' | 'relocate'; readonly deskDir: string }): Promise<{ readonly ok: boolean; readonly error?: string; readonly errorCode?: string; readonly forbiddenReason?: string; readonly warnings?: readonly string[]; readonly warningCodes?: readonly string[]; readonly deskDir?: string }> {
     const isReloc = payload.action === 'relocate'
     if (isReloc) this.publish({ ...this.snapshot, relocate: { state: 'relocating', deskDir: payload.deskDir, at: Date.now() }, relocatedAt: undefined })
     return this.trackMutation(async () => {
       const res = await this.fetchFn('api/cabinet.desk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
-      const data = await readJsonPayload<{ ok: boolean; error?: string; errorCode?: string; warnings?: readonly string[]; warningCodes?: readonly string[]; deskDir?: string }>(res)
-      if (!res.ok && data.ok !== false) throw new Error(data.error ?? `HTTP ${String(res.status)}`)
+      const data = await readJsonPayload<{ ok: boolean; error?: string; errorCode?: string; forbiddenReason?: string; warnings?: readonly string[]; warningCodes?: readonly string[]; deskDir?: string }>(res)
+      if (!res.ok && data.ok !== false) throw new CabinetApiError(data.error ?? `HTTP ${String(res.status)}`, res.status, data.errorCode)
       if (isReloc) {
         if (data.ok) { const at = Date.now(); this.publish({ ...this.snapshot, relocate: { state: 'done', deskDir: data.deskDir ?? payload.deskDir, ...(data.warnings ? { warnings: data.warnings } : {}), ...(data.warningCodes ? { warningCodes: data.warningCodes } : {}), at }, relocatedAt: at }); await this.refresh() }
         else { this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }) }

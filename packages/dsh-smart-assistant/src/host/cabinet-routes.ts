@@ -672,7 +672,7 @@ async function handlePostDesk(host: CabinetHostService, roster: CabinetRosterSer
     return jsonRes(validation)
   }
   if (body.action === 'relocate') {
-    if (!validation.ok) return jsonRes({ ok: false, error: validation.error ?? 'Invalid desk directory.', errorCode: validation.errorCode, warnings: validation.warnings }, 422)
+    if (!validation.ok) return jsonRes({ ok: false, error: validation.error ?? 'Invalid desk directory.', errorCode: validation.errorCode, ...(validation.forbiddenReason !== undefined ? { forbiddenReason: validation.forbiddenReason } : {}), warnings: validation.warnings }, 422)
     try {
       const outcomes = await roster.relocateDeskDir(validation.canonicalPath ?? target)
       return jsonRes({ ok: true, deskDir: host.deskDir, warnings: validation.warnings, warningCodes: validation.warningCodes, outcomes, manifest: host.getManifest() })

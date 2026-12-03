@@ -10,6 +10,7 @@ export {
   presetIsolationProblems,
   protocolConstantSyncProblems,
   clientAntiPatternProblems,
+  privateMockRegressionProblems,
 } from '../gates/architecture-boundary.mjs'
 export {
   pinProblems,

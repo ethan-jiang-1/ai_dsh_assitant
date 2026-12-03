@@ -1,5 +1,5 @@
 /** Right-sidebar two-phase registration for `SourceLinkedReader` + P1-2 cross-panel handoff. */
-import type { CabinetClientStore } from './api'
+import { CabinetApiError, type CabinetClientStore } from './api'
 import type { ClientContext, SidebarRightTabInfo } from './chrome/contracts'
 import { tr, useProductLang } from './chrome/i18n'
 import { createElement as ce, reactSurface } from './chrome/runtime'
@@ -77,7 +77,7 @@ export function createReaderTabBody(store: CabinetClientStore, openCabinet?: () 
           ce('div', undefined, tr('请从「幕僚与档案 → 交付物」中选择一份成果以展开溯源核验。', 'Pick a deliverable in Cabinet → Deliverables to inspect verified facts and source lines.', lang)),
           openCabinet === undefined ? null : ce('div', undefined, ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': 'dsha-reader-open-cabinet', onClick: openCabinet }, tr('前往幕僚与档案', 'Open Cabinet & Files', lang)))))
     }
-    const loadSource = (citation: string, factId?: string): void => { const reqId = ++sourceReqRef.current; void store.readSource(citation, target.dir).then(file => { if (sourceReqRef.current === reqId) setLive(prev => ({ ...prev, ...(factId ? { activeFactId: factId } : {}), sourceTitle: citation, sourceLines: buildSourceLines(file) })) }, (err: unknown) => { if (sourceReqRef.current !== reqId) return; const m = err instanceof Error ? err.message : String(err); setLive(prev => ({ ...prev, ...(factId ? { activeFactId: factId } : {}), sourceTitle: citation, sourceLines: [{ text: /404|not found|enoent/i.test(m) ? tr(`未找到引用的原文文件：${citation}`, `Referenced source file not found: ${citation}`, lang) : m }] })) }) }
+    const loadSource = (citation: string, factId?: string): void => { const reqId = ++sourceReqRef.current; void store.readSource(citation, target.dir).then(file => { if (sourceReqRef.current === reqId) setLive(prev => ({ ...prev, ...(factId ? { activeFactId: factId } : {}), sourceTitle: citation, sourceLines: buildSourceLines(file) })) }, (err: unknown) => { if (sourceReqRef.current !== reqId) return; const m = err instanceof Error ? err.message : String(err); const missing = err instanceof CabinetApiError && (err.errorCode === 'not_found' || err.status === 404); setLive(prev => ({ ...prev, ...(factId ? { activeFactId: factId } : {}), sourceTitle: citation, sourceLines: [{ text: missing ? tr(`未找到引用的原文文件：${citation}`, `Referenced source file not found: ${citation}`, lang) : m }] })) }) }
     const view = buildReaderViewProps(live, { onSelectFact: (factId, citation) => { setLive(prev => ({ ...prev, activeFactId: factId })); if (citation !== undefined) loadSource(citation, factId) }, onOpenCitation: citation => loadSource(citation), onClose: () => tab.actions.close() })
     return ce(SourceLinkedReader, { reader: view, wide: sidebar.fullscreen })
   }

@@ -38,6 +38,7 @@ import {
   presetIsolationProblems,
   protocolConstantSyncProblems,
   clientAntiPatternProblems,
+  privateMockRegressionProblems,
   pinProblems,
   tagVersionProblems,
   dependencyPoseProblems,
@@ -120,6 +121,9 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
   ...clientAntiPatternProblems({
     clientSources: readFileObjs(walk(join(packageDir, 'src', 'client'), ['.ts'])),
   }),
+  ...privateMockRegressionProblems({
+    testSources: readFileObjs(walk(join(repoRoot, 'tests'), ['.ts', '.tsx', '.mts'])),
+  }),
 ])
 
 check('gate 03: native ui-sidebar is never disabled', () =>
@@ -167,6 +171,7 @@ check('gate 06: tsconfig resolution, peer dependency pose, --noEmit typecheck & 
     runtimeText: read(join(repoRoot, 'tsconfig.tsx.json')),
     launcherText: read(join(repoRoot, 'tools', 'dev', 'dsh.mjs')),
     loadedByBoot: ['@deepseek-ai/dsh-app-boot', '@deepseek-ai/dsh-agent-preset-registry'],
+    scriptsTsconfigText: read(join(repoRoot, 'tsconfig.scripts.json')),
   }),
   ...pathsFreshnessProblems(repoRoot),
 ])
@@ -194,6 +199,7 @@ check('gate 08: YAML composition hygiene, closure rules, override ledger & headl
     packageManifest: JSON.parse(read(join(packageDir, 'package.json'))),
     productDocText: read(join(repoRoot, 'docs', 'contracts', 'product.md')),
     packageDir,
+    upstreamDocText: read(join(repoRoot, 'vendor', 'UPSTREAM.md')),
   }))
 
 // ── Group C: Safety & Isolation (Gates 9–12) ────────────────────────────────────────────────
@@ -298,8 +304,12 @@ check('gate 13: docs relative links & backticked repo paths exist', () => {
   })
 })
 
-check('gate 14: docs/ never links back into _backlog/', () =>
-  docsBacklogLinkProblems({ repoRoot, docsFiles: walk(join(repoRoot, 'docs'), ['.md']).map(file => ({ file, where: relative(repoRoot, file) })) }))
+check('gate 14: docs/ never links back into _backlog/ (nor shipped package README)', () =>
+  docsBacklogLinkProblems({
+    repoRoot,
+    docsFiles: walk(join(repoRoot, 'docs'), ['.md']).map(file => ({ file, where: relative(repoRoot, file) })),
+    packageReadme: { file: join(packageDir, 'README.md'), where: 'packages/dsh-smart-assistant/README.md' },
+  }))
 
 check('gate 15: _backlog/ active issues & research indexes match disk', () =>
   backlogConsistencyProblems(join(repoRoot, '_backlog')))

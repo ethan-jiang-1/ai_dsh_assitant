@@ -1,6 +1,7 @@
 /** Native `conversation.chat.assistant-actions`: 1-click memory pin on primary/topic replies with Toast feedback. */
 import type { CabinetClientStore } from './api'
 import { isPrimarySurfaceSession, useCabinetState } from './api'
+import { injectSlots } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { tr, useProductLang } from './chrome/i18n'
 import { NIcon, showCabinetToast } from './chrome/primitives'
@@ -34,12 +35,7 @@ export function createAssistantPinAction(ctx: ClientContext, store: CabinetClien
 }
 
 export function registerAssistantActions(ctx: ClientContext, store: CabinetClientStore): void {
-  const slots = ctx.slots; if (slots === undefined) return
-  ctx.effect(() => {
-    const dispose = slots.inject('conversation.chat.assistant-actions', () => slots.register({
-      name: 'conversation.chat.assistant-actions', id: 'dsh-smart-assistant.pin-memory', order: 25,
-      inject: (sessionId: string) => ({ sessionId }),
-    }, createAssistantPinAction(ctx, store) as never))
-    return () => { if (typeof dispose === 'function') (dispose as () => void)() }
-  }, 'cabinet-client: assistant pin-memory action')
+  injectSlots(ctx, 'cabinet-client: assistant pin-memory action', slots => [
+    slots.inject('conversation.chat.assistant-actions', () => slots.register({ name: 'conversation.chat.assistant-actions', id: 'dsh-smart-assistant.pin-memory', order: 25, inject: (sessionId: string) => ({ sessionId }) }, createAssistantPinAction(ctx, store) as never)),
+  ])
 }

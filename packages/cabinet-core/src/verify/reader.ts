@@ -41,6 +41,7 @@ export interface DeliverableFileView {
 export interface DeliverableReadError {
   readonly ok: false
   readonly reason: string
+  readonly errorCode?: 'not_found' | 'escaped' | 'invalid' | 'unreadable'
 }
 
 function validateBundleDir(dir: string): { readonly ok: true; readonly normalized: string } | DeliverableReadError {
@@ -188,13 +189,14 @@ export function readCitedSource(
   const parsed = parseCitedTarget(target)
   if (!parsed.ok) return parsed
   const rel = asRelativePath(parsed.file)
-  if (rel.kind !== 'ok') return { ok: false, reason: `invalid citation path: ${rel.reason}` }
+  if (rel.kind !== 'ok') return { ok: false, errorCode: 'invalid', reason: `invalid citation path: ${rel.reason}` }
   const opened = SafeBoundaryFs.open({ root: workspace, label: 'the project workspace' })
-  if (opened.kind !== 'ok') return { ok: false, reason: `workspace unreadable (${opened.kind})` }
+  if (opened.kind !== 'ok') return { ok: false, errorCode: 'unreadable', reason: `workspace unreadable (${opened.kind})` }
   const read = opened.value.readText(rel.value)
   if (read.kind !== 'ok') {
     const detail = 'reason' in read ? read.reason : read.kind
-    return { ok: false, reason: `cited source refused (${read.kind}): ${detail}` }
+    const errorCode = read.kind === 'absent' ? 'not_found' : read.kind === 'escaped' ? 'escaped' : 'unreadable'
+    return { ok: false, errorCode, reason: `cited source refused (${read.kind}): ${detail}` }
   }
   const bounded = truncateText(read.value)
   return {

@@ -367,21 +367,22 @@ export function validateDeskDir(candidatePath: string, ctx: ValidateDeskDirConte
     }
   }
 
-  const forbiddenRoots: Array<{ root: string; label: string }> = [
-    { root: join(dshHome, 'sessions'), label: 'DSH sessions directory' },
-    { root: join(userHome, '.ssh'), label: 'SSH credentials directory (~/.ssh)' },
-    { root: join(userHome, '.aws'), label: 'AWS credentials directory (~/.aws)' },
-    { root: join(userHome, '.gnupg'), label: 'GPG credentials directory (~/.gnupg)' },
+  const forbiddenRoots: Array<{ root: string; label: string; reason: 'sessions' | 'credentials' | 'plugin_package' }> = [
+    { root: join(dshHome, 'sessions'), label: 'DSH sessions directory', reason: 'sessions' },
+    { root: join(userHome, '.ssh'), label: 'SSH credentials directory (~/.ssh)', reason: 'credentials' },
+    { root: join(userHome, '.aws'), label: 'AWS credentials directory (~/.aws)', reason: 'credentials' },
+    { root: join(userHome, '.gnupg'), label: 'GPG credentials directory (~/.gnupg)', reason: 'credentials' },
   ]
   if (ctx.packageDir !== undefined) {
-    forbiddenRoots.push({ root: canonicalOrResolved(ctx.packageDir), label: 'plugin package directory' })
+    forbiddenRoots.push({ root: canonicalOrResolved(ctx.packageDir), label: 'plugin package directory', reason: 'plugin_package' })
   }
 
-  for (const { root, label } of forbiddenRoots) {
+  for (const { root, label, reason } of forbiddenRoots) {
     if (isSameOrInside(canonical, root) || isSameOrInside(root, canonical)) {
       return {
         ok: false,
         errorCode: 'forbidden_root',
+        forbiddenReason: reason,
         error: `Desk directory "${candidatePath}" conflicts with forbidden ${label}. Choose a dedicated clean directory.`,
         warnings: [],
       }
@@ -395,6 +396,7 @@ export function validateDeskDir(candidatePath: string, ctx: ValidateDeskDirConte
     return {
       ok: false,
       errorCode: 'forbidden_root',
+      forbiddenReason: 'cabinet_home',
       error: `Desk directory "${candidatePath}" conflicts with the cabinet data directory "${cabinetHome}". Choose a dedicated clean directory outside <cabinetHome>.`,
       warnings: [],
     }
@@ -404,6 +406,7 @@ export function validateDeskDir(candidatePath: string, ctx: ValidateDeskDirConte
       return {
         ok: false,
         errorCode: 'forbidden_root',
+        forbiddenReason: 'reserved_subdir',
         error: `Desk directory "${candidatePath}" falls inside the reserved cabinet data subdirectory "${reserved}/". Choose a dedicated clean directory.`,
         warnings: [],
       }

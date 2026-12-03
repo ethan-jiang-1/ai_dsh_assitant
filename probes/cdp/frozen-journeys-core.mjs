@@ -753,6 +753,7 @@ export async function launchFrozenCdpPage({
       consoleProblems,
       exceptions,
       close,
+      settle: close,
     }
   } catch (err) {
     await close()

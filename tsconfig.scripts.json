@@ -22,9 +22,6 @@
       "@deepseek-ai/*": ["./packages/dsh-smart-assistant/node_modules/@deepseek-ai/*"]
     }
   },
-  "exclude": [
-    "tools/maintenance/repair-vendor-artifacts.mjs"
-  ],
   "include": [
     "checks/**/*.mjs",
     "tools/**/*.mjs",

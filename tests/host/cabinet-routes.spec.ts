@@ -6,6 +6,8 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
+import FsLocal from '@deepseek-ai/dsh-fs-local'
+import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   RevisionConflictError,
@@ -68,6 +70,13 @@ async function setupRoutesHarness() {
   process.env.DSH_HOME = dshHome
 
   const ctx = new Context()
+  mkdirSync(deskDir, { recursive: true })
+  await ctx.plugin(FsLocal, { cwd: deskDir })
+  await mountAgentLoopTestDependencies(ctx, {
+    tools: { mode: 'native' },
+    workingDirectory: true,
+    systemPrompt: { personaPrefix: '', includeRuntimeContext: false },
+  })
   let seq = 0
   const renamed: Array<{ sessionId: string; title: string }> = []
   const pinned: string[] = []
@@ -75,9 +84,6 @@ async function setupRoutesHarness() {
   const schedulesBySession = new Map<string, Array<{ id: string; title: string; kind: string; prompt: string; scheduledAt: string }>>()
   const routes = new Map<string, RegisteredRoute>()
 
-  ctx.provide('tools', { guard: () => () => {}, register: () => () => {}, schemas: () => [] })
-  ctx.provide('agents', { list: () => [] })
-  ctx.provide('systemPrompt', { section: () => () => {} })
   ctx.provide('workspaceRegistry', {
     archivedSessionIds: [],
     create: async (dir: string) => ({ id: `ws-${dir}` }),
@@ -362,12 +368,16 @@ describe('authenticated /api/cabinet.* host routes', () => {
     const dataDir = join(root, 'cabinet')
     const deskDir = join(dataDir, 'desk')
     const ctx = new Context()
+    mkdirSync(deskDir, { recursive: true })
+    await ctx.plugin(FsLocal, { cwd: deskDir })
+    await mountAgentLoopTestDependencies(ctx, {
+      tools: { mode: 'native' },
+      workingDirectory: true,
+      systemPrompt: { personaPrefix: '', includeRuntimeContext: false },
+    })
     const warnings: string[] = []
     const routes = new Map<string, RegisteredRoute>()
 
-    ctx.provide('tools', { guard: () => () => {}, register: () => () => {}, schemas: () => [] })
-    ctx.provide('agents', { list: () => [] })
-    ctx.provide('systemPrompt', { section: () => () => {} })
     ctx.provide('workspaceRegistry', {
       create: async () => { throw new Error('workspace registry offline') },
       pinSession: async () => {},

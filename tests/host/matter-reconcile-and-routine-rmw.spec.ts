@@ -10,19 +10,23 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import FsLocal from '@deepseek-ai/dsh-fs-local'
+import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { loadMatters, loadRoutines, saveMatters, saveRoutines, type MatterRecord, type RoutineSpec } from 'cabinet-core'
 import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/index.ts'
 import { CabinetRosterService } from '../../packages/dsh-smart-assistant/src/roster.ts'
 
 const tmpRoot = process.env.DSH_HOME ?? join(fileURLToPath(new URL('../..', import.meta.url)), 'runtime', 'tmp', 'vitest')
 const temps: string[] = []
+const contexts: Context[] = []
 function makeTemp(): string {
   mkdirSync(tmpRoot, { recursive: true })
   const d = mkdtempSync(join(tmpRoot, 'rmw-'))
   temps.push(d)
   return d
 }
-afterEach(() => {
+afterEach(async () => {
+  await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
   while (temps.length > 0) rmSync(temps.pop()!, { recursive: true, force: true })
 })
 
@@ -32,16 +36,26 @@ function matter(over: Partial<MatterRecord> & Pick<MatterRecord, 'matterId' | 's
 
 const README = ['# 活动方案', '', '状态：for review', '', '## 需要你拍板', '', '- 预算档位：A 档 / B 档', ''].join('\n')
 
-function makeHost(dataDir: string, deskDir: string): CabinetHostService {
+async function makeTestCtx(deskDir: string): Promise<Context> {
   const ctx = new Context()
-  ctx.provide('tools', { guard: () => () => {} } as never)
-  ctx.provide('agents', { list: () => [] } as never)
-  ctx.provide('systemPrompt', { section: () => () => {} } as never)
+  contexts.push(ctx)
+  mkdirSync(deskDir, { recursive: true })
+  await ctx.plugin(FsLocal, { cwd: deskDir })
+  await mountAgentLoopTestDependencies(ctx, {
+    tools: { mode: 'native' },
+    workingDirectory: true,
+    systemPrompt: { personaPrefix: '', includeRuntimeContext: false },
+  })
+  return ctx
+}
+
+async function makeHost(dataDir: string, deskDir: string): Promise<CabinetHostService> {
+  const ctx = await makeTestCtx(deskDir)
   return new CabinetHostService(ctx, { dataDir, deskDir })
 }
 
 describe('BUG-159 reconcile keeps what the principal already said', () => {
-  it('keeps a fresh active matter active, preserves pendingQuestion, and uses the delivery watermark', () => {
+  it('keeps a fresh active matter active, preserves pendingQuestion, and uses the delivery watermark', async () => {
     const root = makeTemp()
     const dataDir = join(root, 'cabinet')
     const deskDir = join(dataDir, 'desk')
@@ -56,11 +70,8 @@ describe('BUG-159 reconcile keeps what the principal already said', () => {
       matter({ matterId: 'mtr-stale', sessionId: 'session-stale', status: 'pending_confirm', deliverableDirs: [dir], deliverableState: 'review', pendingItems: [], updatedAt: '2020-01-01T00:00:00.000Z' }),
     ])
 
-    const host = makeHost(dataDir, deskDir)
-    const ctx2 = new Context()
-    ctx2.provide('tools', { guard: () => () => {} } as never)
-    ctx2.provide('agents', { list: () => [] } as never)
-    ctx2.provide('systemPrompt', { section: () => () => {} } as never)
+    const host = await makeHost(dataDir, deskDir)
+    const ctx2 = await makeTestCtx(deskDir)
     ctx2.provide('cabinetHost', host)
     const roster = new CabinetRosterService(ctx2)
     roster.reconcileActiveMatters()
@@ -79,7 +90,7 @@ describe('BUG-160 routine projection is single-flight and merge-safe', () => {
     const root = makeTemp()
     const dataDir = join(root, 'cabinet')
     const deskDir = join(dataDir, 'desk')
-    const host = makeHost(dataDir, deskDir)
+    const host = await makeHost(dataDir, deskDir)
     const primary = host.getManifest().seats.find(seat => seat.primary === true)
     expect(primary).toBeDefined()
     host.commitManifest({ ...host.getManifest(), seats: host.getManifest().seats.map(seat => (seat.primary === true ? { ...seat, currentSessionId: 'sess-primary' } : seat)) }, host.getManifest().revision)
@@ -92,10 +103,7 @@ describe('BUG-160 routine projection is single-flight and merge-safe', () => {
 
     let created = 0
     const schedules: Array<{ id: string; title: string }> = []
-    const ctx = new Context()
-    ctx.provide('tools', { guard: () => () => {} } as never)
-    ctx.provide('agents', { list: () => [] } as never)
-    ctx.provide('systemPrompt', { section: () => () => {} } as never)
+    const ctx = await makeTestCtx(deskDir)
     ctx.provide('cabinetHost', host)
     ctx.provide('schedule', {
       // A faithful stand-in: a created row IS listed on the next pass, which is what lets the

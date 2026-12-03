@@ -271,6 +271,29 @@ export function clientAntiPatternProblems({ clientSources }) {
     if (/\b[A-Za-z0-9_$]*[sS]essionId[?!]?\s*\.\s*slice\s*\(\s*0\s*,\s*8\s*\)/.test(code)) {
       problems.push(`${file.path}: truncates a sessionId with .slice(0, 8) (yields literal "session-") — use readableSessionRef / strip "session-" first (BUG-127/153)`)
     }
+    if (/\/[^/\n]*(?:not found|enoent|sessions\s*目录|credentials\s*目录)[^/\n]*\/[gimsuy]*\s*\.\s*test\s*\(/.test(code) || /\b(?:err|e)\s*\.\s*message\s*\.\s*(?:match|search)\s*\(/.test(code)) {
+      problems.push(`${file.path}: matches backend error text via regex — branch on structured errorCode / forbiddenReason instead`)
+    }
+  }
+  return problems
+}
+
+/**
+ * Gate 2 (anti-drift guard): forbid retired private brittle mocks (`FakeAgent` / `makeFakeAgent` and
+ * `ctx.provide('tools' | 'agents' | 'systemPrompt', ...)`) across `tests/`.
+ * @param {{ testSources: Array<{ path: string, text: string }> }} input
+ * @returns {string[]}
+ */
+export function privateMockRegressionProblems({ testSources }) {
+  const problems = []
+  for (const file of testSources) {
+    const code = stripCodeComments(file.text)
+    if (/\bmakeFakeAgent\b|\binterface\s+FakeAgent\b/.test(code)) {
+      problems.push(`${file.path}: forbids private FakeAgent/makeFakeAgent stand-in — use createRealCabinetHarness / mountAgentLoopTestDependencies (docs/testing.md)`)
+    }
+    if (/\bctx\d*\s*\.\s*provide\s*\(\s*['"](?:tools|agents|systemPrompt)['"]/.test(code)) {
+      problems.push(`${file.path}: forbids private ctx.provide('tools'|'agents'|'systemPrompt', ...) stand-in — mount real DSH services via mountAgentLoopTestDependencies`)
+    }
   }
   return problems
 }

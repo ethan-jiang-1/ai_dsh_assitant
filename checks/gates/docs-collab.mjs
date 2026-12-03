@@ -56,10 +56,10 @@ export function docsLinksAndPathsProblems({ repoRoot, markdownFiles, docsFiles }
  * Judge the RESOLVED target, not the literal text: a link to the directory itself
  * (`../_backlog`, no trailing slash) is the same violation as `../_backlog/`, and a literal
  * substring test lets it through (BUG-119).
- * @param {{ repoRoot: string, docsFiles: Array<{ file: string, where: string }> }} input
+ * @param {{ repoRoot: string, docsFiles: Array<{ file: string, where: string }>, packageReadme?: { file: string, where: string } }} input
  * @returns {string[]}
  */
-export function docsBacklogLinkProblems({ repoRoot, docsFiles }) {
+export function docsBacklogLinkProblems({ repoRoot, docsFiles, packageReadme }) {
   const problems = []
   const backlogDir = join(repoRoot, '_backlog')
   for (const { file, where } of docsFiles) {
@@ -71,6 +71,12 @@ export function docsBacklogLinkProblems({ repoRoot, docsFiles }) {
       if (resolved === backlogDir || resolved.startsWith(`${backlogDir}${sep}`)) {
         problems.push(`${where}: links back into exploratory _backlog/ (${target})`)
       }
+    }
+  }
+  if (packageReadme !== undefined && existsSync(packageReadme.file)) {
+    const prose = read(packageReadme.file).replace(/```[\s\S]*?```/g, '')
+    if (/_backlog\b/.test(prose)) {
+      problems.push(`${packageReadme.where}: shipped package README must not point into internal _backlog/`)
     }
   }
   return problems
@@ -120,6 +126,19 @@ export function backlogConsistencyProblems(backlogRoot) {
       }
       if (!issuesIndex.includes(name)) {
         problems.push(`_backlog/issues/${name}: not listed in _backlog/issues/README.md`)
+      }
+      const status = fm !== undefined ? (/^status:\s*(\S+)/m.exec(fm)?.[1] ?? '') : ''
+      const closing = /^(?:已结|已落地|archived|closed)$/.test(status) || /^可关闭：\s*是$/m.test(text)
+      if (closing) {
+        const ledger = /##\s*切片台账\n([\s\S]*?)(?:\n##\s|$)/.exec(text)?.[1] ?? ''
+        for (const row of ledger.split('\n')) {
+          if (!row.trim().startsWith('|') || /^\|[\s:-]+\|/.test(row.trim())) continue
+          const cells = row.split('|').slice(1, -1).map(c => c.trim())
+          const rowStatus = cells.at(-1) ?? ''
+          if (/^(?:待推进|进行中|待落地|阻塞)$/.test(rowStatus)) {
+            problems.push(`_backlog/issues/${name}: cannot mark settled/可关闭：是 while ## 切片台账 still has unfinished slice status "${rowStatus}"`)
+          }
+        }
       }
     }
   }

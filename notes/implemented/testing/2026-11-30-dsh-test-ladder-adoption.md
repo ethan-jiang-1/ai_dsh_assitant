@@ -35,7 +35,7 @@ Status: implemented
 
 **拆 `process-bound` 独立 vitest project**——否决。跑器的反假绿底座依赖根级 `--reporter=json` + `outputFile` 的真实执行数，拆 project 要额外做 per-project 报告合并；上游拆 project 的首要理由也是清单归属而非隔离。
 
-**把 `cabinet-host-and-roster.spec.ts` 全量去 mock**——**收窄**。该文件的契约回归用 `FakeAgent` + 服务替身钉服务契约，重写为真栈是千行级重写，风险高于收益；改为在文件头写明它是 rung 2 单元级证据、列出替身与它证明不了什么，并指向真栈证据。
+**把 `cabinet-host-and-roster.spec.ts` 全量去 mock**——**当年收窄，后续已全面完成清零**。2026-11-30 当次先将文件头注记为 rung 2 单元级证据并收窄风险；随后在 2026-12-03 彻底完成去 mock（见 [`2026-12-03-anti-drift-guardrails.md`](../process/2026-12-03-anti-drift-guardrails.md)），全部宿主机测试均已迁至 `createRealCabinetHarness` / `mountAgentLoopTestDependencies` + 真实 `Agent`，且 `FakeAgent` 与 `ctx.provide('tools'|'agents'|'systemPrompt', fake)` 现已由门禁 2 机械禁用。
 
 **CDP 旅程进 CI 直接阻塞**——先观察后阻塞。探针 `submitComposerPrompt()` 的单发假设在原生 Lexical 编辑器上会因焦点丢失静默 no-op；改成可验证重试循环（核对焦点 → 落字校验 + `execCommand` 兜底 → 只在按钮可用时点击 → 核对草稿已释放）并连跑见绿后，才翻成阻塞门。
 

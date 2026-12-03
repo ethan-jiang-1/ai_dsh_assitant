@@ -3,7 +3,7 @@ import type { SeatSpec } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
 import { findMatterBySession, findPrimarySeat, findSeatBySession, isPrimarySurfaceSession, useCabinetState } from './api'
 import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
-import { flattenSchedules, loadFilesMap, matterView, renderCommitmentList, renderConflictDiffCard, renderDeliverableCard, renderPendingItemsBlock, renderProposalsCard, renderReadableBullets, tierBadge } from './chrome/cards'
+import { flattenSchedules, injectSlots, loadFilesMap, matterView, renderCommitmentList, renderConflictDiffCard, renderDeliverableCard, renderPendingItemsBlock, renderProposalsCard, renderReadableBullets, tierBadge } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { createElement as ce, reactSurface } from './chrome/runtime'
@@ -254,12 +254,8 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
 }
 
 export function registerSessionViews(ctx: ClientContext, store: CabinetClientStore): void {
-  const slots = ctx.slots; if (slots === undefined) return
-  ctx.effect(() => {
-    const disposers = [
-      slots.inject('conversation.view', () => slots.register({ name: 'conversation.view', id: CABINET_PROGRESS_VIEW_ID, order: 10, label: () => tr('进展与成果', 'Progress & Files') }, createProgressView(ctx, store) as never)),
-      slots.inject('conversation.view', () => slots.register({ name: 'conversation.view', id: CABINET_MEMORY_VIEW_ID, order: 20, label: () => tr('TA 记得的', 'Memory & Rules') }, createMemoryView(ctx, store) as never)),
-    ]
-    return () => { for (const d of disposers) if (typeof d === 'function') (d as () => void)() }
-  }, 'cabinet-client: conversation companion views')
+  injectSlots(ctx, 'cabinet-client: conversation companion views', slots => [
+    slots.inject('conversation.view', () => slots.register({ name: 'conversation.view', id: CABINET_PROGRESS_VIEW_ID, order: 10, label: () => tr('进展与成果', 'Progress & Files') }, createProgressView(ctx, store) as never)),
+    slots.inject('conversation.view', () => slots.register({ name: 'conversation.view', id: CABINET_MEMORY_VIEW_ID, order: 20, label: () => tr('TA 记得的', 'Memory & Rules') }, createMemoryView(ctx, store) as never)),
+  ])
 }

@@ -5,7 +5,7 @@ import { CABINET_PANEL_ID } from './cabinet-panel'
 import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
 import { applyTurnIntentWithSync } from './composer-controls'
 import type { ClientContext } from './chrome/contracts'
-import { lobbyAwaitingTotals, matterView } from './chrome/cards'
+import { injectSlots, lobbyAwaitingTotals, matterView } from './chrome/cards'
 import { tr, useProductLang } from './chrome/i18n'
 import { createElement as ce, reactSurface } from './chrome/runtime'
 import type { SeatSpec } from 'cabinet-core'
@@ -193,40 +193,39 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
       if (autoSend && typeof props?.inputActions?.submit === 'function') { queueMicrotask(() => { props.inputActions?.submit?.() }); return }
       queueMicrotask(focusComposerEnd)
     }
+    const heroShell = (lead: ReturnType<typeof ce>, backText: string | undefined, ...tail: Array<ReturnType<typeof ce> | null>) =>
+      ce('div', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' },
+        ce('div', { className: 'dsha-hero-row' }, lead, backText !== undefined ? backBtn(backText) : null, cabBtn),
+        ...tail)
     const matter = findMatterBySession(state, activeSid)
     const isTopic = isPrimaryTopicSession(state, activeSid)
     if (seat === undefined) {
       if (primary?.currentSessionId === undefined) return null
       if (matter !== undefined) {
-        // BUG-107: persistent identity anchor — title, live status, and deliverable count
-        // answer「我在哪 / 事情到哪一步了 / 有没有产出」without scrolling.
-        // BUG-111: the matter Hero consumes the same derived view as every other surface.
+        // BUG-107 & BUG-111: persistent identity anchor consuming shared matterView.
         const mv = matterView(matter, lang)
-        const st = { cls: mv.cls, txt: mv.label }
         const dlvTxt = mv.deliverableDirs.length > 0
           ? tr(`${String(mv.deliverableDirs.length)} 份交付物`, `${String(mv.deliverableDirs.length)} file(s)`, lang)
           : tr('尚无交付', 'No deliverables yet', lang)
-        return ce('div', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' },
-          ce('div', { className: 'dsha-hero-row' },
-            ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-matter' },
-              ce('span', { className: `dsha-matter-dot${matter.status === 'active' ? ' running' : matter.status === 'waiting_approval' ? ' warn' : isMatterUnread(matter) ? ' unread' : ''}` }, tr('事', 'M', lang)),
-              ce('strong', undefined, `${tr('独立专事', 'Matter', lang)} · ${matter.title}`),
-              ce('span', { className: `dsha-cab-tag ${st.cls}`, 'data-testid': 'dsha-hero-matter-status' }, st.txt),
-              ce('span', { className: 'dsha-hero-role' }, tr(`· ${dlvTxt} · 独立上下文与污点隔离 · 后台专席可点页头分栏透视`, `· ${dlvTxt} · isolated context & taint boundary · inspect specialists in right pane`, lang))),
-            backBtn(tr(`← 回客厅（${primary.displayName}）`, `← Back to ${primary.displayName}`, lang)),
-            cabBtn))
+        return heroShell(
+          ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-matter' },
+            ce('span', { className: `dsha-matter-dot${matter.status === 'active' ? ' running' : matter.status === 'waiting_approval' ? ' warn' : isMatterUnread(matter) ? ' unread' : ''}` }, tr('事', 'M', lang)),
+            ce('strong', undefined, `${tr('独立专事', 'Matter', lang)} · ${matter.title}`),
+            ce('span', { className: `dsha-cab-tag ${mv.cls}`, 'data-testid': 'dsha-hero-matter-status' }, mv.label),
+            ce('span', { className: 'dsha-hero-role' }, tr(`· ${dlvTxt} · 独立上下文与污点隔离 · 后台专席可点页头分栏透视`, `· ${dlvTxt} · isolated context & taint boundary · inspect specialists in right pane`, lang))),
+          tr(`← 回客厅（${primary.displayName}）`, `← Back to ${primary.displayName}`, lang))
       }
       if (isTopic) {
-        return ce('div', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' },
-          ce('div', { className: 'dsha-hero-row' },
-            ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-topic' },
-              ce('span', { className: 'dsha-topic-dot' }, tr('话', 'T', lang)),
-              ce('strong', undefined, `${primary.displayName} · ${tr('新话题', 'Topic', lang)}`),
-              ce('span', { className: 'dsha-hero-role' }, tr('· 共享你的全部长期记忆与幕僚团', '· Shares your long-term memory & specialists', lang))),
-            backBtn(tr(`← 回到${primary.displayName}`, `← Back to ${primary.displayName}`, lang)),
-            cabBtn))
+        return heroShell(
+          ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-topic' },
+            ce('span', { className: 'dsha-topic-dot' }, tr('话', 'T', lang)),
+            ce('strong', undefined, `${primary.displayName} · ${tr('新话题', 'Topic', lang)}`),
+            ce('span', { className: 'dsha-hero-role' }, tr('· 共享你的全部长期记忆与幕僚团', '· Shares your long-term memory & specialists', lang))),
+          tr(`← 回到${primary.displayName}`, `← Back to ${primary.displayName}`, lang))
       }
-      return ce('div', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' }, ce('div', { className: 'dsha-hero-row' }, ce('span', { className: 'dsha-hero-seat muted', 'data-testid': 'dsha-hero-unbound' }, tr('临时自由对话 · 不联动长期记忆与后台幕僚', 'Ad-hoc chat · no shared memory or specialist dispatch', lang)), backBtn(tr(`← 回到${primary.displayName}`, `← Back to ${primary.displayName}`, lang)), cabBtn))
+      return heroShell(
+        ce('span', { className: 'dsha-hero-seat muted', 'data-testid': 'dsha-hero-unbound' }, tr('临时自由对话 · 不联动长期记忆与后台幕僚', 'Ad-hoc chat · no shared memory or specialist dispatch', lang)),
+        tr(`← 回到${primary.displayName}`, `← Back to ${primary.displayName}`, lang))
     }
     if (seat.disabled === true) return null
     const isPrimary = primary?.id === seat.id, arr = state.inboxArrivals?.[0]
@@ -237,15 +236,14 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
         : seat.preset === 'cabinet-external'
           ? tr('🌐 外联情报隔离区 · 物理禁 Shell · 外部来源自动标记污点', '🌐 EXT isolated zone · no shell · external sources taint-marked', lang)
           : tr('🧭 独立专席 1v1 直连', '🧭 Dedicated 1v1 specialist session', lang)
-      return ce('div', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' },
-        ce('div', { className: 'dsha-hero-row' }, chip, backBtn(tr(`← 返回${primary?.displayName ?? ''}`, `← Back to ${primary?.displayName ?? ''}`, lang)), cabBtn),
+      return heroShell(
+        chip,
+        tr(`← 返回${primary?.displayName ?? ''}`, `← Back to ${primary?.displayName ?? ''}`, lang),
         ce('div', { className: 'dsha-seal-banner', 'data-testid': 'dsha-specialist-boundary' }, sealMsg),
-        // BUG-113: a first-time blank specialist explains itself and offers task-shaped entrances
-        // instead of a mute empty window; once the thread starts it disappears on its own.
+        // BUG-113: a first-time blank specialist explains itself and offers task-shaped entrances.
         state.seatBlankById?.[seat.id] === true
           ? ce('div', { className: 'dsha-hero-cards', 'data-testid': 'dsha-specialist-onboarding' },
-            // BUG-130: the explainer spans the whole row; sharing a 3-column grid with the three
-            // starters left the fourth card stranded on its own line.
+            // BUG-130: the explainer spans the whole row in the 3-column grid.
             ce('div', { className: 'dsha-seal-banner dsha-specialist-intro', 'data-testid': 'dsha-specialist-intro' },
               ce('strong', undefined, tr(`${seat.displayName} 还没接到过任务`, `${seat.displayName} has no work yet`, lang)),
               ce('div', undefined, tr(`这里是 ${seat.displayName} 的独立专席会话：${withoutTrailingStop(seat.roleSummary ?? tr('专职处理分配到的活', 'Handles assigned work', lang))}。现在空白，是因为还没有人交办；你在这里说的话只有它读得到，${primary?.displayName ?? ''} 在客厅可以把活派过来。`, `This is ${seat.displayName}'s dedicated session: ${withoutTrailingStop(seat.roleSummary ?? 'handles assigned work')}. It is empty because nothing has been assigned yet — anything you say here stays in this thread, and ${primary?.displayName ?? 'the assistant'} can dispatch work to it from the Lobby.`, lang))),
@@ -257,7 +255,7 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
             },
               ce('span', { className: 'dsha-hero-card-k' }, starter.kicker),
               ce('span', { className: 'dsha-hero-card-t' }, starter.title),
-              ce('span', { className: 'dsha-hero-card-d' }, starter.detail))) )
+              ce('span', { className: 'dsha-hero-card-d' }, starter.detail))))
           : null)
     }
     const starters = arr !== undefined ? HERO_STARTERS.slice(0, 2) : HERO_STARTERS
@@ -352,17 +350,13 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
 }
 
 export function registerSidebarSlots(ctx: ClientContext, store: CabinetClientStore): void {
-  const slots = ctx.slots; if (slots === undefined) return
   const openSession = (sid: string): void => { ctx.uiWorkspace?.openSession(sid) }
-  ctx.effect(() => {
-    const disposers = [
-      slots.inject('sidebar.session.row.leading', () => slots.register({ name: 'sidebar.session.row.leading', id: 'dsh-smart-assistant.seat-leading', order: 10 }, createSeatLeading(store) as never)),
-      slots.inject('sidebar.session.row.hover', () => slots.register({ name: 'sidebar.session.row.hover', id: 'dsh-smart-assistant.seat-hover', order: 10 }, createSeatHover(store) as never)),
-      slots.inject('sidebar.workspaces.session.menu.item', () => slots.register({ name: 'sidebar.workspaces.session.menu.item', id: 'dsh-smart-assistant.close-matter', order: 340 }, createCloseMatterMenuItem(store, openSession) as never)),
-      slots.inject('sidebar.workspaces.session.menu.item', () => slots.register({ name: 'sidebar.workspaces.session.menu.item', id: 'dsh-smart-assistant.rotate-seat', order: 350 }, createRotateMenuItem(store, openSession) as never)),
-      slots.inject('conversation.hero.options', () => slots.register({ name: 'conversation.hero.options', id: 'dsh-smart-assistant.hero-seat', order: 10 }, createHeroSeatChip(ctx, store) as never)),
-      slots.inject('conversation.session.header.utilities', () => slots.register({ name: 'conversation.session.header.utilities', id: 'dsh-smart-assistant.header-cabinet', order: 30 }, createHeaderUtility(ctx, store) as never)),
-    ]
-    return () => { for (const d of disposers) if (typeof d === 'function') (d as () => void)() }
-  }, 'cabinet-client: sidebar slots')
+  injectSlots(ctx, 'cabinet-client: sidebar slots', slots => [
+    slots.inject('sidebar.session.row.leading', () => slots.register({ name: 'sidebar.session.row.leading', id: 'dsh-smart-assistant.seat-leading', order: 10 }, createSeatLeading(store) as never)),
+    slots.inject('sidebar.session.row.hover', () => slots.register({ name: 'sidebar.session.row.hover', id: 'dsh-smart-assistant.seat-hover', order: 10 }, createSeatHover(store) as never)),
+    slots.inject('sidebar.workspaces.session.menu.item', () => slots.register({ name: 'sidebar.workspaces.session.menu.item', id: 'dsh-smart-assistant.close-matter', order: 340 }, createCloseMatterMenuItem(store, openSession) as never)),
+    slots.inject('sidebar.workspaces.session.menu.item', () => slots.register({ name: 'sidebar.workspaces.session.menu.item', id: 'dsh-smart-assistant.rotate-seat', order: 350 }, createRotateMenuItem(store, openSession) as never)),
+    slots.inject('conversation.hero.options', () => slots.register({ name: 'conversation.hero.options', id: 'dsh-smart-assistant.hero-seat', order: 10 }, createHeroSeatChip(ctx, store) as never)),
+    slots.inject('conversation.session.header.utilities', () => slots.register({ name: 'conversation.session.header.utilities', id: 'dsh-smart-assistant.header-cabinet', order: 30 }, createHeaderUtility(ctx, store) as never)),
+  ])
 }

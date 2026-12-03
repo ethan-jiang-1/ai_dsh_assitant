@@ -10,6 +10,8 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import FsLocal from '@deepseek-ai/dsh-fs-local'
+import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { saveDispatchRecords, saveMatters, type DispatchRecord, type MatterRecord } from 'cabinet-core'
 import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/index.ts'
 import { CabinetRosterService } from '../../packages/dsh-smart-assistant/src/roster.ts'
@@ -77,9 +79,12 @@ describe('BUG-125 active-matter rehydration', () => {
     saveDispatchRecords(dataDir, [dispatch()])
 
     const ctx = new Context()
-    ctx.provide('tools', { guard: () => () => {} } as never)
-    ctx.provide('agents', { list: () => [] } as never)
-    ctx.provide('systemPrompt', { section: () => () => {} } as never)
+    await ctx.plugin(FsLocal, { cwd: deskDir })
+    await mountAgentLoopTestDependencies(ctx, {
+      tools: { mode: 'native' },
+      workingDirectory: true,
+      systemPrompt: { personaPrefix: '', includeRuntimeContext: false },
+    })
     const host = new CabinetHostService(ctx, { dataDir, deskDir })
     const roster = new CabinetRosterService(ctx)
 

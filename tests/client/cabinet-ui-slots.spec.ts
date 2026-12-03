@@ -157,10 +157,10 @@ function makeMockFetch() {
     if (input.startsWith('api/cabinet.desk')) {
       const target = (body as { deskDir?: string } | undefined)?.deskDir
       if (target === '~/.ssh') {
-        return Response.json({ ok: false, errorCode: 'forbidden_root', error: 'forbidden ssh', warnings: [] })
+        return Response.json({ ok: false, errorCode: 'forbidden_root', forbiddenReason: 'credentials', error: 'forbidden ssh', warnings: [] })
       }
       if (target === '/tmp/plugin-pkg') {
-        return Response.json({ ok: false, errorCode: 'forbidden_root', error: 'Desk directory conflicts with forbidden plugin package directory.', warnings: [] })
+        return Response.json({ ok: false, errorCode: 'forbidden_root', forbiddenReason: 'plugin_package', error: 'Desk directory conflicts with forbidden plugin package directory.', warnings: [] })
       }
       if (target === '/tmp/warn-repo') {
         return Response.json({ ok: true, warnings: ['contains AGENTS.md'], warningCodes: ['agents_md'] })

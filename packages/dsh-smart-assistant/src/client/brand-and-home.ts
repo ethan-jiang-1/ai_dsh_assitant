@@ -2,6 +2,7 @@
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, useCabinetState } from './api'
 import type { ClientContext } from './chrome/contracts'
+import { navBadgeIcon, openSessionAndClose } from './chrome/cards'
 import { tr, useProductLang } from './chrome/i18n'
 import { createElement as ce, reactSurface } from './chrome/runtime'
 
@@ -39,8 +40,7 @@ export function openPrimaryAssistant(ctx: ClientContext, store: CabinetClientSto
   const sid = findPrimarySeat(store.getSnapshot())?.currentSessionId
   if (sid === undefined) return false
   try {
-    ctx.uiWorkspace?.openSession(sid)
-    ctx.layout?.selectPanel(null)
+    openSessionAndClose(ctx, sid)
     return true
   } catch {
     return false
@@ -73,10 +73,8 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
   const slots = ctx.slots
   if (slots === undefined) return
 
-  const NavIcon = (props: { readonly size?: number }) => {
-    const alertCount = countPrimaryAlerts(useCabinetState(store))
-    return ce('span', { style: { position: 'relative', display: 'inline-flex' } }, ce(HomeIcon, props), alertCount > 0 ? ce('span', { className: 'dsha-nav-badge', 'data-testid': 'dsha-nav-home-badge' }, String(alertCount)) : null)
-  }
+  const NavIcon = (props: { readonly size?: number }) =>
+    navBadgeIcon(ce(HomeIcon, props), countPrimaryAlerts(useCabinetState(store)), 'dsha-nav-home-badge')
 
   ctx.effect(() => {
     const disposers = [

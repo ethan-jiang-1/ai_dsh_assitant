@@ -85,6 +85,18 @@ export function stripLegacyPatchBlock(text) {
 export const RETIRED_PRESET_IDS = ['assistant']
 export const OWNED_PRESET_IDS = ['assistant', 'cabinet-general', 'cabinet-external', 'cabinet-sealed']
 
+export function hasWorkspaceProtocol(manifest) {
+  if (manifest === null || typeof manifest !== 'object') return false
+  for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
+    const group = manifest[field]
+    if (group === null || typeof group !== 'object') continue
+    for (const range of Object.values(group)) {
+      if (typeof range === 'string' && range.trim().startsWith('workspace:')) return true
+    }
+  }
+  return false
+}
+
 /**
  * Parse a recorded pid file (BUG-173): an empty or non-integer file is NOT pid 0 — `kill(0, 0)`
  * signals our own process group and always succeeds, which used to brick every start.
@@ -542,11 +554,17 @@ if (needInstall) {
   // owns the dependency closure and `--offline` has something concrete to resolve.
   const packDir = join(home, '.bootstrap')
   mkdirSync(packDir, { recursive: true })
-  const packed = spawnToolSync('npm', ['pack', '--ignore-scripts', '--silent', '--cache', join(packDir, 'npm-cache'), '--pack-destination', packDir], { cwd: packageRoot, encoding: 'utf8' })
-  if (packed.error !== undefined) fail(`cannot pack ${packageRoot}: ${packed.error.message} (Node's npm is required)`)
-  if (packed.status !== 0) fail(`npm pack failed (exit ${String(packed.status)}): ${(packed.stderr ?? '').trim().slice(-400)}`)
-  const tarball = join(packDir, (packed.stdout ?? '').trim().split('\n').pop() ?? '')
-  if (!existsSync(tarball)) fail(`npm pack produced no tarball under ${packDir}`)
+  const usePnpmPack = hasWorkspaceProtocol(packageManifest)
+  const packCmd = usePnpmPack ? 'pnpm' : 'npm'
+  const packArgs = usePnpmPack
+    ? ['pack', '--pack-destination', packDir]
+    : ['pack', '--ignore-scripts', '--silent', '--cache', join(packDir, 'npm-cache'), '--pack-destination', packDir]
+  const packed = spawnToolSync(packCmd, packArgs, { cwd: packageRoot, encoding: 'utf8' })
+  if (packed.error !== undefined) fail(`cannot pack ${packageRoot}: ${packed.error.message} (${packCmd} is required)`)
+  if (packed.status !== 0) fail(`${packCmd} pack failed (exit ${String(packed.status)}): ${(packed.stderr ?? '').trim().slice(-400)}`)
+  const packedOut = (packed.stdout ?? '').trim().split('\n').filter(Boolean).pop() ?? ''
+  const tarball = isAbsolute(packedOut) ? packedOut : join(packDir, packedOut)
+  if (!existsSync(tarball)) fail(`${packCmd} pack produced no tarball under ${packDir}`)
   runDsh(['plugin', '--profile', profile, 'add', tarball, ...(flag('--offline') ? ['--offline'] : [])], 'install package')
   // Keep the tarball: the profile manifest records it as the dependency's file: source. Removing
   // it leaves a manifest that a later `dsh plugin`/pnpm repair cannot resolve. Drop only the

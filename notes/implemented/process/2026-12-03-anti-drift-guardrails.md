@@ -1,0 +1,44 @@
+# Agent Note: 把绿灯后退化为黄/红的漂移根因固化为机械门禁
+
+Status: implemented
+
+## Problem
+
+仓库曾多次到达全绿后，又在日常开发中悄然退化：
+
+1. 旧收口卡在切片台账仍留「待推进」时被误标为可关闭并移走，遗留私域 `FakeAgent` 与 `ctx.provide` 假对象从此脱离台账视野；
+2. `tsconfig.scripts.json` 用 `exclude` 豁免了仍引用过时静态路径的维护脚本，导致脚本长期躲过 `--noEmit`；
+3. 客户端与文档陆续出现「表面绿但事实漂移」：入口文件注释行预算、`vendor/UPSTREAM.md` 裸 override 计数、`docs/contracts/product.md` 覆盖台账双向差异、随包分发的 `packages/dsh-smart-assistant/README.md` 引用内部台账名词、前端用 `err.message` 正则猜后端错误语义。
+
+这些问题单独出现时代码评审与既有门禁都不会报错，但累积数轮后就会让仓库从低摩擦可接手重新滑回需要多次猜测的状态。
+
+## Decision
+
+把「写着写着漂回黄/红」的每一类常见根因直接折进既有 `checks/verify/` 精兵门禁，而不是增加额外手工流程或另立新文档权威（[门禁总表](../../../docs/policy.md) 维持 16 条编号，每项扩充均在 `tests/checks/v2-gates.test.mjs` 配负例测试）：
+
+| 漂移类 | 机械门禁归属 | 阻断条件 |
+|---|---|---|
+| 未完结切片提前结卡 | 门禁 15（[`checks/gates/docs-collab.mjs`](../../../checks/gates/docs-collab.mjs)） | issue 卡若标为已落地/已结或「可关闭：是」，但「切片台账」仍含「待推进 / 进行中 / 待落地 / 阻塞」行，直接报错 |
+| 随包 README 引用内部台账 | 门禁 14（[`checks/gates/docs-collab.mjs`](../../../checks/gates/docs-collab.mjs)） | `packages/dsh-smart-assistant/README.md` 出现内部台账关键词直接失败 |
+| 私域 `FakeAgent` / `ctx.provide` 回潮与前端错误正则猜字符串 | 门禁 2（[`checks/gates/architecture-boundary.mjs`](../../../checks/gates/architecture-boundary.mjs)） | `tests/` 全仓禁止 `FakeAgent` / `makeFakeAgent` 及 `ctx.provide('tools'\|'agents'\|'systemPrompt', ...)`；`src/client/` 禁止用正则匹配后端错误文言，强制走结构化 `forbiddenReason` / `CabinetApiError` |
+| 脚本型 tsconfig 豁免逃逸 | 门禁 6（[`checks/gates/resolution.mjs`](../../../checks/gates/resolution.mjs)） | `tsconfig.scripts.json` 出现非空 `exclude` 即红 |
+| 客户端行数上限注释与真实门禁脱节 | 门禁 7b（[`checks/gates/build-freshness.mjs`](../../../checks/gates/build-freshness.mjs)） | `packages/dsh-smart-assistant/src/client/index.ts` 头注释声明的 LOC 上限必须与门禁实际阈值严格相等 |
+| override 台账单向盲区与上游计数漂移 | 门禁 8（[`checks/gates/composition.mjs`](../../../checks/gates/composition.mjs)） | `cordis.patch.yml` 裸 override 与 `docs/contracts/product.md` 覆盖表双向互验；若 `vendor/UPSTREAM.md` 写明条数须与实际相等 |
+
+配套把 `tests/host/cabinet-host-and-roster.spec.ts` 与路由测试全量迁到 DSH 原生 `createRealCabinetHarness` / `mountAgentLoopTestDependencies` + 真实 `Agent`，清零全部遗留私 mock（部分取代 [`2026-11-30-dsh-test-ladder-adoption.md`](../testing/2026-11-30-dsh-test-ladder-adoption.md) 当时收窄保留 `FakeAgent` 的权宜取舍）；CI（[`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml)）补齐 `pnpm release-smoke`；`packages/dsh-smart-assistant/bootstrap.mjs` 识别工作区 `workspace:` 协议并切走 `pnpm pack`，消除直接对源码目录运行自举脚本时的隐形坏包。
+
+## Alternatives considered
+
+- **只在 `AGENTS.md` 或口头 review checklist 里加提醒，不扩充机械门禁**——否决。文档纪律在多轮迭代中已被证明挡不住「先留一条 exclude / 先关一张卡 / 先写个正则」的渐进退化。
+- **把这些检查放进新的独立脚本或新增第 17 条门禁**——否决。独立脚本容易脱离日常 `pnpm check` 地板；延续先例（[测试阶梯落地](../../../docs/testing.md)）全部折入既有 16 条门禁并在 `checks/verify/run.mjs` 接线，保持 `wiring` 元门禁零漏接。
+
+## Consequences
+
+任何开发者或维护 Agent 在后续提交中只要重新引入 `FakeAgent`、写 `ctx.provide('tools', ...)`、在 `tsconfig.scripts.json` 加 `exclude`、只改 `cordis.patch.yml` 不改 `product.md`（或反之）、改阈值不改入口注释、在发版 README 写内部台账指针、或在切片仍为「待推进」时提前写可关闭，都会在 `pnpm verify` 阶段当场红灯阻断，不再依赖人工体检才暴露。代价是每项防漂移检查都需在 `tests/checks/v2-gates.test.mjs` 维持对应负例，后续重构台账表头或客户端错误规范时需同步更新对应门禁表达式。
+
+## Testing
+
+- [`tests/checks/v2-gates.test.mjs`](../../../tests/checks/v2-gates.test.mjs) 为上述全部防漂移规则新增真实负例单测；
+- [`tests/host/cabinet-host-and-roster.spec.ts`](../../../tests/host/cabinet-host-and-roster.spec.ts) 等宿主机测试全量在真实 `Context` / `Agent` / `ToolRuntime` 上通过；
+- [`tests/checks/bootstrap-and-release.test.mjs`](../../../tests/checks/bootstrap-and-release.test.mjs) 验证 `hasWorkspaceProtocol`；
+- 全量执行 `pnpm check`、`pnpm pack-parity`、`pnpm release-smoke`、`pnpm install-parity` 与 `pnpm bootstrap-guards-smoke` 验证。

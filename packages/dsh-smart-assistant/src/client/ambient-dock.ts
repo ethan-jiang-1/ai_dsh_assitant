@@ -2,7 +2,7 @@
 import type { CabinetClientStore } from './api'
 import { findMatterBySession, findPrimarySeat, isMatterUnread, isPrimarySurfaceSession, useCabinetState } from './api'
 import { CABINET_PANEL_ID } from './cabinet-panel'
-import { lobbyAwaitingTotals, matterView } from './chrome/cards'
+import { injectSlots, lobbyAwaitingTotals, matterView } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { NIcon, NStateDot, NTextShimmer } from './chrome/primitives'
@@ -125,6 +125,5 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
 }
 
 export function registerAmbientDock(ctx: ClientContext, store: CabinetClientStore): void {
-  const slots = ctx.slots; if (slots === undefined) return
-  ctx.effect(() => { const d = slots.inject('conversation.input.dock', () => slots.register({ name: 'conversation.input.dock', id: 'dsh-smart-assistant.ambient-dock', order: 20 }, createAmbientDock(ctx, store) as never)); return () => { if (typeof d === 'function') (d as () => void)() } }, 'cabinet-client: ambient dock')
+  injectSlots(ctx, 'cabinet-client: ambient dock', slots => [slots.inject('conversation.input.dock', () => slots.register({ name: 'conversation.input.dock', id: 'dsh-smart-assistant.ambient-dock', order: 20 }, createAmbientDock(ctx, store) as never))])
 }

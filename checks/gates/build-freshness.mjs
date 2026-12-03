@@ -123,8 +123,18 @@ export function clientScriptSafetyProblems({ clientDir, bundlePath, maxClientLin
     problems.push(`client source tree is ${totalLines} lines, exceeding the ${maxClientLines}-line thin-UI budget`)
   }
   const entry = join(clientDir, 'index.ts')
-  if (existsSync(entry) && !readFileSync(entry, 'utf8').includes('__ModuleLoader__')) {
-    problems.push(`${entry}: client entry must register through __ModuleLoader__`)
+  if (existsSync(entry)) {
+    const entryText = readFileSync(entry, 'utf8')
+    if (!entryText.includes('__ModuleLoader__')) {
+      problems.push(`${entry}: client entry must register through __ModuleLoader__`)
+    }
+    const declaredMatch = /(?:<=|≤)\s*([\d,]+)\s*LOC\b/i.exec(entryText)
+    if (declaredMatch !== null) {
+      const declared = Number(declaredMatch[1].replace(/,/g, ''))
+      if (declared !== maxClientLines) {
+        problems.push(`${entry}: header comment declares ${declared} LOC budget, but Gate 7b enforces ${maxClientLines}`)
+      }
+    }
   }
   if (!existsSync(bundlePath)) {
     problems.push(`${bundlePath}: missing browser bundle — run \`pnpm build\``)

@@ -2,7 +2,7 @@
 import type { MemoryConflict } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, useCabinetState } from './api'
-import { appendMemoryLine, flattenSchedules, loadFilesMap, matchMemoryProposal, overdueCommitments, parseCommitmentRows, parseMemoryItems, readableSessionRef, registerNavPanel, renderConflictDiffCard, renderDeliverableCard, renderInlineBold, renderProposalsCard, updateMemoryLine } from './chrome/cards'
+import { appendMemoryLine, flattenSchedules, loadFilesMap, matchMemoryProposal, navBadgeIcon, openSessionAndClose, overdueCommitments, parseCommitmentRows, parseMemoryItems, readableSessionRef, registerNavPanel, renderConflictDiffCard, renderDeliverableCard, renderInlineBold, renderProposalsCard, updateMemoryLine } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { NButton, NFileIcon, NIcon, NInlineEditor, NInput, NRiskConfirm, NTag, showCabinetToast } from './chrome/primitives'
@@ -116,7 +116,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                         ? NButton({ variant: 'ghost', size: 'sm', 'aria-expanded': expanded, 'data-testid': `${testId}-why-${String(item.lineIndex)}`, onClick: () => setExpandedProv(prev => (expanded ? prev.filter(k => k !== provKey) : [...prev, provKey])), children: tr('为什么记这个', 'Why this?', lang) })
                         : null,
                       expanded && proposal !== undefined && ctx.uiWorkspace !== undefined
-                        ? NButton({ variant: 'ghost', size: 'sm', 'data-testid': `${testId}-jump-${String(item.lineIndex)}`, onClick: () => { ctx.uiWorkspace?.openSession(proposal.sessionId); ctx.layout?.selectPanel(null) }, children: tr('跳回源会话', 'Open source chat', lang) })
+                        ? NButton({ variant: 'ghost', size: 'sm', 'data-testid': `${testId}-jump-${String(item.lineIndex)}`, onClick: () => openSessionAndClose(ctx, proposal.sessionId), children: tr('跳回源会话', 'Open source chat', lang) })
                         : null)),
                   expanded && proposal !== undefined
                     ? ce('div', { className: 'dsha-view-muted', 'data-testid': `${testId}-prov-detail-${String(item.lineIndex)}` },
@@ -139,7 +139,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
             ce('div', { className: 'dsha-cab-row' }, ce('h1', undefined, tr('记忆与成果', 'Memory & Vault', lang)), pendingConflicts.length > 0 ? NTag({ tone: 'warning', children: tr(`${String(pendingConflicts.length)} 条冲突待裁决`, `${String(pendingConflicts.length)} conflicts`, lang) }) : null),
             ce('div', { className: 'dsha-cab-row' },
               NButton({ variant: 'ghost', size: 'sm', icon: NIcon('Clock', 14), onClick: openNativeSchedules, children: tr('自动化任务', 'Schedules', lang) }),
-              primary?.currentSessionId ? NButton({ variant: 'outline', size: 'sm', 'data-testid': 'dsha-memhub-back-primary', onClick: () => { ctx.uiWorkspace?.openSession(primary.currentSessionId!); ctx.layout?.selectPanel(null) }, children: tr(`回到${primary.displayName}`, `Back to ${primary.displayName}`, lang) }) : null,
+              primary?.currentSessionId ? NButton({ variant: 'outline', size: 'sm', 'data-testid': 'dsha-memhub-back-primary', onClick: () => openSessionAndClose(ctx, primary.currentSessionId), children: tr(`回到${primary.displayName}`, `Back to ${primary.displayName}`, lang) }) : null,
               NButton({ variant: 'ghost', size: 'sm', 'aria-label': tr('刷新', 'Refresh', lang), title: tr('刷新', 'Refresh', lang), onClick: () => void Promise.all([store.refresh(true), loadAll()]), children: NIcon('Refresh', 14) }))),
 
           ce('div', { className: 'dsha-quick-bar', 'data-testid': 'dsha-memhub-quick-remember' },
@@ -178,7 +178,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                     NButton({ variant: 'ghost', size: 'sm', disabled: busy, 'data-testid': `dsha-overdue-restate-${entry.id}`, onClick: () => setRestating({ id: entry.id, text: entry.text }), children: tr('改口径', 'Restate', lang) }),
                     NButton({ variant: 'ghost', size: 'sm', disabled: busy, 'data-testid': `dsha-overdue-cancel-${entry.id}`, onClick: () => run(store.commitmentsOp({ action: 'cancel', id: entry.id }), tr('已作废并留痕', 'Cancelled with a trace', lang)), children: tr('作废', 'Cancel', lang) }),
                     entry.sourceSessionId !== 'unknown' && ctx.uiWorkspace !== undefined
-                      ? NButton({ variant: 'ghost', size: 'sm', onClick: () => { ctx.uiWorkspace?.openSession(entry.sourceSessionId); ctx.layout?.selectPanel(null) }, children: tr('来源会话', 'Source chat', lang) })
+                      ? NButton({ variant: 'ghost', size: 'sm', onClick: () => openSessionAndClose(ctx, entry.sourceSessionId), children: tr('来源会话', 'Source chat', lang) })
                       : null))))) : null,
 
           (tab === 'all' || tab === 'commitments') ? ce('section', { className: 'dsha-section', 'data-testid': 'dsha-memhub-schedules' },
@@ -210,8 +210,8 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
 
 export function registerMemoryHubPanel(ctx: ClientContext, store: CabinetClientStore): void {
   const NavIcon = (props: { readonly size?: number }) => {
-    const snap = useCabinetState(store), count = snap.conflicts.filter(c => c.status === 'pending').length + (snap.memoryProposals ?? []).filter(p => p.status === 'pending').length
-    return ce('span', { style: { position: 'relative', display: 'inline-flex' } }, ce(MemoryHubIcon, props), count > 0 ? ce('span', { className: 'dsha-nav-badge', 'data-testid': 'dsha-nav-memory-badge' }, String(count)) : null)
+    const snap = useCabinetState(store)
+    return navBadgeIcon(ce(MemoryHubIcon, props), snap.conflicts.filter(c => c.status === 'pending').length + (snap.memoryProposals ?? []).filter(p => p.status === 'pending').length, 'dsha-nav-memory-badge')
   }
   registerNavPanel(ctx, { id: CABINET_MEMORY_PANEL_ID, order: 3, label: () => tr('记忆与成果', 'Memory & Vault'), icon: NavIcon, body: createMemoryHubPanel(ctx, store), effectLabel: 'cabinet-client: memory hub panel' })
 }

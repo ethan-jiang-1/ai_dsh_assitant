@@ -58,5 +58,8 @@ jobs:
       - name: Verify pnpm/npm tarball & manifest parity
         run: pnpm pack-parity
 
+      - name: Verify clean-profile package install & boot smoke
+        run: pnpm release-smoke
+
       - name: Verify vendor/dsh remained strictly read-only
         run: test -z "$(git -C vendor/dsh status --porcelain)"
