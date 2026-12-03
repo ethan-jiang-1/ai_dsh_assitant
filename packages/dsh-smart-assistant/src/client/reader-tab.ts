@@ -26,7 +26,7 @@ export function openDeliverableInReader(ctx: ClientContext, sessionId: string, p
   let attempts = 0; const sched = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn: () => void) => setTimeout(fn, 15)
   const tryOpen = (): void => {
     attempts += 1
-    try { if (sr.mounted === undefined || sr.mounted.getSnapshot() === sessionId || attempts >= 8) { sr.openTab(CABINET_READER_KIND, { params, revealIfOpened: true }); return } }
+    try { if (sr.mounted === undefined || sr.mounted.getSnapshot() === sessionId || attempts >= 8) { sr.openTab(CABINET_READER_KIND, { params, revealIfOpened: true, preferNewPane: false }); return } }
     catch { if (attempts >= 8) return }
     if (attempts < 8) sched(tryOpen)
   }

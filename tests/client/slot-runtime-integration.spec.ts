@@ -191,11 +191,20 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       'sidebar.brand.mark': { kind: 'single', scope: 'root' },
       'sidebar.brand.name': { kind: 'single', scope: 'root' },
       'conversation.hero.brand.mark': { kind: 'single', scope: 'root' },
+      'sidebar.workspaces': { kind: 'single', scope: 'root' },
+      'sidebar.footer.action': { kind: 'list', scope: 'root' },
       'sidebar.panellist': { kind: 'list', scope: 'root' },
       main: { kind: 'keyed', scope: 'root' },
       'conversation.input.dock': { kind: 'list', scope: 'root' },
       'sidebar.right.pane.tab': { kind: 'keyed', scope: 'root' },
     } as never)
+
+    // Register a native WorkspaceBrowser stand-in at priority 0 so we prove our priority -10 Action Board
+    // shadows it while mounted and cleanly falls back to it on HMR dispose!
+    const disposeNativeWorkspace = runtime.slots.register(
+      { name: 'sidebar.workspaces' } as never,
+      (() => React.createElement('div', { 'data-testid': 'native-workspace-fallback' }, 'Native WorkspaceBrowser')) as never,
+    )
 
     const builtPlugin = loadBuiltClientPlugin()
     const pluginDef = { inject: [...builtPlugin.inject], apply: builtPlugin.apply } as Plugin
@@ -203,23 +212,25 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     // Mount generation 1
     const handle1 = await runtime.mount(pluginDef)
 
-    // Real SlotRegistry renders brand, hero brand, panellist icons, main panels, and right-sidebar reader
+    // Real SlotRegistry renders brand, hero brand, shadowed Action Board (priority -10), footer utils, main panels, and right-sidebar reader
     const brandSlot = runtime.renderSlot('sidebar.brand.name' as never, {} as never)
     expect(brandSlot.container.textContent?.length).toBeGreaterThan(0)
     const heroSlot = runtime.renderSlot('conversation.hero.brand.mark' as never, { size: 34 } as never)
     expect(heroSlot.container.querySelector('[data-testid="dsha-hero-brand-mark"]')).not.toBeNull()
     expect(heroSlot.container.querySelector('[data-testid="dsha-hero-brand-name"]')?.textContent).toBe('私人幕僚台')
 
-    const navSlot = runtime.renderSlot('sidebar.panellist' as never, {} as never)
-    expect(navSlot.container.querySelectorAll('svg').length).toBeGreaterThanOrEqual(4)
-    const navEntries = runtime.slots.entries('sidebar.panellist' as never) as unknown as ReadonlyArray<{
-      readonly options?: { readonly id?: string; readonly label?: string | (() => string) }
-    }>
-    const navLabels = navEntries.map(e => (typeof e.options?.label === 'function' ? e.options.label() : e.options?.label))
-    expect(navLabels).toContain('我的幕僚')
-    expect(navLabels).toContain('流程规则')
-    expect(navLabels).toContain('记忆与成果')
-    expect(navLabels).toContain('私人主理人')
+    const boardSlot = runtime.renderSlot('sidebar.workspaces' as never, { wide: true } as never)
+    await waitFor(() => {
+      expect(boardSlot.container.querySelector('[data-testid="dsha-action-board"]')).not.toBeNull()
+      expect(boardSlot.container.querySelector('[data-testid="dsha-home-anchor"]')?.textContent).toContain('私人主理人')
+      expect(boardSlot.container.querySelector('[data-testid="dsha-board-item-mtr-slot-01"]')?.textContent).toContain('Q4 经营复核')
+    })
+
+    const footerSlot = runtime.renderSlot('sidebar.footer.action' as never, { wide: true } as never)
+    expect(footerSlot.container.querySelector('[data-testid="dsha-footer-memory"]')?.getAttribute('aria-label')).toBe('记忆与成果')
+    expect(footerSlot.container.querySelector('[data-testid="dsha-footer-routines"]')?.getAttribute('aria-label')).toBe('流程规则')
+    expect(footerSlot.container.querySelector('[data-testid="dsha-footer-team"]')?.getAttribute('aria-label')).toBe('我的幕僚')
+    expect(runtime.slots.entries('sidebar.panellist' as never)).toHaveLength(0)
 
     const routinesSlot = runtime.renderSlot('main' as never, {} as never, { entryKey: CABINET_ROUTINES_PANEL_ID })
     await waitFor(() => {
@@ -257,13 +268,14 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     fireEvent.click(goCabinetBtn!)
     expect(selectedPanels).toContain('cabinet')
 
-    // Dispose mounted fiber -> HMR cleanup removes every slot & effect listener
+    // Dispose mounted fiber -> HMR cleanup removes every slot & effect listener AND falls back to native WorkspaceBrowser
     await handle1.dispose()
     await runtime.flush()
-    expect(runtime.slots.entries('sidebar.panellist' as never)).toHaveLength(0)
+    expect(runtime.slots.entries('sidebar.footer.action' as never)).toHaveLength(0)
     expect(runtime.slots.entries('conversation.hero.brand.mark' as never)).toHaveLength(0)
     expect(runtime.slots.entries('main' as never)).toHaveLength(0)
     expect(runtime.slots.entries('sidebar.right.pane.tab' as never)).toHaveLength(0)
+    expect(boardSlot.container.querySelector('[data-testid="native-workspace-fallback"]')).not.toBeNull()
     expect(disposers.rightTab).toBe(1)
     expect(disposers.locale).toBe(1)
     expect(disposers.theme).toBe(1)
@@ -272,10 +284,11 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
 
     // HMR reload generation 2: remounts cleanly with zero duplicate registrations
     const handle2 = await runtime.mount(pluginDef)
-    expect(runtime.slots.entries('sidebar.panellist' as never).length).toBeGreaterThan(0)
+    expect(runtime.slots.entries('sidebar.footer.action' as never).length).toBe(1)
     await handle2.dispose()
     await runtime.flush()
-    expect(runtime.slots.entries('sidebar.panellist' as never)).toHaveLength(0)
+    expect(runtime.slots.entries('sidebar.footer.action' as never)).toHaveLength(0)
+    if (typeof disposeNativeWorkspace === 'function') disposeNativeWorkspace()
   })
 
   it('exercises dsh-remote-mock unary/stream RPCs + TestRemote forwarding and fails loud on unstubbed calls', async () => {

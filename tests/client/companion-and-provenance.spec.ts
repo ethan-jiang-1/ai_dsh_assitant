@@ -21,6 +21,7 @@ import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/
 import { createCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
 import { createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
 import { createOpenMatterToolView } from '../../packages/dsh-smart-assistant/src/client/matter-cards'
+import { registerActionBoard } from '../../packages/dsh-smart-assistant/src/client/action-board'
 import { registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/brand-and-home'
 import { registerComposerControls, syncDepthToNative } from '../../packages/dsh-smart-assistant/src/client/composer-controls'
 import { createReaderTabBody } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
@@ -290,14 +291,18 @@ describe('client audit batch (BUG-128/129/151/152/153)', () => {
   it('BUG-128: the rail entry carries the primary name and the routines panel states its boundary', async () => {
     const store = storeWithRoutines()
     await store.refresh()
-    const registered: Array<{ decl: { label?: () => string }; comp: unknown }> = []
+    const registered: Array<{ decl: { name?: string; label?: () => string }; comp: unknown }> = []
     const ctx = {
       ...makeCtx(),
-      slots: { inject: (_name: string, contribute: () => unknown) => contribute(), register: (decl: { label?: () => string }, comp: unknown) => { registered.push({ decl, comp }); return () => {} } },
+      slots: { inject: (_name: string, contribute: () => unknown) => contribute(), register: (decl: { name?: string; label?: () => string }, comp: unknown) => { registered.push({ decl, comp }); return () => {} } },
     } as unknown as ClientContext
     registerBrandAndHome(ctx, store)
-    const home = registered.find(entry => entry.decl.label?.() === '私人主理人')
-    expect(home).toBeDefined()
+    registerActionBoard(ctx, store)
+    const Board = registered.find(entry => entry.decl.name === 'sidebar.workspaces')?.comp as (() => React.ReactElement) | undefined
+    expect(Board).toBeDefined()
+    const mBoard = await mount(React.createElement(Board!))
+    expect(mBoard.el.querySelector('[data-testid="dsha-home-anchor"]')?.textContent).toContain('私人主理人')
+    mBoard.unmount()
 
     const Panel = createRoutinesPanel(ctx, store)
     const m = await mount(React.createElement(Panel))

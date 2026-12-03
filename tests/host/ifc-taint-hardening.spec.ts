@@ -541,4 +541,61 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
     const askExt = await cabinetAskDecision(harness, cleanCaller, externalSeat.id)
     expect(askExt.kind).toBe('ask')
   })
+
+  it('forwards casual Lobby follow-ups to the matching active Matter (reused=true, zero duplicate session, taint inherited)', async () => {
+    const harness = await createRealCabinetHarness({
+      reconcileRoster: true,
+      confidentialSeed: { relPath: 'deal.txt', content: SECRET },
+    })
+    activeHarnesses.push(harness)
+
+    const chiefSeat = harness.host.getManifest().seats.find(s => s.primary)!
+    const chief = await harness.createAgent({
+      sessionId: 'lobby-reuse-chief',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+      seatId: chiefSeat.id,
+    })
+
+    const replay = harness.installReplay({
+      entries: [
+        { kind: 'chunks', chunks: textStreamChunks('收到，已开始筹备周末烧烤。') },
+        { kind: 'chunks', chunks: textStreamChunks('已同步加购两斤大虾。') },
+      ],
+    })
+    try {
+      const first = await harness.ctx.tools.execute({
+        callId: ToolCallId('reuse-open-1'),
+        name: 'cabinet_open_matter',
+        arguments: { title: '周末家庭烧烤', brief: '筹备周六傍晚烧烤' },
+        agent: chief,
+        signal: new AbortController().signal,
+      })
+      expect(first.isError).toBe(false)
+      const firstVal = first.value as { matterId: string; sessionId: string; reused?: boolean }
+      expect(firstVal.reused).toBeUndefined()
+      await harness.ctx.agents.get(firstVal.sessionId as never)!.whenIdle()
+
+      // Lobby reads confidential data, then principal casually sends follow-up for the same active matter
+      harness.host.taint.markConfidential(String(chief.id), 'shared/confidential/deal.txt')
+      const second = await harness.ctx.tools.execute({
+        callId: ToolCallId('reuse-open-2'),
+        name: 'cabinet_open_matter',
+        arguments: { title: ' 周末家庭烧烤 ', brief: '多加两斤大虾' },
+        agent: chief,
+        signal: new AbortController().signal,
+      })
+      expect(second.isError).toBe(false)
+      const secondVal = second.value as { matterId: string; sessionId: string; reused?: boolean }
+      expect(secondVal.reused).toBe(true)
+      expect(secondVal.matterId).toBe(firstVal.matterId)
+      expect(secondVal.sessionId).toBe(firstVal.sessionId)
+      expect(harness.host.getMatters().filter(m => m.title === '周末家庭烧烤')).toHaveLength(1)
+      expect(harness.host.taint.effective(firstVal.sessionId).confidentialRead).toBe(true)
+      await harness.ctx.agents.get(firstVal.sessionId as never)!.whenIdle()
+      replay.assertConsumed()
+    } finally {
+      replay.dispose()
+    }
+  })
 })

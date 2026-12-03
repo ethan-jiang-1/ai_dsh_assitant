@@ -47,11 +47,29 @@ export interface ClientContext {
   locale?: { register(ns: string, dicts: { readonly zh: Readonly<Record<string, string>>; readonly en: Readonly<Record<string, string>> }): () => void; getSnapshot?(): { readonly active: string }; subscribe?(listener: () => void): () => void }
   sidebarRight?: {
     readonly mounted?: { getSnapshot(): string | undefined; subscribe?(listener: () => void): () => void }
-    openTab: (kind: string, options?: { readonly params?: unknown; readonly revealIfOpened?: boolean }) => void
+    openTab: (kind: string, options?: { readonly params?: unknown; readonly revealIfOpened?: boolean; readonly preferNewPane?: boolean }) => void
     openResource?: (address: string, options?: { readonly kind?: string; readonly preferNewPane?: boolean }) => void
   }
   layout?: { readonly panelInfo: { getSnapshot: () => { readonly activePanelId: string | null }; subscribe(listener: () => void): () => void }; selectPanel: (panelId: string | null) => void }
-  uiWorkspace?: { openSession(target: string): void; pickDirectory?(): Promise<string | null>; listDirectory?(path?: string): Promise<DirectoryListingView> }
+  uiWorkspace?: {
+    openSession(target: string): void
+    archiveSession?(sessionId: string, options?: { readonly stopActivity?: boolean }): Promise<void>
+    unarchiveSession?(sessionId: string): Promise<void>
+    pickDirectory?(): Promise<string | null>
+    listDirectory?(path?: string): Promise<DirectoryListingView>
+  }
+  sessions?: {
+    binding?(sessionId: string): {
+      readonly session?: {
+        readonly projections?: { faceOf?(name: string): { getSnapshot(): unknown; subscribe(listener: () => void): () => void } }
+      }
+    } | undefined
+  }
+  remote?: {
+    readonly userQuestions?: {
+      answer?(sessionId: string, callId: string, answer: unknown): Promise<{ readonly ok: boolean; readonly error?: { readonly message: string } }>
+    }
+  }
 }
 export type ClientRequire = (spec: string) => unknown
 export interface ModuleLoaderFacade { load(registration: { readonly id: string; readonly factory: (require: ClientRequire) => Record<string, unknown> }): void }

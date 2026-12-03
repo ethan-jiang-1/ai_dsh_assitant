@@ -1,8 +1,8 @@
-/** V3.5 Chinese product brand (`sidebar.brand.*`) and resident 1-click Home anchor (`sidebar.panellist` order 1). */
+/** Chinese product brand (`sidebar.brand.*`) with safe return-to-primary click interception and Home redirect panel. */
 import type { CabinetClientStore } from './api'
-import { countAlertDispatches, findPrimarySeat, useCabinetState } from './api'
+import { findPrimarySeat, useCabinetState } from './api'
 import type { ClientContext } from './chrome/contracts'
-import { navBadgeIcon, openSessionAndClose, svgBox } from './chrome/cards'
+import { openSessionAndClose, svgBox } from './chrome/cards'
 import { tr, useProductLang } from './chrome/i18n'
 import { createElement as ce, reactSurface } from './chrome/runtime'
 
@@ -19,10 +19,31 @@ export function CabinetHeroBrandMark({ size = 34 }: { readonly size?: number }):
     svgBox(size, '0 0 36 36', { 'data-testid': 'dsha-hero-brand-mark', style: { flexShrink: 0 } }, ce('rect', { x: 2.5, y: 2.5, width: 31, height: 31, rx: 9, fill: 'var(--dsha-accent-tint)', stroke: 'var(--dsha-accent-line)', strokeWidth: 1.5 }), ce('path', { d: 'M11 12.5h14M11 18h9.2M11 23.5h14', stroke: 'var(--dsha-accent)', strokeWidth: 2.4, strokeLinecap: 'round' }), ce('circle', { cx: 24.5, cy: 18, r: 2.1, fill: 'var(--dsha-accent)' })),
     ce('span', { className: 'dsha-hero-brand-name', 'data-testid': 'dsha-hero-brand-name' }, title))
 }
+export function createSafeBrandMark(ctx: ClientContext, store: CabinetClientStore): (props: { readonly size?: number }) => ReturnType<typeof ce> {
+  return function SafeCabinetBrandMark({ size = 20 }: { readonly size?: number }) {
+    return ce('span', {
+      className: 'dsha-brand-hit',
+      onClick: (e: { currentTarget?: unknown; stopPropagation?: () => void; preventDefault?: () => void }) => {
+        const el = e.currentTarget as { closest?: (sel: string) => unknown } | undefined
+        if (typeof el?.closest === 'function' && el.closest('[class*="railMark"]') !== null) return
+        e.preventDefault?.(); e.stopPropagation?.(); openPrimaryAssistant(ctx, store)
+      },
+    }, CabinetBrandMark({ size }))
+  }
+}
+export function createSafeBrandName(ctx: ClientContext, store: CabinetClientStore): () => ReturnType<typeof ce> {
+  return function SafeCabinetBrandName() {
+    return ce('span', {
+      className: 'dsha-brand-name', 'data-testid': 'dsha-brand-name',
+      onClick: (e: { stopPropagation?: () => void; preventDefault?: () => void }) => {
+        e.preventDefault?.(); e.stopPropagation?.(); openPrimaryAssistant(ctx, store)
+      },
+    }, productBrandTitle(useProductLang()))
+  }
+}
 export function CabinetBrandName(): ReturnType<typeof ce> {
   return ce('span', { className: 'dsha-brand-name', 'data-testid': 'dsha-brand-name' }, productBrandTitle(useProductLang()))
 }
-const HomeIcon = ({ size = 16 }: { readonly size?: number }) => svgBox(size, '0 0 20 20', {}, ce('path', { d: 'M3.5 9.2L10 3.8l6.5 5.4V16a1.5 1.5 0 0 1-1.5 1.5h-3.3v-4.2a1.7 1.7 0 0 0-3.4 0v4.2H5A1.5 1.5 0 0 1 3.5 16V9.2Z', stroke: 'currentColor', strokeWidth: 1.55, strokeLinejoin: 'round' }))
 
 export function openPrimaryAssistant(ctx: ClientContext, store: CabinetClientStore): boolean {
   const sid = findPrimarySeat(store.getSnapshot())?.currentSessionId
@@ -43,27 +64,13 @@ export function createHomeRedirectPanel(ctx: ClientContext, store: CabinetClient
 
 export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientStore): void {
   const slots = ctx.slots; if (slots === undefined) return
-  const NavIcon = (props: { readonly size?: number }) => navBadgeIcon(ce(HomeIcon, props), countAlertDispatches(useCabinetState(store)), 'dsha-nav-home-badge')
-
   ctx.effect(() => {
     const disposers = [
-      slots.inject('sidebar.brand.mark', () => slots.register({ name: 'sidebar.brand.mark' }, CabinetBrandMark as never)),
-      slots.inject('sidebar.brand.name', () => slots.register({ name: 'sidebar.brand.name' }, CabinetBrandName as never)),
+      slots.inject('sidebar.brand.mark', () => slots.register({ name: 'sidebar.brand.mark' }, createSafeBrandMark(ctx, store) as never)),
+      slots.inject('sidebar.brand.name', () => slots.register({ name: 'sidebar.brand.name' }, createSafeBrandName(ctx, store) as never)),
       slots.inject('conversation.hero.brand.mark', () => slots.register({ name: 'conversation.hero.brand.mark' }, CabinetHeroBrandMark as never)),
       slots.inject('main', () => slots.register({ name: 'main', key: CABINET_HOME_PANEL_ID }, createHomeRedirectPanel(ctx, store) as never)),
     ]
-    // BUG-128: the rail entry and the pinned workspace row are the same session, so it carries the
-    // primary's name. The sidebar projects labels once at mount, so re-register on a real change.
-    let navName = '', navStop: (() => void) | undefined
-    const syncNav = (): void => {
-      const name = findPrimarySeat(store.getSnapshot())?.displayName ?? tr('私人助理', 'Personal Assistant')
-      if (name === navName) return
-      navName = name
-      if (navStop !== undefined) navStop()
-      navStop = slots.inject('sidebar.panellist', () => slots.register({ name: 'sidebar.panellist', id: CABINET_HOME_PANEL_ID, order: 1, label: () => navName }, NavIcon as never)) as (() => void) | undefined
-    }
-    syncNav()
-    const stopNav = store.subscribe(syncNav)
     const stopLayout = ctx.layout?.panelInfo?.subscribe?.(() => {
       try {
         if (ctx.layout?.panelInfo.getSnapshot().activePanelId === CABINET_HOME_PANEL_ID) {
@@ -74,7 +81,6 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
       }
     })
     return () => {
-      stopNav(); navStop?.()
       if (typeof stopLayout === 'function') stopLayout()
       for (const d of disposers) if (typeof d === 'function') (d as () => void)()
     }

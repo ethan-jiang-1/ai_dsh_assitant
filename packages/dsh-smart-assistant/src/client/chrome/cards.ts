@@ -7,7 +7,10 @@ import { tr } from './i18n'
 import { NButton, NDiffBlock, NFileIcon, NIcon, NTag } from './primitives'
 import { createElement as ce } from './runtime'
 
-export const tierBadge = (preset?: string): string => preset === 'cabinet-sealed' ? 'SEALED' : preset === 'cabinet-external' ? 'EXT' : 'COORD'
+export const tierBadge = (preset?: string, lang: 'zh' | 'en' = 'zh'): string =>
+  preset === 'cabinet-sealed' ? tr('离线核算', 'Offline', lang)
+    : preset === 'cabinet-external' ? tr('公网查证', 'Web', lang)
+      : tr('综合协调', 'Coord', lang)
 
 const MATTER_STATUS_TABLE: Readonly<Record<string, readonly [cls: string, zh: string, en: string]>> = {
   opening: ['run', '立项中…', 'Opening…'],
@@ -137,7 +140,7 @@ export function injectSlots(ctx: ClientContext, label: string, install: (slots: 
 }
 export const openSessionAndClose = (ctx: ClientContext, sessionId?: string): void => { if (sessionId !== undefined) { ctx.uiWorkspace?.openSession(sessionId); ctx.layout?.selectPanel(null) } }
 export function registerNavPanel(ctx: ClientContext, opts: { readonly id: string; readonly order: number; readonly label: () => string; readonly icon: unknown; readonly body: unknown; readonly effectLabel: string }): void {
-  injectSlots(ctx, opts.effectLabel, slots => [slots.inject('sidebar.panellist', () => slots.register({ name: 'sidebar.panellist', id: opts.id, order: opts.order, label: opts.label }, opts.icon as never)), slots.inject('main', () => slots.register({ name: 'main', key: opts.id }, opts.body as never))])
+  injectSlots(ctx, opts.effectLabel, slots => [slots.inject('main', () => slots.register({ name: 'main', key: opts.id }, opts.body as never))])
 }
 export const navBadgeIcon = (icon: ReturnType<typeof ce>, count: number, testId: string, cls = 'dsha-nav-badge'): ReturnType<typeof ce> =>
   ce('span', { style: { position: 'relative', display: 'inline-flex' } }, icon, count > 0 ? ce('span', { className: cls, 'data-testid': testId }, String(count)) : null)

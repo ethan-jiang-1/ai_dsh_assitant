@@ -1,4 +1,5 @@
 /** V5 Browser client entry (`dsh-smart-assistant/client`): mounts native DSH slots (<= 3,000 LOC budget). */
+import { registerActionBoard } from './action-board'
 import { registerAmbientDock } from './ambient-dock'
 import { CabinetClientStore } from './api'
 import { registerAssistantActions } from './assistant-actions'
@@ -26,6 +27,7 @@ function applyCabinetClient(ctx: ClientContext, store: CabinetClientStore = new 
   registerToastOverlay(ctx)
   if (ctx.locale !== undefined) ctx.effect(() => bindLocaleSource(ctx.locale), 'cabinet-client: locale')
   registerBrandAndHome(ctx, store)
+  registerActionBoard(ctx, store)
   registerSidebarSlots(ctx, store)
   registerSessionViews(ctx, store)
   registerComposerControls(ctx, store)

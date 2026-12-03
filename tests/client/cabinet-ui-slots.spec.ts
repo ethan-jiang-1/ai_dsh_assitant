@@ -283,8 +283,8 @@ describe('Phase 3 native desktop UI slots', () => {
 
       currentSid = 'sess-unbound'
       const mOther = mount(React.createElement(heroComp))
-      expect(mOther.el.querySelector('[data-testid="dsha-hero-unbound"]')?.textContent).toContain('临时自由对话')
-      expect(mOther.el.querySelector('[data-testid="dsha-hero-back-primary"]')?.textContent).toContain('回到战略幕僚')
+      expect(mOther.el.querySelector('[data-testid="dsha-hero-unbound"]')?.textContent).toContain('临时对话')
+      expect(mOther.el.querySelector('[data-testid="dsha-hero-back-primary"]')?.textContent).toContain('战略幕僚')
       mOther.unmount()
     })
   })
@@ -332,7 +332,6 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(tabDefs[0]?.id).toBe(CABINET_READER_ID)
     expect(tabDefs[0]?.kind).toBe(CABINET_READER_KIND)
     expect(tabDefs[0]?.title('')).toBe('溯源阅读')
-    expect(registered.has(`sidebar.panellist:${CABINET_PANEL_ID}`)).toBe(true)
     expect(registered.has(`main:${CABINET_PANEL_ID}`)).toBe(true)
     expect(registered.has(`sidebar.right.pane.tab:${CABINET_READER_ID}`)).toBe(true)
 
@@ -352,16 +351,9 @@ describe('Phase 3 native desktop UI slots', () => {
     await act(async () => { pickBtn.click(); await Promise.resolve(); await Promise.resolve() })
     expect(m.el.querySelector('[data-testid="dsha-dir-browser"]')?.textContent).toContain('DesktopDesk')
 
-    // Left sidebar badge ownership (V3.5 S4): 记忆与日程 owns conflict+proposal count, while 我的幕僚 stays quiet unless a dispatch awaits approval
+    // Left sidebar footer utility badge ownership: Memory owns conflict+proposal count, Team stays quiet unless a dispatch awaits approval
     registerMemoryHubPanel(ctx, store)
-    const IconComp = registered.get(`sidebar.panellist:${CABINET_PANEL_ID}`)! as (p: { size?: number }) => React.ReactElement
-    const mIcon = mount(React.createElement(IconComp, { size: 16 }))
-    expect(mIcon.el.querySelector('[data-testid="dsha-nav-conflict-badge"]')).toBeNull()
-    mIcon.unmount()
-    const MemIconComp = registered.get(`sidebar.panellist:${CABINET_MEMORY_PANEL_ID}`)! as (p: { size?: number }) => React.ReactElement
-    const mMemIcon = mount(React.createElement(MemIconComp, { size: 16 }))
-    expect(mMemIcon.el.querySelector('[data-testid="dsha-nav-memory-badge"]')?.textContent).toBe('1')
-    mMemIcon.unmount()
+    expect(registered.has(`main:${CABINET_MEMORY_PANEL_ID}`)).toBe(true)
 
     // P1-2 & P1-3: Validate desk notice renders localized Chinese text, warns cleanly without "通过", and clears on tab switch
     const deskIn = m.el.querySelector('[data-testid="dsha-desk-input"]') as HTMLInputElement
@@ -1472,17 +1464,18 @@ describe('Phase 3 native desktop UI slots', () => {
     currentDraft = ''
     mHero.unmount()
 
-    // 1b. Ad-hoc unbound `+ 新会话` shows gentle guidance + 1-click return to primary + Cabinet shortcut
+    // 1b. Ad-hoc unbound session shows gentle guidance + 1-click return to primary + Cabinet shortcut
     const mAdhocHero = mount(React.createElement(Hero, { sessionId: 'sess-adhoc-unbound' }))
-    expect(mAdhocHero.el.querySelector('[data-testid="dsha-hero-unbound"]')?.textContent).toContain('临时自由对话')
+    expect(mAdhocHero.el.querySelector('[data-testid="dsha-hero-unbound"]')?.textContent).toContain('临时对话')
     const adhocBack = mAdhocHero.el.querySelector('[data-testid="dsha-hero-back-primary"]') as HTMLButtonElement
-    expect(adhocBack.textContent).toContain('回到私人主理人')
+    expect(adhocBack.textContent).toContain('私人主理人')
     await act(async () => { adhocBack.click() })
     expect(openedSessions.at(-1)).toBe('sess-alpha')
     mAdhocHero.unmount()
 
-    // 2. Header utility pill on primary shows live status (`1 项待确认` when conflict pending) + alert dot and opens Cabinet panel
+    // 2. Header utility pill on primary shows live status (`1 项待确认` when conflict pending) + alert dot and opens Memory panel
     const Util = reg.get('conversation.session.header.utilities:dsh-smart-assistant.header-cabinet')! as (p: { sessionId?: string }) => React.ReactElement
+    const BackAction = reg.get('conversation.session.header.actions:dsh-smart-assistant.matter-back')! as (p: { sessionId?: string }) => React.ReactElement | null
     const mUtilPri = mount(React.createElement(Util, { sessionId: 'sess-alpha' }))
     const cabBtn = mUtilPri.el.querySelector('[data-testid="dsha-header-cabinet-btn"]') as HTMLButtonElement
     expect(cabBtn.textContent).toContain('1 项待确认')
@@ -1491,14 +1484,16 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(selectedPanels).toEqual([CABINET_MEMORY_PANEL_ID])
     mUtilPri.unmount()
 
-    // 2b. Unbound ephemeral session ALSO renders persistent `← 回到私人主理人` + `临时对话` badge (V3.5 S1)
+    // 2b. Unbound ephemeral session renders `← 私人主理人` in header.actions + `临时对话` badge in utilities
     const mUtilEphemeral = mount(React.createElement(Util, { sessionId: 'sess-adhoc-unbound' }))
     expect(mUtilEphemeral.el.querySelector('[data-testid="dsha-header-ephemeral-tag"]')?.textContent).toContain('临时对话')
-    const backBtnEphemeral = mUtilEphemeral.el.querySelector('[data-testid="dsha-header-back-primary"]') as HTMLButtonElement
-    expect(backBtnEphemeral.textContent).toContain('回到私人主理人')
+    mUtilEphemeral.unmount()
+    const mBackEphemeral = mount(React.createElement(BackAction, { sessionId: 'sess-adhoc-unbound' }))
+    const backBtnEphemeral = mBackEphemeral.el.querySelector('[data-testid="dsha-header-back-primary"]') as HTMLButtonElement
+    expect(backBtnEphemeral.textContent).toContain('私人主理人')
     await act(async () => { backBtnEphemeral.click() })
     expect(openedSessions.at(-1)).toBe('sess-alpha')
-    mUtilEphemeral.unmount()
+    mBackEphemeral.unmount()
 
     // 3. Ambient composer dock surfaces pending conflict immediately (V3.5 S2 AC-06), then also dispatches/inbox/proposals!
     const Dock = reg.get('conversation.input.dock:dsh-smart-assistant.ambient-dock')! as (p: { sessionId?: string }) => React.ReactElement | null
@@ -1511,7 +1506,7 @@ describe('Phase 3 native desktop UI slots', () => {
     memoryProposals = [{ id: 'mp-1', targetFile: 'USER.md', bullet: '结论先行三行内', origin: 'user-explicit', untrustedContext: true, status: 'pending', createdAt: '2026-11-28T10:01:00Z', sessionId: 'sess-alpha' }]
     await act(async () => { await store.refresh(true) })
 
-    expect(mDock.el.querySelector('[data-testid="dsha-dock-dispatches"]')?.textContent).toContain('后台消化中 (1)')
+    expect(mDock.el.querySelector('[data-testid="dsha-dock-dispatches"]')?.textContent).toContain('幕僚办理中 (1)')
     expect(mDock.el.querySelector('[data-testid="dsha-dock-inbox"]')?.textContent).toContain('q4.csv')
     expect(mDock.el.querySelector('[data-testid="dsha-dock-memory"]')?.textContent).toContain('结论先行三行内')
 
@@ -1537,16 +1532,16 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(openedSessions).toContain('sess-beta-lazy')
     mPanel.unmount()
 
-    // 5. On 1v1 specialist session, header utility shows truncated `.dsha-util-txt` with full title + specialist Hero back pill + Day-0 Hero inbox pill!
+    // 5. On 1v1 specialist session, header.actions shows `← 私人主理人` + specialist Hero back pill + Day-0 Hero inbox pill!
     ;(store.getSnapshot().manifest.seats[1] as { currentSessionId?: string }).currentSessionId = 'sess-beta-lazy'
     mountedSid = 'sess-beta-lazy'
-    const mUtilSpec = mount(React.createElement(Util, { sessionId: 'sess-beta-lazy' }))
-    const backBtn = mUtilSpec.el.querySelector('[data-testid="dsha-header-back-primary"]') as HTMLButtonElement
-    expect(backBtn.getAttribute('title')).toBe('← 回到私人主理人')
-    expect(backBtn.querySelector('.dsha-util-txt')?.textContent).toBe('← 回到私人主理人')
+    const mBackSpec = mount(React.createElement(BackAction, { sessionId: 'sess-beta-lazy' }))
+    const backBtn = mBackSpec.el.querySelector('[data-testid="dsha-header-back-primary"]') as HTMLButtonElement
+    expect(backBtn.getAttribute('title')).toBe('← 私人主理人')
+    expect(backBtn.textContent).toBe('← 私人主理人')
     await act(async () => { backBtn.click() })
     expect(openedSessions.at(-1)).toBe('sess-alpha')
-    mUtilSpec.unmount()
+    mBackSpec.unmount()
 
     const mSpecHero = mount(React.createElement(Hero, { sessionId: 'sess-beta-lazy' }))
     const heroBackBtn = mSpecHero.el.querySelector('[data-testid="dsha-hero-back-primary"]') as HTMLButtonElement
@@ -1782,18 +1777,21 @@ describe('Phase 3 native desktop UI slots', () => {
 
     const Hero = reg.get('conversation.hero.options:dsh-smart-assistant.hero-seat')! as (p: { sessionId?: string }) => React.ReactElement | null
     const mTopicHero = mount(React.createElement(Hero, { sessionId: 'sess-topic-1' }))
-    expect(mTopicHero.el.querySelector('[data-testid="dsha-hero-topic"]')?.textContent).toContain('新话题')
+    expect(mTopicHero.el.querySelector('[data-testid="dsha-hero-topic"]')?.textContent).toContain('分话题')
     expect(mTopicHero.el.querySelector('[data-testid="dsha-hero-unbound"]')).toBeNull()
     mTopicHero.unmount()
 
     const Util = reg.get('conversation.session.header.utilities:dsh-smart-assistant.header-cabinet')! as (p: { sessionId?: string }) => React.ReactElement
+    const BackAct = reg.get('conversation.session.header.actions:dsh-smart-assistant.matter-back')! as (p: { sessionId?: string }) => React.ReactElement | null
     const mTopicUtil = mount(React.createElement(Util, { sessionId: 'sess-topic-1' }))
     expect(mTopicUtil.el.querySelector('[data-testid="dsha-header-ephemeral-tag"]')).toBeNull()
-    expect(mTopicUtil.el.querySelector('[data-testid="dsha-header-back-primary"]')?.textContent).toContain('回到私人主理人')
     mTopicUtil.unmount()
+    const mTopicBack = mount(React.createElement(BackAct, { sessionId: 'sess-topic-1' }))
+    expect(mTopicBack.el.querySelector('[data-testid="dsha-header-back-primary"]')?.textContent).toContain('私人主理人')
+    mTopicBack.unmount()
 
     const mPriUtil = mount(React.createElement(Util, { sessionId: 'sess-alpha' }))
-    expect(mPriUtil.el.querySelector('[data-testid="dsha-header-cabinet-btn"]')?.textContent).toContain('幕僚团 · 1 位待命')
+    expect(mPriUtil.el.querySelector('[data-testid="dsha-header-cabinet-btn"]')?.textContent).toContain('幕僚 · 1 位待命')
     mPriUtil.unmount()
   })
 
@@ -2227,7 +2225,7 @@ describe('Phase 3 native desktop UI slots', () => {
     const mProg = mount(React.createElement(Prog!, { sessionId: 'sess-alpha' }))
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     const rail = mProg.el.querySelector('[data-testid="dsha-handoff-rail"]')!
-    expect(rail.textContent).toContain('SEALED')
+    expect(rail.textContent).toContain('离线核算')
     expect(rail.textContent).toContain('外部来源')
     expect(rail.textContent).toContain('专席核验完成')
     expect(rail.textContent).toContain('净毛利 36.2%')
@@ -2302,7 +2300,7 @@ describe('Phase 3 native desktop UI slots', () => {
     const m = mount(React.createElement(Panel!))
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     expect(m.el.querySelector('[data-testid="dsha-routine-card-morning-brief"]')?.textContent).toContain('每日晨间简报')
-    expect(m.el.querySelector('[data-testid="dsha-routine-card-inbox-check"]')?.textContent).toContain('SEALED')
+    expect(m.el.querySelector('[data-testid="dsha-routine-card-inbox-check"]')?.textContent).toContain('离线核算')
 
     await act(async () => {
       (m.el.querySelector('[data-testid="dsha-routine-toggle-inbox-check"]') as HTMLButtonElement).click()
@@ -2377,7 +2375,7 @@ describe('Phase 3 native desktop UI slots', () => {
 
     const Hero = reg.get('conversation.hero.options:dsh-smart-assistant.hero-seat') as (p: { sessionId: string }) => React.ReactElement
     const mHero = mount(React.createElement(Hero, { sessionId: 'sess-beta' }))
-    expect(mHero.el.querySelector('[data-testid="dsha-specialist-boundary"]')?.textContent).toContain('物理断网核算区')
+    expect(mHero.el.querySelector('[data-testid="dsha-specialist-boundary"]')?.textContent).toContain('离线核算')
     mHero.unmount()
   })
 
@@ -2553,13 +2551,13 @@ describe('Phase 3 native desktop UI slots', () => {
         content: [{ type: 'text', text: '[cabinet_ask dispatched | to=advisor-sealed | dispatchId=dsp-ma | title=收购估值底线]' }],
       },
     }))
-    expect(mAsk.el.querySelector('[data-testid="dsha-ask-card-dsp-ma"]')?.textContent).toContain('SEALED')
+    expect(mAsk.el.querySelector('[data-testid="dsha-ask-card-dsp-ma"]')?.textContent).toContain('离线核算')
     expect(mAsk.el.querySelector('[data-testid="dsha-ask-card-dsp-ma"]')?.textContent).toContain('隔离执行中')
     await act(async () => {
       (mAsk.el.querySelector('button') as HTMLButtonElement).click()
     })
     expect(openedResources[0]?.address).toBe('dsh-resource://subagentchat/session/sub-ma-1?parent=sess-matter-ma&mode=continuable')
-    expect(openedResources[0]?.options).toEqual({ kind: 'subagentchat', preferNewPane: true })
+    expect(openedResources[0]?.options).toEqual({ kind: 'subagentchat', preferNewPane: false })
     mAsk.unmount()
 
     // 3. Sidebar Matter leading (`事`), hover card, header `← 回客厅`, and Matter-scoped Progress View (ZERO cross-matter bleed!)
@@ -2585,10 +2583,15 @@ describe('Phase 3 native desktop UI slots', () => {
     mHoverAsk.unmount()
 
     const HeaderUtil = reg.get('conversation.session.header.utilities:dsh-smart-assistant.header-cabinet') as (p: { sessionId: string }) => React.ReactElement
+    const HeaderBack = reg.get('conversation.session.header.actions:dsh-smart-assistant.matter-back') as (p: { sessionId: string }) => React.ReactElement | null
     const mHdr = mount(React.createElement(HeaderUtil, { sessionId: 'sess-matter-ma' }))
-    expect(mHdr.el.querySelector('[data-testid="dsha-header-matter-tag"]')?.textContent).toContain('独立专事')
-    expect(mHdr.el.querySelector('[data-testid="dsha-header-back-primary"]')?.textContent).toContain('回客厅')
+    expect(mHdr.el.querySelector('[data-testid="dsha-header-matter-tag"]')).not.toBeNull()
+    expect(mHdr.el.querySelector('[data-testid="dsha-header-archive-matter"]')?.textContent).toContain('办完归档')
+    expect(document.documentElement.dataset.dshaSurface).toBe('matter')
     mHdr.unmount()
+    const mBack = mount(React.createElement(HeaderBack, { sessionId: 'sess-matter-ma' }))
+    expect(mBack.el.querySelector('[data-testid="dsha-header-back-primary"]')?.textContent).toContain('私人主理人')
+    mBack.unmount()
 
     // Matter-scoped Progress View: Party session sees ONLY Party dispatch & Party deliverable (NEVER M&A!)
     const ProgressView = reg.get('conversation.view:cabinet-progress') as (p: { sessionId: string }) => React.ReactElement
@@ -2606,18 +2609,19 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(mProgLobby.el.querySelector('[data-testid="dsha-board-matter-mtr-ma"]')).not.toBeNull()
     mProgLobby.unmount()
 
-    // 4. Lobby Ambient Dock pulses the pending-question Matter first (`dsha-dock-matter`) & opens on
-    //    click; clicking also marks it seen (BUG-097: 点开即清零). The delivered Party matter rides as 1/2.
+    // 4. Single-point alerting: Lobby Ambient Dock does NOT repeat waiting matters (`dsha-dock-matter` absent);
+    //    the Action Board owns waiting matters while collapsed-sidebar header fallback surfaces them when collapsed.
     const Dock = reg.get('conversation.input.dock:dsh-smart-assistant.ambient-dock') as (p: { sessionId: string }) => React.ReactElement
     const mDock = mount(React.createElement(Dock, { sessionId: 'sess-lobby' }))
-    expect(mDock.el.querySelector('[data-testid="dsha-dock-matter"]')?.textContent).toContain('待办确认')
-    expect(mDock.el.querySelector('[data-testid="dsha-dock-matter"]')?.textContent).toContain('待你回答')
-    expect(mDock.el.querySelector('[data-testid="dsha-dock-matter-count"]')?.textContent).toContain('1/2')
+    expect(mDock.el.querySelector('[data-testid="dsha-dock-matter"]')).toBeNull()
+    mDock.unmount()
+    const mLobbyHdr = mount(React.createElement(HeaderUtil, { sessionId: 'sess-lobby' }))
+    expect(mLobbyHdr.el.querySelector('[data-testid="dsha-header-collapsed-alert"]')?.textContent).toContain('1 件等你拍板')
     await act(async () => {
-      (mDock.el.querySelector('[data-testid="dsha-dock-matter-open"]') as HTMLButtonElement).click()
+      (mLobbyHdr.el.querySelector('[data-testid="dsha-header-collapsed-alert"]') as HTMLButtonElement).click()
     })
     expect(openedSessions.at(-1)).toBe('sess-matter-ask')
-    mDock.unmount()
+    mLobbyHdr.unmount()
 
     // 5. Matter session gets Composer Controls & `✦ 记住这条`
     const Composer = reg.get('conversation.input.left:dsh-smart-assistant.composer-controls') as (p: { sessionId: string }) => React.ReactElement
@@ -2942,16 +2946,16 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(buyerCalls.at(-1)).toMatchObject({ action: 'answer-pending', matterId: 'mtr-party' })
     board.unmount()
 
-    // 2. BUG-110: the dock aggregates every waiting matter and confirms defaults in place.
+    // 2. Single-point alerting: Lobby dock stays clean (no duplicate dsha-dock-matter), while collapsed header fallback carries the aggregate.
     const Dock = reg.get('conversation.input.dock:dsh-smart-assistant.ambient-dock') as (props: { sessionId?: string }) => React.ReactElement
     const dock = mount(React.createElement(Dock, { sessionId: 'sess-alpha' }))
     await act(async () => { await Promise.resolve() })
-    expect(dock.el.querySelector('[data-testid="dsha-dock-matter"]')?.textContent).toContain('1 个事项在等你')
-    await act(async () => { (dock.el.querySelector('[data-testid="dsha-dock-matter-expand"]') as HTMLButtonElement).click() })
-    expect(dock.el.querySelector('[data-testid="dsha-dock-matter-list"]')).not.toBeNull()
-    await act(async () => { (dock.el.querySelector('[data-testid="dsha-dock-matter-confirm-mtr-party"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
-    expect(buyerCalls.at(-1)).toMatchObject({ action: 'answer-pending', matterId: 'mtr-party' })
+    expect(dock.el.querySelector('[data-testid="dsha-dock-matter"]')).toBeNull()
     dock.unmount()
+    const HeaderUtil = reg.get('conversation.session.header.utilities:dsh-smart-assistant.header-cabinet') as (props: { sessionId?: string }) => React.ReactElement
+    const lobbyHdr = mount(React.createElement(HeaderUtil, { sessionId: 'sess-alpha' }))
+    expect(lobbyHdr.el.querySelector('[data-testid="dsha-header-collapsed-alert"]')?.textContent).toContain('1 件等你拍板')
+    lobbyHdr.unmount()
 
     // 3. BUG-113: a blank specialist explains itself with preset-shaped starters; the primary stays clean.
     const Hero = reg.get('conversation.hero.options:dsh-smart-assistant.hero-seat') as (props: { sessionId?: string }) => React.ReactElement

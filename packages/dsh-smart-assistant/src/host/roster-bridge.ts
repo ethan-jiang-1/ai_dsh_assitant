@@ -1987,12 +1987,44 @@ export class CabinetRosterService extends Service {
     readonly initialSeat?: string
     readonly initialTaskTitle?: string
     readonly contextFiles?: readonly string[]
-  }): Promise<{ readonly matter: MatterRecord }> {
+  }): Promise<{ readonly matter: MatterRecord; readonly reused?: boolean }> {
     const host = this.ctx.cabinetHost
     const cleanTitle = input.title.trim().slice(0, 60)
     const cleanBrief = input.brief.trim()
     if (cleanTitle === '') throw new Error('Matter title is required.')
     if (cleanBrief === '') throw new Error('Matter brief is required.')
+
+    const normTitle = (s: string): string => s.trim().replace(/\s+/gu, ' ').toLowerCase()
+    const existing = host.getMatters().find(m => m.status !== 'archived' && normTitle(m.title) === normTitle(cleanTitle))
+    if (existing !== undefined) {
+      const originTaint = host.taint.effective(input.originSessionId, host.parentChainOf(input.originSessionId))
+      if (originTaint.confidentialRead) {
+        host.taint.markConfidential(existing.sessionId, `matter-followup-origin:${input.originSessionId}`)
+      }
+      if (originTaint.untrustedInput) {
+        host.taint.markUntrusted(existing.sessionId, `matter-followup-origin:${input.originSessionId}`)
+      }
+      const filesBlock = input.contextFiles && input.contextFiles.length > 0
+        ? `\n相关文件：\n${input.contextFiles.map(f => `- ${f}`).join('\n')}`
+        : ''
+      const resolved = await this.ctx.sessionController.resolveAgent(SessionId(existing.sessionId))
+      if (!('error' in resolved)) {
+        resolved.agent.followup(createUserMessage({
+          content: [{ type: 'text', text: `【从私人主理人转来的补充要求】\n${cleanBrief}${filesBlock}` }],
+          source: { kind: 'user' },
+        }))
+      }
+      const nextSummary = summarizeMatterReply(cleanBrief) ?? existing.summary
+      const updated: MatterRecord = {
+        ...existing,
+        status: existing.status === 'delivered' ? 'active' : existing.status,
+        ...(nextSummary !== undefined ? { summary: nextSummary } : {}),
+        updatedAt: nowIso(),
+      }
+      host.commitMatter(updated)
+      this.log.info(`forwarded lobby follow-up to existing matter=${existing.matterId} session=${existing.sessionId} title="${existing.title}"`)
+      return { matter: updated, reused: true }
+    }
 
     const primary = resolvePrimarySeat(host.getManifest())
     let initialSeatSpec: SeatSpec | undefined
@@ -2212,6 +2244,7 @@ export class CabinetRosterService extends Service {
             sessionId: { type: 'string' },
             status: { type: 'string' },
             initialSeat: { type: 'string' },
+            reused: { type: 'boolean' },
             summary: { type: 'string' },
             error: { type: 'string' },
           },
@@ -2219,13 +2252,15 @@ export class CabinetRosterService extends Service {
         render: (_args, value) => [{
           type: 'text',
           text: value.ok
-            ? `[cabinet_open_matter ok | matterId=${value.matterId ?? ''} | sessionId=${value.sessionId ?? ''} | title=${value.title ?? ''}${value.initialSeat ? ` | initialSeat=${value.initialSeat}` : ''}]\n(Dedicated Matter thread created & running in isolation. In your Lobby reply, write 1 concise line per matter and direct the principal to the clickable Matter Cards directly below your reply; state that full deliverables will stay inside each Matter thread and refresh the cards automatically—NEVER dump long reports back into the Lobby, and NEVER expose internal IDs like mtr-.../dsp-.../session-... to the principal; refer to matters by their human title only.)`
+            ? value.reused === true
+              ? `[cabinet_open_matter ok | reused=true | matterId=${value.matterId ?? ''} | sessionId=${value.sessionId ?? ''} | title=${value.title ?? ''}]\n(Forwarded the principal's follow-up directly into the existing active Matter thread. Write 1 quiet human line confirming the update was routed to this matter without opening a duplicate; NEVER expose internal IDs.)`
+              : `[cabinet_open_matter ok | matterId=${value.matterId ?? ''} | sessionId=${value.sessionId ?? ''} | title=${value.title ?? ''}${value.initialSeat ? ` | initialSeat=${value.initialSeat}` : ''}]\n(Dedicated Matter thread created & running in isolation. In your Lobby reply, write 1 concise line per matter and direct the principal to the clickable Matter Cards directly below your reply; state that full deliverables will stay inside each Matter thread and refresh the cards automatically—NEVER dump long reports back into the Lobby, and NEVER expose internal IDs like mtr-.../dsp-.../session-... to the principal; refer to matters by their human title only.)`
             : `[cabinet_open_matter error] ${value.error ?? 'failed'}`,
         }],
       },
       execute: async ({ title, brief, initialSeat, initialTaskTitle, contextFiles }) => {
         try {
-          const { matter } = await this.openMatter({
+          const { matter, reused } = await this.openMatter({
             title,
             brief,
             originSessionId: sid,
@@ -2239,6 +2274,7 @@ export class CabinetRosterService extends Service {
             title: matter.title,
             sessionId: matter.sessionId,
             status: matter.status,
+            ...(reused === true ? { reused: true } : {}),
             ...(initialSeat !== undefined && initialSeat.trim() !== '' ? { initialSeat: initialSeat.trim() } : {}),
             ...(matter.summary !== undefined ? { summary: matter.summary } : {}),
           }

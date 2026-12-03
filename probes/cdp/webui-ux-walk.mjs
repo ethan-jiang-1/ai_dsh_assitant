@@ -245,11 +245,12 @@ const heroProbe = `(() => {
 const clickText = (text, selector, exact) => `(() => {
   const visible = ${VISIBLE}
   const norm = el => (el.textContent ?? '').replace(/\\s+/g, ' ').trim()
+  const aria = el => (el.getAttribute('aria-label') ?? '').replace(/\\s+/g, ' ').trim()
   const all = [...document.querySelectorAll(${JSON.stringify(selector)})].filter(visible)
-  const hit = all.find(el => ${exact === false ? `norm(el).includes(${JSON.stringify(text)})` : `norm(el) === ${JSON.stringify(text)}`})
-  if (hit === undefined) return { ok: false, candidates: all.map(norm).slice(0, 12) }
+  const hit = all.find(el => ${exact === false ? `(norm(el).includes(${JSON.stringify(text)}) || aria(el).includes(${JSON.stringify(text)}))` : `(norm(el) === ${JSON.stringify(text)} || aria(el) === ${JSON.stringify(text)})`})
+  if (hit === undefined) return { ok: false, candidates: all.map(el => norm(el) || aria(el)).slice(0, 12) }
   hit.click()
-  return { ok: true, clicked: norm(hit).slice(0, 60) }
+  return { ok: true, clicked: (norm(hit) || aria(hit)).slice(0, 60) }
 })()`
 
 const clickTestIdPrefix = prefix => `(() => {
@@ -270,7 +271,7 @@ const clickExactTestId = testId => `(() => {
   return { ok: true, testId: ${JSON.stringify(testId)} }
 })()`
 
-const NAV = '[class*="panelRow"]'
+const NAV = '[class*="panelRow"], [data-testid="dsha-footer-utils"] button'
 const TAB = '[role="tab"], button'
 
 /* ---------- optional self-hosted dirty-seed lifecycle ---------- */
@@ -452,11 +453,11 @@ try {
   await check(lobby, 'session-id-not-truncated', truncationProbe)
   await checkNoHtmlCommentLeak(lobby)
   await checkDockPillOpacity(lobby, { requireWarnPill: dirtySeed })
-  // BUG-128: the rail entry and the pinned session row are the same thread — one name.
+  // BUG-128: the Home anchor in the Action Board carries the primary seat's displayName.
   await check(lobby, 'nav-entry-names-primary', `(async () => {
     const state = await fetch('/api/cabinet.state').then(r => r.json())
     const primary = (state.manifest?.seats ?? []).find(seat => seat.primary === true)
-    const nav = [...document.querySelectorAll('[class*="panelRow"]')].map(el => (el.textContent || '').replace(/\\s+/g, ' ').trim())
+    const nav = [...document.querySelectorAll('[data-testid="dsha-home-anchor"], [class*="panelRow"]')].map(el => (el.textContent || '').replace(/\\s+/g, ' ').trim())
     if (primary === undefined) return { ok: true, note: 'no primary seat declared' }
     return { ok: nav.some(label => label.includes(primary.displayName)), nav, primary: primary.displayName }
   })()`)

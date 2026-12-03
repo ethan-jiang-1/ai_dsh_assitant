@@ -100,14 +100,14 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
         const mv = matterView(currentMatter, lang)
         return mvCard('dsha-view-matter-scope',
           ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
-            ce('div', { className: 'dsha-cab-row' }, ce('span', { className: 'dsha-matter-dot' }, tr('事', 'M', lang)), ce('strong', undefined, `${tr('独立专事', 'Matter', lang)} · ${currentMatter.title}`), ce('span', { className: `dsha-cab-tag ${mv.cls}` }, mv.label)),
-            currentMatter.status !== 'archived' ? rBtn(tr('✓ 结案沉淀并归档', '✓ Close & archive', lang), () => run(store.closeMatter(currentMatter.matterId).then(() => { if (primary?.currentSessionId) ctx.uiWorkspace?.openSession(primary.currentSessionId) })), { disabled: busy, testId: 'dsha-view-close-matter' }) : null),
-          ce('div', { className: 'dsha-view-muted' }, currentMatter.summary ?? tr('仅展示本专事内部的幕僚交接与成果，与其他专事完全隔离。', 'Scoped strictly to this matter; isolated from other threads.', lang)))
+            ce('div', { className: 'dsha-cab-row' }, ce('strong', undefined, currentMatter.title), ce('span', { className: `dsha-cab-tag ${mv.cls}` }, mv.label)),
+            currentMatter.status !== 'archived' ? rBtn(tr('✓ 办完归档', '✓ Close & archive', lang), () => run(store.closeMatter(currentMatter.matterId).then(async () => { if (typeof ctx.uiWorkspace?.archiveSession === 'function') await ctx.uiWorkspace.archiveSession(currentMatter.sessionId).catch(() => {}); if (primary?.currentSessionId) ctx.uiWorkspace?.openSession(primary.currentSessionId) })), { disabled: busy, testId: 'dsha-view-close-matter' }) : null),
+          ce('div', { className: 'dsha-view-muted' }, currentMatter.summary ?? tr('仅展示本事项的幕僚进展与成果，与其他事项互不干扰。', 'Scoped strictly to this matter.', lang)))
       })() : null,
       isLobbyMain && activeMatters.length > 0 ? mvCard('dsha-view-matters-board',
         ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
-          ce('strong', undefined, tr(`活跃专事总览（${String(activeMatters.length)}）`, `Active Matters (${String(activeMatters.length)})`, lang)),
-          ce('span', { className: 'dsha-view-muted' }, tr('每件重事各自独立窗口与污点隔离', 'Each matter runs in its own isolated thread', lang))),
+          ce('strong', undefined, tr(`手头的事（${String(activeMatters.length)}）`, `Active Matters (${String(activeMatters.length)})`, lang)),
+          ce('span', { className: 'dsha-view-muted' }, tr('每件事独立跟进，不串台', 'Each matter runs in its own thread', lang))),
         ce('div', { className: 'dsha-view-stack' }, ...activeMatters.map(m => {
           const mv = matterView(m, lang)
           return ce('div', { key: m.matterId, className: 'dsha-view-item', 'data-testid': `dsha-board-matter-${m.matterId}` },
@@ -115,8 +115,8 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
               ce('div', { className: 'dsha-cab-row' }, ce('span', { className: 'dsha-matter-dot' }, tr('事', 'M', lang)), ce('strong', undefined, m.title), ce('span', { className: `dsha-cab-tag ${mv.cls}` }, mv.label),
                 mv.deliverableDirs.length > 0 ? ce('span', { className: 'dsha-cab-tag ok' }, tr(`📎 ${String(mv.deliverableDirs.length)} 份`, `📎 ${String(mv.deliverableDirs.length)}`, lang)) : null),
               ce('div', { className: 'dsha-cab-row' },
-                rBtn(tr('进入独立对话 →', 'Open →', lang), () => ctx.uiWorkspace?.openSession(m.sessionId), { pri: true, testId: `dsha-board-open-${m.matterId}` }),
-                rBtn(tr('结案归档', 'Archive', lang), () => run(store.closeMatter(m.matterId)), { disabled: busy, testId: `dsha-board-close-${m.matterId}` }))),
+                rBtn(tr('展开卷宗 →', 'Open →', lang), () => ctx.uiWorkspace?.openSession(m.sessionId), { pri: true, testId: `dsha-board-open-${m.matterId}` }),
+                rBtn(tr('办完归档', 'Archive', lang), () => run(store.closeMatter(m.matterId).then(async () => { if (typeof ctx.uiWorkspace?.archiveSession === 'function') await ctx.uiWorkspace.archiveSession(m.sessionId).catch(() => {}) })), { disabled: busy, testId: `dsha-board-close-${m.matterId}` }))),
             m.summary ? ce('div', { className: 'dsha-view-muted' }, m.summary) : null,
             // BUG-111: deliverables open straight from the board; no window hopping required.
             mv.deliverableDirs.length > 0 ? ce('div', { className: 'dsha-file-grid' }, ...mv.deliverableDirs.map(dir => renderDeliverableCard(deliverableOrFallback(state, dir), { testId: `dsha-board-deliv-${m.matterId}-${dir}`, lang, disabled: activeSid === undefined && m.sessionId === undefined, onOpen: () => openDeliverable(dir, m.title) }))) : null,
@@ -132,7 +132,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
             const [dCls, dZh, dEn] = DISPATCH_BADGE[d.status] ?? ['ok', '进行中', 'Running']
             return ce('div', { key: d.dispatchId, className: 'dsha-view-item', 'data-testid': `dsha-view-dispatch-${d.dispatchId}` },
               ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
-                ce('div', { className: 'dsha-cab-row' }, ce('strong', undefined, `${d.toDisplayName} · ${d.title}`), ce('span', { className: 'dsha-cab-tag' }, tierBadge(d.toPreset ?? state.manifest.seats.find(s => s.id === d.toSeatId)?.preset)), d.taintProvenance === 'web-tainted' ? ce('span', { className: 'dsha-cab-tag warn' }, tr('🌐 外部来源', '🌐 Web', lang)) : null),
+                ce('div', { className: 'dsha-cab-row' }, ce('strong', undefined, `${d.toDisplayName} · ${d.title}`), ce('span', { className: 'dsha-cab-tag' }, tierBadge(d.toPreset ?? state.manifest.seats.find(s => s.id === d.toSeatId)?.preset, lang)), d.taintProvenance === 'web-tainted' ? ce('span', { className: 'dsha-cab-tag warn' }, tr('🌐 外部来源', '🌐 Web', lang)) : null),
                 ce('span', { className: `dsha-cab-tag ${dCls}` }, tr(dZh, dEn, lang))),
               d.steps && d.steps.length > 0 ? ce('div', { className: 'dsha-handoff-steps', 'data-testid': `dsha-handoff-steps-${d.dispatchId}` }, ...d.steps.map((s, idx) => ce('span', { key: String(idx), className: `dsha-step-pill ${s.status}` }, `${s.status === 'done' ? '✓' : s.status === 'warn' ? '⚠' : '◉'} ${s.label}`))) : null,
               d.replyPreview ? ce('div', { className: 'dsha-view-muted' }, cleanPreview(d.replyPreview)) : null,

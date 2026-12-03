@@ -6,7 +6,7 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
-| *(当前无活跃 issue)* | — | — |
+| [261204-executive-ux-lobby-and-matter-brief.md](261204-executive-ux-lobby-and-matter-brief.md) | 待落地 | 方案 A+（DSH-Native 终版）：~180 行左栏薄壳行动看板 + 全原生拍板/幕僚/交付/布局协同与暖纸双境 |
 
 ## 写一张卡
 
