@@ -43,7 +43,7 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
       }, (e: unknown) => showCabinetToast(fmtErr(e, lang), { tone: 'warning', holdMs: 4500 })).finally(() => setBusyId(undefined))
     }
 
-    return ce('section', { className: 'dsha-page', 'data-testid': 'dsha-routines-panel', 'aria-label': tr('常规流程', 'Routines', lang) },
+    return ce('section', { className: 'dsha-page', 'data-testid': 'dsha-routines-panel', 'aria-label': tr('流程规则', 'Flow rules', lang) },
       ce('div', { className: 'dsha-page-scroll' },
         ce('div', { className: 'dsha-page-content' },
           ce('div', { className: 'dsha-page-head' },

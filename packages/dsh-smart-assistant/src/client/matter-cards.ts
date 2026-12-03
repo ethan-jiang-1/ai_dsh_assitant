@@ -90,8 +90,8 @@ function renderMatterCard(ctx: ClientContext, store: CabinetClientStore, phase: 
     matter !== undefined && (matter.pendingItems?.length ?? 0) > 0
       ? renderPendingItemsBlock({
         matter, lang, busy, answers: pendingAnswers, testIdPrefix: keyPrefix,
-        onAnswerChange: (itemId, value) => setPendingAnswers(prev => ({ ...prev, [itemId]: value })),
-        onSubmitItem: itemId => runPending(store.answerMatterPendingItems({ matterId: matter.matterId, itemId, ...(pendingAnswers[itemId] ? { answer: pendingAnswers[itemId] } : {}) })),
+        onAnswerChange: (itemId, value) => setPendingAnswers(prev => ({ ...prev, [`${matter.matterId}:${itemId}`]: value })),
+        onSubmitItem: itemId => { const val = pendingAnswers[`${matter.matterId}:${itemId}`]; runPending(store.answerMatterPendingItems({ matterId: matter.matterId, itemId, ...(val ? { answer: val } : {}) })) },
         onSubmitAll: () => runPending(store.answerMatterPendingItems({ matterId: matter.matterId })),
       })
       : null,

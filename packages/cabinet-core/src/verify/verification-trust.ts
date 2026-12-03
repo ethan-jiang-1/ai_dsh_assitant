@@ -46,9 +46,18 @@ function escapeRegExp(text: string): string {
 function numberVariants(value: number): readonly string[] {
   const variants = new Set<string>()
   const addUnit = (unitValue: number, unit: string): void => {
-    const text = String(Number(unitValue.toFixed(6)))
-    variants.add(`${text} ${unit}`)
-    variants.add(`${text}${unit}`)
+    const rounded = Number(unitValue.toFixed(6))
+    // BUG-189: a non-zero number (e.g. `42`) must NEVER round to `0 亿` or `0 万`, which would
+    // match any unrelated `0 亿` mention in the report and promote forged figures to host-recomputed.
+    if (value !== 0 && rounded === 0) return
+    const plain = String(rounded)
+    const grouped = Number.isInteger(rounded)
+      ? rounded.toLocaleString('en-US')
+      : rounded.toLocaleString('en-US', { maximumFractionDigits: 6 })
+    variants.add(`${plain} ${unit}`)
+    variants.add(`${plain}${unit}`)
+    variants.add(`${grouped} ${unit}`)
+    variants.add(`${grouped}${unit}`)
   }
   variants.add(String(value))
   variants.add(Number.isInteger(value)
@@ -61,15 +70,24 @@ function numberVariants(value: number): readonly string[] {
 
 /**
  * Whether the delivered text prints this number as a standalone token (not as part of a longer
- * number). Handles `7500`, `7,500` and integral values written in「万」.
+ * number, a negative number, a hyphenated date, or a dotted version string).
+ * Handles `7500`, `7,500`, `1,500 万`, and `1,200 亿`.
  */
 export function documentPrintsNumber(text: string, value: number): boolean {
   if (!Number.isFinite(value)) return false
+  // For non-negative values, refuse a preceding `-` so `+500` never matches `-500` and `12` never
+  // matches `2026-12-03` (BUG-189). Negative variants already start with `-`.
+  const prefix = value >= 0 ? '(?<![\\d.,-])' : '(?<![\\d.,])'
   for (const variant of numberVariants(value)) {
-    // `1,234.00` still prints 1234 and `12.50` still prints 12.5: only a non-zero trailing digit
-    // makes the token a different number.
-    const suffix = /\.\d+$/u.test(variant) ? '0*(?![\\d])' : '(?![\\d]|\\.\\d*[1-9])'
-    const pattern = new RegExp(`(?<![\\d.,])${escapeRegExp(variant)}${suffix}`, 'u')
+    const isUnitVariant = variant.endsWith('万') || variant.endsWith('亿')
+    // `1,234.00` still prints 1234 and `12.50` still prints 12.5; reject multi-dot versions such as
+    // `12.500.1` (`\\.\\d`) and `12.0.1` (`\\.\\d*\\.\\d`).
+    const suffix = isUnitVariant
+      ? ''
+      : /\.\d+$/u.test(variant)
+        ? '0*(?![\\d]|\\.\\d)'
+        : '(?![\\d]|\\.\\d*(?:[1-9]|\\.\\d))'
+    const pattern = new RegExp(`${prefix}${escapeRegExp(variant)}${suffix}`, 'u')
     if (pattern.test(text)) return true
   }
   return false

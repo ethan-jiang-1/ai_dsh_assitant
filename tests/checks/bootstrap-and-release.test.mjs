@@ -5,10 +5,12 @@ import { describe, expect, it } from 'vitest'
 import {
   OWNED_PRESET_IDS,
   RETIRED_PRESET_IDS,
+  inspectProfileManifest,
   recordedPid,
   stripLegacyPatchBlock,
   stripPresetSelection,
 } from '../../packages/dsh-smart-assistant/bootstrap.mjs'
+import { isPluginSubcommand } from '../../tools/dev/launch-mode.mjs'
 import { handoffProblems } from '../../checks/release/handoff-core.mjs'
 import { manualProfileCreateProblems, manifestShapeProblems } from '../../checks/release/publish-shape.mjs'
 
@@ -65,5 +67,25 @@ describe('BUG-173 recorded pid parsing', () => {
     expect(recordedPid('-7')).toBeUndefined()
     expect(recordedPid('abc')).toBeUndefined()
     expect(recordedPid('1234')).toBe(1234)
+  })
+})
+
+describe('BUG-205 & BUG-207 launcher guards', () => {
+  it('BUG-207: treats JSON primitives like null or [] as corrupt profile manifests instead of throwing TypeError', () => {
+    expect(inspectProfileManifest('null').status).toBe('corrupt')
+    expect(inspectProfileManifest('[]').status).toBe('corrupt')
+    expect(inspectProfileManifest('123').status).toBe('corrupt')
+    expect(inspectProfileManifest('{bad json').status).toBe('corrupt')
+    expect(inspectProfileManifest(JSON.stringify({ dependencies: { 'dsh-smart-assistant': 'file:/missing.tgz' } }), () => false).status).toBe('missing-tarball')
+    expect(inspectProfileManifest(JSON.stringify({ dependencies: { other: '1.0.0' } })).status).toBe('foreign')
+    expect(inspectProfileManifest(JSON.stringify({ dsh: { profile: { bundles: ['dsh-smart-assistant'] } } })).status).toBe('owned')
+  })
+
+  it('BUG-205: skips dev overlay --patch injection for `dsh plugin ...` subcommands', () => {
+    expect(isPluginSubcommand(['plugin', 'list'])).toBe(true)
+    expect(isPluginSubcommand(['--profile', 'dev-task', 'plugin', 'status'])).toBe(true)
+    expect(isPluginSubcommand(['--profile', 'plugin', '--port', '0'])).toBe(false)
+    expect(isPluginSubcommand(['--profile', 'dev-task', '--dump-config'])).toBe(false)
+    expect(isPluginSubcommand(['--profile', 'dev-task', 'chat', 'plugin'])).toBe(false)
   })
 })

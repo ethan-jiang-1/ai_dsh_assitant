@@ -11,9 +11,8 @@
  *
  * @module cabinet-core/verify/links
  */
-import { existsSync } from 'node:fs'
-import { isInsideDir } from '../ifc/paths.ts'
-import { resolve } from 'node:path'
+import { existsSync, statSync } from 'node:fs'
+import { isInsideDir, resolveCanonicalSync } from '../ifc/paths.ts'
 
 export interface LinkProblem {
   /** 1-based line number inside the checked markdown file. */
@@ -47,7 +46,7 @@ function safeDecode(value: string): string {
 export function checkRelativeLinks(markdown: string, baseDir: string): { readonly problems: readonly LinkProblem[] } {
   const problems: LinkProblem[] = []
   const lines = markdown.split(/\r?\n/u)
-  const root = resolve(baseDir)
+  const root = resolveCanonicalSync(baseDir, '/')
   let fence: string | undefined
   for (let i = 0; i < lines.length; i += 1) {
     const trimmed = lines[i]!.trim()
@@ -61,9 +60,13 @@ export function checkRelativeLinks(markdown: string, baseDir: string): { readonl
       const raw = (m[2] ?? '').split('#')[0]?.split('?')[0] ?? ''
       if (raw === '' || EXTERNAL_TARGET_RE.test(raw)) continue
       const target = safeDecode(raw)
-      const resolved = resolve(root, target)
-      // A link that leaves the bundle is not a shipped file (BUG-141: `../../etc/passwd`).
-      if (!isInsideDir(resolved, root) || !existsSync(resolved)) {
+      const resolved = resolveCanonicalSync(target, root)
+      // A link that leaves the bundle via `..` or symlink (or points to a directory) is not a shipped file (BUG-141, BUG-192).
+      let isFile = false
+      if (isInsideDir(resolved, root) && existsSync(resolved)) {
+        try { isFile = statSync(resolved).isFile() } catch { isFile = false }
+      }
+      if (!isFile) {
         problems.push({ line: i + 1, label, target: raw, reason: 'missing' })
         continue
       }

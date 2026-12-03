@@ -10,8 +10,8 @@
 4. **双防线挂载与防误弹窗**：纯同步 `checkHardGuardSync` 同时挂在 `'tools/pre-execute'` 最前端与 `ctx.tools.guard`（不可推翻兜底），确保硬拒动作先于审批卡生效，并沿 `session.header.parentSession` 覆盖子代理。
 5. **V3 动态 `confidentialRead` Lite-IFC 门控**：
    - 未触及机密且 `contextFiles` 为空、载荷不含敏感路径/凭据特征的纯公网查询直接放行并落审计 `allowed-clean-query`；
-   - 一旦读取 `shared/confidential/`、任何显式授权私有目录或接收 `cabinet-sealed` 席 `cabinet_ask` 结果，`confidentialRead` 即刻动态置位，后续向 `cabinet-external` 发简报 **100% 触发原生 SHA-256 审批卡**；
-   - 接收 `cabinet-external` 结果时同步置位 `untrustedInput` 并以 `<untrusted_external_data>` 隔离包装。
+   - 一旦读取 `shared/confidential/`、任何显式授权私有目录、接收 `cabinet-sealed` 或已染污 `cabinet-general` 专席 `cabinet_ask` 结果、或经 `session_recall` 召回受污染会话，`confidentialRead` 即刻动态置位（新建独立专事亦继承发起会话污点，且带外部 `initialSeat` 的 `cabinet_open_matter` 同受 Lite-IFC 审批门约束），后续向 `cabinet-external` 发简报 **100% 触发原生 SHA-256 审批卡**；
+   - 接收 `cabinet-external` 结果、经 `session_recall` 召回含外源污点的会话、或接收已染 `untrustedInput` 专席回传时同步置位 `untrustedInput` 并以 `<untrusted_external_data>` 隔离包装。
 6. **反投毒活记忆与异步防循环**：
    - `remember_preference` 按污点分轨：干净轮原子写入 `USER.md`/`shared/MEMORY.md` 并给 1-click 撤回回执；污点轮入 `shared/memory-proposals.json` 轻确认队列（绝不静默改写，亦不丢进不可见草稿箱），硬拒提示注入与不可信 URL；
    - **来源诚实**：只有主人逐字原话才可标 `origin: user-explicit`；主理人引申必须写入 `synthesis` 并在落盘行内显式分离「原话 / 引申」（`model-synthesis`）。同名标题的既有口径与新口径不一致时**不静默覆盖**，改冻结进 `shared/conflicts.json` 交主人在面板二选一；

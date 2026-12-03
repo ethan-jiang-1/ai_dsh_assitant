@@ -18,12 +18,15 @@ import type { ClientContext } from '../../packages/dsh-smart-assistant/src/clien
 import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
 import { resetPrimitivesCache } from '../../packages/dsh-smart-assistant/src/client/chrome/primitives'
 import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
+import { createCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
 import { createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
+import { createOpenMatterToolView } from '../../packages/dsh-smart-assistant/src/client/matter-cards'
 import { registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/brand-and-home'
-import { registerComposerControls } from '../../packages/dsh-smart-assistant/src/client/composer-controls'
+import { registerComposerControls, syncDepthToNative } from '../../packages/dsh-smart-assistant/src/client/composer-controls'
+import { createReaderTabBody } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
 import { registerToastOverlay } from '../../packages/dsh-smart-assistant/src/client/chrome/primitives'
 import { createRoutinesPanel } from '../../packages/dsh-smart-assistant/src/client/routines-panel'
-import { cleanPreview, createProgressView } from '../../packages/dsh-smart-assistant/src/client/session-views'
+import { cleanPreview, createMemoryView, createProgressView } from '../../packages/dsh-smart-assistant/src/client/session-views'
 import { createHeroSeatChip } from '../../packages/dsh-smart-assistant/src/client/sidebar-slots'
 
 bindClientRequire((spec: string) => {
@@ -276,6 +279,7 @@ describe('client audit batch (BUG-128/129/151/152/153)', () => {
         return Response.json({ ok: true, key, content })
       }
       if (input.startsWith('api/cabinet.commitments')) return Response.json({ ok: true })
+      if (input.startsWith('api/cabinet.turn-intent')) return Response.json({ ok: true, intent: { depthMode: 'quick' }, turnIntentBySession: { [SEAT.currentSessionId]: { depthMode: 'deep' } } })
       return Response.json({ ok: false, error: 'not found' }, { status: 404 })
     }
     const store = new CabinetClientStore(fetchFn)
@@ -490,5 +494,245 @@ describe('BUG-169 client half', () => {
     await act(async () => { confirm.click(); await Promise.resolve(); await Promise.resolve() })
     expect(posts[0]?.confirmUntrusted).toBe(true)
     m.unmount()
+  })
+})
+
+describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)', () => {
+  it('BUG-195/198: rolls back failed turnIntent, ignores stale refresh, and surfaces HTTP status on HTML 502', async () => {
+    let releaseRefresh!: (res: Response) => void
+    let failTurnIntent = true
+    const turnMap: Record<string, { depthMode: 'quick' | 'deep' }> = {}
+    const statePayload = () => ({
+      ok: true, dataDir: '/tmp/cabinet', deskDir: '/tmp/cabinet/desk',
+      manifest: { schemaVersion: 1 as const, revision: 2, deskDir: '/tmp/cabinet/desk', seats: [SEAT, RESEARCH] },
+      conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, seatBlankById: {},
+      matters: [], recentDispatches: [], activeDispatches: [], inboxArrivals: [], routines: [],
+      turnIntentBySession: { ...turnMap }, memoryProposals: [], memoryProposalHistory: [],
+    })
+    let delayFirstRefresh = false
+    const store = new CabinetClientStore(async (input, init) => {
+      if (input.startsWith('api/cabinet.state')) {
+        if (delayFirstRefresh) {
+          delayFirstRefresh = false
+          return await new Promise<Response>(r => { releaseRefresh = r })
+        }
+        return Response.json(statePayload())
+      }
+      if (input.startsWith('api/cabinet.turn-intent')) {
+        if (failTurnIntent) return new Response('<html>Bad Gateway</html>', { status: 502 })
+        const body = JSON.parse(String(init?.body ?? '{}')) as { sessionId: string; depthMode?: 'quick' | 'deep' }
+        turnMap[body.sessionId] = { depthMode: body.depthMode ?? 'quick' }
+        return Response.json({ ok: true, intent: turnMap[body.sessionId], turnIntentBySession: { ...turnMap } })
+      }
+      if (input.startsWith('api/cabinet.desk')) return new Response('<html>502 Bad Gateway</html>', { status: 502 })
+      return Response.json({ ok: false, error: 'not found' }, { status: 404 })
+    })
+    await store.refresh()
+
+    await expect(store.setTurnIntent(SEAT.currentSessionId, { depthMode: 'deep' })).rejects.toThrow('HTTP 502')
+    expect(store.getSnapshot().turnIntentBySession?.[SEAT.currentSessionId]).toBeUndefined()
+
+    delayFirstRefresh = true
+    const inFlightRefresh = store.refresh(true)
+    failTurnIntent = false
+    await store.setTurnIntent(SEAT.currentSessionId, { depthMode: 'deep' })
+    releaseRefresh(Response.json({ ...statePayload(), turnIntentBySession: { [SEAT.currentSessionId]: { depthMode: 'quick' } } }))
+    await inFlightRefresh
+    expect(store.getSnapshot().turnIntentBySession?.[SEAT.currentSessionId]?.depthMode).toBe('deep')
+
+    await expect(store.deskOp({ action: 'relocate', deskDir: '/tmp/x' })).rejects.toThrow('HTTP 502')
+    expect(store.getSnapshot().relocate).toBeUndefined()
+  })
+
+  it('BUG-196/202: single-effort low-only model rejects deep mode, hero syncs/rolls back, and scope dispose clears modelDirectories', async () => {
+    const cleanups: Array<() => void> = []
+    const directory = {
+      store: { getSnapshot: () => ({ current: { provider: 'deepseek', model: 'chat', reasoningEffort: 'low' }, groups: [{ models: [{ id: 'chat', reasoning: { efforts: [{ id: 'low' }] } }] }] }) },
+      select: async () => ({ ok: true }),
+    }
+    const store = new CabinetClientStore(async (input, init) => {
+      if (input.startsWith('api/cabinet.state')) {
+        return Response.json({
+          ok: true, dataDir: '/tmp/cabinet', deskDir: '/tmp/cabinet/desk',
+          manifest: { schemaVersion: 1 as const, revision: 2, deskDir: '/tmp/cabinet/desk', seats: [SEAT, RESEARCH] },
+          conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, seatBlankById: {},
+          matters: [], recentDispatches: [], activeDispatches: [], inboxArrivals: [], routines: [],
+          turnIntentBySession: {}, memoryProposals: [], memoryProposalHistory: [],
+        })
+      }
+      if (input.startsWith('api/cabinet.turn-intent')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { sessionId: string; depthMode?: 'quick' | 'deep' }
+        const intent = { depthMode: body.depthMode ?? 'quick' }
+        return Response.json({ ok: true, intent, turnIntentBySession: { [body.sessionId]: intent } })
+      }
+      return Response.json({ ok: false, error: 'not found' }, { status: 404 })
+    })
+    await store.refresh()
+
+    const ctx: ClientContext = {
+      ...makeCtx(),
+      slots: { inject: (_name, contribute) => contribute(), register: () => () => {} },
+      inject: (deps, callback) => {
+        if (deps.includes('modelDirectories')) {
+          callback({ ...makeCtx(), effect: run => { const fn = run(); cleanups.push(fn); return fn }, get: () => ({ directoryFor: () => directory }) })
+        }
+        return undefined
+      },
+    }
+    registerComposerControls(ctx, store)
+    expect(await syncDepthToNative(SEAT.currentSessionId, true)).toEqual({ ok: false, high: false })
+
+    const Hero = createHeroSeatChip(ctx, store) as React.FC<{ sessionId?: string; inputActions?: { setDraft?: (t: string) => void } }>
+    let draftSet = ''
+    const m = await mount(React.createElement(Hero, { sessionId: SEAT.currentSessionId, inputActions: { setDraft: (v: string) => { draftSet = v } } }))
+    const deepCard = m.el.querySelector('[data-testid="dsha-hero-starter-0"]') as HTMLButtonElement
+    await act(async () => { deepCard.click(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve() })
+    expect(draftSet).not.toBe('')
+    expect(store.getSnapshot().turnIntentBySession?.[SEAT.currentSessionId]?.depthMode).toBe('quick')
+    m.unmount()
+
+    while (cleanups.length > 0) cleanups.pop()!()
+    expect(await syncDepthToNative(SEAT.currentSessionId, true)).toEqual({ ok: true })
+  })
+
+  it('BUG-197: reader-tab ignores stale source response from a previous deliverable after switching target', async () => {
+    let resolveSourceA!: (res: Response) => void
+    const store = new CabinetClientStore(async input => {
+      if (input.startsWith('api/cabinet.deliverable')) {
+        const dir = new URL(input, 'http://localhost').searchParams.get('dir') ?? ''
+        return Response.json({
+          ok: true,
+          bundle: { ok: true, dir, files: ['memo.md'], primaryFile: 'memo.md', primaryContent: `## 事实\n- 来自 ${dir} (\`sources/${dir}.csv:L1\`)`, citations: [`sources/${dir}.csv`] },
+        })
+      }
+      if (input.startsWith('api/cabinet.source')) {
+        const target = new URL(input, 'http://localhost').searchParams.get('target') ?? ''
+        if (target.includes('deliv-a')) return await new Promise<Response>(r => { resolveSourceA = r })
+        return Response.json({ ok: true, path: target, content: 'line-from-b', truncated: false })
+      }
+      return Response.json({ ok: true })
+    })
+    const Reader = createReaderTabBody(store)
+    let currentDir = 'deliv-a'
+    let rev = 1
+    const makeProps = () => ({
+      sessionId: SEAT.currentSessionId,
+      useTabInfo: () => ({
+        sidebar: { expanded: false, fullscreen: false },
+        panel: { id: 'reader' },
+        tab: { id: 'reader', kind: 'reader', contentId: 'cabinet-reader', visible: true, navigation: { params: { dir: currentDir, title: currentDir }, revision: rev }, actions: { close: () => {} } },
+      }),
+    })
+    const m = await mount(React.createElement(Reader, makeProps()))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    const factA = m.el.querySelector('.dsha-reader-item') as HTMLButtonElement
+    await act(async () => { factA.click(); await Promise.resolve() })
+
+    currentDir = 'deliv-b'; rev = 2
+    await act(async () => { m.root.render(React.createElement(Reader, makeProps())); await Promise.resolve(); await Promise.resolve(); await Promise.resolve() })
+    resolveSourceA(Response.json({ ok: true, path: 'sources/deliv-a.csv', content: 'STALE_LINE_A', truncated: false }))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(m.el.textContent).not.toContain('STALE_LINE_A')
+    m.unmount()
+  })
+
+  it('BUG-200/201/203: guards dirty flag across file switches, uses composite pending key, and resets view error/notice on session switch', async () => {
+    let resolveSaveA!: () => void
+    const submitted: Array<Record<string, unknown>> = []
+    const files: Record<string, string> = { 'USER.md': 'old-user', 'shared/MEMORY.md': 'old-mem', 'shared/commitments.md': '' }
+    const matter = {
+      matterId: 'mat-9', sessionId: 'sess-mat-9', title: '九号事项', brief: '请拍板', status: 'waiting_approval' as const,
+      pendingQuestion: true, deliverableDirs: [], createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z',
+      pendingItems: [{ id: 'p1', label: '选方案 A 还是 B？' }],
+    }
+    const store = new CabinetClientStore(async (input, init) => {
+      if (input.startsWith('api/cabinet.state')) {
+        return Response.json({
+          ok: true, dataDir: '/tmp/cabinet', deskDir: '/tmp/cabinet/desk',
+          manifest: { schemaVersion: 1 as const, revision: 2, deskDir: '/tmp/cabinet/desk', seats: [SEAT, RESEARCH] },
+          conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, seatBlankById: {},
+          matters: [matter], recentDispatches: [], activeDispatches: [], inboxArrivals: [], routines: [],
+          turnIntentBySession: {}, memoryProposals: [], memoryProposalHistory: [],
+        })
+      }
+      if (input.startsWith('api/cabinet.file')) {
+        if (init?.method === 'POST') return await new Promise<Response>(r => { resolveSaveA = () => r(Response.json({ ok: true })) })
+        const key = new URL(input, 'http://localhost').searchParams.get('key') ?? ''
+        return Response.json({ ok: true, key, content: files[key] ?? '' })
+      }
+      if (input.startsWith('api/cabinet.matter')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        if (body.action === 'answer-pending' && body.answer === 'FAIL') return Response.json({ ok: false, error: 'matter-boom' }, { status: 500 })
+        submitted.push(body)
+        return Response.json({ ok: true, matter: { ...matter, pendingItems: [] }, matters: [{ ...matter, pendingItems: [] }] })
+      }
+      if (input.startsWith('api/cabinet.memory-proposal')) return Response.json({ ok: false, error: 'boom-prop' }, { status: 500 })
+      return Response.json({ ok: false, error: 'not found' }, { status: 404 })
+    })
+    await store.refresh()
+
+    // BUG-200
+    const Panel = createCabinetPanel(makeCtx(), store)
+    const pm = await mount(React.createElement(Panel))
+    await act(async () => { (pm.el.querySelector('[data-testid="dsha-cab-tab-brain"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    const ta = pm.el.querySelector('[data-testid="dsha-file-editor"]') as HTMLTextAreaElement
+    const taSet = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
+    taSet?.call(ta, 'edited-user')
+    await act(async () => { ta.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
+    await act(async () => { (pm.el.querySelector('[data-testid="dsha-file-save"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    // Force confirm switch via select when clean? Actually saving in flight with fileDirty already false? Wait: user clicks Save while modified -> immediately switches to shared/MEMORY.md before resolveSaveA!
+    const sel = pm.el.querySelector('[data-testid="dsha-file-select"]') as HTMLSelectElement
+    const selSet = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
+    selSet?.call(sel, 'shared/MEMORY.md')
+    await act(async () => { sel.dispatchEvent(new Event('change', { bubbles: true })); await Promise.resolve() })
+    const confirmDiscard = [...document.querySelectorAll('button')].find(b => b.textContent?.includes('放弃') || b.textContent?.includes('Discard') || b.textContent?.includes('确认')) as HTMLButtonElement | undefined
+    if (confirmDiscard) await act(async () => { confirmDiscard.click(); await Promise.resolve(); await Promise.resolve() })
+    resolveSaveA()
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    // New file USER vs shared/MEMORY must NOT mark dirty!
+    expect(pm.el.querySelector('[data-testid="dsha-file-dirty"]')).toBeNull()
+    pm.unmount()
+
+    // BUG-203: verify ProgressView resets error when sessionId changes (while pendingItems are still active)
+    const Progress = createProgressView(makeCtx(), store)
+    const pr = await mount(React.createElement(Progress, { sessionId: SEAT.currentSessionId }))
+    const prInput = pr.el.querySelector('[data-testid="dsha-board-pending-input-p1"]') as HTMLInputElement
+    const inSet = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    inSet?.call(prInput, 'FAIL')
+    await act(async () => { prInput.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
+    await act(async () => { (pr.el.querySelector('[data-testid="dsha-board-pending-send-p1"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve() })
+    expect(pr.el.textContent).toContain('matter-boom')
+    await act(async () => { pr.root.render(React.createElement(Progress, { sessionId: RESEARCH.currentSessionId })); await Promise.resolve() })
+    expect(pr.el.textContent).not.toContain('matter-boom')
+    pr.unmount()
+
+    // BUG-201: composite key in matter-cards allows typing and submitting custom answers
+    const MatterCard = createOpenMatterToolView(makeCtx(), store)
+    const mm = await mount(React.createElement(MatterCard, {
+      callId: 'call-1',
+      toolName: 'cabinet_open_matter',
+      phase: 'result',
+      block: { kind: 'tool-result', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: '[matterId=mat-9 | sessionId=sess-mat-9 | title=九号事项]' }] },
+    }))
+    const pInput = mm.el.querySelector('[data-testid="dsha-matter-card-pending-input-p1"]') as HTMLInputElement
+    inSet?.call(pInput, '选B')
+    await act(async () => { pInput.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
+    expect(pInput.value).toBe('选B')
+    await act(async () => { (mm.el.querySelector('[data-testid="dsha-matter-card-pending-send-p1"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    expect(submitted[0]?.answer).toBe('选B')
+    mm.unmount()
+
+    // BUG-206
+    let disposeTheme: (() => void) | undefined
+    installThemeVars({ effect: run => { disposeTheme = run() } })
+    const css = document.getElementById('dsha-theme-vars')?.textContent ?? ''
+    expect(css).toContain('minmax(min(300px,100%),1fr)')
+    expect(css).toContain('overflow-wrap:anywhere')
+
+    const MemView = createMemoryView(makeCtx(), store)
+    const mv = await mount(React.createElement(MemView, { sessionId: SEAT.currentSessionId }))
+    await act(async () => { mv.root.render(React.createElement(MemView, { sessionId: RESEARCH.currentSessionId })); await Promise.resolve() })
+    mv.unmount()
+    disposeTheme?.()
   })
 })

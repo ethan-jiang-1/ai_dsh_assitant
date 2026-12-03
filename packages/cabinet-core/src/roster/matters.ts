@@ -57,6 +57,8 @@ export interface MatterRecord {
   readonly lastReplyAt?: string
   /** Last time the principal viewed this matter thread (`lastReplyAt > lastSeenAt` = unread). */
   readonly lastSeenAt?: string
+  /** Last time the principal answered pending decisions on this matter (BUG-185). */
+  readonly pendingAnsweredAt?: string
   /** True while the thread's latest assistant turn ended on a pending `ask_user_question` (BUG-097). */
   readonly pendingQuestion?: boolean
 }
@@ -148,6 +150,7 @@ export function loadMatters(dataDir: string): ReadResult<readonly MatterRecord[]
         ...(specialistChildren !== undefined ? { specialistChildren } : {}),
         ...(optionalTimestamp(item.lastReplyAt) !== undefined ? { lastReplyAt: optionalTimestamp(item.lastReplyAt)! } : {}),
         ...(optionalTimestamp(item.lastSeenAt) !== undefined ? { lastSeenAt: optionalTimestamp(item.lastSeenAt)! } : {}),
+        ...(optionalTimestamp(item.pendingAnsweredAt) !== undefined ? { pendingAnsweredAt: optionalTimestamp(item.pendingAnsweredAt)! } : {}),
         ...(item.pendingQuestion === true ? { pendingQuestion: true } : {}),
       })
     }

@@ -526,16 +526,21 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
         )
         appendFileSync(draftPath, `${lines.join('\n')}\n`, 'utf8')
 
-        // Surface safe user-originated untrusted candidates as 1-click pending proposals instead of burying them
+        // Surface safe user-originated untrusted append/rewrite candidates for shared brain files
+        // (`USER.md` / `shared/MEMORY.md`) as 1-click pending proposals instead of burying them.
+        // Never invert a `delete` op or leak seat-private `advisors/<seat>/MEMORY.md` drafts into
+        // `shared/MEMORY.md` (BUG-194).
         const loadedProps = loadMemoryProposals(host.dataDir)
         const nextProps = loadedProps.kind === 'ok' ? [...loadedProps.value] : []
         let addedProposal = false
         for (const d of applied.pendingDrafts) {
+          if (d.op === 'delete') continue
+          if (d.targetFile !== 'USER.md' && d.targetFile !== 'shared/MEMORY.md') continue
           const norm = normalizeMemoryBullet(d.text, { untrustedContext: true })
           if (!norm.ok) continue
-          if (nextProps.some(p => p.status === 'pending' && p.bullet === norm.bullet)) continue
+          if (nextProps.some(p => p.status === 'pending' && p.targetFile === d.targetFile && p.bullet === norm.bullet)) continue
           nextProps.push(createMemoryProposal({
-            targetFile: 'shared/MEMORY.md',
+            targetFile: d.targetFile,
             bullet: norm.bullet,
             origin: 'reflection',
             untrustedContext: true,

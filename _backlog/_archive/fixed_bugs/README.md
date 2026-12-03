@@ -105,3 +105,36 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-173](BUG-173-bootstrap-zero-byte-pid-file-causes-start-stop-deadlock.md) | `bootstrap.mjs` 遇 0 字节损坏 `bootstrap.pid` 因 `process.kill(0, 0)` 误判存活，陷入启动与 `--stop` 死锁 | 2026-12-03 |
 | [BUG-174](BUG-174-progress-board-pending-input-key-mismatch-drops-keystrokes.md) | 「进展与成果」活跃专事总览待拍板输入框因 key 不匹配每次按键清空输入，提交仅发出最后一个残字符 | 2026-12-03 |
 | [BUG-175](BUG-175-ambient-dock-translucent-warn-pill-bleeds-scrolled-text.md) | AmbientDock 警告与错误胶囊使用半透明背景，在「进展与成果」等滚动视图中下方卡片正文直接透字重叠 | 2026-12-03 |
+| [BUG-176](BUG-176-cabinet-calc-unhandled-promise-rejection-crashes-host.md) | `cabinet_calc` 沙箱内未处理的 Promise 拒绝冒泡到宿主进程，sealed 席位一行代码即可让整个 DSH 退出（改用一次性 `worker_threads` 隔离 + 同步 `Atomics` 桥） | 2026-12-03 |
+| [BUG-177](BUG-177-calc-dynamic-import-comment-bypass-rce.md) | `cabinet_calc` 动态 `import()` 正则收紧为 `/\bimport\b/u`，拦截 `\r`/`\u2028`/`\u2029` 与 HTML 注释绕过 | 2026-12-03 |
+| [BUG-178](BUG-178-cdp-frozen-journeys-j4-stale-routines-selector.md) | `webui-frozen-journeys.mjs` 与 `routines-panel.ts` 同步为「流程规则 / Flow rules」并精确点击 `[role="switch"]`，`pnpm cdp:journeys` J1–J5 全绿 | 2026-12-03 |
+| [BUG-179](BUG-179-open-matter-launders-ifc-taint-bypass.md) | `cabinet_open_matter` 在 `ifc-hooks` 跨席门与 `roster-bridge.openMatter` 继承发起会话/来源文件污点，防绕过 Lite-IFC 审批 | 2026-12-03 |
+| [BUG-180](BUG-180-cabinet-general-specialist-launders-ifc-taint.md) | 经 `cabinet-general` 专席同步/异步派单或唤醒时独立检查运行态 `confidentialRead` 与 `untrustedInput` 并向主会话回传与包装不可信回复 | 2026-12-03 |
+| [BUG-181](BUG-181-validate-desk-dir-symlink-parent-bypass.md) | `validateDeskDir` 改为递归解析符号链接祖先后再折叠路径，且 `/api/cabinet.seat` 与搬家路径均传入真实 `dataDir` | 2026-12-03 |
+| [BUG-182](BUG-182-memory-proposal-and-commitments-routes-symlink-escape.md) | `cabinet.memory-proposal` 与 `cabinet.commitments` 路由全部经 `SafeBoundaryFs` 读写，拒绝符号链接逃逸 | 2026-12-03 |
+| [BUG-183](BUG-183-desk-relocation-leaks-sessions-and-schedules-on-abort.md) | `executeDeskRelocation` 为 Phase 1–3 每步失败完整回滚已建会话与日程，并在 Phase 4 并发轮转冲突时走回滚收尾不抛未清理异常 | 2026-12-03 |
+| [BUG-184](BUG-184-settle-async-dispatch-wakes-archived-matter.md) | `interruptOpenDispatchesForMatter` 彻底清理收尾映射并标记 `interrupted`，`settleAsyncDispatch` 与 `flushSettlements` 拒绝唤醒已归档专事 | 2026-12-03 |
+| [BUG-185](BUG-185-matter-seen-stamps-updated-at-corrupts-pending-items.md) | 分离专事 `lastSeenAt` 与 `pendingAnsweredAt`：`/api/cabinet.matter seen` 不再篡改 `updatedAt`，`reconcileActiveMatters` 严格维护待拍板与已确认交付合同态 | 2026-12-03 |
+| [BUG-186](BUG-186-inbox-watcher-duplicates-arrivals-on-file-update.md) | `DeskInboxWatcher.recordFileIfNew` 同相对路径覆盖更新时先替换旧 `'new'` 记录，消除重复到达卡片 | 2026-12-03 |
+| [BUG-187](BUG-187-resolve-canonical-lexical-dotdot-symlink-bypass.md) | 重写 `resolveCanonicalSync` 为逐段左向右 `realpathSync.native` / `readlinkSync`（上限 40 层）后处理 `..`，彻底封堵 symlink 后接 `..` 穿孔 | 2026-12-03 |
+| [BUG-188](BUG-188-external-tier-grep-glob-shared-reads-confidential.md) | `checkHardGuardSync` 对 `grep`/`glob` 递归搜索工具补全反向包含校验，禁止 `shared/` 与工作台根覆盖机密目录与凭证目录 | 2026-12-03 |
+| [BUG-189](BUG-189-verification-trust-zero-unit-rounding-and-sign-bypass.md) | 修复 `verification-trust` 零值舍入 `0亿`/`0万`、补全千分位 `万`/`亿` 变体，并拦截正负号取反与多小数点数字 | 2026-12-03 |
+| [BUG-190](BUG-190-document-reader-self-closing-xml-tag-corruption.md) | `document-reader` 用状态机线性 XML 扫描器替换易被 `<w:t/>` 等自闭合标签破坏的正则匹配，保护 `.docx`/`.pptx`/`.xlsx` 提取 | 2026-12-03 |
+| [BUG-191](BUG-191-verify-deliverable-eisdir-and-totals-skip.md) | `verify_deliverable` 对缺 `README.md` 目录返结构化失败（不抛 `EISDIR`），且仅传 `totals` 时强制执行 `checkArithmetic` 与正文数字复核 | 2026-12-03 |
+| [BUG-192](BUG-192-verify-links-freshness-symlink-escape.md) | `links.ts` 与 `freshness.ts` 改为通过 `resolveCanonicalSync` + `isInsideDir` + `statSync().isFile()` 校验文件边界 | 2026-12-03 |
+| [BUG-193](BUG-193-remember-preference-provenance-asymmetry-false-conflict.md) | `findConflictingLine` 在比较旧行与新条目时对称调用 `stripProvenance`，修复重复 `remember_preference` 误判冲突 | 2026-12-03 |
+| [BUG-194](BUG-194-consolidate-delete-wipes-siblings-and-inverts-proposals.md) | `consolidate` 删除操作改为精确行匹配防误删兄弟行，`brain-hooks` 将不可信上下文中的删除草稿跳过而不再反转为新增记忆提案 | 2026-12-03 |
+| [BUG-195](BUG-195-client-store-refresh-race-and-turn-intent-no-rollback.md) | `CabinetClientStore` 引入单调 `mutationEpoch`/`refreshSeq` 防过期 `refresh()` 覆盖，并为 `setTurnIntent` 补齐失败回滚与错误提示 | 2026-12-03 |
+| [BUG-196](BUG-196-depth-toggle-and-hero-deep-desync-from-native-effort.md) | `syncDepthToNative` 拒绝单档/仅 `low` 模型假成功 `deep`，并抽共享助手 `applyTurnIntentWithSync` 由输入框控制条与 Hero 卡片共同调用 | 2026-12-03 |
+| [BUG-197](BUG-197-reader-tab-load-source-race-and-stale-deliverable.md) | `reader-tab` 切换交付物即清空旧态并递增 `sourceReqRef` 请求代次，彻底拦截前一份交付物迟到 `readSource` 污染显示 | 2026-12-03 |
+| [BUG-198](BUG-198-client-api-non-json-crash-and-validate-unhandled-rejection.md) | `api.ts` 统一 `readJsonPayload` 安全解析响应防非 JSON 网关页爆 `SyntaxError`，并为「校验」按钮补充 `.catch()` 横幅报错 | 2026-12-03 |
+| [BUG-199](BUG-199-reader-model-citation-regex-hijacks-domains-and-dots.md) | `reader-model.ts` 收紧引用正则并忽略 URL 与邮箱域名，仅提取真实工作区文件路径/行号引用，保留 `cfo@example.com` 与 `Node.js` 原文 | 2026-12-03 |
+| [BUG-200](BUG-200-cabinet-panel-save-file-race-corrupts-dirty-state.md) | `CabinetMainPanel` 保存档案时捕获 `saveKey` 与 `saveContent`，仅当 `fileKeyRef.current === saveKey` 时更新 `savedText`，消除跨文件脏标错乱 | 2026-12-03 |
+| [BUG-201](BUG-201-matter-cards-pending-input-key-mismatch.md) | `matter-cards.ts` 改用 `${matter.matterId}:${itemId}` 复合键读写待拍板输入，与 `cards.ts` 保持完全一致 | 2026-12-03 |
+| [BUG-202](BUG-202-composer-controls-model-directories-hmr-leak.md) | `registerComposerControls` 在插件上下文销毁/HMR 重载时注册清理句柄重置 `modelDirectories` 单例引用 | 2026-12-03 |
+| [BUG-203](BUG-203-session-views-stale-error-notice-across-sessions.md) | `CabinetProgressView` 与 `CabinetMemoryView` 在 `[sessionId]` 变更时立刻清除前序 `err` / `notice` 横幅 | 2026-12-03 |
+| [BUG-204](BUG-204-session-recall-launders-tainted-general-session.md) | `session_recall` 结合静态 `agentPreset` 与运行态 `host.taint.effective()` 共同判污，阻止受污染 `cabinet-general` 会话检索洗白 | 2026-12-03 |
+| [BUG-205](BUG-205-dsh-wrapper-breaks-plugin-subcommand-with-overlay.md) | `tools/dev/dsh.mjs` 对 `dsh plugin ...` 子命令跳过 dev overlay `--patch` 注入 | 2026-12-03 |
+| [BUG-206](BUG-206-narrow-viewport-cab-grid-and-memory-hub-overflow.md) | `chrome/theme.ts` 与 `memory-hub-panel.ts` 收敛窄视口网格最小宽度与长词换行，消除 `.dsha-cab-grid`/`.dsha-mem-item` 横向溢出 | 2026-12-03 |
+| [BUG-207](BUG-207-bootstrap-crashes-on-null-json-manifest.md) | `bootstrap.mjs` 抽出 `inspectProfileManifest` 将 `null` / 非对象 JSON 原始值判为损坏并自愈重建 profile，且复用单次解析结果 | 2026-12-03 |
+| [BUG-208](BUG-208-wait-for-session-turn-unfiltered-approval-asked.md) | `waitForSessionTurn` 借助 `hasOtherOpenDispatch` 识别先发队列轮次，屏蔽先发轮次的 `turn/start`/`approval/asked`/`turn/end` 防误劫持 | 2026-12-03 |

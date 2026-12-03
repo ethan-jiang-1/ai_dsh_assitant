@@ -207,6 +207,21 @@ describe('cabinet-core file-brain: seeding, CJK 2-gram recall, 200-line write+ed
       queue = resolveConflict(loaded.value, loaded.value[0]!.id, 'accept_proposed')
       expect(queue[0]?.status).toBe('accept_proposed')
     }
+
+    // BUG-194: consolidation delete removes ONLY the exact addressed line, never substring siblings
+    const deleteRes = parseAndApplyConsolidation({
+      rawOutput: JSON.stringify({
+        operations: [{ op: 'delete', targetText: '喜欢美式咖啡', importance: 3 }],
+      }),
+      currentMemory: '- 喜欢美式咖啡\n- 团队讨论提到喜欢美式咖啡与手冲，但仅限工作日下午\n- 偏好周报不超过一页\n',
+      untrustedInput: false,
+      targetFile: 'advisors/a/MEMORY.md',
+      sessionId: 's-del',
+    })
+    expect(deleteRes.appliedCount).toBe(1)
+    expect(deleteRes.nextMemory).not.toContain('\n- 喜欢美式咖啡\n')
+    expect(deleteRes.nextMemory).toContain('- 团队讨论提到喜欢美式咖啡与手冲，但仅限工作日下午')
+    expect(deleteRes.nextMemory).toContain('- 偏好周报不超过一页')
   })
 
   it('builds frozen Hot Memory prompt snapshot cleanly and verifies B15 citation locators, freshness & read_document', () => {

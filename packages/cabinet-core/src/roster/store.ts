@@ -7,9 +7,10 @@
  *
  * @module cabinet-core/roster/store
  */
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import { stringify as stringifyYaml } from 'yaml'
+import { resolveCanonicalSync } from '../ifc/paths.ts'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
@@ -302,12 +303,7 @@ export function cloneSeatSafe(source: SeatSpec, overrides: CloneSeatOverrides): 
 }
 
 function canonicalOrResolved(inputPath: string): string {
-  const abs = resolve(inputPath)
-  try {
-    return realpathSync.native(abs)
-  } catch {
-    return abs
-  }
+  return resolveCanonicalSync(inputPath, process.cwd())
 }
 
 function isSameOrInside(target: string, root: string): boolean {

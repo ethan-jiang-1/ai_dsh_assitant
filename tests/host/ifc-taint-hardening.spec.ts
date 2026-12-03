@@ -27,7 +27,12 @@ import type { PreToolDecision } from '@deepseek-ai/dsh-tools'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import * as cabinetHostPlugin from '../../packages/dsh-smart-assistant/src/index.ts'
 import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/index.ts'
-import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
+import {
+  createRealCabinetHarness,
+  textStreamChunks,
+  toolCallStreamChunks,
+  type RealCabinetHarness,
+} from './helpers/real-cabinet-harness.ts'
 
 const SECRET = 'SECRET_PAYROLL_Q4_8812'
 const SEALED_SNIPPET = 'CONFIDENTIAL Q4 EBITDA = 42.8M USD'
@@ -348,5 +353,192 @@ describe('BUG-168: the hard guard and WriteApprover keep the front slot across a
       async () => 'unavailable',
     )
     expect(untrackedOutcome).toBe('rejected')
+  })
+})
+
+describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and session_recall never launder taint', () => {
+  it('BUG-179: cabinet_open_matter gates external initialSeat and inherits origin taint onto the new matter', async () => {
+    const harness = await createRealCabinetHarness({
+      reconcileRoster: true,
+      confidentialSeed: { relPath: 'payroll.txt', content: SECRET },
+    })
+    activeHarnesses.push(harness)
+
+    const manifest = harness.host.getManifest()
+    const chiefSeat = manifest.seats.find(s => s.primary)!
+    const externalSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
+    const chief = harness.ctx.agents.get(chiefSeat.currentSessionId as never)!
+
+    // Clean baseline: opening a matter from an untainted Lobby stays clean and does not ask
+    const cleanDecision = await harness.ctx.waterfall(
+      'tools/pre-execute',
+      {
+        callId: ToolCallId('bug179-clean-open'),
+        rootCallId: ToolCallId('bug179-clean-open'),
+        token: Symbol('bug179-clean-open'),
+        name: 'cabinet_open_matter',
+        arguments: { title: '公开调研', brief: '对比公开市场份额', initialSeat: externalSeat.id },
+        agent: chief,
+        signal: new AbortController().signal,
+      } as never,
+      async (): Promise<PreToolDecision> => ({ kind: 'allow' }),
+    ) as PreToolDecision
+    expect(cleanDecision.kind).toBe('allow')
+
+    // Now taint Lobby with a real confidential read
+    const readRes = await harness.ctx.tools.execute({
+      callId: ToolCallId('bug179-lobby-read'),
+      name: 'read',
+      arguments: { file_path: join(harness.host.confidentialDir, 'payroll.txt') },
+      agent: chief,
+      signal: new AbortController().signal,
+    })
+    expect(readRes.isError).toBe(false)
+    harness.host.taint.markUntrusted(String(chief.id), 'web_fetch')
+
+    // 1. cabinet_open_matter with external initialSeat must escalate to Lite-IFC ask
+    const openAsk = await harness.ctx.waterfall(
+      'tools/pre-execute',
+      {
+        callId: ToolCallId('bug179-tainted-open'),
+        rootCallId: ToolCallId('bug179-tainted-open'),
+        token: Symbol('bug179-tainted-open'),
+        name: 'cabinet_open_matter',
+        arguments: { title: '机密相关外调', brief: '检索外部定价', initialSeat: externalSeat.id },
+        agent: chief,
+        signal: new AbortController().signal,
+      } as never,
+      async (): Promise<PreToolDecision> => ({ kind: 'allow' }),
+    ) as PreToolDecision
+    expect(openAsk.kind).toBe('ask')
+
+    // 2. Opening a matter WITHOUT initialSeat still inherits origin taint onto the new matter session
+    const replay = harness.installReplay({
+      entries: [{ kind: 'chunks', chunks: textStreamChunks('已记录事项上下文') }],
+    })
+    try {
+      const openExec = await harness.ctx.tools.execute({
+        callId: ToolCallId('bug179-open-no-seat'),
+        name: 'cabinet_open_matter',
+        arguments: { title: '内密并购专事', brief: '处理高管薪酬结构' },
+        agent: chief,
+        signal: new AbortController().signal,
+      })
+      expect(openExec.isError).toBe(false)
+      const created = openExec.value as { matterId: string; sessionId: string }
+      const matterAgent = harness.ctx.agents.get(created.sessionId as never)!
+      await matterAgent.whenIdle()
+      replay.assertConsumed()
+
+      const matterTaint = harness.host.taint.effective(created.sessionId)
+      expect(matterTaint.confidentialRead).toBe(true)
+      expect(matterTaint.untrustedInput).toBe(true)
+      const downstreamAsk = await cabinetAskDecision(harness, matterAgent, externalSeat.id)
+      expect(downstreamAsk.kind).toBe('ask')
+    } finally {
+      replay.dispose()
+    }
+  })
+
+  it('BUG-180: cabinet-general specialist dispatch propagates runtime confidentialRead and untrustedInput', async () => {
+    const harness = await createRealCabinetHarness({
+      reconcileRoster: true,
+      confidentialSeed: { relPath: 'payroll.txt', content: SECRET },
+      seededSearchHits: [
+        { sessionId: 'ext-hist', agentPreset: 'cabinet-external', snippet: 'EXTERNAL_SNIPPET_XYZ' },
+      ],
+    })
+    activeHarnesses.push(harness)
+
+    const manifest = harness.host.getManifest()
+    const chiefSeat = manifest.seats.find(s => s.primary)!
+    const generalSpecialist = manifest.seats.find(s => !s.primary && s.preset === 'cabinet-general')!
+    const externalSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
+    expect(generalSpecialist).toBeDefined()
+
+    const caller = await harness.createAgent({
+      sessionId: 'bug180-caller',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+      seatId: chiefSeat.id,
+    })
+    expect(harness.host.taint.effective(String(caller.id)).confidentialRead).toBe(false)
+    expect(harness.host.taint.effective(String(caller.id)).untrustedInput).toBe(false)
+
+    // Specialist reads confidential file AND recalls an external session inside its subagent turn
+    const replay = harness.installReplay({
+      entries: [
+        {
+          kind: 'chunks',
+          chunks: toolCallStreamChunks('sec-call-1', 'read', {
+            file_path: join(harness.host.confidentialDir, 'payroll.txt'),
+          }),
+        },
+        {
+          kind: 'chunks',
+          chunks: toolCallStreamChunks('sec-call-2', 'session_recall', {
+            query: 'EXTERNAL_SNIPPET_XYZ',
+          }),
+        },
+        { kind: 'chunks', chunks: textStreamChunks('已整理薪酬与外部线索') },
+      ],
+    })
+    try {
+      const askExec = await harness.ctx.tools.execute({
+        callId: ToolCallId('bug180-ask'),
+        name: 'cabinet_ask',
+        arguments: { to: generalSpecialist.id, title: '整理内外部资料', brief: '汇总内部薪酬与外部线索', wait: true },
+        agent: caller,
+        signal: new AbortController().signal,
+      })
+      expect(askExec.isError).toBe(false)
+      const res = askExec.value as { status: string; reply?: string }
+      replay.assertConsumed()
+      expect(res.status).toBe('completed')
+      expect(res.reply).toContain('<untrusted_external_data')
+      expect(harness.host.taint.effective(String(caller.id)).confidentialRead).toBe(true)
+      expect(harness.host.taint.effective(String(caller.id)).untrustedInput).toBe(true)
+      const askExt = await cabinetAskDecision(harness, caller, externalSeat.id)
+      expect(askExt.kind).toBe('ask')
+    } finally {
+      replay.dispose()
+    }
+  })
+
+  it('BUG-204: session_recall propagates runtime taint from tainted cabinet-general sessions', async () => {
+    const harness = await createRealCabinetHarness({
+      reconcileRoster: true,
+      seededSearchHits: [
+        { sessionId: 'tainted-gen-sess', agentPreset: 'cabinet-general', snippet: 'SECRET_GENERAL_RECALL_PAYLOAD' },
+      ],
+    })
+    activeHarnesses.push(harness)
+
+    harness.host.taint.markConfidential('tainted-gen-sess', 'shared/confidential/payroll.txt')
+    harness.host.taint.markUntrusted('tainted-gen-sess', 'web_fetch')
+
+    const manifest = harness.host.getManifest()
+    const chiefSeat = manifest.seats.find(s => s.primary)!
+    const externalSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
+    const cleanCaller = await harness.createAgent({
+      sessionId: 'bug204-clean-caller',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+      seatId: chiefSeat.id,
+    })
+
+    const recall = await harness.ctx.tools.execute({
+      callId: ToolCallId('bug204-recall'),
+      name: 'session_recall',
+      arguments: { query: 'SECRET_GENERAL_RECALL_PAYLOAD' },
+      agent: cleanCaller,
+      signal: new AbortController().signal,
+    })
+    expect(recall.isError).toBe(false)
+    expect(JSON.stringify(recall.content)).toContain('<untrusted_external_data')
+    expect(harness.host.taint.effective(String(cleanCaller.id)).confidentialRead).toBe(true)
+    expect(harness.host.taint.effective(String(cleanCaller.id)).untrustedInput).toBe(true)
+    const askExt = await cabinetAskDecision(harness, cleanCaller, externalSeat.id)
+    expect(askExt.kind).toBe('ask')
   })
 })

@@ -45,14 +45,17 @@ export function openDeliverableInReader(ctx: ClientContext, sessionId: string, p
 export function createReaderTabBody(store: CabinetClientStore, openCabinet?: () => void): (props: { readonly sessionId?: string; readonly useTabInfo: () => SidebarRightTabInfo }) => ReturnType<typeof ce> {
   return function CabinetReaderTab({ sessionId, useTabInfo }) {
     const lang = useProductLang()
-    const { useEffect, useState } = reactSurface()
+    const { useEffect, useRef, useState } = reactSurface()
     const { sidebar, tab } = useTabInfo()
     const target = extractTarget(tab.navigation.params, `${sessionId ?? 'root'}:${tab.id}`)
     const [live, setLive] = useState<LiveReaderSession>(() => ({ target: target ?? { title: tr('交付溯源阅读器', 'Source-Linked Reader', lang), dir: '' }, scriptLines: [], sourceLines: [] }))
+    const sourceReqRef = useRef(0)
 
     useEffect(() => {
+      sourceReqRef.current += 1
       if (target === undefined || target.dir === '') return
       let cancelled = false
+      setLive(prev => prev.target.dir === target.dir ? prev : { target, scriptLines: [], sourceLines: [] })
       void store.readDeliverable(target.dir).then(({ bundle, scriptFile, scriptContent, verification }) => {
         if (!cancelled) setLive({
           target, bundle,
@@ -65,7 +68,7 @@ export function createReaderTabBody(store: CabinetClientStore, openCabinet?: () 
       }, (err: unknown) => {
         if (!cancelled) setLive({ target, scriptLines: [], sourceLines: [], error: err instanceof Error ? err.message : String(err) })
       })
-      return () => { cancelled = true }
+      return () => { cancelled = true; sourceReqRef.current += 1 }
     }, [target?.dir, tab.navigation.revision])
 
     if (target === undefined || target.dir === '') {
@@ -74,7 +77,7 @@ export function createReaderTabBody(store: CabinetClientStore, openCabinet?: () 
           ce('div', undefined, tr('请从「幕僚与档案 → 交付物」中选择一份成果以展开溯源核验。', 'Pick a deliverable in Cabinet → Deliverables to inspect verified facts and source lines.', lang)),
           openCabinet === undefined ? null : ce('div', undefined, ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': 'dsha-reader-open-cabinet', onClick: openCabinet }, tr('前往幕僚与档案', 'Open Cabinet & Files', lang)))))
     }
-    const loadSource = (citation: string, factId?: string): void => { void store.readSource(citation, target.dir).then(file => setLive(prev => ({ ...prev, ...(factId ? { activeFactId: factId } : {}), sourceTitle: citation, sourceLines: buildSourceLines(file) })), (err: unknown) => { const m = err instanceof Error ? err.message : String(err); setLive(prev => ({ ...prev, ...(factId ? { activeFactId: factId } : {}), sourceTitle: citation, sourceLines: [{ text: /404|not found|enoent/i.test(m) ? tr(`未找到引用的原文文件：${citation}`, `Referenced source file not found: ${citation}`, lang) : m }] })) }) }
+    const loadSource = (citation: string, factId?: string): void => { const reqId = ++sourceReqRef.current; void store.readSource(citation, target.dir).then(file => { if (sourceReqRef.current === reqId) setLive(prev => ({ ...prev, ...(factId ? { activeFactId: factId } : {}), sourceTitle: citation, sourceLines: buildSourceLines(file) })) }, (err: unknown) => { if (sourceReqRef.current !== reqId) return; const m = err instanceof Error ? err.message : String(err); setLive(prev => ({ ...prev, ...(factId ? { activeFactId: factId } : {}), sourceTitle: citation, sourceLines: [{ text: /404|not found|enoent/i.test(m) ? tr(`未找到引用的原文文件：${citation}`, `Referenced source file not found: ${citation}`, lang) : m }] })) }) }
     const view = buildReaderViewProps(live, { onSelectFact: (factId, citation) => { setLive(prev => ({ ...prev, activeFactId: factId })); if (citation !== undefined) loadSource(citation, factId) }, onOpenCitation: citation => loadSource(citation), onClose: () => tab.actions.close() })
     return ce(SourceLinkedReader, { reader: view, wide: sidebar.fullscreen })
   }

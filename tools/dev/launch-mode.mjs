@@ -57,3 +57,22 @@ function normaliseSha(value) {
   const match = /[0-9a-f]{40}/u.exec(value)
   return match?.[0]
 }
+
+/**
+ * BUG-205: subcommands like `dsh plugin ...` parse their own flags and reject `--patch`.
+ * @param {readonly string[]} forwardedArgs
+ * @returns {boolean}
+ */
+export function isPluginSubcommand(forwardedArgs) {
+  for (let i = 0; i < forwardedArgs.length; i++) {
+    const token = forwardedArgs[i]
+    if (token === '--') return forwardedArgs[i + 1] === 'plugin'
+    if (token === '--profile' || token === '--patch' || token === '--from-default-profile' || token === '--cwd') {
+      i++
+      continue
+    }
+    if (token.startsWith('-')) continue
+    return token === 'plugin'
+  }
+  return false
+}

@@ -232,16 +232,21 @@ export function parseAndApplyConsolidation(input: ApplyConsolidationInput): Cons
       // Function replacement: a `$&`/`$1` inside the new text must stay literal (BUG-167).
       candidate = working.replace(targetText, () => text)
     } else {
-      if (!working.includes(targetText)) {
+      // Delete ONLY the addressed line (BUG-167 + BUG-194): match exact trimmed line or exact
+      // bullet body without prefix — NEVER `!line.includes(targetText)`, which wiped siblings.
+      const normalizedTarget = targetText.trim().replace(/^[-*•]\s+/u, '')
+      const isTargetLine = (line: string): boolean => {
+        const trimmed = line.trim()
+        return trimmed === targetText.trim() || trimmed.replace(/^[-*•]\s+/u, '') === normalizedTarget
+      }
+      const lines = working.split(/\r?\n/)
+      if (!lines.some(isTargetLine)) {
         skippedCount += 1
         degraded = true
         continue
       }
-      // Delete exactly the addressed line; substring matching wiped every line that merely
-      // mentioned the phrase (BUG-167).
-      candidate = working
-        .split(/\r?\n/)
-        .filter(line => line.trim() !== targetText.trim() && !line.includes(targetText))
+      candidate = lines
+        .filter(line => !isTargetLine(line))
         .join('\n')
     }
 

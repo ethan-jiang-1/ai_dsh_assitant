@@ -20,9 +20,11 @@ import {
   checkRelativeLinks,
   assessSeatVerification,
   checkSequenceContinuity,
+  checkSourceFreshness,
   crossCheckDeclaredNumbers,
   documentPrintsNumber,
   citationsFromRecord,
+  snapshotSourceFiles,
 } from 'cabinet-core'
 
 const dirs: string[] = []
@@ -281,6 +283,36 @@ describe('BUG-134/136/140/141: arithmetic, numbers, memo and links admit legal i
     expect(documentPrintsNumber('金额 1,2345 元', 1234)).toBe(false)
   })
 
+  it('BUG-189: rejects 0亿/0万 rounding bypasses, negative/date false positives, and matches grouped 万/亿', () => {
+    // 1. Non-zero values < 50 must NEVER round to `0 亿` or `0 万` and pass against `0 亿` text
+    const zeroYiMemo = '# Q3 财务简报\n\n- 外部新增融资：0 亿\n- 本期费用：0 万\n'
+    const forged = assessSeatVerification({
+      documentText: zeroYiMemo,
+      declared: [
+        { label: '虚构营收', value: 42, kind: 'figure' },
+        { label: '虚构毛利率', value: 37.5, kind: 'figure' },
+        { label: '虚构单价', value: 0.001, kind: 'figure' },
+      ],
+    })
+    expect(forged.trust).toBe('seat-declared')
+    expect(forged.mismatches.map(m => m.label)).toEqual(['虚构营收', '虚构毛利率', '虚构单价'])
+    // Actual zero legitimately matches `0 亿` / `0 万`
+    expect(documentPrintsNumber(zeroYiMemo, 0)).toBe(true)
+
+    // 2. Positive numbers must not match negative numbers, dates, or multi-dot version strings
+    expect(documentPrintsNumber('- 净利润：-500 万元\n- 日期：2026-12-03', 500)).toBe(false)
+    expect(documentPrintsNumber('- 日期：2026-12-03', 12)).toBe(false)
+    expect(documentPrintsNumber('version 12.500.1', 12.5)).toBe(false)
+    expect(documentPrintsNumber('version 12.0.1', 12)).toBe(false)
+    // Complementary positive cases: negative declared matches `-500`, sentence-final `12.5.` still matches
+    expect(documentPrintsNumber('- 净利润：-500 万元', -500)).toBe(true)
+    expect(documentPrintsNumber('Revenue is 12.5.', 12.5)).toBe(true)
+
+    // 3. Thousands-grouped 万/亿 variants match cleanly
+    expect(documentPrintsNumber('总营收 1,500 万，资产 1,200 亿', 15_000_000)).toBe(true)
+    expect(documentPrintsNumber('总营收 1,500 万，资产 1,200 亿', 120_000_000_000)).toBe(true)
+  })
+
   it('reads a section whose body starts with a deeper subheading, ignores the H1 alias and fenced examples', () => {
     const memo = [
       '# 决策备忘：备选方案',
@@ -330,5 +362,36 @@ describe('BUG-134/136/140/141: arithmetic, numbers, memo and links admit legal i
     ].join('\n')
     const result = checkRelativeLinks(markdown, root)
     expect(result.problems).toEqual([{ line: 3, label: '越界', target: '../../etc/passwd', reason: 'missing' }])
+  })
+
+  it('BUG-192: checkRelativeLinks, snapshotSourceFiles, and checkSourceFreshness block symlink escapes and directories', () => {
+    const base = mkdtempSync(join(tmpdir(), 'bug192-'))
+    dirs.push(base)
+    const ws = join(base, 'ws')
+    const outside = join(base, 'outside')
+    mkdirSync(ws, { recursive: true })
+    mkdirSync(outside, { recursive: true })
+    writeFileSync(join(outside, 'secret.md'), 'SECRET_V1', 'utf8')
+    mkdirSync(join(ws, '02-subdir'), { recursive: true })
+    symlinkSync(join(outside, 'secret.md'), join(ws, '01-escape.md'))
+    symlinkSync(outside, join(ws, '03-symdir'))
+
+    const linkResult = checkRelativeLinks(
+      '- [01-外泄](01-escape.md)\n- [02-目录](02-subdir)\n- [03-目录穿透](03-symdir/../outside/secret.md)\n',
+      ws,
+    )
+    expect(linkResult.problems).toEqual([
+      { line: 1, label: '01-外泄', target: '01-escape.md', reason: 'missing' },
+      { line: 2, label: '02-目录', target: '02-subdir', reason: 'missing' },
+      { line: 3, label: '03-目录穿透', target: '03-symdir/../outside/secret.md', reason: 'missing' },
+    ])
+
+    expect(snapshotSourceFiles(ws, ['01-escape.md', '03-symdir/../outside/secret.md'])).toEqual([])
+
+    const freshness = checkSourceFreshness(ws, [
+      { path: '01-escape.md', mtimeMs: 1, sha256: 'deadbeef' },
+    ])
+    expect(freshness.staleCount).toBe(1)
+    expect(freshness.entries[0]?.status).toBe('missing')
   })
 })

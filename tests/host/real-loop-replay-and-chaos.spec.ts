@@ -1,7 +1,7 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { startMockLlmServer, type MockLlmBehavior, type MockLlmServer } from '@deepseek-ai/dsh-llm-mock-server'
 import { loadMemoryProposals, saveRoutines } from 'cabinet-core'
 import {
@@ -369,5 +369,114 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
       type: 'turn/end',
       data: { reason: { kind: 'error' } },
     })
+  })
+
+  it('BUG-191/193/194: verify_deliverable blocks missing-README dirs & totals-only, remember_preference is idempotent, and untrusted delete stays quarantined', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+
+    const primarySeat = harness.host.getManifest().seats.find(s => s.primary)!
+    const primaryAgent = harness.ctx.agents.get(primarySeat.currentSessionId as never)!
+
+    // BUG-191 (a): directory without README.md returns structured failure instead of throwing EISDIR
+    const noReadmeDir = join(harness.deskDir, 'deliverables', 'no-readme')
+    mkdirSync(noReadmeDir, { recursive: true })
+    const reportPath = join(noReadmeDir, '01-report.md')
+    writeFileSync(reportPath, '# 报告\n\n- 数据：100\n', 'utf8')
+    const dirVerify = await harness.ctx.tools.execute({
+      callId: ToolCallId('bug191-dir'),
+      name: 'verify_deliverable',
+      arguments: { file_path: noReadmeDir },
+      agent: primaryAgent,
+      signal: new AbortController().signal,
+    })
+    expect(dirVerify.isError).toBe(false)
+    expect((dirVerify.value as { ok: boolean }).ok).toBe(false)
+    expect(JSON.stringify(dirVerify.value)).toContain('README.md')
+
+    // BUG-191 (b): totals-only call with invalid script / missing body number must FAIL, never VERIFIED OK
+    const totalsVerify = await harness.ctx.tools.execute({
+      callId: ToolCallId('bug191-totals'),
+      name: 'verify_deliverable',
+      arguments: {
+        file_path: reportPath,
+        totals: [{ label: '假总计', over: ['不存在'], value: 999999, script: '无效散文' }],
+      },
+      agent: primaryAgent,
+      signal: new AbortController().signal,
+    })
+    expect((totalsVerify.value as { ok: boolean }).ok).toBe(false)
+
+    // BUG-193: repeated identical remember_preference with provenance must NOT false-conflict
+    const firstPref = await harness.ctx.tools.execute({
+      callId: ToolCallId('bug193-pref-1'),
+      name: 'remember_preference',
+      arguments: { bullet: '**回报风格**：先给结论', sourceQuote: '汇报先给结论' },
+      agent: primaryAgent,
+      signal: new AbortController().signal,
+    })
+    expect((firstPref.value as { status: string }).status).toBe('applied')
+    const secondPref = await harness.ctx.tools.execute({
+      callId: ToolCallId('bug193-pref-2'),
+      name: 'remember_preference',
+      arguments: { bullet: '**回报风格**：先给结论', sourceQuote: '汇报先给结论' },
+      agent: primaryAgent,
+      signal: new AbortController().signal,
+    })
+    expect((secondPref.value as { status: string }).status).toBe('applied')
+
+    // BUG-194: untrusted consolidation delete & advisor-private draft must NOT become shared/MEMORY.md add proposals
+    const extSeat = harness.host.getManifest().seats.find(s => s.preset === 'cabinet-external')!
+    const extAgent = await harness.createAgent({
+      sessionId: 'bug194-ext-consolidate',
+      cwd: harness.deskDir,
+      presetId: extSeat.preset,
+      seatId: extSeat.id,
+    })
+    harness.host.bindSeatSession(extSeat.id, String(extAgent.id), harness.deskDir)
+    harness.host.taint.markUntrusted(String(extAgent.id), 'web_fetch')
+    const replay = harness.installReplay({
+      entries: [
+        { kind: 'chunks', chunks: textStreamChunks('外部网页摘要') },
+      ],
+    })
+    try {
+      extAgent.followup(createUserMessage({
+        content: [{ type: 'text', text: '总结外部结果' }],
+        source: { kind: 'user' },
+      }))
+      await extAgent.whenIdle()
+      replay.assertConsumed()
+    } finally {
+      replay.dispose()
+    }
+    const reflectionReplay = harness.installReplay({
+      entries: [
+        {
+          kind: 'chunks',
+          chunks: textStreamChunks(JSON.stringify({
+            operations: [
+              { op: 'delete', targetText: '**回报风格**：先给结论', importance: 3 },
+              { op: 'append', text: '仅专席内部关注的观察项', importance: 2 },
+            ],
+          })),
+        },
+      ],
+    })
+    try {
+      const brain = harness.ctx.get('cabinetBrain' as never) as unknown as { consolidateSessionNow?: (a: typeof extAgent) => Promise<void> }
+      await brain.consolidateSessionNow!(extAgent)
+      reflectionReplay.assertConsumed()
+      const proposals = loadMemoryProposals(harness.dataDir)
+      expect(proposals.kind).toBe('ok')
+      if (proposals.kind === 'ok') {
+        expect(proposals.value.filter(p => p.status === 'pending' || p.origin === 'reflection')).toEqual([])
+      }
+      const draftsPath = join(harness.dataDir, 'advisors', extSeat.id, 'pending-drafts.md')
+      expect(existsSync(draftsPath)).toBe(true)
+      expect(readFileSync(draftsPath, 'utf8')).toContain('(delete,')
+    } finally {
+      reflectionReplay.dispose()
+    }
   })
 })

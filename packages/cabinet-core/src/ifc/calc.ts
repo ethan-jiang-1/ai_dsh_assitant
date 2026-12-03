@@ -2,12 +2,14 @@
  * Zero-network deterministic local arithmetic & tabular calculation sandbox (`cabinet_calc`)
  * for `cabinet-sealed` advisors (P0-1).
  *
- * Hard containment (BUG-137). User code runs in a **fresh `node:vm` realm per call** that holds
- * no reference to any host-realm object:
+ * Hard containment (BUG-137 + BUG-176). User code runs in a **fresh `node:vm` realm inside a
+ * disposable `node:worker_threads` Worker per call** that holds no reference to any host-realm
+ * object and isolates the VM's Promise rejection checkpoint from the host process:
  *
- * 1. The read helpers (`readText` / `readCsv`) are defined *inside* the realm and reach the host
- *    only through a closure over a private bridge. The bridge accepts and returns strings only
- *    (a JSON envelope), so no host function, constructor, prototype, or error object ever
+ * 1. The read helpers (`readText` / `readCsv`) are defined *inside* the realm and reach the
+ *    Worker bridge only through a closure over a private `hostBridge(kind, arg)` function, which
+ *    proxies string-only JSON envelopes back to the host over a synchronous `Atomics` +
+ *    `MessageChannel` bridge. No host function, constructor, prototype, or error object ever
  *    crosses into the realm. Injected helpers are frozen. `readCsv` therefore parses RFC 4180 CSV
  *    in-realm from the raw text (BUG-165) instead of asking the host for parsed rows.
  * 2. The realm's own intrinsics are hardened before user code runs: every reachable `constructor`
@@ -21,12 +23,18 @@
  *    rejection reason is a host-realm `TypeError` (handing user code a host `constructor` chain),
  *    and `node:vm` cannot intercept it without `--experimental-vm-modules`. The `import` keyword
  *    cannot be escaped or spelled through an identifier, so the raw-token refusal below is sound.
+ * 5. Unhandled Promise rejections (BUG-176) are contained inside the disposable Worker thread:
+ *    Node emits `unhandledRejection` at the event-loop tick checkpoint after `vm.runInContext`
+ *    returns, which would trigger DSH's `installFailLoud` `exit(1)` if run on the host thread.
+ *    Running the VM inside a per-call Worker and draining `setImmediate` with a Worker-local
+ *    `unhandledRejection` listener downgrades any unhandled rejection to `ok: false` before the
+ *    Worker is terminated — the host `process` never sees it.
  *
  * @module cabinet-core/ifc/calc
  */
 import { readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import vm from 'node:vm'
+import { MessageChannel, receiveMessageOnPort, Worker } from 'node:worker_threads'
 import { isInsideDir, resolveCanonicalSync } from './paths.ts'
 
 export interface OfflineCalcResult {
@@ -39,16 +47,23 @@ export interface OfflineCalcResult {
 const MAX_READ_BYTES = 2 * 1024 * 1024
 const MAX_RESULT_BYTES = 4 * 1024 * 1024
 const MAX_ERROR_CHARS = 500
+const WORKER_OVERHEAD_MS = 5_000
+const BRIDGE_STATE_IDLE = 0
+const BRIDGE_STATE_READ_REQ = 1
+const BRIDGE_STATE_DONE = 2
+const WORKER_WAIT_IDLE = 0
+const WORKER_WAIT_READY = 1
 
 /**
- * Refuse dynamic `import(...)` in the calculation body (BUG-137). `node:vm` evaluates the
- * rejection of an un-intercepted dynamic import in the *host* realm, so a caught rejection would
- * hand user code `hostTypeError.constructor.constructor` — a full escape. Keywords cannot contain
- * unicode escapes and `import` cannot be an identifier, so any live dynamic import expression
- * contains this token sequence (comments may sit between the keyword and the parenthesis).
- * Over-matching text inside a string/comment is acceptable for a calculator: it fails safe.
+ * Refuse dynamic `import(...)` in the calculation body (BUG-137 + BUG-177). `node:vm` evaluates
+ * the rejection of an un-intercepted dynamic import in the *Worker/host* realm, so a caught
+ * rejection would hand user code `TypeError.constructor.constructor` — a full escape. Keywords
+ * cannot contain unicode escapes in ECMAScript and `import` is never a valid free identifier in
+ * Script mode, while `\r` / `\u2028` / `\u2029` and Annex B HTML comments (`<!--` / `-->`) can
+ * separate `import` from `(`. Refusing any `\bimport\b` token is immune to comment/string tricks
+ * and fails safe.
  */
-const DYNAMIC_IMPORT_PATTERN = /\bimport\b(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))*\(/
+const DYNAMIC_IMPORT_PATTERN = /\bimport\b/u
 
 /**
  * Bootstrap evaluated inside the fresh realm. It builds the helper bridge and the runner,
@@ -315,15 +330,175 @@ function describeError(error: unknown): string {
   return 'calculation failed'
 }
 
-interface CalcRealm {
-  readonly never: Promise<never>
-  readonly installRunner: (userFunction: (...args: never[]) => unknown) => void
+/**
+ * Self-contained Worker entry evaluated via `new Worker(..., { eval: true })` so it works
+ * identically across TypeScript source (`tsx`/Vitest), bare Node ESM, and `tsdown` bundles.
+ * Runs the hardened `node:vm` realm inside the Worker and drains its `unhandledRejection`
+ * checkpoint via `setImmediate` before signalling completion back to the host.
+ */
+const CALC_WORKER_SOURCE = `'use strict';
+const vm = require('node:vm');
+const { receiveMessageOnPort, workerData } = require('node:worker_threads');
+
+const {
+  code,
+  timeoutMs,
+  maxErrorChars,
+  maxResultBytes,
+  bootstrapSource,
+  port,
+  ctrlBuffer,
+} = workerData;
+
+const ctrl = new Int32Array(ctrlBuffer);
+const startTime = Date.now();
+
+function safeDescribeReason(reason) {
+  if (typeof reason === 'string') return reason.slice(0, maxErrorChars);
+  if (
+    typeof reason === 'number'
+    || typeof reason === 'boolean'
+    || typeof reason === 'bigint'
+    || reason === undefined
+    || reason === null
+  ) {
+    return String(reason).slice(0, maxErrorChars);
+  }
+  if (typeof reason === 'symbol') return 'Symbol';
+  if (typeof reason === 'object' || typeof reason === 'function') {
+    // Only inspect own data properties so a throwing or infinite-looping getter
+    // (e.g. \`{ get message() { while (true) {} } }\`) cannot run outside the VM timeout.
+    try {
+      const msgDesc = Object.getOwnPropertyDescriptor(reason, 'message');
+      if (msgDesc && 'value' in msgDesc && typeof msgDesc.value === 'string') {
+        return msgDesc.value.slice(0, maxErrorChars);
+      }
+      const nameDesc = Object.getOwnPropertyDescriptor(reason, 'name');
+      if (nameDesc && 'value' in nameDesc && typeof nameDesc.value === 'string') {
+        return nameDesc.value.slice(0, maxErrorChars);
+      }
+    } catch {}
+    return 'non-printable rejection reason';
+  }
+  return 'calculation failed';
+}
+
+let finished = false;
+function finish(outcome) {
+  if (finished) return;
+  finished = true;
+  try {
+    port.postMessage(outcome);
+  } catch {
+    try {
+      port.postMessage({ ok: false, error: 'calculation result could not be transferred' });
+    } catch {}
+  }
+  Atomics.store(ctrl, 0, ${BRIDGE_STATE_DONE});
+  Atomics.notify(ctrl, 0);
+  try { port.close(); } catch {}
+}
+
+let hasUnhandledRejection = false;
+let firstUnhandledRejection = '';
+process.on('unhandledRejection', (reason) => {
+  if (!hasUnhandledRejection) {
+    hasUnhandledRejection = true;
+    firstUnhandledRejection = safeDescribeReason(reason);
+  }
+});
+process.on('uncaughtException', (error) => {
+  finish({ ok: false, error: safeDescribeReason(error) });
+});
+
+function hostBridge(kind, arg) {
+  if (typeof kind !== 'string' || typeof arg !== 'string') {
+    return JSON.stringify({ ok: false, error: 'invalid calculation bridge request' });
+  }
+  const remaining = Math.max(timeoutMs - (Date.now() - startTime), 50);
+  Atomics.store(ctrl, 1, ${WORKER_WAIT_IDLE});
+  port.postMessage({ kind, arg });
+  Atomics.store(ctrl, 0, ${BRIDGE_STATE_READ_REQ});
+  Atomics.notify(ctrl, 0);
+  const waitRes = Atomics.wait(ctrl, 1, ${WORKER_WAIT_IDLE}, remaining + ${WORKER_OVERHEAD_MS});
+  if (waitRes === 'timed-out' && Atomics.load(ctrl, 1) === ${WORKER_WAIT_IDLE}) {
+    return JSON.stringify({ ok: false, error: 'calculation bridge timed out' });
+  }
+  const msg = receiveMessageOnPort(port);
+  if (!msg || typeof msg.message !== 'string') {
+    return JSON.stringify({ ok: false, error: 'calculation bridge failed' });
+  }
+  return msg.message;
+}
+
+let outcome;
+try {
+  const context = vm.createContext(Object.create(null), {
+    codeGeneration: { strings: false, wasm: false },
+    microtaskMode: 'afterEvaluate',
+  });
+  const installer = new vm.Script(bootstrapSource, { filename: 'cabinet-calc.bootstrap.js' })
+    .runInContext(context, { timeout: timeoutMs });
+  const realm = installer(hostBridge);
+  const userFunction = vm.compileFunction('"use strict";\\n' + code, [], {
+    parsingContext: context,
+    filename: 'cabinet-calc.vm.js',
+    importModuleDynamically: () => realm.never,
+  });
+  realm.installRunner(userFunction);
+  const raw = new vm.Script('"use strict"; __runCalc()', { filename: 'cabinet-calc.runner.js' })
+    .runInContext(context, { timeout: timeoutMs });
+
+  if (typeof raw !== 'string') {
+    outcome = { ok: false, error: 'calculation produced no readable result' };
+  } else if (Buffer.byteLength(raw, 'utf8') > maxResultBytes) {
+    outcome = { ok: false, error: 'calculation result exceeds the serialized result limit' };
+  } else {
+    outcome = { ok: true, raw };
+  }
+} catch (error) {
+  outcome = { ok: false, error: safeDescribeReason(error) };
+}
+
+// Wait one event-loop checkpoint so Node processes all pending unhandledRejection events
+// inside this Worker before we report back and terminate the Worker.
+setImmediate(() => {
+  if (hasUnhandledRejection) {
+    if (outcome && outcome.ok === true) {
+      try {
+        const parsed = JSON.parse(outcome.raw);
+        if (parsed && parsed.ok === false && typeof parsed.error === 'string') {
+          finish({ ok: false, error: parsed.error });
+          return;
+        }
+      } catch {}
+    }
+    if (outcome && outcome.ok === false) {
+      finish(outcome);
+      return;
+    }
+    const detail = firstUnhandledRejection || 'rejected';
+    finish({
+      ok: false,
+      error: ('unhandled promise rejection: ' + detail).slice(0, maxErrorChars),
+    });
+    return;
+  }
+  finish(outcome);
+});
+`
+
+interface WorkerOutcome {
+  readonly ok: boolean
+  readonly raw?: string
+  readonly error?: string
 }
 
 /**
  * Run deterministic JS arithmetic inside a freshly created, hardened, zero-network `node:vm`
- * realm. All file reads are fenced via `resolveCanonicalSync` against `allowedReadRoots` and
- * reject credential paths. The public signature is unchanged (BUG-137).
+ * realm isolated in a disposable `node:worker_threads` Worker. All file reads are fenced via
+ * `resolveCanonicalSync` against `allowedReadRoots` and reject credential paths. The public
+ * synchronous signature is unchanged (BUG-137, BUG-176).
  */
 export function runOfflineCalc(
   code: string,
@@ -375,10 +550,8 @@ export function runOfflineCalc(
     return content
   }
 
-  // The only host value that ever enters the realm: a function taking/returning plain strings.
-  // It must never throw (a host error would hand user code a host-realm prototype chain) and must
-  // never return an object. CSV parsing is NOT done here: `readCsv` asks for the raw text and parses
-  // it in-realm (BUG-165), so the realm never needs a host tabular helper to be injected.
+  // The only host value that ever crosses the bridge: a string-in/string-out JSON envelope.
+  // Host errors are caught here and serialized so no host Error prototype ever leaves.
   const hostBridge = (kind: unknown, arg: unknown): string => {
     try {
       if (typeof kind !== 'string' || typeof arg !== 'string') {
@@ -391,40 +564,82 @@ export function runOfflineCalc(
     }
   }
 
+  const { port1, port2 } = new MessageChannel()
+  const ctrl = new Int32Array(new SharedArrayBuffer(8))
+  let worker: Worker | undefined
+  let workerError: string | undefined
+
   try {
-    const context = vm.createContext(Object.create(null), {
-      codeGeneration: { strings: false, wasm: false },
-      microtaskMode: 'afterEvaluate',
+    worker = new Worker(CALC_WORKER_SOURCE, {
+      eval: true,
+      execArgv: [],
+      workerData: {
+        code,
+        timeoutMs,
+        maxErrorChars: MAX_ERROR_CHARS,
+        maxResultBytes: MAX_RESULT_BYTES,
+        bootstrapSource: CALC_BOOTSTRAP,
+        port: port2,
+        ctrlBuffer: ctrl.buffer,
+      },
+      transferList: [port2],
     })
-    const installer = new vm.Script(CALC_BOOTSTRAP, { filename: 'cabinet-calc.bootstrap.js' })
-      .runInContext(context, { timeout: timeoutMs })
-    const realm = installer(hostBridge) as CalcRealm
-
-    const userFunction = vm.compileFunction(`"use strict";\n${code}`, [], {
-      parsingContext: context,
-      filename: 'cabinet-calc.vm.js',
-      importModuleDynamically: () => realm.never,
+    worker.unref()
+    port1.unref()
+    worker.on('error', (err) => {
+      workerError ??= describeError(err)
     })
-    realm.installRunner(userFunction as (...args: never[]) => unknown)
+    port1.on('messageerror', () => {
+      workerError ??= 'calculation bridge message error'
+    })
 
-    const raw: unknown = new vm.Script('"use strict"; __runCalc()', { filename: 'cabinet-calc.runner.js' })
-      .runInContext(context, { timeout: timeoutMs })
-    if (typeof raw !== 'string') {
-      return { ok: false, error: 'calculation produced no readable result', filesRead }
-    }
-    if (Buffer.byteLength(raw, 'utf8') > MAX_RESULT_BYTES) {
-      return { ok: false, error: 'calculation result exceeds the serialized result limit', filesRead }
-    }
-    const decoded = JSON.parse(raw) as { ok?: unknown; result?: unknown; error?: unknown }
-    if (decoded.ok !== true) {
-      return {
-        ok: false,
-        error: typeof decoded.error === 'string' ? decoded.error : 'calculation failed',
-        filesRead,
+    const deadline = Date.now() + timeoutMs + WORKER_OVERHEAD_MS
+    while (true) {
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) {
+        return { ok: false, error: `calculation timed out after ${timeoutMs}ms`, filesRead }
+      }
+      const waitRes = Atomics.wait(ctrl, 0, BRIDGE_STATE_IDLE, remaining)
+      const state = Atomics.load(ctrl, 0)
+      if (state === BRIDGE_STATE_READ_REQ) {
+        Atomics.store(ctrl, 0, BRIDGE_STATE_IDLE)
+        const req = receiveMessageOnPort(port1)?.message as { kind?: unknown; arg?: unknown } | undefined
+        const resp = hostBridge(req?.kind, req?.arg)
+        port1.postMessage(resp)
+        Atomics.store(ctrl, 1, WORKER_WAIT_READY)
+        Atomics.notify(ctrl, 1)
+        continue
+      }
+      if (state === BRIDGE_STATE_DONE) {
+        const outcome = receiveMessageOnPort(port1)?.message as WorkerOutcome | undefined
+        if (!outcome || outcome.ok !== true || typeof outcome.raw !== 'string') {
+          return {
+            ok: false,
+            error: outcome?.error ?? workerError ?? 'calculation failed',
+            filesRead,
+          }
+        }
+        const decoded = JSON.parse(outcome.raw) as { ok?: unknown; result?: unknown; error?: unknown }
+        if (decoded.ok !== true) {
+          return {
+            ok: false,
+            error: typeof decoded.error === 'string' ? decoded.error : 'calculation failed',
+            filesRead,
+          }
+        }
+        return { ok: true, result: decoded.result === undefined ? null : decoded.result, filesRead }
+      }
+      if (waitRes === 'timed-out') {
+        return { ok: false, error: workerError ?? `calculation timed out after ${timeoutMs}ms`, filesRead }
       }
     }
-    return { ok: true, result: decoded.result === undefined ? null : decoded.result, filesRead }
   } catch (error) {
     return { ok: false, error: describeError(error), filesRead }
+  } finally {
+    port1.close()
+    try { port2.close() } catch {}
+    if (worker) {
+      void worker.terminate().catch(() => {})
+    }
   }
 }

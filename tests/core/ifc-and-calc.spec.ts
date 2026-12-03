@@ -454,6 +454,23 @@ describe('cabinet-core Lite-IFC pure synchronous checkHardGuardSync (adversarial
     expect(imported.error).toContain('import()')
     expect(calc("return import /* comment */ ('node:fs')").ok).toBe(false)
 
+    // BUG-177: ECMAScript LineTerminator (\r, \u2028, \u2029) & V8 Annex B HTML comments (<!-- / -->)
+    // must never bypass the dynamic import guard to leak Worker-realm TypeError.constructor.constructor.
+    const importBypasses = [
+      "import // c\r('node:fs').catch(e => { throw new Error('PWNED_PID=' + e.constructor.constructor('return process.pid')()); }); return 1",
+      "import // c\u2028('node:fs').catch(e => { throw new Error('PWNED_PID=' + e.constructor.constructor('return process.pid')()); }); return 1",
+      "import // c\u2029('node:fs').catch(e => { throw new Error('PWNED_PID=' + e.constructor.constructor('return process.pid')()); }); return 1",
+      "import\n<!--x\n('node:fs').catch(e => { throw new Error('PWNED_PID=' + e.constructor.constructor('return process.pid')()); }); return 1",
+      "import\n-->x\n('node:fs').catch(e => { throw new Error('PWNED_PID=' + e.constructor.constructor('return process.pid')()); }); return 1",
+      "\"/*\"; import('node:fs').catch(e => { throw new Error('PWNED_PID=' + e.constructor.constructor('return process.pid')()); }); \"*/\"; return 1",
+    ]
+    for (const payload of importBypasses) {
+      const res = calc(payload)
+      expect(res.ok, payload).toBe(false)
+      expect(res.error, payload).toContain('import()')
+      expect(res.error, payload).not.toContain('PWNED')
+    }
+
     // Runaway calculation is still bounded by the timeout.
     const timedOut = calc('while (true) {}', 150)
     expect(timedOut.ok).toBe(false)

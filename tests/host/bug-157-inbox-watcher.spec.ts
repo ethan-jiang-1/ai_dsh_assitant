@@ -49,4 +49,33 @@ describe('BUG-157 inbox arrival identity', () => {
     expect(watcher.getAllArrivals().some(item => item.fileName === 'linked.csv')).toBe(false)
     watcher.dispose()
   })
+
+  it('BUG-186: supersedes prior new arrival when the same inbox file is updated or appended', () => {
+    const root = makeTemp()
+    const desk = join(root, 'desk')
+    mkdirSync(join(desk, 'inbox'), { recursive: true })
+    const watcher = new DeskInboxWatcher(desk, {})
+    const reportPath = join(desk, 'inbox', 'report.csv')
+    writeFileSync(reportPath, 'a,1\n')
+    watcher.scanNow()
+    const first = watcher.getNewArrivals()
+    expect(first).toHaveLength(1)
+    expect(first[0]?.sizeBytes).toBe(4)
+
+    // Update the same file with longer content -> only ONE 'new' arrival remains with updated size
+    writeFileSync(reportPath, 'a,1\nb,2\n')
+    watcher.scanNow()
+    const second = watcher.getNewArrivals()
+    expect(second).toHaveLength(1)
+    expect(second[0]?.fileName).toBe('report.csv')
+    expect(second[0]?.sizeBytes).toBe(8)
+
+    // Dismissing then updating again surfaces one fresh 'new' entry while keeping dismissed audit
+    expect(watcher.dismiss(second[0]!.id)).toBe(true)
+    writeFileSync(reportPath, 'a,1\nb,2\nc,3\n')
+    watcher.scanNow()
+    expect(watcher.getNewArrivals()).toHaveLength(1)
+    expect(watcher.getAllArrivals().filter(a => a.status === 'dismissed')).toHaveLength(1)
+    watcher.dispose()
+  })
 })

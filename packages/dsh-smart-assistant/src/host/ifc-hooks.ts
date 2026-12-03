@@ -188,15 +188,23 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       return { kind: 'deny', reason: hardDeny }
     }
 
-    // 1b. Cross-seat Lite-IFC gate on `cabinet_ask`
-    if (exec.name === 'cabinet_ask') {
-      const targetId = typeof args.to === 'string' ? args.to.trim() : ''
+    // 1b. Cross-seat Lite-IFC gate on `cabinet_ask` and `cabinet_open_matter` (BUG-179)
+    if (exec.name === 'cabinet_ask' || exec.name === 'cabinet_open_matter') {
+      const targetId = exec.name === 'cabinet_ask'
+        ? (typeof args.to === 'string' ? args.to.trim() : '')
+        : (typeof args.initialSeat === 'string' ? args.initialSeat.trim() : '')
       const brief = typeof args.brief === 'string' ? args.brief : ''
       const contextFiles = Array.isArray(args.contextFiles)
         ? args.contextFiles.filter((f): f is string => typeof f === 'string')
         : []
-      const toSeat = host.getSeatById(targetId)
-      if (toSeat !== undefined) {
+      const toSeat = targetId !== '' ? host.getSeatById(targetId) : undefined
+      // For `cabinet_open_matter`, `openMatter` ignores unknown or unconsultable `initialSeat` values;
+      // only run cross-seat transfer checks when `initialSeat` resolves to an active consultable target.
+      const shouldCheckTransfer = toSeat !== undefined && (
+        exec.name === 'cabinet_ask'
+        || (toSeat.disabled !== true && seat.canDispatch && seat.canConsult.includes(toSeat.id))
+      )
+      if (shouldCheckTransfer) {
         const taint = host.taint.effective(sid, host.parentChainOf(sid))
         const decision = evaluateCrossSeatTransfer({
           fromSeat: seat,

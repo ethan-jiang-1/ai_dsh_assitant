@@ -297,7 +297,8 @@ export function findConflictingLine(currentText: string, rawBullet: string): str
   if (!norm.ok) return undefined
   const newHeading = extractBulletHeading(norm.bullet)?.toLowerCase()
   if (newHeading === undefined) return undefined
-  const target = norm.bullet.replace(/\s+/gu, '')
+  const stripProvenance = (text: string): string => text.split(/｜\s*(?:原话|引申)/u)[0]!.replace(/\s+/gu, '')
+  const target = stripProvenance(norm.bullet)
   for (const line of currentText.split(/\r?\n/)) {
     if (!/^\s*[-*•]\s+/u.test(line)) continue
     const body = line.replace(/^\s*[-*•]\s+/u, '')
@@ -305,8 +306,7 @@ export function findConflictingLine(currentText: string, rawBullet: string): str
     if (heading !== newHeading) continue
     // Strip whichever provenance marker was appended (`原话` or `引申`) from both sides, then treat
     // ANY differing body under the same heading as a conflict: «new contains old» used to slip
-    // through and applyMemoryBullet silently overwrote the standing rule (BUG-158).
-    const stripProvenance = (text: string): string => text.split(/｜\s*(?:原话|引申)/u)[0]!.replace(/\s+/gu, '')
+    // through and applyMemoryBullet silently overwrote the standing rule (BUG-158, BUG-193).
     const comparable = stripProvenance(body)
     if (comparable !== target) return body.trim()
   }

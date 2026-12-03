@@ -316,9 +316,9 @@ export async function executeDeskRelocation(
     readonly seat: SeatSpec
     readonly oldSessionId: string | undefined
     readonly newSessionId: string
-    readonly oldSchedules: readonly ScheduleRecordInput[]
-    readonly createdNewScheduleIds: readonly string[]
-    readonly migratedScheduleCount: number
+    oldSchedules: readonly ScheduleRecordInput[]
+    readonly createdNewScheduleIds: string[]
+    migratedScheduleCount: number
   }> = []
 
   const nowMs = ports.now ? ports.now() : Date.now()
@@ -335,30 +335,29 @@ export async function executeDeskRelocation(
       const oldSessionId = seat.currentSessionId
       const created = await ports.createSession({ workspaceId: ws.id, agentPreset: seat.preset })
       const newSessionId = created.sessionId
-      await ports.renameSession({ sessionId: newSessionId, title: seat.displayName })
-      await ports.pinSession(newSessionId, seat)
-
-      let oldSchedules: readonly ScheduleRecordInput[] = []
-      const createdNewScheduleIds: string[] = []
-      let migratedScheduleCount = 0
-      if (oldSessionId !== undefined && oldSessionId !== newSessionId) {
-        oldSchedules = await ports.listSchedules(oldSessionId)
-        for (const rec of oldSchedules) {
-          const payload = toScheduleCreatePayload(rec, nowMs)
-          const createdSched = await ports.createSchedule(newSessionId, payload)
-          createdNewScheduleIds.push(createdSched.id)
-          migratedScheduleCount += 1
-        }
-      }
-
-      staged.push({
+      // BUG-183: push immediately after createSession so mid-seat failures (rename, pin, list/create schedule)
+      // still roll back this seat's newly created session and any schedules created so far.
+      const entry = {
         seat,
         oldSessionId,
         newSessionId,
-        oldSchedules,
-        createdNewScheduleIds,
-        migratedScheduleCount,
-      })
+        oldSchedules: [] as readonly ScheduleRecordInput[],
+        createdNewScheduleIds: [] as string[],
+        migratedScheduleCount: 0,
+      }
+      staged.push(entry)
+      await ports.renameSession({ sessionId: newSessionId, title: seat.displayName })
+      await ports.pinSession(newSessionId, seat)
+
+      if (oldSessionId !== undefined && oldSessionId !== newSessionId) {
+        entry.oldSchedules = await ports.listSchedules(oldSessionId)
+        for (const rec of entry.oldSchedules) {
+          const payload = toScheduleCreatePayload(rec, nowMs)
+          const createdSched = await ports.createSchedule(newSessionId, payload)
+          entry.createdNewScheduleIds.push(createdSched.id)
+          entry.migratedScheduleCount += 1
+        }
+      }
     }
   } catch (err) {
     // A half-relocated desk leaks every previously staged session and schedule (BUG-138).
@@ -374,11 +373,18 @@ export async function executeDeskRelocation(
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const base = ports.readManifest !== undefined ? ports.readManifest() : input.manifest
     // A seat rotated by another writer since staging must not be overwritten with our stale target.
+    // BUG-183: record `commitError` and break to the cleanup block instead of throwing and leaking staged sessions.
+    let concurrentConflict: string | undefined
     for (const item of staged) {
       const current = base.seats.find(seat => seat.id === item.seat.id)
       if (current !== undefined && current.currentSessionId !== item.oldSessionId) {
-        throw new Error(`executeDeskRelocation: seat "${item.seat.id}" was concurrently rotated`)
+        concurrentConflict = `executeDeskRelocation: seat "${item.seat.id}" was concurrently rotated`
+        break
       }
+    }
+    if (concurrentConflict !== undefined) {
+      commitError = new Error(concurrentConflict)
+      break
     }
     const nextSeats = base.seats.map(seat => {
       const nextSid = newSidBySeatId.get(seat.id)

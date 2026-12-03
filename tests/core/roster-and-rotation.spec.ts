@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -200,6 +200,25 @@ describe('cabinet-core roster store, safe clone & desk validation', () => {
     const legacyCtx = { dshHome, userHome }
     expect(validateDeskDir(join(dataDir, 'shared', 'confidential'), legacyCtx).ok).toBe(false)
     expect(validateDeskDir(join(dataDir, 'desk'), legacyCtx).ok).toBe(true)
+
+    // BUG-181: non-existent child directories beneath symlinks pointing into confidential/ or ~/.ssh
+    // must still resolve their existing symlinked ancestor and be hard-refused.
+    const sshDir = join(userHome, '.ssh')
+    mkdirSync(sshDir, { recursive: true })
+    const linkParent = join(root, 'links')
+    mkdirSync(linkParent, { recursive: true })
+    const symToConf = join(linkParent, 'to-conf')
+    const symToSsh = join(linkParent, 'to-ssh')
+    const symToConfSub = join(linkParent, 'to-conf-sub')
+    mkdirSync(join(dataDir, 'shared', 'confidential', 'sub'), { recursive: true })
+    symlinkSync(join(dataDir, 'shared', 'confidential'), symToConf)
+    symlinkSync(sshDir, symToSsh)
+    symlinkSync(join(dataDir, 'shared', 'confidential', 'sub'), symToConfSub)
+
+    expect(validateDeskDir(join(symToConf, 'new-desk-sub'), ctx).ok).toBe(false)
+    expect(validateDeskDir(join(symToSsh, 'new-desk-sub'), ctx).ok).toBe(false)
+    expect(validateDeskDir(`${symToConfSub}/../new-desk-sub`, ctx).ok).toBe(false)
+    expect(validateDeskDir(join(symToConf, 'new-desk-sub'), legacyCtx).ok).toBe(false)
   })
 
   it('resolves declarative primary seat (V3), falls back for V2 manifests without primary, rejects dual/non-general primary, and strips primary on clone (S1)', () => {

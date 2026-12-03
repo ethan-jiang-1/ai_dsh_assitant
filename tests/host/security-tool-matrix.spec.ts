@@ -243,6 +243,13 @@ describe('Security tool matrix (schema-driven meta-guard + control-plane + URL/d
     }
 
     const extCtx = makeCtx('cabinet-external')
+    const confSub = join(harness.host.confidentialDir, 'sub')
+    mkdirSync(confSub, { recursive: true })
+    const symConfSub = join(harness.deskDir, 'link-conf-sub')
+    symlinkSync(confSub, symConfSub)
+    const danglingToSsh = join(harness.deskDir, 'dangling-ssh')
+    symlinkSync(join(fakeUserHome, '.ssh', 'missing-sub'), danglingToSsh)
+
     const externalForbiddenReads = [
       join(harness.host.confidentialDir, 'payroll.txt'),
       join(harness.dataDir, 'advisors', otherSeat.id, 'MEMORY.md'),
@@ -251,12 +258,34 @@ describe('Security tool matrix (schema-driven meta-guard + control-plane + URL/d
       join(fakeUserHome, '.ssh', 'id_ed25519'),
       symFile,
       join(symDir, 'nonexistent-leaf.txt'),
+      // BUG-187: lexical `..` after symlink must NOT collapse back into deskDir
+      `${symConfSub}/../payroll.txt`,
+      `${danglingToSsh}/../id_ed25519`,
     ]
     for (const target of externalForbiddenReads) {
       expect(checkHardGuardSync(extCtx, 'read', { file_path: target }), `external read ${target}`).toBeDefined()
       expect(checkHardGuardSync(extCtx, 'read_document', { file_path: target }), `external read_document ${target}`).toBeDefined()
       expect(checkHardGuardSync(extCtx, 'present', { files: [{ path: target }] }), `external present ${target}`).toBeDefined()
     }
+    // BUG-187: write via `<symlink>/../new-secret.txt` is also blocked when targeting confidential/ or ~/.ssh
+    expect(checkHardGuardSync(extCtx, 'write', { file_path: `${symConfSub}/../new-secret.txt`, content: 'x' })).toBeDefined()
+    expect(checkHardGuardSync(extCtx, 'write', { file_path: `${danglingToSsh}/../id_ed25519`, content: 'x' })).toBeDefined()
+
+    // BUG-188: recursive directory search tools (`glob` / `grep`) on ancestors of forbidden roots must be refused,
+    // while searching inside `deskDir` and directly reading `shared/MEMORY.md` continue to work.
+    for (const badSearchRoot of [
+      join(harness.dataDir, 'shared'),
+      harness.dataDir,
+      harness.dshHome,
+      fakeUserHome,
+    ]) {
+      expect(checkHardGuardSync(extCtx, 'glob', { pattern: '**/*', path: badSearchRoot }), `ext glob ${badSearchRoot}`).toBeDefined()
+      expect(checkHardGuardSync(extCtx, 'grep', { pattern: 'CEO', path: badSearchRoot }), `ext grep ${badSearchRoot}`).toBeDefined()
+    }
+    expect(checkHardGuardSync(extCtx, 'glob', { pattern: '**/*', path: harness.deskDir })).toBeUndefined()
+    expect(checkHardGuardSync(extCtx, 'grep', { pattern: 'hello', path: harness.deskDir })).toBeUndefined()
+    expect(checkHardGuardSync(extCtx, 'read', { file_path: join(harness.dataDir, 'shared', 'MEMORY.md') })).toBeUndefined()
+
     expect(
       checkHardGuardSync(extCtx, 'write', { file_path: join(harness.dataDir, 'advisors', extSeat.id, 'MEMORY.md') }),
     ).toBeDefined()

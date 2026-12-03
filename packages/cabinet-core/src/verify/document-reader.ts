@@ -180,6 +180,70 @@ function decodeXmlEntities(text: string): string {
   })
 }
 
+/**
+ * Extract non-self-closing `<tag ...>body</tag>` XML elements linearly (BUG-190).
+ * Respects quoted attribute values (including `>` inside quotes) and skips self-closing `<tag .../>`
+ * elements so empty cells (`<c r="A1" t="s"/>`) or empty text runs (`<w:t/>`) never swallow
+ * sibling nodes.
+ */
+function extractXmlElements(xml: string, tagName: string): Array<{ readonly attrs: string; readonly body: string }> {
+  const out: Array<{ readonly attrs: string; readonly body: string }> = []
+  const openPrefix = `<${tagName}`
+  const closeTag = `</${tagName}>`
+  const lowerXml = xml.toLowerCase()
+  const lowerOpen = openPrefix.toLowerCase()
+  const lowerClose = closeTag.toLowerCase()
+  let cursor = 0
+
+  while (cursor < xml.length) {
+    const start = lowerXml.indexOf(lowerOpen, cursor)
+    if (start === -1) break
+    const afterNameIdx = start + openPrefix.length
+    const boundary = xml[afterNameIdx]
+    if (boundary !== '>' && boundary !== '/' && boundary !== undefined && !/\s/.test(boundary)) {
+      cursor = afterNameIdx
+      continue
+    }
+
+    let pos = afterNameIdx
+    let quote: string | undefined
+    let openEnd = -1
+    while (pos < xml.length) {
+      const ch = xml[pos]!
+      if (quote !== undefined) {
+        if (ch === quote) quote = undefined
+      } else if (ch === '"' || ch === "'") {
+        quote = ch
+      } else if (ch === '>') {
+        openEnd = pos
+        break
+      }
+      pos += 1
+    }
+    if (openEnd === -1) break
+
+    let lastBeforeGt = openEnd - 1
+    while (lastBeforeGt >= afterNameIdx && /\s/.test(xml[lastBeforeGt]!)) {
+      lastBeforeGt -= 1
+    }
+    if (xml[lastBeforeGt] === '/') {
+      cursor = openEnd + 1
+      continue
+    }
+
+    const attrs = xml.slice(afterNameIdx, openEnd)
+    const closeStart = lowerXml.indexOf(lowerClose, openEnd + 1)
+    if (closeStart === -1) {
+      cursor = openEnd + 1
+      continue
+    }
+    out.push({ attrs, body: xml.slice(openEnd + 1, closeStart) })
+    cursor = closeStart + closeTag.length
+  }
+
+  return out
+}
+
 function extractDocxLines(buf: Buffer, budget: InflateBudget): string[] {
   const doc = readZipEntries(buf, name => name === 'word/document.xml', budget)
     .find(e => e.name === 'word/document.xml')
@@ -188,7 +252,7 @@ function extractDocxLines(buf: Buffer, budget: InflateBudget): string[] {
   const paragraphs = xml.split(/<\/w:p>/i)
   const lines: string[] = []
   for (const para of paragraphs) {
-    const runs = [...para.matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/gi)].map(m => decodeXmlEntities(m[1] ?? ''))
+    const runs = extractXmlElements(para, 'w:t').map(el => decodeXmlEntities(el.body))
     const line = runs.join('').trim()
     if (line !== '') lines.push(line)
   }
@@ -204,8 +268,8 @@ function extractPptxLines(buf: Buffer, budget: InflateBudget): string[] {
     const xml = slide.data.toString('utf8')
     const paras = xml.split(/<\/a:p>/i)
     for (const p of paras) {
-      const text = [...p.matchAll(/<a:t\b[^>]*>([\s\S]*?)<\/a:t>/gi)]
-        .map(m => decodeXmlEntities(m[1] ?? ''))
+      const text = extractXmlElements(p, 'a:t')
+        .map(el => decodeXmlEntities(el.body))
         .join('')
         .trim()
       if (text !== '') lines.push(text)
@@ -221,8 +285,8 @@ function extractXlsxLines(buf: Buffer, budget: InflateBudget): string[] {
     budget,
   )
   const sharedStringsXml = entries.find(e => e.name === 'xl/sharedStrings.xml')?.data.toString('utf8') ?? ''
-  const sharedStrings = [...sharedStringsXml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/gi)].map(m =>
-    [...(m[1] ?? '').matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/gi)].map(t => decodeXmlEntities(t[1] ?? '')).join(''),
+  const sharedStrings = extractXmlElements(sharedStringsXml, 'si').map(si =>
+    extractXmlElements(si.body, 't').map(t => decodeXmlEntities(t.body)).join(''),
   )
   const sheets = entries
     .filter(e => /^xl\/worksheets\/sheet\d+\.xml$/i.test(e.name))
@@ -231,19 +295,19 @@ function extractXlsxLines(buf: Buffer, budget: InflateBudget): string[] {
   sheets.forEach((sheet, idx) => {
     lines.push(`[Sheet ${idx + 1}]`)
     const xml = sheet.data.toString('utf8')
-    for (const rowMatch of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/gi)) {
+    for (const row of extractXmlElements(xml, 'row')) {
       const cells: string[] = []
-      for (const cellMatch of (rowMatch[1] ?? '').matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>/gi)) {
-        const attrs = cellMatch[1] ?? ''
-        const body = cellMatch[2] ?? ''
-        const isShared = /\bt="s"/.test(attrs)
-        const vMatch = /<v>([\s\S]*?)<\/v>/i.exec(body)
-        const inlineMatch = /<t\b[^>]*>([\s\S]*?)<\/t>/i.exec(body)
-        if (vMatch !== null) {
-          const raw = (vMatch[1] ?? '').trim()
+      for (const cell of extractXmlElements(row.body, 'c')) {
+        const attrs = cell.attrs
+        const body = cell.body
+        const isShared = /\bt=(?:"s"|'s')/.test(attrs)
+        const vMatch = extractXmlElements(body, 'v')[0]
+        const inlineMatch = extractXmlElements(body, 't')[0]
+        if (vMatch !== undefined) {
+          const raw = vMatch.body.trim()
           cells.push(isShared ? (sharedStrings[Number(raw)] ?? raw) : raw)
-        } else if (inlineMatch !== null) {
-          cells.push(decodeXmlEntities(inlineMatch[1] ?? ''))
+        } else if (inlineMatch !== undefined) {
+          cells.push(decodeXmlEntities(inlineMatch.body))
         }
       }
       if (cells.length > 0) lines.push(cells.join('\t'))

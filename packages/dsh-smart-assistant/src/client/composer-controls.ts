@@ -17,21 +17,26 @@ type NativeModelDirectory = {
 let modelDirectories: { readonly directoryFor: (sid: string) => NativeModelDirectory } | undefined
 
 /** Move the native effort to the tier the toggle claims; `high` mirrors what the row actually shows. */
-async function syncDepthToNative(sid: string, deep: boolean): Promise<{ readonly ok: boolean; readonly high?: boolean }> {
-  // No vendor selection service (headless/harness): the intent is the only mechanism and there is
-  // no native row to contradict — success, not a failed sync.
+export async function syncDepthToNative(sid: string, deep: boolean): Promise<{ readonly ok: boolean; readonly high?: boolean }> {
   if (modelDirectories === undefined) return { ok: true }
   try {
     const directory = modelDirectories.directoryFor(sid), snapshot = directory.store.getSnapshot(), current = snapshot.current
     if (current === null) return { ok: false }
-    const high = current.reasoningEffort === 'high'
-    const efforts = snapshot.groups.flatMap(group => group.models).find(item => item.id === current.model)?.reasoning?.efforts ?? []
-    const target = deep ? efforts.find(level => level.id === 'high') ?? efforts[efforts.length - 1] : efforts.find(level => level.id === 'low') ?? efforts[0]
+    const high = current.reasoningEffort === 'high', efforts = snapshot.groups.flatMap(g => g.models).find(m => m.id === current.model)?.reasoning?.efforts ?? []
+    const target = deep ? (efforts.find(e => e.id === 'high') ?? (efforts.length > 1 && efforts.at(-1)?.id !== 'low' ? efforts.at(-1) : undefined)) : (efforts.find(e => e.id === 'low') ?? (efforts.length > 1 && efforts[0]?.id !== 'high' ? efforts[0] : undefined))
     if (target === undefined) return { ok: false, high }
     if (target.id === current.reasoningEffort) return { ok: true, high }
     const result = await directory.select({ provider: current.provider, model: current.model, reasoningEffort: target.id })
     return { ok: result?.ok !== false, high }
   } catch { return { ok: false } }
+}
+export function applyTurnIntentWithSync(store: CabinetClientStore, sid: string, patch: { readonly depthMode?: 'quick' | 'deep'; readonly delegateSeatId?: string | null }, lang: 'zh' | 'en'): Promise<void> {
+  const synced = patch.depthMode === undefined ? Promise.resolve({ ok: true, high: undefined }) : syncDepthToNative(sid, patch.depthMode === 'deep')
+  return Promise.all([store.setTurnIntent(sid, patch), synced]).then(([, sync]) => {
+    if (sync.ok) return
+    void store.setTurnIntent(sid, { depthMode: sync.high === true ? 'deep' : 'quick' }).catch(() => {})
+    showCabinetToast(tr('原生档位当前不可切换，本轮已跟随右侧显示。', 'Native effort cannot change right now; this turn follows the control on the right.', lang), { tone: 'warning', holdMs: 4200 })
+  }, (err: unknown) => { showCabinetToast(fmtErr(err, lang), { tone: 'warning', holdMs: 4200 }) })
 }
 export function createComposerControls(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> | null {
   return function CabinetComposerControls({ sessionId }) {
@@ -44,14 +49,7 @@ export function createComposerControls(ctx: ClientContext, store: CabinetClientS
     const consultable = primary.canDispatch ? state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary.id && primary.canConsult.includes(s.id)) : []
     const activeSeat = consultable.find(s => s.id === intent.delegateSeatId)
     const update = (patch: { readonly depthMode?: 'quick' | 'deep'; readonly delegateSeatId?: string | null }): void => {
-      if (busy) return; setBusy(true)
-      const synced = patch.depthMode === undefined ? Promise.resolve({ ok: true, high: undefined }) : syncDepthToNative(activeSid, patch.depthMode === 'deep')
-      void Promise.all([store.setTurnIntent(activeSid, patch), synced]).then(([, sync]) => {
-        if (sync.ok) return
-        // BUG-129: a native tier that cannot move would leave two contradictory depth signals.
-        void store.setTurnIntent(activeSid, { depthMode: sync.high === true ? 'deep' : 'quick' }).catch(() => {})
-        showCabinetToast(tr('原生档位当前不可切换，本轮已跟随右侧显示。', 'Native effort cannot change right now; this turn follows the control on the right.', lang), { tone: 'warning', holdMs: 4200 })
-      }).catch(() => {}).finally(() => setBusy(false))
+      if (busy) return; setBusy(true); void applyTurnIntentWithSync(store, activeSid, patch, lang).finally(() => setBusy(false))
     }
     const menuItems = [{ id: '__auto__', label: tr('幕僚：自动路由', 'Team: Auto', lang) }, ...consultable.map(s => ({ id: s.id, label: `${s.displayName} [${tierCode(s.preset, lang)}]` }))]
 
@@ -75,8 +73,12 @@ export function createComposerControls(ctx: ClientContext, store: CabinetClientS
 export function registerComposerControls(ctx: ClientContext, store: CabinetClientStore): void {
   const slots = ctx.slots; if (slots === undefined) return
   if (typeof ctx.inject === 'function') ctx.inject(['modelDirectories'], scope => {
-    const service = (typeof scope.get === 'function' ? scope.get('modelDirectories') : undefined) as { readonly directoryFor?: (sid: string) => NativeModelDirectory } | undefined
-    if (service !== undefined && typeof service.directoryFor === 'function') modelDirectories = service as { readonly directoryFor: (sid: string) => NativeModelDirectory }
+    const svc = (typeof scope.get === 'function' ? scope.get('modelDirectories') : undefined) as { readonly directoryFor?: (sid: string) => NativeModelDirectory } | undefined
+    if (svc !== undefined && typeof svc.directoryFor === 'function') {
+      const bound = svc as { readonly directoryFor: (sid: string) => NativeModelDirectory }; modelDirectories = bound
+      const target = typeof (scope as { effect?: unknown }).effect === 'function' ? (scope as { effect: (run: () => () => void, label?: string) => void }) : ctx
+      target.effect(() => () => { if (modelDirectories === bound) modelDirectories = undefined }, 'cabinet-client: modelDirectories')
+    }
   })
   ctx.effect(() => { const d = slots.inject('conversation.input.left', () => slots.register({ name: 'conversation.input.left', id: 'dsh-smart-assistant.composer-controls', order: 10 }, createComposerControls(ctx, store) as never)); return () => { if (typeof d === 'function') (d as () => void)() } }, 'cabinet-client: composer controls')
 }

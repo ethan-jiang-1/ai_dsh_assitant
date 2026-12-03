@@ -1079,4 +1079,53 @@ describe('authenticated /api/cabinet.* host routes', () => {
       await h.cleanup()
     }
   })
+
+  it('BUG-185: action=seen never stamps updatedAt, preserves new pendingItems, and confirmed delivery clears stale pendingItems', async () => {
+    const h = await setupRoutesHarness()
+    try {
+      const dirRel = 'deliverables/2026-12-03-seen-test'
+      mkdirSync(join(h.deskDir, dirRel), { recursive: true })
+      const readmePath = join(h.deskDir, dirRel, 'README.md')
+      writeFileSync(
+        readmePath,
+        '# 方案\n\n状态：for review\n\n## 需要你拍板\n\n- 预算档位：A / B\n',
+        'utf8',
+      )
+      // Backdate mtime by 2s so `seen` calling `now` would have beaten it under the old bug
+      const past = new Date(Date.now() - 2_000)
+      const originSessionId = h.host.getManifest().seats.find(s => s.canDispatch)!.currentSessionId!
+      const { matter } = await h.roster.openMatter({ title: 'Seen 测试', brief: '测试 seen 幂等', originSessionId })
+      h.host.commitMatter({
+        ...matter,
+        updatedAt: new Date(past.getTime() - 2_000).toISOString(),
+        deliverableDirs: [dirRel],
+      })
+      const updatedBeforeSeen = h.host.getMatterById(matter.matterId)!.updatedAt
+
+      // Scenario A: viewing the matter (`seen`) must NOT poison `updatedAt` or swallow pendingItems
+      const seenRes = await h.call('/api/cabinet.matter', 'POST', { action: 'seen', matterId: matter.matterId })
+      expect(seenRes.status).toBe(200)
+      expect(h.host.getMatterById(matter.matterId)!.updatedAt).toBe(updatedBeforeSeen)
+
+      const stateA = await h.call('/api/cabinet.state')
+      expect(stateA.status).toBe(200)
+      const mA = h.host.getMatterById(matter.matterId)!
+      expect(mA.status).toBe('pending_confirm')
+      expect(mA.pendingItems?.map(i => i.label)).toContain('预算档位：A / B')
+      expect(mA.pendingQuestion).toBe(true)
+
+      // Scenario B: once deliverable becomes `confirmed` (no pending section), viewing (`seen`) must NOT freeze stale pendingItems
+      writeFileSync(readmePath, '# 终版方案\n\n状态：confirmed\n\n已全部定稿。\n', 'utf8')
+      const seenAfterConfirm = await h.call('/api/cabinet.matter', 'POST', { action: 'seen', matterId: matter.matterId })
+      expect(seenAfterConfirm.status).toBe(200)
+      h.roster.reconcileActiveMatters()
+      const mB = h.host.getMatterById(matter.matterId)!
+      expect(mB.status).toBe('delivered')
+      expect(mB.deliverableState).toBe('confirmed')
+      expect(mB.pendingItems ?? []).toEqual([])
+      expect(mB.pendingQuestion).toBe(false)
+    } finally {
+      await h.cleanup()
+    }
+  })
 })

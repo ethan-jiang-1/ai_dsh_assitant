@@ -72,9 +72,31 @@ describe('BUG-138 rotation rollback', () => {
       manifest: manifest([seat('a', 'cabinet-general', 'sess-a'), seat('b', 'cabinet-general', 'sess-b')]) as never,
       targetDeskDir: '/desk-v2',
     })).rejects.toThrow('second seat failed')
-    // First seat's session and schedule must be released; nothing may be committed.
-    expect(p.log.filter(entry => entry === 'archiveSession').length).toBeGreaterThanOrEqual(1)
+    // Both staged seats and schedules must be rolled back; nothing may be committed.
+    expect(p.log.filter(entry => entry === 'archiveSession').length).toBe(2)
     expect(p.log).not.toContain('saveManifest')
+  })
+
+  it('BUG-183: rolls back mid-seat failures (rename/first schedule) and rolls back staged seats on concurrent rotation', async () => {
+    // 1. Mid-seat rename failure on the 1st seat still archives that seat's new session
+    const pRename = ports({ renameSession: async () => { throw new Error('rename mid-seat boom') } })
+    await expect(executeDeskRelocation(pRename, {
+      manifest: manifest([seat('a', 'cabinet-general', 'sess-a')]) as never,
+      targetDeskDir: '/desk-v2',
+    })).rejects.toThrow('rename mid-seat boom')
+    expect(pRename.log.filter(entry => entry === 'archiveSession').length).toBe(1)
+
+    // 2. Concurrent rotation detected in Phase 4 aborts AND rolls back staged sessions/schedules
+    const pConc = ports({
+      readManifest: () => manifest([seat('a', 'cabinet-general', 'sess-someone-else')]) as never,
+    })
+    await expect(executeDeskRelocation(pConc, {
+      manifest: manifest([seat('a', 'cabinet-general', 'sess-a')]) as never,
+      targetDeskDir: '/desk-v2',
+    })).rejects.toThrow('concurrently rotated')
+    expect(pConc.log).toContain('deleteSchedule')
+    expect(pConc.log.filter(entry => entry === 'archiveSession').length).toBe(1)
+    expect(pConc.log).not.toContain('saveManifest')
   })
 
   it('refuses to overwrite a seat rotated by another writer during the relocation retry', async () => {

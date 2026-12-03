@@ -42,6 +42,7 @@ export function formatThreePartRefusal(input: ThreePartRefusal): string {
 }
 
 const WRITE_TOOLS = new Set(['write', 'edit'])
+const RECURSIVE_SEARCH_TOOLS = new Set(['grep', 'glob'])
 const EXTERNAL_WEB_TOOLS = new Set(['web_search', 'web_fetch', 'browser_navigate', 'browser_click'])
 const SHELL_TOOLS = new Set(['bash', 'pwsh', 'shell'])
 const UNSAFE_MCP_TOOLS = new Set(['mcp__playwright-mcp__browser_run_code_unsafe'])
@@ -222,6 +223,7 @@ export function checkHardGuardSync(
   // 5. Path checks for ALL path-bearing tools (with omitted path defaulting to sessionCwd!)
   const pathArgs = extractToolPathArgs(toolName, args, ctx.sessionCwd)
   const isWrite = WRITE_TOOLS.has(toolName)
+  const isRecursiveSearch = RECURSIVE_SEARCH_TOOLS.has(toolName)
   const isMcp = toolName.startsWith('mcp__')
 
   for (const rawPath of pathArgs) {
@@ -230,13 +232,20 @@ export function checkHardGuardSync(
     // The authorized dir that OWNS this target (longest prefix, BUG-168); reused by every fence.
     const matchedAuth = matchAuthorizedDir(authorizedCanonical, canonical, fold, inside)
 
-    // 5a. All seats: unconditional credential & secret directory hard deny
+    // 5a. All seats: unconditional credential & secret directory hard deny (including recursive search ancestors, BUG-188)
     const credHit = matchesCredentialPath(canonical, dshHomeCanonical, userHomeCanonical, fold, inside)
+      ?? (isRecursiveSearch && inside(dshHomeCanonical, canonical)
+        ? 'DSH credentials root (<dshHome>/.credentials*)'
+        : isRecursiveSearch
+          ? ['.ssh', '.aws', '.gnupg', '.netrc', '.npmrc']
+              .map(entry => ({ entry, path: join(userHomeCanonical, entry) }))
+              .find(({ path }) => inside(path, canonical))?.entry
+          : undefined)
     if (credHit !== undefined) {
       return formatThreePartRefusal({
-        reason: `所有席位均禁止访问凭据敏感路径（命中 ${credHit}）。`,
+        reason: `所有席位均禁止访问或递归检索凭据敏感路径（命中 ${credHit}）。`,
         impact: `工具 ${toolName} 对 "${rawPath}" 的访问已被硬拒绝。`,
-        howToFix: '请改用已授权的业务目录或工作台文件，切勿读取系统或 DSH 凭据。',
+        howToFix: '请改用已授权的具体业务目录或工作台文件，切勿读取或递归搜索系统与 DSH 凭据根目录。',
       })
     }
 
@@ -256,24 +265,27 @@ export function checkHardGuardSync(
 
     // 5c. External-tier / internal-clearance read & search fence
     if (ctx.seat.preset === 'cabinet-external' || ctx.seat.clearance === 'internal') {
-      if (inside(canonical, sessionsCanonical)) {
+      if (inside(canonical, sessionsCanonical) || (isRecursiveSearch && inside(sessionsCanonical, canonical))) {
         return formatThreePartRefusal({
-          reason: '情报外联档（internal 密级）严禁读取 <dshHome>/sessions/ 会话日志目录。',
-          impact: `工具 ${toolName} 访问 "${rawPath}"（真实路径指向 sessions/）已被阻断。`,
+          reason: '情报外联档（internal 密级）严禁读取或递归检索 <dshHome>/sessions/ 会话日志目录。',
+          impact: `工具 ${toolName} 访问 "${rawPath}"（真实路径触及 sessions/）已被阻断。`,
           howToFix: '如需历史背景，请由主人或协调席摘录脱敏要点后转交。',
         })
       }
-      if (inside(canonical, confidentialCanonical)) {
+      if (inside(canonical, confidentialCanonical) || (isRecursiveSearch && inside(confidentialCanonical, canonical))) {
         return formatThreePartRefusal({
-          reason: '情报外联档（internal 密级）严禁访问 shared/confidential/ 高管机密目录。',
-          impact: `工具 ${toolName} 对机密路径 "${rawPath}" 的访问已被阻断。`,
-          howToFix: '机密资料仅供 confidential 密级席位处理，勿在外联席读取。',
+          reason: '情报外联档（internal 密级）严禁访问或递归检索 shared/confidential/ 高管机密目录。',
+          impact: `工具 ${toolName} 对 "${rawPath}" 的访问会触及机密目录，已被阻断。`,
+          howToFix: '机密资料仅供 confidential 密级席位处理；请改在工作台检索或直接读取允许的共享文件（如 shared/MEMORY.md、shared/commitments.md）。',
         })
       }
-      // Block peeking into other advisors' private memory/soul directories
-      if (inside(canonical, advisorsRootCanonical) && !inside(canonical, ownAdvisorCanonical)) {
+      // Block peeking into other advisors' private memory/soul directories (including ancestor grep/glob)
+      if (
+        (inside(canonical, advisorsRootCanonical) && !inside(canonical, ownAdvisorCanonical))
+        || (isRecursiveSearch && inside(advisorsRootCanonical, canonical) && !inside(canonical, ownAdvisorCanonical))
+      ) {
         return formatThreePartRefusal({
-          reason: `情报外联档严禁跨席读取其他幕僚私有目录（${rawPath}）。`,
+          reason: `情报外联档严禁跨席读取或递归检索其他幕僚私有目录（${rawPath}）。`,
           impact: '已隔离其他席位的私有记忆与主题档案。',
           howToFix: '仅可访问本席目录、共享工作台或经主人显式授权的目录。',
         })

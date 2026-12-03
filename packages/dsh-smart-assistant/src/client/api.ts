@@ -18,126 +18,98 @@ export interface CabinetStateSnapshot {
 const EMPTY_STATE: CabinetStateSnapshot = { ready: false, loading: false, dataDir: '', deskDir: '', manifest: { schemaVersion: 1, revision: 0, seats: [] }, conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, primaryTopicSessionIds: [], matters: [], turnIntentBySession: {}, activeDispatches: [], recentDispatches: [], memoryProposals: [], memoryProposalHistory: [], inboxArrivals: [], routines: [] }
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 
+async function readJsonPayload<T>(res: Response): Promise<T & { ok?: boolean; error?: string }> {
+  const raw = await res.text(); try { return JSON.parse(raw) as T & { ok?: boolean; error?: string } } catch { throw new Error(`HTTP ${String(res.status)}`) }
+}
 async function callJson<T>(fetchFn: FetchLike, url: string, body?: unknown): Promise<T> {
   const res = await fetchFn(url, body === undefined ? { method: 'GET' } : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
-  const data = await res.json() as T & { ok?: boolean; error?: string }
-  if (!res.ok || data.ok === false) throw new Error(data.error ?? `HTTP ${String(res.status)}`)
-  return data
+  const data = await readJsonPayload<T>(res); if (!res.ok || data.ok === false) throw new Error(data.error ?? `HTTP ${String(res.status)}`); return data
 }
 
 export class CabinetClientStore {
   private snapshot: CabinetStateSnapshot = EMPTY_STATE
   private readonly listeners = new Set<() => void>()
   private readonly probedSids = new Map<string, number>()
-  private readonly fetchFn: FetchLike
-  constructor(fetchFn: FetchLike = (input, init) => fetch(input, init)) { this.fetchFn = fetchFn }
+  private mutationEpoch = 0
+  private refreshSeq = 0
+  constructor(private readonly fetchFn: FetchLike = (input, init) => fetch(input, init)) {}
   readonly getSnapshot = (): CabinetStateSnapshot => this.snapshot
   readonly subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
   probeUnknownSession(sessionId: string | undefined): void {
     if (!sessionId || !this.snapshot.ready) return
     if (findSeatBySession(this.snapshot, sessionId) !== undefined || findMatterBySession(this.snapshot, sessionId) !== undefined || this.snapshot.primaryTopicSessionIds?.includes(sessionId)) return
-    const now = Date.now()
-    if (now - (this.probedSids.get(sessionId) ?? 0) < 3_000) return
-    this.probedSids.set(sessionId, now)
-    void this.refresh(true)
+    const now = Date.now(); if (now - (this.probedSids.get(sessionId) ?? 0) < 3_000) return
+    this.probedSids.set(sessionId, now); void this.refresh(true)
   }
   private publish(next: CabinetStateSnapshot): void { this.snapshot = next; for (const fn of [...this.listeners]) fn() }
   setError(error?: string): void { this.publish({ ...this.snapshot, error }) }
   clearRelocateFeedback(): void { if (this.snapshot.relocate !== undefined || this.snapshot.relocatedAt !== undefined) this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }) }
+  private async trackMutation<T>(fn: () => Promise<T>): Promise<T> { this.mutationEpoch += 1; try { return await fn() } finally { this.mutationEpoch += 1 } }
+  private applyOrRefresh(key: 'memoryProposals' | 'routines' | 'matters', val: unknown): Promise<void> { if (val === undefined) return this.refresh(true); this.publish({ ...this.snapshot, [key]: val }); return Promise.resolve() }
   async refresh(silent = false): Promise<void> {
+    const seq = ++this.refreshSeq, epoch = this.mutationEpoch
     if (!silent) this.publish({ ...this.snapshot, loading: true, error: undefined })
     try {
       const data = await callJson<Omit<CabinetStateSnapshot, 'ready' | 'loading' | 'error'>>(this.fetchFn, 'api/cabinet.state')
+      if (epoch !== this.mutationEpoch || seq !== this.refreshSeq) return
       const { relocate, relocatedAt, rotatingSeatId } = this.snapshot
       this.publish({ ready: true, loading: false, ...data, ...(relocate ? { relocate } : {}), ...(relocatedAt !== undefined ? { relocatedAt } : {}), ...(rotatingSeatId ? { rotatingSeatId } : {}) })
-    } catch (err) { if (!silent) this.publish({ ...this.snapshot, loading: false, error: err instanceof Error ? err.message : String(err) }) }
+    } catch (err) { if (!silent && epoch === this.mutationEpoch && seq === this.refreshSeq) this.publish({ ...this.snapshot, loading: false, error: err instanceof Error ? err.message : String(err) }) }
   }
   async mutateSeat(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const rotId = payload.action === 'rotate' && typeof payload.seatId === 'string' ? payload.seatId : undefined
     if (rotId) this.publish({ ...this.snapshot, rotatingSeatId: rotId, error: undefined })
-    try { const res = await callJson<Record<string, unknown>>(this.fetchFn, 'api/cabinet.seat', payload); await this.refresh(); return res } finally {
+    return this.trackMutation(async () => { const res = await callJson<Record<string, unknown>>(this.fetchFn, 'api/cabinet.seat', payload); await this.refresh(); return res }).finally(() => {
       if (rotId && this.snapshot.rotatingSeatId === rotId) this.publish({ ...this.snapshot, rotatingSeatId: undefined })
-    }
+    })
   }
-  async deskOp(payload: { readonly action: 'validate' | 'relocate'; readonly deskDir: string }): Promise<{ readonly ok: boolean; readonly error?: string; readonly errorCode?: string; readonly warnings?: readonly string[]; readonly warningCodes?: readonly string[]; readonly deskDir?: string }> {
+  deskOp(payload: { readonly action: 'validate' | 'relocate'; readonly deskDir: string }): Promise<{ readonly ok: boolean; readonly error?: string; readonly errorCode?: string; readonly warnings?: readonly string[]; readonly warningCodes?: readonly string[]; readonly deskDir?: string }> {
     const isReloc = payload.action === 'relocate'
     if (isReloc) this.publish({ ...this.snapshot, relocate: { state: 'relocating', deskDir: payload.deskDir, at: Date.now() }, relocatedAt: undefined })
-    try {
+    return this.trackMutation(async () => {
       const res = await this.fetchFn('api/cabinet.desk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
-      const data = await res.json() as { ok: boolean; error?: string; errorCode?: string; warnings?: readonly string[]; warningCodes?: readonly string[]; deskDir?: string }
+      const data = await readJsonPayload<{ ok: boolean; error?: string; errorCode?: string; warnings?: readonly string[]; warningCodes?: readonly string[]; deskDir?: string }>(res)
+      if (!res.ok && data.ok !== false) throw new Error(data.error ?? `HTTP ${String(res.status)}`)
       if (isReloc) {
         if (data.ok) { const at = Date.now(); this.publish({ ...this.snapshot, relocate: { state: 'done', deskDir: data.deskDir ?? payload.deskDir, ...(data.warnings ? { warnings: data.warnings } : {}), ...(data.warningCodes ? { warningCodes: data.warningCodes } : {}), at }, relocatedAt: at }); await this.refresh() }
         else { this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }) }
       }
       return data
-    } catch (err) { if (isReloc) this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }); throw err }
+    }).catch(err => { if (isReloc) this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }); throw err })
   }
-  async openSeatDirect(seatId: string): Promise<string> { const res = await callJson<{ readonly sessionId: string }>(this.fetchFn, 'api/cabinet.seat-direct', { seatId }); await this.refresh(true); return res.sessionId }
-  async resolveMemoryProposal(id: string, action: 'confirm' | 'revert' | 'dismiss'): Promise<void> { await callJson(this.fetchFn, 'api/cabinet.memory-proposal', { id, action }); await this.refresh(true) }
+  openSeatDirect(seatId: string): Promise<string> { return this.trackMutation(async () => { const res = await callJson<{ readonly sessionId: string }>(this.fetchFn, 'api/cabinet.seat-direct', { seatId }); await this.refresh(true); return res.sessionId }) }
+  resolveMemoryProposal(id: string, action: 'confirm' | 'revert' | 'dismiss'): Promise<void> { return this.trackMutation(async () => { await callJson(this.fetchFn, 'api/cabinet.memory-proposal', { id, action }); await this.refresh(true) }) }
   /** BUG-114: 延期 / 作废 / 改口径 on an overdue commitment. */
-  async commitmentsOp(payload: { readonly action: 'postpone' | 'cancel' | 'edit'; readonly id: string; readonly days?: number; readonly text?: string }): Promise<void> {
-    await callJson(this.fetchFn, 'api/cabinet.commitments', payload)
-    await this.refresh(true)
-  }
-  async inboxOp(id: string, action: 'dismiss' | 'dispatch', prompt?: string): Promise<{ readonly sessionId?: string }> { const res = await callJson<{ readonly sessionId?: string }>(this.fetchFn, 'api/cabinet.inbox', { id, action, ...(prompt ? { prompt } : {}) }); await this.refresh(true); return res }
-  async dismissDispatch(dispatchId: string): Promise<void> { await callJson(this.fetchFn, 'api/cabinet.dispatch', { dispatchId, action: 'dismiss' }); await this.refresh(true) }
-  async pinMemory(sessionId: string, messageId?: string, text?: string): Promise<MemoryProposalRecord> {
-    const res = await callJson<{ readonly proposal: MemoryProposalRecord; readonly memoryProposals?: readonly MemoryProposalRecord[] }>(this.fetchFn, 'api/cabinet.pin-memory', { sessionId, ...(messageId ? { messageId } : {}), ...(text ? { text } : {}) })
-    if (res.memoryProposals !== undefined) this.publish({ ...this.snapshot, memoryProposals: res.memoryProposals })
-    else await this.refresh(true)
-    return res.proposal
-  }
-  async toggleRoutine(id: string, enabled: boolean): Promise<RoutineSpec> {
-    const res = await callJson<{ readonly routine: RoutineSpec; readonly routines?: readonly RoutineSpec[] }>(this.fetchFn, 'api/cabinet.routine', { action: 'toggle', id, enabled })
-    if (res.routines !== undefined) this.publish({ ...this.snapshot, routines: res.routines })
-    else await this.refresh(true)
-    return res.routine
-  }
-  async runRoutine(id: string): Promise<{ readonly routine: RoutineSpec; readonly sessionId?: string; readonly seatId: string; readonly skipped?: boolean; readonly notice?: string }> {
-    const res = await callJson<{ readonly routine: RoutineSpec; readonly sessionId?: string; readonly seatId: string; readonly skipped?: boolean; readonly notice?: string; readonly routines?: readonly RoutineSpec[] }>(this.fetchFn, 'api/cabinet.routine', { action: 'run', id })
-    if (res.routines !== undefined) this.publish({ ...this.snapshot, routines: res.routines })
-    else await this.refresh(true)
-    return res
-  }
-  async createMatter(payload: { readonly title: string; readonly brief: string; readonly initialSeat?: string }): Promise<MatterRecord> {
-    const res = await callJson<{ readonly matter: MatterRecord; readonly matters?: readonly MatterRecord[] }>(this.fetchFn, 'api/cabinet.matter', { action: 'create', ...payload })
-    if (res.matters !== undefined) this.publish({ ...this.snapshot, matters: res.matters })
-    else await this.refresh(true)
-    return res.matter
-  }
-  async closeMatter(matterId: string): Promise<MatterRecord> {
-    const res = await callJson<{ readonly matter: MatterRecord; readonly matters?: readonly MatterRecord[] }>(this.fetchFn, 'api/cabinet.matter', { action: 'close-and-archive', matterId })
-    if (res.matters !== undefined) this.publish({ ...this.snapshot, matters: res.matters })
-    else await this.refresh(true)
-    return res.matter
-  }
+  commitmentsOp(payload: { readonly action: 'postpone' | 'cancel' | 'edit'; readonly id: string; readonly days?: number; readonly text?: string }): Promise<void> { return this.trackMutation(async () => { await callJson(this.fetchFn, 'api/cabinet.commitments', payload); await this.refresh(true) }) }
+  inboxOp(id: string, action: 'dismiss' | 'dispatch', prompt?: string): Promise<{ readonly sessionId?: string }> { return this.trackMutation(async () => { const res = await callJson<{ readonly sessionId?: string }>(this.fetchFn, 'api/cabinet.inbox', { id, action, ...(prompt ? { prompt } : {}) }); await this.refresh(true); return res }) }
+  dismissDispatch(dispatchId: string): Promise<void> { return this.trackMutation(async () => { await callJson(this.fetchFn, 'api/cabinet.dispatch', { dispatchId, action: 'dismiss' }); await this.refresh(true) }) }
+  pinMemory(sessionId: string, messageId?: string, text?: string): Promise<MemoryProposalRecord> { return this.trackMutation(async () => { const res = await callJson<{ readonly proposal: MemoryProposalRecord; readonly memoryProposals?: readonly MemoryProposalRecord[] }>(this.fetchFn, 'api/cabinet.pin-memory', { sessionId, ...(messageId ? { messageId } : {}), ...(text ? { text } : {}) }); await this.applyOrRefresh('memoryProposals', res.memoryProposals); return res.proposal }) }
+  toggleRoutine(id: string, enabled: boolean): Promise<RoutineSpec> { return this.trackMutation(async () => { const res = await callJson<{ readonly routine: RoutineSpec; readonly routines?: readonly RoutineSpec[] }>(this.fetchFn, 'api/cabinet.routine', { action: 'toggle', id, enabled }); await this.applyOrRefresh('routines', res.routines); return res.routine }) }
+  runRoutine(id: string): Promise<{ readonly routine: RoutineSpec; readonly sessionId?: string; readonly seatId: string; readonly skipped?: boolean; readonly notice?: string }> { return this.trackMutation(async () => { const res = await callJson<{ readonly routine: RoutineSpec; readonly sessionId?: string; readonly seatId: string; readonly skipped?: boolean; readonly notice?: string; readonly routines?: readonly RoutineSpec[] }>(this.fetchFn, 'api/cabinet.routine', { action: 'run', id }); await this.applyOrRefresh('routines', res.routines); return res }) }
+  createMatter(payload: { readonly title: string; readonly brief: string; readonly initialSeat?: string }): Promise<MatterRecord> { return this.trackMutation(async () => { const res = await callJson<{ readonly matter: MatterRecord; readonly matters?: readonly MatterRecord[] }>(this.fetchFn, 'api/cabinet.matter', { action: 'create', ...payload }); await this.applyOrRefresh('matters', res.matters); return res.matter }) }
+  closeMatter(matterId: string): Promise<MatterRecord> { return this.trackMutation(async () => { const res = await callJson<{ readonly matter: MatterRecord; readonly matters?: readonly MatterRecord[] }>(this.fetchFn, 'api/cabinet.matter', { action: 'close-and-archive', matterId }); await this.applyOrRefresh('matters', res.matters); return res.matter }) }
   /** BUG-110: answer a matter's pending decisions from the Lobby (whole list when `itemId` is omitted). */
-  async answerMatterPendingItems(payload: { readonly matterId: string; readonly itemId?: string; readonly answer?: string }): Promise<MatterRecord> {
-    const res = await callJson<{ readonly matter: MatterRecord; readonly matters?: readonly MatterRecord[] }>(this.fetchFn, 'api/cabinet.matter', { action: 'answer-pending', ...payload })
-    if (res.matters !== undefined) this.publish({ ...this.snapshot, matters: res.matters })
-    else await this.refresh(true)
-    return res.matter
-  }
+  answerMatterPendingItems(payload: { readonly matterId: string; readonly itemId?: string; readonly answer?: string }): Promise<MatterRecord> { return this.trackMutation(async () => { const res = await callJson<{ readonly matter: MatterRecord; readonly matters?: readonly MatterRecord[] }>(this.fetchFn, 'api/cabinet.matter', { action: 'answer-pending', ...payload }); await this.applyOrRefresh('matters', res.matters); return res.matter }) }
   /** BUG-097: viewing a matter thread clears its unread badge. */
-  async markMatterSeen(matterId: string): Promise<void> {
-    const res = await callJson<{ readonly matter: MatterRecord; readonly matters?: readonly MatterRecord[] }>(this.fetchFn, 'api/cabinet.matter', { action: 'seen', matterId })
-    if (res.matters !== undefined) this.publish({ ...this.snapshot, matters: res.matters })
-  }
-  async setTurnIntent(sessionId: string, patch: { readonly depthMode?: 'quick' | 'deep'; readonly delegateSeatId?: string | null }): Promise<SessionTurnIntentView> {
-    const prevMap = this.snapshot.turnIntentBySession ?? {}
-    const prev = prevMap[sessionId] ?? { depthMode: 'quick' as const }
-    const optimistic: SessionTurnIntentView = {
-      depthMode: patch.depthMode ?? prev.depthMode,
-      ...(patch.delegateSeatId === null ? {} : patch.delegateSeatId !== undefined ? { delegateSeatId: patch.delegateSeatId } : (prev.delegateSeatId ? { delegateSeatId: prev.delegateSeatId } : {})),
-    }
+  markMatterSeen(matterId: string): Promise<void> { return this.trackMutation(async () => { const res = await callJson<{ readonly matter: MatterRecord; readonly matters?: readonly MatterRecord[] }>(this.fetchFn, 'api/cabinet.matter', { action: 'seen', matterId }); if (res.matters !== undefined) this.publish({ ...this.snapshot, matters: res.matters }) }) }
+  setTurnIntent(sessionId: string, patch: { readonly depthMode?: 'quick' | 'deep'; readonly delegateSeatId?: string | null }): Promise<SessionTurnIntentView> {
+    const prevMap = this.snapshot.turnIntentBySession ?? {}, hadPrev = Object.prototype.hasOwnProperty.call(prevMap, sessionId), prev = prevMap[sessionId] ?? { depthMode: 'quick' as const }
+    const optimistic: SessionTurnIntentView = { depthMode: patch.depthMode ?? prev.depthMode, ...(patch.delegateSeatId === null ? {} : patch.delegateSeatId !== undefined ? { delegateSeatId: patch.delegateSeatId } : (prev.delegateSeatId ? { delegateSeatId: prev.delegateSeatId } : {})) }
     this.publish({ ...this.snapshot, turnIntentBySession: { ...prevMap, [sessionId]: optimistic } })
-    const res = await callJson<{ readonly intent: SessionTurnIntentView; readonly turnIntentBySession?: Readonly<Record<string, SessionTurnIntentView>> }>(this.fetchFn, 'api/cabinet.turn-intent', { sessionId, ...patch })
-    this.publish({ ...this.snapshot, turnIntentBySession: res.turnIntentBySession ?? { ...prevMap, [sessionId]: res.intent } })
-    return res.intent
+    return this.trackMutation(async () => {
+      try {
+        const res = await callJson<{ readonly intent: SessionTurnIntentView; readonly turnIntentBySession?: Readonly<Record<string, SessionTurnIntentView>> }>(this.fetchFn, 'api/cabinet.turn-intent', { sessionId, ...patch })
+        this.publish({ ...this.snapshot, turnIntentBySession: res.turnIntentBySession ?? { ...(this.snapshot.turnIntentBySession ?? {}), [sessionId]: res.intent } })
+        return res.intent
+      } catch (err) {
+        const rolled = { ...(this.snapshot.turnIntentBySession ?? {}) }; if (hadPrev) rolled[sessionId] = prev; else delete rolled[sessionId]
+        this.publish({ ...this.snapshot, turnIntentBySession: rolled }); throw err
+      }
+    })
   }
   readFile(key: string): Promise<{ readonly key: string; readonly content: string }> { return callJson(this.fetchFn, `api/cabinet.file?${new URLSearchParams({ key })}`) }
   async saveFile(key: string, content: string): Promise<void> { await callJson(this.fetchFn, 'api/cabinet.file', { key, content }) }
-  async resolveConflict(id: string, resolution: 'keep_existing' | 'accept_proposed', confirmUntrusted = false): Promise<{ readonly writtenFileKey?: string }> { const res = await callJson<{ readonly writtenFileKey?: string }>(this.fetchFn, 'api/cabinet.conflict', { id, resolution, ...(confirmUntrusted ? { confirmUntrusted: true } : {}) }); await this.refresh(); return res }
+  resolveConflict(id: string, resolution: 'keep_existing' | 'accept_proposed', confirmUntrusted = false): Promise<{ readonly writtenFileKey?: string }> { return this.trackMutation(async () => { const res = await callJson<{ readonly writtenFileKey?: string }>(this.fetchFn, 'api/cabinet.conflict', { id, resolution, ...(confirmUntrusted ? { confirmUntrusted: true } : {}) }); await this.refresh(); return res }) }
   readDeliverable(dir: string): Promise<{ readonly bundle: DeliverableBundleView; readonly scriptFile?: string; readonly scriptContent?: string; readonly verification?: CabinetVerificationPayload }> { return callJson(this.fetchFn, `api/cabinet.deliverable?${new URLSearchParams({ dir })}`) }
   readSource(target: string, dir?: string): Promise<DeliverableFileView> { return callJson(this.fetchFn, `api/cabinet.source?${new URLSearchParams({ target, ...(dir ? { dir } : {}) })}`) }
 }

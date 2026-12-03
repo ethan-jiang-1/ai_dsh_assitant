@@ -75,7 +75,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
     const [pendingAnswers, setPendingAnswers] = useState<Readonly<Record<string, string>>>({})
 
     useEffect(() => {
-      let off = false; void store.refresh(true)
+      let off = false; setErr(undefined); void store.refresh(true)
       void store.readFile('shared/commitments.md').then(r => { if (!off) setCommitments(r.content) }, () => {})
       return () => { off = true }
     }, [sessionId])
@@ -187,6 +187,7 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
     const [files, setFiles] = useState<Readonly<Record<string, string>>>({})
     const [busy, setBusy] = useState(false)
     const [notice, setNotice] = useState<string | undefined>()
+    useEffect(() => { setNotice(undefined) }, [sessionId])
 
     const primary = findPrimarySeat(state), seat = sessionId ? findSeatBySession(state, sessionId) : undefined
     const isPrimary = isPrimarySurfaceSession(state, sessionId), effectiveSeat = isPrimary ? primary : seat

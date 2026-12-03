@@ -6,31 +6,98 @@
  *
  * @module cabinet-core/ifc/paths
  */
-import { realpathSync } from 'node:fs'
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { lstatSync, readlinkSync, realpathSync } from 'node:fs'
+import { dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
+
+function splitPathSegments(rest: string): string[] {
+  const pattern = sep === '\\' ? /[/\\]+/u : /\/+/u
+  return rest.split(pattern)
+}
+
+function walkPhysical(
+  inputPath: string,
+  baseDir: string,
+  symlinkDepth = 0,
+): { readonly base: string; readonly missing: readonly string[] } {
+  let current: string
+  let missing: string[]
+  let rest: string
+
+  if (isAbsolute(inputPath)) {
+    const rootPart = parse(inputPath).root
+    try {
+      current = realpathSync.native(rootPart)
+    } catch {
+      current = rootPart
+    }
+    missing = []
+    rest = inputPath.slice(rootPart.length)
+  } else {
+    const absBase = isAbsolute(baseDir) ? baseDir : resolve(baseDir)
+    const baseWalk = walkPhysical(absBase, '/', symlinkDepth)
+    current = baseWalk.base
+    missing = [...baseWalk.missing]
+    rest = inputPath
+  }
+
+  for (const seg of splitPathSegments(rest)) {
+    if (seg === '' || seg === '.') continue
+    if (seg === '..') {
+      if (missing.length > 0) {
+        missing.pop()
+      } else {
+        const parent = dirname(current)
+        try {
+          current = realpathSync.native(parent)
+        } catch {
+          current = parent
+        }
+      }
+      continue
+    }
+    if (missing.length > 0) {
+      missing.push(seg)
+      continue
+    }
+    const candidate = join(current, seg)
+    try {
+      current = realpathSync.native(candidate)
+    } catch {
+      if (symlinkDepth < 40) {
+        let linkInfo
+        try {
+          linkInfo = lstatSync(candidate, { throwIfNoEntry: false })
+        } catch {
+          linkInfo = undefined
+        }
+        if (linkInfo?.isSymbolicLink()) {
+          try {
+            const target = readlinkSync(candidate)
+            const resolvedLink = walkPhysical(target, current, symlinkDepth + 1)
+            current = resolvedLink.base
+            missing = [...resolvedLink.missing]
+            continue
+          } catch {
+            // Unreadable symlink falls through to missing segment handling.
+          }
+        }
+      }
+      missing.push(seg)
+    }
+  }
+
+  return { base: current, missing }
+}
 
 /**
  * Resolve `inputPath` (relative to `baseDir` if not absolute) to a canonical filesystem path
- * synchronously. For not-yet-created files/directories, canonicalizes the deepest existing
- * ancestor via `realpathSync.native` and re-attaches remaining segments.
+ * synchronously. Walks segment-by-segment from left to right and resolves symlinks via
+ * `realpathSync.native` (and `readlinkSync` for dangling symlinks) BEFORE folding `..`,
+ * matching POSIX kernel traversal so `<symlink>/../<secret>` can never collapse lexically.
  */
 export function resolveCanonicalSync(inputPath: string, baseDir: string): string {
-  const abs = isAbsolute(inputPath) ? resolve(inputPath) : resolve(baseDir, inputPath)
-  const missing: string[] = []
-  let current = abs
-  while (true) {
-    try {
-      const real = realpathSync.native(current)
-      return missing.length === 0 ? real : join(real, ...missing.reverse())
-    } catch {
-      const parent = dirname(current)
-      if (parent === current) {
-        return missing.length === 0 ? current : join(current, ...missing.reverse())
-      }
-      missing.push(basename(current))
-      current = parent
-    }
-  }
+  const { base, missing } = walkPhysical(inputPath, baseDir)
+  return missing.length === 0 ? base : join(base, ...missing)
 }
 
 /** True when `canonicalTarget` equals or resides strictly inside `canonicalRoot`. */

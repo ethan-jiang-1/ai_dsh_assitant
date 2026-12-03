@@ -41,7 +41,7 @@ import { join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { connect } from 'node:net'
-import { chooseLaunchMode } from './launch-mode.mjs'
+import { chooseLaunchMode, isPluginSubcommand } from './launch-mode.mjs'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const devHome = join(repoRoot, 'runtime', 'harness-home')
@@ -203,7 +203,9 @@ const profileName = profileFlagIndex === -1
 const overlayPath = profileName === undefined || profileName === '' || profileName.startsWith('--')
   ? undefined
   : join(process.env.DSH_HOME, `dev-overlay-${profileName}.yml`)
-const overlayArgs = overlayPath !== undefined && existsSync(overlayPath) ? ['--patch', overlayPath] : []
+const overlayArgs = !isPluginSubcommand(forwardedArgs) && overlayPath !== undefined && existsSync(overlayPath)
+  ? ['--patch', overlayPath]
+  : []
 
 // ── 生命周期（规则见文件头第 6 条）────────────────────────────────────────────
 // 默认：服务是启动器的子进程，启动器在，服务在——调用者一退（Ctrl-C、挂断、父进程死），

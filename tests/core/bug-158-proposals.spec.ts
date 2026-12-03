@@ -26,6 +26,10 @@ describe('BUG-158 proposal hygiene', () => {
     expect(findConflictingLine(current, '**差旅标准**：市内交通实报实销，高铁二等座，住宿不超过 600 元')).toBeTruthy()
     // The identical rule (provenance stripped) is an in-place update, not a conflict.
     expect(findConflictingLine(current, '**差旅标准**：市内交通实报实销')).toBeUndefined()
+    // BUG-193: symmetric provenance stripping on the new composed bullet also avoids false conflict.
+    expect(findConflictingLine(current, '**差旅标准**：市内交通实报实销 ｜ 原话：「打车都报」')).toBeUndefined()
+    expect(findConflictingLine(current, '**差旅标准**：市内交通实报实销 ｜ 引申：同城打车均报')).toBeUndefined()
+    expect(findConflictingLine(current, '**差旅标准**：仅限公共交通 ｜ 原话：「地铁出行」')).toBeTruthy()
   })
 
   it('bounds and cleans provenance fields before they are persisted', () => {

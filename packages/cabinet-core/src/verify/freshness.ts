@@ -8,8 +8,7 @@
  */
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { isAbsolute, resolve } from 'node:path'
-import { isInsideDir } from '../ifc/paths.ts'
+import { isInsideDir, resolveCanonicalSync } from '../ifc/paths.ts'
 
 export interface SourceFingerprint {
   readonly path: string
@@ -34,9 +33,9 @@ export interface SourceFreshnessVerdict {
  * paths and `../` escapes let a deliverable fingerprint arbitrary host files).
  */
 function resolveTarget(workspace: string, filePath: string): string | undefined {
-  const root = resolve(workspace)
-  const abs = isAbsolute(filePath) ? resolve(filePath) : resolve(root, filePath)
-  return isInsideDir(abs, root) ? abs : undefined
+  const root = resolveCanonicalSync(workspace, '/')
+  const resolved = resolveCanonicalSync(filePath, root)
+  return isInsideDir(resolved, root) ? resolved : undefined
 }
 
 /** Snapshot mtime + SHA-256 of existing source files for later freshness checks. */

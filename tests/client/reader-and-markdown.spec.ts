@@ -132,4 +132,18 @@ describe('salvaged client primitives', () => {
     // Headless no-DOM call is a safe no-op
     expect(() => installThemeVars({ effect: () => {} })).not.toThrow()
   })
+
+  it('BUG-199: ignores emails and dotted software names instead of misreading them as file citations', () => {
+    const md = [
+      '## 事实',
+      '- 联系 cfo@example.com 核对 Node.js 与 next.js 运行环境及 example.org 域名',
+      '- **真实引用** 收入 500 万 (`sources/q3.csv:L14`)',
+    ].join('\n')
+    const parsed = parseDeliverableSections(md)
+    expect(parsed.facts[0]?.citation).toBeUndefined()
+    expect(parsed.facts[0]?.text).toContain('cfo@example.com')
+    expect(parsed.facts[0]?.text).toContain('Node.js')
+    expect(parsed.facts[0]?.text).toContain('next.js')
+    expect(parsed.facts[1]?.citation).toBe('sources/q3.csv:L14')
+  })
 })

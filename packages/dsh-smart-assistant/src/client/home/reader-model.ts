@@ -4,7 +4,13 @@ import { currentProductLang, tr } from '../chrome/i18n'
 import type { V4DraftTableRow, V4ReaderFact, V4ReaderScriptLine, V4ReaderSourceLine, V4ReaderVerifyRow, V4SourceLinkedReader } from './types'
 
 export const VERIFY_SCRIPT_RE = /\.(?:mjs|js|ts|py|sh)$/iu
-const CITATION_RE = /([\p{L}\p{N}_./-]+\.[A-Za-z][A-Za-z0-9]{0,7}(?::L\d+(?:-L?\d+)?)?)/u
+const CITATION_PATH_RE = /(?<![@\w/.-])((?:[\p{L}\p{N}_.-]+\/)+[\p{L}\p{N}_./-]+\.[A-Za-z][A-Za-z0-9]{0,7}(?::L\d+(?:-L?\d+)?)?)/u
+const CITATION_LINE_RE = /(?<![@\w/.-])([\p{L}\p{N}_.-]+\.[A-Za-z][A-Za-z0-9]{0,7}:L\d+(?:-L?\d+)?)/u
+function extractCitation(rawBody: string): string | undefined {
+  for (const m of rawBody.matchAll(/`([^`]+)`/gu)) { const f = CITATION_PATH_RE.exec(m[1]!)?.[1] ?? CITATION_LINE_RE.exec(m[1]!)?.[1]; if (f && !f.includes('..') && !f.startsWith('/')) return f }
+  const p = rawBody.replace(/https?:\/\/\S+/gu, ' '), f = CITATION_PATH_RE.exec(p)?.[1] ?? CITATION_LINE_RE.exec(p)?.[1]
+  return f && !f.includes('..') && !f.startsWith('/') ? f : undefined
+}
 
 export interface ParsedDeliverableSections {
   readonly facts: ReadonlyArray<Omit<V4ReaderFact, 'active'>>
@@ -28,9 +34,9 @@ export function parseDeliverableSections(markdown: string): ParsedDeliverableSec
     const bullet = /^(?:[-*+]|\d+\.)\s+(.+)$/u.exec(line)
     if (bullet === null || section === undefined) continue
     const rawBody = bullet[1]!.trim()
-    const citation = CITATION_RE.exec(rawBody)?.[1]
+    const citation = section === 'facts' ? extractCitation(rawBody) : undefined
     const unwrapped = rawBody.replace(/`([^`]+)`/gu, '$1').replace(/\*\*([^*]+)\*\*/gu, '$1')
-    const cleanText = (section === 'facts' && citation !== undefined ? unwrapped.replace(citation, '') : unwrapped).replace(/\(\s*\)|\[\s*\]/gu, '').replace(/\s+/gu, ' ').trim()
+    const cleanText = (citation !== undefined ? unwrapped.replace(citation, '') : unwrapped).replace(/\(\s*\)|\[\s*\]/gu, '').replace(/\s+/gu, ' ').trim()
     if (section === 'facts') facts.push({ id: `fact-${String(facts.length)}`, text: cleanText, ...(citation === undefined ? {} : { citation }) })
     else if (section === 'assumptions') assumptions.push(cleanText)
     else recommendations.push(cleanText)

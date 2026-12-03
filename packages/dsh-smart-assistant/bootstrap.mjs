@@ -96,6 +96,35 @@ export function recordedPid(raw) {
   return Number.isInteger(pid) && pid > 0 ? pid : undefined
 }
 
+/**
+ * Inspect an existing profile `package.json` without crashing on JSON primitives like `null`
+ * or `[]` (BUG-207), returning whether it is corrupt, missing its linked tarball, foreign, or owned.
+ * @param {string} raw
+ * @param {(path: string) => boolean} [pathExists]
+ * @returns {{ status: 'corrupt' | 'missing-tarball' | 'foreign' | 'owned', manifest?: Record<string, any> }}
+ */
+export function inspectProfileManifest(raw, pathExists = existsSync) {
+  let manifest
+  try {
+    manifest = JSON.parse(raw)
+  } catch {
+    return { status: 'corrupt' }
+  }
+  if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    return { status: 'corrupt' }
+  }
+  const recorded = manifest.dependencies?.['dsh-smart-assistant']
+  const recordedPath = typeof recorded === 'string' && (recorded.startsWith('file:') || recorded.startsWith('link:'))
+    ? recorded.slice(recorded.indexOf(':') + 1)
+    : undefined
+  if (recordedPath !== undefined && !pathExists(recordedPath)) {
+    return { status: 'missing-tarball' }
+  }
+  const bundles = manifest.dsh?.profile?.bundles
+  const owns = (Array.isArray(bundles) && bundles.includes('dsh-smart-assistant')) || recorded !== undefined
+  return owns ? { status: 'owned', manifest } : { status: 'foreign', manifest }
+}
+
 export function stripPresetSelection(text, options = {}) {
   const targetIds = options.presetIds ?? OWNED_PRESET_IDS
   if (targetIds.length === 0) return { text, action: 'none' }
@@ -477,37 +506,18 @@ console.log(`bootstrap: workspace ${providedWorkspace ?? (product ? 'unbound (th
 const profileManifestPath = join(profileDir, 'package.json')
 let profileExisted = existsSync(profileManifestPath)
 if (profileExisted) {
-  // A moved home leaves the profile manifest pointing at the old absolute tarball path.
-  // pnpm resolves that dependency before `plugin add`, so the profile cannot be repaired in
-  // place. The profile is launcher-owned; recreate it and leave the data dirs untouched.
-  let manifest
-  try {
-    manifest = JSON.parse(readFileSync(profileManifestPath, 'utf8'))
-  } catch {
-    manifest = undefined
-  }
-  if (manifest === undefined) {
+  // A moved home leaves the profile manifest pointing at the old absolute tarball path, and a
+  // truncated/primitive JSON value like `null` is not a usable object manifest (BUG-207).
+  const check = inspectProfileManifest(readFileSync(profileManifestPath, 'utf8'))
+  if (check.status === 'corrupt') {
     console.log('bootstrap: profile manifest is corrupt; recreating the profile; data dirs stay')
     rmSync(profileDir, { recursive: true, force: true })
     profileExisted = false
-  } else {
-    const recorded = manifest.dependencies?.['dsh-smart-assistant']
-    const recordedPath = typeof recorded === 'string' && (recorded.startsWith('file:') || recorded.startsWith('link:'))
-      ? recorded.slice(recorded.indexOf(':') + 1)
-      : undefined
-    if (recordedPath !== undefined && !existsSync(recordedPath)) {
-      console.log('bootstrap: profile points at a missing package tarball (home moved?); recreating the profile; data dirs stay')
-      rmSync(profileDir, { recursive: true, force: true })
-      profileExisted = false
-    }
-  }
-}
-if (profileExisted) {
-  const manifest = JSON.parse(readFileSync(profileManifestPath, 'utf8'))
-  const bundles = manifest.dsh?.profile?.bundles
-  const owns = Array.isArray(bundles) && bundles.includes('dsh-smart-assistant')
-    || manifest.dependencies?.['dsh-smart-assistant'] !== undefined
-  if (!owns) {
+  } else if (check.status === 'missing-tarball') {
+    console.log('bootstrap: profile points at a missing package tarball (home moved?); recreating the profile; data dirs stay')
+    rmSync(profileDir, { recursive: true, force: true })
+    profileExisted = false
+  } else if (check.status === 'foreign') {
     fail(`profile "${profile}" exists but is not owned by dsh-smart-assistant; choose another --profile or remove it`)
   }
 }

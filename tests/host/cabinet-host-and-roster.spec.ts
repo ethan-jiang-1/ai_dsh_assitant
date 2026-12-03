@@ -27,7 +27,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { createAssistantMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { PreToolDecision, ToolDefinition, ToolGuard } from '@deepseek-ai/dsh-tools'
-import { readIfcAuditEntries, saveDispatchRecords } from 'cabinet-core'
+import { loadDispatchRecords, readIfcAuditEntries, saveDispatchRecords } from 'cabinet-core'
 import {
   CabinetHostService,
   installBrainHooks,
@@ -2720,6 +2720,192 @@ describe('V2 Cabinet Host & Roster integration (real Cordis Context)', () => {
     expect(seatAgent.followups.length).toBe(seatFollowups)
     const persisted = JSON.parse(readFileSync(join(dataDir, 'shared', 'routines.json'), 'utf8')) as Array<{ lastTrigger?: { kind: string; reason: string } }>
     expect(persisted[0]?.lastTrigger).toMatchObject({ kind: 'manual', reason: '手动试跑（收件箱当前为空）' })
+
+    await ctx.fiber.dispose()
+  })
+
+  it('BUG-184: archiving a matter keeps interrupted dispatches terminal and never wakes the archived session on late subagent settle', async () => {
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    const ctx = new Context()
+    const liveAgents: FakeAgent[] = []
+    let seq = 0
+    ctx.provide('tools', { guard: () => () => {} } as never)
+    ctx.provide('agents', { list: () => liveAgents } as never)
+    ctx.provide('systemPrompt', { section: () => () => {} } as never)
+    ctx.provide('schedule', { list: async () => [], create: async () => ({ id: 's1' }), delete: async () => ({ deleted: true }) } as never)
+    ctx.provide('workspaceRegistry', {
+      archivedSessionIds: [],
+      list: () => [],
+      create: async (dir: string, title = '高管幕僚台') => ({ id: `ws-${dir}`, path: dir, title, sessionIds: [] }),
+      pinSession: async () => {},
+      archiveSession: async () => {},
+    } as never)
+    ctx.provide('sessionController', {
+      create: async ({ agentPreset }: { workspaceId: string; agentPreset: string }) => {
+        seq += 1
+        const sid = `sess-bug184-${seq}-${agentPreset}`
+        const agent = makeFakeAgent(sid, deskDir, agentPreset)
+        liveAgents.push(agent)
+        await ctx.serial('agent/created', { agent: agent as never, source: 'startup' })
+        return { sessionId: SessionId(sid), agentPreset }
+      },
+      rename: async () => {},
+      resolveAgent: async (sid: unknown) => {
+        const found = liveAgents.find(a => String(a.id) === String(sid))
+        return found ? { agent: found } : { error: new Error(`not found: ${String(sid)}`) }
+      },
+    } as never)
+
+    const spawnResolvers: Array<(r: { output: unknown[]; stopReason: string }) => void> = []
+    ctx.provide('subagents', {
+      startActivation: async ({ childId, request }: { childId?: string; request: { agentPreset?: string } }) => {
+        const cid = childId ?? `sub-184-${spawnResolvers.length + 1}`
+        const child = makeFakeAgent(cid, deskDir, request.agentPreset ?? 'cabinet-external')
+        liveAgents.push(child)
+        await ctx.serial('agent/created', { agent: child as never, source: 'subagent' as never })
+        return {
+          childId: cid,
+          result: new Promise(resolve => { spawnResolvers.push(resolve) }),
+        }
+      },
+      sendMessage: async () => ({ ok: true }),
+    } as never)
+
+    const host = new CabinetHostService(ctx, { dataDir, deskDir })
+    installIfcHooks(ctx, host)
+    const roster = new CabinetRosterService(ctx, undefined, { coalesceWindowMs: 10, maxConsecutiveWakes: 3 })
+    await roster.reconcileSeats()
+
+    const primarySeat = host.getManifest().seats.find(s => s.canDispatch)!
+    const { matter } = await roster.openMatter({ title: '归档中专事', brief: '后台子代理跑一半被归档', originSessionId: primarySeat.currentSessionId! })
+    const matterAgent = liveAgents.find(a => String(a.id) === matter.sessionId)!
+    const extSeat = host.getManifest().seats.find(s => s.preset === 'cabinet-external')!
+    const dispatched = await matterAgent.tools.get('cabinet_ask')!.execute(
+      { to: extSeat.id, title: '长耗时调研', brief: '查行业数据', wait: false },
+      { signal: new AbortController().signal } as never,
+    ) as { dispatchId: string }
+
+    const followupsBeforeArchive = matterAgent.followups.length
+    await roster.closeAndArchiveMatter(matter.matterId)
+    expect(roster.getDispatches().find(d => d.dispatchId === dispatched.dispatchId)?.status).toBe('interrupted')
+
+    // Late subagent settlement arrives after matter was archived -> must NOT overwrite interrupted or wake archived matter
+    spawnResolvers[0]!({ output: [], stopReason: 'aborted' })
+    await new Promise(r => setTimeout(r, 40))
+
+    const persisted = loadDispatchRecords(dataDir)
+    expect(persisted.kind).toBe('ok')
+    if (persisted.kind === 'ok') {
+      expect(persisted.value.find(d => d.dispatchId === dispatched.dispatchId)?.status).toBe('interrupted')
+    }
+    expect(matterAgent.followups.length).toBe(followupsBeforeArchive)
+
+    await ctx.fiber.dispose()
+  })
+
+  it('BUG-208: waitForSessionTurn gates approval/asked and ask_user_question on sawTurnStart in root-session fallback mode', async () => {
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    const ctx = new Context()
+    const liveAgents: FakeAgent[] = []
+    let seq = 0
+    ctx.provide('tools', { guard: () => () => {} } as never)
+    ctx.provide('agents', { list: () => liveAgents } as never)
+    ctx.provide('systemPrompt', { section: () => () => {} } as never)
+    ctx.provide('schedule', { list: async () => [], create: async () => ({ id: 's1' }), delete: async () => ({ deleted: true }) } as never)
+    ctx.provide('workspaceRegistry', {
+      archivedSessionIds: [],
+      list: () => [],
+      create: async (dir: string, title = '高管幕僚台') => ({ id: `ws-${dir}`, path: dir, title, sessionIds: [] }),
+      pinSession: async () => {},
+      archiveSession: async () => {},
+    } as never)
+    ctx.provide('sessionController', {
+      create: async ({ agentPreset }: { workspaceId: string; agentPreset: string }) => {
+        seq += 1
+        const sid = `sess-bug208-${seq}-${agentPreset}`
+        const agent = makeFakeAgent(sid, deskDir, agentPreset)
+        liveAgents.push(agent)
+        await ctx.serial('agent/created', { agent: agent as never, source: 'startup' })
+        return { sessionId: SessionId(sid), agentPreset }
+      },
+      rename: async () => {},
+      resolveAgent: async (sid: unknown) => {
+        const found = liveAgents.find(a => String(a.id) === String(sid))
+        return found ? { agent: found } : { error: new Error(`not found: ${String(sid)}`) }
+      },
+    } as never)
+
+    const host = new CabinetHostService(ctx, { dataDir, deskDir })
+    installIfcHooks(ctx, host)
+    const roster = new CabinetRosterService(ctx, undefined, { coalesceWindowMs: 20, maxConsecutiveWakes: 3 })
+    await roster.reconcileSeats()
+
+    const manifest = host.getManifest()
+    const primarySeat = manifest.seats.find(s => s.primary === true)!
+    const extSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
+    const primaryAgent = liveAgents.find(a => String(a.id) === primarySeat.currentSessionId)!
+
+    // Pre-materialize target root session (no `subagents` service -> root-session fallback path)
+    const targetSid = await roster.ensureSeatSession(extSeat.id)
+    const targetAgent = liveAgents.find(a => String(a.id) === targetSid)!
+
+    // Dispatch Task 1 asynchronously (wait: false) so it occupies the target session's FIFO queue
+    const task1 = await primaryAgent.tools.get('cabinet_ask')!.execute(
+      { to: extSeat.id, title: 'Task 1', brief: 'Background task 1', wait: false },
+      { signal: new AbortController().signal } as never,
+    ) as { status: string; dispatchId: string }
+    expect(task1.status).toBe('dispatched')
+    ctx.emit('session/event', targetAgent.session as never, {
+      type: 'user/message',
+      seq: 0,
+      time: Date.now(),
+      data: { source: { kind: 'cabinet-consult', dispatchId: task1.dispatchId, fromSeatId: primarySeat.id }, content: [] },
+    } as never)
+
+    // Queue Task 2 via cabinet_ask(wait: true) while Task 1 is running ahead of it in FIFO
+    let settled = false
+    const waitPromise = primaryAgent.tools.get('cabinet_ask')!.execute(
+      { to: extSeat.id, title: 'Task 2', brief: 'Wait for Task 2', wait: true },
+      { signal: new AbortController().signal } as never,
+    ).then((res) => {
+      settled = true
+      return res as { status: string; reply?: string }
+    })
+    await new Promise(r => setTimeout(r, 15))
+
+    // Task 1 emits turn/start, approval/asked, ask_user_question, and turn/end BEFORE Task 2's turn/start
+    ctx.emit('session/event', targetAgent.session as never, {
+      type: 'turn/start', seq: 1, time: Date.now(), data: { turn: 1 },
+    } as never)
+    ctx.emit('session/event', targetAgent.session as never, {
+      type: 'approval/asked', seq: 2, time: Date.now(), data: { id: 'ap-t1', toolName: 'write' },
+    } as never)
+    ctx.emit('session/event', targetAgent.session as never, {
+      type: 'tool/call', seq: 3, time: Date.now(), data: { name: 'ask_user_question', callId: 'q-t1' },
+    } as never)
+    ctx.emit('session/event', targetAgent.session as never, {
+      type: 'turn/end', seq: 4, time: Date.now(), data: { turn: 1 },
+    } as never)
+    await new Promise(r => setTimeout(r, 20))
+    expect(settled).toBe(false)
+
+    // Now Task 2 starts and completes normally
+    ctx.emit('session/event', targetAgent.session as never, { type: 'turn/start', seq: 5, time: Date.now(), data: { turn: 2 } } as never)
+    ctx.emit('session/event', targetAgent.session as never, {
+      type: 'assistant/message',
+      seq: 6,
+      time: Date.now(),
+      data: { message: createAssistantMessage({ content: [{ type: 'text', text: 'Task 2 real answer' }], source: { provider: 'm', model: 'm' } }) },
+    } as never)
+    ctx.emit('session/event', targetAgent.session as never, { type: 'turn/end', seq: 7, time: Date.now(), data: { turn: 2 } } as never)
+
+    const outcome = await waitPromise
+    expect(outcome.status).toBe('completed')
+    expect(outcome.reply).toContain('Task 2 real answer')
 
     await ctx.fiber.dispose()
   })

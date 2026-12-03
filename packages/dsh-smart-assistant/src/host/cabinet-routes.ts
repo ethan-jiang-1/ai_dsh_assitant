@@ -9,7 +9,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@deepseek-ai/dsh-client-connection'
@@ -843,12 +843,12 @@ function parseDeliverableVerification(
   }
   // BUG-135: a `verification.json` is a CLAIM. Recompute its arithmetic here, inside the bundle
   // directory, instead of trusting the seat's self-reported ticks.
-  const bundleDir = resolve(deskDir, dir)
-  const arithmetic = figures.length > 0
+  const bundleDir = resolveCanonicalSync(join(deskDir, dir), '/')
+  const arithmetic = figures.length > 0 || totals.length > 0
     ? checkArithmetic(figures, totals, {
         scriptExists: (scriptPath) => {
           if (typeof scriptPath !== 'string' || isAbsolute(scriptPath)) return false
-          const resolved = resolve(bundleDir, scriptPath)
+          const resolved = resolveCanonicalSync(scriptPath, bundleDir)
           if (!isInsideDir(resolved, bundleDir)) return false
           try { return statSync(resolved).isFile() } catch { return false }
         },
@@ -941,22 +941,29 @@ async function handleMemoryProposal(host: CabinetHostService, request: Request):
   if (idx === -1) return jsonRes({ ok: false, error: `Memory proposal not found: ${body.id}` }, 404)
 
   const target = loaded.value[idx]!
-  const targetPath = join(host.dataDir, target.targetFile)
+  const canonicalKey = resolveEditableBrainKey(host, target.targetFile)
+  if (canonicalKey === undefined) {
+    return jsonRes({ ok: false, error: `Target file not allowed: ${target.targetFile}` }, 403)
+  }
   let updated: MemoryProposalRecord = target
 
   if (action === 'confirm') {
     if (target.status !== 'pending') {
       return jsonRes({ ok: false, error: `Proposal ${target.id} is not pending (${target.status}).` }, 409)
     }
-    const current = existsSync(targetPath) ? readFileSync(targetPath, 'utf8') : ''
-    const applied = applyMemoryBullet(current, target.bullet, target.targetFile, {
+    const boundary = openBrainBoundary(host, true)
+    if (boundary === undefined) return jsonRes({ ok: false, error: 'cabinet data directory unavailable.' }, 500)
+    const read = readBrainFile(boundary, canonicalKey)
+    if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
+    const current = read.kind === 'ok' ? read.content : ''
+    const applied = applyMemoryBullet(current, target.bullet, canonicalKey, {
       ...(target.replaces !== undefined ? { replaces: target.replaces } : {}),
     })
     if (!applied.ok) return jsonRes({ ok: false, error: applied.error }, 422)
     if (!applied.alreadyPresent) {
-      mkdirSync(dirname(targetPath), { recursive: true })
-      atomicWriteFileSync(targetPath, applied.nextText)
-      host.recordMemoryChange(`${target.targetFile}: ${applied.normalizedBullet}`)
+      const written = await writeBrainFile(boundary, canonicalKey, applied.nextText)
+      if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
+      host.recordMemoryChange(`${canonicalKey}: ${applied.normalizedBullet}`)
     }
     updated = {
       ...target,
@@ -968,15 +975,20 @@ async function handleMemoryProposal(host: CabinetHostService, request: Request):
     if (target.status !== 'applied') {
       return jsonRes({ ok: false, error: `Proposal ${target.id} is not applied (${target.status}).` }, 409)
     }
-    const current = existsSync(targetPath) ? readFileSync(targetPath, 'utf8') : ''
+    const boundary = openBrainBoundary(host, false)
+    const read = readBrainFile(boundary, canonicalKey)
+    if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
+    const current = read.kind === 'ok' ? read.content : ''
     const reverted = revertMemoryBullet(current, target.bullet, target.previousLine)
     // BUG-167: claiming「已撤回」without touching the file is a lie; if the bullet is no longer on
     // disk, say so instead of marking the proposal reverted.
     if (!reverted.removed) {
-      return jsonRes({ ok: false, error: `Proposal ${target.id} is no longer present in ${target.targetFile}; nothing to revert.` }, 409)
+      return jsonRes({ ok: false, error: `Proposal ${target.id} is no longer present in ${canonicalKey}; nothing to revert.` }, 409)
     }
-    atomicWriteFileSync(targetPath, reverted.nextText)
-    host.recordMemoryChange(`Reverted from ${target.targetFile}: ${target.bullet}`)
+    const writeBoundary = boundary ?? openBrainBoundary(host, true)
+    const written = await writeBrainFile(writeBoundary, canonicalKey, reverted.nextText)
+    if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
+    host.recordMemoryChange(`Reverted from ${canonicalKey}: ${target.bullet}`)
     updated = { ...target, status: 'reverted' }
   } else {
     // BUG-147: an applied proposal may only be reverted. Dismissing it would drop the 1-click
@@ -1209,8 +1221,10 @@ async function handleCommitments(host: CabinetHostService, request: Request): Pr
   if (id === '' || (action !== 'postpone' && action !== 'cancel' && action !== 'edit')) {
     return jsonRes({ ok: false, error: 'id and one of postpone/cancel/edit are required.' }, 400)
   }
-  const path = join(host.dataDir, 'shared', 'commitments.md')
-  const current = existsSync(path) ? readFileSync(path, 'utf8') : ''
+  const boundary = openBrainBoundary(host, false)
+  const read = readBrainFile(boundary, 'shared/commitments.md')
+  if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
+  const current = read.kind === 'ok' ? read.content : ''
   const entries = parseCommitmentsMarkdown(current)
   const target = entries.find(entry => entry.id === id)
   if (target === undefined) return jsonRes({ ok: false, error: `Commitment not found: ${id}` }, 404)
@@ -1229,7 +1243,9 @@ async function handleCommitments(host: CabinetHostService, request: Request): Pr
     if (text === '') return entry
     return { ...entry, text: text.slice(0, 200), updatedAt: nowIso }
   })
-  atomicWriteFileSync(path, renderCommitmentsMarkdown(next))
+  const writeBoundary = boundary ?? openBrainBoundary(host, true)
+  const written = await writeBrainFile(writeBoundary, 'shared/commitments.md', renderCommitmentsMarkdown(next))
+  if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
   host.recordMemoryChange(`commitments.md: ${action} ${id}`)
   return jsonRes({ ok: true, commitments: next })
 }
@@ -1270,7 +1286,9 @@ async function handleMatter(host: CabinetHostService, roster: CabinetRosterServi
       const current = host.getMatterById(matterId)
       if (current === undefined) return jsonRes({ ok: false, error: `Matter not found: ${matterId}` }, 404)
       const now = new Date().toISOString()
-      const matter = host.commitMatter({ ...current, lastSeenAt: now, updatedAt: now })
+      // BUG-185: viewing a matter thread only advances `lastSeenAt` — never overwrite `updatedAt`,
+      // which would masquerade as an answer timestamp in `reconcileActiveMatters`.
+      const matter = host.commitMatter({ ...current, lastSeenAt: now })
       return jsonRes({ ok: true, matter, matters: host.getMatters() })
     }
     if (action === 'answer-pending') {

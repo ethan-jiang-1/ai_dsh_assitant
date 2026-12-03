@@ -241,6 +241,33 @@ describe('HTTP route invariants matrix (/api/cabinet.*)', () => {
       const rSym = await h.call('/api/cabinet.file?key=USER.md', 'GET')
       expect(rSym.status).toBe(403)
       expect(await rSym.text()).not.toContain('OUTSIDE_LEAK_CANARY')
+
+      // BUG-182: /api/cabinet.memory-proposal and /api/cabinet.commitments must enforce SafeBoundaryFs
+      const propId = 'mp-sym-test'
+      writeFileSync(
+        join(h.dataDir, 'shared', 'memory-proposals.json'),
+        JSON.stringify([{
+          id: propId,
+          targetFile: 'USER.md',
+          bullet: 'symlink escape test',
+          origin: 'user-explicit',
+          untrustedContext: false,
+          status: 'pending',
+          createdAt: new Date().toISOString(),
+          sessionId: 'sess-1',
+        }]),
+        'utf8',
+      )
+      const rPropSym = await h.call('/api/cabinet.memory-proposal', 'POST', { id: propId, action: 'confirm' })
+      expect(rPropSym.status).toBe(403)
+      expect(readFileSync(outsideFile, 'utf8')).toBe('OUTSIDE_LEAK_CANARY')
+
+      const commitPath = join(h.dataDir, 'shared', 'commitments.md')
+      rmSync(commitPath, { force: true })
+      symlinkSync(outsideFile, commitPath)
+      const rCommitSym = await h.call('/api/cabinet.commitments', 'POST', { id: 'c-1', action: 'cancel' })
+      expect(rCommitSym.status).toBe(403)
+      expect(readFileSync(outsideFile, 'utf8')).toBe('OUTSIDE_LEAK_CANARY')
     } finally {
       h.cleanup()
     }

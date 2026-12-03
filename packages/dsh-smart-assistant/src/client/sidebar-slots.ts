@@ -3,6 +3,7 @@ import type { CabinetClientStore } from './api'
 import { findMatterBySession, findPrimarySeat, findSeatBySession, isMatterUnread, isPrimaryTopicSession, useCabinetState } from './api'
 import { CABINET_PANEL_ID } from './cabinet-panel'
 import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
+import { applyTurnIntentWithSync } from './composer-controls'
 import type { ClientContext } from './chrome/contracts'
 import { lobbyAwaitingTotals, matterView } from './chrome/cards'
 import { tr, useProductLang } from './chrome/i18n'
@@ -187,7 +188,7 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
       const dom = props?.useInput !== undefined || typeof document === 'undefined' ? '' : (document.querySelector('[contenteditable="true"]')?.textContent ?? (document.querySelector('textarea') as HTMLTextAreaElement | null)?.value ?? '')
       const cur = (props?.useInput !== undefined ? liveDraft : dom).trim()
       if (cur !== '' && !PRESET_PROMPTS.has(cur) && !cur.startsWith('帮我拆解桌台 inbox') && !cur.startsWith('Analyze new desk inbox')) { focusComposerEnd(); return }
-      if (deepMode && activeSid !== undefined) void store.setTurnIntent(activeSid, { depthMode: 'deep' }).catch(() => {})
+      if (deepMode && activeSid !== undefined) void applyTurnIntentWithSync(store, activeSid, { depthMode: 'deep' }, lang)
       props?.inputActions?.setDraft?.(prompt)
       if (autoSend && typeof props?.inputActions?.submit === 'function') { queueMicrotask(() => { props.inputActions?.submit?.() }); return }
       queueMicrotask(focusComposerEnd)

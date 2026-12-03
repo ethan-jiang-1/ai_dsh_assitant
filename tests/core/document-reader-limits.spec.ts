@@ -246,4 +246,48 @@ describe('document reader XML entity decoding (BUG-150)', () => {
     expect(lines[2]).toBe('L3: Out of range &#999999999; and surrogate &#xD800; stay literal')
     expect(lines[3]).toBe('L4: Astral 😀 renders')
   })
+
+  it('BUG-190: ignores self-closing XML tags (<c .../>, <w:t/>, <a:t/>) without swallowing sibling nodes', () => {
+    const dir = tempDir()
+    const xlsxPath = join(dir, 'self-closing.xlsx')
+    writeFileSync(xlsxPath, buildZip([
+      {
+        name: 'xl/sharedStrings.xml',
+        bytes: Buffer.from(
+          '<?xml version="1.0" encoding="UTF-8"?><sst><si><t/></si><si><t>WRONG_STRING</t></si><si><t>Q3_REVENUE</t></si></sst>',
+          'utf8',
+        ),
+      },
+      {
+        name: 'xl/worksheets/sheet1.xml',
+        bytes: Buffer.from(
+          '<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>'
+          + '<row r="1"><c r="A1" t="s"/><c r="B1"><v>1</v></c></row>'
+          + '<row r="2"><c r="A2" s="1"/><c r="B2" t="s"><v>2</v></c></row>'
+          + '</sheetData></worksheet>',
+          'utf8',
+        ),
+      },
+    ]))
+
+    const xlsxRes = extractDocumentText(xlsxPath)
+    expect(xlsxRes.ok).toBe(true)
+    expect(xlsxRes.content).toContain('L2: 1')
+    expect(xlsxRes.content).toContain('L3: Q3_REVENUE')
+    expect(xlsxRes.content).not.toContain('WRONG_STRING')
+
+    const docxPath = join(dir, 'self-closing.docx')
+    writeFileSync(docxPath, buildZip([{
+      name: 'word/document.xml',
+      bytes: Buffer.from(
+        '<?xml version="1.0" encoding="UTF-8"?><w:document><w:body>'
+        + '<w:p><w:r><w:t/></w:r><w:r><w:t>Real text</w:t></w:r></w:p>'
+        + '</w:body></w:document>',
+        'utf8',
+      ),
+    }]))
+    const docxRes = extractDocumentText(docxPath)
+    expect(docxRes.ok).toBe(true)
+    expect(docxRes.content).toBe('L1: Real text')
+  })
 })

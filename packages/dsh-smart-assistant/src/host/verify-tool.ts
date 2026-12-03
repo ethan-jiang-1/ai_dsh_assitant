@@ -14,7 +14,7 @@
  * @module dsh-smart-assistant/host/verify-tool
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-session-query'
@@ -189,6 +189,17 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
             warnings: [],
           }
         }
+        let targetIsFile = false
+        try { targetIsFile = statSync(targetFile).isFile() } catch { targetIsFile = false }
+        if (!targetIsFile) {
+          return {
+            ok: false,
+            filePath: targetFile,
+            summary: 'Target directory has no README.md',
+            issues: [`Directory "${targetFile}" has no README.md; create README.md or pass a specific .md file path.`],
+            warnings: [],
+          }
+        }
         const markdown = readFileSync(targetFile, 'utf8')
         const issues: string[] = []
         const warnings: string[] = []
@@ -210,22 +221,23 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           warnings.push(`numbering gap: missing ${seqCheck.missing.join(', ')} — if files were merged, record the merge in the directory README`)
         }
 
-        // Arithmetic gate (when figures are supplied)
-        if (figures !== undefined && figures.length > 0) {
-          const figList: readonly Figure[] = figures.map(f => ({ label: f.label, value: f.value, script: f.script }))
-          const totList: readonly FigureTotal[] = (totals ?? []).map(t => ({
-            label: t.label,
-            over: [...t.over],
-            value: t.value,
-            script: t.script,
-          }))
+        // Arithmetic gate (when figures or totals are supplied, BUG-191)
+        const figList: readonly Figure[] = (figures ?? []).map(f => ({ label: f.label, value: f.value, script: f.script }))
+        const totList: readonly FigureTotal[] = (totals ?? []).map(t => ({
+          label: t.label,
+          over: [...t.over],
+          value: t.value,
+          script: t.script,
+        }))
+        if (figList.length > 0 || totList.length > 0) {
+          const canonicalFileDir = resolveCanonicalSync(fileDir, '/')
           const arith = checkArithmetic(figList, totList, {
             // BUG-115/134/139: the named file must be a real file INSIDE the deliverable directory —
             // an absolute path, a `..` escape or a bare directory name is not a shipped script.
             scriptExists: (scriptPath) => {
               if (isAbsolute(scriptPath)) return false
-              const resolved = resolve(fileDir, scriptPath)
-              if (!isInsideDir(resolved, resolve(fileDir))) return false
+              const resolved = resolveCanonicalSync(scriptPath, canonicalFileDir)
+              if (!isInsideDir(resolved, canonicalFileDir)) return false
               try { return statSync(resolved).isFile() } catch { return false }
             },
           })
@@ -237,18 +249,19 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
             for (const p of arith.value.problems) {
               issues.push(`arithmetic[${p.label}] (${p.reason}): ${p.detail}`)
             }
-            // BUG-115/116: a declared number the document never prints is an unverifiable self-declaration.
-            const declared = [
-              ...figList.map(f => ({ label: f.label, value: f.value, kind: 'figure' as const })),
-              ...totList.map(t => ({ label: t.label, value: t.value, kind: 'total' as const })),
-            ]
-            for (const mismatch of crossCheckDeclaredNumbers(markdown, declared).mismatches) {
-              issues.push(
-                mismatch.reason === 'not-finite'
-                  ? `declared ${mismatch.kind} "${mismatch.label}" is not a finite number`
-                  : `declared ${mismatch.kind} "${mismatch.label}" = ${String(mismatch.value)} does not appear in the document body — 正文与声明必须对得上`,
-              )
-            }
+          }
+          // BUG-115/116/191: always cross-check declared numbers even if `figures` was empty and
+          // `checkArithmetic` returned `corrupt`, so a `totals`-only call never skips body check.
+          const declared = [
+            ...figList.map(f => ({ label: f.label, value: f.value, kind: 'figure' as const })),
+            ...totList.map(t => ({ label: t.label, value: t.value, kind: 'total' as const })),
+          ]
+          for (const mismatch of crossCheckDeclaredNumbers(markdown, declared).mismatches) {
+            issues.push(
+              mismatch.reason === 'not-finite'
+                ? `declared ${mismatch.kind} "${mismatch.label}" is not a finite number`
+                : `declared ${mismatch.kind} "${mismatch.label}" = ${String(mismatch.value)} does not appear in the document body — 正文与声明必须对得上`,
+            )
           }
         }
 
@@ -412,15 +425,18 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           let touchedExternal = false
           let touchedSealed = false
           const formatted = page.items.map((hit) => {
+            const hitSid = String(hit.header.id)
             const rawPreset = hit.header.agentPreset
             const preset = rawPreset === undefined || rawPreset === '' ? 'unknown' : rawPreset
-            const isExternal = preset === 'cabinet-external'
+            const hitTaint = host.taint.effective(hitSid, host.parentChainOf(hitSid))
+            const isExternal = preset === 'cabinet-external' || hitTaint.untrustedInput
             if (isExternal) touchedExternal = true
-            // BUG-144(c): a `cabinet-sealed` hit is high-clearance content; pulling it into a
-            // general-tier context is a confidential read, exactly like opening
-            // `shared/confidential/`. A session with no preset cannot prove it is clean, so it is
-            // treated the same way (fail closed).
-            if (preset === 'cabinet-sealed' || preset === 'unknown') touchedSealed = true
+            // BUG-144(c) + BUG-204: a `cabinet-sealed` hit or any runtime-tainted session (e.g. a
+            // `cabinet-general` session that read confidential files or untrusted web output) must
+            // propagate taint into the recalling session so recall never launders taint.
+            if (preset === 'cabinet-sealed' || preset === 'unknown' || hitTaint.confidentialRead) {
+              touchedSealed = true
+            }
             const excerpt = hit.bestMatch.snippet.trim()
             const body = isExternal
               ? wrapUntrustedExternalContent(`session:${hit.header.id}`, excerpt)

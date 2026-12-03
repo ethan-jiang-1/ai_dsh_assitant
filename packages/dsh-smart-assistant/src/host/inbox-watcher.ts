@@ -195,6 +195,13 @@ export class DeskInboxWatcher {
     if (baselineOnly) return
 
     const relativePath = `inbox/${fileName}`
+    // BUG-186: updating/appending an already-queued inbox file supersedes its earlier `'new'`
+    // arrival record so `getNewArrivals()` never surfaces duplicate entries for the same path.
+    for (const [existingId, existingEntry] of this.arrivals) {
+      if (existingEntry.relativePath === relativePath && existingEntry.status === 'new') {
+        this.arrivals.delete(existingId)
+      }
+    }
     // BUG-157: hashing the fingerprint keeps ids stable but collision-resistant; encoding the
     // plaintext and truncating made two files with a shared prefix overwrite each other.
     const id = `inb-${createHash('sha256').update(fingerprint).digest('hex').slice(0, 14)}`

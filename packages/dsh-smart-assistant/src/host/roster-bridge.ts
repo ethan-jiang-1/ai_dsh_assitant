@@ -41,12 +41,14 @@ import {
   executeSeatRotation,
   extractPendingItems,
   findRoutineByQuery,
+  isInsideDir,
   isSubstantiveSummary,
   loadDispatchRecords,
   loadRoutines,
   markInterruptedDispatchesOnBoot,
   mergePendingItems,
   readDeliverableBundle,
+  resolveCanonicalSync,
   resolveDeliveredStatus,
   resolvePrimarySeat,
   saveDispatchRecords,
@@ -645,9 +647,11 @@ export class CabinetRosterService extends Service {
     const latest = host.getMatterById(input.matterId) ?? matter
     const itemsNow = latest.pendingItems ?? []
     const remaining = target !== undefined ? itemsNow.filter(item => item.id !== input.itemId) : []
+    const now = nowIso()
     const next: MatterRecord = {
       ...latest,
-      updatedAt: nowIso(),
+      updatedAt: now,
+      pendingAnsweredAt: now,
       pendingItems: remaining,
       pendingQuestion: remaining.length > 0,
       status: remaining.length === 0 && latest.status === 'pending_confirm' ? 'turned' : latest.status,
@@ -818,17 +822,21 @@ export class CabinetRosterService extends Service {
         )
         const conclusion = inspected?.primary !== undefined ? summarizeDeliverableConclusion(inspected.primary) : undefined
         const summary = this.matterSummaryCandidate(current, undefined, hasDeliverables, conclusion)
-        // BUG-159: an answer the principal just gave outranks the old draft still on disk; and when
-        // there are no deliverables on disk yet, reply-sourced pending items must never be wiped.
+        // BUG-159 + BUG-185: an answer the principal just gave outranks the old draft still on disk;
+        // once a deliverable is confirmed (`delivered`), stale pendingItems/pendingQuestion clear cleanly.
         const newestDeliverableAt = this.newestDeliverableMtime(deliverableDirs)
-        const answeredSinceDelivery = newestDeliverableAt !== undefined && Date.parse(current.updatedAt) >= newestDeliverableAt
-        const pendingItems = !hasDeliverables || answeredSinceDelivery
-          ? (current.pendingItems ?? [])
-          : mergePendingItems(
-              current.pendingItems,
-              this.extractMatterPendingItems(inspected, undefined),
-              inspected?.state === 'confirmed' || status === 'delivered',
-            )
+        const answeredStamp = current.pendingAnsweredAt ?? current.updatedAt
+        const answeredSinceDelivery = newestDeliverableAt !== undefined && Date.parse(answeredStamp) >= newestDeliverableAt
+        const contractConfirmed = inspected?.state === 'confirmed' || status === 'delivered'
+        const pendingItems = contractConfirmed
+          ? []
+          : !hasDeliverables || answeredSinceDelivery
+            ? (current.pendingItems ?? [])
+            : mergePendingItems(
+                current.pendingItems,
+                this.extractMatterPendingItems(inspected, undefined),
+                false,
+              )
         const { deliverableState: _previousState, summary: _previousSummary, ...base } = current
         // A bundle header (`> 版本 v1.0 · 状态：draft`) is not a summary; when the record only ever
         // captured one, drop it rather than keep a metadata fragment on the board.
@@ -839,8 +847,9 @@ export class CabinetRosterService extends Service {
           deliverableDirs,
           ...(inspected?.state !== undefined ? { deliverableState: inspected.state } : {}),
           pendingItems,
-          // A pending `ask_user_question` is not cleared by a re-read; only a turn end owns that.
-          pendingQuestion: current.pendingQuestion === true || pendingItems.length > 0,
+          // A pending `ask_user_question` is not cleared by a re-read while unconfirmed; confirmed
+          // delivery with zero remaining pendingItems clears stale pendingQuestion.
+          pendingQuestion: (contractConfirmed ? false : current.pendingQuestion === true) || pendingItems.length > 0,
           ...(repairedSummary !== undefined ? { summary: repairedSummary } : {}),
         }
         if (sameMatterState(current, next)) continue
@@ -1010,7 +1019,14 @@ export class CabinetRosterService extends Service {
 
   private settleAsyncDispatch(dispatchId: string, sessionId: string, rawReply: string, errorReason?: string): void {
     const existing = this.dispatches.get(dispatchId)
-    if (existing === undefined || existing.status === 'done' || existing.status === 'error') return
+    if (
+      existing === undefined
+      || existing.status === 'done'
+      || existing.status === 'error'
+      || existing.status === 'interrupted'
+    ) {
+      return
+    }
     this.asyncDispatchIds.delete(dispatchId)
     this.subagentActivationDispatchIds.delete(dispatchId)
     if (this.activeDispatchBySession.get(sessionId) === dispatchId) {
@@ -1061,7 +1077,7 @@ export class CabinetRosterService extends Service {
     }, { defer: true, logger: this.dispatchLog })
 
     // Propagate Lite-IFC taint onto caller session ONLY BEFORE notifying caller (NEVER contaminates other matters or Lobby!)
-    this.propagateDispatchResultTaint(updated.fromSessionId, targetSeat, updated.dispatchId)
+    this.propagateDispatchResultTaint(updated.fromSessionId, targetSeat, updated.dispatchId, sessionId)
     this.enqueueSettlement(updated, reply, false, targetSeat?.preset)
   }
 
@@ -1080,11 +1096,19 @@ export class CabinetRosterService extends Service {
     callerSessionId: string,
     targetSeat: SeatSpec | undefined,
     dispatchId: string,
+    targetSessionId?: string,
   ): void {
     if (targetSeat === undefined) return
-    if (targetSeat.preset === 'cabinet-sealed') {
+    // BUG-180: check runtime taint on the target session (a `cabinet-general` specialist such as
+    // `secretary` may read confidential data or call external MCP tools during its turn).
+    // Do NOT pass parentChainOf(targetSessionId) here to avoid echoing caller's own taint back.
+    const targetTaint = targetSessionId !== undefined
+      ? this.ctx.cabinetHost.taint.effective(targetSessionId)
+      : undefined
+    if (targetSeat.preset === 'cabinet-sealed' || targetTaint?.confidentialRead === true) {
       this.ctx.cabinetHost.taint.markConfidential(callerSessionId, `dispatch:${targetSeat.id}:${dispatchId}`)
-    } else if (targetSeat.preset === 'cabinet-external') {
+    }
+    if (targetSeat.preset === 'cabinet-external' || targetTaint?.untrustedInput === true) {
       this.ctx.cabinetHost.taint.markUntrusted(callerSessionId, `dispatch:${targetSeat.id}:${dispatchId}`)
     }
   }
@@ -1123,9 +1147,17 @@ export class CabinetRosterService extends Service {
   }
 
   private async flushSettlements(fromSessionId: string): Promise<void> {
-    const queue = this.pendingSettlements.get(fromSessionId)
-    if (queue === undefined || queue.length === 0) return
-    const batch = queue.splice(0, queue.length)
+    const rawQueue = this.pendingSettlements.get(fromSessionId)
+    if (rawQueue === undefined || rawQueue.length === 0) return
+    const rawBatch = rawQueue.splice(0, rawQueue.length)
+    // BUG-184: never wake an archived matter session or flush settlements for interrupted dispatches.
+    const matter = this.ctx.cabinetHost.getMatterBySessionId(fromSessionId)
+    if (matter?.status === 'archived') return
+    const batch = rawBatch.filter((item) => {
+      const live = this.dispatches.get(item.record.dispatchId)
+      return (live?.status ?? item.record.status) !== 'interrupted'
+    })
+    if (batch.length === 0) return
 
     const wakes = this.consecutiveWakes.get(fromSessionId) ?? 0
     if (wakes >= this.maxConsecutiveWakes) {
@@ -1168,7 +1200,7 @@ export class CabinetRosterService extends Service {
           : decisionOutcome === 'rejected' ? '审批被拒，专席按拒绝继续' : '问题已答复'
         return `[${live.dispatchId}] ${live.toDisplayName} 的${decisionOutcome === 'answered' ? '提问' : '审批'}已有结果（${verdict}），继续执行中，完成后自动回传，请勿重新派单。`
       }
-      const body = preset === 'cabinet-external'
+      const body = preset === 'cabinet-external' || live.taintProvenance === 'web-tainted'
         ? wrapUntrustedExternalContent(`${live.toSeatId}:${live.dispatchId}`, reply)
         : reply
       return `[${live.dispatchId}] ${live.toDisplayName}（${preset ?? 'specialist'}）已完成「${live.title}」:\n${body}`
@@ -1701,6 +1733,7 @@ export class CabinetRosterService extends Service {
         dshHome: host.dshHome,
         userHome: host.userHome,
         packageDir: host.packageDir,
+        dataDir: host.dataDir,
       })
       if (!check.ok || check.canonicalPath === undefined) {
         throw new Error(check.error ?? `Invalid desk directory: ${destDir}`)
@@ -1802,6 +1835,7 @@ export class CabinetRosterService extends Service {
       dshHome: host.dshHome,
       userHome: host.userHome,
       packageDir: host.packageDir,
+      dataDir: host.dataDir,
     })
     if (!check.ok || check.canonicalPath === undefined) {
       throw new Error(check.error ?? `Invalid desk directory: ${newDeskDir}`)
@@ -2001,6 +2035,24 @@ export class CabinetRosterService extends Service {
     host.commitMatter(record)
     this.syncDispatchTools()
 
+    // BUG-179: inherit taint from `originSessionId` (and any confidential `contextFiles`) so
+    // `cabinet_open_matter` can never launder Lobby confidential/untrusted taint into a clean Matter.
+    const originTaint = host.taint.effective(input.originSessionId, host.parentChainOf(input.originSessionId))
+    if (originTaint.confidentialRead) {
+      host.taint.markConfidential(matterSid, `matter-origin:${input.originSessionId}`)
+    }
+    if (originTaint.untrustedInput) {
+      host.taint.markUntrusted(matterSid, `matter-origin:${input.originSessionId}`)
+    }
+    if (input.contextFiles && input.contextFiles.length > 0) {
+      const confCanonical = resolveCanonicalSync(host.confidentialDir, host.deskDir)
+      for (const relOrAbs of input.contextFiles) {
+        if (isInsideDir(resolveCanonicalSync(relOrAbs, host.deskDir), confCanonical)) {
+          host.taint.markConfidential(matterSid, `matter-context:${relOrAbs}`)
+        }
+      }
+    }
+
     const resolved = await this.ctx.sessionController.resolveAgent(created.sessionId)
     if (!('error' in resolved)) {
       const filesBlock = input.contextFiles && input.contextFiles.length > 0
@@ -2058,13 +2110,37 @@ export class CabinetRosterService extends Service {
    */
   interruptOpenDispatchesForMatter(matterId: string): number {
     let interrupted = 0
+    const interruptedIds = new Set<string>()
     for (const [dispatchId, record] of this.dispatches) {
       if (record.matterId !== matterId) continue
       if (record.status !== 'queued' && record.status !== 'running' && record.status !== 'waiting_approval') continue
       this.dispatches.set(dispatchId, { ...record, status: 'interrupted', finishedAt: nowIso() })
+      this.asyncDispatchIds.delete(dispatchId)
+      this.subagentActivationDispatchIds.delete(dispatchId)
+      this.latestReplyByDispatch.delete(dispatchId)
+      this.waitingNoticeSent.delete(dispatchId)
+      interruptedIds.add(dispatchId)
       interrupted += 1
     }
-    if (interrupted > 0) this.persistDispatches()
+    if (interrupted > 0) {
+      for (const [sid, activeId] of this.activeDispatchBySession) {
+        if (interruptedIds.has(activeId)) this.activeDispatchBySession.delete(sid)
+      }
+      for (const [fromSid, queue] of this.pendingSettlements) {
+        const remaining = queue.filter(entry => !interruptedIds.has(entry.record.dispatchId))
+        if (remaining.length === 0) {
+          this.pendingSettlements.delete(fromSid)
+          const timer = this.coalesceTimers.get(fromSid)
+          if (timer !== undefined) {
+            clearTimeout(timer)
+            this.coalesceTimers.delete(fromSid)
+          }
+        } else if (remaining.length !== queue.length) {
+          this.pendingSettlements.set(fromSid, remaining)
+        }
+      }
+      this.persistDispatches()
+    }
     return interrupted
   }
 
@@ -2583,9 +2659,11 @@ export class CabinetRosterService extends Service {
                     this.settleAsyncDispatch(dispatchId, childSid, rawReply, errReason)
                     return
                   }
-                  this.propagateDispatchResultTaint(sid, targetSeat, dispatchId)
+                  this.propagateDispatchResultTaint(sid, targetSeat, dispatchId, childSid)
                   this.settleSyncDispatchRecord(record, rawReply, childSid)
-                  const safeReply = targetSeat.preset === 'cabinet-external'
+                  const childUntrusted = targetSeat.preset === 'cabinet-external'
+                    || this.ctx.cabinetHost.taint.effective(childSid).untrustedInput
+                  const safeReply = childUntrusted
                     ? wrapUntrustedExternalContent(`${targetSeat.id}:${dispatchId}`, rawReply)
                     : rawReply
                   finish({
@@ -2841,12 +2919,32 @@ export class CabinetRosterService extends Service {
         })
       }, DEFAULT_WAIT_TIMEOUT_MS)
 
+      const hasOtherOpenDispatch = (): boolean => {
+        const active = this.activeDispatchBySession.get(targetSid)
+        if (active !== undefined && active !== dispatchId) return true
+        for (const rec of this.dispatches.values()) {
+          if (
+            rec.toSessionId === targetSid
+            && rec.dispatchId !== dispatchId
+            && (rec.status === 'queued' || rec.status === 'running' || rec.status === 'waiting_approval')
+          ) {
+            return true
+          }
+        }
+        return false
+      }
+
       const offEvent = this.ctx.on('session/event', (session, event) => {
         if (String(session.id) !== targetSid) return
         if (event.type === 'turn/start') {
-          sawTurnStart = true
+          if (!hasOtherOpenDispatch()) sawTurnStart = true
           return
         }
+        // BUG-208: while an earlier FIFO dispatch is running ahead of us (or before our turn starts),
+        // ignore earlier turn's approval/asked, ask_user_question, assistant/message, and turn/end.
+        // Note: immediate single-turn mock callers with no prior dispatch still unwind on first
+        // approval/asked or ask_user_question when `!hasOtherOpenDispatch()`.
+        if (hasOtherOpenDispatch()) return
         if (event.type === 'approval/asked') {
           finish({
             status: 'awaiting_principal_in_advisor_session',
@@ -2882,8 +2980,10 @@ export class CabinetRosterService extends Service {
         }
         if (event.type === 'turn/end' && sawTurnStart) {
           const rawReply = latestReply || '(completed with no text output)'
-          this.propagateDispatchResultTaint(callerSid, targetSeat, dispatchId)
-          const safeReply = targetSeat.preset === 'cabinet-external'
+          this.propagateDispatchResultTaint(callerSid, targetSeat, dispatchId, targetSid)
+          const targetUntrusted = targetSeat.preset === 'cabinet-external'
+            || this.ctx.cabinetHost.taint.effective(targetSid).untrustedInput
+          const safeReply = targetUntrusted
             ? wrapUntrustedExternalContent(`${targetSeat.id}:${dispatchId}`, rawReply)
             : rawReply
           finish({
