@@ -6,7 +6,7 @@ import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { NButton, NIcon, NMenu, showCabinetToast } from './chrome/primitives'
 import { createElement as ce, reactSurface } from './chrome/runtime'
 
-const tierCode = (preset: string, lang: 'zh' | 'en'): string => preset === 'cabinet-sealed' ? tr('断网', 'SEALED', lang) : preset === 'cabinet-external' ? tr('外联', 'EXT', lang) : tr('协调', 'COORD', lang)
+const tierCode = (preset: string, lang: 'zh' | 'en'): string => preset === 'cabinet-sealed' ? tr('断网', 'Offline', lang) : preset === 'cabinet-external' ? tr('外联', 'Web', lang) : tr('协调', 'Coord', lang)
 
 type NativeModelDirectory = {
   readonly store: { getSnapshot: () => { readonly current: { readonly provider: string; readonly model: string; readonly reasoningEffort?: string } | null; readonly groups: readonly { readonly models: readonly { readonly id: string; readonly reasoning?: { readonly efforts: readonly { readonly id: string }[] } }[] }[] } }

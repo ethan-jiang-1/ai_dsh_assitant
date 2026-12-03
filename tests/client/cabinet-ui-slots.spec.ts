@@ -1122,7 +1122,7 @@ describe('Phase 3 native desktop UI slots', () => {
       }))
       expect(mBlank.el.querySelector('.dsha-reader [data-testid="dsha-reader-empty"]')).not.toBeNull()
       const openCabBtn = mBlank.el.querySelector('[data-testid="dsha-reader-open-cabinet"]') as HTMLButtonElement
-      expect(openCabBtn.textContent).toBe('Open Cabinet & Files')
+      expect(openCabBtn.textContent).toBe('Open My Team')
       await act(async () => { openCabBtn.click(); await Promise.resolve() })
       expect(panelSelected).toBe(CABINET_PANEL_ID)
       mBlank.unmount()
@@ -1441,7 +1441,7 @@ describe('Phase 3 native desktop UI slots', () => {
 
     const starter1 = mHero.el.querySelector('[data-testid="dsha-hero-starter-1"]') as HTMLButtonElement
     await act(async () => { starter1.click(); await Promise.resolve() })
-    expect(drafted.at(-1)).toContain('独立专事')
+    expect(drafted.at(-1)).toContain('独立事项')
     expect(submittedCount).toBe(0)
 
     const starter2 = mHero.el.querySelector('[data-testid="dsha-hero-starter-2"]') as HTMLButtonElement
@@ -1545,7 +1545,7 @@ describe('Phase 3 native desktop UI slots', () => {
 
     const mSpecHero = mount(React.createElement(Hero, { sessionId: 'sess-beta-lazy' }))
     const heroBackBtn = mSpecHero.el.querySelector('[data-testid="dsha-hero-back-primary"]') as HTMLButtonElement
-    expect(heroBackBtn.textContent).toBe('← 返回私人主理人')
+    expect(heroBackBtn.textContent).toBe('← 私人主理人')
     await act(async () => { heroBackBtn.click() })
     expect(openedSessions.at(-1)).toBe('sess-alpha')
     mSpecHero.unmount()
@@ -2361,7 +2361,7 @@ describe('Phase 3 native desktop UI slots', () => {
     const mPanel = mount(React.createElement(Panel))
     expect(mPanel.el.textContent).not.toContain('rev 7')
     const betaCard = mPanel.el.querySelector('[data-testid="dsha-seat-card-advisor-beta"]')!
-    expect(betaCard.textContent).toContain('SEALED · 物理断网')
+    expect(betaCard.textContent).toContain('离线核算 · 断网隔离')
     expect(betaCard.textContent).toContain('执行中')
     const moreBtn = betaCard.querySelector('[data-testid="dsha-seat-more-advisor-beta"] button') as HTMLButtonElement
     expect(moreBtn).not.toBeNull()
@@ -2552,7 +2552,7 @@ describe('Phase 3 native desktop UI slots', () => {
       },
     }))
     expect(mAsk.el.querySelector('[data-testid="dsha-ask-card-dsp-ma"]')?.textContent).toContain('离线核算')
-    expect(mAsk.el.querySelector('[data-testid="dsha-ask-card-dsp-ma"]')?.textContent).toContain('隔离执行中')
+    expect(mAsk.el.querySelector('[data-testid="dsha-ask-card-dsp-ma"]')?.textContent).toContain('幕僚办理中')
     await act(async () => {
       (mAsk.el.querySelector('button') as HTMLButtonElement).click()
     })
@@ -2569,7 +2569,7 @@ describe('Phase 3 native desktop UI slots', () => {
 
     const Hover = reg.get('sidebar.session.row.hover:dsh-smart-assistant.seat-hover') as (p: { sessionId: string }) => React.ReactElement
     const mHover = mount(React.createElement(Hover, { sessionId: 'sess-matter-party' }))
-    expect(mHover.el.querySelector('[data-testid="dsha-matter-hover-mtr-party"]')?.textContent).toContain('独立专事')
+    expect(mHover.el.querySelector('[data-testid="dsha-matter-hover-mtr-party"]')?.textContent).toContain('专项跟进')
     mHover.unmount()
 
     // BUG-097: an unread matter awaiting the principal's answer badges the leading dot

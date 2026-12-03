@@ -1,10 +1,10 @@
 /** Shared DSH-native UI helpers: memory bullet editing, DiffBlock conflicts, PresentedFileCard deliverables, and panel registration. */
 import type { MatterPendingItem, MatterRecord, MemoryConflict, MemoryProposalRecord } from 'cabinet-core'
 import type { CabinetClientStore, CabinetDeliverableSummary, CabinetStateSnapshot } from '../api'
-import { isMatterUnread } from '../api'
+import { findPrimarySeat, isMatterUnread } from '../api'
 import type { ClientContext } from './contracts'
-import { tr } from './i18n'
-import { NButton, NDiffBlock, NFileIcon, NIcon, NTag } from './primitives'
+import { fmtErr, tr } from './i18n'
+import { NButton, NDiffBlock, NFileIcon, NIcon, NTag, showCabinetToast } from './primitives'
 import { createElement as ce } from './runtime'
 
 export const tierBadge = (preset?: string, lang: 'zh' | 'en' = 'zh'): string =>
@@ -138,9 +138,31 @@ export function injectSlots(ctx: ClientContext, label: string, install: (slots: 
   const slots = ctx.slots; if (slots === undefined) return
   ctx.effect(() => { const ds = install(slots); return () => { for (const d of ds) if (typeof d === 'function') (d as () => void)() } }, label)
 }
-export const openSessionAndClose = (ctx: ClientContext, sessionId?: string): void => { if (sessionId !== undefined) { ctx.uiWorkspace?.openSession(sessionId); ctx.layout?.selectPanel(null) } }
-export function registerNavPanel(ctx: ClientContext, opts: { readonly id: string; readonly order: number; readonly label: () => string; readonly icon: unknown; readonly body: unknown; readonly effectLabel: string }): void {
-  injectSlots(ctx, opts.effectLabel, slots => [slots.inject('main', () => slots.register({ name: 'main', key: opts.id }, opts.body as never))])
+export function safeOpenSession(ctx: ClientContext, sessionId: string | undefined, lang: 'zh' | 'en' = 'zh'): boolean {
+  if (sessionId === undefined) return false
+  try { ctx.uiWorkspace?.openSession(sessionId); return true }
+  catch (err: unknown) { showCabinetToast(fmtErr(err, lang), { tone: 'warning' }); return false }
+}
+export const openSessionAndClose = (ctx: ClientContext, sessionId?: string): void => {
+  if (safeOpenSession(ctx, sessionId)) ctx.layout?.selectPanel(null)
+}
+export async function archiveMatterWithToast(
+  ctx: ClientContext,
+  store: CabinetClientStore,
+  matter: Pick<MatterRecord, 'matterId' | 'sessionId' | 'title'>,
+  lang: 'zh' | 'en',
+  returnToPrimary = false,
+): Promise<boolean> {
+  try {
+    await store.closeMatter(matter.matterId)
+    if (typeof ctx.uiWorkspace?.archiveSession === 'function') await ctx.uiWorkspace.archiveSession(matter.sessionId).catch(() => {})
+    showCabinetToast(tr(`已办完归档「${matter.title}」`, `Archived "${matter.title}"`, lang), { tone: 'success' })
+    if (returnToPrimary) safeOpenSession(ctx, findPrimarySeat(store.getSnapshot())?.currentSessionId, lang)
+    return true
+  } catch (e: unknown) { showCabinetToast(fmtErr(e, lang), { tone: 'warning' }); return false }
+}
+export function registerNavPanel(ctx: ClientContext, id: string, body: unknown, effectLabel: string): void {
+  injectSlots(ctx, effectLabel, slots => [slots.inject('main', () => slots.register({ name: 'main', key: id }, body as never))])
 }
 export const navBadgeIcon = (icon: ReturnType<typeof ce>, count: number, testId: string, cls = 'dsha-nav-badge'): ReturnType<typeof ce> =>
   ce('span', { style: { position: 'relative', display: 'inline-flex' } }, icon, count > 0 ? ce('span', { className: cls, 'data-testid': testId }, String(count)) : null)

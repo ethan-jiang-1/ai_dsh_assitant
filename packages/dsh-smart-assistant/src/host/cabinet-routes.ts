@@ -1279,6 +1279,12 @@ async function handleMatter(host: CabinetHostService, roster: CabinetRosterServi
       const matter = await roster.closeAndArchiveMatter(matterId)
       return jsonRes({ ok: true, matter, matters: host.getMatters() })
     }
+    if (action === 'reopen') {
+      const matterId = typeof body.matterId === 'string' ? body.matterId.trim() : ''
+      if (matterId === '') return jsonRes({ ok: false, error: 'matterId is required.' }, 400)
+      const matter = roster.reopenMatter(matterId)
+      return jsonRes({ ok: true, matter, matters: host.getMatters() })
+    }
     if (action === 'seen') {
       // BUG-097: viewing a matter thread clears its unread badge (`lastSeenAt`).
       const matterId = typeof body.matterId === 'string' ? body.matterId.trim() : ''

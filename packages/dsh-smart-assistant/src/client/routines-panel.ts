@@ -1,15 +1,13 @@
 /** Native DSH `sidebar.panellist` order 4: Routines panel (Switch toggles, native Schedule bridge, 1-click run + Toast). */
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, useCabinetState } from './api'
-import { navBadgeIcon, openSchedulesPanel, openSessionAndClose, readableSessionRef, registerNavPanel, svgBox, tierBadge } from './chrome/cards'
+import { openSchedulesPanel, openSessionAndClose, readableSessionRef, registerNavPanel, tierBadge } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { NButton, NIcon, NSwitch, NTag, showCabinetToast } from './chrome/primitives'
 import { createElement as ce, reactSurface } from './chrome/runtime'
 
 export const CABINET_ROUTINES_PANEL_ID = 'cabinet-routines'
-
-const RoutinesIcon = ({ size = 16 }: { readonly size?: number }) => svgBox(size, '0 0 20 20', {}, ce('circle', { cx: 10, cy: 10, r: 6.8, stroke: 'currentColor', strokeWidth: 1.4 }), ce('path', { d: 'M10 6.2v4.1l2.7 1.6', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' }))
 
 export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStore): () => ReturnType<typeof ce> {
   return function CabinetRoutinesPanel() {
@@ -75,7 +73,5 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
 }
 
 export function registerRoutinesPanel(ctx: ClientContext, store: CabinetClientStore): void {
-  const NavIcon = (props: { readonly size?: number }) =>
-    navBadgeIcon(ce(RoutinesIcon, props), (useCabinetState(store).routines ?? []).filter(r => r.enabled).length, 'dsha-nav-routines-badge', 'dsha-nav-badge info')
-  registerNavPanel(ctx, { id: CABINET_ROUTINES_PANEL_ID, order: 4, label: () => tr('流程规则', 'Flow rules'), icon: NavIcon, body: createRoutinesPanel(ctx, store), effectLabel: 'cabinet-client: routines panel' })
+  registerNavPanel(ctx, CABINET_ROUTINES_PANEL_ID, createRoutinesPanel(ctx, store), 'cabinet-client: routines panel')
 }

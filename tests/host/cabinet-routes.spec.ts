@@ -606,6 +606,21 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(closedMatter.status).toBe(200)
       expect((closedMatter.json.matter as { status: string }).status).toBe('archived')
 
+      // BUG-211: reopen restores archived matter cleanly to active state and persists on disk
+      const reopenedMatter = await h.call('/api/cabinet.matter', 'POST', {
+        action: 'reopen',
+        matterId: matterObj.matterId,
+      })
+      expect(reopenedMatter.status).toBe(200)
+      expect((reopenedMatter.json.matter as { status: string }).status).toBe('active')
+      expect(h.host.getMatterById(matterObj.matterId)?.status).toBe('active')
+      expect((await h.call('/api/cabinet.matter', 'POST', { action: 'reopen', matterId: 'mtr-nonexistent' })).status).toBe(404)
+
+      // BUG-216: reconcileActiveMatters keeps explicit deliverable-free delivered matter as delivered
+      h.host.commitMatter({ ...h.host.getMatterById(matterObj.matterId)!, status: 'delivered', deliverableState: 'confirmed', deliverableDirs: [] })
+      h.roster.reconcileActiveMatters()
+      expect(h.host.getMatterById(matterObj.matterId)?.status).toBe('delivered')
+
       const missingMatter = await h.call('/api/cabinet.matter', 'POST', {
         action: 'close-and-archive',
         matterId: 'mtr-nonexistent',

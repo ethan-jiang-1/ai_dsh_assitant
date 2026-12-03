@@ -138,3 +138,13 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-206](BUG-206-narrow-viewport-cab-grid-and-memory-hub-overflow.md) | `chrome/theme.ts` 与 `memory-hub-panel.ts` 收敛窄视口网格最小宽度与长词换行，消除 `.dsha-cab-grid`/`.dsha-mem-item` 横向溢出 | 2026-12-03 |
 | [BUG-207](BUG-207-bootstrap-crashes-on-null-json-manifest.md) | `bootstrap.mjs` 抽出 `inspectProfileManifest` 将 `null` / 非对象 JSON 原始值判为损坏并自愈重建 profile，且复用单次解析结果 | 2026-12-03 |
 | [BUG-208](BUG-208-wait-for-session-turn-unfiltered-approval-asked.md) | `waitForSessionTurn` 借助 `hasOtherOpenDispatch` 识别先发队列轮次，屏蔽先发轮次的 `turn/start`/`approval/asked`/`turn/end` 防误劫持 | 2026-12-03 |
+| [BUG-209](BUG-209-matter-pending-items-invisible-inside-matter.md) | 专项「进展与成果」顶卡内嵌 `renderMatterPendingBlock`，顶栏 `待你拍板` 徽章可点击直切并定位答复 | 2026-12-04 |
+| [BUG-210](BUG-210-matter-header-title-loss-and-overlap-with-right-reader.md) | 移除专项顶栏冗余「我的幕僚」按钮，`.titleRow` 容器查询收敛窄屏返回钮并保障标题最小可读宽度零重叠 | 2026-12-04 |
+| [BUG-211](BUG-211-archived-matter-click-desyncs-workspace-and-matters-json.md) | 新增 `/api/cabinet.matter` `action: 'reopen'` 同步解档 `matters.json` 与 DSH 会话，点击前置校验并捕获缺失会话异常 | 2026-12-04 |
+| [BUG-212](BUG-212-alt-meta-n-shortcut-creates-orphan-session-invisible-in-board.md) | 客户端 `ctx.effect` 注册 `window` capture `keydown` 拦截 `session.new` 快捷键导向主场并聚焦输入框（HMR 严格卸载） | 2026-12-04 |
+| [BUG-213](BUG-213-footer-utility-badge-occludes-icon.md) | `.dsha-nav-badge` 定位外移至图标右上外缘（`left: 100%`），宽/窄双态与 15×15 SVG 零交叠并保留 J4 计数 | 2026-12-04 |
+| [BUG-214](BUG-214-collapsed-rail-drops-matter-alert-and-silently-truncates-items.md) | 窄栏超出 6 项追加 `+N` 展开按钮 `dsha-rail-overflow`，专项顶栏收起态补显其余待拍板提醒胶囊 | 2026-12-04 |
+| [BUG-215](BUG-215-legacy-brand-and-engineering-jargon-leftovers-across-ui.md) | 工作区名统一为「私人幕僚台」（向后兼容「高管幕僚台」），客户端全量消除工程代号与旧术语 | 2026-12-04 |
+| [BUG-216](BUG-216-deliverable-free-delivered-matter-downgraded-to-active.md) | `resolveDeliveredStatus` 保留无待审目录的显式定稿 `delivered` 专项，不再被强降为 `turned` | 2026-12-04 |
+| [BUG-217](BUG-217-matter-progress-tab-duplicates-archive-button-without-toast.md) | 移除专项「进展与成果」页内重复 `dsha-view-close-matter`，统一由 `archiveMatterWithToast` 驱动顶栏/看板归档并弹 Toast | 2026-12-04 |
+| [BUG-218](BUG-218-specialist-1v1-session-loses-sidebar-orientation.md) | 后台幕僚 1v1 直连会话同步激活底部「幕僚」按钮与 `data-dsha-surface="specialist"`，恢复空间归属定位 | 2026-12-04 |

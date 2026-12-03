@@ -324,8 +324,8 @@ try {
       if (tab) tab.click()
       return Boolean(tab)
     })()`, false)
-    await page.waitFor(`return Boolean(document.querySelector('[data-testid="dsha-view-close-matter"]'))`, 'J5 Close & Archive button', 15_000)
-    await page.click('[data-testid="dsha-view-close-matter"]', 'J5 close and archive matter')
+    await page.waitFor(`return Boolean(document.querySelector('[data-testid="dsha-header-archive-matter"]'))`, 'J5 Close & Archive header button', 15_000)
+    await page.click('[data-testid="dsha-header-archive-matter"]', 'J5 close and archive matter')
     await page.waitFor(`
       return !document.querySelector('[data-testid="dsha-view-matter-scope"]') &&
         !document.querySelector('[data-testid^="dsha-board-matter-"]')

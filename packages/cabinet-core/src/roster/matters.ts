@@ -201,8 +201,13 @@ export function findSeatBindingInMatters(  list: readonly MatterRecord[],
 export function resolveDeliveredStatus(
   hasDeliverables: boolean,
   state: DeliverableContractState | undefined,
+  currentStatus?: MatterStatus,
 ): MatterStatus {
-  if (!hasDeliverables) return 'turned'
+  if (!hasDeliverables) {
+    return currentStatus === 'delivered' && state !== 'draft' && state !== 'review'
+      ? 'delivered'
+      : 'turned'
+  }
   return state === 'draft' || state === 'review' ? 'pending_confirm' : 'delivered'
 }
 

@@ -7,13 +7,13 @@
  */
 import type { MatterRecord } from 'cabinet-core'
 import type { CabinetClientStore, CabinetStateSnapshot } from './api'
-import { countAlertDispatches, findPrimarySeat, isDispatchRunning, isMatterUnread, useCabinetState } from './api'
+import { countAlertDispatches, findPrimarySeat, findSeatBySession, isDispatchRunning, isMatterUnread, useCabinetState } from './api'
 import { openPrimaryAssistant } from './brand-and-home'
 import { CABINET_PANEL_ID } from './cabinet-panel'
 import { injectSlots, matterView, navBadgeIcon, openSessionAndClose, svgBox } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
-import { tr, useProductLang } from './chrome/i18n'
-import { NIcon, NStateDot } from './chrome/primitives'
+import { fmtErr, tr, useProductLang } from './chrome/i18n'
+import { NIcon, NStateDot, showCabinetToast } from './chrome/primitives'
 import { createElement as ce, reactSurface } from './chrome/runtime'
 import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
 import { CABINET_ROUTINES_PANEL_ID } from './routines-panel'
@@ -93,40 +93,55 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
 
     const openMatter = (entry: BoardMatterEntry): void => {
       if (isMatterUnread(entry.matter)) void store.markMatterSeen(entry.matter.matterId).catch(() => {})
-      if (entry.bucket === 'archived' && archivedSet.has(entry.matter.sessionId) && typeof ctx.uiWorkspace?.unarchiveSession === 'function') {
-        void ctx.uiWorkspace.unarchiveSession(entry.matter.sessionId).then(() => openSessionAndClose(ctx, entry.matter.sessionId)).catch(() => openSessionAndClose(ctx, entry.matter.sessionId))
+      if (Object.keys(sessionsById).length > 0 && sessionsById[entry.matter.sessionId] === undefined) {
+        showCabinetToast(tr('未找到该事项的原会话，可能已被清理。', 'Original thread for this matter was not found.', lang), { tone: 'warning' })
+        return
+      }
+      if (entry.bucket === 'archived') {
+        void (async () => {
+          try {
+            if (archivedSet.has(entry.matter.sessionId) && typeof ctx.uiWorkspace?.unarchiveSession === 'function') await ctx.uiWorkspace.unarchiveSession(entry.matter.sessionId)
+            if (entry.matter.status === 'archived') await store.reopenMatter(entry.matter.matterId)
+            openSessionAndClose(ctx, entry.matter.sessionId)
+            showCabinetToast(tr(`已恢复办理「${entry.matter.title}」`, `Reopened "${entry.matter.title}"`, lang), { tone: 'success' })
+          } catch (e: unknown) { showCabinetToast(fmtErr(e, lang), { tone: 'warning' }) }
+        })()
         return
       }
       openSessionAndClose(ctx, entry.matter.sessionId)
     }
 
     if (!wide) {
+      const railItems = [...waiting, ...active, ...done], overflow = railItems.length - 6
       return ce('div', { className: 'dsha-board-rail', 'data-testid': 'dsha-action-board-rail' },
         ce('button', { type: 'button', className: `dsha-rail-btn${isHomeActive ? ' active' : ''}`, 'data-testid': 'dsha-home-anchor', title: primaryName, 'aria-label': primaryName, onClick: () => { openPrimaryAssistant(ctx, store) } }, ce(HomeGlyph, { size: 17 })),
-        ...[...waiting, ...active, ...done].slice(0, 6).map(e => ce('button', {
+        ...railItems.slice(0, 6).map(e => ce('button', {
           key: e.matter.matterId, type: 'button', className: `dsha-rail-btn${activePanelId === null && mainSid === e.matter.sessionId ? ' active' : ''}`,
           'data-testid': `dsha-board-item-${e.matter.matterId}`, title: `${e.matter.title} · ${e.subText}`, 'aria-label': e.matter.title,
           onClick: () => openMatter(e),
-        }, NStateDot({ state: e.dot, size: 9 }))))
+        }, NStateDot({ state: e.dot, size: 9 }))),
+        overflow > 0 ? ce('button', {
+          type: 'button', className: 'dsha-rail-btn dsha-rail-overflow', 'data-testid': 'dsha-rail-overflow',
+          title: tr(`展开全部 ${String(railItems.length)} 件事项`, `Expand all ${String(railItems.length)} matters`, lang),
+          'aria-label': tr(`展开全部 ${String(railItems.length)} 件事项`, `Expand all ${String(railItems.length)} matters`, lang),
+          onClick: () => { props?.expandSidebar?.() },
+        }, `+${String(overflow)}`) : null)
     }
+
+    const renderRow = (e: BoardMatterEntry, dotState: BoardMatterEntry['dot']) => ce('button', {
+      key: e.matter.matterId, type: 'button',
+      className: `dsha-board-item ${e.bucket}${activePanelId === null && !isHomeActive && mainSid === e.matter.sessionId ? ' selected' : ''}`,
+      'data-testid': `dsha-board-item-${e.matter.matterId}`, title: `${e.matter.title} · ${e.subText}`, onClick: () => openMatter(e),
+    },
+    ce('span', { className: 'dsha-board-dot' }, NStateDot({ state: dotState, size: dotState === 'ongoing' ? 10 : 7 })),
+    ce('span', { className: 'dsha-board-meta' }, ce('span', { className: 'dsha-board-title' }, e.matter.title), ce('span', { className: 'dsha-board-sub' }, e.subText)))
 
     const renderGroup = (key: string, label: string, list: readonly BoardMatterEntry[], tone: 'warn' | 'run' | 'ok') => list.length === 0 ? null : ce('div', { key, className: 'dsha-board-group', 'data-testid': `dsha-board-group-${key}` },
       ce('div', { className: `dsha-board-ghd ${tone}` },
         NStateDot({ state: tone === 'warn' ? 'warning' : tone === 'run' ? 'ongoing' : 'done', size: tone === 'run' ? 10 : 7 }),
         ce('span', undefined, label),
         ce('span', { className: 'dsha-board-cnt' }, String(list.length))),
-      ...list.map(e => {
-        const current = activePanelId === null && !isHomeActive && mainSid === e.matter.sessionId
-        return ce('button', {
-          key: e.matter.matterId, type: 'button', className: `dsha-board-item ${e.bucket}${current ? ' selected' : ''}`,
-          'data-testid': `dsha-board-item-${e.matter.matterId}`, title: `${e.matter.title} · ${e.subText}`,
-          onClick: () => openMatter(e),
-        },
-        ce('span', { className: 'dsha-board-dot' }, NStateDot({ state: e.dot, size: e.dot === 'ongoing' ? 10 : 7 })),
-        ce('span', { className: 'dsha-board-meta' },
-          ce('span', { className: 'dsha-board-title' }, e.matter.title),
-          ce('span', { className: 'dsha-board-sub' }, e.subText)))
-      }))
+      ...list.map(e => renderRow(e, e.dot)))
 
     return ce('div', { className: 'dsha-board', 'data-testid': 'dsha-action-board' },
       ce('button', {
@@ -148,33 +163,36 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
           ce('button', { type: 'button', className: `dsha-board-arch-btn${archOpen ? ' open' : ''}`, 'data-testid': 'dsha-board-arch-toggle', 'aria-expanded': archOpen, onClick: () => setArchOpen(o => !o) },
             NIcon(archOpen ? 'ChevronDown' : 'ChevronRight', 12),
             ce('span', undefined, tr(`已归档（${String(archived.length)}）`, `Archived (${String(archived.length)})`, lang))),
-          archOpen ? ce('div', { className: 'dsha-board-arch-list' }, ...archived.map(e => ce('button', {
-            key: e.matter.matterId, type: 'button', className: `dsha-board-item archived${activePanelId === null && !isHomeActive && mainSid === e.matter.sessionId ? ' selected' : ''}`,
-            'data-testid': `dsha-board-item-${e.matter.matterId}`, onClick: () => openMatter(e),
-          },
-          ce('span', { className: 'dsha-board-dot' }, NStateDot({ state: 'idle', size: 7 })),
-          ce('span', { className: 'dsha-board-meta' },
-            ce('span', { className: 'dsha-board-title' }, e.matter.title),
-            ce('span', { className: 'dsha-board-sub' }, e.subText))))) : null) : null))
+          archOpen ? ce('div', { className: 'dsha-board-arch-list' }, ...archived.map(e => renderRow(e, 'idle'))) : null) : null))
   }
 }
 
-export function createFooterUtilities(ctx: ClientContext, store: CabinetClientStore): (props?: { readonly wide?: boolean; readonly usePanelInfo?: ActionBoardProps['usePanelInfo'] }) => ReturnType<typeof ce> {
+export function createFooterUtilities(ctx: ClientContext, store: CabinetClientStore): (props?: { readonly wide?: boolean; readonly sessionId?: string; readonly usePanelInfo?: ActionBoardProps['usePanelInfo'] }) => ReturnType<typeof ce> {
   return function CabinetFooterUtilities(props) {
-    const lang = useProductLang(), state = useCabinetState(store), wide = props?.wide !== false
-    const activePanelId = props?.usePanelInfo ? props.usePanelInfo(s => s?.activePanelId ?? null) : (ctx.layout?.panelInfo.getSnapshot().activePanelId ?? null)
+    const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store), wide = props?.wide !== false
+    const [mountedSid, setMountedSid] = useState<string | undefined>(() => ctx.sidebarRight?.mounted?.getSnapshot())
+    const [panelId, setPanelId] = useState<string | null>(() => ctx.layout?.panelInfo.getSnapshot().activePanelId ?? null)
+    useEffect(() => {
+      const m = ctx.sidebarRight?.mounted, p = ctx.layout?.panelInfo
+      setMountedSid(m?.getSnapshot()); setPanelId(p?.getSnapshot().activePanelId ?? null)
+      const u1 = m?.subscribe?.(() => setMountedSid(m.getSnapshot())), u2 = props?.usePanelInfo ? undefined : p?.subscribe?.(() => setPanelId(p.getSnapshot().activePanelId ?? null))
+      return () => { u1?.(); u2?.() }
+    }, [ctx.sidebarRight?.mounted, ctx.layout?.panelInfo, props?.usePanelInfo])
+    const activePanelId = props?.usePanelInfo ? props.usePanelInfo(s => s?.activePanelId ?? null) : panelId
+    const primary = findPrimarySeat(state), curSid = props?.sessionId ?? mountedSid
+    const inSpecialist = activePanelId === null && curSid !== undefined && (() => { const s = findSeatBySession(state, curSid); return s !== undefined && s.id !== primary?.id })()
     const memCount = state.conflicts.filter(c => c.status === 'pending').length + (state.memoryProposals ?? []).filter(p => p.status === 'pending').length
     const routinesCount = (state.routines ?? []).filter(r => r.enabled).length
     const teamCount = countAlertDispatches(state)
     const items = [
-      { id: CABINET_MEMORY_PANEL_ID, short: tr('记忆', 'Memory', lang), aria: tr('记忆与成果', 'Memory & Vault', lang), testId: 'dsha-footer-memory', badge: memCount, badgeId: 'dsha-nav-memory-badge', badgeCls: 'dsha-nav-badge', icon: MemGlyph },
-      { id: CABINET_ROUTINES_PANEL_ID, short: tr('规矩', 'Rules', lang), aria: tr('流程规则', 'Flow rules', lang), testId: 'dsha-footer-routines', badge: routinesCount, badgeId: 'dsha-nav-routines-badge', badgeCls: 'dsha-nav-badge info', icon: RuleGlyph },
-      { id: CABINET_PANEL_ID, short: tr('幕僚', 'Team', lang), aria: tr('我的幕僚', 'My Team', lang), testId: 'dsha-footer-team', badge: teamCount, badgeId: 'dsha-nav-conflict-badge', badgeCls: 'dsha-nav-badge', icon: TeamGlyph },
+      { id: CABINET_MEMORY_PANEL_ID, short: tr('记忆', 'Memory', lang), aria: tr('记忆与成果', 'Memory & Vault', lang), testId: 'dsha-footer-memory', badge: memCount, badgeId: 'dsha-nav-memory-badge', badgeCls: 'dsha-nav-badge', icon: MemGlyph, active: activePanelId === CABINET_MEMORY_PANEL_ID },
+      { id: CABINET_ROUTINES_PANEL_ID, short: tr('规矩', 'Rules', lang), aria: tr('流程规则', 'Flow rules', lang), testId: 'dsha-footer-routines', badge: routinesCount, badgeId: 'dsha-nav-routines-badge', badgeCls: 'dsha-nav-badge info', icon: RuleGlyph, active: activePanelId === CABINET_ROUTINES_PANEL_ID },
+      { id: CABINET_PANEL_ID, short: tr('幕僚', 'Team', lang), aria: tr('我的幕僚', 'My Team', lang), testId: 'dsha-footer-team', badge: teamCount, badgeId: 'dsha-nav-conflict-badge', badgeCls: 'dsha-nav-badge', icon: TeamGlyph, active: activePanelId === CABINET_PANEL_ID || inSpecialist },
     ] as const
     return ce('div', { className: `dsha-footer-utils${wide ? '' : ' rail'}`, 'data-testid': 'dsha-footer-utils' },
       ...items.map(it => ce('button', {
-        key: it.id, type: 'button', className: `dsha-footer-btn${activePanelId === it.id ? ' active' : ''}`,
-        'data-testid': it.testId, 'aria-label': it.aria, title: it.aria, 'aria-current': activePanelId === it.id ? 'page' : undefined,
+        key: it.id, type: 'button', className: `dsha-footer-btn${it.active ? ' active' : ''}`,
+        'data-testid': it.testId, 'aria-label': it.aria, title: it.aria, 'aria-current': it.active ? 'page' : undefined,
         onClick: () => ctx.layout?.selectPanel(it.id),
       },
       navBadgeIcon(ce(it.icon, { size: wide ? 15 : 17 }), it.badge, it.badgeId, it.badgeCls),

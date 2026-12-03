@@ -4,6 +4,7 @@ import { findPrimarySeat, useCabinetState } from './api'
 import type { ClientContext } from './chrome/contracts'
 import { openSessionAndClose, svgBox } from './chrome/cards'
 import { tr, useProductLang } from './chrome/i18n'
+import { showCabinetToast } from './chrome/primitives'
 import { createElement as ce, reactSurface } from './chrome/runtime'
 
 export const CABINET_HOME_PANEL_ID = 'cabinet-home'
@@ -57,8 +58,8 @@ export function createHomeRedirectPanel(ctx: ClientContext, store: CabinetClient
     useEffect(() => { if (!openPrimaryAssistant(ctx, store)) void store.refresh(true).then(() => { openPrimaryAssistant(ctx, store) }) }, [primary?.currentSessionId])
     return ce('div', { className: 'dsha-cab', 'data-testid': 'dsha-home-redirect' },
       ce('div', { className: 'dsha-cab-body' }, ce('div', { className: 'dsha-cab-card' },
-        ce('strong', undefined, tr('正在回到私人助理…', 'Returning to your Personal Assistant…', lang)),
-        primary?.currentSessionId ? ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': 'dsha-home-open-primary', onClick: () => openPrimaryAssistant(ctx, store) }, tr('立即进入主对话', 'Open main chat', lang)) : null)))
+        ce('strong', undefined, tr('正在回到私人主理人…', 'Returning to your Personal Assistant…', lang)),
+        primary?.currentSessionId ? ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': 'dsha-home-open-primary', onClick: () => openPrimaryAssistant(ctx, store) }, tr('立即回到主理人对话', 'Open Home Chat', lang)) : null)))
   }
 }
 
@@ -80,7 +81,18 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
         // Ignore transient navigation errors during startup
       }
     })
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.repeat || e.shiftKey || e.code !== 'KeyN') return
+      const isDesktop = typeof document !== 'undefined' && document.documentElement.dataset.platform !== undefined
+      if (e.altKey ? !(e.metaKey || e.ctrlKey) : !(isDesktop && (e.metaKey || e.ctrlKey))) return
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.()
+      if (!openPrimaryAssistant(ctx, store)) return
+      showCabinetToast(tr('直接在此交代新事项即可', 'Start any new matter right here'), { tone: 'success' })
+      queueMicrotask(() => { (document.querySelector('[data-composer-input][contenteditable="true"], [contenteditable="true"], textarea') as HTMLElement | null)?.focus?.() })
+    }
+    if (typeof window !== 'undefined') window.addEventListener('keydown', onKeyDown, true)
     return () => {
+      if (typeof window !== 'undefined') window.removeEventListener('keydown', onKeyDown, true)
       if (typeof stopLayout === 'function') stopLayout()
       for (const d of disposers) if (typeof d === 'function') (d as () => void)()
     }

@@ -2,7 +2,7 @@
 import type { MemoryConflict } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, useCabinetState } from './api'
-import { appendMemoryLine, flattenSchedules, loadFilesMap, matchMemoryProposal, navBadgeIcon, openSchedulesPanel, openSessionAndClose, overdueCommitments, parseCommitmentRows, parseMemoryItems, readableSessionRef, registerNavPanel, renderConflictDiffCard, renderDeliverableCard, renderInlineBold, renderProposalsCard, svgBox, updateMemoryLine } from './chrome/cards'
+import { appendMemoryLine, flattenSchedules, loadFilesMap, matchMemoryProposal, openSchedulesPanel, openSessionAndClose, overdueCommitments, parseCommitmentRows, parseMemoryItems, readableSessionRef, registerNavPanel, renderConflictDiffCard, renderDeliverableCard, renderInlineBold, renderProposalsCard, updateMemoryLine } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { NButton, NFileIcon, NIcon, NInlineEditor, NInput, NRiskConfirm, NTag, showCabinetToast } from './chrome/primitives'
@@ -16,9 +16,6 @@ type HubTab = 'all' | 'memory' | 'commitments' | 'deliverables'
 const ORIGIN_LABEL: Readonly<Record<string, readonly [zh: string, en: string]>> = {
   'user-explicit': ['你的原话', 'Your verbatim words'],
   reflection: ['后台归纳', 'Background reflection'],
-}
-function MemoryHubIcon({ size = 16 }: { readonly size?: number }): ReturnType<typeof ce> {
-  return svgBox(size, '0 0 20 20', {}, ce('rect', { x: 3.5, y: 3, width: 13, height: 14, rx: 2.5, stroke: 'currentColor', strokeWidth: 1.4 }), ce('path', { d: 'M6.8 7.4h6.4M6.8 10.6h6.4M6.8 13.8h4', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' }))
 }
 
 export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientStore): () => ReturnType<typeof ce> {
@@ -192,9 +189,5 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
 }
 
 export function registerMemoryHubPanel(ctx: ClientContext, store: CabinetClientStore): void {
-  const NavIcon = (props: { readonly size?: number }) => {
-    const snap = useCabinetState(store)
-    return navBadgeIcon(ce(MemoryHubIcon, props), snap.conflicts.filter(c => c.status === 'pending').length + (snap.memoryProposals ?? []).filter(p => p.status === 'pending').length, 'dsha-nav-memory-badge')
-  }
-  registerNavPanel(ctx, { id: CABINET_MEMORY_PANEL_ID, order: 3, label: () => tr('记忆与成果', 'Memory & Vault'), icon: NavIcon, body: createMemoryHubPanel(ctx, store), effectLabel: 'cabinet-client: memory hub panel' })
+  registerNavPanel(ctx, CABINET_MEMORY_PANEL_ID, createMemoryHubPanel(ctx, store), 'cabinet-client: memory hub panel')
 }

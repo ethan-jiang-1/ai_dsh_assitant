@@ -5,9 +5,9 @@ import { CABINET_PANEL_ID } from './cabinet-panel'
 import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
 import { applyTurnIntentWithSync } from './composer-controls'
 import type { ClientContext } from './chrome/contracts'
-import { injectSlots, lobbyAwaitingTotals, matterView, svgBox } from './chrome/cards'
+import { archiveMatterWithToast, injectSlots, lobbyAwaitingTotals, matterView, safeOpenSession, svgBox } from './chrome/cards'
 import { tr, useProductLang } from './chrome/i18n'
-import { NButton, NStateDot, showCabinetToast } from './chrome/primitives'
+import { NButton, NStateDot } from './chrome/primitives'
 import { createElement as ce, reactSurface } from './chrome/runtime'
 
 const TIER_ZH: Readonly<Record<string, string>> = { 'cabinet-general': '综合协调档', 'cabinet-external': '情报外联档', 'cabinet-sealed': '内密核算档' }
@@ -25,7 +25,7 @@ export function createSeatLeading(store: CabinetClientStore): (props: { readonly
         const waiting = matter.status === 'waiting_approval' || (state.activeDispatches ?? []).some(d => d.matterId === matter.matterId && d.status === 'waiting_approval')
         const unread = isMatterUnread(matter)
         const titleTail = matter.pendingQuestion ? tr(' · 待你回答', ' · Awaiting your answer', lang) : unread ? tr(' · 有新回复，点开查看', ' · New reply, open to clear', lang) : waiting ? tr(' · 等待你确认', ' · Needs your review', lang) : ''
-        return ce('span', { className: `dsha-matter-dot${running ? ' running' : waiting ? ' warn' : unread ? ' unread' : ''}`, 'data-testid': `dsha-matter-leading-${matter.matterId}`, ...(matter.status === 'archived' ? { style: { opacity: 0.45 } } : {}), ...(unread ? { 'data-unread': 'true' } : {}), title: tr(`独立专事 · ${matter.title}${titleTail}`, `Matter · ${matter.title}${titleTail}`, lang) }, tr('事', 'M', lang))
+        return ce('span', { className: `dsha-matter-dot${running ? ' running' : waiting ? ' warn' : unread ? ' unread' : ''}`, 'data-testid': `dsha-matter-leading-${matter.matterId}`, ...(matter.status === 'archived' ? { style: { opacity: 0.45 } } : {}), ...(unread ? { 'data-unread': 'true' } : {}), title: tr(`专项跟进 · ${matter.title}${titleTail}`, `Matter · ${matter.title}${titleTail}`, lang) }, tr('事', 'M', lang))
       }
       if (!isPrimaryTopicSession(state, sessionId)) return null
       const primary = findPrimarySeat(state)
@@ -57,8 +57,8 @@ export function createSeatHover(store: CabinetClientStore): (props: { readonly s
       const linked = Object.keys(matter.specialistChildren ?? {}).length
       const [cls, zh, en] = matter.pendingQuestion ? ['warn', '❓ 待你回答', '❓ Awaiting answer'] : (MATTER_HOVER_STATUS[matter.status] ?? ['', '◉ 执行中', '◉ Active'])
       return ce('div', { className: 'dsha-seat-hover', 'data-testid': `dsha-matter-hover-${matter.matterId}` },
-        ce('div', { className: 'dsha-cab-row' }, smTag(tr('独立专事', 'Matter', lang)), smTag(tr(zh, en, lang), cls),
-          linked > 0 ? smTxt(tr(`${String(linked)} 位隔离专席`, `${String(linked)} specialist(s)`, lang)) : null,
+        ce('div', { className: 'dsha-cab-row' }, smTag(tr('专项跟进', 'Matter', lang)), smTag(tr(zh, en, lang), cls),
+          linked > 0 ? smTxt(tr(`${String(linked)} 位幕僚协同`, `${String(linked)} specialist(s)`, lang)) : null,
           matter.deliverableDirs.length > 0 ? smTxt(tr(`${String(matter.deliverableDirs.length)} 份交付物`, `${String(matter.deliverableDirs.length)} file(s)`, lang)) : null),
         matter.summary ? ce('div', undefined, matter.summary) : null,
         isMatterUnread(matter) ? ce('div', { style: { fontSize: '11px', color: 'var(--dsha-accent)' } }, tr('✉ 有新回复，点开专事即清零', '✉ New reply — open the thread to clear', lang)) : null)
@@ -108,26 +108,26 @@ export function createRotateMenuItem(store: CabinetClientStore, openSession: (si
 
 type StarterTuple = readonly [kicker: string, zhTitle: string, enTitle: string, zhDetail: string, enDetail: string, zhPrompt: string, enPrompt: string, autoSend?: boolean, deep?: boolean]
 const HERO_STARTERS: readonly StarterTuple[] = [
-  ['MODE · DEEP', '深想拆解难题', 'Deep analysis', '切换高思考深度，先拆核心矛盾', 'Switch to Deep mode & structure trade-offs', '帮我深度拆解一下：', 'Please deeply analyze: ', false, true],
-  ['MATTER · MULTI', '同时交办多件事', 'Delegate multiple matters', '一次交代多件无关事项，自动分窗并行推进', 'Hand off unrelated matters into isolated threads', '帮我同时推进这几件事，按独立专事分别建窗并派对应幕僚处理：\n1. ', 'Please open separate isolated Matter threads for these tasks:\n1. ', false, false],
-  ['ROUTINE · RUN', '常规流程与定时', 'Routines & schedules', '查看或一键试跑晨报、周复盘与收件箱例行', 'List or run standing routines & schedules', '/routine', '/routine', true, false],
+  ['深度思考', '深想拆解难题', 'Deep analysis', '切换高思考深度，先拆核心矛盾', 'Switch to Deep mode & structure trade-offs', '帮我深度拆解一下：', 'Please deeply analyze: ', false, true],
+  ['多事分办', '同时交办多件事', 'Delegate multiple matters', '一次交代多件无关事项，自动分窗并行推进', 'Hand off unrelated matters into isolated threads', '帮我同时推进这几件事，按独立事项分别建窗并派对应幕僚处理：\n1. ', 'Please open separate isolated Matter threads for these tasks:\n1. ', false, false],
+  ['定时与例行', '常规流程与定时', 'Routines & schedules', '查看或一键试跑晨报、周复盘与收件箱例行', 'List or run standing routines & schedules', '/routine', '/routine', true, false],
 ]
 /** BUG-113: preset-shaped first tasks for a blank specialist session so the first click teaches what this seat is for. */
 const SPECIALIST_STARTERS: Readonly<Record<string, readonly StarterTuple[]>> = {
   'cabinet-external': [
-    ['RESEARCH · BRIEF', '帮我查清一个外部问题', 'Research an outside question', '公开信息检索 + 来源标注 + 结论摘要', 'Public sources, citations, and a conclusion', '请帮我调研这个问题的公开资料，给出带来源链接的结论摘要：', 'Research this question from public sources and give me a cited summary: '],
-    ['RESEARCH · COMPARE', '对比两三个可选方案', 'Compare shortlisted options', '列出维度、优劣势与推荐项', 'Criteria, trade-offs, and a recommendation', '请对比这几个可选方案，按维度列出优劣势并给出推荐：', 'Compare these options by criteria and recommend one: '],
-    ['SOURCES · CHECK', '核对我手头这些说法', 'Fact-check claims I have', '逐条标注可信 / 存疑 / 无法证实', 'Mark each claim verified, doubtful, or unverifiable', '请核对我下面这些说法，逐条标注可信度与来源：', 'Verify these claims and mark each with a confidence and source: '],
+    ['公开调研', '帮我查清一个外部问题', 'Research an outside question', '公开信息检索 + 来源标注 + 结论摘要', 'Public sources, citations, and a conclusion', '请帮我调研这个问题的公开资料，给出带来源链接的结论摘要：', 'Research this question from public sources and give me a cited summary: '],
+    ['方案对比', '对比两三个可选方案', 'Compare shortlisted options', '列出维度、优劣势与推荐项', 'Criteria, trade-offs, and a recommendation', '请对比这几个可选方案，按维度列出优劣势并给出推荐：', 'Compare these options by criteria and recommend one: '],
+    ['事实核对', '核对我手头这些说法', 'Fact-check claims I have', '逐条标注可信 / 存疑 / 无法证实', 'Mark each claim verified, doubtful, or unverifiable', '请核对我下面这些说法，逐条标注可信度与来源：', 'Verify these claims and mark each with a confidence and source: '],
   ],
   'cabinet-sealed': [
-    ['CALC · VERIFY', '帮我复算一组数字', 'Recompute a set of numbers', '离线确定性测算，不联网', 'Deterministic offline arithmetic', '请用离线测算复算这组数字，并指出与我的口径是否一致：', 'Recompute these numbers offline and tell me whether they match my figures: '],
-    ['DOC · CHECK', '核验一份表格或方案', 'Verify a sheet or plan', '金额一致性、引用、结构与口径', 'Totals, citations, structure, and definitions', '请核验工作台里这份交付文档的口径一致性：', 'Verify the internal consistency of this deliverable: '],
-    ['BUDGET · MODEL', '做一版预算敏感性测算', 'Model budget sensitivity', '按三档假设给出结果区间', 'Range under three assumption tiers', '请基于这几项假设做一版预算敏感性测算，给出三档结果：', 'Model budget sensitivity under three assumption tiers: '],
+    ['数字复算', '帮我复算一组数字', 'Recompute a set of numbers', '离线确定性测算，不联网', 'Deterministic offline arithmetic', '请用离线测算复算这组数字，并指出与我的口径是否一致：', 'Recompute these numbers offline and tell me whether they match my figures: '],
+    ['口径核验', '核验一份表格或方案', 'Verify a sheet or plan', '金额一致性、引用、结构与口径', 'Totals, citations, structure, and definitions', '请核验工作台里这份交付文档的口径一致性：', 'Verify the internal consistency of this deliverable: '],
+    ['预算测算', '做一版预算敏感性测算', 'Model budget sensitivity', '按三档假设给出结果区间', 'Range under three assumption tiers', '请基于这几项假设做一版预算敏感性测算，给出三档结果：', 'Model budget sensitivity under three assumption tiers: '],
   ],
   'cabinet-general': [
-    ['DRAFT · MEMO', '立一份决策备忘', 'Draft a decision memo', '结论、依据、代价、下一步', 'Conclusion, evidence, cost, next step', '请就这件事写一份决策备忘，包含结论、依据、代价与下一步：', 'Draft a decision memo for this: conclusion, evidence, cost, next step: '],
-    ['PLAN · SPLIT', '把一件事拆成可执行步骤', 'Break one job into steps', '排序、负责人、时间点与验收', 'Ordering, owner, timing, acceptance', '请把这件事拆成可执行步骤，标明顺序、负责人与验收标准：', 'Break this into executable steps with ordering, owners, and acceptance: '],
-    ['REVIEW · RISK', '挑出方案里的风险', 'Surface the risks', '最坏情况、触发条件与兜底', 'Worst case, triggers, and fallbacks', '请挑出这个方案的主要风险，说明触发条件与兜底动作：', 'Surface the main risks with triggers and fallbacks: '],
+    ['决策备忘', '立一份决策备忘', 'Draft a decision memo', '结论、依据、代价、下一步', 'Conclusion, evidence, cost, next step', '请就这件事写一份决策备忘，包含结论、依据、代价与下一步：', 'Draft a decision memo for this: conclusion, evidence, cost, next step: '],
+    ['步骤拆解', '把一件事拆成可执行步骤', 'Break one job into steps', '排序、负责人、时间点与验收', 'Ordering, owner, timing, acceptance', '请把这件事拆成可执行步骤，标明顺序、负责人与验收标准：', 'Break this into executable steps with ordering, owners, and acceptance: '],
+    ['风险排查', '挑出方案里的风险', 'Surface the risks', '最坏情况、触发条件与兜底', 'Worst case, triggers, and fallbacks', '请挑出这个方案的主要风险，说明触发条件与兜底动作：', 'Surface the main risks with triggers and fallbacks: '],
   ],
 }
 const PRESET_PROMPTS = new Set(HERO_STARTERS.flatMap(([, , , , , z, e]) => [z.trim(), e.trim()]))
@@ -169,6 +169,11 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
     const heroShell = (lead: ReturnType<typeof ce>, backText: string | undefined, ...tail: Array<ReturnType<typeof ce> | null>) =>
       ce('div', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' }, ce('div', { className: 'dsha-hero-row' }, lead, backText !== undefined ? backBtn(backText) : null, cabBtn), ...tail)
     const matter = findMatterBySession(state, activeSid), isTopic = isPrimaryTopicSession(state, activeSid)
+    useEffect(() => {
+      if (typeof document === 'undefined' || matter !== undefined || seat === undefined || seat.id === primary?.id) return undefined
+      document.documentElement.dataset.dshaSurface = 'specialist'
+      return () => { if (document.documentElement.dataset.dshaSurface === 'specialist') delete document.documentElement.dataset.dshaSurface }
+    }, [matter !== undefined, seat?.id, primary?.id])
     if (seat === undefined) {
       if (primary?.currentSessionId === undefined) return null
       if (matter !== undefined) {
@@ -191,14 +196,14 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
     if (!isPrimary) {
       const sealMsg = seat.preset === 'cabinet-sealed' ? tr('离线核算 · 无法联网，仅读取工作台与显式授权目录并做确定性复算', 'Offline sealed tier · no web access; reads desk & authorized folders only', lang)
         : seat.preset === 'cabinet-external' ? tr('公网查证 · 可检索公开资料，不接触内部机密目录', 'Public web research · searches public web; blocked from confidential folders', lang) : tr('1 对 1 专项沟通', 'Dedicated 1-on-1 advisor chat', lang)
-      return heroShell(chip, tr(`← 返回${primary?.displayName ?? ''}`, `← Back to ${primary?.displayName ?? ''}`, lang),
+      return heroShell(chip, tr(`← ${primary?.displayName ?? ''}`, `← ${primary?.displayName ?? ''}`, lang),
         ce('div', { className: 'dsha-seal-banner', 'data-testid': 'dsha-specialist-boundary' }, sealMsg),
         // BUG-113: a first-time blank specialist explains itself and offers task-shaped entrances.
         state.seatBlankById?.[seat.id] === true ? ce('div', { className: 'dsha-hero-cards', 'data-testid': 'dsha-specialist-onboarding' },
           // BUG-130: the explainer spans the whole row in the 3-column grid.
           ce('div', { className: 'dsha-seal-banner dsha-specialist-intro', 'data-testid': 'dsha-specialist-intro' },
             ce('strong', undefined, tr(`${seat.displayName} 还没接到过任务`, `${seat.displayName} has no work yet`, lang)),
-            ce('div', undefined, tr(`这里是 ${seat.displayName} 的独立专席会话：${withoutTrailingStop(seat.roleSummary ?? tr('专职处理分配到的活', 'Handles assigned work', lang))}。现在空白，是因为还没有人交办；你在这里说的话只有它读得到，${primary?.displayName ?? ''} 在客厅可以把活派过来。`, `This is ${seat.displayName}'s dedicated session: ${withoutTrailingStop(seat.roleSummary ?? 'handles assigned work')}. It is empty because nothing has been assigned yet — anything you say here stays in this thread, and ${primary?.displayName ?? 'the assistant'} can dispatch work to it from the Lobby.`, lang))),
+            ce('div', undefined, tr(`这里是 ${seat.displayName} 的 1 对 1 专属对话：${withoutTrailingStop(seat.roleSummary ?? tr('专职处理分配到的活', 'Handles assigned work', lang))}。现在空白，是因为还没有人交办；你在这里说的话只有它读得到，${primary?.displayName ?? ''} 在主理人对话里也能把活派过来。`, `This is ${seat.displayName}'s dedicated 1-on-1 chat: ${withoutTrailingStop(seat.roleSummary ?? 'handles assigned work')}. It is empty because nothing has been assigned yet — anything you say here stays in this thread, and ${primary?.displayName ?? 'the assistant'} can also assign work from the home chat.`, lang))),
           ...((SPECIALIST_STARTERS[seat.preset] ?? SPECIALIST_STARTERS['cabinet-general'])!).map(([k, zT, eT, zD, eD, zP, eP], index) =>
             heroCard(String(index), `dsha-specialist-starter-${String(index)}`, false, tr('点击填入并聚焦输入框', 'Click to prefill and focus', lang), k, tr(zT, eT, lang), tr(zD, eD, lang), () => trigger(tr(zP, eP, lang), false)))) : null)
     }
@@ -208,7 +213,7 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
       ce('div', { className: 'dsha-hero-cards', 'data-testid': 'dsha-hero-starters-row' },
         ...starters.map(([k, zL, eL, zD, eD, zP, eP, send = false, deep = false], i) =>
           heroCard(String(i), `dsha-hero-starter-${String(i)}`, send, send ? tr('点击立即发送开场白', 'Click to send immediately', lang) : tr('点击填入并聚焦输入框', 'Click to prefill and focus', lang), k, tr(zL, eL, lang), tr(zD, eD, lang), () => trigger(tr(zP, eP, lang), send, deep))),
-        arr === undefined ? null : heroCard('inb', 'dsha-hero-inbox', true, arr.fileName, 'INBOX · FILE', `📥 ${arr.fileName}`, tr('交给幕僚团并行拆解', 'Analyze with team', lang), () => trigger(tr(`帮我拆解桌台 inbox 新文件：${arr.relativePath}`, `Analyze new desk inbox file: ${arr.relativePath}`, lang), true))))
+        arr === undefined ? null : heroCard('inb', 'dsha-hero-inbox', true, arr.fileName, tr('桌面收件箱', 'Inbox file', lang), `📥 ${arr.fileName}`, tr('交给幕僚团并行拆解', 'Analyze with team', lang), () => trigger(tr(`帮我拆解桌台 inbox 新文件：${arr.relativePath}`, `Analyze new desk inbox file: ${arr.relativePath}`, lang), true))))
   }
 }
 
@@ -226,7 +231,8 @@ export function createMatterHeaderBack(ctx: ClientContext, store: CabinetClientS
     const label = tr(`← ${primary.displayName}`, `← ${primary.displayName}`, lang)
     return NButton({
       variant: 'outline', size: 'sm', className: 'dsha-matter-back', 'data-testid': 'dsha-header-back-primary', title: label,
-      onClick: () => ctx.uiWorkspace?.openSession(primary.currentSessionId!), children: label,
+      onClick: () => safeOpenSession(ctx, primary.currentSessionId!, lang),
+      children: ce('span', { 'data-short': tr('返回', 'Back', lang) }, '← ', ce('span', { className: 'dsha-back-name' }, primary.displayName)),
     })
   }
 }
@@ -239,10 +245,15 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
     const seat = activeSid ? findSeatBySession(state, activeSid) : undefined, primary = findPrimarySeat(state)
     const matter = findMatterBySession(state, activeSid), isTopic = isPrimaryTopicSession(state, activeSid)
     useEffect(() => {
+      if (typeof document === 'undefined' || matter !== undefined || seat === undefined || seat.id === primary?.id) return undefined
+      document.documentElement.dataset.dshaSurface = 'specialist'
+      return () => { if (document.documentElement.dataset.dshaSurface === 'specialist') delete document.documentElement.dataset.dshaSurface }
+    }, [matter !== undefined, seat?.id, primary?.id])
+    useEffect(() => {
       if (typeof document === 'undefined') return undefined
-      document.documentElement.dataset.dshaSurface = matter !== undefined ? 'matter' : 'lobby'
+      document.documentElement.dataset.dshaSurface = matter !== undefined ? 'matter' : seat !== undefined && seat.id !== primary?.id ? 'specialist' : 'lobby'
       return () => { delete document.documentElement.dataset.dshaSurface }
-    }, [matter !== undefined])
+    }, [matter !== undefined, seat?.id, primary?.id])
 
     const specialists = state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary?.id)
     const pendingConflicts = state.conflicts.filter(c => c.status === 'pending').length
@@ -256,30 +267,37 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
     const dot = nonMatterAlerts > 0 ? ce('span', { className: 'dsha-util-dot', 'data-testid': 'dsha-header-alert-dot' }) : null
     const isPrimaryMain = primary?.currentSessionId !== undefined && activeSid === primary.currentSessionId
 
+    const collapsedPill = (count: number, target?: NonNullable<typeof state.matters>[number]) => count > 0 && target !== undefined
+      ? ce('button', {
+        type: 'button', className: 'dsha-util-pill warn dsha-collapsed-alert', 'data-testid': 'dsha-header-collapsed-alert',
+        onClick: () => { safeOpenSession(ctx, target.sessionId, lang); void store.markMatterSeen(target.matterId).catch(() => {}) },
+      }, NStateDot({ state: 'warning', size: 7 }), ce('span', undefined, String(count), ce('span', { className: 'dsha-alert-suffix' }, tr(' 件等你拍板', ' awaiting you', lang))))
+      : null
+
     if (!isPrimaryMain && primary?.currentSessionId !== undefined) {
       const mv = matter !== undefined ? matterView(matter, lang) : undefined
+      const otherWaiting = (state.matters ?? []).filter(m => m.status !== 'archived' && m.matterId !== matter?.matterId && matterView(m, lang).awaiting)
       const onArchive = (): void => {
         if (matter === undefined || archiving) return
-        setArchiving(true)
-        void store.closeMatter(matter.matterId)
-          .then(async () => {
-            if (typeof ctx.uiWorkspace?.archiveSession === 'function') {
-              await ctx.uiWorkspace.archiveSession(matter.sessionId).catch(() => {})
-            }
-            showCabinetToast(tr(`已办完归档「${matter.title}」`, `Archived "${matter.title}"`, lang), { tone: 'success' })
-            ctx.uiWorkspace?.openSession(primary.currentSessionId!)
-          })
-          .catch((e: unknown) => showCabinetToast(e instanceof Error ? e.message : String(e), { tone: 'warning' }))
-          .finally(() => setArchiving(false))
+        setArchiving(true); void archiveMatterWithToast(ctx, store, matter, lang, true).finally(() => setArchiving(false))
       }
-      return ce('span', { style: { display: 'inline-flex', gap: '6px', alignItems: 'center', minWidth: '0' } },
+      const openMatterPending = (): void => {
+        if (typeof document === 'undefined' || matter === undefined) return
+        const tabs = [...document.querySelectorAll('[data-conversation-tabs] [role="tab"], [role="tab"]')]
+        const tab = tabs.find(el => { const t = el.textContent ?? ''; return t.includes('进展与成果') || t.includes('Progress') }) as HTMLElement | undefined
+        tab?.click()
+        setTimeout(() => { document.querySelector(`[data-testid="dsha-view-pending-${matter.matterId}"]`)?.scrollIntoView?.({ block: 'nearest' }) }, 40)
+      }
+      return ce('span', { className: 'dsha-header-utils' },
+        collapsedPill(otherWaiting.length, otherWaiting[0]),
         matter !== undefined && mv !== undefined
-          ? ce('span', { className: `dsha-cab-tag ${mv.cls}`, 'data-testid': 'dsha-header-matter-tag' }, mv.label)
+          ? (mv.pendingCount > 0
+            ? ce('button', { type: 'button', className: `dsha-cab-tag dsha-header-matter-tag ${mv.cls}`, 'data-testid': 'dsha-header-matter-tag', title: tr('点击查看并答复待拍板项', 'Click to review pending items', lang), onClick: openMatterPending }, mv.label)
+            : ce('span', { className: `dsha-cab-tag dsha-header-matter-tag ${mv.cls}`, 'data-testid': 'dsha-header-matter-tag' }, mv.label))
           : seat === undefined && !isTopic ? ce('span', { className: 'dsha-cab-tag', 'data-testid': 'dsha-header-ephemeral-tag' }, tr('临时对话', 'Temporary', lang)) : null,
         matter !== undefined && matter.status !== 'archived'
-          ? NButton({ variant: 'outline', size: 'sm', className: 'dsha-matter-archive', disabled: archiving, 'data-testid': 'dsha-header-archive-matter', onClick: onArchive, children: tr('✓ 办完归档', '✓ Archive', lang) })
-          : null,
-        ce('button', { type: 'button', className: 'dsha-util-pill', 'data-testid': 'dsha-header-cabinet-btn', onClick: () => ctx.layout?.selectPanel(CABINET_PANEL_ID) }, tr('我的幕僚', 'Team', lang), dot))
+          ? NButton({ variant: 'outline', size: 'sm', className: 'dsha-matter-archive', disabled: archiving, 'data-testid': 'dsha-header-archive-matter', onClick: onArchive, children: ce('span', undefined, '✓ ', ce('span', { className: 'dsha-arch-verb' }, tr('办完', '', lang)), tr('归档', 'Archive', lang)) })
+          : null)
     }
 
     // Lobby header: single-point alerting — stays calm while sidebar Action Board is open;
@@ -288,16 +306,8 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
       : nonMatterAlerts > 0 ? tr(`${String(nonMatterAlerts)} 项待确认`, `${String(nonMatterAlerts)} needs review`, lang)
         : tr(`幕僚 · ${String(specialists.length)} 位待命`, `Team · ${String(specialists.length)} ready`, lang)
     const targetPanelId = waitingCount === 0 && (pendingConflicts > 0 || pendingProposals > 0) ? CABINET_MEMORY_PANEL_ID : CABINET_PANEL_ID
-    return ce('span', { style: { display: 'inline-flex', gap: '6px', alignItems: 'center', minWidth: '0' } },
-      awaitingTotals.matters > 0 && topWaitingMatter !== undefined
-        ? ce('button', {
-          type: 'button', className: 'dsha-util-pill warn dsha-collapsed-alert', 'data-testid': 'dsha-header-collapsed-alert',
-          onClick: () => {
-            ctx.uiWorkspace?.openSession(topWaitingMatter.sessionId)
-            void store.markMatterSeen(topWaitingMatter.matterId).catch(() => {})
-          },
-        }, NStateDot({ state: 'warning', size: 7 }), tr(`${String(awaitingTotals.matters)} 件等你拍板`, `${String(awaitingTotals.matters)} awaiting you`, lang))
-        : null,
+    return ce('span', { className: 'dsha-header-utils' },
+      collapsedPill(awaitingTotals.matters, topWaitingMatter),
       ce('button', { type: 'button', className: `dsha-util-pill${nonMatterAlerts > 0 ? ' warn' : ''}`, 'data-testid': 'dsha-header-cabinet-btn', onClick: () => ctx.layout?.selectPanel(targetPanelId) }, dot, liveLabel))
   }
 }

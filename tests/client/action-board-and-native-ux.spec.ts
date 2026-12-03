@@ -13,15 +13,18 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createActionBoard, createFooterUtilities, registerActionBoard, type ActionBoardProps } from '../../packages/dsh-smart-assistant/src/client/action-board'
 import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/api'
-import { createSafeBrandMark, createSafeBrandName } from '../../packages/dsh-smart-assistant/src/client/brand-and-home'
-import { CABINET_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
+import { createHomeRedirectPanel, createSafeBrandMark, createSafeBrandName, registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/brand-and-home'
+import { CABINET_PANEL_ID, createCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
 import type { ClientContext } from '../../packages/dsh-smart-assistant/src/client/chrome/contracts'
 import { resetPrimitivesCache } from '../../packages/dsh-smart-assistant/src/client/chrome/primitives'
 import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
 import { createOpenMatterToolView } from '../../packages/dsh-smart-assistant/src/client/matter-cards'
 import { CABINET_MEMORY_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
+import { createReaderTabBody } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
 import { CABINET_ROUTINES_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/routines-panel'
-import { createHeaderUtility, createMatterHeaderBack } from '../../packages/dsh-smart-assistant/src/client/sidebar-slots'
+import { createProgressView } from '../../packages/dsh-smart-assistant/src/client/session-views'
+import { createHeaderUtility, createHeroSeatChip, createMatterHeaderBack } from '../../packages/dsh-smart-assistant/src/client/sidebar-slots'
+import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -120,7 +123,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     const Board = createActionBoard(ctx, store) as React.FC<ActionBoardProps>
     const m = mount(React.createElement(Board, {
       wide: true,
-      useSessions: sel => sel({ byId: { 'sess-chief': { id: 'sess-chief', retainedBy: { mainView: 1 } } } }),
+      useSessions: sel => sel({ byId: { 'sess-chief': { id: 'sess-chief', retainedBy: { mainView: 1 } }, 'sess-arch': { id: 'sess-arch' } } }),
       useSessionStatus: sel => sel(nativeStatus),
       useWorkspaces: sel => sel({ archivedSessionIds: ['sess-arch'] }),
       usePanelInfo: sel => sel({ activePanelId: null }),
@@ -312,5 +315,238 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     }))
     expect(mReused.el.textContent).toContain('已同步更新')
     mReused.unmount()
+  })
+
+  it('BUG-210/213/214/217: deduplicates matter header & archive button, exposes +N rail overflow, collapsed matter alert, and non-occluding badge CSS', async () => {
+    const manyMatters = Array.from({ length: 8 }, (_, idx) => ({
+      matterId: `mtr-${String(idx + 1)}`,
+      title: `事项 ${String(idx + 1)}`,
+      summary: '摘要',
+      originSessionId: 'sess-chief',
+      sessionId: `sess-m-${String(idx + 1)}`,
+      status: idx < 2 ? 'pending_confirm' : 'active',
+      createdAt: '2026-12-03T01:00:00Z',
+      updatedAt: '2026-12-03T02:00:00Z',
+      linkedDispatchIds: [],
+      deliverableDirs: [],
+      ...(idx < 2 ? { pendingItems: [{ id: `p-${String(idx)}`, label: '待定', source: 'deliverable' }] } : {}),
+    }))
+    const posts: unknown[] = []
+    const store = new CabinetClientStore(async (input, init) => {
+      if (input.startsWith('api/cabinet.matter') && init?.method === 'POST') {
+        posts.push(JSON.parse(String(init.body ?? '{}')))
+        return Response.json({ ok: true, matter: { ...manyMatters[0], status: 'archived' } })
+      }
+      return Response.json(makeStatePayload({ matters: manyMatters }))
+    })
+    await store.refresh()
+
+    let expanded = 0
+    const ctx: ClientContext = {
+      root: {},
+      effect: (fn) => fn(),
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+      uiWorkspace: { openSession: () => {}, archiveSession: async () => {} },
+    }
+    const Board = createActionBoard(ctx, store) as React.FC<ActionBoardProps>
+    // BUG-214: >6 matters renders +2 overflow button that calls expandSidebar()
+    const mRailMany = mount(React.createElement(Board, { wide: false, expandSidebar: () => { expanded += 1 } }))
+    const overflowBtn = mRailMany.el.querySelector('[data-testid="dsha-rail-overflow"]') as HTMLButtonElement
+    expect(overflowBtn?.textContent).toBe('+2')
+    await act(async () => { overflowBtn.click() })
+    expect(expanded).toBe(1)
+    mRailMany.unmount()
+
+    // Complementary case: <=6 matters renders no overflow button
+    const storeFew = new CabinetClientStore(async () => Response.json(makeStatePayload({ matters: manyMatters.slice(0, 6) })))
+    await storeFew.refresh()
+    const BoardFew = createActionBoard(ctx, storeFew) as React.FC<ActionBoardProps>
+    const mRailFew = mount(React.createElement(BoardFew, { wide: false }))
+    expect(mRailFew.el.querySelector('[data-testid="dsha-rail-overflow"]')).toBeNull()
+    mRailFew.unmount()
+
+    // BUG-210 & BUG-214: Matter header omits redundant 我的幕僚, keeps collapsed alert for OTHER waiting matters, omits when none
+    const Util = createHeaderUtility(ctx, store)
+    const mMatHdr = mount(React.createElement(Util, { sessionId: 'sess-m-1' }))
+    expect(mMatHdr.el.querySelector('[data-testid="dsha-header-cabinet-btn"]')).toBeNull()
+    expect(mMatHdr.el.querySelector('[data-testid="dsha-header-collapsed-alert"]')?.textContent).toContain('1')
+    mMatHdr.unmount()
+
+    const storeSingleWait = new CabinetClientStore(async () => Response.json(makeStatePayload({ matters: [manyMatters[0]] })))
+    await storeSingleWait.refresh()
+    const UtilSingle = createHeaderUtility(ctx, storeSingleWait)
+    const mMatSingle = mount(React.createElement(UtilSingle, { sessionId: 'sess-m-1' }))
+    expect(mMatSingle.el.querySelector('[data-testid="dsha-header-collapsed-alert"]')).toBeNull()
+    mMatSingle.unmount()
+
+    // BUG-217: Matter ProgressView removes duplicate archive button dsha-view-close-matter
+    const Progress = createProgressView(ctx, store)
+    const mProg = mount(React.createElement(Progress, { sessionId: 'sess-m-1' }))
+    expect(mProg.el.querySelector('[data-testid="dsha-view-close-matter"]')).toBeNull()
+    mProg.unmount()
+
+    // BUG-213: theme CSS anchors .dsha-nav-badge outside the 15x15 icon (left:100%, never right:-6px)
+    const disposers: Array<() => void> = []
+    installThemeVars({ effect: (run) => { disposers.push(run()) } })
+    const cssText = document.getElementById('dsha-theme-vars')?.textContent ?? ''
+    expect(cssText).toContain('.dsha-nav-badge{position:absolute;top:-5px;left:100%;')
+    expect(cssText).toContain('.dsha-rail-overflow{')
+    for (const d of disposers) d()
+  })
+
+  it('BUG-209 & BUG-211: embeds pendingItems inside Matter ProgressView, routes header badge click, syncs reopenMatter, and catches unknown sessions', async () => {
+    const matterPosts: unknown[] = []
+    const matters = [
+      { matterId: 'mtr-pend', title: 'BBQ 筹备', summary: '待拍板', originSessionId: 'sess-chief', sessionId: 'sess-pend', status: 'pending_confirm', createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T02:00:00Z', linkedDispatchIds: [], deliverableDirs: [], pendingItems: [{ id: 'pi-1', label: '预算上限', source: 'deliverable' }] },
+      { matterId: 'mtr-clean', title: '无待办事项', summary: '推进中', originSessionId: 'sess-chief', sessionId: 'sess-clean', status: 'active', createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T02:00:00Z', linkedDispatchIds: [], deliverableDirs: [] },
+      { matterId: 'mtr-arch-ok', title: '可恢复归档', summary: '旧事', originSessionId: 'sess-chief', sessionId: 'sess-arch-ok', status: 'archived', createdAt: '2026-12-01T01:00:00Z', updatedAt: '2026-12-02T02:00:00Z', linkedDispatchIds: [], deliverableDirs: [] },
+      { matterId: 'mtr-missing', title: '缺失会话事项', summary: '孤儿', originSessionId: 'sess-chief', sessionId: 'sess-missing', status: 'active', createdAt: '2026-12-01T01:00:00Z', updatedAt: '2026-12-02T02:00:00Z', linkedDispatchIds: [], deliverableDirs: [] },
+    ]
+    const store = new CabinetClientStore(async (input, init) => {
+      if (input.startsWith('api/cabinet.matter') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as { action?: string; matterId?: string }
+        matterPosts.push(body)
+        if (body.action === 'reopen') {
+          const updated = matters.map(m => m.matterId === body.matterId ? { ...m, status: 'active' } : m)
+          return Response.json({ ok: true, matter: updated.find(m => m.matterId === body.matterId), matters: updated })
+        }
+        return Response.json({ ok: true, matter: matters[0], matters })
+      }
+      return Response.json(makeStatePayload({ matters }))
+    })
+    await store.refresh()
+
+    const unarchived: string[] = []
+    const ctx: ClientContext = {
+      root: {},
+      effect: (fn) => fn(),
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+      uiWorkspace: {
+        openSession: (sid) => { if (sid === 'sess-missing') throw new Error(`sessions.retain: unknown session ${sid}`) },
+        unarchiveSession: async (sid) => { unarchived.push(sid) },
+      },
+    }
+
+    // BUG-209: ProgressView renders pendingItems inside Matter and complementary clean matter renders none
+    const Progress = createProgressView(ctx, store)
+    const mProgPend = mount(React.createElement(Progress, { sessionId: 'sess-pend' }))
+    expect(mProgPend.el.querySelector('[data-testid="dsha-view-pending-mtr-pend"]')).not.toBeNull()
+    await act(async () => { (mProgPend.el.querySelector('[data-testid="dsha-view-pending-all-mtr-pend"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    expect(matterPosts).toContainEqual({ action: 'answer-pending', matterId: 'mtr-pend' })
+    mProgPend.unmount()
+
+    const mProgClean = mount(React.createElement(Progress, { sessionId: 'sess-clean' }))
+    expect(mProgClean.el.querySelector('[data-testid="dsha-view-pending-mtr-clean"]')).toBeNull()
+    mProgClean.unmount()
+
+    // BUG-209: clickable header badge switches to 进展与成果 tab
+    let tabClicked = 0
+    const fakeTab = document.createElement('button')
+    fakeTab.setAttribute('role', 'tab')
+    fakeTab.textContent = '进展与成果'
+    fakeTab.addEventListener('click', () => { tabClicked += 1 })
+    document.body.appendChild(fakeTab)
+    const Util = createHeaderUtility(ctx, store)
+    const mUtil = mount(React.createElement(Util, { sessionId: 'sess-pend' }))
+    const tagBtn = mUtil.el.querySelector('[data-testid="dsha-header-matter-tag"]') as HTMLButtonElement
+    expect(tagBtn.tagName).toBe('BUTTON')
+    await act(async () => { tagBtn.click() })
+    expect(tabClicked).toBe(1)
+    mUtil.unmount()
+
+    // BUG-211: archived click calls unarchiveSession + reopenMatter; missing session is caught without reopenMatter
+    const Board = createActionBoard(ctx, store) as React.FC<ActionBoardProps>
+    const mBoard = mount(React.createElement(Board, { wide: true, useWorkspaces: sel => sel({ archivedSessionIds: ['sess-arch-ok'] }) }))
+    await act(async () => { (mBoard.el.querySelector('[data-testid="dsha-board-arch-toggle"]') as HTMLButtonElement).click() })
+    await act(async () => { (mBoard.el.querySelector('[data-testid="dsha-board-item-mtr-arch-ok"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    expect(unarchived).toEqual(['sess-arch-ok'])
+    expect(matterPosts).toContainEqual({ action: 'reopen', matterId: 'mtr-arch-ok' })
+
+    const postsBeforeMissing = matterPosts.length
+    await act(async () => { (mBoard.el.querySelector('[data-testid="dsha-board-item-mtr-missing"]') as HTMLButtonElement).click() })
+    expect(matterPosts.length).toBe(postsBeforeMissing)
+    mBoard.unmount()
+  })
+
+  it('BUG-212 & BUG-218: intercepts Alt+Meta+N shortcut toward primary assistant with cleanup, and highlights Team footer button in 1v1 specialist session', async () => {
+    const store = new CabinetClientStore(async () => Response.json(makeStatePayload()))
+    await store.refresh()
+
+    const opened: string[] = []
+    const effectCleanups: Array<() => void> = []
+    let mountedSid: string | undefined = 'sess-fin'
+    const ctx: ClientContext = {
+      root: {},
+      effect: (fn) => { const clean = fn(); if (typeof clean === 'function') effectCleanups.push(clean); return clean },
+      slots: { inject: (_n, c) => c(), register: () => () => {} },
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+      sidebarRight: { mounted: { getSnapshot: () => mountedSid, subscribe: () => () => {} }, openTab: () => {} },
+      uiWorkspace: { openSession: (sid) => { opened.push(sid) } },
+    }
+
+    // BUG-212: Alt+Meta+N prevented + routed to primary assistant; after cleanup it is no longer intercepted
+    registerBrandAndHome(ctx, store)
+    const composer = document.createElement('textarea')
+    document.body.appendChild(composer)
+    const ev1 = new KeyboardEvent('keydown', { code: 'KeyN', altKey: true, metaKey: true, bubbles: true, cancelable: true })
+    window.dispatchEvent(ev1)
+    expect(ev1.defaultPrevented).toBe(true)
+    expect(opened.at(-1)).toBe('sess-chief')
+
+    for (const clean of effectCleanups) clean()
+    const ev2 = new KeyboardEvent('keydown', { code: 'KeyN', altKey: true, metaKey: true, bubbles: true, cancelable: true })
+    window.dispatchEvent(ev2)
+    expect(ev2.defaultPrevented).toBe(false)
+
+    // BUG-218: 1v1 specialist session highlights 幕僚 footer button; primary session does not
+    const Footer = createFooterUtilities(ctx, store) as React.FC<{ readonly wide?: boolean; readonly sessionId?: string }>
+    const mSpec = mount(React.createElement(Footer, { wide: true, sessionId: 'sess-fin' }))
+    expect(mSpec.el.querySelector('[data-testid="dsha-footer-team"]')?.className).toContain('active')
+    mSpec.unmount()
+
+    mountedSid = 'sess-chief'
+    const mPri = mount(React.createElement(Footer, { wide: true, sessionId: 'sess-chief' }))
+    expect(mPri.el.querySelector('[data-testid="dsha-footer-team"]')?.className).not.toContain('active')
+    mPri.unmount()
+  })
+
+  it('BUG-215: eliminates legacy brand & engineering jargon across Team panel, 1v1 hero, empty reader, and redirect panel', async () => {
+    const store = new CabinetClientStore(async () => Response.json(makeStatePayload({ seatBlankById: { chief: false, finance: true } })))
+    await store.refresh()
+    const ctx: ClientContext = {
+      root: {},
+      effect: (fn) => fn(),
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+      uiWorkspace: { openSession: () => {} },
+    }
+    const checkClean = (text: string) => {
+      for (const bad of ['高管幕僚台', 'SEALED', 'COORD', 'EXT', '进入主对话', '客厅', '幕僚与档案', '独立专席', '本专事幕僚交接轨', '右栏透视专席']) {
+        expect(text).not.toContain(bad)
+      }
+    }
+    const Panel = createCabinetPanel(ctx, store)
+    const mPanel = mount(React.createElement(Panel))
+    checkClean(mPanel.el.textContent ?? '')
+    expect(mPanel.el.textContent).toContain('离线核算 · 断网隔离')
+    expect(mPanel.el.textContent).toContain('回到主场对话')
+    mPanel.unmount()
+
+    const Hero = createHeroSeatChip(ctx, store) as React.FC<{ readonly sessionId?: string }>
+    const mHeroSpec = mount(React.createElement(Hero, { sessionId: 'sess-fin' }))
+    checkClean(mHeroSpec.el.textContent ?? '')
+    expect(mHeroSpec.el.textContent).toContain('← 私人主理人')
+    mHeroSpec.unmount()
+
+    const Reader = createReaderTabBody(store, () => {})
+    const mReader = mount(React.createElement(Reader, { useTabInfo: () => ({ sidebar: { expanded: true, fullscreen: false }, panel: { id: 'right' }, tab: { id: 't1', kind: 'cabinetReader', contentId: 'e', visible: true, navigation: { revision: 1 }, actions: { close: () => {} } } }) }))
+    checkClean(mReader.el.textContent ?? '')
+    expect(mReader.el.textContent).toContain('打开我的幕僚')
+    mReader.unmount()
+
+    const Redir = createHomeRedirectPanel(ctx, store)
+    const mRedir = mount(React.createElement(Redir))
+    checkClean(mRedir.el.textContent ?? '')
+    expect(mRedir.el.textContent).toContain('立即回到主理人对话')
+    mRedir.unmount()
   })
 })

@@ -1,8 +1,8 @@
 /** Native `sidebar.panellist` + `main[key='cabinet']` Cabinet Room panel (DSH 960px page, native Menu, StateDot/TextShimmer, Modal confirm, PresentedFileCard deliverables). */
 import type { AuthorizedDir, CabinetPresetId, ClearanceLevel, SeatSpec } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
-import { countAlertDispatches, findPrimarySeat, isSeatRunning, useCabinetState } from './api'
-import { navBadgeIcon, registerNavPanel, renderConflictDiffCard, renderDeliverableCard, svgBox } from './chrome/cards'
+import { findPrimarySeat, isSeatRunning, useCabinetState } from './api'
+import { registerNavPanel, renderConflictDiffCard, renderDeliverableCard } from './chrome/cards'
 import type { ClientContext, DirectoryListingView } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { NButton, NIcon, NMenu, NModal, NStateDot, NTag, NTextShimmer, showCabinetToast } from './chrome/primitives'
@@ -24,9 +24,6 @@ function deskErrText(r: { readonly error?: string; readonly errorCode?: string; 
 }
 const deskWarnText = (r: { readonly warnings?: readonly string[]; readonly warningCodes?: readonly string[] }, lang: 'zh' | 'en'): readonly string[] => (lang === 'en' || !r.warningCodes?.length) ? (r.warnings ?? []) : r.warningCodes.map(c => c === 'agents_md' ? '所选目录含 AGENTS.md，工程指令可能影响幕僚行为' : '所选目录含 .git 仓库，建议改用独立干净子目录')
 export const CABINET_PANEL_ID = 'cabinet'
-export function CabinetPanelIcon({ size = 16 }: { readonly size?: number }): ReturnType<typeof ce> {
-  return svgBox(size, '0 0 20 20', {}, ce('rect', { x: 2.5, y: 3, width: 15, height: 14, rx: 3, stroke: 'currentColor', strokeWidth: 1.4 }), ce('path', { d: 'M6.5 7.5h7M6.5 11h4.5M13.5 11v3', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' }))
-}
 
 interface SeatDraft { mode: 'create' | 'edit' | 'clone'; sourceSeatId?: string; id: string; displayName: string; roleSummary: string; preset: CabinetPresetId; clearance: ClearanceLevel; badge: string; color: string; canDispatch: boolean; canConsultText: string; authorizedDirs: AuthorizedDir[] }
 type Notice = { readonly text: string; readonly tone: 'ok' | 'warn' | 'err' }
@@ -111,7 +108,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
 
     const tabs = [['seats', tr('席位与工作台', 'Seats & Desk', lang)], ['brain', tr(`档案与冲突 (${String(pendingConflicts.length)})`, `Files & Conflicts (${String(pendingConflicts.length)})`, lang)], ['deliverables', tr('交付物', 'Deliverables', lang)], ['audit', tr('审计流水', 'Audit', lang)]] as const
     const subTabBtns = tabs.filter(([k]) => k !== 'seats').map(([k, label]) => NButton({ key: k, variant: tab === k ? 'primary' : 'outline', size: 'sm', 'data-testid': `dsha-cab-tab-${k}`, onClick: () => switchTab(k), children: label } as never))
-    const sealText = (preset: CabinetPresetId): string => preset === 'cabinet-sealed' ? tr('SEALED · 物理断网', 'SEALED · Offline', lang) : preset === 'cabinet-external' ? tr('EXT · 外联隔离', 'EXT · Isolated', lang) : tr('COORD · 综合协调', 'COORD · General', lang)
+    const sealText = (preset: CabinetPresetId): string => preset === 'cabinet-sealed' ? tr('离线核算 · 断网隔离', 'Offline · Sealed', lang) : preset === 'cabinet-external' ? tr('公网查证 · 外联隔离', 'Public Web · Isolated', lang) : tr('综合协调 · 主控席', 'General · Coordinator', lang)
     const switchTab = (k: 'seats' | 'brain' | 'deliverables' | 'audit'): void => {
       const go = (): void => { setTab(k); clearErr(); if (!isRelocating) store.clearRelocateFeedback(); if (k !== 'seats') void store.refresh() }
       if (k !== tab && tab === 'brain') guardDirty('当前档案有未保存的修改，切换页签将放弃改动，是否继续？', 'Discard unsaved file edits and switch tab?', go); else go()
@@ -150,7 +147,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
         ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between', marginTop: 'auto', paddingTop: '4px' } },
           ce('span', { style: { fontSize: '11.5px', color: 'var(--dsw-alias-label-tertiary)' } }, `${clearanceLabel(seat.clearance, lang)} · ${tr(`授权 ${String(seat.authorizedDirs.length)} 目录`, `${String(seat.authorizedDirs.length)} dirs`, lang)} · ${tr(`${String(state.schedulesBySeat[seat.id]?.length ?? 0)} 项日程`, `${String(state.schedulesBySeat[seat.id]?.length ?? 0)} sched`, lang)}`),
           ce('div', { className: 'dsha-cab-row', style: { gap: '6px' } },
-            !seat.disabled ? NButton({ variant: 'primary', size: 'sm', disabled: isOpening, 'aria-busy': isOpening, 'data-testid': `dsha-seat-open-${seat.id}`, onClick: () => openDirect(seat), children: isOpening ? tr('打开中…', 'Opening…', lang) : isPri ? (isBlank ? tr('发起首轮对话', 'Start first chat', lang) : tr('进入主对话', 'Open', lang)) : tr('1v1 直连', '1v1 Direct', lang) }) : null,
+            !seat.disabled ? NButton({ variant: 'primary', size: 'sm', disabled: isOpening, 'aria-busy': isOpening, 'data-testid': `dsha-seat-open-${seat.id}`, onClick: () => openDirect(seat), children: isOpening ? tr('打开中…', 'Opening…', lang) : isPri ? (isBlank ? tr('发起首轮对话', 'Start first chat', lang) : tr('回到主场对话', 'Open Home Chat', lang)) : tr('1v1 直连', '1v1 Direct', lang) }) : null,
             NMenu({
               open: openMenuSeatId === seat.id, align: 'end', side: 'bottom', portal: true, items: menuItems,
               'data-testid': `dsha-seat-more-${seat.id}`,
@@ -263,6 +260,5 @@ export function maybeFocusPrimaryOnDay0(ctx: ClientContext, store: CabinetClient
   try { ctx.uiWorkspace?.openSession(sid) } catch (firstErr) { setTimeout(() => { try { if (ctx.layout?.panelInfo.getSnapshot().activePanelId === null) ctx.uiWorkspace?.openSession(sid) } catch (retryErr) { store.setError(retryErr instanceof Error ? retryErr.message : String(firstErr)) } }, 450) }
 }
 export function registerCabinetPanel(ctx: ClientContext, store: CabinetClientStore): void {
-  const Icon = (props: { readonly size?: number }) => navBadgeIcon(ce(CabinetPanelIcon, props), countAlertDispatches(useCabinetState(store)), 'dsha-nav-conflict-badge')
-  registerNavPanel(ctx, { id: CABINET_PANEL_ID, order: 5, label: () => tr('我的幕僚', 'My Team'), icon: Icon, body: createCabinetPanel(ctx, store), effectLabel: 'cabinet-client: panel & nav' })
+  registerNavPanel(ctx, CABINET_PANEL_ID, createCabinetPanel(ctx, store), 'cabinet-client: panel & nav')
 }

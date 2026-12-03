@@ -47,13 +47,4 @@ frontmatter `status` 是当前阶段的唯一家；状态行镜像它（`状态�
 
 | Bug | 标题 | 严重级 | 发现 |
 |---|---|---|---|
-| [BUG-209](BUG-209-matter-pending-items-invisible-inside-matter.md) | 专项会话内无法查看或答复 README 派生待拍板项（`pendingItems` 双失踪） | P1 | 2026-12-04 |
-| [BUG-210](BUG-210-matter-header-title-loss-and-overlap-with-right-reader.md) | 打开右侧「溯源阅读」时专项顶栏标题被挤没（1440px）且窄屏（1024px/900px）控件文字重叠 | P1 | 2026-12-04 |
-| [BUG-211](BUG-211-archived-matter-click-desyncs-workspace-and-matters-json.md) | 点击「已归档」专项仅解档 DSH 会话未同步 `matters.json`，缺失会话时抛未捕获异常 | P1 | 2026-12-04 |
-| [BUG-212](BUG-212-alt-meta-n-shortcut-creates-orphan-session-invisible-in-board.md) | 快捷键 `Alt+Meta+N` 绕过 CSS 隐藏的「新建会话」按钮，创建看板不可见的孤儿会话 | P1 | 2026-12-04 |
-| [BUG-213](BUG-213-footer-utility-badge-occludes-icon.md) | 左栏底部工具栏角标（`.dsha-nav-badge`）直接压住并遮挡「记忆」「规矩」图标本体 | P2 | 2026-12-04 |
-| [BUG-214](BUG-214-collapsed-rail-drops-matter-alert-and-silently-truncates-items.md) | 侧栏收起态漏报：专项内顶栏「N 件等你拍板」消失，且窄栏超过 6 项静默截断无溢出提示 | P2 | 2026-12-04 |
-| [BUG-215](BUG-215-legacy-brand-and-engineering-jargon-leftovers-across-ui.md) | 多处界面残留旧品牌名「高管幕僚台」与内部工程术语（`SEALED`/`EXT`/`COORD`、`进入主对话`、`客厅`等） | P2 | 2026-12-04 |
-| [BUG-216](BUG-216-deliverable-free-delivered-matter-downgraded-to-active.md) | 无独立目录交付物的 `delivered` 专项被静默降级为 `turned` 归入「办理中」 | P2 | 2026-12-04 |
-| [BUG-217](BUG-217-matter-progress-tab-duplicates-archive-button-without-toast.md) | 专项「进展与成果」页顶部重复出现第二个「✓ 办完归档」按钮且缺 Toast 反馈 | P2 | 2026-12-04 |
-| [BUG-218](BUG-218-specialist-1v1-session-loses-sidebar-orientation.md) | 进入后台幕僚 1v1 直连会话后左栏所有导航项均失焦 | P2 | 2026-12-04 |
+| （当前无活跃未修缺陷） | — | — | — |

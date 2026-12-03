@@ -232,6 +232,12 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     expect(footerSlot.container.querySelector('[data-testid="dsha-footer-team"]')?.getAttribute('aria-label')).toBe('我的幕僚')
     expect(runtime.slots.entries('sidebar.panellist' as never)).toHaveLength(0)
 
+    // BUG-212 (HMR safety): Alt+Meta+N is intercepted while mounted and released on dispose
+    const kBefore = new KeyboardEvent('keydown', { code: 'KeyN', altKey: true, metaKey: true, bubbles: true, cancelable: true })
+    window.dispatchEvent(kBefore)
+    expect(kBefore.defaultPrevented).toBe(true)
+    expect(openedSessions).toContain('sess-chief-1')
+
     const routinesSlot = runtime.renderSlot('main' as never, {} as never, { entryKey: CABINET_ROUTINES_PANEL_ID })
     await waitFor(() => {
       expect(routinesSlot.container.textContent).toContain('每日晨报')
@@ -281,6 +287,9 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     expect(disposers.theme).toBe(1)
     expect(brandSlot.container.textContent).toBe('')
     expect(heroSlot.container.textContent).toBe('')
+    const kAfterDispose = new KeyboardEvent('keydown', { code: 'KeyN', altKey: true, metaKey: true, bubbles: true, cancelable: true })
+    window.dispatchEvent(kAfterDispose)
+    expect(kAfterDispose.defaultPrevented).toBe(false)
 
     // HMR reload generation 2: remounts cleanly with zero duplicate registrations
     const handle2 = await runtime.mount(pluginDef)

@@ -726,7 +726,7 @@ export class CabinetRosterService extends Service {
     // BUG-098 + BUG-109: a finished dispatch means「已交付」ONLY when real deliverable files exist
     // AND their own self-declaration is final; a draft awaiting the principal reads「待你拍板」.
     const fallback: MatterStatus = record.status === 'done'
-      ? resolveDeliveredStatus(hasDeliverables, inspected?.state)
+      ? resolveDeliveredStatus(hasDeliverables, inspected?.state ?? (!hasDeliverables ? current.deliverableState : undefined), current.status)
       : record.status === 'waiting_approval' ? 'waiting_approval' : 'active'
     const status = this.computeMatterStatus(current.matterId, fallback)
     const conclusion = inspected?.primary !== undefined ? summarizeDeliverableConclusion(inspected.primary) : undefined
@@ -761,7 +761,7 @@ export class CabinetRosterService extends Service {
     const hasDeliverables = this.hasLiveDeliverables(current, deliverableDirs)
     const inspected = hasDeliverables ? this.inspectDeliverables(deliverableDirs) : undefined
     // BUG-098 + BUG-109: a plain conversational turn never means delivered.
-    const status = this.computeMatterStatus(current.matterId, resolveDeliveredStatus(hasDeliverables, inspected?.state))
+    const status = this.computeMatterStatus(current.matterId, resolveDeliveredStatus(hasDeliverables, inspected?.state ?? (!hasDeliverables ? current.deliverableState : undefined), current.status))
     const conclusion = inspected?.primary !== undefined ? summarizeDeliverableConclusion(inspected.primary) : undefined
     const summary = this.matterSummaryCandidate(current, reply, hasDeliverables, conclusion)
     const pendingItems = mergePendingItems(
@@ -813,7 +813,8 @@ export class CabinetRosterService extends Service {
         // BUG-159: a freshly opened matter or a reply-only `pending_confirm` matter with no
         // deliverables yet keeps its live status; only a record claiming `delivered` without live
         // deliverables is re-derived downward.
-        const derived = resolveDeliveredStatus(hasDeliverables, inspected?.state)
+        const effectiveState = inspected?.state ?? (!hasDeliverables ? current.deliverableState : undefined)
+        const derived = resolveDeliveredStatus(hasDeliverables, effectiveState, current.status)
         const status = this.computeMatterStatus(
           current.matterId,
           !hasDeliverables && (current.status === 'active' || current.status === 'pending_confirm')
@@ -1273,7 +1274,7 @@ export class CabinetRosterService extends Service {
 
     mkdirSync(host.deskDir, { recursive: true })
     ensureDeskBoundaryMarker(host.deskDir)
-    const ws = await this.ctx.workspaceRegistry.create(host.deskDir, '高管幕僚台')
+    const ws = await this.ctx.workspaceRegistry.create(host.deskDir, '私人幕僚台')
 
     const primarySeat = resolvePrimarySeat(manifest)
     let changed = false
@@ -1591,7 +1592,7 @@ export class CabinetRosterService extends Service {
 
     mkdirSync(host.deskDir, { recursive: true })
     ensureDeskBoundaryMarker(host.deskDir)
-    const ws = await this.ctx.workspaceRegistry.create(host.deskDir, '高管幕僚台')
+    const ws = await this.ctx.workspaceRegistry.create(host.deskDir, '私人幕僚台')
     const created = await this.ctx.sessionController.create({
       workspaceId: ws.id,
       agentPreset: initial.preset,
@@ -1655,7 +1656,7 @@ export class CabinetRosterService extends Service {
         .filter(s => s.disabled !== true && s.currentSessionId !== undefined)
         .map(s => s.currentSessionId!),
     )
-    const cabinetWorkspaces = wsReg.list().filter(w => w.title === '高管幕僚台')
+    const cabinetWorkspaces = wsReg.list().filter(w => w.title === '私人幕僚台' || w.title === '高管幕僚台')
     for (const ws of cabinetWorkspaces) {
       const wsId = String(ws.id)
       const sids = (ws.sessionIds ?? []).map(String)
@@ -1745,7 +1746,7 @@ export class CabinetRosterService extends Service {
         {
           readManifest: () => host.getManifest(),
           ensureWorkspace: async (dir) => {
-            const ws = await this.ctx.workspaceRegistry.create(dir, '高管幕僚台')
+            const ws = await this.ctx.workspaceRegistry.create(dir, '私人幕僚台')
             return { id: String(ws.id) }
           },
           createSession: async ({ workspaceId, agentPreset }) => {
@@ -1859,7 +1860,7 @@ export class CabinetRosterService extends Service {
       {
         readManifest: () => host.getManifest(),
         ensureWorkspace: async (dir) => {
-          const ws = await this.ctx.workspaceRegistry.create(dir, '高管幕僚台')
+          const ws = await this.ctx.workspaceRegistry.create(dir, '私人幕僚台')
           targetWorkspaceId = String(ws.id)
           return { id: targetWorkspaceId }
         },
@@ -1925,7 +1926,7 @@ export class CabinetRosterService extends Service {
       },
     )
 
-    const keepWsId = targetWorkspaceId ?? String((await this.ctx.workspaceRegistry.create(host.deskDir, '高管幕僚台')).id)
+    const keepWsId = targetWorkspaceId ?? String((await this.ctx.workspaceRegistry.create(host.deskDir, '私人幕僚台')).id)
     await this.pruneStaleCabinetWorkspaces(keepWsId)
     this.inboxWatcher.rebind(host.deskDir)
     this.syncDispatchTools()
@@ -2038,7 +2039,7 @@ export class CabinetRosterService extends Service {
 
     mkdirSync(host.deskDir, { recursive: true })
     ensureDeskBoundaryMarker(host.deskDir)
-    const ws = await this.ctx.workspaceRegistry.create(host.deskDir, '高管幕僚台')
+    const ws = await this.ctx.workspaceRegistry.create(host.deskDir, '私人幕僚台')
     const created = await this.ctx.sessionController.create({
       workspaceId: ws.id,
       agentPreset: 'cabinet-general',
@@ -2133,6 +2134,27 @@ export class CabinetRosterService extends Service {
       this.log.warn(`archiveSession failed for matter ${matterId}: ${err instanceof Error ? err.message : String(err)}`)
     })
     return archived
+  }
+
+  /** Reopen an archived Matter and synchronize its active status with current deliverables and pending items. */
+  reopenMatter(matterId: string): MatterRecord {
+    const host = this.ctx.cabinetHost
+    const current = host.getMatterById(matterId)
+    if (current === undefined) throw new CabinetDomainError('NOT_FOUND', 404, `Matter not found: ${matterId}`)
+    if (current.status !== 'archived') return current
+    const hasDeliverables = this.hasLiveDeliverables(current, current.deliverableDirs)
+    const inspected = hasDeliverables ? this.inspectDeliverables(current.deliverableDirs) : undefined
+    const baseStatus: MatterStatus = (current.pendingItems?.length ?? 0) > 0 || current.pendingQuestion === true
+      ? 'pending_confirm'
+      : hasDeliverables
+        ? resolveDeliveredStatus(hasDeliverables, inspected?.state, 'active')
+        : 'active'
+    const reopened: MatterRecord = {
+      ...current,
+      status: this.computeMatterStatus(current.matterId, baseStatus),
+      updatedAt: nowIso(),
+    }
+    return host.commitMatter(reopened)
   }
 
   /**

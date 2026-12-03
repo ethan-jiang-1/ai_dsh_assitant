@@ -40,6 +40,11 @@ describe('BUG-109 delivery contract', () => {
 
   it('maps files + contract state to exactly one matter status', () => {
     expect(resolveDeliveredStatus(false, undefined)).toBe('turned')
+    expect(resolveDeliveredStatus(false, undefined, 'turned')).toBe('turned')
+    // BUG-216: explicit deliverable-free final delivery stays delivered unless a draft/review contract contradicts it
+    expect(resolveDeliveredStatus(false, undefined, 'delivered')).toBe('delivered')
+    expect(resolveDeliveredStatus(false, 'confirmed', 'delivered')).toBe('delivered')
+    expect(resolveDeliveredStatus(false, 'draft', 'delivered')).toBe('turned')
     expect(resolveDeliveredStatus(true, undefined)).toBe('delivered')
     expect(resolveDeliveredStatus(true, 'confirmed')).toBe('delivered')
     expect(resolveDeliveredStatus(true, 'draft')).toBe('pending_confirm')
