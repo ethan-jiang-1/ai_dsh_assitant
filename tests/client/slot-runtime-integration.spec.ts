@@ -11,6 +11,7 @@ import { ok, openStream, RemoteMock } from '@deepseek-ai/dsh-remote-mock'
 import { CABINET_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
 import { CABINET_READER_ID } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
 import { CABINET_ROUTINES_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/routines-panel'
+import { createDshClientContractKit } from './helpers/dsh-client-contract-harness'
 
 const CLIENT_BUNDLE_PATH = join(process.cwd(), 'packages', 'dsh-smart-assistant', 'lib', 'client', 'index.js')
 
@@ -334,5 +335,142 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     off()
     runtime.remote.emit('settings/document-updated', ['cabinet', 2])
     expect(forwarded).toEqual(['cabinet'])
+  })
+
+  it('proves built lib/client/index.js late-binds sessions & remote after mount and blocks double-submit on timed userQuestions (Slice 4 / BUG-385/386/393)', async () => {
+    const runtime = await SlotTestRuntime.create()
+    runtimes.push(runtime)
+
+    const origFetch = globalThis.fetch
+    const stateFixture = makeCabinetStateFixture(true)
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith('api/cabinet.state')) return Response.json(stateFixture)
+      return Response.json({ ok: true })
+    }) as typeof fetch
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    try {
+      runtime.ctx.provide('sidebarRightTabs' as never, { register: () => () => {} } as never)
+      runtime.ctx.provide('sidebarRight' as never, {
+        mounted: createSnapshotStore<string | undefined>(undefined),
+        openTab: () => {},
+        openResource: () => {},
+      } as never)
+      runtime.ctx.provide('uiWorkspace' as never, { openSession: () => {} } as never)
+      runtime.ctx.provide('layout' as never, { panelInfo: runtime.panelInfo, selectPanel: () => {} } as never)
+      runtime.ctx.provide('locale' as never, {
+        register: () => () => {},
+        getSnapshot: () => ({ active: 'zh-CN' }),
+        subscribe: () => () => {},
+      } as never)
+      runtime.ctx.provide('theme' as never, { overrideTokens: () => () => {} } as never)
+
+      await runtime.declare({
+        'sidebar.brand.mark': { kind: 'single', scope: 'root' },
+        'sidebar.brand.name': { kind: 'single', scope: 'root' },
+        'conversation.hero.brand.mark': { kind: 'single', scope: 'root' },
+        'sidebar.workspaces': { kind: 'single', scope: 'root' },
+        'sidebar.footer.action': { kind: 'list', scope: 'root' },
+        'sidebar.panellist': { kind: 'list', scope: 'root' },
+        main: { kind: 'keyed', scope: 'root' },
+        'conversation.input.dock': { kind: 'list', scope: 'root' },
+        'sidebar.right.pane.tab': { kind: 'keyed', scope: 'root' },
+        'conversation.chat.turnTail': { kind: 'list', scope: 'root' },
+      } as never)
+
+      const builtPlugin = loadBuiltClientPlugin()
+      const handle = await runtime.mount({ inject: [...builtPlugin.inject], apply: builtPlugin.apply } as Plugin)
+
+      // Mount MatterTurnTail against REAL SlotTestRuntime `sessions` & `remote` (no hand-built ClientContext!)
+      await runtime.sessions.add({ id: 'sess-matter-01' })
+      const kit = createDshClientContractKit()
+      ;(runtime.remote as unknown as { userQuestions: typeof kit.remote.userQuestions }).userQuestions = {
+        answer: async (sid, callId, answer) => {
+          const res = await kit.remote.userQuestions.answer(sid, callId, answer)
+          if (res.ok) {
+            const inboxSnap = { 'next-step': [], 'next-turn': [{ source: { kind: 'user-question-reply', callId } }] }
+            await runtime.sessions.setProjection(sid, 'inbox', inboxSnap)
+            runtime.sessions.list.update((draft) => {
+              const prev = draft.projectionsBySession[sid as never] ?? { values: {} }
+              ;(draft as unknown as { projectionsBySession: Record<string, unknown> }).projectionsBySession = {
+                ...draft.projectionsBySession,
+                [sid]: {
+                  ...prev,
+                  values: { ...prev.values, inbox: inboxSnap },
+                },
+              }
+            })
+          }
+          return res
+        },
+      }
+
+      const turnTail = runtime.renderSlot('conversation.chat.turnTail' as never, {
+        turn: 1,
+        useChat: <T,>(sel: (snap: unknown) => T): T => sel({
+          locations: { getTurn: () => ['tc-matter-1'] },
+          nodes: new Map([['tc-matter-1', {
+            kind: 'tool-call',
+            data: {
+              root: {
+                kind: 'tool-result',
+                name: 'cabinet_open_matter',
+                call: { name: 'cabinet_open_matter', argsRaw: JSON.stringify({ title: 'Q4 经营复核' }) },
+                content: [{ type: 'text', text: '[cabinet_open_matter ok | matterId=mtr-slot-01 | sessionId=sess-matter-01 | title=Q4 经营复核]' }],
+              },
+            },
+          }]]),
+        }),
+      } as never)
+
+      // Publish timed userQuestions projection onto REAL TestSessions (state: 'continued', active[], list projection — BUG-219/393)
+      const timedPayload = {
+        active: [{
+          callId: 'uq-late-1',
+          state: 'continued',
+          questions: [{
+            id: 'q1',
+            question: '请拍板发布窗口？',
+            options: [
+              { label: '周五晚 (推荐)', description: '低峰窗口' },
+              { label: '周一早', description: '全员在岗' },
+            ],
+          }],
+        }],
+      }
+      await runtime.sessions.setProjection('sess-matter-01', 'userQuestions', timedPayload)
+      runtime.sessions.list.update((draft) => {
+        ;(draft as unknown as { projectionsBySession: Record<string, unknown> }).projectionsBySession = {
+          ...draft.projectionsBySession,
+          'sess-matter-01': {
+            values: { userQuestions: timedPayload },
+          },
+        }
+      })
+      await runtime.flush()
+
+      // Real built lib/client/index.js must render the timed question chip with (推荐) pre-highlighted
+      await waitFor(() => {
+        expect(turnTail.container.textContent).toContain('请拍板发布窗口？')
+        expect(turnTail.container.querySelector('[data-testid="dsha-turn-matter-uq-confirm-uq-late-1"]')).not.toBeNull()
+      })
+
+      const submitBtn = turnTail.container.querySelector('[data-testid="dsha-turn-matter-uq-confirm-uq-late-1"]') as HTMLButtonElement
+      fireEvent.click(submitBtn)
+      await waitFor(() => {
+        expect(kit.answerCalls).toHaveLength(1)
+      })
+      // After reply is queued in real inbox projection, double-submit must NOT fire a second RPC (BUG-385)
+      fireEvent.click(submitBtn)
+      await new Promise(r => setTimeout(r, 30))
+      expect(kit.answerCalls).toHaveLength(1)
+
+      await handle.dispose()
+      await runtime.flush()
+    } finally {
+      globalThis.fetch = origFetch
+      vi.restoreAllMocks()
+    }
   })
 })

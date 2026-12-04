@@ -233,6 +233,15 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     expect(bad.some(p => p.includes('verify-tool.ts') && p.includes('host-fs-gateway'))).toBe(true)
     expect(bad.some(p => p.includes('brain-hooks.ts') && p.includes('writeFileSync/appendFileSync'))).toBe(true)
     expect(bad.some(p => p.includes('cabinet-routes.ts') && p.includes('writeFileSync/appendFileSync'))).toBe(true)
+
+    const clientMockBad = privateMockRegressionProblems({
+      testSources: [
+        { path: 'tests/client/some-unit.spec.ts', text: "ctx.provide('sessions', { list: {} })\n" },
+        { path: 'tests/client/slot-runtime-integration.spec.ts', text: "ctx.provide('sessions', kit.sessions)\n" },
+      ],
+    })
+    expect(clientMockBad).toHaveLength(1)
+    expect(clientMockBad[0]).toContain('dsh-client-contract-harness')
   })
 })
 

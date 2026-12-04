@@ -17,7 +17,7 @@
  * - `cabinet-roster` is a Web-only row and stays pending without `sessionController` — asserting its
  *   absence *is* the headless contract, not a gap.
  */
-import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -335,6 +335,32 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
     const shippedHeadless = loadOverlayPatches('shipped-headless', join(BUNDLE_DIR, 'headless.patch.yml'))
     expect(shippedHeadless).toEqual(overlayPatch())
     expect(readFileSync(join(BUNDLE_DIR, 'README.md'), 'utf8')).toContain('./headless.patch.yml')
+
+    // Slice 4 (BUG-393): every optional service consumed via `readOptionalService(ctx, '<name>')` across
+    // `src/client/` must be explicitly wired in `src/client/index.ts` (either `inject` or `ctx.inject`).
+    const clientDir = join(BUNDLE_DIR, 'src', 'client')
+    const clientEntry = readFileSync(join(clientDir, 'index.ts'), 'utf8')
+    const consumedOptional = new Set<string>()
+    const scanClient = (dir: string): void => {
+      for (const name of readdirSync(dir)) {
+        const full = join(dir, name)
+        if (statSync(full).isDirectory()) scanClient(full)
+        else if (name.endsWith('.ts') || name.endsWith('.tsx')) {
+          const text = readFileSync(full, 'utf8')
+          for (const m of text.matchAll(/readOptionalService(?:<[^>]*>)?\s*\([^,]+,\s*['"]([a-zA-Z0-9_]+)['"]\s*\)/g)) {
+            if (m[1]) consumedOptional.add(m[1])
+          }
+        }
+      }
+    }
+    scanClient(clientDir)
+    expect(consumedOptional.size).toBeGreaterThan(0)
+    for (const svcName of consumedOptional) {
+      expect(
+        clientEntry.includes(`'${svcName}'`) || clientEntry.includes(`"${svcName}"`),
+        `src/client/index.ts must wire optional service "${svcName}" consumed by readOptionalService()`,
+      ).toBe(true)
+    }
   })
 
   it('a REAL headless-plane boot leaks no repo AGENTS.md, no developer skill and no coding persona', async () => {

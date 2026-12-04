@@ -306,11 +306,16 @@ export function privateMockRegressionProblems({ testSources }) {
   const problems = []
   for (const file of testSources) {
     const code = stripCodeComments(file.text)
+    const norm = file.path.replaceAll('\\', '/')
     if (/\bmakeFakeAgent\b|\binterface\s+FakeAgent\b/.test(code)) {
       problems.push(`${file.path}: forbids private FakeAgent/makeFakeAgent stand-in — use createRealCabinetHarness / mountAgentLoopTestDependencies (docs/testing.md)`)
     }
     if (/\bctx\d*\s*\.\s*provide\s*\(\s*['"](?:tools|agents|systemPrompt)['"]/.test(code)) {
       problems.push(`${file.path}: forbids private ctx.provide('tools'|'agents'|'systemPrompt', ...) stand-in — mount real DSH services via mountAgentLoopTestDependencies`)
+    }
+    const isClientUnitTest = norm.startsWith('tests/client/') && !norm.endsWith('/slot-runtime-integration.spec.ts') && !norm.includes('/helpers/')
+    if (isClientUnitTest && /\bctx\d*\s*\.\s*provide\s*\(\s*['"](?:sessions|remote|modelDirectories)['"]/.test(code)) {
+      problems.push(`${file.path}: forbids ad-hoc ctx.provide('sessions'|'remote'|'modelDirectories', ...) in client unit tests — use dsh-client-contract-harness in slot-runtime-integration.spec.ts (Slice 4)`)
     }
   }
   return problems
