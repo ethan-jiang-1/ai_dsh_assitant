@@ -14,5 +14,5 @@
 ## 毕业与退场（绝不归档 `proposed/`）
 
 - **批准并交付 → 毕业进 `implemented/{class}/`**：同变更把 `Status:` 改为 `Status: implemented`，**将正文彻底改写为现在时的已交付事实**（删除 `## Proposal` / `## Plan` / `## Acceptance criteria` 等提案期标题与行内计划体词，把计划与风险折进 `## Decision` / `## Consequences` / 现在时 `## Testing`），并在所属活拥有者文档补上入链（Gate 16 `noteOwnerProblems` 守卫）。只改路径不改正文不是毕业。
-- **被否决且具防复犯价值 → 移入 `rejected/{class}/`**：在 `Status:` 行补一句话否决原因并说明重启条件，同时在所属活 `docs/` 域文档挂出短链接指针（遵守 [`../rejected/AGENTS.md`](../rejected/AGENTS.md)）。
+- **被否决且具防复犯价值 → 移入 `rejected/{class}/`**：在 `Status:` 行补一句话否决原因（并在正文保留或补充可观察的 `## 重启条件`），同时在所属活 `docs/` 域文档挂出短链接指针（遵守 [`../rejected/AGENTS.md`](../rejected/AGENTS.md)）。
 - **过时且无防复犯价值 → 直接删除**：`proposed/` 永不进 `archived/`。

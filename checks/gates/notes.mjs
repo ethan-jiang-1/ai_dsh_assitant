@@ -51,8 +51,9 @@ const REQUIRED_SECTIONS = {
  * Chinese equivalents are banned too — bodies are Chinese even though canonical sections are English. */
 const BANNED_IMPLEMENTED = /^## (?:Proposal\b|Plan\b|Migration plan\b|Acceptance criteria\b|提案|计划|迁移计划|验收标准)/i
 
-/** Inline plan-tense markers banned outside fences and inline backticks in `implemented/` notes. */
-const BANNED_IMPLEMENTED_PLAN_PHRASE = /\b(?:TODO|TBD)\b|待办|待实施|下一步将|接下来将|将迁移|将新增/
+/** Inline plan-tense markers banned outside fences and inline backticks in `implemented/` notes.
+ * Deliberately excludes bare `待办` so product nouns like `待办事项` / `待办清单` (`tool-todo`) never false-positive. */
+const BANNED_IMPLEMENTED_PLAN_PHRASE = /\b(?:TODO|TBD)\b|待实施|待补齐|待迁移|下一步将|接下来将|将迁移|将新增/
 
 /** Bilingual counterparts are a DSH artifact; this repository is single-language. */
 const BILINGUAL_UNSUPPORTED = /\.zh\.md$/
@@ -182,7 +183,8 @@ export function noteFormatProblems({ notesRoot }) {
 
       let inFence = false
       const prose = lines.filter((line) => {
-        if (line.startsWith('```')) {
+        const trimmed = line.trimStart()
+        if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
           inFence = !inFence
           return false
         }
@@ -274,7 +276,8 @@ export function noteBodyProblems({ notesRoot, repoRoot }) {
     const noteDir = join(notesRoot, note.rel, '..')
     let inFence = false
     for (const line of readFileSync(join(notesRoot, note.rel), 'utf8').split('\n')) {
-      if (line.trimStart().startsWith('```')) {
+      const trimmed = line.trimStart()
+      if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
         inFence = !inFence
         continue
       }
@@ -411,12 +414,12 @@ export function noteOwnerProblems({ notesRoot, repoRoot, liveDocsFiles, packageA
 }
 
 /** Non-Markdown pointer into active `notes/{proposed,implemented,rejected}/...md`. */
-const LIVE_NOTE_POINTER_RE = /\bnotes\/(?:proposed|implemented|rejected)\/[a-z0-9/_-]+\.md\b/g
+const LIVE_NOTE_POINTER_RE = /\bnotes\/(?:proposed|implemented|rejected)\/[A-Za-z0-9/_-]+\.md\b/g
 
 /**
  * Gate 16g: ADR discovery guard — protects the two-tier disclosure substrate from silent erosion:
  * - root `.rgignore` exists and excludes both `/notes/archived/` and `/_backlog/_archive/`;
- * - `notes/rejected/AGENTS.md` and `notes/proposed/AGENTS.md` lifecycle charters exist;
+ * - all four lifecycle charters (`proposed`, `implemented`, `rejected`, `archived` `AGENTS.md`) exist;
  * - core repository entrypoints keep their ADR / `notes/rejected/` discovery pointers.
  * @param {{
  *   notesRoot: string,

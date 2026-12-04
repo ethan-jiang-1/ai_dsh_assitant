@@ -13,7 +13,7 @@ opened: 2026-12-04
 
 **未决问题：** 无。全部架构、门禁、发包隔离、CI 与示范标本边界均已定案。
 
-**下一步：** 已结案归档（Slice 1 `d5ba8f1`、Slice 2 `63a2177` 与 Slice 3 + 毕业 Note + 双归档全量收口）；独立只读审计暴露的 2 项域外缺陷已按 `report-bug` 建卡 [`BUG-365`](../../bugs/BUG-365-gate-15-closable-regex-misses-inline-blockquote-status.md) 与 [`BUG-366`](../../bugs/BUG-366-shipped-package-readme-links-outside-tarball-docs.md)（停 `排查中` 待后续另案推进）。
+**下一步：** 已结案归档（Slice 1 `d5ba8f1`、Slice 2 `63a2177` 与 Slice 3 + 毕业 Note + 双归档全量收口）；独立只读审计暴露的 2 项域外缺陷建卡 [`BUG-365`](../fixed_bugs/BUG-365-gate-15-closable-regex-misses-inline-blockquote-status.md) 与 [`BUG-366`](../fixed_bugs/BUG-366-shipped-package-readme-links-outside-tarball-docs.md)（已于后续提交 `52e1e96` 修复归档）。
 
 ---
 
@@ -211,7 +211,7 @@ opened: 2026-12-04
 
 - 委派零上下文只读 `research` 子代理逐项对照入口链、`docs/`、`notes/`、`_backlog/`、`.agents/skills/` 与源码/门禁实现。
 - **当场清零 10 项域内漂移**：`adrDiscoveryGuardProblems` 补全全部 4 层宪章检查；补链使 `AGENTS.md` 与 `packages/dsh-smart-assistant/AGENTS.md` 全域满足 ≤ 2 跳、`notes/AGENTS.md` 与 `_backlog/AGENTS.md` 1 跳达 `docs/README.md`；修准 `.agents/skills/semantic-drift-audit/SKILL.md` `bootstrap.mjs` 路径、`pre-push-evidence/SKILL.md` 4 车道说明、`report-bug/SKILL.md` 与 `_backlog/AGENTS.md` 硬编码标题计数、`packages/dsh-smart-assistant/AGENTS.md` Gate 16 英文校验范围、`docs/testing.md` 台阶 3/4 载体与 §二引文、`docs/policy.md` Gate 15 `bugs/` 摘要、`docs/architecture.md` 与 `docs/contracts/{presets,security,data-model}.md` 退役消息源/工具/六档状态描述，以及 `_backlog/{README,issues/README,bugs/README}.md` Gate 15 真实范围对齐。
-- **域外确认缺陷转记建卡（不扩大本卡爆面）**：[`BUG-365`](../../bugs/BUG-365-gate-15-closable-regex-misses-inline-blockquote-status.md)（Gate 15 `^可关闭：\s*是$` 未匹配行内 blockquote 状态行）与 [`BUG-366`](../../bugs/BUG-366-shipped-package-readme-links-outside-tarball-docs.md)（随包 `README.md` 相对链接 `../../docs/testing.md` 越出 tarball）。
+- **域外确认缺陷转记建卡（不扩大本卡爆面）**：[`BUG-365`](../fixed_bugs/BUG-365-gate-15-closable-regex-misses-inline-blockquote-status.md)（Gate 15 `^可关闭：\s*是$` 未匹配行内 blockquote 状态行）与 [`BUG-366`](../fixed_bugs/BUG-366-shipped-package-readme-links-outside-tarball-docs.md)（随包 `README.md` 相对链接 `../../docs/testing.md` 越出 tarball；两卡随后于 `52e1e96` 修复归档）。
 
 ---
 

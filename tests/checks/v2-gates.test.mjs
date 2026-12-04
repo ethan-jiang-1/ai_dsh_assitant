@@ -45,7 +45,6 @@ import {
 } from '../../checks/verify/verify-checks.mjs'
 import { vendorStatusProblems } from '../../checks/gates/vendor-release.mjs'
 import { noteContentHash } from '../../checks/gates/notes.mjs'
-import { dirname } from 'node:path'
 
 const dirs = []
 afterEach(() => {
@@ -497,7 +496,7 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     writeFixture(notesRoot, 'implemented/feature/2026-11-30-plan.md', `${VALID_IMPLEMENTED_NOTE}\n## Plan\n\nDo it.\n`)
     writeFixture(notesRoot, 'implemented/feature/2026-11-30-cn-criteria.md', `${VALID_IMPLEMENTED_NOTE}\n## 验收标准\n\n必须通过。\n`)
     writeFixture(notesRoot, 'implemented/feature/2026-11-30-plan-phrase.md', VALID_IMPLEMENTED_NOTE.replace('What.', 'TODO 后续再补。'))
-    writeFixture(notesRoot, 'implemented/feature/2026-11-30-plan-backtick.md', VALID_IMPLEMENTED_NOTE.replace('What.', '门禁会拒裸文本里的 `TODO` 与 `待实施` 词。'))
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-plan-backtick.md', VALID_IMPLEMENTED_NOTE.replace('What.', '门禁会拒裸文本里的 `TODO` 与 `待实施` 词；主画布展示待办事项且缩进代码不误伤：\n\n  ~~~md\n  TODO inside tilde fence\n  ~~~\n'))
     writeFixture(notesRoot, 'rejected/architecture/2026-11-30-no-proposal.md', VALID_IMPLEMENTED_NOTE.replace('Status: implemented', 'Status: rejected — not worth it'))
     writeFixture(notesRoot, 'implemented/testing/2026-11-30-two-status.md', VALID_IMPLEMENTED_NOTE.replace('## Decision', 'Status: implemented\n\n## Decision'))
 
@@ -676,13 +675,14 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     const pointerProblems = liveNotePointerProblems({
       repoRoot,
       files: [
-        { path: 'packages/dsh-smart-assistant/cordis.patch.yml', text: '# see notes/proposed/2026-12-04-gone.md\n' },
+        { path: 'packages/dsh-smart-assistant/cordis.patch.yml', text: '# see notes/proposed/2026-12-04-gone.md and notes/rejected/GoneCase.md\n' },
         { path: 'packages/dsh-smart-assistant/src/index.ts', text: '// rationale: notes/implemented/architecture/2026-12-04-live.md\n' },
         { path: 'probes/cdp/cdp-driver.mjs', text: '// copied from sibling repo docs/cdp-probe.md\n' },
       ],
     })
-    expect(pointerProblems).toHaveLength(1)
+    expect(pointerProblems).toHaveLength(2)
     expect(pointerProblems[0]).toContain('notes/proposed/2026-12-04-gone.md')
+    expect(pointerProblems[1]).toContain('notes/rejected/GoneCase.md')
   })
 
   it('Gate 2 extensions catch protocol-constant drift (BUG-162) and client XSS / session-.slice(0,8) anti-patterns (BUG-127/153)', () => {

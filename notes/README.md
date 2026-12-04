@@ -147,7 +147,7 @@ Status: <status>
 
 #### `rejected/`
 
-rejected note 是**被冻结的提案**：保留它提出时的任何小节（含 `## Acceptance criteria` 或 `## Plan`），裁决写在 `Status:` 行。只有头部块、`## Problem` 开头、一个 `## Proposal` 小节，以及下面的备选强制项适用。
+rejected note **保留它提出时的提案小节**（含 `## Acceptance criteria` 或 `## Plan`），不随日常代码重构刷新正文，裁决写在 `Status:` 行，强烈建议在正文补明可观察的 `## 重启条件`。格式门禁只检查头部块、`## Problem` 开头、`## Proposal` 与 `## Alternatives considered`；入链门禁要求其至少由一份活 `docs/` 域文档原地挂出。仅在发生**部分 / 条件轨复活**时按 [`rejected/AGENTS.md`](rejected/AGENTS.md) 收窄 `Status:` 与剩余禁区并与新 `implemented/` 互链；全盘复活或前提失效则删除并同变更同步合同指针。
 
 ### `## Alternatives considered`——强制
 
@@ -157,7 +157,7 @@ rejected note 是**被冻结的提案**：保留它提出时的任何小节（�
 
 ### 生命周期之间移动
 
-在生命周期目录之间移动文件，意味着在同一次变更里改 `Status:` 行并重新满足目标目录的骨架——否则门禁直接失败。具体地：`proposed/` → `implemented/` 要把 `## Proposal` 改写成现在时的 `## Decision`，并把 `## Acceptance criteria` 与 `## Risks` 折进 `## Consequences`（或折进现在时的 `## Testing`），把计划换成已交付的事实；`proposed/` → `rejected/` 只往状态行补原因并冻结文件。
+在生命周期目录之间移动文件，意味着在同一次变更里改 `Status:` 行、同步活拥有者入链，并重新满足目标目录的骨架——否则门禁直接失败。具体地：`proposed/` → `implemented/` 要把 `## Proposal` 改写成现在时的 `## Decision`，清除提案期标题与行内计划体词，并把 `## Acceptance criteria` 与 `## Risks` 折进 `## Consequences`（或折进现在时的 `## Testing`），把计划换成已交付的事实；`proposed/` → `rejected/` 往状态行补一句话否决原因、在正文保留或补充重启条件，并在所属活 `docs/` 域文档挂出短指针（详见 [`rejected/AGENTS.md`](rejected/AGENTS.md)）。
 
 ## 单一语言（与上游的唯一结构性差异）
 

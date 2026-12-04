@@ -14,7 +14,7 @@ Status: implemented
 
 ## Decision
 
-**坚持纯二层 `vendor/dsh` 原生 SSOT（零 `decisions.md`、零中心索引）。** 现行事实与域级 ADR 入口住 `docs/`（合同、主干、指南与过程规章页原地挂短指针）；唯一 ADR 正本住 `notes/{proposed,implemented,rejected}/{class}/*.md`；发包随行的 `packages/dsh-smart-assistant/README.md` 严禁指向 `_backlog/` 或仓内 `notes/`（包级维护入口归 `packages/dsh-smart-assistant/AGENTS.md`）。
+**坚持纯二层 `vendor/dsh` 原生 SSOT（零 `decisions.md`、零中心索引）。** 现行事实与域级 ADR 入口住 `docs/`（合同、主干、指南与过程规章页原地挂短指针）；唯一 ADR 正本住 `notes/{proposed,implemented,rejected}/{class}/*.md`；发包随行的 `packages/dsh-smart-assistant/README.md` 严禁指向 `_backlog/`、仓内 `notes/` 或跳出包根（`../`）的相对链接（包级维护入口归 `packages/dsh-smart-assistant/AGENTS.md`）。
 
 **全仓入口统一「ADR 三步标准找法协议」与 `.rgignore` 双排。** 仓根 [`.rgignore`](../../../.rgignore) 排除 `/notes/archived/` 与 `/_backlog/_archive/`（历史考古显式传路径仍可检索）。根 [`AGENTS.md`](../../../AGENTS.md)、[`docs/README.md`](../../../docs/README.md)、[`packages/dsh-smart-assistant/AGENTS.md`](../../../packages/dsh-smart-assistant/AGENTS.md)、[`docs/guides/dev-loop.md`](../../../docs/guides/dev-loop.md)、[`notes/AGENTS.md`](../../../notes/AGENTS.md) 与 [`_backlog/AGENTS.md`](../../../_backlog/AGENTS.md) 统一规定三步顺序：① 顺读受影响域 `docs/` 合同直链的 `notes/implemented/` 与 `notes/rejected/`；② 扫 [`notes/rejected/`](../../rejected/AGENTS.md) 目录与 `_backlog/triggers.md` 重启条件；③ 在活跃 `notes/` 默认范围检索。
 
@@ -23,7 +23,7 @@ Status: implemented
 **全部新机械守卫折入既有 Gate 13 / 14 / 16 与 CI（零新增第 17 条门禁）。**
 
 - **Gate 13**（[`checks/verify/run.mjs`](../../../checks/verify/run.mjs)）：入口链接扫描扩至 `packages/dsh-smart-assistant/AGENTS.md`、`notes/{rejected,proposed}/AGENTS.md`、`_backlog/{AGENTS,README,methods}` 与 `.agents/skills/*/SKILL.md`；
-- **Gate 14**（[`checks/gates/docs-collab.mjs`](../../../checks/gates/docs-collab.mjs)）：禁止随包分发的 `packages/dsh-smart-assistant/README.md` 引用或链接仓内 `notes/`；
+- **Gate 14**（[`checks/gates/docs-collab.mjs`](../../../checks/gates/docs-collab.mjs)）：禁止随包分发的 `packages/dsh-smart-assistant/README.md` 引用仓内 `notes/` 或使用任何跳出包根（`../`）的相对链接；
 - **Gate 16**（[`checks/gates/notes.mjs`](../../../checks/gates/notes.mjs)）：新增按 `class` 分层的 `noteOwnerProblems`（`rejected/` 须由活 `docs/` 域文档入链；非 `process` `implemented/` 须由活 `docs/` 或 `packages/` `AGENTS.md` 入链，禁止 `notes/README.md`、技能表、随包 README 或 `_backlog/` 卡片冒充；`process` `implemented/` 须由活 `docs/` 或过程规章入链）、`adrDiscoveryGuardProblems`（守 `.rgignore` 双排、四层宪章与 6 处核心入口找法指针）、`liveNotePointerProblems`（守非 Markdown 源码/YAML 中的活跃 `notes/` 死指针），以及 `noteFormatProblems` 对 `implemented/` 围栏与反引号外计划体行内词的检查；
 - **CI**（[`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml)）：在 `pnpm check` 后固定运行 `pnpm probe:gates` 真实克隆反向对照。
 

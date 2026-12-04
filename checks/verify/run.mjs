@@ -317,14 +317,14 @@ check('gate 13: docs & entrypoint relative links & backticked repo paths exist',
   })
 })
 
-check('gate 14: docs/ never links back into _backlog/ (nor shipped package README into _backlog/ or notes/)', () =>
+check('gate 14: docs/ never links back into _backlog/ (nor shipped package README into _backlog/, notes/, or outside package root)', () =>
   docsBacklogLinkProblems({
     repoRoot,
     docsFiles: walk(join(repoRoot, 'docs'), ['.md']).map(file => ({ file, where: relative(repoRoot, file) })),
     packageReadme: { file: join(packageDir, 'README.md'), where: 'packages/dsh-smart-assistant/README.md' },
   }))
 
-check('gate 15: _backlog/ active issues & research indexes match disk', () =>
+check('gate 15: _backlog/ active issues/research/bugs indexes, metadata & closure guards match disk', () =>
   backlogConsistencyProblems(join(repoRoot, '_backlog')))
 
 check('gate 16: Agent Note tree/format/body/owner/discovery/pointers/archive & skills frontmatter / pure-English curated skills', () => {
@@ -399,6 +399,10 @@ check('gate 16: Agent Note tree/format/body/owner/discovery/pointers/archive & s
     ...walk(join(packageDir, 'presets'), ['.yml']),
     join(packageDir, 'cordis.patch.yml'),
     join(packageDir, 'package.json'),
+    join(packageDir, 'bootstrap.mjs'),
+    join(packageDir, 'tsdown.config.ts'),
+    join(packageDir, 'tsdown.node.config.ts'),
+    ...walk(join(repoRoot, '.github', 'workflows'), ['.yml', '.yaml']),
     ...walk(join(repoRoot, 'checks'), ['.mjs', '.ts', '.yml']),
     ...walk(join(repoRoot, 'tools'), ['.mjs', '.ts', '.sh', '.yml']),
     ...walk(join(repoRoot, 'probes'), ['.mjs', '.ts']),
