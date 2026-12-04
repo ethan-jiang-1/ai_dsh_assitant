@@ -133,6 +133,15 @@ const PROBES = [
     },
   },
   {
+    id: 'gate-16-缺失rgignore',
+    gate: 16,
+    expect: 'catch',
+    marker: '.rgignore',
+    inject: dir => {
+      rmSync(join(dir, '.rgignore'), { force: true })
+    },
+  },
+  {
     id: 'gate-13-断链',
     gate: 13,
     expect: 'catch',

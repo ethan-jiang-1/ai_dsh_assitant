@@ -22,6 +22,7 @@
 - **入库**：源码、测试、门禁、现态文档、`_dist/安装手册.md`、`tsconfig.tsx.json`（受 Gate 6 新鲜度守护）；
 - **永不入库（`.gitignore`）**：`packages/dsh-smart-assistant/lib/`、`runtime/`、`node_modules/`、`.env.local`、`*.tgz`、`*.tsbuildinfo`。
 
-## 五、跨库开发会话边界
+## 五、改前 ADR 查验与跨库开发会话边界
 
-- 跨库任务必须在目标仓库对应的 workspace 下开会话，写根由会话创建时的 `header.cwd` 固定；原因与验证证据见 [跨库任务在目标库开会话](../../notes/implemented/process/2026-12-01-cross-repo-audit-workspace-root.md)。
+- **改代码/方案前先过 ADR 三步找法**：顺读受影响域 `docs/` 合同直链的 `notes/implemented/` 与 `notes/rejected/`，扫 `notes/rejected/` 目录与 `_backlog/triggers.md`，必要时在活跃 `notes/` 默认范围检索（仓根 `.rgignore` 自动排除 `notes/archived/` 与 `_backlog/_archive/`）。
+- **跨库开发会话边界**：跨库任务必须在目标仓库对应的 workspace 下开会话，写根由会话创建时的 `header.cwd` 固定；原因与验证证据见 [跨库任务在目标库开会话](../../notes/implemented/process/2026-12-01-cross-repo-audit-workspace-root.md)。

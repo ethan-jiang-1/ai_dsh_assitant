@@ -13,7 +13,7 @@ opened: 2026-12-04
 
 **未决问题：** 无。全部架构、门禁、发包隔离、CI 与示范标本边界均已定案。
 
-**下一步：** Slice 1 已落地并全绿提交，继续推进 **Slice 2 → Slice 3** 垂直切片，收尾完成五入口冷启动找法验收、全量语料体检、独立只读 `semantic-drift-audit`、毕业 Note 落地与双归档。
+**下一步：** Slice 1（`d5ba8f1`）与 Slice 2 已落地并全绿提交，继续推进 **Slice 3**（`_backlog/` 负知识闭环、技能校准、五入口冷启动验收、全量语料体检、独立只读 `semantic-drift-audit`、毕业 Note 与双归档）。
 
 ---
 
@@ -182,7 +182,7 @@ opened: 2026-12-04
 | 切片 | 范围 | 状态 | 证据 |
 |---|---|---|---|
 | Slice 1 · 地基、四层宪章、4 篇历史 `rejected/` 示范、100% 挂链与分层 `noteOwnerProblems` | `.rgignore`、`notes/{rejected,proposed}/AGENTS.md`、4 篇历史挖掘 `notes/rejected/`、`checks/gates/notes.mjs`（分层 `noteOwnerProblems`）、`docs/` 全部合同/主干/指南挂链（20 篇全覆）、5 篇 `implemented/` 事实/脱敏同步、`v2-gates.test.mjs`、`probe-gates.mjs` | 已完成 | 先红实测：`pnpm verify:fast` Gate 16 咬红全部 18 篇孤立 Note（5 `rejected` + 13 `implemented`）；补链与 5 篇事实/脱敏修复后 `pnpm check`（typecheck + 368 passed/0 failed + 17/17 verify）、`pnpm probe:gates`（8/8 命中含 `gate-16-孤立rejected无docs入链`）与 `pnpm verify-notes-archive`（1 封存哈希匹配）全绿；`vendor/dsh` 与 `packages/*/src` 零改动 |
-| Slice 2 · 全仓 12 处入口统一找法、Gate 13/14/16 全防线与 CI `probe:gates` | `AGENTS.md`、`README.md`、`packages/dsh-smart-assistant/AGENTS.md`、`docs/{README,AGENTS,policy,guides/dev-loop}.md`、`notes/{README,AGENTS}.md`、Gate 13 扩面 + `report-bug/SKILL.md`、Gate 14 随包 `notes/` 禁令、`adrDiscoveryGuardProblems` + `liveNotePointerProblems` + 计划体词守卫 + 负控、`.github/workflows/ci.yml` | 待推进 | — |
+| Slice 2 · 全仓 12 处入口统一找法、Gate 13/14/16 全防线与 CI `probe:gates` | `AGENTS.md`、`README.md`、`packages/dsh-smart-assistant/AGENTS.md`、`docs/{README,AGENTS,policy,guides/dev-loop}.md`、`notes/{README,AGENTS}.md`、Gate 13 扩面 + `report-bug/SKILL.md`、Gate 14 随包 `notes/` 禁令、`adrDiscoveryGuardProblems` + `liveNotePointerProblems` + 计划体词守卫 + 负控、`.github/workflows/ci.yml` | 已完成 | 先红实测：`pnpm verify:fast` Gate 13 捕获 `.agents/skills/report-bug/SKILL.md` 真实断链 `BUG-120`，Gate 16 捕获 5 处未更新入口缺失 ADR 找法指针；补齐入口协议、解开 `notes/AGENTS.md` 死锁、修准 `report-bug/SKILL.md` 与 CI 接入后，`pnpm check`（typecheck + 369 passed/0 failed + 17/17 verify）、`pnpm probe:gates`（9/9 命中含 `gate-16-缺失rgignore`）与 `pnpm verify-notes-archive` 全绿；`vendor/dsh` 与 `packages/*/src` 零改动 |
 | Slice 3 · `_backlog/` 负知识闭环、技能校准、五入口冷启动/体检/语义自审与毕业收口 | `_backlog/{AGENTS,README,issues/README,bugs/README}.md`、`_backlog/methods/{requirements-elicitation,requirements-synthesis,issue-to-note,bug-to-fix}.md`、`.agents/skills/{agent-note-judgment,semantic-drift-audit,pre-push-evidence}/SKILL.md`、五入口冷启动验收、全量语料体检、独立只读 `semantic-drift-audit`、毕业 Note 与归档 | 待推进 | — |
 
 ---

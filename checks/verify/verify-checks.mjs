@@ -52,5 +52,7 @@ export {
   noteFormatProblems,
   noteBodyProblems,
   noteOwnerProblems,
+  adrDiscoveryGuardProblems,
+  liveNotePointerProblems,
   noteArchiveProblems,
 } from '../gates/notes.mjs'

@@ -41,7 +41,7 @@ whenToUse: 发现缺陷且这次不修，或被要求报 bug / 登记 / 列清�
 
 1. 更新 `_backlog/bugs/README.md`：`Next BUG ID` + 活跃清单一行。
 2. 跑 `node checks/verify/run.mjs --fast`（或 `pnpm verify`）。
-3. **新卡是未跟踪文件**：按 [BUG-120](../../../_backlog/bugs/BUG-120-gate-11b-skips-untracked-files.md)，闸门可能压根没看过它。卡内链接自己验一遍。
+3. **自查卡内链接**：Gate 11/15 会直接扫描工作树中的未跟踪新卡，但 Gate 13 不扫描单张缺陷卡正文；提交前请自行核对卡内相对路径与链接全部真实存在。
 4. 没有用户点名，不从卡清单自行开工——卡上的方案不授予实施权限。
 
 ## 反模式

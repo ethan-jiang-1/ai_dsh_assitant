@@ -39,6 +39,8 @@ import {
   noteFormatProblems,
   noteBodyProblems,
   noteOwnerProblems,
+  adrDiscoveryGuardProblems,
+  liveNotePointerProblems,
   noteArchiveProblems,
 } from '../../checks/verify/verify-checks.mjs'
 import { vendorStatusProblems } from '../../checks/gates/vendor-release.mjs'
@@ -494,6 +496,8 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     writeFixture(notesRoot, 'implemented/feature/2026-11-30-no-alternatives.md', VALID_IMPLEMENTED_NOTE.replace('## Alternatives considered', '## Other options'))
     writeFixture(notesRoot, 'implemented/feature/2026-11-30-plan.md', `${VALID_IMPLEMENTED_NOTE}\n## Plan\n\nDo it.\n`)
     writeFixture(notesRoot, 'implemented/feature/2026-11-30-cn-criteria.md', `${VALID_IMPLEMENTED_NOTE}\n## 验收标准\n\n必须通过。\n`)
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-plan-phrase.md', VALID_IMPLEMENTED_NOTE.replace('What.', 'TODO 后续再补。'))
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-plan-backtick.md', VALID_IMPLEMENTED_NOTE.replace('What.', '门禁会拒裸文本里的 `TODO` 与 `待实施` 词。'))
     writeFixture(notesRoot, 'rejected/architecture/2026-11-30-no-proposal.md', VALID_IMPLEMENTED_NOTE.replace('Status: implemented', 'Status: rejected — not worth it'))
     writeFixture(notesRoot, 'implemented/testing/2026-11-30-two-status.md', VALID_IMPLEMENTED_NOTE.replace('## Decision', 'Status: implemented\n\n## Decision'))
 
@@ -504,6 +508,8 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     expect(problems.some(p => p.includes('missing `## Alternatives considered`'))).toBe(true)
     expect(problems.some(p => p.includes('`## Plan` is proposal-era spec-speak'))).toBe(true)
     expect(problems.some(p => p.includes('`## 验收标准` is proposal-era spec-speak'))).toBe(true)
+    expect(problems.some(p => p.includes('2026-11-30-plan-phrase.md') && p.includes('inline plan-tense marker "TODO"'))).toBe(true)
+    expect(problems.some(p => p.includes('2026-11-30-plan-backtick.md'))).toBe(false)
     expect(problems.some(p => p.includes('missing the required `## Proposal`'))).toBe(true)
     expect(problems.some(p => p.includes('must be the only one in the file'))).toBe(true)
     expect(problems.some(p => p.includes('proposed/feature/2026-11-30-wrong-status.md') && p.includes('status grammar'))).toBe(true)
@@ -635,6 +641,45 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     }).some(p => p.includes('empty live docs surface'))).toBe(true)
   })
 
+  it('guards ADR discovery substrate (.rgignore, lifecycle charters, entry pointers) and non-Markdown note pointers', () => {
+    const notesRoot = freshNotesRoot()
+    const repoRoot = dirname(notesRoot)
+    const rgignorePath = join(repoRoot, '.rgignore')
+    const rootAgents = writeFixture(repoRoot, 'AGENTS.md', '# Root\n')
+    const entrySpecs = [{ file: rootAgents, where: 'AGENTS.md', patterns: [/notes\/rejected\/?/, /\.rgignore/], hint: 'must mention notes/rejected/ and .rgignore' }]
+
+    // Everything missing fails loud
+    const missing = adrDiscoveryGuardProblems({ notesRoot, rgignorePath, entrySpecs })
+    expect(missing.some(p => p.includes('missing root .rgignore'))).toBe(true)
+    expect(missing.some(p => p.includes('notes/rejected/AGENTS.md: missing lifecycle charter'))).toBe(true)
+    expect(missing.some(p => p.includes('notes/proposed/AGENTS.md: missing lifecycle charter'))).toBe(true)
+    expect(missing.some(p => p.includes('AGENTS.md: missing ADR discovery pointer'))).toBe(true)
+
+    // Partial .rgignore (missing _backlog/_archive) still fails
+    writeFileSync(rgignorePath, '/notes/archived/\n', 'utf8')
+    writeFixture(notesRoot, 'rejected/AGENTS.md', '# rejected\n')
+    writeFixture(notesRoot, 'proposed/AGENTS.md', '# proposed\n')
+    writeFileSync(rootAgents, 'See notes/rejected/ and .rgignore\n', 'utf8')
+    expect(adrDiscoveryGuardProblems({ notesRoot, rgignorePath, entrySpecs }).some(p => p.includes('/_backlog/_archive/'))).toBe(true)
+
+    // Complete substrate passes
+    writeFileSync(rgignorePath, '/notes/archived/\n/_backlog/_archive/\n', 'utf8')
+    expect(adrDiscoveryGuardProblems({ notesRoot, rgignorePath, entrySpecs })).toEqual([])
+
+    // Non-Markdown note pointers: dead pointer fails; live pointer and external docs/ comment pass
+    writeFixture(notesRoot, 'implemented/architecture/2026-12-04-live.md', VALID_IMPLEMENTED_NOTE)
+    const pointerProblems = liveNotePointerProblems({
+      repoRoot,
+      files: [
+        { path: 'packages/dsh-smart-assistant/cordis.patch.yml', text: '# see notes/proposed/2026-12-04-gone.md\n' },
+        { path: 'packages/dsh-smart-assistant/src/index.ts', text: '// rationale: notes/implemented/architecture/2026-12-04-live.md\n' },
+        { path: 'probes/cdp/cdp-driver.mjs', text: '// copied from sibling repo docs/cdp-probe.md\n' },
+      ],
+    })
+    expect(pointerProblems).toHaveLength(1)
+    expect(pointerProblems[0]).toContain('notes/proposed/2026-12-04-gone.md')
+  })
+
   it('Gate 2 extensions catch protocol-constant drift (BUG-162) and client XSS / session-.slice(0,8) anti-patterns (BUG-127/153)', () => {
     const sourcesTs = `export const DISPATCH_RESULT_SOURCE_KIND = '派单回传' as const\n`
     expect(protocolConstantSyncProblems({
@@ -726,15 +771,16 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     expect(compProblems.some(p => p.includes('override ledger row "ghost-override"'))).toBe(true)
     expect(compProblems.some(p => p.includes('declares 10 bare overrides, but cordis.patch.yml has 1'))).toBe(true)
 
-    // 5. Gate 14 + 15: shipped package README _backlog ban & premature issue closure ban
+    // 5. Gate 14 + 15: shipped package README _backlog & notes/ ban + premature issue closure ban
     const readmePath = join(root, 'README.md')
-    writeFileSync(readmePath, 'See _backlog TL-S10.\n', 'utf8')
+    writeFileSync(readmePath, 'See _backlog TL-S10 and [rationale](../../notes/implemented/process/x.md).\n', 'utf8')
     const pkgReadmeProblems = docsBacklogLinkProblems({
       repoRoot: root,
       docsFiles: [],
       packageReadme: { file: readmePath, where: 'packages/dsh-smart-assistant/README.md' },
     })
     expect(pkgReadmeProblems.some(p => p.includes('must not point into internal _backlog/'))).toBe(true)
+    expect(pkgReadmeProblems.some(p => p.includes('must not point into repo-internal notes/'))).toBe(true)
 
     const blDir = join(root, '_backlog')
     mkdirSync(join(blDir, 'issues'), { recursive: true })

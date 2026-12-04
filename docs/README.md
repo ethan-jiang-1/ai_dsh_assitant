@@ -11,7 +11,10 @@
 | [testing.md](testing.md) | 测试、Harness 与 Agent 评测宪法（五条铁律、四平面分工、测试车道与最小可信证据地图、插件测试五级台阶与按类型选级、跳过/负控语义、与 DSH 的有意分歧登记） |
 | [AGENTS.md](AGENTS.md) | `docs/` 写作规范、目录边界、「一层一个家」表与 slop 清单 |
 
-> **决策理由、备选与负知识不住 `docs/`**：它们只在 [`notes/`](../notes/README.md)（Agent Note）。本目录写「现在是什么」，需要理由时链过去。
+> **纯二层 ADR 找法（零 `decisions.md`，三步标准找法）**：决策理由、备选与负知识只在 [`notes/`](../notes/README.md)。改方案或查「为什么」时按三步走：
+> 1. **先读受影响域的现行合同 / 主干 / 指南页**——每页原地以短链接直链本域核心 `notes/implemented/` 与全部适用 `notes/rejected/`（免猜关键词）；
+> 2. **扫 [`notes/rejected/`](../notes/rejected/AGENTS.md) 与 `_backlog/triggers.md`**——快速核对全局已否决禁区与重启条件；
+> 3. **默认范围检索活跃 [`notes/`](../notes/README.md)**——仓根 `.rgignore` 自动排除 `notes/archived/` 与 `_backlog/_archive/`，历史考古再显式指定归档路径。
 
 ## 二、4 份薄合同（`contracts/`）
 

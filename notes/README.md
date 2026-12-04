@@ -1,7 +1,7 @@
 # Agent Notes（`notes/`）
 
 > 本文件拥有 **留存判据、路径编码、类目、归档/删除规则与文件格式**。
-> 收件与写入时机见 [`AGENTS.md`](AGENTS.md)；`implemented/` 的维护义务见 [`implemented/AGENTS.md`](implemented/AGENTS.md)；冻结归档见 [`archived/AGENTS.md`](archived/AGENTS.md)。
+> 收件与写入时机见 [`AGENTS.md`](AGENTS.md)；各生命周期宪章见 [`proposed/AGENTS.md`](proposed/AGENTS.md)、[`implemented/AGENTS.md`](implemented/AGENTS.md)、[`rejected/AGENTS.md`](rejected/AGENTS.md) 与冻结归档 [`archived/AGENTS.md`](archived/AGENTS.md)。
 >
 > 本目录体系整体照搬上游 `vendor/dsh/.agents/notes/`（同一套生命周期、类目、格式门禁与冻结归档）。采纳过程与被否决的变体见 [Agent Note 体系采纳](implemented/process/2026-11-30-agent-note-system-adoption.md)。
 
@@ -84,7 +84,7 @@ note 之间的交叉引用用相对 Markdown 链接（`[主题](implemented/arch
 
 ## 文件格式
 
-活跃 note 一律使用同一种格式，由门禁 16（`checks/gates/notes.mjs`）机械校验。归档 note 保留封存时的格式，外加归档日期行。
+活跃 note 一律使用同一种格式，由门禁 16（`checks/gates/notes.mjs`）机械校验——同时校验 `implemented/` 正文引用与计划体行内词、按类目分层的活拥有者入链、ADR 找法基线（`.rgignore` / 四层宪章 / 6 处入口指针）及非 Markdown 文件里的 `notes/` 死指针。归档 note 保留封存时的格式，外加归档日期行。
 
 ### 头部块
 

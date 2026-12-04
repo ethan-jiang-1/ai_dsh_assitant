@@ -36,4 +36,4 @@ pnpm check      # typecheck + test + verify 收尾地板
 - V2 架构总览：[docs/architecture.md](docs/architecture.md)
 - 决策理由与备选：[notes/README.md](notes/README.md)
 - 发行版使用与安装说明：[packages/dsh-smart-assistant/README.md](packages/dsh-smart-assistant/README.md) · [_dist/安装手册.md](_dist/安装手册.md)
-- 架构选型与防复犯复盘：[notes/rejected/architecture/2026-11-27-v1-pivot.md](notes/rejected/architecture/2026-11-27-v1-pivot.md)
+- 已否决路线与防复犯标本：[notes/rejected/AGENTS.md](notes/rejected/AGENTS.md) · [V1 切代复盘](notes/rejected/architecture/2026-11-27-v1-pivot.md)

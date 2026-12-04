@@ -78,6 +78,9 @@ export function docsBacklogLinkProblems({ repoRoot, docsFiles, packageReadme }) 
     if (/_backlog\b/.test(prose)) {
       problems.push(`${packageReadme.where}: shipped package README must not point into internal _backlog/`)
     }
+    if (/(?:\.\.\/)*notes\/(?:proposed|implemented|rejected|archived)\b|\]\([^)\s]*notes\//.test(prose)) {
+      problems.push(`${packageReadme.where}: shipped package README must not point into repo-internal notes/ (consumers install the tarball without the repo tree)`)
+    }
   }
   return problems
 }

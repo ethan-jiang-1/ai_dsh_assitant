@@ -43,6 +43,9 @@ jobs:
       - name: Run full check floor (typecheck + build + Vitest + 17 verify gates)
         run: pnpm check
 
+      - name: Run gate negative-control probes (prove-it-red)
+        run: pnpm probe:gates
+
       # Blocking gate. The frozen journeys used to sit behind continue-on-error while BUG-094 (a race in
       # the probe's composer submit helper) was open; closing it promotes the lane, per the rule that a
       # manual lane only becomes required once it is actually green.

@@ -64,6 +64,8 @@ import {
   noteFormatProblems,
   noteBodyProblems,
   noteOwnerProblems,
+  adrDiscoveryGuardProblems,
+  liveNotePointerProblems,
   noteArchiveProblems,
 } from './verify-checks.mjs'
 import { MAINTENANCE_SCAN_ROOTS, read, walk } from '../gates/shared.mjs'
@@ -285,18 +287,27 @@ check('gate 12: published package self-containment & bare Node ESM exports', () 
 
 // ── Group D: Docs & Collaboration (Gates 13–16) ─────────────────────────────────────────────
 
-check('gate 13: docs relative links & backticked repo paths exist', () => {
+check('gate 13: docs & entrypoint relative links & backticked repo paths exist', () => {
   const docsFiles = walk(join(repoRoot, 'docs'), ['.md']).map(file => ({ file, where: relative(repoRoot, file) }))
   const entryFiles = [
     'AGENTS.md',
     'README.md',
     'packages/dsh-smart-assistant/README.md',
+    'packages/dsh-smart-assistant/AGENTS.md',
     'notes/README.md',
     'notes/AGENTS.md',
     'notes/implemented/AGENTS.md',
+    'notes/rejected/AGENTS.md',
+    'notes/proposed/AGENTS.md',
     'notes/archived/AGENTS.md',
+    '_backlog/AGENTS.md',
+    '_backlog/README.md',
   ]
     .map(rel => join(repoRoot, rel))
+    .concat(
+      walk(join(repoRoot, '_backlog', 'methods'), ['.md']),
+      walk(join(repoRoot, '.agents', 'skills'), ['.md']).filter(file => file.endsWith('SKILL.md')),
+    )
     .filter(existsSync)
     .map(file => ({ file, where: relative(repoRoot, file) }))
   return docsLinksAndPathsProblems({
@@ -306,7 +317,7 @@ check('gate 13: docs relative links & backticked repo paths exist', () => {
   })
 })
 
-check('gate 14: docs/ never links back into _backlog/ (nor shipped package README)', () =>
+check('gate 14: docs/ never links back into _backlog/ (nor shipped package README into _backlog/ or notes/)', () =>
   docsBacklogLinkProblems({
     repoRoot,
     docsFiles: walk(join(repoRoot, 'docs'), ['.md']).map(file => ({ file, where: relative(repoRoot, file) })),
@@ -316,7 +327,7 @@ check('gate 14: docs/ never links back into _backlog/ (nor shipped package READM
 check('gate 15: _backlog/ active issues & research indexes match disk', () =>
   backlogConsistencyProblems(join(repoRoot, '_backlog')))
 
-check('gate 16: Agent Note tree/format/body/owner/archive & skills frontmatter / pure-English curated skills', () => {
+check('gate 16: Agent Note tree/format/body/owner/discovery/pointers/archive & skills frontmatter / pure-English curated skills', () => {
   const liveDomainDocs = [
     ...['architecture.md', 'policy.md', 'testing.md', 'AGENTS.md'].map(name => join(repoRoot, 'docs', name)),
     ...walk(join(repoRoot, 'docs', 'contracts'), ['.md']),
@@ -344,6 +355,54 @@ check('gate 16: Agent Note tree/format/body/owner/archive & skills frontmatter /
       'tools/README.md',
     ].map(rel => join(repoRoot, rel)),
   ].filter(existsSync)
+  const adrEntrySpecs = [
+    {
+      file: join(repoRoot, 'AGENTS.md'),
+      where: 'AGENTS.md',
+      patterns: [/notes\/rejected\/?/, /\.rgignore/],
+      hint: 'must mention notes/rejected/ and .rgignore in ADR discovery rules',
+    },
+    {
+      file: join(packageDir, 'AGENTS.md'),
+      where: 'packages/dsh-smart-assistant/AGENTS.md',
+      patterns: [/notes\/rejected\/?/],
+      hint: 'must point to notes/rejected/ and owning docs before edits',
+    },
+    {
+      file: join(repoRoot, 'docs', 'README.md'),
+      where: 'docs/README.md',
+      patterns: [/notes\/rejected\/?/],
+      hint: 'must state the 3-step ADR discovery protocol including notes/rejected/',
+    },
+    {
+      file: join(repoRoot, 'docs', 'AGENTS.md'),
+      where: 'docs/AGENTS.md',
+      patterns: [/notes\/rejected\/?/],
+      hint: 'must require short owning implemented/ & rejected/ pointers',
+    },
+    {
+      file: join(repoRoot, 'notes', 'AGENTS.md'),
+      where: 'notes/AGENTS.md',
+      patterns: [/rejected\/AGENTS\.md/],
+      hint: 'must reference rejected/AGENTS.md and the resurrection/retirement loop',
+    },
+    {
+      file: join(repoRoot, '_backlog', 'AGENTS.md'),
+      where: '_backlog/AGENTS.md',
+      patterns: [/notes\/rejected\/?/],
+      hint: 'must direct card authors to check and emit notes/rejected/',
+    },
+  ]
+  const nonMarkdownNotePointerFiles = readFileObjs([
+    ...walk(join(coreDir, 'src'), ['.ts']),
+    ...walk(join(packageDir, 'src'), ['.ts']),
+    ...walk(join(packageDir, 'presets'), ['.yml']),
+    join(packageDir, 'cordis.patch.yml'),
+    join(packageDir, 'package.json'),
+    ...walk(join(repoRoot, 'checks'), ['.mjs', '.ts', '.yml']),
+    ...walk(join(repoRoot, 'tools'), ['.mjs', '.ts', '.sh', '.yml']),
+    ...walk(join(repoRoot, 'probes'), ['.mjs', '.ts']),
+  ])
   return [
     ...noteTreeProblems({ notesRoot: join(repoRoot, 'notes') }),
     ...noteFormatProblems({ notesRoot: join(repoRoot, 'notes') }),
@@ -354,6 +413,15 @@ check('gate 16: Agent Note tree/format/body/owner/archive & skills frontmatter /
       liveDocsFiles: liveDomainDocs,
       packageAgentsFiles: packageAgents,
       processOwnerFiles: processOwners,
+    }),
+    ...adrDiscoveryGuardProblems({
+      notesRoot: join(repoRoot, 'notes'),
+      rgignorePath: join(repoRoot, '.rgignore'),
+      entrySpecs: adrEntrySpecs,
+    }),
+    ...liveNotePointerProblems({
+      repoRoot,
+      files: nonMarkdownNotePointerFiles,
     }),
     ...noteArchiveProblems({ notesRoot: join(repoRoot, 'notes') }),
     ...skillsHomeProblems({

@@ -12,6 +12,7 @@
 1. 卡上的状态、方案或建议不授予实施权限（唯一例外：修复就绪的缺陷卡；边界见 [bugs/README](bugs/README.md)）。
 2. 没有用户点名，不从卡片清单自行开工。
 3. **先立卡再动第一行源码**：凡多文件（`>= 3`）、跨模块或治理/收口类受托任务，首轮写入动作必须是先建或锁定本目录卡片与切片台账，再进入源码修改；结卡前由 Gate 15 机械校验台账全绿。
+4. **推敲立项前先过 ADR 三步找法**：比较方案前先读受影响域 `docs/` 合同直链的 `notes/implemented/` 与 `notes/rejected/`（[`notes/rejected/AGENTS.md`](../notes/rejected/AGENTS.md)），并核对 [`triggers.md`](triggers.md) 与活跃 `notes/`（仓根 `.rgignore` 自动排除归档），确认不重踩已否决禁区或已满足重启条件。
 
 ## 五道门（三轨保留自己的词）
 
@@ -58,9 +59,9 @@ research: 调研中 → 已定性
 
 `去向` 在结论确定时写：issue 的 `待落地` 或 `推敲中 → 已结` 同一次改动，bug 的 `修复落地` 出口；值 = `implemented | proposed | rejected | deferred | none`。它决定结论住哪，不是授权。写入时机与对账见 [`notes/AGENTS.md`](../notes/AGENTS.md)：
 
-**默认 `none`。** note 是例外，不是收尾动作。出口先答一句「现有 note 是否已经拥有这个决定」：拥有就只链过去；部分重叠就就地更新那篇；都没有，才回到 [`notes/README.md`](../notes/README.md) § 何时写一条 note 的准入判据。
+**默认 `none`**（本地判据出处：[Note 收件去向默认 none 与 owner 优先](../notes/implemented/process/2026-11-30-note-intake-owner-first.md)）。note 是例外，不是收尾动作——默认 `none` 拦的是平庸重复的正面总结，**绝不拦具备持久防复犯价值的负知识**。出口先答一句「现有 note 是否已经拥有这个决定」：拥有就只链过去；部分重叠（含新实证证伪的备选）就就地更新那篇；都没有，才回到 [`notes/README.md`](../notes/README.md) § 何时写一条 note 的准入判据与 [`methods/issue-to-note.md`](methods/issue-to-note.md) 的负知识吐出检视。
 
-- `implemented` → 结论进 note；`proposed` → 进 proposed 卡（**卡关闭 ≠ 批准**，毕业才写 implemented）；`rejected` → 仅防复犯价值；`deferred` → trigger/owner；`none` → 只链已有载体。
-- **bug 卡默认 `none`。** 缺陷的 why 住卡的 `## 根因` 与复现测试；只有修复暴露了一条会重复踩的持久权衡，才写 `bug-fix` note。
+- `implemented` → 结论进 note 并挂回所属活拥有者文档；`proposed` → 进 proposed 卡（**卡关闭 ≠ 批准**，毕业才写 implemented）；`rejected` → 仅防复犯价值（`推敲中 → 已结` 的 `不做 / 以后做 / 已在别处` 同样合法产出，须同步挂入所属活 `docs/` 合同页）；`deferred` → trigger/owner；`none` → 只链已有载体。
+- **bug 卡默认 `none`**（出处同上）。缺陷的 why 住卡的 `## 根因` 与复现测试；只有修复暴露了持久权衡，或排查中实证证伪了一类诱人绕行，才写 `bug-fix` 或 `rejected` note。
 - 交接期计划路径用 inline code（`` `notes/implemented/…` ``），关闭期改 live link；`待落地` 不提前写 implemented note。
 - 卡 `git mv` 进 `_archive/`，出口值在这次改动里翻；卡与去向载体同变更。关闭条件见[入口 README](README.md#关闭条件)。

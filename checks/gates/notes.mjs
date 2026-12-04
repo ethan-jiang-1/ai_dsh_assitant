@@ -51,6 +51,9 @@ const REQUIRED_SECTIONS = {
  * Chinese equivalents are banned too — bodies are Chinese even though canonical sections are English. */
 const BANNED_IMPLEMENTED = /^## (?:Proposal\b|Plan\b|Migration plan\b|Acceptance criteria\b|提案|计划|迁移计划|验收标准)/i
 
+/** Inline plan-tense markers banned outside fences and inline backticks in `implemented/` notes. */
+const BANNED_IMPLEMENTED_PLAN_PHRASE = /\b(?:TODO|TBD)\b|待办|待实施|下一步将|接下来将|将迁移|将新增/
+
 /** Bilingual counterparts are a DSH artifact; this repository is single-language. */
 const BILINGUAL_UNSUPPORTED = /\.zh\.md$/
 
@@ -197,6 +200,14 @@ export function noteFormatProblems({ notesRoot }) {
       if (note.lifecycle === 'implemented') {
         for (const h2 of h2s.filter(h => BANNED_IMPLEMENTED.test(h))) {
           fail(`\`${h2}\` is proposal-era spec-speak; an implemented note states what is (fold it into Decision/Consequences)`)
+        }
+        for (const line of prose) {
+          const plain = line.replace(/`[^`\n]*`/g, '')
+          const match = BANNED_IMPLEMENTED_PLAN_PHRASE.exec(plain)
+          if (match !== null) {
+            fail(`inline plan-tense marker "${match[0]}" in implemented note — state shipped reality or move unbuilt work to proposed/ or _backlog/triggers.md`)
+            break
+          }
         }
       }
       if (!h2s.includes('## Alternatives considered')) {
@@ -394,6 +405,78 @@ export function noteOwnerProblems({ notesRoot, repoRoot, liveDocsFiles, packageA
       }
     } else if (!domainOwnerTargets.has(repoRel)) {
       errors.push(`${repoRel}: active ${note.cls} Agent Note has no inbound link from a live docs/ domain doc or packages/*/AGENTS.md (notes/README.md, skills, and _backlog/ cards do not substitute for a domain contract pointer)`)
+    }
+  }
+  return errors
+}
+
+/** Non-Markdown pointer into active `notes/{proposed,implemented,rejected}/...md`. */
+const LIVE_NOTE_POINTER_RE = /\bnotes\/(?:proposed|implemented|rejected)\/[a-z0-9/_-]+\.md\b/g
+
+/**
+ * Gate 16g: ADR discovery guard — protects the two-tier disclosure substrate from silent erosion:
+ * - root `.rgignore` exists and excludes both `/notes/archived/` and `/_backlog/_archive/`;
+ * - `notes/rejected/AGENTS.md` and `notes/proposed/AGENTS.md` lifecycle charters exist;
+ * - core repository entrypoints keep their ADR / `notes/rejected/` discovery pointers.
+ * @param {{
+ *   notesRoot: string,
+ *   rgignorePath: string,
+ *   entrySpecs: Array<{ file: string, where: string, patterns: RegExp[], hint: string }>,
+ * }} input
+ * @returns {string[]}
+ */
+export function adrDiscoveryGuardProblems({ notesRoot, rgignorePath, entrySpecs }) {
+  /** @type {string[]} */
+  const errors = []
+  if (!existsSync(rgignorePath)) {
+    errors.push('.rgignore: missing root .rgignore (must exclude /notes/archived/ and /_backlog/_archive/ from default search)')
+  } else {
+    const ignoreLines = readFileSync(rgignorePath, 'utf8')
+      .split('\n')
+      .map(line => line.trim())
+      .filter(line => line !== '' && !line.startsWith('#'))
+    if (!ignoreLines.some(line => /^\/?notes\/archived\/?$/.test(line))) {
+      errors.push('.rgignore: must exclude /notes/archived/ so default search stays on active notes')
+    }
+    if (!ignoreLines.some(line => /^\/?_backlog\/_archive\/?$/.test(line))) {
+      errors.push('.rgignore: must exclude /_backlog/_archive/ so default search skips archived backlog cards')
+    }
+  }
+
+  for (const charter of ['rejected/AGENTS.md', 'proposed/AGENTS.md']) {
+    if (!existsSync(join(notesRoot, charter))) {
+      errors.push(`notes/${charter}: missing lifecycle charter`)
+    }
+  }
+
+  for (const { file, where, patterns, hint } of entrySpecs) {
+    if (!existsSync(file)) {
+      errors.push(`${where}: missing ADR discovery entrypoint`)
+      continue
+    }
+    const text = readFileSync(file, 'utf8')
+    if (patterns.some(re => !re.test(text))) {
+      errors.push(`${where}: missing ADR discovery pointer (${hint})`)
+    }
+  }
+  return errors
+}
+
+/**
+ * Gate 16h: any non-Markdown source/config file that cites an active `notes/{proposed,implemented,rejected}/...md`
+ * path must point to a file that currently exists.
+ * @param {{ repoRoot: string, files: Array<{ path: string, text: string }> }} input
+ * @returns {string[]}
+ */
+export function liveNotePointerProblems({ repoRoot, files }) {
+  /** @type {string[]} */
+  const errors = []
+  for (const { path, text } of files) {
+    for (const match of text.matchAll(LIVE_NOTE_POINTER_RE)) {
+      const target = match[0]
+      if (!existsSync(join(repoRoot, target))) {
+        errors.push(`${path}: dead Agent Note pointer \`${target}\` (target does not exist)`)
+      }
     }
   }
   return errors
