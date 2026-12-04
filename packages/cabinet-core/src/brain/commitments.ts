@@ -106,6 +106,28 @@ export function parseCommitmentsMarkdown(markdown: string): readonly CommitmentE
   return entries
 }
 
+export function sanitizeCommitmentText(raw: string, maxCodePoints = 200): string {
+  const escaped = escapeMeta(raw)
+  const chars = Array.from(escaped)
+  return chars.length > maxCodePoints ? chars.slice(0, maxCodePoints).join('') : escaped
+}
+
+/** Render one commitment entry as a Markdown ledger bullet line. */
+function renderCommitmentLine(e: CommitmentEntry): string {
+  const mark = e.status === 'done' ? 'x' : (e.status === 'cancelled' ? '-' : ' ')
+  const metaParts = [
+    `session=${escapeMeta(e.sourceSessionId)}`,
+    `turn=${e.sourceTurn}`,
+    `quote=${escapeMeta(Array.from(e.quote).slice(0, 140).join(''))}`,
+    ...(e.dueAt !== undefined ? [`due=${escapeMeta(e.dueAt)}`] : []),
+    ...(e.ownerSeatId !== undefined ? [`owner=${escapeMeta(e.ownerSeatId)}`] : []),
+    `created=${escapeMeta(e.createdAt)}`,
+    `updated=${escapeMeta(e.updatedAt)}`,
+    `dedupe=${escapeMeta(e.dedupeKey)}`,
+  ]
+  return `- [${mark}] \`${e.id}\` ${escapeMeta(e.text)} <!-- ${metaParts.join(' | ')} -->`
+}
+
 /** Render structured commitments back into human-readable Markdown with embedded metadata comments. */
 export function renderCommitmentsMarkdown(entries: readonly CommitmentEntry[]): string {
   const header = [
@@ -117,21 +139,41 @@ export function renderCommitmentsMarkdown(entries: readonly CommitmentEntry[]): 
   if (entries.length === 0) {
     return `${header.join('\n')}（当前无记录）\n`
   }
-  const lines = entries.map((e) => {
-    const mark = e.status === 'done' ? 'x' : (e.status === 'cancelled' ? '-' : ' ')
-    const metaParts = [
-      `session=${escapeMeta(e.sourceSessionId)}`,
-      `turn=${e.sourceTurn}`,
-      `quote=${escapeMeta(e.quote.slice(0, 140))}`,
-      ...(e.dueAt !== undefined ? [`due=${escapeMeta(e.dueAt)}`] : []),
-      ...(e.ownerSeatId !== undefined ? [`owner=${escapeMeta(e.ownerSeatId)}`] : []),
-      `created=${escapeMeta(e.createdAt)}`,
-      `updated=${escapeMeta(e.updatedAt)}`,
-      `dedupe=${escapeMeta(e.dedupeKey)}`,
-    ]
-    return `- [${mark}] \`${e.id}\` ${escapeMeta(e.text)} <!-- ${metaParts.join(' | ')} -->`
-  })
+  const lines = entries.map(renderCommitmentLine)
   return `${header.join('\n')}${lines.join('\n')}\n`
+}
+
+/**
+ * Update parsed commitment rows in-place within existing markdown, preserving unmanaged lines
+ * and custom notes/headings outside parsed entries (BUG-290).
+ */
+export function updateCommitmentsMarkdown(markdown: string, nextEntries: readonly CommitmentEntry[]): string {
+  if (markdown.trim() === '') return renderCommitmentsMarkdown(nextEntries)
+  const byId = new Map(nextEntries.map(e => [e.id, e]))
+  const rowRe = /^- \[( |x|-)\]\s+`([^`]+)`\s+(.*)$/u
+  const emittedIds = new Set<string>()
+  const outLines: string[] = []
+  for (const rawLine of markdown.replace(/\r?\n$/u, '').split(/\r?\n/u)) {
+    const m = rowRe.exec(rawLine.trim())
+    const body = (m?.[3] ?? '').trim()
+    const open = body.lastIndexOf('<!--')
+    if (m !== null && open >= 0 && body.endsWith('-->')) {
+      const id = m[2] ?? ''
+      const updated = byId.get(id)
+      if (updated !== undefined) {
+        outLines.push(renderCommitmentLine(updated))
+        emittedIds.add(id)
+        continue
+      }
+    }
+    outLines.push(rawLine)
+  }
+  for (const entry of nextEntries) {
+    if (!emittedIds.has(entry.id)) {
+      outLines.push(renderCommitmentLine(entry))
+    }
+  }
+  return `${outLines.join('\n')}\n`
 }
 
 export function loadCommitments(dataDir: string): readonly CommitmentEntry[] {

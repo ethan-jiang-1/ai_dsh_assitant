@@ -13,6 +13,7 @@
  */
 import { existsSync, statSync } from 'node:fs'
 import { isInsideDir, resolveCanonicalSync } from '../ifc/paths.ts'
+import { scanMarkdownLines } from './markdown-scan.ts'
 
 export interface LinkProblem {
   /** 1-based line number inside the checked markdown file. */
@@ -22,7 +23,7 @@ export interface LinkProblem {
   readonly reason: 'missing' | 'mismatch'
 }
 
-const INLINE_LINK_RE = /\[([^\]]*)\]\(([^)\s]+)\)/gu
+const INLINE_LINK_RE = /\[([^\]]*)\]\(([^)\n]+)\)/gu
 const EXTERNAL_TARGET_RE = /^(?:[a-z][a-z0-9+.-]*:|#|\/)/iu
 const LABEL_NUMBER_RE = /^(\d{2})\s*[-—–_]\s*/
 const FILE_NUMBER_RE = /^(\d{2})[-—–_]/
@@ -45,19 +46,17 @@ function safeDecode(value: string): string {
 
 export function checkRelativeLinks(markdown: string, baseDir: string): { readonly problems: readonly LinkProblem[] } {
   const problems: LinkProblem[] = []
-  const lines = markdown.split(/\r?\n/u)
+  const scanned = scanMarkdownLines(markdown)
   const root = resolveCanonicalSync(baseDir, '/')
-  let fence: string | undefined
-  for (let i = 0; i < lines.length; i += 1) {
-    const trimmed = lines[i]!.trim()
-    // Fenced blocks hold examples, not links; inline code holds literals, not targets.
-    if (/^(?:```|~~~)/u.test(trimmed)) { fence = fence === undefined ? trimmed.slice(0, 3) : undefined; continue }
-    if (fence !== undefined) continue
+  for (const entry of scanned) {
+    if (entry.inFence) continue
     INLINE_LINK_RE.lastIndex = 0
-    const scanLine = lines[i]!.replace(/`[^`]*`/gu, '')
+    const scanLine = entry.raw.replace(/`[^`]*`/gu, '')
     for (const m of scanLine.matchAll(INLINE_LINK_RE)) {
       const label = m[1] ?? ''
-      const raw = (m[2] ?? '').split('#')[0]?.split('?')[0] ?? ''
+      const rawSpec = (m[2] ?? '').trim().replace(/\s+(?:"[^"]*"|'[^']*')\s*$/u, '').trim()
+      const unwrapped = rawSpec.startsWith('<') && rawSpec.endsWith('>') ? rawSpec.slice(1, -1).trim() : rawSpec
+      const raw = (unwrapped.split('#')[0]?.split('?')[0] ?? '').replace(/:L\d+(?:-L?\d+)?$/iu, '')
       if (raw === '' || EXTERNAL_TARGET_RE.test(raw)) continue
       const target = safeDecode(raw)
       const resolved = resolveCanonicalSync(target, root)
@@ -67,13 +66,13 @@ export function checkRelativeLinks(markdown: string, baseDir: string): { readonl
         try { isFile = statSync(resolved).isFile() } catch { isFile = false }
       }
       if (!isFile) {
-        problems.push({ line: i + 1, label, target: raw, reason: 'missing' })
+        problems.push({ line: entry.lineNumber, label, target: raw, reason: 'missing' })
         continue
       }
       const labelNum = LABEL_NUMBER_RE.exec(label)?.[1]
       const fileNum = FILE_NUMBER_RE.exec(basename(target))?.[1]
       if (labelNum !== undefined && fileNum !== undefined && labelNum !== fileNum) {
-        problems.push({ line: i + 1, label, target: raw, reason: 'mismatch' })
+        problems.push({ line: entry.lineNumber, label, target: raw, reason: 'mismatch' })
       }
     }
   }

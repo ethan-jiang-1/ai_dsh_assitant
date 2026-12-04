@@ -47,8 +47,8 @@ export class SafeBoundaryFs {
     return this.rootReal
   }
 
-  /** Read a UTF-8 regular file inside the root. */
-  readText(path: RelativePath): ReadResult<string> {
+  /** Verify a path inside the root is a non-symlink regular file and return its canonical absolute path. */
+  resolveRegularFile(path: RelativePath): ReadResult<string> {
     const inside = this.resolveInside(path)
     if (inside.kind !== 'ok') return inside
     const target = inside.value
@@ -61,8 +61,15 @@ export class SafeBoundaryFs {
     if (info === undefined) return ABSENT
     if (info.isSymbolicLink()) return this.escapedBy(path, 'the final path segment is a symbolic link')
     if (!info.isFile()) return unreadable(`${path} is not a regular file`)
+    return ok(target)
+  }
+
+  /** Read a UTF-8 regular file inside the root. */
+  readText(path: RelativePath): ReadResult<string> {
+    const resolved = this.resolveRegularFile(path)
+    if (resolved.kind !== 'ok') return resolved
     try {
-      return ok(readFileSync(target, 'utf8'))
+      return ok(readFileSync(resolved.value, 'utf8'))
     } catch (error) {
       return unreadable(reasonOf(error))
     }

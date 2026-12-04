@@ -2,17 +2,18 @@
 import type { CabinetClientStore } from './api'
 import { findMatterBySession, findPrimarySeat, isDispatchRunning, isMatterUnread, isPrimarySurfaceSession, useCabinetState } from './api'
 import { CABINET_PANEL_ID } from './cabinet-panel'
-import { injectSlots } from './chrome/cards'
+import { injectSlots, openSpecialistTarget } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { NIcon, NStateDot, NTextShimmer } from './chrome/primitives'
 import { createElement as ce, reactSurface } from './chrome/runtime'
 
+const dismissedApplied = new Set<string>()
 export const clipText = (text: string, max = 32): string => { const chars = Array.from(text); return chars.length > max ? `${chars.slice(0, max).join('')}…` : text }
 
 export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> | null {
   return function CabinetAmbientDock({ sessionId }) {
-    const lang = useProductLang(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store), [busy, setBusy] = useState(false), [dockErr, setDockErr] = useState<string | undefined>(), [seenProposals, setSeenProposals] = useState<readonly string[]>([]), busyRef = useRef(false)
+    const lang = useProductLang(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store), [busy, setBusy] = useState(false), [dockErr, setDockErr] = useState<string | undefined>(), [, bumpSeen] = useState(0), busyRef = useRef(false)
     const activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot(), primary = findPrimarySeat(state)
     const currentMatter = findMatterBySession(state, activeSid)
     const isPrimary = primary?.currentSessionId === undefined || activeSid === undefined || isPrimarySurfaceSession(state, activeSid)
@@ -24,7 +25,7 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
     const arrivals = currentMatter !== undefined ? [] : (state.inboxArrivals ?? [])
     const proposals = (state.memoryProposals ?? []).filter(p =>
       (p.status === 'pending' && (currentMatter === undefined || p.sessionId === activeSid))
-      || (p.status === 'applied' && !seenProposals.includes(p.id) && (activeSid === undefined || p.sessionId === activeSid)))
+      || (p.status === 'applied' && !dismissedApplied.has(p.id) && (activeSid === undefined || p.sessionId === activeSid)))
     const pendingConflicts = currentMatter !== undefined ? [] : state.conflicts.filter(c => c.status === 'pending')
     const activeMatter = findMatterBySession(state, activeSid)
     const activeMatterUnread = activeMatter !== undefined && isMatterUnread(activeMatter)
@@ -62,7 +63,7 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
         dBtn(tr('保留原样', 'Keep', lang), () => run(store.resolveConflict(topConflict.id, 'keep_existing')), { ghost: true, disabled: busy, testId: 'dsha-dock-conflict-keep' })) : null,
       dispatches.length > 0 ? pill('dsha-dock-dispatches', focusDsp !== undefined ? 'warn' : '', dspTxt, [NStateDot({ state: focusDsp !== undefined ? 'warning' : 'ongoing', size: focusDsp !== undefined ? 8 : 13 }), NTextShimmer({ active: focusDsp === undefined, children: dspTxt })],
         focusDsp !== undefined && dispatches.length > 1 ? ce('span', { className: 'dsha-dock-cnt', 'data-testid': 'dsha-dock-dispatches-count' }, `(+${String(dispatches.length - 1)})`) : null,
-        focusDsp?.status === 'waiting_approval' && focusDsp.toSessionId ? dBtn(tr('去确认', 'Review', lang), () => ctx.uiWorkspace?.openSession(focusDsp.toSessionId!)) : null,
+        focusDsp?.status === 'waiting_approval' && focusDsp.toSessionId ? dBtn(tr('去确认', 'Review', lang), () => openSpecialistTarget(ctx, focusDsp)) : null,
         focusDsp?.status === 'interrupted' ? dBtn('×', () => run(store.dismissDispatch(focusDsp.dispatchId)), { ghost: true, disabled: busy, testId: 'dsha-dock-dismiss-dispatch' }) : dBtn(tr('详情', 'View', lang), () => ctx.layout?.selectPanel(CABINET_PANEL_ID), { ghost: true })) : null,
       topArrival ? pill('dsha-dock-inbox', '', topArrival.fileName, [NIcon('DeliverDoc', 14), topArrival.fileName],
         arrivals.length > 1 ? ce('span', { className: 'dsha-dock-cnt', 'data-testid': 'dsha-dock-inbox-count' }, `(+${String(arrivals.length - 1)})`) : null,
@@ -73,7 +74,7 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
         topProp.status === 'pending' ? dBtn(tr('确认', 'Confirm', lang), () => run(store.resolveMemoryProposal(topProp.id, 'confirm')), { disabled: busy, testId: 'dsha-dock-mem-confirm' }) : null,
         topProp.status === 'pending' ? dBtn(tr('忽略', 'Ignore', lang), () => run(store.resolveMemoryProposal(topProp.id, 'dismiss')), { ghost: true, disabled: busy, testId: 'dsha-dock-mem-dismiss' }) : null,
         topProp.status === 'applied' ? dBtn(tr('撤回', 'Undo', lang), () => run(store.resolveMemoryProposal(topProp.id, 'revert')), { ghost: true, disabled: busy, testId: 'dsha-dock-mem-revert' }) : null,
-        topProp.status === 'applied' ? dBtn('×', () => setSeenProposals(p => [...p, topProp.id]), { ghost: true, testId: 'dsha-dock-mem-dismiss-applied', aria: tr('关闭提示', 'Dismiss', lang) }) : null) : null)
+        topProp.status === 'applied' ? dBtn('×', () => { dismissedApplied.add(topProp.id); bumpSeen(n => n + 1) }, { ghost: true, testId: 'dsha-dock-mem-dismiss-applied', aria: tr('关闭提示', 'Dismiss', lang) }) : null) : null)
   }
 }
 

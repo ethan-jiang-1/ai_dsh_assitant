@@ -8,14 +8,15 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 const require = createRequire(import.meta.url)
-const { instanceReusable, registryPath } = require('../../tools/dev/instance.mjs') as {
+const { instanceReusable, pidAlive, registryPath } = require('../../tools/dev/instance.mjs') as {
   instanceReusable: (input: { repoRoot: string; profile: string; home?: string; entry: Record<string, unknown> | null }) => { reusable: boolean; reasons: string[] }
+  pidAlive: (pid: unknown) => boolean
   registryPath: (repoRoot: string, profile?: string, home?: string) => string
 }
 
 const repoRoot = join(fileURLToPath(new URL('../..', import.meta.url)))
 
-describe('BUG-156 dev instance isolation', () => {
+describe('BUG-156 & BUG-266 dev instance isolation', () => {
   it('keeps one ledger entry per profile and home', () => {
     const a = registryPath(repoRoot, 'dev', '/home/a')
     const b = registryPath(repoRoot, 'dev', '/home/b')
@@ -31,10 +32,13 @@ describe('BUG-156 dev instance isolation', () => {
     expect(instanceReusable({ repoRoot, profile: 'dev-task', home: '/home/a', entry }).reasons.join(' ')).toContain('profile')
   })
 
-  it('never treats an unrelated live pid as the instance', () => {
+  it('never treats an unrelated live pid as the instance (BUG-266)', () => {
     const entry = { profile: 'dev', home: join(repoRoot, 'runtime', 'harness-home'), url: 'http://127.0.0.1:1234/?token=x', pid: process.pid, startedAt: Date.now() }
     const verdict = instanceReusable({ repoRoot, profile: 'dev', entry })
     expect(verdict.reusable).toBe(false)
     expect(verdict.reasons.join(' ')).toMatch(/not running|command/)
+    expect(pidAlive(process.pid)).toBe(false)
+    expect(pidAlive(0)).toBe(false)
+    expect(pidAlive(-1)).toBe(false)
   })
 })

@@ -114,6 +114,47 @@ describe('Test runner anti-false-green & testCount accuracy (AC-01)', () => {
     )
     expect(partialZeroEval.ok).toBe(false)
     expect(partialZeroEval.problems.some(p => p.includes('tests/checks/b.test.mjs: 0 test cases executed'))).toBe(true)
+
+    // BUG-264: live lane's allowSkip must NEVER leak to spec/checks/e2e suites in mixed runs.
+    const mixedLeakEval = evaluateVitestReport(
+      {
+        success: true,
+        numTotalTests: 1,
+        numPassedTests: 0,
+        numFailedTests: 0,
+        numPendingTests: 1,
+        numTodoTests: 0,
+        testResults: [
+          { name: join(repoRoot, 'tests/live/advisor-smoke.live.e2e.ts'), assertionResults: [{ status: 'pending', fullName: 'live' }] },
+          { name: join(repoRoot, 'tests/core/empty.spec.ts'), assertionResults: [] },
+        ],
+      },
+      ['tests/live/advisor-smoke.live.e2e.ts', 'tests/core/empty.spec.ts'],
+      repoRoot,
+      { allowSkipOnly: false, skipAllowedFiles: new Set(['tests/live/advisor-smoke.live.e2e.ts']) },
+    )
+    expect(mixedLeakEval.ok).toBe(false)
+    expect(mixedLeakEval.problems.some(p => p.includes('tests/core/empty.spec.ts: 0 test cases executed'))).toBe(true)
+
+    const mixedSkipSpecEval = evaluateVitestReport(
+      {
+        success: true,
+        numTotalTests: 2,
+        numPassedTests: 1,
+        numFailedTests: 0,
+        numPendingTests: 2,
+        numTodoTests: 0,
+        testResults: [
+          { name: join(repoRoot, 'tests/live/advisor-smoke.live.e2e.ts'), assertionResults: [{ status: 'pending', fullName: 'live' }] },
+          { name: join(repoRoot, 'tests/core/bad.spec.ts'), assertionResults: [{ status: 'passed', fullName: 'ok' }, { status: 'pending', fullName: 'skipped' }] },
+        ],
+      },
+      ['tests/live/advisor-smoke.live.e2e.ts', 'tests/core/bad.spec.ts'],
+      repoRoot,
+      { allowSkipOnly: false, skipAllowedFiles: new Set(['tests/live/advisor-smoke.live.e2e.ts']) },
+    )
+    expect(mixedSkipSpecEval.ok).toBe(false)
+    expect(mixedSkipSpecEval.problems.some(p => p.includes('tests/core/bad.spec.ts: skipped/todo tests are forbidden'))).toBe(true)
   })
 
   it('pins explicit process isolation in vitest.config.ts (forks + isolate) instead of a movable default', async () => {

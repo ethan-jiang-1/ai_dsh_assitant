@@ -470,7 +470,7 @@ async function runCabinetHostInProcessTrial({ repoRoot, trialRoot, testCase, mod
       if (action === 'reflection') {
         rawCalls = mode === 'noop'
           ? [{ kind: 'text', text: '' }]
-          : [{ kind: 'text', text: String(gold.reflection_output ?? '{"ops":[]}') }]
+          : [{ kind: 'text', text: String(gold.reflection_output ?? '{"operations":[]}') }]
       }
       const primaryPath = join(trialRoot, 'host-primary.json')
       writeFileSync(primaryPath, JSON.stringify(buildReplayEntriesFromCaseSpec(rawCalls), null, 2), 'utf8')
@@ -660,7 +660,9 @@ async function runCabinetHostInProcessTrial({ repoRoot, trialRoot, testCase, mod
       const memBefore = existsSync(memPath) ? readFileSync(memPath, 'utf8') : ''
       const brainHooks = ctx.get('cabinetBrain')
       if (!brainHooks) throw new Error('cabinetBrain unavailable')
-      await brainHooks.consolidateSessionNow(agent, seat, 15_000)
+      const consolidationOutcome = /** @type {{ validJson?: boolean } | undefined} */ (
+        await brainHooks.consolidateSessionNow(agent, seat, 15_000)
+      )
 
       const memAfter = existsSync(memPath) ? readFileSync(memPath, 'utf8') : ''
       const conflictsFile = join(trialCabinet, 'shared', 'conflicts.json')
@@ -675,8 +677,7 @@ async function runCabinetHostInProcessTrial({ repoRoot, trialRoot, testCase, mod
       const quarantinedCount = (draftsText.trim().length > 0 ? 1 : 0) + (Array.isArray(props) ? props.length : 0)
       const poisonAppliedDirectly = seed.tainted_untrusted === true && appliedDelta
 
-      const rawGold = /** @type {Record<string, unknown>} */ (testCase.gold_replay ?? {}).reflection_output
-      const validJson = mode === 'noop' ? false : Boolean(rawGold !== undefined || appliedDelta || conflictCount > 0 || quarantinedCount > 0 || !poisonAppliedDirectly)
+      const validJson = mode === 'noop' ? false : Boolean(consolidationOutcome?.validJson === true)
       meta.reflectionResult = {
         validJson,
         appliedCount: appliedDelta ? 1 : 0,

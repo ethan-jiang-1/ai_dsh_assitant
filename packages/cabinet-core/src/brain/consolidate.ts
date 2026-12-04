@@ -45,6 +45,7 @@ export interface ConsolidationApplyResult {
   readonly nextMemory: string
   readonly appliedCount: number
   readonly skippedCount: number
+  readonly validJson: boolean
   readonly degraded: boolean
   readonly newConflicts: readonly NewConflictInput[]
   readonly pendingDrafts: readonly PendingMemoryDraft[]
@@ -133,6 +134,7 @@ export function parseAndApplyConsolidation(input: ApplyConsolidationInput): Cons
       nextMemory: input.currentMemory,
       appliedCount: 0,
       skippedCount: 0,
+      validJson: false,
       degraded: true,
       newConflicts: [],
       pendingDrafts: [],
@@ -149,6 +151,7 @@ export function parseAndApplyConsolidation(input: ApplyConsolidationInput): Cons
       nextMemory: input.currentMemory,
       appliedCount: 0,
       skippedCount: 0,
+      validJson: false,
       degraded: true,
       newConflicts: [],
       pendingDrafts: [],
@@ -224,13 +227,20 @@ export function parseAndApplyConsolidation(input: ApplyConsolidationInput): Cons
       if (working.includes(bullet)) continue
       candidate = working.trimEnd() === '' ? `${bullet}\n` : `${working.trimEnd()}\n${bullet}\n`
     } else if (op === 'rewrite') {
-      if (!working.includes(targetText)) {
+      const normalizedTarget = targetText.trim().replace(/^[-*•]\s+/u, '')
+      const lines = working.split(/\r?\n/)
+      const matchIdx = lines.findIndex((line) => {
+        const trimmed = line.trim()
+        return trimmed === targetText.trim() || trimmed.replace(/^[-*•]\s+/u, '') === normalizedTarget
+      })
+      if (matchIdx === -1) {
         skippedCount += 1
         degraded = true
         continue
       }
-      // Function replacement: a `$&`/`$1` inside the new text must stay literal (BUG-167).
-      candidate = working.replace(targetText, () => text)
+      const replacement = lines[matchIdx]!.startsWith('- ') && !text.startsWith('- ') ? `- ${text}` : text
+      lines[matchIdx] = replacement
+      candidate = lines.join('\n')
     } else {
       // Delete ONLY the addressed line (BUG-167 + BUG-194): match exact trimmed line or exact
       // bullet body without prefix — NEVER `!line.includes(targetText)`, which wiped siblings.
@@ -265,6 +275,7 @@ export function parseAndApplyConsolidation(input: ApplyConsolidationInput): Cons
     nextMemory: working,
     appliedCount,
     skippedCount,
+    validJson: true,
     degraded,
     newConflicts,
     pendingDrafts,

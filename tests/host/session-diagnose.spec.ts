@@ -695,4 +695,45 @@ describe('Offline multi-seat diagnosis & incident reconstruction (O3)', () => {
     // Empty home keeps the CLI's exit-2 contract through a typed error instead of a null crash.
     expect(() => buildDiagnosisReport({ home: makeTemp() })).toThrow(DiagnosisInputError)
   })
+
+  it('BUG-314: canonicalizes symlinked deskDir so topic roots and session buckets match realpath', async () => {
+    const { symlinkSync, realpathSync } = await import('node:fs')
+    const home = makeTemp()
+    const realDesk = join(home, 'real-desk')
+    const linkDesk = join(home, 'link-desk')
+    mkdirSync(realDesk, { recursive: true })
+    symlinkSync(realDesk, linkDesk)
+    const realDeskResolved = realpathSync(realDesk)
+
+    const cabinetDir = join(home, 'cabinet')
+    const bucketDir = join(home, 'sessions', encodeBucketDir(realDeskResolved))
+    mkdirSync(join(cabinetDir, 'shared'), { recursive: true })
+    mkdirSync(join(bucketDir, 'sess-chief'), { recursive: true })
+    mkdirSync(join(bucketDir, 'sess-topic'), { recursive: true })
+    writeFileSync(join(cabinetDir, 'cabinet.yaml'), [
+      'schemaVersion: 1',
+      `deskDir: "${linkDesk}"`,
+      'seats:',
+      '  - displayName: 私人主理人',
+      '    id: chief',
+      '    preset: cabinet-general',
+      '    primary: true',
+      '    currentSessionId: sess-chief',
+    ].join('\n'))
+    writeFileSync(join(cabinetDir, 'shared', 'matters.json'), '[]', 'utf8')
+    writeFileSync(join(bucketDir, 'sess-chief', 'session.v4.jsonl'), `${[
+      { type: 'session', version: 4, id: 'sess-chief', cwd: realDeskResolved, agentPreset: 'cabinet-general', createdAt: 1000 },
+      { type: 'assistant/message', time: 1100, data: { turn: 1, step: 1, usage: { inputTokens: 10, outputTokens: 2 }, message: { content: [{ type: 'text', text: 'chief ok' }] } } },
+    ].map(e => JSON.stringify(e)).join('\n')}\n`, 'utf8')
+    writeFileSync(join(bucketDir, 'sess-topic', 'session.v4.jsonl'), `${[
+      { type: 'session', version: 4, id: 'sess-topic', cwd: realDeskResolved, agentPreset: 'cabinet-general', createdAt: 1200 },
+      { type: 'assistant/message', time: 1300, data: { turn: 1, step: 1, usage: { inputTokens: 10, outputTokens: 2 }, message: { content: [{ type: 'text', text: 'topic ok' }] } } },
+    ].map(e => JSON.stringify(e)).join('\n')}\n`, 'utf8')
+
+    const report = buildDiagnosisReport({ home, cabinet: true })
+    if (!('sessions' in report)) throw new Error('expected federation report')
+    const ids = report.sessions.map(s => s.session.id)
+    expect(ids).toContain('sess-chief')
+    expect(ids).toContain('sess-topic')
+  })
 })

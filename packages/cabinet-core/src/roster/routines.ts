@@ -59,20 +59,43 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
+const VALID_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?$/u
+const FIVE_FIELD_CRON_RE = /^\S+(?:\s+\S+){4}$/u
+
+function isValidTimeZone(tz: string): boolean {
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: tz })
+    return true
+  } catch {
+    return false
+  }
+}
+
 function parseSchedule(raw: unknown): RoutineScheduleSpec | undefined {
   if (!isRecord(raw)) return undefined
   const kind = raw.kind
   if (kind !== 'daily' && kind !== 'weekly' && kind !== 'cron') return undefined
-  const weekdays = Array.isArray(raw.weekdays)
-    ? raw.weekdays.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 6)
-    : undefined
-  return {
-    kind,
-    ...(typeof raw.time === 'string' && raw.time.trim() !== '' ? { time: raw.time.trim() } : {}),
-    ...(weekdays && weekdays.length > 0 ? { weekdays } : {}),
-    ...(typeof raw.expression === 'string' && raw.expression.trim() !== '' ? { expression: raw.expression.trim() } : {}),
-    ...(typeof raw.timeZone === 'string' && raw.timeZone.trim() !== '' ? { timeZone: raw.timeZone.trim() } : {}),
+  const timeZone = typeof raw.timeZone === 'string' && raw.timeZone.trim() !== '' ? raw.timeZone.trim() : undefined
+  if (timeZone !== undefined && !isValidTimeZone(timeZone)) return undefined
+  if (kind === 'daily') {
+    const time = typeof raw.time === 'string' ? raw.time.trim() : ''
+    if (!VALID_TIME_RE.test(time)) return undefined
+    return { kind, time, ...(timeZone !== undefined ? { timeZone } : {}) }
   }
+  if (kind === 'weekly') {
+    const time = typeof raw.time === 'string' ? raw.time.trim() : ''
+    if (!VALID_TIME_RE.test(time) || !Array.isArray(raw.weekdays) || raw.weekdays.length === 0) return undefined
+    const weekdays: number[] = []
+    const seen = new Set<number>()
+    for (const n of raw.weekdays) {
+      if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > 7) return undefined
+      if (!seen.has(n)) { seen.add(n); weekdays.push(n) }
+    }
+    return { kind, time, weekdays, ...(timeZone !== undefined ? { timeZone } : {}) }
+  }
+  const expression = typeof raw.expression === 'string' ? raw.expression.trim() : ''
+  if (!FIVE_FIELD_CRON_RE.test(expression)) return undefined
+  return { kind, expression, ...(timeZone !== undefined ? { timeZone } : {}) }
 }
 
 function parseTriggerRecord(raw: unknown): RoutineTriggerRecord | undefined {
@@ -157,13 +180,19 @@ export function toRoutineSchedulePayload(routine: RoutineSpec): Record<string, u
   const sched = routine.schedule
   if (routine.trigger !== 'schedule' || sched === undefined) return undefined
   const timeZone = sched.timeZone ?? 'Asia/Shanghai'
-  if (sched.kind === 'daily' && sched.time) {
+  if (!isValidTimeZone(timeZone)) return undefined
+  if (sched.kind === 'daily' && sched.time && VALID_TIME_RE.test(sched.time)) {
     return { title: `[Routine] ${routine.title}`, prompt: routine.prompt, daily: { time: sched.time, time_zone: timeZone } }
   }
-  if (sched.kind === 'weekly' && sched.time && sched.weekdays && sched.weekdays.length > 0) {
+  if (
+    sched.kind === 'weekly'
+    && sched.time && VALID_TIME_RE.test(sched.time)
+    && sched.weekdays && sched.weekdays.length > 0
+    && sched.weekdays.every(n => Number.isInteger(n) && n >= 1 && n <= 7)
+  ) {
     return { title: `[Routine] ${routine.title}`, prompt: routine.prompt, weekly: { time: sched.time, weekdays: [...sched.weekdays], time_zone: timeZone } }
   }
-  if (sched.kind === 'cron' && sched.expression) {
+  if (sched.kind === 'cron' && sched.expression && FIVE_FIELD_CRON_RE.test(sched.expression)) {
     return { title: `[Routine] ${routine.title}`, prompt: routine.prompt, cron: { expression: sched.expression, time_zone: timeZone } }
   }
   return undefined

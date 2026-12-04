@@ -85,8 +85,28 @@ export function loadDispatchRecords(dataDir: string): ReadResult<readonly Dispat
   return parsed
 }
 
+export function trimDispatchRecords(records: readonly DispatchRecord[], maxRecords = MAX_DISPATCH_RECORDS): readonly DispatchRecord[] {
+  if (records.length <= maxRecords) return records
+  const isOpen = (r: DispatchRecord): boolean =>
+    r.status === 'queued' || r.status === 'running' || r.status === 'waiting_approval' || r.status === 'interrupted'
+  const openCount = records.filter(isOpen).length
+  let terminalKeepBudget = Math.max(0, maxRecords - openCount)
+  const kept: DispatchRecord[] = []
+  for (let i = records.length - 1; i >= 0; i -= 1) {
+    const r = records[i]!
+    if (isOpen(r)) {
+      kept.push(r)
+    } else if (terminalKeepBudget > 0) {
+      kept.push(r)
+      terminalKeepBudget -= 1
+    }
+  }
+  kept.reverse()
+  return kept
+}
+
 export function saveDispatchRecords(dataDir: string, records: readonly DispatchRecord[]): void {
-  const trimmed = records.slice(-MAX_DISPATCH_RECORDS)
+  const trimmed = trimDispatchRecords(records)
   const loaded = loadDispatchRecords(dataDir)
   if (loaded.kind !== 'ok' && loaded.kind !== 'absent') quarantineCorruptFile(join(resolve(dataDir), CABINET_DISPATCHES_FILE))
   atomicWriteFileSync(join(resolve(dataDir), CABINET_DISPATCHES_FILE), `${JSON.stringify(trimmed, null, 2)}\n`)

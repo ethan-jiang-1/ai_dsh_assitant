@@ -21,8 +21,8 @@
  *
  * Strictly read-only, zero model calls, zero side effects.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { zstdDecompressSync } from 'node:zlib'
 
 const TOKEN_QUERY = /((?:[?&]|\b)token=)[^\s&"'<>]+/gi
@@ -433,6 +433,25 @@ export function sanitizeMatters(raw) {
   return /** @type {Record<string, any>[]} */ (list.filter(m => m !== null && typeof m === 'object' && !Array.isArray(m)))
 }
 
+/** @param {string} targetPath */
+function canonicalizePath(targetPath) {
+  if (typeof targetPath !== 'string' || targetPath.trim() === '') return ''
+  let cur = resolve(targetPath)
+  const tail = []
+  while (!existsSync(cur)) {
+    const parent = dirname(cur)
+    if (parent === cur) break
+    tail.unshift(cur.slice(parent.length + (parent.endsWith('/') ? 0 : 1)))
+    cur = parent
+  }
+  try {
+    const real = realpathSync(cur)
+    return tail.length > 0 ? join(real, ...tail) : real
+  } catch {
+    return resolve(targetPath)
+  }
+}
+
 /**
  * Load all sessions inside ONLY the target workspace bucket (never scans unrelated buckets).
  * Each session directory may hold a shadowing `.zstd` file that decodes to zero records; candidates
@@ -447,12 +466,28 @@ export function loadBucketSessions(sessionsRoot, deskDir, explicitSessionId) {
   const mtimes = new Map()
   if (!existsSync(sessionsRoot)) return { bucketDir: undefined, sessionsById, mtimes }
 
-  // Prefer the encoded bucket matching deskDir; if absent (e.g. unpacked export), check single bucket containing explicitSessionId
-  let bucketDir = join(sessionsRoot, encodeBucketDir(deskDir))
-  if (!existsSync(bucketDir)) {
+  // Prefer the encoded bucket matching deskDir or its realpath (e.g. macOS /tmp -> /private/tmp).
+  const canonicalDesk = canonicalizePath(deskDir)
+  const directCandidates = [...new Set([deskDir, canonicalDesk].filter(Boolean))].map(p => join(sessionsRoot, encodeBucketDir(p)))
+  let bucketDir = directCandidates.find(d => existsSync(d)) ?? ''
+  if (!bucketDir) {
     const dirs = readdirSync(sessionsRoot, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => join(sessionsRoot, d.name))
     if (explicitSessionId) {
       bucketDir = dirs.find(d => existsSync(join(d, explicitSessionId))) ?? dirs[0] ?? ''
+    } else if (canonicalDesk) {
+      bucketDir = dirs.find(d => {
+        for (const sub of readdirSync(d, { withFileTypes: true })) {
+          if (!sub.isDirectory()) continue
+          for (const lf of findSessionLogFilesInDir(join(d, sub.name))) {
+            const recs = readSessionLogFile(lf)
+            const hdr = recs.find(r => r?.type === 'session')
+            const cwd = hdr?.cwd ?? hdr?.data?.cwd
+            if (typeof cwd === 'string' && canonicalizePath(cwd) === canonicalDesk) return true
+            break
+          }
+        }
+        return false
+      }) ?? dirs.find(d => d.includes('cabinet-desk')) ?? ''
     } else {
       bucketDir = dirs.find(d => d.includes('cabinet-desk')) ?? dirs[0] ?? ''
     }
@@ -529,12 +564,15 @@ function collectCabinetRoots({ manifest, matters, sessionsById, primarySeat }) {
     add(m.sessionId)
     add(m.originSessionId)
   }
+  const canonicalDesk = typeof manifest.deskDir === 'string' && manifest.deskDir !== ''
+    ? canonicalizePath(manifest.deskDir)
+    : undefined
   for (const [sid, recs] of sessionsById.entries()) {
     const hdr = recs.find(r => r?.type === 'session')
     const parent = hdr?.parentSession ?? hdr?.data?.parentSession
     const cwd = hdr?.cwd ?? hdr?.data?.cwd
     if (parent !== undefined && parent !== '') continue
-    if (typeof manifest.deskDir === 'string' && cwd !== manifest.deskDir) continue
+    if (canonicalDesk !== undefined && (typeof cwd !== 'string' || canonicalizePath(cwd) !== canonicalDesk)) continue
     add(sid)
   }
   return roots

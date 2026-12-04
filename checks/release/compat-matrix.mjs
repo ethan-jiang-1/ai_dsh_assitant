@@ -59,8 +59,8 @@ try {
   } else ok(version.stdout.trim())
 
   step('packing the current plugin')
-  execFileSync('pnpm', ['--dir', join(repoRoot, 'packages', 'dsh-smart-assistant'), 'pack', '--pack-destination', root], { encoding: 'utf8' })
-  const tarball = join(root, `dsh-smart-assistant-${JSON.parse(readFileSync(join(repoRoot, 'packages', 'dsh-smart-assistant', 'package.json'), 'utf8')).version}.tgz`)
+  execFileSync('pnpm', ['--dir', join(repoRoot, 'packages', 'dsh-smart-assistant'), 'pack', '--pack-destination', home], { encoding: 'utf8' })
+  const tarball = join(home, `dsh-smart-assistant-${JSON.parse(readFileSync(join(repoRoot, 'packages', 'dsh-smart-assistant', 'package.json'), 'utf8')).version}.tgz`)
   if (!existsSync(tarball)) fail(`pack did not produce ${tarball}`)
   else ok(tarball.replace(`${repoRoot}/`, ''))
 

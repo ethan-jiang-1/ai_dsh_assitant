@@ -13,7 +13,7 @@
  *
  * @module dsh-smart-assistant/host/verify-tool
  */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -177,30 +177,65 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
       execute: async ({ file_path, workspace, check_memo_structure, figures, totals, source_fingerprints }) => {
         const canonicalFile = resolveCanonicalSync(file_path, cwd)
         const baseWorkspace = resolveCanonicalSync(workspace ?? cwd, cwd)
+        const requestedDir = (() => {
+          try { return lstatSync(file_path).isDirectory() } catch { return false }
+        })()
+        const rawReadme = requestedDir ? join(canonicalFile, 'README.md') : file_path
         const targetFile = existsSync(join(canonicalFile, 'README.md'))
           ? join(canonicalFile, 'README.md')
           : canonicalFile
-        if (!existsSync(targetFile)) {
+        // BUG-287: directory -> README.md fallback runs after guard; block symlinks and escapes out of desk/workspace.
+        const readmeLinkStat = existsSync(rawReadme)
+          ? lstatSync(rawReadme, { throwIfNoEntry: false })
+          : lstatSync(targetFile, { throwIfNoEntry: false })
+        if (readmeLinkStat?.isSymbolicLink() === true) {
           return {
             ok: false,
             filePath: targetFile,
+            summary: 'Symlinked deliverable target refused',
+            issues: [`Refusing symlinked deliverable file: ${rawReadme}`],
+            warnings: [],
+          }
+        }
+        const resolvedTarget = resolveCanonicalSync(targetFile, cwd)
+        const allowedVerifyRoot = isInsideDir(resolvedTarget, baseWorkspace)
+          || isInsideDir(resolvedTarget, resolveCanonicalSync(host.deskDir, cwd))
+          || seat.authorizedDirs.some(d => isInsideDir(resolvedTarget, resolveCanonicalSync(d.path, cwd)))
+        if (!allowedVerifyRoot) {
+          return {
+            ok: false,
+            filePath: resolvedTarget,
+            summary: 'Deliverable target outside workspace fence',
+            issues: [`Refusing deliverable target outside workspace/desk: ${targetFile}`],
+            warnings: [],
+          }
+        }
+        if (!existsSync(resolvedTarget)) {
+          return {
+            ok: false,
+            filePath: resolvedTarget,
             summary: 'Deliverable file not found',
-            issues: [`Missing file: ${targetFile}`],
+            issues: [`Missing file: ${resolvedTarget}`],
             warnings: [],
           }
         }
         let targetIsFile = false
-        try { targetIsFile = statSync(targetFile).isFile() } catch { targetIsFile = false }
+        try {
+          const st = lstatSync(resolvedTarget)
+          targetIsFile = !st.isSymbolicLink() && st.isFile()
+        } catch {
+          targetIsFile = false
+        }
         if (!targetIsFile) {
           return {
             ok: false,
-            filePath: targetFile,
+            filePath: resolvedTarget,
             summary: 'Target directory has no README.md',
-            issues: [`Directory "${targetFile}" has no README.md; create README.md or pass a specific .md file path.`],
+            issues: [`Directory "${resolvedTarget}" has no README.md; create README.md or pass a specific .md file path.`],
             warnings: [],
           }
         }
-        const markdown = readFileSync(targetFile, 'utf8')
+        const markdown = readFileSync(resolvedTarget, 'utf8')
         const issues: string[] = []
         const warnings: string[] = []
         let checkedFigures = 0
@@ -238,7 +273,12 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
               if (isAbsolute(scriptPath)) return false
               const resolved = resolveCanonicalSync(scriptPath, canonicalFileDir)
               if (!isInsideDir(resolved, canonicalFileDir)) return false
-              try { return statSync(resolved).isFile() } catch { return false }
+              try {
+                const st = lstatSync(resolved)
+                return !st.isSymbolicLink() && st.isFile()
+              } catch {
+                return false
+              }
             },
           })
           if (arith.kind !== 'ok') {
@@ -363,11 +403,19 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         },
         isConcurrencySafe: () => true,
         execute: async ({ code, timeout_ms }) => {
-          const roots = [host.deskDir, host.dataDir, ...seat.authorizedDirs.map(d => d.path)]
+          const roots = [
+            host.deskDir,
+            join(host.dataDir, 'advisors', seat.id),
+            join(host.dataDir, 'shared'),
+            join(host.dataDir, 'USER.md'),
+            ...seat.authorizedDirs.map(d => d.path),
+          ]
           const res = runOfflineCalc(code, roots, cwd, {
             ...(timeout_ms !== undefined ? { timeoutMs: timeout_ms } : {}),
             dshHome: host.dshHome,
             userHome: host.userHome,
+            dataDir: host.dataDir,
+            allowConfidential: seat.clearance === 'confidential',
           })
           recordCabinetTrace(agent.session, 'plugin:cabinet/verify', {
             tool: 'cabinet_calc',

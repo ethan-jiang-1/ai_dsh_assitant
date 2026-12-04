@@ -12,9 +12,11 @@
  *
  * @module dsh-smart-assistant/host/ifc-hooks
  */
-import type { Context } from '@deepseek-ai/cordis'
+import { existsSync, lstatSync } from 'node:fs'
+import { join } from 'node:path'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-session'
+import type { Context } from '@deepseek-ai/cordis'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import {
@@ -63,7 +65,26 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
   const evaluateHardGuard = (exec: Readonly<ToolExecution>): string | undefined => {
     if (exec.agent === undefined) return undefined
     const guardCtx = host.buildHardGuardContext(exec.agent)
-    return checkHardGuardSync(guardCtx, exec.name, asRecord(exec.arguments))
+    const rawArgs = asRecord(exec.arguments)
+    const baseDeny = checkHardGuardSync(guardCtx, exec.name, rawArgs)
+    if (baseDeny !== undefined) return baseDeny
+    // BUG-287: when `verify_deliverable` receives a directory, also pre-check `<dir>/README.md` before execute resolves it.
+    if (exec.name === 'verify_deliverable' && typeof rawArgs.file_path === 'string' && rawArgs.file_path.trim() !== '') {
+      const dirCandidate = resolveCanonicalSync(rawArgs.file_path, guardCtx.sessionCwd)
+      const isDir = (() => {
+        try { return lstatSync(dirCandidate).isDirectory() } catch { return false }
+      })()
+      if (isDir) {
+        const readmeCandidate = join(dirCandidate, 'README.md')
+        const hasReadme = (() => {
+          try { return existsSync(readmeCandidate) || lstatSync(readmeCandidate, { throwIfNoEntry: false }) !== undefined } catch { return false }
+        })()
+        if (hasReadme) {
+          return checkHardGuardSync(guardCtx, exec.name, { ...rawArgs, file_path: readmeCandidate })
+        }
+      }
+    }
+    return undefined
   }
 
   // Track new principal user turns (B13) & correlate interactive approval/asked -> approval/decided outcomes.
@@ -74,6 +95,8 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
   const TURN_BUDGET_RESET_SOURCES = new Set([
     'user',
     'cabinet-consult',
+    'agent-message',
+    'subagent-settled',
     DISPATCH_RESULT_SOURCE_KIND,
     'schedule',
   ])

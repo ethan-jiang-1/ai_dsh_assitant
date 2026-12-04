@@ -79,14 +79,18 @@ export function documentPrintsNumber(text: string, value: number): boolean {
   // matches `2026-12-03` (BUG-189). Negative variants already start with `-`.
   const prefix = value >= 0 ? '(?<![\\d.,-])' : '(?<![\\d.,])'
   for (const variant of numberVariants(value)) {
-    const isUnitVariant = variant.endsWith('万') || variant.endsWith('亿')
+    const isWan = variant.endsWith('万')
+    const isYi = variant.endsWith('亿')
     // `1,234.00` still prints 1234 and `12.50` still prints 12.5; reject multi-dot versions such as
-    // `12.500.1` (`\\.\\d`) and `12.0.1` (`\\.\\d*\\.\\d`).
-    const suffix = isUnitVariant
-      ? ''
-      : /\.\d+$/u.test(variant)
-        ? '0*(?![\\d]|\\.\\d)'
-        : '(?![\\d]|\\.\\d*(?:[1-9]|\\.\\d))'
+    // `12.500.1` (`\\.\\d`), leading comma-thousands groups (`12,345` matching `12`), and immediate
+    // Chinese magnitude quantifiers (`1234万元` matching `1234`; `5万亿元` matching `5万`).
+    const suffix = isWan
+      ? '(?![亿兆])'
+      : isYi
+        ? '(?![兆])'
+        : /\.\d+$/u.test(variant)
+          ? '0*(?![\\d]|[万亿兆]|\\.\\d)'
+          : '(?![\\d,]|[万亿兆]|\\.\\d*(?:[1-9]|\\.\\d))'
     const pattern = new RegExp(`${prefix}${escapeRegExp(variant)}${suffix}`, 'u')
     if (pattern.test(text)) return true
   }

@@ -2,10 +2,9 @@
  * V5-S3 Native `conversation.chat.turnTail` + `tool.call.toolview` cards (`cabinet_open_matter` & `cabinet_ask`).
  * @module dsh-smart-assistant/client/matter-cards
  */
-import type { DispatchRecord } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
 import { findMatterById, findMatterBySession, useCabinetState } from './api'
-import { deliverableOrFallback, injectSlots, matterStatusInfo, matterView, renderDeliverableCard, renderMatterPendingBlock, tierBadge } from './chrome/cards'
+import { deliverableOrFallback, injectSlots, matterStatusInfo, matterView, openSpecialistTarget, renderDeliverableCard, renderMatterPendingBlock, tierBadge } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { NButton, showCabinetToast } from './chrome/primitives'
@@ -61,16 +60,7 @@ function parseKV(text: string): Readonly<Record<string, string>> {
   return out
 }
 
-/** Open a specialist dispatch cleanly: subagents open in DSH's native right-sidebar split pane (`subagentchat`), root seats open in workspace. */
-export function openSpecialistTarget(ctx: ClientContext, dispatch: Pick<DispatchRecord, 'executionMode' | 'childSessionId' | 'toSessionId' | 'fromSessionId'>): void {
-  const childId = dispatch.childSessionId ?? dispatch.toSessionId
-  if (dispatch.executionMode === 'subagent' && childId && dispatch.fromSessionId && typeof ctx.sidebarRight?.openResource === 'function') {
-    const query = new URLSearchParams({ parent: dispatch.fromSessionId, mode: 'continuable' })
-    ctx.sidebarRight.openResource(`dsh-resource://subagentchat/session/${encodeURIComponent(childId)}?${query.toString()}`, { kind: 'subagentchat', preferNewPane: false })
-    return
-  }
-  if (dispatch.toSessionId) ctx.uiWorkspace?.openSession(dispatch.toSessionId)
-}
+export { openSpecialistTarget }
 
 function renderMatterCard(ctx: ClientContext, store: CabinetClientStore, phase: 'preparing' | 'start' | 'result', block: ToolViewBlock, keyPrefix: string): ReturnType<typeof ce> {
   const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store)
@@ -100,29 +90,35 @@ function renderMatterCard(ctx: ClientContext, store: CabinetClientStore, phase: 
       : view !== undefined ? { cls: view.cls, txt: view.label } : matterStatusInfo(status, lang)
   const readerSid = ctx.sidebarRight?.mounted?.getSnapshot() ?? targetSid
   const runPending = (work: Promise<unknown>): void => { if (busy) return; setBusy(true); void work.catch((e: unknown) => { showCabinetToast(fmtErr(e, lang), { tone: 'warning' }) }).finally(() => setBusy(false)) }
+  const remote = (ctx.get?.('remote') as ClientContext['remote']) ?? ctx.remote
+  const canInlineAnswer = firstNativeQ !== undefined && firstNativeQ.state === 'continued' && targetSid !== undefined && typeof remote?.userQuestions?.answer === 'function'
+  const canConfirmUq = canInlineAnswer && firstNativeQ.questions.every(q => (q.options?.length ?? 0) > 0 || (uqCustom[`${firstNativeQ.callId}:${q.id}`] ?? '').trim() !== '')
   const submitNativeQuestions = (pending: NativePendingQuestion): void => {
-    const remote = (ctx.get?.('remote') as ClientContext['remote']) ?? ctx.remote
-    if (targetSid === undefined || typeof remote?.userQuestions?.answer !== 'function') { if (targetSid !== undefined) ctx.uiWorkspace?.openSession(targetSid); return }
+    if (!canConfirmUq || targetSid === undefined || typeof remote?.userQuestions?.answer !== 'function') { if (targetSid !== undefined) ctx.uiWorkspace?.openSession(targetSid); return }
     const answers = pending.questions.map(q => {
       const k = `${pending.callId}:${q.id}`, rec = q.options?.filter(o => splitRecLabel(o.label).recommended).map(o => o.label) ?? []
       const picked = uqPicks[k] ?? (rec.length > 0 ? rec : (q.multiSelect !== true && q.options?.[0] ? [q.options[0].label] : [])), custom = (uqCustom[k] ?? '').trim()
       return { id: q.id, selected: [...picked], ...(custom !== '' ? { custom } : {}) }
     })
-    runPending(remote.userQuestions.answer(targetSid, pending.callId, { answers }).then(res => { if (res?.ok === false) throw new Error(res.error?.message ?? tr('提交失败', 'Submit failed', lang)); if (res?.value === false && pending.state === 'open') ctx.uiWorkspace?.openSession(targetSid); else return store.refresh(true) }))
+    runPending(remote.userQuestions.answer(targetSid, pending.callId, { answers }).then(res => { if (res?.ok === false) throw new Error(res.error?.message ?? tr('提交失败', 'Submit failed', lang)); if (res?.value === false) ctx.uiWorkspace?.openSession(targetSid); else return store.refresh(true) }))
   }
   const deliverableCards = matter !== undefined && targetSid !== undefined ? matter.deliverableDirs.slice(0, 3).map(dir => { const item = deliverableOrFallback(state, dir); return renderDeliverableCard(item, { testId: `${keyPrefix}-deliv-${dir}`, lang, disabled: readerSid === undefined, onOpen: () => { if (readerSid !== undefined) openDeliverableInReader(ctx, readerSid, { dir, title: item.title }) } }) }) : []
 
   const nativeUqBlock = firstNativeQ !== undefined ? ce('div', { className: 'dsha-uq-block', 'data-testid': `${keyPrefix}-uq-${firstNativeQ.callId}` },
     ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
       ce('span', { className: 'dsha-sec-title' }, tr(`等你拍板（${String(firstNativeQ.questions.length)} 项）`, `${String(firstNativeQ.questions.length)} decision(s)`, lang)),
-      NButton({ variant: 'primary', size: 'sm', disabled: busy, 'data-testid': `${keyPrefix}-uq-confirm-${firstNativeQ.callId}`, onClick: () => submitNativeQuestions(firstNativeQ), children: tr('确认决定', 'Confirm', lang) })),
+      canInlineAnswer
+        ? NButton({ variant: 'primary', size: 'sm', disabled: busy || !canConfirmUq, 'data-testid': `${keyPrefix}-uq-confirm-${firstNativeQ.callId}`, onClick: () => submitNativeQuestions(firstNativeQ), children: tr('确认决定', 'Confirm', lang) })
+        : (targetSid !== undefined ? NButton({ variant: 'primary', size: 'sm', 'data-testid': `${keyPrefix}-uq-open-${firstNativeQ.callId}`, onClick: () => ctx.uiWorkspace?.openSession(targetSid), children: tr('前往专项作答 →', 'Answer in thread →', lang) }) : null)),
     ...firstNativeQ.questions.map(q => {
       const k = `${firstNativeQ.callId}:${q.id}`, rec = q.options?.filter(o => splitRecLabel(o.label).recommended).map(o => o.label) ?? [], selected = uqPicks[k] ?? (rec.length > 0 ? rec : (q.multiSelect !== true && q.options?.[0] ? [q.options[0].label] : []))
       return ce('div', { key: q.id, className: 'dsha-uq-item' }, ce('div', { className: 'dsha-uq-q' }, q.question),
-        q.options?.length ? ce('div', { className: 'dsha-uq-chips' }, ...q.options.map(opt => {
-          const parsed = splitRecLabel(opt.label), isSel = selected.includes(opt.label)
-          return ce('button', { key: opt.label, type: 'button', className: `dsha-uq-chip${isSel ? ' selected' : ''}`, 'data-testid': `${keyPrefix}-uq-opt-${q.id}`, onClick: () => setUqPicks(prev => ({ ...prev, [k]: q.multiSelect ? (isSel ? selected.filter(x => x !== opt.label) : [...selected, opt.label]) : [opt.label] })) }, parsed.label, parsed.recommended ? ce('span', { className: 'dsha-uq-rec' }, tr('推荐', 'Rec', lang)) : null)
-        })) : ce('input', { className: 'dsha-pending-input', 'data-testid': `${keyPrefix}-uq-custom-${q.id}`, 'aria-label': q.question, value: uqCustom[k] ?? '', placeholder: tr('请写下你的决定…', 'Enter your decision…', lang), onChange: (e: { target: { value: string } }) => setUqCustom(prev => ({ ...prev, [k]: e.target.value })) }))
+        !canInlineAnswer
+          ? (q.options?.length ? ce('div', { className: 'dsha-view-muted' }, q.options.map(o => splitRecLabel(o.label).label).join(' / ')) : null)
+          : q.options?.length ? ce('div', { className: 'dsha-uq-chips' }, ...q.options.map(opt => {
+            const parsed = splitRecLabel(opt.label), isSel = selected.includes(opt.label)
+            return ce('button', { key: opt.label, type: 'button', className: `dsha-uq-chip${isSel ? ' selected' : ''}`, 'data-testid': `${keyPrefix}-uq-opt-${q.id}`, onClick: () => setUqPicks(prev => ({ ...prev, [k]: q.multiSelect ? (isSel ? selected.filter(x => x !== opt.label) : [...selected, opt.label]) : [opt.label] })) }, parsed.label, parsed.recommended ? ce('span', { className: 'dsha-uq-rec' }, tr('推荐', 'Rec', lang)) : null)
+          })) : ce('input', { className: 'dsha-pending-input', 'data-testid': `${keyPrefix}-uq-custom-${q.id}`, 'aria-label': q.question, value: uqCustom[k] ?? '', placeholder: tr('请写下你的决定…', 'Enter your decision…', lang), onChange: (e: { target: { value: string } }) => setUqCustom(prev => ({ ...prev, [k]: e.target.value })) }))
     })) : null
 
   return ce('div', { className: `dsha-matter-card${status === 'archived' ? ' muted' : ''}`, 'data-testid': `${keyPrefix}-${matterId ?? 'pending'}`, 'data-status': status },

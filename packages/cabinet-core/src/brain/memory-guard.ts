@@ -24,7 +24,8 @@ export type MemoryCapacityLevel = 'ok' | 'getting-full' | 'near-cap' | 'over-cap
 
 export function measureMemory(text: string): MemoryCapMetrics {
   const bytes = Buffer.byteLength(text, 'utf8')
-  const lines = text.length === 0 ? 0 : text.split(/\r?\n/).length
+  const trimmedTrailingEol = text.replace(/\r?\n$/u, '')
+  const lines = trimmedTrailingEol.length === 0 ? 0 : trimmedTrailingEol.split(/\r?\n/).length
   return { lines, bytes }
 }
 

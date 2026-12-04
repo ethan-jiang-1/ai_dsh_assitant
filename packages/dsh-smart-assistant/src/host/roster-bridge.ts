@@ -72,7 +72,7 @@ import {
   type SeatSpec,
 } from 'cabinet-core'
 import type { BrainHooksHandle } from './brain-hooks.ts'
-import { DeskInboxWatcher, type InboxArrival } from './inbox-watcher.ts'
+import { DeskInboxWatcher, inspectValidInboxFile, type InboxArrival } from './inbox-watcher.ts'
 import { cabinetLogger, recordCabinetTrace, type SubsystemLogger } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 
@@ -196,6 +196,12 @@ export class CabinetRosterService extends Service {
   private relocateInFlight: Promise<readonly SeatRotationOutcome[]> | undefined
   private lastReconcileError: string | undefined
   private prevArchivedSids: Set<string>
+  private disposed = false
+  private readonly settlementFlushQueues = new Map<string, Promise<void>>()
+  private readonly openingMatterLocks = new Map<string, Promise<unknown>>()
+  private readonly activeWaitCleanups = new Set<() => void>()
+  private readonly pendingMatterTurnSids = new Set<string>()
+  private readonly activeRoutineRunBySession = new Map<string, string>()
 
   constructor(ctx: Context, brainHooks?: BrainHooksHandle, options: CabinetRosterOptions = {}) {
     super(ctx, 'cabinetRoster')
@@ -252,6 +258,7 @@ export class CabinetRosterService extends Service {
         // (`runtime-context`, `skill-catalog`, `time-context`, `agent-instructions`, `系统通知`).
         if (TURN_INITIATING_SOURCES.has(sourceKind)) {
           this.activeTurnSource.set(sid, sourceKind)
+          this.latestMatterReply.delete(sid)
         }
         if (sourceKind === 'user') {
           // Human spoke directly -> reset auto-wake circuit breaker for this session
@@ -333,18 +340,42 @@ export class CabinetRosterService extends Service {
 
       if (event.type === 'tool/result') {
         const callId = String(event.data.message.toolCallId)
-        this.pendingInteractions.get(sid)?.delete(`question:${callId}`)
+        const pendingSet = this.pendingInteractions.get(sid)
+        pendingSet?.delete(`question:${callId}`)
         // BUG-113: record the verification verdict with its real figure/citation counts.
         this.noteDispatchToolResult(sid, event.data.message)
-        this.clearMatterPendingQuestion(sid)
+        // BUG-275: only clear pendingQuestion once NO question:* interactions remain open.
+        const hasRemainingQuestion = pendingSet !== undefined && [...pendingSet].some(k => k.startsWith('question:'))
+        if (!hasRemainingQuestion) {
+          this.clearMatterPendingQuestion(sid)
+        }
         this.maybeResumeRunningAfterInteraction(sid, 'answered')
+        return
+      }
+
+      if (event.type === 'turn/start') {
+        this.latestMatterReply.delete(sid)
         return
       }
 
       if (event.type === 'turn/end') {
         this.activeTurnSource.delete(sid)
+        this.pendingMatterTurnSids.delete(sid)
+        const runningRoutineId = this.activeRoutineRunBySession.get(sid)
+        if (runningRoutineId !== undefined) {
+          this.activeRoutineRunBySession.delete(sid)
+          const endReason = (event.data as { reason?: { kind?: string } } | undefined)?.reason?.kind
+          const routineNow = this.getRoutines().find(r => r.id === runningRoutineId)
+          const nextStatus = endReason === 'error' || endReason === 'aborted' ? 'error' : 'ok'
+          const baseSummary = routineNow?.lastSummary?.replace(/（执行中）$/u, '') ?? '例行任务执行'
+          this.commitRoutineFields(runningRoutineId, {
+            lastStatus: nextStatus,
+            lastSummary: nextStatus === 'ok' ? `${baseSummary}（已完成）` : `${baseSummary}（执行异常：${endReason}）`,
+          })
+        }
         this.handleAsyncTurnEnd(sid)
         this.handleMatterTurnEnd(sid)
+        this.latestMatterReply.delete(sid)
         return
       }
 
@@ -376,6 +407,7 @@ export class CabinetRosterService extends Service {
       this.latestMatterReply.delete(sid)
     })
     ctx.effect(() => () => {
+      this.disposed = true
       this.inboxWatcher.dispose()
       for (const dispose of this.dispatchDisposers.values()) dispose()
       this.dispatchDisposers.clear()
@@ -385,6 +417,9 @@ export class CabinetRosterService extends Service {
       this.effortDisposers.clear()
       for (const timer of this.coalesceTimers.values()) clearTimeout(timer)
       this.coalesceTimers.clear()
+      for (const cleanup of [...this.activeWaitCleanups]) cleanup()
+      this.activeWaitCleanups.clear()
+      this.pendingSettlements.clear()
     }, 'cabinet-roster.dispatchTools')
 
     // Ensure declarative primary seat has a pinned root session in `<deskDir>` asynchronously on init
@@ -415,14 +450,46 @@ export class CabinetRosterService extends Service {
     )
   }
 
-  /** Dismiss a settled or interrupted dispatch record from active display. */
+  private cleanupDispatchTracking(dispatchId: string, sessionId?: string): void {
+    this.asyncDispatchIds.delete(dispatchId)
+    this.subagentActivationDispatchIds.delete(dispatchId)
+    this.latestReplyByDispatch.delete(dispatchId)
+    this.waitingNoticeSent.delete(dispatchId)
+    let clearedSid = sessionId
+    if (sessionId !== undefined && this.activeDispatchBySession.get(sessionId) === dispatchId) {
+      this.activeDispatchBySession.delete(sessionId)
+    } else {
+      for (const [sid, activeId] of this.activeDispatchBySession) {
+        if (activeId === dispatchId) {
+          this.activeDispatchBySession.delete(sid)
+          clearedSid = sid
+        }
+      }
+    }
+    if (clearedSid !== undefined && !this.activeDispatchBySession.has(clearedSid)) {
+      for (const rec of this.dispatches.values()) {
+        if (rec.toSessionId === clearedSid && rec.dispatchId !== dispatchId && rec.status === 'queued') {
+          const startedAt = nowIso()
+          this.activeDispatchBySession.set(clearedSid, rec.dispatchId)
+          this.activeTurnSource.set(clearedSid, 'cabinet-consult')
+          this.dispatches.set(rec.dispatchId, { ...rec, status: 'running', startedAt })
+          break
+        }
+      }
+    }
+  }
+
+  /** Dismiss a settled or interrupted dispatch record from active display (BUG-274). */
   dismissDispatch(dispatchId: string): boolean {
     const existing = this.dispatches.get(dispatchId)
     if (existing === undefined) return false
     this.dispatches.delete(dispatchId)
-    this.asyncDispatchIds.delete(dispatchId)
-    this.latestReplyByDispatch.delete(dispatchId)
-    this.waitingNoticeSent.delete(dispatchId)
+    this.cleanupDispatchTracking(dispatchId, existing.toSessionId)
+    for (const [fromSid, queue] of this.pendingSettlements) {
+      const filtered = queue.filter(e => e.record.dispatchId !== dispatchId)
+      if (filtered.length === 0) this.pendingSettlements.delete(fromSid)
+      else if (filtered.length !== queue.length) this.pendingSettlements.set(fromSid, filtered)
+    }
     this.persistDispatches()
     return true
   }
@@ -642,11 +709,16 @@ export class CabinetRosterService extends Service {
     const host = this.ctx.cabinetHost
     const matter = host.getMatterById(input.matterId)
     if (matter === undefined) throw new CabinetDomainError('NOT_FOUND', 404, `Matter not found: ${input.matterId}`)
+    if (matter.status === 'archived') {
+      throw new CabinetDomainError('CONFLICT', 409, `Matter ${input.matterId} is archived and cannot answer pending items.`)
+    }
     const items = matter.pendingItems ?? []
-    if (items.length === 0) return matter
     const target = input.itemId !== undefined ? items.find(item => item.id === input.itemId) : undefined
     if (input.itemId !== undefined && target === undefined) {
       throw new CabinetDomainError('NOT_FOUND', 404, `Pending item not found: ${input.itemId}`)
+    }
+    if (items.length === 0) {
+      throw new CabinetDomainError('CONFLICT', 409, `Matter ${input.matterId} has no pending items to answer.`)
     }
     const resolved = await this.ctx.sessionController.resolveAgent(SessionId(matter.sessionId))
     if ('error' in resolved) {
@@ -838,24 +910,28 @@ export class CabinetRosterService extends Service {
         ])
         const hasDeliverables = this.hasLiveDeliverables(current, deliverableDirs)
         const inspected = hasDeliverables ? this.inspectDeliverables(deliverableDirs) : undefined
-        // BUG-159: a freshly opened matter or a reply-only `pending_confirm` matter with no
-        // deliverables yet keeps its live status; only a record claiming `delivered` without live
-        // deliverables is re-derived downward.
+        // BUG-159: a freshly opened/reused active matter or a reply-only `pending_confirm` matter keeps
+        // its live status; never flip `'active'` to `'delivered'` while an agent turn or followup is in flight (BUG-245).
+        const turnInFlight = current.status === 'active'
+          && (this.pendingMatterTurnSids.has(current.sessionId) || this.isAgentBusy(current.sessionId).busy)
         const effectiveState = inspected?.state ?? (!hasDeliverables ? current.deliverableState : undefined)
         const derived = resolveDeliveredStatus(hasDeliverables, effectiveState, current.status)
         const status = this.computeMatterStatus(
           current.matterId,
-          !hasDeliverables && (current.status === 'active' || current.status === 'pending_confirm')
+          (turnInFlight && derived !== 'pending_confirm')
+            || (!hasDeliverables && (current.status === 'active' || current.status === 'pending_confirm'))
             ? current.status
             : derived,
         )
         const conclusion = inspected?.primary !== undefined ? summarizeDeliverableConclusion(inspected.primary) : undefined
         const summary = this.matterSummaryCandidate(current, undefined, hasDeliverables, conclusion)
-        // BUG-159 + BUG-185: an answer the principal just gave outranks the old draft still on disk;
-        // once a deliverable is confirmed (`delivered`), stale pendingItems/pendingQuestion clear cleanly.
+        // BUG-159 + BUG-185 + BUG-280: only a real `pendingAnsweredAt` timestamp (never `updatedAt`)
+        // counts as an answer newer than existing deliverables.
         const newestDeliverableAt = this.newestDeliverableMtime(deliverableDirs)
-        const answeredStamp = current.pendingAnsweredAt ?? current.updatedAt
-        const answeredSinceDelivery = newestDeliverableAt !== undefined && Date.parse(answeredStamp) >= newestDeliverableAt
+        const answeredStamp = current.pendingAnsweredAt
+        const answeredSinceDelivery = answeredStamp !== undefined
+          && newestDeliverableAt !== undefined
+          && Date.parse(answeredStamp) >= newestDeliverableAt
         const contractConfirmed = inspected?.state === 'confirmed' || status === 'delivered'
         const pendingItems = contractConfirmed
           ? []
@@ -1056,13 +1132,7 @@ export class CabinetRosterService extends Service {
     ) {
       return
     }
-    this.asyncDispatchIds.delete(dispatchId)
-    this.subagentActivationDispatchIds.delete(dispatchId)
-    if (this.activeDispatchBySession.get(sessionId) === dispatchId) {
-      this.activeDispatchBySession.delete(sessionId)
-    }
-    this.latestReplyByDispatch.delete(dispatchId)
-    this.waitingNoticeSent.delete(dispatchId)
+    this.cleanupDispatchTracking(dispatchId, sessionId)
 
     const targetSeat = this.ctx.cabinetHost.getSeatById(existing.toSeatId)
     const now = nowIso()
@@ -1115,8 +1185,8 @@ export class CabinetRosterService extends Service {
     if (dispatchId === undefined) return
     // Spawned startActivation runs settle through `activation.result.then(...)` so we don't double-settle here.
     if (this.subagentActivationDispatchIds.has(dispatchId)) return
-    this.activeDispatchBySession.delete(sessionId)
     if (!this.asyncDispatchIds.has(dispatchId)) return
+    this.activeDispatchBySession.delete(sessionId)
     const reply = this.latestReplyByDispatch.get(dispatchId) ?? '(completed with no text output)'
     this.settleAsyncDispatch(dispatchId, sessionId, reply)
   }
@@ -1161,54 +1231,101 @@ export class CabinetRosterService extends Service {
         clearTimeout(prev)
         this.coalesceTimers.delete(fromSid)
       }
-      queueMicrotask(() => { void this.flushSettlements(fromSid) })
+      queueMicrotask(() => {
+        if (!this.disposed) void this.flushSettlements(fromSid)
+      })
       return
     }
 
     if (!this.coalesceTimers.has(fromSid)) {
       const timer = setTimeout(() => {
         this.coalesceTimers.delete(fromSid)
-        void this.flushSettlements(fromSid)
+        if (!this.disposed) void this.flushSettlements(fromSid)
       }, this.coalesceWindowMs)
       if (typeof timer.unref === 'function') timer.unref()
       this.coalesceTimers.set(fromSid, timer)
     }
   }
 
-  private async flushSettlements(fromSessionId: string): Promise<void> {
+  private flushSettlements(fromSessionId: string): Promise<void> {
+    if (this.disposed) return Promise.resolve()
+    const prev = this.settlementFlushQueues.get(fromSessionId) ?? Promise.resolve()
+    const run = prev.catch(() => undefined).then(() => this.runFlushSettlements(fromSessionId))
+    const tracked = run.then(() => undefined, () => undefined)
+    this.settlementFlushQueues.set(fromSessionId, tracked)
+    void tracked.finally(() => {
+      if (this.settlementFlushQueues.get(fromSessionId) === tracked) {
+        this.settlementFlushQueues.delete(fromSessionId)
+      }
+    })
+    return run
+  }
+
+  private isSessionArchived(sessionId: string): boolean {
+    const archivedIds = this.ctx.workspaceRegistry?.archivedSessionIds ?? []
+    return archivedIds.some(id => String(id) === sessionId)
+  }
+
+  private async runFlushSettlements(fromSessionId: string): Promise<void> {
+    if (this.disposed) return
+    const matterBefore = this.ctx.cabinetHost.getMatterBySessionId(fromSessionId)
+    if (matterBefore?.status === 'archived' || this.isSessionArchived(fromSessionId)) {
+      this.pendingSettlements.delete(fromSessionId)
+      return
+    }
     const rawQueue = this.pendingSettlements.get(fromSessionId)
     if (rawQueue === undefined || rawQueue.length === 0) return
-    const rawBatch = rawQueue.splice(0, rawQueue.length)
-    // BUG-184: never wake an archived matter session or flush settlements for interrupted dispatches.
-    const matter = this.ctx.cabinetHost.getMatterBySessionId(fromSessionId)
-    if (matter?.status === 'archived') return
-    const batch = rawBatch.filter((item) => {
+
+    const batchIds = new Set(rawQueue.map(e => e.record.dispatchId))
+    const activeBatch = rawQueue.filter((item) => {
       const live = this.dispatches.get(item.record.dispatchId)
       return (live?.status ?? item.record.status) !== 'interrupted'
     })
-    if (batch.length === 0) return
+    if (activeBatch.length === 0) {
+      const remaining = rawQueue.filter(e => !batchIds.has(e.record.dispatchId))
+      if (remaining.length === 0) this.pendingSettlements.delete(fromSessionId)
+      else this.pendingSettlements.set(fromSessionId, remaining)
+      return
+    }
 
     const wakes = this.consecutiveWakes.get(fromSessionId) ?? 0
     if (wakes >= this.maxConsecutiveWakes) {
-      const ids = batch.map(b => b.record.dispatchId).join(', ')
+      const ids = activeBatch.map(b => b.record.dispatchId).join(', ')
       this.dispatchLog.warn(
         `maxConsecutiveWakes (${this.maxConsecutiveWakes}) reached for ${fromSessionId}; suppressing auto-wakeup for ${ids}`,
       )
-      const first = batch[0]!.record
+      const first = activeBatch[0]!.record
       recordCabinetTrace(this.liveSessionOf(fromSessionId), 'plugin:cabinet/dispatch', {
         phase: 'circuit_break',
         dispatchId: first.dispatchId,
         fromSeatId: first.fromSeatId,
         toSeatId: first.toSeatId,
-        batchSize: batch.length,
+        batchSize: activeBatch.length,
         reason: `maxConsecutiveWakes=${this.maxConsecutiveWakes}`,
       }, { logger: this.dispatchLog })
+      const remaining = rawQueue.filter(e => !batchIds.has(e.record.dispatchId))
+      if (remaining.length === 0) this.pendingSettlements.delete(fromSessionId)
+      else this.pendingSettlements.set(fromSessionId, remaining)
       return
     }
-    this.consecutiveWakes.set(fromSessionId, wakes + 1)
 
     // Safe cold wake via sessionController.resolveAgent (B1/B2 — NEVER ctx.agents.resume())
+    // Do NOT splice pendingSettlements until resolveAgent returns so concurrent retargetQueuedSettlement
+    // updates are preserved cleanly (BUG-268).
     const resolved = await this.ctx.sessionController.resolveAgent(SessionId(fromSessionId))
+    if (this.disposed) return
+    const matterAfter = this.ctx.cabinetHost.getMatterBySessionId(fromSessionId)
+    if (matterAfter?.status === 'archived' || this.isSessionArchived(fromSessionId)) {
+      this.pendingSettlements.delete(fromSessionId)
+      return
+    }
+
+    const latestQueue = this.pendingSettlements.get(fromSessionId) ?? []
+    const batch = latestQueue.filter(e => batchIds.has(e.record.dispatchId))
+    const remaining = latestQueue.filter(e => !batchIds.has(e.record.dispatchId))
+    if (remaining.length === 0) this.pendingSettlements.delete(fromSessionId)
+    else this.pendingSettlements.set(fromSessionId, remaining)
+
     if ('error' in resolved) {
       this.dispatchLog.warn(
         `could not wake caller session ${fromSessionId} for dispatch callback: ${resolved.error.message}`,
@@ -1216,30 +1333,54 @@ export class CabinetRosterService extends Service {
       return
     }
 
-    const sections = batch.map(({ record, reply, preset, decisionOutcome }) => {
-      // Regenerate from the LIVE record: a queued waiting notice may have been superseded by an
-      // approval verdict (or the settlement itself) before the coalesce window flushed (BUG-106).
+    const sections: string[] = []
+    const deliveredBatch: PendingSettlement[] = []
+    for (const item of batch) {
+      const { record, reply, preset, decisionOutcome } = item
       const live = this.dispatches.get(record.dispatchId) ?? record
+      if (live.status === 'interrupted') continue
       if (live.status === 'waiting_approval') {
-        return `[${live.dispatchId}] ${live.toDisplayName} 在处理「${live.title}」时暂停，正在等待主人审批/确认（${live.reason ?? 'approval'}）。请简短提醒主人前往「${live.toDisplayName}」会话（侧栏橙点或幕僚室）确认，切勿重新派单。`
+        deliveredBatch.push(item)
+        sections.push(
+          `[${live.dispatchId}] ${live.toDisplayName} 在处理「${live.title}」时暂停，正在等待主人审批/确认（${live.reason ?? 'approval'}）。请简短提醒主人前往「${live.toDisplayName}」会话（侧栏橙点或幕僚室）确认，切勿重新派单。`,
+        )
+        continue
       }
-      if (decisionOutcome !== undefined && live.status === 'running') {
+      if (live.status === 'error') {
+        deliveredBatch.push(item)
+        sections.push(
+          `[${live.dispatchId}] ${live.toDisplayName} 在处理「${live.title}」时执行失败（${live.reason ?? 'error'}）：\n${reply}`,
+        )
+        continue
+      }
+      if (live.status === 'running') {
+        if (decisionOutcome === undefined) continue
+        deliveredBatch.push(item)
         const verdict = decisionOutcome === 'approved'
           ? '审批通过'
           : decisionOutcome === 'rejected' ? '审批被拒，专席按拒绝继续' : '问题已答复'
-        return `[${live.dispatchId}] ${live.toDisplayName} 的${decisionOutcome === 'answered' ? '提问' : '审批'}已有结果（${verdict}），继续执行中，完成后自动回传，请勿重新派单。`
+        sections.push(
+          `[${live.dispatchId}] ${live.toDisplayName} 的${decisionOutcome === 'answered' ? '提问' : '审批'}已有结果（${verdict}），继续执行中，完成后自动回传，请勿重新派单。`,
+        )
+        continue
       }
+      deliveredBatch.push(item)
       const body = preset === 'cabinet-external' || live.taintProvenance === 'web-tainted'
         ? wrapUntrustedExternalContent(`${live.toSeatId}:${live.dispatchId}`, reply)
         : reply
-      return `[${live.dispatchId}] ${live.toDisplayName}（${preset ?? 'specialist'}）已完成「${live.title}」:\n${body}`
-    })
+      sections.push(`[${live.dispatchId}] ${live.toDisplayName}（${preset ?? 'specialist'}）已完成「${live.title}」:\n${body}`)
+    }
+    if (sections.length === 0) return
 
-    const hasWaiting = batch.some(b => (this.dispatches.get(b.record.dispatchId) ?? b.record).status === 'waiting_approval')
-    const summaryTitles = batch.map(b => b.record.title).join(' / ')
+    this.consecutiveWakes.set(fromSessionId, wakes + 1)
+    const hasWaiting = deliveredBatch.some(b => (this.dispatches.get(b.record.dispatchId) ?? b.record).status === 'waiting_approval')
+    const hasError = deliveredBatch.some(b => (this.dispatches.get(b.record.dispatchId) ?? b.record).status === 'error')
+    const summaryTitles = deliveredBatch.map(b => b.record.title).join(' / ')
     const summary = hasWaiting
       ? `后台幕僚需要主人确认: ${summaryTitles}`
-      : `后台幕僚完成 ${batch.length} 项任务: ${summaryTitles}`
+      : hasError
+        ? `后台幕僚执行失败: ${summaryTitles}`
+        : `后台幕僚完成 ${deliveredBatch.length} 项任务: ${summaryTitles}`
 
     const envelope = [
       '[CABINET_DISPATCH_RESULT]',
@@ -1247,28 +1388,25 @@ export class CabinetRosterService extends Service {
       '（请用中文向主人清晰转述以上幕僚结果与待办；除非主人明确要求，请勿再次派单。）',
     ].join('\n\n')
 
-    // Deliver strictly via primaryAgent.followup() (NEVER inject() — avoids driver retirement race)
     resolved.agent.followup(createUserMessage({
       content: [{ type: 'text', text: envelope }],
       source: {
         kind: DISPATCH_RESULT_SOURCE_KIND,
         form: 'notice',
         summary: summary.slice(0, 120),
-        dispatchIds: batch.map(b => b.record.dispatchId),
+        dispatchIds: deliveredBatch.map(b => b.record.dispatchId),
       },
     }))
-    const first = batch[0]!.record
+    const first = deliveredBatch[0]!.record
     recordCabinetTrace(resolved.agent.session, 'plugin:cabinet/dispatch', {
       phase: 'wakeup',
       dispatchId: first.dispatchId,
       fromSeatId: first.fromSeatId,
       toSeatId: first.toSeatId,
-      batchSize: batch.length,
+      batchSize: deliveredBatch.length,
       mode: 'async',
     }, { logger: this.dispatchLog })
-    // Delivered a waiting notice: further `approval/asked` on these dispatches must not
-    // stack duplicate wakeups before the verdict lands (BUG-106).
-    for (const { record } of batch) {
+    for (const { record } of deliveredBatch) {
       if ((this.dispatches.get(record.dispatchId) ?? record).status === 'waiting_approval') {
         this.waitingNoticeSent.add(record.dispatchId)
       }
@@ -1407,32 +1545,103 @@ export class CabinetRosterService extends Service {
 
   private async runSyncRoutineSchedules(): Promise<void> {
     const host = this.ctx.cabinetHost
-    const primary = resolvePrimarySeat(host.getManifest())
+    const manifest = host.getManifest()
+    const primary = resolvePrimarySeat(manifest)
     if (primary?.currentSessionId === undefined) return
     const schedSvc = this.ctx.get('schedule') as unknown as {
-      list?: (req: { sessionId: ReturnType<typeof SessionId> }) => Promise<readonly { id: unknown; title?: string }[]>
+      list?: (req: { sessionId: ReturnType<typeof SessionId> }) => Promise<readonly {
+        id: unknown
+        title?: string
+        prompt?: string
+        kind?: string
+        time?: string
+        weekdays?: readonly number[]
+        expression?: string
+        timeZone?: string
+      }[]>
       create?: (sid: ReturnType<typeof SessionId>, payload: ScheduleCreateRequest) => Promise<{ id: unknown }>
       delete?: (req: { sessionId: ReturnType<typeof SessionId>; id: ReturnType<typeof ScheduleId> }) => Promise<unknown>
     } | undefined
     if (typeof schedSvc?.list !== 'function' || typeof schedSvc?.create !== 'function') return
 
     const routines = this.getRoutines()
-    if (routines.length === 0) return
-    const primarySid = SessionId(primary.currentSessionId)
-    const existingRows = await schedSvc.list({ sessionId: primarySid }).catch(() => [])
+    const seatSessions = new Set<string>()
+    for (const s of manifest.seats) {
+      if (s.disabled !== true && s.currentSessionId !== undefined) seatSessions.add(s.currentSessionId)
+    }
+    // BUG-247: even when routines.length === 0, clean up any orphaned `[Routine] ` schedules on seat sessions.
+    const existingBySession = new Map<string, readonly {
+      id: unknown; title?: string; prompt?: string; kind?: string; time?: string; weekdays?: readonly number[]; expression?: string; timeZone?: string
+    }[]>()
+    for (const sid of seatSessions) {
+      existingBySession.set(sid, await schedSvc.list({ sessionId: SessionId(sid) }).catch(() => []))
+    }
+
+    const scheduleMatchesSpec = (
+      row: { title?: string; prompt?: string; kind?: string; time?: string; weekdays?: readonly number[]; expression?: string; timeZone?: string },
+      r: RoutineSpec,
+    ): boolean => {
+      const sched = r.schedule
+      if (sched === undefined) return false
+      if (row.prompt !== undefined && row.prompt !== r.prompt) return false
+      if (row.kind !== undefined && row.kind !== sched.kind) return false
+      if (sched.kind === 'daily' || sched.kind === 'weekly') {
+        const expectedTime = sched.time ?? ''
+        const normRowTime = (row.time ?? '').replace(/\.000$/u, '')
+        const normExpTime = expectedTime.replace(/\.000$/u, '')
+        if (normRowTime !== '' && normRowTime !== normExpTime) return false
+      }
+      if (sched.kind === 'weekly') {
+        const a = [...(row.weekdays ?? [])].sort((x, y) => x - y).join(',')
+        const b = [...(sched.weekdays ?? [])].sort((x, y) => x - y).join(',')
+        if (row.weekdays !== undefined && a !== b) return false
+      }
+      if (sched.kind === 'cron' && row.expression !== undefined && row.expression !== sched.expression) return false
+      return true
+    }
+
     let dirty = false
     const next: RoutineSpec[] = []
+    const claimedRowIdsBySession = new Map<string, Set<string>>()
 
     for (const r of routines) {
       if (r.trigger !== 'schedule') {
         next.push(r)
         continue
       }
+      const explicitSeat = r.seatId !== undefined ? manifest.seats.find(s => s.id === r.seatId && s.disabled !== true) : undefined
+      const targetSeat = explicitSeat ?? primary
+      let targetSid = targetSeat.currentSessionId
+      if (r.enabled && targetSid === undefined) {
+        try {
+          targetSid = await this.ensureSeatSession(targetSeat.id)
+          if (!existingBySession.has(targetSid)) {
+            existingBySession.set(targetSid, await schedSvc.list({ sessionId: SessionId(targetSid) }).catch(() => []))
+          }
+        } catch {
+          targetSid = primary.currentSessionId
+        }
+      }
       const expectedTitle = `[Routine] ${r.title}`
-      const matched = existingRows.find(row => (r.scheduleId && String(row.id) === r.scheduleId) || row.title === expectedTitle)
-      if (r.enabled) {
-        if (matched !== undefined) {
+      const targetRows = targetSid !== undefined ? (existingBySession.get(targetSid) ?? []) : []
+      const matched = targetRows.find(row => (r.scheduleId && String(row.id) === r.scheduleId) || row.title === expectedTitle)
+
+      if (r.enabled && targetSid !== undefined) {
+        // Delete mismatched seat rows or stale spec rows
+        for (const [otherSid, otherRows] of existingBySession) {
+          for (const row of otherRows) {
+            if (otherSid !== targetSid && (String(row.id) === r.scheduleId || row.title === expectedTitle)) {
+              if (typeof schedSvc.delete === 'function') {
+                await schedSvc.delete({ sessionId: SessionId(otherSid), id: ScheduleId(String(row.id)) }).catch(() => {})
+              }
+            }
+          }
+        }
+        if (matched !== undefined && scheduleMatchesSpec(matched, r)) {
           const mid = String(matched.id)
+          const claimed = claimedRowIdsBySession.get(targetSid) ?? new Set<string>()
+          claimed.add(mid)
+          claimedRowIdsBySession.set(targetSid, claimed)
           if (r.scheduleId !== mid) {
             next.push({ ...r, scheduleId: mid })
             dirty = true
@@ -1440,11 +1649,18 @@ export class CabinetRosterService extends Service {
             next.push(r)
           }
         } else {
+          if (matched !== undefined && typeof schedSvc.delete === 'function') {
+            await schedSvc.delete({ sessionId: SessionId(targetSid), id: ScheduleId(String(matched.id)) }).catch(() => {})
+          }
           const payload = toRoutineSchedulePayload(r)
           if (payload !== undefined) {
             try {
-              const created = await schedSvc.create(primarySid, payload as unknown as ScheduleCreateRequest)
-              next.push({ ...r, scheduleId: String(created.id) })
+              const created = await schedSvc.create(SessionId(targetSid), payload as unknown as ScheduleCreateRequest)
+              const cid = String(created.id)
+              const claimed = claimedRowIdsBySession.get(targetSid) ?? new Set<string>()
+              claimed.add(cid)
+              claimedRowIdsBySession.set(targetSid, claimed)
+              next.push({ ...r, scheduleId: cid })
               dirty = true
             } catch (err) {
               this.log.warn(`routine schedule create failed id=${r.id}: ${err instanceof Error ? err.message : String(err)}`)
@@ -1455,8 +1671,14 @@ export class CabinetRosterService extends Service {
           }
         }
       } else {
-        if (matched !== undefined && typeof schedSvc.delete === 'function') {
-          await schedSvc.delete({ sessionId: primarySid, id: ScheduleId(String(matched.id)) }).catch(() => {})
+        for (const [sid, rows] of existingBySession) {
+          for (const row of rows) {
+            if ((r.scheduleId !== undefined && String(row.id) === r.scheduleId) || row.title === expectedTitle) {
+              if (typeof schedSvc.delete === 'function') {
+                await schedSvc.delete({ sessionId: SessionId(sid), id: ScheduleId(String(row.id)) }).catch(() => {})
+              }
+            }
+          }
         }
         if (r.scheduleId !== undefined) {
           const { scheduleId: _drop, ...rest } = r
@@ -1468,8 +1690,20 @@ export class CabinetRosterService extends Service {
       }
     }
 
-    if (!dirty) return
-    // Merge only the `scheduleId` this pass owns; a concurrent toggle/run must not be clobbered.
+    // Prune any orphaned [Routine] schedule rows whose routine was deleted or changed trigger (BUG-247)
+    if (typeof schedSvc.delete === 'function') {
+      for (const [sid, rows] of existingBySession) {
+        const claimed = claimedRowIdsBySession.get(sid) ?? new Set<string>()
+        for (const row of rows) {
+          const rid = String(row.id)
+          if (typeof row.title === 'string' && row.title.startsWith('[Routine] ') && !claimed.has(rid)) {
+            await schedSvc.delete({ sessionId: SessionId(sid), id: ScheduleId(rid) }).catch(() => {})
+          }
+        }
+      }
+    }
+
+    if (!dirty || routines.length === 0) return
     const latest = this.getRoutines()
     const merged = latest.map(routine => {
       const projected = next.find(entry => entry.id === routine.id)
@@ -1509,7 +1743,7 @@ export class CabinetRosterService extends Service {
   private deskInboxFiles(): readonly string[] {
     try {
       const root = join(this.ctx.cabinetHost.deskDir, 'inbox')
-      return readdirSync(root).filter(name => !name.startsWith('.')).slice(0, 8)
+      return readdirSync(root).filter(name => inspectValidInboxFile(root, name).ok).slice(0, 8)
     } catch {
       return []
     }
@@ -1568,20 +1802,26 @@ export class CabinetRosterService extends Service {
       routine.prompt,
       ...(triggerContext ? [`补充触发上下文：${triggerContext}`] : []),
     ]
+    this.activeRoutineRunBySession.set(targetSid, routine.id)
     resolved.agent.followup(createUserMessage({
       content: [{ type: 'text', text: promptLines.join('\n') }],
       source: { kind: 'user' },
     }))
 
-    // BUG-114: persist WHY this run happened, not a content-free「已派发至 X」.
+    // BUG-114 & BUG-257: persist real execution state ('running' until turn/end lands) rather than fake synchronous 'ok'.
     const inboxFiles = routine.trigger === 'desk-inbox' ? (trigger?.files ?? this.deskInboxFiles()) : []
     const reason = triggerKind === 'schedule'
       ? `定时命中（${routine.triggerLabel}）`
       : routine.trigger === 'desk-inbox'
         ? `收到 inbox/${(inboxFiles.length > 0 ? inboxFiles : ['新文件']).slice(0, 3).join('、')}`
         : `手动试跑（本来触发方式：${routine.triggerLabel}）`
-    const summary = `${reason} · 已派发至 ${targetSeat.displayName}`
-    const committed = this.commitRoutineFields(routine.id, { lastRunAt: now, lastStatus: 'ok', lastSummary: summary, lastTrigger: { kind: triggerKind, reason, at: now, ...(inboxFiles.length > 0 ? { files: inboxFiles } : {}) } }) ?? routine
+    const summary = `${reason} · 已派发至 ${targetSeat.displayName}（执行中）`
+    const committed = this.commitRoutineFields(routine.id, {
+      lastRunAt: now,
+      lastStatus: 'running',
+      lastSummary: summary,
+      lastTrigger: { kind: triggerKind, reason, at: now, ...(inboxFiles.length > 0 ? { files: inboxFiles } : {}) },
+    }) ?? routine
     return {
       routine: committed,
       sessionId: targetSid,
@@ -1754,6 +1994,11 @@ export class CabinetRosterService extends Service {
     if (this.relocateInFlight !== undefined) {
       throw new Error('工作台搬家正在进行中，请等待本次搬家完成后再轮转席位。')
     }
+    // BUG-277: refuse rotating an active/busy seat before tearing down its session
+    const busy = this.isSeatBusy(seatId)
+    if (busy.busy) {
+      throw new Error(`席位 "${seatId}" 当前正在执行任务或等待审批（${busy.reason ?? 'busy'}），请完成后再轮转。`)
+    }
     this.rotatingSeats.add(seatId)
     try {
       const host = this.ctx.cabinetHost
@@ -1811,7 +2056,11 @@ export class CabinetRosterService extends Service {
             return { deleted: res.deleted }
           },
           archiveSession: async (sessionId) => {
-            await this.ctx.workspaceRegistry.archiveSession(SessionId(sessionId))
+            try {
+              await this.ctx.workspaceRegistry.archiveSession(SessionId(sessionId))
+            } catch (err) {
+              if (err instanceof Error && err.name === 'WorkspaceActiveSessionError') throw err
+            }
           },
           saveManifest: (nextManifest, expectedRevision) => {
             const committed = host.commitManifest(nextManifest, expectedRevision)
@@ -1837,6 +2086,9 @@ export class CabinetRosterService extends Service {
         },
       )
       this.syncDispatchTools()
+      await this.syncRoutineSchedules().catch((err: unknown) => {
+        this.log.warn(`syncRoutineSchedules failed after rotateSeat(${seatId}): ${err instanceof Error ? err.message : String(err)}`)
+      })
       return outcome
     } finally {
       this.rotatingSeats.delete(seatId)
@@ -1958,6 +2210,9 @@ export class CabinetRosterService extends Service {
     await this.pruneStaleCabinetWorkspaces(keepWsId)
     this.inboxWatcher.rebind(host.deskDir)
     this.syncDispatchTools()
+    await this.syncRoutineSchedules().catch((err: unknown) => {
+      this.log.warn(`syncRoutineSchedules failed after relocateDeskDir: ${err instanceof Error ? err.message : String(err)}`)
+    })
     return outcomes
   }
 
@@ -2009,6 +2264,40 @@ export class CabinetRosterService extends Service {
   }
 
   /** V5-S2: Create a clean, isolated Matter root session in `<deskDir>` (Clean Handoff, never forks Lobby history). */
+  private applyMatterContextAndOriginTaint(
+    targetSid: string,
+    originSessionId: string,
+    contextFiles: readonly string[] | undefined,
+    prefix: string,
+  ): void {
+    const host = this.ctx.cabinetHost
+    const originTaint = host.taint.effective(originSessionId, host.parentChainOf(originSessionId))
+    if (originTaint.confidentialRead) {
+      host.taint.markConfidential(targetSid, `${prefix}-origin:${originSessionId}`)
+    }
+    if (originTaint.untrustedInput) {
+      host.taint.markUntrusted(targetSid, `${prefix}-origin:${originSessionId}`)
+    }
+    if (contextFiles && contextFiles.length > 0) {
+      const caseFold = process.platform === 'darwin' || process.platform === 'win32'
+      const fold = (value: string): string => caseFold ? value.toLowerCase() : value
+      const confCanonical = resolveCanonicalSync(host.confidentialDir, host.deskDir)
+      const originSeat = (() => {
+        const live = this.ctx.agents.list().find(a => String(a.id) === originSessionId)
+        return live !== undefined ? host.resolveEffectiveSeat(live) : resolvePrimarySeat(host.getManifest())
+      })()
+      const authDirs = (originSeat?.authorizedDirs ?? []).map(d => resolveCanonicalSync(d.path, host.deskDir))
+      for (const relOrAbs of contextFiles) {
+        const canonical = resolveCanonicalSync(relOrAbs, host.deskDir)
+        const inConf = isInsideDir(fold(canonical), fold(confCanonical))
+        const inAuth = authDirs.some(dir => isInsideDir(fold(canonical), fold(dir)))
+        if (inConf || inAuth) {
+          host.taint.markConfidential(targetSid, `${prefix}-context:${relOrAbs}`)
+        }
+      }
+    }
+  }
+
   async openMatter(input: {
     readonly title: string
     readonly brief: string
@@ -2017,41 +2306,65 @@ export class CabinetRosterService extends Service {
     readonly initialTaskTitle?: string
     readonly contextFiles?: readonly string[]
   }): Promise<{ readonly matter: MatterRecord; readonly reused?: boolean }> {
-    const host = this.ctx.cabinetHost
     const cleanTitle = input.title.trim().slice(0, 60)
     const cleanBrief = input.brief.trim()
     if (cleanTitle === '') throw new Error('Matter title is required.')
     if (cleanBrief === '') throw new Error('Matter brief is required.')
 
+    const lockKey = cleanTitle.replace(/\s+/gu, ' ').toLowerCase()
+    const prev = this.openingMatterLocks.get(lockKey) ?? Promise.resolve()
+    const run = prev.catch(() => undefined).then(() => this.runOpenMatter(input, cleanTitle, cleanBrief, lockKey))
+    const tracked = run.then(() => undefined, () => undefined)
+    this.openingMatterLocks.set(lockKey, tracked)
+    void tracked.finally(() => {
+      if (this.openingMatterLocks.get(lockKey) === tracked) {
+        this.openingMatterLocks.delete(lockKey)
+      }
+    })
+    return run
+  }
+
+  private async runOpenMatter(
+    input: {
+      readonly title: string
+      readonly brief: string
+      readonly originSessionId: string
+      readonly initialSeat?: string
+      readonly initialTaskTitle?: string
+      readonly contextFiles?: readonly string[]
+    },
+    cleanTitle: string,
+    cleanBrief: string,
+    normKey: string,
+  ): Promise<{ readonly matter: MatterRecord; readonly reused?: boolean }> {
+    const host = this.ctx.cabinetHost
     const normTitle = (s: string): string => s.trim().replace(/\s+/gu, ' ').toLowerCase()
-    const existing = host.getMatters().find(m => m.status !== 'archived' && normTitle(m.title) === normTitle(cleanTitle))
+    const existing = host.getMatters().find(m => m.status !== 'archived' && normTitle(m.title) === normKey)
     if (existing !== undefined) {
-      const originTaint = host.taint.effective(input.originSessionId, host.parentChainOf(input.originSessionId))
-      if (originTaint.confidentialRead) {
-        host.taint.markConfidential(existing.sessionId, `matter-followup-origin:${input.originSessionId}`)
+      const resolved = await this.ctx.sessionController.resolveAgent(SessionId(existing.sessionId))
+      if ('error' in resolved) {
+        throw new CabinetDomainError('CONFLICT', 409, `Existing matter session unavailable (${existing.sessionId}): ${resolved.error.message}`)
       }
-      if (originTaint.untrustedInput) {
-        host.taint.markUntrusted(existing.sessionId, `matter-followup-origin:${input.originSessionId}`)
-      }
+      this.applyMatterContextAndOriginTaint(existing.sessionId, input.originSessionId, input.contextFiles, 'matter-followup')
       const filesBlock = input.contextFiles && input.contextFiles.length > 0
         ? `\n相关文件：\n${input.contextFiles.map(f => `- ${f}`).join('\n')}`
         : ''
-      const resolved = await this.ctx.sessionController.resolveAgent(SessionId(existing.sessionId))
-      if (!('error' in resolved)) {
-        resolved.agent.followup(createUserMessage({
-          content: [{ type: 'text', text: `【从私人主理人转来的补充要求】\n${cleanBrief}${filesBlock}` }],
-          source: { kind: 'user' },
-        }))
-      }
-      const nextSummary = summarizeMatterReply(cleanBrief) ?? existing.summary
+      this.pendingMatterTurnSids.add(existing.sessionId)
+      this.latestMatterReply.delete(existing.sessionId)
+      resolved.agent.followup(createUserMessage({
+        content: [{ type: 'text', text: `【从私人主理人转来的补充要求】\n${cleanBrief}${filesBlock}` }],
+        source: { kind: 'user' },
+      }))
+      const latestExisting = host.getMatterById(existing.matterId) ?? existing
+      const nextSummary = summarizeMatterReply(cleanBrief) ?? latestExisting.summary
       const updated: MatterRecord = {
-        ...existing,
-        status: existing.status === 'delivered' ? 'active' : existing.status,
+        ...latestExisting,
+        status: latestExisting.status === 'delivered' ? 'active' : latestExisting.status,
         ...(nextSummary !== undefined ? { summary: nextSummary } : {}),
         updatedAt: nowIso(),
       }
       host.commitMatter(updated)
-      this.log.info(`forwarded lobby follow-up to existing matter=${existing.matterId} session=${existing.sessionId} title="${existing.title}"`)
+      this.log.info(`forwarded lobby follow-up to existing matter=${updated.matterId} session=${updated.sessionId} title="${updated.title}"`)
       return { matter: updated, reused: true }
     }
 
@@ -2072,47 +2385,38 @@ export class CabinetRosterService extends Service {
       workspaceId: ws.id,
       agentPreset: 'cabinet-general',
     })
-    await this.ctx.sessionController.rename({
-      sessionId: created.sessionId,
-      title: cleanTitle,
-    })
     const matterSid = String(created.sessionId)
-    const now = nowIso()
-    const matterId = `mtr-${randomUUID().slice(0, 10)}`
-    const initialSummary = summarizeMatterReply(cleanBrief)
-    const record: MatterRecord = {
-      matterId,
-      title: cleanTitle,
-      ...(initialSummary !== undefined ? { summary: initialSummary } : {}),
-      originSessionId: input.originSessionId,
-      sessionId: matterSid,
-      status: 'active',
-      createdAt: now,
-      updatedAt: now,
-      linkedDispatchIds: [],
-      deliverableDirs: [],
-    }
-    // Commit BEFORE resolveAgent so agent/created classifies this session as `'matter'` immediately
-    host.commitMatter(record)
-    this.syncDispatchTools()
-
-    // BUG-179: inherit taint from `originSessionId` (and any confidential `contextFiles`) so
-    // `cabinet_open_matter` can never launder Lobby confidential/untrusted taint into a clean Matter.
-    const originTaint = host.taint.effective(input.originSessionId, host.parentChainOf(input.originSessionId))
-    if (originTaint.confidentialRead) {
-      host.taint.markConfidential(matterSid, `matter-origin:${input.originSessionId}`)
-    }
-    if (originTaint.untrustedInput) {
-      host.taint.markUntrusted(matterSid, `matter-origin:${input.originSessionId}`)
-    }
-    if (input.contextFiles && input.contextFiles.length > 0) {
-      const confCanonical = resolveCanonicalSync(host.confidentialDir, host.deskDir)
-      for (const relOrAbs of input.contextFiles) {
-        if (isInsideDir(resolveCanonicalSync(relOrAbs, host.deskDir), confCanonical)) {
-          host.taint.markConfidential(matterSid, `matter-context:${relOrAbs}`)
-        }
+    let record: MatterRecord
+    try {
+      await this.ctx.sessionController.rename({
+        sessionId: created.sessionId,
+        title: cleanTitle,
+      })
+      const now = nowIso()
+      const matterId = `mtr-${randomUUID().slice(0, 10)}`
+      const initialSummary = summarizeMatterReply(cleanBrief)
+      record = {
+        matterId,
+        title: cleanTitle,
+        ...(initialSummary !== undefined ? { summary: initialSummary } : {}),
+        originSessionId: input.originSessionId,
+        sessionId: matterSid,
+        status: 'active',
+        createdAt: now,
+        updatedAt: now,
+        linkedDispatchIds: [],
+        deliverableDirs: [],
       }
+      // Commit BEFORE resolveAgent so agent/created classifies this session as `'matter'` immediately
+      host.commitMatter(record)
+      this.syncDispatchTools()
+    } catch (err) {
+      await this.ctx.workspaceRegistry.archiveSession(created.sessionId, { stopActivity: true }).catch(() => {})
+      throw err
     }
+
+    // BUG-179 & BUG-286: inherit taint from `originSessionId` and confidential/authorized `contextFiles`.
+    this.applyMatterContextAndOriginTaint(matterSid, input.originSessionId, input.contextFiles, 'matter')
 
     const resolved = await this.ctx.sessionController.resolveAgent(created.sessionId)
     if (!('error' in resolved)) {
@@ -2123,6 +2427,7 @@ export class CabinetRosterService extends Service {
         ? `\n\n请立即调用 \`cabinet_ask\`（保持默认异步 \`wait: false\`，切勿设 \`wait: true\`）将「${(input.initialTaskTitle ?? '').trim() || cleanTitle}」委派给 ${initialSeatSpec.displayName}（seat id: \`${initialSeatSpec.id}\`）在隔离后台执行；派单后只需简短确认已启动，专席完成后系统会自动唤醒本专事窗口并回传结果，届时再给出清晰汇总。不要反问主人，直接启动。`
         : '\n\n请围绕以上独立事项直接推进，需要公网调研或离线财务算账时调用 `cabinet_ask`（默认异步）派发对应专席。'
       const handoffText = `【独立专事 · ${cleanTitle}】\n\n事项简报：\n${cleanBrief}${filesBlock}${delegateLine}`
+      this.pendingMatterTurnSids.add(matterSid)
       resolved.agent.followup(createUserMessage({
         content: [{ type: 'text', text: handoffText }],
         source: { kind: 'user' },
@@ -2131,7 +2436,7 @@ export class CabinetRosterService extends Service {
       this.log.warn(`openMatter created session ${matterSid} but resolveAgent failed: ${resolved.error.message}`)
     }
 
-    this.log.info(`opened matter=${matterId} session=${matterSid} title="${cleanTitle}" initialSeat=${initialSeatSpec?.id ?? 'none'}`)
+    this.log.info(`opened matter=${record.matterId} session=${matterSid} title="${cleanTitle}" initialSeat=${initialSeatSpec?.id ?? 'none'}`)
     return { matter: record }
   }
 
@@ -2151,16 +2456,18 @@ export class CabinetRosterService extends Service {
       }
     }
 
+    // BUG-279: re-read latest record after async consolidation so concurrent updates are never lost.
+    const latest = host.getMatterById(matterId) ?? current
     const archived: MatterRecord = {
-      ...current,
-      ...(current.status !== 'archived' ? { archivedFromStatus: current.status } : {}),
+      ...latest,
+      ...(latest.status !== 'archived' ? { archivedFromStatus: latest.status } : {}),
       status: 'archived',
       updatedAt: nowIso(),
     }
     host.commitMatter(archived)
     this.interruptOpenDispatchesForMatter(matterId)
     if (opts?.skipWorkspaceArchive !== true) {
-      await this.ctx.workspaceRegistry.archiveSession(SessionId(current.sessionId), { stopActivity: true }).catch((err: unknown) => {
+      await this.ctx.workspaceRegistry.archiveSession(SessionId(latest.sessionId), { stopActivity: true }).catch((err: unknown) => {
         this.log.warn(`archiveSession failed for matter ${matterId}: ${err instanceof Error ? err.message : String(err)}`)
       })
     }
@@ -2173,6 +2480,13 @@ export class CabinetRosterService extends Service {
     const current = host.getMatterById(matterId)
     if (current === undefined) throw new CabinetDomainError('NOT_FOUND', 404, `Matter not found: ${matterId}`)
     if (current.status !== 'archived') return current
+    // BUG-279: unarchive native session BEFORE committing unarchived matter record so domain/changed
+    // reconcile never sees an active matter whose sessionId is still in archivedSessionIds.
+    if (opts?.skipWorkspaceUnarchive !== true && typeof this.ctx.workspaceRegistry?.unarchiveSession === 'function') {
+      await this.ctx.workspaceRegistry.unarchiveSession(SessionId(current.sessionId)).catch((err: unknown) => {
+        this.log.warn(`unarchiveSession failed for matter ${matterId}: ${err instanceof Error ? err.message : String(err)}`)
+      })
+    }
     const { archivedFromStatus, ...rest } = current
     const hasDeliverables = this.hasLiveDeliverables(current, current.deliverableDirs)
     const inspected = hasDeliverables ? this.inspectDeliverables(current.deliverableDirs) : undefined
@@ -2190,11 +2504,6 @@ export class CabinetRosterService extends Service {
     }
     const committed = host.commitMatter(reopened)
     this.prevArchivedSids.delete(current.sessionId)
-    if (opts?.skipWorkspaceUnarchive !== true && typeof this.ctx.workspaceRegistry?.unarchiveSession === 'function') {
-      await this.ctx.workspaceRegistry.unarchiveSession(SessionId(current.sessionId)).catch((err: unknown) => {
-        this.log.warn(`unarchiveSession failed for matter ${matterId}: ${err instanceof Error ? err.message : String(err)}`)
-      })
-    }
     return committed
   }
 
@@ -2505,7 +2814,12 @@ export class CabinetRosterService extends Service {
         const subagents = this.ctx.get('subagents')
         if (subagents !== undefined && typeof subagents.startActivation === 'function') {
           const existingChildId = matter?.specialistChildren?.[to]
-          if (existingChildId !== undefined && typeof subagents.sendMessage === 'function') {
+          // BUG-271: only continue when child is LIVE (avoid coldResume delivery:'parent' double wake)
+          // and has NO active dispatch in flight (avoid overwriting activeDispatchBySession).
+          const existingChildLive = existingChildId !== undefined
+            && !this.activeDispatchBySession.has(existingChildId)
+            && this.ctx.agents.list().some(a => String(a.id) === existingChildId)
+          if (existingChildLive && existingChildId !== undefined && typeof subagents.sendMessage === 'function') {
             try {
               const now = nowIso()
               const record: DispatchRecord = {
@@ -2536,7 +2850,14 @@ export class CabinetRosterService extends Service {
               this.syncMatterFromDispatch(record)
 
               if (!shouldWait) {
-                await subagents.sendMessage(agent, SessionId(existingChildId), [{ type: 'text', text: envelope }], { signal: exec.signal })
+                try {
+                  await subagents.sendMessage(agent, SessionId(existingChildId), [{ type: 'text', text: envelope }], { signal: exec.signal })
+                } catch (sendErr) {
+                  this.cleanupDispatchTracking(dispatchId, existingChildId)
+                  this.dispatches.delete(dispatchId)
+                  this.persistDispatches()
+                  throw sendErr
+                }
                 recordCabinetTrace(agent.session, 'plugin:cabinet/dispatch', {
                   phase: 'enqueue',
                   dispatchId,
@@ -2555,26 +2876,35 @@ export class CabinetRosterService extends Service {
                 }
               }
 
-              // Sync `wait: true` on continuable child (unwinds to async callback if it times out or needs approval)
+              // Sync `wait: true` on continuable child (unwinds to async callback if it times out or needs question)
               const syncOutcome = await this.waitForSessionTurn(existingChildId, dispatchId, targetSeat, taskTitle, sid, exec.signal, async () => {
                 await subagents.sendMessage(agent, SessionId(existingChildId), [{ type: 'text', text: envelope }], { signal: exec.signal })
               }, true)
               if (syncOutcome.status === 'completed') {
+                this.cleanupDispatchTracking(dispatchId, existingChildId)
                 this.settleSyncDispatchRecord(record, syncOutcome.reply ?? '', existingChildId)
               } else if (syncOutcome.status === 'awaiting_principal_in_advisor_session') {
                 this.asyncDispatchIds.add(dispatchId)
-                if (syncOutcome.reason?.startsWith('approval_asked:') || syncOutcome.reason === 'ask_user_question') {
-                  this.handleAsyncWaitingApproval(existingChildId, syncOutcome.reason)
+                if (syncOutcome.reason === 'ask_user_question') {
+                  const waitingRec: DispatchRecord = {
+                    ...record,
+                    status: 'waiting_approval',
+                    reason: syncOutcome.reason,
+                    steps: appendDispatchStep(record, '等待人工审批确认', 'warn', nowIso()),
+                  }
+                  this.dispatches.set(dispatchId, waitingRec)
+                  this.persistDispatches()
+                  this.syncMatterFromDispatch(waitingRec)
                 }
+              } else if (syncOutcome.status === 'error') {
+                this.cleanupDispatchTracking(dispatchId, existingChildId)
+                this.dispatches.set(dispatchId, { ...record, status: 'error', reason: syncOutcome.reason ?? 'error', finishedAt: nowIso() })
+                this.persistDispatches()
               }
               return syncOutcome
             } catch (err) {
-              // Child no longer continuable (e.g. archived/disposed) — clean up and spawn a fresh isolated child below
+              this.cleanupDispatchTracking(dispatchId, existingChildId)
               this.dispatches.delete(dispatchId)
-              this.asyncDispatchIds.delete(dispatchId)
-              if (this.activeDispatchBySession.get(existingChildId) === dispatchId) {
-                this.activeDispatchBySession.delete(existingChildId)
-              }
               this.dispatchLog.warn(`sendMessage continuation failed for ${existingChildId}, spawning fresh specialist subagent: ${err instanceof Error ? err.message : String(err)}`)
             }
           }
@@ -2582,6 +2912,7 @@ export class CabinetRosterService extends Service {
           // Fresh isolated specialist subagent via native `spawn(agentPreset)` with pre-reserved `childId`
           const childSid = randomUUID()
           const childId = SessionId(childSid)
+          const prevBoundChild = matter?.specialistChildren?.[to]
           // CRITICAL: pre-bind seatId BEFORE startActivation so `agent/created` mounts SOUL.md, MEMORY.md, cabinet_calc, & IFC fence!
           host.bindSubagentSeat(childSid, targetSeat.id, matter?.matterId)
           if (matter !== undefined) {
@@ -2675,6 +3006,27 @@ export class CabinetRosterService extends Service {
             return await new Promise((resolveOutcome) => {
               let settled = false
               let unwoundToAsync = false
+              let finishRef: ((outcome: {
+                status: string
+                to: string
+                dispatchId: string
+                title?: string
+                sessionId?: string
+                reply?: string
+                reason?: string
+                guidance?: string
+              }) => void) | undefined
+              const onDisposeCleanup = (): void => {
+                finishRef?.({
+                  status: 'error',
+                  to,
+                  dispatchId,
+                  title: taskTitle,
+                  sessionId: childSid,
+                  reason: 'service_disposed',
+                })
+              }
+              this.activeWaitCleanups.add(onDisposeCleanup)
               const finish = (outcome: {
                 status: string
                 to: string
@@ -2690,15 +3042,41 @@ export class CabinetRosterService extends Service {
                 clearTimeout(timer)
                 offEvent()
                 exec.signal.removeEventListener('abort', onAbort)
+                this.activeWaitCleanups.delete(onDisposeCleanup)
                 if (outcome.status === 'awaiting_principal_in_advisor_session') {
                   unwoundToAsync = true
                   this.subagentActivationDispatchIds.add(dispatchId)
-                  if (outcome.reason?.startsWith('approval_asked:') || outcome.reason === 'ask_user_question') {
-                    this.handleAsyncWaitingApproval(childSid, outcome.reason)
+                  if (outcome.reason === 'ask_user_question') {
+                    // BUG-272: record waiting_approval on disk WITHOUT double-waking caller synchronously.
+                    const cur = this.dispatches.get(dispatchId)
+                    if (cur !== undefined && cur.status !== 'waiting_approval') {
+                      const waitingRec: DispatchRecord = {
+                        ...cur,
+                        status: 'waiting_approval',
+                        reason: outcome.reason,
+                        steps: appendDispatchStep(cur, '等待人工审批确认', 'warn', nowIso()),
+                      }
+                      this.dispatches.set(dispatchId, waitingRec)
+                      this.persistDispatches()
+                      this.syncMatterFromDispatch(waitingRec)
+                    }
+                  }
+                } else if (outcome.status === 'error') {
+                  this.cleanupDispatchTracking(dispatchId, childSid)
+                  const cur = this.dispatches.get(dispatchId)
+                  if (cur !== undefined && cur.status !== 'error' && cur.status !== 'done') {
+                    this.dispatches.set(dispatchId, {
+                      ...cur,
+                      status: 'error',
+                      reason: outcome.reason ?? 'error',
+                      finishedAt: nowIso(),
+                    })
+                    this.persistDispatches()
                   }
                 }
                 resolveOutcome(outcome)
               }
+              finishRef = finish
               const onAbort = (): void => {
                 finish({
                   status: 'awaiting_principal_in_advisor_session',
@@ -2721,22 +3099,10 @@ export class CabinetRosterService extends Service {
                   guidance: 'Wait exceeded 90s; the specialist is STILL running in background and will automatically wake this thread when finished. Do NOT retry or re-send.',
                 })
               }, DEFAULT_WAIT_TIMEOUT_MS)
+              if (typeof timer.unref === 'function') timer.unref()
               const offEvent = this.ctx.on('session/event', (session, event) => {
                 if (String(session.id) !== childSid) return
-                if (event.type === 'approval/asked') {
-                  finish({
-                    status: 'awaiting_principal_in_advisor_session',
-                    to,
-                    dispatchId,
-                    title: taskTitle,
-                    sessionId: childSid,
-                    reason: `approval_asked:${event.data.toolName}`,
-                    // Delegated subagent approvals auto-reject (approvalPolicy=never): never
-                    // point the principal at an approval button that cannot exist (BUG-095).
-                    guidance: `Advisor "${targetSeat.displayName}" has no principal approval channel (delegated approvalPolicy=never); its request will be auto-rejected and it continues per rejection. ${EXTERNAL_SEND_UNKNOWN_GUIDANCE}`,
-                  })
-                  return
-                }
+                // BUG-272: subagents are pinned approvalPolicy:'never' upstream; never unwind wait:true on approval/asked.
                 if (isPendingQuestionCall(event)) {
                   finish({
                     status: 'awaiting_principal_in_advisor_session',
@@ -2758,7 +3124,19 @@ export class CabinetRosterService extends Service {
                     this.settleAsyncDispatch(dispatchId, childSid, rawReply, errReason)
                     return
                   }
+                  if (errReason !== undefined) {
+                    finish({
+                      status: 'error',
+                      to,
+                      dispatchId,
+                      title: taskTitle,
+                      sessionId: childSid,
+                      reason: errReason,
+                    })
+                    return
+                  }
                   this.propagateDispatchResultTaint(sid, targetSeat, dispatchId, childSid)
+                  this.cleanupDispatchTracking(dispatchId, childSid)
                   this.settleSyncDispatchRecord(record, rawReply, childSid)
                   const childUntrusted = targetSeat.preset === 'cabinet-external'
                     || this.ctx.cabinetHost.taint.effective(childSid).untrustedInput
@@ -2792,12 +3170,26 @@ export class CabinetRosterService extends Service {
               )
             })
           } catch (err) {
-            this.subagentActivationDispatchIds.delete(dispatchId)
-            if (this.activeDispatchBySession.get(childSid) === dispatchId) {
-              this.activeDispatchBySession.delete(childSid)
-            }
+            this.cleanupDispatchTracking(dispatchId, childSid)
             this.dispatches.delete(dispatchId)
             this.persistDispatches()
+            // BUG-273: roll back tentative subagent binding & specialistChildren entry when spawn fails.
+            host.unbindSubagentSeat(childSid)
+            if (matter !== undefined) {
+              const latestMatter = host.getMatterById(matter.matterId)
+              if (latestMatter?.specialistChildren?.[to] === childSid) {
+                const { specialistChildren: oldChildren, ...matterRest } = latestMatter
+                const { [to]: _removed, ...restChildren } = oldChildren
+                const nextChildren = prevBoundChild !== undefined
+                  ? { ...restChildren, [to]: prevBoundChild }
+                  : restChildren
+                host.commitMatter({
+                  ...matterRest,
+                  updatedAt: nowIso(),
+                  ...(Object.keys(nextChildren).length > 0 ? { specialistChildren: nextChildren } : {}),
+                })
+              }
+            }
             return {
               status: 'error',
               to,
@@ -2910,6 +3302,7 @@ export class CabinetRosterService extends Service {
             toSessionId: targetSid,
             mode: 'async',
           }, { logger: this.dispatchLog })
+          if (!isFifoQueued) this.activeTurnSource.set(targetSid, 'cabinet-consult')
           targetAgent.followup(msg)
           return {
             status: 'dispatched',
@@ -2921,10 +3314,68 @@ export class CabinetRosterService extends Service {
           }
         }
 
-        // Explicit `wait: true` blocking fallback with anti-deadlock listener on `session/event`
-        return this.waitForSessionTurn(targetSid, dispatchId, targetSeat, taskTitle, sid, exec.signal, () => {
+        // BUG-272: register root-session wait:true in dispatches/activeDispatchBySession without
+        // clobbering any FIFO dispatch ahead of it (BUG-208).
+        const syncFifoQueued = this.activeDispatchBySession.has(targetSid) || targetAgent.status === 'running'
+        const rootNow = nowIso()
+        const rootRecord: DispatchRecord = {
+          dispatchId,
+          fromSeatId: seat.id,
+          fromSessionId: sid,
+          toSeatId: to,
+          toDisplayName: targetSeat.displayName,
+          toSessionId: targetSid,
+          toPreset: targetSeat.preset,
+          ...(matter !== undefined ? { matterId: matter.matterId } : {}),
+          executionMode: 'root-session',
+          title: taskTitle,
+          status: syncFifoQueued ? 'queued' : 'running',
+          queuedAt: rootNow,
+          ...(syncFifoQueued ? {} : { startedAt: rootNow }),
+          taintProvenance: targetSeat.preset === 'cabinet-external' ? 'web-tainted' : 'local-trusted',
+          steps: [
+            { label: '幕僚长派发任务', status: 'done', at: rootNow },
+            { label: syncFifoQueued ? `进入 ${targetSeat.displayName} 队列` : `${targetSeat.displayName} 执行中`, status: 'running', at: rootNow },
+          ],
+        }
+        this.dispatches.set(dispatchId, rootRecord)
+        if (!syncFifoQueued) {
+          this.activeDispatchBySession.set(targetSid, dispatchId)
+        }
+        this.persistDispatches()
+        this.syncMatterFromDispatch(rootRecord)
+
+        const syncOutcome = await this.waitForSessionTurn(targetSid, dispatchId, targetSeat, taskTitle, sid, exec.signal, () => {
+          if (!syncFifoQueued && !this.activeDispatchBySession.has(targetSid)) {
+            this.activeDispatchBySession.set(targetSid, dispatchId)
+          }
+          if (!syncFifoQueued) this.activeTurnSource.set(targetSid, 'cabinet-consult')
           targetAgent.followup(msg)
         })
+        if (syncOutcome.status === 'completed') {
+          this.cleanupDispatchTracking(dispatchId, targetSid)
+          this.settleSyncDispatchRecord(rootRecord, syncOutcome.reply ?? '', targetSid)
+        } else if (syncOutcome.status === 'awaiting_principal_in_advisor_session') {
+          this.asyncDispatchIds.add(dispatchId)
+          if (syncOutcome.reason?.startsWith('approval_asked:')) {
+            this.handleAsyncWaitingApproval(targetSid, syncOutcome.reason)
+          } else if (syncOutcome.reason === 'ask_user_question') {
+            const waitingRec: DispatchRecord = {
+              ...rootRecord,
+              status: 'waiting_approval',
+              reason: syncOutcome.reason,
+              steps: appendDispatchStep(rootRecord, '等待人工审批确认', 'warn', nowIso()),
+            }
+            this.dispatches.set(dispatchId, waitingRec)
+            this.persistDispatches()
+            this.syncMatterFromDispatch(waitingRec)
+          }
+        } else if (syncOutcome.status === 'error') {
+          this.cleanupDispatchTracking(dispatchId, targetSid)
+          this.dispatches.set(dispatchId, { ...rootRecord, status: 'error', reason: syncOutcome.reason ?? 'error', finishedAt: nowIso() })
+          this.persistDispatches()
+        }
+        return syncOutcome
       },
     }))
     this.dispatchDisposers.set(sid, dispose)
@@ -2975,6 +3426,27 @@ export class CabinetRosterService extends Service {
       let settled = false
       let latestReply = ''
       let sawTurnStart = false
+      let finishRef: ((outcome: {
+        status: string
+        to: string
+        dispatchId: string
+        title?: string
+        sessionId?: string
+        reply?: string
+        reason?: string
+        guidance?: string
+      }) => void) | undefined
+      const onDisposeCleanup = (): void => {
+        finishRef?.({
+          status: 'error',
+          to: targetSeat.id,
+          dispatchId,
+          title: taskTitle,
+          sessionId: targetSid,
+          reason: 'service_disposed',
+        })
+      }
+      this.activeWaitCleanups.add(onDisposeCleanup)
 
       const finish = (outcome: {
         status: string
@@ -2991,8 +3463,10 @@ export class CabinetRosterService extends Service {
         clearTimeout(timer)
         offEvent()
         signal.removeEventListener('abort', onAbort)
+        this.activeWaitCleanups.delete(onDisposeCleanup)
         resolveOutcome(outcome)
       }
+      finishRef = finish
 
       const onAbort = (): void => {
         finish({
@@ -3017,6 +3491,7 @@ export class CabinetRosterService extends Service {
           guidance: EXTERNAL_SEND_UNKNOWN_GUIDANCE,
         })
       }, DEFAULT_WAIT_TIMEOUT_MS)
+      if (typeof timer.unref === 'function') timer.unref()
 
       const hasOtherOpenDispatch = (): boolean => {
         const active = this.activeDispatchBySession.get(targetSid)
@@ -3045,6 +3520,7 @@ export class CabinetRosterService extends Service {
         // approval/asked or ask_user_question when `!hasOtherOpenDispatch()`.
         if (hasOtherOpenDispatch()) return
         if (event.type === 'approval/asked') {
+          if (isSubagentChild) return
           finish({
             status: 'awaiting_principal_in_advisor_session',
             to: targetSeat.id,

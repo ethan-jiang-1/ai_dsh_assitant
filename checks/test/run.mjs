@@ -108,10 +108,11 @@ function resolveTargets(allFiles, byLane, selectedLanes, filters) {
 
 /**
  * Verify a Vitest JSON report against expected target files to defeat zero-test silent passes.
+ * Per-file lane allowSkip (e.g. `live` without a key) never leaks to `checks` / `spec` / `e2e`.
  * @param {any} report
  * @param {readonly string[]} targets
  * @param {string} [workspaceRoot]
- * @param {{ allowSkipOnly?: boolean }} [options]
+ * @param {{ allowSkipOnly?: boolean, skipAllowedFiles?: ReadonlySet<string> }} [options]
  */
 export function evaluateVitestReport(report, targets, workspaceRoot = ROOT, options = {}) {
   /** @type {string[]} */
@@ -138,24 +139,24 @@ export function evaluateVitestReport(report, targets, workspaceRoot = ROOT, opti
   const todo = typeof report.numTodoTests === 'number' ? report.numTodoTests : 0;
   const executed = passed + failed;
 
-  // A self-skipping lane (`live`) has nothing to execute without a key; that is a visible skip, not a
-  // pass. Every other lane keeps the strict `executed > 0` floor.
-  const skippedOnlyAllowed = options.allowSkipOnly === true && skipped > 0 && failed === 0;
-  if (executed <= 0 && !skippedOnlyAllowed) {
-    problems.push(`0 test cases executed (total=${String(report.numTotalTests ?? 0)}, skipped=${skipped}, todo=${todo}) — empty test run cannot pass`);
-  }
-  if (options.allowSkipOnly !== true && (skipped > 0 || todo > 0)) {
-    problems.push(`skipped/todo tests are forbidden without --allow-skip-only (skipped=${skipped}, todo=${todo})`);
-  }
+  const allowGlobalSkip = options.allowSkipOnly === true;
+  const skipAllowedFiles = options.skipAllowedFiles instanceof Set ? options.skipAllowedFiles : new Set();
+  const isFileSkipAllowed = (rel) => allowGlobalSkip || skipAllowedFiles.has(rel);
 
   const results = Array.isArray(report.testResults) ? report.testResults : [];
   /** @type {Map<string, any>} */
   const byRel = new Map();
+  let disallowedSkipped = 0;
+  let disallowedTodo = 0;
+  /** @type {string[]} */
+  const disallowedSkipFiles = [];
   for (const suite of results) {
     const rawName = typeof suite?.name === 'string' ? suite.name : '';
     const rel = rawName ? path.relative(workspaceRoot, rawName).split(path.sep).join('/') : '';
     if (rel) byRel.set(rel, suite);
     const assertions = Array.isArray(suite?.assertionResults) ? suite.assertionResults : [];
+    const suiteSkipAllowed = rel !== '' && isFileSkipAllowed(rel);
+    let suiteHasDisallowedSkip = false;
     for (const item of assertions) {
       if (item?.status === 'failed') {
         failedTests.push({
@@ -163,7 +164,28 @@ export function evaluateVitestReport(report, targets, workspaceRoot = ROOT, opti
           fullName: String(item.fullName ?? item.title ?? '(unnamed test)'),
           messages: Array.isArray(item.failureMessages) ? item.failureMessages.map(String) : [],
         });
+      } else if (!suiteSkipAllowed && (item?.status === 'pending' || item?.status === 'skipped')) {
+        disallowedSkipped += 1;
+        suiteHasDisallowedSkip = true;
+      } else if (!suiteSkipAllowed && item?.status === 'todo') {
+        disallowedTodo += 1;
+        suiteHasDisallowedSkip = true;
       }
+    }
+    if (suiteHasDisallowedSkip && rel !== '') disallowedSkipFiles.push(rel);
+  }
+
+  const allTargetsSkipAllowed = targets.length > 0 && targets.every(isFileSkipAllowed);
+  const skippedOnlyAllowed = (allowGlobalSkip || allTargetsSkipAllowed) && skipped > 0 && failed === 0;
+  if (executed <= 0 && !skippedOnlyAllowed) {
+    problems.push(`0 test cases executed (total=${String(report.numTotalTests ?? 0)}, skipped=${skipped}, todo=${todo}) — empty test run cannot pass`);
+  }
+  if (!allowGlobalSkip && (disallowedSkipped > 0 || disallowedTodo > 0 || (skipAllowedFiles.size === 0 && (skipped > 0 || todo > 0)))) {
+    const reportedSkipped = disallowedSkipped > 0 ? disallowedSkipped : skipped;
+    const reportedTodo = disallowedTodo > 0 ? disallowedTodo : todo;
+    problems.push(`skipped/todo tests are forbidden without --allow-skip-only (skipped=${reportedSkipped}, todo=${reportedTodo})`);
+    for (const file of disallowedSkipFiles) {
+      problems.push(`${file}: skipped/todo tests are forbidden without --allow-skip-only`);
     }
   }
 
@@ -171,7 +193,9 @@ export function evaluateVitestReport(report, targets, workspaceRoot = ROOT, opti
     const suite = byRel.get(rel);
     const assertions = Array.isArray(suite?.assertionResults) ? suite.assertionResults : [];
     const fileExecuted = assertions.filter((a) => a?.status === 'passed' || a?.status === 'failed').length;
-    if (fileExecuted <= 0 && !skippedOnlyAllowed) {
+    const fileSkipped = assertions.filter((a) => a?.status === 'pending' || a?.status === 'skipped').length;
+    const fileAllowsSkip = isFileSkipAllowed(rel);
+    if (fileExecuted <= 0 && !(fileAllowsSkip && fileSkipped > 0 && failed === 0)) {
       problems.push(`${rel}: 0 test cases executed in suite`);
     }
   }
@@ -376,8 +400,14 @@ function main() {
     }
   }
 
+  const skipAllowedFiles = new Set(
+    selected
+      .filter((id) => LANES.find((lane) => lane.id === id)?.allowSkip === true)
+      .flatMap((id) => byLane.get(id) ?? []),
+  );
   const reportEval = evaluateVitestReport(report, targets, workspaceRoot, {
-    allowSkipOnly: options.allowSkipOnly === true || skipAllowed,
+    allowSkipOnly: options.allowSkipOnly === true,
+    skipAllowedFiles,
   });
   const wall = (Date.now() - started) / 1000;
   const laneCounts = selected

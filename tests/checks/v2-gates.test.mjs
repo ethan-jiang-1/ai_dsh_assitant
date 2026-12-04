@@ -350,10 +350,12 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
 
 describe('V2 Group C–D gates (9–16): safety, self-containment & docs', () => {
   it('gates 9, 10, 11, 12, 13, 14, 15, and 16 all catch their target regressions', () => {
-    // Gates 9 & 10
+    // Gates 9 & 10 (+ BUG-311: shell globs `/*` & JS regex quotes `/[^']/` must not blind comment stripping)
     expect(dshHomeInheritanceProblems([{ path: 'tools/x.mjs', text: 'const h = process.env.DSH_HOME || homedir()' }])).toHaveLength(1)
     expect(scratchPathProblems([{ path: 'tools/x.mjs', text: 'const d = tmpdir()' }])).toHaveLength(1)
     expect(scratchPathProblems([{ path: 'tools/x.mjs', text: "const d = join(repoRoot, 'runtime', 'tmp', 'rogue')" }])).toHaveLength(1)
+    expect(scratchPathProblems([{ path: 'tools/dev/leak.sh', text: 'ls /* >/dev/null\ncp a /tmp/leak\n' }])).toHaveLength(1)
+    expect(scratchPathProblems([{ path: 'tools/dev/regex.ts', text: "const r = /[^']/;\nconst s = tmpdir();\n" }])).toHaveLength(1)
 
     // Gate 11: commit safety, residue, oversized blob, machine-local paths
     expect(commitSafetyProblems({
@@ -369,23 +371,29 @@ describe('V2 Group C–D gates (9–16): safety, self-containment & docs', () =>
     })).toHaveLength(2)
     expect(machineLocalPathProblems([{ path: 'docs/a.md', text: `Path: ${'/Users'}/alice/secret/file` }])).toHaveLength(1)
 
-    // Gate 12: leftover cabinet-core + erased const enum import in built Node JS
+    // Gate 12: leftover cabinet-core + dynamic/require escape + re-export + erased const enum import (BUG-315)
     expect(selfContainmentProblems({
       repoRoot: '/repo',
       packageDir: '/repo/packages/dsh-smart-assistant',
-      files: [],
+      files: [
+        { path: '/repo/packages/dsh-smart-assistant/src/dyn.ts', text: "await import('../../../tools/dev/tmp.mjs')\nrequire('../../../tools/a.mjs')\nimport '../../../outside.mjs'\n" },
+      ],
       libFiles: [{ path: '/repo/packages/dsh-smart-assistant/lib/index.d.ts', text: "export * from 'cabinet-core'\n" }],
-    })).toHaveLength(1)
+    })).toHaveLength(4)
     expect(builtEsmExportProblems({
       libFiles: [],
       resolvePackageExports: () => [],
     }).some(p => p.includes('built Node JS artifacts are missing'))).toBe(true)
     const esmProblems = builtEsmExportProblems({
-      libFiles: [{ path: 'packages/dsh-smart-assistant/lib/index.js', text: 'import { FiberState, Service } from "@deepseek-ai/cordis";\n' }],
+      libFiles: [{
+        path: 'packages/dsh-smart-assistant/lib/index.js',
+        text: 'import { FiberState, Service } from "@deepseek-ai/cordis";\nexport { MissingReexport } from "@deepseek-ai/cordis";\n',
+      }],
       resolvePackageExports: () => ['Service', 'Context'],
     })
-    expect(esmProblems).toHaveLength(1)
+    expect(esmProblems).toHaveLength(2)
     expect(esmProblems[0]).toContain('FiberState')
+    expect(esmProblems[1]).toContain('MissingReexport')
 
     const root = mkdtempSync(join(tmpdir(), 'v2-gates-'))
     dirs.push(root)

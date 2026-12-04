@@ -90,7 +90,7 @@ export function readRegistry(repoRoot, profile = 'dev', home = devHome(repoRoot)
  * Alive AND ours: a recycled pid must never be handed over as the dev instance, so the command
  * line has to look like the dsh CLI (BUG-156).
  */
-function pidAlive(pid) {
+export function pidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false
   try {
     process.kill(pid, 0)
@@ -184,8 +184,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     stop(rest[0], rest[1] ?? 'dev')
   } else if (command === '--print-pid') {
     const entry = readRegistry(rest[0], rest[1] ?? 'dev')
-    if (!entry) process.exit(1)
+    if (!entry || !pidAlive(entry.pid)) process.exit(1)
     console.log(String(entry.pid))
+  } else if (command === '--verify-pid') {
+    const pid = Number(rest[0])
+    if (!pidAlive(pid)) process.exit(1)
   } else if (command === '--clear') {
     clear(rest[0], rest[1] ?? 'dev')
   } else {

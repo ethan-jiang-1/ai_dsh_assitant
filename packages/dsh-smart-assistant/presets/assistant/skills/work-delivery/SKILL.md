@@ -57,8 +57,8 @@ the conversation is not delivered.
 
 ## Keep the notebook out of the shelf
 
-- Your cabinet files (`USER.md`, `shared/MEMORY.md`, `commitments.md`, `advisors/<seatId>/`) are
-  your notebook. Do not put deliverables there.
+- Your cabinet notebook (`USER.md`, `shared/MEMORY.md`, `shared/commitments.md`, `advisors/<seatId>/`) is
+  separate from the workspace shelf. Do not put deliverables there.
 - Standing memory holds what stays true across weeks; the deliverable folder holds the artifact the
   principal takes away. Do not duplicate one into the other.
 - Do not copy raw session logs into the folder and do not make the README depend on a session id.

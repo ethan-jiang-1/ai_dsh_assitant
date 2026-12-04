@@ -5,7 +5,7 @@
  */
 
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { open, rename, rm } from 'node:fs/promises'
+import { open, mkdir, rename, rm } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 function temporaryPathFor(path: string): string {
@@ -18,6 +18,7 @@ function temporaryPathFor(path: string): string {
  * Defaults to mode 0600 so owner-only state stays private across rewrites.
  */
 export async function atomicWriteFile(path: string, content: string, mode = 0o600): Promise<void> {
+  await mkdir(dirname(path), { recursive: true })
   const temporary = temporaryPathFor(path)
   try {
     const handle = await open(temporary, 'w', mode)

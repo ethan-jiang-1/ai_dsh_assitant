@@ -271,7 +271,7 @@ const clickExactTestId = testId => `(() => {
   return { ok: true, testId: ${JSON.stringify(testId)} }
 })()`
 
-const NAV = '[class*="panelRow"], [data-testid="dsha-footer-utils"] button'
+const NAV = '[class*="panelRow"], [data-testid="dsha-footer-utils"] button, [data-testid="dsha-home-anchor"]'
 const TAB = '[role="tab"], button'
 
 /* ---------- optional self-hosted dirty-seed lifecycle ---------- */
@@ -602,8 +602,8 @@ try {
     })()`)
     const commitmentsAfterUndo = readFileSync(seeded.commitmentsPath, 'utf8')
     const undoRevertedOnDisk = undoClick?.found === true
-      ? commitmentsAfterUndo.includes(DIRTY_SEED_IDS.overdueCommitOriginal) && !commitmentsAfterUndo.includes(DIRTY_SEED_IDS.overdueCommitRestated)
-      : true
+      && commitmentsAfterUndo.includes(DIRTY_SEED_IDS.overdueCommitOriginal)
+      && !commitmentsAfterUndo.includes(DIRTY_SEED_IDS.overdueCommitRestated)
     record(memoryPanel, {
       name: 'overdue-restate-and-undo-disk-roundtrip',
       ok: restateRes?.ok === true && restatedOnDisk && undoRevertedOnDisk,
@@ -688,10 +688,14 @@ try {
   }
   closeStep(seat)
 
-  // Matter view: reachable only when the home has at least one active matter.
-  const matter = await newStep('专事 · 进展与成果与交接轨', { optional: true })
-  const backPrimary = await clickAndWait(clickText(String(primaryNavName || '私人主理人'), NAV, false))
-  if (backPrimary?.ok !== true) await clickAndWait(clickText('私人助理', NAV, false))
+  // Matter view: reachable when the home has at least one active matter.
+  const backPrimary = await clickAndWait(clickExactTestId('dsha-home-anchor'))
+  if (backPrimary?.ok !== true) {
+    const byName = await clickAndWait(clickText(String(primaryNavName || '私人主理人'), NAV, false))
+    if (byName?.ok !== true) await clickAndWait(clickText('私人助理', NAV, false))
+  }
+  const hasBoardMatter = await browser.evaluate(`document.querySelector('[data-testid^="dsha-board-open-"]') !== null`) === true
+  const matter = await newStep('专事 · 进展与成果与交接轨', { optional: !hasBoardMatter })
   await clickAndWait(clickText('进展与成果', TAB, true))
   const openedMatter = dirtySeed
     ? { ok: false, note: 'dirty-seed verifies board & deliverable directly on active Lobby session' }
@@ -708,13 +712,20 @@ try {
     await check(matter, 'composer-clearance', composerClearanceProbe('[data-testid^="dsha-view-"]'))
     await checkNoHtmlCommentLeak(matter)
     await shot(matter, 'matter-progress')
+  } else if (!dirtySeed && hasBoardMatter) {
+    record(matter, { name: 'matter-board-open', ok: false, openedMatter })
   }
   closeStep(matter)
 
-  const reader = await newStep('右栏 · 溯源阅读器', { optional: !dirtySeed })
+  const hasVisibleDeliverable = dirtySeed
+    || await browser.evaluate(`document.querySelector('[data-testid^="dsha-view-deliv-"], [data-testid^="dsha-board-deliv-"]') !== null`) === true
+  const reader = await newStep('右栏 · 溯源阅读器', { optional: !hasVisibleDeliverable })
   let openedReader = dirtySeed
     ? await clickAndWait(clickExactTestId(`dsha-board-deliv-${DIRTY_SEED_IDS.matterId}-${DIRTY_SEED_IDS.deliverableDir}`))
     : await clickAndWait(clickTestIdPrefix('dsha-view-deliv-'))
+  if (!dirtySeed && (openedReader === null || typeof openedReader !== 'object' || openedReader.ok !== true)) {
+    openedReader = await clickAndWait(clickTestIdPrefix('dsha-board-deliv-'))
+  }
   if (dirtySeed && (openedReader === null || typeof openedReader !== 'object' || openedReader.ok !== true)) {
     await clickAndWait(clickText('记忆与成果', NAV, false))
     openedReader = await clickAndWait(clickExactTestId(`dsha-memhub-deliv-${DIRTY_SEED_IDS.deliverableDir}`))
@@ -743,7 +754,7 @@ try {
       record(reader, { name: 'reader-markdown-fidelity', ...fidelity })
     }
     await shot(reader, 'right-reader')
-  } else if (dirtySeed) {
+  } else if (hasVisibleDeliverable) {
     record(reader, { name: 'seeded-deliverable-opened-in-reader', ok: false, openedReader })
   }
   closeStep(reader)

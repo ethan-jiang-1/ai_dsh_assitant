@@ -11,7 +11,7 @@ export function SourceLinkedReader(props: { readonly reader: V4SourceLinkedReade
   const [pane, setPane] = useState<'summary' | 'evidence'>('summary')
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const hasEvidence = reader.verificationRows.length > 0 || reader.scriptLines.length > 0 || reader.sourceLines.length > 0
-  useEffect(() => { setPane('summary'); if (bodyRef.current) bodyRef.current.scrollTop = 0 }, [reader.title])
+  useEffect(() => { setPane('summary'); if (bodyRef.current) bodyRef.current.scrollTop = 0 }, [reader.dir, reader.title])
 
   const onKeyDown = (e: { key: string; defaultPrevented: boolean; target: EventTarget | null }): void => {
     if (e.key !== 'Escape' || e.defaultPrevented || reader.onClose === undefined) return

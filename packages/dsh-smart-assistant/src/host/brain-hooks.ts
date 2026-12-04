@@ -69,9 +69,17 @@ declare module '@deepseek-ai/dsh-llm' {
   }
 }
 
+export interface ConsolidationRunResult {
+  readonly validJson: boolean
+  readonly degraded: boolean
+  readonly appliedCount: number
+  readonly conflictCount: number
+  readonly pendingDraftsCount: number
+}
+
 export interface BrainHooksHandle {
   /** Explicitly consolidate a session's recent transcript before 6-step rotation archives it. */
-  consolidateSessionNow: (agent: Agent, seat?: SeatSpec, timeoutMs?: number) => Promise<void>
+  consolidateSessionNow: (agent: Agent, seat?: SeatSpec, timeoutMs?: number) => Promise<ConsolidationRunResult>
   /** Reconcile `remember_preference` tool and pre-step delta hook across live root agents. */
   syncBrainTools?: () => void
 }
@@ -138,7 +146,8 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
       const decision = await next()
       if (decision.kind !== 'enter') return decision
       const extra: ReturnType<typeof createUserMessage>[] = []
-      const delta = host.consumeMemoryDeltaForSession(sid)
+      const seat = host.resolveEffectiveSeat(agent)
+      const delta = host.consumeMemoryDeltaForSession(sid, seat.id)
       if (delta !== undefined) {
         recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
           op: 'delta_inject',
@@ -392,6 +401,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
 
   syncBrainTools()
   ctx.on('agent/created', ({ agent }) => {
+    if (!isActive()) return
     bindPreStepDelta(agent)
     bindRememberTool(agent)
   })
@@ -424,21 +434,29 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
     },
   }), 'cabinet-host.systemPromptSection')
 
+  const EMPTY_CONSOLIDATION: ConsolidationRunResult = {
+    validJson: false,
+    degraded: true,
+    appliedCount: 0,
+    conflictCount: 0,
+    pendingDraftsCount: 0,
+  }
+
   // 2. Active-state-only tool-less memory consolidation (P2-1 + B6 + B7 + B10)
-  const consolidateSessionNow = async (agent: Agent, explicitSeat?: SeatSpec, timeoutMs = 30_000): Promise<void> => {
+  const consolidateSessionNow = async (agent: Agent, explicitSeat?: SeatSpec, timeoutMs = 30_000): Promise<ConsolidationRunResult> => {
     // Hard gate: never initiate new LLM calls if fiber is unloading or disposed!
-    if (!isActive()) return
-    if (agent.session?.header?.origin === 'subagent') return
+    if (!isActive()) return EMPTY_CONSOLIDATION
+    if (agent.session?.header?.origin === 'subagent') return EMPTY_CONSOLIDATION
 
     const llm = ctx.get('llm')
     const provider = agent.options?.provider
     const model = agent.options?.model
-    if (llm === undefined || provider === undefined || model === undefined) return
+    if (llm === undefined || provider === undefined || model === undefined) return EMPTY_CONSOLIDATION
 
     const sid = String(agent.id)
-    if (explicitSeat === undefined && host.classifySessionRole(agent) === 'ephemeral') return
+    if (explicitSeat === undefined && host.classifySessionRole(agent) === 'ephemeral') return EMPTY_CONSOLIDATION
     const transcript = extractTranscriptExcerpt(agent)
-    if (transcript.trim() === '') return
+    if (transcript.trim() === '') return EMPTY_CONSOLIDATION
 
     const seat = explicitSeat ?? host.resolveEffectiveSeat(agent)
     const memoryRel = `advisors/${seat.id}/MEMORY.md`
@@ -479,27 +497,37 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
       log.warn(
         `background memory consolidation failed (seat=${seat.id}, session=${sid}): ${err instanceof Error ? err.message : String(err)}`,
       )
-      return
+      return EMPTY_CONSOLIDATION
     } finally {
       clearTimeout(timer)
     }
 
-    if (rawOutput.trim() === '') return
+    if (rawOutput.trim() === '') return EMPTY_CONSOLIDATION
 
-    const applied = parseAndApplyConsolidation({
-      rawOutput,
-      currentMemory,
-      untrustedInput: taint.untrustedInput,
-      targetFile: memoryRel,
-      sessionId: sid,
-    })
+    let applied: ReturnType<typeof parseAndApplyConsolidation> = {
+      nextMemory: currentMemory,
+      appliedCount: 0,
+      skippedCount: 0,
+      validJson: false,
+      degraded: true,
+      newConflicts: [],
+      pendingDrafts: [],
+    }
 
-    // Persist local disk changes inside tracked write promise (so shutdown drains safely)
-    const persistWork = (async () => {
-      if (applied.appliedCount > 0 && applied.nextMemory !== currentMemory) {
+    // Re-read and merge inside shared brain write lock to close TOCTOU overwrite race (BUG-258).
+    const persistWork = host.withBrainWriteLock('brain:all', async () => {
+      const freshMemory = readSafeUtf8(memoryPath)
+      applied = parseAndApplyConsolidation({
+        rawOutput,
+        currentMemory: freshMemory,
+        untrustedInput: taint.untrustedInput,
+        targetFile: memoryRel,
+        sessionId: sid,
+      })
+      if (applied.appliedCount > 0 && applied.nextMemory !== freshMemory) {
         mkdirSync(dirname(memoryPath), { recursive: true })
         await atomicWriteFile(memoryPath, applied.nextMemory)
-        host.recordMemoryChange(`${memoryRel}: consolidated ${applied.appliedCount} item(s)`)
+        host.recordMemoryChange(`${memoryRel}: consolidated ${applied.appliedCount} item(s)`, { seatId: seat.id })
       }
       if (applied.newConflicts.length > 0) {
         const loaded = loadConflicts(host.dataDir)
@@ -559,9 +587,16 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           count: applied.appliedCount + applied.newConflicts.length,
         }, { logger: log })
       }
-    })()
+    })
     host.trackDiskWrite(persistWork)
     await persistWork
+    return {
+      validJson: applied.validJson,
+      degraded: applied.degraded,
+      appliedCount: applied.appliedCount,
+      conflictCount: applied.newConflicts.length,
+      pendingDraftsCount: applied.pendingDrafts.length,
+    }
   }
 
   // Trigger #2: idle debounce timer after a turn settles (ONLY while plugin fiber is active)

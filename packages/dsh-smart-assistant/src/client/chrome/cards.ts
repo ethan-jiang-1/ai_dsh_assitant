@@ -1,5 +1,5 @@
 /** Shared DSH-native UI helpers: memory bullet editing, DiffBlock conflicts, PresentedFileCard deliverables, and panel registration. */
-import type { MatterPendingItem, MatterRecord, MemoryConflict, MemoryProposalRecord } from 'cabinet-core'
+import type { DispatchRecord, MatterPendingItem, MatterRecord, MemoryConflict, MemoryProposalRecord, RoutineSpec } from 'cabinet-core'
 import type { CabinetClientStore, CabinetDeliverableSummary, CabinetStateSnapshot } from '../api'
 import { findPrimarySeat, isMatterUnread } from '../api'
 import type { ClientContext } from './contracts'
@@ -28,14 +28,10 @@ export function matterStatusInfo(status: string, lang: 'zh' | 'en'): { readonly 
   return { cls: row[0], txt: tr(row[1], row[2], lang) }
 }
 
-/**
- * Single derived view of a matter (BUG-111): every surface — sidebar hover, matter Hero, Lobby
- * card, and the Active Matters board — renders this instead of re-deriving status words and counts.
- */
+/** Derived matter view (BUG-111): single source of truth across sidebar, Hero, Lobby, and board. */
 export interface MatterView {
   readonly status: MatterRecord['status']; readonly label: string; readonly cls: string; readonly awaiting: boolean
   readonly pendingItems: readonly MatterPendingItem[]; readonly pendingCount: number; readonly deliverableDirs: readonly string[]
-  /** `none` when nothing landed, `draft` when the files still await a verdict, `final` once confirmed. */
   readonly delivery: 'none' | 'draft' | 'final'; readonly unread: boolean
 }
 
@@ -43,7 +39,7 @@ export function matterView(matter: Pick<MatterRecord, 'status' | 'pendingQuestio
   const pendingItems = matter.pendingItems ?? [], base = matterStatusInfo(matter.status, lang)
   const awaiting = matter.status === 'waiting_approval' || matter.status === 'pending_confirm' || matter.pendingQuestion === true || pendingItems.length > 0
   const delivery: MatterView['delivery'] = matter.deliverableDirs.length === 0 ? 'none' : (matter.status === 'delivered' && matter.deliverableState !== 'draft' && matter.deliverableState !== 'review' ? 'final' : 'draft')
-  const label = pendingItems.length > 0 && (matter.status === 'delivered' || matter.status === 'turned')
+  const label = pendingItems.length > 0 && (matter.status === 'delivered' || matter.status === 'turned' || matter.status === 'active')
     ? tr(`待你拍板 ${String(pendingItems.length)} 项`, `${String(pendingItems.length)} awaiting you`, lang)
     : matter.pendingQuestion === true && base.cls !== 'warn' ? tr('待你回答', 'Awaiting answer', lang) : base.txt
   const cls = (pendingItems.length > 0 || matter.pendingQuestion === true) && base.cls !== 'warn' ? 'warn' : base.cls
@@ -107,15 +103,8 @@ export function lobbyAwaitingTotals(matters: readonly MatterRecord[] | undefined
   return { matters: matterCount, items: itemCount }
 }
 
-/**
- * Inline pending-decision list a Lobby surface renders and resolves in place (BUG-110).
- * Each row takes a free-text answer or accepts the recommended default; the header resolves all.
- */
-export function renderMatterPendingBlock(opts: {
-  readonly store: CabinetClientStore; readonly matter: Pick<MatterRecord, 'matterId' | 'pendingItems'>; readonly lang: 'zh' | 'en'; readonly busy?: boolean
-  readonly answers: Readonly<Record<string, string>>; readonly setAnswers: (fn: (prev: Readonly<Record<string, string>>) => Readonly<Record<string, string>>) => void
-  readonly testIdPrefix: string; readonly run: (work: Promise<unknown>) => void
-}): ReturnType<typeof ce> | null {
+/** Inline pending-decision list resolved in-place from the Lobby (BUG-110). */
+export function renderMatterPendingBlock(opts: { readonly store: CabinetClientStore; readonly matter: Pick<MatterRecord, 'matterId' | 'pendingItems'>; readonly lang: 'zh' | 'en'; readonly busy?: boolean; readonly answers: Readonly<Record<string, string>>; readonly setAnswers: (fn: (prev: Readonly<Record<string, string>>) => Readonly<Record<string, string>>) => void; readonly testIdPrefix: string; readonly run: (work: Promise<unknown>) => void }): ReturnType<typeof ce> | null {
   const { store, matter, lang, busy = false, answers, setAnswers, testIdPrefix, run } = opts
   const items = matter.pendingItems ?? []
   if (items.length === 0) return null
@@ -141,29 +130,49 @@ export function injectSlots(ctx: ClientContext, label: string, install: (slots: 
   const slots = ctx.slots; if (slots === undefined) return
   ctx.effect(() => { const ds = install(slots); return () => { for (const d of ds) if (typeof d === 'function') (d as () => void)() } }, label)
 }
-export function safeOpenSession(ctx: ClientContext, sessionId: string | undefined, lang: 'zh' | 'en' = 'zh'): boolean {
+export const safeOpenSession = (ctx: ClientContext, sessionId: string | undefined, lang: 'zh' | 'en' = 'zh'): boolean => {
   if (sessionId === undefined) return false
-  try { ctx.uiWorkspace?.openSession(sessionId); return true }
-  catch (err: unknown) { showCabinetToast(fmtErr(err, lang), { tone: 'warning' }); return false }
+  try {
+    const ret = ctx.uiWorkspace?.openSession(sessionId) as unknown
+    if (ret && typeof (ret as Promise<unknown>).catch === 'function') void (ret as Promise<unknown>).catch(e => showCabinetToast(fmtErr(e, lang), { tone: 'warning' }))
+    return true
+  } catch (err: unknown) { showCabinetToast(fmtErr(err, lang), { tone: 'warning' }); return false }
+}
+export function openSpecialistTarget(ctx: ClientContext, dispatch: Pick<DispatchRecord, 'executionMode' | 'childSessionId' | 'toSessionId' | 'fromSessionId'>): void {
+  const childId = dispatch.childSessionId ?? dispatch.toSessionId
+  if (dispatch.executionMode === 'subagent' && childId && dispatch.fromSessionId && typeof ctx.sidebarRight?.openResource === 'function') {
+    const query = new URLSearchParams({ parent: dispatch.fromSessionId, mode: 'continuable' })
+    ctx.sidebarRight.openResource(`dsh-resource://subagentchat/session/${encodeURIComponent(childId)}?${query.toString()}`, { kind: 'subagentchat', preferNewPane: false }); return
+  }
+  if (dispatch.toSessionId) safeOpenSession(ctx, dispatch.toSessionId)
+}
+const EN_WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+export function fmtRoutineTrigger(r: RoutineSpec, lang: 'zh' | 'en'): string {
+  if (lang === 'zh') return r.triggerLabel
+  if (r.trigger === 'desk-inbox') return 'New inbox file'
+  if (r.trigger === 'manual') return 'Manual run'
+  const s = r.schedule; if (!s) return 'Scheduled'
+  if (s.kind === 'daily') return `Daily ${(s.time ?? '').slice(0, 5)}`
+  if (s.kind === 'weekly') return `${(s.weekdays ?? []).map(n => EN_WD[n - 1] ?? String(n)).join('/')} ${(s.time ?? '').slice(0, 5)}`
+  return `Cron ${s.expression ?? ''}`
+}
+export function fmtRoutineReason(r: RoutineSpec, state: CabinetStateSnapshot, lang: 'zh' | 'en'): string {
+  const trk = r.lastTrigger; if (lang === 'zh') return trk?.reason ?? r.lastSummary ?? ''
+  const seatName = state.manifest.seats.find(s => s.id === r.seatId)?.displayName ?? 'Personal Assistant'
+  const base = !trk ? '' : trk.kind === 'schedule' ? `Schedule (${fmtRoutineTrigger(r, 'en')})` : trk.kind === 'desk-inbox' ? `Inbox: ${(trk.files ?? ['new file']).slice(0, 3).join(', ')}` : `Manual run (${fmtRoutineTrigger(r, 'en')})`
+  const st = r.lastStatus === 'running' ? 'running' : r.lastStatus === 'error' ? 'failed' : r.lastStatus === 'ok' ? 'done' : undefined
+  return base ? (st ? `${base} · ${seatName} (${st})` : base) : (st ? `${seatName} (${st})` : '')
 }
 export const openSessionAndClose = (ctx: ClientContext, sessionId?: string): void => {
   if (safeOpenSession(ctx, sessionId)) ctx.layout?.selectPanel(null)
 }
-export async function archiveMatterWithToast(
-  ctx: ClientContext,
-  store: CabinetClientStore,
-  matter: Pick<MatterRecord, 'matterId' | 'sessionId' | 'title'>,
-  lang: 'zh' | 'en',
-  returnToPrimary = false,
-): Promise<boolean> {
-  try {
-    await store.closeMatter(matter.matterId)
+export const archiveMatterWithToast = (ctx: ClientContext, store: CabinetClientStore, matter: Pick<MatterRecord, 'matterId' | 'sessionId' | 'title'>, lang: 'zh' | 'en', returnToPrimary = false): Promise<boolean> =>
+  store.closeMatter(matter.matterId).then(async () => {
     if (typeof ctx.uiWorkspace?.archiveSession === 'function') await ctx.uiWorkspace.archiveSession(matter.sessionId, { stopActivity: true })
     showCabinetToast(tr(`已办完归档「${matter.title}」`, `Archived "${matter.title}"`, lang), { tone: 'success' })
     if (returnToPrimary) safeOpenSession(ctx, findPrimarySeat(store.getSnapshot())?.currentSessionId, lang)
     return true
-  } catch (e: unknown) { showCabinetToast(fmtErr(e, lang), { tone: 'warning' }); return false }
-}
+  }).catch((e: unknown) => { showCabinetToast(fmtErr(e, lang), { tone: 'warning' }); return false })
 export function registerNavPanel(ctx: ClientContext, id: string, body: unknown, effectLabel: string): void {
   injectSlots(ctx, effectLabel, slots => [slots.inject('main', () => slots.register({ name: 'main', key: id }, body as never))])
 }

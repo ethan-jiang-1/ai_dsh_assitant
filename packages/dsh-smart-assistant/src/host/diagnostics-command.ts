@@ -92,9 +92,20 @@ export function formatCabinetDiagnostics(
 
   if (sub === 'taint') {
     const sids = new Set<string>()
+    const matterBySid = new Map(host.getMatters().map(m => [m.sessionId, m]))
+    const subagentSeatMap = new Map<string, string>()
     if (currentSessionId !== undefined && currentSessionId !== '') sids.add(currentSessionId)
     for (const seat of manifest.seats) {
       if (seat.currentSessionId !== undefined) sids.add(seat.currentSessionId)
+    }
+    for (const m of host.getMatters()) {
+      sids.add(m.sessionId)
+      if (m.specialistChildren !== undefined) {
+        for (const [seatId, childSid] of Object.entries(m.specialistChildren)) {
+          sids.add(childSid)
+          subagentSeatMap.set(childSid, `${seatId} (matter=${m.matterId})`)
+        }
+      }
     }
     const lines = ['Cabinet Lite-IFC Taint State']
     if (sids.size === 0) {
@@ -103,7 +114,15 @@ export function formatCabinetDiagnostics(
       for (const sid of sids) {
         const eff = host.taint.effective(sid, host.parentChainOf(sid))
         const seat = manifest.seats.find(s => s.currentSessionId === sid)
-        const label = seat !== undefined ? `${seat.id} (${seat.preset})` : (sid === currentSessionId ? 'current-unbound' : 'session')
+        const matter = matterBySid.get(sid)
+        const subInfo = subagentSeatMap.get(sid) ?? (host.getSubagentSeatBinding(sid)?.seatId)
+        const label = seat !== undefined
+          ? `${seat.id} (${seat.preset})`
+          : matter !== undefined
+            ? `matter:${matter.title} [${matter.status}]`
+            : subInfo !== undefined
+              ? `subagent:${subInfo}`
+              : (sid === currentSessionId ? 'current-unbound' : 'session')
         const mark = sid === currentSessionId ? ' [current]' : ''
         lines.push(
           `- ${label}${mark} sid=${sid}: confidentialRead=${String(eff.confidentialRead)}, untrustedInput=${String(eff.untrustedInput)}`
@@ -123,13 +142,13 @@ export function formatCabinetDiagnostics(
   }
 
   const conflictsRes = loadConflicts(host.dataDir)
-  const pendingConflicts = conflictsRes.kind === 'ok'
-    ? conflictsRes.value.filter(c => c.status === 'pending').length
-    : 0
+  const pendingConflictsText = conflictsRes.kind === 'ok'
+    ? String(conflictsRes.value.filter(c => c.status === 'pending').length)
+    : `CORRUPT (${conflictsRes.kind === 'corrupt' ? conflictsRes.reason : conflictsRes.kind})`
   const proposalsRes = loadMemoryProposals(host.dataDir)
-  const pendingProposals = proposalsRes.kind === 'ok'
-    ? proposalsRes.value.filter(p => p.status === 'pending').length
-    : 0
+  const pendingProposalsText = proposalsRes.kind === 'ok'
+    ? String(proposalsRes.value.filter(p => p.status === 'pending').length)
+    : `CORRUPT (${proposalsRes.kind === 'corrupt' ? proposalsRes.reason : proposalsRes.kind})`
   const recent = recentHostLogs(host, 8)
   const activeDispatches = roster?.getActiveDispatches() ?? []
   const inboxArrivals = roster?.getInboxArrivals() ?? []
@@ -142,7 +161,7 @@ export function formatCabinetDiagnostics(
     `dataDir: ${host.dataDir}`,
     `deskDir: ${host.deskDir}`,
     `primarySeat: ${primary !== undefined ? `${primary.id} (${primary.displayName}) sid=${primary.currentSessionId ?? 'unbound'}` : 'none'}`,
-    `memory: rev=${host.getMemoryRevision()}, pendingProposals=${pendingProposals}, pendingConflicts=${pendingConflicts}`,
+    `memory: rev=${host.getMemoryRevision()}, pendingProposals=${pendingProposalsText}, pendingConflicts=${pendingConflictsText}`,
     ...(currentTaint !== undefined
       ? [`currentSession(${currentSessionId}): confidentialRead=${String(currentTaint.confidentialRead)}, untrustedInput=${String(currentTaint.untrustedInput)}`]
       : []),

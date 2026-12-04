@@ -32,9 +32,10 @@
  *
  * @module cabinet-core/ifc/calc
  */
-import { readFileSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { lstatSync, readFileSync } from 'node:fs'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { MessageChannel, receiveMessageOnPort, Worker } from 'node:worker_threads'
+import { matchesCredentialPath } from './guard.ts'
 import { isInsideDir, resolveCanonicalSync } from './paths.ts'
 
 export interface OfflineCalcResult {
@@ -504,7 +505,13 @@ export function runOfflineCalc(
   code: string,
   allowedReadRoots: readonly string[],
   cwd: string,
-  options: { readonly timeoutMs?: number; readonly dshHome?: string; readonly userHome?: string } = {},
+  options: {
+    readonly timeoutMs?: number
+    readonly dshHome?: string
+    readonly userHome?: string
+    readonly dataDir?: string
+    readonly allowConfidential?: boolean
+  } = {},
 ): OfflineCalcResult {
   const timeoutMs = Math.min(Math.max(options.timeoutMs ?? 2_000, 100), 10_000)
   const filesRead: string[] = []
@@ -523,24 +530,61 @@ export function runOfflineCalc(
   const canonicalRoots = allowedReadRoots.map(r => resolveCanonicalSync(r, cwd))
   const dshHomeCanonical = options.dshHome ? resolveCanonicalSync(options.dshHome, cwd) : undefined
   const userHomeCanonical = options.userHome ? resolveCanonicalSync(options.userHome, cwd) : undefined
+  const dataDirCanonical = options.dataDir ? resolveCanonicalSync(options.dataDir, cwd) : undefined
+  const caseFold = process.platform === 'darwin' || process.platform === 'win32'
+  const fold = (value: string): string => caseFold ? value.toLowerCase() : value
+  const inside = (target: string, root: string): boolean => isInsideDir(fold(target), fold(root))
 
   const readText = (relPath: string): string => {
     if (typeof relPath !== 'string' || relPath.trim() === '') {
       throw new Error('readText requires a non-empty file path')
     }
-    const canonical = resolveCanonicalSync(relPath, cwd)
-    if (dshHomeCanonical && isInsideDir(canonical, dshHomeCanonical) && basename(canonical).startsWith('.credentials')) {
-      throw new Error(`access denied to credential file: ${relPath}`)
-    }
-    if (userHomeCanonical) {
-      for (const secret of ['.ssh', '.aws', '.gnupg', '.netrc', '.npmrc']) {
-        if (isInsideDir(canonical, join(userHomeCanonical, secret))) {
-          throw new Error(`access denied to credential path: ${relPath}`)
+    const rawTarget = resolve(cwd, relPath)
+    // Reject symlinks anywhere along the path before resolving canonical target (BUG-284).
+    const baseRoot = canonicalRoots.find(r => inside(rawTarget, r)) ?? resolveCanonicalSync(cwd, cwd)
+    const rawRel = relative(baseRoot, rawTarget)
+    if (!isAbsolute(rawRel) && !rawRel.startsWith('..')) {
+      let cur = baseRoot
+      for (const seg of rawRel.split(/[/\\]+/u).filter(Boolean)) {
+        cur = join(cur, seg)
+        const lst = lstatSync(cur, { throwIfNoEntry: false })
+        if (lst?.isSymbolicLink() === true) {
+          throw new Error(`calculation target must not traverse symbolic links: ${relPath}`)
         }
       }
+    } else if (lstatSync(rawTarget, { throwIfNoEntry: false })?.isSymbolicLink() === true) {
+      throw new Error(`calculation target must be a regular non-symlink file: ${relPath}`)
     }
-    if (!canonicalRoots.some(root => isInsideDir(canonical, root))) {
+    const canonical = resolveCanonicalSync(relPath, cwd)
+    const credHit = matchesCredentialPath(canonical, dshHomeCanonical, userHomeCanonical, fold, inside)
+    if (credHit !== undefined) {
+      throw new Error(`access denied to credential path (${credHit}): ${relPath}`)
+    }
+    if (dataDirCanonical !== undefined) {
+      const sharedRoot = join(dataDirCanonical, 'shared')
+      const confidentialRoot = join(sharedRoot, 'confidential')
+      const foldedCanonical = fold(canonical)
+      const isControlPlane =
+        foldedCanonical === fold(join(dataDirCanonical, 'cabinet.yaml'))
+        || foldedCanonical === fold(join(dataDirCanonical, 'dispatches.json'))
+        || inside(canonical, join(dataDirCanonical, 'audit'))
+        || (inside(canonical, sharedRoot) && foldedCanonical.endsWith('.json'))
+      if (isControlPlane) {
+        throw new Error(`access denied to cabinet control-plane file: ${relPath}`)
+      }
+      if (options.allowConfidential !== true && inside(canonical, confidentialRoot)) {
+        throw new Error(`access denied to confidential vault for non-confidential seat: ${relPath}`)
+      }
+    }
+    if (!canonicalRoots.some(root => inside(canonical, root))) {
       throw new Error(`path outside authorized calculation roots: ${relPath}`)
+    }
+    const st = lstatSync(canonical)
+    if (!st.isFile()) {
+      throw new Error(`calculation target must be a regular non-symlink file: ${relPath}`)
+    }
+    if (st.size > MAX_READ_BYTES) {
+      throw new Error(`file exceeds ${MAX_READ_BYTES} byte calculation read limit: ${relPath}`)
     }
     const content = readFileSync(canonical, 'utf8')
     if (Buffer.byteLength(content, 'utf8') > MAX_READ_BYTES) {

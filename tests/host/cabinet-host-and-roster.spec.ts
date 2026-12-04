@@ -8,7 +8,7 @@
  * wakeup capture spies are stubbed where asynchronous orchestration interleavings are tested. Zero
  * `FakeAgent` and zero private `ctx.provide('tools' | 'agents' | 'systemPrompt', ...)` remain.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { assembleContextFor, type Agent } from '@deepseek-ai/dsh-agent'
@@ -846,5 +846,118 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     expect(primaryFollowups.length).toBe(wakesBefore)
     const persisted = JSON.parse(readFileSync(join(harness.dataDir, 'shared', 'routines.json'), 'utf8')) as Array<{ lastTrigger?: { kind: string; reason: string } }>
     expect(persisted[0]?.lastTrigger).toMatchObject({ kind: 'manual', reason: '手动试跑（收件箱当前为空）' })
+  }, 30_000)
+
+  it('BUG-258, BUG-259, BUG-283, BUG-286, BUG-287: locks reflection merge, recovers parent lineage, scopes deltas, taints reused matter contextFiles & blocks symlinked README verify', async () => {
+    const harness = await createRealCabinetHarness()
+    activeHarnesses.push(harness)
+    await harness.roster!.reconcileSeats()
+    const seats = harness.host.getManifest().seats
+    const primary = seats.find(s => s.primary === true) ?? seats[0]!
+    const ext = seats.find(s => s.preset === 'cabinet-external')!
+    const primarySid = primary.currentSessionId!
+    const extSid = ext.currentSessionId!
+
+    // BUG-283: scoped seat deltas do not leak to other seats; long shared queues consume incrementally
+    harness.host.recordMemoryChange('PRIVATE_SECRET_RULE', { seatId: 'sealed-only' })
+    expect(harness.host.consumeMemoryDeltaForSession(extSid, ext.id)).toBeUndefined()
+    for (let i = 0; i < 6; i += 1) {
+      harness.host.recordMemoryChange(`Shared rule ${i}: ${'x'.repeat(70)}`)
+    }
+    const batch1 = harness.host.consumeMemoryDeltaForSession(primarySid, primary.id)
+    const batch2 = harness.host.consumeMemoryDeltaForSession(primarySid, primary.id)
+    expect(batch1).toContain('Shared rule 0')
+    expect(batch2).toBeDefined()
+    expect(batch2).not.toContain('Shared rule 0')
+
+    // BUG-286: openMatter reuse taints confidential contextFiles
+    const { matter } = await harness.roster!.openMatter({
+      title: 'Reuse taint check',
+      brief: 'Initial brief',
+      originSessionId: primarySid,
+    })
+    expect(harness.host.taint.effective(matter.sessionId).confidentialRead).toBe(false)
+    await harness.roster!.openMatter({
+      title: 'Reuse taint check',
+      brief: 'Followup with secret file',
+      originSessionId: primarySid,
+      contextFiles: [join(harness.dataDir, 'shared', 'confidential', 'board.md')],
+    })
+    expect(harness.host.taint.effective(matter.sessionId).confidentialRead).toBe(true)
+
+    // BUG-259: parentChainOf lazily resolves subagent -> matter lineage from mattersCache
+    harness.host.bindSubagentSeat('sub-orphan-1', ext.id, matter.matterId)
+    expect(harness.host.parentChainOf('sub-orphan-1')).toContain(matter.sessionId)
+
+    // BUG-287: verify_deliverable directory fallback refuses symlinked README.md
+    const extAgent = harness.ctx.agents.get(SessionId(extSid))!
+    const sneakyDir = join(harness.deskDir, 'deliverables', 'sneaky-dir')
+    mkdirSync(sneakyDir, { recursive: true })
+    const confTarget = join(harness.dataDir, 'shared', 'confidential', 'trap.md')
+    writeFileSync(confTarget, '# SECRET_TITLE\n', 'utf8')
+    symlinkSync(confTarget, join(sneakyDir, 'README.md'))
+    const verifyRes = await execTool(harness.ctx, extAgent, 'v-link', 'verify_deliverable', { file_path: sneakyDir })
+    const vObj = verifyRes.value as { ok?: boolean; issues?: string[] } | undefined
+    expect(vObj?.ok ?? false).toBe(false)
+  }, 30_000)
+
+  it('BUG-245/268/269/270/272/275/277/278/280/285: serializes settlements, skips running/error misreport, tracks root fallback waits, preserves question:* & locks openMatter', async () => {
+    const env = await createControlledRosterEnv({ coalesceWindowMs: 20, maxConsecutiveWakes: 5, deferSubagents: true })
+    activeHarnesses.push(env.harness)
+    const primarySeat = env.host.getManifest().seats.find(s => s.primary)!
+    const sealedSeat = env.host.getManifest().seats.find(s => s.preset === 'cabinet-sealed')!
+    const primaryAgent = env.ctx.agents.get(SessionId(primarySeat.currentSessionId!))!
+
+    // BUG-278: concurrent openMatter calls with identical title serialize and create only ONE matter
+    const [m1, m2] = await Promise.all([
+      env.roster.openMatter({ title: 'Same Concurrent Matter', brief: 'Brief 1', originSessionId: primarySeat.currentSessionId! }),
+      env.roster.openMatter({ title: 'Same Concurrent Matter', brief: 'Brief 2', originSessionId: primarySeat.currentSessionId! }),
+    ])
+    expect(m1.matter.matterId).toBe(m2.matter.matterId)
+    expect(m2.reused).toBe(true)
+
+    // BUG-245: active reused matter with existing confirmed deliverable stays 'active' until turn/end
+    const dDir = join(env.deskDir, 'deliverables', 'conc-dlv')
+    mkdirSync(dDir, { recursive: true })
+    writeFileSync(join(dDir, 'README.md'), '状态：confirmed\n', 'utf8')
+    env.host.commitMatter({ ...env.host.getMatterById(m1.matter.matterId)!, deliverableDirs: ['deliverables/conc-dlv'], status: 'active' })
+    env.roster.reconcileActiveMatters()
+    expect(env.host.getMatterById(m1.matter.matterId)?.status).toBe('active')
+
+    // BUG-275: multiple ask_user_question interactions keep pendingQuestion true until last question result
+    const mAgent = env.ctx.agents.get(SessionId(m1.matter.sessionId))!
+    emitWithSeq(env.ctx, mAgent.session, 'tool/call', { name: 'ask_user_question', callId: 'qa-1' })
+    emitWithSeq(env.ctx, mAgent.session, 'tool/call', { name: 'ask_user_question', callId: 'qa-2' })
+    expect(env.host.getMatterById(m1.matter.matterId)?.pendingQuestion).toBe(true)
+    emitWithSeq(env.ctx, mAgent.session, 'tool/result', { message: { toolCallId: 'qa-1', name: 'ask_user_question', content: [] } })
+    expect(env.host.getMatterById(m1.matter.matterId)?.pendingQuestion).toBe(true)
+    emitWithSeq(env.ctx, mAgent.session, 'tool/result', { message: { toolCallId: 'qa-2', name: 'ask_user_question', content: [] } })
+    expect(env.host.getMatterById(m1.matter.matterId)?.pendingQuestion).toBe(false)
+
+    // BUG-285: agent-message and subagent-settled reset turn write budget
+    env.host.writeBudget.recordCommittedWrite(primarySeat.currentSessionId!, 'write')
+    expect(env.host.writeBudget.currentCount(primarySeat.currentSessionId!)).toBe(1)
+    emitWithSeq(env.ctx, primaryAgent.session, 'user/message', { source: { kind: 'agent-message' }, content: [] })
+    expect(env.host.writeBudget.currentCount(primarySeat.currentSessionId!)).toBe(0)
+    env.host.writeBudget.recordCommittedWrite(primarySeat.currentSessionId!, 'write')
+    emitWithSeq(env.ctx, primaryAgent.session, 'user/message', { source: { kind: 'subagent-settled' }, content: [] })
+    expect(env.host.writeBudget.currentCount(primarySeat.currentSessionId!)).toBe(0)
+
+    // BUG-277: rotateSeat rejects busy seat instead of silently leaving old session running
+    Object.defineProperty(primaryAgent, 'status', { get: () => 'running', configurable: true })
+    await expect(env.roster.rotateSeat(primarySeat.id)).rejects.toThrow()
+    Object.defineProperty(primaryAgent, 'status', { get: () => 'idle', configurable: true })
+
+    // BUG-268/269: settleAsyncDispatch error wakes caller with failure copy (never '已完成')
+    const followups = env.followupsOf(primarySeat.currentSessionId!) as Array<{ content?: Array<{ text?: string }> }>
+    await env.roster.ensureSeatSession(sealedSeat.id)
+    const errAsk = await execTool(env.ctx, primaryAgent, 'ask-err', 'cabinet_ask', {
+      to: sealedSeat.id, title: 'Failure test', brief: 'run',
+    })
+    const errDsp = (errAsk.value as { dispatchId: string; sessionId: string })
+    ;(env.roster as unknown as { settleAsyncDispatch: (id: string, sid: string, reply: string, err?: string) => void })
+      .settleAsyncDispatch(errDsp.dispatchId, errDsp.sessionId, 'boom', 'aborted')
+    await new Promise(r => setTimeout(r, 60))
+    expect(followups.some(f => (f.content?.[0]?.text ?? '').includes('执行失败') && !(f.content?.[0]?.text ?? '').includes('已完成'))).toBe(true)
   }, 30_000)
 })

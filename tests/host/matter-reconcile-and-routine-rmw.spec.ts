@@ -64,10 +64,10 @@ describe('BUG-159 reconcile keeps what the principal already said', () => {
     writeFileSync(join(deskDir, dir, 'README.md'), README)
     saveMatters(dataDir, [
       matter({ matterId: 'mtr-fresh', sessionId: 'session-fresh', status: 'active', pendingQuestion: true }),
-      // Answered after the file was written: the old draft must not resurrect the items.
-      matter({ matterId: 'mtr-answered', sessionId: 'session-answered', status: 'pending_confirm', deliverableDirs: [dir], deliverableState: 'review', pendingItems: [], updatedAt: new Date(Date.now() + 5_000).toISOString() }),
-      // Record is older than the delivered draft: re-extraction is the right behaviour.
-      matter({ matterId: 'mtr-stale', sessionId: 'session-stale', status: 'pending_confirm', deliverableDirs: [dir], deliverableState: 'review', pendingItems: [], updatedAt: '2020-01-01T00:00:00.000Z' }),
+      // Answered after the file was written: only real pendingAnsweredAt blocks re-extraction (BUG-280).
+      matter({ matterId: 'mtr-answered', sessionId: 'session-answered', status: 'pending_confirm', deliverableDirs: [dir], deliverableState: 'review', pendingItems: [], pendingAnsweredAt: new Date(Date.now() + 5_000).toISOString() }),
+      // Updated by background callback WITHOUT pendingAnsweredAt: still re-extracts pending items (BUG-280).
+      matter({ matterId: 'mtr-stale', sessionId: 'session-stale', status: 'pending_confirm', deliverableDirs: [dir], deliverableState: 'review', pendingItems: [], updatedAt: new Date(Date.now() + 10_000).toISOString() }),
     ])
 
     const host = await makeHost(dataDir, deskDir)

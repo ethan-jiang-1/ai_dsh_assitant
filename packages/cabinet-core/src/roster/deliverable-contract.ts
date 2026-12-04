@@ -16,14 +16,23 @@ import { DELIVERABLES_ROOT } from '../verify/reader.ts'
  */
 export type DeliverableContractState = 'draft' | 'review' | 'confirmed'
 
-/** Explicit declaration line, e.g. `状态：draft（待主人拍板）` or `Status: for review`. */
-const STATE_LINE_RE = /(?:^|\n)[ \t>*_-]*(?:交付状态|状态|status)[ \t]*[:：][ \t]*([^\n]{1,90})/iu
+/** Explicit declaration line, e.g. `**状态**：已定稿` or `Status: for review`. */
+const STATE_LINE_RE = /(?:^|\n)[ \t>*_-]*(?:\*\*|__)?(?:交付状态|状态|status)(?:\*\*|__)?[ \t]*[:：][ \t]*([^\n]{1,90})/iu
 const CONFIRMED_RE = /(?<![\p{L}])(?:confirmed|approved|finali[sz]ed|final)(?![\p{L}])|已(?:定稿|确认|拍板|批准)|定稿|终稿/iu
-const REVIEW_RE = /(?<![\p{L}])(?:for[ \t]+review|in[ \t]+review|review)(?![\p{L}])|待(?:主人|你|您)?[ \t]*(?:拍板|确认|审阅|审批|核定|回填)|待回填|待补充|待核定|未定稿|草案|草稿|draft/iu
+const EXPLICIT_REVIEW_RE = /(?<![\p{L}])(?:for[ \t]+review|in[ \t]+review|review)(?![\p{L}])|待(?:主人|你|您)?[ \t]*(?:拍板|确认|审阅|审批|核定|回填)|待回填|待补充|待核定|未定稿|草案|草稿|(?<![\p{L}])draft(?![\p{L}])/iu
+const BODY_REVIEW_RE = /(?<![\p{L}])(?:for[ \t]+review|in[ \t]+review)(?![\p{L}])|待(?:主人|你|您)?[ \t]*(?:拍板|确认|审阅|审批|核定|回填)|待回填|待补充|待核定|未定稿|草案|草稿|(?<![\p{L}])draft(?![\p{L}])/iu
+const NEGATED_OR_HISTORICAL_DRAFT_RE = /非(?:[ \t]*(?:draft|草稿|草案))+|不是(?:[ \t]*(?:draft|草稿|草案))+|(?<![\p{L}])not[ \t]+(?:a[ \t]+)?draft(?![\p{L}])|(?:从|由)(?:[ \t]*(?:draft|草稿|草案))+[ \t]*(?:阶段)?[ \t]*(?:升级|转为|变为|改为)|(?<![\p{L}])from[ \t]+draft[ \t]+to[ \t]+(?:confirmed|final)(?![\p{L}])/giu
 
-function classifySnippet(text: string): DeliverableContractState | undefined {
-  if (REVIEW_RE.test(text)) return /for[ \t]+review|review|待(?:主人|你|您)?[ \t]*(?:拍板|确认|审阅|审批)/iu.test(text) ? 'review' : 'draft'
-  if (CONFIRMED_RE.test(text)) return 'confirmed'
+function classifySnippet(text: string, allowBareReviewWord: boolean): DeliverableContractState | undefined {
+  const sanitized = text.replace(NEGATED_OR_HISTORICAL_DRAFT_RE, ' ')
+  const pattern = allowBareReviewWord ? EXPLICIT_REVIEW_RE : BODY_REVIEW_RE
+  if (pattern.test(sanitized)) {
+    const isReview = allowBareReviewWord
+      ? /(?<![\p{L}])(?:for[ \t]+review|in[ \t]+review|review)(?![\p{L}])|待(?:主人|你|您)?[ \t]*(?:拍板|确认|审阅|审批)/iu.test(sanitized)
+      : /(?<![\p{L}])(?:for[ \t]+review|in[ \t]+review)(?![\p{L}])|待(?:主人|你|您)?[ \t]*(?:拍板|确认|审阅|审批)/iu.test(sanitized)
+    return isReview ? 'review' : 'draft'
+  }
+  if (CONFIRMED_RE.test(sanitized)) return 'confirmed'
   return undefined
 }
 
@@ -35,10 +44,10 @@ export function classifyDeliverableText(text: string): DeliverableContractState 
   if (text.trim() === '') return undefined
   const explicit = STATE_LINE_RE.exec(text)?.[1]
   if (explicit !== undefined) {
-    const fromLine = classifySnippet(explicit)
+    const fromLine = classifySnippet(explicit, true)
     if (fromLine !== undefined) return fromLine
   }
-  return classifySnippet(text)
+  return classifySnippet(text, false)
 }
 
 /**

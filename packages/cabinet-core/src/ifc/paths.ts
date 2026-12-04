@@ -188,14 +188,42 @@ export function extractToolPathArgs(
   return found
 }
 
-const URL_KEYS = ['url', 'uri', 'href', 'startUrl', 'targetUrl'] as const
+const URL_KEYS = new Set([
+  'url', 'uri', 'href', 'startUrl', 'targetUrl', 'target', 'pageUrl', 'link', 'src', 'address', 'endpoint', 'navigationUrl',
+])
+const EMBEDDED_SCHEME_RE = /^(?:file|view-source|javascript|data|vbscript|about|https?):/iu
+const INVISIBLE_URL_CHARS = /[\u0000-\u001F\u007F-\u009F\u200B-\u200D\u2060\uFEFF]/gu
 
-/** Extract URL-like arguments (primarily for `mcp__*` browser tools and `web_fetch`). */
+/** Extract URL-like arguments (direct keys plus nested URL-schemed strings, BUG-351). */
 export function extractUrlArgs(args: Record<string, unknown>): readonly string[] {
   const out: string[] = []
-  for (const key of URL_KEYS) {
-    const val = args[key]
-    if (typeof val === 'string' && val.trim() !== '') out.push(val.trim())
+  const seen = new Set<string>()
+  const push = (value: string): void => {
+    const trimmed = value.trim()
+    if (trimmed !== '' && !seen.has(trimmed)) {
+      seen.add(trimmed)
+      out.push(trimmed)
+    }
   }
+  const walk = (node: unknown, depth: number, inUrlKey: boolean): void => {
+    if (node === null || node === undefined || depth > 5) return
+    if (typeof node === 'string') {
+      const normalized = node.replace(INVISIBLE_URL_CHARS, '').trim()
+      if (inUrlKey || EMBEDDED_SCHEME_RE.test(normalized)) {
+        push(node)
+      }
+      return
+    }
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item, depth + 1, inUrlKey)
+      return
+    }
+    if (typeof node === 'object') {
+      for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+        walk(v, depth + 1, URL_KEYS.has(k))
+      }
+    }
+  }
+  walk(args, 0, false)
   return out
 }

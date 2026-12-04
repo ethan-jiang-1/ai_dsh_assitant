@@ -117,7 +117,7 @@ export class CabinetClientStore {
     })
   }
   readFile(key: string): Promise<{ readonly key: string; readonly content: string }> { return callJson(this.fetchFn, `api/cabinet.file?${new URLSearchParams({ key })}`) }
-  async saveFile(key: string, content: string): Promise<void> { await callJson(this.fetchFn, 'api/cabinet.file', { key, content }) }
+  saveFile(key: string, content: string): Promise<void> { return this.trackMutation(async () => { await callJson(this.fetchFn, 'api/cabinet.file', { key, content }); await this.refresh(true) }) }
   resolveConflict(id: string, resolution: 'keep_existing' | 'accept_proposed', confirmUntrusted = false): Promise<{ readonly writtenFileKey?: string }> { return this.trackMutation(async () => { const res = await callJson<{ readonly writtenFileKey?: string }>(this.fetchFn, 'api/cabinet.conflict', { id, resolution, ...(confirmUntrusted ? { confirmUntrusted: true } : {}) }); await this.refresh(); return res }) }
   readDeliverable(dir: string): Promise<{ readonly bundle: DeliverableBundleView; readonly scriptFile?: string; readonly scriptContent?: string; readonly verification?: CabinetVerificationPayload }> { return callJson(this.fetchFn, `api/cabinet.deliverable?${new URLSearchParams({ dir })}`) }
   readSource(target: string, dir?: string): Promise<DeliverableFileView> { return callJson(this.fetchFn, `api/cabinet.source?${new URLSearchParams({ target, ...(dir ? { dir } : {}) })}`) }

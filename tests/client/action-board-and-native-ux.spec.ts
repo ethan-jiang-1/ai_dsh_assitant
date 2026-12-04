@@ -16,12 +16,12 @@ import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-ass
 import { createHomeRedirectPanel, createSafeBrandMark, createSafeBrandName, registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/brand-and-home'
 import { CABINET_PANEL_ID, createCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
 import type { ClientContext } from '../../packages/dsh-smart-assistant/src/client/chrome/contracts'
-import { resetPrimitivesCache } from '../../packages/dsh-smart-assistant/src/client/chrome/primitives'
+import { resetPrimitivesCache, registerToastOverlay, showCabinetToast, clearCabinetToast } from '../../packages/dsh-smart-assistant/src/client/chrome/primitives'
+import { matterView, safeOpenSession } from '../../packages/dsh-smart-assistant/src/client/chrome/cards'
 import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
 import { createMatterTurnTail, createOpenMatterToolView } from '../../packages/dsh-smart-assistant/src/client/matter-cards'
-import { registerToastOverlay } from '../../packages/dsh-smart-assistant/src/client/chrome/primitives'
 import { CABINET_MEMORY_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
-import { createReaderTabBody } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
+import { createReaderTabBody, openDeliverableInReader } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
 import { SourceLinkedReader } from '../../packages/dsh-smart-assistant/src/client/home/source-linked-reader'
 import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/chrome/i18n'
 import { createRoutinesPanel, CABINET_ROUTINES_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/routines-panel'
@@ -827,5 +827,174 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
       unbindEn()
       for (const d of cleanups) d()
     }
+  })
+
+  it('BUG-250/256/261/263/307/309/320/358/364: covers rail filter, i18n routine, active-pending label, legacy Q preview, specialist starters, toast fallback stack, KeyN & reader sync', async () => {
+    // BUG-261: active + pendingItems emits consistent awaiting label (never 'Active' + warn)
+    const mv = matterView({
+      status: 'active',
+      pendingQuestion: false,
+      pendingItems: [{ id: 'p1', label: '预算档位', source: 'deliverables/m' }],
+      deliverableDirs: [],
+    }, 'zh')
+    expect(mv.cls).toBe('warn')
+    expect(mv.awaiting).toBe(true)
+    expect(mv.label).toContain('待你拍板 1 项')
+
+    // BUG-250: ActionBoard collapsed rail keeps unfiltered matters when search hides them in wide mode
+    const store = new CabinetClientStore(async () => Response.json(makeStatePayload()))
+    await store.refresh()
+    const ctxBoard: ClientContext = { root: {}, effect: fn => fn(), layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} }, uiWorkspace: { openSession: () => {} } }
+    const Board = createActionBoard(ctxBoard, store) as unknown as React.FC<ActionBoardProps>
+    const elWrap = document.createElement('div'); document.body.appendChild(elWrap); const boardRoot = createRoot(elWrap)
+    await act(async () => { boardRoot.render(React.createElement(Board, { wide: true })) })
+    await act(async () => { (elWrap.querySelector('[data-testid="dsha-board-search-btn"]') as HTMLButtonElement).click() })
+    const inEl = elWrap.querySelector('[data-testid="dsha-board-search"]') as HTMLInputElement
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(inEl, 'UNMATCHED_FILTER_ZZZ')
+    await act(async () => { inEl.dispatchEvent(new Event('input', { bubbles: true })) })
+    expect(elWrap.querySelector('[data-testid="dsha-board-item-mtr-run"]')).toBeNull()
+    await act(async () => { boardRoot.render(React.createElement(Board, { wide: false })) })
+    expect(elWrap.querySelector('[data-testid="dsha-action-board-rail"] [data-testid="dsha-board-item-mtr-run"]')).not.toBeNull()
+    act(() => { boardRoot.unmount() }); elWrap.remove()
+
+    // BUG-309: blank specialist session switches cleanly between specialist starters
+    let curDraft = ''
+    const blankStore = new CabinetClientStore(async () => Response.json({
+      ...makeStatePayload({ seatBlankById: { finance: true } }),
+    }))
+    await blankStore.refresh()
+    const Hero = createHeroSeatChip(ctxBoard, blankStore) as unknown as React.FC<{ sessionId?: string; useInput?: <T>(sel: (s: { draft: string }) => T) => T; inputActions?: { setDraft?: (t: string) => void } }>
+    const mHero = mount(React.createElement(Hero, {
+      sessionId: 'sess-fin',
+      useInput: <T,>(sel: (s: { draft: string }) => T) => sel({ draft: curDraft }),
+      inputActions: { setDraft: (txt: string) => { curDraft = txt } },
+    }))
+    await act(async () => { (mHero.el.querySelector('[data-testid="dsha-specialist-starter-0"]') as HTMLButtonElement).click() })
+    const firstDraft = curDraft
+    expect(firstDraft).not.toBe('')
+    await act(async () => { (mHero.el.querySelector('[data-testid="dsha-specialist-starter-1"]') as HTMLButtonElement).click() })
+    expect(curDraft).not.toBe(firstDraft)
+    mHero.unmount()
+
+    // BUG-307: legacy native userQuestion (state === 'open') renders read-only preview + Jump CTA instead of clickable chips
+    const listMock = {
+      getSnapshot: () => ({
+        projectionsBySession: {
+          'sess-wait': {
+            values: {
+              userQuestions: {
+                active: [{
+                  callId: 'uq-legacy', state: 'open',
+                  questions: [{ id: 'q1', question: '选A或B', options: [{ label: '选项A (推荐)' }, { label: '选项B' }] }],
+                }],
+              },
+            },
+          },
+        },
+      }),
+      subscribe: () => () => {},
+    }
+    const openedFromUq: string[] = []
+    const TurnTail = createMatterTurnTail({
+      ...ctxBoard,
+      sessions: { list: listMock },
+      uiWorkspace: { openSession: sid => openedFromUq.push(sid) },
+      remote: { userQuestions: { answer: async () => ({ ok: true, value: false }) } },
+    }, store)
+    const mUq = mount(React.createElement(TurnTail, {
+      turn: 1, seq: 1,
+      useChat: sel => sel({
+        locations: { getTurn: () => ['n1'] },
+        nodes: { get: () => ({ kind: 'tool-call', data: { root: { kind: 'tool-result', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: '[matterId=mtr-wait|sessionId=sess-wait|title=周末家庭烧烤]' }] } } }) },
+      }) as never,
+    }))
+    expect(mUq.el.querySelector('[data-testid="dsha-turn-matter-uq-confirm-uq-legacy"]')).toBeNull()
+    const jumpUqBtn = mUq.el.querySelector('[data-testid="dsha-turn-matter-uq-open-uq-legacy"]') as HTMLButtonElement
+    expect(jumpUqBtn).not.toBeNull()
+    await act(async () => { jumpUqBtn.click() })
+    expect(openedFromUq).toEqual(['sess-wait'])
+    mUq.unmount()
+
+    // BUG-256 & BUG-263: English routine triggers/reasons + disabled routine seat warning + friendly RPC error
+    const unbindEn = bindLocaleSource({ register: () => () => {}, getSnapshot: () => ({ active: 'en-US' }) })
+    try {
+      const routStore = new CabinetClientStore(async () => Response.json({
+        ...makeStatePayload({
+          manifest: {
+            schemaVersion: 1, revision: 1, deskDir: '/tmp/desk',
+            seats: [
+              { id: 'chief', displayName: 'Primary', roleSummary: 'Co', preset: 'cabinet-general', clearance: 'confidential', primary: true, canDispatch: true, canConsult: ['fin'], authorizedDirs: [], skills: [], badge: 'P', color: '#2558D9', currentSessionId: 'sess-chief' },
+              { id: 'fin', displayName: 'Finance', roleSummary: 'Fin', preset: 'cabinet-sealed', clearance: 'confidential', canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: 'F', color: '#0f766e', disabled: true },
+            ],
+          },
+          routines: [{
+            id: 'wk', title: 'Weekly Digest', description: 'desc', trigger: 'schedule',
+            triggerLabel: '每周五 17:00', seatId: 'fin', prompt: 'go', enabled: true,
+            schedule: { kind: 'weekly', time: '17:00:00.000', weekdays: [5], timeZone: 'Asia/Shanghai' },
+            lastRunAt: '2026-12-04T09:00:00Z', lastStatus: 'ok', lastSummary: '已派发至 机要秘书',
+            lastTrigger: { kind: 'schedule', reason: '定时命中（每周五 17:00）', at: '2026-12-04T09:00:00Z' },
+          }],
+        }),
+      }))
+      await routStore.refresh()
+      const RP = createRoutinesPanel(ctxBoard, routStore)
+      let mRp!: ReturnType<typeof mount>
+      await act(async () => { mRp = mount(React.createElement(RP)); await Promise.resolve() })
+      expect(mRp.el.textContent).toContain('Fri 17:00')
+      expect(mRp.el.textContent).toContain('disabled (primary runs)')
+      expect(mRp.el.textContent).not.toContain('每周五')
+      mRp.unmount()
+    } finally { unbindEn() }
+
+    // BUG-358 & BUG-256 safeOpenSession: fallback Toast stacks cleanly without primitives.Toast & formats unknown session
+    bindClientRequire(spec => (spec === 'react' ? React : {}))
+    resetPrimitivesCache()
+    clearCabinetToast()
+    let fbToast!: ReturnType<typeof mount>
+    registerToastOverlay({
+      root: {}, effect: fn => fn(),
+      slots: { inject: (_n, f) => f(), register: (_d, c) => { fbToast = mount(React.createElement(c as () => React.ReactElement)); return () => {} } },
+    })
+    await act(async () => {
+      showCabinetToast('First warning notice')
+      showCabinetToast('Second confirmation notice', { tone: 'success' })
+    })
+    expect(fbToast.el.textContent).toContain('First warning notice')
+    expect(fbToast.el.textContent).toContain('Second confirmation notice')
+    await act(async () => {
+      safeOpenSession({ root: {}, effect: fn => fn(), uiWorkspace: { openSession: () => { throw new Error('sessions.retain: unknown session s-gone') } } }, 's-gone', 'zh')
+    })
+    expect(fbToast.el.textContent).toContain('原会话已归档或不存在')
+    fbToast.unmount()
+    clearCabinetToast()
+
+    // BUG-320: Alt+Cmd+N without active primary session does not swallow event
+    const cleanBrand: Array<() => void> = []
+    const noPrimaryStore = new CabinetClientStore(async () => Response.json(makeStatePayload({
+      manifest: { schemaVersion: 1, revision: 1, deskDir: '/tmp/desk', seats: [] },
+    })))
+    await noPrimaryStore.refresh()
+    registerBrandAndHome({ root: {}, effect: fn => { cleanBrand.push(fn()) }, slots: { inject: () => () => {}, register: () => () => {} } }, noPrimaryStore)
+    const evNoPri = new KeyboardEvent('keydown', { code: 'KeyN', altKey: true, metaKey: true, bubbles: true, cancelable: true })
+    window.dispatchEvent(evNoPri)
+    expect(evNoPri.defaultPrevented).toBe(false)
+    for (const c of cleanBrand) c()
+
+    // BUG-364: openDeliverableInReader waits for sr.mounted subscription instead of opening on wrong session
+    let curMounted = 'sess-old'
+    let listener: (() => void) | undefined
+    const openedTabs: Array<{ kind: string; mountedAtOpen: string }> = []
+    openDeliverableInReader({
+      root: {}, effect: fn => fn(),
+      uiWorkspace: { openSession: () => {} },
+      sidebarRight: {
+        mounted: { getSnapshot: () => curMounted, subscribe: fn => { listener = fn; return () => { listener = undefined } } },
+        openTab: kind => { openedTabs.push({ kind, mountedAtOpen: curMounted }) },
+      },
+    }, 'sess-new', { dir: 'deliverables/d1', title: 'D1' })
+    expect(openedTabs).toEqual([])
+    curMounted = 'sess-new'
+    listener?.()
+    expect(openedTabs).toEqual([{ kind: 'cabinetReader', mountedAtOpen: 'sess-new' }])
   })
 })

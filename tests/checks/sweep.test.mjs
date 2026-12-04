@@ -106,7 +106,7 @@ describe('tools/maintenance/sweep.mjs nested buckets & protection', () => {
     writeFileSync(openFile, 'held', 'utf8')
     writeFileSync(strayFile, 'stray', 'utf8')
 
-    for (const p of [toolDir, scratchKeep, scratchOpen, strayFile]) setOldMtime(p, 240)
+    for (const p of [toolDir, scratchKeep, openFile, scratchOpen, strayFile]) setOldMtime(p, 240)
 
     const result = runSweep({
       root,
@@ -155,5 +155,20 @@ describe('tools/maintenance/sweep.mjs nested buckets & protection', () => {
     expect(existsSync(join(reportsRoot, 'r3.json'))).toBe(true)
     expect(existsSync(join(reportsRoot, 'r2.json'))).toBe(false)
     expect(existsSync(join(reportsRoot, 'r1.json'))).toBe(false)
+  })
+
+  it('BUG-312: keeps an old parent bucket when a nested file inside it is newer than minAgeMinutes', () => {
+    const root = makeTestRoot()
+    const bucket = join(root, 'host')
+    const nestedDir = join(bucket, 'nested')
+    const liveFile = join(nestedDir, 'live.log')
+    mkdirSync(nestedDir, { recursive: true })
+    writeFileSync(liveFile, 'active log\n', 'utf8')
+    // Backdate outer bucket (POSIX preserves child mtime on nestedDir/live.log)
+    setOldMtime(bucket, 180)
+    const plan = planSweep({ root, minAgeMinutes: 60, openPaths: [] })
+    const hostEntry = plan.entries.find(e => e.name === 'host')
+    expect(hostEntry?.action).toBe('keep')
+    expect(hostEntry?.reason).toBe('min-age')
   })
 })

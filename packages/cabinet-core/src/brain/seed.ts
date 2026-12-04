@@ -6,7 +6,7 @@
  *
  * @module cabinet-core/brain/seed
  */
-import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 /** Boundary marker placed in `<deskDir>` so `dsh-agent-instructions` stops here instead of climbing into an ancestor git repo. */
@@ -19,7 +19,7 @@ export function ensureDeskBoundaryMarker(deskDir: string): boolean {
   const canonical = resolve(deskDir)
   mkdirSync(canonical, { recursive: true })
   const markerPath = join(canonical, DESK_BOUNDARY_MARKER)
-  if (existsSync(markerPath)) return false
+  if (lstatSync(markerPath, { throwIfNoEntry: false }) !== undefined) return false
   writeFileSync(markerPath, DESK_MARKER_CONTENT, 'utf8')
   return true
 }
@@ -38,22 +38,32 @@ export interface BootstrapCabinetResult {
   readonly skippedExisting: readonly string[]
 }
 
+function copyMissingFile(srcPath: string, dstPath: string, created: string[], skipped: string[]): void {
+  const dstStat = lstatSync(dstPath, { throwIfNoEntry: false })
+  if (dstStat !== undefined) {
+    skipped.push(dstPath)
+  } else {
+    copyFileSync(srcPath, dstPath)
+    created.push(dstPath)
+  }
+}
+
 function copyMissingTree(srcDir: string, dstDir: string, created: string[], skipped: string[]): void {
-  if (!existsSync(srcDir)) return
+  const srcRootStat = lstatSync(srcDir, { throwIfNoEntry: false })
+  if (srcRootStat === undefined || srcRootStat.isSymbolicLink() || !srcRootStat.isDirectory()) return
   mkdirSync(dstDir, { recursive: true })
   for (const name of readdirSync(srcDir).sort()) {
     const srcPath = join(srcDir, name)
     const dstPath = join(dstDir, name)
-    const st = statSync(srcPath)
+    const st = lstatSync(srcPath, { throwIfNoEntry: false })
+    if (st === undefined || st.isSymbolicLink()) {
+      skipped.push(dstPath)
+      continue
+    }
     if (st.isDirectory()) {
       copyMissingTree(srcPath, dstPath, created, skipped)
     } else if (st.isFile()) {
-      if (existsSync(dstPath)) {
-        skipped.push(dstPath)
-      } else {
-        copyFileSync(srcPath, dstPath)
-        created.push(dstPath)
-      }
+      copyMissingFile(srcPath, dstPath, created, skipped)
     }
   }
 }
@@ -96,15 +106,15 @@ export function bootstrapCabinetHome(options: BootstrapCabinetOptions): Bootstra
       if (name === 'desk') continue
       const srcPath = join(seedRoot, name)
       const dstPath = join(dataDir, name)
-      const st = statSync(srcPath)
+      const st = lstatSync(srcPath, { throwIfNoEntry: false })
+      if (st === undefined || st.isSymbolicLink()) {
+        skipped.push(dstPath)
+        continue
+      }
       if (st.isDirectory()) {
         copyMissingTree(srcPath, dstPath, created, skipped)
       } else if (st.isFile()) {
-        if (existsSync(dstPath)) skipped.push(dstPath)
-        else {
-          copyFileSync(srcPath, dstPath)
-          created.push(dstPath)
-        }
+        copyMissingFile(srcPath, dstPath, created, skipped)
       }
     }
     // Copy desk seed entries into the configured deskDir (may differ from dataDir/desk!)

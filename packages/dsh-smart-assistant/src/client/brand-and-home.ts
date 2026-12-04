@@ -20,27 +20,21 @@ export function CabinetHeroBrandMark({ size = 34 }: { readonly size?: number }):
     svgBox(size, '0 0 36 36', { 'data-testid': 'dsha-hero-brand-mark', style: { flexShrink: 0 } }, ce('rect', { x: 2.5, y: 2.5, width: 31, height: 31, rx: 9, fill: 'var(--dsha-accent-tint)', stroke: 'var(--dsha-accent-line)', strokeWidth: 1.5 }), ce('path', { d: 'M11 12.5h14M11 18h9.2M11 23.5h14', stroke: 'var(--dsha-accent)', strokeWidth: 2.4, strokeLinecap: 'round' }), ce('circle', { cx: 24.5, cy: 18, r: 2.1, fill: 'var(--dsha-accent)' })),
     ce('span', { className: 'dsha-hero-brand-name', 'data-testid': 'dsha-hero-brand-name' }, title))
 }
-export function createSafeBrandMark(ctx: ClientContext, store: CabinetClientStore): (props: { readonly size?: number }) => ReturnType<typeof ce> {
-  return function SafeCabinetBrandMark({ size = 20 }: { readonly size?: number }) {
-    return ce('span', {
-      className: 'dsha-brand-hit',
-      onClick: (e: { currentTarget?: unknown; stopPropagation?: () => void; preventDefault?: () => void }) => {
-        const el = e.currentTarget as { closest?: (sel: string) => unknown } | undefined
-        if (typeof el?.closest === 'function' && el.closest('[class*="railMark"]') !== null) return
-        e.preventDefault?.(); e.stopPropagation?.(); openPrimaryAssistant(ctx, store)
-      },
-    }, CabinetBrandMark({ size }))
-  }
+function useBrandAnchor(ctx: ClientContext, store: CabinetClientStore, checkRail: boolean) {
+  const { useEffect, useRef } = reactSurface(), ref = useRef<HTMLSpanElement | null>(null)
+  const trigger = (el?: { closest?: (s: string) => unknown } | null): boolean => !(checkRail && typeof el?.closest === 'function' && el.closest('[class*="railMark"]') !== null)
+  useEffect(() => {
+    const btn = ref.current?.closest?.('button'); if (!btn) return undefined
+    const onKey = (e: KeyboardEvent): void => { if ((e.key === 'Enter' || e.key === ' ') && trigger(ref.current)) { e.preventDefault(); e.stopPropagation(); openPrimaryAssistant(ctx, store) } }
+    btn.addEventListener('keydown', onKey, true); return () => btn.removeEventListener('keydown', onKey, true)
+  }, [])
+  return { ref, onClick: (e: { currentTarget?: unknown; stopPropagation?: () => void; preventDefault?: () => void }) => { if (!trigger(e.currentTarget as { closest?: (s: string) => unknown })) return; e.preventDefault?.(); e.stopPropagation?.(); openPrimaryAssistant(ctx, store) } }
 }
-export function createSafeBrandName(ctx: ClientContext, store: CabinetClientStore): () => ReturnType<typeof ce> {
-  return function SafeCabinetBrandName() {
-    return ce('span', {
-      className: 'dsha-brand-name', 'data-testid': 'dsha-brand-name',
-      onClick: (e: { stopPropagation?: () => void; preventDefault?: () => void }) => {
-        e.preventDefault?.(); e.stopPropagation?.(); openPrimaryAssistant(ctx, store)
-      },
-    }, productBrandTitle(useProductLang()))
-  }
+export const createSafeBrandMark = (ctx: ClientContext, store: CabinetClientStore) => function SafeCabinetBrandMark({ size = 20 }: { readonly size?: number }) {
+  return ce('span', { className: 'dsha-brand-hit', ...useBrandAnchor(ctx, store, true) }, CabinetBrandMark({ size }))
+}
+export const createSafeBrandName = (ctx: ClientContext, store: CabinetClientStore) => function SafeCabinetBrandName() {
+  return ce('span', { className: 'dsha-brand-name', 'data-testid': 'dsha-brand-name', ...useBrandAnchor(ctx, store, false) }, productBrandTitle(useProductLang()))
 }
 export function CabinetBrandName(): ReturnType<typeof ce> {
   return ce('span', { className: 'dsha-brand-name', 'data-testid': 'dsha-brand-name' }, productBrandTitle(useProductLang()))
@@ -92,10 +86,10 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
         return
       }
       if (e.code !== 'KeyN') return
-      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.()
       if (!openPrimaryAssistant(ctx, store)) return
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.()
       showCabinetToast(tr('直接在此交代新事项即可', 'Start any new matter right here', currentProductLang()), { tone: 'success' })
-      queueMicrotask(() => { (document.querySelector('[data-composer-input][contenteditable="true"], [contenteditable="true"], textarea') as HTMLElement | null)?.focus?.() })
+      setTimeout(() => { (document.querySelector('[data-composer-input][contenteditable="true"], [data-composer-input] textarea, .dsw-composer [contenteditable="true"]') as HTMLElement | null)?.focus?.() }, 0)
     }
     if (typeof window !== 'undefined') window.addEventListener('keydown', onKeyDown, true)
     return () => {

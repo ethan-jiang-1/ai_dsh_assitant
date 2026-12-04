@@ -12,13 +12,32 @@
  *
  * Style: checks/README.md — pure ESM, Node built-ins only.
  */
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { sleep } from './probe-utils.mjs'
 
 /** Default pid files registered in a probe home — pass extra names via `stopStaleProbeServices`. */
 export const PROBE_SERVICE_PID_FILES = ['.cabinet-probe-service.pid']
+
+/**
+ * Check whether `pid` is a positive live DSH/tsx probe service process (never kill pid<=0 or recycled pids).
+ * @param {number} pid
+ */
+function isOwnedProbePid(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+  } catch (err) {
+    if (!(typeof err === 'object' && err !== null && 'code' in err && err.code === 'EPERM')) return false
+  }
+  try {
+    const command = execFileSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+    return /(?:bin\.[jt]s|\btsx\b|dsh(?:\.mjs)?)/u.test(command)
+  } catch {
+    return false
+  }
+}
 
 /**
  * SIGTERM every registered stale probe service on a home and clear its pid file.
@@ -29,9 +48,12 @@ export function stopStaleProbeServices(home, extraPidFiles = []) {
   for (const pidName of new Set([...PROBE_SERVICE_PID_FILES, ...extraPidFiles])) {
     const pidFile = join(home, pidName)
     if (existsSync(pidFile)) {
-      const stale = Number(readFileSync(pidFile, 'utf8'))
-      if (Number.isInteger(stale)) { try { process.kill(stale, 'SIGTERM') } catch { /* already gone */ } }
-      rmSync(pidFile)
+      const raw = readFileSync(pidFile, 'utf8').trim()
+      const stale = raw === '' ? NaN : Number(raw)
+      if (isOwnedProbePid(stale)) {
+        try { process.kill(stale, 'SIGTERM') } catch { /* already gone */ }
+      }
+      rmSync(pidFile, { force: true })
     }
   }
 }
@@ -89,15 +111,26 @@ export async function startProbeService({ repoRoot, home, pidName, patch, extraE
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   const pidFile = join(home, pidName)
-  writeFileSync(pidFile, String(service.pid))
+  if (service.pid !== undefined) writeFileSync(pidFile, String(service.pid))
   // Sibling of the home, so a failed boot's log survives the scene cleanup (the home does not).
   const logPath = join(dirname(home), `${basename(home)}-service.log`)
+  /** @type {string | undefined} */
   let url = undefined
+  let stdoutBuf = ''
   let bootHead = ''
   let bootTail = ''
   service.stdout.on('data', (chunk) => {
-    const match = /dsh web: (http:\/\/\S+)/.exec(String(chunk))
-    if (match !== null) url = match[1]
+    stdoutBuf += String(chunk)
+    const lines = stdoutBuf.split('\n')
+    stdoutBuf = lines.pop() ?? ''
+    for (const line of lines) {
+      const match = /dsh web: (http:\/\/\S+)/.exec(line)
+      if (match !== null) url = match[1]
+    }
+    if (url === undefined) {
+      const partialMatch = /dsh web: (http:\/\/\S+)/.exec(stdoutBuf)
+      if (partialMatch !== null && stdoutBuf.includes('?token=')) url = partialMatch[1]
+    }
   })
   service.stderr.on('data', (chunk) => {
     const text = String(chunk)

@@ -112,32 +112,39 @@ export function buildFrozenPromptSnapshot(input: PromptSnapshotInput): string {
     parts.push(`- Memory Budget Alerts:\n${warnings.map(w => `  - ${w}`).join('\n')}`)
   }
 
-  if (soul !== '') {
-    parts.push(`\n## Seat Charter (SOUL)\n${clampSection(soul, 3_500)}`)
-  }
-  if (userProfile !== '') {
-    parts.push(`\n## Principal Profile (USER.md — read-only unless principal confirms)\n${clampSection(userProfile, 2_500)}`)
-  }
-  if (sharedMemory !== '') {
-    parts.push(`\n## Shared Cabinet Memory (shared/MEMORY.md)\n${clampSection(sharedMemory, 3_000)}`)
-  }
-  if (seatMemory !== '') {
-    parts.push(`\n## Seat Memory (advisors/${input.seat.id}/MEMORY.md)\n${clampSection(seatMemory, 3_000)}`)
-  }
-  if (openCommitments.length > 0) {
-    const list = openCommitments.map(c => `- [${c.id}] ${c.text}${c.dueAt ? ` (due: ${c.dueAt})` : ''}`).join('\n')
-    parts.push(`\n## Open Commitments (shared/commitments.md)\n${clampSection(list, 1_500)}`)
+  const topics = readAdvisorTopics(input.dataDir, input.seat.id)
+  const renderedTopics = (() => {
+    if (topics.length === 0) return ''
+    const hint = input.queryHint?.trim() || `${input.seat.displayName} ${input.seat.roleSummary}`
+    return renderTopicRecall(recallTopics(topics, hint, 5))
+  })()
+
+  // Priority-aware section allocation (BUG-349): reserve budget for Identity, SOUL, Open Commitments,
+  // and Seat Memory BEFORE truncating USER.md / Shared Memory / Topics, while preserving canonical order.
+  const fixedHeaderLen = parts.join('\n').length
+  let budgetLeft = Math.max(0, maxChars - fixedHeaderLen)
+  const reserve = (header: string, body: string, cap: number): string | undefined => {
+    if (body === '' || budgetLeft <= header.length + 2) return undefined
+    const avail = Math.max(0, Math.min(cap, budgetLeft - header.length - 1))
+    if (avail === 0) return undefined
+    const clamped = clampSection(body, avail)
+    const section = `${header}${clamped}`
+    budgetLeft = Math.max(0, budgetLeft - section.length - 1)
+    return section
   }
 
-  // Summary-only topic recall (never dumps full topic bodies)
-  const topics = readAdvisorTopics(input.dataDir, input.seat.id)
-  if (topics.length > 0) {
-    const hint = input.queryHint?.trim() || `${input.seat.displayName} ${input.seat.roleSummary}`
-    const hits = recallTopics(topics, hint, 5)
-    const rendered = renderTopicRecall(hits)
-    if (rendered !== '') {
-      parts.push(`\n## Relevant Topic Summaries (read file explicitly if full detail is needed)\n${rendered}`)
-    }
+  const soulSection = reserve('\n## Seat Charter (SOUL)\n', soul, 3_500)
+  const listText = openCommitments.map(c => `- [${c.id}] ${c.text}${c.dueAt ? ` (due: ${c.dueAt})` : ''}`).join('\n')
+  const commitSection = openCommitments.length > 0 ? reserve('\n## Open Commitments (shared/commitments.md)\n', listText, 1_500) : undefined
+  const seatSection = reserve(`\n## Seat Memory (advisors/${input.seat.id}/MEMORY.md)\n`, seatMemory, 3_000)
+  const userSection = reserve('\n## Principal Profile (USER.md — read-only unless principal confirms)\n', userProfile, 2_500)
+  const sharedSection = reserve('\n## Shared Cabinet Memory (shared/MEMORY.md)\n', sharedMemory, 3_000)
+  const topicSection = renderedTopics !== ''
+    ? reserve('\n## Relevant Topic Summaries (read file explicitly if full detail is needed)\n', renderedTopics, 2_000)
+    : undefined
+
+  for (const sec of [soulSection, userSection, sharedSection, seatSection, commitSection, topicSection]) {
+    if (sec !== undefined) parts.push(sec)
   }
 
   return clampSection(parts.join('\n'), maxChars)

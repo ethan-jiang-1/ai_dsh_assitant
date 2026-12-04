@@ -99,8 +99,21 @@ export function enqueueConflict(
 ): readonly MemoryConflict[] {
   const existingNorm = input.existingClaim.trim()
   const proposedNorm = input.proposedClaim.trim()
-  const id = `cfl-${createHash('sha256').update(`${input.targetFile}|${existingNorm}|${proposedNorm}`).digest('hex').slice(0, 10)}`
-  if (conflicts.some(c => c.id === id && c.status === 'pending')) return conflicts
+  if (conflicts.some(c =>
+    c.status === 'pending'
+    && c.targetFile === input.targetFile
+    && c.existingClaim === existingNorm
+    && c.proposedClaim === proposedNorm)) {
+    return conflicts
+  }
+  const baseId = `cfl-${createHash('sha256').update(`${input.targetFile}|${existingNorm}|${proposedNorm}`).digest('hex').slice(0, 10)}`
+  const usedIds = new Set(conflicts.map(c => c.id))
+  let id = baseId
+  let suffix = 2
+  while (usedIds.has(id)) {
+    id = `${baseId}-${suffix}`
+    suffix += 1
+  }
   const entry: MemoryConflict = {
     id,
     targetFile: input.targetFile,
@@ -135,6 +148,8 @@ export interface ApplyConflictClaimInput {
   readonly proposedClaim: string
   /** Human-readable target label used by the 200-line / 25 KB cap message. */
   readonly fileLabel: string
+  /** Inherit untrusted taint check so external conflicts cannot inject raw URLs (BUG-291). */
+  readonly untrustedContext?: boolean
 }
 
 export type ApplyConflictClaimResult =
@@ -162,7 +177,8 @@ function removeClaimLine(currentText: string, claim: string): { readonly nextTex
   const lines = currentText.split(/\r?\n/)
   const index = lines.findIndex((line) => {
     if (!/^\s*[-*•]\s+/u.test(line)) return false
-    return normalizeClaimForMatch(line.replace(/^\s*[-*•]\s+/u, '')).includes(needle)
+    const body = normalizeClaimForMatch(line.replace(/^\s*[-*•]\s+/u, ''))
+    return body === needle || body.startsWith(`${needle} ｜ `)
   })
   if (index === -1) return { nextText: currentText, removed: false }
   const kept = [...lines.slice(0, index), ...lines.slice(index + 1)]
@@ -198,6 +214,7 @@ export function applyConflictClaim(input: ApplyConflictClaimInput): ApplyConflic
   const existing = input.existingClaim.trim()
   const applied = applyMemoryBullet(input.currentText, proposed, input.fileLabel, {
     ...(existing !== '' ? { replaces: existing } : {}),
+    ...(input.untrustedContext !== undefined ? { untrustedContext: input.untrustedContext } : {}),
   })
   if (!applied.ok) return applied
   return {

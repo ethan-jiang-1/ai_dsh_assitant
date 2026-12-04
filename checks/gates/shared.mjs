@@ -87,34 +87,90 @@ export function frontmatterBlock(text) {
   return undefined
 }
 
-/**
- * Strip single-line (`//`) and block (`/* ... *\/`) JS/TS comments while preserving strings/regexes.
- * @param {string} source
- * @returns {string}
- */
-export function stripCodeComments(source) {
+const REGEX_START_KEYWORDS = new Set([
+  'return', 'case', 'throw', 'typeof', 'void', 'delete', 'in', 'instanceof', 'of', 'await', 'yield', 'new', 'else', 'do',
+])
+
+/** @param {string} source */
+function stripHashComments(source) {
   let out = ''
   let state = 'code'
   for (let i = 0; i < source.length; i += 1) {
     const c = source[i]
-    const next = source[i + 1]
     if (state === 'code') {
-      if (c === '/' && next === '/') { state = 'line'; i += 1; continue }
-      if (c === '/' && next === '*') { state = 'block'; i += 1; continue }
+      if (c === '#' && (i === 0 || /[\s;(&|]/.test(source[i - 1]))) { state = 'line'; continue }
       if (c === "'") state = 'single'
       else if (c === '"') state = 'double'
-      else if (c === '`') state = 'template'
       out += c
     } else if (state === 'line') {
       if (c === '\n') { out += '\n'; state = 'code' }
+    } else if (state === 'single') {
+      out += c
+      if (c === "'") state = 'code'
+    } else {
+      out += c
+      if (c === '\\') { out += source[i + 1] ?? ''; i += 1 }
+      else if (c === '"') state = 'code'
+    }
+  }
+  return out
+}
+
+/**
+ * Strip comments by language (`#` for shell/Python/YAML; `//` and `/* ... *\/` for JS/TS)
+ * while preserving strings and JS regex literals (BUG-311).
+ * @param {string} source
+ * @param {string} [filePath]
+ * @returns {string}
+ */
+export function stripCodeComments(source, filePath = '') {
+  if (/\.(?:sh|bash|zsh|py|ya?ml)$/i.test(filePath)) return stripHashComments(source)
+  let out = ''
+  let state = 'code'
+  let inRegexClass = false
+  let allowRegex = true
+  let word = ''
+  for (let i = 0; i < source.length; i += 1) {
+    const c = source[i]
+    const next = source[i + 1]
+    if (state === 'code') {
+      if (c === '/' && next === '/') { state = 'line'; i += 1; word = ''; continue }
+      if (c === '/' && next === '*') { state = 'block'; i += 1; word = ''; continue }
+      if (c === '/' && allowRegex) { state = 'regex'; inRegexClass = false; out += c; word = ''; continue }
+      if (c === "'") { state = 'single'; word = '' }
+      else if (c === '"') { state = 'double'; word = '' }
+      else if (c === '`') { state = 'template'; word = '' }
+      else if (/[A-Za-z0-9_$]/.test(c)) {
+        word += c
+        allowRegex = false
+      } else {
+        if (word !== '') {
+          allowRegex = REGEX_START_KEYWORDS.has(word)
+          word = ''
+        }
+        if (!/\s/.test(c)) {
+          allowRegex = '=(,[!&|?:;{}~^+-*%<>'.includes(c)
+        }
+      }
+      out += c
+    } else if (state === 'line') {
+      if (c === '\n') { out += '\n'; state = 'code'; allowRegex = true }
     } else if (state === 'block') {
       if (c === '*' && next === '/') { i += 1; state = 'code' }
-      else if (c === '\n') out += '\n'
+      else if (c === '\n') { out += '\n'; allowRegex = true }
+    } else if (state === 'regex') {
+      out += c
+      if (c === '\\') { out += source[i + 1] ?? ''; i += 1 }
+      else if (c === '[') inRegexClass = true
+      else if (c === ']' && inRegexClass) inRegexClass = false
+      else if (c === '/' && !inRegexClass) { state = 'code'; allowRegex = false }
+      else if (c === '\n') { state = 'code'; allowRegex = true }
     } else {
       out += c
       if (c === '\\') { out += source[i + 1] ?? ''; i += 1 }
       else if ((state === 'single' && c === "'") || (state === 'double' && c === '"') || (state === 'template' && c === '`')) {
         state = 'code'
+        allowRegex = false
       }
     }
   }

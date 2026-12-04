@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   UNTRUSTED_MAX_IMPORTANCE,
   applyMemoryBullet,
+  atomicWriteFile,
   bootstrapCabinetHome,
   buildFrozenPromptSnapshot,
   buildReflectionPrompt,
@@ -26,12 +27,14 @@ import {
   renderTopicRecall,
   resolveConflict,
   revertMemoryBullet,
+  sanitizeCommitmentText,
   saveCommitments,
   saveConflicts,
   saveMemoryProposals,
   snapshotSourceFiles,
   tokenizeLexical,
   transitionCommitment,
+  updateCommitmentsMarkdown,
 } from 'cabinet-core'
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const showcaseSeedDir = join(repoRoot, 'packages', 'dsh-smart-assistant', 'seeds', 'default-showcase')
@@ -292,7 +295,7 @@ describe('cabinet-core file-brain: seeding, CJK 2-gram recall, 200-line write+ed
 
     // B15 citation locators (:L1-L2, #p2, out-of-range detection)
     const reportPath = join(deskDir, 'report.txt')
-    writeFileSync(reportPath, 'Line one\nLine two\nLine three\n', 'utf8')
+    writeFileSync(reportPath, '# Intro\nLine two\nLine three\n', 'utf8')
     expect(parseCitationLocator('report.txt:L1-L2')).toEqual({ filePath: 'report.txt', startLine: 1, endLine: 2 })
     expect(parseCitationLocator('deck.pdf#p4')).toEqual({ filePath: 'deck.pdf', page: 4 })
 
@@ -320,5 +323,119 @@ describe('cabinet-core file-brain: seeding, CJK 2-gram recall, 200-line write+ed
     expect(extracted.ok).toBe(true)
     expect(extracted.content).toContain('L1: Line one CHANGED')
     expect(extracted.content).toContain('L2: Line two')
+  })
+
+  it('BUG-246, BUG-288, BUG-347, BUG-348, BUG-349: unique conflict IDs, atomicWriteFile mkdir, 200-line replace, symlink seed safety & snapshot priority budget', async () => {
+    const dir = makeTemp()
+    // BUG-347: atomicWriteFile creates nested parent dirs
+    const nestedFile = join(dir, 'nested', 'deep', 'item.txt')
+    await atomicWriteFile(nestedFile, 'ok')
+    expect(readFileSync(nestedFile, 'utf8')).toBe('ok')
+
+    // BUG-348: 200-line file ending with \n allows in-place heading replacement & strips zero-width chars
+    const lines200 = `${Array.from({ length: 199 }, (_, i) => `- item ${i}`).join('\n')}\n- **Topic**：old`
+    const rep = applyMemoryBullet(`${lines200}\n`, '**Topic**：new\u200Bvalue', 'MEMORY.md')
+    expect(rep.ok).toBe(true)
+    if (rep.ok) {
+      expect(rep.normalizedBullet).toBe('**Topic**：newvalue')
+    }
+
+    // BUG-246: re-enqueuing same claim pair after resolution assigns a fresh non-colliding ID
+    const q1 = enqueueConflict([], {
+      targetFile: 'USER.md',
+      existingClaim: 'A',
+      proposedClaim: 'B',
+      sourceSessionId: 's1',
+      untrusted: false,
+    })
+    const q2 = resolveConflict(q1, q1[0]!.id, 'keep_existing')
+    const q3 = enqueueConflict(q2, {
+      targetFile: 'USER.md',
+      existingClaim: 'A',
+      proposedClaim: 'B',
+      sourceSessionId: 's2',
+      untrusted: false,
+    })
+    expect(q3).toHaveLength(2)
+    expect(q3[1]!.id).not.toBe(q3[0]!.id)
+
+    // BUG-288: bootstrapCabinetHome refuses to follow or overwrite dangling symlinks
+    const bootData = join(dir, 'boot-data')
+    const bootDesk = join(dir, 'boot-desk')
+    const outsideTarget = join(dir, 'outside-secret.md')
+    mkdirSync(bootData, { recursive: true })
+    symlinkSync(outsideTarget, join(bootData, 'USER.md'))
+    bootstrapCabinetHome({ dataDir: bootData, deskDir: bootDesk, showcaseSeedDir })
+    expect(() => readFileSync(outsideTarget, 'utf8')).toThrow()
+
+    // BUG-349: oversized USER.md cannot squeeze out SOUL or Open Commitments when maxChars is tight
+    const snapDir = join(dir, 'snap')
+    mkdirSync(join(snapDir, 'advisors', 's1'), { recursive: true })
+    mkdirSync(join(snapDir, 'shared'), { recursive: true })
+    writeFileSync(join(snapDir, 'advisors', 's1', 'SOUL.md'), 'SOUL_CHARTER_MUST_SURVIVE', 'utf8')
+    writeFileSync(join(snapDir, 'USER.md'), 'U'.repeat(2400), 'utf8')
+    saveCommitments(snapDir, [{
+      id: 'c1',
+      text: 'COMMITMENT_MUST_SURVIVE',
+      quote: 'quote',
+      status: 'open',
+      sourceSessionId: 's1',
+      sourceTurn: 1,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      dedupeKey: 'c1-dedupe',
+    }])
+    const snap = buildFrozenPromptSnapshot({
+      dataDir: snapDir,
+      deskDir: join(snapDir, 'desk'),
+      seat: {
+        id: 's1',
+        displayName: 'Advisor',
+        roleSummary: 'Duty',
+        preset: 'cabinet-general',
+        clearance: 'confidential',
+        canDispatch: true,
+        canConsult: [],
+        authorizedDirs: [],
+        skills: [],
+        badge: 'A',
+        color: '#000',
+      },
+      maxChars: 2200,
+    })
+    expect(snap).toContain('SOUL_CHARTER_MUST_SURVIVE')
+    expect(snap).toContain('COMMITMENT_MUST_SURVIVE')
+  })
+
+  it('BUG-290: updateCommitmentsMarkdown preserves unmanaged headings/notes in-place and sanitizeCommitmentText caps surrogate-safe code points', () => {
+    const clean = sanitizeCommitmentText('<!-- | -->  保留文本🧑‍💼   ', 6)
+    expect(clean).toBe('保留文本🧑‍')
+    expect(/[\ud800-\udfff]/u.test(clean.replace(/[\ud800-\udbff][\udc00-\udfff]/gu, ''))).toBe(false)
+    expect(sanitizeCommitmentText('<!-- | -->', 200)).toBe('')
+
+    const rawMd = [
+      '# 自定义承诺分组',
+      '',
+      '- [ ] 手工备忘录条目（非托管）',
+      '- [ ] `c-keep` 原始承诺文本 <!-- session=s1 | turn=1 | quote=原话 | created=2026-12-01T00:00:00.000Z | updated=2026-12-01T00:00:00.000Z | dedupe=d1 -->',
+      '',
+      '> 用户底部注释保留',
+      '',
+    ].join('\n')
+    const updatedMd = updateCommitmentsMarkdown(rawMd, [{
+      id: 'c-keep',
+      text: '修订后的承诺文本',
+      quote: '原话',
+      status: 'open',
+      sourceSessionId: 's1',
+      sourceTurn: 1,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-04T00:00:00.000Z',
+      dedupeKey: 'd1',
+    }])
+    expect(updatedMd).toContain('# 自定义承诺分组')
+    expect(updatedMd).toContain('- [ ] 手工备忘录条目（非托管）')
+    expect(updatedMd).toContain('> 用户底部注释保留')
+    expect(updatedMd).toContain('修订后的承诺文本')
   })
 })

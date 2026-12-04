@@ -45,7 +45,24 @@ const WRITE_TOOLS = new Set(['write', 'edit'])
 const RECURSIVE_SEARCH_TOOLS = new Set(['grep', 'glob'])
 const EXTERNAL_WEB_TOOLS = new Set(['web_search', 'web_fetch', 'browser_navigate', 'browser_click'])
 const SHELL_TOOLS = new Set(['bash', 'pwsh', 'shell'])
+const WORKFLOW_TOOLS = new Set(['workflow', 'run_workflow'])
 const UNSAFE_MCP_TOOLS = new Set(['mcp__playwright-mcp__browser_run_code_unsafe'])
+
+export const SENSITIVE_USER_ENTRIES: ReadonlyArray<{ readonly rel: string; readonly label: string }> = [
+  { rel: '.ssh', label: '~/.ssh credentials directory' },
+  { rel: '.aws', label: '~/.aws credentials directory' },
+  { rel: '.gnupg', label: '~/.gnupg credentials directory' },
+  { rel: '.netrc', label: '~/.netrc credentials file' },
+  { rel: '.npmrc', label: '~/.npmrc token file' },
+  { rel: '.pypirc', label: '~/.pypirc token file' },
+  { rel: join('.config', 'gh'), label: '~/.config/gh GitHub CLI token directory' },
+  { rel: join('.docker', 'config.json'), label: '~/.docker/config.json registry credentials' },
+]
+
+export function isSensitiveEnvBasename(foldedBase: string): boolean {
+  if (foldedBase === '.env.example' || foldedBase === '.env.sample' || foldedBase === '.env.template') return false
+  return foldedBase === '.env' || foldedBase.startsWith('.env.') || foldedBase.endsWith('.env')
+}
 
 /**
  * Platforms whose default volume folds letter case. On those a target that does not exist yet is
@@ -92,27 +109,25 @@ interface CanonicalAuthorizedDir {
   readonly raw: string
 }
 
-function matchesCredentialPath(
+export function matchesCredentialPath(
   canonicalTarget: string,
-  dshHomeCanonical: string,
-  userHomeCanonical: string,
+  dshHomeCanonical: string | undefined,
+  userHomeCanonical: string | undefined,
   fold: (value: string) => string,
   inside: (target: string, root: string) => boolean,
 ): string | undefined {
   const base = fold(basename(canonicalTarget))
+  if (isSensitiveEnvBasename(base)) {
+    return '.env secret file'
+  }
   // `<dshHome>/.credentials*` (or any `.credentials*` inside dshHome)
-  if (inside(canonicalTarget, dshHomeCanonical) && base.startsWith('.credentials')) {
+  if (dshHomeCanonical !== undefined && inside(canonicalTarget, dshHomeCanonical) && base.startsWith('.credentials')) {
     return 'DSH credentials file (<dshHome>/.credentials*)'
   }
-  const sensitiveEntries: Array<{ path: string; label: string }> = [
-    { path: join(userHomeCanonical, '.ssh'), label: '~/.ssh credentials directory' },
-    { path: join(userHomeCanonical, '.aws'), label: '~/.aws credentials directory' },
-    { path: join(userHomeCanonical, '.gnupg'), label: '~/.gnupg credentials directory' },
-    { path: join(userHomeCanonical, '.netrc'), label: '~/.netrc credentials file' },
-    { path: join(userHomeCanonical, '.npmrc'), label: '~/.npmrc token file' },
-  ]
-  for (const entry of sensitiveEntries) {
-    if (inside(canonicalTarget, entry.path)) return entry.label
+  if (userHomeCanonical !== undefined) {
+    for (const entry of SENSITIVE_USER_ENTRIES) {
+      if (inside(canonicalTarget, join(userHomeCanonical, entry.rel))) return entry.label
+    }
   }
   return undefined
 }
@@ -169,20 +184,21 @@ export function checkHardGuardSync(
     })
   }
 
-  // 3. Physical tier reinforcement: sealed never runs web/browser/shell; external never runs shell
+  const isShellOrTerminal = SHELL_TOOLS.has(toolName) || toolName.startsWith('terminal_')
+  // 3. Physical tier reinforcement: sealed never runs web/browser/shell/terminal/workflow; external never runs shell/terminal/workflow
   if (ctx.seat.preset === 'cabinet-sealed') {
-    if (EXTERNAL_WEB_TOOLS.has(toolName) || toolName.startsWith('mcp__') || SHELL_TOOLS.has(toolName)) {
+    if (EXTERNAL_WEB_TOOLS.has(toolName) || toolName.startsWith('mcp__') || isShellOrTerminal || WORKFLOW_TOOLS.has(toolName)) {
       return formatThreePartRefusal({
-        reason: `内密核算档（cabinet-sealed）物理禁止外网工具与无约束 Shell（${toolName}）。`,
+        reason: `内密核算档（cabinet-sealed）物理禁止外网工具、无约束 Shell 与编排工具（${toolName}）。`,
         impact: '已阻断潜在的数据外泄通道。',
         howToFix: '请使用本地无网确定性工具 cabinet_calc、read_document 与 verify_deliverable。',
       })
     }
   }
-  if (ctx.seat.preset === 'cabinet-external' && (SHELL_TOOLS.has(toolName) || toolName === 'session_recall')) {
+  if (ctx.seat.preset === 'cabinet-external' && (isShellOrTerminal || toolName === 'session_recall' || WORKFLOW_TOOLS.has(toolName))) {
     return formatThreePartRefusal({
-      reason: `情报外联档（cabinet-external）物理禁止 Shell 与跨会话检索（${toolName}）。`,
-      impact: '已阻止不可信外源输入借助 Shell 或会话历史越界读取机密。',
+      reason: `情报外联档（cabinet-external）物理禁止 Shell、脚本编排与跨会话检索（${toolName}）。`,
+      impact: '已阻止不可信外源输入借助 Shell、工作流或会话历史越界读取机密。',
       howToFix: '请使用 tool-web 与受围栏保护的 read_document 完成调研，再交付给协调席综合判断。',
     })
   }
@@ -232,14 +248,14 @@ export function checkHardGuardSync(
     // The authorized dir that OWNS this target (longest prefix, BUG-168); reused by every fence.
     const matchedAuth = matchAuthorizedDir(authorizedCanonical, canonical, fold, inside)
 
-    // 5a. All seats: unconditional credential & secret directory hard deny (including recursive search ancestors, BUG-188)
+    // 5a. All seats: unconditional credential & secret directory hard deny (including recursive search ancestors, BUG-188 + BUG-360)
     const credHit = matchesCredentialPath(canonical, dshHomeCanonical, userHomeCanonical, fold, inside)
       ?? (isRecursiveSearch && inside(dshHomeCanonical, canonical)
         ? 'DSH credentials root (<dshHome>/.credentials*)'
         : isRecursiveSearch
-          ? ['.ssh', '.aws', '.gnupg', '.netrc', '.npmrc']
-              .map(entry => ({ entry, path: join(userHomeCanonical, entry) }))
-              .find(({ path }) => inside(path, canonical))?.entry
+          ? SENSITIVE_USER_ENTRIES
+              .map(entry => ({ label: entry.label, path: join(userHomeCanonical, entry.rel) }))
+              .find(({ path }) => inside(path, canonical))?.label
           : undefined)
     if (credHit !== undefined) {
       return formatThreePartRefusal({
@@ -301,7 +317,7 @@ export function checkHardGuardSync(
         || inside(canonical, join(dataDirCanonical, 'audit'))
         || (inside(canonical, sharedRoot) && foldedCanonical.endsWith('.json'))
       const allowedExternal = controlPlane
-        ? !isWrite
+        ? false
         : inside(canonical, deskDirCanonical)
           || (!isWrite && inside(canonical, ownAdvisorCanonical))
           || (!isWrite && inside(canonical, sharedRoot) && !inside(canonical, confidentialCanonical))

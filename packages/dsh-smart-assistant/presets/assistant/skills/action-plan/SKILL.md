@@ -35,8 +35,7 @@ principal asks for it to be recorded):
 1. Write the plan under `deliverables/<YYYY-MM-DD>-<slug>/` with a short `README.md` naming the
    four fields per action, sequence and dependencies, deferrals with reasons, and sources; load
    `work-delivery` for the four sections and the `present` step.
-2. Record explicit commitments the principal wants tracked in `commitments.md` with verbatim
-   provenance — never invent deadlines the principal did not state.
+2. State explicit commitments the principal wants tracked (with verbatim provenance, never inventing deadlines) so the host commitments tracker (`shared/commitments.md` / `remember_preference`) or Commitments panel records them — never raw-write `<deskDir>/commitments.md`.
 3. For a dated follow-up the principal explicitly asks to be reminded about, create a schedule entry
    in the same turn per the `morning-brief` skill.
 

@@ -48,9 +48,14 @@ for (const name of readdirSync(distDir)) {
 
 const packed = spawnSync('pnpm', ['pack', '--pack-destination', distDir], { cwd: packageDir, encoding: 'utf8' })
 const packedPath = (packed.stdout ?? '').trim().split('\n').filter(Boolean).pop()
-const tarball = packedPath && isAbsolute(packedPath) ? packedPath : join(distDir, packedPath ?? '')
-report('pnpm pack', packed.status === 0 && packedPath === join(distDir, tarballName),
+const tarball = packedPath ? (isAbsolute(packedPath) ? packedPath : join(distDir, packedPath)) : ''
+const packOk = packed.status === 0 && tarball === join(distDir, tarballName) && existsSync(tarball)
+report('pnpm pack', packOk,
   `exit ${packed.status}, ${packedPath ?? 'no tarball'}${(packed.stderr ?? '').trim() ? `: ${(packed.stderr ?? '').trim().split('\n')[0]}` : ''}`)
+if (!packOk) {
+  console.error(`\nexport-dist: ${failed.length} check(s) failed`)
+  process.exit(1)
+}
 
 writeFileSync(`${tarball}.sha256`, `${createHash('sha256').update(readFileSync(tarball)).digest('hex')}  ${tarballName}\n`, 'utf8')
 report('tarball checksum written', existsSync(`${tarball}.sha256`), `${tarballName}.sha256`)

@@ -46,7 +46,7 @@ const SURFACE_RULES = [
       p === 'package.json'
       || p === 'packages/dsh-smart-assistant/package.json'
       || p === 'packages/dsh-smart-assistant/cordis.patch.yml'
-      || p === 'tools/release/bootstrap.mjs'
+      || p === 'packages/dsh-smart-assistant/bootstrap.mjs'
       || p === 'packages/dsh-smart-assistant/src/index.ts'
       || p === 'packages/dsh-smart-assistant/src/roster.ts'
       || p.startsWith('packages/dsh-smart-assistant/src/host/'),

@@ -21,9 +21,9 @@ skipping the second one.
 
 | Distilled thing | Where it goes | Rule |
 |---|---|---|
-| Principal profile, timezone, or standing style | `USER.md` | One crisp line per preference |
-| Settled cross-seat fact or decision | `shared/MEMORY.md` | Keep within 200 lines / 25 KB budget |
-| Seat-specific domain context | `advisors/<seatId>/MEMORY.md` | Dated, falsifiable, with source |
+| Principal profile, timezone, or standing style | `USER.md` (via primary `remember_preference`, never raw file write) | One crisp line per preference |
+| Settled cross-seat fact or decision | `shared/MEMORY.md` (via primary `remember_preference`, or reply summary for specialists) | Keep within 200 lines / 25 KB budget |
+| Seat-specific domain rubric or detailed notes | `advisors/<seatId>/topics/<topic>.md` (`advisors/<seatId>/MEMORY.md` is host-consolidated read-only) | Dated, falsifiable, with source |
 | A recurring procedure you would otherwise re-derive | `<cabinetHome>/skills/<name>/SKILL.md` | Kebab-case name + clear trigger |
 
 4. **Surface conflicts instead of overwriting.** If a new preference or fact contradicts an existing

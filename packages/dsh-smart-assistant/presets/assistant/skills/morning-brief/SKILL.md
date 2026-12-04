@@ -12,10 +12,10 @@ dates or schedule reminders the principal did not ask for; when they do ask, wir
 
 ## 1. Schedule on explicit request (same turn)
 
-When the principal asks to be reminded on a date or weekly:
+When the principal asks for a one-off dated reminder or recurring weekly review:
 
-- `schedule_create` with a concise `title` and `at` = the requested time, or **09:00 on that date in
-  the principal's IANA timezone** (ask once, then record the timezone in `USER.md`);
+- For a one-time dated reminder, call `schedule_create` with concise `title` and `at` = the requested ISO timestamp (**09:00 on that date in the principal's IANA timezone**; ask once, then record via `remember_preference`);
+- For a recurring weekly review, use `schedule_create` with `weekly: { weekdays: [...], time: '09:00', time_zone: '<IANA>' }` (never pass `at` for a weekly cadence);
 - `prompt` = `[due follow-up] <topic> — present the contextual brief per the morning-brief skill`
   (or `[weekly review] — present the weekly reconciliation per the morning-brief skill`);
 - keep one schedule per reminder: if the date moves, call `schedule_update`; if completed or
@@ -23,11 +23,11 @@ When the principal asks to be reminded on a date or weekly:
 
 ## 2. The brief moment — read context first
 
-When the scheduled prompt arrives, read before writing:
+When the scheduled prompt arrives, consult your injected cabinet snapshot first (or read explicitly inside your authorized paths, never treating `<deskDir>/commitments.md` as a desk file):
 
 1. `USER.md` and `shared/MEMORY.md` — standing preferences, timezone, and prior decisions;
-2. `commitments.md` — open commitments and their verbatim source anchors;
-3. your own `advisors/<seatId>/MEMORY.md` and relevant `topics/` notes.
+2. `shared/commitments.md` (via your injected Open Commitments snapshot or `<cabinetHome>/shared/commitments.md`) — open commitments and their verbatim source anchors;
+3. your own `advisors/<seatId>/MEMORY.md` (read-only snapshot) and `advisors/<seatId>/topics/` notes.
 
 Deliver in ONE concise message in the principal's language inside your own session (never interrupt
 another advisor's active conversation):
@@ -41,8 +41,8 @@ Three short blocks maximum, no essay, no tables of zeros.
 ## 3. Silence, defer, budget
 
 - The principal **defers** -> `schedule_update` to the new date and confirm in one line.
-- The principal **silences** -> `schedule_delete` and record the preference in `USER.md` or
-  `MEMORY.md` so a later session does not re-create it.
+- The principal **silences** -> `schedule_delete` and record the preference via `remember_preference`
+  into `USER.md` or `shared/MEMORY.md` so a later session does not re-create it.
 - **One delivery per due.** Do not re-ping without new information.
 
 ## 4. Honest limits

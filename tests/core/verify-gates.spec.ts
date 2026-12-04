@@ -394,4 +394,104 @@ describe('BUG-134/136/140/141: arithmetic, numbers, memo and links admit legal i
     expect(freshness.staleCount).toBe(1)
     expect(freshness.entries[0]?.status).toBe('missing')
   })
+
+  it('BUG-242/252/254/293/294/298/344/345/346: closes verification, citation, arithmetic, link and memo-gate bypasses', () => {
+    // BUG-242 & BUG-293: unit magnitude quantifiers and comma-thousands prefix collisions
+    expect(documentPrintsNumber('利润 1234万元', 1234)).toBe(false)
+    expect(documentPrintsNumber('总量 5万亿元', 50_000)).toBe(false)
+    expect(documentPrintsNumber('金额：12,345 元', 12)).toBe(false)
+    expect(documentPrintsNumber('营收 1,234,567.89 元', 1)).toBe(false)
+
+    // BUG-254 & BUG-294: comma validation, postfix percentage, no binary %, and no non-script path bypass
+    const arithBad = checkArithmetic([
+      { label: 'badComma', value: 15, script: '1,2 + 3' },
+      { label: 'badMod', value: 0, script: '100 % 5' },
+      { label: 'badPath', value: 1, script: './README.md' },
+      { label: 'goodPct', value: 5, script: '100 * 5%' },
+    ])
+    expect(arithBad.kind).toBe('ok')
+    if (arithBad.kind === 'ok') {
+      expect(arithBad.value.problems.map(p => [p.label, p.reason])).toEqual([
+        ['badComma', 'expression-invalid'],
+        ['badMod', 'expression-invalid'],
+        ['badPath', 'not-computable'],
+      ])
+    }
+
+    // BUG-298 & BUG-346: Chinese colon, ordered lists, link titles, code fences, inline links/backticks
+    const rec = [
+      '## 证据',
+      '- data/q3.csv：Q3 营收',
+      '1. [Q3](data/q3.csv "optional title")',
+      '- 收入 100 万（见 `inbox/q4.csv:L2-L5`）',
+      '- **成本**：见 [成本表](inbox/cost.csv:L3)',
+      '```md',
+      '- `fake/in-fence.csv` — ignored',
+      '# fake heading inside fence',
+      '```',
+      '- data/after-fence.csv：fence 之后依然在证据节',
+    ].join('\n')
+    expect(citationsFromRecord(rec).map(c => c.target)).toEqual([
+      'data/q3.csv',
+      'data/q3.csv',
+      'inbox/q4.csv:L2-L5',
+      'inbox/cost.csv:L3',
+      'data/after-fence.csv',
+    ])
+
+    // BUG-252: #p<N> and #section=<name> existence checks
+    const base = mkdtempSync(join(tmpdir(), 'core-cite-loc-'))
+    dirs.push(base)
+    writeFileSync(join(base, 'doc.md'), '# Title\n\n## Real Section\nOK\n', 'utf8')
+    const citeVerdict = checkCitations(base, [
+      { target: 'doc.md#section=Real Section', claim: 'exists' },
+      { target: 'doc.md#section=DoesNotExist', claim: 'missing section' },
+      { target: 'doc.md#p99', claim: 'missing page' },
+    ])
+    expect(citeVerdict.kind).toBe('ok')
+    if (citeVerdict.kind === 'ok') {
+      expect(citeVerdict.value.problems.map(p => p.reason)).toEqual(['section-not-found', 'page-out-of-range'])
+    }
+
+    // BUG-344: :L<n> suffixes, link titles, and 4-backtick fences in checkRelativeLinks
+    writeFileSync(join(base, '01-data.csv'), 'a,b\n1,2\n', 'utf8')
+    const relRes = checkRelativeLinks([
+      '- [数据](01-data.csv:L2)',
+      '- [缺失](02-missing.md "title")',
+      '````md',
+      '```md',
+      '- [示例](not-real.md)',
+      '```',
+      '- [同在4反引号内](still-fenced.md)',
+      '````',
+    ].join('\n'), base)
+    expect(relRes.problems).toEqual([{ line: 2, label: '缺失', target: '02-missing.md', reason: 'missing' }])
+
+    // BUG-345: negated headings must not pass memo-gate, and 4-backtick fences must not close at 3 backticks
+    const badMemo = [
+      '# 备忘录',
+      '## 事实核查完全失败',
+      'x',
+      '## 假设不可用',
+      'x',
+      '## 选项已过期',
+      'x',
+      '## 建议不要采纳任何方案',
+      'x',
+      '## 未决为零',
+      'x',
+      '````md',
+      '```md',
+      '- [TODO] fence example',
+      '```',
+      'still fenced TODO',
+      '````',
+    ].join('\r\n')
+    const memoVerdict = checkDecisionMemo(badMemo)
+    expect(memoVerdict.kind).toBe('ok')
+    if (memoVerdict.kind === 'ok') {
+      expect(memoVerdict.value.sectionsFound).toEqual([])
+      expect(memoVerdict.value.placeholders).toEqual([])
+    }
+  })
 })

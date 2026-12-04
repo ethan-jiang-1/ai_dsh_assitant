@@ -57,6 +57,13 @@ describe('BUG-109 delivery contract', () => {
     expect(toDeskDeliverableDir('/other/desk/deliverables/x/a.md', DESK)).toBeUndefined()
     expect(toDeskDeliverableDir('deliverables/../secret', DESK)).toBeUndefined()
     expect(toDeskDeliverableDir('notes/plain.md', DESK)).toBeUndefined()
+
+    // BUG-296 & BUG-361: bold status key, word boundary on draft/review, and negated/historical draft prose
+    expect(classifyDeliverableText('- **状态**：已定稿\n\n## Q3 Business Review\nOK.')).toBe('confirmed')
+    expect(classifyDeliverableText('# Bank Overdraft Report\n\nLedger figures.')).toBeUndefined()
+    expect(classifyDeliverableText('状态：draft (preview)')).toBe('draft')
+    expect(classifyDeliverableText('# 交付\n\n- 版本状态：已定稿（非 draft 草稿，正式 confirmed）')).toBe('confirmed')
+    expect(classifyDeliverableText('# 交付\n\n本文档已从 draft 阶段升级为定稿，状态：confirmed。')).toBe('confirmed')
   })
 
   it('collects dirs out of nested tool arguments (present files, write paths)', () => {
@@ -106,9 +113,21 @@ describe('BUG-110 pending decisions', () => {
     expect(inline[0]?.source).toBe('reply')
 
     const previous = [{ id: 'pi-9', label: '参加人数上限', source: 'deliverable' }]
-    const merged = mergePendingItems(previous, extractPendingItems([readme]), false)
-    expect(merged.find(item => item.label === '参加人数上限')?.id).toBe('pi-9')
+    expect(mergePendingItems(previous, extractPendingItems([readme]), false).find(item => item.label === '参加人数上限')?.id).toBe('pi-9')
     expect(mergePendingItems(previous, extractPendingItems([readme]), true)).toEqual([])
+
+    // BUG-297: ignore fenced code blocks and completed `- [x]` checkboxes
+    const fencedAndChecked = [
+      '```md',
+      '## 待主人拍板',
+      '- 示例待办（代码块内）',
+      '```',
+      '',
+      '## 待确认事项',
+      '- [x] 已确认事项',
+      '- [ ] 待决定事项',
+    ].join('\n')
+    expect(extractPendingItems([fencedAndChecked]).map(i => i.label)).toEqual(['待决定事项'])
   })
 })
 

@@ -171,3 +171,104 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-239](BUG-239-matter-composer-fade-uses-base-bg-and-nav-badge-low-contrast.md) | 专项暖纸面底部输入遮罩仍显冷色底座，且深/浅色 `.dsha-nav-badge` 白色数字与琥珀底对比度不足 | 2026-12-04 |
 | [BUG-240](BUG-240-reader-retains-scroll-and-tab-state-across-deliverables.md) | 溯源阅读器切换交付物时保留上一份文档的 `scrollTop` 与窄屏标签页状态 | 2026-12-04 |
 | [BUG-241](BUG-241-reader-parser-leaves-broken-zh-citation-parens-and-drops-sections.md) | 溯源阅读器提取引用后残留空中文括号 `（见 ）。`，且「核心结论」等常见章节标题与行内链接未正确解析 | 2026-12-04 |
+| [BUG-242](BUG-242-verification-trust-unit-magnitude-bypass-and-unexecuted-script-tick.md) | `documentPrintsNumber` 混淆 `元`/`万`/`亿` 数量级且对未执行随包脚本授予 `host-recomputed` 绿标 | 2026-12-04 |
+| [BUG-243](BUG-243-deliverable-verification-slices-figures-at-6-hiding-fabricated-rows.md) | `parseDeliverableVerification` 硬截断 `figures.slice(0, 6)`，第 7 项起伪造数字与关联汇总全失真 | 2026-12-04 |
+| [BUG-244](BUG-244-pin-memory-bypasses-poison-guard-mislabels-origin-and-ignores-missing-id.md) | `/api/cabinet.pin-memory` 绕过记忆防投毒校验、将 AI 回复冒标为 `user-explicit` 且忽略父代污点与缺失 `messageId` | 2026-12-04 |
+| [BUG-245](BUG-245-reconcile-flips-reused-delivered-matter-back-before-turn-ends.md) | 复用已交付专事追加任务后，`reconcileActiveMatters` 在下一次轮询时立刻把状态翻回 `delivered` | 2026-12-04 |
+| [BUG-246](BUG-246-enqueue-conflict-produces-duplicate-ids-after-resolution.md) | `enqueueConflict` 对已解决过的相同矛盾重复入队并生成碰撞的重复 `id` | 2026-12-04 |
+| [BUG-247](BUG-247-routine-schedule-sync-skips-updates-orphans-and-ignores-seat-id.md) | `runSyncRoutineSchedules` 不清理空列表残留日程、不更新已改时间的日程，且无视 `routine.seatId` 全挂主理人 | 2026-12-04 |
+| [BUG-248](BUG-248-skills-and-soul-instruct-writes-hard-denied-by-host-owned-guard.md) | 内置 Skill 与默认人设指示幕僚直接写 `advisors/<seatId>/MEMORY.md` 与 `shared/commitments.md`，与同步硬守卫冲突 | 2026-12-04 |
+| [BUG-249](BUG-249-seat-badge-utf16-slice-splits-emoji-and-ignores-empty-clear.md) | `handlePostSeat` 用 UTF-16 `.slice(0, 4)` 截断复合 Emoji 徽章产生残缺代理对，且编辑清空 `badge` 被静默忽略 | 2026-12-04 |
+| [BUG-250](BUG-250-action-board-search-filter-hides-matters-in-collapsed-rail.md) | 行动看板搜索框的过滤关键字在左侧栏折叠成图标轨后继续生效，导致事项圆点与 `+N` 全部隐形 | 2026-12-04 |
+| [BUG-251](BUG-251-memory-hub-inline-empty-edit-silently-deletes-bullet.md) | 「记忆与成果」行内编辑清空内容直接提交会无确认静默删除整条记忆且提示「已更新」 | 2026-12-04 |
+| [BUG-252](BUG-252-check-citations-ignores-parsed-page-and-section-locators.md) | `checkCitations` 解析了 `#p<N>` 页码与 `#section=<name>` 锚点却从未校验其是否存在 | 2026-12-04 |
+| [BUG-253](BUG-253-document-reader-pdf-tj-page-shift-and-xlsx-phonetic-leak.md) | `extractDocumentText` 漏提取 PDF `TJ` 数组、误标压缩流页码并把 XLSX `<rPh>` 拼音拼入单元格 | 2026-12-04 |
+| [BUG-254](BUG-254-arithmetic-gate-comma-strip-and-modulo-percentage-mismatch.md) | `evaluateArithmeticExpression` 无差别去逗号误算 `1,2+3=15`，且将 `%` 作取模处理并拒绝 `5%` | 2026-12-04 |
+| [BUG-255](BUG-255-source-preview-rejects-hash-line-anchors-and-dumps-binary-xlsx.md) | `/api/cabinet.source` 与 `readCitedSource` 拒绝 `#L<N>` 锚点且直接吐出 `.xlsx` 二进制乱码 | 2026-12-04 |
+| [BUG-256](BUG-256-routines-panel-leaks-orphan-session-rpc-error-and-hides-disabled-seat.md) | `RoutinesPanel` 点击已不存在的来源会话泄露内部 RPC 错误，且卡片不识别已禁用席位 | 2026-12-04 |
+| [BUG-257](BUG-257-run-routine-now-marks-ok-synchronously-and-counts-dirs-tmp-in-inbox.md) | `runRoutineNow` 未等执行即写死 `lastStatus: 'ok'`，且 `deskInboxFiles()` 把空目录和 `.tmp` 计入收件箱 | 2026-12-04 |
+| [BUG-258](BUG-258-consolidate-session-toctou-clobbers-concurrent-memory-edits.md) | `consolidateSessionNow` 在长耗时模型请求前读盘并在返回后盲目回写，存在 TOCTOU 丢更新风险 | 2026-12-04 |
+| [BUG-259](BUG-259-in-memory-session-parent-breaks-taint-lineage-across-restarts.md) | `sessionParent` 父子血缘仅存内存且 `agent/created` 监听未判活，宿主重启或热重载后污点继承断裂 | 2026-12-04 |
+| [BUG-260](BUG-260-seat-can-consult-allows-dangling-ids-and-tab-switch-drops-draft.md) | `/api/cabinet.seat` 允许写入不存在的 `canConsult` 幽灵席位，且 `CabinetPanel` 切子页签直接丢失未保存草稿 | 2026-12-04 |
+| [BUG-261](BUG-261-matter-view-contradictory-warn-style-with-active-label-on-pending-items.md) | `matterView` 对带 `pendingItems` 的 `active` 专事发出自相矛盾的「预警样式 + 执行中标签」 | 2026-12-04 |
+| [BUG-262](BUG-262-reader-detaches-section-continuation-lines-and-keeps-scroll-on-same-title.md) | `parseDeliverableSections` 剥离节内非列表续行段落，且 `SourceLinkedReader` 切换同标题交付不重置滚动与页签 | 2026-12-04 |
+| [BUG-263](BUG-263-english-routine-i18n-leak-and-ambient-dock-seen-proposals-resurface.md) | 英文界面下例行任务直出中文持久化文案，且 `AmbientDock` 已应用记忆横幅在重挂载后反复重现 | 2026-12-04 |
+| [BUG-264](BUG-264-test-runner-live-allow-skip-leaks-to-all-lanes.md) | `checks/test/run.mjs` 在 `--all` / 默认模式下全局泄漏 `live` 车道 `allowSkip`，致 `.skip`/`.todo` 与 0 用例守卫失效 | 2026-12-04 |
+| [BUG-265](BUG-265-eval-reflection-valid-json-tautology-false-green.md) | `checks/eval/lib/harness-adapter.mjs` 反思评测 `validJson` 含永真析取，致 `live`/`replay` 模式畸形 JSON 假绿 | 2026-12-04 |
+| [BUG-266](BUG-266-dev-instance-print-pid-skips-ownership-check-sigkill.md) | `tools/dev/instance.mjs --print-pid` 未复用 `pidAlive` 归属校验，OS 回收旧 PID 后 `start.sh --fresh` 盲杀无关进程 | 2026-12-04 |
+| [BUG-267](BUG-267-probe-service-empty-pid-kills-own-process-group.md) | `probes/cdp/probe-service.mjs` 对空 PID 文件传入 `kill(0, SIGTERM)` 误杀自身进程组且与 `webui-frozen-journeys` 文件名不匹配 | 2026-12-04 |
+| [BUG-268](BUG-268-flush-settlements-splice-before-resolve-turns-approval-to-empty-done.md) | `flushSettlements` 在 `await resolveAgent` 前先 `splice` 队头，并发审批放行时错发空正文「已完成」回调而幕僚仍在运行 | 2026-12-04 |
+| [BUG-269](BUG-269-flush-settlements-reports-error-dispatch-as-completed.md) | `flushSettlements` 未判别 `live.status === 'error'`，失败或超限中断的子代理派单均向主理人汇报为「已完成」 | 2026-12-04 |
+| [BUG-270](BUG-270-cabinet-ask-wait-send-message-swallows-error-and-leaks-running.md) | `cabinet_ask(wait: true)` 在 `sendMessage` 续聊与 `spawn` 激活拒绝分支吞错且永久泄漏 `'running'` 派单记录 | 2026-12-04 |
+| [BUG-271](BUG-271-subagent-send-message-overwrites-active-map-and-cold-resume-double-wakes.md) | `cabinet_ask` `subagents.sendMessage` 续聊覆盖 `activeDispatchBySession` 致并发死锁，且 `coldResume` 缺 `delivery: 'caller'` 双重唤醒父专事 | 2026-12-04 |
+| [BUG-272](BUG-272-cabinet-ask-wait-root-drops-unwind-callback-and-never-subagent-unwinds.md) | `cabinet_ask(wait: true)` 根会话回落超 90s 展开后丢失回调；且对 `never` 子代理误因 `approval/asked` 提前退出、`ask_user_question` 双倍唤醒 | 2026-12-04 |
+| [BUG-273](BUG-273-subagent-start-activation-failure-leaks-dangling-matter-child.md) | `subagents.startActivation` 失败未回滚 `matter.specialistChildren[to]` 与 `subagentSeatBindings`，致专事后续向该席派单永久失效 | 2026-12-04 |
+| [BUG-274](BUG-274-is-seat-busy-with-user-races-followup-and-dismiss-leaks-maps.md) | `isSeatBusyWithUser` 同微任务连发 FIFO `cabinet_ask` 误拒 `busy_with_user`；`dismissDispatch` 遗漏清理三张内部派单映射 | 2026-12-04 |
+| [BUG-275](BUG-275-parallel-tool-result-clears-pending-question-before-answered.md) | 同轮并发工具调用中任一 `tool/result` 无条件清零 `matter.pendingQuestion`，令未回答的 `ask_user_question` 提前熄灭状态 | 2026-12-04 |
+| [BUG-276](BUG-276-routine-weekdays-zero-based-vs-iso-and-partial-delete-orphans.md) | `routines.ts` 按 JS `0..6` 校验 `weekdays` 与 DSH ISO `1..7` 冲突致周日静默丢失，且删改部分定时例程遗留孤儿日程 | 2026-12-04 |
+| [BUG-277](BUG-277-rotate-seat-misses-busy-guard-schedule-resync-and-late-callback-fence.md) | `rotateSeat` 缺席位忙碌校验并吞 `WorkspaceActiveSessionError`，轮转/搬家均漏重同步 `scheduleId` 且迟到派单仍唤醒已归档旧主会话 | 2026-12-04 |
+| [BUG-278](BUG-278-open-matter-reuse-swallows-resolve-error-and-create-lacks-title-lock.md) | `openMatter` 复用吞掉 `resolveAgent` 失败并覆写并发变更，新建缺按标题互斥锁与失败回滚致重复建事 | 2026-12-04 |
+| [BUG-279](BUG-279-close-archive-stale-snapshot-and-reopen-reconcile-rearchive-race.md) | `closeAndArchiveMatter` 8 秒后用旧快照覆写并发更新；`reopenMatter` 先落盘后解档被轮询翻回归档 | 2026-12-04 |
+| [BUG-280](BUG-280-reconcile-updated-at-masks-pending-items-and-stale-reply-replays.md) | `reconcileActiveMatters` 借 `updatedAt` 屏蔽磁盘待拍板项，且 `latestMatterReply` 跨轮不清零重播旧内容 | 2026-12-04 |
+| [BUG-281](BUG-281-roster-bridge-dispose-leaves-wait-timers-and-settlement-microtasks.md) | 插件卸载/HMR 时未清理 `waitForSessionTurn` 90s 定时器与 `flushSettlements` 微任务，重载后仍在旧实例运行 | 2026-12-04 |
+| [BUG-282](BUG-282-external-tier-read-fence-whitelists-control-plane-and-audit-json.md) | `cabinet-external` 读围栏放行 `cabinet.yaml`、`dispatches.json`、`shared/*.json` 与 `audit/` 且不置污点 | 2026-12-04 |
+| [BUG-283](BUG-283-handle-conflict-broadcasts-private-memory-deltas-to-external-seats.md) | `handleConflict` 经全局 `memoryDeltas` 向 `cabinet-external` 广播私有顾问记忆，且 `consumeMemoryDeltaForSession` 超 395 字符即永久丢消息 | 2026-12-04 |
+| [BUG-284](BUG-284-calc-reads-unbounded-files-before-limit-and-case-sensitive-cred-check.md) | `runOfflineCalc` 先全量 `readFileSync` 入宿主堆再判字节上限，且凭证校验区分大小写、`verify-tool` 传 `dataDir` 越权 | 2026-12-04 |
+| [BUG-285](BUG-285-turn-budget-reset-sources-misses-agent-message-and-subagent-settled.md) | `TURN_BUDGET_RESET_SOURCES` 漏收子代理续聊 `'agent-message'` 与 `'subagent-settled'`，致写盘计数跨轮累积提前撞墙 | 2026-12-04 |
+| [BUG-286](BUG-286-open-matter-reuse-skips-context-files-confidential-taint.md) | `cabinet_open_matter` 复用已有专事时跳过 `contextFiles` 机密污点检查，新建路径亦忽略席位 `authorizedDirs` | 2026-12-04 |
+| [BUG-287](BUG-287-verify-deliverable-dir-mode-follows-symlinked-readme-past-guard.md) | `verify_deliverable` 传目录时在硬守卫之后拼接 `README.md` 并跟随符号链接，外联席可越界嗅探机密标题与占位符 | 2026-12-04 |
+| [BUG-288](BUG-288-host-boot-allows-escaped-yaml-dangling-symlink-overwrite-in-seed.md) | `CabinetHostService` 启动在 `bootstrapCabinetHome` 前仅拦截 `'corrupt'` 而放行 `'escaped'`，悬空软链可借模板初始化覆写外部文件 | 2026-12-04 |
+| [BUG-289](BUG-289-cabinet-routes-unserialized-rmw-races-overwrite-proposals-conflicts.md) | `cabinet-routes` 提案/冲突/承诺/文件四条路由跨 `await writeBrainFile` 无锁读写改写，并发请求互相覆盖记忆与侧车状态 | 2026-12-04 |
+| [BUG-290](BUG-290-handle-commitments-wipes-unstructured-lines-and-strips-before-empty-check.md) | `handleCommitments` 整表重写静默删除 `shared/commitments.md` 中非托管文本行，`<!-- | -->` 逃逸后落盘为空文本且劈裂 Emoji | 2026-12-04 |
+| [BUG-291](BUG-291-handle-conflict-fallback-leaks-to-shared-memory-and-skips-url-check.md) | `handleConflict` 失效目标降级写入 `shared/MEMORY.md` 致跨席外泄、未传 `untrustedContext` 放行原始 URL，且 `rewrite` 用子串替换 | 2026-12-04 |
+| [BUG-292](BUG-292-seat-update-disabled-preset-orphans-session-and-source-masks-403-as-404.md) | `handlePostSeat` 改停用席位档位泄漏在存会话且无效参数错报 `409`；`/api/cabinet.file` 无大小上限、`/source` 把 `403/400` 吞为 `404` | 2026-12-04 |
+| [BUG-293](BUG-293-document-prints-number-matches-leading-group-of-comma-thousands.md) | `documentPrintsNumber` 对无单位整数漏防后随 `,\d` 千分位分组，导致 `"12,345"` 命中 `12` 并获授 `host-recomputed` 绿标 | 2026-12-04 |
+| [BUG-294](BUG-294-classify-script-dot-slash-bypasses-arithmetic-gate-on-non-scripts.md) | `classifyScript` 放行任意含 `/` 字符串，`script: './README.md'` 即可完全绕过 `verify_deliverable` 算术复算门 | 2026-12-04 |
+| [BUG-295](BUG-295-save-dispatch-and-matters-slice-truncation-evicts-active-records.md) | `saveDispatchRecords` 与 `saveMatters` 按插入顺序 `.slice(-N)` 裁切，超 50 条派单或 200 条事项后从盘静默删掉早期活跃项 | 2026-12-04 |
+| [BUG-296](BUG-296-deliverable-contract-misses-bold-status-and-misfires-draft-substrings.md) | `classifyDeliverableText` 不识粗体状态键 `**状态**：已定稿`，`draft` 缺词界误命中 `overdraft` 且 `draft (preview)` 错判为 `review` | 2026-12-04 |
+| [BUG-297](BUG-297-extract-pending-items-parses-code-fences-and-checked-boxes.md) | `extractPendingItems` 穿透 Markdown 代码块抓取示例待办，且保留已完成 `- [x]` 复选框作「等你拍板」项 | 2026-12-04 |
+| [BUG-298](BUG-298-citations-from-record-rejects-zh-colon-numbered-lists-and-code-fences.md) | `citationsFromRecord` 不认中文冒号 `：` 与序号列表 `1.`、未剥链接标题且穿透代码块栅栏 | 2026-12-04 |
+| [BUG-299](BUG-299-xlsx-inline-str-truncation-unescaped-formula-and-corrupt-zip-silent-ok.md) | `extractXlsxLines` 截断多 run 富文本 `inlineStr` 且漏解公式串 `<v>` XML 实体；损坏 ZIP Office 文件静默返 `ok: true` | 2026-12-04 |
+| [BUG-300](BUG-300-relocation-skips-disabled-sessions-on-empty-active-and-leaks-deleted-seat.md) | `executeDeskRelocation` 全员停用时跳过清理旧绑定，并发删席时漏检冲突并永久孤立新会话与日程；`executeSeatRotation` 亦未拦停用态 | 2026-12-04 |
+| [BUG-301](BUG-301-freshness-uncaught-eacces-crash-and-reader-loads-binary-as-utf8.md) | `checkSourceFreshness` 无 try/catch 遇不可读或删失文件抛出未捕获异常；`readDeliverableBundle` 把二进制文件当 UTF-8 全量读入 | 2026-12-04 |
+| [BUG-302](BUG-302-ambient-dock-review-opens-subagent-id-in-workspace-instead-of-right-pane.md) | `AmbientDock` 的「去确认 / Review」按钮把子代理 `childSessionId` 当工作区根会话打开而非右栏 `subagentchat` 分屏 | 2026-12-04 |
+| [BUG-303](BUG-303-inbox-watcher-retains-deleted-files-forever-and-masks-watch-errors.md) | `DeskInboxWatcher` 从不剔除已删/移走/置空的 `'new'` 到件，且 `watch` 报错后 `isWatching` 仍假报 `true` | 2026-12-04 |
+| [BUG-304](BUG-304-cabinet-panel-save-overwrites-target-with-previous-file-during-load.md) | `CabinetMainPanel` 切换文件后在 `readFile` 在途或失败期间未锁编辑器，点「保存文件」直接用旧文件内容覆写新文件 | 2026-12-04 |
+| [BUG-305](BUG-305-memory-views-miss-conflict-resolution-and-style-errors-as-green-ok.md) | `CabinetMemoryView` 与 `MemoryHubPanel` 仅盯 `conflicts.length` 导致外部裁决后正文不刷新，且前者错误提示一律绿底渲染 | 2026-12-04 |
+| [BUG-306](BUG-306-markdown-safe-strips-placeholder-angles-in-code-and-reader-dupes-recs.md) | `MarkdownSafe` 跨代码块裸删 `<slug>`/`Array<string>` 尖括号内容；结论无列表时 `fallbackMarkdown` 重复渲染「建议」章节 | 2026-12-04 |
+| [BUG-307](BUG-307-matter-cards-renders-interactive-chips-for-legacy-open-questions-then-drops.md) | `CabinetMatterCard` 对 `legacy` 态（`state === 'open'`）原生提问渲染芯片并允许点击「确认决定」，提交后却丢弃用户选择直接跳走 | 2026-12-04 |
+| [BUG-308](BUG-308-morning-brief-schedule-at-schema-mismatch-and-routines-deskdir-paths.md) | `morning-brief` 技能用 `at = "09:00"` 引导建每周循环日程触 Schema 错，且多处把 `cabinetHome` 路径当 `deskDir` 相对路径 | 2026-12-04 |
+| [BUG-309](BUG-309-hero-starter-draft-guard-blocks-switching-blank-specialist-starters.md) | `createHeroSeatChip` 的 `PRESET_PROMPTS` 遗漏 `SPECIALIST_STARTERS`，空白 1v1 专席点完首张开场卡后再点其他卡直接无响应 | 2026-12-04 |
+| [BUG-310](BUG-310-ux-walk-nav-selector-misses-action-board-home-skipping-matter-reader.md) | `webui-ux-walk.mjs` `NAV` 选择器漏匹配行动看板 `dsha-home-anchor`，`url` 模式静默跳过专事/阅读器巡检却报绿，`Undo` 未现亦假通过 | 2026-12-04 |
+| [BUG-311](BUG-311-gate-strip-code-comments-corrupts-shell-globs-and-js-regex-quotes.md) | `checks/gates/shared.mjs` `stripCodeComments` 把 `.sh` `/*` 通配符与 JS 正则引号误作注释/字符串，致 Gate 1/2/7b/9/10 局部失明 | 2026-12-04 |
+| [BUG-312](BUG-312-sweep-checks-only-top-bucket-mtime-deleting-active-nested-tmp-files.md) | `tools/maintenance/sweep.mjs` `planSweep` 只看目标根文件夹自身 `mtimeMs`，POSIX 下刚写入的深层子文件被 `pnpm sweep --apply` 误删 | 2026-12-04 |
+| [BUG-313](BUG-313-cdp-driver-orphans-chrome-helpers-and-ignores-boot-timeout.md) | `probes/cdp/cdp-driver.mjs` 未建独立进程组强杀遗留 Chrome 子进程、异常退出泄漏目录与进程且无视 `bootTimeoutMs` | 2026-12-04 |
+| [BUG-314](BUG-314-diagnose-core-fails-on-symlinked-desk-dropping-topic-roots.md) | `diagnose-core.mjs` 未对 `deskDir` 规范化 `realpath`，macOS `/tmp` 等软链工作台导致挑错会话桶并丢弃全部分话题根会话 | 2026-12-04 |
+| [BUG-315](BUG-315-self-containment-gate-misses-dynamic-import-require-and-reexports.md) | `self-containment.mjs` 包外逃逸漏查动态 `import()`/`require()`/`import '...'`；`DSH_NAMED_IMPORT` 漏查 `export { ... } from` 重导出 | 2026-12-04 |
+| [BUG-316](BUG-316-relocate-and-day0-boot-timers-leak-on-unmount-and-hijack-active-session.md) | `CabinetMainPanel` 搬家订阅/定时器与 `maybeFocusPrimaryOnDay0` 重试定时器无卸载清理且可能抢回启动期用户已切会话 | 2026-12-04 |
+| [BUG-317](BUG-317-handle-inbox-ignores-routine-seat-id-and-skips-run-history.md) | `POST /api/cabinet.inbox` 拆解来件无视匹配例程的 `seatId` 且不更新例程运行历史状态 | 2026-12-04 |
+| [BUG-318](BUG-318-diagnostics-command-hides-corrupt-stores-and-marks-matters-unbound.md) | `/cabinet-diagnostics` 对损坏的 `conflicts`/`proposals` 文件报 `0`，且 `taint` 将活跃专事标作 `current-unbound` 并遗漏子代理 | 2026-12-04 |
+| [BUG-319](BUG-319-memory-hub-lacks-busy-ref-uncaught-undo-and-drops-unsaved-source-on-esc.md) | `MemoryHubPanel` 缺同步 `busyRef` 防双击、`Undo` 回调未捕错覆盖中间编辑，且 `Escape` 或切编辑卡静默丢失源码草稿 | 2026-12-04 |
+| [BUG-320](BUG-320-alt-meta-n-focuses-unmounting-dom-and-keyboard-brand-bypasses-home.md) | `Alt+Cmd+N` `queueMicrotask` 聚焦在卸载中的旧输入区；桌面非 Mac 键盘 `Tab+Enter` 激活左栏品牌按钮时绕过回家新建幽灵会话 | 2026-12-04 |
+| [BUG-321](BUG-321-install-hooks-matches-missing-release-bootstrap-instead-of-package-root.md) | `install-hooks.mjs` 监听不存在的 `tools/release/bootstrap.mjs` 路径，致改动真安装器 `packages/dsh-smart-assistant/bootstrap.mjs` 时跳过发包门禁 | 2026-12-04 |
+| [BUG-344](BUG-344-check-relative-links-fails-line-suffix-skips-titles-and-4backtick-fence.md) | `checkRelativeLinks` 把带 `:L<n>` 行号的链接误报为缺失，且跳过带标题属性链接并被 4 反引号代码块提前闭合 | 2026-12-04 |
+| [BUG-345](BUG-345-memo-gate-prefix-matches-negated-headings-and-breaks-4backtick-fence.md) | `checkDecisionMemo` 前缀匹配将否定章节误判为达标，且 4 反引号代码块提前闭合导致示例 TODO 误报 | 2026-12-04 |
+| [BUG-346](BUG-346-citations-from-record-fails-inline-links-and-backticks.md) | `citationsFromRecord` 无法提取带前置说明的行内引用与反引号定位符 | 2026-12-04 |
+| [BUG-347](BUG-347-async-atomic-write-missing-mkdir-throws-enoent.md) | 异步 `atomicWriteFile` 未创建父目录，新目录首次落盘直接抛 `ENOENT` | 2026-12-04 |
+| [BUG-348](BUG-348-memory-guard-zero-width-bypass-and-200line-cap-blocks-replace.md) | `normalizeMemoryBullet` 未剥离零宽字符致注入/外链绕过，且 `applyMemoryBullet` 在满 200 行时阻断原地替换 | 2026-12-04 |
+| [BUG-349](BUG-349-frozen-prompt-snapshot-tail-slice-drops-soul-and-commitments.md) | `buildFrozenPromptSnapshot` 整串尾部硬截断，合法 `USER.md` 可将席位 `SOUL.md` 与 `commitments.md` 全部裁光 | 2026-12-04 |
+| [BUG-350](BUG-350-cabinet-file-skips-user-md-cap-and-allows-corrupting-commitments.md) | `POST /api/cabinet.file` 对 `USER.md` 漏检 200 行/25 KB 上限且允许任意文本覆盖损坏 `shared/commitments.md` | 2026-12-04 |
+| [BUG-351](BUG-351-cross-seat-leak-aws-pii-keys-and-guard-misses-terminal-workflow-mcp-args.md) | `evaluateCrossSeatTransfer` 漏放 AWS/OpenAI 新密钥与身份证手机号到外联席，且 `guard.ts` 漏挡 `terminal_open`/`workflow` 与非 `url` 浏览器参数 | 2026-12-04 |
+| [BUG-352](BUG-352-routines-accepts-invalid-times-weekday8-and-blank-cron.md) | `routines.ts` 放行非法 `daily.time`（`"25:99"`）、越界 `weekday: 8` 与纯空白 `cron` | 2026-12-04 |
+| [BUG-353](BUG-353-turn-intent-allows-specialist-session-and-self-delegation.md) | `POST /api/cabinet.turn-intent` 允许无派单权的幕僚会话与主理人自指派设置 `delegateSeatId` | 2026-12-04 |
+| [BUG-354](BUG-354-deliverable-route-silently-swallows-corrupt-verification-json.md) | `GET /api/cabinet.deliverable` 静默吞掉损坏的 `verification.json` 异常并返回无核验的 HTTP 200 | 2026-12-04 |
+| [BUG-355](BUG-355-commitments-coerces-negative-nan-days-and-answer-pending-accepts-archived.md) | `cabinet.commitments` 把负数和非数字 `days` 强行顺延 1 天，且 `answer-pending` 对已归档无待决项专事仍回 200 | 2026-12-04 |
+| [BUG-356](BUG-356-markdown-safe-ignores-sibling-relative-and-hash-anchor-links.md) | `MarkdownSafe` 强制路径含 `/` 且仅认 `:L<n>`，导致同目录相对链接与 `#L<n>`/`#p<n>` 引用不可点击 | 2026-12-04 |
+| [BUG-357](BUG-357-xlsx-extractor-drops-uncached-formula-cells-shifting-columns.md) | `extractXlsxLines` 跳过无缓存 `<v>` 值的公式单元格导致后续列整体左移错位 | 2026-12-04 |
+| [BUG-358](BUG-358-single-slot-toast-clobbers-messages-and-drops-when-primitive-missing.md) | `primitives.ts` 单槽位 `toastState` 覆盖连续通知且缺少原生 `Toast` 原语时全量静默丢失提示 | 2026-12-04 |
+| [BUG-359](BUG-359-schedule-rotation-revives-expired-oneshot-schedules-and-allows-negative-every.md) | `toScheduleCreatePayload` 将已过期或损坏的一次性日程重新钳回「5 秒后立刻执行」，且放行负数 `everySeconds` | 2026-12-04 |
+| [BUG-360](BUG-360-authorized-dirs-unrestricted-and-guard-allows-gh-config-and-env.md) | `parseAuthorizedDirs` 放行任意高敏目录，且授权覆盖 `userHome` 后 `guard.ts` 允许读取 `.config/gh` 令牌与 `.env` | 2026-12-04 |
+| [BUG-361](BUG-361-deliverable-contract-misclassifies-negated-draft-prose-as-draft.md) | `classifyDeliverableText` 对已定稿文档里的否定或历史「非 draft」字样误判为 `'draft'` | 2026-12-04 |
+| [BUG-362](BUG-362-manifest-allows-duplicate-disabled-primary-and-desk-allows-userhome-ancestor.md) | `validateCabinetManifest` 放行失效 `primary`/幽灵 `canConsult`，且 `validateDeskDir` 放行 `userHome` 祖先目录 | 2026-12-04 |
+| [BUG-363](BUG-363-composer-depth-toggle-clicks-on-unsupported-models-and-desyncs-from-native.md) | 输入栏「快答/深想」切换器在无推理模型上可点报错，且原生思考深度变更不同步回 UI 状态 | 2026-12-04 |
+| [BUG-364](BUG-364-reader-handoff-8raf-race-stale-cache-and-savefile-skips-refresh.md) | `openDeliverableInReader` 8 帧超时会错开到旧会话或漏开，且 `store.saveFile` 绕过变更锁导致状态陈旧 | 2026-12-04 |

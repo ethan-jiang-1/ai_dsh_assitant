@@ -13,10 +13,12 @@
  *
  * @module cabinet-core/verify/citations
  */
-import { isAbsolute, join, relative } from 'node:path'
+import { extname, isAbsolute, join, relative } from 'node:path'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
+import { extractDocumentText, isBinaryDocumentExtension } from './document-reader.ts'
+import { scanMarkdownLines } from './markdown-scan.ts'
 
 /** One citation declared in a deliverable. */
 export interface Citation {
@@ -50,6 +52,8 @@ export interface CitationProblem {
     | 'malformed-url'
     | 'unsupported-scheme'
     | 'line-out-of-range'
+    | 'page-out-of-range'
+    | 'section-not-found'
 }
 
 /** The gate's verdict. */
@@ -106,6 +110,36 @@ export function parseCitationLocator(rawTarget: string): ParsedCitationLocator {
   }
 }
 
+function safeDecodeFragment(raw: string): string {
+  try { return decodeURIComponent(raw) } catch { return raw }
+}
+
+function normalizeSectionToken(raw: string): string {
+  return safeDecodeFragment(raw)
+    .replace(/^#/, '')
+    .replace(/^#{1,6}\s+/u, '')
+    .replace(/[*_`~]/gu, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/gu, ' ')
+}
+
+function documentHasSection(lines: readonly string[], section: string): boolean {
+  const target = normalizeSectionToken(section)
+  if (target === '') return false
+  const targetSlug = target.replace(/\s+/gu, '-')
+  for (const raw of lines) {
+    const trimmed = raw.replace(/^L\d+:\s*/u, '').trim()
+    if (trimmed === '') continue
+    const headingMatch = /^#{1,6}\s+(.+)$/u.exec(trimmed)
+    const candidateText = headingMatch ? headingMatch[1]! : trimmed
+    const norm = normalizeSectionToken(candidateText)
+    if (norm === target || norm.replace(/\s+/gu, '-') === targetSlug) return true
+    if (headingMatch && norm.includes(target)) return true
+  }
+  return false
+}
+
 /** Check every citation against `workspace`. */
 export function checkCitations(workspace: string, citations: readonly Citation[]): ReadResult<CitationVerdict> {
   if (!isAbsolute(workspace)) return corrupt('the workspace path must be absolute')
@@ -135,28 +169,59 @@ export function checkCitations(workspace: string, citations: readonly Citation[]
       problems.push({ citation, reason: 'outside-workspace' })
       continue
     }
-    const read = fs.readText(branded.value)
-    if (read.kind === 'absent') {
+    const fileRes = fs.resolveRegularFile(branded.value)
+    if (fileRes.kind === 'absent') {
       problems.push({ citation, reason: 'missing-local-file' })
       continue
     }
-    if (read.kind === 'escaped') {
+    if (fileRes.kind === 'escaped') {
       problems.push({ citation, reason: 'outside-workspace' })
       continue
     }
-    // BUG-166: `SafeBoundaryFs.readText` answers `unreadable` for a directory (`X is not a regular
-    // file`) and for a file this process may not read. Evidence must be a readable FILE, so never
-    // fall through here: the old code dropped this branch and silently accepted `subdir` as evidence.
-    if (read.kind !== 'ok') {
+    if (fileRes.kind !== 'ok') {
       problems.push({ citation, reason: 'unreadable-local-file' })
       continue
     }
-    if (locator.startLine !== undefined) {
-      const lineCount = read.value.split('\n').length
-      const end = locator.endLine ?? locator.startLine
-      if (locator.startLine < 1 || end < locator.startLine || end > lineCount) {
-        problems.push({ citation, reason: 'line-out-of-range' })
+
+    const ext = extname(fileRes.value).toLowerCase()
+    let lines: string[] = []
+    let totalLines = 0
+    if (isBinaryDocumentExtension(ext)) {
+      const extracted = extractDocumentText(fileRes.value, { maxLines: 1000, maxChars: 64_000 })
+      if (!extracted.ok) {
+        problems.push({ citation, reason: 'unreadable-local-file' })
+        continue
       }
+      lines = extracted.content === '' ? [] : extracted.content.split('\n')
+      totalLines = extracted.totalLines
+    } else {
+      const read = fs.readText(branded.value)
+      if (read.kind !== 'ok') {
+        problems.push({ citation, reason: 'unreadable-local-file' })
+        continue
+      }
+      lines = read.value.split(/\r?\n/u)
+      totalLines = lines.length
+    }
+
+    if (locator.startLine !== undefined) {
+      const end = locator.endLine ?? locator.startLine
+      if (locator.startLine < 1 || end < locator.startLine || end > totalLines) {
+        problems.push({ citation, reason: 'line-out-of-range' })
+        continue
+      }
+    }
+    if (locator.page !== undefined) {
+      const pageMarker = `[Page ${locator.page}]`
+      const sheetMarker = `[Sheet ${locator.page}]`
+      const hasPage = locator.page >= 1 && lines.some(line => line.includes(pageMarker) || line.includes(sheetMarker))
+      if (!hasPage) {
+        problems.push({ citation, reason: 'page-out-of-range' })
+        continue
+      }
+    }
+    if (locator.section !== undefined && !documentHasSection(lines, locator.section)) {
+      problems.push({ citation, reason: 'section-not-found' })
     }
   }
   return ok({ checked: citations.length, problems })
@@ -209,34 +274,48 @@ function isEvidenceHeading(line: string): boolean {
 export function citationsFromRecord(record: string): readonly Citation[] {
   const citations: Citation[] = []
   let inEvidenceSection = false
-  for (const line of record.split('\n')) {
-    if (/^#{1,3}\s+/u.test(line)) {
-      inEvidenceSection = isEvidenceHeading(line)
+  for (const entry of scanMarkdownLines(record)) {
+    if (entry.inFence) continue
+    if (/^#{1,3}\s+/u.test(entry.trimmed)) {
+      inEvidenceSection = isEvidenceHeading(entry.trimmed)
       continue
     }
     if (!inEvidenceSection) continue
-    const bullet = /^\s*[-*]\s+(.+)$/u.exec(line)
+    const bullet = /^\s*(?:[-*•]|\d+[.)])\s+(.+)$/u.exec(entry.raw)
     if (bullet === null) continue
     const body = bullet[1]?.trim() ?? ''
     if (body === '') continue
-    const link = /^\[([^\]]+)\]\(([^)]+)\)(.*)$/u.exec(body)
-    let rawTarget: string
-    let claim: string
-    if (link !== null) {
-      rawTarget = link[2] ?? ''
-      claim = (link[1] ?? rawTarget).trim()
+
+    let rawTarget: string | undefined
+    let claim = body
+    const linkMatch = /\[([^\]]+)\]\(([^)\n]+)\)/u.exec(body)
+    if (linkMatch !== null) {
+      rawTarget = (linkMatch[2] ?? '').trim().replace(/\s+(?:"[^"]*"|'[^']*')\s*$/u, '').trim()
+      if (rawTarget.startsWith('<') && rawTarget.endsWith('>')) rawTarget = rawTarget.slice(1, -1).trim()
+      claim = (linkMatch[1] ?? rawTarget).trim()
     } else {
-      const dashParts = body.split(/\s+[—–-]\s+/u)
-      if (dashParts.length > 1) {
-        rawTarget = dashParts[0] ?? body
-        claim = dashParts.slice(1).join(' — ').trim()
+      const dashLead = /^((?:`[^`]+`|\*\*[^*]+\*\*|https?:\/\/\S+|[\p{L}\p{N}_./-]+\.[A-Za-z0-9]{1,8}(?:(?::L\d+(?:-L?\d+)?|#[^\s]+))?|[\p{L}\p{N}_./-]+))\s+[—–-]\s+(.+)$/u.exec(body)
+      if (dashLead !== null) {
+        rawTarget = dashLead[1] ?? body
+        claim = (dashLead[2] ?? rawTarget).trim()
       } else {
-        const colonMatch = /^((?:`[^`]+`|\*\*[^*]+\*\*|https?:\/\/[^\s:]+|[^\s:]+(?::L\d+(?:-L?\d+)?)?)):\s+(.+)$/iu.exec(body)
-        rawTarget = colonMatch !== null ? (colonMatch[1] ?? body) : body
-        claim = colonMatch !== null ? (colonMatch[2] ?? rawTarget).trim() : rawTarget
+        const colonMatch = /^((?:`[^`]+`|\*\*[^*]+\*\*|https?:\/\/[^\s:]+|(?:[\p{L}\p{N}_./-]+\/[\p{L}\p{N}_./-]+|[\p{L}\p{N}_./-]+\.[A-Za-z0-9]{1,8})(?:(?::L\d+(?:-L?\d+)?|#[^\s:：]+))?))\s*[:：]\s*(.+)$/iu.exec(body)
+        if (colonMatch !== null) {
+          rawTarget = colonMatch[1] ?? body
+          claim = (colonMatch[2] ?? rawTarget).trim()
+        } else {
+          const backtickTarget = /`((?:https?:\/\/[^`\s]+|[\p{L}\p{N}_./-]+\.[A-Za-z0-9]{1,8}(?:(?::L\d+(?:-L?\d+)?|#[^\s`]+))?))`/u.exec(body)
+          if (backtickTarget !== null) {
+            rawTarget = backtickTarget[1]!
+          } else {
+            const urlTarget = /(https?:\/\/[^\s)）\]>]+)/iu.exec(body)
+            if (urlTarget !== null) rawTarget = urlTarget[1]!
+            else rawTarget = body
+          }
+        }
       }
     }
-    const target = cleanTarget(rawTarget)
+    const target = cleanTarget(rawTarget ?? body)
     if (target === '') continue
     citations.push({ target, claim: claim === '' ? target : claim })
   }

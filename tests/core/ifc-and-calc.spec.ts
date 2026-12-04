@@ -507,8 +507,11 @@ describe('BUG-139/143: path extraction, freshness boundary and the host-owned wr
       confidentialDir: env.confidentialDir, seat: env.externalSeat, sessionCwd: env.deskDir,
     }
     const routines = join(env.dataDir, 'shared', 'routines.json')
+    const sharedMem = join(env.dataDir, 'shared', 'MEMORY.md')
+    writeFileSync(sharedMem, '# Shared\n', 'utf8')
     expect(checkHardGuardSync(ctx, 'write', { file_path: routines })).toContain('[拒绝原因]')
-    expect(checkHardGuardSync(ctx, 'read', { file_path: routines })).toBeUndefined()
+    expect(checkHardGuardSync(ctx, 'read', { file_path: routines })).toContain('[拒绝原因]')
+    expect(checkHardGuardSync(ctx, 'read', { file_path: sharedMem })).toBeUndefined()
     expect(checkHardGuardSync(ctx, 'write', { file_path: join(env.dataDir, 'advisors', env.externalSeat.id, 'SOUL.md') })).toContain('[拒绝原因]')
     expect(checkHardGuardSync(ctx, 'write', { file_path: join(env.dataDir, 'cabinet.yaml') })).toContain('[拒绝原因]')
     expect(checkHardGuardSync(ctx, 'write', { file_path: join(env.deskDir, 'deliverables', 'x', 'memo.md') })).toBeUndefined()
@@ -726,5 +729,63 @@ describe('BUG-145: Lite-IFC taint durability (explicit atomic sidecar, reload on
     pure.markUntrusted('sess-pure', 'web_fetch')
     expect(pure.effective('sess-pure').untrustedInput).toBe(true)
     expect(readFileSync(statePath, 'utf8')).toBe(beforePure)
+  })
+
+  it('BUG-282, BUG-284, BUG-351, BUG-360: blocks external control-plane reads, expands credential/URL/PII/workflow fences, and blocks symlinks/oversized files in offline calc', async () => {
+    const env = buildSandboxEnv()
+    writeFileSync(join(env.dataDir, 'cabinet.yaml'), 'schemaVersion: 1\nrevision: 1\nseats: []\n', 'utf8')
+    writeFileSync(join(env.dataDir, 'dispatches.json'), '[]', 'utf8')
+    mkdirSync(join(env.dataDir, 'shared'), { recursive: true })
+    writeFileSync(join(env.dataDir, 'shared', 'conflicts.json'), '[]', 'utf8')
+    mkdirSync(join(env.userHome, '.config', 'gh'), { recursive: true })
+    writeFileSync(join(env.userHome, '.config', 'gh', 'hosts.yml'), 'oauth_token: ghp_abc1234567890secret\n', 'utf8')
+    writeFileSync(join(env.userHome, 'private.env'), 'SECRET=123\n', 'utf8')
+
+    const makeCtx = (seat: SeatSpec, cwd = env.deskDir): HardGuardContext => ({
+      seat,
+      dshHome: env.dshHome,
+      userHome: env.userHome,
+      dataDir: env.dataDir,
+      deskDir: env.deskDir,
+      confidentialDir: env.confidentialDir,
+      sessionCwd: cwd,
+    })
+
+    // BUG-282: cabinet-external cannot read control-plane files
+    for (const p of [join(env.dataDir, 'cabinet.yaml'), join(env.dataDir, 'dispatches.json'), join(env.dataDir, 'shared', 'conflicts.json')]) {
+      expect(checkHardGuardSync(makeCtx(env.externalSeat), 'read', { file_path: p })).toContain('[拒绝原因]')
+    }
+
+    // BUG-351: terminal_* and workflow blocked for sealed/external; nested/non-url URL args blocked
+    expect(checkHardGuardSync(makeCtx(env.externalSeat), 'terminal_open', {})).toContain('[拒绝原因]')
+    expect(checkHardGuardSync(makeCtx(env.sealedSeat), 'workflow', {})).toContain('[拒绝原因]')
+    expect(checkHardGuardSync(makeCtx(env.externalSeat), 'mcp__playwright-mcp__browser_navigate', { target: 'file:///etc/passwd' })).toContain('[拒绝原因]')
+    const piiAsk = evaluateCrossSeatTransfer({
+      fromSeat: env.generalSeat,
+      fromTaint: { untrustedInput: false, confidentialRead: false, untrustedSources: [], confidentialSources: [] },
+      toSeat: env.externalSeat,
+      brief: 'Verify AWS AKIA1234567890ABCDEF and phone 13800138000 under confidential/memo.md',
+    })
+    expect(piiAsk.kind).toBe('ask')
+
+    // BUG-360: userHome authDir cannot expose .config/gh or *.env
+    const rootAuthSeat: SeatSpec = { ...env.externalSeat, authorizedDirs: [{ path: env.userHome, mode: 'read' }] }
+    expect(checkHardGuardSync(makeCtx(rootAuthSeat), 'read', { file_path: join(env.userHome, '.config', 'gh', 'hosts.yml') })).toContain('[拒绝原因]')
+    expect(checkHardGuardSync(makeCtx(rootAuthSeat), 'read', { file_path: join(env.userHome, 'private.env') })).toContain('[拒绝原因]')
+
+    // BUG-284: cabinet_calc blocks control-plane json, confidential for non-confidential seat, and symlinks
+    symlinkSync(join(env.deskDir, 'numbers.csv'), join(env.deskDir, 'link.csv'))
+    const calcConf = runOfflineCalc('return readText("shared/confidential/board.txt")', [env.deskDir, env.dataDir], env.deskDir, {
+      dataDir: env.dataDir,
+      allowConfidential: false,
+      userHome: env.userHome,
+      dshHome: env.dshHome,
+    })
+    expect(calcConf.ok).toBe(false)
+    const calcLink = runOfflineCalc('return readText("link.csv")', [env.deskDir], env.deskDir, {
+      dataDir: env.dataDir,
+      allowConfidential: true,
+    })
+    expect(calcLink.ok).toBe(false)
   })
 })

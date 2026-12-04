@@ -18,7 +18,7 @@ import type { ClientContext } from '../../packages/dsh-smart-assistant/src/clien
 import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
 import { resetPrimitivesCache } from '../../packages/dsh-smart-assistant/src/client/chrome/primitives'
 import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
-import { createCabinetPanel, resetCabinetPanelDrafts } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
+import { createCabinetPanel, maybeFocusPrimaryOnDay0, resetCabinetPanelDrafts } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
 import { createAmbientDock } from '../../packages/dsh-smart-assistant/src/client/ambient-dock'
 import { createAssistantPinAction } from '../../packages/dsh-smart-assistant/src/client/assistant-actions'
 import { createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
@@ -906,6 +906,199 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     await act(async () => { (pb.el.querySelector('[data-testid="dsha-pin-memory-btn"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     expect(tm.el.textContent).toContain('没有可摘录')
     pb.unmount()
+    tm.unmount()
+  })
+
+  it('BUG-251, BUG-260(client), BUG-263(dock), BUG-302, BUG-304, BUG-305, BUG-316, BUG-319, BUG-363: protects drafts, inline memory, load locks, conflict refresh, subagent dock, and model effort sync', async () => {
+    const saves: Array<{ key: string; content: string }> = []
+    const confirms: string[] = []
+    let readDeferred: ((res: Response) => void) | undefined
+    let deferSharedRead = false
+    let resolvedConflict = false
+    let propConfirmed = false
+    let hubState = {
+      ok: true, dataDir: '/tmp/cabinet', deskDir: '/tmp/cabinet/desk',
+      manifest: { schemaVersion: 1 as const, revision: 2, deskDir: '/tmp/cabinet/desk', seats: [SEAT, RESEARCH] },
+      conflicts: [{ id: 'cf-1', targetFile: 'USER.md', existingClaim: '旧偏好', proposedClaim: '新偏好', sourceSessionId: SEAT.currentSessionId, untrusted: false, detectedAt: '2026-12-01T00:00:00Z', status: 'pending' }],
+      auditTail: [], deliverables: [], schedulesBySeat: {}, seatBlankById: {}, matters: [], recentDispatches: [],
+      memoryProposalHistory: PROPOSALS,
+      memoryProposals: [
+        { id: 'mp-pending-1', targetFile: 'USER.md', bullet: '并发确认提案1', origin: 'user-explicit', untrustedContext: false, status: 'pending', createdAt: '2026-12-01T00:00:00Z', sessionId: SEAT.currentSessionId },
+        { id: 'mp-app-dock', targetFile: 'USER.md', bullet: '已记住并关闭横幅条目', origin: 'user-explicit', untrustedContext: false, status: 'applied', createdAt: '2026-12-01T00:00:00Z', sessionId: SEAT.currentSessionId },
+      ],
+      inboxArrivals: [], routines: [], turnIntentBySession: {},
+      activeDispatches: [{
+        dispatchId: 'dsp-sub-wait', fromSeatId: 'chief', fromSessionId: SEAT.currentSessionId, toSeatId: 'research',
+        toSessionId: 'child-wait-1', childSessionId: 'child-wait-1', executionMode: 'subagent',
+        toDisplayName: '调研与情报官', toPreset: 'cabinet-external', title: '确认检索范围',
+        status: 'waiting_approval', queuedAt: '2026-12-01T00:00:00Z',
+      }],
+    }
+    const fetchFn: FetchLike = async (input, init) => {
+      if (input.startsWith('api/cabinet.state')) {
+        return Response.json({
+          ...hubState,
+          conflicts: [{ ...hubState.conflicts[0], status: resolvedConflict ? 'resolved' : 'pending' }],
+          memoryProposals: propConfirmed ? [hubState.memoryProposals[1]!] : hubState.memoryProposals,
+        })
+      }
+      if (input.startsWith('api/cabinet.file') && (!init?.method || init.method === 'GET')) {
+        const key = new URL(input, 'http://localhost').searchParams.get('key') ?? ''
+        if (deferSharedRead && key === 'shared/MEMORY.md') {
+          return new Promise<Response>(r => { readDeferred = r })
+        }
+        return Response.json({ ok: true, key, content: key === 'USER.md' && resolvedConflict ? '# 我的画像\n- 新偏好\n' : USER_MEMORY })
+      }
+      if (input === 'api/cabinet.file' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as { key: string; content: string }
+        saves.push(body)
+        return Response.json({ ok: true, key: body.key })
+      }
+      if (input === 'api/cabinet.memory-proposal' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as { id: string }
+        confirms.push(body.id)
+        propConfirmed = true
+        return new Promise(r => setTimeout(() => r(Response.json({ ok: true, proposal: { id: body.id, status: 'applied' }, memoryProposals: [hubState.memoryProposals[1]!] })), 15))
+      }
+      if (input === 'api/cabinet.conflict' && init?.method === 'POST') {
+        return Response.json({ ok: false, error: 'Mock conflict refusal' }, { status: 422 })
+      }
+      return Response.json({ ok: true })
+    }
+    const store = new CabinetClientStore(fetchFn)
+    await store.refresh()
+    const makeCtx = (): ClientContext => ({ root: {}, effect: fn => fn(), layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} }, uiWorkspace: { openSession: () => {} } })
+
+    // BUG-251 & BUG-319: empty inline edit refused, double confirm guarded by busyRef, Escape dirty prompt
+    let overlayProm: Promise<{ el: HTMLElement; unmount: () => void }> | undefined
+    const toastCtx = {
+      ...makeCtx(),
+      slots: { inject: (_n: string, f: () => unknown) => f(), register: (_d: unknown, c: unknown) => { overlayProm = mount(React.createElement(c as () => React.ReactElement)); return () => {} } },
+    } as unknown as ClientContext
+    registerToastOverlay(toastCtx)
+    const tm = (await overlayProm)!
+    const Hub = createMemoryHubPanel(toastCtx, store)
+    const hb = await mount(React.createElement(Hub))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    await act(async () => { (hb.el.querySelector('[data-testid="dsha-memhub-user-edit-1"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    const inlTa = hb.el.querySelector('[data-testid="dsha-memhub-user"] textarea') as HTMLTextAreaElement
+    const taSet = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+    await act(async () => { taSet.call(inlTa, '   '); inlTa.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
+    await act(async () => { inlTa.dispatchEvent(Object.assign(new Event('keydown', { bubbles: true }), { key: 'Enter', shiftKey: false, preventDefault: () => {} })); await Promise.resolve() })
+    expect(saves.length).toBe(0)
+    expect(tm.el.textContent).toContain('不能为空')
+
+    // Double-click pending proposal confirm sends at most 1 POST (busyRef lock)
+    const confirmBtns = [...hb.el.querySelectorAll('[data-testid="dsha-memhub-proposals"] button')].filter(b => b.textContent === '确认记住') as HTMLButtonElement[]
+    await act(async () => { confirmBtns[0]?.click(); confirmBtns[0]?.click(); await Promise.resolve() })
+    expect(confirms.length).toBe(1)
+
+    // Source editor dirty guard on Escape
+    await act(async () => { (hb.el.querySelector('[data-testid="dsha-memhub-user-edit"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    const srcTa = hb.el.querySelector('[data-testid="dsha-memhub-user-ta"]') as HTMLTextAreaElement
+    await act(async () => { taSet.call(srcTa, '# modified dirty'); srcTa.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
+    await act(async () => { srcTa.dispatchEvent(Object.assign(new Event('keydown', { bubbles: true }), { key: 'Escape', preventDefault: () => {} })); await Promise.resolve() })
+    expect(hb.el.querySelector('[data-testid="dsha-memhub-user-discard-confirm"]')).not.toBeNull()
+    hb.unmount()
+
+    // BUG-260(client) + BUG-304 + BUG-316: seatDraft survives tab switch; file save locked while loading; Day-0 respects existing mounted session
+    deferSharedRead = true
+    resetCabinetPanelDrafts()
+    const CapPanel = createCabinetPanel(makeCtx(), store)
+    const cp = await mount(React.createElement(CapPanel))
+    await act(async () => { (cp.el.querySelector('[data-testid="dsha-seat-add"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    expect(cp.el.querySelector('[data-testid="dsha-seat-form"]')).not.toBeNull()
+    // BUG-304: switch to brain tab and switch to shared/MEMORY.md while deferred read is still pending -> save disabled
+    await act(async () => { (cp.el.querySelector('[data-testid="dsha-cab-tab-brain"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    const sel = cp.el.querySelector('[data-testid="dsha-file-select"]') as HTMLSelectElement
+    const selSet = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!
+    await act(async () => { selSet.call(sel, 'shared/MEMORY.md'); sel.dispatchEvent(new Event('change', { bubbles: true })); await Promise.resolve() })
+    expect(sel.value).toBe('shared/MEMORY.md')
+    expect(typeof readDeferred).toBe('function')
+    const saveBtn = cp.el.querySelector('[data-testid="dsha-file-save"]') as HTMLButtonElement
+    expect(saveBtn.disabled).toBe(true)
+    deferSharedRead = false
+    readDeferred?.(Response.json({ ok: true, key: 'shared/MEMORY.md', content: '# Shared\n' }))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    await act(async () => { (cp.el.querySelector('[data-testid="dsha-cab-tab-seats"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    expect(cp.el.querySelector('[data-testid="dsha-seat-form"]')).not.toBeNull()
+    cp.unmount()
+    resetCabinetPanelDrafts()
+
+    const day0Opened: string[] = []
+    maybeFocusPrimaryOnDay0({
+      ...makeCtx(),
+      sidebarRight: { mounted: { getSnapshot: () => 'sess-already-active' }, openTab: () => {} },
+      uiWorkspace: { openSession: sid => day0Opened.push(sid) },
+    }, store)
+    expect(day0Opened).toEqual([])
+
+    // BUG-263(dock) & BUG-302: AmbientDock persists dismissed applied proposal across remounts & opens subagentchat in right pane
+    const openedResources: string[] = []
+    const dockCtx: ClientContext = {
+      ...makeCtx(),
+      sidebarRight: { openTab: () => {}, openResource: addr => openedResources.push(addr) },
+    }
+    const Dock = createAmbientDock(dockCtx, store)
+    const dk1 = await mount(React.createElement(Dock, { sessionId: SEAT.currentSessionId }))
+    await act(async () => { (dk1.el.querySelector('[data-testid="dsha-dock-mem-dismiss-applied"]') as HTMLButtonElement).click() })
+    const reviewBtn = [...dk1.el.querySelectorAll('button')].find(b => b.textContent === '去确认') as HTMLButtonElement
+    await act(async () => { reviewBtn.click() })
+    expect(openedResources[0]).toContain('dsh-resource://subagentchat/session/child-wait-1')
+    dk1.unmount()
+    const dk2 = await mount(React.createElement(Dock, { sessionId: SEAT.currentSessionId }))
+    expect(dk2.el.querySelector('[data-testid="dsha-dock-mem-dismiss-applied"]')).toBeNull()
+    dk2.unmount()
+
+    // BUG-305: CabinetMemoryView error uses .err notice style & conflict resolution triggers reload
+    const MV = createMemoryView(makeCtx(), store)
+    const mm = await mount(React.createElement(MV, { sessionId: SEAT.currentSessionId }))
+    await act(async () => { (mm.el.querySelector('[data-testid="dsha-view-conflict-accept-cf-1"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    const errNotice = mm.el.querySelector('[data-testid="dsha-view-memory-notice"]')
+    expect(errNotice?.className).toContain('err')
+    expect(errNotice?.className).not.toContain('ok')
+    resolvedConflict = true
+    await act(async () => { await store.refresh(true) })
+    expect(mm.el.textContent).toContain('新偏好')
+    mm.unmount()
+
+    // BUG-363: single-effort model disables depth toggle & native model store subscription syncs external change
+    let effort = 'low'
+    let efforts: Array<{ id: string }> = [{ id: 'low' }]
+    let subModel: (() => void) | undefined
+    const compCtx: ClientContext = {
+      ...makeCtx(),
+      slots: { inject: (_n, f) => f(), register: () => () => {} },
+      inject: (deps, cb) => {
+        if (deps.includes('modelDirectories')) {
+          cb({
+            ...makeCtx(),
+            get: () => ({
+              directoryFor: () => ({
+                store: {
+                  getSnapshot: () => ({ current: { provider: 'deepseek', model: 'm1', reasoningEffort: effort }, groups: [{ models: [{ id: 'm1', reasoning: { efforts } }] }] }),
+                  subscribe: (fn: () => void) => { subModel = fn; return () => { subModel = undefined } },
+                },
+                select: async () => ({ ok: true }),
+              }),
+            }),
+          })
+        }
+        return undefined
+      },
+    }
+    let regComp: ((props: { readonly sessionId?: string }) => React.ReactElement | null) | undefined
+    registerComposerControls({
+      ...compCtx,
+      slots: { inject: (_n, f) => f(), register: (_d, c) => { regComp = c as typeof regComp; return () => {} } },
+    }, store)
+    const mc = await mount(React.createElement(regComp!, { sessionId: SEAT.currentSessionId }))
+    expect((mc.el.querySelector('[data-testid="dsha-input-depth-deep"]') as HTMLButtonElement).disabled).toBe(true)
+    efforts = [{ id: 'low' }, { id: 'high' }]; effort = 'high'
+    await act(async () => { subModel?.() })
+    expect(mc.el.querySelector('[data-testid="dsha-input-depth-toggle"]')?.getAttribute('data-depth')).toBe('deep')
+    expect((mc.el.querySelector('[data-testid="dsha-input-depth-deep"]') as HTMLButtonElement).disabled).toBe(false)
+    mc.unmount()
     tm.unmount()
   })
 })

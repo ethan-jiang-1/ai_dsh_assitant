@@ -1,7 +1,7 @@
 /** Native DSH `sidebar.panellist` order 4: Routines panel (Switch toggles, native Schedule bridge, 1-click run + Toast). */
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, useCabinetState } from './api'
-import { openSchedulesPanel, openSessionAndClose, readableSessionRef, registerNavPanel, tierBadge } from './chrome/cards'
+import { fmtRoutineReason, fmtRoutineTrigger, openSchedulesPanel, openSessionAndClose, readableSessionRef, registerNavPanel, tierBadge } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { NButton, NIcon, NSwitch, NTag, showCabinetToast } from './chrome/primitives'
@@ -46,27 +46,32 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
           routines.length === 0
             ? ce('div', { className: 'dsha-empty-row' }, ce('span', undefined, tr('当前尚未配置流程规则（可在 shared/routines.json 中声明）。', 'No routines configured yet.', lang)))
             : ce('div', { className: 'dsha-cab-grid' }, ...routines.map(r => {
-              const seat = state.manifest.seats.find(s => s.id === r.seatId) ?? primary
+              const rawSeat = r.seatId !== undefined ? state.manifest.seats.find(s => s.id === r.seatId) : undefined
+              const seatDisabled = rawSeat?.disabled === true
+              const seat = seatDisabled ? primary : (rawSeat ?? primary)
               const trigIcon = r.trigger === 'schedule' ? NIcon('Clock', 13) : r.trigger === 'desk-inbox' ? NIcon('DeliverDoc', 13) : NIcon('Think', 13)
+              const trigText = fmtRoutineTrigger(r, lang), reasonText = fmtRoutineReason(r, state, lang)
               return ce('div', { key: r.id, className: 'dsha-cab-card', 'data-testid': `dsha-routine-card-${r.id}` },
                 ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
                   ce('strong', { style: { fontWeight: 500, fontSize: '14px' } }, r.title),
                   NSwitch({ checked: r.enabled, disabled: busyId !== undefined, label: r.enabled ? tr(`暂停 ${r.title}`, `Pause ${r.title}`, lang) : tr(`开启 ${r.title}`, `Enable ${r.title}`, lang), 'data-testid': `dsha-routine-toggle-${r.id}`, onChange: next => onToggle(r.id, next) })),
                 r.description ? ce('div', { className: 'dsha-view-muted' }, r.description) : null,
                 ce('div', { className: 'dsha-cab-row' },
-                  NTag({ tone: 'neutral', children: ce('span', { className: 'dsha-cab-row', style: { gap: '4px' } }, trigIcon, r.triggerLabel) }),
-                  seat ? NTag({ tone: 'outline', children: `${seat.displayName} · ${tierBadge(seat.preset, lang)}` }) : null,
+                  NTag({ tone: 'neutral', children: ce('span', { className: 'dsha-cab-row', style: { gap: '4px' } }, trigIcon, trigText) }),
+                  rawSeat && seatDisabled
+                    ? NTag({ tone: 'warning', children: tr(`${rawSeat.displayName} 已停用（主理人代管）`, `${rawSeat.displayName} disabled (primary runs)`, lang) })
+                    : seat ? NTag({ tone: 'outline', children: `${seat.displayName} · ${tierBadge(seat.preset, lang)}` }) : null,
                   NTag({ tone: 'quiet', children: `/routine ${r.id}` })),
                 // BUG-114: the trigger reason and the provenance are first-class card content.
                 r.lastTrigger !== undefined || r.sourceSessionId !== undefined || r.sourceQuote !== undefined
                   ? ce('div', { className: 'dsha-cab-row', style: { flexWrap: 'wrap', gap: '4px' } },
-                    r.lastTrigger !== undefined ? NTag({ tone: 'info', 'data-testid': `dsha-routine-trigger-${r.id}`, children: `${r.lastTrigger.reason} · ${r.lastTrigger.at.slice(5, 16).replace('T', ' ')}` }) : null,
+                    r.lastTrigger !== undefined ? NTag({ tone: 'info', 'data-testid': `dsha-routine-trigger-${r.id}`, children: `${reasonText} · ${r.lastTrigger.at.slice(5, 16).replace('T', ' ')}` }) : null,
                     r.sourceSessionId !== undefined
                       ? NButton({ variant: 'ghost', size: 'sm', 'data-testid': `dsha-routine-source-${r.id}`, title: r.sourceQuote ?? '', onClick: () => openSessionAndClose(ctx, r.sourceSessionId!), children: tr(`来源对话 ${readableSessionRef(state, r.sourceSessionId)}`, `From ${readableSessionRef(state, r.sourceSessionId)}`, lang) })
                       : NTag({ tone: 'quiet', 'data-testid': `dsha-routine-source-${r.id}`, children: tr('内置默认例程', 'Built-in default', lang) }))
                   : null,
                 ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between', marginTop: 'auto', paddingTop: '4px' } },
-                  ce('span', { className: 'dsha-view-muted', style: { fontSize: '12px' } }, r.lastRunAt ? tr(`上次：${r.lastRunAt.slice(0, 16).replace('T', ' ')}${r.lastSummary ? ` · ${r.lastSummary}` : ''}`, `Last: ${r.lastRunAt.slice(0, 16).replace('T', ' ')}${r.lastSummary ? ` · ${r.lastSummary}` : ''}`, lang) : tr('尚未试跑', 'Never run yet', lang)),
+                  ce('span', { className: 'dsha-view-muted', style: { fontSize: '12px' } }, r.lastRunAt ? `${tr('上次：', 'Last: ', lang)}${r.lastRunAt.slice(0, 16).replace('T', ' ')}${reasonText ? ` · ${reasonText}` : ''}` : tr('尚未试跑', 'Never run yet', lang)),
                   NButton({ variant: 'primary', size: 'sm', disabled: busyId !== undefined, 'data-testid': `dsha-routine-run-${r.id}`, onClick: () => onRun(r.id), children: busyId === r.id ? tr('触发中…', 'Running…', lang) : tr('立即试跑', 'Run now', lang) })))
             })))))
   }

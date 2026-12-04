@@ -63,7 +63,11 @@ export function normalizeMemoryBullet(
   raw: string,
   options: { readonly untrustedContext?: boolean } = {},
 ): { readonly ok: true; readonly bullet: string } | { readonly ok: false; readonly error: string } {
-  const cleaned = raw.replace(/[\r\n]+/g, ' ').replace(/^\s*[-*•]\s+/u, '').trim()
+  const cleaned = raw
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/gu, '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/^\s*[-*•]\s+/u, '')
+    .trim()
   if (cleaned === '') return { ok: false, error: 'Memory bullet must be non-empty.' }
   if (cleaned.length > 220) return { ok: false, error: 'Memory bullet exceeds 220 characters.' }
   if (PROMPT_INJECTION_RE.test(cleaned)) {
@@ -98,7 +102,8 @@ export function applyMemoryBullet(
   const norm = normalizeMemoryBullet(rawBullet, options)
   if (!norm.ok) return norm
   const line = `- ${norm.bullet}`
-  const existingLines = currentText.split(/\r?\n/)
+  const trimmedBody = currentText.replace(/\r?\n$/u, '')
+  const existingLines = trimmedBody === '' ? [] : trimmedBody.split(/\r?\n/)
   if (existingLines.some(l => l.trim() === line)) {
     return { ok: true, nextText: currentText, normalizedBullet: norm.bullet, alreadyPresent: true }
   }
@@ -147,7 +152,8 @@ export function revertMemoryBullet(
   previousLine?: string,
 ): { readonly nextText: string; readonly removed: boolean } {
   const target = `- ${normalizedBullet.replace(/^\s*[-*•]\s+/u, '').trim()}`
-  const lines = currentText.split(/\r?\n/)
+  const trimmedBody = currentText.replace(/\r?\n$/u, '')
+  const lines = trimmedBody === '' ? [] : trimmedBody.split(/\r?\n/)
   let removed = false
   const kept: string[] = []
   for (const line of lines) {

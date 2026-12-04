@@ -290,4 +290,57 @@ describe('document reader XML entity decoding (BUG-150)', () => {
     expect(docxRes.ok).toBe(true)
     expect(docxRes.content).toBe('L1: Real text')
   })
+
+  it('BUG-253/299/357: extracts PDF TJ & multi-page markers, strips XLSX rPh, decodes inlineStr/t=str, keeps formula columns, and rejects corrupt ZIP', () => {
+    const dir = tempDir()
+    // 1. Multi-page PDF with TJ array + Tj across 2 FlateDecode streams
+    const p1 = Buffer.concat([
+      Buffer.from('1 0 obj\n<< /Filter /FlateDecode >>\nstream\n'),
+      Buffer.from([0x78, 0x9c]),
+      deflateRawSync(Buffer.from('BT [(TJ-Val) -20 (Part2)] TJ (Page1Plain) Tj ET', 'latin1')),
+      Buffer.from('\nendstream\nendobj\n'),
+    ])
+    const p2 = Buffer.concat([
+      Buffer.from('2 0 obj\n<< /Filter /FlateDecode >>\nstream\n'),
+      Buffer.from([0x78, 0x9c]),
+      deflateRawSync(Buffer.from('BT (Page2Plain) Tj ET', 'latin1')),
+      Buffer.from('\nendstream\nendobj\n'),
+    ])
+    const pdfPath = join(dir, 'multi.pdf')
+    writeFileSync(pdfPath, Buffer.concat([Buffer.from('%PDF-1.4\n'), p1, p2, Buffer.from('%%EOF\n')]))
+    const pdfRes = extractDocumentText(pdfPath)
+    expect(pdfRes.ok).toBe(true)
+    expect(pdfRes.content).toContain('L1: [Page 1]')
+    expect(pdfRes.content).toContain('TJ-ValPart2')
+    expect(pdfRes.content).toContain('Page1Plain')
+    expect(pdfRes.content).toContain('[Page 2]')
+    expect(pdfRes.content).toContain('Page2Plain')
+
+    // 2. XLSX with <rPh> phonetic runs, multi-run inlineStr, t="str" XML entity, and uncached formula cell
+    const xlsxPath = join(dir, 'rich-formula.xlsx')
+    writeFileSync(xlsxPath, buildZip([
+      {
+        name: 'xl/sharedStrings.xml',
+        bytes: Buffer.from('<?xml version="1.0"?><sst><si><t>東京</t><rPh><t>とうきょう</t></rPh></si></sst>', 'utf8'),
+      },
+      {
+        name: 'xl/worksheets/sheet1.xml',
+        bytes: Buffer.from(
+          '<?xml version="1.0"?><worksheet><sheetData>'
+          + '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><f>10+20</f></c><c r="C1" t="inlineStr"><is><r><t>Q3 </t></r><r><t>Total</t></r></is></c><c r="D1" t="str"><v>A &amp; B</v></c></row>'
+          + '</sheetData></worksheet>',
+          'utf8',
+        ),
+      },
+    ]))
+    const xlsxRes = extractDocumentText(xlsxPath)
+    expect(xlsxRes.ok).toBe(true)
+    expect(xlsxRes.content).toBe('L1: [Sheet 1]\nL2: 東京\t\tQ3 Total\tA & B')
+
+    // 3. Corrupt / 0-byte Office ZIP must fail cleanly
+    const brokenDocx = join(dir, 'broken.docx')
+    writeFileSync(brokenDocx, Buffer.alloc(0))
+    const brokenRes = extractDocumentText(brokenDocx)
+    expect(brokenRes.ok).toBe(false)
+  })
 })

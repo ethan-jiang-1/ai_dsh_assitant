@@ -8,7 +8,7 @@
  * @module cabinet-core/roster/store
  */
 import { existsSync } from 'node:fs'
-import { isAbsolute, join, resolve, sep } from 'node:path'
+import { isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { stringify as stringifyYaml } from 'yaml'
 import { resolveCanonicalSync } from '../ifc/paths.ts'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
@@ -58,6 +58,49 @@ function unknownKeys(record: Record<string, unknown>, allowed: ReadonlySet<strin
   return Object.keys(record).filter(key => !allowed.has(key))
 }
 
+/**
+ * Reject high-sensitivity system or cabinet directories as `authorizedDirs` roots (BUG-360).
+ */
+export function isForbiddenAuthorizedDir(
+  resolvedPath: string,
+  boundaries?: { readonly userHome?: string; readonly dshHome?: string; readonly dataDir?: string },
+): string | undefined {
+  const clean = resolve(resolvedPath)
+  const { root } = parse(clean)
+  if (clean === root) return `filesystem root "${clean}" cannot be added to authorizedDirs`
+  const norm = (p: string): string => {
+    const r = resolve(p)
+    return process.platform === 'darwin' || process.platform === 'win32' ? r.toLowerCase() : r
+  }
+  const cleanNorm = norm(clean)
+  const covers = (candidate: string, protectedDir: string): boolean => {
+    const c = norm(candidate)
+    const p = norm(protectedDir)
+    return c === p || p.startsWith(`${c}/`) || p.startsWith(`${c}\\`)
+  }
+  const insideOrEqual = (candidate: string, protectedDir: string): boolean => {
+    const c = norm(candidate)
+    const p = norm(protectedDir)
+    return c === p || c.startsWith(`${p}/`) || c.startsWith(`${p}\\`)
+  }
+  if (boundaries?.userHome !== undefined && covers(cleanNorm, boundaries.userHome)) {
+    return `userHome or its ancestor "${clean}" cannot be added to authorizedDirs`
+  }
+  if (boundaries?.dshHome !== undefined) {
+    if (covers(cleanNorm, boundaries.dshHome)) return `dshHome or its ancestor "${clean}" cannot be added to authorizedDirs`
+    if (insideOrEqual(cleanNorm, resolve(boundaries.dshHome, 'sessions'))) {
+      return `DSH sessions directory "${clean}" cannot be added to authorizedDirs`
+    }
+  }
+  if (boundaries?.dataDir !== undefined) {
+    if (covers(cleanNorm, boundaries.dataDir)) return `cabinet dataDir "${clean}" cannot be added to authorizedDirs`
+    if (insideOrEqual(cleanNorm, resolve(boundaries.dataDir, 'shared', 'confidential'))) {
+      return `confidential vault "${clean}" cannot be added to authorizedDirs`
+    }
+  }
+  return undefined
+}
+
 function validateAuthorizedDirs(raw: unknown, label: string): ReadResult<readonly AuthorizedDir[]> {
   if (raw === undefined) return ok([])
   if (!Array.isArray(raw)) return corrupt(`${label}.authorizedDirs must be an array`)
@@ -73,7 +116,10 @@ function validateAuthorizedDirs(raw: unknown, label: string): ReadResult<readonl
     if (entry.mode !== 'read' && entry.mode !== 'read-write') {
       return corrupt(`${label}.authorizedDirs[${i}].mode must be "read" or "read-write"`)
     }
-    out.push({ path: resolve(entry.path), mode: entry.mode })
+    const resolved = resolve(entry.path)
+    const forbidden = isForbiddenAuthorizedDir(resolved)
+    if (forbidden !== undefined) return corrupt(`${label}.authorizedDirs[${i}].path ${forbidden}`)
+    out.push({ path: resolved, mode: entry.mode })
   }
   return ok(out)
 }
@@ -170,6 +216,14 @@ export function validateCabinetManifest(raw: unknown): ReadResult<CabinetManifes
     if (row.disabled !== undefined && typeof row.disabled !== 'boolean') {
       return corrupt(`${label}.disabled must be a boolean when present`)
     }
+    if (row.primary === true && row.disabled === true) {
+      return corrupt(`${label}: disabled seat cannot be marked primary`)
+    }
+    for (const skillName of skills.value) {
+      if (!/^[a-z0-9][a-z0-9-]{0,63}$/u.test(skillName)) {
+        return corrupt(`${label}.skills contains invalid skill name "${skillName}"`)
+      }
+    }
 
     seats.push({
       id: row.id,
@@ -190,9 +244,16 @@ export function validateCabinetManifest(raw: unknown): ReadResult<CabinetManifes
     })
   }
 
-  const primarySeats = seats.filter(s => s.primary === true && s.disabled !== true)
+  const primarySeats = seats.filter(s => s.primary === true)
   if (primarySeats.length > 1) {
-    return corrupt(`cabinet.yaml cannot declare more than one enabled primary seat (found: ${primarySeats.map(s => s.id).join(', ')})`)
+    return corrupt(`cabinet.yaml cannot declare more than one primary seat (found: ${primarySeats.map(s => s.id).join(', ')})`)
+  }
+  for (const s of seats) {
+    for (const targetId of s.canConsult) {
+      if (targetId === s.id || !seenIds.has(targetId)) {
+        return corrupt(`cabinet.yaml seat "${s.id}".canConsult references unknown or self seat "${targetId}"`)
+      }
+    }
   }
 
   return ok({
@@ -362,7 +423,7 @@ export function validateDeskDir(candidatePath: string, ctx: ValidateDeskDirConte
     return {
       ok: false,
       errorCode: 'root_home',
-      error: `Desk directory cannot be the root home directory "${canonical}". Choose a dedicated subdirectory.`,
+      error: `Desk directory cannot be the user/DSH home directory "${canonical}". Choose a dedicated subdirectory.`,
       warnings: [],
     }
   }
@@ -410,6 +471,17 @@ export function validateDeskDir(candidatePath: string, ctx: ValidateDeskDirConte
         error: `Desk directory "${candidatePath}" falls inside the reserved cabinet data subdirectory "${reserved}/". Choose a dedicated clean directory.`,
         warnings: [],
       }
+    }
+  }
+
+  // BUG-362: any ancestor of userHome (such as /Users on macOS or /home on Linux) would expose
+  // the home directory tree as cwd even when cabinetHome lives outside userHome.
+  if (isSameOrInside(userHome, canonical)) {
+    return {
+      ok: false,
+      errorCode: 'root_home',
+      error: `Desk directory cannot contain the user home directory "${canonical}". Choose a dedicated subdirectory.`,
+      warnings: [],
     }
   }
 

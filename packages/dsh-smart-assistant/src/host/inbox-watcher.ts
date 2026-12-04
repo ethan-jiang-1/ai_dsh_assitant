@@ -27,10 +27,25 @@ const WATCHED_EXTENSIONS = new Set([
 const DEFAULT_DEBOUNCE_MS = 500
 const MAX_ARRIVALS = 24
 
-function isIgnoredName(name: string): boolean {
+export function isIgnoredInboxName(name: string): boolean {
   if (name === '' || name.startsWith('.') || name.startsWith('~$')) return true
   if (/\.(?:tmp|part|crdownload|swp)$/iu.test(name)) return true
   return !WATCHED_EXTENSIONS.has(extname(name).toLowerCase())
+}
+
+/** Validate a non-symlink, non-empty, supported file in `<deskDir>/inbox/` (shared across watcher & deskInboxFiles). */
+export function inspectValidInboxFile(inboxDir: string, fileName: string): { readonly ok: true; readonly sizeBytes: number } | { readonly ok: false } {
+  if (isIgnoredInboxName(fileName)) return { ok: false }
+  const full = join(inboxDir, fileName)
+  if (!existsSync(full)) return { ok: false }
+  let st
+  try {
+    st = lstatSync(full)
+  } catch {
+    return { ok: false }
+  }
+  if (st.isSymbolicLink() || !st.isFile() || st.size <= 0) return { ok: false }
+  return { ok: true, sizeBytes: st.size }
 }
 
 export class DeskInboxWatcher {
@@ -103,9 +118,19 @@ export class DeskInboxWatcher {
     const inboxDir = this.watchedDir
     if (!existsSync(inboxDir)) return
     try {
+      const liveNames = new Set<string>()
       for (const entry of readdirSync(inboxDir, { withFileTypes: true })) {
-        if (!entry.isFile() || isIgnoredName(entry.name)) continue
+        if (!entry.isFile() || isIgnoredInboxName(entry.name)) continue
+        const check = inspectValidInboxFile(inboxDir, entry.name)
+        if (!check.ok) continue
+        liveNames.add(entry.name)
         this.recordFileIfNew(entry.name, markAsInitialBaseline)
+      }
+      // BUG-303: purge stale 'new' arrivals whose backing file disappeared or shrank to 0 bytes.
+      for (const [id, entry] of this.arrivals) {
+        if (entry.status === 'new' && !liveNames.has(entry.fileName)) {
+          this.arrivals.delete(id)
+        }
       }
     } catch (err) {
       this.onWarn?.(`inbox-watcher: scan failed in ${inboxDir}: ${err instanceof Error ? err.message : String(err)}`)
@@ -158,7 +183,7 @@ export class DeskInboxWatcher {
     }
     try {
       const w = watch(inboxDir, (_eventType, rawName) => {
-        if (this.disposed || typeof rawName !== 'string' || isIgnoredName(rawName)) return
+        if (this.disposed || typeof rawName !== 'string' || isIgnoredInboxName(rawName)) return
         const prev = this.timers.get(rawName)
         if (prev !== undefined) clearTimeout(prev)
         const timer = setTimeout(() => {
@@ -170,6 +195,10 @@ export class DeskInboxWatcher {
       })
       w.on('error', (err) => {
         this.onWarn?.(`inbox-watcher: watch error on ${inboxDir}: ${err.message}`)
+        if (this.watcher === w) {
+          try { w.close() } catch {}
+          this.watcher = undefined
+        }
       })
       this.watcher = w
     } catch (err) {
@@ -179,16 +208,20 @@ export class DeskInboxWatcher {
 
   private recordFileIfNew(fileName: string, baselineOnly: boolean): void {
     if (this.disposed) return
+    const valid = inspectValidInboxFile(this.watchedDir, fileName)
+    if (!valid.ok) {
+      for (const [id, entry] of this.arrivals) {
+        if (entry.fileName === fileName && entry.status === 'new') this.arrivals.delete(id)
+      }
+      return
+    }
     const full = join(this.watchedDir, fileName)
-    if (!existsSync(full)) return
     let st
     try {
-      // `lstat`: a symlink dropped into the inbox must not be followed to whatever it points at.
       st = lstatSync(full)
     } catch {
       return
     }
-    if (st.isSymbolicLink() || !st.isFile() || st.size === 0) return
     const fingerprint = `${fileName}:${st.size}:${Math.floor(st.mtimeMs)}`
     if (this.seenFingerprints.has(fingerprint)) return
     this.seenFingerprints.add(fingerprint)

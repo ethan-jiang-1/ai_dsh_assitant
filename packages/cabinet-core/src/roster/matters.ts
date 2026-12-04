@@ -12,6 +12,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
 import type { ReadResult } from '../safety/result.ts'
+import { scanMarkdownLines } from '../verify/markdown-scan.ts'
 import type { DeliverableContractState } from './deliverable-contract.ts'
 
 /**
@@ -165,8 +166,26 @@ export function loadMatters(dataDir: string): ReadResult<readonly MatterRecord[]
   }
 }
 
+export function trimMatterRecords(matters: readonly MatterRecord[], maxMatters = MAX_MATTERS): readonly MatterRecord[] {
+  if (matters.length <= maxMatters) return matters
+  const activeCount = matters.filter(m => m.status !== 'archived').length
+  let archivedBudget = Math.max(0, maxMatters - activeCount)
+  const kept: MatterRecord[] = []
+  for (let i = matters.length - 1; i >= 0; i -= 1) {
+    const m = matters[i]!
+    if (m.status !== 'archived') {
+      kept.push(m)
+    } else if (archivedBudget > 0) {
+      kept.push(m)
+      archivedBudget -= 1
+    }
+  }
+  kept.reverse()
+  return kept
+}
+
 export function saveMatters(dataDir: string, matters: readonly MatterRecord[]): void {
-  const trimmed = matters.length > MAX_MATTERS ? matters.slice(-MAX_MATTERS) : matters
+  const trimmed = trimMatterRecords(matters)
   const loaded = loadMatters(dataDir)
   if (loaded.kind !== 'ok' && loaded.kind !== 'absent') quarantineCorruptFile(join(dataDir, MATTERS_RELATIVE_PATH))
   atomicWriteFileSync(join(dataDir, MATTERS_RELATIVE_PATH), `${JSON.stringify(trimmed, null, 2)}\n`)
@@ -239,6 +258,7 @@ const MAX_PENDING_LABEL_CHARS = 90
 function cleanPendingLabel(raw: string): string {
   const stripped = raw
     .replace(LIST_ITEM_RE, '')
+    .replace(/^\[[ ]\]\s*/u, '')
     .replace(/^#{1,6}\s*/u, '')
     .replace(/^\*\*|\*\*$/gu, '')
     .replace(/^\|/u, '')
@@ -253,9 +273,7 @@ function cleanPendingLabel(raw: string): string {
 
 /**
  * Extract the decisions / backfills a deliverable or reply still asks the principal for
- * (BUG-110). Reads pending-marked sections (`## 待主人拍板 …`) including their nested headings
- * and list items, falling back to an inline「待拍板 N 项」sentence when no section exists.
- * Pure text in, structured items out — duplicates collapse, results are bounded.
+ * (BUG-110, BUG-297). Ignores fenced code blocks and completed `- [x]` checkboxes.
  */
 export function extractPendingItems(
   texts: readonly (string | undefined)[],
@@ -275,8 +293,10 @@ export function extractPendingItems(
     if (text === undefined || text.trim() === '') continue
     let sectionLevel = 0
     let sectionHit = false
-    for (const rawLine of text.split(/\r?\n/u)) {
-      const line = rawLine.trim()
+    const scanned = scanMarkdownLines(text)
+    for (const entry of scanned) {
+      if (entry.inFence) continue
+      const line = entry.trimmed
       if (line === '' || line.startsWith('|') || line.startsWith('---')) continue
       const heading = HEADING_RE.exec(line)
       const boldHeading = /^\*\*[^*]{2,80}\*\*[ \t]*$/u.test(line)
@@ -299,10 +319,12 @@ export function extractPendingItems(
       }
       if (sectionLevel === 0) continue
       if (!LIST_ITEM_RE.test(line)) continue
+      if (/^(?:[-*•]|\d+[.)]|[（(]\d+[)）])[ \t]+\[[xX]\](?:\s|$)/u.test(line)) continue
       push(line, 'deliverable')
     }
     if (!sectionHit) {
-      for (const sentence of text.split(/(?:\r?\n)+/u)) {
+      const unfenced = scanned.filter(e => !e.inFence).map(e => e.raw).join('\n')
+      for (const sentence of unfenced.split(/(?:\r?\n)+/u)) {
         if (!PENDING_MARKER_RE.test(sentence)) continue
         if (!/\d+\s*(?:项|块|条|个|件)/u.test(sentence)) continue
         push(sentence, 'reply')

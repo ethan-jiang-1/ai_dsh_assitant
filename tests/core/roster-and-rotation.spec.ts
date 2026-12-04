@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -61,7 +61,7 @@ const SAMPLE_SEAT: SeatSpec = {
   preset: 'cabinet-general',
   clearance: 'confidential',
   canDispatch: true,
-  canConsult: ['advisor-beta'],
+  canConsult: [],
   authorizedDirs: [{ path: '/tmp/biz', mode: 'read-write' }],
   skills: ['decision-routing', 'action-plan'],
   badge: 'A',
@@ -666,5 +666,159 @@ describe('BUG-163 path hardening', () => {
   it('rejects traversal segments in deliverable dirs and reads', () => {
     expect(toDeskDeliverableDir('deliverables/ok/../../../etc/passwd', '/desk')).toBeUndefined()
     expect(toDeskDeliverableDir('deliverables/ok/memo.md', '/desk')).toBe('deliverables/ok')
+  })
+
+  it('BUG-295, BUG-300, BUG-359: preserves active dispatches/matters on trim, blocks disabled seat rotation, cleans empty relocation & skips expired one-shot schedules', async () => {
+    const dir = makeTemp()
+    mkdirSync(join(dir, 'shared'), { recursive: true })
+    // BUG-295: active/interrupted dispatches survive >50 terminal tail
+    const manyDispatches: DispatchRecord[] = [
+      {
+        dispatchId: 'dsp-open-1',
+        fromSeatId: 's1',
+        fromSessionId: 'fs1',
+        toSeatId: 's2',
+        toDisplayName: 'S2',
+        title: 'Must keep active',
+        status: 'running',
+        queuedAt: '2026-12-04T00:00:00.000Z',
+      },
+      ...Array.from({ length: 60 }, (_, i) => ({
+        dispatchId: `dsp-done-${i}`,
+        fromSeatId: 's1',
+        fromSessionId: 'fs1',
+        toSeatId: 's2',
+        toDisplayName: 'S2',
+        title: `Done ${i}`,
+        status: 'done' as const,
+        queuedAt: '2026-12-04T00:00:00.000Z',
+      })),
+    ]
+    saveDispatchRecords(dir, manyDispatches)
+    const reloadedDispatches = loadDispatchRecords(dir)
+    expect(reloadedDispatches.kind).toBe('ok')
+    if (reloadedDispatches.kind === 'ok') {
+      expect(reloadedDispatches.value.some(d => d.dispatchId === 'dsp-open-1')).toBe(true)
+    }
+
+    // BUG-359: expired/corrupt one-shots and negative everySeconds return undefined
+    const now = Date.parse('2026-12-04T00:00:00.000Z')
+    expect(toScheduleCreatePayload({ id: 'past', kind: 'at', title: 'Past', prompt: 'run', scheduledAt: '2020-01-01T00:00:00Z' }, now)).toBeUndefined()
+    expect(toScheduleCreatePayload({ id: 'bad', kind: 'at', title: 'Bad', prompt: 'run', scheduledAt: 'not-a-date' }, now)).toBeUndefined()
+    expect(toScheduleCreatePayload({ id: 'neg', kind: 'every', title: 'Ev', prompt: 'run', everySeconds: -10, scheduledAt: '2026-12-04T00:01:00Z' }, now)).toBeUndefined()
+
+    // BUG-300: disabled seat rotation throws, empty active desk relocation archives disabled seat sessions
+    const archivedCalls: string[] = []
+    let savedManifest: CabinetManifest | undefined
+    const ports = {
+      ensureWorkspace: async () => ({ id: 'ws-new' }),
+      createSession: async () => ({ sessionId: 'new-sess' }),
+      renameSession: async () => {},
+      pinSession: async () => {},
+      listSchedules: async () => [],
+      createSchedule: async () => ({ id: 'sch-1' }),
+      deleteSchedule: async () => ({ deleted: true }),
+      archiveSession: async (sid: string) => { archivedCalls.push(sid) },
+      saveManifest: (m: CabinetManifest) => { savedManifest = { ...m, revision: m.revision + 1 }; return savedManifest },
+    }
+    const disabledManifest: CabinetManifest = {
+      schemaVersion: 1,
+      revision: 1,
+      deskDir: '/tmp/desk-old',
+      seats: [
+        {
+          id: 'dis',
+          displayName: 'Disabled',
+          roleSummary: 'D',
+          preset: 'cabinet-general',
+          clearance: 'confidential',
+          canDispatch: false,
+          canConsult: [],
+          authorizedDirs: [],
+          skills: [],
+          badge: 'D',
+          color: '#000',
+          disabled: true,
+          currentSessionId: 'stale-dis-sess',
+        },
+      ],
+    }
+    await expect(executeSeatRotation(ports, { manifest: disabledManifest, seatId: 'dis', targetDeskDir: '/tmp/desk-new' })).rejects.toThrow(/disabled/)
+    await executeDeskRelocation(ports, { manifest: disabledManifest, targetDeskDir: '/tmp/desk-new' })
+    expect(archivedCalls).toContain('stale-dis-sess')
+    expect(savedManifest?.seats[0]?.currentSessionId).toBeUndefined()
+  })
+
+  it('BUG-276, BUG-352, BUG-362: enforces ISO weekdays 1..7, valid time/tz/cron, and rejects ghost canConsult / bad primary / userHome ancestors', () => {
+    const dir = makeTemp()
+    const baseSeat: SeatSpec = {
+      ...SAMPLE_SEAT,
+      id: 'coord',
+      canDispatch: true,
+      primary: true,
+    }
+    const specSeat: SeatSpec = {
+      ...SAMPLE_SEAT,
+      id: 'spec',
+      canDispatch: false,
+      preset: 'cabinet-sealed',
+    }
+    // BUG-362: disabled primary, unknown canConsult, self canConsult, blank skills are rejected
+    expect(validateCabinetManifest({ schemaVersion: 1, revision: 1, seats: [{ ...baseSeat, disabled: true }] }).kind).toBe('corrupt')
+    expect(validateCabinetManifest({ schemaVersion: 1, revision: 1, seats: [{ ...baseSeat, canConsult: ['ghost'] }] }).kind).toBe('corrupt')
+    expect(validateCabinetManifest({ schemaVersion: 1, revision: 1, seats: [{ ...baseSeat, canConsult: ['coord'] }] }).kind).toBe('corrupt')
+    expect(validateCabinetManifest({ schemaVersion: 1, revision: 1, seats: [{ ...baseSeat, canConsult: ['spec'], skills: ['  '] }, specSeat] }).kind).toBe('corrupt')
+    expect(validateCabinetManifest({ schemaVersion: 1, revision: 1, seats: [{ ...baseSeat, canConsult: ['spec'] }, specSeat] }).kind).toBe('ok')
+
+    // BUG-362: ancestor of userHome is blocked even when cabinetHome is separate
+    const separateHome = join(dir, 'user-root', 'me')
+    mkdirSync(separateHome, { recursive: true })
+    const separateCheck = validateDeskDir(dirname(separateHome), {
+      dshHome: join(dir, 'dsh'),
+      userHome: separateHome,
+      dataDir: join(dir, 'external-cab'),
+    })
+    expect(separateCheck.ok).toBe(false)
+    expect(['root_home', 'forbidden_root']).toContain(separateCheck.errorCode)
+
+    // BUG-276 & BUG-352: Sunday ISO=7 survives payload conversion; weekday 0/8, invalid HH:mm, invalid TZ, bad cron are dropped
+    const goodPayload = toRoutineSchedulePayload({
+      id: 'sun-check',
+      title: 'Sunday Review',
+      description: 'Weekly',
+      trigger: 'schedule',
+      triggerLabel: 'Sun',
+      prompt: 'Review',
+      enabled: true,
+      schedule: { kind: 'weekly', time: '09:30:00.000', weekdays: [7], timeZone: 'Asia/Shanghai' },
+    })
+    expect((goodPayload?.weekly as { weekdays?: number[] } | undefined)?.weekdays).toEqual([7])
+
+    for (const badSchedule of [
+      { kind: 'weekly', time: '09:30:00.000', weekdays: [0], timeZone: 'Asia/Shanghai' },
+      { kind: 'weekly', time: '09:30:00.000', weekdays: [8], timeZone: 'Asia/Shanghai' },
+      { kind: 'daily', time: '25:61', timeZone: 'Asia/Shanghai' },
+      { kind: 'daily', time: '09:30', timeZone: 'Mars/Olympus' },
+      { kind: 'cron', cron: 'not a valid cron expr' },
+      { kind: 'cron', cron: '99 * * * *' },
+    ]) {
+      const routDir = mkdtempSync(join(dir, 'r-'))
+      mkdirSync(join(routDir, 'shared'), { recursive: true })
+      writeFileSync(join(routDir, 'shared', 'routines.json'), JSON.stringify([{
+        id: 'bad-sched',
+        title: 'Bad',
+        description: 'Bad',
+        trigger: 'schedule',
+        triggerLabel: 'Bad',
+        prompt: 'Go',
+        enabled: true,
+        schedule: badSchedule,
+      }]), 'utf8')
+      const loaded = loadRoutines(routDir)
+      expect(loaded.kind).toBe('ok')
+      if (loaded.kind === 'ok') {
+        expect(loaded.value[0]?.schedule).toBeUndefined()
+      }
+    }
   })
 })

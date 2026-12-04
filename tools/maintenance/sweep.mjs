@@ -70,15 +70,17 @@ export function collectOpenPaths(root) {
   return [...new Set(stdout.split('\n').filter(line => line.startsWith('n')).map(line => line.slice(1)).filter(Boolean))]
 }
 
-/** 目录的递归字节数（lstat：不跟符号链接）。 */
-function treeBytes(directory) {
-  let total = 0
+/** 目录的递归字节数与最新 mtime（lstat：不跟符号链接）。 */
+function treeStats(directory) {
+  let bytes = 0
+  let maxMtimeMs = 0
   const visit = (dir) => {
     for (const name of readdirSync(dir)) {
       try {
         const stat = lstatSync(join(dir, name))
+        if (stat.mtimeMs > maxMtimeMs) maxMtimeMs = stat.mtimeMs
         if (stat.isDirectory()) visit(join(dir, name))
-        else total += stat.size
+        else bytes += stat.size
       } catch {
         // 扫描途中的增删竞态：跳过这一项。
       }
@@ -87,9 +89,9 @@ function treeBytes(directory) {
   try {
     visit(directory)
   } catch {
-    return 0
+    return { bytes: 0, maxMtimeMs: 0 }
   }
-  return total
+  return { bytes, maxMtimeMs }
 }
 
 /**
@@ -182,12 +184,13 @@ export function planSweep({
   const entries = []
   for (const target of collectSweepTargets(rootPath, bucketDepths, scratchOnly)) {
     const { rel, path, top, stat } = target
-    const mtimeMs = stat.mtimeMs
+    const stats = stat.isDirectory() ? treeStats(path) : { bytes: stat.size, maxMtimeMs: stat.mtimeMs }
+    const mtimeMs = Math.max(stat.mtimeMs, stats.maxMtimeMs)
     const entry = {
       name: rel,
       path,
       type: stat.isDirectory() ? 'dir' : stat.isSymbolicLink() ? 'symlink' : 'file',
-      bytes: stat.isDirectory() ? treeBytes(path) : stat.size,
+      bytes: stats.bytes,
       mtimeMs,
       ageMinutes: Math.max(0, Math.round((Date.now() - mtimeMs) / 60_000)),
       action: 'keep',

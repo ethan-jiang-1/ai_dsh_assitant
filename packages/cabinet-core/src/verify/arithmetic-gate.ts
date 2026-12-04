@@ -66,7 +66,8 @@ export interface ArithmeticVerdict {
 export type ScriptShape = 'expression' | 'path' | 'prose'
 
 const EXPRESSION_CHARS_RE = /^[\d\s+\-*/().%,]+$/u
-const SCRIPT_PATH_RE = /[/\\]|\.(?:mjs|cjs|js|ts|py|sh|rb|xlsx?|csv)$/iu
+const SCRIPT_PATH_RE = /^(?:[^\s]+[/\\])?[^\s/\\]+\.(?:mjs|cjs|js|ts|py|sh|rb|xlsx?|csv)$/iu
+const NUMBER_TOKEN_RE = /^\d+(?:,\d{3})*(?:\.\d+)?$/u
 
 /** Classify one `script` argument without touching the filesystem. */
 export function classifyScript(script: string): ScriptShape {
@@ -86,8 +87,13 @@ export function classifyScript(script: string): ScriptShape {
  * `eval`, no `Function`, no host access.
  */
 export function evaluateArithmeticExpression(expression: string): number | undefined {
-  const source = expression.replace(/[\s,]/gu, '')
-  if (source === '' || !EXPRESSION_CHARS_RE.test(source)) return undefined
+  const compact = expression.replace(/\s+/gu, '')
+  if (compact === '' || !EXPRESSION_CHARS_RE.test(compact)) return undefined
+  // Reject malformed commas (`1,2 + 3` or `1,2345`) before stripping valid US thousands separators.
+  for (const numTok of compact.match(/[\d,]+(?:\.\d*)?/gu) ?? []) {
+    if (numTok.includes(',') && !NUMBER_TOKEN_RE.test(numTok)) return undefined
+  }
+  const source = compact.replace(/,/gu, '')
   let pos = 0
   const eat = (char: string): boolean => {
     if (source[pos] === char) { pos += 1; return true }
@@ -109,25 +115,24 @@ export function evaluateArithmeticExpression(expression: string): number | undef
         const divisor = parseFactor()
         if (divisor === 0) throw new Error('division by zero')
         value /= divisor
-      } else if (eat('%')) {
-        const divisor = parseFactor()
-        if (divisor === 0) throw new Error('division by zero')
-        value %= divisor
       } else return value
     }
   }
   const parseFactor = (): number => {
     if (eat('-')) return -parseFactor()
     if (eat('+')) return parseFactor()
+    let value: number
     if (eat('(')) {
-      const value = parseExpression()
+      value = parseExpression()
       if (!eat(')')) throw new Error('unbalanced parenthesis')
-      return value
+    } else {
+      const match = /^\d+(?:\.\d+)?/u.exec(source.slice(pos))
+      if (match === null) throw new Error('expected a number')
+      pos += match[0].length
+      value = Number(match[0])
     }
-    const match = /^\d+(?:\.\d+)?/u.exec(source.slice(pos))
-    if (match === null) throw new Error('expected a number')
-    pos += match[0].length
-    return Number(match[0])
+    while (eat('%')) value *= 0.01
+    return value
   }
   try {
     const value = parseExpression()

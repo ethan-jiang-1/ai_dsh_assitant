@@ -38,9 +38,12 @@ function normalizeTitle(title: string | undefined, prompt: string): string {
   return fallback.length > 0 ? fallback : 'Migrated reminder'
 }
 
-function clampOneShotIso(scheduledAt: string, nowMs: number): string {
+function clampOneShotIso(scheduledAt: string, nowMs: number): string | undefined {
   const parsed = Date.parse(scheduledAt)
-  if (!Number.isFinite(parsed) || parsed <= nowMs + NEAR_PAST_WINDOW_MS) {
+  // BUG-359: expired (`parsed <= nowMs`) or unparseable timestamps must NEVER be revived 5s into the future.
+  // Only imminent-future schedules within (nowMs, nowMs + NEAR_PAST_WINDOW_MS] are clamped to +5s.
+  if (!Number.isFinite(parsed) || parsed <= nowMs) return undefined
+  if (parsed <= nowMs + NEAR_PAST_WINDOW_MS) {
     return new Date(nowMs + NEAR_PAST_CLAMP_OFFSET_MS).toISOString()
   }
   return new Date(parsed).toISOString()
@@ -48,23 +51,26 @@ function clampOneShotIso(scheduledAt: string, nowMs: number): string {
 
 /**
  * Convert any of the 6 stored camelCase schedule records into the exact snake_case request shape
- * required by `ctx.schedule.create(sessionId, req)`.
- *
- * - Always preserves non-empty `title` (Phase 0 Contract #4).
- * - Converts `after` to absolute `at: record.scheduledAt` so countdowns never reset on migration.
- * - Clamps near-past / imminent one-shot reminders (`<= now + 2s`) to `now + 5s`.
+ * required by `ctx.schedule.create(sessionId, req)`. Returns `undefined` for expired one-shots
+ * or invalid `everySeconds` intervals so rotation never revives dead reminders (BUG-359).
  */
-export function toScheduleCreatePayload(record: ScheduleRecordInput, nowMs: number = Date.now()): ScheduleCreatePayload {
+export function toScheduleCreatePayload(record: ScheduleRecordInput, nowMs: number = Date.now()): ScheduleCreatePayload | undefined {
   const title = normalizeTitle(record.title, record.prompt)
   switch (record.kind) {
     case 'after':
-    case 'at':
+    case 'at': {
+      const at = clampOneShotIso(record.scheduledAt, nowMs)
+      if (at === undefined) return undefined
       return {
         title,
         prompt: record.prompt,
-        at: clampOneShotIso(record.scheduledAt, nowMs),
+        at,
       }
+    }
     case 'every':
+      if (!Number.isInteger(record.everySeconds) || record.everySeconds < 1 || record.everySeconds > 31_536_000) {
+        return undefined
+      }
       return {
         title,
         prompt: record.prompt,
@@ -143,6 +149,9 @@ export async function executeSeatRotation(
   if (initialSeat === undefined) {
     throw new Error(`executeSeatRotation: unknown seat "${input.seatId}"`)
   }
+  if (initialSeat.disabled === true) {
+    throw new Error(`executeSeatRotation: seat "${input.seatId}" is disabled and cannot be rotated`)
+  }
   const oldSessionId = initialSeat.currentSessionId
 
   // Phase 0: pre-rotation memory consolidation while old session is still alive and unarchived
@@ -177,6 +186,7 @@ export async function executeSeatRotation(
       const nowMs = ports.now ? ports.now() : Date.now()
       for (const rec of oldSchedules) {
         const payload = toScheduleCreatePayload(rec, nowMs)
+        if (payload === undefined) continue
         const createdSched = await ports.createSchedule(newSessionId, payload)
         createdNewScheduleIds.push(createdSched.id)
         migratedScheduleCount += 1
@@ -250,9 +260,9 @@ export async function executeSeatRotation(
     }
   }
 
-  // Step 6: safe archiveSession(oldId) after schedules are deleted and manifest points to newId
+  // Step 6: archive old session cleanly (do not swallow WorkspaceActiveSessionError)
   if (oldSessionId !== undefined && oldSessionId !== newSessionId) {
-    await ports.archiveSession(oldSessionId).catch(() => {})
+    await ports.archiveSession(oldSessionId)
   }
 
   return {
@@ -296,7 +306,19 @@ export async function executeDeskRelocation(
 
   if (activeSeats.length === 0) {
     await ports.ensureWorkspace(input.targetDeskDir)
-    await ports.saveManifest({ ...input.manifest, deskDir: input.targetDeskDir }, input.manifest.revision)
+    const nextSeats = disabledSeatSessions.length > 0
+      ? input.manifest.seats.map((seat) => {
+        if (seat.disabled === true && seat.currentSessionId !== undefined) {
+          const { currentSessionId: _stale, ...rest } = seat
+          return rest
+        }
+        return seat
+      })
+      : input.manifest.seats
+    await ports.saveManifest({ ...input.manifest, deskDir: input.targetDeskDir, seats: nextSeats }, input.manifest.revision)
+    for (const staleSessionId of disabledSeatSessions) {
+      await ports.archiveSession(staleSessionId).catch(() => {})
+    }
     return []
   }
 
@@ -353,6 +375,7 @@ export async function executeDeskRelocation(
         entry.oldSchedules = await ports.listSchedules(oldSessionId)
         for (const rec of entry.oldSchedules) {
           const payload = toScheduleCreatePayload(rec, nowMs)
+          if (payload === undefined) continue
           const createdSched = await ports.createSchedule(newSessionId, payload)
           entry.createdNewScheduleIds.push(createdSched.id)
           entry.migratedScheduleCount += 1

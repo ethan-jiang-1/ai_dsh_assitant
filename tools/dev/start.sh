@@ -106,14 +106,14 @@ if [ "$fresh" = 0 ] && [ "${#dsh_args[@]}" = 0 ]; then
 fi
 # 凡走到新起路径（--fresh / 产物变更 / preflight 失败），先收掉账本里仍在跑的旧实例，防止 session.lock 争抢。
 old_pid="$(instance --print-pid "$repo_root" "$profile" 2>/dev/null || true)"
-if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
+if [ -n "$old_pid" ] && [ "$old_pid" -gt 0 ] 2>/dev/null && kill -0 "$old_pid" 2>/dev/null; then
   echo "▸ 收掉旧 dev 实例（pid ${old_pid}），释放会话锁"
   instance --stop "$repo_root" "$profile" || true
   for _ in $(seq 1 20); do
     kill -0 "$old_pid" 2>/dev/null || break
     sleep 0.25
   done
-  if kill -0 "$old_pid" 2>/dev/null; then
+  if kill -0 "$old_pid" 2>/dev/null && instance --verify-pid "$old_pid" 2>/dev/null; then
     kill -KILL -- "-$old_pid" 2>/dev/null || kill -KILL "$old_pid" 2>/dev/null || true
   fi
 fi

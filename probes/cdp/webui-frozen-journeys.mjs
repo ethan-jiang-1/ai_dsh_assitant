@@ -177,7 +177,7 @@ try {
   booted = await startProbeService({
     repoRoot,
     home: probeHome,
-    pidName: 'cdp-frozen-journeys',
+    pidName: 'cdp-frozen-journeys.pid',
     patch: patchPath,
   })
   const bootUrl = `${booted.url}${booted.url.includes('?') ? '&' : '?'}replay=1`

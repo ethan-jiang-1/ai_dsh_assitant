@@ -113,7 +113,7 @@ const SPECIALIST_STARTERS: Readonly<Record<string, readonly StarterTuple[]>> = {
     ['风险排查', '挑出方案里的风险', 'Surface the risks', '最坏情况、触发条件与兜底', 'Worst case, triggers, and fallbacks', '请挑出这个方案的主要风险，说明触发条件与兜底动作：', 'Surface the main risks with triggers and fallbacks: '],
   ],
 }
-const PRESET_PROMPTS = new Set(HERO_STARTERS.flatMap(([, , , , , z, e]) => [z.trim(), e.trim()]))
+const PRESET_PROMPTS = new Set([...HERO_STARTERS, ...Object.values(SPECIALIST_STARTERS).flat()].flatMap(([, , , , , z, e]) => [z.trim(), e.trim()]))
 const hasCabAlert = (s: ReturnType<CabinetClientStore['getSnapshot']>): boolean => s.conflicts.some(c => c.status === 'pending') || (s.activeDispatches ?? []).some(isDispatchAlert)
 const heroCard = (key: string, testId: string, pri: boolean, title: string, kicker: string, heading: string, detail: string, onClick: () => void) =>
   ce('button', { key, type: 'button', className: `dsha-hero-card dsha-hero-starter${pri ? ' pri' : ''}`, 'data-testid': testId, title, onClick },
@@ -200,23 +200,14 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
   }
 }
 
-/**
- * BUG-130: seed role summaries already end with a full stop, so `…${roleSummary}。现在空白` produced
- * `。。`. Trim the tail before joining instead of editing every seed.
- */
+/** BUG-130: seed role summaries already end with a full stop; trim before joining. */
 const withoutTrailingStop = (text: string): string => text.replace(/[。．.!！?？\s]+$/u, '')
-
 export function createMatterHeaderBack(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> | null {
   return function CabinetMatterHeaderBack({ sessionId }) {
-    const lang = useProductLang(), state = useCabinetState(store), activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot()
-    const primary = findPrimarySeat(state)
+    const lang = useProductLang(), state = useCabinetState(store), activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot(), primary = findPrimarySeat(state)
     if (primary?.currentSessionId === undefined || activeSid === undefined || activeSid === primary.currentSessionId) return null
     const label = tr(`← ${primary.displayName}`, `← ${primary.displayName}`, lang)
-    return NButton({
-      variant: 'outline', size: 'sm', className: 'dsha-matter-back', 'data-testid': 'dsha-header-back-primary', title: label,
-      onClick: () => safeOpenSession(ctx, primary.currentSessionId!, lang),
-      children: ce('span', { 'data-short': tr('返回', 'Back', lang) }, '← ', ce('span', { className: 'dsha-back-name' }, primary.displayName)),
-    })
+    return NButton({ variant: 'outline', size: 'sm', className: 'dsha-matter-back', 'data-testid': 'dsha-header-back-primary', title: label, onClick: () => safeOpenSession(ctx, primary.currentSessionId!, lang), children: ce('span', { 'data-short': tr('返回', 'Back', lang) }, '← ', ce('span', { className: 'dsha-back-name' }, primary.displayName)) })
   }
 }
 
@@ -246,12 +237,8 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
     const isPrimaryMain = primary?.currentSessionId !== undefined && activeSid === primary.currentSessionId
 
     const collapsedPill = (count: number, target?: NonNullable<typeof state.matters>[number]) => count > 0 && target !== undefined
-      ? ce('button', {
-        type: 'button', className: 'dsha-util-pill warn dsha-collapsed-alert', 'data-testid': 'dsha-header-collapsed-alert',
-        title: tr(`${String(count)} 件其他事项等你拍板 · 点击前往`, `${String(count)} matter(s) awaiting you · Click to open`, lang),
-        'aria-label': tr(`${String(count)} 件其他事项等你拍板`, `${String(count)} matter(s) awaiting you`, lang),
-        onClick: () => { safeOpenSession(ctx, target.sessionId, lang); void store.markMatterSeen(target.matterId).catch(() => {}) },
-      }, NStateDot({ state: 'warning', size: 7 }), ce('span', undefined, String(count), ce('span', { className: 'dsha-alert-suffix' }, tr(' 件等你拍板', ' awaiting you', lang)), ce('span', { className: 'dsha-alert-short' }, tr(' 待拍板', ' due', lang))))
+      ? ce('button', { type: 'button', className: 'dsha-util-pill warn dsha-collapsed-alert', 'data-testid': 'dsha-header-collapsed-alert', title: tr(`${String(count)} 件其他事项等你拍板 · 点击前往`, `${String(count)} matter(s) awaiting you · Click to open`, lang), 'aria-label': tr(`${String(count)} 件其他事项等你拍板`, `${String(count)} matter(s) awaiting you`, lang), onClick: () => { safeOpenSession(ctx, target.sessionId, lang); void store.markMatterSeen(target.matterId).catch(() => {}) } },
+        NStateDot({ state: 'warning', size: 7 }), ce('span', undefined, String(count), ce('span', { className: 'dsha-alert-suffix' }, tr(' 件等你拍板', ' awaiting you', lang)), ce('span', { className: 'dsha-alert-short' }, tr(' 待拍板', ' due', lang))))
       : null
 
     if (!isPrimaryMain && primary?.currentSessionId !== undefined) {

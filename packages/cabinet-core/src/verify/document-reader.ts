@@ -44,6 +44,13 @@ const TEXT_EXTENSIONS = new Set([
   '.txt', '.md', '.markdown', '.csv', '.tsv', '.json', '.jsonl', '.yml', '.yaml', '.xml', '.html', '.htm', '.log',
 ])
 
+const BINARY_DOCUMENT_EXTENSIONS = new Set(['.docx', '.xlsx', '.pptx', '.pdf'])
+
+/** Whether an extension corresponds to a structured binary document parsed by `extractDocumentText`. */
+export function isBinaryDocumentExtension(ext: string): boolean {
+  return BINARY_DOCUMENT_EXTENSIONS.has(ext.toLowerCase())
+}
+
 interface ZipEntry {
   readonly name: string
   readonly data: Buffer
@@ -93,7 +100,7 @@ function readZipEntries(
   buf: Buffer,
   accepts: (name: string) => boolean,
   budget: InflateBudget,
-): ZipEntry[] {
+): { readonly entries: ZipEntry[]; readonly corrupt: boolean } {
   // Locate End-of-Central-Directory signature (0x06054b50) scanning backwards
   const minOffset = Math.max(0, buf.length - 65557)
   let eocd = -1
@@ -103,15 +110,18 @@ function readZipEntries(
       break
     }
   }
-  if (eocd < 0) return []
+  if (eocd < 0) return { entries: [], corrupt: true }
 
   const cdEntries = buf.readUInt16LE(eocd + 10)
   const cdOffset = buf.readUInt32LE(eocd + 16)
+  if (cdEntries > 0 && (cdOffset + 46 > buf.length || buf.readUInt32LE(cdOffset) !== 0x02014b50)) {
+    return { entries: [], corrupt: true }
+  }
   const entries: ZipEntry[] = []
   let pos = cdOffset
 
   for (let i = 0; i < cdEntries && pos + 46 <= buf.length; i += 1) {
-    if (buf.readUInt32LE(pos) !== 0x02014b50) break
+    if (buf.readUInt32LE(pos) !== 0x02014b50) return { entries, corrupt: true }
     const method = buf.readUInt16LE(pos + 10)
     const compSize = buf.readUInt32LE(pos + 20)
     const declaredSize = buf.readUInt32LE(pos + 24)
@@ -149,7 +159,7 @@ function readZipEntries(
     }
     if (data !== undefined && (data.length > 0 || compSize === 0)) entries.push({ name, data })
   }
-  return entries
+  return { entries, corrupt: false }
 }
 
 const NAMED_XML_ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
@@ -244,10 +254,20 @@ function extractXmlElements(xml: string, tagName: string): Array<{ readonly attr
   return out
 }
 
-function extractDocxLines(buf: Buffer, budget: InflateBudget): string[] {
-  const doc = readZipEntries(buf, name => name === 'word/document.xml', budget)
-    .find(e => e.name === 'word/document.xml')
-  if (doc === undefined) return []
+interface ZipExtractResult {
+  readonly lines: string[]
+  readonly corrupt: boolean
+}
+
+function stripPhoneticRuns(xml: string): string {
+  return xml.replace(/<rPh\b[^>]*>[\s\S]*?<\/rPh>/gi, '')
+}
+
+function extractDocxLines(buf: Buffer, budget: InflateBudget): ZipExtractResult {
+  const zip = readZipEntries(buf, name => name === 'word/document.xml', budget)
+  if (zip.corrupt) return { lines: [], corrupt: true }
+  const doc = zip.entries.find(e => e.name === 'word/document.xml')
+  if (doc === undefined) return { lines: [], corrupt: false }
   const xml = doc.data.toString('utf8')
   const paragraphs = xml.split(/<\/w:p>/i)
   const lines: string[] = []
@@ -256,12 +276,13 @@ function extractDocxLines(buf: Buffer, budget: InflateBudget): string[] {
     const line = runs.join('').trim()
     if (line !== '') lines.push(line)
   }
-  return lines
+  return { lines, corrupt: false }
 }
 
-function extractPptxLines(buf: Buffer, budget: InflateBudget): string[] {
-  const entries = readZipEntries(buf, name => /^ppt\/slides\/slide\d+\.xml$/i.test(name), budget)
-    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+function extractPptxLines(buf: Buffer, budget: InflateBudget): ZipExtractResult {
+  const zip = readZipEntries(buf, name => /^ppt\/slides\/slide\d+\.xml$/i.test(name), budget)
+  if (zip.corrupt) return { lines: [], corrupt: true }
+  const entries = zip.entries.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
   const lines: string[] = []
   entries.forEach((slide, idx) => {
     lines.push(`[Page ${idx + 1}]`)
@@ -275,18 +296,20 @@ function extractPptxLines(buf: Buffer, budget: InflateBudget): string[] {
       if (text !== '') lines.push(text)
     }
   })
-  return lines
+  return { lines, corrupt: false }
 }
 
-function extractXlsxLines(buf: Buffer, budget: InflateBudget): string[] {
-  const entries = readZipEntries(
+function extractXlsxLines(buf: Buffer, budget: InflateBudget): ZipExtractResult {
+  const zip = readZipEntries(
     buf,
     name => name === 'xl/sharedStrings.xml' || /^xl\/worksheets\/sheet\d+\.xml$/i.test(name),
     budget,
   )
+  if (zip.corrupt) return { lines: [], corrupt: true }
+  const entries = zip.entries
   const sharedStringsXml = entries.find(e => e.name === 'xl/sharedStrings.xml')?.data.toString('utf8') ?? ''
   const sharedStrings = extractXmlElements(sharedStringsXml, 'si').map(si =>
-    extractXmlElements(si.body, 't').map(t => decodeXmlEntities(t.body)).join(''),
+    extractXmlElements(stripPhoneticRuns(si.body), 't').map(t => decodeXmlEntities(t.body)).join(''),
   )
   const sheets = entries
     .filter(e => /^xl\/worksheets\/sheet\d+\.xml$/i.test(e.name))
@@ -302,49 +325,84 @@ function extractXlsxLines(buf: Buffer, budget: InflateBudget): string[] {
         const body = cell.body
         const isShared = /\bt=(?:"s"|'s')/.test(attrs)
         const vMatch = extractXmlElements(body, 'v')[0]
-        const inlineMatch = extractXmlElements(body, 't')[0]
+        const inlineRuns = extractXmlElements(stripPhoneticRuns(body), 't')
+        const hasFormula = /<f\b/i.test(body)
         if (vMatch !== undefined) {
           const raw = vMatch.body.trim()
-          cells.push(isShared ? (sharedStrings[Number(raw)] ?? raw) : raw)
-        } else if (inlineMatch !== undefined) {
-          cells.push(decodeXmlEntities(inlineMatch.body))
+          cells.push(isShared ? (sharedStrings[Number(raw)] ?? raw) : decodeXmlEntities(raw))
+        } else if (inlineRuns.length > 0) {
+          cells.push(inlineRuns.map(t => decodeXmlEntities(t.body)).join(''))
+        } else if (hasFormula) {
+          cells.push('')
         }
       }
       if (cells.length > 0) lines.push(cells.join('\t'))
     }
   })
-  return lines
+  return { lines, corrupt: false }
+}
+
+function unescapePdfString(raw: string): string {
+  return raw.replace(/\\([()\\])/g, '$1').replace(/\\n/g, ' ')
+}
+
+function extractPdfTextFromBlock(body: string): string[] {
+  const out: string[] = []
+  const opRe = /(\[(?:[^\[\]()\\]|\\.|\((?:[^()\\]|\\.)*\))*\]\s*TJ|\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*(?:Tj|'|"))/g
+  for (const m of body.matchAll(opRe)) {
+    if (m[2] !== undefined) {
+      const text = unescapePdfString(m[2]).trim()
+      if (text !== '') out.push(text)
+    } else {
+      const arr = m[1]!
+      let combined = ''
+      for (const tok of arr.matchAll(/\(([^()\\]*(?:\\.[^()\\]*)*)\)|(-?\d+(?:\.\d+)?)/g)) {
+        if (tok[1] !== undefined) {
+          combined += unescapePdfString(tok[1])
+        } else if (tok[2] !== undefined && Number(tok[2]) <= -120 && combined !== '' && !combined.endsWith(' ')) {
+          combined += ' '
+        }
+      }
+      const trimmed = combined.trim()
+      if (trimmed !== '') out.push(trimmed)
+    }
+  }
+  return out
 }
 
 function extractPdfLines(buf: Buffer, budget: InflateBudget): string[] {
   const latin = buf.toString('latin1')
   const chunks: string[] = []
-  // Decompress FlateDecode streams when present, and also scan raw uncompressed BT..ET blocks
   const streamRe = /stream\r?\n([\s\S]*?)\r?\nendstream/g
-  const textBlobs: string[] = [latin]
+  const textBlobs: string[] = []
+  let sawStreams = false
   for (const m of latin.matchAll(streamRe)) {
+    sawStreams = true
     const start = (m.index ?? 0) + m[0].indexOf('\n') + 1
     const rawStr = m[1] ?? ''
     const rawBuf = buf.subarray(start, start + rawStr.length)
-    // Standard zlib stream starts with 0x78
     if (rawBuf.length > 2 && rawBuf[0] === 0x78) {
       const inflated = inflateWithinBudget(rawBuf.subarray(2), budget)
       if (inflated !== undefined) textBlobs.push(inflated.toString('latin1'))
+    } else if (rawStr.includes('BT')) {
+      textBlobs.push(rawStr)
     }
+  }
+  if (!sawStreams || textBlobs.length === 0) {
+    const outsideStreams = latin.replace(streamRe, '')
+    if (outsideStreams.includes('BT')) textBlobs.unshift(outsideStreams)
   }
   let page = 1
   for (const blob of textBlobs) {
+    const pageLines: string[] = []
     for (const block of blob.matchAll(/BT([\s\S]*?)ET/g)) {
-      const body = block[1] ?? ''
-      const literals = [...body.matchAll(/\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*(?:Tj|'|")/g)]
-        .map(m => (m[1] ?? '').replace(/\\([()\\])/g, '$1').replace(/\\n/g, ' ').trim())
-        .filter(Boolean)
-      if (literals.length > 0) {
-        if (chunks.length === 0) chunks.push(`[Page ${page}]`)
-        chunks.push(literals.join(' '))
-      }
+      const literals = extractPdfTextFromBlock(block[1] ?? '')
+      if (literals.length > 0) pageLines.push(literals.join(' '))
     }
-    page += 1
+    if (pageLines.length > 0) {
+      chunks.push(`[Page ${page}]`, ...pageLines)
+      page += 1
+    }
   }
   return chunks
 }
@@ -373,15 +431,26 @@ export function extractDocumentText(canonicalPath: string, options: DocumentExtr
   if (TEXT_EXTENSIONS.has(ext) || ext === '') {
     format = 'text'
     rawLines = readFileSync(canonicalPath, 'utf8').split(/\r?\n/)
-  } else if (ext === '.docx') {
-    format = 'docx'
-    rawLines = extractDocxLines(readFileSync(canonicalPath), budget)
-  } else if (ext === '.xlsx') {
-    format = 'xlsx'
-    rawLines = extractXlsxLines(readFileSync(canonicalPath), budget)
-  } else if (ext === '.pptx') {
-    format = 'pptx'
-    rawLines = extractPptxLines(readFileSync(canonicalPath), budget)
+  } else if (ext === '.docx' || ext === '.xlsx' || ext === '.pptx') {
+    const buf = readFileSync(canonicalPath)
+    format = ext === '.docx' ? 'docx' : ext === '.xlsx' ? 'xlsx' : 'pptx'
+    const zipRes = ext === '.docx'
+      ? extractDocxLines(buf, budget)
+      : ext === '.xlsx'
+        ? extractXlsxLines(buf, budget)
+        : extractPptxLines(buf, budget)
+    if (zipRes.corrupt) {
+      return {
+        ok: false,
+        path: canonicalPath,
+        format,
+        totalLines: 0,
+        truncated: false,
+        content: '',
+        error: `Corrupt or invalid ${format.toUpperCase()} ZIP archive`,
+      }
+    }
+    rawLines = zipRes.lines
   } else if (ext === '.pdf') {
     format = 'pdf'
     rawLines = extractPdfLines(readFileSync(canonicalPath), budget)

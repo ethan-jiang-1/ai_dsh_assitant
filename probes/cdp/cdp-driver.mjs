@@ -73,7 +73,22 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
     '--remote-debugging-port=0',
     `--window-size=${windowSize}`,
     url,
-  ], { stdio: 'ignore' });
+  ], { stdio: 'ignore', detached: true });
+
+  /** @param {NodeJS.Signals} [signal] */
+  const killChromeGroup = (signal = 'SIGTERM') => {
+    if (typeof chrome.pid === 'number' && chrome.pid > 0) {
+      try { process.kill(-chrome.pid, signal); return } catch {}
+    }
+    try { chrome.kill(signal) } catch {}
+  };
+
+  let settled = false;
+  const cleanupProfile = () => {
+    if (settled) return;
+    settled = true;
+    try { fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 3 }) } catch {}
+  };
 
   /** @param {number} ms */
   const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms) });
@@ -82,28 +97,48 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
   /** @type {string[]} */
   const exceptions = [];
 
-  // Port 0: the OS picks the debugging port and Chrome writes it here.
-  let cdpPort = null;
-  for (let i = 0; i < 40 && cdpPort === null; i++) {
-    try {
-      cdpPort = Number(fs.readFileSync(path.join(profileDir, 'DevToolsActivePort'), 'utf8').split('\n')[0]);
-    } catch {}
-    if (cdpPort === null) await sleep(250);
-  }
-  if (cdpPort === null) throw new Error('DevToolsActivePort never appeared');
+  /** @type {WebSocket | undefined} */
+  let ws = undefined;
+  try {
+    const deadline = Date.now() + Math.max(100, bootTimeoutMs);
 
-  let target = undefined;
-  for (let i = 0; i < 20 && target === undefined; i++) {
-    try {
-      const list = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
-      target = list.find((/** @type {{ type?: string, webSocketDebuggerUrl?: string }} */ entry) => entry.type === 'page' && entry.webSocketDebuggerUrl !== undefined);
-    } catch {}
-    if (target === undefined) await sleep(500);
-  }
-  if (target === undefined) throw new Error('no CDP page target appeared');
+    // Port 0: the OS picks the debugging port and Chrome writes it here.
+    let cdpPort = null;
+    while (cdpPort === null) {
+      try {
+        const parsed = Number(fs.readFileSync(path.join(profileDir, 'DevToolsActivePort'), 'utf8').split('\n')[0]);
+        if (Number.isInteger(parsed) && parsed > 0) cdpPort = parsed;
+      } catch {}
+      if (cdpPort !== null || Date.now() >= deadline) break;
+      await sleep(Math.min(250, Math.max(25, deadline - Date.now())));
+    }
+    if (cdpPort === null) throw new Error('DevToolsActivePort never appeared');
 
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = () => reject(new Error('CDP websocket failed')) });
+    let target = undefined;
+    while (target === undefined) {
+      try {
+        const list = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
+        target = list.find((/** @type {{ type?: string, webSocketDebuggerUrl?: string }} */ entry) => entry.type === 'page' && entry.webSocketDebuggerUrl !== undefined);
+      } catch {}
+      if (target !== undefined || Date.now() >= deadline) break;
+      await sleep(Math.min(500, Math.max(25, deadline - Date.now())));
+    }
+    if (target === undefined) throw new Error('no CDP page target appeared');
+
+    const socket = new WebSocket(target.webSocketDebuggerUrl);
+    ws = socket;
+    await new Promise((resolve, reject) => {
+      const rem = Math.max(100, deadline - Date.now());
+      const t = setTimeout(() => reject(new Error('CDP websocket timed out')), rem);
+      socket.onopen = () => { clearTimeout(t); resolve(undefined); };
+      socket.onerror = () => { clearTimeout(t); reject(new Error('CDP websocket failed')); };
+    });
+  } catch (err) {
+    try { ws?.close(); } catch {}
+    killChromeGroup('SIGKILL');
+    cleanupProfile();
+    throw err;
+  }
 
   let seq = 0;
   const pending = new Map();
@@ -199,14 +234,8 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
   const setNetworkOffline = (offline) => send('Network.enable').then(() =>
     send('Network.emulateNetworkConditions', { offline, latency: 0, downloadThroughput: 0, uploadThroughput: 0 }));
 
-  let settled = false;
-  const cleanupProfile = () => {
-    if (settled) return;
-    settled = true;
-    try { fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 3 }) } catch {}
-  };
   process.once('exit', () => {
-    try { chrome.kill() } catch {}
+    killChromeGroup('SIGKILL');
     cleanupProfile();
   });
 
@@ -227,18 +256,23 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
     failedRequests,
     profileDir,
     close: () => {
-      chrome.kill();
-      const timer = setTimeout(cleanupProfile, 500);
+      try { ws.close(); } catch {}
+      killChromeGroup('SIGTERM');
+      const timer = setTimeout(() => {
+        killChromeGroup('SIGKILL');
+        cleanupProfile();
+      }, 500);
       timer.unref();
     },
     settle: async () => {
-      chrome.kill();
+      try { ws.close(); } catch {}
+      killChromeGroup('SIGTERM');
       // Chrome releases the throwaway profile asynchronously; a plain settle —
       // an unref'd timer would let node drain the loop before this resolves.
       await new Promise((resolve) => { setTimeout(resolve, 1200) });
+      killChromeGroup('SIGKILL');
       cleanupProfile();
     },
   };
-  void bootTimeoutMs;
   return handle;
 }

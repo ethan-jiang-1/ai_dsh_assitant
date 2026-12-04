@@ -78,4 +78,27 @@ describe('BUG-157 inbox arrival identity', () => {
     expect(watcher.getAllArrivals().filter(a => a.status === 'dismissed')).toHaveLength(1)
     watcher.dispose()
   })
+
+  it('BUG-303 & BUG-257: prunes deleted or 0-byte placeholder inbox entries and notifies again when populated', () => {
+    const root = makeTemp()
+    const desk = join(root, 'desk')
+    mkdirSync(join(desk, 'inbox'), { recursive: true })
+    const watcher = new DeskInboxWatcher(desk, {})
+    const p = join(desk, 'inbox', 'delayed.csv')
+    // 0-byte partial creation should never surface as an arrival
+    writeFileSync(p, '')
+    watcher.scanNow()
+    expect(watcher.getNewArrivals()).toHaveLength(0)
+
+    // Populating content > 0 bytes triggers arrival
+    writeFileSync(p, 'col,val\nx,10\n')
+    watcher.scanNow()
+    expect(watcher.getNewArrivals().map(a => a.fileName)).toEqual(['delayed.csv'])
+
+    // Deleting the file from disk prunes its pending 'new' arrival cleanly
+    rmSync(p)
+    watcher.scanNow()
+    expect(watcher.getNewArrivals()).toHaveLength(0)
+    watcher.dispose()
+  })
 })

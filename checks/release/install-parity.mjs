@@ -17,7 +17,7 @@
  * Exit 1 = a check failed. Exit 2 = the lane could not run (no vendor checkout / no pnpm).
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { mkTmpDir } from '../../tools/dev/tmp.mjs'
@@ -166,8 +166,10 @@ try {
   if (failures.length > 0) {
     console.error(`\ninstall-parity: ${failures.length} check(s) failed`)
     if (keep) console.error(`kept ${home}`)
+    else rmSync(home, { recursive: true, force: true })
     process.exit(1)
   }
+  if (!keep) rmSync(home, { recursive: true, force: true })
   console.log(`\ninstall-parity: green${keep ? ` (kept ${home})` : ''}`)
   if (keep) console.log(`  inspect: ${home}`)
 }

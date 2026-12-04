@@ -245,7 +245,7 @@ check('gate 12: published package self-containment & bare Node ESM exports', () 
     .filter(f => /\.(?:m?js)$/.test(f.path) && !f.path.includes('/client/'))
     .map(f => ({ path: relative(repoRoot, f.path), text: f.text }))
   const specs = [...new Set(nodeJsObjs.flatMap(f =>
-    [...f.text.matchAll(/import\s+(?:[A-Za-z_$][\w$]*\s*,\s*)?\{[^}]+\}\s+from\s+['"](@deepseek-ai\/[^'"]+)['"]/g)].map(m => m[1]),
+    [...f.text.matchAll(/\b(?:import|export)\s+(?:[A-Za-z_$][\w$]*\s*,\s*)?\{[^}]+\}\s+from\s+['"](@deepseek-ai\/[^'"]+)['"]/g)].map(m => m[2] ?? m[1]),
   ))]
   let exportMap = {}
   if (specs.length > 0) {

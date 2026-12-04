@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -279,6 +279,31 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
       const fallbackLogs = formatCabinetDiagnostics(coldCtx, coldHost, undefined, 'logs 5')
       expect(fallbackLogs.kind).toBe('success')
       expect(fallbackLogs.text).toContain('sample route warning for diagnostics')
+
+      // BUG-318: corrupt ledgers surface CORRUPT instead of 0, and matter/subagent taint is included
+      coldHost.commitMatter({
+        matterId: 'm-evil',
+        title: 'Evil Matter',
+        status: 'active',
+        sessionId: 'sess-matter-evil',
+        originSessionId: 'sess-alpha',
+        deliverableDirs: [],
+        linkedDispatchIds: [],
+        specialistChildren: { research: 'subagent-res-1' },
+        createdAt: '2026-12-04T00:00:00.000Z',
+        updatedAt: '2026-12-04T00:00:00.000Z',
+      })
+      coldHost.taint.markUntrusted('sess-matter-evil', 'web:search')
+      const taintExtra = formatCabinetDiagnostics(coldCtx, coldHost, undefined, 'taint')
+      expect(taintExtra.text).toContain('sess-matter-evil')
+      expect(taintExtra.text).toContain('subagent-res-1')
+      writeFileSync(join(home, 'cabinet', 'shared', 'conflicts.json'), '{broken json', 'utf8')
+      writeFileSync(join(home, 'cabinet', 'shared', 'matters.json'), '{broken json', 'utf8')
+      const badStatus = formatCabinetDiagnostics(coldCtx, coldHost, undefined, 'status')
+      expect(badStatus.kind).toBe('success')
+      expect(badStatus.text).toContain('CORRUPT')
+      const activeCorrupt = formatCabinetDiagnostics(ctx, host, ctx.get('cabinetRoster' as never), 'status')
+      expect(activeCorrupt.text).toContain('CORRUPT')
       coldHost.observability.dispose()
     } finally {
       if (prevHome === undefined) delete process.env.DSH_HOME

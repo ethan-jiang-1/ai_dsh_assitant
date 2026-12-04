@@ -23,4 +23,8 @@ export function useProductLang(): ProductLang {
   return lang
 }
 export const tr = (zhText: string, enText: string, lang: ProductLang = currentProductLang()): string => (lang === 'en' ? enText : zhText)
-export const fmtErr = (e: unknown, lang: ProductLang = currentProductLang()): string => { const s = e instanceof Error ? e.message : String(e); return /failed to fetch|networkerror|load failed|fetch failed|err_internet_disconnected/iu.test(s) ? tr('网络连接失败，无法连接幕僚服务，请检查网络或服务状态后重试。', 'Network error: unable to reach Cabinet service. Please check your connection and retry.', lang) : s }
+export const fmtErr = (e: unknown, lang: ProductLang = currentProductLang()): string => {
+  const s = e instanceof Error ? e.message : String(e)
+  if (/unknown session/iu.test(s)) return tr('原会话已归档或不存在。', 'Original thread no longer exists or was archived.', lang)
+  return /failed to fetch|networkerror|load failed|fetch failed|err_internet_disconnected/iu.test(s) ? tr('网络连接失败，无法连接幕僚服务，请检查网络或服务状态后重试。', 'Network error: unable to reach Cabinet service. Please check your connection and retry.', lang) : s
+}

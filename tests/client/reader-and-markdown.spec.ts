@@ -176,4 +176,41 @@ describe('salvaged client primitives', () => {
     expect(serialized).toContain('https://example.com/ok')
     expect(serialized).not.toContain('javascript:')
   })
+
+  it('BUG-262, BUG-306, BUG-356: keeps section continuation lines, avoids duplicate fallback recommendations, preserves code angles & clickable sibling/hash links', () => {
+    const md = [
+      '## 事实与依据',
+      '- 事实1：华南区主营收 500 万元（`inbox/a.csv:L2`）。',
+      '补充说明段落：这一段紧跟在上面那条事实后面，没有列表前缀。',
+      '## 建议',
+      '- 优先推进华南区复核',
+    ].join('\n')
+    const parsed = parseDeliverableSections(md)
+    expect(parsed.facts[0]?.text).toContain('补充说明段落：这一段紧跟在上面那条事实后面')
+    expect(parsed.extraMarkdown ?? '').not.toContain('补充说明段落')
+
+    const noFactsProps = buildReaderViewProps({
+      target: { title: 'OnlyRecs', dir: 'deliverables/only-recs' },
+      bundle: { ok: true, dir: 'deliverables/only-recs', files: ['README.md'], primaryFile: 'README.md', primaryContent: '## 核心结论\n总体稳健。\n\n## 建议\n- 推进方案 A', citations: [] },
+      scriptLines: [], sourceLines: [],
+    }, { onSelectFact: () => {} })
+    expect(noFactsProps.dir).toBe('deliverables/only-recs')
+    expect(noFactsProps.recommendations).toEqual(['推进方案 A'])
+    expect(noFactsProps.fallbackMarkdown ?? '').not.toContain('推进方案 A')
+
+    const preserved = stripUnsafeHtml('用 `deliverables/<slug>/` 与 ```ts\nconst x: Array<string> = []\n``` 及 <b>ignored</b>')
+    expect(preserved).toContain('deliverables/<slug>/')
+    expect(preserved).toContain('Array<string>')
+    expect(preserved).not.toContain('<b>')
+
+    const opened: string[] = []
+    const el = MarkdownSafe({
+      content: '参考 [附表](01-summary.md#L12) 与 `report.pdf#p2`',
+      onOpenCitation: target => opened.push(target),
+    })
+    const json = JSON.stringify(el)
+    expect(json).toContain('dsha-md-cite')
+    expect(json).toContain('附表')
+    expect(json).toContain('report.pdf#p2')
+  })
 })

@@ -74,5 +74,25 @@ describe('cabinet-core deliverable reader', () => {
       'docs/b.md',
       'inbox/Q3-AI标的财务明细.csv:L2-L3',
     ])
+
+    // BUG-255: #L<N> hash line anchors work, and binary .xlsx is extracted instead of dumping raw ZIP bytes
+    const hashLine = readCitedSource(ws, 'sources/q3.csv#L2-L3')
+    expect(hashLine.ok).toBe(true)
+    if (hashLine.ok) expect(hashLine.highlightLines).toEqual([2, 3])
+
+    writeFileSync(join(ws, 'sources', 'broken.xlsx'), Buffer.from('PK\x03\x04not-a-valid-zip', 'latin1'))
+    const binSource = readCitedSource(ws, 'sources/broken.xlsx:L1')
+    expect(binSource.ok).toBe(false)
+    if (!binSource.ok) expect(binSource.errorCode).toBe('unreadable')
+
+    // BUG-301: binary-only deliverable bundle never leaks raw PDF bytes into primaryContent
+    mkdirSync(join(ws, 'deliverables', '2026-12-04-pdf-only'), { recursive: true })
+    writeFileSync(join(ws, 'deliverables', '2026-12-04-pdf-only', 'report.pdf'), '%PDF-1.4\n%binary-blob\n', 'latin1')
+    const pdfBundle = readDeliverableBundle(ws, 'deliverables/2026-12-04-pdf-only')
+    expect(pdfBundle.ok).toBe(true)
+    if (pdfBundle.ok) {
+      expect(pdfBundle.files).toEqual(['report.pdf'])
+      expect(pdfBundle.primaryContent).not.toContain('%PDF-1.4')
+    }
   })
 })

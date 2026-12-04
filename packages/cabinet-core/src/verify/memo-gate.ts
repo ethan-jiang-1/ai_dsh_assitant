@@ -11,6 +11,7 @@
  * @module cabinet-core/verify/memo-gate
  */
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
+import { scanMarkdownLines } from './markdown-scan.ts'
 
 /** The canonical section ids a decision memo must carry (stable keys, never rendered raw). */
 export const MEMO_SECTIONS = ['Facts', 'Assumptions', 'Options', 'Recommendation', 'Open questions'] as const
@@ -75,20 +76,29 @@ function normalizeHeading(raw: string): string {
     .trim()
 }
 
+const NEGATED_HEADING_RE = /(?:不可用|不成立|失败|已过期|不要|不采纳|无需|为零|为空|作废|否定|并非|不是|\bno\b|\bnot\b|\binvalid\b|\bfailed\b|\bexpired\b|\bnone\b)/iu
+
+function aliasMatchesPart(part: string, alias: string): boolean {
+  if (part === alias) return true
+  if (!part.startsWith(alias)) return false
+  const rest = part.slice(alias.length)
+  return /^(?:[\s（(：:、—–-]|清单|列表|汇总|对比|说明|s\b)/iu.test(rest)
+}
+
 /** Every canonical section one heading line stands for (compound headings count for each part). */
 function sectionsOfHeading(heading: string): readonly MemoSection[] {
   const normalized = normalizeHeading(heading).toLowerCase()
-  if (normalized === '') return []
+  if (normalized === '' || NEGATED_HEADING_RE.test(normalized)) return []
   const parts = normalized.split(/\s*(?:&|＆|、|\/|和|与)\s*/u).filter(part => part !== '')
   const hits = new Set<MemoSection>()
   for (const section of MEMO_SECTIONS) {
     const aliases = MEMO_SECTION_ALIASES[section].map(alias => alias.toLowerCase())
-    if (parts.some(part => aliases.some(alias => part === alias || part.startsWith(alias)))) hits.add(section)
+    if (parts.some(part => !NEGATED_HEADING_RE.test(part) && aliases.some(alias => aliasMatchesPart(part, alias)))) hits.add(section)
   }
   if (hits.size === 0) {
     for (const section of MEMO_SECTIONS) {
       const aliases = MEMO_SECTION_ALIASES[section].map(alias => alias.toLowerCase())
-      if (aliases.some(alias => normalized === alias || normalized.startsWith(`${alias} `))) hits.add(section)
+      if (aliases.some(alias => aliasMatchesPart(normalized, alias))) hits.add(section)
     }
   }
   return [...hits]
@@ -125,20 +135,14 @@ function classifyPlaceholder(line: string, match: string): Backfill | undefined 
 /** Check one decision memo's markdown text. */
 export function checkDecisionMemo(text: string): ReadResult<MemoVerdict> {
   if (text.trim() === '') return corrupt('the memo is empty')
-  const lines = text.split('\n')
-  // Fenced code holds examples, not memo structure (BUG-140).
-  const fenced: boolean[] = []
-  let inFence = false
-  lines.forEach((line, index) => {
-    if (/^(?:```|~~~)/u.test(line.trim())) { fenced[index] = true; inFence = !inFence; return }
-    fenced[index] = inFence
-  })
+  // Variable-length fenced code holds examples, not memo structure (BUG-140, BUG-345).
+  const scanned = scanMarkdownLines(text)
   const headingLines: Array<{ readonly index: number; readonly level: number; readonly raw: string; readonly sections: readonly MemoSection[] }> = []
-  lines.forEach((line, index) => {
-    if (fenced[index] === true) return
-    const match = /^(#{1,6})\s+/u.exec(line.trim())
+  scanned.forEach((entry, index) => {
+    if (entry.inFence) return
+    const match = /^(#{1,6})\s+/u.exec(entry.trimmed)
     if (match === null) return
-    headingLines.push({ index, level: match[1]!.length, raw: normalizeHeading(line.trim()), sections: sectionsOfHeading(line.trim()) })
+    headingLines.push({ index, level: match[1]!.length, raw: normalizeHeading(entry.trimmed), sections: sectionsOfHeading(entry.trimmed) })
   })
 
   const sectionsFound = MEMO_SECTIONS.filter((section) => {
@@ -146,9 +150,10 @@ export function checkDecisionMemo(text: string): ReadResult<MemoVerdict> {
     // deeper subheading inside a section is content, not the end of it (BUG-140).
     for (const heading of headingLines) {
       if (heading.level === 1 || !heading.sections.includes(section)) continue
-      for (let index = heading.index + 1; index < lines.length; index += 1) {
-        if (fenced[index] === true) continue
-        const candidate = (lines[index] ?? '').trim()
+      for (let index = heading.index + 1; index < scanned.length; index += 1) {
+        const row = scanned[index]!
+        if (row.inFence) continue
+        const candidate = row.trimmed
         const next = /^(#{1,6})\s+/u.exec(candidate)
         if (next !== null && next[1]!.length <= heading.level) break
         if (candidate !== '' && next === null) return true
@@ -159,14 +164,14 @@ export function checkDecisionMemo(text: string): ReadResult<MemoVerdict> {
 
   const placeholders: Placeholder[] = []
   const backfills: Backfill[] = []
-  lines.forEach((line, index) => {
-    if (fenced[index] === true) return
+  scanned.forEach((entry) => {
+    if (entry.inFence) return
     for (const pattern of PLACEHOLDER_PATTERNS) {
-      const match = pattern.exec(line)
+      const match = pattern.exec(entry.raw)
       if (match === null) continue
-      const backfill = classifyPlaceholder(line, match[0])
-      if (backfill !== undefined) backfills.push({ ...backfill, line: index + 1 })
-      else placeholders.push({ line: index + 1, text: line.trim(), match: match[0] })
+      const backfill = classifyPlaceholder(entry.raw, match[0])
+      if (backfill !== undefined) backfills.push({ ...backfill, line: entry.lineNumber })
+      else placeholders.push({ line: entry.lineNumber, text: entry.trimmed, match: match[0] })
       break
     }
   })

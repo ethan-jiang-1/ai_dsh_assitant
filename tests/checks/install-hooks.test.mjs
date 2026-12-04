@@ -34,7 +34,7 @@ describe('classifyChangedSurfaces', () => {
   it('detects packaging, client/CDP, presets/eval, and gates/verify high-blast surfaces', () => {
     const advice = classifyChangedSurfaces([
       'packages/dsh-smart-assistant/src/client/index.ts',
-      'tools/release/bootstrap.mjs',
+      'packages/dsh-smart-assistant/bootstrap.mjs',
       'packages/dsh-smart-assistant/presets/assistant/skills/handoff/SKILL.md',
       'checks/gates/build-freshness.mjs',
       'docs/README.md',

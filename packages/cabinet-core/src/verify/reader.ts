@@ -6,8 +6,18 @@
  *
  * @module cabinet-core/verify/reader
  */
+import { extname } from 'node:path'
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
+import { parseCitationLocator } from './citations.ts'
+import { extractDocumentText, isBinaryDocumentExtension } from './document-reader.ts'
+
+const OPAQUE_BINARY_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.bmp', '.zip', '.gz', '.tar', '.7z', '.bin', '.exe'])
+
+function isOpaqueOrStructuredBinary(fileName: string): boolean {
+  const ext = extname(fileName).toLowerCase()
+  return isBinaryDocumentExtension(ext) || OPAQUE_BINARY_EXTENSIONS.has(ext)
+}
 
 /** Standard deliverables directory under a desk or project workspace. */
 export const DELIVERABLES_ROOT = 'deliverables'
@@ -102,11 +112,15 @@ export function readDeliverableBundle(
   }
 
   const files: string[] = []
+  const resolvedFiles = new Map<string, string>()
   for (const entry of listed.value) {
     const child = asRelativePath(`${valid.normalized}/${entry}`)
     if (child.kind !== 'ok') continue
-    const probe = fs.readText(child.value)
-    if (probe.kind === 'ok') files.push(entry)
+    const probe = fs.resolveRegularFile(child.value)
+    if (probe.kind === 'ok') {
+      files.push(entry)
+      resolvedFiles.set(entry, probe.value)
+    }
   }
 
   const readmePath = asRelativePath(`${valid.normalized}/${README_NAME}`)
@@ -114,15 +128,26 @@ export function readDeliverableBundle(
   const readmeContent = readmeRead?.kind === 'ok' ? truncateText(readmeRead.value).content : undefined
 
   const primaryFile = files.find(name => name !== README_NAME && name.toLowerCase().endsWith('.md'))
-    ?? (files.includes(README_NAME) ? README_NAME : files[0])
+    ?? (files.includes(README_NAME) ? README_NAME : files.find(name => !isOpaqueOrStructuredBinary(name)) ?? files[0])
     ?? README_NAME
 
   let primaryContent = readmeContent ?? ''
-  if (primaryFile !== README_NAME) {
-    const p = asRelativePath(`${valid.normalized}/${primaryFile}`)
-    if (p.kind === 'ok') {
-      const r = fs.readText(p.value)
-      if (r.kind === 'ok') primaryContent = truncateText(r.value).content
+  if (primaryFile !== README_NAME && files.includes(primaryFile)) {
+    const ext = extname(primaryFile).toLowerCase()
+    if (isBinaryDocumentExtension(ext)) {
+      const abs = resolvedFiles.get(primaryFile)
+      const extracted = abs ? extractDocumentText(abs, { maxLines: 200, maxChars: 24_000 }) : undefined
+      primaryContent = extracted?.ok && extracted.content !== ''
+        ? truncateText(extracted.content).content
+        : `[Binary document: ${primaryFile}]`
+    } else if (OPAQUE_BINARY_EXTENSIONS.has(ext)) {
+      primaryContent = `[Binary file: ${primaryFile}]`
+    } else {
+      const p = asRelativePath(`${valid.normalized}/${primaryFile}`)
+      if (p.kind === 'ok') {
+        const r = fs.readText(p.value)
+        if (r.kind === 'ok') primaryContent = truncateText(r.value).content
+      }
     }
   }
 
@@ -166,21 +191,54 @@ function parseCitedTarget(rawTarget: string): {
   readonly ok: true
   readonly file: string
   readonly highlightLines?: readonly [number, number]
+  readonly page?: number
+  readonly section?: string
 } | DeliverableReadError {
   const trimmed = rawTarget.trim()
-  const match = /^(.*?):L(\d+)(?:-L?(\d+))?$/u.exec(trimmed)
-  if (match === null) return { ok: true, file: trimmed }
-  const start = Number(match[2])
-  const end = Number(match[3] ?? match[2])
-  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start) {
-    return { ok: false, reason: `invalid line range in citation "${trimmed}"` }
+  const rawRangeMatch = /(?::|#)[Ll](\d+)(?:-[Ll]?(\d+))?$/u.exec(trimmed)
+  if (rawRangeMatch !== null) {
+    const start = Number(rawRangeMatch[1])
+    const end = Number(rawRangeMatch[2] ?? rawRangeMatch[1])
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start) {
+      return { ok: false, errorCode: 'invalid', reason: `invalid line range in citation "${trimmed}"` }
+    }
   }
-  return { ok: true, file: match[1]!.trim(), highlightLines: [start, end] }
+  const locator = parseCitationLocator(trimmed)
+  const highlightLines: readonly [number, number] | undefined = locator.startLine !== undefined
+    ? [locator.startLine, locator.endLine ?? locator.startLine]
+    : undefined
+  if (highlightLines !== undefined && (highlightLines[0] < 1 || highlightLines[1] < highlightLines[0])) {
+    return { ok: false, errorCode: 'invalid', reason: `invalid line range in citation "${trimmed}"` }
+  }
+  return {
+    ok: true,
+    file: locator.filePath.trim(),
+    ...(highlightLines !== undefined ? { highlightLines } : {}),
+    ...(locator.page !== undefined ? { page: locator.page } : {}),
+    ...(locator.section !== undefined ? { section: locator.section } : {}),
+  }
+}
+
+function locateHighlightLine(content: string, page?: number, section?: string): readonly [number, number] | undefined {
+  const lines = content.split(/\r?\n/u)
+  if (page !== undefined) {
+    const idx = lines.findIndex(line => line.includes(`[Page ${page}]`) || line.includes(`[Sheet ${page}]`))
+    if (idx >= 0) return [idx + 1, idx + 1]
+  }
+  if (section !== undefined && section.trim() !== '') {
+    let decoded = section.trim()
+    try { decoded = decodeURIComponent(decoded) } catch { /* literal */ }
+    const normTarget = decoded.toLowerCase().replace(/^#/, '').trim()
+    const idx = lines.findIndex(line => line.toLowerCase().includes(normTarget))
+    if (idx >= 0) return [idx + 1, idx + 1]
+  }
+  return undefined
 }
 
 /**
  * Read a local workspace file cited inside a deliverable bundle, strictly bounded to `workspace`.
- * Supports optional `:L14-L16` or `:L42` line-range suffixes for source-linked highlighting.
+ * Supports `:L14-L16`, `#L14-L16`, `#p<N>`, and `#section=<name>` locators, and extracts readable
+ * preview text for structured binary documents (`.xlsx`, `.docx`, `.pptx`, `.pdf`).
  */
 export function readCitedSource(
   workspace: string,
@@ -192,19 +250,40 @@ export function readCitedSource(
   if (rel.kind !== 'ok') return { ok: false, errorCode: 'invalid', reason: `invalid citation path: ${rel.reason}` }
   const opened = SafeBoundaryFs.open({ root: workspace, label: 'the project workspace' })
   if (opened.kind !== 'ok') return { ok: false, errorCode: 'unreadable', reason: `workspace unreadable (${opened.kind})` }
-  const read = opened.value.readText(rel.value)
-  if (read.kind !== 'ok') {
-    const detail = 'reason' in read ? read.reason : read.kind
-    const errorCode = read.kind === 'absent' ? 'not_found' : read.kind === 'escaped' ? 'escaped' : 'unreadable'
-    return { ok: false, errorCode, reason: `cited source refused (${read.kind}): ${detail}` }
+  const fs = opened.value
+  const resolved = fs.resolveRegularFile(rel.value)
+  if (resolved.kind !== 'ok') {
+    const detail = 'reason' in resolved ? resolved.reason : resolved.kind
+    const errorCode = resolved.kind === 'absent' ? 'not_found' : resolved.kind === 'escaped' ? 'escaped' : 'unreadable'
+    return { ok: false, errorCode, reason: `cited source refused (${resolved.kind}): ${detail}` }
   }
-  const bounded = truncateText(read.value)
+  const ext = extname(rel.value).toLowerCase()
+  let rawText: string
+  if (isBinaryDocumentExtension(ext)) {
+    const extracted = extractDocumentText(resolved.value, { maxLines: 500, maxChars: 64_000 })
+    if (!extracted.ok) {
+      return { ok: false, errorCode: 'unreadable', reason: extracted.error ?? `unreadable document "${rel.value}"` }
+    }
+    rawText = extracted.content !== '' ? extracted.content : `[Empty ${extracted.format.toUpperCase()} document: ${rel.value}]`
+  } else if (OPAQUE_BINARY_EXTENSIONS.has(ext)) {
+    return { ok: false, errorCode: 'unreadable', reason: `binary file "${rel.value}" cannot be previewed as text` }
+  } else {
+    const read = fs.readText(rel.value)
+    if (read.kind !== 'ok') {
+      const detail = 'reason' in read ? read.reason : read.kind
+      const errorCode = read.kind === 'absent' ? 'not_found' : read.kind === 'escaped' ? 'escaped' : 'unreadable'
+      return { ok: false, errorCode, reason: `cited source refused (${read.kind}): ${detail}` }
+    }
+    rawText = read.value
+  }
+  const bounded = truncateText(rawText)
+  const highlightLines = parsed.highlightLines ?? locateHighlightLine(bounded.content, parsed.page, parsed.section)
   return {
     ok: true,
     path: rel.value,
     content: bounded.content,
     truncated: bounded.truncated,
-    ...(parsed.highlightLines === undefined ? {} : { highlightLines: parsed.highlightLines }),
+    ...(highlightLines === undefined ? {} : { highlightLines }),
   }
 }
 

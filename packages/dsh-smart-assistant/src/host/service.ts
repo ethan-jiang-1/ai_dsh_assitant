@@ -116,8 +116,9 @@ export class CabinetHostService extends Service {
   private readonly frozenSnapshots = new Map<string, string>()
   private readonly inFlightWrites = new Set<Promise<void>>()
   private memoryRev = 0
-  private readonly memoryDeltas: Array<{ readonly rev: number; readonly summary: string }> = []
+  private readonly memoryDeltas: Array<{ readonly rev: number; readonly summary: string; readonly seatId?: string }> = []
   private readonly sessionMemoryRev = new Map<string, number>()
+  private readonly brainWriteQueues = new Map<string, Promise<unknown>>()
   private readonly turnIntents = new Map<string, SessionTurnIntent>()
   private readonly lastGuidedTurnSeq = new Map<string, number>()
 
@@ -142,8 +143,9 @@ export class CabinetHostService extends Service {
     const load = (): ReturnType<typeof loadCabinetManifest> =>
       existsSync(this.dataDir) ? loadCabinetManifest(this.dataDir) : { kind: 'absent' }
     let loaded = load()
-    if (loaded.kind === 'corrupt') {
-      throw new Error(`cabinet-host: refusing to start with invalid cabinet.yaml (${loaded.reason})`)
+    if (loaded.kind === 'corrupt' || loaded.kind === 'escaped' || loaded.kind === 'unreadable') {
+      const detail = 'reason' in loaded ? loaded.reason : loaded.kind
+      throw new Error(`cabinet-host: refusing to start with invalid cabinet.yaml (${detail})`)
     }
     const loadedDesk = loaded.kind === 'ok' ? loaded.value.deskDir : undefined
     const deskHint = resolve(config.deskDir ?? (typeof loadedDesk === 'string' && loadedDesk !== '' ? loadedDesk : join(this.dataDir, 'desk')))
@@ -197,6 +199,20 @@ export class CabinetHostService extends Service {
   }
 
   /** Track a local disk write so teardown drains it cleanly. */
+  /** Serialize async read-modify-write mutations on shared brain files by key (BUG-258, BUG-289). */
+  withBrainWriteLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.brainWriteQueues.get(key) ?? Promise.resolve()
+    const run = prev.catch(() => undefined).then(fn)
+    const tracked = run.then(() => undefined, () => undefined)
+    this.brainWriteQueues.set(key, tracked)
+    void tracked.finally(() => {
+      if (this.brainWriteQueues.get(key) === tracked) {
+        this.brainWriteQueues.delete(key)
+      }
+    })
+    return run
+  }
+
   trackDiskWrite(work: Promise<void>): void {
     this.inFlightWrites.add(work)
     void work.finally(() => { this.inFlightWrites.delete(work) })
@@ -232,6 +248,12 @@ export class CabinetHostService extends Service {
       seatId,
       ...(matterId !== undefined ? { matterId } : {}),
     })
+    this.frozenSnapshots.delete(childSessionId)
+  }
+
+  /** Roll back a tentative child subagent binding when activation fails before spawn (BUG-273). */
+  unbindSubagentSeat(childSessionId: string): void {
+    this.subagentSeatBindings.delete(childSessionId)
     this.frozenSnapshots.delete(childSessionId)
   }
 
@@ -299,15 +321,45 @@ export class CabinetHostService extends Service {
     return this.manifest.seats.find(s => s.id === seatId)
   }
 
-  /** Walk `parentSession` links to collect ancestor session IDs (for subagent inheritance). */
+  private resolveLazyParent(sessionId: string): string | undefined {
+    const cached = this.sessionParent.get(sessionId)
+    if (cached !== undefined) return cached
+    for (const live of this.ctx.agents?.list?.() ?? []) {
+      if (String(live.id) === sessionId) {
+        const parent = live.session?.header?.parentSession
+        if (parent !== undefined) {
+          const parentId = String(parent)
+          this.sessionParent.set(sessionId, parentId)
+          return parentId
+        }
+        break
+      }
+    }
+    const subBinding = this.getSubagentSeatBinding(sessionId)
+    if (subBinding?.matterId !== undefined) {
+      const matter = this.getMatterById(subBinding.matterId)
+      if (matter !== undefined && matter.sessionId !== sessionId) {
+        this.sessionParent.set(sessionId, matter.sessionId)
+        return matter.sessionId
+      }
+    }
+    const matterBySid = this.getMatterBySessionId(sessionId)
+    if (matterBySid !== undefined && matterBySid.originSessionId !== sessionId) {
+      this.sessionParent.set(sessionId, matterBySid.originSessionId)
+      return matterBySid.originSessionId
+    }
+    return undefined
+  }
+
+  /** Walk `parentSession` links to collect ancestor session IDs (with live/persisted fallback, BUG-259). */
   parentChainOf(sessionId: string): readonly string[] {
     const chain: string[] = []
     const visited = new Set<string>([sessionId])
-    let cur = this.sessionParent.get(sessionId)
+    let cur = this.resolveLazyParent(sessionId)
     while (cur !== undefined && !visited.has(cur) && chain.length < 16) {
       visited.add(cur)
       chain.push(cur)
-      cur = this.sessionParent.get(cur)
+      cur = this.resolveLazyParent(cur)
     }
     return chain
   }
@@ -500,12 +552,16 @@ export class CabinetHostService extends Service {
     this.sessionMemoryRev.delete(sessionId)
   }
 
-  /** Record a live memory change so active sessions receive a B8-safe incremental delta on their next turn. */
-  recordMemoryChange(summary: string): number {
+  /** Record a live memory change so eligible sessions receive a B8-safe incremental delta on their next turn (BUG-283). */
+  recordMemoryChange(summary: string, scope?: { readonly seatId?: string }): number {
     const cleaned = summary.replace(/[\r\n]+/g, ' ').trim().slice(0, 140)
     if (cleaned === '') return this.memoryRev
     this.memoryRev += 1
-    this.memoryDeltas.push({ rev: this.memoryRev, summary: cleaned })
+    this.memoryDeltas.push({
+      rev: this.memoryRev,
+      summary: cleaned,
+      ...(scope?.seatId !== undefined ? { seatId: scope.seatId } : {}),
+    })
     if (this.memoryDeltas.length > 20) this.memoryDeltas.splice(0, this.memoryDeltas.length - 20)
     return this.memoryRev
   }
@@ -514,21 +570,33 @@ export class CabinetHostService extends Service {
     return this.memoryRev
   }
 
-  /** Consume any unseen memory deltas for `sessionId` (capped <= 400 chars) without mutating frozen system prompt. */
-  consumeMemoryDeltaForSession(sessionId: string): string | undefined {
+  /** Consume unseen memory deltas eligible for `sessionId` (<= 400 chars) without skipping truncated entries (BUG-283). */
+  consumeMemoryDeltaForSession(sessionId: string, seatId?: string): string | undefined {
     const last = this.sessionMemoryRev.get(sessionId) ?? 0
     if (this.memoryRev <= last) return undefined
-    const fresh = this.memoryDeltas.filter(d => d.rev > last)
-    this.sessionMemoryRev.set(sessionId, this.memoryRev)
-    if (fresh.length === 0) return undefined
+    const unseen = this.memoryDeltas.filter(d => d.rev > last)
+    if (unseen.length === 0) {
+      this.sessionMemoryRev.set(sessionId, this.memoryRev)
+      return undefined
+    }
+    const eligible = unseen.filter(d => d.seatId === undefined || (seatId !== undefined && d.seatId === seatId))
+    if (eligible.length === 0) {
+      this.sessionMemoryRev.set(sessionId, unseen[unseen.length - 1]!.rev)
+      return undefined
+    }
     const header = '[Cabinet Memory Update — apply on this and future turns]'
     const lines: string[] = [header]
     let total = header.length
-    for (const item of fresh) {
+    let consumedRev = last
+    for (const item of eligible) {
       const line = `- ${item.summary}`
       if (total + line.length + 1 > 395) break
       lines.push(line)
       total += line.length + 1
+      consumedRev = item.rev
+    }
+    if (consumedRev > last) {
+      this.sessionMemoryRev.set(sessionId, consumedRev)
     }
     return lines.length > 1 ? lines.join('\n') : undefined
   }

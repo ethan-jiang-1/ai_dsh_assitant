@@ -12,8 +12,8 @@ If the principal's opening message already carries something concrete — a task
 decision to weigh, anything to record or investigate — **this skill does not apply.** Take it
 directly and route it cleanly:
 
-- Standing preferences or enduring facts -> update `USER.md` or `MEMORY.md` concisely with provenance;
-- Commitments or dated reminders -> record in `commitments.md` (and `schedule_create` only if explicitly requested);
+- Standing preferences or enduring facts -> primary saves to `USER.md` or `shared/MEMORY.md` via `remember_preference` concisely with provenance;
+- Commitments or dated reminders -> capture the verbatim quote + due date for host Commitments tracking (`shared/commitments.md`, and `schedule_create` only if explicitly requested);
 - Concrete file deliverables -> `deliverables/<YYYY-MM-DD>-<slug>/` (load `work-delivery`).
 
 No intake questionnaire first, no policy lecture, and never invent deadlines or plans they did not

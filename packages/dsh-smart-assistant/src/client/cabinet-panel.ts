@@ -19,8 +19,8 @@ function deskErrText(r: { readonly error?: string; readonly errorCode?: string; 
 }
 const deskWarnText = (r: { readonly warnings?: readonly string[]; readonly warningCodes?: readonly string[] }, lang: 'zh' | 'en'): readonly string[] => (lang === 'en' || !r.warningCodes?.length) ? (r.warnings ?? []) : r.warningCodes.map(c => c === 'agents_md' ? '所选目录含 AGENTS.md，工程指令可能影响幕僚行为' : '所选目录含 .git 仓库，建议改用独立干净子目录')
 export const CABINET_PANEL_ID = 'cabinet'
-const panelDrafts = { tab: 'seats' as 'seats' | 'brain' | 'deliverables' | 'audit', fileKey: 'USER.md', files: new Map<string, { draft: string; base: string }>() }
-export function resetCabinetPanelDrafts(): void { panelDrafts.tab = 'seats'; panelDrafts.fileKey = 'USER.md'; panelDrafts.files.clear() }
+const panelDrafts: { tab: 'seats' | 'brain' | 'deliverables' | 'audit'; fileKey: string; files: Map<string, { draft: string; base: string }>; seatDraft?: SeatDraft | undefined } = { tab: 'seats', fileKey: 'USER.md', files: new Map() }
+export function resetCabinetPanelDrafts(): void { panelDrafts.tab = 'seats'; panelDrafts.fileKey = 'USER.md'; panelDrafts.files.clear(); panelDrafts.seatDraft = undefined }
 const fmtSeatErr = (e: unknown, lang: 'zh' | 'en'): string => {
   const m = fmtErr(e, lang)
   return !m.includes('invalid cabinet.yaml') ? m : m.includes('.color') ? tr('色值须为十六进制颜色（如 #0f766e）。', 'Color must be a hex color (e.g. #0f766e).', lang) : m.includes('.roleSummary') ? tr('请填写席位职责简介。', 'Role summary is required.', lang) : tr('席位配置校验未通过，请检查输入项后重试。', 'Invalid seat settings; please verify inputs.', lang)
@@ -39,29 +39,31 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
   return function CabinetMainPanel() {
     const lang = useProductLang(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store)
     const [tab, setTabState] = useState<'seats' | 'brain' | 'deliverables' | 'audit'>(() => (panelDrafts.files.size > 0 ? panelDrafts.tab : 'seats')), [notice, setNotice] = useState<Notice | undefined>(), [deskInput, setDeskInput] = useState(state.deskDir)
-    const [browse, setBrowse] = useState<DirectoryListingView | undefined>(), [picking, setPicking] = useState(false), [draft, setDraft] = useState<SeatDraft | undefined>(), [newDirPath, setNewDirPath] = useState(''), [saving, setSaving] = useState(false), [conflictBusy, setConflictBusy] = useState(false), [newDirMode, setNewDirMode] = useState<'read' | 'read-write'>('read'), [openingSeatId, setOpeningSeatId] = useState<string | undefined>()
+    const [browse, setBrowse] = useState<DirectoryListingView | undefined>(), [picking, setPicking] = useState(false), [draft, setDraftState] = useState<SeatDraft | undefined>(() => panelDrafts.seatDraft), [newDirPath, setNewDirPath] = useState(''), [saving, setSaving] = useState(false), [conflictBusy, setConflictBusy] = useState(false), [newDirMode, setNewDirMode] = useState<'read' | 'read-write'>('read'), [openingSeatId, setOpeningSeatId] = useState<string | undefined>()
+    const setDraft = (next: SeatDraft | undefined): void => { panelDrafts.seatDraft = next; setDraftState(next) }
     const [openMenuSeatId, setOpenMenuSeatId] = useState<string | undefined>(), [confirmDlg, setConfirmDlg] = useState<{ readonly title: string; readonly desc: string; readonly onConfirm: () => void } | undefined>()
-    const [fileKey, setFileKeyState] = useState(() => panelDrafts.fileKey), [fileText, setFileText] = useState(''), [savedText, setSavedText] = useState('')
+    const [fileKey, setFileKeyState] = useState(() => panelDrafts.fileKey), [fileText, setFileText] = useState(''), [savedText, setSavedText] = useState(''), [fileLoad, setFileLoad] = useState<{ readonly state: 'loading' | 'ready' | 'error'; readonly key?: string }>({ state: 'loading' })
     const setTab = (k: 'seats' | 'brain' | 'deliverables' | 'audit'): void => { panelDrafts.tab = k; setTabState(k) }
     const setFileKey = (k: string): void => { panelDrafts.fileKey = k; setFileKeyState(k) }
     const onEditFile = (v: string): void => { setFileText(v); if (v !== savedText) panelDrafts.files.set(fileKeyRef.current, { draft: v, base: savedText }); else panelDrafts.files.delete(fileKeyRef.current) }
-    const fileDirty = fileText !== savedText, fileKeyRef = useRef(fileKey), fileDirtyRef = useRef(fileDirty), savingRef = useRef(false), conflictBusyRef = useRef(false), openingRef = useRef<string | undefined>(undefined)
+    const fileReady = fileLoad.state === 'ready' && fileLoad.key === fileKey, fileDirty = fileReady && fileText !== savedText, fileKeyRef = useRef(fileKey), fileDirtyRef = useRef(fileDirty), savingRef = useRef(false), conflictBusyRef = useRef(false), openingRef = useRef<string | undefined>(undefined), aliveRef = useRef(true), relocStopRef = useRef<(() => void) | undefined>(undefined), relocTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
     fileKeyRef.current = fileKey; fileDirtyRef.current = fileDirty
 
+    useEffect(() => () => { aliveRef.current = false; relocStopRef.current?.(); if (relocTimerRef.current !== undefined) clearTimeout(relocTimerRef.current) }, [])
     useEffect(() => { void store.refresh() }, [])
     useEffect(() => { if (state.deskDir) setDeskInput(state.deskDir) }, [state.deskDir])
     useEffect(() => {
       if (tab !== 'brain') return undefined
-      let off = false
+      let off = false; setFileLoad({ state: 'loading' })
+      if (!panelDrafts.files.has(fileKey)) { setFileText(''); setSavedText('') }
       void store.readFile(fileKey).then(r => {
-        if (off) return
-        const cached = panelDrafts.files.get(fileKey)
-        setSavedText(r.content)
+        if (off || !aliveRef.current) return
+        const cached = panelDrafts.files.get(fileKey); setSavedText(r.content); setFileLoad({ state: 'ready', key: fileKey })
         if (cached !== undefined) {
           setFileText(cached.draft)
           if (cached.base !== r.content) setNotice({ text: tr('磁盘文件在离开期间已被更新，已保留你未保存的草稿（可保存覆盖或点放弃修改）。', 'Disk file changed while away; kept your unsaved draft.', lang), tone: 'warn' })
         } else setFileText(r.content)
-      }, (e: unknown) => { if (!off) setNotice({ text: fmtErr(e, lang), tone: 'err' }) })
+      }, (e: unknown) => { if (!off && aliveRef.current) { setFileLoad({ state: 'error' }); setNotice({ text: fmtErr(e, lang), tone: 'err' }) } })
       return () => { off = true }
     }, [tab, fileKey])
 
@@ -73,10 +75,11 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     const pickDir = (onPicked: (p: string) => void): void => { if (picking) return; const uiw = ctx.uiWorkspace; if (uiw?.pickDirectory !== undefined) { setPicking(true); void uiw.pickDirectory().then(p => { if (p) onPicked(p); else browseDir() }, browseDir).finally(() => setPicking(false)) } else browseDir() }
     const startRelocate = (): void => {
       if (state.relocate?.state === 'relocating') return
-      clearErr(); const layout = ctx.layout; let timer: ReturnType<typeof setTimeout> | undefined
-      const keepPanel = (): void => { try { if (layout?.panelInfo.getSnapshot().activePanelId === null) layout.selectPanel(CABINET_PANEL_ID) } catch (e) { setNotice({ text: fmtErr(e, lang), tone: 'warn' }) } }
-      const stopGuard = layout?.panelInfo?.subscribe?.(keepPanel)
-      void store.deskOp({ action: 'relocate', deskDir: deskInput }).then(r => { if (!r.ok) { stopGuard?.(); setNotice({ text: deskErrText(r, lang), tone: 'err' }); return }; keepPanel(); if (stopGuard !== undefined) timer = setTimeout(stopGuard, 600) }, (e: unknown) => { if (timer !== undefined) clearTimeout(timer); stopGuard?.(); setNotice({ text: fmtErr(e, lang), tone: 'err' }) })
+      clearErr(); const layout = ctx.layout
+      relocStopRef.current?.(); if (relocTimerRef.current !== undefined) clearTimeout(relocTimerRef.current)
+      const keepPanel = (): void => { if (!aliveRef.current) return; try { if (layout?.panelInfo.getSnapshot().activePanelId === null) layout.selectPanel(CABINET_PANEL_ID) } catch (e) { setNotice({ text: fmtErr(e, lang), tone: 'warn' }) } }
+      const stopGuard = layout?.panelInfo?.subscribe?.(keepPanel); relocStopRef.current = stopGuard
+      void store.deskOp({ action: 'relocate', deskDir: deskInput }).then(r => { stopGuard?.(); if (!aliveRef.current) return; if (!r.ok) { setNotice({ text: deskErrText(r, lang), tone: 'err' }); return }; keepPanel(); if (stopGuard !== undefined) { relocStopRef.current = stopGuard; relocTimerRef.current = setTimeout(() => { stopGuard(); relocStopRef.current = undefined }, 600) } }, (e: unknown) => { if (relocTimerRef.current !== undefined) clearTimeout(relocTimerRef.current); stopGuard?.(); relocStopRef.current = undefined; if (aliveRef.current) setNotice({ text: fmtErr(e, lang), tone: 'err' }) })
     }
     const openDraft = (next: SeatDraft | undefined): void => { setDraft(next); setNewDirPath(''); setNewDirMode('read'); setBrowse(undefined) }
     const openDirect = (seat: SeatSpec): void => { if (seat.currentSessionId !== undefined) { ctx.uiWorkspace?.openSession(seat.currentSessionId); return }; if (openingRef.current === seat.id) return; openingRef.current = seat.id; setOpeningSeatId(seat.id); clearErr(); void store.openSeatDirect(seat.id).then(sid => ctx.uiWorkspace?.openSession(sid), (e: unknown) => setNotice({ text: fmtErr(e, lang), tone: 'err' })).finally(() => { if (openingRef.current === seat.id) openingRef.current = undefined; setOpeningSeatId(prev => prev === seat.id ? undefined : prev) }) }
@@ -223,8 +226,8 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
             ce('div', { className: 'dsha-cab-card' },
               ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
                 ce('div', { className: 'dsha-cab-row' }, ce('select', { className: 'dsha-cab-in', 'data-testid': 'dsha-file-select', value: fileKey, onChange: onVal(nextK => guardDirty('当前文件有未保存的修改，切换将放弃改动，是否继续？', 'Discard unsaved edits and switch file?', () => { setNotice(undefined); setFileKey(nextK) })) }, ...fileKeys.map(k => opt(k, k))), isMem ? NTag({ 'data-testid': 'dsha-mem-line-count', tone: memLines > 200 ? 'danger' : memLines > 180 ? 'warning' : 'success', children: `${String(memLines)} / 200 ${tr('行', 'lines', lang)}` }) : null, fileDirty ? NTag({ 'data-testid': 'dsha-file-dirty', tone: 'warning', children: tr('未保存', 'Unsaved', lang) }) : null),
-                NButton({ variant: 'primary', size: 'sm', 'data-testid': 'dsha-file-save', onClick: () => { const saveKey = fileKey, saveContent = fileText; runAction(store.saveFile(saveKey, saveContent).then(() => { panelDrafts.files.delete(saveKey); if (fileKeyRef.current === saveKey) setSavedText(saveContent) }), tr('文件已保存。', 'File saved.', lang)) }, children: tr('保存文件', 'Save File', lang) })),
-              ce('textarea', { className: 'dsha-cab-ta', 'data-testid': 'dsha-file-editor', value: fileText, onChange: onVal(onEditFile) })),
+                NButton({ variant: 'primary', size: 'sm', 'data-testid': 'dsha-file-save', disabled: !fileReady || saving, onClick: () => { if (!fileReady) return; const saveKey = fileKey, saveContent = fileText; runAction(store.saveFile(saveKey, saveContent).then(() => { panelDrafts.files.delete(saveKey); if (fileKeyRef.current === saveKey) setSavedText(saveContent) }), tr('文件已保存。', 'File saved.', lang)) }, children: tr('保存文件', 'Save File', lang) })),
+              ce('textarea', { className: 'dsha-cab-ta', 'data-testid': 'dsha-file-editor', disabled: !fileReady, value: fileText, onChange: onVal(onEditFile) })),
             ce('div', { className: 'dsha-cab-card' },
               ce('strong', undefined, tr(`记忆冲突冻结队列（${String(pendingConflicts.length)} 待裁决）`, `Frozen Memory Conflicts (${String(pendingConflicts.length)} pending)`, lang)),
               pendingConflicts.length === 0 ? ce('div', { className: 'dsha-view-muted' }, tr('当前无待裁决冲突。', 'No pending conflicts.', lang))
@@ -263,7 +266,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
 
 export function maybeFocusPrimaryOnDay0(ctx: ClientContext, store: CabinetClientStore): void {
   const sid = findPrimarySeat(store.getSnapshot())?.currentSessionId
-  if (sid === undefined || ctx.layout?.panelInfo.getSnapshot().activePanelId !== null) return
-  try { ctx.uiWorkspace?.openSession(sid) } catch (firstErr) { setTimeout(() => { try { if (ctx.layout?.panelInfo.getSnapshot().activePanelId === null) ctx.uiWorkspace?.openSession(sid) } catch (retryErr) { store.setError(retryErr instanceof Error ? retryErr.message : String(firstErr)) } }, 450) }
+  if (sid === undefined || ctx.layout?.panelInfo.getSnapshot().activePanelId !== null || ctx.sidebarRight?.mounted?.getSnapshot() !== undefined) return
+  try { ctx.uiWorkspace?.openSession(sid) } catch (firstErr) { setTimeout(() => { try { if (ctx.layout?.panelInfo.getSnapshot().activePanelId === null && ctx.sidebarRight?.mounted?.getSnapshot() === undefined) ctx.uiWorkspace?.openSession(sid) } catch (retryErr) { store.setError(retryErr instanceof Error ? retryErr.message : String(firstErr)) } }, 450) }
 }
 export function registerCabinetPanel(ctx: ClientContext, store: CabinetClientStore): void { resetCabinetPanelDrafts(); registerNavPanel(ctx, CABINET_PANEL_ID, createCabinetPanel(ctx, store), 'cabinet-client: panel & nav') }

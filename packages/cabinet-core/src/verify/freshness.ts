@@ -18,8 +18,9 @@ export interface SourceFingerprint {
 
 export interface SourceFreshnessEntry {
   readonly path: string
-  readonly status: 'fresh' | 'modified' | 'missing'
+  readonly status: 'fresh' | 'modified' | 'missing' | 'unreadable'
   readonly currentSha256?: string
+  readonly reason?: string
 }
 
 export interface SourceFreshnessVerdict {
@@ -44,10 +45,14 @@ export function snapshotSourceFiles(workspace: string, paths: readonly string[])
   for (const p of paths) {
     const abs = resolveTarget(workspace, p)
     if (abs === undefined || !existsSync(abs)) continue
-    const st = statSync(abs)
-    if (!st.isFile()) continue
-    const sha256 = createHash('sha256').update(readFileSync(abs)).digest('hex')
-    out.push({ path: p, mtimeMs: Math.trunc(st.mtimeMs), sha256 })
+    try {
+      const st = statSync(abs)
+      if (!st.isFile()) continue
+      const sha256 = createHash('sha256').update(readFileSync(abs)).digest('hex')
+      out.push({ path: p, mtimeMs: Math.trunc(st.mtimeMs), sha256 })
+    } catch {
+      // Unreadable or vanished mid-scan: skip snapshotting safely.
+    }
   }
   return out
 }
@@ -66,18 +71,27 @@ export function checkSourceFreshness(
       staleCount += 1
       continue
     }
-    const st = statSync(abs)
-    if (!st.isFile()) {
-      entries.push({ path: snap.path, status: 'missing' })
+    try {
+      const st = statSync(abs)
+      if (!st.isFile()) {
+        entries.push({ path: snap.path, status: 'missing' })
+        staleCount += 1
+        continue
+      }
+      const currentSha256 = createHash('sha256').update(readFileSync(abs)).digest('hex')
+      if (currentSha256 !== snap.sha256) {
+        entries.push({ path: snap.path, status: 'modified', currentSha256 })
+        staleCount += 1
+      } else {
+        entries.push({ path: snap.path, status: 'fresh', currentSha256 })
+      }
+    } catch (error) {
+      entries.push({
+        path: snap.path,
+        status: 'unreadable',
+        reason: error instanceof Error ? error.message : String(error),
+      })
       staleCount += 1
-      continue
-    }
-    const currentSha256 = createHash('sha256').update(readFileSync(abs)).digest('hex')
-    if (currentSha256 !== snap.sha256) {
-      entries.push({ path: snap.path, status: 'modified', currentSha256 })
-      staleCount += 1
-    } else {
-      entries.push({ path: snap.path, status: 'fresh', currentSha256 })
     }
   }
   return { checked: snapshots.length, staleCount, entries }

@@ -25,37 +25,49 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const [quickText, setQuickText] = useState(''), [quickTarget, setQuickTarget] = useState<'USER.md' | 'shared/MEMORY.md'>('USER.md'), [editingKey, setEditingKey] = useState<string | undefined>(), [draftText, setDraftText] = useState('')
     const [inlineEdit, setInlineEdit] = useState<{ readonly key: string; readonly lineIndex: number; readonly value: string } | undefined>()
     const [armedConflictId, setArmedConflictId] = useState<string | undefined>(), [riskConflict, setRiskConflict] = useState<MemoryConflict | undefined>(), [riskAck, setRiskAck] = useState(false), [busy, setBusy] = useState(false)
-    const [expandedProv, setExpandedProv] = useState<readonly string[]>([]), [restating, setRestating] = useState<{ readonly id: string; readonly text: string } | undefined>()
-    const armTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+    const [expandedProv, setExpandedProv] = useState<readonly string[]>([]), [restating, setRestating] = useState<{ readonly id: string; readonly text: string } | undefined>(), [discardTarget, setDiscardTarget] = useState<string | undefined>()
+    const armTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined), busyRef = useRef(false)
 
     const loadAll = (): Promise<void> => loadFilesMap(store, HUB_KEYS).then(setFiles)
-    useEffect(() => { let off = false; void store.refresh(true); void loadFilesMap(store, HUB_KEYS).then(map => { if (!off) setFiles(map) }); return () => { off = true } }, [state.manifest.revision, state.conflicts.length, (state.memoryProposals ?? []).map(proposal => proposal.status).join('')])
+    const conflictSig = state.conflicts.map(c => `${c.id}:${c.status}`).join(','), propSig = (state.memoryProposals ?? []).map(p => `${p.id}:${p.status}`).join(',')
+    useEffect(() => { let off = false; void store.refresh(true); void loadFilesMap(store, HUB_KEYS).then(map => { if (!off) setFiles(map) }); return () => { off = true } }, [state.manifest.revision, conflictSig, propSig])
     useEffect(() => () => { if (armTimerRef.current !== undefined) clearTimeout(armTimerRef.current) }, [])
 
-    const run = (work: Promise<unknown>, okMsg: string, undo?: () => void): void => {
-      if (busy) return
-      setBusy(true)
-      void work.then(async () => { await loadAll(); showCabinetToast(okMsg, { tone: 'success', ...(undo ? { actions: [{ prefix: ' · ', label: tr('撤销', 'Undo', lang), onClick: undo }] } : {}) }) }, (e: unknown) => showCabinetToast(fmtErr(e, lang), { tone: 'warning', holdMs: 4500 })).finally(() => setBusy(false))
+    const run = (work: Promise<unknown> | (() => Promise<unknown>), okMsg: string, undo?: () => void): void => {
+      if (busyRef.current) return
+      busyRef.current = true; setBusy(true)
+      void (typeof work === 'function' ? work() : work).then(async () => { await loadAll(); showCabinetToast(okMsg, { tone: 'success', ...(undo ? { actions: [{ prefix: ' · ', label: tr('撤销', 'Undo', lang), onClick: undo }] } : {}) }) }, (e: unknown) => showCabinetToast(fmtErr(e, lang), { tone: 'warning', holdMs: 4500 })).finally(() => { busyRef.current = false; setBusy(false) })
     }
     const saveWithUndo = (key: string, nextContent: string, okMsg: string, onDone?: () => void): void => {
       const prev = files[key] ?? ''
-      run(store.saveFile(key, nextContent).then(() => { onDone?.() }), okMsg, () => { void store.saveFile(key, prev).then(() => loadAll()).then(() => showCabinetToast(tr('已撤销修改', 'Reverted', lang), { tone: 'success' })) })
+      run(() => store.saveFile(key, nextContent).then(() => { onDone?.() }), okMsg, () => {
+        void store.readFile(key).then(cur => {
+          if (cur.content !== nextContent) { showCabinetToast(tr('文件已有新改动，无法自动一键撤销。', 'File changed since edit; cannot auto-undo.', lang), { tone: 'warning' }); return }
+          return store.saveFile(key, prev).then(() => loadAll()).then(() => showCabinetToast(tr('已撤销修改', 'Reverted', lang), { tone: 'success' }))
+        }).catch((e: unknown) => showCabinetToast(fmtErr(e, lang), { tone: 'warning' }))
+      })
     }
     const submitQuickRemember = (): void => {
-      const text = quickText.trim(); if (text === '' || busy) return
+      const text = quickText.trim(); if (text === '' || busyRef.current) return
       saveWithUndo(quickTarget, appendMemoryLine(files[quickTarget] ?? '', text), quickTarget === 'USER.md' ? tr('已记住到「我的画像与偏好」', 'Saved to Preferences', lang) : tr('已记住到「跨幕僚共享背景」', 'Saved to Shared Context', lang), () => setQuickText(''))
     }
-    const startEdit = (key: string): void => { setInlineEdit(undefined); setEditingKey(key); setDraftText(files[key] ?? '') }
     const sourceDirty = editingKey !== undefined && draftText !== (files[editingKey] ?? '')
-    const saveEdit = (): void => { if (editingKey !== undefined) saveWithUndo(editingKey, draftText, tr('已保存更新', 'Saved', lang), () => setEditingKey(undefined)) }
-    const saveInlineLine = (): void => { if (inlineEdit !== undefined) saveWithUndo(inlineEdit.key, updateMemoryLine(files[inlineEdit.key] ?? '', inlineEdit.lineIndex, inlineEdit.value), tr('已更新该条记忆', 'Memory updated', lang), () => setInlineEdit(undefined)) }
+    const applySwitchEdit = (target: string | undefined): void => { setDiscardTarget(undefined); setInlineEdit(undefined); setEditingKey(target); setDraftText(target !== undefined ? (files[target] ?? '') : '') }
+    const startEdit = (key: string): void => { if (sourceDirty) setDiscardTarget(key); else applySwitchEdit(key) }
+    const cancelSourceEdit = (): void => { if (sourceDirty) setDiscardTarget('__close__'); else applySwitchEdit(undefined) }
+    const saveEdit = (): void => { if (editingKey !== undefined) saveWithUndo(editingKey, draftText, tr('已保存更新', 'Saved', lang), () => applySwitchEdit(undefined)) }
+    const saveInlineLine = (): void => {
+      if (inlineEdit === undefined) return
+      if (inlineEdit.value.replace(/\r?\n/gu, ' ').trim() === '') { showCabinetToast(tr('内容不能为空；如需删除请点「别记」或用「编辑原文」。', 'Cannot be empty; use Forget or Edit source to delete.', lang), { tone: 'warning' }); return }
+      saveWithUndo(inlineEdit.key, updateMemoryLine(files[inlineEdit.key] ?? '', inlineEdit.lineIndex, inlineEdit.value), tr('已更新该条记忆', 'Memory updated', lang), () => setInlineEdit(undefined))
+    }
     const onAcceptConflict = (c: MemoryConflict): void => {
       if (c.untrusted) { setRiskConflict(c); setRiskAck(false); return }
       if (armedConflictId !== c.id) {
         setArmedConflictId(c.id); if (armTimerRef.current !== undefined) clearTimeout(armTimerRef.current)
         armTimerRef.current = setTimeout(() => setArmedConflictId(prev => (prev === c.id ? undefined : prev)), 4000); return
       }
-      setArmedConflictId(undefined); run(store.resolveConflict(c.id, 'accept_proposed', true), tr('已采纳新规矩', 'Accepted new rule', lang))
+      setArmedConflictId(undefined); run(() => store.resolveConflict(c.id, 'accept_proposed', true), tr('已采纳新规矩', 'Accepted new rule', lang))
     }
 
     const primary = findPrimarySeat(state), arrivals = state.inboxArrivals ?? [], schedules = flattenSchedules(state)
@@ -74,12 +86,12 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
         ce('div', { className: 'dsha-cab-card' },
           isEditing
             ? ce('div', { className: 'dsha-view-stack' },
-                ce('textarea', { className: 'dsha-cab-ta', 'data-testid': `${testId}-ta`, value: draftText, onChange: (e: { target: { value: string } }) => setDraftText(e.target.value), onKeyDown: (e: { key: string; metaKey?: boolean; ctrlKey?: boolean; preventDefault: () => void }) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveEdit() } else if (e.key === 'Escape') setEditingKey(undefined) } }),
+                ce('textarea', { className: 'dsha-cab-ta', 'data-testid': `${testId}-ta`, value: draftText, onChange: (e: { target: { value: string } }) => { setDiscardTarget(undefined); setDraftText(e.target.value) }, onKeyDown: (e: { key: string; metaKey?: boolean; ctrlKey?: boolean; preventDefault: () => void }) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveEdit() } else if (e.key === 'Escape') cancelSourceEdit() } }),
                 ce('div', { className: 'dsha-save-bar' },
-                  ce('span', undefined, sourceDirty ? tr('有未保存的修改 · ⌘S 保存', 'Unsaved changes · ⌘S to save', lang) : tr('原文编辑模式', 'Source editor', lang)),
+                  ce('span', undefined, discardTarget !== undefined ? tr('有未保存修改，确认放弃吗？', 'Discard unsaved changes?', lang) : sourceDirty ? tr('有未保存的修改 · ⌘S 保存', 'Unsaved changes · ⌘S to save', lang) : tr('原文编辑模式', 'Source editor', lang)),
                   ce('div', { className: 'dsha-cab-row' },
-                    NButton({ variant: 'outline', size: 'sm', disabled: busy, onClick: () => setEditingKey(undefined), children: tr('取消', 'Cancel', lang) }),
-                    NButton({ variant: 'primary', size: 'sm', disabled: busy, 'data-testid': `${testId}-save`, onClick: saveEdit, children: busy ? tr('保存中…', 'Saving…', lang) : tr('保存修改', 'Save', lang) }))))
+                    discardTarget !== undefined ? NButton({ variant: 'outline', size: 'sm', onClick: () => setDiscardTarget(undefined), children: tr('继续编辑', 'Keep editing', lang) }) : NButton({ variant: 'outline', size: 'sm', disabled: busy, onClick: cancelSourceEdit, children: tr('取消', 'Cancel', lang) }),
+                    discardTarget !== undefined ? NButton({ variant: 'primary', size: 'sm', 'data-testid': `${testId}-discard-confirm`, onClick: () => applySwitchEdit(discardTarget === '__close__' ? undefined : discardTarget), children: tr('放弃修改', 'Discard', lang) }) : NButton({ variant: 'primary', size: 'sm', disabled: busy, 'data-testid': `${testId}-save`, onClick: saveEdit, children: busy ? tr('保存中…', 'Saving…', lang) : tr('保存修改', 'Save', lang) }))))
             : items.length === 0
               ? ce('div', { className: 'dsha-view-muted' }, q !== '' ? tr('无匹配条目。', 'No matching items.', lang) : emptyHint)
               : ce('ul', { className: 'dsha-mem-list' }, ...items.map(item => {
@@ -138,9 +150,9 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
 
           filteredConflicts.length > 0 ? ce('section', { className: 'dsha-section', 'data-testid': 'dsha-memhub-conflicts' },
             ce('div', { className: 'dsha-sec-hd' }, ce('span', { className: 'dsha-sec-title' }, NIcon('Warning', 14), tr(`待你裁决的记忆冲突（${String(filteredConflicts.length)}）`, `Memory Conflicts (${String(filteredConflicts.length)})`, lang))),
-            ce('div', { className: 'dsha-view-stack' }, ...filteredConflicts.map(c => renderConflictDiffCard(c, { testIdPrefix: 'dsha-memhub-conflict', busy, lang, armed: armedConflictId === c.id, onAccept: () => onAcceptConflict(c), onKeep: () => { setArmedConflictId(undefined); run(store.resolveConflict(c.id, 'keep_existing'), tr('已保留原规矩', 'Kept current rule', lang)) } })))) : null,
+            ce('div', { className: 'dsha-view-stack' }, ...filteredConflicts.map(c => renderConflictDiffCard(c, { testIdPrefix: 'dsha-memhub-conflict', busy, lang, armed: armedConflictId === c.id, onAccept: () => onAcceptConflict(c), onKeep: () => { setArmedConflictId(undefined); run(() => store.resolveConflict(c.id, 'keep_existing'), tr('已保留原规矩', 'Kept current rule', lang)) } })))) : null,
 
-          renderProposalsCard(filteredProposals, { testId: 'dsha-memhub-proposals', busy, lang, onConfirm: id => run(store.resolveMemoryProposal(id, 'confirm'), tr('已确认记住', 'Saved to memory', lang)), onDismiss: id => run(store.resolveMemoryProposal(id, 'dismiss'), tr('已忽略', 'Ignored', lang)) }),
+          renderProposalsCard(filteredProposals, { testId: 'dsha-memhub-proposals', busy, lang, onConfirm: id => run(() => store.resolveMemoryProposal(id, 'confirm'), tr('已确认记住', 'Saved to memory', lang)), onDismiss: id => run(() => store.resolveMemoryProposal(id, 'dismiss'), tr('已忽略', 'Ignored', lang)) }),
           (tab === 'all' || tab === 'memory') ? renderMemoryCard('dsha-memhub-user', tr('我的画像与偏好', 'About Me & Preferences', lang), 'USER.md', tr('尚未记录个人偏好；可在上方输入一句回车即记，或在对话里说「记住：…」。', 'No preferences yet. Use the bar above or say "Remember: ..." in chat.', lang)) : null,
           (tab === 'all' || tab === 'memory') ? renderMemoryCard('dsha-memhub-shared', tr('跨幕僚共享背景', 'Shared Background', lang), 'shared/MEMORY.md', tr('暂无跨幕僚共享共识；确认后的重要背景会自动同步给各专业幕僚。', 'No shared notes yet.', lang)) : null,
 
@@ -154,7 +166,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                   NTag({ tone: 'warning', children: tr(`到期 ${entry.dueAt?.slice(0, 10) ?? ''}`, `Due ${entry.dueAt?.slice(0, 10) ?? ''}`, lang) })),
                 entry.quote !== '' ? ce('div', { className: 'dsha-view-muted' }, tr(`原话：「${entry.quote}」`, `Verbatim: "${entry.quote}"`, lang)) : null,
                 restating?.id === entry.id
-                  ? NInlineEditor({ value: restating.text, label: entry.text, onChange: v => setRestating({ id: entry.id, text: v }), onSave: () => { const draft = restating, t = draft?.text.trim() ?? ''; if (draft === undefined || t === '') { showCabinetToast(tr('请输入修改后的承诺内容，或按 Esc 取消。', 'Enter new wording or press Esc to cancel.', lang), { tone: 'warning' }); return } run(store.commitmentsOp({ action: 'edit', id: entry.id, text: t }).then(() => setRestating(undefined)), tr('已改口径', 'Restated', lang), () => { void run(store.commitmentsOp({ action: 'edit', id: entry.id, text: entry.text }), tr('已撤销改口径', 'Reverted', lang)) }) }, onCancel: () => setRestating(undefined) })
+                  ? NInlineEditor({ value: restating.text, label: entry.text, onChange: v => setRestating({ id: entry.id, text: v }), onSave: () => { const draft = restating, t = draft?.text.trim() ?? ''; if (draft === undefined || t === '') { showCabinetToast(tr('请输入修改后的承诺内容，或按 Esc 取消。', 'Enter new wording or press Esc to cancel.', lang), { tone: 'warning' }); return } run(store.commitmentsOp({ action: 'edit', id: entry.id, text: t }).then(() => setRestating(undefined)), tr('已改口径', 'Restated', lang), () => { void store.commitmentsOp({ action: 'edit', id: entry.id, text: entry.text }).then(() => loadAll()).then(() => showCabinetToast(tr('已撤销改口径', 'Reverted', lang), { tone: 'success' })).catch((e: unknown) => showCabinetToast(fmtErr(e, lang), { tone: 'warning' })) }) }, onCancel: () => setRestating(undefined) })
                   : ce('div', { className: 'dsha-cab-row' },
                     NButton({ variant: 'outline', size: 'sm', disabled: busy, 'data-testid': `dsha-overdue-postpone-${entry.id}`, onClick: () => run(store.commitmentsOp({ action: 'postpone', id: entry.id, days: 1 }), tr('已延期一天', 'Postponed one day', lang)), children: tr('延期 1 天', 'Postpone 1 day', lang) }),
                     NButton({ variant: 'ghost', size: 'sm', disabled: busy, 'data-testid': `dsha-overdue-restate-${entry.id}`, onClick: () => setRestating({ id: entry.id, text: entry.text }), children: tr('改口径', 'Restate', lang) }),

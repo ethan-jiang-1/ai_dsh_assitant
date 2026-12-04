@@ -23,20 +23,23 @@ function extractTarget(params: unknown, key: string): ReaderTarget | undefined {
 /** P1-2 two-step handoff from a global panel: open advisor session first, then open right-sidebar tab. */
 export function openDeliverableInReader(ctx: ClientContext, sessionId: string, params: ReaderOpenParams): void {
   ctx.uiWorkspace?.openSession(sessionId); const sr = ctx.sidebarRight; if (sr === undefined) return
-  let attempts = 0; const sched = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn: () => void) => setTimeout(fn, 15)
-  const tryOpen = (): void => {
-    attempts += 1
-    try { if (sr.mounted === undefined || sr.mounted.getSnapshot() === sessionId || attempts >= 8) { sr.openTab(CABINET_READER_KIND, { params, revealIfOpened: true, preferNewPane: false }); return } }
-    catch { if (attempts >= 8) return }
-    if (attempts < 8) sched(tryOpen)
+  const openNow = (): void => { try { sr.openTab(CABINET_READER_KIND, { params, revealIfOpened: true, preferNewPane: false }) } catch { /* noop */ } }
+  if (sr.mounted === undefined || sr.mounted.getSnapshot() === sessionId) {
+    const sched = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn: () => void) => setTimeout(fn, 0)
+    sched(openNow); return
   }
-  sched(tryOpen)
+  let done = false, unsub: (() => void) | undefined
+  const timer = setTimeout(() => { if (!done) { done = true; unsub?.() } }, 2000)
+  const check = (): void => { if (!done && sr.mounted?.getSnapshot() === sessionId) { done = true; clearTimeout(timer); unsub?.(); openNow() } }
+  unsub = sr.mounted.subscribe?.(check)
+  if (unsub === undefined) { clearTimeout(timer); setTimeout(() => { if (sr.mounted?.getSnapshot() === sessionId) openNow() }, 40) }
+  else check()
 }
 
 export function createReaderTabBody(store: CabinetClientStore, openCabinet?: () => void): (props: { readonly sessionId?: string; readonly useTabInfo: () => SidebarRightTabInfo }) => ReturnType<typeof ce> {
   return function CabinetReaderTab({ sessionId, useTabInfo }) {
     const lang = useProductLang(), { useEffect, useRef, useState } = reactSurface(), { sidebar, tab } = useTabInfo()
-    const target = extractTarget(tab.navigation.params, `${sessionId ?? 'root'}:${tab.id}`)
+    const targetKey = `${sessionId ?? 'root'}:${tab.id}`, target = extractTarget(tab.navigation.params, targetKey)
     const [live, setLive] = useState<LiveReaderSession>(() => ({ target: target ?? { title: tr('交付溯源阅读器', 'Source-Linked Reader', lang), dir: '' }, scriptLines: [], sourceLines: [] }))
     const sourceReqRef = useRef(0)
 
@@ -45,7 +48,7 @@ export function createReaderTabBody(store: CabinetClientStore, openCabinet?: () 
       let cancelled = false; setLive(prev => prev.target.dir === target.dir ? prev : { target, scriptLines: [], sourceLines: [] })
       void store.readDeliverable(target.dir).then(({ bundle, scriptFile, scriptContent, verification }) => {
         if (!cancelled) setLive({ target, bundle, ...(verification?.header === undefined ? {} : { verificationHeader: verification.header }), ...(verification !== undefined ? { verificationRows: verification.rows } : {}), ...(verification?.trust === undefined ? {} : { verificationTrust: verification.trust }), ...(verification?.trustReason === undefined ? {} : { verificationTrustReason: verification.trustReason }), scriptTitle: scriptFile, scriptLines: scriptContent ? scriptContent.split('\n').map(text => ({ text })) : [], sourceLines: [] })
-      }, (err: unknown) => { if (!cancelled) setLive({ target, scriptLines: [], sourceLines: [], error: err instanceof Error ? err.message : String(err) }) })
+      }, (err: unknown) => { rememberedTargets.delete(targetKey); if (!cancelled) setLive({ target, scriptLines: [], sourceLines: [], error: err instanceof Error ? err.message : String(err) }) })
       return () => { cancelled = true; sourceReqRef.current += 1 }
     }, [target?.dir, tab.navigation.revision])
 
@@ -55,7 +58,7 @@ export function createReaderTabBody(store: CabinetClientStore, openCabinet?: () 
         openCabinet === undefined ? null : ce('div', undefined, ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': 'dsha-reader-open-cabinet', onClick: openCabinet }, tr('打开我的幕僚', 'Open My Team', lang)))))
     }
     const loadSource = (citation: string, factId?: string): void => { const reqId = ++sourceReqRef.current; void store.readSource(citation, target.dir).then(file => { if (sourceReqRef.current === reqId) setLive(prev => ({ ...prev, ...(factId ? { activeFactId: factId } : {}), sourceTitle: citation, sourceLines: buildSourceLines(file) })) }, (err: unknown) => { if (sourceReqRef.current !== reqId) return; const m = err instanceof Error ? err.message : String(err); const missing = err instanceof CabinetApiError && (err.errorCode === 'not_found' || err.status === 404); setLive(prev => ({ ...prev, ...(factId ? { activeFactId: factId } : {}), sourceTitle: citation, sourceLines: [{ text: missing ? tr(`未找到引用的原文文件：${citation}`, `Referenced source file not found: ${citation}`, lang) : m }] })) }) }
-    return ce(SourceLinkedReader, { key: target.dir, reader: buildReaderViewProps(live, { onSelectFact: (factId, citation) => { setLive(prev => ({ ...prev, activeFactId: factId })); if (citation !== undefined) loadSource(citation, factId) }, onOpenCitation: citation => loadSource(citation), onClose: () => tab.actions.close() }), wide: sidebar.fullscreen })
+    return ce(SourceLinkedReader, { key: target.dir, reader: buildReaderViewProps(live, { onSelectFact: (factId, citation) => { setLive(prev => ({ ...prev, activeFactId: factId })); if (citation !== undefined) loadSource(citation, factId) }, onOpenCitation: citation => loadSource(citation), onClose: () => { rememberedTargets.delete(targetKey); tab.actions.close() } }), wide: sidebar.fullscreen })
   }
 }
 

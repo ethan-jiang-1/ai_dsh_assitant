@@ -17,7 +17,7 @@ const HOST_ABS_PATH = /(?:\/Users\/[^/\s"'`]+\/|\/home\/[^/\s"'`]+\/|[A-Za-z]:\\
 export function dshHomeInheritanceProblems(files) {
   const problems = []
   for (const file of files) {
-    const code = stripCodeComments(file.text)
+    const code = stripCodeComments(file.text, file.path)
     if (/process\.env\.DSH_HOME\s*(?:\|\||\?\?)\s*.*(?:\.dsh|homedir)/.test(code)) {
       problems.push(`${file.path}: falls back to daily ~/.dsh when DSH_HOME is unset — pin runtime/harness-home or runtime/tmp instead`)
     }
@@ -63,7 +63,7 @@ export function scratchPathProblems(files) {
   for (const file of files) {
     const normalized = file.path.replaceAll('\\', '/')
     if (normalized.endsWith('tools/dev/tmp.mjs') || normalized.endsWith('tools/maintenance/sweep.mjs') || normalized.endsWith('checks/gates/safety-isolation.mjs')) continue
-    const code = stripCodeComments(file.text)
+    const code = stripCodeComments(file.text, file.path)
     if (/\btmpdir\s*\(\s*\)/.test(code)) {
       problems.push(`${file.path}: calls os.tmpdir() — use tools/dev/tmp.mjs (runtime/tmp/<purpose>/) instead`)
     }

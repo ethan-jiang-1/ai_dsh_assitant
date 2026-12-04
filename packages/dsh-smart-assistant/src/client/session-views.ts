@@ -3,12 +3,11 @@ import type { SeatSpec } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
 import { findMatterBySession, findPrimarySeat, findSeatBySession, isPrimarySurfaceSession, mergeDispatches, useCabinetState } from './api'
 import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
-import { archiveMatterWithToast, deliverableOrFallback, flattenSchedules, injectSlots, loadFilesMap, matterView, renderCommitmentList, renderConflictDiffCard, renderDeliverableCard, renderMatterPendingBlock, renderProposalsCard, renderReadableBullets, tierBadge } from './chrome/cards'
+import { archiveMatterWithToast, deliverableOrFallback, flattenSchedules, injectSlots, loadFilesMap, matterView, openSpecialistTarget, renderCommitmentList, renderConflictDiffCard, renderDeliverableCard, renderMatterPendingBlock, renderProposalsCard, renderReadableBullets, tierBadge } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { createElement as ce, reactSurface } from './chrome/runtime'
 import { openDeliverableInReader } from './reader-tab'
-import { openSpecialistTarget } from './matter-cards'
 import { clearanceLabel, tierLabel } from './sidebar-slots'
 
 export const CABINET_PROGRESS_VIEW_ID = 'cabinet-progress'
@@ -161,7 +160,7 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
     const topAnchor = useCompanionTopAnchor(sessionId)
     const [files, setFiles] = useState<Readonly<Record<string, string>>>({})
     const [busy, setBusy] = useState(false)
-    const [notice, setNotice] = useState<string | undefined>()
+    const [notice, setNotice] = useState<{ readonly text: string; readonly tone: 'ok' | 'err' } | undefined>()
     useEffect(() => { setNotice(undefined) }, [sessionId])
 
     const primary = findPrimarySeat(state), seat = sessionId ? findSeatBySession(state, sessionId) : undefined
@@ -169,19 +168,20 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
     const keysToLoad = isPrimary && primary !== undefined ? ['USER.md', 'shared/MEMORY.md', `advisors/${primary.id}/MEMORY.md`] : (effectiveSeat !== undefined ? [`advisors/${effectiveSeat.id}/MEMORY.md`] : [])
     const keysSig = keysToLoad.join('|')
 
-    // BUG-171: confirm/undo changes proposal state, not manifest.revision.
-    const proposalSig = (state.memoryProposals ?? []).map(proposal => `${proposal.id}:${proposal.status}`).join(',')
+    // BUG-171 & BUG-305: watch both proposal and conflict status transitions so external resolution refreshes disk files.
+    const proposalSig = (state.memoryProposals ?? []).map(p => `${p.id}:${p.status}`).join(',')
+    const conflictSig = state.conflicts.map(c => `${c.id}:${c.status}`).join(',')
     useEffect(() => {
       if (keysToLoad.length === 0) return undefined
       let off = false
       void loadFilesMap(store, keysToLoad).then(map => { if (!off) setFiles(map) })
       return () => { off = true }
-    }, [keysSig, state.manifest.revision, state.conflicts.length, proposalSig])
+    }, [keysSig, state.manifest.revision, conflictSig, proposalSig])
 
     const run = (work: Promise<unknown>, okMsg: string): void => {
       if (busy) return
       setBusy(true); setNotice(undefined)
-      void work.then(() => { setNotice(okMsg); return loadFilesMap(store, keysToLoad).then(setFiles) }, (e: unknown) => setNotice(fmtErr(e, lang))).finally(() => setBusy(false))
+      void work.then(() => { setNotice({ text: okMsg, tone: 'ok' }); return loadFilesMap(store, keysToLoad).then(setFiles) }, (e: unknown) => setNotice({ text: fmtErr(e, lang), tone: 'err' })).finally(() => setBusy(false))
     }
 
     if (effectiveSeat === undefined) {
@@ -195,12 +195,12 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
     const pendingConflicts = state.conflicts.filter(c => c.status === 'pending')
     const pendingProposals = (state.memoryProposals ?? []).filter(p => p.status === 'pending')
     return ce('div', { className: 'dsha-view-wrap', ref: topAnchor.ref, 'data-testid': 'dsha-view-memory' },
-      notice ? ce('div', { className: 'dsha-cab-notice ok', 'data-testid': 'dsha-view-memory-notice' }, notice) : null,
+      notice ? ce('div', { className: `dsha-cab-notice ${notice.tone}`, 'data-testid': 'dsha-view-memory-notice' }, notice.text) : null,
       isPrimary && pendingConflicts.length > 0 ? mvCard('dsha-view-conflicts',
         ce('strong', undefined, tr(`⚖️ 待你裁决的记忆冲突（${String(pendingConflicts.length)}）`, `⚖️ Memory Conflicts (${String(pendingConflicts.length)})`, lang)),
         ce('div', { className: 'dsha-view-stack' }, ...pendingConflicts.map(c => renderConflictDiffCard(c, {
           testIdPrefix: 'dsha-view-conflict', busy, lang,
-          onAccept: () => { if (c.untrusted) { setNotice(tr('外部来源的覆盖请在「记忆与成果」里确认后再采纳。', 'External-source overwrite: confirm in Memory & Vault.', lang)); return } run(store.resolveConflict(c.id, 'accept_proposed'), tr('已采纳新规矩并落盘生效。', 'Accepted and saved.', lang)) },
+          onAccept: () => { if (c.untrusted) { setNotice({ text: tr('外部来源的覆盖请在「记忆与成果」里确认后再采纳。', 'External-source overwrite: confirm in Memory & Vault.', lang), tone: 'err' }); return } run(store.resolveConflict(c.id, 'accept_proposed'), tr('已采纳新规矩并落盘生效。', 'Accepted and saved.', lang)) },
           onKeep: () => run(store.resolveConflict(c.id, 'keep_existing'), tr('已保留原规矩。', 'Kept existing.', lang)),
         })))) : null,
       isPrimary ? renderProposalsCard(pendingProposals, { testId: 'dsha-view-proposals', busy, lang, onConfirm: id => run(store.resolveMemoryProposal(id, 'confirm'), tr('已记住。', 'Saved.', lang)), onDismiss: id => run(store.resolveMemoryProposal(id, 'dismiss'), tr('已忽略。', 'Dismissed.', lang)) }) : null,

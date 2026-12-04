@@ -34,6 +34,19 @@ export function parseDeliverableSections(markdown: string): ParsedDeliverableSec
       continue
     }
     const bullet = /^(?:[-*+]|\d+\.)\s+(.+)$/u.exec(line)
+    if (section !== undefined && bullet === null && !/^[|>]/u.test(line)) {
+      const note = line.replace(/\*\*([^*]+)\*\*/gu, '$1').replace(/`([^`]+)`/gu, '$1').trim()
+      if (section === 'facts') {
+        const last = facts.at(-1)
+        if (last !== undefined) facts[facts.length - 1] = { ...last, text: `${last.text}\n${note}` }
+        else facts.push({ id: `fact-${String(facts.length)}`, text: note })
+      } else if (section === 'assumptions') {
+        if (assumptions.length > 0) assumptions[assumptions.length - 1] = `${assumptions.at(-1)!}\n${note}`; else assumptions.push(note)
+      } else {
+        if (recommendations.length > 0) recommendations[recommendations.length - 1] = `${recommendations.at(-1)!}\n${note}`; else recommendations.push(note)
+      }
+      continue
+    }
     if (bullet === null || section === undefined) { if (lastHeading !== '' && extra.at(-1) !== lastHeading) extra.push(lastHeading); lastHeading = ''; extra.push(rawLine); continue }
     const rawBody = bullet[1]!.trim(), citation = section === 'facts' ? extractCitation(rawBody) : undefined
     const unwrapped = rawBody.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+|[^)\s]+)\)/gu, (_, lbl: string, url: string) => (url.startsWith('http://') || url.startsWith('https://')) ? `${lbl} (${url})` : (citation === url ? lbl : `${lbl} (${url})`)).replace(/`([^`]+)`/gu, '$1').replace(/\*\*([^*]+)\*\*/gu, '$1')
@@ -99,9 +112,10 @@ export function buildReaderViewProps(
   const verifyRows = session.verificationRows !== undefined && session.verificationRows.length > 0
     ? session.verificationRows
     : buildVerifyRows(session.target)
-  const fallbackMarkdown = facts.length === 0 ? (session.bundle?.primaryContent ?? session.error ?? tr('正在读取交付内容…', 'Loading deliverable content…', lang)) : parsed.extraMarkdown
+  const hasExtracted = facts.length > 0 || parsed.assumptions.length > 0 || parsed.recommendations.length > 0
+  const fallbackMarkdown = !hasExtracted ? (session.bundle?.primaryContent ?? session.error ?? tr('正在读取交付内容…', 'Loading deliverable content…', lang)) : parsed.extraMarkdown
   return {
-    title: session.target.title, ...(badge === undefined ? {} : { attributionBadge: badge }),
+    ...(session.target.dir !== '' ? { dir: session.target.dir } : {}), title: session.target.title, ...(badge === undefined ? {} : { attributionBadge: badge }),
     facts, assumptions: parsed.assumptions, recommendations: parsed.recommendations,
     ...(fallbackMarkdown === undefined ? {} : { fallbackMarkdown }),
     ...(session.verificationHeader === undefined ? {} : { verificationHeader: session.verificationHeader }), verificationRows: verifyRows,

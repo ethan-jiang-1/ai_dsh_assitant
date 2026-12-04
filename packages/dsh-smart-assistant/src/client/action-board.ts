@@ -73,11 +73,8 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
     }, [wide, props?.expandSidebar])
     const sessionsById = props?.useSessions ? (props.useSessions(s => s?.byId) ?? {}) : {}, statusMap = props?.useSessionStatus ? props.useSessionStatus(s => s) : undefined, archivedIds = props?.useWorkspaces ? (props.useWorkspaces(s => s?.archivedSessionIds) ?? []) : [], activePanelId = props?.usePanelInfo ? props.usePanelInfo(s => s?.activePanelId ?? null) : (ctx.layout?.panelInfo.getSnapshot().activePanelId ?? null)
     const mainSid = Object.values(sessionsById).find(s => (s?.retainedBy?.mainView ?? 0) > 0)?.id ?? ctx.sidebarRight?.mounted?.getSnapshot(), primary = findPrimarySeat(state), primaryName = primary?.displayName ?? tr('私人主理人', 'Personal Assistant', lang)
-    const isHomeActive = activePanelId === null && primary?.currentSessionId !== undefined && mainSid === primary.currentSessionId
-    const archivedSet = new Set(archivedIds), q = query.trim().toLowerCase()
-    const entries = (state.matters ?? []).map(m => classifyMatterForBoard(m, state, statusMap?.get(m.sessionId), sessionsById[m.sessionId], archivedSet.has(m.sessionId), lang)).filter(e => q === '' || `${e.matter.title} ${e.matter.summary ?? ''} ${e.subText}`.toLowerCase().includes(q))
-    const topics = (state.primaryTopicSessionIds ?? []).filter(sid => !archivedSet.has(sid)).map(sid => ({ sid, title: sessionsById[sid]?.displayTitle ?? sessionsById[sid]?.title ?? tr('分话题对话', 'Topic thread', lang) })).filter(t => q === '' || t.title.toLowerCase().includes(q))
-    const byBucket = (b: MatterBucket) => entries.filter(e => e.bucket === b), waiting = byBucket('waiting'), active = byBucket('active'), done = byBucket('done'), archived = byBucket('archived')
+    const isHomeActive = activePanelId === null && primary?.currentSessionId !== undefined && mainSid === primary.currentSessionId, archivedSet = new Set(archivedIds), q = query.trim().toLowerCase()
+    const allEntries = (state.matters ?? []).map(m => classifyMatterForBoard(m, state, statusMap?.get(m.sessionId), sessionsById[m.sessionId], archivedSet.has(m.sessionId), lang)), entries = q === '' ? allEntries : allEntries.filter(e => `${e.matter.title} ${e.matter.summary ?? ''} ${e.subText}`.toLowerCase().includes(q)), topics = (state.primaryTopicSessionIds ?? []).filter(sid => !archivedSet.has(sid)).map(sid => ({ sid, title: sessionsById[sid]?.displayTitle ?? sessionsById[sid]?.title ?? tr('分话题对话', 'Topic thread', lang) })).filter(t => q === '' || t.title.toLowerCase().includes(q)), byBucket = (b: MatterBucket, src = entries) => src.filter(e => e.bucket === b), waiting = byBucket('waiting'), active = byBucket('active'), done = byBucket('done'), archived = byBucket('archived')
 
     const openMatter = (entry: BoardMatterEntry): void => {
       if (isMatterUnread(entry.matter)) void store.markMatterSeen(entry.matter.matterId).catch(() => {})
@@ -90,7 +87,8 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
     }
 
     if (!wide) {
-      const railItems = [...waiting, ...active, ...done], overflow = railItems.length - 6, expandLbl = tr(`展开全部 ${String(railItems.length)} 件事项`, `Expand all ${String(railItems.length)} matters`, lang)
+      // BUG-250: collapsed rail renders unfiltered matters since no search filter UI exists in narrow mode.
+      const railItems = [...byBucket('waiting', allEntries), ...byBucket('active', allEntries), ...byBucket('done', allEntries)], overflow = railItems.length - 6, expandLbl = tr(`展开全部 ${String(railItems.length)} 件事项`, `Expand all ${String(railItems.length)} matters`, lang)
       return ce('div', { className: 'dsha-board-rail', 'data-testid': 'dsha-action-board-rail' },
         ce('button', { type: 'button', className: `dsha-rail-btn${isHomeActive ? ' active' : ''}`, 'data-testid': 'dsha-home-anchor', title: primaryName, 'aria-label': primaryName, onClick: () => { openPrimaryAssistant(ctx, store) } }, ce(HomeGlyph, { size: 17 })),
         ...railItems.slice(0, 6).map(e => ce('button', { key: e.matter.matterId, type: 'button', className: `dsha-rail-btn${activePanelId === null && mainSid === e.matter.sessionId ? ' active' : ''}`, 'data-testid': `dsha-board-item-${e.matter.matterId}`, title: `${e.matter.title} · ${e.subText}`, 'aria-label': e.matter.title, onClick: () => openMatter(e) }, NStateDot({ state: e.dot, size: 9 }))),
@@ -137,14 +135,7 @@ export function createFooterUtilities(ctx: ClientContext, store: CabinetClientSt
       { id: CABINET_ROUTINES_PANEL_ID, short: tr('规矩', 'Rules', lang), aria: tr('流程规则', 'Flow rules', lang), testId: 'dsha-footer-routines', badge: routinesCount, badgeId: 'dsha-nav-routines-badge', badgeCls: 'dsha-nav-badge info', icon: RuleGlyph, active: activePanelId === CABINET_ROUTINES_PANEL_ID },
       { id: CABINET_PANEL_ID, short: tr('幕僚', 'Team', lang), aria: tr('我的幕僚', 'My Team', lang), testId: 'dsha-footer-team', badge: teamCount, badgeId: 'dsha-nav-conflict-badge', badgeCls: 'dsha-nav-badge', icon: TeamGlyph, active: activePanelId === CABINET_PANEL_ID || inSpecialist },
     ] as const
-    return ce('div', { className: `dsha-footer-utils${wide ? '' : ' rail'}`, 'data-testid': 'dsha-footer-utils' },
-      ...items.map(it => ce('button', {
-        key: it.id, type: 'button', className: `dsha-footer-btn${it.active ? ' active' : ''}`,
-        'data-testid': it.testId, 'aria-label': it.aria, title: it.aria, 'aria-current': it.active ? 'page' : undefined,
-        onClick: () => ctx.layout?.selectPanel(it.id),
-      },
-      navBadgeIcon(ce(it.icon, { size: wide ? 15 : 17 }), it.badge, it.badgeId, it.badgeCls),
-      wide ? ce('span', { className: 'dsha-footer-lbl' }, it.short) : null)))
+    return ce('div', { className: `dsha-footer-utils${wide ? '' : ' rail'}`, 'data-testid': 'dsha-footer-utils' }, ...items.map(it => ce('button', { key: it.id, type: 'button', className: `dsha-footer-btn${it.active ? ' active' : ''}`, 'data-testid': it.testId, 'aria-label': it.aria, title: it.aria, 'aria-current': it.active ? 'page' : undefined, onClick: () => ctx.layout?.selectPanel(it.id) }, navBadgeIcon(ce(it.icon, { size: wide ? 15 : 17 }), it.badge, it.badgeId, it.badgeCls), wide ? ce('span', { className: 'dsha-footer-lbl' }, it.short) : null)))
   }
 }
 

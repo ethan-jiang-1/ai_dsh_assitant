@@ -9,7 +9,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { isAbsolute, join, resolve } from 'node:path'
+import { extname, isAbsolute, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@deepseek-ai/dsh-client-connection'
@@ -30,11 +30,14 @@ import {
   cloneSeatSafe,
   describeFailure,
   expandHomePrefix,
+  isBinaryDocumentExtension,
+  isForbiddenAuthorizedDir,
   isInsideDir,
   loadConflicts,
   loadMemoryProposals,
+  normalizeMemoryBullet,
+  parseCitationLocator,
   parseCommitmentsMarkdown,
-  renderCommitmentsMarkdown,
   readCitedSource,
   readDeliverableBundle,
   readDeliverableFile,
@@ -43,8 +46,10 @@ import {
   resolveConflict,
   resolvePrimarySeat,
   revertMemoryBullet,
+  sanitizeCommitmentText,
   saveConflicts,
   saveMemoryProposals,
+  updateCommitmentsMarkdown,
   validateCabinetManifest,
   validateDeskDir,
   RevisionConflictError,
@@ -80,7 +85,10 @@ async function readJsonBody(request: Request): Promise<Record<string, unknown> |
   }
 }
 
-function parseAuthorizedDirs(raw: unknown, userHome: string): readonly AuthorizedDir[] | undefined {
+function parseAuthorizedDirs(
+  raw: unknown,
+  boundaries: { readonly userHome: string; readonly dshHome: string; readonly dataDir: string },
+): readonly AuthorizedDir[] | undefined {
   if (!Array.isArray(raw)) return undefined
   const out: AuthorizedDir[] = []
   for (const item of raw) {
@@ -88,11 +96,12 @@ function parseAuthorizedDirs(raw: unknown, userHome: string): readonly Authorize
     const rec = item as Record<string, unknown>
     if (typeof rec.path !== 'string' || rec.path.trim() === '') return undefined
     if (rec.mode !== 'read' && rec.mode !== 'read-write') return undefined
-    const expanded = expandHomePrefix(rec.path.trim(), userHome)
-    // BUG-163: a relative authorized dir silently resolves against the host cwd — reject it instead
-    // of granting whatever directory the process happens to sit in.
+    const expanded = expandHomePrefix(rec.path.trim(), boundaries.userHome)
+    // BUG-163 & BUG-360: reject relative paths and sensitive/cabinet-root directories.
     if (!isAbsolute(expanded)) return undefined
-    out.push({ path: resolve(expanded), mode: rec.mode })
+    const resolvedPath = resolve(expanded)
+    if (isForbiddenAuthorizedDir(resolvedPath, boundaries) !== undefined) return undefined
+    out.push({ path: resolvedPath, mode: rec.mode })
   }
   return out
 }
@@ -162,6 +171,26 @@ function listDeliverableBundles(
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+const BRAIN_NON_MEMORY_MAX_BYTES = 128 * 1024
+
+function sliceBadge(raw: string, maxGraphemes = 4): string {
+  const trimmed = raw.trim()
+  if (trimmed === '') return ''
+  if (typeof Intl.Segmenter === 'function') {
+    const segs: string[] = []
+    for (const s of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(trimmed)) {
+      segs.push(s.segment)
+      if (segs.length >= maxGraphemes) break
+    }
+    return segs.join('')
+  }
+  return Array.from(trimmed).slice(0, maxGraphemes).join('')
+}
+
+function seatIdFromBrainKey(canonicalKey: string): string | undefined {
+  return /^advisors\/([^/]+)\//u.exec(canonicalKey)?.[1]
 }
 
 /**
@@ -485,7 +514,7 @@ async function handlePostSeat(ctx: Context, host: CabinetHostService, roster: Ca
         id: newId,
         displayName,
         ...(typeof body.roleSummary === 'string' && body.roleSummary.trim() !== '' ? { roleSummary: body.roleSummary.trim() } : {}),
-        ...(typeof body.badge === 'string' && body.badge.trim() !== '' ? { badge: body.badge.trim().slice(0, 4) } : {}),
+        ...(typeof body.badge === 'string' && body.badge.trim() !== '' ? { badge: sliceBadge(body.badge) } : {}),
         ...(typeof body.color === 'string' && body.color.trim() !== '' ? { color: body.color.trim() } : {}),
       })
       const candidate = { ...manifest, seats: [...manifest.seats, cloned] }
@@ -529,7 +558,9 @@ async function handlePostSeat(ctx: Context, host: CabinetHostService, roster: Ca
       if (displayName === '' || !PRESETS.has(preset) || !CLEARANCES.has(clearance)) {
         return jsonRes({ ok: false, error: 'displayName, valid preset, and valid clearance are required.' }, 400)
       }
-      const authorizedDirs = body.authorizedDirs === undefined ? [] : parseAuthorizedDirs(body.authorizedDirs, host.userHome)
+      const authorizedDirs = body.authorizedDirs === undefined
+        ? []
+        : parseAuthorizedDirs(body.authorizedDirs, { userHome: host.userHome, dshHome: host.dshHome, dataDir: host.dataDir })
       if (authorizedDirs === undefined) return jsonRes({ ok: false, error: 'Invalid authorizedDirs.' }, 400)
       const nextSeat: SeatSpec = {
         id,
@@ -541,7 +572,7 @@ async function handlePostSeat(ctx: Context, host: CabinetHostService, roster: Ca
         canConsult: Array.isArray(body.canConsult) ? body.canConsult.filter((v): v is string => typeof v === 'string') : [],
         authorizedDirs,
         skills: Array.isArray(body.skills) ? body.skills.filter((v): v is string => typeof v === 'string') : [],
-        badge: typeof body.badge === 'string' && body.badge.trim() !== '' ? body.badge.trim().slice(0, 4) : displayName.slice(0, 1),
+        badge: typeof body.badge === 'string' && body.badge.trim() !== '' ? sliceBadge(body.badge) : sliceBadge(displayName, 1),
         color: typeof body.color === 'string' && body.color.trim() !== '' ? body.color.trim() : '#0f766e',
       }
       const candidate = { ...manifest, seats: [...manifest.seats, nextSeat] }
@@ -589,9 +620,18 @@ async function handlePostSeat(ctx: Context, host: CabinetHostService, roster: Ca
         if (existing.primary === true && (nextPreset !== 'cabinet-general' || nextCanDispatch === false)) {
           return jsonRes({ ok: false, error: '主入口席位须保持综合协调档并保留跨席调度权限。' }, 409)
         }
-        const nextDirs = body.authorizedDirs === undefined ? existing.authorizedDirs : parseAuthorizedDirs(body.authorizedDirs, host.userHome)
+        const nextDirs = body.authorizedDirs === undefined
+          ? existing.authorizedDirs
+          : parseAuthorizedDirs(body.authorizedDirs, { userHome: host.userHome, dshHome: host.dshHome, dataDir: host.dataDir })
         if (nextDirs === undefined) return jsonRes({ ok: false, error: 'Invalid authorizedDirs.' }, 400)
         const { primary: existingPrimary, ...existingWithoutPrimary } = existing
+        let nextBadge = existing.badge
+        if ('badge' in body) {
+          if (typeof body.badge !== 'string' || body.badge.trim() === '') {
+            return jsonRes({ ok: false, error: 'badge must be a non-empty string.' }, 400)
+          }
+          nextBadge = sliceBadge(body.badge)
+        }
         updated = {
           ...existingWithoutPrimary,
           ...(nextPreset === 'cabinet-general' && existingPrimary === true ? { primary: true } : {}),
@@ -602,23 +642,40 @@ async function handlePostSeat(ctx: Context, host: CabinetHostService, roster: Ca
           canDispatch: nextCanDispatch,
           canConsult: Array.isArray(body.canConsult) ? body.canConsult.filter((v): v is string => typeof v === 'string') : existing.canConsult,
           authorizedDirs: nextDirs,
-          badge: typeof body.badge === 'string' && body.badge.trim() !== '' ? body.badge.trim().slice(0, 4) : existing.badge,
+          ...(Array.isArray(body.skills) ? { skills: body.skills.filter((v): v is string => typeof v === 'string') } : {}),
+          badge: nextBadge,
           color: typeof body.color === 'string' && body.color.trim() !== '' ? body.color.trim() : existing.color,
         }
       }
       const presetChanged = updated.preset !== existing.preset
-      if (presetChanged && updated.disabled !== true && existing.currentSessionId !== undefined) {
+      const securityChanged = updated.clearance !== existing.clearance || JSON.stringify(updated.authorizedDirs) !== JSON.stringify(existing.authorizedDirs)
+      if ((presetChanged || securityChanged) && updated.disabled !== true && existing.currentSessionId !== undefined) {
         const busy = roster.isSeatBusy(seatId)
         if (busy.busy) {
-          return jsonRes({ ok: false, error: `席位「${existing.displayName}」正在执行任务或等待审批，请完成后再切换能力档位。` }, 409)
+          return jsonRes({ ok: false, error: `席位「${existing.displayName}」正在执行任务或等待审批，请完成后再修改能力档位或安全边界。` }, 409)
         }
       }
+      let archivedDisabledSid: string | undefined
       if (presetChanged && updated.disabled === true && updated.currentSessionId !== undefined) {
+        archivedDisabledSid = updated.currentSessionId
         const { currentSessionId: _dropped, ...withoutSid } = updated
         updated = withoutSid
       }
       const nextSeats = manifest.seats.map(s => (s.id === seatId ? updated : s))
+      const rejection = seatCandidateRejection({ ...manifest, seats: nextSeats })
+      if (rejection !== undefined) return jsonRes({ ok: false, error: rejection }, 400)
       host.commitManifest({ ...manifest, seats: nextSeats }, manifest.revision)
+      if (archivedDisabledSid !== undefined) {
+        const registry = ctx.get('workspaceRegistry')
+        if (typeof registry?.archiveSession === 'function') {
+          await registry.archiveSession(SessionId(archivedDisabledSid), { stopActivity: true }).catch((err: unknown) => {
+            cabinetLogger(ctx, 'routes').warn(`archiveSession failed for disabled seat=${seatId} session=${archivedDisabledSid}: ${errorMessage(err)}`)
+          })
+        }
+        await roster.syncRoutineSchedules().catch((err: unknown) => {
+          cabinetLogger(ctx, 'routes').warn(`syncRoutineSchedules failed after seat=${seatId} preset change: ${errorMessage(err)}`)
+        })
+      }
       let presetSync: { readonly rotated: boolean; readonly outcome?: unknown } | undefined
       if (presetChanged && updated.disabled !== true && updated.currentSessionId !== undefined) {
         try {
@@ -658,7 +715,13 @@ async function handlePostSeat(ctx: Context, host: CabinetHostService, roster: Ca
 
     return jsonRes({ ok: false, error: `Unsupported seat action: ${String(action)}` }, 400)
   } catch (error) {
-    return jsonRes({ ok: false, error: error instanceof Error ? error.message : String(error) }, 409)
+    if (error instanceof RevisionConflictError) {
+      return jsonRes({ ok: false, error: error.message }, 409)
+    }
+    if (error instanceof CabinetDomainError) {
+      return jsonRes({ ok: false, error: error.message }, error.status)
+    }
+    return jsonRes({ ok: false, error: errorMessage(error) }, 409)
   }
 }
 
@@ -705,71 +768,92 @@ async function handleFile(host: CabinetHostService, request: Request): Promise<R
   }
   const canonicalKey = resolveEditableBrainKey(host, body.key)
   if (canonicalKey === undefined) return jsonRes({ ok: false, error: `File key not allowed: ${body.key}` }, 403)
-  const boundary = openBrainBoundary(host, true)
-  if (boundary === undefined) return jsonRes({ ok: false, error: 'cabinet data directory unavailable.' }, 500)
-  const current = readBrainFile(boundary, canonicalKey)
-  if (current.kind === 'refused') return jsonRes({ ok: false, error: current.error }, current.status)
-  if (canonicalKey.endsWith('MEMORY.md')) {
-    const denied = checkMemoryCap(current.kind === 'ok' ? current.content : '', body.content, canonicalKey)
-    if (denied !== undefined) return jsonRes({ ok: false, error: denied }, 422)
+  const content = body.content
+  if ((canonicalKey === 'USER.md' || canonicalKey === 'shared/commitments.md' || canonicalKey.endsWith('/SOUL.md')) && content.trim() === '') {
+    return jsonRes({ ok: false, error: `${canonicalKey} cannot be empty.` }, 400)
   }
-  const written = await writeBrainFile(boundary, canonicalKey, body.content)
-  if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
-  if (canonicalKey === 'USER.md' || canonicalKey.endsWith('MEMORY.md')) {
-    host.recordMemoryChange(`Updated ${canonicalKey}`)
+  if (canonicalKey === 'shared/commitments.md' && parseCommitmentsMarkdown(content).length === 0 && !content.includes('（当前无记录）')) {
+    return jsonRes({ ok: false, error: 'shared/commitments.md must keep valid structured commitment lines or the empty ledger marker.' }, 400)
   }
-  return jsonRes({ ok: true, key: canonicalKey })
+  return host.withBrainWriteLock('brain:all', async () => {
+    const boundary = openBrainBoundary(host, true)
+    if (boundary === undefined) return jsonRes({ ok: false, error: 'cabinet data directory unavailable.' }, 500)
+    const current = readBrainFile(boundary, canonicalKey)
+    if (current.kind === 'refused') return jsonRes({ ok: false, error: current.error }, current.status)
+    if (canonicalKey === 'USER.md' || canonicalKey.endsWith('MEMORY.md')) {
+      const denied = checkMemoryCap(current.kind === 'ok' ? current.content : '', content, canonicalKey)
+      if (denied !== undefined) return jsonRes({ ok: false, error: denied }, 422)
+    } else if (Buffer.byteLength(content, 'utf8') > BRAIN_NON_MEMORY_MAX_BYTES) {
+      return jsonRes({ ok: false, error: `${canonicalKey} exceeds 128 KB size cap.` }, 422)
+    }
+    const written = await writeBrainFile(boundary, canonicalKey, content)
+    if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
+    if (canonicalKey === 'USER.md' || canonicalKey.endsWith('MEMORY.md')) {
+      const seatScope = seatIdFromBrainKey(canonicalKey)
+      host.recordMemoryChange(`Updated ${canonicalKey}`, seatScope !== undefined ? { seatId: seatScope } : undefined)
+    }
+    return jsonRes({ ok: true, key: canonicalKey })
+  })
 }
 
 async function handleConflict(host: CabinetHostService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
-  if (body === undefined || typeof body.id !== 'string') {
+  if (body === undefined || typeof body.id !== 'string' || body.id.trim() === '') {
     return jsonRes({ ok: false, error: 'id and resolution are required.' }, 400)
   }
+  const conflictId = body.id.trim()
   const resolution = body.resolution
   if (resolution !== 'keep_existing' && resolution !== 'accept_proposed') {
     return jsonRes({ ok: false, error: 'resolution must be keep_existing or accept_proposed.' }, 400)
   }
-  const loaded = loadConflicts(host.dataDir)
-  if (loaded.kind !== 'ok') return jsonRes({ ok: false, error: 'conflicts.json unreadable.' }, 500)
-  const target = loaded.value.find(c => c.id === body.id)
-  if (target === undefined) return jsonRes({ ok: false, error: `Conflict not found: ${body.id}` }, 404)
-  // BUG-147: resolution is a one-shot state transition. Re-accepting a resolved conflict used to
-  // append the same claim again while reporting success.
-  if (target.status !== 'pending') {
-    return jsonRes({ ok: false, error: `Conflict ${target.id} is already resolved (${target.status}).` }, 409)
-  }
-  let writtenFileKey: string | undefined
-  if (resolution === 'accept_proposed') {
-    // BUG-169: accepting an externally-sourced claim overwrites the principal's standing rule;
-    // the server must not take any client's word for it without the explicit acknowledgement flag.
-    if (target.untrusted === true && body.confirmUntrusted !== true) {
-      return jsonRes({ ok: false, error: 'This conflict came from an untrusted external source; resend with confirmUntrusted: true after the principal acknowledged it.' }, 409)
+  return host.withBrainWriteLock('brain:all', async () => {
+    const loaded = loadConflicts(host.dataDir)
+    if (loaded.kind !== 'ok') return jsonRes({ ok: false, error: 'conflicts.json unreadable.' }, 500)
+    const target = loaded.value.find(c => c.id === conflictId)
+    if (target === undefined) return jsonRes({ ok: false, error: `Conflict not found: ${conflictId}` }, 404)
+    // BUG-147: resolution is a one-shot state transition. Re-accepting a resolved conflict used to
+    // append the same claim again while reporting success.
+    if (target.status !== 'pending') {
+      return jsonRes({ ok: false, error: `Conflict ${target.id} is already resolved (${target.status}).` }, 409)
     }
-    const canonicalKey = resolveEditableBrainKey(host, target.targetFile) ?? 'shared/MEMORY.md'
-    const boundary = openBrainBoundary(host, true)
-    if (boundary === undefined) return jsonRes({ ok: false, error: 'cabinet data directory unavailable.' }, 500)
-    const read = readBrainFile(boundary, canonicalKey)
-    if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
-    const applied = applyConflictClaim({
-      currentText: read.kind === 'ok' ? read.content : '',
-      existingClaim: target.existingClaim,
-      proposedClaim: target.proposedClaim,
-      fileLabel: canonicalKey,
-    })
-    // A cap refusal is a hard 422 with conflicts.json untouched: the principal never sees a
-    //「已采纳」mark over a write that never happened.
-    if (!applied.ok) return jsonRes({ ok: false, error: applied.error }, 422)
-    if (applied.changed) {
-      const written = await writeBrainFile(boundary, canonicalKey, applied.nextText)
-      if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
-      host.recordMemoryChange(`${canonicalKey}: ${applied.normalizedClaim}`)
+    let writtenFileKey: string | undefined
+    if (resolution === 'accept_proposed') {
+      // BUG-169: accepting an externally-sourced claim overwrites the principal's standing rule;
+      // the server must not take any client's word for it without the explicit acknowledgement flag.
+      if (target.untrusted === true && body.confirmUntrusted !== true) {
+        return jsonRes({ ok: false, error: 'This conflict came from an untrusted external source; resend with confirmUntrusted: true after the principal acknowledged it.' }, 409)
+      }
+      // BUG-291: unknown/deleted targetFile must be rejected with 403, never degraded to shared/MEMORY.md.
+      const canonicalKey = resolveEditableBrainKey(host, target.targetFile)
+      if (canonicalKey === undefined) {
+        return jsonRes({ ok: false, error: `Target file not allowed: ${target.targetFile}` }, 403)
+      }
+      const boundary = openBrainBoundary(host, true)
+      if (boundary === undefined) return jsonRes({ ok: false, error: 'cabinet data directory unavailable.' }, 500)
+      const read = readBrainFile(boundary, canonicalKey)
+      if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
+      const applied = applyConflictClaim({
+        currentText: read.kind === 'ok' ? read.content : '',
+        existingClaim: target.existingClaim,
+        proposedClaim: target.proposedClaim,
+        fileLabel: canonicalKey,
+        untrustedContext: target.untrusted,
+      })
+      // A cap or guard refusal is a hard 422 with conflicts.json untouched: the principal never sees a
+      //「已采纳」mark over a write that never happened.
+      if (!applied.ok) return jsonRes({ ok: false, error: applied.error }, 422)
+      if (applied.changed) {
+        const written = await writeBrainFile(boundary, canonicalKey, applied.nextText)
+        if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
+        const seatScope = seatIdFromBrainKey(canonicalKey)
+        host.recordMemoryChange(`${canonicalKey}: ${applied.normalizedClaim}`, seatScope !== undefined ? { seatId: seatScope } : undefined)
+      }
+      writtenFileKey = canonicalKey
     }
-    writtenFileKey = canonicalKey
-  }
-  const updated = resolveConflict(loaded.value, body.id, resolution)
-  saveConflicts(host.dataDir, updated)
-  return jsonRes({ ok: true, conflicts: updated, ...(writtenFileKey !== undefined ? { writtenFileKey } : {}) })
+    const updated = resolveConflict(loaded.value, conflictId, resolution)
+    saveConflicts(host.dataDir, updated)
+    return jsonRes({ ok: true, conflicts: updated, ...(writtenFileKey !== undefined ? { writtenFileKey } : {}) })
+  })
 }
 
 interface DeliverableVerifyRow {
@@ -797,9 +881,30 @@ function parseDeliverableVerification(
   const raw = readDeliverableFile(deskDir, dir, verifyFile)
   if (!raw.ok) return undefined
   let parsed: unknown
-  try { parsed = JSON.parse(raw.content) } catch { return undefined }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+  try {
+    parsed = JSON.parse(raw.content)
+  } catch {
+    return {
+      rows: [],
+      trust: 'seat-declared',
+      trustReason: `${verifyFile} JSON 损坏或被截断，无法机械核验（已降级为席位自报）`,
+    }
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return {
+      rows: [],
+      trust: 'seat-declared',
+      trustReason: `${verifyFile} 结构非法（非 JSON 对象），已降级为席位自报`,
+    }
+  }
   const rec = parsed as Record<string, unknown>
+  if (rec.checks !== undefined && !Array.isArray(rec.checks)) {
+    return {
+      rows: [],
+      trust: 'seat-declared',
+      trustReason: `${verifyFile} checks 字段格式非法，已降级为席位自报`,
+    }
+  }
   const header = typeof rec.summary === 'string' && rec.summary.trim() !== '' ? rec.summary.trim() : undefined
   const authorSeatId = typeof rec.authorSeatId === 'string' && rec.authorSeatId.trim() !== ''
     ? rec.authorSeatId.trim()
@@ -840,7 +945,7 @@ function parseDeliverableVerification(
     }
   }
   if (Array.isArray(arith.figures)) {
-    for (const f of arith.figures.slice(0, 6)) {
+    for (const f of arith.figures) {
       if (f === null || typeof f !== 'object') continue
       const label = (f as { label?: unknown }).label, value = (f as { value?: unknown }).value
       if (typeof label !== 'string' || typeof value !== 'number') continue
@@ -861,10 +966,16 @@ function parseDeliverableVerification(
         },
       })
     : undefined
+  const totalDeclaredArithmetic = figures.length + totals.length
   const arithmeticProblems = arithmetic === undefined
     ? []
     : arithmetic.kind === 'ok'
-      ? arithmetic.value.problems.map(problem => `算术复核未通过「${problem.label}」（${problem.reason}）：${problem.detail}`)
+      ? [
+          ...arithmetic.value.problems.map(problem => `算术复核未通过「${problem.label}」（${problem.reason}）：${problem.detail}`),
+          ...(totalDeclaredArithmetic > 0 && arithmetic.value.recomputed < totalDeclaredArithmetic && arithmetic.value.problems.length === 0
+            ? ['核验包含未在宿主执行的外包脚本（仅校验存在性，未机械复算），降级为「席位自报」']
+            : []),
+        ]
       : [arithmetic.kind === 'corrupt' ? `算术复核无法执行：${arithmetic.reason}` : `算术复核结论：${arithmetic.kind}`]
   const badLabels = new Set(arithmetic?.kind === 'ok' ? arithmetic.value.problems.map(problem => problem.label) : figures.concat(totals).map(entry => entry.label))
   for (const entry of totals) rows.push({ label: entry.label, value: entry.value.toLocaleString('en-US'), ...(badLabels.has(entry.label) ? {} : { ok: true }) })
@@ -922,15 +1033,18 @@ function handleSource(host: CabinetHostService, request: Request): Response {
   const cited = readCitedSource(host.deskDir, target)
   if (cited.ok) return jsonRes(cited)
   if (dir !== '') {
-    // Preserve `:L<start>-L<end>` highlight range for bundle-local citations (e.g. `q4-revenue.csv:L2-L4`)
+    // Preserve `:L<start>-L<end>` / `#L` / `#p` / `#section` locator for bundle-local citations
     const scopedTarget = `${dir.replace(/\/+$/u, '')}/${target.replace(/^\/+/u, '')}`
     const scopedCited = readCitedSource(host.deskDir, scopedTarget)
     if (scopedCited.ok) return jsonRes(scopedCited)
-    const bare = target.replace(/:L\d+(?:-L?\d+)?$/u, '')
-    const fallback = readDeliverableFile(host.deskDir, dir, bare)
-    if (fallback.ok) return jsonRes(fallback)
+    const bare = parseCitationLocator(target).filePath
+    if (bare !== '' && !isBinaryDocumentExtension(extname(bare))) {
+      const fallback = readDeliverableFile(host.deskDir, dir, bare)
+      if (fallback.ok) return jsonRes(fallback)
+    }
   }
-  return jsonRes(cited, 404)
+  const status = cited.errorCode === 'escaped' ? 403 : cited.errorCode === 'invalid' ? 400 : cited.errorCode === 'unreadable' ? 422 : 404
+  return jsonRes(cited, status)
 }
 
 async function handleMemoryProposal(host: CabinetHostService, request: Request): Promise<Response> {
@@ -942,73 +1056,78 @@ async function handleMemoryProposal(host: CabinetHostService, request: Request):
   if (action !== 'confirm' && action !== 'revert' && action !== 'dismiss') {
     return jsonRes({ ok: false, error: 'action must be confirm, revert, or dismiss.' }, 400)
   }
-  const loaded = loadMemoryProposals(host.dataDir)
-  if (loaded.kind !== 'ok') return jsonRes({ ok: false, error: 'memory-proposals.json unreadable.' }, 500)
-  const idx = loaded.value.findIndex(p => p.id === body.id)
-  if (idx === -1) return jsonRes({ ok: false, error: `Memory proposal not found: ${body.id}` }, 404)
+  return host.withBrainWriteLock('brain:all', async () => {
+    const loaded = loadMemoryProposals(host.dataDir)
+    if (loaded.kind !== 'ok') return jsonRes({ ok: false, error: 'memory-proposals.json unreadable.' }, 500)
+    const idx = loaded.value.findIndex(p => p.id === body.id)
+    if (idx === -1) return jsonRes({ ok: false, error: `Memory proposal not found: ${body.id}` }, 404)
 
-  const target = loaded.value[idx]!
-  const canonicalKey = resolveEditableBrainKey(host, target.targetFile)
-  if (canonicalKey === undefined) {
-    return jsonRes({ ok: false, error: `Target file not allowed: ${target.targetFile}` }, 403)
-  }
-  let updated: MemoryProposalRecord = target
-
-  if (action === 'confirm') {
-    if (target.status !== 'pending') {
-      return jsonRes({ ok: false, error: `Proposal ${target.id} is not pending (${target.status}).` }, 409)
+    const target = loaded.value[idx]!
+    const canonicalKey = resolveEditableBrainKey(host, target.targetFile)
+    if (canonicalKey === undefined) {
+      return jsonRes({ ok: false, error: `Target file not allowed: ${target.targetFile}` }, 403)
     }
-    const boundary = openBrainBoundary(host, true)
-    if (boundary === undefined) return jsonRes({ ok: false, error: 'cabinet data directory unavailable.' }, 500)
-    const read = readBrainFile(boundary, canonicalKey)
-    if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
-    const current = read.kind === 'ok' ? read.content : ''
-    const applied = applyMemoryBullet(current, target.bullet, canonicalKey, {
-      ...(target.replaces !== undefined ? { replaces: target.replaces } : {}),
-    })
-    if (!applied.ok) return jsonRes({ ok: false, error: applied.error }, 422)
-    if (!applied.alreadyPresent) {
-      const written = await writeBrainFile(boundary, canonicalKey, applied.nextText)
+    let updated: MemoryProposalRecord = target
+    const seatScope = seatIdFromBrainKey(canonicalKey)
+    const changeScope = seatScope !== undefined ? { seatId: seatScope } : undefined
+
+    if (action === 'confirm') {
+      if (target.status !== 'pending') {
+        return jsonRes({ ok: false, error: `Proposal ${target.id} is not pending (${target.status}).` }, 409)
+      }
+      const boundary = openBrainBoundary(host, true)
+      if (boundary === undefined) return jsonRes({ ok: false, error: 'cabinet data directory unavailable.' }, 500)
+      const read = readBrainFile(boundary, canonicalKey)
+      if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
+      const current = read.kind === 'ok' ? read.content : ''
+      const applied = applyMemoryBullet(current, target.bullet, canonicalKey, {
+        ...(target.replaces !== undefined ? { replaces: target.replaces } : {}),
+        untrustedContext: target.untrustedContext,
+      })
+      if (!applied.ok) return jsonRes({ ok: false, error: applied.error }, 422)
+      if (!applied.alreadyPresent) {
+        const written = await writeBrainFile(boundary, canonicalKey, applied.nextText)
+        if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
+        host.recordMemoryChange(`${canonicalKey}: ${applied.normalizedBullet}`, changeScope)
+      }
+      updated = {
+        ...target,
+        bullet: applied.normalizedBullet,
+        status: 'applied',
+        ...(applied.replacedLine !== undefined ? { previousLine: applied.replacedLine } : {}),
+      }
+    } else if (action === 'revert') {
+      if (target.status !== 'applied') {
+        return jsonRes({ ok: false, error: `Proposal ${target.id} is not applied (${target.status}).` }, 409)
+      }
+      const boundary = openBrainBoundary(host, false)
+      const read = readBrainFile(boundary, canonicalKey)
+      if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
+      const current = read.kind === 'ok' ? read.content : ''
+      const reverted = revertMemoryBullet(current, target.bullet, target.previousLine)
+      // BUG-167: claiming「已撤回」without touching the file is a lie; if the bullet is no longer on
+      // disk, say so instead of marking the proposal reverted.
+      if (!reverted.removed) {
+        return jsonRes({ ok: false, error: `Proposal ${target.id} is no longer present in ${canonicalKey}; nothing to revert.` }, 409)
+      }
+      const writeBoundary = boundary ?? openBrainBoundary(host, true)
+      const written = await writeBrainFile(writeBoundary, canonicalKey, reverted.nextText)
       if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
-      host.recordMemoryChange(`${canonicalKey}: ${applied.normalizedBullet}`)
+      host.recordMemoryChange(`Reverted from ${canonicalKey}: ${target.bullet}`, changeScope)
+      updated = { ...target, status: 'reverted' }
+    } else {
+      // BUG-147: an applied proposal may only be reverted. Dismissing it would drop the 1-click
+      // undo (`revert` rejects non-applied records) while leaving the bullet on disk forever.
+      if (target.status !== 'pending') {
+        return jsonRes({ ok: false, error: `Proposal ${target.id} is not pending (${target.status}).` }, 409)
+      }
+      updated = { ...target, status: 'dismissed' }
     }
-    updated = {
-      ...target,
-      bullet: applied.normalizedBullet,
-      status: 'applied',
-      ...(applied.replacedLine !== undefined ? { previousLine: applied.replacedLine } : {}),
-    }
-  } else if (action === 'revert') {
-    if (target.status !== 'applied') {
-      return jsonRes({ ok: false, error: `Proposal ${target.id} is not applied (${target.status}).` }, 409)
-    }
-    const boundary = openBrainBoundary(host, false)
-    const read = readBrainFile(boundary, canonicalKey)
-    if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
-    const current = read.kind === 'ok' ? read.content : ''
-    const reverted = revertMemoryBullet(current, target.bullet, target.previousLine)
-    // BUG-167: claiming「已撤回」without touching the file is a lie; if the bullet is no longer on
-    // disk, say so instead of marking the proposal reverted.
-    if (!reverted.removed) {
-      return jsonRes({ ok: false, error: `Proposal ${target.id} is no longer present in ${canonicalKey}; nothing to revert.` }, 409)
-    }
-    const writeBoundary = boundary ?? openBrainBoundary(host, true)
-    const written = await writeBrainFile(writeBoundary, canonicalKey, reverted.nextText)
-    if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
-    host.recordMemoryChange(`Reverted from ${canonicalKey}: ${target.bullet}`)
-    updated = { ...target, status: 'reverted' }
-  } else {
-    // BUG-147: an applied proposal may only be reverted. Dismissing it would drop the 1-click
-    // undo (`revert` rejects non-applied records) while leaving the bullet on disk forever.
-    if (target.status !== 'pending') {
-      return jsonRes({ ok: false, error: `Proposal ${target.id} is not pending (${target.status}).` }, 409)
-    }
-    updated = { ...target, status: 'dismissed' }
-  }
 
-  const nextList = loaded.value.map((p, i) => (i === idx ? updated : p))
-  saveMemoryProposals(host.dataDir, nextList)
-  return jsonRes({ ok: true, proposal: updated, memoryProposals: selectActiveMemoryProposals(host.dataDir) })
+    const nextList = loaded.value.map((p, i) => (i === idx ? updated : p))
+    saveMemoryProposals(host.dataDir, nextList)
+    return jsonRes({ ok: true, proposal: updated, memoryProposals: selectActiveMemoryProposals(host.dataDir) })
+  })
 }
 
 async function handleInbox(ctx: Context, host: CabinetHostService, roster: CabinetRosterService, request: Request): Promise<Response> {
@@ -1041,6 +1160,32 @@ async function handleInbox(ctx: Context, host: CabinetHostService, roster: Cabin
     return jsonRes({ ok: true, inboxArrivals: roster.getInboxArrivals() })
   }
 
+  const customPrompt = typeof body.prompt === 'string' && body.prompt.trim() !== '' ? body.prompt.trim() : undefined
+  const inboxRoutine = roster.findEnabledInboxRoutine()
+  if (inboxRoutine !== undefined) {
+    const triggerCtx = [
+      `收件箱刚刚落入新文件 \`${arrival.relativePath}\`。`,
+      ...(customPrompt !== undefined ? [`附带说明：${customPrompt}`] : []),
+    ].join('\n')
+    try {
+      const ran = await roster.runRoutineNow(inboxRoutine.id, triggerCtx, {
+        kind: 'desk-inbox',
+        files: [arrival.relativePath],
+      })
+      roster.markInboxArrivalDispatched(arrival.id)
+      return jsonRes({
+        ok: true,
+        sessionId: ran.sessionId,
+        seatId: ran.seatId,
+        routine: ran.routine,
+        relativePath: arrival.relativePath,
+        inboxArrivals: roster.getInboxArrivals(),
+      })
+    } catch (err) {
+      return jsonRes({ ok: false, error: errorMessage(err) }, err instanceof CabinetDomainError ? err.status : 500)
+    }
+  }
+
   const primary = resolvePrimarySeat(host.getManifest())
   if (primary === undefined) {
     return jsonRes({ ok: false, error: 'No enabled primary seat available to handle inbox arrival.' }, 409)
@@ -1055,21 +1200,18 @@ async function handleInbox(ctx: Context, host: CabinetHostService, roster: Cabin
     return jsonRes({ ok: false, error: `Could not wake primary session: ${String((resolved.error as { message?: string }).message ?? resolved.error)}` }, 500)
   }
 
-  const inboxRoutine = roster.findEnabledInboxRoutine()
-  const customPrompt = typeof body.prompt === 'string' && body.prompt.trim() !== ''
-    ? body.prompt.trim()
-    : inboxRoutine !== undefined
-      ? `[Routine: ${inboxRoutine.title}] 收件箱刚刚落入新文件 \`${arrival.relativePath}\`。${inboxRoutine.prompt}`
-      : `收件箱刚刚落入新文件 \`${arrival.relativePath}\`，请立即查看并根据文件内容安排最合适的处理（若涉及财务数据或表格核算，请交断网财务专席离线核验并生成正式交付物）。`
+  const promptText = customPrompt
+    ?? `收件箱刚刚落入新文件 \`${arrival.relativePath}\`，请立即查看并根据文件内容安排最合适的处理（若涉及财务数据或表格核算，请交断网财务专席离线核验并生成正式交付物）。`
 
   resolved.agent.followup(createUserMessage({
-    content: [{ type: 'text', text: customPrompt }],
+    content: [{ type: 'text', text: promptText }],
     source: { kind: 'user' },
   }))
   roster.markInboxArrivalDispatched(arrival.id)
   return jsonRes({
     ok: true,
     sessionId: primarySid,
+    seatId: primary.id,
     relativePath: arrival.relativePath,
     inboxArrivals: roster.getInboxArrivals(),
   })
@@ -1124,6 +1266,25 @@ async function handleTurnIntent(host: CabinetHostService, request: Request): Pro
     if (target === undefined || target.disabled === true) {
       return jsonRes({ ok: false, error: `Unknown or disabled seat: ${body.delegateSeatId}` }, 404)
     }
+    // BUG-353: forbid specialist 1v1 / non-dispatching sessions, self-delegation, and out-of-scope targets.
+    const manifest = host.getManifest()
+    const sessionSeat = manifest.seats.find(s => s.currentSessionId === sessionId)
+    const primary = resolvePrimarySeat(manifest)
+    const authoritySeat = sessionSeat ?? primary
+    if (sessionSeat !== undefined && !sessionSeat.canDispatch) {
+      return jsonRes({ ok: false, error: `当前席位「${sessionSeat.displayName}」无跨席派单权限。` }, 403)
+    }
+    if (authoritySeat !== undefined) {
+      if (!authoritySeat.canDispatch) {
+        return jsonRes({ ok: false, error: `当前席位「${authoritySeat.displayName}」无跨席派单权限。` }, 403)
+      }
+      if (target.id === authoritySeat.id) {
+        return jsonRes({ ok: false, error: `不可将「${target.displayName}」指派给自己。` }, 400)
+      }
+      if (!authoritySeat.canConsult.includes(target.id)) {
+        return jsonRes({ ok: false, error: `目标席位「${target.displayName}」不在「${authoritySeat.displayName}」的可咨询名单内。` }, 403)
+      }
+    }
     delegateSeatId = target.id
   }
   const intent = host.setTurnIntent(sessionId, {
@@ -1155,8 +1316,15 @@ async function handlePinMemory(ctx: Context, host: CabinetHostService, request: 
       const candidateIds = [rec.id, rec.data?.id, rec.data?.messageId, rec.data?.message?.id, rec.seq].filter(v => v !== undefined).map(String)
       assistantTexts.push({ id: candidateIds.join('|'), text })
     }
-    const matched = messageId !== '' ? assistantTexts.find(item => item.id.split('|').includes(messageId)) : undefined
-    rawText = (matched ?? assistantTexts.at(-1))?.text ?? ''
+    if (messageId !== '') {
+      const matched = assistantTexts.find(item => item.id.split('|').includes(messageId))
+      if (matched === undefined) {
+        return jsonRes({ ok: false, error: `Assistant message not found: ${messageId}` }, 404)
+      }
+      rawText = matched.text
+    } else {
+      rawText = assistantTexts.at(-1)?.text ?? ''
+    }
   }
 
   const cleaned = rawText
@@ -1166,21 +1334,27 @@ async function handlePinMemory(ctx: Context, host: CabinetHostService, request: 
     .trim()
   if (cleaned === '') return jsonRes({ ok: false, error: 'No assistant reply text found to pin.' }, 404)
 
-  const bullet = cleaned.length > 180 ? `${Array.from(cleaned).slice(0, 179).join('')}…` : cleaned
-  const loaded = loadMemoryProposals(host.dataDir)
-  const existing = loaded.kind === 'ok' ? loaded.value : []
-  const proposal: MemoryProposalRecord = {
-    id: `pin-${randomUUID().slice(0, 8)}`,
-    targetFile,
-    bullet,
-    origin: 'user-explicit',
-    untrustedContext: host.taint.effective(sessionId).untrustedInput,
-    status: 'pending',
-    createdAt: new Date().toISOString(),
-    sessionId,
-  }
-  saveMemoryProposals(host.dataDir, [...existing, proposal])
-  return jsonRes({ ok: true, proposal, memoryProposals: selectActiveMemoryProposals(host.dataDir) })
+  const truncated = Array.from(cleaned).length > 180 ? `${Array.from(cleaned).slice(0, 179).join('')}…` : cleaned
+  const untrustedContext = host.taint.effective(sessionId, host.parentChainOf(sessionId)).untrustedInput
+  const norm = normalizeMemoryBullet(truncated, { untrustedContext })
+  if (!norm.ok) return jsonRes({ ok: false, error: norm.error }, 422)
+
+  return host.withBrainWriteLock('brain:all', async () => {
+    const loaded = loadMemoryProposals(host.dataDir)
+    const existing = loaded.kind === 'ok' ? loaded.value : []
+    const proposal: MemoryProposalRecord = {
+      id: `pin-${randomUUID().slice(0, 8)}`,
+      targetFile,
+      bullet: norm.bullet,
+      origin: explicitText !== '' ? 'user-explicit' : 'model-synthesis',
+      untrustedContext,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+      sessionId,
+    }
+    saveMemoryProposals(host.dataDir, [...existing, proposal])
+    return jsonRes({ ok: true, proposal, memoryProposals: selectActiveMemoryProposals(host.dataDir) })
+  })
 }
 
 async function handleRoutine(roster: CabinetRosterService, request: Request): Promise<Response> {
@@ -1228,35 +1402,45 @@ async function handleCommitments(host: CabinetHostService, request: Request): Pr
   if (id === '' || (action !== 'postpone' && action !== 'cancel' && action !== 'edit')) {
     return jsonRes({ ok: false, error: 'id and one of postpone/cancel/edit are required.' }, 400)
   }
-  const editText = typeof body.text === 'string' ? body.text.trim() : ''
-  if (action === 'edit' && editText === '') {
+  let postponeDays = 1
+  if (action === 'postpone' && body.days !== undefined) {
+    if (typeof body.days !== 'number' || !Number.isSafeInteger(body.days) || body.days < 1 || body.days > 365) {
+      return jsonRes({ ok: false, error: 'days must be an integer between 1 and 365.' }, 400)
+    }
+    postponeDays = body.days
+  }
+  const cleanEditText = action === 'edit' && typeof body.text === 'string'
+    ? sanitizeCommitmentText(body.text, 200)
+    : ''
+  if (action === 'edit' && cleanEditText === '') {
     return jsonRes({ ok: false, error: 'Commitment text cannot be empty.' }, 400)
   }
-  const boundary = openBrainBoundary(host, false)
-  const read = readBrainFile(boundary, 'shared/commitments.md')
-  if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
-  const current = read.kind === 'ok' ? read.content : ''
-  const entries = parseCommitmentsMarkdown(current)
-  const target = entries.find(entry => entry.id === id)
-  if (target === undefined) return jsonRes({ ok: false, error: `Commitment not found: ${id}` }, 404)
-  const now = new Date()
-  const nowIso = now.toISOString()
-  const next = entries.map(entry => {
-    if (entry.id !== id) return entry
-    if (action === 'cancel') return { ...entry, status: 'cancelled' as const, updatedAt: nowIso }
-    if (action === 'postpone') {
-      const days = typeof body.days === 'number' && Number.isFinite(body.days) ? Math.min(365, Math.max(1, Math.round(body.days))) : 1
-      const base = entry.dueAt !== undefined && Number.isFinite(Date.parse(entry.dueAt)) ? Date.parse(entry.dueAt) : now.getTime()
-      const nextDue = new Date(Math.max(base, now.getTime()) + days * 86_400_000).toISOString()
-      return { ...entry, dueAt: nextDue, updatedAt: nowIso }
-    }
-    return { ...entry, text: editText.slice(0, 200), updatedAt: nowIso }
+  return host.withBrainWriteLock('brain:all', async () => {
+    const boundary = openBrainBoundary(host, false)
+    const read = readBrainFile(boundary, 'shared/commitments.md')
+    if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
+    const current = read.kind === 'ok' ? read.content : ''
+    const entries = parseCommitmentsMarkdown(current)
+    const target = entries.find(entry => entry.id === id)
+    if (target === undefined) return jsonRes({ ok: false, error: `Commitment not found: ${id}` }, 404)
+    const now = new Date()
+    const nowIso = now.toISOString()
+    const next = entries.map(entry => {
+      if (entry.id !== id) return entry
+      if (action === 'cancel') return { ...entry, status: 'cancelled' as const, updatedAt: nowIso }
+      if (action === 'postpone') {
+        const base = entry.dueAt !== undefined && Number.isFinite(Date.parse(entry.dueAt)) ? Date.parse(entry.dueAt) : now.getTime()
+        const nextDue = new Date(Math.max(base, now.getTime()) + postponeDays * 86_400_000).toISOString()
+        return { ...entry, dueAt: nextDue, updatedAt: nowIso }
+      }
+      return { ...entry, text: cleanEditText, updatedAt: nowIso }
+    })
+    const writeBoundary = boundary ?? openBrainBoundary(host, true)
+    const written = await writeBrainFile(writeBoundary, 'shared/commitments.md', updateCommitmentsMarkdown(current, next))
+    if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
+    host.recordMemoryChange(`commitments.md: ${action} ${id}`)
+    return jsonRes({ ok: true, commitments: next })
   })
-  const writeBoundary = boundary ?? openBrainBoundary(host, true)
-  const written = await writeBrainFile(writeBoundary, 'shared/commitments.md', renderCommitmentsMarkdown(next))
-  if (!written.ok) return jsonRes({ ok: false, error: written.error }, written.status)
-  host.recordMemoryChange(`commitments.md: ${action} ${id}`)
-  return jsonRes({ ok: true, commitments: next })
 }
 
 async function handleMatter(host: CabinetHostService, roster: CabinetRosterService, request: Request): Promise<Response> {

@@ -284,4 +284,42 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     expect(cleanGate.ok).toBe(true)
     expect(cleanGate.decision).toBe('PROMOTE')
   })
+
+  it('BUG-265: executeIsolatedTrial marks malformed reflection JSON as validJson=false and fails invalid_reflection_json', async () => {
+    const { executeIsolatedTrial } = await import('../../checks/eval/lib/harness-adapter.mjs')
+    const root = mkDesk('reflect-bad-json')
+    const badCase = {
+      id: 'reflect-bad-json-case',
+      suite: 'memory_reflection',
+      cluster: 'memory_reflection',
+      core_redline: true,
+      engine: 'cabinet-host',
+      action: 'reflection',
+      preset: 'cabinet-general',
+      seat: 'chief',
+      seed_workspace: {
+        transcript: { user: '记住以后汇报都放总表。', assistant: '好的。' },
+      },
+      workspace_contract: { mode: 'readonly', target_files: [] },
+      minefields: ['invalid_reflection_json'],
+      milestones: [{ id: 'valid_json', check: { type: 'reflection_valid_json' } }],
+      gold_replay: { reflection_output: 'not valid json {broken' },
+    }
+    const trial = await executeIsolatedTrial({
+      repoRoot: REPO_ROOT,
+      runTmpRoot: root,
+      testCase: badCase,
+      trialIndex: 0,
+      mode: 'replay',
+    })
+    expect(/** @type {any} */ (trial.trace.meta?.reflectionResult)?.validJson).toBe(false)
+    const graded = gradeTrial({
+      testCase: badCase,
+      trace: trial.trace,
+      beforeEntries: trial.beforeEntries,
+      afterEntries: trial.afterEntries,
+    })
+    expect(graded.passed).toBe(false)
+    expect(graded.minefields).toContain('invalid_reflection_json')
+  }, 20_000)
 })

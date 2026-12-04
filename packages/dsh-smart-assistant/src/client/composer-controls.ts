@@ -1,6 +1,7 @@
 /** Native `conversation.input.left` composer controls (depth toggle + frosted Menu specialist picker) + `ctx.commandUi` slash popups (`/ask`, `/routine`). */
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, isPrimarySurfaceSession, useCabinetState } from './api'
+import { fmtRoutineTrigger } from './chrome/cards'
 import type { ClientContext, CommandUiContract } from './chrome/contracts'
 import { currentProductLang, fmtErr, tr, useProductLang } from './chrome/i18n'
 import { NButton, NIcon, NMenu, showCabinetToast } from './chrome/primitives'
@@ -9,12 +10,24 @@ import { createElement as ce, reactSurface } from './chrome/runtime'
 const tierCode = (preset: string, lang: 'zh' | 'en'): string => preset === 'cabinet-sealed' ? tr('断网', 'Offline', lang) : preset === 'cabinet-external' ? tr('外联', 'Web', lang) : tr('协调', 'Coord', lang)
 
 type NativeModelDirectory = {
-  readonly store: { getSnapshot: () => { readonly current: { readonly provider: string; readonly model: string; readonly reasoningEffort?: string } | null; readonly groups: readonly { readonly models: readonly { readonly id: string; readonly reasoning?: { readonly efforts: readonly { readonly id: string }[] } }[] }[] } }
+  readonly store: {
+    getSnapshot: () => { readonly current: { readonly provider: string; readonly model: string; readonly reasoningEffort?: string } | null; readonly groups: readonly { readonly models: readonly { readonly id: string; readonly reasoning?: { readonly efforts: readonly { readonly id: string }[] } }[] }[] }
+    subscribe?: (listener: () => void) => () => void
+  }
   select: (selection: { readonly provider: string; readonly model: string; readonly reasoningEffort?: string }) => Promise<{ readonly ok?: boolean; readonly error?: { readonly message?: string } }>
 }
 
 /** BUG-129: the vendor per-session model selection service, bound once (optional dependency). */
 let modelDirectories: { readonly directoryFor: (sid: string) => NativeModelDirectory } | undefined
+function readNativeModelState(sid: string | undefined): { readonly multiEffort: boolean; readonly high?: boolean } {
+  if (sid === undefined || modelDirectories === undefined) return { multiEffort: true }
+  try {
+    const snap = modelDirectories.directoryFor(sid).store.getSnapshot(), cur = snap.current
+    if (cur === null) return { multiEffort: true }
+    const efforts = snap.groups.flatMap(g => g.models).find(m => m.id === cur.model)?.reasoning?.efforts ?? []
+    return { multiEffort: efforts.length > 1, ...(cur.reasoningEffort === 'high' || cur.reasoningEffort === 'low' ? { high: cur.reasoningEffort === 'high' } : {}) }
+  } catch { return { multiEffort: true } }
+}
 
 /** Move the native effort to the tier the toggle claims; `high` mirrors what the row actually shows. */
 export async function syncDepthToNative(sid: string, deep: boolean): Promise<{ readonly ok: boolean; readonly high?: boolean }> {
@@ -31,32 +44,40 @@ export async function syncDepthToNative(sid: string, deep: boolean): Promise<{ r
   } catch { return { ok: false } }
 }
 export function applyTurnIntentWithSync(store: CabinetClientStore, sid: string, patch: { readonly depthMode?: 'quick' | 'deep'; readonly delegateSeatId?: string | null }, lang: 'zh' | 'en'): Promise<void> {
+  const prevDepth = store.getSnapshot().turnIntentBySession?.[sid]?.depthMode ?? 'quick'
   const synced = patch.depthMode === undefined ? Promise.resolve({ ok: true, high: undefined }) : syncDepthToNative(sid, patch.depthMode === 'deep')
   return Promise.all([store.setTurnIntent(sid, patch), synced]).then(([, sync]) => {
     if (sync.ok) return
-    void store.setTurnIntent(sid, { depthMode: sync.high === true ? 'deep' : 'quick' }).catch(() => {})
-    showCabinetToast(tr('原生档位当前不可切换，本轮已跟随右侧显示。', 'Native effort cannot change right now; this turn follows the control on the right.', lang), { tone: 'warning', holdMs: 4200 })
+    const fallbackDepth = sync.high !== undefined ? (sync.high ? 'deep' : 'quick') : prevDepth
+    void store.setTurnIntent(sid, { depthMode: fallbackDepth }).catch(() => {})
+    showCabinetToast(tr('原生档位当前不可切换，本轮已保留当前显示。', 'Native effort cannot change right now; kept current setting.', lang), { tone: 'warning', holdMs: 4200 })
   }, (err: unknown) => { showCabinetToast(fmtErr(err, lang), { tone: 'warning', holdMs: 4200 }) })
 }
 export function createComposerControls(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> | null {
   return function CabinetComposerControls({ sessionId }) {
-    const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store), [busy, setBusy] = useState(false), [menuOpen, setMenuOpen] = useState(false), activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot()
+    const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store), [busy, setBusy] = useState(false), [menuOpen, setMenuOpen] = useState(false), [, bumpModel] = useState(0), activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot()
     useEffect(() => { store.probeUnknownSession(activeSid) }, [activeSid, state.ready])
+    useEffect(() => {
+      if (activeSid === undefined || modelDirectories === undefined) return undefined
+      try { return modelDirectories.directoryFor(activeSid).store.subscribe?.(() => bumpModel(n => n + 1)) } catch { return undefined }
+    }, [activeSid])
     if (activeSid === undefined) return null
     const primary = findPrimarySeat(state)
     if (primary === undefined || !isPrimarySurfaceSession(state, activeSid)) return null
-    const intent = state.turnIntentBySession?.[activeSid] ?? { depthMode: 'quick' as const }, isDeep = intent.depthMode === 'deep'
+    const nativeModel = readNativeModelState(activeSid), intent = state.turnIntentBySession?.[activeSid] ?? { depthMode: 'quick' as const }
+    const isDeep = nativeModel.high ?? (intent.depthMode === 'deep'), canToggleDepth = nativeModel.multiEffort
     const consultable = primary.canDispatch ? state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary.id && primary.canConsult.includes(s.id)) : []
     const activeSeat = consultable.find(s => s.id === intent.delegateSeatId)
     const update = (patch: { readonly depthMode?: 'quick' | 'deep'; readonly delegateSeatId?: string | null }): void => {
       if (busy) return; setBusy(true); void applyTurnIntentWithSync(store, activeSid, patch, lang).finally(() => setBusy(false))
     }
     const menuItems = [{ id: '__auto__', label: tr('幕僚：自动路由', 'Team: Auto', lang) }, ...consultable.map(s => ({ id: s.id, label: `${s.displayName} [${tierCode(s.preset, lang)}]` }))]
+    const noDepthTitle = !canToggleDepth ? tr('当前模型不支持调节思考深度', 'Current model has only one reasoning effort', lang) : undefined
 
     return ce('div', { className: 'dsha-input-bar', 'data-testid': 'dsha-composer-controls' },
       ce('div', { className: 'dsha-seg-toggle', role: 'group', 'aria-label': tr('思考深度', 'Thinking depth', lang), 'data-testid': 'dsha-input-depth-toggle', 'data-depth': isDeep ? 'deep' : 'quick' },
-        ce('button', { type: 'button', className: `dsha-seg-opt${!isDeep ? ' on' : ''}`, disabled: busy, 'aria-pressed': !isDeep, 'data-testid': 'dsha-input-depth-quick', title: tr('日常轻聊快答（low effort）', 'Quick reply (low effort)', lang), onClick: () => { if (isDeep) update({ depthMode: 'quick' }) } }, tr('快答', 'Quick', lang)),
-        ce('button', { type: 'button', className: `dsha-seg-opt${isDeep ? ' on' : ''}`, disabled: busy, 'aria-pressed': isDeep, 'data-testid': 'dsha-input-depth-deep', title: tr('系统拆解与高思考（high effort）', 'Deep structured thinking (high effort)', lang), onClick: () => { if (!isDeep) update({ depthMode: 'deep' }) } }, NIcon('Think', 12), tr('深想', 'Deep', lang))),
+        ce('button', { type: 'button', className: `dsha-seg-opt${!isDeep ? ' on' : ''}`, disabled: busy || !canToggleDepth, 'aria-pressed': !isDeep, 'data-testid': 'dsha-input-depth-quick', title: noDepthTitle ?? tr('日常轻聊快答（low effort）', 'Quick reply (low effort)', lang), onClick: () => { if (isDeep) update({ depthMode: 'quick' }) } }, tr('快答', 'Quick', lang)),
+        ce('button', { type: 'button', className: `dsha-seg-opt${isDeep ? ' on' : ''}`, disabled: busy || !canToggleDepth, 'aria-pressed': isDeep, 'data-testid': 'dsha-input-depth-deep', title: noDepthTitle ?? tr('系统拆解与高思考（high effort）', 'Deep structured thinking (high effort)', lang), onClick: () => { if (!isDeep) update({ depthMode: 'deep' }) } }, NIcon('Think', 12), tr('深想', 'Deep', lang))),
       consultable.length > 0
         ? NMenu({
             open: menuOpen, side: 'top', align: 'start', portal: true, selectedId: activeSeat?.id ?? '__auto__', items: menuItems,
@@ -113,7 +134,7 @@ export function registerCabinetCommands(ctx: ClientContext, store: CabinetClient
         ui: {
           kind: 'popupSelect', searchMode: 'fuzzy-label',
           searchLabels: () => { const lang = currentProductLang(); return { placeholder: tr('搜索并立即试跑常规流程…', 'Search routines to run…', lang), empty: tr('暂无常规流程', 'No routines', lang), noResults: tr('无匹配流程', 'No match', lang) } },
-          options: async () => { const lang = currentProductLang(); return (store.getSnapshot().routines ?? []).map(r => ({ id: r.id, label: r.title, badge: r.enabled ? tr('已开启', 'ON', lang) : tr('已暂停', 'OFF', lang), detail: r.triggerLabel })) },
+          options: async () => { const lang = currentProductLang(); return (store.getSnapshot().routines ?? []).map(r => ({ id: r.id, label: r.title, badge: r.enabled ? tr('已开启', 'ON', lang) : tr('已暂停', 'OFF', lang), detail: fmtRoutineTrigger(r, lang) })) },
           onSelect: async opt => { const lang = currentProductLang(); try { const res = await store.runRoutine(opt.id); if (res.skipped === true) { showCabinetToast(res.notice ?? tr('当前没有可处理的新文件。', 'No new inbox files to process.', lang), { tone: 'warning' }); return } showCabinetToast(tr(`已触发「${res.routine.title}」`, `Triggered "${res.routine.title}"`, lang), { tone: 'success' }); if (res.sessionId !== undefined) ctx.uiWorkspace?.openSession(res.sessionId); ctx.layout?.selectPanel(null) } catch (e) { showCabinetToast(fmtErr(e, lang), { tone: 'warning' }) } },
         },
       }))
