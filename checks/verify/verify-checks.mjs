@@ -11,6 +11,7 @@ export {
   protocolConstantSyncProblems,
   clientAntiPatternProblems,
   privateMockRegressionProblems,
+  hostFsGatewayProblems,
 } from '../gates/architecture-boundary.mjs'
 export {
   pinProblems,

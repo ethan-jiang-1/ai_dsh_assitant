@@ -79,7 +79,8 @@ export function documentPrintsNumber(text: string, value: number): boolean {
   // behave identically, and mask accounting parenthesis negatives `(500)` / `（500）` for >= 0 checks.
   let normText = text.replace(/[\u2212\u2013]/gu, '-')
   if (value >= 0) {
-    normText = normText.replace(/[（(]\s*([$¥€£]?\s*\d[\d,]*(?:\.\d+)?(?:\s*[万亿兆千百十])?)\s*[)）]/gu, '[-$1]')
+    // Keep currency symbol BEFORE the injected `-` so `(?<![\d.,-])` sees `-` directly before digits even for `(¥1,200)` / `($500)`.
+    normText = normText.replace(/[（(]\s*([$¥€£]?\s*)(\d[\d,]*(?:\.\d+)?(?:\s*[万亿兆千百十])?)\s*[)）]/gu, '[$1-$2]')
   }
   // For non-negative values, refuse a preceding `-` so `+500` never matches `-500` and `12` never
   // matches `2026-12-03` (BUG-189). Negative variants already start with `-`.

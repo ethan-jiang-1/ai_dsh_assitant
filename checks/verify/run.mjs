@@ -39,6 +39,7 @@ import {
   protocolConstantSyncProblems,
   clientAntiPatternProblems,
   privateMockRegressionProblems,
+  hostFsGatewayProblems,
   pinProblems,
   tagVersionProblems,
   dependencyPoseProblems,
@@ -127,6 +128,9 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
   }),
   ...privateMockRegressionProblems({
     testSources: readFileObjs(walk(join(repoRoot, 'tests'), ['.ts', '.tsx', '.mts'])),
+  }),
+  ...hostFsGatewayProblems({
+    hostSources: readFileObjs(walk(join(packageDir, 'src', 'host'), ['.ts'])),
   }),
 ])
 

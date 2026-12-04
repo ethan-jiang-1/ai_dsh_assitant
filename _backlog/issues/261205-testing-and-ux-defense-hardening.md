@@ -181,7 +181,7 @@ opened: 2026-12-05
 | 切片 | 范围 | 状态 | 证据 |
 |---|---|---|---|
 | Slice 1 · 拆解 `roster-bridge.ts` + Step-K 失败/并发矩阵 | `roster-bridge.ts` → 4 个单责协调器（`routine` / `seat-lifecycle` / `matter` / `dispatch`）+ `coordinator-failure-matrix.spec.ts` | 已完成 | `roster-bridge.ts` 3649→647 LOC；`pnpm typecheck && pnpm build` + 9 host spec 文件 50/50（含 `coordinator-failure-matrix` 5/5、`scenario-transcript`、`hmr-safety`）+ `pnpm verify:fast` 16/16 |
-| Slice 2 · 结构性安全防呆与主机核验收据 | `host-fs-gateway.ts` + 核验绿标隔离 + Gate 2 防绕过守卫/负测 + `cabinet-core` 畸形语料 | 待推进 | — |
+| Slice 2 · 结构性安全防呆与主机核验收据 | `host-fs-gateway.ts` + 核验绿标隔离 + Gate 2 防绕过守卫/负测 + `cabinet-core` 畸形语料 | 已完成 | `pnpm typecheck && pnpm build` + `pnpm test:checks` 11 files 84/84（含 `hostFsGatewayProblems` 负测与 `probe:gates`）+ 9 spec files 75/75（含 `host-fs-gateway`、`executive-corpus-invariants` 顺带抓修 `（¥1,200）` 会计括号负数漏判）+ `pnpm verify:fast` 16/16 |
 | Slice 3 · 展开 `theme.ts` CSS + 重校准 Gate 7b | `theme-styles.ts` 可读样式 + Gate 7b 逻辑行/CSS 卫生拆分 + `dshaSurface` 单一所有权 | 待推进 | — |
 | Slice 4 · 真组合契约与 Skill/表单真 Schema 对账 | `cordis.patch.yml`→`client/index.ts` 契约 + 客户端测试保真化 + `skill-and-form-schema-parity.spec.ts` | 待推进 | — |
 | Slice 5 · V5 `cdp:journeys`（J1–J8）+ 4 视口几何不变量 | `webui-frozen-journeys.mjs`（J6–J8）+ `geometry-invariants.mjs` + `webui-ux-walk.mjs` 4 视口矩阵 | 待推进 | — |

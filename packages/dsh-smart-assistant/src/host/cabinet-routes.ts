@@ -63,6 +63,7 @@ import {
   type SeatSpec,
   type VerificationTrust,
 } from 'cabinet-core'
+import { isSafeRegularFileInDir, readMatchingHostVerificationReceipt } from './host-fs-gateway.ts'
 import { CabinetDomainError, type CabinetRosterService } from './roster-bridge.ts'
 import { cabinetLogger } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
@@ -122,6 +123,7 @@ function countFactBullets(markdown: string): number {
 }
 
 function listDeliverableBundles(
+  dataDir: string,
   deskDir: string,
   seats: readonly SeatSpec[],
   ctx?: Context,
@@ -144,7 +146,7 @@ function listDeliverableBundles(
       const full = join(root, entry.name)
       const st = statSync(full)
       const heading = /^#\s+(.+)$/mu.exec(bundle.primaryContent)?.[1]?.trim()
-      const verify = parseDeliverableVerification(deskDir, dirRel, bundle.files, bundle.primaryContent || bundle.readmeContent || '')
+      const verify = parseDeliverableVerification(dataDir, deskDir, dirRel, bundle.files, bundle.primaryContent || bundle.readmeContent || '')
       const matchedById = verify?.authorSeatId ? seats.find(s => s.id === verify.authorSeatId) : undefined
       const matchedByLabel = verify?.authorLabel ? seats.find(s => s.displayName === verify.authorLabel) : undefined
       const authorSeatId = matchedById?.id ?? matchedByLabel?.id ?? verify?.authorSeatId
@@ -291,7 +293,7 @@ async function handleGetState(ctx: Context, host: CabinetHostService, roster: Ca
   const loadedConflicts = loadConflicts(host.dataDir)
   const conflicts = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
   const auditTail = readIfcAuditEntries(host.dataDir, 40)
-  const deliverables = listDeliverableBundles(host.deskDir, manifest.seats, ctx)
+  const deliverables = listDeliverableBundles(host.dataDir, host.deskDir, manifest.seats, ctx)
   roster.scanInboxNow()
   // BUG-125: reads re-validate active matters against what the deliverables actually declare, so an
   // upgraded home stops showing「✓ 已交付」over a README that still says draft / for review.
@@ -873,6 +875,7 @@ interface DeliverableVerifyRow {
 }
 
 function parseDeliverableVerification(
+  dataDir: string,
   deskDir: string,
   dir: string,
   files: readonly string[],
@@ -887,7 +890,26 @@ function parseDeliverableVerification(
   readonly trustReason?: string
 } | undefined {
   const verifyFile = files.find(f => /^verif(?:y|ication)\.json$/iu.test(f))
-  if (verifyFile === undefined) return undefined
+  const hostReceipt = readMatchingHostVerificationReceipt(dataDir, dir, documentText)
+  if (verifyFile === undefined) {
+    if (hostReceipt !== undefined) {
+      return {
+        header: hostReceipt.header,
+        rows: hostReceipt.rows,
+        authorSeatId: hostReceipt.seatId,
+        trust: 'host-recomputed',
+      }
+    }
+    return undefined
+  }
+  const bundleDir = resolveCanonicalSync(join(deskDir, dir), '/')
+  if (!isSafeRegularFileInDir(bundleDir, verifyFile)) {
+    return {
+      rows: [],
+      trust: 'seat-declared',
+      trustReason: `${verifyFile} 为软链或非普通文件，拒绝机械核验（已降级为席位自报）`,
+    }
+  }
   const raw = readDeliverableFile(deskDir, dir, verifyFile)
   if (!raw.ok) return undefined
   let parsed: unknown
@@ -984,15 +1006,9 @@ function parseDeliverableVerification(
   }
   // BUG-135: a `verification.json` is a CLAIM. Recompute its arithmetic here, inside the bundle
   // directory, instead of trusting the seat's self-reported ticks.
-  const bundleDir = resolveCanonicalSync(join(deskDir, dir), '/')
   const arithmetic = figures.length > 0 || totals.length > 0
     ? checkArithmetic(figures, totals, {
-        scriptExists: (scriptPath) => {
-          if (typeof scriptPath !== 'string' || isAbsolute(scriptPath)) return false
-          const resolved = resolveCanonicalSync(scriptPath, bundleDir)
-          if (!isInsideDir(resolved, bundleDir)) return false
-          try { return statSync(resolved).isFile() } catch { return false }
-        },
+        scriptExists: scriptPath => isSafeRegularFileInDir(bundleDir, scriptPath),
       })
     : undefined
   const totalDeclaredArithmetic = figures.length + totals.length
@@ -1045,7 +1061,7 @@ function handleDeliverable(host: CabinetHostService, request: Request): Response
   if (!bundle.ok) return jsonRes(bundle, 404)
   const scriptFile = bundle.files.find(f => /\.(?:mjs|js|ts|py|sh)$/iu.test(f))
   const scriptView = scriptFile === undefined ? undefined : readDeliverableFile(host.deskDir, dir, scriptFile)
-  const verification = parseDeliverableVerification(host.deskDir, dir, bundle.files, bundle.primaryContent || bundle.readmeContent || '')
+  const verification = parseDeliverableVerification(host.dataDir, host.deskDir, dir, bundle.files, bundle.primaryContent || bundle.readmeContent || '')
   return jsonRes({
     ok: true,
     bundle,

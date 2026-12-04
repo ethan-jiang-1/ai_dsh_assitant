@@ -16,6 +16,7 @@ import {
   protocolConstantSyncProblems,
   clientAntiPatternProblems,
   privateMockRegressionProblems,
+  hostFsGatewayProblems,
   pinProblems,
   tagVersionProblems,
   dependencyPoseProblems,
@@ -210,6 +211,28 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     expect(problems.some(p => p.includes('cabinet-external') && p.includes('dsh-tool-bash'))).toBe(true)
     expect(problems.some(p => p.includes('cabinet-sealed') && p.includes('dsh-tool-web'))).toBe(true)
     expect(problems.some(p => p.includes('agentPreset'))).toBe(true)
+  })
+
+  it('gate 2 hostFsGatewayProblems blocks raw readFileSync/lstatSync in verify-tool.ts and raw writeFileSync/appendFileSync outside gateway/observability', () => {
+    const clean = hostFsGatewayProblems({
+      hostSources: [
+        { path: 'packages/dsh-smart-assistant/src/host/verify-tool.ts', text: "import { resolveAndReadFencedDeliverableTarget } from './host-fs-gateway.ts'\n" },
+        { path: 'packages/dsh-smart-assistant/src/host/host-fs-gateway.ts', text: "writeFileSync(p, 'ok')\nappendFileSync(p, 'ok')\n" },
+        { path: 'packages/dsh-smart-assistant/src/host/observability.ts', text: "appendFileSync(logPath, line)\n" },
+      ],
+    })
+    expect(clean).toEqual([])
+
+    const bad = hostFsGatewayProblems({
+      hostSources: [
+        { path: 'packages/dsh-smart-assistant/src/host/verify-tool.ts', text: "import { readFileSync, lstatSync } from 'node:fs'\nconst x = readFileSync(p, 'utf8')\n" },
+        { path: 'packages/dsh-smart-assistant/src/host/brain-hooks.ts', text: "appendFileSync(draftPath, line, 'utf8')\n" },
+        { path: 'packages/dsh-smart-assistant/src/host/cabinet-routes.ts', text: "writeFileSync(userMd, content, 'utf8')\n" },
+      ],
+    })
+    expect(bad.some(p => p.includes('verify-tool.ts') && p.includes('host-fs-gateway'))).toBe(true)
+    expect(bad.some(p => p.includes('brain-hooks.ts') && p.includes('writeFileSync/appendFileSync'))).toBe(true)
+    expect(bad.some(p => p.includes('cabinet-routes.ts') && p.includes('writeFileSync/appendFileSync'))).toBe(true)
   })
 })
 

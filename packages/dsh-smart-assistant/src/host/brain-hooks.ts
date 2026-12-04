@@ -16,7 +16,7 @@
  *
  * @module dsh-smart-assistant/host/brain-hooks
  */
-import { existsSync, mkdirSync, readFileSync, appendFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -49,6 +49,7 @@ import {
   type MemoryProposalTarget,
   type SeatSpec,
 } from 'cabinet-core'
+import { appendQuarantineDrafts } from './host-fs-gateway.ts'
 import { cabinetLogger, recordCabinetTrace } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 
@@ -565,12 +566,10 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
         saveConflicts(host.dataDir, queue)
       }
       if (applied.pendingDrafts.length > 0) {
-        const draftPath = join(host.dataDir, 'advisors', seat.id, 'pending-drafts.md')
-        mkdirSync(dirname(draftPath), { recursive: true })
         const lines = applied.pendingDrafts.map(d =>
           `- [${new Date().toISOString()}] (${d.op}, importance<=${d.importance}, untrusted-quarantine) ${d.text}`,
         )
-        appendFileSync(draftPath, `${lines.join('\n')}\n`, 'utf8')
+        appendQuarantineDrafts(host.dataDir, seat.id, lines)
 
         // Surface safe user-originated untrusted append/rewrite candidates for shared brain files
         // (`USER.md` / `shared/MEMORY.md`) as 1-click pending proposals instead of burying them.

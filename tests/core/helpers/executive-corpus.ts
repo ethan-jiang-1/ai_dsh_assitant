@@ -67,3 +67,33 @@ export const FINANCIAL_NUMBER_CASES: ReadonlyArray<{
   { label: '三位小数千分位', value: 1234.567, printedText: '精确单耗 1,234.567 元', expression: '1234.567' },
   { label: '零值两位尾零', value: 0, printedText: '余额 0.00 元', expression: '100 - 100' },
 ]
+
+/**
+ * Adversarial fail-closed number cases (BUG-370): none of these printed strings may satisfy a
+ * positive declaration of `value` (Unicode minus, en-dash, accounting parentheses, compound Chinese
+ * quantifiers, SI suffixes, or scientific notation).
+ */
+export const HOSTILE_NUMBER_MISMATCH_CASES: ReadonlyArray<{
+  readonly label: string
+  readonly value: number
+  readonly hostileText: string
+}> = [
+  { label: 'Unicode 负号', value: 500, hostileText: '净亏损 −500 元' },
+  { label: 'En-dash 负号', value: 500, hostileText: '同比调整 –500 元' },
+  { label: '英文会计括号负数', value: 1200, hostileText: '现金流净额 (1,200) 元' },
+  { label: '中文会计括号负数', value: 1200, hostileText: '现金流净额 （¥1,200）' },
+  { label: '复合量词 5万3千', value: 50_000, hostileText: '预算 5万3千 元' },
+  { label: '复合量词 1亿2千', value: 100_000_000, hostileText: '营收 1亿2千万' },
+  { label: 'SI 缩写 50K', value: 50, hostileText: '成本 50K USD' },
+  { label: '科学计数法 12.5e3', value: 12.5, hostileText: '规模 12.5e3 份' },
+]
+
+/** Adversarial XLSX XML with sparse columns (A1 + D1) and self-closing empty shared-string `<si/>` (BUG-368). */
+export const SPARSE_XLSX_SHARED_STRINGS_XML =
+  '<?xml version="1.0" encoding="UTF-8"?><sst><si><t>项目</t></si><si/><si><t>合计</t></si></sst>'
+
+export const SPARSE_XLSX_SHEET_XML =
+  '<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>'
+  + '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"/><c r="D1" t="s"><v>2</v></c></row>'
+  + '<row r="2"><c r="A2" t="inlineStr"><is><t>研发</t></is></c><c r="D2"><v>8800</v></c></row>'
+  + '</sheetData></worksheet>'

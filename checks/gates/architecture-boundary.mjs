@@ -307,5 +307,33 @@ export function privateMockRegressionProblems({ testSources }) {
   }
   return problems
 }
+
+/**
+ * Gate 2 (host single-capability FS & memory-write gateway guard, Slice 2):
+ * - `src/host/verify-tool.ts` must route deliverable file reads and symlink checks through
+ *   `host-fs-gateway.ts` (forbids direct `readFileSync`/`lstatSync`/`writeFileSync`/`appendFileSync`).
+ * - No file under `src/host/` other than `host-fs-gateway.ts` and `observability.ts` may call raw
+ *   `writeFileSync` / `appendFileSync` (prevents bypassing `withBrainWriteLock` + `normalizeMemoryBullet`
+ *   / `atomicWriteFile`).
+ * @param {{ hostSources: Array<{ path: string, text: string }> }} input
+ * @returns {string[]}
+ */
+export function hostFsGatewayProblems({ hostSources }) {
+  const problems = []
+  for (const file of hostSources) {
+    const code = stripCodeComments(file.text)
+    const norm = file.path.replaceAll('\\', '/')
+    if (norm.endsWith('/host/verify-tool.ts')) {
+      if (/\b(?:readFileSync|lstatSync|writeFileSync|appendFileSync)\b/.test(code)) {
+        problems.push(`${file.path}: must route fenced file/symlink checks through host-fs-gateway.ts instead of raw readFileSync/lstatSync/writeFileSync/appendFileSync`)
+      }
+    }
+    const allowedRawWriters = norm.endsWith('/host/host-fs-gateway.ts') || norm.endsWith('/host/observability.ts')
+    if (!allowedRawWriters && /\b(?:writeFileSync|appendFileSync)\b/.test(code)) {
+      problems.push(`${file.path}: forbids raw writeFileSync/appendFileSync outside host-fs-gateway.ts / observability.ts — route durable writes through cabinet-core or host-fs-gateway.ts`)
+    }
+  }
+  return problems
+}
 // 库模块：单独执行时必须响亮失败，绝不静默 exit 0（BUG-118）。
 guardDirectExecution(import.meta.url)

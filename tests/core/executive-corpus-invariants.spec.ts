@@ -27,7 +27,14 @@ import {
   renderCommitmentsMarkdown,
   runOfflineCalc,
 } from '../../packages/cabinet-core/src/index.ts'
-import { EXECUTIVE_MEMO_CORPUS, FINANCIAL_NUMBER_CASES, RFC4180_MULTILINE_CSV } from './helpers/executive-corpus.ts'
+import {
+  EXECUTIVE_MEMO_CORPUS,
+  FINANCIAL_NUMBER_CASES,
+  HOSTILE_NUMBER_MISMATCH_CASES,
+  RFC4180_MULTILINE_CSV,
+  SPARSE_XLSX_SHARED_STRINGS_XML,
+  SPARSE_XLSX_SHEET_XML,
+} from './helpers/executive-corpus.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const TMP_ROOT = join(REPO_ROOT, 'runtime', 'tmp', 'vitest')
@@ -222,5 +229,66 @@ describe('Executive bilingual & adversarial corpus invariants (cabinet-core)', (
     expect(topics).toHaveLength(1)
     const lastUnit = topics[0]!.summary.charCodeAt(topics[0]!.summary.length - 1)
     expect(lastUnit >= 0xd800 && lastUnit <= 0xdbff).toBe(false)
+  })
+
+  it('fails closed on hostile negative/compound/SI numbers and preserves sparse XLSX column alignment (BUG-368/370)', () => {
+    for (const c of HOSTILE_NUMBER_MISMATCH_CASES) {
+      const check = crossCheckDeclaredNumbers(c.hostileText, [{ label: c.label, value: c.value, kind: 'figure' }])
+      expect(check.mismatches, `hostile case "${c.label}" must fail closed`).toHaveLength(1)
+    }
+
+    // Build a two-entry XLSX zip with sharedStrings (<si/>) and sparse columns (A1 + D1)
+    const dir = makeTmp('xlsx-sparse-')
+    const buildMultiZip = (entries: ReadonlyArray<{ name: string; data: Buffer }>): Buffer => {
+      const locals: Buffer[] = []
+      const cds: Buffer[] = []
+      let offset = 0
+      for (const e of entries) {
+        const nameBuf = Buffer.from(e.name, 'utf8')
+        const comp = deflateRawSync(e.data)
+        const local = Buffer.alloc(30 + nameBuf.length)
+        local.writeUInt32LE(0x04034b50, 0)
+        local.writeUInt16LE(20, 4)
+        local.writeUInt16LE(8, 8)
+        local.writeUInt32LE(comp.length, 18)
+        local.writeUInt32LE(e.data.length, 22)
+        local.writeUInt16LE(nameBuf.length, 26)
+        nameBuf.copy(local, 30)
+        locals.push(local, comp)
+
+        const cd = Buffer.alloc(46 + nameBuf.length)
+        cd.writeUInt32LE(0x02014b50, 0)
+        cd.writeUInt16LE(20, 4)
+        cd.writeUInt16LE(20, 6)
+        cd.writeUInt16LE(8, 10)
+        cd.writeUInt32LE(comp.length, 20)
+        cd.writeUInt32LE(e.data.length, 24)
+        cd.writeUInt16LE(nameBuf.length, 28)
+        cd.writeUInt32LE(offset, 42)
+        nameBuf.copy(cd, 46)
+        cds.push(cd)
+        offset += local.length + comp.length
+      }
+      const cdBuf = Buffer.concat(cds)
+      const eocd = Buffer.alloc(22)
+      eocd.writeUInt32LE(0x06054b50, 0)
+      eocd.writeUInt16LE(entries.length, 8)
+      eocd.writeUInt16LE(entries.length, 10)
+      eocd.writeUInt32LE(cdBuf.length, 12)
+      eocd.writeUInt32LE(offset, 16)
+      return Buffer.concat([...locals, cdBuf, eocd])
+    }
+    const xlsxPath = join(dir, 'sparse.xlsx')
+    writeFileSync(xlsxPath, buildMultiZip([
+      { name: 'xl/sharedStrings.xml', data: Buffer.from(SPARSE_XLSX_SHARED_STRINGS_XML, 'utf8') },
+      { name: 'xl/worksheets/sheet1.xml', data: Buffer.from(SPARSE_XLSX_SHEET_XML, 'utf8') },
+    ]))
+    const res = extractDocumentText(xlsxPath)
+    expect(res.ok).toBe(true)
+    if (res.ok) {
+      // Self-closing <si/> keeps index 2 ("合计") intact, and empty B/C columns are preserved (not shifted left)
+      expect(res.content).toContain('项目\t\t\t合计')
+      expect(res.content).toContain('研发\t\t\t8800')
+    }
   })
 })

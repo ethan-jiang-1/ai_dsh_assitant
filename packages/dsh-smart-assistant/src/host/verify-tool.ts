@@ -13,8 +13,8 @@
  *
  * @module dsh-smart-assistant/host/verify-tool
  */
-import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { readdirSync } from 'node:fs'
+import { dirname, isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-session-query'
@@ -29,7 +29,6 @@ import {
   checkSequenceContinuity,
   checkSourceFreshness,
   citationsFromRecord,
-  isInsideDir,
   crossCheckDeclaredNumbers,
   extractDocumentText,
   missingMemoSectionMessage,
@@ -41,6 +40,11 @@ import {
   type FigureTotal,
   type SourceFingerprint,
 } from 'cabinet-core'
+import {
+  isSafeRegularFileInDir,
+  recordHostVerificationReceipt,
+  resolveAndReadFencedDeliverableTarget,
+} from './host-fs-gateway.ts'
 import { cabinetLogger, recordCabinetTrace } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 
@@ -177,99 +181,23 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
       },
       isConcurrencySafe: () => true,
       execute: async ({ file_path, workspace, check_memo_structure, figures, totals, source_fingerprints }) => {
-        const canonicalFile = resolveCanonicalSync(file_path, cwd)
-        const baseWorkspace = resolveCanonicalSync(workspace ?? cwd, cwd)
-        const deskCanonical = resolveCanonicalSync(host.deskDir, cwd)
-        const authRoots = seat.authorizedDirs.map(d => resolveCanonicalSync(d.path, cwd))
-        // BUG-373: workspace must stay inside deskDir or explicit seat authorizedDirs (never `<cabinetHome>/shared`).
-        if (!isInsideDir(baseWorkspace, deskCanonical) && !authRoots.some(r => isInsideDir(baseWorkspace, r))) {
+        const fenced = resolveAndReadFencedDeliverableTarget({
+          filePath: file_path,
+          cwd,
+          ...(workspace !== undefined ? { workspace } : {}),
+          deskDir: host.deskDir,
+          authorizedDirs: seat.authorizedDirs,
+        })
+        if (!fenced.ok) {
           return {
             ok: false,
-            filePath: canonicalFile,
-            summary: 'Workspace outside allowed desk/authorized roots',
-            issues: [`Refusing verify_deliverable workspace outside desk/authorized dirs: ${baseWorkspace}`],
+            filePath: fenced.filePath,
+            summary: fenced.summary,
+            issues: [fenced.issue],
             warnings: [],
           }
         }
-        // BUG-369: resolve relative `file_path` against session `cwd` (never host `process.cwd()`), and
-        // check both the target and any intermediate directory segments under workspace roots for symlinks.
-        const lexicalInput = isAbsolute(file_path) ? resolve(file_path) : resolve(cwd, file_path)
-        const lexicalRoots = [resolve(cwd), resolve(host.deskDir), ...(workspace !== undefined ? [resolve(cwd, workspace)] : []), ...seat.authorizedDirs.map(d => resolve(cwd, d.path))]
-        const findSymlinkSegment = (lexicalPath: string): string | undefined => {
-          if (lstatSync(lexicalPath, { throwIfNoEntry: false })?.isSymbolicLink() === true) return lexicalPath
-          for (const root of lexicalRoots) {
-            if (lexicalPath !== root && !lexicalPath.startsWith(`${root}${sep}`)) continue
-            let cur = root
-            for (const seg of relative(root, lexicalPath).split(sep)) {
-              if (seg === '' || seg === '.') continue
-              cur = join(cur, seg)
-              if (lstatSync(cur, { throwIfNoEntry: false })?.isSymbolicLink() === true) return cur
-            }
-          }
-          return undefined
-        }
-        const inputSymlink = findSymlinkSegment(lexicalInput)
-        if (inputSymlink !== undefined) {
-          return {
-            ok: false,
-            filePath: canonicalFile,
-            summary: 'Symlinked deliverable target refused',
-            issues: [`Refusing symlinked deliverable file: ${inputSymlink}`],
-            warnings: [],
-          }
-        }
-        const requestedDir = lstatSync(lexicalInput, { throwIfNoEntry: false })?.isDirectory() === true
-        const lexicalTarget = requestedDir ? join(lexicalInput, 'README.md') : lexicalInput
-        const targetSymlink = findSymlinkSegment(lexicalTarget)
-        if (targetSymlink !== undefined) {
-          return {
-            ok: false,
-            filePath: canonicalFile,
-            summary: 'Symlinked deliverable target refused',
-            issues: [`Refusing symlinked deliverable file: ${targetSymlink}`],
-            warnings: [],
-          }
-        }
-        const targetFile = requestedDir ? join(canonicalFile, 'README.md') : canonicalFile
-        const resolvedTarget = resolveCanonicalSync(targetFile, cwd)
-        const allowedVerifyRoot = isInsideDir(resolvedTarget, baseWorkspace)
-          || isInsideDir(resolvedTarget, deskCanonical)
-          || authRoots.some(r => isInsideDir(resolvedTarget, r))
-        if (!allowedVerifyRoot) {
-          return {
-            ok: false,
-            filePath: resolvedTarget,
-            summary: 'Deliverable target outside workspace fence',
-            issues: [`Refusing deliverable target outside workspace/desk: ${targetFile}`],
-            warnings: [],
-          }
-        }
-        if (!existsSync(resolvedTarget)) {
-          return {
-            ok: false,
-            filePath: resolvedTarget,
-            summary: 'Deliverable file not found',
-            issues: [`Missing file: ${resolvedTarget}`],
-            warnings: [],
-          }
-        }
-        let targetIsFile = false
-        try {
-          const st = lstatSync(resolvedTarget)
-          targetIsFile = !st.isSymbolicLink() && st.isFile()
-        } catch {
-          targetIsFile = false
-        }
-        if (!targetIsFile) {
-          return {
-            ok: false,
-            filePath: resolvedTarget,
-            summary: 'Target directory has no README.md',
-            issues: [`Directory "${resolvedTarget}" has no README.md; create README.md or pass a specific .md file path.`],
-            warnings: [],
-          }
-        }
-        const markdown = readFileSync(resolvedTarget, 'utf8')
+        const { targetFile, resolvedTarget, baseWorkspace, markdown } = fenced
         const issues: string[] = []
         const warnings: string[] = []
         let checkedFigures = 0
@@ -301,19 +229,8 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         if (figList.length > 0 || totList.length > 0) {
           const canonicalFileDir = resolveCanonicalSync(fileDir, '/')
           const arith = checkArithmetic(figList, totList, {
-            // BUG-115/134/139: the named file must be a real file INSIDE the deliverable directory —
-            // an absolute path, a `..` escape or a bare directory name is not a shipped script.
-            scriptExists: (scriptPath) => {
-              if (isAbsolute(scriptPath)) return false
-              const resolved = resolveCanonicalSync(scriptPath, canonicalFileDir)
-              if (!isInsideDir(resolved, canonicalFileDir)) return false
-              try {
-                const st = lstatSync(resolved)
-                return !st.isSymbolicLink() && st.isFile()
-              } catch {
-                return false
-              }
-            },
+            // BUG-115/134/139: delegate to single host-fs-gateway regular-file check inside bundle dir.
+            scriptExists: scriptPath => isSafeRegularFileInDir(canonicalFileDir, scriptPath),
           })
           if (arith.kind !== 'ok') {
             issues.push(`arithmetic gate failed: ${arith.kind === 'corrupt' ? arith.reason : arith.kind}`)
@@ -426,6 +343,18 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         }, { logger: log })
         if (issues.length > 0) {
           log.warn(`verify_deliverable failed seat=${seat.id} issues=${issues.length}: ${issues[0] ?? ''}`)
+        } else if (checkedFigures > 0 && recomputedFigures === checkedFigures + totList.length) {
+          // Persist host-owned receipt outside <deskDir> keyed by content SHA-256 (Slice 2 structural defense).
+          const verifiedRows = [
+            ...totList.map(t => ({ label: t.label, value: t.value.toLocaleString('en-US'), ok: true as const })),
+            ...figList.map(f => ({ label: f.label, value: f.value.toLocaleString('en-US'), ok: true as const })),
+          ]
+          recordHostVerificationReceipt(host.dataDir, host.deskDir, resolvedTarget, {
+            documentText: markdown,
+            seatId: seat.id,
+            rows: verifiedRows,
+            header: `${String(verifiedRows.length)}/${String(verifiedRows.length)} 算术核验通过`,
+          })
         }
         return { ok: issues.length === 0, filePath: targetFile, summary, issues, warnings }
       },
