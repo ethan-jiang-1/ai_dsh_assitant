@@ -211,13 +211,22 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
 })
 
 describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
-  it('wiring catches any exported gate core not invoked by checks/verify/run.mjs', () => {
+  it('wiring catches any exported gate core not invoked by checks/verify/run.mjs (including multi-line imports and comments)', () => {
     const problems = gateWiringProblems({
-      exportedCores: { usedGate: () => [], unusedGate: () => [] },
-      verifySource: "import { usedGate, unusedGate } from './verify-checks.mjs'\ncheck('x', () => usedGate())\n",
+      exportedCores: { usedGate: () => [], unusedGate: () => [], commentedOnly: () => [] },
+      verifySource: [
+        'import {',
+        '  usedGate,',
+        '  unusedGate,',
+        '  commentedOnly,',
+        "} from './verify-checks.mjs'",
+        '// commentedOnly()',
+        "check('x', () => usedGate())",
+      ].join('\n'),
     })
-    expect(problems).toHaveLength(1)
-    expect(problems[0]).toContain('unusedGate')
+    expect(problems).toHaveLength(2)
+    expect(problems.some(p => p.includes('unusedGate'))).toBe(true)
+    expect(problems.some(p => p.includes('commentedOnly'))).toBe(true)
   })
 
   it('gate 5a rejects any modification or untracked file inside read-only vendor/dsh and missing checkout', () => {
@@ -834,5 +843,179 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     expect(closeProblems.some(p => p.includes('261204-inline.md') && p.includes('unfinished slice status "待推进"'))).toBe(true)
     expect(closeProblems.some(p => p.includes('261204-stale.md') && p.includes('must be archived out of _backlog/issues/'))).toBe(true)
     expect(closeProblems.some(p => p.includes('261204-prose.md'))).toBe(false)
+  })
+
+  it('hardens CommonMark parsing, 4-column slice ledgers, CRLF notes, bug cards, path normalization, HTML comments, and URL boundaries', () => {
+    const root = mkdtempSync(join(tmpdir(), 'hardened-gates-'))
+    dirs.push(root)
+
+    // H1 + H6 + M6: 4-column slice ledger (status not last column), CRLF, escaped pipe, quoted/叫停 status, and bugCardProblems
+    const bl = join(root, '_backlog')
+    mkdirSync(join(bl, 'issues'), { recursive: true })
+    mkdirSync(join(bl, 'bugs'), { recursive: true })
+    mkdirSync(join(bl, 'research', 'topic-a'), { recursive: true })
+    writeFileSync(join(bl, 'research', 'README.md'), '- [topic-a](topic-a/README.md)\n- [ghost-r](ghost-r/README.md)\n', 'utf8')
+    writeFileSync(join(bl, 'issues', 'README.md'), '- [four](261204-four.md)\n- [halted](261204-halted.md)\n', 'utf8')
+    writeFileSync(
+      join(bl, 'issues', '261204-four.md'),
+      '---\r\nstatus: "已结"\r\nopened: 2026-12-04\r\n---\r\n# Four col\r\n\r\n```md\r\n## 切片台账\r\n| 切片 | 范围 | 状态 | 证据 |\r\n|---|---|---|---|\r\n| S0 | fence | 已完成 | ok |\r\n```\r\n\r\n## 切片台账  \r\n| 切片 | 范围 | 状态 | 证据 |\r\n|---|---|---|---|\r\n| S1 | a \\| b | 待推进 | some evidence |\r\n',
+      'utf8',
+    )
+    writeFileSync(
+      join(bl, 'issues', '261204-halted.md'),
+      '---\nstatus: 叫停\nopened: 2026-12-04\n---\n# Halted\n',
+      'utf8',
+    )
+    writeFileSync(
+      join(bl, 'bugs', 'README.md'),
+      '已分配到 BUG-10，Next BUG ID = 99\n\n- [BUG-10](BUG-10-bad.md)\n- [BUG-11](BUG-11-done.md)\n',
+      'utf8',
+    )
+    writeFileSync(join(bl, 'bugs', 'BUG-10-bad.md'), '---\nstatus: 排查中\nseverity: P99 # trailing comment\nopened: 2026-12-04\n---\n', 'utf8')
+    writeFileSync(join(bl, 'bugs', 'BUG-11-done.md'), '---\nstatus: 已修\nseverity: P2\nopened: 2026-12-04\n---\n', 'utf8')
+    const blErrs = backlogConsistencyProblems(bl)
+    expect(blErrs.some(p => p.includes('261204-four.md') && p.includes('unfinished slice status "待推进"'))).toBe(true)
+    expect(blErrs.some(p => p.includes('261204-halted.md') && p.includes('must be archived out of _backlog/issues/'))).toBe(true)
+    expect(blErrs.some(p => p.includes('ghost-r/README.md'))).toBe(true)
+    expect(blErrs.some(p => p.includes('BUG-10-bad.md') && p.includes('outside the P0/P1/P2 vocabulary'))).toBe(true)
+    expect(blErrs.some(p => p.includes('BUG-11-done.md') && p.includes('must be archived out of _backlog/bugs/'))).toBe(true)
+    expect(blErrs.some(p => p.includes('Next BUG ID = 99'))).toBe(true)
+
+    // H3 + H4 + M3 + M4 + L1 + L2: CommonMark titles, <angle>, ref-links, nested brackets, fence pairing, external URLs, empty quoted skill desc
+    const docsDir = join(root, 'docs')
+    mkdirSync(docsDir, { recursive: true })
+    writeFileSync(join(docsDir, 'ok.md'), '# ok\n', 'utf8')
+    const trickyDoc = join(docsDir, 'tricky.md')
+    writeFileSync(
+      trickyDoc,
+      [
+        'Inline ` ``` ` fence mention must not swallow the link below.',
+        '[title-back](../_backlog/issues/261204-four.md "title")',
+        '[angle-back](<../_backlog/issues/261204-four.md>)',
+        '[ref-back][r1] and [ADR [v1]](<ok.md> "ok") and [HTTPS](HTTPS://example.com/a)',
+        'Inline code examples `[bad](missing.md)` and ``[bad2](../_backlog/x.md)`` and `checks/verify/run.mjs --fast` and `notes/implemented/…` are ignored.',
+        '````md',
+        '```',
+        '[fenced](../_backlog/issues/x.md)',
+        '```',
+        '````',
+        '~~~md',
+        '[tilde-fenced](../_backlog/issues/x.md)',
+        '~~~',
+        'Second inline ` ``` ` mention.',
+        '',
+        '[r1]: ../_backlog/issues/261204-four.md "ref title"',
+      ].join('\n'),
+      'utf8',
+    )
+    const linkErrs = docsLinksAndPathsProblems({
+      repoRoot: root,
+      markdownFiles: [{ file: trickyDoc, where: 'docs/tricky.md' }],
+      docsFiles: [{ file: trickyDoc, where: 'docs/tricky.md' }],
+    })
+    expect(linkErrs).toEqual([])
+    const backErrs = docsBacklogLinkProblems({
+      repoRoot: root,
+      docsFiles: [{ file: trickyDoc, where: 'docs/tricky.md' }],
+    })
+    expect(backErrs).toHaveLength(3)
+
+    // M4: packageReadme allows external https://.../notes/... URL, blocks ref-link escape into notes/
+    const pkgDir = join(root, 'packages', 'demo')
+    mkdirSync(pkgDir, { recursive: true })
+    const pkgReadme = join(pkgDir, 'README.md')
+    writeFileSync(pkgReadme, 'See [release notes](https://example.com/org/notes/v2.md).\n', 'utf8')
+    expect(docsBacklogLinkProblems({ repoRoot: root, docsFiles: [], packageReadme: { file: pkgReadme, where: 'packages/demo/README.md' } })).toEqual([])
+    writeFileSync(pkgReadme, 'See [why][r].\n\n[r]: ../../notes/README.md\n', 'utf8')
+    const refEscape = docsBacklogLinkProblems({ repoRoot: root, docsFiles: [], packageReadme: { file: pkgReadme, where: 'packages/demo/README.md' } })
+    expect(refEscape.some(p => p.includes('outside package root'))).toBe(true)
+    expect(refEscape.some(p => p.includes('repo-internal notes/'))).toBe(true)
+
+    // L1: empty quoted skill description fails
+    const skillDir = join(root, 'dev-skills', 'empty-desc')
+    mkdirSync(skillDir, { recursive: true })
+    writeFileSync(join(skillDir, 'SKILL.md'), '---\nname: empty-desc\ndescription: ""\n---\nbody\n', 'utf8')
+    expect(skillsHomeProblems({ curatedSkillsDir: join(root, 'none'), devSkillsDir: join(root, 'dev-skills') }).some(p => p.includes('description is required'))).toBe(true)
+
+    // H7 + M1 + M2 + M7 + M8: CRLF notes, nested fence bypass, path traversal, :line suffix, double backticks, HTML comments, URL boundary, .rgignore negation
+    const notesRoot = join(root, 'notes')
+    const validNoteCrlf = VALID_IMPLEMENTED_NOTE.replace(/\n/g, '\r\n')
+    writeFixture(notesRoot, 'implemented/feature/2026-12-04-crlf.md', validNoteCrlf)
+    writeFixture(
+      notesRoot,
+      'implemented/feature/2026-12-04-nested.md',
+      `${VALID_IMPLEMENTED_NOTE.replace('What.', '``see `TODO` `` ok.')}\n~~~md\n\`\`\`\n~~~\n待实施\n`,
+    )
+    const fmtErrs = noteFormatProblems({ notesRoot })
+    expect(fmtErrs.some(p => p.includes('2026-12-04-crlf.md'))).toBe(false)
+    expect(fmtErrs.some(p => p.includes('2026-12-04-nested.md') && p.includes('inline plan-tense marker "待实施"'))).toBe(true)
+
+    // M1: path traversal & :line suffix caught; inline-backticked link ignored
+    writeFixture(
+      notesRoot,
+      'implemented/feature/2026-12-04-body.md',
+      VALID_IMPLEMENTED_NOTE.replace(
+        'What.',
+        'Bad traversal `docs/../_backlog/issues/261204-four.md`, bad line `docs/gone.md:24`, ok inline `[ex](../../../_backlog/issues/x.md)`.',
+      ),
+    )
+    const bodyErrs = noteBodyProblems({ notesRoot, repoRoot: root })
+    expect(bodyErrs.some(p => p.includes('docs/../_backlog/issues/261204-four.md') && p.includes('exploratory backlog'))).toBe(true)
+    expect(bodyErrs.some(p => p.includes('docs/gone.md:24') && p.includes('does not resolve'))).toBe(true)
+    expect(bodyErrs.some(p => p.includes('../../../_backlog/issues/x.md'))).toBe(false)
+
+    // M2 + H3 + L4: HTML comments & double-backticks never satisfy noteOwnerProblems; title/angle/ref links DO satisfy it
+    const ownerDoc = writeFixture(
+      root,
+      'docs/owner.md',
+      '<!-- [c](../notes/implemented/feature/2026-12-04-crlf.md) -->\n``[d](../notes/implemented/feature/2026-12-04-nested.md)``\n[ok](../notes/implemented/feature/2026-12-04-body.md "title")\n',
+    )
+    const ownerErrs = noteOwnerProblems({
+      notesRoot,
+      repoRoot: root,
+      liveDocsFiles: [ownerDoc],
+      packageAgentsFiles: [],
+      processOwnerFiles: [],
+    })
+    expect(ownerErrs.some(p => p.includes('2026-12-04-crlf.md'))).toBe(true)
+    expect(ownerErrs.some(p => p.includes('2026-12-04-nested.md'))).toBe(true)
+    expect(ownerErrs.some(p => p.includes('2026-12-04-body.md'))).toBe(false)
+
+    // M7: liveNotePointerProblems ignores https://.../notes/... and catches dotted dead filename
+    const ptrErrs = liveNotePointerProblems({
+      repoRoot: root,
+      files: [{
+        path: 'checks/eval/suite.yaml',
+        text: '# https://example.com/notes/implemented/v1.md other-notes/implemented/x.md notes/implemented/feature/v0.2-missing.md\n',
+      }],
+    })
+    expect(ptrErrs).toHaveLength(1)
+    expect(ptrErrs[0]).toContain('notes/implemented/feature/v0.2-missing.md')
+
+    // M8: .rgignore negation re-inclusion & HTML-commented entry pointer both fail
+    const rgPath = join(root, '.rgignore')
+    writeFileSync(rgPath, '/notes/archived/\n!/notes/archived/\n/_backlog/_archive/\n', 'utf8')
+    writeFixture(notesRoot, 'proposed/AGENTS.md', '# p\n')
+    writeFixture(notesRoot, 'implemented/AGENTS.md', '# i\n')
+    writeFixture(notesRoot, 'rejected/AGENTS.md', '# r\n')
+    writeFixture(notesRoot, 'archived/AGENTS.md', '# a\n')
+    const commentedEntry = writeFixture(root, 'AGENTS.md', '<!-- notes/rejected/ .rgignore -->\n')
+    const discErrs = adrDiscoveryGuardProblems({
+      notesRoot,
+      rgignorePath: rgPath,
+      entrySpecs: [{ file: commentedEntry, where: 'AGENTS.md', patterns: [/notes\/rejected\/?/], hint: 'need pointer' }],
+    })
+    expect(discErrs.some(p => p.includes('must exclude /notes/archived/'))).toBe(true)
+    expect(discErrs.some(p => p.includes('AGENTS.md: missing ADR discovery pointer'))).toBe(true)
+
+    // H7: CRLF archived note seals cleanly
+    const crlfArchived = VALID_ARCHIVED_NOTE.replace(/\n/g, '\r\n')
+    writeFixture(notesRoot, 'archived/feature/2026-11-30-crlf.md', crlfArchived)
+    writeFixture(
+      notesRoot,
+      'archived/manifest.json',
+      JSON.stringify({ version: 1, files: { 'feature/2026-11-30-crlf.md': noteContentHash(Buffer.from(crlfArchived)) } }),
+    )
+    expect(noteArchiveProblems({ notesRoot })).toEqual([])
   })
 })

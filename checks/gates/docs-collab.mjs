@@ -1,16 +1,22 @@
 /**
  * V2 Group D — Lightweight Docs & Collaboration Gates (Gates 13–16):
- *  13. Current docs relative links & backticked repo paths exist.
- *  14. `docs/` never links back into exploratory `_backlog/`.
- *  15. `_backlog/` active issue cards & research topics match their README indexes.
+ *  13. Current docs & entrypoint relative links and backticked repo paths exist.
+ *  14. `docs/` never links back into `_backlog/`, and shipped package README never escapes package root or leaks `_backlog/`/`notes/`.
+ *  15. `_backlog/` active issues/research/bugs bidirectional indexes, metadata, severity vocabulary & closure guards match disk.
  *  16. skill frontmatter & pure-English curated skills (the Agent Note half lives in `notes.mjs`).
  */
 import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
+import {
+  extractInlineCodeSpans,
+  extractMarkdownLinks,
+  hasUriScheme,
+  parseMarkdownTables,
+  stripFencedCodeBlocks,
+} from './markdown.mjs'
 import { frontmatterBlock, guardDirectExecution, read } from './shared.mjs'
 
-const LINK_RE = /\[[^\]]*\]\(([^)#\s]+)(?:#[^)\s]*)?\)/g
-const REPO_PREFIX = /^(?:AGENTS\.md|README\.md|CLAUDE\.md|package\.json|pnpm-workspace\.yaml|tsconfig[^/`\s]*\.json|vitest\.config\.ts|(?:packages|docs|notes|_backlog|tests|checks|probes|tools|snapshots|vendor|_dist|\.agents)\/[A-Za-z0-9_./-]+)/
+const REPO_PATH_RE = /^(?:AGENTS\.md|README\.md|CLAUDE\.md|package\.json|pnpm-workspace\.yaml|tsconfig[^/`\s]*\.json|vitest\.config\.ts|(?:packages|docs|notes|_backlog|tests|checks|probes|tools|snapshots|vendor|_dist|\.agents)\/[A-Za-z0-9_./-]+)(?::\d+(?:-\d+)?|#[^\s`]+)?$/
 const CJK_RE = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/
 
 /**
@@ -19,14 +25,11 @@ const CJK_RE = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/
  * @returns {string[]}
  */
 export function docsLinksAndPathsProblems({ repoRoot, markdownFiles, docsFiles }) {
+  /** @type {string[]} */
   const problems = []
   for (const { file, where } of markdownFiles) {
-    const text = read(file)
-    // Strip fenced code blocks before scanning links
-    const prose = text.replace(/```[\s\S]*?```/g, '')
-    for (const match of prose.matchAll(LINK_RE)) {
-      const target = match[1]
-      if (!target || /^(?:https?:|mailto:|file:|#)/.test(target)) continue
+    for (const { target } of extractMarkdownLinks(read(file))) {
+      if (target === '' || hasUriScheme(target)) continue
       const resolved = resolve(dirname(file), target)
       if (!existsSync(resolved)) {
         problems.push(`${where}: broken relative link (${target})`)
@@ -34,11 +37,10 @@ export function docsLinksAndPathsProblems({ repoRoot, markdownFiles, docsFiles }
     }
   }
   for (const { file, where } of docsFiles) {
-    const text = read(file).replace(/```[\s\S]*?```/g, '')
-    for (const match of text.matchAll(/`([^`\n]+)`/g)) {
-      const token = match[1]?.trim() ?? ''
-      if (!REPO_PREFIX.test(token)) continue
-      if (/[*?<>|{}]/.test(token) || token.includes('...')) continue
+    for (const rawSpan of extractInlineCodeSpans(read(file))) {
+      const token = rawSpan.trim()
+      if (!REPO_PATH_RE.test(token)) continue
+      if (/[*?<>|{}]/.test(token) || token.includes('...') || token.includes('…')) continue
       // A backticked path may carry a position: `path:24`, `path:24-30` or `path#L24`. Those are
       // citations of the file, not different files — probe the path, quote the whole token (BUG-122).
       const clean = token.replace(/:(\d+)(?:-\d+)?$/, '').replace(/#.*$/, '').replace(/\/+$/, '')
@@ -51,7 +53,9 @@ export function docsLinksAndPathsProblems({ repoRoot, markdownFiles, docsFiles }
 }
 
 /**
- * Gate 14: `docs/` must never link back into `_backlog/` (one-way dependency hierarchy).
+ * Gate 14: `docs/` must never link back into `_backlog/` (one-way dependency hierarchy),
+ * and shipped `packages/dsh-smart-assistant/README.md` must never point into `_backlog/`,
+ * repo-internal `notes/`, or link outside its package root.
  *
  * Judge the RESOLVED target, not the literal text: a link to the directory itself
  * (`../_backlog`, no trailing slash) is the same violation as `../_backlog/`, and a literal
@@ -60,13 +64,13 @@ export function docsLinksAndPathsProblems({ repoRoot, markdownFiles, docsFiles }
  * @returns {string[]}
  */
 export function docsBacklogLinkProblems({ repoRoot, docsFiles, packageReadme }) {
+  /** @type {string[]} */
   const problems = []
   const backlogDir = join(repoRoot, '_backlog')
+  const notesDir = join(repoRoot, 'notes')
   for (const { file, where } of docsFiles) {
-    const prose = read(file).replace(/```[\s\S]*?```/g, '')
-    for (const match of prose.matchAll(LINK_RE)) {
-      const target = match[1] ?? ''
-      if (!target || /^(?:https?:|mailto:|file:|#)/.test(target)) continue
+    for (const { target } of extractMarkdownLinks(read(file))) {
+      if (target === '' || hasUriScheme(target)) continue
       const resolved = resolve(dirname(file), target)
       if (resolved === backlogDir || resolved.startsWith(`${backlogDir}${sep}`)) {
         problems.push(`${where}: links back into exploratory _backlog/ (${target})`)
@@ -74,21 +78,25 @@ export function docsBacklogLinkProblems({ repoRoot, docsFiles, packageReadme }) 
     }
   }
   if (packageReadme !== undefined && existsSync(packageReadme.file)) {
-    const prose = read(packageReadme.file).replace(/```[\s\S]*?```/g, '')
+    const raw = read(packageReadme.file)
+    const prose = stripFencedCodeBlocks(raw)
     if (/_backlog\b/.test(prose)) {
       problems.push(`${packageReadme.where}: shipped package README must not point into internal _backlog/`)
     }
-    if (/(?:\.\.\/)*notes\/(?:proposed|implemented|rejected|archived)\b|\]\([^)\s]*notes\//.test(prose)) {
-      problems.push(`${packageReadme.where}: shipped package README must not point into repo-internal notes/ (consumers install the tarball without the repo tree)`)
-    }
+    let notesLeaked = /(?<![A-Za-z0-9_./:-])(?:\.\.\/)*notes\/(?:proposed|implemented|rejected|archived)\b/.test(prose)
     const pkgRoot = dirname(resolve(packageReadme.file))
-    for (const match of prose.matchAll(LINK_RE)) {
-      const target = match[1] ?? ''
-      if (!target || /^(?:https?:|mailto:|file:|#)/.test(target)) continue
+    for (const { target } of extractMarkdownLinks(raw)) {
+      if (target === '' || hasUriScheme(target)) continue
       const resolved = resolve(pkgRoot, target)
+      if (resolved === notesDir || resolved.startsWith(`${notesDir}${sep}`)) {
+        notesLeaked = true
+      }
       if (resolved !== pkgRoot && !resolved.startsWith(`${pkgRoot}${sep}`)) {
         problems.push(`${packageReadme.where}: shipped package README must not link outside package root (${target})`)
       }
+    }
+    if (notesLeaked) {
+      problems.push(`${packageReadme.where}: shipped package README must not point into repo-internal notes/ (consumers install the tarball without the repo tree)`)
     }
   }
   return problems
@@ -103,13 +111,12 @@ export function docsBacklogLinkProblems({ repoRoot, docsFiles, packageReadme }) 
  */
 function siblingIndexEntries(indexFile) {
   const dir = dirname(indexFile)
-  const prose = read(indexFile).replace(/```[\s\S]*?```/g, '')
+  /** @type {Array<{ target: string, resolved: string }>} */
   const entries = []
-  for (const match of prose.matchAll(LINK_RE)) {
-    const target = match[1] ?? ''
-    if (!target || /^(?:https?:|mailto:|file:|#)/.test(target)) continue
+  for (const { target } of extractMarkdownLinks(read(indexFile))) {
+    if (target === '' || hasUriScheme(target)) continue
     const resolved = resolve(dir, target)
-    if (dirname(resolved) === dir) entries.push({ target, resolved })
+    if (resolved.startsWith(`${dir}${sep}`)) entries.push({ target, resolved })
   }
   return entries
 }
@@ -139,21 +146,23 @@ export function backlogConsistencyProblems(backlogRoot) {
       if (!issuesIndex.includes(name)) {
         problems.push(`_backlog/issues/${name}: not listed in _backlog/issues/README.md`)
       }
-      const status = fm !== undefined ? (/^status:\s*(\S+)/m.exec(fm)?.[1] ?? '') : ''
-      const bodyNoFences = text.replace(/```[\s\S]*?```/g, '')
-      const headerSection = bodyNoFences.split(/\r?\n##\s+/)[0] ?? ''
-      const inlineClosable = /^>[^\n]*(?:^|[｜|\s])可关闭：\s*是(?=$|\s|[｜|])/m.test(headerSection)
-      const standaloneClosable = /^可关闭：\s*是$/m.test(bodyNoFences)
-      const closing = /^(?:已结|已落地|archived|closed)$/.test(status) || inlineClosable || standaloneClosable
+      const rawStatus = fm !== undefined ? (/^status:\s*([^\s#]+)/m.exec(fm)?.[1] ?? '') : ''
+      const status = rawStatus.replace(/^['"]|['"]$/g, '')
+      const bodyNoFences = stripFencedCodeBlocks(text)
+      const headerSection = bodyNoFences.split(/\n##\s+/)[0] ?? ''
+      const inlineClosable = /^>[^\n]*(?:^|[｜|\s])可关闭[:：]\s*是(?=$|\s|[｜|])/m.test(headerSection)
+      const standaloneClosable = /^可关闭[:：]\s*是[ \t]*$/m.test(bodyNoFences)
+      const closing = /^(?:已结|已落地|叫停|archived|closed)$/.test(status) || inlineClosable || standaloneClosable
       if (closing) {
         problems.push(`_backlog/issues/${name}: marked settled/可关闭：是 and must be archived out of _backlog/issues/`)
-        const ledger = /##\s*切片台账\n([\s\S]*?)(?:\n##\s|$)/.exec(text)?.[1] ?? ''
-        for (const row of ledger.split('\n')) {
-          if (!row.trim().startsWith('|') || /^\|[\s:-]+\|/.test(row.trim())) continue
-          const cells = row.split('|').slice(1, -1).map(c => c.trim())
-          const rowStatus = cells.at(-1) ?? ''
-          if (/^(?:待推进|进行中|待落地|阻塞)$/.test(rowStatus)) {
-            problems.push(`_backlog/issues/${name}: cannot mark settled/可关闭：是 while ## 切片台账 still has unfinished slice status "${rowStatus}"`)
+        const ledger = /(?:^|\n)##[ \t]+切片台账[ \t]*\n([\s\S]*?)(?=\n##[ \t]+|$)/.exec(bodyNoFences)?.[1] ?? ''
+        for (const table of parseMarkdownTables(ledger)) {
+          const statusIdx = table.headers.findIndex(h => /^状态$/.test(h))
+          for (const cells of table.rows) {
+            const rowStatus = statusIdx >= 0 ? (cells[statusIdx] ?? '') : (cells.at(-1) ?? '')
+            if (/^(?:待推进|进行中|待落地|阻塞)$/.test(rowStatus)) {
+              problems.push(`_backlog/issues/${name}: cannot mark settled/可关闭：是 while ## 切片台账 still has unfinished slice status "${rowStatus}"`)
+            }
           }
         }
       }
@@ -202,7 +211,14 @@ function bugCardProblems(backlogRoot) {
   const problems = []
   const bugsDir = join(backlogRoot, 'bugs')
   const indexFile = join(bugsDir, 'README.md')
-  if (!existsSync(bugsDir) || !existsSync(indexFile)) return problems
+  if (!existsSync(bugsDir)) return problems
+  const bugCards = readdirSync(bugsDir).sort().filter(name => name.endsWith('.md') && name !== 'README.md')
+  if (!existsSync(indexFile)) {
+    if (bugCards.length > 0) {
+      problems.push('_backlog/bugs/README.md: missing bugs index while active bug cards exist')
+    }
+    return problems
+  }
   const index = read(indexFile)
 
   let maxId = 0
@@ -223,9 +239,9 @@ function bugCardProblems(backlogRoot) {
     problems.push(`_backlog/bugs/README.md: Next BUG ID = ${declaredNext}, but the highest id on disk is BUG-${maxId} (expected ${maxId + 1})`)
   }
 
-  for (const name of readdirSync(bugsDir).sort()) {
-    if (!name.endsWith('.md') || name === 'README.md') continue
-    const fm = frontmatterBlock(read(join(bugsDir, name)))
+  for (const name of bugCards) {
+    const text = read(join(bugsDir, name))
+    const fm = frontmatterBlock(text)
     if (fm === undefined) {
       problems.push(`_backlog/bugs/${name}: missing YAML frontmatter`)
       continue
@@ -233,9 +249,18 @@ function bugCardProblems(backlogRoot) {
     for (const field of ['status', 'severity', 'opened']) {
       if (!new RegExp(`^${field}:\\s*\\S+`, 'm').test(fm)) problems.push(`_backlog/bugs/${name}: missing frontmatter ${field}:`)
     }
-    const severity = /^severity:\s*(\S+)$/m.exec(fm)?.[1]
+    const rawSeverity = /^severity:\s*([^\s#]+)/m.exec(fm)?.[1]
+    const severity = rawSeverity?.replace(/^['"]|['"]$/g, '')
     if (severity !== undefined && !BUG_SEVERITIES.has(severity)) {
       problems.push(`_backlog/bugs/${name}: severity ${severity} is outside the P0/P1/P2 vocabulary`)
+    }
+    const rawStatus = /^status:\s*([^\s#]+)/m.exec(fm)?.[1] ?? ''
+    const status = rawStatus.replace(/^['"]|['"]$/g, '')
+    const bodyNoFences = stripFencedCodeBlocks(text)
+    const headerSection = bodyNoFences.split(/\n##\s+/)[0] ?? ''
+    const closable = /^>[^\n]*(?:^|[｜|\s])可关闭[:：]\s*是(?=$|\s|[｜|])/m.test(headerSection) || /^可关闭[:：]\s*是[ \t]*$/m.test(bodyNoFences)
+    if (/^(?:已修|待修|archived|closed)$/.test(status) || closable) {
+      problems.push(`_backlog/bugs/${name}: marked settled/可关闭：是 and must be archived out of _backlog/bugs/`)
     }
     if (!index.includes(name)) problems.push(`_backlog/bugs/${name}: not listed in _backlog/bugs/README.md`)
   }
@@ -274,7 +299,7 @@ export function skillsHomeProblems({ curatedSkillsDir, devSkillsDir }) {
         continue
       }
       const name = /^name:\s*(.+)$/m.exec(fm)?.[1]?.trim().replace(/^['"]|['"]$/g, '')
-      const desc = /^description:\s*(.+)$/m.exec(fm)?.[1]?.trim()
+      const desc = /^description:\s*(.+)$/m.exec(fm)?.[1]?.trim().replace(/^['"]|['"]$/g, '').trim()
       if (!name || !SKILL_NAME.test(name) || name !== entry.name) {
         problems.push(`${skillFile}: frontmatter name "${name ?? ''}" must be kebab-case matching folder "${entry.name}"`)
       }

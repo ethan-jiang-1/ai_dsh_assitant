@@ -2,7 +2,7 @@
  * Gate 6 (tsconfig resolution) & Gate wiring self-check.
  */
 import { join } from 'node:path'
-import { guardDirectExecution } from './shared.mjs'
+import { guardDirectExecution, stripCodeComments } from './shared.mjs'
 
 /**
  * Every `@deepseek-ai/*` import in `sources` has a paths entry in `tsconfig.base.json` whose target
@@ -72,9 +72,12 @@ export function gateWiringProblems({ exportedCores, verifySource }) {
   const problems = []
   const functions = Object.entries(exportedCores).filter(([, value]) => typeof value === 'function')
   if (functions.length === 0) return ['verify-checks.mjs exports no gate functions']
-  const body = verifySource.split('\n').filter(line => !/^\s*import\b/.test(line)).join('\n')
+  // Strip comments and both single-line AND multi-line `import ... from '...'` declarations so an
+  // imported-but-never-invoked gate core cannot pass by appearing inside `import { ... }`.
+  const body = stripCodeComments(verifySource, 'run.mjs')
+    .replace(/^\s*import\s+(?:[\s\S]*?\s+from\s+)?['"][^'"]+['"]\s*;?/gm, '')
   for (const [name] of functions) {
-    if (!body.includes(name)) {
+    if (!new RegExp(`\\b${name}\\s*\\(`).test(body)) {
       problems.push(`${name} is exported by verify-checks.mjs but never invoked in checks/verify/run.mjs`)
     }
   }

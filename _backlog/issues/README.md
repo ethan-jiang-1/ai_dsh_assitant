@@ -7,6 +7,7 @@
 | 卡 | 状态 | 一句话 |
 |---|---|---|
 | [261204-executive-ux-lobby-and-matter-brief.md](261204-executive-ux-lobby-and-matter-brief.md) | 待落地 | 方案 A+（DSH-Native 终版）：~180 行左栏薄壳行动看板 + 全原生拍板/幕僚/交付/布局协同与暖纸双境 |
+| [261204-gate-engine-and-cross-doc-coherence.md](261204-gate-engine-and-cross-doc-coherence.md) | 待落地 | 二轮对抗审计收口：CommonMark 门禁解析核、`wiring` 多行 import、Gate 13–16 与 `probe-gates` 漏洞治本 + 全仓跨文档规则自洽与存量漂移清零 |
 
 ## 写一张卡
 

@@ -11,6 +11,7 @@
     "tools/maintenance/install-hooks.mjs",
     "tools/maintenance/sync-bookkeeping.mjs",
     "checks/gates/resolution.mjs",
+    "checks/gates/markdown.mjs",
     "checks/gates/safety-isolation.mjs",
     "checks/gates/commit-safety.mjs",
     "checks/gates/self-containment.mjs",

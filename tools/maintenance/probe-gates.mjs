@@ -52,10 +52,24 @@ function overlayWorktree(dir) {
   })
     .split('\n')
     .filter(Boolean)
-  let copied = 0
-  for (const rel of listed) {
+  const liveSet = new Set(listed.filter(rel => {
     const source = join(repoRoot, rel)
-    if (!existsSync(source) || !statSync(source).isFile()) continue
+    return existsSync(source) && statSync(source).isFile()
+  }))
+  // Remove tracked files present in HEAD clone that were deleted or renamed in the current working tree
+  // so probes never run against a hybrid HEAD + worktree residue (H5).
+  const cloneTracked = execFileSync('git', ['-C', dir, 'ls-files'], { encoding: 'utf8' })
+    .split('\n')
+    .filter(Boolean)
+  for (const rel of cloneTracked) {
+    if (liveSet.has(rel)) continue
+    const target = join(dir, rel)
+    // Skip submodule directories (e.g. `vendor/dsh`) — only remove deleted/renamed tracked files.
+    if (existsSync(target) && statSync(target).isFile()) rmSync(target, { force: true })
+  }
+  let copied = 0
+  for (const rel of liveSet) {
+    const source = join(repoRoot, rel)
     const target = join(dir, rel)
     mkdirSync(dirname(target), { recursive: true })
     copyFileSync(source, target)
@@ -99,14 +113,33 @@ function gateStates(output) {
   return states
 }
 
-/** 两行状态行里取出目标门的原始行，供 --verbose 与断言共用。 */
+/** Extract ONLY the output block belonging to `gate` (status line + its indented error lines)
+ * so marker matching never bleeds across sibling gates. */
+function gateBlock(output, gate) {
+  const lines = output.split('\n')
+  const startRe = new RegExp(`^\\s*(?:ok|FAIL|skip)\\s+gate\\s+0*${gate}\\b`)
+  const nextRe = /^\s*(?:ok|FAIL|skip)\s+(?:gate\s+\d+|wiring)\b|^verify:/
+  const start = lines.findIndex(line => startRe.test(line))
+  if (start < 0) return ''
+  let end = start + 1
+  while (end < lines.length && !nextRe.test(lines[end])) end += 1
+  return lines.slice(start, end).join('\n')
+}
+
+/** 取出目标门的原始状态行（兼容个位数前导 0 如 `gate 05`），供 --verbose 与断言共用。 */
 function gateLine(output, gate) {
-  return output.split('\n').find(line => new RegExp(`^\\s*(?:ok|FAIL|skip)\\s+gate\\s+${gate}\\b`).exec(line))?.trim() ?? ''
+  return output.split('\n').find(line => new RegExp(`^\\s*(?:ok|FAIL|skip)\\s+gate\\s+0*${gate}\\b`).exec(line))?.trim() ?? ''
+}
+
+/** Assert a table/anchor replacement actually matched instead of silently no-oping. */
+function replaceRequired(text, target, replacement, label) {
+  if (!text.includes(target)) throw new Error(`probe anchor missing in ${label}: ${JSON.stringify(target)}`)
+  return text.replace(target, replacement)
 }
 
 /**
- * 探针表。`inject` 收到克隆根，返回是否注入成功（锚点不存在时立刻暴露，而不是静默跳过）。
- * `marker` 是该探针独有的字符串：目标门报错时必然带上它，用来区分"抓到这条"与"本来就红"。
+ * 探针表。`inject` 收到克隆根（锚点缺失直接抛错）；`marker` 与可选 `expectPattern`
+ * 仅在**目标门自身输出块**（`gateBlock`）内比对，杜绝跨门串扰或同门无关子检查假绿。
  */
 const PROBES = [
   {
@@ -114,6 +147,7 @@ const PROBES = [
     gate: 16,
     expect: 'catch',
     marker: '2026-12-01-zz-probe.md',
+    expectPattern: /status grammar/,
     inject: dir => {
       const target = join(dir, 'notes', 'implemented', 'process', '2026-12-01-zz-probe.md')
       writeFileSync(target, '# Agent Note: probe\n\nStatus: bogus\n\n## Problem\nx\n\n## Decision\ny\n\n## Consequences\nz\n')
@@ -124,6 +158,7 @@ const PROBES = [
     gate: 16,
     expect: 'catch',
     marker: '2026-12-04-zz-orphan-rejected.md',
+    expectPattern: /no inbound link from a live docs\//,
     inject: dir => {
       const target = join(dir, 'notes', 'rejected', 'architecture', '2026-12-04-zz-orphan-rejected.md')
       writeFileSync(
@@ -137,8 +172,32 @@ const PROBES = [
     gate: 16,
     expect: 'catch',
     marker: '.rgignore',
+    expectPattern: /missing root \.rgignore/,
     inject: dir => {
       rmSync(join(dir, '.rgignore'), { force: true })
+    },
+  },
+  {
+    id: 'gate-16-缺生命周期宪章',
+    gate: 16,
+    expect: 'catch',
+    marker: 'implemented/AGENTS.md',
+    expectPattern: /missing lifecycle charter/,
+    inject: dir => {
+      rmSync(join(dir, 'notes', 'implemented', 'AGENTS.md'), { force: true })
+    },
+  },
+  {
+    id: 'gate-16-非md死指针',
+    gate: 16,
+    expect: 'catch',
+    marker: '2026-12-04-zz-dead-pointer.md',
+    expectPattern: /dead Agent Note pointer/,
+    inject: dir => {
+      // 动态拼出路径，避免本探针文件自身命中 Gate 16h
+      const deadRef = ['notes', 'proposed', '2026-12-04-zz-dead-pointer.md'].join('/')
+      const target = join(dir, 'packages', 'dsh-smart-assistant', 'cordis.patch.yml')
+      writeFileSync(target, `${readFileSync(target, 'utf8')}\n# probe: ${deadRef}\n`)
     },
   },
   {
@@ -146,6 +205,7 @@ const PROBES = [
     gate: 13,
     expect: 'catch',
     marker: 'missing-probe.md',
+    expectPattern: /broken relative link/,
     inject: dir => {
       const target = join(dir, 'docs/policy.md')
       writeFileSync(target, `${readFileSync(target, 'utf8')}\n[probe](missing-probe.md)\n`)
@@ -156,6 +216,7 @@ const PROBES = [
     gate: 14,
     expect: 'catch',
     marker: '__probe14.md',
+    expectPattern: /links back into exploratory _backlog\//,
     inject: dir => {
       writeFileSync(join(dir, 'docs/__probe14.md'), '# probe\n\n[a](../_backlog/)\n')
     },
@@ -165,6 +226,7 @@ const PROBES = [
     gate: 14,
     expect: 'catch', // BUG-119 已修：判据改为解析后的路径落点，而非字面包含
     marker: '__probe14b.md',
+    expectPattern: /links back into exploratory _backlog\//,
     inject: dir => {
       writeFileSync(join(dir, 'docs/__probe14b.md'), '# probe\n\n[a](../_backlog)\n')
     },
@@ -174,10 +236,11 @@ const PROBES = [
     gate: 15,
     expect: 'catch', // BUG-124 已修：索引 → 磁盘 的反向检查
     marker: '261201-ghost.md',
+    expectPattern: /index lists an entry that does not exist/,
     inject: dir => {
       const target = join(dir, '_backlog/issues/README.md')
       const text = readFileSync(target, 'utf8')
-      writeFileSync(target, text.replace('|---|---|---|\n', '|---|---|---|\n| [261201-ghost](261201-ghost.md) | 推敲中 | 幽灵 |\n'))
+      writeFileSync(target, replaceRequired(text, '|---|---|---|\n', '|---|---|---|\n| [261201-ghost](261201-ghost.md) | 推敲中 | 幽灵 |\n', target))
     },
   },
   {
@@ -205,25 +268,49 @@ const PROBES = [
   {
     id: 'gate-14-随包README出包相对链',
     gate: 14,
-    expect: 'catch', // BUG-366 已修：禁止随包 README 使用跳出包根的 ../ 相对链接
-    marker: '../../docs/__probe366.md',
+    expect: 'catch', // BUG-366 已修：指向仓内真实存在但出包的文件，确保仅 Gate 14 报错无 Gate 13 串扰
+    marker: '../../docs/policy.md',
+    expectPattern: /outside package root/,
     inject: dir => {
       const target = join(dir, 'packages/dsh-smart-assistant/README.md')
-      writeFileSync(target, `${readFileSync(target, 'utf8')}\n[probe](../../docs/__probe366.md)\n`)
+      writeFileSync(target, `${readFileSync(target, 'utf8')}\n[probe](../../docs/policy.md)\n`)
     },
   },
   {
-    id: 'gate-15-行内状态可关闭是',
+    id: 'gate-15-行内状态可关闭是(4列表)',
     gate: 15,
-    expect: 'catch', // BUG-365 已修：识别真实 blockquote 状态行中的可关闭：是
+    expect: 'catch', // BUG-365 + H1：真实 4 列表（状态非末列）+ blockquote 行内 可关闭：是
     marker: '261204-__probe365.md',
+    expectPattern: /unfinished slice status "待推进"/,
     inject: dir => {
       const issuesDir = join(dir, '_backlog/issues')
       const indexFile = join(issuesDir, 'README.md')
-      writeFileSync(indexFile, readFileSync(indexFile, 'utf8').replace('|---|---|---|\n', '|---|---|---|\n| [261204-__probe365.md](261204-__probe365.md) | 待落地 | probe |\n'))
+      writeFileSync(
+        indexFile,
+        replaceRequired(readFileSync(indexFile, 'utf8'), '|---|---|---|\n', '|---|---|---|\n| [261204-__probe365.md](261204-__probe365.md) | 待落地 | probe |\n', indexFile),
+      )
       writeFileSync(
         join(issuesDir, '261204-__probe365.md'),
-        '---\nstatus: 待落地\nopened: 2026-12-04\n---\n# Probe\n\n> 立卡：2026-12-04 ｜ 状态：待落地 ｜ 可关闭：是\n\n## 切片台账\n| ID | 描述 | 状态 |\n|---|---|---|\n| S1 | probe | 待推进 |\n',
+        '---\nstatus: 待落地\nopened: 2026-12-04\n---\n# Probe\n\n> 立卡：2026-12-04 ｜ 状态：待落地 ｜ 可关闭：是\n\n## 切片台账\n| 切片 | 范围 | 状态 | 证据 |\n|---|---|---|---|\n| S1 | probe | 待推进 | — |\n',
+      )
+    },
+  },
+  {
+    id: 'gate-15-缺陷严重级非法(含注释)',
+    gate: 15,
+    expect: 'catch', // H6：严重级带尾随注释不得绕过 P0/P1/P2 校验
+    marker: 'BUG-999-zz-probe.md',
+    expectPattern: /outside the P0\/P1\/P2 vocabulary/,
+    inject: dir => {
+      const bugsDir = join(dir, '_backlog/bugs')
+      const indexFile = join(bugsDir, 'README.md')
+      writeFileSync(
+        indexFile,
+        replaceRequired(readFileSync(indexFile, 'utf8'), '|---|---|---|---|\n', '|---|---|---|---|\n| [BUG-999](BUG-999-zz-probe.md) | probe | P99 | 2026-12-04 |\n', indexFile),
+      )
+      writeFileSync(
+        join(bugsDir, 'BUG-999-zz-probe.md'),
+        '---\nstatus: 排查中\nseverity: P99 # invalid\nopened: 2026-12-04\n---\n# Probe\n',
       )
     },
   },
@@ -256,7 +343,8 @@ function main() {
 
     const output = runGates(dir)
     const state = gateStates(output).get(probe.gate) ?? 'absent'
-    const marked = output.includes(probe.marker)
+    const block = gateBlock(output, probe.gate)
+    const marked = block.includes(probe.marker) && (probe.expectPattern === undefined || probe.expectPattern.test(block))
     const caught = state === 'FAIL' && marked
 
     const want = probe.expect === 'catch'

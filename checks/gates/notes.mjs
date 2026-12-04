@@ -9,7 +9,16 @@
  */
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { dirname, join, posix, relative, resolve, sep } from 'node:path'
+import {
+  extractInlineCodeSpans,
+  extractMarkdownLinks,
+  hasUriScheme,
+  normalizeNewlines,
+  stripFencedCodeBlocks,
+  stripHtmlComments,
+  stripInlineCodeSpans,
+} from './markdown.mjs'
 import { guardDirectExecution } from './shared.mjs'
 
 /** Closed set of active lifecycles (top-level folders under `notes/`). */
@@ -172,7 +181,8 @@ export function noteFormatProblems({ notesRoot }) {
     for (const note of walkLifecycle(notesRoot, lifecycle, [])) {
       /** @param {string} message */
       const fail = (message) => errors.push(`notes/${note.rel}: ${message}`)
-      const lines = readFileSync(join(notesRoot, note.rel), 'utf8').split('\n')
+      const raw = normalizeNewlines(readFileSync(join(notesRoot, note.rel), 'utf8'))
+      const lines = raw.split('\n')
       if (!NOTE_HEADER.test(lines[0] ?? '')) fail('line 1 must be `# Agent Note: <title>`')
       if (lines[1] !== '') fail('line 2 must be blank')
       const status = NOTE_STATUS[/** @type {keyof typeof NOTE_STATUS} */ (note.lifecycle)]
@@ -181,15 +191,7 @@ export function noteFormatProblems({ notesRoot }) {
       }
       if (lines[3] !== '') fail('line 4 must be blank')
 
-      let inFence = false
-      const prose = lines.filter((line) => {
-        const trimmed = line.trimStart()
-        if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
-          inFence = !inFence
-          return false
-        }
-        return !inFence
-      })
+      const prose = stripFencedCodeBlocks(raw).split('\n')
       if (prose.filter(line => line.startsWith('Status:')).length !== 1) {
         fail('the line-3 `Status:` line must be the only one in the file')
       }
@@ -204,7 +206,7 @@ export function noteFormatProblems({ notesRoot }) {
           fail(`\`${h2}\` is proposal-era spec-speak; an implemented note states what is (fold it into Decision/Consequences)`)
         }
         for (const line of prose) {
-          const plain = line.replace(/`[^`\n]*`/g, '')
+          const plain = stripInlineCodeSpans(line)
           const match = BANNED_IMPLEMENTED_PLAN_PHRASE.exec(plain)
           if (match !== null) {
             fail(`inline plan-tense marker "${match[0]}" in implemented note — state shipped reality or move unbuilt work to proposed/ or _backlog/triggers.md`)
@@ -274,45 +276,42 @@ export function noteBodyProblems({ notesRoot, repoRoot }) {
     /** @param {string} message */
     const fail = (message) => errors.push(`notes/${note.rel}: ${message}`)
     const noteDir = join(notesRoot, note.rel, '..')
-    let inFence = false
-    for (const line of readFileSync(join(notesRoot, note.rel), 'utf8').split('\n')) {
-      const trimmed = line.trimStart()
-      if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
-        inFence = !inFence
+    const raw = readFileSync(join(notesRoot, note.rel), 'utf8')
+
+    for (const rawSpan of extractInlineCodeSpans(raw)) {
+      const stripped = rawSpan.trim().replace(/[.,;:）)]+$/, '')
+      const cited = stripped.replace(/:(\d+)(?:-\d+)?$/, '').replace(/#.*$/, '')
+      if (!CITED_PATH.test(cited) && !PACKAGE_CITED_PATH.test(cited)) continue
+      if (OFF_LIMIT_NAMES.has(cited)) continue
+      const normalized = posix.normalize(cited)
+      if (normalized.startsWith('..')) {
+        fail(`cited path \`${stripped}\` escapes the repository`)
         continue
       }
-      if (inFence) continue
-
-      for (const span of line.matchAll(/`([^`\n]+)`/g)) {
-        const cited = span[1].replace(/[.,;:）)]+$/, '')
-        if (!CITED_PATH.test(cited) && !PACKAGE_CITED_PATH.test(cited)) continue
-        if (OFF_LIMIT_NAMES.has(cited)) continue
-        const layer = offLimitLayer(cited)
-        if (layer !== undefined) {
-          fail(`cited path \`${cited}\` points into ${layer} — an implemented note may depend only on the current state; cite the owner contract instead`)
-          continue
-        }
-        if (!resolves(cited)) {
-          fail(`cited path \`${cited}\` does not resolve — an implemented note states what is; cite what exists, or name the reason without the path`)
-        }
+      const layer = offLimitLayer(normalized)
+      if (layer !== undefined) {
+        fail(`cited path \`${stripped}\` points into ${layer} — an implemented note may depend only on the current state; cite the owner contract instead`)
+        continue
       }
-
-      for (const link of line.matchAll(/\[[^\]\n]*\]\(([^)\s]+)\)/g)) {
-        const target = link[1].split('#')[0]
-        if (target === '' || /^[a-z][a-z0-9+.-]*:/i.test(target)) continue
-        const absolute = resolve(noteDir, target)
-        const path = relative(repoRoot, absolute).split(sep).join('/')
-        if (path.startsWith('..')) {
-          fail(`link target \`${target}\` escapes the repository`)
-          continue
-        }
-        const layer = offLimitLayer(path)
-        if (layer !== undefined) {
-          fail(`link target \`${target}\` points into ${layer} — an implemented note may depend only on the current state; cite the owner contract instead`)
-          continue
-        }
-        if (!existsSync(absolute)) fail(`link target \`${target}\` does not resolve`)
+      if (!resolves(normalized)) {
+        fail(`cited path \`${stripped}\` does not resolve — an implemented note states what is; cite what exists, or name the reason without the path`)
       }
+    }
+
+    for (const { target } of extractMarkdownLinks(raw)) {
+      if (target === '' || hasUriScheme(target)) continue
+      const absolute = resolve(noteDir, target)
+      const path = relative(repoRoot, absolute).split(sep).join('/')
+      if (path.startsWith('..')) {
+        fail(`link target \`${target}\` escapes the repository`)
+        continue
+      }
+      const layer = offLimitLayer(path)
+      if (layer !== undefined) {
+        fail(`link target \`${target}\` points into ${layer} — an implemented note may depend only on the current state; cite the owner contract instead`)
+        continue
+      }
+      if (!existsSync(absolute)) fail(`link target \`${target}\` does not resolve`)
     }
   }
   return errors
@@ -320,7 +319,8 @@ export function noteBodyProblems({ notesRoot, repoRoot }) {
 
 /**
  * Collect repo-relative `notes/...` targets linked by relative Markdown links outside fenced code
- * blocks and inline backticks in `files`. Self-outbound links and non-existent targets never count.
+ * blocks, inline code spans, and HTML comments in `files`. Self-outbound links and non-existent
+ * targets never count.
  * @param {{ repoRoot: string, files: string[] }} input
  * @returns {Set<string>}
  */
@@ -329,23 +329,13 @@ function inboundNoteTargets({ repoRoot, files }) {
   const targets = new Set()
   for (const file of files) {
     if (!existsSync(file)) continue
-    let inFence = false
-    for (const line of readFileSync(file, 'utf8').split('\n')) {
-      const trimmed = line.trimStart()
-      if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
-        inFence = !inFence
-        continue
-      }
-      if (inFence) continue
-      const prose = line.replace(/`[^`\n]*`/g, '')
-      for (const link of prose.matchAll(/\[[^\]\n]*\]\(([^)\s]+)\)/g)) {
-        const raw = link[1]?.split('#')[0] ?? ''
-        if (raw === '' || /^[a-z][a-z0-9+.-]*:/i.test(raw)) continue
-        const absolute = resolve(dirname(file), raw)
-        if (!existsSync(absolute)) continue
-        const rel = relative(repoRoot, absolute).split(sep).join('/')
-        if (rel.startsWith('notes/')) targets.add(rel)
-      }
+    const resolvedFile = resolve(file)
+    for (const { target } of extractMarkdownLinks(readFileSync(file, 'utf8'), { stripComments: true })) {
+      if (target === '' || hasUriScheme(target)) continue
+      const absolute = resolve(dirname(resolvedFile), target)
+      if (absolute === resolvedFile || !existsSync(absolute)) continue
+      const rel = relative(repoRoot, absolute).split(sep).join('/')
+      if (rel.startsWith('notes/')) targets.add(rel)
     }
   }
   return targets
@@ -413,14 +403,16 @@ export function noteOwnerProblems({ notesRoot, repoRoot, liveDocsFiles, packageA
   return errors
 }
 
-/** Non-Markdown pointer into active `notes/{proposed,implemented,rejected}/...md`. */
-const LIVE_NOTE_POINTER_RE = /\bnotes\/(?:proposed|implemented|rejected)\/[A-Za-z0-9/_-]+\.md\b/g
+/** Non-Markdown pointer into active `notes/{proposed,implemented,rejected}/...md`.
+ * Negative lookbehind prevents false positives on external URLs (`https://.../notes/...`) and
+ * hyphenated prefixes (`other-notes/...`), while allowing dotted topic filenames. */
+const LIVE_NOTE_POINTER_RE = /(?<![A-Za-z0-9_./:-])notes\/(?:proposed|implemented|rejected)\/[A-Za-z0-9._/-]+\.md\b/g
 
 /**
  * Gate 16g: ADR discovery guard — protects the two-tier disclosure substrate from silent erosion:
- * - root `.rgignore` exists and excludes both `/notes/archived/` and `/_backlog/_archive/`;
+ * - root `.rgignore` exists and excludes both `/notes/archived/` and `/_backlog/_archive/` (with no negation re-inclusion);
  * - all four lifecycle charters (`proposed`, `implemented`, `rejected`, `archived` `AGENTS.md`) exist;
- * - core repository entrypoints keep their ADR / `notes/rejected/` discovery pointers.
+ * - core repository entrypoints keep their ADR / `notes/rejected/` discovery pointers outside fences and HTML comments.
  * @param {{
  *   notesRoot: string,
  *   rgignorePath: string,
@@ -434,14 +426,23 @@ export function adrDiscoveryGuardProblems({ notesRoot, rgignorePath, entrySpecs 
   if (!existsSync(rgignorePath)) {
     errors.push('.rgignore: missing root .rgignore (must exclude /notes/archived/ and /_backlog/_archive/ from default search)')
   } else {
-    const ignoreLines = readFileSync(rgignorePath, 'utf8')
+    const ignoreLines = normalizeNewlines(readFileSync(rgignorePath, 'utf8'))
       .split('\n')
       .map(line => line.trim())
       .filter(line => line !== '' && !line.startsWith('#'))
-    if (!ignoreLines.some(line => /^\/?notes\/archived\/?$/.test(line))) {
+    /** @param {RegExp} excludeRe @param {RegExp} negateRe */
+    const isEffectivelyExcluded = (excludeRe, negateRe) => {
+      let excluded = false
+      for (const line of ignoreLines) {
+        if (excludeRe.test(line)) excluded = true
+        else if (negateRe.test(line)) excluded = false
+      }
+      return excluded
+    }
+    if (!isEffectivelyExcluded(/^\/?notes\/archived\/?$/, /^!\/?notes\/archived\/?$/)) {
       errors.push('.rgignore: must exclude /notes/archived/ so default search stays on active notes')
     }
-    if (!ignoreLines.some(line => /^\/?_backlog\/_archive\/?$/.test(line))) {
+    if (!isEffectivelyExcluded(/^\/?_backlog\/_archive\/?$/, /^!\/?_backlog\/_archive\/?$/)) {
       errors.push('.rgignore: must exclude /_backlog/_archive/ so default search skips archived backlog cards')
     }
   }
@@ -457,7 +458,7 @@ export function adrDiscoveryGuardProblems({ notesRoot, rgignorePath, entrySpecs 
       errors.push(`${where}: missing ADR discovery entrypoint`)
       continue
     }
-    const text = readFileSync(file, 'utf8')
+    const text = stripHtmlComments(stripFencedCodeBlocks(readFileSync(file, 'utf8')))
     if (patterns.some(re => !re.test(text))) {
       errors.push(`${where}: missing ADR discovery pointer (${hint})`)
     }
@@ -593,7 +594,7 @@ export function noteArchiveArtifactProblems({ notesRoot }) {
       errors.push(`notes/${ARCHIVE}/${rel}: filename must be yyyy-mm-dd-topic.md`)
       continue
     }
-    const lines = content.toString('utf8').split('\n')
+    const lines = normalizeNewlines(content.toString('utf8')).split('\n')
     const status = lines.findIndex(line => line.startsWith('Status:'))
     if (status < 0 || lines[status] !== 'Status: implemented') {
       errors.push(`notes/${ARCHIVE}/${rel}: requires \`Status: implemented\``)

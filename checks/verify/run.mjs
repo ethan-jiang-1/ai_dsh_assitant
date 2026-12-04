@@ -4,8 +4,8 @@
  *
  * Group A (Architecture Boundary):
  *   1. cabinet-core zero @deepseek-ai/* + zero hardcoded showcase seat IDs
- *   2. 4 DSH cross-version guardrails + anti-session-corruption
- *      + function plugin entries named-export name/inject/apply with no `export default` (DSH postmortem 0001)
+ *   2. 5 DSH cross-version guardrails + anti-session-corruption
+ *      (including function plugin entries named-export name/inject/apply with no `export default`, DSH postmortem 0001)
  *   3. Native ui-sidebar preservation (never disabled)
  *   4. Three-tier capability preset physical isolation
  * Group B (Host & Build Consistency):
@@ -20,8 +20,8 @@
  *  12. Published package self-containment (src/ + lib/ zero leftover cabinet-core specifiers)
  * Group D (Docs & Collaboration):
  *  13. Current docs relative links & backticked repo paths exist
- *  14. docs/ never links back into _backlog/
- *  15. _backlog/ active issues & research indexes consistent
+ *  14. docs/ never links back into _backlog/, and shipped package README never escapes package root or leaks _backlog/ or notes/
+ *  15. _backlog/ active issues/research/bugs bidirectional indexes, metadata & closure guards consistent
  *  16. Agent Note tree/format/body refs/archive (`checks/gates/notes.mjs`) & skill frontmatter / English-only
  */
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -289,11 +289,23 @@ check('gate 12: published package self-containment & bare Node ESM exports', () 
 
 check('gate 13: docs & entrypoint relative links & backticked repo paths exist', () => {
   const docsFiles = walk(join(repoRoot, 'docs'), ['.md']).map(file => ({ file, where: relative(repoRoot, file) }))
+  const processOwnerReadmes = [
+    'checks/README.md',
+    'checks/gates/README.md',
+    'checks/verify/README.md',
+    'checks/test/README.md',
+    'checks/eval/README.md',
+    'checks/release/README.md',
+    'tests/README.md',
+    'probes/README.md',
+    'tools/README.md',
+  ]
   const entryFiles = [
     'AGENTS.md',
     'README.md',
     'packages/dsh-smart-assistant/README.md',
     'packages/dsh-smart-assistant/AGENTS.md',
+    'packages/cabinet-core/AGENTS.md',
     'notes/README.md',
     'notes/AGENTS.md',
     'notes/implemented/AGENTS.md',
@@ -302,6 +314,7 @@ check('gate 13: docs & entrypoint relative links & backticked repo paths exist',
     'notes/archived/AGENTS.md',
     '_backlog/AGENTS.md',
     '_backlog/README.md',
+    ...processOwnerReadmes,
   ]
     .map(rel => join(repoRoot, rel))
     .concat(
@@ -396,14 +409,15 @@ check('gate 16: Agent Note tree/format/body/owner/discovery/pointers/archive & s
   const nonMarkdownNotePointerFiles = readFileObjs([
     ...walk(join(coreDir, 'src'), ['.ts']),
     ...walk(join(packageDir, 'src'), ['.ts']),
-    ...walk(join(packageDir, 'presets'), ['.yml']),
+    ...walk(join(packageDir, 'presets'), ['.yml', '.yaml']),
+    ...walk(join(packageDir, 'seeds'), ['.yml', '.yaml']),
     join(packageDir, 'cordis.patch.yml'),
     join(packageDir, 'package.json'),
     join(packageDir, 'bootstrap.mjs'),
     join(packageDir, 'tsdown.config.ts'),
     join(packageDir, 'tsdown.node.config.ts'),
     ...walk(join(repoRoot, '.github', 'workflows'), ['.yml', '.yaml']),
-    ...walk(join(repoRoot, 'checks'), ['.mjs', '.ts', '.yml']),
+    ...walk(join(repoRoot, 'checks'), ['.mjs', '.ts', '.yml', '.yaml']),
     ...walk(join(repoRoot, 'tools'), ['.mjs', '.ts', '.sh', '.yml']),
     ...walk(join(repoRoot, 'probes'), ['.mjs', '.ts']),
   ])
