@@ -1,4 +1,4 @@
-/** Native `sidebar.panellist` + `main[key='cabinet']` Cabinet Room panel (DSH 960px page, native Menu, StateDot/TextShimmer, Modal confirm, PresentedFileCard deliverables). */
+/** Cabinet Room panel (`main[key='cabinet']`, opened from the sidebar footer utilities; DSH 960px page, native Menu, StateDot/TextShimmer, Modal confirm, PresentedFileCard deliverables). */
 import type { AuthorizedDir, CabinetPresetId, ClearanceLevel, SeatSpec } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, isSeatRunning, useCabinetState } from './api'

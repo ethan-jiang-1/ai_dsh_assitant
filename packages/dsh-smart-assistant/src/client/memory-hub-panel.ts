@@ -1,4 +1,4 @@
-/** Native DSH `sidebar.panellist` order 3: AI-native `记忆与成果` (Memory & Vault) panel. */
+/** AI-native `记忆与成果` (Memory & Vault) panel, opened from the sidebar footer utilities. */
 import type { MemoryConflict } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, useCabinetState } from './api'

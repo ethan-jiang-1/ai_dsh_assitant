@@ -1,11 +1,11 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-04
 ---
 
 # 方案 A+（DSH-Native 终版）落地：薄壳左栏行动看板 + 全原生 DSH 机制协同
 
-> 立卡：2026-12-04 ｜ 状态：待落地 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：none ｜ 审查：agent — 3 切片全部落地，`pnpm check`（339 tests + 17/17 gates）、`pnpm cdp:journeys`（5/5）与 `pnpm walk:dirty`（1600/1440/1280 全绿 + 截图视觉复核修复 `.selected` 样式冲突）全绿，待用户最终实机验收后归档 ｜ 可关闭：否
+> 立卡：2026-12-04 ｜ 状态：已结 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：none ｜ 审查：agent — 3 切片全部落地，`pnpm check`（339 tests + 17/17 gates）、`pnpm cdp:journeys`（5/5）与 `pnpm walk:dirty`（1600/1440/1280 全绿 + 截图视觉复核修复 `.selected` 样式冲突）全绿；用户 2026-12-04 确认实现早已达成并批准结卡归档（研究目录 `261203-main-vs-sub-conversation-ux/` 一并迁入 `_archive/research/`） ｜ 可关闭：是
 
 > 来源：用户审定终版交互体验并明确要求「最大化充分利用 DSH 原生组件与原生机制，尽量不自造轮子」，经核验 `vendor/dsh` 真实源码后收口为本 DSH-Native 终版实施卡；完整设计见 [261204-final-ux-spec.md](../research/261203-main-vs-sub-conversation-ux/261204-final-ux-spec.md) 与视觉原型 [proto-final-executive-ux.html](../research/261203-main-vs-sub-conversation-ux/proto-final-executive-ux.html)。
 
@@ -17,7 +17,7 @@ opened: 2026-12-04
   2. **主画布纯白主场 vs 暖纸卷宗双境**：100% 复用原生 `ui-chat`，仅靠 `data-dsha-surface` 色温差 + 增量顶栏 `← 私人主理人` / `✓ 办完归档`（联动原生归档与撤销）让人 0.2 秒分清身在何处；
   3. **拍板、幕僚、交付、窄屏全吃 DSH 原生**：待拍板直接走原生 **`ui-user-questions`**（`ask_user_question` + `(推荐)` 自动预高亮选项芯片），幕僚过程透视直接复用原生 **`ui-subagent`**，文件交付走原生 **`ui-deliverables`** 并仅在右栏单槽叠加 `SourceLinkedReader` 离线复算核验，窄屏开右栏自动收左栏直接交给原生 **`ui-layout`**；
   4. **单点降噪 + 防错兜底**：左栏是唯一常驻待拍板总看板，主场 `ambient-dock` 仅留临时轻确认（新文件/记忆，无事 0px）；新事项静默落卡不抢焦点；主场随口提及活跃事项自动路由转交并回一行轻回执。
-- **完成条件**：3 个精简垂直切片全部落地并通过 `pnpm check`、DSH 插件五级测试台阶（导出守卫 → 行为 spec → HMR-safety → REAL 组合 → 转录/实机）及 1440px/1280px 深浅双态 CDP 实机验收，全程零触碰 `vendor/dsh` 且 Gate 1–16 全绿；结卡时就地更新现行契约 [docs/contracts/product.md](../../docs/contracts/product.md) 与既有 owner note [2026-11-29-ordinary-user-ux-shell-redesign.md](../../notes/implemented/feature/2026-11-29-ordinary-user-ux-shell-redesign.md)（故 `去向：none`，不另建重复 note）。
+- **完成条件**：3 个精简垂直切片全部落地并通过 `pnpm check`、DSH 插件五级测试台阶（导出守卫 → 行为 spec → HMR-safety → REAL 组合 → 转录/实机）及 1440px/1280px 深浅双态 CDP 实机验收，全程零触碰 `vendor/dsh` 且 Gate 1–16 全绿；结卡时就地更新现行契约 [docs/contracts/product.md](../../../docs/contracts/product.md) 与既有 owner note [2026-11-29-ordinary-user-ux-shell-redesign.md](../../../notes/implemented/feature/2026-11-29-ordinary-user-ux-shell-redesign.md)（故 `去向：none`，不另建重复 note）。
 
 ## 已知与未决
 
@@ -56,7 +56,7 @@ opened: 2026-12-04
    - `cabinet_open_matter` 静默落卡不自动弹窗抢焦点；主场随口补充已有活跃事项时主理人路由转交对应事项并返回简洁一行回执，不重复立项。
 4. **全局工程与测试地板**
    - 零修改 `vendor/dsh/`（Gate 5 绿）；
-   - 客户端改动按 [`docs/testing.md`](../../docs/testing.md) §五五级台阶交付（导出守卫 + 行为 spec + HMR-safety + REAL 组合 + 实机证据）；
+   - 客户端改动按 [`docs/testing.md`](../../../docs/testing.md) §五五级台阶交付（导出守卫 + 行为 spec + HMR-safety + REAL 组合 + 实机证据）；
    - `pnpm check`（`typecheck` + `test` + `verify`）全绿，1440px/1280px 浅深双态实机 CDP 验收通过。
 
 ## 切片台账
@@ -69,10 +69,10 @@ opened: 2026-12-04
 
 ## 仍未取
 
-- 3 个切片代码、契约与既有 note 均已同步且全门禁 + 实机 CDP 绿灯；待用户最终打开实机试用确认口味后，翻 `status: 已结` / `可关闭：是` 并连同研究目录一起归档。
+- 无。3 个切片代码、契约与既有 note 均已同步且全门禁 + 实机 CDP 绿灯；用户 2026-12-04 确认实现早已达成并批准结卡，本卡与研究目录 `261203-main-vs-sub-conversation-ux/` 已于同次改动一并迁入 `_archive/`。
 
 ## 关闭条件
 
 - 3 个切片全部完成并通过 `pnpm check` 与 1440px/1280px 浅深双态实机 CDP 验收；
-- 就地更新现行产品契约 [docs/contracts/product.md](../../docs/contracts/product.md) 与既有 owner note [2026-11-29-ordinary-user-ux-shell-redesign.md](../../notes/implemented/feature/2026-11-29-ordinary-user-ux-shell-redesign.md)；
+- 就地更新现行产品契约 [docs/contracts/product.md](../../../docs/contracts/product.md) 与既有 owner note [2026-11-29-ordinary-user-ux-shell-redesign.md](../../../notes/implemented/feature/2026-11-29-ordinary-user-ux-shell-redesign.md)；
 - 完成审查记录（`审查：`），将本卡翻为 `status: 已结`、`可关闭：是` 并归档至 `_backlog/_archive/settled_issues/`，同时随最后一个活消费者离开将研究目录 `_backlog/research/261203-main-vs-sub-conversation-ux/` 原样迁入 `_backlog/_archive/research/`。

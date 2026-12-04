@@ -7,7 +7,7 @@ intent: 经 Owner 拍定并按「最大化复用 DSH 原生组件与机制、最
 
 > **版本定位**：经项目 Owner 按 **DSH-Native-First** 原则完成最终精炼的**唯一现行终版规范**（未选候选与初版草稿已清理并标记为已淘汰）。
 > **可交互视觉/交互原型**：[proto-final-executive-ux.html](proto-final-executive-ux.html)（验证终版视觉气质、信息层级与管理者零摩擦体验）。
-> **对应实施卡**：[261204-executive-ux-lobby-and-matter-brief.md](../../issues/261204-executive-ux-lobby-and-matter-brief.md)
+> **对应实施卡**：[261204-executive-ux-lobby-and-matter-brief.md](../../settled_issues/261204-executive-ux-lobby-and-matter-brief.md)（已结，2026-12-04）
 
 ---
 
@@ -117,7 +117,7 @@ intent: 经 Owner 拍定并按「最大化复用 DSH 原生组件与机制、最
 
 ## 五、DSH 原生落点与 3 个精简垂直切片（对应实施卡）
 
-本终版已落入 [261204-executive-ux-lobby-and-matter-brief.md](../../issues/261204-executive-ux-lobby-and-matter-brief.md)，按 **3 个精简垂直切片** 推进（全程零碰 `vendor/dsh`、Gate 1–16 全绿）：
+本终版已落入 [261204-executive-ux-lobby-and-matter-brief.md](../../settled_issues/261204-executive-ux-lobby-and-matter-brief.md)（已结，2026-12-04），按 **3 个精简垂直切片** 推进（全程零碰 `vendor/dsh`、Gate 1–16 全绿）：
 
 1. **Slice 1 · 左栏薄壳行动看板与入口收口**：`sidebar.workspaces`（`priority: -10` ~180 行薄壳，消费原生 hooks/services/primitives）+ `sidebar.footer.action`（记忆/规矩/幕僚）+ Brand 安全回主场 + 隐藏 `⊕ 新会话` + DSH 五级测试台阶。
 2. **Slice 2 · 主画布暖纸双境、单点降噪与原生顶栏/交付接通**：`data-dsha-surface` 暖纸卷宗视觉 + 增量挂 `← 私人主理人` / `✓ 办完归档`（联动原生 `uiWorkspace.archiveSession`）+ 复用原生 `ui-subagent` 与 `ui-deliverables`（叠加 `SourceLinkedReader` 单槽复用）+ 主场 `ambient-dock` 降噪与折叠左栏兜底胶囊 + 全视图去黑话。

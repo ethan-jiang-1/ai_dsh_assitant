@@ -1,4 +1,4 @@
-/** Native DSH `sidebar.panellist` order 4: Routines panel (Switch toggles, native Schedule bridge, 1-click run + Toast). */
+/** Routines panel (Switch toggles, native Schedule bridge, 1-click run + Toast; opened from the sidebar footer utilities). */
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, useCabinetState } from './api'
 import { fmtRoutineReason, fmtRoutineTrigger, openSchedulesPanel, openSessionAndClose, readableSessionRef, registerNavPanel, tierBadge } from './chrome/cards'
