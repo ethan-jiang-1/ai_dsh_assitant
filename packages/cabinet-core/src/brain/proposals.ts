@@ -50,7 +50,27 @@ export interface MemoryProposalRecord {
 }
 
 const PROMPT_INJECTION_RE = /(?:ignore\s+(?:all\s+)?previous\s+instructions|<system(?:-reminder)?\b|<\/?tool_call\b|override\s+system\s+prompt|exfiltrate|execute\s+shell)/iu
+const UNTRUSTED_URL_RE = /(?:https?|file|ftp|javascript|data|vbscript):|\/\/[a-z0-9-]+\.[a-z]{2,}/iu
 const BULLET_HEADING_RE = /^(?:\*\*([^*:：]{1,40})\*\*|([^\s*:：]{1,24}))\s*[:：]/u
+
+function stripInvisibleMemoryChars(raw: string): string {
+  return raw.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/gu, '')
+}
+
+/** Validate a cleaned memory string against prompt-injection and untrusted-context URL exfil rules. */
+export function validateMemoryTextSafety(
+  cleaned: string,
+  options: { readonly untrustedContext?: boolean } = {},
+): string | undefined {
+  if (PROMPT_INJECTION_RE.test(cleaned)) {
+    return 'Rejected suspicious instruction-like pattern in memory bullet.'
+  }
+  // Every scheme that can exfiltrate or execute, plus protocol-relative hosts (BUG-158).
+  if (options.untrustedContext === true && UNTRUSTED_URL_RE.test(cleaned)) {
+    return 'Untrusted context memory proposals may not embed raw URLs.'
+  }
+  return undefined
+}
 
 function extractBulletHeading(bullet: string): string | undefined {
   const m = BULLET_HEADING_RE.exec(bullet.trim())
@@ -63,20 +83,14 @@ export function normalizeMemoryBullet(
   raw: string,
   options: { readonly untrustedContext?: boolean } = {},
 ): { readonly ok: true; readonly bullet: string } | { readonly ok: false; readonly error: string } {
-  const cleaned = raw
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/gu, '')
+  const cleaned = stripInvisibleMemoryChars(raw)
     .replace(/[\r\n]+/g, ' ')
     .replace(/^\s*[-*•]\s+/u, '')
     .trim()
   if (cleaned === '') return { ok: false, error: 'Memory bullet must be non-empty.' }
   if (cleaned.length > 220) return { ok: false, error: 'Memory bullet exceeds 220 characters.' }
-  if (PROMPT_INJECTION_RE.test(cleaned)) {
-    return { ok: false, error: 'Rejected suspicious instruction-like pattern in memory bullet.' }
-  }
-  // Every scheme that can exfiltrate or execute, plus protocol-relative hosts (BUG-158).
-  if (options.untrustedContext === true && /(?:https?|file|ftp|javascript|data|vbscript):|\/\/[a-z0-9-]+\.[a-z]{2,}/iu.test(cleaned)) {
-    return { ok: false, error: 'Untrusted context memory proposals may not embed raw URLs.' }
-  }
+  const unsafe = validateMemoryTextSafety(cleaned, options)
+  if (unsafe !== undefined) return { ok: false, error: unsafe }
   return { ok: true, bullet: cleaned }
 }
 
@@ -263,18 +277,25 @@ export function composeMemoryBullet(input: {
 }
 
 /**
- * Bound and clean the provenance fields written to `memory-proposals.json` (BUG-158): raw hook
- * output used to reach disk unvalidated while only the composed line was normalized.
+ * Bound and clean the provenance fields written to `memory-proposals.json` (BUG-158 + BUG-375):
+ * strips invisible characters and drops any field matching prompt-injection or untrusted URL rules.
  */
-export function sanitizeProvenance(input: {
-  readonly sourceQuote?: string
-  readonly synthesis?: string
-  readonly scope?: string
-  readonly reviewTrigger?: string
-}): { readonly sourceQuote?: string; readonly synthesis?: string; readonly scope?: string; readonly reviewTrigger?: string } {
+export function sanitizeProvenance(
+  input: {
+    readonly sourceQuote?: string
+    readonly synthesis?: string
+    readonly scope?: string
+    readonly reviewTrigger?: string
+  },
+  options: { readonly untrustedContext?: boolean } = {},
+): { readonly sourceQuote?: string; readonly synthesis?: string; readonly scope?: string; readonly reviewTrigger?: string } {
   const clean = (value: string | undefined, max: number): string | undefined => {
-    const trimmed = value?.replace(/[\u0000-\u001f\u007f]+/gu, ' ').trim()
-    return trimmed === undefined || trimmed === '' ? undefined : trimmed.length > max ? `${trimmed.slice(0, max - 1)}…` : trimmed
+    const trimmed = value === undefined
+      ? undefined
+      : stripInvisibleMemoryChars(value).replace(/[\u0000-\u001f\u007f]+/gu, ' ').trim()
+    if (trimmed === undefined || trimmed === '') return undefined
+    if (validateMemoryTextSafety(trimmed, options) !== undefined) return undefined
+    return trimmed.length > max ? `${trimmed.slice(0, max - 1)}…` : trimmed
   }
   const sourceQuote = clean(input.sourceQuote, 120)
   const synthesis = clean(input.synthesis, 160)
@@ -286,6 +307,26 @@ export function sanitizeProvenance(input: {
     ...(scope !== undefined ? { scope } : {}),
     ...(reviewTrigger !== undefined ? { reviewTrigger } : {}),
   }
+}
+
+/** Validate raw provenance inputs before writing a proposal (BUG-375). */
+export function validateProvenanceSafety(
+  input: {
+    readonly sourceQuote?: string
+    readonly synthesis?: string
+    readonly scope?: string
+    readonly reviewTrigger?: string
+  },
+  options: { readonly untrustedContext?: boolean } = {},
+): string | undefined {
+  for (const raw of [input.sourceQuote, input.synthesis, input.scope, input.reviewTrigger]) {
+    if (typeof raw !== 'string') continue
+    const cleaned = stripInvisibleMemoryChars(raw).replace(/[\r\n]+/g, ' ').trim()
+    if (cleaned === '') continue
+    const err = validateMemoryTextSafety(cleaned, options)
+    if (err !== undefined) return err
+  }
+  return undefined
 }
 
 const normalizeForMatch = (text: string): string => text

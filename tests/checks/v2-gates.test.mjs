@@ -1,10 +1,12 @@
 /**
  * Negative-control (prove-it-red) tests for ALL 16 V2 mechanical gates + `wiring`.
  */
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { encodeBucketDir, loadBucketSessions } from '../../probes/diagnose/diagnose-core.mjs'
 import {
   corePurityAndSeatHardcodingProblems,
   dshCrossVersionGuardrailProblems,
@@ -45,6 +47,7 @@ import {
 } from '../../checks/verify/verify-checks.mjs'
 import { vendorStatusProblems } from '../../checks/gates/vendor-release.mjs'
 import { noteContentHash } from '../../checks/gates/notes.mjs'
+import { syncPreconditionProblems } from '../../tools/maintenance/sync-bookkeeping.mjs'
 
 const dirs = []
 afterEach(() => {
@@ -242,6 +245,55 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
     const emptyRepo = mkdtempSync(join(tmpdir(), 'v2-pin-'))
     dirs.push(emptyRepo)
     expect(pinProblems(emptyRepo).some(p => p.includes('vendor/dsh is not checked out'))).toBe(true)
+  })
+
+  it('gate 5a rejects branch checkout, non-tag commit, dirty edit, and untracked file in real git fixture', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'v2-pin-real-'))
+    dirs.push(repo)
+    const vendorDir = join(repo, 'vendor', 'dsh')
+    writeFixture(repo, '.gitmodules', '[submodule "vendor/dsh"]\n\tpath = vendor/dsh\n\turl = https://example.com/dsh.git\n')
+    writeFixture(vendorDir, 'packages/core/tools/src/index.ts', 'export const ok = true\n')
+
+    const gitV = args => execFileSync('git', ['-C', vendorDir, ...args], { encoding: 'utf8' }).trim()
+    gitV(['init'])
+    gitV(['config', 'user.email', 'test@example.com'])
+    gitV(['config', 'user.name', 'Test'])
+    gitV(['add', '.'])
+    gitV(['commit', '-m', 'init'])
+    gitV(['tag', 'dsh-v0.2.1-rc.5'])
+    const sha = gitV(['rev-parse', 'HEAD'])
+    gitV(['checkout', '--detach', 'dsh-v0.2.1-rc.5'])
+
+    writeFixture(repo, 'vendor/UPSTREAM.md', `| 钉住的 tag | \`dsh-v0.2.1-rc.5\` |\n| 精确 SHA | \`${sha}\` |\n`)
+    expect(pinProblems(repo)).toEqual([])
+
+    // Untracked file inside vendor/dsh
+    writeFixture(vendorDir, 'hack.ts', 'export const hack = 1\n')
+    expect(pinProblems(repo).some(p => p.includes('untracked'))).toBe(true)
+    rmSync(join(vendorDir, 'hack.ts'))
+
+    // Modified tracked file inside vendor/dsh
+    writeFixture(vendorDir, 'packages/core/tools/src/index.ts', 'export const ok = false\n')
+    expect(pinProblems(repo).some(p => p.includes('modified/staged'))).toBe(true)
+    gitV(['checkout', '--', 'packages/core/tools/src/index.ts'])
+
+    // Checked out on a local branch instead of detached tag
+    gitV(['checkout', '-b', 'local-hack'])
+    expect(pinProblems(repo).some(p => p.includes('must stay detached at the pinned tag, not on branch "local-hack"'))).toBe(true)
+
+    // Extra commit ahead of tag
+    writeFixture(vendorDir, 'packages/core/tools/src/index.ts', 'export const ahead = true\n')
+    gitV(['add', '.'])
+    gitV(['commit', '-m', 'ahead'])
+    gitV(['checkout', '--detach', 'HEAD'])
+    expect(pinProblems(repo).some(p => p.includes('not at an exact release tag'))).toBe(true)
+  })
+
+  it('sync-dsh precondition guard requires --confirm-human-sync, --tag, and clean vendor/dsh', () => {
+    expect(syncPreconditionProblems({ tag: 'dsh-v0.2.1-rc.5', confirmHumanSync: false, vendorStatus: '' }).some(p => p.includes('--confirm-human-sync'))).toBe(true)
+    expect(syncPreconditionProblems({ tag: '', confirmHumanSync: true, vendorStatus: '' }).some(p => p.includes('--tag'))).toBe(true)
+    expect(syncPreconditionProblems({ tag: 'dsh-v0.2.1-rc.5', confirmHumanSync: true, vendorStatus: ' M foo.ts\n' }).some(p => p.includes('dirty'))).toBe(true)
+    expect(syncPreconditionProblems({ tag: 'dsh-v0.2.1-rc.5', confirmHumanSync: true, vendorStatus: '' })).toEqual([])
   })
 
   it('gate 5b exempts archive/* tags while still flagging mismatched semver release tags', () => {
@@ -785,6 +837,21 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     expect(compProblems.some(p => p.includes('override ledger row "ghost-override"'))).toBe(true)
     expect(compProblems.some(p => p.includes('declares 10 bare overrides, but cordis.patch.yml has 1'))).toBe(true)
 
+    // BUG-390: shipped headless.patch.yml parity & package.json exposure checks
+    writeFileSync(join(pkgDir, 'headless.patch.yml'), '- id: cabinet-roster\n  disabled: true\n', 'utf8')
+    const headlessDriftProblems = compositionHygieneProblems({
+      yamlFiles: [],
+      patchText: '- id: tool-working-directory\n  disabled: true\n',
+      headlessText: '- id: cabinet-roster\n  disabled: true\n- id: tool-bash\n  disabled: true\n',
+      shippedHeadlessText: '- id: cabinet-roster\n  disabled: true\n',
+      packageManifest: { exports: { '.': './entry.js' }, files: ['lib'] },
+      productDocText: '| `tool-working-directory` | `disabled: true` | reason |\n',
+      packageDir: pkgDir,
+    })
+    expect(headlessDriftProblems.some(p => p.includes('headless.patch.yml has drifted'))).toBe(true)
+    expect(headlessDriftProblems.some(p => p.includes('files[] must include "headless.patch.yml"'))).toBe(true)
+    expect(headlessDriftProblems.some(p => p.includes('exports must expose "./headless.patch.yml"'))).toBe(true)
+
     // 5. Gate 14 + 15: shipped package README _backlog/notes/ & package-escape ban + premature/unarchived issue closure ban
     const pkgSubdir = join(root, 'packages', 'demo')
     mkdirSync(pkgSubdir, { recursive: true })
@@ -1238,5 +1305,21 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     expect(r4Bl.some(p => p.includes('261204-bold.md') && p.includes('unfinished slice status "待推进"'))).toBe(true)
     expect(r4Bl.some(p => p.includes('missing "已分配到 BUG-0"'))).toBe(true)
     expect(r4Bl.some(p => p.includes('missing "Next BUG ID = 1"'))).toBe(true)
+
+    // BUG-391: loadBucketSessions finds explicitSessionId across all buckets even when active deskDir bucket exists
+    const diagRoot = mkdtempSync(join(tmpdir(), 'bug391-diag-'))
+    dirs.push(diagRoot)
+    const activeDesk = join(diagRoot, 'active-desk')
+    const otherDesk = join(diagRoot, 'other-repo')
+    const sessRoot = join(diagRoot, 'sessions')
+    const activeBucket = join(sessRoot, encodeBucketDir(activeDesk))
+    const otherBucket = join(sessRoot, encodeBucketDir(otherDesk))
+    mkdirSync(join(activeBucket, 'sess-desk-1'), { recursive: true })
+    mkdirSync(join(otherBucket, 'sess-other-2'), { recursive: true })
+    writeFileSync(join(activeBucket, 'sess-desk-1', 'session.v4.jsonl'), JSON.stringify({ type: 'session', id: 'sess-desk-1', cwd: activeDesk }) + '\n', 'utf8')
+    writeFileSync(join(otherBucket, 'sess-other-2', 'session.v4.jsonl'), JSON.stringify({ type: 'session', id: 'sess-other-2', cwd: otherDesk }) + '\n', 'utf8')
+    const foundOther = loadBucketSessions(sessRoot, activeDesk, 'sess-other-2')
+    expect(foundOther.bucketDir).toBe(otherBucket)
+    expect(foundOther.sessionsById.has('sess-other-2')).toBe(true)
   })
 })

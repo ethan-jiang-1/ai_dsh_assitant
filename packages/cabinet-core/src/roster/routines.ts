@@ -62,6 +62,11 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 const VALID_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?$/u
 const FIVE_FIELD_CRON_RE = /^\S+(?:\s+\S+){4}$/u
 
+/** Normalize `HH:mm` into `HH:mm:ss` required by `@deepseek-ai/dsh-schedule` (`localClockTime`). */
+export function normalizeClockTime(raw: string): string {
+  return /^([01]\d|2[0-3]):[0-5]\d$/u.test(raw) ? `${raw}:00` : raw
+}
+
 function isValidTimeZone(tz: string): boolean {
   try {
     Intl.DateTimeFormat(undefined, { timeZone: tz })
@@ -182,7 +187,7 @@ export function toRoutineSchedulePayload(routine: RoutineSpec): Record<string, u
   const timeZone = sched.timeZone ?? 'Asia/Shanghai'
   if (!isValidTimeZone(timeZone)) return undefined
   if (sched.kind === 'daily' && sched.time && VALID_TIME_RE.test(sched.time)) {
-    return { title: `[Routine] ${routine.title}`, prompt: routine.prompt, daily: { time: sched.time, time_zone: timeZone } }
+    return { title: `[Routine] ${routine.title}`, prompt: routine.prompt, daily: { time: normalizeClockTime(sched.time), time_zone: timeZone } }
   }
   if (
     sched.kind === 'weekly'
@@ -190,7 +195,7 @@ export function toRoutineSchedulePayload(routine: RoutineSpec): Record<string, u
     && sched.weekdays && sched.weekdays.length > 0
     && sched.weekdays.every(n => Number.isInteger(n) && n >= 1 && n <= 7)
   ) {
-    return { title: `[Routine] ${routine.title}`, prompt: routine.prompt, weekly: { time: sched.time, weekdays: [...sched.weekdays], time_zone: timeZone } }
+    return { title: `[Routine] ${routine.title}`, prompt: routine.prompt, weekly: { time: normalizeClockTime(sched.time), weekdays: [...sched.weekdays], time_zone: timeZone } }
   }
   if (sched.kind === 'cron' && sched.expression && FIVE_FIELD_CRON_RE.test(sched.expression)) {
     return { title: `[Routine] ${routine.title}`, prompt: routine.prompt, cron: { expression: sched.expression, time_zone: timeZone } }

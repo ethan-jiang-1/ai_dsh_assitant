@@ -43,6 +43,7 @@ export function formatThreePartRefusal(input: ThreePartRefusal): string {
 
 const WRITE_TOOLS = new Set(['write', 'edit'])
 const RECURSIVE_SEARCH_TOOLS = new Set(['grep', 'glob'])
+const VERIFY_TOOLS = new Set(['verify_deliverable'])
 const EXTERNAL_WEB_TOOLS = new Set(['web_search', 'web_fetch', 'browser_navigate', 'browser_click'])
 const SHELL_TOOLS = new Set(['bash', 'pwsh', 'shell'])
 const WORKFLOW_TOOLS = new Set(['workflow', 'run_workflow'])
@@ -240,6 +241,8 @@ export function checkHardGuardSync(
   const pathArgs = extractToolPathArgs(toolName, args, ctx.sessionCwd)
   const isWrite = WRITE_TOOLS.has(toolName)
   const isRecursiveSearch = RECURSIVE_SEARCH_TOOLS.has(toolName)
+  const isVerifyTool = VERIFY_TOOLS.has(toolName)
+  const isSubtreeTool = isRecursiveSearch || isVerifyTool
   const isMcp = toolName.startsWith('mcp__')
 
   for (const rawPath of pathArgs) {
@@ -250,9 +253,9 @@ export function checkHardGuardSync(
 
     // 5a. All seats: unconditional credential & secret directory hard deny (including recursive search ancestors, BUG-188 + BUG-360)
     const credHit = matchesCredentialPath(canonical, dshHomeCanonical, userHomeCanonical, fold, inside)
-      ?? (isRecursiveSearch && inside(dshHomeCanonical, canonical)
+      ?? (isSubtreeTool && inside(dshHomeCanonical, canonical)
         ? 'DSH credentials root (<dshHome>/.credentials*)'
-        : isRecursiveSearch
+        : isSubtreeTool
           ? SENSITIVE_USER_ENTRIES
               .map(entry => ({ label: entry.label, path: join(userHomeCanonical, entry.rel) }))
               .find(({ path }) => inside(path, canonical))?.label
@@ -281,24 +284,24 @@ export function checkHardGuardSync(
 
     // 5c. External-tier / internal-clearance read & search fence
     if (ctx.seat.preset === 'cabinet-external' || ctx.seat.clearance === 'internal') {
-      if (inside(canonical, sessionsCanonical) || (isRecursiveSearch && inside(sessionsCanonical, canonical))) {
+      if (inside(canonical, sessionsCanonical) || (isSubtreeTool && inside(sessionsCanonical, canonical))) {
         return formatThreePartRefusal({
           reason: '情报外联档（internal 密级）严禁读取或递归检索 <dshHome>/sessions/ 会话日志目录。',
           impact: `工具 ${toolName} 访问 "${rawPath}"（真实路径触及 sessions/）已被阻断。`,
           howToFix: '如需历史背景，请由主人或协调席摘录脱敏要点后转交。',
         })
       }
-      if (inside(canonical, confidentialCanonical) || (isRecursiveSearch && inside(confidentialCanonical, canonical))) {
+      if (inside(canonical, confidentialCanonical) || (isSubtreeTool && inside(confidentialCanonical, canonical))) {
         return formatThreePartRefusal({
           reason: '情报外联档（internal 密级）严禁访问或递归检索 shared/confidential/ 高管机密目录。',
           impact: `工具 ${toolName} 对 "${rawPath}" 的访问会触及机密目录，已被阻断。`,
           howToFix: '机密资料仅供 confidential 密级席位处理；请改在工作台检索或直接读取允许的共享文件（如 shared/MEMORY.md、shared/commitments.md）。',
         })
       }
-      // Block peeking into other advisors' private memory/soul directories (including ancestor grep/glob)
+      // Block peeking into other advisors' private memory/soul directories (including ancestor grep/glob/verify)
       if (
         (inside(canonical, advisorsRootCanonical) && !inside(canonical, ownAdvisorCanonical))
-        || (isRecursiveSearch && inside(advisorsRootCanonical, canonical) && !inside(canonical, ownAdvisorCanonical))
+        || (isSubtreeTool && inside(advisorsRootCanonical, canonical) && !inside(canonical, ownAdvisorCanonical))
       ) {
         return formatThreePartRefusal({
           reason: `情报外联档严禁跨席读取或递归检索其他幕僚私有目录（${rawPath}）。`,
@@ -310,6 +313,7 @@ export function checkHardGuardSync(
       // directory and non-confidential shared notes; writes reach ONLY the desk and explicitly
       // read-write authorized dirs. The host's control plane (shared/*.json, cabinet.yaml,
       // dispatches.json, audit) is never a writable surface for any seat (BUG-143).
+      // BUG-373: `verify_deliverable` may ONLY target `deskDir` or explicitly authorized dirs.
       const sharedRoot = join(dataDirCanonical, 'shared')
       const controlPlane =
         sameFile(canonical, join(dataDirCanonical, 'cabinet.yaml'))
@@ -319,9 +323,9 @@ export function checkHardGuardSync(
       const allowedExternal = controlPlane
         ? false
         : inside(canonical, deskDirCanonical)
-          || (!isWrite && inside(canonical, ownAdvisorCanonical))
-          || (!isWrite && inside(canonical, sharedRoot) && !inside(canonical, confidentialCanonical))
-          || (!isWrite && sameFile(canonical, join(dataDirCanonical, 'USER.md')))
+          || (!isWrite && !isVerifyTool && inside(canonical, ownAdvisorCanonical))
+          || (!isWrite && !isVerifyTool && inside(canonical, sharedRoot) && !inside(canonical, confidentialCanonical))
+          || (!isWrite && !isVerifyTool && sameFile(canonical, join(dataDirCanonical, 'USER.md')))
           || (matchedAuth !== undefined && (!isWrite || matchedAuth.mode === 'read-write'))
       if (!allowedExternal) {
         return formatThreePartRefusal({

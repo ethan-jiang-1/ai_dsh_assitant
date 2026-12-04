@@ -17,7 +17,7 @@
  * - `cabinet-roster` is a Web-only row and stays pending without `sessionController` — asserting its
  *   absence *is* the headless contract, not a gap.
  */
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -327,6 +327,14 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
     const skills = row('skill-filesystem')?.config as { includeDefaultRoots?: boolean }
     expect(skills.includeDefaultRoots).toBe(false)
     expect(overlayRow('skill-filesystem')?.config).toEqual(skills)
+
+    // BUG-393: ask_user_question in cabinet-general runs in timed mode so foreground waits continue instead of wedging.
+    expect((row('tool-ask-user')?.config as { mode?: string } | undefined)?.mode).toBe('timed')
+
+    // BUG-390: shipped ./headless.patch.yml exists, matches dev headless overlay, and is documented for headless installs
+    const shippedHeadless = loadOverlayPatches('shipped-headless', join(BUNDLE_DIR, 'headless.patch.yml'))
+    expect(shippedHeadless).toEqual(overlayPatch())
+    expect(readFileSync(join(BUNDLE_DIR, 'README.md'), 'utf8')).toContain('./headless.patch.yml')
   })
 
   it('a REAL headless-plane boot leaks no repo AGENTS.md, no developer skill and no coding persona', async () => {

@@ -10,7 +10,7 @@ import { extname } from 'node:path'
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { parseCitationLocator } from './citations.ts'
-import { extractDocumentText, isBinaryDocumentExtension } from './document-reader.ts'
+import { extractDocumentLines, extractDocumentText, formatDocumentLineWindow, isBinaryDocumentExtension } from './document-reader.ts'
 
 const OPAQUE_BINARY_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.bmp', '.zip', '.gz', '.tar', '.7z', '.bin', '.exe'])
 
@@ -44,6 +44,7 @@ export interface DeliverableFileView {
   readonly path: string
   readonly content: string
   readonly truncated: boolean
+  readonly startLine?: number
   readonly highlightLines?: readonly [number, number]
 }
 
@@ -259,12 +260,31 @@ export function readCitedSource(
   }
   const ext = extname(rel.value).toLowerCase()
   let rawText: string
+  let extractedTruncated = false
+  let startLine = 1
+  let binaryHighlight: readonly [number, number] | undefined
   if (isBinaryDocumentExtension(ext)) {
-    const extracted = extractDocumentText(resolved.value, { maxLines: 500, maxChars: 64_000 })
+    const extracted = extractDocumentLines(resolved.value)
     if (!extracted.ok) {
       return { ok: false, errorCode: 'unreadable', reason: extracted.error ?? `unreadable document "${rel.value}"` }
     }
-    rawText = extracted.content !== '' ? extracted.content : `[Empty ${extracted.format.toUpperCase()} document: ${rel.value}]`
+    if (extracted.lines.length === 0) {
+      rawText = `[Empty ${extracted.format.toUpperCase()} document: ${rel.value}]`
+      extractedTruncated = extracted.budgetExceeded
+    } else {
+      binaryHighlight = parsed.highlightLines ?? locateHighlightLine(extracted.lines.join('\n'), parsed.page, parsed.section)
+      if (binaryHighlight !== undefined && binaryHighlight[0] > 400) {
+        startLine = Math.max(1, binaryHighlight[0] - 50)
+      }
+      const win = formatDocumentLineWindow(extracted.lines, {
+        startLine,
+        maxLines: 500,
+        maxChars: 64_000,
+        budgetExceeded: extracted.budgetExceeded,
+      })
+      rawText = win.content
+      extractedTruncated = win.truncated
+    }
   } else if (OPAQUE_BINARY_EXTENSIONS.has(ext)) {
     return { ok: false, errorCode: 'unreadable', reason: `binary file "${rel.value}" cannot be previewed as text` }
   } else {
@@ -277,12 +297,13 @@ export function readCitedSource(
     rawText = read.value
   }
   const bounded = truncateText(rawText)
-  const highlightLines = parsed.highlightLines ?? locateHighlightLine(bounded.content, parsed.page, parsed.section)
+  const highlightLines = binaryHighlight ?? parsed.highlightLines ?? locateHighlightLine(bounded.content, parsed.page, parsed.section)
   return {
     ok: true,
     path: rel.value,
     content: bounded.content,
-    truncated: bounded.truncated,
+    truncated: extractedTruncated || bounded.truncated,
+    ...(startLine > 1 ? { startLine } : {}),
     ...(highlightLines === undefined ? {} : { highlightLines }),
   }
 }

@@ -51,7 +51,7 @@ Before marking any multi-slice card `可关闭：是` or moving it into `_backlo
 1. **Archive, note seal & ADR boundaries**: if you touched `notes/archived/`, run `pnpm verify-notes-archive`; if you added, updated, or retired a note in `notes/{proposed,implemented,rejected}/`, run the `agent-note-judgment` check (single-owner decision rationale, live owner inbound link per Gate 16, zero `_backlog/` links inside `docs/` or `notes/`, zero broken entrypoint links per Gate 13), and verify touched `docs/` contracts still align with their linked `notes/rejected/` guardrails and reintroduction conditions (run the 3-state resurrection closure if a condition was met).
 2. **Prose vs code drift spot-check**: verify that any path, command, count, or budget mentioned in `AGENTS.md`, `docs/`, `_backlog/`, or `packages/dsh-smart-assistant/README.md` matches the touched files on disk (`rg` the changed symbol or count).
 3. **Artifact freshness**: if `package.json`, `src/`, `packages/dsh-smart-assistant/bootstrap.mjs`, or `presets/` changed, rebuild (`pnpm build`) and run `pnpm check` + any matching supplemental surface gates (`pnpm cdp:journeys`, `pnpm pack-parity`, `pnpm release-smoke`, or `pnpm export-dist` when `_dist/` is stale).
-4. **Upstream read-only & scratch cleanliness**: confirm `git -C vendor/dsh status --porcelain` is empty and no stray files sit directly under `runtime/tmp/`.
+4. **Upstream read-only & scratch cleanliness**: confirm `git -C vendor/dsh status --porcelain` is empty, `vendor/dsh` stays detached at the pinned tag recorded in `vendor/UPSTREAM.md` (never changed without an explicit, deterministic human request via `pnpm sync-dsh -- --tag <tag> --confirm-human-sync`), and no stray files sit directly under `runtime/tmp/`.
 
 ## Hard-won details
 

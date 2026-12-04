@@ -196,10 +196,12 @@ check('gate 08: YAML composition hygiene, closure rules, override ledger & headl
   compositionHygieneProblems({
     yamlFiles: readFileObjs([
       join(packageDir, 'cordis.patch.yml'),
+      join(packageDir, 'headless.patch.yml'),
       ...walk(join(repoRoot, 'tools', 'dev', 'overlays'), ['.yml']),
     ]),
     patchText: read(join(packageDir, 'cordis.patch.yml')),
     headlessText: read(join(repoRoot, 'tools', 'dev', 'overlays', 'profile-patch-headless.yml')),
+    shippedHeadlessText: read(join(packageDir, 'headless.patch.yml')),
     packageManifest: JSON.parse(read(join(packageDir, 'package.json'))),
     productDocText: read(join(repoRoot, 'docs', 'contracts', 'product.md')),
     packageDir,

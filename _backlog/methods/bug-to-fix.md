@@ -33,7 +33,7 @@ Fixing or testing at a lower boundary than the failure is a **false green**. Fol
 | Patch rows, package exports, self-contained `lib/` | `cordis.patch.yml`, `package.json`, `tsdown*.config.ts` | `pnpm build` → `pnpm test` (`tests/composition/*.spec.ts`) + `pnpm verify` | Reading YAML or calling `apply(ctx)` manually instead of built `lib/` |
 | Shipped tarball, `bootstrap.mjs`, clean installs | `bootstrap.mjs`, `tools/release/`, `package.json` | `pnpm test:checks` + `pnpm release-smoke` / `checks/release/install-parity.mjs` | `pnpm start` dev overlay green claimed as installed-tarball green |
 | Repo gates, generators, dev launchers | `checks/`, `tools/` | `pnpm test:checks` (with negative fixture) + `pnpm verify` | Hand-running a happy path without prove-it-red negative fixture |
-| Upstream DSH platform mechanism | `vendor/dsh/` (read-only) | Read pinned source + seam probe; record upstream gap | Patching `vendor/dsh/` directly or trusting ambient `~/.dsh` |
+| Upstream DSH platform mechanism | `vendor/dsh/` (strictly read-only; pinned detached tag) | Read pinned source + seam probe; record upstream gap | Patching/branching `vendor/dsh/`, trusting `~/.dsh`, or bumping pins without explicit human sync directive |
 
 ## 2. Batch mode: cluster by shared mechanism before fixing
 
@@ -91,7 +91,7 @@ Stop and escalate instead of improvising when:
 
 - The defect cannot be reproduced at any shipped boundary and no seam exists to test it.
 - Expected contract behavior is ambiguous or contested (route to an issue).
-- The fix requires modifying `vendor/dsh`, changing core DSH agent-loop invariants, or touching an unreleased protected surface (`等人拍板`).
+- The fix requires modifying `vendor/dsh` or adjusting its pinned upstream tag (`等人拍板` — `vendor/dsh` is strictly read-only and may ONLY be adjusted upon an explicit, deterministic human request via `pnpm sync-dsh -- --tag <tag> --confirm-human-sync`), changing core DSH agent-loop invariants, or touching an unreleased protected surface.
 - Only a lower-boundary unit test exists while the failure lives in composition, tarball install, browser rendering or model request assembly.
 
 ## Anti-patterns

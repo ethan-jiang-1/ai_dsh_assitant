@@ -103,4 +103,4 @@ Explicitly not covered: <rung, why, follow-up card>
 - `DSH_SNAPSHOT=refresh` without reading the diff;
 - `.skip` / `.only` / `.todo` or file-level suppressions (the runner rejects them);
 - put a manual lane (`cdp`, `eval`, perf) inside `pnpm check` without making its skip visible;
-- touch `vendor/dsh/` — copy the skeleton, cite the path in a comment.
+- touch, branch, or patch `vendor/dsh/` — copy the skeleton, cite the path in a comment; any pin adjustment requires an explicit, deterministic human request and upstream sync (`pnpm sync-dsh -- --tag <tag> --confirm-human-sync`) only.

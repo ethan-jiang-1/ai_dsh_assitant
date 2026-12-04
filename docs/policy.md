@@ -10,7 +10,7 @@
 | 02 | 架构边界 | 5 条 DSH 跨版本护栏（禁 `agents.roots()` / `agents.resume()` / `settings.register()` / 直写会话 JSONL 文件；官方 `ignorable: true` `appendPluginRecord` 只读迹线除外；`MessageSourceMap` 交叉 `& ContextFormed`；function 插件入口 `src/index.ts` / `src/roster.ts` 只具名导出 `name` / `inject` / `apply` 且禁 `export default`——`Loader.unwrapExports` 偏取 `.default`，DSH postmortem 0001）；外加协议常量防漂移、客户端 XSS / API 错误正则防回潮与 `tests/` 全仓禁止 `FakeAgent` / `ctx.provide('tools'\|'agents'\|'systemPrompt', fake)` | `checks/gates/architecture-boundary.mjs` |
 | 03 | 架构边界 | 严禁禁用原生 `ui-sidebar` | `checks/gates/architecture-boundary.mjs` |
 | 04 | 架构边界 | 三档能力预设物理隔离（禁全局 `tool-working-directory`、`external` 无 Shell/跨库检索、`sealed` 无外网/Shell、`tool-subagent` 禁选外部预设） | `checks/gates/architecture-boundary.mjs` |
-| 05 | 宿主构建 | `vendor/dsh` 只读洁净（禁任何修改与未跟踪文件）与钉位校验 + semver 发布 Tag 一致性（`pnpm verify:fast` 必跑，豁免 `archive/*`；打发布 tag 后自动激活校核） | `checks/gates/vendor-release.mjs` |
+| 05 | 宿主构建 | `vendor/dsh` 只读洁净（禁任何修改与未跟踪文件、强制 detached 精确 tag 态）与钉位校验 + semver 发布 Tag 一致性（`pnpm verify:fast` 必跑，豁免 `archive/*`；打发布 tag 后自动激活校核） | `checks/gates/vendor-release.mjs` |
 | 06 | 宿主构建 | `@deepseek-ai/*` peer 依赖、`cabinet-core` 不进 `dependencies`、`package.json` 的 `--noEmit` / `cabinet-core` typecheck 与 `prepack` 产物防线声明、`engines` 与 `release-verification.json` 钉位、`tsconfig.base.json` 双向路径对齐、`tsconfig.tsx.json` 新鲜度与 `tsconfig.scripts.json` 零 `exclude` 盲区（实际类型检查由 `pnpm typecheck` 执行，涵盖 `tsconfig.scripts.strict.json` 等全部 5 份配置） | `checks/gates/vendor-release.mjs` · `checks/gates/resolution.mjs` |
 | 07 | 宿主构建 | 双端 `tsdown` scratch 字节新鲜度校验（缺失 `lib/` 必红，Node + Browser）、浏览器 classic-script 安全与客户端 `<= 3,000` 行预算及入口注释一致校验（`Gate 7b`，达 90% 即 `2,700` 行触发余量预警） | `checks/gates/build-freshness.mjs` |
 | 08 | 宿主构建 | YAML 组合解析、核心零非闭包实验包/目录选择器/`office-to-pdf`、override 台账与 `vendor/UPSTREAM.md` 双向一致、exports 目标无条件存在校验、Headless 禁用 `cabinet-roster` | `checks/gates/composition.mjs` |
@@ -27,7 +27,7 @@
 
 ## 二、DSH 平台偏离与适配原则
 
-1. **`vendor/dsh` 绝对只读铁律**：严禁修改、新增或删除 `vendor/dsh/` 内任何文件，也严禁私动子模块 HEAD；上游限制只能在本仓适配层绕行或记录上游反馈，由 Gate 5 在全量与快速校验中机械阻断；
+1. **`vendor/dsh` 绝对只读与唯一人类上游同步铁律（最高宪章）**：严禁修改、新增、删除、打补丁、切出分支或私动 `vendor/dsh/` 内任何文件与子模块 `HEAD`；上游限制只能在本仓适配层绕行或记录上游反馈。**任何对 `vendor/dsh/` 钉位的调整，必须由人类维护者明确、确定性、显性化提出要求，且唯一允许的手段是执行 `pnpm sync-dsh -- --tag <tag> --confirm-human-sync` 与上游同步**（由 Gate 5 与 `sync-dsh` 机械阻断）；
 2. 任何对 `vendor/dsh` 原生行的覆盖（裸 `- id:`）都必须登记于 [contracts/product.md](contracts/product.md) 覆盖台账，并接受 Gate 8 校核；
 3. 任何可选体验外挂（浏览器、语音、可视化、提示音）必须独立安装，不得污染核心闭包；
 4. 已被取代或证伪的旧门禁、死脚本与失效文档不滞留 HEAD，经提炼的防复犯理由统一沉淀至 `notes/rejected/{class}/`。

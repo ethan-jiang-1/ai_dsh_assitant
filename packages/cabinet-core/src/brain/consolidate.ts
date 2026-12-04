@@ -14,6 +14,7 @@
  */
 import { checkMemoryCap } from './memory-guard.ts'
 import type { NewConflictInput } from './conflicts.ts'
+import { normalizeMemoryBullet } from './proposals.ts'
 
 export interface ReflectionPromptInput {
   readonly seatDisplayName: string
@@ -198,10 +199,20 @@ export function parseAndApplyConsolidation(input: ApplyConsolidationInput): Cons
 
     // Conflict freeze: contradicting facts NEVER overwrite silently
     if (contradicts !== '') {
+      let proposedClaim = `[delete] ${targetText}`
+      if (text !== '') {
+        const normClaim = normalizeMemoryBullet(text, { untrustedContext: input.untrustedInput })
+        if (!normClaim.ok) {
+          skippedCount += 1
+          degraded = true
+          continue
+        }
+        proposedClaim = normClaim.bullet
+      }
       newConflicts.push({
         targetFile: input.targetFile,
         existingClaim: contradicts,
-        proposedClaim: text || `[delete] ${targetText}`,
+        proposedClaim,
         sourceSessionId: input.sessionId,
         untrusted: input.untrustedInput,
       })
@@ -210,23 +221,48 @@ export function parseAndApplyConsolidation(input: ApplyConsolidationInput): Cons
 
     // Untrusted input quarantine: cap importance & route to pending drafts, never auto-mutate memory
     if (input.untrustedInput) {
+      let draftText = targetText
+      if (text !== '') {
+        const normDraft = normalizeMemoryBullet(text, { untrustedContext: true })
+        if (!normDraft.ok) {
+          skippedCount += 1
+          degraded = true
+          continue
+        }
+        draftText = normDraft.bullet
+      }
       pendingDrafts.push({
         targetFile: input.targetFile,
         op,
-        text: text || targetText,
+        text: draftText,
         importance,
         reason: 'untrusted-input-cap',
       })
       continue
     }
 
-    // Trusted local update with 200-line / 25 KB cap protection
+    // Trusted local update with 200-line / 25 KB cap protection + BUG-376 bullet normalization
     let candidate = working
     if (op === 'append') {
-      const bullet = text.startsWith('- ') ? text : `- ${text}`
-      if (working.includes(bullet)) continue
+      const norm = normalizeMemoryBullet(text, { untrustedContext: input.untrustedInput })
+      if (!norm.ok) {
+        skippedCount += 1
+        degraded = true
+        continue
+      }
+      const existingBullets = new Set(
+        working.split(/\r?\n/).map(line => line.trim().replace(/^[-*•]\s+/u, '')),
+      )
+      if (existingBullets.has(norm.bullet)) continue
+      const bullet = `- ${norm.bullet}`
       candidate = working.trimEnd() === '' ? `${bullet}\n` : `${working.trimEnd()}\n${bullet}\n`
     } else if (op === 'rewrite') {
+      const norm = normalizeMemoryBullet(text, { untrustedContext: input.untrustedInput })
+      if (!norm.ok) {
+        skippedCount += 1
+        degraded = true
+        continue
+      }
       const normalizedTarget = targetText.trim().replace(/^[-*•]\s+/u, '')
       const lines = working.split(/\r?\n/)
       const matchIdx = lines.findIndex((line) => {
@@ -238,7 +274,7 @@ export function parseAndApplyConsolidation(input: ApplyConsolidationInput): Cons
         degraded = true
         continue
       }
-      const replacement = lines[matchIdx]!.startsWith('- ') && !text.startsWith('- ') ? `- ${text}` : text
+      const replacement = lines[matchIdx]!.startsWith('- ') ? `- ${norm.bullet}` : norm.bullet
       lines[matchIdx] = replacement
       candidate = lines.join('\n')
     } else {

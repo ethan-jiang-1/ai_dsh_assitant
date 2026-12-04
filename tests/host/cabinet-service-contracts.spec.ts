@@ -9,8 +9,12 @@
  * (that is exactly postmortem 0001's shape), so the contract needs one assertion per path through the
  * real entry points.
  */
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { createAtScheduleRecord, parseWeeklyInput, ScheduleId } from '@deepseek-ai/dsh-schedule'
+import { Context } from '@deepseek-ai/cordis'
+import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import * as cabinetHost from '../../packages/dsh-smart-assistant/src/index.ts'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   createRealCabinetHarness,
@@ -78,4 +82,51 @@ describe('cabinet service contracts on the real stack', () => {
     expect(after.currentSessionId).toBeDefined()
     expect(after.currentSessionId).not.toBe(originalSession)
   }, 30_000)
+
+  it('BUG-388: morning-brief/SKILL.md examples use HH:mm:ss and pass real @deepseek-ai/dsh-schedule validation', () => {
+    const skillPath = join(process.cwd(), 'packages', 'dsh-smart-assistant', 'presets', 'assistant', 'skills', 'morning-brief', 'SKILL.md')
+    const md = readFileSync(skillPath, 'utf8')
+    const weeklyMatch = /weekly:\s*\{\s*weekdays:\s*\[\.\.\.\],\s*time:\s*'([^']+)'/u.exec(md)
+    expect(weeklyMatch?.[1]).toBe('09:00:00')
+    expect(() => parseWeeklyInput({ weekdays: [5], time: weeklyMatch![1]!, time_zone: 'Asia/Shanghai' })).not.toThrow()
+    const atIsoMatch = /YYYY-MM-DDT(\d{2}:\d{2}:\d{2})\+08:00/u.exec(md)
+    expect(atIsoMatch?.[1]).toBe('09:00:00')
+    expect(() => createAtScheduleRecord(ScheduleId('s1'), 'brief', `2099-12-10T${atIsoMatch![1]!}+08:00`, 0, 'title')).not.toThrow()
+    expect(() => createAtScheduleRecord(ScheduleId('s2'), 'brief', { date: '2099-12-10', time: atIsoMatch![1]!, time_zone: 'Asia/Shanghai' }, 0, 'title')).not.toThrow()
+  })
+
+  it('BUG-389: CabinetHostService honors valid ASSISTANT_WORKSPACE when config.deskDir is omitted and refuses unsafe targets', async () => {
+    const harness = await createRealCabinetHarness({ mountRoster: false })
+    activeHarnesses.push(harness)
+    const chosenWs = join(harness.tempRoot, 'bootstrap-chosen-workspace')
+    mkdirSync(chosenWs, { recursive: true })
+
+    const prevDshHome = process.env.DSH_HOME
+    const prevWs = process.env.ASSISTANT_WORKSPACE
+    const subHome = join(harness.tempRoot, 'bootstrap-dsh-home')
+    mkdirSync(subHome, { recursive: true })
+    process.env.DSH_HOME = subHome
+    process.env.ASSISTANT_WORKSPACE = chosenWs
+    const subCtx = new Context()
+    try {
+      await mountAgentLoopTestDependencies(subCtx, { workingDirectory: true })
+      await subCtx.plugin(cabinetHost, {})
+      const host = subCtx.get('cabinetHost') as { readonly deskDir: string }
+      expect(host.deskDir).toBe(chosenWs)
+      expect(existsSync(join(chosenWs, '.cabinet-desk'))).toBe(true)
+
+      await subCtx.fiber.dispose()
+      const badCtx = new Context()
+      await mountAgentLoopTestDependencies(badCtx, { workingDirectory: true })
+      process.env.ASSISTANT_WORKSPACE = join(subHome, 'cabinet')
+      await expect(badCtx.plugin(cabinetHost, {})).rejects.toThrow(/refusing invalid ASSISTANT_WORKSPACE/u)
+      await badCtx.fiber.dispose().catch(() => {})
+    } finally {
+      if (prevDshHome === undefined) Reflect.deleteProperty(process.env, 'DSH_HOME')
+      else process.env.DSH_HOME = prevDshHome
+      if (prevWs === undefined) Reflect.deleteProperty(process.env, 'ASSISTANT_WORKSPACE')
+      else process.env.ASSISTANT_WORKSPACE = prevWs
+      await subCtx.fiber.dispose().catch(() => {})
+    }
+  })
 })

@@ -109,7 +109,7 @@ edit), and `cordis.patch.yml` composition edits (`patchReload: live`).
   or when `ASSISTANT_DSH_FROM_SOURCE=1` asks for it. Source launch is never wrong — just slower.
 
 If a start suddenly reports the source path, the reason is printed with it; fix the stated condition
-(`bash tools/dev/prepare.sh`, `pnpm sync-dsh …`) instead of overriding the guard.
+(`bash tools/dev/prepare.sh`, or — ONLY when a human explicitly requests an upstream pin sync — `pnpm sync-dsh -- --tag <tag> --confirm-human-sync`) instead of overriding the guard or touching `vendor/dsh/`.
 
 ## Measure before/after
 

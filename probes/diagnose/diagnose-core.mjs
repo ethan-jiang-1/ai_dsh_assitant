@@ -469,11 +469,13 @@ export function loadBucketSessions(sessionsRoot, deskDir, explicitSessionId) {
   // Prefer the encoded bucket matching deskDir or its realpath (e.g. macOS /tmp -> /private/tmp).
   const canonicalDesk = canonicalizePath(deskDir)
   const directCandidates = [...new Set([deskDir, canonicalDesk].filter(Boolean))].map(p => join(sessionsRoot, encodeBucketDir(p)))
-  let bucketDir = directCandidates.find(d => existsSync(d)) ?? ''
+  let bucketDir = explicitSessionId
+    ? (directCandidates.find(d => existsSync(join(d, explicitSessionId))) ?? '')
+    : (directCandidates.find(d => existsSync(d)) ?? '')
   if (!bucketDir) {
     const dirs = readdirSync(sessionsRoot, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => join(sessionsRoot, d.name))
     if (explicitSessionId) {
-      bucketDir = dirs.find(d => existsSync(join(d, explicitSessionId))) ?? dirs[0] ?? ''
+      bucketDir = dirs.find(d => existsSync(join(d, explicitSessionId))) ?? directCandidates.find(d => existsSync(d)) ?? dirs[0] ?? ''
     } else if (canonicalDesk) {
       bucketDir = dirs.find(d => {
         for (const sub of readdirSync(d, { withFileTypes: true })) {

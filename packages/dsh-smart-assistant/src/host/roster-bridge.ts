@@ -41,7 +41,6 @@ import {
   executeSeatRotation,
   extractPendingItems,
   findRoutineByQuery,
-  isInsideDir,
   isSubstantiveSummary,
   loadDispatchRecords,
   loadRoutines,
@@ -166,8 +165,7 @@ export class CabinetRosterService extends Service {
   private readonly effortDisposers = new Map<string, () => void>()
   private readonly rotatingSeats = new Set<string>()
   private readonly ensuringSeats = new Map<string, Promise<string>>()
-  private routineSyncInFlight: Promise<void> | undefined
-  private routineSyncQueued = false
+  private routineSyncInFlight: Promise<ReadonlyMap<string, string>> | undefined
   private readonly brainHooks: BrainHooksHandle | undefined
   private readonly inboxWatcher: DeskInboxWatcher
   private readonly coalesceWindowMs: number
@@ -201,7 +199,8 @@ export class CabinetRosterService extends Service {
   private readonly openingMatterLocks = new Map<string, Promise<unknown>>()
   private readonly activeWaitCleanups = new Set<() => void>()
   private readonly pendingMatterTurnSids = new Set<string>()
-  private readonly activeRoutineRunBySession = new Map<string, string>()
+  private readonly pendingRoutineRunsBySession = new Map<string, Array<{ readonly runId: string; readonly routineId: string; readonly matchPrefix: string }>>()
+  private readonly currentRoutineRunBySession = new Map<string, { readonly runId: string; readonly routineId: string }>()
 
   constructor(ctx: Context, brainHooks?: BrainHooksHandle, options: CabinetRosterOptions = {}) {
     super(ctx, 'cabinetRoster')
@@ -263,6 +262,20 @@ export class CabinetRosterService extends Service {
         if (sourceKind === 'user') {
           // Human spoke directly -> reset auto-wake circuit breaker for this session
           this.consecutiveWakes.set(sid, 0)
+          // BUG-382: attribute the turn to the exact queued routine run (never clobber concurrent runs
+          // or settle a queued routine when an unrelated normal user turn ends).
+          const pendingRuns = this.pendingRoutineRunsBySession.get(sid)
+          if (pendingRuns !== undefined && pendingRuns.length > 0) {
+            const msgText = extractAssistantText(event.data.content as never)
+            const matchIdx = pendingRuns.findIndex(r => msgText.startsWith(r.matchPrefix))
+            if (matchIdx !== -1) {
+              const [matchedRun] = pendingRuns.splice(matchIdx, 1)
+              if (pendingRuns.length === 0) this.pendingRoutineRunsBySession.delete(sid)
+              if (matchedRun !== undefined) {
+                this.currentRoutineRunBySession.set(sid, { runId: matchedRun.runId, routineId: matchedRun.routineId })
+              }
+            }
+          }
         } else if (sourceKind === 'cabinet-consult') {
           const dispatchId = (event.data.source as { readonly dispatchId?: unknown }).dispatchId
           if (typeof dispatchId === 'string') {
@@ -361,14 +374,14 @@ export class CabinetRosterService extends Service {
       if (event.type === 'turn/end') {
         this.activeTurnSource.delete(sid)
         this.pendingMatterTurnSids.delete(sid)
-        const runningRoutineId = this.activeRoutineRunBySession.get(sid)
-        if (runningRoutineId !== undefined) {
-          this.activeRoutineRunBySession.delete(sid)
+        const runningRoutine = this.currentRoutineRunBySession.get(sid)
+        if (runningRoutine !== undefined) {
+          this.currentRoutineRunBySession.delete(sid)
           const endReason = (event.data as { reason?: { kind?: string } } | undefined)?.reason?.kind
-          const routineNow = this.getRoutines().find(r => r.id === runningRoutineId)
+          const routineNow = this.getRoutines().find(r => r.id === runningRoutine.routineId)
           const nextStatus = endReason === 'error' || endReason === 'aborted' ? 'error' : 'ok'
           const baseSummary = routineNow?.lastSummary?.replace(/（执行中）$/u, '') ?? '例行任务执行'
-          this.commitRoutineFields(runningRoutineId, {
+          this.commitRoutineFields(runningRoutine.routineId, {
             lastStatus: nextStatus,
             lastSummary: nextStatus === 'ok' ? `${baseSummary}（已完成）` : `${baseSummary}（执行异常：${endReason}）`,
           })
@@ -792,13 +805,22 @@ export class CabinetRosterService extends Service {
     return [...reply.matchAll(/(deliverables\/[a-zA-Z0-9._-]+)/gu)].map(match => match[1]!).slice(0, 4)
   }
 
-  /** Decisions/backfills a matter still owes the principal (BUG-110). */
-  private extractMatterPendingItems(
+  /** BUG-378: shared pendingItems extraction honoring `pendingAnsweredAt >= newestDeliverableAt`. */
+  private resolveMatterPendingItems(
+    current: MatterRecord,
+    deliverableDirs: readonly string[],
     inspected: { readonly texts: readonly string[] } | undefined,
     reply: string | undefined,
+    clearAll: boolean,
   ): readonly MatterPendingItem[] {
-    const texts: Array<string | undefined> = [...(inspected?.texts ?? []), reply]
-    return extractPendingItems(texts)
+    if (clearAll) return []
+    const newestDeliverableAt = this.newestDeliverableMtime(deliverableDirs)
+    const answeredStamp = current.pendingAnsweredAt
+    const answeredSinceDelivery = answeredStamp !== undefined
+      && newestDeliverableAt !== undefined
+      && Date.parse(answeredStamp) >= newestDeliverableAt
+    const deliverableTexts = answeredSinceDelivery ? [] : (inspected?.texts ?? [])
+    return mergePendingItems(current.pendingItems, extractPendingItems([...deliverableTexts, reply]), false)
   }
 
   private syncMatterFromDispatch(record: DispatchRecord, reply?: string): void {
@@ -816,17 +838,23 @@ export class CabinetRosterService extends Service {
     ])
     const hasDeliverables = this.hasLiveDeliverables(current, deliverableDirs)
     const inspected = hasDeliverables ? this.inspectDeliverables(deliverableDirs) : undefined
-    // BUG-098 + BUG-109: a finished dispatch means「已交付」ONLY when real deliverable files exist
-    // AND their own self-declaration is final; a draft awaiting the principal reads「待你拍板」.
+    // BUG-098 + BUG-109 + BUG-377: finished/error dispatch never leaves a deliverable-free matter stuck `active`.
+    const effectiveState = inspected?.state ?? (!hasDeliverables ? current.deliverableState : undefined)
     const fallback: MatterStatus = record.status === 'done'
-      ? resolveDeliveredStatus(hasDeliverables, inspected?.state ?? (!hasDeliverables ? current.deliverableState : undefined), current.status)
-      : record.status === 'waiting_approval' ? 'waiting_approval' : 'active'
+      ? resolveDeliveredStatus(hasDeliverables, effectiveState, current.status)
+      : record.status === 'waiting_approval'
+        ? 'waiting_approval'
+        : record.status === 'error'
+          ? resolveDeliveredStatus(hasDeliverables, effectiveState, current.status === 'active' ? 'turned' : current.status)
+          : 'active'
     const status = this.computeMatterStatus(current.matterId, fallback)
     const conclusion = inspected?.primary !== undefined ? summarizeDeliverableConclusion(inspected.primary) : undefined
     const summary = this.matterSummaryCandidate(current, reply, hasDeliverables, conclusion)
-    const pendingItems = mergePendingItems(
-      current.pendingItems,
-      this.extractMatterPendingItems(inspected, reply),
+    const pendingItems = this.resolveMatterPendingItems(
+      current,
+      deliverableDirs,
+      inspected,
+      reply,
       inspected?.state === 'confirmed' || status === 'delivered',
     )
     host.commitMatter({
@@ -857,9 +885,11 @@ export class CabinetRosterService extends Service {
     const status = this.computeMatterStatus(current.matterId, resolveDeliveredStatus(hasDeliverables, inspected?.state ?? (!hasDeliverables ? current.deliverableState : undefined), current.status))
     const conclusion = inspected?.primary !== undefined ? summarizeDeliverableConclusion(inspected.primary) : undefined
     const summary = this.matterSummaryCandidate(current, reply, hasDeliverables, conclusion)
-    const pendingItems = mergePendingItems(
-      current.pendingItems,
-      this.extractMatterPendingItems(inspected, reply),
+    const pendingItems = this.resolveMatterPendingItems(
+      current,
+      deliverableDirs,
+      inspected,
+      reply,
       status === 'delivered',
     )
     host.commitMatter({
@@ -925,23 +955,11 @@ export class CabinetRosterService extends Service {
         )
         const conclusion = inspected?.primary !== undefined ? summarizeDeliverableConclusion(inspected.primary) : undefined
         const summary = this.matterSummaryCandidate(current, undefined, hasDeliverables, conclusion)
-        // BUG-159 + BUG-185 + BUG-280: only a real `pendingAnsweredAt` timestamp (never `updatedAt`)
-        // counts as an answer newer than existing deliverables.
-        const newestDeliverableAt = this.newestDeliverableMtime(deliverableDirs)
-        const answeredStamp = current.pendingAnsweredAt
-        const answeredSinceDelivery = answeredStamp !== undefined
-          && newestDeliverableAt !== undefined
-          && Date.parse(answeredStamp) >= newestDeliverableAt
+        // BUG-159 + BUG-185 + BUG-280 + BUG-378: reuse shared pendingItems resolver honoring `pendingAnsweredAt`.
         const contractConfirmed = inspected?.state === 'confirmed' || status === 'delivered'
-        const pendingItems = contractConfirmed
-          ? []
-          : !hasDeliverables || answeredSinceDelivery
-            ? (current.pendingItems ?? [])
-            : mergePendingItems(
-                current.pendingItems,
-                this.extractMatterPendingItems(inspected, undefined),
-                false,
-              )
+        const pendingItems = !hasDeliverables && !contractConfirmed
+          ? (current.pendingItems ?? [])
+          : this.resolveMatterPendingItems(current, deliverableDirs, inspected, undefined, contractConfirmed)
         const { deliverableState: _previousState, summary: _previousSummary, ...base } = current
         // A bundle header (`> 版本 v1.0 · 状态：draft`) is not a summary; when the record only ever
         // captured one, drop it rather than keep a metadata fragment on the board.
@@ -1525,29 +1543,24 @@ export class CabinetRosterService extends Service {
    * Single-flight with one queued rerun (BUG-160): two concurrent callers used to read the same
    * empty schedule list, create duplicates, then overwrite each other's `routines.json`.
    */
-  async syncRoutineSchedules(): Promise<void> {
+  async syncRoutineSchedules(): Promise<ReadonlyMap<string, string>> {
     if (this.routineSyncInFlight !== undefined) {
-      this.routineSyncQueued = true
-      return this.routineSyncInFlight
+      await this.routineSyncInFlight.catch(() => {})
+      if (this.routineSyncInFlight !== undefined) return this.routineSyncInFlight
     }
     const run = this.runSyncRoutineSchedules().finally(() => {
       if (this.routineSyncInFlight === run) this.routineSyncInFlight = undefined
-      if (this.routineSyncQueued) {
-        this.routineSyncQueued = false
-        void this.syncRoutineSchedules().catch((err: unknown) => {
-          this.log.warn(`queued syncRoutineSchedules failed: ${err instanceof Error ? err.message : String(err)}`)
-        })
-      }
     })
     this.routineSyncInFlight = run
     return run
   }
 
-  private async runSyncRoutineSchedules(): Promise<void> {
+  private async runSyncRoutineSchedules(): Promise<ReadonlyMap<string, string>> {
+    const syncErrors = new Map<string, string>()
     const host = this.ctx.cabinetHost
     const manifest = host.getManifest()
     const primary = resolvePrimarySeat(manifest)
-    if (primary?.currentSessionId === undefined) return
+    if (primary?.currentSessionId === undefined) return syncErrors
     const schedSvc = this.ctx.get('schedule') as unknown as {
       list?: (req: { sessionId: ReturnType<typeof SessionId> }) => Promise<readonly {
         id: unknown
@@ -1562,12 +1575,13 @@ export class CabinetRosterService extends Service {
       create?: (sid: ReturnType<typeof SessionId>, payload: ScheduleCreateRequest) => Promise<{ id: unknown }>
       delete?: (req: { sessionId: ReturnType<typeof SessionId>; id: ReturnType<typeof ScheduleId> }) => Promise<unknown>
     } | undefined
-    if (typeof schedSvc?.list !== 'function' || typeof schedSvc?.create !== 'function') return
+    if (typeof schedSvc?.list !== 'function' || typeof schedSvc?.create !== 'function') return syncErrors
 
     const routines = this.getRoutines()
     const seatSessions = new Set<string>()
+    // BUG-380: also scan disabled seats' currentSessionId so toggling a seat off cleans its native schedules.
     for (const s of manifest.seats) {
-      if (s.disabled !== true && s.currentSessionId !== undefined) seatSessions.add(s.currentSessionId)
+      if (s.currentSessionId !== undefined) seatSessions.add(s.currentSessionId)
     }
     // BUG-247: even when routines.length === 0, clean up any orphaned `[Routine] ` schedules on seat sessions.
     const existingBySession = new Map<string, readonly {
@@ -1587,8 +1601,9 @@ export class CabinetRosterService extends Service {
       if (row.kind !== undefined && row.kind !== sched.kind) return false
       if (sched.kind === 'daily' || sched.kind === 'weekly') {
         const expectedTime = sched.time ?? ''
-        const normRowTime = (row.time ?? '').replace(/\.000$/u, '')
-        const normExpTime = expectedTime.replace(/\.000$/u, '')
+        const norm = (t: string): string => t.replace(/\.000$/u, '').replace(/^([01]\d|2[0-3]):([0-5]\d)$/u, '$1:$2:00')
+        const normRowTime = row.time !== undefined && row.time !== '' ? norm(row.time) : ''
+        const normExpTime = expectedTime !== '' ? norm(expectedTime) : ''
         if (normRowTime !== '' && normRowTime !== normExpTime) return false
       }
       if (sched.kind === 'weekly') {
@@ -1609,10 +1624,13 @@ export class CabinetRosterService extends Service {
         next.push(r)
         continue
       }
-      const explicitSeat = r.seatId !== undefined ? manifest.seats.find(s => s.id === r.seatId && s.disabled !== true) : undefined
-      const targetSeat = explicitSeat ?? primary
-      let targetSid = targetSeat.currentSessionId
-      if (r.enabled && targetSid === undefined) {
+      const assignedSeat = r.seatId !== undefined ? manifest.seats.find(s => s.id === r.seatId) : undefined
+      // BUG-380: if a routine explicitly targets a disabled seat, pause its native schedule instead of falling back to primary.
+      const targetSeat = assignedSeat !== undefined
+        ? (assignedSeat.disabled === true ? undefined : assignedSeat)
+        : primary
+      let targetSid = targetSeat?.currentSessionId
+      if (r.enabled && targetSeat !== undefined && targetSid === undefined) {
         try {
           targetSid = await this.ensureSeatSession(targetSeat.id)
           if (!existingBySession.has(targetSid)) {
@@ -1663,10 +1681,13 @@ export class CabinetRosterService extends Service {
               next.push({ ...r, scheduleId: cid })
               dirty = true
             } catch (err) {
-              this.log.warn(`routine schedule create failed id=${r.id}: ${err instanceof Error ? err.message : String(err)}`)
+              const msg = err instanceof Error ? err.message : String(err)
+              syncErrors.set(r.id, msg)
+              this.log.warn(`routine schedule create failed id=${r.id}: ${msg}`)
               next.push(r)
             }
           } else {
+            syncErrors.set(r.id, 'Invalid routine schedule configuration.')
             next.push(r)
           }
         }
@@ -1703,7 +1724,7 @@ export class CabinetRosterService extends Service {
       }
     }
 
-    if (!dirty || routines.length === 0) return
+    if (!dirty || routines.length === 0) return syncErrors
     const latest = this.getRoutines()
     const merged = latest.map(routine => {
       const projected = next.find(entry => entry.id === routine.id)
@@ -1715,6 +1736,7 @@ export class CabinetRosterService extends Service {
       return routine.scheduleId === projected.scheduleId ? routine : { ...routine, scheduleId: projected.scheduleId }
     })
     saveRoutines(host.dataDir, merged)
+    return syncErrors
   }
 
   /** Apply one routine's field patch onto the latest `routines.json` (BUG-160 lost-update fix). */
@@ -1726,17 +1748,35 @@ export class CabinetRosterService extends Service {
     return next.find(routine => routine.id === id)
   }
 
-  /** V4-S3: Toggle a routine on/off and sync with native DSH `ctx.schedule`. */
+  /** V4-S3: Toggle a routine on/off and sync with native DSH `ctx.schedule` (rolling back on failure, BUG-379). */
   async toggleRoutine(id: string, enabled: boolean): Promise<RoutineSpec | undefined> {
     const host = this.ctx.cabinetHost
     const list = this.getRoutines()
-    if (!list.some(r => r.id === id)) return undefined
+    const prev = list.find(r => r.id === id)
+    if (prev === undefined) return undefined
     const updated = list.map(r => (r.id === id ? { ...r, enabled } : r))
     saveRoutines(host.dataDir, updated)
-    await this.syncRoutineSchedules().catch((err: unknown) => {
-      this.log.warn(`syncRoutineSchedules failed after toggling routine=${id}: ${err instanceof Error ? err.message : String(err)}`)
-    })
-    return this.getRoutines().find(r => r.id === id)
+    let errors: ReadonlyMap<string, string>
+    try {
+      errors = await this.syncRoutineSchedules()
+    } catch (err) {
+      this.commitRoutineFields(id, { enabled: prev.enabled, ...(prev.scheduleId !== undefined ? { scheduleId: prev.scheduleId } : {}) })
+      throw new CabinetDomainError('INVALID', 422, err instanceof Error ? err.message : String(err))
+    }
+    const latest = this.getRoutines().find(r => r.id === id)
+    const assignedDisabled = latest?.seatId !== undefined && host.getSeatById(latest.seatId)?.disabled === true
+    if (enabled && (errors.has(id) || (latest?.trigger === 'schedule' && !assignedDisabled && latest.scheduleId === undefined))) {
+      const reason = errors.get(id) ?? 'Failed to register routine in native ScheduleService.'
+      this.commitRoutineFields(id, { enabled: false })
+      const rolled = this.getRoutines().map((r) => {
+        if (r.id !== id) return r
+        const { scheduleId: _drop, ...rest } = r
+        return { ...rest, enabled: prev.enabled, ...(prev.scheduleId !== undefined ? { scheduleId: prev.scheduleId } : {}) }
+      })
+      saveRoutines(host.dataDir, rolled)
+      throw new CabinetDomainError('INVALID', 422, `无法同步例程「${prev.title}」到底层定时服务：${reason}`)
+    }
+    return latest
   }
 
   /** Files currently sitting in `<deskDir>/inbox/` (BUG-114: never wake a seat for an empty inbox). */
@@ -1797,12 +1837,15 @@ export class CabinetRosterService extends Service {
       throw new Error(`Could not resolve target seat session (${targetSeat.id}): ${String((resolved.error as { message?: string }).message ?? resolved.error)}`)
     }
 
+    const matchPrefix = `[Routine: ${routine.title}]`
     const promptLines = [
-      `[Routine: ${routine.title}]`,
+      matchPrefix,
       routine.prompt,
       ...(triggerContext ? [`补充触发上下文：${triggerContext}`] : []),
     ]
-    this.activeRoutineRunBySession.set(targetSid, routine.id)
+    const pendingRuns = this.pendingRoutineRunsBySession.get(targetSid) ?? []
+    pendingRuns.push({ runId: randomUUID().slice(0, 8), routineId: routine.id, matchPrefix })
+    this.pendingRoutineRunsBySession.set(targetSid, pendingRuns)
     resolved.agent.followup(createUserMessage({
       content: [{ type: 'text', text: promptLines.join('\n') }],
       source: { kind: 'user' },
@@ -2059,7 +2102,12 @@ export class CabinetRosterService extends Service {
             try {
               await this.ctx.workspaceRegistry.archiveSession(SessionId(sessionId))
             } catch (err) {
-              if (err instanceof Error && err.name === 'WorkspaceActiveSessionError') throw err
+              if (err instanceof Error && err.name === 'WorkspaceActiveSessionError') {
+                // BUG-381: Step 4 manifest commit already bound `newSessionId` with the new preset;
+                // failing here would roll old preset/clearance metadata back onto the new session.
+                this.log.warn(`archiveSession skipped on old session ${sessionId} after rotation commit: ${err.message}`)
+                return
+              }
             }
           },
           saveManifest: (nextManifest, expectedRevision) => {
@@ -2279,19 +2327,13 @@ export class CabinetRosterService extends Service {
       host.taint.markUntrusted(targetSid, `${prefix}-origin:${originSessionId}`)
     }
     if (contextFiles && contextFiles.length > 0) {
-      const caseFold = process.platform === 'darwin' || process.platform === 'win32'
-      const fold = (value: string): string => caseFold ? value.toLowerCase() : value
-      const confCanonical = resolveCanonicalSync(host.confidentialDir, host.deskDir)
       const originSeat = (() => {
         const live = this.ctx.agents.list().find(a => String(a.id) === originSessionId)
         return live !== undefined ? host.resolveEffectiveSeat(live) : resolvePrimarySeat(host.getManifest())
       })()
-      const authDirs = (originSeat?.authorizedDirs ?? []).map(d => resolveCanonicalSync(d.path, host.deskDir))
       for (const relOrAbs of contextFiles) {
         const canonical = resolveCanonicalSync(relOrAbs, host.deskDir)
-        const inConf = isInsideDir(fold(canonical), fold(confCanonical))
-        const inAuth = authDirs.some(dir => isInsideDir(fold(canonical), fold(dir)))
-        if (inConf || inAuth) {
+        if (host.isConfidentialReadTarget(canonical, host.deskDir, originSeat?.id)) {
           host.taint.markConfidential(targetSid, `${prefix}-context:${relOrAbs}`)
         }
       }
@@ -2847,7 +2889,6 @@ export class CabinetRosterService extends Service {
               this.activeDispatchBySession.set(existingChildId, dispatchId)
               if (!shouldWait) this.asyncDispatchIds.add(dispatchId)
               this.persistDispatches()
-              this.syncMatterFromDispatch(record)
 
               if (!shouldWait) {
                 try {
@@ -2858,6 +2899,7 @@ export class CabinetRosterService extends Service {
                   this.persistDispatches()
                   throw sendErr
                 }
+                this.syncMatterFromDispatch(record)
                 recordCabinetTrace(agent.session, 'plugin:cabinet/dispatch', {
                   phase: 'enqueue',
                   dispatchId,
@@ -2879,6 +2921,7 @@ export class CabinetRosterService extends Service {
               // Sync `wait: true` on continuable child (unwinds to async callback if it times out or needs question)
               const syncOutcome = await this.waitForSessionTurn(existingChildId, dispatchId, targetSeat, taskTitle, sid, exec.signal, async () => {
                 await subagents.sendMessage(agent, SessionId(existingChildId), [{ type: 'text', text: envelope }], { signal: exec.signal })
+                this.syncMatterFromDispatch(record)
               }, true)
               if (syncOutcome.status === 'completed') {
                 this.cleanupDispatchTracking(dispatchId, existingChildId)
@@ -2898,8 +2941,10 @@ export class CabinetRosterService extends Service {
                 }
               } else if (syncOutcome.status === 'error') {
                 this.cleanupDispatchTracking(dispatchId, existingChildId)
-                this.dispatches.set(dispatchId, { ...record, status: 'error', reason: syncOutcome.reason ?? 'error', finishedAt: nowIso() })
+                const errRec: DispatchRecord = { ...record, status: 'error', reason: syncOutcome.reason ?? 'error', finishedAt: nowIso() }
+                this.dispatches.set(dispatchId, errRec)
                 this.persistDispatches()
+                this.syncMatterFromDispatch(errRec)
               }
               return syncOutcome
             } catch (err) {
@@ -2950,7 +2995,6 @@ export class CabinetRosterService extends Service {
           this.activeDispatchBySession.set(childSid, dispatchId)
           if (!shouldWait) this.subagentActivationDispatchIds.add(dispatchId)
           this.persistDispatches()
-          this.syncMatterFromDispatch(record)
 
           const supportsThinking = agent.options?.reasoningEffort !== ReasoningEffortId('off')
           try {
@@ -2969,6 +3013,7 @@ export class CabinetRosterService extends Service {
               signal: shouldWait ? exec.signal : new AbortController().signal,
               delivery: 'caller',
             })
+            this.syncMatterFromDispatch(record)
 
             recordCabinetTrace(agent.session, 'plugin:cabinet/dispatch', {
               phase: 'enqueue',
@@ -3065,13 +3110,15 @@ export class CabinetRosterService extends Service {
                   this.cleanupDispatchTracking(dispatchId, childSid)
                   const cur = this.dispatches.get(dispatchId)
                   if (cur !== undefined && cur.status !== 'error' && cur.status !== 'done') {
-                    this.dispatches.set(dispatchId, {
+                    const errRec: DispatchRecord = {
                       ...cur,
                       status: 'error',
                       reason: outcome.reason ?? 'error',
                       finishedAt: nowIso(),
-                    })
+                    }
+                    this.dispatches.set(dispatchId, errRec)
                     this.persistDispatches()
+                    this.syncMatterFromDispatch(errRec)
                   }
                 }
                 resolveOutcome(outcome)
@@ -3173,20 +3220,32 @@ export class CabinetRosterService extends Service {
             this.cleanupDispatchTracking(dispatchId, childSid)
             this.dispatches.delete(dispatchId)
             this.persistDispatches()
-            // BUG-273: roll back tentative subagent binding & specialistChildren entry when spawn fails.
+            // BUG-273 + BUG-377: roll back tentative subagent binding, specialistChildren & phantom dispatch link when spawn fails.
             host.unbindSubagentSeat(childSid)
             if (matter !== undefined) {
               const latestMatter = host.getMatterById(matter.matterId)
-              if (latestMatter?.specialistChildren?.[to] === childSid) {
+              if (latestMatter !== undefined) {
                 const { specialistChildren: oldChildren, ...matterRest } = latestMatter
-                const { [to]: _removed, ...restChildren } = oldChildren
-                const nextChildren = prevBoundChild !== undefined
-                  ? { ...restChildren, [to]: prevBoundChild }
-                  : restChildren
+                const restChildren = oldChildren !== undefined && oldChildren[to] === childSid
+                  ? (() => {
+                      const { [to]: _removed, ...rest } = oldChildren
+                      return prevBoundChild !== undefined ? { ...rest, [to]: prevBoundChild } : rest
+                    })()
+                  : oldChildren
+                const nextLinks = latestMatter.linkedDispatchIds.filter(id => id !== dispatchId)
+                const fallbackStatus = latestMatter.status === 'active'
+                  ? resolveDeliveredStatus(
+                      this.hasLiveDeliverables(latestMatter, latestMatter.deliverableDirs),
+                      latestMatter.deliverableState,
+                      'turned',
+                    )
+                  : latestMatter.status
                 host.commitMatter({
                   ...matterRest,
+                  status: this.computeMatterStatus(latestMatter.matterId, fallbackStatus),
+                  linkedDispatchIds: nextLinks,
                   updatedAt: nowIso(),
-                  ...(Object.keys(nextChildren).length > 0 ? { specialistChildren: nextChildren } : {}),
+                  ...(restChildren !== undefined && Object.keys(restChildren).length > 0 ? { specialistChildren: restChildren } : {}),
                 })
               }
             }
@@ -3372,8 +3431,10 @@ export class CabinetRosterService extends Service {
           }
         } else if (syncOutcome.status === 'error') {
           this.cleanupDispatchTracking(dispatchId, targetSid)
-          this.dispatches.set(dispatchId, { ...rootRecord, status: 'error', reason: syncOutcome.reason ?? 'error', finishedAt: nowIso() })
+          const errRec: DispatchRecord = { ...rootRecord, status: 'error', reason: syncOutcome.reason ?? 'error', finishedAt: nowIso() }
+          this.dispatches.set(dispatchId, errRec)
           this.persistDispatches()
+          this.syncMatterFromDispatch(errRec)
         }
         return syncOutcome
       },

@@ -196,7 +196,11 @@ function decodeXmlEntities(text: string): string {
  * elements so empty cells (`<c r="A1" t="s"/>`) or empty text runs (`<w:t/>`) never swallow
  * sibling nodes.
  */
-function extractXmlElements(xml: string, tagName: string): Array<{ readonly attrs: string; readonly body: string }> {
+function extractXmlElements(
+  xml: string,
+  tagName: string,
+  options: { readonly includeSelfClosing?: boolean } = {},
+): Array<{ readonly attrs: string; readonly body: string }> {
   const out: Array<{ readonly attrs: string; readonly body: string }> = []
   const openPrefix = `<${tagName}`
   const closeTag = `</${tagName}>`
@@ -237,6 +241,9 @@ function extractXmlElements(xml: string, tagName: string): Array<{ readonly attr
       lastBeforeGt -= 1
     }
     if (xml[lastBeforeGt] === '/') {
+      if (options.includeSelfClosing === true) {
+        out.push({ attrs: xml.slice(afterNameIdx, lastBeforeGt), body: '' })
+      }
       cursor = openEnd + 1
       continue
     }
@@ -299,6 +306,14 @@ function extractPptxLines(buf: Buffer, budget: InflateBudget): ZipExtractResult 
   return { lines, corrupt: false }
 }
 
+function columnLettersToIndex(letters: string): number {
+  let idx = 0
+  for (let i = 0; i < letters.length; i += 1) {
+    idx = idx * 26 + (letters.charCodeAt(i) - 64)
+  }
+  return idx - 1
+}
+
 function extractXlsxLines(buf: Buffer, budget: InflateBudget): ZipExtractResult {
   const zip = readZipEntries(
     buf,
@@ -308,7 +323,8 @@ function extractXlsxLines(buf: Buffer, budget: InflateBudget): ZipExtractResult 
   if (zip.corrupt) return { lines: [], corrupt: true }
   const entries = zip.entries
   const sharedStringsXml = entries.find(e => e.name === 'xl/sharedStrings.xml')?.data.toString('utf8') ?? ''
-  const sharedStrings = extractXmlElements(sharedStringsXml, 'si').map(si =>
+  // BUG-368: keep self-closing `<si/>` so subsequent sharedStrings indices never shift left.
+  const sharedStrings = extractXmlElements(sharedStringsXml, 'si', { includeSelfClosing: true }).map(si =>
     extractXmlElements(stripPhoneticRuns(si.body), 't').map(t => decodeXmlEntities(t.body)).join(''),
   )
   const sheets = entries
@@ -320,22 +336,27 @@ function extractXlsxLines(buf: Buffer, budget: InflateBudget): ZipExtractResult 
     const xml = sheet.data.toString('utf8')
     for (const row of extractXmlElements(xml, 'row')) {
       const cells: string[] = []
-      for (const cell of extractXmlElements(row.body, 'c')) {
+      // BUG-368: retain self-closing/empty `<c>` cells and align by `r="COL<row>"` coordinate.
+      for (const cell of extractXmlElements(row.body, 'c', { includeSelfClosing: true })) {
         const attrs = cell.attrs
         const body = cell.body
+        const refMatch = /\br=(?:"([A-Za-z]+)\d+"|'([A-Za-z]+)\d+')/i.exec(attrs)
+        const colLetters = (refMatch?.[1] ?? refMatch?.[2])?.toUpperCase()
+        const targetIdx = colLetters !== undefined ? columnLettersToIndex(colLetters) : cells.length
+        while (cells.length < targetIdx) cells.push('')
         const isShared = /\bt=(?:"s"|'s')/.test(attrs)
-        const vMatch = extractXmlElements(body, 'v')[0]
-        const inlineRuns = extractXmlElements(stripPhoneticRuns(body), 't')
-        const hasFormula = /<f\b/i.test(body)
+        const vMatch = body === '' ? undefined : extractXmlElements(body, 'v')[0]
+        const inlineRuns = body === '' ? [] : extractXmlElements(stripPhoneticRuns(body), 't')
+        let val = ''
         if (vMatch !== undefined) {
           const raw = vMatch.body.trim()
-          cells.push(isShared ? (sharedStrings[Number(raw)] ?? raw) : decodeXmlEntities(raw))
+          val = isShared ? (sharedStrings[Number(raw)] ?? raw) : decodeXmlEntities(raw)
         } else if (inlineRuns.length > 0) {
-          cells.push(inlineRuns.map(t => decodeXmlEntities(t.body)).join(''))
-        } else if (hasFormula) {
-          cells.push('')
+          val = inlineRuns.map(t => decodeXmlEntities(t.body)).join('')
         }
+        cells[targetIdx] = val
       }
+      while (cells.length > 0 && cells[cells.length - 1] === '') cells.pop()
       if (cells.length > 0) lines.push(cells.join('\t'))
     }
   })
@@ -407,74 +428,88 @@ function extractPdfLines(buf: Buffer, budget: InflateBudget): string[] {
   return chunks
 }
 
+export type DocumentLinesResult =
+  | {
+    readonly ok: true
+    readonly path: string
+    readonly format: Exclude<DocumentExtractResult['format'], 'unsupported'>
+    readonly lines: readonly string[]
+    readonly budgetExceeded: boolean
+  }
+  | {
+    readonly ok: false
+    readonly path: string
+    readonly format: DocumentExtractResult['format']
+    readonly error: string
+  }
+
 /**
- * Pure read-only document extractor returning `L<n>:` numbered lines bounded by `startLine`,
- * `maxLines`, and `maxChars`. Caller MUST have already passed `checkHardGuardSync`!
+ * Extract all logical lines from a text or supported binary document under `MAX_FILE_BYTES` and
+ * the shared 20 MB `InflateBudget`, without truncating at a preview line/char ceiling (BUG-371).
  */
-export function extractDocumentText(canonicalPath: string, options: DocumentExtractOptions = {}): DocumentExtractResult {
+export function extractDocumentLines(canonicalPath: string): DocumentLinesResult {
   if (!existsSync(canonicalPath)) {
-    return { ok: false, path: canonicalPath, format: 'unsupported', totalLines: 0, truncated: false, content: '', error: `File not found: ${canonicalPath}` }
+    return { ok: false, path: canonicalPath, format: 'unsupported', error: `File not found: ${canonicalPath}` }
   }
   const st = statSync(canonicalPath)
   if (!st.isFile()) {
-    return { ok: false, path: canonicalPath, format: 'unsupported', totalLines: 0, truncated: false, content: '', error: `Not a regular file: ${canonicalPath}` }
+    return { ok: false, path: canonicalPath, format: 'unsupported', error: `Not a regular file: ${canonicalPath}` }
   }
   if (st.size > MAX_FILE_BYTES) {
-    return { ok: false, path: canonicalPath, format: 'unsupported', totalLines: 0, truncated: false, content: '', error: `File exceeds ${MAX_FILE_BYTES} byte read_document limit` }
+    return { ok: false, path: canonicalPath, format: 'unsupported', error: `File exceeds ${MAX_FILE_BYTES} byte read_document limit` }
   }
 
   const ext = extname(canonicalPath).toLowerCase()
-  let format: DocumentExtractResult['format'] = 'unsupported'
-  let rawLines: string[] = []
   const budget = createInflateBudget()
 
   if (TEXT_EXTENSIONS.has(ext) || ext === '') {
-    format = 'text'
-    rawLines = readFileSync(canonicalPath, 'utf8').split(/\r?\n/)
-  } else if (ext === '.docx' || ext === '.xlsx' || ext === '.pptx') {
+    return {
+      ok: true,
+      path: canonicalPath,
+      format: 'text',
+      lines: readFileSync(canonicalPath, 'utf8').split(/\r?\n/),
+      budgetExceeded: false,
+    }
+  }
+  if (ext === '.docx' || ext === '.xlsx' || ext === '.pptx') {
     const buf = readFileSync(canonicalPath)
-    format = ext === '.docx' ? 'docx' : ext === '.xlsx' ? 'xlsx' : 'pptx'
+    const format: 'docx' | 'xlsx' | 'pptx' = ext === '.docx' ? 'docx' : ext === '.xlsx' ? 'xlsx' : 'pptx'
     const zipRes = ext === '.docx'
       ? extractDocxLines(buf, budget)
       : ext === '.xlsx'
         ? extractXlsxLines(buf, budget)
         : extractPptxLines(buf, budget)
     if (zipRes.corrupt) {
-      return {
-        ok: false,
-        path: canonicalPath,
-        format,
-        totalLines: 0,
-        truncated: false,
-        content: '',
-        error: `Corrupt or invalid ${format.toUpperCase()} ZIP archive`,
-      }
+      return { ok: false, path: canonicalPath, format, error: `Corrupt or invalid ${format.toUpperCase()} ZIP archive` }
     }
-    rawLines = zipRes.lines
-  } else if (ext === '.pdf') {
-    format = 'pdf'
-    rawLines = extractPdfLines(readFileSync(canonicalPath), budget)
-    if (rawLines.length === 0 && !budget.exceeded) {
-      rawLines = ['[PDF contains no extractable plain text streams — may be scanned image or encrypted; ask principal to open in right-sidebar preview.]']
-    }
-  } else {
-    return { ok: false, path: canonicalPath, format: 'unsupported', totalLines: 0, truncated: false, content: '', error: `Unsupported document extension "${ext}"` }
+    return { ok: true, path: canonicalPath, format, lines: zipRes.lines, budgetExceeded: budget.exceeded }
   }
+  if (ext === '.pdf') {
+    let lines = extractPdfLines(readFileSync(canonicalPath), budget)
+    if (lines.length === 0 && !budget.exceeded) {
+      lines = ['[PDF contains no extractable plain text streams — may be scanned image or encrypted; ask principal to open in right-sidebar preview.]']
+    }
+    return { ok: true, path: canonicalPath, format: 'pdf', lines, budgetExceeded: budget.exceeded }
+  }
+  return { ok: false, path: canonicalPath, format: 'unsupported', error: `Unsupported document extension "${ext}"` }
+}
 
+/** Format a bounded `L<n>:` window from extracted document lines. */
+export function formatDocumentLineWindow(
+  rawLines: readonly string[],
+  options: { readonly startLine?: number; readonly maxLines: number; readonly maxChars: number; readonly budgetExceeded?: boolean },
+): { readonly content: string; readonly truncated: boolean } {
   const startLine = Math.max(1, options.startLine ?? 1)
-  const maxLines = Math.min(Math.max(options.maxLines ?? 200, 1), 1000)
-  const maxChars = Math.min(Math.max(options.maxChars ?? 24_000, 500), 64_000)
-
-  const slice = rawLines.slice(startLine - 1, startLine - 1 + maxLines)
+  const slice = rawLines.slice(startLine - 1, startLine - 1 + options.maxLines)
   const numbered: string[] = []
   let chars = 0
-  let truncated = budget.exceeded || startLine - 1 + slice.length < rawLines.length
+  let truncated = (options.budgetExceeded ?? false) || startLine > 1 || startLine - 1 + slice.length < rawLines.length
 
   for (let i = 0; i < slice.length; i += 1) {
     const prefix = `L${startLine + i}: `
     const text = slice[i] ?? ''
     // One reserved char per line keeps the joined content within `maxChars` including newlines.
-    const room = maxChars - chars - 1 - prefix.length
+    const room = options.maxChars - chars - 1 - prefix.length
     if (text.length <= room) {
       numbered.push(prefix + text)
       chars += prefix.length + text.length + 1
@@ -487,12 +522,36 @@ export function extractDocumentText(canonicalPath: string, options: DocumentExtr
     break
   }
 
+  return { content: numbered.join('\n'), truncated }
+}
+
+/**
+ * Pure read-only document extractor returning `L<n>:` numbered lines bounded by `startLine`,
+ * `maxLines`, and `maxChars`. Caller MUST have already passed `checkHardGuardSync`!
+ */
+export function extractDocumentText(canonicalPath: string, options: DocumentExtractOptions = {}): DocumentExtractResult {
+  const extracted = extractDocumentLines(canonicalPath)
+  if (!extracted.ok) {
+    return { ok: false, path: extracted.path, format: extracted.format, totalLines: 0, truncated: false, content: '', error: extracted.error }
+  }
+  const startLine = Math.max(1, options.startLine ?? 1)
+  const maxLines = Math.min(Math.max(options.maxLines ?? 200, 1), 1000)
+  const maxChars = Math.min(Math.max(options.maxChars ?? 24_000, 500), 64_000)
+  // For `extractDocumentText`, `startLine > 1` alone doesn't count as trailing truncation unless lines remain or budget exceeded.
+  const slice = extracted.lines.slice(startLine - 1, startLine - 1 + maxLines)
+  const formatted = formatDocumentLineWindow(extracted.lines, {
+    startLine,
+    maxLines,
+    maxChars,
+    budgetExceeded: extracted.budgetExceeded,
+  })
+  const trailingTruncated = extracted.budgetExceeded || startLine - 1 + slice.length < extracted.lines.length || formatted.content.split('\n').length < slice.length
   return {
     ok: true,
     path: canonicalPath,
-    format,
-    totalLines: rawLines.length,
-    truncated,
-    content: numbered.join('\n'),
+    format: extracted.format,
+    totalLines: extracted.lines.length,
+    truncated: trailingTruncated || (formatted.truncated && startLine === 1),
+    content: formatted.content,
   }
 }

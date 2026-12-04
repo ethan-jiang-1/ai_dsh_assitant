@@ -35,7 +35,7 @@
 | [`checks/`](checks/README.md) | 精兵机械门禁（`gates/` · `verify/`）、测试跑器（`test/`）、Opt-in 行为评测（`eval/`）与发布验包（`release/`） | 门禁与只读验收动这里 |
 | [`probes/`](probes/README.md) | 浏览器 preflight 与 CDP 取证（`probes/cdp/`） | 浏览器预检与取证动这里 |
 | [`tools/`](tools/README.md) | 隔离开发启动（`dev/`）、路径生成（`build/`）、维护（`maintenance/`）、导出发布（`release/`） | 启动与发布脚本动这里 |
-| [`vendor/`](vendor/README.md) | 钉住外部源码 `vendor/dsh/`（submodule，只读） | **绝对禁碰（只读铁律）**；仅经批准走 `pnpm sync-dsh` |
+| [`vendor/`](vendor/README.md) | 钉住外部源码 `vendor/dsh/`（submodule，只读） | **绝对禁碰（最高宪章）**；唯有人类确定性、显性化要求时走 `pnpm sync-dsh` 与上游同步 |
 | `_dist/` | `pnpm export-dist` 产出（tarball 忽略，跟踪《安装手册》） | 由脚本生成，不手改 |
 | `.agents/skills/` | 开发用 Skill 根 | 开发技能动这里 |
 
@@ -71,7 +71,7 @@ pnpm check      # typecheck → test → verify
 
 ## 十一条硬规则
 
-1. **绝不碰 `vendor/dsh`（铁律底线）**：`vendor/dsh/` 是只读上游子模块，任何情况下严禁修改、新增、删除或打补丁改动其中任何文件（含源码、配置、测试与未忽略文件），也严禁私动其 git HEAD；遇到上游限制或缺陷只能在本仓适配层绕行或登记上游反馈。唯一允许推进钉位的途径是经明确批准后执行 `pnpm sync-dsh -- --tag <tag>`（Gate 5 在 `pnpm verify` 与 `pnpm verify:fast` 中均机械阻断）。
+1. **绝不碰 `vendor/dsh`（最高宪章 · 铁律底线）**：`vendor/dsh/` 是钉死在特定上游发行 tag 上的只读外部子模块（当前钉位与精确 SHA 见 [`vendor/UPSTREAM.md`](vendor/UPSTREAM.md)）。**任何情况下**（含排障、修缺陷、测试适配或急于绿灯）严禁修改、新增、删除、打补丁、切分支或私动其中任何文件或 git `HEAD`；遇到上游限制或缺陷只能在本仓适配层绕行或记入 `_backlog/` `等人拍板`。**唯一允许调整 `vendor/dsh` 钉位的前提，是人类维护者确定性、显性化提出调整要求；且唯一允许的手段是执行 `pnpm sync-dsh -- --tag <tag> --confirm-human-sync` 与上游同步**——绝不允许代理自行发起版本调整、手工 `git checkout` 或采用第二同步手段（Gate 5 与 `sync-dsh` 脚本机械阻断）。
 2. **双 home**：`pnpm dsh`（`tools/dev/dsh.mjs`）永远强制 `DSH_HOME=<repo>/runtime/harness-home`（显式出口 `ASSISTANT_DSH_HOME`），绝不碰日用 `~/.dsh`。
 3. **探索路由与 ADR 三步找法**：平台事实读钉住的 `vendor/dsh` 源码；查组合用 `pnpm dsh --profile dev --dump-config`；搜代码用 `git grep`（排除 `runtime/`、`lib/`）。查历史决策理由与已否决禁区走三步（详见 [`docs/README.md`](docs/README.md)）：① 读受影响域的 `docs/` 合同/主干页直链的 `notes/implemented/` 与 `notes/rejected/`；② 扫 [`notes/rejected/`](notes/rejected/AGENTS.md) 与 [`_backlog/triggers.md`](_backlog/triggers.md) 重启条件；③ 默认范围检索活跃 `notes/`（仓根 `.rgignore` 自动排除 `notes/archived/` 与 `_backlog/_archive/`）。
 4. **窄证据、DSH-First 测试与反假绿**：垂直切片交付（代码 + 测试 + 合同同 diff）；遵循 [`docs/testing.md`](docs/testing.md) 宪法——测试优先复用 `vendor/dsh` 官方测试/回放/快照原语（只 mock LLM/外网/时钟），验真实落盘与真实执行数，拒绝覆盖率 KPI、单跑均分与未校准 Judge 阻断；**插件测试按宪法 §五五级台阶交付**（导出守卫 → 行为 spec → HMR-safety → REAL composition → 组装转录；写测试前加载 [`test-asset-ladder`](.agents/skills/test-asset-ladder/SKILL.md) 技能），hand-built `ctx.plugin()` 不算组装证据，function 插件入口禁 `export default`（门禁 2）；报告只列真跑过的命令；提交只 `git add` 本次改动路径（严禁 `git add -A`）。

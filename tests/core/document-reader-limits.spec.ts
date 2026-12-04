@@ -7,12 +7,12 @@
  *
  * Fixtures are hand-built ZIP/PDF byte layouts so the amplification ratios are real, not mocked.
  */
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateRawSync } from 'node:zlib'
 import { afterEach, describe, expect, it } from 'vitest'
-import { extractDocumentText } from 'cabinet-core'
+import { checkCitations, extractDocumentText, readCitedSource } from 'cabinet-core'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -272,8 +272,8 @@ describe('document reader XML entity decoding (BUG-150)', () => {
 
     const xlsxRes = extractDocumentText(xlsxPath)
     expect(xlsxRes.ok).toBe(true)
-    expect(xlsxRes.content).toContain('L2: 1')
-    expect(xlsxRes.content).toContain('L3: Q3_REVENUE')
+    expect(xlsxRes.content).toContain('L2: \t1')
+    expect(xlsxRes.content).toContain('L3: \tQ3_REVENUE')
     expect(xlsxRes.content).not.toContain('WRONG_STRING')
 
     const docxPath = join(dir, 'self-closing.docx')
@@ -342,5 +342,81 @@ describe('document reader XML entity decoding (BUG-150)', () => {
     writeFileSync(brokenDocx, Buffer.alloc(0))
     const brokenRes = extractDocumentText(brokenDocx)
     expect(brokenRes.ok).toBe(false)
+  })
+
+  it('BUG-368: aligns sparse/self-closing/styled-empty XLSX cells by column coordinate and preserves self-closing <si/> indices', () => {
+    const dir = tempDir()
+    const xlsxPath = join(dir, 'sparse-si.xlsx')
+    writeFileSync(xlsxPath, buildZip([
+      {
+        name: 'xl/sharedStrings.xml',
+        bytes: Buffer.from(
+          '<?xml version="1.0" encoding="UTF-8"?>'
+          + '<sst><si><t>Item</t></si><si/><si><t>CONFIDENTIAL_LOSS</t></si><si><t>NET_PROFIT</t></si></sst>',
+          'utf8',
+        ),
+      },
+      {
+        name: 'xl/worksheets/sheet1.xml',
+        bytes: Buffer.from(
+          '<?xml version="1.0" encoding="UTF-8"?><worksheet><sheetData>'
+          + '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="inlineStr"><is><t>Bonus</t></is></c><c r="C1" t="inlineStr"><is><t>Salary</t></is></c></row>'
+          + '<row r="2"><c r="A2" t="inlineStr"><is><t>Sales</t></is></c><c r="C2"><v>50000</v></c></row>'
+          + '<row r="3"><c r="A3" t="inlineStr"><is><t>Ops</t></is></c><c r="B3" s="1"/><c r="C3"><v>60000</v></c></row>'
+          + '<row r="4"><c r="A4" t="inlineStr"><is><t>Eng</t></is></c><c r="B4" s="1"></c><c r="C4"><v>70000</v></c></row>'
+          + '<row r="5"><c r="A5" t="s"><v>2</v></c><c r="B5" t="s"><v>3</v></c></row>'
+          + '</sheetData></worksheet>',
+          'utf8',
+        ),
+      },
+    ]))
+
+    const res = extractDocumentText(xlsxPath)
+    expect(res.ok).toBe(true)
+    const lines = res.content.split('\n')
+    expect(lines[1]).toBe('L2: Item\tBonus\tSalary')
+    expect(lines[2]).toBe('L3: Sales\t\t50000')
+    expect(lines[3]).toBe('L4: Ops\t\t60000')
+    expect(lines[4]).toBe('L5: Eng\t\t70000')
+    expect(lines[5]).toBe('L6: CONFIDENTIAL_LOSS\tNET_PROFIT')
+  })
+
+  it('BUG-371: checkCitations & readCitedSource inspect beyond 1000-line/500-line preview caps and report truncated accurately', () => {
+    const ws = tempDir()
+    mkdirSync(join(ws, 'sources'), { recursive: true })
+    const sheet1Rows = Array.from({ length: 1050 }, (_, i) =>
+      `<row r="${String(i + 1)}"><c r="A${String(i + 1)}"><v>${String(i + 1)}</v></c></row>`,
+    ).join('')
+    const sheet2Rows = '<row r="1"><c r="A1" t="inlineStr"><is><t>SheetTwoTarget</t></is></c></row>'
+    writeFileSync(join(ws, 'sources', 'multi-large.xlsx'), buildZip([
+      { name: 'xl/worksheets/sheet1.xml', bytes: Buffer.from(`<?xml version="1.0"?><worksheet><sheetData>${sheet1Rows}</sheetData></worksheet>`, 'utf8') },
+      { name: 'xl/worksheets/sheet2.xml', bytes: Buffer.from(`<?xml version="1.0"?><worksheet><sheetData>${sheet2Rows}</sheetData></worksheet>`, 'utf8') },
+    ]))
+
+    const citOk = checkCitations(ws, [{ target: 'sources/multi-large.xlsx#p2', claim: 'Sheet 2 exists' }])
+    expect(citOk.kind).toBe('ok')
+    if (citOk.kind === 'ok') expect(citOk.value.problems).toEqual([])
+
+    const citBad = checkCitations(ws, [{ target: 'sources/multi-large.xlsx#p9', claim: 'Missing sheet' }])
+    expect(citBad.kind).toBe('ok')
+    if (citBad.kind === 'ok') expect(citBad.value.problems.map(p => p.reason)).toEqual(['page-out-of-range'])
+
+    const cited = readCitedSource(ws, 'sources/multi-large.xlsx#p2')
+    expect(cited.ok).toBe(true)
+    if (cited.ok) {
+      expect(cited.truncated).toBe(true)
+      expect(cited.content).toContain('[Sheet 2]')
+      expect(cited.content).toContain('SheetTwoTarget')
+      expect(cited.highlightLines).toBeDefined()
+      expect(cited.startLine).toBeGreaterThan(1)
+    }
+
+    // Even `#p1` on >500 line doc must report `truncated: true` honestly instead of `false`.
+    const citedP1 = readCitedSource(ws, 'sources/multi-large.xlsx#p1')
+    expect(citedP1.ok).toBe(true)
+    if (citedP1.ok) {
+      expect(citedP1.truncated).toBe(true)
+      expect(citedP1.highlightLines).toEqual([1, 1])
+    }
   })
 })

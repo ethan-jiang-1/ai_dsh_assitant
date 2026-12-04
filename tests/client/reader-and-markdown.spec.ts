@@ -212,5 +212,24 @@ describe('salvaged client primitives', () => {
     expect(json).toContain('dsha-md-cite')
     expect(json).toContain('附表')
     expect(json).toContain('report.pdf#p2')
+
+    // BUG-384: extended #locators (#L2-L3, #p3, #page=2, #section=...) in both extractCitation and MarkdownSafe
+    const extMd = [
+      '## 事实与依据',
+      '- 行段引述见 `memo.md#L2-L3`',
+      '- 页码引述见 `report.pdf#p3`',
+      '- Excel 页引述见 `budget.xlsx#page=2`',
+      '- 章节引述见 [汇总](notes.md#section=Summary)',
+    ].join('\n')
+    const extParsed = parseDeliverableSections(extMd)
+    expect(extParsed.facts.map(f => f.citation)).toEqual(['memo.md#L2-L3', 'report.pdf#p3', 'budget.xlsx#page=2', 'notes.md#section=Summary'])
+    const mdExtJson = JSON.stringify(MarkdownSafe({
+      content: '检查 `memo.md#L2-L3`、`budget.xlsx#page=2` 与 [摘要](notes.md#section=Summary) 以及 `foo.py # comment`',
+      onOpenCitation: target => opened.push(target),
+    }))
+    expect(mdExtJson).toContain('memo.md#L2-L3')
+    expect(mdExtJson).toContain('budget.xlsx#page=2')
+    expect(mdExtJson).toContain('摘要')
+    expect(mdExtJson).toContain('dsha-md-code')
   })
 })

@@ -194,4 +194,54 @@ exit 0
     expect(skipOut).toContain('CABINET_SKIP_PRE_PUSH_HOOK=1')
     expect(readFileSync(logFile, 'utf8')).toBe('')
   })
+
+  it('blocks push before typecheck when vendor/dsh is dirty or on a local branch', () => {
+    const pnpmStub = `#!/usr/bin/env sh
+echo "$*" >> "$PNPM_LOG"
+exit 0
+`
+    const gitStub = `#!/usr/bin/env sh
+if [ "$1" = "rev-parse" ] && [ "$2" = "--show-toplevel" ]; then
+  echo "$FAKE_REPO_ROOT"
+  exit 0
+fi
+if [ "$1" = "-C" ] && [ "$2" = "vendor/dsh" ] && [ "$3" = "status" ]; then
+  [ "\${VENDOR_DIRTY:-0}" = "1" ] && echo " M hacked.ts"
+  exit 0
+fi
+if [ "$1" = "-C" ] && [ "$2" = "vendor/dsh" ] && [ "$3" = "symbolic-ref" ]; then
+  if [ "\${VENDOR_BRANCH:-0}" = "1" ]; then
+    echo "hack-branch"
+    exit 0
+  fi
+  exit 1
+fi
+exit 0
+`
+    const { fakeRepo, hookPath, logFile, env } = setupSandboxHook({ pnpm: pnpmStub, git: gitStub })
+    mkdirSync(join(fakeRepo, 'vendor', 'dsh', '.git'), { recursive: true })
+    const pushStdin = 'refs/heads/main aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa refs/heads/main bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n'
+
+    // Dirty vendor/dsh blocks without running pnpm
+    writeFileSync(logFile, '')
+    expect(() =>
+      execFileSync('sh', [hookPath], {
+        input: pushStdin,
+        env: { ...env, VENDOR_DIRTY: '1' },
+        encoding: 'utf8',
+      }),
+    ).toThrow()
+    expect(readFileSync(logFile, 'utf8')).toBe('')
+
+    // Local branch in vendor/dsh blocks without running pnpm
+    writeFileSync(logFile, '')
+    expect(() =>
+      execFileSync('sh', [hookPath], {
+        input: pushStdin,
+        env: { ...env, VENDOR_BRANCH: '1' },
+        encoding: 'utf8',
+      }),
+    ).toThrow()
+    expect(readFileSync(logFile, 'utf8')).toBe('')
+  })
 })

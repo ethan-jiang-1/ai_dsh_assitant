@@ -10,7 +10,8 @@ export function SourceLinkedReader(props: { readonly reader: V4SourceLinkedReade
   const { useEffect, useRef, useState } = reactSurface()
   const [pane, setPane] = useState<'summary' | 'evidence'>('summary')
   const bodyRef = useRef<HTMLDivElement | null>(null)
-  const hasEvidence = reader.verificationRows.length > 0 || reader.scriptLines.length > 0 || reader.sourceLines.length > 0
+  const hasVerHead = reader.verificationRows.length > 0 || reader.verificationTrust !== undefined || reader.verificationTrustReason !== undefined
+  const hasEvidence = hasVerHead || reader.scriptLines.length > 0 || reader.sourceLines.length > 0
   useEffect(() => { setPane('summary'); if (bodyRef.current) bodyRef.current.scrollTop = 0 }, [reader.dir, reader.title])
 
   const onKeyDown = (e: { key: string; defaultPrevented: boolean; target: EventTarget | null }): void => {
@@ -22,7 +23,11 @@ export function SourceLinkedReader(props: { readonly reader: V4SourceLinkedReade
 
   const showSummary = wide || !hasEvidence || pane === 'summary'
   const showEvidence = wide || (hasEvidence && pane === 'evidence')
+  const trustLabel = reader.verificationTrust === 'seat-declared'
+    ? tr(`席位自报（未经宿主复算）${reader.verificationTrustReason !== undefined ? ` · ${reader.verificationTrustReason}` : ''}`, `Seat-declared, not recomputed by the host${reader.verificationTrustReason !== undefined ? ` · ${reader.verificationTrustReason}` : ''}`, lang)
+    : reader.verificationHeader ?? tr('机械复核结果', 'Deterministic verification', lang)
   const summaryNodes = showSummary ? [
+    !wide && reader.verificationTrust === 'seat-declared' ? ce('div', { key: 'trust-warn', className: 'dsha-reader-label', 'data-testid': 'dsha-reader-trust-warn', style: { color: 'var(--dsha-warn)', marginBottom: '6px' } }, trustLabel) : null,
     reader.facts.length > 0 ? ce('section', { key: 'facts' },
       ce('div', { className: 'dsha-reader-label' }, tr('事实（点击查看原文出处）', 'Facts (click to inspect source)', lang)),
       ...reader.facts.map(f => ce('button', {
@@ -38,15 +43,12 @@ export function SourceLinkedReader(props: { readonly reader: V4SourceLinkedReade
     reader.fallbackMarkdown !== undefined ? ce(MarkdownSafe, { key: 'md', content: reader.fallbackMarkdown, ...(reader.onOpenCitation === undefined ? {} : { onOpenCitation: (c: string) => { reader.onOpenCitation!(c); if (!wide) setPane('evidence') } }) }) : null,
   ] : []
   const evidenceNodes = showEvidence ? [
-    reader.verificationRows.length > 0 ? ce('section', { key: 'ver' },
-      // BUG-116: green label only when the host itself re-derived the evidence.
-      ce('div', { className: 'dsha-reader-label', 'data-testid': 'dsha-reader-verification-head', style: { color: reader.verificationTrust === 'seat-declared' ? 'var(--dsha-warn)' : 'var(--dsha-success)' } },
-        reader.verificationTrust === 'seat-declared'
-          ? tr(`席位自报（未经宿主复算）${reader.verificationTrustReason !== undefined ? ` · ${reader.verificationTrustReason}` : ''}`, `Seat-declared, not recomputed by the host${reader.verificationTrustReason !== undefined ? ` · ${reader.verificationTrustReason}` : ''}`, lang)
-          : reader.verificationHeader ?? tr('机械复核结果', 'Deterministic verification', lang)),
-      ce('div', { style: { overflowX: 'auto' } }, ce('table', { className: 'dsha-reader-table' }, ce('tbody', undefined, ...reader.verificationRows.map((row, i) => ce('tr', { key: String(i) },
+    hasVerHead ? ce('section', { key: 'ver' },
+      // BUG-116/394: green label only when host re-derived; still show degraded banner when rows are empty.
+      ce('div', { className: 'dsha-reader-label', 'data-testid': 'dsha-reader-verification-head', style: { color: reader.verificationTrust === 'seat-declared' ? 'var(--dsha-warn)' : 'var(--dsha-success)' } }, trustLabel),
+      reader.verificationRows.length > 0 ? ce('div', { style: { overflowX: 'auto' } }, ce('table', { className: 'dsha-reader-table' }, ce('tbody', undefined, ...reader.verificationRows.map((row, i) => ce('tr', { key: String(i) },
         ce('td', undefined, row.ok === true ? ce('strong', undefined, row.label) : row.label),
-        ce('td', { className: 'dsha-reader-mono', style: { textAlign: 'right', ...(row.ok === true ? { color: 'var(--dsha-success)' } : {}) } }, row.value))))))) : null,
+        ce('td', { className: 'dsha-reader-mono', style: { textAlign: 'right', ...(row.ok === true ? { color: 'var(--dsha-success)' } : {}) } }, row.value)))))) : null) : null,
     reader.scriptLines.length > 0 ? ce('section', { key: 'scr' },
       ce('div', { className: 'dsha-reader-label' }, reader.scriptTitle ?? tr('核验脚本', 'Verification script', lang)),
       ce('pre', { className: 'dsha-reader-code' }, ...reader.scriptLines.map((l, i) => {

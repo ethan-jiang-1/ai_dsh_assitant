@@ -126,6 +126,19 @@ push_refs="$(cat || true)"
 root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 cd "$root"
 
+if [ -d "vendor/dsh/.git" ] || [ -f "vendor/dsh/.git" ]; then
+  if [ -n "$(git -C vendor/dsh status --porcelain 2>/dev/null || true)" ]; then
+    echo "[pre-push] BLOCKED: vendor/dsh is strictly read-only and has local modifications or untracked files." >&2
+    exit 1
+  fi
+  if branch="$(git -C vendor/dsh symbolic-ref -q --short HEAD 2>/dev/null)"; then
+    if [ -n "$branch" ]; then
+      echo "[pre-push] BLOCKED: vendor/dsh must stay detached at its pinned tag, not on branch '$branch'." >&2
+      exit 1
+    fi
+  fi
+fi
+
 echo "[pre-push] running fast pre-push baseline: pnpm typecheck && pnpm verify:fast"
 pnpm typecheck
 pnpm verify:fast

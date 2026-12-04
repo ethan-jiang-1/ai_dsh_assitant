@@ -126,6 +126,9 @@ export function flattenSchedules(state: CabinetStateSnapshot) {
 }
 export const loadFilesMap = (store: CabinetClientStore, keys: readonly string[]): Promise<Readonly<Record<string, string>>> =>
   Promise.all(keys.map(k => store.readFile(k).then(r => [k, r.content] as const, () => [k, ''] as const))).then(Object.fromEntries)
+export interface FileLoadMap { readonly files: Readonly<Record<string, string>>; readonly ready: Readonly<Record<string, boolean>> }
+export const loadFilesStatus = (store: CabinetClientStore, keys: readonly string[]): Promise<FileLoadMap> =>
+  Promise.all(keys.map(k => store.readFile(k).then(r => [k, r.content, true] as const, () => [k, '', false] as const))).then(rows => ({ files: Object.fromEntries(rows.map(([k, v]) => [k, v])), ready: Object.fromEntries(rows.map(([k, , ok]) => [k, ok])) }))
 export function injectSlots(ctx: ClientContext, label: string, install: (slots: NonNullable<ClientContext['slots']>) => ReadonlyArray<unknown>): void {
   const slots = ctx.slots; if (slots === undefined) return
   ctx.effect(() => { const ds = install(slots); return () => { for (const d of ds) if (typeof d === 'function') (d as () => void)() } }, label)

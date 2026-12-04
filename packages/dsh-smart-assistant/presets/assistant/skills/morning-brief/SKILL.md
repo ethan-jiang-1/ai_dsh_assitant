@@ -14,8 +14,8 @@ dates or schedule reminders the principal did not ask for; when they do ask, wir
 
 When the principal asks for a one-off dated reminder or recurring weekly review:
 
-- For a one-time dated reminder, call `schedule_create` with concise `title` and `at` = the requested ISO timestamp (**09:00 on that date in the principal's IANA timezone**; ask once, then record via `remember_preference`);
-- For a recurring weekly review, use `schedule_create` with `weekly: { weekdays: [...], time: '09:00', time_zone: '<IANA>' }` (never pass `at` for a weekly cadence);
+- For a one-time dated reminder, call `schedule_create` with concise `title` and `at` = the requested ISO timestamp (**09:00:00 on that date in the principal's IANA timezone**, e.g. `'YYYY-MM-DDT09:00:00+08:00'` or `{ date: 'YYYY-MM-DD', time: '09:00:00', time_zone: '<IANA>' }`; use `HH:mm:ss` with `:ss` omitted-seconds fails validation; ask once, then record via `remember_preference`);
+- For a recurring weekly review, use `schedule_create` with `weekly: { weekdays: [...], time: '09:00:00', time_zone: '<IANA>' }` (use `HH:mm:ss` with `:ss`; never pass `at` for a weekly cadence);
 - `prompt` = `[due follow-up] <topic> — present the contextual brief per the morning-brief skill`
   (or `[weekly review] — present the weekly reconciliation per the morning-brief skill`);
 - keep one schedule per reminder: if the date moves, call `schedule_update`; if completed or

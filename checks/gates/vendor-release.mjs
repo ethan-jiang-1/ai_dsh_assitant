@@ -66,9 +66,13 @@ export function pinProblems(repoRoot) {
 
   const head = tryGit(['rev-parse', 'HEAD'], vendorDsh)
   if (head === undefined) problems.push('could not read the submodule HEAD')
+  const branch = tryGit(['symbolic-ref', '-q', '--short', 'HEAD'], vendorDsh)
+  if (branch !== undefined && branch.length > 0) {
+    problems.push(`vendor/dsh must stay detached at the pinned tag, not on branch "${branch}"`)
+  }
   if (tag !== undefined) {
-    const described = tryGit(['describe', '--tags'], vendorDsh)
-    if (described === undefined) problems.push('could not read the submodule revision (git describe failed)')
+    const described = tryGit(['describe', '--tags', '--exact-match'], vendorDsh)
+    if (described === undefined) problems.push(`vendor/dsh HEAD is not at an exact release tag matching ${tag}`)
     else if (described !== tag) problems.push(`vendor/dsh is at ${described}, UPSTREAM.md records ${tag}`)
   }
   if (sha !== undefined && head !== undefined && sha !== head) {

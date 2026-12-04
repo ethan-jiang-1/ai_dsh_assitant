@@ -27,6 +27,7 @@ import {
   findMatterById,
   findMatterBySessionId,
   findSeatBindingInMatters,
+  isInsideDir,
   loadCabinetManifest,
   loadDispatchRecords,
   loadMatters,
@@ -35,6 +36,7 @@ import {
   saveCabinetManifest,
   saveMatters,
   upsertMatter,
+  validateDeskDir,
   type CabinetManifest,
   type CabinetPresetId,
   type CabinetSessionRole,
@@ -120,7 +122,7 @@ export class CabinetHostService extends Service {
   private readonly sessionMemoryRev = new Map<string, number>()
   private readonly brainWriteQueues = new Map<string, Promise<unknown>>()
   private readonly turnIntents = new Map<string, SessionTurnIntent>()
-  private readonly lastGuidedTurnSeq = new Map<string, number>()
+  private readonly lastGuidedTurnSeq = new Map<string, string | number>()
 
   constructor(ctx: Context, config: CabinetHostConfig = {}) {
     super(ctx, 'cabinetHost')
@@ -148,7 +150,21 @@ export class CabinetHostService extends Service {
       throw new Error(`cabinet-host: refusing to start with invalid cabinet.yaml (${detail})`)
     }
     const loadedDesk = loaded.kind === 'ok' ? loaded.value.deskDir : undefined
-    const deskHint = resolve(config.deskDir ?? (typeof loadedDesk === 'string' && loadedDesk !== '' ? loadedDesk : join(this.dataDir, 'desk')))
+    const envDeskRaw = config.deskDir === undefined ? process.env.ASSISTANT_WORKSPACE?.trim() : undefined
+    let envDesk: string | undefined
+    if (envDeskRaw !== undefined && envDeskRaw !== '') {
+      const checked = validateDeskDir(envDeskRaw, {
+        dataDir: this.dataDir,
+        dshHome: this.dshHome,
+        userHome: this.userHome,
+        packageDir: this.packageDir,
+      })
+      if (!checked.ok) {
+        throw new Error(`cabinet-host: refusing invalid ASSISTANT_WORKSPACE "${envDeskRaw}" (${checked.error})`)
+      }
+      envDesk = checked.canonicalPath
+    }
+    const deskHint = resolve(config.deskDir ?? envDesk ?? (typeof loadedDesk === 'string' && loadedDesk !== '' ? loadedDesk : join(this.dataDir, 'desk')))
     const seedDir = join(this.packageDir, 'seeds', 'default-showcase')
     bootstrapCabinetHome({
       dataDir: this.dataDir,
@@ -164,7 +180,7 @@ export class CabinetHostService extends Service {
       throw new Error(`cabinet-host: refusing to start with invalid cabinet.yaml (${'reason' in loaded ? loaded.reason : loaded.kind})`)
     }
 
-    this.activeDeskDir = resolve(config.deskDir ?? this.manifest.deskDir ?? deskHint)
+    this.activeDeskDir = resolve(config.deskDir ?? envDesk ?? this.manifest.deskDir ?? deskHint)
     this.observability = installCabinetHostLogger(ctx, this.dshHome, { deskDir: this.activeDeskDir })
     this.reindexManifestSessions()
     this.reloadMattersAndBindings()
@@ -343,11 +359,8 @@ export class CabinetHostService extends Service {
         return matter.sessionId
       }
     }
-    const matterBySid = this.getMatterBySessionId(sessionId)
-    if (matterBySid !== undefined && matterBySid.originSessionId !== sessionId) {
-      this.sessionParent.set(sessionId, matterBySid.originSessionId)
-      return matterBySid.originSessionId
-    }
+    // BUG-372: dedicated matters are isolated root threads (initial taint was copied on creation);
+    // NEVER treat `matter.originSessionId` as a parentSession or single-matter taint leaks back to the Lobby & sibling matters.
     return undefined
   }
 
@@ -468,6 +481,49 @@ export class CabinetHostService extends Service {
     return this.sessionCwd.get(sid) ?? this.sessionCwd.get(rootSid) ?? this.activeDeskDir
   }
 
+  /**
+   * Collect all confidential directories whose read/search must mark `confidentialRead` (BUG-374):
+   * `shared/confidential/`, every seat's `authorizedDirs`, `<dshHome>/sessions/`, and non-external
+   * advisor private directories (`advisors/<id>/`, excluding caller's own non-sealed directory).
+   */
+  getConfidentialRootsForTaint(cwd: string, callerSeatId?: string): readonly string[] {
+    const roots = [
+      resolveCanonicalSync(this.confidentialDir, cwd),
+      resolveCanonicalSync(join(this.dshHome, 'sessions'), cwd),
+    ]
+    for (const s of this.manifest.seats) {
+      for (const d of s.authorizedDirs) {
+        roots.push(resolveCanonicalSync(d.path, cwd))
+      }
+      if (s.preset !== 'cabinet-external' && (callerSeatId === undefined || s.id !== callerSeatId || s.preset === 'cabinet-sealed')) {
+        roots.push(resolveCanonicalSync(join(this.dataDir, 'advisors', s.id), cwd))
+      }
+    }
+    return roots
+  }
+
+  /** Whether `canonicalPath` belongs to any confidential vault, cross-seat private dir, or `sessions/`. */
+  isConfidentialReadTarget(canonicalPath: string, cwd: string, callerSeatId?: string): boolean {
+    const caseFold = process.platform === 'darwin' || process.platform === 'win32'
+    const fold = (p: string): string => (caseFold ? p.toLowerCase() : p)
+    const target = fold(canonicalPath)
+    if (this.getConfidentialRootsForTaint(cwd, callerSeatId).some(r => isInsideDir(target, fold(r)))) {
+      return true
+    }
+    const advisorsRoot = fold(resolveCanonicalSync(join(this.dataDir, 'advisors'), cwd))
+    if (isInsideDir(target, advisorsRoot)) {
+      const own = callerSeatId !== undefined
+        ? fold(resolveCanonicalSync(join(this.dataDir, 'advisors', callerSeatId), cwd))
+        : undefined
+      const isOwnNonSealed = own !== undefined && isInsideDir(target, own) && this.getSeatById(callerSeatId!)?.preset !== 'cabinet-sealed'
+      const isExternalSeatDir = this.manifest.seats
+        .filter(s => s.preset === 'cabinet-external')
+        .some(s => isInsideDir(target, fold(resolveCanonicalSync(join(this.dataDir, 'advisors', s.id), cwd))))
+      if (!isOwnNonSealed && !isExternalSeatDir) return true
+    }
+    return false
+  }
+
   /** Build the pure synchronous `HardGuardContext` for `checkHardGuardSync`. */
   buildHardGuardContext(agent: Agent): HardGuardContext {
     return {
@@ -513,8 +569,8 @@ export class CabinetHostService extends Service {
    * when the principal explicitly chose `deep` thinking or selected a specialist collaborator.
    * Fires at most once per user turn (`latestUserSeq`) and clears one-shot `delegateSeatId`.
    */
-  consumeTurnGuidance(sessionId: string, latestUserSeq: number): string | undefined {
-    if (this.lastGuidedTurnSeq.get(sessionId) === latestUserSeq) return undefined
+  consumeTurnGuidance(sessionId: string, latestUserTurnKey: string | number): string | undefined {
+    if (this.lastGuidedTurnSeq.get(sessionId) === latestUserTurnKey) return undefined
     const intent = this.getTurnIntent(sessionId)
     const notes: string[] = []
     if (intent.depthMode === 'deep') {
@@ -532,7 +588,7 @@ export class CabinetHostService extends Service {
       })
     }
     if (notes.length === 0) return undefined
-    this.lastGuidedTurnSeq.set(sessionId, latestUserSeq)
+    this.lastGuidedTurnSeq.set(sessionId, latestUserTurnKey)
     return `[Turn Intent Guidance]\n${notes.map(n => `- ${n}`).join('\n')}`
   }
 

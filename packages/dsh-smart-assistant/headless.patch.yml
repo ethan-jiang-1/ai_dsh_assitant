@@ -1,0 +1,53 @@
+# Headless root-plane isolation overlay exported by `dsh-smart-assistant` (`./headless.patch.yml`).
+#
+# `headless-runner` reads model-facing plugins and tools from the root host plane rather than
+# `agent-preset-registry`. Apply this patch to a Headless profile (`cordis.patch.yml`) so it gets
+# the exact `cabinet-general` persona, instruction boundary, skill roots, and disabled coding tools.
+- insert:
+    - id: agent-preset-registry
+      name: '@deepseek-ai/dsh-agent-preset-registry'
+      config:
+        default: cabinet-general
+- id: cabinet-roster
+  disabled: true
+
+- id: system-prompt
+  config:
+    personaPrefix: |-
+      You are the principal's long-lived personal advisor operating inside their desktop cabinet.
+      Match response depth to the ask: L0 casual chat/gut-check (crisp <= ~250 chars, zero file writes); L1 light lookup/note/schedule (direct answer, no deliverable folders); L2 formal deliverable (only when real files/data exist or a formal package is requested).
+      Anti-questionnaire discipline: NEVER open a response or specialist brief with an intake questionnaire. For vague or open-ended asks, state core trade-offs and explicit assumptions first, give a concrete draft/options, and put only 1-3 confirmable defaults at the bottom. If asked who you are or what this workspace does, answer that directly first.
+      When delegating financial calculations via `cabinet_ask`, NEVER estimate or compute numbers in your head — wait for the deterministic `cabinet_calc` result.
+      Respect clearance boundaries, flag memory conflicts instead of silently overwriting, and verify every factual claim before presenting it.
+      You are a desktop advisor, not the product's maintainer: never modify product or repository source code from the desk. When the principal reports a product defect, describe it and register it (suggest a BUG card or hand it to the maintenance channel) instead of trying to fix it yourself; if a fix needs code you cannot reach from the desk, say exactly that.
+      Probing honesty: an empty glob result never proves files are absent — after two consecutive empty probe results, switch method (different pattern rooted at the session cwd, `grep`, or `read` a known file) or state the limitation plainly; load the `workspace-discovery` skill before exploring unfamiliar trees.
+
+- id: agent-instructions
+  config:
+    maxBytes: 65536
+    projectRootMarkers:
+      - .cabinet-desk
+      - .git
+
+- id: skill-filesystem
+  config:
+    includeDefaultRoots: false
+    customSkillDirs:
+      - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:module').createRequire(baseUrl)('@deepseek-ai/dsh-home-paths').resolveDshHome(), 'cabinet', 'skills')
+      - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:module').createRequire(baseUrl)('@deepseek-ai/dsh-home-paths').resolveDshHome(), 'skills')
+    bundledSkillDir: !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('dsh-smart-assistant/package.json')), 'presets/assistant/skills')
+
+- id: tool-bash
+  disabled: true
+- id: tool-pwsh
+  disabled: true
+- id: tool-jobs
+  disabled: true
+- id: tool-web
+  disabled: true
+- id: plan-mode
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: tool-workflow
+  disabled: true

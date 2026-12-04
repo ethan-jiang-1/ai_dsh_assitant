@@ -17,7 +17,7 @@ import { extname, isAbsolute, join, relative } from 'node:path'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
-import { extractDocumentText, isBinaryDocumentExtension } from './document-reader.ts'
+import { extractDocumentLines, isBinaryDocumentExtension } from './document-reader.ts'
 import { scanMarkdownLines } from './markdown-scan.ts'
 
 /** One citation declared in a deliverable. */
@@ -187,13 +187,13 @@ export function checkCitations(workspace: string, citations: readonly Citation[]
     let lines: string[] = []
     let totalLines = 0
     if (isBinaryDocumentExtension(ext)) {
-      const extracted = extractDocumentText(fileRes.value, { maxLines: 1000, maxChars: 64_000 })
+      const extracted = extractDocumentLines(fileRes.value)
       if (!extracted.ok) {
         problems.push({ citation, reason: 'unreadable-local-file' })
         continue
       }
-      lines = extracted.content === '' ? [] : extracted.content.split('\n')
-      totalLines = extracted.totalLines
+      lines = [...extracted.lines]
+      totalLines = lines.length
     } else {
       const read = fs.readText(branded.value)
       if (read.kind !== 'ok') {

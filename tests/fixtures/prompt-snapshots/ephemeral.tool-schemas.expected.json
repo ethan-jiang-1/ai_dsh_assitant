@@ -2,13 +2,13 @@
   "initial": [
     {
       "name": "ask_user_question",
-      "description": "Ask the user a concise question when you need confirmation, a choice, or missing information before proceeding.",
+      "description": "Ask brief, direct, self-contained questions about missing information, preferences, or decisions. Use user-facing terms; assume no knowledge of background work or internal names. Use distinct stable question IDs. A submitted skipped question is an answer item with empty selected and no custom; pending instead means no answer batch arrived before the timeout and the user can still answer.",
       "parameters": {
         "type": "object",
         "properties": {
           "questions": {
             "type": "array",
-            "description": "Questions to ask the user before continuing.",
+            "description": "Questions to ask the user.",
             "items": {
               "type": "object",
               "additionalProperties": true,
@@ -56,6 +56,10 @@
                 "question"
               ]
             }
+          },
+          "timeout": {
+            "type": "integer",
+            "description": "Wait seconds for the entire batch (default 120); omit unless the user specifies a duration. Use -1 only when an answer is required before proceeding."
           }
         },
         "required": [

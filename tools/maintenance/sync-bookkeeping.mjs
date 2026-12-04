@@ -46,7 +46,7 @@ export function applyUpstreamRecord(text, { tag, sha, committed }) {
  */
 export function releaseClaim({ typecheckRequested, typecheckPassed }) {
   if (!typecheckRequested) {
-    return { value: undefined, reason: '--no-typecheck: nothing was verified, so release-verification.json records no claim — run `pnpm typecheck` against this pin, then re-run sync-dsh without --no-typecheck' }
+    return { value: undefined, reason: '--no-typecheck: nothing was verified, so release-verification.json records no claim — run `pnpm typecheck` against this pin, then re-run sync-dsh with --confirm-human-sync and without --no-typecheck' }
   }
   if (!typecheckPassed) {
     return { value: undefined, reason: 'typecheck failed — release-verification.json records no claim until the code compiles against the new pin' }
@@ -89,4 +89,31 @@ export function pnpmAlignment({ root, vendor }) {
  */
 export function pinnedTagFrom(text) {
   return /^\| 钉住的 tag \| `([^`|]+)` \|$/m.exec(text)?.[1]?.trim()
+}
+
+/**
+ * Enforce the `vendor/dsh` read-only charter before `sync-dsh` touches git or bookkeeping:
+ * pin adjustments are permitted ONLY upon an explicit, deterministic human request
+ * (`--confirm-human-sync`) and ONLY against a completely clean `vendor/dsh` working tree.
+ *
+ * @param {{ tag?: string, confirmHumanSync: boolean, vendorStatus?: string }} input
+ * @returns {string[]}
+ */
+export function syncPreconditionProblems({ tag, confirmHumanSync, vendorStatus = '' }) {
+  /** @type {string[]} */
+  const problems = []
+  if (confirmHumanSync !== true) {
+    problems.push(
+      'refusing sync-dsh without --confirm-human-sync: vendor/dsh is strictly read-only and may ONLY be adjusted upon an explicit, deterministic human request via upstream tag sync',
+    )
+  }
+  if (typeof tag !== 'string' || tag.trim().length === 0) {
+    problems.push('missing required --tag <dsh-release-tag>')
+  }
+  if (vendorStatus.trim().length > 0) {
+    problems.push(
+      'vendor/dsh working tree is dirty — vendor/dsh is strictly read-only; discard/restore local changes before any human-authorized upstream sync',
+    )
+  }
+  return problems
 }

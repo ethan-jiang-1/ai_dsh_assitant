@@ -38,7 +38,7 @@
 | `pnpm pnpm-matrix` | pnpm 版本下界（10.6+）安装与低版本拒绝矩阵测试 |
 | `pnpm compat-matrix` | 指定版本 `dsh` CLI 的安装接受/拒绝兼容矩阵测试 |
 | `pnpm pack-parity` | 验证 `pnpm pack` 与 `npm pack` 文件集合、非 manifest 字节及规范化清单一致性 |
-| `pnpm sync-dsh -- --tag <tag>` | 升级只读 `vendor/dsh` submodule 钉位并同步簿记 |
+| `pnpm sync-dsh -- --tag <tag> --confirm-human-sync` | **仅限人类明确、确定性、显性化要求后使用**：唯一允许调整只读 `vendor/dsh` submodule 钉位的上游同步命令（须洁净树与人类确认标志） |
 | `pnpm install-hooks` | 检查、安装或卸载可选本地 Git `pre-push` 防线（`-- --install` / `-- --uninstall`） |
 | `pnpm sweep` | 分级巡检/清理 `runtime/tmp/` 与 `runtime/reports/evals/`（加 `--apply`、`--scratch`、`--all-tmp`、`--reports`） |
 | `pnpm repair-vendor` | 修复损坏或缺失的 `vendor/dsh` 本地构建产物 |

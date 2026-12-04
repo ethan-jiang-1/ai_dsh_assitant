@@ -485,23 +485,22 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     } else if (READ_TOOLS.has(exec.name)) {
       const cwd = host.resolveSessionCwd(exec.agent)
       const seat = host.resolveEffectiveSeat(exec.agent)
-      const confCanonical = resolveCanonicalSync(host.confidentialDir, cwd)
-      const privateDirs = seat.authorizedDirs.map(d => resolveCanonicalSync(d.path, cwd))
+      const privateDirs = host.getConfidentialRootsForTaint(cwd, seat.id)
+      const caseFold = process.platform === 'darwin' || process.platform === 'win32'
+      const fold = (p: string): string => (caseFold ? p.toLowerCase() : p)
       const recursiveSearch = RECURSIVE_SEARCH_TOOLS.has(exec.name)
       const before = host.taint.effective(sid, host.parentChainOf(sid))
       let newlyMarked = false
       for (const rawPath of extractToolPathArgs(exec.name, args, cwd)) {
         const canonical = resolveCanonicalSync(rawPath, cwd)
-        const insideConfidential = isInsideDir(canonical, confCanonical)
-        const insidePrivate = privateDirs.some(dir => isInsideDir(canonical, dir))
-        // BUG-144(a): `grep`/`glob` walk the WHOLE subtree they are rooted at. A directory that is
-        // an ancestor of the confidential vault (or of an explicitly authorized private dir) can
-        // therefore return that content without ever naming it, so reverse containment is a read
-        // too. Conservative by design: an ancestor-rooted search taints even when it found nothing.
+        const directHit = host.isConfidentialReadTarget(canonical, cwd, seat.id)
+        // BUG-144(a) + BUG-374: `grep`/`glob` walk the WHOLE subtree they are rooted at. An ancestor of
+        // `shared/confidential/`, any seat's private `authorizedDirs`, non-external `advisors/<id>/`,
+        // or `<dshHome>/sessions/` can surface private content without naming it directly.
         const scopeCoversSecretRoot = recursiveSearch
-          && (isInsideDir(confCanonical, canonical) || privateDirs.some(dir => isInsideDir(dir, canonical)))
-        if (!insideConfidential && !insidePrivate && !scopeCoversSecretRoot) continue
-        const source = insideConfidential || insidePrivate
+          && privateDirs.some(dir => isInsideDir(fold(dir), fold(canonical)))
+        if (!directHit && !scopeCoversSecretRoot) continue
+        const source = directHit
           ? rawPath
           : `${exec.name}:scope:${rawPath}`
         host.taint.markConfidential(sid, source)

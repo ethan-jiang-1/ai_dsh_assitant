@@ -5,7 +5,7 @@ import { fmtRoutineTrigger } from './chrome/cards'
 import type { ClientContext, CommandUiContract } from './chrome/contracts'
 import { currentProductLang, fmtErr, tr, useProductLang } from './chrome/i18n'
 import { NButton, NIcon, NMenu, showCabinetToast } from './chrome/primitives'
-import { createElement as ce, reactSurface } from './chrome/runtime'
+import { createElement as ce, reactSurface, readOptionalService, subscribeOptionalServices } from './chrome/runtime'
 
 const tierCode = (preset: string, lang: 'zh' | 'en'): string => preset === 'cabinet-sealed' ? tr('断网', 'Offline', lang) : preset === 'cabinet-external' ? tr('外联', 'Web', lang) : tr('协调', 'Coord', lang)
 
@@ -19,6 +19,7 @@ type NativeModelDirectory = {
 
 /** BUG-129: the vendor per-session model selection service, bound once (optional dependency). */
 let modelDirectories: { readonly directoryFor: (sid: string) => NativeModelDirectory } | undefined
+const modelDirListeners = new Set<() => void>()
 function readNativeModelState(sid: string | undefined): { readonly multiEffort: boolean; readonly high?: boolean } {
   if (sid === undefined || modelDirectories === undefined) return { multiEffort: true }
   try {
@@ -43,24 +44,36 @@ export async function syncDepthToNative(sid: string, deep: boolean): Promise<{ r
     return { ok: result?.ok !== false, high }
   } catch { return { ok: false } }
 }
-export function applyTurnIntentWithSync(store: CabinetClientStore, sid: string, patch: { readonly depthMode?: 'quick' | 'deep'; readonly delegateSeatId?: string | null }, lang: 'zh' | 'en'): Promise<void> {
+export async function applyTurnIntentWithSync(store: CabinetClientStore, sid: string, patch: { readonly depthMode?: 'quick' | 'deep'; readonly delegateSeatId?: string | null }, lang: 'zh' | 'en'): Promise<void> {
   const prevDepth = store.getSnapshot().turnIntentBySession?.[sid]?.depthMode ?? 'quick'
-  const synced = patch.depthMode === undefined ? Promise.resolve({ ok: true, high: undefined }) : syncDepthToNative(sid, patch.depthMode === 'deep')
-  return Promise.all([store.setTurnIntent(sid, patch), synced]).then(([, sync]) => {
-    if (sync.ok) return
-    const fallbackDepth = sync.high !== undefined ? (sync.high ? 'deep' : 'quick') : prevDepth
-    void store.setTurnIntent(sid, { depthMode: fallbackDepth }).catch(() => {})
-    showCabinetToast(tr('原生档位当前不可切换，本轮已保留当前显示。', 'Native effort cannot change right now; kept current setting.', lang), { tone: 'warning', holdMs: 4200 })
-  }, (err: unknown) => { showCabinetToast(fmtErr(err, lang), { tone: 'warning', holdMs: 4200 }) })
+  try { await store.setTurnIntent(sid, patch) } catch (err: unknown) { showCabinetToast(fmtErr(err, lang), { tone: 'warning', holdMs: 4200 }); return }
+  if (patch.depthMode === undefined) return
+  const sync = await syncDepthToNative(sid, patch.depthMode === 'deep'); if (sync.ok) return
+  const fallbackDepth = sync.high !== undefined ? (sync.high ? 'deep' : 'quick') : prevDepth
+  void store.setTurnIntent(sid, { depthMode: fallbackDepth }).catch(() => {})
+  showCabinetToast(tr('原生档位当前不可切换，本轮已保留当前显示。', 'Native effort cannot change right now; kept current setting.', lang), { tone: 'warning', holdMs: 4200 })
 }
 export function createComposerControls(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> | null {
   return function CabinetComposerControls({ sessionId }) {
-    const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store), [busy, setBusy] = useState(false), [menuOpen, setMenuOpen] = useState(false), [, bumpModel] = useState(0), activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot()
+    const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store), [busy, setBusy] = useState(false), [menuOpen, setMenuOpen] = useState(false), [modelEpoch, bumpModel] = useState(0), [svcEpoch, bumpSvc] = useState(0), activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot()
     useEffect(() => { store.probeUnknownSession(activeSid) }, [activeSid, state.ready])
+    useEffect(() => { const onMd = () => bumpModel(n => n + 1); modelDirListeners.add(onMd); const stopSvc = subscribeOptionalServices(ctx, () => bumpSvc(n => n + 1)); return () => { modelDirListeners.delete(onMd); stopSvc() } }, [ctx.root])
     useEffect(() => {
       if (activeSid === undefined || modelDirectories === undefined) return undefined
       try { return modelDirectories.directoryFor(activeSid).store.subscribe?.(() => bumpModel(n => n + 1)) } catch { return undefined }
-    }, [activeSid])
+    }, [activeSid, modelEpoch])
+    useEffect(() => {
+      const sessions = readOptionalService<ClientContext['sessions']>(ctx, 'sessions')
+      if (activeSid === undefined || sessions === undefined) return undefined
+      let wasRun = false, stopStatus: (() => void) | undefined
+      const check = (): void => {
+        const face = sessions.binding?.(activeSid)?.session?.projections?.faceOf?.('status')
+        if (face !== undefined && stopStatus === undefined) stopStatus = face.subscribe?.(check)
+        const snap = (face?.getSnapshot() ?? sessions.list?.getSnapshot().projectionsBySession?.[activeSid]?.values?.status) as { readonly running?: boolean } | undefined
+        const r = snap?.running === true; if (wasRun && !r) void store.refresh(true); wasRun = r
+      }
+      check(); const stopList = sessions.list?.subscribe?.(check); return () => { stopStatus?.(); stopList?.() }
+    }, [activeSid, svcEpoch])
     if (activeSid === undefined) return null
     const primary = findPrimarySeat(state)
     if (primary === undefined || !isPrimarySurfaceSession(state, activeSid)) return null
@@ -96,9 +109,9 @@ export function registerComposerControls(ctx: ClientContext, store: CabinetClien
   if (typeof ctx.inject === 'function') ctx.inject(['modelDirectories'], scope => {
     const svc = (typeof scope.get === 'function' ? scope.get('modelDirectories') : undefined) as { readonly directoryFor?: (sid: string) => NativeModelDirectory } | undefined
     if (svc !== undefined && typeof svc.directoryFor === 'function') {
-      const bound = svc as { readonly directoryFor: (sid: string) => NativeModelDirectory }; modelDirectories = bound
+      const bound = svc as { readonly directoryFor: (sid: string) => NativeModelDirectory }; modelDirectories = bound; modelDirListeners.forEach(fn => fn())
       const target = typeof (scope as { effect?: unknown }).effect === 'function' ? (scope as { effect: (run: () => () => void, label?: string) => void }) : ctx
-      target.effect(() => () => { if (modelDirectories === bound) modelDirectories = undefined }, 'cabinet-client: modelDirectories')
+      target.effect(() => () => { if (modelDirectories === bound) { modelDirectories = undefined; modelDirListeners.forEach(fn => fn()) } }, 'cabinet-client: modelDirectories')
     }
   })
   ctx.effect(() => { const d = slots.inject('conversation.input.left', () => slots.register({ name: 'conversation.input.left', id: 'dsh-smart-assistant.composer-controls', order: 10 }, createComposerControls(ctx, store) as never)); return () => { if (typeof d === 'function') (d as () => void)() } }, 'cabinet-client: composer controls')

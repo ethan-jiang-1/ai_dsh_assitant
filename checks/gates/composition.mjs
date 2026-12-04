@@ -23,6 +23,7 @@ const FORBIDDEN_CORE_PACKAGES = [
  *   yamlFiles: Array<{ path: string, text: string }>,
  *   patchText: string,
  *   headlessText: string,
+ *   shippedHeadlessText?: string,
  *   packageManifest: Record<string, any>,
  *   productDocText: string,
  *   packageDir: string,
@@ -34,6 +35,7 @@ export function compositionHygieneProblems({
   yamlFiles,
   patchText,
   headlessText,
+  shippedHeadlessText,
   packageManifest,
   productDocText,
   packageDir,
@@ -61,6 +63,18 @@ export function compositionHygieneProblems({
       && headlessRows.some(r => r && typeof r === 'object' && r.id === 'cabinet-roster' && r.disabled === true)
     if (!disablesRoster) {
       problems.push('tools/dev/overlays/profile-patch-headless.yml: must explicitly set `cabinet-roster` `disabled: true`')
+    }
+    if (shippedHeadlessText !== undefined) {
+      const shippedRows = parseCordisYaml(shippedHeadlessText)
+      if (JSON.stringify(shippedRows) !== JSON.stringify(headlessRows)) {
+        problems.push('packages/dsh-smart-assistant/headless.patch.yml has drifted from tools/dev/overlays/profile-patch-headless.yml')
+      }
+      if (!Array.isArray(packageManifest.files) || !packageManifest.files.includes('headless.patch.yml')) {
+        problems.push('package.json files[] must include "headless.patch.yml"')
+      }
+      if (packageManifest.exports?.['./headless.patch.yml'] === undefined) {
+        problems.push('package.json exports must expose "./headless.patch.yml"')
+      }
     }
   } catch { /* reported above */ }
 

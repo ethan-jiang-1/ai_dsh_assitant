@@ -11,7 +11,7 @@ import { registerMemoryHubPanel } from './memory-hub-panel'
 import type { ClientContext, ClientRequire, ModuleLoaderFacade } from './chrome/contracts'
 import { bindLocaleSource } from './chrome/i18n'
 import { registerToastOverlay, resetPrimitivesCache } from './chrome/primitives'
-import { bindClientRequire } from './chrome/runtime'
+import { bindClientRequire, provideOptionalService } from './chrome/runtime'
 import { installThemeVars } from './chrome/theme'
 import { SourceLinkedReader } from './home/source-linked-reader'
 import { MarkdownSafe } from './hub/markdown-safe'
@@ -26,6 +26,9 @@ function applyCabinetClient(ctx: ClientContext, store: CabinetClientStore = new 
   installThemeVars(ctx)
   registerToastOverlay(ctx)
   if (ctx.locale !== undefined) ctx.effect(() => bindLocaleSource(ctx.locale), 'cabinet-client: locale')
+  if (typeof ctx.inject === 'function') for (const name of ['sessions', 'remote'] as const) {
+    ctx.inject([name], scope => { const svc = scope.get?.(name) ?? (scope as unknown as Readonly<Record<string, unknown>>)[name]; if (svc !== undefined) provideOptionalService(ctx, name, svc) })
+  }
   registerBrandAndHome(ctx, store)
   registerActionBoard(ctx, store)
   registerSidebarSlots(ctx, store)

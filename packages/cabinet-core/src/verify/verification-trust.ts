@@ -75,6 +75,12 @@ function numberVariants(value: number): readonly string[] {
  */
 export function documentPrintsNumber(text: string, value: number): boolean {
   if (!Number.isFinite(value)) return false
+  // BUG-370: normalize Unicode minus (`U+2212`) and en-dash (`U+2013`) so `-500` / `−500` / `–500`
+  // behave identically, and mask accounting parenthesis negatives `(500)` / `（500）` for >= 0 checks.
+  let normText = text.replace(/[\u2212\u2013]/gu, '-')
+  if (value >= 0) {
+    normText = normText.replace(/[（(]\s*([$¥€£]?\s*\d[\d,]*(?:\.\d+)?(?:\s*[万亿兆千百十])?)\s*[)）]/gu, '[-$1]')
+  }
   // For non-negative values, refuse a preceding `-` so `+500` never matches `-500` and `12` never
   // matches `2026-12-03` (BUG-189). Negative variants already start with `-`.
   const prefix = value >= 0 ? '(?<![\\d.,-])' : '(?<![\\d.,])'
@@ -82,17 +88,18 @@ export function documentPrintsNumber(text: string, value: number): boolean {
     const isWan = variant.endsWith('万')
     const isYi = variant.endsWith('亿')
     // `1,234.00` still prints 1234 and `12.50` still prints 12.5; reject multi-dot versions such as
-    // `12.500.1` (`\\.\\d`), leading comma-thousands groups (`12,345` matching `12`), and immediate
-    // Chinese magnitude quantifiers (`1234万元` matching `1234`; `5万亿元` matching `5万`).
+    // `12.500.1` (`\\.\\d`), leading comma-thousands groups (`12,345` matching `12`), compound
+    // Chinese quantifiers (`5万3千` / `1亿2千`), SI/finance suffixes (`100千` / `50K` / `50M`), and
+    // scientific notation (`12.5e3`) (BUG-370).
     const suffix = isWan
-      ? '(?![亿兆])'
+      ? '(?![\\d亿兆千百十])'
       : isYi
-        ? '(?![兆])'
+        ? '(?![\\d兆万千百十])'
         : /\.\d+$/u.test(variant)
-          ? '0*(?![\\d]|[万亿兆]|\\.\\d)'
-          : '(?![\\d,]|[万亿兆]|\\.\\d*(?:[1-9]|\\.\\d))'
+          ? '0*(?![\\d]|[万亿兆千百十]|\\.\\d|[KMB](?![A-Za-z])|[eE][+-]?\\d)'
+          : '(?!(?:\\.0+)?(?:[万亿兆千百十]|[KMB](?![A-Za-z])|[eE][+-]?\\d)|[\\d,]|\\.\\d*(?:[1-9]|\\.\\d))'
     const pattern = new RegExp(`${prefix}${escapeRegExp(variant)}${suffix}`, 'u')
-    if (pattern.test(text)) return true
+    if (pattern.test(normText)) return true
   }
   return false
 }

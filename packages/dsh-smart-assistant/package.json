@@ -46,6 +46,7 @@
       "default": "./lib/client/index.js"
     },
     "./cordis.patch.yml": "./cordis.patch.yml",
+    "./headless.patch.yml": "./headless.patch.yml",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json"
   },
@@ -57,6 +58,7 @@
     "icon.svg",
     "LICENSE",
     "cordis.patch.yml",
+    "headless.patch.yml",
     "README.md",
     "!lib/**/*.map"
   ],

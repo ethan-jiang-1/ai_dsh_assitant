@@ -467,7 +467,12 @@ async function restoreSeatSpec(
     let restored: SeatSpec = otherPrimary && existingPrimary === true ? { ...existingRest } : { ...existing }
     const latestSessionId = latest.currentSessionId
     if (latestSessionId !== undefined && latestSessionId !== existing.currentSessionId) {
-      restored = { ...restored, currentSessionId: latestSessionId }
+      // BUG-381: rotation already committed a new session created under `latest.preset`/`latest.clearance`;
+      // rolling metadata back to `existing` would bind old security tier onto the new session.
+      cabinetLogger(ctx, 'routes').error(
+        `preset rollback refused for seat=${seatId}: currentSessionId changed (${existing.currentSessionId ?? 'none'} -> ${latestSessionId}); keeping preset=${latest.preset}`,
+      )
+      return false
     }
     const nextSeats = current.seats.map((seat, i) => (i === index ? restored : seat))
     try {
@@ -704,6 +709,11 @@ async function handlePostSeat(ctx: Context, host: CabinetHostService, roster: Ca
       if (updated.disabled !== true && updated.currentSessionId === undefined) {
         await roster.reconcileSeats()
       }
+      if (updated.disabled !== existing.disabled) {
+        await roster.syncRoutineSchedules().catch((err: unknown) => {
+          cabinetLogger(ctx, 'routes').warn(`syncRoutineSchedules failed after seat=${seatId} disabled change: ${errorMessage(err)}`)
+        })
+      }
       roster.syncDispatchTools()
       return jsonRes({
         ok: true,
@@ -912,11 +922,15 @@ function parseDeliverableVerification(
   const authorLabel = typeof rec.authorLabel === 'string' && rec.authorLabel.trim() !== ''
     ? rec.authorLabel.trim()
     : (typeof rec.author === 'string' && rec.author.trim() !== '' ? rec.author.trim() : undefined)
-  const rows: DeliverableVerifyRow[] = []
-  let passCount = 0
+  const internalRows: Array<{ readonly label: string; readonly value: string; readonly source: 'check' | 'figure' | 'total' }> = []
+  const malformedProblems: string[] = []
+  let hasFailedCheck = false
   if (Array.isArray(rec.checks)) {
     for (const item of rec.checks) {
-      if (item === null || typeof item !== 'object') continue
+      if (item === null || typeof item !== 'object') {
+        malformedProblems.push(`${verifyFile} checks 包含非法条目，已降级为席位自报`)
+        continue
+      }
       const c = item as Record<string, unknown>
       const lbl = typeof c.label === 'string' ? c.label : (typeof c.claim === 'string' ? c.claim : (typeof c.id === 'string' ? c.id : undefined))
       const rawVal = c.value ?? c.result
@@ -924,31 +938,46 @@ function parseDeliverableVerification(
         ? String(rawVal)
         : (Array.isArray(rawVal) ? rawVal.join(', ') : undefined)
       const okFlag = typeof c.ok === 'boolean' ? c.ok : (typeof c.pass === 'boolean' ? c.pass : undefined)
+      if (okFlag === false) hasFailedCheck = true
       if (lbl !== undefined && valStr !== undefined) {
-        if (okFlag === true) passCount += 1
-        rows.push({ label: lbl, value: valStr, ...(okFlag !== undefined ? { ok: okFlag } : {}) })
+        internalRows.push({ label: lbl, value: valStr, source: 'check' })
       }
     }
   }
-  const derivedHeader = header ?? (rows.length > 0 && passCount > 0 ? `${String(passCount)}/${String(rows.length)} 机械核验通过` : undefined)
   const arith = (rec.arithmetic !== null && typeof rec.arithmetic === 'object' ? rec.arithmetic : rec) as Record<string, unknown>
   const figures: Figure[] = []
   const totals: FigureTotal[] = []
-  if (Array.isArray(arith.totals)) {
+  if (arith.totals !== undefined && !Array.isArray(arith.totals)) {
+    malformedProblems.push(`${verifyFile} totals 字段格式非法，已降级为席位自报`)
+  } else if (Array.isArray(arith.totals)) {
     for (const t of arith.totals) {
-      if (t === null || typeof t !== 'object') continue
+      if (t === null || typeof t !== 'object') {
+        malformedProblems.push(`${verifyFile} totals 包含非法条目，已降级为席位自报`)
+        continue
+      }
       const label = (t as { label?: unknown }).label, value = (t as { value?: unknown }).value
-      if (typeof label !== 'string' || typeof value !== 'number') continue
+      if (typeof label !== 'string' || label.trim() === '' || typeof value !== 'number' || !Number.isFinite(value)) {
+        malformedProblems.push(`${verifyFile} totals 包含非数字或空标签条目，已降级为席位自报`)
+        continue
+      }
       const over = Array.isArray((t as { over?: unknown }).over) ? ((t as { over: unknown[] }).over).filter((x): x is string => typeof x === 'string') : []
       const script = typeof (t as { script?: unknown }).script === 'string' ? (t as { script: string }).script : ''
       totals.push({ label, value, over, script })
     }
   }
-  if (Array.isArray(arith.figures)) {
+  if (arith.figures !== undefined && !Array.isArray(arith.figures)) {
+    malformedProblems.push(`${verifyFile} figures 字段格式非法，已降级为席位自报`)
+  } else if (Array.isArray(arith.figures)) {
     for (const f of arith.figures) {
-      if (f === null || typeof f !== 'object') continue
+      if (f === null || typeof f !== 'object') {
+        malformedProblems.push(`${verifyFile} figures 包含非法条目，已降级为席位自报`)
+        continue
+      }
       const label = (f as { label?: unknown }).label, value = (f as { value?: unknown }).value
-      if (typeof label !== 'string' || typeof value !== 'number') continue
+      if (typeof label !== 'string' || label.trim() === '' || typeof value !== 'number' || !Number.isFinite(value)) {
+        malformedProblems.push(`${verifyFile} figures 包含非数字或空标签条目，已降级为席位自报`)
+        continue
+      }
       const script = typeof (f as { script?: unknown }).script === 'string' ? (f as { script: string }).script : ''
       figures.push({ label, value, script })
     }
@@ -977,21 +1006,29 @@ function parseDeliverableVerification(
             : []),
         ]
       : [arithmetic.kind === 'corrupt' ? `算术复核无法执行：${arithmetic.reason}` : `算术复核结论：${arithmetic.kind}`]
-  const badLabels = new Set(arithmetic?.kind === 'ok' ? arithmetic.value.problems.map(problem => problem.label) : figures.concat(totals).map(entry => entry.label))
-  for (const entry of totals) rows.push({ label: entry.label, value: entry.value.toLocaleString('en-US'), ...(badLabels.has(entry.label) ? {} : { ok: true }) })
-  for (const entry of figures) rows.push({ label: entry.label, value: entry.value.toLocaleString('en-US') })
-  if (rows.length === 0) return undefined
-  // BUG-116/135: the host re-derives what it can; anything it cannot tie back to the text (or
-  // recompute) downgrades the whole record to「席位自报」and drops every tick the seat wrote for itself.
+  for (const entry of totals) internalRows.push({ label: entry.label, value: entry.value.toLocaleString('en-US'), source: 'total' })
+  for (const entry of figures) internalRows.push({ label: entry.label, value: entry.value.toLocaleString('en-US'), source: 'figure' })
+  if (internalRows.length === 0 && malformedProblems.length === 0) return undefined
+  // BUG-116/135/367: the host re-derives what it can; seat-written `checks[]` never earn `ok: true`
+  // even when sharing a label with a verified figure, `rec.summary` never overrides host header, and
+  // failed checks or malformed arithmetic entries downgrade the bundle to「席位自报」.
   const declared: DeclaredNumber[] = [
     ...figures.map(entry => ({ label: entry.label, value: entry.value, kind: 'figure' as const })),
     ...totals.map(entry => ({ label: entry.label, value: entry.value, kind: 'total' as const })),
   ]
-  const assessment = assessSeatVerification({ documentText, declared, declaredTotalProblems: arithmeticProblems })
+  const declaredTotalProblems = [
+    ...malformedProblems,
+    ...(hasFailedCheck ? [`${verifyFile} checks 包含未通过项，已降级为席位自报`] : []),
+    ...arithmeticProblems,
+  ]
+  const assessment = assessSeatVerification({ documentText, declared, declaredTotalProblems })
   const verifiedLabels = new Set(assessment.verified)
-  const honouredRows = assessment.trust === 'host-recomputed'
-    ? rows.map(row => (verifiedLabels.has(row.label) ? { ...row, ok: true } : { label: row.label, value: row.value }))
-    : rows.map(row => ({ label: row.label, value: row.value }))
+  const honouredRows: DeliverableVerifyRow[] = assessment.trust === 'host-recomputed'
+    ? internalRows.map(row => (row.source !== 'check' && verifiedLabels.has(row.label) ? { label: row.label, value: row.value, ok: true } : { label: row.label, value: row.value }))
+    : internalRows.map(row => ({ label: row.label, value: row.value }))
+  const derivedHeader = assessment.trust === 'host-recomputed'
+    ? `${String(assessment.verified.length)}/${String(totalDeclaredArithmetic)} 算术核验通过`
+    : header
   return {
     ...(derivedHeader === undefined ? {} : { header: derivedHeader }),
     rows: honouredRows,
@@ -1368,9 +1405,14 @@ async function handleRoutine(roster: CabinetRosterService, request: Request): Pr
     if (typeof body?.enabled !== 'boolean') {
       return jsonRes({ ok: false, error: 'enabled (boolean) is required for toggle.' }, 400)
     }
-    const updated = await roster.toggleRoutine(id, body.enabled)
-    if (updated === undefined) return jsonRes({ ok: false, error: `Routine not found: ${id}` }, 404)
-    return jsonRes({ ok: true, routine: updated, routines: roster.getRoutines() })
+    try {
+      const updated = await roster.toggleRoutine(id, body.enabled)
+      if (updated === undefined) return jsonRes({ ok: false, error: `Routine not found: ${id}` }, 404)
+      return jsonRes({ ok: true, routine: updated, routines: roster.getRoutines() })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      return jsonRes({ ok: false, error: msg, routines: roster.getRoutines() }, err instanceof CabinetDomainError ? err.status : 500)
+    }
   }
   try {
     // BUG-114: an inbox routine with nothing to chew on answers with a reason instead of a fanfare.

@@ -4,8 +4,8 @@ import { currentProductLang, tr } from '../chrome/i18n'
 import type { V4DraftTableRow, V4ReaderFact, V4ReaderScriptLine, V4ReaderSourceLine, V4ReaderVerifyRow, V4SourceLinkedReader } from './types'
 
 export const VERIFY_SCRIPT_RE = /\.(?:mjs|js|ts|py|sh)$/iu
-const CITATION_PATH_RE = /(?<![@\w/.-])((?:[\p{L}\p{N}_.-]+\/)+[\p{L}\p{N}_./-]+\.[A-Za-z][A-Za-z0-9]{0,7}(?::L\d+(?:-L?\d+)?)?)/u
-const CITATION_LINE_RE = /(?<![@\w/.-])([\p{L}\p{N}_.-]+\.[A-Za-z][A-Za-z0-9]{0,7}:L\d+(?:-L?\d+)?)/u
+const CITATION_PATH_RE = /(?<![@\w/.-])((?:[\p{L}\p{N}_.-]+\/)+[\p{L}\p{N}_./-]+\.[A-Za-z][A-Za-z0-9]{0,7}(?::L\d+(?:-L?\d+)?|#[^\s`)\]）"'<>，。；、]+)?)/u
+const CITATION_LINE_RE = /(?<![@\w/.-])([\p{L}\p{N}_.-]+\.[A-Za-z][A-Za-z0-9]{0,7}(?::L\d+(?:-L?\d+)?|#[^\s`)\]）"'<>，。；、]+))/u
 function extractCitation(rawBody: string): string | undefined {
   for (const m of rawBody.matchAll(/`([^`]+)`/gu)) { const f = CITATION_PATH_RE.exec(m[1]!)?.[1] ?? CITATION_LINE_RE.exec(m[1]!)?.[1]; if (f && !f.includes('..') && !f.startsWith('/')) return f }
   const p = rawBody.replace(/https?:\/\/\S+/gu, ' '), f = CITATION_PATH_RE.exec(p)?.[1] ?? CITATION_LINE_RE.exec(p)?.[1]
@@ -75,9 +75,9 @@ export interface LiveReaderSession {
 export function buildSourceLines(file: DeliverableFileView): readonly V4ReaderSourceLine[] {
   const raw = file.content.split('\n')
   if (raw.length > 1 && raw[raw.length - 1] === '') raw.pop()
-  const hl = file.highlightLines
+  const hl = file.highlightLines, base = file.startLine ?? 1
   return raw.map((text, idx) => {
-    const lineNo = idx + 1
+    const lineNo = base + idx
     return { lineNo, text, ...(hl !== undefined && lineNo >= hl[0] && lineNo <= hl[1] ? { highlight: true } : {}) }
   })
 }

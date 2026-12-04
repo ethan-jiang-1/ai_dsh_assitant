@@ -274,3 +274,31 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-364](BUG-364-reader-handoff-8raf-race-stale-cache-and-savefile-skips-refresh.md) | `openDeliverableInReader` 8 帧超时会错开到旧会话或漏开，且 `store.saveFile` 绕过变更锁导致状态陈旧 | 2026-12-04 |
 | [BUG-365](BUG-365-gate-15-closable-regex-misses-inline-blockquote-status.md) | Gate 15 `^可关闭：\s*是$` 正则不匹配 issue 卡真实行内状态行格式 | 2026-12-04 |
 | [BUG-366](BUG-366-shipped-package-readme-links-outside-tarball-docs.md) | 随包分发的 `packages/dsh-smart-assistant/README.md` 存在指向仓内 `../../docs/testing.md` 的相对链接 | 2026-12-04 |
+| [BUG-367](BUG-367-verification-trust-checks-hijack-host-recomputed.md) | `parseDeliverableVerification` 允许席位自写 `checks[]` 与同名标签劫持 `host-recomputed` 绿标 | 2026-12-05 |
+| [BUG-368](BUG-368-xlsx-sparse-cells-and-self-closing-si-shift.md) | `extractXlsxLines` 遇稀疏/自闭空单元格整体左移错列，且自闭 `<si/>` 导致 `sharedStrings` 下标整体错位 | 2026-12-05 |
+| [BUG-369](BUG-369-verify-deliverable-relative-symlink-uses-process-cwd.md) | `verify_deliverable` 对相对路径与目录软链用 `process.cwd()` 做 `lstatSync`，绕过 BUG-287 软链拦截 | 2026-12-05 |
+| [BUG-370](BUG-370-document-prints-number-unicode-negative-and-scale-spoof.md) | `documentPrintsNumber` 误认 Unicode/会计括号负号与复合量词（`5万3千`/`100千`/`12.5e3`）为正精确值 | 2026-12-05 |
+| [BUG-371](BUG-371-citations-and-reader-truncate-large-binary-docs-falsely.md) | `checkCitations` 与 `readCitedSource` 静默截断超限二进制文档，导致合法引用误报失败且返回 `truncated: false` | 2026-12-05 |
+| [BUG-372](BUG-372-cross-matter-and-lobby-taint-contamination-via-lazy-parent.md) | `resolveLazyParent()` 将专事 `originSessionId` 当父会话，致单专事机密/外源污点反染主场与全部兄弟专事 | 2026-12-05 |
+| [BUG-373](BUG-373-verify-deliverable-shared-workspace-bypasses-external-fence.md) | `verify_deliverable` 传 `workspace: "<cabinetHome>/shared"` 可绕过 `cabinet-external` 机密库与控制面读围栏 | 2026-12-05 |
+| [BUG-374](BUG-374-confidential-taint-misses-other-seat-dirs-and-sessions.md) | `confidentialRead` 污点漏追他席 `authorizedDirs`、`advisors/<sealed>/` 与 `<dshHome>/sessions/`，致机密数据无审批直出外联席 | 2026-12-05 |
+| [BUG-375](BUG-375-remember-preference-unserialized-rmw-and-provenance-bypass.md) | `remember_preference` 缺 `withBrainWriteLock` 串行锁致并发覆盖丢写，且 `provenance` 绕过注入与外链守卫 | 2026-12-05 |
+| [BUG-376](BUG-376-consolidate-clean-turn-skips-normalize-memory-bullet.md) | 干净轮后台巩固 `consolidate.ts` 未经 `normalizeMemoryBullet` 校验，可写入多行标题与提示注入进冻结系统提示 | 2026-12-05 |
+| [BUG-377](BUG-377-cabinet-ask-spawn-and-wait-error-sticks-matter-active.md) | `cabinet_ask` 派生失败与 `wait: true` 报错路径致专事 `matters.json` 永久卡死在 `active` 并残留幽灵 `linkedDispatchIds` | 2026-12-05 |
+| [BUG-378](BUG-378-matter-turn-end-ignores-pending-answered-at-resurrecting-items.md) | `handleMatterTurnEnd` 与 `syncMatterFromDispatch` 忽略 `pendingAnsweredAt`，导致主人已拍板的 `pendingItems` 复活并永久锁死 | 2026-12-05 |
+| [BUG-379](BUG-379-toggle-routine-swallows-schedule-create-error-and-hhmm-mismatch.md) | `toggleRoutine` 与 `runSyncRoutineSchedules` 吞掉真实 `ctx.schedule.create` 失败（含 `HH:mm` 格式不兼容），虚假返回 HTTP 200 `ok: true` | 2026-12-05 |
+| [BUG-380](BUG-380-toggle-disabled-seat-leaves-native-schedules-armed.md) | `POST /api/cabinet.seat` 停用席位（`toggle-disabled`）不清理已挂到该席位的原生 `ctx.schedule` 例程 | 2026-12-05 |
+| [BUG-381](BUG-381-seat-preset-rollback-binds-sealed-spec-to-external-session.md) | `handlePostSeat` 切档轮转失败后 `restoreSeatSpec` 把旧 `cabinet-sealed`/`confidential` 写回已绑定 `cabinet-external` 的新会话 | 2026-12-05 |
+| [BUG-382](BUG-382-active-routine-run-scalar-map-clobbers-concurrent-runs.md) | `activeRoutineRunBySession` 标量 Map 覆盖同席位并发/排队例程，致先发起例程永久卡在 `running`（及普通轮次误结案） | 2026-12-05 |
+| [BUG-383](BUG-383-memory-hub-wipes-file-on-load-failure-or-race.md) | `MemoryHubPanel` 在 `loadFilesMap` 读失败或未就绪时提交快记/编辑会清空 `USER.md` / `shared/MEMORY.md` 并弹绿标 | 2026-12-05 |
+| [BUG-384](BUG-384-reader-and-markdown-safe-drop-hash-locators.md) | `SourceLinkedReader` 与 `MarkdownSafe` 丢弃/剥离 `cabinet-core` 已支持的 `#L` / `#p` / `#page=` / `#section=` 引文定位符 | 2026-12-05 |
+| [BUG-385](BUG-385-matter-card-native-questions-allows-empty-multiselect-and-double-submit.md) | `MatterCard` 内联 `ui-user-questions` 允许 `multiSelect` 空选提交，且不检查 `inbox` 排队态致二次点击触发 `REPLY_QUEUED` | 2026-12-05 |
+| [BUG-386](BUG-386-composer-controls-no-native-rollback-and-late-bind-miss.md) | `composer-controls` 在 `/api/cabinet.turn-intent` 失败时不回滚原生 `reasoningEffort`，且漏订晚绑定 `modelDirectories` | 2026-12-05 |
+| [BUG-387](BUG-387-hero-seat-unmount-deletes-specialist-surface-attr.md) | `CabinetHeroSeat` 首条消息卸载时删除 `data-dsha-surface="specialist"`，破坏活 1v1 专席会话表面态 | 2026-12-05 |
+| [BUG-388](BUG-388-morning-brief-skill-instructs-hhmm-rejected-by-schedule.md) | `morning-brief` 技能指令要求模型传 `HH:mm`（`'09:00'`），遭 `@deepseek-ai/dsh-schedule` `invalid_rule` 硬拒 | 2026-12-05 |
+| [BUG-389](BUG-389-bootstrap-workspace-flag-silently-ignored-by-cabinet-host.md) | `bootstrap.mjs --workspace <dir>` / `ASSISTANT_WORKSPACE` 被 `cabinet-host` 静默忽略，`deskDir` 仍落在 `<home>/cabinet/desk` | 2026-12-05 |
+| [BUG-390](BUG-390-shipped-headless-docs-omit-root-plane-isolation.md) | 随包与发行手册中的 Headless 安装指引遗漏根平面裁剪，致按手册安装的 Headless 实例以无约束编码代理启动 | 2026-12-05 |
+| [BUG-391](BUG-391-diagnose-session-lookup-skipped-when-desk-bucket-exists.md) | `diagnose-core.mjs` 在 `<deskDir>` 桶存在时跳过全部桶扫描，致 `pnpm diagnose --session <id>` 对 Headless 与搬迁前会话退出 2 | 2026-12-05 |
+| [BUG-392](BUG-392-turn-intent-guidance-dropped-on-step1-and-sticks-delegate.md) | `agent/pre-step` 扫描 `ownEvents()` 导致首步与单步轮次漏注 `[Turn Intent Guidance]` 且 `delegateSeatId` 卡死在服务端与 UI | 2026-12-05 |
+| [BUG-393](BUG-393-matter-card-inline-user-questions-dead-in-live-web.md) | Web 实机下主场事项卡内联 `ui-user-questions` 芯片与「前往专项作答」按钮完全失效 | 2026-12-05 |
+| [BUG-394](BUG-394-source-linked-reader-hides-seat-declared-warning-when-rows-empty.md) | `SourceLinkedReader` 在 `verificationRows` 为空时隐藏 `seat-declared` 降级警告与 `trustReason` | 2026-12-05 |

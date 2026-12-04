@@ -14,7 +14,7 @@
  * @module dsh-smart-assistant/host/verify-tool
  */
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
-import { dirname, isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-session-query'
@@ -24,6 +24,7 @@ import {
   checkArithmetic,
   checkCitations,
   checkDecisionMemo,
+  checkHardGuardSync,
   checkRelativeLinks,
   checkSequenceContinuity,
   checkSourceFreshness,
@@ -32,6 +33,7 @@ import {
   crossCheckDeclaredNumbers,
   extractDocumentText,
   missingMemoSectionMessage,
+  parseCitationLocator,
   resolveCanonicalSync,
   runOfflineCalc,
   wrapUntrustedExternalContent,
@@ -177,30 +179,62 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
       execute: async ({ file_path, workspace, check_memo_structure, figures, totals, source_fingerprints }) => {
         const canonicalFile = resolveCanonicalSync(file_path, cwd)
         const baseWorkspace = resolveCanonicalSync(workspace ?? cwd, cwd)
-        const requestedDir = (() => {
-          try { return lstatSync(file_path).isDirectory() } catch { return false }
-        })()
-        const rawReadme = requestedDir ? join(canonicalFile, 'README.md') : file_path
-        const targetFile = existsSync(join(canonicalFile, 'README.md'))
-          ? join(canonicalFile, 'README.md')
-          : canonicalFile
-        // BUG-287: directory -> README.md fallback runs after guard; block symlinks and escapes out of desk/workspace.
-        const readmeLinkStat = existsSync(rawReadme)
-          ? lstatSync(rawReadme, { throwIfNoEntry: false })
-          : lstatSync(targetFile, { throwIfNoEntry: false })
-        if (readmeLinkStat?.isSymbolicLink() === true) {
+        const deskCanonical = resolveCanonicalSync(host.deskDir, cwd)
+        const authRoots = seat.authorizedDirs.map(d => resolveCanonicalSync(d.path, cwd))
+        // BUG-373: workspace must stay inside deskDir or explicit seat authorizedDirs (never `<cabinetHome>/shared`).
+        if (!isInsideDir(baseWorkspace, deskCanonical) && !authRoots.some(r => isInsideDir(baseWorkspace, r))) {
           return {
             ok: false,
-            filePath: targetFile,
-            summary: 'Symlinked deliverable target refused',
-            issues: [`Refusing symlinked deliverable file: ${rawReadme}`],
+            filePath: canonicalFile,
+            summary: 'Workspace outside allowed desk/authorized roots',
+            issues: [`Refusing verify_deliverable workspace outside desk/authorized dirs: ${baseWorkspace}`],
             warnings: [],
           }
         }
+        // BUG-369: resolve relative `file_path` against session `cwd` (never host `process.cwd()`), and
+        // check both the target and any intermediate directory segments under workspace roots for symlinks.
+        const lexicalInput = isAbsolute(file_path) ? resolve(file_path) : resolve(cwd, file_path)
+        const lexicalRoots = [resolve(cwd), resolve(host.deskDir), ...(workspace !== undefined ? [resolve(cwd, workspace)] : []), ...seat.authorizedDirs.map(d => resolve(cwd, d.path))]
+        const findSymlinkSegment = (lexicalPath: string): string | undefined => {
+          if (lstatSync(lexicalPath, { throwIfNoEntry: false })?.isSymbolicLink() === true) return lexicalPath
+          for (const root of lexicalRoots) {
+            if (lexicalPath !== root && !lexicalPath.startsWith(`${root}${sep}`)) continue
+            let cur = root
+            for (const seg of relative(root, lexicalPath).split(sep)) {
+              if (seg === '' || seg === '.') continue
+              cur = join(cur, seg)
+              if (lstatSync(cur, { throwIfNoEntry: false })?.isSymbolicLink() === true) return cur
+            }
+          }
+          return undefined
+        }
+        const inputSymlink = findSymlinkSegment(lexicalInput)
+        if (inputSymlink !== undefined) {
+          return {
+            ok: false,
+            filePath: canonicalFile,
+            summary: 'Symlinked deliverable target refused',
+            issues: [`Refusing symlinked deliverable file: ${inputSymlink}`],
+            warnings: [],
+          }
+        }
+        const requestedDir = lstatSync(lexicalInput, { throwIfNoEntry: false })?.isDirectory() === true
+        const lexicalTarget = requestedDir ? join(lexicalInput, 'README.md') : lexicalInput
+        const targetSymlink = findSymlinkSegment(lexicalTarget)
+        if (targetSymlink !== undefined) {
+          return {
+            ok: false,
+            filePath: canonicalFile,
+            summary: 'Symlinked deliverable target refused',
+            issues: [`Refusing symlinked deliverable file: ${targetSymlink}`],
+            warnings: [],
+          }
+        }
+        const targetFile = requestedDir ? join(canonicalFile, 'README.md') : canonicalFile
         const resolvedTarget = resolveCanonicalSync(targetFile, cwd)
         const allowedVerifyRoot = isInsideDir(resolvedTarget, baseWorkspace)
-          || isInsideDir(resolvedTarget, resolveCanonicalSync(host.deskDir, cwd))
-          || seat.authorizedDirs.some(d => isInsideDir(resolvedTarget, resolveCanonicalSync(d.path, cwd)))
+          || isInsideDir(resolvedTarget, deskCanonical)
+          || authRoots.some(r => isInsideDir(resolvedTarget, r))
         if (!allowedVerifyRoot) {
           return {
             ok: false,
@@ -325,9 +359,32 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           }
         }
 
-        // Citations gate (including :Lstart-Lend & #pN anchors)
+        // Citations gate (including :Lstart-Lend & #pN anchors; BUG-373 runs hard guard per local citation)
         const citations = citationsFromRecord(markdown)
-        const citVerdict = checkCitations(baseWorkspace, citations)
+        const guardCtx = host.buildHardGuardContext(agent)
+        const safeCitations = citations.filter((c) => {
+          const target = c.target.trim()
+          if (/^https?:/iu.test(target)) return true
+          const loc = parseCitationLocator(target)
+          if (/^[a-z][a-z0-9+.-]*:/iu.test(loc.filePath)) return true
+          const absCited = isAbsolute(loc.filePath) ? loc.filePath : join(baseWorkspace, loc.filePath)
+          const denied = checkHardGuardSync(guardCtx, 'read', { file_path: absCited })
+          if (denied !== undefined) {
+            issues.push(`citation "${c.target}" refused by hard guard: ${denied}`)
+            return false
+          }
+          const canonicalCited = resolveCanonicalSync(absCited, baseWorkspace)
+          if (host.isConfidentialReadTarget(canonicalCited, cwd, seat.id)) {
+            host.taint.markConfidential(sid, c.target)
+            if (host.getSubagentSeatBinding(sid) === undefined) {
+              for (const ancestor of host.parentChainOf(sid)) {
+                host.taint.markConfidential(ancestor, `subagent:${c.target}`)
+              }
+            }
+          }
+          return true
+        })
+        const citVerdict = checkCitations(baseWorkspace, safeCitations)
         if (citVerdict.kind !== 'ok') {
           issues.push(`citations gate failed: ${citVerdict.kind === 'corrupt' ? citVerdict.reason : citVerdict.kind}`)
         } else {
@@ -493,16 +550,21 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           })
           if (touchedExternal) {
             host.taint.markUntrusted(sid, 'session_recall:external-session')
-            for (const ancestor of host.parentChainOf(sid)) {
-              host.taint.markUntrusted(ancestor, 'session_recall:external-session')
+            if (host.getSubagentSeatBinding(sid) === undefined) {
+              for (const ancestor of host.parentChainOf(sid)) {
+                host.taint.markUntrusted(ancestor, 'session_recall:external-session')
+              }
             }
           }
           if (touchedSealed) {
             host.taint.markConfidential(sid, 'session_recall:sealed-session')
             // A delegated child can call `session_recall` too (it inherits the general-tier tool
             // surface), so the recall must reach its caller or the parent could launder it.
-            for (const ancestor of host.parentChainOf(sid)) {
-              host.taint.markConfidential(ancestor, 'session_recall:sealed-session')
+            // V5 spawned specialist subagents propagate taint exclusively on dispatch settlement.
+            if (host.getSubagentSeatBinding(sid) === undefined) {
+              for (const ancestor of host.parentChainOf(sid)) {
+                host.taint.markConfidential(ancestor, 'session_recall:sealed-session')
+              }
             }
           }
           return {

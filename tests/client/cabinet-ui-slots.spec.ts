@@ -2987,5 +2987,46 @@ describe('Phase 3 native desktop UI slots', () => {
     await act(async () => { (hub.el.querySelector('[data-testid="dsha-overdue-postpone-cm-1"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     expect(commitmentCalls.at(-1)).toMatchObject({ action: 'postpone', id: 'cm-1', days: 1 })
     hub.unmount()
+
+    // 6. BUG-394: SourceLinkedReader shows seat-declared warning & trustReason even when verificationRows is empty.
+    const emptyRowsNarrow = mount(React.createElement(SourceLinkedReader, {
+      wide: false,
+      reader: {
+        title: 'Corrupt Verify',
+        facts: [{ id: 'f1', text: '结论 A', active: true }],
+        assumptions: [],
+        recommendations: [],
+        verificationRows: [],
+        verificationTrust: 'seat-declared',
+        verificationTrustReason: 'verify.json JSON 损坏或被截断，无法机械核验（已降级为席位自报）',
+        scriptLines: [],
+        sourceLines: [],
+        onSelectFact: () => {},
+      },
+    }))
+    expect(emptyRowsNarrow.el.querySelector('[data-testid="dsha-reader-trust-warn"]')?.textContent).toContain('损坏')
+    const evTab = emptyRowsNarrow.el.querySelector('[data-testid="dsha-reader-tab-evidence"]') as HTMLButtonElement | null
+    expect(evTab).not.toBeNull()
+    await act(async () => { evTab!.click() })
+    expect(emptyRowsNarrow.el.querySelector('[data-testid="dsha-reader-verification-head"]')?.textContent).toContain('损坏')
+    emptyRowsNarrow.unmount()
+
+    const emptyRowsWide = mount(React.createElement(SourceLinkedReader, {
+      wide: true,
+      reader: {
+        title: 'Corrupt Verify Wide',
+        facts: [],
+        assumptions: [],
+        recommendations: [],
+        verificationRows: [],
+        verificationTrust: 'seat-declared',
+        verificationTrustReason: 'verify.json checks 字段格式非法，已降级为席位自报',
+        scriptLines: [],
+        sourceLines: [],
+        onSelectFact: () => {},
+      },
+    }))
+    expect(emptyRowsWide.el.querySelector('[data-testid="dsha-reader-verification-head"]')?.textContent).toContain('非法')
+    emptyRowsWide.unmount()
   })
 })

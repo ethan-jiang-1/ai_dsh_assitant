@@ -959,5 +959,97 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
       .settleAsyncDispatch(errDsp.dispatchId, errDsp.sessionId, 'boom', 'aborted')
     await new Promise(r => setTimeout(r, 60))
     expect(followups.some(f => (f.content?.[0]?.text ?? '').includes('执行失败') && !(f.content?.[0]?.text ?? '').includes('已完成'))).toBe(true)
+
+    // BUG-377: cabinet_ask spawn error & wait:true error exit must NOT leave matter stuck active or phantom linkedDispatchIds
+    const openedMatter = await env.roster.openMatter({
+      title: 'Spawn Fail Matter',
+      brief: 'Test error rollback',
+      originSessionId: primarySeat.currentSessionId!,
+    })
+    const m377Agent = env.ctx.agents.get(SessionId(openedMatter.matter.sessionId))!
+    emitWithSeq(env.ctx, m377Agent.session, 'turn/start', {})
+    emitWithSeq(env.ctx, m377Agent.session, 'turn/end', { reason: { kind: 'completed' } })
+    expect(env.host.getMatterById(openedMatter.matter.matterId)?.status).toBe('turned')
+
+    const subagentsSvc = env.ctx.subagents as unknown as {
+      startActivation: (...args: unknown[]) => Promise<unknown>
+      sendMessage: (...args: unknown[]) => Promise<unknown>
+    }
+    env.roster.reconcileActiveMatters()
+    const origStart = subagentsSvc.startActivation
+    const origSend = subagentsSvc.sendMessage
+    subagentsSvc.startActivation = async () => { throw new Error('spawn exploded') }
+    subagentsSvc.sendMessage = async () => { throw new Error('send exploded') }
+    try {
+      const spawnFailRes = await execTool(env.ctx, m377Agent, 'ask-spawn-fail', 'cabinet_ask', {
+        to: sealedSeat.id, title: 'Broken Spawn', brief: 'should rollback',
+      })
+      expect((spawnFailRes.value as { status: string }).status).toBe('error')
+      const afterSpawnFail = env.host.getMatterById(openedMatter.matter.matterId)!
+      expect(afterSpawnFail.status).toBe('turned')
+      expect(afterSpawnFail.linkedDispatchIds).toEqual([])
+      expect(env.roster.reconcileActiveMatters()).toBe(0)
+      expect(env.host.getMatterById(openedMatter.matter.matterId)!.status).toBe('turned')
+
+      // wait:true error exit also resets matter out of active
+      subagentsSvc.startActivation = async () => ({
+        result: Promise.resolve({ stopReason: 'error', diagnostic: 'model crashed', output: [] }),
+      })
+      const waitFailRes = await execTool(env.ctx, m377Agent, 'ask-wait-fail', 'cabinet_ask', {
+        to: sealedSeat.id, title: 'Wait Error', brief: 'returns stopReason error', wait: true,
+      })
+      expect((waitFailRes.value as { status: string }).status).toBe('error')
+      expect(env.host.getMatterById(openedMatter.matter.matterId)!.status).toBe('turned')
+    } finally {
+      subagentsSvc.startActivation = origStart
+      subagentsSvc.sendMessage = origSend
+    }
+
+    // BUG-378: answering pending items followed by turn/end (without modifying deliverable files) never resurrects answered pendingItems
+    const delivRel = 'deliverables/2026-bug378-plan'
+    mkdirSync(join(env.deskDir, delivRel), { recursive: true })
+    writeFileSync(join(env.deskDir, delivRel, 'README.md'), '# 方案\n\n状态：for review\n\n## 需要你拍板\n\n- 预算档位：A 档 / B 档\n', 'utf8')
+    const matter378 = await env.roster.openMatter({
+      title: 'Pending Answer Matter',
+      brief: 'Need principal decision',
+      originSessionId: primarySeat.currentSessionId!,
+    })
+    const m378Agent = env.ctx.agents.get(SessionId(matter378.matter.sessionId))!
+    env.host.commitMatter({ ...env.host.getMatterById(matter378.matter.matterId)!, deliverableDirs: [delivRel] })
+    env.roster.reconcileActiveMatters()
+    const beforeAnswer = env.host.getMatterById(matter378.matter.matterId)!
+    expect(beforeAnswer.pendingItems?.length).toBeGreaterThan(0)
+    await env.roster.answerMatterPendingItems({ matterId: matter378.matter.matterId, answer: '选 A 档' })
+    expect(env.host.getMatterById(matter378.matter.matterId)?.pendingItems ?? []).toEqual([])
+    emitWithSeq(env.ctx, m378Agent.session, 'turn/start', {})
+    emitWithSeq(env.ctx, m378Agent.session, 'assistant/message', { message: createAssistantMessage({ content: [{ type: 'text', text: '收到，已按 A 档推进。' }], source: { provider: 'mock', model: 'mock' } }) })
+    emitWithSeq(env.ctx, m378Agent.session, 'turn/end', { reason: { kind: 'completed' } })
+    const afterTurnEnd = env.host.getMatterById(matter378.matter.matterId)!
+    expect(afterTurnEnd.pendingItems ?? []).toEqual([])
+    expect(afterTurnEnd.pendingQuestion).toBe(false)
+    expect(afterTurnEnd.status).toBe('pending_confirm')
+
+    // BUG-382: concurrent/queued routines + intervening normal user turn settle each routine accurately
+    const { saveRoutines } = await import('cabinet-core')
+    saveRoutines(env.dataDir, [
+      { id: 'rt-a', title: '例程甲', prompt: '执行甲', trigger: 'manual', triggerLabel: '手动', seatId: primarySeat.id, enabled: true },
+      { id: 'rt-b', title: '例程乙', prompt: '执行乙', trigger: 'manual', triggerLabel: '手动', seatId: primarySeat.id, enabled: true },
+    ])
+    await env.roster.runRoutineNow('rt-a')
+    await env.roster.runRoutineNow('rt-b')
+    // Normal user turn finishes first -> must NOT close rt-a or rt-b
+    emitWithSeq(env.ctx, primaryAgent.session, 'user/message', { content: [{ type: 'text', text: '普通日常提问' }], source: { kind: 'user' } })
+    emitWithSeq(env.ctx, primaryAgent.session, 'turn/end', { reason: { kind: 'completed' } })
+    expect(env.roster.getRoutines().find(r => r.id === 'rt-a')?.lastStatus).toBe('running')
+    expect(env.roster.getRoutines().find(r => r.id === 'rt-b')?.lastStatus).toBe('running')
+    // Routine A turn runs & finishes -> settles ONLY rt-a
+    emitWithSeq(env.ctx, primaryAgent.session, 'user/message', { content: [{ type: 'text', text: '[Routine: 例程甲]\n执行甲' }], source: { kind: 'user' } })
+    emitWithSeq(env.ctx, primaryAgent.session, 'turn/end', { reason: { kind: 'completed' } })
+    expect(env.roster.getRoutines().find(r => r.id === 'rt-a')?.lastStatus).toBe('ok')
+    expect(env.roster.getRoutines().find(r => r.id === 'rt-b')?.lastStatus).toBe('running')
+    // Routine B turn runs & finishes -> settles rt-b
+    emitWithSeq(env.ctx, primaryAgent.session, 'user/message', { content: [{ type: 'text', text: '[Routine: 例程乙]\n执行乙' }], source: { kind: 'user' } })
+    emitWithSeq(env.ctx, primaryAgent.session, 'turn/end', { reason: { kind: 'completed' } })
+    expect(env.roster.getRoutines().find(r => r.id === 'rt-b')?.lastStatus).toBe('ok')
   }, 30_000)
 })

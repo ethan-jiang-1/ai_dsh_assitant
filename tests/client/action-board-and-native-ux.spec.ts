@@ -18,7 +18,7 @@ import { CABINET_PANEL_ID, createCabinetPanel } from '../../packages/dsh-smart-a
 import type { ClientContext } from '../../packages/dsh-smart-assistant/src/client/chrome/contracts'
 import { resetPrimitivesCache, registerToastOverlay, showCabinetToast, clearCabinetToast } from '../../packages/dsh-smart-assistant/src/client/chrome/primitives'
 import { matterView, safeOpenSession } from '../../packages/dsh-smart-assistant/src/client/chrome/cards'
-import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
+import { bindClientRequire, provideOptionalService } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
 import { createMatterTurnTail, createOpenMatterToolView } from '../../packages/dsh-smart-assistant/src/client/matter-cards'
 import { CABINET_MEMORY_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
 import { createReaderTabBody, openDeliverableInReader } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
@@ -996,5 +996,91 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     curMounted = 'sess-new'
     listener?.()
     expect(openedTabs).toEqual([{ kind: 'cabinetReader', mountedAtOpen: 'sess-new' }])
+
+    // BUG-385 & BUG-393: empty multi-select disables Confirm, inbox user-question-reply clears pending card,
+    // async provideOptionalService delivers sessions/remote, and pendingQuestion fallback renders jump button
+    const root385 = {}
+    let inboxQueue: unknown[] = []
+    let uqListener: (() => void) | undefined
+    const answer385 = vi.fn().mockResolvedValue({ ok: true })
+    const store385 = new CabinetClientStore(async () => Response.json(makeStatePayload({
+      matters: [{
+        matterId: 'mtr-fallback', title: '待回答事项', summary: '需要决定', originSessionId: 'sess-chief',
+        sessionId: 'sess-fallback', status: 'pending_confirm', createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T02:00:00Z',
+        linkedDispatchIds: [], deliverableDirs: [], pendingQuestion: true,
+      }],
+    })))
+    await store385.refresh()
+    const opened385: string[] = []
+    const ctx385: ClientContext = { root: root385, effect: fn => fn(), uiWorkspace: { openSession: sid => opened385.push(sid) } }
+    const Tail385 = createMatterTurnTail(ctx385, store385)
+    const chat385 = (sel: (snap: unknown) => unknown) => sel({
+      locations: { getTurn: () => ['k1'] },
+      nodes: new Map([['k1', { kind: 'tool-call', data: { root: { kind: 'tool-result', name: 'cabinet_open_matter', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: '[cabinet_open_matter ok | matterId=mtr-wait | sessionId=sess-wait | title=问题测试]' }] } } }]]),
+    })
+    const m385 = mount(React.createElement(Tail385, { turn: 1, seq: 1, useChat: chat385 as never }))
+    await act(async () => {
+      provideOptionalService({ root: root385 }, 'sessions', {
+        binding: (sid: string) => sid === 'sess-wait' ? {
+          session: {
+            projections: {
+              faceOf: (n: string) => n === 'userQuestions' ? {
+                getSnapshot: () => ({ active: [{ callId: 'c-multi', state: 'continued', questions: [{ id: 'qm', question: '多选', multiSelect: true, options: [{ label: '选项 A（推荐）' }, { label: '选项 B' }] }] }] }),
+                subscribe: (fn: () => void) => { uqListener = fn; return () => {} },
+              } : n === 'inbox' ? { getSnapshot: () => ({ 'next-step': inboxQueue, 'next-turn': [] }), subscribe: () => () => {} } : undefined,
+            },
+          },
+        } : undefined,
+      })
+      provideOptionalService({ root: root385 }, 'remote', { userQuestions: { answer: answer385 } })
+    })
+    const confirmMulti = m385.el.querySelector('[data-testid="dsha-turn-matter-uq-confirm-c-multi"]') as HTMLButtonElement
+    expect(confirmMulti).not.toBeNull()
+    expect(confirmMulti.disabled).toBe(false)
+    // Deselect recommended option -> empty selection MUST disable Confirm
+    const optA = m385.el.querySelector('[data-testid="dsha-turn-matter-uq-opt-qm"]') as HTMLButtonElement
+    await act(async () => { optA.click() })
+    expect((m385.el.querySelector('[data-testid="dsha-turn-matter-uq-confirm-c-multi"]') as HTMLButtonElement).disabled).toBe(true)
+    // Re-select and submit -> card disappears immediately even while projection still lists active until inbox clears
+    await act(async () => { optA.click() })
+    await act(async () => { (m385.el.querySelector('[data-testid="dsha-turn-matter-uq-confirm-c-multi"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    expect(answer385).toHaveBeenCalledTimes(1)
+    expect(m385.el.querySelector('[data-testid="dsha-turn-matter-uq-c-multi"]')).toBeNull()
+    // Also verify inbox user-question-reply alone hides continued call
+    const m385b = mount(React.createElement(Tail385, { turn: 1, seq: 2, useChat: chat385 as never }))
+    expect(m385b.el.querySelector('[data-testid="dsha-turn-matter-uq-c-multi"]')).not.toBeNull()
+    inboxQueue = [{ source: { kind: 'user-question-reply', callId: 'c-multi' }, content: [] }]
+    await act(async () => { uqListener?.() })
+    expect(m385b.el.querySelector('[data-testid="dsha-turn-matter-uq-c-multi"]')).toBeNull()
+    m385b.unmount()
+    m385.unmount()
+
+    // Fallback jump block renders when matter.pendingQuestion === true and no native projection is attached
+    const mFb = mount(React.createElement(Tail385, {
+      turn: 2, seq: 1,
+      useChat: ((sel: (snap: unknown) => unknown) => sel({
+        locations: { getTurn: () => ['kf'] },
+        nodes: new Map([['kf', { kind: 'tool-call', data: { root: { kind: 'tool-result', name: 'cabinet_open_matter', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: '[cabinet_open_matter ok | matterId=mtr-fallback | sessionId=sess-fallback | title=待回答事项]' }] } } }]]),
+      })) as never,
+    }))
+    const fbBtn = mFb.el.querySelector('[data-testid="dsha-turn-matter-uq-fallback-mtr-fallback"] button') as HTMLButtonElement
+    expect(fbBtn).not.toBeNull()
+    await act(async () => { fbBtn.click() })
+    expect(opened385).toContain('sess-fallback')
+    mFb.unmount()
+
+    // BUG-387: HeaderUtility keeps data-dsha-surface="specialist" when CabinetHeroSeat unmounts
+    delete document.documentElement.dataset.dshaSurface
+    const utilHeroStore = new CabinetClientStore(async () => Response.json(makeStatePayload()))
+    await utilHeroStore.refresh()
+    const utilCtx: ClientContext = { root: {}, effect: fn => fn(), uiWorkspace: { openSession: () => {} } }
+    const Util387 = createHeaderUtility(utilCtx, utilHeroStore)
+    const Hero387 = createHeroSeatChip(utilCtx, utilHeroStore) as React.FC<{ sessionId?: string }>
+    const mUtilSpec = mount(React.createElement(Util387, { sessionId: 'sess-fin' }))
+    const mHeroSpec = mount(React.createElement(Hero387, { sessionId: 'sess-fin' }))
+    expect(document.documentElement.dataset.dshaSurface).toBe('specialist')
+    mHeroSpec.unmount()
+    expect(document.documentElement.dataset.dshaSurface).toBe('specialist')
+    mUtilSpec.unmount()
   })
 })

@@ -396,11 +396,26 @@ describe('BUG-134/136/140/141: arithmetic, numbers, memo and links admit legal i
   })
 
   it('BUG-242/252/254/293/294/298/344/345/346: closes verification, citation, arithmetic, link and memo-gate bypasses', () => {
-    // BUG-242 & BUG-293: unit magnitude quantifiers and comma-thousands prefix collisions
+    // BUG-242 & BUG-293 & BUG-370: unit magnitude quantifiers, Unicode/accounting negatives, compound/SI/scientific spoof blocking
     expect(documentPrintsNumber('利润 1234万元', 1234)).toBe(false)
     expect(documentPrintsNumber('总量 5万亿元', 50_000)).toBe(false)
     expect(documentPrintsNumber('金额：12,345 元', 12)).toBe(false)
     expect(documentPrintsNumber('营收 1,234,567.89 元', 1)).toBe(false)
+    expect(documentPrintsNumber('净利润：\u2212500 万元', 500)).toBe(false)
+    expect(documentPrintsNumber('净利润：\u2013500 万元', 500)).toBe(false)
+    expect(documentPrintsNumber('本期亏损 (500) 万元', 500)).toBe(false)
+    expect(documentPrintsNumber('本期亏损（500）万元', 500)).toBe(false)
+    expect(documentPrintsNumber('实际营收 5万3千元', 50_000)).toBe(false)
+    expect(documentPrintsNumber('总资产 1亿2千万元', 100_000_000)).toBe(false)
+    expect(documentPrintsNumber('项目支出 100千元', 100)).toBe(false)
+    expect(documentPrintsNumber('项目支出 100.0万元', 100)).toBe(false)
+    expect(documentPrintsNumber('估值 50M 元', 50)).toBe(false)
+    expect(documentPrintsNumber('测算值 12.5e3 元', 12.5)).toBe(false)
+    // Complementary positive cases for BUG-370
+    expect(documentPrintsNumber('净利润：\u2212500 万元', -500)).toBe(true)
+    expect(documentPrintsNumber('净利润：\u2013500 万元', -500)).toBe(true)
+    expect(documentPrintsNumber('重量 100kg，净利润 500 元', 100)).toBe(true)
+    expect(documentPrintsNumber('重量 100kg，净利润 500 元', 500)).toBe(true)
 
     // BUG-254 & BUG-294: comma validation, postfix percentage, no binary %, and no non-script path bypass
     const arithBad = checkArithmetic([

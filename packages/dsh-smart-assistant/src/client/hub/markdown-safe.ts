@@ -22,7 +22,7 @@ export function stripUnsafeHtml(raw: string): string {
 }
 
 function renderInline(line: string, prefix: string, onOpenCitation?: (target: string) => void): Array<string | ReturnType<typeof ce>> {
-  const out: Array<string | ReturnType<typeof ce>> = [], LOCAL_RE = /^[\p{L}\p{N}_./-]+\.[A-Za-z0-9]{1,8}(?::L\d+(?:-L?\d+)?|#L\d+(?:-L?\d+)?|#p\d+)?$/u
+  const out: Array<string | ReturnType<typeof ce>> = [], LOCAL_RE = /^[\p{L}\p{N}_./-]+\.[A-Za-z0-9]{1,8}(?::L\d+(?:-L?\d+)?|#[^\s`)\]<>]+)?$/u
   let cursor = 0, idx = 0
   for (const m of line.matchAll(/(\*\*[^*]+\*\*|`[^`]+`|\[[^\]\n]+\]\((?:https?:\/\/[^)\s]+|[^)\s]+)\))/gu)) {
     const start = m.index ?? 0

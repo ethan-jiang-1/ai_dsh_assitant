@@ -152,11 +152,6 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
     const heroShell = (lead: ReturnType<typeof ce>, backText: string | undefined, ...tail: Array<ReturnType<typeof ce> | null>) =>
       ce('div', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' }, ce('div', { className: 'dsha-hero-row' }, lead, backText !== undefined ? backBtn(backText) : null, cabBtn), ...tail)
     const matter = findMatterBySession(state, activeSid), isTopic = isPrimaryTopicSession(state, activeSid)
-    useEffect(() => {
-      if (typeof document === 'undefined' || matter !== undefined || seat === undefined || seat.id === primary?.id) return undefined
-      document.documentElement.dataset.dshaSurface = 'specialist'
-      return () => { if (document.documentElement.dataset.dshaSurface === 'specialist') delete document.documentElement.dataset.dshaSurface }
-    }, [matter !== undefined, seat?.id, primary?.id])
     if (seat === undefined) {
       if (primary?.currentSessionId === undefined) return null
       if (matter !== undefined) {

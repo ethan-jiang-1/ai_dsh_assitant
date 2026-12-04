@@ -9,4 +9,4 @@
 | `repair-vendor-artifacts.mjs` | `pnpm repair-vendor`：修补干净或半构建 `vendor/dsh` 缺失产物 |
 | `sweep.mjs` | `pnpm sweep`：分级回收 `runtime/tmp/`（含容器展开）与 `runtime/reports/evals/` 历史产物（默认 dry-run） |
 | `sync-bookkeeping.mjs` | `sync-dsh` 使用的 `vendor/UPSTREAM.md` 簿记改写与释放声明纯核 |
-| `sync-dsh.mjs` | `pnpm sync-dsh`：升级 `vendor/dsh` submodule tag、重校生成物并跑门禁 |
+| `sync-dsh.mjs` | `pnpm sync-dsh -- --tag <tag> --confirm-human-sync`：唯一允许调整 `vendor/dsh` submodule tag 的上游同步入口（强制要求人类显性确认标志与洁净树前置） |

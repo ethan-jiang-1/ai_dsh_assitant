@@ -25,7 +25,7 @@ import { createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/cli
 import { createMatterTurnTail } from '../../packages/dsh-smart-assistant/src/client/matter-cards'
 import { registerActionBoard } from '../../packages/dsh-smart-assistant/src/client/action-board'
 import { registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/brand-and-home'
-import { registerComposerControls, syncDepthToNative } from '../../packages/dsh-smart-assistant/src/client/composer-controls'
+import { applyTurnIntentWithSync, registerComposerControls, syncDepthToNative } from '../../packages/dsh-smart-assistant/src/client/composer-controls'
 import { createReaderTabBody } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
 import { registerToastOverlay } from '../../packages/dsh-smart-assistant/src/client/chrome/primitives'
 import { createRoutinesPanel } from '../../packages/dsh-smart-assistant/src/client/routines-panel'
@@ -1099,6 +1099,84 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     expect(mc.el.querySelector('[data-testid="dsha-input-depth-toggle"]')?.getAttribute('data-depth')).toBe('deep')
     expect((mc.el.querySelector('[data-testid="dsha-input-depth-deep"]') as HTMLButtonElement).disabled).toBe(false)
     mc.unmount()
+
+    // BUG-383: MemoryHubPanel blocks writes when readFile fails (never overwrites with empty string) & recovers on retry
+    let failUserRead = true
+    const savedWrites: Array<{ key: string; content: string }> = []
+    const store383 = new CabinetClientStore(async (input, init) => {
+      if (input.startsWith('api/cabinet.file') && init?.method === 'POST') {
+        savedWrites.push(JSON.parse(String(init.body ?? '{}')))
+        return Response.json({ ok: true })
+      }
+      if (input.startsWith('api/cabinet.file')) {
+        const key = new URL(input, 'http://localhost').searchParams.get('key') ?? ''
+        if (key === 'USER.md' && failUserRead) return Response.json({ ok: false, error: 'read boom' }, { status: 500 })
+        return Response.json({ ok: true, key, content: key === 'USER.md' ? '- 原有重要偏好\n' : '' })
+      }
+      return Response.json(hubState)
+    })
+    await store383.refresh()
+    const Hub383 = createMemoryHubPanel(makeCtx(), store383)
+    const mh = await mount(React.createElement(Hub383))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(mh.el.querySelector('[data-testid="dsha-memhub-user-error"]')).not.toBeNull()
+    expect((mh.el.querySelector('[data-testid="dsha-memhub-user-edit"]') as HTMLButtonElement).disabled).toBe(true)
+    const qInput383 = mh.el.querySelector('[data-testid="dsha-memhub-quick-input"]') as HTMLInputElement
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(qInput383, '新增一条')
+      qInput383.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect((mh.el.querySelector('[data-testid="dsha-memhub-quick-submit"]') as HTMLButtonElement).disabled).toBe(true)
+    // Retry after read recovers -> preserves existing content and unlocks edit
+    failUserRead = false
+    await act(async () => {
+      (mh.el.querySelector('[data-testid="dsha-memhub-user-error"] button') as HTMLButtonElement).click()
+      await Promise.resolve(); await Promise.resolve()
+    })
+    expect(mh.el.querySelector('[data-testid="dsha-memhub-user"]')?.textContent).toContain('原有重要偏好')
+    await act(async () => {
+      (mh.el.querySelector('[data-testid="dsha-memhub-quick-submit"]') as HTMLButtonElement).click()
+      await Promise.resolve(); await Promise.resolve()
+    })
+    expect(savedWrites[0]?.key).toBe('USER.md')
+    expect(savedWrites[0]?.content).toContain('原有重要偏好')
+    expect(savedWrites[0]?.content).toContain('新增一条')
+    mh.unmount()
+
+    // BUG-386: (a) late modelDirectories binding wakes mounted ComposerControls; (b) failed setTurnIntent never touches native directory.select
+    const selectCalls: unknown[] = []
+    let lateCb: ((s: ClientContext) => void) | undefined
+    let regLateComp: ((props: { readonly sessionId?: string }) => React.ReactElement | null) | undefined
+    const lateCleanups: Array<() => void> = []
+    const store386 = new CabinetClientStore(async (input, init) => {
+      if (input.startsWith('api/cabinet.turn-intent') && init?.method === 'POST') return Response.json({ ok: false, error: 'busy' }, { status: 409 })
+      return Response.json(hubState)
+    })
+    await store386.refresh()
+    registerComposerControls({
+      root: { id: 'bug386' },
+      effect: fn => { const c = fn(); lateCleanups.push(c); return c },
+      slots: { inject: (_n, f) => f(), register: (_d, c) => { regLateComp = c as typeof regLateComp; return () => {} } },
+      inject: (deps, cb) => { if (deps.includes('modelDirectories')) lateCb = cb; return undefined },
+    }, store386)
+    const m386 = await mount(React.createElement(regLateComp!, { sessionId: SEAT.currentSessionId }))
+    await act(async () => {
+      lateCb?.({
+        root: { id: 'bug386' },
+        effect: fn => { const c = fn(); lateCleanups.push(c); return c },
+        get: () => ({
+          directoryFor: () => ({
+            store: { getSnapshot: () => ({ current: { provider: 'deepseek', model: 'm1', reasoningEffort: 'high' }, groups: [{ models: [{ id: 'm1', reasoning: { efforts: [{ id: 'low' }, { id: 'high' }] } }] }] }), subscribe: () => () => {} },
+            select: async (sel: unknown) => { selectCalls.push(sel); return { ok: true } },
+          }),
+        }),
+      })
+    })
+    expect(m386.el.querySelector('[data-testid="dsha-input-depth-toggle"]')?.getAttribute('data-depth')).toBe('deep')
+    await applyTurnIntentWithSync(store386, SEAT.currentSessionId, { depthMode: 'quick' }, 'zh')
+    expect(selectCalls).toEqual([])
+    m386.unmount()
+    while (lateCleanups.length > 0) lateCleanups.pop()!()
     tm.unmount()
   })
 })

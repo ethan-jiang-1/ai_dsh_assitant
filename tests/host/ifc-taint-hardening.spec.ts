@@ -598,4 +598,139 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
       replay.dispose()
     }
   })
+
+  it('BUG-372/373/374: isolates matter taint from lobby/siblings, blocks verify_deliverable shared/ bypass, and taints cross-seat private/sessions reads', async () => {
+    const harness = await createRealCabinetHarness({
+      reconcileRoster: true,
+      confidentialSeed: { relPath: 'secret-deal.md', content: 'CONFIDENTIAL_EBITDA=99M\n' },
+    })
+    activeHarnesses.push(harness)
+
+    const sealedDir = join(harness.dataDir, '..', 'sealed-vault')
+    mkdirSync(sealedDir, { recursive: true })
+    writeFileSync(join(sealedDir, 'ledger.txt'), 'SEALED_LEDGER_DATA\n', 'utf8')
+
+    // Give the sealed seat an explicit authorizedDir
+    const manifest = harness.host.getManifest()
+    const sealedSeat = manifest.seats.find(s => s.preset === 'cabinet-sealed')!
+    const chiefSeat = manifest.seats.find(s => s.primary)!
+    const extSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
+    harness.host.commitManifest({
+      ...manifest,
+      seats: manifest.seats.map(s => (s.id === sealedSeat.id ? { ...s, authorizedDirs: [{ path: sealedDir, mode: 'read' }] } : s)),
+    }, manifest.revision)
+
+    // BUG-373: cabinet-external cannot use verify_deliverable with workspace=<cabinetHome>/shared to probe confidential/ or matters.json
+    const extAgent = await harness.createAgent({
+      sessionId: 'bug373-ext',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-external',
+      seatId: extSeat.id,
+    })
+    const badDelivDir = join(harness.deskDir, 'deliverables', '2026-probe-shared')
+    mkdirSync(badDelivDir, { recursive: true })
+    writeFileSync(
+      join(badDelivDir, 'README.md'),
+      '# Probe\n\n## Evidence\n- [sec](confidential/secret-deal.md#section=CONFIDENTIAL)\n- [m](matters.json:L1-L1)\n',
+      'utf8',
+    )
+    const verifyRes = await harness.ctx.tools.execute({
+      callId: ToolCallId('bug373-verify'),
+      name: 'verify_deliverable',
+      arguments: { file_path: join(badDelivDir, 'README.md'), workspace: harness.dataDir },
+      agent: extAgent,
+      signal: new AbortController().signal,
+    })
+    expect(verifyRes.isError).toBe(true)
+
+    // BUG-374: chief reading sealed seat's authorizedDir OR advisors/<sealed>/MEMORY.md OR <dshHome>/sessions/ marks confidentialRead
+    const chief = await harness.createAgent({
+      sessionId: 'bug374-chief',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+      seatId: chiefSeat.id,
+    })
+    const readSealedAuth = await harness.ctx.tools.execute({
+      callId: ToolCallId('bug374-read-auth'),
+      name: 'read',
+      arguments: { file_path: join(sealedDir, 'ledger.txt') },
+      agent: chief,
+      signal: new AbortController().signal,
+    })
+    expect(readSealedAuth.isError).toBe(false)
+    expect(harness.host.taint.effective(String(chief.id)).confidentialRead).toBe(true)
+    const askAfterSealedDir = await cabinetAskDecision(harness, chief, extSeat.id)
+    expect(askAfterSealedDir.kind).toBe('ask')
+
+    const chief2 = await harness.createAgent({
+      sessionId: 'bug374-chief-2',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+      seatId: chiefSeat.id,
+    })
+    writeFileSync(join(harness.dataDir, 'advisors', sealedSeat.id, 'MEMORY.md'), '# Finance\n- Secret budget\n', 'utf8')
+    const readSealedAdv = await harness.ctx.tools.execute({
+      callId: ToolCallId('bug374-read-adv'),
+      name: 'read',
+      arguments: { file_path: join(harness.dataDir, 'advisors', sealedSeat.id, 'MEMORY.md') },
+      agent: chief2,
+      signal: new AbortController().signal,
+    })
+    expect(readSealedAdv.isError).toBe(false)
+    expect(harness.host.taint.effective(String(chief2.id)).confidentialRead).toBe(true)
+
+    // BUG-372: Matter A reading confidential file does NOT contaminate clean Lobby or sibling Matter B
+    const cleanLobby = await harness.createAgent({
+      sessionId: 'bug372-lobby',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+      seatId: chiefSeat.id,
+    })
+    const replay = harness.installReplay({
+      entries: [
+        { kind: 'chunks', chunks: textStreamChunks('Matter ready') },
+      ],
+    })
+    try {
+      const mA = await harness.ctx.tools.execute({
+        callId: ToolCallId('bug372-open-a'),
+        name: 'cabinet_open_matter',
+        arguments: { title: 'Matter A Secret', brief: 'Inspect payroll' },
+        agent: cleanLobby,
+        signal: new AbortController().signal,
+      })
+      const mB = await harness.ctx.tools.execute({
+        callId: ToolCallId('bug372-open-b'),
+        name: 'cabinet_open_matter',
+        arguments: { title: 'Matter B Clean', brief: 'Public competitor check' },
+        agent: cleanLobby,
+        signal: new AbortController().signal,
+      })
+      const aSid = (mA.value as { sessionId: string }).sessionId
+      const bSid = (mB.value as { sessionId: string }).sessionId
+      const agentA = harness.ctx.agents.get(aSid as never)!
+      const agentB = harness.ctx.agents.get(bSid as never)!
+      await agentA.whenIdle()
+      await agentB.whenIdle()
+
+      // Matter A reads confidential file
+      const readInA = await harness.ctx.tools.execute({
+        callId: ToolCallId('bug372-read-a'),
+        name: 'read',
+        arguments: { file_path: join(harness.dataDir, 'shared', 'confidential', 'secret-deal.md') },
+        agent: agentA,
+        signal: new AbortController().signal,
+      })
+      expect(readInA.isError).toBe(false)
+      expect(harness.host.taint.effective(aSid, harness.host.parentChainOf(aSid)).confidentialRead).toBe(true)
+      // Lobby and sibling Matter B MUST remain clean!
+      expect(harness.host.taint.effective(String(cleanLobby.id), harness.host.parentChainOf(String(cleanLobby.id))).confidentialRead).toBe(false)
+      expect(harness.host.taint.effective(bSid, harness.host.parentChainOf(bSid)).confidentialRead).toBe(false)
+      const askFromB = await cabinetAskDecision(harness, agentB, extSeat.id)
+      expect(askFromB.kind).toBe('allow')
+      replay.assertConsumed()
+    } finally {
+      replay.dispose()
+    }
+  })
 })

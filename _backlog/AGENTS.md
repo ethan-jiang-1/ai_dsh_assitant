@@ -13,6 +13,7 @@
 2. 没有用户点名，不从卡片清单自行开工。
 3. **先立卡再动第一行源码**：凡多文件（`>= 3`）、跨模块或治理/收口类受托任务，首轮写入动作必须是先建或锁定本目录卡片与切片台账，再进入源码修改；结卡前由 Gate 15 机械校验台账全绿。
 4. **推敲立项前先过 ADR 三步找法**：比较方案前先经 [`docs/README.md`](../docs/README.md) 顺读受影响域合同直链的 `notes/implemented/` 与 `notes/rejected/`（[`notes/rejected/AGENTS.md`](../notes/rejected/AGENTS.md)），并核对 [`triggers.md`](triggers.md) 与活跃 `notes/`（仓根 `.rgignore` 自动排除归档），确认不重踩已否决禁区或已满足重启条件。
+5. **`vendor/dsh` 绝对只读铁律（最高宪章）**：任何缺陷或推敲卡均严禁提议或实施修改、打补丁或切分支改动 `vendor/dsh/`（遇上游限制只能做本仓适配绕行或停在 `等人拍板`）；任何钉位调整唯有人类维护者明确、确定性、显性化提出要求后，方可且仅可通过 `pnpm sync-dsh -- --tag <tag> --confirm-human-sync` 与上游同步。
 
 ## 五道门（三轨保留自己的词）
 

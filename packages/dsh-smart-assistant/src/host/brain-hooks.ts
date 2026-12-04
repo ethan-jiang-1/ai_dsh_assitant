@@ -44,6 +44,7 @@ import {
   resolvePrimarySeat,
   saveConflicts,
   saveMemoryProposals,
+  validateProvenanceSafety,
   type MemoryProposalOrigin,
   type MemoryProposalTarget,
   type SeatSpec,
@@ -142,9 +143,11 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
     if (agent.session?.header?.origin === 'subagent') return
     if (typeof agent.ctx?.on !== 'function') return
 
-    const dispose = agent.ctx.on('agent/pre-step', async (_payload, next) => {
+    const dispose = agent.ctx.on('agent/pre-step', async (payload, next) => {
       const decision = await next()
-      if (decision.kind !== 'enter') return decision
+      if (decision.kind !== 'enter' || payload.signal?.aborted === true) return decision
+      // Skip empty step proposals (turn closes without opening a step) so one-shot intent isn't lost.
+      if (decision.messages.length === 0 && (payload.step === 1 || payload.messages.length > 0)) return decision
       const extra: ReturnType<typeof createUserMessage>[] = []
       const seat = host.resolveEffectiveSeat(agent)
       const delta = host.consumeMemoryDeltaForSession(sid, seat.id)
@@ -163,17 +166,23 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           },
         }))
       }
+      // BUG-392: `agent/pre-step` fires BEFORE the loop commits `payload.messages` to `ownEvents()`.
+      // Combine committed human `user/message` events with pending human messages in `payload.messages`
+      // so Step 1 injects `[Turn Intent Guidance]` and multi-step turns dedup cleanly across steps.
       const own = typeof agent.session?.ownEvents === 'function' ? agent.session.ownEvents() : []
-      let latestUserSeq = 0
-      for (let i = own.length - 1; i >= 0; i--) {
-        const ev = own[i] as { readonly type?: string; readonly seq?: number; readonly data?: { readonly source?: { readonly kind?: string } } }
-        if (ev.type === 'user/message' && (ev.data?.source?.kind === undefined || ev.data.source.kind === 'user')) {
-          latestUserSeq = typeof ev.seq === 'number' ? ev.seq : i + 1
-          break
+      let ownUserCount = 0
+      for (const ev of own) {
+        const typed = ev as { readonly type?: string; readonly data?: { readonly source?: { readonly kind?: string } } }
+        if (typed.type === 'user/message' && (typed.data?.source?.kind === undefined || typed.data.source.kind === 'user')) {
+          ownUserCount += 1
         }
       }
-      if (latestUserSeq > 0) {
-        const guidance = host.consumeTurnGuidance(sid, latestUserSeq)
+      const pendingUserCount = Array.isArray(payload.messages)
+        ? payload.messages.filter(m => m.source?.kind === undefined || m.source.kind === 'user').length
+        : 0
+      const humanTurnIndex = ownUserCount + pendingUserCount
+      if (humanTurnIndex > 0) {
+        const guidance = host.consumeTurnGuidance(sid, `user-turn:${String(humanTurnIndex)}`)
         if (guidance !== undefined) {
           extra.push(createUserMessage({
             content: [{ type: 'text', text: guidance }],
@@ -240,7 +249,6 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
       },
       execute: async ({ bullet, targetFile, replaces, sourceQuote, synthesis, scope, confidence, reviewTrigger }) => {
         const target: MemoryProposalTarget = targetFile === 'shared/MEMORY.md' ? 'shared/MEMORY.md' : 'USER.md'
-        const taint = host.taint.effective(sid, host.parentChainOf(sid))
         const quote = typeof sourceQuote === 'string' ? sourceQuote.trim() : ''
         const derived = typeof synthesis === 'string' ? synthesis.trim() : ''
         // BUG-112: only verbatim principal words may claim `user-explicit`; anything generalised
@@ -251,132 +259,142 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           ...(quote !== '' ? { sourceQuote: quote } : {}),
           ...(derived !== '' ? { synthesis: derived } : {}),
         })
-        const norm = normalizeMemoryBullet(composed, { untrustedContext: taint.untrustedInput })
-        if (!norm.ok) {
-          recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
-            op: 'reject',
-            targetFile: target,
-            reason: norm.error.slice(0, 160),
-          }, { logger: log })
-          log.warn(`remember_preference rejected target=${target}: ${norm.error}`)
-          return { status: 'rejected', targetFile: target, reason: norm.error }
+        const rawProvenance = {
+          ...(quote !== '' ? { sourceQuote: quote } : {}),
+          ...(derived !== '' ? { synthesis: derived } : {}),
+          ...(typeof scope === 'string' ? { scope } : {}),
+          ...(typeof reviewTrigger === 'string' ? { reviewTrigger } : {}),
         }
-
-        const loaded = loadMemoryProposals(host.dataDir)
-        const existingList = loaded.kind === 'ok' ? [...loaded.value] : []
         const replaceHint = typeof replaces === 'string' && replaces.trim() !== '' ? replaces.trim() : undefined
 
-        // BUG-158: provenance reaches disk only through the bounded sanitizer, so the record can
-        // never carry a longer/uncleaner quote than the line it annotates.
-        const provenance = {
-          ...sanitizeProvenance({
-            ...(quote !== '' ? { sourceQuote: quote } : {}),
-            ...(derived !== '' ? { synthesis: derived } : {}),
-            ...(typeof scope === 'string' ? { scope } : {}),
-            ...(typeof reviewTrigger === 'string' ? { reviewTrigger } : {}),
-          }),
-          ...(typeof confidence === 'number' && Number.isFinite(confidence) ? { confidence } : {}),
-        }
+        // BUG-375: serialize read-modify-write under `brain:all` and validate provenance against
+        // prompt-injection / untrusted URLs before persisting.
+        return host.withBrainWriteLock('brain:all', async () => {
+          const taint = host.taint.effective(sid, host.parentChainOf(sid))
+          const norm = normalizeMemoryBullet(composed, { untrustedContext: taint.untrustedInput })
+          const provErr = norm.ok
+            ? validateProvenanceSafety(rawProvenance, { untrustedContext: taint.untrustedInput })
+            : norm.error
+          if (!norm.ok || provErr !== undefined) {
+            const reason = !norm.ok ? norm.error : provErr!
+            recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
+              op: 'reject',
+              targetFile: target,
+              reason: reason.slice(0, 160),
+            }, { logger: log })
+            log.warn(`remember_preference rejected target=${target}: ${reason}`)
+            return { status: 'rejected', targetFile: target, reason }
+          }
 
-        if (taint.untrustedInput) {
+          const loaded = loadMemoryProposals(host.dataDir)
+          const existingList = loaded.kind === 'ok' ? [...loaded.value] : []
+
+          // BUG-158/375: provenance reaches disk only through the bounded safety-checked sanitizer.
+          const provenance = {
+            ...sanitizeProvenance(rawProvenance, { untrustedContext: taint.untrustedInput }),
+            ...(typeof confidence === 'number' && Number.isFinite(confidence) ? { confidence } : {}),
+          }
+
+          if (taint.untrustedInput) {
+            const proposal = createMemoryProposal({
+              targetFile: target,
+              bullet: norm.bullet,
+              origin,
+              untrustedContext: true,
+              status: 'pending',
+              sessionId: sid,
+              ...provenance,
+              ...(replaceHint !== undefined ? { replaces: replaceHint } : {}),
+            })
+            saveMemoryProposals(host.dataDir, [...existingList, proposal])
+            recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
+              op: 'pending',
+              targetFile: target,
+              reason: 'untrusted_context',
+            }, { logger: log })
+            return {
+              status: 'pending_confirmation',
+              proposalId: proposal.id,
+              targetFile: target,
+              bullet: norm.bullet,
+              reason: 'This session has read external web content; queued as a 1-click confirmation banner above the composer.',
+            }
+          }
+
+          const fullPath = join(host.dataDir, target)
+          const currentText = readSafeUtf8(fullPath)
+          // BUG-112: a same-heading standing rule with different content must never be silently
+          // overwritten — freeze a conflict for the principal to choose, unless they named `replaces`.
+          if (replaceHint === undefined) {
+            const conflicting = findConflictingLine(currentText, norm.bullet)
+            if (conflicting !== undefined) {
+              const loadedConflicts = loadConflicts(host.dataDir)
+              const conflictList = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
+              const queued = enqueueConflict(conflictList, {
+                targetFile: target,
+                existingClaim: conflicting,
+                proposedClaim: norm.bullet,
+                sourceSessionId: sid,
+                untrusted: false,
+              })
+              saveConflicts(host.dataDir, queued)
+              const conflictId = queued[queued.length - 1]?.id
+              recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
+                op: 'conflict',
+                targetFile: target,
+                reason: 'same_heading_conflict',
+              }, { logger: log })
+              return {
+                status: 'conflict_queued',
+                targetFile: target,
+                bullet: norm.bullet,
+                ...(conflictId !== undefined ? { proposalId: conflictId } : {}),
+                reason: 'An existing standing rule with the same label differs; frozen for your decision in the memory panel instead of overwriting it.',
+              }
+            }
+          }
+          const applied = applyMemoryBullet(currentText, norm.bullet, target, {
+            ...(replaceHint !== undefined ? { replaces: replaceHint } : {}),
+          })
+          if (!applied.ok) {
+            recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
+              op: 'reject',
+              targetFile: target,
+              reason: applied.error.slice(0, 160),
+            }, { logger: log })
+            log.warn(`remember_preference apply rejected target=${target}: ${applied.error}`)
+            return { status: 'rejected', targetFile: target, reason: applied.error }
+          }
+          if (!applied.alreadyPresent) {
+            mkdirSync(dirname(fullPath), { recursive: true })
+            atomicWriteFileSync(fullPath, applied.nextText)
+            host.recordMemoryChange(`${target}: ${applied.normalizedBullet}`)
+          }
           const proposal = createMemoryProposal({
             targetFile: target,
-            bullet: norm.bullet,
+            bullet: applied.normalizedBullet,
             origin,
-            untrustedContext: true,
-            status: 'pending',
+            untrustedContext: false,
+            status: 'applied',
             sessionId: sid,
             ...provenance,
             ...(replaceHint !== undefined ? { replaces: replaceHint } : {}),
+            ...(applied.replacedLine !== undefined ? { previousLine: applied.replacedLine } : {}),
           })
           saveMemoryProposals(host.dataDir, [...existingList, proposal])
           recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
-            op: 'pending',
+            op: applied.replacedLine !== undefined ? 'supersede' : 'apply',
             targetFile: target,
-            reason: 'untrusted_context',
+            rev: host.getMemoryRevision(),
           }, { logger: log })
           return {
-            status: 'pending_confirmation',
+            status: 'applied',
             proposalId: proposal.id,
             targetFile: target,
-            bullet: norm.bullet,
-            reason: 'This session has read external web content; queued as a 1-click confirmation banner above the composer.',
+            bullet: applied.normalizedBullet,
+            replaced: applied.replacedLine !== undefined,
           }
-        }
-
-        const fullPath = join(host.dataDir, target)
-        const currentText = readSafeUtf8(fullPath)
-        // BUG-112: a same-heading standing rule with different content must never be silently
-        // overwritten — freeze a conflict for the principal to choose, unless they named `replaces`.
-        if (replaceHint === undefined) {
-          const conflicting = findConflictingLine(currentText, norm.bullet)
-          if (conflicting !== undefined) {
-            const loadedConflicts = loadConflicts(host.dataDir)
-            const conflictList = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
-            const queued = enqueueConflict(conflictList, {
-              targetFile: target,
-              existingClaim: conflicting,
-              proposedClaim: norm.bullet,
-              sourceSessionId: sid,
-              untrusted: false,
-            })
-            saveConflicts(host.dataDir, queued)
-            const conflictId = queued[queued.length - 1]?.id
-            recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
-              op: 'conflict',
-              targetFile: target,
-              reason: 'same_heading_conflict',
-            }, { logger: log })
-            return {
-              status: 'conflict_queued',
-              targetFile: target,
-              bullet: norm.bullet,
-              ...(conflictId !== undefined ? { proposalId: conflictId } : {}),
-              reason: 'An existing standing rule with the same label differs; frozen for your decision in the memory panel instead of overwriting it.',
-            }
-          }
-        }
-        const applied = applyMemoryBullet(currentText, norm.bullet, target, {
-          ...(replaceHint !== undefined ? { replaces: replaceHint } : {}),
         })
-        if (!applied.ok) {
-          recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
-            op: 'reject',
-            targetFile: target,
-            reason: applied.error.slice(0, 160),
-          }, { logger: log })
-          log.warn(`remember_preference apply rejected target=${target}: ${applied.error}`)
-          return { status: 'rejected', targetFile: target, reason: applied.error }
-        }
-        if (!applied.alreadyPresent) {
-          mkdirSync(dirname(fullPath), { recursive: true })
-          atomicWriteFileSync(fullPath, applied.nextText)
-          host.recordMemoryChange(`${target}: ${applied.normalizedBullet}`)
-        }
-        const proposal = createMemoryProposal({
-          targetFile: target,
-          bullet: applied.normalizedBullet,
-          origin,
-          untrustedContext: false,
-          status: 'applied',
-          sessionId: sid,
-          ...provenance,
-          ...(replaceHint !== undefined ? { replaces: replaceHint } : {}),
-          ...(applied.replacedLine !== undefined ? { previousLine: applied.replacedLine } : {}),
-        })
-        saveMemoryProposals(host.dataDir, [...existingList, proposal])
-        recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
-          op: applied.replacedLine !== undefined ? 'supersede' : 'apply',
-          targetFile: target,
-          rev: host.getMemoryRevision(),
-        }, { logger: log })
-        return {
-          status: 'applied',
-          proposalId: proposal.id,
-          targetFile: target,
-          bullet: applied.normalizedBullet,
-          replaced: applied.replacedLine !== undefined,
-        }
       },
     }))
     rememberDisposers.set(sid, dispose)

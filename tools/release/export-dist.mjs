@@ -65,6 +65,7 @@ const entries = (listed.stdout ?? '').split('\n').filter(Boolean)
 const must = [
   'package/package.json',
   'package/cordis.patch.yml',
+  'package/headless.patch.yml',
   'package/lib/index.js',
   'package/lib/index.d.ts',
   'package/lib/roster.js',
@@ -254,17 +255,19 @@ node bootstrap.mjs --cleanup-legacy --home ~/.dsh-smart-assistant --profile assi
 
 ## 五、Headless / 自动化
 
-Headless profile（\`base\` + \`headless\`）没有 \`web-app\` 服务，需在 profile patch 中插入 \`agent-preset-registry\` 并显式禁用 Web 专有行 \`cabinet-roster\`：
+Headless profile（\`base\` + \`headless\`）没有 \`web-app\` 服务，且 \`headless-runner\` 直接消费根宿主平面的 \`system-prompt\`、\`agent-instructions\`、\`skill-filesystem\` 与工具行。**切勿仅禁用 \`cabinet-roster\`**，否则仍会暴露 \`bash\` / \`web_*\` / \`workflow\` 与编码系统提示。
 
-\`\`\`yaml
-- insert:
-    - id: agent-preset-registry
-      name: '@deepseek-ai/dsh-agent-preset-registry'
-      config:
-        default: cabinet-general
-- id: cabinet-roster
-  disabled: true
+新建并配置完整隔离的 Headless profile：
+
+\`\`\`sh
+dsh --profile assistant-headless --from-default-profile headless --dump-config
+dsh plugin --profile assistant-headless add /path/to/${tarballName}
+# 将随包导出的 headless.patch.yml 复制或合并进 ${'${DSH_HOME:-~/.dsh}'}/profiles/assistant-headless/cordis.patch.yml
+cp "${'${DSH_HOME:-~/.dsh}'}/profiles/assistant-headless/node_modules/dsh-smart-assistant/headless.patch.yml" "${'${DSH_HOME:-~/.dsh}'}/profiles/assistant-headless/cordis.patch.yml"
+dsh --profile assistant-headless --dump-config
 \`\`\`
+
+> 若 profile patch 已有用户自定义行，请合并 \`headless.patch.yml\` 中的全部条目：\`agent-preset-registry\`（\`default: cabinet-general\`）、\`cabinet-roster: { disabled: true }\`、\`system-prompt\`、\`agent-instructions\`、\`skill-filesystem\`，以及禁用 \`tool-bash\`、\`tool-pwsh\`、\`tool-jobs\`、\`tool-web\`、\`plan-mode\`、\`tool-subagent-fork\`、\`tool-workflow\`。
 
 ## 六、安全与常见问题
 
