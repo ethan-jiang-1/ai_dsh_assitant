@@ -272,3 +272,5 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-362](BUG-362-manifest-allows-duplicate-disabled-primary-and-desk-allows-userhome-ancestor.md) | `validateCabinetManifest` 放行失效 `primary`/幽灵 `canConsult`，且 `validateDeskDir` 放行 `userHome` 祖先目录 | 2026-12-04 |
 | [BUG-363](BUG-363-composer-depth-toggle-clicks-on-unsupported-models-and-desyncs-from-native.md) | 输入栏「快答/深想」切换器在无推理模型上可点报错，且原生思考深度变更不同步回 UI 状态 | 2026-12-04 |
 | [BUG-364](BUG-364-reader-handoff-8raf-race-stale-cache-and-savefile-skips-refresh.md) | `openDeliverableInReader` 8 帧超时会错开到旧会话或漏开，且 `store.saveFile` 绕过变更锁导致状态陈旧 | 2026-12-04 |
+| [BUG-365](BUG-365-gate-15-closable-regex-misses-inline-blockquote-status.md) | Gate 15 `^可关闭：\s*是$` 正则不匹配 issue 卡真实行内状态行格式 | 2026-12-04 |
+| [BUG-366](BUG-366-shipped-package-readme-links-outside-tarball-docs.md) | 随包分发的 `packages/dsh-smart-assistant/README.md` 存在指向仓内 `../../docs/testing.md` 的相对链接 | 2026-12-04 |

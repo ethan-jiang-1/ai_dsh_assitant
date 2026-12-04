@@ -70,7 +70,7 @@ node bootstrap.mjs --cleanup-legacy --home ~/.dsh-smart-assistant --profile assi
 
 ## Known Limitations and Deferred Work
 
-本包的自研测试证据**证明不了什么**，采购/集成前请按此清单扣减信心（对应 [`docs/testing.md`](../../docs/testing.md) §五台阶与 §七语义）：
+本包的自研测试证据**证明不了什么**，采购/集成前请按此清单扣减信心（对应源码仓库 `docs/testing.md` §五台阶与 §七语义）：
 
 - **脚本化模型证明不了模型选择。** 回放（`dsh-llm-replay`）与 `dsh-llm-mock-server` 固定了已有决策、只重跑当前实现；它们不能说明当前模型会不会自己选用 `cabinet_ask`、`cabinet_open_matter` 或遵守新 persona。真模型证据只有 `tests/live/*.live.e2e.ts`（需 `DEEPSEEK_API_KEY`）与 `pnpm eval -- --mode live`，两者缺 Key 时都是可见的 SKIP/BLOCKED，不是通过。
 - **`happy-dom` 组件 spec 证明不了真实布局。** `tests/client/*.spec.ts` 只锁槽位注册、读路径与安全 Markdown；真实渲染、窄宽右栏、主题变量与中文文案仍靠浏览器面 `pnpm cdp:journeys`（无 Key 回放、5 条冻结旅程，同验 DOM 与落盘；CI 阻塞门）。

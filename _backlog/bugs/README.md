@@ -47,5 +47,3 @@ frontmatter `status` 是当前阶段的唯一家；状态行镜像它（`状态�
 
 | Bug | 标题 | 严重级 | 发现 |
 |---|---|---|---|
-| [BUG-365](BUG-365-gate-15-closable-regex-misses-inline-blockquote-status.md) | Gate 15 `^可关闭：\s*是$` 正则不匹配 issue 卡真实行内状态行格式 | P2 | 2026-12-04 |
-| [BUG-366](BUG-366-shipped-package-readme-links-outside-tarball-docs.md) | 随包分发的 `packages/dsh-smart-assistant/README.md` 存在指向仓内 `../../docs/testing.md` 的相对链接 | P2 | 2026-12-04 |

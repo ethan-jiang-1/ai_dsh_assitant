@@ -776,9 +776,15 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     expect(compProblems.some(p => p.includes('override ledger row "ghost-override"'))).toBe(true)
     expect(compProblems.some(p => p.includes('declares 10 bare overrides, but cordis.patch.yml has 1'))).toBe(true)
 
-    // 5. Gate 14 + 15: shipped package README _backlog & notes/ ban + premature issue closure ban
-    const readmePath = join(root, 'README.md')
-    writeFileSync(readmePath, 'See _backlog TL-S10 and [rationale](../../notes/implemented/process/x.md).\n', 'utf8')
+    // 5. Gate 14 + 15: shipped package README _backlog/notes/ & package-escape ban + premature/unarchived issue closure ban
+    const pkgSubdir = join(root, 'packages', 'demo')
+    mkdirSync(pkgSubdir, { recursive: true })
+    const readmePath = join(pkgSubdir, 'README.md')
+    writeFileSync(
+      readmePath,
+      'See _backlog TL-S10, [rationale](../../notes/implemented/process/x.md), [testing](../../docs/testing.md), and [license](LICENSE).\n',
+      'utf8',
+    )
     const pkgReadmeProblems = docsBacklogLinkProblems({
       repoRoot: root,
       docsFiles: [],
@@ -786,16 +792,47 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     })
     expect(pkgReadmeProblems.some(p => p.includes('must not point into internal _backlog/'))).toBe(true)
     expect(pkgReadmeProblems.some(p => p.includes('must not point into repo-internal notes/'))).toBe(true)
+    expect(pkgReadmeProblems.some(p => p.includes('must not link outside package root (../../docs/testing.md)'))).toBe(true)
+    writeFileSync(readmePath, 'See [license](LICENSE) and [online](https://example.com) and `#install`.\n', 'utf8')
+    expect(docsBacklogLinkProblems({
+      repoRoot: root,
+      docsFiles: [],
+      packageReadme: { file: readmePath, where: 'packages/dsh-smart-assistant/README.md' },
+    })).toEqual([])
 
     const blDir = join(root, '_backlog')
     mkdirSync(join(blDir, 'issues'), { recursive: true })
-    writeFileSync(join(blDir, 'issues', 'README.md'), '- [card](261203-card.md)\n', 'utf8')
+    writeFileSync(
+      join(blDir, 'issues', 'README.md'),
+      '- [card](261203-card.md)\n- [inline](261204-inline.md)\n- [stale](261204-stale.md)\n- [prose](261204-prose.md)\n',
+      'utf8',
+    )
     writeFileSync(
       join(blDir, 'issues', '261203-card.md'),
       '---\nstatus: 待落地\nopened: 2026-12-03\n---\n# Card\n## 切片台账\n| ID | desc | 状态 |\n|---|---|---|\n| S1 | x | 待推进 |\n\n可关闭：是\n',
       'utf8',
     )
+    // BUG-365: real inline blockquote status line with unfinished slice & settled card left unarchived
+    writeFileSync(
+      join(blDir, 'issues', '261204-inline.md'),
+      '---\nstatus: 待落地\nopened: 2026-12-04\n---\n# Inline\n\n> 立卡：2026-12-04 ｜ 状态：待落地 ｜ 可关闭：是\n\n## 切片台账\n| ID | desc | 状态 |\n|---|---|---|\n| S1 | x | 待推进 |\n',
+      'utf8',
+    )
+    writeFileSync(
+      join(blDir, 'issues', '261204-stale.md'),
+      '---\nstatus: 待落地\nopened: 2026-12-04\n---\n# Stale\n\n> 立卡：2026-12-04 ｜ 状态：待落地 ｜ 可关闭：是\n\n## 切片台账\n| ID | desc | 状态 |\n|---|---|---|\n| S1 | x | 已完成 |\n',
+      'utf8',
+    )
+    // Prose under ## 关闭条件 mentioning 可关闭：是 while header is 可关闭：否 must NOT false-positive
+    writeFileSync(
+      join(blDir, 'issues', '261204-prose.md'),
+      '---\nstatus: 待落地\nopened: 2026-12-04\n---\n# Prose\n\n> 立卡：2026-12-04 ｜ 状态：待落地 ｜ 可关闭：否\n\n## 关闭条件\n\n> 只有全部验收绿灯才标 可关闭：是\n',
+      'utf8',
+    )
     const closeProblems = backlogConsistencyProblems(blDir)
-    expect(closeProblems.some(p => p.includes('unfinished slice status "待推进"'))).toBe(true)
+    expect(closeProblems.some(p => p.includes('261203-card.md') && p.includes('unfinished slice status "待推进"'))).toBe(true)
+    expect(closeProblems.some(p => p.includes('261204-inline.md') && p.includes('unfinished slice status "待推进"'))).toBe(true)
+    expect(closeProblems.some(p => p.includes('261204-stale.md') && p.includes('must be archived out of _backlog/issues/'))).toBe(true)
+    expect(closeProblems.some(p => p.includes('261204-prose.md'))).toBe(false)
   })
 })

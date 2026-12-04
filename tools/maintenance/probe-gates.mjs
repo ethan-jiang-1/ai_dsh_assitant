@@ -202,6 +202,31 @@ const PROBES = [
       writeFileSync(join(dir, '__probe11.md'), `# probe\n\n${homeStyle}\n`)
     },
   },
+  {
+    id: 'gate-14-随包README出包相对链',
+    gate: 14,
+    expect: 'catch', // BUG-366 已修：禁止随包 README 使用跳出包根的 ../ 相对链接
+    marker: '../../docs/__probe366.md',
+    inject: dir => {
+      const target = join(dir, 'packages/dsh-smart-assistant/README.md')
+      writeFileSync(target, `${readFileSync(target, 'utf8')}\n[probe](../../docs/__probe366.md)\n`)
+    },
+  },
+  {
+    id: 'gate-15-行内状态可关闭是',
+    gate: 15,
+    expect: 'catch', // BUG-365 已修：识别真实 blockquote 状态行中的可关闭：是
+    marker: '261204-__probe365.md',
+    inject: dir => {
+      const issuesDir = join(dir, '_backlog/issues')
+      const indexFile = join(issuesDir, 'README.md')
+      writeFileSync(indexFile, readFileSync(indexFile, 'utf8').replace('|---|---|---|\n', '|---|---|---|\n| [261204-__probe365.md](261204-__probe365.md) | 待落地 | probe |\n'))
+      writeFileSync(
+        join(issuesDir, '261204-__probe365.md'),
+        '---\nstatus: 待落地\nopened: 2026-12-04\n---\n# Probe\n\n> 立卡：2026-12-04 ｜ 状态：待落地 ｜ 可关闭：是\n\n## 切片台账\n| ID | 描述 | 状态 |\n|---|---|---|\n| S1 | probe | 待推进 |\n',
+      )
+    },
+  },
 ]
 
 function main() {

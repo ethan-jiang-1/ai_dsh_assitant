@@ -81,6 +81,15 @@ export function docsBacklogLinkProblems({ repoRoot, docsFiles, packageReadme }) 
     if (/(?:\.\.\/)*notes\/(?:proposed|implemented|rejected|archived)\b|\]\([^)\s]*notes\//.test(prose)) {
       problems.push(`${packageReadme.where}: shipped package README must not point into repo-internal notes/ (consumers install the tarball without the repo tree)`)
     }
+    const pkgRoot = dirname(resolve(packageReadme.file))
+    for (const match of prose.matchAll(LINK_RE)) {
+      const target = match[1] ?? ''
+      if (!target || /^(?:https?:|mailto:|file:|#)/.test(target)) continue
+      const resolved = resolve(pkgRoot, target)
+      if (resolved !== pkgRoot && !resolved.startsWith(`${pkgRoot}${sep}`)) {
+        problems.push(`${packageReadme.where}: shipped package README must not link outside package root (${target})`)
+      }
+    }
   }
   return problems
 }
@@ -131,8 +140,13 @@ export function backlogConsistencyProblems(backlogRoot) {
         problems.push(`_backlog/issues/${name}: not listed in _backlog/issues/README.md`)
       }
       const status = fm !== undefined ? (/^status:\s*(\S+)/m.exec(fm)?.[1] ?? '') : ''
-      const closing = /^(?:已结|已落地|archived|closed)$/.test(status) || /^可关闭：\s*是$/m.test(text)
+      const bodyNoFences = text.replace(/```[\s\S]*?```/g, '')
+      const headerSection = bodyNoFences.split(/\r?\n##\s+/)[0] ?? ''
+      const inlineClosable = /^>[^\n]*(?:^|[｜|\s])可关闭：\s*是(?=$|\s|[｜|])/m.test(headerSection)
+      const standaloneClosable = /^可关闭：\s*是$/m.test(bodyNoFences)
+      const closing = /^(?:已结|已落地|archived|closed)$/.test(status) || inlineClosable || standaloneClosable
       if (closing) {
+        problems.push(`_backlog/issues/${name}: marked settled/可关闭：是 and must be archived out of _backlog/issues/`)
         const ledger = /##\s*切片台账\n([\s\S]*?)(?:\n##\s|$)/.exec(text)?.[1] ?? ''
         for (const row of ledger.split('\n')) {
           if (!row.trim().startsWith('|') || /^\|[\s:-]+\|/.test(row.trim())) continue
