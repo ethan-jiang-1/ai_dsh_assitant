@@ -1,11 +1,11 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-04
 ---
 
 # 推敲：二轮对抗审计发现的门禁解析器/负控漏洞与跨文档规则自洽收口
 
-> 立卡：2026-12-04 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none（治理与既有门禁/文档一致性修复，事实层同步就地更新既有 owner Note） ｜ 可关闭：否
+> 立卡：2026-12-04 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none（治理与既有门禁/文档一致性修复，事实层同步就地更新既有 owner Note） ｜ 审查：agent — 经 Round-3 / Round-4 / Round-5 三轮独立零上下文只读对抗复审收敛至 PASS（0 HIGH, 0 MED），`pnpm check`（5 份 tsconfig + 372 passed/0 failed + 17/17 门禁）、`pnpm probe:gates`（15/15 覆盖 727 文件）与 `pnpm verify-notes-archive` 全绿 ｜ 可关闭：是 ｜ 归档：2026-12-04
 
 **问题与期望结果：** 在 ADR 体系主线收口并完成首轮修复（`0da4814`）后，双路独立零上下文只读对抗审计（**门禁代码与边界用例审计员** + **跨文档规则自洽审计员**）暴露出两批长期隐患：
 1. **门禁引擎、解析器与负控自身漏洞（7 高危 H1–H7 + 8 中危 M1–M8 + 测试/探针缺口）**：Gate 15 切片列错读 `cells.at(-1)`（真实 4 列表的 `证据` 列而非 `状态` 列）；`wiring` 元门禁对 `run.mjs` 多行 `import { ... }` 完全失明；Gate 13–16 的链接与围栏正则被 CommonMark title/`<...>`/引用式链接/嵌套括号/嵌套围栏绕过或误报；`probe-gates.mjs` 存在跨门 marker 串扰、`gate-16-格式违规` 被 `noteOwnerProblems` 兜底、`overlayWorktree` 漏删已删除/改名跟踪文件；`bugCardProblems` 的 `severity` 尾空格绕过；Gate 16 遇 CRLF 失效；Gate 13 漏扫 10 个 `processOwners` README；Gate 14/16h 正则误杀外网 HTTPS URL；`noteBodyProblems` 路径未 `posix.normalize` 绕过禁层。
@@ -13,11 +13,11 @@ opened: 2026-12-04
 
 期望在不改动 `vendor/dsh/` 与任何生产运行时 `packages/*/src/` 的前提下，按 **Slice A（门禁引擎与负控治本）→ Slice B（全仓规则自洽与存量漂移清零）→ Round-3 独立只读复审** 一次彻底修净。
 
-**当前情况：** 用户已明确授权按 owner 视角长期做对、静默自主执行落地。
+**当前情况：** Slice A–D 全部垂直切片已落地并分别落全绿提交锚点（`dc05f12`、`d6c5b45`、`a1276d9`、`dd8463b`），经 Round-3 / Round-4 / Round-5 三轮零上下文独立只读对抗审计持续收敛至 **`PASS (0 HIGH, 0 MED)`**，零碰 `vendor/dsh/` 与 `packages/*/src/`。
 
 **未决问题：** 无。
 
-**下一步：** 按 Slice A → Slice B 垂直切片推进，每片先红后绿、独立全绿提交锚点，收尾经 Round-3 只读复审零高/中危回归后归档本卡。
+**下一步：** 已归档结案。
 
 ---
 
@@ -34,9 +34,9 @@ opened: 2026-12-04
 ## 验收标准
 
 ### Slice A（门禁引擎、CommonMark 解析核、`wiring` 与负控治本）
-1. 抽出共用 CommonMark 辅助核 [`checks/gates/markdown.mjs`](../../checks/gates/markdown.mjs)（`guardDirectExecution` + `tsconfig.scripts.strict.json` 严格类型），统一支持 CRLF 归一、状态机围栏剥离（`` ` ``/`~` 与长度配对）、多反引号行内码剥离、HTML 注释剥离、CommonMark 链接提取（含 title、`<...>`、嵌套方括号、引用式 `[x][ref]`）与表头列定位。
+1. 抽出共用 CommonMark 辅助核 [`checks/gates/markdown.mjs`](../../../checks/gates/markdown.mjs)（`guardDirectExecution` + `tsconfig.scripts.strict.json` 严格类型），统一支持 CRLF 归一、状态机围栏剥离（`` ` ``/`~` 与长度配对）、多反引号行内码剥离、HTML 注释剥离、CommonMark 链接提取（含 title、`<...>`、嵌套方括号、引用式 `[x][ref]`）与表头列定位。
 2. 修复全部高危与中危缺陷：H1（Gate 15 真实 4 列表 `状态` 列）、H2（`wiring` 多行 `import`）、H3–H4（链接与围栏）、H5（`probe-gates.mjs` 按门块校验 + 专用报错正则 + `overlayWorktree` 同步删除/改名文件）、H6（`severity` 尾空格/注释）、H7（CRLF）、M1–M8（路径归一、`:line`/`#anchor`、外网 URL 不误杀、Gate 13 补扫 10 个 `processOwners` README、`.rgignore` 反排除、非 Markdown `.yaml`/`seeds` 覆盖）与 L1–L6。
-3. [`tests/checks/v2-gates.test.mjs`](../../tests/checks/v2-gates.test.mjs) 与 [`tools/maintenance/probe-gates.mjs`](../../tools/maintenance/probe-gates.mjs) 补齐全部先红后绿负例与新探针，`pnpm check && pnpm probe:gates` 全绿。
+3. [`tests/checks/v2-gates.test.mjs`](../../../tests/checks/v2-gates.test.mjs) 与 [`tools/maintenance/probe-gates.mjs`](../../../tools/maintenance/probe-gates.mjs) 补齐全部先红后绿负例与新探针，`pnpm check && pnpm probe:gates` 全绿。
 
 ### Slice B（全仓规则自洽与活跃 Note / 技能 / README 漂移清零）
 4. 修净全部 12 项高危跨文档规则矛盾（`_backlog/README.md` 与 `issue-to-note.md` 同变更口径、`notes/README.md` 与 `agent-note-judgment` 类目平局判定树、`notes/archived/AGENTS.md` 入链边界、`postmortem` 口径、`_backlog/research/README.md` 与 `checks/gates/README.md` 真实门禁口径、`live` 车道与 `docs/policy.md` Gate 06、`vendor/UPSTREAM.md` 5 条护栏与 `src/roster.ts` 导出、`client-ui-contribution` 硬规则 9、`docs/testing.md` 启动模式、`_backlog/bugs/README.md` 模板与 `frontmatter` 节）。
