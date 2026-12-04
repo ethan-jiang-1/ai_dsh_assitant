@@ -955,8 +955,9 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
       to: sealedSeat.id, title: 'Failure test', brief: 'run',
     })
     const errDsp = (errAsk.value as { dispatchId: string; sessionId: string })
-    ;(env.roster as unknown as { settleAsyncDispatch: (id: string, sid: string, reply: string, err?: string) => void })
-      .settleAsyncDispatch(errDsp.dispatchId, errDsp.sessionId, 'boom', 'aborted')
+    const errResolver = env.spawnResolvers.find(r => r.childId === errDsp.sessionId)
+    expect(errResolver).toBeDefined()
+    errResolver!.resolve({ output: [{ type: 'text', text: 'boom' }], stopReason: 'aborted' as never })
     await new Promise(r => setTimeout(r, 60))
     expect(followups.some(f => (f.content?.[0]?.text ?? '').includes('执行失败') && !(f.content?.[0]?.text ?? '').includes('已完成'))).toBe(true)
 

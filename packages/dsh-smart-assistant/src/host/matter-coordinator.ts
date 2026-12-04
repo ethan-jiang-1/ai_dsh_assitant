@@ -1,0 +1,721 @@
+/**
+ * Single-responsibility coordinator for Dedicated Matters (`一事一专会话`):
+ * - Clean-handoff creation (`openMatter`) with per-title serialization & origin/context taint inheritance
+ * - Archive & reopen lifecycle synchronized bidirectionally with DSH `workspaceRegistry`
+ * - Deliverable bundle inspection, pending-item reconciliation, and disk rehydration (`reconcileActiveMatters`)
+ *
+ * @module dsh-smart-assistant/host/matter-coordinator
+ */
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, readdirSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import {
+  classifyDeliverableTexts,
+  collectDeliverableDirs,
+  ensureDeskBoundaryMarker,
+  extractPendingItems,
+  isSubstantiveSummary,
+  mergePendingItems,
+  readDeliverableBundle,
+  resolveCanonicalSync,
+  resolveDeliveredStatus,
+  resolvePrimarySeat,
+  summarizeDeliverableConclusion,
+  summarizeMatterReply,
+  type DeliverableContractState,
+  type DispatchRecord,
+  type MatterPendingItem,
+  type MatterRecord,
+  type MatterStatus,
+  type SeatSpec,
+} from 'cabinet-core'
+import type { BrainHooksHandle } from './brain-hooks.ts'
+import type { SubsystemLogger } from './observability.ts'
+import { CabinetDomainError, RELOCATE_CONSOLIDATE_TIMEOUT_MS, nowIso } from './roster-shared.ts'
+
+function sameMatterState(a: MatterRecord, b: MatterRecord): boolean {
+  return a.status === b.status
+    && a.summary === b.summary
+    && (a.pendingQuestion === true) === (b.pendingQuestion === true)
+    && a.deliverableState === b.deliverableState
+    && JSON.stringify(a.deliverableDirs) === JSON.stringify(b.deliverableDirs)
+    && JSON.stringify(a.pendingItems ?? []) === JSON.stringify(b.pendingItems ?? [])
+}
+
+export interface MatterCoordinatorDeps {
+  readonly ctx: Context
+  readonly log: SubsystemLogger
+  readonly brainHooks: BrainHooksHandle | undefined
+  readonly isAgentBusy: (sessionId: string) => { readonly busy: boolean; readonly reason?: string }
+  readonly syncDispatchTools: (skipPresetSessionId?: string) => void
+  readonly getDispatches: () => readonly DispatchRecord[]
+  readonly computeMatterStatus: (matterId: string, fallback: MatterStatus) => MatterStatus
+  readonly stampDispatchDeliverableDir: (sessionId: string, dirs: readonly string[]) => void
+  readonly interruptOpenDispatchesForMatter: (matterId: string) => number
+}
+
+export class MatterCoordinator {
+  private readonly ctx: Context
+  private readonly log: SubsystemLogger
+  private readonly brainHooks: BrainHooksHandle | undefined
+  private readonly isAgentBusy: (sessionId: string) => { readonly busy: boolean; readonly reason?: string }
+  private readonly syncDispatchTools: (skipPresetSessionId?: string) => void
+  private readonly getDispatches: () => readonly DispatchRecord[]
+  private readonly computeMatterStatus: (matterId: string, fallback: MatterStatus) => MatterStatus
+  private readonly stampDispatchDeliverableDir: (sessionId: string, dirs: readonly string[]) => void
+  private readonly interruptOpenDispatchesForMatter: (matterId: string) => number
+
+  private readonly sessionDeliverableDirs = new Map<string, string[]>()
+  private readonly latestMatterReply = new Map<string, string>()
+  private readonly openingMatterLocks = new Map<string, Promise<unknown>>()
+  private readonly pendingMatterTurnSids = new Set<string>()
+  private prevArchivedSids: Set<string>
+
+  constructor(deps: MatterCoordinatorDeps) {
+    this.ctx = deps.ctx
+    this.log = deps.log
+    this.brainHooks = deps.brainHooks
+    this.isAgentBusy = deps.isAgentBusy
+    this.syncDispatchTools = deps.syncDispatchTools
+    this.getDispatches = deps.getDispatches
+    this.computeMatterStatus = deps.computeMatterStatus
+    this.stampDispatchDeliverableDir = deps.stampDispatchDeliverableDir
+    this.interruptOpenDispatchesForMatter = deps.interruptOpenDispatchesForMatter
+    this.prevArchivedSids = new Set((deps.ctx.workspaceRegistry?.archivedSessionIds ?? []).map(String))
+  }
+
+  dispose(): void {
+    this.sessionDeliverableDirs.clear()
+    this.latestMatterReply.clear()
+    this.openingMatterLocks.clear()
+    this.pendingMatterTurnSids.clear()
+  }
+
+  /** Keep `matters.json` synchronized when native workspace shortcuts/menus archive or unarchive a matter session (BUG-224). */
+  onWorkspaceArchiveDomainChanged(): void {
+    const nextArchived = new Set((this.ctx.workspaceRegistry?.archivedSessionIds ?? []).map(String))
+    for (const matter of this.ctx.cabinetHost.getMatters()) {
+      if (matter.status !== 'archived' && nextArchived.has(matter.sessionId)) {
+        void this.closeAndArchiveMatter(matter.matterId, { skipWorkspaceArchive: true }).catch((err: unknown) => {
+          this.log.warn(`sync archive failed for matter=${matter.matterId}: ${err instanceof Error ? err.message : String(err)}`)
+        })
+      } else if (matter.status === 'archived' && this.prevArchivedSids.has(matter.sessionId) && !nextArchived.has(matter.sessionId)) {
+        void this.reopenMatter(matter.matterId, { skipWorkspaceUnarchive: true }).catch((err: unknown) => {
+          this.log.warn(`sync reopen failed for matter=${matter.matterId}: ${err instanceof Error ? err.message : String(err)}`)
+        })
+      }
+    }
+    this.prevArchivedSids = nextArchived
+  }
+
+  onTurnInitiated(sessionId: string): void {
+    this.latestMatterReply.delete(sessionId)
+  }
+
+  onTurnStart(sessionId: string): void {
+    this.latestMatterReply.delete(sessionId)
+  }
+
+  onSessionDisposed(sessionId: string): void {
+    this.latestMatterReply.delete(sessionId)
+  }
+
+  onAssistantMessage(sessionId: string, text: string): void {
+    if (this.ctx.cabinetHost.getMatterBySessionId(sessionId) !== undefined) {
+      this.latestMatterReply.set(sessionId, text)
+      this.touchMatterLastReply(sessionId)
+    }
+  }
+
+  onTurnEndCleanup(sessionId: string): void {
+    this.pendingMatterTurnSids.delete(sessionId)
+  }
+
+  clearLatestMatterReply(sessionId: string): void {
+    this.latestMatterReply.delete(sessionId)
+  }
+
+  private dirHasFiles(dir: string): boolean {
+    try {
+      return readdirSync(dir).some(f => !f.startsWith('.'))
+    } catch {
+      return false
+    }
+  }
+
+  hasLiveDeliverables(matter: MatterRecord, extraDirs: readonly string[]): boolean {
+    const dirs = extraDirs.length > 0 ? extraDirs : matter.deliverableDirs
+    return dirs.some(d => this.dirHasFiles(join(this.ctx.cabinetHost.deskDir, d)))
+  }
+
+  noteDeliverableArgs(sessionId: string, raw: unknown): readonly string[] {
+    if (raw === undefined) return []
+    let payload: unknown = raw
+    if (typeof raw === 'string') {
+      if (raw.trim() === '') return []
+      try { payload = JSON.parse(raw) } catch { return [] }
+    }
+    const dirs = collectDeliverableDirs(payload, this.ctx.cabinetHost.deskDir)
+    if (dirs.length === 0) return []
+    const known = this.sessionDeliverableDirs.get(sessionId) ?? []
+    const next = [...known]
+    for (const dir of dirs) if (!next.includes(dir)) next.push(dir)
+    if (next.length !== known.length) {
+      this.sessionDeliverableDirs.set(sessionId, next.slice(-8))
+      this.stampDeliverableDirs(sessionId, next)
+    }
+    return dirs
+  }
+
+  private stampDeliverableDirs(sessionId: string, dirs: readonly string[]): void {
+    this.stampDispatchDeliverableDir(sessionId, dirs)
+    const matter = this.ctx.cabinetHost.getMatterBySessionId(sessionId)
+    if (matter === undefined || matter.status === 'archived') return
+    const merged = [...matter.deliverableDirs]
+    let changed = false
+    for (const dir of dirs) if (!merged.includes(dir)) { merged.push(dir); changed = true }
+    if (!changed) return
+    this.ctx.cabinetHost.commitMatter({ ...matter, deliverableDirs: merged, updatedAt: nowIso() })
+  }
+
+  observedDeliverableDirs(sessionId: string | undefined): readonly string[] {
+    return sessionId === undefined ? [] : (this.sessionDeliverableDirs.get(sessionId) ?? [])
+  }
+
+  private newestDeliverableMtime(dirs: readonly string[]): number | undefined {
+    let newest: number | undefined
+    for (const dir of dirs) {
+      try {
+        for (const name of readdirSync(join(this.ctx.cabinetHost.deskDir, dir))) {
+          if (name.startsWith('.')) continue
+          try {
+            const stat = statSync(join(this.ctx.cabinetHost.deskDir, dir, name))
+            if (!stat.isFile()) continue
+            if (newest === undefined || stat.mtimeMs > newest) newest = stat.mtimeMs
+          } catch { continue }
+        }
+      } catch { continue }
+    }
+    return newest
+  }
+
+  private inspectDeliverables(dirs: readonly string[]): {
+    readonly state: DeliverableContractState | undefined
+    readonly texts: readonly string[]
+    readonly primary?: string
+  } {
+    const deskDir = this.ctx.cabinetHost.deskDir
+    const texts: string[] = []
+    let primary: string | undefined
+    for (const dir of dirs) {
+      const bundle = readDeliverableBundle(deskDir, dir)
+      if (!bundle.ok) continue
+      if (bundle.readmeContent !== undefined) texts.push(bundle.readmeContent)
+      if (bundle.primaryContent !== bundle.readmeContent) {
+        texts.push(bundle.primaryContent)
+        if (primary === undefined) primary = bundle.primaryContent
+      }
+    }
+    return {
+      state: texts.length === 0 ? undefined : classifyDeliverableTexts(texts),
+      texts,
+      ...(primary !== undefined ? { primary } : {}),
+    }
+  }
+
+  async answerMatterPendingItems(input: {
+    readonly matterId: string
+    readonly itemId?: string
+    readonly answer?: string
+  }): Promise<MatterRecord> {
+    const host = this.ctx.cabinetHost
+    const matter = host.getMatterById(input.matterId)
+    if (matter === undefined) throw new CabinetDomainError('NOT_FOUND', 404, `Matter not found: ${input.matterId}`)
+    if (matter.status === 'archived') {
+      throw new CabinetDomainError('CONFLICT', 409, `Matter ${input.matterId} is archived and cannot answer pending items.`)
+    }
+    const items = matter.pendingItems ?? []
+    const target = input.itemId !== undefined ? items.find(item => item.id === input.itemId) : undefined
+    if (input.itemId !== undefined && target === undefined) {
+      throw new CabinetDomainError('NOT_FOUND', 404, `Pending item not found: ${input.itemId}`)
+    }
+    if (items.length === 0) {
+      throw new CabinetDomainError('CONFLICT', 409, `Matter ${input.matterId} has no pending items to answer.`)
+    }
+    const resolved = await this.ctx.sessionController.resolveAgent(SessionId(matter.sessionId))
+    if ('error' in resolved) {
+      throw new CabinetDomainError('NOT_FOUND', 404, `Matter session unavailable: ${matter.sessionId}`)
+    }
+    const answer = input.answer?.trim() ?? ''
+    const heading = target !== undefined
+      ? `[专事待决项回复] ${target.label}`
+      : '[专事待决项回复] 我确认下列待决项按你的建议默认方案全部推进，不需要再逐项等我拍板：'
+    const lines = target !== undefined
+      ? [heading, answer !== '' ? answer : '按你的建议默认方案处理，继续推进。']
+      : [heading, ...items.map((item, index) => `${String(index + 1)}. ${item.label}`)]
+    resolved.agent.followup(createUserMessage({
+      content: [{ type: 'text', text: lines.join('\n') }],
+      source: { kind: 'user' },
+    }))
+    const latest = host.getMatterById(input.matterId) ?? matter
+    const itemsNow = latest.pendingItems ?? []
+    const remaining = target !== undefined ? itemsNow.filter(item => item.id !== input.itemId) : []
+    const now = nowIso()
+    const next: MatterRecord = {
+      ...latest,
+      updatedAt: now,
+      pendingAnsweredAt: now,
+      pendingItems: remaining,
+      pendingQuestion: remaining.length > 0,
+      status: remaining.length === 0 && latest.status === 'pending_confirm' ? 'turned' : latest.status,
+    }
+    return host.commitMatter(next)
+  }
+
+  private matterSummaryCandidate(
+    current: MatterRecord,
+    reply: string | undefined,
+    hasDeliverables: boolean,
+    conclusion?: string,
+  ): string | undefined {
+    const existing = current.summary
+    if (conclusion !== undefined) return conclusion
+    if (reply === undefined) return existing
+    let candidate: string | undefined
+    if (hasDeliverables) {
+      const line = reply.split(/\r?\n/u).find(l => /deliverables\//u.test(l))
+      if (line !== undefined) candidate = summarizeMatterReply(line)
+    }
+    if (candidate === undefined) candidate = summarizeMatterReply(reply)
+    if (candidate === undefined) return existing
+    if (existing !== undefined && !isSubstantiveSummary(candidate)) return existing
+    return candidate
+  }
+
+  private mergeDeliverableDirs(base: readonly string[], extra: readonly string[]): readonly string[] {
+    const out = [...base]
+    for (const dir of extra) if (dir !== '' && !out.includes(dir)) out.push(dir)
+    return out
+  }
+
+  private proseDeliverableDirs(reply: string): readonly string[] {
+    return [...reply.matchAll(/(deliverables\/[a-zA-Z0-9._-]+)/gu)].map(match => match[1]!).slice(0, 4)
+  }
+
+  private resolveMatterPendingItems(
+    current: MatterRecord,
+    deliverableDirs: readonly string[],
+    inspected: { readonly texts: readonly string[] } | undefined,
+    reply: string | undefined,
+    clearAll: boolean,
+  ): readonly MatterPendingItem[] {
+    if (clearAll) return []
+    const newestDeliverableAt = this.newestDeliverableMtime(deliverableDirs)
+    const answeredStamp = current.pendingAnsweredAt
+    const answeredSinceDelivery = answeredStamp !== undefined
+      && newestDeliverableAt !== undefined
+      && Date.parse(answeredStamp) >= newestDeliverableAt
+    const deliverableTexts = answeredSinceDelivery ? [] : (inspected?.texts ?? [])
+    return mergePendingItems(current.pendingItems, extractPendingItems([...deliverableTexts, reply]), false)
+  }
+
+  syncMatterFromDispatch(record: DispatchRecord, reply?: string): void {
+    if (record.matterId === undefined) return
+    const host = this.ctx.cabinetHost
+    const current = host.getMatterById(record.matterId)
+    if (current === undefined || current.status === 'archived') return
+    const linkedDispatchIds = current.linkedDispatchIds.includes(record.dispatchId)
+      ? current.linkedDispatchIds
+      : [...current.linkedDispatchIds, record.dispatchId]
+    const deliverableDirs = this.mergeDeliverableDirs(current.deliverableDirs, [
+      ...(record.deliverableDir !== undefined ? [record.deliverableDir] : []),
+      ...this.observedDeliverableDirs(record.childSessionId),
+      ...this.observedDeliverableDirs(record.toSessionId),
+    ])
+    const hasDeliverables = this.hasLiveDeliverables(current, deliverableDirs)
+    const inspected = hasDeliverables ? this.inspectDeliverables(deliverableDirs) : undefined
+    const effectiveState = inspected?.state ?? (!hasDeliverables ? current.deliverableState : undefined)
+    const fallback: MatterStatus = record.status === 'done'
+      ? resolveDeliveredStatus(hasDeliverables, effectiveState, current.status)
+      : record.status === 'waiting_approval'
+        ? 'waiting_approval'
+        : record.status === 'error'
+          ? resolveDeliveredStatus(hasDeliverables, effectiveState, current.status === 'active' ? 'turned' : current.status)
+          : 'active'
+    const status = this.computeMatterStatus(current.matterId, fallback)
+    const conclusion = inspected?.primary !== undefined ? summarizeDeliverableConclusion(inspected.primary) : undefined
+    const summary = this.matterSummaryCandidate(current, reply, hasDeliverables, conclusion)
+    const pendingItems = this.resolveMatterPendingItems(
+      current,
+      deliverableDirs,
+      inspected,
+      reply,
+      inspected?.state === 'confirmed' || status === 'delivered',
+    )
+    host.commitMatter({
+      ...current,
+      status,
+      updatedAt: nowIso(),
+      linkedDispatchIds,
+      deliverableDirs,
+      ...(inspected?.state !== undefined ? { deliverableState: inspected.state } : {}),
+      pendingItems,
+      ...(pendingItems.length > 0 ? { pendingQuestion: true } : {}),
+      ...(summary !== undefined ? { summary } : {}),
+    })
+  }
+
+  handleMatterTurnEnd(sessionId: string): void {
+    const host = this.ctx.cabinetHost
+    const current = host.getMatterBySessionId(sessionId)
+    if (current === undefined || current.status === 'archived') return
+    const reply = this.latestMatterReply.get(sessionId)
+    const deliverableDirs = this.mergeDeliverableDirs(current.deliverableDirs, [
+      ...this.observedDeliverableDirs(sessionId),
+      ...(reply !== undefined ? this.proseDeliverableDirs(reply) : []),
+    ])
+    const hasDeliverables = this.hasLiveDeliverables(current, deliverableDirs)
+    const inspected = hasDeliverables ? this.inspectDeliverables(deliverableDirs) : undefined
+    const status = this.computeMatterStatus(
+      current.matterId,
+      resolveDeliveredStatus(hasDeliverables, inspected?.state ?? (!hasDeliverables ? current.deliverableState : undefined), current.status),
+    )
+    const conclusion = inspected?.primary !== undefined ? summarizeDeliverableConclusion(inspected.primary) : undefined
+    const summary = this.matterSummaryCandidate(current, reply, hasDeliverables, conclusion)
+    const pendingItems = this.resolveMatterPendingItems(
+      current,
+      deliverableDirs,
+      inspected,
+      reply,
+      status === 'delivered',
+    )
+    host.commitMatter({
+      ...current,
+      status,
+      updatedAt: nowIso(),
+      deliverableDirs,
+      ...(inspected?.state !== undefined ? { deliverableState: inspected.state } : {}),
+      pendingItems,
+      pendingQuestion: pendingItems.length > 0 ? true : false,
+      ...(summary !== undefined ? { summary } : {}),
+    })
+  }
+
+  reconcileActiveMatters(): number {
+    const host = this.ctx.cabinetHost
+    const archivedSessionIds = new Set((this.ctx.workspaceRegistry?.archivedSessionIds ?? []).map(String))
+    let changed = 0
+    for (const current of host.getMatters()) {
+      if (current.status === 'archived') continue
+      if (archivedSessionIds.has(current.sessionId)) {
+        this.interruptOpenDispatchesForMatter(current.matterId)
+        host.commitMatter({ ...current, archivedFromStatus: current.status, status: 'archived', updatedAt: nowIso() })
+        changed += 1
+        continue
+      }
+      try {
+        const dispatchDirs = this.getDispatches()
+          .filter(rec => rec.matterId === current.matterId && rec.deliverableDir !== undefined)
+          .map(rec => rec.deliverableDir)
+          .filter((dir): dir is string => typeof dir === 'string' && dir !== '')
+        const deliverableDirs = this.mergeDeliverableDirs(current.deliverableDirs, [
+          ...dispatchDirs,
+          ...this.observedDeliverableDirs(current.sessionId),
+        ])
+        const hasDeliverables = this.hasLiveDeliverables(current, deliverableDirs)
+        const inspected = hasDeliverables ? this.inspectDeliverables(deliverableDirs) : undefined
+        const turnInFlight = current.status === 'active'
+          && (this.pendingMatterTurnSids.has(current.sessionId) || this.isAgentBusy(current.sessionId).busy)
+        const effectiveState = inspected?.state ?? (!hasDeliverables ? current.deliverableState : undefined)
+        const derived = resolveDeliveredStatus(hasDeliverables, effectiveState, current.status)
+        const status = this.computeMatterStatus(
+          current.matterId,
+          (turnInFlight && derived !== 'pending_confirm')
+            || (!hasDeliverables && (current.status === 'active' || current.status === 'pending_confirm'))
+            ? current.status
+            : derived,
+        )
+        const conclusion = inspected?.primary !== undefined ? summarizeDeliverableConclusion(inspected.primary) : undefined
+        const summary = this.matterSummaryCandidate(current, undefined, hasDeliverables, conclusion)
+        const contractConfirmed = inspected?.state === 'confirmed' || status === 'delivered'
+        const pendingItems = !hasDeliverables && !contractConfirmed
+          ? (current.pendingItems ?? [])
+          : this.resolveMatterPendingItems(current, deliverableDirs, inspected, undefined, contractConfirmed)
+        const { deliverableState: _previousState, summary: _previousSummary, ...base } = current
+        const repairedSummary = conclusion === undefined && /^>\s*/u.test(current.summary ?? '') ? undefined : summary
+        const next: MatterRecord = {
+          ...base,
+          status,
+          deliverableDirs,
+          ...(inspected?.state !== undefined ? { deliverableState: inspected.state } : {}),
+          pendingItems,
+          pendingQuestion: (contractConfirmed ? false : current.pendingQuestion === true) || pendingItems.length > 0,
+          ...(repairedSummary !== undefined ? { summary: repairedSummary } : {}),
+        }
+        if (sameMatterState(current, next)) continue
+        host.commitMatter({ ...next, updatedAt: nowIso() })
+        changed += 1
+      } catch (err) {
+        this.log.warn(`matter rehydrate failed id=${current.matterId}: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+    return changed
+  }
+
+  private touchMatterLastReply(sessionId: string): void {
+    const host = this.ctx.cabinetHost
+    const current = host.getMatterBySessionId(sessionId)
+    if (current === undefined || current.status === 'archived') return
+    const now = nowIso()
+    if (current.lastReplyAt === now) return
+    host.commitMatter({ ...current, lastReplyAt: now, updatedAt: now })
+  }
+
+  markMatterPendingQuestion(sessionId: string): void {
+    const host = this.ctx.cabinetHost
+    const current = host.getMatterBySessionId(sessionId)
+    if (current === undefined || current.status === 'archived') return
+    if (current.pendingQuestion === true) return
+    host.commitMatter({ ...current, status: 'turned', updatedAt: nowIso(), pendingQuestion: true })
+  }
+
+  clearMatterPendingQuestion(sessionId: string): void {
+    const host = this.ctx.cabinetHost
+    const current = host.getMatterBySessionId(sessionId)
+    if (current === undefined || current.pendingQuestion !== true) return
+    host.commitMatter({ ...current, updatedAt: nowIso(), pendingQuestion: false })
+  }
+
+  private applyMatterContextAndOriginTaint(
+    targetSid: string,
+    originSessionId: string,
+    contextFiles: readonly string[] | undefined,
+    prefix: string,
+  ): void {
+    const host = this.ctx.cabinetHost
+    const originTaint = host.taint.effective(originSessionId, host.parentChainOf(originSessionId))
+    if (originTaint.confidentialRead) {
+      host.taint.markConfidential(targetSid, `${prefix}-origin:${originSessionId}`)
+    }
+    if (originTaint.untrustedInput) {
+      host.taint.markUntrusted(targetSid, `${prefix}-origin:${originSessionId}`)
+    }
+    if (contextFiles && contextFiles.length > 0) {
+      const originSeat = (() => {
+        const live = this.ctx.agents.list().find(a => String(a.id) === originSessionId)
+        return live !== undefined ? host.resolveEffectiveSeat(live) : resolvePrimarySeat(host.getManifest())
+      })()
+      for (const relOrAbs of contextFiles) {
+        const canonical = resolveCanonicalSync(relOrAbs, host.deskDir)
+        if (host.isConfidentialReadTarget(canonical, host.deskDir, originSeat?.id)) {
+          host.taint.markConfidential(targetSid, `${prefix}-context:${relOrAbs}`)
+        }
+      }
+    }
+  }
+
+  async openMatter(input: {
+    readonly title: string
+    readonly brief: string
+    readonly originSessionId: string
+    readonly initialSeat?: string
+    readonly initialTaskTitle?: string
+    readonly contextFiles?: readonly string[]
+  }): Promise<{ readonly matter: MatterRecord; readonly reused?: boolean }> {
+    const cleanTitle = input.title.trim().slice(0, 60)
+    const cleanBrief = input.brief.trim()
+    if (cleanTitle === '') throw new Error('Matter title is required.')
+    if (cleanBrief === '') throw new Error('Matter brief is required.')
+
+    const lockKey = cleanTitle.replace(/\s+/gu, ' ').toLowerCase()
+    const prev = this.openingMatterLocks.get(lockKey) ?? Promise.resolve()
+    const run = prev.catch(() => undefined).then(() => this.runOpenMatter(input, cleanTitle, cleanBrief, lockKey))
+    const tracked = run.then(() => undefined, () => undefined)
+    this.openingMatterLocks.set(lockKey, tracked)
+    void tracked.finally(() => {
+      if (this.openingMatterLocks.get(lockKey) === tracked) {
+        this.openingMatterLocks.delete(lockKey)
+      }
+    })
+    return run
+  }
+
+  private async runOpenMatter(
+    input: {
+      readonly title: string
+      readonly brief: string
+      readonly originSessionId: string
+      readonly initialSeat?: string
+      readonly initialTaskTitle?: string
+      readonly contextFiles?: readonly string[]
+    },
+    cleanTitle: string,
+    cleanBrief: string,
+    normKey: string,
+  ): Promise<{ readonly matter: MatterRecord; readonly reused?: boolean }> {
+    const host = this.ctx.cabinetHost
+    const normTitle = (s: string): string => s.trim().replace(/\s+/gu, ' ').toLowerCase()
+    const existing = host.getMatters().find(m => m.status !== 'archived' && normTitle(m.title) === normKey)
+    if (existing !== undefined) {
+      const resolved = await this.ctx.sessionController.resolveAgent(SessionId(existing.sessionId))
+      if ('error' in resolved) {
+        throw new CabinetDomainError('CONFLICT', 409, `Existing matter session unavailable (${existing.sessionId}): ${resolved.error.message}`)
+      }
+      this.applyMatterContextAndOriginTaint(existing.sessionId, input.originSessionId, input.contextFiles, 'matter-followup')
+      const filesBlock = input.contextFiles && input.contextFiles.length > 0
+        ? `\n相关文件：\n${input.contextFiles.map(f => `- ${f}`).join('\n')}`
+        : ''
+      this.pendingMatterTurnSids.add(existing.sessionId)
+      this.latestMatterReply.delete(existing.sessionId)
+      resolved.agent.followup(createUserMessage({
+        content: [{ type: 'text', text: `【从私人主理人转来的补充要求】\n${cleanBrief}${filesBlock}` }],
+        source: { kind: 'user' },
+      }))
+      const latestExisting = host.getMatterById(existing.matterId) ?? existing
+      const nextSummary = summarizeMatterReply(cleanBrief) ?? latestExisting.summary
+      const updated: MatterRecord = {
+        ...latestExisting,
+        status: latestExisting.status === 'delivered' ? 'active' : latestExisting.status,
+        ...(nextSummary !== undefined ? { summary: nextSummary } : {}),
+        updatedAt: nowIso(),
+      }
+      host.commitMatter(updated)
+      this.log.info(`forwarded lobby follow-up to existing matter=${updated.matterId} session=${updated.sessionId} title="${updated.title}"`)
+      return { matter: updated, reused: true }
+    }
+
+    const primary = resolvePrimarySeat(host.getManifest())
+    let initialSeatSpec: SeatSpec | undefined
+    if (input.initialSeat !== undefined && input.initialSeat.trim() !== '') {
+      const targetId = input.initialSeat.trim()
+      const candidate = host.getSeatById(targetId)
+      if (candidate !== undefined && candidate.disabled !== true && primary?.canConsult.includes(candidate.id)) {
+        initialSeatSpec = candidate
+      }
+    }
+
+    mkdirSync(host.deskDir, { recursive: true })
+    ensureDeskBoundaryMarker(host.deskDir)
+    const ws = await this.ctx.workspaceRegistry.create(host.deskDir, '私人幕僚台')
+    const created = await this.ctx.sessionController.create({
+      workspaceId: ws.id,
+      agentPreset: 'cabinet-general',
+    })
+    const matterSid = String(created.sessionId)
+    let record: MatterRecord
+    try {
+      await this.ctx.sessionController.rename({
+        sessionId: created.sessionId,
+        title: cleanTitle,
+      })
+      const now = nowIso()
+      const matterId = `mtr-${randomUUID().slice(0, 10)}`
+      const initialSummary = summarizeMatterReply(cleanBrief)
+      record = {
+        matterId,
+        title: cleanTitle,
+        ...(initialSummary !== undefined ? { summary: initialSummary } : {}),
+        originSessionId: input.originSessionId,
+        sessionId: matterSid,
+        status: 'active',
+        createdAt: now,
+        updatedAt: now,
+        linkedDispatchIds: [],
+        deliverableDirs: [],
+      }
+      host.commitMatter(record)
+      this.syncDispatchTools()
+    } catch (err) {
+      await this.ctx.workspaceRegistry.archiveSession(created.sessionId, { stopActivity: true }).catch(() => {})
+      throw err
+    }
+
+    this.applyMatterContextAndOriginTaint(matterSid, input.originSessionId, input.contextFiles, 'matter')
+
+    const resolved = await this.ctx.sessionController.resolveAgent(created.sessionId)
+    if (!('error' in resolved)) {
+      const filesBlock = input.contextFiles && input.contextFiles.length > 0
+        ? `\n相关文件：\n${input.contextFiles.map(f => `- ${f}`).join('\n')}`
+        : ''
+      const delegateLine = initialSeatSpec !== undefined
+        ? `\n\n请立即调用 \`cabinet_ask\`（保持默认异步 \`wait: false\`，切勿设 \`wait: true\`）将「${(input.initialTaskTitle ?? '').trim() || cleanTitle}」委派给 ${initialSeatSpec.displayName}（seat id: \`${initialSeatSpec.id}\`）在隔离后台执行；派单后只需简短确认已启动，专席完成后系统会自动唤醒本专事窗口并回传结果，届时再给出清晰汇总。不要反问主人，直接启动。`
+        : '\n\n请围绕以上独立事项直接推进，需要公网调研或离线财务算账时调用 `cabinet_ask`（默认异步）派发对应专席。'
+      const handoffText = `【独立专事 · ${cleanTitle}】\n\n事项简报：\n${cleanBrief}${filesBlock}${delegateLine}`
+      this.pendingMatterTurnSids.add(matterSid)
+      resolved.agent.followup(createUserMessage({
+        content: [{ type: 'text', text: handoffText }],
+        source: { kind: 'user' },
+      }))
+    } else {
+      this.log.warn(`openMatter created session ${matterSid} but resolveAgent failed: ${resolved.error.message}`)
+    }
+
+    this.log.info(`opened matter=${record.matterId} session=${matterSid} title="${cleanTitle}" initialSeat=${initialSeatSpec?.id ?? 'none'}`)
+    return { matter: record }
+  }
+
+  async closeAndArchiveMatter(matterId: string, opts?: { readonly skipWorkspaceArchive?: boolean }): Promise<MatterRecord> {
+    const host = this.ctx.cabinetHost
+    const current = host.getMatterById(matterId)
+    if (current === undefined) throw new CabinetDomainError('NOT_FOUND', 404, `Matter not found: ${matterId}`)
+
+    if (this.brainHooks !== undefined) {
+      const live = this.ctx.agents.list().find(a => String(a.id) === current.sessionId)
+      const primary = resolvePrimarySeat(host.getManifest())
+      if (live !== undefined && primary !== undefined) {
+        await this.brainHooks.consolidateSessionNow(live, primary, RELOCATE_CONSOLIDATE_TIMEOUT_MS).catch((err: unknown) => {
+          this.log.warn(`consolidateSessionNow failed while archiving matter=${matterId}: ${err instanceof Error ? err.message : String(err)}`)
+        })
+      }
+    }
+
+    const latest = host.getMatterById(matterId) ?? current
+    const archived: MatterRecord = {
+      ...latest,
+      ...(latest.status !== 'archived' ? { archivedFromStatus: latest.status } : {}),
+      status: 'archived',
+      updatedAt: nowIso(),
+    }
+    host.commitMatter(archived)
+    this.interruptOpenDispatchesForMatter(matterId)
+    if (opts?.skipWorkspaceArchive !== true) {
+      await this.ctx.workspaceRegistry.archiveSession(SessionId(latest.sessionId), { stopActivity: true }).catch((err: unknown) => {
+        this.log.warn(`archiveSession failed for matter ${matterId}: ${err instanceof Error ? err.message : String(err)}`)
+      })
+    }
+    return archived
+  }
+
+  async reopenMatter(matterId: string, opts?: { readonly skipWorkspaceUnarchive?: boolean }): Promise<MatterRecord> {
+    const host = this.ctx.cabinetHost
+    const current = host.getMatterById(matterId)
+    if (current === undefined) throw new CabinetDomainError('NOT_FOUND', 404, `Matter not found: ${matterId}`)
+    if (current.status !== 'archived') return current
+    if (opts?.skipWorkspaceUnarchive !== true && typeof this.ctx.workspaceRegistry?.unarchiveSession === 'function') {
+      await this.ctx.workspaceRegistry.unarchiveSession(SessionId(current.sessionId)).catch((err: unknown) => {
+        this.log.warn(`unarchiveSession failed for matter ${matterId}: ${err instanceof Error ? err.message : String(err)}`)
+      })
+    }
+    const { archivedFromStatus, ...rest } = current
+    const hasDeliverables = this.hasLiveDeliverables(current, current.deliverableDirs)
+    const inspected = hasDeliverables ? this.inspectDeliverables(current.deliverableDirs) : undefined
+    const baseStatus: MatterStatus = (current.pendingItems?.length ?? 0) > 0 || current.pendingQuestion === true
+      ? 'pending_confirm'
+      : hasDeliverables
+        ? resolveDeliveredStatus(hasDeliverables, inspected?.state, 'turned')
+        : (archivedFromStatus === 'delivered' || current.deliverableState === 'confirmed')
+          ? 'delivered'
+          : 'turned'
+    const reopened: MatterRecord = {
+      ...rest,
+      status: this.computeMatterStatus(current.matterId, baseStatus),
+      updatedAt: nowIso(),
+    }
+    const committed = host.commitMatter(reopened)
+    this.prevArchivedSids.delete(current.sessionId)
+    return committed
+  }
+}

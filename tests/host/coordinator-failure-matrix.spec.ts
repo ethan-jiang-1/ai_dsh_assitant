@@ -1,0 +1,264 @@
+/**
+ * Rung 2 Step-K failure injection, single-flight concurrency, and cascade-cleanup matrix
+ * across the four single-responsibility host coordinators decomposed from `roster-bridge.ts`:
+ * - `SeatLifecycleCoordinator` (rotate step failure + post-commit archive warning + lazy single-flight)
+ * - `RoutineCoordinator` (schedule.create failure rollback + single-flight sync + disabled-seat cleanup)
+ * - `MatterCoordinator` (per-title concurrent openMatter serialization + rename failure orphan cleanup)
+ * - `DispatchCoordinator` (subagent spawn failure rollback + matter-archive cascade interrupt)
+ *
+ * Uses `createRealCabinetHarness` with real Cordis / Agent / Session / WorkspaceRegistry /
+ * ScheduleService (zero FakeAgent, zero private `ctx.provide('tools'|'agents'|'systemPrompt', fake)`).
+ */
+import { afterEach, describe, expect, it } from 'vitest'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import {
+  loadDispatchRecords,
+  loadRoutines,
+  saveRoutines,
+  type RoutineSpec,
+} from 'cabinet-core'
+import { CabinetDomainError } from '../../packages/dsh-smart-assistant/src/host/roster-bridge.ts'
+import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
+
+const harnesses: RealCabinetHarness[] = []
+
+afterEach(async () => {
+  await Promise.all(harnesses.splice(0).map(h => h.dispose()))
+})
+
+async function bootRealRoster() {
+  const h = await createRealCabinetHarness({ mountRoster: true })
+  harnesses.push(h)
+  const roster = h.roster!
+  await roster.reconcileSeats()
+  return { h, roster }
+}
+
+describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () => {
+  it('SeatLifecycle: rotateSeat rolls back on Step-2 rename failure, releases lock, and preserves commit on WorkspaceActiveSessionError', async () => {
+    const { h, roster } = await bootRealRoster()
+    const primaryBefore = h.host.getSeatById('chief')!
+    const origSid = primaryBefore.currentSessionId!
+    expect(origSid).toBeTruthy()
+
+    // Inject Step-2 failure on sessionController.rename
+    const origRename = h.ctx.sessionController.rename.bind(h.ctx.sessionController)
+    let failOnce = true
+    h.ctx.sessionController.rename = (async (req: Parameters<typeof origRename>[0]) => {
+      if (failOnce) {
+        failOnce = false
+        throw new Error('injected_rename_failure')
+      }
+      return origRename(req)
+    }) as typeof h.ctx.sessionController.rename
+
+    await expect(roster.rotateSeat('chief')).rejects.toThrow('injected_rename_failure')
+    // Manifest must still point to original session (zero partial write)
+    expect(h.host.getSeatById('chief')?.currentSessionId).toBe(origSid)
+
+    // Lock must be released: retry now succeeds, even when Step-5 archiveSession throws WorkspaceActiveSessionError
+    h.ctx.sessionController.rename = origRename
+    const origArchive = h.ctx.workspaceRegistry.archiveSession.bind(h.ctx.workspaceRegistry)
+    h.ctx.workspaceRegistry.archiveSession = (async () => {
+      const err = new Error('cannot archive currently active session')
+      err.name = 'WorkspaceActiveSessionError'
+      throw err
+    }) as typeof h.ctx.workspaceRegistry.archiveSession
+
+    const outcome = await roster.rotateSeat('chief')
+    h.ctx.workspaceRegistry.archiveSession = origArchive
+    expect(outcome.newSessionId).toBeTruthy()
+    expect(outcome.newSessionId).not.toBe(origSid)
+    expect(h.host.getSeatById('chief')?.currentSessionId).toBe(outcome.newSessionId)
+  })
+
+  it('SeatLifecycle: concurrent ensureSeatSession calls are single-flight and create exactly one session', async () => {
+    const { h, roster } = await bootRealRoster()
+    let createCalls = 0
+    const origCreate = h.ctx.sessionController.create.bind(h.ctx.sessionController)
+    h.ctx.sessionController.create = (async (req: Parameters<typeof origCreate>[0]) => {
+      createCalls += 1
+      await new Promise(resolve => setTimeout(resolve, 25))
+      return origCreate(req)
+    }) as typeof h.ctx.sessionController.create
+
+    const [sidA, sidB, sidC] = await Promise.all([
+      roster.ensureSeatSession('research'),
+      roster.ensureSeatSession('research'),
+      roster.ensureSeatSession('research'),
+    ])
+    h.ctx.sessionController.create = origCreate
+    expect(createCalls).toBe(1)
+    expect(sidA).toBe(sidB)
+    expect(sidB).toBe(sidC)
+    expect(h.host.getSeatById('research')?.currentSessionId).toBe(sidA)
+  })
+
+  it('RoutineCoordinator: toggleRoutine rolls back on ctx.schedule.create failure and syncRoutineSchedules is single-flight', async () => {
+    const { h, roster } = await bootRealRoster()
+    const routine: RoutineSpec = {
+      id: 'rtn-fail-matrix',
+      title: '每日晨报矩阵',
+      description: '验证调度创建失败回滚',
+      trigger: 'schedule',
+      triggerLabel: '每天 08:30',
+      schedule: { kind: 'daily', time: '08:30:00' },
+      prompt: '生成今日晨报。',
+      enabled: false,
+    }
+    saveRoutines(h.dataDir, [routine])
+
+    // Inject failure in ScheduleService.create
+    const origCreate = h.ctx.schedule.create.bind(h.ctx.schedule)
+    let shouldFail = true
+    let createCount = 0
+    h.ctx.schedule.create = (async (sid: Parameters<typeof origCreate>[0], payload: Parameters<typeof origCreate>[1]) => {
+      createCount += 1
+      if (shouldFail) throw new Error('injected_schedule_reject')
+      await new Promise(resolve => setTimeout(resolve, 20))
+      return origCreate(sid, payload)
+    }) as typeof h.ctx.schedule.create
+
+    let caught: unknown
+    try {
+      await roster.toggleRoutine(routine.id, true)
+    } catch (err) {
+      caught = err
+    }
+    expect(caught).toBeInstanceOf(CabinetDomainError)
+    expect((caught as CabinetDomainError).status).toBe(422)
+
+    // Disk must be rolled back to enabled=false with no scheduleId
+    const afterFail = loadRoutines(h.dataDir)
+    expect(afterFail.kind).toBe('ok')
+    if (afterFail.kind === 'ok') {
+      const row = afterFail.value.find(r => r.id === routine.id)!
+      expect(row.enabled).toBe(false)
+      expect(row.scheduleId).toBeUndefined()
+    }
+
+    // Now allow create and fire concurrent syncRoutineSchedules — must create only once (no duplicates)
+    shouldFail = false
+    createCount = 0
+    await roster.toggleRoutine(routine.id, true)
+    await Promise.all([roster.syncRoutineSchedules(), roster.syncRoutineSchedules()])
+    h.ctx.schedule.create = origCreate
+
+    const primarySid = h.host.getSeatById('chief')!.currentSessionId!
+    const nativeRows = await h.ctx.schedule.list({ sessionId: SessionId(primarySid) })
+    const matching = nativeRows.filter(r => r.title === `[Routine] ${routine.title}`)
+    expect(matching).toHaveLength(1)
+    expect(createCount).toBe(1)
+  })
+
+  it('MatterCoordinator: concurrent openMatter serializes per title and Step-2 rename failure leaves zero ghost matter', async () => {
+    const { h, roster } = await bootRealRoster()
+    const primarySid = h.host.getSeatById('chief')!.currentSessionId!
+
+    // 1. Step-2 rename failure must roll back orphan session & leave zero ghost matter on disk
+    const origRename = h.ctx.sessionController.rename.bind(h.ctx.sessionController)
+    let failRename = true
+    h.ctx.sessionController.rename = (async (req: Parameters<typeof origRename>[0]) => {
+      if (failRename) {
+        failRename = false
+        throw new Error('injected_matter_rename_fail')
+      }
+      return origRename(req)
+    }) as typeof h.ctx.sessionController.rename
+
+    await expect(roster.openMatter({
+      title: 'Q3 预算复核',
+      brief: '核对三季度全部门预算偏差',
+      originSessionId: primarySid,
+    })).rejects.toThrow('injected_matter_rename_fail')
+    expect(h.host.getMatters()).toHaveLength(0)
+
+    // 2. Concurrent openMatter with normalized equivalent title must serialize: 1 created, 1 reused
+    h.ctx.sessionController.rename = origRename
+    const [first, second] = await Promise.all([
+      roster.openMatter({
+        title: 'Q3 预算复核',
+        brief: '初版预算复核要求',
+        originSessionId: primarySid,
+      }),
+      roster.openMatter({
+        title: '  q3   预算复核 ',
+        brief: '补充关注研发人头成本',
+        originSessionId: primarySid,
+      }),
+    ])
+    expect(first.reused).toBeUndefined()
+    expect(second.reused).toBe(true)
+    expect(second.matter.matterId).toBe(first.matter.matterId)
+    expect(h.host.getMatters()).toHaveLength(1)
+  })
+
+  it('DispatchCoordinator: spawn failure rolls back matter state, and archive cascades interrupt onto open dispatches', async () => {
+    const { h, roster } = await bootRealRoster()
+    const primarySid = h.host.getSeatById('chief')!.currentSessionId!
+
+    const opened = await roster.openMatter({
+      title: '收购尽调专项',
+      brief: '排查目标公司财务与公开舆情风险',
+      originSessionId: primarySid,
+    })
+    const matterResolved = await h.ctx.sessionController.resolveAgent(SessionId(opened.matter.sessionId))
+    if ('error' in matterResolved) throw new Error(matterResolved.error.message)
+    const matterAgent = matterResolved.agent
+
+    // 1. Inject startActivation failure — must roll back dispatch, specialistChildren, and keep matter not stuck active
+    const subagents = h.ctx.subagents as unknown as {
+      startActivation: (spec: { childId?: unknown }) => Promise<unknown>
+    }
+    const origStart = subagents.startActivation.bind(subagents)
+    subagents.startActivation = async () => {
+      throw new Error('injected_spawn_boom')
+    }
+
+    const failedRes = await h.ctx.tools.execute({
+      callId: ToolCallId('call-spawn-fail'),
+      name: 'cabinet_ask',
+      arguments: { to: 'research', title: '公开舆情核查', brief: '查公开风险', wait: false },
+      agent: matterAgent,
+      signal: new AbortController().signal,
+    })
+    expect(failedRes.isError).toBe(false)
+    expect(JSON.stringify(failedRes.value)).toContain('"status":"error"')
+    const afterSpawnFail = h.host.getMatterById(opened.matter.matterId)!
+    expect(afterSpawnFail.linkedDispatchIds).toHaveLength(0)
+    expect(afterSpawnFail.specialistChildren?.research).toBeUndefined()
+    expect(afterSpawnFail.status).not.toBe('active')
+    expect(roster.getDispatches()).toHaveLength(0)
+
+    // 2. Successful async subagent dispatch interrupted immediately when matter is archived
+    subagents.startActivation = async (spec: { childId?: unknown }) => {
+      const cid = String(spec.childId ?? 'sub-never-finishes')
+      return {
+        childId: SessionId(cid),
+        messageId: `msg-${cid}`,
+        result: new Promise(() => {}),
+        dispose: async () => {},
+      }
+    }
+
+    const okRes = await h.ctx.tools.execute({
+      callId: ToolCallId('call-spawn-ok'),
+      name: 'cabinet_ask',
+      arguments: { to: 'research', title: '舆情追踪', brief: '持续追踪公开报道', wait: false },
+      agent: matterAgent,
+      signal: new AbortController().signal,
+    })
+    subagents.startActivation = origStart
+    expect(JSON.stringify(okRes.value)).toContain('"status":"dispatched"')
+    expect(roster.getActiveDispatches()).toHaveLength(1)
+
+    await roster.closeAndArchiveMatter(opened.matter.matterId)
+    expect(roster.getActiveDispatches().filter(d => d.status === 'running' || d.status === 'queued')).toHaveLength(0)
+    const persisted = loadDispatchRecords(h.dataDir)
+    expect(persisted.kind).toBe('ok')
+    if (persisted.kind === 'ok') {
+      expect(persisted.value.some(d => d.matterId === opened.matter.matterId && d.status === 'interrupted')).toBe(true)
+    }
+  })
+})
