@@ -4,15 +4,15 @@
  *
  * Boots a 100% isolated temporary `DSH_HOME` under `runtime/tmp/cdp/frozen/`
  * with `@deepseek-ai/dsh-llm-replay` mounted via `--patch` (zero live API keys)
- * and plain `compression: 'none'` JSONL logging, drives headless Chrome through 5
- * end-to-end Desktop Cabinet journeys via CDP, and verifies BOTH browser DOM state
- * and persisted disk/session logs (`consoleProblems=0`, `exceptions=0`).
+ * and plain `compression: 'none'` JSONL logging, drives headless Chrome through 8
+ * end-to-end Desktop Cabinet V5 journeys (J1–J8) via CDP, and verifies BOTH browser
+ * DOM state and persisted disk/session logs (`consoleProblems=0`, `exceptions=0`).
  *
  * Usage:
  *   node probes/cdp/webui-frozen-journeys.mjs [--json] [--keep-tmp]
  *
  * Exit codes:
- *   0 — all 5 journeys passed (DOM + disk + session ledger green)
+ *   0 — all 8 journeys passed (DOM + disk + session ledger green)
  *   1 — assertion or runtime failure
  *   2 — BLOCKED (Chrome binary missing or dev profile not set up)
  */
@@ -121,9 +121,11 @@ if (!prepared.ok) {
 }
 
 // Replay scripts in exact deterministic bind order:
-//   Script #0 (primary): chief lobby turn -> tool call `cabinet_open_matter` -> reply
-//   Script #1 (child #0): matter root session initial handoff turn
+//   Script #0 (primary): chief lobby turn 1 -> tool call `cabinet_open_matter` -> reply
+//   Script #1 (child #0): matter root session -> timed `ask_user_question` (1s -> continued) -> reply -> post-decision reply
 //   Script #2 (child #1): finance specialist manual routine run
+//   Script #3 (child #2): J5 close-and-archive ephemeral memory consolidation LLM call
+//   Script #4 (child #3): research specialist 1v1 first turn (Hero unmount surface persistence)
 const primaryScriptPath = join(fixtureDir, 'primary.override.json')
 writeFileSync(primaryScriptPath, JSON.stringify([
   {
@@ -144,7 +146,22 @@ writeFileSync(childMatterPath, buildProjectedChildSessionJsonl({
   id: 'matter-1',
   createdAt: 1_783_953_000_001,
   calls: [
-    buildReplayTextChunks(`已接手「${MATTER_TITLE}」独立专事，后续核验与结论将严格留存本专事窗口内。`),
+    buildReplayToolCallChunks('cdp-call-uq-1', 'ask_user_question', {
+      questions: [
+        {
+          id: 'q-scope',
+          header: '口径确认',
+          question: '本次 Q4 预算复盘优先按哪套口径核对？',
+          options: [
+            { label: '合并云资源与外采全口径 (推荐)', description: '口径最全，适合管理层复盘' },
+            { label: '仅看云资源科目', description: '聚焦最大偏差项' },
+          ],
+        },
+      ],
+      timeout: 1,
+    }),
+    buildReplayTextChunks(`已接手「${MATTER_TITLE}」独立专事，后续核验与结论将严格留存本专事窗口内，请先拍板核验口径。`),
+    buildReplayTextChunks('收到口径确认，将按「合并云资源与外采全口径」完成 Q4 预算复盘核验。'),
   ],
 }), 'utf8')
 
@@ -157,11 +174,29 @@ writeFileSync(childRoutinePath, buildProjectedChildSessionJsonl({
   ],
 }), 'utf8')
 
+const childConsolidatePath = join(fixtureDir, 'child-3-consolidate.v4.jsonl')
+writeFileSync(childConsolidatePath, buildProjectedChildSessionJsonl({
+  id: 'consolidate-1',
+  createdAt: 1_783_953_000_003,
+  calls: [
+    buildReplayTextChunks(JSON.stringify({ updates: [], commitments: [], decisions: [] })),
+  ],
+}), 'utf8')
+
+const childSpecialistPath = join(fixtureDir, 'child-4-specialist-surface.v4.jsonl')
+writeFileSync(childSpecialistPath, buildProjectedChildSessionJsonl({
+  id: 'research-surface-1',
+  createdAt: 1_783_953_000_004,
+  calls: [
+    buildReplayTextChunks('情报调研专席已收到你的 1 对 1 专项委托，后续公开资料检索结论将留存本专席。'),
+  ],
+}), 'utf8')
+
 const patchPath = join(fixtureDir, 'frozen-replay.patch.json')
 writeFileSync(patchPath, JSON.stringify(buildFrozenReplayPatch({
   probeHome,
   primaryScriptPath,
-  childFiles: [childMatterPath, childRoutinePath],
+  childFiles: [childMatterPath, childRoutinePath, childConsolidatePath, childSpecialistPath],
 }), null, 2), 'utf8')
 
 stopStaleProbeServices(probeHome, ['cdp-frozen-journeys.pid'])
@@ -223,16 +258,81 @@ try {
     if (hasHeroCab) await page.click('[data-testid="dsha-seat-open-chief"]')
   }
 
-  // J1: Multi-matter Lobby -> cabinet_open_matter replay -> UI Matter Card -> switch into Matter thread
+  // J6 (part 1 — BUG-392): Toggle Deep thinking + pick delegate specialist BEFORE Step 1 on Turn 1
+  {
+    await page.waitFor(`return Boolean(document.querySelector('[data-testid="dsha-input-depth-deep"]') && document.querySelector('[data-testid="dsha-input-delegate-select"]'))`, 'J6 composer depth & delegate controls', 15_000)
+    await page.click('[data-testid="dsha-input-depth-deep"]', 'J6 toggle deep thinking')
+    await page.waitFor(`
+      const toggle = document.querySelector('[data-testid="dsha-input-depth-toggle"]')
+      const delBtn = document.querySelector('[data-testid="dsha-input-delegate-select"]')
+      return toggle?.getAttribute('data-depth') === 'deep' && delBtn !== null && !delBtn.hasAttribute('disabled')
+    `, 'J6 depth=deep active & delegate button ready', 10_000)
+    await page.click('[data-testid="dsha-input-delegate-select"]', 'J6 open specialist delegate menu')
+    await page.waitFor(`
+      const items = [...document.querySelectorAll('[role="menuitem"], [role="option"]')]
+      return items.some(el => (el.textContent || '').includes('财务') || (el.textContent || '').toLowerCase().includes('finance'))
+    `, 'J6 specialist menu populated', 10_000)
+    const pickedFinance = await page.evaluate(`(() => {
+      const items = [...document.querySelectorAll('[role="menuitem"], [role="option"]')]
+      const target = items.find(el => (el.textContent || '').includes('财务') || (el.textContent || '').toLowerCase().includes('finance'))
+      if (!(target instanceof HTMLElement)) return false
+      target.click()
+      return true
+    })()`, false)
+    if (!pickedFinance) throw new Error('J6 failed to select finance specialist from delegate menu')
+    await page.waitFor(`
+      const txt = document.querySelector('[data-testid="dsha-input-delegate-select"]')?.textContent || ''
+      return txt.includes('财务') || txt.toLowerCase().includes('finance')
+    `, 'J6 delegate button reflects finance selection', 10_000)
+  }
+
+  // J1 + J6 (part 2) + J7:
+  //   - Submit Lobby Turn 1 -> cabinet_open_matter replay -> verify delegateSeatId cleared (J6)
+  //   - Wait for native timed ask_user_question chips on Lobby Matter Card -> verify (推荐) pre-highlighted -> submit inline (J7)
+  //   - Open Matter thread -> verify both initial & post-decision replay replies + Progress tab (J1)
   {
     await page.submitComposerPrompt('[data-composer-input][contenteditable="true"]', '请单独开一个 Q4预算复盘 专事跟进偏差原因。')
     await page.waitFor(`return Boolean(document.querySelector('[data-testid^="dsha-turn-matter-open-"]'))`, 'J1 Matter turn card button', 20_000)
+
+    // J6 (part 2): One-shot delegateSeatId must clear back to Auto after Turn 1 starts/finishes
+    await page.waitFor(`
+      const txt = document.querySelector('[data-testid="dsha-input-delegate-select"]')?.textContent || ''
+      return txt.includes('自动') || txt.toLowerCase().includes('auto')
+    `, 'J6 delegateSeatId cleared back to Auto after Turn 1', 15_000)
+    journeyResults.push({ id: 'J6', title: 'Step-1 deep + delegate turn-intent guidance & UI clear (BUG-392)', ok: true, detail: 'depth=deep,delegate=finance->auto' })
+
+    // J7 (BUG-393/385): Native timed ask_user_question renders inline chips on Lobby Matter Card with (推荐) pre-highlighted
+    await page.waitFor(`
+      const block = document.querySelector('[data-testid^="dsha-turn-matter-uq-"]')
+      const confirmBtn = document.querySelector('[data-testid^="dsha-turn-matter-uq-confirm-"]')
+      return Boolean(block && confirmBtn)
+    `, 'J7 native timed ask_user_question inline chips on Lobby Matter Card', 20_000)
+    const preHighlight = await page.evaluate(`(() => {
+      const selectedChip = document.querySelector('[data-testid="dsha-turn-matter-uq-opt-q-scope"].selected')
+      const recBadge = selectedChip?.querySelector('.dsha-uq-rec')
+      return {
+        ok: Boolean(selectedChip && recBadge && (selectedChip.textContent || '').includes('合并云资源与外采全口径')),
+        text: (selectedChip?.textContent || '').trim(),
+      }
+    })()`, false)
+    if (!preHighlight || typeof preHighlight !== 'object' || /** @type {{ ok?: boolean }} */ (preHighlight).ok !== true) {
+      throw new Error(`J7 expected (推荐) chip pre-highlighted, got ${JSON.stringify(preHighlight)}`)
+    }
+    await page.click('[data-testid^="dsha-turn-matter-uq-confirm-"]', 'J7 confirm native timed decision')
+    await page.waitFor(`return !document.querySelector('[data-testid^="dsha-turn-matter-uq-confirm-"]')`, 'J7 inline question block dismissed after submit', 15_000)
+    journeyResults.push({ id: 'J7', title: 'Native timed ask_user_question chip pre-highlight & inline confirm (BUG-393/385)', ok: true, detail: 'q-scope=合并云资源与外采全口径' })
+
+    // J1: Open Matter thread & confirm post-decision replay reply + right-pane Progress tab
     await page.click('[data-testid^="dsha-turn-matter-open-"]', 'J1 open matter button')
     await page.waitFor(`
       const bodyText = document.body?.innerText ?? ''
       const tag = document.querySelector('[data-testid="dsha-header-matter-tag"]')
-      return Boolean(tag && bodyText.includes(${JSON.stringify(MATTER_TITLE)}) && bodyText.includes('已接手「${MATTER_TITLE}」独立专事'))
-    `, 'J1 Matter session header + replay reply', 20_000)
+      return Boolean(
+        tag &&
+        bodyText.includes(${JSON.stringify(MATTER_TITLE)}) &&
+        bodyText.includes('收到口径确认，将按「合并云资源与外采全口径」完成')
+      )
+    `, 'J1 Matter session header + post-decision replay reply', 20_000)
     const switchedTab = await page.evaluate(`(() => {
       const tab = [...document.querySelectorAll('[role="tab"]')].find(el => {
         const t = (el.textContent ?? '').trim()
@@ -333,6 +433,88 @@ try {
     journeyResults.push({ id: 'J5', title: 'Matter close & archive -> UI transition', ok: true, detail: MATTER_TITLE })
   }
 
+  // J8 (BUG-211/212/220/224/387):
+  //   - Reopen archived matter from collapsed 已归档
+  //   - Archive via native Alt+Meta+A shortcut and confirm bidirectional matters.json sync
+  //   - Press Alt+Meta+N from Team panel -> returns to primary Lobby with ZERO orphan sessions
+  //   - Press Alt+Meta+K -> focuses Action Board search input
+  //   - Open blank 1v1 specialist seat -> send Turn 1 -> Hero unmounts -> dataset.dshaSurface stays 'specialist'
+  {
+    // 8a. Reopen archived matter from collapsed 已归档 section
+    await page.click('[data-testid="dsha-board-arch-toggle"]', 'J8 expand archived matters')
+    await page.waitFor(`return Boolean(document.querySelector('.dsha-board-arch-list [data-testid^="dsha-board-item-"]'))`, 'J8 archived matter row visible', 10_000)
+    await page.click('.dsha-board-arch-list [data-testid^="dsha-board-item-"]', 'J8 reopen archived matter')
+    await page.waitFor(`
+      return Boolean(document.querySelector('[data-testid="dsha-header-matter-tag"]')) &&
+        document.documentElement.dataset.dshaSurface === 'matter'
+    `, 'J8 reopened matter active with matter surface', 15_000)
+
+    // 8b. Archive via native Alt+Meta+A (Ctrl+Alt+A on non-mac) shortcut & verify matters.json sync
+    await page.pressShortcut({ code: 'KeyA', key: 'a', primary: true, alt: true })
+    await page.waitFor(`
+      const archivedBtn = document.querySelector('[data-testid="dsha-board-arch-toggle"]')
+      return Boolean(archivedBtn && !document.querySelector('[data-testid="dsha-header-matter-tag"]'))
+    `, 'J8 Alt+Meta+A archived matter and left matter view', 15_000)
+    const matterStateAfterShortcut = await page.evaluate(`(async () => {
+      const st = await fetch('/api/cabinet.state').then(r => r.json())
+      const m = (st.matters || []).find(item => item.title === ${JSON.stringify(MATTER_TITLE)})
+      return m ? m.status : null
+    })()`, true)
+    if (matterStateAfterShortcut !== 'archived') {
+      throw new Error(`J8 expected Alt+Meta+A to sync matter status=archived, got ${String(matterStateAfterShortcut)}`)
+    }
+
+    // 8c. Alt+Meta+N from My Team panel returns to primary Lobby with ZERO orphan topic/session
+    await page.click('[data-testid="dsha-footer-team"]', 'J8 navigate to My Team panel')
+    await page.waitFor(`return Boolean(document.querySelector('[data-testid="dsha-cabinet-panel"]'))`, 'J8 My Team panel mounted', 10_000)
+    const topicsBeforeNew = Number(await page.evaluate(`(async () => {
+      const st = await fetch('/api/cabinet.state').then(r => r.json())
+      return (st.primaryTopicSessionIds || []).length
+    })()`, true))
+    await page.pressShortcut({ code: 'KeyN', key: 'n', primary: true, alt: true })
+    await page.waitFor(`
+      return document.documentElement.dataset.dshaSurface === 'lobby' &&
+        Boolean(document.querySelector('[data-composer-input][contenteditable="true"]'))
+    `, 'J8 Alt+Meta+N returned to primary Lobby composer', 10_000)
+    await delay(250)
+    const topicsAfterNew = Number(await page.evaluate(`(async () => {
+      const st = await fetch('/api/cabinet.state').then(r => r.json())
+      return (st.primaryTopicSessionIds || []).length
+    })()`, true))
+    if (topicsAfterNew !== topicsBeforeNew) {
+      throw new Error(`J8 Alt+Meta+N created orphan topic session (${topicsBeforeNew} -> ${topicsAfterNew})`)
+    }
+
+    // 8d. Alt+Meta+K opens & focuses Action Board search input
+    await page.pressShortcut({ code: 'KeyK', key: 'k', primary: true, alt: true })
+    await page.waitFor(`
+      const input = document.querySelector('[data-testid="dsha-board-search"]')
+      return Boolean(input && document.activeElement === input)
+    `, 'J8 Alt+Meta+K opened and focused board search input', 10_000)
+    await page.pressShortcut({ code: 'Escape', key: 'Escape', primary: false, alt: false })
+    await page.waitFor(`return !document.querySelector('[data-testid="dsha-board-search"]')`, 'J8 Escape closed board search input', 10_000)
+
+    // 8e. 1v1 specialist blank -> Turn 1 -> Hero unmounts -> dataset.dshaSurface remains 'specialist' (BUG-387)
+    await page.click('[data-testid="dsha-footer-team"]', 'J8 open My Team for specialist check')
+    await page.waitFor(`return Boolean(document.querySelector('[data-testid="dsha-seat-open-research"]'))`, 'J8 research specialist button visible', 10_000)
+    await page.click('[data-testid="dsha-seat-open-research"]', 'J8 open 1v1 research specialist')
+    await page.waitFor(`
+      return document.documentElement.dataset.dshaSurface === 'specialist' &&
+        Boolean(document.querySelector('[data-testid="dsha-specialist-onboarding"]'))
+    `, 'J8 blank specialist onboarding & specialist surface mounted', 15_000)
+    await page.submitComposerPrompt('[data-composer-input][contenteditable="true"]', '请帮我查证一下行业云基础设施成本走势。')
+    await page.waitFor(`
+      const bodyText = document.body?.innerText ?? ''
+      return bodyText.includes('情报调研专席已收到你的 1 对 1 专项委托') &&
+        !document.querySelector('[data-testid="dsha-specialist-onboarding"]')
+    `, 'J8 specialist Turn 1 settled and Hero unmounted', 20_000)
+    const surfaceAfterHeroUnmount = await page.evaluate(`document.documentElement.dataset.dshaSurface || ''`, false)
+    if (surfaceAfterHeroUnmount !== 'specialist') {
+      throw new Error(`J8 BUG-387 regression: expected dshaSurface="specialist" after Hero unmount, got "${String(surfaceAfterHeroUnmount)}"`)
+    }
+    journeyResults.push({ id: 'J8', title: 'Shortcuts (A/N/K), archive/reopen sync & specialist surface persistence (BUG-211..387)', ok: true, detail: 'reopen->Alt+Meta+A->Alt+Meta+N->Alt+Meta+K->specialist' })
+  }
+
   // Let Host flush persistence queues cleanly
   await delay(600)
 
@@ -353,8 +535,10 @@ try {
     expectedProposalId: PROPOSAL_ID,
     expectedRoutineId: ROUTINE_ID,
     expectedDeliverableDirName: DELIV_DIR_NAME,
-    expectedExactAssistantCalls: 4, // primary (2) + matter (1) + finance routine (1)
-    expectedMinSessions: 3, // primary chief + matter + finance routine
+    expectedExactAssistantCalls: 7, // primary (2) + matter (3: timed UQ + handoff + post-decision) + finance routine (1) + intel 1v1 (1)
+    expectedMinSessions: 4, // primary chief + matter + finance routine + intel specialist
+    requireTurnIntentGuidanceOnStep1: true,
+    requireAnswerToPendingQuestion: true,
   })
 
   const problems = [...diskAudit.problems]
@@ -378,7 +562,7 @@ try {
     if (problems.length > 0) {
       for (const p of problems) console.error(`  FAIL ${p}`)
     } else {
-      console.log('frozen-cdp-journeys: ALL 5 JOURNEYS GREEN (UI + disk + session ledger)')
+      console.log('frozen-cdp-journeys: ALL 8 JOURNEYS GREEN (UI + disk + session ledger)')
     }
   }
 

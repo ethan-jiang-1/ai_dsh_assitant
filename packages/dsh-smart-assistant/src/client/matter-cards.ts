@@ -97,17 +97,19 @@ function renderMatterCard(ctx: ClientContext, store: CabinetClientStore, phase: 
       : view !== undefined ? { cls: view.cls, txt: view.label } : matterStatusInfo(status, lang)
   const readerSid = ctx.sidebarRight?.mounted?.getSnapshot() ?? targetSid
   const runPending = (work: Promise<unknown>): void => { if (busy) return; setBusy(true); void work.catch((e: unknown) => { showCabinetToast(fmtErr(e, lang), { tone: 'warning' }) }).finally(() => setBusy(false)) }
-  const remote = readOptionalService<ClientContext['remote']>(ctx, 'remote')
+  const remoteUq = readOptionalService<NonNullable<ClientContext['remote']>['userQuestions']>(ctx, 'remote.userQuestions') ?? (() => {
+    try { return readOptionalService<ClientContext['remote']>(ctx, 'remote')?.userQuestions } catch { return undefined }
+  })()
   const pickSelected = (q: NativeQuestionItem, callId: string): readonly string[] => {
     const k = `${callId}:${q.id}`, rec = q.options?.filter(o => splitRecLabel(o.label).recommended).map(o => o.label) ?? []
     return uqPicks[k] ?? (rec.length > 0 ? rec : (q.multiSelect !== true && q.options?.[0] ? [q.options[0].label] : []))
   }
-  const canInlineAnswer = firstNativeQ !== undefined && firstNativeQ.state === 'continued' && targetSid !== undefined && typeof remote?.userQuestions?.answer === 'function'
+  const canInlineAnswer = firstNativeQ !== undefined && firstNativeQ.state === 'continued' && targetSid !== undefined && typeof remoteUq?.answer === 'function'
   const canConfirmUq = canInlineAnswer && firstNativeQ.questions.every(q => pickSelected(q, firstNativeQ.callId).length > 0 || (uqCustom[`${firstNativeQ.callId}:${q.id}`] ?? '').trim() !== '')
   const submitNativeQuestions = (pending: NativePendingQuestion): void => {
-    if (!canConfirmUq || targetSid === undefined || typeof remote?.userQuestions?.answer !== 'function') { if (targetSid !== undefined) ctx.uiWorkspace?.openSession(targetSid); return }
+    if (!canConfirmUq || targetSid === undefined || typeof remoteUq?.answer !== 'function') { if (targetSid !== undefined) ctx.uiWorkspace?.openSession(targetSid); return }
     const answers = pending.questions.map(q => { const custom = (uqCustom[`${pending.callId}:${q.id}`] ?? '').trim(); return { id: q.id, selected: [...pickSelected(q, pending.callId)], ...(custom !== '' ? { custom } : {}) } })
-    runPending(remote.userQuestions.answer(targetSid, pending.callId, { answers }).then(res => { if (res?.ok === false) throw new Error(res.error?.message ?? tr('提交失败', 'Submit failed', lang)); if (res?.value === false) ctx.uiWorkspace?.openSession(targetSid); else { setUqSubmitted(prev => [...prev, pending.callId]); showCabinetToast(tr('已发送你的决定，幕僚正在继续跟进。', 'Decision sent; assistant is continuing.', lang), { tone: 'success' }); return store.refresh(true) } }))
+    runPending(remoteUq.answer(targetSid, pending.callId, { answers }).then(res => { if (res?.ok === false) throw new Error(res.error?.message ?? tr('提交失败', 'Submit failed', lang)); if (res?.value === false) ctx.uiWorkspace?.openSession(targetSid); else { setUqSubmitted(prev => [...prev, pending.callId]); showCabinetToast(tr('已发送你的决定，幕僚正在继续跟进。', 'Decision sent; assistant is continuing.', lang), { tone: 'success' }); return store.refresh(true) } }))
   }
   const deliverableCards = matter !== undefined && targetSid !== undefined ? matter.deliverableDirs.slice(0, 3).map(dir => { const item = deliverableOrFallback(state, dir); return renderDeliverableCard(item, { testId: `${keyPrefix}-deliv-${dir}`, lang, disabled: readerSid === undefined, onOpen: () => { if (readerSid !== undefined) openDeliverableInReader(ctx, readerSid, { dir, title: item.title }) } }) }) : []
 

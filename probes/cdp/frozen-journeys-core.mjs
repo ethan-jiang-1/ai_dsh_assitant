@@ -289,15 +289,22 @@ export function prepareIsolatedProbeHome({ repoRoot, probeHome, routines, memory
 }
 
 /**
- * Recursively scan uncompressed JSONL session files and tally persisted `assistant/message` counts.
+ * Recursively scan uncompressed JSONL session files and tally persisted `assistant/message` counts,
+ * Step-1 `[Turn Intent Guidance]` injections (`BUG-392`), and late `answer_to_pending_question` replies (`BUG-393`).
  * @param {string} sessionsRoot
- * @returns {{ totalFiles: number, totalAssistantCalls: number, sessions: Array<{ file: string, sessionId: string, assistantCalls: number }> }}
+ * @returns {{
+ *   totalFiles: number,
+ *   totalAssistantCalls: number,
+ *   step1TurnIntentSessions: string[],
+ *   pendingQuestionReplySessions: string[],
+ *   sessions: Array<{ file: string, sessionId: string, assistantCalls: number, hasStep1TurnIntent: boolean, hasPendingQuestionReply: boolean }>
+ * }}
  */
 export function countPersistedReplayTurns(sessionsRoot) {
-  /** @type {Array<{ file: string, sessionId: string, assistantCalls: number }>} */
+  /** @type {Array<{ file: string, sessionId: string, assistantCalls: number, hasStep1TurnIntent: boolean, hasPendingQuestionReply: boolean }>} */
   const sessions = []
   if (!existsSync(sessionsRoot)) {
-    return { totalFiles: 0, totalAssistantCalls: 0, sessions }
+    return { totalFiles: 0, totalAssistantCalls: 0, step1TurnIntentSessions: [], pendingQuestionReplySessions: [], sessions }
   }
   const stack = [sessionsRoot]
   while (stack.length > 0) {
@@ -312,11 +319,22 @@ export function countPersistedReplayTurns(sessionsRoot) {
         const lines = readFileSync(full, 'utf8').split(/\r?\n/u).filter(Boolean)
         let sessionId = entry
         let assistantCalls = 0
+        let hasStep1TurnIntent = false
+        let hasPendingQuestionReply = false
         for (const [idx, line] of lines.entries()) {
           try {
             const parsed = JSON.parse(line)
             if (idx === 0 && parsed?.type === 'session' && typeof parsed.id === 'string') {
               sessionId = parsed.id
+            }
+            if (parsed?.type === 'user/message') {
+              const rawMsg = JSON.stringify(parsed.data ?? '')
+              if (assistantCalls === 0 && rawMsg.includes('[Turn Intent Guidance]')) {
+                hasStep1TurnIntent = true
+              }
+              if (parsed.data?.source?.kind === 'user-question-reply' || rawMsg.includes('answer_to_pending_question')) {
+                hasPendingQuestionReply = true
+              }
             }
             if (parsed?.type === 'assistant/message') {
               assistantCalls += 1
@@ -325,17 +343,31 @@ export function countPersistedReplayTurns(sessionsRoot) {
             // Skip malformed line; reported naturally via missing count
           }
         }
-        sessions.push({ file: full, sessionId, assistantCalls })
+        sessions.push({ file: full, sessionId, assistantCalls, hasStep1TurnIntent, hasPendingQuestionReply })
       }
     }
   }
   const totalAssistantCalls = sessions.reduce((acc, item) => acc + item.assistantCalls, 0)
-  return { totalFiles: sessions.length, totalAssistantCalls, sessions }
+  const step1TurnIntentSessions = sessions.filter(s => s.hasStep1TurnIntent).map(s => s.sessionId)
+  const pendingQuestionReplySessions = sessions.filter(s => s.hasPendingQuestionReply).map(s => s.sessionId)
+  return { totalFiles: sessions.length, totalAssistantCalls, step1TurnIntentSessions, pendingQuestionReplySessions, sessions }
 }
 
 /**
  * Verify backend disk files and persisted session JSONL replay consumption after CDP journeys finish.
- * @param {{ probeHome: string, expectedMatterTitle: string, expectedMatterStatus: string, expectedMemoryBullet: string, expectedProposalId: string, expectedRoutineId: string, expectedDeliverableDirName: string, expectedExactAssistantCalls: number, expectedMinSessions: number }} input
+ * @param {{
+ *   probeHome: string,
+ *   expectedMatterTitle: string,
+ *   expectedMatterStatus: string,
+ *   expectedMemoryBullet: string,
+ *   expectedProposalId: string,
+ *   expectedRoutineId: string,
+ *   expectedDeliverableDirName: string,
+ *   expectedExactAssistantCalls: number,
+ *   expectedMinSessions: number,
+ *   requireTurnIntentGuidanceOnStep1?: boolean,
+ *   requireAnswerToPendingQuestion?: boolean,
+ * }} input
  * @returns {{ ok: boolean, problems: string[], summary: Record<string, unknown> }}
  */
 export function verifyFrozenJourneyDiskAndLogs({
@@ -348,6 +380,8 @@ export function verifyFrozenJourneyDiskAndLogs({
   expectedDeliverableDirName,
   expectedExactAssistantCalls,
   expectedMinSessions,
+  requireTurnIntentGuidanceOnStep1 = false,
+  requireAnswerToPendingQuestion = false,
 }) {
   /** @type {string[]} */
   const problems = []
@@ -435,6 +469,12 @@ export function verifyFrozenJourneyDiskAndLogs({
   if (ledger.totalAssistantCalls !== expectedExactAssistantCalls) {
     problems.push(`persisted assistant/message calls=${ledger.totalAssistantCalls}, expected exact replay budget ${expectedExactAssistantCalls}`)
   }
+  if (requireTurnIntentGuidanceOnStep1 && ledger.step1TurnIntentSessions.length === 0) {
+    problems.push('persisted session logs missing Step-1 [Turn Intent Guidance] user/message before first assistant/message (BUG-392)')
+  }
+  if (requireAnswerToPendingQuestion && ledger.pendingQuestionReplySessions.length === 0) {
+    problems.push('persisted session logs missing answer_to_pending_question reply after timed ask_user_question submit (BUG-393)')
+  }
 
   return {
     ok: problems.length === 0,
@@ -446,6 +486,8 @@ export function verifyFrozenJourneyDiskAndLogs({
       sessionFiles: ledger.totalFiles,
       activeSessions: activeSessions.length,
       totalAssistantCalls: ledger.totalAssistantCalls,
+      step1TurnIntentSessions: ledger.step1TurnIntentSessions.length,
+      pendingQuestionReplySessions: ledger.pendingQuestionReplySessions.length,
     },
   }
 }
@@ -463,6 +505,7 @@ export function delay(ms) {
  *   waitFor: (predicateJs: string, label: string, timeoutMs?: number) => Promise<unknown>,
  *   click: (selector: string, label?: string) => Promise<void>,
  *   submitComposerPrompt: (selector: string, text: string) => Promise<void>,
+ *   pressShortcut: (spec: { code: string, key: string, primary?: boolean, alt?: boolean, shift?: boolean }) => Promise<void>,
  *   consoleProblems: string[],
  *   exceptions: string[],
  *   close: () => Promise<void>,
@@ -707,6 +750,33 @@ export async function launchFrozenCdpPage({
     throw new Error(`composer submit never took for ${selector} (last state ${lastDiagnostic})`)
   }
 
+  /**
+   * Dispatch a real CDP keyboard shortcut using the active platform's primary modifier
+   * (`Meta` on macOS, `Ctrl` on Linux/Windows) plus optional `Alt` / `Shift`.
+   * @param {{ code: string, key: string, primary?: boolean, alt?: boolean, shift?: boolean }} spec
+   */
+  const pressShortcut = async ({ code, key, primary = true, alt = false, shift = false }) => {
+    const isMac = Boolean(await evaluate(`/mac/i.test(navigator.platform || navigator.userAgent || '')`, false))
+    const modifiers = (alt ? 1 : 0) | (primary && !isMac ? 2 : 0) | (primary && isMac ? 4 : 0) | (shift ? 8 : 0)
+    const vk = key === 'Escape' ? 27 : (key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0)
+    await send('Input.dispatchKeyEvent', {
+      type: 'rawKeyDown',
+      code,
+      key,
+      modifiers,
+      windowsVirtualKeyCode: vk,
+      nativeVirtualKeyCode: vk,
+    })
+    await send('Input.dispatchKeyEvent', {
+      type: 'keyUp',
+      code,
+      key,
+      modifiers,
+      windowsVirtualKeyCode: vk,
+      nativeVirtualKeyCode: vk,
+    })
+  }
+
   try {
     const browserWs = await new Promise((resolve, reject) => {
       let buf = ''
@@ -766,6 +836,7 @@ export async function launchFrozenCdpPage({
       waitFor,
       click,
       submitComposerPrompt,
+      pressShortcut,
       consoleProblems,
       exceptions,
       close,

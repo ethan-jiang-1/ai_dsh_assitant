@@ -206,6 +206,12 @@ export function createMatterHeaderBack(ctx: ClientContext, store: CabinetClientS
   }
 }
 
+function syncSurfaceDataset(state: ReturnType<CabinetClientStore['getSnapshot']>, activeSid: string | undefined): void {
+  if (typeof document === 'undefined') return
+  const primary = findPrimarySeat(state), seat = activeSid ? findSeatBySession(state, activeSid) : undefined, matter = findMatterBySession(state, activeSid)
+  document.documentElement.dataset.dshaSurface = matter !== undefined ? 'matter' : seat !== undefined && seat.id !== primary?.id ? 'specialist' : 'lobby'
+}
+
 export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> | null {
   return function CabinetHeaderUtility({ sessionId }) {
     const lang = useProductLang(), { useEffect, useState } = reactSurface(), [archiving, setArchiving] = useState(false)
@@ -213,11 +219,7 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
     useEffect(() => { store.probeUnknownSession(activeSid) }, [activeSid, state.ready])
     const seat = activeSid ? findSeatBySession(state, activeSid) : undefined, primary = findPrimarySeat(state)
     const matter = findMatterBySession(state, activeSid), isTopic = isPrimaryTopicSession(state, activeSid)
-    useEffect(() => {
-      if (typeof document === 'undefined') return undefined
-      document.documentElement.dataset.dshaSurface = matter !== undefined ? 'matter' : seat !== undefined && seat.id !== primary?.id ? 'specialist' : 'lobby'
-      return () => { delete document.documentElement.dataset.dshaSurface }
-    }, [matter !== undefined, seat?.id, primary?.id])
+    useEffect(() => { syncSurfaceDataset(state, activeSid) }, [matter !== undefined, seat?.id, primary?.id, activeSid])
 
     const specialists = state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary?.id)
     const pendingConflicts = state.conflicts.filter(c => c.status === 'pending').length
@@ -255,6 +257,12 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
 
 export function registerSidebarSlots(ctx: ClientContext, store: CabinetClientStore): void {
   const openSession = (sid: string): void => { ctx.uiWorkspace?.openSession(sid) }
+  ctx.effect(() => {
+    const sync = (): void => { syncSurfaceDataset(store.getSnapshot(), ctx.sidebarRight?.mounted?.getSnapshot()) }
+    sync()
+    const u1 = store.subscribe(sync), u2 = ctx.sidebarRight?.mounted?.subscribe?.(sync)
+    return () => { u1(); u2?.(); if (typeof document !== 'undefined') delete document.documentElement.dataset.dshaSurface }
+  }, 'cabinet-client: surface dataset owner')
   const defs: ReadonlyArray<readonly [name: string, id: string, order: number, comp: unknown]> = [
     ['sidebar.session.row.leading', 'dsh-smart-assistant.seat-leading', 10, createSeatLeading(store)],
     ['sidebar.session.row.hover', 'dsh-smart-assistant.seat-hover', 10, createSeatHover(store)],

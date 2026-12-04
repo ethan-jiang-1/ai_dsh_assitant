@@ -83,12 +83,14 @@ describe('frozen CDP journeys core', () => {
     write('cabinet/desk/deliverables/q4-audit/verify.json', { summary: 'ok' })
     write('sessions/bucket-1/s1.jsonl', [
       JSON.stringify({ type: 'session', version: 4, id: 's1' }),
+      JSON.stringify({ type: 'user/message', data: { content: [{ type: 'text', text: '[Turn Intent Guidance]\n- deep' }] } }),
       JSON.stringify({ type: 'assistant/message' }),
       JSON.stringify({ type: 'assistant/message' }),
     ].join('\n'))
     write('sessions/bucket-1/s2.jsonl', [
       JSON.stringify({ type: 'session', version: 4, id: 's2' }),
       JSON.stringify({ type: 'assistant/message' }),
+      JSON.stringify({ type: 'user/message', data: { source: { kind: 'user-question-reply' }, content: [{ type: 'text', text: '{"kind":"answer_to_pending_question"}' }] } }),
     ].join('\n'))
 
     const green = verifyFrozenJourneyDiskAndLogs({
@@ -101,13 +103,25 @@ describe('frozen CDP journeys core', () => {
       expectedDeliverableDirName: 'q4-audit',
       expectedExactAssistantCalls: 3,
       expectedMinSessions: 2,
+      requireTurnIntentGuidanceOnStep1: true,
+      requireAnswerToPendingQuestion: true,
     })
     expect(green.ok).toBe(true)
     expect(green.problems).toEqual([])
     expect(existsSync(join(home, 'cabinet', 'USER.md'))).toBe(true)
 
-    // Negative control: unarchived matter + replay call underrun fails loudly
+    // Negative control: unarchived matter + replay call underrun + missing Step-1 turn-intent / pending-question reply fail loudly
     write('cabinet/shared/matters.json', [{ matterId: 'm1', title: 'Q4预算复盘', status: 'active', sessionId: 's-m1' }])
+    write('sessions/bucket-1/s1.jsonl', [
+      JSON.stringify({ type: 'session', version: 4, id: 's1' }),
+      JSON.stringify({ type: 'assistant/message' }),
+      JSON.stringify({ type: 'user/message', data: { content: [{ type: 'text', text: '[Turn Intent Guidance] too late (Step 2)' }] } }),
+      JSON.stringify({ type: 'assistant/message' }),
+    ].join('\n'))
+    write('sessions/bucket-1/s2.jsonl', [
+      JSON.stringify({ type: 'session', version: 4, id: 's2' }),
+      JSON.stringify({ type: 'assistant/message' }),
+    ].join('\n'))
     const red = verifyFrozenJourneyDiskAndLogs({
       probeHome: home,
       expectedMatterTitle: 'Q4预算复盘',
@@ -118,10 +132,14 @@ describe('frozen CDP journeys core', () => {
       expectedDeliverableDirName: 'q4-audit',
       expectedExactAssistantCalls: 4,
       expectedMinSessions: 2,
+      requireTurnIntentGuidanceOnStep1: true,
+      requireAnswerToPendingQuestion: true,
     })
     expect(red.ok).toBe(false)
     expect(red.problems.some(p => p.includes('expected archived'))).toBe(true)
     expect(red.problems.some(p => p.includes('expected exact replay budget 4'))).toBe(true)
+    expect(red.problems.some(p => p.includes('[Turn Intent Guidance]'))).toBe(true)
+    expect(red.problems.some(p => p.includes('answer_to_pending_question'))).toBe(true)
   })
 
   it('BUG-267: stopStaleProbeServices ignores empty/zero/negative PID files without killing process group', async () => {

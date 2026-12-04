@@ -27,8 +27,16 @@ const optSvc = new WeakMap<object, Map<string, unknown>>(), optSub = new WeakMap
 export function provideOptionalService(ctx: { readonly root: object }, name: string, svc: unknown): void {
   const map = optSvc.get(ctx.root) ?? new Map<string, unknown>(); optSvc.set(ctx.root, map); map.set(name, svc); optSub.get(ctx.root)?.forEach(fn => fn())
 }
-export const readOptionalService = <T>(ctx: { readonly root?: object; readonly get?: (n: string) => unknown }, name: string): T | undefined =>
-  (ctx.get?.(name) ?? (ctx as Readonly<Record<string, unknown>>)[name] ?? (ctx.root !== undefined ? optSvc.get(ctx.root)?.get(name) : undefined)) as T | undefined
+export function readOptionalService<T>(ctx: { readonly root?: object; readonly get?: (n: string) => unknown }, name: string): T | undefined {
+  const cached = ctx.root !== undefined ? optSvc.get(ctx.root)?.get(name) : undefined
+  if (cached !== undefined) return cached as T
+  try {
+    const viaGet = ctx.get?.(name)
+    if (viaGet !== undefined) return viaGet as T
+  } catch { /* uninjected Cordis service */ }
+  if (name.includes('.')) return undefined
+  try { return (ctx as Readonly<Record<string, unknown>>)[name] as T | undefined } catch { return undefined }
+}
 export function subscribeOptionalServices(ctx: { readonly root?: object }, fn: () => void): () => void {
   if (ctx.root === undefined) return () => {}
   const set = optSub.get(ctx.root) ?? new Set<() => void>(); optSub.set(ctx.root, set); set.add(fn); return () => { set.delete(fn) }

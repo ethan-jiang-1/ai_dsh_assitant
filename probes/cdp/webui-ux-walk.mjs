@@ -49,6 +49,11 @@ import {
   evaluateReaderFidelity,
   prepareDirtyWalkHome,
 } from './ux-walk-dirty-seed.mjs'
+import {
+  evaluateViewportGeometry,
+  PAGE_GEOMETRY_COLLECTOR_JS,
+  parseViewportMatrix,
+} from './geometry-invariants.mjs'
 import { mkTmpDir } from '../../tools/dev/tmp.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -59,7 +64,7 @@ const dirtySeed = argv.includes('--dirty-seed')
 const keepTmp = argv.includes('--keep-tmp')
 const printJson = argv.includes('--json')
 const flag = name => { const i = argv.indexOf(`--${name}`); return i === -1 ? undefined : argv[i + 1] }
-const valueFlags = new Set(['--out', '--size', '--settle'])
+const valueFlags = new Set(['--out', '--size', '--settle', '--viewports'])
 let positionalUrl = undefined
 for (let i = 0; i < argv.length; i += 1) {
   const token = argv[i]
@@ -70,13 +75,15 @@ for (let i = 0; i < argv.length; i += 1) {
 }
 
 if ((!dirtySeed && positionalUrl === undefined) || argv.includes('--help') || argv.includes('-h')) {
-  console.error("usage: node probes/cdp/webui-ux-walk.mjs '<url>' [--out <dir>] [--size <WxH>] [--settle <ms>] [--json]")
-  console.error('   or: node probes/cdp/webui-ux-walk.mjs --dirty-seed [--out <dir>] [--size <WxH>] [--settle <ms>] [--json] [--keep-tmp]')
+  console.error("usage: node probes/cdp/webui-ux-walk.mjs '<url>' [--out <dir>] [--size <WxH>] [--viewports <W1xH1,W2xH2>] [--settle <ms>] [--json]")
+  console.error('   or: node probes/cdp/webui-ux-walk.mjs --dirty-seed [--out <dir>] [--size <WxH>] [--viewports <W1xH1,...>] [--settle <ms>] [--json] [--keep-tmp]')
   process.exit(2)
 }
 
 const outDir = flag('out') ?? mkTmpDir(dirtySeed ? 'cdp/ux-walk-dirty-out' : 'cdp/ux-walk', 'run-')
 const size = flag('size') ?? '1600x1000'
+const viewportsFlag = flag('viewports')
+const geometryViewports = dirtySeed || viewportsFlag !== undefined ? parseViewportMatrix(viewportsFlag) : []
 const settleMs = Number(flag('settle') ?? '1200')
 mkdirSync(outDir, { recursive: true })
 
@@ -758,6 +765,63 @@ try {
     record(reader, { name: 'seeded-deliverable-opened-in-reader', ok: false, openedReader })
   }
   closeStep(reader)
+
+  if (geometryViewports.length > 0) {
+    // Multi-viewport deterministic geometric invariants (BUG-210/213/221/230) in one browser session.
+    // Keep the right-sidebar reader open across 1440x900 / 1280x800 / 1024x768, and collapse the
+    // left sidebar into the narrow rail on short viewports (height <= 600, e.g. 1024x560).
+    for (const vp of geometryViewports) {
+      const wantNarrowRail = vp.height <= 600
+      const geoStep = await newStep(`视口几何 · ${vp.label}${wantNarrowRail ? ' (窄轨)' : ''}`)
+      await browser.setViewport(vp.width, vp.height)
+      await sleep(350)
+
+      if (wantNarrowRail) {
+        const isCollapsed = await browser.evaluate(`Boolean(document.querySelector('[data-testid="dsha-action-board-rail"]'))`)
+        if (isCollapsed !== true) {
+          await browser.evaluate(`(() => {
+            const btn = document.querySelector('button[aria-label="收起侧边栏"], button[aria-label="Collapse sidebar"]')
+            if (btn instanceof HTMLElement) { btn.click(); return true }
+            return false
+          })()`)
+          for (let i = 0; i < 15; i += 1) {
+            const railReady = await browser.evaluate(`Boolean(document.querySelector('[data-testid="dsha-action-board-rail"]'))`)
+            if (railReady === true) break
+            await sleep(100)
+          }
+          await sleep(250)
+        }
+      } else {
+        const isCollapsed = await browser.evaluate(`Boolean(document.querySelector('[data-testid="dsha-action-board-rail"]'))`)
+        if (isCollapsed === true) {
+          await browser.evaluate(`(() => {
+            const btn = document.querySelector('button[aria-label="打开侧边栏"], button[aria-label="Open sidebar"]')
+            if (btn instanceof HTMLElement) { btn.click(); return true }
+            return false
+          })()`)
+          await sleep(400)
+        }
+      }
+
+      const rawSnapshot = await browser.evaluate(PAGE_GEOMETRY_COLLECTOR_JS)
+      const evaluated = evaluateViewportGeometry(rawSnapshot, { requireNarrowRail: wantNarrowRail })
+      record(geoStep, {
+        name: `geometry-invariants-${vp.label}`,
+        ok: evaluated.ok,
+        viewport: evaluated.viewport,
+        violations: evaluated.violations,
+        counts: {
+          titles: evaluated.checks.headerTitle.checked,
+          controls: evaluated.checks.headerOverlap.checked,
+          badges: evaluated.checks.badgeOcclusion.checked,
+          railItems: evaluated.checks.narrowRail.checked,
+          railActive: evaluated.checks.narrowRail.active,
+        },
+      })
+      await shot(geoStep, `viewport-${vp.label}`)
+      closeStep(geoStep)
+    }
+  }
 } catch (error) {
   fatal = error instanceof Error ? String(error.stack ?? error.message) : String(error)
 } finally {

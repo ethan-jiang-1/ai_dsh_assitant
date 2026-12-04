@@ -26,8 +26,11 @@ function applyCabinetClient(ctx: ClientContext, store: CabinetClientStore = new 
   installThemeVars(ctx)
   registerToastOverlay(ctx)
   if (ctx.locale !== undefined) ctx.effect(() => bindLocaleSource(ctx.locale), 'cabinet-client: locale')
-  if (typeof ctx.inject === 'function') for (const name of ['sessions', 'remote'] as const) {
-    ctx.inject([name], scope => { const svc = scope.get?.(name) ?? (scope as unknown as Readonly<Record<string, unknown>>)[name]; if (svc !== undefined) provideOptionalService(ctx, name, svc) })
+  if (typeof ctx.inject === 'function') for (const name of ['sessions', 'remote', 'remote.userQuestions'] as const) {
+    ctx.inject([name], scope => {
+      const svc = scope.get?.(name) ?? (name === 'remote.userQuestions' ? scope.remote?.userQuestions : (scope as unknown as Readonly<Record<string, unknown>>)[name])
+      if (svc !== undefined) provideOptionalService(ctx, name, svc)
+    })
   }
   registerBrandAndHome(ctx, store)
   registerActionBoard(ctx, store)
