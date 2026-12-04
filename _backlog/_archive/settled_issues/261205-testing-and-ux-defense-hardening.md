@@ -1,13 +1,13 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-05
 ---
 
 # 收口：终结「补丁跑步机」——宿主拆解、结构防呆、客户端脱敏与真接缝验证体系建设
 
-> 立卡：2026-12-05 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：否
+> 立卡：2026-12-05 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：[2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md](../../../notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md) ｜ 审查：agent — 验收标准 1–6 与全量地板实测全绿，阶段收口 Agent Note 体检清零 ｜ 可关闭：是
 
-> 来源：基于 2026-12-01 至 2026-12-05 连续漏出的 255 项缺陷（`BUG-118`–`BUG-394`）完成的一阶取证与二阶 Owner 深度复盘（[研究题名页](../research/261205-bug-escape-postmortem-and-defense-architecture/README.md) · [一阶取证](../research/261205-bug-escape-postmortem-and-defense-architecture/261205-git-and-bug-escape-forensics.md) · [一阶反思](../research/261205-bug-escape-postmortem-and-defense-architecture/261205-defense-reflection-and-roadmap.md) · [Owner 二阶复盘](../research/261205-bug-escape-postmortem-and-defense-architecture/261205-owner-second-order-diagnosis.md)），经维护者确认升级为正式落地实施卡，供后续 `/goal` 静默自主执行并全量收口。计划收口沉淀持久决策 note 至 `` `notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md` ``（挂回 `docs/architecture.md` 与 `docs/testing.md` 活拥有者文档）。
+> 来源：基于 2026-12-01 至 2026-12-05 连续漏出的 255 项缺陷（`BUG-118`–`BUG-394`）完成的一阶取证与二阶 Owner 深度复盘（[研究题名页](../research/261205-bug-escape-postmortem-and-defense-architecture/README.md) · [一阶取证](../research/261205-bug-escape-postmortem-and-defense-architecture/261205-git-and-bug-escape-forensics.md) · [一阶反思](../research/261205-bug-escape-postmortem-and-defense-architecture/261205-defense-reflection-and-roadmap.md) · [Owner 二阶复盘](../research/261205-bug-escape-postmortem-and-defense-architecture/261205-owner-second-order-diagnosis.md)），经维护者确认升级为正式落地实施卡并静默自主全量收口；持久架构与验证决策已沉淀至 [薄宿主单责协调、结构防呆与真接缝验证转向](../../../notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md)（已挂回 `docs/architecture.md` 与 `docs/testing.md` 活拥有者文档）。
 
 ---
 
@@ -37,7 +37,7 @@ opened: 2026-12-05
     5. **薄 `CabinetRosterService` 门面与事件路由**（保留 Cordis `Service`、顶层事件分发与协调器组合）。
   - 当前 `src/host/` 中 8 个文件直接 `import ... from 'node:fs'`：`brain-hooks.ts`、`cabinet-routes.ts`、`ifc-hooks.ts`、`inbox-watcher.ts`、`observability.ts`、`roster-bridge.ts`、`service.ts`、`verify-tool.ts`。
   - 当前 `src/client/chrome/theme.ts` 为 51 行 / 44,180 字节（6 行巨型压缩 CSS，20 处 `!important`）；`tsdown.config.ts` 以 `format: 'iife'` 打包浏览器 classic-script。
-- **历史 ADR 与否决边界核对**（已查 [`docs/architecture.md`](../../docs/architecture.md)、[`docs/policy.md`](../../docs/policy.md)、[`docs/testing.md`](../../docs/testing.md)、[`docs/contracts/product.md`](../../docs/contracts/product.md)、[`notes/implemented/testing/2026-11-30-dsh-test-ladder-adoption.md`](../../notes/implemented/testing/2026-11-30-dsh-test-ladder-adoption.md)、[`notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md`](../../notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md)、[`notes/rejected/feature/2026-12-03-parallel-ui-shells-and-dual-chat-drawer.md`](../../notes/rejected/feature/2026-12-03-parallel-ui-shells-and-dual-chat-drawer.md) 与 [`_backlog/triggers.md`](../triggers.md)）：
+- **历史 ADR 与否决边界核对**（已查 [`docs/architecture.md`](../../../docs/architecture.md)、[`docs/policy.md`](../../../docs/policy.md)、[`docs/testing.md`](../../../docs/testing.md)、[`docs/contracts/product.md`](../../../docs/contracts/product.md)、[`notes/implemented/testing/2026-11-30-dsh-test-ladder-adoption.md`](../../../notes/implemented/testing/2026-11-30-dsh-test-ladder-adoption.md)、[`notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md`](../../../notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md)、[`notes/rejected/feature/2026-12-03-parallel-ui-shells-and-dual-chat-drawer.md`](../../../notes/rejected/feature/2026-12-03-parallel-ui-shells-and-dual-chat-drawer.md) 与 [`_backlog/triggers.md`](../../triggers.md)）：
   - **绝对红线（不可违背）**：
     1. **严禁触碰 `vendor/dsh/`**（Gate 5 最高宪章）；
     2. **不引入外部重型 Eval 框架、行覆盖率硬 KPI、CI `retry`、在线 Browser Agent 或未校准 VLM 进 PR 阻断门**；
@@ -149,10 +149,10 @@ opened: 2026-12-05
 
 - **目标**：把这轮二阶反思固化为极简、可执行的工程契约（不增文档类元门禁），并完成全量验证地板与归档收口。
 - **改动面**：
-  - 更新 [`docs/architecture.md`](../../docs/architecture.md)：同步 `src/host/` 拆分后的协调器分层（`CabinetRosterService` 门面 + 4 个单责协调器 + `host-fs-gateway`）与状态单一主权表，并直链新落地的架构决策 note；
-  - 更新 [`docs/testing.md`](../../docs/testing.md)：记录「客户端与跨层反循环自证纪律」「V5 J1–J8 冻结旅程与 4 视口几何不变量」「Feature-Exit 独立证伪节奏（小切片交付 + 独立视角 15 分钟证伪 + 当场冻结进 `cdp:journeys`）」，并直链新决策 note；
-  - 更新 [`docs/policy.md`](../../docs/policy.md)：同步 Gate 2（主机单一 FS/记忆写守卫 + 客户端反假注入）与 Gate 7b（逻辑 TS 预算 + 可读 CSS 卫生守卫）口径，并明确「冻结纯文档/账本元门禁扩张」原则；
-  - 更新 [`.agents/skills/client-ui-contribution/SKILL.md`](../../.agents/skills/client-ui-contribution/SKILL.md)：增补「UI 减法与槽位覆盖平权三问（快捷键归属 / 数据源覆盖 / 双向事件闭环）」与「宿主 `!important` 高息债原则」；
+  - 更新 [`docs/architecture.md`](../../../docs/architecture.md)：同步 `src/host/` 拆分后的协调器分层（`CabinetRosterService` 门面 + 4 个单责协调器 + `host-fs-gateway`）与状态单一主权表，并直链新落地的架构决策 note；
+  - 更新 [`docs/testing.md`](../../../docs/testing.md)：记录「客户端与跨层反循环自证纪律」「V5 J1–J8 冻结旅程与 4 视口几何不变量」「Feature-Exit 独立证伪节奏（小切片交付 + 独立视角 15 分钟证伪 + 当场冻结进 `cdp:journeys`）」，并直链新决策 note；
+  - 更新 [`docs/policy.md`](../../../docs/policy.md)：同步 Gate 2（主机单一 FS/记忆写守卫 + 客户端反假注入）与 Gate 7b（逻辑 TS 预算 + 可读 CSS 卫生守卫）口径，并明确「冻结纯文档/账本元门禁扩张」原则；
+  - 更新 [`.agents/skills/client-ui-contribution/SKILL.md`](../../../.agents/skills/client-ui-contribution/SKILL.md)：增补「UI 减法与槽位覆盖平权三问（快捷键归属 / 数据源覆盖 / 双向事件闭环）」与「宿主 `!important` 高息债原则」；
   - 新建 1 篇高信号决策 note `` `notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md` ``（精炼记录本次二阶诊断的持久权衡与转向，避免复述流水账），并确保被 `docs/architecture.md` / `docs/testing.md` 双向合法入链（Gate 16 绿）；
   - 执行全量验收地板与阶段收口 Agent Note 体检，将本卡翻为 `已结`、`可关闭：是` 并连同研究目录 `_backlog/research/261205-bug-escape-postmortem-and-defense-architecture/` 一并迁入 `_archive/`。
 - **验证（全量收口地板）**：
@@ -185,7 +185,7 @@ opened: 2026-12-05
 | Slice 3 · 展开 `theme.ts` CSS + 重校准 Gate 7b | `theme-styles.ts` 可读样式 + Gate 7b 逻辑行/CSS 卫生拆分 + `dshaSurface` 单一所有权 | 已完成 | `theme-styles.ts` 展开为 2,475 行可读 CSS（最长行 138 字符，`!important` 锁死 <=20）；`pnpm typecheck && pnpm build` + 5 client specs 62/62 + `v2-gates` 26/26（含压缩 CSS / `!important` / 双写 `dshaSurface` 负测）+ `pnpm verify` 17/17 零预警 |
 | Slice 4 · 真组合契约与 Skill/表单真 Schema 对账 | `cordis.patch.yml`→`client/index.ts` 契约 + 客户端测试保真化 + `skill-and-form-schema-parity.spec.ts` | 已完成 | `pnpm typecheck` + 4 spec 文件 25/25（`cabinet-composition` 7/7 含 `readOptionalService` 注入对账、`skill-and-form-schema-parity` 3/3、`slot-runtime-integration` 3/3 真 `TestSessions`/`TestRemote`、`action-board-and-native-ux` 12/12）+ `v2-gates` 26/26 + `pnpm verify:fast` 16/16 |
 | Slice 5 · V5 `cdp:journeys`（J1–J8）+ 4 视口几何不变量 | `webui-frozen-journeys.mjs`（J6–J8）+ `geometry-invariants.mjs` + `webui-ux-walk.mjs` 4 视口矩阵 | 已完成 | `pnpm cdp:journeys` 8/8（J1–J8，`consoleProblems=0`/`exceptions=0`/`assistantCalls=7`/`activeSessions=4`）并顺带真机抓修 2 项真实线上缺陷（`remote.userQuestions` 点分 Cordis 服务未注入导致 `turnTail` 崩溃、空白专席 `hideChrome:true` 漏设 `dshaSurface`）；`pnpm walk:dirty` 4 视口（`1440x900`/`1280x800`/`1024x768`/`1024x560` 窄轨）全绿；`pnpm test:checks` 12 files 90/90（含 `geometry-invariants` 6/6 与 `frozen-journeys-core` 4/4）+ 4 client/composition specs + `pnpm verify:fast` 16/16 |
-| Slice 6 · 纪律固化、决策 Note 毕业与全量地板归档 | `docs/{architecture,testing,policy}.md` + `client-ui-contribution` + 决策 note + 全量地板验证与归档 | 待推进 | — |
+| Slice 6 · 纪律固化、决策 Note 毕业与全量地板归档 | `docs/{architecture,testing,policy}.md` + `client-ui-contribution` + 决策 note + 全量地板验证与归档 | 已完成 | `pnpm check`（`typecheck` + `build` + 60 文件 402/402 通过，`live` 缺 Key 显式自跳 1 + `verify` 17/17 零预警）+ `pnpm probe:gates`（15/15）+ `pnpm pack-parity`（43 files）+ `pnpm release-smoke` + `pnpm bootstrap-guards-smoke` + `pnpm eval -- --mode replay --metamorphic`（25/25 `pass^3=1.000`/`Mb=0` + 4 组蜕变 `MR0_flaky=0.00`）+ `pnpm cdp:journeys`（8/8，`consoleProblems=0`）+ `pnpm walk:dirty`（4 视口全绿）+ 消除 `v2-bundle.spec.ts` 影子 Gate 7b 计数器与 `cabinet-host-and-roster.spec.ts` 60ms 定时抖动 + 完成阶段收口 Note 体检与归档 |
 
 ---
 
@@ -198,19 +198,31 @@ opened: 2026-12-05
 | 修改 Gate 7b 破坏既有 `tests/checks/v2-gates.test.mjs` 或 `pnpm probe:gates` 断言 | 先读完 `tests/checks/v2-gates.test.mjs` 与 `tools/maintenance/probe-gates.mjs` 中所有引用 Gate 7b 的用例，同步升级正/负例，并实跑 `pnpm test:checks && pnpm probe:gates` 证真红→真绿。 |
 | `cdp:journeys` 新增 J6–J8 遇到 replay 脚本步数不匹配或 Chrome 快捷键平台差异（macOS Meta vs Alt） | 严格复用 `probes/cdp/webui-frozen-journeys.mjs` 既有 `dsh-llm-replay` + 禁标题生成机制；快捷键分发直接参照 `packages/dsh-smart-assistant/src/client/` 真实监听的 modifier 组合与 `vendor/dsh` `ui-workspace` 源码确认，不靠猜；遇 `dsh-llm-replay` 未消费报错按 `assertConsumed()` 对齐精确 turn 序列。 |
 | 4 视口 `walk:dirty` 在 `1024×768` 开右栏或 `1024×560` 窄轨真抓出现存布局碰撞 Bug | **不要放宽几何断言阈值来过绿灯！**按反假绿纪律直接修好对应 CSS（此时 `theme-styles.ts` 已展开可读）并重跑直到 4 视口全真绿；若遇到上游不可绕过的极窄边界，必须查证 `vendor/dsh` 真实断点后精确标定适用视口并留证。 |
-| `pnpm test` 中 `live` 车道因本地无 API Key 跳过 | 属 [`docs/testing.md`](../../docs/testing.md) 显式允许行为：保留 `SKIP` 明细如实记录，绝不把 `SKIP` 谎报为通过，其余所有 0-LLM 车道与发版/CDP 探针必须 100% PASS。 |
+| `pnpm test` 中 `live` 车道因本地无 API Key 跳过 | 属 [`docs/testing.md`](../../../docs/testing.md) 显式允许行为：保留 `SKIP` 明细如实记录，绝不把 `SKIP` 谎报为通过，其余所有 0-LLM 车道与发版/CDP 探针必须 100% PASS。 |
 
 ---
 
 ## 仍未取
 
-- 待自主执行期按切片推进后如实登记（若有跨平台或上游限制产生的开放项）。
+- `tests/live/advisor-smoke.live.e2e.ts`（`live` 车道）因本机无 `DEEPSEEK_API_KEY` 显式自跳 1 条（`SKIP`，未计入通过数），属 [`docs/testing.md`](../../../docs/testing.md) 明确口径；所有 0-LLM 自动化车道、发版冒烟、门禁负控与实机 CDP 探针均 100% 实测通过。
+
+---
+
+## 阶段收口 Agent Note 体检报告
+
+- **审计范围**：全量活跃与归档 `notes/`（`implemented/` 17 篇含本次新毕业 1 篇、`proposed/` 0 篇、`rejected/` 5 篇、`archived/` 1 篇）。
+- **四类动作结果**：
+  - **保留活跃（22 篇）**：17 篇 `implemented/`（`architecture` 3 / `feature` 5 / `process` 6 / `testing` 3）与 5 篇 `rejected/` 均具独立现行决策/边界/负知识指导价值，且全部由活拥有者文档合法入链（Gate 16 绿）；
+  - **删除（0 篇）**：无纯机械或完全失效 note；
+  - **归档（0 篇）**：无新增可封存历史 note，`notes/archived/manifest.json` 既有封条保持完好（`pnpm verify-notes-archive` 绿）；
+  - **否决/复活核销（0 篇）**：5 篇 `notes/rejected/` 均未触发复活前提，继续拦截重造平行 UI 壳、重型 Eval/VLM 门禁与散文/字数元门禁等诱人误区。
+- **边界判定记录**：[`2026-12-03-anti-drift-guardrails.md`](../../../notes/implemented/process/2026-12-03-anti-drift-guardrails.md) 与新毕业的 [`2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md`](../../../notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md) 在 Gate 2/7b 处存在部分演进衔接，因前者仍独立拥有 Gate 6/8/14/15、`pre-push` 钩子与 `tsconfig.scripts.strict.json` 决策理由，两者均保留活跃并交叉链接。
 
 ---
 
 ## 关闭条件
 
-- [ ] Slice 1–6 状态全部更新为 `已完成` 且附真实命令证据；
-- [ ] 全量验收标准 1–6 全部达成，全量地板命令（`pnpm check`、`pnpm probe:gates`、`pnpm pack-parity && pnpm release-smoke && pnpm bootstrap-guards-smoke`、`pnpm eval -- --mode replay --metamorphic`、`pnpm cdp:journeys`、`pnpm walk:dirty`）全绿；
-- [ ] `docs/{architecture,testing,policy}.md`、`.agents/skills/client-ui-contribution/SKILL.md` 与持久决策 note `notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md` 同步落盘且 Gate 13–16 全绿；
-- [ ] 补齐 `审查：agent — …` 与 `## 阶段收口 Agent Note 体检报告`，将本卡翻为 `status: 已结`、`可关闭：是` 并与研究目录 `_backlog/research/261205-bug-escape-postmortem-and-defense-architecture/` 同变更归档至 `_backlog/_archive/`。
+- [x] Slice 1–6 状态全部更新为 `已完成` 且附真实命令证据；
+- [x] 全量验收标准 1–6 全部达成，全量地板命令（`pnpm check`、`pnpm probe:gates`、`pnpm pack-parity && pnpm release-smoke && pnpm bootstrap-guards-smoke`、`pnpm eval -- --mode replay --metamorphic`、`pnpm cdp:journeys`、`pnpm walk:dirty`）全绿；
+- [x] `docs/{architecture,testing,policy}.md`、`.agents/skills/client-ui-contribution/SKILL.md` 与持久决策 note [2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md](../../../notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md) 同步落盘且 Gate 13–16 全绿；
+- [x] 补齐 `审查：agent — …` 与 `## 阶段收口 Agent Note 体检报告`，将本卡翻为 `status: 已结`、`可关闭：是` 并与研究目录 `_backlog/_archive/research/261205-bug-escape-postmortem-and-defense-architecture/` 同变更归档至 `_backlog/_archive/`。

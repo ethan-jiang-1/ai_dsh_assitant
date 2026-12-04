@@ -23,8 +23,8 @@ packages/
     └── src/
         ├── index.ts               # 通用宿主入口 cabinet-host（Web + Headless 皆可激活；含 pre-bound 子代理席位解析）
         ├── roster.ts              # Web 专有入口 cabinet-roster（Headless overlay 显式禁用；含 cabinet_open_matter / spawn(agentPreset) cabinet_ask / `/routine`）
-        ├── host/                  # 薄宿主适配（service / ifc-hooks / brain-hooks / verify-tool / roster-bridge / inbox-watcher / cabinet-routes / diagnostics-command / observability）
-        └── client/                # 极薄原生槽位客户端（<= 3,000 行：Light/Dark ctx.theme.overrideTokens、sidebar.workspaces priority:-10 行动看板与 sidebar.footer.action 底部入口、data-dsha-surface 暖纸双境、tool.call.toolview 事项跳转卡与交接卡、原生 ui-user-questions 芯片拍板与 ui-subagent/ui-deliverables 协同、input.dock 轻确认浮条与右栏溯源阅读器）
+        ├── host/                  # 薄宿主适配（service / host-fs-gateway / ifc-hooks / brain-hooks / verify-tool / roster-bridge 门面 + 4 单责协调器 [routine-coordinator · seat-lifecycle · matter-coordinator · dispatch-coordinator · roster-shared] / inbox-watcher / cabinet-routes / diagnostics-command / observability）
+        └── client/                # 极薄原生槽位客户端（Gate 7b 逻辑 TS <= 3,000 行 + 可读样式模块 theme-styles.ts 单行 <= 320 字符 & !important <= 20：Light/Dark ctx.theme.overrideTokens、sidebar.workspaces priority:-10 行动看板与 sidebar.footer.action 底部入口、sidebar-slots.ts 根级单主权 data-dsha-surface 暖纸双境、tool.call.toolview 事项跳转卡与交接卡、原生 ui-user-questions 芯片拍板与 ui-subagent/ui-deliverables 协同、input.dock 轻确认浮条与右栏溯源阅读器）
 ```
 
 **发包自闭契约**：
@@ -46,13 +46,26 @@ packages/
    - `cabinet-sealed`：内密核算，**物理无 `tool-web`/浏览器/通用 Shell/`tool-goal`/`command-goal`/`tool-schedule`**，配离线 `node:vm` `cabinet_calc` 与 `read_document` / `verify_deliverable`。
 3. **放还原生界面**：绝不禁用原生 `ui-sidebar`（Gate 3 硬守）；每席对应 1 个原生 DSH 根会话，保留原生未读蓝点、待审批橙点、定时时钟标与全文检索。
 
-## 三、外部依赖边界
+## 三、宿主协调器与状态单一主权表
+
+`packages/dsh-smart-assistant/src/host/roster-bridge.ts` 仅作为薄 Cordis `Service` 门面与事件路由层，各易失状态、并发锁与受控 IO 严格实行单一主权（均自带 `dispose()` 随插件卸载归零）：
+
+| 模块 | 唯一主权范围 |
+|---|---|
+| `host/routine-coordinator.ts` | 常规流程与 `ScheduleService` 双向同步、`pendingRoutineRunsBySession` / `currentRoutineRunBySession` |
+| `host/seat-lifecycle.ts` | 席位会话建档/懒唤醒、6 步安全轮转与工作台迁移、`rotatingSeats` / `ensuringSeats` |
+| `host/matter-coordinator.ts` | 专事生命周期（开立/待确认/归档/重开/双向同步）、`sessionDeliverableDirs` / `latestMatterReply` / `openingMatterLocks` / `pendingMatterTurnSids` |
+| `host/dispatch-coordinator.ts` | `cabinet_ask` 派单账本、防抖合并结算、防无限自激、归档中断与活跃等待句柄 |
+| `host/host-fs-gateway.ts` | 宿主受控目录/交付物读取（含软链越界拦截）、唯一记忆写入入口与 `<cabinetHome>/shared/verification-receipts.json` 主机核验收据 |
+| `client/sidebar-slots.ts` | `document.documentElement.dataset.dshaSurface` 根级 `ctx.effect` 单一读写主权（覆盖空白会话与 Hero 卸载场景） |
+
+## 四、外部依赖边界
 
 - 唯一钉住外部源码：[`vendor/dsh/`](../vendor/UPSTREAM.md)（`dsh-v0.2.1-rc.5`，只读 detached-tag submodule；仅可由人类维护者明确、确定性、显性化要求后经 `pnpm sync-dsh -- --tag <tag> --confirm-human-sync` 与上游同步调整）；
 - 核心运行期唯一 npm 依赖：`yaml`；全部 `@deepseek-ai/*` 走 `peerDependencies`；
 - 浏览器扩展、语音、可视化与提示音等一律作为独立可选插件外挂，绝不写入核心 `cordis.patch.yml`（Gate 8 硬守）。
 
-## 四、关键决策与已否决路线（唯一正本在 `notes/`）
+## 五、关键决策与已否决路线（唯一正本在 `notes/`）
 
-- **架构正本**：[V2 纪元切代与双包分层](../notes/implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md) · [多事项上下文隔离与原生隔离子代理](../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md)
+- **架构正本**：[V2 纪元切代与双包分层](../notes/implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md) · [薄宿主单责协调、结构防呆与真接缝验证转向](../notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md) · [多事项上下文隔离与原生隔离子代理](../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md)
 - **已否决禁区（重提前先读重启条件）**：[V1 外置语义服务 / 工单内核 / 自绘外壳](../notes/rejected/architecture/2026-11-27-v1-pivot.md) · [直接拼装高星第三方生态插件](../notes/rejected/architecture/2026-11-27-thirdparty-plugin-assembly-and-ecosystem-deps.md)

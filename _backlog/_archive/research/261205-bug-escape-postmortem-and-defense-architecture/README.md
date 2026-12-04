@@ -7,9 +7,10 @@ opened: 2026-12-05
 
 > 状态：已定性 ｜ 立题：2026-12-05
 > 问题：仓库已建成 17 项机械门禁、381 条通过用例、插件五级测试台阶、`cdp:journeys`、`walk:dirty` 与 `eval` 体系，为何在 2026-12-01 至 2026-12-05 五天内仍先后漏出 255 个缺陷（`BUG-118`–`BUG-394`，含 18 个 P0、159 个 P1），尤其在 UI/UX 改版（`0696533`）之后集中爆发（`BUG-209`–`BUG-241` 及 `BUG-383`–`BUG-394`）？哪些测试/门禁假设制造了「高覆盖假安全」，今后该如何重构防御投入以获得最高长期收益？
-> 消费者：[261205-testing-and-ux-defense-hardening.md](../../issues/261205-testing-and-ux-defense-hardening.md)
-> 产出的卡：[261205-testing-and-ux-defense-hardening.md](../../issues/261205-testing-and-ux-defense-hardening.md)
+> 历史消费者：[261205-testing-and-ux-defense-hardening.md](../../settled_issues/261205-testing-and-ux-defense-hardening.md)
+> 产出的卡：[261205-testing-and-ux-defense-hardening.md](../../settled_issues/261205-testing-and-ux-defense-hardening.md)
 > 结论：一阶取证看到的是 7 条表面逃逸通道（客户端手造假上下文掩盖真组合失配 `BUG-393`、UX 减法漏平权 `BUG-209..225`、`cdp:journeys` 滞后与 `walk:dirty` 单视口、Gate 7b 物理行上限挤压防错、`BUG-379/388/392` 友好夹具与跳步测试、同源路径漏锁与探索滞后）；**二阶 Owner 复盘则揭示了五个更深层的本源病因**：① 全仓测试/门禁/探针已达 `34,314` LOC（是 `20,250` LOC 生产代码的 1.7 倍），问题早已不是「缺测试」，而是用测试去擦**架构复杂度**的屁股——号称「极薄适配层」的 `src/host`（`8,588` LOC）实际比纯核还大，其中 `roster-bridge.ts`（`3,650` LOC / 29 个可变内存状态容器 / 243 个方法，独占 50 个 Bug）与 `cabinet-routes.ts`（`1,591` LOC，独占 41 个 Bug）贡献了超 1/3 缺陷，且已陷入「每次修 Bug 净增百余行与新锁 Map」的**补丁跑步机**；② V5 UX 在只读宿主边界外靠 `44KB` 单行压缩 CSS（20 处 `!important`）和槽位阴影与 DSH 壳暗战，叠加 Gate 7b `3,000` LOC 硬上限形成 Goodhart 扭曲；③ AI 辅助研发特有的**「循环自证陷阱」**——同上下文 Agent 基于同一套错误上游假设同时写实现与假 Mock 测试，使整条断链（`BUG-393`/`392`/`379`）100% 绿灯漏网，而探索测试之所以有效正因为它打破了循环自证；④ 安全与核验长期停留在单点补丁与黑名单思维，未靠单一能力门面与物理隔离让非法状态不可表示，导致 `BUG-135→367`、`BUG-139→369/373`、`BUG-158→375/376` 同类复发；⑤ 工程注意力出现「治理自转」（在文档/Markdown 元门禁上投入多轮完美化，而用户面真接缝探针与上帝对象重构滞后）。长期最高复利的路径不是继续堆测试和元规则，而是**四条转向**：① 拆 `roster-bridge.ts` 消双脑状态、收口 FS/记忆/核验/表面态单一入口、停战宿主壳并重校 Gate 7b；② 砍假 Mock 信心、将验证压在真 `cordis.patch.yml` 组合 + 多视口几何不变量 + 端到端 `cdp:journeys` 真接缝；③ 小切片交付 + 把「独立视角证伪」嵌进 Feature-Exit；④ 戒掉文档元治理自转，把算力还给产品本体。
+> 归档：2026-12-05
 
 ## 材料
 

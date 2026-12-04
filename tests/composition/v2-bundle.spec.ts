@@ -78,14 +78,22 @@ describe('V2 built bundle self-containment & exports', () => {
     expect(patch).toMatch(/NEVER estimate or compute numbers in your head/)
   })
 
-  it('keeps client UI source within the 3,000 LOC thin-UI budget (V5 / Gate 7b)', () => {
-    const clientFiles = walkLib(join(pkgDir, 'src', 'client')).filter(f => f.endsWith('.ts'))
-    const totalLines = clientFiles.reduce((sum, file) => {
-      const content = readFileSync(file, 'utf8')
-      const newlines = (content.match(/\n/g) ?? []).length
-      return sum + (content.length > 0 && !content.endsWith('\n') ? newlines + 1 : newlines)
-    }, 0)
-    expect(clientFiles.length).toBeGreaterThan(0)
-    expect(totalLines).toBeLessThanOrEqual(3000)
+  it('keeps client UI logic within the 3,000 LOC budget and stylesheets within Gate 7b CSS hygiene limits', async () => {
+    const gate7b = await import(pathToFileURL(join(repoRoot, 'checks', 'gates', 'build-freshness.mjs')).href) as {
+      clientScriptSafetyProblems: (args: {
+        clientDir: string
+        bundlePath: string
+        maxClientLines?: number
+      }) => string[]
+      clientBudgetNotice: (args: { clientDir: string; maxClientLines?: number }) => string | null
+    }
+    const clientDir = join(pkgDir, 'src', 'client')
+    const problems = gate7b.clientScriptSafetyProblems({
+      clientDir,
+      bundlePath: join(libDir, 'client', 'index.js'),
+      maxClientLines: 3000,
+    })
+    expect(problems).toEqual([])
+    expect(gate7b.clientBudgetNotice({ clientDir, maxClientLines: 3000 })).toBeNull()
   })
 })

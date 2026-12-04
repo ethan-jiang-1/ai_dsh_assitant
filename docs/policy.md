@@ -7,12 +7,12 @@
 | 编号 | 分组 | 门禁职责 | 实现核 |
 |---:|---|---|---|
 | 01 | 架构边界 | `cabinet-core` 零 `@deepseek-ai/*` 依赖 + 运行时核心零示范席位 ID 硬编码 | `checks/gates/architecture-boundary.mjs` |
-| 02 | 架构边界 | 5 条 DSH 跨版本护栏（禁 `agents.roots()` / `agents.resume()` / `settings.register()` / 直写会话 JSONL 文件；官方 `ignorable: true` `appendPluginRecord` 只读迹线除外；`MessageSourceMap` 交叉 `& ContextFormed`；function 插件入口 `src/index.ts` / `src/roster.ts` 只具名导出 `name` / `inject` / `apply` 且禁 `export default`——`Loader.unwrapExports` 偏取 `.default`，DSH postmortem 0001）；外加协议常量防漂移、客户端 XSS / API 错误正则防回潮与 `tests/` 全仓禁止 `FakeAgent` / `ctx.provide('tools'\|'agents'\|'systemPrompt', fake)` | `checks/gates/architecture-boundary.mjs` |
+| 02 | 架构边界 | 5 条 DSH 跨版本护栏（禁 `agents.roots()` / `agents.resume()` / `settings.register()` / 直写会话 JSONL 文件；官方 `ignorable: true` `appendPluginRecord` 只读迹线除外；`MessageSourceMap` 交叉 `& ContextFormed`；function 插件入口 `src/index.ts` / `src/roster.ts` 只具名导出 `name` / `inject` / `apply` 且禁 `export default`——`Loader.unwrapExports` 偏取 `.default`，DSH postmortem 0001）；外加协议常量防漂移、主机单一 FS/记忆写门面防绕过（禁 `verify-tool.ts` 裸调 `readFileSync`、禁绕过 `host-fs-gateway.ts` 直写受保护记忆文件）、客户端 XSS / API 错误 / `data-dsha-surface` 单主权防回潮，以及 `tests/` 全仓禁止 `FakeAgent` / 私域 `ctx.provide` 假注入（含客户端在 `dsh-client-contract-harness.ts` 之外散装 `sessions`/`remote`/`modelDirectories` 覆盖） | `checks/gates/architecture-boundary.mjs` |
 | 03 | 架构边界 | 严禁禁用原生 `ui-sidebar` | `checks/gates/architecture-boundary.mjs` |
 | 04 | 架构边界 | 三档能力预设物理隔离（禁全局 `tool-working-directory`、`external` 无 Shell/跨库检索、`sealed` 无外网/Shell、`tool-subagent` 禁选外部预设） | `checks/gates/architecture-boundary.mjs` |
 | 05 | 宿主构建 | `vendor/dsh` 只读洁净（禁任何修改与未跟踪文件、强制 detached 精确 tag 态）与钉位校验 + semver 发布 Tag 一致性（`pnpm verify:fast` 必跑，豁免 `archive/*`；打发布 tag 后自动激活校核） | `checks/gates/vendor-release.mjs` |
 | 06 | 宿主构建 | `@deepseek-ai/*` peer 依赖、`cabinet-core` 不进 `dependencies`、`package.json` 的 `--noEmit` / `cabinet-core` typecheck 与 `prepack` 产物防线声明、`engines` 与 `release-verification.json` 钉位、`tsconfig.base.json` 双向路径对齐、`tsconfig.tsx.json` 新鲜度与 `tsconfig.scripts.json` 零 `exclude` 盲区（实际类型检查由 `pnpm typecheck` 执行，涵盖 `tsconfig.scripts.strict.json` 等全部 5 份配置） | `checks/gates/vendor-release.mjs` · `checks/gates/resolution.mjs` |
-| 07 | 宿主构建 | 双端 `tsdown` scratch 字节新鲜度校验（缺失 `lib/` 必红，Node + Browser）、浏览器 classic-script 安全与客户端 `<= 3,000` 行预算及入口注释一致校验（`Gate 7b`，达 90% 即 `2,700` 行触发余量预警） | `checks/gates/build-freshness.mjs` |
+| 07 | 宿主构建 | 双端 `tsdown` scratch 字节新鲜度校验（缺失 `lib/` 必红，Node + Browser）、浏览器 classic-script 安全，以及 `Gate 7b` 分轨预算：逻辑 TS 源码（非空非注释行，排除 `theme-styles.ts` / `*.styles.ts` 纯样式数据模块）`<= 3,000` 行且与入口注释一致（达 90% 即 `2,700` 行预警），同时对样式模块强守单行 `<= 320` 字符（禁单行压缩 CSS）与 `!important <= 20` 棘轮上限 | `checks/gates/build-freshness.mjs` |
 | 08 | 宿主构建 | YAML 组合解析、核心零非闭包实验包/目录选择器/`office-to-pdf`、override 台账与 `vendor/UPSTREAM.md` 双向一致、exports 目标无条件存在校验、Headless 禁用 `cabinet-roster` | `checks/gates/composition.mjs` |
 | 09 | 安全隔离 | 双 home 铁律：维护与探针脚本永不继承日用 `~/.dsh` | `checks/gates/safety-isolation.mjs` |
 | 10 | 安全隔离 | 临时文件只落 `runtime/tmp/` 且经 `tools/dev/tmp.mjs` 单一入口登记分配（禁裸 `/tmp/`、`os.tmpdir()` 与绕过 `tmp.mjs` 手拼路径） | `checks/gates/safety-isolation.mjs` |
@@ -30,7 +30,8 @@
 1. **`vendor/dsh` 绝对只读与唯一人类上游同步铁律（最高宪章）**：严禁修改、新增、删除、打补丁、切出分支或私动 `vendor/dsh/` 内任何文件与子模块 `HEAD`；上游限制只能在本仓适配层绕行或记录上游反馈。**任何对 `vendor/dsh/` 钉位的调整，必须由人类维护者明确、确定性、显性化提出要求，且唯一允许的手段是执行 `pnpm sync-dsh -- --tag <tag> --confirm-human-sync` 与上游同步**（由 Gate 5 与 `sync-dsh` 机械阻断）；
 2. 任何对 `vendor/dsh` 原生行的覆盖（裸 `- id:`）都必须登记于 [contracts/product.md](contracts/product.md) 覆盖台账，并接受 Gate 8 校核；
 3. 任何可选体验外挂（浏览器、语音、可视化、提示音）必须独立安装，不得污染核心闭包；
-4. 已被取代或证伪的旧门禁、死脚本与失效文档不滞留 HEAD，经提炼的防复犯理由统一沉淀至 `notes/rejected/{class}/`。
+4. 已被取代或证伪的旧门禁、死脚本与失效文档不滞留 HEAD，经提炼的防复犯理由统一沉淀至 `notes/rejected/{class}/`；
+5. **冻结纯文档/账本类元门禁扩张**：新增机械门禁必须直接消灭可复现的产品级缺陷类并配 `tests/checks/` 负例红测，不再扩建脱离运行时行为的纯文档/台账元门禁。
 
 ## 三、关键决策与已否决路线（唯一正本在 `notes/`）
 

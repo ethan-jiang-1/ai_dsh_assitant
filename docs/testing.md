@@ -20,8 +20,8 @@
 
 3. **四平面正交分工（Tests Enforce Journeys, Agents Verify Goals）**
    - **Plane 1 · 静态门禁、纯核单测与裸 ESM 契约**（`checks/verify/`、`tests/core/`、`tests/composition/`、`tests/checks/`）：PR 硬阻断门，0 LLM，秒级完成。
-   - **Plane 2 · 零费真实 DSH 闭环回放、故障注入与真槽位组件层**（`tests/host/`、`tests/client/`）：用 `dsh-agent-loop-testkit` + `dsh-llm-replay`（须调用 `assertConsumed()`）+ `dsh-llm-mock-server` + `dsh-session-snapshot` + `dsh-client-test-runtime` + `dsh-remote-mock` 驱动真实 DSH 循环、三档 + `matter` + `ephemeral` Prompt/Tool 黄金快照（`<= 14,000` chars 预算）与槽位注册，PR / 发版必跑，0 LLM 成本。
-   - **Plane 3 · 冻结的确定性浏览器关键旅程**（`probes/cdp/`）：保留 `webui-preflight.mjs`、[`probes/cdp/webui-frozen-journeys.mjs`](../probes/cdp/webui-frozen-journeys.mjs)（`pnpm cdp:journeys`，基于回放 + 禁标题生成 + `port: 0` + 非压缩 JSONL 账本的 5 条确定性旅程，同验 UI DOM 与磁盘持久化；CI 阻塞门）与脏态隔离体检走查 `pnpm walk:dirty`（[`probes/cdp/webui-ux-walk.mjs`](../probes/cdp/webui-ux-walk.mjs) `--dirty-seed`，预埋逾期/作废承诺、不可信冲突、待确认专事与边界交付物并实测 UI↔落盘闭环）；**严禁**把高成本、低一致率的在线 Browser Agent 或未校准 VLM 截屏自判接入 PR 阻断门。
+   - **Plane 2 · 零费真实 DSH 闭环回放、故障注入与真槽位组件层**（`tests/host/`、`tests/client/`）：用 `dsh-agent-loop-testkit` + `dsh-llm-replay`（须调用 `assertConsumed()`）+ `dsh-llm-mock-server` + `dsh-session-snapshot` + `dsh-client-test-runtime` + `dsh-remote-mock` 驱动真实 DSH 循环、协调器 Step-K 失败与并发矩阵（`coordinator-failure-matrix.spec.ts`）、客户端到 `cordis.patch.yml` 真实服务注入契约（`cabinet-composition.spec.ts`）、技能/表单直通真实 `ScheduleService` 与工具 Schema 对账（`skill-and-form-schema-parity.spec.ts`）、三档 + `matter` + `ephemeral` Prompt/Tool 黄金快照（`<= 14,000` chars 预算）与槽位注册，PR / 发版必跑，0 LLM 成本。
+   - **Plane 3 · 冻结的确定性浏览器关键旅程与多视口几何不变量**（`probes/cdp/`）：保留 `webui-preflight.mjs`、[`probes/cdp/webui-frozen-journeys.mjs`](../probes/cdp/webui-frozen-journeys.mjs)（`pnpm cdp:journeys`，基于回放 + 禁标题生成 + `port: 0` + 非压缩 JSONL 账本的 **V5 J1–J8 全闭环旅程**——涵盖多事项卡、右栏溯源、AmbientDock、Routine、归档恢复、首步 `[Turn Intent Guidance]`、原生 `timed` `ask_user_question` 芯片拍板、快捷键 `A`/`N`/`K` 平权与专席表面态持久化，同验 UI DOM 与磁盘持久化；CI 阻塞门）与脏态隔离体检走查 `pnpm walk:dirty`（[`probes/cdp/webui-ux-walk.mjs`](../probes/cdp/webui-ux-walk.mjs) `--dirty-seed` + [`probes/cdp/geometry-invariants.mjs`](../probes/cdp/geometry-invariants.mjs)，预埋脏态实测 UI↔落盘闭环，并在 `1440×900` / `1280×800` / `1024×768`（开右栏）/ `1024×560`（折叠窄轨）四视口执行纯 `getBoundingClientRect()` 几何碰撞校验）；**严禁**把高成本、低一致率的在线 Browser Agent 或未校准 VLM 截屏自判接入 PR 阻断门。
    - **Plane 4 · Opt-in 真模型行为评测**（[`checks/eval/`](../checks/eval/README.md)，`pnpm eval`；仅在修改 Prompt / 技能 / 预设 / 路由策略或升级底座模型时触发，不阻塞普通代码 PR）：声明式 6 簇 25 题错题集 + 4 组核心路由 1998 蜕变等价改写（`--metamorphic` + `MR0` 基线），基于 `dsh-sdk-client` + `dsh-session-snapshot` + `dsh-session-stats` + `diagnose-core` 规则核与克制离线校准评委诊断门禁（`REJECT_FALLBACK_HUMAN_OR_CODE`，绝不阻断 PR）。
 
 4. **生产 Agent 评测四条硬底盘（防尺子自身撒谎）**
@@ -32,7 +32,8 @@
 
 5. **减法先行、人工看 Trace 与探索冻结闭环**
    - **Error-Analysis-First**：评测题库从 `20–50` 条真实失败 Trace 冷启动（配合 `pnpm diagnose` 定期人工抽读与错因编码），不空想数百条合成题。
-   - **探索必经分诊再冻结（里程碑 SBTM 节奏）**：在阶段收口、大重构或发版前安排限时、非阻断的 SBTM 分面探索（安全/IFC、路由并发、核验/文件脑、实时 WebUI、脏态运维），发现的异常必须经「`BUG-NNN` 卡 + 可复现证据包 → 人工分诊 → 冻结为台阶 1–2 确定性单测 / 矩阵测试 / `walk:dirty` 绊线 / Eval 用例」漏斗入仓，绝不将高误报探索流直通 CI 门禁。
+   - **探索必经分诊再冻结（Feature-Exit 独立证伪与里程碑 SBTM 节奏）**：每次垂直切片/重要 UX 改动收口前，以独立证伪视角安排限时（~15 分钟）跨面证伪与里程碑 SBTM 探索（安全/IFC、路由并发、核验/文件脑、实时 WebUI、脏态运维），发现的异常必须经「`BUG-NNN` 卡 + 可复现证据包 → 人工分诊 → 当场冻结为台阶 1–2 确定性单测 / 矩阵测试 / `cdp:journeys` / `walk:dirty` 几何或落盘绊线 / Eval 用例」漏斗入仓，绝不将高误报探索流直通 CI 门禁。
+   - **客户端与跨层反循环自证纪律**：禁止同上下文写完实现后用脱离上游契约的手写假 Mock（如绕过 `dsh-client-contract-harness.ts` 散装 `ctx.provide('sessions'|'remote'|'modelDirectories', ...)`）或跳过真实 Schema（如未过真实 `ScheduleService` 的时间字符串）自我证明；跨层接缝必须有真组合静态契约 + 真 `SlotTestRuntime` / 真 Chrome CDP 之一兜底。
    - **换代拆脚手架（Stress-test & Strip）**：每逢底座模型大版本升级，对存量提示词约束与脚手架跑消融核验，删掉已被模型原生吸收的旧拐杖，防止规则腐化。
 
 ---
@@ -48,8 +49,8 @@
 | `tests/composition/*.spec.ts` | `spec` | 1 | 构建后 `lib/` 自闭性、根导出收敛、`Loader.unwrapExports` round-trip 导出守卫与 classic-script 校验 | `pnpm test` |
 | `tests/composition/*.e2e.mjs` | `e2e` | 1 · 4（产物面） | **裸 Node ESM**（无 `tsx`、无 Vitest alias）直接 `import()` `lib/index.js` / `lib/roster.js`、核验无 default export、全部 `@deepseek-ai/*` 运行时导出并挂卸真实 `Context` | `pnpm test:e2e` |
 | `tests/checks/*.test.mjs` | `checks` | 门禁负控 | V2 机械门禁负例（prove-it-red）、测试跑器防空跑与静音背压、冻结 CDP 旅程纯核、[`checks/eval/`](../checks/eval/README.md) 评分/配置/统计/蜕变与校准 Judge 负例单测 | `pnpm test:checks` |
-| `probes/cdp/webui-frozen-journeys.mjs` | `cdp`（Opt-in） | 4 · 5（浏览器面） | 真 `bin` + 真 profile + `--patch` 回放驱动的 5 条冻结 Web 旅程（多事项卡、右栏溯源、AmbientDock、Routine 与归档，前后端双核验） | `pnpm cdp:journeys` |
-| `probes/cdp/webui-ux-walk.mjs`（`--dirty-seed`） | `cdp`（Opt-in） | 4（浏览器脏态面） | 隔离临时 home 预埋逾期/作废承诺、不可信冲突、待拍板专事与边界交付物，走查全一级面并实测 UI↔落盘闭环与 DOM 绊线 | `pnpm walk:dirty` |
+| `probes/cdp/webui-frozen-journeys.mjs` | `cdp`（Opt-in） | 4 · 5（浏览器面） | 真 `bin` + 真 profile + `--patch` 回放驱动的 **V5 J1–J8** 冻结 Web 旅程（首步深想/指派、原生 `timed` `ask_user_question` 芯片拍板、多事项卡、右栏溯源、AmbientDock、Routine、归档恢复、快捷键平权与专席表面态，前后端双核验） | `pnpm cdp:journeys` |
+| `probes/cdp/webui-ux-walk.mjs`（`--dirty-seed`） | `cdp`（Opt-in） | 4（浏览器脏态面） | 隔离临时 home 预埋脏态并实测 UI↔落盘闭环 + 4 视口（`1440×900`/`1280×800`/`1024×768`/`1024×560` 窄轨）确定性 `getBoundingClientRect()` 几何不变量（[`probes/cdp/geometry-invariants.mjs`](../probes/cdp/geometry-invariants.mjs)） | `pnpm walk:dirty` |
 | `tests/live/*.live.e2e.ts` | `live`（默认随 `pnpm test` 执行，缺 Key 显式自跳） | 4·5（真模型面） | 真 `deepseek-official` provider 跑一条封密档顾问冒烟：真模型回话 + 磁盘会话日志可独立重读 + 计量非零 | `pnpm test` / `node checks/test/run.mjs --lane live` |
 | `checks/release/release-smoke.mjs` | 发版地板 | 4（子进程产物面） | `pnpm pack` → 干净 profile 真安装 → 证明 `cabinet-host` + `cabinet-roster` 经裸包名解析后 ACTIVE | `pnpm release-smoke` |
 | `checks/eval/run.mjs` | `eval`（Opt-in） | — | 25 题 behavioral suite + 1998 蜕变等价触发回归（`--mode replay\|noop\|live`、`--metamorphic`） | `pnpm eval` |
@@ -107,7 +108,7 @@
 - **负控是义务，不是美德。** 新门禁必在 [`tests/checks/`](../tests/README.md) 配红测；新守卫要"见过红"（临时引入目标回归看红，再恢复）才算证据；"应该会红"不算。
 - **验世界，不信自报。** 断言读磁盘、读 session log、读 registry，不读 assistant 说的"已完成"；未涉文件逐字节相同（`Mb == 0`）；UI 确认页 ≠ 后端落盘。
 - **金样三模式。** `DSH_SNAPSHOT=replay`（默认，CI 已钉死）只读比较；`refresh` 写回 `tests/fixtures/prompt-snapshots/`（单轮五面金样）与 `tests/fixtures/scenarios/<name>/session[.N].v4.jsonl`（多轮旅程转录）下的期望，**每个 diff 必须人工过目**——金样是场景作者拥有的期望，不是实现自产的答案；`record` 模式本仓暂未接入（回放已覆盖模型流，真模证据走 §二 `live` 行）。多轮场景是**归一化不动点**：提交的 `session.vN.jsonl` 经 `dsh-llm-replay` 的 `file` 路径读入当假 LLM，真循环跑一遍后收割、用与写回同一条管线规范化，结果必须与提交文件逐字节相等；`refresh` 连跑两次零 diff 才算不动点成立。写回用逐角色 `normalizeSessionSnapshot` + 跨日志 `redactSessionSnapshotIds`（保留 header `version`，文件才是合法回放输入），**不用** `normalizeSessionSnapshots`（它剥掉 `version` 以便 v3/v4 可比，故不可回放）。计量边界（wall clock、临时路径、会话 ID）由 `dsh-session-snapshot` 规范化器与 `{{timestamp}}` token 吸收，本仓领域身份（`mtr-` / `dsp-` / `mp-` / `pin-` 前缀的随机 ID）由 `tokenizeDomainIds` 按首次出现分配 `{{mtr:N}}` 等类型化 token；不得靠放宽期望来消抖。
-- **mock 白名单。** 只 mock LLM（`installLlmReplay` / `MockLlmServer`）、外网、时钟；`ctx.provide('tools' | 'agents' | 'systemPrompt', 假对象)` 与手搓 `FakeAgent` 是私域脆 Mock，全仓 `tests/` 机械禁止（门禁 2）。
+- **mock 白名单。** 只 mock LLM（`installLlmReplay` / `MockLlmServer`）、外网、时钟；`ctx.provide('tools' | 'agents' | 'systemPrompt', 假对象)`、客户端测试在共享夹具外散装 `ctx.provide('sessions' | 'remote' | 'modelDirectories', 假对象)` 与手搓 `FakeAgent` 是私域脆 Mock，全仓 `tests/` 机械禁止（门禁 2）。
 
 ## 八、有意分歧登记
 
@@ -124,5 +125,5 @@
 
 ## 九、关键决策与已否决路线（唯一正本在 `notes/`）
 
-- **测试与评测决策正本**：[四平面 DSH-First 测试工程与 Opt-in 评测](../notes/implemented/testing/2026-11-29-testing-harness-and-agent-eval-engineering.md) · [插件测试五级台阶内化](../notes/implemented/testing/2026-11-30-dsh-test-ladder-adoption.md) · [提交的多轮会话转录归一化不动点](../notes/implemented/testing/2026-11-30-committed-scenario-transcripts.md)
+- **测试与评测决策正本**：[四平面 DSH-First 测试工程与 Opt-in 评测](../notes/implemented/testing/2026-11-29-testing-harness-and-agent-eval-engineering.md) · [插件测试五级台阶内化](../notes/implemented/testing/2026-11-30-dsh-test-ladder-adoption.md) · [提交的多轮会话转录归一化不动点](../notes/implemented/testing/2026-11-30-committed-scenario-transcripts.md) · [薄宿主单责协调、结构防呆与真接缝验证转向](../notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md)
 - **已否决禁区（重提前先读重启条件）**：[重型外部 Eval 框架 / 行覆盖 KPI 与 CI retry / 在线浏览器与未校准 VLM 进 PR 阻断门](../notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md)

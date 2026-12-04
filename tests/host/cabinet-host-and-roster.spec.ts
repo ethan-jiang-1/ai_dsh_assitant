@@ -10,7 +10,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { assembleContextFor, type Agent } from '@deepseek-ai/dsh-agent'
 import { createAssistantMessage, createUserMessage, ReasoningEffortId, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
@@ -958,8 +958,9 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     const errResolver = env.spawnResolvers.find(r => r.childId === errDsp.sessionId)
     expect(errResolver).toBeDefined()
     errResolver!.resolve({ output: [{ type: 'text', text: 'boom' }], stopReason: 'aborted' as never })
-    await new Promise(r => setTimeout(r, 60))
-    expect(followups.some(f => (f.content?.[0]?.text ?? '').includes('执行失败') && !(f.content?.[0]?.text ?? '').includes('已完成'))).toBe(true)
+    await vi.waitFor(() => {
+      expect(followups.some(f => (f.content?.[0]?.text ?? '').includes('执行失败') && !(f.content?.[0]?.text ?? '').includes('已完成'))).toBe(true)
+    }, { timeout: 2000 })
 
     // BUG-377: cabinet_ask spawn error & wait:true error exit must NOT leave matter stuck active or phantom linkedDispatchIds
     const openedMatter = await env.roster.openMatter({
