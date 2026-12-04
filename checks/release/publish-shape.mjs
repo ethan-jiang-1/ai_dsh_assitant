@@ -1,7 +1,7 @@
 /**
  * Publish-shape judges: pure predicates over what a packed artifact and its manifest actually
  * contain. They take data (never paths they read themselves) so every accept/reject form can run
- * on a throwaway fixture — the discipline in `checks/README.md` §2.
+ * on a throwaway fixture — the discipline in `checks/README.md`.
  *
  * Why these live apart from `tools/release/export-dist.mjs`: the export script owns "what is
  * shipped and which files are read"; the rules own "what makes a shipped shape wrong". A rule that

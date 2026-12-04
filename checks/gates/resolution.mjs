@@ -72,12 +72,31 @@ export function gateWiringProblems({ exportedCores, verifySource }) {
   const problems = []
   const functions = Object.entries(exportedCores).filter(([, value]) => typeof value === 'function')
   if (functions.length === 0) return ['verify-checks.mjs exports no gate functions']
-  // Strip comments and both single-line AND multi-line `import ... from '...'` declarations so an
-  // imported-but-never-invoked gate core cannot pass by appearing inside `import { ... }`.
-  const body = stripCodeComments(verifySource, 'run.mjs')
-    .replace(/^\s*import\s+(?:[\s\S]*?\s+from\s+)?['"][^'"]+['"]\s*;?/gm, '')
+  // Strip comments, collect any aliased imports (`exportName as localName`), and strip both
+  // side-effect imports and single/multi-line `import ... from '...'` declarations using a
+  // binding-only character class (`[\w$*,\s{}]`) so an import can never bridge across executable code.
+  const withoutComments = stripCodeComments(verifySource, 'run.mjs')
+  /** @type {Map<string, Set<string>>} */
+  const aliases = new Map()
+  for (const match of withoutComments.matchAll(/^\s*import\s+(?:[\w$]+\s*,\s*)?\{([\w$,\s]+)\}\s+from\s+['"][^'"\n]+['"]\s*;?/gm)) {
+    const specList = match[1] ?? ''
+    for (const part of specList.split(',')) {
+      const aliasMatch = /^\s*([\w$]+)\s+as\s+([\w$]+)\s*$/.exec(part)
+      if (aliasMatch === null) continue
+      const exported = aliasMatch[1] ?? ''
+      const local = aliasMatch[2] ?? ''
+      const bucket = aliases.get(exported) ?? new Set()
+      bucket.add(local)
+      aliases.set(exported, bucket)
+    }
+  }
+  const body = withoutComments
+    .replace(/^\s*import\s+['"][^'"\n]+['"]\s*;?\s*$/gm, '')
+    .replace(/^\s*import\s+(?:type\s+)?[\w$*,\s{}]+?\s+from\s+['"][^'"\n]+['"]\s*;?/gm, '')
   for (const [name] of functions) {
-    if (!new RegExp(`\\b${name}\\s*\\(`).test(body)) {
+    const candidates = [name, ...(aliases.get(name) ?? [])]
+    const invoked = candidates.some(ident => new RegExp(`\\b${ident}\\s*\\(`).test(body))
+    if (!invoked) {
       problems.push(`${name} is exported by verify-checks.mjs but never invoked in checks/verify/run.mjs`)
     }
   }

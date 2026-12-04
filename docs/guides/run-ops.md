@@ -28,7 +28,7 @@ pnpm sweep                # 预览 runtime/tmp/ 过期临时文件（加 --apply
    - 在会话内敲原生 `/export` 导出明文日志 ZIP，或直接在终端运行离线多席诊断探针（默认只读隔离 `runtime/harness-home`，绝不隐式碰 `~/.dsh`；显式 `--home <dir>` 可指向任意隔离目录或解包目录）：
      ```sh
      pnpm diagnose                          # 单会话指标、原生命令与 plugin:cabinet/* 摘要
-     pnpm diagnose --cabinet                # 展开主理人 + 被委派专席 + 子代理联邦总账、派单时间线、5 类反模式体检与日志切片
+     pnpm diagnose --cabinet                # 展开主理人 + 专事 + 被委派专席 + 子代理联邦总账、派单时间线、V3+V5 共 13 类反模式体检与日志切片
      pnpm diagnose --cabinet --json         # 机器可读 JSON（供 Agent/脚本二次分析）
      ```
 

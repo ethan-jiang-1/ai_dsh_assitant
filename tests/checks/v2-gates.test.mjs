@@ -1018,4 +1018,115 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     )
     expect(noteArchiveProblems({ notesRoot })).toEqual([])
   })
+
+  it('closes Round-3 parser and wiring edge cases (escaped backticks, 1-2 dash tables, multi-line ref-defs, HTML comments with fences, aliased/side-effect imports)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'round3-gates-'))
+    dirs.push(root)
+
+    // M1 + L1: backslash-escaped backticks must not invert code-span parity; multi-line inline code wrapping TODO must not false-positive
+    const docsDir = join(root, 'docs')
+    mkdirSync(docsDir, { recursive: true })
+    const escapedDoc = join(docsDir, 'escaped.md')
+    writeFileSync(
+      escapedDoc,
+      'Use \\` for ticks, see `docs/missing-a.md` and `docs/missing-b.md`.\n',
+      'utf8',
+    )
+    const escapedErrs = docsLinksAndPathsProblems({
+      repoRoot: root,
+      markdownFiles: [{ file: escapedDoc, where: 'docs/escaped.md' }],
+      docsFiles: [{ file: escapedDoc, where: 'docs/escaped.md' }],
+    })
+    expect(escapedErrs.some(p => p.includes('docs/missing-a.md'))).toBe(true)
+    expect(escapedErrs.some(p => p.includes('docs/missing-b.md'))).toBe(true)
+
+    const notesRoot = join(root, 'notes')
+    writeFixture(
+      notesRoot,
+      'implemented/feature/2026-12-04-escaped-todo.md',
+      VALID_IMPLEMENTED_NOTE.replace('What.', 'Write \\` and TODO and \\` in prose.'),
+    )
+    writeFixture(
+      notesRoot,
+      'implemented/feature/2026-12-04-multiline-code.md',
+      VALID_IMPLEMENTED_NOTE.replace('What.', 'Example `line1\nTODO\nline3` stays inside inline code.'),
+    )
+    const r3FmtErrs = noteFormatProblems({ notesRoot })
+    expect(r3FmtErrs.some(p => p.includes('2026-12-04-escaped-todo.md') && p.includes('TODO'))).toBe(true)
+    expect(r3FmtErrs.some(p => p.includes('2026-12-04-multiline-code.md'))).toBe(false)
+
+    // M2 + L2(b): 1-dash / 2-dash GFM pipe tables and `\\|` (escaped backslash before real delimiter) in ## 切片台账
+    const bl = join(root, '_backlog')
+    mkdirSync(join(bl, 'issues'), { recursive: true })
+    writeFileSync(join(bl, 'issues', 'README.md'), '- [s](261204-short-dash.md)\n- [b](261204-bs-pipe.md)\n', 'utf8')
+    writeFileSync(
+      join(bl, 'issues', '261204-short-dash.md'),
+      '---\nstatus: 已结\nopened: 2026-12-04\n---\n# Short dash\n\n## 切片台账\n| 切片 | 状态 |\n| - | -- |\n| S1 | 待推进 |\n',
+      'utf8',
+    )
+    writeFileSync(
+      join(bl, 'issues', '261204-bs-pipe.md'),
+      '---\nstatus: 已结\nopened: 2026-12-04\n---\n# Escaped backslash before pipe\n\n## 切片台账\n| 切片 | 范围 | 状态 | 证据 |\n|---|---|---|---|\n| S1 | dir\\\\| 待推进 | ok |\n',
+      'utf8',
+    )
+    const tableErrs = backlogConsistencyProblems(bl)
+    expect(tableErrs.some(p => p.includes('261204-short-dash.md') && p.includes('unfinished slice status "待推进"'))).toBe(true)
+    expect(tableErrs.some(p => p.includes('261204-bs-pipe.md') && p.includes('unfinished slice status "待推进"'))).toBe(true)
+
+    // M3: CommonMark §4.7 two-line ref-defs caught, and prose line `[Note]: see (foo) and [bad](...)` not swallowed
+    const refDoc = join(docsDir, 'refs.md')
+    writeFileSync(
+      refDoc,
+      [
+        '[multi][r]',
+        '[Note]: see (foo) and [prose-bad](../_backlog/issues/261204-short-dash.md)',
+        '',
+        '[r]:',
+        '  ../_backlog/issues/261204-bs-pipe.md',
+      ].join('\n'),
+      'utf8',
+    )
+    const refBackErrs = docsBacklogLinkProblems({ repoRoot: root, docsFiles: [{ file: refDoc, where: 'docs/refs.md' }] })
+    expect(refBackErrs).toHaveLength(2)
+
+    // L2(a): HTML comment containing col-0 fence must not swallow trailing owner link; inline code `<!--` must not strip between links
+    const ownerDoc = writeFixture(
+      root,
+      'docs/owner-r3.md',
+      [
+        '<!--',
+        '```md',
+        'commented fence',
+        '-->',
+        '[live-1](../notes/implemented/feature/2026-12-04-escaped-todo.md)',
+        'Literal `<!--` followed by [live-2](../notes/implemented/feature/2026-12-04-multiline-code.md) and `-->`.',
+      ].join('\n'),
+    )
+    const r3OwnerErrs = noteOwnerProblems({
+      notesRoot,
+      repoRoot: root,
+      liveDocsFiles: [ownerDoc],
+      packageAgentsFiles: [],
+      processOwnerFiles: [],
+    })
+    expect(r3OwnerErrs).toEqual([])
+
+    // M4: gateWiringProblems handles side-effect imports followed by later `from` imports AND aliased imports (`as`)
+    const wiredWithSideEffectAndAlias = [
+      'import "./polyfill.mjs"',
+      'import {',
+      '  usedA,',
+      '  usedB as runUsedB,',
+      '  unusedC,',
+      '} from "./verify-checks.mjs"',
+      'check("a", () => usedA())',
+      'import { helper } from "./other.mjs"',
+      'check("b", () => runUsedB(helper))',
+    ].join('\n')
+    const wireErrs = gateWiringProblems({
+      exportedCores: { usedA: () => [], usedB: () => [], unusedC: () => [] },
+      verifySource: wiredWithSideEffectAndAlias,
+    })
+    expect(wireErrs).toEqual(['unusedC is exported by verify-checks.mjs but never invoked in checks/verify/run.mjs'])
+  })
 })

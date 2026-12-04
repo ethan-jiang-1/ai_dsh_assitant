@@ -103,7 +103,7 @@
 
 ## 七、跳过、负控与世界验证语义
 
-- **跳过 ≠ 通过。** 跑器对 `skipped > 0` / `todo > 0` 直接判 fail（比 DSH 的 with-key 自跳更严）；`BLOCKED` 必须带原因（缺 Key、缺 Chrome）且绝不进绿名单；`cdp:journeys` 的 exit 2 就是 BLOCKED 而非 PASS。
+- **跳过 ≠ 通过。** 跑器对非 `live` 车道 `skipped > 0` / `todo > 0` 直接判 fail（比 DSH 更严）；`live` 车道缺 Key 时显式自跳并打印 `SKIP` 明细，绝不混进绿名单（见 §八）；`BLOCKED` 必须带原因（缺 Key、缺 Chrome）且绝不进绿名单；`cdp:journeys` 的 exit 2 就是 BLOCKED 而非 PASS。
 - **负控是义务，不是美德。** 新门禁必在 [`tests/checks/`](../tests/README.md) 配红测；新守卫要"见过红"（临时引入目标回归看红，再恢复）才算证据；"应该会红"不算。
 - **验世界，不信自报。** 断言读磁盘、读 session log、读 registry，不读 assistant 说的"已完成"；未涉文件逐字节相同（`Mb == 0`）；UI 确认页 ≠ 后端落盘。
 - **金样三模式。** `DSH_SNAPSHOT=replay`（默认，CI 已钉死）只读比较；`refresh` 写回 `tests/fixtures/prompt-snapshots/`（单轮五面金样）与 `tests/fixtures/scenarios/<name>/session[.N].v4.jsonl`（多轮旅程转录）下的期望，**每个 diff 必须人工过目**——金样是场景作者拥有的期望，不是实现自产的答案；`record` 模式本仓暂未接入（回放已覆盖模型流，真模证据走 §二 `live` 行）。多轮场景是**归一化不动点**：提交的 `session.vN.jsonl` 经 `dsh-llm-replay` 的 `file` 路径读入当假 LLM，真循环跑一遍后收割、用与写回同一条管线规范化，结果必须与提交文件逐字节相等；`refresh` 连跑两次零 diff 才算不动点成立。写回用逐角色 `normalizeSessionSnapshot` + 跨日志 `redactSessionSnapshotIds`（保留 header `version`，文件才是合法回放输入），**不用** `normalizeSessionSnapshots`（它剥掉 `version` 以便 v3/v4 可比，故不可回放）。计量边界（wall clock、临时路径、会话 ID）由 `dsh-session-snapshot` 规范化器与 `{{timestamp}}` token 吸收，本仓领域身份（`mtr-` / `dsp-` / `mp-` / `pin-` 前缀的随机 ID）由 `tokenizeDomainIds` 按首次出现分配 `{{mtr:N}}` 等类型化 token；不得靠放宽期望来消抖。

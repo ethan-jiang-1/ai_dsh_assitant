@@ -224,7 +224,9 @@ check('gate 11: commit safety, tracked residue & zero machine-local paths', () =
   // Sampling must cover the WORKING TREE, not just the index: a brand-new file passed the gate
   // and only turned red after `git add` — i.e. once the author had already decided to commit it,
   // with no pre-commit hook behind it (BUG-120).
-  const listed = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd: repoRoot, encoding: 'utf8' }).split('\n').filter(Boolean)
+  // Use `-z` so Git emits raw NUL-delimited UTF-8 paths instead of octal-quoting non-ASCII filenames
+  // (e.g. `_dist/安装手册.md`), which would otherwise fail `existsSync` and escape Gate 11.
+  const listed = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: repoRoot, encoding: 'utf8' }).split('\0').filter(Boolean)
   const trackedFiles = listed
     .filter(p => existsSync(join(repoRoot, p)) && statSync(join(repoRoot, p)).isFile())
     .map(p => ({ path: p, size: statSync(join(repoRoot, p)).size }))

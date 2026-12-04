@@ -46,11 +46,11 @@ const VERBOSE = process.argv.includes('--verbose')
  * 克隆因此等于当前工作树的真实样子，边改边验才成立。
  */
 function overlayWorktree(dir) {
-  const listed = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], {
+  const listed = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
     cwd: repoRoot,
     encoding: 'utf8',
   })
-    .split('\n')
+    .split('\0')
     .filter(Boolean)
   const liveSet = new Set(listed.filter(rel => {
     const source = join(repoRoot, rel)
@@ -58,8 +58,8 @@ function overlayWorktree(dir) {
   }))
   // Remove tracked files present in HEAD clone that were deleted or renamed in the current working tree
   // so probes never run against a hybrid HEAD + worktree residue (H5).
-  const cloneTracked = execFileSync('git', ['-C', dir, 'ls-files'], { encoding: 'utf8' })
-    .split('\n')
+  const cloneTracked = execFileSync('git', ['-C', dir, 'ls-files', '-z'], { encoding: 'utf8' })
+    .split('\0')
     .filter(Boolean)
   for (const rel of cloneTracked) {
     if (liveSet.has(rel)) continue
@@ -248,6 +248,7 @@ const PROBES = [
     gate: 10,
     expect: 'catch', // BUG-121 已修：取样扩到 .ts/.sh/.py/.cjs/.js
     marker: '__probe10.sh',
+    expectPattern: /hardcodes \/tmp\//,
     inject: dir => {
       // 夹具里的临时根在运行时拼出：工具自身若写死该字面量，会被它自己要检验的那道门判红。
       const scratchRoot = ['', 'tmp', 'evidence'].join('/')
@@ -259,10 +260,22 @@ const PROBES = [
     gate: 11,
     expect: 'catch', // BUG-120 已修：取样改为 index ∪ 未跟踪（--exclude-standard）
     marker: '__probe11.md',
+    expectPattern: /machine-local absolute home path/,
     inject: dir => {
       // 本机路径在运行时拼出：工具自身若写死 host 绝对路径会被 gate 11b 判红（门禁管的是仓库文件，不是夹具）。
       const homeStyle = ['', 'Users', 'probe', 'x'].join('/')
       writeFileSync(join(dir, '__probe11.md'), `# probe\n\n${homeStyle}\n`)
+    },
+  },
+  {
+    id: 'gate-11-非ASCII文件名本机路径',
+    gate: 11,
+    expect: 'catch', // Round-3 H1：git ls-files -z 防中文文件名被八进制转义而绕过 Gate 11
+    marker: '__probe11-中文.md',
+    expectPattern: /machine-local absolute home path/,
+    inject: dir => {
+      const homeStyle = ['', 'Users', 'probe', 'x'].join('/')
+      writeFileSync(join(dir, '__probe11-中文.md'), `# probe\n\n${homeStyle}\n`)
     },
   },
   {
@@ -344,7 +357,9 @@ function main() {
     const output = runGates(dir)
     const state = gateStates(output).get(probe.gate) ?? 'absent'
     const block = gateBlock(output, probe.gate)
-    const marked = block.includes(probe.marker) && (probe.expectPattern === undefined || probe.expectPattern.test(block))
+    const matchingLines = block.split('\n').filter(line => line.includes(probe.marker))
+    const marked = matchingLines.length > 0
+      && (probe.expectPattern === undefined || matchingLines.some(line => probe.expectPattern.test(line)))
     const caught = state === 'FAIL' && marked
 
     const want = probe.expect === 'catch'

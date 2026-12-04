@@ -74,12 +74,82 @@ export function stripFencedCodeBlocks(text) {
 }
 
 /**
- * Strip HTML comments (`<!-- ... -->`). Call after `stripFencedCodeBlocks`.
+ * Strip HTML comments (`<!-- ... -->`) outside fenced code blocks and inline code spans,
+ * preserving line breaks so line positions remain stable and a ` ``` ` line inside an HTML
+ * comment cannot open a bogus code fence.
  * @param {string} text
  * @returns {string}
  */
 export function stripHtmlComments(text) {
-  return text.replace(/<!--[\s\S]*?-->/g, '')
+  const src = normalizeNewlines(text)
+  let out = ''
+  let i = 0
+  let fenceChar = ''
+  let fenceLen = 0
+  while (i < src.length) {
+    const atLineStart = i === 0 || src[i - 1] === '\n'
+    if (atLineStart) {
+      const nl = src.indexOf('\n', i)
+      const lineEnd = nl === -1 ? src.length : nl
+      const line = src.slice(i, lineEnd)
+      if (fenceChar === '') {
+        const open = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+        if (open !== null) {
+          const marker = open[1] ?? ''
+          const info = open[2] ?? ''
+          if (marker[0] === '~' || !info.includes('`')) {
+            fenceChar = marker[0] ?? ''
+            fenceLen = marker.length
+            out += src.slice(i, nl === -1 ? src.length : nl + 1)
+            i = nl === -1 ? src.length : nl + 1
+            continue
+          }
+        }
+      } else {
+        const close = /^[ ]{0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)
+        if (close !== null) {
+          const marker = close[1] ?? ''
+          if (marker[0] === fenceChar && marker.length >= fenceLen) {
+            fenceChar = ''
+            fenceLen = 0
+          }
+        }
+        out += src.slice(i, nl === -1 ? src.length : nl + 1)
+        i = nl === -1 ? src.length : nl + 1
+        continue
+      }
+    }
+    if (src[i] === '\\' && i + 1 < src.length) {
+      out += src[i] + src[i + 1]
+      i += 2
+      continue
+    }
+    if (src[i] === '`') {
+      const span = matchCodeSpan(src, i)
+      if (span !== undefined) {
+        out += src.slice(i, span.end)
+        i = span.end
+        continue
+      }
+      while (i < src.length && src[i] === '`') {
+        out += src[i]
+        i += 1
+      }
+      continue
+    }
+    if (src.startsWith('<!--', i)) {
+      const closeIdx = src.indexOf('-->', i + 4)
+      if (closeIdx !== -1) {
+        const end = closeIdx + 3
+        out += src.slice(i, end).replace(/[^\n]/g, '')
+        i = end
+        continue
+      }
+    }
+    out += src[i]
+    i += 1
+  }
+  return out
 }
 
 /**
@@ -116,7 +186,9 @@ function matchCodeSpan(text, start) {
 }
 
 /**
- * Strip all CommonMark inline code spans (single and multi-backtick) from `text`.
+ * Strip all CommonMark inline code spans (single and multi-backtick) from `text`,
+ * honoring backslash-escaped backticks (`\``) outside code spans and preserving newlines
+ * inside stripped multi-line spans so line structure stays intact.
  * @param {string} text
  * @returns {string}
  */
@@ -124,9 +196,15 @@ export function stripInlineCodeSpans(text) {
   let out = ''
   let i = 0
   while (i < text.length) {
+    if (text[i] === '\\' && i + 1 < text.length) {
+      out += text[i] + text[i + 1]
+      i += 2
+      continue
+    }
     if (text[i] === '`') {
       const span = matchCodeSpan(text, i)
       if (span !== undefined) {
+        out += text.slice(i, span.end).replace(/[^\n]/g, '')
         i = span.end
         continue
       }
@@ -144,7 +222,8 @@ export function stripInlineCodeSpans(text) {
 }
 
 /**
- * Extract the decoded inner text of every CommonMark inline code span in `text` (outside fences).
+ * Extract the decoded inner text of every CommonMark inline code span in `text` (outside fences),
+ * honoring backslash-escaped backticks (`\``) outside code spans.
  * @param {string} text
  * @returns {string[]}
  */
@@ -154,6 +233,10 @@ export function extractInlineCodeSpans(text) {
   const spans = []
   let i = 0
   while (i < prose.length) {
+    if (prose[i] === '\\' && i + 1 < prose.length) {
+      i += 2
+      continue
+    }
     if (prose[i] === '`') {
       const span = matchCodeSpan(prose, i)
       if (span !== undefined) {
@@ -268,30 +351,54 @@ function findClosingBracket(text, openBracket) {
   return -1
 }
 
+const REF_DEF_TITLE_OPT = '(?:[ \\t]+(?:"(?:\\\\.|[^"\\\\\\n])*"|\'(?:\\\\.|[^\'\\\\\\n])*\'|\\((?:\\\\.|[^()\\\\\\n])*\\)))?'
+const REF_DEF_SINGLE = new RegExp(`^[ ]{0,3}\\[([^\\]\\n]+)\\]:[ \\t]*(?:<([^>\\n]+)>|([^\\s<>]+))${REF_DEF_TITLE_OPT}[ \\t]*$`)
+const REF_DEF_LABEL_ONLY = /^[ ]{0,3}\[([^\]\n]+)\]:[ \t]*$/
+const REF_DEF_CONT_DEST = new RegExp(`^[ \\t]*(?:<([^>\\n]+)>|([^\\s<>]+))${REF_DEF_TITLE_OPT}[ \\t]*$`)
+
 /**
  * Extract Markdown links from `text` (outside fenced code blocks and inline code spans).
  * Handles inline links with titles, `<angle-bracket>` destinations, nested brackets & backticked
- * labels, and full/collapsed/shortcut reference-style links.
+ * labels, and full/collapsed/shortcut reference-style links (including CommonMark §4.7 two-line definitions).
  * @param {string} text
  * @param {{ stripComments?: boolean }} [options]
  * @returns {Array<{ target: string, raw: string, kind: 'inline' | 'reference' }>}
  */
 export function extractMarkdownLinks(text, { stripComments = false } = {}) {
-  let body = stripFencedCodeBlocks(text)
-  if (stripComments) body = stripHtmlComments(body)
+  const withoutComments = stripComments ? stripHtmlComments(text) : text
+  const body = stripFencedCodeBlocks(withoutComments)
 
-  // First pass: collect CommonMark link reference definitions (`[ref]: dest "opt"`).
+  // First pass: collect CommonMark §4.7 link reference definitions (`[ref]: dest "opt"` or two-line `[ref]:\n  dest`).
   /** @type {Map<string, string>} */
   const refDefs = new Map()
   const refDefLineRanges = /** @type {Array<[number, number]>} */ ([])
+  const lines = body.split('\n')
   let offset = 0
-  for (const line of body.split('\n')) {
-    const defMatch = /^[ ]{0,3}\[([^\]\n]+)\]:[ \t]*(?:<([^>\n]+)>|([^\s<>]+))(?=[ \t]*(?:$|["'(]))/.exec(line)
+  for (let li = 0; li < lines.length; li += 1) {
+    const line = lines[li] ?? ''
+    const defMatch = REF_DEF_SINGLE.exec(line)
     if (defMatch !== null) {
       const key = normalizeRefLabel(defMatch[1] ?? '')
       const dest = (defMatch[2] ?? defMatch[3] ?? '').trim()
       if (key !== '' && dest !== '' && !refDefs.has(key)) refDefs.set(key, dest)
       refDefLineRanges.push([offset, offset + line.length])
+      offset += line.length + 1
+      continue
+    }
+    const labelOnly = REF_DEF_LABEL_ONLY.exec(line)
+    if (labelOnly !== null && li + 1 < lines.length) {
+      const nextLine = lines[li + 1] ?? ''
+      const contMatch = REF_DEF_CONT_DEST.exec(nextLine)
+      if (contMatch !== null) {
+        const key = normalizeRefLabel(labelOnly[1] ?? '')
+        const dest = (contMatch[1] ?? contMatch[2] ?? '').trim()
+        if (key !== '' && dest !== '' && !refDefs.has(key)) refDefs.set(key, dest)
+        const nextOffset = offset + line.length + 1
+        refDefLineRanges.push([offset, offset + line.length], [nextOffset, nextOffset + nextLine.length])
+        offset = nextOffset + nextLine.length + 1
+        li += 1
+        continue
+      }
     }
     offset += line.length + 1
   }
@@ -359,24 +466,39 @@ export function extractMarkdownLinks(text, { stripComments = false } = {}) {
 }
 
 /**
- * Split one Markdown table row into trimmed cell strings, honoring escaped pipes (`\|`).
+ * Count consecutive backslashes immediately preceding index `idx` in `str`.
+ * @param {string} str
+ * @param {number} idx
+ * @returns {number}
+ */
+function countPrecedingBackslashes(str, idx) {
+  let count = 0
+  for (let i = idx - 1; i >= 0 && str[i] === '\\'; i -= 1) count += 1
+  return count
+}
+
+/**
+ * Split one Markdown table row into trimmed cell strings, honoring escaped pipes (`\|`)
+ * while not misclassifying an escaped backslash before a real delimiter (`\\|`).
  * @param {string} row
  * @returns {string[]}
  */
 export function splitMarkdownTableRow(row) {
   let trimmed = row.trim()
   if (trimmed.startsWith('|')) trimmed = trimmed.slice(1)
-  if (trimmed.endsWith('|') && !trimmed.endsWith('\\|')) trimmed = trimmed.slice(0, -1)
+  if (trimmed.endsWith('|') && countPrecedingBackslashes(trimmed, trimmed.length - 1) % 2 === 0) {
+    trimmed = trimmed.slice(0, -1)
+  }
   /** @type {string[]} */
   const cells = []
   let current = ''
   for (let i = 0; i < trimmed.length; i += 1) {
-    if (trimmed[i] === '\\' && trimmed[i + 1] === '|') {
-      current += '|'
-      i += 1
-      continue
-    }
     if (trimmed[i] === '|') {
+      if (countPrecedingBackslashes(trimmed, i) % 2 === 1) {
+        // Odd number of backslashes: the immediately preceding `\` escapes this pipe.
+        current = `${current.slice(0, -1)}|`
+        continue
+      }
       cells.push(current.trim())
       current = ''
       continue
@@ -389,6 +511,7 @@ export function splitMarkdownTableRow(row) {
 
 /**
  * Parse Markdown pipe tables inside a section (already fence-stripped).
+ * Accepts GFM §4.10 delimiter cells with 1 or more hyphens (`-+`).
  * @param {string} section
  * @returns {Array<{ headers: string[], rows: string[][] }>}
  */
@@ -396,7 +519,7 @@ export function parseMarkdownTables(section) {
   const lines = normalizeNewlines(section).split('\n')
   /** @type {Array<{ headers: string[], rows: string[][] }>} */
   const tables = []
-  const isSep = (/** @type {string} */ line) => /^\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/.test(line.trim())
+  const isSep = (/** @type {string} */ line) => /^\|?(?:\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?$/.test(line.trim())
   let i = 0
   while (i + 1 < lines.length) {
     const headerLine = lines[i] ?? ''

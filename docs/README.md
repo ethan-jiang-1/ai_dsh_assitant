@@ -20,7 +20,7 @@
 
 | 合同 | 权威边界 |
 |---|---|
-| [contracts/product.md](contracts/product.md) | 产品目标（P1–P3 / O1–O6）、Q1–Q3 结构定案与 **vendor override 覆盖台账** |
+| [contracts/product.md](contracts/product.md) | 产品目标（P1–P3 / V5）、Q1–Q3 结构定案与 **vendor override 覆盖台账** |
 | [contracts/presets.md](contracts/presets.md) | 三档能力预设（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）与可选外挂边界 |
 | [contracts/security.md](contracts/security.md) | 致命三要素拆散、Lite-IFC 同步守卫、5 条 DSH 跨版本护栏与反注入规则 |
 | [contracts/data-model.md](contracts/data-model.md) | `<cabinetHome>/` 与 `<deskDir>/` 文件脑布局、`cabinet.yaml` 名册、安全克隆与 6 步轮转协议 |

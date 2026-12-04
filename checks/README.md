@@ -8,8 +8,8 @@
 
 | 目录 | 用途 |
 |---|---|
-| [`verify/`](verify/README.md) | 主门禁编排入口 `run.mjs`（`pnpm verify` / `--fast`）、`run-gates.mjs` 与 `verify-checks.mjs` |
-| [`gates/`](gates/README.md) | V2 16 条精兵门禁纯核与共享扫描原语 `shared.mjs` |
+| [`verify/`](verify/README.md) | 主门禁编排入口 `run.mjs`（`pnpm verify` / `--fast`）、`run-gates.mjs`、`verify-checks.mjs` 与归档封条工具 `seal-notes-archive.mjs` |
+| [`gates/`](gates/README.md) | V2 16 条精兵门禁纯核、共用 CommonMark 解析核 `markdown.mjs` 与共享扫描原语 `shared.mjs` |
 | [`release/`](release/README.md) | 只读发布/安装/升级验收检查（全部隔离运行于 `runtime/tmp/`） |
 | [`test/`](test/README.md) | 唯一测试入口 `run.mjs`、车道语法 `lanes.mjs` 与临时 `DSH_HOME` 预加载隔离 |
 | [`eval/`](eval/README.md) | Opt-in 生产 Agent 行为评测（`pnpm eval`；声明式错题集、`Rc/Rb/Mb`、雷区与 `pass@k`/`pass^k`） |

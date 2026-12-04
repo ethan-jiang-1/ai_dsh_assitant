@@ -205,8 +205,10 @@ export function noteFormatProblems({ notesRoot }) {
         for (const h2 of h2s.filter(h => BANNED_IMPLEMENTED.test(h))) {
           fail(`\`${h2}\` is proposal-era spec-speak; an implemented note states what is (fold it into Decision/Consequences)`)
         }
-        for (const line of prose) {
-          const plain = stripInlineCodeSpans(line)
+        // Strip inline code spans across the full fence-stripped text (preserving newlines) so
+        // valid multi-line inline code spans wrapping plan-tense markers do not false-positive.
+        const plainProseLines = stripInlineCodeSpans(prose.join('\n')).split('\n')
+        for (const plain of plainProseLines) {
           const match = BANNED_IMPLEMENTED_PLAN_PHRASE.exec(plain)
           if (match !== null) {
             fail(`inline plan-tense marker "${match[0]}" in implemented note — state shipped reality or move unbuilt work to proposed/ or _backlog/triggers.md`)

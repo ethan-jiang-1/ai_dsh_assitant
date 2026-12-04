@@ -9,6 +9,7 @@
 | `dsh.mjs` | 唯一 CLI 启动器（注入 `runtime/harness-home`、`runtime/tmp/host/`、proxy 与 overlay `--patch`） |
 | `start.sh` | `pnpm start` 一键 Web 启动（健康实例复用、产物自证、preflight 交接） |
 | `prepare.sh` | 构建/补齐 `vendor/dsh` 运行与 client 产物 |
+| `check-vendor-ready.mjs` | `pnpm typecheck` 前校验 `vendor/dsh` 声明与运行产物是否已由 `prepare.sh` 就绪 |
 | `setup.sh` | 在目标 `DSH_HOME` 建立 `dev` / `dev-task` profile、清理淘汰 V1 默认预设并挂载 `--patch` overlay |
 | `ensure-build.mjs` | 启动前复核包构建新鲜度并按需补 build |
 | `home.mjs` | 解析隔离 dev home 路径（`runtime/harness-home`） |
@@ -16,5 +17,5 @@
 | `launch-mode.mjs` | vendor CLI 预编译 vs 源码启动判据 |
 | `plugin-link.mjs` | plugin symlink / 依赖指纹对比辅助 |
 | `tmp.mjs` | `runtime/tmp/<用途>` 与 `scratch/<topic>` 仓内临时路径单一入口 |
-| `overlays/` | 仅通过 `--patch` 注入的开发期 overlay YAML（`profile-patch-dev.yml`、`profile-patch-headless.yml`） |
+| `overlays/` | 仅通过 `--patch` 注入的开发期 overlay YAML（`profile-patch-dev.yml`、`profile-patch-headless.yml`、`debug.overlay.yml`） |
 | `lib/` | `dev-credentials.mjs` 等隔离凭证读取辅助 |
