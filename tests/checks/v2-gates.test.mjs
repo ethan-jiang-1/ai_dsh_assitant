@@ -834,15 +834,38 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     const locCommentProblems = clientScriptSafetyProblems({ clientDir, bundlePath, maxClientLines: 3000 })
     expect(locCommentProblems.some(p => p.includes('declares 2500 LOC budget, but Gate 7b enforces 3000'))).toBe(true)
 
-    // 3b. Gate 7b 90% early-warning headroom check
+    // 3b. Gate 7b 90% early-warning headroom check (logical non-comment TS lines, excluding pure CSS modules)
     const warnClientDir = join(root, 'src-warn', 'client')
-    mkdirSync(warnClientDir, { recursive: true })
-    writeFileSync(join(warnClientDir, 'index.ts'), `${'// line\n'.repeat(89)}`, 'utf8')
+    mkdirSync(join(warnClientDir, 'chrome'), { recursive: true })
+    writeFileSync(join(warnClientDir, 'chrome', 'theme-styles.ts'), `${'export const CSS = `\n.a { color: red; }\n`\n'.repeat(40)}`, 'utf8')
+    writeFileSync(join(warnClientDir, 'index.ts'), `${'// comment line does not count\n'.repeat(50)}${'export const a = 1\n'.repeat(89)}`, 'utf8')
     expect(clientBudgetNotice({ clientDir: warnClientDir, maxClientLines: 100 })).toBeNull()
-    writeFileSync(join(warnClientDir, 'index.ts'), `${'// line\n'.repeat(90)}`, 'utf8')
+    writeFileSync(join(warnClientDir, 'index.ts'), `${'export const a = 1\n'.repeat(90)}`, 'utf8')
     expect(clientBudgetNotice({ clientDir: warnClientDir, maxClientLines: 100 })).toContain('90/100 LOC')
-    writeFileSync(join(warnClientDir, 'index.ts'), `${'// line\n'.repeat(101)}`, 'utf8')
+    writeFileSync(join(warnClientDir, 'index.ts'), `${'export const a = 1\n'.repeat(101)}`, 'utf8')
     expect(clientBudgetNotice({ clientDir: warnClientDir, maxClientLines: 100 })).toBeNull()
+
+    // 3c. Gate 7b style hygiene rejects minified CSS lines (> 320 chars) & excessive !important overrides
+    const badCssDir = join(root, 'src-bad-css', 'client')
+    mkdirSync(join(badCssDir, 'chrome'), { recursive: true })
+    writeFileSync(join(badCssDir, 'index.ts'), 'export const x = "__ModuleLoader__"\n', 'utf8')
+    writeFileSync(
+      join(badCssDir, 'chrome', 'theme-styles.ts'),
+      `export const CSS = \`\n.${'a'.repeat(330)} { color: red !important; }\n${'.b { display: none !important; }\n'.repeat(21)}\`\n`,
+      'utf8',
+    )
+    const cssProblems = clientScriptSafetyProblems({ clientDir: badCssDir, bundlePath, maxClientLines: 3000 })
+    expect(cssProblems.some(p => p.includes('never minified onto single lines'))).toBe(true)
+    expect(cssProblems.some(p => p.includes('!important overrides'))).toBe(true)
+
+    // 3d. Gate 2 single-owner guard rejects multiple client files mutating data-dsha-surface (BUG-387)
+    const dualSurfaceProblems = clientAntiPatternProblems({
+      clientSources: [
+        { path: 'src/client/sidebar-slots.ts', text: "document.documentElement.dataset.dshaSurface = 'lobby'\n" },
+        { path: 'src/client/hero-seat.ts', text: 'delete document.documentElement.dataset.dshaSurface\n' },
+      ],
+    })
+    expect(dualSurfaceProblems.some(p => p.includes('multiple client files mutate data-dsha-surface'))).toBe(true)
 
     // 4. Gate 8: bidirectional override ledger & UPSTREAM count parity
     const pkgDir = join(root, 'pkg')

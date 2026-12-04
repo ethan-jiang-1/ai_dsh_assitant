@@ -267,6 +267,8 @@ export function protocolConstantSyncProblems({ sourcesTsText, probeFiles }) {
  */
 export function clientAntiPatternProblems({ clientSources }) {
   const problems = []
+  /** @type {string[]} */
+  const surfaceWriters = []
   for (const file of clientSources) {
     const code = stripCodeComments(file.text)
     if (/\bdangerouslySetInnerHTML\b/.test(code)) {
@@ -284,6 +286,12 @@ export function clientAntiPatternProblems({ clientSources }) {
     if (/\/[^/\n]*(?:not found|enoent|sessions\s*目录|credentials\s*目录)[^/\n]*\/[gimsuy]*\s*\.\s*test\s*\(/.test(code) || /\b(?:err|e)\s*\.\s*message\s*\.\s*(?:match|search)\s*\(/.test(code)) {
       problems.push(`${file.path}: matches backend error text via regex — branch on structured errorCode / forbiddenReason instead`)
     }
+    if (/(?:dataset\.dshaSurface\s*=|delete\s+[^\n;]*dataset\.dshaSurface\b|setAttribute\s*\(\s*['"]data-dsha-surface['"]|removeAttribute\s*\(\s*['"]data-dsha-surface['"])/.test(code)) {
+      surfaceWriters.push(file.path)
+    }
+  }
+  if (surfaceWriters.length > 1) {
+    problems.push(`multiple client files mutate data-dsha-surface (${surfaceWriters.join(', ')}) — keep single surface owner to prevent unmount races (BUG-387)`)
   }
   return problems
 }

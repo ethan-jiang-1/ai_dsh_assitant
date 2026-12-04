@@ -107,22 +107,37 @@ export function packageBuildFreshnessProblems({
 }
 
 /**
- * Count total physical source lines across all `.ts` / `.tsx` files under `clientDir`.
+ * True when `filePath` is a pure static stylesheet module (`theme-styles.ts` / `*.styles.ts`).
+ * @param {string} filePath
+ * @returns {boolean}
+ */
+function isClientStylesheetModule(filePath) {
+  const norm = filePath.replaceAll('\\', '/')
+  return norm.endsWith('/theme-styles.ts') || norm.endsWith('.styles.ts')
+}
+
+/**
+ * Count non-empty, non-comment logical TypeScript lines across `.ts` / `.tsx` files under
+ * `clientDir`, excluding pure static CSS stylesheet modules (Slice 3: removes the perverse
+ * incentive to minify 44KB CSS onto single lines or drop defensive guards to stay under budget).
  * @param {string} clientDir
  * @returns {number}
  */
 function countClientSourceLines(clientDir) {
   let totalLines = 0
   for (const file of walk(clientDir, ['.ts', '.tsx'])) {
-    const raw = readFileSync(file, 'utf8')
-    totalLines += raw === '' ? 0 : raw.split('\n').length - (raw.endsWith('\n') ? 1 : 0)
+    if (isClientStylesheetModule(file)) continue
+    const code = stripCodeComments(readFileSync(file, 'utf8'))
+    for (const line of code.split('\n')) {
+      if (line.trim() !== '') totalLines += 1
+    }
   }
   return totalLines
 }
 
 /**
- * Gate 7b early-warning headroom check: returns an advisory notice once the client source tree
- * reaches `warnRatio` (default 90%, i.e., `2,700 / 3,000` LOC) so thin-UI growth is caught before
+ * Gate 7b early-warning headroom check: returns an advisory notice once client logical TS lines
+ * reach `warnRatio` (default 90%, i.e., `2,700 / 3,000` LOC) so thin-UI growth is caught before
  * hitting the hard ceiling. Returns `null` below `warnRatio` or above `maxClientLines` (where the
  * hard Gate 7b failure already fires).
  * @param {{ clientDir: string, maxClientLines?: number, warnRatio?: number }} input
@@ -132,21 +147,29 @@ export function clientBudgetNotice({ clientDir, maxClientLines = 3000, warnRatio
   const totalLines = countClientSourceLines(clientDir)
   const threshold = Math.floor(maxClientLines * warnRatio)
   if (totalLines >= threshold && totalLines <= maxClientLines) {
-    return `client source tree is ${totalLines}/${maxClientLines} LOC (>= ${Math.round(warnRatio * 100)}% threshold ${threshold}) — extract/trim before hitting Gate 7b hard cap`
+    return `client logical TS is ${totalLines}/${maxClientLines} LOC (>= ${Math.round(warnRatio * 100)}% threshold ${threshold}) — extract/trim before hitting Gate 7b hard cap`
   }
   return null
 }
 
 /**
  * Gate 7b: Client source tree stays free of bare external runtime imports, stays within the
- * `<= 3,000`-line thin-UI budget (V5), registers via `__ModuleLoader__`, and parses cleanly as a
- * classic script (`new Function`).
- * @param {{ clientDir: string, bundlePath: string, maxClientLines?: number }} input
+ * `<= 3,000`-line logical TS thin-UI budget (V5), enforces stylesheet hygiene on pure CSS modules
+ * (no minified single lines > `maxCssLineLength`, `!important` count <= `maxCssImportantCount`),
+ * registers via `__ModuleLoader__`, and parses cleanly as a classic script (`new Function`).
+ * @param {{ clientDir: string, bundlePath: string, maxClientLines?: number, maxCssLineLength?: number, maxCssImportantCount?: number }} input
  * @returns {string[]}
  */
-export function clientScriptSafetyProblems({ clientDir, bundlePath, maxClientLines = 3000 }) {
+export function clientScriptSafetyProblems({
+  clientDir,
+  bundlePath,
+  maxClientLines = 3000,
+  maxCssLineLength = 320,
+  maxCssImportantCount = 20,
+}) {
   const problems = []
   const sources = walk(clientDir, ['.ts', '.tsx'])
+  let importantTotal = 0
   for (const file of sources) {
     const raw = readFileSync(file, 'utf8')
     const code = stripCodeComments(raw)
@@ -156,10 +179,28 @@ export function clientScriptSafetyProblems({ clientDir, bundlePath, maxClientLin
         problems.push(`${file}: bare runtime import "${spec}" in browser client tree (use type-only imports or clientRequire)`)
       }
     }
+    if (isClientStylesheetModule(file)) {
+      const lines = raw.split('\n')
+      let longest = 0
+      let longestLineNo = 0
+      for (let i = 0; i < lines.length; i += 1) {
+        if (lines[i].length > longest) {
+          longest = lines[i].length
+          longestLineNo = i + 1
+        }
+      }
+      if (longest > maxCssLineLength) {
+        problems.push(`${file}: line ${longestLineNo} is ${longest} chars (max ${maxCssLineLength}) — keep CSS formatted and diff-reviewable, never minified onto single lines`)
+      }
+      importantTotal += (code.match(/!important\b/g) ?? []).length
+    }
+  }
+  if (importantTotal > maxCssImportantCount) {
+    problems.push(`client stylesheet modules contain ${importantTotal} !important overrides, exceeding the ceiling of ${maxCssImportantCount} — do not fight DSH host CSS`)
   }
   const totalLines = countClientSourceLines(clientDir)
   if (totalLines > maxClientLines) {
-    problems.push(`client source tree is ${totalLines} lines, exceeding the ${maxClientLines}-line thin-UI budget`)
+    problems.push(`client logical TS is ${totalLines} lines, exceeding the ${maxClientLines}-line thin-UI budget`)
   }
   const entry = join(clientDir, 'index.ts')
   if (existsSync(entry)) {
