@@ -1129,4 +1129,114 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     })
     expect(wireErrs).toEqual(['unusedC is exported by verify-checks.mjs but never invoked in checks/verify/run.mjs'])
   })
+
+  it('closes Round-4 parser and backlog edge cases (HTML-comment-with-fence order, unclosed HTML comments, formatted statuses, mid-line shortcut refs, nested images, unclosed backticks before fences, missing bug sequence)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'round4-gates-'))
+    dirs.push(root)
+
+    // H1 + M1 + L1: HTML comments containing fences, unclosed HTML comments, and unclosed backticks before fences
+    const notesRoot = join(root, 'notes')
+    const rgPath = join(root, '.rgignore')
+    writeFileSync(rgPath, '/notes/archived/\n/_backlog/_archive/\n', 'utf8')
+    writeFixture(notesRoot, 'proposed/AGENTS.md', '# p\n')
+    writeFixture(notesRoot, 'implemented/AGENTS.md', '# i\n')
+    writeFixture(notesRoot, 'rejected/AGENTS.md', '# r\n')
+    writeFixture(notesRoot, 'archived/AGENTS.md', '# a\n')
+
+    const bypassEntry = writeFixture(root, 'BYPASS.md', '<!--\nnotes/rejected/ .rgignore\n```md\n-->\n')
+    const fpEntry = writeFixture(root, 'FP.md', '<!--\n```md\ncommented\n-->\nSee notes/rejected/ and .rgignore\n')
+    const unclosedEntry = writeFixture(root, 'UNCLOSED.md', '<!-- notes/rejected/ .rgignore\n')
+    const r4Disc = adrDiscoveryGuardProblems({
+      notesRoot,
+      rgignorePath: rgPath,
+      entrySpecs: [
+        { file: bypassEntry, where: 'BYPASS.md', patterns: [/notes\/rejected\/?/, /\.rgignore/], hint: 'need' },
+        { file: fpEntry, where: 'FP.md', patterns: [/notes\/rejected\/?/, /\.rgignore/], hint: 'need' },
+        { file: unclosedEntry, where: 'UNCLOSED.md', patterns: [/notes\/rejected\/?/, /\.rgignore/], hint: 'need' },
+      ],
+    })
+    expect(r4Disc.some(p => p.includes('BYPASS.md'))).toBe(true)
+    expect(r4Disc.some(p => p.includes('FP.md'))).toBe(false)
+    expect(r4Disc.some(p => p.includes('UNCLOSED.md'))).toBe(true)
+
+    // H1 + M1 + L1 in noteFormatProblems, noteBodyProblems, and noteOwnerProblems
+    writeFixture(
+      notesRoot,
+      'implemented/feature/2026-12-04-html-fence.md',
+      VALID_IMPLEMENTED_NOTE.replace('What.', '<!--\n```md\n-->\nTODO unbuilt\nSee `docs/nonexistent.md` and [bad](../../../_backlog/issues/y.md).'),
+    )
+    const r4Fmt = noteFormatProblems({ notesRoot })
+    expect(r4Fmt.some(p => p.includes('2026-12-04-html-fence.md') && p.includes('TODO'))).toBe(true)
+    expect(r4Fmt.some(p => p.includes('missing the required `## Consequences`'))).toBe(false)
+    const r4Body = noteBodyProblems({ notesRoot, repoRoot: root })
+    expect(r4Body.some(p => p.includes('docs/nonexistent.md'))).toBe(true)
+    expect(r4Body.some(p => p.includes('../../../_backlog/issues/y.md'))).toBe(true)
+
+    const unclosedOwner = writeFixture(
+      root,
+      'docs/unclosed-owner.md',
+      'Unclosed ` tick\n```md\n<!--\n```\n` <!-- [fake](../notes/implemented/feature/2026-12-04-html-fence.md)\n',
+    )
+    const r4Owner = noteOwnerProblems({
+      notesRoot,
+      repoRoot: root,
+      liveDocsFiles: [unclosedOwner],
+      packageAgentsFiles: [],
+      processOwnerFiles: [],
+    })
+    expect(r4Owner.some(p => p.includes('2026-12-04-html-fence.md'))).toBe(true)
+
+    // H1 + M3: HTML comment with fence, mid-line shortcut ref followed by `:`, and nested image inside link (`[![alt](img)](url)`)
+    const docsDir = join(root, 'docs')
+    mkdirSync(docsDir, { recursive: true })
+    const r4Doc = join(docsDir, 'r4-links.md')
+    writeFileSync(
+      r4Doc,
+      [
+        '<!--',
+        '```md',
+        'commented',
+        '-->',
+        '[after-comment](../_backlog/issues/x.md)',
+        'See [midref]: check this.',
+        '[![badge](missing-img.png)](https://example.com)',
+        '[![backimg](../_backlog/issues/img.png)](https://example.com)',
+        '',
+        '[midref]: ../_backlog/issues/mid.md',
+      ].join('\n'),
+      'utf8',
+    )
+    const r4LinkErrs = docsLinksAndPathsProblems({
+      repoRoot: root,
+      markdownFiles: [{ file: r4Doc, where: 'docs/r4-links.md' }],
+      docsFiles: [{ file: r4Doc, where: 'docs/r4-links.md' }],
+    })
+    expect(r4LinkErrs.some(p => p.includes('missing-img.png'))).toBe(true)
+    const r4BackErrs = docsBacklogLinkProblems({ repoRoot: root, docsFiles: [{ file: r4Doc, where: 'docs/r4-links.md' }] })
+    expect(r4BackErrs).toHaveLength(3)
+
+    // M2 + H1 + L5: formatted slice status (`**待推进**`, `` `进行中` ``), bold `**可关闭：是**`, HTML-comment-with-fence before ledger, and missing bugs sequence lines
+    const bl = join(root, '_backlog')
+    mkdirSync(join(bl, 'issues'), { recursive: true })
+    mkdirSync(join(bl, 'bugs'), { recursive: true })
+    writeFileSync(join(bl, 'issues', 'README.md'), '- [f](261204-fmt.md)\n- [b](261204-bold.md)\n', 'utf8')
+    writeFileSync(
+      join(bl, 'issues', '261204-fmt.md'),
+      '---\nstatus: 已结\nopened: 2026-12-04\n---\n# Formatted\n\n<!--\n```md\n-->\n\n## 切片台账\n| 切片 | **状态** |\n|---|---|\n| S1 | **待推进** |\n| S2 | `进行中` |\n',
+      'utf8',
+    )
+    writeFileSync(
+      join(bl, 'issues', '261204-bold.md'),
+      '---\nstatus: 待落地\nopened: 2026-12-04\n---\n# Bold closable\n\n> 立卡：2026-12-04 ｜ 状态：待落地 ｜ **可关闭：是**\n\n## 切片台账\n| 切片 | 状态 |\n|---|---|\n| S1 | 待推进 |\n',
+      'utf8',
+    )
+    writeFileSync(join(bl, 'bugs', 'README.md'), '# Bugs (missing sequence lines)\n', 'utf8')
+    const r4Bl = backlogConsistencyProblems(bl)
+    expect(r4Bl.some(p => p.includes('261204-fmt.md') && p.includes('unfinished slice status "待推进"'))).toBe(true)
+    expect(r4Bl.some(p => p.includes('261204-fmt.md') && p.includes('unfinished slice status "进行中"'))).toBe(true)
+    expect(r4Bl.some(p => p.includes('261204-bold.md') && p.includes('must be archived out of _backlog/issues/'))).toBe(true)
+    expect(r4Bl.some(p => p.includes('261204-bold.md') && p.includes('unfinished slice status "待推进"'))).toBe(true)
+    expect(r4Bl.some(p => p.includes('missing "已分配到 BUG-0"'))).toBe(true)
+    expect(r4Bl.some(p => p.includes('missing "Next BUG ID = 1"'))).toBe(true)
+  })
 })

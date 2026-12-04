@@ -30,6 +30,36 @@ export function hasUriScheme(target) {
 }
 
 /**
+ * Check whether a single line opens a CommonMark fenced code block.
+ * @param {string} line
+ * @returns {{ char: string, len: number } | undefined}
+ */
+function matchFenceOpen(line) {
+  const open = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+  if (open === null) return undefined
+  const marker = open[1] ?? ''
+  const info = open[2] ?? ''
+  // CommonMark: backtick fence info strings cannot contain backticks (prevents prose
+  // lines starting with inline triple-backtick code like ```` ```code``` ```` from opening a fence).
+  if (marker[0] === '`' && info.includes('`')) return undefined
+  return { char: marker[0] ?? '', len: marker.length }
+}
+
+/**
+ * Check whether a single line closes an active CommonMark fenced code block.
+ * @param {string} line
+ * @param {string} fenceChar
+ * @param {number} fenceLen
+ * @returns {boolean}
+ */
+function isFenceClose(line, fenceChar, fenceLen) {
+  const close = /^[ ]{0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)
+  if (close === null) return false
+  const marker = close[1] ?? ''
+  return marker[0] === fenceChar && marker.length >= fenceLen
+}
+
+/**
  * Strip CommonMark fenced code blocks (backtick or tilde, length >= 3, indented up to 3 spaces,
  * closing fence of same character and length >= opening fence). Replaces stripped lines with
  * empty lines so line boundaries and line counts remain intact.
@@ -44,28 +74,18 @@ export function stripFencedCodeBlocks(text) {
   let fenceLen = 0
   for (const line of lines) {
     if (fenceChar === '') {
-      const open = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/.exec(line)
-      if (open !== null) {
-        const marker = open[1] ?? ''
-        const info = open[2] ?? ''
-        // CommonMark: backtick fence info strings cannot contain backticks (prevents prose
-        // lines starting with inline triple-backtick code like ```` ```code``` ```` from opening a fence).
-        if (marker[0] === '~' || !info.includes('`')) {
-          fenceChar = marker[0] ?? ''
-          fenceLen = marker.length
-          out.push('')
-          continue
-        }
+      const open = matchFenceOpen(line)
+      if (open !== undefined) {
+        fenceChar = open.char
+        fenceLen = open.len
+        out.push('')
+        continue
       }
       out.push(line)
     } else {
-      const close = /^[ ]{0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)
-      if (close !== null) {
-        const marker = close[1] ?? ''
-        if (marker[0] === fenceChar && marker.length >= fenceLen) {
-          fenceChar = ''
-          fenceLen = 0
-        }
+      if (isFenceClose(line, fenceChar, fenceLen)) {
+        fenceChar = ''
+        fenceLen = 0
       }
       out.push('')
     }
@@ -74,9 +94,9 @@ export function stripFencedCodeBlocks(text) {
 }
 
 /**
- * Strip HTML comments (`<!-- ... -->`) outside fenced code blocks and inline code spans,
- * preserving line breaks so line positions remain stable and a ` ``` ` line inside an HTML
- * comment cannot open a bogus code fence.
+ * Strip HTML comments (`<!-- ... -->`, and unclosed `<!-- ... EOF` per CommonMark §4.6)
+ * outside fenced code blocks and inline code spans, preserving line breaks so line positions
+ * remain stable and a ` ``` ` line inside an HTML comment cannot open a bogus code fence.
  * @param {string} text
  * @returns {string}
  */
@@ -93,26 +113,18 @@ export function stripHtmlComments(text) {
       const lineEnd = nl === -1 ? src.length : nl
       const line = src.slice(i, lineEnd)
       if (fenceChar === '') {
-        const open = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/.exec(line)
-        if (open !== null) {
-          const marker = open[1] ?? ''
-          const info = open[2] ?? ''
-          if (marker[0] === '~' || !info.includes('`')) {
-            fenceChar = marker[0] ?? ''
-            fenceLen = marker.length
-            out += src.slice(i, nl === -1 ? src.length : nl + 1)
-            i = nl === -1 ? src.length : nl + 1
-            continue
-          }
+        const open = matchFenceOpen(line)
+        if (open !== undefined) {
+          fenceChar = open.char
+          fenceLen = open.len
+          out += src.slice(i, nl === -1 ? src.length : nl + 1)
+          i = nl === -1 ? src.length : nl + 1
+          continue
         }
       } else {
-        const close = /^[ ]{0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)
-        if (close !== null) {
-          const marker = close[1] ?? ''
-          if (marker[0] === fenceChar && marker.length >= fenceLen) {
-            fenceChar = ''
-            fenceLen = 0
-          }
+        if (isFenceClose(line, fenceChar, fenceLen)) {
+          fenceChar = ''
+          fenceLen = 0
         }
         out += src.slice(i, nl === -1 ? src.length : nl + 1)
         i = nl === -1 ? src.length : nl + 1
@@ -139,12 +151,10 @@ export function stripHtmlComments(text) {
     }
     if (src.startsWith('<!--', i)) {
       const closeIdx = src.indexOf('-->', i + 4)
-      if (closeIdx !== -1) {
-        const end = closeIdx + 3
-        out += src.slice(i, end).replace(/[^\n]/g, '')
-        i = end
-        continue
-      }
+      const end = closeIdx === -1 ? src.length : closeIdx + 3
+      out += src.slice(i, end).replace(/[^\n]/g, '')
+      i = end
+      continue
     }
     out += src[i]
     i += 1
@@ -153,9 +163,20 @@ export function stripHtmlComments(text) {
 }
 
 /**
+ * Strip non-prose CommonMark blocks in canonical order: HTML comments first (so a ` ``` `
+ * line inside a comment cannot open a bogus fence), then fenced code blocks.
+ * @param {string} text
+ * @returns {string}
+ */
+export function stripMarkdownNonProse(text) {
+  return stripFencedCodeBlocks(stripHtmlComments(text))
+}
+
+/**
  * Find the closing index of a CommonMark backtick run starting at `start` (where `text[start] === '`'`).
  * Returns `{ end, inner }` where `end` is the index immediately after the closing backticks,
- * or `undefined` if unclosed (within the same paragraph — never crosses a blank line).
+ * or `undefined` if unclosed (within the same paragraph — never crosses a blank line or a fenced
+ * code block opener).
  * @param {string} text
  * @param {number} start
  * @returns {{ end: number, inner: string } | undefined}
@@ -165,7 +186,13 @@ function matchCodeSpan(text, start) {
   while (start + len < text.length && text[start + len] === '`') len += 1
   let i = start + len
   while (i < text.length) {
-    if (text[i] === '\n' && text[i + 1] === '\n') return undefined
+    if (text[i] === '\n') {
+      if (text[i + 1] === '\n') return undefined
+      const nextLineStart = i + 1
+      const nextNl = text.indexOf('\n', nextLineStart)
+      const nextLine = text.slice(nextLineStart, nextNl === -1 ? text.length : nextNl)
+      if (matchFenceOpen(nextLine) !== undefined) return undefined
+    }
     if (text[i] === '`') {
       let run = 0
       while (i + run < text.length && text[i + run] === '`') run += 1
@@ -228,7 +255,7 @@ export function stripInlineCodeSpans(text) {
  * @returns {string[]}
  */
 export function extractInlineCodeSpans(text) {
-  const prose = stripFencedCodeBlocks(text)
+  const prose = stripMarkdownNonProse(text)
   /** @type {string[]} */
   const spans = []
   let i = 0
@@ -357,16 +384,32 @@ const REF_DEF_LABEL_ONLY = /^[ ]{0,3}\[([^\]\n]+)\]:[ \t]*$/
 const REF_DEF_CONT_DEST = new RegExp(`^[ \\t]*(?:<([^>\\n]+)>|([^\\s<>]+))${REF_DEF_TITLE_OPT}[ \\t]*$`)
 
 /**
- * Extract Markdown links from `text` (outside fenced code blocks and inline code spans).
+ * Check whether index `idx` sits at column 0..3 (preceded only by 0..3 spaces on its line).
+ * @param {string} str
+ * @param {number} idx
+ * @returns {boolean}
+ */
+function isAtLineStartCol0To3(str, idx) {
+  const prevNl = str.lastIndexOf('\n', idx - 1)
+  const lineStart = prevNl === -1 ? 0 : prevNl + 1
+  if (idx - lineStart > 3) return false
+  for (let p = lineStart; p < idx; p += 1) {
+    if (str[p] !== ' ') return false
+  }
+  return true
+}
+
+/**
+ * Extract Markdown links from `text` (outside HTML comments, fenced code blocks, and inline code spans).
  * Handles inline links with titles, `<angle-bracket>` destinations, nested brackets & backticked
- * labels, and full/collapsed/shortcut reference-style links (including CommonMark §4.7 two-line definitions).
+ * labels, nested images inside link labels (`[![alt](img)](url)`), and full/collapsed/shortcut
+ * reference-style links (including CommonMark §4.7 two-line definitions and mid-line `[ref]:`).
  * @param {string} text
  * @param {{ stripComments?: boolean }} [options]
  * @returns {Array<{ target: string, raw: string, kind: 'inline' | 'reference' }>}
  */
-export function extractMarkdownLinks(text, { stripComments = false } = {}) {
-  const withoutComments = stripComments ? stripHtmlComments(text) : text
-  const body = stripFencedCodeBlocks(withoutComments)
+export function extractMarkdownLinks(text, { stripComments = true } = {}) {
+  const body = stripComments ? stripMarkdownNonProse(text) : stripFencedCodeBlocks(text)
 
   // First pass: collect CommonMark §4.7 link reference definitions (`[ref]: dest "opt"` or two-line `[ref]:\n  dest`).
   /** @type {Map<string, string>} */
@@ -416,52 +459,67 @@ export function extractMarkdownLinks(text, { stripComments = false } = {}) {
     links.push({ target, raw: trimmed, kind })
   }
 
-  let i = 0
-  while (i < body.length) {
-    if (body[i] === '\\' && i + 1 < body.length) { i += 2; continue }
-    if (body[i] === '`') {
-      const span = matchCodeSpan(body, i)
-      if (span !== undefined) { i = span.end; continue }
-      while (i < body.length && body[i] === '`') i += 1
-      continue
-    }
-    if (body[i] === '[' && !inRefDefLine(i)) {
-      const close = findClosingBracket(body, i)
-      if (close > i) {
-        const label = body.slice(i + 1, close)
-        const next = body[close + 1]
-        if (next === '(') {
-          const parsed = parseInlineDestination(body, close + 1)
-          if (parsed !== undefined) {
-            pushLink(parsed.dest, 'inline')
-            i = parsed.end
-            continue
-          }
-        } else if (next === '[') {
-          const refClose = findClosingBracket(body, close + 1)
-          if (refClose > close + 1) {
-            const rawRef = body.slice(close + 2, refClose)
-            const key = normalizeRefLabel(rawRef === '' ? label : rawRef)
+  /**
+   * Scan `[start, end)` for Markdown links (or nested image links only when `imagesOnly` is true).
+   * @param {number} start
+   * @param {number} end
+   * @param {boolean} imagesOnly
+   */
+  const scanRange = (start, end, imagesOnly) => {
+    let i = start
+    while (i < end) {
+      if (body[i] === '\\' && i + 1 < end) { i += 2; continue }
+      if (body[i] === '`') {
+        const span = matchCodeSpan(body, i)
+        if (span !== undefined && span.end <= end) { i = span.end; continue }
+        while (i < end && body[i] === '`') i += 1
+        continue
+      }
+      const isImageTrigger = body[i] === '!' && i + 1 < end && body[i + 1] === '['
+      const bracketIdx = imagesOnly ? (isImageTrigger ? i + 1 : -1) : (body[i] === '[' ? i : -1)
+      if (bracketIdx !== -1 && !inRefDefLine(bracketIdx)) {
+        const close = findClosingBracket(body, bracketIdx)
+        if (close > bracketIdx && close < end) {
+          const label = body.slice(bracketIdx + 1, close)
+          const next = close + 1 < end ? body[close + 1] : undefined
+          if (next === '(') {
+            const parsed = parseInlineDestination(body, close + 1)
+            if (parsed !== undefined && parsed.end <= end) {
+              pushLink(parsed.dest, 'inline')
+              if (!imagesOnly && label.includes('![')) scanRange(bracketIdx + 1, close, true)
+              i = parsed.end
+              continue
+            }
+          } else if (next === '[') {
+            const refClose = findClosingBracket(body, close + 1)
+            if (refClose > close + 1 && refClose < end) {
+              const rawRef = body.slice(close + 2, refClose)
+              const key = normalizeRefLabel(rawRef === '' ? label : rawRef)
+              const dest = refDefs.get(key)
+              if (dest !== undefined) {
+                pushLink(dest, 'reference')
+                if (!imagesOnly && label.includes('![')) scanRange(bracketIdx + 1, close, true)
+                i = refClose + 1
+                continue
+              }
+            }
+          } else if (next !== ':' || !isAtLineStartCol0To3(body, bracketIdx)) {
+            const key = normalizeRefLabel(label)
             const dest = refDefs.get(key)
             if (dest !== undefined) {
               pushLink(dest, 'reference')
-              i = refClose + 1
+              if (!imagesOnly && label.includes('![')) scanRange(bracketIdx + 1, close, true)
+              i = close + 1
               continue
             }
           }
-        } else if (next !== ':') {
-          const key = normalizeRefLabel(label)
-          const dest = refDefs.get(key)
-          if (dest !== undefined) {
-            pushLink(dest, 'reference')
-            i = close + 1
-            continue
-          }
         }
       }
+      i += 1
     }
-    i += 1
   }
+
+  scanRange(0, body.length, false)
   return links
 }
 

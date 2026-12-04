@@ -19,7 +19,7 @@ Status: implemented
 
 **Dev 观测直通车。** 新增 dev-only overlay [`tools/dev/overlays/debug.overlay.yml`](../../../tools/dev/overlays/debug.overlay.yml)，启用原生 `ui-trajectory`、`dsh-experimental-inspector`（`captureFetch: true`）与 `dsh-experimental-session-inspector`；核心 `cordis.patch.yml` 保持零实验包（门禁 8 机械守卫）。排障分三档写在 [`docs/guides/run-ops.md`](../../../docs/guides/run-ops.md)：5 秒 `/cabinet-diagnostics` → dev overlay 实时深潜 → 10 秒 `pnpm diagnose --cabinet` 离线复盘。
 
-**离线多席还原探针。** [`probes/diagnose/`](../../../probes/diagnose/README.md) 从会话日志重建跨席联邦拓扑：主理人根会话 + 被委派隔离专席（经 `plugin:cabinet/dispatch` / `dispatches.json` / `cabinet-consult`）+ 子代理树（`parentSession`），对齐 `dsh-session-stats` 指标口径，并按 `session/end-seed { inherited: true }` 跳过 fork 继承前缀防重复计费。事后只读检测 5 类 V3 反模式：`b8-header-drift`、`context-leak`、`l0-overwrite-or-effort-miss`、`memory-raw-fs-attempt`、`dispatch-anomaly`，并按时间窗关联宿主日志与 `audit/ifc-approvals.jsonl`。
+**离线多席还原探针。** [`probes/diagnose/`](../../../probes/diagnose/README.md) 从会话日志重建跨席联邦拓扑：主理人根会话 + 被委派隔离专席（经 `plugin:cabinet/dispatch` / `dispatches.json` / `cabinet-consult`）+ 子代理树（`parentSession`），对齐 `dsh-session-stats` 指标口径，并按 `session/end-seed { inherited: true }` 跳过 fork 继承前缀防重复计费。事后只读检测初始 5 类 V3 反模式（`b8-header-drift`、`context-leak`、`l0-overwrite-or-effort-miss`、`memory-raw-fs-attempt`、`dispatch-anomaly`；后续随 V5 多事项演进扩充至 V3+V5 共 13 类，现行清单见 [`probes/diagnose/README.md`](../../../probes/diagnose/README.md)），并按时间窗关联宿主日志与 `audit/ifc-approvals.jsonl`。
 
 ## Alternatives considered
 
@@ -45,4 +45,4 @@ Status: implemented
 
 ## Testing
 
-`tests/host/observability.spec.ts` 用真实 `SessionStore` 钉住 `WARN(2)` 丢失负控、脱敏/轮转/dispose、6 类记录的 `deriveMessages()` 零污染与 Headless 回退；`tests/host/session-diagnose.spec.ts` 用真实 v4 日志钉住多帧 + Skippable Frame + 损坏尾帧恢复、fork `ownOnly`、跨席与子代理联邦的 5 类反模式，以及 `resume` 零误报。
+`tests/host/observability.spec.ts` 用真实 `SessionStore` 钉住 `WARN(2)` 丢失负控、脱敏/轮转/dispose、6 类记录的 `deriveMessages()` 零污染与 Headless 回退；`tests/host/session-diagnose.spec.ts` 用真实 v4 日志钉住多帧 + Skippable Frame + 损坏尾帧恢复、fork `ownOnly`、跨席与子代理联邦的反模式体检，以及 `resume` 零误报。

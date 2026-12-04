@@ -12,7 +12,7 @@ import {
   extractMarkdownLinks,
   hasUriScheme,
   parseMarkdownTables,
-  stripFencedCodeBlocks,
+  stripMarkdownNonProse,
 } from './markdown.mjs'
 import { frontmatterBlock, guardDirectExecution, read } from './shared.mjs'
 
@@ -79,7 +79,7 @@ export function docsBacklogLinkProblems({ repoRoot, docsFiles, packageReadme }) 
   }
   if (packageReadme !== undefined && existsSync(packageReadme.file)) {
     const raw = read(packageReadme.file)
-    const prose = stripFencedCodeBlocks(raw)
+    const prose = stripMarkdownNonProse(raw)
     if (/_backlog\b/.test(prose)) {
       problems.push(`${packageReadme.where}: shipped package README must not point into internal _backlog/`)
     }
@@ -148,18 +148,20 @@ export function backlogConsistencyProblems(backlogRoot) {
       }
       const rawStatus = fm !== undefined ? (/^status:\s*([^\s#]+)/m.exec(fm)?.[1] ?? '') : ''
       const status = rawStatus.replace(/^['"]|['"]$/g, '')
-      const bodyNoFences = stripFencedCodeBlocks(text)
-      const headerSection = bodyNoFences.split(/\n##\s+/)[0] ?? ''
+      const bodyProse = stripMarkdownNonProse(text)
+      const headerSection = (bodyProse.split(/\n##\s+/)[0] ?? '').replace(/[*_`~]+/g, '')
+      const plainBody = bodyProse.replace(/[*_`~]+/g, '')
       const inlineClosable = /^>[^\n]*(?:^|[｜|\s])可关闭[:：]\s*是(?=$|\s|[｜|])/m.test(headerSection)
-      const standaloneClosable = /^可关闭[:：]\s*是[ \t]*$/m.test(bodyNoFences)
+      const standaloneClosable = /^可关闭[:：]\s*是[ \t]*$/m.test(plainBody)
       const closing = /^(?:已结|已落地|叫停|archived|closed)$/.test(status) || inlineClosable || standaloneClosable
       if (closing) {
         problems.push(`_backlog/issues/${name}: marked settled/可关闭：是 and must be archived out of _backlog/issues/`)
-        const ledger = /(?:^|\n)##[ \t]+切片台账[ \t]*\n([\s\S]*?)(?=\n##[ \t]+|$)/.exec(bodyNoFences)?.[1] ?? ''
+        const ledger = /(?:^|\n)##[ \t]+切片台账[ \t]*\n([\s\S]*?)(?=\n##[ \t]+|$)/.exec(bodyProse)?.[1] ?? ''
         for (const table of parseMarkdownTables(ledger)) {
-          const statusIdx = table.headers.findIndex(h => /^状态$/.test(h))
+          const statusIdx = table.headers.findIndex(h => /^状态$/.test(h.replace(/[*_`~]+/g, '').trim()))
           for (const cells of table.rows) {
-            const rowStatus = statusIdx >= 0 ? (cells[statusIdx] ?? '') : (cells.at(-1) ?? '')
+            const rawCell = statusIdx >= 0 ? (cells[statusIdx] ?? '') : (cells.at(-1) ?? '')
+            const rowStatus = rawCell.replace(/[*_`~]+/g, '').trim()
             if (/^(?:待推进|进行中|待落地|阻塞)$/.test(rowStatus)) {
               problems.push(`_backlog/issues/${name}: cannot mark settled/可关闭：是 while ## 切片台账 still has unfinished slice status "${rowStatus}"`)
             }
@@ -231,11 +233,15 @@ function bugCardProblems(backlogRoot) {
   }
 
   const assigned = /已分配到\s*BUG-(\d+)/.exec(index)?.[1]
-  if (assigned !== undefined && Number(assigned) !== maxId) {
+  if (assigned === undefined) {
+    problems.push(`_backlog/bugs/README.md: missing "已分配到 BUG-${maxId}" sequence declaration`)
+  } else if (Number(assigned) !== maxId) {
     problems.push(`_backlog/bugs/README.md: 已分配到 BUG-${assigned}, but the highest id on disk is BUG-${maxId}`)
   }
   const declaredNext = /Next BUG ID\s*=\s*(\d+)/.exec(index)?.[1]
-  if (declaredNext !== undefined && Number(declaredNext) !== maxId + 1) {
+  if (declaredNext === undefined) {
+    problems.push(`_backlog/bugs/README.md: missing "Next BUG ID = ${maxId + 1}" sequence declaration`)
+  } else if (Number(declaredNext) !== maxId + 1) {
     problems.push(`_backlog/bugs/README.md: Next BUG ID = ${declaredNext}, but the highest id on disk is BUG-${maxId} (expected ${maxId + 1})`)
   }
 
@@ -256,9 +262,10 @@ function bugCardProblems(backlogRoot) {
     }
     const rawStatus = /^status:\s*([^\s#]+)/m.exec(fm)?.[1] ?? ''
     const status = rawStatus.replace(/^['"]|['"]$/g, '')
-    const bodyNoFences = stripFencedCodeBlocks(text)
-    const headerSection = bodyNoFences.split(/\n##\s+/)[0] ?? ''
-    const closable = /^>[^\n]*(?:^|[｜|\s])可关闭[:：]\s*是(?=$|\s|[｜|])/m.test(headerSection) || /^可关闭[:：]\s*是[ \t]*$/m.test(bodyNoFences)
+    const bodyProse = stripMarkdownNonProse(text)
+    const headerSection = (bodyProse.split(/\n##\s+/)[0] ?? '').replace(/[*_`~]+/g, '')
+    const plainBody = bodyProse.replace(/[*_`~]+/g, '')
+    const closable = /^>[^\n]*(?:^|[｜|\s])可关闭[:：]\s*是(?=$|\s|[｜|])/m.test(headerSection) || /^可关闭[:：]\s*是[ \t]*$/m.test(plainBody)
     if (/^(?:已修|待修|archived|closed)$/.test(status) || closable) {
       problems.push(`_backlog/bugs/${name}: marked settled/可关闭：是 and must be archived out of _backlog/bugs/`)
     }

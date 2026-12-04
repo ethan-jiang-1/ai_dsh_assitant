@@ -115,7 +115,7 @@ export function localeShapeProblems(locales) {
 /**
  * The two documents a plugin and its product owe a reader: the package README (install / what /
  * configuration / data / compatibility / upgrade / uninstall — the order the host's own packages
- * use) and the generated install manual (the ten-section skeleton). Shape only: this judge does not
+ * use) and the generated install manual (the eight-section skeleton). Shape only: this judge does not
  * read prose. It exists because both documents are generated or hand-maintained next to code that
  * moves, and the failure is silent — a missing "Upgrade" section is a reader who cannot roll back.
  * @param input - `{ readme, manual }`: the package README text and the generated manual text.
@@ -164,7 +164,7 @@ export function docShapeProblems({ readme, manual }) {
   ]
   const manualLines = manual.split('\n')
   for (const [heading, label] of manualHeadings) {
-    if (!manualLines.some(line => line.startsWith(heading))) problems.push(`manual: missing "${heading}" (${label}) — the install manual keeps the ten-section skeleton`)
+    if (!manualLines.some(line => line.startsWith(heading))) problems.push(`manual: missing "${heading}" (${label}) — the install manual keeps the eight-section skeleton`)
   }
   return problems
 }

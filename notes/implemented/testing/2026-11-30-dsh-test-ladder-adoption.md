@@ -43,7 +43,7 @@ Status: implemented
 
 五级台阶有了唯一归属：政策在 `docs/testing.md`，常备指令在两份 `AGENTS.md`，操作细节在技能里，机械地板在门禁 2，理由在这里——加一个测试资产时不必再问「这算不算台阶 4」。
 
-代价是 `tests/checks/v2-gates.test.mjs` 要为每条新断言补负例（门禁必须真的会红），且快照与转录在提示面变化时要人工过目刷新；`DSH_SNAPSHOT` 单一开关也意味着本地刷新不再能靠私有变量走捷径。
+代价是 `tests/checks/v2-gates.test.mjs` 要为每条新断言补负例（门禁必须真的会红），且快照与转录在提示面变化时要人工过目刷新；`DSH_SNAPSHOT` 成为文档与 CI 的主开关（旧私有变量仅保留过渡别名，不另造新入口）。
 
 ## Testing
 

@@ -15,9 +15,8 @@ import {
   extractMarkdownLinks,
   hasUriScheme,
   normalizeNewlines,
-  stripFencedCodeBlocks,
-  stripHtmlComments,
   stripInlineCodeSpans,
+  stripMarkdownNonProse,
 } from './markdown.mjs'
 import { guardDirectExecution } from './shared.mjs'
 
@@ -191,7 +190,7 @@ export function noteFormatProblems({ notesRoot }) {
       }
       if (lines[3] !== '') fail('line 4 must be blank')
 
-      const prose = stripFencedCodeBlocks(raw).split('\n')
+      const prose = stripMarkdownNonProse(raw).split('\n')
       if (prose.filter(line => line.startsWith('Status:')).length !== 1) {
         fail('the line-3 `Status:` line must be the only one in the file')
       }
@@ -460,7 +459,7 @@ export function adrDiscoveryGuardProblems({ notesRoot, rgignorePath, entrySpecs 
       errors.push(`${where}: missing ADR discovery entrypoint`)
       continue
     }
-    const text = stripHtmlComments(stripFencedCodeBlocks(readFileSync(file, 'utf8')))
+    const text = stripMarkdownNonProse(readFileSync(file, 'utf8'))
     if (patterns.some(re => !re.test(text))) {
       errors.push(`${where}: missing ADR discovery pointer (${hint})`)
     }
