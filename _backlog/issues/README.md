@@ -7,6 +7,7 @@
 | 卡 | 状态 | 一句话 |
 |---|---|---|
 | [261204-executive-ux-lobby-and-matter-brief.md](261204-executive-ux-lobby-and-matter-brief.md) | 待落地 | 方案 A+（DSH-Native 终版）：~180 行左栏薄壳行动看板 + 全原生拍板/幕僚/交付/布局协同与暖纸双境 |
+| [261204-adr-lineage-dsh-native-ssot.md](261204-adr-lineage-dsh-native-ssot.md) | 待落地 | 完整吸纳纯二层 DSH-Native SSOT ADR 脉络：`.rgignore` 双排 + 4 篇历史 `rejected/` 示范 + 20 篇 `docs/` 分层挂链 + 12 处入口统一找法 + 负知识与复活三态闭环 + Gate 13/14/16 与 CI `probe:gates` |
 
 ## 写一张卡
 

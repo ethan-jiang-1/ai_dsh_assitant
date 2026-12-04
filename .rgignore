@@ -1,0 +1,4 @@
+# Frozen Agent Notes and archived backlog cards are historical snapshots, not current search authority.
+# Pass the path explicitly (e.g. `rg <term> notes/archived/`) when doing intentional historical archaeology.
+/notes/archived/
+/_backlog/_archive/

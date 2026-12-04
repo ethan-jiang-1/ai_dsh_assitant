@@ -63,6 +63,7 @@ import {
   noteTreeProblems,
   noteFormatProblems,
   noteBodyProblems,
+  noteOwnerProblems,
   noteArchiveProblems,
 } from './verify-checks.mjs'
 import { MAINTENANCE_SCAN_ROOTS, read, walk } from '../gates/shared.mjs'
@@ -315,16 +316,52 @@ check('gate 14: docs/ never links back into _backlog/ (nor shipped package READM
 check('gate 15: _backlog/ active issues & research indexes match disk', () =>
   backlogConsistencyProblems(join(repoRoot, '_backlog')))
 
-check('gate 16: Agent Note tree/format/body/archive & skills frontmatter / pure-English curated skills', () => [
-  ...noteTreeProblems({ notesRoot: join(repoRoot, 'notes') }),
-  ...noteFormatProblems({ notesRoot: join(repoRoot, 'notes') }),
-  ...noteBodyProblems({ notesRoot: join(repoRoot, 'notes'), repoRoot }),
-  ...noteArchiveProblems({ notesRoot: join(repoRoot, 'notes') }),
-  ...skillsHomeProblems({
-    curatedSkillsDir: join(packageDir, 'presets', 'assistant', 'skills'),
-    devSkillsDir: join(repoRoot, '.agents', 'skills'),
-  }),
-])
+check('gate 16: Agent Note tree/format/body/owner/archive & skills frontmatter / pure-English curated skills', () => {
+  const liveDomainDocs = [
+    ...['architecture.md', 'policy.md', 'testing.md', 'AGENTS.md'].map(name => join(repoRoot, 'docs', name)),
+    ...walk(join(repoRoot, 'docs', 'contracts'), ['.md']),
+    ...walk(join(repoRoot, 'docs', 'guides'), ['.md']),
+  ].filter(existsSync)
+  const packageAgents = [
+    join(packageDir, 'AGENTS.md'),
+    join(coreDir, 'AGENTS.md'),
+  ].filter(existsSync)
+  const processOwners = [
+    join(repoRoot, 'AGENTS.md'),
+    join(repoRoot, 'notes', 'README.md'),
+    join(repoRoot, 'notes', 'AGENTS.md'),
+    join(repoRoot, '_backlog', 'AGENTS.md'),
+    ...walk(join(repoRoot, '_backlog', 'methods'), ['.md']),
+    ...[
+      'checks/README.md',
+      'checks/gates/README.md',
+      'checks/verify/README.md',
+      'checks/test/README.md',
+      'checks/eval/README.md',
+      'checks/release/README.md',
+      'tests/README.md',
+      'probes/README.md',
+      'tools/README.md',
+    ].map(rel => join(repoRoot, rel)),
+  ].filter(existsSync)
+  return [
+    ...noteTreeProblems({ notesRoot: join(repoRoot, 'notes') }),
+    ...noteFormatProblems({ notesRoot: join(repoRoot, 'notes') }),
+    ...noteBodyProblems({ notesRoot: join(repoRoot, 'notes'), repoRoot }),
+    ...noteOwnerProblems({
+      notesRoot: join(repoRoot, 'notes'),
+      repoRoot,
+      liveDocsFiles: liveDomainDocs,
+      packageAgentsFiles: packageAgents,
+      processOwnerFiles: processOwners,
+    }),
+    ...noteArchiveProblems({ notesRoot: join(repoRoot, 'notes') }),
+    ...skillsHomeProblems({
+      curatedSkillsDir: join(packageDir, 'presets', 'assistant', 'skills'),
+      devSkillsDir: join(repoRoot, '.agents', 'skills'),
+    }),
+  ]
+})
 
 const fast = process.argv.includes('--fast')
 const code = runChecks(checks, line => console.log(line), { fast })

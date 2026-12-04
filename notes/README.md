@@ -21,7 +21,7 @@ Agent Note 是**代理写的 RFC**：一条影响本仓的决定，连同它的�
 
 note 之间的交叉引用用相对 Markdown 链接（`[主题](implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md)`），绝不写裸编号或散文指代——这样它们可被机械校验，且能随目录移动存活。
 
-活跃生命周期树就是工作清单：浏览 lifecycle/class 目录，或全仓搜索。**禁止新增中心化 `INDEX.md`**：它重复路径元数据，还让无关的 note 变更争抢同一个文件。
+活跃生命周期树就是工作清单：浏览 lifecycle/class 目录，或全仓搜索。**禁止新增中心化 `INDEX.md`**：它重复路径元数据，还让无关的 note 变更争抢同一个文件。扁平布局与子目录拆分阈值见 [扁平笔记树与子目录阈值](implemented/architecture/2026-11-30-flat-note-tree-and-subdirectory-threshold.md)。
 
 ## 类目
 
@@ -70,7 +70,7 @@ note 之间的交叉引用用相对 Markdown 链接（`[主题](implemented/arch
 
 ### 本地判据必须带出处
 
-本条以上的准入判据只有一条。本仓**允许**加本地判据（例如「bug 卡默认不写 note」「卡去向默认 `none`」），但每一条都必须写明**谁的决定、在哪篇 note**；指不到出处的，按 [`docs/AGENTS.md`](../docs/AGENTS.md) 的 slop 清单处理。把本仓旧习惯写成判据、再借「照搬上游」的名义混进规则，是这套体系最典型的腐化形态——它会被后续引用变成事实上的合同。
+本条以上的准入判据只有一条。本仓**允许**加本地判据（例如「bug 卡默认不写 note」「卡去向默认 `none`」，现行出处为 [Note 收件去向默认 none 与 owner 优先](implemented/process/2026-11-30-note-intake-owner-first.md)），但每一条都必须写明**谁的决定、在哪篇 note**；指不到出处的，按 [`docs/AGENTS.md`](../docs/AGENTS.md) 的 slop 清单处理。把本仓旧习惯写成判据、再借「照搬上游」的名义混进规则，是这套体系最典型的腐化形态——它会被后续引用变成事实上的合同。
 
 ## 归档与删除
 

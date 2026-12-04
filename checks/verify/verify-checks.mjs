@@ -51,5 +51,6 @@ export {
   noteTreeProblems,
   noteFormatProblems,
   noteBodyProblems,
+  noteOwnerProblems,
   noteArchiveProblems,
 } from '../gates/notes.mjs'

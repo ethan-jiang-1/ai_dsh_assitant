@@ -20,4 +20,8 @@
 ## 四、入库边界
 
 - **入库**：源码、测试、门禁、现态文档、`_dist/安装手册.md`、`tsconfig.tsx.json`（受 Gate 6 新鲜度守护）；
-- **永不入库（`.gitignore`）**：`packages/dsh-smart-assistant/lib/`、`runtime/`、`node_modules/`、`.env.local`、`_dist/*.tgz`、`*.tsbuildinfo`。
+- **永不入库（`.gitignore`）**：`packages/dsh-smart-assistant/lib/`、`runtime/`、`node_modules/`、`.env.local`、`*.tgz`、`*.tsbuildinfo`。
+
+## 五、跨库开发会话边界
+
+- 跨库任务必须在目标仓库对应的 workspace 下开会话，写根由会话创建时的 `header.cwd` 固定；原因与验证证据见 [跨库任务在目标库开会话](../../notes/implemented/process/2026-12-01-cross-repo-audit-workspace-root.md)。

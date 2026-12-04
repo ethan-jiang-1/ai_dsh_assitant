@@ -9,7 +9,7 @@
  */
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { join, relative, resolve, sep } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { guardDirectExecution } from './shared.mjs'
 
 /** Closed set of active lifecycles (top-level folders under `notes/`). */
@@ -299,6 +299,101 @@ export function noteBodyProblems({ notesRoot, repoRoot }) {
         }
         if (!existsSync(absolute)) fail(`link target \`${target}\` does not resolve`)
       }
+    }
+  }
+  return errors
+}
+
+/**
+ * Collect repo-relative `notes/...` targets linked by relative Markdown links outside fenced code
+ * blocks and inline backticks in `files`. Self-outbound links and non-existent targets never count.
+ * @param {{ repoRoot: string, files: string[] }} input
+ * @returns {Set<string>}
+ */
+function inboundNoteTargets({ repoRoot, files }) {
+  /** @type {Set<string>} */
+  const targets = new Set()
+  for (const file of files) {
+    if (!existsSync(file)) continue
+    let inFence = false
+    for (const line of readFileSync(file, 'utf8').split('\n')) {
+      const trimmed = line.trimStart()
+      if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
+        inFence = !inFence
+        continue
+      }
+      if (inFence) continue
+      const prose = line.replace(/`[^`\n]*`/g, '')
+      for (const link of prose.matchAll(/\[[^\]\n]*\]\(([^)\s]+)\)/g)) {
+        const raw = link[1]?.split('#')[0] ?? ''
+        if (raw === '' || /^[a-z][a-z0-9+.-]*:/i.test(raw)) continue
+        const absolute = resolve(dirname(file), raw)
+        if (!existsSync(absolute)) continue
+        const rel = relative(repoRoot, absolute).split(sep).join('/')
+        if (rel.startsWith('notes/')) targets.add(rel)
+      }
+    }
+  }
+  return targets
+}
+
+/**
+ * Gate 16f: class-aware inbound owner links for active `notes/rejected/` and `notes/implemented/`.
+ *
+ * - Every active `rejected/` note must be linked from a live `docs/` domain document (so guardrails
+ *   stay reachable on hop 1 and deleting a resurrected rejection forces contract cleanup via Gate 13).
+ * - Every active non-`process` `implemented/` note must be linked from a live `docs/` domain document
+ *   or `packages/<pkg>/AGENTS.md` (preventing `notes/README.md` or `_backlog/` from becoming a backdoor index).
+ * - Every active `process` `implemented/` note must be linked from a live `docs/` or process owner doc.
+ *
+ * Outbound links, note-to-note links, skill calibration tables, shipped package READMEs, root README,
+ * and ephemeral `_backlog/{issues,bugs,research}/` cards never qualify.
+ * @param {{
+ *   notesRoot: string,
+ *   repoRoot: string,
+ *   liveDocsFiles: string[],
+ *   packageAgentsFiles: string[],
+ *   processOwnerFiles: string[],
+ * }} input
+ * @returns {string[]}
+ */
+export function noteOwnerProblems({ notesRoot, repoRoot, liveDocsFiles, packageAgentsFiles, processOwnerFiles }) {
+  /** @type {string[]} */
+  const errors = []
+  const implemented = walkLifecycle(notesRoot, 'implemented', [])
+  const rejected = walkLifecycle(notesRoot, 'rejected', [])
+  if (implemented.length === 0) {
+    errors.push('notes/implemented/: empty active implemented corpus — owner-link check has no target')
+  }
+  if (liveDocsFiles.length === 0) {
+    errors.push('docs/: empty live docs surface — owner-link check has no live domain docs to scan')
+    return errors
+  }
+
+  const docsTargets = inboundNoteTargets({ repoRoot, files: liveDocsFiles })
+  const domainOwnerTargets = new Set([
+    ...docsTargets,
+    ...inboundNoteTargets({ repoRoot, files: packageAgentsFiles }),
+  ])
+  const processTargets = new Set([
+    ...domainOwnerTargets,
+    ...inboundNoteTargets({ repoRoot, files: processOwnerFiles }),
+  ])
+
+  for (const note of rejected) {
+    const repoRel = `notes/${note.rel}`
+    if (!docsTargets.has(repoRel)) {
+      errors.push(`${repoRel}: rejected Agent Note has no inbound link from a live docs/ domain doc (attach a short pointer on its owning contract/backbone/guide)`)
+    }
+  }
+  for (const note of implemented) {
+    const repoRel = `notes/${note.rel}`
+    if (note.cls === 'process') {
+      if (!processTargets.has(repoRel)) {
+        errors.push(`${repoRel}: active process Agent Note has no inbound link from a live docs/ or process owner doc (attach a pointer on its owning rulebook/guide, or archive/delete if obsolete)`)
+      }
+    } else if (!domainOwnerTargets.has(repoRel)) {
+      errors.push(`${repoRel}: active ${note.cls} Agent Note has no inbound link from a live docs/ domain doc or packages/*/AGENTS.md (notes/README.md, skills, and _backlog/ cards do not substitute for a domain contract pointer)`)
     }
   }
   return errors

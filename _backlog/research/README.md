@@ -79,6 +79,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
 | [主对话与子对话空间分离交互（方案 A+ 终版）](261203-main-vs-sub-conversation-ux/README.md) | 解决传统 DSH 扁平左栏导致主/子对话一视同仁与用户迷路问题，定型面向管理者的方案 A+ 终版无痛交互与 DSH 零侵入落点 | [261204-executive-ux-lobby-and-matter-brief.md](../issues/261204-executive-ux-lobby-and-matter-brief.md) | 2 份终版材料（规范 + 可交互原型；未选方案已淘汰清理） |
+| [ADR 脉络、否决记忆与 DSH 原生 SSOT 吸纳调研](261204-adr-lineage-and-disclosure/README.md) | 盘清本仓 17 篇 Note、`docs/` 挂链真空、规则死锁与 Gate 13–16 盲区，定案纯二层 DSH 原生 SSOT 吸纳蓝图并从历史档案挖掘 4 篇示范级 `notes/rejected/` | [261204-adr-lineage-dsh-native-ssot.md](../issues/261204-adr-lineage-dsh-native-ssot.md) | 2 份定性材料（一手盘点与历史 `rejected/` 挖掘 + 完整吸纳与三切片蓝图） |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

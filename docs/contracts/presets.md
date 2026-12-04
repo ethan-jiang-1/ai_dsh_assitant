@@ -30,3 +30,8 @@
 | 宿主注入工具 schema | 全档挂载 `read_document` + `verify_deliverable`；`cabinet-sealed` 独占 `cabinet_calc`；`cabinet-general` 独占 `session_recall` 与按席声明的 `cabinet_ask`（默认 `wait: false` 非阻塞）；声明式 `primary` 席额外挂载受控 `remember_preference` | 物理裁剪由 Host + Gate 4 双重保证，插件卸载时随 `ctx.effect` 清理 |
 | 工作台隔离与推理档位（V3） | 三档 `agent-instructions` 均声明 `projectRootMarkers: ['.cabinet-desk', '.git']`，`skill-filesystem` 声明 `includeDefaultRoots: false` 仅扫策展与用户目录；`primary` 席经 `agent/request`（`prepend: true`）默认 `reasoningEffort: 'low'`（尊重非思考模型 `off` 与显式 `model/selection`） | 杜绝 dev 仓根 `AGENTS.md` 与研发技能泄漏进运行态幕僚，确保前台收单 ~2–4s 响应 |
 | B8 增量记忆同步（V3） | 活记忆更新时推进 `memoryRev`，经 `agent/pre-step` 在下一轮附加 `≤ 400 chars` 的 `cabinet-memory-notice`（`& ContextFormed`） | 不改写首轮冻结的 `cabinet:brain` 系统提示前缀，100% 保持 LLM Prompt Cache 命中 |
+
+## 四、关键决策与已否决路线（唯一正本在 `notes/`）
+
+- **预设与上下文决策正本**：[三档物理隔离与 V2 切代](../../notes/implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md) · [无菌工作台 `.cabinet-desk` 与首轮冻结记忆头](../../notes/implemented/feature/2026-11-28-personal-agent-progressive-cabinet.md)
+- **已否决禁区（重提前先读重启条件）**：[直接拼装社区高星第三方插件进入核心闭包](../../notes/rejected/architecture/2026-11-27-thirdparty-plugin-assembly-and-ecosystem-deps.md)

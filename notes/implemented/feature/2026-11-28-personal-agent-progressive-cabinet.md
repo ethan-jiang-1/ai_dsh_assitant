@@ -22,7 +22,7 @@ V2 确立了零耦合纯核、三档物理隔离与极薄原生客户端，但�
 
 **来源分轨活记忆与 Prompt Cache 兼容。** `primary` 挂 `remember_preference`：干净轮直写 `USER.md` / `shared/MEMORY.md` 并产出 1-click 撤回回执；污点轮进 `shared/memory-proposals.json` 等轻确认。45s 后台巩固只抽 `source.kind === 'user'` 的人类原话。记忆更新推进 `memoryRev`，经 `agent/pre-step` 附加 `≤ 400 chars` 的 `cabinet-memory-notice` 增量 delta，零改动冻结的系统提示前缀。
 
-**活收件箱。** `DeskInboxWatcher` 用 `node:fs` `watch`（500ms 防抖 + 指纹去重 + 搬家重绑 + 析构必关）监听 `<deskDir>/inbox/`，经 `conversation.composer.dock`（无事 0px）按需浮出后台进度、收件箱拆解与记忆确认/撤回。
+**活收件箱。** `DeskInboxWatcher` 用 `node:fs` `watch`（500ms 防抖 + 指纹去重 + 搬家重绑 + 析构必关）监听 `<deskDir>/inbox/`，经 `conversation.input.dock`（无事 0px；从原旧槽迁入，详见 [Grok Bot 风格 UX 与原生 Routines](2026-11-29-grokbot-ux-and-native-routines.md)）按需浮出后台进度、收件箱拆解与记忆确认/撤回。
 
 ## Alternatives considered
 

@@ -33,3 +33,8 @@
 - **`implemented/` note 里的 spec 腔**——`应该`、迁移计划、验收清单。已落地的 note 只描述现在是什么。
 - **强调通胀**——到处加粗、全大写、「关键的是」。强调留给真正改变行为的那个从句。
 - **无出处的本地判据**——声称照搬某个标准，却把本仓旧习惯写成判据混进规则；或被引用成「某某四判据」而没人说得清它出自哪里。每条本地判据必须能指到一篇决定 note，指不到就删。
+
+## 关键决策与已否决路线
+
+- Agent Note 体系与纯两层无索引架构：[Agent Note 体系采纳](../notes/implemented/process/2026-11-30-agent-note-system-adoption.md)、[扁平笔记树与子目录阈值](../notes/implemented/architecture/2026-11-30-flat-note-tree-and-subdirectory-threshold.md)
+- 已否决（勿重引）：[强制 note 存在性门禁、编号索引与文档字数硬预算](../notes/rejected/process/2026-11-30-note-existence-number-and-doc-wordcount-gates.md)

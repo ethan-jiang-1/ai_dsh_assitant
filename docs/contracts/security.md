@@ -27,3 +27,8 @@
 3. 配置用 Cordis `Schema`，**严禁**调 `settings.register()`；
 4. **绝不**直接读写 DSH 会话 JSONL 文件或写入非 `ignorable` 业务事件；只读诊断迹线仅允许经 `@deepseek-ai/dsh-session` 官方 `appendPluginRecord(session, 'plugin:cabinet/...', data)`（`ignorable: true`）追加，自定义消息源须走 v4 `MessageSourceMap` 声明合并且交叉 `& ContextFormed`；
 5. function 插件入口只用具名导出 `name` / `inject` / `apply`，**严禁** `export default`（`Loader.unwrapExports` 优先取 `.default`，会绕过 `inject` 声明；DSH postmortem 0001）。
+
+## 三、关键决策与已否决路线（唯一正本在 `notes/`）
+
+- **安全与隔离决策正本**：[动态 `confidentialRead` Lite-IFC 与来源分轨活记忆](../../notes/implemented/feature/2026-11-28-personal-agent-progressive-cabinet.md) · [单事项污点隔离与受控跨档子代理](../../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md) · [原生 `ignorable` 留痕与脱敏日志](../../notes/implemented/feature/2026-11-29-native-runtime-observability-and-diagnostics.md)
+- **已否决禁区（重提前先读重启条件）**：[V1 单主脑 / 外置不可关写工具面 / 自绘外壳](../../notes/rejected/architecture/2026-11-27-v1-pivot.md)

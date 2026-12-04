@@ -121,3 +121,8 @@
 | `dsh-loader-smoke` 子进程冒烟 | 不接入 | 面向 example bin；本仓无 bin，子进程面由 `release-smoke` / `cdp:journeys` 承担 |
 | benchmarks 性能门 | 不做 | 本仓无热路径预算需求 |
 | 8 份 vitest 车道配置 | 单配置 + [`lanes.mjs`](../checks/test/lanes.mjs) 后缀语法（孤儿 / 歧义报错、`spec` 车道禁 `child_process`） | 本仓规模；车道语法比 DSH 更严 |
+
+## 九、关键决策与已否决路线（唯一正本在 `notes/`）
+
+- **测试与评测决策正本**：[四平面 DSH-First 测试工程与 Opt-in 评测](../notes/implemented/testing/2026-11-29-testing-harness-and-agent-eval-engineering.md) · [插件测试五级台阶内化](../notes/implemented/testing/2026-11-30-dsh-test-ladder-adoption.md) · [提交的多轮会话转录归一化不动点](../notes/implemented/testing/2026-11-30-committed-scenario-transcripts.md)
+- **已否决禁区（重提前先读重启条件）**：[重型外部 Eval 框架 / 行覆盖 KPI 与 CI retry / 在线浏览器与未校准 VLM 进 PR 阻断门](../notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md)

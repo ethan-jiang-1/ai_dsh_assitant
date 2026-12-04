@@ -115,8 +115,21 @@ const PROBES = [
     expect: 'catch',
     marker: '2026-12-01-zz-probe.md',
     inject: dir => {
-      const target = join(dir, 'notes/implemented/process/2026-12-01-zz-probe.md')
+      const target = join(dir, 'notes', 'implemented', 'process', '2026-12-01-zz-probe.md')
       writeFileSync(target, '# Agent Note: probe\n\nStatus: bogus\n\n## Problem\nx\n\n## Decision\ny\n\n## Consequences\nz\n')
+    },
+  },
+  {
+    id: 'gate-16-孤立rejected无docs入链',
+    gate: 16,
+    expect: 'catch',
+    marker: '2026-12-04-zz-orphan-rejected.md',
+    inject: dir => {
+      const target = join(dir, 'notes', 'rejected', 'architecture', '2026-12-04-zz-orphan-rejected.md')
+      writeFileSync(
+        target,
+        '# Agent Note: orphan rejected probe\n\nStatus: rejected — synthetic orphan probe\n\n## Problem\n\nx\n\n## Proposal\n\ny\n\n## Alternatives considered\n\nz\n',
+      )
     },
   },
   {

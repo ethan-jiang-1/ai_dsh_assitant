@@ -16,7 +16,7 @@ Status: implemented
 
 - `dsh-sandbox-policy` 的 `resolve()` 以 `session?.header.cwd ?? workspaceRoot` 作为 `workspace-write` 根；没有会话时才回落到部署配置的根。
 - `dsh-api-session-controller` 对 `header.cwd !== request.cwd` 直接抛 `ApiSessionCwdConflict` —— 会话内改不了。
-- 落盘目录按 cwd 编码：`~/.dsh/sessions/--Users-bowhead-ai_dsh_assitant--/`，会话属于哪个 workspace 一目了然。
+- 落盘目录按 cwd 编码：`~/.dsh/sessions/--Users-<user>-<repo>--/`，会话属于哪个 workspace 一目了然。
 
 因此：**跨库任务必须在目标库对应的 workspace 下开会话。** 目标库应当已经是注册 workspace（`~/.dsh/storages/workspace.json` 的 `tables.workspaces` 里有 `path` 与 `sessionIds`）；没有就先登记，再开会话。
 

@@ -24,7 +24,7 @@ packages/
         ├── index.ts               # 通用宿主入口 cabinet-host（Web + Headless 皆可激活；含 pre-bound 子代理席位解析）
         ├── roster.ts              # Web 专有入口 cabinet-roster（Headless overlay 显式禁用；含 cabinet_open_matter / spawn(agentPreset) cabinet_ask / `/routine`）
         ├── host/                  # 薄宿主适配（service / ifc-hooks / brain-hooks / verify-tool / roster-bridge / inbox-watcher / cabinet-routes）
-        └── client/                # 极薄原生槽位客户端（<= 3,000 行：Light/Dark ctx.theme.overrideTokens、tool.call.toolview 事项跳转卡与交接卡、左栏 首/事/话/专席 语法与结案归档、专事级隔离进展视图与客厅活跃专事总览板、记忆与日程/流程规则/画廊化我的幕僚、input.dock 上方浮条与右栏溯源阅读器）
+        └── client/                # 极薄原生槽位客户端（<= 3,000 行：Light/Dark ctx.theme.overrideTokens、sidebar.workspaces priority:-10 行动看板与 sidebar.footer.action 底部入口、data-dsha-surface 暖纸双境、tool.call.toolview 事项跳转卡与交接卡、原生 ui-user-questions 芯片拍板与 ui-subagent/ui-deliverables 协同、input.dock 轻确认浮条与右栏溯源阅读器）
 ```
 
 **发包自闭契约**：
@@ -51,3 +51,8 @@ packages/
 - 唯一钉住外部源码：[`vendor/dsh/`](../vendor/UPSTREAM.md)（`dsh-v0.2.1-rc.5`，只读 submodule）；
 - 核心运行期唯一 npm 依赖：`yaml`；全部 `@deepseek-ai/*` 走 `peerDependencies`；
 - 浏览器扩展、语音、可视化与提示音等一律作为独立可选插件外挂，绝不写入核心 `cordis.patch.yml`（Gate 8 硬守）。
+
+## 四、关键决策与已否决路线（唯一正本在 `notes/`）
+
+- **架构正本**：[V2 纪元切代与双包分层](../notes/implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md) · [多事项上下文隔离与原生隔离子代理](../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md)
+- **已否决禁区（重提前先读重启条件）**：[V1 外置语义服务 / 工单内核 / 自绘外壳](../notes/rejected/architecture/2026-11-27-v1-pivot.md) · [直接拼装高星第三方生态插件](../notes/rejected/architecture/2026-11-27-thirdparty-plugin-assembly-and-ecosystem-deps.md)

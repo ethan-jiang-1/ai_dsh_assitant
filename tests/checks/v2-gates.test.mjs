@@ -38,6 +38,7 @@ import {
   noteTreeProblems,
   noteFormatProblems,
   noteBodyProblems,
+  noteOwnerProblems,
   noteArchiveProblems,
 } from '../../checks/verify/verify-checks.mjs'
 import { vendorStatusProblems } from '../../checks/gates/vendor-release.mjs'
@@ -573,6 +574,65 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     expect(problems.some(p => p.includes('the archive path is archived/{class}/'))).toBe(true)
     expect(problems.some(p => p.includes('sealed content hash changed'))).toBe(true)
     expect(problems.some(p => p.includes('sealed artifact is missing'))).toBe(true)
+  })
+
+  it('enforces class-aware inbound owner links for active rejected and implemented notes', () => {
+    const notesRoot = freshNotesRoot()
+    const repoRoot = dirname(notesRoot)
+    const validRejected = '# Agent Note: Bad idea\n\nStatus: rejected — proven worse\n\n## Problem\n\nWhy.\n\n## Proposal\n\nBad.\n\n## Alternatives considered\n\nGood.\n'
+    writeFixture(notesRoot, 'implemented/feature/2026-12-04-feat.md', VALID_IMPLEMENTED_NOTE)
+    writeFixture(notesRoot, 'implemented/process/2026-12-04-proc.md', VALID_IMPLEMENTED_NOTE)
+    writeFixture(notesRoot, 'rejected/architecture/2026-12-04-bad.md', validRejected)
+
+    // Disguised non-owners: fenced link, backticked link, note-to-note, skill calibration table, shipped README, backlog card
+    const docContract = writeFixture(
+      repoRoot,
+      'docs/contracts/product.md',
+      '```md\n[fenced](../../notes/rejected/architecture/2026-12-04-bad.md)\n```\n`[inline](../../notes/implemented/feature/2026-12-04-feat.md)`\n',
+    )
+    const notesReadme = writeFixture(
+      repoRoot,
+      'notes/README.md',
+      'Backdoor attempt: [feat](implemented/feature/2026-12-04-feat.md) and [bad](rejected/architecture/2026-12-04-bad.md) and [proc](implemented/process/2026-12-04-proc.md)\n',
+    )
+    writeFixture(repoRoot, '.agents/skills/agent-note-judgment/SKILL.md', '[bad](../../../notes/rejected/architecture/2026-12-04-bad.md)\n')
+    writeFixture(repoRoot, 'packages/dsh-smart-assistant/README.md', '[feat](../../notes/implemented/feature/2026-12-04-feat.md)\n')
+    writeFixture(repoRoot, '_backlog/issues/261204-x.md', '[bad](../../notes/rejected/architecture/2026-12-04-bad.md)\n')
+
+    const initial = noteOwnerProblems({
+      notesRoot,
+      repoRoot,
+      liveDocsFiles: [docContract],
+      packageAgentsFiles: [],
+      processOwnerFiles: [notesReadme],
+    })
+    // `proc` passes via notes/README.md (process owner), while `bad` and `feat` must FAIL (notes/README.md cannot backdoor-own feature/rejected)
+    expect(initial.some(p => p.includes('2026-12-04-bad.md') && p.includes('rejected Agent Note'))).toBe(true)
+    expect(initial.some(p => p.includes('2026-12-04-feat.md') && p.includes('active feature Agent Note'))).toBe(true)
+    expect(initial.some(p => p.includes('2026-12-04-proc.md'))).toBe(false)
+
+    // Real inbound links (including anchor fragment) satisfy both rejected and feature rules
+    writeFixture(
+      repoRoot,
+      'docs/contracts/product.md',
+      'See [feat](../../notes/implemented/feature/2026-12-04-feat.md#decision) and [bad](../../notes/rejected/architecture/2026-12-04-bad.md#重启条件).\n',
+    )
+    expect(noteOwnerProblems({
+      notesRoot,
+      repoRoot,
+      liveDocsFiles: [docContract],
+      packageAgentsFiles: [],
+      processOwnerFiles: [notesReadme],
+    })).toEqual([])
+
+    // Empty liveDocsFiles fails loud (anti-empty-corpus)
+    expect(noteOwnerProblems({
+      notesRoot,
+      repoRoot,
+      liveDocsFiles: [],
+      packageAgentsFiles: [],
+      processOwnerFiles: [notesReadme],
+    }).some(p => p.includes('empty live docs surface'))).toBe(true)
   })
 
   it('Gate 2 extensions catch protocol-constant drift (BUG-162) and client XSS / session-.slice(0,8) anti-patterns (BUG-127/153)', () => {

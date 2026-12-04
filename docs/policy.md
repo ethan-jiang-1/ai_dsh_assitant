@@ -31,3 +31,8 @@
 2. 任何对 `vendor/dsh` 原生行的覆盖（裸 `- id:`）都必须登记于 [contracts/product.md](contracts/product.md) 覆盖台账，并接受 Gate 8 校核；
 3. 任何可选体验外挂（浏览器、语音、可视化、提示音）必须独立安装，不得污染核心闭包；
 4. 已被取代或证伪的旧门禁、死脚本与失效文档不滞留 HEAD，经提炼的防复犯理由统一沉淀至 `notes/rejected/{class}/`。
+
+## 三、关键决策与已否决路线（唯一正本在 `notes/`）
+
+- **治理与门禁决策正本**：[防漂移机械门禁固化](../notes/implemented/process/2026-12-03-anti-drift-guardrails.md) · [Agent Note 体系采纳与单一事实源](../notes/implemented/process/2026-11-30-agent-note-system-adoption.md)
+- **已否决禁区（重提前先读重启条件）**：[散文数字正则门禁 / Note 存在性门禁 / 配额归档 / 逐文档词数硬门禁](../notes/rejected/process/2026-11-30-note-existence-number-and-doc-wordcount-gates.md)

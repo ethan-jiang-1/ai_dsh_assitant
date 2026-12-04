@@ -42,3 +42,7 @@
 - **包升级与安装**：安装或升级 tarball 仅写入依赖与插件包，**永不触碰或覆盖已有 `<cabinetHome>/` 与 `<deskDir>/`**（幂等种子只补缺失文件）。
 - **卸载与清理**：`dsh plugin --profile <name> remove dsh-smart-assistant` 只卸载插件组合行，完整保留 `<cabinetHome>/`；若确认彻底清除幕僚档案与工作台，需人工显式删除 `<cabinetHome>/`（默认 `<DSH_HOME>/cabinet/`）。
 - **历史会话可重开性**：所有由 `cabinet-host` 注入的自定义消息源（`系统通知`、`cabinet-consult`、`派单回传`）均通过 v4 `MessageSourceMap` 交叉 `& ContextFormed` 注册，卸载本包后旧会话在 DSH 原生会话列表中仍可安全打开与阅读。`kind` 值同时是 Web 端上下文行的生产者标签（原生 `ui-chat` 对未知 kind 按原样渲染），故取主人可读中文，由 `cabinet-core` 的 `roster/sources.ts` 常量统一出口（改值必须全消费点引用常量，严禁重写字面量）；历史日志中的旧值（`cabinet-memory-notice`、`cabinet-dispatch-result`）按未知 kind 原样显示，不受影响。
+
+## 五、关键决策（唯一正本在 `notes/`）
+
+- **数据结构与拓扑正本**：[结构化委派轨与声明式 Routines](../../notes/implemented/feature/2026-11-29-grokbot-ux-and-native-routines.md) · [多事项 `matters.json` 与隔离子代理预绑定](../../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md)

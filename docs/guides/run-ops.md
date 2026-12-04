@@ -13,6 +13,8 @@ pnpm sweep                # 预览 runtime/tmp/ 过期临时文件（加 --apply
 
 ## 二、三档原生观测与现场还原排障
 
+> 设计理由与原生观测选型见 [运行态留痕与三档原生观测](../../notes/implemented/feature/2026-11-29-native-runtime-observability-and-diagnostics.md)。
+
 1. **第一档 · 现场秒查（5 秒，产品态与开发态通用，零消耗 Token）**：
    - 会话内直接输入 `/cabinet-diagnostics`（支持 `status` / `dispatches` / `taint` / `logs [n]`），实时查看工作台目录、席位绑定、在途/中断异步派单、Lite-IFC 污点、`memoryRev`、收件箱状态与常驻 Cordis exporter 捕获的最近 `cabinet:*` 宿主日志（内存环 + `<DSH_HOME>/logs/cabinet-host.log` 回退）；
    - 打开原生 **Settings → Plugins → Plugin Inventory** 核对实际挂载行与三档预设。

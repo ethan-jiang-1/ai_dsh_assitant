@@ -19,7 +19,7 @@ V4 实机试用中，用户在主理人对话里一次连续嘱咐 3 件完全�
 
 **`cabinet_ask` 升级原生子代理。** 经 `canConsult` + Lite-IFC `evaluateCrossSeatTransfer` 后，用预留 `childId` 先 `bindSubagentSeat`，再 `ctx.subagents.startActivation({ provider: 'spawn', childId, request: { parent, prompt, agentPreset: targetSeat.preset, cwd, maxDepth: 1 }, signal, delivery: 'caller' })`。跨事项同专席各派生独立子代理，真并行零排队；同事项再次向同一专席请托经 `ctx.subagents.sendMessage` 续聊既有隔离上下文。外部 `cabinet-external` 的返回经 `delivery: 'caller'` 由宿主强制包裹 `<untrusted_external_data>`，只污染当前父专事。左栏原生隐藏后台子代理（零 DOM/CSS hack），专事页头经原生 `ui-subagent` 支持一键右栏分栏透视，归档专事时由原生 archive admission 联停运行中子代理。
 
-**配套原生 UI/UX。** `matter-cards.ts` 注册原生 `tool.call.toolview`：`cabinet_open_matter` 渲染实时事项跳转卡（状态灯 + 专席隔离签 + 1 行结论 + `进入独立对话 →`），`cabinet_ask` 渲染紧凑专席交接卡替代原始 JSON 行。`sidebar-slots.ts` 确立左栏 `首 / 事 / 话 / 专席` 视觉语法、专事悬浮卡、行菜单 `✓ 结案沉淀并归档`、专事页头 `事 · 独立专事` + `← 回客厅`；`session-views.ts` 让专事内 `进展与成果` 严格按 `matterId` 过滤，客厅内升级为活跃专事总览板；`ambient-dock.ts` 在客厅浮出交付/待确认的 1 行轻脉冲。客户端预算由门禁 7b 封顶，现行值以 [`docs/policy.md`](../../../docs/policy.md) 为唯一真源。
+**配套原生 UI/UX。** `matter-cards.ts` 注册原生 `tool.call.toolview`：`cabinet_open_matter` 渲染实时事项跳转卡（状态灯 + 专席隔离签 + 1 行结论 + `进入独立对话 →`），`cabinet_ask` 渲染紧凑专席交接卡替代原始 JSON 行。左栏默认由 `action-board.ts`（`sidebar.workspaces` priority -10）呈现「私人主理人」大锚点与「手头的事」分组行动看板，`sidebar-slots.ts` 提供行菜单 `✓ 结案沉淀并归档`、专事顶栏 `← 私人主理人` 与回退行徽章（左栏演进见 [面向普通用户的桌面私人助理 UX](2026-11-29-ordinary-user-ux-shell-redesign.md)）；`session-views.ts` 让专事内 `进展与成果` 严格按 `matterId` 过滤，客厅内升级为活跃专事总览板；`ambient-dock.ts` 仅浮出非事项单点提醒（收件箱、记忆确认与待裁决冲突）。客户端预算由门禁 7b 封顶，现行值以 [`docs/policy.md`](../../../docs/policy.md) 为唯一真源。
 
 ## Alternatives considered
 
