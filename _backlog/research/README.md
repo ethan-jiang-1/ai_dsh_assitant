@@ -77,6 +77,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
+| [测试资产与门禁建设后仍高频漏出缺陷的系统性复盘与防御增强](261205-bug-escape-postmortem-and-defense-architecture/README.md) | 为什么在 34k 行测试/门禁（1.7x 源码）下仍漏出 255 缺陷，架构、宿主边界、AI 循环自证与长期演进该如何转向 | [261205-testing-and-ux-defense-hardening.md](../issues/261205-testing-and-ux-defense-hardening.md) | [261205-git-and-bug-escape-forensics.md](261205-bug-escape-postmortem-and-defense-architecture/261205-git-and-bug-escape-forensics.md) · [261205-defense-reflection-and-roadmap.md](261205-bug-escape-postmortem-and-defense-architecture/261205-defense-reflection-and-roadmap.md) · [261205-owner-second-order-diagnosis.md](261205-bug-escape-postmortem-and-defense-architecture/261205-owner-second-order-diagnosis.md) |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

@@ -6,6 +6,7 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
+| [261205-testing-and-ux-defense-hardening.md](261205-testing-and-ux-defense-hardening.md) | `待落地` | 终结补丁跑步机：拆解 `roster-bridge.ts`、结构防呆、展开 `theme.ts` 与重校 Gate 7b、真接缝契约与 V5 多视口 CDP（6 切片完整 Plan） |
 
 ## 写一张卡
 
