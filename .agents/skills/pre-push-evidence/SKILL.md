@@ -28,10 +28,11 @@ harness commands. This skill selects this repo's commands.
   untouched files stay untouched — `Mb == 0`) rather than only checking UI confirmation banners or
   assistant prose. For model-behavior claims, never rely on `n=1` or aggregate averages alone;
   require `repeat >= 3`, no-cache isolation, `pass^k`, and per-case regression checks.
-- **Name the lane by its test root.** This repo has three Vitest lanes: `spec` (`pnpm test:spec`,
-  covering `tests/core/`, `tests/host/`, `tests/client/`, `tests/composition/`), `e2e`
-  (`pnpm test:e2e`, covering bare-Node `*.e2e.mjs`), and `checks` (`pnpm test:checks`, covering
-  `tests/checks/`). `pnpm test` runs `pnpm build` first and then all three lanes.
+- **Name the lane by its test root.** This repo has four Vitest lanes (`checks/test/lanes.mjs`): `spec`
+  (`pnpm test:spec`, covering `tests/core/`, `tests/host/`, `tests/client/`, `tests/composition/`), `e2e`
+  (`pnpm test:e2e`, covering `*.e2e.{ts,mjs}`), `checks` (`pnpm test:checks`, covering `tests/checks/`),
+  and opt-in `live` (`tests/live/*.live.e2e.ts`, real API smoke; self-skips without a key and prints a
+  visible `SKIP`). `pnpm test` runs `pnpm build` first and then the Vitest suites.
 - **Browser rendering is not proven by unit tests alone.** `tests/client/*.spec.ts` exercises the
   slot registrations, Cabinet panel, and `SourceLinkedReader` in Vitest, which is fast and repeatable
   but does not render the live DSH bundle. When changing browser layout, routes, or client slots,
@@ -61,7 +62,7 @@ harness commands. This skill selects this repo's commands.
   with `&&` and verify exit code 0 before committing; never let `; echo ...` mask a failing gate.
 - **One slice, one vertical cut.** Code, the test that would fail for this regression, and the
   contract that owns the changed fact land together. A note lands in the same diff only when
-  [`notes/README.md`](../../../notes/README.md) §〇 says this change leaves a tradeoff those three
+  [`notes/README.md`](../../../notes/README.md) § 何时写一条 note says this change leaves a tradeoff those three
   cannot hold.
 - **An evidence set that covers one state cannot catch a state bug.** When a claim is conditional
   ("only when X"), the evidence must include the **complementary case** (not-X), not one more

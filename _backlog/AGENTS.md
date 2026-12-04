@@ -7,12 +7,12 @@
 
 问题卡 `issues/`（推敲 + 收口卡）、缺陷卡 `bugs/`、调研 `research/`、方法 `methods/`、触发器账本 `triggers.md`、出口 `_archive/`。
 
-## 两条铁律
+## 核心铁律
 
 1. 卡上的状态、方案或建议不授予实施权限（唯一例外：修复就绪的缺陷卡；边界见 [bugs/README](bugs/README.md)）。
 2. 没有用户点名，不从卡片清单自行开工。
 3. **先立卡再动第一行源码**：凡多文件（`>= 3`）、跨模块或治理/收口类受托任务，首轮写入动作必须是先建或锁定本目录卡片与切片台账，再进入源码修改；结卡前由 Gate 15 机械校验台账全绿。
-4. **推敲立项前先过 ADR 三步找法**：比较方案前先读受影响域 `docs/` 合同直链的 `notes/implemented/` 与 `notes/rejected/`（[`notes/rejected/AGENTS.md`](../notes/rejected/AGENTS.md)），并核对 [`triggers.md`](triggers.md) 与活跃 `notes/`（仓根 `.rgignore` 自动排除归档），确认不重踩已否决禁区或已满足重启条件。
+4. **推敲立项前先过 ADR 三步找法**：比较方案前先经 [`docs/README.md`](../docs/README.md) 顺读受影响域合同直链的 `notes/implemented/` 与 `notes/rejected/`（[`notes/rejected/AGENTS.md`](../notes/rejected/AGENTS.md)），并核对 [`triggers.md`](triggers.md) 与活跃 `notes/`（仓根 `.rgignore` 自动排除归档），确认不重踩已否决禁区或已满足重启条件。
 
 ## 五道门（三轨保留自己的词）
 

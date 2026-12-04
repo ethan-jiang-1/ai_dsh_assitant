@@ -10,9 +10,9 @@ Reduce the decision corpus to what still guides future work, without erasing his
 
 ## Read the contracts first
 
-[`notes/README.md`](../../../notes/README.md) owns the retention criteria, the path encoding, the classes, and the file format. [`notes/AGENTS.md`](../../../notes/AGENTS.md) owns intake and the supersession sweep. [`notes/implemented/AGENTS.md`](../../../notes/implemented/AGENTS.md) owns the freshness obligation. [`notes/archived/AGENTS.md`](../../../notes/archived/AGENTS.md) owns the freeze and the seal. Use current code, config, docs, newer notes, and inbound links to establish whether a rationale still owns or constrains anything.
+[`notes/README.md`](../../../notes/README.md) owns the retention criteria, the path encoding, the classes, and the file format. [`notes/AGENTS.md`](../../../notes/AGENTS.md) owns intake and the supersession sweep. Lifecycle charters live in [`notes/proposed/AGENTS.md`](../../../notes/proposed/AGENTS.md), [`notes/implemented/AGENTS.md`](../../../notes/implemented/AGENTS.md), [`notes/rejected/AGENTS.md`](../../../notes/rejected/AGENTS.md), and [`notes/archived/AGENTS.md`](../../../notes/archived/AGENTS.md). Use current code, config, docs, newer notes, and inbound links to establish whether a rationale still owns or constrains anything.
 
-The mechanical floor is gate 16 in `pnpm verify` ([`checks/gates/notes.mjs`](../../../checks/gates/notes.mjs)). It checks structure, the resolution of an implemented note's own cross-references, and the shape of freshness — never whether a note deserved to exist — that is this skill.
+The mechanical floor is gate 16 in `pnpm verify` ([`checks/gates/notes.mjs`](../../../checks/gates/notes.mjs)). It checks tree structure, format (including inline plan-tense markers in `implemented/`), body reference resolution, class-aware live owner inbound links, the ADR discovery substrate (`.rgignore`, lifecycle charters, and entrypoint pointers), non-Markdown `notes/` pointers, and archive sealing — never whether a note deserved to exist — that is this skill.
 
 ## 1. Does it deserve a note at all?
 
@@ -48,19 +48,22 @@ Class by **what changed**, not by how it was implemented:
 
 Tie-break order: did observable behavior change? If no, choose between `process` and `simplification`. If yes, is it a fix (`bug-fix`) or a capability (`feature`)? For a capability, ask whether the decision is about structure (`architecture`) or about the capability itself (`feature`).
 
-## 3. Check supersession when adding
+## 3. Check supersession & rejected resurrection when adding
 
-Every new note triggers a scoped audit of active notes covering the same decision, mechanism, or rejected alternative. Classify each hit while writing the new note — do not defer a known match to a later corpus audit.
+Every new note triggers a scoped audit (via the 3-step ADR discovery protocol: owning `docs/` links → `notes/rejected/` + `_backlog/triggers.md` → active `notes/` under `.rgignore`) of active notes covering the same decision, mechanism, or rejected alternative. Classify each hit while writing the new note — do not defer a known match to a later corpus audit.
 
-- full supersession of an implemented note → archive or delete it in the same change, per §4;
+- full supersession of an implemented note → archive or delete it in the same change, per §4, and repair every live owner inbound link (Gate 13 & Gate 16);
 - partial supersession → keep both active and cross-link them; update the facts that remain current;
-- an obsolete proposal → reject it with an honest reason on the `Status:` line;
-- a rejected note that no longer prevents a plausible mistake → delete it.
+- an obsolete proposal → reject it with an honest reason on the `Status:` line and attach a live `docs/` inbound pointer;
+- **`rejected/` 3-state resurrection / retirement closure** (see [`notes/rejected/AGENTS.md`](../../../notes/rejected/AGENTS.md)):
+  - **full resurrection** (reintroduction condition met and full path adopted) → the new `implemented/` note absorbs the original motivation, shifted premise, and new risks; **delete** the obsolete `rejected/` note in the same change and update the live `docs/` contract link from the deleted rejection to the new `implemented/` note (Gate 13 catches any dangling link);
+  - **partial resurrection** (only one sub-track adopted) → keep `rejected/` narrowed to the still-banned track, cross-link both notes bidirectionally, and update the owning `docs/` contract boundary;
+  - **obsolete retirement** (the rejected note no longer prevents any plausible mistake) → delete it and remove its pointer from the owning `docs/` doc in the same change.
 
 ## 4. Classify implemented notes
 
 - **Delete** when the note only describes a small UI adjustment or a purely mechanical change (a rename, a relocation, an import rewiring with unchanged behavior), or when the shipped decision was superseded and nothing in it still guides a future change. Repair or remove inbound links in the same change. Delete the `_backlog` closure card's link to it too, or redirect it.
-- **Keep active** when its rationale, alternatives, negative guarantees, durable or wire semantics, ownership boundary, security rule, or reintroduction condition is likely to guide a future change. Classify the decision, not the mechanics: a mechanical rename can still record a lasting naming or compatibility rule. Length does not matter.
+- **Keep active** when its rationale, alternatives, negative guarantees, durable or wire semantics, ownership boundary, security rule, or unmet reintroduction condition is likely to guide a future change. **Core negative knowledge and unmet reintroduction conditions stay active regardless of age.** Classify the decision, not the mechanics: a mechanical rename can still record a lasting naming or compatibility rule. Length does not matter. Ensure every active note keeps its live owner inbound link (Gate 16).
 - **Archive** a substantive historical decision that is complete and unlikely to guide future work, but whose record still has historical value. Never archive a `proposed/` note.
 
 Calibrated against this corpus:

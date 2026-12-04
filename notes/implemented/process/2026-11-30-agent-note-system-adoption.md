@@ -69,4 +69,4 @@ Status: implemented
 
 ## Testing
 
-门禁 16 的四块（tree / format / body / archive）各配负例，住在 [`tests/checks/v2-gates.test.mjs`](../../../tests/checks/v2-gates.test.mjs)：未知 class 目录、深度错误、`INDEX.md`、缺 `## Alternatives considered`、`implemented/` 里的 `## Proposal`、错误的 `Status:` 文法、`.zh.md`、正文死路径、指向 `_backlog/` 与冻结层的链接、缺少 `Archived:` 行、篡改已封存文件、未封存的新归档文件。封条本身由 `pnpm verify-notes-archive` 的 `--write` 路径追加、只读路径复核。
+门禁 16 的四块（tree / format / body / archive）各配负例，住在 [`tests/checks/v2-gates.test.mjs`](../../../tests/checks/v2-gates.test.mjs)：未知 class 目录、深度错误、`INDEX.md`、缺 `## Alternatives considered`、`implemented/` 里的 `## Proposal`、错误的 `Status:` 文法、`.zh.md`、正文死路径、指向 `_backlog/` 与冻结层的链接、缺少 `Archived:` 行、篡改已封存文件、未封存的新归档文件。封条本身由 `pnpm verify-notes-archive` 的 `--write` 路径追加、只读路径复核。后续纯二层挂链、三步找法、负知识吐出与复活核销演进见 [ADR 脉络与 DSH-Native SSOT 闭环](2026-12-04-adr-lineage-dsh-native-ssot.md)。

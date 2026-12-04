@@ -23,7 +23,7 @@ packages/
     └── src/
         ├── index.ts               # 通用宿主入口 cabinet-host（Web + Headless 皆可激活；含 pre-bound 子代理席位解析）
         ├── roster.ts              # Web 专有入口 cabinet-roster（Headless overlay 显式禁用；含 cabinet_open_matter / spawn(agentPreset) cabinet_ask / `/routine`）
-        ├── host/                  # 薄宿主适配（service / ifc-hooks / brain-hooks / verify-tool / roster-bridge / inbox-watcher / cabinet-routes）
+        ├── host/                  # 薄宿主适配（service / ifc-hooks / brain-hooks / verify-tool / roster-bridge / inbox-watcher / cabinet-routes / diagnostics-command / observability）
         └── client/                # 极薄原生槽位客户端（<= 3,000 行：Light/Dark ctx.theme.overrideTokens、sidebar.workspaces priority:-10 行动看板与 sidebar.footer.action 底部入口、data-dsha-surface 暖纸双境、tool.call.toolview 事项跳转卡与交接卡、原生 ui-user-questions 芯片拍板与 ui-subagent/ui-deliverables 协同、input.dock 轻确认浮条与右栏溯源阅读器）
 ```
 
@@ -41,7 +41,7 @@ packages/
    - `cabinet-host`（裸包名 `dsh-smart-assistant`，同时承载浏览器客户端半场）：Web 与 Headless 均独立激活；
    - `cabinet-roster`（`dsh-smart-assistant/roster`）：依赖 `sessionController` / `workspaceRegistry` / `schedule`（并按 `connection` 挂载认证 `/api/cabinet.*` 路由），仅 Web 激活，由 [`tools/dev/overlays/profile-patch-headless.yml`](../tools/dev/overlays/profile-patch-headless.yml) 显式 `disabled: true`。
 2. **三档物理能力预设**（详规见 [contracts/presets.md](contracts/presets.md)）：
-   - `cabinet-general`（默认）：综合协调，具备 `tool-fs`、`tool-fs-search`、`tool-schedule`、`command-goal`、`tool-goal`、`tool-ask-user`、`tool-todo`、`tool-present` 及宿主注入的 `session_recall` / `cabinet_ask`（仅 `canDispatch: true`）；
+   - `cabinet-general`（默认）：综合协调，具备 `tool-fs`、`tool-fs-search`、`tool-subagent`（禁配 `agentPreset`）、`tool-schedule`、`command-goal`、`tool-goal`、`tool-ask-user`、`tool-todo`、`tool-present`，以及宿主注入的 `read_document` / `verify_deliverable` / `session_recall` / `cabinet_ask`（按 `canDispatch`）与主理人专属 `remember_preference` / `cabinet_open_matter`；
    - `cabinet-external`：外部调研，具备 `tool-web` 与只读 `read_document`，**物理无 `tool-bash`/`tool-pwsh`/`tool-session-query`/`tool-goal`/`command-goal`/`tool-schedule`**；
    - `cabinet-sealed`：内密核算，**物理无 `tool-web`/浏览器/通用 Shell/`tool-goal`/`command-goal`/`tool-schedule`**，配离线 `node:vm` `cabinet_calc` 与 `read_document` / `verify_deliverable`。
 3. **放还原生界面**：绝不禁用原生 `ui-sidebar`（Gate 3 硬守）；每席对应 1 个原生 DSH 根会话，保留原生未读蓝点、待审批橙点、定时时钟标与全文检索。

@@ -20,7 +20,7 @@
 | 12 | 安全隔离 | 发布包自闭性与裸 ESM 导出：`src/` 不越界不提 `vendor/`，`lib/` 零残留 `cabinet-core` 说明符，且 Node 产物对 `@deepseek-ai/*` 的全部具名导入必须在真实运行时导出中存在 | `checks/gates/self-containment.mjs` |
 | 13 | 文档协作 | 现行 `docs/` 与核心入口/方法/技能（`AGENTS.md`、`README.md`、`packages/dsh-smart-assistant/AGENTS.md`、`notes/*/AGENTS.md`、`_backlog/{AGENTS,README,methods}`、`.agents/skills/*/SKILL.md`）的相对链接与 `docs/` 反引号仓内路径全部存在 | `checks/gates/docs-collab.mjs` |
 | 14 | 文档协作 | `docs/` 严禁链接回内部 `_backlog/`；随包分发的 `packages/dsh-smart-assistant/README.md` 严禁指向 `_backlog/` 或仓内 `notes/` | `checks/gates/docs-collab.mjs` |
-| 15 | 文档协作 | `_backlog/` 活跃 issue 状态与索引、活跃 research 目录与索引一致，且切片台账仍有未竟项的 issue 卡禁止标 `已落地`/`可关闭：是` | `checks/gates/docs-collab.mjs` |
+| 15 | 文档协作 | `_backlog/` 活跃 issue（frontmatter `status:`、双向索引与未完切片禁止标 `已落地`/`可关闭：是`）、活跃 research 双向索引、活跃 bugs（frontmatter / 严重级闭集 / 双向索引 / `Next BUG ID`）一致 | `checks/gates/docs-collab.mjs` |
 | 16 | 文档协作 | Agent Note 树/格式（含 `implemented/` 计划体行内词）/正文引用/按类目活拥有者入链/ADR 找法基线（`.rgignore`、四层宪章与 6 处入口指针）/非 Markdown `notes/` 死指针/冻结归档（`notes.mjs`）+ 技能 frontmatter 与策展技能纯英文校验（`docs-collab.mjs`） | `checks/gates/notes.mjs` + `checks/gates/docs-collab.mjs` |
 
 外加 1 条元门禁（`wiring`）：确保 `checks/verify/verify-checks.mjs` 导出的每个门禁核都被 `checks/verify/run.mjs` 真实调用，绝无空转死门禁。
@@ -34,5 +34,5 @@
 
 ## 三、关键决策与已否决路线（唯一正本在 `notes/`）
 
-- **治理与门禁决策正本**：[防漂移机械门禁固化](../notes/implemented/process/2026-12-03-anti-drift-guardrails.md) · [Agent Note 体系采纳与单一事实源](../notes/implemented/process/2026-11-30-agent-note-system-adoption.md)
+- **治理与门禁决策正本**：[防漂移机械门禁固化](../notes/implemented/process/2026-12-03-anti-drift-guardrails.md) · [Agent Note 体系采纳与单一事实源](../notes/implemented/process/2026-11-30-agent-note-system-adoption.md) · [纯二层 ADR 脉络、统一找法与负知识闭环](../notes/implemented/process/2026-12-04-adr-lineage-dsh-native-ssot.md)
 - **已否决禁区（重提前先读重启条件）**：[散文数字正则门禁 / Note 存在性门禁 / 配额归档 / 逐文档词数硬门禁](../notes/rejected/process/2026-11-30-note-existence-number-and-doc-wordcount-gates.md)

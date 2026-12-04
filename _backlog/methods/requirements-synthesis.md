@@ -32,9 +32,7 @@ implementation or acceptance to have happened.
 
 ## 2. Compare approaches and steps where needed
 
-Compare genuine candidates against the confirmed requirements, costs and evidence. Prefer behavior and
-contract descriptions over brittle line-by-line implementation recipes. Keep source paths and assertion
-targets where they make a fact or acceptance criterion checkable.
+Compare genuine candidates against the confirmed requirements, costs and evidence. Before shortlisting a candidate, check [`notes/rejected/`](../../notes/rejected/AGENTS.md) and owning `docs/` contract links: never silently re-propose a rejected path unless its stated reintroduction condition is actually met (and if it is met, record the exact shifted premise so handoff runs the 3-state resurrection closure in [`notes/AGENTS.md`](../../notes/AGENTS.md)). Prefer behavior and contract descriptions over brittle line-by-line implementation recipes. Keep source paths and assertion targets where they make a fact or acceptance criterion checkable.
 
 For an authorized planning scope that needs multiple independently verifiable steps, read `to-tickets`.
 Keep candidate steps on the current card, not in new ticket files or an execution queue. Each names the

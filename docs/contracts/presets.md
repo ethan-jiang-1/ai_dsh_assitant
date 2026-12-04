@@ -6,12 +6,12 @@
 
 | 能力面 | `cabinet-general`（综合协调） | `cabinet-external`（情报外联） | `cabinet-sealed`（内密核算） |
 |---|---|---|---|
-| `tool-fs` + `tool-fs-search` | 有（受 `checkHardGuard` 约束） | 有（严锁授权与非机密路径） | 有（仅授权目录与交付区） |
+| `tool-fs` + `tool-fs-search` | 有（受 `checkHardGuardSync` 约束） | 有（严锁授权与非机密路径） | 有（仅授权目录与交付区） |
 | `tool-web`（公网检索/抓取） | 无 | **有** | **物理无** |
 | `tool-bash` / `tool-pwsh` | 无 | **物理无** | **默认物理无**（仅离线 `cabinet_calc`） |
-| `tool-schedule` | **有** | 无 | 无 |
+| `tool-schedule` + `command-goal` / `tool-goal` | **有**（含 `tool-ask-user` / `tool-todo` / `tool-present`） | 无（禁 goal/schedule） | 无（禁 goal/schedule） |
 | `session_recall`（基于内置 `ctx.sessionQuery`） | **有**（宿主注册，外源自动打污点） | **物理无** | **物理无** |
-| `cabinet_ask`（按 `canDispatch` 单跳请托） | 按席位声明动态挂载 | 无 | 无 |
+| `cabinet_ask` / `cabinet_open_matter` | `cabinet_ask` 按 `canDispatch` 挂载；`cabinet_open_matter` 仅主理人/分话题挂载 | 无 | 无 |
 | `tool-subagent` | `spawn`（禁配 `agentPreset`） | `spawn`（禁配 `agentPreset`） | `spawn`（禁配 `agentPreset`） |
 | `tool-working-directory` | 全局禁用 | 全局禁用 | 全局禁用 |
 
@@ -27,9 +27,9 @@
 |---|---|---|
 | 冻结热记忆头（`cabinet:brain`） | 总上限 **14,000 chars**（`SOUL` ≤ 3,500 · `USER.md` ≤ 2,500 · `shared/MEMORY.md` ≤ 3,000 · 席位 `MEMORY.md` ≤ 3,000 · 承诺 ≤ 1,500 · 词法摘要 Top 5） | `buildFrozenPromptSnapshot` 每根会话首轮冻结一次（不含逐轮变化时间戳），保持 LLM Prompt Cache 前缀稳定（B8）；`origin === 'subagent'` 跳过注入（B6） |
 | 策展英文技能目录（`presets/assistant/skills/`） | 全英文精简目录按需通过 DSH `skill` 工具按名加载，不在系统提示内全文倾倒；席位 `skills:` 字段在冻结头内渲染为建议优先技能提示 | 英文正文受 Gate 16 机械校验 |
-| 宿主注入工具 schema | 全档挂载 `read_document` + `verify_deliverable`；`cabinet-sealed` 独占 `cabinet_calc`；`cabinet-general` 独占 `session_recall` 与按席声明的 `cabinet_ask`（默认 `wait: false` 非阻塞）；声明式 `primary` 席额外挂载受控 `remember_preference` | 物理裁剪由 Host + Gate 4 双重保证，插件卸载时随 `ctx.effect` 清理 |
+| 宿主注入工具 schema | 全档挂载 `read_document` + `verify_deliverable`；`cabinet-sealed` 独占 `cabinet_calc`；`cabinet-general` 独占 `session_recall` 与按席声明的 `cabinet_ask`（默认 `wait: false` 非阻塞）；声明式 `primary` 席额外挂载受控 `remember_preference` 与 `cabinet_open_matter`（严禁挂在 `matter` 会话内） | 物理裁剪由 Host + Gate 4 双重保证，插件卸载时随 `ctx.effect` 清理 |
 | 工作台隔离与推理档位（V3） | 三档 `agent-instructions` 均声明 `projectRootMarkers: ['.cabinet-desk', '.git']`，`skill-filesystem` 声明 `includeDefaultRoots: false` 仅扫策展与用户目录；`primary` 席经 `agent/request`（`prepend: true`）默认 `reasoningEffort: 'low'`（尊重非思考模型 `off` 与显式 `model/selection`） | 杜绝 dev 仓根 `AGENTS.md` 与研发技能泄漏进运行态幕僚，确保前台收单 ~2–4s 响应 |
-| B8 增量记忆同步（V3） | 活记忆更新时推进 `memoryRev`，经 `agent/pre-step` 在下一轮附加 `≤ 400 chars` 的 `cabinet-memory-notice`（`& ContextFormed`） | 不改写首轮冻结的 `cabinet:brain` 系统提示前缀，100% 保持 LLM Prompt Cache 命中 |
+| B8 增量记忆同步（V3） | 活记忆更新时推进 `memoryRev`，经 `agent/pre-step` 在下一轮附加 `≤ 400 chars` 的 `系统通知`（`MEMORY_NOTICE_SOURCE_KIND`，历史旧值 `cabinet-memory-notice`，`& ContextFormed`） | 不改写首轮冻结的 `cabinet:brain` 系统提示前缀，100% 保持 LLM Prompt Cache 命中 |
 
 ## 四、关键决策与已否决路线（唯一正本在 `notes/`）
 

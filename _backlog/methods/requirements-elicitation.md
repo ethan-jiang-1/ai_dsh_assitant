@@ -40,10 +40,7 @@ substitute. The [method index](README.md) gives the source repository, audited r
 
 ## 1. Establish scope and a card
 
-Read the [charter](../README.md), [issues contract](../issues/README.md) and relevant existing decisions
-and owner docs. Search by domain concept for an existing card, implementation or rejection.
-Record the trigger, user-visible outcome and completion condition in the existing or new
-`YYMMDD-slug.md` card; update its ledger entry. Separate facts, assumptions and unanswered questions.
+Read the [charter](../README.md), [issues contract](../issues/README.md), and run the **3-step ADR discovery protocol** ([docs/README.md](../../docs/README.md)): (1) read the owning `docs/` contract/backbone and follow its inbound links to `notes/implemented/` and `notes/rejected/`; (2) scan [`notes/rejected/`](../../notes/rejected/AGENTS.md) and [`_backlog/triggers.md`](../triggers.md) for active guardrails and reintroduction conditions; (3) search active `notes/` by domain nouns (root `.rgignore` excludes `notes/archived/` and `_backlog/_archive/`). Record the trigger, user-visible outcome, ADR/rejection boundary check, and completion condition in the existing or new `YYMMDD-slug.md` card; update its ledger entry. Separate facts, assumptions and unanswered questions.
 
 For a raw external bug/feature report, use the [raw-request entry](requirements-probes.md) to verify
 it before treating it as aligned requirements.

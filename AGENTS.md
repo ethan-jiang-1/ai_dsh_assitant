@@ -15,7 +15,7 @@
 **维护仓库 3 步最小路径**：
 1. 读 [`docs/architecture.md`](docs/architecture.md)（V2 分层与组合）与 [`docs/README.md`](docs/README.md)（全仓文档路由地图）；
 2. 改代码读 [`packages/dsh-smart-assistant/AGENTS.md`](packages/dsh-smart-assistant/AGENTS.md) 及 4 份薄合同（[`product.md`](docs/contracts/product.md) · [`presets.md`](docs/contracts/presets.md) · [`security.md`](docs/contracts/security.md) · [`data-model.md`](docs/contracts/data-model.md)）；
-3. 改完按 [`docs/testing.md`](docs/testing.md)（测试、Harness 与 Agent 评测宪法）跑最小证据，收尾跑 `pnpm check`。
+3. 改完按 [`docs/testing.md`](docs/testing.md)（测试、Harness 与 Agent 评测宪法）跑最小证据，收尾按 [`docs/policy.md`](docs/policy.md) 跑 `pnpm check`。
 
 **不要读 / 探索排除边界**：
 - 不读 `runtime/`（运行态 scratch 与 dev home）、`packages/dsh-smart-assistant/lib/`（构建生成物）与 `_backlog/_archive/`（历史归档）；

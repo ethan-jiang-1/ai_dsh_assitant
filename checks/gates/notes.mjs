@@ -236,7 +236,7 @@ const OFF_LIMITS = [
 ]
 
 /** Rule files that live inside an off-limits layer but are contracts, not notes. */
-const OFF_LIMITS_ALLOWED = new Set(['notes/archived/AGENTS.md', 'notes/archived/manifest.json'])
+const OFF_LIMITS_ALLOWED = new Set(['notes/archived/AGENTS.md', 'notes/archived/manifest.json', 'notes/proposed/AGENTS.md'])
 
 /** The layer names themselves — vocabulary a note may name without claiming a file exists. */
 const OFF_LIMIT_NAMES = new Set(['_backlog/', 'notes/proposed/', 'notes/archived/'])
@@ -443,7 +443,7 @@ export function adrDiscoveryGuardProblems({ notesRoot, rgignorePath, entrySpecs 
     }
   }
 
-  for (const charter of ['rejected/AGENTS.md', 'proposed/AGENTS.md']) {
+  for (const charter of ['proposed/AGENTS.md', 'implemented/AGENTS.md', 'rejected/AGENTS.md', 'archived/AGENTS.md']) {
     if (!existsSync(join(notesRoot, charter))) {
       errors.push(`notes/${charter}: missing lifecycle charter`)
     }

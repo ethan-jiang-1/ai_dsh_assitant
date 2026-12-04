@@ -78,9 +78,10 @@ Build the smallest deterministic reproduction at the chosen boundary and run it:
 ## 6. Honest review and close (`修复落地` → `已修` / `待修`)
 
 1. **Checks & review.** Run the mechanical floor (`pnpm check` = `typecheck` → `test` → `verify`) plus the boundary-required commands from [docs/testing](../../docs/testing.md) (e.g., `pnpm preflight`, `pnpm shots`, `repo-live-probe`, or `pnpm release-smoke`). Perform risk-based semantic self-review and obtain user acceptance where required (P0, public behavior, product taste). Record `审查：agent — …` / `审查：user — …` / `审查：跳过 — 理由` honestly.
-2. **Route disposition (`去向：`).** Per [issue-to-note](issue-to-note.md) and [notes/AGENTS](../../notes/AGENTS.md):
+2. **Route disposition (`去向：`).** Per [issue-to-note](issue-to-note.md), [notes/AGENTS](../../notes/AGENTS.md), and local provenance [Note intake owner-first](../../notes/implemented/process/2026-11-30-note-intake-owner-first.md):
    - Local or mechanical repair with no lasting rule → `none`. This is the default: the card's root cause and the regression test already carry the why.
-   - The fix establishes a rule whose rationale code, tests, and current docs cannot carry — a class-level boundary, a new single owner, a persistent design rule → `implemented` note in the same change. A shared-root-cause fix that the tests alone explain is still `none`.
+   - The fix establishes a rule whose rationale code, tests, and current docs cannot carry — a class-level boundary, a new single owner, a persistent design rule → `implemented` note in the same change (linked from its live owner doc per Gate 16). A shared-root-cause fix that the tests alone explain is still `none`.
+   - Investigation empirically falsifies a tempting workaround, architectural shortcut, or upstream assumption that future sessions would retry → update the owning note's `## Alternatives considered` / `## Negative knowledge`, or emit a `notes/rejected/{class}/` note with a live `docs/` inbound pointer (see [notes/rejected/AGENTS](../../notes/rejected/AGENTS.md) & [issue-to-note](issue-to-note.md)).
    - Deliberate follow-up/re-evaluation threshold → `deferred` pointer in `_backlog/triggers.md`.
 3. **Archive.** Update `status: 已修` (or `待修` if unfixed/non-defect with explicit first-line reason), `git mv` to `_backlog/_archive/fixed_bugs/` (or `suspended_bugs/`), update both indexes, and keep code/tests/guard/note in the same change. Never reopen a closed `已修` card (a recurrence opens a new card referencing the old one).
 

@@ -18,7 +18,7 @@ Status: implemented
 
 **`bug-fix` 是例外中的例外。** 缺陷的 why 住卡的根因与复现测试；只有修复暴露了一条会让未来改动反复重吵的持久权衡，才写 `bug-fix` note。零 note 是一次合法且常见的收尾。
 
-落地在三处，说的是同一条规则——**谁拥有这个决定，先于「写在哪」**：`_backlog/AGENTS.md` 的去向节（默认值与 owner 检查）、`_backlog/methods/issue-to-note.md` 的新 §0（判断顺序与 bug 特例）、`notes/AGENTS.md` 的收件节（note 这一侧的同一句话）。
+落地在三处，说的是同一条规则——**谁拥有这个决定，先于「写在哪」**：`_backlog/AGENTS.md` 的去向节（默认值与 owner 检查）、`_backlog/methods/issue-to-note.md` 的新 §0（判断顺序与 bug 特例）、`notes/AGENTS.md` 的收件节（note 这一侧的同一句话）。后续对「默认 `none` 拦平庸重复正面 Note、不拦防复犯负知识」与 `rejected/` 通道解锁的协同细化见 [ADR 脉络与 DSH-Native SSOT 闭环](2026-12-04-adr-lineage-dsh-native-ssot.md)。
 
 ## Alternatives considered
 

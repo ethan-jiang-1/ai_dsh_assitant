@@ -6,7 +6,7 @@ Agent Note **实际上就是代理写的 RFC**：持久的提案与决定记录�
 
 ## 每条新 note 都触发一次取代巡检与复活核销
 
-动手写之前，先按三步找法（受影响域 `docs/` 合同直链 → 扫 [`rejected/`](rejected/AGENTS.md) 目录与 `_backlog/triggers.md` → 默认范围搜活跃 `notes/`，仓根 `.rgignore` 已自动排除归档）确认是否已有 note 覆盖同一决定、机制或被否禁区，再按 [`agent-note-judgment`](../.agents/skills/agent-note-judgment/SKILL.md) 处理：
+动手写之前，先按三步找法（经 [`docs/README.md`](../docs/README.md) 顺读受影响域合同直链 → 扫 [`rejected/`](rejected/AGENTS.md) 目录与 [`_backlog/triggers.md`](../_backlog/triggers.md) → 默认范围搜活跃 `notes/`，仓根 `.rgignore` 已自动排除归档）确认是否已有 note 覆盖同一决定、机制或被否禁区，再按 [`agent-note-judgment`](../.agents/skills/agent-note-judgment/SKILL.md) 处理：
 
 - **取代 `implemented/`**：在**同一次变更里**归档或删除被完全取代的旧 note 并修复全部活入链；部分取代保持两者活跃并互相链接。
 - **过时 `proposed/`**：改判 `rejected/`（只改 `Status:` 与冻结正文）并在所属活 `docs/` 合同页挂短指针入链。

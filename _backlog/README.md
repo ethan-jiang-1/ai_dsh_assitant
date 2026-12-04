@@ -34,12 +34,12 @@
 
 | 结论 | 关闭前留下什么 |
 |---|---|
-| 做 | `待落地`：`毕业：做现在` + 非空 `## 验收标准` + `去向`；问题、方案、范围、真实比较过的选择及理由；work 去向（proposed/收口卡）已记录；审查/跳过已记；note 只在 notes §〇 要求时写 |
-| 以后做 | `去向：deferred`；延后的理由、什么时候再看、到时观察什么；trigger/owner 已记录；条件到了新开卡并引用旧卡 |
-| 不做 | `去向：rejected`（仅防复犯价值）或 `none`；原因和适用范围 |
+| 做 | `待落地`：`毕业：做现在` + 非空 `## 验收标准` + `去向`；问题、方案、范围、真实比较过的选择及理由；work 去向（proposed/收口卡）已记录；审查/跳过已记；note 只在 [`notes/README.md`](../notes/README.md) § 何时写一条 note 要求时写（若同时实证证伪一条高复犯跨域路径，可伴生或更新 `notes/rejected/`） |
+| 以后做 | `去向：deferred`（若已实证证伪其中某条诱人捷径，可伴生 `rejected` 或就地补充所属 owner Note 的 `## Alternatives considered`）；延后的理由、什么时候再看、到时观察什么；trigger/owner 已记录；条件到了新开卡并引用旧卡 |
+| 不做 | `去向：rejected`（具备持久防复犯价值时写 `notes/rejected/{class}/` 并挂入所属活 `docs/` 合同页，或就地补充所属 owner Note 的 `## Alternatives considered`）或 `none`；原因、适用范围与重启条件 |
 | 结论已经在别处 | `去向：none`，指向已有决定或当前合同，说明它回答了本卡的什么问题 |
 
-**卡与去向载体同变更**：`implemented` note / `proposed` 卡 / `rejected` 一行原因 / `deferred` 的 trigger 或 owner，与卡归档在同一次改动里落；`proposed` 卡关闭 ≠ 批准。写入时机与对账见 [`notes/AGENTS.md`](../notes/AGENTS.md)。
+**卡与去向载体同变更**：`implemented` note / `proposed` 卡 / `rejected` note（含活 `docs/` 入链与一行原因） / `deferred` 的 trigger 或 owner，与卡归档在同一次改动里落；`proposed` 卡关闭 ≠ 批准。写入时机与对账见 [`notes/AGENTS.md`](../notes/AGENTS.md)。
 
 有了结论的卡用 `git mv` 进 [已关闭问题](_archive/settled_issues/README.md)，文件名和讨论正文保留，frontmatter 的 `status` 改为 `已结`，状态行补结论、审查与去向，修复相对链接并更新两边清单。以后出现新问题，新开卡引用旧卡。
 
@@ -53,7 +53,7 @@ frontmatter `status` 是当前阶段的唯一家——一个值，只在带守�
 
 共享翻转法：**沉默不翻转**（等待答复不改变阶段）；**每次翻转是带守卫的动作 + 记录**；**出口值只在归档的那次改动里翻**；「可关闭：是」是出口守卫旗，与搬迁同落。状态行可带「毕业：」倾向字段，头必须是闭集 `未定 | 做现在 | 以后做 | 不做 | 已在别处`——四门就是关闭表那四行，头逼着倾向早点名；它是倾向不是阶段，不写不算错。`去向：` 与 `审查：` 也住状态行：`去向` 在 `待落地` 选，`审查` 在出口前记；两者都不改阶段。
 
-`pnpm verify` 机械互查：清单点名、frontmatter 合法、**活跃卡**状态行与 frontmatter 镜像、闭集头合法、`待落地` 的验收与去向、`修复就绪`/`修复落地` 的修好定义、活跃 research 题名页的 status/opened/`> 状态`/`> 结论`、材料无 status。归档卡的历史状态行不回填也不复查——位置与 frontmatter 已经钉住它们，历史行是记录不是漂移。
+`pnpm verify`（Gate 15，`checks/gates/docs-collab.mjs`）机械互查：活跃 `issues/` 的 frontmatter `status:`、双向索引与切片台账未竟项拦截，活跃 `research/` 目录双向索引，以及活跃 `bugs/` 的 frontmatter（`status`/`severity`/`opened`）、`P0/P1/P2` 严重级闭集、双向索引与 `Next BUG ID` 一致性。其余状态行镜像、`毕业：` 闭集与 `## 修好定义` 非空由翻转守卫与人工/语义审查把关。归档卡的历史状态行不回填也不复查——位置与 frontmatter 已经钉住它们，历史行是记录不是漂移。
 
 ## 文件与目录
 
@@ -66,6 +66,6 @@ frontmatter `status` 是当前阶段的唯一家——一个值，只在带守�
 | [triggers.md](triggers.md) | 工作里会自然遇到的重新讨论条件 | 延后不自动加行，按该表规则收录 |
 | [_archive/](_archive/README.md) | 已离开活跃区的卡片和调研 | 子目录区分有结论、叫停、已修和待修 |
 
-新文件的 frontmatter 在各目录 README 的 `frontmatter` 节。问题、缺陷与研究题名页第一项是 `status`；研究材料第一项是 `topic`、第二项是 `intent`，材料不装 status。各 README 的清单须与目录一致，结构和链接由 `pnpm verify` 检查。卡已声明可关闭却仍在活跃区，也会被检查。
+新文件的 frontmatter 在各目录 README 的 `frontmatter` 节。问题、缺陷与研究题名页第一项是 `status`；研究材料第一项是 `topic`、第二项是 `intent`，材料不装 status。各 README 的清单须与目录一致，结构和入口链接由 `pnpm verify`（Gate 13/15）检查。
 
 状态行带 🔒 的卡，只有用户能判定触发，详见 [问题卡规则](issues/README.md)。归档默认不展开阅读；需要某个历史结论时，从卡片链接进入。

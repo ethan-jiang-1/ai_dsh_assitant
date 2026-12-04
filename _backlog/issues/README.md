@@ -7,7 +7,6 @@
 | 卡 | 状态 | 一句话 |
 |---|---|---|
 | [261204-executive-ux-lobby-and-matter-brief.md](261204-executive-ux-lobby-and-matter-brief.md) | 待落地 | 方案 A+（DSH-Native 终版）：~180 行左栏薄壳行动看板 + 全原生拍板/幕僚/交付/布局协同与暖纸双境 |
-| [261204-adr-lineage-dsh-native-ssot.md](261204-adr-lineage-dsh-native-ssot.md) | 待落地 | 完整吸纳纯二层 DSH-Native SSOT ADR 脉络：`.rgignore` 双排 + 4 篇历史 `rejected/` 示范 + 20 篇 `docs/` 分层挂链 + 12 处入口统一找法 + 负知识与复活三态闭环 + Gate 13/14/16 与 CI `probe:gates` |
 
 ## 写一张卡
 
@@ -33,6 +32,8 @@ opened: YYYY-MM-DD
 **下一步：** 谁来做什么，或等待什么具体条件。
 
 ## 已知与未决
+
+- 历史 ADR 与否决边界核对：已查受影响域 `docs/` 合同直链、`notes/rejected/` 与 `_backlog/triggers.md`，记录相关现行决定与未满足/已满足的重启条件。
 
 ## 方案与取舍
 
@@ -62,7 +63,7 @@ opened: YYYY-MM-DD
 - 有结论：用 `git mv` 进 [settled_issues](../_archive/settled_issues/README.md)，`status` 改为 `已结`，状态行补结论、审查与去向。
 - 被用户明确叫停、尚无结论：进 [suspended_issues](../_archive/suspended_issues/README.md)，`status` 改为 `叫停`。重新讨论需要用户明确的新决定。
 
-搬迁保留文件名和讨论正文，修相对链接，更新两边清单。`pnpm verify` 检查清单、frontmatter，以及已声明可以关闭却仍留在活跃区的卡；旧字段保持兼容。
+搬迁保留文件名和讨论正文，修相对链接，更新两边清单。`pnpm verify`（Gate 15）检查活跃清单双向一致、frontmatter `status:` 与切片台账未竟项拦截；旧字段保持兼容。
 
 ## 状态怎么翻
 

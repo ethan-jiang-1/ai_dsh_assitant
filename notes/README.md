@@ -3,7 +3,7 @@
 > 本文件拥有 **留存判据、路径编码、类目、归档/删除规则与文件格式**。
 > 收件与写入时机见 [`AGENTS.md`](AGENTS.md)；各生命周期宪章见 [`proposed/AGENTS.md`](proposed/AGENTS.md)、[`implemented/AGENTS.md`](implemented/AGENTS.md)、[`rejected/AGENTS.md`](rejected/AGENTS.md) 与冻结归档 [`archived/AGENTS.md`](archived/AGENTS.md)。
 >
-> 本目录体系整体照搬上游 `vendor/dsh/.agents/notes/`（同一套生命周期、类目、格式门禁与冻结归档）。采纳过程与被否决的变体见 [Agent Note 体系采纳](implemented/process/2026-11-30-agent-note-system-adoption.md)。
+> 本目录体系整体照搬上游 `vendor/dsh/.agents/notes/`（同一套生命周期、类目、格式门禁与冻结归档）。采纳过程见 [Agent Note 体系采纳](implemented/process/2026-11-30-agent-note-system-adoption.md)；纯二层挂链、统一找法、负知识吐出与复活核销演进见 [ADR 脉络与 DSH-Native SSOT 闭环](implemented/process/2026-12-04-adr-lineage-dsh-native-ssot.md)。
 
 ## 这是什么
 

@@ -519,12 +519,13 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     const notesRoot = freshNotesRoot()
     const repoRoot = dirname(notesRoot)
     writeFixture(repoRoot, 'docs/policy.md', '# policy\n')
+    writeFixture(repoRoot, 'notes/proposed/AGENTS.md', '# proposed charter\n')
     writeFixture(repoRoot, 'packages/dsh-smart-assistant/src/index.ts', 'export const name = "x"\n')
     writeFixture(repoRoot, '_backlog/issues/261130-x.md', '# card\n')
 
     /** The valid note with its Decision replaced, so the fixture cites something on purpose. */
     const citing = (decision) => VALID_IMPLEMENTED_NOTE.replace('What.', decision)
-    writeFixture(notesRoot, 'implemented/feature/2026-11-30-live.md', citing('See `docs/policy.md` and `src/index.ts`.'))
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-live.md', citing('See `docs/policy.md`, `notes/proposed/AGENTS.md` and `src/index.ts`.'))
     expect(noteBodyProblems({ notesRoot, repoRoot })).toEqual([])
 
     writeFixture(notesRoot, 'implemented/feature/2026-11-30-dead.md', citing('See `docs/gone.md`.'))
@@ -651,14 +652,18 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     // Everything missing fails loud
     const missing = adrDiscoveryGuardProblems({ notesRoot, rgignorePath, entrySpecs })
     expect(missing.some(p => p.includes('missing root .rgignore'))).toBe(true)
-    expect(missing.some(p => p.includes('notes/rejected/AGENTS.md: missing lifecycle charter'))).toBe(true)
     expect(missing.some(p => p.includes('notes/proposed/AGENTS.md: missing lifecycle charter'))).toBe(true)
+    expect(missing.some(p => p.includes('notes/implemented/AGENTS.md: missing lifecycle charter'))).toBe(true)
+    expect(missing.some(p => p.includes('notes/rejected/AGENTS.md: missing lifecycle charter'))).toBe(true)
+    expect(missing.some(p => p.includes('notes/archived/AGENTS.md: missing lifecycle charter'))).toBe(true)
     expect(missing.some(p => p.includes('AGENTS.md: missing ADR discovery pointer'))).toBe(true)
 
     // Partial .rgignore (missing _backlog/_archive) still fails
     writeFileSync(rgignorePath, '/notes/archived/\n', 'utf8')
-    writeFixture(notesRoot, 'rejected/AGENTS.md', '# rejected\n')
     writeFixture(notesRoot, 'proposed/AGENTS.md', '# proposed\n')
+    writeFixture(notesRoot, 'implemented/AGENTS.md', '# implemented\n')
+    writeFixture(notesRoot, 'rejected/AGENTS.md', '# rejected\n')
+    writeFixture(notesRoot, 'archived/AGENTS.md', '# archived\n')
     writeFileSync(rootAgents, 'See notes/rejected/ and .rgignore\n', 'utf8')
     expect(adrDiscoveryGuardProblems({ notesRoot, rgignorePath, entrySpecs }).some(p => p.includes('/_backlog/_archive/'))).toBe(true)
 

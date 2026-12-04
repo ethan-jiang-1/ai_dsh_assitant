@@ -31,20 +31,22 @@ receiver is a future decision-maker reading the note. Neither handoff creates th
 
 ## 0. Answer "is a note even needed" before routing
 
-The default destination is `none`; a note is the exception. Before choosing a `去向`, answer one
-question: **does an existing note already own this decision?** Search the lifecycle/class tree and grep
-the decision's nouns, read the hits, then:
+The default destination is `none`; a note is the exception (local provenance: [Note intake owner-first](../../notes/implemented/process/2026-11-30-note-intake-owner-first.md)). Default `none` blocks redundant positive summaries — it **never** blocks durable negative knowledge that prevents future sessions from re-walking a falsified path. Before choosing a `去向`, run the **3-step ADR discovery protocol** (owning `docs/` contract links → scan [`notes/rejected/`](../../notes/rejected/AGENTS.md) & [`_backlog/triggers.md`](../triggers.md) → default-scoped grep of active `notes/` under `.rgignore`), read the hits, then answer **does an existing note already own this decision?**
 
 - **owned** → `去向：none`, link the owner, and say which claim it settles. This is the common case.
-- **partly owned** → update that note in place and record `去向：none`: the update is the delivery, not
-  a second note.
-- **not owned**, and the admission test in [`notes/README.md`](../../notes/README.md) § When to
-  write one holds → `implemented` (shipped) or `proposed` (planned).
+- **partly owned** (including a newly falsified alternative under an existing decision) → update that note in place (`## Alternatives considered` / `## Negative knowledge`) and record `去向：none`: the update is the delivery, not a second note.
+- **not owned**, and the admission test in [`notes/README.md`](../../notes/README.md) § 何时写一条 note holds → `implemented` (shipped), `proposed` (planned), or `rejected` (considered & declined with lasting mistake-prevention value; must carry a live `docs/` inbound pointer per Gate 16).
 
-Bug cards start at `none`. A defect's why lives in the card's root cause and the regression test; a
-`bug-fix` note is written only when the repair exposed a persistent trade-off a future change would
-re-litigate. Upstream's corpus is 11 `bug-fix` notes against 296 implemented ones; our intake is
-bug-driven, so the class has to stay the exception rather than the default.
+### Negative-knowledge emission inspection (all 4 exits)
+
+| Conclusion / exit | When to emit negative knowledge | Target & required links |
+|---|---|---|
+| **Do not do it (`不做`)** | Always check: would a future agent/human plausibly re-propose this? If **yes** → `去向：rejected` (or update owner's `## Alternatives considered`); if trivially out-of-scope → `none`. | `notes/rejected/{class}/` + live inbound pointer in owning `docs/` doc (Gate 16); allowed directly from `推敲中 → 已结` without `待落地` (`notes/AGENTS.md`). |
+| **Do it later (`以后做`) / Already answered (`已在别处`)** | Usually `deferred` / `none`; if deliberation also **empirically falsified** a tempting shortcut or platform assumption, extract that negative knowledge before closing. | Append to owning note's `## Alternatives considered` / `## Negative knowledge`, or emit standalone `notes/rejected/{class}/` + live `docs/` pointer. |
+| **Do it (`做现在`) — routine rejected options** | Normal design trade-offs beaten by the chosen approach. | Record inside the winning `implemented/` note's `## Alternatives considered` (do **not** spawn redundant `rejected/` files). |
+| **Do it (`做现在`) — companion standalone rejection** | Deliberation/prototyping empirically falsified a broad, tempting cross-domain path that future work will re-propose even outside this single slice. | Emit a companion `notes/rejected/{class}/` (with reintroduction conditions) + live `docs/` pointer, cross-linked with the winning `implemented/` note. |
+
+Bug cards start at `none` (same provenance). A defect's why lives in the card's root cause and the regression test; a `bug-fix` note is written only when the repair exposed a persistent trade-off a future change would re-litigate, and a `rejected` note (or owner `## Negative knowledge` update) is written when debugging empirically falsified a tempting workaround or upstream assumption. Upstream's corpus is 11 `bug-fix` notes against 296 implemented ones; our intake is bug-driven, so the class has to stay the exception rather than the default.
 
 ## 1. Prepare the materials
 
@@ -68,9 +70,12 @@ conclusion open; record the exact question and next step.
 The card's `去向` is one of `implemented | proposed | rejected | deferred | none` (value set and guard:
 [`_backlog/AGENTS.md`](../AGENTS.md)). It names the memory carrier, not authorization. At `待落地` write
 the planned path as inline code; at close replace it with a live relative link (or `none`). The receiver
-owns writing timing and reconciliation ([`notes/AGENTS.md`](../../notes/AGENTS.md)): no note at
-`待落地`, `implemented` with delivery/card close, `proposed` with card close (card close ≠ approval),
-`none`/`deferred` never enter notes.
+owns writing timing and reconciliation ([`notes/AGENTS.md`](../../notes/AGENTS.md)): no `implemented` note at
+`待落地`; `implemented` with delivery/card close; `proposed` with card close (card close ≠ approval);
+`rejected` with card close (including direct `推敲中 → 已结` cards for `不做`/`以后做`/`已在别处` without passing
+through `待落地`), paired with a live `docs/` inbound pointer and zero links to movable `_backlog/` files;
+`none`/`deferred` never enter notes. If this conclusion resurrects a previously rejected path whose
+reintroduction condition is now met, run the 3-state resurrection closure in [`notes/rejected/AGENTS.md`](../../notes/rejected/AGENTS.md).
 
 ## 2. Route the conclusion and record the destination
 
