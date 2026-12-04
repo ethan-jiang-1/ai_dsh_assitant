@@ -43,8 +43,11 @@ export function matterView(matter: Pick<MatterRecord, 'status' | 'pendingQuestio
   const pendingItems = matter.pendingItems ?? [], base = matterStatusInfo(matter.status, lang)
   const awaiting = matter.status === 'waiting_approval' || matter.status === 'pending_confirm' || matter.pendingQuestion === true || pendingItems.length > 0
   const delivery: MatterView['delivery'] = matter.deliverableDirs.length === 0 ? 'none' : (matter.status === 'delivered' && matter.deliverableState !== 'draft' && matter.deliverableState !== 'review' ? 'final' : 'draft')
-  const label = pendingItems.length > 0 && (matter.status === 'delivered' || matter.status === 'turned') ? tr(`待你拍板 ${String(pendingItems.length)} 项`, `${String(pendingItems.length)} awaiting you`, lang) : base.txt
-  return { status: matter.status, label, cls: pendingItems.length > 0 && base.cls !== 'warn' ? 'warn' : base.cls, awaiting, pendingItems, pendingCount: pendingItems.length, deliverableDirs: matter.deliverableDirs, delivery, unread: isMatterUnread(matter as MatterRecord) }
+  const label = pendingItems.length > 0 && (matter.status === 'delivered' || matter.status === 'turned')
+    ? tr(`待你拍板 ${String(pendingItems.length)} 项`, `${String(pendingItems.length)} awaiting you`, lang)
+    : matter.pendingQuestion === true && base.cls !== 'warn' ? tr('待你回答', 'Awaiting answer', lang) : base.txt
+  const cls = (pendingItems.length > 0 || matter.pendingQuestion === true) && base.cls !== 'warn' ? 'warn' : base.cls
+  return { status: matter.status, label, cls, awaiting, pendingItems, pendingCount: pendingItems.length, deliverableDirs: matter.deliverableDirs, delivery, unread: isMatterUnread(matter as MatterRecord) }
 }
 
 /** One parsed ledger row (BUG-152: raw `<!-- … -->` metadata never reaches the screen). */
@@ -155,7 +158,7 @@ export async function archiveMatterWithToast(
 ): Promise<boolean> {
   try {
     await store.closeMatter(matter.matterId)
-    if (typeof ctx.uiWorkspace?.archiveSession === 'function') await ctx.uiWorkspace.archiveSession(matter.sessionId).catch(() => {})
+    if (typeof ctx.uiWorkspace?.archiveSession === 'function') await ctx.uiWorkspace.archiveSession(matter.sessionId, { stopActivity: true })
     showCabinetToast(tr(`已办完归档「${matter.title}」`, `Archived "${matter.title}"`, lang), { tone: 'success' })
     if (returnToPrimary) safeOpenSession(ctx, findPrimarySeat(store.getSnapshot())?.currentSessionId, lang)
     return true

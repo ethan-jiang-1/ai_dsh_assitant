@@ -148,3 +148,26 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-216](BUG-216-deliverable-free-delivered-matter-downgraded-to-active.md) | `resolveDeliveredStatus` 保留无待审目录的显式定稿 `delivered` 专项，不再被强降为 `turned` | 2026-12-04 |
 | [BUG-217](BUG-217-matter-progress-tab-duplicates-archive-button-without-toast.md) | 移除专项「进展与成果」页内重复 `dsha-view-close-matter`，统一由 `archiveMatterWithToast` 驱动顶栏/看板归档并弹 Toast | 2026-12-04 |
 | [BUG-218](BUG-218-specialist-1v1-session-loses-sidebar-orientation.md) | 后台幕僚 1v1 直连会话同步激活底部「幕僚」按钮与 `data-dsha-surface="specialist"`，恢复空间归属定位 | 2026-12-04 |
+| [BUG-219](BUG-219-lobby-native-user-questions-blind-to-unmounted-matters.md) | 客厅原生 `userQuestions` 桥接对未挂载专项永久失明，且 `submitNativeQuestions` 吞错并丢失多选/自定义输入 | 2026-12-04 |
+| [BUG-220](BUG-220-action-board-hides-topic-fork-sessions-and-breaks-search.md) | 左栏行动看板替换 `WorkspaceBrowser` 后，`分支会话`/分话题成无入口孤岛且 `Alt+Cmd+K` 搜索失效 | 2026-12-04 |
+| [BUG-221](BUG-221-collapsed-rail-overlaps-footer-utilities-on-short-viewport.md) | 左栏收起窄轨 `.dsha-board-rail` 缺少滚动约束，矮视口下 `+N` 溢出钮与底部「记忆 / 规矩」按钮物理重叠 | 2026-12-04 |
+| [BUG-222](BUG-222-reopen-matter-without-deliverables-stuck-active-forever.md) | `reopenMatter` 将无交付物归档专项错置为 `status: 'active'` 且永久卡死「办理中」 | 2026-12-04 |
+| [BUG-223](BUG-223-editing-primary-seat-preset-strips-primary-and-dispatch.md) | 编辑主理人席位切换能力档位时剥离 `primary: true` 且清零 `canDispatch`，导致全幕僚团彻底丧失调度能力 | 2026-12-04 |
+| [BUG-224](BUG-224-native-archive-shortcut-desyncs-matter-status.md) | 通过原生快捷键 `Alt+Cmd+A` 归档专项会话后，`matters.json` 仍停留在活跃态导致双面割裂 | 2026-12-04 |
+| [BUG-225](BUG-225-alt-meta-n-intercepts-when-modal-open.md) | `Alt+Cmd+N` 拦截在弹窗打开时仍强制切回主场，留下悬空错位弹窗 | 2026-12-04 |
+| [BUG-226](BUG-226-cabinet-panel-unsaved-file-lost-on-sidebar-nav.md) | 「我的幕僚 → 档案与冲突」编辑 `USER.md`/`SOUL.md` 有未保存修改时，点左栏或主场导航直接无提示丢弃草稿 | 2026-12-04 |
+| [BUG-227](BUG-227-memory-hub-search-skips-alerts-and-duplicates-overdue.md) | 「记忆与成果」搜索框漏筛冲突/待确认提案/到期待复审三区，且逾期承诺在两块列表重复出现 | 2026-12-04 |
+| [BUG-228](BUG-228-archive-matter-omits-stop-activity-and-swallows-refusal.md) | `archiveMatterWithToast` 未传 `stopActivity: true` 且吞异常，专项尚有活跃轮次/子代理时归档导致前后端状态脱节 | 2026-12-04 |
+| [BUG-229](BUG-229-cabinet-open-matter-renders-duplicate-cards-per-turn.md) | `cabinet_open_matter` 同轮同时渲染 `tool.call.toolview` 与 `conversation.chat.turnTail` 两张重复专项卡片 | 2026-12-04 |
+| [BUG-230](BUG-230-collapsed-alert-pill-shows-bare-number-without-tooltip-narrow.md) | 窄屏下专项顶栏 `collapsedPill` 隐藏后缀后只剩无 `title` 提示的孤立数字胶囊 | 2026-12-04 |
+| [BUG-231](BUG-231-cabinet-panel-conflict-cards-hardcode-busy-false-causing-409.md) | 「我的幕僚 → 档案与冲突」硬编码 `busy: false`，连击冲突操作并发请求触发 HTTP 409 | 2026-12-04 |
+| [BUG-232](BUG-232-memory-hub-whitespace-restate-fakes-success-toast.md) | 「记忆与成果」到期待复审「改口径」提交纯空白内容时假报「已改口径 · 撤销」 | 2026-12-04 |
+| [BUG-233](BUG-233-english-locale-leaks-hardcoded-zh-and-fullwidth-punctuation.md) | `/ask`、`/routine` 与流程规则/进展视图在英文模式下仍混出硬编码中文与全角标点 | 2026-12-04 |
+| [BUG-234](BUG-234-matter-view-shows-in-conversation-when-pending-question-true.md) | `matterView` 在专项 `pendingQuestion === true` 时仍返回「对话中」蓝标，左栏与顶栏/看板状态撕裂 | 2026-12-04 |
+| [BUG-235](BUG-235-session-views-drops-active-dispatches-beyond-last-10.md) | 历史派单超过 10 条后，「进展与成果」丢弃 `activeDispatches` 导致仍在运行/告警的早期派单隐身 | 2026-12-04 |
+| [BUG-236](BUG-236-ambient-dock-dispatch-mismatch-conflict-blocking-and-matter-leak.md) | `AmbientDock` 派单条存在双状态错配误删风险、可信冲突被首条不可信冲突堵死，且专事内泄漏全局记忆确认 | 2026-12-04 |
+| [BUG-237](BUG-237-pin-memory-action-silently-swallows-errors.md) | 「记住这条」（`pinMemory`）失败时静默吞掉异常，纯工具调用或后端报错后零提示复位 | 2026-12-04 |
+| [BUG-238](BUG-238-cabinet-seat-form-drops-unadded-dir-and-leaks-raw-yaml-error.md) | 「我的幕僚」席位表单未点「添加」的授权目录在保存时静默丢失，且非法色值直接暴露英文后端校验原文 | 2026-12-04 |
+| [BUG-239](BUG-239-matter-composer-fade-uses-base-bg-and-nav-badge-low-contrast.md) | 专项暖纸面底部输入遮罩仍显冷色底座，且深/浅色 `.dsha-nav-badge` 白色数字与琥珀底对比度不足 | 2026-12-04 |
+| [BUG-240](BUG-240-reader-retains-scroll-and-tab-state-across-deliverables.md) | 溯源阅读器切换交付物时保留上一份文档的 `scrollTop` 与窄屏标签页状态 | 2026-12-04 |
+| [BUG-241](BUG-241-reader-parser-leaves-broken-zh-citation-parens-and-drops-sections.md) | 溯源阅读器提取引用后残留空中文括号 `（见 ）。`，且「核心结论」等常见章节标题与行内链接未正确解析 | 2026-12-04 |

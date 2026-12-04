@@ -3,7 +3,7 @@ import type { CabinetClientStore } from './api'
 import { findPrimarySeat, useCabinetState } from './api'
 import type { ClientContext } from './chrome/contracts'
 import { openSessionAndClose, svgBox } from './chrome/cards'
-import { tr, useProductLang } from './chrome/i18n'
+import { currentProductLang, tr, useProductLang } from './chrome/i18n'
 import { showCabinetToast } from './chrome/primitives'
 import { createElement as ce, reactSurface } from './chrome/runtime'
 
@@ -82,12 +82,19 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
       }
     })
     const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.repeat || e.shiftKey || e.code !== 'KeyN') return
+      if (e.repeat || e.shiftKey) return
+      if (typeof document !== 'undefined' && document.querySelector('[role="dialog"], [aria-modal="true"], dialog[open]') !== null) return
       const isDesktop = typeof document !== 'undefined' && document.documentElement.dataset.platform !== undefined
       if (e.altKey ? !(e.metaKey || e.ctrlKey) : !(isDesktop && (e.metaKey || e.ctrlKey))) return
+      if (e.code === 'KeyK') {
+        e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.()
+        window.dispatchEvent(new CustomEvent('dsha:board-search'))
+        return
+      }
+      if (e.code !== 'KeyN') return
       e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.()
       if (!openPrimaryAssistant(ctx, store)) return
-      showCabinetToast(tr('直接在此交代新事项即可', 'Start any new matter right here'), { tone: 'success' })
+      showCabinetToast(tr('直接在此交代新事项即可', 'Start any new matter right here', currentProductLang()), { tone: 'success' })
       queueMicrotask(() => { (document.querySelector('[data-composer-input][contenteditable="true"], [contenteditable="true"], textarea') as HTMLElement | null)?.focus?.() })
     }
     if (typeof window !== 'undefined') window.addEventListener('keydown', onKeyDown, true)

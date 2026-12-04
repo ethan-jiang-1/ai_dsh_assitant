@@ -7,9 +7,11 @@ import type { V4SourceLinkedReader } from './types'
 export function SourceLinkedReader(props: { readonly reader: V4SourceLinkedReader; readonly wide?: boolean }): ReturnType<typeof ce> {
   const lang = useProductLang()
   const { reader, wide = false } = props
-  const { useState } = reactSurface()
+  const { useEffect, useRef, useState } = reactSurface()
   const [pane, setPane] = useState<'summary' | 'evidence'>('summary')
+  const bodyRef = useRef<HTMLDivElement | null>(null)
   const hasEvidence = reader.verificationRows.length > 0 || reader.scriptLines.length > 0 || reader.sourceLines.length > 0
+  useEffect(() => { setPane('summary'); if (bodyRef.current) bodyRef.current.scrollTop = 0 }, [reader.title])
 
   const onKeyDown = (e: { key: string; defaultPrevented: boolean; target: EventTarget | null }): void => {
     if (e.key !== 'Escape' || e.defaultPrevented || reader.onClose === undefined) return
@@ -33,7 +35,7 @@ export function SourceLinkedReader(props: { readonly reader: V4SourceLinkedReade
     reader.recommendations.length > 0 ? ce('section', { key: 'rec' },
       ce('div', { className: 'dsha-reader-label' }, tr('建议', 'Recommendations', lang)),
       ...reader.recommendations.map((item, i) => ce('div', { key: `r:${String(i)}`, className: 'dsha-reader-item', style: { cursor: 'default', background: 'var(--dsha-accent-tint)' } }, item))) : null,
-    reader.facts.length === 0 && reader.fallbackMarkdown !== undefined ? ce(MarkdownSafe, { key: 'md', content: reader.fallbackMarkdown, ...(reader.onOpenCitation === undefined ? {} : { onOpenCitation: (c: string) => { reader.onOpenCitation!(c); if (!wide) setPane('evidence') } }) }) : null,
+    reader.fallbackMarkdown !== undefined ? ce(MarkdownSafe, { key: 'md', content: reader.fallbackMarkdown, ...(reader.onOpenCitation === undefined ? {} : { onOpenCitation: (c: string) => { reader.onOpenCitation!(c); if (!wide) setPane('evidence') } }) }) : null,
   ] : []
   const evidenceNodes = showEvidence ? [
     reader.verificationRows.length > 0 ? ce('section', { key: 'ver' },
@@ -68,7 +70,7 @@ export function SourceLinkedReader(props: { readonly reader: V4SourceLinkedReade
     !wide && hasEvidence ? ce('div', { className: 'dsha-reader-tabs', role: 'tablist' },
       ce('button', { type: 'button', role: 'tab', 'aria-selected': pane === 'summary', className: `dsha-reader-tab${pane === 'summary' ? ' on' : ''}`, 'data-testid': 'dsha-reader-tab-summary', onClick: () => setPane('summary') }, tr('核验结论与事实', 'Facts & Conclusions', lang)),
       ce('button', { type: 'button', role: 'tab', 'aria-selected': pane === 'evidence', className: `dsha-reader-tab${pane === 'evidence' ? ' on' : ''}`, 'data-testid': 'dsha-reader-tab-evidence', onClick: () => setPane('evidence') }, tr('算术表与原文行号', 'Verify & Source', lang))) : null,
-    ce('div', { className: 'dsha-reader-body' },
+    ce('div', { className: 'dsha-reader-body', ref: bodyRef },
       showSummary ? ce('div', { className: 'dsha-reader-col' }, ...summaryNodes) : null,
       showEvidence ? ce('div', { className: 'dsha-reader-col' }, ...evidenceNodes) : null))
 }

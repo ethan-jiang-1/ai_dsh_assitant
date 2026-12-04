@@ -16,32 +16,35 @@ export interface ParsedDeliverableSections {
   readonly facts: ReadonlyArray<Omit<V4ReaderFact, 'active'>>
   readonly assumptions: readonly string[]
   readonly recommendations: readonly string[]
+  readonly extraMarkdown?: string
 }
 
 export function parseDeliverableSections(markdown: string): ParsedDeliverableSections {
-  const facts: Array<Omit<V4ReaderFact, 'active'>> = []
-  const assumptions: string[] = []
-  const recommendations: string[] = []
-  let section: 'facts' | 'assumptions' | 'recommendations' | undefined
+  const facts: Array<Omit<V4ReaderFact, 'active'>> = [], assumptions: string[] = [], recommendations: string[] = [], extra: string[] = []
+  let section: 'facts' | 'assumptions' | 'recommendations' | undefined, inFence = false, lastHeading = ''
   for (const rawLine of markdown.split('\n')) {
     const line = rawLine.trim()
-    if (line === '') continue
+    if (/^```/u.test(line)) { inFence = !inFence; extra.push(rawLine); continue }
+    if (inFence) { extra.push(rawLine); continue }
+    if (line === '') { if (extra.length > 0 && extra.at(-1) !== '') extra.push(''); continue }
     if (/^#{1,4}\s+/u.test(line)) {
       const h = line.replace(/^#{1,4}\s+/u, '').toLowerCase()
-      section = h.includes('事实') || h.includes('fact') ? 'facts' : h.includes('假设') || h.includes('assumption') ? 'assumptions' : h.includes('建议') || h.includes('recommend') ? 'recommendations' : undefined
+      section = /(?:事实|结论|摘要|要点|发现|fact|summary|conclusion|finding)/u.test(h) ? 'facts' : /(?:假设|前提|assumption)/u.test(h) ? 'assumptions' : /(?:建议|行动|下一步|recommend|next step|action)/u.test(h) ? 'recommendations' : undefined
+      if (section === undefined) { lastHeading = rawLine; if (!line.startsWith('# ')) extra.push(rawLine) } else lastHeading = ''
       continue
     }
     const bullet = /^(?:[-*+]|\d+\.)\s+(.+)$/u.exec(line)
-    if (bullet === null || section === undefined) continue
-    const rawBody = bullet[1]!.trim()
-    const citation = section === 'facts' ? extractCitation(rawBody) : undefined
-    const unwrapped = rawBody.replace(/`([^`]+)`/gu, '$1').replace(/\*\*([^*]+)\*\*/gu, '$1')
-    const cleanText = (citation !== undefined ? unwrapped.replace(citation, '') : unwrapped).replace(/\(\s*\)|\[\s*\]/gu, '').replace(/\s+/gu, ' ').trim()
+    if (bullet === null || section === undefined) { if (lastHeading !== '' && extra.at(-1) !== lastHeading) extra.push(lastHeading); lastHeading = ''; extra.push(rawLine); continue }
+    const rawBody = bullet[1]!.trim(), citation = section === 'facts' ? extractCitation(rawBody) : undefined
+    const unwrapped = rawBody.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+|[^)\s]+)\)/gu, (_, lbl: string, url: string) => (url.startsWith('http://') || url.startsWith('https://')) ? `${lbl} (${url})` : (citation === url ? lbl : `${lbl} (${url})`)).replace(/`([^`]+)`/gu, '$1').replace(/\*\*([^*]+)\*\*/gu, '$1')
+    const stripped = citation !== undefined ? unwrapped.replace(citation, '') : unwrapped
+    const cleanText = stripped.replace(/(?:（|\()\s*(?:见|详见|来源[：:]?|出处[：:]?|see|source[：:]?)?\s*(?:）|\))/giu, '').replace(/\[\s*\]/gu, '').replace(/\s+([，。、；：,.;:!?])/gu, '$1').replace(/\s+/gu, ' ').trim()
     if (section === 'facts') facts.push({ id: `fact-${String(facts.length)}`, text: cleanText, ...(citation === undefined ? {} : { citation }) })
     else if (section === 'assumptions') assumptions.push(cleanText)
     else recommendations.push(cleanText)
   }
-  return { facts, assumptions, recommendations }
+  const extraMarkdown = extra.join('\n').trim()
+  return { facts, assumptions, recommendations, ...(extraMarkdown !== '' ? { extraMarkdown } : {}) }
 }
 
 export interface ReaderTarget {
@@ -88,7 +91,7 @@ export function buildReaderViewProps(
   session: LiveReaderSession,
   callbacks: { readonly onSelectFact: (factId: string, citation: string | undefined) => void; readonly onOpenCitation?: ((citation: string) => void) | undefined; readonly onClose?: (() => void) | undefined },
 ): V4SourceLinkedReader {
-  const parsed = session.bundle !== undefined ? parseDeliverableSections(session.bundle.primaryContent || session.bundle.readmeContent || '') : { facts: [], assumptions: [], recommendations: [] }
+  const parsed = session.bundle !== undefined ? parseDeliverableSections(session.bundle.primaryContent || session.bundle.readmeContent || '') : { facts: [], assumptions: [], recommendations: [], extraMarkdown: undefined }
   const facts: V4ReaderFact[] = parsed.facts.map((fact, idx) => ({ ...fact, active: session.activeFactId !== undefined ? fact.id === session.activeFactId : idx === 0 }))
   const lang = currentProductLang()
   const { authorLabel: author, verifierLabels: verifiers } = session.target
@@ -96,10 +99,11 @@ export function buildReaderViewProps(
   const verifyRows = session.verificationRows !== undefined && session.verificationRows.length > 0
     ? session.verificationRows
     : buildVerifyRows(session.target)
+  const fallbackMarkdown = facts.length === 0 ? (session.bundle?.primaryContent ?? session.error ?? tr('正在读取交付内容…', 'Loading deliverable content…', lang)) : parsed.extraMarkdown
   return {
     title: session.target.title, ...(badge === undefined ? {} : { attributionBadge: badge }),
     facts, assumptions: parsed.assumptions, recommendations: parsed.recommendations,
-    ...(facts.length === 0 ? { fallbackMarkdown: session.bundle?.primaryContent ?? session.error ?? tr('正在读取交付内容…', 'Loading deliverable content…', lang) } : {}),
+    ...(fallbackMarkdown === undefined ? {} : { fallbackMarkdown }),
     ...(session.verificationHeader === undefined ? {} : { verificationHeader: session.verificationHeader }), verificationRows: verifyRows,
     ...(session.verificationTrust === undefined ? {} : { verificationTrust: session.verificationTrust }),
     ...(session.verificationTrustReason === undefined ? {} : { verificationTrustReason: session.verificationTrustReason }),

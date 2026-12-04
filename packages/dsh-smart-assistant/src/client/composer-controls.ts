@@ -2,7 +2,7 @@
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, isPrimarySurfaceSession, useCabinetState } from './api'
 import type { ClientContext, CommandUiContract } from './chrome/contracts'
-import { fmtErr, tr, useProductLang } from './chrome/i18n'
+import { currentProductLang, fmtErr, tr, useProductLang } from './chrome/i18n'
 import { NButton, NIcon, NMenu, showCabinetToast } from './chrome/primitives'
 import { createElement as ce, reactSurface } from './chrome/runtime'
 
@@ -94,14 +94,15 @@ export function registerCabinetCommands(ctx: ClientContext, store: CabinetClient
           kind: 'popupSelect', searchMode: 'fuzzy-label',
           searchLabels: () => ({ placeholder: tr('搜索幕僚名称或职责…', 'Search specialists…'), empty: tr('暂无可咨询幕僚', 'No specialists available'), noResults: tr('无匹配幕僚', 'No matching specialist') }),
           options: async s => {
-            const st = store.getSnapshot(), primary = findPrimarySeat(st), cur = s.sessionId ? st.turnIntentBySession?.[s.sessionId]?.delegateSeatId : undefined
+            const lang = currentProductLang(), st = store.getSnapshot(), primary = findPrimarySeat(st), cur = s.sessionId ? st.turnIntentBySession?.[s.sessionId]?.delegateSeatId : undefined
             const list = primary?.canDispatch ? st.manifest.seats.filter(x => !x.disabled && x.id !== primary.id && primary.canConsult.includes(x.id)) : []
-            return [{ id: '__auto__', label: tr('自动路由（主理人统筹）', 'Auto route (Chief of Staff)'), detail: tr('按问题复杂度自动决定是否委派', 'Let your primary advisor decide'), active: cur === undefined }, ...list.map(x => ({ id: x.id, label: x.displayName, badge: tierCode(x.preset, 'zh'), detail: x.roleSummary, active: cur === x.id }))]
+            return [{ id: '__auto__', label: tr('自动路由（主理人统筹）', 'Auto route (Chief of Staff)', lang), detail: tr('按问题复杂度自动决定是否委派', 'Let your primary advisor decide', lang), active: cur === undefined }, ...list.map(x => ({ id: x.id, label: x.displayName, badge: tierCode(x.preset, lang), detail: x.roleSummary, active: cur === x.id }))]
           },
           onSelect: async (opt, s) => {
+            const lang = currentProductLang()
             if (!s.sessionId) return; const next = opt.id === '__auto__' ? null : opt.id
             await store.setTurnIntent(s.sessionId, { delegateSeatId: next })
-            showCabinetToast(next === null ? tr('已恢复幕僚自动路由', 'Restored auto routing') : tr(`下一轮将请「${opt.label}」协作`, `Next turn will consult ${opt.label}`), { tone: 'success' })
+            showCabinetToast(next === null ? tr('已恢复幕僚自动路由', 'Restored auto routing', lang) : tr(`下一轮将请「${opt.label}」协作`, `Next turn will consult ${opt.label}`, lang), { tone: 'success' })
           },
         },
       }))
@@ -111,9 +112,9 @@ export function registerCabinetCommands(ctx: ClientContext, store: CabinetClient
         name: 'routine', available: () => (store.getSnapshot().routines?.length ?? 0) > 0,
         ui: {
           kind: 'popupSelect', searchMode: 'fuzzy-label',
-          searchLabels: () => ({ placeholder: tr('搜索并立即试跑常规流程…', 'Search routines to run…'), empty: tr('暂无常规流程', 'No routines'), noResults: tr('无匹配流程', 'No match') }),
-          options: async () => (store.getSnapshot().routines ?? []).map(r => ({ id: r.id, label: r.title, badge: r.enabled ? tr('已开启', 'ON') : tr('已暂停', 'OFF'), detail: r.triggerLabel })),
-          onSelect: async opt => { try { const res = await store.runRoutine(opt.id); if (res.skipped === true) { showCabinetToast(res.notice ?? '当前没有可处理的新文件。', { tone: 'warning' }); return } showCabinetToast(tr(`已触发「${res.routine.title}」`, `Triggered "${res.routine.title}"`), { tone: 'success' }); if (res.sessionId !== undefined) ctx.uiWorkspace?.openSession(res.sessionId); ctx.layout?.selectPanel(null) } catch (e) { showCabinetToast(fmtErr(e, 'zh'), { tone: 'warning' }) } },
+          searchLabels: () => { const lang = currentProductLang(); return { placeholder: tr('搜索并立即试跑常规流程…', 'Search routines to run…', lang), empty: tr('暂无常规流程', 'No routines', lang), noResults: tr('无匹配流程', 'No match', lang) } },
+          options: async () => { const lang = currentProductLang(); return (store.getSnapshot().routines ?? []).map(r => ({ id: r.id, label: r.title, badge: r.enabled ? tr('已开启', 'ON', lang) : tr('已暂停', 'OFF', lang), detail: r.triggerLabel })) },
+          onSelect: async opt => { const lang = currentProductLang(); try { const res = await store.runRoutine(opt.id); if (res.skipped === true) { showCabinetToast(res.notice ?? tr('当前没有可处理的新文件。', 'No new inbox files to process.', lang), { tone: 'warning' }); return } showCabinetToast(tr(`已触发「${res.routine.title}」`, `Triggered "${res.routine.title}"`, lang), { tone: 'success' }); if (res.sessionId !== undefined) ctx.uiWorkspace?.openSession(res.sessionId); ctx.layout?.selectPanel(null) } catch (e) { showCabinetToast(fmtErr(e, lang), { tone: 'warning' }) } },
         },
       }))
     } catch { /* optional host decoration */ }

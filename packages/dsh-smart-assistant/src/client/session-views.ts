@@ -1,7 +1,7 @@
 /** V3.5 Green Box 2 (`conversation.view`): per-session companion tabs `进展与成果` and `TA 记得的` (replacing engineer-only `轨迹`). */
 import type { SeatSpec } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
-import { findMatterBySession, findPrimarySeat, findSeatBySession, isPrimarySurfaceSession, useCabinetState } from './api'
+import { findMatterBySession, findPrimarySeat, findSeatBySession, isPrimarySurfaceSession, mergeDispatches, useCabinetState } from './api'
 import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
 import { archiveMatterWithToast, deliverableOrFallback, flattenSchedules, injectSlots, loadFilesMap, matterView, renderCommitmentList, renderConflictDiffCard, renderDeliverableCard, renderMatterPendingBlock, renderProposalsCard, renderReadableBullets, tierBadge } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
@@ -84,7 +84,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
 
     const primary = findPrimarySeat(state), activeSid = sessionId ?? primary?.currentSessionId, currentMatter = findMatterBySession(state, activeSid)
     const isLobbyMain = primary?.currentSessionId !== undefined && activeSid === primary.currentSessionId
-    const allDispatches = state.recentDispatches && state.recentDispatches.length > 0 ? state.recentDispatches : (state.activeDispatches ?? [])
+    const allDispatches = mergeDispatches(state)
     const dispatches = currentMatter !== undefined ? allDispatches.filter(d => d.matterId === currentMatter.matterId || d.fromSessionId === currentMatter.sessionId) : allDispatches
     const matterDelivSet = currentMatter !== undefined ? new Set([...currentMatter.deliverableDirs, ...dispatches.map(d => d.deliverableDir).filter((x): x is string => Boolean(x))]) : undefined
     const deliverables = matterDelivSet !== undefined ? state.deliverables.filter(item => matterDelivSet.has(item.dir)) : state.deliverables
@@ -124,7 +124,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
         }))) : null,
       mvCard('dsha-handoff-rail',
         ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
-          ce('strong', undefined, currentMatter !== undefined ? tr(`本专项幕僚协作记录（${String(dispatches.length)}）`, `Matter Handoffs (${String(dispatches.length)})`, lang) : tr(`幕僚协作记录（${String(dispatches.length)}）`, `Specialist Handoffs (${String(dispatches.length)}）`, lang)),
+          ce('strong', undefined, currentMatter !== undefined ? tr(`本专项幕僚协作记录（${String(dispatches.length)}）`, `Matter Handoffs (${String(dispatches.length)})`, lang) : tr(`幕僚协作记录（${String(dispatches.length)}）`, `Specialist Handoffs (${String(dispatches.length)})`, lang)),
           rBtn(tr('刷新', 'Refresh', lang), () => void store.refresh(true))),
         dispatches.length === 0 ? ce('div', { className: 'dsha-view-muted' }, tr('当前没有幕僚协同任务；在输入框点将或交给主理人重活时，这里会实时展开协同交接轨。', 'No specialist handoffs yet.', lang))
           : ce('div', { className: 'dsha-view-stack' }, ...dispatches.map(d => {

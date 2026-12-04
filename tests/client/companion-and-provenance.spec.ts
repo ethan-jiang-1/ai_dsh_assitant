@@ -18,9 +18,11 @@ import type { ClientContext } from '../../packages/dsh-smart-assistant/src/clien
 import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
 import { resetPrimitivesCache } from '../../packages/dsh-smart-assistant/src/client/chrome/primitives'
 import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
-import { createCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
+import { createCabinetPanel, resetCabinetPanelDrafts } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
+import { createAmbientDock } from '../../packages/dsh-smart-assistant/src/client/ambient-dock'
+import { createAssistantPinAction } from '../../packages/dsh-smart-assistant/src/client/assistant-actions'
 import { createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
-import { createOpenMatterToolView } from '../../packages/dsh-smart-assistant/src/client/matter-cards'
+import { createMatterTurnTail } from '../../packages/dsh-smart-assistant/src/client/matter-cards'
 import { registerActionBoard } from '../../packages/dsh-smart-assistant/src/client/action-board'
 import { registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/brand-and-home'
 import { registerComposerControls, syncDepthToNative } from '../../packages/dsh-smart-assistant/src/client/composer-controls'
@@ -711,19 +713,21 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     expect(pr.el.textContent).not.toContain('matter-boom')
     pr.unmount()
 
-    // BUG-201: composite key in matter-cards allows typing and submitting custom answers
-    const MatterCard = createOpenMatterToolView(makeCtx(), store)
-    const mm = await mount(React.createElement(MatterCard, {
-      callId: 'call-1',
-      toolName: 'cabinet_open_matter',
-      phase: 'result',
-      block: { kind: 'tool-result', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: '[matterId=mat-9 | sessionId=sess-mat-9 | title=九号事项]' }] },
+    // BUG-201 + BUG-229: composite key in turnTail matter-cards allows typing and submitting custom answers
+    const MatterTail = createMatterTurnTail(makeCtx(), store)
+    const mm = await mount(React.createElement(MatterTail, {
+      turn: { turn: 1 },
+      seq: 1,
+      useChat: ((sel: (snap: unknown) => unknown) => sel({
+        locations: { getTurn: () => ['k1'] },
+        nodes: new Map([['k1', { kind: 'tool-call', data: { root: { kind: 'tool-result', name: 'cabinet_open_matter', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: '[matterId=mat-9 | sessionId=sess-mat-9 | title=九号事项]' }] } } }]]),
+      })) as never,
     }))
-    const pInput = mm.el.querySelector('[data-testid="dsha-matter-card-pending-input-p1"]') as HTMLInputElement
+    const pInput = mm.el.querySelector('[data-testid="dsha-turn-matter-pending-input-p1"]') as HTMLInputElement
     inSet?.call(pInput, '选B')
     await act(async () => { pInput.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
     expect(pInput.value).toBe('选B')
-    await act(async () => { (mm.el.querySelector('[data-testid="dsha-matter-card-pending-send-p1"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    await act(async () => { (mm.el.querySelector('[data-testid="dsha-turn-matter-pending-send-p1"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     expect(submitted[0]?.answer).toBe('选B')
     mm.unmount()
 
@@ -739,5 +743,169 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     await act(async () => { mv.root.render(React.createElement(MemView, { sessionId: RESEARCH.currentSessionId })); await Promise.resolve() })
     mv.unmount()
     disposeTheme?.()
+  })
+
+  it('BUG-226/227/231/232/236/237/238: preserves drafts across unmount, deduplicates overdue+search, locks conflicts, validates forms, scopes dock, and surfaces pin errors', async () => {
+    resetCabinetPanelDrafts()
+    let userDisk = USER_MEMORY
+    let conflictCalls = 0
+    let resolveKeep: (() => void) | undefined
+    const postedSeats: unknown[] = []
+    let commitCalls = 0
+    const pendingMatters = [{
+      matterId: 'mat-dock', sessionId: 'sess-mat-dock', title: 'Dock 事项', originSessionId: SEAT.currentSessionId,
+      status: 'active' as const, pendingQuestion: false, participantSeatIds: ['chief'], updatedAt: '2026-12-03T08:00:00.000Z',
+    }]
+    const slice3Payload = {
+      ok: true, dataDir: '/tmp/cabinet', deskDir: '/tmp/cabinet/desk',
+      manifest: { schemaVersion: 1 as const, revision: 2, deskDir: '/tmp/cabinet/desk', seats: [SEAT, RESEARCH] },
+      conflicts: [
+        { id: 'cfl-untrusted', targetFile: 'shared/MEMORY.md' as const, existingClaim: '旧外源', proposedClaim: '不可信提案', sourceSessionId: RESEARCH.currentSessionId, status: 'pending' as const, untrusted: true, createdAt: '2026-12-03T07:00:00.000Z' },
+        { id: 'cfl-trusted', targetFile: 'shared/MEMORY.md' as const, existingClaim: '旧规矩', proposedClaim: '可信新规矩', sourceSessionId: SEAT.currentSessionId, status: 'pending' as const, untrusted: false, createdAt: '2026-12-03T08:00:00.000Z' },
+      ],
+      auditTail: [], deliverables: [], schedulesBySeat: {}, seatBlankById: {}, matters: pendingMatters,
+      recentDispatches: [], memoryProposalHistory: PROPOSALS,
+      memoryProposals: [
+        { id: 'mp-home', targetFile: 'USER.md' as const, bullet: '客厅偏好条目', origin: 'reflection' as const, untrustedContext: false, status: 'pending' as const, createdAt: '2026-12-03T08:00:00.000Z', sessionId: SEAT.currentSessionId },
+        { id: 'mp-mat', targetFile: 'USER.md' as const, bullet: '专项偏好条目', origin: 'reflection' as const, untrustedContext: false, status: 'pending' as const, createdAt: '2026-12-03T08:01:00.000Z', sessionId: 'sess-mat-dock' },
+      ],
+      inboxArrivals: [{ id: 'inb-1', fileName: 'brief.pdf', path: '/tmp/brief.pdf', sizeBytes: 100, detectedAt: '2026-12-03T08:00:00.000Z', status: 'new' as const }],
+      routines: [], turnIntentBySession: {},
+      activeDispatches: [
+        { dispatchId: 'dsp-int', fromSeatId: 'chief', fromSessionId: SEAT.currentSessionId, toSeatId: 'research', toDisplayName: '调研与情报官', toPreset: 'cabinet-external' as const, title: '中断任务', status: 'interrupted' as const, executionMode: 'subagent' as const, createdAt: '2026-12-03T08:00:00.000Z', updatedAt: '2026-12-03T08:00:00.000Z' },
+        { dispatchId: 'dsp-wait', fromSeatId: 'chief', fromSessionId: SEAT.currentSessionId, toSeatId: 'research', toDisplayName: '调研与情报官', toPreset: 'cabinet-external' as const, title: '等审批', status: 'waiting_approval' as const, executionMode: 'subagent' as const, toSessionId: 'sess-wait', createdAt: '2026-12-03T08:01:00.000Z', updatedAt: '2026-12-03T08:01:00.000Z' },
+      ],
+      overdueCommitments: [
+        { id: 'ov-1', text: '周五前报送可信季度审计', status: 'open' as const, quote: '原话审计', dueAt: '2026-12-01', sourceSessionId: SEAT.currentSessionId },
+      ],
+    }
+    const store = new CabinetClientStore(async (input, init) => {
+      if (input.startsWith('api/cabinet.state')) return Response.json(slice3Payload)
+      if (input.startsWith('api/cabinet.file') && (!init?.method || init.method === 'GET')) {
+        const key = new URL(input, 'http://localhost').searchParams.get('key') ?? ''
+        if (key === 'USER.md') return Response.json({ ok: true, key, content: userDisk })
+        if (key === 'shared/commitments.md') return Response.json({
+          ok: true, key,
+          content: `- [ ] \`ov-1\` 周五前报送可信季度审计 <!-- session=${SEAT.currentSessionId} | turn=1 | quote=原话审计 | due=2026-11-20T00:00:00.000Z | dedupe=ov11 -->\n- [ ] \`ok-1\` 非过期正常待办 <!-- session=${SEAT.currentSessionId} | turn=1 | quote=q | dedupe=ok11 -->\n`,
+        })
+        return Response.json({ ok: true, key, content: '' })
+      }
+      if (input.startsWith('api/cabinet.conflict') && init?.method === 'POST') {
+        conflictCalls += 1
+        await new Promise<void>(r => { resolveKeep = r })
+        return Response.json({ ok: true })
+      }
+      if (input.startsWith('api/cabinet.seat') && init?.method === 'POST') {
+        postedSeats.push(JSON.parse(String(init.body ?? '{}')))
+        return Response.json({ ok: true })
+      }
+      if (input.startsWith('api/cabinet.commitments') && init?.method === 'POST') {
+        commitCalls += 1
+        return Response.json({ ok: true })
+      }
+      if (input.startsWith('api/cabinet.pin-memory') && init?.method === 'POST') {
+        return Response.json({ ok: false, error: 'empty reply' }, { status: 404 })
+      }
+      return Response.json({ ok: true })
+    })
+    await store.refresh()
+
+    const taSet = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+    const inSet = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+
+    // BUG-226 + BUG-231 + BUG-238: CabinetMainPanel draft survival, conflict double-click lock & seat form validation/auto-dir
+    const CabPanel = createCabinetPanel(makeCtx(), store)
+    const cp1 = await mount(React.createElement(CabPanel))
+    await act(async () => { (cp1.el.querySelector('[data-testid="dsha-cab-tab-brain"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    const ta = cp1.el.querySelector('[data-testid="dsha-file-editor"]') as HTMLTextAreaElement
+    await act(async () => { taSet.call(ta, `${USER_MEMORY}- 草稿未保存行\n`); ta.dispatchEvent(new Event('input', { bubbles: true })) })
+    expect(cp1.el.querySelector('[data-testid="dsha-file-dirty"]')).not.toBeNull()
+    // BUG-231: double-click Keep existing -> sends only 1 conflict POST
+    const keepBtn = [...cp1.el.querySelectorAll('[data-testid="dsha-conflict-cfl-trusted"] button')].find(b => b.textContent === '保留原结论') as HTMLButtonElement
+    await act(async () => { keepBtn.click(); keepBtn.click(); await Promise.resolve() })
+    expect(conflictCalls).toBe(1)
+    expect(keepBtn.disabled).toBe(true)
+    resolveKeep?.()
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+
+    // Unmount and change USER.md on disk -> remount keeps dirty draft AND warns disk changed!
+    cp1.unmount()
+    userDisk = `${USER_MEMORY}- 磁盘新写入\n`
+    const cp2 = await mount(React.createElement(CabPanel))
+    await act(async () => { (cp2.el.querySelector('[data-testid="dsha-cab-tab-brain"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    expect((cp2.el.querySelector('[data-testid="dsha-file-editor"]') as HTMLTextAreaElement).value).toContain('草稿未保存行')
+    expect(cp2.el.querySelector('[data-testid="dsha-file-dirty"]')).not.toBeNull()
+    expect(cp2.el.querySelector('[data-testid="dsha-cab-notice"]')?.textContent).toContain('磁盘')
+
+    // BUG-238: open Add Seat, invalid hex caught locally; typing un-added path auto-merges into authorizedDirs
+    await act(async () => { (cp2.el.querySelector('[data-testid="dsha-cab-tab-seats"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    await act(async () => { ([...cp2.el.querySelectorAll('[role="dialog"] button')].find(b => b.textContent === '放弃修改') as HTMLButtonElement).click(); await Promise.resolve() })
+    await act(async () => { (cp2.el.querySelector('[data-testid="dsha-seat-add"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    const form = cp2.el.querySelector('[data-testid="dsha-seat-form"]') as HTMLElement
+    const inputs = [...form.querySelectorAll('input.dsha-cab-in')] as HTMLInputElement[]
+    await act(async () => {
+      inSet.call(inputs[0], 'legal'); inputs[0]!.dispatchEvent(new Event('input', { bubbles: true }))
+      inSet.call(inputs[1], '法务'); inputs[1]!.dispatchEvent(new Event('input', { bubbles: true }))
+      inSet.call(inputs[3], 'red'); inputs[3]!.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => { (form.querySelector('[data-testid="dsha-seat-submit"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    expect(postedSeats.length).toBe(0)
+    expect(cp2.el.querySelector('[data-testid="dsha-cab-notice"]')?.textContent).toContain('十六进制')
+    const dirInput = inputs.at(-1)!
+    await act(async () => {
+      inSet.call(inputs[3], '#112233'); inputs[3]!.dispatchEvent(new Event('input', { bubbles: true }))
+      inSet.call(dirInput, '/tmp/legal-docs'); dirInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => { (form.querySelector('[data-testid="dsha-seat-submit"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    expect(postedSeats.length).toBe(1)
+    expect((postedSeats[0] as { authorizedDirs: Array<{ path: string }> }).authorizedDirs).toEqual([{ path: '/tmp/legal-docs', mode: 'read' }])
+    cp2.unmount()
+    resetCabinetPanelDrafts()
+
+    // BUG-227 + BUG-232: MemoryHub filters conflicts/proposals/overdue, dedupes overdue, rejects whitespace restate
+    let overlayProm: Promise<{ el: HTMLElement; unmount: () => void }> | undefined
+    const toastCtx = {
+      ...makeCtx(),
+      slots: { inject: (_n: string, f: () => unknown) => f(), register: (_d: unknown, c: unknown) => { overlayProm = mount(React.createElement(c as () => React.ReactElement)); return () => {} } },
+    } as unknown as ClientContext
+    registerToastOverlay(toastCtx)
+    const tm = (await overlayProm)!
+    const Hub = createMemoryHubPanel(toastCtx, store)
+    const hb = await mount(React.createElement(Hub))
+    expect(hb.el.querySelector('[data-testid="dsha-overdue-ov-1"]')).not.toBeNull()
+    expect(hb.el.querySelector('[data-testid="dsha-commit-ov-1"]')).toBeNull()
+    const searchIn = hb.el.querySelector('input[type="search"]') as HTMLInputElement
+    await act(async () => { inSet.call(searchIn, '非过期正常'); searchIn.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
+    expect(hb.el.querySelector('[data-testid="dsha-memhub-conflicts"]')).toBeNull()
+    expect(hb.el.querySelector('[data-testid="dsha-memhub-overdue"]')).toBeNull()
+    await act(async () => { inSet.call(searchIn, ''); searchIn.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
+    await act(async () => { (hb.el.querySelector('[data-testid="dsha-overdue-restate-ov-1"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    const edIn = hb.el.querySelector('[data-testid="dsha-overdue-ov-1"] textarea') as HTMLTextAreaElement
+    await act(async () => { taSet.call(edIn, '   '); edIn.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
+    await act(async () => { edIn.dispatchEvent(Object.assign(new Event('keydown', { bubbles: true }), { key: 'Enter', shiftKey: false, preventDefault: () => {} })); await Promise.resolve() })
+    expect(commitCalls).toBe(0)
+    expect(tm.el.textContent).toContain('承诺内容')
+    hb.unmount()
+
+    // BUG-236 + BUG-237: AmbientDock focusDsp + trusted conflict + matter scoping, and pinMemory 404 toast
+    const Dock = createAmbientDock(makeCtx(), store)
+    const dkHome = await mount(React.createElement(Dock, { sessionId: SEAT.currentSessionId }))
+    expect(dkHome.el.querySelector('[data-testid="dsha-dock-dismiss-dispatch"]')).toBeNull()
+    expect(dkHome.el.querySelector('[data-testid="dsha-dock-conflict"]')?.textContent).toContain('可信新规矩')
+    expect(dkHome.el.querySelector('[data-testid="dsha-dock-inbox"]')).not.toBeNull()
+    dkHome.unmount()
+
+    const dkMat = await mount(React.createElement(Dock, { sessionId: 'sess-mat-dock' }))
+    expect(dkMat.el.querySelector('[data-testid="dsha-dock-inbox"]')).toBeNull()
+    expect(dkMat.el.querySelector('[data-testid="dsha-dock-conflict"]')).toBeNull()
+    expect(dkMat.el.querySelector('[data-testid="dsha-dock-memory"]')?.textContent).toContain('专项偏好条目')
+    dkMat.unmount()
+
+    const PinBtn = createAssistantPinAction(makeCtx(), store)
+    const pb = await mount(React.createElement(PinBtn, { messageId: 'm1', sessionId: SEAT.currentSessionId }))
+    await act(async () => { (pb.el.querySelector('[data-testid="dsha-pin-memory-btn"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    expect(tm.el.textContent).toContain('没有可摘录')
+    pb.unmount()
+    tm.unmount()
   })
 })

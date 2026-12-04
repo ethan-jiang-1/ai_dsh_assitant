@@ -1,9 +1,8 @@
 /** Native `conversation.chat.assistant-actions`: 1-click memory pin on primary/topic replies with Toast feedback. */
-import type { CabinetClientStore } from './api'
-import { isPrimarySurfaceSession, useCabinetState } from './api'
+import { CabinetApiError, type CabinetClientStore, isPrimarySurfaceSession, useCabinetState } from './api'
 import { injectSlots } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
-import { tr, useProductLang } from './chrome/i18n'
+import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { NIcon, showCabinetToast } from './chrome/primitives'
 import { createElement as ce, reactSurface } from './chrome/runtime'
 
@@ -19,7 +18,10 @@ export function createAssistantPinAction(ctx: ClientContext, store: CabinetClien
       setStatus('busy')
       void store.pinMemory(activeSid, messageId).then(
         () => { setStatus('pinned'); showCabinetToast(tr('已送入记忆确认条', 'Queued for memory confirmation', lang), { tone: 'success' }) },
-        () => setStatus('idle'),
+        (err: unknown) => {
+          setStatus('idle')
+          showCabinetToast(err instanceof CabinetApiError && err.status === 404 ? tr('当前回复没有可摘录的正文要点。', 'No text content in this reply to remember.', lang) : fmtErr(err, lang), { tone: 'warning' })
+        },
       )
     }
 

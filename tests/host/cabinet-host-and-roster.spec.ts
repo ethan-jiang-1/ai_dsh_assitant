@@ -686,7 +686,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     expect(primaryFollowups.length).toBe(beforeWakes)
 
     env.spawnResolvers[0]!.resolve({ output: [{ type: 'text', text: '8 份文件全部落盘。' }], stopReason: 'completed' })
-    await new Promise(r => setTimeout(r, 60))
+    for (let i = 0; i < 40 && (dispatchRecord().status !== 'done' || primaryFollowups.length < beforeWakes + 1); i += 1) await new Promise(r => setTimeout(r, 25))
     expect(dispatchRecord().status).toBe('done')
     expect(primaryFollowups.length).toBe(beforeWakes + 1)
 

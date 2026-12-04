@@ -195,6 +195,7 @@ export class CabinetRosterService extends Service {
   private reconcileInFlight: Promise<void> | undefined
   private relocateInFlight: Promise<readonly SeatRotationOutcome[]> | undefined
   private lastReconcileError: string | undefined
+  private prevArchivedSids: Set<string>
 
   constructor(ctx: Context, brainHooks?: BrainHooksHandle, options: CabinetRosterOptions = {}) {
     super(ctx, 'cabinetRoster')
@@ -208,6 +209,26 @@ export class CabinetRosterService extends Service {
       ...(options.inboxDebounceMs !== undefined ? { debounceMs: options.inboxDebounceMs } : {}),
       onWarn: msg => this.inboxLog.warn(msg),
     })
+    this.prevArchivedSids = new Set((ctx.workspaceRegistry?.archivedSessionIds ?? []).map(String))
+    // BUG-224: keep matters.json synchronized when native workspace shortcuts/menus archive or unarchive a matter session.
+    if (typeof ctx.on === 'function') {
+      ctx.on('domain/changed', (change) => {
+        if (change.domain !== 'workspace' || change.table !== '' || change.operation !== 'put') return
+        const nextArchived = new Set((this.ctx.workspaceRegistry?.archivedSessionIds ?? []).map(String))
+        for (const matter of this.ctx.cabinetHost.getMatters()) {
+          if (matter.status !== 'archived' && nextArchived.has(matter.sessionId)) {
+            void this.closeAndArchiveMatter(matter.matterId, { skipWorkspaceArchive: true }).catch((err: unknown) => {
+              this.log.warn(`sync archive failed for matter=${matter.matterId}: ${err instanceof Error ? err.message : String(err)}`)
+            })
+          } else if (matter.status === 'archived' && this.prevArchivedSids.has(matter.sessionId) && !nextArchived.has(matter.sessionId)) {
+            void this.reopenMatter(matter.matterId, { skipWorkspaceUnarchive: true }).catch((err: unknown) => {
+              this.log.warn(`sync reopen failed for matter=${matter.matterId}: ${err instanceof Error ? err.message : String(err)}`)
+            })
+          }
+        }
+        this.prevArchivedSids = nextArchived
+      })
+    }
 
     // Boot recovery for persisted `dispatches.json` (marks stale queued/running items as `interrupted`)
     const loadedDispatches = loadDispatchRecords(ctx.cabinetHost.dataDir)
@@ -796,9 +817,16 @@ export class CabinetRosterService extends Service {
    */
   reconcileActiveMatters(): number {
     const host = this.ctx.cabinetHost
+    const archivedSessionIds = new Set((this.ctx.workspaceRegistry?.archivedSessionIds ?? []).map(String))
     let changed = 0
     for (const current of host.getMatters()) {
       if (current.status === 'archived') continue
+      if (archivedSessionIds.has(current.sessionId)) {
+        this.interruptOpenDispatchesForMatter(current.matterId)
+        host.commitMatter({ ...current, archivedFromStatus: current.status, status: 'archived', updatedAt: nowIso() })
+        changed += 1
+        continue
+      }
       try {
         const dispatchDirs = [...this.dispatches.values()]
           .filter(rec => rec.matterId === current.matterId && rec.deliverableDir !== undefined)
@@ -2108,7 +2136,7 @@ export class CabinetRosterService extends Service {
   }
 
   /** V5-S2: Consolidate key takeaways, mark Matter archived, and archive its native root session (auto-stopping child subagents). */
-  async closeAndArchiveMatter(matterId: string): Promise<MatterRecord> {
+  async closeAndArchiveMatter(matterId: string, opts?: { readonly skipWorkspaceArchive?: boolean }): Promise<MatterRecord> {
     const host = this.ctx.cabinetHost
     const current = host.getMatterById(matterId)
     if (current === undefined) throw new CabinetDomainError('NOT_FOUND', 404, `Matter not found: ${matterId}`)
@@ -2125,36 +2153,49 @@ export class CabinetRosterService extends Service {
 
     const archived: MatterRecord = {
       ...current,
+      ...(current.status !== 'archived' ? { archivedFromStatus: current.status } : {}),
       status: 'archived',
       updatedAt: nowIso(),
     }
     host.commitMatter(archived)
     this.interruptOpenDispatchesForMatter(matterId)
-    await this.ctx.workspaceRegistry.archiveSession(SessionId(current.sessionId)).catch((err: unknown) => {
-      this.log.warn(`archiveSession failed for matter ${matterId}: ${err instanceof Error ? err.message : String(err)}`)
-    })
+    if (opts?.skipWorkspaceArchive !== true) {
+      await this.ctx.workspaceRegistry.archiveSession(SessionId(current.sessionId), { stopActivity: true }).catch((err: unknown) => {
+        this.log.warn(`archiveSession failed for matter ${matterId}: ${err instanceof Error ? err.message : String(err)}`)
+      })
+    }
     return archived
   }
 
   /** Reopen an archived Matter and synchronize its active status with current deliverables and pending items. */
-  reopenMatter(matterId: string): MatterRecord {
+  async reopenMatter(matterId: string, opts?: { readonly skipWorkspaceUnarchive?: boolean }): Promise<MatterRecord> {
     const host = this.ctx.cabinetHost
     const current = host.getMatterById(matterId)
     if (current === undefined) throw new CabinetDomainError('NOT_FOUND', 404, `Matter not found: ${matterId}`)
     if (current.status !== 'archived') return current
+    const { archivedFromStatus, ...rest } = current
     const hasDeliverables = this.hasLiveDeliverables(current, current.deliverableDirs)
     const inspected = hasDeliverables ? this.inspectDeliverables(current.deliverableDirs) : undefined
     const baseStatus: MatterStatus = (current.pendingItems?.length ?? 0) > 0 || current.pendingQuestion === true
       ? 'pending_confirm'
       : hasDeliverables
-        ? resolveDeliveredStatus(hasDeliverables, inspected?.state, 'active')
-        : 'active'
+        ? resolveDeliveredStatus(hasDeliverables, inspected?.state, 'turned')
+        : (archivedFromStatus === 'delivered' || current.deliverableState === 'confirmed')
+          ? 'delivered'
+          : 'turned'
     const reopened: MatterRecord = {
-      ...current,
+      ...rest,
       status: this.computeMatterStatus(current.matterId, baseStatus),
       updatedAt: nowIso(),
     }
-    return host.commitMatter(reopened)
+    const committed = host.commitMatter(reopened)
+    this.prevArchivedSids.delete(current.sessionId)
+    if (opts?.skipWorkspaceUnarchive !== true && typeof this.ctx.workspaceRegistry?.unarchiveSession === 'function') {
+      await this.ctx.workspaceRegistry.unarchiveSession(SessionId(current.sessionId)).catch((err: unknown) => {
+        this.log.warn(`unarchiveSession failed for matter ${matterId}: ${err instanceof Error ? err.message : String(err)}`)
+      })
+    }
+    return committed
   }
 
   /**

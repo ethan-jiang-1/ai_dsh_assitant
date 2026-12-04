@@ -64,10 +64,14 @@ export interface ClientContext {
         readonly projections?: { faceOf?(name: string): { getSnapshot(): unknown; subscribe(listener: () => void): () => void } }
       }
     } | undefined
+    readonly list?: {
+      getSnapshot(): { readonly projectionsBySession?: Readonly<Record<string, { readonly values?: Readonly<Record<string, unknown>> } | undefined>> }
+      subscribe?(listener: () => void): () => void
+    }
   }
   remote?: {
     readonly userQuestions?: {
-      answer?(sessionId: string, callId: string, answer: unknown): Promise<{ readonly ok: boolean; readonly error?: { readonly message: string } }>
+      answer?(sessionId: string, callId: string, answer: unknown): Promise<{ readonly ok: boolean; readonly value?: boolean; readonly error?: { readonly message: string } }>
     }
   }
 }

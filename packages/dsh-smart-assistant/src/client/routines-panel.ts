@@ -55,7 +55,7 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
                 r.description ? ce('div', { className: 'dsha-view-muted' }, r.description) : null,
                 ce('div', { className: 'dsha-cab-row' },
                   NTag({ tone: 'neutral', children: ce('span', { className: 'dsha-cab-row', style: { gap: '4px' } }, trigIcon, r.triggerLabel) }),
-                  seat ? NTag({ tone: 'outline', children: `${seat.displayName} · ${tierBadge(seat.preset)}` }) : null,
+                  seat ? NTag({ tone: 'outline', children: `${seat.displayName} · ${tierBadge(seat.preset, lang)}` }) : null,
                   NTag({ tone: 'quiet', children: `/routine ${r.id}` })),
                 // BUG-114: the trigger reason and the provenance are first-class card content.
                 r.lastTrigger !== undefined || r.sourceSessionId !== undefined || r.sourceQuote !== undefined

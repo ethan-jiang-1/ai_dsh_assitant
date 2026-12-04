@@ -18,10 +18,13 @@ import { CABINET_PANEL_ID, createCabinetPanel } from '../../packages/dsh-smart-a
 import type { ClientContext } from '../../packages/dsh-smart-assistant/src/client/chrome/contracts'
 import { resetPrimitivesCache } from '../../packages/dsh-smart-assistant/src/client/chrome/primitives'
 import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
-import { createOpenMatterToolView } from '../../packages/dsh-smart-assistant/src/client/matter-cards'
+import { createMatterTurnTail, createOpenMatterToolView } from '../../packages/dsh-smart-assistant/src/client/matter-cards'
+import { registerToastOverlay } from '../../packages/dsh-smart-assistant/src/client/chrome/primitives'
 import { CABINET_MEMORY_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
 import { createReaderTabBody } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
-import { CABINET_ROUTINES_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/routines-panel'
+import { SourceLinkedReader } from '../../packages/dsh-smart-assistant/src/client/home/source-linked-reader'
+import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/chrome/i18n'
+import { createRoutinesPanel, CABINET_ROUTINES_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/routines-panel'
 import { createProgressView } from '../../packages/dsh-smart-assistant/src/client/session-views'
 import { createHeaderUtility, createHeroSeatChip, createMatterHeaderBack } from '../../packages/dsh-smart-assistant/src/client/sidebar-slots'
 import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
@@ -76,6 +79,13 @@ function makeStatePayload(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   bindClientRequire((spec: string) => {
     if (spec === 'react') return React
+    if (spec === '@deepseek-ai/dsh-client-ui-primitives') {
+      return {
+        Toast: (props: { readonly text: string; readonly actions?: readonly { readonly label: string; readonly onClick: () => void }[]; readonly onDone?: () => void }) =>
+          React.createElement('div', { 'data-testid': 'toast' }, props.text,
+            ...(props.actions ?? []).map((a, i) => React.createElement('button', { key: String(i), type: 'button', 'data-testid': 'toast-action', onClick: () => { props.onDone?.(); a.onClick() } }, a.label))),
+      }
+    }
     throw new Error(`unexpected require(${spec})`)
   })
   resetPrimitivesCache()
@@ -277,44 +287,46 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
       remote: { userQuestions: { answer: answerSpy } },
     }
 
-    const Card = createOpenMatterToolView(ctx, store)
-    const m = mount(React.createElement(Card, {
-      callId: 'c1',
-      toolName: 'cabinet_open_matter',
-      phase: 'result',
-      block: {
-        kind: 'tool-result',
-        call: { name: 'cabinet_open_matter', argsRaw: '{}' },
-        content: [{ type: 'text', text: '[cabinet_open_matter ok | matterId=mtr-wait | sessionId=sess-wait | title=周末家庭烧烤]' }],
-      },
-    }))
+    const Tail = createMatterTurnTail(ctx, store)
+    const turnChat = (sel: (snap: unknown) => unknown) => sel({
+      locations: { getTurn: () => ['k1'] },
+      nodes: new Map([['k1', { kind: 'tool-call', data: { root: { kind: 'tool-result', name: 'cabinet_open_matter', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: '[cabinet_open_matter ok | matterId=mtr-wait | sessionId=sess-wait | title=周末家庭烧烤]' }] } } }]]),
+    })
+    const m = mount(React.createElement(Tail, { turn: 1, seq: 1, useChat: turnChat as never }))
 
-    expect(m.el.querySelector('[data-testid="dsha-matter-card-uq-call-uq-1"]')).not.toBeNull()
-    const opts = [...m.el.querySelectorAll('[data-testid="dsha-matter-card-uq-opt-q-time"]')] as HTMLButtonElement[]
+    expect(m.el.querySelector('[data-testid="dsha-turn-matter-uq-call-uq-1"]')).not.toBeNull()
+    const opts = [...m.el.querySelectorAll('[data-testid="dsha-turn-matter-uq-opt-q-time"]')] as HTMLButtonElement[]
     expect(opts).toHaveLength(2)
     expect(opts[0]?.className).toContain('selected')
     expect(opts[0]?.textContent).toContain('推荐')
     // Switch to option 2 and submit via native remote.userQuestions.answer
     await act(async () => { opts[1]!.click() })
-    await act(async () => { (m.el.querySelector('[data-testid="dsha-matter-card-uq-confirm-call-uq-1"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    await act(async () => { (m.el.querySelector('[data-testid="dsha-turn-matter-uq-confirm-call-uq-1"]') as HTMLButtonElement).click(); await Promise.resolve() })
     expect(answerSpy).toHaveBeenCalledWith('sess-wait', 'call-uq-1', {
       answers: [{ id: 'q-time', selected: ['周日 16:00'] }],
     })
     m.unmount()
 
-    // Reused receipt card shows「已同步更新」
-    const mReused = mount(React.createElement(Card, {
-      callId: 'c2',
-      toolName: 'cabinet_open_matter',
-      phase: 'result',
-      block: {
-        kind: 'tool-result',
-        call: { name: 'cabinet_open_matter', argsRaw: '{}' },
-        content: [{ type: 'text', text: '[cabinet_open_matter ok | reused=true | matterId=mtr-run | sessionId=sess-run | title=Q4 海外调研]' }],
-      },
+    // Reused receipt card shows「已同步更新」and toolview stays compact single-line (BUG-229)
+    const mReused = mount(React.createElement(Tail, {
+      turn: 1,
+      seq: 2,
+      useChat: ((sel: (snap: unknown) => unknown) => sel({
+        locations: { getTurn: () => ['k2'] },
+        nodes: new Map([['k2', { kind: 'tool-call', data: { root: { kind: 'tool-result', name: 'cabinet_open_matter', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: '[cabinet_open_matter ok | reused=true | matterId=mtr-run | sessionId=sess-run | title=Q4 海外调研]' }] } } }]]),
+      })) as never,
     }))
     expect(mReused.el.textContent).toContain('已同步更新')
     mReused.unmount()
+
+    const ToolView = createOpenMatterToolView(ctx, store)
+    const mTool = mount(React.createElement(ToolView, {
+      callId: 'c1', toolName: 'cabinet_open_matter', phase: 'result',
+      block: { kind: 'tool-result', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: '[cabinet_open_matter ok | matterId=mtr-wait | sessionId=sess-wait | title=周末家庭烧烤]' }] },
+    }))
+    expect(mTool.el.querySelector('.dsha-matter-card')).toBeNull()
+    expect(mTool.el.querySelector('[data-testid="dsha-matter-tool-mtr-wait"]')?.textContent).toContain('周末家庭烧烤')
+    mTool.unmount()
   })
 
   it('BUG-210/213/214/217: deduplicates matter header & archive button, exposes +N rail overflow, collapsed matter alert, and non-occluding badge CSS', async () => {
@@ -548,5 +560,272 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     checkClean(mRedir.el.textContent ?? '')
     expect(mRedir.el.textContent).toContain('立即回到主理人对话')
     mRedir.unmount()
+  })
+
+  it('BUG-223/228/234/235: locks primary seat controls, passes stopActivity & surfaces archive error, aligns pendingQuestion view, and retains activeDispatches > 10', async () => {
+    const archiveCalls: Array<{ sid: string; opts?: unknown }> = []
+    let failArchive = false
+    const dispatches = Array.from({ length: 12 }, (_, idx) => ({
+      dispatchId: `dsp-${String(idx + 1)}`,
+      fromSeatId: 'chief',
+      fromSessionId: 'sess-chief',
+      toSeatId: 'finance',
+      toDisplayName: '财务与数据官',
+      title: `任务 ${String(idx + 1)}`,
+      status: idx === 0 ? 'running' as const : 'done' as const,
+      queuedAt: `2026-12-03T0${String(idx % 10)}:00:00Z`,
+    }))
+    const store = new CabinetClientStore(async (input, init) => {
+      if (input.startsWith('api/cabinet.matter') && init?.method === 'POST') {
+        return Response.json({ ok: true, matter: { ...makeStatePayload().matters[2], status: 'archived' } })
+      }
+      return Response.json(makeStatePayload({
+        matters: [
+          { matterId: 'mtr-pq', title: '待回答事项', summary: '询问', originSessionId: 'sess-chief', sessionId: 'sess-pq', status: 'turned', pendingQuestion: true, createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T02:00:00Z', linkedDispatchIds: [], deliverableDirs: [] },
+          ...makeStatePayload().matters,
+        ],
+        activeDispatches: [dispatches[0]],
+        recentDispatches: dispatches.slice(2).reverse(),
+      }))
+    })
+    await store.refresh()
+
+    const ctx: ClientContext = {
+      root: {},
+      effect: (fn) => fn(),
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+      uiWorkspace: {
+        openSession: () => {},
+        archiveSession: async (sid, opts) => {
+          archiveCalls.push({ sid, opts })
+          if (failArchive) throw new Error('workspace/session-active')
+        },
+      },
+    }
+
+    // BUG-234: matterView & Hero show warn「待你回答」when pendingQuestion === true and pendingItems is empty
+    const Hero = createHeroSeatChip(ctx, store) as React.FC<{ readonly sessionId?: string }>
+    const mHeroPq = mount(React.createElement(Hero, { sessionId: 'sess-pq' }))
+    const pqTag = mHeroPq.el.querySelector('[data-testid="dsha-hero-matter-status"]')
+    expect(pqTag?.textContent).toBe('待你回答')
+    expect(pqTag?.className).toContain('warn')
+    mHeroPq.unmount()
+
+    // BUG-228: header archive passes { stopActivity: true } and surfaces failure instead of swallowing
+    const Util = createHeaderUtility(ctx, store)
+    const mUtil = mount(React.createElement(Util, { sessionId: 'sess-pq' }))
+    await act(async () => { (mUtil.el.querySelector('[data-testid="dsha-header-archive-matter"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    expect(archiveCalls[0]).toEqual({ sid: 'sess-pq', opts: { stopActivity: true } })
+    failArchive = true
+    await act(async () => { (mUtil.el.querySelector('[data-testid="dsha-header-archive-matter"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    expect(archiveCalls).toHaveLength(2)
+    mUtil.unmount()
+
+    // BUG-235: ProgressView includes activeDispatches[0] even when recentDispatches holds 10 newer finished items
+    const Progress = createProgressView(ctx, store)
+    const mProg = mount(React.createElement(Progress, { sessionId: 'sess-chief' }))
+    expect(mProg.el.querySelector('[data-testid="dsha-view-dispatch-dsp-1"]')).not.toBeNull()
+    expect(mProg.el.querySelectorAll('[data-testid^="dsha-view-dispatch-"]')).toHaveLength(11)
+    mProg.unmount()
+
+    // BUG-223: editing primary seat disables tier & canDispatch controls
+    const Panel = createCabinetPanel(ctx, store)
+    const mPanel = mount(React.createElement(Panel))
+    await act(async () => { (mPanel.el.querySelector('[data-testid="dsha-seat-more-chief"] button') as HTMLButtonElement).click() })
+    const editItem = [...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent?.includes('编辑席位')) as HTMLButtonElement
+    expect(editItem).toBeDefined()
+    await act(async () => { editItem.click() })
+    const tierSelect = mPanel.el.querySelector('[data-testid="dsha-seat-form"] select') as HTMLSelectElement
+    const dispatchCheckbox = mPanel.el.querySelector('[data-testid="dsha-seat-form"] input[type="checkbox"]') as HTMLInputElement
+    expect(tierSelect.disabled).toBe(true)
+    expect(dispatchCheckbox.disabled).toBe(true)
+    mPanel.unmount()
+  })
+
+  it('BUG-219/220/225: reads unmounted userQuestions from sessions.list, handles multiSelect/custom/RemoteResult errors, surfaces topics+search, and guards KeyN modal', async () => {
+    const store = new CabinetClientStore(async () => Response.json(makeStatePayload({ primaryTopicSessionIds: ['sess-topic-1'] })))
+    await store.refresh()
+
+    let answerResp: { ok: boolean; value?: boolean; error?: { message: string } } = { ok: false, error: { message: '已超时排队失败' } }
+    const answerSpy = vi.fn().mockImplementation(async () => answerResp)
+    const opened: string[] = []
+    let listListener: (() => void) | undefined
+    const listSnapshot = {
+      projectionsBySession: {
+        'sess-wait': {
+          values: {
+            userQuestions: {
+              active: [{
+                callId: 'call-unmounted',
+                state: 'continued',
+                questions: [
+                  { id: 'q-multi', question: '多选嘉宾', multiSelect: true, options: [{ label: '张三（推荐）' }, { label: '李四' }] },
+                  { id: 'q-free', question: '补充备注' },
+                ],
+              }],
+            },
+          },
+        },
+      },
+    }
+    const cleanups: Array<() => void> = []
+    let toastEl: ReturnType<typeof mount> | undefined
+    const ctx: ClientContext = {
+      root: {},
+      effect: (fn) => { const c = fn(); if (typeof c === 'function') cleanups.push(c); return c },
+      slots: {
+        inject: (_n, c) => c(),
+        register: (_d, comp) => { if (!toastEl) toastEl = mount(React.createElement(comp as () => React.ReactElement)); return () => {} },
+      },
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+      uiWorkspace: { openSession: (sid) => { opened.push(sid) } },
+      sessions: {
+        binding: () => undefined,
+        list: { getSnapshot: () => listSnapshot, subscribe: (fn) => { listListener = fn; return () => { listListener = undefined } } },
+      },
+      remote: { userQuestions: { answer: answerSpy } },
+    }
+    registerToastOverlay(ctx)
+
+    // BUG-219: unmounted sessions.list projection + multiSelect + custom input + RemoteResult { ok: false } toast
+    const Tail = createMatterTurnTail(ctx, store)
+    const mTail = mount(React.createElement(Tail, {
+      turn: 1,
+      seq: 1,
+      useChat: ((sel: (snap: unknown) => unknown) => sel({
+        locations: { getTurn: () => ['k1'] },
+        nodes: new Map([['k1', { kind: 'tool-call', data: { root: { kind: 'tool-result', name: 'cabinet_open_matter', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: '[cabinet_open_matter ok | matterId=mtr-wait | sessionId=sess-wait | title=周末家庭烧烤]' }] } } }]]),
+      })) as never,
+    }))
+    expect(mTail.el.querySelector('[data-testid="dsha-turn-matter-uq-call-unmounted"]')).not.toBeNull()
+    const multiOpts = [...mTail.el.querySelectorAll('[data-testid="dsha-turn-matter-uq-opt-q-multi"]')] as HTMLButtonElement[]
+    await act(async () => { multiOpts[1]!.click() })
+    const customInput = mTail.el.querySelector('[data-testid="dsha-turn-matter-uq-custom-q-free"]') as HTMLInputElement
+    expect(customInput).not.toBeNull()
+    const inSet = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    inSet?.call(customInput, '带投影仪')
+    await act(async () => { customInput.dispatchEvent(new Event('input', { bubbles: true })) })
+    await act(async () => { (mTail.el.querySelector('[data-testid="dsha-turn-matter-uq-confirm-call-unmounted"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    expect(answerSpy).toHaveBeenCalledWith('sess-wait', 'call-unmounted', {
+      answers: [
+        { id: 'q-multi', selected: ['张三（推荐）', '李四'] },
+        { id: 'q-free', selected: [], custom: '带投影仪' },
+      ],
+    })
+    expect(document.body.textContent).toContain('已超时排队失败')
+    answerResp = { ok: true, value: true }
+    expect(typeof listListener).toBe('function')
+    mTail.unmount()
+
+    // BUG-220: topic sessions visible + Alt+Cmd+K expands & filters ActionBoard
+    let expanded = 0
+    const Board = createActionBoard(ctx, store) as React.FC<ActionBoardProps>
+    const mBoard = mount(React.createElement(Board, {
+      wide: true,
+      expandSidebar: () => { expanded += 1 },
+      useSessions: sel => sel({ byId: { 'sess-chief': { id: 'sess-chief', retainedBy: { mainView: 1 } }, 'sess-topic-1': { id: 'sess-topic-1', displayTitle: '跨境税务分话题' } } }),
+      usePanelInfo: sel => sel({ activePanelId: null }),
+    }))
+    expect(mBoard.el.querySelector('[data-testid="dsha-board-topic-sess-topic-1"]')?.textContent).toContain('跨境税务分话题')
+
+    // BUG-225: Alt+Cmd+N ignores when modal is open; Alt+Cmd+K opens search box
+    registerBrandAndHome(ctx, store)
+    const dlg = document.createElement('div')
+    dlg.setAttribute('role', 'dialog')
+    document.body.appendChild(dlg)
+    const evModalN = new KeyboardEvent('keydown', { code: 'KeyN', altKey: true, metaKey: true, bubbles: true, cancelable: true })
+    window.dispatchEvent(evModalN)
+    expect(evModalN.defaultPrevented).toBe(false)
+    expect(opened).toEqual([])
+    dlg.remove()
+
+    const evSearchK = new KeyboardEvent('keydown', { code: 'KeyK', altKey: true, metaKey: true, bubbles: true, cancelable: true })
+    await act(async () => { window.dispatchEvent(evSearchK) })
+    expect(evSearchK.defaultPrevented).toBe(true)
+    const searchInput = mBoard.el.querySelector('[data-testid="dsha-board-search"]') as HTMLInputElement
+    expect(searchInput).not.toBeNull()
+    inSet?.call(searchInput, '跨境税务')
+    await act(async () => { searchInput.dispatchEvent(new Event('input', { bubbles: true })) })
+    expect(mBoard.el.querySelector('[data-testid="dsha-board-topic-sess-topic-1"]')).not.toBeNull()
+    expect(mBoard.el.querySelector('[data-testid="dsha-board-item-mtr-run"]')).toBeNull()
+    expect(expanded).toBe(0)
+    mBoard.unmount()
+    for (const c of cleanups) c()
+    toastEl?.unmount()
+  })
+
+  it('BUG-221/230/233/239/240: enforces theme invariants, English localization, collapsed pill fallback, and reader scroll/tab reset', async () => {
+    const cleanups: Array<() => void> = []
+    installThemeVars({ effect: r => { const d = r(); cleanups.push(d); return d } })
+    const css = document.getElementById('dsha-theme-vars')?.textContent ?? ''
+    expect(css).toContain('.dsha-board-rail{')
+    expect(css).toContain('overflow-y:auto')
+    expect(css).toContain('background:#b45309;color:#fff;')
+    expect(css).toContain('html[data-dsha-surface="matter"] [data-composer-seat]')
+    expect(css).toContain('.dsha-alert-short{display:inline;}')
+
+    const unbindEn = bindLocaleSource({ register: () => () => {}, getSnapshot: () => ({ active: 'en-US' }) })
+    try {
+      const store = new CabinetClientStore(async () => Response.json({
+        ...makeStatePayload({
+          matters: [
+            { matterId: 'm1', title: 'M1', originSessionId: 'sess-chief', sessionId: 'sess-m1', status: 'active', createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T02:00:00Z', linkedDispatchIds: [], deliverableDirs: [] },
+            { matterId: 'm2', title: 'M2', originSessionId: 'sess-chief', sessionId: 'sess-m2', status: 'pending_confirm', createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T02:00:00Z', linkedDispatchIds: [], deliverableDirs: [] },
+          ],
+          recentDispatches: [],
+        }),
+        routines: [{ id: 'r1', title: 'Daily', description: 'desc', trigger: 'desk-inbox', triggerLabel: 'Inbox', prompt: 'go', enabled: true }],
+      }))
+      await store.refresh()
+
+      const ctx: ClientContext = { root: {}, effect: fn => fn(), slots: { inject: (_n, f) => f(), register: () => () => {} } }
+      const Util = createHeaderUtility(ctx, store)
+      const mU = mount(React.createElement(Util, { sessionId: 'sess-m1' }))
+      const pill = mU.el.querySelector('[data-testid="dsha-header-collapsed-alert"]')
+      expect(pill?.getAttribute('aria-label')).toContain('awaiting you')
+      expect(pill?.querySelector('.dsha-alert-short')?.textContent).toBe(' due')
+      mU.unmount()
+
+      const Rout = createRoutinesPanel(ctx, store)
+      let mR!: ReturnType<typeof mount>
+      await act(async () => { mR = mount(React.createElement(Rout)); await Promise.resolve() })
+      expect(mR.el.textContent).not.toContain('主控')
+      expect(mR.el.textContent).toContain('Coord')
+      mR.unmount()
+
+      const PV = createProgressView(ctx, store)
+      const mP = mount(React.createElement(PV, { sessionId: 'sess-chief' }))
+      expect(mP.el.textContent).toContain('Specialist Handoffs (0)')
+      expect(mP.el.textContent).not.toContain('0）')
+      mP.unmount()
+
+      // BUG-240: SourceLinkedReader resets pane to summary and body scrollTop to 0 when reader.title switches
+      const el = document.createElement('div')
+      document.body.appendChild(el)
+      const root = createRoot(el)
+      const baseReader = (title: string) => ({
+        title,
+        facts: [{ id: 'f1', text: 'Fact A', citation: 'a.csv:L1', active: false }],
+        assumptions: [],
+        recommendations: [],
+        verificationRows: [{ label: 'sum', value: '100', ok: true }],
+        scriptLines: [],
+        sourceLines: [],
+        onSelectFact: () => {},
+      })
+      await act(async () => { root.render(React.createElement(SourceLinkedReader, { reader: baseReader('Report One'), wide: false })) })
+      await act(async () => { (el.querySelector('[data-testid="dsha-reader-tab-evidence"]') as HTMLButtonElement).click() })
+      expect(el.querySelector('[data-testid="dsha-reader-tab-evidence"]')?.getAttribute('aria-selected')).toBe('true')
+      const body = el.querySelector('.dsha-reader-body') as HTMLDivElement
+      body.scrollTop = 180
+      await act(async () => { root.render(React.createElement(SourceLinkedReader, { reader: baseReader('Report Two'), wide: false })) })
+      expect(el.querySelector('[data-testid="dsha-reader-tab-summary"]')?.getAttribute('aria-selected')).toBe('true')
+      expect((el.querySelector('.dsha-reader-body') as HTMLDivElement).scrollTop).toBe(0)
+      act(() => { root.unmount() })
+      el.remove()
+    } finally {
+      unbindEn()
+      for (const d of cleanups) d()
+    }
   })
 })

@@ -19,21 +19,22 @@ export function stripUnsafeHtml(raw: string): string {
 }
 
 function renderInline(line: string, prefix: string, onOpenCitation?: (target: string) => void): Array<string | ReturnType<typeof ce>> {
-  const out: Array<string | ReturnType<typeof ce>> = []
-  let cursor = 0
-  let idx = 0
-  for (const m of line.matchAll(/(\*\*[^*]+\*\*|`[^`]+`)/gu)) {
+  const out: Array<string | ReturnType<typeof ce>> = [], LOCAL_RE = /^[\p{L}\p{N}_./-]+\.[A-Za-z0-9]{1,8}(?::L\d+(?:-L?\d+)?)?$/u
+  let cursor = 0, idx = 0
+  for (const m of line.matchAll(/(\*\*[^*]+\*\*|`[^`]+`|\[[^\]\n]+\]\((?:https?:\/\/[^)\s]+|[^)\s]+)\))/gu)) {
     const start = m.index ?? 0
     if (start > cursor) out.push(line.slice(cursor, start))
     const raw = m[0]
-    if (raw.startsWith('**')) {
-      out.push(ce('strong', { key: `${prefix}:b:${String(idx++)}` }, raw.slice(2, -2)))
+    if (raw.startsWith('**')) out.push(ce('strong', { key: `${prefix}:b:${String(idx++)}` }, raw.slice(2, -2)))
+    else if (raw.startsWith('[')) {
+      const lm = /^\[([^\]\n]+)\]\(([^)\s]+)\)$/u.exec(raw), lbl = lm?.[1] ?? raw, href = lm?.[2] ?? ''
+      if (href.startsWith('http://') || href.startsWith('https://')) out.push(ce('a', { key: `${prefix}:a:${String(idx++)}`, href, target: '_blank', rel: 'noopener noreferrer', className: 'dsha-md-link' }, lbl))
+      else if (onOpenCitation !== undefined && !href.startsWith('/') && !href.includes('..') && LOCAL_RE.test(href) && href.includes('/')) out.push(ce('button', { key: `${prefix}:c:${String(idx++)}`, type: 'button', className: 'dsha-md-cite', onClick: () => onOpenCitation(href) }, lbl))
+      else out.push(lbl)
     } else {
       const code = raw.slice(1, -1)
-      const isLocal = onOpenCitation !== undefined && !code.startsWith('/') && !code.includes('..') && /^[\p{L}\p{N}_./-]+\.[A-Za-z0-9]{1,8}(?::L\d+(?:-L?\d+)?)?$/u.test(code) && code.includes('/')
-      out.push(isLocal
-        ? ce('button', { key: `${prefix}:c:${String(idx++)}`, type: 'button', className: 'dsha-md-cite', onClick: () => onOpenCitation(code) }, code)
-        : ce('code', { key: `${prefix}:k:${String(idx++)}`, className: 'dsha-md-code' }, code))
+      const isLocal = onOpenCitation !== undefined && !code.startsWith('/') && !code.includes('..') && LOCAL_RE.test(code) && code.includes('/')
+      out.push(isLocal ? ce('button', { key: `${prefix}:c:${String(idx++)}`, type: 'button', className: 'dsha-md-cite', onClick: () => onOpenCitation(code) }, code) : ce('code', { key: `${prefix}:k:${String(idx++)}`, className: 'dsha-md-code' }, code))
     }
     cursor = start + raw.length
   }

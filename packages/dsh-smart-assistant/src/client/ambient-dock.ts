@@ -21,10 +21,11 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
     const dispatches = currentMatter !== undefined
       ? allDispatches.filter(d => d.matterId === currentMatter.matterId || d.fromSessionId === activeSid)
       : (isLobbyMain || activeSid === undefined) ? allDispatches : allDispatches.filter(d => d.fromSessionId === activeSid)
-    const arrivals = state.inboxArrivals ?? []
+    const arrivals = currentMatter !== undefined ? [] : (state.inboxArrivals ?? [])
     const proposals = (state.memoryProposals ?? []).filter(p =>
-      p.status === 'pending' || (p.status === 'applied' && !seenProposals.includes(p.id) && (activeSid === undefined || p.sessionId === activeSid)))
-    const pendingConflicts = state.conflicts.filter(c => c.status === 'pending')
+      (p.status === 'pending' && (currentMatter === undefined || p.sessionId === activeSid))
+      || (p.status === 'applied' && !seenProposals.includes(p.id) && (activeSid === undefined || p.sessionId === activeSid)))
+    const pendingConflicts = currentMatter !== undefined ? [] : state.conflicts.filter(c => c.status === 'pending')
     const activeMatter = findMatterBySession(state, activeSid)
     const activeMatterUnread = activeMatter !== undefined && isMatterUnread(activeMatter)
     const hasUnread = (state.matters ?? []).some(m => isMatterUnread(m))
@@ -39,11 +40,12 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
 
     if (!isPrimary || (dispatches.length === 0 && arrivals.length === 0 && proposals.length === 0 && pendingConflicts.length === 0 && dockErr === undefined)) return null
     const run = (work: Promise<unknown>): void => { if (busyRef.current) return; busyRef.current = true; setBusy(true); setDockErr(undefined); store.setError(undefined); void work.catch((e: unknown) => { const m = fmtErr(e, lang); setDockErr(m); store.setError(m) }).finally(() => { busyRef.current = false; setBusy(false) }) }
-    const waiting = dispatches.find(d => d.status === 'waiting_approval'), interrupted = dispatches.find(d => d.status === 'interrupted')
+    const waiting = dispatches.find(d => d.status === 'waiting_approval'), interrupted = dispatches.find(d => d.status === 'interrupted'), focusDsp = waiting ?? interrupted
     const onlyDsp = dispatches.length === 1 ? dispatches[0] : undefined
     const onlyStage = onlyDsp !== undefined && isDispatchRunning(onlyDsp) ? ((onlyDsp.steps ?? []).filter(s => s.status === 'running').at(-1) ?? (onlyDsp.steps ?? []).at(-1))?.label : undefined
-    const topArrival = arrivals[0], pend = proposals.filter(p => p.status === 'pending'), topProp = pend.filter(p => p.origin === 'user-explicit').at(-1) ?? pend.at(-1) ?? proposals.at(-1), topConflict = pendingConflicts[0]
-    const dspTxt = waiting ? tr(`${waiting.toDisplayName} 等待确认`, `${waiting.toDisplayName} needs approval`, lang) : interrupted ? tr(`后台任务中断：${interrupted.title}`, `Interrupted: ${interrupted.title}`, lang) : tr(`幕僚办理中 (${String(dispatches.length)})${onlyStage ? ` · ${onlyStage}` : ''}`, `Working (${String(dispatches.length)})${onlyStage ? ` · ${onlyStage}` : ''}`, lang)
+    const topArrival = arrivals[0], pend = proposals.filter(p => p.status === 'pending'), topProp = pend.filter(p => p.origin === 'user-explicit').at(-1) ?? pend.at(-1) ?? proposals.at(-1)
+    const topConflict = pendingConflicts.find(c => !c.untrusted) ?? pendingConflicts[0]
+    const dspTxt = focusDsp?.status === 'waiting_approval' ? tr(`${focusDsp.toDisplayName} 等待确认`, `${focusDsp.toDisplayName} needs approval`, lang) : focusDsp?.status === 'interrupted' ? tr(`后台任务中断：${focusDsp.title}`, `Interrupted: ${focusDsp.title}`, lang) : tr(`幕僚办理中 (${String(dispatches.length)})${onlyStage ? ` · ${onlyStage}` : ''}`, `Working (${String(dispatches.length)})${onlyStage ? ` · ${onlyStage}` : ''}`, lang)
     const propClip = topProp ? clipText(topProp.bullet, 32) : ''
     const propTxt = topProp ? (topProp.status === 'pending' ? tr(`记住「${propClip}」？`, `Remember "${propClip}"?`, lang) : tr(`已记住「${propClip}」`, `Remembered "${propClip}"`, lang)) : ''
     const conflictTxt = topConflict ? tr(`采纳新规矩「${clipText(topConflict.proposedClaim, 24)}」？`, `Adopt "${clipText(topConflict.proposedClaim, 24)}"?`, lang) : ''
@@ -58,10 +60,10 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
         pendingConflicts.length > 1 ? ce('span', { className: 'dsha-dock-cnt', 'data-testid': 'dsha-dock-conflict-count' }, `1/${String(pendingConflicts.length)}`) : null,
         dBtn(tr('采纳', 'Accept', lang), () => { if (topConflict.untrusted) { setDockErr(tr('外部来源的覆盖请在「记忆与成果」里确认后再采纳。', 'External-source overwrite: confirm in Memory & Vault.', lang)); return } run(store.resolveConflict(topConflict.id, 'accept_proposed')) }, { disabled: busy, testId: 'dsha-dock-conflict-accept' }),
         dBtn(tr('保留原样', 'Keep', lang), () => run(store.resolveConflict(topConflict.id, 'keep_existing')), { ghost: true, disabled: busy, testId: 'dsha-dock-conflict-keep' })) : null,
-      dispatches.length > 0 ? pill('dsha-dock-dispatches', waiting || interrupted ? 'warn' : '', dspTxt, [NStateDot({ state: waiting || interrupted ? 'warning' : 'ongoing', size: waiting || interrupted ? 8 : 13 }), NTextShimmer({ active: !waiting && !interrupted, children: dspTxt })],
-        (waiting || interrupted) && dispatches.length > 1 ? ce('span', { className: 'dsha-dock-cnt', 'data-testid': 'dsha-dock-dispatches-count' }, `(+${String(dispatches.length - 1)})`) : null,
-        waiting?.toSessionId ? dBtn(tr('去确认', 'Review', lang), () => ctx.uiWorkspace?.openSession(waiting.toSessionId!)) : null,
-        interrupted ? dBtn('×', () => run(store.dismissDispatch(interrupted.dispatchId)), { ghost: true, disabled: busy, testId: 'dsha-dock-dismiss-dispatch' }) : dBtn(tr('详情', 'View', lang), () => ctx.layout?.selectPanel(CABINET_PANEL_ID), { ghost: true })) : null,
+      dispatches.length > 0 ? pill('dsha-dock-dispatches', focusDsp !== undefined ? 'warn' : '', dspTxt, [NStateDot({ state: focusDsp !== undefined ? 'warning' : 'ongoing', size: focusDsp !== undefined ? 8 : 13 }), NTextShimmer({ active: focusDsp === undefined, children: dspTxt })],
+        focusDsp !== undefined && dispatches.length > 1 ? ce('span', { className: 'dsha-dock-cnt', 'data-testid': 'dsha-dock-dispatches-count' }, `(+${String(dispatches.length - 1)})`) : null,
+        focusDsp?.status === 'waiting_approval' && focusDsp.toSessionId ? dBtn(tr('去确认', 'Review', lang), () => ctx.uiWorkspace?.openSession(focusDsp.toSessionId!)) : null,
+        focusDsp?.status === 'interrupted' ? dBtn('×', () => run(store.dismissDispatch(focusDsp.dispatchId)), { ghost: true, disabled: busy, testId: 'dsha-dock-dismiss-dispatch' }) : dBtn(tr('详情', 'View', lang), () => ctx.layout?.selectPanel(CABINET_PANEL_ID), { ghost: true })) : null,
       topArrival ? pill('dsha-dock-inbox', '', topArrival.fileName, [NIcon('DeliverDoc', 14), topArrival.fileName],
         arrivals.length > 1 ? ce('span', { className: 'dsha-dock-cnt', 'data-testid': 'dsha-dock-inbox-count' }, `(+${String(arrivals.length - 1)})`) : null,
         dBtn(tr('交给主理人拆解', 'Analyze', lang), () => run(store.inboxOp(topArrival.id, 'dispatch')), { disabled: busy, testId: 'dsha-dock-inbox-dispatch' }),

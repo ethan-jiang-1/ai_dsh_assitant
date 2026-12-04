@@ -84,11 +84,13 @@ async function setupRoutesHarness() {
   const schedulesBySession = new Map<string, Array<{ id: string; title: string; kind: string; prompt: string; scheduledAt: string }>>()
   const routes = new Map<string, RegisteredRoute>()
 
+  const archivedSessionIds: string[] = []
   ctx.provide('workspaceRegistry', {
-    archivedSessionIds: [],
+    archivedSessionIds,
     create: async (dir: string) => ({ id: `ws-${dir}` }),
     pinSession: async (sid: unknown) => { pinned.push(String(sid)) },
-    archiveSession: async () => {},
+    archiveSession: async (sid: unknown) => { if (!archivedSessionIds.includes(String(sid))) archivedSessionIds.push(String(sid)) },
+    unarchiveSession: async (sid: unknown) => { const idx = archivedSessionIds.indexOf(String(sid)); if (idx !== -1) archivedSessionIds.splice(idx, 1) },
   })
   ctx.provide('sessionController', {
     create: async () => ({ sessionId: `sess-${String(++seq)}` }),
@@ -154,7 +156,7 @@ async function setupRoutesHarness() {
     else process.env.DSH_HOME = prevHome
   }
 
-  return { root, dshHome, dataDir, deskDir, host, roster, renamed, pinned, followupsBySession, schedulesBySession, routes, call, cleanup }
+  return { root, dshHome, dataDir, deskDir, ctx, host, roster, renamed, pinned, archivedSessionIds, followupsBySession, schedulesBySession, routes, call, cleanup }
 }
 
 describe('authenticated /api/cabinet.* host routes', () => {
@@ -606,20 +608,23 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(closedMatter.status).toBe(200)
       expect((closedMatter.json.matter as { status: string }).status).toBe('archived')
 
-      // BUG-211: reopen restores archived matter cleanly to active state and persists on disk
+      // BUG-211 + BUG-222: reopen restores deliverable-free archived matter to 'turned' (never stuck 'active')
       const reopenedMatter = await h.call('/api/cabinet.matter', 'POST', {
         action: 'reopen',
         matterId: matterObj.matterId,
       })
       expect(reopenedMatter.status).toBe(200)
-      expect((reopenedMatter.json.matter as { status: string }).status).toBe('active')
-      expect(h.host.getMatterById(matterObj.matterId)?.status).toBe('active')
+      expect((reopenedMatter.json.matter as { status: string }).status).toBe('turned')
+      expect(h.host.getMatterById(matterObj.matterId)?.status).toBe('turned')
       expect((await h.call('/api/cabinet.matter', 'POST', { action: 'reopen', matterId: 'mtr-nonexistent' })).status).toBe(404)
 
-      // BUG-216: reconcileActiveMatters keeps explicit deliverable-free delivered matter as delivered
+      // BUG-216 + BUG-222: reconcileActiveMatters & close/reopen keep explicit deliverable-free delivered matter as delivered
       h.host.commitMatter({ ...h.host.getMatterById(matterObj.matterId)!, status: 'delivered', deliverableState: 'confirmed', deliverableDirs: [] })
       h.roster.reconcileActiveMatters()
       expect(h.host.getMatterById(matterObj.matterId)?.status).toBe('delivered')
+      await h.call('/api/cabinet.matter', 'POST', { action: 'close-and-archive', matterId: matterObj.matterId })
+      const reopenedDelivered = await h.call('/api/cabinet.matter', 'POST', { action: 'reopen', matterId: matterObj.matterId })
+      expect((reopenedDelivered.json.matter as { status: string }).status).toBe('delivered')
 
       const missingMatter = await h.call('/api/cabinet.matter', 'POST', {
         action: 'close-and-archive',
@@ -1149,6 +1154,50 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(mB.deliverableState).toBe('confirmed')
       expect(mB.pendingItems ?? []).toEqual([])
       expect(mB.pendingQuestion).toBe(false)
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  it('BUG-223 & BUG-224: protects primary seat authority and syncs native workspace archive into matters.json', async () => {
+    const h = await setupRoutesHarness()
+    try {
+      const primary = h.host.getManifest().seats.find(s => s.primary === true)!
+      expect(primary.canDispatch).toBe(true)
+
+      // BUG-223: primary seat cannot be downgraded, stripped of canDispatch, or disabled
+      const tierRes = await h.call('/api/cabinet.seat', 'POST', {
+        action: 'update',
+        seatId: primary.id,
+        preset: 'cabinet-sealed',
+        canDispatch: false,
+      })
+      expect(tierRes.status).toBe(409)
+      const disableRes = await h.call('/api/cabinet.seat', 'POST', {
+        action: 'toggle-disabled',
+        seatId: primary.id,
+      })
+      expect(disableRes.status).toBe(409)
+      const afterPrimary = h.host.getSeatById(primary.id)!
+      expect(afterPrimary.primary).toBe(true)
+      expect(afterPrimary.preset).toBe('cabinet-general')
+      expect(afterPrimary.canDispatch).toBe(true)
+      expect(afterPrimary.disabled).not.toBe(true)
+
+      // BUG-224: native workspace archive (domain/changed & reconcile) archives matter and interrupts dispatches
+      const { matter } = await h.roster.openMatter({
+        title: '原生归档联动',
+        brief: '测试原生快捷键归档同步',
+        originSessionId: primary.currentSessionId!,
+      })
+      h.archivedSessionIds.push(matter.sessionId)
+      ;(h.ctx as unknown as { emit: (name: string, payload: unknown) => void }).emit('domain/changed', { domain: 'workspace', table: '', operation: 'put', value: {} })
+      await new Promise(resolve => setTimeout(resolve, 25))
+      expect(h.host.getMatterById(matter.matterId)?.status).toBe('archived')
+
+      // BUG-232: commitments edit rejects empty/whitespace text with 400
+      const blankEditRes = await h.call('/api/cabinet.commitments', 'POST', { action: 'edit', id: 'c1', text: '   ' })
+      expect(blankEditRes.status).toBe(400)
     } finally {
       await h.cleanup()
     }

@@ -124,6 +124,13 @@ export class CabinetClientStore {
 }
 export const isDispatchRunning = (d: Pick<DispatchRecord, 'status'>): boolean => d.status === 'queued' || d.status === 'running'
 export const isDispatchAlert = (d: Pick<DispatchRecord, 'status'>): boolean => d.status === 'waiting_approval' || d.status === 'interrupted'
+export function mergeDispatches(state: CabinetStateSnapshot): readonly DispatchRecord[] {
+  const out: DispatchRecord[] = [], seen = new Set<string>()
+  for (const d of [...(state.activeDispatches ?? []), ...(state.recentDispatches ?? [])]) {
+    if (!seen.has(d.dispatchId)) { seen.add(d.dispatchId); out.push(d) }
+  }
+  return out
+}
 export const isSeatRunning = (state: CabinetStateSnapshot, seatId: string): boolean => (state.activeDispatches ?? []).some(d => d.toSeatId === seatId && isDispatchRunning(d))
 export const countAlertDispatches = (state: CabinetStateSnapshot): number => (state.activeDispatches ?? []).filter(isDispatchAlert).length
 

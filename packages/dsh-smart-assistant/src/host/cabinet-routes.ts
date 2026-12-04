@@ -575,12 +575,19 @@ async function handlePostSeat(ctx: Context, host: CabinetHostService, roster: Ca
       if (existing === undefined) return jsonRes({ ok: false, error: `Unknown seat: ${seatId}` }, 404)
       let updated: SeatSpec = existing
       if (action === 'toggle-disabled') {
+        if (existing.primary === true && existing.disabled !== true) {
+          return jsonRes({ ok: false, error: '主入口席位不可停用。' }, 409)
+        }
         updated = { ...existing, disabled: existing.disabled !== true }
       } else {
         const nextPreset = body.preset === undefined ? existing.preset : (body.preset as CabinetPresetId)
         const nextClearance = body.clearance === undefined ? existing.clearance : (body.clearance as ClearanceLevel)
         if (!PRESETS.has(nextPreset) || !CLEARANCES.has(nextClearance)) {
           return jsonRes({ ok: false, error: 'Invalid preset or clearance.' }, 400)
+        }
+        const nextCanDispatch = typeof body.canDispatch === 'boolean' ? body.canDispatch : existing.canDispatch
+        if (existing.primary === true && (nextPreset !== 'cabinet-general' || nextCanDispatch === false)) {
+          return jsonRes({ ok: false, error: '主入口席位须保持综合协调档并保留跨席调度权限。' }, 409)
         }
         const nextDirs = body.authorizedDirs === undefined ? existing.authorizedDirs : parseAuthorizedDirs(body.authorizedDirs, host.userHome)
         if (nextDirs === undefined) return jsonRes({ ok: false, error: 'Invalid authorizedDirs.' }, 400)
@@ -592,7 +599,7 @@ async function handlePostSeat(ctx: Context, host: CabinetHostService, roster: Ca
           roleSummary: typeof body.roleSummary === 'string' ? body.roleSummary.trim() : existing.roleSummary,
           preset: nextPreset,
           clearance: nextClearance,
-          canDispatch: typeof body.canDispatch === 'boolean' ? body.canDispatch : existing.canDispatch,
+          canDispatch: nextCanDispatch,
           canConsult: Array.isArray(body.canConsult) ? body.canConsult.filter((v): v is string => typeof v === 'string') : existing.canConsult,
           authorizedDirs: nextDirs,
           badge: typeof body.badge === 'string' && body.badge.trim() !== '' ? body.badge.trim().slice(0, 4) : existing.badge,
@@ -1221,6 +1228,10 @@ async function handleCommitments(host: CabinetHostService, request: Request): Pr
   if (id === '' || (action !== 'postpone' && action !== 'cancel' && action !== 'edit')) {
     return jsonRes({ ok: false, error: 'id and one of postpone/cancel/edit are required.' }, 400)
   }
+  const editText = typeof body.text === 'string' ? body.text.trim() : ''
+  if (action === 'edit' && editText === '') {
+    return jsonRes({ ok: false, error: 'Commitment text cannot be empty.' }, 400)
+  }
   const boundary = openBrainBoundary(host, false)
   const read = readBrainFile(boundary, 'shared/commitments.md')
   if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
@@ -1239,9 +1250,7 @@ async function handleCommitments(host: CabinetHostService, request: Request): Pr
       const nextDue = new Date(Math.max(base, now.getTime()) + days * 86_400_000).toISOString()
       return { ...entry, dueAt: nextDue, updatedAt: nowIso }
     }
-    const text = typeof body.text === 'string' ? body.text.trim() : ''
-    if (text === '') return entry
-    return { ...entry, text: text.slice(0, 200), updatedAt: nowIso }
+    return { ...entry, text: editText.slice(0, 200), updatedAt: nowIso }
   })
   const writeBoundary = boundary ?? openBrainBoundary(host, true)
   const written = await writeBrainFile(writeBoundary, 'shared/commitments.md', renderCommitmentsMarkdown(next))
@@ -1282,7 +1291,7 @@ async function handleMatter(host: CabinetHostService, roster: CabinetRosterServi
     if (action === 'reopen') {
       const matterId = typeof body.matterId === 'string' ? body.matterId.trim() : ''
       if (matterId === '') return jsonRes({ ok: false, error: 'matterId is required.' }, 400)
-      const matter = roster.reopenMatter(matterId)
+      const matter = await roster.reopenMatter(matterId)
       return jsonRes({ ok: true, matter, matters: host.getMatters() })
     }
     if (action === 'seen') {

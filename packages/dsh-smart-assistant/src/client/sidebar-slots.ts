@@ -71,38 +71,21 @@ export function createSeatHover(store: CabinetClientStore): (props: { readonly s
   }
 }
 
-function menuActionBtn(
-  store: CabinetClientStore,
-  busy: boolean,
-  setBusy: (b: boolean) => void,
-  setMenuOpen: (o: boolean) => void,
-  testId: string,
-  runAction: () => Promise<void>,
-  ...children: unknown[]
-): ReturnType<typeof ce> {
-  return ce('button', {
-    type: 'button', role: 'menuitem', disabled: busy, className: 'dsha-menu-btn', 'data-testid': testId,
-    onClick: () => { if (busy) return; setBusy(true); setMenuOpen(false); void runAction().catch((err: unknown) => { store.setError(err instanceof Error ? err.message : String(err)) }).finally(() => setBusy(false)) },
-  }, ...(children as never[]))
+function menuActionBtn(store: CabinetClientStore, busy: boolean, setBusy: (b: boolean) => void, setMenuOpen: (o: boolean) => void, testId: string, runAction: () => Promise<void>, ...children: unknown[]): ReturnType<typeof ce> {
+  return ce('button', { type: 'button', role: 'menuitem', disabled: busy, className: 'dsha-menu-btn', 'data-testid': testId, onClick: () => { if (busy) return; setBusy(true); setMenuOpen(false); void runAction().catch((err: unknown) => { store.setError(err instanceof Error ? err.message : String(err)) }).finally(() => setBusy(false)) } }, ...(children as never[]))
 }
 
 export function createCloseMatterMenuItem(store: CabinetClientStore, openSession: (sid: string) => void): (props: { readonly sessionId: string; readonly useMenuOpenState: () => readonly [boolean, (open: boolean) => void] }) => ReturnType<typeof ce> | null {
   return function CloseMatterMenuItem({ sessionId, useMenuOpenState }) {
-    const lang = useProductLang(), { useState } = reactSurface(), [busy, setBusy] = useState(false), [, setMenuOpen] = useMenuOpenState()
-    const state = useCabinetState(store), matter = findMatterBySession(state, sessionId), primary = findPrimarySeat(state)
-    if (matter === undefined || matter.status === 'archived') return null
-    return menuActionBtn(store, busy, setBusy, setMenuOpen, `dsha-menu-close-matter-${matter.matterId}`, () => store.closeMatter(matter.matterId).then(() => { if (primary?.currentSessionId) openSession(primary.currentSessionId) }), tr('✓ 结案沉淀并归档', '✓ Close, consolidate & archive', lang))
+    const lang = useProductLang(), { useState } = reactSurface(), [busy, setBusy] = useState(false), [, setMenuOpen] = useMenuOpenState(), state = useCabinetState(store), matter = findMatterBySession(state, sessionId), primary = findPrimarySeat(state)
+    return matter === undefined || matter.status === 'archived' ? null : menuActionBtn(store, busy, setBusy, setMenuOpen, `dsha-menu-close-matter-${matter.matterId}`, () => store.closeMatter(matter.matterId).then(() => { if (primary?.currentSessionId) openSession(primary.currentSessionId) }), tr('✓ 结案沉淀并归档', '✓ Close, consolidate & archive', lang))
   }
 }
 
 export function createRotateMenuItem(store: CabinetClientStore, openSession: (sid: string) => void): (props: { readonly sessionId: string; readonly useMenuOpenState: () => readonly [boolean, (open: boolean) => void] }) => ReturnType<typeof ce> | null {
   return function RotateSeatMenuItem({ sessionId, useMenuOpenState }) {
-    const lang = useProductLang(), { useState } = reactSurface(), [busy, setBusy] = useState(false), [, setMenuOpen] = useMenuOpenState()
-    const seat = findSeatBySession(useCabinetState(store), sessionId)
-    if (seat === undefined) return null
-    return menuActionBtn(store, busy, setBusy, setMenuOpen, `dsha-menu-rotate-${seat.id}`, () => store.mutateSeat({ action: 'rotate', seatId: seat.id }).then(res => { const nextId = (res.outcome as { newSessionId?: string } | undefined)?.newSessionId; if (typeof nextId === 'string' && nextId !== '') openSession(nextId) }),
-      svgBox(14, '0 0 16 16', {}, ce('path', { d: 'M13.5 8a5.5 5.5 0 1 1-1.4-3.7M13.5 2.5v2.6h-2.6', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' })),
-      tr('开启新篇章（轮转会话并迁日程）', 'Start new chapter (rotate & migrate schedules)', lang))
+    const lang = useProductLang(), { useState } = reactSurface(), [busy, setBusy] = useState(false), [, setMenuOpen] = useMenuOpenState(), seat = findSeatBySession(useCabinetState(store), sessionId)
+    return seat === undefined ? null : menuActionBtn(store, busy, setBusy, setMenuOpen, `dsha-menu-rotate-${seat.id}`, () => store.mutateSeat({ action: 'rotate', seatId: seat.id }).then(res => { const nextId = (res.outcome as { newSessionId?: string } | undefined)?.newSessionId; if (typeof nextId === 'string' && nextId !== '') openSession(nextId) }), svgBox(14, '0 0 16 16', {}, ce('path', { d: 'M13.5 8a5.5 5.5 0 1 1-1.4-3.7M13.5 2.5v2.6h-2.6', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' })), tr('开启新篇章（轮转会话并迁日程）', 'Start new chapter (rotate & migrate schedules)', lang))
   }
 }
 
@@ -181,7 +164,7 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
         const mv = matterView(matter, lang), dlvTxt = mv.deliverableDirs.length > 0 ? tr(`${String(mv.deliverableDirs.length)} 份成果`, `${String(mv.deliverableDirs.length)} file(s)`, lang) : tr('尚无成果', 'No deliverables yet', lang)
         return heroShell(
           ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-matter' },
-            NStateDot({ state: matter.status === 'active' ? 'ongoing' : mv.awaiting ? 'warning' : 'done', size: 8 }),
+            NStateDot({ state: mv.awaiting ? 'warning' : matter.status === 'active' ? 'ongoing' : 'done', size: 8 }),
             ce('strong', undefined, matter.title),
             ce('span', { className: `dsha-cab-tag ${mv.cls}`, 'data-testid': 'dsha-hero-matter-status' }, mv.label),
             ce('span', { className: 'dsha-hero-role' }, tr(`· ${dlvTxt} · 仅针对此事讨论与交付`, `· ${dlvTxt} · scoped to this matter`, lang))),
@@ -245,11 +228,6 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
     const seat = activeSid ? findSeatBySession(state, activeSid) : undefined, primary = findPrimarySeat(state)
     const matter = findMatterBySession(state, activeSid), isTopic = isPrimaryTopicSession(state, activeSid)
     useEffect(() => {
-      if (typeof document === 'undefined' || matter !== undefined || seat === undefined || seat.id === primary?.id) return undefined
-      document.documentElement.dataset.dshaSurface = 'specialist'
-      return () => { if (document.documentElement.dataset.dshaSurface === 'specialist') delete document.documentElement.dataset.dshaSurface }
-    }, [matter !== undefined, seat?.id, primary?.id])
-    useEffect(() => {
       if (typeof document === 'undefined') return undefined
       document.documentElement.dataset.dshaSurface = matter !== undefined ? 'matter' : seat !== undefined && seat.id !== primary?.id ? 'specialist' : 'lobby'
       return () => { delete document.documentElement.dataset.dshaSurface }
@@ -270,45 +248,26 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
     const collapsedPill = (count: number, target?: NonNullable<typeof state.matters>[number]) => count > 0 && target !== undefined
       ? ce('button', {
         type: 'button', className: 'dsha-util-pill warn dsha-collapsed-alert', 'data-testid': 'dsha-header-collapsed-alert',
+        title: tr(`${String(count)} 件其他事项等你拍板 · 点击前往`, `${String(count)} matter(s) awaiting you · Click to open`, lang),
+        'aria-label': tr(`${String(count)} 件其他事项等你拍板`, `${String(count)} matter(s) awaiting you`, lang),
         onClick: () => { safeOpenSession(ctx, target.sessionId, lang); void store.markMatterSeen(target.matterId).catch(() => {}) },
-      }, NStateDot({ state: 'warning', size: 7 }), ce('span', undefined, String(count), ce('span', { className: 'dsha-alert-suffix' }, tr(' 件等你拍板', ' awaiting you', lang))))
+      }, NStateDot({ state: 'warning', size: 7 }), ce('span', undefined, String(count), ce('span', { className: 'dsha-alert-suffix' }, tr(' 件等你拍板', ' awaiting you', lang)), ce('span', { className: 'dsha-alert-short' }, tr(' 待拍板', ' due', lang))))
       : null
 
     if (!isPrimaryMain && primary?.currentSessionId !== undefined) {
-      const mv = matter !== undefined ? matterView(matter, lang) : undefined
-      const otherWaiting = (state.matters ?? []).filter(m => m.status !== 'archived' && m.matterId !== matter?.matterId && matterView(m, lang).awaiting)
-      const onArchive = (): void => {
-        if (matter === undefined || archiving) return
-        setArchiving(true); void archiveMatterWithToast(ctx, store, matter, lang, true).finally(() => setArchiving(false))
-      }
-      const openMatterPending = (): void => {
-        if (typeof document === 'undefined' || matter === undefined) return
-        const tabs = [...document.querySelectorAll('[data-conversation-tabs] [role="tab"], [role="tab"]')]
-        const tab = tabs.find(el => { const t = el.textContent ?? ''; return t.includes('进展与成果') || t.includes('Progress') }) as HTMLElement | undefined
-        tab?.click()
-        setTimeout(() => { document.querySelector(`[data-testid="dsha-view-pending-${matter.matterId}"]`)?.scrollIntoView?.({ block: 'nearest' }) }, 40)
-      }
-      return ce('span', { className: 'dsha-header-utils' },
-        collapsedPill(otherWaiting.length, otherWaiting[0]),
-        matter !== undefined && mv !== undefined
-          ? (mv.pendingCount > 0
-            ? ce('button', { type: 'button', className: `dsha-cab-tag dsha-header-matter-tag ${mv.cls}`, 'data-testid': 'dsha-header-matter-tag', title: tr('点击查看并答复待拍板项', 'Click to review pending items', lang), onClick: openMatterPending }, mv.label)
-            : ce('span', { className: `dsha-cab-tag dsha-header-matter-tag ${mv.cls}`, 'data-testid': 'dsha-header-matter-tag' }, mv.label))
-          : seat === undefined && !isTopic ? ce('span', { className: 'dsha-cab-tag', 'data-testid': 'dsha-header-ephemeral-tag' }, tr('临时对话', 'Temporary', lang)) : null,
-        matter !== undefined && matter.status !== 'archived'
-          ? NButton({ variant: 'outline', size: 'sm', className: 'dsha-matter-archive', disabled: archiving, 'data-testid': 'dsha-header-archive-matter', onClick: onArchive, children: ce('span', undefined, '✓ ', ce('span', { className: 'dsha-arch-verb' }, tr('办完', '', lang)), tr('归档', 'Archive', lang)) })
-          : null)
+      const mv = matter !== undefined ? matterView(matter, lang) : undefined, otherWaiting = (state.matters ?? []).filter(m => m.status !== 'archived' && m.matterId !== matter?.matterId && matterView(m, lang).awaiting)
+      const onArchive = (): void => { if (matter === undefined || archiving) return; setArchiving(true); void archiveMatterWithToast(ctx, store, matter, lang, true).finally(() => setArchiving(false)) }
+      const openMatterPending = (): void => { if (typeof document === 'undefined' || matter === undefined) return; const el = [...document.querySelectorAll('[data-conversation-tabs] [role="tab"], [role="tab"]')].find(t => (t.textContent ?? '').includes('进展与成果') || (t.textContent ?? '').includes('Progress')) as HTMLElement | undefined; el?.click(); setTimeout(() => { document.querySelector(`[data-testid="dsha-view-pending-${matter.matterId}"]`)?.scrollIntoView?.({ block: 'nearest' }) }, 40) }
+      return ce('span', { className: 'dsha-header-utils' }, collapsedPill(otherWaiting.length, otherWaiting[0]),
+        matter !== undefined && mv !== undefined ? (mv.pendingCount > 0 ? ce('button', { type: 'button', className: `dsha-cab-tag dsha-header-matter-tag ${mv.cls}`, 'data-testid': 'dsha-header-matter-tag', title: tr('点击查看并答复待拍板项', 'Click to review pending items', lang), onClick: openMatterPending }, mv.label) : ce('span', { className: `dsha-cab-tag dsha-header-matter-tag ${mv.cls}`, 'data-testid': 'dsha-header-matter-tag' }, mv.label)) : seat === undefined && !isTopic ? ce('span', { className: 'dsha-cab-tag', 'data-testid': 'dsha-header-ephemeral-tag' }, tr('临时对话', 'Temporary', lang)) : null,
+        matter !== undefined && matter.status !== 'archived' ? NButton({ variant: 'outline', size: 'sm', className: 'dsha-matter-archive', disabled: archiving, 'data-testid': 'dsha-header-archive-matter', onClick: onArchive, children: ce('span', undefined, '✓ ', ce('span', { className: 'dsha-arch-verb' }, tr('办完', '', lang)), tr('归档', 'Archive', lang)) }) : null)
     }
 
     // Lobby header: single-point alerting — stays calm while sidebar Action Board is open;
     // reveals compact waiting pill ONLY when the left sidebar is collapsed (`[data-sidebar-collapsed]`).
-    const liveLabel = runningCount > 0 ? tr(`${String(runningCount)} 位幕僚办理中`, `${String(runningCount)} working`, lang)
-      : nonMatterAlerts > 0 ? tr(`${String(nonMatterAlerts)} 项待确认`, `${String(nonMatterAlerts)} needs review`, lang)
-        : tr(`幕僚 · ${String(specialists.length)} 位待命`, `Team · ${String(specialists.length)} ready`, lang)
+    const liveLabel = runningCount > 0 ? tr(`${String(runningCount)} 位幕僚办理中`, `${String(runningCount)} working`, lang) : nonMatterAlerts > 0 ? tr(`${String(nonMatterAlerts)} 项待确认`, `${String(nonMatterAlerts)} needs review`, lang) : tr(`幕僚 · ${String(specialists.length)} 位待命`, `Team · ${String(specialists.length)} ready`, lang)
     const targetPanelId = waitingCount === 0 && (pendingConflicts > 0 || pendingProposals > 0) ? CABINET_MEMORY_PANEL_ID : CABINET_PANEL_ID
-    return ce('span', { className: 'dsha-header-utils' },
-      collapsedPill(awaitingTotals.matters, topWaitingMatter),
-      ce('button', { type: 'button', className: `dsha-util-pill${nonMatterAlerts > 0 ? ' warn' : ''}`, 'data-testid': 'dsha-header-cabinet-btn', onClick: () => ctx.layout?.selectPanel(targetPanelId) }, dot, liveLabel))
+    return ce('span', { className: 'dsha-header-utils' }, collapsedPill(awaitingTotals.matters, topWaitingMatter), ce('button', { type: 'button', className: `dsha-util-pill${nonMatterAlerts > 0 ? ' warn' : ''}`, 'data-testid': 'dsha-header-cabinet-btn', onClick: () => ctx.layout?.selectPanel(targetPanelId) }, dot, liveLabel))
   }
 }
 

@@ -59,9 +59,11 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     }
 
     const primary = findPrimarySeat(state), arrivals = state.inboxArrivals ?? [], schedules = flattenSchedules(state)
-    const history = state.memoryProposalHistory ?? []
-    const pendingConflicts = state.conflicts.filter(c => c.status === 'pending'), pendingProposals = (state.memoryProposals ?? []).filter(p => p.status === 'pending')
+    const history = state.memoryProposalHistory ?? [], pendingConflicts = state.conflicts.filter(c => c.status === 'pending'), pendingProposals = (state.memoryProposals ?? []).filter(p => p.status === 'pending')
     const q = query.trim().toLowerCase(), matchText = (t: string): boolean => q === '' || t.toLowerCase().includes(q), openNativeSchedules = () => openSchedulesPanel(ctx)
+    const overdue = overdueCommitments(files['shared/commitments.md'] ?? ''), overdueIds = new Set(overdue.map(o => o.id))
+    const filteredConflicts = pendingConflicts.filter(c => matchText(`${c.targetFile} ${c.existingClaim} ${c.proposedClaim}`))
+    const filteredProposals = pendingProposals.filter(p => matchText(p.bullet)), filteredOverdue = overdue.filter(o => matchText(`${o.text} ${o.quote}`))
 
     const renderMemoryCard = (testId: string, title: string, key: 'USER.md' | 'shared/MEMORY.md', emptyHint: string) => {
       const items = parseMemoryItems(files[key]).filter(it => matchText(it.text)), isEditing = editingKey === key
@@ -106,7 +108,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               }))))
     }
 
-    const commitmentRows = parseCommitmentRows(files['shared/commitments.md'] ?? '').filter(row => row.status !== 'cancelled' && matchText(row.text))
+    const commitmentRows = parseCommitmentRows(files['shared/commitments.md'] ?? '').filter(row => row.status !== 'cancelled' && !overdueIds.has(row.id) && matchText(row.text))
     const filteredSchedules = schedules.filter(s => matchText(`${s.title} ${s.scheduledAt ?? ''}`))
     const filteredArrivals = arrivals.filter(a => matchText(a.fileName)), filteredDeliverables = state.deliverables.filter(d => matchText(`${d.title} ${d.dir} ${d.authorLabel ?? ''}`))
     const delivTotal = arrivals.length + state.deliverables.length
@@ -134,25 +136,25 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               NInput({ type: 'search', value: query, onChange: setQuery, icon: NIcon('Search', 14), 'aria-label': tr('搜索记忆与交付文档', 'Search memory and deliverables', lang), placeholder: tr('搜索记忆、待办或交付…', 'Search memory or files…', lang) }),
               query !== '' ? NButton({ variant: 'ghost', size: 'sm', 'aria-label': tr('清除搜索', 'Clear search', lang), onClick: () => setQuery(''), children: NIcon('Close', 12) }) : null)),
 
-          pendingConflicts.length > 0 ? ce('section', { className: 'dsha-section', 'data-testid': 'dsha-memhub-conflicts' },
-            ce('div', { className: 'dsha-sec-hd' }, ce('span', { className: 'dsha-sec-title' }, NIcon('Warning', 14), tr(`待你裁决的记忆冲突（${String(pendingConflicts.length)}）`, `Memory Conflicts (${String(pendingConflicts.length)})`, lang))),
-            ce('div', { className: 'dsha-view-stack' }, ...pendingConflicts.map(c => renderConflictDiffCard(c, { testIdPrefix: 'dsha-memhub-conflict', busy, lang, armed: armedConflictId === c.id, onAccept: () => onAcceptConflict(c), onKeep: () => { setArmedConflictId(undefined); run(store.resolveConflict(c.id, 'keep_existing'), tr('已保留原规矩', 'Kept current rule', lang)) } })))) : null,
+          filteredConflicts.length > 0 ? ce('section', { className: 'dsha-section', 'data-testid': 'dsha-memhub-conflicts' },
+            ce('div', { className: 'dsha-sec-hd' }, ce('span', { className: 'dsha-sec-title' }, NIcon('Warning', 14), tr(`待你裁决的记忆冲突（${String(filteredConflicts.length)}）`, `Memory Conflicts (${String(filteredConflicts.length)})`, lang))),
+            ce('div', { className: 'dsha-view-stack' }, ...filteredConflicts.map(c => renderConflictDiffCard(c, { testIdPrefix: 'dsha-memhub-conflict', busy, lang, armed: armedConflictId === c.id, onAccept: () => onAcceptConflict(c), onKeep: () => { setArmedConflictId(undefined); run(store.resolveConflict(c.id, 'keep_existing'), tr('已保留原规矩', 'Kept current rule', lang)) } })))) : null,
 
-          renderProposalsCard(pendingProposals, { testId: 'dsha-memhub-proposals', busy, lang, onConfirm: id => run(store.resolveMemoryProposal(id, 'confirm'), tr('已确认记住', 'Saved to memory', lang)), onDismiss: id => run(store.resolveMemoryProposal(id, 'dismiss'), tr('已忽略', 'Ignored', lang)) }),
+          renderProposalsCard(filteredProposals, { testId: 'dsha-memhub-proposals', busy, lang, onConfirm: id => run(store.resolveMemoryProposal(id, 'confirm'), tr('已确认记住', 'Saved to memory', lang)), onDismiss: id => run(store.resolveMemoryProposal(id, 'dismiss'), tr('已忽略', 'Ignored', lang)) }),
           (tab === 'all' || tab === 'memory') ? renderMemoryCard('dsha-memhub-user', tr('我的画像与偏好', 'About Me & Preferences', lang), 'USER.md', tr('尚未记录个人偏好；可在上方输入一句回车即记，或在对话里说「记住：…」。', 'No preferences yet. Use the bar above or say "Remember: ..." in chat.', lang)) : null,
           (tab === 'all' || tab === 'memory') ? renderMemoryCard('dsha-memhub-shared', tr('跨幕僚共享背景', 'Shared Background', lang), 'shared/MEMORY.md', tr('暂无跨幕僚共享共识；确认后的重要背景会自动同步给各专业幕僚。', 'No shared notes yet.', lang)) : null,
 
           // BUG-114: due promises land in an explicit review queue instead of disappearing.
-          (tab === 'all' || tab === 'commitments') && overdueCommitments(files['shared/commitments.md'] ?? '').length > 0
+          (tab === 'all' || tab === 'commitments') && filteredOverdue.length > 0
             ? ce('section', { className: 'dsha-section', 'data-testid': 'dsha-memhub-overdue' },
-              ce('div', { className: 'dsha-sec-hd' }, ce('span', { className: 'dsha-sec-title' }, NIcon('Warning', 14), tr(`到期待复审（${String(overdueCommitments(files['shared/commitments.md'] ?? '').length)}）`, `Overdue for review (${String(overdueCommitments(files['shared/commitments.md'] ?? '').length)})`, lang))),
-              ce('div', { className: 'dsha-view-stack' }, ...overdueCommitments(files['shared/commitments.md'] ?? '').map(entry => ce('div', { key: entry.id, className: 'dsha-view-item', 'data-testid': `dsha-overdue-${entry.id}` },
+              ce('div', { className: 'dsha-sec-hd' }, ce('span', { className: 'dsha-sec-title' }, NIcon('Warning', 14), tr(`到期待复审（${String(filteredOverdue.length)}）`, `Overdue for review (${String(filteredOverdue.length)})`, lang))),
+              ce('div', { className: 'dsha-view-stack' }, ...filteredOverdue.map(entry => ce('div', { key: entry.id, className: 'dsha-view-item', 'data-testid': `dsha-overdue-${entry.id}` },
                 ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
                   ce('strong', { style: { fontWeight: 500 } }, entry.text),
                   NTag({ tone: 'warning', children: tr(`到期 ${entry.dueAt?.slice(0, 10) ?? ''}`, `Due ${entry.dueAt?.slice(0, 10) ?? ''}`, lang) })),
                 entry.quote !== '' ? ce('div', { className: 'dsha-view-muted' }, tr(`原话：「${entry.quote}」`, `Verbatim: "${entry.quote}"`, lang)) : null,
                 restating?.id === entry.id
-                  ? NInlineEditor({ value: restating.text, label: entry.text, onChange: v => setRestating({ id: entry.id, text: v }), onSave: () => { const draft = restating; if (draft === undefined) return; run(store.commitmentsOp({ action: 'edit', id: entry.id, text: draft.text }).then(() => setRestating(undefined)), tr('已改口径', 'Restated', lang), () => { void run(store.commitmentsOp({ action: 'edit', id: entry.id, text: entry.text }), tr('已撤销改口径', 'Reverted', lang)) }) }, onCancel: () => setRestating(undefined) })
+                  ? NInlineEditor({ value: restating.text, label: entry.text, onChange: v => setRestating({ id: entry.id, text: v }), onSave: () => { const draft = restating, t = draft?.text.trim() ?? ''; if (draft === undefined || t === '') { showCabinetToast(tr('请输入修改后的承诺内容，或按 Esc 取消。', 'Enter new wording or press Esc to cancel.', lang), { tone: 'warning' }); return } run(store.commitmentsOp({ action: 'edit', id: entry.id, text: t }).then(() => setRestating(undefined)), tr('已改口径', 'Restated', lang), () => { void run(store.commitmentsOp({ action: 'edit', id: entry.id, text: entry.text }), tr('已撤销改口径', 'Reverted', lang)) }) }, onCancel: () => setRestating(undefined) })
                   : ce('div', { className: 'dsha-cab-row' },
                     NButton({ variant: 'outline', size: 'sm', disabled: busy, 'data-testid': `dsha-overdue-postpone-${entry.id}`, onClick: () => run(store.commitmentsOp({ action: 'postpone', id: entry.id, days: 1 }), tr('已延期一天', 'Postponed one day', lang)), children: tr('延期 1 天', 'Postpone 1 day', lang) }),
                     NButton({ variant: 'ghost', size: 'sm', disabled: busy, 'data-testid': `dsha-overdue-restate-${entry.id}`, onClick: () => setRestating({ id: entry.id, text: entry.text }), children: tr('改口径', 'Restate', lang) }),

@@ -61,6 +61,8 @@ export interface MatterRecord {
   readonly pendingAnsweredAt?: string
   /** True while the thread's latest assistant turn ended on a pending `ask_user_question` (BUG-097). */
   readonly pendingQuestion?: boolean
+  /** Status immediately before archiving so `reopenMatter` restores delivered vs turned accurately (BUG-222). */
+  readonly archivedFromStatus?: Exclude<MatterStatus, 'archived'>
 }
 
 export const MATTERS_RELATIVE_PATH = join('shared', 'matters.json')
@@ -152,6 +154,9 @@ export function loadMatters(dataDir: string): ReadResult<readonly MatterRecord[]
         ...(optionalTimestamp(item.lastSeenAt) !== undefined ? { lastSeenAt: optionalTimestamp(item.lastSeenAt)! } : {}),
         ...(optionalTimestamp(item.pendingAnsweredAt) !== undefined ? { pendingAnsweredAt: optionalTimestamp(item.pendingAnsweredAt)! } : {}),
         ...(item.pendingQuestion === true ? { pendingQuestion: true } : {}),
+        ...(normalizeMatterStatus(item.archivedFromStatus) !== undefined && normalizeMatterStatus(item.archivedFromStatus) !== 'archived'
+          ? { archivedFromStatus: normalizeMatterStatus(item.archivedFromStatus) as Exclude<MatterStatus, 'archived'> }
+          : {}),
       })
     }
     return { kind: 'ok', value: out }

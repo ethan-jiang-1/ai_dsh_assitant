@@ -146,4 +146,34 @@ describe('salvaged client primitives', () => {
     expect(parsed.facts[0]?.text).toContain('next.js')
     expect(parsed.facts[1]?.citation).toBe('sources/q3.csv:L14')
   })
+
+  it('BUG-241: cleans Chinese citation parens, parses conclusion headings, and renders safe HTTPS links without javascript:', () => {
+    const md = [
+      '## 核心结论',
+      '- **净营收增长** 18%（见 `sources/q3.csv:L14`）',
+      '- 参考 [财报附注](inbox/q3-notes.md:L5) 与 [官网公告](https://example.com/report)',
+    ].join('\n')
+    const parsed = parseDeliverableSections(md)
+    expect(parsed.facts).toHaveLength(2)
+    expect(parsed.facts[0]?.citation).toBe('sources/q3.csv:L14')
+    expect(parsed.facts[0]?.text).not.toMatch(/[（(]\s*见\s*[）)]/u)
+    expect(parsed.facts[0]?.text).toBe('净营收增长 18%')
+    expect(parsed.facts[1]?.citation).toBe('inbox/q3-notes.md:L5')
+    expect(parsed.facts[1]?.text).toContain('财报附注')
+    expect(parsed.facts[1]?.text).toContain('https://example.com/report')
+
+    const mixedProps = buildReaderViewProps({
+      target: { title: 'Mix', dir: 'deliverables/mix' },
+      bundle: { ok: true, dir: 'deliverables/mix', files: ['README.md'], primaryFile: 'README.md', primaryContent: `${md}\n\n## 边界与校验脚本\n\`\`\`ts\nconst one = 1\nconst online = true\n\`\`\``, citations: [] },
+      scriptLines: [], sourceLines: [],
+    }, { onSelectFact: () => {} })
+    expect(mixedProps.facts).toHaveLength(2)
+    expect(mixedProps.fallbackMarkdown).toContain('const one = 1')
+    expect(mixedProps.fallbackMarkdown).toContain('const online = true')
+
+    const safeEl = MarkdownSafe({ content: '见 [公告](https://example.com/ok) 与 [危险](javascript:alert(1))' }) as React.ReactElement
+    const serialized = JSON.stringify(safeEl)
+    expect(serialized).toContain('https://example.com/ok')
+    expect(serialized).not.toContain('javascript:')
+  })
 })

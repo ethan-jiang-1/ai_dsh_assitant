@@ -2495,7 +2495,7 @@ describe('Phase 3 native desktop UI slots', () => {
     registerComposerControls(ctx, store)
     registerAssistantActions(ctx, store)
 
-    // 1. Native `tool.call.toolview` `cabinet_open_matter` card renders live Matter status & jumps on click
+    // 1. Native `tool.call.toolview` `cabinet_open_matter` renders a compact single-line summary row (no duplicate full card, BUG-229)
     const OpenMatterCard = reg.get('tool.call.toolview:cabinet_open_matter') as (p: Record<string, unknown>) => React.ReactElement
     const mCard = mount(React.createElement(OpenMatterCard, {
       callId: 'c-om-1',
@@ -2507,12 +2507,12 @@ describe('Phase 3 native desktop UI slots', () => {
         content: [{ type: 'text', text: '[cabinet_open_matter ok | matterId=mtr-party | sessionId=sess-matter-party | title=家庭 Party 方案 | initialSeat=advisor-ext]' }],
       },
     }))
-    const cardEl = mCard.el.querySelector('[data-testid="dsha-matter-card-mtr-party"]')!
+    expect(mCard.el.querySelector('.dsha-matter-card')).toBeNull()
+    const cardEl = mCard.el.querySelector('[data-testid="dsha-matter-tool-mtr-party"]')!
     expect(cardEl.textContent).toContain('家庭 Party 方案')
     expect(cardEl.textContent).toContain('✓ 已交付')
-    expect(cardEl.textContent).toContain('Tapas')
     await act(async () => {
-      (mCard.el.querySelector('[data-testid="dsha-matter-card-open-mtr-party"]') as HTMLButtonElement).click()
+      (mCard.el.querySelector('[data-testid="dsha-matter-tool-open-mtr-party"]') as HTMLButtonElement).click()
     })
     expect(openedSessions).toEqual(['sess-matter-party'])
     mCard.unmount()
