@@ -13,7 +13,7 @@
 ## 升 pin 复核要点
 
 1. 核对 `docs/contracts/product.md` 中的 vendor override 台账（与 `packages/dsh-smart-assistant/cordis.patch.yml` 裸 `- id:` 覆盖逐条一致）；
-2. 确认 4 条跨版本护栏（`ctx.agents.list()`、`sessionController`、Cordis `Schema`、v4 `MessageSourceMap & ContextFormed`）与 `ctx.sessionQuery` / `ctx.schedule` 签名未漂移；
+2. 确认 5 条跨版本护栏（`ctx.agents.list()`、`sessionController`、Cordis `Schema`、v4 `MessageSourceMap & ContextFormed`、function 插件入口只具名导出 `name`/`inject`/`apply` 且禁 `export default`）与 `ctx.sessionQuery` / `ctx.schedule` 签名未漂移；
 3. 跑满 `pnpm gen-paths && pnpm typecheck && pnpm build && pnpm test && pnpm verify`。
 
 ## 不要做的事（铁律底线）

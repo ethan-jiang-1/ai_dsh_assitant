@@ -15,7 +15,7 @@ pnpm start --fresh    # ignore the instance registry and boot a new one
 
 `pnpm start` is the only entry that matters for "启动一下这个插件". The manual five-step chain
 (prepare → setup → `pnpm dsh --profile dev`) is the same pipeline without the self-checks;
-[`docs/guides/bootstrap.md`](../../../docs/guides/bootstrap.md) §一 is the contract, this skill is how to read and change it.
+[`docs/guides/bootstrap.md`](../../../docs/guides/bootstrap.md) §二 is the contract, this skill is how to read and change it.
 
 ## The path it takes
 

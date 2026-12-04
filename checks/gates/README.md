@@ -4,14 +4,15 @@
 
 | 文件 | 守卫主题 |
 |---|---|
-| `architecture-boundary.mjs` | 门禁 1–4：核心零硬编码示范席位 ID、`cabinet-core` 零 DSH 依赖、零非闭包实验包硬依赖、生产代码零裸 `node:fs` / 空 `catch` / 裸 `JSON.parse` / `as unknown as`；门禁 2 第 5 条护栏：function 插件入口只具名导出且禁 `export default` |
-| `vendor-release.mjs` | 门禁 5 & 6a：`vendor/dsh` pin 簿记一致、git tag 版本对齐（豁免 `archive/*`）与安装手册校验 |
-| `resolution.mjs` | 门禁 6b & 元检查：`@deepseek-ai/*` import 与 `tsconfig.tsx.json` 解析入口一致、`verify-checks.mjs` 接线零漏接 |
-| `build-freshness.mjs` | 门禁 7：Node + Browser 双端 `tsdown` scratch 字节新鲜度与 classic-script 安全 |
-| `composition.mjs` | 门禁 8：`cordis.patch.yml` YAML 合法、预设/宿主闭包、vendor 覆写台账、导出子路径与 headless 禁用 `cabinet-roster` |
-| `safety-isolation.mjs` | 门禁 9–10 & 11b：双 home 不碰 `~/.dsh`、临时目录落 `runtime/tmp/`、跟踪内容零宿主机绝对路径与超大体积 |
-| `commit-safety.mjs` | 门禁 11a：`.gitignore` 与索引零凭证/运行态/本地环境文件泄漏 |
-| `self-containment.mjs` | 门禁 12：发布包源码与 `lib/**/*.{js,d.ts}` 自闭合，零 `vendor/` 越界且零未打包 `cabinet-core` 泄漏 |
-| `docs-collab.mjs` | 门禁 13–15 与 16 的技能半边：Markdown 断链、`docs/` 禁回链 `_backlog/`、计划/提案卡索引一致、技能 frontmatter 与策展技能纯英文 |
-| `notes.mjs` | 门禁 16 的 Agent Note 半边：`{lifecycle}/{class}/` 封闭树、头部块/状态文法/骨架/强制备选、归档元数据与只追加封条 |
-| `shared.mjs` | 跨门禁只读遍历原语 |
+| `architecture-boundary.mjs` | 门禁 1–4：`cabinet-core` 零 `@deepseek-ai/*` 依赖与核心零硬编码示范席位 ID、5 条 DSH 跨版本护栏（含 function 插件入口只具名导出 `name`/`inject`/`apply` 且禁 `export default`）、协议常量防漂移、客户端反模式、测试区禁私域脆 Mock、保留原生 `ui-sidebar` 与三档能力预设物理隔离 |
+| `vendor-release.mjs` | 门禁 5 & 6a：`vendor/dsh` 只读洁净与 pin 簿记一致、semver tag 版本对齐（豁免 `archive/*`）、`@deepseek-ai/*` peer 姿态、`cabinet-core` 不进依赖、`--noEmit` / `prepack` / `engines` 与 `release-verification.json` 校验 |
+| `resolution.mjs` | 门禁 6b & `wiring` 元检查：`@deepseek-ai/*` import 与 `tsconfig.base.json` 双向解析、`tsconfig.tsx.json` 新鲜度、`tsconfig.scripts.json` 零 `exclude` 盲区与 `verify-checks.mjs` 接线零漏接 |
+| `build-freshness.mjs` | 门禁 7：Node + Browser 双端 `tsdown` scratch 字节新鲜度、浏览器 classic-script 安全与客户端行数预算（Gate 7b） |
+| `composition.mjs` | 门禁 8：`cordis.patch.yml` YAML 合法、核心零非闭包实验包、vendor 覆写台账、导出子路径目标存在性与 Headless 禁用 `cabinet-roster` |
+| `safety-isolation.mjs` | 门禁 9–10 & 11b：双 home 不碰 `~/.dsh`、临时目录经 `tools/dev/tmp.mjs` 落 `runtime/tmp/`、工作树文本与配置零宿主机绝对用户路径 |
+| `commit-safety.mjs` | 门禁 11a：`.gitignore`、工作树构建/运行残留与单文件体积上限（`1 MiB`，`pnpm-lock.yaml` 豁免） |
+| `self-containment.mjs` | 门禁 12：发布包源码与 `lib/**/*.{js,d.ts}` 自闭合，零 `vendor/` 越界、零未打包 `cabinet-core` 泄漏，以及 Node 产物 `@deepseek-ai/*` 具名导入运行时存在性 |
+| `docs-collab.mjs` | 门禁 13–15 与 16 的技能半边：文档与入口 Markdown 断链及 `docs/` 反引号路径、`docs/` 禁回链 `_backlog/` 与分发包 README 禁越出包根、`_backlog/` 活跃 issue/research/bugs 索引与关闭守卫、技能 frontmatter 与策展技能纯英文 |
+| `notes.mjs` | 门禁 16 的 Agent Note 半边：`{lifecycle}/{class}/` 封闭树、头部块/状态文法/骨架/强制备选/计划体拦截、正文引用、按类目活拥有者入链、ADR 找法基线、非 Markdown 死指针与归档只追加封条 |
+| `markdown.mjs` | 跨文档门禁共享的 CommonMark 轻量解析原语（换行归一化、围栏/HTML 注释/行内代码剥离、链接提取与表格解析） |
+| `shared.mjs` | 跨门禁只读遍历、YAML 解析、注释剥离与直接执行守卫原语 |

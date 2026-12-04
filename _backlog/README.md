@@ -2,7 +2,7 @@
 
 这里用卡片记录尚未确定的问题，收集依据，形成结论，再交接或关闭。做什么由用户本轮请求决定；没有点名，不从卡片清单里自行开工。落进这个区域的 agent 先读门牌 [`AGENTS.md`](AGENTS.md)——流程与状态机在那边；关闭条件、生命周期与目录约定的唯一家是本文件与各子 README。
 
-**backlog 和 notes 不是一条管道，是两个下游。** backlog 把问题想清楚，再把结论路由到 work 或 memory：work 走 proposed/收口卡（切片台账、验收证据、开放 work 在 `_backlog`），memory 走 note 或 trigger。[notes](../notes/README.md) 只接收 memory 那一半；不是每张 issue 都会成为 note。work 由另立收口卡承载时，本卡记下去向即可按关闭条件结束，不等待实施完成；本卡自己转收口卡时，`待落地` 到交付。memory 去向记录后也不等待 note 写完。
+**backlog 和 notes 不是一条管道，是两个下游。** backlog 把问题想清楚，再把结论路由到 work 或 memory：work 走 proposed/收口卡（切片台账、验收证据、开放 work 在 `_backlog`），memory 走 note 或 trigger。[notes](../notes/README.md) 只接收 memory 那一半；不是每张 issue 都会成为 note。work 由另立收口卡承载时，本卡记下去向即可按关闭条件结束，不等待实施完成；本卡自己转收口卡时，`待落地` 到交付。凡选择了 memory 去向载体（`implemented` / `proposed` / `rejected` note 或 trigger 行），均须与卡归档在同一次改动里落盘（见[关闭条件](#关闭条件)与 [`notes/AGENTS.md`](../notes/AGENTS.md)）。
 
 ## 入场票
 

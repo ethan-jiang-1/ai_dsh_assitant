@@ -16,7 +16,7 @@
  *      ≈1.9s），但只在构建物与 pin 簿记一致时才用；任何一条不成立（没构建、HEAD 与
  *      `vendor/UPSTREAM.md` 的 SHA 不符、lib 比簿记旧、显式 `ASSISTANT_DSH_FROM_SOURCE=1`）
  *      就回源码启动——经运行期 tsconfig 解析入口 `tsconfig.tsx.json` 加载 DSH 的 src
- *      （契约：`docs/guides/dev-loop.md` §一「两个 tsconfig 解析入口」；判据：`tools/dev/launch-mode.mjs`）。
+ *      （契约：`docs/guides/dev-loop.md` §二「两个 tsconfig 解析入口」；判据：`tools/dev/launch-mode.mjs`）。
  *   4. 出网代理**条件注入**（有没有 VPN 都能跑）：本地代理端口活着才把 `HTTP(S)_PROXY`
  *      注入子进程环境，死了就什么都不注入（直连 + 真实 DNS，web_fetch 的 SSRF 预解析自然
  *      通过）。为什么不能写死进 home `.env`：代理进程不在时那两行会把一切出网——含模型
@@ -31,7 +31,7 @@
  *      （`pnpm start | tail`、后台任务、agent 的一次性 shell）退出时，服务会活下来占着端口与
  *      会话锁。信号转发在 posix 下用进程组（`set -m` + `kill -<去重后的信号>`）——`pnpm dsh`
  *      是包装层，prepend 的 `sh -c`（pnpm 的 INT trap）与真 CLI 不在同一进程里，只发 pid
- *      会把真 CLI 留成孤儿（docs/guides/run-ops.md §二）。
+ *      会把真 CLI 留成孤儿（docs/guides/run-ops.md §一）。
  *
  * 不经过本启动器的调用方（release-smoke / tools/dev/setup.sh）自己负责设置 `DSH_HOME`。
  */
@@ -142,7 +142,7 @@ if (explicitUrl !== undefined) {
 if (proxyUrl !== '' && !proxyAlreadySet) {
   process.env.HTTP_PROXY ??= proxyUrl
   process.env.HTTPS_PROXY ??= proxyUrl
-  console.error(`[dsh] outbound via local proxy ${proxyUrl} (web_fetch needs it under fake-ip DNS; see docs/guides/run-ops.md §二)`)
+  console.error(`[dsh] outbound via local proxy ${proxyUrl} (web_fetch needs it under fake-ip DNS; see tools/dev/dsh.mjs rule 4)`)
 }
 
 // ── 从钉住的源码启动 CLI ─────────────────────────────────────────────────────

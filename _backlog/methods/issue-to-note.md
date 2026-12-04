@@ -97,12 +97,12 @@ the pointer. Source links support the problem, conclusion and reasons; they do n
 statements.
 
 **Dependency direction (`_backlog/ → notes/ ← docs/`):** `_backlog/` holds exploratory material that may
-never land, whereas `notes/` holds durable decisions, proposals, and postmortems that are far more
-likely to land or have already shipped, and `docs/` is the single long-lived present-state backbone for
-both humans and agents. If a backlog finding, architectural decision, or postmortem is going to be cited
-or depended upon by `docs/` (including the contracts under `docs/contracts/`), extract and migrate that
-conclusion into `notes/` before closing the backlog card, and link `docs/` to `notes/` — never leave
-`docs/` linking directly back into `_backlog/`.
+never land, whereas `notes/` holds durable decisions, proposals, and distilled RFC-format tradeoff/lesson
+notes (never narrative incident timelines — see [`notes/AGENTS.md`](../../notes/AGENTS.md)), and `docs/` is
+the single long-lived present-state backbone for both humans and agents. If a backlog finding,
+architectural decision, or distilled postmortem lesson is going to be cited or depended upon by `docs/`
+(including the contracts under `docs/contracts/`), extract and migrate that conclusion into `notes/` before
+closing the backlog card, and link `docs/` to `notes/` — never leave `docs/` linking directly back into `_backlog/`.
 
 ## 3. Close the issue when its conditions are met
 
@@ -112,8 +112,8 @@ card into the appropriate archive, repair relative links, and update the active 
 card and its destination carrier (note, proposed card, trigger, or `none`) move in the same change.
 Research follows its [consumer-linked lifecycle](../research/README.md). If `docs/` relies on any
 settled conclusion from the issue or research, verify that the distilled note in `notes/` is linked
-before archiving the backlog card. A recorded destination need not have produced a note before the
-backlog card can close.
+before archiving the backlog card. When `去向` is `none`, no note is created; when `去向` is
+`implemented` / `proposed` / `rejected` / `deferred`, that carrier lands in the same change as card closure.
 
 Existing cards that already carry implementation and pending acceptance stay active until their stated
 requirements are resolved. Keep the remaining evidence gaps and human decisions explicit; do not treat

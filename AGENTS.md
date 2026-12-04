@@ -62,7 +62,7 @@ pnpm dsh --profile dev --port 0 --no-open   # ④ Web（headless 用 --profile d
 ```sh
 pnpm build      # 双端 tsdown（Node 内联 cabinet-core + Browser classic-script）
 pnpm typecheck  # 纯 --noEmit（先校 vendor/dsh 产物就绪，绝不污染 lib/）
-pnpm test       # build + Vitest 全量（checks + spec + e2e）
+pnpm test       # build + Vitest 全量（checks + spec + e2e + live，live 缺 Key 显式自跳）
 pnpm verify     # V2 精兵机械门禁（详见 docs/policy.md）
 pnpm check      # typecheck → test → verify
 ```

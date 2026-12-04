@@ -31,8 +31,9 @@ harness commands. This skill selects this repo's commands.
 - **Name the lane by its test root.** This repo has four Vitest lanes (`checks/test/lanes.mjs`): `spec`
   (`pnpm test:spec`, covering `tests/core/`, `tests/host/`, `tests/client/`, `tests/composition/`), `e2e`
   (`pnpm test:e2e`, covering `*.e2e.{ts,mjs}`), `checks` (`pnpm test:checks`, covering `tests/checks/`),
-  and opt-in `live` (`tests/live/*.live.e2e.ts`, real API smoke; self-skips without a key and prints a
-  visible `SKIP`). `pnpm test` runs `pnpm build` first and then the Vitest suites.
+  and `live` (`tests/live/*.live.e2e.ts`, real API smoke; included in default `pnpm test`, where it
+  self-skips without a key and prints a visible `SKIP`). `pnpm test` runs `pnpm build` first and
+  then all four Vitest lanes (`checks`, `spec`, `e2e`, `live`).
 - **Browser rendering is not proven by unit tests alone.** `tests/client/*.spec.ts` exercises the
   slot registrations, Cabinet panel, and `SourceLinkedReader` in Vitest, which is fast and repeatable
   but does not render the live DSH bundle. When changing browser layout, routes, or client slots,
@@ -79,7 +80,7 @@ harness commands. This skill selects this repo's commands.
 |---|---|
 | `packages/dsh-smart-assistant/package.json`, `bootstrap.mjs`, `cordis.patch.yml`, `README.md` | `pnpm pack-parity && pnpm release-smoke && pnpm bootstrap-guards-smoke` |
 | `packages/dsh-smart-assistant/src/client/`, `probes/cdp/` | `pnpm cdp:journeys` (plus `pnpm start` when inspecting visuals) |
-| `checks/`, `tools/`, `tsconfig*.json` | `tsc -p tsconfig.scripts.json --noEmit && pnpm probe:gates` |
+| `checks/`, `tools/`, `tsconfig*.json` | `pnpm typecheck && pnpm probe:gates` |
 | Any multi-file / remediation goal (`>= 3` files) | Confirm an active `_backlog/` card tracks every slice before closing (`pnpm verify`) |
 
 Optional local safety net: `pnpm install-hooks -- --install` wires `.git/hooks/pre-push` to run `pnpm typecheck && pnpm verify:fast` and flag any high-blast-radius change surfaces above automatically (`CABINET_HOOK_STRICT=1` enforces them cleanly).

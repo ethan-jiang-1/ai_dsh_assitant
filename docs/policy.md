@@ -11,14 +11,14 @@
 | 03 | 架构边界 | 严禁禁用原生 `ui-sidebar` | `checks/gates/architecture-boundary.mjs` |
 | 04 | 架构边界 | 三档能力预设物理隔离（禁全局 `tool-working-directory`、`external` 无 Shell/跨库检索、`sealed` 无外网/Shell、`tool-subagent` 禁选外部预设） | `checks/gates/architecture-boundary.mjs` |
 | 05 | 宿主构建 | `vendor/dsh` 只读洁净（禁任何修改与未跟踪文件）与钉位校验 + semver 发布 Tag 一致性（`pnpm verify:fast` 必跑，豁免 `archive/*`；打发布 tag 后自动激活校核） | `checks/gates/vendor-release.mjs` |
-| 06 | 宿主构建 | `@deepseek-ai/*` peer 依赖、`cabinet-core` 不进 `dependencies`、`--noEmit` typecheck（含 `tsconfig.scripts.json` 与 `tsconfig.scripts.strict.json`）、`prepack` 产物防线、`tsconfig.base.json` 双向路径对齐、`tsconfig.tsx.json` 新鲜度与 `tsconfig.scripts.json` 零 `exclude` 盲区 | `checks/gates/vendor-release.mjs` · `checks/gates/resolution.mjs` |
+| 06 | 宿主构建 | `@deepseek-ai/*` peer 依赖、`cabinet-core` 不进 `dependencies`、`package.json` 的 `--noEmit` / `cabinet-core` typecheck 与 `prepack` 产物防线声明、`engines` 与 `release-verification.json` 钉位、`tsconfig.base.json` 双向路径对齐、`tsconfig.tsx.json` 新鲜度与 `tsconfig.scripts.json` 零 `exclude` 盲区（实际类型检查由 `pnpm typecheck` 执行，涵盖 `tsconfig.scripts.strict.json` 等全部 5 份配置） | `checks/gates/vendor-release.mjs` · `checks/gates/resolution.mjs` |
 | 07 | 宿主构建 | 双端 `tsdown` scratch 字节新鲜度校验（缺失 `lib/` 必红，Node + Browser）、浏览器 classic-script 安全与客户端 `<= 3,000` 行预算及入口注释一致校验（`Gate 7b`，达 90% 即 `2,700` 行触发余量预警） | `checks/gates/build-freshness.mjs` |
 | 08 | 宿主构建 | YAML 组合解析、核心零非闭包实验包/目录选择器/`office-to-pdf`、override 台账与 `vendor/UPSTREAM.md` 双向一致、exports 目标无条件存在校验、Headless 禁用 `cabinet-roster` | `checks/gates/composition.mjs` |
 | 09 | 安全隔离 | 双 home 铁律：维护与探针脚本永不继承日用 `~/.dsh` | `checks/gates/safety-isolation.mjs` |
 | 10 | 安全隔离 | 临时文件只落 `runtime/tmp/` 且经 `tools/dev/tmp.mjs` 单一入口登记分配（禁裸 `/tmp/`、`os.tmpdir()` 与绕过 `tmp.mjs` 手拼路径） | `checks/gates/safety-isolation.mjs` |
 | 11 | 安全隔离 | `.gitignore` / 跟踪残留 / 文件体积上限 + 零本机绝对用户路径 | `checks/gates/commit-safety.mjs` · `checks/gates/safety-isolation.mjs` |
 | 12 | 安全隔离 | 发布包自闭性与裸 ESM 导出：`src/` 不越界不提 `vendor/`，`lib/` 零残留 `cabinet-core` 说明符，且 Node 产物对 `@deepseek-ai/*` 的全部具名导入必须在真实运行时导出中存在 | `checks/gates/self-containment.mjs` |
-| 13 | 文档协作 | 现行 `docs/` 与核心入口/方法/技能（`AGENTS.md`、`README.md`、`packages/dsh-smart-assistant/AGENTS.md`、`notes/*/AGENTS.md`、`_backlog/{AGENTS,README,methods}`、`.agents/skills/*/SKILL.md`）的相对链接与 `docs/` 反引号仓内路径全部存在 | `checks/gates/docs-collab.mjs` |
+| 13 | 文档协作 | 现行 `docs/` 与核心入口/方法/技能/拥有者页（`AGENTS.md`、`README.md`、`packages/dsh-smart-assistant/{README,AGENTS}.md`、`notes/{README,AGENTS}.md`、`notes/*/AGENTS.md`、`_backlog/{AGENTS,README,methods}`、`checks/**` / `tests/` / `probes/` / `tools/` 的 `README.md`、`.agents/skills/*/SKILL.md`）的相对链接与 `docs/` 反引号仓内路径全部存在 | `checks/gates/docs-collab.mjs` |
 | 14 | 文档协作 | `docs/` 严禁链接回内部 `_backlog/`；随包分发的 `packages/dsh-smart-assistant/README.md` 严禁指向 `_backlog/`、仓内 `notes/` 或任何跳出包根（`../`）的相对链接 | `checks/gates/docs-collab.mjs` |
 | 15 | 文档协作 | `_backlog/` 活跃 issue（frontmatter `status:`、双向索引、行内/独立 `可关闭：是` 或已结卡滞留活跃区拦截及切片台账未竟项拦截）、活跃 research 双向索引、活跃 bugs（frontmatter / 严重级闭集 / 双向索引 / `Next BUG ID`）一致 | `checks/gates/docs-collab.mjs` |
 | 16 | 文档协作 | Agent Note 树/格式（含 `implemented/` 计划体行内词）/正文引用/按类目活拥有者入链/ADR 找法基线（`.rgignore`、四层宪章与 6 处入口指针）/非 Markdown `notes/` 死指针/冻结归档（`notes.mjs`）+ 技能 frontmatter 与策展技能纯英文校验（`docs-collab.mjs`） | `checks/gates/notes.mjs` + `checks/gates/docs-collab.mjs` |

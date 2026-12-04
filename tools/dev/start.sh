@@ -18,7 +18,7 @@
 # （实测 2026-10-18：三轮 preflight 绿的实例都在 ~90s 内消失，而不经启动器裸起的同样命令活了数分钟）。
 # 机理与补救的两个面：`ASSISTANT_DSH_DETACH=1` 让 CLI 脱离终端（tools/dev/dsh.mjs 规则 6）。
 # 参数：额外的 dsh 旗标原样透传，且**放在 `--port` 之前**——启动器解析到第一个不认识的 token
-# 为止，`--port` 之后的 `--patch` 不会到达 CLI（docs/guides/run-ops.md §二踩坑清单）。
+# 为止，`--port` 之后的 `--patch` 不会到达 CLI（CLI 参数解析边界）。
 #   例：pnpm start -- --patch <path-to-patch.yml>
 #   例：pnpm start --fresh        # 忽略在跑的实例，强制新起一个
 #
@@ -120,7 +120,7 @@ fi
 
 # 服务放自己的进程组里（`set -m`）再杀：`pnpm dsh` 是包装层（pnpm 还会再 prepend 一层
 # `sh -c` INT trap），只杀它会留下真 CLI 孤儿——孤儿继续持有端口与会话语义上的写锁，下一轮
-# resume/report 全被拒（docs/guides/run-ops.md §二踩坑清单）。
+# resume/report 全被拒（docs/guides/run-ops.md §一）。
 # 交接后的实例更远一层：`ASSISTANT_DSH_DETACH=1` 让 CLI 自带一个**新会话**（自己一组，脱离终端），
 # 所以两段 pid 都留着：`service_pid` = 真 CLI（打印给人收）、`server_pid` = 启动链（失败时一并收）。
 server_pid=""

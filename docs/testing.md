@@ -50,7 +50,7 @@
 | `tests/checks/*.test.mjs` | `checks` | 门禁负控 | V2 机械门禁负例（prove-it-red）、测试跑器防空跑与静音背压、冻结 CDP 旅程纯核、[`checks/eval/`](../checks/eval/README.md) 评分/配置/统计/蜕变与校准 Judge 负例单测 | `pnpm test:checks` |
 | `probes/cdp/webui-frozen-journeys.mjs` | `cdp`（Opt-in） | 4 · 5（浏览器面） | 真 `bin` + 真 profile + `--patch` 回放驱动的 5 条冻结 Web 旅程（多事项卡、右栏溯源、AmbientDock、Routine 与归档，前后端双核验） | `pnpm cdp:journeys` |
 | `probes/cdp/webui-ux-walk.mjs`（`--dirty-seed`） | `cdp`（Opt-in） | 4（浏览器脏态面） | 隔离临时 home 预埋逾期/作废承诺、不可信冲突、待拍板专事与边界交付物，走查全一级面并实测 UI↔落盘闭环与 DOM 绊线 | `pnpm walk:dirty` |
-| `tests/live/*.live.e2e.ts` | `live`（Opt-in，缺 Key 自跳） | 4·5（真模型面） | 真 `deepseek-official` provider 跑一条封密档顾问冒烟：真模型回话 + 磁盘会话日志可独立重读 + 计量非零 | `node checks/test/run.mjs --lane live` |
+| `tests/live/*.live.e2e.ts` | `live`（默认随 `pnpm test` 执行，缺 Key 显式自跳） | 4·5（真模型面） | 真 `deepseek-official` provider 跑一条封密档顾问冒烟：真模型回话 + 磁盘会话日志可独立重读 + 计量非零 | `pnpm test` / `node checks/test/run.mjs --lane live` |
 | `checks/release/release-smoke.mjs` | 发版地板 | 4（子进程产物面） | `pnpm pack` → 干净 profile 真安装 → 证明 `cabinet-host` + `cabinet-roster` 经裸包名解析后 ACTIVE | `pnpm release-smoke` |
 | `checks/eval/run.mjs` | `eval`（Opt-in） | — | 25 题 behavioral suite + 1998 蜕变等价触发回归（`--mode replay\|noop\|live`、`--metamorphic`） | `pnpm eval` |
 
@@ -73,7 +73,7 @@
 ## 四、开发运行态分叉说明（`tsx` 回落 vs `built` 模式）
 
 - `tools/dev/dsh.mjs`（[`tools/dev/launch-mode.mjs`](../tools/dev/launch-mode.mjs)）默认优先走已构建的 `vendor/dsh/apps/cli/lib/bin.js`（`built` 模式）；若 `vendor/UPSTREAM.md` 比构建产物新或尚未构建，会静默回落 `tsx` 源码模式（通过 `tsconfig.tsx.json` 映射 `@deepseek-ai/*` 到 `src/`，会掩盖 `const enum` 擦除类构建缺陷）。
-- 强制验证真实 `built` 运行态时，请使用 `ASSISTANT_DSH_FROM_SOURCE=0 pnpm dsh --profile dev --dump-config` 或直接运行 `pnpm test:e2e` / `pnpm release-smoke`。
+- 强制验证真实 `built` 运行态时，请确认未设置 `ASSISTANT_DSH_FROM_SOURCE=1` 且先跑一次 `bash tools/dev/prepare.sh` 使 `vendor/dsh/apps/cli/lib/bin.js` 新于 `vendor/UPSTREAM.md`（随后运行 `pnpm dsh --profile dev --dump-config` 即可确认进入 `built` 模式），或直接运行 `pnpm test:e2e` / `pnpm release-smoke`。
 
 ---
 
@@ -117,7 +117,7 @@
 |---|---|---|
 | per-file 100% 覆盖率门（死代码探测器） | 拒覆盖率 KPI；`pnpm test:coverage` 只出报告不设阈值 | 宪法第 2 条；`packages/cabinet-core/src` 纯核可单独评估 per-file 阈值（未拍板） |
 | e2e 层 `retry 2` | 全层禁 retry | 反假绿；抖动靠 `repeat >= 3` 并列报 `pass@k` / `pass^k`，不靠重试遮蔽 |
-| `describe.skipIf(!key)` 自跳保持 CI 绿 | 跑器 skipped 即 fail；with-key 冒烟若接入须单独车道并打印 SKIP 明细 | 跳过必须可见，不能混进绿名单 |
+| `describe.skipIf(!key)` 自跳保持 CI 绿 | 跑器对非 `live` 车道 `skipped > 0` 即 fail；with-key 冒烟归入单独 `live` 车道（默认随 `pnpm test` 运行，无 Key 时显式打印 `SKIP` 明细，不混进绿名单） | 跳过必须可见，不能混进绿名单 |
 | `dsh-loader-smoke` 子进程冒烟 | 不接入 | 面向 example bin；本仓无 bin，子进程面由 `release-smoke` / `cdp:journeys` 承担 |
 | benchmarks 性能门 | 不做 | 本仓无热路径预算需求 |
 | 8 份 vitest 车道配置 | 单配置 + [`lanes.mjs`](../checks/test/lanes.mjs) 后缀语法（孤儿 / 歧义报错、`spec` 车道禁 `child_process`） | 本仓规模；车道语法比 DSH 更严 |

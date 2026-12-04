@@ -32,7 +32,7 @@ Worked registrations to copy from, not to restate: `vendor/dsh/packages/client/u
 
 1. `pnpm build` — the dev profile links the package and the composition consumes `lib/`.
 2. Restart the web UI with a clean session cwd. A repo cwd leaks this repo's AGENTS.md into the session; the launcher pins the session cwd to the repo root unless overridden:
-   `mkdir -p runtime/tmp && ASSISTANT_SESSION_CWD=$(mktemp -d "$PWD/runtime/tmp/session-cwd-XXXXXX") node <repo>/tools/dev/dsh.mjs --profile dev --port 0 --no-open`.
+   `mkdir -p runtime/tmp/scratch/client-ui && ASSISTANT_SESSION_CWD=$(mktemp -d "$PWD/runtime/tmp/scratch/client-ui/session-cwd-XXXXXX") node <repo>/tools/dev/dsh.mjs --profile dev --port 0 --no-open`.
 3. `node probes/cdp/webui-preflight.mjs '<url with token>'` — green before a human opens it. It checks auth, that every combo parses, that our bundle registers, that the boot graph is satisfiable, and that every `remote.<ns>` we inject exists in the Remote manifest.
 4. Hand over the URL only after that.
 

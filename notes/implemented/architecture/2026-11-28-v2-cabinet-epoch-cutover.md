@@ -53,4 +53,4 @@ V1 围绕三块重资产演化到约 13.6 万行代码、测试与过程文档�
 
 ## Testing
 
-门禁 1–4 守纯核纯度、席位零硬编码、原生侧栏保留与三档物理隔离；门禁 7b 守客户端预算，门禁 8 守组合闭包与覆盖台账，门禁 12 守发包自闭。行为证据在 [`tests/composition/v2-bundle.spec.ts`](../../../tests/composition/v2-bundle.spec.ts) 的 REAL composition、`tests/host/` 的桌面剧本与 `checks/release/` 的干净装包冒烟。
+门禁 1–4 守纯核纯度、席位零硬编码、原生侧栏保留与三档物理隔离；门禁 7b 守客户端预算，门禁 8 守组合闭包与覆盖台账，门禁 12 守发包自闭。行为证据在 [`tests/composition/v2-bundle.spec.ts`](../../../tests/composition/v2-bundle.spec.ts) 的导出形态与自闭守卫（台阶 1）、[`tests/host/cabinet-composition.spec.ts`](../../../tests/host/cabinet-composition.spec.ts) 的进程内 REAL composition（台阶 4）、`tests/host/` 的桌面剧本与 `checks/release/` 的干净装包冒烟。

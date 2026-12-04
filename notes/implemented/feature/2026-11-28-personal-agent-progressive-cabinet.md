@@ -14,13 +14,13 @@ V2 确立了零耦合纯核、三档物理隔离与极薄原生客户端，但�
 
 ## Decision
 
-**两层渐进显露与无菌工作台。** 声明式 `SeatSpec.primary` + `resolvePrimarySeat`：没有 `primary` 的 V2 旧 `cabinet.yaml` 回退首个 `canDispatch` 席，`cloneSeatSafe` 强制剥离 `primary`。Day-0 由 `maybeFocusPrimaryOnDay0` 直接聚焦主理人对话，左栏只置顶 `primary`，其余专席经 `ensureSeatSession` 按需懒创建；顶栏 `conversation.session.header.utilities` 挂 `幕僚室 · N 专席`，1v1 专席显示 `← 返回私人主理人`。干净工作台落 `.cabinet-desk` 边界标记，三档预设声明 `projectRootMarkers: ['.cabinet-desk', '.git']` 且 `skill-filesystem` 设 `includeDefaultRoots: false`。
+**两层渐进显露与无菌工作台。** 声明式 `SeatSpec.primary` + `resolvePrimarySeat`：没有 `primary` 的 V2 旧 `cabinet.yaml` 回退首个 `canDispatch` 席，`cloneSeatSafe` 强制剥离 `primary`。Day-0 由 `maybeFocusPrimaryOnDay0` 直接聚焦主理人对话，左栏只置顶 `primary`，其余专席经 `ensureSeatSession` 按需懒创建；顶栏 `conversation.session.header.utilities` 挂 `幕僚 · N 位待命`（初始文案曾为 `幕僚室 · N 专席`），非主理人主线页经 `conversation.session.header.actions` 显示 `← <主理人>`。干净工作台落 `.cabinet-desk` 边界标记，三档预设声明 `projectRootMarkers: ['.cabinet-desk', '.git']` 且 `skill-filesystem` 设 `includeDefaultRoots: false`。
 
-**非阻塞异步接单、并行/FIFO 与安全回流。** `cabinet_ask` 默认 `wait: false`（毫秒级返单）；跨席真并行，同席走原生 `targetAgent.followup()` 严格 FIFO，仅当目标处于真实人类 1v1 会话或待审批状态时才拒收 `busy_with_user`。`CabinetRosterService`（`roster-bridge.ts`）监听 `'session/event'` 追踪 `dispatchId`，处理 `waiting_approval` 即时提醒与污点同步，1.5s 合并窗后经 `sessionController.resolveAgent` + `primaryAgent.followup()`（`cabinet-dispatch-result`，`form: 'notice'`，绝不用 `inject()`）回流，并以 `maxConsecutiveWakes = 3` 熔断防循环；`dispatches.json` 在进程重启时把未完任务标为 `interrupted`。
+**非阻塞异步接单、并行/FIFO 与安全回流。** `cabinet_ask` 默认 `wait: false`（毫秒级返单）；跨席真并行，同席走原生 `targetAgent.followup()` 严格 FIFO，仅当目标处于真实人类 1v1 会话或待审批状态时才拒收 `busy_with_user`。`CabinetRosterService`（`roster-bridge.ts`）监听 `'session/event'` 追踪 `dispatchId`，处理 `waiting_approval` 即时提醒与污点同步，1.5s 合并窗后经 `sessionController.resolveAgent` + `primaryAgent.followup()`（`派单回传`，历史兼容旧名 `cabinet-dispatch-result`，`form: 'notice'`，绝不用 `inject()`）回流，并以 `maxConsecutiveWakes = 3` 熔断防循环；`dispatches.json` 在进程重启时把未完任务标为 `interrupted`。
 
 **动态 `confidentialRead` Lite-IFC。** 读 `shared/confidential/`、任何显式授权私有目录，或收到 `cabinet-sealed` 席 `cabinet_ask` 结果时置位 `confidentialRead`；未触密且无附件/敏感载荷的纯公网查询直接放行并记 `allowed-clean-query`。一旦触密，外发公网 100% 触发原生 SHA-256 审批卡（规则所有权在 [`docs/contracts/security.md`](../../../docs/contracts/security.md)）。
 
-**来源分轨活记忆与 Prompt Cache 兼容。** `primary` 挂 `remember_preference`：干净轮直写 `USER.md` / `shared/MEMORY.md` 并产出 1-click 撤回回执；污点轮进 `shared/memory-proposals.json` 等轻确认。45s 后台巩固只抽 `source.kind === 'user'` 的人类原话。记忆更新推进 `memoryRev`，经 `agent/pre-step` 附加 `≤ 400 chars` 的 `cabinet-memory-notice` 增量 delta，零改动冻结的系统提示前缀。
+**来源分轨活记忆与 Prompt Cache 兼容。** `primary` 挂 `remember_preference`：干净轮直写 `USER.md` / `shared/MEMORY.md` 并产出 1-click 撤回回执；污点轮进 `shared/memory-proposals.json` 等轻确认。45s 后台巩固只抽 `source.kind === 'user'` 的人类原话。记忆更新推进 `memoryRev`，经 `agent/pre-step` 附加 `≤ 400 chars` 的 `系统通知`（历史旧名 `cabinet-memory-notice`）增量 delta，零改动冻结的系统提示前缀。
 
 **活收件箱。** `DeskInboxWatcher` 用 `node:fs` `watch`（500ms 防抖 + 指纹去重 + 搬家重绑 + 析构必关）监听 `<deskDir>/inbox/`，经 `conversation.input.dock`（无事 0px；从原旧槽迁入，详见 [Grok Bot 风格 UX 与原生 Routines](2026-11-29-grokbot-ux-and-native-routines.md)）按需浮出后台进度、收件箱拆解与记忆确认/撤回。
 
@@ -42,7 +42,7 @@ V2 确立了零耦合纯核、三档物理隔离与极薄原生客户端，但�
 
 ## Negative knowledge
 
-**DSH `session/event` 里的系统快照会以 `user/message` 出现。** `runtime-context`、`skill-catalog`、`time-context` 都紧随 `cabinet-consult` 写成 `user/message`；若用所有 `user/message` 覆盖 `activeTurnSource`，同席 FIFO 会被误判成 `busy_with_user`。只跟踪轮次发起源（`user` / `cabinet-consult` / `cabinet-dispatch-result` / `schedule`）。
+**DSH `session/event` 里的系统快照会以 `user/message` 出现。** `runtime-context`、`skill-catalog`、`time-context` 都紧随 `cabinet-consult` 写成 `user/message`；若用所有 `user/message` 覆盖 `activeTurnSource`，同席 FIFO 会被误判成 `busy_with_user`。只跟踪轮次发起源（`user` / `cabinet-consult` / `派单回传`〔含历史 `cabinet-dispatch-result`〕/ `schedule`）。
 
 **`agent/request` 瀑布顺序与 `installModelSelection` 冲突。** DSH 的 `installModelSelection` 在 `agent/request` 内先 `await next()` 再剥离并覆盖 `reasoningEffort`；主理人的默认 `reasoningEffort: 'low'` 必须以 `{ prepend: true }` 注册在瀑布最外层，才能在尊重 `off` 与显式 `model/selection` 的同时真正落到线缆 `request/header`。
 

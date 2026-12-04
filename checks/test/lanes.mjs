@@ -8,6 +8,7 @@ import path from 'node:path';
  * - `checks`: repository policy tests under `tests/checks/<family>/*.test.mjs`
  * - `spec`: in-process product/contract specs (`*.spec.{ts,mjs}`, no `child_process`)
  * - `e2e`: suites that spawn a child process (`*.e2e.{ts,mjs}`)
+ * - `live`: with-key real-model smoke under `tests/live/*.live.e2e.ts` (self-skips without `DEEPSEEK_API_KEY`)
  */
 export const LANES = [
   {

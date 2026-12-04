@@ -6,7 +6,7 @@
 
 1. `git mv notes/implemented/{class}/<name>.md notes/archived/{class}/<name>.md`——归档路径是 `archived/{class}/`，**永远没有** `archived/implemented/`。
 2. 正文不做任何编辑。只在 `Status: implemented` 的**下一行**插入 `Archived: YYYY-MM-DD`（归档日期，不是首次提出日期）。
-3. 修好活跃叙述里的入链：重定向到现行权威，或仅在有意引用历史快照时才指向归档路径，或删除。**绝不检查或修复归档 note 的出链**。
+3. 修好活跃叙述里的入链：优先重定向到现行权威或删除；`docs/` 与 `_backlog/` 仅在有意引用历史快照时可指向归档路径，但**活跃 `notes/implemented/` 正文受门禁 16 硬禁指向 `notes/archived/{class}/`**，必须改指现行权威或移除。**绝不检查或修复归档 note 的出链**。
 4. 跑 `pnpm verify-notes-archive --write`：它先证明每一道既有封条仍然匹配，再只追加新文件的哈希。随后跑 `pnpm verify`（门禁 16 用只读路径复核）。
 
 ## 门禁拒绝什么
@@ -15,7 +15,7 @@
 
 ## 封存之后
 
-封存之后永不编辑、移动、翻译、重排或删除一个归档文件。归档 note 仍是合法的入链目标，但只是历史快照，不是现行行为的权威——**它的内容即使过时也不修**：取代它的新 note 才是修复。
+封存之后永不编辑、移动、翻译、重排或删除一个归档文件。归档 note 仅在 `docs/` / `_backlog/` 等外层文档有意引用历史快照时可作历史入链目标（活跃 `notes/implemented/` 正文严禁指向 `notes/archived/{class}/`，门禁 16 硬守），且只是历史快照，不是现行行为的权威——**它的内容即使过时也不修**：取代它的新 note 才是修复。
 
 **封条防的是误改，不是蓄意伪造。** 清单与内容住在同一个仓库：只改内容会被 `sealed content hash changed` 抓住，只删文件会被 `sealed artifact is missing` 抓住，但**同时**改写两者（或改内容同时重记哈希）门禁看不出——真正的锚是封存那次提交的 git 历史。因此 `--write` 只能用于追加新归档文件，绝不能用来给已封存内容"重新盖章"。
 

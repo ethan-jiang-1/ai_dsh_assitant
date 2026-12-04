@@ -30,7 +30,7 @@ postmortems 0001–0003; we borrow it rather than re-derive it.
 | **1 Export shape** | `spec` · `tests/composition/*.spec.ts` | `v2-bundle.spec.ts` — `Loader.unwrapExports` round-trip on built `lib/`; gate 2 rejects `export default` on entries | `packages/lsp/tool-lsp/tests/load-path.spec.ts` |
 | **2 Behaviour spec** | `spec` · no `child_process` | `tests/host/real-loop-replay-and-chaos.spec.ts` — replay + `assertConsumed()` + mock-server faults + disk re-reads | `packages/todo/tool-todo/tests/tool-todo.spec.ts` — real `ToolRuntime`/`SystemPrompt`, only the parent Agent is a stand-in and it carries a **real** `Session`; `integration.spec.ts` — through the loop with `mountAgentLoopTestDependencies` |
 | **3 HMR-safety** | `spec` · name it `… (HMR safety)` | `tests/client/slot-runtime-integration.spec.ts` — mount → assert → `dispose` → assert removal | `packages/todo/tool-todo/tests/projection.spec.ts`; DSH has 67 such cases — every registry contribution gets one |
-| **4 REAL composition (in-process)** | `spec` | `tests/host/helpers/real-cabinet-harness.ts` for preset-plane replay (it hand-mounts the base stack — fine for rung 2, not sufficient alone for rung 4) | `apps/cli/tests/web-agent-presets.e2e.ts` → `bootWeb()`: `initProfile` → `loadProfile` → `createRuntimeResolution` → `boot('dsh-test', rootConfig, [...bundlePatches, ...overrides])`; disable `webserver`/`hmr`/telemetry rows, pin storage roots to the temp profile |
+| **4 REAL composition (in-process)** | `spec` | `tests/host/cabinet-composition.spec.ts` (real in-process `boot()` with bundle patches; `tests/host/helpers/real-cabinet-harness.ts` hand-mounts the base stack — fine for rung 2, not sufficient alone for rung 4) | `apps/cli/tests/web-agent-presets.e2e.ts` → `bootWeb()`: `initProfile` → `loadProfile` → `createRuntimeResolution` → `boot('dsh-test', rootConfig, [...bundlePatches, ...overrides])`; disable `webserver`/`hmr`/telemetry rows, pin storage roots to the temp profile |
 | **4 REAL composition (subprocess · browser)** | `e2e` · `cdp` · release floor | `tests/composition/built-esm.e2e.mjs` (bare Node on `lib/`), `probes/cdp/webui-frozen-journeys.mjs` (real bin + profile + `--patch` replay, DOM + disk), `checks/release/release-smoke.mjs` (real install, rows ACTIVE) | `packages/subagent/subagent-codex/tests/loader-composition.e2e.ts` — `PATH: ''` proves optionality |
 | **5 Assembled transcript** | `spec` golden · `tests/fixtures/**` | **单轮**：`tests/host/prompt-and-schema-snapshot.spec.ts` — `normalizedSystemPrompts` / `normalizedToolSchemas` / `normalizeSessionLog` 冻结每面 prompt / schema / initial-context。**多轮**：`tests/host/scenario-transcript.spec.ts` + `tests/host/helpers/scenario-transcript.ts` — 一条旅程的父子 `session[.N].v4.jsonl` 提交到 `tests/fixtures/scenarios/<name>/`，经 `harness.installScenarioReplay(dir)` 走 `dsh-llm-replay` 的 `file` 路径（不是 override），收割后 `normalizeSessionSnapshot` + `redactSessionSnapshotIds` + `tokenizeDomainIds` 与提交文件逐字节比对（归一化不动点）。新建场景：先用临时 `it` 从手写 chunk bootstrap 出 JSONL，再删掉临时 `it`；`DSH_SNAPSHOT=refresh` 连跑两次零 diff 才成立 | `packages/test-support/session-snapshot/README.md` (sidecar pins, `workspace.expected/`, replay/refresh/record)；`snapshots/session/headless.snapshot.ts` → `writeSessionFixtures` 是写回管线的权威样板（复数形 `normalizeSessionSnapshots` 剥 `version`、不可回放，勿用于写回） |
 | **Guard / gate negative control** | `checks` · `*.test.mjs` | `tests/checks/v2-gates.test.mjs` — introduce the regression in a fixture, watch red, keep the fixture | `scripts/run-gates.spec.ts` |
@@ -52,7 +52,7 @@ the chunks) and a `CooperativeAdapter` (hang until `signal`, reject with `signal
 - Call through the registered entry (`ctx.tools.execute`, `agent.followup`, `ctx.commands.execute`),
   never the plugin's internal function.
 - Assert on the session log and on disk; re-read untouched files and require byte identity (`Mb == 0`).
-- Shared fixtures live in `tests/helpers/**` (outside the include globs) — never in a `*.spec.ts`,
+- Shared fixtures live in `tests/{core,host}/helpers/**` (outside the include globs) — never in a `*.spec.ts`,
   which would re-register its `describe` on import.
 
 ## Rung 3 pattern
@@ -67,8 +67,8 @@ mount plugin → assert contribution present (ctx.tools.schemas(), commands.find
 
 In-process `boot()` with the real bundle patches; disable `webserver` / `hmr` / telemetry rows, pin
 `storage-json` / `session-persistence-jsonl` roots to the temp profile; assert fiber `ACTIVE`, registry
-state, durable output. The 14 non-preset rows of `cordis.patch.yml` (disables, `locale` / `ui-chat`
-config) need runtime evidence here — gate 8 only scans them statically. Hand-built `ctx.plugin()` is
+state, durable output. The 16 vendor override rows of `cordis.patch.yml` (disables, `locale` / `ui-chat` /
+`session-query-sqlite` / `agent-preset-registry` config) need runtime evidence here — gate 8 only scans them statically. Hand-built `ctx.plugin()` is
 fine for rung 2 and never the only rung-4 evidence.
 
 ## Rung 5 pattern

@@ -24,7 +24,7 @@ pnpm start      # 自动 prepare → setup → build → 启动隔离 dev Web �
 ```sh
 pnpm typecheck  # 纯 --noEmit（cabinet-core + dsh-smart-assistant + tests + scripts）
 pnpm build      # 双端 tsdown 构建（Node ESM+DTS 内联 cabinet-core + Browser IIFE）
-pnpm test       # build + 全量测试（checks + spec + e2e）
+pnpm test       # build + 全量测试（checks + spec + e2e + live，live 缺 Key 显式自跳）
 pnpm verify     # V2 精兵机械门禁（清单见 docs/policy.md）
 pnpm check      # typecheck + test + verify 收尾地板
 ```

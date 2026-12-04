@@ -48,5 +48,5 @@ Agent Note **实际上就是代理写的 RFC**：持久的提案与决定记录�
 ## 边界
 
 - 留存判据、路径编码、类目、格式与归档规则 = [`README.md`](README.md)；四层生命周期宪章 = [`proposed/AGENTS.md`](proposed/AGENTS.md) · [`implemented/AGENTS.md`](implemented/AGENTS.md) · [`rejected/AGENTS.md`](rejected/AGENTS.md) · [`archived/AGENTS.md`](archived/AGENTS.md)。
-- 不设索引/跟踪/进度/验收台账；不写 postmortem；不把计划写成事实。
+- 不设索引/跟踪/进度/验收台账；不写流水账式事故 postmortem（若复盘提炼出持久权衡或防复犯规则，按 RFC 骨架写进 `implemented/bug-fix/` 或 `rejected/`）；不把计划写成事实。
 - 证据台账属于 `_backlog` 的收口卡，不属于 note：note 记 **why**，卡记 **what ran**。

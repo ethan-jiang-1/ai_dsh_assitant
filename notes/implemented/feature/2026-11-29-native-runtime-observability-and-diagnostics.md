@@ -11,7 +11,7 @@ Status: implemented
 
 ## Decision
 
-**进程状态层。** `cabinet-host` 内注册唯一常驻 Cordis logger exporter（`levels: { default: 2 }`），随 fiber 自动 dispose；维护 200 条内存环形缓冲与 `<DSH_HOME>/logs/cabinet-host.log`（256 KiB 有界轮转到 `.1`）。写前统一走 `redactLogText` 脱敏 `token=` / `Bearer` / `sk-` / 凭据键，并用 `safeFormatArg` 处理循环引用、`Error` 与 `BigInt`。全仓的 `ctx.logger.warn` 统一经 `cabinetLogger(ctx, subsys)`，`subsys` 取 `cabinet:host|ifc|brain|roster|dispatch|inbox|routes`。
+**进程状态层。** `cabinet-host` 内注册唯一常驻 Cordis logger exporter（`levels: { default: 2 }`），随 fiber 自动 dispose；维护 200 条内存环形缓冲与 `<DSH_HOME>/logs/cabinet-host.log`（256 KiB 有界轮转到 `.1`）。写前统一走 `redactLogText` 脱敏 `token=` / `Bearer` / `sk-` / 凭据键，并用 `safeFormatArg` 处理循环引用、`Error` 与 `BigInt`。全仓的 `ctx.logger.warn` 统一经 `cabinetLogger(ctx, subsys)`，`subsys` 取 `cabinet:brain|routes|ifc|roster|dispatch|inbox|verify`。
 
 **会话决策层。** `recordCabinetTrace(session, type, data, options)` 调用上游 `appendPluginRecord`（`ignorable: true`，不进 `session.deriveMessages()`，不扰动 KV Cache），并通过 `declare module` 扩充 6 类原生记录：`plugin:cabinet/ifc-gate`（含 `write-budget-ask`）、`plugin:cabinet/dispatch`、`plugin:cabinet/memory`、`plugin:cabinet/effort-override`、`plugin:cabinet/verify`、`plugin:cabinet/lifecycle`。凡在 `session/event` 同步回调栈内调用，显式 `{ defer: true }` 并以 `queueMicrotask` 写退化兜底。
 
@@ -19,7 +19,7 @@ Status: implemented
 
 **Dev 观测直通车。** 新增 dev-only overlay [`tools/dev/overlays/debug.overlay.yml`](../../../tools/dev/overlays/debug.overlay.yml)，启用原生 `ui-trajectory`、`dsh-experimental-inspector`（`captureFetch: true`）与 `dsh-experimental-session-inspector`；核心 `cordis.patch.yml` 保持零实验包（门禁 8 机械守卫）。排障分三档写在 [`docs/guides/run-ops.md`](../../../docs/guides/run-ops.md)：5 秒 `/cabinet-diagnostics` → dev overlay 实时深潜 → 10 秒 `pnpm diagnose --cabinet` 离线复盘。
 
-**离线多席还原探针。** [`probes/diagnose/`](../../../probes/diagnose/README.md) 从会话日志重建跨席联邦拓扑：主理人根会话 + 被委派隔离专席（经 `plugin:cabinet/dispatch` / `dispatches.json` / `cabinet-consult`）+ 子代理树（`parentSession`），对齐 `dsh-session-stats` 指标口径，并按 `session/end-seed { inherited: true }` 跳过 fork 继承前缀防重复计费。事后只读检测 5 类 V3 反模式：`b8-header-drift`、`context-leak`、`l0-overwrite-or-effort-miss`、`memory-raw-fs-attempt`、`dispatch-anomaly`，并按时间窗关联宿主日志与 `audit/ifc-audit.jsonl`。
+**离线多席还原探针。** [`probes/diagnose/`](../../../probes/diagnose/README.md) 从会话日志重建跨席联邦拓扑：主理人根会话 + 被委派隔离专席（经 `plugin:cabinet/dispatch` / `dispatches.json` / `cabinet-consult`）+ 子代理树（`parentSession`），对齐 `dsh-session-stats` 指标口径，并按 `session/end-seed { inherited: true }` 跳过 fork 继承前缀防重复计费。事后只读检测 5 类 V3 反模式：`b8-header-drift`、`context-leak`、`l0-overwrite-or-effort-miss`、`memory-raw-fs-attempt`、`dispatch-anomaly`，并按时间窗关联宿主日志与 `audit/ifc-approvals.jsonl`。
 
 ## Alternatives considered
 

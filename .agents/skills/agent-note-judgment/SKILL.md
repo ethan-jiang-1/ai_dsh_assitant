@@ -46,7 +46,7 @@ Class by **what changed**, not by how it was implemented:
 | `process` | The change is tooling, policy, docs system, vendoring, build or release — not runtime behavior. |
 | `testing` | Test infrastructure, goldens, replay, evaluation. |
 
-Tie-break order: did observable behavior change? If no, choose between `process` and `simplification`. If yes, is it a fix (`bug-fix`) or a capability (`feature`)? For a capability, ask whether the decision is about structure (`architecture`) or about the capability itself (`feature`).
+Tie-break order: did observable behavior change? If **no**, choose between `architecture` (organization or runtime vocabulary of shipped source) and `process` (tooling, policy, docs, build, release). If **yes**, removing behavior/surface area with no new capability is `simplification`, fixing a defect/gap is `bug-fix`, and adding a user- or model-facing capability is `feature` (test infrastructure, goldens, replay, and evals belong to `testing`).
 
 ## 3. Check supersession & rejected resurrection when adding
 
@@ -83,7 +83,7 @@ Do not archive toward a quota. Inspect every note in scope, classify analogous g
 1. `git mv notes/implemented/{class}/<name>.md notes/archived/{class}/<name>.md` — never `archived/implemented/`.
 2. No body edits. Insert only `Archived: YYYY-MM-DD` immediately below `Status: implemented`.
 3. Run `pnpm verify-notes-archive --write`: it first proves every existing seal still matches, then appends the new hash. Run `pnpm verify-notes-archive` afterwards; gate 16 runs the same read-only check.
-4. Repair inbound links from active prose: redirect to the current authority, retarget to the archived path only when the historical snapshot is intentionally cited, or delete. Never verify or repair links *out of* an archived note.
+4. Repair inbound links from active prose: redirect to the current authority, or delete. Note Gate 16's boundary: `docs/` and `_backlog/` may retarget to `notes/archived/{class}/` only when intentionally citing a historical snapshot, whereas active `notes/implemented/` notes are forbidden from pointing into `notes/archived/{class}/` and must redirect to a live authority or remove the link. Never verify or repair links *out of* an archived note.
 5. After sealing, never edit, move, translate, reformat, or delete it. Archived notes are frozen history, not authority.
 
 ## 6. Run it: one note, or the whole active corpus

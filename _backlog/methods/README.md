@@ -55,5 +55,6 @@ backlog 负责把问题想清楚，再把结论路由到正确的下游：work �
 | [选择证据](validation-evidence.md) | 无外部技能依赖；按本仓 [证据地图](../../docs/testing.md) |
 | [判断验收结果](validation-judgment.md) | 需要相应步骤时读 `skills/engineering/code-review/SKILL.md`、`skills/engineering/diagnosing-bugs/SKILL.md`、`skills/engineering/retro/SKILL.md` |
 | [路由结论](issue-to-note.md) | 无外部技能依赖；work 走 [收口卡](../issues/README.md#收口卡)，memory 走 [notes 入口](../../notes/README.md) |
+| [标准一致性审计](standard-conformance-audit.md) | 无外部技能依赖；对照表与处置清单落进发起审计的工作卡 |
 
 来源更新时，重新核对实际使用的技能本体和分支资源，再调整本仓方法。技能的 tracker、模板和发布默认行为不替代本仓卡片位置或用户授权。
