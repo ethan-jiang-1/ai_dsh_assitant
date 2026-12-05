@@ -941,8 +941,9 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
       let mRp!: ReturnType<typeof mount>
       await act(async () => { mRp = mount(React.createElement(RP)); await Promise.resolve() })
       expect(mRp.el.textContent).toContain('Fri 17:00')
-      expect(mRp.el.textContent).toContain('disabled (primary runs)')
+      expect(mRp.el.textContent).toContain('disabled · paused')
       expect(mRp.el.textContent).not.toContain('每周五')
+      expect((mRp.el.querySelector('[data-testid="dsha-routine-run-wk"]') as HTMLButtonElement).disabled).toBe(true)
       mRp.unmount()
     } finally { unbindEn() }
 

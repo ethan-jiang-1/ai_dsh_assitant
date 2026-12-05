@@ -231,5 +231,27 @@ describe('salvaged client primitives', () => {
     expect(mdExtJson).toContain('budget.xlsx#page=2')
     expect(mdExtJson).toContain('摘要')
     expect(mdExtJson).toContain('dsha-md-code')
+
+    // BUG-412 + BUG-413: spaces/%20/parens citations, deduplicated L<n>: prefix
+    const spacedMd = [
+      '## 事实与依据',
+      '- 预算来源 `inbox/Q3 Budget (终版).csv:L2`',
+      '- 链接形式 [查看预算](inbox/Q3%20Budget%20(v2).csv:L5)',
+    ].join('\n')
+    const spacedParsed = parseDeliverableSections(spacedMd)
+    expect(spacedParsed.facts.map(f => f.citation)).toEqual(['inbox/Q3 Budget (终版).csv:L2', 'inbox/Q3%20Budget%20(v2).csv:L5'])
+    const mdSpaced = JSON.stringify(MarkdownSafe({
+      content: '查看 [预算表](inbox/Q3%20Budget%20(v2).csv:L5) 与 `inbox/合同(终版).csv:L1`',
+      onOpenCitation: target => opened.push(target),
+    }))
+    expect(mdSpaced).toContain('dsha-md-cite')
+    expect(mdSpaced).not.toContain('"查看预算表"')
+
+    const officeLines = buildSourceLines({
+      ok: true, path: 'inbox/budget.xlsx',
+      content: 'L1: [Sheet1]\nL2: Revenue\nL3: 100', truncated: false, highlightLines: [2, 2],
+    })
+    expect(officeLines.map(l => l.text)).toEqual(['[Sheet1]', 'Revenue', '100'])
+    expect(officeLines[1]?.highlight).toBe(true)
   })
 })

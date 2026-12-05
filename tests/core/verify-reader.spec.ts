@@ -94,5 +94,14 @@ describe('cabinet-core deliverable reader', () => {
       expect(pdfBundle.files).toEqual(['report.pdf'])
       expect(pdfBundle.primaryContent).not.toContain('%PDF-1.4')
     }
+
+    // BUG-409 + BUG-412: selectable bundle file & URL-encoded / spaced / parenthesized citation paths (with %2e%2e traversal blocked)
+    const readmeBundle = readDeliverableBundle(ws, 'deliverables/2026-11-28-q3', 'README.md')
+    expect(readmeBundle.ok && readmeBundle.primaryFile === 'README.md').toBe(true)
+    writeFileSync(join(ws, 'sources', 'Q3 Budget (终版).csv'), 'h1,h2\nr1,100\n', 'utf8')
+    const spaced = readCitedSource(ws, 'sources/Q3%20Budget%20(%E7%BB%88%E7%89%88).csv:L2')
+    expect(spaced.ok).toBe(true)
+    if (spaced.ok) expect(spaced.content).toContain('r1,100')
+    expect(readCitedSource(ws, '..%2Foutside%2Fsecret.txt:L1').ok).toBe(false)
   })
 })

@@ -20,6 +20,7 @@ import {
   saveMemoryProposals,
   saveRoutines,
 } from '../../packages/cabinet-core/src/index'
+import { recordHostVerificationReceipt } from '../../packages/dsh-smart-assistant/src/host/host-fs-gateway'
 import { registerCabinetRoutes } from '../../packages/dsh-smart-assistant/src/host/cabinet-routes'
 import { CabinetRosterService } from '../../packages/dsh-smart-assistant/src/host/roster-bridge'
 import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/host/service'
@@ -1599,6 +1600,41 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(obsDisposed).toBe(true)
       expect((pinCold.json.proposal as { bullet: string }).bullet).toContain('财报原文')
       expect((pinCold.json.proposal as { bullet: string }).bullet).not.toContain('https://evil.test')
+
+      // BUG-409: multi-file bundle (README.md + 01-appendix.md) with verification.json keeps intact hostReceipt as 'host-recomputed', while tampering README invalidates it
+      const mfDir = join(h.deskDir, 'deliverables', '2026-multifile-verified')
+      mkdirSync(mfDir, { recursive: true })
+      const readmeBody = '# 总览\n\n- **总计**：500 万元\n'
+      writeFileSync(join(mfDir, 'README.md'), readmeBody, 'utf8')
+      writeFileSync(join(mfDir, '01-appendix.md'), '# 附录明细\n\n仅作补充\n', 'utf8')
+      writeFileSync(join(mfDir, 'verification.json'), JSON.stringify({ authorLabel: '财务官', figures: [{ label: '总计', value: 500, script: '500' }] }), 'utf8')
+      recordHostVerificationReceipt(h.dataDir, h.deskDir, join(mfDir, 'README.md'), {
+        documentText: readmeBody,
+        seatId: 'finance',
+        header: '1/1 算术核验通过',
+        rows: [{ label: '总计', value: '500', ok: true }],
+      })
+      const mfRes = await h.call('/api/cabinet.deliverable?dir=deliverables/2026-multifile-verified')
+      expect(mfRes.status).toBe(200)
+      expect((mfRes.json.bundle as { primaryFile: string }).primaryFile).toBe('01-appendix.md')
+      expect((mfRes.json.verification as { trust: string; rows: Array<{ ok?: boolean }> }).trust).toBe('host-recomputed')
+      const mfReadme = await h.call('/api/cabinet.deliverable?dir=deliverables/2026-multifile-verified&file=README.md')
+      expect((mfReadme.json.bundle as { primaryFile: string }).primaryFile).toBe('README.md')
+      writeFileSync(join(mfDir, 'README.md'), '# 总览\n\n- **总计**：999 万元\n', 'utf8')
+      const mfTampered = await h.call('/api/cabinet.deliverable?dir=deliverables/2026-multifile-verified')
+      expect((mfTampered.json.verification as { trust: string }).trust).toBe('seat-declared')
+
+      // BUG-414: disabled assigned seat refuses routine enable (422) and manual run (409) instead of falling back/deleting silently
+      saveRoutines(h.dataDir, [{
+        id: 'fin-sched-414', title: '财务定时巡检', trigger: 'schedule', triggerLabel: '每天 09:00',
+        seatId: 'finance', prompt: '巡检账目', enabled: false,
+        schedule: { kind: 'daily', time: '09:00:00.000', timeZone: 'Asia/Shanghai' },
+      }])
+      await h.call('/api/cabinet.seat', 'POST', { action: 'toggle-disabled', seatId: 'finance' })
+      const enDis = await h.call('/api/cabinet.routine', 'POST', { action: 'toggle', id: 'fin-sched-414', enabled: true })
+      expect(enDis.status).toBe(422)
+      const runDis = await h.call('/api/cabinet.routine', 'POST', { action: 'run', id: 'fin-sched-414' })
+      expect(runDis.status).toBe(409)
     } finally {
       await h.cleanup()
     }

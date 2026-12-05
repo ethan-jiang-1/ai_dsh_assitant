@@ -47,8 +47,8 @@ opened: 2026-12-05
 | Slice 1 · Wave 1 P0 阻断与核心导航 / 席位自愈 | `BUG-395/396/397/415/417` | `pnpm typecheck && pnpm build && pnpm test:spec -- action-board-and-native-ux cabinet-ui-slots companion-and-provenance cabinet-routes cabinet-host-and-roster` (5 files, 84/84 passed) | 已完成 |
 | Slice 2 · Wave 2 Store 并发、根级轮询与事项/轮次生命期 | `BUG-398/399/400/418/419/420/424` | `pnpm typecheck && pnpm build && pnpm test:spec -- action-board-and-native-ux slot-runtime-integration real-loop-replay-and-chaos cabinet-host-and-roster cabinet-routes` (5 files, 53/53 passed) | 已完成 |
 | Slice 3 · Wave 3 记忆完整性、`记住这条` 与跨会话隔离 | `BUG-401/416/421/422/423` | `pnpm typecheck && pnpm build && pnpm test:spec -- companion-and-provenance cabinet-routes cabinet-host-and-roster bug-109-114-contracts bug-158-proposals` (5 files, 65/65 passed) | 已完成 |
-| Slice 4 · Wave 4 溯源阅读器、复核凭证与常规流程 | `BUG-409/410/411/412/413/414` | 进行中 | 进行中 |
-| Slice 5 · Wave 5 CSS/布局/Chrome、目录选择器与英文双语 | `BUG-402/403/404/405/406/407/408` | 待运行 | 待推进 |
+| Slice 4 · Wave 4 溯源阅读器、复核凭证与常规流程 | `BUG-409/410/411/412/413/414` | `pnpm typecheck && pnpm build && pnpm test:spec -- verify-reader reader-and-markdown action-board-and-native-ux companion-and-provenance cabinet-routes cabinet-host-and-roster cabinet-ui-slots` (7 files, 94/94 passed) | 已完成 |
+| Slice 5 · Wave 5 CSS/布局/Chrome、目录选择器与英文双语 | `BUG-402/403/404/405/406/407/408` | 进行中 | 进行中 |
 | Slice 6 · 全量验证、CDP 实机复测、卡片归档与 Note 体检 | 全量验收与归档 | 待运行 | 待推进 |
 
 ## 关闭条件

@@ -48,18 +48,19 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
             : ce('div', { className: 'dsha-cab-grid' }, ...routines.map(r => {
               const rawSeat = r.seatId !== undefined ? state.manifest.seats.find(s => s.id === r.seatId) : undefined
               const seatDisabled = rawSeat?.disabled === true
-              const seat = seatDisabled ? primary : (rawSeat ?? primary)
+              const seat = seatDisabled ? undefined : (rawSeat ?? primary)
               const trigIcon = r.trigger === 'schedule' ? NIcon('Clock', 13) : r.trigger === 'desk-inbox' ? NIcon('DeliverDoc', 13) : NIcon('Think', 13)
               const trigText = fmtRoutineTrigger(r, lang), reasonText = fmtRoutineReason(r, state, lang)
+              const disabledHint = seatDisabled && rawSeat ? tr(`请先在「我的幕僚」启用 ${rawSeat.displayName}`, `Enable ${rawSeat.displayName} in My Team first`, lang) : undefined
               return ce('div', { key: r.id, className: 'dsha-cab-card', 'data-testid': `dsha-routine-card-${r.id}` },
                 ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
                   ce('strong', { style: { fontWeight: 500, fontSize: '14px' } }, r.title),
-                  NSwitch({ checked: r.enabled, disabled: busyId !== undefined, label: r.enabled ? tr(`暂停 ${r.title}`, `Pause ${r.title}`, lang) : tr(`开启 ${r.title}`, `Enable ${r.title}`, lang), 'data-testid': `dsha-routine-toggle-${r.id}`, onChange: next => onToggle(r.id, next) })),
+                  NSwitch({ checked: r.enabled && !seatDisabled, disabled: busyId !== undefined || (seatDisabled && !r.enabled), label: r.enabled ? tr(`暂停 ${r.title}`, `Pause ${r.title}`, lang) : tr(`开启 ${r.title}`, `Enable ${r.title}`, lang), 'data-testid': `dsha-routine-toggle-${r.id}`, onChange: next => onToggle(r.id, next) })),
                 r.description ? ce('div', { className: 'dsha-view-muted' }, r.description) : null,
                 ce('div', { className: 'dsha-cab-row' },
                   NTag({ tone: 'neutral', children: ce('span', { className: 'dsha-cab-row', style: { gap: '4px' } }, trigIcon, trigText) }),
                   rawSeat && seatDisabled
-                    ? NTag({ tone: 'warning', children: tr(`${rawSeat.displayName} 已停用（主理人代管）`, `${rawSeat.displayName} disabled (primary runs)`, lang) })
+                    ? NTag({ tone: 'warning', children: tr(`${rawSeat.displayName} 已停用 · 已暂停`, `${rawSeat.displayName} disabled · paused`, lang) })
                     : seat ? NTag({ tone: 'outline', children: `${seat.displayName} · ${tierBadge(seat.preset, lang)}` }) : null,
                   NTag({ tone: 'quiet', children: `/routine ${r.id}` })),
                 // BUG-114: the trigger reason and the provenance are first-class card content.
@@ -72,7 +73,7 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
                   : null,
                 ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between', marginTop: 'auto', paddingTop: '4px' } },
                   ce('span', { className: 'dsha-view-muted', style: { fontSize: '12px' } }, r.lastRunAt ? `${tr('上次：', 'Last: ', lang)}${r.lastRunAt.slice(0, 16).replace('T', ' ')}${reasonText ? ` · ${reasonText}` : ''}` : tr('尚未试跑', 'Never run yet', lang)),
-                  NButton({ variant: 'primary', size: 'sm', disabled: busyId !== undefined, 'data-testid': `dsha-routine-run-${r.id}`, onClick: () => onRun(r.id), children: busyId === r.id ? tr('触发中…', 'Running…', lang) : tr('立即试跑', 'Run now', lang) })))
+                  NButton({ variant: 'primary', size: 'sm', disabled: busyId !== undefined || seatDisabled, ...(disabledHint !== undefined ? { title: disabledHint } : {}), 'data-testid': `dsha-routine-run-${r.id}`, onClick: () => onRun(r.id), children: busyId === r.id ? tr('触发中…', 'Running…', lang) : tr('立即试跑', 'Run now', lang) })))
             })))))
   }
 }

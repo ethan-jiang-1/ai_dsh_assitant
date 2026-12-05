@@ -320,8 +320,13 @@ export class RoutineCoordinator {
       throw new CabinetDomainError('INVALID', 422, err instanceof Error ? err.message : String(err))
     }
     const latest = this.getRoutines().find(r => r.id === id)
-    const assignedDisabled = latest?.seatId !== undefined && host.getSeatById(latest.seatId)?.disabled === true
-    if (enabled && (errors.has(id) || (latest?.trigger === 'schedule' && !assignedDisabled && latest.scheduleId === undefined))) {
+    const assignedSeat = latest?.seatId !== undefined ? host.getSeatById(latest.seatId) : undefined
+    // BUG-414: refuse enabling a scheduled routine whose assigned seat is disabled instead of deleting native schedules silently while claiming success.
+    if (enabled && latest?.trigger === 'schedule' && assignedSeat?.disabled === true) {
+      this.commitRoutineFields(id, { enabled: prev.enabled })
+      throw new CabinetDomainError('INVALID', 422, `无法开启「${prev.title}」：负责专席（${assignedSeat.displayName}）已停用，请先在「我的幕僚」启用该专席。`)
+    }
+    if (enabled && (errors.has(id) || (latest?.trigger === 'schedule' && latest.scheduleId === undefined))) {
       const reason = errors.get(id) ?? 'Failed to register routine in native ScheduleService.'
       this.commitRoutineFields(id, { enabled: false })
       const rolled = this.getRoutines().map((r) => {
@@ -364,8 +369,11 @@ export class RoutineCoordinator {
 
     const manifest = host.getManifest()
     const primary = resolvePrimarySeat(manifest)
-    const explicitSeat = routine.seatId !== undefined ? manifest.seats.find(s => s.id === routine.seatId && s.disabled !== true) : undefined
-    const targetSeat = explicitSeat ?? primary
+    const assignedSeat = routine.seatId !== undefined ? manifest.seats.find(s => s.id === routine.seatId) : undefined
+    if (assignedSeat?.disabled === true) {
+      throw new CabinetDomainError('INVALID', 409, `无法运行「${routine.title}」：负责专席（${assignedSeat.displayName}）已停用，请先在「我的幕僚」启用该专席。`)
+    }
+    const targetSeat = assignedSeat ?? primary
     if (targetSeat === undefined) throw new Error('No enabled seat available to run routine.')
     const now = nowIso()
     const triggerKind: RoutineTriggerKind = trigger?.kind ?? 'manual'

@@ -148,7 +148,7 @@ function listDeliverableBundles(
       const full = join(root, entry.name)
       const st = statSync(full)
       const heading = /^#\s+(.+)$/mu.exec(bundle.primaryContent)?.[1]?.trim()
-      const verify = parseDeliverableVerification(dataDir, deskDir, dirRel, bundle.files, bundle.primaryContent || bundle.readmeContent || '')
+      const verify = parseDeliverableVerification(dataDir, deskDir, dirRel, bundle.files, bundle.primaryContent || bundle.readmeContent || '', bundle.readmeContent)
       const matchedById = verify?.authorSeatId ? seats.find(s => s.id === verify.authorSeatId) : undefined
       const matchedByLabel = verify?.authorLabel ? seats.find(s => s.displayName === verify.authorLabel) : undefined
       const authorSeatId = matchedById?.id ?? matchedByLabel?.id ?? verify?.authorSeatId
@@ -910,6 +910,7 @@ function parseDeliverableVerification(
   dir: string,
   files: readonly string[],
   documentText: string,
+  readmeContent?: string,
 ): {
   readonly header?: string
   readonly rows: readonly DeliverableVerifyRow[]
@@ -920,18 +921,38 @@ function parseDeliverableVerification(
   readonly trustReason?: string
 } | undefined {
   const verifyFile = files.find(f => /^verif(?:y|ication)\.json$/iu.test(f))
-  const hostReceipt = readMatchingHostVerificationReceipt(dataDir, dir, documentText)
-  if (verifyFile === undefined) {
-    if (hostReceipt !== undefined) {
-      return {
-        header: hostReceipt.header,
-        rows: hostReceipt.rows,
-        authorSeatId: hostReceipt.seatId,
-        trust: 'host-recomputed',
+  const candidates = readmeContent !== undefined && readmeContent !== documentText ? [documentText, readmeContent] : [documentText]
+  const hostReceipt = readMatchingHostVerificationReceipt(dataDir, dir, candidates, (fileName) => {
+    const f = readDeliverableFile(deskDir, dir, fileName)
+    return f.ok ? f.content : undefined
+  })
+  // BUG-409: an intact cryptographic host receipt outranks self-declared verification.json metadata.
+  if (hostReceipt !== undefined) {
+    let authorSeatId: string | undefined
+    let authorLabel: string | undefined
+    if (verifyFile !== undefined) {
+      const metaRaw = readDeliverableFile(deskDir, dir, verifyFile)
+      if (metaRaw.ok) {
+        try {
+          const parsedMeta = JSON.parse(metaRaw.content) as Record<string, unknown> | null
+          if (parsedMeta && typeof parsedMeta === 'object' && !Array.isArray(parsedMeta)) {
+            if (typeof parsedMeta.authorSeatId === 'string' && parsedMeta.authorSeatId.trim() !== '') authorSeatId = parsedMeta.authorSeatId.trim()
+            else if (typeof parsedMeta.seatId === 'string' && parsedMeta.seatId.trim() !== '') authorSeatId = parsedMeta.seatId.trim()
+            if (typeof parsedMeta.authorLabel === 'string' && parsedMeta.authorLabel.trim() !== '') authorLabel = parsedMeta.authorLabel.trim()
+            else if (typeof parsedMeta.author === 'string' && parsedMeta.author.trim() !== '') authorLabel = parsedMeta.author.trim()
+          }
+        } catch { /* metadata optional when host receipt is intact */ }
       }
     }
-    return undefined
+    return {
+      header: hostReceipt.header,
+      rows: hostReceipt.rows,
+      authorSeatId: authorSeatId ?? hostReceipt.seatId,
+      ...(authorLabel === undefined ? {} : { authorLabel }),
+      trust: 'host-recomputed',
+    }
   }
+  if (verifyFile === undefined) return undefined
   const bundleDir = resolveCanonicalSync(join(deskDir, dir), '/')
   if (!isSafeRegularFileInDir(bundleDir, verifyFile)) {
     return {
@@ -1086,12 +1107,14 @@ function parseDeliverableVerification(
 }
 
 function handleDeliverable(host: CabinetHostService, request: Request): Response {
-  const dir = new URL(request.url).searchParams.get('dir') ?? ''
-  const bundle = readDeliverableBundle(host.deskDir, dir)
+  const sp = new URL(request.url).searchParams
+  const dir = sp.get('dir') ?? ''
+  const reqFile = sp.get('file')?.trim() || undefined
+  const bundle = readDeliverableBundle(host.deskDir, dir, reqFile)
   if (!bundle.ok) return jsonRes(bundle, 404)
   const scriptFile = bundle.files.find(f => /\.(?:mjs|js|ts|py|sh)$/iu.test(f))
   const scriptView = scriptFile === undefined ? undefined : readDeliverableFile(host.deskDir, dir, scriptFile)
-  const verification = parseDeliverableVerification(host.dataDir, host.deskDir, dir, bundle.files, bundle.primaryContent || bundle.readmeContent || '')
+  const verification = parseDeliverableVerification(host.dataDir, host.deskDir, dir, bundle.files, bundle.primaryContent || bundle.readmeContent || '', bundle.readmeContent)
   return jsonRes({
     ok: true,
     bundle,

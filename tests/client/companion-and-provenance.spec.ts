@@ -26,7 +26,7 @@ import { createMatterTurnTail } from '../../packages/dsh-smart-assistant/src/cli
 import { registerActionBoard } from '../../packages/dsh-smart-assistant/src/client/action-board'
 import { registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/brand-and-home'
 import { applyTurnIntentWithSync, registerComposerControls, syncDepthToNative } from '../../packages/dsh-smart-assistant/src/client/composer-controls'
-import { createReaderTabBody } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
+import { createReaderTabBody, encodeReaderResource, openDeliverableInReader } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
 import { registerToastOverlay } from '../../packages/dsh-smart-assistant/src/client/chrome/primitives'
 import { createRoutinesPanel } from '../../packages/dsh-smart-assistant/src/client/routines-panel'
 import { cleanPreview, createMemoryView, createProgressView } from '../../packages/dsh-smart-assistant/src/client/session-views'
@@ -1372,6 +1372,58 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     await act(async () => { refreshBtn.click(); await Promise.resolve(); await Promise.resolve() })
     expect(lb.el.textContent).toContain('新承诺条目')
     lb.unmount()
+
+    // BUG-410 + BUG-411 + BUG-413: resource persistence across F5 reload, rAF retry when surface not yet adopted, and auto-scroll on highlight
+    const openedResources: Array<{ addr: string; opts?: unknown }> = []
+    let failSurfaceOnce = true
+    openDeliverableInReader({
+      root: { id: 'r411' }, effect: fn => fn(),
+      uiWorkspace: { openSession: () => {} },
+      sidebarRight: {
+        mounted: { getSnapshot: () => RESEARCH.currentSessionId },
+        openTab: () => {},
+        openResource: (addr, opts) => {
+          if (failSurfaceOnce) { failSurfaceOnce = false; throw new Error('sidebarRight: no session surface is mounted') }
+          openedResources.push({ addr, opts })
+        },
+      },
+    }, RESEARCH.currentSessionId, { dir: 'deliverables/q3', title: 'Q3报告', authorLabel: '调研官' })
+    await new Promise(r => setTimeout(r, 80))
+    expect(openedResources).toHaveLength(1)
+    expect(openedResources[0]?.addr).toBe(encodeReaderResource({ dir: 'deliverables/q3', title: 'Q3报告', authorLabel: '调研官' }))
+
+    let scrolledIntoView = 0
+    const ReaderComp = createReaderTabBody(new CabinetClientStore(async (input) => {
+      if (input.startsWith('api/cabinet.deliverable')) {
+        const u = new URL(input, 'http://localhost')
+        const f = u.searchParams.get('file') ?? '01-appendix.md'
+        return Response.json({ ok: true, bundle: { ok: true, dir: 'deliverables/q3', files: ['README.md', '01-appendix.md'], primaryFile: f, primaryContent: '## 事实\n- 行引用 (`sources/q3.csv:L2`)', citations: ['sources/q3.csv:L2'] } })
+      }
+      if (input.startsWith('api/cabinet.source')) {
+        return Response.json({ ok: true, path: 'sources/q3.csv', content: 'row1\nrow2\nrow3', highlightLines: [2, 2], truncated: false })
+      }
+      return Response.json({ ok: true })
+    }))
+    const origScroll = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = () => { scrolledIntoView += 1 }
+    try {
+      // Reloaded tab with `navigation.params === undefined` recovers cleanly from persisted resource contentId!
+      const reloaded = await mount(React.createElement(ReaderComp, {
+        sessionId: RESEARCH.currentSessionId,
+        useTabInfo: () => ({
+          sidebar: { expanded: true, fullscreen: true }, panel: { id: 'p1' },
+          tab: { id: 'tab-reload', kind: 'cabinetReader', contentId: openedResources[0]!.addr, visible: true, navigation: { revision: 1, params: undefined }, actions: { close: () => {} } },
+        }),
+      }))
+      await act(async () => { await Promise.resolve(); await Promise.resolve() })
+      expect(reloaded.el.querySelector('[data-testid="dsha-reader-empty"]')).toBeNull()
+      expect(reloaded.el.querySelector('[data-testid="dsha-reader-files"]')).not.toBeNull()
+      await act(async () => { (reloaded.el.querySelector('[data-testid="dsha-reader-fact-fact-0"]') as HTMLButtonElement).click(); await new Promise(r => setTimeout(r, 40)) })
+      expect(scrolledIntoView).toBeGreaterThanOrEqual(1)
+      reloaded.unmount()
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScroll
+    }
     while (cleanups.length > 0) cleanups.pop()!()
   })
 })

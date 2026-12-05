@@ -4,12 +4,16 @@ import { currentProductLang, tr } from '../chrome/i18n'
 import type { V4DraftTableRow, V4ReaderFact, V4ReaderScriptLine, V4ReaderSourceLine, V4ReaderVerifyRow, V4SourceLinkedReader } from './types'
 
 export const VERIFY_SCRIPT_RE = /\.(?:mjs|js|ts|py|sh)$/iu
-const CITATION_PATH_RE = /(?<![@\w/.-])((?:[\p{L}\p{N}_.-]+\/)+[\p{L}\p{N}_./-]+\.[A-Za-z][A-Za-z0-9]{0,7}(?::L\d+(?:-L?\d+)?|#[^\s`)\]）"'<>，。；、]+)?)/u
-const CITATION_LINE_RE = /(?<![@\w/.-])([\p{L}\p{N}_.-]+\.[A-Za-z][A-Za-z0-9]{0,7}(?::L\d+(?:-L?\d+)?|#[^\s`)\]）"'<>，。；、]+))/u
+const CITATION_PATH_RE = /(?<![@\w/.-])((?:[\p{L}\p{N}_. ()（）%-]+\/)+[\p{L}\p{N}_./ ()（）%-]+\.[A-Za-z][A-Za-z0-9]{0,7}(?::L\d+(?:-L?\d+)?|#[^\s`"'<>，。；、]+)?)/u
+const CITATION_LINE_RE = /(?<![@\w/.-])([\p{L}\p{N}_. ()（）%-]+\.[A-Za-z][A-Za-z0-9]{0,7}(?::L\d+(?:-L?\d+)?|#[^\s`"'<>，。；、]+))/u
+const BARE_PATH_RE = /(?<![@\w/.-])((?:[\p{L}\p{N}_.-]+\/)+[\p{L}\p{N}_./()-]+\.[A-Za-z][A-Za-z0-9]{0,7}(?::L\d+(?:-L?\d+)?|#[^\s`)\]）"'<>，。；、]+)?)/u
+const BARE_LINE_RE = /(?<![@\w/.-])([\p{L}\p{N}_.-]+\.[A-Za-z][A-Za-z0-9]{0,7}(?::L\d+(?:-L?\d+)?|#[^\s`)\]）"'<>，。；、]+))/u
+const validLocal = (f?: string): string | undefined => { const c = f?.trim(); return c && !c.includes('..') && !c.startsWith('/') ? c : undefined }
 function extractCitation(rawBody: string): string | undefined {
-  for (const m of rawBody.matchAll(/`([^`]+)`/gu)) { const f = CITATION_PATH_RE.exec(m[1]!)?.[1] ?? CITATION_LINE_RE.exec(m[1]!)?.[1]; if (f && !f.includes('..') && !f.startsWith('/')) return f }
-  const p = rawBody.replace(/https?:\/\/\S+/gu, ' '), f = CITATION_PATH_RE.exec(p)?.[1] ?? CITATION_LINE_RE.exec(p)?.[1]
-  return f && !f.includes('..') && !f.startsWith('/') ? f : undefined
+  for (const m of rawBody.matchAll(/`([^`]+)`/gu)) { const f = validLocal(CITATION_PATH_RE.exec(m[1]!)?.[1] ?? CITATION_LINE_RE.exec(m[1]!)?.[1]); if (f) return f }
+  for (const m of rawBody.matchAll(/\[[^\]\n]+\]\(((?:[^()\s]|\([^)\s]*\))+)\)/gu)) { const h = m[1]!; if (!/^https?:\/\//iu.test(h)) { const f = validLocal(h); if (f) return f } }
+  const p = rawBody.replace(/https?:\/\/\S+/gu, ' ')
+  return validLocal(BARE_PATH_RE.exec(p)?.[1] ?? BARE_LINE_RE.exec(p)?.[1])
 }
 
 export interface ParsedDeliverableSections {
@@ -49,7 +53,7 @@ export function parseDeliverableSections(markdown: string): ParsedDeliverableSec
     }
     if (bullet === null || section === undefined) { if (lastHeading !== '' && extra.at(-1) !== lastHeading) extra.push(lastHeading); lastHeading = ''; extra.push(rawLine); continue }
     const rawBody = bullet[1]!.trim(), citation = section === 'facts' ? extractCitation(rawBody) : undefined
-    const unwrapped = rawBody.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+|[^)\s]+)\)/gu, (_, lbl: string, url: string) => (url.startsWith('http://') || url.startsWith('https://')) ? `${lbl} (${url})` : (citation === url ? lbl : `${lbl} (${url})`)).replace(/`([^`]+)`/gu, '$1').replace(/\*\*([^*]+)\*\*/gu, '$1')
+    const unwrapped = rawBody.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+|(?:[^()\s]|\([^)\s]*\))+)\)/gu, (_, lbl: string, url: string) => (url.startsWith('http://') || url.startsWith('https://')) ? `${lbl} (${url})` : (citation === url ? lbl : `${lbl} (${url})`)).replace(/`([^`]+)`/gu, '$1').replace(/\*\*([^*]+)\*\*/gu, '$1')
     const stripped = citation !== undefined ? unwrapped.replace(citation, '') : unwrapped
     const cleanText = stripped.replace(/(?:（|\()\s*(?:见|详见|来源[：:]?|出处[：:]?|see|source[：:]?)?\s*(?:）|\))/giu, '').replace(/\[\s*\]/gu, '').replace(/\s+([，。、；：,.;:!?])/gu, '$1').replace(/\s+/gu, ' ').trim()
     if (section === 'facts') facts.push({ id: `fact-${String(facts.length)}`, text: cleanText, ...(citation === undefined ? {} : { citation }) })
@@ -76,8 +80,9 @@ export function buildSourceLines(file: DeliverableFileView): readonly V4ReaderSo
   const raw = file.content.split('\n')
   if (raw.length > 1 && raw[raw.length - 1] === '') raw.pop()
   const hl = file.highlightLines, base = file.startLine ?? 1
-  return raw.map((text, idx) => {
-    const lineNo = base + idx
+  return raw.map((rawLine, idx) => {
+    const lineNo = base + idx, prefix = `L${String(lineNo)}: `
+    const text = rawLine.startsWith(prefix) ? rawLine.slice(prefix.length) : rawLine
     return { lineNo, text, ...(hl !== undefined && lineNo >= hl[0] && lineNo <= hl[1] ? { highlight: true } : {}) }
   })
 }
@@ -102,7 +107,7 @@ export function parseCsvDraftTable(content: string): { readonly headers: readonl
 
 export function buildReaderViewProps(
   session: LiveReaderSession,
-  callbacks: { readonly onSelectFact: (factId: string, citation: string | undefined) => void; readonly onOpenCitation?: ((citation: string) => void) | undefined; readonly onClose?: (() => void) | undefined },
+  callbacks: { readonly onSelectFact: (factId: string, citation: string | undefined) => void; readonly onOpenCitation?: ((citation: string) => void) | undefined; readonly onSelectFile?: ((file: string) => void) | undefined; readonly onClose?: (() => void) | undefined },
 ): V4SourceLinkedReader {
   const parsed = session.bundle !== undefined ? parseDeliverableSections(session.bundle.primaryContent || session.bundle.readmeContent || '') : { facts: [], assumptions: [], recommendations: [], extraMarkdown: undefined }
   const facts: V4ReaderFact[] = parsed.facts.map((fact, idx) => ({ ...fact, active: session.activeFactId !== undefined ? fact.id === session.activeFactId : idx === 0 }))
@@ -114,8 +119,10 @@ export function buildReaderViewProps(
     : buildVerifyRows(session.target)
   const hasExtracted = facts.length > 0 || parsed.assumptions.length > 0 || parsed.recommendations.length > 0
   const fallbackMarkdown = !hasExtracted ? (session.bundle?.primaryContent ?? session.error ?? tr('正在读取交付内容…', 'Loading deliverable content…', lang)) : parsed.extraMarkdown
+  const bundleFiles = session.bundle?.files.filter(f => /\.(?:md|markdown|txt|csv|py|js|ts|mjs|sh|json)$/iu.test(f) && !/^verif(?:y|ication)\.json$/iu.test(f))
   return {
     ...(session.target.dir !== '' ? { dir: session.target.dir } : {}), title: session.target.title, ...(badge === undefined ? {} : { attributionBadge: badge }),
+    ...(bundleFiles !== undefined && bundleFiles.length > 1 ? { bundleFiles, activeFile: session.bundle?.primaryFile, ...(callbacks.onSelectFile ? { onSelectFile: callbacks.onSelectFile } : {}) } : {}),
     facts, assumptions: parsed.assumptions, recommendations: parsed.recommendations,
     ...(fallbackMarkdown === undefined ? {} : { fallbackMarkdown }),
     ...(session.verificationHeader === undefined ? {} : { verificationHeader: session.verificationHeader }), verificationRows: verifyRows,

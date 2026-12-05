@@ -97,6 +97,7 @@ export function extractLocalCitations(markdown: string): string[] {
 export function readDeliverableBundle(
   workspace: string,
   dir: string,
+  requestedFile?: string,
 ): DeliverableBundleView | DeliverableReadError {
   const valid = validateBundleDir(dir)
   if (!valid.ok) return valid
@@ -128,7 +129,9 @@ export function readDeliverableBundle(
   const readmeRead = readmePath.kind === 'ok' ? fs.readText(readmePath.value) : undefined
   const readmeContent = readmeRead?.kind === 'ok' ? truncateText(readmeRead.value).content : undefined
 
-  const primaryFile = files.find(name => name !== README_NAME && name.toLowerCase().endsWith('.md'))
+  const preferred = requestedFile !== undefined && files.includes(requestedFile) ? requestedFile : undefined
+  const primaryFile = preferred
+    ?? files.find(name => name !== README_NAME && name.toLowerCase().endsWith('.md'))
     ?? (files.includes(README_NAME) ? README_NAME : files.find(name => !isOpaqueOrStructuredBinary(name)) ?? files[0])
     ?? README_NAME
 
@@ -247,7 +250,12 @@ export function readCitedSource(
 ): DeliverableFileView | DeliverableReadError {
   const parsed = parseCitedTarget(target)
   if (!parsed.ok) return parsed
-  const rel = asRelativePath(parsed.file)
+  // BUG-412: decode URL-encoded relative paths (e.g. `inbox/Q3%20Budget.csv`) before workspace fencing.
+  let decodedFile = parsed.file
+  if (decodedFile.includes('%')) {
+    try { decodedFile = decodeURIComponent(decodedFile) } catch { return { ok: false, errorCode: 'invalid', reason: `invalid URI escape in citation "${parsed.file}"` } }
+  }
+  const rel = asRelativePath(decodedFile)
   if (rel.kind !== 'ok') return { ok: false, errorCode: 'invalid', reason: `invalid citation path: ${rel.reason}` }
   const opened = SafeBoundaryFs.open({ root: workspace, label: 'the project workspace' })
   if (opened.kind !== 'ok') return { ok: false, errorCode: 'unreadable', reason: `workspace unreadable (${opened.kind})` }

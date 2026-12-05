@@ -191,6 +191,7 @@ export interface HostVerificationRow {
 
 export interface HostVerificationReceipt {
   readonly dir: string
+  readonly fileName?: string
   readonly contentSha256: string
   readonly verifiedAt: string
   readonly seatId: string
@@ -246,9 +247,11 @@ export function recordHostVerificationReceipt(
   const relDir = normalizeReceiptDir(relative(deskCanonical, targetDirCanonical))
   if (relDir === '' || relDir.startsWith('..')) return
 
+  const fileName = normalizeReceiptDir(relative(targetDirCanonical, resolvedTargetFile))
   const ledger = loadReceiptsMap(dataDir)
   ledger[relDir] = {
     dir: relDir,
+    ...(fileName !== '' && !fileName.startsWith('..') ? { fileName } : {}),
     contentSha256: sha256Text(input.documentText),
     verifiedAt: new Date().toISOString(),
     seatId: input.seatId,
@@ -267,17 +270,24 @@ export function recordHostVerificationReceipt(
   renameSync(tmp, path)
 }
 
-/** Read a host-owned receipt for `dir` ONLY when its SHA-256 matches `currentDocumentText` byte-for-byte. */
+/** Read a host-owned receipt for `dir` ONLY when its SHA-256 matches the verified file's current text byte-for-byte. */
 export function readMatchingHostVerificationReceipt(
   dataDir: string,
   dir: string,
-  currentDocumentText: string,
+  currentDocumentTexts: string | readonly string[],
+  readVerifiedFile?: (fileName: string) => string | undefined,
 ): HostVerificationReceipt | undefined {
   const key = normalizeReceiptDir(dir)
   if (key === '') return undefined
   const ledger = loadReceiptsMap(dataDir)
   const entry = ledger[key]
   if (entry === undefined || !Array.isArray(entry.rows) || entry.rows.length === 0) return undefined
-  if (entry.contentSha256 !== sha256Text(currentDocumentText)) return undefined
-  return entry
+  if (entry.fileName !== undefined && readVerifiedFile !== undefined) {
+    const exactText = readVerifiedFile(entry.fileName)
+    if (exactText !== undefined) {
+      return entry.contentSha256 === sha256Text(exactText) ? entry : undefined
+    }
+  }
+  const candidates = typeof currentDocumentTexts === 'string' ? [currentDocumentTexts] : currentDocumentTexts
+  return candidates.some(text => entry.contentSha256 === sha256Text(text)) ? entry : undefined
 }
