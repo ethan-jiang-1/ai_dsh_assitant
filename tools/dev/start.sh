@@ -59,12 +59,24 @@ done
 # 交接（复用与新起共用一个出口）：第一行 `URL: …` 是交付物（Agent 可直接 grep），随后是
 # 人读 banner；摘掉 EXIT trap 后退出。
 # `trap - EXIT INT TERM` 必须在这里做——脚本一退，EXIT trap 会把刚交出去的服务收掉。
-handover() { # <url> <pid> <mode-label>
-  local url pid mode
-  url="$1"; pid="$2"; mode="$3"
+# banner 里的「外观：…」取自 preflight 的 `theme:` 行：被 profile 固定成 light/dark 的实例
+# 不会跟随浏览器深浅色，这一行把「为什么不是我预期的模式」变成可读事实（BUG-440）。
+appearance_line() { # <preflight-output>
+  local preference
+  preference="$(printf '%s\n' "$1" | sed -n 's/^  theme: preference=\([a-z][a-z]*\).*/\1/p' | head -n 1)"
+  case "$preference" in
+    system) printf '跟随浏览器深浅色（preference=system）' ;;
+    light|dark) printf '固定 %s——不跟随浏览器深浅色（Settings → 外观 → 跟随系统 可恢复）' "$preference" ;;
+    *) printf '未知——preflight 未报出 theme 行' ;;
+  esac
+}
+
+handover() { # <url> <pid> <mode-label> <appearance>
+  local url pid mode appearance
+  url="$1"; pid="$2"; mode="$3"; appearance="$4"
   printf 'URL: %s\n' "$url"
-  printf '\n✅ dev 实例就绪（preflight 绿；%s）\n   %s\n   日志：%s\n   收掉它：kill -TERM -- -%s   （负 pid = 连进程组一起收）\n\n本脚本到此退出，服务继续在后台运行。总耗时 %s。\n' \
-    "$mode" "$url" "$log" "${pid:-$server_pid}" "$(fmt_ms "$(( $(now_ms) - script_start ))")"
+  printf '\n✅ dev 实例就绪（preflight 绿；%s）\n   %s\n   外观：%s\n   日志：%s\n   收掉它：kill -TERM -- -%s   （负 pid = 连进程组一起收）\n\n本脚本到此退出，服务继续在后台运行。总耗时 %s。\n' \
+    "$mode" "$url" "$appearance" "$log" "${pid:-$server_pid}" "$(fmt_ms "$(( $(now_ms) - script_start ))")"
   trap - EXIT INT TERM
   exit 0
 }
@@ -98,10 +110,13 @@ if [ "$fresh" = 0 ] && [ "${#dsh_args[@]}" = 0 ]; then
   existing="$(instance --check "$repo_root" "$profile" 2>/dev/null || true)"
   if [ -n "$existing" ]; then
     echo "▸ 已有健康的 $profile 实例（复用；--fresh 可强制新起）"
-    if pnpm preflight "$existing"; then
-      handover "$existing" "$(instance --print-pid "$repo_root" "$profile" 2>/dev/null || true)" "复用已有实例"
+    if preflight_out="$(pnpm preflight "$existing" 2>&1)"; then
+      printf '%s\n' "$preflight_out"
+      handover "$existing" "$(instance --print-pid "$repo_root" "$profile" 2>/dev/null || true)" "复用已有实例" "$(appearance_line "$preflight_out")"
+    else
+      printf '%s\n' "$preflight_out"
+      echo "▸ 该实例 preflight 不绿——收掉它，重起一个"
     fi
-    echo "▸ 该实例 preflight 不绿——收掉它，重起一个"
   fi
 fi
 # 凡走到新起路径（--fresh / 产物变更 / preflight 失败），先收掉账本里仍在跑的旧实例，防止 session.lock 争抢。
@@ -169,12 +184,14 @@ fi
 
 printf '   ⏱ boot→URL %s\n' "$(fmt_ms "$(( $(now_ms) - boot_start ))")"
 echo "▸ preflight（开屏前门禁：装得上才算数，不证明渲染）"
-if ! pnpm preflight "$url"; then
+if ! preflight_out="$(pnpm preflight "$url" 2>&1)"; then
+  printf '%s\n' "$preflight_out"
   instance --clear "$repo_root" "$profile" || true
   echo "✗ preflight 红——不交这个实例，服务已收掉。" >&2
   exit 1
 fi
+printf '%s\n' "$preflight_out"
 
 # 记进账本：下一次 `pnpm start` 凭它直接复用（判据 = tools/dev/instance.mjs）。
 instance --record "$repo_root" "$profile" "$url" "${service_pid:-$server_pid}"
-handover "$url" "$service_pid" "新起"
+handover "$url" "$service_pid" "新起" "$(appearance_line "$preflight_out")"

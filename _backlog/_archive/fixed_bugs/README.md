@@ -332,3 +332,4 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-422](BUG-422-pin-memory-404-on-cold-forked-and-422-on-markdown-links.md) | 对话句尾「记住这条」在冷/已归档/分支前回复上误报 404，且含 Markdown 链接的外联会话回复直接报 422 英文生错 | 2026-12-05 |
 | [BUG-423](BUG-423-progress-view-leaks-global-data-across-sessions-and-stale-commitments.md) | 「进展与成果」伴随视图破坏会话与密级隔离（向专事/1v1 专席/临时会话泄漏全局机密交付与收件箱）且承诺待办永不随刷新更新 | 2026-12-05 |
 | [BUG-424](BUG-424-cabinet-ask-card-stuck-working-on-errors-and-older-dispatches.md) | 对话流中 `cabinet_ask` 卡片在所有委派报错、专席繁忙或超过最近 10 条历史记录后永久显示「◉ 幕僚办理中」 | 2026-12-05 |
+| [BUG-440](BUG-440-dev-instance-ignores-browser-color-scheme.md) | dev 实例被 profile 里的 `ui-theme.preference: light` 固定成浅色而不跟随浏览器深浅色；修复为 preflight 校验 boot 主题契约并打一行 `theme:`、`pnpm start` 交接块同步显示「外观：跟随浏览器 / 固定 X」 | 2026-12-05 |

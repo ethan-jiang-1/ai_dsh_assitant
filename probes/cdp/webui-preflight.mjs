@@ -6,10 +6,12 @@
  * 3. every combo script parses as a classic script
  * 4. dsh-smart-assistant client bundle registers under its package name
  * 5. all declared package/remote injects resolve in the boot graph
+ * 6. the boot theme contract holds, and the handed-over page is either set to
+ *    follow the browser's scheme or reported as locked to one palette
  *
  * Usage: node probes/cdp/webui-preflight.mjs 'http://127.0.0.1:<port>/?token=<token>'
  */
-import { inspectRemoteNamespaces } from './preflight-core.mjs'
+import { inspectRemoteNamespaces, inspectThemeBoot } from './preflight-core.mjs'
 
 const positional = process.argv.slice(2)
 const given = positional.find(argument => !argument.startsWith('--'))
@@ -55,6 +57,14 @@ try {
 } catch (error) {
   fail(`cannot read the index: ${String(error)}`)
   process.exit(1)
+}
+
+const theme = inspectThemeBoot(html)
+for (const problem of theme.problems) fail(problem)
+if (theme.problems.length === 0) {
+  console.log(theme.followsBrowser
+    ? '  theme: preference=system (follows the browser\'s dark/light scheme)'
+    : `  theme: preference=${theme.preference} fixed (this page will not follow the browser's dark/light scheme; Settings → Appearance → System restores it)`)
 }
 
 const comboUrls = [...new Set([...html.matchAll(/(?:src|href)="([^"]*plugins\/[^"]+)"/g)]

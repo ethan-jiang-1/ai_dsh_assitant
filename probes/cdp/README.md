@@ -5,7 +5,7 @@
 
 | 脚本 | 证明什么 |
 |---|---|
-| `webui-preflight.mjs` | 交付给用户的 URL 能交换 token、拉取 combo classic-script 并组起 boot graph |
+| `webui-preflight.mjs` | 交付给用户的 URL 能交换 token、拉取 combo classic-script 并组起 boot graph；boot 主题契约成立（`const preference` 与深色媒体查询一致），并有一行 `theme:` 指明本页跟随浏览器还是被固定成单一配色 |
 | `webui-shots.mjs` | 某一屏真实渲染成什么样（截图 + 可选 DOM 轮廓） |
 | `cdp:journeys` | 冻结回放下的 5 条关键旅程能走通并落盘 |
 | `webui-ux-walk.mjs` | 用户的整条点击路径能到达每个一级面，且不出现贴底滚动、缺 CSS 的 `dsha-*`、`session-` 截断、原始 `<!--` 注释泄漏、半透明告警胶囊、正文被悬浮输入遮挡或控制台/网络报错；加 `--dirty-seed`（`pnpm walk:dirty`）则在隔离临时 home 预埋逾期/作废承诺、不可信冲突、待确认专事与边界交付物，加跑 UI↔落盘交互绊线 |

@@ -10,6 +10,7 @@ pnpm sweep                # 预览 runtime/tmp/ 过期临时文件（加 --apply
 
 停止后台交接的实例：执行 `pnpm start` 打印的 `kill -TERM -- -<pid>`（负 pid 连同进程组一并收回）。
 交接块第一行是 `URL: …`（脚本可直接 `pnpm start | grep '^URL: '` 取）。
+交接块还有一行「外观：…」，取自 preflight 的 `theme:` 结论：`跟随浏览器` 表示本页按 `prefers-color-scheme` 走；`固定 light/dark` 表示该 profile 存了一条显式外观偏好，本页不会跟随浏览器（恢复见 §三）。
 
 ## 二、三档原生观测与现场还原排障
 
@@ -46,6 +47,7 @@ pnpm sweep                # 预览 runtime/tmp/ 过期临时文件（加 --apply
 | `pnpm verify` 报 Gate 12 `cabinet-core` 泄漏 | 检查 `tsdown.node.config.ts` 的 `deps.alwaysBundle` 与 `dts.resolve` 是否含 `'cabinet-core'` |
 | `dev-task` 报 pending 服务 | 检查 `tools/dev/overlays/profile-patch-headless.yml` 是否将 `cabinet-roster` 置为 `disabled: true` |
 | 旧 V1 profile 升级后报 `agent-preset/not-found` | 运行 `bash tools/dev/setup.sh`（dev）或 `node packages/dsh-smart-assistant/bootstrap.mjs --cleanup-legacy` 清理旧 `selectedDefault: assistant` |
+| 界面不跟随浏览器深浅色（深色浏览器里仍是浅色） | 该 profile 的 `cordis.patch.yml` 存了一条显式外观偏好（`ui-theme` 的 `preference: light`/`dark`），它会一比一压过 `prefers-color-scheme`；交接块「外观：」与 preflight 的 `theme:` 行会说明这一点。在 Settings → 外观 选「跟随系统」即回到跟随——这是持久化选择，不是启动参数 |
 | `vendor/dsh` 产物缺失导致起不来 | 执行 `bash tools/dev/prepare.sh`（或 `pnpm repair-vendor`） |
 | `dsh plugin add` 报 `ERR_PNPM_UNEXPECTED_STORE` | profile 的 `node_modules` 记录的 pnpm store 与 `setup.sh` 钉的 `<repo>/.pnpm-store` 不一致（例如上一次装来自全局 store）。`bash tools/dev/setup.sh` 重装前会自动 `pnpm install --force --config.store-dir=<repo>/.pnpm-store` 对齐；手工修法同上 |
 
