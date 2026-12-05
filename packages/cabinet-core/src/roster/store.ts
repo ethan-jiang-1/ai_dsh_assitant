@@ -16,15 +16,20 @@ import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
 import { validateSeatCapabilities } from './capabilities.ts'
+import { validateSeatKnowledge } from '../knowledge/catalog.ts'
 import {
   CABINET_PRESET_IDS,
   CLEARANCE_LEVELS,
+  KNOWLEDGE_CLASSIFICATIONS,
+  KNOWLEDGE_TRUST_LEVELS,
   type AuthorizedDir,
   type CabinetManifest,
   type CabinetPresetId,
   type ClearanceLevel,
   type CloneSeatOverrides,
   type DeskPathValidation,
+  type KnowledgeClassification,
+  type KnowledgeTrust,
   type SeatRoutingContract,
   type SeatSpec,
 } from './types.ts'
@@ -47,13 +52,14 @@ const SEAT_KEYS = new Set([
   'color',
   'routing',
   'capabilities',
+  'knowledge',
   'suggestedRhythm',
   'currentSessionId',
   'primary',
   'disabled',
 ])
 const ROUTING_KEYS = new Set(['whenToConsult', 'cannotHandle', 'typicalOutputs'])
-const AUTH_DIR_KEYS = new Set(['path', 'mode'])
+const AUTH_DIR_KEYS = new Set(['path', 'mode', 'classification', 'trust'])
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -106,7 +112,12 @@ export function isForbiddenAuthorizedDir(
   return undefined
 }
 
-function validateAuthorizedDirs(raw: unknown, label: string): ReadResult<readonly AuthorizedDir[]> {
+function validateAuthorizedDirs(
+  raw: unknown,
+  label: string,
+  preset?: CabinetPresetId,
+  clearance?: ClearanceLevel,
+): ReadResult<readonly AuthorizedDir[]> {
   if (raw === undefined) return ok([])
   if (!Array.isArray(raw)) return corrupt(`${label}.authorizedDirs must be an array`)
   const out: AuthorizedDir[] = []
@@ -121,10 +132,32 @@ function validateAuthorizedDirs(raw: unknown, label: string): ReadResult<readonl
     if (entry.mode !== 'read' && entry.mode !== 'read-write') {
       return corrupt(`${label}.authorizedDirs[${i}].mode must be "read" or "read-write"`)
     }
+    let classification: KnowledgeClassification | undefined
+    if (entry.classification !== undefined) {
+      if (!KNOWLEDGE_CLASSIFICATIONS.includes(entry.classification as KnowledgeClassification)) {
+        return corrupt(`${label}.authorizedDirs[${i}].classification must be "public", "internal", or "confidential"`)
+      }
+      classification = entry.classification as KnowledgeClassification
+      if ((preset === 'cabinet-external' || clearance === 'internal') && classification === 'confidential') {
+        return corrupt(`${label}.authorizedDirs[${i}]: external/internal seats cannot declare confidential authorizedDirs`)
+      }
+    }
+    let trust: KnowledgeTrust | undefined
+    if (entry.trust !== undefined) {
+      if (!KNOWLEDGE_TRUST_LEVELS.includes(entry.trust as KnowledgeTrust)) {
+        return corrupt(`${label}.authorizedDirs[${i}].trust must be "curated" or "external-untrusted"`)
+      }
+      trust = entry.trust as KnowledgeTrust
+    }
     const resolved = resolve(entry.path)
     const forbidden = isForbiddenAuthorizedDir(resolved)
     if (forbidden !== undefined) return corrupt(`${label}.authorizedDirs[${i}].path ${forbidden}`)
-    out.push({ path: resolved, mode: entry.mode })
+    out.push({
+      path: resolved,
+      mode: entry.mode,
+      ...(classification !== undefined ? { classification } : {}),
+      ...(trust !== undefined ? { trust } : {}),
+    })
   }
   return ok(out)
 }
@@ -208,7 +241,7 @@ export function validateSeatEntry(
   if (canConsult.kind !== 'ok') return canConsult
   const skills = validateStringList(row.skills, `${label}.skills`)
   if (skills.kind !== 'ok') return skills
-  const authDirs = validateAuthorizedDirs(row.authorizedDirs, label)
+  const authDirs = validateAuthorizedDirs(row.authorizedDirs, label, row.preset as CabinetPresetId, row.clearance as ClearanceLevel)
   if (authDirs.kind !== 'ok') return authDirs
   const routing = validateRouting(row.routing, label)
   if (routing.kind !== 'ok') return routing
@@ -246,6 +279,24 @@ export function validateSeatEntry(
   const capabilities = validateSeatCapabilities(row.capabilities, row.preset as CabinetPresetId, label)
   if (capabilities.kind !== 'ok') return capabilities
 
+  const knowledge = validateSeatKnowledge(
+    row.knowledge,
+    row.preset as CabinetPresetId,
+    row.clearance as ClearanceLevel,
+    label,
+  )
+  if (knowledge.kind !== 'ok') return knowledge
+  if (knowledge.value !== undefined) {
+    for (const col of knowledge.value) {
+      if (col.scope === 'mount') {
+        const forbidden = isForbiddenAuthorizedDir(resolve(col.path))
+        if (forbidden !== undefined) {
+          return corrupt(`${label}.knowledge "${col.id}" mount path ${forbidden}`)
+        }
+      }
+    }
+  }
+
   return ok({
     id: row.id,
     displayName: row.displayName.trim(),
@@ -260,6 +311,7 @@ export function validateSeatEntry(
     color: row.color,
     ...(routing.value !== undefined ? { routing: routing.value } : {}),
     ...(capabilities.value !== undefined ? { capabilities: capabilities.value } : {}),
+    ...(knowledge.value !== undefined && knowledge.value.length > 0 ? { knowledge: knowledge.value } : {}),
     ...(row.suggestedRhythm !== undefined ? { suggestedRhythm: row.suggestedRhythm } : {}),
     ...(row.currentSessionId !== undefined ? { currentSessionId: row.currentSessionId.trim() } : {}),
     ...(row.primary !== undefined ? { primary: row.primary } : {}),
@@ -420,6 +472,10 @@ export function cloneSeatSafe(source: SeatSpec, overrides: CloneSeatOverrides): 
     return Object.keys(next).length > 0 ? next : undefined
   })()
 
+  // Safe clone strips local `mount` paths and any `confidential` collection when cloning to internal/external.
+  const clonedKnowledge = source.knowledge
+    ?.filter(k => k.scope !== 'mount' && (clearance === 'confidential' || k.classification !== 'confidential'))
+
   return {
     id,
     displayName,
@@ -436,6 +492,7 @@ export function cloneSeatSafe(source: SeatSpec, overrides: CloneSeatOverrides): 
       ? { routing: overrides.routing }
       : (source.routing !== undefined ? { routing: source.routing } : {})),
     ...(clonedCaps !== undefined ? { capabilities: clonedCaps } : {}),
+    ...(clonedKnowledge !== undefined && clonedKnowledge.length > 0 ? { knowledge: clonedKnowledge } : {}),
     ...(source.suggestedRhythm !== undefined ? { suggestedRhythm: source.suggestedRhythm } : {}),
   }
 }

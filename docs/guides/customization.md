@@ -46,7 +46,21 @@ capabilities:
 
 - **技能真隔离（DSH 原生 `skills.registerProvider`）**：宿主在 `agent/created` 时为每个席位挂载作用域化的 `SkillProvider`；`mode: scoped` 席位的 `<available_skills>` 与 Web `/skill` 列表仅暴露本席 `skills`、`workspace-discovery` 及 `<cabinetHome>/advisors/<id>/skills/` 私有技能，并按 `SKILL.md` frontmatter `metadata.tiers` / `metadata.requires-tools` 过滤，彻底杜绝跨档工具幻觉。
 
-## 三、30 秒新增或调整一名幕僚
+## 三、一等知识库：共享库、席位专属库、只读挂载与远程 MCP 资源
+
+与动态主观的长期记忆（`MEMORY.md`，`<= 200` 行）严格分离，客观只读参考资料通过**知识集合（Knowledge Collection）**显性挂载，分四层全走 DSH 原生能力：
+
+1. **轻量口径 / SOP 随技能同行**：少量强绑方法论的参考表直接放在 `<skill>/references/`，随 DSH `skill` 工具按需读入。
+2. **共享与席位专属本地知识库**：
+   - 共享库放 `<cabinetHome>/shared/knowledge/`（如 `packs/executive-cabinet/shared/knowledge/index.yaml`）；
+   - 席位专属库放 `<cabinetHome>/advisors/<id>/knowledge/`（如 `packs/executive-cabinet/advisors/finance/knowledge/index.yaml`）；
+   - `index.yaml` 声明 `id`、`title`、`description`、`classification`（`public | internal | confidential`）与 `trust`（`curated | external-untrusted`）。
+3. **本机只读目录挂载与统一检索（`kb_search`）**：
+   - 在 `seat.yaml` `knowledge:` 声明 `scope: mount`（如公司制度文件夹或研报 PDF/DOCX/XLSX 目录），全席自动获得只读 `kb_search`（惰性 `node:sqlite` FTS5 + 中文 2-gram + `document-reader` 办公文档提取，缓存落 `<dshHome>/cache/cabinet/kb-index.db`，损坏自动重建；同时自动收编 `advisors/<id>/topics/`）；
+   - **精细 Lite-IFC**：读 `public` / `internal` 知识库或标为 `internal` 的 `authorizedDirs` 不误触发机密审批；`cabinet-external` 硬拒 `confidential` 集合；`external-untrusted` 集合命中自动置位 `untrustedInput` 并加 `<untrusted_external_data>` 隔离框；所有只读知识库均禁止 `write`/`edit`。
+4. **远程企业知识库（Notion / Confluence / 飞书 / 内部 Wiki）**：直接复用 DSH 原生 `dsh-mcp-client` + `dsh-mcp-resources`（已在 `vendor/dsh` `base` 闭包内置），在用户配置中声明 MCP server 即可，无需自造连接器。
+
+## 四、30 秒新增或调整一名幕僚
 
 ### 方式 A：在蓝图包或 `<cabinetHome>` 中声明式定制（推荐，可 Git 版本管理）
 
@@ -64,7 +78,7 @@ capabilities:
 - 在 Web UI「我的幕僚」面板创建/编辑/克隆席位，或在「档案与冲突」编辑 `advisors/<id>/SOUL.md`；
 - 保存后，空白会话自动清理缓存快照即时生效，已有对话会话经 B8 安全增量通知在下一轮应用变更（无需重启）。
 
-## 四、校验与透视命令
+## 五、校验与透视命令
 
 修改蓝图包或运行态 `<cabinetHome>` 后，直接用两条零成本 CLI 命令自检组织拓扑、路由与完整性：
 
@@ -77,7 +91,7 @@ pnpm cabinet:inspect --json                              # 输出机器可读 JS
 
 运行中也可直接在会话输入 `/cabinet-diagnostics inspect` 查看当前运行态幕僚编队总览。
 
-## 五、不可逾越的安全与 DSH 原生边界
+## 六、不可逾越的安全与 DSH 原生边界
 
 - **三档物理天花板不可突破**（详见 [`docs/contracts/presets.md`](../contracts/presets.md) 与 [`docs/contracts/security.md`](../contracts/security.md)）：`cabinet-external` 永不可持 `confidential` 密级或跨会话检索；`cabinet-sealed` 永无外网与 Shell；`tool-working-directory` 全局禁用。
 - **控制面文件只读防篡改**：`cabinet.yaml`、`pack.yaml`、`.pack-lock.json` 与 `advisors/*/seat.yaml` / `SOUL.md` / `MEMORY.md` 均受纯同步 `checkHardGuardSync` 保护，禁止模型通过底层 `write`/`edit` 改写。

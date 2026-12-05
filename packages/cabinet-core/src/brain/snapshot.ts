@@ -8,6 +8,11 @@
  */
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
+import {
+  renderKnowledgeCatalog,
+  resolveSeatKnowledgeCollections,
+  type ResolvedKnowledgeCollection,
+} from '../knowledge/catalog.ts'
 import type { SeatSpec } from '../roster/types.ts'
 import { loadCommitments } from './commitments.ts'
 import { loadConflicts } from './conflicts.ts'
@@ -28,6 +33,8 @@ export interface PromptSnapshotInput {
   readonly maxChars?: number
   /** Active cabinet seats (used to render structured `Delegatable Peer Roster` hints). */
   readonly peers?: readonly SeatSpec[]
+  /** Optional pre-resolved knowledge collections visible to this seat (P3). */
+  readonly knowledgeCollections?: readonly ResolvedKnowledgeCollection[]
 }
 
 function tierShortTag(preset: SeatSpec['preset']): string {
@@ -126,6 +133,14 @@ export function buildFrozenPromptSnapshot(input: PromptSnapshotInput): string {
   }
   if (input.seat.skills.length > 0) {
     parts.push(`- Recommended Curated Skills: ${input.seat.skills.join(', ')}`)
+  }
+  const knowledgeCols = input.knowledgeCollections ?? resolveSeatKnowledgeCollections({
+    dataDir: input.dataDir,
+    seat: input.seat,
+  })
+  const knowledgeCatalog = renderKnowledgeCatalog(knowledgeCols, 650)
+  if (knowledgeCatalog !== '') {
+    parts.push(`- Knowledge Collections (kb_search/read_document):\n${knowledgeCatalog}`)
   }
   if (pendingConflicts > 0) {
     parts.push(`- Pending Memory Conflicts Awaiting Principal Choice: ${pendingConflicts} (stored in shared/conflicts.json; do not silently overwrite).`)

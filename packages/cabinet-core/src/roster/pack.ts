@@ -18,6 +18,11 @@ import {
   validateSeatSkillsAgainstCatalog,
   type EffectiveSeatCapabilities,
 } from './capabilities.ts'
+import {
+  resolveSeatKnowledgeCollections,
+  validateSeatKnowledge,
+  type ResolvedKnowledgeCollection,
+} from '../knowledge/catalog.ts'
 import { loadRoutines, parseRoutineSpec, type RoutineSpec } from './routines.ts'
 import {
   loadCabinetManifest,
@@ -26,7 +31,13 @@ import {
   validateCabinetManifest,
   validateSeatEntry,
 } from './store.ts'
-import type { CabinetManifest, CabinetPresetId, SeatRoutingContract, SeatSpec } from './types.ts'
+import type {
+  CabinetManifest,
+  CabinetPresetId,
+  KnowledgeCollectionSpec,
+  SeatRoutingContract,
+  SeatSpec,
+} from './types.ts'
 
 export const PACK_MANIFEST_FILE = 'pack.yaml'
 export const SEAT_MANIFEST_FILE = 'seat.yaml'
@@ -52,6 +63,7 @@ export interface PackManifest {
   readonly description?: string
   readonly organization: PackOrganizationSpec
   readonly seats: readonly string[]
+  readonly knowledge?: readonly KnowledgeCollectionSpec[]
 }
 
 export interface CompiledCabinetPack {
@@ -82,6 +94,7 @@ export interface CabinetSeatInspection {
   readonly canConsult: readonly string[]
   readonly skills: readonly string[]
   readonly effectiveCapabilities: EffectiveSeatCapabilities
+  readonly knowledgeCollections: readonly ResolvedKnowledgeCollection[]
   readonly routing?: SeatRoutingContract
   readonly authorizedDirsCount: number
   readonly currentSessionId?: string
@@ -113,7 +126,7 @@ export function sha256Hex(content: string | Buffer): string {
   return createHash('sha256').update(content).digest('hex')
 }
 
-const PACK_KEYS = new Set(['schemaVersion', 'id', 'name', 'description', 'organization', 'seats'])
+const PACK_KEYS = new Set(['schemaVersion', 'id', 'name', 'description', 'organization', 'seats', 'knowledge'])
 const ORG_KEYS = new Set(['topology', 'primarySeatId', 'autoConnectNewSeatsToPrimary', 'groups'])
 const GROUP_KEYS = new Set(['id', 'label', 'seats'])
 
@@ -206,6 +219,9 @@ export function parseAndValidatePackManifest(raw: unknown): ReadResult<PackManif
     }
   }
 
+  const sharedKnowledge = validateSeatKnowledge(raw.knowledge, 'cabinet-general', 'confidential', 'pack.yaml')
+  if (sharedKnowledge.kind !== 'ok') return sharedKnowledge
+
   return ok({
     schemaVersion: 1,
     id: raw.id.trim(),
@@ -218,6 +234,7 @@ export function parseAndValidatePackManifest(raw: unknown): ReadResult<PackManif
       ...(groups !== undefined ? { groups } : {}),
     },
     seats,
+    ...(sharedKnowledge.value !== undefined && sharedKnowledge.value.length > 0 ? { knowledge: sharedKnowledge.value } : {}),
   })
 }
 
@@ -434,6 +451,11 @@ export function inspectCabinetWorkspace(options: {
       const skillCheck = validateSeatSkillsAgainstCatalog(seat, buildSkillDirs(rootDir, seat.id))
       errors.push(...skillCheck.errors)
       warnings.push(...skillCheck.warnings)
+      const knowledgeCollections = resolveSeatKnowledgeCollections({
+        dataDir: rootDir,
+        seat,
+        ...(pack.knowledge !== undefined ? { sharedKnowledge: pack.knowledge } : {}),
+      })
       return {
         id: seat.id,
         displayName: seat.displayName,
@@ -445,6 +467,7 @@ export function inspectCabinetWorkspace(options: {
         canConsult: seat.canConsult,
         skills: seat.skills,
         effectiveCapabilities: resolveEffectiveCapabilities(seat),
+        knowledgeCollections,
         ...(seat.routing !== undefined ? { routing: seat.routing } : {}),
         authorizedDirsCount: seat.authorizedDirs.length,
         routineIds: routines.filter(r => r.seatId === seat.id).map(r => r.id),
@@ -510,6 +533,11 @@ export function inspectCabinetWorkspace(options: {
     const skillCheck = validateSeatSkillsAgainstCatalog(seat, buildSkillDirs(rootDir, seat.id))
     errors.push(...skillCheck.errors)
     warnings.push(...skillCheck.warnings)
+    const knowledgeCollections = resolveSeatKnowledgeCollections({
+      dataDir: rootDir,
+      seat,
+      ...(packLoaded.kind === 'ok' && packLoaded.value.knowledge !== undefined ? { sharedKnowledge: packLoaded.value.knowledge } : {}),
+    })
     return {
       id: seat.id,
       displayName: seat.displayName,
@@ -521,6 +549,7 @@ export function inspectCabinetWorkspace(options: {
       canConsult: seat.canConsult,
       skills: seat.skills,
       effectiveCapabilities: resolveEffectiveCapabilities(seat),
+      knowledgeCollections,
       ...(seat.routing !== undefined ? { routing: seat.routing } : {}),
       authorizedDirsCount: seat.authorizedDirs.length,
       ...(seat.currentSessionId !== undefined ? { currentSessionId: seat.currentSessionId } : {}),
@@ -581,6 +610,12 @@ export function formatCabinetInspection(report: CabinetInspectionReport): string
     ].join(' ')
     lines.push(`    caps: ${capBits}`)
     lines.push(`    skills=${s.skills.join(',') || 'none'} authDirs=${s.authorizedDirsCount} routines=${s.routineIds.join(',') || 'none'} seat.yaml=${s.hasSeatYaml} soul=${s.hasSoul}`)
+    if (s.knowledgeCollections.length > 0) {
+      const kbSummary = s.knowledgeCollections
+        .map(k => `${k.id}(${k.classification}/${k.trust},${k.docCount} docs)`)
+        .join(', ')
+      lines.push(`    knowledge: ${kbSummary}`)
+    }
     if (s.routing?.whenToConsult) lines.push(`    whenToConsult: ${s.routing.whenToConsult}`)
   }
   if (report.warnings.length > 0) {

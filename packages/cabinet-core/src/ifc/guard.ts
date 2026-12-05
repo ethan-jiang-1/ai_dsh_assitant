@@ -11,6 +11,11 @@
  */
 import { basename, join } from 'node:path'
 import { checkMemoryToolMutationSync } from '../brain/memory-guard.ts'
+import {
+  matchKnowledgeCollectionPath,
+  resolveSeatKnowledgeCollections,
+  type ResolvedKnowledgeCollection,
+} from '../knowledge/catalog.ts'
 import { resolveEffectiveCapabilities } from '../roster/capabilities.ts'
 import type { SeatSpec } from '../roster/types.ts'
 import { extractToolPathArgs, extractUrlArgs, isInsideDir, resolveCanonicalSync } from './paths.ts'
@@ -24,6 +29,8 @@ export interface HardGuardContext {
   readonly seat: SeatSpec
   /** Fixed session cwd cached synchronously on `agent/created` from `session.header.cwd`. */
   readonly sessionCwd: string
+  /** Optional pre-resolved knowledge collections visible to this seat (P3). */
+  readonly knowledgeCollections?: readonly ResolvedKnowledgeCollection[]
   /**
    * Force case-folded path comparison instead of deriving it from the platform (BUG-168).
    * Omitted in production: the fold is on for `darwin`/`win32` and off elsewhere.
@@ -233,6 +240,10 @@ export function checkHardGuardSync(
     mode: entry.mode,
     raw: entry.path,
   }))
+  const knowledgeCollections = ctx.knowledgeCollections ?? resolveSeatKnowledgeCollections({
+    dataDir: ctx.dataDir,
+    seat: ctx.seat,
+  })
 
   // BUG-168: one fold/containment pair for every path decision below. On a case-insensitive volume a
   // not-yet-created target is spelled by the caller, so comparing spellings verbatim let
@@ -266,6 +277,7 @@ export function checkHardGuardSync(
     const foldedCanonical = fold(canonical)
     // The authorized dir that OWNS this target (longest prefix, BUG-168); reused by every fence.
     const matchedAuth = matchAuthorizedDir(authorizedCanonical, canonical, fold, inside)
+    const matchedKnowledge = matchKnowledgeCollectionPath(canonical, knowledgeCollections, caseFold)
 
     // 5a. All seats: unconditional credential & secret directory hard deny (including recursive search ancestors, BUG-188 + BUG-360)
     const credHit = matchesCredentialPath(canonical, dshHomeCanonical, userHomeCanonical, fold, inside)
@@ -342,6 +354,7 @@ export function checkHardGuardSync(
           || (!isWrite && !isVerifyTool && inside(canonical, ownAdvisorCanonical))
           || (!isWrite && !isVerifyTool && inside(canonical, sharedRoot) && !inside(canonical, confidentialCanonical))
           || (!isWrite && !isVerifyTool && sameFile(canonical, join(dataDirCanonical, 'USER.md')))
+          || (!isWrite && !isVerifyTool && matchedKnowledge.matched && matchedKnowledge.classification !== 'confidential')
           || (matchedAuth !== undefined && (!isWrite || matchedAuth.mode === 'read-write'))
       if (!allowedExternal) {
         return formatThreePartRefusal({
@@ -381,6 +394,13 @@ export function checkHardGuardSync(
           reason: `核心档案 ${fileLabel} 禁止通过底层文件工具（${toolName}）直接改写，以免触发工作区外提权弹窗或绕过记忆防投毒闸门。`,
           impact: `本次 ${toolName} 写入已被同步拦截，原文件未修改。`,
           howToFix: `请改用内置工具 remember_preference（支持可选 replaces 参数原地替换既有条目、免提权直写并附带一键撤回）；非主理人席位请在回复中提出建议交由主理人或主人确认。`,
+        })
+      }
+      if (matchedKnowledge.matched && matchedKnowledge.readOnly === true) {
+        return formatThreePartRefusal({
+          reason: `知识库集合 "${matchedKnowledge.collection?.id ?? rawPath}" 为只读参考面，禁止通过 ${toolName} 写入或修改。`,
+          impact: `对 "${rawPath}" 的写入已被同步硬拒，知识库原文保持不变。`,
+          howToFix: '请将分析产出写入干净工作台 deliverables/，或把长期沉淀写入本席 topics/*.md；如需更新知识库原文，请由主人在外部或面板手动维护。',
         })
       }
       const inDeskOrOwn =

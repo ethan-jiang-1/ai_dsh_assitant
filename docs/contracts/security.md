@@ -8,9 +8,10 @@
 2. **`cabinet-external` 读围栏**：无 Shell、无跨会话检索；纯同步 `checkHardGuardSync`（基于会话 `cwd` 缓存 + `realpathSync` 归一）硬拒读 `<dshHome>/sessions/`、`confidential/`、其他幕僚目录及未显式授权外部路径。
 3. **`cabinet-sealed` 断网围栏**：无外网工具且默认不挂通用 `tool-bash`（因 DSH 原生 `sandbox-local` 全平台不断网）；算术走本地无网 `cabinet_calc`；仅 Linux/macOS 可选显式内核断网沙箱。
 4. **双防线挂载与防误弹窗**：纯同步 `checkHardGuardSync` 同时挂在 `'tools/pre-execute'` 最前端与 `ctx.tools.guard`（不可推翻兜底），确保硬拒动作先于审批卡生效，并沿 `session.header.parentSession` 覆盖子代理。
-5. **V3 动态 `confidentialRead` Lite-IFC 门控**：
+5. **V3 动态 `confidentialRead` Lite-IFC 门控与知识集合分级**：
    - 未触及机密且 `contextFiles` 为空、载荷不含敏感路径/凭据特征的纯公网查询直接放行并落审计 `allowed-clean-query`；
-   - 一旦读取 `shared/confidential/`、任何显式授权私有目录、接收 `cabinet-sealed` 或已染污 `cabinet-general` 专席 `cabinet_ask` 结果、或经 `session_recall` 召回受污染会话，`confidentialRead` 即刻动态置位（新建独立专事亦继承发起会话污点，且带外部 `initialSeat` 的 `cabinet_open_matter` 同受 Lite-IFC 审批门约束），后续向 `cabinet-external` 发简报 **100% 触发原生 SHA-256 审批卡**；
+   - **精细密级与可信度（P3）**：`shared/knowledge/`、`advisors/<id>/knowledge/`、显式 `knowledge:` 集合与 `authorizedDirs` 均支持声明 `classification: public | internal | confidential` 与 `trust: curated | external-untrusted`（`authorizedDirs` 省略 `classification` 时向下兼容默认按 `confidential` 处理）。读取或通过 `kb_search` 检索 `public` / `internal` 集合**不会**误触发 `confidentialRead`；读取 `confidential` 集合立即置位 `confidentialRead`；读取或检索 `external-untrusted` 集合立即置位 `untrustedInput` 并自动包裹 `<untrusted_external_data>`；`cabinet-external` / `internal` 席在校验期与运行期双重硬拒 `confidential` 集合；所有只读知识库集合均禁止 `write`/`edit` 篡改；
+   - 一旦读取 `shared/confidential/`、机密 `authorizedDirs`/知识集合、接收 `cabinet-sealed` 或已染污 `cabinet-general` 专席 `cabinet_ask` 结果、或经 `session_recall` 召回受污染会话，`confidentialRead` 即刻动态置位（新建独立专事亦继承发起会话污点，且带外部 `initialSeat` 的 `cabinet_open_matter` 同受 Lite-IFC 审批门约束），后续向 `cabinet-external` 发简报 **100% 触发原生 SHA-256 审批卡**；
    - 接收 `cabinet-external` 结果、经 `session_recall` 召回含外源污点的会话、或接收已染 `untrustedInput` 专席回传时同步置位 `untrustedInput` 并以 `<untrusted_external_data>` 隔离包装。
 6. **反投毒活记忆与异步防循环**：
    - `remember_preference` 按污点分轨：干净轮原子写入 `USER.md`/`shared/MEMORY.md` 并给 1-click 撤回回执；污点轮入 `shared/memory-proposals.json` 轻确认队列（绝不静默改写，亦不丢进不可见草稿箱），硬拒提示注入与不可信 URL；

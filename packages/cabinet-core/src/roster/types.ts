@@ -21,12 +21,49 @@ export type ClearanceLevel = 'internal' | 'confidential'
 
 export const CLEARANCE_LEVELS: readonly ClearanceLevel[] = ['internal', 'confidential']
 
+/** Knowledge sensitivity classification for refined Lite-IFC (P3). */
+export type KnowledgeClassification = 'public' | 'internal' | 'confidential'
+
+export const KNOWLEDGE_CLASSIFICATIONS: readonly KnowledgeClassification[] = [
+  'public',
+  'internal',
+  'confidential',
+]
+
+/** Knowledge source trustworthiness for prompt-injection containment (P3). */
+export type KnowledgeTrust = 'curated' | 'external-untrusted'
+
+export const KNOWLEDGE_TRUST_LEVELS: readonly KnowledgeTrust[] = [
+  'curated',
+  'external-untrusted',
+]
+
+/** Where a knowledge collection lives relative to `<cabinetHome>`. */
+export type KnowledgeScope = 'shared' | 'seat' | 'mount'
+
+/** First-class declarative read-only knowledge collection (distinct from dynamic `MEMORY.md`, P3). */
+export interface KnowledgeCollectionSpec {
+  readonly id: string
+  readonly title: string
+  readonly description?: string
+  readonly scope: KnowledgeScope
+  /** Relative path under `<cabinetHome>` for `shared`/`seat`, or absolute/`~` path for `mount`. */
+  readonly path: string
+  readonly classification: KnowledgeClassification
+  readonly trust: KnowledgeTrust
+  readonly readOnly?: true
+}
+
 /** One explicitly authorized external business directory bound to a seat. */
 export interface AuthorizedDir {
   /** Absolute path to the authorized external directory. */
   readonly path: string
   /** Read-only or explicit read-write authorization (WriteApprover only unlocks `read-write`). */
   readonly mode: 'read' | 'read-write'
+  /** Optional sensitivity level (defaults to `confidential` when omitted for backward safety). */
+  readonly classification?: KnowledgeClassification
+  /** Optional trust level (defaults to `curated` when omitted; `external-untrusted` taints reads). */
+  readonly trust?: KnowledgeTrust
 }
 
 /** Explicit delegation routing hints compiled into the primary advisor's frozen roster directory. */
@@ -94,6 +131,8 @@ export interface SeatSpec {
   readonly routing?: SeatRoutingContract
   /** Optional fine-grained capability profile bounded by `preset` physical tier ceiling (P2). */
   readonly capabilities?: SeatCapabilitiesSpec
+  /** Optional declarative knowledge collections explicitly bound to this seat (P3). */
+  readonly knowledge?: readonly KnowledgeCollectionSpec[]
   /** Optional human-readable rhythm suggestion copied on safe clone (never live schedules). */
   readonly suggestedRhythm?: string
   /** Bound native DSH root session ID, updated atomically on creation and 6-step rotation. */

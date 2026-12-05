@@ -17,8 +17,9 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import { dshCachePath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import {
+  CabinetKnowledgeIndex,
   TAINT_STATE_RELATIVE_PATH,
   TaintTracker,
   TurnWriteBudget,
@@ -33,8 +34,10 @@ import {
   loadEffectiveCabinetManifest,
   loadHomePackManifest,
   loadMatters,
+  matchKnowledgeCollectionPath,
   resolveCanonicalSync,
   resolvePrimarySeat,
+  resolveSeatKnowledgeCollections,
   saveCabinetManifest,
   saveMatters,
   upsertMatter,
@@ -45,6 +48,7 @@ import {
   type HardGuardContext,
   type MatterRecord,
   type PackOrganizationSpec,
+  type ResolvedKnowledgeCollection,
   type SeatSpec,
 } from 'cabinet-core'
 import { installCabinetHostLogger, type CabinetHostLogger } from './observability.ts'
@@ -125,6 +129,7 @@ export class CabinetHostService extends Service {
   readonly dataDir: string
   readonly confidentialDir: string
   readonly taint: TaintTracker
+  readonly knowledgeIndex: CabinetKnowledgeIndex
   readonly writeApprover = new WriteApproverState()
   readonly writeBudget = new TurnWriteBudget()
   readonly observability: CabinetHostLogger
@@ -158,6 +163,7 @@ export class CabinetHostService extends Service {
     // read once here (boot) and rewritten atomically on each observable taint transition; the
     // in-memory `Map` remains the read path. Explicit path: `<cabinetHome>/shared/session-taint.json`.
     this.taint = new TaintTracker({ path: join(this.dataDir, TAINT_STATE_RELATIVE_PATH) })
+    this.knowledgeIndex = new CabinetKnowledgeIndex(dshCachePath({ dshHome: this.dshHome }, 'cabinet', 'kb-index.db'))
 
     // BUG-155: read the manifest BEFORE scaffolding. Bootstrapping the default `desk/` first either
     // skipped the real `deskDir` (custom/relocated desk never got its marker and subdirs) or
@@ -209,6 +215,7 @@ export class CabinetHostService extends Service {
 
     // Drain only already in-flight local disk writes on plugin teardown (never start new network calls)
     ctx.effect(() => async () => {
+      this.knowledgeIndex.close()
       this.observability.dispose()
       if (this.inFlightWrites.size > 0) {
         await Promise.allSettled([...this.inFlightWrites])
@@ -503,10 +510,23 @@ export class CabinetHostService extends Service {
     return this.sessionCwd.get(sid) ?? this.sessionCwd.get(rootSid) ?? this.activeDeskDir
   }
 
+  /** Resolve every knowledge collection permitted for `seat` (shared + seat + explicit mounts + optional topics). */
+  resolveSeatKnowledge(seat: SeatSpec, includeTopics = false): readonly ResolvedKnowledgeCollection[] {
+    const packLoaded = loadHomePackManifest(this.dataDir)
+    const sharedKnowledge = packLoaded.kind === 'ok' ? packLoaded.value.knowledge : undefined
+    return resolveSeatKnowledgeCollections({
+      dataDir: this.dataDir,
+      seat,
+      ...(sharedKnowledge !== undefined ? { sharedKnowledge } : {}),
+      includeTopics,
+    })
+  }
+
   /**
-   * Collect all confidential directories whose read/search must mark `confidentialRead` (BUG-374):
-   * `shared/confidential/`, every seat's `authorizedDirs`, `<dshHome>/sessions/`, and non-external
-   * advisor private directories (`advisors/<id>/`, excluding caller's own non-sealed directory).
+   * Collect all confidential directories whose read/search must mark `confidentialRead` (BUG-374 + P3):
+   * `shared/confidential/`, confidential `authorizedDirs` (omitted classification defaults to
+   * confidential; explicit `public`/`internal` does NOT trigger confidential taint), confidential
+   * knowledge collections, `<dshHome>/sessions/`, and non-external advisor private directories.
    */
   getConfidentialRootsForTaint(cwd: string, callerSeatId?: string): readonly string[] {
     const roots = [
@@ -515,7 +535,14 @@ export class CabinetHostService extends Service {
     ]
     for (const s of this.manifest.seats) {
       for (const d of s.authorizedDirs) {
-        roots.push(resolveCanonicalSync(d.path, cwd))
+        if (d.classification === undefined || d.classification === 'confidential') {
+          roots.push(resolveCanonicalSync(d.path, cwd))
+        }
+      }
+      for (const col of this.resolveSeatKnowledge(s, false)) {
+        if (col.classification === 'confidential') {
+          roots.push(resolveCanonicalSync(col.rootPath, cwd))
+        }
       }
       if (s.preset !== 'cabinet-external' && (callerSeatId === undefined || s.id !== callerSeatId || s.preset === 'cabinet-sealed')) {
         roots.push(resolveCanonicalSync(join(this.dataDir, 'advisors', s.id), cwd))
@@ -524,7 +551,7 @@ export class CabinetHostService extends Service {
     return roots
   }
 
-  /** Whether `canonicalPath` belongs to any confidential vault, cross-seat private dir, or `sessions/`. */
+  /** Whether `canonicalPath` belongs to any confidential vault, confidential knowledge collection, cross-seat private dir, or `sessions/`. */
   isConfidentialReadTarget(canonicalPath: string, cwd: string, callerSeatId?: string): boolean {
     const caseFold = process.platform === 'darwin' || process.platform === 'win32'
     const fold = (p: string): string => (caseFold ? p.toLowerCase() : p)
@@ -546,16 +573,32 @@ export class CabinetHostService extends Service {
     return false
   }
 
+  /** Whether `canonicalPath` falls inside an `external-untrusted` knowledge collection or authorized directory (P3). */
+  isUntrustedReadTarget(canonicalPath: string, cwd: string, seat: SeatSpec): boolean {
+    const caseFold = process.platform === 'darwin' || process.platform === 'win32'
+    const fold = (p: string): string => (caseFold ? p.toLowerCase() : p)
+    const target = fold(canonicalPath)
+    for (const d of seat.authorizedDirs) {
+      if (d.trust === 'external-untrusted' && isInsideDir(target, fold(resolveCanonicalSync(d.path, cwd)))) {
+        return true
+      }
+    }
+    const matched = matchKnowledgeCollectionPath(canonicalPath, this.resolveSeatKnowledge(seat, false), caseFold)
+    return matched.matched && matched.trust === 'external-untrusted'
+  }
+
   /** Build the pure synchronous `HardGuardContext` for `checkHardGuardSync`. */
   buildHardGuardContext(agent: Agent): HardGuardContext {
+    const seat = this.resolveEffectiveSeat(agent)
     return {
       dshHome: this.dshHome,
       userHome: this.userHome,
       dataDir: this.dataDir,
       deskDir: this.activeDeskDir,
       confidentialDir: this.confidentialDir,
-      seat: this.resolveEffectiveSeat(agent),
+      seat,
       sessionCwd: this.resolveSessionCwd(agent),
+      knowledgeCollections: this.resolveSeatKnowledge(seat, false),
     }
   }
 

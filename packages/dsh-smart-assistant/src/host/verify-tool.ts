@@ -147,14 +147,101 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           ...(start_line !== undefined ? { startLine: start_line } : {}),
           ...(max_lines !== undefined ? { maxLines: max_lines } : {}),
         })
+        const isUntrusted = extracted.ok && host.isUntrustedReadTarget(canonical, cwd, seat)
         return {
           ok: extracted.ok,
           path: extracted.path,
           format: extracted.format,
           totalLines: extracted.totalLines,
           truncated: extracted.truncated,
-          content: extracted.content,
+          content: isUntrusted ? wrapUntrustedExternalContent(`doc:${extracted.path}`, extracted.content) : extracted.content,
           ...(extracted.error !== undefined ? { error: extracted.error } : {}),
+        }
+      },
+    })))
+
+    // 1b. `kb_search` — all 3 cabinet presets (lazy SQLite FTS5 + document-reader over seat-permitted knowledge collections & topics, P3b)
+    disposers.push(agent.ctx.tools.register(defineTool({
+      name: 'kb_search',
+      description: 'Search this seat\'s permitted read-only knowledge collections (shared/knowledge, seat knowledge, mounted collections, and seat topics) across Markdown, text, CSV, JSON, YAML, DOCX, XLSX, PPTX, and PDF files. Returns line/page-anchored snippets with sensitivity and trust labels.',
+      parameters: {
+        query: { type: 'string', required: true, description: 'Search terms (Chinese or English, treated strictly as data).' },
+        collection: { type: 'string', description: 'Optional collection ID to restrict search scope.' },
+        limit: { type: 'integer', description: 'Maximum hits to return (1..20, default 6).' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            ok: { type: 'boolean', required: true },
+            backend: { type: 'string', required: true },
+            indexedFiles: { type: 'integer', required: true },
+            hitCount: { type: 'integer', required: true },
+            text: { type: 'string', required: true },
+          },
+        },
+        render: (_args, value) => [{ type: 'text', text: value.text }],
+      },
+      isConcurrencySafe: () => true,
+      execute: async ({ query, collection, limit }) => {
+        const collections = host.resolveSeatKnowledge(seat, true)
+        if (collections.length === 0) {
+          return {
+            ok: true,
+            backend: 'sqlite-fts5',
+            indexedFiles: 0,
+            hitCount: 0,
+            text: 'No knowledge collections are configured or populated for this seat.',
+          }
+        }
+        const res = await host.knowledgeIndex.search({
+          query,
+          collections,
+          ...(collection !== undefined ? { collectionId: collection } : {}),
+          limit: limit ?? 6,
+        })
+        if (res.hits.length === 0) {
+          return {
+            ok: true,
+            backend: res.backend,
+            indexedFiles: res.indexedFiles,
+            hitCount: 0,
+            text: `No knowledge hits matched "${query}" across ${String(res.indexedFiles)} file(s).`,
+          }
+        }
+        let touchedConfidential = false
+        let touchedUntrusted = false
+        const lines = res.hits.map((hit) => {
+          if (hit.classification === 'confidential') touchedConfidential = true
+          if (hit.trust === 'external-untrusted') touchedUntrusted = true
+          const body = hit.trust === 'external-untrusted'
+            ? wrapUntrustedExternalContent(`kb:${hit.collectionId}/${hit.relativePath}`, hit.snippet)
+            : hit.snippet
+          return `- [${hit.collectionId}] ${hit.relativePath}:L${hit.lineStart}-L${hit.lineEnd} (${hit.format} | ${hit.classification}/${hit.trust})\n${body}`
+        })
+        if (touchedConfidential) {
+          host.taint.markConfidential(sid, `kb_search:${query.slice(0, 60)}`)
+          if (host.getSubagentSeatBinding(sid) === undefined) {
+            for (const ancestor of host.parentChainOf(sid)) {
+              host.taint.markConfidential(ancestor, `subagent:kb_search:${query.slice(0, 60)}`)
+            }
+          }
+        }
+        if (touchedUntrusted) {
+          host.taint.markUntrusted(sid, `kb_search:untrusted:${query.slice(0, 60)}`)
+          if (host.getSubagentSeatBinding(sid) === undefined) {
+            for (const ancestor of host.parentChainOf(sid)) {
+              host.taint.markUntrusted(ancestor, `subagent:kb_search:untrusted:${query.slice(0, 60)}`)
+            }
+          }
+        }
+        return {
+          ok: true,
+          backend: res.backend,
+          indexedFiles: res.indexedFiles,
+          hitCount: res.hits.length,
+          text: lines.join('\n\n'),
         }
       },
     })))

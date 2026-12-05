@@ -111,6 +111,30 @@
       }
     },
     {
+      "name": "kb_search",
+      "description": "Search this seat's permitted read-only knowledge collections (shared/knowledge, seat knowledge, mounted collections, and seat topics) across Markdown, text, CSV, JSON, YAML, DOCX, XLSX, PPTX, and PDF files. Returns line/page-anchored snippets with sensitivity and trust labels.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search terms (Chinese or English, treated strictly as data)."
+          },
+          "collection": {
+            "type": "string",
+            "description": "Optional collection ID to restrict search scope."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hits to return (1..20, default 6)."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
       "name": "present",
       "description": "Declare existing files as final deliverables for the user. Use it when the user needs a separate file, especially Office documents, spreadsheets, and slide decks; prefer your final response when that suffices. The user opens the current files; their contents are not copied.",
       "parameters": {

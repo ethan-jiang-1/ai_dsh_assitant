@@ -491,12 +491,18 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       const recursiveSearch = RECURSIVE_SEARCH_TOOLS.has(exec.name)
       const before = host.taint.effective(sid, host.parentChainOf(sid))
       let newlyMarked = false
+      let newlyUntrusted = false
       for (const rawPath of extractToolPathArgs(exec.name, args, cwd)) {
         const canonical = resolveCanonicalSync(rawPath, cwd)
+        if (host.isUntrustedReadTarget(canonical, cwd, seat)) {
+          host.taint.markUntrusted(sid, `untrusted-kb:${rawPath}`)
+          taintAncestors(sid, (ancestor) => host.taint.markUntrusted(ancestor, `subagent:untrusted-kb:${rawPath}`))
+          newlyUntrusted = true
+        }
         const directHit = host.isConfidentialReadTarget(canonical, cwd, seat.id)
         // BUG-144(a) + BUG-374: `grep`/`glob` walk the WHOLE subtree they are rooted at. An ancestor of
-        // `shared/confidential/`, any seat's private `authorizedDirs`, non-external `advisors/<id>/`,
-        // or `<dshHome>/sessions/` can surface private content without naming it directly.
+        // `shared/confidential/`, any seat's confidential `authorizedDirs`, confidential knowledge
+        // collections, non-external `advisors/<id>/`, or `<dshHome>/sessions/` can surface private content.
         const scopeCoversSecretRoot = recursiveSearch
           && privateDirs.some(dir => isInsideDir(fold(dir), fold(canonical)))
         if (!directHit && !scopeCoversSecretRoot) continue
@@ -514,7 +520,16 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
           seatId: seat.id,
           toolName: exec.name,
           confidentialRead: true,
-          untrustedInput: before.untrustedInput,
+          untrustedInput: before.untrustedInput || newlyUntrusted,
+        }, { logger: log })
+      } else if (newlyUntrusted && !before.untrustedInput) {
+        recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
+          kind: 'taint',
+          outcome: 'untrusted-marked',
+          seatId: seat.id,
+          toolName: exec.name,
+          confidentialRead: before.confidentialRead || newlyMarked,
+          untrustedInput: true,
         }, { logger: log })
       }
     }

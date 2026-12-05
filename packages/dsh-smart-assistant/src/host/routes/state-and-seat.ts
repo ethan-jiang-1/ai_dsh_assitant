@@ -11,6 +11,8 @@ import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@deepseek-ai/dsh-schedule'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import {
+  KNOWLEDGE_CLASSIFICATIONS,
+  KNOWLEDGE_TRUST_LEVELS,
   RevisionConflictError,
   SEAT_ID_RE,
   SEAT_MANIFEST_FILE,
@@ -26,10 +28,14 @@ import {
   validateCabinetManifest,
   validateDeskDir,
   validateSeatCapabilities,
+  validateSeatKnowledge,
   writeSeatYaml,
   type AuthorizedDir,
   type CabinetPresetId,
   type ClearanceLevel,
+  type KnowledgeClassification,
+  type KnowledgeCollectionSpec,
+  type KnowledgeTrust,
   type SeatCapabilitiesSpec,
   type SeatRoutingContract,
   type SeatSpec,
@@ -66,7 +72,22 @@ function parseAuthorizedDirs(
     if (!isAbsolute(expanded)) return undefined
     const resolvedPath = resolve(expanded)
     if (isForbiddenAuthorizedDir(resolvedPath, boundaries) !== undefined) return undefined
-    out.push({ path: resolvedPath, mode: rec.mode })
+    let classification: KnowledgeClassification | undefined
+    if (rec.classification !== undefined) {
+      if (!KNOWLEDGE_CLASSIFICATIONS.includes(rec.classification as KnowledgeClassification)) return undefined
+      classification = rec.classification as KnowledgeClassification
+    }
+    let trust: KnowledgeTrust | undefined
+    if (rec.trust !== undefined) {
+      if (!KNOWLEDGE_TRUST_LEVELS.includes(rec.trust as KnowledgeTrust)) return undefined
+      trust = rec.trust as KnowledgeTrust
+    }
+    out.push({
+      path: resolvedPath,
+      mode: rec.mode,
+      ...(classification !== undefined ? { classification } : {}),
+      ...(trust !== undefined ? { trust } : {}),
+    })
   }
   return out
 }
@@ -356,6 +377,10 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
     }),
   }
 
+  const knowledgeBySeat = Object.fromEntries(
+    manifest.seats.map(s => [s.id, host.resolveSeatKnowledge(s, false)]),
+  )
+
   const reconcileError = roster.getReconcileError()
   return jsonRes({
     ok: true,
@@ -367,6 +392,7 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
     auditTail,
     deliverables,
     schedulesBySeat,
+    knowledgeBySeat,
     seatBlankById,
     primaryTopicSessionIds,
     matters,
@@ -479,6 +505,14 @@ export async function handlePostSeat(ctx: Context, host: CabinetHostService, ros
         }
         nextCaps = capRes.value
       }
+      let nextKnowledge: readonly KnowledgeCollectionSpec[] | undefined
+      if (body.knowledge !== undefined) {
+        const kbRes = validateSeatKnowledge(body.knowledge, preset, clearance, id)
+        if (kbRes.kind !== 'ok') {
+          return jsonRes({ ok: false, error: kbRes.kind === 'corrupt' ? kbRes.reason : 'Invalid knowledge collections.' }, 400)
+        }
+        nextKnowledge = kbRes.value
+      }
       const nextRouting = parseRoutingContract(body.routing)
       const nextSeat: SeatSpec = {
         id,
@@ -494,6 +528,7 @@ export async function handlePostSeat(ctx: Context, host: CabinetHostService, ros
         color: typeof body.color === 'string' && body.color.trim() !== '' ? body.color.trim() : '#0f766e',
         ...(nextRouting !== undefined ? { routing: nextRouting } : {}),
         ...(nextCaps !== undefined ? { capabilities: nextCaps } : {}),
+        ...(nextKnowledge !== undefined && nextKnowledge.length > 0 ? { knowledge: nextKnowledge } : {}),
       }
       const connected = connectSeatToPrimaryIfEnabled(
         host,
@@ -555,7 +590,7 @@ export async function handlePostSeat(ctx: Context, host: CabinetHostService, ros
           ? existing.authorizedDirs
           : parseAuthorizedDirs(body.authorizedDirs, { userHome: host.userHome, dshHome: host.dshHome, dataDir: host.dataDir })
         if (nextDirs === undefined) return jsonRes({ ok: false, error: 'Invalid authorizedDirs.' }, 400)
-        const { primary: existingPrimary, routing: existingRouting, capabilities: existingCaps, ...existingWithoutPrimary } = existing
+        const { primary: existingPrimary, routing: existingRouting, capabilities: existingCaps, knowledge: existingKnowledge, ...existingWithoutPrimary } = existing
         let nextBadge = existing.badge
         if ('badge' in body) {
           if (typeof body.badge !== 'string' || body.badge.trim() === '') {
@@ -576,6 +611,18 @@ export async function handlePostSeat(ctx: Context, host: CabinetHostService, ros
             ? clampCapabilitiesForPreset(existingCaps, nextPreset)
             : existingCaps
         }
+        let nextKnowledge: readonly KnowledgeCollectionSpec[] | undefined
+        if ('knowledge' in body) {
+          const kbRes = validateSeatKnowledge(body.knowledge, nextPreset, nextClearance, seatId)
+          if (kbRes.kind !== 'ok') {
+            return jsonRes({ ok: false, error: kbRes.kind === 'corrupt' ? kbRes.reason : 'Invalid knowledge collections.' }, 400)
+          }
+          nextKnowledge = kbRes.value
+        } else if (existingKnowledge !== undefined) {
+          nextKnowledge = nextPreset === 'cabinet-external' || nextClearance === 'internal'
+            ? existingKnowledge.filter(k => k.classification !== 'confidential')
+            : existingKnowledge
+        }
         updated = {
           ...existingWithoutPrimary,
           ...(nextPreset === 'cabinet-general' && existingPrimary === true ? { primary: true } : {}),
@@ -589,6 +636,7 @@ export async function handlePostSeat(ctx: Context, host: CabinetHostService, ros
           ...(Array.isArray(body.skills) ? { skills: body.skills.filter((v): v is string => typeof v === 'string') } : {}),
           ...(nextRouting !== undefined ? { routing: nextRouting } : {}),
           ...(nextCaps !== undefined ? { capabilities: nextCaps } : {}),
+          ...(nextKnowledge !== undefined && nextKnowledge.length > 0 ? { knowledge: nextKnowledge } : {}),
           badge: nextBadge,
           color: typeof body.color === 'string' && body.color.trim() !== '' ? body.color.trim() : existing.color,
         }
@@ -597,6 +645,7 @@ export async function handlePostSeat(ctx: Context, host: CabinetHostService, ros
       const securityChanged = updated.clearance !== existing.clearance
         || JSON.stringify(updated.authorizedDirs) !== JSON.stringify(existing.authorizedDirs)
         || JSON.stringify(updated.capabilities) !== JSON.stringify(existing.capabilities)
+        || JSON.stringify(updated.knowledge) !== JSON.stringify(existing.knowledge)
       if ((presetChanged || securityChanged) && updated.disabled !== true && existing.currentSessionId !== undefined) {
         const busy = roster.isSeatBusy(seatId)
         if (busy.busy) {

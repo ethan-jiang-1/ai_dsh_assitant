@@ -25,7 +25,7 @@ afterEach(async () => {
 })
 
 /** Registered by `cabinet-host` (`installVerifyTools` + `installBrainHooks`) on the agent scope. */
-const CABINET_HOST_TOOLS = ['session_recall', 'remember_preference', 'verify_deliverable', 'read_document']
+const CABINET_HOST_TOOLS = ['session_recall', 'remember_preference', 'verify_deliverable', 'read_document', 'kb_search']
 /** Registered by `cabinet-roster` (`CabinetRosterService`) on the agent scope. */
 const CABINET_ROSTER_TOOLS = ['cabinet_open_matter', 'cabinet_ask']
 const NATIVE_BUILT_INS = ['read', 'glob', 'skill']

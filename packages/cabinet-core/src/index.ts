@@ -27,6 +27,9 @@ export * from './roster/routines.ts'
 export * from './roster/matters.ts'
 export * from './roster/deliverable-contract.ts'
 
+export * from './knowledge/catalog.ts'
+export * from './knowledge/index-engine.ts'
+
 export * from './brain/seed.ts'
 export * from './brain/recall.ts'
 export * from './brain/memory-guard.ts'

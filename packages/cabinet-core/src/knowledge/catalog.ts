@@ -1,0 +1,508 @@
+/**
+ * First-class declarative knowledge collections & refined Lite-IFC path classification (P3a).
+ *
+ * Clearly separates dynamic subjective Memory (`MEMORY.md`, <= 200 lines) from objective read-only
+ * Knowledge Collections (`shared/knowledge/`, `advisors/<id>/knowledge/`, or mounted directories),
+ * each stamped with `classification` (`public | internal | confidential`) and `trust`
+ * (`curated | external-untrusted`).
+ *
+ * Zero `@deepseek-ai/*` imports; zero hardcoded showcase seat IDs.
+ *
+ * @module cabinet-core/knowledge/catalog
+ */
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { extname, isAbsolute, join, relative, resolve } from 'node:path'
+import { parseYamlDocument } from '../safety/parse.ts'
+import { corrupt, ok, type ReadResult } from '../safety/result.ts'
+import { isInsideDir, resolveCanonicalSync } from '../ifc/paths.ts'
+import {
+  KNOWLEDGE_CLASSIFICATIONS,
+  KNOWLEDGE_TRUST_LEVELS,
+  type CabinetPresetId,
+  type ClearanceLevel,
+  type KnowledgeClassification,
+  type KnowledgeCollectionSpec,
+  type KnowledgeScope,
+  type KnowledgeTrust,
+  type SeatSpec,
+} from '../roster/types.ts'
+
+export const KNOWLEDGE_INDEX_FILE = 'index.yaml'
+export const KNOWLEDGE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/u
+
+const COLLECTION_KEYS = new Set([
+  'id',
+  'title',
+  'description',
+  'scope',
+  'path',
+  'classification',
+  'trust',
+  'readOnly',
+])
+
+const SCOPES = new Set<KnowledgeScope>(['shared', 'seat', 'mount'])
+const CLASSIFICATIONS = new Set<KnowledgeClassification>(KNOWLEDGE_CLASSIFICATIONS)
+const TRUSTS = new Set<KnowledgeTrust>(KNOWLEDGE_TRUST_LEVELS)
+
+const READABLE_DOC_EXTS = new Set([
+  '.md', '.markdown', '.txt', '.csv', '.tsv', '.json', '.jsonl', '.yml', '.yaml',
+  '.docx', '.xlsx', '.pptx', '.pdf', '.html', '.htm', '.xml',
+])
+
+const CASE_FOLDING_PLATFORMS = new Set<NodeJS.Platform>(['darwin', 'win32'])
+
+/** One runtime-resolved knowledge collection visible to a seat. */
+export interface ResolvedKnowledgeCollection {
+  readonly id: string
+  readonly title: string
+  readonly description: string
+  readonly scope: KnowledgeScope
+  /** Display path (relative under `<cabinetHome>` for shared/seat, or mount path). */
+  readonly path: string
+  /** Canonical absolute root directory on disk. */
+  readonly rootPath: string
+  readonly classification: KnowledgeClassification
+  readonly trust: KnowledgeTrust
+  readonly readOnly: boolean
+  readonly docCount: number
+  readonly source: 'pack' | 'seat' | 'discovered' | 'topics'
+}
+
+export interface KnowledgePathMatch {
+  readonly matched: boolean
+  readonly collection?: ResolvedKnowledgeCollection
+  readonly classification?: KnowledgeClassification
+  readonly trust?: KnowledgeTrust
+  readonly readOnly?: boolean
+}
+
+function expandMountPath(raw: string): string {
+  const trimmed = raw.trim()
+  const home = homedir()
+  if (trimmed === '~') return home
+  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) return join(home, trimmed.slice(2))
+  return trimmed
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isSafeRelativeSubpath(raw: string): boolean {
+  const norm = raw.trim().replaceAll('\\', '/')
+  if (norm === '' || norm.startsWith('/') || /^[a-zA-Z]:/u.test(norm)) return false
+  const parts = norm.split('/').filter(Boolean)
+  if (parts.length === 0) return false
+  return !parts.some(p => p === '.' || p === '..')
+}
+
+/** Validate a single declarative `KnowledgeCollectionSpec` with physical clearance enforcement. */
+export function validateKnowledgeCollection(
+  raw: unknown,
+  preset: CabinetPresetId,
+  clearance: ClearanceLevel,
+  label: string,
+): ReadResult<KnowledgeCollectionSpec> {
+  if (!isPlainRecord(raw)) return corrupt(`${label} must be a mapping`)
+  const extra = Object.keys(raw).filter(k => !COLLECTION_KEYS.has(k))
+  if (extra.length > 0) return corrupt(`${label} has unknown key(s): ${extra.join(', ')}`)
+
+  const id = typeof raw.id === 'string' ? raw.id.trim() : ''
+  if (!KNOWLEDGE_ID_RE.test(id)) return corrupt(`${label}.id "${id}" must match ${KNOWLEDGE_ID_RE.source}`)
+
+  const title = typeof raw.title === 'string' ? raw.title.trim() : ''
+  if (title === '' || title.length > 80) return corrupt(`${label}.title must be a non-empty string (<= 80 chars)`)
+
+  let description: string | undefined
+  if (raw.description !== undefined) {
+    if (typeof raw.description !== 'string' || raw.description.trim().length > 240) {
+      return corrupt(`${label}.description must be a string (<= 240 chars)`)
+    }
+    const clean = raw.description.trim()
+    if (clean !== '') description = clean
+  }
+
+  const scope = raw.scope as KnowledgeScope
+  if (!SCOPES.has(scope)) return corrupt(`${label}.scope must be "shared", "seat", or "mount"`)
+
+  const rawPath = typeof raw.path === 'string' ? raw.path.trim() : ''
+  if (rawPath === '') return corrupt(`${label}.path must be a non-empty path`)
+  if (scope === 'mount') {
+    const expanded = expandMountPath(rawPath)
+    if (!isAbsolute(expanded)) return corrupt(`${label}.path must be an absolute (or ~/...) path for scope "mount"`)
+  } else if (!isSafeRelativeSubpath(rawPath)) {
+    return corrupt(`${label}.path "${rawPath}" must be a safe relative path under <cabinetHome>`)
+  }
+
+  const classification = raw.classification as KnowledgeClassification
+  if (!CLASSIFICATIONS.has(classification)) {
+    return corrupt(`${label}.classification must be "public", "internal", or "confidential"`)
+  }
+  if ((preset === 'cabinet-external' || clearance === 'internal') && classification === 'confidential') {
+    return corrupt(`${label}: ${preset} (${clearance}) cannot bind confidential knowledge collection "${id}"`)
+  }
+
+  const trust = (raw.trust === undefined ? 'curated' : raw.trust) as KnowledgeTrust
+  if (!TRUSTS.has(trust)) {
+    return corrupt(`${label}.trust must be "curated" or "external-untrusted"`)
+  }
+
+  if (raw.readOnly !== undefined && raw.readOnly !== true) {
+    return corrupt(`${label}.readOnly must be true when specified`)
+  }
+
+  return ok({
+    id,
+    title,
+    ...(description !== undefined ? { description } : {}),
+    scope,
+    path: scope === 'mount' ? expandMountPath(rawPath) : rawPath.replaceAll('\\', '/'),
+    classification,
+    trust,
+    readOnly: true,
+  })
+}
+
+/** Validate an array of `KnowledgeCollectionSpec` declarations on a seat or pack. */
+export function validateSeatKnowledge(
+  raw: unknown,
+  preset: CabinetPresetId,
+  clearance: ClearanceLevel,
+  label: string,
+): ReadResult<readonly KnowledgeCollectionSpec[] | undefined> {
+  if (raw === undefined) return ok(undefined)
+  if (!Array.isArray(raw)) return corrupt(`${label}.knowledge must be an array`)
+  const out: KnowledgeCollectionSpec[] = []
+  const seen = new Set<string>()
+  for (let i = 0; i < raw.length; i += 1) {
+    const res = validateKnowledgeCollection(raw[i], preset, clearance, `${label}.knowledge[${i}]`)
+    if (res.kind !== 'ok') return res
+    if (seen.has(res.value.id)) {
+      return corrupt(`${label}.knowledge has duplicate collection id "${res.value.id}"`)
+    }
+    seen.add(res.value.id)
+    out.push(res.value)
+  }
+  return ok(out)
+}
+
+/** Count readable non-index document files under `rootDir` (bounded walk, skips symlinks). */
+export function countKnowledgeDocuments(rootDir: string, maxWalk = 400): number {
+  if (!existsSync(rootDir)) return 0
+  let count = 0
+  let visited = 0
+  const walk = (dir: string, depth: number): void => {
+    if (depth > 6 || visited >= maxWalk) return
+    let entries
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (visited >= maxWalk) return
+      if (entry.name.startsWith('.')) continue
+      const full = join(dir, entry.name)
+      const st = lstatSync(full, { throwIfNoEntry: false })
+      if (st === undefined || st.isSymbolicLink()) continue
+      if (st.isDirectory()) {
+        walk(full, depth + 1)
+      } else if (st.isFile()) {
+        visited += 1
+        if (entry.name === KNOWLEDGE_INDEX_FILE) continue
+        if (READABLE_DOC_EXTS.has(extname(entry.name).toLowerCase())) count += 1
+      }
+    }
+  }
+  walk(rootDir, 0)
+  return count
+}
+
+interface DiscoverDirDefaults {
+  readonly defaultId: string
+  readonly defaultTitle: string
+  readonly defaultDescription: string
+  readonly scope: 'shared' | 'seat'
+  readonly relDir: string
+  readonly defaultClassification: KnowledgeClassification
+  readonly defaultTrust: KnowledgeTrust
+}
+
+/** Discover knowledge collection(s) declared via `index.yaml` or implicit docs inside a directory. */
+export function discoverKnowledgeDirectory(
+  dataDir: string,
+  defaults: DiscoverDirDefaults,
+): readonly ResolvedKnowledgeCollection[] {
+  const absDir = resolve(dataDir, defaults.relDir)
+  if (!existsSync(absDir)) return []
+  const st = lstatSync(absDir, { throwIfNoEntry: false })
+  if (st === undefined || st.isSymbolicLink() || !st.isDirectory()) return []
+
+  const indexPath = join(absDir, KNOWLEDGE_INDEX_FILE)
+  const canonicalDir = resolveCanonicalSync(absDir, dataDir)
+  if (existsSync(indexPath)) {
+    try {
+      const parsed = parseYamlDocument<unknown>(readFileSync(indexPath, 'utf8'), (v): v is unknown => v !== undefined)
+      if (parsed.kind === 'ok' && isPlainRecord(parsed.value)) {
+        const raw = parsed.value
+        if (Array.isArray(raw.collections)) {
+          const out: ResolvedKnowledgeCollection[] = []
+          for (const item of raw.collections) {
+            if (!isPlainRecord(item)) continue
+            const id = typeof item.id === 'string' && KNOWLEDGE_ID_RE.test(item.id.trim()) ? item.id.trim() : undefined
+            const title = typeof item.title === 'string' && item.title.trim() !== '' ? item.title.trim() : undefined
+            if (id === undefined || title === undefined) continue
+            const subPath = typeof item.path === 'string' && item.path.trim() !== '' ? item.path.trim() : '.'
+            if (subPath !== '.' && !isSafeRelativeSubpath(subPath)) continue
+            const colAbs = subPath === '.' ? absDir : resolve(absDir, subPath)
+            if (!isInsideDir(resolveCanonicalSync(colAbs, dataDir), canonicalDir)) continue
+            const cls = CLASSIFICATIONS.has(item.classification as KnowledgeClassification)
+              ? (item.classification as KnowledgeClassification)
+              : defaults.defaultClassification
+            const trust = TRUSTS.has(item.trust as KnowledgeTrust)
+              ? (item.trust as KnowledgeTrust)
+              : defaults.defaultTrust
+            const relDisplay = relative(resolve(dataDir), colAbs).replaceAll('\\', '/') || defaults.relDir
+            out.push({
+              id,
+              title,
+              description: typeof item.description === 'string' ? item.description.trim() : '',
+              scope: defaults.scope,
+              path: relDisplay,
+              rootPath: resolveCanonicalSync(colAbs, dataDir),
+              classification: cls,
+              trust,
+              readOnly: true,
+              docCount: countKnowledgeDocuments(colAbs),
+              source: 'discovered',
+            })
+          }
+          if (out.length > 0) return out
+        }
+        // Single-collection index.yaml (`{ id, title, description, classification, trust }`)
+        const id = typeof raw.id === 'string' && KNOWLEDGE_ID_RE.test(raw.id.trim())
+          ? raw.id.trim()
+          : defaults.defaultId
+        const title = typeof raw.title === 'string' && raw.title.trim() !== ''
+          ? raw.title.trim()
+          : defaults.defaultTitle
+        const description = typeof raw.description === 'string' && raw.description.trim() !== ''
+          ? raw.description.trim()
+          : defaults.defaultDescription
+        const cls = CLASSIFICATIONS.has(raw.classification as KnowledgeClassification)
+          ? (raw.classification as KnowledgeClassification)
+          : defaults.defaultClassification
+        const trust = TRUSTS.has(raw.trust as KnowledgeTrust)
+          ? (raw.trust as KnowledgeTrust)
+          : defaults.defaultTrust
+        return [{
+          id,
+          title,
+          description,
+          scope: defaults.scope,
+          path: defaults.relDir,
+          rootPath: canonicalDir,
+          classification: cls,
+          trust,
+          readOnly: true,
+          docCount: countKnowledgeDocuments(absDir),
+          source: 'discovered',
+        }]
+      }
+    } catch {
+      // Fall through to implicit discovery
+    }
+  }
+
+  const docCount = countKnowledgeDocuments(absDir)
+  if (docCount === 0) return []
+  return [{
+    id: defaults.defaultId,
+    title: defaults.defaultTitle,
+    description: defaults.defaultDescription,
+    scope: defaults.scope,
+    path: defaults.relDir,
+    rootPath: canonicalDir,
+    classification: defaults.defaultClassification,
+    trust: defaults.defaultTrust,
+    readOnly: true,
+    docCount,
+    source: 'discovered',
+  }]
+}
+
+function isPermittedForSeat(seat: SeatSpec, classification: KnowledgeClassification): boolean {
+  if (seat.preset === 'cabinet-external' || seat.clearance === 'internal') {
+    return classification !== 'confidential'
+  }
+  return true
+}
+
+export interface ResolveSeatKnowledgeOptions {
+  readonly dataDir: string
+  readonly seat: SeatSpec
+  /** Optional shared collections from `pack.yaml`. */
+  readonly sharedKnowledge?: readonly KnowledgeCollectionSpec[]
+  /** When true, also includes writable `advisors/<seatId>/topics/` as `seat-topics` for unified `kb_search`. */
+  readonly includeTopics?: boolean
+}
+
+/**
+ * Resolve every knowledge collection a seat is permitted to access, enforcing physical clearance
+ * ceilings (`cabinet-external` / `internal` NEVER receive `confidential` collections).
+ */
+export function resolveSeatKnowledgeCollections(
+  options: ResolveSeatKnowledgeOptions,
+): readonly ResolvedKnowledgeCollection[] {
+  const { dataDir, seat, sharedKnowledge, includeTopics = false } = options
+  const byId = new Map<string, ResolvedKnowledgeCollection>()
+  const addIfPermitted = (col: ResolvedKnowledgeCollection): void => {
+    if (!isPermittedForSeat(seat, col.classification)) return
+    byId.set(col.id, col)
+  }
+
+  // 1. Discovered `shared/knowledge/`
+  for (const col of discoverKnowledgeDirectory(dataDir, {
+    defaultId: 'shared-knowledge',
+    defaultTitle: '共享知识库',
+    defaultDescription: '跨幕僚共享的口径、规范与参考资料。',
+    scope: 'shared',
+    relDir: 'shared/knowledge',
+    defaultClassification: 'internal',
+    defaultTrust: 'curated',
+  })) {
+    addIfPermitted(col)
+  }
+
+  // 2. Explicit pack-level shared collections (if any)
+  for (const spec of sharedKnowledge ?? []) {
+    const abs = spec.scope === 'mount' ? expandMountPath(spec.path) : resolve(dataDir, spec.path)
+    addIfPermitted({
+      id: spec.id,
+      title: spec.title,
+      description: spec.description ?? '',
+      scope: spec.scope,
+      path: spec.path,
+      rootPath: resolveCanonicalSync(abs, dataDir),
+      classification: spec.classification,
+      trust: spec.trust,
+      readOnly: true,
+      docCount: countKnowledgeDocuments(abs),
+      source: 'pack',
+    })
+  }
+
+  // 3. Discovered seat-private `advisors/<seatId>/knowledge/`
+  const seatKnowledgeRel = `advisors/${seat.id}/knowledge`
+  for (const col of discoverKnowledgeDirectory(dataDir, {
+    defaultId: `${seat.id}-knowledge`,
+    defaultTitle: `${seat.displayName}专属知识库`,
+    defaultDescription: `${seat.displayName}的领域准则与参考文档。`,
+    scope: 'seat',
+    relDir: seatKnowledgeRel,
+    defaultClassification: seat.clearance === 'confidential' ? 'confidential' : 'internal',
+    defaultTrust: 'curated',
+  })) {
+    addIfPermitted(col)
+  }
+
+  // 4. Explicit `seat.knowledge` declarations (may override metadata or mount external read-only dirs)
+  for (const spec of seat.knowledge ?? []) {
+    const abs = spec.scope === 'mount' ? expandMountPath(spec.path) : resolve(dataDir, spec.path)
+    addIfPermitted({
+      id: spec.id,
+      title: spec.title,
+      description: spec.description ?? '',
+      scope: spec.scope,
+      path: spec.path,
+      rootPath: resolveCanonicalSync(abs, dataDir),
+      classification: spec.classification,
+      trust: spec.trust,
+      readOnly: true,
+      docCount: countKnowledgeDocuments(abs),
+      source: 'seat',
+    })
+  }
+
+  // 5. Optional seat-private `advisors/<seatId>/topics/` folded into unified `kb_search`
+  if (includeTopics) {
+    const topicsRel = `advisors/${seat.id}/topics`
+    const topicsAbs = resolve(dataDir, topicsRel)
+    if (existsSync(topicsAbs)) {
+      const docCount = countKnowledgeDocuments(topicsAbs)
+      if (docCount > 0) {
+        addIfPermitted({
+          id: 'seat-topics',
+          title: `${seat.displayName}主题档案`,
+          description: '席位长期主题笔记（topics/*.md）。',
+          scope: 'seat',
+          path: topicsRel,
+          rootPath: resolveCanonicalSync(topicsAbs, dataDir),
+          classification: seat.clearance === 'confidential' ? 'confidential' : 'internal',
+          trust: 'curated',
+          readOnly: false,
+          docCount,
+          source: 'topics',
+        })
+      }
+    }
+  }
+
+  return [...byId.values()]
+}
+
+/** Match a canonical file path against resolved knowledge collections (longest root prefix wins). */
+export function matchKnowledgeCollectionPath(
+  canonicalPath: string,
+  collections: readonly ResolvedKnowledgeCollection[],
+  caseInsensitiveFs?: boolean,
+): KnowledgePathMatch {
+  const caseFold = caseInsensitiveFs ?? CASE_FOLDING_PLATFORMS.has(process.platform)
+  const fold = (v: string): string => (caseFold ? v.toLowerCase() : v)
+  const target = fold(canonicalPath)
+  let best: ResolvedKnowledgeCollection | undefined
+  for (const col of collections) {
+    const root = fold(col.rootPath)
+    if (!isInsideDir(target, root)) continue
+    if (best === undefined || col.rootPath.length > best.rootPath.length) {
+      best = col
+    }
+  }
+  if (best === undefined) return { matched: false }
+  return {
+    matched: true,
+    collection: best,
+    classification: best.classification,
+    trust: best.trust,
+    readOnly: best.readOnly,
+  }
+}
+
+/**
+ * Render a compact L0 Knowledge Catalog for the frozen system prompt snapshot (B8 cache-safe).
+ * Excludes `topics` (already covered by lexical topic recall) and enforces a strict char cap.
+ */
+export function renderKnowledgeCatalog(
+  collections: readonly ResolvedKnowledgeCollection[],
+  maxChars = 750,
+): string {
+  const visible = collections.filter(c => c.source !== 'topics' && c.docCount > 0)
+  if (visible.length === 0) return ''
+  const clsShort = (c: KnowledgeClassification): string =>
+    c === 'confidential' ? 'conf' : (c === 'internal' ? 'int' : 'pub')
+  const trustShort = (t: KnowledgeTrust): string =>
+    t === 'external-untrusted' ? 'untrusted' : 'curated'
+
+  const lines: string[] = []
+  let used = 0
+  for (const col of visible) {
+    const desc = col.description !== '' ? `: ${[...col.description].slice(0, 32).join('')}` : ''
+    const line = `  - \`${col.id}\` (${col.title}|${clsShort(col.classification)}|${trustShort(col.trust)}|${col.path})${desc}`
+    if (used + line.length + 1 > maxChars) break
+    lines.push(line)
+    used += line.length + 1
+  }
+  return lines.join('\n')
+}

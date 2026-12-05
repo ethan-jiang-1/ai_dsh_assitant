@@ -12,6 +12,8 @@ Probing honesty: an empty glob result never proves files are absent — after tw
 - Tier Preset: cabinet-external | Clearance: internal
 - Clean Desk Directory: {{cwd}}
 - Recommended Curated Skills: market-sizing, work-delivery
+- Knowledge Collections (kb_search/read_document):
+  - `cabinet-handbook` (协同规范|int|curated|shared/knowledge): 交付物与证据口径规范。
 
 ## Seat Charter (SOUL)
 # 调研与情报官（Research & Intelligence）
