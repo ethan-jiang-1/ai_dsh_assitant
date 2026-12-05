@@ -224,7 +224,16 @@ try {
     lang: 'zh-CN',
   })
 
-  // Dismiss first-run preview notice modal ("预览版说明" -> "继续") if present so composer & buttons are interactive
+  // Ensure Desktop Cabinet client slots mounted cleanly (either lobby seat opener or active composer)
+  await page.waitFor(`
+    return Boolean(
+      document.querySelector('[data-testid="dsha-hero-cabinet-btn"]') ||
+      document.querySelector('[data-testid="dsha-seat-open-chief"]') ||
+      document.querySelector('[data-testid="dsha-cabinet-panel"]')
+    )
+  `, 'cabinet client mount', 20_000)
+
+  // Dismiss first-run preview notice modal ("预览版说明" -> "继续") after hydration so composer & buttons are interactive.
   await delay(300)
   const dismissedPreview = await page.evaluate(`(() => {
     const btns = [...document.querySelectorAll('button')]
@@ -242,15 +251,6 @@ try {
     return false
   })()`, false)
   if (dismissedPreview) await delay(300)
-
-  // Ensure Desktop Cabinet client slots mounted cleanly (either lobby seat opener or active composer)
-  await page.waitFor(`
-    return Boolean(
-      document.querySelector('[data-testid="dsha-hero-cabinet-btn"]') ||
-      document.querySelector('[data-testid="dsha-seat-open-chief"]') ||
-      document.querySelector('[data-testid="dsha-cabinet-panel"]')
-    )
-  `, 'cabinet client mount', 20_000)
 
   const composerPresent = await page.evaluate(`Boolean(document.querySelector('[data-composer-input][contenteditable="true"]'))`, false)
   if (!composerPresent) {

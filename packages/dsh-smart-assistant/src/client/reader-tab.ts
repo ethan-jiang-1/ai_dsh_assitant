@@ -1,6 +1,7 @@
 /** Right-sidebar two-phase registration for `SourceLinkedReader` + P1-2 cross-panel handoff. */
 import { CabinetApiError, type CabinetClientStore } from './api'
 import type { ClientContext, SidebarRightTabInfo } from './chrome/contracts'
+import { injectSlots } from './chrome/cards'
 import { tr, useProductLang } from './chrome/i18n'
 import { showCabinetToast } from './chrome/primitives'
 import { createElement as ce, reactSurface } from './chrome/runtime'
@@ -117,10 +118,9 @@ export function registerRightSidebarReader(ctx: ClientContext, store: CabinetCli
   }
   if (ctx.slots !== undefined) {
     const openCabinet = ctx.layout === undefined ? undefined : (): void => { try { ctx.layout!.selectPanel('cabinet') } catch (e) { store.setError(e instanceof Error ? e.message : String(e)) } }
-    ctx.effect(() => {
-      const d1 = ctx.slots!.inject('sidebar.right.pane.tab', () => ctx.slots!.register({ name: 'sidebar.right.pane.tab', key: CABINET_READER_ID }, createReaderTabBody(store, openCabinet) as never))
-      const d2 = ctx.slots!.inject('sidebar.right.pane.tab.title', () => ctx.slots!.register({ name: 'sidebar.right.pane.tab.title', key: CABINET_READER_ID }, createReaderTabTitle() as never))
-      return () => { if (typeof d1 === 'function') (d1 as () => void)(); if (typeof d2 === 'function') (d2 as () => void)() }
-    }, 'cabinet-client: right-sidebar tab body')
+    injectSlots(ctx, 'cabinet-client: right-sidebar tab body', slots => [
+      slots.inject('sidebar.right.pane.tab', () => slots.register({ name: 'sidebar.right.pane.tab', key: CABINET_READER_ID }, createReaderTabBody(store, openCabinet) as never)),
+      slots.inject('sidebar.right.pane.tab.title', () => slots.register({ name: 'sidebar.right.pane.tab.title', key: CABINET_READER_ID }, createReaderTabTitle() as never)),
+    ])
   }
 }

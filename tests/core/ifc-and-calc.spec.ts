@@ -789,3 +789,178 @@ describe('BUG-145: Lite-IFC taint durability (explicit atomic sidecar, reload on
     expect(calcLink.ok).toBe(false)
   })
 })
+
+describe('cabinet_calc RFC 4180 CSV parser & unhandled rejection isolation', () => {
+  const csvFile = (dir: string, name: string, content: string): void => {
+    writeFileSync(join(dir, name), content, 'utf8')
+  }
+  const readCsv = (dir: string, file: string) => runOfflineCalc(`return readCsv(${JSON.stringify(file)})`, [dir], dir)
+
+  it('keeps a quoted cell with an embedded newline on ONE row and preserves the amount after it', () => {
+    const dir = makeTemp()
+    csvFile(dir, 'data.csv', [
+      'name,note,amount',
+      '"Alice","line1',
+      'line2","1,234.56"',
+      '"Bob","ok","500"',
+      '',
+    ].join('\r\n'))
+
+    const res = readCsv(dir, 'data.csv')
+    expect(res.ok).toBe(true)
+    expect(res.result).toEqual([
+      { name: 'Alice', note: 'line1\nline2', amount: '1,234.56' },
+      { name: 'Bob', note: 'ok', amount: '500' },
+    ])
+    expect(res.filesRead).toHaveLength(1)
+    expect(res.filesRead[0]?.endsWith('/data.csv')).toBe(true)
+  })
+
+  it('feeds downstream deterministic arithmetic with the whole quoted amount (no NaN, no under-count)', () => {
+    const dir = makeTemp()
+    csvFile(dir, 'purchases.csv', [
+      'item,note,amount',
+      '"Desk","urgent,',
+      'see note","1,234.56"',
+      '"Lamp","ok","500"',
+      '',
+    ].join('\r\n'))
+
+    const res = runOfflineCalc(
+      'const rows = readCsv("purchases.csv");'
+      + ' const amounts = rows.map(r => Number(r.amount.replace(/,/g, "")));'
+      + ' return { count: rows.length, total: round(sum(amounts), 2), bad: amounts.filter(n => isNaN(n)).length };',
+      [dir],
+      dir,
+    )
+    expect(res.ok).toBe(true)
+    expect(res.result).toEqual({ count: 2, total: 1734.56, bad: 0 })
+  })
+
+  it('unescapes doubled quotes and keeps a lone closing quote literal', () => {
+    const dir = makeTemp()
+    csvFile(dir, 'quotes.csv', 'id,label\n1,"He said ""hi"" twice"\n2,"tail: """\n')
+    expect(readCsv(dir, 'quotes.csv').result).toEqual([
+      { id: '1', label: 'He said "hi" twice' },
+      { id: '2', label: 'tail: "' },
+    ])
+  })
+
+  it('composes embedded newlines, quoted commas and doubled quotes inside one cell', () => {
+    const dir = makeTemp()
+    csvFile(dir, 'mixed.csv', 'k,v\n1,"a, b\nc ""d""\ne"\n2,"plain"\n')
+    expect(readCsv(dir, 'mixed.csv').result).toEqual([
+      { k: '1', v: 'a, b\nc "d"\ne' },
+      { k: '2', v: 'plain' },
+    ])
+  })
+
+  it('still tolerates CR-only line endings, blank lines and a trailing newline', () => {
+    const dir = makeTemp()
+    csvFile(dir, 'cr.csv', 'a,b\r1,2\r3,4\r')
+    expect(readCsv(dir, 'cr.csv').result).toEqual([{ a: '1', b: '2' }, { a: '3', b: '4' }])
+
+    csvFile(dir, 'blank.csv', 'a,b\n\n1,2\n\n3,4\n\n')
+    expect(readCsv(dir, 'blank.csv').result).toEqual([{ a: '1', b: '2' }, { a: '3', b: '4' }])
+  })
+
+  it('trims unquoted cells while keeping quoted whitespace and a quoted empty cell', () => {
+    const dir = makeTemp()
+    csvFile(dir, 'pad.csv', 'a, b ,c\n x ," y ",""\n')
+    expect(readCsv(dir, 'pad.csv').result).toEqual([{ a: 'x', b: ' y ', c: '' }])
+  })
+
+  it('keeps the existing return shape for empty, header-only and one-row files', () => {
+    const dir = makeTemp()
+    csvFile(dir, 'empty.csv', '')
+    csvFile(dir, 'header.csv', 'a,b\n')
+    csvFile(dir, 'one-row.csv', 'a,b\n1,2')
+
+    expect(readCsv(dir, 'empty.csv').result).toEqual([])
+    expect(readCsv(dir, 'header.csv').result).toEqual([])
+    expect(readCsv(dir, 'one-row.csv').result).toEqual([{ a: '1', b: '2' }])
+  })
+
+  it('treats a quote inside an unquoted cell as literal data instead of a quoting toggle', () => {
+    const dir = makeTemp()
+    csvFile(dir, 'inch.csv', 'item,size\npipe,5" NPS\n')
+    expect(readCsv(dir, 'inch.csv').result).toEqual([{ item: 'pipe', size: '5" NPS' }])
+  })
+
+  it('refuses an unterminated quoted field instead of silently truncating the rest of the file', () => {
+    const dir = makeTemp()
+    csvFile(dir, 'broken.csv', 'name,note\nAlice,"never closed\nBob,ok\n')
+
+    const res = readCsv(dir, 'broken.csv')
+    expect(res.ok).toBe(false)
+    expect(res.error).toContain('unterminated quoted field')
+  })
+
+  it('downgrades unhandled rejections to ok:false without emitting on host process', async () => {
+    const dir = makeTemp()
+    writeFileSync(join(dir, 'sample.txt'), 'hello', 'utf8')
+
+    const hostRejections: unknown[] = []
+    const onUnhandled = (reason: unknown) => {
+      hostRejections.push(reason)
+    }
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      const direct = runOfflineCalc('Promise.reject("boom"); return 1', [dir], dir)
+      expect(direct.ok).toBe(false)
+      expect(direct.error).toContain('boom')
+
+      const asyncThrow = runOfflineCalc('(async () => { throw new Error("async-fail") })(); return 2', [dir], dir)
+      expect(asyncThrow.ok).toBe(false)
+      expect(asyncThrow.error).toContain('async-fail')
+
+      const returnedAsyncThrow = runOfflineCalc('return (async () => { throw "ret-async" })()', [dir], dir)
+      expect(returnedAsyncThrow.ok).toBe(false)
+      expect(returnedAsyncThrow.error).toContain('ret-async')
+
+      const chained = runOfflineCalc('Promise.resolve().then(() => Promise.reject("micro")); return 3', [dir], dir)
+      expect(chained.ok).toBe(false)
+      expect(chained.error).toContain('micro')
+
+      const getterReason = runOfflineCalc('Promise.reject({ get message() { while (true) {} } }); return 4', [dir], dir, { timeoutMs: 250 })
+      expect(getterReason.ok).toBe(false)
+      expect(getterReason.error).toBeTruthy()
+
+      const afterRead = runOfflineCalc('const t = readText("sample.txt"); Promise.reject("after-read"); return t', [dir], dir)
+      expect(afterRead.ok).toBe(false)
+      expect(afterRead.error).toContain('after-read')
+      expect(afterRead.filesRead).toHaveLength(1)
+      expect(afterRead.filesRead[0]?.endsWith('/sample.txt')).toBe(true)
+
+      await new Promise(resolve => setTimeout(resolve, 40))
+      expect(hostRejections).toEqual([])
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+  })
+
+  it('allows handled promise rejections and preserves normal readText/readCsv arithmetic', () => {
+    const dir = makeTemp()
+    writeFileSync(join(dir, 'nums.csv'), 'a,b\n10,20\n30,40\n', 'utf8')
+
+    const handled = runOfflineCalc('Promise.reject("ignored").catch(() => {}); return 42', [dir], dir)
+    expect(handled).toEqual({ ok: true, result: 42, filesRead: [] })
+
+    const deferredCatch = runOfflineCalc(
+      'const p = Promise.reject("later"); Promise.resolve().then(() => p.catch(() => {})); return 7',
+      [dir],
+      dir,
+    )
+    expect(deferredCatch).toEqual({ ok: true, result: 7, filesRead: [] })
+
+    const csvCalc = runOfflineCalc(
+      'const rows = readCsv("nums.csv"); return round(sum(rows.map(r => Number(r.a) + Number(r.b))), 2)',
+      [dir],
+      dir,
+    )
+    expect(csvCalc.ok).toBe(true)
+    expect(csvCalc.result).toBe(100)
+    expect(csvCalc.filesRead).toHaveLength(1)
+    expect(csvCalc.filesRead[0]?.endsWith('/nums.csv')).toBe(true)
+  })
+})

@@ -11,6 +11,7 @@ import { ok, openStream, RemoteMock } from '@deepseek-ai/dsh-remote-mock'
 import { CABINET_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
 import { CABINET_READER_ID } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
 import { CABINET_ROUTINES_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/routines-panel'
+import { provideOptionalService, readOptionalService } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
 import { createDshClientContractKit } from './helpers/dsh-client-contract-harness'
 
 const CLIENT_BUNDLE_PATH = join(process.cwd(), 'packages', 'dsh-smart-assistant', 'lib', 'client', 'index.js')
@@ -468,6 +469,13 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
 
       await handle.dispose()
       await runtime.flush()
+      // Optional services provided via scope.effect must be cleaned up on dispose (HMR safety).
+      const rootCtx = { root: runtime.ctx.root }
+      const fakeSvc = { tag: 'ephemeral' }
+      const undoOpt = provideOptionalService(rootCtx, 'sessions', fakeSvc)
+      expect(readOptionalService(rootCtx, 'sessions')).toBe(fakeSvc)
+      undoOpt()
+      expect(readOptionalService(rootCtx, 'sessions')).toBeUndefined()
     } finally {
       globalThis.fetch = origFetch
       vi.restoreAllMocks()

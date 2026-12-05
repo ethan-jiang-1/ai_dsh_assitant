@@ -366,6 +366,7 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
     expect(depProblems.some(p => p.includes('dependencies.cabinet-core'))).toBe(true)
     expect(depProblems.some(p => p.includes('--noEmit'))).toBe(true)
     expect(depProblems.some(p => p.includes('prepack'))).toBe(true)
+    expect(depProblems.some(p => p.includes('prepublishOnly'))).toBe(true)
     expect(depProblems.some(p => p.includes('cabinet-core'))).toBe(true)
     expect(depProblems.some(p => p.includes('engines.dsh is missing'))).toBe(true)
     expect(depProblems.some(p => p.includes('0.2.1-rc.5'))).toBe(true)
@@ -906,6 +907,45 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     expect(headlessDriftProblems.some(p => p.includes('headless.patch.yml has drifted'))).toBe(true)
     expect(headlessDriftProblems.some(p => p.includes('files[] must include "headless.patch.yml"'))).toBe(true)
     expect(headlessDriftProblems.some(p => p.includes('exports must expose "./headless.patch.yml"'))).toBe(true)
+
+    const syncedPatchText = [
+      '- insert:',
+      '    - id: preset-cabinet-general',
+      '      config:',
+      '        id: cabinet-general',
+      '        plugins:',
+      '          - id: persona',
+      '            config:',
+      '              prefix: Canonical prompt',
+      '          - id: agent-instructions',
+      '            config:',
+      '              maxBytes: 65536',
+      '          - id: skill-filesystem',
+      '            config:',
+      '              includeDefaultRoots: false',
+    ].join('\n')
+    const driftedHeadlessText = [
+      '- id: cabinet-roster',
+      '  disabled: true',
+      '- id: system-prompt',
+      '  config:',
+      '    personaPrefix: Stale prompt',
+      '- id: agent-instructions',
+      '  config:',
+      '    maxBytes: 1024',
+    ].join('\n')
+    const headlessParityProblems = compositionHygieneProblems({
+      yamlFiles: [],
+      patchText: syncedPatchText,
+      headlessText: driftedHeadlessText,
+      packageManifest: { exports: { '.': './entry.js' }, files: ['lib'] },
+      productDocText: '',
+      packageDir: pkgDir,
+    })
+    expect(headlessParityProblems.some(p => p.includes('agent-preset-registry'))).toBe(true)
+    expect(headlessParityProblems.some(p => p.includes('system-prompt.config.personaPrefix'))).toBe(true)
+    expect(headlessParityProblems.some(p => p.includes('agent-instructions.config'))).toBe(true)
+    expect(headlessParityProblems.some(p => p.includes('skill-filesystem.config'))).toBe(true)
 
     // 5. Gate 14 + 15: shipped package README _backlog/notes/ & package-escape ban + premature/unarchived issue closure ban
     const pkgSubdir = join(root, 'packages', 'demo')

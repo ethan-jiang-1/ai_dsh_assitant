@@ -57,8 +57,10 @@ export function compositionHygieneProblems({
   }
 
   // Headless overlay must explicitly disable Web-only `cabinet-roster`.
+  /** @type {unknown} */
+  let headlessRows
   try {
-    const headlessRows = parseCordisYaml(headlessText)
+    headlessRows = parseCordisYaml(headlessText)
     const disablesRoster = Array.isArray(headlessRows)
       && headlessRows.some(r => r && typeof r === 'object' && r.id === 'cabinet-roster' && r.disabled === true)
     if (!disablesRoster) {
@@ -104,13 +106,49 @@ export function compositionHygieneProblems({
         }
       }
       // Subpath rows pointing at `dsh-smart-assistant/...` must match package.json exports.
+      /** @type {unknown[]} */
       const inserted = patchRows.flatMap(r => (r && typeof r === 'object' && Array.isArray(r.insert) ? r.insert : []))
       const exportsMap = packageManifest.exports ?? {}
       for (const row of inserted) {
-        if (row && typeof row === 'object' && typeof row.name === 'string' && row.name.startsWith('dsh-smart-assistant/')) {
+        if (row && typeof row === 'object' && 'name' in row && typeof row.name === 'string' && row.name.startsWith('dsh-smart-assistant/')) {
           const key = `./${row.name.slice('dsh-smart-assistant/'.length)}`
           if (!(key in exportsMap)) {
             problems.push(`cordis.patch.yml: references "${row.name}" which is missing from package.json exports["${key}"]`)
+          }
+        }
+      }
+
+      // When `cordis.patch.yml` defines `preset-cabinet-general`, the headless overlay must mirror its core config.
+      /** @param {unknown[]} rows @param {string} id */
+      const findRow = (rows, id) => rows.find(r => r && typeof r === 'object' && 'id' in r && r.id === id)
+      const generalPreset = findRow(inserted, 'preset-cabinet-general')
+      if (generalPreset && typeof generalPreset === 'object' && Array.isArray(headlessRows)) {
+        const presetCfg = 'config' in generalPreset && generalPreset.config && typeof generalPreset.config === 'object'
+          ? /** @type {Record<string, unknown>} */ (generalPreset.config)
+          : undefined
+        const presetPlugins = presetCfg && Array.isArray(presetCfg.plugins) ? presetCfg.plugins : []
+        const headlessInserted = headlessRows.flatMap(r => (r && typeof r === 'object' && Array.isArray(r.insert) ? r.insert : []))
+        const presetReg = findRow(headlessInserted, 'agent-preset-registry')
+        const presetRegDefault = presetReg && typeof presetReg === 'object' && 'config' in presetReg && presetReg.config && typeof presetReg.config === 'object'
+          ? /** @type {Record<string, unknown>} */ (presetReg.config).default
+          : undefined
+        if (presetRegDefault !== 'cabinet-general') {
+          problems.push('headless overlay: must insert `agent-preset-registry` with `default: cabinet-general` matching `preset-cabinet-general`')
+        }
+        /** @param {unknown} row */
+        const rowConfig = row => (row && typeof row === 'object' && 'config' in row && row.config && typeof row.config === 'object'
+          ? /** @type {Record<string, unknown>} */ (row.config)
+          : undefined)
+        const presetPrefix = rowConfig(findRow(presetPlugins, 'persona'))?.prefix
+        const headlessPrefix = rowConfig(findRow(headlessRows, 'system-prompt'))?.personaPrefix
+        if (presetPrefix !== headlessPrefix) {
+          problems.push('headless overlay: `system-prompt.config.personaPrefix` has drifted from `preset-cabinet-general` `persona.config.prefix`')
+        }
+        for (const sectionId of ['agent-instructions', 'skill-filesystem']) {
+          const left = JSON.stringify(rowConfig(findRow(presetPlugins, sectionId)))
+          const right = JSON.stringify(rowConfig(findRow(headlessRows, sectionId)))
+          if (left !== right) {
+            problems.push(`headless overlay: \`${sectionId}.config\` has drifted from \`preset-cabinet-general\``)
           }
         }
       }

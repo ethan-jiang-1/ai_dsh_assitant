@@ -19,7 +19,7 @@
     "test:coverage": "pnpm build && node checks/test/run.mjs --coverage",
     "test:spec": "node checks/test/run.mjs --lane spec",
     "test:checks": "node checks/test/run.mjs --lane checks",
-    "test:e2e": "node checks/test/run.mjs --lane e2e",
+    "test:e2e": "pnpm build && node checks/test/run.mjs --lane e2e",
     "verify": "node checks/verify/run.mjs",
     "verify:fast": "node checks/verify/run.mjs --fast",
     "verify-notes-archive": "node checks/verify/seal-notes-archive.mjs",

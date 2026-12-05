@@ -30,20 +30,29 @@ import {
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const defaultDevHome = join(repoRoot, 'runtime', 'harness-home')
 
+const USAGE = [
+  'Usage:',
+  '  pnpm diagnose [--cabinet] [--session <id>] [--home <dir>] [--json]',
+  '  pnpm diagnose --live [--home <dir>] [--profile <name>] [--json] [--no-fetch]',
+].join('\n')
+
 function parseCliArgs(argv) {
-  /** @type {{ cabinet: boolean, live: boolean, fetchLive: boolean, json: boolean, home: string, profile: string, session: string | undefined }} */
+  /** @type {{ cabinet: boolean, live: boolean, fetchLive: boolean, json: boolean, help: boolean, home: string, profile: string, session: string | undefined }} */
   const opts = {
     cabinet: false,
     live: false,
     fetchLive: true,
     json: false,
+    help: false,
     home: process.env.ASSISTANT_DSH_HOME ? resolve(process.env.ASSISTANT_DSH_HOME) : defaultDevHome,
     profile: process.env.ASSISTANT_DEV_PROFILE || 'dev',
     session: undefined,
   }
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
-    if (arg === '--cabinet' || arg === '--tree') {
+    if (arg === '--help' || arg === '-h') {
+      opts.help = true
+    } else if (arg === '--cabinet' || arg === '--tree') {
       opts.cabinet = true
     } else if (arg === '--live') {
       opts.live = true
@@ -51,18 +60,38 @@ function parseCliArgs(argv) {
       opts.fetchLive = false
     } else if (arg === '--json') {
       opts.json = true
-    } else if (arg === '--home' && argv[i + 1]) {
-      opts.home = resolve(argv[++i])
-    } else if (arg === '--profile' && argv[i + 1]) {
-      opts.profile = argv[++i]
-    } else if (arg === '--session' && argv[i + 1]) {
-      opts.session = argv[++i]
+    } else if (arg === '--home') {
+      const next = argv[++i]
+      if (!next || next.startsWith('-')) throw new Error('--home requires a directory')
+      opts.home = resolve(next)
+    } else if (arg === '--profile') {
+      const next = argv[++i]
+      if (!next || next.startsWith('-')) throw new Error('--profile requires a name')
+      opts.profile = next
+    } else if (arg === '--session') {
+      const next = argv[++i]
+      if (!next || next.startsWith('-')) throw new Error('--session requires an ID')
+      opts.session = next
+    } else if (arg === '--') {
+      continue
+    } else {
+      throw new Error(`unknown argument: ${arg}`)
     }
   }
   return opts
 }
 
-const opts = parseCliArgs(process.argv.slice(2))
+let opts
+try {
+  opts = parseCliArgs(process.argv.slice(2))
+} catch (error) {
+  console.error(`diagnose: ${error instanceof Error ? error.message : String(error)}\n${USAGE}`)
+  process.exit(2)
+}
+if (opts.help) {
+  console.log(USAGE)
+  process.exit(0)
+}
 if (opts.live) {
   const report = await scanRepoDevState({
     repoRoot,

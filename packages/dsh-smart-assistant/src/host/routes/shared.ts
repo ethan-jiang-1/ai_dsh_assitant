@@ -1,0 +1,131 @@
+/**
+ * Shared helpers, response wrappers, and SafeBoundaryFs accessors for `/api/cabinet.*` routes.
+ *
+ * @module dsh-smart-assistant/host/routes/shared
+ */
+import { existsSync, mkdirSync } from 'node:fs'
+import {
+  SEAT_ID_RE,
+  SafeBoundaryFs,
+  asRelativePath,
+  describeFailure,
+  loadMemoryProposals,
+  type MemoryProposalRecord,
+} from 'cabinet-core'
+import type { CabinetHostService } from '../service.ts'
+
+export const NO_STORE = { 'cache-control': 'no-store' }
+export const BRAIN_NON_MEMORY_MAX_BYTES = 128 * 1024
+const RECEIPT_TTL_MS = 10 * 60_000
+const MEMORY_HISTORY_LIMIT = 40
+
+export function jsonRes(body: unknown, status = 200): Response {
+  return Response.json(body, { status, headers: NO_STORE })
+}
+
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+export async function readJsonBody(request: Request): Promise<Record<string, unknown> | undefined> {
+  try {
+    const parsed: unknown = await request.json()
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+    return parsed as Record<string, unknown>
+  } catch {
+    return undefined
+  }
+}
+
+export function seatIdFromBrainKey(canonicalKey: string): string | undefined {
+  return /^advisors\/([^/]+)\//u.exec(canonicalKey)?.[1]
+}
+
+/**
+ * BUG-146: resolve one allowlisted brain key to its canonical spelling. The SAME canonical key
+ * drives the memory cap, the incremental memory revision and every response echo, so a
+ * `"shared/MEMORY.md "` variant can never write the real file while bypassing the ceiling.
+ */
+export function resolveEditableBrainKey(host: CabinetHostService, key: string): string | undefined {
+  const canonicalKey = key.trim()
+  if (canonicalKey === 'USER.md' || canonicalKey === 'shared/MEMORY.md' || canonicalKey === 'shared/commitments.md') {
+    return canonicalKey
+  }
+  const match = /^advisors\/([^/]+)\/(SOUL|MEMORY)\.md$/u.exec(canonicalKey)
+  if (match === null) return undefined
+  const seatId = match[1]!
+  if (!SEAT_ID_RE.test(seatId) || host.getSeatById(seatId) === undefined) return undefined
+  return canonicalKey
+}
+
+export type BrainFileRead =
+  | { readonly kind: 'ok'; readonly content: string }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'refused'; readonly status: 403 | 500; readonly error: string }
+
+export function openBrainBoundary(host: CabinetHostService, createRoot: boolean): SafeBoundaryFs | undefined {
+  if (!existsSync(host.dataDir)) {
+    if (!createRoot) return undefined
+    try {
+      mkdirSync(host.dataDir, { recursive: true })
+    } catch {
+      return undefined
+    }
+  }
+  const opened = SafeBoundaryFs.open({ root: host.dataDir, label: 'cabinet data directory' })
+  return opened.kind === 'ok' ? opened.value : undefined
+}
+
+/** Read through `SafeBoundaryFs`: a symlinked brain file (or symlinked parent) is a 403, never a leak. */
+export function readBrainFile(boundary: SafeBoundaryFs | undefined, canonicalKey: string): BrainFileRead {
+  if (boundary === undefined) return { kind: 'absent' }
+  const rel = asRelativePath(canonicalKey)
+  if (rel.kind !== 'ok') return { kind: 'refused', status: 403, error: rel.reason }
+  const read = boundary.readText(rel.value)
+  if (read.kind === 'ok') return { kind: 'ok', content: read.value }
+  if (read.kind === 'absent') return { kind: 'absent' }
+  if (read.kind === 'escaped') {
+    return { kind: 'refused', status: 403, error: describeFailure(read) ?? 'path escapes the cabinet data directory' }
+  }
+  return { kind: 'refused', status: 500, error: describeFailure(read) ?? 'cannot read brain file' }
+}
+
+export async function writeBrainFile(
+  boundary: SafeBoundaryFs | undefined,
+  canonicalKey: string,
+  content: string,
+): Promise<{ readonly ok: true } | { readonly ok: false; readonly status: 403 | 500; readonly error: string }> {
+  if (boundary === undefined) return { ok: false, status: 500, error: 'cabinet data directory unavailable.' }
+  const rel = asRelativePath(canonicalKey)
+  if (rel.kind !== 'ok') return { ok: false, status: 403, error: rel.reason }
+  const written = await boundary.writeText(rel.value, content)
+  if (written.kind === 'ok') return { ok: true }
+  return {
+    ok: false,
+    status: written.kind === 'escaped' ? 403 : 500,
+    error: describeFailure(written) ?? 'cannot write brain file',
+  }
+}
+
+/** BUG-112: recent memory provenance of every status, never TTL-truncated. */
+export function selectMemoryProposalHistory(dataDir: string): readonly MemoryProposalRecord[] {
+  const loaded = loadMemoryProposals(dataDir)
+  if (loaded.kind !== 'ok') return []
+  return loaded.value.slice(-MEMORY_HISTORY_LIMIT)
+}
+
+export function selectActiveMemoryProposals(dataDir: string): readonly MemoryProposalRecord[] {
+  const loaded = loadMemoryProposals(dataDir)
+  if (loaded.kind !== 'ok') return []
+  const now = Date.now()
+  return loaded.value
+    .filter((p) => {
+      if (p.status === 'pending') return true
+      if (p.status === 'applied') {
+        const ts = Date.parse(p.createdAt)
+        return Number.isFinite(ts) && now - ts <= RECEIPT_TTL_MS
+      }
+      return false
+    })
+    .slice(-6)
+}

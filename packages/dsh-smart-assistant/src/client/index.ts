@@ -29,7 +29,7 @@ function applyCabinetClient(ctx: ClientContext, store: CabinetClientStore = new 
   if (typeof ctx.inject === 'function') for (const name of ['sessions', 'remote', 'remote.userQuestions'] as const) {
     ctx.inject([name], scope => {
       const svc = scope.get?.(name) ?? (name === 'remote.userQuestions' ? scope.remote?.userQuestions : (scope as unknown as Readonly<Record<string, unknown>>)[name])
-      if (svc !== undefined) provideOptionalService(ctx, name, svc)
+      if (svc !== undefined) scope.effect(() => provideOptionalService(ctx, name, svc), `cabinet-client: optional ${name}`)
     })
   }
   registerBrandAndHome(ctx, store)

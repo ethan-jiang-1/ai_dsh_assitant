@@ -329,9 +329,30 @@ function main() {
 
   const needsBuiltPackage = workspaceRoot === ROOT && targets.some((rel) => rel.startsWith('tests/composition/'));
   const builtEntry = path.join(ROOT, 'packages', 'dsh-smart-assistant', 'lib', 'index.js');
-  if (needsBuiltPackage && !fs.existsSync(builtEntry)) {
-    fail('packages/dsh-smart-assistant/lib/index.js is missing — run `pnpm build` first');
-    return;
+  if (needsBuiltPackage) {
+    if (!fs.existsSync(builtEntry)) {
+      fail('packages/dsh-smart-assistant/lib/index.js is missing — run `pnpm build` first');
+      return;
+    }
+    const builtMtime = fs.statSync(builtEntry).mtimeMs;
+    const newestSourceMtime = (dir) => {
+      let max = 0;
+      if (!fs.existsSync(dir)) return max;
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) max = Math.max(max, newestSourceMtime(full));
+        else if (entry.name.endsWith('.ts') || entry.name.endsWith('.tsx')) max = Math.max(max, fs.statSync(full).mtimeMs);
+      }
+      return max;
+    };
+    const srcNewest = Math.max(
+      newestSourceMtime(path.join(ROOT, 'packages', 'cabinet-core', 'src')),
+      newestSourceMtime(path.join(ROOT, 'packages', 'dsh-smart-assistant', 'src')),
+    );
+    if (srcNewest > builtMtime) {
+      fail('packages/dsh-smart-assistant/lib/index.js is stale (source files are newer) — run `pnpm build` first');
+      return;
+    }
   }
 
   fs.mkdirSync(TMP_ROOT, { recursive: true });
