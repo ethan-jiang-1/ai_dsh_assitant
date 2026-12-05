@@ -392,6 +392,14 @@ export class CabinetRosterService extends Service {
     return this.routines.toggleRoutine(id, enabled)
   }
 
+  createRoutine(raw: unknown): Promise<RoutineSpec> {
+    return this.routines.createRoutine(raw)
+  }
+
+  deleteRoutine(id: string): Promise<boolean> {
+    return this.routines.deleteRoutine(id)
+  }
+
   runRoutineNow(
     queryOrId: string,
     triggerContext?: string,

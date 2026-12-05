@@ -1637,6 +1637,33 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(enDis.status).toBe(422)
       const runDis = await h.call('/api/cabinet.routine', 'POST', { action: 'run', id: 'fin-sched-414' })
       expect(runDis.status).toBe(409)
+
+      // P4: /api/cabinet.routine create & delete + /api/cabinet.state knowledgeBySeat projection
+      // Note: `finance` was switched to cabinet-external/internal earlier in this test -> its confidential KB MUST be hidden!
+      const stateWithKb = await h.call('/api/cabinet.state')
+      expect(stateWithKb.status).toBe(200)
+      const kbMap = stateWithKb.json.knowledgeBySeat as Record<string, Array<{ id: string }>>
+      expect(kbMap.chief?.some(k => k.id === 'cabinet-handbook')).toBe(true)
+      expect(kbMap.finance?.some(k => k.id === 'finance-standards')).toBe(false)
+      expect(kbMap.research?.some(k => k.id === 'finance-standards')).toBe(false)
+
+      const createdRoutine = await h.call('/api/cabinet.routine', 'POST', {
+        action: 'create',
+        routine: {
+          id: 'p4-custom-check',
+          title: '周度风控复盘',
+          seatId: 'chief',
+          trigger: 'manual',
+          prompt: '汇总本周高风险议题。',
+          enabled: false,
+        },
+      })
+      expect(createdRoutine.status).toBe(200)
+      expect((createdRoutine.json.routines as Array<{ id: string }>).some(r => r.id === 'p4-custom-check')).toBe(true)
+
+      const deletedRoutine = await h.call('/api/cabinet.routine', 'POST', { action: 'delete', id: 'p4-custom-check' })
+      expect(deletedRoutine.status).toBe(200)
+      expect((deletedRoutine.json.routines as Array<{ id: string }>).some(r => r.id === 'p4-custom-check')).toBe(false)
     } finally {
       await h.cleanup()
     }

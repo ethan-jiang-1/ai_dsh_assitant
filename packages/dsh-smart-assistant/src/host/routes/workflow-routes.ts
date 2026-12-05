@@ -166,10 +166,38 @@ export async function handleTurnIntent(host: CabinetHostService, request: Reques
 
 export async function handleRoutine(roster: CabinetRosterService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
-  const id = typeof body?.id === 'string' ? body.id.trim() : ''
   const action = body?.action
-  if (id === '' || (action !== 'toggle' && action !== 'run')) {
-    return jsonRes({ ok: false, error: 'id and action ("toggle" | "run") are required.' }, 400)
+  if (action === 'create') {
+    try {
+      const routine = await roster.createRoutine(body?.routine ?? {
+        id: body?.id,
+        title: body?.title,
+        description: body?.description,
+        seatId: body?.seatId,
+        trigger: body?.trigger,
+        triggerLabel: body?.triggerLabel,
+        schedule: body?.schedule,
+        prompt: body?.prompt,
+        enabled: body?.enabled ?? false,
+      })
+      return jsonRes({ ok: true, routine, routines: roster.getRoutines() })
+    } catch (err) {
+      const resp = routeErrorResponse(err, 400)
+      return jsonRes({ ok: false, error: errorMessage(err), routines: roster.getRoutines() }, resp.status)
+    }
+  }
+  const id = typeof body?.id === 'string' ? body.id.trim() : ''
+  if (id === '' || (action !== 'toggle' && action !== 'run' && action !== 'delete')) {
+    return jsonRes({ ok: false, error: 'id and action ("toggle" | "run" | "create" | "delete") are required.' }, 400)
+  }
+  if (action === 'delete') {
+    try {
+      const removed = await roster.deleteRoutine(id)
+      if (!removed) return jsonRes({ ok: false, error: `Routine not found: ${id}` }, 404)
+      return jsonRes({ ok: true, deletedId: id, routines: roster.getRoutines() })
+    } catch (err) {
+      return routeErrorResponse(err, 500)
+    }
   }
   if (action === 'toggle') {
     if (typeof body?.enabled !== 'boolean') {

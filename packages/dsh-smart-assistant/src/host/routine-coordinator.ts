@@ -16,6 +16,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import {
   findRoutineByQuery,
   loadRoutines,
+  parseRoutineSpec,
   resolvePrimarySeat,
   saveRoutines,
   toRoutineSchedulePayload,
@@ -338,6 +339,47 @@ export class RoutineCoordinator {
       throw new CabinetDomainError('INVALID', 422, `无法同步例程「${prev.title}」到底层定时服务：${reason}`)
     }
     return latest
+  }
+
+  /** P4: Create a new declarative routine (validated by `parseRoutineSpec`) and sync schedules if enabled. */
+  async createRoutine(raw: unknown): Promise<RoutineSpec> {
+    const host = this.ctx.cabinetHost
+    const spec = parseRoutineSpec(raw)
+    if (spec === undefined) {
+      throw new CabinetDomainError('INVALID', 400, 'Invalid routine specification (id, title, trigger, and prompt are required).')
+    }
+    if (spec.seatId !== undefined && host.getSeatById(spec.seatId) === undefined) {
+      throw new CabinetDomainError('NOT_FOUND', 404, `Unknown seatId: ${spec.seatId}`)
+    }
+    const list = this.getRoutines()
+    if (list.some(r => r.id === spec.id)) {
+      throw new CabinetDomainError('CONFLICT', 409, `Routine "${spec.id}" already exists.`)
+    }
+    saveRoutines(host.dataDir, [...list, spec])
+    if (spec.enabled) {
+      await this.syncRoutineSchedules()
+    }
+    return this.getRoutines().find(r => r.id === spec.id) ?? spec
+  }
+
+  /** P4: Delete a routine and cancel any bound native DSH schedule cleanly. */
+  async deleteRoutine(id: string): Promise<boolean> {
+    const host = this.ctx.cabinetHost
+    const list = this.getRoutines()
+    const target = list.find(r => r.id === id)
+    if (target === undefined) return false
+    if (target.scheduleId !== undefined) {
+      const schedSvc = this.ctx.get('schedule')
+      if (schedSvc !== undefined && typeof schedSvc.delete === 'function') {
+        try {
+          await schedSvc.delete(target.scheduleId as never)
+        } catch (err) {
+          this.log.warn(`failed to delete native schedule ${target.scheduleId} for routine ${id}: ${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
+    }
+    saveRoutines(host.dataDir, list.filter(r => r.id !== id))
+    return true
   }
 
   /** Files currently sitting in `<deskDir>/inbox/` (BUG-114: never wake a seat for an empty inbox). */

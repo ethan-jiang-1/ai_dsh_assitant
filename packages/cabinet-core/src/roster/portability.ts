@@ -1,0 +1,477 @@
+/**
+ * Portable seat package export/import & 3-way blueprint pack upgrade diff (P4).
+ *
+ * Security invariants:
+ * - `exportSeatPackage` ALWAYS passes the seat through `cloneSeatSafe` sanitization rules:
+ *   NEVER exports `MEMORY.md`, `topics/`, `currentSessionId`, `authorizedDirs`, local `mount`
+ *   knowledge paths, or `confidential` knowledge bodies.
+ * - `importSeatPackage` rejects symlinks, path traversal, leaked `MEMORY.md`/volatile fields,
+ *   and cross-tier security escalations before writing any file.
+ * - `planPackUpgrade` performs a 3-way diff (`lockBase` vs `local` vs `upstream`) so package
+ *   upgrades never overwrite user edits or resurrect user-deleted seats.
+ *
+ * Zero `@deepseek-ai/*` imports; zero hardcoded showcase seat IDs.
+ *
+ * @module cabinet-core/roster/portability
+ */
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
+import { stringify as stringifyYaml } from 'yaml'
+import { discoverKnowledgeDirectory } from '../knowledge/catalog.ts'
+import { atomicWriteFileSync } from '../safety/atomic-write.ts'
+import { parseYamlDocument } from '../safety/parse.ts'
+import { corrupt, ok, type ReadResult } from '../safety/result.ts'
+import {
+  compilePackDirectory,
+  loadEffectiveCabinetManifest,
+  loadHomePackManifest,
+  PACK_LOCK_FILE,
+  parseAndValidateSeatYaml,
+  SEAT_MANIFEST_FILE,
+  serializeSeatYaml,
+  sha256Hex,
+  type PackLockFile,
+} from './pack.ts'
+import { loadRoutines, saveRoutines, type RoutineSpec } from './routines.ts'
+import {
+  cloneSeatSafe,
+  resolvePrimarySeat,
+  saveCabinetManifest,
+  SEAT_ID_RE,
+  validateCabinetManifest,
+} from './store.ts'
+import type { SeatSpec } from './types.ts'
+
+export const SEAT_PACKAGE_MANIFEST_FILE = 'seat-package.yaml'
+
+export interface SeatPackageManifest {
+  readonly schemaVersion: 1
+  readonly kind: 'cabinet-seat-package'
+  readonly seatId: string
+  readonly exportedAt: string
+  readonly includesSkills: boolean
+  readonly includesKnowledge: boolean
+  readonly strippedFields: readonly string[]
+}
+
+export interface ExportSeatPackageResult {
+  readonly outDir: string
+  readonly manifest: SeatPackageManifest
+  readonly files: readonly string[]
+}
+
+export interface ImportSeatPackageResult {
+  readonly seat: SeatSpec
+  readonly importedRoutines: readonly string[]
+  readonly connectedToPrimary: boolean
+  readonly files: readonly string[]
+}
+
+export type PackUpgradeAction =
+  | 'add'
+  | 'fast-forward'
+  | 'keep-local'
+  | 'conflict'
+  | 'deleted-by-user'
+  | 'unchanged'
+
+export interface PackUpgradeEntry {
+  readonly path: string
+  readonly action: PackUpgradeAction
+  readonly seatId?: string
+  readonly reason: string
+}
+
+export interface PackUpgradePlan {
+  readonly packId: string
+  readonly dataDir: string
+  readonly packDir: string
+  readonly entries: readonly PackUpgradeEntry[]
+  readonly summary: Readonly<Record<PackUpgradeAction, number>>
+}
+
+function copySafeTree(srcDir: string, dstDir: string, relPrefix: string, written: string[]): void {
+  const rootSt = lstatSync(srcDir, { throwIfNoEntry: false })
+  if (rootSt === undefined || rootSt.isSymbolicLink() || !rootSt.isDirectory()) return
+  for (const name of readdirSync(srcDir).sort()) {
+    if (name.startsWith('.')) continue
+    const src = join(srcDir, name)
+    const dst = join(dstDir, name)
+    const st = lstatSync(src, { throwIfNoEntry: false })
+    if (st === undefined || st.isSymbolicLink()) continue
+    const rel = `${relPrefix}/${name}`
+    if (st.isDirectory()) {
+      copySafeTree(src, dst, rel, written)
+    } else if (st.isFile()) {
+      mkdirSync(dirname(dst), { recursive: true })
+      copyFileSync(src, dst)
+      written.push(rel)
+    }
+  }
+}
+
+function validateNoSymlinksOrForbiddenFiles(rootDir: string): string | undefined {
+  const walk = (dir: string, depth: number): string | undefined => {
+    if (depth > 8) return 'package directory nesting exceeds safety limit (8 levels)'
+    for (const name of readdirSync(dir).sort()) {
+      const full = join(dir, name)
+      const st = lstatSync(full, { throwIfNoEntry: false })
+      if (st === undefined) continue
+      if (st.isSymbolicLink()) return `refusing symlink inside seat package: "${relative(rootDir, full)}"`
+      if (name.toLowerCase() === 'memory.md') {
+        return `seat package must not carry private MEMORY.md ("${relative(rootDir, full)}")`
+      }
+      if (st.isDirectory()) {
+        if (name === 'topics') return 'seat package must not carry private topics/ directory'
+        const nested = walk(full, depth + 1)
+        if (nested !== undefined) return nested
+      }
+    }
+    return undefined
+  }
+  return walk(rootDir, 0)
+}
+
+/**
+ * Export a portable, sanitized seat package from `<dataDir>` into `outDir`.
+ * Strictly strips `MEMORY.md`, `topics/`, `currentSessionId`, `authorizedDirs`, local `mount`
+ * knowledge paths, and `confidential` knowledge bodies.
+ */
+export function exportSeatPackage(options: {
+  readonly dataDir: string
+  readonly seatId: string
+  readonly outDir: string
+  readonly includePublicKnowledge?: boolean
+}): ReadResult<ExportSeatPackageResult> {
+  const dataDir = resolve(options.dataDir)
+  const outDir = resolve(options.outDir)
+  const loaded = loadEffectiveCabinetManifest(dataDir)
+  if (loaded.kind !== 'ok') return loaded
+
+  const source = loaded.value.seats.find(s => s.id === options.seatId)
+  if (source === undefined) return corrupt(`unknown seat "${options.seatId}" in "${dataDir}"`)
+
+  // Pass through cloneSeatSafe to enforce identical stripping invariants
+  const sanitized = cloneSeatSafe(source, {
+    id: source.id,
+    displayName: source.displayName,
+    roleSummary: source.roleSummary,
+    preset: source.preset,
+    clearance: source.clearance,
+    badge: source.badge,
+    color: source.color,
+    ...(source.routing !== undefined ? { routing: source.routing } : {}),
+  })
+  // Further strip any confidential knowledge entries from portable export
+  const portableKnowledge = sanitized.knowledge?.filter(k => k.scope !== 'mount' && k.classification !== 'confidential')
+  const { knowledge: _dropKb, ...sanitizedNoKb } = sanitized
+  const portableSeat: SeatSpec = {
+    ...sanitizedNoKb,
+    ...(portableKnowledge !== undefined && portableKnowledge.length > 0 ? { knowledge: portableKnowledge } : {}),
+  }
+
+  const loadedRoutines = loadRoutines(dataDir)
+  const seatRoutines: readonly RoutineSpec[] = loadedRoutines.kind === 'ok'
+    ? loadedRoutines.value
+        .filter(r => r.seatId === source.id)
+        .map(r => ({ ...r, enabled: false }))
+    : []
+
+  const strippedFields = ['currentSessionId', 'MEMORY.md', 'topics/', 'authorizedDirs', 'knowledge(mount|confidential)', 'primary', 'canConsult']
+  mkdirSync(outDir, { recursive: true })
+  const written: string[] = []
+
+  // Write seat.yaml (declarative, sanitized)
+  atomicWriteFileSync(join(outDir, SEAT_MANIFEST_FILE), serializeSeatYaml(portableSeat, seatRoutines))
+  written.push(SEAT_MANIFEST_FILE)
+
+  // Copy SOUL.md (or generate crisp fallback)
+  const soulSrc = join(dataDir, 'advisors', source.id, 'SOUL.md')
+  const soulText = existsSync(soulSrc) && !lstatSync(soulSrc).isSymbolicLink()
+    ? readFileSync(soulSrc, 'utf8')
+    : `# ${portableSeat.displayName}\n\n${portableSeat.roleSummary}\n`
+  atomicWriteFileSync(join(outDir, 'SOUL.md'), soulText)
+  written.push('SOUL.md')
+
+  // Optional seat-private skills/
+  const skillsSrc = join(dataDir, 'advisors', source.id, 'skills')
+  const beforeSkills = written.length
+  copySafeTree(skillsSrc, join(outDir, 'skills'), 'skills', written)
+  const includesSkills = written.length > beforeSkills
+
+  // Optional non-confidential seat-local knowledge/
+  let includesKnowledge = false
+  if (options.includePublicKnowledge !== false) {
+    const discovered = discoverKnowledgeDirectory(dataDir, {
+      defaultId: `${source.id}-knowledge`,
+      defaultTitle: `${source.displayName}知识库`,
+      defaultDescription: '',
+      scope: 'seat',
+      relDir: `advisors/${source.id}/knowledge`,
+      defaultClassification: source.clearance === 'confidential' ? 'confidential' : 'internal',
+      defaultTrust: 'curated',
+    })
+    const safeCols = discovered.filter(c => c.classification !== 'confidential')
+    if (safeCols.length > 0 && safeCols.length === discovered.length) {
+      const beforeKb = written.length
+      copySafeTree(join(dataDir, 'advisors', source.id, 'knowledge'), join(outDir, 'knowledge'), 'knowledge', written)
+      includesKnowledge = written.length > beforeKb
+    }
+  }
+
+  const pkgManifest: SeatPackageManifest = {
+    schemaVersion: 1,
+    kind: 'cabinet-seat-package',
+    seatId: portableSeat.id,
+    exportedAt: new Date().toISOString(),
+    includesSkills,
+    includesKnowledge,
+    strippedFields,
+  }
+  atomicWriteFileSync(join(outDir, SEAT_PACKAGE_MANIFEST_FILE), stringifyYaml(pkgManifest))
+  written.unshift(SEAT_PACKAGE_MANIFEST_FILE)
+
+  return ok({ outDir, manifest: pkgManifest, files: written })
+}
+
+/**
+ * Import a portable seat package directory into `<dataDir>` cleanly, validating schema, security
+ * boundaries, symlinks, and forbidden private files before touching disk.
+ */
+export function importSeatPackage(options: {
+  readonly dataDir: string
+  readonly packageDir: string
+  readonly newSeatId?: string
+  readonly autoConnectPrimary?: boolean
+}): ReadResult<ImportSeatPackageResult> {
+  const dataDir = resolve(options.dataDir)
+  const packageDir = resolve(options.packageDir)
+  if (!existsSync(packageDir)) return corrupt(`seat package directory does not exist: "${packageDir}"`)
+  const safetyErr = validateNoSymlinksOrForbiddenFiles(packageDir)
+  if (safetyErr !== undefined) return corrupt(safetyErr)
+
+  const seatYamlPath = join(packageDir, SEAT_MANIFEST_FILE)
+  if (!existsSync(seatYamlPath)) return corrupt(`seat package missing ${SEAT_MANIFEST_FILE}`)
+  const rawYaml = parseYamlDocument<unknown>(readFileSync(seatYamlPath, 'utf8'), (v): v is unknown => v !== undefined)
+  if (rawYaml.kind !== 'ok') return rawYaml
+  if (rawYaml.value === null || typeof rawYaml.value !== 'object' || Array.isArray(rawYaml.value)) {
+    return corrupt(`${SEAT_MANIFEST_FILE} must be a YAML mapping`)
+  }
+  const rawRec = rawYaml.value as Record<string, unknown>
+  if (rawRec.currentSessionId !== undefined) {
+    return corrupt('seat package must not declare volatile currentSessionId')
+  }
+  if (Array.isArray(rawRec.authorizedDirs) && rawRec.authorizedDirs.length > 0) {
+    return corrupt('seat package must not declare local authorizedDirs')
+  }
+  const targetId = (options.newSeatId ?? (typeof rawRec.id === 'string' ? rawRec.id : '')).trim()
+  if (!SEAT_ID_RE.test(targetId)) {
+    return corrupt(`invalid target seat id "${targetId}"`)
+  }
+  const parsed = parseAndValidateSeatYaml({ ...rawRec, id: targetId, primary: false }, targetId)
+  if (parsed.kind !== 'ok') return parsed
+
+  // Reject any mount knowledge collections inside an imported portable package
+  if ((parsed.value.seat.knowledge ?? []).some(k => k.scope === 'mount')) {
+    return corrupt('portable seat package cannot bind local host mount knowledge paths')
+  }
+
+  const loaded = loadEffectiveCabinetManifest(dataDir)
+  if (loaded.kind !== 'ok') return loaded
+  if (loaded.value.seats.some(s => s.id === targetId)) {
+    return corrupt(`seat "${targetId}" already exists in "${dataDir}" (pass --id <new-id> to rename)`)
+  }
+
+  const importedSeat: SeatSpec = parsed.value.seat
+  let nextSeats: readonly SeatSpec[] = [...loaded.value.seats, importedSeat]
+  let connectedToPrimary = false
+  const packLoaded = loadHomePackManifest(dataDir)
+  const shouldConnect = options.autoConnectPrimary
+    ?? (packLoaded.kind === 'ok' ? packLoaded.value.organization.autoConnectNewSeatsToPrimary : true)
+  const primary = resolvePrimarySeat(loaded.value)
+  if (shouldConnect && primary !== undefined && primary.canDispatch && primary.disabled !== true && !primary.canConsult.includes(targetId)) {
+    const updatedPrimary: SeatSpec = { ...primary, canConsult: [...primary.canConsult, targetId] }
+    nextSeats = nextSeats.map(s => (s.id === primary.id ? updatedPrimary : s))
+    connectedToPrimary = true
+  }
+
+  const candidate = { ...loaded.value, seats: nextSeats }
+  const validated = validateCabinetManifest(candidate)
+  if (validated.kind !== 'ok') return validated
+
+  const advisorDir = join(dataDir, 'advisors', targetId)
+  mkdirSync(advisorDir, { recursive: true })
+  const written: string[] = []
+  const importedRoutines = parsed.value.routines.map(r => ({ ...r, seatId: targetId, enabled: false }))
+
+  atomicWriteFileSync(join(advisorDir, SEAT_MANIFEST_FILE), serializeSeatYaml(importedSeat, importedRoutines))
+  written.push(`advisors/${targetId}/${SEAT_MANIFEST_FILE}`)
+
+  const soulSrc = join(packageDir, 'SOUL.md')
+  const soulText = existsSync(soulSrc)
+    ? readFileSync(soulSrc, 'utf8')
+    : `# ${importedSeat.displayName}\n\n${importedSeat.roleSummary}\n`
+  atomicWriteFileSync(join(advisorDir, 'SOUL.md'), soulText)
+  written.push(`advisors/${targetId}/SOUL.md`)
+
+  atomicWriteFileSync(join(advisorDir, 'MEMORY.md'), `# ${importedSeat.displayName} — Memory\n`)
+  written.push(`advisors/${targetId}/MEMORY.md`)
+
+  copySafeTree(join(packageDir, 'skills'), join(advisorDir, 'skills'), `advisors/${targetId}/skills`, written)
+  copySafeTree(join(packageDir, 'knowledge'), join(advisorDir, 'knowledge'), `advisors/${targetId}/knowledge`, written)
+
+  saveCabinetManifest(dataDir, validated.value, loaded.value.revision)
+  if (connectedToPrimary && primary !== undefined) {
+    const updatedPrimary = nextSeats.find(s => s.id === primary.id)
+    if (updatedPrimary !== undefined && existsSync(join(dataDir, 'advisors', primary.id, SEAT_MANIFEST_FILE))) {
+      atomicWriteFileSync(join(dataDir, 'advisors', primary.id, SEAT_MANIFEST_FILE), serializeSeatYaml(updatedPrimary))
+    }
+  }
+
+  const addedRoutineIds: string[] = []
+  if (importedRoutines.length > 0) {
+    const existingRoutinesRes = loadRoutines(dataDir)
+    const existingRoutines = existingRoutinesRes.kind === 'ok' ? [...existingRoutinesRes.value] : []
+    const existingIds = new Set(existingRoutines.map(r => r.id))
+    for (const r of importedRoutines) {
+      const uniqueId = existingIds.has(r.id) ? `${targetId}-${r.id}` : r.id
+      if (existingIds.has(uniqueId)) continue
+      existingRoutines.push({ ...r, id: uniqueId })
+      existingIds.add(uniqueId)
+      addedRoutineIds.push(uniqueId)
+    }
+    if (addedRoutineIds.length > 0) saveRoutines(dataDir, existingRoutines)
+  }
+
+  return ok({
+    seat: importedSeat,
+    importedRoutines: addedRoutineIds,
+    connectedToPrimary,
+    files: written,
+  })
+}
+
+function collectPackFiles(packDir: string): ReadonlyMap<string, Buffer> {
+  const files = new Map<string, Buffer>()
+  const walk = (dir: string): void => {
+    for (const name of readdirSync(dir).sort()) {
+      const full = join(dir, name)
+      const st = lstatSync(full, { throwIfNoEntry: false })
+      if (st === undefined || st.isSymbolicLink()) continue
+      const rel = relative(packDir, full).replaceAll('\\', '/')
+      if (rel === 'desk' || rel.startsWith('desk/')) continue
+      if (st.isDirectory()) walk(full)
+      else if (st.isFile()) files.set(rel, readFileSync(full))
+    }
+  }
+  walk(packDir)
+  return files
+}
+
+/**
+ * Compute a non-destructive 3-way blueprint pack upgrade plan (`lockBase` vs `local` vs `upstream`).
+ * Never mutates disk; reports safe fast-forwards, preserved user edits, conflicts, and user-deleted seats.
+ */
+export function planPackUpgrade(options: {
+  readonly dataDir: string
+  readonly packDir: string
+}): ReadResult<PackUpgradePlan> {
+  const dataDir = resolve(options.dataDir)
+  const packDir = resolve(options.packDir)
+  const compiled = compilePackDirectory(packDir)
+  if (compiled.kind !== 'ok') return compiled
+
+  const lockPath = join(dataDir, PACK_LOCK_FILE)
+  let lockEntries: PackLockFile['entries'] = {}
+  if (existsSync(lockPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(lockPath, 'utf8')) as Partial<PackLockFile>
+      if (parsed.entries && typeof parsed.entries === 'object') lockEntries = parsed.entries
+    } catch {
+      return corrupt(`invalid ${PACK_LOCK_FILE} at "${lockPath}"`)
+    }
+  }
+
+  const manifestLoaded = loadEffectiveCabinetManifest(dataDir)
+  const activeSeatIds = manifestLoaded.kind === 'ok'
+    ? new Set(manifestLoaded.value.seats.map(s => s.id))
+    : undefined
+
+  const upstreamFiles = collectPackFiles(packDir)
+  const entries: PackUpgradeEntry[] = []
+  const summary: Record<PackUpgradeAction, number> = {
+    add: 0,
+    'fast-forward': 0,
+    'keep-local': 0,
+    conflict: 0,
+    'deleted-by-user': 0,
+    unchanged: 0,
+  }
+
+  for (const [relPath, upstreamBuf] of upstreamFiles) {
+    const upstreamSha = sha256Hex(upstreamBuf)
+    const lockEntry = lockEntries[relPath]
+    const baseSha = lockEntry?.sha256
+    const seatMatch = /^advisors\/([^/]+)\//u.exec(relPath)
+    const seatId = seatMatch?.[1]
+    const localPath = join(dataDir, relPath)
+    const localExists = existsSync(localPath) && !lstatSync(localPath).isSymbolicLink()
+
+    let action: PackUpgradeAction
+    let reason: string
+    if (!localExists) {
+      if (baseSha !== undefined || (seatId !== undefined && activeSeatIds !== undefined && !activeSeatIds.has(seatId))) {
+        action = 'deleted-by-user'
+        reason = 'Previously seeded file/seat removed locally (anti-resurrection keeps it deleted).'
+      } else {
+        action = 'add'
+        reason = 'New upstream blueprint file ready to add.'
+      }
+    } else {
+      const localSha = sha256Hex(readFileSync(localPath))
+      if (localSha === upstreamSha) {
+        action = 'unchanged'
+        reason = 'Local file matches upstream blueprint.'
+      } else if (baseSha !== undefined && localSha === baseSha) {
+        action = 'fast-forward'
+        reason = 'Local file unmodified since seed; safe to fast-forward to upstream.'
+      } else if (baseSha !== undefined && upstreamSha === baseSha) {
+        action = 'keep-local'
+        reason = 'User customized locally; upstream unchanged.'
+      } else {
+        action = 'conflict'
+        reason = 'Both local file and upstream blueprint diverged; manual review required.'
+      }
+    }
+    summary[action] += 1
+    entries.push({
+      path: relPath,
+      action,
+      ...(seatId !== undefined ? { seatId } : {}),
+      reason,
+    })
+  }
+
+  return ok({
+    packId: compiled.value.pack.id,
+    dataDir,
+    packDir,
+    entries,
+    summary,
+  })
+}
+
+export function formatPackUpgradePlan(plan: PackUpgradePlan): string {
+  const s = plan.summary
+  const lines: string[] = [
+    `Pack Upgrade Preview: ${plan.packId}`,
+    `Home: ${plan.dataDir}`,
+    `Pack: ${plan.packDir}`,
+    `Summary: add=${s.add} fast-forward=${s['fast-forward']} keep-local=${s['keep-local']} conflict=${s.conflict} deleted-by-user=${s['deleted-by-user']} unchanged=${s.unchanged}`,
+  ]
+  for (const e of plan.entries) {
+    if (e.action === 'unchanged') continue
+    lines.push(`  [${e.action}] ${e.path} — ${e.reason}`)
+  }
+  return lines.join('\n')
+}

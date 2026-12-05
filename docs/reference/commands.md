@@ -41,8 +41,11 @@
 | `pnpm pack-parity` | 验证 `pnpm pack` 与 `npm pack` 文件集合、非 manifest 字节及规范化清单一致性 |
 | `pnpm sync-dsh -- --tag <tag> --confirm-human-sync` | **仅限人类明确、确定性、显性化要求后使用**：唯一允许调整只读 `vendor/dsh` submodule 钉位的上游同步命令（须洁净树与人类确认标志） |
 | `pnpm install-hooks` | 检查、安装或卸载可选本地 Git `pre-push` 防线（`-- --install` / `-- --uninstall`） |
-| `pnpm cabinet:validate [path]` | 静态校验幕僚蓝图包（默认 `packs/executive-cabinet`）或运行态 `<cabinetHome>` 的组织、路由与契约完整性 |
-| `pnpm cabinet:inspect [path]` | 透视打印幕僚编队分组、席位档位、技能、例程与路由摘要（加 `--json` 输出结构化 JSON） |
+| `pnpm cabinet:validate [path]` | 静态校验幕僚蓝图包（默认 `packs/executive-cabinet`）或运行态 `<cabinetHome>` 的组织、能力、知识库与路由契约完整性 |
+| `pnpm cabinet:inspect [path]` | 透视打印幕僚编队分组、席位档位、能力、知识库、技能、例程与路由摘要（加 `--json` 输出结构化 JSON） |
+| `pnpm cabinet:export-seat <home> <seatId> <outDir>` | 安全导出可移植席位包（剥离 `MEMORY.md`、会话 ID、本机挂载与机密知识库） |
+| `pnpm cabinet:import-seat <home> <pkgDir> [--id X]` | 校验并导入可移植席位包（拒绝软链/私有记忆泄漏，自动接入主理人名册） |
+| `pnpm cabinet:upgrade-preview <home> [packDir]` | 基于 `.pack-lock.json` 预览 3-way 蓝图包升级差异（不覆盖用户定制、不复生已删席位） |
 | `pnpm sweep` | 分级巡检/清理 `runtime/tmp/` 与 `runtime/reports/evals/`（加 `--apply`、`--scratch`、`--all-tmp`、`--reports`） |
 | `pnpm repair-vendor` | 修复损坏或缺失的 `vendor/dsh` 本地构建产物 |
 | `pnpm probe:gates` | 闸门反向对照：在一次性克隆里给每道门注入一条专属缺陷，验证它**能被抓住**（`--verbose` 附原始失败行）。`pnpm verify` 全绿只证明闸门跑了，这条命令证明闸门还能红 |

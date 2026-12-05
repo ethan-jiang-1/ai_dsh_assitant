@@ -84,9 +84,12 @@ capabilities:
 
 ```sh
 pnpm cabinet:validate                                    # 校验默认蓝图包（packs/executive-cabinet）
-pnpm cabinet:inspect                                     # 打印完整组织分组、席位档位、技能、例程与路由摘要
+pnpm cabinet:inspect                                     # 打印完整组织分组、席位档位、能力、知识库、技能、例程与路由摘要
 pnpm cabinet:validate /path/to/pack-or-cabinet-home      # 校验自定义蓝图包或运行态 <cabinetHome>
 pnpm cabinet:inspect --json                              # 输出机器可读 JSON 报告
+pnpm cabinet:export-seat <cabinetHome> <seatId> <outDir> # 安全导出可移植席位包（强制剥离 MEMORY.md、会话 ID、本机挂载与机密知识库）
+pnpm cabinet:import-seat <cabinetHome> <pkgDir> [--id X] # 校验并导入席位包（自动接入主理人 canConsult）
+pnpm cabinet:upgrade-preview <cabinetHome> [packDir]     # 3-way 蓝图升级预览（区分 fast-forward / keep-local / conflict / deleted-by-user）
 ```
 
 运行中也可直接在会话输入 `/cabinet-diagnostics inspect` 查看当前运行态幕僚编队总览。
