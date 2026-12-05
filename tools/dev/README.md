@@ -13,7 +13,11 @@
 | `setup.sh` | 在目标 `DSH_HOME` 建立 `dev` / `dev-task` profile、清理淘汰 V1 默认预设并挂载 `--patch` overlay |
 | `ensure-build.mjs` | 启动前复核包构建新鲜度并按需补 build |
 | `home.mjs` | 解析隔离 dev home 路径（`runtime/harness-home`） |
-| `instance.mjs` | `pnpm start` 实例账本（`runtime/state/start/`）与指纹失效判据 |
+| `instance.mjs` | `pnpm start` 实例账本（`runtime/state/start/`）、沙箱安全判活、同 home 幽灵锁清理与指纹失效判据 |
+| `dev-probe-core.mjs` | 跨 DSH 插件仓通用的活态实例/锁/黑匣子只读探测核（无业务耦合） |
+| `dev-tab-probe.mjs` | 通用活态探测独立 CLI（`pnpm dev:probe`） |
+| `dev-probe-adapter.mjs` | 本仓可选语义适配钩子（为 `sessionId` 附加席位/专事标签） |
+| `dev-tab-diag/` | 跨仓可复用 dev-only 黑匣子插件 `@dsh-dev/tab-diag`（仅经 `setup.sh` + `profile-patch-dev.yml` 挂入 Web dev） |
 | `launch-mode.mjs` | vendor CLI 预编译 vs 源码启动判据 |
 | `plugin-link.mjs` | plugin symlink / 依赖指纹对比辅助 |
 | `tmp.mjs` | `runtime/tmp/<用途>` 与 `scratch/<topic>` 仓内临时路径单一入口 |

@@ -117,6 +117,8 @@ if [ -n "$old_pid" ] && [ "$old_pid" -gt 0 ] 2>/dev/null && kill -0 "$old_pid" 2
     kill -KILL -- "-$old_pid" 2>/dev/null || kill -KILL "$old_pid" 2>/dev/null || true
   fi
 fi
+# 兜底清理账本之外仍占着同 home（如 `session.lock`）的幽灵 DSH 实例，避免再次触发 `session/writer-held`。
+instance --stop-home-holders "$repo_root" || true
 
 # 服务放自己的进程组里（`set -m`）再杀：`pnpm dsh` 是包装层（pnpm 还会再 prepend 一层
 # `sh -c` INT trap），只杀它会留下真 CLI 孤儿——孤儿继续持有端口与会话语义上的写锁，下一轮

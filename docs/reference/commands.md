@@ -24,7 +24,8 @@
 | `pnpm walk:dirty` | 在隔离临时 home 预埋脏态（逾期/作废承诺、不可信冲突、待确认专事、边界交付物）自起 Web 并跑全量 UX 走查与 UI↔落盘交互绊线 |
 | `pnpm cdp:journeys` | 无真实 API Key 回放模式下起隔离 Web 实例并跑 5 条冻结 CDP 关键旅程（同验 UI DOM 与磁盘落盘） |
 | `pnpm eval` | Opt-in 生产 Agent 行为与蜕变评测闭环（`checks/eval/run.mjs`，支持 `--mode replay\|noop\|live`、`--metamorphic`、`--baseline`） |
-| `pnpm diagnose` | 解析运行态会话 `.jsonl(.zstd)`、`matters.json` 与 `dispatches.json` 生成 V5 诊断与性能摘要（`probes/diagnose/diagnose-probe.mjs`） |
+| `pnpm diagnose` | 解析运行态会话 `.jsonl(.zstd)`、`matters.json` 与 `dispatches.json` 生成 V5 诊断与性能摘要（加 `--live` 查活态进程、`session.lock` 与黑匣子） |
+| `pnpm dev:probe` | 跨 DSH 插件仓通用的活态 dev Tab 现场一瞬查（`tools/dev/dev-tab-probe.mjs`，支持 `--repo`/`--home`/`--json`） |
 | `pnpm export-dist` | `pnpm pack` 导出 `_dist/` tarball、校验和、独立 `bootstrap.mjs` 与《安装手册》 |
 | `pnpm publish-release` | 发版预检（加 `--publish` 执行真发布到 npm） |
 | `pnpm market` | 从已发布包生成市场索引元数据 |

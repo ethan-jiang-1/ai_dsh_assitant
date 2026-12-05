@@ -178,6 +178,7 @@ link_profile_package() {
 for dir in "$profile_dir" "$task_dir"; do
   link_profile_package "$dir" "$replay_src"
 done
+link_profile_package "$profile_dir" "$repo_root/tools/dev/dev-tab-diag"
 
 echo
 echo "done. Next:"

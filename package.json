@@ -44,6 +44,7 @@
     "cdp:journeys": "node probes/cdp/webui-frozen-journeys.mjs",
     "eval": "node checks/eval/run.mjs",
     "diagnose": "node probes/diagnose/diagnose-probe.mjs",
+    "dev:probe": "node tools/dev/dev-tab-probe.mjs",
     "sync-dsh": "node tools/maintenance/sync-dsh.mjs",
     "sweep": "node tools/maintenance/sweep.mjs",
     "install-hooks": "node tools/maintenance/install-hooks.mjs",

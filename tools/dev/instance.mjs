@@ -19,10 +19,10 @@
  *   node tools/dev/instance.mjs --clear  <repoRoot>
  */
 import { createHash } from 'node:crypto'
-import { execSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { findLiveHomeHolders, verifyPidIsDshInstance } from './dev-probe-core.mjs'
 
 /**
  * 产物面：这些路径下任何文件比实例新，就说明实例加载的是旧代码。
@@ -88,21 +88,31 @@ export function readRegistry(repoRoot, profile = 'dev', home = devHome(repoRoot)
 
 /**
  * Alive AND ours: a recycled pid must never be handed over as the dev instance, so the command
- * line has to look like the dsh CLI (BUG-156).
+ * line (or, when `/bin/ps` is blocked by an agent sandbox with EPERM, open `dshHome` handles and
+ * listening loopback port via `lsof`) has to belong to DSH (BUG-156 / BUG-266).
  */
-export function pidAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false
-  try {
-    process.kill(pid, 0)
-  } catch (error) {
-    if (!(typeof error === 'object' && error !== null && 'code' in error && error.code === 'EPERM')) return false
+export function pidAlive(pid, context = {}) {
+  return verifyPidIsDshInstance(pid, context)
+}
+
+function detectPluginName(repoRoot) {
+  const pkgDir = join(repoRoot, 'packages')
+  if (existsSync(pkgDir)) {
+    for (const entry of readdirSync(pkgDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      const pkgJson = join(pkgDir, entry.name, 'package.json')
+      if (!existsSync(pkgJson)) continue
+      try {
+        const parsed = JSON.parse(readFileSync(pkgJson, 'utf8'))
+        if (parsed?.dsh && typeof parsed.name === 'string') return parsed.name
+      } catch { /* ignore */ }
+    }
   }
   try {
-    const command = execSync(`ps -p ${String(pid)} -o command=`, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
-    return /(?:^|[/\s])(?:dsh(?:\.mjs)?|bin\.[jt]s)(?:\s|$)/u.test(command) || /\bdsh\s+web\b/u.test(command)
-  } catch {
-    return false
-  }
+    const rootPkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'))
+    if (typeof rootPkg?.name === 'string') return rootPkg.name
+  } catch { /* ignore */ }
+  return basename(repoRoot)
 }
 
 /**
@@ -118,7 +128,9 @@ export function instanceReusable({ repoRoot, profile, home = devHome(repoRoot), 
   if (typeof entry.url !== 'string' || !/^http:\/\/127\.0\.0\.1:\d+\/\?token=/.test(entry.url)) {
     reasons.push('recorded url is not a tokenised 127.0.0.1 URL')
   }
-  if (!pidAlive(entry.pid)) reasons.push(`pid ${String(entry.pid)} is not running`)
+  if (!pidAlive(entry.pid, { home, url: entry.url, repoRoot })) {
+    reasons.push(`pid ${String(entry.pid)} is not running`)
+  }
   const startedAt = entry.startedAt
   if (typeof startedAt !== 'number' || !Number.isFinite(startedAt)) {
     reasons.push('recorded startedAt is not a timestamp')
@@ -142,57 +154,110 @@ function record(repoRoot, profile, url, pid) {
   const home = devHome(repoRoot)
   const file = registryPath(repoRoot, profile, home)
   mkdirSync(dirname(file), { recursive: true })
-  writeFileSync(file, `${JSON.stringify({ profile, home, url, pid: Number(pid), startedAt: Date.now() }, null, 2)}\n`)
+  let port = null
+  try {
+    const parsedPort = Number.parseInt(new URL(url).port, 10)
+    if (Number.isInteger(parsedPort) && parsedPort > 0) port = parsedPort
+  } catch { /* ignore */ }
+  const payload = {
+    profile,
+    home,
+    repoRoot,
+    pluginName: detectPluginName(repoRoot),
+    ...(port !== null ? { port } : {}),
+    url,
+    pid: Number(pid),
+    startedAt: Date.now(),
+  }
+  writeFileSync(file, `${JSON.stringify(payload, null, 2)}\n`)
 }
 
 function clear(repoRoot, profile = 'dev') {
   rmSync(registryPath(repoRoot, profile), { force: true })
 }
 
-function stop(repoRoot, profile = 'dev') {
-  const entry = readRegistry(repoRoot, profile)
-  if (entry && pidAlive(entry.pid)) {
+function terminatePid(pid) {
+  try {
+    // 负 pid = 连进程组一起收（detach 出来的 CLI 自成一个组）。
+    process.kill(-pid, 'SIGTERM')
+  } catch {
     try {
-      // 负 pid = 连进程组一起收（detach 出来的 CLI 自成一个组）。
-      process.kill(-entry.pid, 'SIGTERM')
+      process.kill(pid, 'SIGTERM')
     } catch {
-      try {
-        process.kill(entry.pid, 'SIGTERM')
-      } catch {
-        /* already gone */
-      }
+      /* already gone */
     }
+  }
+}
+
+function stop(repoRoot, profile = 'dev') {
+  const home = devHome(repoRoot)
+  const entry = readRegistry(repoRoot, profile, home)
+  if (entry && pidAlive(entry.pid, { home, url: entry.url, repoRoot })) {
+    terminatePid(entry.pid)
   }
   clear(repoRoot, profile)
 }
 
+async function stopHomeHolders(repoRoot) {
+  const home = devHome(repoRoot)
+  const holders = findLiveHomeHolders(home).filter(h => h.isDsh)
+  if (holders.length === 0) return []
+  for (const h of holders) {
+    console.error(`▸ 收掉同 home 残留 dev 实例（pid ${h.pid}, ports=[${h.ports.join(',') || 'none'}], locks=${h.lockedSessions.length}）`)
+    terminatePid(h.pid)
+  }
+  const deadline = Date.now() + 5000
+  while (Date.now() < deadline) {
+    const stillAlive = holders.filter(h => {
+      try { process.kill(h.pid, 0); return true } catch { return false }
+    })
+    if (stillAlive.length === 0) break
+    await new Promise(r => setTimeout(r, 200))
+  }
+  for (const h of holders) {
+    try {
+      process.kill(h.pid, 0)
+      if (pidAlive(h.pid, { home, repoRoot })) {
+        try { process.kill(-h.pid, 'SIGKILL') } catch { try { process.kill(h.pid, 'SIGKILL') } catch {} }
+      }
+    } catch { /* gone */ }
+  }
+  return holders.map(h => h.pid)
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [, , command, ...rest] = process.argv
-  if (command === '--check') {
-    const [repoRoot, profile] = rest
-    const entry = readRegistry(repoRoot, profile)
-    const { reusable, reasons } = instanceReusable({ repoRoot, profile, entry })
-    if (!reusable) {
-      console.error(reasons[0] ?? 'instance is not reusable')
-      process.exit(1)
+  const runCli = async () => {
+    if (command === '--check') {
+      const [repoRoot, profile] = rest
+      const entry = readRegistry(repoRoot, profile)
+      const { reusable, reasons } = instanceReusable({ repoRoot, profile, entry })
+      if (!reusable) {
+        console.error(reasons[0] ?? 'instance is not reusable')
+        process.exit(1)
+      }
+      console.log(entry.url)
+    } else if (command === '--record') {
+      const [repoRoot, profile, url, pid] = rest
+      record(repoRoot, profile, url, pid)
+    } else if (command === '--stop') {
+      stop(rest[0], rest[1] ?? 'dev')
+    } else if (command === '--stop-home-holders') {
+      await stopHomeHolders(rest[0])
+    } else if (command === '--print-pid') {
+      const home = devHome(rest[0])
+      const entry = readRegistry(rest[0], rest[1] ?? 'dev', home)
+      if (!entry || !pidAlive(entry.pid, { home, url: entry.url, repoRoot: rest[0] })) process.exit(1)
+      console.log(String(entry.pid))
+    } else if (command === '--verify-pid') {
+      const pid = Number(rest[0])
+      if (!pidAlive(pid)) process.exit(1)
+    } else if (command === '--clear') {
+      clear(rest[0], rest[1] ?? 'dev')
+    } else {
+      console.error('usage: instance.mjs --check|--record|--stop|--stop-home-holders|--clear ...')
+      process.exit(2)
     }
-    console.log(entry.url)
-  } else if (command === '--record') {
-    const [repoRoot, profile, url, pid] = rest
-    record(repoRoot, profile, url, pid)
-  } else if (command === '--stop') {
-    stop(rest[0], rest[1] ?? 'dev')
-  } else if (command === '--print-pid') {
-    const entry = readRegistry(rest[0], rest[1] ?? 'dev')
-    if (!entry || !pidAlive(entry.pid)) process.exit(1)
-    console.log(String(entry.pid))
-  } else if (command === '--verify-pid') {
-    const pid = Number(rest[0])
-    if (!pidAlive(pid)) process.exit(1)
-  } else if (command === '--clear') {
-    clear(rest[0], rest[1] ?? 'dev')
-  } else {
-    console.error('usage: instance.mjs --check|--record|--stop|--clear ...')
-    process.exit(2)
   }
+  void runCli()
 }
