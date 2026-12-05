@@ -36,6 +36,36 @@ export interface SeatRoutingContract {
   readonly typicalOutputs?: readonly string[]
 }
 
+/** Declarative reasoning effort options mapped to DSH `agent/request` & `agentOptions`. */
+export type SeatReasoningEffort = 'off' | 'low' | 'medium' | 'high' | 'max' | 'inherit'
+
+/** Fine-grained tool scoping inside a seat's physical security tier ceiling (P2). */
+export interface SeatToolsCapabilitySpec {
+  readonly fsMode?: 'read-only' | 'read-write'
+  readonly calc?: boolean
+  readonly sessionRecall?: boolean
+  readonly disableNativeTools?: readonly string[]
+}
+
+/** Per-seat skill visibility policy mapped to DSH native `agent.ctx.skills.registerProvider` (P2). */
+export interface SeatSkillsCapabilitySpec {
+  readonly mode?: 'scoped' | 'all'
+}
+
+/** Per-seat default model / reasoning profile mapped to DSH `agent/request` & `agentOptions` (P2). */
+export interface SeatModelProfileSpec {
+  readonly reasoningEffort?: SeatReasoningEffort
+  readonly modelHint?: string
+  readonly maxTokens?: number
+}
+
+/** Two-layer capability profile constrained by the seat's physical `preset` tier ceiling (P2). */
+export interface SeatCapabilitiesSpec {
+  readonly tools?: SeatToolsCapabilitySpec
+  readonly skills?: SeatSkillsCapabilitySpec
+  readonly modelProfile?: SeatModelProfileSpec
+}
+
 /** One declarative advisor seat in `cabinet.yaml`. */
 export interface SeatSpec {
   /** Stable kebab-case seat identifier (e.g. directory name under `advisors/<id>/`). */
@@ -62,6 +92,8 @@ export interface SeatSpec {
   readonly color: string
   /** Optional explicit delegation & boundary contract surfaced to dispatchable peers. */
   readonly routing?: SeatRoutingContract
+  /** Optional fine-grained capability profile bounded by `preset` physical tier ceiling (P2). */
+  readonly capabilities?: SeatCapabilitiesSpec
   /** Optional human-readable rhythm suggestion copied on safe clone (never live schedules). */
   readonly suggestedRhythm?: string
   /** Bound native DSH root session ID, updated atomically on creation and 6-step rotation. */

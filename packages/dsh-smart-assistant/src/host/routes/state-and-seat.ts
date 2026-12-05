@@ -25,10 +25,12 @@ import {
   serializeSeatYaml,
   validateCabinetManifest,
   validateDeskDir,
+  validateSeatCapabilities,
   writeSeatYaml,
   type AuthorizedDir,
   type CabinetPresetId,
   type ClearanceLevel,
+  type SeatCapabilitiesSpec,
   type SeatRoutingContract,
   type SeatSpec,
 } from 'cabinet-core'
@@ -141,6 +143,26 @@ function sliceBadge(raw: string, maxGraphemes = 4): string {
  * but it runs AFTER `advisors/<id>/{SOUL,MEMORY}.md` were written — an invalid color or an
  * `(cabinet-external, confidential)` tier used to leave an orphan advisor directory behind.
  */
+function clampCapabilitiesForPreset(
+  caps: SeatCapabilitiesSpec | undefined,
+  preset: CabinetPresetId,
+): SeatCapabilitiesSpec | undefined {
+  if (caps === undefined) return undefined
+  let nextTools = caps.tools
+  if (nextTools !== undefined) {
+    const cleaned = { ...nextTools }
+    if (preset === 'cabinet-external' && cleaned.calc === true) delete cleaned.calc
+    if (preset !== 'cabinet-general' && cleaned.sessionRecall === true) delete cleaned.sessionRecall
+    nextTools = Object.keys(cleaned).length > 0 ? cleaned : undefined
+  }
+  const out: SeatCapabilitiesSpec = {
+    ...(nextTools !== undefined ? { tools: nextTools } : {}),
+    ...(caps.skills !== undefined ? { skills: caps.skills } : {}),
+    ...(caps.modelProfile !== undefined ? { modelProfile: caps.modelProfile } : {}),
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
 function seatCandidateRejection(candidate: unknown): string | undefined {
   const validated = validateCabinetManifest(candidate)
   if (validated.kind === 'ok') return undefined
@@ -449,6 +471,14 @@ export async function handlePostSeat(ctx: Context, host: CabinetHostService, ros
         ? []
         : parseAuthorizedDirs(body.authorizedDirs, { userHome: host.userHome, dshHome: host.dshHome, dataDir: host.dataDir })
       if (authorizedDirs === undefined) return jsonRes({ ok: false, error: 'Invalid authorizedDirs.' }, 400)
+      let nextCaps: SeatCapabilitiesSpec | undefined
+      if (body.capabilities !== undefined) {
+        const capRes = validateSeatCapabilities(body.capabilities, preset, id)
+        if (capRes.kind !== 'ok') {
+          return jsonRes({ ok: false, error: capRes.kind === 'corrupt' ? capRes.reason : 'Invalid capabilities.' }, 400)
+        }
+        nextCaps = capRes.value
+      }
       const nextRouting = parseRoutingContract(body.routing)
       const nextSeat: SeatSpec = {
         id,
@@ -463,6 +493,7 @@ export async function handlePostSeat(ctx: Context, host: CabinetHostService, ros
         badge: typeof body.badge === 'string' && body.badge.trim() !== '' ? sliceBadge(body.badge) : sliceBadge(displayName, 1),
         color: typeof body.color === 'string' && body.color.trim() !== '' ? body.color.trim() : '#0f766e',
         ...(nextRouting !== undefined ? { routing: nextRouting } : {}),
+        ...(nextCaps !== undefined ? { capabilities: nextCaps } : {}),
       }
       const connected = connectSeatToPrimaryIfEnabled(
         host,
@@ -524,7 +555,7 @@ export async function handlePostSeat(ctx: Context, host: CabinetHostService, ros
           ? existing.authorizedDirs
           : parseAuthorizedDirs(body.authorizedDirs, { userHome: host.userHome, dshHome: host.dshHome, dataDir: host.dataDir })
         if (nextDirs === undefined) return jsonRes({ ok: false, error: 'Invalid authorizedDirs.' }, 400)
-        const { primary: existingPrimary, routing: existingRouting, ...existingWithoutPrimary } = existing
+        const { primary: existingPrimary, routing: existingRouting, capabilities: existingCaps, ...existingWithoutPrimary } = existing
         let nextBadge = existing.badge
         if ('badge' in body) {
           if (typeof body.badge !== 'string' || body.badge.trim() === '') {
@@ -533,6 +564,18 @@ export async function handlePostSeat(ctx: Context, host: CabinetHostService, ros
           nextBadge = sliceBadge(body.badge)
         }
         const nextRouting = 'routing' in body ? parseRoutingContract(body.routing) : existingRouting
+        let nextCaps: SeatCapabilitiesSpec | undefined
+        if ('capabilities' in body) {
+          const capRes = validateSeatCapabilities(body.capabilities, nextPreset, seatId)
+          if (capRes.kind !== 'ok') {
+            return jsonRes({ ok: false, error: capRes.kind === 'corrupt' ? capRes.reason : 'Invalid capabilities.' }, 400)
+          }
+          nextCaps = capRes.value
+        } else {
+          nextCaps = nextPreset !== existing.preset
+            ? clampCapabilitiesForPreset(existingCaps, nextPreset)
+            : existingCaps
+        }
         updated = {
           ...existingWithoutPrimary,
           ...(nextPreset === 'cabinet-general' && existingPrimary === true ? { primary: true } : {}),
@@ -545,12 +588,15 @@ export async function handlePostSeat(ctx: Context, host: CabinetHostService, ros
           authorizedDirs: nextDirs,
           ...(Array.isArray(body.skills) ? { skills: body.skills.filter((v): v is string => typeof v === 'string') } : {}),
           ...(nextRouting !== undefined ? { routing: nextRouting } : {}),
+          ...(nextCaps !== undefined ? { capabilities: nextCaps } : {}),
           badge: nextBadge,
           color: typeof body.color === 'string' && body.color.trim() !== '' ? body.color.trim() : existing.color,
         }
       }
       const presetChanged = updated.preset !== existing.preset
-      const securityChanged = updated.clearance !== existing.clearance || JSON.stringify(updated.authorizedDirs) !== JSON.stringify(existing.authorizedDirs)
+      const securityChanged = updated.clearance !== existing.clearance
+        || JSON.stringify(updated.authorizedDirs) !== JSON.stringify(existing.authorizedDirs)
+        || JSON.stringify(updated.capabilities) !== JSON.stringify(existing.capabilities)
       if ((presetChanged || securityChanged) && updated.disabled !== true && existing.currentSessionId !== undefined) {
         const busy = roster.isSeatBusy(seatId)
         if (busy.busy) {

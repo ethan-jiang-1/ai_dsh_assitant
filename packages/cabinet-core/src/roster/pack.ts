@@ -13,6 +13,11 @@ import { SafeBoundaryFs } from '../safety/fs.ts'
 import { parseYamlDocument } from '../safety/parse.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
+import {
+  resolveEffectiveCapabilities,
+  validateSeatSkillsAgainstCatalog,
+  type EffectiveSeatCapabilities,
+} from './capabilities.ts'
 import { loadRoutines, parseRoutineSpec, type RoutineSpec } from './routines.ts'
 import {
   loadCabinetManifest,
@@ -76,6 +81,7 @@ export interface CabinetSeatInspection {
   readonly canDispatch: boolean
   readonly canConsult: readonly string[]
   readonly skills: readonly string[]
+  readonly effectiveCapabilities: EffectiveSeatCapabilities
   readonly routing?: SeatRoutingContract
   readonly authorizedDirsCount: number
   readonly currentSessionId?: string
@@ -382,9 +388,18 @@ export function loadEffectiveCabinetManifest(dataDir: string): ReadResult<Cabine
 }
 
 /** Inspect and validate either a blueprint pack directory (`packDir`) or an active `<cabinetHome>` (`dataDir`). */
-export function inspectCabinetWorkspace(options: { readonly dataDir?: string; readonly packDir?: string }): CabinetInspectionReport {
+export function inspectCabinetWorkspace(options: {
+  readonly dataDir?: string
+  readonly packDir?: string
+  readonly curatedSkillsDir?: string
+}): CabinetInspectionReport {
   const errors: string[] = []
   const warnings: string[] = []
+  const buildSkillDirs = (rootDir: string, seatId: string): readonly string[] => {
+    const dirs: string[] = [join(rootDir, 'advisors', seatId, 'skills'), join(rootDir, 'skills')]
+    if (options.curatedSkillsDir !== undefined) dirs.push(resolve(options.curatedSkillsDir))
+    return dirs
+  }
 
   if (options.packDir !== undefined) {
     const rootDir = resolve(options.packDir)
@@ -416,6 +431,9 @@ export function inspectCabinetWorkspace(options: { readonly dataDir?: string; re
       const soulPath = join(rootDir, 'advisors', seat.id, 'SOUL.md')
       const memPath = join(rootDir, 'advisors', seat.id, 'MEMORY.md')
       if (!existsSync(soulPath)) warnings.push(`advisors/${seat.id}/SOUL.md is missing`)
+      const skillCheck = validateSeatSkillsAgainstCatalog(seat, buildSkillDirs(rootDir, seat.id))
+      errors.push(...skillCheck.errors)
+      warnings.push(...skillCheck.warnings)
       return {
         id: seat.id,
         displayName: seat.displayName,
@@ -426,6 +444,7 @@ export function inspectCabinetWorkspace(options: { readonly dataDir?: string; re
         canDispatch: seat.canDispatch,
         canConsult: seat.canConsult,
         skills: seat.skills,
+        effectiveCapabilities: resolveEffectiveCapabilities(seat),
         ...(seat.routing !== undefined ? { routing: seat.routing } : {}),
         authorizedDirsCount: seat.authorizedDirs.length,
         routineIds: routines.filter(r => r.seatId === seat.id).map(r => r.id),
@@ -488,6 +507,9 @@ export function inspectCabinetWorkspace(options: { readonly dataDir?: string; re
     const seatYamlPath = join(rootDir, 'advisors', seat.id, SEAT_MANIFEST_FILE)
     const soulSt = lstatSync(soulPath, { throwIfNoEntry: false })
     if (soulSt === undefined) warnings.push(`advisors/${seat.id}/SOUL.md is missing`)
+    const skillCheck = validateSeatSkillsAgainstCatalog(seat, buildSkillDirs(rootDir, seat.id))
+    errors.push(...skillCheck.errors)
+    warnings.push(...skillCheck.warnings)
     return {
       id: seat.id,
       displayName: seat.displayName,
@@ -498,6 +520,7 @@ export function inspectCabinetWorkspace(options: { readonly dataDir?: string; re
       canDispatch: seat.canDispatch,
       canConsult: seat.canConsult,
       skills: seat.skills,
+      effectiveCapabilities: resolveEffectiveCapabilities(seat),
       ...(seat.routing !== undefined ? { routing: seat.routing } : {}),
       authorizedDirsCount: seat.authorizedDirs.length,
       ...(seat.currentSessionId !== undefined ? { currentSessionId: seat.currentSessionId } : {}),
@@ -548,6 +571,15 @@ export function formatCabinetInspection(report: CabinetInspectionReport): string
       s.canDispatch ? `consult=[${s.canConsult.join(',')}]` : '',
     ].filter(Boolean).join(' ')
     lines.push(`  - ${s.id} (${s.displayName}) [${s.preset} | ${s.clearance}]${flags ? ` ${flags}` : ''}`)
+    const capBits = [
+      `fs=${s.effectiveCapabilities.fsMode}`,
+      `calc=${String(s.effectiveCapabilities.calc)}`,
+      `recall=${String(s.effectiveCapabilities.sessionRecall)}`,
+      `skillMode=${s.effectiveCapabilities.skillMode}`,
+      `effort=${s.effectiveCapabilities.reasoningEffort}`,
+      ...(s.effectiveCapabilities.denyNativeTools.length > 0 ? [`deny=[${s.effectiveCapabilities.denyNativeTools.join(',')}]`] : []),
+    ].join(' ')
+    lines.push(`    caps: ${capBits}`)
     lines.push(`    skills=${s.skills.join(',') || 'none'} authDirs=${s.authorizedDirsCount} routines=${s.routineIds.join(',') || 'none'} seat.yaml=${s.hasSeatYaml} soul=${s.hasSoul}`)
     if (s.routing?.whenToConsult) lines.push(`    whenToConsult: ${s.routing.whenToConsult}`)
   }

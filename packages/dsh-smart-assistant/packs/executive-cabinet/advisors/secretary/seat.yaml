@@ -12,6 +12,14 @@ skills:
   - first-conversation
   - self-reflection
   - session-recall
+capabilities:
+  tools:
+    fsMode: read-write
+    sessionRecall: true
+  skills:
+    mode: scoped
+  modelProfile:
+    reasoningEffort: medium
 badge: 秘
 color: '#7c3aed'
 suggestedRhythm: 每日 08:30 晨报与到期承诺；每晚 22:30 晚间收口整理。

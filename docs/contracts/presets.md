@@ -26,9 +26,9 @@
 | 注入项 | 预算 / 机制 | 缓存与隔离策略 |
 |---|---|---|
 | 冻结热记忆头（`cabinet:brain`） | 总上限 **14,000 chars**（`SOUL` ≤ 3,500 · `USER.md` ≤ 2,500 · `shared/MEMORY.md` ≤ 3,000 · 席位 `MEMORY.md` ≤ 3,000 · 承诺 ≤ 1,500 · 词法摘要 Top 5） | `buildFrozenPromptSnapshot` 每根会话首轮冻结一次（不含逐轮变化时间戳），保持 LLM Prompt Cache 前缀稳定（B8）；`origin === 'subagent'` 跳过注入（B6） |
-| 策展英文技能目录（`presets/assistant/skills/`） | 全英文精简目录按需通过 DSH `skill` 工具按名加载，不在系统提示内全文倾倒；席位 `skills:` 字段在冻结头内渲染为建议优先技能提示 | 英文正文受 Gate 16 机械校验 |
-| 宿主注入工具 schema | 全档挂载 `read_document` + `verify_deliverable`；`cabinet-sealed` 独占 `cabinet_calc`；`cabinet-general` 独占 `session_recall` 与按席声明的 `cabinet_ask`（默认 `wait: false` 非阻塞）；声明式 `primary` 席额外挂载受控 `remember_preference` 与 `cabinet_open_matter`（严禁挂在 `matter` 会话内） | 物理裁剪由 Host + Gate 4 双重保证，插件卸载时随 `ctx.effect` 清理 |
-| 工作台隔离与推理档位（V3） | 三档 `agent-instructions` 均声明 `projectRootMarkers: ['.cabinet-desk', '.git']`，`skill-filesystem` 声明 `includeDefaultRoots: false` 仅扫策展与用户目录；`primary` 席经 `agent/request`（`prepend: true`）默认 `reasoningEffort: 'low'`（尊重非思考模型 `off` 与显式 `model/selection`） | 杜绝 dev 仓根 `AGENTS.md` 与研发技能泄漏进运行态幕僚，确保前台收单 ~2–4s 响应 |
+| 策展英文技能目录（`presets/assistant/skills/`） | 全英文精简目录由宿主在 `agent/created` 通过原生 `agent.ctx.skills.registerProvider` 按席位 `capabilities.skills.mode`（`scoped` / `all`）与 `SKILL.md` `metadata.tiers` / `metadata.requires-tools` 过滤注入，同步驱动模型 `<available_skills>` 与 Web `/skill`；席位私有技能住 `<cabinetHome>/advisors/<id>/skills/` | Preset 级 `skill-filesystem` 仅扫用户目录；策展正文受 Gate 16 纯英文校验，fiber 卸载自动撤销 |
+| 宿主注入与向下裁剪工具 schema | 全档挂载 `read_document` + `verify_deliverable`；`cabinet_calc`（`external` 物理禁开）与 `session_recall`（仅 `general` 可开）按 `capabilities.tools` 绑定；声明式 `primary` 席额外挂载 `remember_preference` 与 `cabinet_open_matter`；`capabilities.tools.fsMode: 'read-only'` 与 `disableNativeTools` 经原生 `tools.restrict` + `system-prompt/assemble` + `checkHardGuardSync` 向下收窄 | 物理天花板由 Host + Gate 4 双重保证，插件卸载时随 `ctx.effect` 清理 |
+| 工作台隔离与推理档位（V3） | 三档 `agent-instructions` 均声明 `projectRootMarkers: ['.cabinet-desk', '.git']`，`skill-filesystem` 声明 `includeDefaultRoots: false`；`capabilities.modelProfile`（`reasoningEffort` / `maxTokens`）经 `agent/request`（`prepend: true`）与子代理 `agentOptions` 原生生效（`primary` 默认 `low`，尊重非思考模型 `off` 与显式 `model/selection`） | 杜绝 dev 仓根 `AGENTS.md` 与研发技能泄漏进运行态幕僚，确保前台收单 ~2–4s 响应 |
 | B8 增量记忆同步（V3） | 活记忆更新时推进 `memoryRev`，经 `agent/pre-step` 在下一轮附加 `≤ 400 chars` 的 `系统通知`（`MEMORY_NOTICE_SOURCE_KIND`，历史旧值 `cabinet-memory-notice`，`& ContextFormed`） | 不改写首轮冻结的 `cabinet:brain` 系统提示前缀，100% 保持 LLM Prompt Cache 命中 |
 
 ## 四、关键决策与已否决路线（唯一正本在 `notes/`）

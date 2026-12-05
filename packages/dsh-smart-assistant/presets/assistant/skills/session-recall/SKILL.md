@@ -2,6 +2,9 @@
 name: session-recall
 description: How to find what was actually said or done in an earlier session — use the controlled session_recall tool on general-tier seats, and respect strict clearance boundaries.
 whenToUse: When standing memory and current context are not enough — "what did we decide last week", "which numbers did we discuss in an earlier thread", finding a past session by topic or distinctive phrase. Not for storing conclusions — durable facts belong in MEMORY.md, not copy-pasted transcripts.
+metadata:
+  tiers: [cabinet-general]
+  requires-tools: [session_recall]
 ---
 
 # Session recall

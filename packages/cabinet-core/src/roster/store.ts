@@ -15,6 +15,7 @@ import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
+import { validateSeatCapabilities } from './capabilities.ts'
 import {
   CABINET_PRESET_IDS,
   CLEARANCE_LEVELS,
@@ -45,6 +46,7 @@ const SEAT_KEYS = new Set([
   'badge',
   'color',
   'routing',
+  'capabilities',
   'suggestedRhythm',
   'currentSessionId',
   'primary',
@@ -241,6 +243,9 @@ export function validateSeatEntry(
     }
   }
 
+  const capabilities = validateSeatCapabilities(row.capabilities, row.preset as CabinetPresetId, label)
+  if (capabilities.kind !== 'ok') return capabilities
+
   return ok({
     id: row.id,
     displayName: row.displayName.trim(),
@@ -254,6 +259,7 @@ export function validateSeatEntry(
     badge: row.badge.trim(),
     color: row.color,
     ...(routing.value !== undefined ? { routing: routing.value } : {}),
+    ...(capabilities.value !== undefined ? { capabilities: capabilities.value } : {}),
     ...(row.suggestedRhythm !== undefined ? { suggestedRhythm: row.suggestedRhythm } : {}),
     ...(row.currentSessionId !== undefined ? { currentSessionId: row.currentSessionId.trim() } : {}),
     ...(row.primary !== undefined ? { primary: row.primary } : {}),
@@ -393,6 +399,27 @@ export function cloneSeatSafe(source: SeatSpec, overrides: CloneSeatOverrides): 
     ? 'internal'
     : (overrides.clearance ?? source.clearance)
 
+  const clonedCaps = (() => {
+    const srcCaps = source.capabilities
+    if (srcCaps === undefined) return undefined
+    const tools = srcCaps.tools === undefined
+      ? undefined
+      : {
+        ...(srcCaps.tools.fsMode !== undefined ? { fsMode: srcCaps.tools.fsMode } : {}),
+        ...(srcCaps.tools.calc !== undefined && preset !== 'cabinet-external' ? { calc: srcCaps.tools.calc } : {}),
+        ...(srcCaps.tools.sessionRecall !== undefined && preset === 'cabinet-general' ? { sessionRecall: srcCaps.tools.sessionRecall } : {}),
+        ...(srcCaps.tools.disableNativeTools !== undefined && srcCaps.tools.disableNativeTools.length > 0
+          ? { disableNativeTools: [...srcCaps.tools.disableNativeTools] }
+          : {}),
+      }
+    const next = {
+      ...(tools !== undefined && Object.keys(tools).length > 0 ? { tools } : {}),
+      ...(srcCaps.skills !== undefined ? { skills: { ...srcCaps.skills } } : {}),
+      ...(srcCaps.modelProfile !== undefined ? { modelProfile: { ...srcCaps.modelProfile } } : {}),
+    }
+    return Object.keys(next).length > 0 ? next : undefined
+  })()
+
   return {
     id,
     displayName,
@@ -408,6 +435,7 @@ export function cloneSeatSafe(source: SeatSpec, overrides: CloneSeatOverrides): 
     ...(overrides.routing !== undefined
       ? { routing: overrides.routing }
       : (source.routing !== undefined ? { routing: source.routing } : {})),
+    ...(clonedCaps !== undefined ? { capabilities: clonedCaps } : {}),
     ...(source.suggestedRhythm !== undefined ? { suggestedRhythm: source.suggestedRhythm } : {}),
   }
 }

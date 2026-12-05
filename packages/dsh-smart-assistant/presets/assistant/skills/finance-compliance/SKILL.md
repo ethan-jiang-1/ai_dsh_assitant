@@ -2,6 +2,8 @@
 name: finance-compliance
 description: Financial compliance screening for money-touching decisions — separation of duties, replayable audit trail, four-flow consistency, and the AI-output red line that keeps generated figures out of the books. Load when a decision writes, moves, or approves money or could become an accounting basis.
 whenToUse: A decision touches payment, invoicing, reimbursement, accounting basis, or an approval chain. Pairs with project-economics (the numbers) — this skill is the gate the numbers must pass.
+metadata:
+  tiers: [cabinet-general, cabinet-sealed]
 ---
 
 # Finance compliance

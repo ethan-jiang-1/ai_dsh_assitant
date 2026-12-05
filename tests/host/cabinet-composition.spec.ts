@@ -381,12 +381,11 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
       process.env.DSH_AGENTS_HOME = join(patchedHome, 'agents-home')
       mkdirSync(join(patchedHome, 'agents-home'), { recursive: true })
       installProfileClosure(patchedHome)
-      const { ctx: patchedCtx } = await bootPlaneAt(patchedHome, overlayPatch(), HEADLESS_PLANE)
+      const { ctx: patchedCtx } = await bootPlaneAt(patchedHome, [...loadOverlayPatches('cabinet-composition', PATCH_PATH), ...overlayPatch()], HEADLESS_PLANE)
       const desk = makeRepoWithDesk(patchedHome).desk
 
-      const skillNames = (await patchedCtx.skills.list({ cwd: desk })).map(skill => skill.name)
-      expect(skillNames, 'developer skills must not leak through project/user roots').not.toContain('dev-startup')
-      expect(skillNames, 'the 13 cabinet advisor skills must be mounted').toContain('decision-routing')
+      const globalSkillNames = (await patchedCtx.skills.list({ cwd: desk })).map(skill => skill.name)
+      expect(globalSkillNames, 'developer skills must not leak through project/user roots').not.toContain('dev-startup')
 
       const prompt = await assembledPrompt(patchedCtx, { sessionId: 'bug172-patched', cwd: desk })
       expect(prompt).toContain('long-lived personal advisor')
@@ -412,6 +411,9 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
           agentOptions: { provider: 'mock', model: 'mock' },
         })
         try {
+          const agentSkillNames = (await patchedCtx.skills.list({ cwd: desk, scope: handle.agent })).map(skill => skill.name)
+          expect(agentSkillNames, 'developer skills must not leak to the live agent').not.toContain('dev-startup')
+          expect(agentSkillNames, 'cabinet-host scoped skill provider must expose cabinet advisor skills to the agent').toContain('decision-routing')
           handle.agent.followup(createUserMessage({
             content: [{ type: 'text', text: 'ping' }],
             source: { kind: 'user' },

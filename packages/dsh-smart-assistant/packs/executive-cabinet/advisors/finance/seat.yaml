@@ -10,6 +10,14 @@ skills:
   - project-economics
   - finance-compliance
   - work-delivery
+capabilities:
+  tools:
+    fsMode: read-write
+    calc: true
+  skills:
+    mode: scoped
+  modelProfile:
+    reasoningEffort: high
 badge: 财
 color: '#d97706'
 suggestedRhythm: 月度经营指标与预算执行对账。

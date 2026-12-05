@@ -1,0 +1,389 @@
+/**
+ * Two-layer declarative capability model (P2):
+ * - Layer 1 (Ceiling): fixed 3-tier physical presets (`cabinet-general` / `cabinet-external` / `cabinet-sealed`),
+ *   enforcing Gate 4 lethal-trifecta separation. No seat declaration may escalate past its tier ceiling.
+ * - Layer 2 (Profile): fine-grained per-seat scoping (`tools.fsMode`, `tools.calc`, `tools.sessionRecall`,
+ *   `tools.disableNativeTools`, `skills.mode`, `modelProfile`) mapped 1:1 onto native DSH scoped APIs
+ *   (`agent.ctx.tools.restrict`, `agent.ctx.skills.registerProvider`, `agent/request`, `agentOptions`).
+ *
+ * Zero `@deepseek-ai/*` imports; zero hardcoded showcase seat IDs.
+ *
+ * @module cabinet-core/roster/capabilities
+ */
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { parse as parseYaml } from 'yaml'
+import { corrupt, ok, type ReadResult } from '../safety/result.ts'
+import {
+  CABINET_PRESET_IDS,
+  type CabinetPresetId,
+  type SeatCapabilitiesSpec,
+  type SeatModelProfileSpec,
+  type SeatReasoningEffort,
+  type SeatSkillsCapabilitySpec,
+  type SeatSpec,
+  type SeatToolsCapabilitySpec,
+} from './types.ts'
+
+export const SEAT_REASONING_EFFORTS: readonly SeatReasoningEffort[] = [
+  'off',
+  'low',
+  'medium',
+  'high',
+  'max',
+  'inherit',
+]
+
+const CAPABILITY_KEYS = new Set(['tools', 'skills', 'modelProfile'])
+const TOOLS_CAP_KEYS = new Set(['fsMode', 'calc', 'sessionRecall', 'disableNativeTools'])
+const SKILLS_CAP_KEYS = new Set(['mode'])
+const MODEL_CAP_KEYS = new Set(['reasoningEffort', 'modelHint', 'maxTokens'])
+const TOOL_NAME_RE = /^[a-z][a-z0-9_-]{0,63}$/u
+
+/** Resolved, ceiling-enforced capability profile consumed by host bindings & guardrails. */
+export interface EffectiveSeatCapabilities {
+  readonly tier: CabinetPresetId
+  readonly fsMode: 'read-only' | 'read-write'
+  readonly calc: boolean
+  readonly sessionRecall: boolean
+  readonly denyNativeTools: readonly string[]
+  readonly skillMode: 'scoped' | 'all'
+  readonly reasoningEffort: SeatReasoningEffort
+  readonly modelHint?: string
+  readonly maxTokens?: number
+}
+
+/** Parsed skill frontmatter metadata (compatible with agentskills.io + DSH `skill-filesystem`). */
+export interface SkillFrontmatterMeta {
+  readonly name: string
+  readonly description: string
+  readonly whenToUse?: string
+  readonly modelInvocable: boolean
+  readonly userInvocable: boolean
+  readonly tiers?: readonly CabinetPresetId[]
+  readonly requiresTools?: readonly string[]
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function unknownKeys(rec: Record<string, unknown>, allowed: ReadonlySet<string>): string[] {
+  return Object.keys(rec).filter(k => !allowed.has(k))
+}
+
+/** Strict whitelist + physical security ceiling validator for `seat.capabilities`. */
+export function validateSeatCapabilities(
+  raw: unknown,
+  preset: CabinetPresetId,
+  label: string,
+): ReadResult<SeatCapabilitiesSpec | undefined> {
+  if (raw === undefined) return ok(undefined)
+  if (!isPlainRecord(raw)) return corrupt(`${label}.capabilities must be a mapping`)
+  const extra = unknownKeys(raw, CAPABILITY_KEYS)
+  if (extra.length > 0) return corrupt(`${label}.capabilities has unknown key(s): ${extra.join(', ')}`)
+
+  let tools: SeatToolsCapabilitySpec | undefined
+  if (raw.tools !== undefined) {
+    if (!isPlainRecord(raw.tools)) return corrupt(`${label}.capabilities.tools must be a mapping`)
+    const extraTools = unknownKeys(raw.tools, TOOLS_CAP_KEYS)
+    if (extraTools.length > 0) return corrupt(`${label}.capabilities.tools has unknown key(s): ${extraTools.join(', ')}`)
+
+    let fsMode: 'read-only' | 'read-write' | undefined
+    if (raw.tools.fsMode !== undefined) {
+      if (raw.tools.fsMode !== 'read-only' && raw.tools.fsMode !== 'read-write') {
+        return corrupt(`${label}.capabilities.tools.fsMode must be "read-only" or "read-write"`)
+      }
+      fsMode = raw.tools.fsMode
+    }
+
+    let calc: boolean | undefined
+    if (raw.tools.calc !== undefined) {
+      if (typeof raw.tools.calc !== 'boolean') {
+        return corrupt(`${label}.capabilities.tools.calc must be a boolean`)
+      }
+      if (raw.tools.calc === true && preset === 'cabinet-external') {
+        return corrupt(`${label}: cabinet-external seats cannot enable offline cabinet_calc (violates external isolation tier)`)
+      }
+      calc = raw.tools.calc
+    }
+
+    let sessionRecall: boolean | undefined
+    if (raw.tools.sessionRecall !== undefined) {
+      if (typeof raw.tools.sessionRecall !== 'boolean') {
+        return corrupt(`${label}.capabilities.tools.sessionRecall must be a boolean`)
+      }
+      if (raw.tools.sessionRecall === true && preset !== 'cabinet-general') {
+        return corrupt(`${label}: only cabinet-general seats may enable session_recall (ceiling violation on ${preset})`)
+      }
+      sessionRecall = raw.tools.sessionRecall
+    }
+
+    let disableNativeTools: string[] | undefined
+    if (raw.tools.disableNativeTools !== undefined) {
+      if (!Array.isArray(raw.tools.disableNativeTools)) {
+        return corrupt(`${label}.capabilities.tools.disableNativeTools must be an array of tool names`)
+      }
+      disableNativeTools = []
+      for (const item of raw.tools.disableNativeTools) {
+        if (typeof item !== 'string' || !TOOL_NAME_RE.test(item.trim())) {
+          return corrupt(`${label}.capabilities.tools.disableNativeTools contains invalid tool name "${String(item)}"`)
+        }
+        const clean = item.trim()
+        if (clean === 'run_code') {
+          return corrupt(`${label}.capabilities.tools.disableNativeTools cannot deny reserved tool "run_code"`)
+        }
+        if (!disableNativeTools.includes(clean)) disableNativeTools.push(clean)
+      }
+    }
+
+    tools = {
+      ...(fsMode !== undefined ? { fsMode } : {}),
+      ...(calc !== undefined ? { calc } : {}),
+      ...(sessionRecall !== undefined ? { sessionRecall } : {}),
+      ...(disableNativeTools !== undefined && disableNativeTools.length > 0 ? { disableNativeTools } : {}),
+    }
+  }
+
+  let skills: SeatSkillsCapabilitySpec | undefined
+  if (raw.skills !== undefined) {
+    if (!isPlainRecord(raw.skills)) return corrupt(`${label}.capabilities.skills must be a mapping`)
+    const extraSkills = unknownKeys(raw.skills, SKILLS_CAP_KEYS)
+    if (extraSkills.length > 0) return corrupt(`${label}.capabilities.skills has unknown key(s): ${extraSkills.join(', ')}`)
+    if (raw.skills.mode !== undefined && raw.skills.mode !== 'scoped' && raw.skills.mode !== 'all') {
+      return corrupt(`${label}.capabilities.skills.mode must be "scoped" or "all"`)
+    }
+    if (raw.skills.mode !== undefined) {
+      skills = { mode: raw.skills.mode }
+    }
+  }
+
+  let modelProfile: SeatModelProfileSpec | undefined
+  if (raw.modelProfile !== undefined) {
+    if (!isPlainRecord(raw.modelProfile)) return corrupt(`${label}.capabilities.modelProfile must be a mapping`)
+    const extraModel = unknownKeys(raw.modelProfile, MODEL_CAP_KEYS)
+    if (extraModel.length > 0) return corrupt(`${label}.capabilities.modelProfile has unknown key(s): ${extraModel.join(', ')}`)
+
+    let reasoningEffort: SeatReasoningEffort | undefined
+    if (raw.modelProfile.reasoningEffort !== undefined) {
+      if (typeof raw.modelProfile.reasoningEffort !== 'string' || !SEAT_REASONING_EFFORTS.includes(raw.modelProfile.reasoningEffort as SeatReasoningEffort)) {
+        return corrupt(`${label}.capabilities.modelProfile.reasoningEffort must be one of ${SEAT_REASONING_EFFORTS.join(', ')}`)
+      }
+      reasoningEffort = raw.modelProfile.reasoningEffort as SeatReasoningEffort
+    }
+
+    let modelHint: string | undefined
+    if (raw.modelProfile.modelHint !== undefined) {
+      if (typeof raw.modelProfile.modelHint !== 'string' || raw.modelProfile.modelHint.trim() === '') {
+        return corrupt(`${label}.capabilities.modelProfile.modelHint must be a non-empty string`)
+      }
+      modelHint = raw.modelProfile.modelHint.trim()
+    }
+
+    let maxTokens: number | undefined
+    if (raw.modelProfile.maxTokens !== undefined) {
+      if (typeof raw.modelProfile.maxTokens !== 'number' || !Number.isInteger(raw.modelProfile.maxTokens) || raw.modelProfile.maxTokens < 64 || raw.modelProfile.maxTokens > 262_144) {
+        return corrupt(`${label}.capabilities.modelProfile.maxTokens must be an integer between 64 and 262144`)
+      }
+      maxTokens = raw.modelProfile.maxTokens
+    }
+
+    modelProfile = {
+      ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+      ...(modelHint !== undefined ? { modelHint } : {}),
+      ...(maxTokens !== undefined ? { maxTokens } : {}),
+    }
+  }
+
+  return ok({
+    ...(tools !== undefined && Object.keys(tools).length > 0 ? { tools } : {}),
+    ...(skills !== undefined ? { skills } : {}),
+    ...(modelProfile !== undefined && Object.keys(modelProfile).length > 0 ? { modelProfile } : {}),
+  })
+}
+
+/** Resolve the effective capability surface for a seat while hard-clamping to its physical tier ceiling. */
+export function resolveEffectiveCapabilities(seat: SeatSpec): EffectiveSeatCapabilities {
+  const tools = seat.capabilities?.tools
+  const fsMode: 'read-only' | 'read-write' = tools?.fsMode ?? 'read-write'
+  const calc = seat.preset === 'cabinet-external'
+    ? false
+    : (tools?.calc ?? (seat.preset === 'cabinet-sealed'))
+  const sessionRecall = seat.preset === 'cabinet-general'
+    ? (tools?.sessionRecall ?? true)
+    : false
+  const denySet = new Set<string>(tools?.disableNativeTools ?? [])
+  if (fsMode === 'read-only') {
+    denySet.add('write')
+    denySet.add('edit')
+  }
+  const skillMode: 'scoped' | 'all' = seat.capabilities?.skills?.mode ?? 'all'
+  const mp = seat.capabilities?.modelProfile
+  const reasoningEffort: SeatReasoningEffort = mp?.reasoningEffort ?? (seat.primary === true ? 'low' : 'inherit')
+
+  return {
+    tier: seat.preset,
+    fsMode,
+    calc,
+    sessionRecall,
+    denyNativeTools: [...denySet],
+    skillMode,
+    reasoningEffort,
+    ...(mp?.modelHint !== undefined ? { modelHint: mp.modelHint } : {}),
+    ...(mp?.maxTokens !== undefined ? { maxTokens: mp.maxTokens } : {}),
+  }
+}
+
+/** Compute the effective tool name set available to a seat (for static skill prerequisite validation). */
+export function effectiveToolSetForSeat(seat: SeatSpec): ReadonlySet<string> {
+  const caps = resolveEffectiveCapabilities(seat)
+  const tools = new Set<string>([
+    'read',
+    'write',
+    'edit',
+    'glob',
+    'grep',
+    'todo_write',
+    'present',
+    'skill',
+    'subagent',
+    'read_document',
+    'verify_deliverable',
+  ])
+  if (seat.preset === 'cabinet-general') {
+    tools.add('schedule_create')
+    tools.add('schedule_list')
+    tools.add('schedule_update')
+    tools.add('schedule_delete')
+    tools.add('goal_create')
+    tools.add('ask_user_question')
+  }
+  if (seat.preset === 'cabinet-external') {
+    tools.add('web_search')
+    tools.add('web_fetch')
+  }
+  if (caps.calc) tools.add('cabinet_calc')
+  if (caps.sessionRecall) tools.add('session_recall')
+  if (seat.canDispatch && seat.preset === 'cabinet-general') tools.add('cabinet_ask')
+  if (seat.primary === true && seat.preset === 'cabinet-general') {
+    tools.add('remember_preference')
+    tools.add('cabinet_open_matter')
+  }
+  for (const denied of caps.denyNativeTools) {
+    tools.delete(denied)
+  }
+  return tools
+}
+
+function parseBoolFlag(raw: unknown, fallback: boolean): boolean {
+  if (typeof raw === 'boolean') return raw
+  if (typeof raw === 'string') {
+    const lower = raw.trim().toLowerCase()
+    if (lower === 'true' || lower === 'yes' || lower === 'on' || lower === '1') return true
+    if (lower === 'false' || lower === 'no' || lower === 'off' || lower === '0') return false
+  }
+  return fallback
+}
+
+function parseStringList(raw: unknown): readonly string[] | undefined {
+  if (Array.isArray(raw)) {
+    const items = raw.filter((v): v is string => typeof v === 'string' && v.trim() !== '').map(v => v.trim())
+    return items.length > 0 ? items : undefined
+  }
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    const items = raw.split(/[\s,]+/u).map(v => v.trim()).filter(Boolean)
+    return items.length > 0 ? items : undefined
+  }
+  return undefined
+}
+
+/** Parse YAML frontmatter + optional `metadata.tiers` / `metadata.requires-tools` from a `SKILL.md` file. */
+export function parseSkillFrontmatterMeta(raw: string): SkillFrontmatterMeta | undefined {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(raw)
+  if (match?.[1] === undefined) return undefined
+  let parsed: unknown
+  try {
+    parsed = parseYaml(match[1])
+  } catch {
+    return undefined
+  }
+  if (!isPlainRecord(parsed)) return undefined
+  const name = typeof parsed.name === 'string' ? parsed.name.trim() : ''
+  const description = typeof parsed.description === 'string' ? parsed.description.trim() : ''
+  if (name === '' || description === '') return undefined
+
+  const meta = isPlainRecord(parsed.metadata) ? parsed.metadata : undefined
+  const rawTiers = parseStringList(meta?.tiers ?? parsed.tiers)
+  const tiers = rawTiers?.filter((t): t is CabinetPresetId => CABINET_PRESET_IDS.includes(t as CabinetPresetId))
+  const requiresTools = parseStringList(meta?.['requires-tools'] ?? meta?.requiresTools ?? parsed['requires-tools'])
+  const modelInvocable = !parseBoolFlag(parsed['disable-model-invocation'], false)
+  const userInvocable = parseBoolFlag(parsed['user-invocable'], true)
+
+  return {
+    name,
+    description,
+    ...(typeof parsed.whenToUse === 'string' && parsed.whenToUse.trim() !== '' ? { whenToUse: parsed.whenToUse.trim() } : {}),
+    modelInvocable,
+    userInvocable,
+    ...(tiers !== undefined && tiers.length > 0 ? { tiers } : {}),
+    ...(requiresTools !== undefined && requiresTools.length > 0 ? { requiresTools } : {}),
+  }
+}
+
+/** Scan one or more skill root directories (`<dir>/<name>/SKILL.md` or `<dir>/<name>.md`) into a metadata catalog. */
+export function loadSkillMetadataCatalog(skillDirs: readonly string[]): ReadonlyMap<string, SkillFrontmatterMeta> {
+  const catalog = new Map<string, SkillFrontmatterMeta>()
+  for (const dir of skillDirs) {
+    if (!existsSync(dir)) continue
+    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      let filePath: string | undefined
+      if (entry.isDirectory()) {
+        const candidate = join(dir, entry.name, 'SKILL.md')
+        if (existsSync(candidate)) filePath = candidate
+      } else if (entry.isFile() && entry.name.endsWith('.md')) {
+        filePath = join(dir, entry.name)
+      }
+      if (filePath === undefined) continue
+      try {
+        const meta = parseSkillFrontmatterMeta(readFileSync(filePath, 'utf8'))
+        if (meta !== undefined && !catalog.has(meta.name)) {
+          catalog.set(meta.name, meta)
+        }
+      } catch {
+        // Ignore unreadable entries
+      }
+    }
+  }
+  return catalog
+}
+
+/** Validate that every skill declared on `seat` exists in `skillDirs` and matches the seat's tier & tools. */
+export function validateSeatSkillsAgainstCatalog(
+  seat: SeatSpec,
+  skillDirs: readonly string[],
+): { readonly errors: readonly string[]; readonly warnings: readonly string[] } {
+  const errors: string[] = []
+  const warnings: string[] = []
+  if (seat.skills.length === 0) return { errors, warnings }
+  const catalog = loadSkillMetadataCatalog(skillDirs)
+  if (catalog.size === 0) return { errors, warnings }
+  const availableTools = effectiveToolSetForSeat(seat)
+
+  for (const skillName of seat.skills) {
+    const meta = catalog.get(skillName)
+    if (meta === undefined) {
+      warnings.push(`seat "${seat.id}" references skill "${skillName}" which was not found in scanned skill directories`)
+      continue
+    }
+    if (meta.tiers !== undefined && !meta.tiers.includes(seat.preset)) {
+      errors.push(`seat "${seat.id}" (${seat.preset}) declares skill "${skillName}" which is restricted to tier(s): ${meta.tiers.join(', ')}`)
+    }
+    if (meta.requiresTools !== undefined) {
+      const missing = meta.requiresTools.filter(t => !availableTools.has(t))
+      if (missing.length > 0) {
+        errors.push(`seat "${seat.id}" declares skill "${skillName}" requiring unavailable tool(s): ${missing.join(', ')}`)
+      }
+    }
+  }
+  return { errors, warnings }
+}

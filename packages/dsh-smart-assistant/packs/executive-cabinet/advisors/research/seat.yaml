@@ -9,6 +9,13 @@ authorizedDirs: []
 skills:
   - market-sizing
   - work-delivery
+capabilities:
+  tools:
+    fsMode: read-write
+  skills:
+    mode: scoped
+  modelProfile:
+    reasoningEffort: high
 badge: 研
 color: '#059669'
 suggestedRhythm: 每周一 09:00 巡检核心行业动态与竞品变化。

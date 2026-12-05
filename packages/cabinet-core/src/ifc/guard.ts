@@ -11,6 +11,7 @@
  */
 import { basename, join } from 'node:path'
 import { checkMemoryToolMutationSync } from '../brain/memory-guard.ts'
+import { resolveEffectiveCapabilities } from '../roster/capabilities.ts'
 import type { SeatSpec } from '../roster/types.ts'
 import { extractToolPathArgs, extractUrlArgs, isInsideDir, resolveCanonicalSync } from './paths.ts'
 
@@ -196,11 +197,26 @@ export function checkHardGuardSync(
       })
     }
   }
-  if (ctx.seat.preset === 'cabinet-external' && (isShellOrTerminal || toolName === 'session_recall' || WORKFLOW_TOOLS.has(toolName))) {
+  if (ctx.seat.preset === 'cabinet-external' && (isShellOrTerminal || toolName === 'session_recall' || toolName === 'cabinet_calc' || WORKFLOW_TOOLS.has(toolName))) {
     return formatThreePartRefusal({
-      reason: `情报外联档（cabinet-external）物理禁止 Shell、脚本编排与跨会话检索（${toolName}）。`,
+      reason: `情报外联档（cabinet-external）物理禁止 Shell、脚本编排、离线计算器与跨会话检索（${toolName}）。`,
       impact: '已阻止不可信外源输入借助 Shell、工作流或会话历史越界读取机密。',
       howToFix: '请使用 tool-web 与受围栏保护的 read_document 完成调研，再交付给协调席综合判断。',
+    })
+  }
+  const caps = resolveEffectiveCapabilities(ctx.seat)
+  if (caps.fsMode === 'read-only' && WRITE_TOOLS.has(toolName)) {
+    return formatThreePartRefusal({
+      reason: `席位 "${ctx.seat.id}" 已声明只读文件能力（capabilities.tools.fsMode: read-only），禁止执行写入工具 ${toolName}。`,
+      impact: '本次文件写入已被同步硬拒，磁盘未修改。',
+      howToFix: '请仅输出评审/分析意见，或由主人在席位配置中将 fsMode 调整为 read-write。',
+    })
+  }
+  if (caps.denyNativeTools.includes(toolName)) {
+    return formatThreePartRefusal({
+      reason: `席位 "${ctx.seat.id}" 已声明禁用工具 ${toolName}（capabilities.tools.disableNativeTools）。`,
+      impact: '本次调用已被同步硬拒。',
+      howToFix: '请改用本席允许的工具，或由主人在席位能力配置中解除该工具禁用。',
     })
   }
 

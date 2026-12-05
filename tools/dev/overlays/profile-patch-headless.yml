@@ -50,7 +50,6 @@
     customSkillDirs:
       - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:module').createRequire(baseUrl)('@deepseek-ai/dsh-home-paths').resolveDshHome(), 'cabinet', 'skills')
       - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:module').createRequire(baseUrl)('@deepseek-ai/dsh-home-paths').resolveDshHome(), 'skills')
-    bundledSkillDir: !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('dsh-smart-assistant/package.json')), 'presets/assistant/skills')
 
 # ── Coding-agent tool rows the desktop tiers never mount (BUG-172) ────────────────────────────────
 # Every id below exists in the vendor `bundle/base` plane (pinned by the composition spec), so an

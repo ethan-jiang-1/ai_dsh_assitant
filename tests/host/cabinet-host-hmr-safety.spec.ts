@@ -8,6 +8,7 @@
  * stand-in is the model (`installLlmReplay`). The hard guard is asserted *behaviourally*: an
  * external-tier read of a confidential file is denied before dispose and reaches the filesystem after.
  */
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { assembleContextFor } from '@deepseek-ai/dsh-agent'
@@ -107,6 +108,80 @@ describe('cabinet-host registry contributions are revocable (HMR safety)', () =>
     })
     expect(allowed.isError, JSON.stringify(allowed.content)).toBe(false)
     expect(JSON.stringify(allowed.content)).toContain('SECRET_PAYROLL_HMR_7781')
+  })
+
+  it('P2 native tools.restrict and scoped skills.registerProvider isolate per-seat tools/skills and unwind cleanly on dispose (HMR safety)', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+
+    const manifest = harness.host.getManifest()
+    const sealedSeat = manifest.seats.find(s => s.preset === 'cabinet-sealed')!
+    const auditorSeat = {
+      ...sealedSeat,
+      id: 'read-only-auditor',
+      displayName: '只读审计官',
+      currentSessionId: undefined,
+      skills: ['finance-compliance', 'work-delivery'],
+      capabilities: {
+        tools: { fsMode: 'read-only' as const, calc: true },
+        skills: { mode: 'scoped' as const },
+        modelProfile: { reasoningEffort: 'high' as const },
+      },
+    }
+    const { currentSessionId: _drop, ...cleanAuditor } = auditorSeat
+    harness.host.commitManifest({ ...manifest, seats: [...manifest.seats, cleanAuditor] }, manifest.revision)
+
+    // Add a seat-private skill under advisors/read-only-auditor/skills/
+    const privateSkillDir = join(harness.dataDir, 'advisors', 'read-only-auditor', 'skills', 'audit-checklist')
+    mkdirSync(privateSkillDir, { recursive: true })
+    writeFileSync(
+      join(privateSkillDir, 'SKILL.md'),
+      '---\nname: audit-checklist\ndescription: Seat-private audit checklist for read-only auditor.\n---\n\nAlways verify totals.\n',
+      'utf8',
+    )
+
+    const auditor = await harness.createAgent({
+      sessionId: 'p2-auditor-1',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-sealed',
+      seatId: 'read-only-auditor',
+    })
+
+    // Downward pruning hides write/edit from the LLM wire assembly AND denies execution via hard guard
+    const beforeAssembled = await harness.ctx.systemPrompt.assemble(assembleContextFor(auditor))
+    const beforeWireTools = beforeAssembled.tools.map(t => t.name).sort()
+    expect(beforeWireTools).toContain('read')
+    expect(beforeWireTools).toContain('cabinet_calc')
+    expect(beforeWireTools).not.toContain('write')
+    expect(beforeWireTools).not.toContain('edit')
+    expect(beforeAssembled.sections.map(s => s.name)).not.toContain('tool:write')
+
+    const deniedWrite = await harness.ctx.tools.execute({
+      callId: ToolCallId('p2-auditor-write-denied'),
+      name: 'write',
+      arguments: { file_path: join(harness.deskDir, 'blocked.md'), content: 'should fail' },
+      agent: auditor,
+      signal: new AbortController().signal,
+    })
+    expect(deniedWrite.isError).toBe(true)
+    expect(JSON.stringify(deniedWrite.content)).toContain('read-only')
+
+    // Native scoped SkillProvider exposes ONLY scoped curated skills + seat-private skill (never morning-brief/session-recall/market-sizing)
+    const beforeSkills = (await harness.ctx.skills.list({ cwd: harness.deskDir, scope: auditor })).map(s => s.name)
+    expect(beforeSkills).toEqual(expect.arrayContaining(['finance-compliance', 'work-delivery', 'workspace-discovery', 'audit-checklist']))
+    expect(beforeSkills).not.toContain('morning-brief')
+    expect(beforeSkills).not.toContain('session-recall')
+    expect(beforeSkills).not.toContain('market-sizing')
+
+    // Disposing cabinet-host restores native write/edit and removes the scoped skill provider
+    await harness.hostFiber.dispose()
+    const afterAssembled = await harness.ctx.systemPrompt.assemble(assembleContextFor(auditor))
+    const afterWireTools = afterAssembled.tools.map(t => t.name).sort()
+    expect(afterWireTools).toEqual(expect.arrayContaining(['read', 'write', 'edit']))
+    expect(afterWireTools).not.toContain('cabinet_calc')
+    const afterSkills = (await harness.ctx.skills.list({ cwd: harness.deskDir, scope: auditor })).map(s => s.name)
+    expect(afterSkills).not.toContain('audit-checklist')
+    expect(afterSkills).not.toContain('finance-compliance')
   })
 })
 

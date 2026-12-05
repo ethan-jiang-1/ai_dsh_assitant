@@ -2,6 +2,9 @@
 name: morning-brief
 description: How scheduled follow-ups and weekly reviews arrive with context — when the principal explicitly sets a dated reminder or weekly review, create the schedule in the same turn (schedule_create), and when it fires, read standing memory and commitments before delivering a concise contextual brief.
 whenToUse: (a) The principal explicitly asks for a dated reminder or recurring weekly review. (b) A scheduled follow-up (`[due follow-up]` or `[weekly review]`) has just arrived in this conversation. (c) The principal answers a brief by deferring or silencing the reminder.
+metadata:
+  tiers: [cabinet-general]
+  requires-tools: [schedule_create]
 ---
 
 # Scheduled follow-ups that arrive with context

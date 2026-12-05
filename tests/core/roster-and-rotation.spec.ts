@@ -27,6 +27,7 @@ import {
   loadRoutines,
   markInterruptedDispatchesOnBoot,
   toDeskDeliverableDir,
+  resolveEffectiveCapabilities,
   resolvePrimarySeat,
   saveCabinetManifest,
   saveDispatchRecords,
@@ -39,6 +40,8 @@ import {
   upsertMatter,
   validateCabinetManifest,
   validateDeskDir,
+  validateSeatCapabilities,
+  validateSeatSkillsAgainstCatalog,
   writeSeatYaml,
   type CabinetManifest,
   type DispatchRecord,
@@ -1055,5 +1058,73 @@ describe('P1 explicit blueprint packs, .pack-lock.json anti-resurrection, struct
     expect(checkHardGuardSync(guardCtx, 'write', { file_path: join(dataDir, 'pack.yaml') })).toContain('禁止')
     expect(checkHardGuardSync(guardCtx, 'write', { file_path: join(dataDir, '.pack-lock.json') })).toContain('禁止')
     expect(checkHardGuardSync(guardCtx, 'edit', { file_path: join(dataDir, 'advisors', 'finance', 'seat.yaml') })).toContain('禁止')
+  })
+
+  it('P2 enforces 3-tier physical capability ceilings, read-only fsMode guard, and SKILL.md tier/tool prerequisites', () => {
+    const curatedSkillsDir = join(fileURLToPath(new URL('../..', import.meta.url)), 'packages', 'dsh-smart-assistant', 'presets', 'assistant', 'skills')
+
+    // Ceiling violations must be hard-rejected by schema validator
+    expect(validateSeatCapabilities({ tools: { calc: true } }, 'cabinet-external', 'ext').kind).toBe('corrupt')
+    expect(validateSeatCapabilities({ tools: { sessionRecall: true } }, 'cabinet-sealed', 'sealed').kind).toBe('corrupt')
+    expect(validateSeatCapabilities({ tools: { disableNativeTools: ['run_code'] } }, 'cabinet-general', 'gen').kind).toBe('corrupt')
+
+    // Valid read-only general seat with calc enabled passes ceiling validation and resolves denyNativeTools
+    const validCaps = validateSeatCapabilities(
+      { tools: { fsMode: 'read-only', calc: true, disableNativeTools: ['schedule_create'] }, skills: { mode: 'scoped' }, modelProfile: { reasoningEffort: 'high' } },
+      'cabinet-general',
+      'auditor',
+    )
+    expect(validCaps.kind).toBe('ok')
+    if (validCaps.kind !== 'ok' || validCaps.value === undefined) return
+
+    const auditorSeat: SeatSpec = {
+      ...SAMPLE_SEAT,
+      id: 'auditor',
+      primary: false,
+      canDispatch: false,
+      skills: ['morning-brief', 'finance-compliance'],
+      capabilities: validCaps.value,
+    }
+    const resolved = resolveEffectiveCapabilities(auditorSeat)
+    expect(resolved.calc).toBe(true)
+    expect(resolved.fsMode).toBe('read-only')
+    expect(resolved.denyNativeTools).toEqual(expect.arrayContaining(['write', 'edit', 'schedule_create']))
+    expect(resolved.skillMode).toBe('scoped')
+    expect(resolved.reasoningEffort).toBe('high')
+
+    // Cross-tier/missing-tool skill validation catches morning-brief when schedule_create is disabled
+    const skillCheck = validateSeatSkillsAgainstCatalog(auditorSeat, [curatedSkillsDir])
+    expect(skillCheck.errors.some(e => e.includes('morning-brief') && e.includes('schedule_create'))).toBe(true)
+
+    // Sealed seat declaring session-recall fails tier/tool validation
+    const badSealed: SeatSpec = {
+      ...SAMPLE_SEAT,
+      id: 'sealed-bad',
+      preset: 'cabinet-sealed',
+      canDispatch: false,
+      skills: ['session-recall'],
+    }
+    const sealedCheck = validateSeatSkillsAgainstCatalog(badSealed, [curatedSkillsDir])
+    expect(sealedCheck.errors.some(e => e.includes('session-recall'))).toBe(true)
+
+    // Defense-in-depth hard guard blocks write/edit on read-only seats and explicitly denied tools
+    const root = makeTemp()
+    const guardCtx = {
+      dshHome: root,
+      userHome: root,
+      dataDir: join(root, 'cabinet'),
+      deskDir: join(root, 'desk'),
+      confidentialDir: join(root, 'cabinet', 'shared', 'confidential'),
+      seat: auditorSeat,
+      sessionCwd: join(root, 'desk'),
+    }
+    expect(checkHardGuardSync(guardCtx, 'write', { file_path: join(root, 'desk', 'out.md') })).toContain('read-only')
+    expect(checkHardGuardSync(guardCtx, 'schedule_create', {})).toContain('disableNativeTools')
+
+    // cloneSeatSafe clamps capabilities cleanly when cloned onto cabinet-external
+    const clonedExt = cloneSeatSafe(auditorSeat, { id: 'ext-clone', displayName: 'External Clone', preset: 'cabinet-external' })
+    expect(resolveEffectiveCapabilities(clonedExt).calc).toBe(false)
+    expect(resolveEffectiveCapabilities(clonedExt).sessionRecall).toBe(false)
+    expect(resolveEffectiveCapabilities(clonedExt).fsMode).toBe('read-only')
   })
 })

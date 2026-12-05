@@ -125,7 +125,7 @@ export function buildFrozenPromptSnapshot(input: PromptSnapshotInput): string {
     }
   }
   if (input.seat.skills.length > 0) {
-    parts.push(`- Recommended Curated Skills (load via skill tool when relevant): ${input.seat.skills.join(', ')}`)
+    parts.push(`- Recommended Curated Skills: ${input.seat.skills.join(', ')}`)
   }
   if (pendingConflicts > 0) {
     parts.push(`- Pending Memory Conflicts Awaiting Principal Choice: ${pendingConflicts} (stored in shared/conflicts.json; do not silently overwrite).`)

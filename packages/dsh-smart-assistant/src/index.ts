@@ -34,6 +34,7 @@ import {
   type CabinetPluginRecordType,
 } from './host/observability.ts'
 import { CabinetHostService, type CabinetHostConfig } from './host/service.ts'
+import { installScopedSkillProviders } from './host/skill-provider.ts'
 import { installVerifyTools } from './host/verify-tool.ts'
 
 export { CabinetHostService, type CabinetHostConfig } from './host/service.ts'
@@ -80,5 +81,6 @@ export function apply(ctx: Context, config: Config = {}): void {
   const brainHooks = installBrainHooks(ctx, host)
   ctx.provide('cabinetBrain', brainHooks)
   installVerifyTools(ctx, host)
+  installScopedSkillProviders(ctx, host)
   installDiagnosticsCommand(ctx, host)
 }

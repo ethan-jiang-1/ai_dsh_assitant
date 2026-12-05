@@ -20,6 +20,7 @@ import {
   loadDispatchRecords,
   markInterruptedDispatchesOnBoot,
   resolveDeliveredStatus,
+  resolveEffectiveCapabilities,
   saveDispatchRecords,
   wrapUntrustedExternalContent,
   type CabinetPresetId,
@@ -919,6 +920,14 @@ export class DispatchCoordinator {
           this.persistDispatches()
 
           const supportsThinking = agent.options?.reasoningEffort !== ReasoningEffortId('off')
+          const targetCaps = resolveEffectiveCapabilities(targetSeat)
+          const subagentEffort = supportsThinking
+            ? (targetCaps.reasoningEffort === 'inherit' ? 'high' : targetCaps.reasoningEffort)
+            : undefined
+          const subagentOptions = {
+            ...(subagentEffort !== undefined ? { reasoningEffort: ReasoningEffortId(subagentEffort) } : {}),
+            ...(targetCaps.maxTokens !== undefined ? { maxTokens: targetCaps.maxTokens } : {}),
+          }
           try {
             const activation = await subagents.startActivation({
               provider: 'spawn',
@@ -930,7 +939,7 @@ export class DispatchCoordinator {
                 agentPreset: targetSeat.preset,
                 cwd: host.deskDir,
                 maxDepth: 1,
-                ...(supportsThinking ? { agentOptions: { reasoningEffort: ReasoningEffortId('high') } } : {}),
+                ...(Object.keys(subagentOptions).length > 0 ? { agentOptions: subagentOptions } : {}),
               },
               signal: shouldWait ? exec.signal : new AbortController().signal,
               delivery: 'caller',

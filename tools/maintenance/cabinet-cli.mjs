@@ -18,6 +18,7 @@ import {
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(here, '..', '..')
 const defaultPackDir = join(repoRoot, 'packages', 'dsh-smart-assistant', 'packs', 'executive-cabinet')
+const curatedSkillsDir = join(repoRoot, 'packages', 'dsh-smart-assistant', 'presets', 'assistant', 'skills')
 
 const rawArgs = process.argv.slice(2)
 const modeArg = rawArgs[0] === 'validate' || rawArgs[0] === 'inspect' ? rawArgs[0] : 'inspect'
@@ -29,8 +30,8 @@ const targetDir = resolve(positional[0] ?? defaultPackDir)
 
 const isPack = existsSync(join(targetDir, PACK_MANIFEST_FILE)) && !existsSync(join(targetDir, 'cabinet.yaml'))
 const report = isPack
-  ? inspectCabinetWorkspace({ packDir: targetDir })
-  : inspectCabinetWorkspace({ dataDir: targetDir })
+  ? inspectCabinetWorkspace({ packDir: targetDir, curatedSkillsDir })
+  : inspectCabinetWorkspace({ dataDir: targetDir, curatedSkillsDir })
 
 if (asJson) {
   console.log(JSON.stringify(report, null, 2))

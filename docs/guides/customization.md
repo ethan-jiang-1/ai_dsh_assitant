@@ -25,7 +25,28 @@ packages/dsh-smart-assistant/packs/executive-cabinet/
 - **首次引导与防复生**：首次启动按 `cabinet-host.activePack`（默认 `executive-cabinet`）编译并种出 `<cabinetHome>/`；同步写入 `<cabinetHome>/.pack-lock.json` 记录初始文件 `sha256`，**包升级永不覆盖用户修改，已删除的示范席位重启永不复生**。
 - **向下兼容**：历史运行态实例（无 `advisors/<id>/seat.yaml`，字段全在 `cabinet.yaml`）无损继续运行；若存在 `advisors/<id>/seat.yaml`，宿主启动时以 `seat.yaml` 声明覆写静态字段，保留 `cabinet.yaml` 的运行态 `currentSessionId` / `revision` / `deskDir`。
 
-## 二、30 秒新增或调整一名幕僚
+## 二、两层能力模型：三档物理天花板 + 原生细粒度裁剪
+
+每个席位通过 `preset`（物理天花板）与可选 `capabilities`（细粒度向下裁剪）声明能力，全部映射到 DSH 原生能力（零外置自造引擎）：
+
+```yaml
+capabilities:
+  tools:
+    fsMode: read-only             # 可选：read-only | read-write（read-only 经 system-prompt/assemble 隐藏 write/edit 并由 checkHardGuardSync 硬拒）
+    calc: true                    # 可选：开启离线 cabinet_calc（cabinet-external 物理禁开）
+    sessionRecall: false          # 可选：开关 session_recall（仅 cabinet-general 允许开启）
+    disableNativeTools:           # 可选：向下禁用单个原生工具（全局/继承工具走 agent.ctx.tools.restrict，预设自有工具走 assemble + hard guard）
+      - schedule_create
+  skills:
+    mode: scoped                  # 可选：scoped（仅可见 seat.skills + workspace-discovery + 席位私有 skills/） | all（同档位兼容策展技能）
+  modelProfile:
+    reasoningEffort: high         # 可选：off | low | medium | high | max | inherit（经 agent/request 与 subagent agentOptions 原生生效）
+    maxTokens: 4096               # 可选：单轮输出上限
+```
+
+- **技能真隔离（DSH 原生 `skills.registerProvider`）**：宿主在 `agent/created` 时为每个席位挂载作用域化的 `SkillProvider`；`mode: scoped` 席位的 `<available_skills>` 与 Web `/skill` 列表仅暴露本席 `skills`、`workspace-discovery` 及 `<cabinetHome>/advisors/<id>/skills/` 私有技能，并按 `SKILL.md` frontmatter `metadata.tiers` / `metadata.requires-tools` 过滤，彻底杜绝跨档工具幻觉。
+
+## 三、30 秒新增或调整一名幕僚
 
 ### 方式 A：在蓝图包或 `<cabinetHome>` 中声明式定制（推荐，可 Git 版本管理）
 
@@ -43,7 +64,7 @@ packages/dsh-smart-assistant/packs/executive-cabinet/
 - 在 Web UI「我的幕僚」面板创建/编辑/克隆席位，或在「档案与冲突」编辑 `advisors/<id>/SOUL.md`；
 - 保存后，空白会话自动清理缓存快照即时生效，已有对话会话经 B8 安全增量通知在下一轮应用变更（无需重启）。
 
-## 三、校验与透视命令
+## 四、校验与透视命令
 
 修改蓝图包或运行态 `<cabinetHome>` 后，直接用两条零成本 CLI 命令自检组织拓扑、路由与完整性：
 
@@ -56,7 +77,7 @@ pnpm cabinet:inspect --json                              # 输出机器可读 JS
 
 运行中也可直接在会话输入 `/cabinet-diagnostics inspect` 查看当前运行态幕僚编队总览。
 
-## 四、不可逾越的安全与 DSH 原生边界
+## 五、不可逾越的安全与 DSH 原生边界
 
 - **三档物理天花板不可突破**（详见 [`docs/contracts/presets.md`](../contracts/presets.md) 与 [`docs/contracts/security.md`](../contracts/security.md)）：`cabinet-external` 永不可持 `confidential` 密级或跨会话检索；`cabinet-sealed` 永无外网与 Shell；`tool-working-directory` 全局禁用。
 - **控制面文件只读防篡改**：`cabinet.yaml`、`pack.yaml`、`.pack-lock.json` 与 `advisors/*/seat.yaml` / `SOUL.md` / `MEMORY.md` 均受纯同步 `checkHardGuardSync` 保护，禁止模型通过底层 `write`/`edit` 改写。

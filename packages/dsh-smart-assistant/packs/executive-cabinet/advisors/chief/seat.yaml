@@ -16,6 +16,14 @@ skills:
   - action-plan
   - work-delivery
   - session-recall
+capabilities:
+  tools:
+    fsMode: read-write
+    sessionRecall: true
+  skills:
+    mode: all
+  modelProfile:
+    reasoningEffort: low
 badge: 首
 color: '#2563eb'
 suggestedRhythm: 每周五 17:00 复盘本周重大决策与未决议题。

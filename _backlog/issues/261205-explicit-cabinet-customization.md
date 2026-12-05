@@ -62,8 +62,8 @@ opened: 2026-12-05
 | 切片 | 内容 | 状态 | 证据 |
 |---|---|---|---|
 | **P1 · 组织与蓝图显性化** | `packs/executive-cabinet/` 蓝图格式 + v1 `cabinet.yaml` 兼容编译、`.pack-lock.json` 防复生、结构化 `RosterDirectory` 与新建/克隆自动接入、编辑即时清快照/B8 同步、`docs/guides/customization.md` + `cabinet:validate`/`inspect` CLI、打包与 Gate 12/13 更新（几乎零改动 `src/client/`） | 已完成 | `pnpm cabinet:validate` OK、`pnpm check`（432/432 + 17/17 门禁）与 `pnpm pack-parity` 全绿 |
-| **P2 · 个体能力与技能真隔离** | `SeatCapabilities` 天花板校验、解耦 `preset` 硬编码、`agent/created` 接入 `tools.restrict` + `skills.registerProvider`（迁离 Preset `bundledSkillDir` 并保持 Headless/Gate 8 parity）+ `'agent/request'`/`agentOptions`、`SKILL.md` `requires-tools`/`tiers` 校验与真实组合测试 | 进行中 | — |
-| **P3 · 一等知识库与精细 IFC** | `3a`：`KnowledgeCollection`、`shared/knowledge/` & `advisors/<id>/knowledge/`、L0 冻结头目录、`authorizedDirs` 精细密级/可信度污点、`skills/*/references/` 与 `dsh-mcp-client`/`mcp-resources` 文档契约；`3b`（按拍板）：惰性 `node:sqlite` FTS5 + `document-reader.ts` `kb_search` + 收编 `topics/` | 待推进 | — |
+| **P2 · 个体能力与技能真隔离** | `SeatCapabilities` 天花板校验、解耦 `preset` 硬编码、`agent/created` 接入 `tools.restrict` + `system-prompt/assemble` 裁剪 + `skills.registerProvider`（迁离 Preset `bundledSkillDir` 并保持 Headless/Gate 8 parity）+ `'agent/request'`/`agentOptions`、`SKILL.md` `requires-tools`/`tiers` 校验与真实组合测试 | 已完成 | `pnpm cabinet:validate` OK、`pnpm check`（434/434 + 17/17 门禁）与 `pnpm pack-parity` 全绿 |
+| **P3 · 一等知识库与精细 IFC** | `3a`：`KnowledgeCollection`、`shared/knowledge/` & `advisors/<id>/knowledge/`、L0 冻结头目录、`authorizedDirs` 精细密级/可信度污点、`skills/*/references/` 与 `dsh-mcp-client`/`mcp-resources` 文档契约；`3b`（按拍板）：惰性 `node:sqlite` FTS5 + `document-reader.ts` `kb_search` + 收编 `topics/` | 进行中 | — |
 | **P4 · 导包升级与薄 UI 收尾** | `export-seat` / `import-seat`（强制 `cloneSeatSafe` 剥离）、3-way 蓝图升级提示、`cabinet-panel.ts` 统一席位抽屉与 Routine UI 完善（严守 Gate 7b `< 2,700` 预警线）、全量 `cdp:journeys` / `walk:dirty` / 发版地板验收 + 新建 `implemented/` Architect Note 收口归档 | 待推进 | — |
 
 ---

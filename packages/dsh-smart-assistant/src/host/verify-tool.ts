@@ -34,6 +34,7 @@ import {
   missingMemoSectionMessage,
   parseCitationLocator,
   resolveCanonicalSync,
+  resolveEffectiveCapabilities,
   runOfflineCalc,
   wrapUntrustedExternalContent,
   type Figure,
@@ -60,7 +61,54 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
 
     host.observeAgent(agent)
     const seat = host.resolveEffectiveSeat(agent)
+    const caps = resolveEffectiveCapabilities(seat)
     const cwd = host.resolveSessionCwd(agent)
+
+    // 0. DSH-native downward tool pruning (P2):
+    //    - `agent.ctx.tools.restrict({ deny })` masks global/inherited tools (`skill`, or parent preset
+    //      tools on subagents) at both `tools.schemas()` and `tools.execute()`.
+    //    - `system-prompt/assemble` strips preset-own tools (`write`, `edit`, etc.) from the LLM wire
+    //      schema and removes their `tool:<name>` prompt sections; `checkHardGuardSync` enforces
+    //      monotonic execution refusal on those same tools.
+    //    Both disposers live in `agentDisposers` and unwind cleanly on HMR fiber dispose.
+    if (caps.denyNativeTools.length > 0) {
+      const denySet = new Set(caps.denyNativeTools.filter(name => name !== 'run_code'))
+      if (denySet.size > 0) {
+        if (typeof agent.ctx?.tools?.restrict === 'function') {
+          const globalNames = new Set(
+            (typeof ctx.tools?.schemas === 'function' ? ctx.tools.schemas() : []).map(s => s.name),
+          )
+          const restrictCandidates = [...denySet].filter(name => globalNames.has(name))
+          if (restrictCandidates.length > 0) {
+            try {
+              disposers.push(agent.ctx.tools.restrict({ deny: restrictCandidates }))
+            } catch (err) {
+              log.warn(`tools.restrict failed seat=${seat.id} deny=[${restrictCandidates.join(',')}]: ${err instanceof Error ? err.message : String(err)}`)
+            }
+          }
+          // Subagents inherit parent preset tools on an ancestor layer; restrict any remaining denied names individually.
+          if (host.parentChainOf(sid).length > 0) {
+            for (const name of denySet) {
+              if (globalNames.has(name)) continue
+              try {
+                disposers.push(agent.ctx.tools.restrict({ deny: [name] }))
+              } catch {
+                // Tool is either absent or own-layer registered (covered by system-prompt/assemble + hard guard).
+              }
+            }
+          }
+        }
+        const deniedSectionNames = new Set([...denySet].map(name => `tool:${name}`))
+        disposers.push(agent.ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
+          const resolved = await next()
+          return {
+            ...resolved,
+            tools: resolved.tools.filter(tool => !denySet.has(tool.name)),
+            sections: resolved.sections.filter(sec => !deniedSectionNames.has(sec.name)),
+          }
+        }))
+      }
+    }
 
     // 1. `read_document` — all 3 cabinet presets (read-only, fenced by checkHardGuardSync)
     disposers.push(agent.ctx.tools.register(defineTool({
@@ -360,8 +408,8 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
       },
     })))
 
-    // 3. `cabinet_calc` — `cabinet-sealed` ONLY (zero-network deterministic VM sandbox)
-    if (seat.preset === 'cabinet-sealed') {
+    // 3. `cabinet_calc` — governed by `resolveEffectiveCapabilities(seat).calc` (zero-network deterministic VM; external always false)
+    if (caps.calc) {
       disposers.push(agent.ctx.tools.register(defineTool({
         name: 'cabinet_calc',
         description: 'Execute deterministic offline JavaScript calculations in a network-free VM sandbox. Exposes readText(path), readCsv(path), round(n, digits), sum(arr), and mean(arr) fenced to the clean desk and authorized directories.',
@@ -422,8 +470,8 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
       })))
     }
 
-    // 4. `session_recall` — `cabinet-general` ONLY (backed by built-in dsh-base `ctx.sessionQuery`, Phase 0 Contract #1)
-    if (seat.preset === 'cabinet-general') {
+    // 4. `session_recall` — governed by `resolveEffectiveCapabilities(seat).sessionRecall` (general-tier ceiling only)
+    if (caps.sessionRecall) {
       disposers.push(agent.ctx.tools.register(defineTool({
         name: 'session_recall',
         description: 'Search historical sessions using the built-in DSH full-text sessionQuery engine. Excerpts from external-tier sessions are framed as untrusted data.',
