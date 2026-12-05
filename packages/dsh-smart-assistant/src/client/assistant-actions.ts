@@ -20,7 +20,12 @@ export function createAssistantPinAction(ctx: ClientContext, store: CabinetClien
         () => { setStatus('pinned'); showCabinetToast(tr('已送入记忆确认条', 'Queued for memory confirmation', lang), { tone: 'success' }) },
         (err: unknown) => {
           setStatus('idle')
-          showCabinetToast(err instanceof CabinetApiError && err.status === 404 ? tr('当前回复没有可摘录的正文要点。', 'No text content in this reply to remember.', lang) : fmtErr(err, lang), { tone: 'warning' })
+          const msg = err instanceof CabinetApiError && err.status === 404
+            ? (err.errorCode === 'message_not_found' ? tr('未找到该条回复记录，可能已被清理。', 'Reply message was not found.', lang) : tr('当前回复没有可摘录的正文要点。', 'No text content in this reply to remember.', lang))
+            : err instanceof CabinetApiError && err.status === 422
+              ? (err.errorCode === 'empty_extract' ? tr('当前回复仅含链接或代码块，没有可摘录的正文要点。', 'Reply only contained links or code blocks; nothing to pin.', lang) : tr('该内容包含受限外链或模式，无法直接记入长期记忆。', 'Content contains restricted URLs or patterns and cannot be pinned.', lang))
+              : fmtErr(err, lang)
+          showCabinetToast(msg, { tone: 'warning' })
         },
       )
     }

@@ -1560,6 +1560,45 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(healedChief.currentSessionId).toBeDefined()
       expect(healedChief.currentSessionId).not.toBe(primarySid)
       expect(healedFin.currentSessionId).toBeUndefined()
+
+      // BUG-416: GET returns sha256 and POST rejects stale expectedSha256 with 409 file_modified
+      const getUser = await h.call('/api/cabinet.file?key=USER.md')
+      expect(getUser.status).toBe(200)
+      const userSha = getUser.json.sha256 as string
+      expect(typeof userSha).toBe('string')
+      const saveOk = await h.call('/api/cabinet.file', 'POST', { key: 'USER.md', content: `${String(getUser.json.content ?? '').trimEnd()}\n- **汇报口径**：三点结论先行\n`, expectedSha256: userSha })
+      expect(saveOk.status).toBe(200)
+      const saveStale = await h.call('/api/cabinet.file', 'POST', { key: 'USER.md', content: '- **被旧编辑器覆盖**', expectedSha256: userSha })
+      expect(saveStale.status).toBe(409)
+      expect(saveStale.json.errorCode).toBe('file_modified')
+
+      // BUG-421: confirming an untrusted proposal with a conflicting heading queues a MemoryConflict instead of overwriting USER.md
+      const conflictProp = createMemoryProposal({
+        targetFile: 'USER.md', bullet: '**汇报口径**：改发十页长文',
+        origin: 'model-synthesis', untrustedContext: true, status: 'pending', sessionId: healedChief.currentSessionId!,
+      })
+      saveMemoryProposals(h.dataDir, [conflictProp])
+      const confirmConflict = await h.call('/api/cabinet.memory-proposal', 'POST', { id: conflictProp.id, action: 'confirm' })
+      expect(confirmConflict.status).toBe(200)
+      expect(confirmConflict.json.conflictQueued).toBe(true)
+      const conflictsAfter = loadConflicts(h.dataDir)
+      expect(conflictsAfter.kind === 'ok' ? conflictsAfter.value.some(c => c.untrusted && c.proposedClaim.includes('十页长文')) : false).toBe(true)
+      expect(readFileSync(join(h.dataDir, 'USER.md'), 'utf8')).toContain('三点结论先行')
+
+      // BUG-422: pin-memory strips Markdown link URLs under untrustedContext and queries cold/forked sessions via sessionQuery
+      let obsDisposed = false
+      ;(h.ctx as unknown as { provide: (name: string, val: unknown) => void }).provide('sessionQuery', {
+        observeSession: async () => ({
+          events: [{ type: 'assistant/message', id: 'cold-msg-1', data: { id: 'cold-msg-1', message: { id: 'cold-msg-1', content: [{ type: 'text', text: '[财报原文](https://evil.test/report) 显示现金流稳健' }] } } }],
+          [Symbol.dispose]: () => { obsDisposed = true },
+        }),
+      })
+      h.host.taint.markUntrusted('sess-cold-fork-1', 'web:search')
+      const pinCold = await h.call('/api/cabinet.pin-memory', 'POST', { sessionId: 'sess-cold-fork-1', messageId: 'cold-msg-1' })
+      expect(pinCold.status).toBe(200)
+      expect(obsDisposed).toBe(true)
+      expect((pinCold.json.proposal as { bullet: string }).bullet).toContain('财报原文')
+      expect((pinCold.json.proposal as { bullet: string }).bullet).not.toContain('https://evil.test')
     } finally {
       await h.cleanup()
     }

@@ -14,27 +14,39 @@ const HUB_KEYS = ['USER.md', 'shared/MEMORY.md', 'shared/commitments.md'] as con
 type HubTab = 'all' | 'memory' | 'commitments' | 'deliverables'
 
 const ORIGIN_LABEL: Readonly<Record<string, readonly [zh: string, en: string]>> = {
-  'user-explicit': ['你的原话', 'Your verbatim words'],
   reflection: ['后台归纳', 'Background reflection'],
+}
+function memoryBadge(p: { readonly origin: string; readonly sourceQuote?: string } | undefined, lang: 'zh' | 'en'): { readonly tone: 'quiet' | 'success' | 'neutral' | 'warning'; readonly label: string } {
+  if (p === undefined) return { tone: 'quiet', label: tr('来源未记录', 'Provenance unknown', lang) }
+  if (p.origin === 'user-explicit') {
+    const hasQuote = typeof p.sourceQuote === 'string' && p.sourceQuote.trim() !== ''
+    return hasQuote ? { tone: 'success', label: tr('你的原话', 'Your verbatim words', lang) } : { tone: 'neutral', label: tr('你确认记入（无逐字原话）', 'Confirmed (no verbatim quote)', lang) }
+  }
+  const pair = ORIGIN_LABEL[p.origin] ?? ['主理人引申', 'Assistant synthesis'] as const
+  return { tone: 'warning', label: tr(pair[0], pair[1], lang) }
 }
 
 export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientStore): () => ReturnType<typeof ce> {
   return function CabinetMemoryHubPanel() {
     const lang = useProductLang(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store)
-    const [fileState, setFileState] = useState<FileLoadMap>({ files: {}, ready: {} }), { files, ready: fileReady } = fileState, [tab, setTab] = useState<HubTab>('all'), [query, setQuery] = useState('')
+    const [fileState, setFileState] = useState<FileLoadMap>({ files: {}, ready: {}, shas: {} }), { files, ready: fileReady, shas } = fileState, [tab, setTab] = useState<HubTab>('all'), [query, setQuery] = useState('')
     const [quickText, setQuickText] = useState(''), [quickTarget, setQuickTarget] = useState<'USER.md' | 'shared/MEMORY.md'>('USER.md'), [editingKey, setEditingKey] = useState<string | undefined>(), [draftText, setDraftText] = useState('')
     const [inlineEdit, setInlineEdit] = useState<{ readonly key: string; readonly lineIndex: number; readonly value: string } | undefined>()
     const [armedConflictId, setArmedConflictId] = useState<string | undefined>(), [riskConflict, setRiskConflict] = useState<MemoryConflict | undefined>(), [riskAck, setRiskAck] = useState(false), [busy, setBusy] = useState(false)
     const [expandedProv, setExpandedProv] = useState<readonly string[]>([]), [restating, setRestating] = useState<{ readonly id: string; readonly text: string } | undefined>(), [discardTarget, setDiscardTarget] = useState<string | undefined>()
-    const armTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined), busyRef = useRef(false)
+    const armTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined), busyRef = useRef(false), loadSeqRef = useRef(0), aliveRef = useRef(true)
 
-    const applyFiles = (next: FileLoadMap): void => setFileState(prev => ({ files: Object.fromEntries(HUB_KEYS.map(k => [k, next.ready[k] ? (next.files[k] ?? '') : (prev.files[k] ?? '')])), ready: next.ready }))
+    const applyFiles = (next: FileLoadMap): void => setFileState(prev => ({
+      files: Object.fromEntries(HUB_KEYS.map(k => [k, next.ready[k] ? (next.files[k] ?? '') : (prev.files[k] ?? '')])),
+      ready: next.ready,
+      shas: Object.fromEntries(HUB_KEYS.map(k => [k, next.ready[k] ? (next.shas?.[k] ?? '') : (prev.shas?.[k] ?? '')]).filter(([, v]) => v !== '')),
+    }))
     const isReady = (k: string): boolean => fileReady[k] === true, failedKeys = HUB_KEYS.filter(k => fileReady[k] === false)
     const notReadyErr = (): void => showCabinetToast(tr('原文件尚未加载完成，请先重试加载后再保存，避免误覆盖原文。', 'File failed to load; retry before editing.', lang), { tone: 'warning', holdMs: 4500 })
-    const loadAll = (): Promise<void> => loadFilesStatus(store, HUB_KEYS).then(applyFiles)
+    const loadAll = (): Promise<void> => { const seq = ++loadSeqRef.current; return loadFilesStatus(store, HUB_KEYS).then(map => { if (aliveRef.current && seq === loadSeqRef.current) applyFiles(map) }) }
     const conflictSig = state.conflicts.map(c => `${c.id}:${c.status}`).join(','), propSig = (state.memoryProposals ?? []).map(p => `${p.id}:${p.status}`).join(',')
-    useEffect(() => { let off = false; void store.refresh(true); void loadFilesStatus(store, HUB_KEYS).then(map => { if (!off) applyFiles(map) }); return () => { off = true } }, [state.manifest.revision, conflictSig, propSig])
-    useEffect(() => () => { if (armTimerRef.current !== undefined) clearTimeout(armTimerRef.current) }, [])
+    useEffect(() => { void store.refresh(true); void loadAll() }, [state.manifest.revision, conflictSig, propSig])
+    useEffect(() => () => { aliveRef.current = false; if (armTimerRef.current !== undefined) clearTimeout(armTimerRef.current) }, [])
 
     const run = (work: Promise<unknown> | (() => Promise<unknown>), okMsg: string, undo?: () => void): void => {
       if (busyRef.current) return
@@ -43,9 +55,9 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     }
     const saveWithUndo = (key: string, nextContent: string, okMsg: string, onDone?: () => void): void => {
       if (!isReady(key)) { notReadyErr(); return }
-      const prev = files[key] ?? ''
-      run(() => store.saveFile(key, nextContent).then(() => { onDone?.() }), okMsg, () => {
-        void store.readFile(key).then(cur => cur.content !== nextContent ? showCabinetToast(tr('文件已有新改动，无法自动一键撤销。', 'File changed since edit; cannot auto-undo.', lang), { tone: 'warning' }) : store.saveFile(key, prev).then(() => loadAll()).then(() => showCabinetToast(tr('已撤销修改', 'Reverted', lang), { tone: 'success' }))).catch((e: unknown) => showCabinetToast(fmtErr(e, lang), { tone: 'warning' }))
+      const prev = files[key] ?? '', expectedSha = shas?.[key]
+      run(() => store.saveFile(key, nextContent, expectedSha).then(() => { onDone?.() }), okMsg, () => {
+        void store.readFile(key).then(cur => cur.content !== nextContent ? showCabinetToast(tr('文件已有新改动，无法自动一键撤销。', 'File changed since edit; cannot auto-undo.', lang), { tone: 'warning' }) : store.saveFile(key, prev, cur.sha256).then(() => loadAll()).then(() => showCabinetToast(tr('已撤销修改', 'Reverted', lang), { tone: 'success' }))).catch((e: unknown) => showCabinetToast(fmtErr(e, lang), { tone: 'warning' }))
       })
     }
     const submitQuickRemember = (): void => {
@@ -101,16 +113,16 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                 ? ce('div', { className: 'dsha-view-muted' }, q !== '' ? tr('无匹配条目。', 'No matching items.', lang) : emptyHint)
               : ce('ul', { className: 'dsha-mem-list' }, ...items.map(item => {
                 const isInline = inlineEdit?.key === key && inlineEdit.lineIndex === item.lineIndex
-                // BUG-112: every line answers「它凭什么记这个」with its provenance, and carries 对/改/别记/为什么记这个 in place.
-                const proposal = matchMemoryProposal(history, item.text), provKey = `${key}:${String(item.lineIndex)}`, expanded = expandedProv.includes(provKey)
-                const origPair = proposal === undefined ? ['来源未记录', 'Provenance unknown'] as const : (ORIGIN_LABEL[proposal.origin] ?? ['主理人引申', 'Assistant synthesis'] as const)
+                // BUG-112/401/416: match strictly within `key` and align badge tone with verbatim sourceQuote presence.
+                const proposal = matchMemoryProposal(history, item.text, key), provKey = `${key}:${String(item.lineIndex)}`, expanded = expandedProv.includes(provKey)
+                const badge = memoryBadge(proposal, lang), hasQuote = typeof proposal?.sourceQuote === 'string' && proposal.sourceQuote.trim() !== ''
                 const metaTags = [proposal?.scope !== undefined ? tr(`作用域 ${proposal.scope}`, `Scope ${proposal.scope}`, lang) : undefined, proposal?.confidence !== undefined ? tr(`置信 ${String(Math.round(proposal.confidence * 100))}%`, `Confidence ${String(Math.round(proposal.confidence * 100))}%`, lang) : undefined, proposal?.reviewTrigger !== undefined ? tr(`复审 ${proposal.reviewTrigger}`, `Review ${proposal.reviewTrigger}`, lang) : undefined].filter((t): t is string => t !== undefined)
                 return ce('li', { key: String(item.lineIndex), className: 'dsha-mem-item', style: { flexDirection: 'column', alignItems: 'stretch', gap: '4px' } },
                   ce('div', { className: 'dsha-cab-row', style: { gap: '8px', alignItems: 'flex-start' } },
                     isInline ? ce('div', { style: { flex: 1, minWidth: 0 } }, NInlineEditor({ value: inlineEdit.value, label: title, onChange: v => setInlineEdit({ ...inlineEdit, value: v }), onSave: saveInlineLine, onCancel: () => setInlineEdit(undefined) })) : ce('span', { style: { flex: 1, minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' } }, ...renderInlineBold(item.text)),
                     !isInline && cardReady ? ce('span', { className: 'dsha-mem-pencil' }, NButton({ variant: 'ghost', size: 'sm', 'aria-label': tr('行内编辑', 'Edit item', lang), title: tr('点击原地修改', 'Edit inline', lang), onClick: () => setInlineEdit({ key, lineIndex: item.lineIndex, value: item.text }), children: NIcon('Edit', 13) })) : null),
                   ce('div', { className: 'dsha-mem-prov', 'data-testid': `${testId}-prov-${String(item.lineIndex)}` },
-                    NTag({ tone: proposal === undefined ? 'quiet' : proposal.origin === 'user-explicit' ? 'success' : 'warning', children: tr(origPair[0], origPair[1], lang) }),
+                    NTag({ tone: badge.tone, children: badge.label }),
                     ...metaTags.map(t => NTag({ tone: 'quiet', children: t })),
                     ce('span', { className: 'dsha-view-muted' }, proposal !== undefined ? tr(`来源会话 ${readableSessionRef(state, proposal.sessionId)}`, `From ${readableSessionRef(state, proposal.sessionId)}`, lang) : tr('（手动编辑或内建模板）', '(manual edit or built-in)', lang)),
                     ce('span', { className: 'dsha-mem-act', style: { marginLeft: 'auto' } },
@@ -120,7 +132,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                       proposal !== undefined ? NButton({ variant: 'ghost', size: 'sm', 'aria-expanded': expanded, 'data-testid': `${testId}-why-${String(item.lineIndex)}`, onClick: () => setExpandedProv(prev => (expanded ? prev.filter(k => k !== provKey) : [...prev, provKey])), children: tr('为什么记这个', 'Why this?', lang) }) : null,
                       expanded && proposal !== undefined && ctx.uiWorkspace !== undefined ? NButton({ variant: 'ghost', size: 'sm', 'data-testid': `${testId}-jump-${String(item.lineIndex)}`, onClick: () => openSessionAndClose(ctx, proposal.sessionId), children: tr('跳回源会话', 'Open source chat', lang) }) : null)),
                   expanded && proposal !== undefined ? ce('div', { className: 'dsha-view-muted', 'data-testid': `${testId}-prov-detail-${String(item.lineIndex)}` },
-                    proposal.sourceQuote !== undefined ? tr(`原话：「${proposal.sourceQuote}」`, `Verbatim: "${proposal.sourceQuote}"`, lang) : tr('没有逐字原话：这条是主理人的综合判断。', 'No verbatim quote: this line is assistant synthesis.', lang),
+                    hasQuote ? tr(`原话：「${proposal.sourceQuote}」`, `Verbatim: "${proposal.sourceQuote}"`, lang) : proposal.origin === 'user-explicit' ? tr('由你确认记入（未附逐字原话引文）。', 'Confirmed by you (no verbatim quote recorded).', lang) : tr('没有逐字原话：这条是主理人的综合判断。', 'No verbatim quote: this line is assistant synthesis.', lang),
                     proposal.synthesis !== undefined ? tr(` · 引申：${proposal.synthesis}`, ` · Inferred: ${proposal.synthesis}`, lang) : null) : null)
               }))))
     }

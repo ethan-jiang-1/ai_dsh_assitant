@@ -366,15 +366,17 @@ export function findConflictingLine(currentText: string, rawBullet: string): str
  */
 export function findProposalForLine(  proposals: readonly MemoryProposalRecord[],
   line: string,
+  targetFile?: string,
 ): MemoryProposalRecord | undefined {
   const normalized = normalizeForMatch(line)
   if (normalized === '') return undefined
-  for (let index = proposals.length - 1; index >= 0; index -= 1) {
-    const proposal = proposals[index]
+  const scoped = targetFile !== undefined ? proposals.filter(p => p.targetFile === targetFile) : proposals
+  for (let index = scoped.length - 1; index >= 0; index -= 1) {
+    const proposal = scoped[index]
     if (proposal === undefined) continue
     const candidate = normalizeForMatch(proposal.bullet)
     if (candidate === '') continue
-    if (normalized === candidate || normalized.startsWith(candidate)) return proposal
+    if (normalized === candidate || normalized.startsWith(`${candidate}｜原话`) || normalized.startsWith(`${candidate}｜引申`)) return proposal
   }
   return undefined
 }

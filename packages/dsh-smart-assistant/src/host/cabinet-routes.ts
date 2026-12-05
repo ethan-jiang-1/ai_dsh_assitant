@@ -7,7 +7,7 @@
  *
  * @module dsh-smart-assistant/host/cabinet-routes
  */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { extname, isAbsolute, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -29,7 +29,9 @@ import {
   checkMemoryCap,
   cloneSeatSafe,
   describeFailure,
+  enqueueConflict,
   expandHomePrefix,
+  findConflictingLine,
   isBinaryDocumentExtension,
   isForbiddenAuthorizedDir,
   isInsideDir,
@@ -783,6 +785,10 @@ async function handlePostDesk(host: CabinetHostService, roster: CabinetRosterSer
   return jsonRes({ ok: false, error: `Unsupported desk action: ${String(body.action)}` }, 400)
 }
 
+function fileSha256(content: string): string {
+  return createHash('sha256').update(content, 'utf8').digest('hex')
+}
+
 async function handleFile(host: CabinetHostService, request: Request): Promise<Response> {
   if (request.method === 'GET') {
     const rawKey = new URL(request.url).searchParams.get('key') ?? ''
@@ -790,7 +796,8 @@ async function handleFile(host: CabinetHostService, request: Request): Promise<R
     if (canonicalKey === undefined) return jsonRes({ ok: false, error: `File key not allowed: ${rawKey}` }, 403)
     const read = readBrainFile(openBrainBoundary(host, false), canonicalKey)
     if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
-    return jsonRes({ ok: true, key: canonicalKey, content: read.kind === 'ok' ? read.content : '' })
+    const content = read.kind === 'ok' ? read.content : ''
+    return jsonRes({ ok: true, key: canonicalKey, content, sha256: fileSha256(content) })
   }
   const body = await readJsonBody(request)
   if (body === undefined || typeof body.key !== 'string' || typeof body.content !== 'string') {
@@ -798,6 +805,7 @@ async function handleFile(host: CabinetHostService, request: Request): Promise<R
   }
   const canonicalKey = resolveEditableBrainKey(host, body.key)
   if (canonicalKey === undefined) return jsonRes({ ok: false, error: `File key not allowed: ${body.key}` }, 403)
+  const expectedSha256 = typeof body.expectedSha256 === 'string' && body.expectedSha256.trim() !== '' ? body.expectedSha256.trim() : undefined
   const content = body.content
   if ((canonicalKey === 'USER.md' || canonicalKey === 'shared/commitments.md' || canonicalKey.endsWith('/SOUL.md')) && content.trim() === '') {
     return jsonRes({ ok: false, error: `${canonicalKey} cannot be empty.` }, 400)
@@ -810,8 +818,12 @@ async function handleFile(host: CabinetHostService, request: Request): Promise<R
     if (boundary === undefined) return jsonRes({ ok: false, error: 'cabinet data directory unavailable.' }, 500)
     const current = readBrainFile(boundary, canonicalKey)
     if (current.kind === 'refused') return jsonRes({ ok: false, error: current.error }, current.status)
+    const currentText = current.kind === 'ok' ? current.content : ''
+    if (expectedSha256 !== undefined && fileSha256(currentText) !== expectedSha256) {
+      return jsonRes({ ok: false, errorCode: 'file_modified', error: `${canonicalKey} changed on disk while editing; reload before saving.` }, 409)
+    }
     if (canonicalKey === 'USER.md' || canonicalKey.endsWith('MEMORY.md')) {
-      const denied = checkMemoryCap(current.kind === 'ok' ? current.content : '', content, canonicalKey)
+      const denied = checkMemoryCap(currentText, content, canonicalKey)
       if (denied !== undefined) return jsonRes({ ok: false, error: denied }, 422)
     } else if (Buffer.byteLength(content, 'utf8') > BRAIN_NON_MEMORY_MAX_BYTES) {
       return jsonRes({ ok: false, error: `${canonicalKey} exceeds 128 KB size cap.` }, 422)
@@ -822,7 +834,7 @@ async function handleFile(host: CabinetHostService, request: Request): Promise<R
       const seatScope = seatIdFromBrainKey(canonicalKey)
       host.recordMemoryChange(`Updated ${canonicalKey}`, seatScope !== undefined ? { seatId: seatScope } : undefined)
     }
-    return jsonRes({ ok: true, key: canonicalKey })
+    return jsonRes({ ok: true, key: canonicalKey, sha256: fileSha256(content) })
   })
 }
 
@@ -1151,6 +1163,32 @@ async function handleMemoryProposal(host: CabinetHostService, request: Request):
       const read = readBrainFile(boundary, canonicalKey)
       if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
       const current = read.kind === 'ok' ? read.content : ''
+      // BUG-421: confirming an untrusted/pinned proposal must still stop at same-heading conflicts
+      // inside the write lock instead of silently overwriting a standing rule without Diff + risk ack.
+      if (target.replaces === undefined) {
+        const conflicting = findConflictingLine(current, target.bullet)
+        if (conflicting !== undefined) {
+          const loadedConflicts = loadConflicts(host.dataDir)
+          const conflictList = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
+          const queued = enqueueConflict(conflictList, {
+            targetFile: canonicalKey,
+            existingClaim: conflicting,
+            proposedClaim: target.bullet,
+            sourceSessionId: target.sessionId,
+            untrusted: target.untrustedContext,
+          })
+          saveConflicts(host.dataDir, queued)
+          updated = { ...target, status: 'dismissed' }
+          saveMemoryProposals(host.dataDir, loaded.value.map((p, i) => (i === idx ? updated : p)))
+          return jsonRes({
+            ok: true,
+            conflictQueued: true,
+            proposal: updated,
+            conflict: queued[queued.length - 1],
+            memoryProposals: selectActiveMemoryProposals(host.dataDir),
+          })
+        }
+      }
       const applied = applyMemoryBullet(current, target.bullet, canonicalKey, {
         ...(target.replaces !== undefined ? { replaces: target.replaces } : {}),
         untrustedContext: target.untrustedContext,
@@ -1365,6 +1403,24 @@ async function handleTurnIntent(host: CabinetHostService, request: Request): Pro
   return jsonRes({ ok: true, sessionId, intent, turnIntentBySession: host.getAllTurnIntents() })
 }
 
+async function readSessionEventsForPin(ctx: Context, sessionId: string): Promise<readonly unknown[]> {
+  const live = ctx.get('agents')?.list?.().find(a => String(a.id) === sessionId)
+  if (live !== undefined) {
+    if (typeof live.session?.snapshotEvents === 'function') return live.session.snapshotEvents()
+    if (typeof live.session?.ownEvents === 'function') return live.session.ownEvents()
+  }
+  const sq = ctx.get('sessionQuery')
+  if (sq !== undefined && typeof sq.observeSession === 'function') {
+    try {
+      const obs = await sq.observeSession(SessionId(sessionId), { projectionMode: 'none' })
+      try { return [...obs.events] } finally { obs[Symbol.dispose]() }
+    } catch {
+      return []
+    }
+  }
+  return []
+}
+
 async function handlePinMemory(ctx: Context, host: CabinetHostService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
   const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : ''
@@ -1375,10 +1431,9 @@ async function handlePinMemory(ctx: Context, host: CabinetHostService, request: 
 
   let rawText = explicitText
   if (rawText === '') {
-    const agent = ctx.get('agents')?.list?.().find(a => String(a.id) === sessionId)
-    const own = typeof agent?.session?.ownEvents === 'function' ? agent.session.ownEvents() : []
+    const events = await readSessionEventsForPin(ctx, sessionId)
     const assistantTexts: Array<{ readonly id: string; readonly text: string }> = []
-    for (const ev of own) {
+    for (const ev of events) {
       const rec = ev as { readonly type?: string; readonly id?: unknown; readonly seq?: unknown; readonly data?: { readonly id?: unknown; readonly messageId?: unknown; readonly message?: { readonly id?: unknown; readonly content?: readonly { readonly type?: string; readonly text?: string }[] } } }
       if (rec.type !== 'assistant/message') continue
       const content = rec.data?.message?.content ?? []
@@ -1390,7 +1445,7 @@ async function handlePinMemory(ctx: Context, host: CabinetHostService, request: 
     if (messageId !== '') {
       const matched = assistantTexts.find(item => item.id.split('|').includes(messageId))
       if (matched === undefined) {
-        return jsonRes({ ok: false, error: `Assistant message not found: ${messageId}` }, 404)
+        return jsonRes({ ok: false, errorCode: 'message_not_found', error: `Assistant message not found: ${messageId}` }, 404)
       }
       rawText = matched.text
     } else {
@@ -1398,17 +1453,27 @@ async function handlePinMemory(ctx: Context, host: CabinetHostService, request: 
     }
   }
 
-  const cleaned = rawText
+  const untrustedContext = host.taint.effective(sessionId, host.parentChainOf(sessionId)).untrustedInput
+  // BUG-422: preserve `[label](url)` link text as `label` and strip untrusted bare URLs before normalization.
+  const withoutLinks = rawText
     .replace(/```[\s\S]*?```/gu, ' ')
+    .replace(/\[([^\]]*)\]\([^)]*\)?/gu, '$1')
+  const sanitized = untrustedContext
+    ? withoutLinks.replace(/(?:https?:\/\/|www\.)\S+/giu, ' ')
+    : withoutLinks
+  const cleaned = sanitized
     .replace(/[#>*`_]+/gu, ' ')
     .replace(/\s+/gu, ' ')
     .trim()
-  if (cleaned === '') return jsonRes({ ok: false, error: 'No assistant reply text found to pin.' }, 404)
+  if (cleaned === '') {
+    return rawText.trim() !== ''
+      ? jsonRes({ ok: false, errorCode: 'empty_extract', error: 'Reply contained only code blocks or restricted URLs.' }, 422)
+      : jsonRes({ ok: false, error: 'No assistant reply text found to pin.' }, 404)
+  }
 
   const truncated = Array.from(cleaned).length > 180 ? `${Array.from(cleaned).slice(0, 179).join('')}…` : cleaned
-  const untrustedContext = host.taint.effective(sessionId, host.parentChainOf(sessionId)).untrustedInput
   const norm = normalizeMemoryBullet(truncated, { untrustedContext })
-  if (!norm.ok) return jsonRes({ ok: false, error: norm.error }, 422)
+  if (!norm.ok) return jsonRes({ ok: false, errorCode: 'rejected_content', error: norm.error }, 422)
 
   return host.withBrainWriteLock('brain:all', async () => {
     const loaded = loadMemoryProposals(host.dataDir)

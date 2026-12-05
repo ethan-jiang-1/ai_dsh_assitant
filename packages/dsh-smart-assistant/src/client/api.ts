@@ -103,7 +103,7 @@ export class CabinetClientStore {
     }).catch(err => { if (isReloc) this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }); throw err })
   }
   openSeatDirect(seatId: string): Promise<string> { return this.trackMutation(async () => { const res = await callJson<{ readonly sessionId: string }>(this.fetchFn, 'api/cabinet.seat-direct', { seatId }); await this.refresh(true); return res.sessionId }) }
-  resolveMemoryProposal(id: string, action: 'confirm' | 'revert' | 'dismiss'): Promise<void> { return this.trackMutation(async () => { await callJson(this.fetchFn, 'api/cabinet.memory-proposal', { id, action }); await this.refresh(true) }) }
+  resolveMemoryProposal(id: string, action: 'confirm' | 'revert' | 'dismiss'): Promise<{ readonly conflictQueued?: boolean }> { return this.trackMutation(async () => { const res = await callJson<{ readonly conflictQueued?: boolean }>(this.fetchFn, 'api/cabinet.memory-proposal', { id, action }); await this.refresh(true); return res }) }
   /** BUG-114: 延期 / 作废 / 改口径 on an overdue commitment. */
   commitmentsOp(payload: { readonly action: 'postpone' | 'cancel' | 'edit'; readonly id: string; readonly days?: number; readonly text?: string }): Promise<void> { return this.trackMutation(async () => { await callJson(this.fetchFn, 'api/cabinet.commitments', payload); await this.refresh(true) }) }
   inboxOp(id: string, action: 'dismiss' | 'dispatch', prompt?: string): Promise<{ readonly sessionId?: string }> { return this.trackMutation(async () => { const res = await callJson<{ readonly sessionId?: string }>(this.fetchFn, 'api/cabinet.inbox', { id, action, ...(prompt ? { prompt } : {}) }); await this.refresh(true); return res }) }
@@ -134,8 +134,8 @@ export class CabinetClientStore {
       }
     })
   }
-  readFile(key: string): Promise<{ readonly key: string; readonly content: string }> { return callJson(this.fetchFn, `api/cabinet.file?${new URLSearchParams({ key })}`) }
-  saveFile(key: string, content: string): Promise<void> { return this.trackMutation(async () => { await callJson(this.fetchFn, 'api/cabinet.file', { key, content }); await this.refresh(true) }) }
+  readFile(key: string): Promise<{ readonly key: string; readonly content: string; readonly sha256?: string }> { return callJson(this.fetchFn, `api/cabinet.file?${new URLSearchParams({ key })}`) }
+  saveFile(key: string, content: string, expectedSha256?: string): Promise<void> { return this.trackMutation(async () => { await callJson(this.fetchFn, 'api/cabinet.file', { key, content, ...(expectedSha256 !== undefined ? { expectedSha256 } : {}) }); await this.refresh(true) }) }
   resolveConflict(id: string, resolution: 'keep_existing' | 'accept_proposed', confirmUntrusted = false): Promise<{ readonly writtenFileKey?: string }> { return this.trackMutation(async () => { const res = await callJson<{ readonly writtenFileKey?: string }>(this.fetchFn, 'api/cabinet.conflict', { id, resolution, ...(confirmUntrusted ? { confirmUntrusted: true } : {}) }); await this.refresh(); return res }) }
   readDeliverable(dir: string): Promise<{ readonly bundle: DeliverableBundleView; readonly scriptFile?: string; readonly scriptContent?: string; readonly verification?: CabinetVerificationPayload }> { return callJson(this.fetchFn, `api/cabinet.deliverable?${new URLSearchParams({ dir })}`) }
   readSource(target: string, dir?: string): Promise<DeliverableFileView> { return callJson(this.fetchFn, `api/cabinet.source?${new URLSearchParams({ target, ...(dir ? { dir } : {}) })}`) }

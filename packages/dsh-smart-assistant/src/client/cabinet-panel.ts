@@ -42,7 +42,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     const [browse, setBrowse] = useState<DirectoryListingView | undefined>(), [picking, setPicking] = useState(false), [draft, setDraftState] = useState<SeatDraft | undefined>(() => panelDrafts.seatDraft), [newDirPath, setNewDirPath] = useState(''), [saving, setSaving] = useState(false), [conflictBusy, setConflictBusy] = useState(false), [newDirMode, setNewDirMode] = useState<'read' | 'read-write'>('read'), [openingSeatId, setOpeningSeatId] = useState<string | undefined>()
     const setDraft = (next: SeatDraft | undefined): void => { panelDrafts.seatDraft = next; setDraftState(next) }
     const [openMenuSeatId, setOpenMenuSeatId] = useState<string | undefined>(), [confirmDlg, setConfirmDlg] = useState<{ readonly title: string; readonly desc: string; readonly onConfirm: () => void } | undefined>()
-    const [fileKey, setFileKeyState] = useState(() => panelDrafts.fileKey), [fileText, setFileText] = useState(''), [savedText, setSavedText] = useState(''), [fileLoad, setFileLoad] = useState<{ readonly state: 'loading' | 'ready' | 'error'; readonly key?: string }>({ state: 'loading' })
+    const [fileKey, setFileKeyState] = useState(() => panelDrafts.fileKey), [fileText, setFileText] = useState(''), [savedText, setSavedText] = useState(''), [savedSha, setSavedSha] = useState<string | undefined>(), [fileLoad, setFileLoad] = useState<{ readonly state: 'loading' | 'ready' | 'error'; readonly key?: string }>({ state: 'loading' })
     const setTab = (k: 'seats' | 'brain' | 'deliverables' | 'audit'): void => { panelDrafts.tab = k; setTabState(k) }
     const setFileKey = (k: string): void => { panelDrafts.fileKey = k; setFileKeyState(k) }
     const onEditFile = (v: string): void => { setFileText(v); if (v !== savedText) panelDrafts.files.set(fileKeyRef.current, { draft: v, base: savedText }); else panelDrafts.files.delete(fileKeyRef.current) }
@@ -58,7 +58,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
       if (!panelDrafts.files.has(fileKey)) { setFileText(''); setSavedText('') }
       void store.readFile(fileKey).then(r => {
         if (off || !aliveRef.current) return
-        const cached = panelDrafts.files.get(fileKey); setSavedText(r.content); setFileLoad({ state: 'ready', key: fileKey })
+        const cached = panelDrafts.files.get(fileKey); setSavedText(r.content); setSavedSha(r.sha256); setFileLoad({ state: 'ready', key: fileKey })
         if (cached !== undefined) {
           setFileText(cached.draft)
           if (cached.base !== r.content) setNotice({ text: tr('磁盘文件在离开期间已被更新，已保留你未保存的草稿（可保存覆盖或点放弃修改）。', 'Disk file changed while away; kept your unsaved draft.', lang), tone: 'warn' })
@@ -121,7 +121,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
         const k = res?.writtenFileKey ?? fb
         if (fileKeyRef.current === k) {
           if (fileDirtyRef.current && !okOverwrite) { setNotice({ text: tr('已采纳新观察落盘，当前编辑器保留未保存改动（请手动保存或切换文件刷新）。', 'Accepted to disk; kept your unsaved editor edits.', lang), tone: 'warn' }); return }
-          const latest = await store.readFile(k); if (fileKeyRef.current === k) { panelDrafts.files.delete(k); setFileText(latest.content); setSavedText(latest.content) }
+          const latest = await store.readFile(k); if (fileKeyRef.current === k) { panelDrafts.files.delete(k); setFileText(latest.content); setSavedText(latest.content); setSavedSha(latest.sha256) }
         }
         const m = tr('已采纳新观察。', 'Accepted proposed.', lang); setNotice({ text: m, tone: 'ok' }); showCabinetToast(m, { tone: 'success' })
       }, (e: unknown) => setNotice({ text: fmtErr(e, lang), tone: 'err' })))
@@ -226,7 +226,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
             ce('div', { className: 'dsha-cab-card' },
               ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
                 ce('div', { className: 'dsha-cab-row' }, ce('select', { className: 'dsha-cab-in', 'data-testid': 'dsha-file-select', value: fileKey, onChange: onVal(nextK => guardDirty('当前文件有未保存的修改，切换将放弃改动，是否继续？', 'Discard unsaved edits and switch file?', () => { setNotice(undefined); setFileKey(nextK) })) }, ...fileKeys.map(k => opt(k, k))), isMem ? NTag({ 'data-testid': 'dsha-mem-line-count', tone: memLines > 200 ? 'danger' : memLines > 180 ? 'warning' : 'success', children: `${String(memLines)} / 200 ${tr('行', 'lines', lang)}` }) : null, fileDirty ? NTag({ 'data-testid': 'dsha-file-dirty', tone: 'warning', children: tr('未保存', 'Unsaved', lang) }) : null),
-                NButton({ variant: 'primary', size: 'sm', 'data-testid': 'dsha-file-save', disabled: !fileReady || saving, onClick: () => { if (!fileReady) return; const saveKey = fileKey, saveContent = fileText; runAction(store.saveFile(saveKey, saveContent).then(() => { panelDrafts.files.delete(saveKey); if (fileKeyRef.current === saveKey) setSavedText(saveContent) }), tr('文件已保存。', 'File saved.', lang)) }, children: tr('保存文件', 'Save File', lang) })),
+                NButton({ variant: 'primary', size: 'sm', 'data-testid': 'dsha-file-save', disabled: !fileReady || saving, onClick: () => { if (!fileReady) return; const saveKey = fileKey, saveContent = fileText; runAction(store.saveFile(saveKey, saveContent, savedSha).then(async () => { panelDrafts.files.delete(saveKey); if (fileKeyRef.current === saveKey) { setSavedText(saveContent); const latest = await store.readFile(saveKey).catch(() => undefined); if (latest && fileKeyRef.current === saveKey) setSavedSha(latest.sha256) } }), tr('文件已保存。', 'File saved.', lang)) }, children: tr('保存文件', 'Save File', lang) })),
               ce('textarea', { className: 'dsha-cab-ta', 'data-testid': 'dsha-file-editor', disabled: !fileReady, value: fileText, onChange: onVal(onEditFile) })),
             ce('div', { className: 'dsha-cab-card' },
               ce('strong', undefined, tr(`记忆冲突冻结队列（${String(pendingConflicts.length)} 待裁决）`, `Frozen Memory Conflicts (${String(pendingConflicts.length)} pending)`, lang)),

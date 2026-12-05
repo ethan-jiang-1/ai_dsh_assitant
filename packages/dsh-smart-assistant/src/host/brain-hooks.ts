@@ -311,6 +311,39 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
             ...(typeof confidence === 'number' && Number.isFinite(confidence) ? { confidence } : {}),
           }
 
+          const fullPath = join(host.dataDir, target)
+          const currentText = readSafeUtf8(fullPath)
+          // BUG-112 / BUG-421: check same-heading conflict BEFORE untrusted queuing so web-tainted
+          // proposals or pins can never silently overwrite a standing rule via 1-click confirmation.
+          if (replaceHint === undefined) {
+            const conflicting = findConflictingLine(currentText, norm.bullet)
+            if (conflicting !== undefined) {
+              const loadedConflicts = loadConflicts(host.dataDir)
+              const conflictList = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
+              const queued = enqueueConflict(conflictList, {
+                targetFile: target,
+                existingClaim: conflicting,
+                proposedClaim: norm.bullet,
+                sourceSessionId: sid,
+                untrusted: taint.untrustedInput,
+              })
+              saveConflicts(host.dataDir, queued)
+              const conflictId = queued[queued.length - 1]?.id
+              recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
+                op: 'conflict',
+                targetFile: target,
+                reason: taint.untrustedInput ? 'untrusted_same_heading_conflict' : 'same_heading_conflict',
+              }, { logger: log })
+              return {
+                status: 'conflict_queued',
+                targetFile: target,
+                bullet: norm.bullet,
+                ...(conflictId !== undefined ? { proposalId: conflictId } : {}),
+                reason: 'An existing standing rule with the same label differs; frozen for your decision in the memory panel instead of overwriting it.',
+              }
+            }
+          }
+
           if (taint.untrustedInput) {
             const proposal = createMemoryProposal({
               targetFile: target,
@@ -334,39 +367,6 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
               targetFile: target,
               bullet: norm.bullet,
               reason: 'This session has read external web content; queued as a 1-click confirmation banner above the composer.',
-            }
-          }
-
-          const fullPath = join(host.dataDir, target)
-          const currentText = readSafeUtf8(fullPath)
-          // BUG-112: a same-heading standing rule with different content must never be silently
-          // overwritten — freeze a conflict for the principal to choose, unless they named `replaces`.
-          if (replaceHint === undefined) {
-            const conflicting = findConflictingLine(currentText, norm.bullet)
-            if (conflicting !== undefined) {
-              const loadedConflicts = loadConflicts(host.dataDir)
-              const conflictList = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
-              const queued = enqueueConflict(conflictList, {
-                targetFile: target,
-                existingClaim: conflicting,
-                proposedClaim: norm.bullet,
-                sourceSessionId: sid,
-                untrusted: false,
-              })
-              saveConflicts(host.dataDir, queued)
-              const conflictId = queued[queued.length - 1]?.id
-              recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
-                op: 'conflict',
-                targetFile: target,
-                reason: 'same_heading_conflict',
-              }, { logger: log })
-              return {
-                status: 'conflict_queued',
-                targetFile: target,
-                bullet: norm.bullet,
-                ...(conflictId !== undefined ? { proposalId: conflictId } : {}),
-                reason: 'An existing standing rule with the same label differs; frozen for your decision in the memory panel instead of overwriting it.',
-              }
             }
           }
           const applied = applyMemoryBullet(currentText, norm.bullet, target, {

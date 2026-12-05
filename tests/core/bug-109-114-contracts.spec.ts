@@ -194,6 +194,10 @@ describe('BUG-112 memory provenance honesty', () => {
     expect(findProposalForLine(records, '- **研发团队定位**：研发是核心生力军 ｜ 原话：「研发是生力军」')?.id).toBe('mp-1')
     expect(findProposalForLine(records, '- **称呼**：叫我老板')?.origin).toBe('user-explicit')
     expect(findProposalForLine(records, '- 手动加的一条')).toBeUndefined()
+    // BUG-416: cross-file targetFile and arbitrary non-provenance prefix matches are excluded
+    expect(findProposalForLine(records, '- **称呼**：叫我老板', 'shared/MEMORY.md')).toBeUndefined()
+    expect(findProposalForLine(records, '- **称呼**：叫我老板', 'USER.md')?.id).toBe('mp-2')
+    expect(findProposalForLine(records, '- **称呼**：叫我老板但不是这个意思')).toBeUndefined()
   })
 })
 

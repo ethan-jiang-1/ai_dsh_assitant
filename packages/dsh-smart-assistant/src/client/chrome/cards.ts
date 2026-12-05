@@ -81,13 +81,14 @@ export function overdueCommitments(markdown: string, now: number = Date.now()): 
   return parseCommitmentRows(markdown).filter(r => r.status === 'open' && r.dueAt !== '' && Number.isFinite(Date.parse(r.dueAt)) && Date.parse(r.dueAt) < now).map(({ id, text, dueAt, quote, sourceSessionId }) => ({ id, text, dueAt, quote, sourceSessionId }))
 }
 
-/** Match one rendered memory line back to its provenance record (BUG-112) — browser-safe mirror of `findProposalForLine`. */
-export function matchMemoryProposal(proposals: readonly MemoryProposalRecord[], line: string): MemoryProposalRecord | undefined {
+/** Match one rendered memory line back to its provenance record (BUG-112/416) — browser-safe mirror of `findProposalForLine`. */
+export function matchMemoryProposal(proposals: readonly MemoryProposalRecord[], line: string, targetFile?: string): MemoryProposalRecord | undefined {
   const norm = (t: string): string => t.replace(/^[-*•]\s+/u, '').replace(/\s+/gu, '').toLowerCase(), normalized = norm(line)
   if (normalized === '') return undefined
-  for (let i = proposals.length - 1; i >= 0; i -= 1) {
-    const p = proposals[i], c = p ? norm(p.bullet) : ''
-    if (c !== '' && (normalized === c || normalized.startsWith(c))) return p
+  const scoped = targetFile !== undefined ? proposals.filter(p => p.targetFile === targetFile) : proposals
+  for (let i = scoped.length - 1; i >= 0; i -= 1) {
+    const p = scoped[i], c = p ? norm(p.bullet) : ''
+    if (c !== '' && (normalized === c || normalized.startsWith(`${c}｜原话`) || normalized.startsWith(`${c}｜引申`))) return p
   }
   return undefined
 }
@@ -126,9 +127,13 @@ export function flattenSchedules(state: CabinetStateSnapshot) {
 }
 export const loadFilesMap = (store: CabinetClientStore, keys: readonly string[]): Promise<Readonly<Record<string, string>>> =>
   Promise.all(keys.map(k => store.readFile(k).then(r => [k, r.content] as const, () => [k, ''] as const))).then(Object.fromEntries)
-export interface FileLoadMap { readonly files: Readonly<Record<string, string>>; readonly ready: Readonly<Record<string, boolean>> }
+export interface FileLoadMap { readonly files: Readonly<Record<string, string>>; readonly ready: Readonly<Record<string, boolean>>; readonly shas?: Readonly<Record<string, string>> }
 export const loadFilesStatus = (store: CabinetClientStore, keys: readonly string[]): Promise<FileLoadMap> =>
-  Promise.all(keys.map(k => store.readFile(k).then(r => [k, r.content, true] as const, () => [k, '', false] as const))).then(rows => ({ files: Object.fromEntries(rows.map(([k, v]) => [k, v])), ready: Object.fromEntries(rows.map(([k, , ok]) => [k, ok])) }))
+  Promise.all(keys.map(k => store.readFile(k).then(r => [k, r.content, true, r.sha256] as const, () => [k, '', false, undefined] as const))).then(rows => ({
+    files: Object.fromEntries(rows.map(([k, v]) => [k, v])),
+    ready: Object.fromEntries(rows.map(([k, , ok]) => [k, ok])),
+    shas: Object.fromEntries(rows.filter(([, , ok, sha]) => ok && sha !== undefined).map(([k, , , sha]) => [k, sha!])),
+  }))
 export function injectSlots(ctx: ClientContext, label: string, install: (slots: NonNullable<ClientContext['slots']>) => ReadonlyArray<unknown>): void {
   const slots = ctx.slots; if (slots === undefined) return
   ctx.effect(() => { const ds = install(slots); return () => { for (const d of ds) if (typeof d === 'function') (d as () => void)() } }, label)

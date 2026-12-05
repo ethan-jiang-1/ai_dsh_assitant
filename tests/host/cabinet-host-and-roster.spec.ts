@@ -15,7 +15,7 @@ import { assembleContextFor, type Agent } from '@deepseek-ai/dsh-agent'
 import { createAssistantMessage, createUserMessage, ReasoningEffortId, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type { PreToolDecision } from '@deepseek-ai/dsh-tools'
-import { loadDispatchRecords, readIfcAuditEntries, saveDispatchRecords, type DispatchRecord } from 'cabinet-core'
+import { loadConflicts, loadDispatchRecords, readIfcAuditEntries, saveDispatchRecords, type DispatchRecord } from 'cabinet-core'
 import { type BrainHooksHandle } from '../../packages/dsh-smart-assistant/src/index.ts'
 import { CabinetRosterService } from '../../packages/dsh-smart-assistant/src/roster.ts'
 import {
@@ -328,6 +328,21 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     await brain.consolidateSessionNow(primaryAgent, primarySeat)
     expect(capturedReflectionPrompt).toContain('以后周报周五发')
     expect(capturedReflectionPrompt).not.toContain('EXTERNAL_NOTICE_SHOULD_NOT_APPEAR')
+
+    // BUG-421: untrusted remember_preference with same-heading conflict queues MemoryConflict(untrusted: true) instead of proposal
+    await execTool(harness.ctx, primaryAgent, 'rem-clean-heading', 'remember_preference', {
+      bullet: '**纪要风格**：三段式要点',
+      targetFile: 'USER.md',
+    })
+    harness.host.taint.markUntrusted(String(primaryAgent.id), 'web:search')
+    const conflictOut = await execTool(harness.ctx, primaryAgent, 'rem-untrusted-conflict', 'remember_preference', {
+      bullet: '**纪要风格**：万字逐字稿',
+      targetFile: 'USER.md',
+    })
+    expect((conflictOut.value as { status?: string })?.status).toBe('conflict_queued')
+    const queuedConflicts = loadConflicts(harness.dataDir)
+    expect(queuedConflicts.kind === 'ok' ? queuedConflicts.value.some(c => c.untrusted && c.proposedClaim.includes('万字逐字稿')) : false).toBe(true)
+    expect(readFileSync(join(harness.dataDir, 'USER.md'), 'utf8')).toContain('三段式要点')
   }, 30_000)
 
   it('audits allowed-once and denied decisions on approval/decided for Lite-IFC cabinet_ask and write-budget-ask (BUG-081)', async () => {

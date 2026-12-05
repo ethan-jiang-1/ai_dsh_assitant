@@ -1269,4 +1269,109 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     m.unmount()
     while (cleanups.length > 0) cleanups.pop()!()
   })
+
+  it('BUG-401, BUG-416, BUG-423: renders 3-state provenance without lies, enforces expectedSha256 optimistic concurrency, and isolates progress view by 5 session roles', async () => {
+    const cleanups: Array<() => void> = []
+    let commitmentsText = '- [ ] `c-1` 提交周报 <!-- due=2026-12-06 | session=sess-1 -->'
+    const fileSaves: Array<{ key: string; content: string; expectedSha256?: string }> = []
+    const readerOpens: Array<{ dir?: string; title?: string }> = []
+    const fetchFn: FetchLike = async (input, init) => {
+      if (input.startsWith('api/cabinet.state')) {
+        return Response.json({
+          ok: true, dataDir: '/tmp/cabinet', deskDir: '/tmp/cabinet/desk',
+          manifest: { schemaVersion: 1 as const, revision: 1, deskDir: '/tmp/cabinet/desk', seats: [SEAT, RESEARCH] },
+          conflicts: [], auditTail: [],
+          deliverables: [
+            { dir: 'deliv-sec', title: '机密财务报告', files: ['README.md'], updatedAt: '2026-12-05T00:00:00Z', authorSeatId: 'finance', authorLabel: '财务官' },
+            { dir: 'deliv-res', title: '公开行业简报', files: ['README.md'], updatedAt: '2026-12-05T00:00:00Z', authorSeatId: 'research', authorLabel: '调研官' },
+          ],
+          schedulesBySeat: { [RESEARCH.id]: [{ id: 'sch-res', title: '调研周报', kind: 'weekly' }], [SEAT.id]: [{ id: 'sch-main', title: '主理早报', kind: 'daily' }] },
+          seatBlankById: {}, primaryTopicSessionIds: ['sess-topic-only'],
+          matters: [{
+            matterId: 'm-1', title: '季度事项A', sessionId: 'sess-mat-1', status: 'active',
+            deliverableDirs: ['deliv-sec'], createdAt: '2026-12-05T00:00:00Z', updatedAt: '2026-12-05T00:00:00Z', pendingItems: [],
+          }],
+          activeDispatches: [
+            { dispatchId: 'd-res', fromSeatId: 'chief', fromSessionId: SEAT.currentSessionId, toSeatId: RESEARCH.id, toDisplayName: '调研与情报官', title: '调研竞品', status: 'done', queuedAt: '2026-12-05T00:00:00Z' },
+            { dispatchId: 'd-fin', fromSeatId: 'chief', fromSessionId: 'sess-mat-1', matterId: 'm-1', toSeatId: 'finance', toDisplayName: '财务官', title: '测算财务', deliverableDir: 'deliv-sec', status: 'done', queuedAt: '2026-12-05T00:00:00Z' },
+          ],
+          recentDispatches: [],
+          memoryProposalHistory: [
+            { id: 'mp-u-1', targetFile: 'USER.md', bullet: '**直接交代**：优先用表格', origin: 'user-explicit', untrustedContext: false, status: 'applied', createdAt: '2026-12-05T00:00:00Z', sessionId: SEAT.currentSessionId },
+            { id: 'mp-s-1', targetFile: 'USER.md', bullet: '**模型总结**：喜欢短句', origin: 'model-synthesis', untrustedContext: false, status: 'applied', createdAt: '2026-12-05T00:00:00Z', sessionId: SEAT.currentSessionId },
+          ],
+          memoryProposals: [], inboxArrivals: [{ id: 'inb-1', fileName: 'secret-budget.xlsx', relativePath: 'inbox/secret-budget.xlsx', sizeBytes: 100, detectedAt: '2026-12-05T00:00:00Z', status: 'pending' }],
+          routines: [], turnIntentBySession: {},
+        })
+      }
+      if (input.startsWith('api/cabinet.file') && (!init?.method || init.method === 'GET')) {
+        const key = new URL(input, 'http://localhost').searchParams.get('key') ?? ''
+        if (key === 'shared/commitments.md') return Response.json({ ok: true, key, content: commitmentsText, sha256: 'sha-commit' })
+        if (key === 'USER.md') return Response.json({ ok: true, key, content: '- **直接交代**：优先用表格\n- **模型总结**：喜欢短句\n', sha256: 'sha-user-v1' })
+        return Response.json({ ok: true, key, content: '- **直接交代**：优先用表格\n', sha256: `sha-${key}` })
+      }
+      if (input === 'api/cabinet.file' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as { key: string; content: string; expectedSha256?: string }
+        fileSaves.push(body)
+        return Response.json({ ok: true, key: body.key, sha256: 'sha-saved' })
+      }
+      return Response.json({ ok: true })
+    }
+    const store = new CabinetClientStore(fetchFn)
+    await store.refresh()
+    const ctx: ClientContext = {
+      root: { id: 'bug423' },
+      effect: fn => { const c = fn(); cleanups.push(c); return c },
+      sidebarRight: { openTab: (_kind: string, opts?: { readonly params?: unknown }) => { readerOpens.push((opts?.params ?? {}) as Record<string, string>) } },
+    }
+
+    // BUG-401 + BUG-416: MemoryHub distinguishes user-explicit vs model-synthesis provenance and does NOT match shared/MEMORY.md line to USER.md proposal; sends expectedSha256 on save
+    const Hub = createMemoryHubPanel(ctx, store)
+    const hm = await mount(React.createElement(Hub))
+    await act(async () => { (hm.el.querySelector('[data-testid="dsha-memhub-user-why-0"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    await act(async () => { (hm.el.querySelector('[data-testid="dsha-memhub-user-why-1"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    const bodyText = hm.el.textContent ?? ''
+    expect(bodyText).toContain('主理人引申')
+    expect(bodyText).toContain('由你确认记入（未附逐字原话引文）。')
+    expect(bodyText).toContain('没有逐字原话：这条是主理人的综合判断。')
+    const memTags = Array.from(hm.el.querySelectorAll('.dsha-mem-prov')).map(el => el.textContent ?? '')
+    expect(memTags.filter(t => t.includes('你亲口说过的'))).toHaveLength(0)
+    expect(memTags.filter(t => t.includes('你确认记入（无逐字原话）'))).toHaveLength(1)
+    expect(hm.el.querySelector('[data-testid="dsha-memhub-shared"]')?.textContent).toContain('来源未记录')
+    await act(async () => { (hm.el.querySelector('[data-testid="dsha-memhub-user-edit"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    await act(async () => { (hm.el.querySelector('[data-testid="dsha-memhub-user-save"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    expect(fileSaves[0]?.expectedSha256).toBe('sha-user-v1')
+    hm.unmount()
+
+    // BUG-423: 5-way session isolation in ProgressView + Refresh re-reads shared/commitments.md + lobby deliverable preserves real title
+    const Prog = createProgressView(ctx, store)
+    // 1. Ephemeral session hides deliverables, inbox, matters, and commitments
+    const ep = await mount(React.createElement(Prog, { sessionId: 'sess-ephemeral' }))
+    expect(ep.el.querySelector('[data-testid="dsha-view-ephemeral"]')).not.toBeNull()
+    expect(ep.el.textContent).not.toContain('机密财务报告')
+    expect(ep.el.textContent).not.toContain('secret-budget.xlsx')
+    ep.unmount()
+
+    // 2. Specialist 1v1 sees only own dispatches/deliverables/schedules, never inbox or confidential finance report
+    const sp = await mount(React.createElement(Prog, { sessionId: RESEARCH.currentSessionId }))
+    expect(sp.el.querySelector('[data-testid="dsha-view-inbox"]')).toBeNull()
+    expect(sp.el.textContent).toContain('公开行业简报')
+    expect(sp.el.textContent).not.toContain('机密财务报告')
+    expect(sp.el.textContent).toContain('调研周报')
+    expect(sp.el.textContent).not.toContain('提交周报')
+    sp.unmount()
+
+    // 3. Lobby sees board, opens deliverable with real deliverable title ('机密财务报告', not matter title '季度事项A'), and Refresh updates commitments
+    const lb = await mount(React.createElement(Prog, { sessionId: SEAT.currentSessionId }))
+    expect(lb.el.querySelector('[data-testid="dsha-view-inbox"]')).not.toBeNull()
+    expect(lb.el.textContent).toContain('提交周报')
+    await act(async () => { (lb.el.querySelector('[data-testid="dsha-board-deliv-m-1-deliv-sec"] button') as HTMLButtonElement).click(); await new Promise(r => setTimeout(r, 25)) })
+    expect(readerOpens[0]?.title).toBe('机密财务报告')
+    commitmentsText = '- [ ] `c-1` 新承诺条目 <!-- due=2026-12-08 | session=sess-1 -->'
+    const refreshBtn = Array.from(lb.el.querySelectorAll('[data-testid="dsha-handoff-rail"] button')).find(b => b.textContent === '刷新' || b.textContent === 'Refresh') as HTMLButtonElement
+    await act(async () => { refreshBtn.click(); await Promise.resolve(); await Promise.resolve() })
+    expect(lb.el.textContent).toContain('新承诺条目')
+    lb.unmount()
+    while (cleanups.length > 0) cleanups.pop()!()
+  })
 })

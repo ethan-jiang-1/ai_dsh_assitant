@@ -1,7 +1,7 @@
 /** V3.5 Green Box 2 (`conversation.view`): per-session companion tabs `进展与成果` and `TA 记得的` (replacing engineer-only `轨迹`). */
 import type { SeatSpec } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
-import { findMatterBySession, findPrimarySeat, findSeatBySession, isPrimarySurfaceSession, mergeDispatches, useCabinetState } from './api'
+import { findMatterBySession, findPrimarySeat, findSeatBySession, isPrimarySurfaceSession, isPrimaryTopicSession, mergeDispatches, useCabinetState } from './api'
 import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
 import { archiveMatterWithToast, deliverableOrFallback, flattenSchedules, injectSlots, loadFilesMap, matterView, openSpecialistTarget, renderCommitmentList, renderConflictDiffCard, renderDeliverableCard, renderMatterPendingBlock, renderProposalsCard, renderReadableBullets, tierBadge } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
@@ -79,19 +79,39 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
   return function CabinetProgressView({ sessionId }) {
     const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store), topAnchor = useCompanionTopAnchor(sessionId)
     const [commitments, setCommitments] = useState(''), [busy, setBusy] = useState(false), [err, setErr] = useState<string | undefined>(), [pendingAnswers, setPendingAnswers] = useState<Readonly<Record<string, string>>>({})
-    useEffect(() => { let off = false; setErr(undefined); void store.refresh(true); void store.readFile('shared/commitments.md').then(r => { if (!off) setCommitments(r.content) }, () => {}); return () => { off = true } }, [sessionId])
+    const refreshCommitments = (isMounted = () => true): void => { void store.readFile('shared/commitments.md').then(r => { if (isMounted()) setCommitments(r.content) }, () => {}) }
+    useEffect(() => { let off = false; setErr(undefined); void store.refresh(true); refreshCommitments(() => !off); return () => { off = true } }, [sessionId])
 
     const primary = findPrimarySeat(state), activeSid = sessionId ?? primary?.currentSessionId, currentMatter = findMatterBySession(state, activeSid)
+    const seat = activeSid ? findSeatBySession(state, activeSid) : undefined
     const isLobbyMain = primary?.currentSessionId !== undefined && activeSid === primary.currentSessionId
+    const specialistSeat = !isLobbyMain && seat !== undefined && seat.id !== primary?.id ? seat : undefined
+    const isTopic = !isLobbyMain && currentMatter === undefined && specialistSeat === undefined && isPrimaryTopicSession(state, activeSid)
+    const isEphemeral = !isLobbyMain && currentMatter === undefined && specialistSeat === undefined && !isTopic
     const allDispatches = mergeDispatches(state)
-    const dispatches = currentMatter !== undefined ? allDispatches.filter(d => d.matterId === currentMatter.matterId || d.fromSessionId === currentMatter.sessionId) : allDispatches
-    const matterDelivSet = currentMatter !== undefined ? new Set([...currentMatter.deliverableDirs, ...dispatches.map(d => d.deliverableDir).filter((x): x is string => Boolean(x))]) : undefined
-    const deliverables = matterDelivSet !== undefined ? state.deliverables.filter(item => matterDelivSet.has(item.dir)) : state.deliverables
-    const activeMatters = (state.matters ?? []).filter(m => m.status !== 'archived'), arrivals = state.inboxArrivals ?? [], schedules = flattenSchedules(state)
+    const dispatches = currentMatter !== undefined ? allDispatches.filter(d => d.matterId === currentMatter.matterId || d.fromSessionId === currentMatter.sessionId)
+      : specialistSeat !== undefined ? allDispatches.filter(d => d.toSeatId === specialistSeat.id || d.fromSessionId === activeSid)
+        : isTopic ? allDispatches.filter(d => d.fromSessionId === activeSid) : allDispatches
+    const scopedDelivSet = new Set([...(currentMatter?.deliverableDirs ?? []), ...dispatches.map(d => d.deliverableDir).filter((x): x is string => Boolean(x))])
+    const deliverables = currentMatter !== undefined ? state.deliverables.filter(item => scopedDelivSet.has(item.dir))
+      : specialistSeat !== undefined ? state.deliverables.filter(item => item.authorSeatId === specialistSeat.id || scopedDelivSet.has(item.dir))
+        : isTopic ? state.deliverables.filter(item => scopedDelivSet.has(item.dir)) : state.deliverables
+    const activeMatters = (state.matters ?? []).filter(m => m.status !== 'archived')
+    const arrivals = isLobbyMain ? (state.inboxArrivals ?? []) : []
+    const allSchedules = flattenSchedules(state)
+    const schedules = isLobbyMain ? allSchedules : specialistSeat !== undefined ? (state.schedulesBySeat[specialistSeat.id] ?? []).map(s => ({ ...s, seatId: specialistSeat.id, seatName: specialistSeat.displayName })) : []
+    const showCommitmentsCard = isLobbyMain || schedules.length > 0
     const run = (work: Promise<unknown>): void => { if (busy) return; setBusy(true); setErr(undefined); void work.catch((e: unknown) => setErr(fmtErr(e, lang))).finally(() => setBusy(false)) }
-    const openDeliverable = (dir: string, title: string): void => { const sid = activeSid ?? currentMatter?.sessionId; if (sid !== undefined) openDeliverableInReader(ctx, sid, { dir, title }) }
+    const openDeliverable = (dir: string, title: string, authorLabel?: string): void => { const sid = activeSid ?? currentMatter?.sessionId; if (sid !== undefined) openDeliverableInReader(ctx, sid, { dir, title, ...(authorLabel ? { authorLabel } : {}) }) }
     const rBtn = (label: string, onClick: () => void, o?: { readonly pri?: boolean; readonly disabled?: boolean; readonly testId?: string }) =>
       ce('button', { type: 'button', className: `dsha-reader-btn${o?.pri ? ' pri' : ''}`, disabled: o?.disabled, 'data-testid': o?.testId, onClick }, label)
+
+    if (isEphemeral) {
+      return ce('div', { className: 'dsha-view-wrap', ref: topAnchor.ref, 'data-testid': 'dsha-view-progress' },
+        mvCard('dsha-view-ephemeral',
+          ce('strong', undefined, tr('临时对话（独立不入卷宗）', 'Temporary chat (isolated)', lang)),
+          ce('div', { className: 'dsha-view-muted' }, tr('这是独立发起的临时对话，不读取也不展示工作台机密交付、全局收件箱或主理人日程待办。需要协同幕僚或沉淀成果时，请切回「客厅」或开启具体事项。', 'Isolated temporary chat. Confidential deliverables, desk inbox and standing schedules are hidden here; switch to Lobby or a Matter to work with your cabinet.', lang))))
+    }
 
     return ce('div', { className: 'dsha-view-wrap', ref: topAnchor.ref, 'data-testid': 'dsha-view-progress' },
       err ? ce('div', { className: 'dsha-cab-notice err' }, err) : null,
@@ -117,14 +137,14 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
                 rBtn(tr('办完归档', 'Archive', lang), () => { if (busy) return; setBusy(true); void archiveMatterWithToast(ctx, store, m, lang, false).finally(() => setBusy(false)) }, { disabled: busy, testId: `dsha-board-close-${m.matterId}` }))),
             m.summary ? ce('div', { className: 'dsha-view-muted' }, m.summary) : null,
             // BUG-111: deliverables open straight from the board; no window hopping required.
-            mv.deliverableDirs.length > 0 ? ce('div', { className: 'dsha-file-grid' }, ...mv.deliverableDirs.map(dir => renderDeliverableCard(deliverableOrFallback(state, dir), { testId: `dsha-board-deliv-${m.matterId}-${dir}`, lang, disabled: activeSid === undefined && m.sessionId === undefined, onOpen: () => openDeliverable(dir, m.title) }))) : null,
+            mv.deliverableDirs.length > 0 ? ce('div', { className: 'dsha-file-grid' }, ...mv.deliverableDirs.map(dir => { const deliv = deliverableOrFallback(state, dir); return renderDeliverableCard(deliv, { testId: `dsha-board-deliv-${m.matterId}-${dir}`, lang, disabled: activeSid === undefined && m.sessionId === undefined, onOpen: () => openDeliverable(dir, deliv.title, deliv.authorLabel) }) })) : null,
             // BUG-110: the board expands the decisions in place and sends them without opening the thread.
             renderMatterPendingBlock({ store, matter: m, lang, busy, answers: pendingAnswers, setAnswers: setPendingAnswers, testIdPrefix: 'dsha-board', run }))
         }))) : null,
       mvCard('dsha-handoff-rail',
         ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
           ce('strong', undefined, currentMatter !== undefined ? tr(`本专项幕僚协作记录（${String(dispatches.length)}）`, `Matter Handoffs (${String(dispatches.length)})`, lang) : tr(`幕僚协作记录（${String(dispatches.length)}）`, `Specialist Handoffs (${String(dispatches.length)})`, lang)),
-          rBtn(tr('刷新', 'Refresh', lang), () => void store.refresh(true))),
+          rBtn(tr('刷新', 'Refresh', lang), () => { void store.refresh(true); if (isLobbyMain) refreshCommitments() })),
         dispatches.length === 0 ? ce('div', { className: 'dsha-view-muted' }, tr('当前没有幕僚协同任务；在输入框点将或交给主理人重活时，这里会实时展开协同交接轨。', 'No specialist handoffs yet.', lang))
           : ce('div', { className: 'dsha-view-stack' }, ...dispatches.map(d => {
             const [dCls, dZh, dEn] = DISPATCH_BADGE[d.status] ?? ['ok', '进行中', 'Running']
@@ -147,10 +167,10 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
         ce('strong', undefined, tr(`成果与正式文档（${String(deliverables.length)}）`, `Deliverables (${String(deliverables.length)})`, lang)),
         deliverables.length === 0 ? ce('div', { className: 'dsha-view-muted' }, currentMatter !== undefined ? tr('本专项暂未生成正式交付文档；生成后会仅归集在这里，不与其他事项混淆。', 'No formal deliverables in this matter yet.', lang) : tr('工作台暂无正式交付文档；需要成文方案或财务核验包时，产出会汇总在这里。', 'No formal deliverables yet.', lang))
           : ce('div', { className: 'dsha-file-grid' }, ...deliverables.map(item => renderDeliverableCard(item, { testId: `dsha-view-deliv-${item.dir}`, lang, disabled: activeSid === undefined, onOpen: () => { if (activeSid) openDeliverableInReader(ctx, activeSid, { dir: item.dir, title: item.title, ...(item.authorLabel ? { authorLabel: item.authorLabel } : {}) }) } })))),
-      mvCard('dsha-view-commitments',
+      showCommitmentsCard ? mvCard('dsha-view-commitments',
         ce('strong', undefined, tr('承诺待办与日程提醒', 'Commitments & Schedules', lang)),
         schedules.length > 0 ? ce('div', { className: 'dsha-cab-row' }, ...schedules.slice(0, 6).map(s => ce('span', { key: s.id, className: 'dsha-cab-tag' }, `🕒 ${s.title}${s.scheduledAt ? ` (${s.scheduledAt})` : ''}`))) : null,
-        renderCommitmentList(commitments, tr('暂无待跟踪的承诺事项。', 'No open commitments yet.', lang), lang, 12)))
+        isLobbyMain ? renderCommitmentList(commitments, tr('暂无待跟踪的承诺事项。', 'No open commitments yet.', lang), lang, 12) : null) : null)
   }
 }
 
