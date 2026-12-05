@@ -10,7 +10,7 @@ import type { CabinetClientStore, CabinetStateSnapshot } from './api'
 import { countAlertDispatches, findPrimarySeat, findSeatBySession, isDispatchRunning, isMatterUnread, useCabinetState } from './api'
 import { openPrimaryAssistant } from './brand-and-home'
 import { CABINET_PANEL_ID } from './cabinet-panel'
-import { injectSlots, matterView, navBadgeIcon, openSessionAndClose, svgBox } from './chrome/cards'
+import { injectSlots, matterDeliverableDirs, matterView, navBadgeIcon, openSessionAndClose, svgBox } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { NIcon, NStateDot, showCabinetToast } from './chrome/primitives'
@@ -49,7 +49,7 @@ export function classifyMatterForBoard(matter: MatterRecord, state: CabinetState
     const stage = runningDsp ? ((runningDsp.steps ?? []).filter(s => s.status === 'running').at(-1)?.label ?? runningDsp.toDisplayName) : undefined
     return { matter, bucket: 'active', dot: 'ongoing', subText: stage ? tr(`${stage}进行中…`, `${stage}…`, lang) : isMatterUnread(matter) ? tr('有新进展', 'New update', lang) : tr('办理中', 'In progress', lang) }
   }
-  const delivCount = mv.deliverableDirs.length
+  const delivCount = matterDeliverableDirs(state, matter).length
   return { matter, bucket: 'done', dot: 'done', subText: delivCount > 0 ? tr(`${String(delivCount)} 份成果 · 可归档`, `${String(delivCount)} deliverable(s) · ready`, lang) : tr('已交卷 · 可归档', 'Ready to archive', lang) }
 }
 
@@ -99,8 +99,9 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
       const railItems = [...byBucket('waiting', allEntries), ...byBucket('active', allEntries), ...byBucket('done', allEntries)], overflow = railItems.length - 6, expandLbl = tr(`展开全部 ${String(railItems.length)} 件事项`, `Expand all ${String(railItems.length)} matters`, lang)
       return ce('div', { className: 'dsha-board-rail', 'data-testid': 'dsha-action-board-rail' },
         ce('button', { type: 'button', className: `dsha-rail-btn${isHomeActive ? ' active' : ''}`, 'data-testid': 'dsha-home-anchor', title: primaryName, 'aria-label': primaryName, onClick: () => { navSeqRef.current += 1; openPrimaryAssistant(ctx, store) } }, ce(HomeGlyph, { size: 17 })),
-        ...railItems.slice(0, 6).map(e => ce('button', { key: e.matter.matterId, type: 'button', className: `dsha-rail-btn${activePanelId === null && mainSid === e.matter.sessionId ? ' active' : ''}`, 'data-testid': `dsha-board-item-${e.matter.matterId}`, title: `${e.matter.title} · ${e.subText}`, 'aria-label': e.matter.title, onClick: () => openMatter(e) }, NStateDot({ state: e.dot, size: 9 }))),
-        overflow > 0 ? ce('button', { type: 'button', className: 'dsha-rail-btn dsha-rail-overflow', 'data-testid': 'dsha-rail-overflow', title: expandLbl, 'aria-label': expandLbl, onClick: () => { props?.expandSidebar?.() } }, `+${String(overflow)}`) : null)
+        // BUG-431: keep the「expand all」affordance above the fold; the rail itself scrolls.
+        overflow > 0 ? ce('button', { type: 'button', className: 'dsha-rail-btn dsha-rail-overflow', 'data-testid': 'dsha-rail-overflow', title: expandLbl, 'aria-label': expandLbl, onClick: () => { props?.expandSidebar?.() } }, `+${String(overflow)}`) : null,
+        ...railItems.slice(0, 6).map(e => ce('button', { key: e.matter.matterId, type: 'button', className: `dsha-rail-btn${activePanelId === null && mainSid === e.matter.sessionId ? ' active' : ''}`, 'data-testid': `dsha-board-item-${e.matter.matterId}`, title: `${e.matter.title} · ${e.subText}`, 'aria-label': e.matter.title, onClick: () => openMatter(e) }, NStateDot({ state: e.dot, size: 9 }))))
     }
 
     const renderRow = (e: BoardMatterEntry, dotState: BoardMatterEntry['dot']) => ce('button', { key: e.matter.matterId, type: 'button', className: `dsha-board-item ${e.bucket}${activePanelId === null && !isHomeActive && mainSid === e.matter.sessionId ? ' selected' : ''}`, 'data-testid': `dsha-board-item-${e.matter.matterId}`, title: `${e.matter.title} · ${e.subText}`, onClick: () => openMatter(e) }, ce('span', { className: 'dsha-board-dot' }, NStateDot({ state: dotState, size: dotState === 'ongoing' ? 10 : 7 })), ce('span', { className: 'dsha-board-meta' }, ce('span', { className: 'dsha-board-title' }, e.matter.title), ce('span', { className: 'dsha-board-sub' }, e.subText)))

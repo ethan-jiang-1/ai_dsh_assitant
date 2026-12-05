@@ -149,6 +149,50 @@ export class MatterCoordinator {
     }
   }
 
+  /**
+   * BUG-439: `deliverableDirs` had no ownership, so a matter could promote another matter's
+   * bundle (or a `deliverables/**` glob). A bundle slug starts with its creation date: the latest
+   * matter created on/before that date owns it; without a parseable date the earliest declaration
+   * wins. Every other matter drops the dir. Unowned real directories stay with their observer.
+   */
+  private dirOwners(): ReadonlyMap<string, string> {
+    const claims = new Map<string, Array<{ readonly matterId: string; readonly createdAt: string }>>()
+    for (const matter of this.ctx.cabinetHost.getMatters()) {
+      for (const dir of matter.deliverableDirs) {
+        if (dir === '') continue
+        const list = claims.get(dir) ?? []
+        list.push({ matterId: matter.matterId, createdAt: matter.createdAt })
+        claims.set(dir, list)
+      }
+    }
+    const owners = new Map<string, string>()
+    for (const [dir, list] of claims) {
+      const date = /^deliverables\/(\d{4}-\d{2}-\d{2})-/u.exec(dir)?.[1]
+      const byRecency = [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.matterId.localeCompare(b.matterId))
+      const eligible = date !== undefined ? byRecency.filter(claim => claim.createdAt.slice(0, 10) <= date) : []
+      const owner = (eligible.length > 0 ? eligible : [...byRecency].reverse())[0]
+      if (owner !== undefined) owners.set(dir, owner.matterId)
+    }
+    return owners
+  }
+
+  /**
+   * BUG-436/439 write-time gate: only real, non-empty desk directories that either belong to
+   * this matter or are still unclaimed may enter its `deliverableDirs`.
+   */
+  private ownedDeliverableDirs(matterId: string, dirs: readonly string[]): readonly string[] {
+    const owners = this.dirOwners()
+    const out: string[] = []
+    for (const dir of dirs) {
+      if (dir === '' || out.includes(dir)) continue
+      const owner = owners.get(dir)
+      if (owner !== undefined && owner !== matterId) continue
+      if (!this.dirHasFiles(join(this.ctx.cabinetHost.deskDir, dir))) continue
+      out.push(dir)
+    }
+    return out
+  }
+
   hasLiveDeliverables(matter: MatterRecord, extraDirs: readonly string[]): boolean {
     const dirs = extraDirs.length > 0 ? extraDirs : matter.deliverableDirs
     return dirs.some(d => this.dirHasFiles(join(this.ctx.cabinetHost.deskDir, d)))
@@ -162,6 +206,7 @@ export class MatterCoordinator {
       try { payload = JSON.parse(raw) } catch { return [] }
     }
     const dirs = collectDeliverableDirs(payload, this.ctx.cabinetHost.deskDir)
+      .filter(dir => this.dirHasFiles(join(this.ctx.cabinetHost.deskDir, dir)))
     if (dirs.length === 0) return []
     const known = this.sessionDeliverableDirs.get(sessionId) ?? []
     const next = [...known]
@@ -177,9 +222,8 @@ export class MatterCoordinator {
     this.stampDispatchDeliverableDir(sessionId, dirs)
     const matter = this.ctx.cabinetHost.getMatterBySessionId(sessionId)
     if (matter === undefined || matter.status === 'archived') return
-    const merged = [...matter.deliverableDirs]
-    let changed = false
-    for (const dir of dirs) if (!merged.includes(dir)) { merged.push(dir); changed = true }
+    const merged = this.ownedDeliverableDirs(matter.matterId, [...matter.deliverableDirs, ...dirs])
+    const changed = merged.length !== matter.deliverableDirs.length || merged.some((dir, i) => dir !== matter.deliverableDirs[i])
     if (!changed) return
     this.ctx.cabinetHost.commitMatter({ ...matter, deliverableDirs: merged, updatedAt: nowIso() })
   }
@@ -354,11 +398,11 @@ export class MatterCoordinator {
     const linkedDispatchIds = current.linkedDispatchIds.includes(record.dispatchId)
       ? current.linkedDispatchIds
       : [...current.linkedDispatchIds, record.dispatchId]
-    const deliverableDirs = this.mergeDeliverableDirs(current.deliverableDirs, [
+    const deliverableDirs = this.ownedDeliverableDirs(current.matterId, this.mergeDeliverableDirs(current.deliverableDirs, [
       ...(record.deliverableDir !== undefined ? [record.deliverableDir] : []),
       ...this.observedDeliverableDirs(record.childSessionId),
       ...this.observedDeliverableDirs(record.toSessionId),
-    ])
+    ]))
     const hasDeliverables = this.hasLiveDeliverables(current, deliverableDirs)
     const inspected = hasDeliverables ? this.inspectDeliverables(deliverableDirs) : undefined
     const effectiveState = inspected?.state ?? (!hasDeliverables ? current.deliverableState : undefined)
@@ -397,10 +441,10 @@ export class MatterCoordinator {
     const current = host.getMatterBySessionId(sessionId)
     if (current === undefined || current.status === 'archived') return
     const reply = this.latestMatterReply.get(sessionId)
-    const deliverableDirs = this.mergeDeliverableDirs(current.deliverableDirs, [
+    const deliverableDirs = this.ownedDeliverableDirs(current.matterId, this.mergeDeliverableDirs(current.deliverableDirs, [
       ...this.observedDeliverableDirs(sessionId),
       ...(reply !== undefined ? this.proseDeliverableDirs(reply) : []),
-    ])
+    ]))
     const hasDeliverables = this.hasLiveDeliverables(current, deliverableDirs)
     const inspected = hasDeliverables ? this.inspectDeliverables(deliverableDirs) : undefined
     const status = this.computeMatterStatus(
@@ -446,10 +490,10 @@ export class MatterCoordinator {
           .filter(rec => rec.matterId === current.matterId && rec.deliverableDir !== undefined)
           .map(rec => rec.deliverableDir)
           .filter((dir): dir is string => typeof dir === 'string' && dir !== '')
-        const deliverableDirs = this.mergeDeliverableDirs(current.deliverableDirs, [
+        const deliverableDirs = this.ownedDeliverableDirs(current.matterId, this.mergeDeliverableDirs(current.deliverableDirs, [
           ...dispatchDirs,
           ...this.observedDeliverableDirs(current.sessionId),
-        ])
+        ]))
         const hasDeliverables = this.hasLiveDeliverables(current, deliverableDirs)
         const inspected = hasDeliverables ? this.inspectDeliverables(deliverableDirs) : undefined
         const turnInFlight = current.status === 'active'
@@ -737,8 +781,9 @@ export class MatterCoordinator {
       })
     }
     const { archivedFromStatus, ...rest } = current
-    const hasDeliverables = this.hasLiveDeliverables(current, current.deliverableDirs)
-    const inspected = hasDeliverables ? this.inspectDeliverables(current.deliverableDirs) : undefined
+    const deskDirs = this.ownedDeliverableDirs(current.matterId, current.deliverableDirs)
+    const hasDeliverables = this.hasLiveDeliverables(current, deskDirs)
+    const inspected = hasDeliverables ? this.inspectDeliverables(deskDirs) : undefined
     const baseStatus: MatterStatus = (current.pendingItems?.length ?? 0) > 0 || current.pendingQuestion === true
       ? 'pending_confirm'
       : hasDeliverables

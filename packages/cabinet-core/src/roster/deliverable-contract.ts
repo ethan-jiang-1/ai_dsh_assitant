@@ -68,10 +68,13 @@ export function classifyDeliverableTexts(texts: readonly string[]): DeliverableC
 const MAX_DELIVERABLE_SLUG = 96
 const MAX_WALK_NODES = 400
 const MAX_WALK_DEPTH = 6
+/** BUG-436: a glob is not a deliverable bundle — `deliverables/**` must never bake into a card. */
+const GLOB_SEGMENT_RE = /[*?[\]{}]/u
 
 /**
  * Normalize a tool-argument path into a desk-relative `deliverables/<slug>` directory.
- * Absolute paths outside the desk, bare directories, and traversal attempts return `undefined`.
+ * Absolute paths outside the desk, bare directories, traversal attempts, and glob patterns
+ * (`deliverables/**`, `deliverables/*`, `deliverables/[a]`) return `undefined`.
  */
 export function toDeskDeliverableDir(candidate: string, deskDir: string): string | undefined {
   const raw = candidate.trim().replace(/^file:\/\//u, '')
@@ -89,6 +92,9 @@ export function toDeskDeliverableDir(candidate: string, deskDir: string): string
   const segments = rel.split('/').filter(segment => segment !== '')
   // BUG-163: a traversal segment anywhere in the path is a refusal, not something to drop later.
   if (segments.some(segment => segment === '..')) return undefined
+  // BUG-436: a wildcard segment matches many bundles, never one; refusing here keeps every
+  // downstream consumer (matter dirs, dispatch dirs, cards) glob-free by construction.
+  if (segments.some(segment => GLOB_SEGMENT_RE.test(segment))) return undefined
   if (segments[0] !== DELIVERABLES_ROOT || segments.length < 2) return undefined
   const slug = segments[1]
   if (slug === undefined || slug === '.' || slug === '..' || slug.length > MAX_DELIVERABLE_SLUG) return undefined

@@ -5,7 +5,7 @@ import { reactSurface } from './chrome/runtime'
 export interface CabinetScheduleSummary { readonly id: string; readonly title: string; readonly scheduledAt?: string; readonly kind?: string }
 export interface CabinetDeliverableSummary { readonly dir: string; readonly title: string; readonly files: readonly string[]; readonly updatedAt: string; readonly verified?: boolean; /** BUG-116: `seat-declared` means the host could not re-derive the seat's verification record. */ readonly verificationTrust?: 'host-recomputed' | 'seat-declared'; readonly factCount?: number; readonly authorSeatId?: string; readonly authorLabel?: string }
 export interface CabinetVerificationPayload { readonly header?: string; readonly rows: readonly { readonly label: string; readonly value: string; readonly ok?: boolean }[]; readonly trust?: 'host-recomputed' | 'seat-declared'; readonly trustReason?: string }
-export interface DeskRelocateFeedback { readonly state: 'relocating' | 'done'; readonly deskDir: string; readonly warnings?: readonly string[]; readonly warningCodes?: readonly string[]; readonly at: number }
+export interface DeskRelocateFeedback { readonly state: 'relocating' | 'done'; readonly deskDir: string; readonly warnings?: readonly string[]; readonly warningCodes?: readonly string[]; readonly migratedFiles?: number; readonly skippedConflicts?: number; readonly at: number }
 export interface InboxArrivalSummary { readonly id: string; readonly fileName: string; readonly relativePath: string; readonly sizeBytes: number; readonly detectedAt: string; readonly status: string }
 export interface SessionTurnIntentView { readonly depthMode: 'quick' | 'deep'; readonly explicitDepth?: boolean; readonly delegateSeatId?: string }
 export interface CabinetStateSnapshot {
@@ -88,15 +88,15 @@ export class CabinetClientStore {
       if (rotId && this.snapshot.rotatingSeatId === rotId) this.publish({ ...this.snapshot, rotatingSeatId: undefined })
     })
   }
-  deskOp(payload: { readonly action: 'validate' | 'relocate'; readonly deskDir: string }): Promise<{ readonly ok: boolean; readonly error?: string; readonly errorCode?: string; readonly forbiddenReason?: string; readonly warnings?: readonly string[]; readonly warningCodes?: readonly string[]; readonly deskDir?: string }> {
+  deskOp(payload: { readonly action: 'validate' | 'relocate'; readonly deskDir: string }): Promise<{ readonly ok: boolean; readonly error?: string; readonly errorCode?: string; readonly forbiddenReason?: string; readonly warnings?: readonly string[]; readonly warningCodes?: readonly string[]; readonly deskDir?: string; readonly migration?: { readonly migratedFiles: number; readonly skippedConflicts: number } }> {
     const isReloc = payload.action === 'relocate'
     if (isReloc) this.publish({ ...this.snapshot, relocate: { state: 'relocating', deskDir: payload.deskDir, at: Date.now() }, relocatedAt: undefined })
     return this.trackMutation(async () => {
       const res = await this.fetchFn('api/cabinet.desk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
-      const data = await readJsonPayload<{ ok: boolean; error?: string; errorCode?: string; forbiddenReason?: string; warnings?: readonly string[]; warningCodes?: readonly string[]; deskDir?: string }>(res)
+      const data = await readJsonPayload<{ ok: boolean; error?: string; errorCode?: string; forbiddenReason?: string; warnings?: readonly string[]; warningCodes?: readonly string[]; deskDir?: string; migration?: { migratedFiles: number; skippedConflicts: number } }>(res)
       if (!res.ok && data.ok !== false) throw new CabinetApiError(data.error ?? `HTTP ${String(res.status)}`, res.status, data.errorCode)
       if (isReloc) {
-        if (data.ok) { const at = Date.now(); this.publish({ ...this.snapshot, relocate: { state: 'done', deskDir: data.deskDir ?? payload.deskDir, ...(data.warnings ? { warnings: data.warnings } : {}), ...(data.warningCodes ? { warningCodes: data.warningCodes } : {}), at }, relocatedAt: at }); await this.refresh() }
+        if (data.ok) { const at = Date.now(); this.publish({ ...this.snapshot, relocate: { state: 'done', deskDir: data.deskDir ?? payload.deskDir, ...(data.warnings ? { warnings: data.warnings } : {}), ...(data.warningCodes ? { warningCodes: data.warningCodes } : {}), ...(data.migration ? { migratedFiles: data.migration.migratedFiles, skippedConflicts: data.migration.skippedConflicts } : {}), at }, relocatedAt: at }); await this.refresh() }
         else { this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }) }
       }
       return data

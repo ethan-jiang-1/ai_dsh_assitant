@@ -103,11 +103,18 @@ function stringMap(raw: unknown): Readonly<Record<string, string>> | undefined {
 function pendingItemsOf(raw: unknown): readonly MatterPendingItem[] | undefined {
   if (!Array.isArray(raw)) return undefined
   const out: MatterPendingItem[] = []
+  const usedIds = new Set<string>()
+  const seenLabels = new Set<string>()
   for (const item of raw) {
     if (!isRecord(item)) continue
     const label = typeof item.label === 'string' ? item.label.trim() : ''
     if (label === '') continue
-    const id = typeof item.id === 'string' && item.id.trim() !== '' ? item.id.trim() : `pi-${String(out.length + 1)}`
+    const key = pendingLabelKey(label)
+    if (seenLabels.has(key)) continue
+    seenLabels.add(key)
+    const rawId = typeof item.id === 'string' && item.id.trim() !== '' ? item.id.trim() : pendingItemId(label)
+    const id = uniquePendingItemId(rawId, usedIds)
+    usedIds.add(id)
     out.push({ id, label, source: typeof item.source === 'string' && item.source.trim() !== '' ? item.source.trim() : 'deliverable' })
     if (out.length >= MAX_PENDING_ITEMS) break
   }
@@ -253,7 +260,16 @@ export function isMatterAwaitingPrincipal(
 const PENDING_MARKER_RE = /待(?:主人|你|您|用户)?[ \t]*(?:拍板|确认|决定|裁决|回填|补充|核定|审批)|需要(?:你|您|主人)[ \t]*(?:拍板|确认|决定|提供)|未决/u
 const LIST_ITEM_RE = /^(?:[-*•]|\d+[.)]|[（(]\d+[)）])[ \t]+/u
 const HEADING_RE = /^(#{1,6})[ \t]+(.+)$/u
-const MAX_PENDING_LABEL_CHARS = 90
+/** BUG-435: never lose the options the principal must decide on — keep the full decision
+ * text (400 chars is a storage guard, not the old 90-char sentence cut). */
+const MAX_PENDING_LABEL_CHARS = 400
+/** BUG-434: leading metadata is not a decision; drop it before it reaches the queue. */
+const PENDING_META_LINE_RE = /^(?:交付状态|状态|status|版本(?:状态)?|version|口径纪律|口径说明|口径约定|备注|说明|注意)\s*[:：]/iu
+/** BUG-434: process notes that mention「拍板」but carry no choice of their own. */
+const PENDING_FLOW_NOTE_RE = /^(?:本文件|本文|文档)[^\n]{0,40}(?:转|进入)\s*(?:final|定稿)|^(?:[^，,。；;]{0,14})?拍板后[，,、]?[^\n]{0,30}(?:转|进入)\s*(?:final|定稿)|^(?:待|等)(?:拍板|确认)后[^\n]{0,20}(?:转|进入)/iu
+/** BUG-434: an explanatory「已知的…折衷」is only actionable when it actually asks to choose. */
+const PENDING_EXPLANATION_RE = /^已知的(?:口径)?折[衷中]/u
+const PENDING_ACTION_RE = /[？?]|是否|要不要|待(?:主人|你|您|用户)?[ \t]*(?:拍板|确认|决定|裁决|回填|补充|核定|审批)|(?:请|需要)[^\n]{0,12}(?:选择|确认|拍板|决定|回填)|(?:选择|选档|拍板|决定|确认)(?:一下|哪|方案|档|项)|预算|人数|日期|时间|金额|期限|底线|结构|比例|选项|默认|冲突/u
 
 function cleanPendingLabel(raw: string): string {
   const stripped = raw
@@ -266,9 +282,41 @@ function cleanPendingLabel(raw: string): string {
     .replace(/\[([^\]]+)\]\([^)]+\)/gu, '$1')
     .replace(/[*`_]/gu, '')
     .trim()
-  const cut = stripped.search(/[。；;]/u)
-  const bounded = cut > 6 ? stripped.slice(0, cut) : stripped
-  return bounded.length > MAX_PENDING_LABEL_CHARS ? `${bounded.slice(0, MAX_PENDING_LABEL_CHARS - 1)}…` : bounded
+  return stripped.length > MAX_PENDING_LABEL_CHARS ? `${stripped.slice(0, MAX_PENDING_LABEL_CHARS - 1)}…` : stripped
+}
+
+/** BUG-434: a line is actionable only when it is not metadata and carries a decision cue. */
+function isActionablePendingLine(label: string): boolean {
+  if (label.startsWith('>')) return false
+  if (PENDING_META_LINE_RE.test(label)) return false
+  if (PENDING_FLOW_NOTE_RE.test(label)) return false
+  if (PENDING_EXPLANATION_RE.test(label) && !PENDING_ACTION_RE.test(label)) return false
+  return true
+}
+
+/** Match key for「same decision across re-extractions」; ids must never depend on position. */
+function pendingLabelKey(label: string): string {
+  return label.toLowerCase().replace(/\s+/gu, ' ').trim()
+}
+
+/** BUG-426: stable id derived from the label, so two extraction passes never mint `pi-4` twice
+ * for different rows while the same row keeps its id across passes. */
+function pendingItemId(label: string): string {
+  const key = pendingLabelKey(label).replace(/ /gu, '')
+  let hash = 0x811c9dc5
+  for (let i = 0; i < key.length; i += 1) {
+    hash ^= key.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return `pi-${(hash >>> 0).toString(16).padStart(8, '0')}`
+}
+
+/** BUG-426: id uniqueness is an invariant of the stored list, not a caller responsibility. */
+function uniquePendingItemId(base: string, used: Set<string>): string {
+  if (!used.has(base)) return base
+  let suffix = 2
+  while (used.has(`${base}-${String(suffix)}`)) suffix += 1
+  return `${base}-${String(suffix)}`
 }
 
 /**
@@ -281,13 +329,16 @@ export function extractPendingItems(
 ): readonly MatterPendingItem[] {
   const out: MatterPendingItem[] = []
   const seen = new Set<string>()
+  const usedIds = new Set<string>()
   const push = (label: string, source: string): void => {
     const clean = cleanPendingLabel(label)
-    if (clean.length < 2) return
-    const key = clean.toLowerCase().replace(/\s+/gu, '')
+    if (clean.length < 2 || !isActionablePendingLine(clean)) return
+    const key = pendingLabelKey(clean)
     if (seen.has(key)) return
     seen.add(key)
-    out.push({ id: `pi-${String(out.length + 1)}`, label: clean, source })
+    const id = uniquePendingItemId(pendingItemId(clean), usedIds)
+    usedIds.add(id)
+    out.push({ id, label: clean, source })
   }
   for (const text of texts) {
     if (text === undefined || text.trim() === '') continue
@@ -297,7 +348,7 @@ export function extractPendingItems(
     for (const entry of scanned) {
       if (entry.inFence) continue
       const line = entry.trimmed
-      if (line === '' || line.startsWith('|') || line.startsWith('---')) continue
+      if (line === '' || line.startsWith('|') || line.startsWith('---') || line.startsWith('>')) continue
       const heading = HEADING_RE.exec(line)
       const boldHeading = /^\*\*[^*]{2,80}\*\*[ \t]*$/u.test(line)
       if (heading !== null) {
@@ -327,6 +378,8 @@ export function extractPendingItems(
       for (const sentence of unfenced.split(/(?:\r?\n)+/u)) {
         if (!PENDING_MARKER_RE.test(sentence)) continue
         if (!/\d+\s*(?:项|块|条|个|件)/u.test(sentence)) continue
+        // BUG-434: a progress sentence that merely says「其余 3 项继续挂着」is not a decision.
+        if (!PENDING_ACTION_RE.test(sentence)) continue
         push(sentence, 'reply')
       }
     }
@@ -337,8 +390,10 @@ export function extractPendingItems(
 
 /**
  * Merge freshly extracted pending items with what the matter already carries (BUG-110).
- * Items keep their original id while their label still matches, so an in-flight answer keeps
- * pointing at the right row; a confirmed contract clears the whole list.
+ * BUG-425: this is a UNION by label, not a replacement — items the new extraction did not
+ * mention (the other unanswered decisions after a partial answer) survive; only a confirmed
+ * contract clears the list. Items keep their original id while their label still matches, and
+ * BUG-426 enforces a unique id for every surviving row.
  */
 export function mergePendingItems(
   previous: readonly MatterPendingItem[] | undefined,
@@ -346,14 +401,28 @@ export function mergePendingItems(
   contractConfirmed: boolean,
 ): readonly MatterPendingItem[] {
   if (contractConfirmed) return []
-  const byLabel = new Map<string, MatterPendingItem>()
-  for (const item of previous ?? []) byLabel.set(item.label.toLowerCase(), item)
-  const merged: MatterPendingItem[] = []
-  for (const item of next) {
-    const existing = byLabel.get(item.label.toLowerCase())
-    merged.push(existing !== undefined ? { ...item, id: existing.id } : item)
+  const prevByLabel = new Map<string, MatterPendingItem>()
+  for (const item of previous ?? []) {
+    const key = pendingLabelKey(item.label)
+    if (!prevByLabel.has(key)) prevByLabel.set(key, item)
   }
-  return merged
+  const out: MatterPendingItem[] = []
+  const usedIds = new Set<string>()
+  const seenLabels = new Set<string>()
+  const add = (item: MatterPendingItem, reuse: MatterPendingItem | undefined): void => {
+    const key = pendingLabelKey(item.label)
+    if (seenLabels.has(key)) return
+    seenLabels.add(key)
+    const id = uniquePendingItemId(reuse?.id ?? item.id ?? pendingItemId(item.label), usedIds)
+    usedIds.add(id)
+    out.push({ ...item, id })
+  }
+  for (const item of next) add(item, prevByLabel.get(pendingLabelKey(item.label)))
+  for (const item of previous ?? []) {
+    if (seenLabels.has(pendingLabelKey(item.label))) continue
+    add(item, item)
+  }
+  return out
 }
 
 /** One readable sentence summarizing a matter reply (BUG-103): first substantive

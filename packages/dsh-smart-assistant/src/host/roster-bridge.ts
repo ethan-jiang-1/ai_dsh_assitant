@@ -425,6 +425,11 @@ export class CabinetRosterService extends Service {
     return this.seats.relocateDeskDir(newDeskDir)
   }
 
+  /** BUG-437: file-migration counts for the most recent `relocateDeskDir`. */
+  getLastDeskMigration(): { readonly migratedFiles: number; readonly skippedConflicts: number } | undefined {
+    return this.seats.getLastDeskMigration()
+  }
+
   openMatter(input: {
     readonly title: string
     readonly brief: string

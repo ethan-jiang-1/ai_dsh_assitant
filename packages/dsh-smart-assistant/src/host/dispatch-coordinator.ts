@@ -163,14 +163,33 @@ export class DispatchCoordinator {
     if (dispatchId !== undefined) this.latestReplyByDispatch.set(dispatchId, text)
   }
 
+  /**
+   * BUG-428: the dispatch whose own session produced the tool event owns the stamp. A stale
+   * `activeDispatchBySession` pointing at a sibling is ignored, and a directory already stamped
+   * on another dispatch is never duplicated onto this one.
+   */
+  private resolveDispatchForSession(sessionId: string): DispatchRecord | undefined {
+    const activeId = this.activeDispatchBySession.get(sessionId)
+    const active = activeId !== undefined ? this.dispatches.get(activeId) : undefined
+    if (active !== undefined && (active.toSessionId === sessionId || active.childSessionId === sessionId)) return active
+    const direct = [...this.dispatches.values()].filter(r => r.toSessionId === sessionId || r.childSessionId === sessionId)
+    return direct.filter(r => r.status !== 'done' && r.status !== 'error').at(-1) ?? direct.at(-1)
+  }
+
   stampDeliverableDir(sessionId: string, dirs: readonly string[]): void {
-    const dispatchId = this.activeDispatchBySession.get(sessionId)
-    const existing = dispatchId !== undefined ? this.dispatches.get(dispatchId) : undefined
-    const first = dirs[0]
-    if (existing !== undefined && first !== undefined && (existing.deliverableDir === undefined || !dirs.includes(existing.deliverableDir))) {
-      this.dispatches.set(existing.dispatchId, { ...existing, deliverableDir: first })
-      this.persistDispatches()
-    }
+    const existing = this.resolveDispatchForSession(sessionId)
+    if (existing === undefined) return
+    const taken = new Set(
+      [...this.dispatches.values()]
+        .filter(record => record.dispatchId !== existing.dispatchId && record.deliverableDir !== undefined)
+        .map(record => record.deliverableDir!),
+    )
+    const first = dirs.find(dir => !taken.has(dir)) ?? dirs[0]
+    if (first === undefined) return
+    if (existing.deliverableDir !== undefined && (dirs.includes(existing.deliverableDir) || taken.has(existing.deliverableDir))) return
+    if (existing.deliverableDir === first) return
+    this.dispatches.set(existing.dispatchId, { ...existing, deliverableDir: first })
+    this.persistDispatches()
   }
 
   private persistDispatches(): void {

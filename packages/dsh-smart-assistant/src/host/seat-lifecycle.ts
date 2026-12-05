@@ -4,7 +4,8 @@
  *
  * @module dsh-smart-assistant/host/seat-lifecycle
  */
-import { mkdirSync } from 'node:fs'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs'
+import { dirname, join, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ScheduleId, type ScheduleCreateRequest } from '@deepseek-ai/dsh-schedule'
@@ -50,6 +51,7 @@ export class SeatLifecycleCoordinator {
   private reconcileInFlight: Promise<void> | undefined
   private relocateInFlight: Promise<readonly SeatRotationOutcome[]> | undefined
   private lastReconcileError: string | undefined
+  private lastDeskMigration: { readonly migratedFiles: number; readonly skippedConflicts: number } | undefined
 
   constructor(deps: SeatLifecycleDeps) {
     this.ctx = deps.ctx
@@ -465,6 +467,47 @@ export class SeatLifecycleCoordinator {
     }
   }
 
+  /** BUG-437: files copied by the last `relocateDeskDir` (the old desk is kept as a snapshot). */
+  getLastDeskMigration(): { readonly migratedFiles: number; readonly skippedConflicts: number } | undefined {
+    return this.lastDeskMigration
+  }
+
+  /**
+   * BUG-437:「搬家」must actually carry the desk contents. Copy every top-level entry (except the
+   * boundary marker) into the new desk without overwriting anything there; the old desk stays
+   * untouched as a recoverable snapshot. Symlinks and non-file entries are counted as skipped.
+   */
+  private migrateDeskContents(oldDeskDir: string, newDeskDir: string): { readonly migratedFiles: number; readonly skippedConflicts: number } {
+    if (oldDeskDir === newDeskDir || !existsSync(oldDeskDir)) return { migratedFiles: 0, skippedConflicts: 0 }
+    let migratedFiles = 0
+    let skippedConflicts = 0
+    const targetInsideSource = newDeskDir.startsWith(`${oldDeskDir}${sep}`)
+    const walk = (rel: string): void => {
+      const src = join(oldDeskDir, rel)
+      const dst = join(newDeskDir, rel)
+      // Never recurse into a target nested inside the source desk.
+      if (targetInsideSource && (src === newDeskDir || src.startsWith(`${newDeskDir}${sep}`))) return
+      let stat: ReturnType<typeof lstatSync>
+      try { stat = lstatSync(src) } catch { return }
+      if (stat.isSymbolicLink()) { skippedConflicts += 1; return }
+      if (stat.isDirectory()) {
+        mkdirSync(dst, { recursive: true })
+        for (const name of readdirSync(src)) walk(rel === '' ? name : join(rel, name))
+        return
+      }
+      if (!stat.isFile()) { skippedConflicts += 1; return }
+      if (existsSync(dst)) { skippedConflicts += 1; return }
+      mkdirSync(dirname(dst), { recursive: true })
+      copyFileSync(src, dst)
+      migratedFiles += 1
+    }
+    for (const name of readdirSync(oldDeskDir)) {
+      if (name === '.cabinet-desk') continue
+      walk(name)
+    }
+    return { migratedFiles, skippedConflicts }
+  }
+
   /** Relocate active seats (primary + materialized specialists) to a brand-new clean desk directory atomically. */
   async relocateDeskDir(newDeskDir: string): Promise<readonly SeatRotationOutcome[]> {
     if (this.relocateInFlight !== undefined) {
@@ -502,6 +545,7 @@ export class SeatLifecycleCoordinator {
     }
 
     mkdirSync(canonicalPath, { recursive: true })
+    this.lastDeskMigration = this.migrateDeskContents(host.deskDir, canonicalPath)
     ensureDeskBoundaryMarker(canonicalPath)
     let targetWorkspaceId: string | undefined
 

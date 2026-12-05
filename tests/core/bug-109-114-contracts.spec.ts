@@ -15,6 +15,7 @@ import {
   extractPendingItems,
   findConflictingLine,
   findProposalForLine,
+  loadMatters,
   loadRoutines,
   mergePendingItems,
   parseCommitmentsMarkdown,
@@ -57,6 +58,12 @@ describe('BUG-109 delivery contract', () => {
     expect(toDeskDeliverableDir('/other/desk/deliverables/x/a.md', DESK)).toBeUndefined()
     expect(toDeskDeliverableDir('deliverables/../secret', DESK)).toBeUndefined()
     expect(toDeskDeliverableDir('notes/plain.md', DESK)).toBeUndefined()
+    // BUG-436: a glob names many bundles, never one; it must not bake into deliverableDirs.
+    expect(toDeskDeliverableDir('deliverables/**', DESK)).toBeUndefined()
+    expect(toDeskDeliverableDir('deliverables/*', DESK)).toBeUndefined()
+    expect(toDeskDeliverableDir('deliverables/[a]', DESK)).toBeUndefined()
+    expect(toDeskDeliverableDir('deliverables/{a,b}', DESK)).toBeUndefined()
+    expect(collectDeliverableDirs({ files: [{ path: `${DESK}/deliverables/**` }, `${DESK}/deliverables/2026-12-01-real/a.md`] }, DESK)).toEqual(['deliverables/2026-12-01-real'])
 
     // BUG-296 & BUG-361: bold status key, word boundary on draft/review, and negated/historical draft prose
     expect(classifyDeliverableText('- **状态**：已定稿\n\n## Q3 Business Review\nOK.')).toBe('confirmed')
@@ -103,7 +110,8 @@ describe('BUG-110 pending decisions', () => {
       '参加人数上限',
       '具体出发日期',
     ])
-    expect(items[0]?.id).toBe('pi-1')
+    // BUG-426: ids are stable label hashes, never positional (`pi-1` collided across extraction passes).
+    expect(items[0]?.id).toMatch(/^pi-[0-9a-f]{8}$/)
     expect(items.every(item => item.source === 'deliverable')).toBe(true)
   })
 
@@ -216,5 +224,91 @@ describe('BUG-114 routine trigger provenance', () => {
     const loaded = loadRoutines(dir)
     expect(loaded.kind === 'ok' ? loaded.value[0]?.lastTrigger?.reason : undefined).toBe('手动试跑（收件箱当前为空）')
     rmSync(dir, { recursive: true, force: true })
+  })
+})
+
+describe('BUG-425/426/434/435 pending-item lifecycle', () => {
+  it('BUG-425: merge is a union — unanswered siblings survive a partial answer', () => {
+    const previous = [
+      { id: 'pi-a', label: '预算档位：A / B', source: 'deliverable' },
+      { id: 'pi-b', label: '参加人数上限', source: 'deliverable' },
+      { id: 'pi-c', label: '具体出发日期', source: 'deliverable' },
+    ]
+    const merged = mergePendingItems(previous, [previous[0]!], false)
+    expect(merged.map(item => item.label)).toEqual(['预算档位：A / B', '参加人数上限', '具体出发日期'])
+    expect(merged.map(item => item.id)).toEqual(['pi-a', 'pi-b', 'pi-c'])
+    // No new extraction and no confirmation must keep every row (the BUG-425 reconcile path).
+    expect(mergePendingItems(previous, [], false).map(item => item.label)).toEqual(previous.map(item => item.label))
+    expect(mergePendingItems(previous, [], true)).toEqual([])
+  })
+
+  it('BUG-426: different labels never share an id; same label keeps its id across passes', () => {
+    const doc = ['## 需要你拍板', '', '- 口径冲突提示：shared/MEMORY.md 另有旧口径', '- T4 会所是否自带桌椅音响'].join('\n')
+    const first = extractPendingItems([doc])
+    expect(first).toHaveLength(2)
+    expect(new Set(first.map(item => item.id)).size).toBe(first.length)
+    const second = extractPendingItems([doc])
+    expect(second.map(item => item.id)).toEqual(first.map(item => item.id))
+    // A duplicate id from a previous pass is repaired, not duplicated.
+    const repaired = mergePendingItems(
+      [{ id: 'pi-4', label: '旧口径 A', source: 'deliverable' }, { id: 'pi-4', label: '旧口径 B', source: 'deliverable' }],
+      [],
+      false,
+    )
+    expect(repaired).toHaveLength(2)
+    expect(new Set(repaired.map(item => item.id)).size).toBe(2)
+  })
+
+  it('BUG-426: loading matters.json repairs duplicate ids and duplicate labels without dropping rows', () => {
+    const dir = join(DESK, '..', 'cabinet-pending-dedupe')
+    mkdirSync(join(dir, 'shared'), { recursive: true })
+    const base = { matterId: 'mtr-1', title: '待拍板修复', originSessionId: 'sess-1', sessionId: 'sess-2', status: 'pending_confirm', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z', linkedDispatchIds: [], deliverableDirs: [] }
+    writeFileSync(join(dir, 'shared', 'matters.json'), JSON.stringify([
+      { ...base, pendingItems: [
+        { id: 'pi-4', label: '口径冲突提示：旧口径 A', source: 'deliverable' },
+        { id: 'pi-4', label: '状态：for review（草案）', source: 'deliverable' },
+        { id: 'pi-5', label: '口径冲突提示：旧口径 A', source: 'deliverable' },
+      ] },
+    ]), 'utf8')
+    const loaded = loadMatters(dir)
+    expect(loaded.kind).toBe('ok')
+    const items = loaded.kind === 'ok' ? (loaded.value[0]?.pendingItems ?? []) : []
+    expect(items).toHaveLength(2)
+    expect(new Set(items.map(item => item.id)).size).toBe(2)
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('BUG-434: metadata, blockquotes and process notes never become decisions', () => {
+    const doc = [
+      '# 方案',
+      '',
+      '## 需要你拍板',
+      '',
+      '- 状态：for review（草案可执行，数字待回填）',
+      '- 状态：delivered（可直接照买）',
+      '- > 2026-12-03 · 状态：for review（待主人拍板 3 项后转 final）',
+      '- 口径纪律：本文所有比例、年限、席位、权重都是谈判设计参数',
+      '- 三项拍板后，本文件转 final',
+      '- 已知的口径折衷：①档的「可省」若全砍可降到 4,043 元',
+      '- 预算档位：A 档 / B 档',
+      '- 参加人数上限',
+      '- 具体出发日期',
+      '- T4 会所是否自带桌椅音响（D-30）',
+    ].join('\n')
+    expect(extractPendingItems([doc]).map(item => item.label)).toEqual([
+      '预算档位：A 档 / B 档',
+      '参加人数上限',
+      '具体出发日期',
+      'T4 会所是否自带桌椅音响（D-30）',
+    ])
+  })
+
+  it('BUG-435: long decision labels keep their options instead of being cut at 90 chars', () => {
+    const long = '待主人/太太回填：T1 最终人数与素食数（D-10）、T2 会所档期与明火许可（D-30 递交后 3–7 个工作日）、T3 押金金额（D-21）、T4 会所是否自带桌椅音响（D-30）、T5 惊喜元素、T6 时间安排'
+    const items = extractPendingItems([`## 需要你拍板\n\n- ${long}`])
+    expect(items).toHaveLength(1)
+    expect(items[0]!.label).toBe(long)
+    expect(items[0]!.label.length).toBeGreaterThan(90)
+    expect(items[0]!.label.endsWith('…')).toBe(false)
   })
 })

@@ -776,6 +776,9 @@ describe('Phase 3 native desktop UI slots', () => {
     const styleText = document.getElementById('dsha-theme-vars')?.textContent ?? ''
     expect(styleText).toContain('.dsha-reader .dsha-reader-table td:last-child{padding-right:10px;white-space:nowrap;}')
     expect(styleText).toContain('.dsha-audit-tbl td:last-child{white-space:normal;word-break:break-word;overflow-wrap:anywhere;}')
+    // BUG-438/433: the audit table keeps a readable width and scrolls; reader file tabs scroll too.
+    expect(styleText).toContain('.dsha-audit-tbl{min-width:920px;width:100%;table-layout:fixed;}')
+    expect(styleText).toContain('flex-wrap:nowrap;overflow-x:auto;')
     expect(styleText).toContain('[class*="heroOptions"]:has(.dsha-hero-wrap){flex:1 0 100%;margin-left:0;min-width:0;max-width:100%;overflow:visible;}')
     expect(styleText).toContain('[class*="heroWorkspaceRow"]:has(.dsha-hero-wrap){flex-wrap:wrap;row-gap:6px;}')
     expect(styleText).toContain('.dsha-util-txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px;}')
@@ -2162,7 +2165,7 @@ describe('Phase 3 native desktop UI slots', () => {
         },
         conflicts: [],
         auditTail: [],
-        deliverables: [],
+        deliverables: [{ dir: 'deliverables/q4-margin', title: 'Q4 毛利核验', files: ['README.md'], updatedAt: '2026-11-29T10:00:00Z', authorSeatId: 'advisor-beta' }],
         schedulesBySeat: {},
         activeDispatches: [],
         recentDispatches: [
@@ -2942,6 +2945,10 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(row.textContent).toContain('待你拍板')
     expect(row.querySelector('[data-testid="dsha-board-deliv-mtr-party-deliverables/2026-12-01-outdoor-party-procurement"] .dsha-file-hit')).not.toBeNull()
     expect(row.querySelector('[data-testid="dsha-board-pending-mtr-party"]')).not.toBeNull()
+    // BUG-435: the full decision text is present and mirrored into `title`, never silently truncated.
+    const pendingLabel = row.querySelector('.dsha-pending-label')!
+    expect(pendingLabel.getAttribute('title')).toBe('预算档位：A 档 8,000 / B 档 15,000')
+    expect(pendingLabel.textContent).toBe('预算档位：A 档 8,000 / B 档 15,000')
     await act(async () => { (row.querySelector('[data-testid="dsha-board-pending-all-mtr-party"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     expect(buyerCalls.at(-1)).toMatchObject({ action: 'answer-pending', matterId: 'mtr-party' })
     board.unmount()
@@ -3094,6 +3101,73 @@ describe('Phase 3 native desktop UI slots', () => {
     })
     expect(directCalls).toBe(1)
     expect(opened.at(-1)).toBe('sess-alpha-healed')
+    m.unmount()
+  })
+
+  it('BUG-429: inline memory editing has explicit save/cancel and guards a dirty row switch', async () => {
+    let user = '# Principal\n- 偏好 A\n- 偏好 B\n'
+    const saved: Array<{ readonly key: string; readonly content: string }> = []
+    const store = new CabinetClientStore(async (input, init) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      if (url.startsWith('api/cabinet.file') && method === 'GET') {
+        const key = new URL(`http://x/${url}`).searchParams.get('key') ?? ''
+        return Response.json({ ok: true, key, content: key === 'USER.md' ? user : '' })
+      }
+      if (url === 'api/cabinet.file' && method === 'POST') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { key: string; content: string }
+        saved.push(body)
+        if (body.key === 'USER.md') user = body.content
+        return Response.json({ ok: true })
+      }
+      return Response.json({
+        ok: true, dataDir: '/tmp/cabinet', deskDir: '/tmp/desk', primarySeatId: 'advisor-alpha',
+        manifest: { schemaVersion: 1, revision: 1, deskDir: '/tmp/desk', seats: [{ id: 'advisor-alpha', displayName: '私人主理人', roleSummary: '统筹', preset: 'cabinet-general', clearance: 'confidential', canDispatch: true, canConsult: [], authorizedDirs: [], skills: [], badge: '首', color: '#2563eb', primary: true, currentSessionId: 'sess-alpha' }] },
+        conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, activeDispatches: [], memoryProposals: [], inboxArrivals: [],
+      })
+    })
+    await store.refresh()
+    const reg = new Map<string, (props: never) => unknown>()
+    const ctx: ClientContext = {
+      root: {}, effect: (fn: () => () => void) => fn(),
+      slots: { inject: (_name: string, fn: () => unknown) => fn(), register: (decl: { name: string; [key: string]: unknown }, comp: (props: never) => unknown) => { reg.set(`${decl.name}:${String(decl.id ?? decl.key ?? 'single')}`, comp); return () => {} } },
+      uiWorkspace: { openSession: () => {} },
+    }
+    registerMemoryHubPanel(ctx, store)
+    const Hub = reg.get(`main:${CABINET_MEMORY_PANEL_ID}`)! as () => React.ReactElement
+    const m = mount(React.createElement(Hub))
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+    expect(m.el.querySelector('[data-testid="dsha-memhub-user-edit-1"]')).not.toBeNull()
+
+    await act(async () => { (m.el.querySelector('[data-testid="dsha-memhub-user-edit-1"]') as HTMLButtonElement).click() })
+    const textarea = m.el.querySelector('textarea') as HTMLTextAreaElement
+    expect(textarea).not.toBeNull()
+    expect(m.el.querySelector('[data-testid="dsha-memhub-user-inline-save"]')).not.toBeNull()
+    expect(m.el.querySelector('[data-testid="dsha-memhub-user-inline-cancel"]')).not.toBeNull()
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, '- 偏好 A（改）')
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect((m.el.querySelector('[data-testid="dsha-memhub-user-inline-save"]') as HTMLButtonElement).disabled).toBe(false)
+
+    // Switching to row 2 while dirty must ask before discarding; the draft stays visible meanwhile.
+    await act(async () => { (m.el.querySelector('[data-testid="dsha-memhub-user-edit-2"]') as HTMLButtonElement).click() })
+    const discard = m.el.querySelector('[data-testid="dsha-memhub-user-inline-discard"]') as HTMLButtonElement
+    expect(discard).not.toBeNull()
+    expect((m.el.querySelector('textarea') as HTMLTextAreaElement).value).toContain('偏好 A（改）')
+    await act(async () => { discard.click() })
+    expect((m.el.querySelector('textarea') as HTMLTextAreaElement).value).toContain('偏好 B')
+    expect(saved).toHaveLength(0)
+
+    // Explicit save still persists the row through the file API.
+    await act(async () => {
+      const ta = m.el.querySelector('textarea') as HTMLTextAreaElement
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(ta, '- 偏好 B（改）')
+      ta.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => { (m.el.querySelector('[data-testid="dsha-memhub-user-inline-save"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    expect(saved).toHaveLength(1)
+    expect(saved[0]?.content).toContain('偏好 B（改）')
     m.unmount()
   })
 })

@@ -28,7 +28,8 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const lang = useProductLang(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store)
     const [fileState, setFileState] = useState<FileLoadMap>({ files: {}, ready: {}, shas: {} }), { files, ready: fileReady, shas } = fileState, [tab, setTab] = useState<HubTab>('all'), [query, setQuery] = useState('')
     const [quickText, setQuickText] = useState(''), [quickTarget, setQuickTarget] = useState<'USER.md' | 'shared/MEMORY.md'>('USER.md'), [editingKey, setEditingKey] = useState<string | undefined>(), [draftText, setDraftText] = useState('')
-    const [inlineEdit, setInlineEdit] = useState<{ readonly key: string; readonly lineIndex: number; readonly value: string } | undefined>()
+    const [inlineEdit, setInlineEdit] = useState<{ readonly key: string; readonly lineIndex: number; readonly value: string; readonly original: string } | undefined>()
+    const [inlineDiscardTarget, setInlineDiscardTarget] = useState<{ readonly key: string; readonly lineIndex: number; readonly value: string } | undefined>()
     const [armedConflictId, setArmedConflictId] = useState<string | undefined>(), [riskConflict, setRiskConflict] = useState<MemoryConflict | undefined>(), [riskAck, setRiskAck] = useState(false), [busy, setBusy] = useState(false)
     const [expandedProv, setExpandedProv] = useState<readonly string[]>([]), [restating, setRestating] = useState<{ readonly id: string; readonly text: string } | undefined>(), [discardTarget, setDiscardTarget] = useState<string | undefined>()
     const armTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined), busyRef = useRef(false), loadSeqRef = useRef(0), aliveRef = useRef(true)
@@ -63,10 +64,14 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const startEdit = (key: string): void => !isReady(key) ? notReadyErr() : sourceDirty ? setDiscardTarget(key) : applySwitchEdit(key)
     const cancelSourceEdit = (): void => sourceDirty ? setDiscardTarget('__close__') : applySwitchEdit(undefined)
     const saveEdit = (): void => { if (editingKey !== undefined) saveWithUndo(editingKey, draftText, tr('已保存更新', 'Saved', lang), () => applySwitchEdit(undefined)) }
+    const inlineDirty = inlineEdit !== undefined && inlineEdit.value !== inlineEdit.original
+    // BUG-429: a dirty inline draft is never silently replaced by another row's editor.
+    const beginInlineEdit = (key: string, lineIndex: number, value: string): void => { if (inlineEdit !== undefined && (inlineEdit.key !== key || inlineEdit.lineIndex !== lineIndex) && inlineDirty) { setInlineDiscardTarget({ key, lineIndex, value }); return } setInlineDiscardTarget(undefined); setInlineEdit({ key, lineIndex, value, original: value }) }
+    const discardInlineEdit = (): void => { const target = inlineDiscardTarget; setInlineDiscardTarget(undefined); if (target !== undefined) setInlineEdit({ ...target, original: target.value }) }
     const saveInlineLine = (): void => {
       if (inlineEdit === undefined) return
       if (inlineEdit.value.replace(/\r?\n/gu, ' ').trim() === '') { showCabinetToast(tr('内容不能为空；如需删除请点「别记」或用「编辑原文」。', 'Cannot be empty; use Forget or Edit source to delete.', lang), { tone: 'warning' }); return }
-      saveWithUndo(inlineEdit.key, updateMemoryLine(files[inlineEdit.key] ?? '', inlineEdit.lineIndex, inlineEdit.value), tr('已更新该条记忆', 'Memory updated', lang), () => setInlineEdit(undefined))
+      saveWithUndo(inlineEdit.key, updateMemoryLine(files[inlineEdit.key] ?? '', inlineEdit.lineIndex, inlineEdit.value), tr('已更新该条记忆', 'Memory updated', lang), () => { setInlineEdit(undefined); setInlineDiscardTarget(undefined) })
     }
     const onAcceptConflict = (c: MemoryConflict): void => {
       if (c.untrusted) { setRiskConflict(c); setRiskAck(false); return }
@@ -104,15 +109,21 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                 const metaTags = [proposal?.scope !== undefined ? tr(`作用域 ${proposal.scope}`, `Scope ${proposal.scope}`, lang) : undefined, proposal?.confidence !== undefined ? tr(`置信 ${String(Math.round(proposal.confidence * 100))}%`, `Confidence ${String(Math.round(proposal.confidence * 100))}%`, lang) : undefined, proposal?.reviewTrigger !== undefined ? tr(`复审 ${proposal.reviewTrigger}`, `Review ${proposal.reviewTrigger}`, lang) : undefined].filter((t): t is string => t !== undefined)
                 return ce('li', { key: String(item.lineIndex), className: 'dsha-mem-item', style: { flexDirection: 'column', alignItems: 'stretch', gap: '4px' } },
                   ce('div', { className: 'dsha-cab-row', style: { gap: '8px', alignItems: 'flex-start' } },
-                    isInline ? ce('div', { style: { flex: 1, minWidth: 0 } }, NInlineEditor({ value: inlineEdit.value, label: title, onChange: v => setInlineEdit({ ...inlineEdit, value: v }), onSave: saveInlineLine, onCancel: () => setInlineEdit(undefined) })) : ce('span', { style: { flex: 1, minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' } }, ...renderInlineBold(item.text)),
-                    !isInline && cardReady ? ce('span', { className: 'dsha-mem-pencil' }, NButton({ variant: 'ghost', size: 'sm', 'aria-label': tr('行内编辑', 'Edit item', lang), title: tr('点击原地修改', 'Edit inline', lang), onClick: () => setInlineEdit({ key, lineIndex: item.lineIndex, value: item.text }), children: NIcon('Edit', 13) })) : null),
+                    isInline ? ce('div', { style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '4px' } },
+                      NInlineEditor({ value: inlineEdit.value, label: title, onChange: v => setInlineEdit({ ...inlineEdit, value: v }), onSave: saveInlineLine, onCancel: () => { setInlineEdit(undefined); setInlineDiscardTarget(undefined) } }),
+                      // BUG-429: explicit save/cancel + a discard guard when the draft is dirty.
+                      ce('div', { className: 'dsha-save-bar' },
+                        ce('span', undefined, inlineDiscardTarget !== undefined ? tr('有未保存修改，确认放弃吗？', 'Discard unsaved changes?', lang) : inlineDirty ? tr('有未保存的修改 · Enter 保存 / Esc 取消', 'Unsaved changes · Enter to save / Esc to cancel', lang) : tr('行内编辑模式', 'Inline editor', lang)),
+                        ce('div', { className: 'dsha-cab-row' }, inlineDiscardTarget !== undefined ? NButton({ variant: 'outline', size: 'sm', onClick: () => setInlineDiscardTarget(undefined), children: tr('继续编辑', 'Keep editing', lang) }) : NButton({ variant: 'outline', size: 'sm', disabled: busy, 'data-testid': `${testId}-inline-cancel`, onClick: () => { setInlineEdit(undefined); setInlineDiscardTarget(undefined) }, children: tr('取消', 'Cancel', lang) }), inlineDiscardTarget !== undefined ? NButton({ variant: 'primary', size: 'sm', 'data-testid': `${testId}-inline-discard`, onClick: discardInlineEdit, children: tr('放弃修改', 'Discard', lang) }) : NButton({ variant: 'primary', size: 'sm', disabled: busy || !inlineDirty, 'data-testid': `${testId}-inline-save`, onClick: saveInlineLine, children: tr('保存', 'Save', lang) }))))
+                      : ce('span', { style: { flex: 1, minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' } }, ...renderInlineBold(item.text)),
+                    !isInline && cardReady ? ce('span', { className: 'dsha-mem-pencil' }, NButton({ variant: 'ghost', size: 'sm', 'aria-label': tr('行内编辑', 'Edit item', lang), title: tr('点击原地修改', 'Edit inline', lang), onClick: () => beginInlineEdit(key, item.lineIndex, item.text), children: NIcon('Edit', 13) })) : null),
                   ce('div', { className: 'dsha-mem-prov', 'data-testid': `${testId}-prov-${String(item.lineIndex)}` },
                     NTag({ tone: badge.tone, children: badge.label }),
                     ...metaTags.map(t => NTag({ tone: 'quiet', children: t })),
                     ce('span', { className: 'dsha-view-muted' }, proposal !== undefined ? tr(`来源会话 ${readableSessionRef(state, proposal.sessionId)}`, `From ${readableSessionRef(state, proposal.sessionId)}`, lang) : tr('（手动编辑或内建模板）', '(manual edit or built-in)', lang)),
                     ce('span', { className: 'dsha-mem-act', style: { marginLeft: 'auto' } },
                       proposal?.status === 'pending' ? NButton({ variant: 'primary', size: 'sm', disabled: busy, 'data-testid': `${testId}-accept-${String(item.lineIndex)}`, onClick: () => run(store.resolveMemoryProposal(proposal.id, 'confirm'), tr('已确认记住', 'Confirmed', lang)), children: tr('对', 'Accept', lang) }) : null,
-                      NButton({ variant: 'ghost', size: 'sm', disabled: busy || isInline || !cardReady, 'data-testid': `${testId}-edit-${String(item.lineIndex)}`, onClick: () => setInlineEdit({ key, lineIndex: item.lineIndex, value: item.text }), children: tr('改', 'Edit', lang) }),
+                      NButton({ variant: 'ghost', size: 'sm', disabled: busy || isInline || !cardReady, 'data-testid': `${testId}-edit-${String(item.lineIndex)}`, onClick: () => beginInlineEdit(key, item.lineIndex, item.text), children: tr('改', 'Edit', lang) }),
                       proposal?.status === 'applied' ? NButton({ variant: 'ghost', size: 'sm', disabled: busy, 'data-testid': `${testId}-forget-${String(item.lineIndex)}`, onClick: () => run(store.resolveMemoryProposal(proposal.id, 'revert'), tr('已剔除这条记忆', 'Forgotten', lang)), children: tr('别记', 'Forget', lang) }) : null,
                       proposal !== undefined ? NButton({ variant: 'ghost', size: 'sm', 'aria-expanded': expanded, 'data-testid': `${testId}-why-${String(item.lineIndex)}`, onClick: () => setExpandedProv(prev => (expanded ? prev.filter(k => k !== provKey) : [...prev, provKey])), children: tr('为什么记这个', 'Why this?', lang) }) : null,
                       expanded && proposal !== undefined && ctx.uiWorkspace !== undefined ? NButton({ variant: 'ghost', size: 'sm', 'data-testid': `${testId}-jump-${String(item.lineIndex)}`, onClick: () => openSessionAndClose(ctx, proposal.sessionId), children: tr('跳回源会话', 'Open source chat', lang) }) : null)),

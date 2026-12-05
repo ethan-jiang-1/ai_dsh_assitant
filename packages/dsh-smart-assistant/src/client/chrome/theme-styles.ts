@@ -61,6 +61,11 @@ export const READER_CSS = `
   gap:4px;
   padding:8px 14px 0;
   border-bottom:.5px solid var(--dsw-alias-border-l2);
+  flex-wrap:nowrap;
+  overflow-x:auto;
+  overflow-y:hidden;
+  scrollbar-width:thin;
+  overscroll-behavior-x:contain;
 }
 
 .dsha-reader-tab {
@@ -73,6 +78,8 @@ export const READER_CSS = `
   color:var(--dsw-alias-label-secondary);
   cursor:pointer;
   font-family:inherit;
+  flex:0 0 auto;
+  white-space:nowrap;
 }
 
 .dsha-reader-tab.on {
@@ -215,6 +222,29 @@ export const READER_CSS = `
   white-space:normal;
   word-break:break-word;
   overflow-wrap:anywhere;
+}
+
+/* BUG-438: a long path column must not squeeze to 52px; keep a readable table and scroll it. */
+.dsha-audit-tbl {
+  min-width:920px;
+  width:100%;
+  table-layout:fixed;
+}
+
+.dsha-audit-tbl th:nth-child(1),.dsha-audit-tbl td:nth-child(1) {
+  width:126px;
+}
+
+.dsha-audit-tbl th:nth-child(2),.dsha-audit-tbl td:nth-child(2) {
+  width:124px;
+}
+
+.dsha-audit-tbl th:nth-child(3),.dsha-audit-tbl td:nth-child(3) {
+  width:118px;
+}
+
+.dsha-audit-tbl th:nth-child(4),.dsha-audit-tbl td:nth-child(4) {
+  width:112px;
 }
 
 .dsha-reader-mono {
@@ -1873,11 +1903,13 @@ button[class*="newSession"] {
   align-items:center;
   gap:6px;
   padding:4px 0;
-  height:100%;
+  flex:1 1 auto;
+  height:auto;
   max-height:100%;
   min-height:0;
   overflow-y:auto;
-  scrollbar-width:none;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
   box-sizing:border-box;
 }
 
@@ -2221,6 +2253,9 @@ button[class*="newSession"] {
   width:auto;
   padding:4px 0;
   border-top:none;
+  flex:none;
+  position:relative;
+  z-index:1;
 }
 
 .dsha-footer-btn {

@@ -4,7 +4,7 @@
  */
 import type { CabinetClientStore } from './api'
 import { findMatterById, findMatterBySession, useCabinetState } from './api'
-import { deliverableOrFallback, injectSlots, matterStatusInfo, matterView, openSpecialistTarget, renderDeliverableCard, renderMatterPendingBlock, tierBadge } from './chrome/cards'
+import { canOpenDispatchDeliverable, deliverableOrFallback, injectSlots, matterDeliverableDirs, matterStatusInfo, matterView, openSpecialistTarget, renderDeliverableCard, renderMatterPendingBlock, tierBadge } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { NButton, showCabinetToast } from './chrome/primitives'
@@ -98,7 +98,7 @@ function renderMatterCard(ctx: ClientContext, store: CabinetClientStore, phase: 
     const answers = pending.questions.map(q => { const custom = (uqCustom[`${pending.callId}:${q.id}`] ?? '').trim(); return { id: q.id, selected: [...pickSelected(q, pending.callId)], ...(custom !== '' ? { custom } : {}) } })
     runPending(remoteUq.answer(targetSid, pending.callId, { answers }).then(res => { if (res?.ok === false) throw new Error(res.error?.message ?? tr('提交失败', 'Submit failed', lang)); if (res?.value === false) ctx.uiWorkspace?.openSession(targetSid); else { setUqSubmitted(prev => [...prev, pending.callId]); showCabinetToast(tr('已发送你的决定，幕僚正在继续跟进。', 'Decision sent; assistant is continuing.', lang), { tone: 'success' }); return store.refresh(true) } }))
   }
-  const deliverableCards = matter !== undefined && targetSid !== undefined ? matter.deliverableDirs.slice(0, 3).map(dir => { const item = deliverableOrFallback(state, dir); return renderDeliverableCard(item, { testId: `${keyPrefix}-deliv-${dir}`, lang, disabled: readerSid === undefined, onOpen: () => { if (readerSid !== undefined) openDeliverableInReader(ctx, readerSid, { dir, title: item.title }) } }) }) : []
+  const visibleDelivDirs = matter !== undefined ? matterDeliverableDirs(state, matter) : [], deliverableCards = matter !== undefined && targetSid !== undefined ? visibleDelivDirs.slice(0, 3).map(dir => { const item = deliverableOrFallback(state, dir); return renderDeliverableCard(item, { testId: `${keyPrefix}-deliv-${dir}`, lang, disabled: readerSid === undefined, onOpen: () => { if (readerSid !== undefined) openDeliverableInReader(ctx, readerSid, { dir, title: item.title }) } }) }) : []
 
   const nativeUqBlock = firstNativeQ !== undefined ? ce('div', { className: 'dsha-uq-block', 'data-testid': `${keyPrefix}-uq-${firstNativeQ.callId}` },
     ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
@@ -122,7 +122,7 @@ function renderMatterCard(ctx: ClientContext, store: CabinetClientStore, phase: 
     ce('div', { className: 'dsha-matter-hd' },
       ce('span', { className: `dsha-matter-dot${status === 'active' ? ' running' : status === 'waiting_approval' || view?.awaiting === true || firstNativeQ !== undefined ? ' warn' : ''}` }, tr('事', 'M', lang)),
       ce('strong', { className: 'dsha-matter-title' }, title), ce('span', { className: `dsha-cab-tag ${st.cls}` }, st.txt),
-      view !== undefined && view.deliverableDirs.length > 0 ? ce('span', { className: 'dsha-cab-tag ok' }, tr(`📎 ${String(view.deliverableDirs.length)} 份成果`, `📎 ${String(view.deliverableDirs.length)} file(s)`, lang)) : null,
+      visibleDelivDirs.length > 0 ? ce('span', { className: 'dsha-cab-tag ok' }, tr(`📎 ${String(visibleDelivDirs.length)} 份成果`, `📎 ${String(visibleDelivDirs.length)} file(s)`, lang)) : null,
       initSeat ? ce('span', { className: 'dsha-cab-tag' }, `${initSeat.displayName} · ${tierBadge(initSeat.preset, lang)}`) : null),
     summary ? ce('div', { className: 'dsha-matter-sum' }, summary) : null,
     deliverableCards.length > 0 ? ce('div', { className: 'dsha-file-grid', 'data-testid': `${keyPrefix}-delivs-${matterId ?? 'pending'}` }, ...deliverableCards) : null,
@@ -184,7 +184,7 @@ export function createCabinetAskToolView(ctx: ClientContext, store: CabinetClien
     return ce('div', { className: 'dsha-ask-card', 'data-testid': `dsha-ask-card-${dispatchId ?? (toId || 'pending')}`, 'data-status': status },
       ce('div', { className: 'dsha-matter-hd' }, ce('span', { className: 'dsha-seat-dot', style: { background: seat?.color || 'var(--dsha-accent)' } }, seat?.badge || '专'), ce('strong', { className: 'dsha-matter-title' }, `${seat?.displayName ?? toId} · ${title}`), ce('span', { className: 'dsha-cab-tag' }, tierBadge(dispatch?.toPreset ?? seat?.preset, lang)), ce('span', { className: `dsha-cab-tag ${statusCls}` }, tr(statusZh, statusEn, lang))),
       preview ? ce('div', { className: 'dsha-matter-sum' }, preview) : null,
-      dispatch && (dispatch.toSessionId || (dispatch.deliverableDir && activeSid)) ? ce('div', { className: 'dsha-matter-act' }, dispatch.toSessionId ? ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => openSpecialistTarget(ctx, dispatch) }, dispatch.executionMode === 'subagent' ? tr('右栏查看过程', 'Inspect in right pane', lang) : tr('查看幕僚对话', 'Open advisor chat', lang)) : null, dispatch.deliverableDir && activeSid ? ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => openDeliverableInReader(ctx, activeSid, { dir: dispatch.deliverableDir!, title: dispatch.title, authorLabel: dispatch.toDisplayName }) }, tr('对照核验文档', 'Open in reader', lang)) : null) : null)
+      dispatch && (dispatch.toSessionId || (dispatch.deliverableDir && activeSid)) ? ce('div', { className: 'dsha-matter-act' }, dispatch.toSessionId ? ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => openSpecialistTarget(ctx, dispatch) }, dispatch.executionMode === 'subagent' ? tr('右栏查看过程', 'Inspect in right pane', lang) : tr('查看幕僚对话', 'Open advisor chat', lang)) : null, dispatch.deliverableDir && activeSid && canOpenDispatchDeliverable(state, dispatch) ? ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => openDeliverableInReader(ctx, activeSid, { dir: dispatch.deliverableDir!, title: dispatch.title, authorLabel: dispatch.toDisplayName }) }, tr('对照核验文档', 'Open in reader', lang)) : null) : null)
   }
 }
 

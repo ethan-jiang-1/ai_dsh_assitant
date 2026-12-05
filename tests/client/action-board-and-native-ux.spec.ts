@@ -11,13 +11,13 @@ import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createActionBoard, createFooterUtilities, registerActionBoard, type ActionBoardProps } from '../../packages/dsh-smart-assistant/src/client/action-board'
+import { classifyMatterForBoard, createActionBoard, createFooterUtilities, registerActionBoard, type ActionBoardProps } from '../../packages/dsh-smart-assistant/src/client/action-board'
 import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/api'
 import { createHomeRedirectPanel, createSafeBrandMark, createSafeBrandName, registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/brand-and-home'
 import { CABINET_PANEL_ID, createCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
 import type { ClientContext } from '../../packages/dsh-smart-assistant/src/client/chrome/contracts'
 import { resetPrimitivesCache, registerToastOverlay, showCabinetToast, clearCabinetToast } from '../../packages/dsh-smart-assistant/src/client/chrome/primitives'
-import { matterView, safeOpenSession } from '../../packages/dsh-smart-assistant/src/client/chrome/cards'
+import { canOpenDispatchDeliverable, fmtLocalDateTime, lobbyAwaitingTotals, matterDeliverableDirs, matterView, safeOpenSession } from '../../packages/dsh-smart-assistant/src/client/chrome/cards'
 import { bindClientRequire, provideOptionalService } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
 import { createCabinetAskToolView, createMatterTurnTail, createOpenMatterToolView } from '../../packages/dsh-smart-assistant/src/client/matter-cards'
 import { CABINET_MEMORY_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
@@ -366,6 +366,10 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     const mRailMany = mount(React.createElement(Board, { wide: false, expandSidebar: () => { expanded += 1 } }))
     const overflowBtn = mRailMany.el.querySelector('[data-testid="dsha-rail-overflow"]') as HTMLButtonElement
     expect(overflowBtn?.textContent).toBe('+2')
+    // BUG-431: the expand affordance sits above the fold (right after the home anchor), not after the last item.
+    const rail = mRailMany.el.querySelector('[data-testid="dsha-action-board-rail"]') as HTMLDivElement
+    expect(rail.children[0]?.getAttribute('data-testid')).toBe('dsha-home-anchor')
+    expect(rail.children[1]?.getAttribute('data-testid')).toBe('dsha-rail-overflow')
     await act(async () => { overflowBtn.click() })
     expect(expanded).toBe(1)
     mRailMany.unmount()
@@ -764,6 +768,9 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     expect(css).toContain('background:#b45309;color:#fff;')
     expect(css).toContain('html[data-dsha-surface="matter"] [data-composer-seat]')
     expect(css).toContain('.dsha-alert-short{display:inline;}')
+    // BUG-431: the rail owns the remaining column height and scrolls instead of slipping under the footer.
+    expect(css).toContain('flex:1 1 auto;height:auto;max-height:100%;min-height:0;overflow-y:auto;')
+    expect(css).toContain('overscroll-behavior:contain')
 
     const unbindEn = bindLocaleSource({ register: () => () => {}, getSnapshot: () => ({ active: 'en-US' }) })
     try {
@@ -771,7 +778,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
         ...makeStatePayload({
           matters: [
             { matterId: 'm1', title: 'M1', originSessionId: 'sess-chief', sessionId: 'sess-m1', status: 'active', createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T02:00:00Z', linkedDispatchIds: [], deliverableDirs: [] },
-            { matterId: 'm2', title: 'M2', originSessionId: 'sess-chief', sessionId: 'sess-m2', status: 'pending_confirm', createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T02:00:00Z', linkedDispatchIds: [], deliverableDirs: [] },
+            { matterId: 'm2', title: 'M2', originSessionId: 'sess-chief', sessionId: 'sess-m2', status: 'pending_confirm', createdAt: '2026-12-03T01:00:00Z', updatedAt: '2026-12-03T02:00:00Z', linkedDispatchIds: [], deliverableDirs: [], pendingItems: [{ id: 'pi-1', label: '预算档位', source: 'deliverable' }] },
           ],
           recentDispatches: [],
         }),
@@ -1363,6 +1370,128 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
       mp.unmount()
     } finally {
       unbindEn()
+    }
+  })
+})
+
+describe('BUG-427 empty pending_confirm stays out of the awaiting queue', () => {
+  it('keeps the orange「等你拍板」only when a decision actually exists', () => {
+    const emptyReview = matterView({
+      status: 'pending_confirm',
+      pendingQuestion: false,
+      pendingItems: [],
+      deliverableDirs: ['deliverables/2026-12-01-plan'],
+      deliverableState: 'review',
+    }, 'zh')
+    expect(emptyReview.awaiting).toBe(false)
+    expect(emptyReview.cls).not.toBe('warn')
+    expect(emptyReview.label).toBe('待你复核')
+
+    const realDecision = matterView({
+      status: 'pending_confirm',
+      pendingQuestion: false,
+      pendingItems: [{ id: 'pi-1', label: '预算档位：A / B', source: 'deliverable' }],
+      deliverableDirs: ['deliverables/2026-12-01-plan'],
+      deliverableState: 'review',
+    }, 'zh')
+    expect(realDecision.awaiting).toBe(true)
+    expect(realDecision.cls).toBe('warn')
+    expect(realDecision.label).toBe('待你拍板')
+
+    const nativeQuestion = matterView({
+      status: 'pending_confirm',
+      pendingQuestion: true,
+      pendingItems: [],
+      deliverableDirs: ['deliverables/2026-12-01-plan'],
+      deliverableState: 'review',
+    }, 'zh')
+    expect(nativeQuestion.awaiting).toBe(true)
+    expect(nativeQuestion.cls).toBe('warn')
+
+    // BUG-427: the board bucket and lobby totals follow the same actionable-only rule.
+    const baseMatter = { matterId: 'm-empty', title: '空确认', originSessionId: 's', sessionId: 's1', status: 'pending_confirm', deliverableState: 'review', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z', linkedDispatchIds: [], deliverableDirs: [] }
+    const emptyMatter = baseMatter as never
+    const realMatter = { ...baseMatter, matterId: 'm-real', title: '真待决', pendingItems: [{ id: 'pi-1', label: '预算档位：A / B', source: 'deliverable' }] } as never
+    const state = { activeDispatches: [], deliverables: [] } as never
+    expect(classifyMatterForBoard(emptyMatter, state, undefined, undefined, false, 'zh').bucket).toBe('done')
+    expect(classifyMatterForBoard(realMatter, state, undefined, undefined, false, 'zh').bucket).toBe('waiting')
+    expect(lobbyAwaitingTotals([emptyMatter, realMatter])).toEqual({ matters: 1, items: 1 })
+  })
+})
+
+
+describe('BUG-428/436/439 deliverable rendering gates', () => {
+  it('only renders known, owned bundles and never opens a sibling package under a dispatch title', () => {
+    const state = {
+      deliverables: [
+        { dir: 'deliverables/2026-12-03-rd-cost-roi', title: 'ROI', files: ['README.md'], updatedAt: '2026-12-03', authorSeatId: 'finance' },
+        { dir: 'deliverables/2026-11-29-rd-transformation-tooling', title: '研发改造', files: ['README.md'], updatedAt: '2026-11-29', authorSeatId: 'research' },
+      ],
+    } as never
+    expect(matterDeliverableDirs(state, { deliverableDirs: ['deliverables/2026-12-03-rd-cost-roi', 'deliverables/**', 'deliverables/2026-12-04-ghost'] })).toEqual(['deliverables/2026-12-03-rd-cost-roi'])
+    expect(canOpenDispatchDeliverable(state, { deliverableDir: 'deliverables/2026-12-03-rd-cost-roi', toSeatId: 'finance' })).toBe(true)
+    // BUG-428: the finance dispatch must not open the research bundle it was wrongly stamped with.
+    expect(canOpenDispatchDeliverable(state, { deliverableDir: 'deliverables/2026-11-29-rd-transformation-tooling', toSeatId: 'finance' })).toBe(false)
+    expect(canOpenDispatchDeliverable(state, { deliverableDir: 'deliverables/2026-12-04-ghost', toSeatId: 'finance' })).toBe(false)
+    expect(canOpenDispatchDeliverable(state, { toSeatId: 'finance' })).toBe(false)
+  })
+})
+
+
+describe('BUG-430/432 local time formatting and citation scroll target', () => {
+  it('BUG-430: formats UTC ISO instants as local wall-clock time', () => {
+    const iso = '2026-11-30T16:35:50.021Z'
+    const d = new Date(iso), pad = (n: number): string => String(n).padStart(2, '0')
+    expect(fmtLocalDateTime(iso)).toBe(`${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`)
+    expect(fmtLocalDateTime('not-an-iso')).toBe('not-an-iso')
+  })
+
+  it('BUG-430: the routines card renders local time rather than the raw UTC slice', async () => {
+    const store = new CabinetClientStore(async () => Response.json(makeStatePayload({
+      routines: [{ id: 'inbox-finance-check', title: '桌台表格离线核验', trigger: 'desk-inbox', triggerLabel: '收件箱新文件', seatId: 'chief', prompt: 'p', enabled: true, lastRunAt: '2026-11-30T16:35:50.021Z', lastStatus: 'ok' }],
+    })))
+    await store.refresh()
+    const ctx: ClientContext = { root: {}, effect: fn => fn(), layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} } }
+    const Routines = createRoutinesPanel(ctx, store)
+    const m = mount(React.createElement(Routines))
+    await act(async () => { await Promise.resolve() })
+    const card = m.el.querySelector('[data-testid="dsha-routine-card-inbox-finance-check"]')!
+    expect(card.textContent).toContain(fmtLocalDateTime('2026-11-30T16:35:50.021Z'))
+    expect(card.textContent).not.toContain('2026-11-30 16:35')
+    m.unmount()
+  })
+
+  it('BUG-432: citation scrolling targets the highlighted line, not the source label', async () => {
+    const proto = Element.prototype as unknown as { scrollIntoView?: (options?: unknown) => void }
+    const original = proto.scrollIntoView
+    const calls: Element[] = []
+    proto.scrollIntoView = function (this: Element) { calls.push(this) }
+    const el = document.createElement('div')
+    document.body.appendChild(el)
+    const root = createRoot(el)
+    try {
+      await act(async () => {
+        root.render(React.createElement(SourceLinkedReader, {
+          wide: false,
+          reader: {
+            title: 'Long citation', facts: [], assumptions: [], recommendations: [], verificationRows: [],
+            scriptLines: [], sourceTitle: '原文', dir: 'deliverables/long',
+            sourceLines: [{ text: 'L1', lineNo: 1 }, { text: 'HIT', lineNo: 120, highlight: true }],
+            onSelectFact: () => {},
+          } as never,
+        }))
+      })
+      await act(async () => { (el.querySelector('[data-testid="dsha-reader-tab-evidence"]') as HTMLButtonElement).click() })
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 40)) })
+      const highlight = el.querySelector('.dsha-reader-hl')
+      expect(highlight).not.toBeNull()
+      expect(calls.length).toBeGreaterThan(0)
+      expect(calls.at(-1)).toBe(highlight)
+    } finally {
+      if (original === undefined) delete proto.scrollIntoView
+      else proto.scrollIntoView = original
+      act(() => { root.unmount() })
+      el.remove()
     }
   })
 })

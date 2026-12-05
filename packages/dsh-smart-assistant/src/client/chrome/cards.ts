@@ -30,10 +30,14 @@ export interface MatterView {
 }
 
 export function matterView(matter: Pick<MatterRecord, 'status' | 'pendingQuestion' | 'pendingItems' | 'deliverableDirs' | 'deliverableState' | 'lastReplyAt' | 'lastSeenAt'>, lang: 'zh' | 'en'): MatterView {
-  const pendingItems = matter.pendingItems ?? [], base = matterStatusInfo(matter.status, lang), awaiting = matter.status === 'waiting_approval' || matter.status === 'pending_confirm' || matter.pendingQuestion === true || pendingItems.length > 0
+  const pendingItems = matter.pendingItems ?? [], base = matterStatusInfo(matter.status, lang)
+  // BUG-427: `pending_confirm` alone only says the deliverable self-declares draft/review; an
+  // orange「等你拍板」is honest only when there really is something to decide.
+  const awaiting = matter.status === 'waiting_approval' || matter.pendingQuestion === true || pendingItems.length > 0
+  const reviewOnly = matter.status === 'pending_confirm' && !awaiting
   const delivery: MatterView['delivery'] = matter.deliverableDirs.length === 0 ? 'none' : (matter.status === 'delivered' && matter.deliverableState !== 'draft' && matter.deliverableState !== 'review' ? 'final' : 'draft')
-  const label = pendingItems.length > 0 && (matter.status === 'delivered' || matter.status === 'turned' || matter.status === 'active') ? tr(`待你拍板 ${String(pendingItems.length)} 项`, `${String(pendingItems.length)} awaiting you`, lang) : matter.pendingQuestion === true && base.cls !== 'warn' ? tr('待你回答', 'Awaiting answer', lang) : base.txt
-  const cls = (pendingItems.length > 0 || matter.pendingQuestion === true) && base.cls !== 'warn' ? 'warn' : base.cls
+  const label = reviewOnly ? tr('待你复核', 'Ready for review', lang) : pendingItems.length > 0 && (matter.status === 'delivered' || matter.status === 'turned' || matter.status === 'active') ? tr(`待你拍板 ${String(pendingItems.length)} 项`, `${String(pendingItems.length)} awaiting you`, lang) : matter.pendingQuestion === true && base.cls !== 'warn' ? tr('待你回答', 'Awaiting answer', lang) : base.txt
+  const cls = reviewOnly ? '' : (pendingItems.length > 0 || matter.pendingQuestion === true) && base.cls !== 'warn' ? 'warn' : base.cls
   return { status: matter.status, label, cls, awaiting, pendingItems, pendingCount: pendingItems.length, deliverableDirs: matter.deliverableDirs, delivery, unread: isMatterUnread(matter as MatterRecord) }
 }
 
@@ -106,12 +110,15 @@ export function renderMatterPendingBlock(opts: { readonly store: CabinetClientSt
     ce('ul', { className: 'dsha-view-list', style: { margin: 0 } }, ...items.map(item => {
       const k = `${matter.matterId}:${item.id}`, val = answers[k] ?? ''
       return ce('li', { key: item.id, className: 'dsha-pending-row' },
-        ce('span', { className: 'dsha-pending-label' }, item.label),
+        // BUG-435: the full decision text stays readable (wrap + tooltip), never a silent 90-char cut.
+        ce('span', { className: 'dsha-pending-label', title: item.label }, item.label),
         ce('input', { className: 'dsha-pending-input', 'aria-label': tr(`回复：${item.label}`, `Answer: ${item.label}`, lang), 'data-testid': `${testIdPrefix}-pending-input-${item.id}`, value: val, placeholder: tr('直接写下你的决定，留空按默认方案', 'Your call — leave blank to accept the recommendation', lang), onChange: (e: { target: { value: string } }) => setAnswers(prev => ({ ...prev, [k]: e.target.value })) }),
         NButton({ variant: 'outline', size: 'sm', disabled: busy, 'data-testid': `${testIdPrefix}-pending-send-${item.id}`, onClick: () => run(store.answerMatterPendingItems({ matterId: matter.matterId, itemId: item.id, ...(val ? { answer: val } : {}) })), children: tr('回复', 'Send', lang) }))
     })))
 }
 
+/** BUG-430: turn a UTC ISO instant into the principal's local `YYYY-MM-DD HH:mm` wall clock. */
+export const fmtLocalDateTime = (iso: string): string => { const d = new Date(iso), pad = (n: number): string => String(n).padStart(2, '0'); return Number.isNaN(d.getTime()) ? iso.slice(0, 16).replace('T', ' ') : `${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` }
 export const flattenSchedules = (state: CabinetStateSnapshot) =>
   Object.entries(state.schedulesBySeat).flatMap(([seatId, list]) => { const seatName = state.manifest.seats.find(s => s.id === seatId)?.displayName ?? seatId; return list.map(item => ({ ...item, seatName })) })
 export interface FileLoadMap { readonly files: Readonly<Record<string, string>>; readonly ready: Readonly<Record<string, boolean>>; readonly shas?: Readonly<Record<string, string>> }
@@ -136,6 +143,17 @@ export function openSpecialistTarget(ctx: ClientContext, dispatch: Pick<Dispatch
   }
   if (dispatch.toSessionId) safeOpenSession(ctx, dispatch.toSessionId)
 }
+/**
+ * BUG-428: never open a sibling bundle under a dispatch's title. The reader button is honest only
+ * when the recorded dir exists in the deliverable index and (when known) was authored by the
+ * dispatch's own seat.
+ */
+export const canOpenDispatchDeliverable = (state: CabinetStateSnapshot, dispatch: Pick<DispatchRecord, 'deliverableDir' | 'toSeatId'>): boolean => {
+  const dir = dispatch.deliverableDir, item = dir === undefined ? undefined : state.deliverables.find(entry => entry.dir === dir)
+  return item !== undefined && (item.authorSeatId === undefined || item.authorSeatId === dispatch.toSeatId)
+}
+/** BUG-436/439: cards and counts only ever show dirs that exist in the deliverable index. */
+export const matterDeliverableDirs = (state: Pick<CabinetStateSnapshot, 'deliverables'>, matter: Pick<MatterRecord, 'deliverableDirs'>): readonly string[] => matter.deliverableDirs.filter(dir => state.deliverables.some(item => item.dir === dir))
 const EN_WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 export function fmtRoutineTrigger(r: RoutineSpec, lang: 'zh' | 'en'): string {
   if (lang === 'zh') return r.triggerLabel

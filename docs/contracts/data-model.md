@@ -10,14 +10,14 @@
   - `shared/conflicts.json`：记忆矛盾冻结队列（待人二选一）；
   - `shared/memory-proposals.json`：V3 来源分轨记忆提案与 1-click 确认/撤回记录。每条记录携带 `origin`（`user-explicit` 仅用于主人逐字原话；主理人引申与后台归纳分别为 `model-synthesis` / `reflection`）与 `sourceQuote` / `synthesis` / `scope` / `confidence` / `reviewTrigger` 溯源字段；该文件是来源的**长期**载体，面板的「为什么记这个」不受回执 TTL 影响；
   - `shared/confidential/`：仅高密级席位可读的机密资料区；
-  - `dispatches.json`：V3 异步跨席委派持久化队列（进程重启时自动将未完在途单标为 `interrupted`；`deliverableDir` 由 `present` / `verify_deliverable` 工具事件与 `deliverables/presented` 落定，不再从回复散文正则抠，`steps[]` 记录执行期真实里程碑）；
-  - `shared/matters.json`：独立专事台账。`status` 六档 `active → waiting_approval → pending_confirm → turned → delivered → archived`：**`delivered` 只在交付文件存在且文件自述已定稿时成立**（文件显式 `draft`/`for review` 一律落 `pending_confirm`，`deliverableState` 记录该判定）；`pendingItems[]` 保存结构化待拍板/待回填项（`id` + `label` + `source`），回合结束不清零，仅由主人答复或契约转正消解；`deliverableDirs[]` 由工具事件补齐；
+  - `dispatches.json`：V3 异步跨席委派持久化队列（进程重启时自动将未完在途单标为 `interrupted`；`deliverableDir` 只在该派单自身的 `childSessionId` / `toSessionId` 上由 `present` / `verify_deliverable` 工具事件与 `deliverables/presented` 落定，不从回复散文正则抠，`steps[]` 记录执行期真实里程碑）；
+  - `shared/matters.json`：独立专事台账。`status` 六档 `active → waiting_approval → pending_confirm → turned → delivered → archived`：**`delivered` 只在交付文件存在且文件自述已定稿时成立**（文件显式 `draft`/`for review` 一律落 `pending_confirm`，`deliverableState` 记录该判定，此时仅在存在待决项或原生提问时才进入「等你拍板」提醒）；`pendingItems[]` 保存结构化待拍板/待回填项（`id` 按标签稳定哈希、`label` 保留完整决策文本、`source` 记录来源），每次抽取按标签并集合并并保证 `id` 唯一，回合结束不清零，仅由主人答复或契约转正消解；`状态：`、引用块、口径纪律与流程说明等元信息行不进入列表；`deliverableDirs[]` 只收 desk 内真实存在且归属本事项的交付目录（通配符与已被别的事项声明的目录剔除）；
   - `shared/routines.json`：常规流程声明。除触发方式与上次结果外，记录 `sourceSessionId` / `sourceQuote`（这条例程出自哪次对话哪句话）与 `lastTrigger`（`{kind, reason, at, files?}`，结构化触发原因）；`desk-inbox` 类例程在 `inbox/` 为空时不唤醒专席，只落「手动试跑（收件箱当前为空）」；
   - `skills/`：用户本地自定义扩展技能目录（按需建立，包升级永不覆盖）；
   - `advisors/<seatId>/{SOUL.md, MEMORY.md, pending-drafts.md, topics/}`：各席自包含目录（含外源不可信会话巩固降级产生的隔离草稿 `pending-drafts.md`）；
   - `audit/ifc-approvals.jsonl`：跨密级审批审计流水（含 `allowed-clean-query`、`asked`、`allowed-once`、`denied`、`frozen`）。
 - **干净工作台 `<deskDir>`**（默认 `<cabinetHome>/desk/`，无工程 `AGENTS.md`，可通过配置或面板随时更换）：
-  - `.cabinet-desk`（工作台指令边界标记，阻断向上爬搜仓库 `AGENTS.md`）、`README.md`、`deliverables/<YYYY-MM-DD>-<slug>/`、`inbox/`（由 `DeskInboxWatcher` 实时监听 500ms 防抖，搬家自动迁移句柄）。
+  - `.cabinet-desk`（工作台指令边界标记，阻断向上爬搜仓库 `AGENTS.md`）、`README.md`、`deliverables/<YYYY-MM-DD>-<slug>/`、`inbox/`（由 `DeskInboxWatcher` 实时监听 500ms 防抖，搬家迁移文件并重绑句柄）。
   - 交付包内可自带 `verification.json`（席位自写的核验记录）与核验脚本：前者只是**自报材料**，宿主用 `crossCheckDeclaredNumbers` 逐条回溯正文后才给 `host-recomputed`，否则降级 `seat-declared`；后者只校验存在性，宿主从不执行席位提供的脚本。
 
 ## 二、声明式席位、主入口与安全克隆（Q2 / V3）

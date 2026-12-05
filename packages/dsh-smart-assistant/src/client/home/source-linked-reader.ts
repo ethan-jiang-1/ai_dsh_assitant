@@ -18,7 +18,7 @@ export function SourceLinkedReader(props: { readonly reader: V4SourceLinkedReade
   useEffect(() => {
     if (reader.sourceLines.length === 0) return undefined
     let off = false
-    const run = (): void => { if (!off) bodyRef.current?.querySelector<HTMLElement>('.dsha-reader-hl, [data-testid="dsha-reader-src-label"]')?.scrollIntoView?.({ block: 'center' }) }
+    const run = (): void => { if (off) return; const body = bodyRef.current; if (body !== null) (body.querySelector<HTMLElement>('.dsha-reader-hl') ?? body.querySelector<HTMLElement>('[data-testid="dsha-reader-src-label"]'))?.scrollIntoView?.({ block: 'center' }) }
     const id = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(run) : (setTimeout(run, 0) as unknown as number)
     return () => { off = true; if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id) }
   }, [reader.dir, reader.sourceTitle, reader.sourceLines, pane])

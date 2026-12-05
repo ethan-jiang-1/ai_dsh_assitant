@@ -60,14 +60,29 @@ describe('BUG-159 reconcile keeps what the principal already said', () => {
     const dataDir = join(root, 'cabinet')
     const deskDir = join(dataDir, 'desk')
     const dir = 'deliverables/2026-12-02-live'
-    mkdirSync(join(deskDir, dir), { recursive: true })
-    writeFileSync(join(deskDir, dir, 'README.md'), README)
+    const staleDir = 'deliverables/2026-12-02-live-stale'
+    const partialDir = 'deliverables/2026-12-02-live-partial'
+    for (const target of [dir, staleDir, partialDir]) {
+      mkdirSync(join(deskDir, target), { recursive: true })
+      writeFileSync(join(deskDir, target, 'README.md'), README)
+    }
     saveMatters(dataDir, [
       matter({ matterId: 'mtr-fresh', sessionId: 'session-fresh', status: 'active', pendingQuestion: true }),
       // Answered after the file was written: only real pendingAnsweredAt blocks re-extraction (BUG-280).
       matter({ matterId: 'mtr-answered', sessionId: 'session-answered', status: 'pending_confirm', deliverableDirs: [dir], deliverableState: 'review', pendingItems: [], pendingAnsweredAt: new Date(Date.now() + 5_000).toISOString() }),
       // Updated by background callback WITHOUT pendingAnsweredAt: still re-extracts pending items (BUG-280).
-      matter({ matterId: 'mtr-stale', sessionId: 'session-stale', status: 'pending_confirm', deliverableDirs: [dir], deliverableState: 'review', pendingItems: [], updatedAt: new Date(Date.now() + 10_000).toISOString() }),
+      matter({ matterId: 'mtr-stale', sessionId: 'session-stale', status: 'pending_confirm', deliverableDirs: [staleDir], deliverableState: 'review', pendingItems: [], updatedAt: new Date(Date.now() + 10_000).toISOString() }),
+      // BUG-425: a partial answer removes one row; the other answers must survive the pre-answer-delivery
+      // suppression window instead of being wiped by an empty re-extraction.
+      matter({
+        matterId: 'mtr-partial', sessionId: 'session-partial', status: 'pending_confirm', deliverableDirs: [partialDir], deliverableState: 'review',
+        pendingItems: [
+          { id: 'pi-a', label: '预算档位：A / B', source: 'deliverable' },
+          { id: 'pi-b', label: '参加人数上限', source: 'deliverable' },
+          { id: 'pi-c', label: '具体出发日期', source: 'deliverable' },
+        ],
+        pendingAnsweredAt: new Date(Date.now() + 5_000).toISOString(),
+      }),
     ])
 
     const host = await makeHost(dataDir, deskDir)
@@ -81,7 +96,41 @@ describe('BUG-159 reconcile keeps what the principal already said', () => {
     expect(fresh.pendingQuestion).toBe(true)
     expect(host.getMatterById('mtr-answered')?.pendingItems ?? []).toEqual([])
     expect((host.getMatterById('mtr-stale')?.pendingItems ?? []).length).toBeGreaterThan(0)
+    const partial = host.getMatterById('mtr-partial')!
+    expect(partial.pendingItems?.map(item => item.label)).toEqual(['预算档位：A / B', '参加人数上限', '具体出发日期'])
+    expect(partial.status).toBe('pending_confirm')
     expect(loadMatters(dataDir).kind).toBe('ok')
+  })
+
+  it('BUG-436/439: reconcile drops globs, empty dirs, and bundles owned by another matter', async () => {
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    const sales = 'deliverables/2026-12-01-sales-team-party'
+    const barbie = 'deliverables/2026-12-03-barbie-party'
+    const team = 'deliverables/2026-12-05-team-halfday-social'
+    const empty = 'deliverables/2026-12-04-empty'
+    for (const dir of [sales, barbie, team]) {
+      mkdirSync(join(deskDir, dir), { recursive: true })
+      writeFileSync(join(deskDir, dir, 'README.md'), '# 交付\n\n状态：confirmed\n')
+    }
+    mkdirSync(join(deskDir, empty), { recursive: true })
+    saveMatters(dataDir, [
+      matter({ matterId: 'mtr-sales', sessionId: 's-sales', status: 'delivered', createdAt: '2026-12-01T08:00:00.000Z', deliverableDirs: [sales] }),
+      matter({ matterId: 'mtr-barbie', sessionId: 's-barbie', status: 'delivered', createdAt: '2026-12-03T08:00:00.000Z', deliverableDirs: [sales, barbie] }),
+      matter({ matterId: 'mtr-team', sessionId: 's-team', status: 'delivered', createdAt: '2026-12-05T08:00:00.000Z', deliverableDirs: ['deliverables/*', sales, barbie, team, empty] }),
+    ])
+    const host = await makeHost(dataDir, deskDir)
+    const ctx2 = await makeTestCtx(deskDir)
+    ctx2.provide('cabinetHost', host)
+    const roster = new CabinetRosterService(ctx2)
+    roster.reconcileActiveMatters()
+
+    expect(host.getMatterById('mtr-sales')?.deliverableDirs).toEqual([sales])
+    expect(host.getMatterById('mtr-barbie')?.deliverableDirs).toEqual([barbie])
+    expect(host.getMatterById('mtr-team')?.deliverableDirs).toEqual([team])
+    expect(host.getMatterById('mtr-team')?.deliverableDirs.some(dir => dir.includes('*'))).toBe(false)
+    expect(host.getMatterById('mtr-team')?.deliverableDirs).not.toContain(empty)
   })
 })
 

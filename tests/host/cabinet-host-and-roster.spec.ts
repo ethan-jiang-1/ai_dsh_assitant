@@ -1094,4 +1094,92 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     emitWithSeq(env.ctx, primaryAgent.session, 'turn/end', { reason: { kind: 'completed' } })
     expect(env.roster.getRoutines().find(r => r.id === 'rt-b')?.lastStatus).toBe('ok')
   }, 30_000)
+
+  it('BUG-428: sibling dispatches stamp only the bundle their own child session observed', async () => {
+    const seedDispatch = (dispatchId: string, seat: { readonly id: string; readonly displayName: string }, childSessionId: string): DispatchRecord => ({
+      dispatchId,
+      fromSeatId: 'primary',
+      fromSessionId: 'sess-primary',
+      toSeatId: seat.id,
+      toDisplayName: seat.displayName,
+      title: dispatchId,
+      status: 'running',
+      queuedAt: '2026-12-03T01:00:00.000Z',
+      childSessionId,
+      toSessionId: childSessionId,
+    })
+    const env = await createControlledRosterEnv({ seedDispatches: [
+      seedDispatch('dsp-a', { id: 'seat-a', displayName: '财务' }, 'sess-dsp-a'),
+      seedDispatch('dsp-b', { id: 'seat-b', displayName: '调研' }, 'sess-dsp-b'),
+    ] })
+    const childA = await env.harness.createAgent({ sessionId: 'sess-dsp-a' })
+    const childB = await env.harness.createAgent({ sessionId: 'sess-dsp-b' })
+
+    const dirA = 'deliverables/2026-12-03-rd-cost-roi'
+    const dirB = 'deliverables/2026-11-29-rd-transformation-tooling'
+    for (const dir of [dirA, dirB]) {
+      mkdirSync(join(env.deskDir, dir), { recursive: true })
+      writeFileSync(join(env.deskDir, dir, 'README.md'), '# 交付\n\n状态：confirmed\n')
+    }
+    const emitPresent = (session: Agent['session'], callId: string, dir: string): void => {
+      emitWithSeq(env.ctx, session, 'tool/call', {
+        name: 'present',
+        callId,
+        arguments: JSON.stringify({ files: [{ path: join(env.deskDir, dir, 'README.md') }] }),
+      })
+    }
+    emitPresent(childA.session, 'present-a', dirA)
+    emitPresent(childB.session, 'present-b', dirB)
+
+    const recordA = env.roster.getDispatches().find(record => record.dispatchId === 'dsp-a')!
+    const recordB = env.roster.getDispatches().find(record => record.dispatchId === 'dsp-b')!
+    expect(recordA.deliverableDir).toBe(dirA)
+    expect(recordB.deliverableDir).toBe(dirB)
+  }, 30_000)
+
+  it('BUG-425/426: answering one pending item keeps the siblings across turn/end and reconcile', async () => {
+    const env = await createControlledRosterEnv({ coalesceWindowMs: 20, maxConsecutiveWakes: 5 })
+    const primarySeat = env.host.getManifest().seats.find(s => s.primary)!
+    const opened = await env.roster.openMatter({
+      title: 'Partial Pending Answer',
+      brief: 'Three decisions, answer one',
+      originSessionId: primarySeat.currentSessionId!,
+    })
+    const rel = 'deliverables/2026-bug425-partial'
+    mkdirSync(join(env.deskDir, rel), { recursive: true })
+    writeFileSync(join(env.deskDir, rel, 'README.md'), [
+      '# 方案',
+      '',
+      '状态：for review（待主人拍板）',
+      '',
+      '## 需要你拍板',
+      '',
+      '- 预算档位：A 档 / B 档',
+      '- 参加人数上限',
+      '- 具体出发日期',
+    ].join('\n'), 'utf8')
+    env.host.commitMatter({ ...env.host.getMatterById(opened.matter.matterId)!, deliverableDirs: [rel] })
+    env.roster.reconcileActiveMatters()
+    const before = env.host.getMatterById(opened.matter.matterId)!
+    expect(before.pendingItems?.map(item => item.label)).toEqual(['预算档位：A 档 / B 档', '参加人数上限', '具体出发日期'])
+    expect(new Set(before.pendingItems?.map(item => item.id)).size).toBe(3)
+
+    const first = before.pendingItems![0]!
+    await env.roster.answerMatterPendingItems({ matterId: opened.matter.matterId, itemId: first.id, answer: '选 B 档' })
+    const afterAnswer = env.host.getMatterById(opened.matter.matterId)!
+    expect(afterAnswer.pendingItems?.map(item => item.label)).toEqual(['参加人数上限', '具体出发日期'])
+    expect(afterAnswer.pendingItems?.some(item => item.id === first.id)).toBe(false)
+
+    const agent = env.ctx.agents.get(SessionId(opened.matter.sessionId))!
+    emitWithSeq(env.ctx, agent.session, 'turn/start', {})
+    emitWithSeq(env.ctx, agent.session, 'assistant/message', { message: createAssistantMessage({ content: [{ type: 'text', text: '收到，按 B 档推进；其余两项继续挂着。' }], source: { provider: 'mock', model: 'mock' } }) })
+    emitWithSeq(env.ctx, agent.session, 'turn/end', { reason: { kind: 'completed' } })
+    const afterTurn = env.host.getMatterById(opened.matter.matterId)!
+    expect(afterTurn.pendingItems?.map(item => item.label)).toEqual(['参加人数上限', '具体出发日期'])
+
+    env.roster.reconcileActiveMatters()
+    const afterReconcile = env.host.getMatterById(opened.matter.matterId)!
+    expect(afterReconcile.pendingItems?.map(item => item.label)).toEqual(['参加人数上限', '具体出发日期'])
+    expect(afterReconcile.status).toBe('pending_confirm')
+  }, 30_000)
 })

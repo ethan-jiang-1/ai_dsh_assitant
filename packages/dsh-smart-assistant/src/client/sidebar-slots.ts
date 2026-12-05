@@ -5,7 +5,7 @@ import { CABINET_PANEL_ID } from './cabinet-panel'
 import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
 import { applyTurnIntentWithSync } from './composer-controls'
 import type { ClientContext } from './chrome/contracts'
-import { archiveMatterWithToast, injectSlots, lobbyAwaitingTotals, matterView, safeOpenSession, svgBox } from './chrome/cards'
+import { archiveMatterWithToast, injectSlots, lobbyAwaitingTotals, matterDeliverableDirs, matterView, safeOpenSession, svgBox } from './chrome/cards'
 import { tr, useProductLang } from './chrome/i18n'
 import { NButton, NStateDot } from './chrome/primitives'
 import { createElement as ce, reactSurface } from './chrome/runtime'
@@ -50,7 +50,7 @@ export function createSeatHover(store: CabinetClientStore): (props: { readonly s
       const matter = findMatterBySession(state, sessionId); if (matter === undefined) return null
       const linked = Object.keys(matter.specialistChildren ?? {}).length, [cls, zh, en] = matter.pendingQuestion ? ['warn', '❓ 待你回答', '❓ Awaiting answer'] : (MATTER_HOVER_STATUS[matter.status] ?? ['', '◉ 执行中', '◉ Active'])
       return ce('div', { className: 'dsha-seat-hover', 'data-testid': `dsha-matter-hover-${matter.matterId}` },
-        ce('div', { className: 'dsha-cab-row' }, smTag(tr('专项跟进', 'Matter', lang)), smTag(tr(zh, en, lang), cls), linked > 0 ? smTxt(tr(`${String(linked)} 位幕僚协同`, `${String(linked)} specialist(s)`, lang)) : null, matter.deliverableDirs.length > 0 ? smTxt(tr(`${String(matter.deliverableDirs.length)} 份交付物`, `${String(matter.deliverableDirs.length)} file(s)`, lang)) : null),
+        ce('div', { className: 'dsha-cab-row' }, smTag(tr('专项跟进', 'Matter', lang)), smTag(tr(zh, en, lang), cls), linked > 0 ? smTxt(tr(`${String(linked)} 位幕僚协同`, `${String(linked)} specialist(s)`, lang)) : null, matterDeliverableDirs(state, matter).length > 0 ? smTxt(tr(`${String(matterDeliverableDirs(state, matter).length)} 份交付物`, `${String(matterDeliverableDirs(state, matter).length)} file(s)`, lang)) : null),
         matter.summary ? ce('div', undefined, matter.summary) : null,
         isMatterUnread(matter) ? ce('div', { style: { fontSize: '11px', color: 'var(--dsha-accent)' } }, tr('✉ 有新回复，点开专事即清零', '✉ New reply — open the thread to clear', lang)) : null)
     }
@@ -140,7 +140,7 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
       const backLbl = `← ${primary.displayName}`
       if (matter !== undefined) {
         // BUG-107 & BUG-111: persistent identity anchor consuming shared matterView.
-        const mv = matterView(matter, lang), dlvTxt = mv.deliverableDirs.length > 0 ? tr(`${String(mv.deliverableDirs.length)} 份成果`, `${String(mv.deliverableDirs.length)} file(s)`, lang) : tr('尚无成果', 'No deliverables yet', lang)
+        const mv = matterView(matter, lang), visibleCount = matterDeliverableDirs(state, matter).length, dlvTxt = visibleCount > 0 ? tr(`${String(visibleCount)} 份成果`, `${String(visibleCount)} file(s)`, lang) : tr('尚无成果', 'No deliverables yet', lang)
         return heroShell(ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-matter' }, NStateDot({ state: mv.awaiting ? 'warning' : matter.status === 'active' ? 'ongoing' : 'done', size: 8 }), ce('strong', undefined, matter.title), ce('span', { className: `dsha-cab-tag ${mv.cls}`, 'data-testid': 'dsha-hero-matter-status' }, mv.label), ce('span', { className: 'dsha-hero-role' }, tr(`· ${dlvTxt} · 仅针对此事讨论与交付`, `· ${dlvTxt} · scoped to this matter`, lang))), backLbl)
       }
       if (isTopic) return heroShell(ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-topic' }, ce('strong', undefined, `${primary.displayName} · ${tr('分话题', 'Topic', lang)}`), ce('span', { className: 'dsha-hero-role' }, tr('· 共享你的偏好与幕僚团', '· Shares your preferences & team', lang))), backLbl)

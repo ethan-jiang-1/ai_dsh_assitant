@@ -9,7 +9,7 @@
  * (that is exactly postmortem 0001's shape), so the contract needs one assertion per path through the
  * real entry points.
  */
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createAtScheduleRecord, parseWeeklyInput, ScheduleId } from '@deepseek-ai/dsh-schedule'
 import { Context } from '@deepseek-ai/cordis'
@@ -40,6 +40,11 @@ describe('cabinet service contracts on the real stack', () => {
 
     const newDesk = join(harness.tempRoot, 'relocated-desk')
     mkdirSync(newDesk, { recursive: true })
+    // BUG-437: the desk contents (not just the skeleton) must move with the desk.
+    const oldDesk = harness.deskDir
+    writeFileSync(join(oldDesk, 'README.md'), '# 工作台说明\n', 'utf8')
+    mkdirSync(join(oldDesk, 'deliverables', '2026-12-01-demo'), { recursive: true })
+    writeFileSync(join(oldDesk, 'deliverables', '2026-12-01-demo', '01-plan.md'), 'plan body\n', 'utf8')
     const outcomes = await harness.roster!.relocateDeskDir(newDesk)
 
     // Every seat that owned a session was rotated by the six-step protocol.
@@ -52,10 +57,30 @@ describe('cabinet service contracts on the real stack', () => {
     expect(after.seats.map(seat => seat.currentSessionId)).not.toEqual(sessionsBefore)
     // Marker files moved with the desk so the instruction boundary stays closed.
     expect(existsSync(join(newDesk, '.cabinet-desk'))).toBe(true)
+    // BUG-437: files are migrated, and the old desk remains as a recoverable snapshot.
+    expect(readFileSync(join(newDesk, 'README.md'), 'utf8')).toBe('# 工作台说明\n')
+    expect(readFileSync(join(newDesk, 'deliverables', '2026-12-01-demo', '01-plan.md'), 'utf8')).toBe('plan body\n')
+    expect(existsSync(join(oldDesk, 'README.md'))).toBe(true)
+    expect(existsSync(join(oldDesk, 'deliverables', '2026-12-01-demo', '01-plan.md'))).toBe(true)
+    expect(harness.roster!.getLastDeskMigration?.()).toMatchObject({ migratedFiles: 2 })
 
     // The workspace registry is pruned: the retired cabinet workspace no longer pins the old desk.
     const workspaces = harness.ctx.workspaceRegistry.list()
     expect(workspaces.some(w => String(w.path) === newDesk)).toBe(true)
+  }, 30_000)
+
+  it('BUG-437: relocation never overwrites an existing target file and reports the conflict', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+    const oldDesk = harness.deskDir
+    writeFileSync(join(oldDesk, 'README.md'), '# OLD DESK\n', 'utf8')
+    const newDesk = join(harness.tempRoot, 'relocated-conflict-desk')
+    mkdirSync(newDesk, { recursive: true })
+    writeFileSync(join(newDesk, 'README.md'), '# KEEP ME\n', 'utf8')
+    await harness.roster!.relocateDeskDir(newDesk)
+    expect(readFileSync(join(newDesk, 'README.md'), 'utf8')).toBe('# KEEP ME\n')
+    expect(readFileSync(join(oldDesk, 'README.md'), 'utf8')).toBe('# OLD DESK\n')
+    expect(harness.roster!.getLastDeskMigration?.()?.skippedConflicts).toBeGreaterThan(0)
   }, 30_000)
 
   it('rotates an active seat onto a fresh session when its preset changes, keeping the blank live seat in place (BUG-083)', async () => {
