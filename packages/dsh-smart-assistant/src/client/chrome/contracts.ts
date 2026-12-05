@@ -47,6 +47,7 @@ export interface ClientContext {
   locale?: { register(ns: string, dicts: { readonly zh: Readonly<Record<string, string>>; readonly en: Readonly<Record<string, string>> }): () => void; getSnapshot?(): { readonly active: string }; subscribe?(listener: () => void): () => void }
   sidebarRight?: {
     readonly mounted?: { getSnapshot(): string | undefined; subscribe?(listener: () => void): () => void }
+    isExpanded?: () => boolean
     openTab: (kind: string, options?: { readonly params?: unknown; readonly revealIfOpened?: boolean; readonly preferNewPane?: boolean }) => void
     openResource?: (address: string, options?: { readonly kind?: string; readonly params?: unknown; readonly revealIfOpened?: boolean; readonly preferNewPane?: boolean }) => void
   }

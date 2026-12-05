@@ -42,14 +42,36 @@ function extractTarget(params: unknown, contentId: string | undefined, key: stri
   return rememberedTargets.get(key) ?? loadPersistedTarget(key)
 }
 
-/** P1-2 two-step handoff from a global panel: open advisor session first, then open right-sidebar tab with rAF retry. */
+/** P1-2 two-step handoff from a global panel: open advisor session first, then open right-sidebar tab with rAF retry + post-commit seat guard. */
+function hasLivePanel(sessionId: string): boolean {
+  if (typeof document === 'undefined') return true
+  return Array.from(document.querySelectorAll('[data-sidebar-right-panel]'))
+    .some(el => el.getAttribute('data-sidebar-right-session') === sessionId && el.closest('[hidden]') === null)
+}
+
 export function openDeliverableInReader(ctx: ClientContext, sessionId: string, params: ReaderOpenParams): void {
-  ctx.uiWorkspace?.openSession(sessionId); const sr = ctx.sidebarRight; if (sr === undefined) return
-  const sched = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn: () => void) => setTimeout(fn, 16)
+  ctx.uiWorkspace?.openSession(sessionId)
+  const sr = ctx.sidebarRight
+  if (sr === undefined) return
+  const sched = (fn: () => void): void => {
+    let fired = false
+    const run = (): void => { if (!fired) { fired = true; fn() } }
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run)
+    setTimeout(run, 25)
+  }
+  const invokeOpen = (): void => {
+    if (typeof sr.openResource === 'function') sr.openResource(encodeReaderResource(params), { kind: CABINET_READER_KIND, params, revealIfOpened: true, preferNewPane: false })
+    else sr.openTab(CABINET_READER_KIND, { params, revealIfOpened: true, preferNewPane: false })
+  }
+  const verify = (deadline: number): void => {
+    if (sr.mounted?.getSnapshot() !== sessionId || typeof sr.isExpanded !== 'function') return
+    if (!hasLivePanel(sessionId)) { if (Date.now() < deadline) setTimeout(() => verify(deadline), 16); return }
+    if (!sr.isExpanded()) try { invokeOpen() } catch { /* ignore late race */ }
+  }
   const runOpen = (left: number): void => {
     try {
-      if (typeof sr.openResource === 'function') sr.openResource(encodeReaderResource(params), { kind: CABINET_READER_KIND, params, revealIfOpened: true, preferNewPane: false })
-      else sr.openTab(CABINET_READER_KIND, { params, revealIfOpened: true, preferNewPane: false })
+      invokeOpen()
+      if (typeof sr.isExpanded === 'function') sched(() => verify(Date.now() + 800))
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err)
       if (sr.mounted?.getSnapshot() === sessionId && /no session surface/iu.test(msg) && left > 0) { sched(() => runOpen(left - 1)); return }

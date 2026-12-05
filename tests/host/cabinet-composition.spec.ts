@@ -347,14 +347,27 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
         if (statSync(full).isDirectory()) scanClient(full)
         else if (name.endsWith('.ts') || name.endsWith('.tsx')) {
           const text = readFileSync(full, 'utf8')
-          for (const m of text.matchAll(/readOptionalService(?:<[^>]*>)?\s*\([^,]+,\s*['"]([a-zA-Z0-9_]+)['"]\s*\)/g)) {
-            if (m[1]) consumedOptional.add(m[1])
+          for (const m of text.matchAll(/\breadOptionalService\b/g)) {
+            let pos = (m.index ?? 0) + m[0].length
+            while (pos < text.length && /\s/.test(text[pos] ?? '')) pos += 1
+            if (text[pos] === '<') {
+              let depth = 0
+              while (pos < text.length) {
+                const ch = text[pos]
+                if (ch === '<') depth += 1
+                else if (ch === '>') { depth -= 1; if (depth === 0) { pos += 1; break } }
+                pos += 1
+              }
+            }
+            const callMatch = /^\s*\(\s*[^,()]+,\s*['"]([a-zA-Z0-9_.]+)['"]\s*\)/.exec(text.slice(pos, pos + 160))
+            if (callMatch?.[1]) consumedOptional.add(callMatch[1])
           }
         }
       }
     }
     scanClient(clientDir)
     expect(consumedOptional.size).toBeGreaterThan(0)
+    expect(consumedOptional.has('remote.userQuestions'), 'scanner must capture dotted Cordis services').toBe(true)
     for (const svcName of consumedOptional) {
       expect(
         clientEntry.includes(`'${svcName}'`) || clientEntry.includes(`"${svcName}"`),

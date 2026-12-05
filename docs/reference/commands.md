@@ -18,11 +18,12 @@
 | `pnpm verify:fast` | 跳过慢速重建门禁的快速校验 |
 | `pnpm verify-notes-archive` | 只读校验 `notes/archived/manifest.json` 封条；加 `--write` 先证明旧封条仍匹配再追加新文件哈希 |
 | `pnpm check` | 收尾地板：`typecheck` → `test` → `verify` |
+| `pnpm check:ui` | 前端改动的单条最小验证地板：`build` → `tests/client` spec → `verify:fast` → `cdp:journeys` → `walk:dirty` |
 | `pnpm preflight <url>` | 对运行中 Web 实例做 token、combo classic-script 与 boot graph 预检 |
 | `pnpm shots <url>` | 对运行中 Web 实例执行无头 Chrome CDP 截图与交互取证 |
 | `pnpm walk <url>` | 以用户视角走查运行中 Web 实例的全部一级面板与伴随页签，输出截图集与滚动/CSS/遮挡/报错体检报告 |
-| `pnpm walk:dirty` | 在隔离临时 home 预埋脏态（逾期/作废承诺、不可信冲突、待确认专事、边界交付物）自起 Web 并跑全量 UX 走查与 UI↔落盘交互绊线 |
-| `pnpm cdp:journeys` | 无真实 API Key 回放模式下起隔离 Web 实例并跑 8 条冻结 CDP 关键旅程（J1–J8，同验 UI DOM 与磁盘落盘） |
+| `pnpm walk:dirty` | 在隔离临时 home 预埋脏态（逾期/作废承诺、不可信冲突、待确认专事、审计流水、边界交付物）自起 Web 并跑全屏物理走查（5 视口含 `720×450`）与 UI↔落盘交互绊线（CI 阻塞门） |
+| `pnpm cdp:journeys` | 无真实 API Key 回放模式下起隔离 Web 实例并跑 10 条冻结 CDP 关键旅程（J1–J10，含 `Page.reload()`、Brand/快捷键护栏与后台轮询，同验 UI DOM 与磁盘落盘） |
 | `pnpm eval` | Opt-in 生产 Agent 行为与蜕变评测闭环（`checks/eval/run.mjs`，支持 `--mode replay\|noop\|live`、`--metamorphic`、`--baseline`） |
 | `pnpm diagnose` | 解析运行态会话 `.jsonl(.zstd)`、`matters.json` 与 `dispatches.json` 生成 V5 诊断与性能摘要（加 `--live` 查活态进程、`session.lock` 与黑匣子） |
 | `pnpm dev:probe` | 跨 DSH 插件仓通用的活态 dev Tab 现场一瞬查（`tools/dev/dev-tab-probe.mjs`，支持 `--repo`/`--home`/`--json`） |

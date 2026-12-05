@@ -24,6 +24,7 @@
     "verify:fast": "node checks/verify/run.mjs --fast",
     "verify-notes-archive": "node checks/verify/seal-notes-archive.mjs",
     "check": "pnpm typecheck && pnpm test && pnpm verify",
+    "check:ui": "pnpm build && node checks/test/run.mjs --lane spec tests/client && pnpm verify:fast && pnpm cdp:journeys && pnpm walk:dirty",
     "release-smoke": "node checks/release/release-smoke.mjs",
     "install-parity": "node checks/release/install-parity.mjs",
     "upgrade-smoke": "node checks/release/upgrade-smoke.mjs",

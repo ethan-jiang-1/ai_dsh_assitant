@@ -812,12 +812,14 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
         { path: 'packages/dsh-smart-assistant/src/client/bad-slice.ts', text: `const s = r.sourceSessionId.slice(0, 8)\n` },
         { path: 'packages/dsh-smart-assistant/src/client/bad-xss.ts', text: `el.innerHTML = raw; const x = { dangerouslySetInnerHTML: { __html: raw } }\n` },
         { path: 'packages/dsh-smart-assistant/src/client/bad-err.ts', text: `if (/404|not found|enoent/i.test(m)) {}; const y = err.message.match(/oops/)\n` },
+        { path: 'packages/dsh-smart-assistant/src/client/bad-utc.ts', text: `const stamp = new Date().toISOString()\n` },
       ],
     })
     expect(clientBad.some(p => p.includes('literal "session-"'))).toBe(true)
     expect(clientBad.some(p => p.includes('dangerouslySetInnerHTML'))).toBe(true)
     expect(clientBad.some(p => p.includes('.innerHTML'))).toBe(true)
     expect(clientBad.some(p => p.includes('structured errorCode / forbiddenReason'))).toBe(true)
+    expect(clientBad.some(p => p.includes('raw .toISOString()'))).toBe(true)
   })
 
   it('Anti-drift guardrails catch private mocks, tsconfig excludes, LOC comment drift, bidirectional ledger drift, package README _backlog leaks, and premature issue closure', () => {
@@ -843,41 +845,54 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     })
     expect(tsxExcludeProblems.some(p => p.includes('exclude blind spots'))).toBe(true)
 
-    // 3. Gate 7b: src/client/index.ts header comment LOC parity
+    // 3. Gate 7b: src/client/index.ts header comment non-WS chars parity + anti-Goodhart ratchets
     const root = mkdtempSync(join(tmpdir(), 'antidrift-'))
     dirs.push(root)
     const clientDir = join(root, 'src', 'client')
     mkdirSync(clientDir, { recursive: true })
-    writeFileSync(join(clientDir, 'index.ts'), '// thin UI (<= 2,500 LOC budget)\nexport const x = "__ModuleLoader__"\n', 'utf8')
+    writeFileSync(join(clientDir, 'index.ts'), '// thin UI (<= 250,000 non-WS chars budget)\nexport const x = "__ModuleLoader__"\n', 'utf8')
     const bundlePath = join(root, 'lib', 'client', 'index.js')
     mkdirSync(join(root, 'lib', 'client'), { recursive: true })
     writeFileSync(bundlePath, 'void 0;\n', 'utf8')
+    const charsCommentProblems = clientScriptSafetyProblems({ clientDir, bundlePath, maxClientNonWsChars: 340_000 })
+    expect(charsCommentProblems.some(p => p.includes('declares 250000 non-WS chars budget, but Gate 7b enforces 340000'))).toBe(true)
+
+    writeFileSync(join(clientDir, 'index.ts'), '// thin UI (<= 2,500 LOC budget)\nexport const x = "__ModuleLoader__"\n', 'utf8')
     const locCommentProblems = clientScriptSafetyProblems({ clientDir, bundlePath, maxClientLines: 3000 })
     expect(locCommentProblems.some(p => p.includes('declares 2500 LOC budget, but Gate 7b enforces 3000'))).toBe(true)
 
-    // 3b. Gate 7b 90% early-warning headroom check (logical non-comment TS lines, excluding pure CSS modules)
+    // 3b. Gate 7b 90% early-warning headroom check (non-WS chars & legacy LOC)
     const warnClientDir = join(root, 'src-warn', 'client')
     mkdirSync(join(warnClientDir, 'chrome'), { recursive: true })
     writeFileSync(join(warnClientDir, 'chrome', 'theme-styles.ts'), `${'export const CSS = `\n.a { color: red; }\n`\n'.repeat(40)}`, 'utf8')
+    writeFileSync(join(warnClientDir, 'index.ts'), 'x'.repeat(89), 'utf8')
+    expect(clientBudgetNotice({ clientDir: warnClientDir, maxClientNonWsChars: 100 })).toBeNull()
+    writeFileSync(join(warnClientDir, 'index.ts'), 'x'.repeat(90), 'utf8')
+    expect(clientBudgetNotice({ clientDir: warnClientDir, maxClientNonWsChars: 100 })).toContain('90/100 chars')
+    writeFileSync(join(warnClientDir, 'index.ts'), 'x'.repeat(101), 'utf8')
+    expect(clientBudgetNotice({ clientDir: warnClientDir, maxClientNonWsChars: 100 })).toBeNull()
+
     writeFileSync(join(warnClientDir, 'index.ts'), `${'// comment line does not count\n'.repeat(50)}${'export const a = 1\n'.repeat(89)}`, 'utf8')
     expect(clientBudgetNotice({ clientDir: warnClientDir, maxClientLines: 100 })).toBeNull()
     writeFileSync(join(warnClientDir, 'index.ts'), `${'export const a = 1\n'.repeat(90)}`, 'utf8')
     expect(clientBudgetNotice({ clientDir: warnClientDir, maxClientLines: 100 })).toContain('90/100 LOC')
-    writeFileSync(join(warnClientDir, 'index.ts'), `${'export const a = 1\n'.repeat(101)}`, 'utf8')
-    expect(clientBudgetNotice({ clientDir: warnClientDir, maxClientLines: 100 })).toBeNull()
 
-    // 3c. Gate 7b style hygiene rejects minified CSS lines (> 320 chars) & excessive !important overrides
+    // 3c. Gate 7b style hygiene + anti-Goodhart ratchets (overlong TS lines, [class*=], undefined dsha-* class, non-WS cap)
     const badCssDir = join(root, 'src-bad-css', 'client')
     mkdirSync(join(badCssDir, 'chrome'), { recursive: true })
-    writeFileSync(join(badCssDir, 'index.ts'), 'export const x = "__ModuleLoader__"\n', 'utf8')
+    writeFileSync(join(badCssDir, 'index.ts'), `export const x = "__ModuleLoader__"\nconst cls = { className: 'dsha-ghost-class' }\nexport const longLine = '${'a'.repeat(230)}'\n`, 'utf8')
     writeFileSync(
       join(badCssDir, 'chrome', 'theme-styles.ts'),
-      `export const CSS = \`\n.${'a'.repeat(330)} { color: red !important; }\n${'.b { display: none !important; }\n'.repeat(21)}\`\n`,
+      `export const CSS = \`\n.dsha-existing { color: black; }\n.${'a'.repeat(330)} { color: red !important; }\n${'.b { display: none !important; }\n'.repeat(21)}${'[class*="host"] { color: blue; }\n'.repeat(24)}\`\n`,
       'utf8',
     )
-    const cssProblems = clientScriptSafetyProblems({ clientDir: badCssDir, bundlePath, maxClientLines: 3000 })
+    const cssProblems = clientScriptSafetyProblems({ clientDir: badCssDir, bundlePath, maxClientNonWsChars: 10, maxOverlongTsLines: 0 })
     expect(cssProblems.some(p => p.includes('never minified onto single lines'))).toBe(true)
     expect(cssProblems.some(p => p.includes('!important overrides'))).toBe(true)
+    expect(cssProblems.some(p => p.includes('[class*=...] selectors'))).toBe(true)
+    expect(cssProblems.some(p => p.includes('dsha-ghost-class'))).toBe(true)
+    expect(cssProblems.some(p => p.includes('lines > 220 chars'))).toBe(true)
+    expect(cssProblems.some(p => p.includes('non-WS TS is'))).toBe(true)
 
     // 3d. Gate 2 single-owner guard rejects multiple client files mutating data-dsha-surface (BUG-387)
     const dualSurfaceProblems = clientAntiPatternProblems({

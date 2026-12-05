@@ -339,6 +339,19 @@ const PROBES = [
       )
     },
   },
+  {
+    id: 'gate-02-客户端裸toISOString',
+    gate: 2,
+    expect: 'catch',
+    marker: 'probe-utc.ts',
+    expectPattern: /raw \.toISOString\(\)/,
+    inject: dir => {
+      writeFileSync(
+        join(dir, 'packages/dsh-smart-assistant/src/client/probe-utc.ts'),
+        'export const rawUtc = () => new Date().toISOString()\n',
+      )
+    },
+  },
 ]
 
 function main() {

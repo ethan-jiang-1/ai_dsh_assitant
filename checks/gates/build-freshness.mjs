@@ -118,8 +118,7 @@ function isClientStylesheetModule(filePath) {
 
 /**
  * Count non-empty, non-comment logical TypeScript lines across `.ts` / `.tsx` files under
- * `clientDir`, excluding pure static CSS stylesheet modules (Slice 3: removes the perverse
- * incentive to minify 44KB CSS onto single lines or drop defensive guards to stay under budget).
+ * `clientDir`, excluding pure static CSS stylesheet modules.
  * @param {string} clientDir
  * @returns {number}
  */
@@ -136,40 +135,105 @@ function countClientSourceLines(clientDir) {
 }
 
 /**
- * Gate 7b early-warning headroom check: returns an advisory notice once client logical TS lines
- * reach `warnRatio` (default 90%, i.e., `2,700 / 3,000` LOC) so thin-UI growth is caught before
- * hitting the hard ceiling. Returns `null` below `warnRatio` or above `maxClientLines` (where the
- * hard Gate 7b failure already fires).
- * @param {{ clientDir: string, maxClientLines?: number, warnRatio?: number }} input
+ * Count non-whitespace characters across non-stylesheet `.ts` / `.tsx` files under `clientDir`.
+ * Formatting/splitting a 1,600-char line onto 30 readable lines adds 0 non-whitespace chars,
+ * eliminating the Goodhart incentive to horizontally compress TypeScript onto single lines.
+ * @param {string} clientDir
+ * @returns {number}
+ */
+function countClientNonWsChars(clientDir) {
+  let totalChars = 0
+  for (const file of walk(clientDir, ['.ts', '.tsx'])) {
+    if (isClientStylesheetModule(file)) continue
+    const code = stripCodeComments(readFileSync(file, 'utf8'))
+    totalChars += code.replace(/\s+/g, '').length
+  }
+  return totalChars
+}
+
+/**
+ * Count lines exceeding `maxTsLineLength` in non-stylesheet `.ts` / `.tsx` files.
+ * @param {string} clientDir
+ * @param {number} maxTsLineLength
+ * @returns {number}
+ */
+function countClientOverlongTsLines(clientDir, maxTsLineLength) {
+  let overlong = 0
+  for (const file of walk(clientDir, ['.ts', '.tsx'])) {
+    if (isClientStylesheetModule(file)) continue
+    for (const line of readFileSync(file, 'utf8').split('\n')) {
+      if (line.length > maxTsLineLength) overlong += 1
+    }
+  }
+  return overlong
+}
+
+/**
+ * Gate 7b early-warning headroom check: returns an advisory notice once client non-whitespace
+ * chars reach `warnRatio` (default 90%, i.e., `306,000 / 340,000` chars) so thin-UI growth is
+ * caught before hitting the hard ceiling. Returns `null` below `warnRatio` or above the ceiling.
+ * @param {{ clientDir: string, maxClientNonWsChars?: number, maxClientLines?: number, warnRatio?: number }} input
  * @returns {string | null}
  */
-export function clientBudgetNotice({ clientDir, maxClientLines = 3000, warnRatio = 0.9 }) {
-  const totalLines = countClientSourceLines(clientDir)
-  const threshold = Math.floor(maxClientLines * warnRatio)
-  if (totalLines >= threshold && totalLines <= maxClientLines) {
-    return `client logical TS is ${totalLines}/${maxClientLines} LOC (>= ${Math.round(warnRatio * 100)}% threshold ${threshold}) — extract/trim before hitting Gate 7b hard cap`
+export function clientBudgetNotice({
+  clientDir,
+  maxClientNonWsChars = 340_000,
+  maxClientLines,
+  warnRatio = 0.9,
+}) {
+  if (maxClientLines !== undefined) {
+    const totalLines = countClientSourceLines(clientDir)
+    const lineThreshold = Math.floor(maxClientLines * warnRatio)
+    if (totalLines >= lineThreshold && totalLines <= maxClientLines) {
+      return `client logical TS is ${totalLines}/${maxClientLines} LOC (>= ${Math.round(warnRatio * 100)}% threshold ${lineThreshold}) — extract/trim before hitting Gate 7b hard cap`
+    }
+    return null
+  }
+  const totalChars = countClientNonWsChars(clientDir)
+  const threshold = Math.floor(maxClientNonWsChars * warnRatio)
+  if (totalChars >= threshold && totalChars <= maxClientNonWsChars) {
+    return `client non-WS TS is ${totalChars}/${maxClientNonWsChars} chars (>= ${Math.round(warnRatio * 100)}% threshold ${threshold}) — extract/trim before hitting Gate 7b hard cap`
   }
   return null
 }
 
 /**
  * Gate 7b: Client source tree stays free of bare external runtime imports, stays within the
- * `<= 3,000`-line logical TS thin-UI budget (V5), enforces stylesheet hygiene on pure CSS modules
- * (no minified single lines > `maxCssLineLength`, `!important` count <= `maxCssImportantCount`),
- * registers via `__ModuleLoader__`, and parses cleanly as a classic script (`new Function`).
- * @param {{ clientDir: string, bundlePath: string, maxClientLines?: number, maxCssLineLength?: number, maxCssImportantCount?: number }} input
+ * anti-Goodhart `<= 340,000` non-WS chars thin-UI budget, ratchets horizontally compressed TS lines
+ * (`<= 426` lines > `220` chars), ratchets stylesheet hygiene (`<= 320` CSS line length, `!important <= 20`,
+ * host `[class*=...]` selectors `<= 23`), verifies static `.dsha-*` className parity against
+ * stylesheet modules, registers via `__ModuleLoader__`, and parses cleanly as a classic script.
+ * @param {{
+ *   clientDir: string,
+ *   bundlePath: string,
+ *   maxClientNonWsChars?: number,
+ *   maxClientLines?: number,
+ *   maxTsLineLength?: number,
+ *   maxOverlongTsLines?: number,
+ *   maxCssLineLength?: number,
+ *   maxCssImportantCount?: number,
+ *   maxHostAttrSelectors?: number,
+ * }} input
  * @returns {string[]}
  */
 export function clientScriptSafetyProblems({
   clientDir,
   bundlePath,
-  maxClientLines = 3000,
+  maxClientNonWsChars = 340_000,
+  maxClientLines,
+  maxTsLineLength = 220,
+  maxOverlongTsLines = 426,
   maxCssLineLength = 320,
   maxCssImportantCount = 20,
+  maxHostAttrSelectors = 23,
 }) {
   const problems = []
   const sources = walk(clientDir, ['.ts', '.tsx'])
   let importantTotal = 0
+  let hostAttrTotal = 0
+  const definedClasses = new Set()
+  const staticClassUsages = []
+
   for (const file of sources) {
     const raw = readFileSync(file, 'utf8')
     const code = stripCodeComments(raw)
@@ -193,14 +257,47 @@ export function clientScriptSafetyProblems({
         problems.push(`${file}: line ${longestLineNo} is ${longest} chars (max ${maxCssLineLength}) — keep CSS formatted and diff-reviewable, never minified onto single lines`)
       }
       importantTotal += (code.match(/!important\b/g) ?? []).length
+      hostAttrTotal += (code.match(/\[class\*=/g) ?? []).length
+      for (const match of code.matchAll(/\.(dsha-[a-zA-Z0-9_-]+)/g)) {
+        if (match[1]) definedClasses.add(match[1])
+      }
+    } else {
+      for (const match of code.matchAll(/\bclassName\s*:\s*['"]([^'"]+)['"]/g)) {
+        for (const token of (match[1] ?? '').split(/\s+/)) {
+          if (token.startsWith('dsha-')) staticClassUsages.push({ file, token })
+        }
+      }
     }
   }
   if (importantTotal > maxCssImportantCount) {
     problems.push(`client stylesheet modules contain ${importantTotal} !important overrides, exceeding the ceiling of ${maxCssImportantCount} — do not fight DSH host CSS`)
   }
-  const totalLines = countClientSourceLines(clientDir)
-  if (totalLines > maxClientLines) {
-    problems.push(`client logical TS is ${totalLines} lines, exceeding the ${maxClientLines}-line thin-UI budget`)
+  if (hostAttrTotal > maxHostAttrSelectors) {
+    problems.push(`client stylesheet modules contain ${hostAttrTotal} host [class*=...] selectors, exceeding the ratchet ceiling of ${maxHostAttrSelectors} — prefer native slots/tokens over host class coupling`)
+  }
+  if (definedClasses.size > 0) {
+    const reportedMissing = new Set()
+    for (const { file, token } of staticClassUsages) {
+      if (!definedClasses.has(token) && !reportedMissing.has(`${file}:${token}`)) {
+        reportedMissing.add(`${file}:${token}`)
+        problems.push(`${file}: static className references "${token}" which has no rule in client stylesheet modules (BUG-127)`)
+      }
+    }
+  }
+  const overlongTsTotal = countClientOverlongTsLines(clientDir, maxTsLineLength)
+  if (overlongTsTotal > maxOverlongTsLines) {
+    problems.push(`client TS has ${overlongTsTotal} lines > ${maxTsLineLength} chars, exceeding ratchet ceiling of ${maxOverlongTsLines} — do not compress TypeScript onto unreadable single lines`)
+  }
+  if (maxClientLines !== undefined) {
+    const totalLines = countClientSourceLines(clientDir)
+    if (totalLines > maxClientLines) {
+      problems.push(`client logical TS is ${totalLines} lines, exceeding the ${maxClientLines}-line thin-UI budget`)
+    }
+  } else {
+    const totalChars = countClientNonWsChars(clientDir)
+    if (totalChars > maxClientNonWsChars) {
+      problems.push(`client non-WS TS is ${totalChars} chars, exceeding the ${maxClientNonWsChars}-char thin-UI budget`)
+    }
   }
   const entry = join(clientDir, 'index.ts')
   if (existsSync(entry)) {
@@ -208,11 +305,22 @@ export function clientScriptSafetyProblems({
     if (!entryText.includes('__ModuleLoader__')) {
       problems.push(`${entry}: client entry must register through __ModuleLoader__`)
     }
+    const declaredCharsMatch = /(?:<=|≤)\s*([\d,]+)\s*non-?WS\s*chars?\b/i.exec(entryText)
+    if (declaredCharsMatch !== null && maxClientLines === undefined) {
+      const declared = Number(declaredCharsMatch[1].replace(/,/g, ''))
+      if (declared !== maxClientNonWsChars) {
+        problems.push(`${entry}: header comment declares ${declared} non-WS chars budget, but Gate 7b enforces ${maxClientNonWsChars}`)
+      }
+    }
     const declaredMatch = /(?:<=|≤)\s*([\d,]+)\s*LOC\b/i.exec(entryText)
     if (declaredMatch !== null) {
       const declared = Number(declaredMatch[1].replace(/,/g, ''))
-      if (declared !== maxClientLines) {
-        problems.push(`${entry}: header comment declares ${declared} LOC budget, but Gate 7b enforces ${maxClientLines}`)
+      if (maxClientLines !== undefined) {
+        if (declared !== maxClientLines) {
+          problems.push(`${entry}: header comment declares ${declared} LOC budget, but Gate 7b enforces ${maxClientLines}`)
+        }
+      } else {
+        problems.push(`${entry}: header comment declares legacy ${declared} LOC budget, but Gate 7b now enforces ${maxClientNonWsChars} non-WS chars`)
       }
     }
   }

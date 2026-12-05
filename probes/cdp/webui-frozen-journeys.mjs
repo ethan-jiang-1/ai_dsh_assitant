@@ -4,15 +4,15 @@
  *
  * Boots a 100% isolated temporary `DSH_HOME` under `runtime/tmp/cdp/frozen/`
  * with `@deepseek-ai/dsh-llm-replay` mounted via `--patch` (zero live API keys)
- * and plain `compression: 'none'` JSONL logging, drives headless Chrome through 8
- * end-to-end Desktop Cabinet V5 journeys (J1–J8) via CDP, and verifies BOTH browser
+ * and plain `compression: 'none'` JSONL logging, drives headless Chrome through 10
+ * end-to-end Desktop Cabinet V5 journeys (J1–J10) via CDP, and verifies BOTH browser
  * DOM state and persisted disk/session logs (`consoleProblems=0`, `exceptions=0`).
  *
  * Usage:
  *   node probes/cdp/webui-frozen-journeys.mjs [--json] [--keep-tmp]
  *
  * Exit codes:
- *   0 — all 8 journeys passed (DOM + disk + session ledger green)
+ *   0 — all 10 journeys passed (DOM + disk + session ledger green)
  *   1 — assertion or runtime failure
  *   2 — BLOCKED (Chrome binary missing or dev profile not set up)
  */
@@ -522,6 +522,92 @@ try {
     journeyResults.push({ id: 'J8', title: 'Shortcuts (A/N/K), archive/reopen sync & specialist surface persistence (BUG-211..387)', ok: true, detail: 'reopen->Alt+Meta+A->Alt+Meta+N->Alt+Meta+K->specialist' })
   }
 
+  // J9 (BUG-397/410/413/432):
+  //   - Return to Lobby -> open deliverable in right-sidebar Reader -> click cited fact -> verify highlight scroll
+  //   - Execute real `Page.reload()` -> verify surface & hydration do not strand on blank topic, and Reader re-opens cleanly
+  {
+    await page.click('[data-testid="dsha-home-anchor"]', 'J9 return to primary Lobby')
+    await page.waitFor(`return document.documentElement.dataset.dshaSurface === 'lobby'`, 'J9 Lobby active', 15_000)
+    await page.click('[data-testid="dsha-footer-team"]', 'J9 open My Team deliverables')
+    await page.waitFor(`return Boolean(document.querySelector('[data-testid="dsha-cabinet-panel"]'))`, 'J9 cabinet panel', 10_000)
+    await page.evaluate(`(() => { const adv = document.querySelector('[data-testid="dsha-desk-advanced"]'); if (adv) adv.setAttribute('open', ''); return Boolean(adv) })()`, false)
+    await page.click('[data-testid="dsha-desk-advanced"] [data-testid="dsha-cab-tab-deliverables"]', 'J9 deliverables tab')
+    await page.waitFor(`return Boolean(document.querySelector('[data-testid^="dsha-deliv-"] button'))`, 'J9 deliverable card', 10_000)
+    await page.click('[data-testid^="dsha-deliv-"] button', 'J9 open deliverable in Reader')
+    await page.waitFor(`return Boolean(document.querySelector('[data-testid="dsha-source-linked-reader"]'))`, 'J9 SourceLinkedReader open', 15_000)
+    await page.click('[data-testid^="dsha-reader-fact-"]', 'J9 click citation')
+    await page.waitFor(`
+      const code = document.querySelector('[data-testid="dsha-reader-src-code"]')
+      const hl = code?.querySelector('.dsha-src-line.hl, [data-highlighted="true"]')
+      return Boolean(code && code.textContent?.includes('cloud_infra,30000,31280,1280') && (hl || code.textContent?.includes('L2')))
+    `, 'J9 citation source highlighted', 15_000)
+
+    await page.reload()
+    await page.waitFor(`
+      return Boolean(document.querySelector('[data-testid="dsha-home-anchor"]')) &&
+        Boolean(document.documentElement.dataset.dshaSurface) &&
+        Boolean(document.querySelector('[data-composer-input][contenteditable="true"]') || document.querySelector('[data-testid="dsha-cabinet-panel"]'))
+    `, 'J9 hydrated after real Page.reload()', 20_000)
+    const afterReloadSurface = await page.evaluate(`document.documentElement.dataset.dshaSurface || ''`, false)
+    if (!['lobby', 'matter', 'specialist'].includes(String(afterReloadSurface))) {
+      throw new Error(`J9 expected valid dshaSurface after reload, got "${String(afterReloadSurface)}"`)
+    }
+    journeyResults.push({ id: 'J9', title: 'Reader citation scroll + Page.reload() hydration survival (BUG-397/410/413)', ok: true, detail: `surface=${String(afterReloadSurface)}` })
+  }
+
+  // J10 (BUG-395/396/398):
+  //   - Brand click from My Team returns to primary Lobby with zero orphan topics
+  //   - Alt+Meta+A on primary Lobby refuses to archive primary seat
+  //   - Memory Hub panel keeps background `/api/cabinet.state` polling alive
+  {
+    await page.click('[data-testid="dsha-footer-team"]', 'J10 open My Team')
+    await page.waitFor(`return Boolean(document.querySelector('[data-testid="dsha-cabinet-panel"]'))`, 'J10 My Team open', 10_000)
+    const topicsBeforeBrand = Number(await page.evaluate(`(async () => {
+      const st = await fetch('/api/cabinet.state').then(r => r.json())
+      return (st.primaryTopicSessionIds || []).length
+    })()`, true))
+    await page.click('[data-testid="dsha-brand-name"]', 'J10 click Brand anchor')
+    await page.waitFor(`
+      return document.documentElement.dataset.dshaSurface === 'lobby' &&
+        Boolean(document.querySelector('[data-composer-input][contenteditable="true"]'))
+    `, 'J10 Brand click returned to primary Lobby', 15_000)
+    await delay(250)
+    const topicsAfterBrand = Number(await page.evaluate(`(async () => {
+      const st = await fetch('/api/cabinet.state').then(r => r.json())
+      return (st.primaryTopicSessionIds || []).length
+    })()`, true))
+    if (topicsAfterBrand !== topicsBeforeBrand) {
+      throw new Error(`J10 Brand click spawned orphan topic session (${topicsBeforeBrand} -> ${topicsAfterBrand})`)
+    }
+
+    await page.pressShortcut({ code: 'KeyA', key: 'a', primary: true, alt: true })
+    await delay(300)
+    const primaryIntact = await page.evaluate(`(async () => {
+      const st = await fetch('/api/cabinet.state').then(r => r.json())
+      const p = (st.manifest?.seats || []).find(s => s.primary === true)
+      return Boolean(p && !p.disabled && p.currentSessionId && document.documentElement.dataset.dshaSurface === 'lobby')
+    })()`, true)
+    if (primaryIntact !== true) {
+      throw new Error('J10 BUG-396 regression: Alt+Meta+A modified or left primary seat session')
+    }
+
+    await page.evaluate(`(() => {
+      if (window.__dshaPollCount === undefined) {
+        window.__dshaPollCount = 0
+        const origFetch = window.fetch.bind(window)
+        window.fetch = function(input, init) {
+          if (String(input).includes('api/cabinet.state')) window.__dshaPollCount += 1
+          return origFetch(input, init)
+        }
+      }
+      window.__dshaPollCount = 0
+    })()`, false)
+    await page.click('[data-testid="dsha-footer-memory"]', 'J10 navigate to Memory Hub panel')
+    await page.waitFor(`return Boolean(document.querySelector('[data-testid="dsha-memory-hub-panel"]'))`, 'J10 Memory Hub open', 10_000)
+    await page.waitFor(`return (window.__dshaPollCount || 0) >= 1`, 'J10 background /api/cabinet.state polling active on panel', 12_000)
+    journeyResults.push({ id: 'J10', title: 'Brand guard, primary Alt+Meta+A protection & panel background polling (BUG-395/396/398)', ok: true, detail: 'brand+lockout+polling' })
+  }
+
   // Let Host flush persistence queues cleanly
   await delay(600)
 
@@ -569,7 +655,7 @@ try {
     if (problems.length > 0) {
       for (const p of problems) console.error(`  FAIL ${p}`)
     } else {
-      console.log('frozen-cdp-journeys: ALL 8 JOURNEYS GREEN (UI + disk + session ledger)')
+      console.log(`frozen-cdp-journeys: ALL ${journeyResults.length} JOURNEYS GREEN (UI + disk + session ledger)`)
     }
   }
 

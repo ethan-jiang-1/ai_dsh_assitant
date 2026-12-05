@@ -50,6 +50,7 @@ import {
   prepareDirtyWalkHome,
 } from './ux-walk-dirty-seed.mjs'
 import {
+  evaluateLocaleTextPurity,
   evaluateViewportGeometry,
   PAGE_GEOMETRY_COLLECTOR_JS,
   parseViewportMatrix,
@@ -344,6 +345,20 @@ async function checkNoHtmlCommentLeak(step) {
   record(step, { name: 'no-raw-html-comments', ...evaluated })
 }
 
+async function checkSurfacePhysics(step) {
+  const rawSnapshot = await browser.evaluate(PAGE_GEOMETRY_COLLECTOR_JS)
+  const evaluated = evaluateViewportGeometry(rawSnapshot)
+  record(step, {
+    name: 'layout-physics',
+    ok: evaluated.ok,
+    viewport: evaluated.viewport,
+    violations: evaluated.violations,
+  })
+  const text = await browser.evaluate(visibleTextProbe)
+  const purity = evaluateLocaleTextPurity(typeof text === 'string' ? text : '', { allowCjk: true })
+  record(step, { name: 'no-raw-utc-timestamp', ...purity })
+}
+
 async function checkDockPillOpacity(step, { requireWarnPill = false } = {}) {
   const pills = await browser.evaluate(dockPillsProbe)
   const evaluated = evaluateDockPillOpacity(Array.isArray(pills) ? pills : [])
@@ -460,6 +475,7 @@ try {
   await check(lobby, 'session-id-not-truncated', truncationProbe)
   await checkNoHtmlCommentLeak(lobby)
   await checkDockPillOpacity(lobby, { requireWarnPill: dirtySeed })
+  await checkSurfacePhysics(lobby)
   // BUG-128: the Home anchor in the Action Board carries the primary seat's displayName.
   await check(lobby, 'nav-entry-names-primary', `(async () => {
     const state = await fetch('/api/cabinet.state').then(r => r.json())
@@ -522,6 +538,7 @@ try {
   await check(progress, 'dsha-classes-defined', classesProbe)
   await check(progress, 'no-truncated-session-id', truncationProbe)
   await checkNoHtmlCommentLeak(progress)
+  await checkSurfacePhysics(progress)
   if (dirtySeed) {
     // BUG-174: controlled pending-item input on the Progress Board must echo keystrokes across React re-renders.
     await check(progress, 'board-pending-input-echoes-keystrokes', `(async () => {
@@ -550,6 +567,7 @@ try {
   await check(memoryTab, 'composer-clearance', composerClearanceProbe('[data-testid^="dsha-view-"]'))
   await check(memoryTab, 'no-truncated-session-id', truncationProbe)
   await checkNoHtmlCommentLeak(memoryTab)
+  await checkSurfacePhysics(memoryTab)
   if (dirtySeed) {
     const viewText = await browser.evaluate(`document.querySelector('[data-testid^="dsha-view-"]')?.innerText || ''`)
     const textStr = typeof viewText === 'string' ? viewText : ''
@@ -575,6 +593,7 @@ try {
   await checkNoHtmlCommentLeak(memoryPanel)
   await check(memoryPanel, 'last-card-not-occluded', occlusionProbe('[data-testid="dsha-memory-hub-panel"]'))
   await check(memoryPanel, 'composer-clearance', composerClearanceProbe('[data-testid="dsha-memory-hub-panel"]'))
+  await checkSurfacePhysics(memoryPanel)
   if (dirtySeed && seeded !== undefined) {
     // BUG-151: overdue commitment restate closes inline editor, persists to disk, and 1-click Undo reverts disk.
     const restateRes = await browser.evaluate(`(async () => {
@@ -651,6 +670,7 @@ try {
   await check(routines, 'dsha-classes-defined', classesProbe)
   await check(routines, 'no-truncated-session-id', truncationProbe)
   await checkNoHtmlCommentLeak(routines)
+  await checkSurfacePhysics(routines)
   if (dirtySeed) {
     const routineText = await browser.evaluate(visibleTextProbe)
     const str = typeof routineText === 'string' ? routineText : ''
@@ -675,6 +695,17 @@ try {
   await clickAndWait(clickText('我的幕僚', NAV, false))
   await check(cabinet, 'dsha-classes-defined', classesProbe)
   await checkNoHtmlCommentLeak(cabinet)
+  await checkSurfacePhysics(cabinet)
+  if (dirtySeed) {
+    await browser.evaluate(`(() => {
+      const adv = document.querySelector('[data-testid="dsha-desk-advanced"]')
+      if (adv) adv.setAttribute('open', '')
+      return Boolean(adv)
+    })()`)
+    await clickAndWait(clickExactTestId('dsha-cab-tab-audit'))
+    await checkSurfacePhysics(cabinet)
+    await clickAndWait(clickExactTestId('dsha-cab-tab-seats'))
+  }
   await shot(cabinet, 'panel-cabinet')
   closeStep(cabinet)
 
@@ -746,6 +777,7 @@ try {
     }
     await check(reader, 'dsha-classes-defined', classesProbe)
     await checkNoHtmlCommentLeak(reader)
+    await checkSurfacePhysics(reader)
     await check(reader, 'deliverable-titles-not-clipped', `(() => {
       const grid = document.querySelector('.dsha-file-grid')
       if (grid === null) return { ok: true, note: 'no deliverable grid on this screen' }

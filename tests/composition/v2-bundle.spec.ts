@@ -78,22 +78,20 @@ describe('V2 built bundle self-containment & exports', () => {
     expect(patch).toMatch(/NEVER estimate or compute numbers in your head/)
   })
 
-  it('keeps client UI logic within the 3,000 LOC budget and stylesheets within Gate 7b CSS hygiene limits', async () => {
+  it('keeps client UI logic within the anti-Goodhart Gate 7b non-WS budget and CSS hygiene limits', async () => {
     const gate7b = await import(pathToFileURL(join(repoRoot, 'checks', 'gates', 'build-freshness.mjs')).href) as {
       clientScriptSafetyProblems: (args: {
         clientDir: string
         bundlePath: string
-        maxClientLines?: number
       }) => string[]
-      clientBudgetNotice: (args: { clientDir: string; maxClientLines?: number }) => string | null
+      clientBudgetNotice: (args: { clientDir: string }) => string | null
     }
     const clientDir = join(pkgDir, 'src', 'client')
     const problems = gate7b.clientScriptSafetyProblems({
       clientDir,
       bundlePath: join(libDir, 'client', 'index.js'),
-      maxClientLines: 3000,
     })
     expect(problems).toEqual([])
-    expect(gate7b.clientBudgetNotice({ clientDir, maxClientLines: 3000 })).toBeNull()
+    expect(gate7b.clientBudgetNotice({ clientDir })).toBeNull()
   })
 })

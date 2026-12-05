@@ -36,10 +36,20 @@ Whenever a client slot shadows, replaces, or trims a native DSH surface (for exa
 2. **Data & dotted Cordis service coverage**: List every native projection (`userQuestions`, `inbox`, `status`) and dotted Cordis service (`remote.userQuestions`, `modelDirectories`) the surface reads. Never assume `ctx.inject(['remote'])` grants `remote.userQuestions` — register each dotted namespace explicitly in `src/client/index.ts` and verify via `tests/host/cabinet-composition.spec.ts` and real Chrome `pnpm cdp:journeys`.
 3. **Bidirectional state sync & surface ownership**: Actions reachable from both native DSH chrome and Cabinet surfaces (archive/unarchive, session switch, blank `hideChrome: true` sessions) must converge to one state. Keep `document.documentElement.dataset.dshaSurface` owned by the single root `ctx.effect` in `src/client/sidebar-slots.ts` (enforced by Gate 2) so blank sessions and Hero unmounts never drop surface styling.
 
-## Readable CSS & `!important` High-Interest Debt
+## Readable CSS, Budgets & `!important` High-Interest Debt
 
-- Keep all client CSS formatted and line-diffable in `src/client/chrome/theme-styles.ts` (never minify rules onto single lines; Gate 7b rejects lines `> 320` chars and compacts whitespace only at DOM injection in `theme.ts`).
-- Treat every `!important` override against host DOM as high-interest technical debt: Gate 7b ratchets total `!important` declarations at `<= 20` (only down, never up). Prefer native slot props, theme token overrides (`ctx.theme.overrideTokens`), or higher-specificity `.dsha-*` selectors over `!important`.
+- Keep all client CSS formatted and line-diffable in `src/client/chrome/theme-styles.ts` (never minify rules onto single lines; Gate 7b rejects CSS lines `> 320` chars and compacts whitespace only at DOM injection in `theme.ts`).
+- Anti-Goodhart Gate 7b client budgets (`checks/gates/build-freshness.mjs`): total client non-whitespace chars `<= 340,000` (eliminating line-stuffing incentives), TypeScript line length ratchet `<= 426` lines over `220` chars (never add new `> 220` char TS lines), CSS `[class*=]` host-internal attribute selectors `<= 23`, `!important <= 20` (ratcheted down only), and static `.dsha-*` className parity between `theme-styles.ts` and JSX.
+- Gate 2 forbids bare `.toISOString()` display formatting inside `src/client/` (use explicit localized formatting or date-slice helpers) and forbids spreading fake `ctx.provide('sessions'|'remote'|'modelDirectories', ...)` mocks outside `tests/client/slot-runtime-integration.spec.ts`.
+
+## 6-Blade UI Feature-Exit Checklist (Before Calling Any UI Change Done)
+
+1. **Right-column / panel physics (`walk:dirty` 5 viewports)**: Does `pnpm walk:dirty` pass zero overflow, zero occlusion, zero icon-button squish, and valid `elementFromPoint` hit targets across `1440×900`, `1280×800`, `1024×768`, `1024×560`, and 200%-zoom equivalent `720×450` (including tabs inside My Team, Memory Hub, Routines, and Right Reader)?
+2. **Locale purity (`en` & `zh`)**: Under `en-US`, do zero CJK characters leak into rendered slots (`tests/client/slot-runtime-integration.spec.ts` Contract 1 & `geometry-invariants.mjs` `nonCjkLocalePurity`)?
+3. **Double-click & draft concurrency**: Are all create/save/confirm buttons guarded by a synchronous `busyRef` single-flight lock, and do panel switches/closings guard dirty text (`tests/client/ux-invariants-contracts.spec.ts`)?
+4. **Shortcuts & Brand safety**: Do `Alt+Meta+A/N/K` and clicking Brand keep primary Lobby/Home safe without spawning orphan sessions (`cdp:journeys` J8, J10)?
+5. **Cross-panel reader handoff & reload**: Does opening a deliverable from My Team / Matter / Memory Hub mount the live `RightbarSeat` even under throttled `rAF` or session switching, and survive a real `Page.reload()` (`cdp:journeys` J9)?
+6. **Clean unmocked seam**: Did new optional services register in `src/client/index.ts` (including dotted services like `remote.userQuestions`) and pass `cabinet-composition.spec.ts`?
 
 ## Checks
 
@@ -47,7 +57,7 @@ Whenever a client slot shadows, replaces, or trims a native DSH surface (for exa
 2. Restart the web UI with a clean session cwd. A repo cwd leaks this repo's AGENTS.md into the session; the launcher pins the session cwd to the repo root unless overridden:
    `mkdir -p runtime/tmp/scratch/client-ui && ASSISTANT_SESSION_CWD=$(mktemp -d "$PWD/runtime/tmp/scratch/client-ui/session-cwd-XXXXXX") node <repo>/tools/dev/dsh.mjs --profile dev --port 0 --no-open`.
 3. `node probes/cdp/webui-preflight.mjs '<url with token>'` — green before a human opens it. It checks auth, that every combo parses, that our bundle registers, that the boot graph is satisfiable, and that every `remote.<ns>` we inject exists in the Remote manifest.
-4. For layout, shortcut, or cross-slot changes, run `pnpm cdp:journeys` (V5 J1–J8) and `pnpm walk:dirty` (4-viewport geometric invariants) before handing over.
+4. Run `pnpm check:ui` (build + `tests/client` specs + `verify:fast` + `cdp:journeys` J1–J10 + 5-viewport `walk:dirty`) for layout, shortcut, or cross-slot changes before handing over.
 5. Hand over the URL only after that.
 
 `pnpm verify` is the static half (the client bundle stays classic-script-safe, including no bare runtime imports). Preflight is the live half. One green does not cover the other.

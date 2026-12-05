@@ -54,7 +54,7 @@ const SURFACE_RULES = [
   {
     id: 'client-cdp',
     reason: 'browser client UI or frozen CDP journey probes changed',
-    command: 'pnpm cdp:journeys',
+    command: 'pnpm cdp:journeys && pnpm walk:dirty',
     /** @param {string} p */
     match: p =>
       p.startsWith('packages/dsh-smart-assistant/src/client/')

@@ -11,13 +11,20 @@ export const CABINET_ROUTINES_PANEL_ID = 'cabinet-routines'
 
 export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStore): () => ReturnType<typeof ce> {
   return function CabinetRoutinesPanel() {
-    const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store), [busyId, setBusyId] = useState<string | undefined>()
+    const lang = useProductLang(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store), [busyId, setBusyId] = useState<string | undefined>(), busyRef = useRef(false)
     const [creating, setCreating] = useState(false), [rid, setRid] = useState(''), [rtitle, setRtitle] = useState(''), [rseat, setRseat] = useState(''), [rtrigger, setRtrigger] = useState<'manual' | 'desk-inbox'>('manual'), [rprompt, setRprompt] = useState('')
     useEffect(() => { void store.refresh(true) }, [])
     const primary = findPrimarySeat(state), routines = state.routines ?? [], openNativeSchedules = () => openSchedulesPanel(ctx)
     const runBusy = (id: string, work: () => Promise<void>): void => {
-      if (busyId !== undefined) return; setBusyId(id)
-      void work().catch((e: unknown) => showCabinetToast(fmtErr(e, lang), { tone: 'warning', holdMs: 4500 })).finally(() => setBusyId(undefined))
+      if (busyRef.current) return
+      busyRef.current = true
+      setBusyId(id)
+      void work()
+        .catch((e: unknown) => showCabinetToast(fmtErr(e, lang), { tone: 'warning', holdMs: 4500 }))
+        .finally(() => {
+          busyRef.current = false
+          setBusyId(undefined)
+        })
     }
     const onToggle = (id: string, next: boolean): void => runBusy(id, () => store.toggleRoutine(id, next).then(r => { showCabinetToast(r.enabled ? tr(`已开启「${r.title}」`, `Enabled "${r.title}"`, lang) : tr(`已暂停「${r.title}」`, `Paused "${r.title}"`, lang), { tone: 'success' }) }))
     const onRun = (id: string): void => runBusy(id, () => store.runRoutine(id).then(res => {

@@ -1426,6 +1426,54 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     } finally {
       HTMLElement.prototype.scrollIntoView = origScroll
     }
+
+    // J9 regression: stale store written synchronously before fresh RightbarSeat panel mounts -> re-opens on live seat & stops
+    {
+      let curMounted: string | undefined = 'sess-other'
+      let listener: (() => void) | undefined
+      let panelMounted = false
+      let liveExpanded = false
+      let openCalls = 0
+      const panelEl = document.createElement('div')
+      panelEl.setAttribute('data-sidebar-right-session', RESEARCH.currentSessionId)
+      panelEl.setAttribute('data-sidebar-right-panel', 'push')
+      try {
+        openDeliverableInReader({
+          root: { id: 'r-j9' },
+          effect: fn => fn(),
+          uiWorkspace: {
+            openSession: sid => {
+              queueMicrotask(() => {
+                curMounted = sid
+                listener?.()
+              })
+              // Simulate React committing fresh RightbarSeat panel in a subsequent frame
+              setTimeout(() => {
+                panelMounted = true
+                document.body.appendChild(panelEl)
+              }, 35)
+            },
+          },
+          sidebarRight: {
+            mounted: {
+              getSnapshot: () => curMounted,
+              subscribe: fn => { listener = fn; return () => { listener = undefined } },
+            },
+            isExpanded: () => liveExpanded,
+            openTab: () => {},
+            openResource: () => {
+              openCalls += 1
+              if (panelMounted) liveExpanded = true
+            },
+          },
+        }, RESEARCH.currentSessionId, { dir: 'deliverables/q3', title: 'Q3报告' })
+        await new Promise(r => setTimeout(r, 150))
+        expect(openCalls).toBe(2)
+        expect(liveExpanded).toBe(true)
+      } finally {
+        panelEl.remove()
+      }
+    }
     while (cleanups.length > 0) cleanups.pop()!()
   })
 })

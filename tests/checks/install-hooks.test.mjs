@@ -41,7 +41,7 @@ describe('classifyChangedSurfaces', () => {
     ])
     const commands = advice.map(item => item.command)
     expect(commands).toContain('pnpm pack-parity && pnpm release-smoke')
-    expect(commands).toContain('pnpm cdp:journeys')
+    expect(commands).toContain('pnpm cdp:journeys && pnpm walk:dirty')
     expect(commands).toContain('pnpm eval -- --mode replay')
     expect(commands).toContain('pnpm probe:gates')
   })

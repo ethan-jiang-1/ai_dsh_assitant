@@ -506,6 +506,7 @@ export function delay(ms) {
  *   click: (selector: string, label?: string) => Promise<void>,
  *   submitComposerPrompt: (selector: string, text: string) => Promise<void>,
  *   pressShortcut: (spec: { code: string, key: string, primary?: boolean, alt?: boolean, shift?: boolean }) => Promise<void>,
+ *   reload: () => Promise<void>,
  *   consoleProblems: string[],
  *   exceptions: string[],
  *   close: () => Promise<void>,
@@ -830,11 +831,18 @@ export async function launchFrozenCdpPage({
     await send('Emulation.setLocaleOverride', { locale: lang })
     await send('Emulation.setUserAgentOverride', { acceptLanguage: `${lang},${lang.split('-')[0]};q=0.9,en;q=0.8` })
 
+    const reload = async () => {
+      await send('Page.reload', {})
+      await delay(400)
+      await waitFor('return document.readyState === "complete" && (document.querySelectorAll("*").length > 10)', 'reloaded document boot', bootTimeoutMs)
+    }
+
     await waitFor('return document.readyState === "complete" && (document.querySelectorAll("*").length > 10)', 'initial document boot', bootTimeoutMs)
     return {
       evaluate,
       waitFor,
       click,
+      reload,
       submitComposerPrompt,
       pressShortcut,
       consoleProblems,

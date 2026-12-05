@@ -3,8 +3,12 @@ import {
   DEFAULT_VIEWPORT_MATRIX,
   evaluateBadgeGeometry,
   evaluateHeaderTitleGeometry,
+  evaluateHorizontalOverflow,
+  evaluateInteractiveVisibility,
+  evaluateLocaleTextPurity,
   evaluateNarrowRailGeometry,
   evaluateSiblingNoOverlap,
+  evaluateTableAndGridGeometry,
   evaluateViewportGeometry,
   parseViewportMatrix,
   parseViewportSize,
@@ -22,9 +26,9 @@ function rect(left, top, width, height) {
 }
 
 describe('probes/cdp/geometry-invariants (deterministic bounding-rect checks)', () => {
-  it('parses the default 4-viewport matrix and rejects malformed viewport specs', () => {
-    expect(DEFAULT_VIEWPORT_MATRIX).toEqual(['1440x900', '1280x800', '1024x768', '1024x560'])
-    expect(parseViewportMatrix(undefined).map(v => v.label)).toEqual(['1440x900', '1280x800', '1024x768', '1024x560'])
+  it('parses the default 5-viewport matrix (incl. 720x450 200%-zoom equiv) and rejects malformed specs', () => {
+    expect(DEFAULT_VIEWPORT_MATRIX).toEqual(['1440x900', '1280x800', '1024x768', '1024x560', '720x450'])
+    expect(parseViewportMatrix(undefined).map(v => v.label)).toEqual(['1440x900', '1280x800', '1024x768', '1024x560', '720x450'])
     expect(parseViewportMatrix('1280x800, 1024x560')).toEqual([
       { width: 1280, height: 800, label: '1280x800' },
       { width: 1024, height: 560, label: '1024x560' },
@@ -118,5 +122,33 @@ describe('probes/cdp/geometry-invariants (deterministic bounding-rect checks)', 
     }, { requireNarrowRail: true })
     expect(missingRail.ok).toBe(false)
     expect(missingRail.violations).toContain('narrow-rail-expected-visible-but-not-active')
+  })
+
+  it('NEGATIVE CONTROLS (BUG-082/402/403/404/405/407/430/433/438): catches universal layout physics & text purity violations', () => {
+    expect(evaluateHorizontalOverflow([{ label: 'dsha-page-content', scrollWidth: 960, clientWidth: 960 }]).ok).toBe(true)
+    expect(evaluateHorizontalOverflow([{ label: 'dsha-page-content', scrollWidth: 1120, clientWidth: 960 }]).ok).toBe(false)
+
+    expect(evaluateInteractiveVisibility([{ label: 'save', rect: rect(10, 10, 64, 28), hitOk: true }]).ok).toBe(true)
+    expect(evaluateInteractiveVisibility([{ label: 'clipped-tab', rect: rect(10, 10, 8, 28), hitOk: true }]).ok).toBe(false)
+    expect(evaluateInteractiveVisibility([{ label: 'occluded-undo', rect: rect(10, 10, 64, 28), hitOk: false, hitTag: 'toast-2' }]).ok).toBe(false)
+
+    expect(evaluateTableAndGridGeometry({
+      tableColumns: [{ label: 'Detail', width: 180 }],
+      gridCards: [{ label: 'card-1', width: 280 }],
+      iconButtons: [{ label: 'Clear search', width: 28, height: 28 }],
+    }).ok).toBe(true)
+    const badTable = evaluateTableAndGridGeometry({
+      tableColumns: [{ label: 'Detail', width: 22 }],
+      gridCards: [{ label: 'starter-1', width: 85 }],
+      iconButtons: [{ label: 'Clear search', width: 260, height: 28 }],
+    })
+    expect(badTable.ok).toBe(false)
+    expect(badTable.collapsedColumns).toHaveLength(1)
+    expect(badTable.crushedCards).toHaveLength(1)
+    expect(badTable.stretchedIcons).toHaveLength(1)
+
+    expect(evaluateLocaleTextPurity('Last: 2026-12-04 09:30', { allowCjk: false }).ok).toBe(true)
+    expect(evaluateLocaleTextPurity('Last: 2026-12-04T09:30:00.000Z', { allowCjk: true }).ok).toBe(false)
+    expect(evaluateLocaleTextPurity('Last: 新建规则', { allowCjk: false }).hasCjk).toBe(true)
   })
 })

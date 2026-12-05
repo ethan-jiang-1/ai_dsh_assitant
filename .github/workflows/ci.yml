@@ -58,6 +58,9 @@ jobs:
       - name: Run the frozen browser journeys (DOM + disk, keyless replay)
         run: pnpm cdp:journeys
 
+      - name: Run dirty UX walk geometry & physics invariants across all screens and 5 viewports
+        run: pnpm walk:dirty
+
       - name: Verify pnpm/npm tarball & manifest parity
         run: pnpm pack-parity
 

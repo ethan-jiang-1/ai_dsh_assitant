@@ -286,6 +286,9 @@ export function clientAntiPatternProblems({ clientSources }) {
     if (/\/[^/\n]*(?:not found|enoent|sessions\s*目录|credentials\s*目录)[^/\n]*\/[gimsuy]*\s*\.\s*test\s*\(/.test(code) || /\b(?:err|e)\s*\.\s*message\s*\.\s*(?:match|search)\s*\(/.test(code)) {
       problems.push(`${file.path}: matches backend error text via regex — branch on structured errorCode / forbiddenReason instead`)
     }
+    if (/\.toISOString\s*\(/.test(code)) {
+      problems.push(`${file.path}: formats timestamp via raw .toISOString() in client UI — use fmtLocalDateTime / locale formatter instead (BUG-430)`)
+    }
     if (/(?:dataset\.dshaSurface\s*=|delete\s+[^\n;]*dataset\.dshaSurface\b|setAttribute\s*\(\s*['"]data-dsha-surface['"]|removeAttribute\s*\(\s*['"]data-dsha-surface['"])/.test(code)) {
       surfaceWriters.push(file.path)
     }

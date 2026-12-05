@@ -1,12 +1,19 @@
 /**
- * Deterministic `getBoundingClientRect()` geometric invariant evaluators for real Chrome CDP walks.
+ * Deterministic `getBoundingClientRect()` & `elementFromPoint()` geometric invariant evaluators for
+ * real Chrome CDP walks.
  *
  * Pure ESM (zero external deps, zero VLM/screenshot heuristics):
  *   1. Header title width > 24px (`BUG-210`: crushed title in narrow / split headers)
  *   2. Zero pairwise overlap among visible sibling controls in header / action bars (`BUG-210`/`BUG-230`)
  *   3. `.dsha-nav-badge` does not occlude its parent icon's center point (`BUG-213`)
  *   4. Collapsed narrow-rail items (including `+N` overflow) have zero vertical collision with
- *      `.dsha-footer-utils.rail` (`BUG-221`)
+ *      `.dsha-footer-utils.rail` (`BUG-221` / `BUG-431`)
+ *   5. Universal layout physics across every Cabinet surface:
+ *      - Zero unintended horizontal overflow (`scrollWidth <= clientWidth + 2`)
+ *      - Interactive controls non-crushed (`>= 12px`) and center-point hit-testable (`BUG-403`/`404`/`433`)
+ *      - Table column min-width (`>= 44px`, `BUG-082`/`438`), grid card min-width (`>= 120px`, `BUG-405`),
+ *        and icon-only button aspect sanity (`BUG-402`)
+ *      - Locale text purity (zero raw ISO UTC timestamps `BUG-430`; zero CJK when `allowCjk === false`, `BUG-407`)
  *
  * @module probes/cdp/geometry-invariants
  */
@@ -15,6 +22,10 @@
  * @typedef {{ left: number, top: number, right: number, bottom: number, width: number, height: number }} GeometryRect
  * @typedef {{ label: string, rect: GeometryRect }} LabeledRect
  * @typedef {{ label: string, badgeRect: GeometryRect, iconRect: GeometryRect }} BadgeIconPair
+ * @typedef {{ label: string, scrollWidth: number, clientWidth: number }} OverflowMetric
+ * @typedef {{ label: string, rect: GeometryRect, hitOk: boolean, hitTag?: string }} InteractiveControlMetric
+ * @typedef {{ label: string, width: number }} WidthMetric
+ * @typedef {{ label: string, width: number, height: number }} BoxMetric
  * @typedef {{
  *   viewport: { width: number, height: number, label?: string },
  *   headerTitles?: readonly LabeledRect[],
@@ -25,16 +36,25 @@
  *     railItems: readonly LabeledRect[],
  *     footerRect: GeometryRect | null,
  *   },
+ *   overflowContainers?: readonly OverflowMetric[],
+ *   interactiveControls?: readonly InteractiveControlMetric[],
+ *   tableColumns?: readonly WidthMetric[],
+ *   gridCards?: readonly WidthMetric[],
+ *   iconButtons?: readonly BoxMetric[],
  * }} PageGeometrySnapshot
  */
 
-/** Standard 4-viewport matrix covering wide desktop, mainstream laptop, split-pane right reader, and short narrow rail. */
+/** Standard 5-viewport matrix covering wide desktop, laptop, split reader, short narrow rail, and 200%-zoom equivalent (`720x450`). */
 export const DEFAULT_VIEWPORT_MATRIX = Object.freeze([
   '1440x900',
   '1280x800',
   '1024x768',
   '1024x560',
+  '720x450',
 ])
+
+const RAW_ISO_UTC_RE = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/gu
+const CJK_CHAR_RE = /[\u4e00-\u9fff]/u
 
 /**
  * Parse a `WxH` viewport string (e.g. `1024x768`) into positive integer dimensions.
@@ -159,8 +179,8 @@ export function evaluateBadgeGeometry(pairs) {
 }
 
 /**
- * Invariant 4 (`BUG-221`): Collapsed narrow-rail items (including `+N` overflow) must not collide vertically
- * with the bottom `.dsha-footer-utils.rail` cluster.
+ * Invariant 4 (`BUG-221` / `BUG-431`): Collapsed narrow-rail items (including `+N` overflow) must not collide
+ * vertically with the bottom `.dsha-footer-utils.rail` cluster.
  * @param {{ railVisible: boolean, railItems: readonly LabeledRect[], footerRect: GeometryRect | null } | undefined} rail
  * @param {number} [tolerancePx]
  * @returns {{ ok: boolean, active: boolean, checked: number, collisions: Array<{ label: string, itemBottom: number, footerTop: number }> }}
@@ -184,7 +204,107 @@ export function evaluateNarrowRailGeometry(rail, tolerancePx = 1) {
 }
 
 /**
- * Evaluate all 4 deterministic geometric invariants against a single page snapshot.
+ * Invariant 5: Non-scrolling Cabinet layout containers must not overflow horizontally.
+ * @param {readonly OverflowMetric[]} containers
+ * @param {number} [tolerancePx]
+ * @returns {{ ok: boolean, checked: number, overflows: Array<{ label: string, scrollWidth: number, clientWidth: number }> }}
+ */
+export function evaluateHorizontalOverflow(containers, tolerancePx = 2) {
+  /** @type {Array<{ label: string, scrollWidth: number, clientWidth: number }>} */
+  const overflows = []
+  for (const c of containers) {
+    if (c.clientWidth > 0 && c.scrollWidth > c.clientWidth + tolerancePx) {
+      overflows.push({
+        label: c.label,
+        scrollWidth: Math.round(c.scrollWidth),
+        clientWidth: Math.round(c.clientWidth),
+      })
+    }
+  }
+  return { ok: overflows.length === 0, checked: containers.length, overflows }
+}
+
+/**
+ * Invariant 6 (`BUG-403`/`BUG-404`/`BUG-433`): Visible interactive controls must retain hit-testable size
+ * (`>= minSizePx`) and pass `elementFromPoint` center hit-testing without being occluded or clipped.
+ * @param {readonly InteractiveControlMetric[]} controls
+ * @param {number} [minSizePx]
+ * @returns {{ ok: boolean, checked: number, blocked: Array<{ label: string, width: number, height: number, hitOk: boolean, hitTag?: string }> }}
+ */
+export function evaluateInteractiveVisibility(controls, minSizePx = 12) {
+  /** @type {Array<{ label: string, width: number, height: number, hitOk: boolean, hitTag?: string }>} */
+  const blocked = []
+  for (const ctrl of controls) {
+    if (ctrl.rect.width < minSizePx || ctrl.rect.height < minSizePx || ctrl.hitOk === false) {
+      blocked.push({
+        label: ctrl.label,
+        width: Math.round(ctrl.rect.width),
+        height: Math.round(ctrl.rect.height),
+        hitOk: ctrl.hitOk,
+        ...(ctrl.hitTag !== undefined ? { hitTag: ctrl.hitTag } : {}),
+      })
+    }
+  }
+  return { ok: blocked.length === 0, checked: controls.length, blocked }
+}
+
+/**
+ * Invariant 7 (`BUG-082`/`BUG-402`/`BUG-405`/`BUG-438`): Audit table columns must not collapse (`< 44px`),
+ * grid cards must not crush (`< 120px`), and icon-only buttons must not stretch across rows.
+ * @param {{ tableColumns?: readonly WidthMetric[], gridCards?: readonly WidthMetric[], iconButtons?: readonly BoxMetric[] }} input
+ * @returns {{
+ *   ok: boolean,
+ *   collapsedColumns: Array<{ label: string, width: number }>,
+ *   crushedCards: Array<{ label: string, width: number }>,
+ *   stretchedIcons: Array<{ label: string, width: number, height: number }>,
+ * }}
+ */
+export function evaluateTableAndGridGeometry({ tableColumns = [], gridCards = [], iconButtons = [] }) {
+  /** @type {Array<{ label: string, width: number }>} */
+  const collapsedColumns = []
+  for (const col of tableColumns) {
+    if (col.width < 44) collapsedColumns.push({ label: col.label, width: Math.round(col.width) })
+  }
+  /** @type {Array<{ label: string, width: number }>} */
+  const crushedCards = []
+  for (const card of gridCards) {
+    if (card.width < 120) crushedCards.push({ label: card.label, width: Math.round(card.width) })
+  }
+  /** @type {Array<{ label: string, width: number, height: number }>} */
+  const stretchedIcons = []
+  for (const btn of iconButtons) {
+    if (btn.width > 120 && btn.width / Math.max(1, btn.height) > 4) {
+      stretchedIcons.push({ label: btn.label, width: Math.round(btn.width), height: Math.round(btn.height) })
+    }
+  }
+  return {
+    ok: collapsedColumns.length === 0 && crushedCards.length === 0 && stretchedIcons.length === 0,
+    collapsedColumns,
+    crushedCards,
+    stretchedIcons,
+  }
+}
+
+/**
+ * Invariant 8 (`BUG-407`/`BUG-430`): Visible DOM text must never display raw ISO-8601 UTC instants,
+ * and under English locale (`allowCjk = false`) must contain zero CJK characters.
+ * @param {string} text
+ * @param {{ allowCjk?: boolean }} [options]
+ * @returns {{ ok: boolean, rawUtcSamples: string[], hasCjk: boolean }}
+ */
+export function evaluateLocaleTextPurity(text, { allowCjk = true } = {}) {
+  const str = String(text ?? '')
+  const rawUtcSamples = [...str.matchAll(RAW_ISO_UTC_RE)].slice(0, 4).map(m => m[0])
+  const hasCjk = !allowCjk && CJK_CHAR_RE.test(str)
+  return {
+    ok: rawUtcSamples.length === 0 && !hasCjk,
+    rawUtcSamples,
+    hasCjk,
+  }
+}
+
+/**
+ * Evaluate all deterministic geometric invariants against a single page snapshot.
  * @param {PageGeometrySnapshot} snapshot
  * @param {{ requireNarrowRail?: boolean }} [options]
  * @returns {{
@@ -195,6 +315,9 @@ export function evaluateNarrowRailGeometry(rail, tolerancePx = 1) {
  *     headerOverlap: ReturnType<typeof evaluateSiblingNoOverlap>,
  *     badgeOcclusion: ReturnType<typeof evaluateBadgeGeometry>,
  *     narrowRail: ReturnType<typeof evaluateNarrowRailGeometry>,
+ *     horizontalOverflow: ReturnType<typeof evaluateHorizontalOverflow>,
+ *     interactiveVisibility: ReturnType<typeof evaluateInteractiveVisibility>,
+ *     tableAndGrid: ReturnType<typeof evaluateTableAndGridGeometry>,
  *   },
  *   violations: string[],
  * }}
@@ -204,6 +327,13 @@ export function evaluateViewportGeometry(snapshot, options = {}) {
   const headerOverlap = evaluateSiblingNoOverlap(snapshot.headerControls ?? [])
   const badgeOcclusion = evaluateBadgeGeometry(snapshot.badgePairs ?? [])
   const narrowRail = evaluateNarrowRailGeometry(snapshot.narrowRail)
+  const horizontalOverflow = evaluateHorizontalOverflow(snapshot.overflowContainers ?? [])
+  const interactiveVisibility = evaluateInteractiveVisibility(snapshot.interactiveControls ?? [])
+  const tableAndGrid = evaluateTableAndGridGeometry({
+    tableColumns: snapshot.tableColumns ?? [],
+    gridCards: snapshot.gridCards ?? [],
+    iconButtons: snapshot.iconButtons ?? [],
+  })
 
   /** @type {string[]} */
   const violations = []
@@ -222,18 +352,35 @@ export function evaluateViewportGeometry(snapshot, options = {}) {
   if (options.requireNarrowRail === true && !narrowRail.active) {
     violations.push('narrow-rail-expected-visible-but-not-active')
   }
+  if (!horizontalOverflow.ok) {
+    violations.push(`horizontal-overflow: ${JSON.stringify(horizontalOverflow.overflows)}`)
+  }
+  if (!interactiveVisibility.ok) {
+    violations.push(`interactive-clipped-or-occluded: ${JSON.stringify(interactiveVisibility.blocked.slice(0, 5))}`)
+  }
+  if (!tableAndGrid.ok) {
+    violations.push(`table-or-grid-collapse: ${JSON.stringify(tableAndGrid)}`)
+  }
 
   return {
     ok: violations.length === 0,
     viewport: snapshot.viewport.label ?? `${snapshot.viewport.width}x${snapshot.viewport.height}`,
-    checks: { headerTitle, headerOverlap, badgeOcclusion, narrowRail },
+    checks: {
+      headerTitle,
+      headerOverlap,
+      badgeOcclusion,
+      narrowRail,
+      horizontalOverflow,
+      interactiveVisibility,
+      tableAndGrid,
+    },
     violations,
   }
 }
 
 /**
  * Self-contained browser-side collector expression that extracts `PageGeometrySnapshot`
- * using pure `getBoundingClientRect()` (zero layout mutations).
+ * using pure `getBoundingClientRect()` & `elementFromPoint()` (zero layout mutations).
  */
 export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
   const toRect = el => {
@@ -263,7 +410,6 @@ export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
       const s = getComputedStyle(el)
       if (s.display === 'none' || s.visibility === 'hidden') return false
       const r = el.getBoundingClientRect()
-      // Include even 0-width crushed titles if their parent header row is visible!
       const parentRect = el.parentElement ? el.parentElement.getBoundingClientRect() : null
       return parentRect !== null && parentRect.width > 0 && parentRect.height > 0 && r.top >= -4 && r.top < 120
     })
@@ -276,7 +422,6 @@ export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
   const rawHeaderControls = headerRoot
     ? [...headerRoot.querySelectorAll('button, a, [role="button"], .dsha-header-matter-tag, .dsha-util-pill')].filter(isVisible)
     : []
-  // Keep only non-nested controls (exclude inner spans/buttons wrapped by another collected control)
   const headerControls = rawHeaderControls
     .filter(el => !rawHeaderControls.some(other => other !== el && other.contains(el)))
     .filter(el => {
@@ -309,11 +454,86 @@ export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
     : []
   const footerRect = railFooter !== null && isVisible(railFooter) ? toRect(railFooter) : null
 
+  // 5. Non-scrolling Cabinet layout containers must not overflow horizontally
+  const overflowContainers = [...document.querySelectorAll('.dsha-page-content, .dsha-board, .dsha-view')]
+    .filter(isVisible)
+    .filter(el => {
+      const ox = getComputedStyle(el).overflowX
+      return ox !== 'auto' && ox !== 'scroll'
+    })
+    .map(el => ({ label: labelOf(el), scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }))
+
+  // 6. Visible Cabinet interactive controls inside viewport & unclipped by scroll ancestors
+  const hasBlockingOverlay = document.querySelector('[role="dialog"], [aria-modal="true"], [role="menu"]') !== null
+  const interactiveControls = []
+  if (!hasBlockingOverlay) {
+    const visibleReader = [...document.querySelectorAll('.dsha-reader')].find(isVisible)
+    const isFullscreenReader = visibleReader !== undefined && visibleReader.getBoundingClientRect().width >= window.innerWidth * 0.8
+    const surfaceRoots = isFullscreenReader
+      ? [visibleReader]
+      : [...document.querySelectorAll('.dsha-page, .dsha-reader, .dsha-view, .dsha-board, .dsha-footer-utils, .dsha-dock')].filter(isVisible)
+    const insideCabinetSurface = surfaceRoots
+      .flatMap(root => [...root.querySelectorAll('button, [role="tab"], input')])
+      .filter(isVisible)
+    const uniqueCtrls = [...new Set(insideCabinetSurface)].filter(el => !el.classList.contains('dsha-file-hit'))
+    for (const el of uniqueCtrls) {
+      const r = el.getBoundingClientRect()
+      const cx = r.left + r.width / 2
+      const cy = r.top + r.height / 2
+      if (cx < 2 || cx > window.innerWidth - 2 || cy < 2 || cy > window.innerHeight - 2) continue
+      let clippedOffScroll = false
+      for (let p = el.parentElement; p !== null && p !== document.body; p = p.parentElement) {
+        const ps = getComputedStyle(p)
+        if (/(auto|scroll)/.test(ps.overflowY) || /(auto|scroll)/.test(ps.overflowX)) {
+          const pr = p.getBoundingClientRect()
+          if (cx < pr.left + 1 || cx > pr.right - 1 || cy < pr.top + 1 || cy > pr.bottom - 1) {
+            clippedOffScroll = true
+            break
+          }
+        }
+      }
+      if (clippedOffScroll) continue
+      const hit = document.elementFromPoint(cx, cy)
+      const hitOk = hit !== null && (el.contains(hit) || hit.contains(el))
+      interactiveControls.push({
+        label: labelOf(el),
+        rect: toRect(el),
+        hitOk,
+        ...(hitOk ? {} : { hitTag: hit ? (hit.getAttribute('data-testid') || String(hit.className || hit.tagName).slice(0, 40)) : 'none' }),
+      })
+    }
+  }
+
+  // 7. Audit table columns, Grid cards & Icon-only buttons
+  const tableColumns = []
+  const firstAuditRow = document.querySelector('.dsha-audit-tbl thead tr') ?? document.querySelector('.dsha-audit-tbl tbody tr')
+  if (firstAuditRow !== null && isVisible(firstAuditRow)) {
+    for (const cell of firstAuditRow.querySelectorAll('th, td')) {
+      if (!isVisible(cell)) continue
+      tableColumns.push({ label: labelOf(cell), width: cell.getBoundingClientRect().width })
+    }
+  }
+  const gridCards = [...document.querySelectorAll('.dsha-cab-grid > *, .dsha-file-grid > *, .dsha-hero-starter')]
+    .filter(isVisible)
+    .map(el => ({ label: labelOf(el), width: el.getBoundingClientRect().width }))
+  const iconButtons = [...document.querySelectorAll('.dsha-page button[aria-label], .dsha-board button[aria-label], .dsha-reader button[aria-label]')]
+    .filter(isVisible)
+    .filter(el => el.querySelector('svg') !== null && (el.textContent || '').trim() === '')
+    .map(el => {
+      const r = el.getBoundingClientRect()
+      return { label: labelOf(el), width: r.width, height: r.height }
+    })
+
   return {
     viewport: { width: window.innerWidth, height: window.innerHeight, label: window.innerWidth + 'x' + window.innerHeight },
     headerTitles,
     headerControls,
     badgePairs,
     narrowRail: { railVisible, railItems, footerRect },
+    overflowContainers,
+    interactiveControls,
+    tableColumns,
+    gridCards,
+    iconButtons,
   }
 })()`

@@ -47,10 +47,12 @@ export function seedDirtyWalkCabinetHome(probeHome) {
   const dataDir = join(probeHome, 'cabinet')
   const deskDir = join(dataDir, 'desk')
   const sharedDir = join(dataDir, 'shared')
+  const auditDir = join(dataDir, 'audit')
   const inboxDir = join(deskDir, 'inbox')
   const delivDir = join(deskDir, 'deliverables', DIRTY_SEED_IDS.deliverableDirName)
 
   mkdirSync(sharedDir, { recursive: true })
+  mkdirSync(auditDir, { recursive: true })
   mkdirSync(inboxDir, { recursive: true })
   mkdirSync(delivDir, { recursive: true })
 
@@ -282,6 +284,31 @@ export function seedDirtyWalkCabinetHome(probeHome) {
         },
       ],
     }, null, 2)}\n`,
+    'utf8',
+  )
+
+  writeFileSync(
+    join(auditDir, 'ifc-approvals.jsonl'),
+    `${[
+      JSON.stringify({
+        timestamp: '2026-12-02T08:40:00.000Z',
+        kind: 'write-budget-ask',
+        seatId: 'finance',
+        sessionId: DIRTY_SEED_IDS.matterSessionId,
+        toolName: 'cabinet_calc',
+        outcome: 'allowed-clean-query',
+        detail: 'Deterministic offline margin verification passed across A/B tiers',
+      }),
+      JSON.stringify({
+        timestamp: '2026-12-02T08:45:00.000Z',
+        kind: 'hard-deny',
+        seatId: 'research',
+        sessionId: DIRTY_SEED_IDS.routineSourceSessionId,
+        toolName: 'read',
+        outcome: 'denied',
+        detail: 'Blocked external access to confidential desk directory outside clearance',
+      }),
+    ].join('\n')}\n`,
     'utf8',
   )
 
