@@ -290,6 +290,18 @@ const PROBES = [
     },
   },
   {
+    id: 'gate-08-蓝图包跨档技能违约',
+    gate: 8,
+    expect: 'catch',
+    marker: 'morning-brief',
+    expectPattern: /blueprint pack.*morning-brief/,
+    inject: dir => {
+      const target = join(dir, 'packages/dsh-smart-assistant/packs/executive-cabinet/advisors/research/seat.yaml')
+      const text = readFileSync(target, 'utf8')
+      writeFileSync(target, replaceRequired(text, '  - market-sizing\n', '  - market-sizing\n  - morning-brief\n', target))
+    },
+  },
+  {
     id: 'gate-15-行内状态可关闭是(4列表)',
     gate: 15,
     expect: 'catch', // BUG-365 + H1：真实 4 列表（状态非末列）+ blockquote 行内 可关闭：是

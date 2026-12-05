@@ -3193,4 +3193,154 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(readOptionalService(rootCtx, 'remote.userQuestions')).toBeUndefined()
     stopSub()
   })
+
+  it('P4 thin UI: seat drawer submits routing/skills/capabilities/authorizedDir classification, displays knowledge counts, and Routines panel supports inline create & delete', async () => {
+    const seatPosts: Array<Record<string, unknown>> = []
+    const routinePosts: Array<Record<string, unknown>> = []
+    let routines: Array<Record<string, unknown>> = [
+      { id: 'morning-brief', title: '每日晨间简报', seatId: 'chief', trigger: 'manual', prompt: '汇总今日待办', enabled: false },
+    ]
+    const customFetch: FetchLike = async (url, init) => {
+      if (url.endsWith('api/cabinet.state')) {
+        return Response.json({
+          ok: true,
+          dataDir: '/tmp/cab',
+          deskDir: '/tmp/desk',
+          primarySeatId: 'chief',
+          manifest: {
+            schemaVersion: 1,
+            revision: 1,
+            seats: [
+              {
+                id: 'chief',
+                displayName: '私人主理人',
+                roleSummary: '默认前台',
+                preset: 'cabinet-general',
+                clearance: 'confidential',
+                primary: true,
+                canDispatch: true,
+                canConsult: ['finance'],
+                authorizedDirs: [],
+                skills: ['decision-routing'],
+                capabilities: { tools: { fsMode: 'read-write' }, skills: { mode: 'all' }, modelProfile: { reasoningEffort: 'low' } },
+                routing: { whenToConsult: '日常统筹' },
+                badge: '首',
+                color: '#2563eb',
+                currentSessionId: 'sess-chief',
+              },
+              {
+                id: 'finance',
+                displayName: '财务与数据官',
+                roleSummary: '财务测算',
+                preset: 'cabinet-sealed',
+                clearance: 'confidential',
+                canDispatch: false,
+                canConsult: [],
+                authorizedDirs: [],
+                skills: ['project-economics'],
+                capabilities: { tools: { fsMode: 'read-write', calc: true }, skills: { mode: 'scoped' }, modelProfile: { reasoningEffort: 'high' } },
+                routing: { whenToConsult: '利润与现金流核算' },
+                badge: '财',
+                color: '#d97706',
+                currentSessionId: 'sess-fin',
+              },
+            ],
+          },
+          conflicts: [],
+          auditTail: [],
+          deliverables: [],
+          schedulesBySeat: {},
+          knowledgeBySeat: {
+            chief: [{ id: 'cabinet-handbook', title: '协同规范', description: '', scope: 'shared', path: 'shared/knowledge', rootPath: '/tmp/cab/shared/knowledge', classification: 'internal', trust: 'curated', readOnly: true, docCount: 1, source: 'discovered' }],
+            finance: [
+              { id: 'cabinet-handbook', title: '协同规范', description: '', scope: 'shared', path: 'shared/knowledge', rootPath: '/tmp/cab/shared/knowledge', classification: 'internal', trust: 'curated', readOnly: true, docCount: 1, source: 'discovered' },
+              { id: 'finance-standards', title: '财务核算口径', description: '', scope: 'seat', path: 'advisors/finance/knowledge', rootPath: '/tmp/cab/advisors/finance/knowledge', classification: 'confidential', trust: 'curated', readOnly: true, docCount: 1, source: 'discovered' },
+            ],
+          },
+          routines,
+        })
+      }
+      if (url.endsWith('api/cabinet.seat')) {
+        seatPosts.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
+        return Response.json({ ok: true })
+      }
+      if (url.endsWith('api/cabinet.routine')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        routinePosts.push(body)
+        if (body.action === 'create') {
+          const r = body.routine as Record<string, unknown>
+          routines = [...routines, r]
+          return Response.json({ ok: true, routine: r, routines })
+        }
+        if (body.action === 'delete') {
+          routines = routines.filter(r => r.id !== body.id)
+          return Response.json({ ok: true, deletedId: body.id, routines })
+        }
+      }
+      return Response.json({ ok: true })
+    }
+
+    const store = new CabinetClientStore(customFetch)
+    const registered = new Map<string, () => React.ReactElement | null>()
+    const ctx: ClientContext = {
+      root: {},
+      locale: { register: () => () => {}, getSnapshot: () => ({ active: 'zh' }), subscribe: () => () => {} },
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: CABINET_PANEL_ID }), subscribe: () => () => {} }, selectPanel: () => {} },
+      effect: (install) => { install() },
+      slots: { inject: (_n, c) => c(), register: (d, c) => { registered.set(`${d.name}:${String(d.id ?? d.key ?? '')}`, c as never); return () => {} } },
+    }
+    registerCabinetPanel(ctx, store)
+    const { registerRoutinesPanel, CABINET_ROUTINES_PANEL_ID } = await import('../../packages/dsh-smart-assistant/src/client/routines-panel')
+    registerRoutinesPanel(ctx, store)
+
+    const CabPanel = registered.get(`main:${CABINET_PANEL_ID}`)!
+    const mCab = mount(React.createElement(CabPanel))
+    await act(async () => { await store.refresh() })
+
+    // Seat cards display resolved knowledge collection counts
+    expect(mCab.el.querySelector('[data-testid="dsha-seat-card-finance"]')?.textContent).toContain('2 知识库')
+    expect(mCab.el.querySelector('[data-testid="dsha-seat-card-chief"]')?.textContent).toContain('1 知识库')
+
+    // Open finance edit form, verify loaded capabilities/routing/knowledge tags, switch fsMode -> read-only, submit
+    await act(async () => { (mCab.el.querySelector('[data-testid="dsha-seat-more-finance"] button') as HTMLButtonElement).click(); await Promise.resolve() })
+    const editBtn = [...mCab.el.querySelectorAll('[data-testid="dsha-seat-card-finance"] [role="menuitem"]')].find(b => b.textContent?.includes('编辑席位')) as HTMLButtonElement
+    await act(async () => { editBtn.click(); await Promise.resolve() })
+    const formEl = mCab.el.querySelector('[data-testid="dsha-seat-form"]')!
+    expect(formEl.textContent).toContain('财务核算口径')
+    const selects = [...formEl.querySelectorAll('select')] as HTMLSelectElement[]
+    const fsSelect = selects.find(s => [...s.options].some(o => o.value === 'read-only'))!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(fsSelect, 'read-only')
+      fsSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => { (mCab.el.querySelector('[data-testid="dsha-seat-submit"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    expect(seatPosts).toHaveLength(1)
+    expect((seatPosts[0]!.capabilities as { tools?: { fsMode?: string } })?.tools?.fsMode).toBe('read-only')
+    expect((seatPosts[0]!.routing as { whenToConsult?: string })?.whenToConsult).toBe('利润与现金流核算')
+    mCab.unmount()
+
+    // Routines panel inline create + delete dual-oracle check
+    const RoutPanel = registered.get(`main:${CABINET_ROUTINES_PANEL_ID}`)!
+    const mRout = mount(React.createElement(RoutPanel))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    await act(async () => { (mRout.el.querySelector('[data-testid="dsha-routine-add"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    const rInputs = [...mRout.el.querySelectorAll('[data-testid="dsha-routine-form"] input')] as HTMLInputElement[]
+    await act(async () => {
+      const setIn = (el: HTMLInputElement, val: string) => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, val)
+        el.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+      setIn(rInputs[0]!, 'weekly-risk')
+      setIn(rInputs[1]!, '周度风控复盘')
+      setIn(rInputs[2]!, '复盘本周高风险合同条款。')
+    })
+    await act(async () => { (mRout.el.querySelector('[data-testid="dsha-routine-submit"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    expect(routinePosts.some(p => p.action === 'create' && (p.routine as { id?: string })?.id === 'weekly-risk')).toBe(true)
+    expect(mRout.el.querySelector('[data-testid="dsha-routine-card-weekly-risk"]')).not.toBeNull()
+
+    await act(async () => { (mRout.el.querySelector('[data-testid="dsha-routine-del-weekly-risk"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    expect(routinePosts.some(p => p.action === 'delete' && p.id === 'weekly-risk')).toBe(true)
+    expect(mRout.el.querySelector('[data-testid="dsha-routine-card-weekly-risk"]')).toBeNull()
+    mRout.unmount()
+  })
 })

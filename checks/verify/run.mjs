@@ -50,6 +50,7 @@ import {
   runtimeTsconfigProblems,
   gateWiringProblems,
   compositionHygieneProblems,
+  blueprintPackIntegrityProblems,
   dshHomeInheritanceProblems,
   scratchPathProblems,
   machineLocalPathProblems,
@@ -196,8 +197,8 @@ check('gate 07: dual-end tsdown build freshness (Node + Browser) & classic-scrip
   }),
 ], { slow: true })
 
-check('gate 08: YAML composition hygiene, closure rules, override ledger & headless parity', () =>
-  compositionHygieneProblems({
+check('gate 08: YAML composition hygiene, blueprint pack integrity, closure rules, override ledger & headless parity', () => [
+  ...compositionHygieneProblems({
     yamlFiles: readFileObjs([
       join(packageDir, 'cordis.patch.yml'),
       join(packageDir, 'headless.patch.yml'),
@@ -210,7 +211,12 @@ check('gate 08: YAML composition hygiene, closure rules, override ledger & headl
     productDocText: read(join(repoRoot, 'docs', 'contracts', 'product.md')),
     packageDir,
     upstreamDocText: read(join(repoRoot, 'vendor', 'UPSTREAM.md')),
-  }))
+  }),
+  ...blueprintPackIntegrityProblems({
+    repoRoot,
+    packDir: join(packageDir, 'packs', 'executive-cabinet'),
+  }),
+])
 
 // ── Group C: Safety & Isolation (Gates 9–12) ────────────────────────────────────────────────
 
@@ -418,7 +424,7 @@ check('gate 16: Agent Note tree/format/body/owner/discovery/pointers/archive & s
     ...walk(join(coreDir, 'src'), ['.ts']),
     ...walk(join(packageDir, 'src'), ['.ts']),
     ...walk(join(packageDir, 'presets'), ['.yml', '.yaml']),
-    ...walk(join(packageDir, 'seeds'), ['.yml', '.yaml']),
+    ...walk(join(packageDir, 'packs'), ['.yml', '.yaml']),
     join(packageDir, 'cordis.patch.yml'),
     join(packageDir, 'package.json'),
     join(packageDir, 'bootstrap.mjs'),

@@ -28,7 +28,10 @@ export {
   runtimeTsconfigProblems,
   gateWiringProblems,
 } from '../gates/resolution.mjs'
-export { compositionHygieneProblems } from '../gates/composition.mjs'
+export {
+  compositionHygieneProblems,
+  blueprintPackIntegrityProblems,
+} from '../gates/composition.mjs'
 export {
   dshHomeInheritanceProblems,
   scratchPathProblems,

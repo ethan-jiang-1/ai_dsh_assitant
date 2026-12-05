@@ -3,6 +3,7 @@
  * no duplicate directory-picker, no office-to-pdf in presets), override ledger parity, export-target
  * parity, and headless `cabinet-roster` disablement.
  */
+import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { guardDirectExecution, parseCordisYaml } from './shared.mjs'
@@ -226,6 +227,48 @@ export function compositionHygieneProblems({
   }
 
   return problems
+}
+
+/**
+ * Gate 8b (RE-02 Fitness Function): Validate shipped blueprint packs (`packs/executive-cabinet/`)
+ * via the single-source-of-truth `cabinet-core` validator (`tools/maintenance/cabinet-cli.mjs`) —
+ * zero shadow schema — enforcing schema, physical tier ceilings, skill tool/tier compatibility,
+ * and knowledge classification ceilings with actionable remediation hints.
+ * @param {{ repoRoot: string, packDir: string }} input
+ * @returns {string[]}
+ */
+export function blueprintPackIntegrityProblems({ repoRoot, packDir }) {
+  if (!existsSync(packDir)) {
+    return [`blueprint pack missing at ${packDir} — restore packages/dsh-smart-assistant/packs/executive-cabinet/`]
+  }
+  const cliPath = join(repoRoot, 'tools', 'maintenance', 'cabinet-cli.mjs')
+  if (!existsSync(cliPath)) {
+    return [`blueprint pack validator CLI missing at ${cliPath}`]
+  }
+  const res = spawnSync(
+    process.execPath,
+    ['--import', 'tsx/esm', cliPath, 'validate', '--json', packDir],
+    {
+      cwd: repoRoot,
+      env: { ...process.env, TSX_TSCONFIG_PATH: 'tsconfig.tsx.json' },
+      encoding: 'utf8',
+    },
+  )
+  const raw = (res.stdout ?? '').trim()
+  if (raw === '') {
+    const errOut = (res.stderr ?? '').trim() || `exit ${String(res.status)}`
+    return [`blueprint pack validator failed to run (${errOut}) — run \`pnpm cabinet:validate\` to diagnose`]
+  }
+  try {
+    const report = /** @type {{ ok?: boolean, errors?: string[] }} */ (JSON.parse(raw))
+    if (report.ok === true) return []
+    const errs = Array.isArray(report.errors) && report.errors.length > 0
+      ? report.errors
+      : [`blueprint pack validation returned ok=false (exit ${String(res.status)})`]
+    return errs.map(e => `blueprint pack (${packDir}): ${e} — fix in pack.yaml / advisors/<id>/seat.yaml and verify with \`pnpm cabinet:validate\``)
+  } catch {
+    return [`blueprint pack validator produced non-JSON output — run \`pnpm cabinet:validate\` to inspect`]
+  }
 }
 // 库模块：单独执行时必须响亮失败，绝不静默 exit 0（BUG-118）。
 guardDirectExecution(import.meta.url)
