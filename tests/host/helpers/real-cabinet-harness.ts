@@ -9,8 +9,12 @@ import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import AgentPresets, { type PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
 import { loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
+import AuthorizationService from '@deepseek-ai/dsh-authorization'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
+import LocalCredentialProvider from '@deepseek-ai/dsh-credentials-local'
+import PlatformAccount from '@deepseek-ai/dsh-deepseek-account-platform'
 import GoalService from '@deepseek-ai/dsh-goal'
+import * as LlmDeepSeekAccount from '@deepseek-ai/dsh-llm-deepseek-account'
 import * as LlmDeepSeek from '@deepseek-ai/dsh-llm-deepseek-api-key'
 import {
   installLlmReplay,
@@ -72,6 +76,12 @@ import * as cabinetHost from '../../../packages/dsh-smart-assistant/src/index.ts
 import { type CabinetHostService } from '../../../packages/dsh-smart-assistant/src/index.ts'
 import * as cabinetRoster from '../../../packages/dsh-smart-assistant/src/roster.ts'
 import { type CabinetRosterService } from '../../../packages/dsh-smart-assistant/src/roster.ts'
+import {
+  DEFAULT_DEEPSEEK_MODEL,
+  resolveDshLiveCredentials,
+  stageIsolatedCredentials,
+  type ResolvedDshLiveCredentials,
+} from '../../../tools/dev/lib/dev-credentials.mjs'
 
 export const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
 export const BUNDLE_PKG_DIR = join(REPO_ROOT, 'packages', 'dsh-smart-assistant')
@@ -108,6 +118,8 @@ export interface RealCabinetHarnessOptions {
   readonly confidentialSeed?: { readonly relPath: string; readonly content: string }
   /** Mount the real DeepSeek provider adapter so `live` suites can drive the shipping path. */
   readonly realProvider?: boolean
+  /** Pre-resolved DSH native live credentials (defaults to `resolveDshLiveCredentials()` when `realProvider` is true). */
+  readonly liveCredentials?: ResolvedDshLiveCredentials
   /** Mount real DeepSeek HTTP adapter + LlmRetry pointed at a local MockLlmServer. */
   readonly mockLlmServer?: {
     readonly baseURL: string
@@ -428,8 +440,23 @@ export async function createRealCabinetHarness(
     })
     await mountAgentLoopTestHarness(ctx)
 
+    const liveCreds = options.realProvider === true
+      ? (options.liveCredentials ?? resolveDshLiveCredentials({ repoRoot: REPO_ROOT }))
+      : undefined
+
     if (options.realProvider === true) {
-      await ctx.plugin(LlmDeepSeek, {})
+      if (liveCreds !== undefined) {
+        const stagedCredPath = stageIsolatedCredentials(dshHome, liveCreds)
+        await ctx.plugin(LocalCredentialProvider, { path: stagedCredPath, watch: false })
+        if (liveCreds.provider === 'deepseek-account') {
+          await ctx.plugin(AuthorizationService)
+          await ctx.plugin(PlatformAccount, {})
+          await ctx.plugin(LlmDeepSeekAccount, {})
+        }
+      }
+      await ctx.plugin(LlmDeepSeek, {
+        ...(liveCreds?.baseURL ? { baseURL: liveCreds.baseURL } : {}),
+      })
       await ctx.plugin(Retry)
     }
 
@@ -496,8 +523,16 @@ export async function createRealCabinetHarness(
       },
     } as never)
 
-    const defaultProvider = options.mockLlmServer !== undefined || options.realProvider === true ? 'deepseek-official' : 'mock'
-    const defaultModel = options.mockLlmServer !== undefined ? 'mock-model' : 'mock'
+    const defaultProvider = options.mockLlmServer !== undefined
+      ? 'deepseek-official'
+      : options.realProvider === true
+        ? (liveCreds?.provider ?? 'deepseek-official')
+        : 'mock'
+    const defaultModel = options.mockLlmServer !== undefined
+      ? 'mock-model'
+      : options.realProvider === true
+        ? (liveCreds?.defaultModel ?? DEFAULT_DEEPSEEK_MODEL)
+        : 'mock'
 
     const createViaController = async (req: { workspaceId?: string; cwd?: string; agentPreset?: string; title?: string }) => {
       const ws = req.workspaceId === undefined

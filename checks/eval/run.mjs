@@ -14,10 +14,11 @@
  * Usage:
  *   node checks/eval/run.mjs [--mode replay|noop|live] [--suite <id>] [--case <id>] [--repeat <n>] [--baseline <report.json>] [--out <file>] [--metamorphic] [--json] [--audit-only]
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import yaml from 'yaml'
+import { describeCredentialSource, resolveDshLiveCredentials } from '../../tools/dev/lib/dev-credentials.mjs'
 import { mkTmpDir } from '../../tools/dev/tmp.mjs'
 import { auditEvalConfigText, stripYamlComments } from './lib/config-audit.mjs'
 import { gradeTrial, runGraderSelfCheck } from './lib/grader.mjs'
@@ -65,30 +66,6 @@ function parseArgs(argv) {
     }
   }
   return opts
-}
-
-/**
- * Discover `.env.local` or `process.env` DeepSeek credentials ONLY when explicitly requested in `live` mode.
- * Never prints or leaks secret keys.
- */
-function resolveLiveDeepSeekCredentials() {
-  let apiKey = process.env.DEEPSEEK_API_KEY?.trim() ?? ''
-  let baseURL = process.env.DEEPSEEK_BASE_URL?.trim() || undefined
-  const envLocal = join(repoRoot, '.env.local')
-  if (apiKey === '' && existsSync(envLocal)) {
-    const lines = readFileSync(envLocal, 'utf8').split(/\r?\n/u)
-    for (const line of lines) {
-      const trimmed = line.trim()
-      if (trimmed === '' || trimmed.startsWith('#')) continue
-      const eq = trimmed.indexOf('=')
-      if (eq < 1) continue
-      const k = trimmed.slice(0, eq).trim()
-      const v = trimmed.slice(eq + 1).trim().replace(/^['"]|['"]$/gu, '')
-      if (k === 'DEEPSEEK_API_KEY' && v !== '') apiKey = v
-      if (k === 'DEEPSEEK_BASE_URL' && v !== '' && !baseURL) baseURL = v
-    }
-  }
-  return apiKey === '' ? undefined : { apiKey, ...(baseURL ? { baseURL } : {}) }
 }
 
 /** @returns {Array<Record<string, unknown>>} */
@@ -153,10 +130,13 @@ async function main() {
 
   let liveCreds
   if (opts.mode === 'live') {
-    liveCreds = resolveLiveDeepSeekCredentials()
+    liveCreds = resolveDshLiveCredentials({ repoRoot })
     if (liveCreds === undefined) {
-      console.error('evals: BLOCKED — live mode requested but DEEPSEEK_API_KEY is absent in env and .env.local')
+      console.error('evals: BLOCKED — live mode requested but no DeepSeek credential found in DSH store (runtime/harness-home/.credentials.yaml or $ASSISTANT_DSH_HOME), DEEPSEEK_API_KEY env, or .env.local')
       process.exit(2)
+    }
+    if (!opts.json) {
+      process.stderr.write(`[eval] live auth via DSH native store (${describeCredentialSource(liveCreds)})\n`)
     }
   }
 

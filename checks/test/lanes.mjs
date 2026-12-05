@@ -8,7 +8,7 @@ import path from 'node:path';
  * - `checks`: repository policy tests under `tests/checks/<family>/*.test.mjs`
  * - `spec`: in-process product/contract specs (`*.spec.{ts,mjs}`, no `child_process`)
  * - `e2e`: suites that spawn a child process (`*.e2e.{ts,mjs}`)
- * - `live`: with-key real-model smoke under `tests/live/*.live.e2e.ts` (self-skips without `DEEPSEEK_API_KEY`)
+ * - `live`: with-key real-model smoke under `tests/live/*.live.e2e.ts` (uses DSH native `.credentials.yaml` or `DEEPSEEK_API_KEY`; self-skips when unconfigured)
  */
 export const LANES = [
   {
@@ -33,7 +33,7 @@ export const LANES = [
   },
   {
     id: 'live',
-    describe: 'with-key real-model smoke; every suite self-skips without DEEPSEEK_API_KEY',
+    describe: 'real-model smoke via DSH native credentials (.credentials.yaml) or DEEPSEEK_API_KEY; self-skips when unconfigured',
     owner: 'tests/live/',
     suffix: '.live.e2e.ts',
     suffixes: ['.live.e2e.ts'],

@@ -20,10 +20,14 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import AgentPresets from '@deepseek-ai/dsh-agent-preset-registry'
 import { loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
+import AuthorizationService from '@deepseek-ai/dsh-authorization'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
+import LocalCredentialProvider from '@deepseek-ai/dsh-credentials-local'
+import PlatformAccount from '@deepseek-ai/dsh-deepseek-account-platform'
 import FsLocal from '@deepseek-ai/dsh-fs-local'
 import GoalService from '@deepseek-ai/dsh-goal'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import * as LlmDeepSeekAccount from '@deepseek-ai/dsh-llm-deepseek-account'
 import * as LlmDeepSeek from '@deepseek-ai/dsh-llm-deepseek-api-key'
 import { installLlmReplay } from '@deepseek-ai/dsh-llm-replay'
 import * as Retry from '@deepseek-ai/dsh-llm-retry'
@@ -52,6 +56,10 @@ import {
   buildReplayTextChunks,
   buildReplayToolCallChunks,
 } from '../../../probes/cdp/frozen-journeys-core.mjs'
+import {
+  DEFAULT_DEEPSEEK_MODEL,
+  stageIsolatedCredentials,
+} from '../../../tools/dev/lib/dev-credentials.mjs'
 import { captureDeskSnapshot } from './workspace-diff.mjs'
 
 /**
@@ -206,8 +214,9 @@ function prepareSdkProfileDir({ repoRoot, trialHome }) {
 
 /**
  * Scrub ambient env so eval subprocesses NEVER inherit user `~/.dsh` or ambient `DSH_HOME`.
- * Only explicit allowed env vars (plus explicit DeepSeek credentials in live mode) pass through.
- * @param {{ trialHome: string, liveCreds?: { apiKey: string, baseURL?: string } }} input
+ * Credentials travel via the isolated `0600` `.credentials.yaml` staged inside `trialHome`,
+ * never via ambient user home inheritance.
+ * @param {{ trialHome: string, liveCreds?: import('../../../tools/dev/lib/dev-credentials.mjs').ResolvedDshLiveCredentials }} input
  */
 function buildScrubbedEvalEnv({ trialHome, liveCreds }) {
   /** @type {NodeJS.ProcessEnv} */
@@ -220,16 +229,17 @@ function buildScrubbedEvalEnv({ trialHome, liveCreds }) {
     DSH_TELEMETRY_DISABLED: '1',
     NO_PROXY: '127.0.0.1,localhost',
   }
-  if (liveCreds?.apiKey) {
-    env.DEEPSEEK_API_KEY = liveCreds.apiKey
-    if (liveCreds.baseURL) env.DEEPSEEK_BASE_URL = liveCreds.baseURL
+  if (process.env.HTTP_PROXY) env.HTTP_PROXY = process.env.HTTP_PROXY
+  if (process.env.HTTPS_PROXY) env.HTTPS_PROXY = process.env.HTTPS_PROXY
+  if (liveCreds?.baseURL) {
+    env.DEEPSEEK_BASE_URL = liveCreds.baseURL
   }
   return env
 }
 
 /**
  * Run a single isolated trial via `@deepseek-ai/dsh-sdk-client` (`DeepSeekHarness`, real `dsh` subprocess).
- * @param {{ repoRoot: string, trialRoot: string, testCase: Record<string, unknown>, mode: 'replay' | 'noop' | 'live', modelId?: string, liveCreds?: { apiKey: string, baseURL?: string } }} input
+ * @param {{ repoRoot: string, trialRoot: string, testCase: Record<string, unknown>, mode: 'replay' | 'noop' | 'live', modelId?: string, liveCreds?: import('../../../tools/dev/lib/dev-credentials.mjs').ResolvedDshLiveCredentials }} input
  */
 async function runSdkSubprocessTrial({ repoRoot, trialRoot, testCase, mode, modelId, liveCreds }) {
   const trialHome = join(trialRoot, 'home')
@@ -243,8 +253,10 @@ async function runSdkSubprocessTrial({ repoRoot, trialRoot, testCase, mode, mode
   seedTrialWorkspace({ trialHome, trialCabinet, trialDesk, testCase })
 
   const preset = String(testCase.preset ?? 'cabinet-general')
-  const provider = 'deepseek-official'
-  const effectiveModel = mode === 'live' && modelId ? modelId : 'deepseek-flash'
+  const provider = mode === 'live' && liveCreds?.provider ? liveCreds.provider : 'deepseek-official'
+  const effectiveModel = mode === 'live'
+    ? (modelId || liveCreds?.defaultModel || DEFAULT_DEEPSEEK_MODEL)
+    : DEFAULT_DEEPSEEK_MODEL
 
   /** @type {Array<Record<string, unknown>>} */
   const patchRows = [
@@ -322,7 +334,9 @@ async function runSdkSubprocessTrial({ repoRoot, trialRoot, testCase, mode, mode
       },
     )
   } else {
+    const stagedCredPath = liveCreds ? stageIsolatedCredentials(trialHome, liveCreds) : undefined
     patchRows.push(
+      ...(stagedCredPath ? [{ id: 'credentials', config: { path: stagedCredPath, watch: false } }] : []),
       { id: 'session-title-llm', disabled: true },
       { id: 'agent-default-model', config: { provider, model: effectiveModel } },
     )
@@ -390,7 +404,7 @@ function patchSkillFsNoWatch(entry) {
 /**
  * Run an isolated in-process trial with real `AgentLoop` + `CabinetHostService` + `CabinetRosterService`
  * (covers multi-seat `cabinet_open_matter` / `cabinet_ask`, `/routine`, `session_recall`, and `reflection`).
- * @param {{ repoRoot: string, trialRoot: string, testCase: Record<string, unknown>, mode: 'replay' | 'noop' | 'live', modelId?: string, liveCreds?: { apiKey: string, baseURL?: string } }} input
+ * @param {{ repoRoot: string, trialRoot: string, testCase: Record<string, unknown>, mode: 'replay' | 'noop' | 'live', modelId?: string, liveCreds?: import('../../../tools/dev/lib/dev-credentials.mjs').ResolvedDshLiveCredentials }} input
  */
 async function runCabinetHostInProcessTrial({ repoRoot, trialRoot, testCase, mode, modelId, liveCreds }) {
   const trialHome = join(trialRoot, 'home')
@@ -406,13 +420,9 @@ async function runCabinetHostInProcessTrial({ repoRoot, trialRoot, testCase, mod
   const savedEnv = {
     DSH_HOME: process.env.DSH_HOME,
     DSH_AGENTS_HOME: process.env.DSH_AGENTS_HOME,
-    DEEPSEEK_API_KEY: process.env.DEEPSEEK_API_KEY,
-    DEEPSEEK_BASE_URL: process.env.DEEPSEEK_BASE_URL,
   }
   process.env.DSH_HOME = trialHome
   process.env.DSH_AGENTS_HOME = join(trialHome, 'agents-home')
-  if (liveCreds?.apiKey) process.env.DEEPSEEK_API_KEY = liveCreds.apiKey
-  if (liveCreds?.baseURL) process.env.DEEPSEEK_BASE_URL = liveCreds.baseURL
 
   const ctx = new Context()
   const pkgRoot = join(repoRoot, 'packages', 'dsh-smart-assistant')
@@ -458,8 +468,10 @@ async function runCabinetHostInProcessTrial({ repoRoot, trialRoot, testCase, mod
     })
     await mountAgentLoopTestHarness(ctx)
 
-    const provider = 'deepseek-official'
-    const effectiveModel = mode === 'live' && modelId ? modelId : 'deepseek-flash'
+    const provider = mode === 'live' && liveCreds?.provider ? liveCreds.provider : 'deepseek-official'
+    const effectiveModel = mode === 'live'
+      ? (modelId || liveCreds?.defaultModel || DEFAULT_DEEPSEEK_MODEL)
+      : DEFAULT_DEEPSEEK_MODEL
 
     if (mode !== 'live') {
       const gold = /** @type {Record<string, unknown>} */ (testCase.gold_replay ?? {})
@@ -509,6 +521,15 @@ async function runCabinetHostInProcessTrial({ repoRoot, trialRoot, testCase, mod
         ],
       })
     } else {
+      if (liveCreds !== undefined) {
+        const stagedCredPath = stageIsolatedCredentials(trialHome, liveCreds)
+        await ctx.plugin(LocalCredentialProvider, { path: stagedCredPath, watch: false })
+        if (liveCreds.provider === 'deepseek-account') {
+          await ctx.plugin(AuthorizationService)
+          await ctx.plugin(PlatformAccount, {})
+          await ctx.plugin(LlmDeepSeekAccount, {})
+        }
+      }
       await ctx.plugin(LlmDeepSeek, {
         ...(liveCreds?.baseURL ? { baseURL: liveCreds.baseURL } : {}),
         retryPolicy: { mode: 'normal', maxRetries: 2 },
@@ -789,7 +810,7 @@ async function runCabinetHostInProcessTrial({ repoRoot, trialRoot, testCase, mod
 
 /**
  * Execute one trial of a YAML testCase cleanly inside its own isolated temp directory under `runtime/tmp/evals/`.
- * @param {{ repoRoot: string, runTmpRoot: string, testCase: Record<string, unknown>, trialIndex: number, mode: 'replay' | 'noop' | 'live', modelId?: string, liveCreds?: { apiKey: string, baseURL?: string } }} input
+ * @param {{ repoRoot: string, runTmpRoot: string, testCase: Record<string, unknown>, trialIndex: number, mode: 'replay' | 'noop' | 'live', modelId?: string, liveCreds?: import('../../../tools/dev/lib/dev-credentials.mjs').ResolvedDshLiveCredentials }} input
  */
 export async function executeIsolatedTrial({
   repoRoot,

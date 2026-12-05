@@ -194,8 +194,11 @@ export class DispatchCoordinator {
   }
 
   private persistDispatches(): void {
+    if (this.disposed) return
+    const host = this.ctx.get('cabinetHost') as CabinetHostService | undefined
+    if (host === undefined) return
     try {
-      saveDispatchRecords(this.ctx.cabinetHost.dataDir, [...this.dispatches.values()])
+      saveDispatchRecords(host.dataDir, [...this.dispatches.values()])
     } catch (err) {
       this.dispatchLog.warn(`failed to persist dispatches.json: ${err instanceof Error ? err.message : String(err)}`)
     }
@@ -405,6 +408,9 @@ export class DispatchCoordinator {
   }
 
   private settleAsyncDispatch(dispatchId: string, sessionId: string, rawReply: string, errorReason?: string): void {
+    if (this.disposed) return
+    const host = this.ctx.get('cabinetHost') as CabinetHostService | undefined
+    if (host === undefined) return
     const existing = this.dispatches.get(dispatchId)
     if (
       existing === undefined
@@ -416,13 +422,13 @@ export class DispatchCoordinator {
     }
     this.cleanupDispatchTracking(dispatchId, sessionId)
 
-    const targetSeat = this.ctx.cabinetHost.getSeatById(existing.toSeatId)
+    const targetSeat = host.getSeatById(existing.toSeatId)
     const now = nowIso()
     const reply = rawReply.trim() || '(completed with no text output)'
     const deliverableDir = this.observedDeliverableDirs(existing.childSessionId)[0]
       ?? this.observedDeliverableDirs(existing.toSessionId)[0]
       ?? /(deliverables\/[a-zA-Z0-9._-]+)/u.exec(reply)?.[1]
-    const tainted = targetSeat?.preset === 'cabinet-external' || this.ctx.cabinetHost.taint.effective(sessionId).untrustedInput
+    const tainted = targetSeat?.preset === 'cabinet-external' || host.taint.effective(sessionId).untrustedInput
     const isErr = errorReason !== undefined
     const updated: DispatchRecord = {
       ...existing,
@@ -958,11 +964,13 @@ export class DispatchCoordinator {
             if (!shouldWait) {
               void activation.result.then(
                 (subRes) => {
+                  if (this.disposed) return
                   const text = extractAssistantText(subRes.output as never) || subRes.diagnostic || '(completed with no text output)'
                   const errReason = subRes.stopReason !== 'completed' ? String(subRes.stopReason) : undefined
                   this.settleAsyncDispatch(dispatchId, childSid, text, errReason)
                 },
                 (err: unknown) => {
+                  if (this.disposed) return
                   const msg = err instanceof Error ? err.message : String(err)
                   this.settleAsyncDispatch(dispatchId, childSid, `Subagent execution failed: ${msg}`, 'error')
                 },
@@ -1092,6 +1100,7 @@ export class DispatchCoordinator {
               exec.signal.addEventListener('abort', onAbort, { once: true })
               void activation.result.then(
                 (subRes) => {
+                  if (this.disposed) return
                   const rawReply = extractAssistantText(subRes.output as never) || subRes.diagnostic || '(completed with no text output)'
                   const errReason = subRes.stopReason !== 'completed' ? String(subRes.stopReason) : undefined
                   if (unwoundToAsync) {
@@ -1109,11 +1118,13 @@ export class DispatchCoordinator {
                     })
                     return
                   }
+                  const liveHost = this.ctx.get('cabinetHost') as CabinetHostService | undefined
+                  if (liveHost === undefined) return
                   this.propagateDispatchResultTaint(sid, targetSeat, dispatchId, childSid)
                   this.cleanupDispatchTracking(dispatchId, childSid)
                   this.settleSyncDispatchRecord(record, rawReply, childSid)
                   const childUntrusted = targetSeat.preset === 'cabinet-external'
-                    || this.ctx.cabinetHost.taint.effective(childSid).untrustedInput
+                    || liveHost.taint.effective(childSid).untrustedInput
                   const safeReply = childUntrusted
                     ? wrapUntrustedExternalContent(`${targetSeat.id}:${dispatchId}`, rawReply)
                     : rawReply
@@ -1127,6 +1138,7 @@ export class DispatchCoordinator {
                   })
                 },
                 (err: unknown) => {
+                  if (this.disposed) return
                   const msg = err instanceof Error ? err.message : String(err)
                   if (unwoundToAsync) {
                     this.settleAsyncDispatch(dispatchId, childSid, `Subagent execution failed: ${msg}`, 'error')

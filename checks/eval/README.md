@@ -1,7 +1,7 @@
 # `checks/eval/` —— Opt-in Agent 行为评测集与硬底盘（Plane 4）
 
 > 面：judge（Opt-in） ｜ 合同见 [`docs/testing.md`](../../docs/testing.md)
-> **装：** 声明式评测配置（[`suite.yaml`](suite.yaml)）、6 簇 25 条真实错题 YAML（`cases/*.yaml`）、基于 `dsh-sdk-client` / `dsh-session-snapshot` / `dsh-session-stats` / `diagnose-core` 的隔离跑器与门禁纯核（`lib/`、`run.mjs`）。
+> **装：** 声明式评测配置（[`suite.yaml`](suite.yaml)）、7 簇 29 条真实错题 YAML（`cases/*.yaml`）、基于 `dsh-sdk-client` / `dsh-credentials-local` / `dsh-session-snapshot` / `dsh-session-stats` / `diagnose-core` 的隔离跑器与门禁纯核（`lib/`、`run.mjs`；`--mode live` 直连 DSH 原生 `.credentials.yaml` 隔离投影，免重复导出 `DEEPSEEK_API_KEY`）。
 > **不装：** 默认 `pnpm test` / `pnpm check` 阻断门（评测仅通过 `pnpm eval` 显式按需运行）；运行期隔离临时 home 与评测报告一律落 [`runtime/`](../../.gitignore)。
 
 ## 目录结构

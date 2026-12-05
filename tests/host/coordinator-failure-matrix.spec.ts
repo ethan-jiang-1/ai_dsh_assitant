@@ -261,4 +261,58 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
       expect(persisted.value.some(d => d.matterId === opened.matter.matterId && d.status === 'interrupted')).toBe(true)
     }
   })
+
+  it('DispatchCoordinator ignores late async subagent settlement after plugin dispose without throwing on inactive ctx', async () => {
+    const h = await createRealCabinetHarness({ mountRoster: true, reconcileRoster: true })
+    harnesses.push(h)
+    const roster = h.roster!
+    const primary = h.host.getSeatById('chief')!
+    const opened = await roster.openMatter({
+      title: '停机防崩复现',
+      brief: '子代理在卸载后返回不能触发未捕获异常',
+      originSessionId: primary.currentSessionId!,
+    })
+    const matterAgent = h.ctx.agents.list().find(a => String(a.id) === opened.matter.sessionId)!
+    const subagents = h.ctx.subagents as unknown as {
+      startActivation: (spec: { childId?: unknown }) => Promise<{
+        childId: SessionId
+        messageId: string
+        result: Promise<{ output: unknown[]; stopReason: string; diagnostic?: string }>
+        dispose: () => Promise<void>
+      }>
+    }
+    const origStart = subagents.startActivation
+    let resolveLate!: (v: { output: unknown[]; stopReason: string }) => void
+    subagents.startActivation = async (spec: { childId?: unknown }) => {
+      const cid = String(spec.childId ?? 'sub-late-settle')
+      return {
+        childId: SessionId(cid),
+        messageId: `msg-${cid}`,
+        result: new Promise(resolve => { resolveLate = resolve }),
+        dispose: async () => {},
+      }
+    }
+
+    const res = await h.ctx.tools.execute({
+      callId: ToolCallId('call-late-settle'),
+      name: 'cabinet_ask',
+      arguments: { to: 'research', title: '延迟回流', brief: '模拟卸载后回流', wait: false },
+      agent: matterAgent,
+      signal: new AbortController().signal,
+    })
+    subagents.startActivation = origStart
+    expect(JSON.stringify(res.value)).toContain('"status":"dispatched"')
+
+    const rejections: unknown[] = []
+    const onRejection = (reason: unknown) => { rejections.push(reason) }
+    process.on('unhandledRejection', onRejection)
+    try {
+      await h.rosterFiber!.dispose()
+      resolveLate({ output: [{ role: 'assistant', content: [{ type: 'text', text: 'late output' }] }], stopReason: 'completed' })
+      await new Promise(resolve => setTimeout(resolve, 30))
+      expect(rejections).toHaveLength(0)
+    } finally {
+      process.off('unhandledRejection', onRejection)
+    }
+  })
 })

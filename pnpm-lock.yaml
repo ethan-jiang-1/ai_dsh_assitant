@@ -45,6 +45,9 @@ importers:
       '@deepseek-ai/dsh-app-boot':
         specifier: workspace:*
         version: link:vendor/dsh/packages/boot/app-boot
+      '@deepseek-ai/dsh-authorization':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/credentials/authorization
       '@deepseek-ai/dsh-client-locale':
         specifier: workspace:*
         version: link:vendor/dsh/packages/client/locale
@@ -84,6 +87,18 @@ importers:
       '@deepseek-ai/dsh-compaction-tool-result-pruner':
         specifier: workspace:*
         version: link:vendor/dsh/packages/compaction/compaction-tool-result-pruner
+      '@deepseek-ai/dsh-credentials':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/credentials/credentials
+      '@deepseek-ai/dsh-credentials-local':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/credentials/credentials-local
+      '@deepseek-ai/dsh-deepseek-account':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/credentials/deepseek-account
+      '@deepseek-ai/dsh-deepseek-account-platform':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/credentials/deepseek-account-platform
       '@deepseek-ai/dsh-fs-local':
         specifier: workspace:*
         version: link:vendor/dsh/packages/fs/fs-local
@@ -93,6 +108,9 @@ importers:
       '@deepseek-ai/dsh-llm':
         specifier: workspace:*
         version: link:vendor/dsh/packages/llm/llm
+      '@deepseek-ai/dsh-llm-deepseek-account':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/llm/llm-deepseek-account
       '@deepseek-ai/dsh-llm-deepseek-api-key':
         specifier: workspace:*
         version: link:vendor/dsh/packages/llm/llm-deepseek-api-key

@@ -51,7 +51,7 @@
 | `tests/checks/*.test.mjs` | `checks` | 门禁负控 | V2 机械门禁负例（prove-it-red）、测试跑器防空跑与静音背压、冻结 CDP 旅程纯核、[`checks/eval/`](../checks/eval/README.md) 评分/配置/统计/蜕变与校准 Judge 负例单测 | `pnpm test:checks` |
 | `probes/cdp/webui-frozen-journeys.mjs` | `cdp`（Opt-in） | 4 · 5（浏览器面） | 真 `bin` + 真 profile + `--patch` 回放驱动的 **V5 J1–J8** 冻结 Web 旅程（首步深想/指派、原生 `timed` `ask_user_question` 芯片拍板、多事项卡、右栏溯源、AmbientDock、Routine、归档恢复、快捷键平权与专席表面态，前后端双核验） | `pnpm cdp:journeys` |
 | `probes/cdp/webui-ux-walk.mjs`（`--dirty-seed`） | `cdp`（Opt-in） | 4（浏览器脏态面） | 隔离临时 home 预埋脏态并实测 UI↔落盘闭环 + 4 视口（`1440×900`/`1280×800`/`1024×768`/`1024×560` 窄轨）确定性 `getBoundingClientRect()` 几何不变量（[`probes/cdp/geometry-invariants.mjs`](../probes/cdp/geometry-invariants.mjs)） | `pnpm walk:dirty` |
-| `tests/live/*.live.e2e.ts` | `live`（默认随 `pnpm test` 执行，缺 Key 显式自跳） | 4·5（真模型面） | 真 `deepseek-official` provider 跑一条封密档顾问冒烟：真模型回话 + 磁盘会话日志可独立重读 + 计量非零 | `pnpm test` / `node checks/test/run.mjs --lane live` |
+| `tests/live/*.live.e2e.ts` | `live`（默认随 `pnpm test` 执行；直读 DSH 原生 `.credentials.yaml` 或 `DEEPSEEK_API_KEY`，未配置或 `ASSISTANT_SKIP_LIVE=1` 时显式自跳） | 4·5（真模型面） | 经 `@deepseek-ai/dsh-credentials-local` 隔离投影驱动真 `deepseek-official` / `deepseek-account` 跑一条封密档顾问冒烟：真模型回话 + 磁盘会话日志可独立重读 + 计量非零 | `pnpm test` / `node checks/test/run.mjs --lane live` |
 | `checks/release/release-smoke.mjs` | 发版地板 | 4（子进程产物面） | `pnpm pack` → 干净 profile 真安装 → 证明 `cabinet-host` + `cabinet-roster` 经裸包名解析后 ACTIVE | `pnpm release-smoke` |
 | `checks/eval/run.mjs` | `eval`（Opt-in） | — | 7 簇 29 题 behavioral suite + 1998 蜕变等价触发回归（`--mode replay\|noop\|live`、`--metamorphic`） | `pnpm eval` |
 
