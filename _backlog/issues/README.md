@@ -6,7 +6,6 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
-| [261205-bugs-395-424-systemic-remediation](261205-bugs-395-424-systemic-remediation.md) | 待落地 | BUG-395–424 系统性根因分析与全量修复收口（30 项，Wave 1–5 + 全量验收） |
 
 ## 写一张卡
 

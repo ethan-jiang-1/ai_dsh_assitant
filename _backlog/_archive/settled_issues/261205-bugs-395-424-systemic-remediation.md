@@ -1,13 +1,13 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-05
 ---
 
 # BUG-395–424 系统性根因分析与全量修复收口（30 项）
 
-> 立卡：2026-12-05 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 可关闭：否
+> 立卡：2026-12-05 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 审查：agent — `pnpm check`（409/409 测试 + 17/17 门禁，Gate 7b 客户端 `2671/3000` LOC） + `pnpm probe:gates`（15/15） + `pnpm cdp:journeys`（8/8） + `pnpm walk:dirty`（4 视口全绿） + live CDP 实机探针全绿 + `pnpm verify-notes-archive` 绿｜去向：none ｜ 可关闭：是
 
-> 来源：用户本轮明确授权根据 handoff 自主按仓库流程分析根因、拟定计划并全面推进修复 [`../bugs/`](../bugs/README.md) 全部 30 项活跃缺陷（`BUG-395`–`BUG-424`，含 2 个 P0 与 28 个 P1），严格遵守 `vendor/dsh` 只读铁律（Gate 5）、客户端 `<= 3,000` LOC 与 `!important <= 20` 预算（Gate 7b）及 [`docs/testing.md`](../../docs/testing.md) 五级测试台阶。
+> 来源：用户本轮明确授权根据 handoff 自主按仓库流程分析根因、拟定计划并全面推进修复 [`../../bugs/README.md`](../../bugs/README.md) 全部 30 项活跃缺陷（`BUG-395`–`BUG-424`，含 2 个 P0 与 28 个 P1），严格遵守 `vendor/dsh` 只读铁律（Gate 5）、客户端 `<= 3,000` LOC 与 `!important <= 20` 预算（Gate 7b）及 [`docs/testing.md`](../../../docs/testing.md) 五级测试台阶。
 
 ## 外部结果三要素
 
@@ -22,8 +22,8 @@ opened: 2026-12-05
 
 ## 已知与未决
 
-- **历史 ADR 与否决边界核对**：已查阅 [`docs/architecture.md`](../../docs/architecture.md)、[`docs/policy.md`](../../docs/policy.md)、[`docs/testing.md`](../../docs/testing.md)、4 份薄合同（[`product.md`](../../docs/contracts/product.md) · [`presets.md`](../../docs/contracts/presets.md) · [`security.md`](../../docs/contracts/security.md) · [`data-model.md`](../../docs/contracts/data-model.md)）、[`notes/rejected/`](../../notes/rejected/AGENTS.md) 与 [`_backlog/triggers.md`](../triggers.md)：
-  - 严守 `vendor/dsh/` 只读（Gate 5）、不禁用原生 `ui-sidebar`（Gate 3）、不引入自造并行 UI 壳（[`2026-12-03-parallel-ui-shells-and-dual-chat-drawer.md`](../../notes/rejected/feature/2026-12-03-parallel-ui-shells-and-dual-chat-drawer.md)）、客户端逻辑 TS `<= 3,000` LOC 且 CSS 单行 `<= 320` / `!important <= 20`（Gate 7b）。
+- **历史 ADR 与否决边界核对**：已查阅 [`docs/architecture.md`](../../../docs/architecture.md)、[`docs/policy.md`](../../../docs/policy.md)、[`docs/testing.md`](../../../docs/testing.md)、4 份薄合同（[`product.md`](../../../docs/contracts/product.md) · [`presets.md`](../../../docs/contracts/presets.md) · [`security.md`](../../../docs/contracts/security.md) · [`data-model.md`](../../../docs/contracts/data-model.md)）、[`notes/rejected/`](../../../notes/rejected/AGENTS.md) 与 [`_backlog/triggers.md`](../../triggers.md)：
+  - 严守 `vendor/dsh/` 只读（Gate 5）、不禁用原生 `ui-sidebar`（Gate 3）、不引入自造并行 UI 壳（[`2026-12-03-parallel-ui-shells-and-dual-chat-drawer.md`](../../../notes/rejected/feature/2026-12-03-parallel-ui-shells-and-dual-chat-drawer.md)）、客户端逻辑 TS `<= 3,000` LOC 且 CSS 单行 `<= 320` / `!important <= 20`（Gate 7b）。
 
 ## 方案与取舍
 
@@ -48,12 +48,17 @@ opened: 2026-12-05
 | Slice 2 · Wave 2 Store 并发、根级轮询与事项/轮次生命期 | `BUG-398/399/400/418/419/420/424` | `pnpm typecheck && pnpm build && pnpm test:spec -- action-board-and-native-ux slot-runtime-integration real-loop-replay-and-chaos cabinet-host-and-roster cabinet-routes` (5 files, 53/53 passed) | 已完成 |
 | Slice 3 · Wave 3 记忆完整性、`记住这条` 与跨会话隔离 | `BUG-401/416/421/422/423` | `pnpm typecheck && pnpm build && pnpm test:spec -- companion-and-provenance cabinet-routes cabinet-host-and-roster bug-109-114-contracts bug-158-proposals` (5 files, 65/65 passed) | 已完成 |
 | Slice 4 · Wave 4 溯源阅读器、复核凭证与常规流程 | `BUG-409/410/411/412/413/414` | `pnpm typecheck && pnpm build && pnpm test:spec -- verify-reader reader-and-markdown action-board-and-native-ux companion-and-provenance cabinet-routes cabinet-host-and-roster cabinet-ui-slots` (7 files, 94/94 passed) | 已完成 |
-| Slice 5 · Wave 5 CSS/布局/Chrome、目录选择器与英文双语 | `BUG-402/403/404/405/406/407/408` | `pnpm typecheck && pnpm build && pnpm test:spec -- action-board-and-native-ux cabinet-ui-slots companion-and-provenance reader-and-markdown slot-runtime-integration` (5 files, 70/70 passed) + `pnpm verify:fast` (16/16 passed; Gate 7b 2961/3000 LOC) | 已完成 |
-| Slice 6 · 全量验证、CDP 实机复测、卡片归档与 Note 体检 | 全量验收与归档 | 进行中 | 进行中 |
+| Slice 5 · Wave 5 CSS/布局/Chrome、目录选择器与英文双语 | `BUG-402/403/404/405/406/407/408` | `pnpm typecheck && pnpm build && pnpm test:spec -- action-board-and-native-ux cabinet-ui-slots companion-and-provenance reader-and-markdown slot-runtime-integration` (5 files, 70/70 passed) + `pnpm verify:fast` (16/16 passed; commit `dc60bed`) | 已完成 |
+| Slice 6 · 全量验证、CDP 实机复测、客户端收敛与卡片归档 | 全量验收与归档 | `refactor(client)` 收敛共享助手（`4489980`，客户端 `2,671/3,000` LOC 消除 Gate 7b 90% 预警） + `pnpm check`（59 文件 pass + 1 skip live，409/409 测试 + 17/17 门禁）+ `pnpm probe:gates`（15/15）+ `pnpm cdp:journeys`（8/8 `consoleProblems=0, exceptions=0`）+ `pnpm walk:dirty`（4 视口全绿）+ fresh dev 实例 live CDP 复测全绿 + `pnpm verify-notes-archive` 绿 + 30 张缺陷卡归档与 Note 体检 | 已完成 |
+
+## 阶段收口 Agent Note 体检报告
+
+- **现存总量盘点**（`git ls-files notes/`）：`implemented/` 共 17 篇（`architecture` 3 · `feature` 5 · `process` 6 · `testing` 3）、`rejected/` 共 5 篇（`architecture` 2 · `feature` 1 · `process` 1 · `testing` 1）、`archived/` 共 1 篇（`2026-11-29-v3-quick-chat-and-first-mile-ux.md`）、`proposed/` 0 篇。
+- **体检动作结果**：新建 0 篇 · 删除 0 篇 · 冻结 0 篇（已有 `archived/` 保持冻结）· 保留 17 篇 `implemented/` + 5 篇 `rejected/`；全仓已记录架构/流程决策均与 V2 现态及 Gate 16 对齐，本轮 30 项缺陷修复均按 [`2026-11-30-note-intake-owner-first.md`](../../../notes/implemented/process/2026-11-30-note-intake-owner-first.md) 计 `去向：none`。
 
 ## 关闭条件
 
-- [ ] Slice 1–6 状态均为 `已完成`；
-- [ ] `BUG-395`–`BUG-424` 全部归档至 `_backlog/_archive/fixed_bugs/`；
-- [ ] `pnpm check` 及补充浏览器 CDP 验证全部通过；
-- [ ] 完成 `审查：agent — …`、阶段收口 Note 体检并归档本卡至 `_backlog/_archive/settled_issues/`。
+- [x] Slice 1–6 状态均为 `已完成`；
+- [x] `BUG-395`–`BUG-424` 全部归档至 `_backlog/_archive/fixed_bugs/`；
+- [x] `pnpm check` 及补充浏览器 CDP 验证全部通过；
+- [x] 完成 `审查：agent — …`、阶段收口 Note 体检并归档本卡至 `_backlog/_archive/settled_issues/`。
