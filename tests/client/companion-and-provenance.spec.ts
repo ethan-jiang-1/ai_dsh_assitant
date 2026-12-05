@@ -1079,7 +1079,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
                   getSnapshot: () => ({ current: { provider: 'deepseek', model: 'm1', reasoningEffort: effort }, groups: [{ models: [{ id: 'm1', reasoning: { efforts } }] }] }),
                   subscribe: (fn: () => void) => { subModel = fn; return () => { subModel = undefined } },
                 },
-                select: async () => ({ ok: true }),
+                select: async (sel: unknown) => { selectedCalls.push(sel); return { ok: true } },
               }),
             }),
           })
@@ -1203,6 +1203,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     })
     await store.refresh()
 
+    const selectedCalls: unknown[] = []
     let msSnap: { next: { provider: string; model: string; reasoningEffort?: string } | null; lastUsed: null } = { next: null, lastUsed: null }
     let msListener: (() => void) | undefined
     let regComp: ((p: { sessionId?: string }) => React.ReactElement | null) | undefined
@@ -1236,7 +1237,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
                   }),
                   subscribe: () => () => {},
                 },
-                select: async () => ({ ok: true }),
+                select: async (sel: unknown) => { selectedCalls.push(sel); return { ok: true } },
               }),
             }),
           })
@@ -1255,6 +1256,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
       await Promise.resolve(); await Promise.resolve()
     })
     expect(intentPosts).toContainEqual({ sessionId: SEAT.currentSessionId, depthMode: 'deep' })
+    expect(selectedCalls).toContainEqual({ provider: 'deepseek', model: 'v4', reasoningEffort: 'high' })
 
     // Switching native ModelSelect to 'max' -> highlights deep and syncs turnIntent
     msSnap = { next: { provider: 'deepseek', model: 'v4', reasoningEffort: 'max' }, lastUsed: null }

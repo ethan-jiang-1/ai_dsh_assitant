@@ -11,9 +11,10 @@ const tierCode = (preset: string, lang: 'zh' | 'en'): string => preset === 'cabi
 
 type NativeModelDirectory = {
   readonly store: {
-    getSnapshot: () => { readonly current: { readonly provider: string; readonly model: string; readonly reasoningEffort?: string } | null; readonly groups: readonly { readonly models: readonly { readonly id: string; readonly reasoning?: { readonly efforts: readonly { readonly id: string }[] } }[] }[] }
+    getSnapshot: () => { readonly current: { readonly provider: string; readonly model: string; readonly reasoningEffort?: string } | null; readonly routable?: boolean | null; readonly groups: readonly { readonly models: readonly { readonly id: string; readonly reasoning?: { readonly efforts: readonly { readonly id: string }[] } }[] }[] }
     subscribe?: (listener: () => void) => () => void
   }
+  readonly load?: () => Promise<ReturnType<NativeModelDirectory['store']['getSnapshot']>>
   select: (selection: { readonly provider: string; readonly model: string; readonly reasoningEffort?: string }) => Promise<{ readonly ok?: boolean; readonly error?: { readonly message?: string } }>
 }
 
@@ -50,25 +51,30 @@ function readNativeModelState(ctx: ClientContext, sid: string | undefined): { re
 }
 
 /** Move the native effort to the tier the toggle claims; `high` mirrors what the row actually shows. */
-export async function syncDepthToNative(sid: string, deep: boolean): Promise<{ readonly ok: boolean; readonly high?: boolean }> {
+export async function syncDepthToNative(sid: string, deep: boolean, hasExplicitSelection = true): Promise<{ readonly ok: boolean; readonly high?: boolean }> {
   if (modelDirectories === undefined) return { ok: true }
   try {
-    const directory = modelDirectories.directoryFor(sid), snapshot = directory.store.getSnapshot(), current = snapshot.current
-    if (current === null) return { ok: false }
+    const directory = modelDirectories.directoryFor(sid)
+    let snapshot = directory.store.getSnapshot()
+    if (snapshot.current === null && typeof directory.load === 'function') snapshot = await directory.load().catch(() => snapshot)
+    const current = snapshot.current; if (current === null) return { ok: true }
     const high = effortToHigh(current.reasoningEffort), efforts = snapshot.groups.flatMap(g => g.models).find(m => m.id === current.model)?.reasoning?.efforts ?? []
-    if (deep && current.reasoningEffort === 'max') return { ok: true, high: true }
+    if (efforts.length === 0) return { ok: true }
+    if (deep && current.reasoningEffort === 'max' && hasExplicitSelection) return { ok: true, high: true }
     const target = deep ? (efforts.find(e => e.id === 'high') ?? (efforts.length > 1 && efforts.at(-1)?.id !== 'low' ? efforts.at(-1) : undefined)) : (efforts.find(e => e.id === 'low') ?? (efforts.length > 1 && efforts[0]?.id !== 'high' ? efforts[0] : undefined))
     if (target === undefined) return { ok: false, ...(high !== undefined ? { high } : {}) }
-    if (target.id === current.reasoningEffort) return { ok: true, ...(high !== undefined ? { high } : {}) }
+    if (hasExplicitSelection && target.id === current.reasoningEffort) return { ok: true, ...(high !== undefined ? { high } : {}) }
     const result = await directory.select({ provider: current.provider, model: current.model, reasoningEffort: target.id })
+    const errCode = (result?.error as { readonly code?: string } | undefined)?.code
+    if (result?.ok === false && (snapshot.routable === false || errCode === 'session/model-unavailable' || /model-unavailable|before sending a message/iu.test(result.error?.message ?? ''))) return { ok: true }
     return { ok: result?.ok !== false, ...(high !== undefined ? { high } : {}) }
   } catch { return { ok: false } }
 }
-export async function applyTurnIntentWithSync(store: CabinetClientStore, sid: string, patch: { readonly depthMode?: 'quick' | 'deep'; readonly delegateSeatId?: string | null }, lang: 'zh' | 'en'): Promise<void> {
+export async function applyTurnIntentWithSync(store: CabinetClientStore, sid: string, patch: { readonly depthMode?: 'quick' | 'deep'; readonly delegateSeatId?: string | null }, lang: 'zh' | 'en', hasExplicitSelection = true): Promise<void> {
   const prevDepth = store.getSnapshot().turnIntentBySession?.[sid]?.depthMode ?? 'quick'
   try { await store.setTurnIntent(sid, patch) } catch (err: unknown) { showCabinetToast(fmtErr(err, lang), { tone: 'warning', holdMs: 4200 }); return }
   if (patch.depthMode === undefined) return
-  const sync = await syncDepthToNative(sid, patch.depthMode === 'deep'); if (sync.ok) return
+  const sync = await syncDepthToNative(sid, patch.depthMode === 'deep', hasExplicitSelection); if (sync.ok) return
   const fallbackDepth = sync.high !== undefined ? (sync.high ? 'deep' : 'quick') : prevDepth
   void store.setTurnIntent(sid, { depthMode: fallbackDepth }).catch(() => {})
   showCabinetToast(tr('原生档位当前不可切换，本轮已保留当前显示。', 'Native effort cannot change right now; kept current setting.', lang), { tone: 'warning', holdMs: 4200 })
@@ -116,7 +122,8 @@ export function createComposerControls(ctx: ClientContext, store: CabinetClientS
     const activeSeat = consultable.find(s => s.id === intent.delegateSeatId)
     const update = (patch: { readonly depthMode?: 'quick' | 'deep'; readonly delegateSeatId?: string | null }): void => {
       if (busy) return; setBusy(true); syncingRef.current = patch.depthMode !== undefined
-      void applyTurnIntentWithSync(store, activeSid, patch, lang).finally(() => { syncingRef.current = false; setBusy(false) })
+      const proj = readProjectedModelSelection(ctx, activeSid), hasExplicit = proj === undefined ? true : proj.next !== null && proj.next !== undefined
+      void applyTurnIntentWithSync(store, activeSid, patch, lang, hasExplicit).finally(() => { syncingRef.current = false; setBusy(false) })
     }
     const menuItems = [{ id: '__auto__', label: tr('幕僚：自动路由', 'Team: Auto', lang) }, ...consultable.map(s => ({ id: s.id, label: `${s.displayName} [${tierCode(s.preset, lang)}]` }))]
     const noDepthTitle = !canToggleDepth ? tr('当前模型不支持调节思考深度', 'Current model has only one reasoning effort', lang) : undefined
