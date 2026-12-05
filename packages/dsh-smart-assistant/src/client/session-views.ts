@@ -22,58 +22,35 @@ const plainBoundarySummary = (seat: SeatSpec, lang: 'zh' | 'en'): string => {
   return tr(pair[0], pair[1], lang)
 }
 
-/**
- * BUG-131: the handoff rail stores a raw Markdown slice, and a 240-char cut can land mid-link.
- * Strip fences, links (complete OR truncated), table separator rows and cell pipes before the
- * preview reaches the rail, then end on an ellipsis instead of a half sentence.
- */
+/** BUG-131: strip fenced blocks, Markdown links (complete or truncated), and table separators before rail preview. */
 export const cleanPreview = (raw: string): string => {
-  const flat = raw
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/\[([^\]]*)\]\([^)]*\)?/g, '$1')
-    .replace(/^\s*\|?[\s:|-]{3,}\|?\s*$/gm, ' ')
-    .replace(/[|*`#>]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
+  const flat = raw.replace(/```[\s\S]*?```/g, ' ').replace(/\[([^\]]*)\]\([^)]*\)?/g, '$1').replace(/^\s*\|?[\s:|-]{3,}\|?\s*$/gm, ' ').replace(/[|*`#>]+/g, ' ').replace(/\s+/g, ' ').trim()
   return flat.length > 180 ? `${flat.slice(0, 180).replace(/[\s,，、;；:：.。]+$/u, '')}…` : flat
 }
 
-/**
- * BUG-126: the host keeps ONE scroll container for the chat tab and every companion tab, so a
- * newly mounted companion view inherits the chat's scrollTop (measured 100% at the bottom). Reset
- * the nearest scrollable ancestor on mount and on session switch only — never on a plain
- * re-render, or a user's own scroll would be yanked back every time a poll lands.
- */
+/** BUG-126: reset nearest shared scroll ancestor on mount / session switch only (never on polls). */
 function useCompanionTopAnchor(sessionId?: string): { readonly ref: (node: HTMLElement | null) => void } {
-  const { useEffect, useRef } = reactSurface()
-  const nodeRef = useRef<HTMLElement | null>(null)
+  const { useEffect, useRef } = reactSurface(), nodeRef = useRef<HTMLElement | null>(null)
   useEffect(() => {
-    const node = nodeRef.current
-    if (node === null) return undefined
+    const node = nodeRef.current; if (node === null) return undefined
     const toTop = (): void => {
       if (typeof getComputedStyle !== 'function') return
-      let el: HTMLElement | null = node
-      while (el !== null) {
-        const overflow = getComputedStyle(el).overflowY
-        if (overflow === 'auto' || overflow === 'scroll') { el.scrollTop = 0; return }
-        el = el.parentElement
+      for (let el: HTMLElement | null = node; el !== null; el = el.parentElement) {
+        const ov = getComputedStyle(el).overflowY
+        if (ov === 'auto' || ov === 'scroll') { el.scrollTop = 0; return }
       }
     }
     toTop()
-    // The host commits its own「scroll to bottom」in the first frame after the tab swap; a single
-    // follow-up reset covers that frame without fighting later user scrolling.
     const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(toTop) : undefined
     return () => { if (raf !== undefined && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf) }
   }, [sessionId])
-  return { ref: (node) => { nodeRef.current = node } }
+  return { ref: node => { nodeRef.current = node } }
 }
 
 const mvCard = (testId: string, ...children: Array<ReturnType<typeof ce> | null>) => ce('div', { className: 'dsha-cab-card', 'data-testid': testId }, ...children)
-const DISPATCH_BADGE: Readonly<Record<string, readonly [cls: string, zh: string, en: string]>> = {
-  waiting_approval: ['warn', '待你确认', 'Needs approval'],
-  interrupted: ['warn', '已中断', 'Interrupted'],
-  done: ['ok', '已完成', 'Done'],
-}
+const DISPATCH_BADGE: Readonly<Record<string, readonly [cls: string, zh: string, en: string]>> = { waiting_approval: ['warn', '待你确认', 'Needs approval'], interrupted: ['warn', '已中断', 'Interrupted'], done: ['ok', '已完成', 'Done'] }
+const rBtn = (label: string, onClick: () => void, o?: { readonly pri?: boolean; readonly disabled?: boolean; readonly testId?: string }) =>
+  ce('button', { type: 'button', className: `dsha-reader-btn${o?.pri ? ' pri' : ''}`, disabled: o?.disabled, 'data-testid': o?.testId, onClick }, label)
 
 export function createProgressView(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> {
   return function CabinetProgressView({ sessionId }) {
@@ -82,29 +59,19 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
     const refreshCommitments = (isMounted = () => true): void => { void store.readFile('shared/commitments.md').then(r => { if (isMounted()) setCommitments(r.content) }, () => {}) }
     useEffect(() => { let off = false; setErr(undefined); void store.refresh(true); refreshCommitments(() => !off); return () => { off = true } }, [sessionId])
 
-    const primary = findPrimarySeat(state), activeSid = sessionId ?? primary?.currentSessionId, currentMatter = findMatterBySession(state, activeSid)
-    const seat = activeSid ? findSeatBySession(state, activeSid) : undefined
-    const isLobbyMain = primary?.currentSessionId !== undefined && activeSid === primary.currentSessionId
-    const specialistSeat = !isLobbyMain && seat !== undefined && seat.id !== primary?.id ? seat : undefined
-    const isTopic = !isLobbyMain && currentMatter === undefined && specialistSeat === undefined && isPrimaryTopicSession(state, activeSid)
-    const isEphemeral = !isLobbyMain && currentMatter === undefined && specialistSeat === undefined && !isTopic
-    const allDispatches = mergeDispatches(state)
-    const dispatches = currentMatter !== undefined ? allDispatches.filter(d => d.matterId === currentMatter.matterId || d.fromSessionId === currentMatter.sessionId)
-      : specialistSeat !== undefined ? allDispatches.filter(d => d.toSeatId === specialistSeat.id || d.fromSessionId === activeSid)
-        : isTopic ? allDispatches.filter(d => d.fromSessionId === activeSid) : allDispatches
+    const primary = findPrimarySeat(state), activeSid = sessionId ?? primary?.currentSessionId, currentMatter = findMatterBySession(state, activeSid), seat = activeSid ? findSeatBySession(state, activeSid) : undefined
+    const isLobbyMain = primary?.currentSessionId !== undefined && activeSid === primary.currentSessionId, specialistSeat = !isLobbyMain && seat !== undefined && seat.id !== primary?.id ? seat : undefined
+    const isTopic = !isLobbyMain && currentMatter === undefined && specialistSeat === undefined && isPrimaryTopicSession(state, activeSid), isEphemeral = !isLobbyMain && currentMatter === undefined && specialistSeat === undefined && !isTopic
+    const allDispatches = mergeDispatches(state), dispatches = currentMatter !== undefined ? allDispatches.filter(d => d.matterId === currentMatter.matterId || d.fromSessionId === currentMatter.sessionId) : specialistSeat !== undefined ? allDispatches.filter(d => d.toSeatId === specialistSeat.id || d.fromSessionId === activeSid) : isTopic ? allDispatches.filter(d => d.fromSessionId === activeSid) : allDispatches
     const scopedDelivSet = new Set([...(currentMatter?.deliverableDirs ?? []), ...dispatches.map(d => d.deliverableDir).filter((x): x is string => Boolean(x))])
-    const deliverables = currentMatter !== undefined ? state.deliverables.filter(item => scopedDelivSet.has(item.dir))
-      : specialistSeat !== undefined ? state.deliverables.filter(item => item.authorSeatId === specialistSeat.id || scopedDelivSet.has(item.dir))
-        : isTopic ? state.deliverables.filter(item => scopedDelivSet.has(item.dir)) : state.deliverables
-    const activeMatters = (state.matters ?? []).filter(m => m.status !== 'archived')
-    const arrivals = isLobbyMain ? (state.inboxArrivals ?? []) : []
-    const allSchedules = flattenSchedules(state)
-    const schedules = isLobbyMain ? allSchedules : specialistSeat !== undefined ? (state.schedulesBySeat[specialistSeat.id] ?? []).map(s => ({ ...s, seatId: specialistSeat.id, seatName: specialistSeat.displayName })) : []
+    const deliverables = currentMatter !== undefined ? state.deliverables.filter(item => scopedDelivSet.has(item.dir)) : specialistSeat !== undefined ? state.deliverables.filter(item => item.authorSeatId === specialistSeat.id || scopedDelivSet.has(item.dir)) : isTopic ? state.deliverables.filter(item => scopedDelivSet.has(item.dir)) : state.deliverables
+    const activeMatters = (state.matters ?? []).filter(m => m.status !== 'archived'), arrivals = isLobbyMain ? (state.inboxArrivals ?? []) : []
+    const schedules = isLobbyMain ? flattenSchedules(state) : specialistSeat !== undefined ? (state.schedulesBySeat[specialistSeat.id] ?? []).map(s => ({ ...s, seatId: specialistSeat.id, seatName: specialistSeat.displayName })) : []
     const showCommitmentsCard = isLobbyMain || schedules.length > 0
     const run = (work: Promise<unknown>): void => { if (busy) return; setBusy(true); setErr(undefined); void work.catch((e: unknown) => setErr(fmtErr(e, lang))).finally(() => setBusy(false)) }
     const openDeliverable = (dir: string, title: string, authorLabel?: string): void => { const sid = activeSid ?? currentMatter?.sessionId; if (sid !== undefined) openDeliverableInReader(ctx, sid, { dir, title, ...(authorLabel ? { authorLabel } : {}) }) }
-    const rBtn = (label: string, onClick: () => void, o?: { readonly pri?: boolean; readonly disabled?: boolean; readonly testId?: string }) =>
-      ce('button', { type: 'button', className: `dsha-reader-btn${o?.pri ? ' pri' : ''}`, disabled: o?.disabled, 'data-testid': o?.testId, onClick }, label)
+    const renderDelivGrid = (items: readonly ReturnType<typeof deliverableOrFallback>[], testIdFn: (dir: string) => string, fallbackSid?: string) =>
+      ce('div', { className: 'dsha-file-grid' }, ...items.map(item => renderDeliverableCard(item, { testId: testIdFn(item.dir), lang, disabled: activeSid === undefined && fallbackSid === undefined, onOpen: () => openDeliverable(item.dir, item.title, item.authorLabel) })))
 
     if (isEphemeral) {
       return ce('div', { className: 'dsha-view-wrap', ref: topAnchor.ref, 'data-testid': 'dsha-view-progress' },
@@ -123,80 +90,50 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
           renderMatterPendingBlock({ store, matter: currentMatter, lang, busy, answers: pendingAnswers, setAnswers: setPendingAnswers, testIdPrefix: 'dsha-view', run }))
       })() : null,
       isLobbyMain && activeMatters.length > 0 ? mvCard('dsha-view-matters-board',
-        ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
-          ce('strong', undefined, tr(`手头的事（${String(activeMatters.length)}）`, `Active Matters (${String(activeMatters.length)})`, lang)),
-          ce('span', { className: 'dsha-view-muted' }, tr('每件事独立跟进，不串台', 'Each matter runs in its own thread', lang))),
+        ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } }, ce('strong', undefined, tr(`手头的事（${String(activeMatters.length)}）`, `Active Matters (${String(activeMatters.length)})`, lang)), ce('span', { className: 'dsha-view-muted' }, tr('每件事独立跟进，不串台', 'Each matter runs in its own thread', lang))),
         ce('div', { className: 'dsha-view-stack' }, ...activeMatters.map(m => {
           const mv = matterView(m, lang)
           return ce('div', { key: m.matterId, className: 'dsha-view-item', 'data-testid': `dsha-board-matter-${m.matterId}` },
             ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
-              ce('div', { className: 'dsha-cab-row' }, ce('span', { className: 'dsha-matter-dot' }, tr('事', 'M', lang)), ce('strong', undefined, m.title), ce('span', { className: `dsha-cab-tag ${mv.cls}` }, mv.label),
-                mv.deliverableDirs.length > 0 ? ce('span', { className: 'dsha-cab-tag ok' }, tr(`📎 ${String(mv.deliverableDirs.length)} 份`, `📎 ${String(mv.deliverableDirs.length)}`, lang)) : null),
-              ce('div', { className: 'dsha-cab-row' },
-                rBtn(tr('展开卷宗 →', 'Open →', lang), () => ctx.uiWorkspace?.openSession(m.sessionId), { pri: true, testId: `dsha-board-open-${m.matterId}` }),
-                rBtn(tr('办完归档', 'Archive', lang), () => { if (busy) return; setBusy(true); void archiveMatterWithToast(ctx, store, m, lang, false).finally(() => setBusy(false)) }, { disabled: busy, testId: `dsha-board-close-${m.matterId}` }))),
+              ce('div', { className: 'dsha-cab-row' }, ce('span', { className: 'dsha-matter-dot' }, tr('事', 'M', lang)), ce('strong', undefined, m.title), ce('span', { className: `dsha-cab-tag ${mv.cls}` }, mv.label), mv.deliverableDirs.length > 0 ? ce('span', { className: 'dsha-cab-tag ok' }, tr(`📎 ${String(mv.deliverableDirs.length)} 份`, `📎 ${String(mv.deliverableDirs.length)}`, lang)) : null),
+              ce('div', { className: 'dsha-cab-row' }, rBtn(tr('展开卷宗 →', 'Open →', lang), () => ctx.uiWorkspace?.openSession(m.sessionId), { pri: true, testId: `dsha-board-open-${m.matterId}` }), rBtn(tr('办完归档', 'Archive', lang), () => { if (busy) return; setBusy(true); void archiveMatterWithToast(ctx, store, m, lang, false).finally(() => setBusy(false)) }, { disabled: busy, testId: `dsha-board-close-${m.matterId}` }))),
             m.summary ? ce('div', { className: 'dsha-view-muted' }, m.summary) : null,
-            // BUG-111: deliverables open straight from the board; no window hopping required.
-            mv.deliverableDirs.length > 0 ? ce('div', { className: 'dsha-file-grid' }, ...mv.deliverableDirs.map(dir => { const deliv = deliverableOrFallback(state, dir); return renderDeliverableCard(deliv, { testId: `dsha-board-deliv-${m.matterId}-${dir}`, lang, disabled: activeSid === undefined && m.sessionId === undefined, onOpen: () => openDeliverable(dir, deliv.title, deliv.authorLabel) }) })) : null,
-            // BUG-110: the board expands the decisions in place and sends them without opening the thread.
+            // BUG-110/111: inline deliverables & pending decisions without leaving lobby.
+            mv.deliverableDirs.length > 0 ? renderDelivGrid(mv.deliverableDirs.map(dir => deliverableOrFallback(state, dir)), dir => `dsha-board-deliv-${m.matterId}-${dir}`, m.sessionId) : null,
             renderMatterPendingBlock({ store, matter: m, lang, busy, answers: pendingAnswers, setAnswers: setPendingAnswers, testIdPrefix: 'dsha-board', run }))
         }))) : null,
       mvCard('dsha-handoff-rail',
-        ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
-          ce('strong', undefined, currentMatter !== undefined ? tr(`本专项幕僚协作记录（${String(dispatches.length)}）`, `Matter Handoffs (${String(dispatches.length)})`, lang) : tr(`幕僚协作记录（${String(dispatches.length)}）`, `Specialist Handoffs (${String(dispatches.length)})`, lang)),
-          rBtn(tr('刷新', 'Refresh', lang), () => { void store.refresh(true); if (isLobbyMain) refreshCommitments() })),
+        ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } }, ce('strong', undefined, currentMatter !== undefined ? tr(`本专项幕僚协作记录（${String(dispatches.length)}）`, `Matter Handoffs (${String(dispatches.length)})`, lang) : tr(`幕僚协作记录（${String(dispatches.length)}）`, `Specialist Handoffs (${String(dispatches.length)})`, lang)), rBtn(tr('刷新', 'Refresh', lang), () => { void store.refresh(true); if (isLobbyMain) refreshCommitments() })),
         dispatches.length === 0 ? ce('div', { className: 'dsha-view-muted' }, tr('当前没有幕僚协同任务；在输入框点将或交给主理人重活时，这里会实时展开协同交接轨。', 'No specialist handoffs yet.', lang))
           : ce('div', { className: 'dsha-view-stack' }, ...dispatches.map(d => {
             const [dCls, dZh, dEn] = DISPATCH_BADGE[d.status] ?? ['ok', '进行中', 'Running']
             return ce('div', { key: d.dispatchId, className: 'dsha-view-item', 'data-testid': `dsha-view-dispatch-${d.dispatchId}` },
-              ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
-                ce('div', { className: 'dsha-cab-row' }, ce('strong', undefined, `${d.toDisplayName} · ${d.title}`), ce('span', { className: 'dsha-cab-tag' }, tierBadge(d.toPreset ?? state.manifest.seats.find(s => s.id === d.toSeatId)?.preset, lang)), d.taintProvenance === 'web-tainted' ? ce('span', { className: 'dsha-cab-tag warn' }, tr('🌐 外部来源', '🌐 Web', lang)) : null),
-                ce('span', { className: `dsha-cab-tag ${dCls}` }, tr(dZh, dEn, lang))),
+              ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } }, ce('div', { className: 'dsha-cab-row' }, ce('strong', undefined, `${d.toDisplayName} · ${d.title}`), ce('span', { className: 'dsha-cab-tag' }, tierBadge(d.toPreset ?? state.manifest.seats.find(s => s.id === d.toSeatId)?.preset, lang)), d.taintProvenance === 'web-tainted' ? ce('span', { className: 'dsha-cab-tag warn' }, tr('🌐 外部来源', '🌐 Web', lang)) : null), ce('span', { className: `dsha-cab-tag ${dCls}` }, tr(dZh, dEn, lang))),
               d.steps && d.steps.length > 0 ? ce('div', { className: 'dsha-handoff-steps', 'data-testid': `dsha-handoff-steps-${d.dispatchId}` }, ...d.steps.map((s, idx) => ce('span', { key: String(idx), className: `dsha-step-pill ${s.status}` }, `${s.status === 'done' ? '✓' : s.status === 'warn' ? '⚠' : '◉'} ${s.label}`))) : null,
               d.replyPreview ? ce('div', { className: 'dsha-view-muted' }, cleanPreview(d.replyPreview)) : null,
-              ce('div', { className: 'dsha-cab-row' },
-                d.toSessionId ? rBtn(d.status === 'waiting_approval' ? tr('前往确认', 'Review', lang) : d.executionMode === 'subagent' ? tr('右栏查看过程', 'Inspect in right pane', lang) : tr('查看幕僚对话', 'Open advisor chat', lang), () => openSpecialistTarget(ctx, d), { pri: true, testId: `dsha-rail-inspect-${d.dispatchId}` }) : null,
-                d.deliverableDir && activeSid ? rBtn(tr('对照核验文档', 'Open in reader', lang), () => openDeliverableInReader(ctx, activeSid, { dir: d.deliverableDir!, title: d.title, authorLabel: d.toDisplayName }), { testId: 'dsha-rail-open-deliverable' }) : null,
-                d.status === 'interrupted' ? rBtn(tr('已知悉', 'Dismiss', lang), () => run(store.dismissDispatch(d.dispatchId)), { disabled: busy }) : null))
+              ce('div', { className: 'dsha-cab-row' }, d.toSessionId ? rBtn(d.status === 'waiting_approval' ? tr('前往确认', 'Review', lang) : d.executionMode === 'subagent' ? tr('右栏查看过程', 'Inspect in right pane', lang) : tr('查看幕僚对话', 'Open advisor chat', lang), () => openSpecialistTarget(ctx, d), { pri: true, testId: `dsha-rail-inspect-${d.dispatchId}` }) : null, d.deliverableDir && activeSid ? rBtn(tr('对照核验文档', 'Open in reader', lang), () => openDeliverableInReader(ctx, activeSid, { dir: d.deliverableDir!, title: d.title, authorLabel: d.toDisplayName }), { testId: 'dsha-rail-open-deliverable' }) : null, d.status === 'interrupted' ? rBtn(tr('已知悉', 'Dismiss', lang), () => run(store.dismissDispatch(d.dispatchId)), { disabled: busy }) : null))
           }))),
-      arrivals.length > 0 ? mvCard('dsha-view-inbox',
-        ce('strong', undefined, tr(`桌台收件箱待拆解（${String(arrivals.length)}）`, `Desk Inbox (${String(arrivals.length)})`, lang)),
-        ce('div', { className: 'dsha-view-stack' }, ...arrivals.map(a => ce('div', { key: a.id, className: 'dsha-cab-row', style: { justifyContent: 'space-between' } }, ce('span', undefined, `📥 ${a.fileName}`),
-          ce('div', { className: 'dsha-cab-row' }, rBtn(tr('交给主理人拆解', 'Analyze', lang), () => run(store.inboxOp(a.id, 'dispatch')), { pri: true, disabled: busy }), rBtn(tr('忽略', 'Dismiss', lang), () => run(store.inboxOp(a.id, 'dismiss')), { disabled: busy })))))) : null,
-      mvCard('dsha-view-deliverables',
-        ce('strong', undefined, tr(`成果与正式文档（${String(deliverables.length)}）`, `Deliverables (${String(deliverables.length)})`, lang)),
-        deliverables.length === 0 ? ce('div', { className: 'dsha-view-muted' }, currentMatter !== undefined ? tr('本专项暂未生成正式交付文档；生成后会仅归集在这里，不与其他事项混淆。', 'No formal deliverables in this matter yet.', lang) : tr('工作台暂无正式交付文档；需要成文方案或财务核验包时，产出会汇总在这里。', 'No formal deliverables yet.', lang))
-          : ce('div', { className: 'dsha-file-grid' }, ...deliverables.map(item => renderDeliverableCard(item, { testId: `dsha-view-deliv-${item.dir}`, lang, disabled: activeSid === undefined, onOpen: () => { if (activeSid) openDeliverableInReader(ctx, activeSid, { dir: item.dir, title: item.title, ...(item.authorLabel ? { authorLabel: item.authorLabel } : {}) }) } })))),
-      showCommitmentsCard ? mvCard('dsha-view-commitments',
-        ce('strong', undefined, tr('承诺待办与日程提醒', 'Commitments & Schedules', lang)),
-        schedules.length > 0 ? ce('div', { className: 'dsha-cab-row' }, ...schedules.slice(0, 6).map(s => ce('span', { key: s.id, className: 'dsha-cab-tag' }, `🕒 ${s.title}${s.scheduledAt ? ` (${s.scheduledAt})` : ''}`))) : null,
-        isLobbyMain ? renderCommitmentList(commitments, tr('暂无待跟踪的承诺事项。', 'No open commitments yet.', lang), lang, 12) : null) : null)
+      arrivals.length > 0 ? mvCard('dsha-view-inbox', ce('strong', undefined, tr(`桌台收件箱待拆解（${String(arrivals.length)}）`, `Desk Inbox (${String(arrivals.length)})`, lang)), ce('div', { className: 'dsha-view-stack' }, ...arrivals.map(a => ce('div', { key: a.id, className: 'dsha-cab-row', style: { justifyContent: 'space-between' } }, ce('span', undefined, `📥 ${a.fileName}`), ce('div', { className: 'dsha-cab-row' }, rBtn(tr('交给主理人拆解', 'Analyze', lang), () => run(store.inboxOp(a.id, 'dispatch')), { pri: true, disabled: busy }), rBtn(tr('忽略', 'Dismiss', lang), () => run(store.inboxOp(a.id, 'dismiss')), { disabled: busy })))))) : null,
+      mvCard('dsha-view-deliverables', ce('strong', undefined, tr(`成果与正式文档（${String(deliverables.length)}）`, `Deliverables (${String(deliverables.length)})`, lang)),
+        deliverables.length === 0 ? ce('div', { className: 'dsha-view-muted' }, currentMatter !== undefined ? tr('本专项暂未生成正式交付文档；生成后会仅归集在这里，不与其他事项混淆。', 'No formal deliverables in this matter yet.', lang) : tr('工作台暂无正式交付文档；需要成文方案或财务核验包时，产出会汇总在这里。', 'No formal deliverables yet.', lang)) : renderDelivGrid(deliverables, dir => `dsha-view-deliv-${dir}`)),
+      showCommitmentsCard ? mvCard('dsha-view-commitments', ce('strong', undefined, tr('承诺待办与日程提醒', 'Commitments & Schedules', lang)), schedules.length > 0 ? ce('div', { className: 'dsha-cab-row' }, ...schedules.slice(0, 6).map(s => ce('span', { key: s.id, className: 'dsha-cab-tag' }, `🕒 ${s.title}${s.scheduledAt ? ` (${s.scheduledAt})` : ''}`))) : null, isLobbyMain ? renderCommitmentList(commitments, tr('暂无待跟踪的承诺事项。', 'No open commitments yet.', lang), lang, 12) : null) : null)
   }
 }
 
 export function createMemoryView(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> {
   return function CabinetMemoryView({ sessionId }) {
-    const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store)
-    const topAnchor = useCompanionTopAnchor(sessionId)
-    const [files, setFiles] = useState<Readonly<Record<string, string>>>({})
-    const [busy, setBusy] = useState(false)
-    const [notice, setNotice] = useState<{ readonly text: string; readonly tone: 'ok' | 'err' } | undefined>()
+    const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store), topAnchor = useCompanionTopAnchor(sessionId)
+    const [files, setFiles] = useState<Readonly<Record<string, string>>>({}), [busy, setBusy] = useState(false), [notice, setNotice] = useState<{ readonly text: string; readonly tone: 'ok' | 'err' } | undefined>()
     useEffect(() => { setNotice(undefined) }, [sessionId])
 
-    const primary = findPrimarySeat(state), seat = sessionId ? findSeatBySession(state, sessionId) : undefined
-    const isPrimary = isPrimarySurfaceSession(state, sessionId), effectiveSeat = isPrimary ? primary : seat
+    const primary = findPrimarySeat(state), seat = sessionId ? findSeatBySession(state, sessionId) : undefined, isPrimary = isPrimarySurfaceSession(state, sessionId), effectiveSeat = isPrimary ? primary : seat
     const keysToLoad = isPrimary && primary !== undefined ? ['USER.md', 'shared/MEMORY.md', `advisors/${primary.id}/MEMORY.md`] : (effectiveSeat !== undefined ? [`advisors/${effectiveSeat.id}/MEMORY.md`] : [])
-    const keysSig = keysToLoad.join('|')
-
     // BUG-171 & BUG-305: watch both proposal and conflict status transitions so external resolution refreshes disk files.
-    const proposalSig = (state.memoryProposals ?? []).map(p => `${p.id}:${p.status}`).join(',')
-    const conflictSig = state.conflicts.map(c => `${c.id}:${c.status}`).join(',')
+    const proposalSig = (state.memoryProposals ?? []).map(p => `${p.id}:${p.status}`).join(','), conflictSig = state.conflicts.map(c => `${c.id}:${c.status}`).join(',')
     useEffect(() => {
       if (keysToLoad.length === 0) return undefined
-      let off = false
-      void loadFilesMap(store, keysToLoad).then(map => { if (!off) setFiles(map) })
-      return () => { off = true }
-    }, [keysSig, state.manifest.revision, conflictSig, proposalSig])
+      let off = false; void loadFilesMap(store, keysToLoad).then(map => { if (!off) setFiles(map) }); return () => { off = true }
+    }, [keysToLoad.join('|'), state.manifest.revision, conflictSig, proposalSig])
 
     const run = (work: Promise<unknown>, okMsg: string): void => {
       if (busy) return

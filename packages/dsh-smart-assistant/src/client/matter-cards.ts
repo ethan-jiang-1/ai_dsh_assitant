@@ -36,27 +36,17 @@ function useNativePendingQuestions(ctx: ClientContext, sessionId: string | undef
   useEffect(() => {
     setActive(readActive()); if (sessionId === undefined) return undefined
     const sessions = readOptionalService<ClientContext['sessions']>(ctx, 'sessions'), proj = sessions?.binding?.(sessionId)?.session?.projections, sync = () => setActive(readActive())
-    const u1 = proj?.faceOf?.('userQuestions')?.subscribe?.(sync), u2 = proj?.faceOf?.('inbox')?.subscribe?.(sync), u3 = sessions?.list?.subscribe?.(sync)
-    return () => { u1?.(); u2?.(); u3?.() }
+    const ds = [proj?.faceOf?.('userQuestions')?.subscribe?.(sync), proj?.faceOf?.('inbox')?.subscribe?.(sync), sessions?.list?.subscribe?.(sync)]
+    return () => { ds.forEach(d => d?.()) }
   }, [sessionId, svcEpoch, submitted.join(',')])
   return active
 }
-
-interface ToolViewBlock {
-  readonly name?: string; readonly phase?: 'preparing' | 'start'; readonly kind?: 'tool-result'
-  readonly argsRaw?: string; readonly call?: { readonly name: string; readonly argsRaw: string } | null
-  readonly content?: readonly { readonly type: string; readonly text?: string }[]; readonly isError?: boolean
-}
+interface ToolViewBlock { readonly name?: string; readonly phase?: 'preparing' | 'start'; readonly kind?: 'tool-result'; readonly argsRaw?: string; readonly call?: { readonly name: string; readonly argsRaw: string } | null; readonly content?: readonly { readonly type: string; readonly text?: string }[]; readonly isError?: boolean }
 export interface CabinetToolViewProps { readonly callId: string; readonly toolName: string; readonly phase: 'preparing' | 'start' | 'result'; readonly block: ToolViewBlock }
-interface ChatTurnSnapshot {
-  readonly locations?: { readonly getTurn?: (turn: number) => readonly string[] }
-  readonly nodes?: { readonly get?: (key: string) => { readonly kind?: string; readonly data?: { readonly root?: ToolViewBlock } } | undefined }
-}
+interface ChatTurnSnapshot { readonly locations?: { readonly getTurn?: (turn: number) => readonly string[] }; readonly nodes?: { readonly get?: (key: string) => { readonly kind?: string; readonly data?: { readonly root?: ToolViewBlock } } | undefined } }
 export interface TurnTailProps { readonly turn: number | { readonly turn: number }; readonly seq: number; readonly useChat?: <T>(selector: (snap: ChatTurnSnapshot) => T) => T }
-
 function parseArgs(block: ToolViewBlock | undefined): Record<string, unknown> {
-  const raw = block?.kind === 'tool-result' ? block.call?.argsRaw : block?.argsRaw
-  if (typeof raw !== 'string' || raw.trim() === '') return {}
+  const raw = block?.kind === 'tool-result' ? block.call?.argsRaw : block?.argsRaw; if (typeof raw !== 'string' || raw.trim() === '') return {}
   try { const p = JSON.parse(raw) as unknown; return p !== null && typeof p === 'object' && !Array.isArray(p) ? (p as Record<string, unknown>) : {} } catch { return {} }
 }
 const resultText = (b: ToolViewBlock | undefined): string => !b || !Array.isArray(b.content) ? '' : b.content.map(c => (c.type === 'text' && typeof c.text === 'string' ? c.text : '')).join('\n').trim()
@@ -68,33 +58,30 @@ function parseKV(text: string): Readonly<Record<string, string>> {
 
 export { openSpecialistTarget }
 
-function renderMatterCard(ctx: ClientContext, store: CabinetClientStore, phase: 'preparing' | 'start' | 'result', block: ToolViewBlock, keyPrefix: string): ReturnType<typeof ce> {
-  const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store)
+function resolveMatterBase(state: ReturnType<CabinetClientStore['getSnapshot']>, phase: 'preparing' | 'start' | 'result', block: ToolViewBlock, lang: 'zh' | 'en') {
   const args = parseArgs(block), kv = phase === 'result' ? parseKV(resultText(block)) : {}
   const matterId = kv.matterId || undefined, sessionId = kv.sessionId || undefined
   const matter = findMatterById(state, matterId) ?? findMatterBySession(state, sessionId)
-  const [pendingAnswers, setPendingAnswers] = useState<Readonly<Record<string, string>>>({})
-  const [uqPicks, setUqPicks] = useState<Readonly<Record<string, readonly string[]>>>({})
-  const [uqCustom, setUqCustom] = useState<Readonly<Record<string, string>>>({})
-  const [uqSubmitted, setUqSubmitted] = useState<readonly string[]>([])
-  const [busy, setBusy] = useState(false)
+  const title = matter?.title ?? kv.title ?? (typeof args.title === 'string' && args.title.trim() ? args.title.trim() : tr('新事项', 'New Matter', lang))
+  const targetSid = matter?.sessionId ?? sessionId, isErr = phase === 'result' && (block.isError === true || resultText(block).startsWith('[cabinet_open_matter error]'))
+  const view = matter !== undefined ? matterView(matter, lang) : undefined
+  const baseSt = kv.reused === 'true' ? { cls: 'ok', txt: tr('已同步更新', 'Updated', lang) } : view !== undefined ? { cls: view.cls, txt: view.label } : matterStatusInfo(isErr ? 'error' : phase !== 'result' ? 'opening' : (matter?.status ?? 'active'), lang)
+  return { args, kv, matterId, sessionId, matter, title, targetSid, isErr, view, baseSt }
+}
+
+function renderMatterCard(ctx: ClientContext, store: CabinetClientStore, phase: 'preparing' | 'start' | 'result', block: ToolViewBlock, keyPrefix: string): ReturnType<typeof ce> {
+  const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store)
+  const { args, kv, matterId, sessionId, matter, title, targetSid, isErr, view, baseSt } = resolveMatterBase(state, phase, block, lang)
+  const [pendingAnswers, setPendingAnswers] = useState<Readonly<Record<string, string>>>({}), [uqPicks, setUqPicks] = useState<Readonly<Record<string, readonly string[]>>>({}), [uqCustom, setUqCustom] = useState<Readonly<Record<string, string>>>({}), [uqSubmitted, setUqSubmitted] = useState<readonly string[]>([]), [busy, setBusy] = useState(false)
   useEffect(() => { if (phase === 'result' && (matterId || sessionId) && matter === undefined) void store.refresh(true) }, [phase, matterId, sessionId, matter === undefined])
 
-  const title = matter?.title ?? kv.title ?? (typeof args.title === 'string' && args.title.trim() ? args.title.trim() : tr('新事项', 'New Matter', lang))
-  const isReused = kv.reused === 'true'
   const initSeatId = kv.initialSeat ?? (typeof args.initialSeat === 'string' ? args.initialSeat.trim() : undefined)
   const initSeat = initSeatId ? state.manifest.seats.find(s => s.id === initSeatId) : undefined
   const summary = matter?.summary ?? (typeof args.brief === 'string' ? args.brief.trim().slice(0, 110) : '')
-  const targetSid = matter?.sessionId ?? sessionId
-  const nativePending = useNativePendingQuestions(ctx, targetSid, uqSubmitted)
-  const firstNativeQ = nativePending[0]
-  const isErr = phase === 'result' && (block.isError === true || resultText(block).startsWith('[cabinet_open_matter error]'))
+  const nativePending = useNativePendingQuestions(ctx, targetSid, uqSubmitted), firstNativeQ = nativePending[0]
   const status = isErr ? 'error' : phase !== 'result' ? 'opening' : (matter?.status ?? 'active')
   // BUG-111: one derived view drives the label, the pending badge, and the delivery entry.
-  const view = matter !== undefined ? matterView(matter, lang) : undefined
-  const st = isReused ? { cls: 'ok', txt: tr('已同步更新', 'Updated', lang) }
-    : firstNativeQ !== undefined ? { cls: 'warn', txt: tr('等你拍板', 'Awaiting you', lang) }
-      : view !== undefined ? { cls: view.cls, txt: view.label } : matterStatusInfo(status, lang)
+  const st = firstNativeQ !== undefined && kv.reused !== 'true' ? { cls: 'warn', txt: tr('等你拍板', 'Awaiting you', lang) } : baseSt
   const readerSid = ctx.sidebarRight?.mounted?.getSnapshot() ?? targetSid
   const runPending = (work: Promise<unknown>): void => { if (busy) return; setBusy(true); void work.catch((e: unknown) => { showCabinetToast(fmtErr(e, lang), { tone: 'warning' }) }).finally(() => setBusy(false)) }
   const remoteUq = readOptionalService<NonNullable<ClientContext['remote']>['userQuestions']>(ctx, 'remote.userQuestions') ?? (() => {
@@ -145,17 +132,10 @@ function renderMatterCard(ctx: ClientContext, store: CabinetClientStore, phase: 
 
 export function createOpenMatterToolView(ctx: ClientContext, store: CabinetClientStore): (props: CabinetToolViewProps) => ReturnType<typeof ce> {
   return function CabinetOpenMatterCard({ phase, block }) {
-    const lang = useProductLang(), state = useCabinetState(store), args = parseArgs(block), kv = phase === 'result' ? parseKV(resultText(block)) : {}
-    const matterId = kv.matterId || undefined, sessionId = kv.sessionId || undefined
-    const matter = findMatterById(state, matterId) ?? findMatterBySession(state, sessionId)
-    const title = matter?.title ?? kv.title ?? (typeof args.title === 'string' && args.title.trim() ? args.title.trim() : tr('新事项', 'New Matter', lang))
-    const targetSid = matter?.sessionId ?? sessionId, isErr = phase === 'result' && (block.isError === true || resultText(block).startsWith('[cabinet_open_matter error]'))
-    const view = matter !== undefined ? matterView(matter, lang) : undefined
-    const st = kv.reused === 'true' ? { cls: 'ok', txt: tr('已同步更新', 'Updated', lang) } : view !== undefined ? { cls: view.cls, txt: view.label } : matterStatusInfo(isErr ? 'error' : phase !== 'result' ? 'opening' : (matter?.status ?? 'active'), lang)
+    const lang = useProductLang(), state = useCabinetState(store)
+    const { matterId, matter, title, targetSid, isErr, baseSt } = resolveMatterBase(state, phase, block, lang)
     return ce('div', { className: 'dsha-matter-tool-row', 'data-testid': `dsha-matter-tool-${matterId ?? 'pending'}`, 'data-status': matter?.status ?? (isErr ? 'error' : 'opening') },
-      ce('span', { className: 'dsha-matter-dot' }, tr('事', 'M', lang)),
-      ce('span', { className: 'dsha-matter-title' }, title),
-      ce('span', { className: `dsha-cab-tag ${st.cls}` }, st.txt),
+      ce('span', { className: 'dsha-matter-dot' }, tr('事', 'M', lang)), ce('span', { className: 'dsha-matter-title' }, title), ce('span', { className: `dsha-cab-tag ${baseSt.cls}` }, baseSt.txt),
       targetSid ? ce('button', { type: 'button', className: 'dsha-reader-btn', style: { marginLeft: 'auto' }, 'data-testid': `dsha-matter-tool-open-${matterId ?? targetSid}`, onClick: () => ctx.uiWorkspace?.openSession(targetSid) }, tr('展开 →', 'Open →', lang)) : null)
   }
 }

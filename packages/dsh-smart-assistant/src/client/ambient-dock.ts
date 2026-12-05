@@ -14,42 +14,24 @@ export const clipText = (text: string, max = 32): string => { const chars = Arra
 export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> | null {
   return function CabinetAmbientDock({ sessionId }) {
     const lang = useProductLang(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store), [busy, setBusy] = useState(false), [dockErr, setDockErr] = useState<string | undefined>(), [, bumpSeen] = useState(0), busyRef = useRef(false)
-    const activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot(), primary = findPrimarySeat(state)
-    const currentMatter = findMatterBySession(state, activeSid)
-    const isPrimary = primary?.currentSessionId === undefined || activeSid === undefined || isPrimarySurfaceSession(state, activeSid)
-    const isLobbyMain = primary?.currentSessionId !== undefined && activeSid === primary.currentSessionId
-    const allDispatches = state.activeDispatches ?? []
-    const dispatches = currentMatter !== undefined
-      ? allDispatches.filter(d => d.matterId === currentMatter.matterId || d.fromSessionId === activeSid)
-      : (isLobbyMain || activeSid === undefined) ? allDispatches : allDispatches.filter(d => d.fromSessionId === activeSid)
-    const arrivals = currentMatter !== undefined ? [] : (state.inboxArrivals ?? [])
-    const proposals = (state.memoryProposals ?? []).filter(p =>
-      (p.status === 'pending' && (currentMatter === undefined || p.sessionId === activeSid))
-      || (p.status === 'applied' && !dismissedApplied.has(p.id) && (activeSid === undefined || p.sessionId === activeSid)))
-    const pendingConflicts = currentMatter !== undefined ? [] : state.conflicts.filter(c => c.status === 'pending')
-    const activeMatter = findMatterBySession(state, activeSid)
-    const activeMatterUnread = activeMatter !== undefined && isMatterUnread(activeMatter)
-
-    useEffect(() => {
-      if (!isPrimary || activeMatter === undefined || !isMatterUnread(activeMatter)) return
-      void store.markMatterSeen(activeMatter.matterId).catch(() => {})
-    }, [isPrimary, activeMatter?.matterId, activeMatterUnread])
+    const activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot(), primary = findPrimarySeat(state), currentMatter = findMatterBySession(state, activeSid)
+    const isPrimary = primary?.currentSessionId === undefined || activeSid === undefined || isPrimarySurfaceSession(state, activeSid), isLobbyMain = primary?.currentSessionId !== undefined && activeSid === primary.currentSessionId
+    const allDispatches = state.activeDispatches ?? [], dispatches = currentMatter !== undefined ? allDispatches.filter(d => d.matterId === currentMatter.matterId || d.fromSessionId === activeSid) : (isLobbyMain || activeSid === undefined) ? allDispatches : allDispatches.filter(d => d.fromSessionId === activeSid)
+    const arrivals = currentMatter !== undefined ? [] : (state.inboxArrivals ?? []), pendingConflicts = currentMatter !== undefined ? [] : state.conflicts.filter(c => c.status === 'pending')
+    const proposals = (state.memoryProposals ?? []).filter(p => (p.status === 'pending' && (currentMatter === undefined || p.sessionId === activeSid)) || (p.status === 'applied' && !dismissedApplied.has(p.id) && (activeSid === undefined || p.sessionId === activeSid)))
+    const activeMatterUnread = currentMatter !== undefined && isMatterUnread(currentMatter)
+    useEffect(() => { if (isPrimary && activeMatterUnread && currentMatter !== undefined) void store.markMatterSeen(currentMatter.matterId).catch(() => {}) }, [isPrimary, currentMatter?.matterId, activeMatterUnread])
 
     if (!isPrimary || (dispatches.length === 0 && arrivals.length === 0 && proposals.length === 0 && pendingConflicts.length === 0 && dockErr === undefined)) return null
     const run = (work: Promise<unknown>): void => { if (busyRef.current) return; busyRef.current = true; setBusy(true); setDockErr(undefined); store.setError(undefined); void work.catch((e: unknown) => { const m = fmtErr(e, lang); setDockErr(m); store.setError(m) }).finally(() => { busyRef.current = false; setBusy(false) }) }
-    const waiting = dispatches.find(d => d.status === 'waiting_approval'), interrupted = dispatches.find(d => d.status === 'interrupted'), focusDsp = waiting ?? interrupted
-    const onlyDsp = dispatches.length === 1 ? dispatches[0] : undefined
+    const focusDsp = dispatches.find(d => d.status === 'waiting_approval') ?? dispatches.find(d => d.status === 'interrupted'), onlyDsp = dispatches.length === 1 ? dispatches[0] : undefined
     const onlyStage = onlyDsp !== undefined && isDispatchRunning(onlyDsp) ? ((onlyDsp.steps ?? []).filter(s => s.status === 'running').at(-1) ?? (onlyDsp.steps ?? []).at(-1))?.label : undefined
-    const topArrival = arrivals[0], pend = proposals.filter(p => p.status === 'pending'), topProp = pend.filter(p => p.origin === 'user-explicit').at(-1) ?? pend.at(-1) ?? proposals.at(-1)
-    const topConflict = pendingConflicts.find(c => !c.untrusted) ?? pendingConflicts[0]
+    const topArrival = arrivals[0], pend = proposals.filter(p => p.status === 'pending'), topProp = pend.filter(p => p.origin === 'user-explicit').at(-1) ?? pend.at(-1) ?? proposals.at(-1), topConflict = pendingConflicts.find(c => !c.untrusted) ?? pendingConflicts[0]
     const dspTxt = focusDsp?.status === 'waiting_approval' ? tr(`${focusDsp.toDisplayName} 等待确认`, `${focusDsp.toDisplayName} needs approval`, lang) : focusDsp?.status === 'interrupted' ? tr(`后台任务中断：${focusDsp.title}`, `Interrupted: ${focusDsp.title}`, lang) : tr(`幕僚办理中 (${String(dispatches.length)})${onlyStage ? ` · ${onlyStage}` : ''}`, `Working (${String(dispatches.length)})${onlyStage ? ` · ${onlyStage}` : ''}`, lang)
-    const propClip = topProp ? clipText(topProp.bullet, 32) : ''
-    const propTxt = topProp ? (topProp.status === 'pending' ? tr(`记住「${propClip}」？`, `Remember "${propClip}"?`, lang) : tr(`已记住「${propClip}」`, `Remembered "${propClip}"`, lang)) : ''
+    const propClip = topProp ? clipText(topProp.bullet, 32) : '', propTxt = topProp ? (topProp.status === 'pending' ? tr(`记住「${propClip}」？`, `Remember "${propClip}"?`, lang) : tr(`已记住「${propClip}」`, `Remembered "${propClip}"`, lang)) : ''
     const conflictTxt = topConflict ? tr(`采纳新规矩「${clipText(topConflict.proposedClaim, 24)}」？`, `Adopt "${clipText(topConflict.proposedClaim, 24)}"?`, lang) : ''
-    const pill = (testId: string, mod: string, title: string | undefined, txtContent: ReadonlyArray<unknown>, ...tail: Array<ReturnType<typeof ce> | null>) =>
-      ce('span', { className: `dsha-dock-pill${mod ? ` ${mod}` : ''}`, 'data-testid': testId }, ce('span', { className: 'dsha-dock-txt', title }, ...(txtContent as never[])), ...tail)
-    const dBtn = (label: string, onClick: () => void, opts?: { readonly ghost?: boolean; readonly testId?: string; readonly disabled?: boolean; readonly aria?: string; readonly expanded?: boolean }) =>
-      ce('button', { type: 'button', className: `dsha-dock-btn${opts?.ghost ? ' ghost' : ''}`, disabled: opts?.disabled, 'data-testid': opts?.testId, 'aria-label': opts?.aria, 'aria-expanded': opts?.expanded, onClick }, label)
+    const pill = (testId: string, mod: string, title: string | undefined, txtContent: ReadonlyArray<unknown>, ...tail: Array<ReturnType<typeof ce> | null>) => ce('span', { className: `dsha-dock-pill${mod ? ` ${mod}` : ''}`, 'data-testid': testId }, ce('span', { className: 'dsha-dock-txt', title }, ...(txtContent as never[])), ...tail)
+    const dBtn = (label: string, onClick: () => void, opts?: { readonly ghost?: boolean; readonly testId?: string; readonly disabled?: boolean; readonly aria?: string; readonly expanded?: boolean }) => ce('button', { type: 'button', className: `dsha-dock-btn${opts?.ghost ? ' ghost' : ''}`, disabled: opts?.disabled, 'data-testid': opts?.testId, 'aria-label': opts?.aria, 'aria-expanded': opts?.expanded, onClick }, label)
 
     return ce('div', { className: 'dsha-dock-bar', 'data-testid': 'dsha-ambient-dock' },
       dockErr ? ce('span', { className: 'dsha-dock-pill err', role: 'alert', 'data-testid': 'dsha-dock-error' }, ce('span', { className: 'dsha-dock-txt', title: dockErr }, NIcon('Warning', 14), dockErr), dBtn('×', () => { setDockErr(undefined); store.setError(undefined) }, { ghost: true, testId: 'dsha-dock-error-close', aria: tr('关闭提示', 'Dismiss', lang) })) : null,

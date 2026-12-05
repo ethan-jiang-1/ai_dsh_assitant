@@ -21,50 +21,31 @@ export function NIcon(name: NativeIconName, size = 14, className?: string): Retu
   const Icon = primitives()?.[ICON_KEYS[name]]
   return isComp(Icon) ? ce(Icon as never, { size, ...(className ? { className } : {}) }) : ce('span', { className, 'aria-hidden': true, style: { fontSize: `${String(size)}px`, lineHeight: 1, display: 'inline-flex', alignItems: 'center' } }, FB_GLYPH[name])
 }
-
 export function NButton(props: { readonly variant?: 'primary' | 'ghost' | 'outline' | 'toolbar'; readonly size?: 'sm' | 'md'; readonly icon?: ReturnType<typeof ce>; readonly className?: string; readonly disabled?: boolean; readonly title?: string; readonly 'aria-label'?: string; readonly 'aria-busy'?: boolean; readonly 'aria-expanded'?: boolean; readonly 'data-testid'?: string; readonly style?: Record<string, string | number>; readonly onClick?: (e: unknown) => void; readonly children?: unknown }): ReturnType<typeof ce> {
-  const B = primitives()?.Button
-  if (isComp(B)) return ce(B as never, props as never)
-  const { variant = 'outline', icon, className, children, ...rest } = props
-  return ce('button', { type: 'button', className: `${variant === 'primary' ? 'dsha-reader-btn pri' : 'dsha-reader-btn'}${className ? ` ${className}` : ''}`, ...rest }, icon ?? null, children as never)
+  const B = primitives()?.Button; if (isComp(B)) return ce(B as never, props as never)
+  const { variant = 'outline', icon, className, children, ...rest } = props; return ce('button', { type: 'button', className: `${variant === 'primary' ? 'dsha-reader-btn pri' : 'dsha-reader-btn'}${className ? ` ${className}` : ''}`, ...rest }, icon ?? null, children as never)
 }
-
 export function NInput(props: { readonly value: string; readonly onChange: (v: string) => void; readonly placeholder?: string; readonly type?: string; readonly icon?: ReturnType<typeof ce>; readonly className?: string; readonly disabled?: boolean; readonly 'aria-label'?: string; readonly 'data-testid'?: string; readonly onKeyDown?: (e: { readonly key: string; readonly shiftKey?: boolean; readonly nativeEvent?: { readonly isComposing?: boolean }; preventDefault: () => void }) => void }): ReturnType<typeof ce> {
   const I = primitives()?.Input, { onChange, icon, className, ...rest } = props
   if (isComp(I)) return ce(I as never, { ...rest, ...(icon ? { icon } : {}), ...(className ? { className } : {}), onChange: (e: { target: { value: string } }) => onChange(e.target.value) })
   return ce('span', { className: `dsha-input-wrap${className ? ` ${className}` : ''}` }, icon ?? null, ce('input', { ...rest, className: 'dsha-cab-in', style: { flex: 1, minWidth: 0 }, onChange: (e: { target: { value: string } }) => onChange(e.target.value) }))
 }
-
 export function NSwitch(props: { readonly checked: boolean; readonly onChange: (next: boolean) => void; readonly label: string; readonly disabled?: boolean; readonly 'data-testid'?: string }): ReturnType<typeof ce> {
-  const S = primitives()?.Switch, { 'data-testid': tid, ...rest } = props
-  if (isComp(S)) return ce('span', { 'data-testid': tid, style: { display: 'inline-flex' } }, ce(S as never, rest as never))
+  const S = primitives()?.Switch, { 'data-testid': tid, ...rest } = props; if (isComp(S)) return ce('span', { 'data-testid': tid, style: { display: 'inline-flex' } }, ce(S as never, rest as never))
   return ce('button', { type: 'button', role: 'switch', 'aria-checked': props.checked, 'aria-label': props.label, disabled: props.disabled, 'data-testid': tid, className: `dsha-switch-fb${props.checked ? ' on' : ''}`, onClick: () => props.onChange(!props.checked) }, ce('span', { className: 'dsha-switch-thumb' }))
 }
-
 export function NTag(props: { readonly tone?: 'outline' | 'solid' | 'neutral' | 'quiet' | 'success' | 'info' | 'warning' | 'danger'; readonly className?: string; readonly 'data-testid'?: string; readonly children?: unknown }): ReturnType<typeof ce> {
   const T = primitives()?.Tag
-  if (isComp(T)) {
-    const inner = ce(T as never, { tone: props.tone ?? 'neutral', ...(props.className ? { className: props.className } : {}) }, props.children as never)
-    return props['data-testid'] ? ce('span', { 'data-testid': props['data-testid'], style: { display: 'inline-flex' } }, inner) : inner
-  }
+  if (isComp(T)) { const inner = ce(T as never, { tone: props.tone ?? 'neutral', ...(props.className ? { className: props.className } : {}) }, props.children as never); return props['data-testid'] ? ce('span', { 'data-testid': props['data-testid'], style: { display: 'inline-flex' } }, inner) : inner }
   const map: Record<string, string> = { success: ' ok', warning: ' warn', danger: ' err' }
   return ce('span', { className: `dsha-cab-tag${map[props.tone ?? 'neutral'] ?? ''}${props.className ? ` ${props.className}` : ''}`, 'data-testid': props['data-testid'] }, props.children as never)
 }
-
-export function NStateDot(props: { readonly state: 'done' | 'warning' | 'ongoing' | 'error' | 'idle'; readonly size?: number; readonly className?: string }): ReturnType<typeof ce> {
-  const D = primitives()?.StateDot
-  return isComp(D) ? ce(D as never, props as never) : ce('span', { className: `dsha-dot-fb ${props.state}${props.className ? ` ${props.className}` : ''}`, 'aria-hidden': true })
-}
-
-export function NTextShimmer(props: { readonly active?: boolean; readonly className?: string; readonly children: unknown }): ReturnType<typeof ce> {
-  const S = primitives()?.TextShimmer
-  return isComp(S) ? ce(S as never, props as never) : ce('span', { className: props.className }, props.children as never)
-}
-
-export function NFileIcon(props: { readonly path?: string; readonly kind?: string; readonly size?: number }): ReturnType<typeof ce> {
-  const F = primitives()?.FileTypeIcon
-  return isComp(F) ? ce(F as never, (props.path ? { path: props.path, size: props.size ?? 20 } : { kind: props.kind ?? 'markdown', size: props.size ?? 20 }) as never) : NIcon('DeliverDoc', props.size ?? 18)
-}
+export const NStateDot = (props: { readonly state: 'done' | 'warning' | 'ongoing' | 'error' | 'idle'; readonly size?: number; readonly className?: string }): ReturnType<typeof ce> =>
+  isComp(primitives()?.StateDot) ? ce(primitives()!.StateDot as never, props as never) : ce('span', { className: `dsha-dot-fb ${props.state}${props.className ? ` ${props.className}` : ''}`, 'aria-hidden': true })
+export const NTextShimmer = (props: { readonly active?: boolean; readonly className?: string; readonly children: unknown }): ReturnType<typeof ce> =>
+  isComp(primitives()?.TextShimmer) ? ce(primitives()!.TextShimmer as never, props as never) : ce('span', { className: props.className }, props.children as never)
+export const NFileIcon = (props: { readonly path?: string; readonly kind?: string; readonly size?: number }): ReturnType<typeof ce> =>
+  isComp(primitives()?.FileTypeIcon) ? ce(primitives()!.FileTypeIcon as never, (props.path ? { path: props.path, size: props.size ?? 20 } : { kind: props.kind ?? 'markdown', size: props.size ?? 20 }) as never) : NIcon('DeliverDoc', props.size ?? 18)
 
 export function NInlineEditor(props: { readonly value: string; readonly label: string; readonly onChange: (v: string) => void; readonly onSave: () => void; readonly onCancel: () => void; readonly className?: string }): ReturnType<typeof ce> {
   const E = primitives()?.InlineEditor

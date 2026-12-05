@@ -24,8 +24,12 @@ export interface ParsedDeliverableSections {
 }
 
 export function parseDeliverableSections(markdown: string): ParsedDeliverableSections {
-  const facts: Array<Omit<V4ReaderFact, 'active'>> = [], assumptions: string[] = [], recommendations: string[] = [], extra: string[] = []
+  const facts: Array<Omit<V4ReaderFact, 'active'>> = [], lists: [string[], string[]] = [[], []], extra: string[] = []
   let section: 'facts' | 'assumptions' | 'recommendations' | undefined, inFence = false, lastHeading = ''
+  const appendList = (k: 'assumptions' | 'recommendations', txt: string, join: boolean): void => {
+    const arr = k === 'assumptions' ? lists[0] : lists[1]
+    if (join && arr.length > 0) arr[arr.length - 1] = `${arr.at(-1)!}\n${txt}`; else arr.push(txt)
+  }
   for (const rawLine of markdown.split('\n')) {
     const line = rawLine.trim()
     if (/^```/u.test(line)) { inFence = !inFence; extra.push(rawLine); continue }
@@ -44,11 +48,7 @@ export function parseDeliverableSections(markdown: string): ParsedDeliverableSec
         const last = facts.at(-1)
         if (last !== undefined) facts[facts.length - 1] = { ...last, text: `${last.text}\n${note}` }
         else facts.push({ id: `fact-${String(facts.length)}`, text: note })
-      } else if (section === 'assumptions') {
-        if (assumptions.length > 0) assumptions[assumptions.length - 1] = `${assumptions.at(-1)!}\n${note}`; else assumptions.push(note)
-      } else {
-        if (recommendations.length > 0) recommendations[recommendations.length - 1] = `${recommendations.at(-1)!}\n${note}`; else recommendations.push(note)
-      }
+      } else appendList(section, note, true)
       continue
     }
     if (bullet === null || section === undefined) { if (lastHeading !== '' && extra.at(-1) !== lastHeading) extra.push(lastHeading); lastHeading = ''; extra.push(rawLine); continue }
@@ -57,11 +57,10 @@ export function parseDeliverableSections(markdown: string): ParsedDeliverableSec
     const stripped = citation !== undefined ? unwrapped.replace(citation, '') : unwrapped
     const cleanText = stripped.replace(/(?:（|\()\s*(?:见|详见|来源[：:]?|出处[：:]?|see|source[：:]?)?\s*(?:）|\))/giu, '').replace(/\[\s*\]/gu, '').replace(/\s+([，。、；：,.;:!?])/gu, '$1').replace(/\s+/gu, ' ').trim()
     if (section === 'facts') facts.push({ id: `fact-${String(facts.length)}`, text: cleanText, ...(citation === undefined ? {} : { citation }) })
-    else if (section === 'assumptions') assumptions.push(cleanText)
-    else recommendations.push(cleanText)
+    else appendList(section, cleanText, false)
   }
   const extraMarkdown = extra.join('\n').trim()
-  return { facts, assumptions, recommendations, ...(extraMarkdown !== '' ? { extraMarkdown } : {}) }
+  return { facts, assumptions: lists[0], recommendations: lists[1], ...(extraMarkdown !== '' ? { extraMarkdown } : {}) }
 }
 
 export interface ReaderTarget {
@@ -105,16 +104,17 @@ export function parseCsvDraftTable(content: string): { readonly headers: readonl
   return headers.length === 0 ? undefined : { headers, rows: lines.slice(1, 9).map(l => ({ cells: split(l) })) }
 }
 
+const VERIFY_META_EN: ReadonlyArray<readonly [RegExp, string]> = [
+  [/没有声明任何可复算/, 'Verification record declared no recomputable numbers'],
+  [/外包脚本/, 'External verification script was not re-run by the host (seat-declared)'],
+  [/JSON 损坏|结构非法/, 'Verification JSON is corrupt or invalid (seat-declared)'],
+  [/checks 包含未通过/, 'Verification checks include failed entries (seat-declared)'],
+  [/在交付正文里找不到/, 'Declared number missing from deliverable body; host could not recompute'],
+]
 function fmtVerifyMeta(raw: string | undefined, lang: 'zh' | 'en'): string | undefined {
   if (raw === undefined || lang === 'zh') return raw
   const passed = /^(\d+)\/(\d+)\s*算术核验通过$/u.exec(raw.trim())
-  if (passed !== null) return `${passed[1]}/${passed[2]} arithmetic checks passed`
-  if (raw.includes('没有声明任何可复算')) return 'Verification record declared no recomputable numbers'
-  if (raw.includes('外包脚本')) return 'External verification script was not re-run by the host (seat-declared)'
-  if (raw.includes('JSON 损坏') || raw.includes('结构非法')) return 'Verification JSON is corrupt or invalid (seat-declared)'
-  if (raw.includes('checks 包含未通过')) return 'Verification checks include failed entries (seat-declared)'
-  if (raw.includes('在交付正文里找不到')) return 'Declared number missing from deliverable body; host could not recompute'
-  return raw
+  return passed !== null ? `${passed[1]}/${passed[2]} arithmetic checks passed` : (VERIFY_META_EN.find(([re]) => re.test(raw))?.[1] ?? raw)
 }
 
 export function buildReaderViewProps(

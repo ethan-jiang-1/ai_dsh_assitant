@@ -1079,7 +1079,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
                   getSnapshot: () => ({ current: { provider: 'deepseek', model: 'm1', reasoningEffort: effort }, groups: [{ models: [{ id: 'm1', reasoning: { efforts } }] }] }),
                   subscribe: (fn: () => void) => { subModel = fn; return () => { subModel = undefined } },
                 },
-                select: async (sel: unknown) => { selectedCalls.push(sel); return { ok: true } },
+                select: async () => ({ ok: true }),
               }),
             }),
           })

@@ -53,23 +53,23 @@ export function classifyMatterForBoard(matter: MatterRecord, state: CabinetState
   return { matter, bucket: 'done', dot: 'done', subText: delivCount > 0 ? tr(`${String(delivCount)} 份成果 · 可归档`, `${String(delivCount)} deliverable(s) · ready`, lang) : tr('已交卷 · 可归档', 'Ready to archive', lang) }
 }
 
-const HomeGlyph = ({ size = 16 }: { readonly size?: number }) => svgBox(size, '0 0 20 20', {}, ce('path', { d: 'M3.5 9.2L10 3.8l6.5 5.4V16a1.5 1.5 0 0 1-1.5 1.5h-3.3v-4.2a1.7 1.7 0 0 0-3.4 0v4.2H5A1.5 1.5 0 0 1 3.5 16V9.2Z', stroke: 'currentColor', strokeWidth: 1.55, strokeLinejoin: 'round' }))
-const MemGlyph = ({ size = 15 }: { readonly size?: number }) => svgBox(size, '0 0 20 20', {}, ce('path', { d: 'M4 5.5A2.5 2.5 0 0 1 6.5 3h8A1.5 1.5 0 0 1 16 4.5v11a1.5 1.5 0 0 1-1.5 1.5h-8A2.5 2.5 0 0 1 4 14.5v-9Z', stroke: 'currentColor', strokeWidth: 1.45 }), ce('path', { d: 'M7.5 7h5M7.5 10h5M7.5 13h3', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round' }))
-const RuleGlyph = ({ size = 15 }: { readonly size?: number }) => svgBox(size, '0 0 20 20', {}, ce('circle', { cx: 10, cy: 10, r: 6.8, stroke: 'currentColor', strokeWidth: 1.45 }), ce('path', { d: 'M10 6.2V10l2.6 1.6', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round', strokeLinejoin: 'round' }))
-const TeamGlyph = ({ size = 15 }: { readonly size?: number }) => svgBox(size, '0 0 20 20', {}, ce('circle', { cx: 7.5, cy: 7.5, r: 2.6, stroke: 'currentColor', strokeWidth: 1.45 }), ce('path', { d: 'M3 15.5c.5-2.2 2.2-3.5 4.5-3.5s4 1.3 4.5 3.5', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round' }), ce('circle', { cx: 13.8, cy: 8.2, r: 1.9, stroke: 'currentColor', strokeWidth: 1.4 }), ce('path', { d: 'M13.5 12.2c1.7.2 3 1.2 3.5 3', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' }))
+const navSvg = (size: number, ...children: Array<ReturnType<typeof ce>>) => svgBox(size, '0 0 20 20', {}, ...children)
+const HomeGlyph = ({ size = 16 }: { readonly size?: number }) => navSvg(size, ce('path', { d: 'M3.5 9.2L10 3.8l6.5 5.4V16a1.5 1.5 0 0 1-1.5 1.5h-3.3v-4.2a1.7 1.7 0 0 0-3.4 0v4.2H5A1.5 1.5 0 0 1 3.5 16V9.2Z', stroke: 'currentColor', strokeWidth: 1.55, strokeLinejoin: 'round' }))
+const MemGlyph = ({ size = 15 }: { readonly size?: number }) => navSvg(size, ce('path', { d: 'M4 5.5A2.5 2.5 0 0 1 6.5 3h8A1.5 1.5 0 0 1 16 4.5v11a1.5 1.5 0 0 1-1.5 1.5h-8A2.5 2.5 0 0 1 4 14.5v-9Z', stroke: 'currentColor', strokeWidth: 1.45 }), ce('path', { d: 'M7.5 7h5M7.5 10h5M7.5 13h3', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round' }))
+const RuleGlyph = ({ size = 15 }: { readonly size?: number }) => navSvg(size, ce('circle', { cx: 10, cy: 10, r: 6.8, stroke: 'currentColor', strokeWidth: 1.45 }), ce('path', { d: 'M10 6.2V10l2.6 1.6', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round', strokeLinejoin: 'round' }))
+const TeamGlyph = ({ size = 15 }: { readonly size?: number }) => navSvg(size, ce('circle', { cx: 7.5, cy: 7.5, r: 2.6, stroke: 'currentColor', strokeWidth: 1.45 }), ce('path', { d: 'M3 15.5c.5-2.2 2.2-3.5 4.5-3.5s4 1.3 4.5 3.5', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round' }), ce('circle', { cx: 13.8, cy: 8.2, r: 1.9, stroke: 'currentColor', strokeWidth: 1.4 }), ce('path', { d: 'M13.5 12.2c1.7.2 3 1.2 3.5 3', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' }))
 
 export function createActionBoard(ctx: ClientContext, store: CabinetClientStore): (props?: ActionBoardProps) => ReturnType<typeof ce> {
   return function CabinetActionBoard(props) {
-    const lang = useProductLang(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store)
+    const lang = useProductLang(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store), wide = props?.wide !== false
     const [archOpen, setArchOpen] = useState(false), [searchOpen, setSearchOpen] = useState(false), [query, setQuery] = useState('')
     const searchRef = useRef<HTMLInputElement | null>(null), focusOnExpand = useRef(false), navSeqRef = useRef(0), reopeningRef = useRef(new Set<string>())
-    const wide = props?.wide !== false
-    useEffect(() => { if (wide && focusOnExpand.current) { focusOnExpand.current = false; setSearchOpen(true); setTimeout(() => searchRef.current?.focus(), 0) } }, [wide])
+    const openSearch = (): void => { setSearchOpen(true); setTimeout(() => searchRef.current?.focus(), 0) }
+    useEffect(() => { if (wide && focusOnExpand.current) { focusOnExpand.current = false; openSearch() } }, [wide])
     useEffect(() => {
       if (typeof window === 'undefined') return undefined
-      const onSearch = (): void => { if (!wide) { focusOnExpand.current = true; props?.expandSidebar?.() } else { setSearchOpen(true); setTimeout(() => searchRef.current?.focus(), 0) } }
-      window.addEventListener('dsha:board-search', onSearch)
-      return () => { window.removeEventListener('dsha:board-search', onSearch) }
+      const onSearch = (): void => { if (!wide) { focusOnExpand.current = true; props?.expandSidebar?.() } else openSearch() }
+      window.addEventListener('dsha:board-search', onSearch); return () => { window.removeEventListener('dsha:board-search', onSearch) }
     }, [wide, props?.expandSidebar])
     const sessionsById = props?.useSessions ? (props.useSessions(s => s?.byId) ?? {}) : {}, statusMap = props?.useSessionStatus ? props.useSessionStatus(s => s) : undefined, archivedIds = props?.useWorkspaces ? (props.useWorkspaces(s => s?.archivedSessionIds) ?? []) : [], activePanelId = props?.usePanelInfo ? props.usePanelInfo(s => s?.activePanelId ?? null) : (ctx.layout?.panelInfo.getSnapshot().activePanelId ?? null)
     const mainSid = Object.values(sessionsById).find(s => (s?.retainedBy?.mainView ?? 0) > 0)?.id ?? ctx.sidebarRight?.mounted?.getSnapshot(), primary = findPrimarySeat(state), primaryName = primary?.displayName ?? tr('私人主理人', 'Personal Assistant', lang)
@@ -81,20 +81,17 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
       if (isMatterUnread(entry.matter)) void store.markMatterSeen(entry.matter.matterId).catch(() => {})
       if (Object.keys(sessionsById).length > 0 && sessionsById[entry.matter.sessionId] === undefined) { showCabinetToast(tr('未找到该事项的原会话，可能已被清理。', 'Original thread for this matter was not found.', lang), { tone: 'warning' }); return }
       const navSeq = ++navSeqRef.current
-      if (entry.bucket === 'archived') {
-        if (reopeningRef.current.has(entry.matter.matterId)) return
-        reopeningRef.current.add(entry.matter.matterId)
-        void (async () => {
-          try {
-            if (archivedSet.has(entry.matter.sessionId) && typeof ctx.uiWorkspace?.unarchiveSession === 'function') await ctx.uiWorkspace.unarchiveSession(entry.matter.sessionId)
-            if (entry.matter.status === 'archived') await store.reopenMatter(entry.matter.matterId)
-            if (navSeqRef.current === navSeq) openSessionAndClose(ctx, entry.matter.sessionId)
-            showCabinetToast(tr(`已恢复办理「${entry.matter.title}」`, `Reopened "${entry.matter.title}"`, lang), { tone: 'success' })
-          } catch (e: unknown) { showCabinetToast(fmtErr(e, lang), { tone: 'warning' }) } finally { reopeningRef.current.delete(entry.matter.matterId) }
-        })()
-        return
-      }
-      openSessionAndClose(ctx, entry.matter.sessionId)
+      if (entry.bucket !== 'archived') { openSessionAndClose(ctx, entry.matter.sessionId); return }
+      if (reopeningRef.current.has(entry.matter.matterId)) return
+      reopeningRef.current.add(entry.matter.matterId)
+      void (async () => {
+        try {
+          if (archivedSet.has(entry.matter.sessionId) && typeof ctx.uiWorkspace?.unarchiveSession === 'function') await ctx.uiWorkspace.unarchiveSession(entry.matter.sessionId)
+          if (entry.matter.status === 'archived') await store.reopenMatter(entry.matter.matterId)
+          if (navSeqRef.current === navSeq) openSessionAndClose(ctx, entry.matter.sessionId)
+          showCabinetToast(tr(`已恢复办理「${entry.matter.title}」`, `Reopened "${entry.matter.title}"`, lang), { tone: 'success' })
+        } catch (e: unknown) { showCabinetToast(fmtErr(e, lang), { tone: 'warning' }) } finally { reopeningRef.current.delete(entry.matter.matterId) }
+      })()
     }
 
     if (!wide) {
@@ -114,11 +111,9 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
         ce('span', { className: 'dsha-home-avatar', 'aria-hidden': true }, ce(HomeGlyph, { size: 16 })),
         ce('span', { className: 'dsha-home-meta' }, ce('span', { className: 'dsha-home-trow' }, ce('span', { className: 'dsha-home-title' }, primaryName), !isHomeActive ? ce('span', { className: 'dsha-home-hint' }, tr('↩ 回主场', '↩ Home', lang)) : null), ce('span', { className: 'dsha-home-sub' }, tr('随时吩咐，所有事从这里开始', 'Start anything right here', lang)))),
       ce('div', { className: 'dsha-board-scroll' },
-        (waiting.length + active.length + done.length + archived.length + topics.length > 0 || searchOpen || q !== '') ? ce('div', { className: 'dsha-board-sec dsha-cab-row', style: { justifyContent: 'space-between' } }, ce('span', undefined, tr('手头的事', 'Matters', lang)), ce('button', { type: 'button', className: 'dsha-board-srch-btn', 'data-testid': 'dsha-board-search-btn', title: tr('搜索事项与话题 (Alt+⌘K)', 'Search matters & topics', lang), onClick: () => { if (searchOpen && q === '') setSearchOpen(false); else { setSearchOpen(true); setTimeout(() => searchRef.current?.focus(), 0) } } }, NIcon('Search', 12))) : null,
+        (waiting.length + active.length + done.length + archived.length + topics.length > 0 || searchOpen || q !== '') ? ce('div', { className: 'dsha-board-sec dsha-cab-row', style: { justifyContent: 'space-between' } }, ce('span', undefined, tr('手头的事', 'Matters', lang)), ce('button', { type: 'button', className: 'dsha-board-srch-btn', 'data-testid': 'dsha-board-search-btn', title: tr('搜索事项与话题 (Alt+⌘K)', 'Search matters & topics', lang), onClick: () => { if (searchOpen && q === '') setSearchOpen(false); else openSearch() } }, NIcon('Search', 12))) : null,
         searchOpen || q !== '' ? ce('div', { className: 'dsha-board-search-row' }, ce('input', { ref: searchRef, type: 'search', className: 'dsha-cab-in', 'data-testid': 'dsha-board-search', value: query, placeholder: tr('搜索事项或分话题…', 'Filter matters or topics…', lang), onChange: (e: { target: { value: string } }) => setQuery(e.target.value), onKeyDown: (e: { key: string }) => { if (e.key === 'Escape') { setQuery(''); setSearchOpen(false) } } })) : null,
-        renderGroup('waiting', tr('等你拍板', 'Awaiting your call', lang), waiting, 'warn'),
-        renderGroup('active', tr('办理中', 'In progress', lang), active, 'run'),
-        renderGroup('done', tr('已交卷', 'Ready', lang), done, 'ok'),
+        renderGroup('waiting', tr('等你拍板', 'Awaiting your call', lang), waiting, 'warn'), renderGroup('active', tr('办理中', 'In progress', lang), active, 'run'), renderGroup('done', tr('已交卷', 'Ready', lang), done, 'ok'),
         topics.length > 0 ? ce('div', { className: 'dsha-board-group', 'data-testid': 'dsha-board-group-topics' }, ce('div', { className: 'dsha-board-ghd' }, ce('span', { className: 'dsha-topic-dot' }, tr('话', 'T', lang)), ce('span', undefined, tr('分话题', 'Topics', lang)), ce('span', { className: 'dsha-board-cnt' }, String(topics.length))), ...topics.map(t => ce('button', { key: t.sid, type: 'button', className: `dsha-board-item${activePanelId === null && !isHomeActive && mainSid === t.sid ? ' selected' : ''}`, 'data-testid': `dsha-board-topic-${t.sid}`, title: t.title, onClick: () => { navSeqRef.current += 1; openSessionAndClose(ctx, t.sid) } }, ce('span', { className: 'dsha-board-dot' }, ce('span', { className: 'dsha-topic-dot' }, tr('话', 'T', lang))), ce('span', { className: 'dsha-board-meta' }, ce('span', { className: 'dsha-board-title' }, t.title))))) : null,
         archived.length > 0 ? ce('div', { className: 'dsha-board-arch' }, ce('button', { type: 'button', className: `dsha-board-arch-btn${archOpen || q !== '' ? ' open' : ''}`, 'data-testid': 'dsha-board-arch-toggle', 'aria-expanded': archOpen || q !== '', onClick: () => setArchOpen(o => !o) }, NIcon(archOpen || q !== '' ? 'ChevronDown' : 'ChevronRight', 12), ce('span', undefined, tr(`已归档（${String(archived.length)}）`, `Archived (${String(archived.length)})`, lang))), archOpen || q !== '' ? ce('div', { className: 'dsha-board-arch-list' }, ...archived.map(e => renderRow(e, 'idle'))) : null) : null))
   }

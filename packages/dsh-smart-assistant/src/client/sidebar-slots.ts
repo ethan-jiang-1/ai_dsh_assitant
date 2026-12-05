@@ -10,10 +10,9 @@ import { tr, useProductLang } from './chrome/i18n'
 import { NButton, NStateDot } from './chrome/primitives'
 import { createElement as ce, reactSurface } from './chrome/runtime'
 
-const TIER_ZH: Readonly<Record<string, string>> = { 'cabinet-general': '综合协调档', 'cabinet-external': '情报外联档', 'cabinet-sealed': '内密核算档' }
-const TIER_EN: Readonly<Record<string, string>> = { 'cabinet-general': 'General Coordination', 'cabinet-external': 'External Intel', 'cabinet-sealed': 'Sealed Accounting' }
-export const tierLabel = (preset: string, lang: 'zh' | 'en'): string => lang === 'zh' ? (TIER_ZH[preset] ?? preset) : (TIER_EN[preset] ?? preset)
-export const clearanceLabel = (c: string, lang: 'zh' | 'en'): string => lang === 'zh' ? (c === 'confidential' ? '机密级' : c === 'internal' ? '内部级' : c) : (c === 'confidential' ? 'Confidential' : c === 'internal' ? 'Internal' : c)
+const TIER_LABELS: Readonly<Record<string, readonly [zh: string, en: string]>> = { 'cabinet-general': ['综合协调档', 'General Coordination'], 'cabinet-external': ['情报外联档', 'External Intel'], 'cabinet-sealed': ['内密核算档', 'Sealed Accounting'] }
+export const tierLabel = (preset: string, lang: 'zh' | 'en'): string => TIER_LABELS[preset] ? tr(TIER_LABELS[preset][0], TIER_LABELS[preset][1], lang) : preset
+export const clearanceLabel = (c: string, lang: 'zh' | 'en'): string => c === 'confidential' ? tr('机密级', 'Confidential', lang) : c === 'internal' ? tr('内部级', 'Internal', lang) : c
 export const seatBadge = (badge: string | undefined, fallback: string): string => Array.from(badge || Array.from(fallback).slice(0, 1).join('')).slice(0, 2).join('')
 
 export function createSeatLeading(store: CabinetClientStore): (props: { readonly sessionId: string }) => ReturnType<typeof ce> | null {
@@ -41,26 +40,17 @@ export function createSeatLeading(store: CabinetClientStore): (props: { readonly
   }
 }
 
-const MATTER_HOVER_STATUS: Readonly<Record<string, readonly [cls: string, zh: string, en: string]>> = {
-  delivered: ['ok', '✓ 已交付', '✓ Ready'],
-  waiting_approval: ['warn', '⚠ 待确认', '⚠ Approval'],
-  turned: ['', '◉ 对话中', '◉ In conversation'],
-  archived: ['', '已归档', 'Archived'],
-}
-const smTxt = (text: string) => ce('span', { style: { fontSize: '11px' } }, text)
-const smTag = (text: string, mod = '') => ce('span', { className: `dsha-cab-tag${mod ? ` ${mod}` : ''}` }, text)
+const smTxt = (text: string) => ce('span', { style: { fontSize: '11px' } }, text), smTag = (text: string, mod = '') => ce('span', { className: `dsha-cab-tag${mod ? ` ${mod}` : ''}` }, text)
+const MATTER_HOVER_STATUS: Readonly<Record<string, readonly [cls: string, zh: string, en: string]>> = { delivered: ['ok', '✓ 已交付', '✓ Ready'], waiting_approval: ['warn', '⚠ 待确认', '⚠ Approval'], turned: ['', '◉ 对话中', '◉ In conversation'], archived: ['', '已归档', 'Archived'] }
 
 export function createSeatHover(store: CabinetClientStore): (props: { readonly sessionId: string }) => ReturnType<typeof ce> | null {
   return function CabinetSeatHover({ sessionId }) {
     const lang = useProductLang(), state = useCabinetState(store), seat = findSeatBySession(state, sessionId)
     if (seat === undefined) {
       const matter = findMatterBySession(state, sessionId); if (matter === undefined) return null
-      const linked = Object.keys(matter.specialistChildren ?? {}).length
-      const [cls, zh, en] = matter.pendingQuestion ? ['warn', '❓ 待你回答', '❓ Awaiting answer'] : (MATTER_HOVER_STATUS[matter.status] ?? ['', '◉ 执行中', '◉ Active'])
+      const linked = Object.keys(matter.specialistChildren ?? {}).length, [cls, zh, en] = matter.pendingQuestion ? ['warn', '❓ 待你回答', '❓ Awaiting answer'] : (MATTER_HOVER_STATUS[matter.status] ?? ['', '◉ 执行中', '◉ Active'])
       return ce('div', { className: 'dsha-seat-hover', 'data-testid': `dsha-matter-hover-${matter.matterId}` },
-        ce('div', { className: 'dsha-cab-row' }, smTag(tr('专项跟进', 'Matter', lang)), smTag(tr(zh, en, lang), cls),
-          linked > 0 ? smTxt(tr(`${String(linked)} 位幕僚协同`, `${String(linked)} specialist(s)`, lang)) : null,
-          matter.deliverableDirs.length > 0 ? smTxt(tr(`${String(matter.deliverableDirs.length)} 份交付物`, `${String(matter.deliverableDirs.length)} file(s)`, lang)) : null),
+        ce('div', { className: 'dsha-cab-row' }, smTag(tr('专项跟进', 'Matter', lang)), smTag(tr(zh, en, lang), cls), linked > 0 ? smTxt(tr(`${String(linked)} 位幕僚协同`, `${String(linked)} specialist(s)`, lang)) : null, matter.deliverableDirs.length > 0 ? smTxt(tr(`${String(matter.deliverableDirs.length)} 份交付物`, `${String(matter.deliverableDirs.length)} file(s)`, lang)) : null),
         matter.summary ? ce('div', undefined, matter.summary) : null,
         isMatterUnread(matter) ? ce('div', { style: { fontSize: '11px', color: 'var(--dsha-accent)' } }, tr('✉ 有新回复，点开专事即清零', '✉ New reply — open the thread to clear', lang)) : null)
     }
@@ -75,20 +65,16 @@ export function createSeatHover(store: CabinetClientStore): (props: { readonly s
 function menuActionBtn(store: CabinetClientStore, busy: boolean, setBusy: (b: boolean) => void, setMenuOpen: (o: boolean) => void, testId: string, runAction: () => Promise<void>, ...children: unknown[]): ReturnType<typeof ce> {
   return ce('button', { type: 'button', role: 'menuitem', disabled: busy, className: 'dsha-menu-btn', 'data-testid': testId, onClick: () => { if (busy) return; setBusy(true); setMenuOpen(false); void runAction().catch((err: unknown) => { store.setError(err instanceof Error ? err.message : String(err)) }).finally(() => setBusy(false)) } }, ...(children as never[]))
 }
-
-export function createCloseMatterMenuItem(store: CabinetClientStore, openSession: (sid: string) => void): (props: { readonly sessionId: string; readonly useMenuOpenState: () => readonly [boolean, (open: boolean) => void] }) => ReturnType<typeof ce> | null {
-  return function CloseMatterMenuItem({ sessionId, useMenuOpenState }) {
-    const lang = useProductLang(), { useState } = reactSurface(), [busy, setBusy] = useState(false), [, setMenuOpen] = useMenuOpenState(), state = useCabinetState(store), matter = findMatterBySession(state, sessionId), primary = findPrimarySeat(state)
-    return matter === undefined || matter.status === 'archived' ? null : menuActionBtn(store, busy, setBusy, setMenuOpen, `dsha-menu-close-matter-${matter.matterId}`, () => store.closeMatter(matter.matterId).then(() => { if (primary?.currentSessionId) openSession(primary.currentSessionId) }), tr('✓ 结案沉淀并归档', '✓ Close, consolidate & archive', lang))
+const createSessionMenuSlot = <T>(store: CabinetClientStore, resolve: (state: ReturnType<CabinetClientStore['getSnapshot']>, sessionId: string, lang: 'zh' | 'en') => T | undefined, build: (item: T, lang: 'zh' | 'en') => { readonly testId: string; readonly run: () => Promise<void>; readonly children: unknown[] }) =>
+  function CabinetSessionMenuItem({ sessionId, useMenuOpenState }: { readonly sessionId: string; readonly useMenuOpenState: () => readonly [boolean, (open: boolean) => void] }) {
+    const lang = useProductLang(), { useState } = reactSurface(), [busy, setBusy] = useState(false), [, setMenuOpen] = useMenuOpenState(), item = resolve(useCabinetState(store), sessionId, lang)
+    if (item === undefined) return null; const cfg = build(item, lang)
+    return menuActionBtn(store, busy, setBusy, setMenuOpen, cfg.testId, cfg.run, ...cfg.children)
   }
-}
-
-export function createRotateMenuItem(store: CabinetClientStore, openSession: (sid: string) => void): (props: { readonly sessionId: string; readonly useMenuOpenState: () => readonly [boolean, (open: boolean) => void] }) => ReturnType<typeof ce> | null {
-  return function RotateSeatMenuItem({ sessionId, useMenuOpenState }) {
-    const lang = useProductLang(), { useState } = reactSurface(), [busy, setBusy] = useState(false), [, setMenuOpen] = useMenuOpenState(), seat = findSeatBySession(useCabinetState(store), sessionId)
-    return seat === undefined ? null : menuActionBtn(store, busy, setBusy, setMenuOpen, `dsha-menu-rotate-${seat.id}`, () => store.mutateSeat({ action: 'rotate', seatId: seat.id }).then(res => { const nextId = (res.outcome as { newSessionId?: string } | undefined)?.newSessionId; if (typeof nextId === 'string' && nextId !== '') openSession(nextId) }), svgBox(14, '0 0 16 16', {}, ce('path', { d: 'M13.5 8a5.5 5.5 0 1 1-1.4-3.7M13.5 2.5v2.6h-2.6', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' })), tr('开启新篇章（轮转会话并迁日程）', 'Start new chapter (rotate & migrate schedules)', lang))
-  }
-}
+export const createCloseMatterMenuItem = (store: CabinetClientStore, openSession: (sid: string) => void) =>
+  createSessionMenuSlot(store, (s, sid) => { const m = findMatterBySession(s, sid); return m && m.status !== 'archived' ? { m, primary: findPrimarySeat(s) } : undefined }, ({ m, primary }, lang) => ({ testId: `dsha-menu-close-matter-${m.matterId}`, run: () => store.closeMatter(m.matterId).then(() => { if (primary?.currentSessionId) openSession(primary.currentSessionId) }), children: [tr('✓ 结案沉淀并归档', '✓ Close, consolidate & archive', lang)] }))
+export const createRotateMenuItem = (store: CabinetClientStore, openSession: (sid: string) => void) =>
+  createSessionMenuSlot(store, (s, sid) => findSeatBySession(s, sid), (seat, lang) => ({ testId: `dsha-menu-rotate-${seat.id}`, run: () => store.mutateSeat({ action: 'rotate', seatId: seat.id }).then(res => { const nextId = (res.outcome as { newSessionId?: string } | undefined)?.newSessionId; if (typeof nextId === 'string' && nextId !== '') openSession(nextId) }), children: [svgBox(14, '0 0 16 16', {}, ce('path', { d: 'M13.5 8a5.5 5.5 0 1 1-1.4-3.7M13.5 2.5v2.6h-2.6', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' })), tr('开启新篇章（轮转会话并迁日程）', 'Start new chapter (rotate & migrate schedules)', lang)] }))
 
 type StarterTuple = readonly [zhKicker: string, enKicker: string, zhTitle: string, enTitle: string, zhDetail: string, enDetail: string, zhPrompt: string, enPrompt: string, autoSend?: boolean, deep?: boolean]
 const HERO_STARTERS: readonly StarterTuple[] = [
@@ -121,19 +107,15 @@ const heroCard = (key: string, testId: string, pri: boolean, title: string, kick
     ce('span', { className: 'dsha-hero-card-k' }, kicker), ce('span', { className: 'dsha-hero-card-t' }, heading), ce('span', { className: 'dsha-hero-card-d' }, detail))
 
 function focusComposerEnd(): void {
-  const el = typeof document !== 'undefined' ? document.querySelector('[contenteditable="true"], textarea') as HTMLElement | null : null
-  if (el === null) return
-  el.focus()
-  if (el instanceof HTMLTextAreaElement) { el.setSelectionRange?.(el.value.length, el.value.length); return }
+  const el = typeof document !== 'undefined' ? document.querySelector('[contenteditable="true"], textarea') as HTMLElement | null : null; if (el === null) return
+  el.focus(); if (el instanceof HTMLTextAreaElement) { el.setSelectionRange?.(el.value.length, el.value.length); return }
   if (typeof window === 'undefined' || typeof document.createRange !== 'function') return
-  const r = document.createRange(); r.selectNodeContents(el); r.collapse(false)
-  const sel = window.getSelection(); sel?.removeAllRanges(); sel?.addRange(r)
+  const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const sel = window.getSelection(); sel?.removeAllRanges(); sel?.addRange(r)
 }
 
 export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore): (props?: { readonly sessionId?: string; readonly useInput?: <T>(sel: (s: { readonly draft: string }) => T) => T; readonly inputActions?: { readonly setDraft?: (text: string) => void; readonly submit?: () => void } }) => ReturnType<typeof ce> | null {
   return function CabinetHeroSeat(props) {
-    const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store)
-    const liveDraft = props?.useInput ? props.useInput(s => s.draft) : ''
+    const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store), liveDraft = props?.useInput ? props.useInput(s => s.draft) : ''
     const [sid, setSid] = useState<string | undefined>(() => ctx.sidebarRight?.mounted?.getSnapshot())
     useEffect(() => { const m = ctx.sidebarRight?.mounted; setSid(m?.getSnapshot()); return m?.subscribe?.(() => setSid(m.getSnapshot())) }, [ctx.sidebarRight?.mounted])
     const activeSid = props?.sessionId ?? sid, seat = activeSid ? findSeatBySession(state, activeSid) : undefined
@@ -155,19 +137,14 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
     const matter = findMatterBySession(state, activeSid), isTopic = isPrimaryTopicSession(state, activeSid)
     if (seat === undefined) {
       if (primary?.currentSessionId === undefined) return null
+      const backLbl = `← ${primary.displayName}`
       if (matter !== undefined) {
         // BUG-107 & BUG-111: persistent identity anchor consuming shared matterView.
         const mv = matterView(matter, lang), dlvTxt = mv.deliverableDirs.length > 0 ? tr(`${String(mv.deliverableDirs.length)} 份成果`, `${String(mv.deliverableDirs.length)} file(s)`, lang) : tr('尚无成果', 'No deliverables yet', lang)
-        return heroShell(
-          ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-matter' },
-            NStateDot({ state: mv.awaiting ? 'warning' : matter.status === 'active' ? 'ongoing' : 'done', size: 8 }),
-            ce('strong', undefined, matter.title),
-            ce('span', { className: `dsha-cab-tag ${mv.cls}`, 'data-testid': 'dsha-hero-matter-status' }, mv.label),
-            ce('span', { className: 'dsha-hero-role' }, tr(`· ${dlvTxt} · 仅针对此事讨论与交付`, `· ${dlvTxt} · scoped to this matter`, lang))),
-          tr(`← ${primary.displayName}`, `← ${primary.displayName}`, lang))
+        return heroShell(ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-matter' }, NStateDot({ state: mv.awaiting ? 'warning' : matter.status === 'active' ? 'ongoing' : 'done', size: 8 }), ce('strong', undefined, matter.title), ce('span', { className: `dsha-cab-tag ${mv.cls}`, 'data-testid': 'dsha-hero-matter-status' }, mv.label), ce('span', { className: 'dsha-hero-role' }, tr(`· ${dlvTxt} · 仅针对此事讨论与交付`, `· ${dlvTxt} · scoped to this matter`, lang))), backLbl)
       }
-      if (isTopic) return heroShell(ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-topic' }, ce('strong', undefined, `${primary.displayName} · ${tr('分话题', 'Topic', lang)}`), ce('span', { className: 'dsha-hero-role' }, tr('· 共享你的偏好与幕僚团', '· Shares your preferences & team', lang))), tr(`← ${primary.displayName}`, `← ${primary.displayName}`, lang))
-      return heroShell(ce('span', { className: 'dsha-hero-seat muted', 'data-testid': 'dsha-hero-unbound' }, tr('临时对话 · 不写入长期记忆', 'Temporary chat · does not update memory', lang)), tr(`← ${primary.displayName}`, `← ${primary.displayName}`, lang))
+      if (isTopic) return heroShell(ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-topic' }, ce('strong', undefined, `${primary.displayName} · ${tr('分话题', 'Topic', lang)}`), ce('span', { className: 'dsha-hero-role' }, tr('· 共享你的偏好与幕僚团', '· Shares your preferences & team', lang))), backLbl)
+      return heroShell(ce('span', { className: 'dsha-hero-seat muted', 'data-testid': 'dsha-hero-unbound' }, tr('临时对话 · 不写入长期记忆', 'Temporary chat · does not update memory', lang)), backLbl)
     }
     if (seat.disabled === true) return null
     const isPrimary = primary?.id === seat.id, arr = state.inboxArrivals?.[0]
@@ -175,11 +152,9 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
     if (!isPrimary) {
       const sealMsg = seat.preset === 'cabinet-sealed' ? tr('离线核算 · 无法联网，仅读取工作台与显式授权目录并做确定性复算', 'Offline sealed tier · no web access; reads desk & authorized folders only', lang)
         : seat.preset === 'cabinet-external' ? tr('公网查证 · 可检索公开资料，不接触内部机密目录', 'Public web research · searches public web; blocked from confidential folders', lang) : tr('1 对 1 专项沟通', 'Dedicated 1-on-1 advisor chat', lang)
-      return heroShell(chip, tr(`← ${primary?.displayName ?? ''}`, `← ${primary?.displayName ?? ''}`, lang),
-        ce('div', { className: 'dsha-seal-banner', 'data-testid': 'dsha-specialist-boundary' }, sealMsg),
-        // BUG-113: a first-time blank specialist explains itself and offers task-shaped entrances.
+      return heroShell(chip, `← ${primary?.displayName ?? ''}`, ce('div', { className: 'dsha-seal-banner', 'data-testid': 'dsha-specialist-boundary' }, sealMsg),
+        // BUG-113/130: blank specialist onboarding + full-width intro row.
         state.seatBlankById?.[seat.id] === true ? ce('div', { className: 'dsha-hero-cards', 'data-testid': 'dsha-specialist-onboarding' },
-          // BUG-130: the explainer spans the whole row in the 3-column grid.
           ce('div', { className: 'dsha-seal-banner dsha-specialist-intro', 'data-testid': 'dsha-specialist-intro' },
             ce('strong', undefined, tr(`${seat.displayName} 还没接到过任务`, `${seat.displayName} has no work yet`, lang)),
             ce('div', undefined, tr(`这里是 ${seat.displayName} 的 1 对 1 专属对话：${withoutTrailingStop(seat.roleSummary ?? tr('专职处理分配到的活', 'Handles assigned work', lang))}。现在空白，是因为还没有人交办；你在这里说的话只有它读得到，${primary?.displayName ?? ''} 在主理人对话里也能把活派过来。`, `This is ${seat.displayName}'s dedicated 1-on-1 chat: ${withoutTrailingStop(seat.roleSummary ?? 'handles assigned work')}. It is empty because nothing has been assigned yet — anything you say here stays in this thread, and ${primary?.displayName ?? 'the assistant'} can also assign work from the home chat.`, lang))),
@@ -222,17 +197,10 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
     const matter = findMatterBySession(state, activeSid), isTopic = isPrimaryTopicSession(state, activeSid)
     useEffect(() => { syncSurfaceDataset(state, activeSid) }, [matter !== undefined, seat?.id, primary?.id, activeSid])
 
-    const specialists = state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary?.id)
-    const pendingConflicts = state.conflicts.filter(c => c.status === 'pending').length
-    const pendingProposals = (state.memoryProposals ?? []).filter(p => p.status === 'pending').length
-    const dispatches = state.activeDispatches ?? []
-    const waitingCount = dispatches.filter(isDispatchAlert).length
-    const runningCount = dispatches.filter(isDispatchRunning).length
-    const awaitingTotals = lobbyAwaitingTotals(state.matters)
-    const topWaitingMatter = (state.matters ?? []).find(m => m.status !== 'archived' && matterView(m, lang).awaiting)
-    const nonMatterAlerts = pendingConflicts + pendingProposals + waitingCount
-    const dot = nonMatterAlerts > 0 ? ce('span', { className: 'dsha-util-dot', 'data-testid': 'dsha-header-alert-dot' }) : null
-    const isPrimaryMain = primary?.currentSessionId !== undefined && activeSid === primary.currentSessionId
+    const specialists = state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary?.id), pendingConflicts = state.conflicts.filter(c => c.status === 'pending').length, pendingProposals = (state.memoryProposals ?? []).filter(p => p.status === 'pending').length
+    const dispatches = state.activeDispatches ?? [], waitingCount = dispatches.filter(isDispatchAlert).length, runningCount = dispatches.filter(isDispatchRunning).length
+    const awaitingTotals = lobbyAwaitingTotals(state.matters), topWaitingMatter = (state.matters ?? []).find(m => m.status !== 'archived' && matterView(m, lang).awaiting)
+    const nonMatterAlerts = pendingConflicts + pendingProposals + waitingCount, dot = nonMatterAlerts > 0 ? ce('span', { className: 'dsha-util-dot', 'data-testid': 'dsha-header-alert-dot' }) : null, isPrimaryMain = primary?.currentSessionId !== undefined && activeSid === primary.currentSessionId
 
     const collapsedPill = (count: number, target?: NonNullable<typeof state.matters>[number]) => count > 0 && target !== undefined
       ? ce('button', { type: 'button', className: 'dsha-util-pill warn dsha-collapsed-alert', 'data-testid': 'dsha-header-collapsed-alert', title: tr(`${String(count)} 件其他事项等你拍板 · 点击前往`, `${String(count)} matter(s) awaiting you · Click to open`, lang), 'aria-label': tr(`${String(count)} 件其他事项等你拍板`, `${String(count)} matter(s) awaiting you`, lang), onClick: () => { safeOpenSession(ctx, target.sessionId, lang); void store.markMatterSeen(target.matterId).catch(() => {}) } },

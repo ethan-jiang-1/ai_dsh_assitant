@@ -25,28 +25,21 @@ const effortToHigh = (effort: string | undefined): boolean | undefined =>
   effort === 'high' || effort === 'max' ? true : effort === 'low' || effort === 'off' || effort === 'medium' ? false : undefined
 
 function readProjectedModelSelection(ctx: ClientContext, sid: string | undefined): { readonly next?: { readonly reasoningEffort?: string } | null; readonly lastUsed?: { readonly reasoningEffort?: string } | null } | undefined {
-  if (sid === undefined) return undefined
-  const sessions = readOptionalService<ClientContext['sessions']>(ctx, 'sessions')
-  if (sessions === undefined) return undefined
-  return (sessions.binding?.(sid)?.session?.projections?.faceOf?.('modelSelection')?.getSnapshot()
-    ?? sessions.list?.getSnapshot().projectionsBySession?.[sid]?.values?.modelSelection) as { readonly next?: { readonly reasoningEffort?: string } | null; readonly lastUsed?: { readonly reasoningEffort?: string } | null } | undefined
+  const sessions = sid !== undefined ? readOptionalService<ClientContext['sessions']>(ctx, 'sessions') : undefined
+  return sessions === undefined ? undefined : (sessions.binding?.(sid!)?.session?.projections?.faceOf?.('modelSelection')?.getSnapshot() ?? sessions.list?.getSnapshot().projectionsBySession?.[sid!]?.values?.modelSelection) as { readonly next?: { readonly reasoningEffort?: string } | null; readonly lastUsed?: { readonly reasoningEffort?: string } | null } | undefined
 }
 
 function readNativeModelState(ctx: ClientContext, sid: string | undefined): { readonly multiEffort: boolean; readonly high?: boolean; readonly explicitEffort?: string } {
   if (sid === undefined || modelDirectories === undefined) return { multiEffort: true }
   try {
-    const snap = modelDirectories.directoryFor(sid).store.getSnapshot(), cur = snap.current
-    if (cur === null) return { multiEffort: true }
-    const efforts = snap.groups.flatMap(g => g.models).find(m => m.id === cur.model)?.reasoning?.efforts ?? []
-    const proj = readProjectedModelSelection(ctx, sid)
+    const snap = modelDirectories.directoryFor(sid).store.getSnapshot(), cur = snap.current; if (cur === null) return { multiEffort: true }
+    const efforts = snap.groups.flatMap(g => g.models).find(m => m.id === cur.model)?.reasoning?.efforts ?? [], proj = readProjectedModelSelection(ctx, sid)
     if (proj !== undefined) {
       if (proj.next === null || proj.next === undefined) return { multiEffort: efforts.length > 1 }
-      const effort = proj.next.reasoningEffort ?? cur.reasoningEffort
-      const high = effortToHigh(effort)
+      const effort = proj.next.reasoningEffort ?? cur.reasoningEffort, high = effortToHigh(effort)
       return { multiEffort: efforts.length > 1, ...(high !== undefined ? { high } : {}), ...(effort !== undefined ? { explicitEffort: effort } : {}) }
     }
-    const high = effortToHigh(cur.reasoningEffort)
-    return { multiEffort: efforts.length > 1, ...(high !== undefined ? { high } : {}) }
+    const high = effortToHigh(cur.reasoningEffort); return { multiEffort: efforts.length > 1, ...(high !== undefined ? { high } : {}) }
   } catch { return { multiEffort: true } }
 }
 
@@ -55,8 +48,7 @@ export async function syncDepthToNative(sid: string, deep: boolean, hasExplicitS
   if (modelDirectories === undefined) return { ok: true }
   try {
     const directory = modelDirectories.directoryFor(sid)
-    let snapshot = directory.store.getSnapshot()
-    if (snapshot.current === null && typeof directory.load === 'function') snapshot = await directory.load().catch(() => snapshot)
+    let snapshot = directory.store.getSnapshot(); if (snapshot.current === null && typeof directory.load === 'function') snapshot = await directory.load().catch(() => snapshot)
     const current = snapshot.current; if (current === null) return { ok: true }
     const high = effortToHigh(current.reasoningEffort), efforts = snapshot.groups.flatMap(g => g.models).find(m => m.id === current.model)?.reasoning?.efforts ?? []
     if (efforts.length === 0) return { ok: true }
@@ -64,8 +56,7 @@ export async function syncDepthToNative(sid: string, deep: boolean, hasExplicitS
     const target = deep ? (efforts.find(e => e.id === 'high') ?? (efforts.length > 1 && efforts.at(-1)?.id !== 'low' ? efforts.at(-1) : undefined)) : (efforts.find(e => e.id === 'low') ?? (efforts.length > 1 && efforts[0]?.id !== 'high' ? efforts[0] : undefined))
     if (target === undefined) return { ok: false, ...(high !== undefined ? { high } : {}) }
     if (hasExplicitSelection && target.id === current.reasoningEffort) return { ok: true, ...(high !== undefined ? { high } : {}) }
-    const result = await directory.select({ provider: current.provider, model: current.model, reasoningEffort: target.id })
-    const errCode = (result?.error as { readonly code?: string } | undefined)?.code
+    const result = await directory.select({ provider: current.provider, model: current.model, reasoningEffort: target.id }), errCode = (result?.error as { readonly code?: string } | undefined)?.code
     if (result?.ok === false && (snapshot.routable === false || errCode === 'session/model-unavailable' || /model-unavailable|before sending a message/iu.test(result.error?.message ?? ''))) return { ok: true }
     return { ok: result?.ok !== false, ...(high !== undefined ? { high } : {}) }
   } catch { return { ok: false } }

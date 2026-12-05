@@ -14,63 +14,35 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
     const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store), [busyId, setBusyId] = useState<string | undefined>()
     useEffect(() => { void store.refresh(true) }, [])
     const primary = findPrimarySeat(state), routines = state.routines ?? [], openNativeSchedules = () => openSchedulesPanel(ctx)
-    const onToggle = (id: string, next: boolean): void => {
-      if (busyId !== undefined) return
-      setBusyId(id)
-      void store.toggleRoutine(id, next).then(
-        r => showCabinetToast(r.enabled ? tr(`已开启「${r.title}」`, `Enabled "${r.title}"`, lang) : tr(`已暂停「${r.title}」`, `Paused "${r.title}"`, lang), { tone: 'success' }),
-        (e: unknown) => showCabinetToast(fmtErr(e, lang), { tone: 'warning', holdMs: 4500 }),
-      ).finally(() => setBusyId(undefined))
+    const runBusy = (id: string, work: () => Promise<void>): void => {
+      if (busyId !== undefined) return; setBusyId(id)
+      void work().catch((e: unknown) => showCabinetToast(fmtErr(e, lang), { tone: 'warning', holdMs: 4500 })).finally(() => setBusyId(undefined))
     }
-    const onRun = (id: string): void => {
-      if (busyId !== undefined) return
-      setBusyId(id)
-      void store.runRoutine(id).then(res => {
-        // BUG-114: an empty-inbox routine never pretends it dispatched anything.
-        if (res.skipped === true) { const seatName = state.manifest.seats.find(s => s.id === res.seatId)?.displayName ?? 'assistant'; showCabinetToast(res.notice && lang === 'zh' ? res.notice : tr(`收件箱当前为空，未唤醒${seatName}。`, `Desk inbox is empty; ${seatName} was not woken.`, lang), { tone: 'warning', holdMs: 4200 }); return }
-        showCabinetToast(tr(`已触发「${res.routine.title}」，正在切换至负责幕僚…`, `Triggered "${res.routine.title}"…`, lang), { tone: 'success' })
-        if (res.sessionId !== undefined) openSessionAndClose(ctx, res.sessionId)
-      }, (e: unknown) => showCabinetToast(fmtErr(e, lang), { tone: 'warning', holdMs: 4500 })).finally(() => setBusyId(undefined))
-    }
+    const onToggle = (id: string, next: boolean): void => runBusy(id, () => store.toggleRoutine(id, next).then(r => { showCabinetToast(r.enabled ? tr(`已开启「${r.title}」`, `Enabled "${r.title}"`, lang) : tr(`已暂停「${r.title}」`, `Paused "${r.title}"`, lang), { tone: 'success' }) }))
+    const onRun = (id: string): void => runBusy(id, () => store.runRoutine(id).then(res => {
+      // BUG-114: an empty-inbox routine never pretends it dispatched anything.
+      if (res.skipped === true) { const seatName = state.manifest.seats.find(s => s.id === res.seatId)?.displayName ?? 'assistant'; showCabinetToast(res.notice && lang === 'zh' ? res.notice : tr(`收件箱当前为空，未唤醒${seatName}。`, `Desk inbox is empty; ${seatName} was not woken.`, lang), { tone: 'warning', holdMs: 4200 }); return }
+      showCabinetToast(tr(`已触发「${res.routine.title}」，正在切换至负责幕僚…`, `Triggered "${res.routine.title}"…`, lang), { tone: 'success' })
+      if (res.sessionId !== undefined) openSessionAndClose(ctx, res.sessionId)
+    }))
 
     return ce('section', { className: 'dsha-page', 'data-testid': 'dsha-routines-panel', 'aria-label': tr('流程规则', 'Flow rules', lang) },
       ce('div', { className: 'dsha-page-scroll' },
         ce('div', { className: 'dsha-page-content' },
           ce('div', { className: 'dsha-page-head' },
-            ce('div', undefined,
-              ce('h1', undefined, tr('流程规则', 'Flow rules', lang)),
-              ce('p', { className: 'dsha-page-sub' }, tr('这里是你定义的流程规则：收件箱有新文件或到点自动跑，也可 /routine 立即试跑。一次性的提醒与日程在「自动化任务」里管理。', 'Rules you define: they run on new desk-inbox files or on schedule, and /routine runs one now. One-off reminders live in Automations.', lang))),
-            ce('div', { className: 'dsha-cab-row' },
-              NButton({ variant: 'ghost', size: 'sm', icon: NIcon('Clock', 14), 'data-testid': 'dsha-routines-open-schedules', onClick: openNativeSchedules, children: tr('去「自动化任务」', 'Open Automations', lang) }),
-              primary?.currentSessionId ? NButton({ variant: 'outline', size: 'sm', 'data-testid': 'dsha-routines-back-primary', onClick: () => openSessionAndClose(ctx, primary.currentSessionId!), children: tr(`回到${primary.displayName}`, `Back to ${primary.displayName}`, lang) }) : null)),
-          routines.length === 0
-            ? ce('div', { className: 'dsha-empty-row' }, ce('span', undefined, tr('当前尚未配置流程规则（可在 shared/routines.json 中声明）。', 'No routines configured yet.', lang)))
+            ce('div', undefined, ce('h1', undefined, tr('流程规则', 'Flow rules', lang)), ce('p', { className: 'dsha-page-sub' }, tr('这里是你定义的流程规则：收件箱有新文件或到点自动跑，也可 /routine 立即试跑。一次性的提醒与日程在「自动化任务」里管理。', 'Rules you define: they run on new desk-inbox files or on schedule, and /routine runs one now. One-off reminders live in Automations.', lang))),
+            ce('div', { className: 'dsha-cab-row' }, NButton({ variant: 'ghost', size: 'sm', icon: NIcon('Clock', 14), 'data-testid': 'dsha-routines-open-schedules', onClick: openNativeSchedules, children: tr('去「自动化任务」', 'Open Automations', lang) }), primary?.currentSessionId ? NButton({ variant: 'outline', size: 'sm', 'data-testid': 'dsha-routines-back-primary', onClick: () => openSessionAndClose(ctx, primary.currentSessionId!), children: tr(`回到${primary.displayName}`, `Back to ${primary.displayName}`, lang) }) : null)),
+          routines.length === 0 ? ce('div', { className: 'dsha-empty-row' }, ce('span', undefined, tr('当前尚未配置流程规则（可在 shared/routines.json 中声明）。', 'No routines configured yet.', lang)))
             : ce('div', { className: 'dsha-cab-grid' }, ...routines.map(r => {
-              const rawSeat = r.seatId !== undefined ? state.manifest.seats.find(s => s.id === r.seatId) : undefined
-              const seatDisabled = rawSeat?.disabled === true
-              const seat = seatDisabled ? undefined : (rawSeat ?? primary)
-              const trigIcon = r.trigger === 'schedule' ? NIcon('Clock', 13) : r.trigger === 'desk-inbox' ? NIcon('DeliverDoc', 13) : NIcon('Think', 13)
-              const trigText = fmtRoutineTrigger(r, lang), reasonText = fmtRoutineReason(r, state, lang)
+              const rawSeat = r.seatId !== undefined ? state.manifest.seats.find(s => s.id === r.seatId) : undefined, seatDisabled = rawSeat?.disabled === true, seat = seatDisabled ? undefined : (rawSeat ?? primary)
+              const trigIcon = NIcon(r.trigger === 'schedule' ? 'Clock' : r.trigger === 'desk-inbox' ? 'DeliverDoc' : 'Think', 13), trigText = fmtRoutineTrigger(r, lang), reasonText = fmtRoutineReason(r, state, lang)
               const disabledHint = seatDisabled && rawSeat ? tr(`请先在「我的幕僚」启用 ${rawSeat.displayName}`, `Enable ${rawSeat.displayName} in My Team first`, lang) : undefined
               return ce('div', { key: r.id, className: 'dsha-cab-card', 'data-testid': `dsha-routine-card-${r.id}` },
-                ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
-                  ce('strong', { style: { fontWeight: 500, fontSize: '14px' } }, r.title),
-                  NSwitch({ checked: r.enabled && !seatDisabled, disabled: busyId !== undefined || (seatDisabled && !r.enabled), label: r.enabled ? tr(`暂停 ${r.title}`, `Pause ${r.title}`, lang) : tr(`开启 ${r.title}`, `Enable ${r.title}`, lang), 'data-testid': `dsha-routine-toggle-${r.id}`, onChange: next => onToggle(r.id, next) })),
+                ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } }, ce('strong', { style: { fontWeight: 500, fontSize: '14px' } }, r.title), NSwitch({ checked: r.enabled && !seatDisabled, disabled: busyId !== undefined || (seatDisabled && !r.enabled), label: r.enabled ? tr(`暂停 ${r.title}`, `Pause ${r.title}`, lang) : tr(`开启 ${r.title}`, `Enable ${r.title}`, lang), 'data-testid': `dsha-routine-toggle-${r.id}`, onChange: next => onToggle(r.id, next) })),
                 r.description ? ce('div', { className: 'dsha-view-muted' }, r.description) : null,
-                ce('div', { className: 'dsha-cab-row' },
-                  NTag({ tone: 'neutral', children: ce('span', { className: 'dsha-cab-row', style: { gap: '4px' } }, trigIcon, trigText) }),
-                  rawSeat && seatDisabled
-                    ? NTag({ tone: 'warning', children: tr(`${rawSeat.displayName} 已停用 · 已暂停`, `${rawSeat.displayName} disabled · paused`, lang) })
-                    : seat ? NTag({ tone: 'outline', children: `${seat.displayName} · ${tierBadge(seat.preset, lang)}` }) : null,
-                  NTag({ tone: 'quiet', children: `/routine ${r.id}` })),
-                // BUG-114: the trigger reason and the provenance are first-class card content.
-                r.lastTrigger !== undefined || r.sourceSessionId !== undefined || r.sourceQuote !== undefined
-                  ? ce('div', { className: 'dsha-cab-row', style: { flexWrap: 'wrap', gap: '4px' } },
-                    r.lastTrigger !== undefined ? NTag({ tone: 'info', 'data-testid': `dsha-routine-trigger-${r.id}`, children: `${reasonText} · ${r.lastTrigger.at.slice(5, 16).replace('T', ' ')}` }) : null,
-                    r.sourceSessionId !== undefined
-                      ? NButton({ variant: 'ghost', size: 'sm', 'data-testid': `dsha-routine-source-${r.id}`, title: r.sourceQuote ?? '', onClick: () => openSessionAndClose(ctx, r.sourceSessionId!), children: tr(`来源对话 ${readableSessionRef(state, r.sourceSessionId)}`, `From ${readableSessionRef(state, r.sourceSessionId)}`, lang) })
-                      : NTag({ tone: 'quiet', 'data-testid': `dsha-routine-source-${r.id}`, children: tr('内置默认例程', 'Built-in default', lang) }))
-                  : null,
+                ce('div', { className: 'dsha-cab-row' }, NTag({ tone: 'neutral', children: ce('span', { className: 'dsha-cab-row', style: { gap: '4px' } }, trigIcon, trigText) }), rawSeat && seatDisabled ? NTag({ tone: 'warning', children: tr(`${rawSeat.displayName} 已停用 · 已暂停`, `${rawSeat.displayName} disabled · paused`, lang) }) : seat ? NTag({ tone: 'outline', children: `${seat.displayName} · ${tierBadge(seat.preset, lang)}` }) : null, NTag({ tone: 'quiet', children: `/routine ${r.id}` })),
+                // BUG-114: trigger reason & provenance as first-class card content.
+                r.lastTrigger !== undefined || r.sourceSessionId !== undefined || r.sourceQuote !== undefined ? ce('div', { className: 'dsha-cab-row', style: { flexWrap: 'wrap', gap: '4px' } }, r.lastTrigger !== undefined ? NTag({ tone: 'info', 'data-testid': `dsha-routine-trigger-${r.id}`, children: `${reasonText} · ${r.lastTrigger.at.slice(5, 16).replace('T', ' ')}` }) : null, r.sourceSessionId !== undefined ? NButton({ variant: 'ghost', size: 'sm', 'data-testid': `dsha-routine-source-${r.id}`, title: r.sourceQuote ?? '', onClick: () => openSessionAndClose(ctx, r.sourceSessionId!), children: tr(`来源对话 ${readableSessionRef(state, r.sourceSessionId)}`, `From ${readableSessionRef(state, r.sourceSessionId)}`, lang) }) : NTag({ tone: 'quiet', 'data-testid': `dsha-routine-source-${r.id}`, children: tr('内置默认例程', 'Built-in default', lang) })) : null,
                 ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between', marginTop: 'auto', paddingTop: '4px' } },
                   ce('span', { className: 'dsha-view-muted', style: { fontSize: '12px' } }, r.lastRunAt ? `${tr('上次：', 'Last: ', lang)}${r.lastRunAt.slice(0, 16).replace('T', ' ')}${reasonText ? ` · ${reasonText}` : ''}` : tr('尚未试跑', 'Never run yet', lang)),
                   NButton({ variant: 'primary', size: 'sm', disabled: busyId !== undefined || seatDisabled, ...(disabledHint !== undefined ? { title: disabledHint } : {}), 'data-testid': `dsha-routine-run-${r.id}`, onClick: () => onRun(r.id), children: busyId === r.id ? tr('触发中…', 'Running…', lang) : tr('立即试跑', 'Run now', lang) })))

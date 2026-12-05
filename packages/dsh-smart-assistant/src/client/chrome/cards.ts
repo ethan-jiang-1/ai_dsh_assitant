@@ -13,15 +13,9 @@ export const tierBadge = (preset?: string, lang: 'zh' | 'en' = 'zh'): string =>
       : tr('综合协调', 'Coord', lang)
 
 const MATTER_STATUS_TABLE: Readonly<Record<string, readonly [cls: string, zh: string, en: string]>> = {
-  opening: ['run', '立项中…', 'Opening…'],
-  delivered: ['ok', '✓ 已交付', '✓ Ready'],
-  done: ['ok', '✓ 已交付', '✓ Ready'],
-  // BUG-109: files exist but they still ask the principal for a verdict.
-  pending_confirm: ['warn', '待你拍板', 'Awaiting your call'],
-  waiting_approval: ['warn', '待你确认', 'Needs review'],
-  turned: ['run', '对话中', 'In conversation'],
-  error: ['warn', '立项失败', 'Failed'],
-  archived: ['', '已归档', 'Archived'],
+  opening: ['run', '立项中…', 'Opening…'], delivered: ['ok', '✓ 已交付', '✓ Ready'], done: ['ok', '✓ 已交付', '✓ Ready'],
+  pending_confirm: ['warn', '待你拍板', 'Awaiting your call'], waiting_approval: ['warn', '待你确认', 'Needs review'],
+  turned: ['run', '对话中', 'In conversation'], error: ['warn', '立项失败', 'Failed'], archived: ['', '已归档', 'Archived'],
 }
 export function matterStatusInfo(status: string, lang: 'zh' | 'en'): { readonly cls: string; readonly txt: string } {
   const row = MATTER_STATUS_TABLE[status] ?? ['run', '执行中', 'Active']
@@ -36,12 +30,9 @@ export interface MatterView {
 }
 
 export function matterView(matter: Pick<MatterRecord, 'status' | 'pendingQuestion' | 'pendingItems' | 'deliverableDirs' | 'deliverableState' | 'lastReplyAt' | 'lastSeenAt'>, lang: 'zh' | 'en'): MatterView {
-  const pendingItems = matter.pendingItems ?? [], base = matterStatusInfo(matter.status, lang)
-  const awaiting = matter.status === 'waiting_approval' || matter.status === 'pending_confirm' || matter.pendingQuestion === true || pendingItems.length > 0
+  const pendingItems = matter.pendingItems ?? [], base = matterStatusInfo(matter.status, lang), awaiting = matter.status === 'waiting_approval' || matter.status === 'pending_confirm' || matter.pendingQuestion === true || pendingItems.length > 0
   const delivery: MatterView['delivery'] = matter.deliverableDirs.length === 0 ? 'none' : (matter.status === 'delivered' && matter.deliverableState !== 'draft' && matter.deliverableState !== 'review' ? 'final' : 'draft')
-  const label = pendingItems.length > 0 && (matter.status === 'delivered' || matter.status === 'turned' || matter.status === 'active')
-    ? tr(`待你拍板 ${String(pendingItems.length)} 项`, `${String(pendingItems.length)} awaiting you`, lang)
-    : matter.pendingQuestion === true && base.cls !== 'warn' ? tr('待你回答', 'Awaiting answer', lang) : base.txt
+  const label = pendingItems.length > 0 && (matter.status === 'delivered' || matter.status === 'turned' || matter.status === 'active') ? tr(`待你拍板 ${String(pendingItems.length)} 项`, `${String(pendingItems.length)} awaiting you`, lang) : matter.pendingQuestion === true && base.cls !== 'warn' ? tr('待你回答', 'Awaiting answer', lang) : base.txt
   const cls = (pendingItems.length > 0 || matter.pendingQuestion === true) && base.cls !== 'warn' ? 'warn' : base.cls
   return { status: matter.status, label, cls, awaiting, pendingItems, pendingCount: pendingItems.length, deliverableDirs: matter.deliverableDirs, delivery, unread: isMatterUnread(matter as MatterRecord) }
 }
@@ -106,8 +97,7 @@ export function lobbyAwaitingTotals(matters: readonly MatterRecord[] | undefined
 
 /** Inline pending-decision list resolved in-place from the Lobby (BUG-110). */
 export function renderMatterPendingBlock(opts: { readonly store: CabinetClientStore; readonly matter: Pick<MatterRecord, 'matterId' | 'pendingItems'>; readonly lang: 'zh' | 'en'; readonly busy?: boolean; readonly answers: Readonly<Record<string, string>>; readonly setAnswers: (fn: (prev: Readonly<Record<string, string>>) => Readonly<Record<string, string>>) => void; readonly testIdPrefix: string; readonly run: (work: Promise<unknown>) => void }): ReturnType<typeof ce> | null {
-  const { store, matter, lang, busy = false, answers, setAnswers, testIdPrefix, run } = opts
-  const items = matter.pendingItems ?? []
+  const { store, matter, lang, busy = false, answers, setAnswers, testIdPrefix, run } = opts, items = matter.pendingItems ?? []
   if (items.length === 0) return null
   return ce('div', { className: 'dsha-pending-block', 'data-testid': `${testIdPrefix}-pending-${matter.matterId}` },
     ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
@@ -122,35 +112,27 @@ export function renderMatterPendingBlock(opts: { readonly store: CabinetClientSt
     })))
 }
 
-export function flattenSchedules(state: CabinetStateSnapshot) {
-  return Object.entries(state.schedulesBySeat).flatMap(([seatId, list]) => { const seatName = state.manifest.seats.find(s => s.id === seatId)?.displayName ?? seatId; return list.map(item => ({ ...item, seatName })) })
-}
-export const loadFilesMap = (store: CabinetClientStore, keys: readonly string[]): Promise<Readonly<Record<string, string>>> =>
-  Promise.all(keys.map(k => store.readFile(k).then(r => [k, r.content] as const, () => [k, ''] as const))).then(Object.fromEntries)
+export const flattenSchedules = (state: CabinetStateSnapshot) =>
+  Object.entries(state.schedulesBySeat).flatMap(([seatId, list]) => { const seatName = state.manifest.seats.find(s => s.id === seatId)?.displayName ?? seatId; return list.map(item => ({ ...item, seatName })) })
 export interface FileLoadMap { readonly files: Readonly<Record<string, string>>; readonly ready: Readonly<Record<string, boolean>>; readonly shas?: Readonly<Record<string, string>> }
 export const loadFilesStatus = (store: CabinetClientStore, keys: readonly string[]): Promise<FileLoadMap> =>
   Promise.all(keys.map(k => store.readFile(k).then(r => [k, r.content, true, r.sha256] as const, () => [k, '', false, undefined] as const))).then(rows => ({
-    files: Object.fromEntries(rows.map(([k, v]) => [k, v])),
-    ready: Object.fromEntries(rows.map(([k, , ok]) => [k, ok])),
-    shas: Object.fromEntries(rows.filter(([, , ok, sha]) => ok && sha !== undefined).map(([k, , , sha]) => [k, sha!])),
+    files: Object.fromEntries(rows.map(([k, v]) => [k, v])), ready: Object.fromEntries(rows.map(([k, , ok]) => [k, ok])), shas: Object.fromEntries(rows.filter(([, , ok, sha]) => ok && sha !== undefined).map(([k, , , sha]) => [k, sha!])),
   }))
+export const loadFilesMap = (store: CabinetClientStore, keys: readonly string[]): Promise<Readonly<Record<string, string>>> => loadFilesStatus(store, keys).then(r => r.files)
 export function injectSlots(ctx: ClientContext, label: string, install: (slots: NonNullable<ClientContext['slots']>) => ReadonlyArray<unknown>): void {
   const slots = ctx.slots; if (slots === undefined) return
   ctx.effect(() => { const ds = install(slots); return () => { for (const d of ds) if (typeof d === 'function') (d as () => void)() } }, label)
 }
 export const safeOpenSession = (ctx: ClientContext, sessionId: string | undefined, lang: 'zh' | 'en' = currentProductLang()): boolean => {
   if (sessionId === undefined) return false
-  try {
-    const ret = ctx.uiWorkspace?.openSession(sessionId) as unknown
-    if (ret && typeof (ret as Promise<unknown>).catch === 'function') void (ret as Promise<unknown>).catch(e => showCabinetToast(fmtErr(e, lang), { tone: 'warning' }))
-    return true
-  } catch (err: unknown) { showCabinetToast(fmtErr(err, lang), { tone: 'warning' }); return false }
+  try { const ret = ctx.uiWorkspace?.openSession(sessionId) as unknown; if (ret && typeof (ret as Promise<unknown>).catch === 'function') void (ret as Promise<unknown>).catch(e => showCabinetToast(fmtErr(e, lang), { tone: 'warning' })); return true }
+  catch (err: unknown) { showCabinetToast(fmtErr(err, lang), { tone: 'warning' }); return false }
 }
 export function openSpecialistTarget(ctx: ClientContext, dispatch: Pick<DispatchRecord, 'executionMode' | 'childSessionId' | 'toSessionId' | 'fromSessionId'>): void {
   const childId = dispatch.childSessionId ?? dispatch.toSessionId
   if (dispatch.executionMode === 'subagent' && childId && dispatch.fromSessionId && typeof ctx.sidebarRight?.openResource === 'function') {
-    const query = new URLSearchParams({ parent: dispatch.fromSessionId, mode: 'continuable' })
-    ctx.sidebarRight.openResource(`dsh-resource://subagentchat/session/${encodeURIComponent(childId)}?${query.toString()}`, { kind: 'subagentchat', preferNewPane: false }); return
+    ctx.sidebarRight.openResource(`dsh-resource://subagentchat/session/${encodeURIComponent(childId)}?${new URLSearchParams({ parent: dispatch.fromSessionId, mode: 'continuable' })}`, { kind: 'subagentchat', preferNewPane: false }); return
   }
   if (dispatch.toSessionId) safeOpenSession(ctx, dispatch.toSessionId)
 }
@@ -160,9 +142,7 @@ export function fmtRoutineTrigger(r: RoutineSpec, lang: 'zh' | 'en'): string {
   if (r.trigger === 'desk-inbox') return 'New inbox file'
   if (r.trigger === 'manual') return 'Manual run'
   const s = r.schedule; if (!s) return 'Scheduled'
-  if (s.kind === 'daily') return `Daily ${(s.time ?? '').slice(0, 5)}`
-  if (s.kind === 'weekly') return `${(s.weekdays ?? []).map(n => EN_WD[n - 1] ?? String(n)).join('/')} ${(s.time ?? '').slice(0, 5)}`
-  return `Cron ${s.expression ?? ''}`
+  return s.kind === 'daily' ? `Daily ${(s.time ?? '').slice(0, 5)}` : s.kind === 'weekly' ? `${(s.weekdays ?? []).map(n => EN_WD[n - 1] ?? String(n)).join('/')} ${(s.time ?? '').slice(0, 5)}` : `Cron ${s.expression ?? ''}`
 }
 export function fmtRoutineReason(r: RoutineSpec, state: CabinetStateSnapshot, lang: 'zh' | 'en'): string {
   const trk = r.lastTrigger; if (lang === 'zh') return trk?.reason ?? r.lastSummary ?? ''
@@ -171,23 +151,16 @@ export function fmtRoutineReason(r: RoutineSpec, state: CabinetStateSnapshot, la
   const st = r.lastStatus === 'running' ? 'running' : r.lastStatus === 'error' ? 'failed' : r.lastStatus === 'ok' ? 'done' : undefined
   return base ? (st ? `${base} · ${seatName} (${st})` : base) : (st ? `${seatName} (${st})` : '')
 }
-export const openSessionAndClose = (ctx: ClientContext, sessionId?: string): void => {
-  if (safeOpenSession(ctx, sessionId)) ctx.layout?.selectPanel(null)
-}
+export const openSessionAndClose = (ctx: ClientContext, sessionId?: string): void => { if (safeOpenSession(ctx, sessionId)) ctx.layout?.selectPanel(null) }
 export const archiveMatterWithToast = (ctx: ClientContext, store: CabinetClientStore, matter: Pick<MatterRecord, 'matterId' | 'sessionId' | 'title'>, lang: 'zh' | 'en', returnToPrimary = false): Promise<boolean> =>
   store.closeMatter(matter.matterId).then(async () => {
     if (returnToPrimary) safeOpenSession(ctx, findPrimarySeat(store.getSnapshot())?.currentSessionId, lang)
     if (typeof ctx.uiWorkspace?.archiveSession === 'function') await ctx.uiWorkspace.archiveSession(matter.sessionId, { stopActivity: true }).catch(() => {})
-    showCabinetToast(tr(`已办完归档「${matter.title}」`, `Archived "${matter.title}"`, lang), { tone: 'success' })
-    return true
+    showCabinetToast(tr(`已办完归档「${matter.title}」`, `Archived "${matter.title}"`, lang), { tone: 'success' }); return true
   }).catch((e: unknown) => { showCabinetToast(fmtErr(e, lang), { tone: 'warning' }); return false })
-export function registerNavPanel(ctx: ClientContext, id: string, body: unknown, effectLabel: string): void {
-  injectSlots(ctx, effectLabel, slots => [slots.inject('main', () => slots.register({ name: 'main', key: id }, body as never))])
-}
-export const navBadgeIcon = (icon: ReturnType<typeof ce>, count: number, testId: string, cls = 'dsha-nav-badge'): ReturnType<typeof ce> =>
-  ce('span', { style: { position: 'relative', display: 'inline-flex' } }, icon, count > 0 ? ce('span', { className: cls, 'data-testid': testId }, String(count)) : null)
-export const renderInlineBold = (text: string): readonly (string | ReturnType<typeof ce>)[] =>
-  text.split(/(\*\*[^*]+\*\*)/gu).map((s, i) => (s.startsWith('**') && s.endsWith('**') ? ce('strong', { key: String(i) }, s.slice(2, -2)) : s))
+export const registerNavPanel = (ctx: ClientContext, id: string, body: unknown, effectLabel: string): void => injectSlots(ctx, effectLabel, slots => [slots.inject('main', () => slots.register({ name: 'main', key: id }, body as never))])
+export const navBadgeIcon = (icon: ReturnType<typeof ce>, count: number, testId: string, cls = 'dsha-nav-badge'): ReturnType<typeof ce> => ce('span', { style: { position: 'relative', display: 'inline-flex' } }, icon, count > 0 ? ce('span', { className: cls, 'data-testid': testId }, String(count)) : null)
+export const renderInlineBold = (text: string): readonly (string | ReturnType<typeof ce>)[] => text.split(/(\*\*[^*]+\*\*)/gu).map((s, i) => (s.startsWith('**') && s.endsWith('**') ? ce('strong', { key: String(i) }, s.slice(2, -2)) : s))
 export interface ParsedMemoryItem { readonly lineIndex: number; readonly text: string }
 const PLACEHOLDER_RE = /^\(?当前无记录\)?$|^（?当前无记录）?$/u
 export function parseMemoryItems(raw?: string): readonly ParsedMemoryItem[] {
@@ -200,16 +173,14 @@ export function updateMemoryLine(raw: string, lineIndex: number, nextText: strin
 }
 export function appendMemoryLine(raw: string, text: string): string {
   const clean = text.replace(/\r?\n/gu, ' ').trim(); if (clean === '') return raw
-  const body = raw.split(/\r?\n/u).filter(l => !PLACEHOLDER_RE.test(l.trim().replace(/^[-*]\s+/u, '').trim())).join('\n').replace(/\n+$/u, '')
-  return `${body === '' ? '' : `${body}\n`}- ${clean}\n`
+  const body = raw.split(/\r?\n/u).filter(l => !PLACEHOLDER_RE.test(l.trim().replace(/^[-*]\s+/u, '').trim())).join('\n').replace(/\n+$/u, ''); return `${body === '' ? '' : `${body}\n`}- ${clean}\n`
 }
+export const commitmentStatusTag = (row: Pick<CommitmentRow, 'status' | 'dueAt'>, lang: 'zh' | 'en'): ReturnType<typeof ce> | null =>
+  row.status === 'done' ? NTag({ tone: 'quiet', children: tr('已完成', 'Done', lang) }) : row.dueAt !== '' ? NTag({ tone: 'info', children: tr(`到期 ${row.dueAt.slice(0, 10)}`, `Due ${row.dueAt.slice(0, 10)}`, lang) }) : null
 /** BUG-152: commitments rendered from parsed rows — no `<!-- … -->` metadata, no cancelled rows. */
 export function renderCommitmentList(markdown: string | undefined, emptyHint: string, lang: 'zh' | 'en', maxRows = 12): ReturnType<typeof ce> {
   const rows = parseCommitmentRows(markdown ?? '').filter(r => r.status !== 'cancelled')
-  if (rows.length === 0) return ce('div', { className: 'dsha-view-muted' }, emptyHint)
-  return ce('ul', { className: 'dsha-view-list' }, ...rows.slice(0, maxRows).map(row => ce('li', { key: row.id, 'data-testid': `dsha-commit-${row.id}` },
-    ce('span', undefined, ...renderInlineBold(row.text)),
-    row.status === 'done' ? NTag({ tone: 'quiet', children: tr('已完成', 'Done', lang) }) : row.dueAt !== '' ? NTag({ tone: 'info', children: tr(`到期 ${row.dueAt.slice(0, 10)}`, `Due ${row.dueAt.slice(0, 10)}`, lang) }) : null)))
+  return rows.length === 0 ? ce('div', { className: 'dsha-view-muted' }, emptyHint) : ce('ul', { className: 'dsha-view-list' }, ...rows.slice(0, maxRows).map(row => ce('li', { key: row.id, 'data-testid': `dsha-commit-${row.id}` }, ce('span', undefined, ...renderInlineBold(row.text)), commitmentStatusTag(row, lang))))
 }
 export function renderReadableBullets(text: string | undefined, emptyHint: string, maxLines = 16): ReturnType<typeof ce> {
   const items = parseMemoryItems(text)
@@ -217,8 +188,7 @@ export function renderReadableBullets(text: string | undefined, emptyHint: strin
 }
 /** Native `PresentedFileCard`-aligned 62px R16 clickable deliverable card (zero bulky full-width CTA buttons). */
 export function renderDeliverableCard(item: CabinetDeliverableSummary, opts: { readonly testId: string; readonly lang: 'zh' | 'en'; readonly disabled?: boolean; readonly onOpen: () => void }): ReturnType<typeof ce> {
-  const { testId, lang, disabled = false, onOpen } = opts, firstFile = item.files[0] ?? `${item.dir}.md`
-  const meta = [item.authorLabel, `${String(item.files.length)} ${tr('个文件', 'files', lang)}`, item.updatedAt ? item.updatedAt.slice(0, 10) : undefined].filter(Boolean).join(' · ')
+  const { testId, lang, disabled = false, onOpen } = opts, firstFile = item.files[0] ?? `${item.dir}.md`, meta = [item.authorLabel, `${String(item.files.length)} ${tr('个文件', 'files', lang)}`, item.updatedAt ? item.updatedAt.slice(0, 10) : undefined].filter(Boolean).join(' · ')
   return ce('div', { key: item.dir, className: 'dsha-file-card', 'data-testid': testId },
     ce('button', { type: 'button', className: 'dsha-file-hit', disabled, title: `${item.title} (${item.dir})`, 'aria-label': tr(`在右栏溯源阅读：${item.title}`, `Inspect in right-sidebar reader: ${item.title}`, lang), onClick: onOpen }),
     ce('span', { className: 'dsha-file-icon' }, NFileIcon({ path: firstFile, size: 20 })),
@@ -226,36 +196,22 @@ export function renderDeliverableCard(item: CabinetDeliverableSummary, opts: { r
       ce('div', { className: 'dsha-file-meta' }, ce('span', { className: 'dsha-file-name' }, item.title), ce('span', { className: 'dsha-file-sub' }, ce('span', { className: 'dsha-file-def' }, meta), ce('span', { className: 'dsha-file-hover' }, tr('在右栏溯源阅读 →', 'Open in source reader →', lang)))),
       item.verified ? NTag({ tone: 'success', children: tr('已机械复核', 'Verified', lang) }) : item.verificationTrust === 'seat-declared' ? NTag({ tone: 'warning', children: tr('席位自报', 'Seat-declared', lang) }) : null))
 }
-
-export const svgBox = (size: number, viewBox: string, extra: Record<string, unknown>, ...children: Array<ReturnType<typeof ce>>): ReturnType<typeof ce> =>
-  ce('svg', { width: size, height: size, viewBox, fill: 'none', 'aria-hidden': true, ...extra }, ...children)
-
+export const svgBox = (size: number, viewBox: string, extra: Record<string, unknown>, ...children: Array<ReturnType<typeof ce>>): ReturnType<typeof ce> => ce('svg', { width: size, height: size, viewBox, fill: 'none', 'aria-hidden': true, ...extra }, ...children)
 export const openSchedulesPanel = (ctx: ClientContext): void => { try { ctx.layout?.selectPanel('schedules') } catch { /* optional */ } }
-
-export const deliverableOrFallback = (state: CabinetStateSnapshot, dir: string): CabinetDeliverableSummary =>
-  state.deliverables.find(item => item.dir === dir) ?? { dir, title: dir.split('/').pop() ?? dir, files: [], updatedAt: '' }
-
+export const deliverableOrFallback = (state: CabinetStateSnapshot, dir: string): CabinetDeliverableSummary => state.deliverables.find(item => item.dir === dir) ?? { dir, title: dir.split('/').pop() ?? dir, files: [], updatedAt: '' }
 export function renderConflictDiffCard(c: MemoryConflict, opts: {
   readonly testIdPrefix: string; readonly busy: boolean; readonly lang: 'zh' | 'en'; readonly armed?: boolean
-  readonly metaRow?: ReturnType<typeof ce> | null; readonly hideDefaultUntrustedTag?: boolean
-  readonly keepLabel?: string; readonly acceptLabel?: string; readonly onAccept: () => void; readonly onKeep: () => void
+  readonly metaRow?: ReturnType<typeof ce> | null; readonly hideDefaultUntrustedTag?: boolean; readonly keepLabel?: string; readonly acceptLabel?: string; readonly onAccept: () => void; readonly onKeep: () => void
 }): ReturnType<typeof ce> {
   const { testIdPrefix, busy, lang, armed = false, metaRow = null, hideDefaultUntrustedTag = false, keepLabel, acceptLabel, onAccept, onKeep } = opts
-  return ce('div', { key: c.id, className: 'dsha-view-item', 'data-testid': `${testIdPrefix}-${c.id}` },
-    metaRow,
+  return ce('div', { key: c.id, className: 'dsha-view-item', 'data-testid': `${testIdPrefix}-${c.id}` }, metaRow,
     !hideDefaultUntrustedTag && c.untrusted ? NTag({ tone: 'warning', children: tr('源自外部网页/不可信来源 · 需核对后再采纳', 'Untrusted web provenance — verify before accepting', lang) }) : null,
     NDiffBlock({ path: c.targetFile, oldText: c.existingClaim, newText: c.proposedClaim, lang }),
-    ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'flex-end' } },
-      NButton({ variant: 'outline', size: 'sm', disabled: busy, 'data-testid': `${testIdPrefix}-keep-${c.id}`, onClick: onKeep, children: keepLabel ?? tr('保留原样', 'Keep current', lang) }),
-      NButton({ variant: 'primary', size: 'sm', disabled: busy, 'data-testid': `${testIdPrefix}-accept-${c.id}`, onClick: onAccept, children: armed ? tr('再次点击确认覆盖', 'Click again to overwrite', lang) : (acceptLabel ?? tr('采纳新规矩', 'Accept new', lang)) })))
+    ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'flex-end' } }, NButton({ variant: 'outline', size: 'sm', disabled: busy, 'data-testid': `${testIdPrefix}-keep-${c.id}`, onClick: onKeep, children: keepLabel ?? tr('保留原样', 'Keep current', lang) }), NButton({ variant: 'primary', size: 'sm', disabled: busy, 'data-testid': `${testIdPrefix}-accept-${c.id}`, onClick: onAccept, children: armed ? tr('再次点击确认覆盖', 'Click again to overwrite', lang) : (acceptLabel ?? tr('采纳新规矩', 'Accept new', lang)) })))
 }
-
 export function renderProposalsCard(proposals: readonly MemoryProposalRecord[], opts: { readonly testId: string; readonly busy: boolean; readonly lang: 'zh' | 'en'; readonly onConfirm: (id: string) => void; readonly onDismiss: (id: string) => void }): ReturnType<typeof ce> | null {
-  if (proposals.length === 0) return null
-  const { testId, busy, lang, onConfirm, onDismiss } = opts
+  if (proposals.length === 0) return null; const { testId, busy, lang, onConfirm, onDismiss } = opts
   return ce('div', { className: 'dsha-cab-card', 'data-testid': testId },
     ce('div', { className: 'dsha-sec-hd' }, ce('span', { className: 'dsha-sec-title' }, NIcon('Think', 14), tr(`待确认的新记忆（${String(proposals.length)}）`, `Pending Memories (${String(proposals.length)})`, lang))),
-    ce('div', { className: 'dsha-view-stack' }, ...proposals.map(p => ce('div', { key: p.id, className: 'dsha-mem-item' },
-      ce('span', { style: { flex: 1, minWidth: 0 } }, p.bullet),
-      ce('div', { className: 'dsha-cab-row', style: { flexShrink: 0 } }, NButton({ variant: 'ghost', size: 'sm', disabled: busy, onClick: () => onDismiss(p.id), children: tr('忽略', 'Ignore', lang) }), NButton({ variant: 'primary', size: 'sm', disabled: busy, onClick: () => onConfirm(p.id), children: tr('确认记住', 'Confirm', lang) }))))))
+    ce('div', { className: 'dsha-view-stack' }, ...proposals.map(p => ce('div', { key: p.id, className: 'dsha-mem-item' }, ce('span', { style: { flex: 1, minWidth: 0 } }, p.bullet), ce('div', { className: 'dsha-cab-row', style: { flexShrink: 0 } }, NButton({ variant: 'ghost', size: 'sm', disabled: busy, onClick: () => onDismiss(p.id), children: tr('忽略', 'Ignore', lang) }), NButton({ variant: 'primary', size: 'sm', disabled: busy, onClick: () => onConfirm(p.id), children: tr('确认记住', 'Confirm', lang) }))))))
 }

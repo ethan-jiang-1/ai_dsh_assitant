@@ -52,17 +52,17 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     useEffect(() => () => { aliveRef.current = false; relocStopRef.current?.(); if (relocTimerRef.current !== undefined) clearTimeout(relocTimerRef.current) }, [])
     useEffect(() => { void store.refresh() }, [])
     useEffect(() => { if (state.deskDir) setDeskInput(state.deskDir) }, [state.deskDir])
+    const applyFile = (key: string, r: { readonly content: string; readonly sha256?: string }, overwriteText: boolean): void => {
+      panelDrafts.files.delete(key); setSavedText(r.content); setSavedSha(r.sha256); setFileLoad({ state: 'ready', key }); if (overwriteText) setFileText(r.content)
+    }
     useEffect(() => {
       if (tab !== 'brain') return undefined
-      let off = false; setFileLoad({ state: 'loading' })
-      if (!panelDrafts.files.has(fileKey)) { setFileText(''); setSavedText('') }
+      let off = false; setFileLoad({ state: 'loading' }); if (!panelDrafts.files.has(fileKey)) { setFileText(''); setSavedText('') }
       void store.readFile(fileKey).then(r => {
         if (off || !aliveRef.current) return
-        const cached = panelDrafts.files.get(fileKey); setSavedText(r.content); setSavedSha(r.sha256); setFileLoad({ state: 'ready', key: fileKey })
-        if (cached !== undefined) {
-          setFileText(cached.draft)
-          if (cached.base !== r.content) setNotice({ text: tr('磁盘文件在离开期间已被更新，已保留你未保存的草稿（可保存覆盖或点放弃修改）。', 'Disk file changed while away; kept your unsaved draft.', lang), tone: 'warn' })
-        } else setFileText(r.content)
+        const cached = panelDrafts.files.get(fileKey)
+        if (cached === undefined) applyFile(fileKey, r, true)
+        else { setSavedText(r.content); setSavedSha(r.sha256); setFileLoad({ state: 'ready', key: fileKey }); setFileText(cached.draft); if (cached.base !== r.content) setNotice({ text: tr('磁盘文件在离开期间已被更新，已保留你未保存的草稿（可保存覆盖或点放弃修改）。', 'Disk file changed while away; kept your unsaved draft.', lang), tone: 'warn' }) }
       }, (e: unknown) => { if (!off && aliveRef.current) { setFileLoad({ state: 'error' }); setNotice({ text: fmtErr(e, lang), tone: 'err' }) } })
       return () => { off = true }
     }, [tab, fileKey])
@@ -92,43 +92,31 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     const openDirect = (seat: SeatSpec): void => { if (openingRef.current === seat.id) return; openingRef.current = seat.id; setOpeningSeatId(seat.id); clearErr(); void store.openSeatDirect(seat.id).then(sid => ctx.uiWorkspace?.openSession(sid), (e: unknown) => setNotice({ text: fmtErr(e, lang), tone: 'err' })).finally(() => { if (openingRef.current === seat.id) openingRef.current = undefined; setOpeningSeatId(prev => prev === seat.id ? undefined : prev) }) }
     const submitDraft = (): void => {
       if (draft === undefined || savingRef.current) return
-      const sid = draft.id.trim(), dname = draft.displayName.trim(), role = draft.roleSummary.trim(), color = draft.color.trim(), err = (text: string) => setNotice({ text, tone: 'err' })
-      if (draft.mode !== 'edit' && !/^[a-z0-9][a-z0-9-]{0,31}$/u.test(sid)) return err(tr('席位 ID 须为小写字母、数字或连字符（如 legal）。', 'Seat ID must use lowercase letters, digits, or hyphens.', lang))
-      if (draft.mode !== 'edit' && state.manifest.seats.some(s => s.id === sid)) return err(tr(`席位 ID「${sid}」已存在，请更换。`, `Seat ID "${sid}" already exists.`, lang))
-      if (dname === '') return err(tr('请填写席位显示名称。', 'Display name is required.', lang))
-      if (draft.mode === 'edit' && role === '') return err(tr('请填写席位职责简介。', 'Role summary is required.', lang))
-      if (!/^#[0-9a-fA-F]{3,8}$/u.test(color)) return err(tr('色值须为十六进制颜色（如 #0f766e）。', 'Color must be a hex color (e.g. #0f766e).', lang))
-      const pendingDir = draft.mode !== 'clone' ? newDirPath.trim() : ''
-      if (pendingDir !== '' && !/^(?:\/|~\/)/u.test(pendingDir)) return err(tr('授权目录须为绝对路径或 ~/ 开头。', 'Authorized directory must start with / or ~/.', lang))
-      const authorizedDirs = pendingDir !== '' && !draft.authorizedDirs.some(d => d.path === pendingDir && d.mode === newDirMode) ? [...draft.authorizedDirs, { path: pendingDir, mode: newDirMode }] : draft.authorizedDirs
-      const canConsult = draft.canConsultText.split(',').map(s => s.trim()).filter(Boolean)
+      const sid = draft.id.trim(), dname = draft.displayName.trim(), role = draft.roleSummary.trim(), color = draft.color.trim(), pendingDir = draft.mode !== 'clone' ? newDirPath.trim() : ''
+      const errMsg = draft.mode !== 'edit' && !/^[a-z0-9][a-z0-9-]{0,31}$/u.test(sid) ? tr('席位 ID 须为小写字母、数字或连字符（如 legal）。', 'Seat ID must use lowercase letters, digits, or hyphens.', lang)
+        : draft.mode !== 'edit' && state.manifest.seats.some(s => s.id === sid) ? tr(`席位 ID「${sid}」已存在，请更换。`, `Seat ID "${sid}" already exists.`, lang)
+          : dname === '' ? tr('请填写席位显示名称。', 'Display name is required.', lang)
+            : draft.mode === 'edit' && role === '' ? tr('请填写席位职责简介。', 'Role summary is required.', lang)
+              : !/^#[0-9a-fA-F]{3,8}$/u.test(color) ? tr('色值须为十六进制颜色（如 #0f766e）。', 'Color must be a hex color (e.g. #0f766e).', lang)
+                : pendingDir !== '' && !/^(?:\/|~\/)/u.test(pendingDir) ? tr('授权目录须为绝对路径或 ~/ 开头。', 'Authorized directory must start with / or ~/.', lang) : undefined
+      if (errMsg !== undefined) { setNotice({ text: errMsg, tone: 'err' }); return }
+      const authorizedDirs = pendingDir !== '' && !draft.authorizedDirs.some(d => d.path === pendingDir && d.mode === newDirMode) ? [...draft.authorizedDirs, { path: pendingDir, mode: newDirMode }] : draft.authorizedDirs, canConsult = draft.canConsultText.split(',').map(s => s.trim()).filter(Boolean)
       const payload = draft.mode === 'clone' ? { action: 'clone', sourceSeatId: draft.sourceSeatId, id: sid, displayName: dname, roleSummary: role, badge: draft.badge, color } : { action: draft.mode === 'edit' ? 'update' : 'create', [draft.mode === 'edit' ? 'seatId' : 'id']: sid, displayName: dname, roleSummary: role, preset: draft.preset, clearance: draft.clearance, badge: draft.badge, color, canDispatch: draft.canDispatch, canConsult, authorizedDirs }
-      savingRef.current = true; clearErr(); setSaving(true); void store.mutateSeat(payload).then(res => { openDraft(undefined); const m = res.rotated === true ? tr('席位已保存，已自动开启新篇章并迁移日程以切换能力档位。', 'Seat saved; rotated to a fresh session for the new tier.', lang) : tr('席位已保存。', 'Seat saved.', lang); setNotice({ text: m, tone: 'ok' }); showCabinetToast(m, { tone: 'success' }) }, (e: unknown) => err(fmtSeatErr(e, lang))).finally(() => { savingRef.current = false; setSaving(false) })
+      savingRef.current = true; clearErr(); setSaving(true); void store.mutateSeat(payload).then(res => { openDraft(undefined); const m = res.rotated === true ? tr('席位已保存，已自动开启新篇章并迁移日程以切换能力档位。', 'Seat saved; rotated to a fresh session for the new tier.', lang) : tr('席位已保存。', 'Seat saved.', lang); setNotice({ text: m, tone: 'ok' }); showCabinetToast(m, { tone: 'success' }) }, (e: unknown) => setNotice({ text: fmtSeatErr(e, lang), tone: 'err' })).finally(() => { savingRef.current = false; setSaving(false) })
     }
-
-    const fileKeys = ['USER.md', 'shared/MEMORY.md', 'shared/commitments.md', ...state.manifest.seats.flatMap(s => [`advisors/${s.id}/SOUL.md`, `advisors/${s.id}/MEMORY.md`])]
-    const pendingConflicts = state.conflicts.filter(c => c.status === 'pending'), enabledSeats = state.manifest.seats.filter(s => !s.disabled && s.currentSessionId !== undefined), primarySeat = findPrimarySeat(state)
-    const allBlank = enabledSeats.length > 0 && state.seatBlankById !== undefined && enabledSeats.every(s => state.seatBlankById?.[s.id] === true)
-    const memLines = fileText === '' ? 0 : fileText.split(/\r?\n/u).length, isMem = fileKey.endsWith('MEMORY.md'), isRelocating = state.relocate?.state === 'relocating', relocateDone = state.relocate?.state === 'done' || state.relocatedAt !== undefined
-    const relocWarns = state.relocate?.state === 'done' ? deskWarnText(state.relocate, lang) : []
+    const fileKeys = ['USER.md', 'shared/MEMORY.md', 'shared/commitments.md', ...state.manifest.seats.flatMap(s => [`advisors/${s.id}/SOUL.md`, `advisors/${s.id}/MEMORY.md`])], pendingConflicts = state.conflicts.filter(c => c.status === 'pending'), enabledSeats = state.manifest.seats.filter(s => !s.disabled && s.currentSessionId !== undefined), primarySeat = findPrimarySeat(state), allBlank = enabledSeats.length > 0 && state.seatBlankById !== undefined && enabledSeats.every(s => state.seatBlankById?.[s.id] === true)
+    const memLines = fileText === '' ? 0 : fileText.split(/\r?\n/u).length, isMem = fileKey.endsWith('MEMORY.md'), isRelocating = state.relocate?.state === 'relocating', relocateDone = state.relocate?.state === 'done' || state.relocatedAt !== undefined, relocWarns = state.relocate?.state === 'done' ? deskWarnText(state.relocate, lang) : []
     const relocateNotice: Notice | undefined = isRelocating ? { text: tr('正在并行整理记忆并原子切换工作台，请稍候…', 'Consolidating memory and relocating desk atomically…', lang), tone: 'warn' } : (tab === 'seats' && state.relocate?.state === 'done' ? (relocWarns.length > 0 ? { text: `${tr('工作台已无损搬家', 'Desk relocated', lang)}：${relocWarns.join('；')}`, tone: 'warn' } : { text: tr('工作台已 6 步无损搬家，日程已保留。', 'Desk relocated safely.', lang), tone: 'ok' }) : undefined)
-    const banner: Notice | undefined = isRelocating ? relocateNotice : ((state.error ? { text: fmtErr(state.error, lang), tone: 'err' } : undefined) ?? notice ?? relocateNotice)
-    const dismissNotice = (): void => { clearErr(); if (!isRelocating) store.clearRelocateFeedback() }
-
-    const guardDirty = (zh: string, en: string, proceed: () => void): void => {
-      if (!fileDirty) { proceed(); return }
-      setConfirmDlg({ title: tr('放弃未保存的修改？', 'Discard unsaved edits?', lang), desc: tr(zh, en, lang), onConfirm: () => { panelDrafts.files.delete(fileKeyRef.current); setConfirmDlg(undefined); proceed() } })
-    }
-    const runConflict = (work: () => Promise<unknown>): void => { if (conflictBusyRef.current) return; conflictBusyRef.current = true; setConflictBusy(true); void work().finally(() => { conflictBusyRef.current = false; setConflictBusy(false) }) }
+    const banner: Notice | undefined = isRelocating ? relocateNotice : ((state.error ? { text: fmtErr(state.error, lang), tone: 'err' } : undefined) ?? notice ?? relocateNotice), dismissNotice = (): void => { clearErr(); if (!isRelocating) store.clearRelocateFeedback() }
+    const guardDirty = (zh: string, en: string, proceed: () => void): void => !fileDirty ? proceed() : setConfirmDlg({ title: tr('放弃未保存的修改？', 'Discard unsaved edits?', lang), desc: tr(zh, en, lang), onConfirm: () => { panelDrafts.files.delete(fileKeyRef.current); setConfirmDlg(undefined); proceed() } })
+    const runConflict = (work: () => Promise<unknown>): void => { if (!conflictBusyRef.current) { conflictBusyRef.current = true; setConflictBusy(true); void work().finally(() => { conflictBusyRef.current = false; setConflictBusy(false) }) } }
     const doAcceptConflict = (c: { readonly id: string; readonly targetFile: string }, okOverwrite: boolean): void => {
-      if (conflictBusyRef.current) return
-      const fb = fileKeys.includes(c.targetFile.trim()) ? c.targetFile.trim() : 'shared/MEMORY.md'
-      clearErr()
+      if (conflictBusyRef.current) return; const fb = fileKeys.includes(c.targetFile.trim()) ? c.targetFile.trim() : 'shared/MEMORY.md'; clearErr()
       runConflict(() => store.resolveConflict(c.id, 'accept_proposed').then(async res => {
         const k = res?.writtenFileKey ?? fb
         if (fileKeyRef.current === k) {
           if (fileDirtyRef.current && !okOverwrite) { setNotice({ text: tr('已采纳新观察落盘，当前编辑器保留未保存改动（请手动保存或切换文件刷新）。', 'Accepted to disk; kept your unsaved editor edits.', lang), tone: 'warn' }); return }
-          const latest = await store.readFile(k); if (fileKeyRef.current === k) { panelDrafts.files.delete(k); setFileText(latest.content); setSavedText(latest.content); setSavedSha(latest.sha256) }
+          applyFile(k, await store.readFile(k), true)
         }
         const m = tr('已采纳新观察。', 'Accepted proposed.', lang); setNotice({ text: m, tone: 'ok' }); showCabinetToast(m, { tone: 'success' })
       }, (e: unknown) => setNotice({ text: fmtErr(e, lang), tone: 'err' })))
@@ -136,8 +124,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     const acceptConflict = (c: { readonly id: string; readonly targetFile: string; readonly untrusted?: boolean }): void => {
       if (c.untrusted === true) { setNotice({ text: tr('外部来源的覆盖请在「记忆与成果」里确认后再采纳。', 'External-source overwrite: confirm in Memory & Vault.', lang), tone: 'warn' }); return }
       const fb = fileKeys.includes(c.targetFile.trim()) ? c.targetFile.trim() : 'shared/MEMORY.md'
-      if (fileKeyRef.current === fb && fileDirty) { guardDirty('当前文件有未保存的修改，采纳新观察将用磁盘最新内容刷新编辑器并放弃未保存改动，是否继续？', 'Discard unsaved edits in this file and accept the proposed claim?', () => doAcceptConflict(c, true)); return }
-      doAcceptConflict(c, false)
+      if (fileKeyRef.current === fb && fileDirty) guardDirty('当前文件有未保存的修改，采纳新观察将用磁盘最新内容刷新编辑器并放弃未保存改动，是否继续？', 'Discard unsaved edits in this file and accept the proposed claim?', () => doAcceptConflict(c, true)); else doAcceptConflict(c, false)
     }
 
     const tabs = [['seats', tr('席位与工作台', 'Seats & Desk', lang)], ['brain', tr(`档案与冲突 (${String(pendingConflicts.length)})`, `Files & Conflicts (${String(pendingConflicts.length)})`, lang)], ['deliverables', tr('交付物', 'Deliverables', lang)], ['audit', tr('审计流水', 'Audit', lang)]] as const
@@ -180,9 +167,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
       ce('div', { className: 'dsha-page-scroll' },
         ce('div', { className: 'dsha-page-content' },
           ce('div', { className: 'dsha-page-head' },
-            ce('div', undefined,
-              ce('h1', undefined, tr('我的幕僚', 'My Team', lang)),
-              ce('p', { className: 'dsha-page-sub' }, tr('主理人统筹全局，专业幕僚按物理三档独立隔离并支持 1v1 直连。', 'Chief of Staff coordinates; isolated specialists run in sealed or external tiers.', lang))),
+            ce('div', undefined, ce('h1', undefined, tr('我的幕僚', 'My Team', lang)), ce('p', { className: 'dsha-page-sub' }, tr('主理人统筹全局，专业幕僚按物理三档独立隔离并支持 1v1 直连。', 'Chief of Staff coordinates; isolated specialists run in sealed or external tiers.', lang))),
             ce('div', { className: 'dsha-cab-row' },
               tab !== 'seats' ? NButton({ variant: 'outline', size: 'sm', 'data-testid': 'dsha-cab-tab-seats', onClick: () => switchTab('seats'), children: tr('← 返回幕僚画廊', '← Back to Team', lang) }) : null,
               tab !== 'seats' ? subTabBtns : null,
@@ -197,10 +182,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
               ce('strong', undefined, (() => { const srcName = state.manifest.seats.find(s => s.id === draft.sourceSeatId)?.displayName ?? draft.sourceSeatId ?? ''; return draft.mode === 'clone' ? tr(`安全克隆席位（源席位：${srcName}）`, `Safe Clone Seat (${srcName})`, lang) : draft.mode === 'edit' ? tr(`编辑席位：${draft.id}`, `Edit Seat: ${draft.id}`, lang) : tr('新增幕僚席位', 'New Advisor Seat', lang) })()),
               draft.mode === 'clone' ? ce('div', { className: 'dsha-cab-diff' }, ce('div', { className: 'dsha-cab-box keep' }, ce('strong', undefined, tr('克隆继承项', 'Inherited', lang)), ce('div', undefined, tr('工作档位与密级、SOUL.md 人格模板、技能列表', 'Preset tier, clearance, SOUL.md & skills', lang))), ce('div', { className: 'dsha-cab-box drop' }, ce('strong', undefined, tr('强制剥离项', 'Stripped for safety', lang)), ce('div', undefined, tr(`advisors/${draft.sourceSeatId ?? ''}/MEMORY.md、授权目录、旧会话与定时日程`, 'Private MEMORY.md, authorized dirs, old sessions & schedules', lang)))) : null,
               ce('div', { className: 'dsha-cab-row' },
-                ...([['id', '席位 ID', 'Seat ID', '185px', '如 legal（小写字母/数字/-）', 'e.g. legal (a-z, 0-9, -)', draft.mode === 'edit'],
-                  ['displayName', '显示名', 'Display name', '150px', '法务顾问', 'Legal Counsel', false],
-                  ['badge', '徽章', 'Badge', '56px', '幕', 'A', false],
-                  ['color', '色值', 'Color', '88px', '#0f766e', '#0f766e', false]] as const).map(([k, zl, el, w, zp, ep, dis]) =>
+                ...([['id', '席位 ID', 'Seat ID', '185px', '如 legal（小写字母/数字/-）', 'e.g. legal (a-z, 0-9, -)', draft.mode === 'edit'], ['displayName', '显示名', 'Display name', '150px', '法务顾问', 'Legal Counsel', false], ['badge', '徽章', 'Badge', '56px', '幕', 'A', false], ['color', '色值', 'Color', '88px', '#0f766e', '#0f766e', false]] as const).map(([k, zl, el, w, zp, ep, dis]) =>
                   field(tr(zl, el, lang), ce('input', { key: k, className: 'dsha-cab-in', style: { width: w }, disabled: dis, placeholder: tr(zp, ep, lang), value: draft[k], onChange: onVal(v => setDraft({ ...draft, [k]: v })) })))),
               field(tr('职责简介', 'Role summary', lang), ce('input', { className: 'dsha-cab-in', style: { width: '100%', boxSizing: 'border-box' }, placeholder: tr('一句说明职责与把关边界', 'Concise role summary', lang), value: draft.roleSummary, onChange: onVal(v => setDraft({ ...draft, roleSummary: v })) })),
               draft.mode !== 'clone' ? (() => {
@@ -234,31 +216,21 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
             ce('div', { className: 'dsha-cab-card' },
               ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
                 ce('div', { className: 'dsha-cab-row' }, ce('select', { className: 'dsha-cab-in', 'data-testid': 'dsha-file-select', value: fileKey, onChange: onVal(nextK => guardDirty('当前文件有未保存的修改，切换将放弃改动，是否继续？', 'Discard unsaved edits and switch file?', () => { setNotice(undefined); setFileKey(nextK) })) }, ...fileKeys.map(k => opt(k, k))), isMem ? NTag({ 'data-testid': 'dsha-mem-line-count', tone: memLines > 200 ? 'danger' : memLines > 180 ? 'warning' : 'success', children: `${String(memLines)} / 200 ${tr('行', 'lines', lang)}` }) : null, fileDirty ? NTag({ 'data-testid': 'dsha-file-dirty', tone: 'warning', children: tr('未保存', 'Unsaved', lang) }) : null),
-                NButton({ variant: 'primary', size: 'sm', 'data-testid': 'dsha-file-save', disabled: !fileReady || saving, onClick: () => { if (!fileReady) return; const saveKey = fileKey, saveContent = fileText; runAction(store.saveFile(saveKey, saveContent, savedSha).then(async () => { panelDrafts.files.delete(saveKey); if (fileKeyRef.current === saveKey) { setSavedText(saveContent); const latest = await store.readFile(saveKey).catch(() => undefined); if (latest && fileKeyRef.current === saveKey) setSavedSha(latest.sha256) } }), tr('文件已保存。', 'File saved.', lang)) }, children: tr('保存文件', 'Save File', lang) })),
+                NButton({ variant: 'primary', size: 'sm', 'data-testid': 'dsha-file-save', disabled: !fileReady || saving, onClick: () => { if (!fileReady) return; const saveKey = fileKey, saveContent = fileText; runAction(store.saveFile(saveKey, saveContent, savedSha).then(async () => { const r = await store.readFile(saveKey).catch(() => undefined); if (fileKeyRef.current === saveKey) applyFile(saveKey, { content: saveContent, ...(r?.sha256 ? { sha256: r.sha256 } : {}) }, false); else panelDrafts.files.delete(saveKey) }), tr('文件已保存。', 'File saved.', lang)) }, children: tr('保存文件', 'Save File', lang) })),
               ce('textarea', { className: 'dsha-cab-ta', 'data-testid': 'dsha-file-editor', disabled: !fileReady, value: fileText, onChange: onVal(onEditFile) })),
             ce('div', { className: 'dsha-cab-card' },
               ce('strong', undefined, tr(`记忆冲突冻结队列（${String(pendingConflicts.length)} 待裁决）`, `Frozen Memory Conflicts (${String(pendingConflicts.length)} pending)`, lang)),
               pendingConflicts.length === 0 ? ce('div', { className: 'dsha-view-muted' }, tr('当前无待裁决冲突。', 'No pending conflicts.', lang))
                 : ce('div', { className: 'dsha-view-stack' }, ...pendingConflicts.map(c => {
                   const srcName = state.manifest.seats.find(s => s.currentSessionId === c.sourceSessionId)?.displayName
-                  return renderConflictDiffCard(c, {
-                    testIdPrefix: 'dsha-conflict', busy: conflictBusy, lang, hideDefaultUntrustedTag: true,
-                    keepLabel: tr('保留原结论', 'Keep existing', lang), acceptLabel: tr('采纳新观察', 'Accept proposed', lang),
-                    metaRow: ce('div', { className: 'dsha-cab-row', style: { fontSize: '12px' } }, ce('span', { className: 'dsha-reader-mono' }, c.targetFile), srcName ? NTag({ tone: 'neutral', children: srcName }) : null, c.untrusted ? NTag({ tone: 'warning', children: tr('外部/不可信来源', 'Untrusted source', lang) }) : null),
-                    onKeep: () => runConflict(() => store.resolveConflict(c.id, 'keep_existing').then(() => { const m = tr('已保留原结论。', 'Kept existing.', lang); setNotice({ text: m, tone: 'ok' }); showCabinetToast(m, { tone: 'success' }) }, (e: unknown) => setNotice({ text: fmtErr(e, lang), tone: 'err' }))),
-                    onAccept: () => acceptConflict(c),
-                  })
+                  return renderConflictDiffCard(c, { testIdPrefix: 'dsha-conflict', busy: conflictBusy, lang, hideDefaultUntrustedTag: true, keepLabel: tr('保留原结论', 'Keep existing', lang), acceptLabel: tr('采纳新观察', 'Accept proposed', lang), metaRow: ce('div', { className: 'dsha-cab-row', style: { fontSize: '12px' } }, ce('span', { className: 'dsha-reader-mono' }, c.targetFile), srcName ? NTag({ tone: 'neutral', children: srcName }) : null, c.untrusted ? NTag({ tone: 'warning', children: tr('外部/不可信来源', 'Untrusted source', lang) }) : null), onKeep: () => runConflict(() => store.resolveConflict(c.id, 'keep_existing').then(() => { const m = tr('已保留原结论。', 'Kept existing.', lang); setNotice({ text: m, tone: 'ok' }); showCabinetToast(m, { tone: 'success' }) }, (e: unknown) => setNotice({ text: fmtErr(e, lang), tone: 'err' }))), onAccept: () => acceptConflict(c) })
                 })))) : null,
 
           tab === 'deliverables' ? (state.deliverables.length === 0
             ? ce('div', { className: 'dsha-empty-row' }, ce('span', undefined, tr('工作台 deliverables/ 暂无正式交付包。', 'No deliverables under desk/deliverables/ yet.', lang)))
             : ce('div', { className: 'dsha-file-grid' }, ...state.deliverables.map(item => {
-              const targetSeat = (item.authorSeatId ? enabledSeats.find(s => s.id === item.authorSeatId) : undefined) ?? primarySeat ?? enabledSeats[0]
-              const authorLabel = item.authorLabel ?? targetSeat?.displayName
-              return renderDeliverableCard({ ...item, ...(authorLabel ? { authorLabel } : {}) }, {
-                testId: `dsha-deliv-${item.dir}`, lang, disabled: targetSeat?.currentSessionId === undefined,
-                onOpen: () => { if (targetSeat?.currentSessionId) openDeliverableInReader(ctx, targetSeat.currentSessionId, { dir: item.dir, title: item.title, ...(authorLabel ? { authorLabel } : {}) }) },
-              })
+              const targetSeat = (item.authorSeatId ? enabledSeats.find(s => s.id === item.authorSeatId) : undefined) ?? primarySeat ?? enabledSeats[0], authorLabel = item.authorLabel ?? targetSeat?.displayName
+              return renderDeliverableCard({ ...item, ...(authorLabel ? { authorLabel } : {}) }, { testId: `dsha-deliv-${item.dir}`, lang, disabled: targetSeat?.currentSessionId === undefined, onOpen: () => { if (targetSeat?.currentSessionId) openDeliverableInReader(ctx, targetSeat.currentSessionId, { dir: item.dir, title: item.title, ...(authorLabel ? { authorLabel } : {}) }) } })
             }))) : null,
 
           tab === 'audit' ? ce('div', { className: 'dsha-cab-card' },

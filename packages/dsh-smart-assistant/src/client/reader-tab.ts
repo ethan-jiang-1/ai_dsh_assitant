@@ -14,6 +14,10 @@ const RESOURCE_PREFIX = 'dsh-resource://cabinet-deliverable/'
 const STORAGE_PREFIX = 'dsha.reader.v1.'
 
 const rememberedTargets = new Map<string, ReaderTarget>()
+const setTargetCache = (key: string, target?: ReaderTarget): void => {
+  if (target === undefined) rememberedTargets.delete(key); else rememberedTargets.set(key, target)
+  try { if (target === undefined) localStorage?.removeItem(STORAGE_PREFIX + key); else localStorage?.setItem(STORAGE_PREFIX + key, JSON.stringify(target)) } catch { /* optional */ }
+}
 export const encodeReaderResource = (p: ReaderOpenParams): string => {
   const q = new URLSearchParams({ ...(p.title ? { title: p.title } : {}), ...(p.authorLabel ? { author: p.authorLabel } : {}) }).toString()
   return `${RESOURCE_PREFIX}${encodeURIComponent(p.dir)}${q ? `?${q}` : ''}`
@@ -26,19 +30,14 @@ export function decodeReaderResource(addr: string): ReaderTarget | undefined {
   const qs = qIdx >= 0 ? new URLSearchParams(body.slice(qIdx + 1)) : undefined, author = qs?.get('author') ?? undefined
   return { dir, title: qs?.get('title') ?? (dir.split('/').pop() || dir), ...(author ? { authorLabel: author } : {}) }
 }
-const persistTarget = (key: string, target?: ReaderTarget): void => {
-  try { if (target === undefined) localStorage?.removeItem(STORAGE_PREFIX + key); else localStorage?.setItem(STORAGE_PREFIX + key, JSON.stringify(target)) } catch { /* optional */ }
-}
 const loadPersistedTarget = (key: string): ReaderTarget | undefined => {
   try { const raw = localStorage?.getItem(STORAGE_PREFIX + key); if (!raw) return undefined; const p = JSON.parse(raw) as Partial<ReaderTarget>; return typeof p.dir === 'string' && p.dir !== '' ? { dir: p.dir, title: typeof p.title === 'string' ? p.title : p.dir, ...(typeof p.authorLabel === 'string' ? { authorLabel: p.authorLabel } : {}) } : undefined } catch { return undefined }
 }
 function extractTarget(params: unknown, contentId: string | undefined, key: string): ReaderTarget | undefined {
-  if (params !== null && typeof params === 'object' && typeof (params as { dir?: unknown }).dir === 'string') {
-    const p = params as ReaderOpenParams, next: ReaderTarget = { dir: p.dir, title: p.title ?? p.dir.split('/').pop() ?? p.dir, ...(p.authorLabel === undefined ? {} : { authorLabel: p.authorLabel }) }
-    rememberedTargets.set(key, next); persistTarget(key, next); return next
-  }
-  const fromUri = contentId ? decodeReaderResource(contentId) : undefined
-  if (fromUri !== undefined) { rememberedTargets.set(key, fromUri); persistTarget(key, fromUri); return fromUri }
+  const fromParam = params !== null && typeof params === 'object' && typeof (params as { dir?: unknown }).dir === 'string'
+    ? (() => { const p = params as ReaderOpenParams; return { dir: p.dir, title: p.title ?? p.dir.split('/').pop() ?? p.dir, ...(p.authorLabel === undefined ? {} : { authorLabel: p.authorLabel }) } })()
+    : (contentId ? decodeReaderResource(contentId) : undefined)
+  if (fromParam !== undefined) { setTargetCache(key, fromParam); return fromParam }
   return rememberedTargets.get(key) ?? loadPersistedTarget(key)
 }
 
@@ -78,7 +77,7 @@ export function createReaderTabBody(store: CabinetClientStore, openCabinet?: () 
         if (delivReqRef.current === rid) setLive(prev => ({ target: tgt, bundle, ...(verification?.header === undefined ? {} : { verificationHeader: verification.header }), ...(verification !== undefined ? { verificationRows: verification.rows } : {}), ...(verification?.trust === undefined ? {} : { verificationTrust: verification.trust }), ...(verification?.trustReason === undefined ? {} : { verificationTrustReason: verification.trustReason }), scriptTitle: scriptFile, scriptLines: scriptContent ? scriptContent.split('\n').map(text => ({ text })) : [], sourceLines: file ? prev.sourceLines : [] }))
       }, (err: unknown) => {
         if (delivReqRef.current !== rid) return
-        if (err instanceof CabinetApiError && err.status === 404) { rememberedTargets.delete(targetKey); persistTarget(targetKey) }
+        if (err instanceof CabinetApiError && err.status === 404) setTargetCache(targetKey)
         setLive({ target: tgt, scriptLines: [], sourceLines: [], error: err instanceof Error ? err.message : String(err) })
       })
     }
@@ -96,7 +95,7 @@ export function createReaderTabBody(store: CabinetClientStore, openCabinet?: () 
         openCabinet === undefined ? null : ce('div', undefined, ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': 'dsha-reader-open-cabinet', onClick: openCabinet }, tr('打开我的幕僚', 'Open My Team', lang)))))
     }
     const loadSource = (citation: string, factId?: string): void => { const reqId = ++sourceReqRef.current; void store.readSource(citation, target.dir).then(file => { if (sourceReqRef.current === reqId) setLive(prev => ({ ...prev, ...(factId ? { activeFactId: factId } : {}), sourceTitle: citation, sourceLines: buildSourceLines(file) })) }, (err: unknown) => { if (sourceReqRef.current !== reqId) return; const m = err instanceof Error ? err.message : String(err); const missing = err instanceof CabinetApiError && (err.errorCode === 'not_found' || err.status === 404); setLive(prev => ({ ...prev, ...(factId ? { activeFactId: factId } : {}), sourceTitle: citation, sourceLines: [{ text: missing ? tr(`未找到引用的原文文件：${citation}`, `Referenced source file not found: ${citation}`, lang) : m }] })) }) }
-    return ce(SourceLinkedReader, { key: target.dir, reader: buildReaderViewProps(live, { onSelectFact: (factId, citation) => { setLive(prev => ({ ...prev, activeFactId: factId })); if (citation !== undefined) loadSource(citation, factId) }, onOpenCitation: citation => loadSource(citation), onSelectFile: f => loadDeliverable(target.dir, target, f), onClose: () => { rememberedTargets.delete(targetKey); persistTarget(targetKey); tab.actions.close() } }), wide: sidebar.fullscreen })
+    return ce(SourceLinkedReader, { key: target.dir, reader: buildReaderViewProps(live, { onSelectFact: (factId, citation) => { setLive(prev => ({ ...prev, activeFactId: factId })); if (citation !== undefined) loadSource(citation, factId) }, onOpenCitation: citation => loadSource(citation), onSelectFile: f => loadDeliverable(target.dir, target, f), onClose: () => { setTargetCache(targetKey); tab.actions.close() } }), wide: sidebar.fullscreen })
   }
 }
 
