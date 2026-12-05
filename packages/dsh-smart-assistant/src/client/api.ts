@@ -7,7 +7,7 @@ export interface CabinetDeliverableSummary { readonly dir: string; readonly titl
 export interface CabinetVerificationPayload { readonly header?: string; readonly rows: readonly { readonly label: string; readonly value: string; readonly ok?: boolean }[]; readonly trust?: 'host-recomputed' | 'seat-declared'; readonly trustReason?: string }
 export interface DeskRelocateFeedback { readonly state: 'relocating' | 'done'; readonly deskDir: string; readonly warnings?: readonly string[]; readonly warningCodes?: readonly string[]; readonly at: number }
 export interface InboxArrivalSummary { readonly id: string; readonly fileName: string; readonly relativePath: string; readonly sizeBytes: number; readonly detectedAt: string; readonly status: string }
-export interface SessionTurnIntentView { readonly depthMode: 'quick' | 'deep'; readonly delegateSeatId?: string }
+export interface SessionTurnIntentView { readonly depthMode: 'quick' | 'deep'; readonly explicitDepth?: boolean; readonly delegateSeatId?: string }
 export interface CabinetStateSnapshot {
   readonly ready: boolean; readonly loading: boolean; readonly error?: string | undefined; readonly dataDir: string; readonly deskDir: string; readonly primarySeatId?: string
   readonly manifest: CabinetManifest; readonly conflicts: readonly MemoryConflict[]; readonly auditTail: readonly IfcAuditEntry[]

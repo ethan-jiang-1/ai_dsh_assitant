@@ -6,7 +6,7 @@ import { registerNavPanel, renderConflictDiffCard, renderDeliverableCard } from 
 import type { ClientContext, DirectoryListingView } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { NButton, NIcon, NMenu, NModal, NStateDot, NTag, NTextShimmer, showCabinetToast } from './chrome/primitives'
-import { createElement as ce, reactSurface } from './chrome/runtime'
+import { createElement as ce, reactSurface, readOptionalService } from './chrome/runtime'
 import { openDeliverableInReader } from './reader-tab'
 import { clearanceLabel, seatBadge, tierLabel } from './sidebar-slots'
 
@@ -82,7 +82,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
       void store.deskOp({ action: 'relocate', deskDir: deskInput }).then(r => { stopGuard?.(); if (!aliveRef.current) return; if (!r.ok) { setNotice({ text: deskErrText(r, lang), tone: 'err' }); return }; keepPanel(); if (stopGuard !== undefined) { relocStopRef.current = stopGuard; relocTimerRef.current = setTimeout(() => { stopGuard(); relocStopRef.current = undefined }, 600) } }, (e: unknown) => { if (relocTimerRef.current !== undefined) clearTimeout(relocTimerRef.current); stopGuard?.(); relocStopRef.current = undefined; if (aliveRef.current) setNotice({ text: fmtErr(e, lang), tone: 'err' }) })
     }
     const openDraft = (next: SeatDraft | undefined): void => { setDraft(next); setNewDirPath(''); setNewDirMode('read'); setBrowse(undefined) }
-    const openDirect = (seat: SeatSpec): void => { if (seat.currentSessionId !== undefined) { ctx.uiWorkspace?.openSession(seat.currentSessionId); return }; if (openingRef.current === seat.id) return; openingRef.current = seat.id; setOpeningSeatId(seat.id); clearErr(); void store.openSeatDirect(seat.id).then(sid => ctx.uiWorkspace?.openSession(sid), (e: unknown) => setNotice({ text: fmtErr(e, lang), tone: 'err' })).finally(() => { if (openingRef.current === seat.id) openingRef.current = undefined; setOpeningSeatId(prev => prev === seat.id ? undefined : prev) }) }
+    const openDirect = (seat: SeatSpec): void => { if (openingRef.current === seat.id) return; openingRef.current = seat.id; setOpeningSeatId(seat.id); clearErr(); void store.openSeatDirect(seat.id).then(sid => ctx.uiWorkspace?.openSession(sid), (e: unknown) => setNotice({ text: fmtErr(e, lang), tone: 'err' })).finally(() => { if (openingRef.current === seat.id) openingRef.current = undefined; setOpeningSeatId(prev => prev === seat.id ? undefined : prev) }) }
     const submitDraft = (): void => {
       if (draft === undefined || savingRef.current) return
       const sid = draft.id.trim(), dname = draft.displayName.trim(), role = draft.roleSummary.trim(), color = draft.color.trim(), err = (text: string) => setNotice({ text, tone: 'err' })
@@ -264,9 +264,25 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
   }
 }
 
-export function maybeFocusPrimaryOnDay0(ctx: ClientContext, store: CabinetClientStore): void {
-  const sid = findPrimarySeat(store.getSnapshot())?.currentSessionId
-  if (sid === undefined || ctx.layout?.panelInfo.getSnapshot().activePanelId !== null || ctx.sidebarRight?.mounted?.getSnapshot() !== undefined) return
-  try { ctx.uiWorkspace?.openSession(sid) } catch (firstErr) { setTimeout(() => { try { if (ctx.layout?.panelInfo.getSnapshot().activePanelId === null && ctx.sidebarRight?.mounted?.getSnapshot() === undefined) ctx.uiWorkspace?.openSession(sid) } catch (retryErr) { store.setError(retryErr instanceof Error ? retryErr.message : String(firstErr)) } }, 450) }
+export function maybeFocusPrimaryOnDay0(ctx: ClientContext, store: CabinetClientStore, signal?: AbortSignal): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const stop = (): void => { if (timer !== undefined) { clearTimeout(timer); timer = undefined } }
+  if (signal?.aborted) return stop
+  const st = store.getSnapshot(), sid = findPrimarySeat(st)?.currentSessionId
+  if (sid === undefined || ctx.layout?.panelInfo.getSnapshot().activePanelId !== null) return stop
+  const mounted = ctx.sidebarRight?.mounted?.getSnapshot()
+  if (mounted !== undefined) {
+    const known = st.manifest.seats.some(s => s.currentSessionId === mounted) || (st.matters ?? []).some(m => m.sessionId === mounted) || (st.primaryTopicSessionIds ?? []).includes(mounted)
+    const blank = readOptionalService<ClientContext['sessions']>(ctx, 'sessions')?.list?.getSnapshot().byId?.[mounted]?.blank
+    if (known || blank !== true) return stop
+  }
+  const shouldOpen = (): boolean => {
+    if (signal?.aborted || ctx.layout?.panelInfo.getSnapshot().activePanelId !== null) return false
+    const cur = ctx.sidebarRight?.mounted?.getSnapshot()
+    if (cur === undefined) return true
+    return readOptionalService<ClientContext['sessions']>(ctx, 'sessions')?.list?.getSnapshot().byId?.[cur]?.blank === true
+  }
+  try { ctx.uiWorkspace?.openSession(sid) } catch (firstErr) { timer = setTimeout(() => { timer = undefined; try { if (shouldOpen()) ctx.uiWorkspace?.openSession(sid) } catch (retryErr) { store.setError(retryErr instanceof Error ? retryErr.message : String(firstErr)) } }, 450) }
+  return stop
 }
 export function registerCabinetPanel(ctx: ClientContext, store: CabinetClientStore): void { resetCabinetPanelDrafts(); registerNavPanel(ctx, CABINET_PANEL_ID, createCabinetPanel(ctx, store), 'cabinet-client: panel & nav') }

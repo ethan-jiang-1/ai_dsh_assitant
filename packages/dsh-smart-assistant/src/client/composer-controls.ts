@@ -20,13 +20,32 @@ type NativeModelDirectory = {
 /** BUG-129: the vendor per-session model selection service, bound once (optional dependency). */
 let modelDirectories: { readonly directoryFor: (sid: string) => NativeModelDirectory } | undefined
 const modelDirListeners = new Set<() => void>()
-function readNativeModelState(sid: string | undefined): { readonly multiEffort: boolean; readonly high?: boolean } {
+const effortToHigh = (effort: string | undefined): boolean | undefined =>
+  effort === 'high' || effort === 'max' ? true : effort === 'low' || effort === 'off' || effort === 'medium' ? false : undefined
+
+function readProjectedModelSelection(ctx: ClientContext, sid: string | undefined): { readonly next?: { readonly reasoningEffort?: string } | null; readonly lastUsed?: { readonly reasoningEffort?: string } | null } | undefined {
+  if (sid === undefined) return undefined
+  const sessions = readOptionalService<ClientContext['sessions']>(ctx, 'sessions')
+  if (sessions === undefined) return undefined
+  return (sessions.binding?.(sid)?.session?.projections?.faceOf?.('modelSelection')?.getSnapshot()
+    ?? sessions.list?.getSnapshot().projectionsBySession?.[sid]?.values?.modelSelection) as { readonly next?: { readonly reasoningEffort?: string } | null; readonly lastUsed?: { readonly reasoningEffort?: string } | null } | undefined
+}
+
+function readNativeModelState(ctx: ClientContext, sid: string | undefined): { readonly multiEffort: boolean; readonly high?: boolean; readonly explicitEffort?: string } {
   if (sid === undefined || modelDirectories === undefined) return { multiEffort: true }
   try {
     const snap = modelDirectories.directoryFor(sid).store.getSnapshot(), cur = snap.current
     if (cur === null) return { multiEffort: true }
     const efforts = snap.groups.flatMap(g => g.models).find(m => m.id === cur.model)?.reasoning?.efforts ?? []
-    return { multiEffort: efforts.length > 1, ...(cur.reasoningEffort === 'high' || cur.reasoningEffort === 'low' ? { high: cur.reasoningEffort === 'high' } : {}) }
+    const proj = readProjectedModelSelection(ctx, sid)
+    if (proj !== undefined) {
+      if (proj.next === null || proj.next === undefined) return { multiEffort: efforts.length > 1 }
+      const effort = proj.next.reasoningEffort ?? cur.reasoningEffort
+      const high = effortToHigh(effort)
+      return { multiEffort: efforts.length > 1, ...(high !== undefined ? { high } : {}), ...(effort !== undefined ? { explicitEffort: effort } : {}) }
+    }
+    const high = effortToHigh(cur.reasoningEffort)
+    return { multiEffort: efforts.length > 1, ...(high !== undefined ? { high } : {}) }
   } catch { return { multiEffort: true } }
 }
 
@@ -36,12 +55,13 @@ export async function syncDepthToNative(sid: string, deep: boolean): Promise<{ r
   try {
     const directory = modelDirectories.directoryFor(sid), snapshot = directory.store.getSnapshot(), current = snapshot.current
     if (current === null) return { ok: false }
-    const high = current.reasoningEffort === 'high', efforts = snapshot.groups.flatMap(g => g.models).find(m => m.id === current.model)?.reasoning?.efforts ?? []
+    const high = effortToHigh(current.reasoningEffort), efforts = snapshot.groups.flatMap(g => g.models).find(m => m.id === current.model)?.reasoning?.efforts ?? []
+    if (deep && current.reasoningEffort === 'max') return { ok: true, high: true }
     const target = deep ? (efforts.find(e => e.id === 'high') ?? (efforts.length > 1 && efforts.at(-1)?.id !== 'low' ? efforts.at(-1) : undefined)) : (efforts.find(e => e.id === 'low') ?? (efforts.length > 1 && efforts[0]?.id !== 'high' ? efforts[0] : undefined))
-    if (target === undefined) return { ok: false, high }
-    if (target.id === current.reasoningEffort) return { ok: true, high }
+    if (target === undefined) return { ok: false, ...(high !== undefined ? { high } : {}) }
+    if (target.id === current.reasoningEffort) return { ok: true, ...(high !== undefined ? { high } : {}) }
     const result = await directory.select({ provider: current.provider, model: current.model, reasoningEffort: target.id })
-    return { ok: result?.ok !== false, high }
+    return { ok: result?.ok !== false, ...(high !== undefined ? { high } : {}) }
   } catch { return { ok: false } }
 }
 export async function applyTurnIntentWithSync(store: CabinetClientStore, sid: string, patch: { readonly depthMode?: 'quick' | 'deep'; readonly delegateSeatId?: string | null }, lang: 'zh' | 'en'): Promise<void> {
@@ -55,7 +75,7 @@ export async function applyTurnIntentWithSync(store: CabinetClientStore, sid: st
 }
 export function createComposerControls(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> | null {
   return function CabinetComposerControls({ sessionId }) {
-    const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store), [busy, setBusy] = useState(false), [menuOpen, setMenuOpen] = useState(false), [modelEpoch, bumpModel] = useState(0), [svcEpoch, bumpSvc] = useState(0), activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot()
+    const lang = useProductLang(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store), [busy, setBusy] = useState(false), [menuOpen, setMenuOpen] = useState(false), [modelEpoch, bumpModel] = useState(0), [svcEpoch, bumpSvc] = useState(0), activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot(), syncingRef = useRef(false), lastProjRef = useRef<{ readonly sid: string; readonly effort?: string } | undefined>(undefined)
     useEffect(() => { store.probeUnknownSession(activeSid) }, [activeSid, state.ready])
     useEffect(() => { const onMd = () => bumpModel(n => n + 1); modelDirListeners.add(onMd); const stopSvc = subscribeOptionalServices(ctx, () => bumpSvc(n => n + 1)); return () => { modelDirListeners.delete(onMd); stopSvc() } }, [ctx.root])
     useEffect(() => {
@@ -65,32 +85,46 @@ export function createComposerControls(ctx: ClientContext, store: CabinetClientS
     useEffect(() => {
       const sessions = readOptionalService<ClientContext['sessions']>(ctx, 'sessions')
       if (activeSid === undefined || sessions === undefined) return undefined
-      let wasRun = false, stopStatus: (() => void) | undefined
+      let wasRun = false, stopStatus: (() => void) | undefined, stopModelSel: (() => void) | undefined
       const check = (): void => {
         const face = sessions.binding?.(activeSid)?.session?.projections?.faceOf?.('status')
         if (face !== undefined && stopStatus === undefined) stopStatus = face.subscribe?.(check)
+        const msFace = sessions.binding?.(activeSid)?.session?.projections?.faceOf?.('modelSelection')
+        if (msFace !== undefined && stopModelSel === undefined) stopModelSel = msFace.subscribe?.(() => bumpModel(n => n + 1))
         const snap = (face?.getSnapshot() ?? sessions.list?.getSnapshot().projectionsBySession?.[activeSid]?.values?.status) as { readonly running?: boolean } | undefined
         const r = snap?.running === true; if (wasRun && !r) void store.refresh(true); wasRun = r
       }
-      check(); const stopList = sessions.list?.subscribe?.(check); return () => { stopStatus?.(); stopList?.() }
+      check(); const stopList = sessions.list?.subscribe?.(check); return () => { stopStatus?.(); stopModelSel?.(); stopList?.() }
     }, [activeSid, svcEpoch])
+    useEffect(() => {
+      if (activeSid === undefined) return
+      const projEffort = readNativeModelState(ctx, activeSid).explicitEffort
+      const prev = lastProjRef.current
+      if (prev?.sid !== activeSid) { lastProjRef.current = { sid: activeSid, ...(projEffort !== undefined ? { effort: projEffort } : {}) }; return }
+      if (projEffort === undefined || projEffort === prev.effort) return
+      lastProjRef.current = { sid: activeSid, effort: projEffort }
+      if (syncingRef.current) return
+      const desired = effortToHigh(projEffort) ? 'deep' : 'quick', curDepth = store.getSnapshot().turnIntentBySession?.[activeSid]?.depthMode ?? 'quick'
+      if (desired !== curDepth) void store.setTurnIntent(activeSid, { depthMode: desired }).catch(() => {})
+    }, [activeSid, modelEpoch, svcEpoch])
     if (activeSid === undefined) return null
     const primary = findPrimarySeat(state)
     if (primary === undefined || !isPrimarySurfaceSession(state, activeSid)) return null
-    const nativeModel = readNativeModelState(activeSid), intent = state.turnIntentBySession?.[activeSid] ?? { depthMode: 'quick' as const }
+    const nativeModel = readNativeModelState(ctx, activeSid), intent = state.turnIntentBySession?.[activeSid] ?? { depthMode: 'quick' as const }
     const isDeep = nativeModel.high ?? (intent.depthMode === 'deep'), canToggleDepth = nativeModel.multiEffort
     const consultable = primary.canDispatch ? state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary.id && primary.canConsult.includes(s.id)) : []
     const activeSeat = consultable.find(s => s.id === intent.delegateSeatId)
     const update = (patch: { readonly depthMode?: 'quick' | 'deep'; readonly delegateSeatId?: string | null }): void => {
-      if (busy) return; setBusy(true); void applyTurnIntentWithSync(store, activeSid, patch, lang).finally(() => setBusy(false))
+      if (busy) return; setBusy(true); syncingRef.current = patch.depthMode !== undefined
+      void applyTurnIntentWithSync(store, activeSid, patch, lang).finally(() => { syncingRef.current = false; setBusy(false) })
     }
     const menuItems = [{ id: '__auto__', label: tr('幕僚：自动路由', 'Team: Auto', lang) }, ...consultable.map(s => ({ id: s.id, label: `${s.displayName} [${tierCode(s.preset, lang)}]` }))]
     const noDepthTitle = !canToggleDepth ? tr('当前模型不支持调节思考深度', 'Current model has only one reasoning effort', lang) : undefined
 
     return ce('div', { className: 'dsha-input-bar', 'data-testid': 'dsha-composer-controls' },
       ce('div', { className: 'dsha-seg-toggle', role: 'group', 'aria-label': tr('思考深度', 'Thinking depth', lang), 'data-testid': 'dsha-input-depth-toggle', 'data-depth': isDeep ? 'deep' : 'quick' },
-        ce('button', { type: 'button', className: `dsha-seg-opt${!isDeep ? ' on' : ''}`, disabled: busy || !canToggleDepth, 'aria-pressed': !isDeep, 'data-testid': 'dsha-input-depth-quick', title: noDepthTitle ?? tr('日常轻聊快答（low effort）', 'Quick reply (low effort)', lang), onClick: () => { if (isDeep) update({ depthMode: 'quick' }) } }, tr('快答', 'Quick', lang)),
-        ce('button', { type: 'button', className: `dsha-seg-opt${isDeep ? ' on' : ''}`, disabled: busy || !canToggleDepth, 'aria-pressed': isDeep, 'data-testid': 'dsha-input-depth-deep', title: noDepthTitle ?? tr('系统拆解与高思考（high effort）', 'Deep structured thinking (high effort)', lang), onClick: () => { if (!isDeep) update({ depthMode: 'deep' }) } }, NIcon('Think', 12), tr('深想', 'Deep', lang))),
+        ce('button', { type: 'button', className: `dsha-seg-opt${!isDeep ? ' on' : ''}`, disabled: busy || !canToggleDepth, 'aria-pressed': !isDeep, 'data-testid': 'dsha-input-depth-quick', title: noDepthTitle ?? tr('日常轻聊快答（low effort）', 'Quick reply (low effort)', lang), onClick: () => { if (isDeep || intent.depthMode !== 'quick' || intent.explicitDepth !== true) update({ depthMode: 'quick' }) } }, tr('快答', 'Quick', lang)),
+        ce('button', { type: 'button', className: `dsha-seg-opt${isDeep ? ' on' : ''}`, disabled: busy || !canToggleDepth, 'aria-pressed': isDeep, 'data-testid': 'dsha-input-depth-deep', title: noDepthTitle ?? tr('系统拆解与高思考（high effort）', 'Deep structured thinking (high effort)', lang), onClick: () => { if (!isDeep || intent.depthMode !== 'deep') update({ depthMode: 'deep' }) } }, NIcon('Think', 12), tr('深想', 'Deep', lang))),
       consultable.length > 0
         ? NMenu({
             open: menuOpen, side: 'top', align: 'start', portal: true, selectedId: activeSeat?.id ?? '__auto__', items: menuItems,

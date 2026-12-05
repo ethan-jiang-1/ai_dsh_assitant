@@ -335,17 +335,18 @@ async function handleGetState(ctx: Context, host: CabinetHostService, roster: Ca
   const matterSessionIds = new Set(matters.map(m => m.sessionId))
   const boundSessionIds = new Set(manifest.seats.map(s => s.currentSessionId).filter((id): id is string => id !== undefined))
   const canonicalDesk = resolveCanonicalSync(host.deskDir, host.deskDir)
+  const blankBySid = new Map<string, boolean>()
   const sc = ctx.get('sessionController')
   if (sc !== undefined && typeof sc.list === 'function') {
     try {
       const res = await sc.list({}, new AbortController().signal)
       const items = Array.isArray(res) ? res : (Array.isArray(res?.items) ? res.items : [])
-      const blankBySid = new Map<string, boolean>(items.map(s => [String(s.sessionId), s.blank === true]))
+      for (const s of items) blankBySid.set(String(s.sessionId), s.blank === true)
       for (const item of items) {
         const sid = String(item.sessionId)
         if (boundSessionIds.has(sid) || matterSessionIds.has(sid)) continue
-        const rec = item as { readonly cwd?: unknown; readonly agentPreset?: unknown; readonly origin?: unknown }
-        if (rec.origin === 'subagent') continue
+        const rec = item as { readonly cwd?: unknown; readonly agentPreset?: unknown; readonly origin?: unknown; readonly blank?: unknown }
+        if (rec.origin === 'subagent' || rec.blank === true) continue
         if (typeof rec.cwd === 'string' && resolveCanonicalSync(rec.cwd, host.deskDir) === canonicalDesk) {
           const p = typeof rec.agentPreset === 'string' ? rec.agentPreset : 'cabinet-general'
           if (p === 'cabinet-general') primaryTopicSessionIds.push(sid)
@@ -368,8 +369,25 @@ async function handleGetState(ctx: Context, host: CabinetHostService, roster: Ca
       const sid = String(agent.id)
       if (boundSessionIds.has(sid) || matterSessionIds.has(sid) || primaryTopicSessionIds.includes(sid)) continue
       if (agent.session?.header?.origin === 'subagent') continue
+      if (blankBySid.get(sid) === true) continue
+      const own = typeof agent.session?.ownEvents === 'function' ? agent.session.ownEvents() : []
+      if (own.length > 0 && !own.some(e => (e as { type?: string }).type === 'turn/start' || (e as { type?: string }).type === 'user/message')) continue
       if (host.classifySessionRole(agent) === 'primary-topic') primaryTopicSessionIds.push(sid)
     }
+  }
+
+  const wsReg = ctx.get('workspaceRegistry') as { readonly archivedSessionIds?: readonly unknown[] } | undefined
+  const archivedSessionSet = new Set((wsReg?.archivedSessionIds ?? []).map(String))
+  const clientManifest = archivedSessionSet.size === 0 ? manifest : {
+    ...manifest,
+    seats: manifest.seats.map((seat) => {
+      if (seat.currentSessionId !== undefined && archivedSessionSet.has(seat.currentSessionId)) {
+        seatBlankById[seat.id] = true
+        const { currentSessionId: _archived, ...rest } = seat
+        return rest
+      }
+      return seat
+    }),
   }
 
   const reconcileError = roster.getReconcileError()
@@ -378,7 +396,7 @@ async function handleGetState(ctx: Context, host: CabinetHostService, roster: Ca
     dataDir: host.dataDir,
     deskDir: host.deskDir,
     ...(primarySeatId !== undefined ? { primarySeatId } : {}),
-    manifest,
+    manifest: clientManifest,
     conflicts,
     auditTail,
     deliverables,

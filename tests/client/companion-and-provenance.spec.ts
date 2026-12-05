@@ -1179,4 +1179,94 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     while (lateCleanups.length > 0) lateCleanups.pop()!()
     tm.unmount()
   })
+
+  it('BUG-417: ignores un-selected catalog default high when modelSelection.next is null, and maps max/off effort cleanly', async () => {
+    const intentPosts: unknown[] = []
+    const store = new CabinetClientStore(async (input, init) => {
+      if (String(input).startsWith('api/cabinet.turn-intent') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as { sessionId: string; depthMode?: 'quick' | 'deep' }
+        intentPosts.push(body)
+        return Response.json({ ok: true, intent: { depthMode: body.depthMode ?? 'quick', explicitDepth: true } })
+      }
+      return Response.json({
+        ok: true,
+        dataDir: '/tmp/cab',
+        deskDir: '/tmp/desk',
+        primarySeatId: SEAT.id,
+        manifest: { schemaVersion: 1, revision: 1, seats: [SEAT] },
+        conflicts: [],
+        auditTail: [],
+        deliverables: [],
+        schedulesBySeat: {},
+        turnIntentBySession: {},
+      })
+    })
+    await store.refresh()
+
+    let msSnap: { next: { provider: string; model: string; reasoningEffort?: string } | null; lastUsed: null } = { next: null, lastUsed: null }
+    let msListener: (() => void) | undefined
+    let regComp: ((p: { sessionId?: string }) => React.ReactElement | null) | undefined
+    const cleanups: Array<() => void> = []
+    const ctx: ClientContext = {
+      root: { id: 'bug417' },
+      effect: fn => { const c = fn(); cleanups.push(c); return c },
+      slots: { inject: (_n, f) => f(), register: (_d, c) => { regComp = c as typeof regComp; return () => {} } },
+      sessions: {
+        binding: () => ({
+          session: {
+            projections: {
+              faceOf: (k: string) => k === 'modelSelection'
+                ? { getSnapshot: () => msSnap, subscribe: (fn: () => void) => { msListener = fn; return () => { msListener = undefined } } }
+                : undefined,
+            },
+          },
+        }),
+      },
+      inject: (deps, cb) => {
+        if (deps.includes('modelDirectories')) {
+          cb({
+            root: { id: 'bug417-md' },
+            effect: fn => { const c = fn(); cleanups.push(c); return c },
+            get: () => ({
+              directoryFor: () => ({
+                store: {
+                  getSnapshot: () => ({
+                    current: { provider: 'deepseek', model: 'v4', reasoningEffort: 'high' },
+                    groups: [{ models: [{ id: 'v4', reasoning: { efforts: [{ id: 'off' }, { id: 'low' }, { id: 'high' }, { id: 'max' }] } }] }],
+                  }),
+                  subscribe: () => () => {},
+                },
+                select: async () => ({ ok: true }),
+              }),
+            }),
+          })
+        }
+        return undefined
+      },
+    }
+    registerComposerControls(ctx, store)
+    const m = await mount(React.createElement(regComp!, { sessionId: SEAT.currentSessionId }))
+    // Catalog default is 'high' but modelSelection.next is null -> must show 'quick' matching host primary_default_low!
+    expect(m.el.querySelector('[data-testid="dsha-input-depth-toggle"]')?.getAttribute('data-depth')).toBe('quick')
+
+    // Clicking 深想 is NOT short-circuited and sends depthMode: 'deep'
+    await act(async () => {
+      (m.el.querySelector('[data-testid="dsha-input-depth-deep"]') as HTMLButtonElement).click()
+      await Promise.resolve(); await Promise.resolve()
+    })
+    expect(intentPosts).toContainEqual({ sessionId: SEAT.currentSessionId, depthMode: 'deep' })
+
+    // Switching native ModelSelect to 'max' -> highlights deep and syncs turnIntent
+    msSnap = { next: { provider: 'deepseek', model: 'v4', reasoningEffort: 'max' }, lastUsed: null }
+    await act(async () => { msListener?.(); await Promise.resolve() })
+    expect(m.el.querySelector('[data-testid="dsha-input-depth-toggle"]')?.getAttribute('data-depth')).toBe('deep')
+
+    // Switching native ModelSelect to 'off' -> highlights quick and syncs turnIntent
+    msSnap = { next: { provider: 'deepseek', model: 'v4', reasoningEffort: 'off' }, lastUsed: null }
+    await act(async () => { msListener?.(); await Promise.resolve(); await Promise.resolve() })
+    expect(m.el.querySelector('[data-testid="dsha-input-depth-toggle"]')?.getAttribute('data-depth')).toBe('quick')
+
+    m.unmount()
+    while (cleanups.length > 0) cleanups.pop()!()
+  })
 })

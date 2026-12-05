@@ -132,6 +132,7 @@ export class CabinetRosterService extends Service {
       ctx.on('domain/changed', (change) => {
         if (change.domain !== 'workspace' || change.table !== '' || change.operation !== 'put') return
         this.matters.onWorkspaceArchiveDomainChanged()
+        void this.seats.healProtectedArchivedSeats()
       })
     }
 
@@ -595,9 +596,9 @@ export class CabinetRosterService extends Service {
       }
       const turnIntent = this.ctx.cabinetHost.getTurnIntent(sid)
       if (turnIntent.depthMode === 'deep') {
-        const needsRaise = cfg.reasoningEffort !== ReasoningEffortId('high')
-        recordOnce(needsRaise, 'high', 'user_deep_mode')
-        return needsRaise ? { ...cfg, reasoningEffort: ReasoningEffortId('high') } : cfg
+        const isAlreadyDeep = cfg.reasoningEffort === ReasoningEffortId('high') || cfg.reasoningEffort === ReasoningEffortId('max')
+        recordOnce(!isAlreadyDeep, isAlreadyDeep ? (fromEffort ?? 'high') : 'high', 'user_deep_mode')
+        return isAlreadyDeep ? cfg : { ...cfg, reasoningEffort: ReasoningEffortId('high') }
       }
       if (turnIntent.explicitDepth === true) {
         const needsLower = cfg.reasoningEffort !== ReasoningEffortId('low')

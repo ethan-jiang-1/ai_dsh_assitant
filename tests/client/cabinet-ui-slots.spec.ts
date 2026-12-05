@@ -13,7 +13,7 @@ import { clipText, registerAmbientDock } from '../../packages/dsh-smart-assistan
 import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/api'
 import { registerAssistantActions } from '../../packages/dsh-smart-assistant/src/client/assistant-actions'
 import { CABINET_HOME_PANEL_ID, registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/brand-and-home'
-import { CABINET_PANEL_ID, maybeFocusPrimaryOnDay0, registerCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
+import { CABINET_PANEL_ID, createCabinetPanel, maybeFocusPrimaryOnDay0, registerCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
 import { registerCabinetCommands, registerComposerControls } from '../../packages/dsh-smart-assistant/src/client/composer-controls'
 import { registerMatterCards } from '../../packages/dsh-smart-assistant/src/client/matter-cards'
 import { CABINET_MEMORY_PANEL_ID, registerMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
@@ -3028,5 +3028,72 @@ describe('Phase 3 native desktop UI slots', () => {
     }))
     expect(emptyRowsWide.el.querySelector('[data-testid="dsha-reader-verification-head"]')?.textContent).toContain('非法')
     emptyRowsWide.unmount()
+  })
+
+  it('BUG-397/415: focuses primary over unbound blank restore race and routes openDirect via openSeatDirect for archived seat healing', async () => {
+    let directCalls = 0
+    const opened: string[] = []
+    const store = new CabinetClientStore(async (input) => {
+      if (String(input).startsWith('api/cabinet.seat-direct')) {
+        directCalls += 1
+        return Response.json({ ok: true, seatId: 'advisor-alpha', sessionId: 'sess-alpha-healed' })
+      }
+      return Response.json({
+        ok: true,
+        dataDir: '/dsh/cabinet',
+        deskDir: '/dsh/desk',
+        primarySeatId: 'advisor-alpha',
+        manifest: {
+          schemaVersion: 1,
+          revision: 1,
+          seats: [
+            { id: 'advisor-alpha', displayName: '私人主理人', roleSummary: '总管', preset: 'cabinet-general', clearance: 'confidential', primary: true, canDispatch: true, canConsult: ['advisor-beta'], authorizedDirs: [], currentSessionId: 'sess-alpha' },
+            { id: 'advisor-beta', displayName: '财务与数据官', roleSummary: '核算', preset: 'cabinet-sealed', clearance: 'confidential', canDispatch: false, canConsult: [], authorizedDirs: [], currentSessionId: 'sess-beta' },
+          ],
+        },
+        conflicts: [],
+        auditTail: [],
+        deliverables: [],
+        schedulesBySeat: {},
+      })
+    })
+    await store.refresh()
+
+    // BUG-397: unbound blank: true session from DSH restoreSelection must be overridden to primary; blank: false must NOT
+    maybeFocusPrimaryOnDay0({
+      root: {},
+      effect: fn => fn(),
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+      sidebarRight: { mounted: { getSnapshot: () => 'sess-unbound-blank' }, openTab: () => {} },
+      sessions: { list: { getSnapshot: () => ({ byId: { 'sess-unbound-blank': { blank: true } } }) } },
+      uiWorkspace: { openSession: sid => opened.push(sid) },
+    }, store)
+    expect(opened).toEqual(['sess-alpha'])
+
+    maybeFocusPrimaryOnDay0({
+      root: {},
+      effect: fn => fn(),
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+      sidebarRight: { mounted: { getSnapshot: () => 'sess-real-topic' }, openTab: () => {} },
+      sessions: { list: { getSnapshot: () => ({ byId: { 'sess-real-topic': { blank: false } } }) } },
+      uiWorkspace: { openSession: sid => opened.push(sid) },
+    }, store)
+    expect(opened).toEqual(['sess-alpha'])
+
+    // BUG-415: clicking openDirect when seat.currentSessionId is set still invokes store.openSeatDirect to self-heal if archived
+    const Panel = createCabinetPanel({
+      root: {},
+      effect: (fn) => fn(),
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: CABINET_PANEL_ID }), subscribe: () => () => {} }, selectPanel: () => {} },
+      uiWorkspace: { openSession: (sid) => opened.push(sid) },
+    }, store)
+    const m = mount(React.createElement(Panel))
+    await act(async () => {
+      (m.el.querySelector('[data-testid="dsha-seat-open-advisor-alpha"]') as HTMLButtonElement).click()
+      await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+    })
+    expect(directCalls).toBe(1)
+    expect(opened.at(-1)).toBe('sess-alpha-healed')
+    m.unmount()
   })
 })

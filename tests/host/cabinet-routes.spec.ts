@@ -1525,6 +1525,41 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(financeAfter.preset).toBe('cabinet-external')
       expect(financeAfter.clearance).toBe('internal')
       expect(financeAfter.currentSessionId).not.toBe(financeOldSid)
+
+      // BUG-397: blank: true sessions are excluded from primaryTopicSessionIds
+      const scSvc = h.ctx.get('sessionController') as unknown as { list: () => Promise<{ items: Array<{ sessionId: string; cwd?: string; agentPreset?: string; blank?: boolean }> }> }
+      const origList = scSvc.list
+      scSvc.list = async () => {
+        const base = await origList()
+        return {
+          items: [
+            ...base.items,
+            { sessionId: 'sess-topic-blank', cwd: h.deskDir, agentPreset: 'cabinet-general', blank: true },
+            { sessionId: 'sess-topic-real', cwd: h.deskDir, agentPreset: 'cabinet-general', blank: false },
+          ],
+        }
+      }
+      const st397 = await h.call('/api/cabinet.state')
+      expect((st397.json.primaryTopicSessionIds as string[]).includes('sess-topic-blank')).toBe(false)
+      expect((st397.json.primaryTopicSessionIds as string[]).includes('sess-topic-real')).toBe(true)
+
+      // BUG-396/415: runtime domain/changed unarchives protected seat; pre-existing archived seat is cleared/rebuilt on reconcileSeats
+      await wsReg.archiveSession(primarySid)
+      h.ctx.emit('domain/changed', { domain: 'workspace', table: '', operation: 'put' } as never)
+      await new Promise(r => setTimeout(r, 20))
+      expect(h.archivedSessionIds.includes(primarySid)).toBe(false)
+
+      // Pre-archived state before boot reconcileSeats: primary rebuilds, specialist resets to lazy standby
+      h.archivedSessionIds.push(primarySid, financeAfter.currentSessionId!)
+      const stArchived = await h.call('/api/cabinet.state')
+      const stSeats = (stArchived.json.manifest as { seats: Array<{ id: string; currentSessionId?: string }> }).seats
+      expect(stSeats.find(s => s.id === 'chief')?.currentSessionId).toBeUndefined()
+      await h.roster.reconcileSeats()
+      const healedChief = h.host.getSeatById('chief')!
+      const healedFin = h.host.getSeatById('finance')!
+      expect(healedChief.currentSessionId).toBeDefined()
+      expect(healedChief.currentSessionId).not.toBe(primarySid)
+      expect(healedFin.currentSessionId).toBeUndefined()
     } finally {
       await h.cleanup()
     }

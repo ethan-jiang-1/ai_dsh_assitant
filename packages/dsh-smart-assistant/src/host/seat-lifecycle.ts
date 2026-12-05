@@ -111,22 +111,34 @@ export class SeatLifecycleCoordinator {
     const ws = await this.ctx.workspaceRegistry.create(host.deskDir, '私人幕僚台')
 
     const primarySeat = resolvePrimarySeat(manifest)
+    const archivedSet = new Set((this.ctx.workspaceRegistry.archivedSessionIds ?? []).map(String))
     let changed = false
     const updatedSeats: SeatSpec[] = []
     const createdBindings = new Map<string, string>()
+    const clearedArchived = new Set<string>()
 
     for (const seat of manifest.seats) {
       if (seat.disabled === true) {
         updatedSeats.push(seat)
         continue
       }
-      if (seat.currentSessionId !== undefined) {
+      if (seat.currentSessionId !== undefined && !archivedSet.has(seat.currentSessionId)) {
         host.bindSeatSession(seat.id, seat.currentSessionId, host.deskDir)
         updatedSeats.push(seat)
         continue
       }
+      if (seat.currentSessionId !== undefined && archivedSet.has(seat.currentSessionId)) {
+        this.log.warn(`seat=${seat.id} persisted session=${seat.currentSessionId} was archived; healing binding`)
+        clearedArchived.add(seat.id)
+        changed = true
+      }
       if (primarySeat === undefined || seat.id !== primarySeat.id) {
-        updatedSeats.push(seat)
+        if (clearedArchived.has(seat.id)) {
+          const { currentSessionId: _dropped, ...rest } = seat
+          updatedSeats.push(rest)
+        } else {
+          updatedSeats.push(seat)
+        }
         continue
       }
       const created = await this.ctx.sessionController.create({
@@ -148,9 +160,16 @@ export class SeatLifecycleCoordinator {
     if (changed) {
       for (let attempt = 0; attempt < 4; attempt += 1) {
         manifest = host.getManifest()
-        const seats = manifest.seats.map(seat => {
+        const seats = manifest.seats.map((seat) => {
           const sid = createdBindings.get(seat.id)
-          return sid !== undefined && seat.currentSessionId === undefined ? { ...seat, currentSessionId: sid } : seat
+          if (sid !== undefined && (seat.currentSessionId === undefined || clearedArchived.has(seat.id))) {
+            return { ...seat, currentSessionId: sid }
+          }
+          if (clearedArchived.has(seat.id)) {
+            const { currentSessionId: _dropped, ...rest } = seat
+            return rest
+          }
+          return seat
         })
         try {
           manifest = host.commitManifest({ ...manifest, deskDir: host.deskDir, seats }, manifest.revision)
@@ -170,6 +189,32 @@ export class SeatLifecycleCoordinator {
       this.reconcileActiveMatters()
     } catch (err) {
       this.log.warn(`reconcileActiveMatters failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  /**
+   * Unarchive any active enabled seat session that was archived externally at runtime
+   * (e.g. via leaked native shortcuts / IPC), preventing permanent primary/seat lockout (BUG-396).
+   */
+  async healProtectedArchivedSeats(): Promise<void> {
+    if (this.relocateInFlight !== undefined) return
+    const wsReg = this.ctx.workspaceRegistry
+    const archived = new Set((wsReg.archivedSessionIds ?? []).map(String))
+    if (archived.size === 0) return
+    const manifest = this.ctx.cabinetHost.getManifest()
+    const primaryId = resolvePrimarySeat(manifest)?.id
+    for (const seat of manifest.seats) {
+      if (seat.disabled === true || seat.currentSessionId === undefined) continue
+      if (this.rotatingSeats.has(seat.id)) continue
+      if (!archived.has(seat.currentSessionId)) continue
+      const sid = SessionId(seat.currentSessionId)
+      this.log.warn(`protecting active seat=${seat.id} session=${seat.currentSessionId} from accidental archive`)
+      await wsReg.unarchiveSession(sid).catch((err: unknown) => {
+        this.log.warn(`failed to unarchive protected seat=${seat.id}: ${err instanceof Error ? err.message : String(err)}`)
+      })
+      if (seat.id === primaryId && typeof wsReg.pinSession === 'function') {
+        await wsReg.pinSession(sid).catch(() => {})
+      }
     }
   }
 

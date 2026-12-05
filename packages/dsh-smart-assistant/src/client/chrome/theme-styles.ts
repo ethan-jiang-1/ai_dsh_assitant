@@ -1827,6 +1827,10 @@ button[class*="newSession"] {
   display:none!important;
 }
 
+[data-shell-leading] button + button {
+  display:none;
+}
+
 .dsha-brand-hit {
   display:inline-flex;
   align-items:center;

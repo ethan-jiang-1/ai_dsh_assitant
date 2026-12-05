@@ -45,7 +45,11 @@ function applyCabinetClient(ctx: ClientContext, store: CabinetClientStore = new 
   registerRoutinesPanel(ctx, store)
   registerCabinetPanel(ctx, store)
   registerRightSidebarReader(ctx, store)
-  ctx.effect(() => { void store.refresh().then(() => maybeFocusPrimaryOnDay0(ctx, store)); return () => {} }, 'cabinet-client: initial fetch')
+  ctx.effect(() => {
+    const ac = new AbortController(); let stopRetry: (() => void) | undefined
+    void store.refresh().then(() => { if (!ac.signal.aborted) stopRetry = maybeFocusPrimaryOnDay0(ctx, store, ac.signal) })
+    return () => { ac.abort(); stopRetry?.() }
+  }, 'cabinet-client: initial fetch')
   return store
 }
 

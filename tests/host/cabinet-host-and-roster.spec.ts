@@ -537,6 +537,9 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     env.host.setTurnIntent(primarySid, { depthMode: 'deep' })
     const raisedDeep = await primaryAgent.ctx.waterfall('agent/request', {} as never, async () => ({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: ReasoningEffortId('low') })) as { reasoningEffort?: string }
     expect(raisedDeep.reasoningEffort).toBe(ReasoningEffortId('high'))
+    // BUG-417: preserve native 'max' when turnIntent.depthMode === 'deep'
+    const keptMax = await primaryAgent.ctx.waterfall('agent/request', {} as never, async () => ({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: ReasoningEffortId('max') })) as { reasoningEffort?: string }
+    expect(keptMax.reasoningEffort).toBe(ReasoningEffortId('max'))
     env.host.setTurnIntent(primarySid, { depthMode: 'quick' })
     const loweredQuick = await primaryAgent.ctx.waterfall('agent/request', {} as never, async () => ({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: ReasoningEffortId('high') })) as { reasoningEffort?: string }
     expect(loweredQuick.reasoningEffort).toBe(ReasoningEffortId('low'))

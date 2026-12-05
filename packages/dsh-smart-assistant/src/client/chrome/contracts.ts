@@ -61,11 +61,14 @@ export interface ClientContext {
   sessions?: {
     binding?(sessionId: string): {
       readonly session?: {
-        readonly projections?: { faceOf?(name: string): { getSnapshot(): unknown; subscribe(listener: () => void): () => void } }
+        readonly projections?: { faceOf?(name: string): { getSnapshot(): unknown; subscribe(listener: () => void): () => void } | undefined }
       }
     } | undefined
     readonly list?: {
-      getSnapshot(): { readonly projectionsBySession?: Readonly<Record<string, { readonly values?: Readonly<Record<string, unknown>> } | undefined>> }
+      getSnapshot(): {
+        readonly byId?: Readonly<Record<string, { readonly blank?: boolean; readonly retainedBy?: { readonly mainView?: number } } | undefined>>
+        readonly projectionsBySession?: Readonly<Record<string, { readonly values?: Readonly<Record<string, unknown>> } | undefined>>
+      }
       subscribe?(listener: () => void): () => void
     }
   }

@@ -1083,4 +1083,70 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     expect(document.documentElement.dataset.dshaSurface).toBe('specialist')
     mUtilSpec.unmount()
   })
+
+  it('BUG-395/396: intercepts empty-space click on brand <button>, sets aria-label, and blocks leaked archive/fork/rename/add shortcuts', async () => {
+    const opened: string[] = []
+    const posted: Array<{ url: string; body: unknown }> = []
+    const store = new CabinetClientStore(async (input, init) => {
+      if (init?.method === 'POST') posted.push({ url: String(input), body: JSON.parse(String(init.body ?? '{}')) })
+      return Response.json(makeStatePayload())
+    })
+    await store.refresh()
+
+    let activeSid = 'sess-chief'
+    const ctx: ClientContext = {
+      root: {},
+      effect: (fn) => fn(),
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+      sidebarRight: { mounted: { getSnapshot: () => activeSid }, openTab: () => {} },
+      uiWorkspace: {
+        openSession: (sid) => { opened.push(sid) },
+        archiveSession: async (sid) => { posted.push({ url: 'uiWorkspace.archive', body: sid }) },
+      },
+    }
+    const BrandMark = createSafeBrandMark(ctx, store)
+    const BrandName = createSafeBrandName(ctx, store)
+    let outerBrandClicks = 0
+    const mBrandBtn = mount(React.createElement('button', { 'aria-label': '新建会话', onClick: () => { outerBrandClicks += 1 } },
+      React.createElement(BrandMark, { size: 20 }),
+      React.createElement(BrandName),
+    ))
+    const outerBtn = mBrandBtn.el.querySelector('button') as HTMLButtonElement
+    expect(outerBtn.getAttribute('aria-label')).toBe('回到私人主理人')
+    await act(async () => { outerBtn.click() })
+    expect(outerBrandClicks).toBe(0)
+    expect(opened).toEqual(['sess-chief'])
+    mBrandBtn.unmount()
+    expect(outerBtn.getAttribute('aria-label')).toBe('新建会话')
+
+    const cleanups: Array<() => void> = []
+    registerBrandAndHome({
+      ...ctx,
+      effect: (fn) => { const d = fn(); if (typeof d === 'function') cleanups.push(d); return d },
+      slots: { inject: (_n, f) => f(), register: () => () => {} },
+    }, store)
+
+    const fireKey = (init: KeyboardEventInit): KeyboardEvent => {
+      const ev = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+      window.dispatchEvent(ev)
+      return ev
+    }
+    // Alt+Meta+A on primary seat must be intercepted (never triggers native session.archive)
+    expect(fireKey({ code: 'KeyA', metaKey: true, altKey: true }).defaultPrevented).toBe(true)
+    // Meta+Shift+F (fork), Alt+Meta+G (rename), Alt+Meta+O (add workspace) must be intercepted
+    expect(fireKey({ code: 'KeyF', metaKey: true, shiftKey: true }).defaultPrevented).toBe(true)
+    expect(fireKey({ code: 'KeyG', metaKey: true, altKey: true }).defaultPrevented).toBe(true)
+    expect(fireKey({ code: 'KeyO', metaKey: true, altKey: true }).defaultPrevented).toBe(true)
+
+    // Alt+Meta+A on an active matter delegates to archiveMatterWithToast (closeMatter + archiveSession)
+    activeSid = 'sess-done'
+    await act(async () => {
+      expect(fireKey({ code: 'KeyA', metaKey: true, altKey: true }).defaultPrevented).toBe(true)
+      await Promise.resolve(); await Promise.resolve()
+    })
+    expect(posted.some(p => p.url.startsWith('api/cabinet.matter'))).toBe(true)
+    expect(posted.some(p => p.url === 'uiWorkspace.archive' && p.body === 'sess-done')).toBe(true)
+
+    while (cleanups.length > 0) cleanups.pop()!()
+  })
 })
