@@ -317,6 +317,8 @@ check('gate 13: docs & entrypoint relative links & backticked repo paths exist',
   const entryFiles = [
     'AGENTS.md',
     'README.md',
+    'packages/README.md',
+    'packages/cabinet-core/README.md',
     'packages/dsh-smart-assistant/README.md',
     'packages/dsh-smart-assistant/AGENTS.md',
     'packages/cabinet-core/AGENTS.md',
