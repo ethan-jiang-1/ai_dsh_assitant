@@ -3,7 +3,7 @@ import type { DispatchRecord, MatterPendingItem, MatterRecord, MemoryConflict, M
 import type { CabinetClientStore, CabinetDeliverableSummary, CabinetStateSnapshot } from '../api'
 import { findPrimarySeat, isMatterUnread } from '../api'
 import type { ClientContext } from './contracts'
-import { fmtErr, tr } from './i18n'
+import { currentProductLang, fmtErr, tr } from './i18n'
 import { NButton, NDiffBlock, NFileIcon, NIcon, NTag, showCabinetToast } from './primitives'
 import { createElement as ce } from './runtime'
 
@@ -138,7 +138,7 @@ export function injectSlots(ctx: ClientContext, label: string, install: (slots: 
   const slots = ctx.slots; if (slots === undefined) return
   ctx.effect(() => { const ds = install(slots); return () => { for (const d of ds) if (typeof d === 'function') (d as () => void)() } }, label)
 }
-export const safeOpenSession = (ctx: ClientContext, sessionId: string | undefined, lang: 'zh' | 'en' = 'zh'): boolean => {
+export const safeOpenSession = (ctx: ClientContext, sessionId: string | undefined, lang: 'zh' | 'en' = currentProductLang()): boolean => {
   if (sessionId === undefined) return false
   try {
     const ret = ctx.uiWorkspace?.openSession(sessionId) as unknown

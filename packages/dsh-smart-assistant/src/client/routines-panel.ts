@@ -27,7 +27,7 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
       setBusyId(id)
       void store.runRoutine(id).then(res => {
         // BUG-114: an empty-inbox routine never pretends it dispatched anything.
-        if (res.skipped === true) { showCabinetToast(res.notice ?? tr('当前没有可处理的新文件。', 'Nothing to process right now.', lang), { tone: 'warning', holdMs: 4200 }); return }
+        if (res.skipped === true) { const seatName = state.manifest.seats.find(s => s.id === res.seatId)?.displayName ?? 'assistant'; showCabinetToast(res.notice && lang === 'zh' ? res.notice : tr(`收件箱当前为空，未唤醒${seatName}。`, `Desk inbox is empty; ${seatName} was not woken.`, lang), { tone: 'warning', holdMs: 4200 }); return }
         showCabinetToast(tr(`已触发「${res.routine.title}」，正在切换至负责幕僚…`, `Triggered "${res.routine.title}"…`, lang), { tone: 'success' })
         if (res.sessionId !== undefined) openSessionAndClose(ctx, res.sessionId)
       }, (e: unknown) => showCabinetToast(fmtErr(e, lang), { tone: 'warning', holdMs: 4500 })).finally(() => setBusyId(undefined))

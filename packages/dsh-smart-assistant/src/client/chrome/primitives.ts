@@ -108,8 +108,10 @@ const toastListeners = new Set<() => void>()
 const emitToast = (next: readonly ToastMsg[]): void => { toastQueue = next; for (const fn of [...toastListeners]) fn() }
 export function showCabinetToast(text: string, opts?: { readonly tone?: 'success' | 'warning'; readonly actions?: readonly ToastAction[]; readonly holdMs?: number }): void {
   const item: ToastMsg = { seq: ++toastSeq, text, ...(opts?.tone ? { tone: opts.tone } : {}), ...(opts?.actions ? { actions: opts.actions } : {}), ...(opts?.holdMs ? { holdMs: opts.holdMs } : {}) }
-  const tail = toastQueue.at(-1)?.text === text ? toastQueue.slice(0, -1) : toastQueue.slice(-3)
-  emitToast([...tail, item])
+  const deduped = toastQueue.filter(m => m.text !== text), head = deduped[0], native = isComp(primitives()?.Toast)
+  // BUG-403: protect an actionable Undo toast at head; in native single-portal mode, replace non-action head immediately instead of hiding newer feedback behind it.
+  const next = native && !(head?.actions !== undefined && head.actions.length > 0) ? [item, ...deduped.slice(1)] : [...deduped, item]
+  emitToast(next.slice(-4))
 }
 export function clearCabinetToast(seq?: number): void { emitToast(seq === undefined ? [] : toastQueue.filter(m => m.seq !== seq)) }
 export function registerToastOverlay(ctx: ClientContext): void {
@@ -130,7 +132,9 @@ export function registerToastOverlay(ctx: ClientContext): void {
       return ce('div', { key: `cab-toast-${String(cur.seq)}`, role: 'status', 'data-testid': 'dsha-toast-fallback', className: `dsha-toast-fb ${cur.tone ?? 'warning'}`, style: { marginTop: '6px', display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 12px', borderRadius: '10px', background: 'var(--dsw-bg-elevated, #1f2937)', color: '#fff', fontSize: '12.5px' } },
         ce('span', undefined, cur.text), ...(acts ?? []).map((a, i) => ce('button', { key: String(i), type: 'button', onClick: a.onClick, style: { background: 'transparent', border: 'none', color: '#93c5fd', cursor: 'pointer' } }, a.label)), ce('button', { type: 'button', 'aria-label': 'Close', onClick: () => clearCabinetToast(cur.seq), style: { background: 'transparent', border: 'none', color: '#9ca3af', cursor: 'pointer' } }, '×'))
     }
-    return native && list.length === 1 ? renderItem(list[0]!) : ce('div', { 'data-testid': 'dsha-toast-stack', style: native ? undefined : { position: 'fixed', bottom: '18px', right: '18px', zIndex: 9999 } }, ...list.map(renderItem))
+    // BUG-403: native <Toast> portals all instances to top:40px;left:50%, so render only head sequentially in native mode.
+    if (native) return renderItem(list[0]!)
+    return list.length === 1 ? renderItem(list[0]!) : ce('div', { 'data-testid': 'dsha-toast-stack', style: { position: 'fixed', bottom: '18px', right: '18px', zIndex: 9999 } }, ...list.map(renderItem))
   }
   ctx.effect(() => { const d = slots.inject('shell.overlay', () => slots.register({ name: 'shell.overlay', id: 'dsh-smart-assistant.toast' }, CabinetToastOverlay as never)); return () => { clearCabinetToast(); if (typeof d === 'function') (d as () => void)() } }, 'cabinet-client: toast overlay')
 }

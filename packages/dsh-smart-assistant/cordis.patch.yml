@@ -26,9 +26,9 @@
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: cabinet-general
-        name: 综合协调档
+        name: 综合协调档 · General
         order: 1
-        description: 综合统筹与日程协调档：支持文件脑、原生定时日程、受控会话检索与按声明单跳请托。
+        description: 综合统筹与日程协调档：支持文件脑、原生定时日程、受控会话检索与按声明单跳请托。 General coordination tier with file brain, schedules, and single-hop delegation.
         plugins:
           - id: persona
             name: '@deepseek-ai/dsh-persona'
@@ -130,9 +130,9 @@
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: cabinet-external
-        name: 情报外联档
+        name: 情报外联档 · Research
         order: 2
-        description: 外部调研与公网情报档：物理禁 Shell 与跨会话检索，纯同步读围栏隔离机密目录与凭据。
+        description: 外部调研与公网情报档：物理禁 Shell 与跨会话检索，纯同步读围栏隔离机密目录与凭据。 External web research tier without shell or confidential folder access.
         plugins:
           - id: persona
             name: '@deepseek-ai/dsh-persona'
@@ -224,9 +224,9 @@
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: cabinet-sealed
-        name: 内密核算档
+        name: 内密核算档 · Sealed
         order: 3
-        description: 内密经营与财务核算档：物理断外网且默认无通用 Shell，仅访问授权目录与本地确定性核算工具。
+        description: 内密经营与财务核算档：物理断外网且默认无通用 Shell，仅访问授权目录与本地确定性核算工具。 Offline confidential tier with deterministic local calculator and authorized folders only.
         plugins:
           - id: persona
             name: '@deepseek-ai/dsh-persona'

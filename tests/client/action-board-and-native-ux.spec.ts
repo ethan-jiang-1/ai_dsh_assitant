@@ -21,12 +21,13 @@ import { matterView, safeOpenSession } from '../../packages/dsh-smart-assistant/
 import { bindClientRequire, provideOptionalService } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
 import { createCabinetAskToolView, createMatterTurnTail, createOpenMatterToolView } from '../../packages/dsh-smart-assistant/src/client/matter-cards'
 import { CABINET_MEMORY_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
-import { createReaderTabBody, openDeliverableInReader } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
+import { createReaderTabBody, createReaderTabTitle, openDeliverableInReader } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
+import { buildReaderViewProps } from '../../packages/dsh-smart-assistant/src/client/home/reader-model'
 import { SourceLinkedReader } from '../../packages/dsh-smart-assistant/src/client/home/source-linked-reader'
 import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/chrome/i18n'
 import { createRoutinesPanel, CABINET_ROUTINES_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/routines-panel'
 import { createProgressView } from '../../packages/dsh-smart-assistant/src/client/session-views'
-import { createHeaderUtility, createHeroSeatChip, createMatterHeaderBack } from '../../packages/dsh-smart-assistant/src/client/sidebar-slots'
+import { createHeaderUtility, createHeroSeatChip, createMatterHeaderBack, tierLabel } from '../../packages/dsh-smart-assistant/src/client/sidebar-slots'
 import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -1242,5 +1243,126 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     expect(mDone.el.textContent).toContain('✓ 已回流')
     expect(mDone.el.textContent).toContain('毛利率 34.2% 已核对。')
     mDone.unmount()
+  })
+
+  it('BUG-402/403/404/405/406/407/408: fixes search clear stretch, sequential native Toasts, unclipped header actions, responsive hero, macOS clearance, English i18n, and scoped seat dir picker', async () => {
+    let cleanCss: (() => void) | undefined
+    installThemeVars({ effect: fn => { cleanCss = fn(); return cleanCss } })
+    try {
+      const styleText = Array.from(document.querySelectorAll('style')).map(s => s.textContent ?? '').join('\n')
+      // BUG-402: search box scopes flex:1 away from clear button
+      expect(styleText).toContain('.dsha-search-box>:not(button)')
+      expect(styleText).not.toContain('.dsha-search-box>*')
+      // BUG-404: titleCluster does NOT clip headerActions with overflow:hidden
+      const tcBlock = /\[class\*="titleCluster"\]:has\(\.dsha-matter-back\)\s*\{([^}]*)\}/u.exec(styleText)?.[1] ?? ''
+      expect(tcBlock).not.toContain('overflow:hidden')
+      // BUG-405: responsive auto-fit grid on hero cards
+      expect(styleText).toContain('repeat(auto-fit,minmax(min(176px,100%),1fr))')
+      // BUG-406: darwin top clearance on page head and legacy body
+      expect(styleText).toContain('[data-platform="darwin"] .dsha-page-head')
+      expect(styleText).toContain('[data-platform="darwin"] .dsha-cab-body')
+      expect(styleText).toContain('--dsh-frame-top-clearance')
+    } finally {
+      cleanCss?.()
+    }
+
+    // BUG-403: concurrent native Toasts render strictly 1 portal at a time and advance via onDone
+    let nativeDoneCallbacks: Array<() => void> = []
+    bindClientRequire(spec => {
+      if (spec === 'react') return React
+      if (spec === '@deepseek-ai/dsh-client-ui-primitives') {
+        return {
+          Toast: (props: { readonly text: string; readonly onDone?: () => void }) => {
+            if (props.onDone) nativeDoneCallbacks.push(props.onDone)
+            return React.createElement('div', { 'data-testid': 'native-toast-portal' }, props.text)
+          },
+        }
+      }
+      return {}
+    })
+    resetPrimitivesCache()
+    clearCabinetToast()
+    let nToast!: ReturnType<typeof mount>
+    registerToastOverlay({
+      root: {}, effect: fn => fn(),
+      slots: { inject: (_n, f) => f(), register: (_d, c) => { nToast = mount(React.createElement(c as () => React.ReactElement)); return () => {} } },
+    })
+    await act(async () => {
+      showCabinetToast('Saved change A', { tone: 'success', actions: [{ label: 'Undo', onClick: () => {} }] })
+      showCabinetToast('Second validation warning', { tone: 'warning' })
+    })
+    expect(nToast.el.querySelectorAll('[data-testid="native-toast-portal"]')).toHaveLength(1)
+    expect(nToast.el.textContent).toContain('Saved change A')
+    await act(async () => { nativeDoneCallbacks.shift()?.() })
+    expect(nToast.el.querySelectorAll('[data-testid="native-toast-portal"]')).toHaveLength(1)
+    expect(nToast.el.textContent).toContain('Second validation warning')
+    nToast.unmount()
+    clearCabinetToast()
+
+    // BUG-407: English locale removes Chinese kickers, internal slugs, host Chinese headers, and syncs tab title
+    const unbindEn = bindLocaleSource({ register: () => () => {}, getSnapshot: () => ({ active: 'en-US' }) })
+    try {
+      expect(tierLabel('cabinet-general', 'en')).toBe('General Coordination')
+      expect(tierLabel('cabinet-external', 'en')).toBe('External Intel')
+      expect(tierLabel('cabinet-sealed', 'en')).toBe('Sealed Accounting')
+
+      const enStore = new CabinetClientStore(async () => Response.json(makeStatePayload()))
+      await enStore.refresh()
+      const Hero = createHeroSeatChip({ root: {}, effect: fn => fn() }, enStore) as React.FC<Record<string, unknown>>
+      const mh = mount(React.createElement(Hero, { sessionId: 'sess-chief' }))
+      expect(mh.el.querySelector('[data-testid="dsha-hero-starters-row"]')?.textContent).toContain('Deep think')
+      expect(mh.el.querySelector('[data-testid="dsha-hero-starters-row"]')?.textContent).toContain('Multi-matter')
+      expect(mh.el.querySelector('[data-testid="dsha-hero-starters-row"]')?.textContent).not.toMatch(/[\u4e00-\u9fff]/u)
+      mh.unmount()
+
+      const TitleComp = createReaderTabTitle()
+      const mt = mount(React.createElement('span', undefined, React.createElement(TitleComp as React.FC<Record<string, unknown>>, {
+        useTabInfo: () => ({ sidebar: { expanded: true, fullscreen: false }, panel: { id: 'p1' }, tab: { id: 't1', kind: 'cabinetReader', contentId: 'dsh-page://cabinetReader', visible: true, navigation: { revision: 1 }, actions: { close: () => {} } } }),
+      })))
+      expect(mt.el.textContent).toBe('Source Reader')
+      mt.unmount()
+
+      const rv = buildReaderViewProps({
+        target: { dir: 'deliverables/q3', title: 'Q3' },
+        verificationHeader: '2/2 算术核验通过',
+        verificationTrust: 'host-recomputed',
+        scriptLines: [], sourceLines: [],
+      }, { onSelectFact: () => {} })
+      expect(rv.verificationHeader).toBe('2/2 arithmetic checks passed')
+
+      // BUG-407 + BUG-408: CabinetPanel English tier options + inline seat-dir browser without clobbering deskInput
+      bindClientRequire(spec => (spec === 'react' ? React : {}))
+      resetPrimitivesCache()
+      const cabCtx: ClientContext = {
+        root: {}, effect: fn => fn(),
+        layout: { panelInfo: { getSnapshot: () => ({ activePanelId: CABINET_PANEL_ID }), subscribe: () => () => {} }, selectPanel: () => {} },
+        uiWorkspace: {
+          openSession: () => {},
+          listDirectory: async (path) => ({
+            path: path || '/workspace',
+            entries: [{ name: 'finance-docs', path: '/workspace/finance-docs' }],
+          }),
+        },
+      }
+      const Panel = createCabinetPanel(cabCtx, enStore)
+      const mp = mount(React.createElement(Panel))
+      await act(async () => { (mp.el.querySelector('[data-testid="dsha-seat-add"]') as HTMLButtonElement).click(); await Promise.resolve() })
+      expect(mp.el.textContent).not.toContain('cabinet-general')
+      expect(mp.el.textContent).toContain('General Coordination')
+      const deskAdv = mp.el.querySelector('[data-testid="dsha-desk-advanced"]') as HTMLDetailsElement
+      expect(deskAdv.open).toBe(false)
+      await act(async () => { (mp.el.querySelector('[data-testid="dsha-seat-dir-pick"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+      expect(mp.el.querySelector('[data-testid="dsha-seat-dir-browser"]')).not.toBeNull()
+      expect(mp.el.querySelector('[data-testid="dsha-dir-browser"]')).toBeNull()
+      expect(deskAdv.open).toBe(false)
+      const pickChild = Array.from(mp.el.querySelectorAll('[data-testid="dsha-seat-dir-browser"] button')).find(b => b.textContent === 'finance-docs') as HTMLButtonElement
+      await act(async () => { pickChild.click(); await Promise.resolve() })
+      expect((mp.el.querySelector('[data-testid="dsha-desk-input"]') as HTMLInputElement).value).toBe('/tmp/desk')
+      const dirInput = mp.el.querySelector('input[placeholder="/path/to/folder"]') as HTMLInputElement
+      expect(dirInput.value).toBe('/workspace/finance-docs')
+      mp.unmount()
+    } finally {
+      unbindEn()
+    }
   })
 })

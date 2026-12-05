@@ -11,8 +11,9 @@ import { NButton, NStateDot } from './chrome/primitives'
 import { createElement as ce, reactSurface } from './chrome/runtime'
 
 const TIER_ZH: Readonly<Record<string, string>> = { 'cabinet-general': '综合协调档', 'cabinet-external': '情报外联档', 'cabinet-sealed': '内密核算档' }
-export const tierLabel = (preset: string, lang: 'zh' | 'en'): string => lang === 'zh' ? (TIER_ZH[preset] ?? preset) : preset
-export const clearanceLabel = (c: string, lang: 'zh' | 'en'): string => lang === 'zh' ? (c === 'confidential' ? '机密级' : c === 'internal' ? '内部级' : c) : c
+const TIER_EN: Readonly<Record<string, string>> = { 'cabinet-general': 'General Coordination', 'cabinet-external': 'External Intel', 'cabinet-sealed': 'Sealed Accounting' }
+export const tierLabel = (preset: string, lang: 'zh' | 'en'): string => lang === 'zh' ? (TIER_ZH[preset] ?? preset) : (TIER_EN[preset] ?? preset)
+export const clearanceLabel = (c: string, lang: 'zh' | 'en'): string => lang === 'zh' ? (c === 'confidential' ? '机密级' : c === 'internal' ? '内部级' : c) : (c === 'confidential' ? 'Confidential' : c === 'internal' ? 'Internal' : c)
 export const seatBadge = (badge: string | undefined, fallback: string): string => Array.from(badge || Array.from(fallback).slice(0, 1).join('')).slice(0, 2).join('')
 
 export function createSeatLeading(store: CabinetClientStore): (props: { readonly sessionId: string }) => ReturnType<typeof ce> | null {
@@ -89,31 +90,31 @@ export function createRotateMenuItem(store: CabinetClientStore, openSession: (si
   }
 }
 
-type StarterTuple = readonly [kicker: string, zhTitle: string, enTitle: string, zhDetail: string, enDetail: string, zhPrompt: string, enPrompt: string, autoSend?: boolean, deep?: boolean]
+type StarterTuple = readonly [zhKicker: string, enKicker: string, zhTitle: string, enTitle: string, zhDetail: string, enDetail: string, zhPrompt: string, enPrompt: string, autoSend?: boolean, deep?: boolean]
 const HERO_STARTERS: readonly StarterTuple[] = [
-  ['深度思考', '深想拆解难题', 'Deep analysis', '切换高思考深度，先拆核心矛盾', 'Switch to Deep mode & structure trade-offs', '帮我深度拆解一下：', 'Please deeply analyze: ', false, true],
-  ['多事分办', '同时交办多件事', 'Delegate multiple matters', '一次交代多件无关事项，自动分窗并行推进', 'Hand off unrelated matters into isolated threads', '帮我同时推进这几件事，按独立事项分别建窗并派对应幕僚处理：\n1. ', 'Please open separate isolated Matter threads for these tasks:\n1. ', false, false],
-  ['定时与例行', '常规流程与定时', 'Routines & schedules', '查看或一键试跑晨报、周复盘与收件箱例行', 'List or run standing routines & schedules', '/routine', '/routine', true, false],
+  ['深度思考', 'Deep think', '深想拆解难题', 'Deep analysis', '切换高思考深度，先拆核心矛盾', 'Switch to Deep mode & structure trade-offs', '帮我深度拆解一下：', 'Please deeply analyze: ', false, true],
+  ['多事分办', 'Multi-matter', '同时交办多件事', 'Delegate multiple matters', '一次交代多件无关事项，自动分窗并行推进', 'Hand off unrelated matters into isolated threads', '帮我同时推进这几件事，按独立事项分别建窗并派对应幕僚处理：\n1. ', 'Please open separate isolated Matter threads for these tasks:\n1. ', false, false],
+  ['定时与例行', 'Schedules', '常规流程与定时', 'Routines & schedules', '查看或一键试跑晨报、周复盘与收件箱例行', 'List or run standing routines & schedules', '/routine', '/routine', true, false],
 ]
 /** BUG-113: preset-shaped first tasks for a blank specialist session so the first click teaches what this seat is for. */
 const SPECIALIST_STARTERS: Readonly<Record<string, readonly StarterTuple[]>> = {
   'cabinet-external': [
-    ['公开调研', '帮我查清一个外部问题', 'Research an outside question', '公开信息检索 + 来源标注 + 结论摘要', 'Public sources, citations, and a conclusion', '请帮我调研这个问题的公开资料，给出带来源链接的结论摘要：', 'Research this question from public sources and give me a cited summary: '],
-    ['方案对比', '对比两三个可选方案', 'Compare shortlisted options', '列出维度、优劣势与推荐项', 'Criteria, trade-offs, and a recommendation', '请对比这几个可选方案，按维度列出优劣势并给出推荐：', 'Compare these options by criteria and recommend one: '],
-    ['事实核对', '核对我手头这些说法', 'Fact-check claims I have', '逐条标注可信 / 存疑 / 无法证实', 'Mark each claim verified, doubtful, or unverifiable', '请核对我下面这些说法，逐条标注可信度与来源：', 'Verify these claims and mark each with a confidence and source: '],
+    ['公开调研', 'Web research', '帮我查清一个外部问题', 'Research an outside question', '公开信息检索 + 来源标注 + 结论摘要', 'Public sources, citations, and a conclusion', '请帮我调研这个问题的公开资料，给出带来源链接的结论摘要：', 'Research this question from public sources and give me a cited summary: '],
+    ['方案对比', 'Comparison', '对比两三个可选方案', 'Compare shortlisted options', '列出维度、优劣势与推荐项', 'Criteria, trade-offs, and a recommendation', '请对比这几个可选方案，按维度列出优劣势并给出推荐：', 'Compare these options by criteria and recommend one: '],
+    ['事实核对', 'Fact-check', '核对我手头这些说法', 'Fact-check claims I have', '逐条标注可信 / 存疑 / 无法证实', 'Mark each claim verified, doubtful, or unverifiable', '请核对我下面这些说法，逐条标注可信度与来源：', 'Verify these claims and mark each with a confidence and source: '],
   ],
   'cabinet-sealed': [
-    ['数字复算', '帮我复算一组数字', 'Recompute a set of numbers', '离线确定性测算，不联网', 'Deterministic offline arithmetic', '请用离线测算复算这组数字，并指出与我的口径是否一致：', 'Recompute these numbers offline and tell me whether they match my figures: '],
-    ['口径核验', '核验一份表格或方案', 'Verify a sheet or plan', '金额一致性、引用、结构与口径', 'Totals, citations, structure, and definitions', '请核验工作台里这份交付文档的口径一致性：', 'Verify the internal consistency of this deliverable: '],
-    ['预算测算', '做一版预算敏感性测算', 'Model budget sensitivity', '按三档假设给出结果区间', 'Range under three assumption tiers', '请基于这几项假设做一版预算敏感性测算，给出三档结果：', 'Model budget sensitivity under three assumption tiers: '],
+    ['数字复算', 'Arithmetic', '帮我复算一组数字', 'Recompute a set of numbers', '离线确定性测算，不联网', 'Deterministic offline arithmetic', '请用离线测算复算这组数字，并指出与我的口径是否一致：', 'Recompute these numbers offline and tell me whether they match my figures: '],
+    ['口径核验', 'Verification', '核验一份表格或方案', 'Verify a sheet or plan', '金额一致性、引用、结构与口径', 'Totals, citations, structure, and definitions', '请核验工作台里这份交付文档的口径一致性：', 'Verify the internal consistency of this deliverable: '],
+    ['预算测算', 'Sensitivity', '做一版预算敏感性测算', 'Model budget sensitivity', '按三档假设给出结果区间', 'Range under three assumption tiers', '请基于这几项假设做一版预算敏感性测算，给出三档结果：', 'Model budget sensitivity under three assumption tiers: '],
   ],
   'cabinet-general': [
-    ['决策备忘', '立一份决策备忘', 'Draft a decision memo', '结论、依据、代价、下一步', 'Conclusion, evidence, cost, next step', '请就这件事写一份决策备忘，包含结论、依据、代价与下一步：', 'Draft a decision memo for this: conclusion, evidence, cost, next step: '],
-    ['步骤拆解', '把一件事拆成可执行步骤', 'Break one job into steps', '排序、负责人、时间点与验收', 'Ordering, owner, timing, acceptance', '请把这件事拆成可执行步骤，标明顺序、负责人与验收标准：', 'Break this into executable steps with ordering, owners, and acceptance: '],
-    ['风险排查', '挑出方案里的风险', 'Surface the risks', '最坏情况、触发条件与兜底', 'Worst case, triggers, and fallbacks', '请挑出这个方案的主要风险，说明触发条件与兜底动作：', 'Surface the main risks with triggers and fallbacks: '],
+    ['决策备忘', 'Decision memo', '立一份决策备忘', 'Draft a decision memo', '结论、依据、代价、下一步', 'Conclusion, evidence, cost, next step', '请就这件事写一份决策备忘，包含结论、依据、代价与下一步：', 'Draft a decision memo for this: conclusion, evidence, cost, next step: '],
+    ['步骤拆解', 'Step breakdown', '把一件事拆成可执行步骤', 'Break one job into steps', '排序、负责人、时间点与验收', 'Ordering, owner, timing, acceptance', '请把这件事拆成可执行步骤，标明顺序、负责人与验收标准：', 'Break this into executable steps with ordering, owners, and acceptance: '],
+    ['风险排查', 'Risk review', '挑出方案里的风险', 'Surface the risks', '最坏情况、触发条件与兜底', 'Worst case, triggers, and fallbacks', '请挑出这个方案的主要风险，说明触发条件与兜底动作：', 'Surface the main risks with triggers and fallbacks: '],
   ],
 }
-const PRESET_PROMPTS = new Set([...HERO_STARTERS, ...Object.values(SPECIALIST_STARTERS).flat()].flatMap(([, , , , , z, e]) => [z.trim(), e.trim()]))
+const PRESET_PROMPTS = new Set([...HERO_STARTERS, ...Object.values(SPECIALIST_STARTERS).flat()].flatMap(([, , , , , , z, e]) => [z.trim(), e.trim()]))
 const hasCabAlert = (s: ReturnType<CabinetClientStore['getSnapshot']>): boolean => s.conflicts.some(c => c.status === 'pending') || (s.activeDispatches ?? []).some(isDispatchAlert)
 const heroCard = (key: string, testId: string, pri: boolean, title: string, kicker: string, heading: string, detail: string, onClick: () => void) =>
   ce('button', { key, type: 'button', className: `dsha-hero-card dsha-hero-starter${pri ? ' pri' : ''}`, 'data-testid': testId, title, onClick },
@@ -182,15 +183,15 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
           ce('div', { className: 'dsha-seal-banner dsha-specialist-intro', 'data-testid': 'dsha-specialist-intro' },
             ce('strong', undefined, tr(`${seat.displayName} 还没接到过任务`, `${seat.displayName} has no work yet`, lang)),
             ce('div', undefined, tr(`这里是 ${seat.displayName} 的 1 对 1 专属对话：${withoutTrailingStop(seat.roleSummary ?? tr('专职处理分配到的活', 'Handles assigned work', lang))}。现在空白，是因为还没有人交办；你在这里说的话只有它读得到，${primary?.displayName ?? ''} 在主理人对话里也能把活派过来。`, `This is ${seat.displayName}'s dedicated 1-on-1 chat: ${withoutTrailingStop(seat.roleSummary ?? 'handles assigned work')}. It is empty because nothing has been assigned yet — anything you say here stays in this thread, and ${primary?.displayName ?? 'the assistant'} can also assign work from the home chat.`, lang))),
-          ...((SPECIALIST_STARTERS[seat.preset] ?? SPECIALIST_STARTERS['cabinet-general'])!).map(([k, zT, eT, zD, eD, zP, eP], index) =>
-            heroCard(String(index), `dsha-specialist-starter-${String(index)}`, false, tr('点击填入并聚焦输入框', 'Click to prefill and focus', lang), k, tr(zT, eT, lang), tr(zD, eD, lang), () => trigger(tr(zP, eP, lang), false)))) : null)
+          ...((SPECIALIST_STARTERS[seat.preset] ?? SPECIALIST_STARTERS['cabinet-general'])!).map(([zk, ek, zT, eT, zD, eD, zP, eP], index) =>
+            heroCard(String(index), `dsha-specialist-starter-${String(index)}`, false, tr('点击填入并聚焦输入框', 'Click to prefill and focus', lang), tr(zk, ek, lang), tr(zT, eT, lang), tr(zD, eD, lang), () => trigger(tr(zP, eP, lang), false)))) : null)
     }
     const starters = arr !== undefined ? HERO_STARTERS.slice(0, 2) : HERO_STARTERS
     return ce('div', { className: 'dsha-hero-wrap', 'data-testid': 'dsha-hero-wrap' },
       ce('div', { className: 'dsha-hero-row' }, chip, cabBtn),
       ce('div', { className: 'dsha-hero-cards', 'data-testid': 'dsha-hero-starters-row' },
-        ...starters.map(([k, zL, eL, zD, eD, zP, eP, send = false, deep = false], i) =>
-          heroCard(String(i), `dsha-hero-starter-${String(i)}`, send, send ? tr('点击立即发送开场白', 'Click to send immediately', lang) : tr('点击填入并聚焦输入框', 'Click to prefill and focus', lang), k, tr(zL, eL, lang), tr(zD, eD, lang), () => trigger(tr(zP, eP, lang), send, deep))),
+        ...starters.map(([zk, ek, zL, eL, zD, eD, zP, eP, send = false, deep = false], i) =>
+          heroCard(String(i), `dsha-hero-starter-${String(i)}`, send, send ? tr('点击立即发送开场白', 'Click to send immediately', lang) : tr('点击填入并聚焦输入框', 'Click to prefill and focus', lang), tr(zk, ek, lang), tr(zL, eL, lang), tr(zD, eD, lang), () => trigger(tr(zP, eP, lang), send, deep))),
         arr === undefined ? null : heroCard('inb', 'dsha-hero-inbox', true, arr.fileName, tr('桌面收件箱', 'Inbox file', lang), `📥 ${arr.fileName}`, tr('交给幕僚团并行拆解', 'Analyze with team', lang), () => trigger(tr(`帮我拆解桌台 inbox 新文件：${arr.relativePath}`, `Analyze new desk inbox file: ${arr.relativePath}`, lang), true))))
   }
 }

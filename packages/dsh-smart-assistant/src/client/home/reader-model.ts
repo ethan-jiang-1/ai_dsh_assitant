@@ -105,6 +105,18 @@ export function parseCsvDraftTable(content: string): { readonly headers: readonl
   return headers.length === 0 ? undefined : { headers, rows: lines.slice(1, 9).map(l => ({ cells: split(l) })) }
 }
 
+function fmtVerifyMeta(raw: string | undefined, lang: 'zh' | 'en'): string | undefined {
+  if (raw === undefined || lang === 'zh') return raw
+  const passed = /^(\d+)\/(\d+)\s*算术核验通过$/u.exec(raw.trim())
+  if (passed !== null) return `${passed[1]}/${passed[2]} arithmetic checks passed`
+  if (raw.includes('没有声明任何可复算')) return 'Verification record declared no recomputable numbers'
+  if (raw.includes('外包脚本')) return 'External verification script was not re-run by the host (seat-declared)'
+  if (raw.includes('JSON 损坏') || raw.includes('结构非法')) return 'Verification JSON is corrupt or invalid (seat-declared)'
+  if (raw.includes('checks 包含未通过')) return 'Verification checks include failed entries (seat-declared)'
+  if (raw.includes('在交付正文里找不到')) return 'Declared number missing from deliverable body; host could not recompute'
+  return raw
+}
+
 export function buildReaderViewProps(
   session: LiveReaderSession,
   callbacks: { readonly onSelectFact: (factId: string, citation: string | undefined) => void; readonly onOpenCitation?: ((citation: string) => void) | undefined; readonly onSelectFile?: ((file: string) => void) | undefined; readonly onClose?: (() => void) | undefined },
@@ -120,14 +132,15 @@ export function buildReaderViewProps(
   const hasExtracted = facts.length > 0 || parsed.assumptions.length > 0 || parsed.recommendations.length > 0
   const fallbackMarkdown = !hasExtracted ? (session.bundle?.primaryContent ?? session.error ?? tr('正在读取交付内容…', 'Loading deliverable content…', lang)) : parsed.extraMarkdown
   const bundleFiles = session.bundle?.files.filter(f => /\.(?:md|markdown|txt|csv|py|js|ts|mjs|sh|json)$/iu.test(f) && !/^verif(?:y|ication)\.json$/iu.test(f))
+  const vHead = fmtVerifyMeta(session.verificationHeader, lang), vReason = fmtVerifyMeta(session.verificationTrustReason, lang)
   return {
     ...(session.target.dir !== '' ? { dir: session.target.dir } : {}), title: session.target.title, ...(badge === undefined ? {} : { attributionBadge: badge }),
     ...(bundleFiles !== undefined && bundleFiles.length > 1 ? { bundleFiles, activeFile: session.bundle?.primaryFile, ...(callbacks.onSelectFile ? { onSelectFile: callbacks.onSelectFile } : {}) } : {}),
     facts, assumptions: parsed.assumptions, recommendations: parsed.recommendations,
     ...(fallbackMarkdown === undefined ? {} : { fallbackMarkdown }),
-    ...(session.verificationHeader === undefined ? {} : { verificationHeader: session.verificationHeader }), verificationRows: verifyRows,
+    ...(vHead === undefined ? {} : { verificationHeader: vHead }), verificationRows: verifyRows,
     ...(session.verificationTrust === undefined ? {} : { verificationTrust: session.verificationTrust }),
-    ...(session.verificationTrustReason === undefined ? {} : { verificationTrustReason: session.verificationTrustReason }),
+    ...(vReason === undefined ? {} : { verificationTrustReason: vReason }),
     ...(session.scriptTitle === undefined ? {} : { scriptTitle: session.scriptTitle }), scriptLines: session.scriptLines,
     ...(session.sourceTitle === undefined ? {} : { sourceTitle: session.sourceTitle }), sourceLines: session.sourceLines,
     onSelectFact: factId => callbacks.onSelectFact(factId, facts.find(f => f.id === factId)?.citation),

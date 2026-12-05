@@ -100,6 +100,13 @@ export function createReaderTabBody(store: CabinetClientStore, openCabinet?: () 
   }
 }
 
+export function createReaderTabTitle(): (props: { readonly useTabInfo: () => SidebarRightTabInfo }) => unknown {
+  return function CabinetReaderTitle({ useTabInfo }) {
+    const lang = useProductLang(), { tab } = useTabInfo(), decoded = tab.contentId ? decodeReaderResource(tab.contentId) : undefined
+    return decoded?.title ?? tr('溯源阅读', 'Source Reader', lang)
+  }
+}
+
 export function registerRightSidebarReader(ctx: ClientContext, store: CabinetClientStore): void {
   if (ctx.sidebarRightTabs !== undefined) {
     ctx.effect(() => ctx.sidebarRightTabs!.register({
@@ -112,8 +119,9 @@ export function registerRightSidebarReader(ctx: ClientContext, store: CabinetCli
   if (ctx.slots !== undefined) {
     const openCabinet = ctx.layout === undefined ? undefined : (): void => { try { ctx.layout!.selectPanel('cabinet') } catch (e) { store.setError(e instanceof Error ? e.message : String(e)) } }
     ctx.effect(() => {
-      const dispose = ctx.slots!.inject('sidebar.right.pane.tab', () => ctx.slots!.register({ name: 'sidebar.right.pane.tab', key: CABINET_READER_ID }, createReaderTabBody(store, openCabinet) as never))
-      return () => { if (typeof dispose === 'function') (dispose as () => void)() }
+      const d1 = ctx.slots!.inject('sidebar.right.pane.tab', () => ctx.slots!.register({ name: 'sidebar.right.pane.tab', key: CABINET_READER_ID }, createReaderTabBody(store, openCabinet) as never))
+      const d2 = ctx.slots!.inject('sidebar.right.pane.tab.title', () => ctx.slots!.register({ name: 'sidebar.right.pane.tab.title', key: CABINET_READER_ID }, createReaderTabTitle() as never))
+      return () => { if (typeof d1 === 'function') (d1 as () => void)(); if (typeof d2 === 'function') (d2 as () => void)() }
     }, 'cabinet-client: right-sidebar tab body')
   }
 }
