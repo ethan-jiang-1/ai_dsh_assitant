@@ -17,6 +17,7 @@
  */
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
 import {
   buildDiagnosisReport,
   DiagnosisInputError,
@@ -32,53 +33,38 @@ const defaultDevHome = join(repoRoot, 'runtime', 'harness-home')
 
 const USAGE = [
   'Usage:',
-  '  pnpm diagnose [--cabinet] [--session <id>] [--home <dir>] [--json]',
+  '  pnpm diagnose [--cabinet|--tree] [--session <id>] [--home <dir>] [--json]',
   '  pnpm diagnose --live [--home <dir>] [--profile <name>] [--json] [--no-fetch]',
 ].join('\n')
 
 function parseCliArgs(argv) {
-  /** @type {{ cabinet: boolean, live: boolean, fetchLive: boolean, json: boolean, help: boolean, home: string, profile: string, session: string | undefined }} */
-  const opts = {
-    cabinet: false,
-    live: false,
-    fetchLive: true,
-    json: false,
-    help: false,
-    home: process.env.ASSISTANT_DSH_HOME ? resolve(process.env.ASSISTANT_DSH_HOME) : defaultDevHome,
-    profile: process.env.ASSISTANT_DEV_PROFILE || 'dev',
-    session: undefined,
+  const cleaned = argv.filter(arg => arg !== '--')
+  const { values } = parseArgs({
+    args: cleaned,
+    allowPositionals: false,
+    strict: true,
+    options: {
+      help: { type: 'boolean', short: 'h', default: false },
+      cabinet: { type: 'boolean', default: false },
+      tree: { type: 'boolean', default: false },
+      live: { type: 'boolean', default: false },
+      'no-fetch': { type: 'boolean', default: false },
+      json: { type: 'boolean', default: false },
+      home: { type: 'string' },
+      profile: { type: 'string' },
+      session: { type: 'string' },
+    },
+  })
+  return {
+    cabinet: Boolean(values.cabinet || values.tree),
+    live: Boolean(values.live),
+    fetchLive: !values['no-fetch'],
+    json: Boolean(values.json),
+    help: Boolean(values.help),
+    home: values.home ? resolve(values.home) : (process.env.ASSISTANT_DSH_HOME ? resolve(process.env.ASSISTANT_DSH_HOME) : defaultDevHome),
+    profile: values.profile ?? (process.env.ASSISTANT_DEV_PROFILE || 'dev'),
+    session: values.session,
   }
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i]
-    if (arg === '--help' || arg === '-h') {
-      opts.help = true
-    } else if (arg === '--cabinet' || arg === '--tree') {
-      opts.cabinet = true
-    } else if (arg === '--live') {
-      opts.live = true
-    } else if (arg === '--no-fetch') {
-      opts.fetchLive = false
-    } else if (arg === '--json') {
-      opts.json = true
-    } else if (arg === '--home') {
-      const next = argv[++i]
-      if (!next || next.startsWith('-')) throw new Error('--home requires a directory')
-      opts.home = resolve(next)
-    } else if (arg === '--profile') {
-      const next = argv[++i]
-      if (!next || next.startsWith('-')) throw new Error('--profile requires a name')
-      opts.profile = next
-    } else if (arg === '--session') {
-      const next = argv[++i]
-      if (!next || next.startsWith('-')) throw new Error('--session requires an ID')
-      opts.session = next
-    } else if (arg === '--') {
-      continue
-    } else {
-      throw new Error(`unknown argument: ${arg}`)
-    }
-  }
-  return opts
 }
 
 let opts

@@ -11,7 +11,6 @@ import { ok, openStream, RemoteMock } from '@deepseek-ai/dsh-remote-mock'
 import { CABINET_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
 import { CABINET_READER_ID } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
 import { CABINET_ROUTINES_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/routines-panel'
-import { provideOptionalService, readOptionalService } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
 import { createDshClientContractKit } from './helpers/dsh-client-contract-harness'
 
 const CLIENT_BUNDLE_PATH = join(process.cwd(), 'packages', 'dsh-smart-assistant', 'lib', 'client', 'index.js')
@@ -383,11 +382,12 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       const builtPlugin = loadBuiltClientPlugin()
       const handle = await runtime.mount({ inject: [...builtPlugin.inject], apply: builtPlugin.apply } as Plugin)
 
-      // Mount MatterTurnTail against REAL SlotTestRuntime `sessions` & `remote` (no hand-built ClientContext!)
+      // Mount MatterTurnTail against REAL SlotTestRuntime `sessions` & Cordis `remote.userQuestions` provider
       await runtime.sessions.add({ id: 'sess-matter-01' })
       const kit = createDshClientContractKit()
-      ;(runtime.remote as unknown as { userQuestions: typeof kit.remote.userQuestions }).userQuestions = {
+      const makeUqFace = (calls?: string[]): { answer: typeof kit.remote.userQuestions.answer } => ({
         answer: async (sid, callId, answer) => {
+          calls?.push(callId)
           const res = await kit.remote.userQuestions.answer(sid, callId, answer)
           if (res.ok) {
             const inboxSnap = { 'next-step': [], 'next-turn': [{ source: { kind: 'user-question-reply', callId } }] }
@@ -405,7 +405,9 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
           }
           return res
         },
-      }
+      })
+      const uqFiber1 = runtime.ctx.plugin({ apply(c) { c.provide('remote.userQuestions' as never, makeUqFace() as never) } })
+      await uqFiber1.await()
 
       const turnTail = runtime.renderSlot('conversation.chat.turnTail' as never, {
         turn: 1,
@@ -468,14 +470,54 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       expect(kit.answerCalls).toHaveLength(1)
 
       await handle.dispose()
+      await uqFiber1.dispose()
       await runtime.flush()
-      // Optional services provided via scope.effect must be cleaned up on dispose (HMR safety).
-      const rootCtx = { root: runtime.ctx.root }
-      const fakeSvc = { tag: 'ephemeral' }
-      const undoOpt = provideOptionalService(rootCtx, 'sessions', fakeSvc)
-      expect(readOptionalService(rootCtx, 'sessions')).toBe(fakeSvc)
-      undoOpt()
-      expect(readOptionalService(rootCtx, 'sessions')).toBeUndefined()
+
+      // Remount the REAL built bundle on the same ctx.root WITHOUT `remote.userQuestions`:
+      // `handle.dispose()` must have cleared the previous `scope.effect` registration so stale
+      // `uqFiber1` cannot fire, and late-binding a fresh provider routes to the new one.
+      const handle2 = await runtime.mount({ inject: [...builtPlugin.inject], apply: builtPlugin.apply } as Plugin)
+      const timedPayload2 = {
+        active: [{
+          callId: 'uq-late-2',
+          state: 'continued',
+          questions: [{
+            id: 'q2',
+            question: '请确认第二轮窗口？',
+            options: [{ label: '周六上午 (推荐)', description: '空闲窗口' }],
+          }],
+        }],
+      }
+      await runtime.sessions.setProjection('sess-matter-01', 'userQuestions', timedPayload2)
+      await runtime.sessions.setProjection('sess-matter-01', 'inbox', { 'next-step': [], 'next-turn': [] })
+      runtime.sessions.list.update((draft) => {
+        ;(draft as unknown as { projectionsBySession: Record<string, unknown> }).projectionsBySession = {
+          ...draft.projectionsBySession,
+          'sess-matter-01': { values: { userQuestions: timedPayload2, inbox: { 'next-step': [], 'next-turn': [] } } },
+        }
+      })
+      await runtime.flush()
+      await waitFor(() => {
+        expect(turnTail.container.querySelector('[data-testid="dsha-turn-matter-uq-open-uq-late-2"]')).not.toBeNull()
+        expect(turnTail.container.querySelector('[data-testid="dsha-turn-matter-uq-confirm-uq-late-2"]')).toBeNull()
+      })
+
+      // Dynamically provide uqFiber2 while handle2 is mounted -> late-binds through Cordis inject!
+      const uq2Calls: string[] = []
+      const uqFiber2 = runtime.ctx.plugin({ apply(c) { c.provide('remote.userQuestions' as never, makeUqFace(uq2Calls) as never) } })
+      await uqFiber2.await()
+      await runtime.flush()
+      await waitFor(() => {
+        expect(turnTail.container.querySelector('[data-testid="dsha-turn-matter-uq-confirm-uq-late-2"]')).not.toBeNull()
+      })
+      const btn2 = turnTail.container.querySelector('[data-testid="dsha-turn-matter-uq-confirm-uq-late-2"]') as HTMLButtonElement
+      fireEvent.click(btn2)
+      await waitFor(() => {
+        expect(uq2Calls).toEqual(['uq-late-2'])
+      })
+      await handle2.dispose()
+      await uqFiber2.dispose()
+      await runtime.flush()
     } finally {
       globalThis.fetch = origFetch
       vi.restoreAllMocks()

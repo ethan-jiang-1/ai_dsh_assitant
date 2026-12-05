@@ -7,6 +7,63 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { guardDirectExecution, parseCordisYaml } from './shared.mjs'
 
+/**
+ * Recursively normalize plain objects by sorted key order so YAML structural comparisons are
+ * insensitive to map key ordering.
+ * @param {unknown} value
+ * @returns {unknown}
+ */
+function canonicalValue(value) {
+  if (Array.isArray(value)) return value.map(canonicalValue)
+  if (value !== null && typeof value === 'object') {
+    const rec = /** @type {Record<string, unknown>} */ (value)
+    /** @type {Record<string, unknown>} */
+    const sorted = {}
+    for (const key of Object.keys(rec).sort()) {
+      sorted[key] = canonicalValue(rec[key])
+    }
+    return sorted
+  }
+  return value
+}
+
+/**
+ * Structural equality for parsed Cordis YAML configs regardless of key order.
+ * @param {unknown} left
+ * @param {unknown} right
+ * @returns {boolean}
+ */
+function canonicalEqual(left, right) {
+  return JSON.stringify(canonicalValue(left)) === JSON.stringify(canonicalValue(right))
+}
+
+/**
+ * Flatten Cordis patch rows recursively across `insert` arrays and nested `plugins` groups.
+ * @param {unknown} rows
+ * @returns {Record<string, unknown>[]}
+ */
+function collectCordisRows(rows) {
+  if (!Array.isArray(rows)) return []
+  /** @type {Record<string, unknown>[]} */
+  const out = []
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue
+    const rec = /** @type {Record<string, unknown>} */ (row)
+    if (Array.isArray(rec.insert)) {
+      out.push(...collectCordisRows(rec.insert))
+      continue
+    }
+    out.push(rec)
+    const nested = rec.plugins
+    if (Array.isArray(nested)) out.push(...collectCordisRows(nested))
+    const cfg = rec.config
+    if (cfg && typeof cfg === 'object' && Array.isArray(/** @type {Record<string, unknown>} */ (cfg).plugins)) {
+      out.push(...collectCordisRows(/** @type {Record<string, unknown>} */ (cfg).plugins))
+    }
+  }
+  return out
+}
+
 const FORBIDDEN_CORE_PACKAGES = [
   '@deepseek-ai/dsh-tool-session-query',
   '@deepseek-ai/dsh-browser-use',
@@ -68,7 +125,7 @@ export function compositionHygieneProblems({
     }
     if (shippedHeadlessText !== undefined) {
       const shippedRows = parseCordisYaml(shippedHeadlessText)
-      if (JSON.stringify(shippedRows) !== JSON.stringify(headlessRows)) {
+      if (!canonicalEqual(shippedRows, headlessRows)) {
         problems.push('packages/dsh-smart-assistant/headless.patch.yml has drifted from tools/dev/overlays/profile-patch-headless.yml')
       }
       if (!Array.isArray(packageManifest.files) || !packageManifest.files.includes('headless.patch.yml')) {
@@ -119,35 +176,37 @@ export function compositionHygieneProblems({
       }
 
       // When `cordis.patch.yml` defines `preset-cabinet-general`, the headless overlay must mirror its core config.
-      /** @param {unknown[]} rows @param {string} id */
-      const findRow = (rows, id) => rows.find(r => r && typeof r === 'object' && 'id' in r && r.id === id)
-      const generalPreset = findRow(inserted, 'preset-cabinet-general')
-      if (generalPreset && typeof generalPreset === 'object' && Array.isArray(headlessRows)) {
-        const presetCfg = 'config' in generalPreset && generalPreset.config && typeof generalPreset.config === 'object'
+      /** @param {Record<string, unknown>[]} rows @param {string} id */
+      const findRow = (rows, id) => rows.find(r => r.id === id)
+      const allPatchRows = collectCordisRows(patchRows)
+      const generalPreset = findRow(allPatchRows, 'preset-cabinet-general')
+      if (generalPreset !== undefined && Array.isArray(headlessRows)) {
+        const presetCfg = generalPreset.config && typeof generalPreset.config === 'object'
           ? /** @type {Record<string, unknown>} */ (generalPreset.config)
           : undefined
-        const presetPlugins = presetCfg && Array.isArray(presetCfg.plugins) ? presetCfg.plugins : []
-        const headlessInserted = headlessRows.flatMap(r => (r && typeof r === 'object' && Array.isArray(r.insert) ? r.insert : []))
+        const presetPlugins = collectCordisRows(presetCfg?.plugins)
+        const allHeadlessRows = collectCordisRows(headlessRows)
+        const headlessInserted = collectCordisRows(headlessRows.flatMap(r => (r && typeof r === 'object' && Array.isArray(r.insert) ? r.insert : [])))
         const presetReg = findRow(headlessInserted, 'agent-preset-registry')
-        const presetRegDefault = presetReg && typeof presetReg === 'object' && 'config' in presetReg && presetReg.config && typeof presetReg.config === 'object'
+        const presetRegDefault = presetReg?.config && typeof presetReg.config === 'object'
           ? /** @type {Record<string, unknown>} */ (presetReg.config).default
           : undefined
         if (presetRegDefault !== 'cabinet-general') {
           problems.push('headless overlay: must insert `agent-preset-registry` with `default: cabinet-general` matching `preset-cabinet-general`')
         }
-        /** @param {unknown} row */
-        const rowConfig = row => (row && typeof row === 'object' && 'config' in row && row.config && typeof row.config === 'object'
+        /** @param {Record<string, unknown> | undefined} row */
+        const rowConfig = row => (row?.config && typeof row.config === 'object'
           ? /** @type {Record<string, unknown>} */ (row.config)
           : undefined)
         const presetPrefix = rowConfig(findRow(presetPlugins, 'persona'))?.prefix
-        const headlessPrefix = rowConfig(findRow(headlessRows, 'system-prompt'))?.personaPrefix
-        if (presetPrefix !== headlessPrefix) {
+        const headlessPrefix = rowConfig(findRow(allHeadlessRows, 'system-prompt'))?.personaPrefix
+        if (typeof presetPrefix !== 'string' || presetPrefix.trim() === '' || presetPrefix !== headlessPrefix) {
           problems.push('headless overlay: `system-prompt.config.personaPrefix` has drifted from `preset-cabinet-general` `persona.config.prefix`')
         }
         for (const sectionId of ['agent-instructions', 'skill-filesystem']) {
-          const left = JSON.stringify(rowConfig(findRow(presetPlugins, sectionId)))
-          const right = JSON.stringify(rowConfig(findRow(headlessRows, sectionId)))
-          if (left !== right) {
+          const left = rowConfig(findRow(presetPlugins, sectionId))
+          const right = rowConfig(findRow(allHeadlessRows, sectionId))
+          if (left === undefined || right === undefined || !canonicalEqual(left, right)) {
             problems.push(`headless overlay: \`${sectionId}.config\` has drifted from \`preset-cabinet-general\``)
           }
         }

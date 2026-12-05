@@ -126,8 +126,12 @@ export function dependencyPoseProblems({
   if (typeof pkg.scripts?.prepack !== 'string' || pkg.scripts.prepack.trim() === '') {
     problems.push('packages/dsh-smart-assistant must declare a `prepack` guard so packing never ships missing lib/ artifacts')
   }
-  if (typeof pkg.scripts?.prepublishOnly !== 'string' || !pkg.scripts.prepublishOnly.includes('workspace:')) {
-    problems.push('packages/dsh-smart-assistant must declare a `prepublishOnly` guard rejecting unresolved `workspace:` specifiers')
+  if (
+    typeof pkg.scripts?.prepublishOnly !== 'string'
+    || !pkg.scripts.prepublishOnly.includes('workspace:')
+    || !pkg.scripts.prepublishOnly.includes('optionalDependencies')
+  ) {
+    problems.push('packages/dsh-smart-assistant must declare a `prepublishOnly` guard rejecting unresolved `workspace:` specifiers across dependencies/peerDependencies/optionalDependencies')
   }
   if (rootPackageJsonPath !== undefined && existsSync(rootPackageJsonPath)) {
     const rootPkg = JSON.parse(read(rootPackageJsonPath))

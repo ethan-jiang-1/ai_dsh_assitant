@@ -2,12 +2,12 @@
  * Negative-control & subprocess proof tests for `checks/test/lanes.mjs` & `checks/test/run.mjs` (AC-01).
  */
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { testCount, testDirectiveProblems } from '../../checks/test/lanes.mjs'
-import { evaluateVitestReport } from '../../checks/test/run.mjs'
+import { builtPackageStalenessProblems, evaluateVitestReport } from '../../checks/test/run.mjs'
 
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const tmpBase = join(repoRoot, 'runtime', 'tmp', 'vitest')
@@ -213,4 +213,45 @@ describe('Test runner anti-false-green & testCount accuracy (AC-01)', () => {
     expect(combinedFail).toContain('intentional failure')
     expect(combinedFail).toContain('99')
   }, 30_000)
+
+  it('rejects missing or stale lib/client/index.js & lib/roster.js when running built-dependent suites', () => {
+    const ws = makeWorkspace()
+    const pkgDir = join(ws, 'packages', 'dsh-smart-assistant')
+    const coreSrc = join(ws, 'packages', 'cabinet-core', 'src')
+    const clientSrc = join(pkgDir, 'src', 'client')
+    const libDir = join(pkgDir, 'lib')
+    mkdirSync(join(libDir, 'client'), { recursive: true })
+    mkdirSync(coreSrc, { recursive: true })
+    mkdirSync(clientSrc, { recursive: true })
+    writeFileSync(join(pkgDir, 'package.json'), '{}', 'utf8')
+    writeFileSync(join(pkgDir, 'tsdown.config.ts'), 'export default {}', 'utf8')
+    writeFileSync(join(pkgDir, 'tsdown.node.config.ts'), 'export default {}', 'utf8')
+    writeFileSync(join(coreSrc, 'index.ts'), 'export const x = 1\n', 'utf8')
+    writeFileSync(join(clientSrc, 'index.ts'), 'export {}\n', 'utf8')
+
+    // Missing lib/client/index.js & lib/roster.js must be caught for slot-runtime-integration too.
+    writeFileSync(join(libDir, 'index.js'), '// built', 'utf8')
+    writeFileSync(join(libDir, 'index.d.ts'), 'export {}', 'utf8')
+    const missing = builtPackageStalenessProblems(ws, ['tests/client/slot-runtime-integration.spec.ts'])
+    expect(missing.some(p => p.includes('lib/roster.js'))).toBe(true)
+    expect(missing.some(p => p.includes('lib/client/index.js'))).toBe(true)
+
+    // Make all 5 built outputs older than tsdown.config.ts -> stale must fail.
+    writeFileSync(join(libDir, 'roster.js'), '// built', 'utf8')
+    writeFileSync(join(libDir, 'roster.d.ts'), 'export {}', 'utf8')
+    writeFileSync(join(libDir, 'client', 'index.js'), '// built', 'utf8')
+    const oldTime = new Date(Date.now() - 10_000)
+    for (const rel of ['index.js', 'index.d.ts', 'roster.js', 'roster.d.ts', 'client/index.js']) {
+      utimesSync(join(libDir, rel), oldTime, oldTime)
+    }
+    const stale = builtPackageStalenessProblems(ws, ['tests/composition/v2-bundle.spec.ts'])
+    expect(stale.some(p => p.includes('stale artifacts'))).toBe(true)
+
+    // Touch built outputs newer than inputs -> passes clean.
+    const freshTime = new Date(Date.now() + 10_000)
+    for (const rel of ['index.js', 'index.d.ts', 'roster.js', 'roster.d.ts', 'client/index.js']) {
+      utimesSync(join(libDir, rel), freshTime, freshTime)
+    }
+    expect(builtPackageStalenessProblems(ws, ['tests/client/slot-runtime-integration.spec.ts'])).toEqual([])
+  })
 })

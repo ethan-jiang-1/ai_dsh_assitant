@@ -367,6 +367,17 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
     expect(depProblems.some(p => p.includes('--noEmit'))).toBe(true)
     expect(depProblems.some(p => p.includes('prepack'))).toBe(true)
     expect(depProblems.some(p => p.includes('prepublishOnly'))).toBe(true)
+    const shallowPrepublish = join(root, 'pkg-shallow-prepublish.json')
+    writeFileSync(shallowPrepublish, JSON.stringify({
+      scripts: { typecheck: 'tsc --noEmit', prepack: 'echo ok', prepublishOnly: 'echo workspace:' },
+      engines: { dsh: '>=0.2.1-rc.5', node: '>=22', pnpm: '>=10.6.0' },
+    }), 'utf8')
+    const shallowDepProblems = dependencyPoseProblems({
+      packageJsonPath: shallowPrepublish,
+      upstreamPath,
+      verificationPath: verifyPath,
+    })
+    expect(shallowDepProblems.some(p => p.includes('prepublishOnly') && p.includes('optionalDependencies'))).toBe(true)
     expect(depProblems.some(p => p.includes('cabinet-core'))).toBe(true)
     expect(depProblems.some(p => p.includes('engines.dsh is missing'))).toBe(true)
     expect(depProblems.some(p => p.includes('0.2.1-rc.5'))).toBe(true)
@@ -946,6 +957,73 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     expect(headlessParityProblems.some(p => p.includes('system-prompt.config.personaPrefix'))).toBe(true)
     expect(headlessParityProblems.some(p => p.includes('agent-instructions.config'))).toBe(true)
     expect(headlessParityProblems.some(p => p.includes('skill-filesystem.config'))).toBe(true)
+
+    // Key-reordered YAML with identical semantics across insert/nested groups must pass (no false positive).
+    const reorderedHeadlessText = [
+      '- id: cabinet-roster',
+      '  disabled: true',
+      '- insert:',
+      '    - name: "@deepseek-ai/dsh-agent-preset-registry"',
+      '      config:',
+      '        default: cabinet-general',
+      '      id: agent-preset-registry',
+      '- config:',
+      '    personaPrefix: Canonical prompt',
+      '  id: system-prompt',
+      '- config:',
+      '    maxBytes: 65536',
+      '  id: agent-instructions',
+      '- config:',
+      '    includeDefaultRoots: false',
+      '  id: skill-filesystem',
+    ].join('\n')
+    const reorderedShippedHeadlessText = [
+      '- disabled: true',
+      '  id: cabinet-roster',
+      '- insert:',
+      '    - config:',
+      '        default: cabinet-general',
+      '      id: agent-preset-registry',
+      '      name: "@deepseek-ai/dsh-agent-preset-registry"',
+      '- id: system-prompt',
+      '  config:',
+      '    personaPrefix: Canonical prompt',
+      '- id: agent-instructions',
+      '  config:',
+      '    maxBytes: 65536',
+      '- id: skill-filesystem',
+      '  config:',
+      '    includeDefaultRoots: false',
+    ].join('\n')
+    expect(compositionHygieneProblems({
+      yamlFiles: [],
+      patchText: syncedPatchText,
+      headlessText: reorderedHeadlessText,
+      shippedHeadlessText: reorderedShippedHeadlessText,
+      packageManifest: { exports: { '.': './entry.js', './headless.patch.yml': './headless.patch.yml' }, files: ['lib', 'headless.patch.yml'] },
+      productDocText: '',
+      packageDir: pkgDir,
+    })).toEqual([])
+
+    // Missing section on both preset and headless must not pass silently as `undefined === undefined`.
+    const sparsePatchText = [
+      '- insert:',
+      '    - id: preset-cabinet-general',
+      '      config:',
+      '        id: cabinet-general',
+      '        plugins: []',
+    ].join('\n')
+    const sparseProblems = compositionHygieneProblems({
+      yamlFiles: [],
+      patchText: sparsePatchText,
+      headlessText: '- id: cabinet-roster\n  disabled: true\n- insert:\n    - id: agent-preset-registry\n      config:\n        default: cabinet-general\n',
+      packageManifest: { exports: { '.': './entry.js' }, files: ['lib'] },
+      productDocText: '',
+      packageDir: pkgDir,
+    })
+    expect(sparseProblems.some(p => p.includes('personaPrefix'))).toBe(true)
+    expect(sparseProblems.some(p => p.includes('agent-instructions.config'))).toBe(true)
+    expect(sparseProblems.some(p => p.includes('skill-filesystem.config'))).toBe(true)
 
     // 5. Gate 14 + 15: shipped package README _backlog/notes/ & package-escape ban + premature/unarchived issue closure ban
     const pkgSubdir = join(root, 'packages', 'demo')

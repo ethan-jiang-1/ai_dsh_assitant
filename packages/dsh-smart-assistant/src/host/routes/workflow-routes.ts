@@ -11,9 +11,9 @@ import type {} from '@deepseek-ai/dsh-api-session-controller'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { isInsideDir, resolveCanonicalSync, resolvePrimarySeat } from 'cabinet-core'
-import { CabinetDomainError, type CabinetRosterService } from '../roster-bridge.ts'
+import type { CabinetRosterService } from '../roster-bridge.ts'
 import type { CabinetHostService } from '../service.ts'
-import { errorMessage, jsonRes, readJsonBody } from './shared.ts'
+import { errorMessage, jsonRes, readJsonBody, routeErrorResponse } from './shared.ts'
 
 export async function handleInbox(ctx: Context, host: CabinetHostService, roster: CabinetRosterService, request: Request): Promise<Response> {
   const body = await readJsonBody(request)
@@ -67,7 +67,7 @@ export async function handleInbox(ctx: Context, host: CabinetHostService, roster
         inboxArrivals: roster.getInboxArrivals(),
       })
     } catch (err) {
-      return jsonRes({ ok: false, error: errorMessage(err) }, err instanceof CabinetDomainError ? err.status : 500)
+      return routeErrorResponse(err, 500)
     }
   }
 
@@ -75,31 +75,35 @@ export async function handleInbox(ctx: Context, host: CabinetHostService, roster
   if (primary === undefined) {
     return jsonRes({ ok: false, error: 'No enabled primary seat available to handle inbox arrival.' }, 409)
   }
-  const primarySid = await roster.ensureSeatSession(primary.id)
-  const sc = ctx.get('sessionController')
-  if (sc === undefined) {
-    return jsonRes({ ok: false, error: 'sessionController unavailable.' }, 503)
-  }
-  const resolved = await sc.resolveAgent(SessionId(primarySid))
-  if ('error' in resolved) {
-    return jsonRes({ ok: false, error: `Could not wake primary session: ${String((resolved.error as { message?: string }).message ?? resolved.error)}` }, 500)
-  }
+  try {
+    const primarySid = await roster.ensureSeatSession(primary.id)
+    const sc = ctx.get('sessionController')
+    if (sc === undefined) {
+      return jsonRes({ ok: false, error: 'sessionController unavailable.' }, 503)
+    }
+    const resolved = await sc.resolveAgent(SessionId(primarySid))
+    if ('error' in resolved) {
+      return jsonRes({ ok: false, error: `Could not wake primary session: ${String((resolved.error as { message?: string }).message ?? resolved.error)}` }, 500)
+    }
 
-  const promptText = customPrompt
-    ?? `收件箱刚刚落入新文件 \`${arrival.relativePath}\`，请立即查看并根据文件内容安排最合适的处理（若涉及财务数据或表格核算，请交断网财务专席离线核验并生成正式交付物）。`
+    const promptText = customPrompt
+      ?? `收件箱刚刚落入新文件 \`${arrival.relativePath}\`，请立即查看并根据文件内容安排最合适的处理（若涉及财务数据或表格核算，请交断网财务专席离线核验并生成正式交付物）。`
 
-  resolved.agent.followup(createUserMessage({
-    content: [{ type: 'text', text: promptText }],
-    source: { kind: 'user' },
-  }))
-  roster.markInboxArrivalDispatched(arrival.id)
-  return jsonRes({
-    ok: true,
-    sessionId: primarySid,
-    seatId: primary.id,
-    relativePath: arrival.relativePath,
-    inboxArrivals: roster.getInboxArrivals(),
-  })
+    resolved.agent.followup(createUserMessage({
+      content: [{ type: 'text', text: promptText }],
+      source: { kind: 'user' },
+    }))
+    roster.markInboxArrivalDispatched(arrival.id)
+    return jsonRes({
+      ok: true,
+      sessionId: primarySid,
+      seatId: primary.id,
+      relativePath: arrival.relativePath,
+      inboxArrivals: roster.getInboxArrivals(),
+    })
+  } catch (err) {
+    return routeErrorResponse(err, 500)
+  }
 }
 
 export async function handleDispatch(roster: CabinetRosterService, request: Request): Promise<Response> {
@@ -176,8 +180,8 @@ export async function handleRoutine(roster: CabinetRosterService, request: Reque
       if (updated === undefined) return jsonRes({ ok: false, error: `Routine not found: ${id}` }, 404)
       return jsonRes({ ok: true, routine: updated, routines: roster.getRoutines() })
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      return jsonRes({ ok: false, error: msg, routines: roster.getRoutines() }, err instanceof CabinetDomainError ? err.status : 500)
+      const resp = routeErrorResponse(err, 500)
+      return jsonRes({ ok: false, error: errorMessage(err), routines: roster.getRoutines() }, resp.status)
     }
   }
   try {
@@ -193,8 +197,7 @@ export async function handleRoutine(roster: CabinetRosterService, request: Reque
       routines: roster.getRoutines(),
     })
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    return jsonRes({ ok: false, error: msg }, err instanceof CabinetDomainError ? err.status : 500)
+    return routeErrorResponse(err, 500)
   }
 }
 
@@ -261,7 +264,6 @@ export async function handleMatter(host: CabinetHostService, roster: CabinetRost
     }
     return jsonRes({ ok: false, error: `Unsupported matter action: ${String(action)}` }, 400)
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    return jsonRes({ ok: false, error: msg }, err instanceof CabinetDomainError ? err.status : 500)
+    return routeErrorResponse(err, 500)
   }
 }

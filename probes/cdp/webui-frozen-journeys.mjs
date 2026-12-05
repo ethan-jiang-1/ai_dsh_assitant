@@ -233,24 +233,31 @@ try {
     )
   `, 'cabinet client mount', 20_000)
 
-  // Dismiss first-run preview notice modal ("预览版说明" -> "继续") after hydration so composer & buttons are interactive.
-  await delay(300)
-  const dismissedPreview = await page.evaluate(`(() => {
-    const btns = [...document.querySelectorAll('button')]
-    const cont = btns.find(b => {
-      const txt = (b.textContent ?? '').trim()
-      return (txt === '继续' || txt === 'Continue') && b.closest('[role="dialog"], dialog, [aria-modal="true"]') !== null
-    }) ?? btns.find(b => {
-      const txt = (b.textContent ?? '').trim()
-      return txt === '继续' && (document.body?.innerText ?? '').includes('预览版说明')
-    })
-    if (cont) {
-      cont.click()
-      return true
+  // Dismiss first-run preview notice modal ("预览版说明" -> "继续") if it renders shortly after hydration.
+  const modalDeadline = Date.now() + 1_800
+  while (Date.now() < modalDeadline) {
+    const status = await page.evaluate(`(() => {
+      const btns = [...document.querySelectorAll('button')]
+      const cont = btns.find(b => {
+        const txt = (b.textContent ?? '').trim()
+        return (txt === '继续' || txt === 'Continue') && b.closest('[role="dialog"], dialog, [aria-modal="true"]') !== null
+      }) ?? btns.find(b => {
+        const txt = (b.textContent ?? '').trim()
+        return txt === '继续' && (document.body?.innerText ?? '').includes('预览版说明')
+      })
+      if (cont) {
+        cont.click()
+        return 'clicked'
+      }
+      const openDialog = document.querySelector('[role="dialog"], dialog[open], [aria-modal="true"]')
+      return openDialog ? 'waiting-dialog' : 'clear'
+    })()`, false)
+    if (status === 'clicked') {
+      await delay(250)
+      break
     }
-    return false
-  })()`, false)
-  if (dismissedPreview) await delay(300)
+    await delay(120)
+  }
 
   const composerPresent = await page.evaluate(`Boolean(document.querySelector('[data-composer-input][contenteditable="true"]'))`, false)
   if (!composerPresent) {

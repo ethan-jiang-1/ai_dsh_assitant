@@ -5,14 +5,16 @@
  * deterministic `ok: false` results.
  */
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 
+const tmpRoot = process.env.DSH_HOME ?? join(fileURLToPath(new URL('../..', import.meta.url)), 'runtime', 'tmp', 'vitest')
 const dirs: string[] = []
 function workspace(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'calc-bug176-e2e-'))
+  mkdirSync(tmpRoot, { recursive: true })
+  const dir = mkdtempSync(join(tmpRoot, 'calc-bug176-e2e-'))
   dirs.push(dir)
   return dir
 }

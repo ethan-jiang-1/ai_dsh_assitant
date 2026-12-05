@@ -19,7 +19,7 @@ import { registerMatterCards } from '../../packages/dsh-smart-assistant/src/clie
 import { CABINET_MEMORY_PANEL_ID, registerMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
 import type { ClientContext, SidebarRightTabDefinition } from '../../packages/dsh-smart-assistant/src/client/chrome/contracts'
 import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/chrome/i18n'
-import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
+import { bindClientRequire, provideOptionalService, readOptionalService, subscribeOptionalServices } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
 import { GROK_BOT_DSW_TOKENS, installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
 import { SourceLinkedReader } from '../../packages/dsh-smart-assistant/src/client/home/source-linked-reader'
 import { CABINET_READER_ID, CABINET_READER_KIND, openDeliverableInReader, registerRightSidebarReader } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
@@ -3169,5 +3169,28 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(saved).toHaveLength(1)
     expect(saved[0]?.content).toContain('偏好 B（改）')
     m.unmount()
+  })
+
+  it('provideOptionalService keeps an ordered stack so out-of-order disposal restores the prior provider', () => {
+    const rootCtx = { root: {} }
+    const svcA = { id: 'a' }
+    const svcB = { id: 'b' }
+    let notifications = 0
+    const stopSub = subscribeOptionalServices(rootCtx, () => { notifications += 1 })
+    const disposeA = provideOptionalService(rootCtx, 'remote.userQuestions', svcA)
+    const disposeB = provideOptionalService(rootCtx, 'remote.userQuestions', svcB)
+    expect(readOptionalService(rootCtx, 'remote.userQuestions')).toBe(svcB)
+
+    // Removing the overriding top provider restores svcA and notifies subscribers.
+    disposeB()
+    expect(readOptionalService(rootCtx, 'remote.userQuestions')).toBe(svcA)
+    expect(notifications).toBe(3)
+
+    // Calling an already-disposed handle is a no-op; disposing A clears the slot.
+    disposeB()
+    expect(readOptionalService(rootCtx, 'remote.userQuestions')).toBe(svcA)
+    disposeA()
+    expect(readOptionalService(rootCtx, 'remote.userQuestions')).toBeUndefined()
+    stopSub()
   })
 })

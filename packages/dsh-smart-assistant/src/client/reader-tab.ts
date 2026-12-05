@@ -116,11 +116,9 @@ export function registerRightSidebarReader(ctx: ClientContext, store: CabinetCli
       guide: [{ id: 'cabinet-reader', order: 40, title: () => tr('交付溯源阅读器', 'Source-Linked Reader'), description: () => tr('对照核验结论、算术复核表与原文行号', 'Inspect verified facts, arithmetic checks, and cited source lines') }],
     }), 'cabinet-client: right-sidebar tab def')
   }
-  if (ctx.slots !== undefined) {
-    const openCabinet = ctx.layout === undefined ? undefined : (): void => { try { ctx.layout!.selectPanel('cabinet') } catch (e) { store.setError(e instanceof Error ? e.message : String(e)) } }
-    injectSlots(ctx, 'cabinet-client: right-sidebar tab body', slots => [
-      slots.inject('sidebar.right.pane.tab', () => slots.register({ name: 'sidebar.right.pane.tab', key: CABINET_READER_ID }, createReaderTabBody(store, openCabinet) as never)),
-      slots.inject('sidebar.right.pane.tab.title', () => slots.register({ name: 'sidebar.right.pane.tab.title', key: CABINET_READER_ID }, createReaderTabTitle() as never)),
-    ])
-  }
+  const openCabinet = ctx.layout === undefined ? undefined : (): void => { try { ctx.layout!.selectPanel('cabinet') } catch (e) { store.setError(e instanceof Error ? e.message : String(e)) } }
+  injectSlots(ctx, 'cabinet-client: right-sidebar tab body', slots => [
+    slots.inject('sidebar.right.pane.tab', () => slots.register({ name: 'sidebar.right.pane.tab', key: CABINET_READER_ID }, createReaderTabBody(store, openCabinet) as never)),
+    slots.inject('sidebar.right.pane.tab.title', () => slots.register({ name: 'sidebar.right.pane.tab.title', key: CABINET_READER_ID }, createReaderTabTitle() as never)),
+  ])
 }

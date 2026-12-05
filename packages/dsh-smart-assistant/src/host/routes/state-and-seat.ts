@@ -29,13 +29,14 @@ import {
   type SeatSpec,
 } from 'cabinet-core'
 import { cabinetLogger } from '../observability.ts'
-import { CabinetDomainError, type CabinetRosterService } from '../roster-bridge.ts'
+import type { CabinetRosterService } from '../roster-bridge.ts'
 import type { CabinetHostService } from '../service.ts'
 import { listDeliverableBundles } from './deliverable-routes.ts'
 import {
   errorMessage,
   jsonRes,
   readJsonBody,
+  routeErrorResponse,
   selectActiveMemoryProposals,
   selectMemoryProposalHistory,
 } from './shared.ts'
@@ -209,7 +210,7 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
             ...(typeof r.kind === 'string' ? { kind: r.kind } : {}),
           }))
       } catch (err) {
-        cabinetLogger(ctx, 'routes').warn(`schedule.list failed for seat=${seat.id} session=${seat.currentSessionId}: ${err instanceof Error ? err.message : String(err)}`)
+        cabinetLogger(ctx, 'routes').warn(`schedule.list failed for seat=${seat.id} session=${seat.currentSessionId}: ${errorMessage(err)}`)
         schedulesBySeat[seat.id] = []
       }
     }
@@ -246,7 +247,7 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
         }
       }
     } catch (err) {
-      cabinetLogger(ctx, 'routes').warn(`sessionController.list failed: ${err instanceof Error ? err.message : String(err)}`)
+      cabinetLogger(ctx, 'routes').warn(`sessionController.list failed: ${errorMessage(err)}`)
     }
   }
   const agentsSvc = ctx.get('agents')
@@ -512,7 +513,7 @@ export async function handlePostSeat(ctx: Context, host: CabinetHostService, ros
         const sc = ctx.get('sessionController')
         if (sc !== undefined) {
           await sc.rename({ sessionId: SessionId(updated.currentSessionId), title: updated.displayName }).catch((err: unknown) => {
-            cabinetLogger(ctx, 'routes').warn(`sessionController.rename failed for seat=${seatId} session=${updated.currentSessionId}: ${err instanceof Error ? err.message : String(err)}`)
+            cabinetLogger(ctx, 'routes').warn(`sessionController.rename failed for seat=${seatId} session=${updated.currentSessionId}: ${errorMessage(err)}`)
           })
         }
       }
@@ -538,10 +539,7 @@ export async function handlePostSeat(ctx: Context, host: CabinetHostService, ros
     if (error instanceof RevisionConflictError) {
       return jsonRes({ ok: false, error: error.message }, 409)
     }
-    if (error instanceof CabinetDomainError) {
-      return jsonRes({ ok: false, error: error.message }, error.status)
-    }
-    return jsonRes({ ok: false, error: errorMessage(error) }, 409)
+    return routeErrorResponse(error, 409)
   }
 }
 
@@ -568,7 +566,7 @@ export async function handlePostDesk(host: CabinetHostService, roster: CabinetRo
       const migration = roster.getLastDeskMigration()
       return jsonRes({ ok: true, deskDir: host.deskDir, warnings: validation.warnings, warningCodes: validation.warningCodes, ...(migration !== undefined ? { migration } : {}), outcomes, manifest: host.getManifest() })
     } catch (error) {
-      return jsonRes({ ok: false, error: error instanceof Error ? error.message : String(error) }, 500)
+      return routeErrorResponse(error, 500)
     }
   }
   return jsonRes({ ok: false, error: `Unsupported desk action: ${String(body.action)}` }, 400)
@@ -586,6 +584,6 @@ export async function handleSeatDirect(host: CabinetHostService, roster: Cabinet
     const sessionId = await roster.ensureSeatSession(seatId)
     return jsonRes({ ok: true, seatId, sessionId, manifest: host.getManifest() })
   } catch (err) {
-    return jsonRes({ ok: false, error: err instanceof Error ? err.message : String(err) }, 500)
+    return routeErrorResponse(err, 500)
   }
 }

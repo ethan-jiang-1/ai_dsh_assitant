@@ -12,6 +12,7 @@ import {
   loadMemoryProposals,
   type MemoryProposalRecord,
 } from 'cabinet-core'
+import { CabinetDomainError } from '../roster-bridge.ts'
 import type { CabinetHostService } from '../service.ts'
 
 export const NO_STORE = { 'cache-control': 'no-store' }
@@ -25,6 +26,11 @@ export function jsonRes(body: unknown, status = 200): Response {
 
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+export function routeErrorResponse(error: unknown, fallbackStatus = 500): Response {
+  const status = error instanceof CabinetDomainError ? error.status : fallbackStatus
+  return jsonRes({ ok: false, error: errorMessage(error) }, status)
 }
 
 export async function readJsonBody(request: Request): Promise<Record<string, unknown> | undefined> {

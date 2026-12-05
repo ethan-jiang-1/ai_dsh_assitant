@@ -66,7 +66,7 @@
     "clean": "rm -rf lib tsconfig.tsbuildinfo",
     "build": "rm -rf lib && tsdown -c tsdown.node.config.ts && tsdown",
     "prepack": "node --input-type=module -e \"import { existsSync } from 'node:fs'; const missing = ['lib/index.js', 'lib/roster.js', 'lib/client/index.js'].filter(p => !existsSync(p)); if (missing.length > 0) { console.error('prepack: missing build artifacts (' + missing.join(', ') + ') — run pnpm build first'); process.exit(1); }\"",
-    "prepublishOnly": "node --input-type=module -e \"import { readFileSync } from 'node:fs'; const pkg = JSON.parse(readFileSync('package.json', 'utf8')); const bad = [...Object.entries(pkg.dependencies ?? {}), ...Object.entries(pkg.peerDependencies ?? {})].filter(([, v]) => String(v).startsWith('workspace:')); if (bad.length > 0) { console.error('prepublishOnly: unresolved workspace: protocol in ' + bad.map(([k]) => k).join(', ') + ' — pack via pnpm export-dist / pnpm pack first'); process.exit(1); }\"",
+    "prepublishOnly": "node --input-type=module -e \"import { readFileSync } from 'node:fs'; const pkg = JSON.parse(readFileSync('package.json', 'utf8')); const bad = ['dependencies', 'peerDependencies', 'optionalDependencies'].flatMap((sec) => Object.entries(pkg[sec] ?? {}).filter(([, v]) => String(v).startsWith('workspace:')).map(([k]) => `${sec}.${k}`)); if (bad.length > 0) { console.error('prepublishOnly: unresolved workspace: protocol in ' + bad.join(', ') + ' — pack via pnpm export-dist / pnpm pack first'); process.exit(1); }\"",
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {

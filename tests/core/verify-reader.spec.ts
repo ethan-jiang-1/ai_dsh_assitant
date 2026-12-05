@@ -2,8 +2,8 @@
  * Safe deliverable bundle reader & `:L14-L16` source citation reader tests in `cabinet-core`.
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   checkCitations,
@@ -15,6 +15,7 @@ import {
   readDeliverableFile,
 } from 'cabinet-core'
 
+const tmpRoot = process.env.DSH_HOME ?? join(fileURLToPath(new URL('../..', import.meta.url)), 'runtime', 'tmp', 'vitest')
 const dirs: string[] = []
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
@@ -22,7 +23,8 @@ afterEach(() => {
 
 describe('cabinet-core deliverable reader', () => {
   it('reads bundles and cited source line ranges while rejecting traversal, symlinks, and bad line specs', () => {
-    const root = mkdtempSync(join(tmpdir(), 'core-reader-'))
+    mkdirSync(tmpRoot, { recursive: true })
+    const root = mkdtempSync(join(tmpRoot, 'core-reader-'))
     dirs.push(root)
     const ws = join(root, 'ws')
     const outside = join(root, 'outside')
@@ -110,7 +112,8 @@ describe('cabinet-core deliverable reader', () => {
 
 describe('cabinet-core citations evidence & Chinese headings', () => {
   function workspace(): string {
-    const dir = mkdtempSync(join(tmpdir(), 'cite-verify-'))
+    mkdirSync(tmpRoot, { recursive: true })
+    const dir = mkdtempSync(join(tmpRoot, 'cite-verify-'))
     dirs.push(dir)
     return dir
   }

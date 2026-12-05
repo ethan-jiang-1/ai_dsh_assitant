@@ -233,6 +233,75 @@ function dumpFailureOutput(result, reportEval) {
   }
 }
 
+const BUILT_ARTIFACT_REL_PATHS = [
+  'packages/dsh-smart-assistant/lib/index.js',
+  'packages/dsh-smart-assistant/lib/index.d.ts',
+  'packages/dsh-smart-assistant/lib/roster.js',
+  'packages/dsh-smart-assistant/lib/roster.d.ts',
+  'packages/dsh-smart-assistant/lib/client/index.js',
+];
+
+const BUILT_INPUT_FILES = [
+  'packages/dsh-smart-assistant/package.json',
+  'packages/dsh-smart-assistant/tsdown.config.ts',
+  'packages/dsh-smart-assistant/tsdown.node.config.ts',
+];
+
+const BUILT_INPUT_DIRS = [
+  'packages/cabinet-core/src',
+  'packages/dsh-smart-assistant/src',
+];
+
+function newestInputMtime(rootDir) {
+  let max = 0;
+  const visitDir = (dir) => {
+    if (!fs.existsSync(dir)) return;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) visitDir(full);
+      else max = Math.max(max, fs.statSync(full).mtimeMs);
+    }
+  };
+  for (const rel of BUILT_INPUT_FILES) {
+    const full = path.join(rootDir, rel);
+    if (fs.existsSync(full)) max = Math.max(max, fs.statSync(full).mtimeMs);
+  }
+  for (const rel of BUILT_INPUT_DIRS) visitDir(path.join(rootDir, rel));
+  return max;
+}
+
+/**
+ * Detect missing or stale built `lib/` outputs before running tests that load built artifacts
+ * (`tests/composition/*` and `tests/client/slot-runtime-integration.spec.ts`).
+ * @param {string} rootDir
+ * @param {string[]} targets
+ * @returns {string[]}
+ */
+export function builtPackageStalenessProblems(rootDir, targets) {
+  const needsBuiltPackage = targets.some(
+    (rel) => rel.startsWith('tests/composition/') || rel === 'tests/client/slot-runtime-integration.spec.ts',
+  );
+  if (!needsBuiltPackage) return [];
+
+  const problems = [];
+  let oldestBuilt = Number.POSITIVE_INFINITY;
+  for (const rel of BUILT_ARTIFACT_REL_PATHS) {
+    const full = path.join(rootDir, rel);
+    if (!fs.existsSync(full)) {
+      problems.push(`${rel} is missing — run \`pnpm build\` first`);
+      continue;
+    }
+    oldestBuilt = Math.min(oldestBuilt, fs.statSync(full).mtimeMs);
+  }
+  if (problems.length > 0) return problems;
+
+  const srcNewest = newestInputMtime(rootDir);
+  if (srcNewest > oldestBuilt) {
+    problems.push('packages/dsh-smart-assistant/lib/ has stale artifacts older than src/ or build config — run `pnpm build` first');
+  }
+  return problems;
+}
+
 function main() {
   let options;
   try {
@@ -327,32 +396,10 @@ function main() {
     }
   }
 
-  const needsBuiltPackage = workspaceRoot === ROOT && targets.some((rel) => rel.startsWith('tests/composition/'));
-  const builtEntry = path.join(ROOT, 'packages', 'dsh-smart-assistant', 'lib', 'index.js');
-  if (needsBuiltPackage) {
-    if (!fs.existsSync(builtEntry)) {
-      fail('packages/dsh-smart-assistant/lib/index.js is missing — run `pnpm build` first');
-      return;
-    }
-    const builtMtime = fs.statSync(builtEntry).mtimeMs;
-    const newestSourceMtime = (dir) => {
-      let max = 0;
-      if (!fs.existsSync(dir)) return max;
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        const full = path.join(dir, entry.name);
-        if (entry.isDirectory()) max = Math.max(max, newestSourceMtime(full));
-        else if (entry.name.endsWith('.ts') || entry.name.endsWith('.tsx')) max = Math.max(max, fs.statSync(full).mtimeMs);
-      }
-      return max;
-    };
-    const srcNewest = Math.max(
-      newestSourceMtime(path.join(ROOT, 'packages', 'cabinet-core', 'src')),
-      newestSourceMtime(path.join(ROOT, 'packages', 'dsh-smart-assistant', 'src')),
-    );
-    if (srcNewest > builtMtime) {
-      fail('packages/dsh-smart-assistant/lib/index.js is stale (source files are newer) — run `pnpm build` first');
-      return;
-    }
+  const builtProblems = builtPackageStalenessProblems(workspaceRoot, targets);
+  if (builtProblems.length > 0) {
+    fail(builtProblems.join('\n'));
+    return;
   }
 
   fs.mkdirSync(TMP_ROOT, { recursive: true });

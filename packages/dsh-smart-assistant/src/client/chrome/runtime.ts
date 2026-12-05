@@ -23,16 +23,21 @@ export const createElement: typeof import('react')['createElement'] = ((
   ...args: Parameters<typeof import('react')['createElement']>
 ): ReturnType<typeof import('react')['createElement']> => reactSurface().createElement(...args)) as typeof import('react')['createElement']
 
-const optSvc = new WeakMap<object, Map<string, unknown>>(), optSub = new WeakMap<object, Set<() => void>>()
+const optSvc = new WeakMap<object, Map<string, { readonly token: symbol; readonly svc: unknown }[]>>(), optSub = new WeakMap<object, Set<() => void>>()
 export function provideOptionalService(ctx: { readonly root: object }, name: string, svc: unknown): () => void {
-  const map = optSvc.get(ctx.root) ?? new Map<string, unknown>(); optSvc.set(ctx.root, map); map.set(name, svc); optSub.get(ctx.root)?.forEach(fn => fn())
+  const token = Symbol(name), map = optSvc.get(ctx.root) ?? new Map<string, { readonly token: symbol; readonly svc: unknown }[]>(); optSvc.set(ctx.root, map)
+  const stack = map.get(name) ?? []; stack.push({ token, svc }); map.set(name, stack); optSub.get(ctx.root)?.forEach(fn => fn())
   return () => {
-    const cur = optSvc.get(ctx.root)
-    if (cur !== undefined && cur.get(name) === svc) { cur.delete(name); optSub.get(ctx.root)?.forEach(fn => fn()) }
+    const cur = optSvc.get(ctx.root)?.get(name); const idx = cur?.findIndex(e => e.token === token) ?? -1
+    if (cur === undefined || idx < 0) return
+    const wasTop = idx === cur.length - 1; cur.splice(idx, 1)
+    if (cur.length === 0) optSvc.get(ctx.root)?.delete(name)
+    if (wasTop) optSub.get(ctx.root)?.forEach(fn => fn())
   }
 }
 export function readOptionalService<T>(ctx: { readonly root?: object; readonly get?: (n: string) => unknown }, name: string): T | undefined {
-  const cached = ctx.root !== undefined ? optSvc.get(ctx.root)?.get(name) : undefined
+  const stack = ctx.root !== undefined ? optSvc.get(ctx.root)?.get(name) : undefined
+  const cached = stack !== undefined && stack.length > 0 ? stack[stack.length - 1]!.svc : undefined
   if (cached !== undefined) return cached as T
   try {
     const viaGet = ctx.get?.(name)

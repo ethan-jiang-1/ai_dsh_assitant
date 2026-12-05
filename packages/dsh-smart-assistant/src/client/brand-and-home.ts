@@ -2,7 +2,7 @@
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, findSeatBySession, useCabinetState } from './api'
 import type { ClientContext } from './chrome/contracts'
-import { archiveMatterWithToast, openSessionAndClose, svgBox } from './chrome/cards'
+import { archiveMatterWithToast, injectSlots, openSessionAndClose, svgBox } from './chrome/cards'
 import { currentProductLang, tr, useProductLang } from './chrome/i18n'
 import { showCabinetToast } from './chrome/primitives'
 import { createElement as ce, reactSurface, readOptionalService } from './chrome/runtime'
@@ -74,22 +74,15 @@ export function createHomeRedirectPanel(ctx: ClientContext, store: CabinetClient
 }
 
 export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientStore): void {
-  const slots = ctx.slots; if (slots === undefined) return
+  injectSlots(ctx, 'cabinet-client: brand slots', slots => [
+    slots.inject('sidebar.brand.mark', () => slots.register({ name: 'sidebar.brand.mark' }, createSafeBrandMark(ctx, store) as never)),
+    slots.inject('sidebar.brand.name', () => slots.register({ name: 'sidebar.brand.name' }, createSafeBrandName(ctx, store) as never)),
+    slots.inject('conversation.hero.brand.mark', () => slots.register({ name: 'conversation.hero.brand.mark' }, CabinetHeroBrandMark as never)),
+    slots.inject('main', () => slots.register({ name: 'main', key: CABINET_HOME_PANEL_ID }, createHomeRedirectPanel(ctx, store) as never)),
+  ])
   ctx.effect(() => {
-    const disposers = [
-      slots.inject('sidebar.brand.mark', () => slots.register({ name: 'sidebar.brand.mark' }, createSafeBrandMark(ctx, store) as never)),
-      slots.inject('sidebar.brand.name', () => slots.register({ name: 'sidebar.brand.name' }, createSafeBrandName(ctx, store) as never)),
-      slots.inject('conversation.hero.brand.mark', () => slots.register({ name: 'conversation.hero.brand.mark' }, CabinetHeroBrandMark as never)),
-      slots.inject('main', () => slots.register({ name: 'main', key: CABINET_HOME_PANEL_ID }, createHomeRedirectPanel(ctx, store) as never)),
-    ]
     const stopLayout = ctx.layout?.panelInfo?.subscribe?.(() => {
-      try {
-        if (ctx.layout?.panelInfo.getSnapshot().activePanelId === CABINET_HOME_PANEL_ID) {
-          openPrimaryAssistant(ctx, store)
-        }
-      } catch {
-        // Ignore transient navigation errors during startup
-      }
+      try { if (ctx.layout?.panelInfo.getSnapshot().activePanelId === CABINET_HOME_PANEL_ID) openPrimaryAssistant(ctx, store) } catch { /* startup */ }
     })
     const activeMainSid = (): string | undefined => {
       const byId = readOptionalService<ClientContext['sessions']>(ctx, 'sessions')?.list?.getSnapshot().byId
@@ -118,7 +111,6 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
     return () => {
       if (typeof window !== 'undefined') window.removeEventListener('keydown', onKeyDown, true)
       if (typeof stopLayout === 'function') stopLayout()
-      for (const d of disposers) if (typeof d === 'function') (d as () => void)()
     }
   }, 'cabinet-client: brand & home anchor')
 }

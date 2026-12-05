@@ -26,7 +26,7 @@ import {
 import { isSafeRegularFileInDir, readMatchingHostVerificationReceipt } from '../host-fs-gateway.ts'
 import { cabinetLogger } from '../observability.ts'
 import type { CabinetHostService } from '../service.ts'
-import { jsonRes } from './shared.ts'
+import { errorMessage, jsonRes } from './shared.ts'
 
 export interface DeliverableVerifyRow {
   readonly label: string
@@ -92,7 +92,7 @@ export function listDeliverableBundles(
       })
     }
   } catch (err) {
-    cabinetLogger(ctx, 'routes').warn(`failed to list deliverables under ${root}: ${err instanceof Error ? err.message : String(err)}`)
+    cabinetLogger(ctx, 'routes').warn(`failed to list deliverables under ${root}: ${errorMessage(err)}`)
     return []
   }
   return items.sort((a, b) => b.mtimeMs - a.mtimeMs).map(({ mtimeMs: _m, ...rest }) => rest)
