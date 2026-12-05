@@ -167,23 +167,38 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           },
         }))
       }
-      // BUG-392: `agent/pre-step` fires BEFORE the loop commits `payload.messages` to `ownEvents()`.
-      // Combine committed human `user/message` events with pending human messages in `payload.messages`
-      // so Step 1 injects `[Turn Intent Guidance]` and multi-step turns dedup cleanly across steps.
-      const own = typeof agent.session?.ownEvents === 'function' ? agent.session.ownEvents() : []
-      let ownUserCount = 0
-      for (const ev of own) {
-        const typed = ev as { readonly type?: string; readonly data?: { readonly source?: { readonly kind?: string } } }
-        if (typed.type === 'user/message' && (typed.data?.source?.kind === undefined || typed.data.source.kind === 'user')) {
-          ownUserCount += 1
+      // BUG-392 / BUG-418: `agent/pre-step` fires BEFORE the loop commits `payload.messages` to
+      // `ownEvents()`. Gate turn guidance strictly on `pendingHuman.length > 0` so Step 2+ and
+      // background callbacks never steal one-shot `delegateSeatId`, key dedup by pending message id,
+      // and roll back if the step aborts before committing `user/message`.
+      const pendingHuman = Array.isArray(payload.messages)
+        ? payload.messages.filter(m => m.source?.kind === undefined || m.source.kind === 'user')
+        : []
+      if (pendingHuman.length > 0) {
+        const msgIds = pendingHuman
+          .map(m => String((m as { readonly id?: unknown }).id ?? ''))
+          .filter(Boolean)
+        const own = typeof agent.session?.ownEvents === 'function' ? agent.session.ownEvents() : []
+        let ownUserCount = 0
+        for (const ev of own) {
+          const typed = ev as { readonly type?: string; readonly data?: { readonly source?: { readonly kind?: string } } }
+          if (typed.type === 'user/message' && (typed.data?.source?.kind === undefined || typed.data.source.kind === 'user')) {
+            ownUserCount += 1
+          }
         }
-      }
-      const pendingUserCount = Array.isArray(payload.messages)
-        ? payload.messages.filter(m => m.source?.kind === undefined || m.source.kind === 'user').length
-        : 0
-      const humanTurnIndex = ownUserCount + pendingUserCount
-      if (humanTurnIndex > 0) {
-        const guidance = host.consumeTurnGuidance(sid, `user-turn:${String(humanTurnIndex)}`)
+        const turnKey = msgIds.length > 0
+          ? `user-msg:${msgIds.join(',')}`
+          : `user-turn:${String(ownUserCount + pendingHuman.length)}`
+        const guidance = host.consumeTurnGuidance(sid, turnKey, {
+          ...(payload.signal !== undefined ? { signal: payload.signal } : {}),
+          isCommitted: () => {
+            if (msgIds.length === 0 || typeof agent.session?.ownEvents !== 'function') return false
+            return agent.session.ownEvents().some((ev) => {
+              const typed = ev as { readonly type?: string; readonly data?: { readonly id?: unknown } }
+              return typed.type === 'user/message' && typeof typed.data?.id === 'string' && msgIds.includes(typed.data.id)
+            })
+          },
+        })
         if (guidance !== undefined) {
           extra.push(createUserMessage({
             content: [{ type: 'text', text: guidance }],

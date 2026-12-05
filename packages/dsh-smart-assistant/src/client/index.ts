@@ -1,7 +1,7 @@
 /** V5 Browser client entry (`dsh-smart-assistant/client`): mounts native DSH slots (<= 3,000 LOC budget). */
 import { registerActionBoard } from './action-board'
 import { registerAmbientDock } from './ambient-dock'
-import { CabinetClientStore } from './api'
+import { CabinetClientStore, isDispatchRunning, isMatterUnread } from './api'
 import { registerAssistantActions } from './assistant-actions'
 import { registerBrandAndHome } from './brand-and-home'
 import { maybeFocusPrimaryOnDay0, registerCabinetPanel } from './cabinet-panel'
@@ -48,8 +48,25 @@ function applyCabinetClient(ctx: ClientContext, store: CabinetClientStore = new 
   ctx.effect(() => {
     const ac = new AbortController(); let stopRetry: (() => void) | undefined
     void store.refresh().then(() => { if (!ac.signal.aborted) stopRetry = maybeFocusPrimaryOnDay0(ctx, store, ac.signal) })
-    return () => { ac.abort(); stopRetry?.() }
-  }, 'cabinet-client: initial fetch')
+    let pollTimer: ReturnType<typeof setTimeout> | undefined
+    const clearPoll = (): void => { if (pollTimer !== undefined) { clearTimeout(pollTimer); pollTimer = undefined } }
+    const schedule = (): void => {
+      clearPoll()
+      if (ac.signal.aborted || (typeof document !== 'undefined' && document.hidden)) return
+      const st = store.getSnapshot()
+      const fast = (st.activeDispatches ?? []).some(d => isDispatchRunning(d) || d.status === 'waiting_approval')
+        || (st.matters ?? []).some(m => m.status === 'active' || isMatterUnread(m))
+      pollTimer = setTimeout(() => { pollTimer = undefined; if (!ac.signal.aborted && !(typeof document !== 'undefined' && document.hidden)) void store.refresh(true).finally(schedule) }, fast ? 2_000 : 6_000)
+    }
+    const onVis = (): void => { if (typeof document !== 'undefined' && !document.hidden) { void store.refresh(true); schedule() } else clearPoll() }
+    const stopSub = store.subscribe(() => { if (pollTimer === undefined && !(typeof document !== 'undefined' && document.hidden)) schedule() })
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVis)
+    schedule()
+    return () => {
+      ac.abort(); stopRetry?.(); clearPoll(); stopSub()
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis)
+    }
+  }, 'cabinet-client: initial fetch & polling')
   return store
 }
 

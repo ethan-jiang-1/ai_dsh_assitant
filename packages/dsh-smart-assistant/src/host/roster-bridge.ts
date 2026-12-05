@@ -49,6 +49,18 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+function isPendingQuestionResult(content: unknown): boolean {
+  if (!Array.isArray(content)) return false
+  const text = (content as readonly { readonly type?: unknown; readonly text?: unknown }[]).find(b => b.type === 'text')
+  if (typeof text?.text !== 'string') return false
+  try {
+    const parsed = JSON.parse(text.text) as { readonly pending?: unknown } | null
+    return typeof parsed === 'object' && parsed !== null && parsed.pending === true
+  } catch {
+    return false
+  }
+}
+
 export interface CabinetRosterOptions {
   readonly coalesceWindowMs?: number
   readonly maxConsecutiveWakes?: number
@@ -112,6 +124,10 @@ export class CabinetRosterService extends Service {
       computeMatterStatus: (matterId, fallback) => this.dispatches.computeMatterStatus(matterId, fallback),
       stampDispatchDeliverableDir: (sid, dirs) => this.dispatches.stampDeliverableDir(sid, dirs),
       interruptOpenDispatchesForMatter: matterId => this.dispatches.interruptOpenDispatchesForMatter(matterId),
+      hasPendingQuestionInteraction: sid => {
+        const set = this.pendingInteractions.get(sid)
+        return set !== undefined && [...set].some(k => k.startsWith('question:'))
+      },
     })
 
     this.dispatches = new DispatchCoordinator({
@@ -147,6 +163,15 @@ export class CabinetRosterService extends Service {
         if (sourceKind === 'user') {
           this.dispatches.onHumanMessage(sid)
           this.routines.onUserMessage(sid, extractAssistantText(event.data.content as never))
+        } else if ((sourceKind as string) === 'user-question-reply') {
+          const replyCallId = (event.data.source as { readonly callId?: unknown }).callId
+          const pendingSet = this.pendingInteractions.get(sid)
+          if (typeof replyCallId === 'string') {
+            pendingSet?.delete(`question:${replyCallId}`)
+          }
+          const hasRemainingQuestion = pendingSet !== undefined && [...pendingSet].some(k => k.startsWith('question:'))
+          if (!hasRemainingQuestion) this.matters.clearMatterPendingQuestion(sid)
+          this.dispatches.maybeResumeRunningAfterInteraction(sid, 'answered')
         } else if (sourceKind === 'cabinet-consult') {
           const dispatchId = (event.data.source as { readonly dispatchId?: unknown }).dispatchId
           if (typeof dispatchId === 'string') this.dispatches.onConsultMessage(sid, dispatchId)
@@ -203,11 +228,28 @@ export class CabinetRosterService extends Service {
       if (event.type === 'tool/result') {
         const callId = String(event.data.message.toolCallId)
         const pendingSet = this.pendingInteractions.get(sid)
-        pendingSet?.delete(`question:${callId}`)
+        const errCode = (event.data as { readonly error?: { readonly code?: unknown } }).error?.code
+        const isPendingTimed = pendingSet?.has(`question:${callId}`) === true
+          && (isPendingQuestionResult(event.data.message.content) || errCode === 'TOOL_OUTCOME_UNKNOWN')
         this.dispatches.noteDispatchToolResult(sid, event.data.message)
+        if (isPendingTimed) return
+        pendingSet?.delete(`question:${callId}`)
         const hasRemainingQuestion = pendingSet !== undefined && [...pendingSet].some(k => k.startsWith('question:'))
         if (!hasRemainingQuestion) this.matters.clearMatterPendingQuestion(sid)
         this.dispatches.maybeResumeRunningAfterInteraction(sid, 'answered')
+        return
+      }
+
+      if ((event as { type: string }).type === 'tool/ptc-dispatch') {
+        const ptc = event.data as { readonly name?: unknown; readonly subCallId?: unknown; readonly isError?: unknown; readonly content?: unknown }
+        if (ptc.name === 'ask_user_question' && ptc.isError !== true && isPendingQuestionResult(ptc.content)) {
+          const subId = String(ptc.subCallId ?? 'q')
+          const set = this.pendingInteractions.get(sid) ?? new Set<string>()
+          set.add(`question:${subId}`)
+          this.pendingInteractions.set(sid, set)
+          this.dispatches.handleAsyncWaitingApproval(sid, 'ask_user_question')
+          this.matters.markMatterPendingQuestion(sid)
+        }
         return
       }
 

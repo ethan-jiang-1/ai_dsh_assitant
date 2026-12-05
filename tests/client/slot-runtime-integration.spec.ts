@@ -473,4 +473,97 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       vi.restoreAllMocks()
     }
   })
+
+  it('BUG-398: root client poller stays active across management panels and 1v1 chats, pausing when document.hidden', async () => {
+    vi.useFakeTimers()
+    const origFetch = globalThis.fetch
+    let statePolls = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).startsWith('api/cabinet.state')) {
+        statePolls += 1
+        return Response.json({
+          ok: true,
+          dataDir: '/tmp/dsh/cabinet',
+          deskDir: '/tmp/dsh/desk',
+          primarySeatId: 'chief',
+          manifest: {
+            schemaVersion: 1,
+            revision: 1,
+            deskDir: '/tmp/dsh/desk',
+            seats: [
+              { id: 'chief', displayName: '私人主理人', roleSummary: '总管', preset: 'cabinet-general', clearance: 'confidential', primary: true, canDispatch: true, canConsult: ['fin'], authorizedDirs: [], skills: [], badge: '主', color: '#2558D9', currentSessionId: 'sess-chief-1' },
+              { id: 'fin', displayName: '财务与数据官', roleSummary: '核算', preset: 'cabinet-sealed', clearance: 'confidential', canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '财', color: '#0F7652', currentSessionId: 'sess-fin-1' },
+            ],
+          },
+          conflicts: [],
+          auditTail: [],
+          deliverables: [],
+          schedulesBySeat: {},
+          matters: [],
+          activeDispatches: [],
+          recentDispatches: [],
+          memoryProposals: [],
+          inboxArrivals: [],
+          routines: [],
+        })
+      }
+      return Response.json({ ok: true })
+    }) as typeof fetch
+
+    let hiddenFlag = false
+    const origHidden = Object.getOwnPropertyDescriptor(document, 'hidden')
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hiddenFlag })
+    const runtime = await SlotTestRuntime.create()
+    runtimes.push(runtime)
+    try {
+      runtime.ctx.provide('sidebarRightTabs' as never, { register: () => () => {} } as never)
+      runtime.ctx.provide('sidebarRight' as never, { mounted: createSnapshotStore<string | undefined>(undefined), openTab: () => {}, openResource: () => {} } as never)
+      runtime.ctx.provide('uiWorkspace' as never, { openSession: () => {} } as never)
+      runtime.ctx.provide('layout' as never, { panelInfo: runtime.panelInfo, selectPanel: () => {} } as never)
+      runtime.ctx.provide('locale' as never, { register: () => () => {}, getSnapshot: () => ({ active: 'zh-CN' }), subscribe: () => () => {} } as never)
+      runtime.ctx.provide('theme' as never, { overrideTokens: () => () => {} } as never)
+      await runtime.declare({
+        'sidebar.brand.mark': { kind: 'single', scope: 'root' },
+        'sidebar.brand.name': { kind: 'single', scope: 'root' },
+        'conversation.hero.brand.mark': { kind: 'single', scope: 'root' },
+        'sidebar.workspaces': { kind: 'single', scope: 'root' },
+        'sidebar.footer.action': { kind: 'list', scope: 'root' },
+        main: { kind: 'keyed', scope: 'root' },
+        'conversation.input.dock': { kind: 'list', scope: 'root' },
+        'sidebar.right.pane.tab': { kind: 'keyed', scope: 'root' },
+      } as never)
+
+      const builtPlugin = loadBuiltClientPlugin()
+      const handle = await runtime.mount({ inject: [...builtPlugin.inject], apply: builtPlugin.apply } as Plugin)
+      await vi.advanceTimersByTimeAsync(10)
+      const initialPolls = statePolls
+      expect(initialPolls).toBeGreaterThanOrEqual(1)
+
+      // Even without AmbientDock mounted (e.g. on management panel or 1v1 specialist chat), root poller keeps polling!
+      await vi.advanceTimersByTimeAsync(6_100)
+      expect(statePolls).toBeGreaterThan(initialPolls)
+
+      // Pausing when document.hidden === true produces zero background polls
+      const beforeHide = statePolls
+      hiddenFlag = true
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(12_500)
+      expect(statePolls).toBe(beforeHide)
+
+      // Resuming visibility triggers immediate catch-up refresh
+      hiddenFlag = false
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(10)
+      expect(statePolls).toBeGreaterThan(beforeHide)
+
+      await handle.dispose()
+      await runtime.flush()
+    } finally {
+      vi.useRealTimers()
+      if (origHidden) Object.defineProperty(document, 'hidden', origHidden)
+      else delete (document as { hidden?: unknown }).hidden
+      globalThis.fetch = origFetch
+      vi.restoreAllMocks()
+    }
+  })
 })

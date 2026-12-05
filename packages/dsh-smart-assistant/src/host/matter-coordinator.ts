@@ -55,6 +55,7 @@ export interface MatterCoordinatorDeps {
   readonly computeMatterStatus: (matterId: string, fallback: MatterStatus) => MatterStatus
   readonly stampDispatchDeliverableDir: (sessionId: string, dirs: readonly string[]) => void
   readonly interruptOpenDispatchesForMatter: (matterId: string) => number
+  readonly hasPendingQuestionInteraction?: (sessionId: string) => boolean
 }
 
 export class MatterCoordinator {
@@ -67,6 +68,7 @@ export class MatterCoordinator {
   private readonly computeMatterStatus: (matterId: string, fallback: MatterStatus) => MatterStatus
   private readonly stampDispatchDeliverableDir: (sessionId: string, dirs: readonly string[]) => void
   private readonly interruptOpenDispatchesForMatter: (matterId: string) => number
+  private readonly hasPendingQuestionInteraction: (sessionId: string) => boolean
 
   private readonly sessionDeliverableDirs = new Map<string, string[]>()
   private readonly latestMatterReply = new Map<string, string>()
@@ -84,6 +86,7 @@ export class MatterCoordinator {
     this.computeMatterStatus = deps.computeMatterStatus
     this.stampDispatchDeliverableDir = deps.stampDispatchDeliverableDir
     this.interruptOpenDispatchesForMatter = deps.interruptOpenDispatchesForMatter
+    this.hasPendingQuestionInteraction = deps.hasPendingQuestionInteraction ?? (() => false)
     this.prevArchivedSids = new Set((deps.ctx.workspaceRegistry?.archivedSessionIds ?? []).map(String))
   }
 
@@ -263,16 +266,37 @@ export class MatterCoordinator {
     const latest = host.getMatterById(input.matterId) ?? matter
     const itemsNow = latest.pendingItems ?? []
     const remaining = target !== undefined ? itemsNow.filter(item => item.id !== input.itemId) : []
+    if (remaining.length === 0) {
+      this.pendingMatterTurnSids.add(matter.sessionId)
+    }
     const now = nowIso()
     const next: MatterRecord = {
       ...latest,
       updatedAt: now,
       pendingAnsweredAt: now,
       pendingItems: remaining,
-      pendingQuestion: remaining.length > 0,
-      status: remaining.length === 0 && latest.status === 'pending_confirm' ? 'turned' : latest.status,
+      pendingQuestion: remaining.length > 0 || this.hasActiveQuestion(matter.sessionId),
+      status: remaining.length === 0 && (latest.status === 'pending_confirm' || latest.status === 'turned')
+        ? 'active'
+        : latest.status,
     }
     return host.commitMatter(next)
+  }
+
+  private hasActiveQuestion(sessionId: string): boolean {
+    if (this.hasPendingQuestionInteraction(sessionId)) return true
+    const proj = this.ctx.get('sessionProjections' as never) as {
+      stateOf?: (session: unknown, key: string) => unknown
+    } | undefined
+    if (typeof proj?.stateOf !== 'function') return false
+    const live = this.ctx.agents.list().find(a => String(a.id) === sessionId)
+    if (live?.session === undefined) return false
+    const state = proj.stateOf(live.session, 'userQuestions') as {
+      readonly questions?: { readonly active?: readonly unknown[] }
+      readonly active?: readonly unknown[]
+    } | undefined
+    const active = state?.questions?.active ?? state?.active
+    return Array.isArray(active) && active.length > 0
   }
 
   private matterSummaryCandidate(
@@ -392,6 +416,7 @@ export class MatterCoordinator {
       reply,
       status === 'delivered',
     )
+    const hasQuestion = this.hasActiveQuestion(sessionId)
     host.commitMatter({
       ...current,
       status,
@@ -399,7 +424,7 @@ export class MatterCoordinator {
       deliverableDirs,
       ...(inspected?.state !== undefined ? { deliverableState: inspected.state } : {}),
       pendingItems,
-      pendingQuestion: pendingItems.length > 0 ? true : false,
+      pendingQuestion: pendingItems.length > 0 || hasQuestion,
       ...(summary !== undefined ? { summary } : {}),
     })
   }
@@ -430,7 +455,19 @@ export class MatterCoordinator {
         const turnInFlight = current.status === 'active'
           && (this.pendingMatterTurnSids.has(current.sessionId) || this.isAgentBusy(current.sessionId).busy)
         const effectiveState = inspected?.state ?? (!hasDeliverables ? current.deliverableState : undefined)
-        const derived = resolveDeliveredStatus(hasDeliverables, effectiveState, current.status)
+        const rawDerived = resolveDeliveredStatus(hasDeliverables, effectiveState, current.status)
+        const newestDeliverableAt = hasDeliverables ? this.newestDeliverableMtime(deliverableDirs) : undefined
+        const answeredSinceDelivery = current.pendingAnsweredAt !== undefined
+          && newestDeliverableAt !== undefined
+          && Date.parse(current.pendingAnsweredAt) >= newestDeliverableAt
+        const hasQuestion = this.hasActiveQuestion(current.sessionId)
+        const preAnswerDraftSuppressed = rawDerived === 'pending_confirm'
+          && answeredSinceDelivery
+          && (current.pendingItems ?? []).length === 0
+          && !hasQuestion
+        const derived = preAnswerDraftSuppressed
+          ? (current.status === 'pending_confirm' ? 'turned' : current.status)
+          : rawDerived
         const status = this.computeMatterStatus(
           current.matterId,
           (turnInFlight && derived !== 'pending_confirm')
@@ -452,7 +489,7 @@ export class MatterCoordinator {
           deliverableDirs,
           ...(inspected?.state !== undefined ? { deliverableState: inspected.state } : {}),
           pendingItems,
-          pendingQuestion: (contractConfirmed ? false : current.pendingQuestion === true) || pendingItems.length > 0,
+          pendingQuestion: (contractConfirmed ? false : current.pendingQuestion === true) || pendingItems.length > 0 || hasQuestion,
           ...(repairedSummary !== undefined ? { summary: repairedSummary } : {}),
         }
         if (sameMatterState(current, next)) continue

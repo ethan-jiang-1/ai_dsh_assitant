@@ -29,15 +29,11 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
     const pendingConflicts = currentMatter !== undefined ? [] : state.conflicts.filter(c => c.status === 'pending')
     const activeMatter = findMatterBySession(state, activeSid)
     const activeMatterUnread = activeMatter !== undefined && isMatterUnread(activeMatter)
-    const hasUnread = (state.matters ?? []).some(m => isMatterUnread(m))
-    const hasRunning = allDispatches.some(d => isDispatchRunning(d) || d.status === 'waiting_approval') || (state.matters ?? []).some(m => m.status === 'active')
 
     useEffect(() => {
       if (!isPrimary || activeMatter === undefined || !isMatterUnread(activeMatter)) return
       void store.markMatterSeen(activeMatter.matterId).catch(() => {})
     }, [isPrimary, activeMatter?.matterId, activeMatterUnread])
-
-    useEffect(() => { if (!isPrimary) return undefined; const timer = setInterval(() => { void store.refresh(true) }, hasRunning || hasUnread ? 2_000 : 6_000); return () => { clearInterval(timer) } }, [isPrimary, hasRunning, hasUnread])
 
     if (!isPrimary || (dispatches.length === 0 && arrivals.length === 0 && proposals.length === 0 && pendingConflicts.length === 0 && dockErr === undefined)) return null
     const run = (work: Promise<unknown>): void => { if (busyRef.current) return; busyRef.current = true; setBusy(true); setDockErr(undefined); store.setError(undefined); void work.catch((e: unknown) => { const m = fmtErr(e, lang); setDockErr(m); store.setError(m) }).finally(() => { busyRef.current = false; setBusy(false) }) }

@@ -38,6 +38,8 @@ export class CabinetClientStore {
   private readonly listeners = new Set<() => void>()
   private readonly probedSids = new Map<string, number>()
   private mutationEpoch = 0
+  private activeMutations = 0
+  private droppedRefresh = false
   private refreshSeq = 0
   constructor(private readonly fetchFn: FetchLike = (input, init) => fetch(input, init)) {}
   readonly getSnapshot = (): CabinetStateSnapshot => this.snapshot
@@ -51,17 +53,33 @@ export class CabinetClientStore {
   private publish(next: CabinetStateSnapshot): void { this.snapshot = next; for (const fn of [...this.listeners]) fn() }
   setError(error?: string): void { this.publish({ ...this.snapshot, error }) }
   clearRelocateFeedback(): void { if (this.snapshot.relocate !== undefined || this.snapshot.relocatedAt !== undefined) this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }) }
-  private async trackMutation<T>(fn: () => Promise<T>): Promise<T> { this.mutationEpoch += 1; try { return await fn() } finally { this.mutationEpoch += 1 } }
+  private async trackMutation<T>(fn: () => Promise<T>): Promise<T> {
+    this.mutationEpoch += 1; this.activeMutations += 1
+    try { return await fn() } finally {
+      this.mutationEpoch += 1; this.activeMutations -= 1
+      if (this.activeMutations === 0 && this.droppedRefresh) { this.droppedRefresh = false; void this.refresh(true) }
+    }
+  }
   private applyOrRefresh(key: 'memoryProposals' | 'routines' | 'matters', val: unknown): Promise<void> { if (val === undefined) return this.refresh(true); this.publish({ ...this.snapshot, [key]: val }); return Promise.resolve() }
   async refresh(silent = false): Promise<void> {
-    const seq = ++this.refreshSeq, epoch = this.mutationEpoch
+    const seq = ++this.refreshSeq, epoch = this.mutationEpoch; this.droppedRefresh = false
     if (!silent) this.publish({ ...this.snapshot, loading: true, error: undefined })
     try {
       const data = await callJson<Omit<CabinetStateSnapshot, 'ready' | 'loading' | 'error'>>(this.fetchFn, 'api/cabinet.state')
-      if (epoch !== this.mutationEpoch || seq !== this.refreshSeq) return
+      if (seq !== this.refreshSeq) return
+      if (epoch !== this.mutationEpoch) {
+        if (this.snapshot.loading) this.publish({ ...this.snapshot, loading: false })
+        if (this.activeMutations > 0) this.droppedRefresh = true
+        else queueMicrotask(() => { if (seq === this.refreshSeq) void this.refresh(true) })
+        return
+      }
       const { relocate, relocatedAt, rotatingSeatId } = this.snapshot
       this.publish({ ready: true, loading: false, ...data, ...(relocate ? { relocate } : {}), ...(relocatedAt !== undefined ? { relocatedAt } : {}), ...(rotatingSeatId ? { rotatingSeatId } : {}) })
-    } catch (err) { if (!silent && epoch === this.mutationEpoch && seq === this.refreshSeq) this.publish({ ...this.snapshot, loading: false, error: err instanceof Error ? err.message : String(err) }) }
+    } catch (err) {
+      if (seq !== this.refreshSeq) return
+      if (!silent && epoch === this.mutationEpoch) this.publish({ ...this.snapshot, loading: false, error: err instanceof Error ? err.message : String(err) })
+      else if (this.snapshot.loading) this.publish({ ...this.snapshot, loading: false })
+    }
   }
   async mutateSeat(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const rotId = payload.action === 'rotate' && typeof payload.seatId === 'string' ? payload.seatId : undefined

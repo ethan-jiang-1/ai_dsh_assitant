@@ -834,7 +834,13 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     const answered = await harness.roster!.answerMatterPendingItems({ matterId: matter.matterId })
     expect(matterFollowups.length).toBe(beforeAns + 1)
     expect(answered.pendingItems).toEqual([])
-    expect(answered.status).toBe('turned')
+    expect(answered.status).toBe('active')
+    // BUG-420: polling reconcileActiveMatters must NOT snap back to pending_confirm over the pre-answer draft deliverable
+    expect(harness.roster!.reconcileActiveMatters()).toBe(0)
+    expect(current().status).toBe('active')
+    emitWithSeq(harness.ctx, matterAgent.session, 'turn/end', { turn: 3 })
+    harness.roster!.reconcileActiveMatters()
+    expect(current().status).toBe('turned')
 
     // BUG-114: empty-inbox routine refuses to wake seat and records reason
     mkdirSync(join(harness.dataDir, 'shared'), { recursive: true })
@@ -1033,6 +1039,22 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     expect(afterTurnEnd.pendingItems ?? []).toEqual([])
     expect(afterTurnEnd.pendingQuestion).toBe(false)
     expect(afterTurnEnd.status).toBe('pending_confirm')
+
+    // BUG-419: timed ask_user_question returning { pending: true } enters `continued` and keeps pendingQuestion: true until user-question-reply
+    emitWithSeq(env.ctx, m378Agent.session, 'tool/call', { name: 'ask_user_question', callId: 'qa-timed-1' })
+    expect(env.host.getMatterById(matter378.matter.matterId)?.pendingQuestion).toBe(true)
+    emitWithSeq(env.ctx, m378Agent.session, 'tool/result', {
+      message: { role: 'tool', toolCallId: 'qa-timed-1', content: [{ type: 'text', text: JSON.stringify({ pending: true, callId: 'qa-timed-1' }) }] },
+    })
+    expect(env.host.getMatterById(matter378.matter.matterId)?.pendingQuestion).toBe(true)
+    emitWithSeq(env.ctx, m378Agent.session, 'turn/end', { reason: { kind: 'completed' } })
+    expect(env.host.getMatterById(matter378.matter.matterId)?.pendingQuestion).toBe(true)
+    emitWithSeq(env.ctx, m378Agent.session, 'user/message', {
+      id: 'msg-uq-1',
+      source: { kind: 'user-question-reply', callId: 'qa-timed-1' },
+      content: [{ type: 'text', text: JSON.stringify({ answers: [{ id: 'q1', answer: '确认' }] }) }],
+    })
+    expect(env.host.getMatterById(matter378.matter.matterId)?.pendingQuestion).toBe(false)
 
     // BUG-382: concurrent/queued routines + intervening normal user turn settle each routine accurately
     const { saveRoutines } = await import('cabinet-core')

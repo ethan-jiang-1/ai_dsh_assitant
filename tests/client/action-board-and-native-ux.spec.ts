@@ -19,7 +19,7 @@ import type { ClientContext } from '../../packages/dsh-smart-assistant/src/clien
 import { resetPrimitivesCache, registerToastOverlay, showCabinetToast, clearCabinetToast } from '../../packages/dsh-smart-assistant/src/client/chrome/primitives'
 import { matterView, safeOpenSession } from '../../packages/dsh-smart-assistant/src/client/chrome/cards'
 import { bindClientRequire, provideOptionalService } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
-import { createMatterTurnTail, createOpenMatterToolView } from '../../packages/dsh-smart-assistant/src/client/matter-cards'
+import { createCabinetAskToolView, createMatterTurnTail, createOpenMatterToolView } from '../../packages/dsh-smart-assistant/src/client/matter-cards'
 import { CABINET_MEMORY_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
 import { createReaderTabBody, openDeliverableInReader } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
 import { SourceLinkedReader } from '../../packages/dsh-smart-assistant/src/client/home/source-linked-reader'
@@ -1148,5 +1148,98 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     expect(posted.some(p => p.url === 'uiWorkspace.archive' && p.body === 'sess-done')).toBe(true)
 
     while (cleanups.length > 0) cleanups.pop()!()
+  })
+
+  it('BUG-399/400/424: coalesces overlapping refresh without stuck loading, survives double-archive error + reopen race, and parses cabinet_ask result fallback', async () => {
+    // BUG-399: overlapping markMatterSeen during refresh(false) must clear loading and schedule follow-up refresh
+    let resolveGet1!: (r: Response) => void
+    let resolveSeen!: (r: Response) => void
+    let getCount = 0
+    const store399 = new CabinetClientStore(async (input) => {
+      const url = String(input)
+      if (url.startsWith('api/cabinet.matter')) {
+        return new Promise<Response>(r => { resolveSeen = r })
+      }
+      getCount += 1
+      if (getCount === 1) return new Promise<Response>(r => { resolveGet1 = r })
+      return Response.json(makeStatePayload({ deskDir: '/tmp/desk-fresh' }))
+    })
+    const pRefresh = store399.refresh(false)
+    expect(store399.getSnapshot().loading).toBe(true)
+    const pSeen = store399.markMatterSeen('mtr-wait')
+    resolveSeen(Response.json({ ok: true, matters: makeStatePayload().matters }))
+    await pSeen
+    resolveGet1(Response.json(makeStatePayload({ deskDir: '/tmp/desk-stale' })))
+    await pRefresh
+    await new Promise(r => setTimeout(r, 15))
+    expect(store399.getSnapshot().loading).toBe(false)
+    expect(store399.getSnapshot().deskDir).toBe('/tmp/desk-fresh')
+
+    // BUG-400: (a) archiveMatterWithToast switches to primary even if uiWorkspace.archiveSession throws; (b) reopen race is cancelled on newer nav
+    const reopenedCalls: string[] = []
+    let resolveReopen!: (r: Response) => void
+    const opened400: string[] = []
+    const store400 = new CabinetClientStore(async (input, init) => {
+      if (String(input).startsWith('api/cabinet.matter') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as { action: string }
+        if (body.action === 'reopen') return new Promise<Response>(r => { resolveReopen = r })
+        return Response.json({ ok: true, matter: { ...makeStatePayload().matters[2], status: 'archived' } })
+      }
+      return Response.json(makeStatePayload())
+    })
+    await store400.refresh()
+    const ctx400: ClientContext = {
+      root: {},
+      effect: fn => fn(),
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+      uiWorkspace: {
+        openSession: sid => { opened400.push(sid) },
+        archiveSession: async () => { throw new Error('already archived') },
+        unarchiveSession: async (sid) => { reopenedCalls.push(sid) },
+      },
+    }
+    const { archiveMatterWithToast } = await import('../../packages/dsh-smart-assistant/src/client/chrome/cards')
+    const okArch = await archiveMatterWithToast(ctx400, store400, makeStatePayload().matters[2]!, 'zh', true)
+    expect(okArch).toBe(true)
+    expect(opened400).toEqual(['sess-chief'])
+
+    const Board = createActionBoard(ctx400, store400) as React.FC<Record<string, unknown>>
+    const mb = mount(React.createElement(Board, { wide: true, useWorkspaces: (s: (v: { archivedSessionIds: string[] }) => unknown) => s({ archivedSessionIds: ['sess-arch'] }) }))
+    await act(async () => { (mb.el.querySelector('[data-testid="dsha-board-arch-toggle"]') as HTMLButtonElement).click() })
+    await act(async () => { (mb.el.querySelector('[data-testid="dsha-board-item-mtr-arch"]') as HTMLButtonElement).click() })
+    await act(async () => { (mb.el.querySelector('[data-testid="dsha-home-anchor"]') as HTMLButtonElement).click() })
+    resolveReopen(Response.json({ ok: true, matter: { ...makeStatePayload().matters[3], status: 'turned' } }))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(reopenedCalls).toEqual(['sess-arch'])
+    expect(opened400.at(-1)).toBe('sess-chief')
+    mb.unmount()
+
+    // BUG-424: CabinetAskCard parses error, busy_with_user, and completed from resultText when dispatch is absent
+    const AskCard = createCabinetAskToolView(ctx400, store400)
+    const mErr = mount(React.createElement(AskCard, {
+      callId: 'c-err', toolName: 'cabinet_ask', phase: 'result',
+      block: { kind: 'tool-result', name: 'cabinet_ask', call: { name: 'cabinet_ask', argsRaw: '{"to":"finance","title":"核对"}' }, content: [{ type: 'text', text: '[cabinet_ask error | to=finance | dispatchId=dsp-old-err] Target seat disabled.' }] },
+    }))
+    expect(mErr.el.querySelector('[data-testid="dsha-ask-card-dsp-old-err"]')?.getAttribute('data-status')).toBe('error')
+    expect(mErr.el.textContent).toContain('中断')
+    expect(mErr.el.textContent).toContain('Target seat disabled.')
+    mErr.unmount()
+
+    const mBusy = mount(React.createElement(AskCard, {
+      callId: 'c-busy', toolName: 'cabinet_ask', phase: 'result',
+      block: { kind: 'tool-result', name: 'cabinet_ask', call: { name: 'cabinet_ask', argsRaw: '{"to":"finance"}' }, content: [{ type: 'text', text: '[cabinet_ask busy_with_user | to=finance | dispatchId=dsp-old-busy] Advisor busy in 1v1.' }] },
+    }))
+    expect(mBusy.el.querySelector('[data-testid="dsha-ask-card-dsp-old-busy"]')?.getAttribute('data-status')).toBe('busy')
+    expect(mBusy.el.textContent).toContain('专席繁忙未派发')
+    mBusy.unmount()
+
+    const mDone = mount(React.createElement(AskCard, {
+      callId: 'c-done', toolName: 'cabinet_ask', phase: 'result',
+      block: { kind: 'tool-result', name: 'cabinet_ask', call: { name: 'cabinet_ask', argsRaw: '{"to":"finance"}' }, content: [{ type: 'text', text: '[cabinet_ask completed | to=finance | dispatchId=dsp-old-11]\n毛利率 34.2% 已核对。' }] },
+    }))
+    expect(mDone.el.querySelector('[data-testid="dsha-ask-card-dsp-old-11"]')?.getAttribute('data-status')).toBe('done')
+    expect(mDone.el.textContent).toContain('✓ 已回流')
+    expect(mDone.el.textContent).toContain('毛利率 34.2% 已核对。')
+    mDone.unmount()
   })
 })

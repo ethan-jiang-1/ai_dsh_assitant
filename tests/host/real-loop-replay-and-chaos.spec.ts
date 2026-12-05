@@ -483,7 +483,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
   it('BUG-369/375/392: blocks relative symlink verify_deliverable, locks remember_preference + blocks provenance injection, and injects Turn Intent on Step 1', async () => {
     const server = await startMockLlmServer({
       apiKey: 'mock-key',
-      sequence: ['success', 'success'],
+      sequence: ['success', 'success', 'success', 'success'],
       successText: 'Step 1 done.',
     })
     activeServers.push(server)
@@ -600,5 +600,41 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     const finalUserMd = readFileSync(userMdPath, 'utf8')
     expect(finalUserMd).toContain('Locked Edit')
     expect(finalUserMd).toContain('Unlocked Edit')
+
+    // BUG-418: non-user wakeup (dispatch callback) must NOT steal one-shot delegateSeatId; aborted step rolls back
+    const countGuidance = (reqIdx: number): number => JSON.stringify(server.requests[reqIdx]?.body ?? '').split('[Turn Intent Guidance]').length - 1
+    const baselineGuidanceCount = countGuidance(1)
+    harness.host.setTurnIntent(String(chiefAgent.id), { depthMode: 'deep', delegateSeatId: financeSeat.id })
+    chiefAgent.followup(createUserMessage({
+      content: [{ type: 'text', text: '后台派单结果已回传' }],
+      source: { kind: '派单回传', dispatchIds: ['dsp-test-1'], form: 'notice', summary: 'cb' },
+    }))
+    await chiefAgent.whenIdle()
+    expect(server.requests).toHaveLength(3)
+    expect(countGuidance(2)).toBe(baselineGuidanceCount)
+    expect(harness.host.getTurnIntent(String(chiefAgent.id)).delegateSeatId).toBe(financeSeat.id)
+
+    // Subsequent real user turn DOES receive the preserved delegateSeatId guidance
+    chiefAgent.followup(createUserMessage({
+      content: [{ type: 'text', text: '现在请按我选的幕僚办理' }],
+      source: { kind: 'user' },
+    }))
+    await chiefAgent.whenIdle()
+    expect(server.requests).toHaveLength(4)
+    expect(countGuidance(3)).toBe(baselineGuidanceCount + 1)
+    expect(JSON.stringify(server.requests[3]?.body)).toContain(financeSeat.id)
+    expect(harness.host.getTurnIntent(String(chiefAgent.id)).delegateSeatId).toBeUndefined()
+
+    // Direct consumeTurnGuidance abort safety: pre-commit abort restores delegateSeatId and clears dedup key
+    harness.host.setTurnIntent(String(chiefAgent.id), { depthMode: 'deep', delegateSeatId: financeSeat.id })
+    const abortCtrl = new AbortController()
+    const aborted = harness.host.consumeTurnGuidance(String(chiefAgent.id), 'msg-abort-1', {
+      signal: abortCtrl.signal,
+      isCommitted: () => false,
+    })
+    expect(aborted).toContain(financeSeat.id)
+    abortCtrl.abort()
+    expect(harness.host.getTurnIntent(String(chiefAgent.id)).delegateSeatId).toBe(financeSeat.id)
+    expect(harness.host.consumeTurnGuidance(String(chiefAgent.id), 'msg-abort-1')).toContain(financeSeat.id)
   })
 })

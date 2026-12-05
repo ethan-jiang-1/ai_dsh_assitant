@@ -569,15 +569,20 @@ export class CabinetHostService extends Service {
    * when the principal explicitly chose `deep` thinking or selected a specialist collaborator.
    * Fires at most once per user turn (`latestUserSeq`) and clears one-shot `delegateSeatId`.
    */
-  consumeTurnGuidance(sessionId: string, latestUserTurnKey: string | number): string | undefined {
+  consumeTurnGuidance(
+    sessionId: string,
+    latestUserTurnKey: string | number,
+    opts?: { readonly signal?: AbortSignal; readonly isCommitted?: () => boolean },
+  ): string | undefined {
     if (this.lastGuidedTurnSeq.get(sessionId) === latestUserTurnKey) return undefined
     const intent = this.getTurnIntent(sessionId)
     const notes: string[] = []
     if (intent.depthMode === 'deep') {
       notes.push('The principal selected "深想" (Deep Thinking) for this turn: analyze core tensions, key dimensions, and provide a structured judgment/framework first, then ask at most 1 decisive clarifying question instead of bouncing back a generic questionnaire.')
     }
-    if (intent.delegateSeatId !== undefined) {
-      const target = this.getSeatById(intent.delegateSeatId)
+    const savedDelegate = intent.delegateSeatId
+    if (savedDelegate !== undefined) {
+      const target = this.getSeatById(savedDelegate)
       if (target !== undefined && target.disabled !== true) {
         notes.push(`The principal requested collaborating with advisor "${target.displayName}" (id: ${target.id}) on this turn: dispatch specialist work via cabinet_ask(to="${target.id}") instead of guessing in your head.`)
       }
@@ -589,6 +594,25 @@ export class CabinetHostService extends Service {
     }
     if (notes.length === 0) return undefined
     this.lastGuidedTurnSeq.set(sessionId, latestUserTurnKey)
+    if (opts?.signal !== undefined) {
+      const rollback = (): void => {
+        if (opts.isCommitted?.() === true) return
+        if (this.lastGuidedTurnSeq.get(sessionId) === latestUserTurnKey) {
+          this.lastGuidedTurnSeq.delete(sessionId)
+        }
+        if (savedDelegate !== undefined) {
+          const cur = this.getTurnIntent(sessionId)
+          if (cur.delegateSeatId === undefined) {
+            this.turnIntents.set(sessionId, { ...cur, delegateSeatId: savedDelegate })
+          }
+        }
+      }
+      if (opts.signal.aborted) {
+        rollback()
+        return undefined
+      }
+      opts.signal.addEventListener('abort', rollback, { once: true })
+    }
     return `[Turn Intent Guidance]\n${notes.map(n => `- ${n}`).join('\n')}`
   }
 

@@ -62,7 +62,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
   return function CabinetActionBoard(props) {
     const lang = useProductLang(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store)
     const [archOpen, setArchOpen] = useState(false), [searchOpen, setSearchOpen] = useState(false), [query, setQuery] = useState('')
-    const searchRef = useRef<HTMLInputElement | null>(null), focusOnExpand = useRef(false)
+    const searchRef = useRef<HTMLInputElement | null>(null), focusOnExpand = useRef(false), navSeqRef = useRef(0), reopeningRef = useRef(new Set<string>())
     const wide = props?.wide !== false
     useEffect(() => { if (wide && focusOnExpand.current) { focusOnExpand.current = false; setSearchOpen(true); setTimeout(() => searchRef.current?.focus(), 0) } }, [wide])
     useEffect(() => {
@@ -73,14 +73,25 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
     }, [wide, props?.expandSidebar])
     const sessionsById = props?.useSessions ? (props.useSessions(s => s?.byId) ?? {}) : {}, statusMap = props?.useSessionStatus ? props.useSessionStatus(s => s) : undefined, archivedIds = props?.useWorkspaces ? (props.useWorkspaces(s => s?.archivedSessionIds) ?? []) : [], activePanelId = props?.usePanelInfo ? props.usePanelInfo(s => s?.activePanelId ?? null) : (ctx.layout?.panelInfo.getSnapshot().activePanelId ?? null)
     const mainSid = Object.values(sessionsById).find(s => (s?.retainedBy?.mainView ?? 0) > 0)?.id ?? ctx.sidebarRight?.mounted?.getSnapshot(), primary = findPrimarySeat(state), primaryName = primary?.displayName ?? tr('私人主理人', 'Personal Assistant', lang)
+    useEffect(() => { navSeqRef.current += 1 }, [activePanelId, mainSid])
     const isHomeActive = activePanelId === null && primary?.currentSessionId !== undefined && mainSid === primary.currentSessionId, archivedSet = new Set(archivedIds), q = query.trim().toLowerCase()
     const allEntries = (state.matters ?? []).map(m => classifyMatterForBoard(m, state, statusMap?.get(m.sessionId), sessionsById[m.sessionId], archivedSet.has(m.sessionId), lang)), entries = q === '' ? allEntries : allEntries.filter(e => `${e.matter.title} ${e.matter.summary ?? ''} ${e.subText}`.toLowerCase().includes(q)), topics = (state.primaryTopicSessionIds ?? []).filter(sid => !archivedSet.has(sid)).map(sid => ({ sid, title: sessionsById[sid]?.displayTitle ?? sessionsById[sid]?.title ?? tr('分话题对话', 'Topic thread', lang) })).filter(t => q === '' || t.title.toLowerCase().includes(q)), byBucket = (b: MatterBucket, src = entries) => src.filter(e => e.bucket === b), waiting = byBucket('waiting'), active = byBucket('active'), done = byBucket('done'), archived = byBucket('archived')
 
     const openMatter = (entry: BoardMatterEntry): void => {
       if (isMatterUnread(entry.matter)) void store.markMatterSeen(entry.matter.matterId).catch(() => {})
       if (Object.keys(sessionsById).length > 0 && sessionsById[entry.matter.sessionId] === undefined) { showCabinetToast(tr('未找到该事项的原会话，可能已被清理。', 'Original thread for this matter was not found.', lang), { tone: 'warning' }); return }
+      const navSeq = ++navSeqRef.current
       if (entry.bucket === 'archived') {
-        void (async () => { try { if (archivedSet.has(entry.matter.sessionId) && typeof ctx.uiWorkspace?.unarchiveSession === 'function') await ctx.uiWorkspace.unarchiveSession(entry.matter.sessionId); if (entry.matter.status === 'archived') await store.reopenMatter(entry.matter.matterId); openSessionAndClose(ctx, entry.matter.sessionId); showCabinetToast(tr(`已恢复办理「${entry.matter.title}」`, `Reopened "${entry.matter.title}"`, lang), { tone: 'success' }) } catch (e: unknown) { showCabinetToast(fmtErr(e, lang), { tone: 'warning' }) } })()
+        if (reopeningRef.current.has(entry.matter.matterId)) return
+        reopeningRef.current.add(entry.matter.matterId)
+        void (async () => {
+          try {
+            if (archivedSet.has(entry.matter.sessionId) && typeof ctx.uiWorkspace?.unarchiveSession === 'function') await ctx.uiWorkspace.unarchiveSession(entry.matter.sessionId)
+            if (entry.matter.status === 'archived') await store.reopenMatter(entry.matter.matterId)
+            if (navSeqRef.current === navSeq) openSessionAndClose(ctx, entry.matter.sessionId)
+            showCabinetToast(tr(`已恢复办理「${entry.matter.title}」`, `Reopened "${entry.matter.title}"`, lang), { tone: 'success' })
+          } catch (e: unknown) { showCabinetToast(fmtErr(e, lang), { tone: 'warning' }) } finally { reopeningRef.current.delete(entry.matter.matterId) }
+        })()
         return
       }
       openSessionAndClose(ctx, entry.matter.sessionId)
@@ -90,7 +101,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
       // BUG-250: collapsed rail renders unfiltered matters since no search filter UI exists in narrow mode.
       const railItems = [...byBucket('waiting', allEntries), ...byBucket('active', allEntries), ...byBucket('done', allEntries)], overflow = railItems.length - 6, expandLbl = tr(`展开全部 ${String(railItems.length)} 件事项`, `Expand all ${String(railItems.length)} matters`, lang)
       return ce('div', { className: 'dsha-board-rail', 'data-testid': 'dsha-action-board-rail' },
-        ce('button', { type: 'button', className: `dsha-rail-btn${isHomeActive ? ' active' : ''}`, 'data-testid': 'dsha-home-anchor', title: primaryName, 'aria-label': primaryName, onClick: () => { openPrimaryAssistant(ctx, store) } }, ce(HomeGlyph, { size: 17 })),
+        ce('button', { type: 'button', className: `dsha-rail-btn${isHomeActive ? ' active' : ''}`, 'data-testid': 'dsha-home-anchor', title: primaryName, 'aria-label': primaryName, onClick: () => { navSeqRef.current += 1; openPrimaryAssistant(ctx, store) } }, ce(HomeGlyph, { size: 17 })),
         ...railItems.slice(0, 6).map(e => ce('button', { key: e.matter.matterId, type: 'button', className: `dsha-rail-btn${activePanelId === null && mainSid === e.matter.sessionId ? ' active' : ''}`, 'data-testid': `dsha-board-item-${e.matter.matterId}`, title: `${e.matter.title} · ${e.subText}`, 'aria-label': e.matter.title, onClick: () => openMatter(e) }, NStateDot({ state: e.dot, size: 9 }))),
         overflow > 0 ? ce('button', { type: 'button', className: 'dsha-rail-btn dsha-rail-overflow', 'data-testid': 'dsha-rail-overflow', title: expandLbl, 'aria-label': expandLbl, onClick: () => { props?.expandSidebar?.() } }, `+${String(overflow)}`) : null)
     }
@@ -99,7 +110,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
     const renderGroup = (key: string, label: string, list: readonly BoardMatterEntry[], tone: 'warn' | 'run' | 'ok') => list.length === 0 ? null : ce('div', { key, className: 'dsha-board-group', 'data-testid': `dsha-board-group-${key}` }, ce('div', { className: `dsha-board-ghd ${tone}` }, NStateDot({ state: tone === 'warn' ? 'warning' : tone === 'run' ? 'ongoing' : 'done', size: tone === 'run' ? 10 : 7 }), ce('span', undefined, label), ce('span', { className: 'dsha-board-cnt' }, String(list.length))), ...list.map(e => renderRow(e, e.dot)))
 
     return ce('div', { className: 'dsha-board', 'data-testid': 'dsha-action-board' },
-      ce('button', { type: 'button', className: `dsha-home-anchor${isHomeActive ? ' active' : ''}`, 'data-testid': 'dsha-home-anchor', 'aria-current': isHomeActive ? 'page' : undefined, onClick: () => { openPrimaryAssistant(ctx, store) } },
+      ce('button', { type: 'button', className: `dsha-home-anchor${isHomeActive ? ' active' : ''}`, 'data-testid': 'dsha-home-anchor', 'aria-current': isHomeActive ? 'page' : undefined, onClick: () => { navSeqRef.current += 1; openPrimaryAssistant(ctx, store) } },
         ce('span', { className: 'dsha-home-avatar', 'aria-hidden': true }, ce(HomeGlyph, { size: 16 })),
         ce('span', { className: 'dsha-home-meta' }, ce('span', { className: 'dsha-home-trow' }, ce('span', { className: 'dsha-home-title' }, primaryName), !isHomeActive ? ce('span', { className: 'dsha-home-hint' }, tr('↩ 回主场', '↩ Home', lang)) : null), ce('span', { className: 'dsha-home-sub' }, tr('随时吩咐，所有事从这里开始', 'Start anything right here', lang)))),
       ce('div', { className: 'dsha-board-scroll' },
@@ -108,7 +119,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
         renderGroup('waiting', tr('等你拍板', 'Awaiting your call', lang), waiting, 'warn'),
         renderGroup('active', tr('办理中', 'In progress', lang), active, 'run'),
         renderGroup('done', tr('已交卷', 'Ready', lang), done, 'ok'),
-        topics.length > 0 ? ce('div', { className: 'dsha-board-group', 'data-testid': 'dsha-board-group-topics' }, ce('div', { className: 'dsha-board-ghd' }, ce('span', { className: 'dsha-topic-dot' }, tr('话', 'T', lang)), ce('span', undefined, tr('分话题', 'Topics', lang)), ce('span', { className: 'dsha-board-cnt' }, String(topics.length))), ...topics.map(t => ce('button', { key: t.sid, type: 'button', className: `dsha-board-item${activePanelId === null && !isHomeActive && mainSid === t.sid ? ' selected' : ''}`, 'data-testid': `dsha-board-topic-${t.sid}`, title: t.title, onClick: () => openSessionAndClose(ctx, t.sid) }, ce('span', { className: 'dsha-board-dot' }, ce('span', { className: 'dsha-topic-dot' }, tr('话', 'T', lang))), ce('span', { className: 'dsha-board-meta' }, ce('span', { className: 'dsha-board-title' }, t.title))))) : null,
+        topics.length > 0 ? ce('div', { className: 'dsha-board-group', 'data-testid': 'dsha-board-group-topics' }, ce('div', { className: 'dsha-board-ghd' }, ce('span', { className: 'dsha-topic-dot' }, tr('话', 'T', lang)), ce('span', undefined, tr('分话题', 'Topics', lang)), ce('span', { className: 'dsha-board-cnt' }, String(topics.length))), ...topics.map(t => ce('button', { key: t.sid, type: 'button', className: `dsha-board-item${activePanelId === null && !isHomeActive && mainSid === t.sid ? ' selected' : ''}`, 'data-testid': `dsha-board-topic-${t.sid}`, title: t.title, onClick: () => { navSeqRef.current += 1; openSessionAndClose(ctx, t.sid) } }, ce('span', { className: 'dsha-board-dot' }, ce('span', { className: 'dsha-topic-dot' }, tr('话', 'T', lang))), ce('span', { className: 'dsha-board-meta' }, ce('span', { className: 'dsha-board-title' }, t.title))))) : null,
         archived.length > 0 ? ce('div', { className: 'dsha-board-arch' }, ce('button', { type: 'button', className: `dsha-board-arch-btn${archOpen || q !== '' ? ' open' : ''}`, 'data-testid': 'dsha-board-arch-toggle', 'aria-expanded': archOpen || q !== '', onClick: () => setArchOpen(o => !o) }, NIcon(archOpen || q !== '' ? 'ChevronDown' : 'ChevronRight', 12), ce('span', undefined, tr(`已归档（${String(archived.length)}）`, `Archived (${String(archived.length)})`, lang))), archOpen || q !== '' ? ce('div', { className: 'dsha-board-arch-list' }, ...archived.map(e => renderRow(e, 'idle'))) : null) : null))
   }
 }

@@ -188,15 +188,22 @@ export function createMatterTurnTail(ctx: ClientContext, store: CabinetClientSto
   }
 }
 
-const ASK_STATUS: Readonly<Record<string, readonly [cls: string, zh: string, en: string]>> = { done: ['ok', '✓ 已回流', '✓ Settled'], waiting_approval: ['warn', '⚠ 待确认', '⚠ Approval'], error: ['warn', '中断', 'Error'], interrupted: ['warn', '中断', 'Error'] }
+const ASK_STATUS: Readonly<Record<string, readonly [cls: string, zh: string, en: string]>> = { done: ['ok', '✓ 已回流', '✓ Settled'], waiting_approval: ['warn', '⚠ 待确认', '⚠ Approval'], busy: ['warn', '专席繁忙未派发', 'Advisor busy'], error: ['warn', '中断', 'Error'], interrupted: ['warn', '中断', 'Error'] }
+function parseAskResultFallback(raw: string): { readonly status: string; readonly summary?: string } {
+  const kind = /^\[cabinet_ask\s+([a-z_]+)/u.exec(raw)?.[1]
+  const status = kind === 'completed' ? 'done' : kind === 'busy_with_user' ? 'busy' : kind === 'awaiting_principal_in_advisor_session' ? 'waiting_approval' : kind === 'error' ? 'error' : kind === 'dispatched' ? 'running' : 'running'
+  const body = raw.replace(/^\[cabinet_ask[^\]]*\]\s*/u, '').trim()
+  return { status, ...(body !== '' && status !== 'running' ? { summary: body.slice(0, 200) } : {}) }
+}
 export function createCabinetAskToolView(ctx: ClientContext, store: CabinetClientStore): (props: CabinetToolViewProps) => ReturnType<typeof ce> {
   return function CabinetAskCard({ phase, block }) {
-    const lang = useProductLang(), state = useCabinetState(store), args = parseArgs(block), kv = phase === 'result' ? parseKV(resultText(block)) : {}, dispatchId = kv.dispatchId || undefined, toId = kv.to ?? (typeof args.to === 'string' ? args.to.trim() : ''), seat = state.manifest.seats.find(s => s.id === toId)
+    const lang = useProductLang(), state = useCabinetState(store), args = parseArgs(block), rawText = phase === 'result' ? resultText(block) : '', kv = phase === 'result' ? parseKV(rawText) : {}, dispatchId = kv.dispatchId || undefined, toId = kv.to ?? (typeof args.to === 'string' ? args.to.trim() : ''), seat = state.manifest.seats.find(s => s.id === toId)
     const dispatch = dispatchId ? (state.recentDispatches ?? []).find(d => d.dispatchId === dispatchId) ?? (state.activeDispatches ?? []).find(d => d.dispatchId === dispatchId) : undefined
-    const title = dispatch?.title ?? kv.title ?? (typeof args.title === 'string' && args.title.trim() ? args.title.trim() : tr('幕僚协同办理', 'Specialist Handoff', lang)), status = dispatch?.status ?? (phase !== 'result' ? 'running' : (block.isError ? 'error' : 'running')), [statusCls, statusZh, statusEn] = ASK_STATUS[status] ?? ['run', '◉ 幕僚办理中', '◉ Working'], activeSid = ctx.sidebarRight?.mounted?.getSnapshot()
+    const fb = phase === 'result' && dispatch === undefined ? parseAskResultFallback(rawText) : undefined
+    const title = dispatch?.title ?? kv.title ?? (typeof args.title === 'string' && args.title.trim() ? args.title.trim() : tr('幕僚协同办理', 'Specialist Handoff', lang)), status = dispatch?.status ?? (phase !== 'result' ? 'running' : (block.isError ? 'error' : (fb?.status ?? 'running'))), [statusCls, statusZh, statusEn] = ASK_STATUS[status] ?? ['run', '◉ 幕僚办理中', '◉ Working'], activeSid = ctx.sidebarRight?.mounted?.getSnapshot(), preview = dispatch?.replyPreview ?? fb?.summary
     return ce('div', { className: 'dsha-ask-card', 'data-testid': `dsha-ask-card-${dispatchId ?? (toId || 'pending')}`, 'data-status': status },
       ce('div', { className: 'dsha-matter-hd' }, ce('span', { className: 'dsha-seat-dot', style: { background: seat?.color || 'var(--dsha-accent)' } }, seat?.badge || '专'), ce('strong', { className: 'dsha-matter-title' }, `${seat?.displayName ?? toId} · ${title}`), ce('span', { className: 'dsha-cab-tag' }, tierBadge(dispatch?.toPreset ?? seat?.preset, lang)), ce('span', { className: `dsha-cab-tag ${statusCls}` }, tr(statusZh, statusEn, lang))),
-      dispatch?.replyPreview ? ce('div', { className: 'dsha-matter-sum' }, dispatch.replyPreview) : null,
+      preview ? ce('div', { className: 'dsha-matter-sum' }, preview) : null,
       dispatch && (dispatch.toSessionId || (dispatch.deliverableDir && activeSid)) ? ce('div', { className: 'dsha-matter-act' }, dispatch.toSessionId ? ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => openSpecialistTarget(ctx, dispatch) }, dispatch.executionMode === 'subagent' ? tr('右栏查看过程', 'Inspect in right pane', lang) : tr('查看幕僚对话', 'Open advisor chat', lang)) : null, dispatch.deliverableDir && activeSid ? ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => openDeliverableInReader(ctx, activeSid, { dir: dispatch.deliverableDir!, title: dispatch.title, authorLabel: dispatch.toDisplayName }) }, tr('对照核验文档', 'Open in reader', lang)) : null) : null)
   }
 }

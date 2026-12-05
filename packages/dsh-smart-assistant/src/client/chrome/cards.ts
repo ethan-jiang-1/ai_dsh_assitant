@@ -171,9 +171,9 @@ export const openSessionAndClose = (ctx: ClientContext, sessionId?: string): voi
 }
 export const archiveMatterWithToast = (ctx: ClientContext, store: CabinetClientStore, matter: Pick<MatterRecord, 'matterId' | 'sessionId' | 'title'>, lang: 'zh' | 'en', returnToPrimary = false): Promise<boolean> =>
   store.closeMatter(matter.matterId).then(async () => {
-    if (typeof ctx.uiWorkspace?.archiveSession === 'function') await ctx.uiWorkspace.archiveSession(matter.sessionId, { stopActivity: true })
-    showCabinetToast(tr(`已办完归档「${matter.title}」`, `Archived "${matter.title}"`, lang), { tone: 'success' })
     if (returnToPrimary) safeOpenSession(ctx, findPrimarySeat(store.getSnapshot())?.currentSessionId, lang)
+    if (typeof ctx.uiWorkspace?.archiveSession === 'function') await ctx.uiWorkspace.archiveSession(matter.sessionId, { stopActivity: true }).catch(() => {})
+    showCabinetToast(tr(`已办完归档「${matter.title}」`, `Archived "${matter.title}"`, lang), { tone: 'success' })
     return true
   }).catch((e: unknown) => { showCabinetToast(fmtErr(e, lang), { tone: 'warning' }); return false })
 export function registerNavPanel(ctx: ClientContext, id: string, body: unknown, effectLabel: string): void {
