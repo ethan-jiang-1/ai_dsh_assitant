@@ -22,7 +22,6 @@ import {
   exportSeatPackage,
   importSeatPackage,
   KNOWLEDGE_CLASSIFICATIONS,
-  KNOWLEDGE_TRUST_LEVELS,
   loadEffectiveCabinetManifest,
   planPackUpgrade,
   resolveEffectiveCapabilities,
@@ -30,11 +29,7 @@ import {
   saveCabinetManifest,
   validateCabinetManifest,
   validateSeatEntry,
-  type CabinetPresetId,
-  type ClearanceLevel,
-  type KnowledgeClassification,
   type KnowledgeTrust,
-  type SeatSpec,
 } from 'cabinet-core'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')

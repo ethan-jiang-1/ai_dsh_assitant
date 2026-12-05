@@ -10,20 +10,21 @@ packages/
 │   └── src/
 │       ├── safety/                # SafeBoundaryFs、branded paths、严格 JSON/YAML 解析、原子写
 │       ├── verify/                # 交付物读取（readDeliverableBundle / readDeliverableFile）、算术/引用/备忘录核验、脏源追踪与只读文档提取
-│       ├── roster/                # 声明式名册与 primary 解析、乐观锁原子写、安全克隆、路径校验、6 步轮转、matters.json（独立专事与 specialistChildren）、结构化 dispatches.json（steps[]/matterId/executionMode/childSessionId）与 routines.json
-│       ├── brain/                 # 幂等种子（.cabinet-desk）、文件脑、中文 2-gram 召回、200 行守卫、来源分轨记忆提案与无工具巩固
-│       └── ifc/                   # 纯同步 checkHardGuard、动态 confidentialRead + 载荷检测 IFC、单事项污点隔离、5 条件 WriteApprover、侧文件审计与离线 cabinet_calc
+│       ├── roster/                # 声明式名册与 primary 解析、显性蓝图包与 .pack-lock.json（pack.ts）、两层能力模型（capabilities.ts）、安全导包与 3-way 升级（portability.ts）、乐观锁原子写、安全克隆、6 步轮转、matters.json、dispatches.json 与 routines.json
+│       ├── knowledge/             # 一等知识集合目录与 L0 摘要（catalog.ts）、惰性 node:sqlite FTS5 派生索引与纯 JS 词法回落（index-engine.ts）
+│       ├── brain/                 # 幂等种子（.cabinet-desk）、文件脑、结构化 Delegatable Peer Roster、中文 2-gram 召回、200 行守卫、来源分轨记忆提案与无工具巩固
+│       └── ifc/                   # 纯同步 checkHardGuard、动态 confidentialRead + 精细知识密级/可信度与载荷检测 IFC、单事项污点隔离、5 条件 WriteApprover、侧文件审计与离线 cabinet_calc
 │
 └── dsh-smart-assistant/           # 对外唯一分发包名（0.2.0）；构建期 tsdown 内联 cabinet-core
     ├── cordis.patch.yml           # 通用 cabinet-host + Web 专有 cabinet-roster + 3 档物理预设（含 .cabinet-desk 隔离、cabinet-general 专属 dsh-goal、ui-chat standard/compact）
     ├── tsdown.node.config.ts      # Node ESM + .d.ts 内联 cabinet-core（dts.resolve）
     ├── tsdown.config.ts           # Browser classic-script IIFE（lib/client/index.js）
     ├── presets/assistant/skills/  # 高管通用英文策展技能（权威目录）
-    ├── packs/executive-cabinet/   # 开箱 4 席高管显性蓝图包（pack.yaml + advisors/<id>/seat.yaml + 专属例程；.pack-lock.json 防覆盖与防删席复生）
+    ├── packs/executive-cabinet/   # 开箱 4 席高管显性蓝图包（pack.yaml + shared/knowledge + advisors/<id>/{seat.yaml,SOUL.md,MEMORY.md,knowledge/} + 专属例程；.pack-lock.json 防覆盖与防删席复生）
     └── src/
         ├── index.ts               # 通用宿主入口 cabinet-host（Web + Headless 皆可激活；含 pre-bound 子代理席位解析）
         ├── roster.ts              # Web 专有入口 cabinet-roster（Headless overlay 显式禁用；含 cabinet_open_matter / spawn(agentPreset) cabinet_ask / `/routine`）
-        ├── host/                  # 薄宿主适配（service / host-fs-gateway / ifc-hooks / brain-hooks / verify-tool / roster-bridge 门面 + 4 单责协调器 [routine-coordinator · seat-lifecycle · matter-coordinator · dispatch-coordinator · roster-shared] / inbox-watcher / cabinet-routes / diagnostics-command / observability）
+        ├── host/                  # 薄宿主适配（service / host-fs-gateway / skill-provider / ifc-hooks / brain-hooks / verify-tool / roster-bridge 门面 + 4 单责协调器 [routine-coordinator · seat-lifecycle · matter-coordinator · dispatch-coordinator · roster-shared] / inbox-watcher / cabinet-routes / diagnostics-command / observability）
         └── client/                # 极薄原生槽位客户端（Gate 7b 逻辑 TS <= 3,000 行 + 可读样式模块 theme-styles.ts 单行 <= 320 字符 & !important <= 20：Light/Dark ctx.theme.overrideTokens、sidebar.workspaces priority:-10 行动看板与 sidebar.footer.action 底部入口、sidebar-slots.ts 根级单主权 data-dsha-surface 暖纸双境、tool.call.toolview 事项跳转卡与交接卡、原生 ui-user-questions 芯片拍板与 ui-subagent/ui-deliverables 协同、input.dock 轻确认浮条与右栏溯源阅读器）
 ```
 
@@ -41,9 +42,9 @@ packages/
    - `cabinet-host`（裸包名 `dsh-smart-assistant`，同时承载浏览器客户端半场）：Web 与 Headless 均独立激活；
    - `cabinet-roster`（`dsh-smart-assistant/roster`）：依赖 `sessionController` / `workspaceRegistry` / `schedule`（并按 `connection` 挂载认证 `/api/cabinet.*` 路由），仅 Web 激活，由 [`tools/dev/overlays/profile-patch-headless.yml`](../tools/dev/overlays/profile-patch-headless.yml) 显式 `disabled: true`。
 2. **三档物理能力预设**（详规见 [contracts/presets.md](contracts/presets.md)）：
-   - `cabinet-general`（默认）：综合协调，具备 `tool-fs`、`tool-fs-search`、`tool-subagent`（禁配 `agentPreset`）、`tool-schedule`、`command-goal`、`tool-goal`、`tool-ask-user`、`tool-todo`、`tool-present`，以及宿主注入的 `read_document` / `verify_deliverable` / `session_recall` / `cabinet_ask`（按 `canDispatch`）与主理人专属 `remember_preference` / `cabinet_open_matter`；
-   - `cabinet-external`：外部调研，具备 `tool-web` 与只读 `read_document`，**物理无 `tool-bash`/`tool-pwsh`/`tool-session-query`/`tool-goal`/`command-goal`/`tool-schedule`**；
-   - `cabinet-sealed`：内密核算，**物理无 `tool-web`/浏览器/通用 Shell/`tool-goal`/`command-goal`/`tool-schedule`**，配离线 `node:vm` `cabinet_calc` 与 `read_document` / `verify_deliverable`。
+   - `cabinet-general`（默认）：综合协调，具备 `tool-fs`、`tool-fs-search`、`tool-subagent`（禁配 `agentPreset`）、`tool-schedule`、`command-goal`、`tool-goal`、`tool-ask-user`、`tool-todo`、`tool-present`，以及宿主注入的 `read_document` / `kb_search` / `verify_deliverable` / `session_recall` / `cabinet_ask`（按 `canDispatch`）与主理人专属 `remember_preference` / `cabinet_open_matter`；
+   - `cabinet-external`：外部调研，具备 `tool-web` 与只读 `read_document` / `kb_search`（仅限非机密集合），**物理无 `tool-bash`/`tool-pwsh`/`tool-session-query`/`tool-goal`/`command-goal`/`tool-schedule`**；
+   - `cabinet-sealed`：内密核算，**物理无 `tool-web`/浏览器/通用 Shell/`tool-goal`/`command-goal`/`tool-schedule`**，配离线 `node:vm` `cabinet_calc` 与 `read_document` / `kb_search` / `verify_deliverable`。
 3. **放还原生界面**：绝不禁用原生 `ui-sidebar`（Gate 3 硬守）；每席对应 1 个原生 DSH 根会话，保留原生未读蓝点、待审批橙点、定时时钟标与全文检索。
 
 ## 三、宿主协调器与状态单一主权表
@@ -67,5 +68,5 @@ packages/
 
 ## 五、关键决策与已否决路线（唯一正本在 `notes/`）
 
-- **架构正本**：[V2 纪元切代与双包分层](../notes/implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md) · [薄宿主单责协调、结构防呆与真接缝验证转向](../notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md) · [多事项上下文隔离与原生隔离子代理](../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md)
+- **架构正本**：[V2 纪元切代与双包分层](../notes/implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md) · [薄宿主单责协调、结构防呆与真接缝验证转向](../notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md) · [幕僚显性蓝图包、DSH 原生能力裁剪与一等知识库架构](../notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md) · [多事项上下文隔离与原生隔离子代理](../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md)
 - **已否决禁区（重提前先读重启条件）**：[V1 外置语义服务 / 工单内核 / 自绘外壳](../notes/rejected/architecture/2026-11-27-v1-pivot.md) · [直接拼装高星第三方生态插件](../notes/rejected/architecture/2026-11-27-thirdparty-plugin-assembly-and-ecosystem-deps.md)

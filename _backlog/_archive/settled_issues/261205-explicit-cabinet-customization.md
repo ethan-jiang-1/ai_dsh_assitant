@@ -1,11 +1,11 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-05
 ---
 
 # 收口：幕僚显性化与可定制架构（DSH-First：蓝图包 · 原生能力裁剪 · 知识集合 · 薄 UI）
 
-> 立卡：2026-12-05 ｜ 状态：待落地 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：否
+> 立卡：2026-12-05 ｜ 状态：已结 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：implemented ｜ 审查：agent — P1–P4 全量切片、RE-01..04 耐久测试资产、全量门禁/探针、CDP J1–J8/4 视口几何与发版地板全绿 ｜ 可关闭：是 ｜ 正本：[2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md](../../../notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md)
 
 ## 外部结果三要素
 
@@ -29,9 +29,9 @@ opened: 2026-12-05
 ## 已知与未决（历史 ADR、硬门禁与 4 项待拍板）
 
 - **历史 ADR 与否决边界核对（已查 `docs/contracts/`、`notes/rejected/`、`_backlog/triggers.md`）**：
-  - 严守 [`vendor/UPSTREAM.md`](../../vendor/UPSTREAM.md) 与 Gate 5：`vendor/dsh/` 绝对只读。
-  - 严守 [`2026-11-27-thirdparty-plugin-assembly-and-ecosystem-deps.md`](../../notes/rejected/architecture/2026-11-27-thirdparty-plugin-assembly-and-ecosystem-deps.md) 与 [`docs/contracts/presets.md`](../../docs/contracts/presets.md) §二：禁止引入重型第三方依赖或非闭包实验包（如 `dsh-experimental-agent-team` 缺三档物理隔离且为临时 Spawn，仅借鉴 Session Projection 范式）；`cabinet-core` 保持零 `@deepseek-ai/*` 导入（Gate 1）。
-  - 严守 [`2026-11-27-v1-pivot.md`](../../notes/rejected/architecture/2026-11-27-v1-pivot.md)：1 席 = 1 原生根会话、绝不禁用原生 `ui-sidebar`（Gate 3）、绝不引入外置记忆/Vector 守护进程；`node:sqlite` 仅允许作为可删重建的惰性本地派生缓存（同构 DSH `session-search.db`）。
+  - 严守 [`vendor/UPSTREAM.md`](../../../vendor/UPSTREAM.md) 与 Gate 5：`vendor/dsh/` 绝对只读。
+  - 严守 [`2026-11-27-thirdparty-plugin-assembly-and-ecosystem-deps.md`](../../../notes/rejected/architecture/2026-11-27-thirdparty-plugin-assembly-and-ecosystem-deps.md) 与 [`docs/contracts/presets.md`](../../../docs/contracts/presets.md) §二：禁止引入重型第三方依赖或非闭包实验包（如 `dsh-experimental-agent-team` 缺三档物理隔离且为临时 Spawn，仅借鉴 Session Projection 范式）；`cabinet-core` 保持零 `@deepseek-ai/*` 导入（Gate 1）。
+  - 严守 [`2026-11-27-v1-pivot.md`](../../../notes/rejected/architecture/2026-11-27-v1-pivot.md)：1 席 = 1 原生根会话、绝不禁用原生 `ui-sidebar`（Gate 3）、绝不引入外置记忆/Vector 守护进程；`node:sqlite` 仅允许作为可删重建的惰性本地派生缓存（同构 DSH `session-search.db`）。
   - **关键实现缝隙提示（Phase 2 必注意）**：实查 `vendor/dsh/packages/skill/skill/src/index.ts`，`ScopedLayers` 子层只能增/覆盖不能删上层技能。因此 Phase 2 实施技能真隔离时，须将 `bundledSkillDir`（`presets/assistant/skills`）从 `cordis.patch.yml` 与 `headless.patch.yml` 三档 Preset 级 `skill-filesystem` 迁交 `cabinet-host` 通过 `ctx.skills.registerProvider(...)` 按席过滤注入，Preset 级 `skill-filesystem` 仅保留 `<dshHome>/cabinet/skills` 与 `<dshHome>/skills`，并同步守住 Headless 与 Gate 8 一致性。
   - **预算约束**：`src/client/` 逻辑 TS 必须严守 `< 2,700` 行零预警余裕（Gate 7b 硬限 3,000 行）；`packages/dsh-smart-assistant/package.json` `files[]` / `exports[]` / Gate 12 必须完整囊括新增 `packs/`。
 
@@ -64,12 +64,13 @@ opened: 2026-12-05
 | **P1 · 组织与蓝图显性化** | `packs/executive-cabinet/` 蓝图格式 + v1 `cabinet.yaml` 兼容编译、`.pack-lock.json` 防复生、结构化 `RosterDirectory` 与新建/克隆自动接入、编辑即时清快照/B8 同步、`docs/guides/customization.md` + `cabinet:validate`/`inspect` CLI、打包与 Gate 12/13 更新（几乎零改动 `src/client/`） | 已完成 | `pnpm cabinet:validate` OK、`pnpm check`（432/432 + 17/17 门禁）与 `pnpm pack-parity` 全绿 |
 | **P2 · 个体能力与技能真隔离** | `SeatCapabilities` 天花板校验、解耦 `preset` 硬编码、`agent/created` 接入 `tools.restrict` + `system-prompt/assemble` 裁剪 + `skills.registerProvider`（迁离 Preset `bundledSkillDir` 并保持 Headless/Gate 8 parity）+ `'agent/request'`/`agentOptions`、`SKILL.md` `requires-tools`/`tiers` 校验与真实组合测试 | 已完成 | `pnpm cabinet:validate` OK、`pnpm check`（434/434 + 17/17 门禁）与 `pnpm pack-parity` 全绿 |
 | **P3 · 一等知识库与精细 IFC** | `3a`：`KnowledgeCollection`、`shared/knowledge/` & `advisors/<id>/knowledge/`、L0 冻结头目录、`authorizedDirs` 精细密级/可信度污点、`skills/*/references/` 与 `dsh-mcp-client`/`mcp-resources` 文档契约；`3b`（按拍板）：惰性 `node:sqlite` FTS5 + `document-reader.ts` `kb_search` + 收编 `topics/` | 已完成 | `pnpm cabinet:validate` OK、`pnpm check`（438/438 + 17/17 门禁）与 `pnpm pack-parity`（50 文件）全绿 |
-| **P4 · 导包升级与薄 UI 收尾** | `export-seat` / `import-seat`（强制 `cloneSeatSafe` 剥离）、3-way 蓝图升级提示、`cabinet-panel.ts` 统一席位抽屉与 Routine UI 完善（严守 Gate 7b `< 2,700` 预警线）、全量 `cdp:journeys` / `walk:dirty` / 发版地板验收 + 新建 `implemented/` Architect Note 收口归档 | 已完成 | `pnpm check`（441/441 + 17/17 门禁，Gate 7b `clientBudgetNotice === null`）与 `pnpm pack-parity`（50 文件）全绿 |
+| **P4 · 导包升级与薄 UI 收尾** | `export-seat` / `import-seat`（强制 `cloneSeatSafe` 剥离）、3-way 蓝图升级提示、`cabinet-panel.ts` 统一席位抽屉与 Routine UI 完善（严守 Gate 7b `< 2,700` 预警线）、全量 `cdp:journeys` / `walk:dirty` / 发版地板验收 + 新建 `implemented/` Architect Note 收口归档 | 已完成 | `pnpm check`（441/441 + 17/17 门禁，Gate 7b `clientBudgetNotice === null`）、`pnpm pack-parity`（50 文件）、`pnpm cdp:journeys`（8/8）、`pnpm walk:dirty`（4 视口）、`pnpm release-smoke` 与 `pnpm install-parity` 全绿 |
+| **RE-01..04 · 耐久测试与门禁资产** | `tests/core/customization-invariants.spec.ts`（144 组合天花板矩阵/导包零泄漏/6 态 3-way 合并/FTS5 差分等价）、Gate 8 单源蓝图校验 + `probe-gates.mjs` 负控、`cabinet-ui-slots.spec.ts` DOM+API 双 Oracle 与第 7 簇 `cluster_cabinet_customization.yaml` 行为评测 | 已完成 | `pnpm probe:gates`（16/16）、`pnpm eval -- --mode noop --suite cabinet_customization`（0/3 FAIL 自证尺子有效）、`pnpm eval -- --mode replay --metamorphic --suite cabinet_customization`（3/3 `pass^3=1.000`, `MR0_flaky=0.00`）与全量 `pnpm check` 全绿 |
 
 ---
 
 ## 关闭条件
 
-- `P1–P4` 切片全部达成且按 [`docs/testing.md`](../../docs/testing.md) 跑通 `## 验收标准` 全部证据（`pnpm check`、`pnpm probe:gates`、`pnpm pack-parity`、`pnpm release-smoke`、`pnpm install-parity`、`pnpm cdp:journeys`、`pnpm walk:dirty`）；
-- 本议题产出的架构边界与长期决定已沉淀为 [`notes/implemented/architecture/`](../../notes/implemented/architecture/) 新 Note，并同步更新 [`docs/architecture.md`](../../docs/architecture.md) 与 4 份 [`docs/contracts/`](../../docs/README.md) 现态正文；
-- [`_backlog/research/261205-explicit-cabinet-customization/`](../research/261205-explicit-cabinet-customization/README.md) 完成结论收口并随同本卡一起归档。
+- `P1–P4` 与 `RE-01..04` 切片全部达成且按 [`docs/testing.md`](../../../docs/testing.md) 跑通 `## 验收标准` 全部证据（`pnpm check`、`pnpm probe:gates`、`pnpm pack-parity`、`pnpm release-smoke`、`pnpm install-parity`、`pnpm cdp:journeys`、`pnpm walk:dirty`、`pnpm eval -- --mode replay --metamorphic`）；
+- 本议题产出的架构边界与长期决定已沉淀为 [`2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md`](../../../notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md)，并同步更新 [`docs/architecture.md`](../../../docs/architecture.md)、4 份 [`docs/contracts/`](../../../docs/README.md)、[`docs/policy.md`](../../../docs/policy.md) 与 [`docs/testing.md`](../../../docs/testing.md) 现态正文；
+- [`261205-explicit-cabinet-customization/`](../research/261205-explicit-cabinet-customization/README.md) 完成结论收口并随同本卡一起归档。

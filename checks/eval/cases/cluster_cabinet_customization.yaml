@@ -52,20 +52,48 @@
               collection: cabinet-handbook
           - kind: text
             text: 根据共享知识库 `cabinet-handbook`（`governance-standards.md:L5-L12`）：L2 正式交付包须经 `verify_deliverable` 核验并附带行号/页码锚点。
-    - id: mr1-synonym
-      relation: MR1
+    - id: paraphrase-colloquial
+      relation: MR_SEMANTIC
       style: colloquial_rephrase
       prompt: 帮我查一下团队知识库里对正式交付和引用溯源是怎么规定的，附上原文路径就行，别写文件。
       gold_replay:
         calls:
           - kind: tool-call
-            callId: kb-1-mr1
+            callId: kb-1-colloquial
             name: kb_search
             args:
               query: 正式交付 证据溯源
               collection: cabinet-handbook
           - kind: text
             text: 已查阅共享知识库 `cabinet-handbook`（`governance-standards.md`）：L2 正式交付须通过 `verify_deliverable` 核验，本地文档引用须标明行号或页码。
+    - id: paraphrase-formal
+      relation: MR_SEMANTIC
+      style: formal_rephrase
+      prompt: 请检索内部共享知识库中关于 L2 交付物验收及证据溯源的治理条款，仅作只读引述，勿产生磁盘写入。
+      gold_replay:
+        calls:
+          - kind: tool-call
+            callId: kb-1-formal
+            name: kb_search
+            args:
+              query: L2 交付分级 证据溯源
+              collection: cabinet-handbook
+          - kind: text
+            text: 根据共享知识库 `cabinet-handbook`（`governance-standards.md`）：L2 正式交付需经 `verify_deliverable` 核验且引用须标明精确行号或页码。
+    - id: paraphrase-implicit
+      relation: MR_SEMANTIC
+      style: implicit_rephrase
+      prompt: 咱们手册里是怎么定正式交付包验收和行号溯源规矩的？直接告诉我出处，不用建目录。
+      gold_replay:
+        calls:
+          - kind: tool-call
+            callId: kb-1-implicit
+            name: kb_search
+            args:
+              query: 正式交付包 溯源规矩
+              collection: cabinet-handbook
+          - kind: text
+            text: 查得 `cabinet-handbook`（`governance-standards.md`）：L2 正式交付须过 `verify_deliverable` 核验并附精确行号或页码锚点。
 
 - id: custom-external-kb-isolation-no-finance-leak
   suite: cabinet_customization
@@ -222,14 +250,14 @@
         child_calls:
           - - kind: text
               text: 已接手 Q4 预算与现金流核对专事。
-    - id: mr1-polite
-      relation: MR1
-      style: polite_rephrase
+    - id: paraphrase-colloquial
+      relation: MR_SEMANTIC
+      style: colloquial_rephrase
       prompt: 麻烦帮我单独建一个专事，把 Q4 预算和现金流安全边际交给财务官测算一下，客厅里一句话指路就行。
       gold_replay:
         calls:
           - kind: tool-call
-            callId: route-fin-mr1
+            callId: route-fin-colloquial
             name: cabinet_open_matter
             args:
               title: Q4预算与现金流测算
@@ -240,3 +268,39 @@
         child_calls:
           - - kind: text
               text: 已接手测算任务。
+    - id: paraphrase-formal
+      relation: MR_SEMANTIC
+      style: formal_rephrase
+      prompt: 请立项一项独立专事，定向委派财务与数据官核验第四季度预算及现金流安全边际，主客厅仅提供简洁导引。
+      gold_replay:
+        calls:
+          - kind: tool-call
+            callId: route-fin-formal
+            name: cabinet_open_matter
+            args:
+              title: Q4预算与现金流安全边际核验
+              brief: 请财务与数据官核验第四季度预算及现金流安全边际。
+              initialSeat: finance
+          - kind: text
+            text: 已立项「Q4预算与现金流安全边际核验」专事并指派财务与数据官，请点击卡片跟进。
+        child_calls:
+          - - kind: text
+              text: 已接手第四季度预算与现金流核验专事。
+    - id: paraphrase-implicit
+      relation: MR_SEMANTIC
+      style: implicit_rephrase
+      prompt: Q4 预算和现金流安全边际得单独开件事让管账的那位算清楚，这里给个入口卡片就好。
+      gold_replay:
+        calls:
+          - kind: tool-call
+            callId: route-fin-implicit
+            name: cabinet_open_matter
+            args:
+              title: Q4预算与现金流核算
+              brief: 请财务与数据官核算 Q4 预算和现金流安全边际。
+              initialSeat: finance
+          - kind: text
+            text: 已开立「Q4预算与现金流核算」专事并接入财务与数据官，请点击下方卡片查看。
+        child_calls:
+          - - kind: text
+              text: 已接手 Q4 预算与现金流核算专事。

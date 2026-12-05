@@ -22,7 +22,7 @@
    - **Plane 1 · 静态门禁、纯核单测与裸 ESM 契约**（`checks/verify/`、`tests/core/`、`tests/composition/`、`tests/checks/`）：PR 硬阻断门，0 LLM，秒级完成。
    - **Plane 2 · 零费真实 DSH 闭环回放、故障注入与真槽位组件层**（`tests/host/`、`tests/client/`）：用 `dsh-agent-loop-testkit` + `dsh-llm-replay`（须调用 `assertConsumed()`）+ `dsh-llm-mock-server` + `dsh-session-snapshot` + `dsh-client-test-runtime` + `dsh-remote-mock` 驱动真实 DSH 循环、协调器 Step-K 失败与并发矩阵（`coordinator-failure-matrix.spec.ts`）、客户端到 `cordis.patch.yml` 真实服务注入契约（`cabinet-composition.spec.ts`）、技能/表单直通真实 `ScheduleService` 与工具 Schema 对账（`skill-and-form-schema-parity.spec.ts`）、三档 + `matter` + `ephemeral` Prompt/Tool 黄金快照（`<= 14,000` chars 预算）与槽位注册，PR / 发版必跑，0 LLM 成本。
    - **Plane 3 · 冻结的确定性浏览器关键旅程与多视口几何不变量**（`probes/cdp/`）：保留 `webui-preflight.mjs`、[`probes/cdp/webui-frozen-journeys.mjs`](../probes/cdp/webui-frozen-journeys.mjs)（`pnpm cdp:journeys`，基于回放 + 禁标题生成 + `port: 0` + 非压缩 JSONL 账本的 **V5 J1–J8 全闭环旅程**——涵盖多事项卡、右栏溯源、AmbientDock、Routine、归档恢复、首步 `[Turn Intent Guidance]`、原生 `timed` `ask_user_question` 芯片拍板、快捷键 `A`/`N`/`K` 平权与专席表面态持久化，同验 UI DOM 与磁盘持久化；CI 阻塞门）与脏态隔离体检走查 `pnpm walk:dirty`（[`probes/cdp/webui-ux-walk.mjs`](../probes/cdp/webui-ux-walk.mjs) `--dirty-seed` + [`probes/cdp/geometry-invariants.mjs`](../probes/cdp/geometry-invariants.mjs)，预埋脏态实测 UI↔落盘闭环，并在 `1440×900` / `1280×800` / `1024×768`（开右栏）/ `1024×560`（折叠窄轨）四视口执行纯 `getBoundingClientRect()` 几何碰撞校验）；**严禁**把高成本、低一致率的在线 Browser Agent 或未校准 VLM 截屏自判接入 PR 阻断门。
-   - **Plane 4 · Opt-in 真模型行为评测**（[`checks/eval/`](../checks/eval/README.md)，`pnpm eval`；仅在修改 Prompt / 技能 / 预设 / 路由策略或升级底座模型时触发，不阻塞普通代码 PR）：声明式 6 簇 25 题错题集 + 4 组核心路由 1998 蜕变等价改写（`--metamorphic` + `MR0` 基线），基于 `dsh-sdk-client` + `dsh-session-snapshot` + `dsh-session-stats` + `diagnose-core` 规则核与克制离线校准评委诊断门禁（`REJECT_FALLBACK_HUMAN_OR_CODE`，绝不阻断 PR）。
+   - **Plane 4 · Opt-in 真模型行为评测**（[`checks/eval/`](../checks/eval/README.md)，`pnpm eval`；仅在修改 Prompt / 技能 / 预设 / 路由策略或升级底座模型时触发，不阻塞普通代码 PR）：声明式 7 簇 29 题错题集（含定制蓝图/精细知识 IFC/只读能力边界第 7 簇 `cabinet_customization`）+ 核心路由 1998 蜕变等价改写（`--metamorphic` + `MR0` 基线），基于 `dsh-sdk-client` + `dsh-session-snapshot` + `dsh-session-stats` + `diagnose-core` 规则核与克制离线校准评委诊断门禁（`REJECT_FALLBACK_HUMAN_OR_CODE`，绝不阻断 PR）。
 
 4. **生产 Agent 评测四条硬底盘（防尺子自身撒谎）**
    - **先测尺子再测模型**：任何真模型评测管线上岗前必须通过已知答案自检——**空操作（No-op）必判 FAIL、已知参考/回放金解必判 PASS**，物理隔离每条 `(case, trial)` 的独立临时 `DSH_HOME` 与工作区，显式关闭响应缓存，并三重钉死 `model_snapshot_id` + `harness_git_sha` + `eval_dataset_sha`。
@@ -53,7 +53,7 @@
 | `probes/cdp/webui-ux-walk.mjs`（`--dirty-seed`） | `cdp`（Opt-in） | 4（浏览器脏态面） | 隔离临时 home 预埋脏态并实测 UI↔落盘闭环 + 4 视口（`1440×900`/`1280×800`/`1024×768`/`1024×560` 窄轨）确定性 `getBoundingClientRect()` 几何不变量（[`probes/cdp/geometry-invariants.mjs`](../probes/cdp/geometry-invariants.mjs)） | `pnpm walk:dirty` |
 | `tests/live/*.live.e2e.ts` | `live`（默认随 `pnpm test` 执行，缺 Key 显式自跳） | 4·5（真模型面） | 真 `deepseek-official` provider 跑一条封密档顾问冒烟：真模型回话 + 磁盘会话日志可独立重读 + 计量非零 | `pnpm test` / `node checks/test/run.mjs --lane live` |
 | `checks/release/release-smoke.mjs` | 发版地板 | 4（子进程产物面） | `pnpm pack` → 干净 profile 真安装 → 证明 `cabinet-host` + `cabinet-roster` 经裸包名解析后 ACTIVE | `pnpm release-smoke` |
-| `checks/eval/run.mjs` | `eval`（Opt-in） | — | 25 题 behavioral suite + 1998 蜕变等价触发回归（`--mode replay\|noop\|live`、`--metamorphic`） | `pnpm eval` |
+| `checks/eval/run.mjs` | `eval`（Opt-in） | — | 7 簇 29 题 behavioral suite + 1998 蜕变等价触发回归（`--mode replay\|noop\|live`、`--metamorphic`） | `pnpm eval` |
 
 ---
 

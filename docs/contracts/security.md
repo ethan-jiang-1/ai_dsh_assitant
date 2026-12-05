@@ -10,7 +10,7 @@
 4. **双防线挂载与防误弹窗**：纯同步 `checkHardGuardSync` 同时挂在 `'tools/pre-execute'` 最前端与 `ctx.tools.guard`（不可推翻兜底），确保硬拒动作先于审批卡生效，并沿 `session.header.parentSession` 覆盖子代理。
 5. **V3 动态 `confidentialRead` Lite-IFC 门控与知识集合分级**：
    - 未触及机密且 `contextFiles` 为空、载荷不含敏感路径/凭据特征的纯公网查询直接放行并落审计 `allowed-clean-query`；
-   - **精细密级与可信度（P3）**：`shared/knowledge/`、`advisors/<id>/knowledge/`、显式 `knowledge:` 集合与 `authorizedDirs` 均支持声明 `classification: public | internal | confidential` 与 `trust: curated | external-untrusted`（`authorizedDirs` 省略 `classification` 时向下兼容默认按 `confidential` 处理）。读取或通过 `kb_search` 检索 `public` / `internal` 集合**不会**误触发 `confidentialRead`；读取 `confidential` 集合立即置位 `confidentialRead`；读取或检索 `external-untrusted` 集合立即置位 `untrustedInput` 并自动包裹 `<untrusted_external_data>`；`cabinet-external` / `internal` 席在校验期与运行期双重硬拒 `confidential` 集合；所有只读知识库集合均禁止 `write`/`edit` 篡改；
+   - **精细密级与可信度**：`shared/knowledge/`、`advisors/<id>/knowledge/`、显式 `knowledge:` 集合与 `authorizedDirs` 均支持声明 `classification: public | internal | confidential` 与 `trust: curated | external-untrusted`（`authorizedDirs` 省略 `classification` 时向下兼容默认按 `confidential` 处理）。读取或通过 `kb_search` 检索 `public` / `internal` 集合**不会**误触发 `confidentialRead`；读取 `confidential` 集合立即置位 `confidentialRead`；读取或检索 `external-untrusted` 集合立即置位 `untrustedInput` 并自动包裹 `<untrusted_external_data>`；`cabinet-external` / `internal` 席在校验期与运行期双重硬拒 `confidential` 集合；所有只读知识库集合均禁止 `write`/`edit` 篡改；
    - 一旦读取 `shared/confidential/`、机密 `authorizedDirs`/知识集合、接收 `cabinet-sealed` 或已染污 `cabinet-general` 专席 `cabinet_ask` 结果、或经 `session_recall` 召回受污染会话，`confidentialRead` 即刻动态置位（新建独立专事亦继承发起会话污点，且带外部 `initialSeat` 的 `cabinet_open_matter` 同受 Lite-IFC 审批门约束），后续向 `cabinet-external` 发简报 **100% 触发原生 SHA-256 审批卡**；
    - 接收 `cabinet-external` 结果、经 `session_recall` 召回含外源污点的会话、或接收已染 `untrustedInput` 专席回传时同步置位 `untrustedInput` 并以 `<untrusted_external_data>` 隔离包装。
 6. **反投毒活记忆与异步防循环**：
@@ -31,5 +31,5 @@
 
 ## 三、关键决策与已否决路线（唯一正本在 `notes/`）
 
-- **安全与隔离决策正本**：[动态 `confidentialRead` Lite-IFC 与来源分轨活记忆](../../notes/implemented/feature/2026-11-28-personal-agent-progressive-cabinet.md) · [单事项污点隔离与受控跨档子代理](../../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md) · [原生 `ignorable` 留痕与脱敏日志](../../notes/implemented/feature/2026-11-29-native-runtime-observability-and-diagnostics.md)
+- **安全与隔离决策正本**：[幕僚显性蓝图包、DSH 原生能力裁剪与一等知识库架构](../../notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md) · [动态 `confidentialRead` Lite-IFC 与来源分轨活记忆](../../notes/implemented/feature/2026-11-28-personal-agent-progressive-cabinet.md) · [单事项污点隔离与受控跨档子代理](../../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md) · [原生 `ignorable` 留痕与脱敏日志](../../notes/implemented/feature/2026-11-29-native-runtime-observability-and-diagnostics.md)
 - **已否决禁区（重提前先读重启条件）**：[V1 单主脑 / 外置不可关写工具面 / 自绘外壳](../../notes/rejected/architecture/2026-11-27-v1-pivot.md)
