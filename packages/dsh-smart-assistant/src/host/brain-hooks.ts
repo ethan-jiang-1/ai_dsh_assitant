@@ -463,6 +463,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           deskDir: host.deskDir,
           seat,
           sessionRole,
+          peers: host.getManifest().seats,
         }),
       )
     },

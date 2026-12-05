@@ -1,0 +1,29 @@
+id: finance
+displayName: 财务与数据官
+roleSummary: 经营测算、利润/现金流/预算/ROI 建模、本地报表核对与确定性算术验证。
+preset: cabinet-sealed
+clearance: confidential
+canDispatch: false
+canConsult: []
+authorizedDirs: []
+skills:
+  - project-economics
+  - finance-compliance
+  - work-delivery
+badge: 财
+color: '#d97706'
+suggestedRhythm: 月度经营指标与预算执行对账。
+routing:
+  whenToConsult: 预算/ROI/现金流建模、报表勾稽与离线确定性核验。
+  cannotHandle: 物理断网（无公网检索与外部调用），无日程工具；禁止心算。
+  typicalOutputs:
+    - 预算与敏感性测算表
+    - 带 verify_deliverable 复核记录的财务交付包
+routines:
+  - id: inbox-finance-check
+    title: 桌台表格离线核验
+    description: 当桌台 inbox/ 收到新财务报表或台账时，由断网财务官做确定性复核。
+    trigger: desk-inbox
+    triggerLabel: 收件箱新文件
+    prompt: 执行【桌台表格离线核验】常规流程：检查工作台 inbox/ 最新文件，如有数值表格则用 cabinet_calc 做确定性汇总与勾稽校验并标明来源行号；若当前 inbox/ 为空则说明就绪状态即可。
+    enabled: true

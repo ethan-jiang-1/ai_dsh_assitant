@@ -12,7 +12,7 @@ const SHOWCASE_SEAT_LITERAL = /['"](?:chief|secretary|research|finance)['"]/g
 
 /**
  * Gate 1: `cabinet-core` has zero `@deepseek-ai/*` deps/imports, and runtime core code has zero
- * hardcoded showcase seat IDs (`chief`/`secretary`/`research`/`finance` belong only in `seeds/default-showcase/`).
+ * hardcoded showcase seat IDs (`chief`/`secretary`/`research`/`finance` belong only in `packs/executive-cabinet/`).
  * @param {{ corePkgText: string, coreSources: Array<{ path: string, text: string }>, runtimeSources: Array<{ path: string, text: string }> }} input
  * @returns {string[]}
  */
@@ -40,7 +40,7 @@ export function corePurityAndSeatHardcodingProblems({ corePkgText, coreSources, 
     const code = stripCodeComments(file.text)
     const hits = [...new Set([...code.matchAll(SHOWCASE_SEAT_LITERAL)].map(m => m[0]))]
     if (hits.length > 0) {
-      problems.push(`${file.path}: hardcodes showcase seat ID(s) ${hits.join(', ')} — showcase names belong only in seeds/default-showcase/`)
+      problems.push(`${file.path}: hardcodes showcase seat ID(s) ${hits.join(', ')} — showcase names belong only in packs/executive-cabinet/`)
     }
   }
   return problems

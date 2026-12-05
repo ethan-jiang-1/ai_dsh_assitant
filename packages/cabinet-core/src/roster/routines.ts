@@ -119,6 +119,45 @@ function parseTriggerRecord(raw: unknown): RoutineTriggerRecord | undefined {
   }
 }
 
+/** Parse and validate one JSON/YAML routine entry into a canonical `RoutineSpec`. */
+export function parseRoutineSpec(item: unknown, defaultSeatId?: string): RoutineSpec | undefined {
+  if (!isRecord(item)) return undefined
+  const id = typeof item.id === 'string' ? item.id.trim() : ''
+  const title = typeof item.title === 'string' ? item.title.trim() : ''
+  const prompt = typeof item.prompt === 'string' ? item.prompt.trim() : ''
+  const trigger = item.trigger as RoutineTriggerKind
+  if (!ROUTINE_ID_RE.test(id) || title === '' || prompt === '' || !VALID_TRIGGERS.has(trigger)) return undefined
+  const triggerLabel = typeof item.triggerLabel === 'string' && item.triggerLabel.trim() !== ''
+    ? item.triggerLabel.trim()
+    : (trigger === 'schedule' ? '定时触发' : trigger === 'desk-inbox' ? '收件箱新文件' : '手动触发')
+  const sched = parseSchedule(item.schedule)
+  const resolvedSeat = typeof item.seatId === 'string' && item.seatId.trim() !== ''
+    ? item.seatId.trim()
+    : defaultSeatId
+  return {
+    id,
+    title,
+    ...(typeof item.description === 'string' && item.description.trim() !== '' ? { description: item.description.trim() } : {}),
+    trigger,
+    triggerLabel,
+    ...(sched ? { schedule: sched } : {}),
+    ...(resolvedSeat !== undefined && resolvedSeat !== '' ? { seatId: resolvedSeat } : {}),
+    prompt,
+    enabled: item.enabled === true,
+    ...(typeof item.scheduleId === 'string' && item.scheduleId.trim() !== '' ? { scheduleId: item.scheduleId.trim() } : {}),
+    ...(typeof item.lastRunAt === 'string' ? { lastRunAt: item.lastRunAt } : {}),
+    ...(item.lastStatus === 'ok' || item.lastStatus === 'running' || item.lastStatus === 'error' ? { lastStatus: item.lastStatus } : {}),
+    ...(typeof item.lastSummary === 'string' ? { lastSummary: item.lastSummary } : {}),
+    ...(typeof item.sourceSessionId === 'string' && item.sourceSessionId.trim() !== ''
+      ? { sourceSessionId: item.sourceSessionId.trim() }
+      : {}),
+    ...(typeof item.sourceQuote === 'string' && item.sourceQuote.trim() !== ''
+      ? { sourceQuote: item.sourceQuote.trim().slice(0, 200) }
+      : {}),
+    ...(parseTriggerRecord(item.lastTrigger) !== undefined ? { lastTrigger: parseTriggerRecord(item.lastTrigger)! } : {}),
+  }
+}
+
 export function loadRoutines(dataDir: string): ReadResult<readonly RoutineSpec[]> {
   const path = join(dataDir, ROUTINES_RELATIVE_PATH)
   if (!existsSync(path)) return { kind: 'ok', value: [] }
@@ -127,38 +166,8 @@ export function loadRoutines(dataDir: string): ReadResult<readonly RoutineSpec[]
     if (!Array.isArray(parsed)) return { kind: 'corrupt', reason: 'routines.json must be a JSON array' }
     const out: RoutineSpec[] = []
     for (const item of parsed) {
-      if (!isRecord(item)) continue
-      const id = typeof item.id === 'string' ? item.id.trim() : ''
-      const title = typeof item.title === 'string' ? item.title.trim() : ''
-      const prompt = typeof item.prompt === 'string' ? item.prompt.trim() : ''
-      const trigger = item.trigger as RoutineTriggerKind
-      if (!ROUTINE_ID_RE.test(id) || title === '' || prompt === '' || !VALID_TRIGGERS.has(trigger)) continue
-      const triggerLabel = typeof item.triggerLabel === 'string' && item.triggerLabel.trim() !== ''
-        ? item.triggerLabel.trim()
-        : (trigger === 'schedule' ? '定时触发' : trigger === 'desk-inbox' ? '收件箱新文件' : '手动触发')
-      const sched = parseSchedule(item.schedule)
-      out.push({
-        id,
-        title,
-        ...(typeof item.description === 'string' && item.description.trim() !== '' ? { description: item.description.trim() } : {}),
-        trigger,
-        triggerLabel,
-        ...(sched ? { schedule: sched } : {}),
-        ...(typeof item.seatId === 'string' && item.seatId.trim() !== '' ? { seatId: item.seatId.trim() } : {}),
-        prompt,
-        enabled: item.enabled === true,
-        ...(typeof item.scheduleId === 'string' && item.scheduleId.trim() !== '' ? { scheduleId: item.scheduleId.trim() } : {}),
-        ...(typeof item.lastRunAt === 'string' ? { lastRunAt: item.lastRunAt } : {}),
-        ...(item.lastStatus === 'ok' || item.lastStatus === 'running' || item.lastStatus === 'error' ? { lastStatus: item.lastStatus } : {}),
-        ...(typeof item.lastSummary === 'string' ? { lastSummary: item.lastSummary } : {}),
-        ...(typeof item.sourceSessionId === 'string' && item.sourceSessionId.trim() !== ''
-          ? { sourceSessionId: item.sourceSessionId.trim() }
-          : {}),
-        ...(typeof item.sourceQuote === 'string' && item.sourceQuote.trim() !== ''
-          ? { sourceQuote: item.sourceQuote.trim().slice(0, 200) }
-          : {}),
-        ...(parseTriggerRecord(item.lastTrigger) !== undefined ? { lastTrigger: parseTriggerRecord(item.lastTrigger)! } : {}),
-      })
+      const spec = parseRoutineSpec(item)
+      if (spec !== undefined) out.push(spec)
     }
     return { kind: 'ok', value: out }
   } catch (err) {

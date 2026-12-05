@@ -1,0 +1,28 @@
+# Executive Cabinet Blueprint Pack (explicit organization, routing, and per-seat contracts)
+schemaVersion: 1
+id: executive-cabinet
+name: 高管桌面幕僚团（Executive Cabinet）
+description: 前台私人主理人统筹协调，机要秘书守承诺日程，隔离外联调研与断网财务核算三档物理隔离编队。
+organization:
+  topology: hub-and-spoke
+  primarySeatId: chief
+  autoConnectNewSeatsToPrimary: true
+  groups:
+    - id: front-desk
+      label: 前台主理
+      seats:
+        - chief
+    - id: general-staff
+      label: 综合协理
+      seats:
+        - secretary
+    - id: isolated-specialists
+      label: 物理隔离专席
+      seats:
+        - research
+        - finance
+seats:
+  - chief
+  - secretary
+  - research
+  - finance

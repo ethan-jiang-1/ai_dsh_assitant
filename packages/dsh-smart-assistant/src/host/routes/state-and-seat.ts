@@ -13,6 +13,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import {
   RevisionConflictError,
   SEAT_ID_RE,
+  SEAT_MANIFEST_FILE,
   atomicWriteFileSync,
   cloneSeatSafe,
   expandHomePrefix,
@@ -21,11 +22,14 @@ import {
   readIfcAuditEntries,
   resolveCanonicalSync,
   resolvePrimarySeat,
+  serializeSeatYaml,
   validateCabinetManifest,
   validateDeskDir,
+  writeSeatYaml,
   type AuthorizedDir,
   type CabinetPresetId,
   type ClearanceLevel,
+  type SeatRoutingContract,
   type SeatSpec,
 } from 'cabinet-core'
 import { cabinetLogger } from '../observability.ts'
@@ -63,6 +67,59 @@ function parseAuthorizedDirs(
     out.push({ path: resolvedPath, mode: rec.mode })
   }
   return out
+}
+
+function parseRoutingContract(raw: unknown): SeatRoutingContract | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const rec = raw as Record<string, unknown>
+  const whenToConsult = typeof rec.whenToConsult === 'string' && rec.whenToConsult.trim() !== '' ? rec.whenToConsult.trim() : undefined
+  const cannotHandle = typeof rec.cannotHandle === 'string' && rec.cannotHandle.trim() !== '' ? rec.cannotHandle.trim() : undefined
+  const typicalOutputs = Array.isArray(rec.typicalOutputs)
+    ? rec.typicalOutputs.filter((v): v is string => typeof v === 'string' && v.trim() !== '').map(v => v.trim())
+    : undefined
+  if (whenToConsult === undefined && cannotHandle === undefined && (typicalOutputs === undefined || typicalOutputs.length === 0)) {
+    return undefined
+  }
+  return {
+    ...(whenToConsult !== undefined ? { whenToConsult } : {}),
+    ...(cannotHandle !== undefined ? { cannotHandle } : {}),
+    ...(typicalOutputs !== undefined && typicalOutputs.length > 0 ? { typicalOutputs } : {}),
+  }
+}
+
+/** Connect a newly created/cloned specialist seat to the primary coordinator's `canConsult` when pack org policy enables it. */
+function connectSeatToPrimaryIfEnabled(
+  host: CabinetHostService,
+  seats: readonly SeatSpec[],
+  newSeatId: string,
+  explicitOptOut: boolean,
+): { readonly seats: readonly SeatSpec[]; readonly updatedPrimary?: SeatSpec } {
+  if (explicitOptOut) return { seats }
+  const org = host.getPackOrganization()
+  if (!org.autoConnectNewSeatsToPrimary) return { seats }
+  const primary = resolvePrimarySeat({ schemaVersion: 1, revision: 0, seats })
+  if (
+    primary === undefined
+    || primary.id === newSeatId
+    || primary.disabled === true
+    || !primary.canDispatch
+    || primary.canConsult.includes(newSeatId)
+  ) {
+    return { seats }
+  }
+  const updatedPrimary: SeatSpec = { ...primary, canConsult: [...primary.canConsult, newSeatId] }
+  return {
+    seats: seats.map(s => (s.id === primary.id ? updatedPrimary : s)),
+    updatedPrimary,
+  }
+}
+
+function syncSeatYamlIfTracked(dataDir: string, seat: SeatSpec, forceCreate = false): void {
+  const target = join(dataDir, 'advisors', seat.id, SEAT_MANIFEST_FILE)
+  if (forceCreate || existsSync(target)) {
+    writeSeatYaml(dataDir, seat)
+  }
 }
 
 function sliceBadge(raw: string, maxGraphemes = 4): string {
@@ -326,18 +383,28 @@ export async function handlePostSeat(ctx: Context, host: CabinetHostService, ros
         return jsonRes({ ok: false, error: `Invalid or duplicate seat id: ${newId}` }, 400)
       }
       if (displayName === '') return jsonRes({ ok: false, error: 'displayName is required.' }, 400)
+      const clonedRouting = parseRoutingContract(body.routing)
       const cloned = cloneSeatSafe(source, {
         id: newId,
         displayName,
         ...(typeof body.roleSummary === 'string' && body.roleSummary.trim() !== '' ? { roleSummary: body.roleSummary.trim() } : {}),
         ...(typeof body.badge === 'string' && body.badge.trim() !== '' ? { badge: sliceBadge(body.badge) } : {}),
         ...(typeof body.color === 'string' && body.color.trim() !== '' ? { color: body.color.trim() } : {}),
+        ...(clonedRouting !== undefined ? { routing: clonedRouting } : {}),
       })
-      const candidate = { ...manifest, seats: [...manifest.seats, cloned] }
+      const connected = connectSeatToPrimaryIfEnabled(
+        host,
+        [...manifest.seats, cloned],
+        cloned.id,
+        body.autoConnectPrimary === false,
+      )
+      const candidate = { ...manifest, seats: connected.seats }
       const rejection = seatCandidateRejection(candidate)
       if (rejection !== undefined) return jsonRes({ ok: false, error: rejection }, 400)
       const advisorDir = join(host.dataDir, 'advisors', cloned.id)
-      const staged: Record<string, string> = {}
+      const staged: Record<string, string> = {
+        [SEAT_MANIFEST_FILE]: serializeSeatYaml(cloned),
+      }
       const srcSoul = join(host.dataDir, 'advisors', source.id, 'SOUL.md')
       if (existsSync(srcSoul) && !existsSync(join(advisorDir, 'SOUL.md'))) {
         staged['SOUL.md'] = readFileSync(srcSoul, 'utf8')
@@ -358,6 +425,10 @@ export async function handlePostSeat(ctx: Context, host: CabinetHostService, ros
         if (err instanceof RevisionConflictError) throw err
         return jsonRes({ ok: false, error: errorMessage(err) }, 500)
       }
+      if (connected.updatedPrimary !== undefined) {
+        syncSeatYamlIfTracked(host.dataDir, connected.updatedPrimary)
+      }
+      host.refreshSeatSnapshot(undefined, `Added advisor seat "${cloned.displayName}" (${cloned.id})`)
       await roster.reconcileSeats()
       return jsonRes({ ok: true, seat: host.getSeatById(cloned.id), manifest: host.getManifest() })
     }
@@ -378,6 +449,7 @@ export async function handlePostSeat(ctx: Context, host: CabinetHostService, ros
         ? []
         : parseAuthorizedDirs(body.authorizedDirs, { userHome: host.userHome, dshHome: host.dshHome, dataDir: host.dataDir })
       if (authorizedDirs === undefined) return jsonRes({ ok: false, error: 'Invalid authorizedDirs.' }, 400)
+      const nextRouting = parseRoutingContract(body.routing)
       const nextSeat: SeatSpec = {
         id,
         displayName,
@@ -390,14 +462,22 @@ export async function handlePostSeat(ctx: Context, host: CabinetHostService, ros
         skills: Array.isArray(body.skills) ? body.skills.filter((v): v is string => typeof v === 'string') : [],
         badge: typeof body.badge === 'string' && body.badge.trim() !== '' ? sliceBadge(body.badge) : sliceBadge(displayName, 1),
         color: typeof body.color === 'string' && body.color.trim() !== '' ? body.color.trim() : '#0f766e',
+        ...(nextRouting !== undefined ? { routing: nextRouting } : {}),
       }
-      const candidate = { ...manifest, seats: [...manifest.seats, nextSeat] }
+      const connected = connectSeatToPrimaryIfEnabled(
+        host,
+        [...manifest.seats, nextSeat],
+        nextSeat.id,
+        body.autoConnectPrimary === false,
+      )
+      const candidate = { ...manifest, seats: connected.seats }
       const rejection = seatCandidateRejection(candidate)
       if (rejection !== undefined) return jsonRes({ ok: false, error: rejection }, 400)
       const advisorDir = join(host.dataDir, 'advisors', id)
       let snapshot: SeatArtifactSnapshot
       try {
         snapshot = writeSeatArtifacts(advisorDir, {
+          [SEAT_MANIFEST_FILE]: serializeSeatYaml(nextSeat),
           'SOUL.md': `# ${displayName}\n\n${nextSeat.roleSummary}\n`,
           'MEMORY.md': `# ${displayName} — Memory\n`,
         })
@@ -411,6 +491,10 @@ export async function handlePostSeat(ctx: Context, host: CabinetHostService, ros
         if (err instanceof RevisionConflictError) throw err
         return jsonRes({ ok: false, error: errorMessage(err) }, 500)
       }
+      if (connected.updatedPrimary !== undefined) {
+        syncSeatYamlIfTracked(host.dataDir, connected.updatedPrimary)
+      }
+      host.refreshSeatSnapshot(undefined, `Added advisor seat "${nextSeat.displayName}" (${nextSeat.id})`)
       await roster.reconcileSeats()
       roster.syncDispatchTools()
       return jsonRes({ ok: true, seat: host.getSeatById(id), manifest: host.getManifest() })
@@ -440,7 +524,7 @@ export async function handlePostSeat(ctx: Context, host: CabinetHostService, ros
           ? existing.authorizedDirs
           : parseAuthorizedDirs(body.authorizedDirs, { userHome: host.userHome, dshHome: host.dshHome, dataDir: host.dataDir })
         if (nextDirs === undefined) return jsonRes({ ok: false, error: 'Invalid authorizedDirs.' }, 400)
-        const { primary: existingPrimary, ...existingWithoutPrimary } = existing
+        const { primary: existingPrimary, routing: existingRouting, ...existingWithoutPrimary } = existing
         let nextBadge = existing.badge
         if ('badge' in body) {
           if (typeof body.badge !== 'string' || body.badge.trim() === '') {
@@ -448,6 +532,7 @@ export async function handlePostSeat(ctx: Context, host: CabinetHostService, ros
           }
           nextBadge = sliceBadge(body.badge)
         }
+        const nextRouting = 'routing' in body ? parseRoutingContract(body.routing) : existingRouting
         updated = {
           ...existingWithoutPrimary,
           ...(nextPreset === 'cabinet-general' && existingPrimary === true ? { primary: true } : {}),
@@ -459,6 +544,7 @@ export async function handlePostSeat(ctx: Context, host: CabinetHostService, ros
           canConsult: Array.isArray(body.canConsult) ? body.canConsult.filter((v): v is string => typeof v === 'string') : existing.canConsult,
           authorizedDirs: nextDirs,
           ...(Array.isArray(body.skills) ? { skills: body.skills.filter((v): v is string => typeof v === 'string') } : {}),
+          ...(nextRouting !== undefined ? { routing: nextRouting } : {}),
           badge: nextBadge,
           color: typeof body.color === 'string' && body.color.trim() !== '' ? body.color.trim() : existing.color,
         }
@@ -481,6 +567,8 @@ export async function handlePostSeat(ctx: Context, host: CabinetHostService, ros
       const rejection = seatCandidateRejection({ ...manifest, seats: nextSeats })
       if (rejection !== undefined) return jsonRes({ ok: false, error: rejection }, 400)
       host.commitManifest({ ...manifest, seats: nextSeats }, manifest.revision)
+      syncSeatYamlIfTracked(host.dataDir, updated)
+      host.refreshSeatSnapshot(undefined, `Updated advisor seat "${updated.displayName}" (${updated.id})`)
       if (archivedDisabledSid !== undefined) {
         const registry = ctx.get('workspaceRegistry')
         if (typeof registry?.archiveSession === 'function') {

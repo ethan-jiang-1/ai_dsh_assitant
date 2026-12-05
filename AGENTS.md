@@ -8,7 +8,7 @@
 本仓是 DSH **V2 发行版** `dsh-smart-assistant`（`Option 5 + 3` 可配桌面幕僚团）：
 - **零 DSH 依赖纯核** [`packages/cabinet-core/`](packages/cabinet-core/package.json)（`private: true`，零 `@deepseek-ai/*` 导入、运行时零示范席位硬编码），构建期由 Node `tsdown` 自闭内联进外层分发包；
 - **极薄 DSH 适配层** [`packages/dsh-smart-assistant/`](packages/dsh-smart-assistant/AGENTS.md)（包名不变，升 `0.2.0`）：拆为通用 `cabinet-host` + Web 专有 `cabinet-roster`，保留原生 `ui-sidebar` / `ui-workspace`，提供三档物理隔离能力预设（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）；
-- **规矩硬守、席位声明式可配**：1 席 = 1 原生根会话，默认 4 席示范模板仅住 `seeds/default-showcase/`；数据目录默认 `<dshHome>/cabinet/`，干净工作台默认 `<cabinetHome>/desk/`，路径与内容全程可调。
+- **规矩硬守、席位声明式可配**：1 席 = 1 原生根会话，默认 4 席高管编队蓝图仅住 `packs/executive-cabinet/`（定制手册见 [`docs/guides/customization.md`](docs/guides/customization.md)）；数据目录默认 `<dshHome>/cabinet/`，干净工作台默认 `<cabinetHome>/desk/`，路径与内容全程可调。
 
 **用户说“启动 / 打开看看 / 给我看看这个插件”时**：直接跑 `pnpm start`，它交接一行 `URL: …`；加载细节与已知死路见 skill [`dev-startup`](.agents/skills/dev-startup/SKILL.md)。
 
@@ -20,14 +20,14 @@
 **不要读 / 探索排除边界**：
 - 不读 `runtime/`（运行态 scratch 与 dev home）、`packages/dsh-smart-assistant/lib/`（构建生成物）与 `_backlog/_archive/`（历史归档）；
 - `vendor/dsh/` 仅按需查具体符号实现，**绝不通读整棵子模块树**，且**严禁改动其中任何文件**；
-- 默认示范席位模板仅住 [`packages/dsh-smart-assistant/seeds/default-showcase/`](packages/dsh-smart-assistant/seeds/default-showcase/cabinet.yaml)，核心运行时不得硬编码席位 ID。
+- 默认示范席位蓝图仅住 [`packages/dsh-smart-assistant/packs/executive-cabinet/`](packages/dsh-smart-assistant/packs/executive-cabinet/pack.yaml)，核心运行时不得硬编码席位 ID。
 
 ## 仓库布局（改动前先认领 owner 面）
 
 | 路径 | 是什么 | 谁能改 |
 |---|---|---|
 | [`packages/cabinet-core/`](packages/cabinet-core/package.json) | 零 `@deepseek-ai/*` 依赖纯核（`safety/` · `verify/` · `roster/` · `brain/` · `ifc/`） | 领域纯核、安全与核验动这里 |
-| [`packages/dsh-smart-assistant/`](packages/dsh-smart-assistant/AGENTS.md) | 极薄 DSH 分发包（`cabinet-host` · `cabinet-roster` · `src/host/` · `src/client/` · `seeds/` · `cordis.patch.yml` · `presets/`） | 宿主适配、客户端槽位、组合与技能动这里 |
+| [`packages/dsh-smart-assistant/`](packages/dsh-smart-assistant/AGENTS.md) | 极薄 DSH 分发包（`cabinet-host` · `cabinet-roster` · `src/host/` · `src/client/` · `packs/` · `cordis.patch.yml` · `presets/`） | 宿主适配、客户端槽位、组合、蓝图与技能动这里 |
 | [`docs/`](docs/README.md) | 人机共读现态主干（`contracts/` · `guides/` · `reference/` · `policy.md` · `testing.md`） | 现行契约与指南进这里（禁回链 `_backlog/`，禁写决策理由） |
 | [`notes/`](notes/README.md) | Agent Note：持久决策理由、备选与负知识（`{lifecycle}/{class}/`：`proposed/` · `implemented/` · `rejected/`；冻结归档在 `archived/`） | 提案、决定理由与负知识复盘进这里 |
 | [`_backlog/`](_backlog/AGENTS.md) | 推敲与切片台账（`issues/` · `bugs/` · `research/` · `methods/` · `_archive/`） | 活跃收口卡、缺陷与调研进这里；**发现缺陷 → 按 [`report-bug`](.agents/skills/report-bug/SKILL.md) 建 `BUG-NNN` 卡**（对话总结与 `runtime/tmp/` 报告都不算报 bug） |

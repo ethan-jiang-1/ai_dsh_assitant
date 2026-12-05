@@ -41,6 +41,8 @@
 | `pnpm pack-parity` | 验证 `pnpm pack` 与 `npm pack` 文件集合、非 manifest 字节及规范化清单一致性 |
 | `pnpm sync-dsh -- --tag <tag> --confirm-human-sync` | **仅限人类明确、确定性、显性化要求后使用**：唯一允许调整只读 `vendor/dsh` submodule 钉位的上游同步命令（须洁净树与人类确认标志） |
 | `pnpm install-hooks` | 检查、安装或卸载可选本地 Git `pre-push` 防线（`-- --install` / `-- --uninstall`） |
+| `pnpm cabinet:validate [path]` | 静态校验幕僚蓝图包（默认 `packs/executive-cabinet`）或运行态 `<cabinetHome>` 的组织、路由与契约完整性 |
+| `pnpm cabinet:inspect [path]` | 透视打印幕僚编队分组、席位档位、技能、例程与路由摘要（加 `--json` 输出结构化 JSON） |
 | `pnpm sweep` | 分级巡检/清理 `runtime/tmp/` 与 `runtime/reports/evals/`（加 `--apply`、`--scratch`、`--all-tmp`、`--reports`） |
 | `pnpm repair-vendor` | 修复损坏或缺失的 `vendor/dsh` 本地构建产物 |
 | `pnpm probe:gates` | 闸门反向对照：在一次性克隆里给每道门注入一条专属缺陷，验证它**能被抓住**（`--verbose` 附原始失败行）。`pnpm verify` 全绿只证明闸门跑了，这条命令证明闸门还能红 |

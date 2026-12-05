@@ -77,6 +77,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
+| [幕僚显性化与可定制架构](261205-explicit-cabinet-customization/README.md) | 如何将幕僚的组织拓扑、个体能力定义、专属技能与知识库显性化抽象，并支持安全灵活定制 | [261205-explicit-cabinet-customization.md](../issues/261205-explicit-cabinet-customization.md) | [架构调研报告](261205-explicit-cabinet-customization/261205-cabinet-customization-architecture.md) |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

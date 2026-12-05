@@ -53,7 +53,7 @@
   "files": [
     "lib",
     "presets",
-    "seeds/default-showcase",
+    "packs/executive-cabinet",
     "locale",
     "icon.svg",
     "LICENSE",

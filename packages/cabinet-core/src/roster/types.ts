@@ -29,6 +29,13 @@ export interface AuthorizedDir {
   readonly mode: 'read' | 'read-write'
 }
 
+/** Explicit delegation routing hints compiled into the primary advisor's frozen roster directory. */
+export interface SeatRoutingContract {
+  readonly whenToConsult?: string
+  readonly cannotHandle?: string
+  readonly typicalOutputs?: readonly string[]
+}
+
 /** One declarative advisor seat in `cabinet.yaml`. */
 export interface SeatSpec {
   /** Stable kebab-case seat identifier (e.g. directory name under `advisors/<id>/`). */
@@ -53,6 +60,8 @@ export interface SeatSpec {
   readonly badge: string
   /** Hex accent color for the seat badge. */
   readonly color: string
+  /** Optional explicit delegation & boundary contract surfaced to dispatchable peers. */
+  readonly routing?: SeatRoutingContract
   /** Optional human-readable rhythm suggestion copied on safe clone (never live schedules). */
   readonly suggestedRhythm?: string
   /** Bound native DSH root session ID, updated atomically on creation and 6-step rotation. */
@@ -68,6 +77,8 @@ export interface CabinetManifest {
   readonly schemaVersion: 1
   /** Monotonic optimistic concurrency revision incremented on every atomic save. */
   readonly revision: number
+  /** Blueprint pack identifier from which this cabinet home was bootstrapped (e.g. `executive-cabinet`). */
+  readonly activePack?: string
   /** Active clean desk directory (`<deskDir>`, defaults to `<cabinetHome>/desk`). */
   readonly deskDir?: string
   /** Declarative advisor seats in display order. */
@@ -101,4 +112,5 @@ export interface CloneSeatOverrides {
   readonly color?: string
   readonly preset?: CabinetPresetId
   readonly clearance?: ClearanceLevel
+  readonly routing?: SeatRoutingContract
 }

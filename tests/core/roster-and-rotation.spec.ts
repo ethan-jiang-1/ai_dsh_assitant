@@ -1,20 +1,28 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   NEAR_PAST_CLAMP_OFFSET_MS,
+  PACK_LOCK_FILE,
   RevisionConflictError,
   appendDispatchStep,
+  bootstrapCabinetHome,
+  buildFrozenPromptSnapshot,
+  checkHardGuardSync,
   cloneSeatSafe,
+  compilePackDirectory,
   executeDeskRelocation,
   executeSeatRotation,
   findMatterById,
   findMatterBySessionId,
   findRoutineByQuery,
   findSeatBindingInMatters,
+  formatCabinetInspection,
+  inspectCabinetWorkspace,
   loadCabinetManifest,
   loadDispatchRecords,
+  loadEffectiveCabinetManifest,
   loadMatters,
   loadRoutines,
   markInterruptedDispatchesOnBoot,
@@ -31,6 +39,7 @@ import {
   upsertMatter,
   validateCabinetManifest,
   validateDeskDir,
+  writeSeatYaml,
   type CabinetManifest,
   type DispatchRecord,
   type MatterRecord,
@@ -936,5 +945,115 @@ describe('rotation rollback and disabled-seat relocation', () => {
     })
     expect(outcome).toHaveLength(1)
     expect(p.log.filter(entry => entry === 'archiveSession').length).toBeGreaterThanOrEqual(2)
+  })
+})
+
+describe('P1 explicit blueprint packs, .pack-lock.json anti-resurrection, structured peer roster & control-plane guard', () => {
+  const execPackDir = join(fileURLToPath(new URL('../..', import.meta.url)), 'packages', 'dsh-smart-assistant', 'packs', 'executive-cabinet')
+
+  it('compiles and inspects the shipped executive-cabinet pack cleanly with zero warnings', () => {
+    const compiled = compilePackDirectory(execPackDir)
+    expect(compiled.kind).toBe('ok')
+    if (compiled.kind === 'ok') {
+      expect(compiled.value.pack.id).toBe('executive-cabinet')
+      expect(compiled.value.pack.organization.topology).toBe('hub-and-spoke')
+      expect(compiled.value.manifest.seats.length).toBe(4)
+      expect(compiled.value.routines.length).toBe(3)
+    }
+    const report = inspectCabinetWorkspace({ packDir: execPackDir })
+    expect(report.ok).toBe(true)
+    expect(report.errors).toEqual([])
+    expect(report.warnings).toEqual([])
+    expect(formatCabinetInspection(report)).toContain('Status: OK | Pack: executive-cabinet')
+  })
+
+  it('bootstraps from blueprint pack with .pack-lock.json and never resurrects a user-deleted seat', () => {
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    bootstrapCabinetHome({ dataDir, deskDir, showcaseSeedDir: execPackDir })
+
+    expect(existsSync(join(dataDir, PACK_LOCK_FILE))).toBe(true)
+    expect(existsSync(join(dataDir, 'cabinet.yaml'))).toBe(true)
+    expect(existsSync(join(dataDir, 'advisors', 'finance', 'seat.yaml'))).toBe(true)
+
+    // User removes one advisor from cabinet.yaml and deletes its folder
+    const loaded = loadEffectiveCabinetManifest(dataDir)
+    expect(loaded.kind).toBe('ok')
+    if (loaded.kind !== 'ok') return
+    const trimmedSeats = loaded.value.seats
+      .filter(s => s.id !== 'finance')
+      .map(s => ({ ...s, canConsult: s.canConsult.filter(c => c !== 'finance') }))
+    saveCabinetManifest(dataDir, { ...loaded.value, seats: trimmedSeats }, loaded.value.revision)
+    rmSync(join(dataDir, 'advisors', 'finance'), { recursive: true, force: true })
+
+    // Re-running bootstrap must NEVER resurrect the deleted advisor files
+    const second = bootstrapCabinetHome({ dataDir, deskDir, showcaseSeedDir: execPackDir })
+    expect(existsSync(join(dataDir, 'advisors', 'finance'))).toBe(false)
+    expect(second.createdFiles.filter(f => f.includes('finance'))).toEqual([])
+  })
+
+  it('overlays per-seat seat.yaml over cabinet.yaml while staying backward-compatible with v1 manifests', () => {
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    bootstrapCabinetHome({ dataDir, deskDir, showcaseSeedDir: execPackDir })
+
+    // Bind a runtime session ID into cabinet.yaml, then update declarative roleSummary in seat.yaml
+    const initial = loadEffectiveCabinetManifest(dataDir)
+    expect(initial.kind).toBe('ok')
+    if (initial.kind !== 'ok') return
+    const boundSeats = initial.value.seats.map(s => (s.id === 'finance' ? { ...s, currentSessionId: 'sess-fin-99' } : s))
+    saveCabinetManifest(dataDir, { ...initial.value, seats: boundSeats }, initial.value.revision)
+    const finSeat = boundSeats.find(s => s.id === 'finance')!
+    writeSeatYaml(dataDir, { ...finSeat, roleSummary: 'Updated finance summary from seat.yaml' })
+
+    const effective = loadEffectiveCabinetManifest(dataDir)
+    expect(effective.kind).toBe('ok')
+    if (effective.kind === 'ok') {
+      const mergedFin = effective.value.seats.find(s => s.id === 'finance')!
+      expect(mergedFin.roleSummary).toBe('Updated finance summary from seat.yaml')
+      expect(mergedFin.currentSessionId).toBe('sess-fin-99')
+    }
+
+    // Legacy v1 home without any seat.yaml still loads cleanly
+    const legacyDir = join(root, 'legacy')
+    saveCabinetManifest(legacyDir, { schemaVersion: 1, revision: 0, seats: [SAMPLE_SEAT] }, 0)
+    const legacyLoaded = loadEffectiveCabinetManifest(legacyDir)
+    expect(legacyLoaded.kind).toBe('ok')
+  })
+
+  it('renders structured Delegatable Peer Roster in buildFrozenPromptSnapshot and protects pack/seat.yaml in checkHardGuardSync', () => {
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    bootstrapCabinetHome({ dataDir, deskDir, showcaseSeedDir: execPackDir })
+    const loaded = loadEffectiveCabinetManifest(dataDir)
+    expect(loaded.kind).toBe('ok')
+    if (loaded.kind !== 'ok') return
+
+    const primary = resolvePrimarySeat(loaded.value)!
+    const snap = buildFrozenPromptSnapshot({
+      dataDir,
+      deskDir,
+      seat: primary,
+      peers: loaded.value.seats,
+    })
+    expect(snap).toContain('Delegatable Peer Roster (single-hop via cabinet_ask):')
+    expect(snap).toContain('offline|conf')
+    expect(snap).toContain('预算/ROI/现金流建模')
+
+    const guardCtx = {
+      dshHome: root,
+      userHome: root,
+      dataDir,
+      deskDir,
+      confidentialDir: join(dataDir, 'shared', 'confidential'),
+      seat: primary,
+      sessionCwd: deskDir,
+    }
+    expect(checkHardGuardSync(guardCtx, 'write', { file_path: join(dataDir, 'pack.yaml') })).toContain('禁止')
+    expect(checkHardGuardSync(guardCtx, 'write', { file_path: join(dataDir, '.pack-lock.json') })).toContain('禁止')
+    expect(checkHardGuardSync(guardCtx, 'edit', { file_path: join(dataDir, 'advisors', 'finance', 'seat.yaml') })).toContain('禁止')
   })
 })

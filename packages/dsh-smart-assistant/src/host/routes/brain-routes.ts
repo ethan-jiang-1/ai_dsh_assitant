@@ -87,6 +87,9 @@ export async function handleFile(host: CabinetHostService, request: Request): Pr
     if (canonicalKey === 'USER.md' || canonicalKey.endsWith('MEMORY.md')) {
       const seatScope = seatIdFromBrainKey(canonicalKey)
       host.recordMemoryChange(`Updated ${canonicalKey}`, seatScope !== undefined ? { seatId: seatScope } : undefined)
+    } else if (canonicalKey.endsWith('/SOUL.md')) {
+      const seatScope = seatIdFromBrainKey(canonicalKey)
+      host.refreshSeatSnapshot(seatScope, `Updated ${canonicalKey} — apply revised advisor charter on subsequent turns`)
     }
     return jsonRes({ ok: true, key: canonicalKey, sha256: fileSha256(content) })
   })

@@ -10,7 +10,7 @@
 ## 二、已拍定核心结构（Q1–Q3）
 
 1. **Q1 分发包与纯核分层**：对外保留 `packages/dsh-smart-assistant/`（升 `0.2.0`），内部建 `packages/cabinet-core/`（`private: true`，零 `@deepseek-ai/*` 依赖），由 `tsdown` 自闭内联进 `lib/`。
-2. **Q2 规矩硬守、席位声明式可配可复制**：运行时代码只认三档能力模板（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）与席位声明字段，零示范席位 ID 硬编码；默认 4 席高管编成仅作 `seeds/default-showcase/` 首次幂等模板。
+2. **Q2 规矩硬守、席位声明式可配可复制**：运行时代码只认三档能力模板（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）与席位声明字段，零示范席位 ID 硬编码；默认 4 席高管编成仅作 `packs/executive-cabinet/` 首次幂等蓝图包（由 `.pack-lock.json` 防覆盖与防删席复生）。
 3. **Q3 缺省有货、路径与内容全可调的干净工作台**：默认 `<cabinetHome>/`（`<dshHome>/cabinet/`）与 `<deskDir>/`（`<cabinetHome>/desk/`），首次幂等种出起步文件且永不覆盖用户修改；运行中可借宿主 `ctx.uiWorkspace.pickDirectory()` 更换工作台并复用 6 步轮转无损迁走日程。
 
 ## 三、Vendor Override 覆盖台账（由 Gate 8 机械校核）

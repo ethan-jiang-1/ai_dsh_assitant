@@ -19,7 +19,7 @@ packages/
     ├── tsdown.node.config.ts      # Node ESM + .d.ts 内联 cabinet-core（dts.resolve）
     ├── tsdown.config.ts           # Browser classic-script IIFE（lib/client/index.js）
     ├── presets/assistant/skills/  # 高管通用英文策展技能（权威目录）
-    ├── seeds/default-showcase/    # 开箱 4 席高管示范模板 + 3 条示范 Routines（幂等种子不覆盖用户修改）
+    ├── packs/executive-cabinet/   # 开箱 4 席高管显性蓝图包（pack.yaml + advisors/<id>/seat.yaml + 专属例程；.pack-lock.json 防覆盖与防删席复生）
     └── src/
         ├── index.ts               # 通用宿主入口 cabinet-host（Web + Headless 皆可激活；含 pre-bound 子代理席位解析）
         ├── roster.ts              # Web 专有入口 cabinet-roster（Headless overlay 显式禁用；含 cabinet_open_matter / spawn(agentPreset) cabinet_ask / `/routine`）

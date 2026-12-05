@@ -71,6 +71,7 @@ export type Config = CabinetHostConfig
 export const Config: Schema<Config> = Schema.object({
   dataDir: Schema.string().description('Cabinet data root directory (defaults to <dshHome>/cabinet).'),
   deskDir: Schema.string().description('Default clean desk workspace directory (defaults to <cabinetHome>/desk).'),
+  activePack: Schema.string().description('Blueprint pack identifier under packs/ used on initial bootstrap (defaults to executive-cabinet).'),
 })
 
 export function apply(ctx: Context, config: Config = {}): void {

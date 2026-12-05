@@ -24,13 +24,14 @@ import {
   type ClearanceLevel,
   type CloneSeatOverrides,
   type DeskPathValidation,
+  type SeatRoutingContract,
   type SeatSpec,
 } from './types.ts'
 
 export const CABINET_MANIFEST_FILE = 'cabinet.yaml'
 
 export const SEAT_ID_RE = /^[a-z0-9][a-z0-9-]{0,47}$/u
-const MANIFEST_KEYS = new Set(['schemaVersion', 'revision', 'deskDir', 'seats'])
+const MANIFEST_KEYS = new Set(['schemaVersion', 'revision', 'activePack', 'deskDir', 'seats'])
 const SEAT_KEYS = new Set([
   'id',
   'displayName',
@@ -43,11 +44,13 @@ const SEAT_KEYS = new Set([
   'skills',
   'badge',
   'color',
+  'routing',
   'suggestedRhythm',
   'currentSessionId',
   'primary',
   'disabled',
 ])
+const ROUTING_KEYS = new Set(['whenToConsult', 'cannotHandle', 'typicalOutputs'])
 const AUTH_DIR_KEYS = new Set(['path', 'mode'])
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -138,6 +141,126 @@ function validateStringList(raw: unknown, field: string): ReadResult<readonly st
   return ok(out)
 }
 
+function validateRouting(raw: unknown, label: string): ReadResult<SeatRoutingContract | undefined> {
+  if (raw === undefined) return ok(undefined)
+  if (!isPlainRecord(raw)) return corrupt(`${label}.routing must be a mapping`)
+  const extra = unknownKeys(raw, ROUTING_KEYS)
+  if (extra.length > 0) return corrupt(`${label}.routing has unknown field(s): ${extra.join(', ')}`)
+  if (raw.whenToConsult !== undefined && typeof raw.whenToConsult !== 'string') {
+    return corrupt(`${label}.routing.whenToConsult must be a string`)
+  }
+  if (raw.cannotHandle !== undefined && typeof raw.cannotHandle !== 'string') {
+    return corrupt(`${label}.routing.cannotHandle must be a string`)
+  }
+  const typicalOutputs = raw.typicalOutputs === undefined
+    ? undefined
+    : validateStringList(raw.typicalOutputs, `${label}.routing.typicalOutputs`)
+  if (typicalOutputs !== undefined && typicalOutputs.kind !== 'ok') return typicalOutputs
+  const whenToConsult = typeof raw.whenToConsult === 'string' && raw.whenToConsult.trim() !== '' ? raw.whenToConsult.trim() : undefined
+  const cannotHandle = typeof raw.cannotHandle === 'string' && raw.cannotHandle.trim() !== '' ? raw.cannotHandle.trim() : undefined
+  const outputs = typicalOutputs?.kind === 'ok' && typicalOutputs.value.length > 0 ? typicalOutputs.value : undefined
+  if (whenToConsult === undefined && cannotHandle === undefined && outputs === undefined) return ok(undefined)
+  return ok({
+    ...(whenToConsult !== undefined ? { whenToConsult } : {}),
+    ...(cannotHandle !== undefined ? { cannotHandle } : {}),
+    ...(outputs !== undefined ? { typicalOutputs: outputs } : {}),
+  })
+}
+
+/** Validate one declarative seat mapping against `SeatSpec` schema rules. */
+export function validateSeatEntry(
+  row: unknown,
+  label: string,
+  extraAllowedKeys?: ReadonlySet<string>,
+): ReadResult<SeatSpec> {
+  if (!isPlainRecord(row)) return corrupt(`${label} must be a mapping`)
+  const allowed = extraAllowedKeys === undefined ? SEAT_KEYS : new Set([...SEAT_KEYS, ...extraAllowedKeys])
+  const extraSeat = unknownKeys(row, allowed)
+  if (extraSeat.length > 0) return corrupt(`${label} has unknown key(s): ${extraSeat.join(', ')}`)
+  if (typeof row.id !== 'string' || !SEAT_ID_RE.test(row.id)) {
+    return corrupt(`${label}.id must match ${String(SEAT_ID_RE)}`)
+  }
+  if (typeof row.displayName !== 'string' || row.displayName.trim() === '') {
+    return corrupt(`${label}.displayName must be a non-empty string`)
+  }
+  if (typeof row.roleSummary !== 'string' || row.roleSummary.trim() === '') {
+    return corrupt(`${label}.roleSummary must be a non-empty string`)
+  }
+  if (typeof row.preset !== 'string' || !CABINET_PRESET_IDS.includes(row.preset as CabinetPresetId)) {
+    return corrupt(`${label}.preset must be one of ${CABINET_PRESET_IDS.join(', ')}`)
+  }
+  if (typeof row.clearance !== 'string' || !CLEARANCE_LEVELS.includes(row.clearance as ClearanceLevel)) {
+    return corrupt(`${label}.clearance must be one of ${CLEARANCE_LEVELS.join(', ')}`)
+  }
+  if (row.preset === 'cabinet-external' && row.clearance === 'confidential') {
+    return corrupt(`${label}: external-tier preset cannot hold confidential clearance`)
+  }
+  if (typeof row.canDispatch !== 'boolean') {
+    return corrupt(`${label}.canDispatch must be a boolean`)
+  }
+  if (row.canDispatch && row.preset !== 'cabinet-general') {
+    return corrupt(`${label}: only cabinet-general seats may enable canDispatch`)
+  }
+
+  const canConsult = validateStringList(row.canConsult, `${label}.canConsult`)
+  if (canConsult.kind !== 'ok') return canConsult
+  const skills = validateStringList(row.skills, `${label}.skills`)
+  if (skills.kind !== 'ok') return skills
+  const authDirs = validateAuthorizedDirs(row.authorizedDirs, label)
+  if (authDirs.kind !== 'ok') return authDirs
+  const routing = validateRouting(row.routing, label)
+  if (routing.kind !== 'ok') return routing
+
+  if (typeof row.badge !== 'string' || row.badge.trim() === '') {
+    return corrupt(`${label}.badge must be a non-empty string`)
+  }
+  if (typeof row.color !== 'string' || !/^#[0-9a-fA-F]{3,8}$/.test(row.color)) {
+    return corrupt(`${label}.color must be a hex color string`)
+  }
+  if (row.suggestedRhythm !== undefined && typeof row.suggestedRhythm !== 'string') {
+    return corrupt(`${label}.suggestedRhythm must be a string when present`)
+  }
+  if (row.currentSessionId !== undefined && (typeof row.currentSessionId !== 'string' || row.currentSessionId.trim() === '')) {
+    return corrupt(`${label}.currentSessionId must be a non-empty string when present`)
+  }
+  if (row.primary !== undefined && typeof row.primary !== 'boolean') {
+    return corrupt(`${label}.primary must be a boolean when present`)
+  }
+  if (row.primary === true && row.preset !== 'cabinet-general') {
+    return corrupt(`${label}: only cabinet-general seats may be marked primary`)
+  }
+  if (row.disabled !== undefined && typeof row.disabled !== 'boolean') {
+    return corrupt(`${label}.disabled must be a boolean when present`)
+  }
+  if (row.primary === true && row.disabled === true) {
+    return corrupt(`${label}: disabled seat cannot be marked primary`)
+  }
+  for (const skillName of skills.value) {
+    if (!/^[a-z0-9][a-z0-9-]{0,63}$/u.test(skillName)) {
+      return corrupt(`${label}.skills contains invalid skill name "${skillName}"`)
+    }
+  }
+
+  return ok({
+    id: row.id,
+    displayName: row.displayName.trim(),
+    roleSummary: row.roleSummary.trim(),
+    preset: row.preset as CabinetPresetId,
+    clearance: row.clearance as ClearanceLevel,
+    canDispatch: row.canDispatch,
+    canConsult: canConsult.value,
+    authorizedDirs: authDirs.value,
+    skills: skills.value,
+    badge: row.badge.trim(),
+    color: row.color,
+    ...(routing.value !== undefined ? { routing: routing.value } : {}),
+    ...(row.suggestedRhythm !== undefined ? { suggestedRhythm: row.suggestedRhythm } : {}),
+    ...(row.currentSessionId !== undefined ? { currentSessionId: row.currentSessionId.trim() } : {}),
+    ...(row.primary !== undefined ? { primary: row.primary } : {}),
+    ...(row.disabled !== undefined ? { disabled: row.disabled } : {}),
+  })
+}
+
 /** Validate a decoded YAML value against the strict `CabinetManifest` whitelist schema. */
 export function validateCabinetManifest(raw: unknown): ReadResult<CabinetManifest> {
   if (!isPlainRecord(raw)) return corrupt('cabinet.yaml root must be a YAML mapping')
@@ -147,6 +270,9 @@ export function validateCabinetManifest(raw: unknown): ReadResult<CabinetManifes
   if (typeof raw.revision !== 'number' || !Number.isSafeInteger(raw.revision) || raw.revision < 0) {
     return corrupt('cabinet.yaml revision must be a non-negative safe integer')
   }
+  if (raw.activePack !== undefined && (typeof raw.activePack !== 'string' || !SEAT_ID_RE.test(raw.activePack.trim()))) {
+    return corrupt('cabinet.yaml activePack must be a valid kebab-case identifier when specified')
+  }
   if (raw.deskDir !== undefined && (typeof raw.deskDir !== 'string' || raw.deskDir.trim() === '' || !isAbsolute(raw.deskDir))) {
     return corrupt('cabinet.yaml deskDir must be an absolute path when specified')
   }
@@ -155,93 +281,12 @@ export function validateCabinetManifest(raw: unknown): ReadResult<CabinetManifes
   const seats: SeatSpec[] = []
   const seenIds = new Set<string>()
   for (let i = 0; i < raw.seats.length; i += 1) {
-    const row = raw.seats[i]
     const label = `cabinet.yaml seats[${i}]`
-    if (!isPlainRecord(row)) return corrupt(`${label} must be a mapping`)
-    const extraSeat = unknownKeys(row, SEAT_KEYS)
-    if (extraSeat.length > 0) return corrupt(`${label} has unknown key(s): ${extraSeat.join(', ')}`)
-    if (typeof row.id !== 'string' || !SEAT_ID_RE.test(row.id)) {
-      return corrupt(`${label}.id must match ${String(SEAT_ID_RE)}`)
-    }
-    if (seenIds.has(row.id)) return corrupt(`${label}.id "${row.id}" is duplicated`)
-    seenIds.add(row.id)
-
-    if (typeof row.displayName !== 'string' || row.displayName.trim() === '') {
-      return corrupt(`${label}.displayName must be a non-empty string`)
-    }
-    if (typeof row.roleSummary !== 'string' || row.roleSummary.trim() === '') {
-      return corrupt(`${label}.roleSummary must be a non-empty string`)
-    }
-    if (typeof row.preset !== 'string' || !CABINET_PRESET_IDS.includes(row.preset as CabinetPresetId)) {
-      return corrupt(`${label}.preset must be one of ${CABINET_PRESET_IDS.join(', ')}`)
-    }
-    if (typeof row.clearance !== 'string' || !CLEARANCE_LEVELS.includes(row.clearance as ClearanceLevel)) {
-      return corrupt(`${label}.clearance must be one of ${CLEARANCE_LEVELS.join(', ')}`)
-    }
-    if (row.preset === 'cabinet-external' && row.clearance === 'confidential') {
-      return corrupt(`${label}: external-tier preset cannot hold confidential clearance`)
-    }
-    if (typeof row.canDispatch !== 'boolean') {
-      return corrupt(`${label}.canDispatch must be a boolean`)
-    }
-    if (row.canDispatch && row.preset !== 'cabinet-general') {
-      return corrupt(`${label}: only cabinet-general seats may enable canDispatch`)
-    }
-
-    const canConsult = validateStringList(row.canConsult, `${label}.canConsult`)
-    if (canConsult.kind !== 'ok') return canConsult
-    const skills = validateStringList(row.skills, `${label}.skills`)
-    if (skills.kind !== 'ok') return skills
-    const authDirs = validateAuthorizedDirs(row.authorizedDirs, label)
-    if (authDirs.kind !== 'ok') return authDirs
-
-    if (typeof row.badge !== 'string' || row.badge.trim() === '') {
-      return corrupt(`${label}.badge must be a non-empty string`)
-    }
-    if (typeof row.color !== 'string' || !/^#[0-9a-fA-F]{3,8}$/.test(row.color)) {
-      return corrupt(`${label}.color must be a hex color string`)
-    }
-    if (row.suggestedRhythm !== undefined && typeof row.suggestedRhythm !== 'string') {
-      return corrupt(`${label}.suggestedRhythm must be a string when present`)
-    }
-    if (row.currentSessionId !== undefined && (typeof row.currentSessionId !== 'string' || row.currentSessionId.trim() === '')) {
-      return corrupt(`${label}.currentSessionId must be a non-empty string when present`)
-    }
-    if (row.primary !== undefined && typeof row.primary !== 'boolean') {
-      return corrupt(`${label}.primary must be a boolean when present`)
-    }
-    if (row.primary === true && row.preset !== 'cabinet-general') {
-      return corrupt(`${label}: only cabinet-general seats may be marked primary`)
-    }
-    if (row.disabled !== undefined && typeof row.disabled !== 'boolean') {
-      return corrupt(`${label}.disabled must be a boolean when present`)
-    }
-    if (row.primary === true && row.disabled === true) {
-      return corrupt(`${label}: disabled seat cannot be marked primary`)
-    }
-    for (const skillName of skills.value) {
-      if (!/^[a-z0-9][a-z0-9-]{0,63}$/u.test(skillName)) {
-        return corrupt(`${label}.skills contains invalid skill name "${skillName}"`)
-      }
-    }
-
-    seats.push({
-      id: row.id,
-      displayName: row.displayName.trim(),
-      roleSummary: row.roleSummary.trim(),
-      preset: row.preset as CabinetPresetId,
-      clearance: row.clearance as ClearanceLevel,
-      canDispatch: row.canDispatch,
-      canConsult: canConsult.value,
-      authorizedDirs: authDirs.value,
-      skills: skills.value,
-      badge: row.badge.trim(),
-      color: row.color,
-      ...(row.suggestedRhythm !== undefined ? { suggestedRhythm: row.suggestedRhythm } : {}),
-      ...(row.currentSessionId !== undefined ? { currentSessionId: row.currentSessionId.trim() } : {}),
-      ...(row.primary !== undefined ? { primary: row.primary } : {}),
-      ...(row.disabled !== undefined ? { disabled: row.disabled } : {}),
-    })
+    const parsedSeat = validateSeatEntry(raw.seats[i], label)
+    if (parsedSeat.kind !== 'ok') return parsedSeat
+    if (seenIds.has(parsedSeat.value.id)) return corrupt(`${label}.id "${parsedSeat.value.id}" is duplicated`)
+    seenIds.add(parsedSeat.value.id)
+    seats.push(parsedSeat.value)
   }
 
   const primarySeats = seats.filter(s => s.primary === true)
@@ -259,6 +304,7 @@ export function validateCabinetManifest(raw: unknown): ReadResult<CabinetManifes
   return ok({
     schemaVersion: 1,
     revision: raw.revision,
+    ...(typeof raw.activePack === 'string' ? { activePack: raw.activePack.trim() } : {}),
     ...(raw.deskDir !== undefined ? { deskDir: resolve(raw.deskDir) } : {}),
     seats,
   })
@@ -359,6 +405,9 @@ export function cloneSeatSafe(source: SeatSpec, overrides: CloneSeatOverrides): 
     skills: [...source.skills],
     badge: (overrides.badge ?? source.badge).trim(),
     color: overrides.color ?? source.color,
+    ...(overrides.routing !== undefined
+      ? { routing: overrides.routing }
+      : (source.routing !== undefined ? { routing: source.routing } : {})),
     ...(source.suggestedRhythm !== undefined ? { suggestedRhythm: source.suggestedRhythm } : {}),
   }
 }

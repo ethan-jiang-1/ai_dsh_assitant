@@ -1,13 +1,25 @@
 /**
  * Idempotent cabinet home & clean desk bootstrapper.
  *
- * Copies starter templates from `showcaseSeedDir` ONLY when the destination file does not exist.
- * Package upgrades NEVER overwrite user-edited manifests, personas, memories, or desk files.
+ * Compiles explicit blueprint packs (`pack.yaml` + `advisors/<id>/seat.yaml`) or copies legacy
+ * starter seeds ONLY when the destination does not exist and is not recorded as user-removed in
+ * `.pack-lock.json`. Package upgrades NEVER overwrite user edits or resurrect deleted seats.
  *
  * @module cabinet-core/brain/seed
  */
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
+import { stringify as stringifyYaml } from 'yaml'
+import {
+  compilePackDirectory,
+  PACK_LOCK_FILE,
+  PACK_MANIFEST_FILE,
+  sha256Hex,
+  type PackLockFile,
+} from '../roster/pack.ts'
+import { ROUTINES_RELATIVE_PATH } from '../roster/routines.ts'
+import { CABINET_MANIFEST_FILE, loadCabinetManifest } from '../roster/store.ts'
+import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 
 /** Boundary marker placed in `<deskDir>` so `dsh-agent-instructions` stops here instead of climbing into an ancestor git repo. */
 export const DESK_BOUNDARY_MARKER = '.cabinet-desk'
@@ -29,7 +41,7 @@ export interface BootstrapCabinetOptions {
   readonly dataDir: string
   /** Clean desk directory (defaults to `<dataDir>/desk`). */
   readonly deskDir: string
-  /** Optional directory containing default showcase seed files (`seeds/default-showcase`). */
+  /** Optional blueprint pack directory (`packs/executive-cabinet`) or legacy starter dir. */
   readonly showcaseSeedDir?: string
 }
 
@@ -38,39 +50,111 @@ export interface BootstrapCabinetResult {
   readonly skippedExisting: readonly string[]
 }
 
-function copyMissingFile(srcPath: string, dstPath: string, created: string[], skipped: string[]): void {
-  const dstStat = lstatSync(dstPath, { throwIfNoEntry: false })
-  if (dstStat !== undefined) {
-    skipped.push(dstPath)
-  } else {
-    copyFileSync(srcPath, dstPath)
-    created.push(dstPath)
+function loadPackLock(dataDir: string, defaultPackId: string): { lock: PackLockFile; existed: boolean } {
+  const lockPath = join(dataDir, PACK_LOCK_FILE)
+  if (!existsSync(lockPath)) {
+    return { lock: { schemaVersion: 1, packId: defaultPackId, entries: {} }, existed: false }
   }
+  try {
+    const raw = JSON.parse(readFileSync(lockPath, 'utf8')) as Partial<PackLockFile>
+    if (raw && raw.schemaVersion === 1 && typeof raw.packId === 'string' && raw.entries && typeof raw.entries === 'object') {
+      return {
+        lock: {
+          schemaVersion: 1,
+          packId: raw.packId,
+          entries: { ...raw.entries },
+        },
+        existed: true,
+      }
+    }
+  } catch {
+    // Fall through to safe fresh lock if corrupted
+  }
+  return { lock: { schemaVersion: 1, packId: defaultPackId, entries: {} }, existed: true }
 }
 
-function copyMissingTree(srcDir: string, dstDir: string, created: string[], skipped: string[]): void {
+function seatIdForRelPath(relKey: string): string | undefined {
+  const match = /^advisors\/([^/]+)\//u.exec(relKey)
+  return match?.[1]
+}
+
+interface SeedState {
+  readonly created: string[]
+  readonly skipped: string[]
+  readonly lock: PackLockFile
+  readonly homeAlreadyInitialized: boolean
+  readonly existingSeatIds?: ReadonlySet<string>
+  lockDirty: boolean
+}
+
+function seedPayloadIfEligible(
+  state: SeedState,
+  relKey: string,
+  dstPath: string,
+  content: Buffer,
+  writeFn: () => void,
+): void {
+  const seatId = seatIdForRelPath(relKey)
+  const dstExists = lstatSync(dstPath, { throwIfNoEntry: false }) !== undefined
+  const srcSha = sha256Hex(content)
+
+  if (dstExists) {
+    state.skipped.push(dstPath)
+    if (state.lock.entries[relKey] === undefined) {
+      state.lock.entries[relKey] = { sha256: srcSha, ...(seatId !== undefined ? { seatId } : {}) }
+      state.lockDirty = true
+    }
+    return
+  }
+
+  // Anti-resurrection: previously locked files or seats absent from an initialized v2 cabinet.yaml stay deleted.
+  if (state.lock.entries[relKey] !== undefined) {
+    state.skipped.push(dstPath)
+    return
+  }
+  if (
+    state.homeAlreadyInitialized
+    && seatId !== undefined
+    && state.existingSeatIds !== undefined
+    && !state.existingSeatIds.has(seatId)
+  ) {
+    state.lock.entries[relKey] = { sha256: srcSha, seatId }
+    state.lockDirty = true
+    state.skipped.push(dstPath)
+    return
+  }
+
+  mkdirSync(dirname(dstPath), { recursive: true })
+  writeFn()
+  state.lock.entries[relKey] = { sha256: srcSha, ...(seatId !== undefined ? { seatId } : {}) }
+  state.lockDirty = true
+  state.created.push(dstPath)
+}
+
+function copyTreeWithLock(state: SeedState, srcDir: string, dstRoot: string, keyRootDir: string): void {
   const srcRootStat = lstatSync(srcDir, { throwIfNoEntry: false })
   if (srcRootStat === undefined || srcRootStat.isSymbolicLink() || !srcRootStat.isDirectory()) return
-  mkdirSync(dstDir, { recursive: true })
   for (const name of readdirSync(srcDir).sort()) {
     const srcPath = join(srcDir, name)
-    const dstPath = join(dstDir, name)
+    const dstPath = join(dstRoot, name)
     const st = lstatSync(srcPath, { throwIfNoEntry: false })
     if (st === undefined || st.isSymbolicLink()) {
-      skipped.push(dstPath)
+      state.skipped.push(dstPath)
       continue
     }
     if (st.isDirectory()) {
-      copyMissingTree(srcPath, dstPath, created, skipped)
+      copyTreeWithLock(state, srcPath, dstPath, keyRootDir)
     } else if (st.isFile()) {
-      copyMissingFile(srcPath, dstPath, created, skipped)
+      const relKey = relative(keyRootDir, srcPath).replaceAll('\\', '/')
+      const buf = readFileSync(srcPath)
+      seedPayloadIfEligible(state, relKey, dstPath, buf, () => copyFileSync(srcPath, dstPath))
     }
   }
 }
 
 /**
  * Ensure the required cabinet directory layout exists and seed any missing starter files from
- * `showcaseSeedDir` without ever clobbering existing user files.
+ * `showcaseSeedDir` without ever clobbering existing user files or resurrecting deleted seats.
  */
 export function bootstrapCabinetHome(options: BootstrapCabinetOptions): BootstrapCabinetResult {
   const dataDir = resolve(options.dataDir)
@@ -101,7 +185,27 @@ export function bootstrapCabinetHome(options: BootstrapCabinetOptions): Bootstra
 
   if (options.showcaseSeedDir !== undefined && existsSync(options.showcaseSeedDir)) {
     const seedRoot = resolve(options.showcaseSeedDir)
-    // Copy non-desk seed entries directly into dataDir
+    const hasPackYaml = existsSync(join(seedRoot, PACK_MANIFEST_FILE))
+    const compiled = hasPackYaml ? compilePackDirectory(seedRoot) : undefined
+    if (compiled !== undefined && compiled.kind !== 'ok') {
+      const detail = compiled.kind === 'corrupt' ? compiled.reason : compiled.kind
+      throw new Error(`bootstrapCabinetHome: invalid pack at "${seedRoot}": ${detail}`)
+    }
+    const existingManifest = existsSync(join(dataDir, CABINET_MANIFEST_FILE)) ? loadCabinetManifest(dataDir) : undefined
+    const existingSeatIds = existingManifest?.kind === 'ok'
+      ? new Set(existingManifest.value.seats.map(s => s.id))
+      : undefined
+    const packId = compiled?.kind === 'ok' ? compiled.value.pack.id : 'legacy-showcase'
+    const { lock, existed: lockExisted } = loadPackLock(dataDir, packId)
+    const state: SeedState = {
+      created,
+      skipped,
+      lock,
+      homeAlreadyInitialized: lockExisted || existingSeatIds !== undefined,
+      ...(existingSeatIds !== undefined ? { existingSeatIds } : {}),
+      lockDirty: !lockExisted,
+    }
+
     for (const name of readdirSync(seedRoot).sort()) {
       if (name === 'desk') continue
       const srcPath = join(seedRoot, name)
@@ -112,15 +216,42 @@ export function bootstrapCabinetHome(options: BootstrapCabinetOptions): Bootstra
         continue
       }
       if (st.isDirectory()) {
-        copyMissingTree(srcPath, dstPath, created, skipped)
+        copyTreeWithLock(state, srcPath, dstPath, seedRoot)
       } else if (st.isFile()) {
-        copyMissingFile(srcPath, dstPath, created, skipped)
+        const relKey = name
+        const buf = readFileSync(srcPath)
+        seedPayloadIfEligible(state, relKey, dstPath, buf, () => copyFileSync(srcPath, dstPath))
       }
     }
-    // Copy desk seed entries into the configured deskDir (may differ from dataDir/desk!)
+
     const seedDesk = join(seedRoot, 'desk')
     if (existsSync(seedDesk)) {
-      copyMissingTree(seedDesk, deskDir, created, skipped)
+      copyTreeWithLock(state, seedDesk, deskDir, seedRoot)
+    }
+
+    if (compiled?.kind === 'ok') {
+      const manifestYaml = `# Declarative desktop cabinet roster (V2 — compiled from pack; human-editable).\n${stringifyYaml(compiled.value.manifest)}`
+      seedPayloadIfEligible(
+        state,
+        CABINET_MANIFEST_FILE,
+        join(dataDir, CABINET_MANIFEST_FILE),
+        Buffer.from(manifestYaml, 'utf8'),
+        () => atomicWriteFileSync(join(dataDir, CABINET_MANIFEST_FILE), manifestYaml),
+      )
+
+      const routinesRel = ROUTINES_RELATIVE_PATH.replaceAll('\\', '/')
+      const routinesJson = `${JSON.stringify(compiled.value.routines, null, 2)}\n`
+      seedPayloadIfEligible(
+        state,
+        routinesRel,
+        join(dataDir, ROUTINES_RELATIVE_PATH),
+        Buffer.from(routinesJson, 'utf8'),
+        () => atomicWriteFileSync(join(dataDir, ROUTINES_RELATIVE_PATH), routinesJson),
+      )
+    }
+
+    if (state.lockDirty) {
+      atomicWriteFileSync(join(dataDir, PACK_LOCK_FILE), `${JSON.stringify(state.lock, null, 2)}\n`)
     }
   }
 

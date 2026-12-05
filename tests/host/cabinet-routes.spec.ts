@@ -213,6 +213,8 @@ describe('authenticated /api/cabinet.* host routes', () => {
         color: '#7c3aed',
       })
       expect(created.status).toBe(200)
+      expect(existsSync(join(h.dataDir, 'advisors', 'legal-counsel', 'seat.yaml'))).toBe(true)
+      expect(h.host.getSeatById(firstSeat.id)?.canConsult).toContain('legal-counsel')
       const legalSid = await h.roster.ensureSeatSession('legal-counsel')
       expect(legalSid).toBeDefined()
       const legal = h.host.getSeatById('legal-counsel')

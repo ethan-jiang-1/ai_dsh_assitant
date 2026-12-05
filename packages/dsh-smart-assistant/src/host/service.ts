@@ -30,6 +30,8 @@ import {
   isInsideDir,
   loadCabinetManifest,
   loadDispatchRecords,
+  loadEffectiveCabinetManifest,
+  loadHomePackManifest,
   loadMatters,
   resolveCanonicalSync,
   resolvePrimarySeat,
@@ -42,6 +44,7 @@ import {
   type CabinetSessionRole,
   type HardGuardContext,
   type MatterRecord,
+  type PackOrganizationSpec,
   type SeatSpec,
 } from 'cabinet-core'
 import { installCabinetHostLogger, type CabinetHostLogger } from './observability.ts'
@@ -55,7 +58,10 @@ declare module '@deepseek-ai/cordis' {
 export interface CabinetHostConfig {
   dataDir?: string
   deskDir?: string
+  activePack?: string
 }
+
+const DEFAULT_BLUEPRINT_PACK_ID = 'executive-cabinet'
 
 export type TurnDepthMode = 'quick' | 'deep'
 
@@ -68,11 +74,27 @@ export interface SessionTurnIntent {
 function resolvePackageRoot(): string {
   const here = dirname(fileURLToPath(import.meta.url))
   for (const candidate of [resolve(here, '..'), resolve(here, '..', '..'), resolve(here, '..', '..', '..')]) {
-    if (existsSync(join(candidate, 'package.json')) && existsSync(join(candidate, 'seeds'))) {
+    if (
+      existsSync(join(candidate, 'package.json'))
+      && (existsSync(join(candidate, 'packs')) || existsSync(join(candidate, 'seeds')))
+    ) {
       return candidate
     }
   }
   return resolve(here, '..')
+}
+
+function resolveBlueprintPackDir(packageDir: string, activePack?: string): string | undefined {
+  const packId = activePack?.trim() || DEFAULT_BLUEPRINT_PACK_ID
+  const candidates = [
+    join(packageDir, 'packs', packId),
+    join(packageDir, 'packs', DEFAULT_BLUEPRINT_PACK_ID),
+    join(packageDir, 'seeds', 'default-showcase'),
+  ]
+  for (const dir of candidates) {
+    if (existsSync(dir)) return dir
+  }
+  return undefined
 }
 
 function isCabinetPreset(value: string | undefined): value is CabinetPresetId {
@@ -143,7 +165,7 @@ export class CabinetHostService extends Service {
     // A missing data directory reads as `absent` (there is nothing to parse yet); only a present
     // directory that fails to resolve is a real refusal.
     const load = (): ReturnType<typeof loadCabinetManifest> =>
-      existsSync(this.dataDir) ? loadCabinetManifest(this.dataDir) : { kind: 'absent' }
+      existsSync(this.dataDir) ? loadEffectiveCabinetManifest(this.dataDir) : { kind: 'absent' }
     let loaded = load()
     if (loaded.kind === 'corrupt' || loaded.kind === 'escaped' || loaded.kind === 'unreadable') {
       const detail = 'reason' in loaded ? loaded.reason : loaded.kind
@@ -165,11 +187,11 @@ export class CabinetHostService extends Service {
       envDesk = checked.canonicalPath
     }
     const deskHint = resolve(config.deskDir ?? envDesk ?? (typeof loadedDesk === 'string' && loadedDesk !== '' ? loadedDesk : join(this.dataDir, 'desk')))
-    const seedDir = join(this.packageDir, 'seeds', 'default-showcase')
+    const seedDir = resolveBlueprintPackDir(this.packageDir, config.activePack)
     bootstrapCabinetHome({
       dataDir: this.dataDir,
       deskDir: deskHint,
-      ...(existsSync(seedDir) ? { showcaseSeedDir: seedDir } : {}),
+      ...(seedDir !== undefined ? { showcaseSeedDir: seedDir } : {}),
     })
     if (loaded.kind === 'absent') loaded = load()
     if (loaded.kind === 'ok') {
@@ -624,6 +646,49 @@ export class CabinetHostService extends Service {
     this.frozenSnapshots.set(sessionId, built)
     this.sessionMemoryRev.set(sessionId, this.memoryRev)
     return built
+  }
+
+  /** Return declarative pack organization policy (falling back to hub-and-spoke auto-connect defaults). */
+  getPackOrganization(): PackOrganizationSpec {
+    const loaded = loadHomePackManifest(this.dataDir)
+    if (loaded.kind === 'ok') return loaded.value.organization
+    const primary = resolvePrimarySeat(this.manifest)
+    return {
+      topology: 'hub-and-spoke',
+      primarySeatId: primary?.id ?? '',
+      autoConnectNewSeatsToPrimary: true,
+    }
+  }
+
+  /**
+   * Refresh prompt snapshot state after declarative seat or `SOUL.md` edits:
+   * - Clears cached frozen snapshots for blank/unstarted sessions (zero Prompt Cache penalty);
+   * - Emits a B8-safe incremental notice for live non-blank sessions so changes take effect on the next turn.
+   */
+  refreshSeatSnapshot(seatId?: string, summary?: string): void {
+    const liveAgents = this.ctx.get('agents')?.list?.() ?? []
+    const nonBlankSids = new Set<string>()
+    for (const agent of liveAgents) {
+      const sid = String(agent.id)
+      const own = typeof agent.session?.ownEvents === 'function' ? agent.session.ownEvents() : []
+      if (own.some(ev => ev.type === 'user/message' || ev.type === 'assistant/message')) {
+        nonBlankSids.add(sid)
+      }
+    }
+    for (const sid of [...this.frozenSnapshots.keys()]) {
+      if (nonBlankSids.has(sid)) continue
+      if (seatId === undefined) {
+        this.frozenSnapshots.delete(sid)
+        continue
+      }
+      const boundSeatId = this.sessionSeatId.get(sid) ?? this.subagentSeatBindings.get(sid)?.seatId
+      if (boundSeatId === seatId) {
+        this.frozenSnapshots.delete(sid)
+      }
+    }
+    if (summary !== undefined && summary.trim() !== '') {
+      this.recordMemoryChange(summary, seatId !== undefined ? { seatId } : undefined)
+    }
   }
 
   /** Drop cached snapshot when a session disposes or explicitly refreshes. */

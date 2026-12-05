@@ -57,7 +57,7 @@ import {
   type MemoryProposalRecord,
 } from 'cabinet-core'
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
-const showcaseSeedDir = join(repoRoot, 'packages', 'dsh-smart-assistant', 'seeds', 'default-showcase')
+const showcaseSeedDir = join(repoRoot, 'packages', 'dsh-smart-assistant', 'packs', 'executive-cabinet')
 const tmpRoot = process.env.DSH_HOME ?? join(repoRoot, 'runtime', 'tmp', 'vitest')
 
 const temps: string[] = []

@@ -226,8 +226,8 @@ export function noteFormatProblems({ notesRoot }) {
 /** A repo-rooted path as an implemented note cites it: `docs/x.md`, `checks/gates/y.mjs`, `.agents/z`. */
 const CITED_PATH = /^(?:AGENTS\.md|README\.md|CLAUDE\.md|package\.json|pnpm-workspace\.yaml|vitest\.config\.ts|(?:packages|docs|notes|_backlog|tests|checks|probes|tools|vendor|_dist|\.agents)\/[A-Za-z0-9_./-]+)$/
 
-/** A package-rooted path (`seeds/…`, `presets/…`, `src/…`), resolved under `packages/`. */
-const PACKAGE_CITED_PATH = /^(?:seeds|presets|src)\/[A-Za-z0-9_./-]+$/
+/** A package-rooted path (`packs/…`, `seeds/…`, `presets/…`, `src/…`), resolved under `packages/`. */
+const PACKAGE_CITED_PATH = /^(?:packs|seeds|presets|src)\/[A-Za-z0-9_./-]+$/
 
 /** Layers an implemented note may not depend on: the backlog's movable subtrees, unbuilt proposals,
  * frozen history. Layer rulebooks (`_backlog/AGENTS.md`) are contracts and stay readable. */

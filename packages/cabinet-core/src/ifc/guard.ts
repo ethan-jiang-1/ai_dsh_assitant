@@ -344,12 +344,14 @@ export function checkHardGuardSync(
       // file-tool write here bypasses validation, audit and the memory guard (BUG-143).
       const hostOwned =
         sameFile(canonical, join(dataDirCanonical, 'cabinet.yaml'))
+        || sameFile(canonical, join(dataDirCanonical, 'pack.yaml'))
+        || sameFile(canonical, join(dataDirCanonical, '.pack-lock.json'))
         || sameFile(canonical, join(dataDirCanonical, 'dispatches.json'))
         || inside(canonical, join(dataDirCanonical, 'audit'))
         || (inside(canonical, join(dataDirCanonical, 'shared')) && foldedCanonical.endsWith('.json'))
         || (inside(canonical, join(dataDirCanonical, 'advisors')) && (caseFold
-          ? /(?:soul|memory)\.md$/u.test(foldedCanonical)
-          : /(?:SOUL|MEMORY)\.md$/u.test(canonical)))
+          ? /(?:(?:soul|memory)\.md|seat\.yaml)$/u.test(foldedCanonical)
+          : /(?:(?:SOUL|MEMORY)\.md|seat\.yaml)$/u.test(canonical)))
       if (hostOwned) {
         return formatThreePartRefusal({
           reason: `宿主拥有的控制面/人设文件（${toolName} → ${rawPath}）禁止通过底层文件工具改写。`,

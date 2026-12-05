@@ -64,7 +64,7 @@
 | `packages/cabinet-core/**` | `pnpm typecheck && pnpm build && pnpm test:spec` | 补对应边界/互补反例单测 |
 | `packages/dsh-smart-assistant/src/host/**` | `pnpm typecheck && pnpm build && pnpm test && pnpm verify` | 触及 Prompt/工具/路由/IFC 时补真实 DSH 闭环回放或黄金快照 |
 | `packages/dsh-smart-assistant/src/client/**` | `pnpm typecheck && pnpm build && pnpm test && pnpm verify` | 触及布局/路由/交互时补 `pnpm preflight` + `pnpm walk:dirty` 或 `pnpm cdp:journeys`（同验 DOM 与落盘） |
-| `cordis.patch.yml` / `presets/assistant/skills/**` / `seeds/**` | `pnpm verify` + Prompt/Tool 快照 + `pnpm eval -- --mode replay --metamorphic` | 改模型可见行为契约且具备可用 Key 时，补跑 `pnpm eval -- --mode live` 多轮验证（无 Key 如实记 `BLOCKED`） |
+| `cordis.patch.yml` / `presets/assistant/skills/**` / `packs/**` | `pnpm verify` + Prompt/Tool 快照 + `pnpm eval -- --mode replay --metamorphic` | 改模型可见行为契约且具备可用 Key 时，补跑 `pnpm eval -- --mode live` 多轮验证（无 Key 如实记 `BLOCKED`） |
 | `checks/**` / `tools/**` / `probes/**` | `pnpm typecheck && pnpm test:checks && pnpm verify` | 新增门禁须在 `tests/checks/` 配负例红测 |
 | `docs/**` / `notes/**` | `pnpm verify` | 保持链接、路径与生命周期一致 |
 | 发包前验收地板 | `pnpm check && pnpm pack-parity && pnpm export-dist && pnpm release-smoke && pnpm install-parity` | 全部真实跑绿，阻塞项如实报告 |

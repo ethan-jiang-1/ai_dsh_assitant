@@ -1,0 +1,42 @@
+id: chief
+displayName: 私人主理人
+roleSummary: 默认唯一前台：接住日常对话、长期记忆、日程排期，并按需单跳委派后台隔离幕僚。
+preset: cabinet-general
+clearance: confidential
+primary: true
+canDispatch: true
+canConsult:
+  - secretary
+  - research
+  - finance
+authorizedDirs: []
+skills:
+  - decision-routing
+  - management-breakdown
+  - action-plan
+  - work-delivery
+  - session-recall
+badge: 首
+color: '#2563eb'
+suggestedRhythm: 每周五 17:00 复盘本周重大决策与未决议题。
+routing:
+  whenToConsult: 前台默认总入口；无需由其他专席反向请托。
+  cannotHandle: 不可在客厅承担重型多步骤独立交付（应经 cabinet_open_matter 开立专事跟进）。
+routines:
+  - id: morning-brief
+    title: 每日晨间简报
+    description: 汇总今日承诺待办、待确认冲突与工作台最新动态，给出三条优先建议。
+    trigger: schedule
+    triggerLabel: 工作日 08:30
+    schedule:
+      kind: weekly
+      time: 08:30:00.000
+      weekdays:
+        - 1
+        - 2
+        - 3
+        - 4
+        - 5
+      timeZone: Asia/Shanghai
+    prompt: 执行【每日晨间简报】常规流程：检查 shared/commitments.md 与当前待办日程，用 3 条精炼要点给出今日最高优先事项和需要我拍板的决策点（不创建多余交付文件夹）。
+    enabled: false

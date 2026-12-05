@@ -3,7 +3,8 @@
 ## 一、双目录物理布局（Q3）
 
 - **数据根 `<cabinetHome>`**（默认 `<dshHome>/cabinet/`，可通过 `cabinet-host.dataDir` 覆盖）：
-  - `cabinet.yaml`：声明式幕僚名册（含 `revision` 乐观并发锁与严格字段白名单）；
+  - `cabinet.yaml`：声明式幕僚名册（含 `revision` 乐观并发锁、`activePack` 与严格字段白名单）；若同时存在 `advisors/<id>/seat.yaml` 则叠加单席声明正本；
+  - `pack.yaml` & `.pack-lock.json`：蓝图包组织拓扑（`hub-and-spoke` / `groups` / `autoConnectNewSeatsToPrimary`）与文件 `sha256` 溯源锁（防覆盖、防已删席位复生）；
   - `USER.md`：高管画像、时区与偏好；
   - `shared/MEMORY.md`：跨席位共识（硬限 200 行 / 25 KB，同时覆盖 `write` 与 `edit`）；
   - `shared/commitments.md`：显式承诺账本（带原话与来源锚点）；
@@ -14,7 +15,7 @@
   - `shared/matters.json`：独立专事台账。`status` 六档 `active → waiting_approval → pending_confirm → turned → delivered → archived`：**`delivered` 只在交付文件存在且文件自述已定稿时成立**（文件显式 `draft`/`for review` 一律落 `pending_confirm`，`deliverableState` 记录该判定，此时仅在存在待决项或原生提问时才进入「等你拍板」提醒）；`pendingItems[]` 保存结构化待拍板/待回填项（`id` 按标签稳定哈希、`label` 保留完整决策文本、`source` 记录来源），每次抽取按标签并集合并并保证 `id` 唯一，回合结束不清零，仅由主人答复或契约转正消解；`状态：`、引用块、口径纪律与流程说明等元信息行不进入列表；`deliverableDirs[]` 只收 desk 内真实存在且归属本事项的交付目录（通配符与已被别的事项声明的目录剔除）；
   - `shared/routines.json`：常规流程声明。除触发方式与上次结果外，记录 `sourceSessionId` / `sourceQuote`（这条例程出自哪次对话哪句话）与 `lastTrigger`（`{kind, reason, at, files?}`，结构化触发原因）；`desk-inbox` 类例程在 `inbox/` 为空时不唤醒专席，只落「手动试跑（收件箱当前为空）」；
   - `skills/`：用户本地自定义扩展技能目录（按需建立，包升级永不覆盖）；
-  - `advisors/<seatId>/{SOUL.md, MEMORY.md, pending-drafts.md, topics/}`：各席自包含目录（含外源不可信会话巩固降级产生的隔离草稿 `pending-drafts.md`）；
+  - `advisors/<seatId>/{seat.yaml, SOUL.md, MEMORY.md, pending-drafts.md, topics/}`：各席自包含目录（含外源不可信会话巩固降级产生的隔离草稿 `pending-drafts.md`）；
   - `audit/ifc-approvals.jsonl`：跨密级审批审计流水（含 `allowed-clean-query`、`asked`、`allowed-once`、`denied`、`frozen`）。
 - **干净工作台 `<deskDir>`**（默认 `<cabinetHome>/desk/`，无工程 `AGENTS.md`，可通过配置或面板随时更换）：
   - `.cabinet-desk`（工作台指令边界标记，阻断向上爬搜仓库 `AGENTS.md`）、`README.md`、`deliverables/<YYYY-MM-DD>-<slug>/`、`inbox/`（由 `DeskInboxWatcher` 实时监听 500ms 防抖，搬家迁移文件并重绑句柄）。
@@ -25,7 +26,7 @@
 - 每个席位由声明字段驱动：`id`、`displayName`、`roleSummary`、`preset`（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）、`clearance`（`internal` / `confidential`）、`primary`（可选布尔，最多 1 席且须为 `cabinet-general`）、`canDispatch`、`canConsult`、`authorizedDirs`、`skills`、`currentSessionId`。
 - **主入口解析与 V2 兼容**：`resolvePrimarySeat(manifest)` 优先取显式 `primary: true` 席位；对无 `primary` 字段的 V2 旧 `cabinet.yaml` 自动回退首个启用的 `canDispatch: true` 席位（再回退首个启用席位）。默认仅 `primary` 席置顶，其余专席按需懒创建不霸占左栏置顶位。
 - **安全克隆红线**：克隆席位只复制 `SOUL.md`、`preset`、`skills`、`roleSummary` 与建议节律，**强制剥离** `primary`、`canDispatch`、`canConsult`、`currentSessionId`、私有 `MEMORY.md`/`topics/`、`authorizedDirs`、凭据与活跃日程。
-- **幂等种子与升级安全**：首次缺席时从 `seeds/default-showcase/` 种出起步结构，**包升级永不覆盖已有用户文件**。
+- **幂等蓝图与防复生安全**：首次缺席时从 `packs/executive-cabinet/`（可由 `cabinet-host.activePack` 选择）编出起步结构并写入 `.pack-lock.json`，**包升级永不覆盖已有用户文件，用户删除的示范席位重启永不复生**。
 
 ## 三、6 步幂等会话轮转与换目录协议
 

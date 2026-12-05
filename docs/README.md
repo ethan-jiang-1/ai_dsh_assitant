@@ -30,6 +30,7 @@
 | 文档 | 内容 |
 |---|---|
 | [guides/bootstrap.md](guides/bootstrap.md) | 双 home 隔离模型、首次克隆准备与干净部署路径 |
+| [guides/customization.md](guides/customization.md) | 幕僚显性化蓝图包（`packs/`）、30 秒增改幕僚、路由契约与 `cabinet:validate` / `inspect` 定制手册 |
 | [guides/dev-loop.md](guides/dev-loop.md) | 日常构建（双端 `tsdown` + `--noEmit`）、dev overlay 与入库边界 |
 | [guides/run-ops.md](guides/run-ops.md) | 日常运行排障与释放实例说明 |
 | [reference/commands.md](reference/commands.md) | 全仓 `pnpm` 命令完整参考表 |

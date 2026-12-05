@@ -11,6 +11,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-commands'
 import {
+  formatCabinetInspection,
+  inspectCabinetWorkspace,
   loadConflicts,
   loadMemoryProposals,
   resolvePrimarySeat,
@@ -134,10 +136,15 @@ export function formatCabinetDiagnostics(
     return { kind: 'success', text: lines.join('\n') }
   }
 
+  if (sub === 'inspect') {
+    const report = inspectCabinetWorkspace({ dataDir: host.dataDir })
+    return { kind: report.ok ? 'success' : 'error', text: formatCabinetInspection(report) }
+  }
+
   if (sub !== 'status') {
     return {
       kind: 'error',
-      text: `Unknown subcommand "${sub}". Usage: /cabinet-diagnostics [status | dispatches | taint | logs [n]]`,
+      text: `Unknown subcommand "${sub}". Usage: /cabinet-diagnostics [status | inspect | dispatches | taint | logs [n]]`,
     }
   }
 
@@ -188,7 +195,7 @@ export function installDiagnosticsCommand(ctx: Context, host: CabinetHostService
     cmdCtx.effect(() => cmdCtx.commands.register({
       name: 'cabinet-diagnostics',
       description: 'Inspect Cabinet host health, seat bindings, async dispatches, IFC taint, and recent host logs.',
-      input: { hint: '[status | dispatches | taint | logs [n]]' },
+      input: { hint: '[status | inspect | dispatches | taint | logs [n]]' },
       handler: ({ agent, rawInput }) => formatCabinetDiagnostics(
         cmdCtx,
         host,

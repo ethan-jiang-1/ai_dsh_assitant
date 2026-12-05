@@ -26,6 +26,23 @@ export interface PromptSnapshotInput {
   readonly queryHint?: string
   /** Total character cap for the frozen snapshot (default 14,000 chars). */
   readonly maxChars?: number
+  /** Active cabinet seats (used to render structured `Delegatable Peer Roster` hints). */
+  readonly peers?: readonly SeatSpec[]
+}
+
+function tierShortTag(preset: SeatSpec['preset']): string {
+  if (preset === 'cabinet-external') return 'web'
+  if (preset === 'cabinet-sealed') return 'offline'
+  return 'general'
+}
+
+function formatPeerDirectoryLine(peerId: string, peerMap: ReadonlyMap<string, SeatSpec>): string {
+  const peer = peerMap.get(peerId)
+  if (peer === undefined) return `  - ${peerId}`
+  const cue = peer.routing?.whenToConsult?.trim() || peer.roleSummary
+  const clampedCue = [...cue].length > 28 ? `${[...cue].slice(0, 27).join('')}…` : cue
+  const clearanceTag = peer.clearance === 'confidential' ? 'conf' : 'int'
+  return `  - \`${peer.id}\` (${peer.displayName}|${tierShortTag(peer.preset)}|${clearanceTag}): ${clampedCue}`
 }
 
 function readOptionalText(fs: SafeBoundaryFs, relPath: string): string {
@@ -100,7 +117,12 @@ export function buildFrozenPromptSnapshot(input: PromptSnapshotInput): string {
     parts.push(`- Authorized External Directories: ${input.seat.authorizedDirs.map(d => `${d.path} (${d.mode})`).join(', ')}`)
   }
   if (input.seat.canDispatch && input.seat.canConsult.length > 0) {
-    parts.push(`- Delegatable Peer Seats (single-hop via cabinet_ask): ${input.seat.canConsult.join(', ')}`)
+    const peerMap = new Map((input.peers ?? []).filter(p => p.disabled !== true).map(p => [p.id, p]))
+    if (peerMap.size > 0) {
+      parts.push(`- Delegatable Peer Roster (single-hop via cabinet_ask):\n${input.seat.canConsult.map(id => formatPeerDirectoryLine(id, peerMap)).join('\n')}`)
+    } else {
+      parts.push(`- Delegatable Peer Seats (single-hop via cabinet_ask): ${input.seat.canConsult.join(', ')}`)
+    }
   }
   if (input.seat.skills.length > 0) {
     parts.push(`- Recommended Curated Skills (load via skill tool when relevant): ${input.seat.skills.join(', ')}`)

@@ -6,6 +6,7 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
+| [261205-explicit-cabinet-customization.md](261205-explicit-cabinet-customization.md) | 待落地 | 幕僚显性化与可定制架构：蓝图包、DSH 原生能力裁剪、三层知识库与薄 UI 演进（`P1–P4` 落地中） |
 
 ## 写一张卡
 

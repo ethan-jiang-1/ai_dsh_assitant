@@ -138,7 +138,7 @@ Status: <status>
 
 `implemented/` 是现在时，所以它引用的东西必须现在存在。门禁 16 对 `implemented/` 正文做两项检查；`proposed/` 允许引用还没建的文件，`rejected/` 与 `archived/` 是冻结快照，三者都不查：
 
-- **反引号里的仓内路径与相对链接必须解析**——相对仓根，或相对两个包根（`src/` · `seeds/` · `presets/` 这类包内路径）。fenced 代码块除外：那里是命令与样例，不是断言。
+- **反引号里的仓内路径与相对链接必须解析**——相对仓根，或相对两个包根（`src/` · `packs/` · `presets/` 这类包内路径）。fenced 代码块除外：那里是命令与样例，不是断言。
 - **不得指向会搬家的层里的文件**——`_backlog/` 的四个会归档的子树（`issues/` · `bugs/` · `research/` · `_archive/`）、`notes/proposed/`、`notes/archived/{class}/`。这几处会被移动：收口卡归档进 `_backlog/_archive/`、提案毕业、note 封存；任何一处移动都会让现态 note 的链接变成死指针，而没人会回来修。点名层本身可以（它们是这条规则的词汇），指到层里的某个文件不行；各层的门牌（如 `_backlog/AGENTS.md`）与方法文档是稳定契约，不在此列——`notes/archived/AGENTS.md` 与 `notes/archived/manifest.json` 同理。
 
 `docs/` 的同类检查住在门禁 13；note 正文此前不在任何门禁的作用域里——「与交付保持一致」因此只是义务。这一条把它的一半变成红灯：**路径与链接由门禁记着，语义仍由 [`implemented/AGENTS.md`](implemented/AGENTS.md) 的判据与人读负责**。
