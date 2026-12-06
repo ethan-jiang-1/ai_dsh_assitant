@@ -2,7 +2,7 @@
 /**
  * Run the real DSH compatibility matrix against one prepared CLI:
  *
- *   pnpm compat-matrix -- --dsh /path/to/dsh --version 0.2.1-rc.5 --expect install
+ *   pnpm compat-matrix -- --dsh /path/to/dsh --version 0.2.2-rc.5 --expect install
  *   pnpm compat-matrix -- --dsh /path/to/dsh --version 0.2.0-rc.2 --expect reject
  *
  * The script packs the current plugin, creates a clean home/profile with the target DSH, then

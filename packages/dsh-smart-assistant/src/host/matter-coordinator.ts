@@ -330,12 +330,12 @@ export class MatterCoordinator {
   private hasActiveQuestion(sessionId: string): boolean {
     if (this.hasPendingQuestionInteraction(sessionId)) return true
     const proj = this.ctx.get('sessionProjections' as never) as {
-      stateOf?: (session: unknown, key: string) => unknown
+      checkpoint?: (session: unknown) => Record<string, { readonly val?: unknown } | undefined>
     } | undefined
-    if (typeof proj?.stateOf !== 'function') return false
+    if (typeof proj?.checkpoint !== 'function') return false
     const live = this.ctx.agents.list().find(a => String(a.id) === sessionId)
     if (live?.session === undefined) return false
-    const state = proj.stateOf(live.session, 'userQuestions') as {
+    const state = proj.checkpoint(live.session).userQuestions?.val as {
       readonly questions?: { readonly active?: readonly unknown[] }
       readonly active?: readonly unknown[]
     } | undefined

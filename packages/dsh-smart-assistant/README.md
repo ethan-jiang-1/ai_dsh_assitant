@@ -11,7 +11,7 @@ kind: "package-bundle"
 
 - 这是一个标准 **DSH bundle**（声明 `dsh.bundle.patch: ./cordis.patch.yml`），构建期已由 `tsdown` 自闭内联内部领域纯核 `cabinet-core`。
 - 主要组合行：`cabinet-host`（通用宿主 + 浏览器客户端半场）、`cabinet-roster`（Web 专有名册与根会话桥）、三档隔离预设 `preset-cabinet-general` / `preset-cabinet-external` / `preset-cabinet-sealed`，以及禁用全局 `tool-working-directory` 与内置编程预设的覆盖行。
-- 版本要求：DSH `>=0.2.1-rc.5 <0.3.0-0`、Node `^22.19.0 || >=24`、pnpm `>=10.6.0`。
+- 版本要求：DSH `>=0.2.2-rc.5 <0.3.0-0`、Node `>=24.9.0`、pnpm `>=10.6.0`。
 - 运行期唯一 npm 依赖：`yaml`；全部 `@deepseek-ai/*` 走 `peerDependencies`。
 
 ## 安装
@@ -20,12 +20,12 @@ kind: "package-bundle"
 
 ```sh
 dsh --profile assistant --from-default-profile web --dump-config
-dsh plugin --profile assistant add /path/to/dsh-smart-assistant-0.2.0.tgz
+dsh plugin --profile assistant add /path/to/dsh-smart-assistant-0.3.0.tgz
 dsh --profile assistant --port 0
 ```
 
 也可在运行中的 Web / Desktop 侧栏 **Plugins → Add plugin → Install a third-party plugin** 填入 tarball 绝对路径，启用后重启 profile。
-若用于 Headless / 自动化 profile，切忌只禁用 `cabinet-roster`（否则根宿主平面仍会暴露 `bash`、`web_*`、`workflow` 与编程提示词）：请将随包导出的 `./headless.patch.yml` 写入该 profile 的 `cordis.patch.yml`（覆盖 `system-prompt`、`agent-instructions`、`skill-filesystem`，插入 `agent-preset-registry: cabinet-general`，并禁用 `cabinet-roster` 与 `tool-bash`、`tool-pwsh`、`tool-jobs`、`tool-web`、`plan-mode`、`tool-subagent-fork`、`tool-workflow`、`tool-goal`、`command-goal`、`command-compact`）。
+若用于 Headless / 自动化 profile，切忌只禁用 `cabinet-roster`（否则根宿主平面仍会暴露 `bash`、`web_*`、`workflow`、`tool-agent-team` 与编程提示词）：请将随包导出的 `./headless.patch.yml` 写入该 profile 的 `cordis.patch.yml`（覆盖 `system-prompt`、`agent-instructions`、`skill-filesystem`，插入 `agent-preset-registry: cabinet-general`，并禁用 `cabinet-roster` 与 `tool-bash`、`tool-pwsh`、`tool-jobs`、`tool-web`、`plan-mode`、`tool-subagent-fork`、`tool-workflow`、`tool-goal`、`command-goal`、`command-compact`、`tool-agent-team`）。
 
 ## 验证
 

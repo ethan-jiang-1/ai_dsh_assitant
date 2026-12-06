@@ -72,7 +72,8 @@ const FORBIDDEN_CORE_PACKAGES = [
   '@deepseek-ai/dsh-experimental-voice-input-bundle',
   '@deepseek-ai/dsh-directory-picker',
   '@deepseek-ai/dsh-directory-picker-auto',
-  '@deepseek-ai/dsh-office-to-pdf',
+  '@deepseek-ai/dsh-office-kit',
+  '@deepseek-ai/dsh-skill-office',
 ]
 
 /**
@@ -229,7 +230,7 @@ export function compositionHygieneProblems({
             problems.push(`headless overlay: \`${sectionId}.config\` has drifted from \`preset-cabinet-general\``)
           }
         }
-        for (const removedId of ['tool-goal', 'command-goal', 'command-compact']) {
+        for (const removedId of ['tool-goal', 'command-goal', 'command-compact', 'tool-agent-team']) {
           const presetHasIt = presetPlugins.some(r => r.id === removedId && r.disabled !== true)
           if (!presetHasIt && !allHeadlessRows.some(r => r.id === removedId && r.disabled === true)) {
             problems.push(`headless overlay: must disable "${removedId}" to match preset-cabinet-general`)

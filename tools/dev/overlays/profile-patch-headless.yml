@@ -73,3 +73,5 @@
   disabled: true
 - id: command-compact
   disabled: true
+- id: tool-agent-team
+  disabled: true

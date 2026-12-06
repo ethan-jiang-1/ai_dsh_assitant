@@ -546,9 +546,11 @@ describe('BUG-168: URL allowlist, nested authorized dirs and case-folding filesy
       // The refusal must never echo a raw control character back to the model.
       expect(checkHardGuardSync(ctx, 'web_fetch', { url }), url).not.toMatch(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/u)
     }
-    for (const url of ['https://example.com', 'HTTP://EXAMPLE.COM/a?b=c#d', ' about:blank ', 'http://127.0.0.1:8080/health']) {
+    for (const url of ['https://example.com', 'HTTP://EXAMPLE.COM/a?b=c#d', ' about:blank ']) {
       expect(checkHardGuardSync(ctx, 'web_fetch', { url }), url).toBeUndefined()
     }
+    // DSH 0.2.2+ SSRF boundary: loopback/private/metadata targets are hard-denied on `web_fetch`.
+    expect(checkHardGuardSync(ctx, 'web_fetch', { url: 'http://127.0.0.1:8080/health' })).toContain('SSRF 边界拦截')
   })
 
   it('resolves nested authorized dirs by longest prefix so neither mode shadows the other', () => {

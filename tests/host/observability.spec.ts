@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context, type Exporter, type Message } from '@deepseek-ai/cordis'
-import { SessionStore, pluginRecordOf } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionStore, pluginRecordOf } from '@deepseek-ai/dsh-session'
 import {
   CABINET_HOST_LOG_REL,
   CabinetHostService,
@@ -15,6 +15,7 @@ import {
   recordCabinetTrace,
   redactLogText,
 } from '../../packages/dsh-smart-assistant/src/index.ts'
+import { createRealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 
 const tmpRoot = join(fileURLToPath(new URL('../..', import.meta.url)), 'runtime', 'tmp', 'vitest')
 const temps: string[] = []
@@ -310,6 +311,48 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
     } finally {
       if (prevHome === undefined) delete process.env.DSH_HOME
       else process.env.DSH_HOME = prevHome
+    }
+  })
+
+  it('emits zero deprecated sessionProjections.stateOf warnings during enforceSeatPreset and matter answerPending', async () => {
+    const harness = await createRealCabinetHarness({ mountRoster: true })
+    const warnings: string[] = []
+    const off = harness.ctx.logger.exporter({
+      export(msg) {
+        if (msg.type === 'warn' || msg.type === 'error') {
+          const text = (Array.isArray(msg.args) ? msg.args.map(String) : []).join(' ')
+          warnings.push(text)
+        }
+      },
+    })
+    try {
+      await harness.roster!.reconcileSeats()
+      const chiefSid = harness.host.getSeatById('chief')!.currentSessionId!
+      // Resolve live agent -> triggers agent/created -> enforceSeatPreset
+      const resolved = await harness.ctx.sessionController.resolveAgent(SessionId(chiefSid))
+      if ('error' in resolved) throw new Error('failed to resolve chief')
+      // Open a matter with a pending item and answer it -> triggers hasActiveQuestion
+      const { matter } = await harness.roster!.openMatter({
+        title: 'Zero deprecation check',
+        brief: 'Verify zero deprecated sessionProjections.stateOf warnings',
+        originSessionId: chiefSid,
+      })
+      const matterResolved = await harness.ctx.sessionController.resolveAgent(SessionId(matter.sessionId))
+      if ('error' in matterResolved) throw new Error('failed to resolve matter')
+      harness.host.commitMatter({
+        ...matter,
+        pendingQuestion: true,
+        pendingItems: [{
+          id: 'pi-1',
+          label: 'Confirm?',
+          source: 'reply',
+        }],
+      })
+      await harness.roster!.answerMatterPendingItems({ matterId: matter.matterId, itemId: 'pi-1', answer: 'Confirmed' })
+      expect(warnings.filter(w => /sessionProjections\.stateOf.*deprecated/iu.test(w))).toEqual([])
+    } finally {
+      off()
+      await harness.dispose()
     }
   })
 })

@@ -4,7 +4,7 @@
 
 本架构通过工具物理裁剪 + Host 级同步守卫，拆散“**私密数据 + 不可信外部输入 + 外发/Shell 执行**”三要素：
 
-1. **全席硬拒敏感面**：任何席位（及其派生子代理）均硬拒读写 `<dshHome>/.credentials*`、`~/.ssh`、`~/.aws`、`~/.gnupg`，URL 采用正向白名单（仅 `https?://` 与 `about:blank`；`file:`、`data:`、`javascript:`、`view-source:` 及控制字符混淆一律拒绝），并硬拒 `mcp__playwright-mcp__browser_run_code_unsafe`。
+1. **全席硬拒敏感面与 `web_fetch` 双层 SSRF 防护**：任何席位（及其派生子代理）均硬拒读写 `<dshHome>/.credentials*`、`~/.ssh`、`~/.aws`、`~/.gnupg`，URL 采用正向白名单（仅 `https?://` 与 `about:blank`；`file:`、`data:`、`javascript:`、`view-source:` 及控制字符混淆一律拒绝），并硬拒 `mcp__playwright-mcp__browser_run_code_unsafe`。针对 DSH 0.2.2+ `web_fetch`，Layer 1（`cabinet-core` 纯同步，挂入 `'tools/pre-execute'` 与 `ctx.tools.guard`）硬拒内嵌凭据、`localhost`/`*.local`/`*.internal`/`*.home.arpa`/单段主机名以及回环/私网/CGNAT/链路本地与云元数据/多播保留 IPv4、IPv6 与 IPv4-mapped IPv6；Layer 2（宿主异步 `'tools/pre-execute'`，仅在未配置 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` 直连时生效）执行 `dns.lookup(..., { all: true })` 拦截 DNS 重绑定至私网地址，兼容代理环境 Fake-IP。
 2. **`cabinet-external` 读围栏**：无 Shell、无跨会话检索；纯同步 `checkHardGuardSync`（基于会话 `cwd` 缓存 + `realpathSync` 归一）硬拒读 `<dshHome>/sessions/`、`confidential/`、其他幕僚目录及未显式授权外部路径。
 3. **`cabinet-sealed` 断网围栏**：无外网工具且默认不挂通用 `tool-bash`（因 DSH 原生 `sandbox-local` 全平台不断网）；算术走本地无网 `cabinet_calc`；仅 Linux/macOS 可选显式内核断网沙箱。
 4. **双防线挂载与防误弹窗**：纯同步 `checkHardGuardSync` 同时挂在 `'tools/pre-execute'` 最前端与 `ctx.tools.guard`（不可推翻兜底），确保硬拒动作先于审批卡生效，并沿 `session.header.parentSession` 覆盖子代理。
@@ -31,5 +31,5 @@
 
 ## 三、关键决策与已否决路线（唯一正本在 `notes/`）
 
-- **安全与隔离决策正本**：[幕僚显性蓝图包、DSH 原生能力裁剪与一等知识库架构](../../notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md) · [动态 `confidentialRead` Lite-IFC 与来源分轨活记忆](../../notes/implemented/feature/2026-11-28-personal-agent-progressive-cabinet.md) · [单事项污点隔离与受控跨档子代理](../../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md) · [原生 `ignorable` 留痕与脱敏日志](../../notes/implemented/feature/2026-11-29-native-runtime-observability-and-diagnostics.md)
+- **安全与隔离决策正本**：[幕僚显性蓝图包、DSH 原生能力裁剪与一等知识库架构](../../notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md) · [升级 DSH 0.2.2 架构边界与分发版本 0.3.0](../../notes/implemented/architecture/2026-12-06-dsh-022-migration-and-boundaries.md) · [动态 `confidentialRead` Lite-IFC 与来源分轨活记忆](../../notes/implemented/feature/2026-11-28-personal-agent-progressive-cabinet.md) · [单事项污点隔离与受控跨档子代理](../../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md) · [原生 `ignorable` 留痕与脱敏日志](../../notes/implemented/feature/2026-11-29-native-runtime-observability-and-diagnostics.md)
 - **已否决禁区（重提前先读重启条件）**：[V1 单主脑 / 外置不可关写工具面 / 自绘外壳](../../notes/rejected/architecture/2026-11-27-v1-pivot.md)

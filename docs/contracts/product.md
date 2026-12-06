@@ -9,7 +9,7 @@
 
 ## 二、已拍定核心结构（Q1–Q3）
 
-1. **Q1 分发包与纯核分层**：对外保留 `packages/dsh-smart-assistant/`（升 `0.2.0`），内部建 `packages/cabinet-core/`（`private: true`，零 `@deepseek-ai/*` 依赖），由 `tsdown` 自闭内联进 `lib/`。
+1. **Q1 分发包与纯核分层**：对外保留 `packages/dsh-smart-assistant/`（`0.3.0`，适配 DSH `>=0.2.2-rc.5 <0.3.0-0`），内部建 `packages/cabinet-core/`（`private: true`，零 `@deepseek-ai/*` 依赖），由 `tsdown` 自闭内联进 `lib/`。
 2. **Q2 规矩硬守、席位声明式可配可复制**：运行时代码只认三档能力模板（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）与席位声明字段，零示范席位 ID 硬编码；默认 4 席高管编成仅作 `packs/executive-cabinet/` 首次幂等蓝图包（由 `.pack-lock.json` 防覆盖与防删席复生）。
 3. **Q3 缺省有货、路径与内容全可调的干净工作台**：默认 `<cabinetHome>/`（`<dshHome>/cabinet/`）与 `<deskDir>/`（`<cabinetHome>/desk/`），首次幂等种出起步文件且永不覆盖用户修改；运行中可借宿主 `ctx.uiWorkspace.pickDirectory()` 更换工作台并复用 6 步轮转无损迁走日程。
 
@@ -51,10 +51,12 @@
 | `ui-settings-session-log` | `disabled: true` | 隐藏通用设置「上传 Session Log」工程开关；开发者可由 profile patch 恢复 |
 | `session-log-download` | `disabled: true` | 移除 `/` 菜单中的 `/export` 下载原始会话日志 ZIP 工程命令；开发者可由 profile patch 恢复 |
 | `command-feedback` | `disabled: true` | 移除 `/` 菜单中的 `/feedback` 命令；开发者可由 profile patch 恢复 |
+| `ui-agent-team` | `disabled: true` | 隐藏 DSH 0.2.2 输入栏 `TeamModeToggle` 开关，避免与幕僚台「事项 + 原生隔离专席子代理」心智冲突；开发者可由 profile patch 恢复 |
+| `skill-office` | `disabled: true` | 关闭 DSH 0.2.2 全局办公脚本技能（避免向无 Shell 的幕僚档位注入依赖 Python/Shell 的办公脚本提示；宿主右栏 `office-kit` 文档预览继续启用） |
 
 > **红线**：`ui-sidebar` **永不**加入覆盖禁用列表（由 Gate 3 硬守）。
 
 ## 四、关键决策与已否决路线（唯一正本在 `notes/`）
 
-- **产品与 UX 决策正本**：[V2 可配桌面幕僚团切代](../../notes/implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md) · [幕僚显性蓝图包、DSH 原生能力裁剪与一等知识库架构](../../notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md) · [幕僚能力增长与「对话即养成」（A+ 极薄双轨 · DSH-Native）](../../notes/implemented/feature/2026-12-06-conversational-capability-growth.md) · [前台唯一私人主理人与非阻塞回流](../../notes/implemented/feature/2026-11-28-personal-agent-progressive-cabinet.md) · [面向普通用户的桌面 UX 与薄壳行动看板](../../notes/implemented/feature/2026-11-29-ordinary-user-ux-shell-redesign.md) · [明/暗双态主题与原生 Routines / Goal](../../notes/implemented/feature/2026-11-29-grokbot-ux-and-native-routines.md) · [多事项隔离专事与原生子代理](../../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md)
+- **产品与 UX 决策正本**：[V2 可配桌面幕僚团切代](../../notes/implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md) · [幕僚显性蓝图包、DSH 原生能力裁剪与一等知识库架构](../../notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md) · [升级 DSH 0.2.2 架构边界与分发版本 0.3.0](../../notes/implemented/architecture/2026-12-06-dsh-022-migration-and-boundaries.md) · [幕僚能力增长与「对话即养成」（A+ 极薄双轨 · DSH-Native）](../../notes/implemented/feature/2026-12-06-conversational-capability-growth.md) · [前台唯一私人主理人与非阻塞回流](../../notes/implemented/feature/2026-11-28-personal-agent-progressive-cabinet.md) · [面向普通用户的桌面 UX 与薄壳行动看板](../../notes/implemented/feature/2026-11-29-ordinary-user-ux-shell-redesign.md) · [明/暗双态主题与原生 Routines / Goal](../../notes/implemented/feature/2026-11-29-grokbot-ux-and-native-routines.md) · [多事项隔离专事与原生子代理](../../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md)
 - **已否决禁区（重提前先读重启条件）**：[V1 外置服务 / 工单派活 / 自绘外壳](../../notes/rejected/architecture/2026-11-27-v1-pivot.md) · [同屏双聊天框右抽屉与脱离 DSH 原生的自造 UI 壳](../../notes/rejected/feature/2026-12-03-parallel-ui-shells-and-dual-chat-drawer.md)

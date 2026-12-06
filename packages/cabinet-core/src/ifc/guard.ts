@@ -19,6 +19,7 @@ import {
 import { resolveEffectiveCapabilities } from '../roster/capabilities.ts'
 import type { SeatSpec } from '../roster/types.ts'
 import { extractToolPathArgs, extractUrlArgs, isInsideDir, resolveCanonicalSync } from './paths.ts'
+import { checkWebUrlSsrfSync } from './ssrf.ts'
 
 export interface HardGuardContext {
   readonly dshHome: string
@@ -273,7 +274,8 @@ export function checkHardGuardSync(
     return /^[^/]+\/knowledge(?:\/|$)/u.test(rel)
   }
 
-  // 4. URL checks (especially mcp__* browser tools & web_fetch): only plain web protocols may open
+  // 4. URL checks (especially mcp__* browser tools & web_fetch): only plain web protocols may open,
+  // and `web_fetch` additionally enforces Layer 1 SSRF protection (loopback/private/metadata/local).
   for (const url of extractUrlArgs(args)) {
     if (!isAllowedWebUrl(url)) {
       return formatThreePartRefusal({
@@ -281,6 +283,16 @@ export function checkHardGuardSync(
         impact: '已阻止浏览器或抓取工具借 file:/view-source:/javascript:/data: 等协议与控制字符变形读取本地磁盘或执行脚本。',
         howToFix: '仅允许 https://、http:// 与 about:blank；本地文件请使用受围栏检查的文件工具。',
       })
+    }
+    if (toolName === 'web_fetch' && normalizeUrlCandidate(url) !== ABOUT_BLANK_URL) {
+      const ssrfReason = checkWebUrlSsrfSync(url)
+      if (ssrfReason !== undefined) {
+        return formatThreePartRefusal({
+          reason: `SSRF 边界拦截：${ssrfReason}（${printableUrl(url)}）。`,
+          impact: '已阻止 web_fetch 访问本机回环、局域网/内网服务、云元数据地址或含内嵌凭据的目标。',
+          howToFix: '请仅抓取公网可访问的 http(s) 域名或公网地址；本机文件请使用受围栏检查的文件读取工具。',
+        })
+      }
     }
   }
 

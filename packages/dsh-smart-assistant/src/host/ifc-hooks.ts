@@ -12,7 +12,9 @@
  *
  * @module dsh-smart-assistant/host/ifc-hooks
  */
+import { lookup as dnsLookup } from 'node:dns/promises'
 import { existsSync, lstatSync } from 'node:fs'
+import { isIP } from 'node:net'
 import { join } from 'node:path'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-session'
@@ -24,7 +26,11 @@ import {
   checkHardGuardSync,
   evaluateCrossSeatTransfer,
   extractToolPathArgs,
+  extractUrlArgs,
+  formatThreePartRefusal,
+  hasOutboundHttpProxy,
   isInsideDir,
+  isPrivateOrReservedIp,
   resolveCanonicalSync,
   DISPATCH_RESULT_SOURCE_KIND,
   MEMORY_NOTICE_SOURCE_KIND,
@@ -209,6 +215,58 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       }, { logger: log })
       log.warn(`hard-deny seat=${seat.id} tool=${exec.name}: ${hardDeny.slice(0, 180)}`)
       return { kind: 'deny', reason: hardDeny }
+    }
+
+    // 1a-2. Layer 2 async SSRF DNS rebinding guard for `web_fetch` in direct-connect mode
+    // (skipped when outbound HTTP(S)/ALL proxy env vars are set so Clash/Surge fake-IP users keep working).
+    if (exec.name === 'web_fetch' && !hasOutboundHttpProxy(process.env)) {
+      const resolveAddresses = host.ssrfLookup
+        ?? (async (hostname: string): Promise<readonly string[]> => {
+          const rows = await dnsLookup(hostname, { all: true, verbatim: true })
+          return rows.map(r => r.address)
+        })
+      for (const rawUrl of extractUrlArgs(args)) {
+        let hostname = ''
+        try {
+          hostname = new URL(rawUrl.trim()).hostname.replace(/^\[|\]$/gu, '').replace(/\.+$/u, '')
+        } catch {
+          continue
+        }
+        if (hostname === '' || isIP(hostname) !== 0) continue
+        let addresses: readonly string[] = []
+        try {
+          addresses = await resolveAddresses(hostname)
+        } catch {
+          // DNS resolution error (e.g. offline/NXDOMAIN): let web_fetch surface the native network error.
+          continue
+        }
+        const privateAddr = addresses.find(addr => isPrivateOrReservedIp(addr))
+        if (privateAddr !== undefined) {
+          const dnsDeny = formatThreePartRefusal({
+            reason: `SSRF DNS 拦截：域名 "${hostname}" 解析到本机、内网或保留地址（${privateAddr}）。`,
+            impact: '已阻止 web_fetch 借 DNS 重绑定或内网解析访问本机回环、局域网服务或云元数据接口。',
+            howToFix: '请仅抓取解析到公网 IP 的公开网址；如在企业代理环境请通过 HTTP_PROXY/HTTPS_PROXY 访问。',
+          })
+          appendIfcAuditEntry(host.dataDir, {
+            timestamp: nowIso(),
+            kind: 'hard-deny',
+            seatId: seat.id,
+            sessionId: sid,
+            toolName: exec.name,
+            outcome: 'denied',
+            detail: dnsDeny.slice(0, 240),
+          })
+          recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
+            kind: 'hard-deny',
+            outcome: 'denied',
+            seatId: seat.id,
+            toolName: exec.name,
+            reason: dnsDeny.slice(0, 200),
+          }, { logger: log })
+          log.warn(`hard-deny(ssrf-dns) seat=${seat.id} tool=${exec.name} host=${hostname} ip=${privateAddr}`)
+          return { kind: 'deny', reason: dnsDeny }
+        }
+      }
     }
 
     // 1b. Cross-seat Lite-IFC gate on `cabinet_ask` and `cabinet_open_matter` (BUG-179)

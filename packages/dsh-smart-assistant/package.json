@@ -1,6 +1,6 @@
 {
   "name": "dsh-smart-assistant",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A DSH bundle providing a configurable desktop cabinet of long-lived executive advisors with three-tier physical capability isolation, local file-brain memory, and deterministic verification.",
   "icon": "./icon.svg",
   "keywords": [
@@ -14,8 +14,8 @@
   "type": "module",
   "license": "MIT",
   "engines": {
-    "node": "^22.19.0 || >=24",
-    "dsh": ">=0.2.1-rc.5 <0.3.0-0",
+    "node": ">=24.9.0",
+    "dsh": ">=0.2.2-rc.5 <0.3.0-0",
     "pnpm": ">=10.6.0"
   },
   "repository": {

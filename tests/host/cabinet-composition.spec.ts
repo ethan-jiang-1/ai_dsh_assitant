@@ -58,8 +58,10 @@ const HOST_PLANE: ReadonlyArray<PlaneRow> = [
   ['agent-preset-registry', '@deepseek-ai/dsh-agent-preset-registry'],
   ['commands', '@deepseek-ai/dsh-commands'],
   ['fs', '@deepseek-ai/dsh-fs-local'],
+  ['working-directory', '@deepseek-ai/dsh-working-directory'],
   ['skill', '@deepseek-ai/dsh-skill'],
   ['tool-skill', '@deepseek-ai/dsh-tool-skill'],
+  ['tool-fs', '@deepseek-ai/dsh-tool-fs'],
   ['time-context', '@deepseek-ai/dsh-time-context'],
 ]
 
@@ -232,6 +234,7 @@ const CODING_ROWS = [
   'tool-goal',
   'command-goal',
   'command-compact',
+  'tool-agent-team',
 ] as const
 
 /**
@@ -453,5 +456,27 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
       if (savedAgentsHome === undefined) Reflect.deleteProperty(process.env, 'DSH_AGENTS_HOME')
       else process.env.DSH_AGENTS_HOME = savedAgentsHome
     }
+  })
+
+  it('hoists tool-fs globally with applyPatch=false and explicitly disables ui-agent-team, skill-office, and headless tool-agent-team', async () => {
+    const { ctx } = await bootHostPlane('tool-fs-and-022-overrides', true)
+    const toolNames = new Set(ctx.tools.schemas().map(s => s.name))
+    expect(toolNames.has('read')).toBe(true)
+    expect(toolNames.has('write')).toBe(true)
+    expect(toolNames.has('edit')).toBe(true)
+    expect(toolNames.has('apply_patch')).toBe(false)
+
+    const patchRows = loadOverlayPatches('cabinet-composition', PATCH_PATH)
+    const disabledIds = new Set(
+      patchRows.filter(r => r && typeof r === 'object' && 'disabled' in r && r.disabled === true && 'id' in r).map(r => String(r.id)),
+    )
+    expect(disabledIds.has('ui-agent-team')).toBe(true)
+    expect(disabledIds.has('skill-office')).toBe(true)
+
+    const headlessRows = loadOverlayPatches('cabinet-composition', HEADLESS_OVERLAY_PATH)
+    const headlessDisabled = new Set(
+      headlessRows.filter(r => r && typeof r === 'object' && 'disabled' in r && r.disabled === true && 'id' in r).map(r => String(r.id)),
+    )
+    expect(headlessDisabled.has('tool-agent-team')).toBe(true)
   })
 })

@@ -739,11 +739,13 @@ export class CabinetRosterService extends Service {
       const rec = ev as { type?: string; data?: { agentPreset?: unknown } }
       if (rec.type === 'agent-preset/selected' && typeof rec.data?.agentPreset === 'string') loggedPreset = rec.data.agentPreset
     }
-    const proj = this.ctx.get('sessionProjections' as never) as { stateOf?: (s: unknown, k: string) => unknown } | undefined
-    const projPreset = proj?.stateOf?.(agent.session, 'agentPreset')
+    const ap = this.ctx.get('agentPresets' as never) as {
+      presetForSession?: (s: unknown) => string | null
+      select?: (a: Agent, p: string) => Promise<string>
+    } | undefined
+    const projPreset = typeof ap?.presetForSession === 'function' ? ap.presetForSession(agent.session) : null
     const current = observedPreset ?? loggedPreset ?? (typeof projPreset === 'string' ? projPreset : undefined) ?? agent.session?.header?.agentPreset
     if (typeof current !== 'string' || current === seat.preset) return
-    const ap = this.ctx.get('agentPresets' as never) as { select?: (a: Agent, p: string) => Promise<string> } | undefined
     if (typeof ap?.select === 'function') {
       void ap.select(agent, seat.preset).catch((err: unknown) => {
         this.log.warn(`failed to restore seat preset (${seat.id} -> ${seat.preset}): ${err instanceof Error ? err.message : String(err)}`)

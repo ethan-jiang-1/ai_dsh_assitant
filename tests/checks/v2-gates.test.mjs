@@ -450,17 +450,20 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
     const problems = compositionHygieneProblems({
       yamlFiles: [],
       vendorBundleYamlFiles: [{ path: 'base/cordis.patch.yml', text: '- id: ui-plan\n- id: tool-goal\n' }],
-      patchText: '- id: foo\n  name: "@deepseek-ai/dsh-tool-session-query"\n- id: ui-typo-ghost\n  disabled: true\n- insert:\n  - id: preset-cabinet-general\n    config:\n      plugins:\n        - id: persona\n          config: { prefix: "ok" }\n        - id: agent-instructions\n          config: { maxBytes: 1 }\n        - id: skill-filesystem\n          config: { includeDefaultRoots: false }\n',
+      patchText: '- id: foo\n  name: "@deepseek-ai/dsh-tool-session-query"\n- id: bar\n  name: "@deepseek-ai/dsh-office-kit"\n- id: baz\n  name: "@deepseek-ai/dsh-skill-office"\n- id: ui-typo-ghost\n  disabled: true\n- insert:\n  - id: preset-cabinet-general\n    config:\n      plugins:\n        - id: persona\n          config: { prefix: "ok" }\n        - id: agent-instructions\n          config: { maxBytes: 1 }\n        - id: skill-filesystem\n          config: { includeDefaultRoots: false }\n',
       headlessText: '- id: other\n  disabled: true\n- insert:\n  - id: agent-preset-registry\n    config: { default: cabinet-general }\n- id: system-prompt\n  config: { personaPrefix: "ok" }\n- id: agent-instructions\n  config: { maxBytes: 1 }\n- id: skill-filesystem\n  config: { includeDefaultRoots: false }\n',
       packageManifest: { exports: { '.': { default: './lib/index.js' } } },
       productDocText: '| `ui-typo-ghost` | `disabled: true` | test |\n',
       packageDir: '/nonexistent',
     })
     expect(problems.some(p => p.includes('dsh-tool-session-query'))).toBe(true)
+    expect(problems.some(p => p.includes('dsh-office-kit'))).toBe(true)
+    expect(problems.some(p => p.includes('dsh-skill-office'))).toBe(true)
     expect(problems.some(p => p.includes('cabinet-roster'))).toBe(true)
     expect(problems.some(p => p.includes('exports["."]') && p.includes('missing target ./lib/index.js'))).toBe(true)
     expect(problems.some(p => p.includes('ui-typo-ghost') && p.includes('does not exist in vendor/dsh bundles'))).toBe(true)
     expect(problems.some(p => p.includes('must disable "tool-goal"'))).toBe(true)
+    expect(problems.some(p => p.includes('must disable "tool-agent-team"'))).toBe(true)
   })
 })
 
@@ -992,6 +995,8 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
       '  disabled: true',
       '- id: command-compact',
       '  disabled: true',
+      '- id: tool-agent-team',
+      '  disabled: true',
       '- insert:',
       '    - name: "@deepseek-ai/dsh-agent-preset-registry"',
       '      config:',
@@ -1016,6 +1021,8 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
       '  id: command-goal',
       '- disabled: true',
       '  id: command-compact',
+      '- disabled: true',
+      '  id: tool-agent-team',
       '- insert:',
       '    - config:',
       '        default: cabinet-general',

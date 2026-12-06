@@ -121,6 +121,8 @@ export interface RealCabinetHarnessOptions {
   readonly confidentialSeed?: { readonly relPath: string; readonly content: string }
   /** Optional files written under `<storageRoot>` before `StorageJson` / `ScheduleService` mount (e.g. v1 schedule.json). */
   readonly seedStorageFiles?: Record<string, string>
+  /** Optional DNS lookup override passed to `cabinetHost` for Layer 2 SSRF tests. */
+  readonly ssrfLookup?: (hostname: string) => Promise<readonly string[]>
   /** Mount the real DeepSeek provider adapter so `live` suites can drive the shipping path. */
   readonly realProvider?: boolean
   /** Pre-resolved DSH native live credentials (defaults to `resolveDshLiveCredentials()` when `realProvider` is true). */
@@ -602,6 +604,7 @@ export async function createRealCabinetHarness(
       dataDir,
       deskDir,
       ...(options.diagnosticsCommand === true ? { diagnosticsCommand: true } : {}),
+      ...(options.ssrfLookup === undefined ? {} : { ssrfLookup: options.ssrfLookup }),
     })
 
     const host = ctx.get('cabinetHost') as CabinetHostService

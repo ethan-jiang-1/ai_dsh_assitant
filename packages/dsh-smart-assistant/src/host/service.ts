@@ -65,6 +65,8 @@ export interface CabinetHostConfig {
   activePack?: string
   /** Expose `/cabinet-diagnostics` slash command (dev/debug only; hidden from end users by default). */
   diagnosticsCommand?: boolean
+  /** Optional DNS lookup override for Layer 2 `web_fetch` SSRF verification (defaults to `dns/promises.lookup`). */
+  ssrfLookup?: (hostname: string) => Promise<readonly string[]>
 }
 
 const DEFAULT_BLUEPRINT_PACK_ID = 'executive-cabinet'
@@ -152,10 +154,12 @@ export class CabinetHostService extends Service {
   private readonly sessionMemoryRev = new Map<string, number>()
   private readonly brainWriteQueues = new Map<string, Promise<unknown>>()
   private readonly turnIntents = new Map<string, SessionTurnIntent>()
+  readonly ssrfLookup?: (hostname: string) => Promise<readonly string[]>
   private readonly lastGuidedTurnSeq = new Map<string, string | number>()
 
   constructor(ctx: Context, config: CabinetHostConfig = {}) {
     super(ctx, 'cabinetHost')
+    if (config.ssrfLookup !== undefined) this.ssrfLookup = config.ssrfLookup
     this.dshHome = resolveDshHome()
     this.userHome = homedir()
     this.packageDir = resolvePackageRoot()

@@ -1,12 +1,13 @@
 {
   "name": "ai-dsh-assistant",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Dev root for dsh-smart-assistant V2: configurable desktop cabinet of isolated long-lived advisors over DSH.",
   "type": "module",
   "packageManager": "pnpm@11.28.5",
   "engines": {
-    "node": ">=22"
+    "node": ">=24.9.0",
+    "pnpm": ">=10.6.0"
   },
   "scripts": {
     "start": "bash tools/dev/start.sh",
