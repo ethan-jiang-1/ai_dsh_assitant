@@ -333,3 +333,7 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-423](BUG-423-progress-view-leaks-global-data-across-sessions-and-stale-commitments.md) | 「进展与成果」伴随视图破坏会话与密级隔离（向专事/1v1 专席/临时会话泄漏全局机密交付与收件箱）且承诺待办永不随刷新更新 | 2026-12-05 |
 | [BUG-424](BUG-424-cabinet-ask-card-stuck-working-on-errors-and-older-dispatches.md) | 对话流中 `cabinet_ask` 卡片在所有委派报错、专席繁忙或超过最近 10 条历史记录后永久显示「◉ 幕僚办理中」 | 2026-12-05 |
 | [BUG-440](BUG-440-dev-instance-ignores-browser-color-scheme.md) | dev 实例被 profile 里的 `ui-theme.preference: light` 固定成浅色而不跟随浏览器深浅色；修复为 preflight 校验 boot 主题契约并打一行 `theme:`、`pnpm start` 交接块同步显示「外观：跟随浏览器 / 固定 X」 | 2026-12-05 |
+| [BUG-441](BUG-441-hard-guard-misses-skills-and-empty-knowledge-dirs.md) | `checkHardGuardSync` 补保护 `<cabinetHome>/skills/**`、`advisors/*/skills/**` 与空知识库写围栏，并支持按会话精确放行 `allowedAttachmentPaths` | 2026-12-06 |
+| [BUG-442](BUG-442-skill-provider-no-hot-reload-invalid-name-and-tier-bypass.md) | `skill-provider` 接入 `control.invalidate()` 热刷新、校验 `SKILL_NAME` 单条容错、`<dataDir>/skills/` 统一按档位过滤并三处同步 `cordis/headless` patch | 2026-12-06 |
+| [BUG-443](BUG-443-kb-index-fts5-tf-loss-and-64kb-preview-clamp.md) | `index-engine` 保留 FTS5 词频（TF）、改调 `extractDocumentLines` 升级章节分块与 0-Token L1 骨架（schema v2 自动重建）并诚实标记扫描 PDF | 2026-12-06 |
+| [BUG-444](BUG-444-subagent-seats-miss-b8-memory-deltas.md) | `brain-hooks` `bindPreStepDelta` 放行 V5 预绑定专席子代理并初始化基线 rev 避免 Turn 1 重复注入 | 2026-12-06 |

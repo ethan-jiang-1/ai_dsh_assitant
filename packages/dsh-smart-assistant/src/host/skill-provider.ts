@@ -1,13 +1,21 @@
 /**
- * DSH-native per-seat scoped skill provider (`installScopedSkillProviders`):
+ * DSH-native per-seat scoped skill provider (`installScopedSkillProviders`, BUG-442):
  *
  * Uses `@deepseek-ai/dsh-skill`'s native `ScopedLayers` (`agent.ctx.skills.registerProvider`) so each
- * advisor seat sees ONLY the curated skills permitted by its `capabilities.skills.mode` & physical
- * tier ceiling plus its own private `advisors/<seatId>/skills/` directory — automatically powering
- * both model `<available_skills>` (`dsh-tool-skill`) and Web `/skill` autocomplete + preview
- * (`dsh-client-ui-skill`) with zero custom skill UI or parser reinvention.
+ * advisor seat sees ONLY the skills permitted by its live `SeatSpec`, physical tier ceiling, and
+ * `requires-tools` across three ordered roots:
+ *   1. Seat-private `advisors/<seatId>/skills/` (`rank = 260`, `source = 'custom'`)
+ *   2. Cabinet-shared `<dataDir>/skills/` (`rank = 300`, `source = 'custom'`, filtered by `tiers`,
+ *      `requires-tools`, and optional `metadata.seats`)
+ *   3. Shipped curated `presets/assistant/skills/` (`rank = 600`, `source = 'bundled'`, filtered by
+ *      `capabilities.skills.mode` + `tiers` + `requires-tools`)
  *
- * Follows the official pattern established by `vendor/dsh/packages/skill/skill-office/src/index.ts`.
+ * Retains each agent's `control.invalidate()` handle and registers with `host.registerSkillInvalidator`
+ * so newly created/patched skills or `cabinet.yaml` edits hot-reload on the very next `agent/pre-step`
+ * via `dsh-tool-skill` without mutating the frozen system prompt prefix (preserving KV Prompt Cache).
+ *
+ * Invalid `SKILL_NAME` entries are skipped individually (with warning logs) so a single malformed
+ * custom skill can never crash `validateCandidate` and drop an entire seat's skill catalog.
  *
  * @module dsh-smart-assistant/host/skill-provider
  */
@@ -22,6 +30,7 @@ import {
   resolveEffectiveCapabilities,
   type SeatSpec,
 } from 'cabinet-core'
+import { cabinetLogger, type SubsystemLogger } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 
 /** Structural mirror of `@deepseek-ai/dsh-skill`'s `SkillCandidate` / `SkillDefinition` / `SkillProvider`. */
@@ -54,7 +63,12 @@ interface DshSkillProvider {
   ): Promise<DshSkillDefinition>
 }
 
+interface DshSkillProviderControl {
+  readonly invalidate?: () => void
+}
+
 const BUNDLED_SKILL_RANK = 600
+const CABINET_SHARED_SKILL_RANK = 300
 const SEAT_LOCAL_SKILL_RANK = 260
 /** Baseline workspace skill always available to scoped seats for reliable file probing (BUG-101/104). */
 const UNIVERSAL_BASELINE_SKILLS: ReadonlySet<string> = new Set(['workspace-discovery'])
@@ -78,12 +92,15 @@ function scanSkillDir(
     readonly rank: number
     readonly seat: SeatSpec
     readonly allowNames?: ReadonlySet<string>
+    readonly checkSeatAllowlist?: boolean
+    readonly log?: SubsystemLogger
   },
 ): readonly ScopedSkillEntry[] {
   if (!existsSync(rootDir)) return []
   const availableTools = effectiveToolSetForSeat(opts.seat)
   const out: ScopedSkillEntry[] = []
   for (const entry of readdirSync(rootDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    if (entry.name.startsWith('.')) continue
     let filePath: string | undefined
     let dirPath: string
     if (entry.isDirectory()) {
@@ -107,8 +124,12 @@ function scanSkillDir(
       continue
     }
     const meta = parseSkillFrontmatterMeta(raw)
-    if (meta === undefined) continue
+    if (meta === undefined) {
+      opts.log?.warn(`skipped invalid SKILL.md (missing/non-kebab name or description): ${filePath}`)
+      continue
+    }
     if (opts.allowNames !== undefined && !opts.allowNames.has(meta.name)) continue
+    if (opts.checkSeatAllowlist === true && meta.seats !== undefined && !meta.seats.includes(opts.seat.id)) continue
     if (meta.tiers !== undefined && !meta.tiers.includes(opts.seat.preset)) continue
     if (meta.requiresTools !== undefined && meta.requiresTools.some(t => !availableTools.has(t))) continue
 
@@ -136,33 +157,51 @@ function scanSkillDir(
 
 function buildSeatSkillProvider(
   host: CabinetHostService,
-  seat: SeatSpec,
+  agent: Agent,
+  initialSeat: SeatSpec,
+  log: SubsystemLogger,
 ): DshSkillProvider {
   const curatedDir = join(host.packageDir, 'presets', 'assistant', 'skills')
-  const seatLocalDir = join(host.dataDir, 'advisors', seat.id, 'skills')
-  const caps = resolveEffectiveCapabilities(seat)
-  const allowNames = caps.skillMode === 'scoped'
-    ? new Set<string>([...seat.skills, ...UNIVERSAL_BASELINE_SKILLS])
-    : undefined
+  const providerName = `cabinet-seat-skills:${initialSeat.id}`
 
   return {
-    name: `cabinet-seat-skills:${seat.id}`,
+    name: providerName,
     list: () => {
+      // Dynamically read latest seat config so live cabinet.yaml / skill mutations take effect immediately on invalidation.
+      const liveSeat = host.resolveEffectiveSeat(agent)
+      const seatLocalDir = join(host.dataDir, 'advisors', liveSeat.id, 'skills')
+      const cabinetSharedDir = join(host.dataDir, 'skills')
+      const caps = resolveEffectiveCapabilities(liveSeat)
+      const allowNames = caps.skillMode === 'scoped'
+        ? new Set<string>([...liveSeat.skills, ...UNIVERSAL_BASELINE_SKILLS])
+        : undefined
+
       const localEntries = scanSkillDir(seatLocalDir, {
-        provider: `cabinet-seat-skills:${seat.id}`,
+        provider: providerName,
         source: 'custom',
         rank: SEAT_LOCAL_SKILL_RANK,
-        seat,
+        seat: liveSeat,
+        log,
+      })
+      const sharedEntries = scanSkillDir(cabinetSharedDir, {
+        provider: providerName,
+        source: 'custom',
+        rank: CABINET_SHARED_SKILL_RANK,
+        seat: liveSeat,
+        checkSeatAllowlist: true,
+        log,
       })
       const bundledEntries = scanSkillDir(curatedDir, {
-        provider: `cabinet-seat-skills:${seat.id}`,
+        provider: providerName,
         source: 'bundled',
         rank: BUNDLED_SKILL_RANK,
-        seat,
+        seat: liveSeat,
         ...(allowNames !== undefined ? { allowNames } : {}),
+        log,
       })
       return Promise.resolve([
         ...localEntries.map(e => e.candidate),
+        ...sharedEntries.map(e => e.candidate),
         ...bundledEntries.map(e => e.candidate),
       ])
     },
@@ -182,32 +221,53 @@ function buildSeatSkillProvider(
 }
 
 export function installScopedSkillProviders(ctx: Context, host: CabinetHostService): void {
-  const disposers = new Map<string, () => void>()
+  const log = cabinetLogger(ctx, 'skills')
+  const entries = new Map<string, { readonly dispose: () => void; readonly invalidate: () => void; readonly getSeatId: () => string }>()
+
+  const unregisterHostHook = host.registerSkillInvalidator((targetSeatId) => {
+    for (const entry of entries.values()) {
+      if (targetSeatId === undefined || entry.getSeatId() === targetSeatId) {
+        entry.invalidate()
+      }
+    }
+  })
 
   const bindAgent = (agent: Agent): void => {
     const sid = String(agent.id)
-    if (disposers.has(sid)) return
+    if (entries.has(sid)) return
     const skillsService = (agent.ctx as unknown as {
-      readonly get?: (name: string) => { readonly registerProvider?: (factory: () => DshSkillProvider) => () => void } | undefined
+      readonly get?: (name: string) => {
+        readonly registerProvider?: (factory: (control?: DshSkillProviderControl) => DshSkillProvider) => () => void
+      } | undefined
     })?.get?.('skills')
     if (typeof skillsService?.registerProvider !== 'function') return
 
     host.observeAgent(agent)
-    const seat = host.resolveEffectiveSeat(agent)
-    const provider = buildSeatSkillProvider(host, seat)
-    const dispose = skillsService.registerProvider(() => provider)
-    disposers.set(sid, dispose)
+    const initialSeat = host.resolveEffectiveSeat(agent)
+    let capturedInvalidate: (() => void) | undefined
+    const dispose = skillsService.registerProvider((control) => {
+      if (typeof control?.invalidate === 'function') {
+        capturedInvalidate = () => control.invalidate!()
+      }
+      return buildSeatSkillProvider(host, agent, initialSeat, log)
+    })
+    entries.set(sid, {
+      dispose,
+      invalidate: () => { capturedInvalidate?.() },
+      getSeatId: () => host.resolveEffectiveSeat(agent).id,
+    })
   }
 
   for (const agent of ctx.agents.list()) bindAgent(agent)
   ctx.on('agent/created', ({ agent }) => { bindAgent(agent) })
   ctx.on('agent/disposed', ({ agent }) => {
     const sid = String(agent.id)
-    disposers.get(sid)?.()
-    disposers.delete(sid)
+    entries.get(sid)?.dispose()
+    entries.delete(sid)
   })
   ctx.effect(() => () => {
-    for (const dispose of disposers.values()) dispose()
-    disposers.clear()
+    unregisterHostHook()
+    for (const entry of entries.values()) entry.dispose()
+    entries.clear()
   }, 'cabinet-host.scopedSkills')
 }

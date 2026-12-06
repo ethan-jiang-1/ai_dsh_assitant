@@ -53,15 +53,22 @@ export interface EffectiveSeatCapabilities {
   readonly maxTokens?: number
 }
 
+/** Upstream DSH `SKILL_NAME` contract (`vendor/dsh/packages/skill/skill/src/index.ts`): strict ASCII kebab-case. */
+export const SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u
+
 /** Parsed skill frontmatter metadata (compatible with agentskills.io + DSH `skill-filesystem`). */
 export interface SkillFrontmatterMeta {
   readonly name: string
+  /** Optional human-readable display title (e.g. Chinese title stored under `metadata.title`). */
+  readonly title?: string
   readonly description: string
   readonly whenToUse?: string
   readonly modelInvocable: boolean
   readonly userInvocable: boolean
   readonly tiers?: readonly CabinetPresetId[]
   readonly requiresTools?: readonly string[]
+  /** Optional explicit seat allowlist (`metadata.seats`) for shared custom skills under `<cabinetHome>/skills/`. */
+  readonly seats?: readonly string[]
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -310,23 +317,29 @@ export function parseSkillFrontmatterMeta(raw: string): SkillFrontmatterMeta | u
   if (!isPlainRecord(parsed)) return undefined
   const name = typeof parsed.name === 'string' ? parsed.name.trim() : ''
   const description = typeof parsed.description === 'string' ? parsed.description.trim() : ''
-  if (name === '' || description === '') return undefined
+  if (name === '' || description === '' || !SKILL_NAME_RE.test(name)) return undefined
 
   const meta = isPlainRecord(parsed.metadata) ? parsed.metadata : undefined
+  const rawTitle = typeof meta?.title === 'string'
+    ? meta.title.trim()
+    : (typeof parsed.title === 'string' ? parsed.title.trim() : '')
   const rawTiers = parseStringList(meta?.tiers ?? parsed.tiers)
   const tiers = rawTiers?.filter((t): t is CabinetPresetId => CABINET_PRESET_IDS.includes(t as CabinetPresetId))
   const requiresTools = parseStringList(meta?.['requires-tools'] ?? meta?.requiresTools ?? parsed['requires-tools'])
+  const seats = parseStringList(meta?.seats ?? parsed.seats)
   const modelInvocable = !parseBoolFlag(parsed['disable-model-invocation'], false)
   const userInvocable = parseBoolFlag(parsed['user-invocable'], true)
 
   return {
     name,
+    ...(rawTitle !== '' ? { title: rawTitle } : {}),
     description,
     ...(typeof parsed.whenToUse === 'string' && parsed.whenToUse.trim() !== '' ? { whenToUse: parsed.whenToUse.trim() } : {}),
     modelInvocable,
     userInvocable,
     ...(tiers !== undefined && tiers.length > 0 ? { tiers } : {}),
     ...(requiresTools !== undefined && requiresTools.length > 0 ? { requiresTools } : {}),
+    ...(seats !== undefined && seats.length > 0 ? { seats } : {}),
   }
 }
 

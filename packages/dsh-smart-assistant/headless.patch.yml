@@ -33,7 +33,6 @@
   config:
     includeDefaultRoots: false
     customSkillDirs:
-      - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:module').createRequire(baseUrl)('@deepseek-ai/dsh-home-paths').resolveDshHome(), 'cabinet', 'skills')
       - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:module').createRequire(baseUrl)('@deepseek-ai/dsh-home-paths').resolveDshHome(), 'skills')
 
 - id: tool-bash

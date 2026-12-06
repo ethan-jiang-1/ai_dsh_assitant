@@ -218,7 +218,8 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           const body = hit.trust === 'external-untrusted'
             ? wrapUntrustedExternalContent(`kb:${hit.collectionId}/${hit.relativePath}`, hit.snippet)
             : hit.snippet
-          return `- [${hit.collectionId}] ${hit.relativePath}:L${hit.lineStart}-L${hit.lineEnd} (${hit.format} | ${hit.classification}/${hit.trust})\n${body}`
+          const sectionTag = hit.sectionPath !== undefined && hit.sectionPath !== '' ? ` · §${hit.sectionPath}` : ''
+          return `- [${hit.collectionId}] ${hit.relativePath}:L${hit.lineStart}-L${hit.lineEnd}${sectionTag} (${hit.format} | ${hit.classification}/${hit.trust})\n${body}`
         })
         if (touchedConfidential) {
           host.taint.markConfidential(sid, `kb_search:${query.slice(0, 60)}`)

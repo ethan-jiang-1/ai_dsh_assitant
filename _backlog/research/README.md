@@ -77,6 +77,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
+| [261206-conversational-capability-growth](261206-conversational-capability-growth/README.md) | 幕僚能力增长（记忆/知识/技能/规矩）以「A. 对话即养成」为主干、100% 复用 DSH 原生机制是否可行，以及「A+ 极薄 B 双轨」怎么落？ | [261206-v6-conversational-capability-growth.md](../issues/261206-v6-conversational-capability-growth.md) | [可行性实证与架构蓝图](261206-conversational-capability-growth/261206-dsh-native-capability-growth-feasibility.md) · [交互体验原型](261206-conversational-capability-growth/prototype-capability-growth-ux.html) |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

@@ -6,7 +6,7 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
-| （当前无活跃 issue；已结案见 [settled_issues](../_archive/settled_issues/README.md)） | — | — |
+| [261206-v6-conversational-capability-growth.md](261206-v6-conversational-capability-growth.md) | 待落地 | V6 幕僚能力增长与「对话即养成」（A+ 极薄双轨 · DSH-Native），含 Slice 1 清偿 `BUG-441`–`BUG-444` 至 Slice 3b 睡眠复利与收口 |
 
 ## 写一张卡
 

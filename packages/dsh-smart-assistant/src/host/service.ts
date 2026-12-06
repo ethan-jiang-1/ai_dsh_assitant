@@ -146,6 +146,7 @@ export class CabinetHostService extends Service {
   private readonly sessionPreset = new Map<string, CabinetPresetId>()
   private readonly frozenSnapshots = new Map<string, string>()
   private readonly inFlightWrites = new Set<Promise<void>>()
+  private readonly skillInvalidators = new Set<(seatId?: string) => void>()
   private memoryRev = 0
   private readonly memoryDeltas: Array<{ readonly rev: number; readonly summary: string; readonly seatId?: string }> = []
   private readonly sessionMemoryRev = new Map<string, number>()
@@ -575,11 +576,19 @@ export class CabinetHostService extends Service {
     return false
   }
 
-  /** Whether `canonicalPath` falls inside an `external-untrusted` knowledge collection or authorized directory (P3). */
+  /**
+   * Whether `canonicalPath` falls inside an `external-untrusted` knowledge collection, untrusted
+   * authorized directory, uncurated chat attachment (`<dshHome>/attachments/`), or `<deskDir>/inbox/`
+   * (P3 + V6 Slice 1 / P1-1 anti-poisoning).
+   */
   isUntrustedReadTarget(canonicalPath: string, cwd: string, seat: SeatSpec): boolean {
     const caseFold = process.platform === 'darwin' || process.platform === 'win32'
     const fold = (p: string): string => (caseFold ? p.toLowerCase() : p)
     const target = fold(canonicalPath)
+    const attachmentsRoot = fold(resolveCanonicalSync(join(this.dshHome, 'attachments'), cwd))
+    if (isInsideDir(target, attachmentsRoot)) return true
+    const inboxRoot = fold(resolveCanonicalSync(join(this.activeDeskDir, 'inbox'), cwd))
+    if (isInsideDir(target, inboxRoot)) return true
     for (const d of seat.authorizedDirs) {
       if (d.trust === 'external-untrusted' && isInsideDir(target, fold(resolveCanonicalSync(d.path, cwd)))) {
         return true
@@ -589,9 +598,50 @@ export class CabinetHostService extends Service {
     return matched.matched && matched.trust === 'external-untrusted'
   }
 
+  /**
+   * Resolve exact canonical host paths of `FileBlock` attachments present in `agent.session`'s own
+   * events (V6 Slice 1 / P1-1). Returns an empty list if no attachments service or file blocks exist.
+   */
+  resolveSessionAttachmentPaths(agent: Agent): readonly string[] {
+    const own = typeof agent.session?.ownEvents === 'function' ? agent.session.ownEvents() : []
+    if (own.length === 0) return []
+    const attachmentsSvc = (this.ctx.get('attachments' as never) as {
+      readonly fileHostPath?: (ref: unknown) => string
+      readonly imageHostPath?: (ref: unknown) => string
+    } | undefined)
+    const cwd = this.resolveSessionCwd(agent)
+    const out = new Set<string>()
+    for (const ev of own) {
+      if (ev.type !== 'user/message') continue
+      const blocks = (ev.data as { readonly content?: readonly unknown[] }).content
+      if (!Array.isArray(blocks)) continue
+      for (const raw of blocks) {
+        if (raw === null || typeof raw !== 'object') continue
+        const block = raw as { readonly type?: unknown; readonly attachment?: unknown }
+        if (block.type === 'file' && block.attachment !== undefined && typeof attachmentsSvc?.fileHostPath === 'function') {
+          try {
+            const p = attachmentsSvc.fileHostPath(block.attachment)
+            if (typeof p === 'string' && p.trim() !== '') out.add(resolveCanonicalSync(p, cwd))
+          } catch {
+            // Ignore malformed attachment refs
+          }
+        } else if (block.type === 'image' && block.attachment !== undefined && typeof attachmentsSvc?.imageHostPath === 'function') {
+          try {
+            const p = attachmentsSvc.imageHostPath(block.attachment)
+            if (typeof p === 'string' && p.trim() !== '') out.add(resolveCanonicalSync(p, cwd))
+          } catch {
+            // Ignore malformed attachment refs
+          }
+        }
+      }
+    }
+    return [...out]
+  }
+
   /** Build the pure synchronous `HardGuardContext` for `checkHardGuardSync`. */
   buildHardGuardContext(agent: Agent): HardGuardContext {
     const seat = this.resolveEffectiveSeat(agent)
+    const allowedAttachmentPaths = this.resolveSessionAttachmentPaths(agent)
     return {
       dshHome: this.dshHome,
       userHome: this.userHome,
@@ -601,6 +651,7 @@ export class CabinetHostService extends Service {
       seat,
       sessionCwd: this.resolveSessionCwd(agent),
       knowledgeCollections: this.resolveSeatKnowledge(seat, false),
+      ...(allowedAttachmentPaths.length > 0 ? { allowedAttachmentPaths } : {}),
     }
   }
 
@@ -705,9 +756,34 @@ export class CabinetHostService extends Service {
     }
   }
 
+  /** Register a per-provider skill invalidation callback (BUG-442). */
+  registerSkillInvalidator(fn: (seatId?: string) => void): () => void {
+    this.skillInvalidators.add(fn)
+    return () => { this.skillInvalidators.delete(fn) }
+  }
+
+  /** Invalidate cached skill catalogs for live sessions (`seatId` omitted = all seats) so new/edited skills hot-reload on next `agent/pre-step`. */
+  invalidateSkillCatalog(seatId?: string): void {
+    for (const fn of this.skillInvalidators) {
+      try {
+        fn(seatId)
+      } catch {
+        // Isolate individual provider errors
+      }
+    }
+  }
+
+  /** Initialize baseline `sessionMemoryRev` once for a newly bound session (BUG-444). */
+  initSessionMemoryRev(sessionId: string): void {
+    if (!this.sessionMemoryRev.has(sessionId)) {
+      this.sessionMemoryRev.set(sessionId, this.memoryRev)
+    }
+  }
+
   /**
    * Refresh prompt snapshot state after declarative seat or `SOUL.md` edits:
    * - Clears cached frozen snapshots for blank/unstarted sessions (zero Prompt Cache penalty);
+   * - Invalidates live skill catalogs so seat skill/capability edits hot-reload cleanly;
    * - Emits a B8-safe incremental notice for live non-blank sessions so changes take effect on the next turn.
    */
   refreshSeatSnapshot(seatId?: string, summary?: string): void {
@@ -731,6 +807,7 @@ export class CabinetHostService extends Service {
         this.frozenSnapshots.delete(sid)
       }
     }
+    this.invalidateSkillCatalog(seatId)
     if (summary !== undefined && summary.trim() !== '') {
       this.recordMemoryChange(summary, seatId !== undefined ? { seatId } : undefined)
     }

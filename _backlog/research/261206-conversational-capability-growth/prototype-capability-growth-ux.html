@@ -1,0 +1,1644 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>V6 幕僚能力增长 · 对话即养成（A+ 极薄双轨）交互原型</title>
+  <style>
+    :root {
+      --bg-canvas: #eef1f6;
+      --bg-base: #ffffff;
+      --bg-sidebar: #f7f8fa;
+      --bg-layer-1: #ffffff;
+      --bg-layer-2: #f3f5f8;
+      --bg-hover: rgba(15, 23, 42, 0.05);
+      --border-l1: rgba(15, 23, 42, 0.06);
+      --border-l2: rgba(15, 23, 42, 0.11);
+      --border-l3: rgba(15, 23, 42, 0.16);
+      --text-1: #111827;
+      --text-2: #4b5563;
+      --text-3: #8b94a5;
+      --accent: #4176e6;
+      --accent-tint: rgba(65, 118, 230, 0.10);
+      --accent-line: rgba(65, 118, 230, 0.28);
+      --on-accent: #ffffff;
+      --warn: #c26d0a;
+      --warn-tint: rgba(245, 158, 11, 0.11);
+      --warn-line: rgba(245, 158, 11, 0.30);
+      --ok: #15803d;
+      --ok-tint: rgba(34, 197, 94, 0.11);
+      --ok-line: rgba(34, 197, 94, 0.28);
+      --danger: #dc2626;
+      --danger-tint: rgba(239, 68, 68, 0.08);
+      --danger-line: rgba(239, 68, 68, 0.38);
+      --matter-desk: #f8f5ef;
+      --matter-accent: #9a5b13;
+      --matter-line: rgba(154, 91, 19, 0.24);
+      --xray: #7c3aed;
+      --xray-tint: rgba(124, 58, 237, 0.09);
+      --xray-line: rgba(124, 58, 237, 0.42);
+      --btn-fill: #111827;
+      --btn-fg: #ffffff;
+      --shadow-card: 0 2px 10px rgba(15, 23, 42, 0.04);
+      --shadow-pop: 0 12px 32px rgba(15, 23, 42, 0.14);
+      --shadow-win: 0 24px 60px rgba(15, 23, 42, 0.12), 0 2px 10px rgba(15, 23, 42, 0.05);
+      --font: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
+      --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    }
+
+    body.dark {
+      --bg-canvas: #0b0e14;
+      --bg-base: #14171f;
+      --bg-sidebar: #10131a;
+      --bg-layer-1: #1b1f2a;
+      --bg-layer-2: #222734;
+      --bg-hover: rgba(255, 255, 255, 0.06);
+      --border-l1: rgba(255, 255, 255, 0.06);
+      --border-l2: rgba(255, 255, 255, 0.12);
+      --border-l3: rgba(255, 255, 255, 0.18);
+      --text-1: #f3f4f6;
+      --text-2: #b4bccb;
+      --text-3: #768196;
+      --accent: #6695ff;
+      --accent-tint: rgba(102, 149, 255, 0.14);
+      --accent-line: rgba(102, 149, 255, 0.34);
+      --warn: #f5aa3c;
+      --warn-tint: rgba(245, 170, 60, 0.14);
+      --warn-line: rgba(245, 170, 60, 0.34);
+      --ok: #4ade80;
+      --ok-tint: rgba(74, 222, 128, 0.13);
+      --ok-line: rgba(74, 222, 128, 0.30);
+      --danger: #f87171;
+      --danger-tint: rgba(248, 113, 113, 0.11);
+      --danger-line: rgba(248, 113, 113, 0.42);
+      --matter-desk: #1b1814;
+      --matter-accent: #e5a956;
+      --matter-line: rgba(229, 169, 86, 0.30);
+      --xray: #a78bfa;
+      --xray-tint: rgba(167, 139, 250, 0.14);
+      --xray-line: rgba(167, 139, 250, 0.45);
+      --btn-fill: #f3f4f6;
+      --btn-fg: #111827;
+      --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.25);
+      --shadow-pop: 0 14px 36px rgba(0, 0, 0, 0.55);
+      --shadow-win: 0 28px 70px rgba(0, 0, 0, 0.65);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%;
+      font-family: var(--font);
+      background: var(--bg-canvas);
+      color: var(--text-1);
+      font-size: 13.5px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Top Story Bar */
+    .story-bar {
+      position: sticky; top: 0; z-index: 40;
+      background: var(--bg-base);
+      border-bottom: 1px solid var(--border-l2);
+      padding: 10px 18px;
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; flex-wrap: wrap;
+    }
+    .story-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .story-title {
+      font-weight: 700; font-size: 13.5px; letter-spacing: -0.01em;
+      display: flex; align-items: center; gap: 7px;
+    }
+    .story-pill-ver {
+      font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px;
+      background: var(--accent-tint); color: var(--accent); border: 1px solid var(--accent-line);
+    }
+    .scene-tabs {
+      display: flex; gap: 4px; flex-wrap: wrap;
+      background: var(--bg-layer-2); padding: 3px; border-radius: 10px;
+    }
+    .scene-btn {
+      border: none; background: transparent; color: var(--text-2);
+      font-family: inherit; font-size: 12px; font-weight: 500;
+      padding: 5px 10px; border-radius: 7px; cursor: pointer;
+      display: flex; align-items: center; gap: 5px;
+      transition: all 0.14s ease;
+    }
+    .scene-btn:hover { color: var(--text-1); background: var(--bg-hover); }
+    .scene-btn.on {
+      background: var(--bg-base); color: var(--text-1); font-weight: 600;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+    }
+    .track-dot {
+      width: 6px; height: 6px; border-radius: 50%; display: inline-block;
+    }
+    .track-a { background: var(--accent); }
+    .track-b { background: var(--matter-accent); }
+
+    .story-right { display: flex; align-items: center; gap: 8px; }
+    .ctrl-btn {
+      border: 1px solid var(--border-l2); background: var(--bg-layer-1); color: var(--text-1);
+      font-family: inherit; font-size: 12px; font-weight: 500;
+      padding: 5px 10px; border-radius: 8px; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 5px;
+      transition: all 0.14s ease;
+    }
+    .ctrl-btn:hover { background: var(--bg-hover); }
+    .ctrl-btn.xray-on {
+      background: var(--xray-tint); color: var(--xray); border-color: var(--xray-line); font-weight: 600;
+    }
+
+    /* Scene Narrative Banner */
+    .story-brief {
+      max-width: 1280px; margin: 14px auto 10px; padding: 0 18px;
+    }
+    .brief-card {
+      background: var(--bg-base); border: 1px solid var(--border-l2);
+      border-radius: 12px; padding: 11px 16px;
+      display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+      box-shadow: var(--shadow-card);
+    }
+    .brief-main { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 280px; }
+    .brief-kicker {
+      font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em;
+      color: var(--accent); display: flex; align-items: center; gap: 6px;
+    }
+    .brief-kicker.b { color: var(--matter-accent); }
+    .brief-text { font-size: 13px; color: var(--text-2); }
+    .brief-text strong { color: var(--text-1); }
+    .brief-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+    /* Desktop App Frame */
+    .app-stage {
+      max-width: 1280px; margin: 0 auto 28px; padding: 0 18px;
+    }
+    .app-window {
+      height: calc(100vh - 172px); min-height: 620px; max-height: 820px;
+      background: var(--bg-base); border: 1px solid var(--border-l2);
+      border-radius: 16px; overflow: hidden;
+      box-shadow: var(--shadow-win);
+      display: grid; grid-template-columns: 248px 1fr;
+      position: relative;
+    }
+
+    /* Left Sidebar (V5.5 Authentic) */
+    .sidebar {
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--border-l2);
+      display: flex; flex-direction: column;
+      min-height: 0;
+    }
+    .sb-brand {
+      padding: 14px 14px 10px;
+      display: flex; align-items: center; gap: 9px;
+      cursor: pointer;
+    }
+    .sb-logo {
+      width: 26px; height: 26px; border-radius: 8px;
+      background: var(--btn-fill); color: var(--btn-fg);
+      display: grid; place-items: center; font-weight: 700; font-size: 13px;
+    }
+    .sb-name { font-weight: 700; font-size: 13.5px; }
+    .sb-body { flex: 1; overflow-y: auto; padding: 4px 10px 10px; display: flex; flex-direction: column; gap: 12px; }
+    .sb-primary {
+      padding: 10px 11px; border-radius: 11px;
+      background: var(--bg-base); border: 1px solid var(--border-l2);
+      display: flex; align-items: center; gap: 9px; cursor: pointer;
+      box-shadow: var(--shadow-card);
+    }
+    .sb-primary.active { border-color: var(--accent-line); background: var(--accent-tint); }
+    .avatar {
+      width: 28px; height: 28px; border-radius: 8px; flex-shrink: 0;
+      display: grid; place-items: center; font-size: 12px; font-weight: 700; color: #fff;
+    }
+    .sb-sec-lbl {
+      font-size: 11px; font-weight: 600; color: var(--text-3);
+      padding: 0 6px; margin-bottom: 4px; display: flex; justify-content: space-between;
+    }
+    .sb-item {
+      padding: 7px 9px; border-radius: 8px; cursor: pointer;
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      font-size: 12.5px; color: var(--text-2);
+    }
+    .sb-item:hover { background: var(--bg-hover); color: var(--text-1); }
+    .sb-item.active { background: var(--bg-layer-2); color: var(--text-1); font-weight: 600; }
+    .sb-item.matter-on { background: var(--matter-desk); color: var(--matter-accent); border: 1px solid var(--matter-line); font-weight: 600; }
+    .dot-sm { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+    .dot-ok { background: var(--ok); }
+    .dot-warn { background: var(--warn); }
+    .dot-run { background: var(--accent); }
+
+    .sb-footer {
+      border-top: 1px solid var(--border-l2);
+      padding: 10px; display: flex; flex-direction: column; gap: 4px;
+    }
+    .sb-foot-btn {
+      width: 100%; border: 1px solid transparent; background: transparent; color: var(--text-2);
+      font-family: inherit; font-size: 12.5px; font-weight: 500;
+      padding: 7px 9px; border-radius: 8px; cursor: pointer;
+      display: flex; align-items: center; justify-content: space-between;
+      text-align: left;
+    }
+    .sb-foot-btn:hover { background: var(--bg-hover); color: var(--text-1); }
+    .sb-foot-btn.on {
+      background: var(--bg-base); border-color: var(--border-l2); color: var(--text-1); font-weight: 600;
+      box-shadow: var(--shadow-card);
+    }
+    .badge-num {
+      font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 999px;
+      background: var(--accent-tint); color: var(--accent);
+    }
+    .badge-warn { background: var(--warn-tint); color: var(--warn); }
+
+    /* Main Workspace */
+    .main-pane {
+      display: flex; flex-direction: column; min-height: 0; position: relative;
+      background: var(--bg-base);
+    }
+    .main-pane.matter-surface { background: var(--matter-desk); }
+
+    .pane-header {
+      padding: 11px 20px; border-bottom: 1px solid var(--border-l2);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      background: var(--bg-base); flex-shrink: 0;
+    }
+    .main-pane.matter-surface .pane-header { background: var(--matter-desk); border-bottom-color: var(--matter-line); }
+    .hdr-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .hdr-title { font-weight: 700; font-size: 14px; }
+    .hdr-sub { font-size: 12px; color: var(--text-3); }
+    .hdr-right { display: flex; align-items: center; gap: 8px; }
+
+    /* Chat Stream */
+    .chat-scroll {
+      flex: 1; overflow-y: auto; padding: 18px 26px 24px;
+      display: flex; flex-direction: column; gap: 16px;
+    }
+    .chat-inner {
+      max-width: 780px; width: 100%; margin: 0 auto;
+      display: flex; flex-direction: column; gap: 16px;
+    }
+    .msg-user {
+      align-self: flex-end; max-width: 82%;
+      background: var(--bg-layer-2); border: 1px solid var(--border-l2);
+      padding: 10px 14px; border-radius: 14px 14px 4px 14px;
+      color: var(--text-1); font-size: 13.5px;
+    }
+    .msg-file-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
+    .file-chip {
+      font-size: 11.5px; padding: 3px 8px; border-radius: 7px;
+      background: var(--bg-base); border: 1px solid var(--border-l2);
+      color: var(--text-2); display: inline-flex; align-items: center; gap: 5px;
+    }
+    .msg-ai {
+      display: flex; flex-direction: column; gap: 8px; max-width: 100%;
+    }
+    .msg-ai-head {
+      display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-3);
+    }
+    .msg-ai-body {
+      background: var(--bg-base); border: 1px solid var(--border-l1);
+      border-radius: 13px; padding: 13px 16px;
+      box-shadow: var(--shadow-card);
+    }
+    .msg-ai-body p { margin: 0 0 8px; }
+    .msg-ai-body p:last-child { margin-bottom: 0; }
+    .msg-ai-body ul { margin: 4px 0 6px 18px; padding: 0; }
+    .msg-ai-body li { margin-bottom: 3px; }
+
+    /* Native Tool Card (tool.call.toolview) */
+    .tool-card {
+      background: var(--bg-base); border: 1px solid var(--border-l2);
+      border-radius: 12px; overflow: hidden; box-shadow: var(--shadow-card);
+    }
+    .tool-card-hd {
+      padding: 9px 13px; background: var(--bg-layer-2);
+      border-bottom: 1px solid var(--border-l1);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      font-size: 12.5px; font-weight: 600;
+    }
+    .tool-card-bd { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+    .tool-card-ft {
+      padding: 9px 14px; border-top: 1px solid var(--border-l1);
+      background: var(--bg-layer-2);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    }
+
+    /* Native Deliverable Row (deliverables.file.actions) */
+    .deliv-row {
+      background: var(--bg-base); border: 1px solid var(--border-l2);
+      border-radius: 11px; padding: 10px 13px;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      box-shadow: var(--shadow-card);
+    }
+    .deliv-meta { display: flex; align-items: center; gap: 10px; }
+    .deliv-ico {
+      width: 34px; height: 34px; border-radius: 8px;
+      background: var(--ok-tint); color: var(--ok);
+      display: grid; place-items: center; font-weight: 700; font-size: 13px;
+    }
+    .deliv-actions { display: flex; align-items: center; gap: 6px; position: relative; }
+
+    /* TurnTail Attribution Footer (conversation.chat.turnTail) */
+    .turn-tail {
+      display: flex; flex-direction: column; gap: 6px; margin-top: 2px;
+    }
+    .attr-bar {
+      display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+      font-size: 11.5px; color: var(--text-3);
+    }
+    .attr-pill {
+      border: 1px solid var(--border-l2); background: var(--bg-base);
+      color: var(--text-2); font-family: inherit; font-size: 11.5px;
+      padding: 2px 8px; border-radius: 999px; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 4px;
+      transition: all 0.14s ease;
+    }
+    .attr-pill:hover, .attr-pill.on {
+      border-color: var(--accent-line); background: var(--accent-tint); color: var(--accent);
+    }
+    .attr-popover {
+      background: var(--bg-base); border: 1px solid var(--accent-line);
+      border-radius: 10px; padding: 10px 12px;
+      box-shadow: var(--shadow-card); font-size: 12.5px;
+      display: flex; flex-direction: column; gap: 7px;
+    }
+
+    /* Ambient Dock (conversation.input.dock) & Composer */
+    .composer-wrap {
+      padding: 8px 26px 14px; flex-shrink: 0;
+      display: flex; flex-direction: column; gap: 7px;
+      max-width: 832px; width: 100%; margin: 0 auto;
+    }
+    .dock-rail {
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .dock-pill {
+      background: var(--bg-base); border: 1px solid var(--border-l2);
+      border-radius: 10px; padding: 7px 11px;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      font-size: 12.5px; box-shadow: var(--shadow-card);
+    }
+    .dock-pill.ok { border-color: var(--ok-line); background: var(--ok-tint); }
+    .dock-pill.warn { border-color: var(--warn-line); background: var(--warn-tint); }
+    .dock-pill.accent { border-color: var(--accent-line); background: var(--accent-tint); }
+
+    .composer-box {
+      background: var(--bg-base); border: 1px solid var(--border-l3);
+      border-radius: 14px; padding: 10px 12px;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      box-shadow: var(--shadow-card);
+    }
+    .composer-placeholder { color: var(--text-3); font-size: 13px; flex: 1; }
+
+    /* Buttons & Tags */
+    .btn {
+      border: 1px solid var(--border-l2); background: var(--bg-base); color: var(--text-1);
+      font-family: inherit; font-size: 12px; font-weight: 500;
+      padding: 5px 10px; border-radius: 7px; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 5px;
+      transition: all 0.12s ease;
+    }
+    .btn:hover { background: var(--bg-hover); }
+    .btn.primary { background: var(--btn-fill); color: var(--btn-fg); border-color: transparent; }
+    .btn.primary:hover { opacity: 0.9; }
+    .btn.accent { background: var(--accent); color: #fff; border-color: transparent; }
+    .btn.ok { background: var(--ok); color: #fff; border-color: transparent; }
+    .btn.warn { background: var(--warn); color: #fff; border-color: transparent; }
+    .btn.danger { color: var(--danger); border-color: var(--danger-line); background: var(--danger-tint); }
+    .btn.sm { padding: 3px 8px; font-size: 11.5px; }
+
+    .tag {
+      font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px;
+      display: inline-flex; align-items: center; gap: 4px;
+      border: 1px solid var(--border-l2); background: var(--bg-layer-2); color: var(--text-2);
+    }
+    .tag.ok { background: var(--ok-tint); color: var(--ok); border-color: var(--ok-line); }
+    .tag.warn { background: var(--warn-tint); color: var(--warn); border-color: var(--warn-line); }
+    .tag.danger { background: var(--danger-tint); color: var(--danger); border-color: var(--danger-line); }
+    .tag.accent { background: var(--accent-tint); color: var(--accent); border-color: var(--accent-line); }
+
+    /* X-Ray Overlay Tags */
+    .xray-tag {
+      display: none;
+      font-family: var(--mono); font-size: 10.5px; font-weight: 600;
+      color: var(--xray); background: var(--xray-tint);
+      border: 1px dashed var(--xray-line);
+      padding: 2px 7px; border-radius: 6px;
+      margin-bottom: 5px; width: fit-content;
+    }
+    body.xray .xray-tag { display: inline-flex; align-items: center; gap: 5px; }
+    body.xray .xray-box { outline: 1.5px dashed var(--xray-line); outline-offset: 3px; border-radius: 12px; }
+
+    /* Track B Thin Asset Workbench (960px DSH Page) */
+    .hub-scroll { flex: 1; overflow-y: auto; padding: 18px 26px 28px; }
+    .hub-inner { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    .hub-tabs {
+      display: flex; gap: 6px; border-bottom: 1px solid var(--border-l2); padding-bottom: 8px;
+    }
+    .hub-tab {
+      border: 1px solid transparent; background: transparent; color: var(--text-2);
+      font-family: inherit; font-size: 13px; font-weight: 500;
+      padding: 6px 12px; border-radius: 8px; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .hub-tab:hover { background: var(--bg-hover); color: var(--text-1); }
+    .hub-tab.on {
+      background: var(--bg-layer-2); color: var(--text-1); font-weight: 600;
+      border-color: var(--border-l2);
+    }
+    .card {
+      background: var(--bg-base); border: 1px solid var(--border-l2);
+      border-radius: 12px; padding: 13px 15px; box-shadow: var(--shadow-card);
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .card-row {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+      padding: 9px 0; border-top: 1px solid var(--border-l1);
+    }
+    .card-row:first-child { border-top: none; padding-top: 0; }
+    .card-row:last-child { padding-bottom: 0; }
+
+    .search-bar {
+      display: flex; gap: 8px; align-items: center;
+    }
+    .inp {
+      flex: 1; border: 1px solid var(--border-l3); background: var(--bg-base); color: var(--text-1);
+      font-family: inherit; font-size: 13px; padding: 7px 11px; border-radius: 8px; outline: none;
+    }
+    .inp:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-tint); }
+    .ta {
+      width: 100%; min-height: 92px; border: 1px solid var(--border-l3);
+      background: var(--bg-layer-2); color: var(--text-1);
+      font-family: inherit; font-size: 12.5px; line-height: 1.55;
+      padding: 9px 11px; border-radius: 8px; resize: vertical; outline: none;
+    }
+    .ta:focus { border-color: var(--accent); background: var(--bg-base); }
+
+    .diff-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+    }
+    .diff-box {
+      border: 1px solid var(--border-l2); border-radius: 9px; padding: 10px 12px;
+      background: var(--bg-layer-2); font-size: 12.5px;
+    }
+    .diff-box.after { border-color: var(--ok-line); background: var(--ok-tint); }
+
+    /* Toast */
+    .toast {
+      position: fixed; bottom: 20px; right: 24px; z-index: 60;
+      background: var(--btn-fill); color: var(--btn-fg);
+      padding: 9px 14px; border-radius: 10px; font-size: 12.5px; font-weight: 500;
+      box-shadow: var(--shadow-pop);
+      display: flex; align-items: center; gap: 10px;
+      opacity: 0; transform: translateY(8px); pointer-events: none;
+      transition: all 0.2s ease;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); pointer-events: auto; }
+
+    /* Switch */
+    .switch {
+      display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 12px; color: var(--text-2);
+    }
+    .pill-switch {
+      width: 30px; height: 17px; border-radius: 999px; background: var(--border-l3);
+      position: relative; transition: background 0.15s ease; display: inline-block;
+    }
+    .pill-switch::after {
+      content: ""; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px;
+      border-radius: 50%; background: #fff; transition: transform 0.15s ease;
+    }
+    .pill-switch.on { background: var(--ok); }
+    .pill-switch.on::after { transform: translateX(13px); }
+
+    .mono { font-family: var(--mono); font-size: 11.5px; }
+    .muted { color: var(--text-3); font-size: 12px; }
+    .hl { background: var(--warn-tint); color: var(--warn); padding: 0 3px; border-radius: 3px; font-weight: 600; }
+
+    @media (max-width: 900px) {
+      .app-window { grid-template-columns: 1fr; }
+      .sidebar { display: none; }
+      .diff-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="story-bar">
+    <div class="story-left">
+      <div class="story-title">
+        <span>V6 幕僚能力增长 · 体验原型</span>
+        <span class="story-pill-ver">A+ 极薄双轨 · DSH-Native</span>
+      </div>
+      <nav class="scene-tabs" id="sceneTabs"></nav>
+    </div>
+    <div class="story-right">
+      <button class="ctrl-btn" id="xrayBtn" onclick="toggleXray()">🔬 DSH 机制透视：关</button>
+      <button class="ctrl-btn" id="themeBtn" onclick="toggleTheme()">🌙 深色</button>
+    </div>
+  </header>
+
+  <section class="story-brief">
+    <div class="brief-card" id="briefCard"></div>
+  </section>
+
+  <main class="app-stage">
+    <div class="app-window">
+      <!-- Left Sidebar -->
+      <aside class="sidebar">
+        <div class="sb-brand" onclick="setScene('sleep')">
+          <div class="sb-logo">幕</div>
+          <div>
+            <div class="sb-name">私人幕僚台</div>
+          </div>
+        </div>
+        <div class="sb-body">
+          <div class="sb-primary" id="sbLobby" onclick="setScene('sleep')">
+            <div class="avatar" style="background:#111827">主</div>
+            <div style="min-width:0;flex:1">
+              <div style="font-weight:600;font-size:13px">私人主理人</div>
+              <div class="muted" style="font-size:11px">日常总控 · 自动分流</div>
+            </div>
+          </div>
+
+          <div>
+            <div class="sb-sec-lbl"><span>手头的事</span><span>2</span></div>
+            <div class="sb-item" id="sbMatter1" onclick="setScene('skill')">
+              <span style="display:flex;align-items:center;gap:7px;min-width:0">
+                <span class="dot-sm dot-ok"></span>
+                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Q4 现金流压力测算</span>
+              </span>
+              <span class="muted" style="font-size:11px">已定稿</span>
+            </div>
+            <div class="sb-item" id="sbMatter2" onclick="setScene('attr')">
+              <span style="display:flex;align-items:center;gap:7px;min-width:0">
+                <span class="dot-sm dot-run"></span>
+                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Q1 扩张资金摸底</span>
+              </span>
+              <span class="muted" style="font-size:11px">刚用上</span>
+            </div>
+          </div>
+
+          <div>
+            <div class="sb-sec-lbl"><span>已养成的能力</span><span id="sbGrowthCount">活态</span></div>
+            <div class="sb-item" onclick="openHub('memory')">
+              <span>习惯与记忆</span>
+              <span class="badge-num" id="cntMem">12</span>
+            </div>
+            <div class="sb-item" onclick="openHub('kb')">
+              <span>资料库（可试搜）</span>
+              <span class="badge-num" id="cntKb">3 份</span>
+            </div>
+            <div class="sb-item" onclick="openHub('skills')">
+              <span>幕僚打法（Skills）</span>
+              <span class="badge-num" id="cntSkill">6 套</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="sb-footer">
+          <button class="sb-foot-btn" id="sbFootHub" onclick="openHub('memory')">
+            <span>🧠 记忆 · 资料 · 打法</span>
+            <span class="badge-num badge-warn" id="pendingBadge" style="display:none">1 待审</span>
+          </button>
+          <button class="sb-foot-btn" onclick="showToast('「我的幕僚」保留席位增删、档位与导包，日常养成无需进配置页')">
+            <span>👥 我的幕僚与规矩</span>
+            <span class="muted">4 席</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Main Area -->
+      <section class="main-pane" id="mainPane"></section>
+    </div>
+  </main>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const state = {
+      scene: 'memory',
+      xray: false,
+      dark: false,
+      // Scene 1: Memory & taint toggle
+      untrustedTurn: false,
+      memCommitted: true,
+      memConflictResolved: false,
+      memPendingApproved: false,
+      // Scene 2: Knowledge drop + Supersede v1 + L1 ToC
+      droppedDocx: true,
+      droppedScanPdf: false,
+      supersedeV1: true,
+      kbShowToc: false,
+      kbIngested: false,
+      kbQuickQueryRun: false,
+      kbScope: 'shared',
+      kbClass: 'internal',
+      // Scene 3: Deliverable -> Skill distillation
+      delivMenuOpen: false,
+      skillDraftOpen: true,
+      skillApproved: false,
+      skillBody: `1. 先拉取近 4 季度经营性现金流净额，再列归母净利润对比。\n2. 毛利率一律按扣非口径重算，剔除一次性政府补贴并单列附注。\n3. 输出乐观 / 基准 / 压力三档现金跑道月数，全部由离线 cabinet_calc 复算。\n4. 缺原始台账时显式标 [待补数据]，绝不拍脑袋外推。`,
+      // Scene 4: Attribution footer
+      attrExpanded: null,
+      attrMutedSkill: false,
+      // Scene 5: Sleep-Time 4-in-1 Morning Growth Digest (30s batch review)
+      sleepDigestOpen: true,
+      sleepItems: [
+        {
+          id: 'sl1',
+          kind: 'escalate',
+          badge: '经验晋升',
+          tone: 'accent',
+          title: '你在 3 件事里反复叮嘱「先现金流后利润 + 扣非毛利」，建议从零散记忆晋升为财务标准打法',
+          evidence: '跨事项证据：《Q4 现金流测算》纠偏 2 次 · 《华东预算复盘》纠偏 1 次 · 近 14 天命中 6 次',
+          detail: '晋升后自动归并 2 条重复记忆，避免每次靠提醒；附带触发条件与离线复算要求。',
+          primaryLabel: '晋升为打法',
+          altLabel: '保持为记忆',
+          status: 'pending'
+        },
+        {
+          id: 'sl2',
+          kind: 'patch',
+          badge: '踩坑补丁',
+          tone: 'warn',
+          title: '给已有打法「现金流压力测算」打 1 条避坑补丁（不新建重复打法）',
+          evidence: '来源：《Q4 测算》曾因月初用暂估数未标明导致返工 1 次（verify_deliverable 标红记录）',
+          diffAdd: '+ 【Known Failure Mode】每月 5 号前出具的华东区测算，必须显式标「暂估口径」并附终版复核日期。',
+          detail: '当前打法行数：46 / 120 行预算（健康，无补丁膨胀风险）。',
+          primaryLabel: '打上避坑补丁',
+          altLabel: '先不加',
+          status: 'pending'
+        },
+        {
+          id: 'sl3',
+          kind: 'align',
+          badge: '跨席对齐',
+          tone: 'warn',
+          title: '发现跨席口径打架：财务席已切「扣非毛利」，但调研席旧笔记仍按「账面毛利」对比竞品',
+          evidence: '冲突位置：shared/MEMORY.md（扣非） ↔ advisors/research/topics/competitor-margin.md（账面）',
+          detail: '一键对齐后，调研席后续做竞品毛利对比时将自动注明「账面 vs 扣非」换算差异。',
+          primaryLabel: '一键全团对齐',
+          altLabel: '各用各的',
+          status: 'pending'
+        },
+        {
+          id: 'sl4',
+          kind: 'prune',
+          badge: '主动瘦身',
+          tone: 'danger',
+          title: '建议安全遗忘 1 条过时记忆：Q3 临时采购审批阈值 5 万元（已 92 天零命中）',
+          evidence: '命中审计：attribution 近 90 天触发 0 次，且 Q4 已结束；清理可防止上下文稀释退化。',
+          detail: '遗忘后移入可恢复归档，不彻底销毁，随时可撤回。',
+          primaryLabel: '清理瘦身',
+          altLabel: '保留',
+          status: 'pending'
+        }
+      ],
+      // Scene 6: Track B Thin Hub (preserves existing commitments & deliverables!)
+      hubTab: 'memory', // memory | kb | skills | vault
+      memSeatFilter: 'all',
+      kbSearchInput: '扣非毛利',
+      kbGapFilled: false,
+      goldenMarked: false,
+      skillExported: false,
+      skillsList: [
+        {
+          id: 'cashflow-stress-test',
+          title: '现金流压力测算打法',
+          origin: '自学沉淀（来自 Q4 测算）',
+          trigger: '当需要做季度现金流压力测试、资金跑道测算或扩张资金摸底时自动启用',
+          seats: { finance: true, chief: true, research: false },
+          tier: '全档兼容 · 单文件自包含',
+          hits: 4,
+          enabled: true,
+          body: '先现金流后利润；毛利率一律扣非；三档情景由离线 cabinet_calc 复算；缺数标 [待补数据]。'
+        },
+        {
+          id: 'finance-compliance',
+          title: '财务合规与口径复核',
+          origin: '随包内置',
+          trigger: '财务测算、预算对比、经营指标交付前强制核验',
+          seats: { finance: true, chief: false, research: false },
+          tier: '仅限高密财务席位',
+          hits: 19,
+          enabled: true,
+          body: '核对原始台账口径、算式复算收据与附注披露完整性。'
+        },
+        {
+          id: 'market-sizing',
+          title: '市场规模三法交叉估算',
+          origin: '随包内置',
+          trigger: '行业规模、竞品格局、新业务天花板测算',
+          seats: { finance: false, chief: true, research: true },
+          tier: '外联调研 / 综合席位',
+          hits: 7,
+          enabled: true,
+          body: '自上而下 + 自下而上 + 类比对标三法交叉，标明全部外部出处与时效。'
+        }
+      ],
+      memories: [
+        { id: 'm1', scope: 'USER.md', seat: 'all', origin: '你的原话', text: '财报与经营汇报永远先给现金流，再给利润表。', quote: '「财报汇报永远先给现金流再给利润。」', hits: 9, stale: false },
+        { id: 'm2', scope: 'shared/MEMORY.md', seat: 'all', origin: '你的原话', text: '毛利率一律按扣非后口径核算，一次性补贴单列附注。', quote: '「以后毛利率一律按扣非后口径算，别再混进一次性补贴。」', hits: 6, stale: false },
+        { id: 'm3', scope: 'advisors/finance/MEMORY.md', seat: 'finance', origin: '后台归纳', text: '华东大区季度台账通常次月 5 号出终版，月初前须注明为暂估。', quote: '归纳自 11 月复盘对话', hits: 4, stale: false },
+        { id: 'm4', scope: 'shared/MEMORY.md', seat: 'all', origin: '主理人引申', text: 'Q3 临时采购审批阈值下调至 5 万元（已过 92 天未命中，疑似过期）。', quote: '主理人归纳自 9 月临时通知', hits: 0, stale: true }
+      ],
+      kbDocs: [
+        { id: 'k1', title: '2026 年度预算与毛利核算口径.docx', collection: '全员资料库', cls: '内部', trust: '可信', chunks: 18, readable: true, snippet: '第 3 节 · L42-L46：所有业务线毛利率统一按「扣除非经常性损益（含一次性政府补贴）」口径统计，补贴金额须在附注第 2 表单独列示。', keywords: ['扣非', '毛利', '预算', '补贴', '口径'] },
+        { id: 'k2', title: '现金流安全红线与扩张审批制度.md', collection: '财务专属库', cls: '机密', trust: '可信', chunks: 11, readable: true, snippet: '第 2 节 · L18-L23：任意新区域扩张前，财务席须以压力情景测算现金跑道，低于 9 个月自动触发董事会复议红线。', keywords: ['现金流', '扩张', '红线', '审批', '跑道'] },
+        { id: 'k3', title: '2026Q1 行业外部研报摘要.md', collection: '调研参考库', cls: '内部', trust: '外部未验证', chunks: 9, readable: true, snippet: '第 1 节 · L09-L14：第三方券商测算华东区客单价同比 +6.2%（注：外部来源，读取自动包裹隔离框并触发 Lite-IFC 污点防护）。', keywords: ['行业', '研报', '华东', '外部'] }
+      ]
+    };
+
+    const SCENES = [
+      { id: 'memory', label: '1. 随口教习惯', track: 'a' },
+      { id: 'knowledge', label: '2. 拖文件喂资料', track: 'a' },
+      { id: 'skill', label: '3. 交付变打法', track: 'a' },
+      { id: 'attr', label: '4. 溯源看得见', track: 'a' },
+      { id: 'sleep', label: '5. 🌙 睡眠复盘会', track: 'a' },
+      { id: 'hub', label: '6. 极薄兜底台 (Track B)', track: 'b' }
+    ];
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
+    }
+
+    function toggleTheme() {
+      state.dark = !state.dark;
+      document.body.classList.toggle('dark', state.dark);
+      document.getElementById('themeBtn').textContent = state.dark ? '☀️ 浅色' : '🌙 深色';
+    }
+
+    function toggleXray() {
+      state.xray = !state.xray;
+      document.body.classList.toggle('xray', state.xray);
+      const btn = document.getElementById('xrayBtn');
+      btn.classList.toggle('xray-on', state.xray);
+      btn.textContent = state.xray ? '🔬 DSH 机制透视：开' : '🔬 DSH 机制透视：关';
+    }
+
+    function setScene(id) {
+      state.scene = id;
+      render();
+    }
+
+    function openHub(tab) {
+      state.scene = 'hub';
+      state.hubTab = tab;
+      render();
+    }
+
+    function renderTabs() {
+      document.getElementById('sceneTabs').innerHTML = SCENES.map(s => `
+        <button class="scene-btn ${state.scene === s.id ? 'on' : ''}" onclick="setScene('${s.id}')">
+          <span class="track-dot track-${s.track}"></span>${s.label}
+        </button>
+      `).join('');
+
+      document.getElementById('sbLobby').classList.toggle('active', state.scene === 'sleep');
+      document.getElementById('sbMatter1').classList.toggle('matter-on', ['memory', 'knowledge', 'skill'].includes(state.scene));
+      document.getElementById('sbMatter2').classList.toggle('matter-on', state.scene === 'attr');
+      document.getElementById('sbFootHub').classList.toggle('on', state.scene === 'hub');
+
+      document.getElementById('cntMem').textContent = state.memories.length;
+      document.getElementById('cntKb').textContent = `${state.kbDocs.length + (state.kbIngested ? 1 : 0)} 份`;
+      document.getElementById('cntSkill').textContent = `${state.skillsList.length} 套`;
+      const sleepPending = state.sleepItems.filter(x => x.status === 'pending').length;
+      const pendingBadge = document.getElementById('pendingBadge');
+      const totalPending = (!state.skillApproved ? 1 : 0) + sleepPending;
+      pendingBadge.style.display = totalPending > 0 ? 'inline-flex' : 'none';
+      pendingBadge.textContent = `${totalPending} 待审`;
+    }
+
+    function renderBrief() {
+      const briefs = {
+        memory: {
+          kicker: '轨道 A · 对话即养成（记忆与防投毒）',
+          cls: '',
+          text: '<strong>老板随口纠偏，零口头空答应：</strong>干净对话直接原子落盘并出 1-click 撤销芯片；若涉及旧口径冲突则冻结二选一；若本轮读过外部网页（可点右侧开关切换体验），Lite-IFC 强制降级为待人确认，绝不让外源文本静默投毒。',
+          actions: `
+            <label class="switch" onclick="state.untrustedTurn=!state.untrustedTurn; state.memPendingApproved=false; render()">
+              <span class="pill-switch ${state.untrustedTurn ? 'on' : ''}"></span>
+              <span>模拟本轮读过外部网页 (untrustedInput)</span>
+            </label>
+          `
+        },
+        knowledge: {
+          kicker: '轨道 A · 主动知识治理（拖文件喂资料 + 旧版替代 + L1 结构骨架）',
+          cls: '',
+          text: '<strong>零 YAML 投喂 + 消灭新旧版本打架：</strong>拖入 v2 新制度时自动识别库里旧版 v1 并一键归档替代；同步生成 <strong>0-Token L1 章节树</strong>（PageIndex 思路）与 FTS5 章节块；扫描版 PDF <strong>诚实告警</strong>绝不假装学会。',
+          actions: `
+            <button class="btn sm" onclick="state.droppedScanPdf=!state.droppedScanPdf; render()">${state.droppedScanPdf ? '隐藏' : '+ 模拟拖入'}扫描版中文 PDF</button>
+            <button class="btn sm" onclick="state.kbShowToc=!state.kbShowToc; render()">${state.kbShowToc ? '收起' : '查看'} L1 章节树</button>
+          `
+        },
+        skill: {
+          kicker: '轨道 A · 对话即养成（从满意交付一键沉淀打法）',
+          cls: '',
+          text: '<strong>指令层绝不静默自写，但审核极轻：</strong>在原生交付卡片行末点「沉淀 → 提炼成打法」，生成人话预览卡（可原地改两句再批准）；批准后通过 <span class="mono">control.invalidate()</span> 经 DSH <span class="mono">tool-skill</span> 下一轮热生效，<strong>不重启、不破 Prompt Cache</strong>。',
+          actions: `
+            <button class="btn sm" onclick="state.skillApproved=false; state.skillDraftOpen=true; render()">重置演示</button>
+          `
+        },
+        attr: {
+          kicker: '轨道 A · 消除黑盒（每轮回答底部溯源脚标）',
+          cls: '',
+          text: '<strong>终结「不知道 AI 为什么这么答、去哪改」：</strong>每轮回答底部经 DSH 原生 <span class="mono">conversation.chat.turnTail</span> 展示极淡溯源脚标，点击即可核验原文行号或打法步骤，并原地纠偏或停用。',
+          actions: `
+            <button class="btn sm" onclick="state.attrExpanded='skill'; render()">点开看打法溯源</button>
+          `
+        },
+        sleep: {
+          kicker: '轨道 A · 🌙 四合一睡眠复盘会（晋升 · 避坑补丁 · 跨席对齐 · 主动瘦身）',
+          cls: '',
+          text: '<strong>30 秒晨间批处理，对抗「越养越臃肿、补丁打架、拒绝删除」三大反模式：</strong>专事归档 / <span class="mono">compaction/summary</span> / 低频空闲期只读复盘，合并成 1 张高信噪比进修汇报卡（没干货 0 打扰），一次批量拍板实现复利进化。',
+          actions: `
+            <button class="btn sm" onclick="state.sleepItems.forEach(x=>x.status='pending'); state.sleepDigestOpen=true; render()">重置 4 项睡眠提案</button>
+          `
+        },
+        hub: {
+          kicker: '轨道 B · 极薄能力兜底台（仅占 15% 审阅/试搜/体检场景）',
+          cls: 'b',
+          text: '<strong>复用现有「记忆与成果」面板升级三合一（严守 Gate 7b 预算）：</strong>不另造复杂后台 IDE，只给老板 3 个高掌控动作——按席查记忆与清理过期、资料库<strong>即时试搜验证</strong>、打法库人话开关与<strong>效果对比试测</strong>。',
+          actions: `
+            <button class="btn sm" onclick="openHub('kb')">试搜资料库</button>
+            <button class="btn sm" onclick="openHub('skills')">看打法库与打包</button>
+          `
+        }
+      }[state.scene];
+
+      document.getElementById('briefCard').innerHTML = `
+        <div class="brief-main">
+          <div class="brief-kicker ${briefs.cls}">${briefs.kicker}</div>
+          <div class="brief-text">${briefs.text}</div>
+        </div>
+        <div class="brief-actions">${briefs.actions}</div>
+      `;
+    }
+
+    function renderSceneMemory() {
+      const pane = document.getElementById('mainPane');
+      pane.className = 'main-pane matter-surface';
+      const dockHtml = state.untrustedTurn
+        ? (!state.memPendingApproved
+            ? `<div class="dock-pill warn xray-box">
+                <div>
+                  <div class="xray-tag">DSH slot: conversation.input.dock · Lite-IFC untrustedInput=true 强制拦截自动写入</div>
+                  <div>⚠️ <strong>待你确认记入（本轮含外源网页内容，已拦截静默写入）</strong>：毛利率按扣非口径，先现金流后利润</div>
+                </div>
+                <div style="display:flex;gap:6px">
+                  <button class="btn sm warn" onclick="state.memPendingApproved=true; showToast('已人工复核并安全落盘，下一轮经 B8 Delta 生效'); render()">人工确认记入</button>
+                  <button class="btn sm" onclick="showToast('已忽略该外源候选')">忽略</button>
+                </div>
+              </div>`
+            : `<div class="dock-pill ok">
+                <span>✓ 已由你复核并记入「我的偏好」与「全员共识」（B8 增量同步，不破 Prompt Cache）</span>
+                <button class="btn sm" onclick="state.memPendingApproved=false; showToast('已一键撤回')">撤回</button>
+              </div>`)
+        : (state.memCommitted
+            ? `<div class="dock-pill ok xray-box">
+                <div>
+                  <div class="xray-tag">DSH slot: conversation.input.dock · remember_preference 原子落盘 + 1-click Undo</div>
+                  <div>✓ <strong>已记住 1 条偏好</strong>：财报汇报先现金流后利润 <span class="muted">（来源：你的原话）</span></div>
+                </div>
+                <div style="display:flex;gap:6px">
+                  <button class="btn sm" onclick="openHub('memory')">查看</button>
+                  <button class="btn sm" onclick="state.memCommitted=false; showToast('已从 USER.md 一键撤回'); render()">撤回</button>
+                </div>
+              </div>`
+            : `<div class="dock-pill">
+                <span class="muted">已撤回该条记忆，USER.md 已无损恢复原状。</span>
+                <button class="btn sm" onclick="state.memCommitted=true; render()">重新记入</button>
+              </div>`);
+
+      pane.innerHTML = `
+        <div class="pane-header">
+          <div class="hdr-left">
+            <button class="btn sm" onclick="setScene('sleep')">← 私人主理人</button>
+            <div>
+              <div class="hdr-title">Q4 现金流压力测算</div>
+              <div class="hdr-sub">独立专事 · 财务顾问已协作</div>
+            </div>
+          </div>
+          <div class="hdr-right">
+            ${state.untrustedTurn ? '<span class="tag warn">外源网页已染污</span>' : '<span class="tag ok">干净内密会话</span>'}
+            <button class="btn sm" onclick="setScene('skill')">✓ 办完归档</button>
+          </div>
+        </div>
+
+        <div class="chat-scroll">
+          <div class="chat-inner">
+            <div class="msg-user">
+              以后毛利率一律按扣非后口径算，别再混进一次性补贴；还有，财报汇报永远先给现金流再给利润。
+            </div>
+
+            <div class="msg-ai">
+              <div class="msg-ai-head">
+                <span class="avatar" style="width:20px;height:20px;font-size:10px;background:#111827">主</span>
+                <span>私人主理人 · 已调用宿主记账工具（非口头空答应）</span>
+              </div>
+
+              <div class="msg-ai-body">
+                <p>明白，这两条口径我已按系统安全规则处理：</p>
+                <ul>
+                  <li><strong>汇报顺序（先现金流后利润）</strong>：${state.untrustedTurn ? '因本轮曾查阅外部网页，已放入下方待你 1-click 人工确认。' : '已原子写入你的画像偏好，后续所有席位自动遵循。'}</li>
+                  <li><strong>毛利率按扣非口径</strong>：检测到与 9 月旧共识「毛利率按报表账面值统计」冲突，已冻结为下方二选一，避免静默覆写旧规矩。</li>
+                </ul>
+              </div>
+
+              <div class="tool-card xray-box">
+                <div class="tool-card-hd">
+                  <span>⚖️ 发现口径冲突 · 请二选一（绝不静默覆盖）</span>
+                  <span class="tag warn">shared/conflicts.json</span>
+                </div>
+                <div class="tool-card-bd">
+                  <div class="xray-tag">DSH slot: conversation.chat.turnTail（防 compact 折叠，同 createMatterTurnTail）+ tool.call.toolview 双挂</div>
+                  <div class="diff-grid">
+                    <div class="diff-box">
+                      <div class="muted" style="margin-bottom:4px">旧规矩（2026-09）</div>
+                      <div>毛利率按财报账面毛利直接核算，补贴计入当期损益。</div>
+                    </div>
+                    <div class="diff-box after">
+                      <div class="muted" style="margin-bottom:4px;color:var(--ok)">你的新原话（刚才）</div>
+                      <div>毛利率一律按扣非后口径算，一次性补贴单列附注。</div>
+                    </div>
+                  </div>
+                </div>
+                <div class="tool-card-ft">
+                  ${state.memConflictResolved
+                    ? `<span class="tag ok">✓ 已切换为新口径（全席下一轮自动同步）</span><button class="btn sm" onclick="state.memConflictResolved=false; render()">恢复冲突态</button>`
+                    : `<span class="muted">变更将在下一轮经 B8 增量通知生效，不重建会话</span>
+                       <div style="display:flex;gap:6px">
+                         <button class="btn sm" onclick="showToast('已保留旧规矩')">保留旧规矩</button>
+                         <button class="btn sm primary" onclick="state.memConflictResolved=true; showToast('已采纳扣非新口径并同步至全席'); render()">采纳新口径</button>
+                       </div>`
+                  }
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="composer-wrap">
+          <div class="dock-rail">${dockHtml}</div>
+          <div class="composer-box">
+            <span class="composer-placeholder">继续对话，或直接拖入参考文件…</span>
+            <button class="btn sm primary" onclick="setScene('knowledge')">下一步：拖文件喂资料 →</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderSceneKnowledge() {
+      const pane = document.getElementById('mainPane');
+      pane.className = 'main-pane matter-surface';
+
+      pane.innerHTML = `
+        <div class="pane-header">
+          <div class="hdr-left">
+            <button class="btn sm" onclick="setScene('sleep')">← 私人主理人</button>
+            <div>
+              <div class="hdr-title">Q4 现金流压力测算</div>
+              <div class="hdr-sub">零 YAML 投喂知识库演示</div>
+            </div>
+          </div>
+          <div class="hdr-right">
+            <span class="tag accent">FTS5 章节分块索引</span>
+          </div>
+        </div>
+
+        <div class="chat-scroll">
+          <div class="chat-inner">
+            <div class="msg-user xray-box">
+              <div class="xray-tag">DSH native: FileUploads → LocalAttachmentStore (FileBlock attachmentId)</div>
+              <div>把这份 2026 预算口径存进资料库，以后财务和主理人做测算都按这个来。</div>
+              <div class="msg-file-chips">
+                <span class="file-chip">📄 2026预算补充细则.docx · 148 KB</span>
+                ${state.droppedScanPdf ? '<span class="file-chip" style="border-color:var(--warn-line);color:var(--warn)">📄 外部行业扫描件.pdf · 3.2 MB</span>' : ''}
+              </div>
+            </div>
+
+            <div class="msg-ai">
+              <div class="msg-ai-head">
+                <span class="avatar" style="width:20px;height:20px;font-size:10px;background:#111827">主</span>
+                <span>私人主理人 · 托管入库体检</span>
+              </div>
+
+              <div class="tool-card xray-box">
+                <div class="tool-card-hd">
+                  <span>📚 准备存入资料库（宿主已读取原文并完成可读性体检）</span>
+                  <span class="tag ${state.kbIngested ? 'ok' : 'accent'}">${state.kbIngested ? '已入库可搜' : '待确认归档'}</span>
+                </div>
+                <div class="tool-card-bd">
+                  <div class="xray-tag">Host tool: ingest_knowledge(attachmentId) → 仅放行当前会话 FileBlock + extractDocumentLines 分块 + 外部附件默认 untrustedInput</div>
+                  <div class="card-row" style="padding-top:0">
+                    <div>
+                      <div style="font-weight:600">📄 2026预算补充细则_v2.docx</div>
+                      <div class="muted">体检通过：成功解析 <strong>14 个章节块 + L1 章节目录树</strong>（0 Token 确定性提取，已解除旧版 64KB 截断）</div>
+                    </div>
+                    <span class="tag ok">✓ 文本完整可检索</span>
+                  </div>
+
+                  <div class="card-row" style="background:var(--accent-tint);padding:9px 11px;border-radius:8px;border:1px solid var(--accent-line)">
+                    <div style="flex:1">
+                      <div style="font-weight:600;color:var(--accent)">🔄 检测到旧版文档冲突：资料库已有《2026预算补充细则_v1.docx》</div>
+                      <div class="muted" style="color:var(--text-2)">为防止新旧两份口径同时被搜到互相打架，建议自动将 v1 移入 <span class="mono">.archive/</span>（点开头目录天然被 FTS5 忽略），仅保留 v2 生效。</div>
+                    </div>
+                    <label class="switch" onclick="state.supersedeV1=!state.supersedeV1; render()">
+                      <span class="pill-switch ${state.supersedeV1 ? 'on' : ''}"></span>
+                      <span style="font-weight:600;color:var(--text-1)">自动替代旧版</span>
+                    </label>
+                  </div>
+
+                  ${state.kbShowToc ? `
+                  <div class="attr-popover">
+                    <div style="font-weight:600">🌳 L1 章节结构骨架（PageIndex 思路 · 0 Token 解析，缓存于 dshCache）</div>
+                    <div class="mono" style="font-size:11.5px;line-height:1.65;color:var(--text-2)">
+                      ├─ 1. 总则与适用事业部 (L1-L18)<br/>
+                      ├─ 2. 毛利率核算口径 (L19-L64)<br/>
+                      │  ├─ 2.1 收入确认基准 (L20-L30)<br/>
+                      │  └─ 2.3 扣非口径与一次性补贴剔除 (L31-L50) ← 精确定位整节上下文<br/>
+                      └─ 3. 现金流安全红线与审批附表 (L65-L142)
+                    </div>
+                  </div>` : ''}
+
+                  ${state.droppedScanPdf ? `
+                  <div class="card-row" style="background:var(--warn-tint);padding:9px 11px;border-radius:8px;border:1px solid var(--warn-line)">
+                    <div>
+                      <div style="font-weight:600;color:var(--warn)">⚠️ 外部行业扫描件.pdf（可读性告警）</div>
+                      <div class="muted" style="color:var(--text-2)">检测到为图片扫描/特殊中文字体 PDF，本机纯核仅提取出 0 行有效正文。<strong>已暂停入库（绝不假装学会）</strong>——建议导出为 Word / Markdown 后再拖入。</div>
+                    </div>
+                    <span class="tag danger">不可索引</span>
+                  </div>` : ''}
+
+                  <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;padding-top:4px">
+                    <div style="display:flex;align-items:center;gap:6px">
+                      <span class="muted">存放范围：</span>
+                      <button class="btn sm ${state.kbScope === 'shared' ? 'primary' : ''}" onclick="state.kbScope='shared'; render()">全员共享库</button>
+                      <button class="btn sm ${state.kbScope === 'finance' ? 'primary' : ''}" onclick="state.kbScope='finance'; render()">仅财务席位</button>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:6px">
+                      <span class="muted">安全密级：</span>
+                      <button class="btn sm ${state.kbClass === 'internal' ? 'primary' : ''}" onclick="state.kbClass='internal'; render()">内部（不误弹机密审批）</button>
+                      <button class="btn sm ${state.kbClass === 'confidential' ? 'warn' : ''}" onclick="state.kbClass='confidential'; render()">机密（外联席硬隔离）</button>
+                    </div>
+                  </div>
+
+                  ${state.kbQuickQueryRun ? `
+                  <div class="attr-popover">
+                    <div style="font-weight:600;color:var(--ok)">🔍 即时试搜自证：kb_search("补贴 扣非") → 命中 1 条（耗时 4ms）</div>
+                    <div class="muted">来源：<span class="mono">${state.kbScope === 'shared' ? 'shared/knowledge' : 'advisors/finance/knowledge'}/2026预算补充细则.docx</span> · 第 2.3 节 L31-L35</div>
+                    <div>「各事业部季度<span class="hl">毛利</span>核算须扣除一次性<span class="hl">补贴</span>，单列『非经常性损益附注』，与现金流净额对照呈报。」</div>
+                  </div>` : ''}
+                </div>
+                <div class="tool-card-ft">
+                  ${state.kbIngested
+                    ? `<span class="tag ok">✓ 已写入 ${state.kbScope === 'shared' ? 'shared/knowledge/' : 'advisors/finance/knowledge/'} 并刷新活会话目录</span>
+                       <div style="display:flex;gap:6px">
+                         <button class="btn sm accent" onclick="state.kbQuickQueryRun=true; render()">🔍 当场试搜一句验证</button>
+                         <button class="btn sm" onclick="openHub('kb')">在资料库查看</button>
+                       </div>`
+                    : `<span class="muted">只读保护由 guard.ts hostOwned 兜底，模型不可篡改原文</span>
+                       <button class="btn sm primary" onclick="state.kbIngested=true; showToast('已归档入库并建成 14 个 FTS5 章节块'); render()">确认存入资料库</button>`
+                  }
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="composer-wrap">
+          <div class="composer-box">
+            <span class="composer-placeholder">也可以随时把文件拖进工作台 inbox/，走同一套宿主入库管道…</span>
+            <button class="btn sm primary" onclick="setScene('skill')">下一步：满意交付变打法 →</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderSceneSkill() {
+      const pane = document.getElementById('mainPane');
+      pane.className = 'main-pane matter-surface';
+
+      pane.innerHTML = `
+        <div class="pane-header">
+          <div class="hdr-left">
+            <button class="btn sm" onclick="setScene('sleep')">← 私人主理人</button>
+            <div>
+              <div class="hdr-title">Q4 现金流压力测算</div>
+              <div class="hdr-sub">已定稿 · 财务顾问交付</div>
+            </div>
+          </div>
+          <div class="hdr-right">
+            <span class="tag ok">✓ 宿主复算全过</span>
+            <button class="btn sm" onclick="setScene('sleep')">✓ 办完归档</button>
+          </div>
+        </div>
+
+        <div class="chat-scroll">
+          <div class="chat-inner">
+            <div class="msg-ai">
+              <div class="msg-ai-head">
+                <span class="avatar" style="width:20px;height:20px;font-size:10px;background:#0f766e">财</span>
+                <span>财务顾问（通过原生隔离专席交付）</span>
+              </div>
+              <div class="msg-ai-body">
+                <p>已按你的新口径完成《Q4 现金流压力测算报告》：先给三档经营现金流跑道（基准 14.2 月 / 压力 9.6 月），毛利率已按扣非重算并单列 480 万一次性补贴，全部算式已由离线计算器复核。</p>
+              </div>
+
+              <!-- Native Deliverable Row with deliverables.file.actions -->
+              <div class="deliv-row xray-box">
+                <div class="deliv-meta">
+                  <div class="deliv-ico">✓</div>
+                  <div>
+                    <div class="xray-tag">DSH slot: deliverables.file.actions（解析 actionUrl 事件坐标 {sessionId,seq,index} 由服务端安全反查，不传伪造路径）</div>
+                    <div style="font-weight:600">Q4-现金流压力测算报告.md</div>
+                    <div class="muted">定稿 · 宿主复算 12/12 项通过 · 可直接沉淀为长期能力</div>
+                  </div>
+                </div>
+                <div class="deliv-actions">
+                  <button class="btn sm" onclick="showToast('已打开右栏溯源阅读器查看原文与复算表')">查看交付</button>
+                  <button class="btn sm" onclick="showToast('已将本定稿收入「财务专属资料库」作为标杆范本')">📚 收入资料库</button>
+                  <button class="btn sm accent" onclick="state.skillDraftOpen=true; render()">✨ 提炼成打法</button>
+                </div>
+              </div>
+
+              ${state.skillDraftOpen ? `
+              <div class="tool-card xray-box">
+                <div class="tool-card-hd">
+                  <span>✨ 新打法草案：现金流压力测算打法（待你审阅后生效）</span>
+                  <span class="tag ${state.skillApproved ? 'ok' : 'warn'}">${state.skillApproved ? '已热生效（下一轮可用）' : '指令层强制人审'}</span>
+                </div>
+                <div class="tool-card-bd">
+                  <div class="xray-tag">conversation.chat.turnTail 常驻卡片 + propose_skill → ASCII slug name + 触发条件写入 description(≤500) + metadata.title 中文名 + control.invalidate()</div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap">
+                    <span class="tag ok">✓ 静态安全扫描：无外源注入</span>
+                    <span class="tag ok">✓ 工具合规：仅依赖 cabinet_calc / kb_search</span>
+                    <span class="tag accent">✓ 单文件自包含（受限席位安全可读）</span>
+                  </div>
+
+                  <div>
+                    <div class="muted" style="margin-bottom:4px"><strong>什么时候自动启用</strong>（合并写进 <span class="mono">description ≤ 500 字符</span>，决定 DSH <span class="mono">tool-skill</span> 触发率；中文名存 <span class="mono">metadata.title</span>）</div>
+                    <div style="padding:7px 10px;border-radius:8px;background:var(--bg-layer-2);font-size:12.5px">
+                      当老板要求做季度现金流压力测试、资金跑道测算或新业务扩张资金摸底时自动加载。
+                    </div>
+                  </div>
+
+                  <div>
+                    <div class="muted" style="margin-bottom:4px"><strong>打法步骤（你可以直接改两句再批准，绝不盲点同意）</strong></div>
+                    <textarea class="ta" oninput="state.skillBody=this.value">${state.skillBody}</textarea>
+                  </div>
+                </div>
+                <div class="tool-card-ft">
+                  ${state.skillApproved
+                    ? `<span class="tag ok">✓ 已写入 advisors/finance/skills/cashflow-stress-test/SKILL.md，活会话下一轮立刻生效</span>
+                       <button class="btn sm primary" onclick="setScene('attr')">看下一轮如何用上 + 溯源 →</button>`
+                    : `<span class="muted">适用席位：财务顾问、私人主理人（随时可在打法库一键关闭）</span>
+                       <div style="display:flex;gap:6px">
+                         <button class="btn sm" onclick="state.skillDraftOpen=false; render()">先不保存</button>
+                         <button class="btn sm ok" onclick="state.skillApproved=true; showToast('新打法已落盘并触发 SkillRegistry 热刷新，下一轮零重启生效！'); render()">批准并立即生效</button>
+                       </div>`
+                  }
+                </div>
+              </div>` : ''}
+            </div>
+          </div>
+        </div>
+
+        <div class="composer-wrap">
+          <div class="composer-box">
+            <span class="composer-placeholder">也可以直接说「把刚才这套测算拆解变成财务以后的标准打法」…</span>
+            <button class="btn sm primary" onclick="setScene('attr')">下一步：看下一轮溯源脚标 →</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderSceneAttr() {
+      const pane = document.getElementById('mainPane');
+      pane.className = 'main-pane matter-surface';
+
+      let popHtml = '';
+      if (state.attrExpanded === 'mem') {
+        popHtml = `
+          <div class="attr-popover">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <strong>🧠 相关生效习惯（诚实标注：含 B8 新同步项与词法关联，非假确定性归因）</strong>
+              <button class="btn sm" onclick="state.attrExpanded=null; render()">收起</button>
+            </div>
+            <div>1. 财报汇报永远先给现金流，再给利润表 <span class="tag ok">本轮 B8 新同步</span></div>
+            <div>2. 毛利率一律按扣非后口径核算，一次性补贴单列附注 <span class="tag">词法关联 · 生效中</span></div>
+            <div style="display:flex;gap:6px;margin-top:2px">
+              <button class="btn sm" onclick="openHub('memory')">去记忆页编辑/删除</button>
+              <button class="btn sm danger" onclick="showToast('已记录负反馈至 growth-telemetry.json 并开启纠偏草稿')">这条不对，纠正它</button>
+            </div>
+          </div>`;
+      } else if (state.attrExpanded === 'kb') {
+        popHtml = `
+          <div class="attr-popover">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <strong>📚 本轮检索命中：《2026预算口径.docx》第 3 节 · L42-L46</strong>
+              <button class="btn sm" onclick="state.attrExpanded=null; render()">收起</button>
+            </div>
+            <div style="padding:8px 10px;border-radius:7px;background:var(--bg-layer-2)">
+              「所有业务线<span class="hl">毛利率</span>统一按『<span class="hl">扣非</span>』口径统计，补贴金额须在附注第 2 表单独列示。」
+            </div>
+            <div style="display:flex;gap:6px">
+              <button class="btn sm" onclick="openHub('kb')">在资料库查看全文</button>
+            </div>
+          </div>`;
+      } else if (state.attrExpanded === 'skill') {
+        popHtml = `
+          <div class="attr-popover">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <strong>✨ 本轮自动触发打法：现金流压力测算打法</strong>
+              <button class="btn sm" onclick="state.attrExpanded=null; render()">收起</button>
+            </div>
+            <div class="muted">来源：自学沉淀（来自 Q4 测算） · 本轮由 DSH <span class="mono">tool-skill</span> 按触发条件自动载入</div>
+            <div style="white-space:pre-line;padding:8px 10px;border-radius:7px;background:var(--bg-layer-2);font-size:12px">${state.skillBody}</div>
+            <div style="display:flex;gap:6px">
+              <button class="btn sm" onclick="openHub('skills')">编辑此打法</button>
+              <button class="btn sm danger" onclick="state.attrMutedSkill=true; state.attrExpanded=null; showToast('已在本席停用该打法，下一轮不再触发'); render()">本席停用此打法</button>
+            </div>
+          </div>`;
+      }
+
+      pane.innerHTML = `
+        <div class="pane-header">
+          <div class="hdr-left">
+            <button class="btn sm" onclick="setScene('sleep')">← 私人主理人</button>
+            <div>
+              <div class="hdr-title">Q1 扩张资金摸底</div>
+              <div class="hdr-sub">验证：刚教的习惯 + 刚喂的资料 + 刚沉淀的打法全部自动生效</div>
+            </div>
+          </div>
+          <div class="hdr-right">
+            <span class="tag ok">成长已生效</span>
+          </div>
+        </div>
+
+        <div class="chat-scroll">
+          <div class="chat-inner">
+            <div class="msg-user">帮我摸底一下 Q1 华东扩张的资金承受力，直接给结论。</div>
+
+            <div class="msg-ai">
+              <div class="msg-ai-head">
+                <span class="avatar" style="width:20px;height:20px;font-size:10px;background:#0f766e">财</span>
+                <span>财务顾问 · 自动沿用你养成的标准（无需重新叮嘱）</span>
+              </div>
+              <div class="msg-ai-body">
+                <p><strong>一、现金流结论（优先呈报）</strong></p>
+                <ul>
+                  <li>按压力情景测算，华东扩张启动后现金跑道将从 14.2 个月降至 <strong>8.7 个月</strong>，触及《扩张审批制度》第 2 节的 <strong>9 个月红线</strong>，建议分两批投入。</li>
+                </ul>
+                <p><strong>二、利润与毛利口径（已按扣非重算）</strong></p>
+                <ul>
+                  <li>剔除 320 万一次性落地补贴后，首年扣非毛利率为 <strong>26.4%</strong>（账面 31.1%），补贴已单列附注。</li>
+                  <li>华东区最新获客成本缺 12 月终版台账，已标 <code>[待补数据]</code>。</li>
+                </ul>
+              </div>
+
+              <!-- Native TurnTail Attribution -->
+              <div class="turn-tail xray-box">
+                <div class="xray-tag">DSH slot: conversation.chat.turnTail ← useChat 直接扫描本轮标准 skill / kb_search 工具节点（零 plugin:* 写入，天然回放）</div>
+                <div class="attr-bar">
+                  <span>本轮溯源（工具调用确定性还原）：</span>
+                  ${!state.attrMutedSkill
+                    ? `<button class="attr-pill ${state.attrExpanded === 'skill' ? 'on' : ''}" onclick="state.attrExpanded=state.attrExpanded==='skill'?null:'skill'; render()">✨ 触发打法：现金流压力测算</button>`
+                    : `<span class="tag warn">已停用：现金流压力测算打法</span>`
+                  }
+                  <button class="attr-pill ${state.attrExpanded === 'kb' ? 'on' : ''}" onclick="state.attrExpanded=state.attrExpanded==='kb'?null:'kb'; render()">📚 命中：《2026预算口径》第3节</button>
+                  <button class="attr-pill ${state.attrExpanded === 'mem' ? 'on' : ''}" onclick="state.attrExpanded=state.attrExpanded==='mem'?null:'mem'; render()">🧠 相关生效习惯 (2)</button>
+                </div>
+                ${popHtml}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="composer-wrap">
+          <div class="composer-box">
+            <span class="composer-placeholder">每轮回答都清清楚楚知道「用了哪条规矩」，点一下就能改…</span>
+            <button class="btn sm primary" onclick="setScene('sleep')">下一步：看睡眠自动蒸馏 →</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function decideSleep(id, nextStatus, toastMsg) {
+      const item = state.sleepItems.find(x => x.id === id);
+      if (item) item.status = nextStatus;
+      showToast(toastMsg);
+      render();
+    }
+
+    function renderSceneSleep() {
+      const pane = document.getElementById('mainPane');
+      pane.className = 'main-pane';
+      const total = state.sleepItems.length;
+      const doneCount = state.sleepItems.filter(x => x.status !== 'pending').length;
+      const pendingCount = total - doneCount;
+
+      const sleepDock = pendingCount > 0
+        ? `<div class="dock-pill accent xray-box">
+            <div>
+              <div class="xray-tag">纯事件驱动（专事归档 + compaction/summary 读 ownEvents()，零 ctx.schedule 空转）→ 合并 1 张批处理卡</div>
+              <div>🌙 <strong>昨晚幕僚复盘会整理完 2 件归档事项</strong>：共 <strong>${pendingCount}</strong> 项进修建议待你拍板（约 30 秒批完）</div>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button class="btn sm accent" onclick="state.sleepDigestOpen=!state.sleepDigestOpen; render()">${state.sleepDigestOpen ? '收起汇报' : '展开 30 秒批完'}</button>
+              <button class="btn sm" onclick="state.sleepItems.forEach(x=>{if(x.status==='pending')x.status='approved'}); showToast('已批量采纳全部高置信进修建议并热生效'); render()">一键全部采纳</button>
+            </div>
+          </div>`
+        : `<div class="dock-pill ok">
+            <span>✓ 昨日进修汇报已全部批复完成（${doneCount}/${total}），新打法与对齐口径已热生效，客厅恢复安静态。</span>
+            <button class="btn sm" onclick="state.sleepItems.forEach(x=>x.status='pending'); state.sleepDigestOpen=true; render()">重播演示</button>
+          </div>`;
+
+      pane.innerHTML = `
+        <div class="pane-header">
+          <div class="hdr-left">
+            <div class="avatar" style="background:#111827">主</div>
+            <div>
+              <div class="hdr-title">私人主理人 · 客厅主场</div>
+              <div class="hdr-sub">睡眠复盘会：把零散经历变成复利能力，而不是越养越乱</div>
+            </div>
+          </div>
+          <div class="hdr-right">
+            <span class="tag ${pendingCount === 0 ? 'ok' : 'accent'}">批复进度 ${doneCount} / ${total}</span>
+            <button class="btn sm" onclick="openHub('memory')">打开极薄兜底台 (Track B) →</button>
+          </div>
+        </div>
+
+        <div class="chat-scroll">
+          <div class="chat-inner">
+            <div style="text-align:center;padding:12px 0 4px">
+              <div style="font-size:20px;font-weight:700;letter-spacing:-0.02em;margin-bottom:4px">早安，昨晚幕僚团做了一次低噪复盘</div>
+              <div class="muted">跨事项晋升 · 避坑补丁 · 跨席口径对齐 · 主动瘦身遗忘——合并成 1 张卡，30 秒批完即热生效。</div>
+            </div>
+
+            ${state.sleepDigestOpen ? `
+            <div class="tool-card xray-box">
+              <div class="tool-card-hd">
+                <span>🌙 晨间进修汇报（四合一睡眠综合 · 只读分析，绝不静默改写指令层）</span>
+                <span class="tag">${pendingCount > 0 ? `还剩 ${pendingCount} 项待拍板` : '已全部闭环'}</span>
+              </div>
+              <div class="tool-card-bd">
+                <div class="xray-tag">独立单责协调器（带 dispose）· 主干：晋升/补丁/瘦身（Slice 3a）；跨席口径对齐与盲区举手经 Eval 0 误报门控后接入（Slice 3b）</div>
+                ${state.sleepItems.map(it => `
+                  <div class="card-row" style="align-items:flex-start">
+                    <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px">
+                      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                        <span class="tag ${it.tone}">${it.badge}</span>
+                        <strong style="font-size:13px">${it.title}</strong>
+                      </div>
+                      <div class="muted">${it.evidence}</div>
+                      ${it.diffAdd ? `<div class="mono" style="padding:6px 9px;border-radius:7px;background:var(--ok-tint);color:var(--ok);border:1px solid var(--ok-line);font-size:11.5px">${it.diffAdd}</div>` : ''}
+                      <div style="font-size:12px;color:var(--text-2)">${it.detail}</div>
+                    </div>
+                    <div style="display:flex;gap:5px;flex-shrink:0;align-items:center">
+                      ${it.status === 'pending'
+                        ? `<button class="btn sm primary" onclick="decideSleep('${it.id}','approved','✓ 已执行：${it.badge}（热生效，可随时撤销）')">${it.primaryLabel}</button>
+                           <button class="btn sm" onclick="decideSleep('${it.id}','alt','已按「${it.altLabel}」处理')">${it.altLabel}</button>`
+                        : `<span class="tag ${it.status === 'approved' ? 'ok' : ''}">${it.status === 'approved' ? '✓ 已采纳' : '已按备选处理'}</span>
+                           <button class="btn sm" onclick="decideSleep('${it.id}','pending','已撤销回到待审')">撤回</button>`
+                      }
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+              <div class="tool-card-ft">
+                <span class="muted">反噪声纪律：无高价值发现的夜晚 0 弹出；所有采纳项均写入审计并支持 1-click 撤销</span>
+                <button class="btn sm primary" onclick="openHub('memory')">下一步：看 Track B 极薄兜底台 →</button>
+              </div>
+            </div>` : ''}
+          </div>
+        </div>
+
+        <div class="composer-wrap">
+          <div class="dock-rail">${sleepDock}</div>
+          <div class="composer-box">
+            <span class="composer-placeholder">交办新事项、随口定规矩，或拖入参考文档…</span>
+            <button class="btn sm primary" onclick="openHub('memory')">打开 Track B 极薄兜底台 →</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderSceneHub() {
+      const pane = document.getElementById('mainPane');
+      pane.className = 'main-pane';
+
+      let bodyHtml = '';
+      if (state.hubTab === 'memory') {
+        const filtered = state.memories.filter(m => state.memSeatFilter === 'all' || m.seat === state.memSeatFilter);
+        bodyHtml = `
+          <div class="xray-tag">Track B 极薄升级：复用既有 memory-hub-panel.ts，补齐「按席视角」与「过时体检」（控制增量在 Gate 7b 预算内）</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <div style="display:flex;gap:6px">
+              <button class="btn sm ${state.memSeatFilter === 'all' ? 'primary' : ''}" onclick="state.memSeatFilter='all'; render()">全部 (${state.memories.length})</button>
+              <button class="btn sm ${state.memSeatFilter === 'finance' ? 'primary' : ''}" onclick="state.memSeatFilter='finance'; render()">财务席位私有</button>
+            </div>
+            <span class="muted">发现 1 条 90 天未命中的疑似过时记忆，可一键清理保持大脑清爽</span>
+          </div>
+
+          <div class="card">
+            ${filtered.map(m => `
+              <div class="card-row">
+                <div style="flex:1;min-width:0">
+                  <div style="font-weight:500">${m.text}</div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:5px;align-items:center">
+                    <span class="tag ${m.origin === '你的原话' ? 'ok' : 'warn'}">${m.origin}</span>
+                    <span class="tag">${m.scope}</span>
+                    <span class="muted">近 30 天命中 ${m.hits} 次 · ${m.quote}</span>
+                    ${m.stale ? '<span class="tag danger">疑似过期 · 建议清理</span>' : ''}
+                  </div>
+                </div>
+                <div style="display:flex;gap:5px;flex-shrink:0">
+                  <button class="btn sm" onclick="showToast('已打开行内编辑，支持 1-click 撤销')">改一句</button>
+                  <button class="btn sm ${m.stale ? 'danger' : ''}" onclick="state.memories=state.memories.filter(x=>x.id!=='${m.id}'); showToast('已忘记该条记忆，不再影响幕僚'); render()">别记了</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>`;
+      } else if (state.hubTab === 'kb') {
+        const q = state.kbSearchInput.trim();
+        const hits = q === '' ? [] : state.kbDocs.filter(d =>
+          d.title.includes(q) || d.snippet.includes(q) || d.keywords.some(k => q.includes(k) || k.includes(q))
+        );
+        bodyHtml = `
+          <div class="xray-tag">Track B 资料库页：复用 cabinet-core/knowledge/catalog.ts + 增强版 FTS5 分块检索（零外置向量库）</div>
+          <div class="card">
+            <div style="font-weight:600">🔍 即时试搜验证（检验幕僚到底找不找得到）</div>
+            <div class="search-bar">
+              <input class="inp" value="${state.kbSearchInput}" placeholder="输入关键词试搜（试试：扣非、现金流、红线、华东）" oninput="state.kbSearchInput=this.value; render()" />
+              <button class="btn sm" onclick="state.kbSearchInput='现金流'; render()">试搜：现金流</button>
+              <button class="btn sm" onclick="state.kbSearchInput='扣非'; render()">试搜：扣非</button>
+            </div>
+            ${q !== '' ? (hits.length > 0
+              ? hits.map(h => `
+                <div class="attr-popover">
+                  <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                    <strong>📄 ${h.title}</strong>
+                    <div style="display:flex;gap:5px">
+                      <span class="tag">${h.collection}</span>
+                      <span class="tag ${h.cls === '机密' ? 'warn' : 'ok'}">${h.cls}</span>
+                      <span class="tag ${h.trust === '可信' ? 'ok' : 'warn'}">${h.trust}</span>
+                    </div>
+                  </div>
+                  <div>${h.snippet}</div>
+                </div>`).join('')
+              : `<div class="muted">未命中「${q}」——说明当前资料库尚未收录相关内容，可直接拖入文档补充。</div>`) : ''}
+          </div>
+
+          ${!state.kbGapFilled ? `
+          <div class="card" style="border-color:var(--warn-line);background:var(--warn-tint)">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+              <div>
+                <div style="font-weight:600;color:var(--warn)">🙋 知识盲区主动举手（来自近 2 次交付的 [待补数据] 汇总）</div>
+                <div class="muted" style="color:var(--text-2)">财务顾问近 2 次测算都查不到<strong>《各区域 12 月获客成本终版台账》</strong>，补拖一份进来以后就不用每次反问你。</div>
+              </div>
+              <button class="btn sm warn" onclick="state.kbGapFilled=true; state.kbDocs.unshift({id:'k4',title:'各区域12月获客成本终版台账.xlsx',collection:'财务专属库',cls:'机密',trust:'可信',chunks:6,readable:true,snippet:'Sheet「华东大区」· L04-L08：12 月单客获客成本 1,420 元，环比降 4.1%（终版已核）。',keywords:['获客','成本','华东','台账']}); showToast('已补齐该知识盲区并建成 6 个章节块，以后自动查到！'); render()">一键拖入补齐</button>
+            </div>
+          </div>` : ''}
+
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span style="font-weight:600">已挂载资料集合（${state.kbDocs.length} 份已索引）</span>
+              <div style="display:flex;gap:6px">
+                <button class="btn sm" onclick="showToast('调用原生 ctx.uiWorkspace.pickDirectory() 选择本机只读参考目录')">+ 挂载本机目录</button>
+                <button class="btn sm primary" onclick="setScene('knowledge')">+ 拖入新文档</button>
+              </div>
+            </div>
+            ${state.kbDocs.map(d => `
+              <div class="card-row">
+                <div>
+                  <div style="font-weight:500">📄 ${d.title}</div>
+                  <div style="display:flex;gap:6px;margin-top:4px;flex-wrap:wrap">
+                    <span class="tag">${d.collection}</span>
+                    <span class="tag ${d.cls === '机密' ? 'warn' : 'ok'}">密级：${d.cls}</span>
+                    <span class="tag ${d.trust === '可信' ? 'ok' : 'warn'}">${d.trust}</span>
+                    <span class="muted">${d.chunks} 个章节块已索引</span>
+                  </div>
+                </div>
+                <button class="btn sm" onclick="state.kbDocs=state.kbDocs.filter(x=>x.id!=='${d.id}'); showToast('已从资料库移除并更新 FTS5 索引'); render()">移除</button>
+              </div>
+            `).join('')}
+          </div>`;
+      } else if (state.hubTab === 'skills') {
+        bodyHtml = `
+          <div class="xray-tag">Track B 打法库页：读 metadata.title 人话卡片 + 先与 cabinet-panel.ts 技能文本框去重腾空间 + 离线标杆回归（不把双路 LLM 塞进浏览器）</div>
+          <div class="card">
+            ${state.skillsList.map((sk, idx) => `
+              <div class="card-row">
+                <div style="flex:1;min-width:0">
+                  <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
+                    <span style="font-weight:600;font-size:13.5px">✨ ${sk.title}</span>
+                    <span class="tag ${sk.origin.includes('自学') ? 'accent' : ''}">${sk.origin}</span>
+                    <span class="tag">${sk.tier}</span>
+                    <span class="muted">已自动触发 ${sk.hits} 次</span>
+                  </div>
+                  <div class="muted" style="margin-top:4px"><strong>触发时机（写进 description ≤ 500 字符）：</strong>${sk.trigger}</div>
+                  <div style="margin-top:4px;font-size:12.5px;color:var(--text-2)"><strong>核心步骤：</strong>${sk.body}</div>
+                  <div style="display:flex;gap:8px;margin-top:7px;flex-wrap:wrap;align-items:center">
+                    <span class="muted">装配给：</span>
+                    ${['finance', 'chief', 'research'].map(seat => {
+                      const label = { finance: '财务顾问', chief: '私人主理人', research: '行业调研' }[seat];
+                      const on = sk.seats[seat];
+                      return `<button class="btn sm ${on ? 'primary' : ''}" onclick="state.skillsList[${idx}].seats['${seat}']=!state.skillsList[${idx}].seats['${seat}']; showToast('已更新席位打法装配并热刷新活会话'); render()">${on ? '✓ ' : ''}${label}</button>`;
+                    }).join('')}
+                  </div>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:5px;align-items:flex-end">
+                  <button class="btn sm" onclick="showToast('已打开打法正文微调编辑器（同步更新 description 与热刷新）')">微调步骤</button>
+                  <button class="btn sm" onclick="setScene('attr')">查看最近触发溯源</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+
+          <div class="card" style="background:var(--bg-layer-2)">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+              <div>
+                <div style="font-weight:600">🧪 离线标杆回归与能力传承（严守 Gate 7b 轻量原则）</div>
+                <div class="muted">① 浏览器内靠「4ms 试搜 + 下一轮 turnTail 触发溯源」零成本验货；完整冷启动 vs 装打法双路对比交由 <span class="mono">checks/eval/</span> 与 <span class="mono">cabinet-cli.mjs</span> 离线跑标杆考卷。<br/>② 一键安全导出财务顾问自建打法与避坑补丁（复用 <span class="mono">portability.ts</span>，0 私有记忆/机密泄漏）。</div>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button class="btn sm" onclick="state.goldenMarked=true; showToast('已将《Q4 现金流测算》归档为离线回归标杆案例'); render()">${state.goldenMarked ? '✓ 已标为标杆案例' : '★ 标定稿为标杆考卷'}</button>
+                <button class="btn sm primary" onclick="state.skillExported=true; showToast('已安全导出 finance-grown-pack/（已自动剥离 MEMORY.md 与机密库）'); render()">${state.skillExported ? '✓ 已生成脱敏经验包' : '安全导出经验包'}</button>
+              </div>
+            </div>
+          </div>`;
+      } else if (state.hubTab === 'vault') {
+        bodyHtml = `
+          <div class="xray-tag">完整保留现有 memory-hub-panel.ts 的「承诺账本」与「历史交付成果」，绝不吞掉既有核心能力</div>
+          <div class="card">
+            <div style="font-weight:600">📌 显式承诺与到期复审（shared/commitments.md）</div>
+            <div class="card-row" style="padding-top:0">
+              <div>
+                <div><strong>下周五前向董事会提交华东 Q1 资金跑道测算</strong></div>
+                <div class="muted">来源：你的原话 · 关联事项《Q1 扩张资金摸底》</div>
+              </div>
+              <span class="tag ok">按期跟进</span>
+            </div>
+          </div>
+          <div class="card">
+            <div style="font-weight:600">📁 近期定稿交付（支持一键标为标杆或沉淀入库）</div>
+            <div class="card-row" style="padding-top:0">
+              <div>
+                <div><strong>Q4-现金流压力测算报告.md</strong></div>
+                <div class="muted">财务顾问 · 宿主复算 12/12 通过</div>
+              </div>
+              <div style="display:flex;gap:6px">
+                <button class="btn sm" onclick="setScene('skill')">沉淀为打法</button>
+                <button class="btn sm" onclick="showToast('已打开右栏溯源阅读器')">查看</button>
+              </div>
+            </div>
+          </div>`;
+      }
+
+      pane.innerHTML = `
+        <div class="pane-header">
+          <div class="hdr-left">
+            <button class="btn sm" onclick="setScene('memory')">← 返回对话</button>
+            <div>
+              <div class="hdr-title">记忆 · 资料 · 打法（幕僚能力资产）</div>
+              <div class="hdr-sub">平时不用进来，一切在对话里养成；进来随时能查、能试搜、能停用、能撤回</div>
+            </div>
+          </div>
+          <div class="hdr-right">
+            <span class="tag ok">Gate 7b 极薄增量 · 0 重型 CMS</span>
+          </div>
+        </div>
+
+        <div class="hub-scroll">
+          <div class="hub-inner">
+            <div class="hub-tabs">
+              <button class="hub-tab ${state.hubTab === 'memory' ? 'on' : ''}" onclick="state.hubTab='memory'; render()">🧠 习惯与记忆 <span class="badge-num">${state.memories.length}</span></button>
+              <button class="hub-tab ${state.hubTab === 'kb' ? 'on' : ''}" onclick="state.hubTab='kb'; render()">📚 资料库（可试搜） <span class="badge-num">${state.kbDocs.length}</span></button>
+              <button class="hub-tab ${state.hubTab === 'skills' ? 'on' : ''}" onclick="state.hubTab='skills'; render()">✨ 幕僚打法 <span class="badge-num">${state.skillsList.length}</span></button>
+              <button class="hub-tab ${state.hubTab === 'vault' ? 'on' : ''}" onclick="state.hubTab='vault'; render()">📌 承诺与成果</button>
+            </div>
+            ${bodyHtml}
+          </div>
+        </div>
+      `;
+    }
+
+    function render() {
+      renderTabs();
+      renderBrief();
+      if (state.scene === 'memory') renderSceneMemory();
+      else if (state.scene === 'knowledge') renderSceneKnowledge();
+      else if (state.scene === 'skill') renderSceneSkill();
+      else if (state.scene === 'attr') renderSceneAttr();
+      else if (state.scene === 'sleep') renderSceneSleep();
+      else renderSceneHub();
+    }
+
+    render();
+  </script>
+</body>
+</html>

@@ -141,8 +141,15 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
   const bindPreStepDelta = (agent: Agent): void => {
     const sid = String(agent.id)
     if (preStepDisposers.has(sid)) return
-    if (agent.session?.header?.origin === 'subagent') return
+    // BUG-444: allow V5 pre-bound specialist subagents (`cabinet_ask`) to receive subsequent B8 deltas,
+    // while keeping anonymous/plain subagents out of delta injection.
+    const isSubagent = agent.session?.header?.origin === 'subagent'
+    if (isSubagent && host.getSubagentSeatBinding(sid) === undefined) return
     if (typeof agent.ctx?.on !== 'function') return
+    if (isSubagent) {
+      // Seed baseline rev on first bind so Turn 1 never duplicates deltas already baked into the fresh frozen snapshot.
+      host.initSessionMemoryRev(sid)
+    }
 
     const dispose = agent.ctx.on('agent/pre-step', async (payload, next) => {
       const decision = await next()

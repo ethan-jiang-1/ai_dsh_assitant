@@ -29,26 +29,36 @@ const CJK_RUN_RE = /[\u4e00-\u9fff]+/gu
 const LATIN_WORD_RE = /[a-z0-9][a-z0-9_-]{1,}/giu
 
 /**
+ * Extract ordered, TF-preserving lexical token stream (WITHOUT deduplication) for full-text BM25
+ * indexing (BUG-443):
+ * - ASCII/alphanumeric words (>= 2 chars, lowercased)
+ * - Continuous CJK runs split into overlapping 2-grams (plus single-char fallback for 1-char runs)
+ */
+export function tokenizeLexicalStream(text: string): readonly string[] {
+  const tokens: string[] = []
+  for (const match of text.matchAll(LATIN_WORD_RE)) {
+    tokens.push(match[0].toLowerCase())
+  }
+  for (const match of text.matchAll(CJK_RUN_RE)) {
+    const run = match[0]
+    if (run.length === 1) {
+      tokens.push(run)
+    } else {
+      for (let i = 0; i < run.length - 1; i += 1) {
+        tokens.push(run.slice(i, i + 2))
+      }
+    }
+  }
+  return tokens
+}
+
+/**
  * Extract unique lexical query terms:
  * - ASCII/alphanumeric words (>= 2 chars, lowercased)
  * - Continuous CJK runs split into overlapping 2-grams (plus single-char fallback for 1-char runs)
  */
 export function tokenizeLexical(text: string): readonly string[] {
-  const terms = new Set<string>()
-  for (const match of text.matchAll(LATIN_WORD_RE)) {
-    terms.add(match[0].toLowerCase())
-  }
-  for (const match of text.matchAll(CJK_RUN_RE)) {
-    const run = match[0]
-    if (run.length === 1) {
-      terms.add(run)
-    } else {
-      for (let i = 0; i < run.length - 1; i += 1) {
-        terms.add(run.slice(i, i + 2))
-      }
-    }
-  }
-  return [...terms]
+  return [...new Set(tokenizeLexicalStream(text))]
 }
 
 function countMatches(haystackLower: string, terms: readonly string[]): number {

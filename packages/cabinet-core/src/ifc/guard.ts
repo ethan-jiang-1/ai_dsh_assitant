@@ -32,6 +32,12 @@ export interface HardGuardContext {
   /** Optional pre-resolved knowledge collections visible to this seat (P3). */
   readonly knowledgeCollections?: readonly ResolvedKnowledgeCollection[]
   /**
+   * Exact canonical host paths of `FileBlock` attachments present in the current session's own
+   * events (V6 Slice 1 / P1-1). Strictly per-session read-only allowlist — never the broad
+   * `<dshHome>/attachments/` root.
+   */
+  readonly allowedAttachmentPaths?: readonly string[]
+  /**
    * Force case-folded path comparison instead of deriving it from the platform (BUG-168).
    * Omitted in production: the fold is on for `darwin`/`win32` and off elsewhere.
    */
@@ -252,6 +258,20 @@ export function checkHardGuardSync(
   const fold = (value: string): string => caseFold ? value.toLowerCase() : value
   const inside = (target: string, root: string): boolean => isInsideDir(fold(target), fold(root))
   const sameFile = (target: string, other: string): boolean => fold(target) === fold(other)
+  const allowedAttachmentSet = new Set(
+    (ctx.allowedAttachmentPaths ?? []).map(p => fold(resolveCanonicalSync(p, ctx.sessionCwd))),
+  )
+  const isHostOwnedAdvisorSkillDir = (canonicalPath: string): boolean => {
+    if (!inside(canonicalPath, advisorsRootCanonical)) return false
+    const rel = fold(canonicalPath).slice(fold(advisorsRootCanonical).length).replace(/^[/\\]+/u, '').replaceAll('\\', '/')
+    return /^[^/]+\/skills(?:\/|$)/u.test(rel)
+  }
+  const isReservedKnowledgeDir = (canonicalPath: string): boolean => {
+    if (inside(canonicalPath, join(dataDirCanonical, 'shared', 'knowledge'))) return true
+    if (!inside(canonicalPath, advisorsRootCanonical)) return false
+    const rel = fold(canonicalPath).slice(fold(advisorsRootCanonical).length).replace(/^[/\\]+/u, '').replaceAll('\\', '/')
+    return /^[^/]+\/knowledge(?:\/|$)/u.test(rel)
+  }
 
   // 4. URL checks (especially mcp__* browser tools & web_fetch): only plain web protocols may open
   for (const url of extractUrlArgs(args)) {
@@ -355,6 +375,7 @@ export function checkHardGuardSync(
           || (!isWrite && !isVerifyTool && inside(canonical, sharedRoot) && !inside(canonical, confidentialCanonical))
           || (!isWrite && !isVerifyTool && sameFile(canonical, join(dataDirCanonical, 'USER.md')))
           || (!isWrite && !isVerifyTool && matchedKnowledge.matched && matchedKnowledge.classification !== 'confidential')
+          || (!isWrite && !isVerifyTool && allowedAttachmentSet.has(foldedCanonical))
           || (matchedAuth !== undefined && (!isWrite || matchedAuth.mode === 'read-write'))
       if (!allowedExternal) {
         return formatThreePartRefusal({
@@ -377,6 +398,8 @@ export function checkHardGuardSync(
         || sameFile(canonical, join(dataDirCanonical, '.pack-lock.json'))
         || sameFile(canonical, join(dataDirCanonical, 'dispatches.json'))
         || inside(canonical, join(dataDirCanonical, 'audit'))
+        || inside(canonical, join(dataDirCanonical, 'skills'))
+        || isHostOwnedAdvisorSkillDir(canonical)
         || (inside(canonical, join(dataDirCanonical, 'shared')) && foldedCanonical.endsWith('.json'))
         || (inside(canonical, join(dataDirCanonical, 'advisors')) && (caseFold
           ? /(?:(?:soul|memory)\.md|seat\.yaml)$/u.test(foldedCanonical)
@@ -396,11 +419,11 @@ export function checkHardGuardSync(
           howToFix: `请改用内置工具 remember_preference（支持可选 replaces 参数原地替换既有条目、免提权直写并附带一键撤回）；非主理人席位请在回复中提出建议交由主理人或主人确认。`,
         })
       }
-      if (matchedKnowledge.matched && matchedKnowledge.readOnly === true) {
+      if ((matchedKnowledge.matched && matchedKnowledge.readOnly === true) || isReservedKnowledgeDir(canonical)) {
         return formatThreePartRefusal({
           reason: `知识库集合 "${matchedKnowledge.collection?.id ?? rawPath}" 为只读参考面，禁止通过 ${toolName} 写入或修改。`,
           impact: `对 "${rawPath}" 的写入已被同步硬拒，知识库原文保持不变。`,
-          howToFix: '请将分析产出写入干净工作台 deliverables/，或把长期沉淀写入本席 topics/*.md；如需更新知识库原文，请由主人在外部或面板手动维护。',
+          howToFix: '请将分析产出写入干净工作台 deliverables/，或把长期沉淀写入本席 topics/*.md；如需更新知识库原文，请由宿主托管入库或由主人在外部/面板维护。',
         })
       }
       const inDeskOrOwn =

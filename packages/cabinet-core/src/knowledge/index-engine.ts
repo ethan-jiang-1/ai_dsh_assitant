@@ -1,14 +1,15 @@
 /**
- * Derived local full-text knowledge index (`kb_search` pure core, P3b).
+ * Derived local full-text knowledge index (`kb_search` pure core, P3b / V6 Slice 1 / BUG-443).
  *
  * Mirrors `@deepseek-ai/dsh-session-query-sqlite` (`openAt: 'first-search'`):
  * - Lazily imports Node 22 built-in `node:sqlite` (`DatabaseSync`) on first search — zero external
  *   npm dependencies, zero startup cost when unused.
- * - Uses `PRAGMA application_id` (`0x4341424B` = 'CABK') and `PRAGMA user_version` to protect
- *   unrelated databases and self-heal (delete & rebuild) if the derived cache is ever corrupted.
- * - Combines existing `extractDocumentText` (MD/TXT/CSV/JSON/YAML/DOCX/XLSX/PPTX/PDF) with
- *   `tokenizeLexical` (CJK 2-gram + ASCII words) so Chinese & English queries recall reliably
- *   through SQLite FTS5 `unicode61`, with a pure-JS lexical fallback if `node:sqlite` is absent.
+ * - Uses `PRAGMA application_id` (`0x4341424B` = 'CABK') and `PRAGMA user_version` (`2`) to protect
+ *   unrelated databases and auto-rebuild on schema upgrade or corruption.
+ * - Extracts full logical lines via `extractDocumentLines` (no 1,000-line / 64 KB preview clamp),
+ *   detects unextractable PDFs honestly (`extractable: false`), builds deterministic 0-token L1
+ *   section chunks with breadcrumb `sectionPath`, and feeds TF-preserving `tokenizeLexicalStream`
+ *   tokens into SQLite FTS5 `unicode61` (with an equivalent TF-weighted pure-JS fallback).
  *
  * Zero `@deepseek-ai/*` imports; zero hardcoded showcase seat IDs.
  *
@@ -17,14 +18,14 @@
 import { existsSync, lstatSync, mkdirSync, openSync, closeSync, readdirSync, rmSync } from 'node:fs'
 import { dirname, extname, join, relative, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { tokenizeLexical } from '../brain/recall.ts'
-import { extractDocumentText } from '../verify/document-reader.ts'
+import { tokenizeLexical, tokenizeLexicalStream } from '../brain/recall.ts'
+import { extractDocumentLines } from '../verify/document-reader.ts'
 import { KNOWLEDGE_INDEX_FILE, type ResolvedKnowledgeCollection } from './catalog.ts'
 import type { KnowledgeClassification, KnowledgeTrust } from '../roster/types.ts'
 
 /** SQLite application id ('CABK') identifying disposable Cabinet KB derived caches. */
 export const CABINET_KB_SQLITE_APPLICATION_ID = 0x4341424B
-export const CABINET_KB_SQLITE_SCHEMA_VERSION = 1
+export const CABINET_KB_SQLITE_SCHEMA_VERSION = 2
 
 const INDEXABLE_EXTS = new Set([
   '.md', '.markdown', '.txt', '.csv', '.tsv', '.json', '.jsonl', '.yml', '.yaml',
@@ -32,8 +33,35 @@ const INDEXABLE_EXTS = new Set([
 ])
 
 const MAX_FILES_PER_COLLECTION = 300
-const MAX_LINES_PER_FILE = 1_500
-const MAX_CHARS_PER_FILE = 120_000
+const MAX_CHUNKS_PER_FILE = 120
+const TARGET_CHUNK_LINES = 42
+const TARGET_CHUNK_CHARS = 2_400
+const UNEXTRACTABLE_PDF_SENTINEL = '[PDF contains no extractable plain text'
+
+export interface KnowledgeTocEntry {
+  readonly title: string
+  readonly level: number
+  readonly lineStart: number
+  readonly lineEnd: number
+}
+
+export interface KnowledgeDocumentChunk {
+  readonly chunkIndex: number
+  readonly sectionPath: string
+  readonly lineStart: number
+  readonly lineEnd: number
+  readonly text: string
+}
+
+export interface KnowledgeDocumentReadability {
+  readonly ok: boolean
+  readonly extractable: boolean
+  readonly format: string
+  readonly lineCount: number
+  readonly chunkCount: number
+  readonly toc: readonly KnowledgeTocEntry[]
+  readonly warning?: string
+}
 
 export interface KnowledgeSearchHit {
   readonly collectionId: string
@@ -41,6 +69,7 @@ export interface KnowledgeSearchHit {
   readonly relativePath: string
   readonly absolutePath: string
   readonly format: string
+  readonly sectionPath?: string
   readonly lineStart: number
   readonly lineEnd: number
   readonly snippet: string
@@ -84,6 +113,7 @@ function collectFilesForCollection(collection: ResolvedKnowledgeCollection): rea
     }
     for (const entry of entries) {
       if (files.length >= MAX_FILES_PER_COLLECTION) return
+      // Dot-prefixed directories (including `.archive/` for superseded versions) are skipped automatically.
       if (entry.name.startsWith('.')) continue
       const full = join(dir, entry.name)
       const st = lstatSync(full, { throwIfNoEntry: false })
@@ -107,23 +137,195 @@ function collectFilesForCollection(collection: ResolvedKnowledgeCollection): rea
   return files
 }
 
-/** Build space-separated CJK 2-gram + ASCII token stream for FTS5 indexing/matching. */
-function toFtsTokens(text: string): string {
-  return tokenizeLexical(text).join(' ')
+function isUnextractablePdfLines(format: string, lines: readonly string[]): boolean {
+  if (format !== 'pdf') return false
+  if (lines.length === 0) return true
+  return lines.length === 1 && (lines[0] ?? '').startsWith(UNEXTRACTABLE_PDF_SENTINEL)
 }
 
-/** Build safe FTS5 MATCH query from user query terms (OR over quoted tokens). */
+function detectHeading(line: string, format: string): { readonly level: number; readonly title: string } | undefined {
+  const trimmed = line.trim()
+  if (trimmed === '') return undefined
+  const md = /^(#{1,4})\s+(.+?)\s*#*$/u.exec(trimmed)
+  if (md !== null) {
+    return { level: md[1]!.length, title: md[2]!.slice(0, 100) }
+  }
+  if (format === 'xlsx') {
+    const sheet = /^(?:---\s*)?(?:Sheet|工作表)\s*[:：]?\s*(.+?)(?:\s*---)?$/iu.exec(trimmed)
+    if (sheet !== null) {
+      return { level: 1, title: `Sheet: ${(sheet[1] ?? '').trim().slice(0, 80)}` }
+    }
+  }
+  if (format === 'pptx') {
+    const slide = /^---\s*(Slide\s+\d+[^\n]*?)\s*---$/iu.exec(trimmed)
+    if (slide !== null) {
+      return { level: 1, title: (slide[1] ?? '').trim().slice(0, 80) }
+    }
+  }
+  if (format === 'docx' || format === 'text') {
+    const cnSec = /^(?:第[一二三四五六七八九十百0-9]+[章节条部分]|（?[一二三四五六七八九十]+）[、.．])\s*(.{1,60})$/u.exec(trimmed)
+    if (cnSec !== null && trimmed.length <= 72) {
+      return { level: 2, title: trimmed.slice(0, 80) }
+    }
+  }
+  return undefined
+}
+
+/**
+ * Deterministically split extracted document lines into bounded section-anchored chunks and a
+ * compact 0-token L1 Table of Contents (PageIndex-style structural navigation).
+ */
+export function chunkDocumentLines(
+  lines: readonly string[],
+  format: string,
+): { readonly chunks: readonly KnowledgeDocumentChunk[]; readonly toc: readonly KnowledgeTocEntry[] } {
+  if (lines.length === 0) return { chunks: [], toc: [] }
+
+  const toc: KnowledgeTocEntry[] = []
+  const chunks: KnowledgeDocumentChunk[] = []
+  const headingStack: Array<{ level: number; title: string }> = []
+  const currentBreadcrumb = (): string =>
+    headingStack.length > 0 ? headingStack.map(h => h.title).join(' > ') : ''
+
+  let bufLines: string[] = []
+  let bufChars = 0
+  let bufStartLine = 1
+  let bufSection = ''
+
+  const flush = (endLine: number): void => {
+    if (bufLines.length === 0 || chunks.length >= MAX_CHUNKS_PER_FILE) {
+      bufLines = []
+      bufChars = 0
+      return
+    }
+    const text = bufLines.join('\n').trim()
+    if (text !== '') {
+      chunks.push({
+        chunkIndex: chunks.length,
+        sectionPath: bufSection,
+        lineStart: bufStartLine,
+        lineEnd: Math.max(bufStartLine, endLine),
+        text,
+      })
+    }
+    bufLines = []
+    bufChars = 0
+  }
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const lineNo = i + 1
+    const rawLine = lines[i] ?? ''
+    const heading = detectHeading(rawLine, format)
+
+    if (heading !== undefined) {
+      flush(lineNo - 1)
+      while (headingStack.length > 0 && headingStack[headingStack.length - 1]!.level >= heading.level) {
+        headingStack.pop()
+      }
+      headingStack.push(heading)
+      if (toc.length > 0) {
+        const prev = toc[toc.length - 1]!
+        toc[toc.length - 1] = { ...prev, lineEnd: Math.max(prev.lineStart, lineNo - 1) }
+      }
+      if (toc.length < 80) {
+        toc.push({ title: heading.title, level: heading.level, lineStart: lineNo, lineEnd: lines.length })
+      }
+      bufStartLine = lineNo
+      bufSection = currentBreadcrumb()
+    } else if (bufLines.length === 0) {
+      bufStartLine = lineNo
+      bufSection = currentBreadcrumb()
+    }
+
+    const numbered = `L${lineNo}: ${rawLine}`
+    if (
+      bufLines.length > 0
+      && (bufLines.length >= TARGET_CHUNK_LINES || bufChars + numbered.length + 1 > TARGET_CHUNK_CHARS)
+    ) {
+      flush(lineNo - 1)
+      bufStartLine = lineNo
+      bufSection = currentBreadcrumb()
+    }
+    bufLines.push(numbered)
+    bufChars += numbered.length + 1
+  }
+  flush(lines.length)
+
+  return { chunks, toc }
+}
+
+/**
+ * Inspect a local document's text extractability, chunk count, and 0-token L1 section ToC.
+ * Used both by `CabinetKnowledgeIndex` and conversational `ingest_knowledge` readability checks.
+ */
+export function inspectKnowledgeDocumentReadability(absolutePath: string): KnowledgeDocumentReadability {
+  const extracted = extractDocumentLines(absolutePath)
+  if (!extracted.ok) {
+    return {
+      ok: false,
+      extractable: false,
+      format: extracted.format,
+      lineCount: 0,
+      chunkCount: 0,
+      toc: [],
+      warning: extracted.error ?? 'Failed to extract document text.',
+    }
+  }
+  if (isUnextractablePdfLines(extracted.format, extracted.lines)) {
+    return {
+      ok: true,
+      extractable: false,
+      format: extracted.format,
+      lineCount: 0,
+      chunkCount: 0,
+      toc: [],
+      warning: '该 PDF 未检测到可提取文本流（可能为扫描图片、加密或特殊 CID 中文字体），无法建立全文索引；建议转为 Markdown/DOCX 后再入库。',
+    }
+  }
+  const nonEmpty = extracted.lines.some(l => l.trim() !== '')
+  if (!nonEmpty) {
+    return {
+      ok: true,
+      extractable: false,
+      format: extracted.format,
+      lineCount: 0,
+      chunkCount: 0,
+      toc: [],
+      warning: '文档正文为空，无法建立有效知识索引。',
+    }
+  }
+  const { chunks, toc } = chunkDocumentLines(extracted.lines, extracted.format)
+  return {
+    ok: true,
+    extractable: chunks.length > 0,
+    format: extracted.format,
+    lineCount: extracted.lines.length,
+    chunkCount: chunks.length,
+    toc,
+    ...(extracted.budgetExceeded
+      ? { warning: '文档体积触发 20 MB 解压安全上限，已索引前段完整内容。' }
+      : {}),
+  }
+}
+
+/** Build TF-preserving space-separated CJK 2-gram + ASCII token stream for FTS5 indexing (BUG-443). */
+function toFtsTokens(text: string): string {
+  return tokenizeLexicalStream(text).join(' ')
+}
+
+/** Build safe FTS5 MATCH query from unique user query terms (OR over quoted tokens). */
 function buildFtsMatchQuery(query: string): string {
   const terms = tokenizeLexical(query).slice(0, 24)
   if (terms.length === 0) return ''
   return terms.map(t => `"${t.replaceAll('"', '')}"`).join(' OR ')
 }
 
-/** Find the best matching line window in extracted `L<n>: ...` text for precise citations. */
+/** Find the best matching line window in extracted `L<n>: ...` chunk text for precise citations. */
 function locateBestSnippet(
   numberedContent: string,
   terms: readonly string[],
   maxSnippetChars: number,
+  fallbackLineStart: number,
 ): { readonly lineStart: number; readonly lineEnd: number; readonly snippet: string } {
   const lines = numberedContent.split(/\r?\n/)
   let bestIdx = 0
@@ -146,8 +348,8 @@ function locateBestSnippet(
     const m = /^L(\d+):/u.exec(line ?? '')
     return m !== null ? Number.parseInt(m[1]!, 10) : fallback
   }
-  const lineStart = parseLineNum(slice[0], start + 1)
-  const lineEnd = parseLineNum(slice[slice.length - 1], end + 1)
+  const lineStart = parseLineNum(slice[0], fallbackLineStart + start)
+  const lineEnd = parseLineNum(slice[slice.length - 1], fallbackLineStart + end)
   const rawSnippet = slice.join('\n').trim()
   const chars = [...rawSnippet]
   const snippet = chars.length > maxSnippetChars
@@ -178,7 +380,7 @@ function removeDbFiles(dbPath: string): void {
 
 /**
  * Lazy-open disposable derived knowledge index backed by Node's built-in `node:sqlite` FTS5
- * (gracefully falling back to in-memory lexical scoring if `node:sqlite` is unavailable).
+ * (gracefully falling back to TF-weighted in-memory lexical scoring if `node:sqlite` is absent).
  */
 export class CabinetKnowledgeIndex {
   readonly dbPath: string
@@ -224,6 +426,8 @@ export class CabinetKnowledgeIndex {
         }
         if (appId === CABINET_KB_SQLITE_APPLICATION_ID && ver !== CABINET_KB_SQLITE_SCHEMA_VERSION) {
           db.exec('DROP TABLE IF EXISTS kb_docs_fts')
+          db.exec('DROP TABLE IF EXISTS kb_chunks_fts')
+          db.exec('DROP TABLE IF EXISTS kb_chunks')
           db.exec('DROP TABLE IF EXISTS kb_docs')
         }
 
@@ -241,9 +445,23 @@ export class CabinetKnowledgeIndex {
             format TEXT NOT NULL,
             mtime_ms INTEGER NOT NULL,
             size_bytes INTEGER NOT NULL,
-            numbered_text TEXT NOT NULL
+            extractable INTEGER NOT NULL,
+            toc_json TEXT NOT NULL
           );
-          CREATE VIRTUAL TABLE IF NOT EXISTS kb_docs_fts USING fts5(
+          CREATE TABLE IF NOT EXISTS kb_chunks (
+            chunk_key TEXT PRIMARY KEY,
+            doc_key TEXT NOT NULL,
+            collection_id TEXT NOT NULL,
+            rel_path TEXT NOT NULL,
+            abs_path TEXT NOT NULL,
+            format TEXT NOT NULL,
+            section_path TEXT NOT NULL,
+            line_start INTEGER NOT NULL,
+            line_end INTEGER NOT NULL,
+            chunk_text TEXT NOT NULL
+          );
+          CREATE VIRTUAL TABLE IF NOT EXISTS kb_chunks_fts USING fts5(
+            chunk_key UNINDEXED,
             doc_key UNINDEXED,
             collection_id UNINDEXED,
             tokens,
@@ -261,7 +479,6 @@ export class CabinetKnowledgeIndex {
       this.db = tryInit()
       return this.db
     } catch {
-      // Self-heal corrupted derived cache by deleting and rebuilding once
       if (this.dbPath !== ':memory:') {
         removeDbFiles(this.dbPath)
         try {
@@ -281,12 +498,17 @@ export class CabinetKnowledgeIndex {
   private syncFiles(db: DatabaseSync, files: readonly DiscoveredFile[], collectionIds: ReadonlySet<string>): void {
     const existingStmt = db.prepare('SELECT doc_key, mtime_ms, size_bytes FROM kb_docs WHERE collection_id = ?')
     const deleteDocStmt = db.prepare('DELETE FROM kb_docs WHERE doc_key = ?')
-    const deleteFtsStmt = db.prepare('DELETE FROM kb_docs_fts WHERE doc_key = ?')
+    const deleteChunksStmt = db.prepare('DELETE FROM kb_chunks WHERE doc_key = ?')
+    const deleteFtsStmt = db.prepare('DELETE FROM kb_chunks_fts WHERE doc_key = ?')
     const upsertDocStmt = db.prepare(`
-      INSERT OR REPLACE INTO kb_docs (doc_key, collection_id, rel_path, abs_path, format, mtime_ms, size_bytes, numbered_text)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT OR REPLACE INTO kb_docs (doc_key, collection_id, rel_path, abs_path, format, mtime_ms, size_bytes, extractable, toc_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
-    const insertFtsStmt = db.prepare('INSERT INTO kb_docs_fts (doc_key, collection_id, tokens) VALUES (?, ?, ?)')
+    const insertChunkStmt = db.prepare(`
+      INSERT OR REPLACE INTO kb_chunks (chunk_key, doc_key, collection_id, rel_path, abs_path, format, section_path, line_start, line_end, chunk_text)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    const insertFtsStmt = db.prepare('INSERT INTO kb_chunks_fts (chunk_key, doc_key, collection_id, tokens) VALUES (?, ?, ?, ?)')
 
     const existing = new Map<string, { mtimeMs: number; size: number }>()
     for (const colId of collectionIds) {
@@ -296,43 +518,73 @@ export class CabinetKnowledgeIndex {
 
     const currentKeys = new Set<string>()
     for (const file of files) {
-      const key = `${file.collection.id}:${file.relativePath}`
-      currentKeys.add(key)
-      const prev = existing.get(key)
+      const docKey = `${file.collection.id}:${file.relativePath}`
+      currentKeys.add(docKey)
+      const prev = existing.get(docKey)
       if (prev !== undefined && prev.mtimeMs === file.mtimeMs && prev.size === file.size) {
         continue
       }
-      const extracted = extractDocumentText(file.absolutePath, {
-        startLine: 1,
-        maxLines: MAX_LINES_PER_FILE,
-        maxChars: MAX_CHARS_PER_FILE,
-      })
-      if (!extracted.ok || extracted.content.trim() === '') continue
-      const tokens = toFtsTokens(`${file.relativePath} ${file.collection.title} ${extracted.content}`)
-      deleteFtsStmt.run(key)
+      const extracted = extractDocumentLines(file.absolutePath)
+      deleteChunksStmt.run(docKey)
+      deleteFtsStmt.run(docKey)
+
+      if (!extracted.ok || isUnextractablePdfLines(extracted.format, extracted.lines)) {
+        upsertDocStmt.run(
+          docKey,
+          file.collection.id,
+          file.relativePath,
+          file.absolutePath,
+          extracted.format,
+          file.mtimeMs,
+          file.size,
+          0,
+          '[]',
+        )
+        continue
+      }
+
+      const { chunks, toc } = chunkDocumentLines(extracted.lines, extracted.format)
       upsertDocStmt.run(
-        key,
+        docKey,
         file.collection.id,
         file.relativePath,
         file.absolutePath,
         extracted.format,
         file.mtimeMs,
         file.size,
-        extracted.content,
+        chunks.length > 0 ? 1 : 0,
+        JSON.stringify(toc),
       )
-      insertFtsStmt.run(key, file.collection.id, tokens)
+
+      for (const chunk of chunks) {
+        const chunkKey = `${docKey}#${chunk.chunkIndex}`
+        const tokens = toFtsTokens(`${file.relativePath} ${file.collection.title} ${chunk.sectionPath} ${chunk.text}`)
+        insertChunkStmt.run(
+          chunkKey,
+          docKey,
+          file.collection.id,
+          file.relativePath,
+          file.absolutePath,
+          extracted.format,
+          chunk.sectionPath,
+          chunk.lineStart,
+          chunk.lineEnd,
+          chunk.text,
+        )
+        insertFtsStmt.run(chunkKey, docKey, file.collection.id, tokens)
+      }
     }
 
-    // Prune deleted files within scanned collections
     for (const staleKey of existing.keys()) {
       if (!currentKeys.has(staleKey)) {
         deleteDocStmt.run(staleKey)
+        deleteChunksStmt.run(staleKey)
         deleteFtsStmt.run(staleKey)
       }
     }
   }
 
-  /** Search permitted knowledge collections and return line/page-anchored hits with IFC metadata. */
+  /** Search permitted knowledge collections and return section/line-anchored hits with IFC metadata. */
   async search(request: KnowledgeSearchRequest): Promise<KnowledgeSearchResponse> {
     const query = request.query.trim()
     const limit = Math.min(Math.max(request.limit ?? 8, 1), 20)
@@ -366,10 +618,10 @@ export class CabinetKnowledgeIndex {
         const ftsQuery = buildFtsMatchQuery(query)
         const placeholders = [...collectionById.keys()].map(() => '?').join(', ')
         const rows = db.prepare(`
-          SELECT d.collection_id, d.rel_path, d.abs_path, d.format, d.numbered_text, bm25(kb_docs_fts) AS rank_score
-          FROM kb_docs_fts
-          JOIN kb_docs d ON d.doc_key = kb_docs_fts.doc_key
-          WHERE kb_docs_fts MATCH ? AND d.collection_id IN (${placeholders})
+          SELECT c.collection_id, c.rel_path, c.abs_path, c.format, c.section_path, c.line_start, c.chunk_text, bm25(kb_chunks_fts) AS rank_score
+          FROM kb_chunks_fts
+          JOIN kb_chunks c ON c.chunk_key = kb_chunks_fts.chunk_key
+          WHERE kb_chunks_fts MATCH ? AND c.collection_id IN (${placeholders})
           ORDER BY rank_score ASC
           LIMIT ?
         `).all(ftsQuery, ...collectionById.keys(), limit) as Array<{
@@ -377,7 +629,9 @@ export class CabinetKnowledgeIndex {
           rel_path: string
           abs_path: string
           format: string
-          numbered_text: string
+          section_path: string
+          line_start: number
+          chunk_text: string
           rank_score: number
         }>
 
@@ -385,13 +639,14 @@ export class CabinetKnowledgeIndex {
         for (const row of rows) {
           const col = collectionById.get(row.collection_id)
           if (col === undefined) continue
-          const loc = locateBestSnippet(row.numbered_text, terms, maxSnippetChars)
+          const loc = locateBestSnippet(row.chunk_text, terms, maxSnippetChars, row.line_start)
           hits.push({
             collectionId: col.id,
             collectionTitle: col.title,
             relativePath: row.rel_path,
             absolutePath: row.abs_path,
             format: row.format,
+            ...(row.section_path !== '' ? { sectionPath: row.section_path } : {}),
             lineStart: loc.lineStart,
             lineEnd: loc.lineEnd,
             snippet: loc.snippet,
@@ -402,43 +657,50 @@ export class CabinetKnowledgeIndex {
         }
         return { backend: 'sqlite-fts5', indexedFiles: files.length, hits }
       } catch {
-        // Corrupted mid-query: close, reset, and fall back to lexical scan for this call
         this.close()
         removeDbFiles(this.dbPath)
       }
     }
 
-    // Pure-JS lexical fallback (same CJK 2-gram tokenizer + extractDocumentText)
+    // Pure-JS TF-weighted lexical fallback (mirrors chunkDocumentLines + tokenizeLexicalStream)
+    const termSet = new Set(terms)
     const fallbackHits: KnowledgeSearchHit[] = []
     for (const file of files) {
-      const extracted = extractDocumentText(file.absolutePath, {
-        startLine: 1,
-        maxLines: MAX_LINES_PER_FILE,
-        maxChars: MAX_CHARS_PER_FILE,
-      })
-      if (!extracted.ok || extracted.content.trim() === '') continue
-      const haystack = `${file.relativePath} ${extracted.content}`.toLowerCase()
-      let score = 0
-      for (const term of terms) {
-        if (haystack.includes(term)) score += 1
+      const extracted = extractDocumentLines(file.absolutePath)
+      if (!extracted.ok || isUnextractablePdfLines(extracted.format, extracted.lines)) continue
+      const { chunks } = chunkDocumentLines(extracted.lines, extracted.format)
+      for (const chunk of chunks) {
+        const stream = tokenizeLexicalStream(`${file.relativePath} ${file.collection.title} ${chunk.sectionPath} ${chunk.text}`)
+        let tfMatches = 0
+        const matchedUnique = new Set<string>()
+        for (const tok of stream) {
+          if (termSet.has(tok)) {
+            tfMatches += 1
+            matchedUnique.add(tok)
+          }
+        }
+        if (tfMatches <= 0) continue
+        // Combine unique coverage + log-scaled TF with mild length normalization (BM25-like).
+        const normLen = Math.max(1, stream.length / 80)
+        const score = Number(((matchedUnique.size * 2 + Math.log1p(tfMatches)) / Math.sqrt(normLen)).toFixed(4))
+        const loc = locateBestSnippet(chunk.text, terms, maxSnippetChars, chunk.lineStart)
+        fallbackHits.push({
+          collectionId: file.collection.id,
+          collectionTitle: file.collection.title,
+          relativePath: file.relativePath,
+          absolutePath: file.absolutePath,
+          format: extracted.format,
+          ...(chunk.sectionPath !== '' ? { sectionPath: chunk.sectionPath } : {}),
+          lineStart: loc.lineStart,
+          lineEnd: loc.lineEnd,
+          snippet: loc.snippet,
+          score,
+          classification: file.collection.classification,
+          trust: file.collection.trust,
+        })
       }
-      if (score <= 0) continue
-      const loc = locateBestSnippet(extracted.content, terms, maxSnippetChars)
-      fallbackHits.push({
-        collectionId: file.collection.id,
-        collectionTitle: file.collection.title,
-        relativePath: file.relativePath,
-        absolutePath: file.absolutePath,
-        format: extracted.format,
-        lineStart: loc.lineStart,
-        lineEnd: loc.lineEnd,
-        snippet: loc.snippet,
-        score,
-        classification: file.collection.classification,
-        trust: file.collection.trust,
-      })
     }
-    fallbackHits.sort((a, b) => b.score - a.score || a.relativePath.localeCompare(b.relativePath))
+    fallbackHits.sort((a, b) => b.score - a.score || a.relativePath.localeCompare(b.relativePath) || a.lineStart - b.lineStart)
     return { backend: 'lexical-fallback', indexedFiles: files.length, hits: fallbackHits.slice(0, limit) }
   }
 
