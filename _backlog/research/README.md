@@ -77,7 +77,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| （当前无活跃研究专题） | — | — | — |
+| [DSH 0.2.1 → 0.2.2 升级评估](261206-dsh-022-upgrade-assessment/README.md) | 是否立刻升级全局 DSH 到 `0.2.2`，以及本仓升级 `vendor/dsh` 与代码适配的障碍与风险量级 | 升级拍板依据 · [`triggers.md`](../triggers.md) | 1 份（[升级评估](261206-dsh-022-upgrade-assessment/261206-dsh-022-upgrade-assessment.md)） |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

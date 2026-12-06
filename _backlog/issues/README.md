@@ -6,7 +6,7 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
-| （当前无活跃 issue 卡） | — | — |
+| [261206-upgrade-dsh-022.md](261206-upgrade-dsh-022.md) | 待落地 | 彻底迁移 `dsh-smart-assistant` 至 `dsh-v0.2.2-rc.5`（Slice 0 已完结，Slice 1–4 蓝图与验收标准就绪） |
 
 ## 写一张卡
 

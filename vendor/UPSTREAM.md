@@ -5,9 +5,9 @@
 | 项 | 值 |
 |---|---|
 | 上游 | `https://github.com/deepseek-ai/deepseek-harness.git` |
-| 钉住的 tag | `dsh-v0.2.1-rc.5` |
-| 精确 SHA | `b830ec950faba0a46dda564be3e2d854afed94f1` |
-| tag 提交时间 | 2026-10-29 |
+| 钉住的 tag | `dsh-v0.2.2-rc.5` |
+| 精确 SHA | `9c2670d3bce5275e0d1610272958121af87787bb` |
+| tag 提交时间 | 2026-11-18 |
 | 本地形状 | **shallow**（`--depth 1`，升级时按目标 tag 重新 fetch） |
 
 ## 升 pin 复核要点

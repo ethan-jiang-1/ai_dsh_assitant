@@ -27,6 +27,7 @@ packages:
 linkWorkspacePackages: true
 
 overrides:
+  'extract-zip>yauzl': '3.4.0'
   '@deepseek-ai/cosmokit': 'link:vendor/dsh/vendor/cosmokit'
   '@deepseek-ai/schemastery': 'link:vendor/dsh/vendor/schemastery'
 
@@ -60,19 +61,30 @@ allowBuilds:
   msgpackr-extract: false
 
 minimumReleaseAgeExclude:
+  # Native Codex and Claude tests qualify this exact release with its local patches.
+  - '@botiverse/oar@0.67.0'
+  # Office engines and their API are qualified and released together by the kit repository.
+  - '@deepseek-ai/libreoffice-kit@0.2.3'
+  - '@deepseek-ai/libreoffice-kit-darwin-arm64@0.2.3'
+  - '@deepseek-ai/libreoffice-kit-darwin-x64@0.2.3'
+  - '@deepseek-ai/libreoffice-kit-win32-arm64@0.2.3'
+  - '@deepseek-ai/libreoffice-kit-win32-x64@0.2.3'
+  - '@deepseek-ai/libreoffice-kit-wasm@0.2.3'
   # Fresh pi-ai releases carry the model catalog updates that are the whole
   # point of bumping them; waiting out the release age would defeat that.
-  - '@earendil-works/pi-ai@0.85.1'
-  - '@earendil-works/pi-telemetry@0.85.1'
-  - node-addon-native-custom-loader@0.1.4
-  - node-addon-require-builtin-darwin-arm64@0.1.4
-  - node-addon-require-builtin-darwin-x64@0.1.4
-  - node-addon-require-builtin-linux-arm64-gnu@0.1.4
-  - node-addon-require-builtin-linux-x64-gnu@0.1.4
-  - node-addon-require-builtin-win32-arm64-msvc@0.1.4
-  - node-addon-require-builtin-win32-ia32-msvc@0.1.4
-  - node-addon-require-builtin-win32-x64-msvc@0.1.4
-  - node-addon-require-builtin@0.1.4
+  - '@earendil-works/pi-ai@1.3.0'
+  - '@earendil-works/pi-telemetry@1.3.0'
+  - node-addon-native-custom-loader@0.1.9
+  - node-addon-require-builtin-darwin-arm64@0.1.9
+  - node-addon-require-builtin-darwin-x64@0.1.9
+  - node-addon-require-builtin-linux-arm64-gnu@0.1.9
+  - node-addon-require-builtin-linux-x64-gnu@0.1.9
+  - node-addon-require-builtin-linux-arm64-musl@0.1.9
+  - node-addon-require-builtin-linux-x64-musl@0.1.9
+  - node-addon-require-builtin-win32-arm64-msvc@0.1.9
+  - node-addon-require-builtin-win32-ia32-msvc@0.1.9
+  - node-addon-require-builtin-win32-x64-msvc@0.1.9
+  - node-addon-require-builtin@0.1.9
   # The active pnpm supply-chain policy blocks this reviewed runtime closure
   # until its release-age window expires unless every exact package is exempt.
   - '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.263'
@@ -87,15 +99,30 @@ minimumReleaseAgeExclude:
   # All platform aliases resolve to the @openai/codex package name, so their
   # reviewed exact versions must share one version-union policy entry.
   - '@openai/codex@0.153.4||0.153.4-darwin-arm64||0.153.4-darwin-x64||0.153.4-linux-arm64||0.153.4-linux-x64||0.153.4-win32-arm64||0.153.4-win32-x64'
-  - '@deepseek-ai/libreoffice-kit-darwin-arm64@0.1.1'
-  - '@deepseek-ai/libreoffice-kit-darwin-x64@0.1.1'
-  - '@deepseek-ai/libreoffice-kit-wasm@0.1.1'
-  - '@deepseek-ai/libreoffice-kit-win32-arm64@0.1.1'
-  - '@deepseek-ai/libreoffice-kit-win32-x64@0.1.1'
-  - '@deepseek-ai/libreoffice-kit@0.1.1'
+  # The native computer-use provider pins this reviewed upstream runtime closure.
+  - '@trycua/cua-driver-darwin-arm64@0.28.0'
+  - '@trycua/cua-driver-darwin-x64@0.28.0'
+  - '@trycua/cua-driver-linux-arm64-gnu@0.28.0'
+  - '@trycua/cua-driver-linux-x64-gnu@0.28.0'
+  - '@trycua/cua-driver-win32-arm64-msvc@0.28.0'
+  - '@trycua/cua-driver-win32-x64-msvc@0.28.0'
+  - '@trycua/cua-driver@0.28.0'
+  # The package manager is a workspace devDependency, so its own exact pin
+  # must be exempt from the release-age window that guards other packages.
+  - pnpm@11.28.5
+  # Stagehand 4.4.0 carries the reviewed zod 4.6.6 pin; install it without the release-age wait.
+  - '@browserbasehq/stagehand@4.4.0'
 
 # patch 文件指向 submodule 里的原始文件（不复制：复制就会与钉住的 tag 漂移）。
-# 只列本 workspace 真正用得到的：`@yao-pkg/pkg` 只被 apps/desktop 的打包用到，
-# 我们刻意没收 desktop，留着它 pnpm 会以 ERR_PNPM_UNUSED_PATCH 直接失败。
+# 只列本 workspace 真正用得到的：`@yao-pkg/pkg` / `@electron/osx-sign` / `app-builder-lib`
+# 只被 apps/desktop 用到，我们刻意没收 desktop，留着它们 pnpm 会以 ERR_PNPM_UNUSED_PATCH 直接失败。
 patchedDependencies:
+  '@botiverse/oar@0.67.0': vendor/dsh/patches/@botiverse__oar@0.67.0.patch
+  '@earendil-works/pi-ai@1.3.0': vendor/dsh/patches/@earendil-works__pi-ai@1.3.0.patch
+  '@fortune-sheet/core@1.0.4': vendor/dsh/patches/@fortune-sheet__core@1.0.4.patch
+  '@fortune-sheet/react@1.0.4': vendor/dsh/patches/@fortune-sheet__react@1.0.4.patch
+  exceljs@4.4.0: vendor/dsh/patches/exceljs@4.4.0.patch
+  lexical@0.49.0: vendor/dsh/patches/lexical@0.49.0.patch
+  mdast-util-gfm-autolink-literal@2.0.1: vendor/dsh/patches/mdast-util-gfm-autolink-literal@2.0.1.patch
+  micromark-extension-gfm-autolink-literal@2.1.0: vendor/dsh/patches/micromark-extension-gfm-autolink-literal@2.1.0.patch
   node-pty@1.2.0-beta.15: vendor/dsh/patches/node-pty@1.2.0-beta.15.patch
