@@ -3,9 +3,10 @@ import type { CabinetClientStore } from './api'
 import { findPrimarySeat, isPrimarySurfaceSession, useCabinetState } from './api'
 import { fmtRoutineTrigger } from './chrome/cards'
 import type { ClientContext, CommandUiContract } from './chrome/contracts'
+import { CABINET_ROUTINES_PANEL_ID } from './routines-panel'
 import { currentProductLang, fmtErr, tr, useT } from './chrome/i18n'
 import { NIcon, NMenu, showCabinetToast, smBtn } from './chrome/primitives'
-import { createElement as ce, reactSurface, readOptionalService, subscribeOptionalServices } from './chrome/runtime'
+import { createElement as ce, reactSurface, readOptionalService, subscribeOptionalServices, type El } from './chrome/runtime'
 
 const tierCode = (preset: string, lang: 'zh' | 'en'): string => preset === 'cabinet-sealed' ? tr('断网', 'Offline', lang) : preset === 'cabinet-external' ? tr('外联', 'Web', lang) : tr('协调', 'Coord', lang)
 
@@ -80,7 +81,7 @@ export async function applyTurnIntentWithSync(store: CabinetClientStore, sid: st
   void store.setTurnIntent(sid, { depthMode: fallbackDepth }).catch(() => {})
   showCabinetToast(tr('原生档位当前不可切换，本轮已保留当前显示。', 'Native effort cannot change right now; kept current setting.', lang), { tone: 'warning', holdMs: 4200 })
 }
-export function createComposerControls(ctx: ClientContext, store: CabinetClientStore): (props: { sessionId?: string }) => ReturnType<typeof ce> | null {
+export function createComposerControls(ctx: ClientContext, store: CabinetClientStore): (props: { sessionId?: string }) => El | null {
   return function CabinetComposerControls({ sessionId }) {
     const [lang, t] = useT(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store), [busy, setBusy] = useState(false), [menuOpen, setMenuOpen] = useState(false),
       [modelEpoch, bumpModel] = useState(0), [svcEpoch, bumpSvc] = useState(0), activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot(), syncingRef = useRef(false),
@@ -213,15 +214,17 @@ export function registerCabinetCommands(ctx: ClientContext, store: CabinetClient
     } catch { /* ignore if host claimed */ }
     try {
       disposers.push(cmd.decorate({
-        name: 'routine', available: () => (store.getSnapshot().routines?.length ?? 0) > 0,
+        name: 'routine', available: () => true,
         ui: {
           kind: 'popupSelect', searchMode: 'fuzzy-label',
           searchLabels: () => { const lang = currentProductLang();
             return { placeholder: tr('搜索并立即试跑常规流程…', 'Search routines to run…', lang), empty: tr('暂无常规流程', 'No routines', lang), noResults: tr('无匹配流程', 'No match', lang) } },
-          options: async () => { const lang = currentProductLang();
-            return (store.getSnapshot().routines ?? []).map(r =>
-              ({ id: r.id, label: r.title, badge: r.enabled ? tr('已开启', 'ON', lang) : tr('已暂停', 'OFF', lang), detail: fmtRoutineTrigger(r, lang) })) },
+          options: async () => { const lang = currentProductLang(), list = store.getSnapshot().routines ?? [];
+            return list.length === 0
+              ? [{ id: '__manage__', label: tr('前往「流程规则」新建常规流程', 'Open Flow rules to create a routine', lang), detail: tr('当前尚未配置例行流程', 'No standing routines configured yet', lang) }]
+              : list.map(r => ({ id: r.id, label: r.title, badge: r.enabled ? tr('已开启', 'ON', lang) : tr('已暂停', 'OFF', lang), detail: fmtRoutineTrigger(r, lang) })) },
           onSelect: async opt => { const lang = currentProductLang();
+            if (opt.id === '__manage__') { ctx.layout?.selectPanel(CABINET_ROUTINES_PANEL_ID); return }
             try { const res = await store.runRoutine(opt.id);
               if (res.skipped === true) { showCabinetToast(res.notice ?? tr('当前没有可处理的新文件。', 'No new inbox files to process.', lang), { tone: 'warning' });
                 return } showCabinetToast(tr(`已触发「${res.routine.title}」`, `Triggered "${res.routine.title}"`, lang), { tone: 'success' });

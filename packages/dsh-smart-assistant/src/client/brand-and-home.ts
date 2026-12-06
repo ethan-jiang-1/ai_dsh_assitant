@@ -5,7 +5,7 @@ import type { ClientContext } from './chrome/contracts'
 import { archiveMatterWithToast, injectSlots, openSessionAndClose, svgBox } from './chrome/cards'
 import { currentProductLang, tr, useProductLang } from './chrome/i18n'
 import { showCabinetToast } from './chrome/primitives'
-import { createElement as ce, reactSurface, readOptionalService } from './chrome/runtime'
+import { createElement as ce, reactSurface, readOptionalService, type El } from './chrome/runtime'
 
 export const CABINET_HOME_PANEL_ID = 'cabinet-home'
 
@@ -16,9 +16,9 @@ function brandMarkSvg(size: number, vb: string, testId: string, bgProps: Record<
   return svgBox(size, vb, { 'data-testid': testId, ...extra }, ce('rect', bgProps), ce('path', { d: paths.join(''), stroke, strokeWidth: sw, strokeLinecap: 'round' }),
     ce('circle', { cx: dot[0], cy: dot[1], r: dot[2], fill: stroke }))
 }
-export const CabinetBrandMark = ({ size = 20 }: { size?: number }): ReturnType<typeof ce> =>
+export const CabinetBrandMark = ({ size = 20 }: { size?: number }): El =>
   brandMarkSvg(size, '0 0 24 24', 'dsha-brand-mark', { x: 2.5, y: 2.5, width: 19, height: 19, rx: 5.5, fill: 'var(--dsha-accent)' }, '#ffffff', 2, [16.2, 12.2, 1.4], ['M8 8.5h8M8 12.2h5.2M8 15.8h8'])
-export function CabinetHeroBrandMark({ size = 34 }: { size?: number }): ReturnType<typeof ce> {
+export function CabinetHeroBrandMark({ size = 34 }: { size?: number }): El {
   return ce('span', { className: 'dsha-hero-brand', 'data-testid': 'dsha-hero-brand' },
     brandMarkSvg(size, '0 0 36 36', 'dsha-hero-brand-mark', { x: 2.5, y: 2.5, width: 31, height: 31, rx: 9, fill: 'var(--dsha-accent-tint)', stroke: 'var(--dsha-accent-line)', strokeWidth: 1.5 },
       'var(--dsha-accent)', 2.4, [24.5, 18, 2.1], ['M11 12.5h14M11 18h9.2M11 23.5h14'], { style: { flexShrink: 0 } }),
@@ -55,7 +55,7 @@ export const createSafeBrandMark = (ctx: ClientContext, store: CabinetClientStor
 export const createSafeBrandName = (ctx: ClientContext, store: CabinetClientStore) => function SafeCabinetBrandName() {
   return ce('span', { className: 'dsha-brand-name', 'data-testid': 'dsha-brand-name', ...useBrandAnchor(ctx, store, false) }, productBrandTitle(useProductLang()))
 }
-export function CabinetBrandName(): ReturnType<typeof ce> {
+export function CabinetBrandName(): El {
   return ce('span', { className: 'dsha-brand-name', 'data-testid': 'dsha-brand-name' }, productBrandTitle(useProductLang()))
 }
 
@@ -69,7 +69,7 @@ export function openPrimaryAssistant(ctx: ClientContext, store: CabinetClientSto
   return true
 }
 
-export function createHomeRedirectPanel(ctx: ClientContext, store: CabinetClientStore): () => ReturnType<typeof ce> {
+export function createHomeRedirectPanel(ctx: ClientContext, store: CabinetClientStore): () => El {
   return function CabinetHomeRedirectPanel() {
     const lang = useProductLang(), { useEffect } = reactSurface(), primary = findPrimarySeat(useCabinetState(store))
     useEffect(() => { if (!openPrimaryAssistant(ctx, store)) void store.refresh(true).then(() => { openPrimaryAssistant(ctx, store) }) }, [primary?.currentSessionId])
@@ -98,20 +98,33 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
       const byId = readOptionalService<ClientContext['sessions']>(ctx, 'sessions')?.list?.getSnapshot().byId
       return (byId ? Object.entries(byId).find(([, v]) => (v?.retainedBy?.mainView ?? 0) > 0)?.[0] : undefined) ?? ctx.sidebarRight?.mounted?.getSnapshot()
     }
-    const blockEvent = (e: KeyboardEvent): void => { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.() }
-    const warnKeyToast = (zh: string, en: string, e: KeyboardEvent): void => { blockEvent(e); showCabinetToast(tr(zh, en, currentProductLang()), { tone: 'warning' }) }
+    const blockEvent = (e: Event): void => { e.preventDefault(); e.stopPropagation(); (e as { stopImmediatePropagation?: () => void }).stopImmediatePropagation?.() }
+    const focusComp = (): void => {
+      setTimeout(() => { (document.querySelector('[data-composer-input][contenteditable="true"], [data-composer-input] textarea, .dsw-composer [contenteditable="true"]') as HTMLElement | null)?.focus?.() }, 0)
+    }
+    const warnKeyToast = (zh: string, en: string, e: Event): void => { blockEvent(e); showCabinetToast(tr(zh, en, currentProductLang()), { tone: 'warning' }) }
     const hasOpenModal = (): boolean => typeof document !== 'undefined' && [...document.querySelectorAll('[role="dialog"], [aria-modal="true"], dialog[open]')].some(el =>
       el.closest('[inert], [hidden]') === null && (el.getAttribute('data-shortcut-modal') !== 'sidebar' || el.getAttribute('aria-modal') === 'true'))
+    const inHdr = (t: EventTarget | null): boolean => typeof Element !== 'undefined' && t instanceof Element && t.closest('header[data-window-drag]') !== null
+    const onCtx = (e: Event): void => { if (inHdr(e.target)) blockEvent(e) }
+    const onClick = (e: MouseEvent): void => {
+      if ((ctx.layout?.panelInfo.getSnapshot().activePanelId ?? null) !== 'schedules' || !(e.target instanceof Element)) return
+      const btn = e.target.closest('button'), mi = e.target.closest('[role="menuitem"]'), menu = mi?.closest('[role="menu"]')
+      const isNewBtn = btn !== null && btn.closest('[data-testid="task-manager-page"] [role="group"]') !== null && btn.matches(':first-child') && !btn.hasAttribute('aria-haspopup')
+      const isChatItem = mi !== null && menu != null && menu.querySelector('[role="menuitem"]') === mi
+        && document.querySelector('[data-testid="task-manager-page"] [role="group"] button[aria-haspopup="menu"][aria-expanded="true"]') !== null
+      if ((!isNewBtn && !isChatItem) || !openPrimaryAssistant(ctx, store)) return
+      blockEvent(e); showCabinetToast(tr('请直接向主理人交代定时要求，或在「自动化任务」下拉选「手动创建」', 'Tell your assistant your schedule request, or choose Create manually.', currentProductLang()), { tone: 'success' })
+      focusComp()
+    }
     const onKeyDown = (e: KeyboardEvent): void => {
+      if (!e.repeat && inHdr(e.target) && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) { blockEvent(e); return }
       if (e.repeat || hasOpenModal() || (!e.metaKey && !e.ctrlKey)) return
       const isDesktop = typeof document !== 'undefined' && document.documentElement.dataset.platform !== undefined, isAlt = e.altKey && !e.shiftKey, isShift = e.shiftKey && !e.altKey,
         isBare = isDesktop && !e.altKey && !e.shiftKey, lang = currentProductLang()
       if ((isAlt || isBare) && e.code === 'KeyK') { blockEvent(e); window.dispatchEvent(new CustomEvent('dsha:board-search')); return }
       if ((isAlt || isBare) && e.code === 'KeyN' && openPrimaryAssistant(ctx, store)) {
-        blockEvent(e); showCabinetToast(tr('直接在此交代新事项即可', 'Start any new matter right here', lang), { tone: 'success' })
-        setTimeout(() => { (document.querySelector('[data-composer-input][contenteditable="true"], [data-composer-input] textarea, .dsw-composer [contenteditable="true"]') as HTMLElement | null)?.focus?.() },
-          0);
-        return
+        blockEvent(e); showCabinetToast(tr('直接在此交代新事项即可', 'Start any new matter right here', lang), { tone: 'success' }); focusComp(); return
       }
       if ((isAlt || isBare) && e.code === 'KeyO') { warnKeyToast('请在「我的幕僚 → 高级设置」管理工作台目录', 'Manage desk directory in My Team → Advanced', e); return }
       if (isAlt && e.code === 'KeyG') { warnKeyToast('请通过事项或「我的幕僚」管理名称', 'Rename items from My Team or matter records', e); return }
@@ -122,9 +135,13 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
       if (matter !== undefined) { blockEvent(e); void archiveMatterWithToast(ctx, store, matter, lang, true); return }
       if (findSeatBySession(st, sid) !== undefined) warnKeyToast('主理人与专业幕僚会话受保护，不可归档；如需新对话请用「开启新篇章」。', 'Advisor seats are protected from archival; use "New chapter" to rotate.', e)
     }
-    if (typeof window !== 'undefined') window.addEventListener('keydown', onKeyDown, true)
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', onKeyDown, true); window.addEventListener('contextmenu', onCtx, true); window.addEventListener('click', onClick, true)
+    }
     return () => {
-      if (typeof window !== 'undefined') window.removeEventListener('keydown', onKeyDown, true)
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('keydown', onKeyDown, true); window.removeEventListener('contextmenu', onCtx, true); window.removeEventListener('click', onClick, true)
+      }
       if (typeof stopLayout === 'function') stopLayout()
     }
   }, 'cabinet-client: brand & home anchor')

@@ -2582,7 +2582,7 @@ nav:has(+ div .dsha-board) {
   display:none;
 }
 
-[data-turn-tail] [data-clock="end"] > [data-slot="conversation.chat.assistant-actions"] + button {
+[data-turn-tail] [data-clock="end"] > button ~ button {
   display:none;
 }
 
@@ -2622,7 +2622,7 @@ header[data-window-drag] [data-conversation-tabs] [role="tab"] > span {
 .dsha-right-guide-foot {
   margin-top:4px;
   padding-top:10px;
-  border-top:1px solid var(--dsw-alias-border-subtle);
+  border-top:1px solid var(--dsw-alias-border-l3);
   display:flex;
   justify-content:flex-start;
 }

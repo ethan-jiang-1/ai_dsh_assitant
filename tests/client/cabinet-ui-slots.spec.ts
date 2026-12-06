@@ -2866,6 +2866,29 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(rtOpts[0]?.id).toBe('rt-morning')
     await rtCmd!.ui.onSelect!(rtOpts[0]!, { sessionId: 'sess-alpha' })
     expect(routineRuns).toEqual(['rt-morning'])
+
+    // BUG-462: /routine popupSelect remains available even when routines list is empty and offers a direct jump to Flow rules
+    const emptyStore = new CabinetClientStore(async () => Response.json({
+      ok: true, dataDir: '/tmp/cab', deskDir: '/tmp/desk', primarySeatId: 'advisor-alpha',
+      manifest: { schemaVersion: 1, revision: 1, seats: [{ id: 'advisor-alpha', displayName: '主理人', badge: '主', color: '#2563eb', roleSummary: '', preset: 'cabinet-general', clearance: 'confidential', canDispatch: true, canConsult: [], authorizedDirs: [], primary: true, currentSessionId: 'sess-alpha' }] },
+      conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, routines: [],
+    }))
+    await emptyStore.refresh()
+    const emptyDecs: Array<{ name: string; available?: (s: { sessionId?: string }) => boolean; ui: { options?: (s: { sessionId?: string }, sig: AbortSignal) => Promise<Array<{ id: string; label: string }>>; onSelect?: (o: { id: string; label: string }, s: { sessionId?: string }) => Promise<void> } }> = []
+    const emptyPanels: Array<string | null> = []
+    registerCabinetCommands({
+      root: {},
+      effect: fn => fn(),
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: id => { emptyPanels.push(id) } },
+      commandUi: { register: () => () => {}, decorate: d => { emptyDecs.push(d as never); return () => {} }, dismiss: () => {} },
+    }, emptyStore)
+    const emptyRt = emptyDecs.find(c => c.name === 'routine')!
+    expect(emptyRt.available?.({ sessionId: 'sess-alpha' })).toBe(true)
+    const emptyOpts = await emptyRt.ui.options!({ sessionId: 'sess-alpha' }, new AbortController().signal)
+    expect(emptyOpts).toHaveLength(1)
+    expect(emptyOpts[0]?.id).toBe('__manage__')
+    await emptyRt.ui.onSelect!(emptyOpts[0]!, { sessionId: 'sess-alpha' })
+    expect(emptyPanels).toEqual(['cabinet-routines'])
   })
 
   it('BUG-109/110/111/112/113/114: drafts read「待你拍板」from every Lobby surface, pending decisions resolve in place, deliverables open without a mount gate, memory shows provenance, blank specialists onboard themselves, and overdue commitments enter a review queue', async () => {

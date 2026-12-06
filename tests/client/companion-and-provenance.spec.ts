@@ -1497,8 +1497,11 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     expect(ALL_CABINET_THEME_CSS).toContain('[data-slot="settings.action"] > *')
     // BUG-454: developer-tools row is shadowed natively via settings.general.item slot (not fragile zh/en CSS)
     expect(ALL_CABINET_THEME_CSS).not.toContain('显示代码工作视图')
-    // BUG-456: assistant message branch/fork button hidden structurally across all 8 locales
-    expect(ALL_CABINET_THEME_CSS).toContain('[data-turn-tail] [data-clock="end"] > [data-slot="conversation.chat.assistant-actions"] + button')
+    // BUG-456 + BUG-463: assistant message branch/fork button hidden structurally across all 8 locales (even without assistant-actions slot)
+    expect(ALL_CABINET_THEME_CSS).toContain('[data-turn-tail] [data-clock="end"] > button ~ button')
+    // BUG-463: right-sidebar footer divider uses real DSH 0.2.2 border token (never undefined --dsw-alias-border-subtle)
+    expect(ALL_CABINET_THEME_CSS).toContain('border-top:1px solid var(--dsw-alias-border-l3)')
+    expect(ALL_CABINET_THEME_CSS).not.toContain('--dsw-alias-border-subtle')
     // BUG-457: short-viewport hero scrollport uses safe center so scrollTop=0 never clips top edge
     expect(ALL_CABINET_THEME_CSS).toContain('[data-conversation-content][data-content-phase="hero"] [data-conversation-scroll]:has([data-testid="dsha-hero-brand"])')
     expect(ALL_CABINET_THEME_CSS).toContain('justify-content:safe center')
@@ -1617,6 +1620,12 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     const gEph = await mount(React.createElement(Guide, { sessionId: 'sess-ephemeral' }))
     expect(gEph.el.querySelector('[data-testid="dsha-guide-ephemeral"]')).not.toBeNull()
     expect(gEph.el.querySelector('[data-testid^="dsha-guide-deliv-"]')).toBeNull()
+    // BUG-463: ephemeral right-sidebar guide never exposes workspace files browser; offers safe return to primary instead
+    expect(gEph.el.querySelector('[data-testid="dsha-guide-open-files"]')).toBeNull()
+    const backBtn = gEph.el.querySelector('[data-testid="dsha-guide-back-primary"]') as HTMLButtonElement | null
+    expect(backBtn).not.toBeNull()
+    await act(async () => { backBtn!.click() })
+    expect(openedSessions.at(-1)).toBe('sess-lobby')
     gEph.unmount()
 
     // 2. ProgressView on Lobby avoids repeating deliverables already displayed inside matters board

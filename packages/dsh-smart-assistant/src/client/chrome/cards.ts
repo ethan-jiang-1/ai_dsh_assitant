@@ -5,7 +5,7 @@ import { findPrimarySeat, isMatterUnread } from '../api'
 import type { ClientContext } from './contracts'
 import { currentProductLang, fmtErr, tr } from './i18n'
 import { NDiffBlock, NFileIcon, NIcon, NTag, showCabinetToast, smBtn } from './primitives'
-import { createElement as ce } from './runtime'
+import { createElement as ce, type El } from './runtime'
 
 export const tierBadge = (preset?: string, lang: 'zh' | 'en' = 'zh'): string =>
   preset === 'cabinet-sealed' ? tr('离线核算', 'Offline', lang)
@@ -111,7 +111,7 @@ export function renderMatterPendingBlock(opts: { store: CabinetClientStore; matt
   answers: Readonly<Record<string, string>>;
   setAnswers: (fn: (prev: Readonly<Record<string, string>>) => Readonly<Record<string, string>>) => void;
   testIdPrefix: string;
-  run: (work: Promise<unknown>) => void }): ReturnType<typeof ce> | null {
+  run: (work: Promise<unknown>) => void }): El | null {
   const { store, matter, lang, busy = false, answers, setAnswers, testIdPrefix, run } = opts, items = matter.pendingItems ?? []
   if (items.length === 0) return null
   return ce('div', { className: 'dsha-pending-block', 'data-testid': `${testIdPrefix}-pending-${matter.matterId}` },
@@ -226,9 +226,9 @@ export const archiveMatterWithToast = (ctx: ClientContext, store: CabinetClientS
   }).catch((e: unknown) => { showCabinetToast(fmtErr(e, lang), { tone: 'warning' }); return false })
 export const registerNavPanel = (ctx: ClientContext, id: string, body: unknown, effectLabel: string): void =>
   injectSlots(ctx, effectLabel, slots => [slots.inject('main', () => slots.register({ name: 'main', key: id }, body as never))])
-export const navBadgeIcon = (icon: ReturnType<typeof ce>, count: number, testId: string, cls = 'dsha-nav-badge'): ReturnType<typeof ce> =>
+export const navBadgeIcon = (icon: El, count: number, testId: string, cls = 'dsha-nav-badge'): El =>
   ce('span', { style: { position: 'relative', display: 'inline-flex' } }, icon, count > 0 ? ce('span', { className: cls, 'data-testid': testId }, String(count)) : null)
-export const renderInlineBold = (text: string): readonly (string | ReturnType<typeof ce>)[] =>
+export const renderInlineBold = (text: string): readonly (string | El)[] =>
   text.split(/(\*\*[^*]+\*\*)/gu).map((s, i) => (s.startsWith('**') && s.endsWith('**') ? ce('strong', { key: String(i) }, s.slice(2, -2)) : s))
 export interface ParsedMemoryItem { lineIndex: number; text: string }
 const PLACEHOLDER_RE = /^\(?当前无记录\)?$|^（?当前无记录）?$/u
@@ -251,24 +251,24 @@ export function appendMemoryLine(raw: string, text: string): string {
   const clean = text.replace(/\r?\n/gu, ' ').trim(); if (clean === '') return raw
   const body = raw.split(/\r?\n/u).filter(l => !PLACEHOLDER_RE.test(l.trim().replace(/^[-*]\s+/u, '').trim())).join('\n').replace(/\n+$/u, ''); return `${body === '' ? '' : `${body}\n`}- ${clean}\n`
 }
-export const commitmentStatusTag = (row: Pick<CommitmentRow, 'status' | 'dueAt'>, lang: 'zh' | 'en'): ReturnType<typeof ce> | null =>
+export const commitmentStatusTag = (row: Pick<CommitmentRow, 'status' | 'dueAt'>, lang: 'zh' | 'en'): El | null =>
   row.status === 'done' ? NTag({ tone: 'quiet', children: tr('已完成', 'Done', lang) }) : row.dueAt !== ''
     ? NTag({ tone: 'info', children: tr(`到期 ${row.dueAt.slice(0, 10)}`, `Due ${row.dueAt.slice(0, 10)}`, lang) }) : null
 /** BUG-152: commitments rendered from parsed rows — no `<!-- … -->` metadata, no cancelled rows. */
-export function renderCommitmentList(markdown: string | undefined, emptyHint: string, lang: 'zh' | 'en', maxRows = 12): ReturnType<typeof ce> {
+export function renderCommitmentList(markdown: string | undefined, emptyHint: string, lang: 'zh' | 'en', maxRows = 12): El {
   const rows = parseCommitmentRows(markdown ?? '').filter(r => r.status !== 'cancelled')
   return rows.length === 0 ? ce('div', { className: 'dsha-view-muted' }, emptyHint)
     : ce('ul', { className: 'dsha-view-list' },
       ...rows.slice(0, maxRows).map(row =>
         ce('li', { key: row.id, 'data-testid': `dsha-commit-${row.id}` }, ce('span', undefined, ...renderInlineBold(row.text)), commitmentStatusTag(row, lang))))
 }
-export function renderReadableBullets(text: string | undefined, emptyHint: string, maxLines = 16): ReturnType<typeof ce> {
+export function renderReadableBullets(text: string | undefined, emptyHint: string, maxLines = 16): El {
   const items = parseMemoryItems(text)
   return items.length === 0 ? ce('div', { className: 'dsha-view-muted' }, emptyHint)
     : ce('ul', { className: 'dsha-view-list' }, ...items.slice(0, maxLines).map((item, i) => ce('li', { key: String(i) }, ...renderInlineBold(item.text))))
 }
 /** Native `PresentedFileCard`-aligned 62px R16 clickable deliverable card (zero bulky full-width CTA buttons). */
-export function renderDeliverableCard(item: CabinetDeliverableSummary, opts: { testId: string; lang: 'zh' | 'en'; disabled?: boolean; onOpen: () => void }): ReturnType<typeof ce> {
+export function renderDeliverableCard(item: CabinetDeliverableSummary, opts: { testId: string; lang: 'zh' | 'en'; disabled?: boolean; onOpen: () => void }): El {
   const { testId, lang, disabled = false, onOpen } = opts, firstFile = item.files[0]
     ?? `${item.dir}.md`, meta = [item.authorLabel, `${String(item.files.length)} ${tr('个文件', 'files',
       lang)}`, item.updatedAt ? item.updatedAt.slice(0, 10) : undefined].filter(Boolean).join(' · ')
@@ -283,15 +283,15 @@ export function renderDeliverableCard(item: CabinetDeliverableSummary, opts: { t
       item.verified ? NTag({ tone: 'success', children: tr('已机械复核', 'Verified', lang) }) : item.verificationTrust === 'seat-declared'
         ? NTag({ tone: 'warning', children: tr('席位自报', 'Seat-declared', lang) }) : null))
 }
-export const svgBox = (size: number, viewBox: string, extra: Record<string, unknown>, ...children: Array<ReturnType<typeof ce>>): ReturnType<typeof ce> =>
+export const svgBox = (size: number, viewBox: string, extra: Record<string, unknown>, ...children: Array<El>): El =>
   ce('svg', { width: size, height: size, viewBox, fill: 'none', 'aria-hidden': true, ...extra }, ...children)
 export const openSchedulesPanel = (ctx: ClientContext): void => { try { ctx.layout?.selectPanel('schedules') } catch { /* optional */ } }
 export const deliverableOrFallback = (state: CabinetStateSnapshot, dir: string): CabinetDeliverableSummary => state.deliverables.find(item => item.dir === dir)
   ?? { dir, title: dir.split('/').pop() ?? dir, files: [], updatedAt: '' }
 export function renderConflictDiffCard(c: MemoryConflict, opts: {
   testIdPrefix: string; busy: boolean; lang: 'zh' | 'en'; armed?: boolean
-  metaRow?: ReturnType<typeof ce> | null; hideDefaultUntrustedTag?: boolean; keepLabel?: string; acceptLabel?: string; onAccept: () => void; onKeep: () => void
-}): ReturnType<typeof ce> {
+  metaRow?: El | null; hideDefaultUntrustedTag?: boolean; keepLabel?: string; acceptLabel?: string; onAccept: () => void; onKeep: () => void
+}): El {
   const { testIdPrefix, busy, lang, armed = false, metaRow = null, hideDefaultUntrustedTag = false, keepLabel, acceptLabel, onAccept, onKeep } = opts
   return ce('div', { key: c.id, className: 'dsha-view-item', 'data-testid': `${testIdPrefix}-${c.id}` }, metaRow,
     !hideDefaultUntrustedTag && c.untrusted ? NTag({ tone: 'warning', children: tr('源自外部网页/不可信来源 · 需核对后再采纳', 'Untrusted web provenance — verify before accepting', lang) }) : null,
@@ -303,7 +303,7 @@ export function renderConflictDiffCard(c: MemoryConflict, opts: {
             { disabled: busy, 'data-testid': `${testIdPrefix}-accept-${c.id}` })))
 }
 export function renderProposalsCard(proposals: readonly MemoryProposalRecord[],
-  opts: { testId: string; busy: boolean; lang: 'zh' | 'en'; onConfirm: (id: string) => void; onDismiss: (id: string) => void }): ReturnType<typeof ce> | null {
+  opts: { testId: string; busy: boolean; lang: 'zh' | 'en'; onConfirm: (id: string) => void; onDismiss: (id: string) => void }): El | null {
   if (proposals.length === 0) return null; const { testId, busy, lang, onConfirm, onDismiss } = opts
   return ce('div', { className: 'dsha-cab-card', 'data-testid': testId },
     ce('div', { className: 'dsha-sec-hd' }, ce('span', { className: 'dsha-sec-title' }, NIcon('Think', 14), tr(`待确认的新记忆（${String(proposals.length)}）`, `Pending Memories (${String(proposals.length)})`, lang))),

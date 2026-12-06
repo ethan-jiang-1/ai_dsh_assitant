@@ -400,6 +400,12 @@
 - id: command-feedback
   disabled: true
 
+- id: message-feedback
+  disabled: true
+
+- id: ui-message-feedback
+  disabled: true
+
 # DSH 0.2.2 new surfaces: hide Agent Team input-bar toggle (conflicts with cabinet Matters/advisors)
 # and disable global skill-office (teaches Python/shell Office scripts on shell-less advisor tiers;
 # native `office-kit` right-sidebar document preview remains enabled).

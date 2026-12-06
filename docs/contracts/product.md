@@ -52,6 +52,8 @@
 | `ui-settings-session-log` | `disabled: true` | 隐藏通用设置「上传 Session Log」工程开关；开发者可由 profile patch 恢复 |
 | `session-log-download` | `disabled: true` | 移除 `/` 菜单中的 `/export` 下载原始会话日志 ZIP 工程命令；开发者可由 profile patch 恢复 |
 | `command-feedback` | `disabled: true` | 移除 `/` 菜单中的 `/feedback` 命令；开发者可由 profile patch 恢复 |
+| `message-feedback` | `disabled: true` | 关闭消息赞/踩反馈宿主端点，避免经 `session-telemetry-otel` 将机密/离线会话日志前缀上传至外部遥测收集器（BUG-459） |
+| `ui-message-feedback` | `disabled: true` | 隐藏每条助手回复下方的原生赞/踩图标与外部日志反馈弹窗（离线机密席 `cabinet-sealed` 亦不再暴露，BUG-459） |
 | `ui-agent-team` | `disabled: true` | 隐藏 DSH 0.2.2 输入栏 `TeamModeToggle` 开关，避免与幕僚台「事项 + 原生隔离专席子代理」心智冲突；开发者可由 profile patch 恢复 |
 | `skill-office` | `disabled: true` | 关闭 DSH 0.2.2 全局办公脚本技能（避免向无 Shell 的幕僚档位注入依赖 Python/Shell 的办公脚本提示；宿主右栏 `office-kit` 文档预览继续启用） |
 

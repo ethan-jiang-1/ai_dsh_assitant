@@ -7,8 +7,8 @@ import { archiveMatterWithToast, canOpenDispatchDeliverable, deliverableOrFallba
   renderCommitmentList, renderConflictDiffCard, renderDeliverableCard, renderMatterPendingBlock, renderProposalsCard, renderReadableBullets, tierBadge } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useT } from './chrome/i18n'
-import { cabRow as row } from './chrome/primitives'
-import { createElement as ce, reactSurface } from './chrome/runtime'
+import { cabMuted as muted, cabRow as row, cabStack as stack } from './chrome/primitives'
+import { createElement as ce, reactSurface, type El } from './chrome/runtime'
 import { openDeliverableInReader } from './reader-tab'
 import { clearanceLabel, tierLabel } from './sidebar-slots'
 
@@ -46,13 +46,13 @@ function useCompanionTopAnchor(sessionId?: string): { ref: (node: HTMLElement | 
   return { ref: node => { nodeRef.current = node } }
 }
 
-const mvCard = (testId: string, ...children: Array<ReturnType<typeof ce> | null>) => ce('div', { className: 'dsha-cab-card', 'data-testid': testId }, ...children)
+const mvCard = (testId: string, ...children: Array<El | null>) => ce('div', { className: 'dsha-cab-card', 'data-testid': testId }, ...children)
 const DISPATCH_BADGE: Readonly<Record<string,
   readonly [cls: string, zh: string, en: string]>> = { waiting_approval: ['warn', '待你确认', 'Needs approval'], interrupted: ['warn', '已中断', 'Interrupted'], done: ['ok', '已完成', 'Done'] }
 const rBtn = (label: string, onClick: () => void, o?: { pri?: boolean; disabled?: boolean; testId?: string }) =>
   ce('button', { type: 'button', className: `dsha-reader-btn${o?.pri ? ' pri' : ''}`, disabled: o?.disabled, 'data-testid': o?.testId, onClick }, label)
 
-export function createProgressView(ctx: ClientContext, store: CabinetClientStore): (props: { sessionId?: string }) => ReturnType<typeof ce> {
+export function createProgressView(ctx: ClientContext, store: CabinetClientStore): (props: { sessionId?: string }) => El {
   return function CabinetProgressView({ sessionId }) {
     const [lang, t] = useT(), { useEffect, useState } = reactSurface(), state = useCabinetState(store), topAnchor = useCompanionTopAnchor(sessionId)
     const [commitments, setCommitments] = useState(''), [busy, setBusy] = useState(false), [err, setErr] = useState<string | undefined>(),
@@ -81,7 +81,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
     if (isEphemeral) {
       return ce('div', { className: 'dsha-view-wrap', ref: topAnchor.ref, 'data-testid': 'dsha-view-progress' },
         mvCard('dsha-view-ephemeral', ce('strong', undefined, t('临时对话（独立不入卷宗）', 'Temporary chat (isolated)')),
-          ce('div', { className: 'dsha-view-muted' },
+          muted(
             t('这是独立发起的临时对话，不读取也不展示工作台机密交付、全局收件箱或主理人日程待办。需要协同幕僚或沉淀成果时，请切回「客厅」或开启具体事项。',
               'Isolated temporary chat. Confidential deliverables, desk inbox and standing schedules are hidden here; switch to Lobby or a Matter to work with your cabinet.'))))
     }
@@ -92,14 +92,14 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
         const mv = matterView(currentMatter, lang)
         return mvCard('dsha-view-matter-scope',
           row([ce('strong', undefined, currentMatter.title), ce('span', { className: `dsha-cab-tag ${mv.cls}` }, mv.label)]),
-          ce('div', { className: 'dsha-view-muted' }, currentMatter.summary ?? t('仅展示本事项的幕僚进展与成果，与其他事项互不干扰。', 'Scoped strictly to this matter.')),
+          muted(currentMatter.summary ?? t('仅展示本事项的幕僚进展与成果，与其他事项互不干扰。', 'Scoped strictly to this matter.')),
           renderMatterPendingBlock({ store, matter: currentMatter, lang, busy, answers: pendingAnswers, setAnswers: setPendingAnswers, testIdPrefix: 'dsha-view', run }))
       })() : null,
       isLobbyMain && activeMatters.length > 0 ? mvCard('dsha-view-matters-board',
         row([ce('strong', undefined,
           t(`手头的事（${String(activeMatters.length)}）`, `Active Matters (${String(activeMatters.length)})`)),
             ce('span', { className: 'dsha-view-muted' }, t('每件事独立跟进，不串台', 'Each matter runs in its own thread'))], { className: 'dsha-cab-row dsha-between' }),
-        ce('div', { className: 'dsha-view-stack' }, ...activeMatters.map(m => {
+        stack(activeMatters.map(m => {
           const mv = matterView(m, lang), dirs = matterDeliverableDirs(state, m)
           return ce('div', { key: m.matterId, className: 'dsha-view-item', 'data-testid': `dsha-board-matter-${m.matterId}` },
             row([
@@ -111,7 +111,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
                   rBtn(t('办完归档', 'Archive'), () => { if (busy) return; setBusy(true); void archiveMatterWithToast(ctx, store, m, lang, false).finally(() => setBusy(false)) },
                     { disabled: busy, testId: `dsha-board-close-${m.matterId}` })]),
             ], { className: 'dsha-cab-row dsha-between' }),
-            m.summary ? ce('div', { className: 'dsha-view-muted' }, m.summary) : null,
+            m.summary ? muted(m.summary) : null,
             dirs.length > 0 ? renderDelivGrid(dirs.map(dir => deliverableOrFallback(state, dir)), dir => `dsha-board-deliv-${m.matterId}-${dir}`, m.sessionId) : null,
             renderMatterPendingBlock({ store, matter: m, lang, busy, answers: pendingAnswers, setAnswers: setPendingAnswers, testIdPrefix: 'dsha-board', run }))
         }))) : null,
@@ -121,8 +121,8 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
             ? t(`本专项幕僚协作记录（${String(dispatches.length)}）`, `Matter Handoffs (${String(dispatches.length)})`)
               : t(`幕僚协作记录（${String(dispatches.length)}）`, `Specialist Handoffs (${String(dispatches.length)})`)),
                 rBtn(t('刷新', 'Refresh'), () => { void store.refresh(true); if (isLobbyMain) refreshCommitments() })], { className: 'dsha-cab-row dsha-between' }),
-        dispatches.length === 0 ? ce('div', { className: 'dsha-view-muted' }, t('当前没有幕僚协同任务；在输入框点将或交给主理人重活时，这里会实时展开协同交接轨。', 'No specialist handoffs yet.'))
-          : ce('div', { className: 'dsha-view-stack' }, ...dispatches.map(d => {
+        dispatches.length === 0 ? muted(t('当前没有幕僚协同任务；在输入框点将或交给主理人重活时，这里会实时展开协同交接轨。', 'No specialist handoffs yet.'))
+          : stack(dispatches.map(d => {
               const [dCls, dZh, dEn] = DISPATCH_BADGE[d.status] ?? ['ok', '进行中', 'Running']
               return ce('div', { key: d.dispatchId, className: 'dsha-view-item', 'data-testid': `dsha-view-dispatch-${d.dispatchId}` },
                 row([row([ce('strong', undefined,
@@ -133,7 +133,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
                   ? ce('div', { className: 'dsha-handoff-steps',
                     'data-testid': `dsha-handoff-steps-${d.dispatchId}` }, ...d.steps.map((s, idx) => ce('span', { key: String(idx), className: `dsha-step-pill ${s.status}` }, `${s.status === 'done'
                       ? '✓' : s.status === 'warn' ? '⚠' : '◉'} ${s.label}`))) : null,
-                d.replyPreview ? ce('div', { className: 'dsha-view-muted' }, cleanPreview(d.replyPreview)) : null,
+                d.replyPreview ? muted(cleanPreview(d.replyPreview)) : null,
                 row([
                   d.toSessionId ? rBtn(d.status === 'waiting_approval' ? t('前往确认', 'Review') : d.executionMode === 'subagent' ? t('右栏查看过程', 'Inspect in right pane')
                     : t('查看幕僚对话', 'Open advisor chat'), () => openSpecialistTarget(ctx, d), { pri: true, testId: `dsha-rail-inspect-${d.dispatchId}` }) : null,
@@ -146,8 +146,8 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
       arrivals.length > 0 ? mvCard('dsha-view-inbox',
         ce('strong', undefined,
           t(`桌台收件箱待拆解（${String(arrivals.length)}）`, `Desk Inbox (${String(arrivals.length)})`)),
-            ce('div', { className: 'dsha-view-stack' },
-              ...arrivals.map(a =>
+            stack(
+              arrivals.map(a =>
                 row([ce('span', undefined, `📥 ${a.fileName}`),
                   row([rBtn(t('交给主理人拆解', 'Analyze'), () => run(store.inboxOp(a.id, 'dispatch')), { pri: true, disabled: busy }),
                     rBtn(t('忽略', 'Dismiss'), () => run(store.inboxOp(a.id, 'dismiss')), { disabled: busy })])], { key: a.id, style: { justifyContent: 'space-between' } })))) : null,
@@ -159,7 +159,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
         : mvCard('dsha-view-deliverables',
           ce('strong', undefined,
             t(`成果与正式文档（${String(deliverables.length)}）`, `Deliverables (${String(deliverables.length)})`)), deliverables.length === 0
-              ? ce('div', { className: 'dsha-view-muted' }, currentMatter !== undefined ? t('本专项暂未生成正式交付文档；生成后会仅归集在这里，不与其他事项混淆。', 'No formal deliverables in this matter yet.')
+              ? muted(currentMatter !== undefined ? t('本专项暂未生成正式交付文档；生成后会仅归集在这里，不与其他事项混淆。', 'No formal deliverables in this matter yet.')
                 : t('工作台暂无正式交付文档；需要成文方案或财务核验包时，产出会汇总在这里。', 'No formal deliverables yet.')) : renderDelivGrid(deliverables, dir => `dsha-view-deliv-${dir}`)),
       showCommitmentsCard ? mvCard('dsha-view-commitments', ce('strong', undefined, t('承诺待办与日程提醒', 'Commitments & Schedules')), schedules.length > 0
         ? row(schedules.slice(0, 6).map(s => ce('span', { key: s.id, className: 'dsha-cab-tag' }, `🕒 ${s.title}${s.scheduledAt ? ` (${s.scheduledAt})` : ''}`))) : null, isLobbyMain
@@ -167,7 +167,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
   }
 }
 
-export function createMemoryView(ctx: ClientContext, store: CabinetClientStore): (props: { sessionId?: string }) => ReturnType<typeof ce> {
+export function createMemoryView(ctx: ClientContext, store: CabinetClientStore): (props: { sessionId?: string }) => El {
   return function CabinetMemoryView({ sessionId }) {
     const [lang, t] = useT(), { useEffect, useState } = reactSurface(), state = useCabinetState(store), topAnchor = useCompanionTopAnchor(sessionId)
     const [files, setFiles] = useState<Readonly<Record<string, string>>>({}), [busy, setBusy] = useState(false), [notice, setNotice] = useState<{ text: string; tone: 'ok' | 'err' } | undefined>()
@@ -192,7 +192,7 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
       return ce('div', { className: 'dsha-view-wrap', 'data-testid': 'dsha-view-memory-ephemeral' },
         ce('div', { className: 'dsha-cab-card' },
           ce('strong', undefined, t('临时自由对话', 'Ephemeral Ad-Hoc Chat')),
-          ce('div', { className: 'dsha-view-muted' },
+          muted(
             t('当前会话不读取也不写入你的长期记忆与偏好；如需连贯上下文和后台幕僚协同，请回到你的私人主理人。', 'This temporary chat does not read or write your long-term memory. Return to your Personal Assistant for continuity.')),
           primary?.currentSessionId ? rBtn(t(`← 回到${primary.displayName}`, `← Back to ${primary.displayName}`), () => ctx.uiWorkspace?.openSession(primary.currentSessionId!), { pri: true }) : null))
     }
@@ -202,7 +202,7 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
       notice ? ce('div', { className: `dsha-cab-notice ${notice.tone}`, 'data-testid': 'dsha-view-memory-notice' }, notice.text) : null,
       isPrimary && pendingConflicts.length > 0 ? mvCard('dsha-view-conflicts',
         ce('strong', undefined, t(`⚖️ 待你裁决的记忆冲突（${String(pendingConflicts.length)}）`, `⚖️ Memory Conflicts (${String(pendingConflicts.length)})`)),
-        ce('div', { className: 'dsha-view-stack' }, ...pendingConflicts.map(c => renderConflictDiffCard(c, {
+        stack(pendingConflicts.map(c => renderConflictDiffCard(c, {
           testIdPrefix: 'dsha-view-conflict', busy, lang,
           onAccept: () => { if (c.untrusted) { setNotice({ text: t('外部来源的覆盖请在「记忆与成果」里确认后再采纳。', 'External-source overwrite: confirm in Memory & Vault.'), tone: 'err' });
               return } run(store.resolveConflict(c.id, 'accept_proposed'), t('已采纳新规矩并落盘生效。', 'Accepted and saved.')) },
@@ -216,7 +216,7 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
           ce('strong', undefined, `${effectiveSeat.displayName} · ${t('安全与权限边界', 'Safety Boundary')}`), ce('span', { className: 'dsha-cab-tag ok' }, `${tierLabel(effectiveSeat.preset,
             lang)} · ${clearanceLabel(effectiveSeat.clearance, lang)}`)),
         ce('div', { style: { fontSize: '12.5px' } }, plainBoundarySummary(effectiveSeat, lang)),
-        ce('div', { className: 'dsha-view-muted' }, effectiveSeat.authorizedDirs.length > 0
+        muted(effectiveSeat.authorizedDirs.length > 0
           ? t(`显式授权目录：${effectiveSeat.authorizedDirs.map(d => `${d.path} (${d.mode})`).join('；')}`,
             `Authorized dirs: ${effectiveSeat.authorizedDirs.map(d => d.path).join(', ')}`) : t('显式授权目录：仅干净工作台（无额外外部目录权限）。', 'Authorized dirs: clean desk only.'))) : null,
       isPrimary ? mvCard('dsha-view-user-profile',

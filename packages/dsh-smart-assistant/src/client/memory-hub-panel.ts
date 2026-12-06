@@ -9,9 +9,9 @@ import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useT } from './chrome/i18n'
 import {
   NFileIcon, NIcon, NInlineEditor, NInput, NRiskConfirm, NTag,
-  cabCard as card, cabMuted as muted, cabRow as row, cabStack as stack, showCabinetToast, smBtn,
+  cabCard as card, cabMuted as muted, cabRow as row, cabStack as stack, onVal, showCabinetToast, smBtn,
 } from './chrome/primitives'
-import { createElement as ce, reactSurface } from './chrome/runtime'
+import { createElement as ce, reactSurface, type El } from './chrome/runtime'
 import { openDeliverableInReader } from './reader-tab'
 
 export const CABINET_MEMORY_PANEL_ID = 'cabinet-memory-hub'
@@ -35,11 +35,11 @@ function memoryBadge(p: { origin: string; sourceQuote?: string } | undefined, la
   const pair = ORIGIN_LABEL[p.origin] ?? ['主理人引申', 'Assistant synthesis'] as const
   return { tone: 'warning', label: tr(pair[0], pair[1], lang) }
 }
-const secHead = (iconName: Parameters<typeof NIcon>[0], title: string, extra?: ReturnType<typeof ce> | null) =>
+const secHead = (iconName: Parameters<typeof NIcon>[0], title: string, extra?: El | null) =>
   ce('div', { className: 'dsha-sec-hd' }, ce('span', { className: 'dsha-sec-title' }, NIcon(iconName, 14), title), extra ?? null)
 const wrapTxt = { flex: 1, minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' }
 
-export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientStore): () => ReturnType<typeof ce> {
+export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientStore): () => El {
   return function CabinetMemoryHubPanel() {
     const [lang, t] = useT(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store)
     const [fileState, setFileState] = useState<FileLoadMap>({ files: {}, ready: {}, shas: {} }), { files, ready: fileReady, shas } = fileState
@@ -167,7 +167,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
         card([
           isEditing ? stack([
             ce('textarea', { className: 'dsha-cab-ta',
-              'data-testid': `${testId}-ta`, value: draftText, onChange: (e: { target: { value: string } }) => { setDiscardTarget(undefined); setDraftText(e.target.value) },
+              'data-testid': `${testId}-ta`, value: draftText, onChange: onVal(v => { setDiscardTarget(undefined); setDraftText(v) }),
                 onKeyDown: (e: { key: string; metaKey?: boolean; ctrlKey?: boolean; preventDefault: () => void }) => { if ((e.metaKey || e.ctrlKey)
                   && e.key.toLowerCase() === 's') { e.preventDefault(); saveEdit() } else if (e.key === 'Escape') cancelSourceEdit() } }),
             ce('div', { className: 'dsha-save-bar' },
@@ -303,7 +303,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
           (tab === 'all' || tab === 'memory') ? renderMemoryCard('dsha-memhub-shared', t('跨幕僚共享背景', 'Shared Background'), 'shared/MEMORY.md', t('暂无跨幕僚共享共识；确认后的重要背景会自动同步给各专业幕僚。', 'No shared notes yet.')) : null,
           tab === 'memory' && state.manifest.seats.length > 0 ? ce('section', { className: 'dsha-section', 'data-testid': 'dsha-memhub-seat-mem' },
             secHead('Think', t('按席位查看专属记忆', 'Per-Seat Memory'),
-              ce('select', { className: 'dsha-cab-in', 'data-testid': 'dsha-memhub-seat-select', value: memSeatId, onChange: (e: { target: { value: string } }) => setMemSeatId(e.target.value) },
+              ce('select', { className: 'dsha-cab-in', 'data-testid': 'dsha-memhub-seat-select', value: memSeatId, onChange: onVal(setMemSeatId) },
                 ce('option', { value: '' }, t('选择一位幕僚…', 'Select advisor…')), ...state.manifest.seats.map(s => ce('option', { key: s.id, value: s.id }, s.displayName)))),
             memSeatId !== '' ? card([parseMemoryItems(seatMemText).length === 0 ? muted(t('该席位尚无专属记忆条目。', 'No private memory notes for this advisor.'))
               : ce('ul', { className: 'dsha-mem-list' },
@@ -337,8 +337,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               { 'data-testid': 'dsha-memhub-skills-export-box' }) : null,
             editSkill ? card([
               ce('strong', undefined, t(`微调：${editSkill.title}`, `Edit: ${editSkill.title}`)),
-              ce('textarea', { className: 'dsha-cab-ta', 'data-testid': 'dsha-memhub-skill-body', value: editSkill.body, onChange: (e: { target: { value: string } }) =>
-                setEditSkill({ ...editSkill, body: e.target.value }) }),
+              ce('textarea', { className: 'dsha-cab-ta', 'data-testid': 'dsha-memhub-skill-body', value: editSkill.body, onChange: onVal(v => setEditSkill({ ...editSkill, body: v })) }),
               editSkill.scope === 'shared'
                 ? row(state.manifest.seats.map(s =>
                   ce('label', { key: s.id, className: 'dsha-cab-row', style: { fontSize: '12px' } },

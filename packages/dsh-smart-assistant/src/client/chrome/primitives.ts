@@ -1,6 +1,6 @@
 /** Zero-bundle-cost bridge to DSH `@deepseek-ai/dsh-client-ui-primitives` + `shell.overlay` Toast bus. */
 import type { ClientContext } from './contracts'
-import { clientRequire, createElement as ce, reactSurface } from './runtime'
+import { clientRequire, createElement as ce, reactSurface, type El } from './runtime'
 
 type Comp = unknown
 interface PrimMod { readonly [key: string]: Comp | undefined }
@@ -23,69 +23,69 @@ const ICON_KEYS: Readonly<Record<NativeIconName,
 const FB_GLYPH: Readonly<Record<NativeIconName,
   string>> = { Search: '⌕', Plus: '+', Edit: '✎', Check: '✓', Close: '×', Refresh: '↻', Warning: '!', Clock: '◷', Ellipsis: '⋯', ChevronRight: '›', ChevronDown: '▾', DeliverDoc: '▤', Think: '✦',
     Trash: '⌫', Copy: '❐', Link: '↗' }
-export function NIcon(name: NativeIconName, size = 14, className?: string): ReturnType<typeof ce> {
+export function NIcon(name: NativeIconName, size = 14, className?: string): El {
   const Icon = primitives()?.[ICON_KEYS[name]]
   return isComp(Icon) ? ce(Icon as never, { size, ...(className ? { className } : {}) })
     : ce('span', { className, 'aria-hidden': true, style: { fontSize: `${String(size)}px`, lineHeight: 1, display: 'inline-flex', alignItems: 'center' } }, FB_GLYPH[name])
 }
-export function NButton(props: { variant?: 'primary' | 'ghost' | 'outline' | 'toolbar'; size?: 'sm' | 'md'; icon?: ReturnType<typeof ce>; className?: string; disabled?: boolean; title?: string;
+export function NButton(props: { variant?: 'primary' | 'ghost' | 'outline' | 'toolbar'; size?: 'sm' | 'md'; icon?: El; className?: string; disabled?: boolean; title?: string;
   readonly 'aria-label'?: string; readonly 'aria-busy'?: boolean; readonly 'aria-expanded'?: boolean; readonly 'data-testid'?: string; style?: Record<string,
-  string | number>; onClick?: (e: unknown) => void; children?: unknown }): ReturnType<typeof ce> {
+  string | number>; onClick?: (e: unknown) => void; children?: unknown }): El {
   const B = primitives()?.Button; if (isComp(B)) return ce(B as never, props as never)
   const { variant = 'outline', icon, className, children, ...rest } = props;
   return ce('button', { type: 'button', className: `${variant === 'primary' ? 'dsha-reader-btn pri' : 'dsha-reader-btn'}${className ? ` ${className}` : ''}`, ...rest }, icon ?? null,
     children as never)
 }
-export const smBtn = (variant: 'primary' | 'ghost' | 'outline', children: unknown, onClick: () => void, extra?: Record<string, unknown>): ReturnType<typeof ce> =>
+export const smBtn = (variant: 'primary' | 'ghost' | 'outline', children: unknown, onClick: () => void, extra?: Record<string, unknown>): El =>
   NButton({ variant, size: 'sm', onClick, children, ...extra } as never)
-export const cabRow = (kids: readonly unknown[], extra?: Record<string, unknown>): ReturnType<typeof ce> =>
+export const cabRow = (kids: readonly unknown[], extra?: Record<string, unknown>): El =>
   ce('div', { className: 'dsha-cab-row', ...extra }, ...(kids as never[]))
-export const cabCard = (kids: readonly unknown[], extra?: Record<string, unknown>): ReturnType<typeof ce> =>
+export const cabCard = (kids: readonly unknown[], extra?: Record<string, unknown>): El =>
   ce('div', { className: 'dsha-cab-card', ...extra }, ...(kids as never[]))
-export const cabStack = (kids: readonly unknown[], extra?: Record<string, unknown>): ReturnType<typeof ce> =>
+export const cabStack = (kids: readonly unknown[], extra?: Record<string, unknown>): El =>
   ce('div', { className: 'dsha-view-stack', ...extra }, ...(kids as never[]))
-export const cabMuted = (...kids: unknown[]): ReturnType<typeof ce> =>
+export const cabMuted = (...kids: unknown[]): El =>
   ce('div', { className: 'dsha-view-muted' }, ...(kids as never[]))
 export const onVal = (fn: (v: string) => void) => (e: { target: { value: string } }): void => fn(e.target.value)
 export function NInput(props: { value: string; onChange: (v: string) =>
   void;
   placeholder?: string;
   type?: string;
-  icon?: ReturnType<typeof ce>;
+  icon?: El;
   className?: string;
   disabled?: boolean;
   readonly 'aria-label'?: string;
   readonly 'data-testid'?: string;
-  onKeyDown?: (e: { key: string; shiftKey?: boolean; nativeEvent?: { isComposing?: boolean }; preventDefault: () => void }) => void }): ReturnType<typeof ce> {
+  onKeyDown?: (e: { key: string; shiftKey?: boolean; nativeEvent?: { isComposing?: boolean }; preventDefault: () => void }) => void }): El {
   const I = primitives()?.Input, { onChange, icon, className, ...rest } = props
   if (isComp(I)) return ce(I as never, { ...rest, ...(icon ? { icon } : {}), ...(className ? { className } : {}), onChange: (e: { target: { value: string } }) => onChange(e.target.value) })
   return ce('span', { className: `dsha-input-wrap${className ? ` ${className}` : ''}` }, icon ?? null,
     ce('input', { ...rest, className: 'dsha-cab-in', style: { flex: 1, minWidth: 0 }, onChange: (e: { target: { value: string } }) => onChange(e.target.value) }))
 }
-export function NSwitch(props: { checked: boolean; onChange: (next: boolean) => void; label: string; disabled?: boolean; readonly 'data-testid'?: string }): ReturnType<typeof ce> {
+export function NSwitch(props: { checked: boolean; onChange: (next: boolean) => void; label: string; disabled?: boolean; readonly 'data-testid'?: string }): El {
   const S = primitives()?.Switch, { 'data-testid': tid, ...rest } = props; if (isComp(S)) return ce('span', { 'data-testid': tid, style: { display: 'inline-flex' } }, ce(S as never, rest as never))
   return ce('button', { type: 'button', role: 'switch', 'aria-checked': props.checked, 'aria-label': props.label, disabled: props.disabled, 'data-testid': tid,
     className: `dsha-switch-fb${props.checked ? ' on' : ''}`, onClick: () => props.onChange(!props.checked) }, ce('span', { className: 'dsha-switch-thumb' }))
 }
 export function NTag(props: { tone?: 'outline' | 'solid' | 'neutral' | 'quiet' | 'success' | 'info' | 'warning' | 'danger'; className?: string; readonly 'data-testid'?: string;
-  children?: unknown }): ReturnType<typeof ce> {
+  children?: unknown }): El {
   const T = primitives()?.Tag
   if (isComp(T)) { const inner = ce(T as never, { tone: props.tone ?? 'neutral', ...(props.className ? { className: props.className } : {}) }, props.children as never);
     return props['data-testid'] ? ce('span', { 'data-testid': props['data-testid'], style: { display: 'inline-flex' } }, inner) : inner }
   const map: Record<string, string> = { success: ' ok', warning: ' warn', danger: ' err' }
   return ce('span', { className: `dsha-cab-tag${map[props.tone ?? 'neutral'] ?? ''}${props.className ? ` ${props.className}` : ''}`, 'data-testid': props['data-testid'] }, props.children as never)
 }
-export const NStateDot = (props: { state: 'done' | 'warning' | 'ongoing' | 'error' | 'idle'; size?: number; className?: string }): ReturnType<typeof ce> =>
+export const NStateDot = (props: { state: 'done' | 'warning' | 'ongoing' | 'error' | 'idle'; size?: number; className?: string }): El =>
   isComp(primitives()?.StateDot) ? ce(primitives()!.StateDot as never, props as never)
     : ce('span', { className: `dsha-dot-fb ${props.state}${props.className ? ` ${props.className}` : ''}`, 'aria-hidden': true })
-export const NTextShimmer = (props: { active?: boolean; className?: string; children: unknown }): ReturnType<typeof ce> =>
+export const NTextShimmer = (props: { active?: boolean; className?: string; children: unknown }): El =>
   isComp(primitives()?.TextShimmer) ? ce(primitives()!.TextShimmer as never, props as never) : ce('span', { className: props.className }, props.children as never)
-export const NFileIcon = (props: { path?: string; kind?: string; size?: number }): ReturnType<typeof ce> =>
+export const NFileIcon = (props: { path?: string; kind?: string; size?: number }): El =>
   isComp(primitives()?.FileTypeIcon)
     ? ce(primitives()!.FileTypeIcon as never, (props.path ? { path: props.path, size: props.size ?? 20 } : { kind: props.kind ?? 'markdown', size: props.size ?? 20 }) as never)
       : NIcon('DeliverDoc', props.size ?? 18)
 
-export function NInlineEditor(props: { value: string; label: string; onChange: (v: string) => void; onSave: () => void; onCancel: () => void; className?: string }): ReturnType<typeof ce> {
+export function NInlineEditor(props: { value: string; label: string; onChange: (v: string) => void; onSave: () => void; onCancel: () => void; className?: string }): El {
   const E = primitives()?.InlineEditor
   if (isComp(E)) return ce(E as never, props as never)
   return ce('textarea', { className: `dsha-cab-ta dsha-inline-fb${props.className ? ` ${props.className}` : ''}`, rows: 2, 'aria-label': props.label, value: props.value, autoFocus: true,
@@ -95,7 +95,7 @@ export function NInlineEditor(props: { value: string; label: string; onChange: (
         props.onSave() } } })
 }
 
-export function NDiffBlock(props: { path: string; oldText: string; newText: string; lang: 'zh' | 'en' }): ReturnType<typeof ce> {
+export function NDiffBlock(props: { path: string; oldText: string; newText: string; lang: 'zh' | 'en' }): El {
   const D = primitives()?.DiffBlock, zh = props.lang === 'zh'
   if (isComp(D)) {
     return ce(D as never, { diffs: [{ path: props.path, oldText: props.oldText, newText: props.newText }], maxLines: 10,
@@ -107,9 +107,9 @@ export function NDiffBlock(props: { path: string; oldText: string; newText: stri
     ce('div', { className: 'dsha-cab-box drop' }, ce('strong', undefined, zh ? '刚提出的新规矩' : 'Proposed'), ce('div', undefined, props.newText)))
 }
 
-export interface NMenuItem { id: string; label: string; icon?: ReturnType<typeof ce>; disabled?: boolean; danger?: boolean }
-export function NMenu(props: { open: boolean; anchor: ReturnType<typeof ce>; items: readonly NMenuItem[]; selectedId?: string; onSelect: (id: string) => void; onClose: () =>
-  void; align?: 'start' | 'end'; side?: 'bottom' | 'top'; portal?: boolean; readonly 'data-testid'?: string }): ReturnType<typeof ce> {
+export interface NMenuItem { id: string; label: string; icon?: El; disabled?: boolean; danger?: boolean }
+export function NMenu(props: { open: boolean; anchor: El; items: readonly NMenuItem[]; selectedId?: string; onSelect: (id: string) => void; onClose: () =>
+  void; align?: 'start' | 'end'; side?: 'bottom' | 'top'; portal?: boolean; readonly 'data-testid'?: string }): El {
   const M = primitives()?.Menu, { 'data-testid': tid, ...rest } = props
   if (isComp(M)) return ce('span', { 'data-testid': tid, style: { display: 'inline-flex' } }, ce(M as never, { ...rest, compact: true } as never))
   return ce('span', { className: 'dsha-card-more', 'data-testid': tid }, props.anchor, props.open
@@ -118,7 +118,7 @@ export function NMenu(props: { open: boolean; anchor: ReturnType<typeof ce>; ite
 }
 
 export function NModal(props: { open: boolean; title: string; description?: string | undefined; closeLabel: string; onClose: () =>
-  void; footer?: ReturnType<typeof ce>; children?: unknown }): ReturnType<typeof ce> | null {
+  void; footer?: El; children?: unknown }): El | null {
   if (!props.open) return null
   const M = primitives()?.Modal
   if (isComp(M)) return ce(M as never, props as never)
@@ -129,7 +129,7 @@ export function NModal(props: { open: boolean; title: string; description?: stri
 
 export function NRiskConfirm(props: { open: boolean; title: string; description: string; acknowledgeLabel: string; cancelLabel: string; closeLabel: string; confirmLabel: string;
   acknowledged: boolean; disabled?: boolean; onAcknowledgedChange: (v: boolean) =>
-  void; onCancel: () => void; onConfirm: () => void }): ReturnType<typeof ce> | null {
+  void; onCancel: () => void; onConfirm: () => void }): El | null {
   if (!props.open) return null
   const R = primitives()?.RiskConfirmation
   if (isComp(R)) return ce(R as never, props as never)
@@ -155,7 +155,7 @@ export function showCabinetToast(text: string, opts?: { tone?: 'success' | 'warn
 export function clearCabinetToast(seq?: number): void { emitToast(seq === undefined ? [] : toastQueue.filter(m => m.seq !== seq)) }
 export function registerToastOverlay(ctx: ClientContext): void {
   const slots = ctx.slots; if (slots === undefined) return
-  function CabinetToastOverlay(): ReturnType<typeof ce> | null {
+  function CabinetToastOverlay(): El | null {
     const { useEffect, useState } = reactSurface(), [list, setList] = useState<readonly ToastMsg[]>(() => toastQueue), T = primitives()?.Toast, native = isComp(T)
     useEffect(() => { setList(toastQueue); const fn = (): void => setList(toastQueue); toastListeners.add(fn); return () => { toastListeners.delete(fn) } }, [])
     const seqSig = list.map(m => m.seq).join(',')

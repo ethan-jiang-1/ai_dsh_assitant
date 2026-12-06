@@ -4,14 +4,14 @@ import { injectSlots } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { NIcon, showCabinetToast } from './chrome/primitives'
-import { createElement as ce, reactSurface } from './chrome/runtime'
+import { createElement as ce, reactSurface, type El } from './chrome/runtime'
 
 const PIN_ERR: Readonly<Record<string, readonly [zh: string, en: string]>> = {
   message_not_found: ['未找到该条回复记录，可能已被清理。', 'Reply message was not found.'],
   empty_extract: ['当前回复仅含链接或代码块，没有可摘录的正文要点。', 'Reply only contained links or code blocks; nothing to pin.'],
   restricted_content: ['该内容包含受限外链或模式，无法直接记入长期记忆。', 'Content contains restricted URLs or patterns and cannot be pinned.'],
 }
-export function createAssistantPinAction(ctx: ClientContext, store: CabinetClientStore): (props: { messageId?: string; sessionId?: string }) => ReturnType<typeof ce> | null {
+export function createAssistantPinAction(ctx: ClientContext, store: CabinetClientStore): (props: { messageId?: string; sessionId?: string }) => El | null {
   return function CabinetAssistantPinAction({ messageId, sessionId }) {
     const lang = useProductLang(), { useState } = reactSurface(), state = useCabinetState(store), [status, setStatus] = useState<'idle' | 'busy' | 'pinned'>('idle')
     const activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot()

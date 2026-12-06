@@ -2,7 +2,7 @@
  * Pure presentation helpers (`stripUnsafeHtml`, `MarkdownSafe`) rendered with React text nodes only.
  * @module dsh-smart-assistant/client/hub/markdown-safe
  */
-import { createElement as ce } from '../chrome/runtime'
+import { createElement as ce, type El } from '../chrome/runtime'
 
 /**
  * BUG-170: React renders every node as an escaped text child (no `dangerouslySetInnerHTML`, no
@@ -21,8 +21,8 @@ export function stripUnsafeHtml(raw: string): string {
   return raw.split(/(```[\s\S]*?```|`[^`\n]+`)/gu).map((part, i) => (i % 2 === 1 ? part : stripTagMarkup(part))).join('')
 }
 
-function renderInline(line: string, prefix: string, onOpenCitation?: (target: string) => void): Array<string | ReturnType<typeof ce>> {
-  const out: Array<string | ReturnType<typeof ce>> = [], LOCAL_RE = /^(?:[\p{L}\p{N}_./()（）-]|%[0-9A-Fa-f]{2}|(?<=\S) (?=\S))+\.[A-Za-z0-9]{1,8}(?::L\d+(?:-L?\d+)?|#[^\s`<>]+)?$/u
+function renderInline(line: string, prefix: string, onOpenCitation?: (target: string) => void): Array<string | El> {
+  const out: Array<string | El> = [], LOCAL_RE = /^(?:[\p{L}\p{N}_./()（）-]|%[0-9A-Fa-f]{2}|(?<=\S) (?=\S))+\.[A-Za-z0-9]{1,8}(?::L\d+(?:-L?\d+)?|#[^\s`<>]+)?$/u
   let cursor = 0, idx = 0
   for (const m of line.matchAll(/(\*\*[^*]+\*\*|`[^`]+`|\[[^\]\n]+\]\((?:https?:\/\/[^)\s]+|(?:[^()\s]|\([^)\s]*\))+)\))/gu)) {
     const start = m.index ?? 0
@@ -53,8 +53,8 @@ const splitRow = (line: string): string[] => line.trim().replace(/^\|/u, '').rep
 const isSep = (line: string): boolean => line.includes('|') && splitRow(line).every(c => /^:?-{2,}:?$/u.test(c))
 
 export interface MarkdownSafeProps { content: string; onOpenCitation?: (target: string) => void }
-export function MarkdownSafe(props: MarkdownSafeProps): ReturnType<typeof ce> {
-  const lines = stripUnsafeHtml(props.content).split(/\r?\n/u), blocks: Array<ReturnType<typeof ce>> = []
+export function MarkdownSafe(props: MarkdownSafeProps): El {
+  const lines = stripUnsafeHtml(props.content).split(/\r?\n/u), blocks: Array<El> = []
   let i = 0, bk = 0
   while (i < lines.length) {
     const trimmed = (lines[i] ?? '').trim()
@@ -73,7 +73,7 @@ export function MarkdownSafe(props: MarkdownSafeProps): ReturnType<typeof ce> {
       blocks.push(ce('blockquote', { key: `q:${String(bk++)}`, className: 'dsha-md-q' }, ...renderInline(q.join(' '), `qi:${String(bk)}`, props.onOpenCitation))); continue
     }
     if (/^(?:[-*+]|\d+\.)\s+/u.test(trimmed)) {
-      const ordered = /^\d+\./u.test(trimmed), re = ordered ? /^\d+\.\s+/u : /^[-*+]\s+/u, items: Array<ReturnType<typeof ce>> = []
+      const ordered = /^\d+\./u.test(trimmed), re = ordered ? /^\d+\.\s+/u : /^[-*+]\s+/u, items: Array<El> = []
       while (i < lines.length
         && re.test((lines[i] ?? '').trim())) { items.push(ce('li',
           { key: `li:${String(i)}` }, ...renderInline((lines[i] ?? '').trim().replace(re, ''), `lii:${String(i)}`, props.onOpenCitation))); i++ }

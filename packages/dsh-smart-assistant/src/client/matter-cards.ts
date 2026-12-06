@@ -9,7 +9,7 @@ import { canOpenDispatchDeliverable, deliverableOrFallback, injectSlots, matterD
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useT } from './chrome/i18n'
 import { showCabinetToast, smBtn } from './chrome/primitives'
-import { createElement as ce, reactSurface, readOptionalService, subscribeOptionalServices } from './chrome/runtime'
+import { createElement as ce, reactSurface, readOptionalService, subscribeOptionalServices, type El } from './chrome/runtime'
 import { openDeliverableInReader } from './reader-tab'
 
 interface NativeQuestionOption { label: string; description?: string }
@@ -82,7 +82,7 @@ function resolveMatterBase(state: ReturnType<CabinetClientStore['getSnapshot']>,
   return { args, kv, matterId, sessionId, matter, title, targetSid, isErr, view, baseSt }
 }
 
-function renderMatterCard(ctx: ClientContext, store: CabinetClientStore, phase: 'preparing' | 'start' | 'result', block: ToolViewBlock, keyPrefix: string): ReturnType<typeof ce> {
+function renderMatterCard(ctx: ClientContext, store: CabinetClientStore, phase: 'preparing' | 'start' | 'result', block: ToolViewBlock, keyPrefix: string): El {
   const [lang, t] = useT(), { useEffect, useState } = reactSurface(), state = useCabinetState(store)
   const { args, kv, matterId, sessionId, matter, title, targetSid, isErr, view, baseSt } = resolveMatterBase(state, phase, block, lang)
   const [pendingAnswers, setPendingAnswers] = useState<Readonly<Record<string, string>>>({}), [uqPicks, setUqPicks] = useState<Readonly<Record<string, readonly string[]>>>({}),
@@ -183,7 +183,7 @@ function renderMatterCard(ctx: ClientContext, store: CabinetClientStore, phase: 
       : ce('span', { className: 'dsha-view-muted' }, isErr ? resultText(block) : t('正在准备卷宗…', 'Preparing thread…'))))
 }
 
-export function createOpenMatterToolView(ctx: ClientContext, store: CabinetClientStore): (props: CabinetToolViewProps) => ReturnType<typeof ce> {
+export function createOpenMatterToolView(ctx: ClientContext, store: CabinetClientStore): (props: CabinetToolViewProps) => El {
   return function CabinetOpenMatterCard({ phase, block }) {
     const [lang, t] = useT(), state = useCabinetState(store)
     const { matterId, matter, title, targetSid, isErr, baseSt } = resolveMatterBase(state, phase, block, lang)
@@ -195,12 +195,12 @@ export function createOpenMatterToolView(ctx: ClientContext, store: CabinetClien
   }
 }
 
-function TurnMatterCardItem({ ctx, store, block }: { ctx: ClientContext; store: CabinetClientStore; block: ToolViewBlock }): ReturnType<typeof ce> {
+function TurnMatterCardItem({ ctx, store, block }: { ctx: ClientContext; store: CabinetClientStore; block: ToolViewBlock }): El {
   return renderMatterCard(ctx, store, block.kind === 'tool-result' ? 'result' : (block.phase ?? 'start'), block, 'dsha-turn-matter')
 }
 
 /** Uncollapsed turn-level Matter Cards rendered directly below the Lobby assistant reply (`conversation.chat.turnTail`). */
-export function createMatterTurnTail(ctx: ClientContext, store: CabinetClientStore): (props: TurnTailProps) => ReturnType<typeof ce> | null {
+export function createMatterTurnTail(ctx: ClientContext, store: CabinetClientStore): (props: TurnTailProps) => El | null {
   return function CabinetMatterTurnTail({ turn, useChat }) {
     const { useRef } = reactSurface()
     const cacheRef = useRef<{ sig: string; blocks: readonly ToolViewBlock[] }>({ sig: '', blocks: [] })
@@ -234,7 +234,7 @@ function parseAskResultFallback(raw: string): { status: string; summary?: string
   const body = raw.replace(/^\[cabinet_ask[^\]]*\]\s*/u, '').trim()
   return { status, ...(body !== '' && status !== 'running' ? { summary: body.slice(0, 200) } : {}) }
 }
-export function createCabinetAskToolView(ctx: ClientContext, store: CabinetClientStore): (props: CabinetToolViewProps) => ReturnType<typeof ce> {
+export function createCabinetAskToolView(ctx: ClientContext, store: CabinetClientStore): (props: CabinetToolViewProps) => El {
   return function CabinetAskCard({ phase, block }) {
     const [lang, t] = useT(), state = useCabinetState(store), args = parseArgs(block), rawText = phase === 'result' ? resultText(block) : '', kv = phase === 'result' ? parseKV(rawText) : {},
       dispatchId = kv.dispatchId || undefined, toId = kv.to ?? (typeof args.to === 'string' ? args.to.trim() : ''), seat = state.manifest.seats.find(s => s.id === toId)

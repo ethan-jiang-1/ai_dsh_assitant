@@ -6,7 +6,7 @@ import { injectSlots } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, useT } from './chrome/i18n'
 import { NIcon, NTag, showCabinetToast, smBtn } from './chrome/primitives'
-import { createElement as ce, reactSurface } from './chrome/runtime'
+import { createElement as ce, reactSurface, type El } from './chrome/runtime'
 
 interface TurnGrowthScan { proposalIds: readonly string[]; skills: readonly string[]; kbDocs: readonly string[] }
 const parseObj = (raw: string): Record<string, unknown> | undefined => { try { const v = JSON.parse(raw) as unknown;
@@ -66,7 +66,7 @@ function GrowthProposalCard({ store, proposal }: { store: CabinetClientStore; pr
       proposal.status === 'applied' && proposal.kind === 'skill' ? smBtn('outline', t('撤回', 'Revert'), () => act('revert'), { disabled: busy }) : null))
 }
 
-export function createGrowthTurnTail(store: CabinetClientStore): (props: { turn?: number | { turn?: number }; useChat?: <T>(sel: (snap: unknown) => T) => T }) => ReturnType<typeof ce> | null {
+export function createGrowthTurnTail(store: CabinetClientStore): (props: { turn?: number | { turn?: number }; useChat?: <T>(sel: (snap: unknown) => T) => T }) => El | null {
   return function CabinetGrowthTurnTail({ turn, useChat }) {
     const [lang, t] = useT(), { useRef, useState } = reactSurface(), state = useCabinetState(store)
     const [openKey, setOpenKey] = useState<string | undefined>(), cacheRef = useRef<{ sig: string; scan: TurnGrowthScan }>({ sig: '', scan: { proposalIds: [], skills: [], kbDocs: [] } })
@@ -96,7 +96,7 @@ export function createGrowthTurnTail(store: CabinetClientStore): (props: { turn?
   }
 }
 
-export function createDeliverableGrowthAction(store: CabinetClientStore): (props: { actionUrl?: string }) => ReturnType<typeof ce> | null {
+export function createDeliverableGrowthAction(store: CabinetClientStore): (props: { actionUrl?: string }) => El | null {
   return function CabinetDeliverableGrowthAction({ actionUrl }) {
     const [lang, t] = useT(), { useState } = reactSurface(), [busy, setBusy] = useState(false)
     if (typeof actionUrl !== 'string' || actionUrl.trim() === '') return null

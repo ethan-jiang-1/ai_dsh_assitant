@@ -4,13 +4,13 @@ import { findPrimarySeat, useCabinetState } from './api'
 import { autoSlug, flattenSchedules, fmtLocalDateTime, fmtRoutineReason, fmtRoutineTrigger, openSchedulesPanel, openSessionAndClose, readableSessionRef, registerNavPanel, tierBadge } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, useT } from './chrome/i18n'
-import { NIcon, NSwitch, NTag, onVal, showCabinetToast, smBtn } from './chrome/primitives'
-import { createElement as ce, reactSurface } from './chrome/runtime'
+import { NIcon, NSwitch, NTag, cabCard as card, cabMuted as muted, cabRow as row, cabStack as stack, onVal, showCabinetToast, smBtn } from './chrome/primitives'
+import { createElement as ce, reactSurface, type El } from './chrome/runtime'
 import { openRightTabForSession } from './reader-tab'
 
 export const CABINET_ROUTINES_PANEL_ID = 'cabinet-routines'
 
-export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStore): () => ReturnType<typeof ce> {
+export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStore): () => El {
   return function CabinetRoutinesPanel() {
     const [lang, t] = useT(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store)
     const [busyId, setBusyId] = useState<string | undefined>(), busyRef = useRef(false)
@@ -64,31 +64,31 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
               ce('p', { className: 'dsha-page-sub' },
                 t('这里统一管理你的常驻流程规则与主理人设定的定时提醒（点击下方提醒可直达右栏详情，或在「自动化任务」查看全部日程）。',
                   'Manage reusable flow rules and standing reminders here (click a reminder for right-pane detail or open Automations).'))),
-            ce('div', { className: 'dsha-cab-row' },
+            row([
               smBtn('primary', t('新建规则', 'New Rule'), () => setCreating(v => !v), { icon: NIcon('Plus', 13), 'data-testid': 'dsha-routine-add' }),
               smBtn('ghost', t('去「自动化任务」', 'Open Automations'), openNativeSchedules, { icon: NIcon('Clock', 14), 'data-testid': 'dsha-routines-open-schedules' }),
               primary?.currentSessionId
                 ? smBtn('outline', t(`回到${primary.displayName}`, `Back to ${primary.displayName}`), () => openSessionAndClose(ctx, primary.currentSessionId!),
-                  { 'data-testid': 'dsha-routines-back-primary' }) : null)),
-          creating ? ce('div', { className: 'dsha-cab-card', 'data-testid': 'dsha-routine-form' },
-            ce('div', { className: 'dsha-cab-row' },
+                  { 'data-testid': 'dsha-routines-back-primary' }) : null])),
+          creating ? card([
+            row([
               ce('input', { className: 'dsha-cab-in', style: { flex: 1 }, 'data-testid': 'dsha-routine-title', placeholder: t('规则名称', 'Title'), value: rtitle, onChange: onVal(setRtitle) }),
               ce('select', { className: 'dsha-cab-in', value: rseat, onChange: onVal(setRseat) },
                 ce('option', { value: '' }, t('默认主理人', 'Default primary')),
                 ...state.manifest.seats.filter(s => !s.disabled).map(s => ce('option', { key: s.id, value: s.id }, s.displayName))),
               ce('select', { className: 'dsha-cab-in', value: rtrigger, onChange: onVal(v => setRtrigger(v as 'manual' | 'desk-inbox')) },
                 ce('option', { value: 'manual' }, t('手动触发', 'Manual')),
-                ce('option', { value: 'desk-inbox' }, t('收件箱落入', 'Desk inbox')))),
+                ce('option', { value: 'desk-inbox' }, t('收件箱落入', 'Desk inbox')))]),
             ce('input', { className: 'dsha-cab-in', style: { width: '100%', boxSizing: 'border-box' }, 'data-testid': 'dsha-routine-prompt',
               placeholder: t('触发时发给负责幕僚的执行指令', 'Prompt sent to advisor when triggered'), value: rprompt, onChange: onVal(setRprompt) }),
             ce('details', { className: 'dsha-adv-details', 'data-testid': 'dsha-routine-form-advanced' },
               ce('summary', { className: 'dsha-adv-summary' }, t('高级选项：自定义规则标识', 'Advanced: Custom rule ID')),
-              ce('div', { className: 'dsha-cab-row', style: { marginTop: '8px' } },
+              row([
                 ce('input', { className: 'dsha-cab-in', style: { width: '210px' }, 'data-testid': 'dsha-routine-id', placeholder: t('留空自动生成（如 weekly-risk）', 'Auto if blank (e.g. weekly-risk)'),
-                  value: rid, onChange: onVal(setRid) }))),
-            ce('div', { className: 'dsha-cab-row' },
+                  value: rid, onChange: onVal(setRid) })], { style: { marginTop: '8px' } })),
+            row([
               smBtn('primary', t('保存规则', 'Save Rule'), onCreate, { 'data-testid': 'dsha-routine-submit', disabled: busyId !== undefined }),
-              smBtn('outline', t('取消', 'Cancel'), () => setCreating(false)))) : null,
+              smBtn('outline', t('取消', 'Cancel'), () => setCreating(false))])], { 'data-testid': 'dsha-routine-form' }) : null,
           routines.length === 0 ? ce('div', { className: 'dsha-empty-row' }, ce('span', undefined, t('当前尚未配置流程规则（可在 shared/routines.json 中声明）。', 'No routines configured yet.')))
             : ce('div', { className: 'dsha-cab-grid' }, ...routines.map(r => {
                 const rawSeat = r.seatId !== undefined ? state.manifest.seats.find(s => s.id === r.seatId) : undefined, seatDisabled = rawSeat?.disabled === true, seat = seatDisabled ? undefined
@@ -96,17 +96,18 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
                 const trigIcon = NIcon(r.trigger === 'schedule' ? 'Clock' : r.trigger === 'desk-inbox' ? 'DeliverDoc' : 'Think', 13), trigText = fmtRoutineTrigger(r, lang),
                   reasonText = fmtRoutineReason(r, state, lang)
                 const disabledHint = seatDisabled && rawSeat ? t(`请先在「我的幕僚」启用 ${rawSeat.displayName}`, `Enable ${rawSeat.displayName} in My Team first`) : undefined
-                return ce('div', { key: r.id, className: 'dsha-cab-card', 'data-testid': `dsha-routine-card-${r.id}` },
-                  ce('div', { className: 'dsha-cab-row dsha-between' }, ce('strong', { style: { fontWeight: 500, fontSize: '14px' } }, r.title),
+                return card([
+                  row([ce('strong', { style: { fontWeight: 500, fontSize: '14px' } }, r.title),
                     NSwitch({ checked: r.enabled && !seatDisabled, disabled: busyId !== undefined || (seatDisabled && !r.enabled), label: r.enabled
-                      ? t(`暂停 ${r.title}`, `Pause ${r.title}`) : t(`开启 ${r.title}`, `Enable ${r.title}`), 'data-testid': `dsha-routine-toggle-${r.id}`, onChange: next => onToggle(r.id, next) })),
-                  r.description ? ce('div', { className: 'dsha-view-muted' }, r.description) : null,
-                  ce('div', { className: 'dsha-cab-row' }, NTag({ tone: 'neutral', children: ce('span', { className: 'dsha-cab-row', style: { gap: '4px' } }, trigIcon, trigText) }), rawSeat
+                      ? t(`暂停 ${r.title}`, `Pause ${r.title}`) : t(`开启 ${r.title}`, `Enable ${r.title}`), 'data-testid': `dsha-routine-toggle-${r.id}`,
+                        onChange: next => onToggle(r.id, next) })], { className: 'dsha-cab-row dsha-between' }),
+                  r.description ? muted(r.description) : null,
+                  row([NTag({ tone: 'neutral', children: ce('span', { className: 'dsha-cab-row', style: { gap: '4px' } }, trigIcon, trigText) }), rawSeat
                     && seatDisabled ? NTag({ tone: 'warning',
                       children: t(`${rawSeat.displayName} 已停用 · 已暂停`, `${rawSeat.displayName} disabled · paused`) }) : seat ? NTag({ tone: 'outline', children: `${seat.displayName} · ${tierBadge(seat.preset,
-                        lang)}` }) : null),
+                        lang)}` }) : null]),
                   r.lastTrigger !== undefined || r.sourceSessionId !== undefined || r.sourceQuote !== undefined
-                    ? ce('div', { className: 'dsha-cab-row', style: { flexWrap: 'wrap', gap: '4px' } },
+                    ? row([
                       r.lastTrigger !== undefined
                         ? NTag({
                           tone: 'info',
@@ -121,24 +122,25 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
                           () => openSessionAndClose(ctx, r.sourceSessionId!),
                           { 'data-testid': `dsha-routine-source-${r.id}`, title: r.sourceQuote ?? '' },
                         )
-                        : NTag({ tone: 'quiet', 'data-testid': `dsha-routine-source-${r.id}`, children: t('内置默认例程', 'Built-in default') }))
+                        : NTag({ tone: 'quiet', 'data-testid': `dsha-routine-source-${r.id}`, children: t('内置默认例程', 'Built-in default') })], { style: { flexWrap: 'wrap', gap: '4px' } })
                     : null,
-                  ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between', marginTop: 'auto', paddingTop: '4px' } },
+                  row([
                     ce('span', { className: 'dsha-view-muted', style: { fontSize: '12px' },
                       ...(r.lastRunAt ? { title: t(`上次运行（UTC）：${r.lastRunAt}`, `Last run (UTC): ${r.lastRunAt}`) } : {}) }, r.lastRunAt ? `${t('上次：',
                         'Last: ')}${fmtLocalDateTime(r.lastRunAt)}${reasonText ? ` · ${reasonText}` : ''}` : t('尚未试跑', 'Never run yet')),
-                    ce('div', { className: 'dsha-cab-row', style: { gap: '6px' } },
+                    row([
                       smBtn('ghost', t('删除', 'Delete'), () => onDelete(r.id, r.title), { disabled: busyId !== undefined, 'data-testid': `dsha-routine-del-${r.id}` }),
                       smBtn('primary', busyId === r.id ? t('触发中…', 'Running…') : t('立即试跑', 'Run now'), () => onRun(r.id),
-                        { disabled: busyId !== undefined || seatDisabled, ...(disabledHint !== undefined ? { title: disabledHint } : {}), 'data-testid': `dsha-routine-run-${r.id}` }))))
+                        { disabled: busyId !== undefined || seatDisabled, ...(disabledHint !== undefined ? { title: disabledHint } : {}), 'data-testid': `dsha-routine-run-${r.id}` })],
+                          { style: { gap: '6px' } })], { style: { justifyContent: 'space-between', marginTop: 'auto', paddingTop: '4px' } })],
+                            { key: r.id, 'data-testid': `dsha-routine-card-${r.id}` })
               })),
           ce('section', { className: 'dsha-cab-card', 'data-testid': 'dsha-routines-schedules-section' },
-            ce('div', { className: 'dsha-cab-row dsha-between' },
+            row([
               ce('strong', { style: { fontWeight: 500, fontSize: '14px' } }, t('主理人设定的定时提醒', 'Standing Scheduled Reminders')),
-                ce('span', { className: 'dsha-view-muted', style: { fontSize: '12px' } }, t('点击查看右栏执行详情', 'Open right-pane detail'))),
-            schedules.length === 0 ? ce('div', { className: 'dsha-view-muted' }, t('暂无激活中的定时提醒；在对话里说「每周五 17:00 提醒我…」即可自动创建。', 'No active scheduled reminders yet.'))
-              : ce('div', { className: 'dsha-view-stack' },
-                ...schedules.map(item => smBtn('outline', `${item.title} · ${item.seatName}${item.scheduledAt ? ` (${item.scheduledAt})` : ''}`, () => openScheduleDetail(item.id, item.seatId),
+                ce('span', { className: 'dsha-view-muted', style: { fontSize: '12px' } }, t('点击查看右栏执行详情', 'Open right-pane detail'))], { className: 'dsha-cab-row dsha-between' }),
+            schedules.length === 0 ? muted(t('暂无激活中的定时提醒；在对话里说「每周五 17:00 提醒我…」即可自动创建。', 'No active scheduled reminders yet.'))
+              : stack(schedules.map(item => smBtn('outline', `${item.title} · ${item.seatName}${item.scheduledAt ? ` (${item.scheduledAt})` : ''}`, () => openScheduleDetail(item.id, item.seatId),
                   { key: `${item.seatId}:${item.id}`, 'data-testid': `dsha-routine-sched-${item.id}` })))))))
   }
 }

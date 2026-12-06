@@ -22,6 +22,7 @@ export function reactSurface(): typeof import('react') {
 export const createElement: typeof import('react')['createElement'] = ((
   ...args: Parameters<typeof import('react')['createElement']>
 ): ReturnType<typeof import('react')['createElement']> => reactSurface().createElement(...args)) as typeof import('react')['createElement']
+export type El = ReturnType<typeof createElement>
 
 const optSvc = new WeakMap<object, Map<string, { readonly token: symbol; readonly svc: unknown }[]>>(), optSub = new WeakMap<object, Set<() => void>>()
 export function provideOptionalService(ctx: { readonly root: object }, name: string, svc: unknown): () => void {

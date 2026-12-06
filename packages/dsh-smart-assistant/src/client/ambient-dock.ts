@@ -6,12 +6,12 @@ import { injectSlots, openSpecialistTarget } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, useT } from './chrome/i18n'
 import { NIcon, NStateDot, NTextShimmer } from './chrome/primitives'
-import { createElement as ce, reactSurface } from './chrome/runtime'
+import { createElement as ce, reactSurface, type El } from './chrome/runtime'
 
 const dismissedApplied = new Set<string>()
 export const clipText = (text: string, max = 32): string => { const chars = Array.from(text); return chars.length > max ? `${chars.slice(0, max).join('')}…` : text }
 
-export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore): (props: { sessionId?: string }) => ReturnType<typeof ce> | null {
+export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore): (props: { sessionId?: string }) => El | null {
   return function CabinetAmbientDock({ sessionId }) {
     const [lang, t] = useT(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store), [busy, setBusy] = useState(false),
       [dockErr, setDockErr] = useState<string | undefined>(), [, bumpSeen] = useState(0), busyRef = useRef(false)
@@ -51,7 +51,7 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
     const propClip = topProp ? clipText(topProp.bullet, 32) : '', propTxt = topProp
       ? (topProp.status === 'pending' ? t(`记住「${propClip}」？`, `Remember "${propClip}"?`) : t(`已记住「${propClip}」`, `Remembered "${propClip}"`)) : ''
     const conflictTxt = topConflict ? t(`采纳新规矩「${clipText(topConflict.proposedClaim, 24)}」？`, `Adopt "${clipText(topConflict.proposedClaim, 24)}"?`) : ''
-    const pill = (testId: string, mod: string, title: string | undefined, txtContent: ReadonlyArray<unknown>, ...tail: Array<ReturnType<typeof ce> | null>) =>
+    const pill = (testId: string, mod: string, title: string | undefined, txtContent: ReadonlyArray<unknown>, ...tail: Array<El | null>) =>
       ce('span', { className: `dsha-dock-pill${mod ? ` ${mod}` : ''}`, 'data-testid': testId }, ce('span', { className: 'dsha-dock-txt', title }, ...(txtContent as never[])), ...tail)
     const dBtn = (label: string, onClick: () => void, opts?: { ghost?: boolean; testId?: string; disabled?: boolean; aria?: string; expanded?: boolean }) =>
       ce('button', { type: 'button', className: `dsha-dock-btn${opts?.ghost ? ' ghost'

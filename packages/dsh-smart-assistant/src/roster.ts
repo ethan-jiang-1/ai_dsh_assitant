@@ -34,7 +34,7 @@ export function apply(ctx: Context): void {
   ctx.inject(['commands'], (cmdCtx) => {
     cmdCtx.effect(() => cmdCtx.commands.register({
       name: 'routine',
-      description: 'List or trigger configured cabinet Routines (e.g. /routine or /routine morning-brief).',
+      description: '查看或一键触发常规流程 / List or run standing routines',
       input: { hint: '[routine-id]' },
       handler: async ({ rawInput }) => {
         const q = rawInput.trim()

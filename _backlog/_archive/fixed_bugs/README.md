@@ -351,3 +351,8 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-456](BUG-456-message-branch-button-bypasses-fork-isolation.md) | `theme-styles` 用跨语言结构选择器隐藏回复工具条中 `[data-slot="conversation.chat.assistant-actions"] + button` 分支按钮，堵住绕过专事与席位分叉隔离的入口 | 2026-12-07 |
 | [BUG-457](BUG-457-lobby-hero-clipped-at-top-on-short-viewport.md) | `theme-styles` 对首屏滚动容器覆盖 `justify-content: safe center` 与上下安全内边距解决 `720×450` 顶边不可逆裁切，并在 `geometry-invariants` 固化 `heroBrandTopClip` 守卫 | 2026-12-07 |
 | [BUG-458](BUG-458-english-companion-tabs-truncated-at-88px.md) | `theme-styles` 将会话顶栏页签文字上限由 88px 放宽至 148px（窄屏 112px），消除英文 `Progress & Files` 与 `Memory & Rules` 在宽屏下的恒定截断 | 2026-12-07 |
+| [BUG-459](BUG-459-message-feedback-otel-leak-on-sealed-seats.md) | `cordis.patch.yml` 禁用 `message-feedback` 与 `ui-message-feedback` 并同步登记 `product.md` 覆盖台账，消除离线机密席及全部回复的赞/踩与外部对话日志遥测弹窗 | 2026-12-07 |
+| [BUG-460](BUG-460-header-context-menu-bypasses-seat-matter-isolation.md) | `brand-and-home` 捕获阶段拦截会话顶栏 `header[data-window-drag]` 的 `contextmenu` 与 `Shift+F10`/`ContextMenu` 键，堵住右键归档主理人锁死与分叉离线机密席的绕行口 | 2026-12-07 |
+| [BUG-461](BUG-461-automations-new-task-spawns-unbound-temp-chat.md) | `brand-and-home` 拦截原生「自动化任务」`+ 新建` 与下拉首项「通过对话创建」并路由回私人主理人聚焦输入，杜绝孤儿临时会话泄漏且完整保留「手动创建」表单 | 2026-12-07 |
+| [BUG-462](BUG-462-routine-starter-dead-when-empty-and-english-slash-copy.md) | `composer-controls` 放开空例程 `/routine` 弹窗提供直达「流程规则」引导项解决第 3 张起手卡死点，`roster.ts` 收敛 `/routine` 为简洁中英双语说明 | 2026-12-07 |
+| [BUG-463](BUG-463-ephemeral-right-guide-files-leak-and-branch-gap.md) | `reader-tab` 临时对话右栏引导页移除工作区文件入口改为回主理人，`theme-styles` 修正分割线变量为 `--dsw-alias-border-l3` 并用 `> button ~ button` 加固中断与无槽位回合的分支隐藏 | 2026-12-07 |

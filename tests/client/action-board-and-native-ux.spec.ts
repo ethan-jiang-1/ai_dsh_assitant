@@ -1599,4 +1599,79 @@ describe('BUG-430/432 local time formatting and citation scroll target', () => {
       while (cleanups.length > 0) cleanups.pop()!()
     }
   })
+
+  it('BUG-460 & BUG-461: blocks header contextmenu/Shift+F10 bypass while keeping body contextmenu live, and routes Automations +New/chat-create back to Primary Assistant without blocking manual create', async () => {
+    const store = new CabinetClientStore(async () => Response.json(makeStatePayload()))
+    await store.refresh()
+    const opened: string[] = []
+    const cleanups: Array<() => void> = []
+    let activePanel: string | null = null
+    const ctx: ClientContext = {
+      root: {},
+      effect: fn => { const d = fn(); if (typeof d === 'function') cleanups.push(d); return d },
+      slots: { inject: (_n, f) => f(), register: () => () => {} },
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: activePanel }), subscribe: () => () => {} }, selectPanel: p => { activePanel = p } },
+      uiWorkspace: { openSession: sid => { opened.push(sid) } },
+      sidebarRight: { mounted: { getSnapshot: () => 'sess-chief', subscribe: () => () => {} }, openTab: () => {} },
+    }
+    registerBrandAndHome(ctx, store)
+
+    const host = document.createElement('div')
+    host.innerHTML = `
+      <header data-window-drag=""><span class="crumb">私人主理人</span></header>
+      <p class="msg-body">Normal assistant reply</p>
+      <section data-testid="task-manager-page">
+        <div role="group">
+          <button type="button" id="tm-new">新建</button>
+          <button type="button" id="tm-more" aria-haspopup="menu" aria-expanded="true">v</button>
+        </div>
+      </section>
+      <ul role="menu">
+        <li><button type="button" role="menuitem" id="tm-chat-create">通过对话创建</button></li>
+        <li><button type="button" role="menuitem" id="tm-manual-create">手动创建</button></li>
+      </ul>
+    `
+    document.body.appendChild(host)
+    try {
+      // BUG-460: contextmenu & Shift+F10 / ContextMenu key inside header[data-window-drag] are blocked; body contextmenu passes through
+      const crumb = host.querySelector('.crumb') as HTMLElement
+      const hdrCtx = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+      crumb.dispatchEvent(hdrCtx)
+      expect(hdrCtx.defaultPrevented).toBe(true)
+
+      const hdrF10 = new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true })
+      crumb.dispatchEvent(hdrF10)
+      expect(hdrF10.defaultPrevented).toBe(true)
+
+      const hdrKey = new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true, cancelable: true })
+      crumb.dispatchEvent(hdrKey)
+      expect(hdrKey.defaultPrevented).toBe(true)
+
+      const bodyCtx = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+      host.querySelector('.msg-body')!.dispatchEvent(bodyCtx)
+      expect(bodyCtx.defaultPrevented).toBe(false)
+
+      // BUG-461: on schedules panel, +New and dropdown 1st item (通过对话创建) route to Primary Assistant; 2nd item (手动创建) is untouched
+      activePanel = 'schedules'
+      const newClick = new MouseEvent('click', { bubbles: true, cancelable: true })
+      host.querySelector('#tm-new')!.dispatchEvent(newClick)
+      expect(newClick.defaultPrevented).toBe(true)
+      expect(opened).toEqual(['sess-chief'])
+
+      activePanel = 'schedules'
+      const chatClick = new MouseEvent('click', { bubbles: true, cancelable: true })
+      host.querySelector('#tm-chat-create')!.dispatchEvent(chatClick)
+      expect(chatClick.defaultPrevented).toBe(true)
+      expect(opened).toEqual(['sess-chief', 'sess-chief'])
+
+      activePanel = 'schedules'
+      const manualClick = new MouseEvent('click', { bubbles: true, cancelable: true })
+      host.querySelector('#tm-manual-create')!.dispatchEvent(manualClick)
+      expect(manualClick.defaultPrevented).toBe(false)
+      expect(opened).toEqual(['sess-chief', 'sess-chief'])
+    } finally {
+      host.remove()
+      while (cleanups.length > 0) cleanups.pop()!()
+    }
+  })
 })

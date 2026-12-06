@@ -14,7 +14,7 @@ import { injectSlots, matterDeliverableDirs, matterView, navBadgeIcon, openSessi
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { NIcon, NStateDot, showCabinetToast } from './chrome/primitives'
-import { createElement as ce, reactSurface } from './chrome/runtime'
+import { createElement as ce, reactSurface, type El } from './chrome/runtime'
 import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
 import { CABINET_ROUTINES_PANEL_ID } from './routines-panel'
 
@@ -59,7 +59,7 @@ export function classifyMatterForBoard(matter: MatterRecord, state: CabinetState
   return { matter, bucket: 'done', dot: 'done', subText }
 }
 
-const navSvg = (size: number, ...children: Array<ReturnType<typeof ce>>) => svgBox(size, '0 0 20 20', {}, ...children)
+const navSvg = (size: number, ...children: Array<El>) => svgBox(size, '0 0 20 20', {}, ...children)
 const HomeGlyph = ({ size = 16 }: { size?: number }) =>
   navSvg(size, ce('path', { d: 'M3.5 9.2L10 3.8l6.5 5.4V16a1.5 1.5 0 0 1-1.5 1.5h-3.3v-4.2a1.7 1.7 0 0 0-3.4 0v4.2H5A1.5 1.5 0 0 1 3.5 16V9.2Z', stroke: 'currentColor', strokeWidth: 1.55,
     strokeLinejoin: 'round' }))
@@ -75,7 +75,7 @@ const TeamGlyph = ({ size = 15 }: { size?: number }) =>
       ce('circle', { cx: 13.8, cy: 8.2, r: 1.9, stroke: 'currentColor', strokeWidth: 1.4 }),
         ce('path', { d: 'M13.5 12.2c1.7.2 3 1.2 3.5 3', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' }))
 
-export function createActionBoard(ctx: ClientContext, store: CabinetClientStore): (props?: ActionBoardProps) => ReturnType<typeof ce> {
+export function createActionBoard(ctx: ClientContext, store: CabinetClientStore): (props?: ActionBoardProps) => El {
   return function CabinetActionBoard(props) {
     const lang = useProductLang(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store), wide = props?.wide !== false
     const [archOpen, setArchOpen] = useState(false), [searchOpen, setSearchOpen] = useState(false), [query, setQuery] = useState('')
@@ -216,7 +216,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
   }
 }
 
-export function createFooterUtilities(ctx: ClientContext, store: CabinetClientStore): (props?: { wide?: boolean; sessionId?: string; usePanelInfo?: ActionBoardProps['usePanelInfo'] }) => ReturnType<typeof ce> {
+export function createFooterUtilities(ctx: ClientContext, store: CabinetClientStore): (props?: { wide?: boolean; sessionId?: string; usePanelInfo?: ActionBoardProps['usePanelInfo'] }) => El {
   return function CabinetFooterUtilities(props) {
     const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store), wide = props?.wide !== false
     const [mountedSid, setMountedSid] = useState<string | undefined>(() => ctx.sidebarRight?.mounted?.getSnapshot())

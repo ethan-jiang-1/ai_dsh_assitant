@@ -5,8 +5,8 @@ import { findPrimarySeat, isSeatRunning, useCabinetState } from './api'
 import { autoSlug, registerNavPanel, renderConflictDiffCard } from './chrome/cards'
 import type { ClientContext, DirectoryListingView } from './chrome/contracts'
 import { fmtErr, tr, useT } from './chrome/i18n'
-import { NIcon, NMenu, NModal, NStateDot, NTag, NTextShimmer, cabRow as row, onVal, showCabinetToast, smBtn as btn } from './chrome/primitives'
-import { createElement as ce, reactSurface, readOptionalService } from './chrome/runtime'
+import { NIcon, NMenu, NModal, NStateDot, NTag, NTextShimmer, cabCard as card, cabMuted as muted, cabRow as row, cabStack as stack, onVal, showCabinetToast, smBtn as btn } from './chrome/primitives'
+import { createElement as ce, reactSurface, readOptionalService, type El } from './chrome/runtime'
 import { clearanceLabel, seatBadge, tierLabel } from './sidebar-slots'
 
 const DESK_ERR_ZH: Readonly<Record<string, string>> = {
@@ -49,7 +49,7 @@ const BLANK_DRAFT = (): SeatDraft => ({
   mode: 'create', id: '', displayName: '', roleSummary: '', preset: 'cabinet-general', clearance: 'internal',
   badge: '', color: '#0f766e', canDispatch: false, canConsultText: '', whenToConsult: '', fsMode: 'read-write', reasoningEffort: 'inherit', authorizedDirs: [],
 })
-const field = (label: string, child: ReturnType<typeof ce>, style?: Record<string, string>) => ce('label', { className: 'dsha-cab-lbl', style }, label, child)
+const field = (label: string, child: El, style?: Record<string, string>) => ce('label', { className: 'dsha-cab-lbl', style }, label, child)
 const auditTone = (o: string): 'danger' | 'warning' | 'success' => /deny|denied|reject/i.test(o) ? 'danger' : /pending|frozen|unwound|ask/i.test(o) ? 'warning' : 'success'
 const fmtTime = (iso: string): string => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso.slice(11, 19) : d.toLocaleTimeString([], { hour12: false }) }
 const RELOCATE_STEPS = (lang: 'zh' | 'en'): readonly string[] =>
@@ -60,7 +60,7 @@ const inp = (value: string, onChange: (v: string) => void, extra?: Record<string
 const sel = (value: string, onChange: (v: string) => void, opts: ReadonlyArray<readonly [string, string]>, extra?: Record<string, unknown>) =>
   ce('select', { className: 'dsha-cab-in', value, onChange: onVal(onChange), ...extra }, ...opts.map(([v, l]) => opt(v, l)))
 
-export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore): () => ReturnType<typeof ce> {
+export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore): () => El {
   return function CabinetMainPanel() {
     const [lang, t] = useT()
     const { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store)
@@ -280,7 +280,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
         else if (id === 'toggle') runAction(store.mutateSeat({ action: 'toggle-disabled', seatId: seat.id }), t('状态已更新。', 'Updated.'))
       }
       const kbN = String(state.knowledgeBySeat?.[seat.id]?.length ?? 0), dirN = String(seat.authorizedDirs.length), scN = String(state.schedulesBySeat[seat.id]?.length ?? 0)
-      return ce('div', { key: seat.id, className: 'dsha-cab-card', 'data-testid': `dsha-seat-card-${seat.id}`, style: seat.disabled ? { opacity: 0.55 } : undefined },
+      return card([
         row([
           row([
             ce('span', { className: `dsha-seat-dot${isRun ? ' running' : ''}`, style: { background: seat.color || 'var(--dsha-accent)' } }, seatBadge(seat.badge, seat.displayName)),
@@ -288,7 +288,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
           ], { style: { flex: '1', minWidth: '0', flexWrap: 'nowrap' } }),
           NTag({ tone: seat.preset === 'cabinet-sealed' ? 'success' : seat.preset === 'cabinet-external' ? 'warning' : 'outline', children: sealText(seat.preset) }),
         ], { style: { justifyContent: 'space-between', alignItems: 'flex-start' } }),
-        ce('div', { className: 'dsha-view-muted' }, seat.roleSummary),
+        muted(seat.roleSummary),
         row([
           ce('span', { style: { fontSize: '11.5px', color: 'var(--dsw-alias-label-tertiary)' } },
             `${clearanceLabel(seat.clearance, lang)} · ${t(`${kbN} 知识库`, `${kbN} KB`)} · ${t(`授权 ${dirN} 目录`, `${dirN} dirs`)} · ${t(`${scN} 项日程`, `${scN} sched`)}`),
@@ -302,7 +302,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                 { 'aria-label': t('更多操作', 'More actions'), 'aria-expanded': openMenuSeatId === seat.id, title: t('更多操作', 'More actions') }),
             }),
           ], { style: { gap: '6px' } }),
-        ], { style: { justifyContent: 'space-between', marginTop: 'auto', paddingTop: '4px' } }))
+        ], { style: { justifyContent: 'space-between', marginTop: 'auto', paddingTop: '4px' } })], { key: seat.id, 'data-testid': `dsha-seat-card-${seat.id}`, style: seat.disabled ? { opacity: 0.55 } : undefined })
     }
 
     const editingPrimary = draft?.mode === 'edit' && primarySeat?.id === draft.id
@@ -435,7 +435,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
               renderDirBrowser('desk', setDeskInput, 'dsha-dir-browser'))) : null,
 
           tab === 'brain' ? ce('div', { style: { display: 'flex', flexDirection: 'column', gap: '14px' } },
-            ce('div', { className: 'dsha-cab-card' },
+            card([
               row([
                 row([
                   sel(fileKey, nextK => guardDirty('当前文件有未保存的修改，切换将放弃改动，是否继续？', 'Discard unsaved edits and switch file?', () => { setNotice(undefined); setFileKey(nextK) }),
@@ -454,11 +454,11 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                   }), t('文件已保存。', 'File saved.'))
                 }, { 'data-testid': 'dsha-file-save', disabled: !fileReady || saving }),
               ], { className: 'dsha-cab-row dsha-between' }),
-              ce('textarea', { className: 'dsha-cab-ta', 'data-testid': 'dsha-file-editor', disabled: !fileReady, value: fileText, onChange: onVal(onEditFile) })),
-            ce('div', { className: 'dsha-cab-card' },
+              ce('textarea', { className: 'dsha-cab-ta', 'data-testid': 'dsha-file-editor', disabled: !fileReady, value: fileText, onChange: onVal(onEditFile) })]),
+            card([
               ce('strong', undefined, t(`记忆冲突冻结队列（${String(pendingConflicts.length)} 待裁决）`, `Frozen Memory Conflicts (${String(pendingConflicts.length)} pending)`)),
-              pendingConflicts.length === 0 ? ce('div', { className: 'dsha-view-muted' }, t('当前无待裁决冲突。', 'No pending conflicts.'))
-                : ce('div', { className: 'dsha-view-stack' }, ...pendingConflicts.map(c => {
+              pendingConflicts.length === 0 ? muted(t('当前无待裁决冲突。', 'No pending conflicts.'))
+                : stack(pendingConflicts.map(c => {
                     const srcName = state.manifest.seats.find(s => s.currentSessionId === c.sourceSessionId)?.displayName
                     return renderConflictDiffCard(c, {
                       testIdPrefix: 'dsha-conflict', busy: conflictBusy, lang, hideDefaultUntrustedTag: true,
@@ -471,17 +471,17 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                             setNotice({ text: fmtErr(e, lang), tone: 'err' }))),
                       onAccept: () => acceptConflict(c),
                     })
-                  })))) : null,
+                  }))])) : null,
 
-          tab === 'audit' ? ce('div', { className: 'dsha-cab-card' },
+          tab === 'audit' ? card([
             ce('strong', undefined, t('Lite-IFC 审批与隔离审计流水（只读）', 'Lite-IFC Audit Log (read-only)')),
-            state.auditTail.length === 0 ? ce('div', { className: 'dsha-view-muted' }, t('暂无审批记录。', 'No audit entries yet.'))
+            state.auditTail.length === 0 ? muted(t('暂无审批记录。', 'No audit entries yet.'))
               : ce('div', { className: 'dsha-audit-wrap', 'data-testid': 'dsha-audit-wrap' }, ce('table', { className: 'dsha-audit-tbl' },
                   ce('thead', undefined, ce('tr', undefined, ...[t('时间', 'Time'), t('类型 / 结果', 'Type / Outcome'), t('席位', 'Seat'), t('工具', 'Tool'), t('详情', 'Detail')].map(h => ce('th', undefined, h)))),
                   ce('tbody', undefined, ...state.auditTail.slice().reverse().map((e, i) => ce('tr', { key: String(i) },
                     ce('td', { className: 'dsha-reader-mono' }, fmtTime(e.timestamp)),
                     ce('td', undefined, NTag({ tone: auditTone(e.outcome), children: `${e.kind}/${e.outcome}` })),
-                    ce('td', { className: 'dsha-reader-mono' }, e.seatId), ce('td', { className: 'dsha-reader-mono' }, e.toolName), ce('td', undefined, e.detail))))))) : null)),
+                    ce('td', { className: 'dsha-reader-mono' }, e.seatId), ce('td', { className: 'dsha-reader-mono' }, e.toolName), ce('td', undefined, e.detail))))))]) : null)),
 
       NModal({
         open: confirmDlg !== undefined, title: confirmDlg?.title ?? '', description: confirmDlg?.desc, closeLabel: t('关闭', 'Close'),

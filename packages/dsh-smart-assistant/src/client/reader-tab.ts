@@ -4,7 +4,7 @@ import type { ClientContext, SidebarRightTabInfo } from './chrome/contracts'
 import { injectSlots, renderDeliverableCard } from './chrome/cards'
 import { tr, useT } from './chrome/i18n'
 import { showCabinetToast } from './chrome/primitives'
-import { createElement as ce, reactSurface } from './chrome/runtime'
+import { createElement as ce, reactSurface, type El } from './chrome/runtime'
 import { buildReaderViewProps, buildSourceLines, type LiveReaderSession, type ReaderTarget } from './home/reader-model'
 import { SourceLinkedReader } from './home/source-linked-reader'
 
@@ -130,7 +130,7 @@ export function openDeliverableInReader(ctx: ClientContext, sessionId: string, p
   })
 }
 
-export function createReaderTabBody(store: CabinetClientStore, openCabinet?: () => void): (props: { sessionId?: string; useTabInfo: () => SidebarRightTabInfo }) => ReturnType<typeof ce> {
+export function createReaderTabBody(store: CabinetClientStore, openCabinet?: () => void): (props: { sessionId?: string; useTabInfo: () => SidebarRightTabInfo }) => El {
   return function CabinetReaderTab({ sessionId, useTabInfo }) {
     const [, t] = useT(), { useEffect, useRef, useState } = reactSurface(), { sidebar, tab } = useTabInfo()
     const targetKey = `${sessionId ?? 'root'}:${tab.id}`, target = extractTarget(tab.navigation.params, tab.contentId, targetKey)
@@ -196,7 +196,7 @@ export function createReaderTabTitle(): (props: { useTabInfo: () => SidebarRight
   }
 }
 
-export function createRightSidebarGuide(ctx: ClientContext, store: CabinetClientStore): (props: { sessionId?: string; useTabInfo?: () => SidebarRightTabInfo }) => ReturnType<typeof ce> {
+export function createRightSidebarGuide(ctx: ClientContext, store: CabinetClientStore): (props: { sessionId?: string; useTabInfo?: () => SidebarRightTabInfo }) => El {
   return function CabinetRightGuide({ sessionId, useTabInfo }) {
     const [lang, t] = useT(), { useEffect } = reactSurface(), state = useCabinetState(store), tabInfo = useTabInfo?.()
     useEffect(() => { if (!state.ready && !state.loading) void store.refresh(true) }, [])
@@ -213,10 +213,14 @@ export function createRightSidebarGuide(ctx: ClientContext, store: CabinetClient
     const filesBtn = ce('div', { className: 'dsha-right-guide-foot' },
       ce('button', { type: 'button', className: 'dsha-reader-btn', 'data-testid': 'dsha-guide-open-files', onClick: openFiles }, t('浏览工作区原始文件', 'Browse workspace files')))
     if (isEphemeral && activeSid !== undefined && state.ready) {
+      const primary = findPrimarySeat(state)
       return ce('div', { className: 'dsha-right-guide', 'data-testid': 'dsha-right-guide' },
         ce('div', { className: 'dsha-cab-card', 'data-testid': 'dsha-guide-ephemeral' }, ce('strong', undefined, t('临时对话（独立不入卷宗）', 'Temporary chat (isolated)')),
           ce('div', { className: 'dsha-view-muted' },
-            t('当前会话不读取工作台机密交付；如需查阅正式成果，请切换回「私人主理人」或具体事项。', 'Desk deliverables stay hidden in temporary chats; switch to Lobby or a Matter to browse deliverables.'))), filesBtn)
+            t('当前会话不读取工作台机密交付；如需查阅正式成果，请切换回「私人主理人」或具体事项。', 'Desk deliverables stay hidden in temporary chats; switch to Lobby or a Matter to browse deliverables.'))),
+        primary?.currentSessionId ? ce('div', { className: 'dsha-right-guide-foot' },
+          ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': 'dsha-guide-back-primary', onClick: () => ctx.uiWorkspace?.openSession(primary.currentSessionId!) },
+            t(`← 回到${primary.displayName}`, `← Back to ${primary.displayName}`))) : null)
     }
     return ce('div', { className: 'dsha-right-guide', 'data-testid': 'dsha-right-guide' },
       ce('div', { className: 'dsha-cab-row dsha-between' }, ce('strong', undefined, heading), deliverables.length > 0

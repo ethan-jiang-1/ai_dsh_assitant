@@ -1,6 +1,6 @@
 /** Pure Source-Linked Reader with narrow right-sidebar dual-tab toggle (`核验结论与事实` ↔ `算术表与原文行号`). */
 import { useT } from '../chrome/i18n'
-import { createElement as ce, reactSurface } from '../chrome/runtime'
+import { createElement as ce, reactSurface, type El } from '../chrome/runtime'
 import { MarkdownSafe } from '../hub/markdown-safe'
 import type { V4SourceLinkedReader } from './types'
 
@@ -9,7 +9,7 @@ const renderCodePre = (lines: ReadonlyArray<{ text: string; highlight?: boolean 
     const content = `${showLineNo && l.lineNo !== undefined ? `L${String(l.lineNo)}: ` : ''}${l.text}`, nl = i < lines.length - 1 ? '\n' : ''
     return l.highlight === true ? ce('span', { key: String(i) }, ce('span', { className: 'dsha-reader-hl' }, content), nl) : `${content}${nl}`
   }))
-export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?: boolean }): ReturnType<typeof ce> {
+export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?: boolean }): El {
   const [, t] = useT(), { reader, wide = false } = props, { useEffect, useRef, useState } = reactSurface()
   const [pane, setPane] = useState<'summary' | 'evidence'>('summary'), bodyRef = useRef<HTMLDivElement | null>(null)
   const hasVerHead = reader.verificationRows.length > 0 || reader.verificationTrust !== undefined || reader.verificationTrustReason !== undefined
