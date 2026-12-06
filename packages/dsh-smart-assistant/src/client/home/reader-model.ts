@@ -17,10 +17,10 @@ function extractCitation(rawBody: string): string | undefined {
 }
 
 export interface ParsedDeliverableSections {
-  readonly facts: ReadonlyArray<Omit<V4ReaderFact, 'active'>>
-  readonly assumptions: readonly string[]
-  readonly recommendations: readonly string[]
-  readonly extraMarkdown?: string
+  facts: ReadonlyArray<Omit<V4ReaderFact, 'active'>>
+  assumptions: readonly string[]
+  recommendations: readonly string[]
+  extraMarkdown?: string
 }
 
 export function parseDeliverableSections(markdown: string): ParsedDeliverableSections {
@@ -64,15 +64,15 @@ export function parseDeliverableSections(markdown: string): ParsedDeliverableSec
 }
 
 export interface ReaderTarget {
-  readonly title: string; readonly dir: string; readonly authorLabel?: string | undefined
-  readonly verifierLabels?: readonly string[] | undefined
-  readonly arithmetic?: { readonly figures: readonly Figure[]; readonly totals: readonly FigureTotal[] } | undefined
+  title: string; dir: string; authorLabel?: string | undefined
+  verifierLabels?: readonly string[] | undefined
+  arithmetic?: { figures: readonly Figure[]; totals: readonly FigureTotal[] } | undefined
 }
 export interface LiveReaderSession {
-  readonly target: ReaderTarget; readonly bundle?: DeliverableBundleView | undefined; readonly activeFactId?: string | undefined
-  readonly verificationHeader?: string | undefined; readonly verificationRows?: readonly V4ReaderVerifyRow[] | undefined; readonly verificationTrust?: 'host-recomputed' | 'seat-declared' | undefined; readonly verificationTrustReason?: string | undefined
-  readonly scriptLines: readonly V4ReaderScriptLine[]; readonly scriptTitle?: string | undefined
-  readonly sourceLines: readonly V4ReaderSourceLine[]; readonly sourceTitle?: string | undefined; readonly error?: string | undefined
+  target: ReaderTarget; bundle?: DeliverableBundleView | undefined; activeFactId?: string | undefined
+  verificationHeader?: string | undefined; verificationRows?: readonly V4ReaderVerifyRow[] | undefined; verificationTrust?: 'host-recomputed' | 'seat-declared' | undefined; verificationTrustReason?: string | undefined
+  scriptLines: readonly V4ReaderScriptLine[]; scriptTitle?: string | undefined
+  sourceLines: readonly V4ReaderSourceLine[]; sourceTitle?: string | undefined; error?: string | undefined
 }
 
 export function buildSourceLines(file: DeliverableFileView): readonly V4ReaderSourceLine[] {
@@ -96,7 +96,7 @@ export function buildVerifyRows(target: ReaderTarget): readonly V4ReaderVerifyRo
   return rows
 }
 
-export function parseCsvDraftTable(content: string): { readonly headers: readonly string[]; readonly rows: readonly V4DraftTableRow[] } | undefined {
+export function parseCsvDraftTable(content: string): { headers: readonly string[]; rows: readonly V4DraftTableRow[] } | undefined {
   const lines = content.split('\n').map(l => l.trim()).filter(l => l !== '')
   if (lines.length < 2) return undefined
   const split = (l: string): string[] => l.split(',').map(c => c.trim())
@@ -119,7 +119,7 @@ function fmtVerifyMeta(raw: string | undefined, lang: 'zh' | 'en'): string | und
 
 export function buildReaderViewProps(
   session: LiveReaderSession,
-  callbacks: { readonly onSelectFact: (factId: string, citation: string | undefined) => void; readonly onOpenCitation?: ((citation: string) => void) | undefined; readonly onSelectFile?: ((file: string) => void) | undefined; readonly onClose?: (() => void) | undefined },
+  callbacks: { onSelectFact: (factId: string, citation: string | undefined) => void; onOpenCitation?: ((citation: string) => void) | undefined; onSelectFile?: ((file: string) => void) | undefined; onClose?: (() => void) | undefined },
 ): V4SourceLinkedReader {
   const parsed = session.bundle !== undefined ? parseDeliverableSections(session.bundle.primaryContent || session.bundle.readmeContent || '') : { facts: [], assumptions: [], recommendations: [], extraMarkdown: undefined }
   const facts: V4ReaderFact[] = parsed.facts.map((fact, idx) => ({ ...fact, active: session.activeFactId !== undefined ? fact.id === session.activeFactId : idx === 0 }))

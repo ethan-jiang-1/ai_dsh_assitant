@@ -48,7 +48,7 @@ function renderInline(line: string, prefix: string, onOpenCitation?: (target: st
 const splitRow = (line: string): string[] => line.trim().replace(/^\|/u, '').replace(/\|$/u, '').split('|').map(c => c.trim())
 const isSep = (line: string): boolean => line.includes('|') && splitRow(line).every(c => /^:?-{2,}:?$/u.test(c))
 
-export interface MarkdownSafeProps { readonly content: string; readonly onOpenCitation?: (target: string) => void }
+export interface MarkdownSafeProps { content: string; onOpenCitation?: (target: string) => void }
 export function MarkdownSafe(props: MarkdownSafeProps): ReturnType<typeof ce> {
   const lines = stripUnsafeHtml(props.content).split(/\r?\n/u), blocks: Array<ReturnType<typeof ce>> = []
   let i = 0, bk = 0

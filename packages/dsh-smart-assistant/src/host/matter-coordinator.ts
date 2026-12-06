@@ -762,6 +762,9 @@ export class MatterCoordinator {
     }
     host.commitMatter(archived)
     this.interruptOpenDispatchesForMatter(matterId)
+    void this.ctx.get('cabinetGrowth')?.onMatterClosed(archived).catch((err: unknown) => {
+      this.log.warn(`sleep synthesis failed on matter archive ${matterId}: ${err instanceof Error ? err.message : String(err)}`)
+    })
     if (opts?.skipWorkspaceArchive !== true) {
       await this.ctx.workspaceRegistry.archiveSession(SessionId(latest.sessionId), { stopActivity: true }).catch((err: unknown) => {
         this.log.warn(`archiveSession failed for matter ${matterId}: ${err instanceof Error ? err.message : String(err)}`)

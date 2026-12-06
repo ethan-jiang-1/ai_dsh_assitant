@@ -1,11 +1,12 @@
 /** V3.5 Green Box 2 (`conversation.view`): per-session companion tabs `进展与成果` and `TA 记得的`. */
 import type { SeatSpec } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
-import { findMatterBySession, findPrimarySeat, findSeatBySession, isPrimarySurfaceSession, isPrimaryTopicSession, mergeDispatches, useCabinetState } from './api'
+import { findPrimarySeat, findSeatBySession, isPrimarySurfaceSession, scopeSessionContext, useCabinetState } from './api'
 import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
 import { archiveMatterWithToast, canOpenDispatchDeliverable, deliverableOrFallback, flattenSchedules, injectSlots, loadFilesMap, matterDeliverableDirs, matterView, openSpecialistTarget, renderCommitmentList, renderConflictDiffCard, renderDeliverableCard, renderMatterPendingBlock, renderProposalsCard, renderReadableBullets, tierBadge } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useT } from './chrome/i18n'
+import { cabRow as row } from './chrome/primitives'
 import { createElement as ce, reactSurface } from './chrome/runtime'
 import { openDeliverableInReader } from './reader-tab'
 import { clearanceLabel, tierLabel } from './sidebar-slots'
@@ -25,7 +26,7 @@ export const cleanPreview = (raw: string): string => {
   const flat = raw.replace(/```[\s\S]*?```/g, ' ').replace(/\[([^\]]*)\]\([^)]*\)?/g, '$1').replace(/^\s*\|?[\s:|-]{3,}\|?\s*$/gm, ' ').replace(/[|*`#>]+/g, ' ').replace(/\s+/g, ' ').trim()
   return flat.length > 180 ? `${flat.slice(0, 180).replace(/[\s,，、;；:：.。]+$/u, '')}…` : flat
 }
-function useCompanionTopAnchor(sessionId?: string): { readonly ref: (node: HTMLElement | null) => void } {
+function useCompanionTopAnchor(sessionId?: string): { ref: (node: HTMLElement | null) => void } {
   const { useEffect, useRef } = reactSurface(), nodeRef = useRef<HTMLElement | null>(null)
   useEffect(() => {
     const node = nodeRef.current; if (node === null) return undefined
@@ -45,23 +46,20 @@ function useCompanionTopAnchor(sessionId?: string): { readonly ref: (node: HTMLE
 
 const mvCard = (testId: string, ...children: Array<ReturnType<typeof ce> | null>) => ce('div', { className: 'dsha-cab-card', 'data-testid': testId }, ...children)
 const DISPATCH_BADGE: Readonly<Record<string, readonly [cls: string, zh: string, en: string]>> = { waiting_approval: ['warn', '待你确认', 'Needs approval'], interrupted: ['warn', '已中断', 'Interrupted'], done: ['ok', '已完成', 'Done'] }
-const rBtn = (label: string, onClick: () => void, o?: { readonly pri?: boolean; readonly disabled?: boolean; readonly testId?: string }) =>
+const rBtn = (label: string, onClick: () => void, o?: { pri?: boolean; disabled?: boolean; testId?: string }) =>
   ce('button', { type: 'button', className: `dsha-reader-btn${o?.pri ? ' pri' : ''}`, disabled: o?.disabled, 'data-testid': o?.testId, onClick }, label)
 
-export function createProgressView(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> {
+export function createProgressView(ctx: ClientContext, store: CabinetClientStore): (props: { sessionId?: string }) => ReturnType<typeof ce> {
   return function CabinetProgressView({ sessionId }) {
     const [lang, t] = useT(), { useEffect, useState } = reactSurface(), state = useCabinetState(store), topAnchor = useCompanionTopAnchor(sessionId)
     const [commitments, setCommitments] = useState(''), [busy, setBusy] = useState(false), [err, setErr] = useState<string | undefined>(), [pendingAnswers, setPendingAnswers] = useState<Readonly<Record<string, string>>>({})
     const refreshCommitments = (isMounted = () => true): void => { void store.readFile('shared/commitments.md').then(r => { if (isMounted()) setCommitments(r.content) }, () => {}) }
     useEffect(() => { let off = false; setErr(undefined); void store.refresh(true); refreshCommitments(() => !off); return () => { off = true } }, [sessionId])
 
-    const primary = findPrimarySeat(state), activeSid = sessionId ?? primary?.currentSessionId, currentMatter = findMatterBySession(state, activeSid), seat = activeSid ? findSeatBySession(state, activeSid) : undefined
-    const isLobbyMain = primary?.currentSessionId !== undefined && activeSid === primary.currentSessionId, specialistSeat = !isLobbyMain && seat !== undefined && seat.id !== primary?.id ? seat : undefined
-    const isTopic = !isLobbyMain && currentMatter === undefined && specialistSeat === undefined && isPrimaryTopicSession(state, activeSid), isEphemeral = !isLobbyMain && currentMatter === undefined && specialistSeat === undefined && !isTopic
-    const allDispatches = mergeDispatches(state), dispatches = currentMatter !== undefined ? allDispatches.filter(d => d.matterId === currentMatter.matterId || d.fromSessionId === currentMatter.sessionId) : specialistSeat !== undefined ? allDispatches.filter(d => d.toSeatId === specialistSeat.id || d.fromSessionId === activeSid) : isTopic ? allDispatches.filter(d => d.fromSessionId === activeSid) : allDispatches
+    const activeSid = sessionId ?? findPrimarySeat(state)?.currentSessionId
+    const { currentMatter, isLobbyMain, specialistSeat, isTopic, isEphemeral, dispatches, scopedDelivSet } = scopeSessionContext(state, activeSid)
     const activeMatters = (state.matters ?? []).filter(m => m.status !== 'archived'), arrivals = isLobbyMain ? (state.inboxArrivals ?? []) : []
     const boardDelivDirs = isLobbyMain ? new Set(activeMatters.flatMap(m => matterDeliverableDirs(state, m))) : undefined
-    const scopedDelivSet = new Set([...(currentMatter?.deliverableDirs ?? []), ...dispatches.map(d => d.deliverableDir).filter((x): x is string => Boolean(x))])
     const deliverables = currentMatter !== undefined ? state.deliverables.filter(item => scopedDelivSet.has(item.dir)) : specialistSeat !== undefined ? state.deliverables.filter(item => item.authorSeatId === specialistSeat.id || scopedDelivSet.has(item.dir)) : isTopic ? state.deliverables.filter(item => scopedDelivSet.has(item.dir)) : state.deliverables.filter(item => !(boardDelivDirs?.has(item.dir) ?? false))
     const schedules = isLobbyMain ? flattenSchedules(state) : specialistSeat !== undefined ? (state.schedulesBySeat[specialistSeat.id] ?? []).map(s => ({ ...s, seatId: specialistSeat.id, seatName: specialistSeat.displayName })) : []
     const showCommitmentsCard = isLobbyMain || schedules.length > 0
@@ -80,48 +78,50 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
       currentMatter !== undefined ? (() => {
         const mv = matterView(currentMatter, lang)
         return mvCard('dsha-view-matter-scope',
-          ce('div', { className: 'dsha-cab-row' }, ce('strong', undefined, currentMatter.title), ce('span', { className: `dsha-cab-tag ${mv.cls}` }, mv.label)),
+          row([ce('strong', undefined, currentMatter.title), ce('span', { className: `dsha-cab-tag ${mv.cls}` }, mv.label)]),
           ce('div', { className: 'dsha-view-muted' }, currentMatter.summary ?? t('仅展示本事项的幕僚进展与成果，与其他事项互不干扰。', 'Scoped strictly to this matter.')),
           renderMatterPendingBlock({ store, matter: currentMatter, lang, busy, answers: pendingAnswers, setAnswers: setPendingAnswers, testIdPrefix: 'dsha-view', run }))
       })() : null,
       isLobbyMain && activeMatters.length > 0 ? mvCard('dsha-view-matters-board',
-        ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } }, ce('strong', undefined, t(`手头的事（${String(activeMatters.length)}）`, `Active Matters (${String(activeMatters.length)})`)), ce('span', { className: 'dsha-view-muted' }, t('每件事独立跟进，不串台', 'Each matter runs in its own thread'))),
+        row([ce('strong', undefined, t(`手头的事（${String(activeMatters.length)}）`, `Active Matters (${String(activeMatters.length)})`)), ce('span', { className: 'dsha-view-muted' }, t('每件事独立跟进，不串台', 'Each matter runs in its own thread'))], { style: { justifyContent: 'space-between' } }),
         ce('div', { className: 'dsha-view-stack' }, ...activeMatters.map(m => {
           const mv = matterView(m, lang), dirs = matterDeliverableDirs(state, m)
           return ce('div', { key: m.matterId, className: 'dsha-view-item', 'data-testid': `dsha-board-matter-${m.matterId}` },
-            ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
-              ce('div', { className: 'dsha-cab-row' }, ce('span', { className: 'dsha-matter-dot' }, t('事', 'M')), ce('strong', undefined, m.title), ce('span', { className: `dsha-cab-tag ${mv.cls}` }, mv.label), dirs.length > 0 ? ce('span', { className: 'dsha-cab-tag ok' }, t(`📎 ${String(dirs.length)} 份`, `📎 ${String(dirs.length)}`)) : null),
-              ce('div', { className: 'dsha-cab-row' }, rBtn(t('展开卷宗 →', 'Open →'), () => ctx.uiWorkspace?.openSession(m.sessionId), { pri: true, testId: `dsha-board-open-${m.matterId}` }), rBtn(t('办完归档', 'Archive'), () => { if (busy) return; setBusy(true); void archiveMatterWithToast(ctx, store, m, lang, false).finally(() => setBusy(false)) }, { disabled: busy, testId: `dsha-board-close-${m.matterId}` }))),
+            row([
+              row([ce('span', { className: 'dsha-matter-dot' }, t('事', 'M')), ce('strong', undefined, m.title), ce('span', { className: `dsha-cab-tag ${mv.cls}` }, mv.label), dirs.length > 0 ? ce('span', { className: 'dsha-cab-tag ok' }, t(`📎 ${String(dirs.length)} 份`, `📎 ${String(dirs.length)}`)) : null]),
+              row([rBtn(t('展开卷宗 →', 'Open →'), () => ctx.uiWorkspace?.openSession(m.sessionId), { pri: true, testId: `dsha-board-open-${m.matterId}` }), rBtn(t('办完归档', 'Archive'), () => { if (busy) return; setBusy(true); void archiveMatterWithToast(ctx, store, m, lang, false).finally(() => setBusy(false)) }, { disabled: busy, testId: `dsha-board-close-${m.matterId}` })]),
+            ], { style: { justifyContent: 'space-between' } }),
             m.summary ? ce('div', { className: 'dsha-view-muted' }, m.summary) : null,
             dirs.length > 0 ? renderDelivGrid(dirs.map(dir => deliverableOrFallback(state, dir)), dir => `dsha-board-deliv-${m.matterId}-${dir}`, m.sessionId) : null,
             renderMatterPendingBlock({ store, matter: m, lang, busy, answers: pendingAnswers, setAnswers: setPendingAnswers, testIdPrefix: 'dsha-board', run }))
         }))) : null,
       mvCard('dsha-handoff-rail',
-        ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } }, ce('strong', undefined, currentMatter !== undefined ? t(`本专项幕僚协作记录（${String(dispatches.length)}）`, `Matter Handoffs (${String(dispatches.length)})`) : t(`幕僚协作记录（${String(dispatches.length)}）`, `Specialist Handoffs (${String(dispatches.length)})`)), rBtn(t('刷新', 'Refresh'), () => { void store.refresh(true); if (isLobbyMain) refreshCommitments() })),
+        row([ce('strong', undefined, currentMatter !== undefined ? t(`本专项幕僚协作记录（${String(dispatches.length)}）`, `Matter Handoffs (${String(dispatches.length)})`) : t(`幕僚协作记录（${String(dispatches.length)}）`, `Specialist Handoffs (${String(dispatches.length)})`)), rBtn(t('刷新', 'Refresh'), () => { void store.refresh(true); if (isLobbyMain) refreshCommitments() })], { style: { justifyContent: 'space-between' } }),
         dispatches.length === 0 ? ce('div', { className: 'dsha-view-muted' }, t('当前没有幕僚协同任务；在输入框点将或交给主理人重活时，这里会实时展开协同交接轨。', 'No specialist handoffs yet.'))
           : ce('div', { className: 'dsha-view-stack' }, ...dispatches.map(d => {
               const [dCls, dZh, dEn] = DISPATCH_BADGE[d.status] ?? ['ok', '进行中', 'Running']
               return ce('div', { key: d.dispatchId, className: 'dsha-view-item', 'data-testid': `dsha-view-dispatch-${d.dispatchId}` },
-                ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } }, ce('div', { className: 'dsha-cab-row' }, ce('strong', undefined, `${d.toDisplayName} · ${d.title}`), ce('span', { className: 'dsha-cab-tag' }, tierBadge(d.toPreset ?? state.manifest.seats.find(s => s.id === d.toSeatId)?.preset, lang)), d.taintProvenance === 'web-tainted' ? ce('span', { className: 'dsha-cab-tag warn' }, t('🌐 外部来源', '🌐 Web')) : null), ce('span', { className: `dsha-cab-tag ${dCls}` }, t(dZh, dEn))),
+                row([row([ce('strong', undefined, `${d.toDisplayName} · ${d.title}`), ce('span', { className: 'dsha-cab-tag' }, tierBadge(d.toPreset ?? state.manifest.seats.find(s => s.id === d.toSeatId)?.preset, lang)), d.taintProvenance === 'web-tainted' ? ce('span', { className: 'dsha-cab-tag warn' }, t('🌐 外部来源', '🌐 Web')) : null]), ce('span', { className: `dsha-cab-tag ${dCls}` }, t(dZh, dEn))], { style: { justifyContent: 'space-between' } }),
                 d.steps && d.steps.length > 0 ? ce('div', { className: 'dsha-handoff-steps', 'data-testid': `dsha-handoff-steps-${d.dispatchId}` }, ...d.steps.map((s, idx) => ce('span', { key: String(idx), className: `dsha-step-pill ${s.status}` }, `${s.status === 'done' ? '✓' : s.status === 'warn' ? '⚠' : '◉'} ${s.label}`))) : null,
                 d.replyPreview ? ce('div', { className: 'dsha-view-muted' }, cleanPreview(d.replyPreview)) : null,
-                ce('div', { className: 'dsha-cab-row' },
+                row([
                   d.toSessionId ? rBtn(d.status === 'waiting_approval' ? t('前往确认', 'Review') : d.executionMode === 'subagent' ? t('右栏查看过程', 'Inspect in right pane') : t('查看幕僚对话', 'Open advisor chat'), () => openSpecialistTarget(ctx, d), { pri: true, testId: `dsha-rail-inspect-${d.dispatchId}` }) : null,
                   d.deliverableDir && activeSid && canOpenDispatchDeliverable(state, d) ? rBtn(t('对照核验文档', 'Open in reader'), () => openDeliverableInReader(ctx, activeSid, { dir: d.deliverableDir!, title: d.title, authorLabel: d.toDisplayName }), { testId: 'dsha-rail-open-deliverable' }) : null,
-                  d.status === 'interrupted' ? rBtn(t('已知悉', 'Dismiss'), () => run(store.dismissDispatch(d.dispatchId)), { disabled: busy }) : null))
+                  d.status === 'interrupted' ? rBtn(t('已知悉', 'Dismiss'), () => run(store.dismissDispatch(d.dispatchId)), { disabled: busy }) : null,
+                ]))
             }))),
-      arrivals.length > 0 ? mvCard('dsha-view-inbox', ce('strong', undefined, t(`桌台收件箱待拆解（${String(arrivals.length)}）`, `Desk Inbox (${String(arrivals.length)})`)), ce('div', { className: 'dsha-view-stack' }, ...arrivals.map(a => ce('div', { key: a.id, className: 'dsha-cab-row', style: { justifyContent: 'space-between' } }, ce('span', undefined, `📥 ${a.fileName}`), ce('div', { className: 'dsha-cab-row' }, rBtn(t('交给主理人拆解', 'Analyze'), () => run(store.inboxOp(a.id, 'dispatch')), { pri: true, disabled: busy }), rBtn(t('忽略', 'Dismiss'), () => run(store.inboxOp(a.id, 'dismiss')), { disabled: busy })))))) : null,
+      arrivals.length > 0 ? mvCard('dsha-view-inbox', ce('strong', undefined, t(`桌台收件箱待拆解（${String(arrivals.length)}）`, `Desk Inbox (${String(arrivals.length)})`)), ce('div', { className: 'dsha-view-stack' }, ...arrivals.map(a => row([ce('span', undefined, `📥 ${a.fileName}`), row([rBtn(t('交给主理人拆解', 'Analyze'), () => run(store.inboxOp(a.id, 'dispatch')), { pri: true, disabled: busy }), rBtn(t('忽略', 'Dismiss'), () => run(store.inboxOp(a.id, 'dismiss')), { disabled: busy })])], { key: a.id, style: { justifyContent: 'space-between' } })))) : null,
       isLobbyMain && deliverables.length === 0 && (boardDelivDirs?.size ?? 0) > 0
-        ? mvCard('dsha-view-deliverables-link', ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } }, ce('span', { className: 'dsha-view-muted' }, t('以上事项成果与全部正式交付物已集中归档在左栏「记忆与成果」与右栏「成果速览」。', 'All matter deliverables are available in Memory & Vault and the right-sidebar overview.')), rBtn(t('前往「记忆与成果」', 'Open Memory & Vault'), () => ctx.layout?.selectPanel(CABINET_MEMORY_PANEL_ID))))
+        ? mvCard('dsha-view-deliverables-link', row([ce('span', { className: 'dsha-view-muted' }, t('以上事项成果与全部正式交付物已集中归档在左栏「记忆与成果」与右栏「成果速览」。', 'All matter deliverables are available in Memory & Vault and the right-sidebar overview.')), rBtn(t('前往「记忆与成果」', 'Open Memory & Vault'), () => ctx.layout?.selectPanel(CABINET_MEMORY_PANEL_ID))], { style: { justifyContent: 'space-between' } }))
         : mvCard('dsha-view-deliverables', ce('strong', undefined, t(`成果与正式文档（${String(deliverables.length)}）`, `Deliverables (${String(deliverables.length)})`)), deliverables.length === 0 ? ce('div', { className: 'dsha-view-muted' }, currentMatter !== undefined ? t('本专项暂未生成正式交付文档；生成后会仅归集在这里，不与其他事项混淆。', 'No formal deliverables in this matter yet.') : t('工作台暂无正式交付文档；需要成文方案或财务核验包时，产出会汇总在这里。', 'No formal deliverables yet.')) : renderDelivGrid(deliverables, dir => `dsha-view-deliv-${dir}`)),
-      showCommitmentsCard ? mvCard('dsha-view-commitments', ce('strong', undefined, t('承诺待办与日程提醒', 'Commitments & Schedules')), schedules.length > 0 ? ce('div', { className: 'dsha-cab-row' }, ...schedules.slice(0, 6).map(s => ce('span', { key: s.id, className: 'dsha-cab-tag' }, `🕒 ${s.title}${s.scheduledAt ? ` (${s.scheduledAt})` : ''}`))) : null, isLobbyMain ? renderCommitmentList(commitments, t('暂无待跟踪的承诺事项。', 'No open commitments yet.'), lang, 12) : null) : null)
+      showCommitmentsCard ? mvCard('dsha-view-commitments', ce('strong', undefined, t('承诺待办与日程提醒', 'Commitments & Schedules')), schedules.length > 0 ? row(schedules.slice(0, 6).map(s => ce('span', { key: s.id, className: 'dsha-cab-tag' }, `🕒 ${s.title}${s.scheduledAt ? ` (${s.scheduledAt})` : ''}`))) : null, isLobbyMain ? renderCommitmentList(commitments, t('暂无待跟踪的承诺事项。', 'No open commitments yet.'), lang, 12) : null) : null)
   }
 }
 
-export function createMemoryView(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> {
+export function createMemoryView(ctx: ClientContext, store: CabinetClientStore): (props: { sessionId?: string }) => ReturnType<typeof ce> {
   return function CabinetMemoryView({ sessionId }) {
     const [lang, t] = useT(), { useEffect, useState } = reactSurface(), state = useCabinetState(store), topAnchor = useCompanionTopAnchor(sessionId)
-    const [files, setFiles] = useState<Readonly<Record<string, string>>>({}), [busy, setBusy] = useState(false), [notice, setNotice] = useState<{ readonly text: string; readonly tone: 'ok' | 'err' } | undefined>()
+    const [files, setFiles] = useState<Readonly<Record<string, string>>>({}), [busy, setBusy] = useState(false), [notice, setNotice] = useState<{ text: string; tone: 'ok' | 'err' } | undefined>()
     useEffect(() => { setNotice(undefined) }, [sessionId])
 
     const primary = findPrimarySeat(state), seat = sessionId ? findSeatBySession(state, sessionId) : undefined, isPrimary = isPrimarySurfaceSession(state, sessionId), effectiveSeat = isPrimary ? primary : seat

@@ -15,7 +15,7 @@ export const tierLabel = (preset: string, lang: 'zh' | 'en'): string => TIER_LAB
 export const clearanceLabel = (c: string, lang: 'zh' | 'en'): string => c === 'confidential' ? tr('机密级', 'Confidential', lang) : c === 'internal' ? tr('内部级', 'Internal', lang) : c
 export const seatBadge = (badge: string | undefined, fallback: string): string => Array.from(badge || Array.from(fallback).slice(0, 1).join('')).slice(0, 2).join('')
 
-export function createSeatLeading(store: CabinetClientStore): (props: { readonly sessionId: string }) => ReturnType<typeof ce> | null {
+export function createSeatLeading(store: CabinetClientStore): (props: { sessionId: string }) => ReturnType<typeof ce> | null {
   return function CabinetSeatLeading({ sessionId }) {
     const [, t] = useT(), state = useCabinetState(store), seat = findSeatBySession(state, sessionId)
     if (seat === undefined) {
@@ -43,7 +43,7 @@ export function createSeatLeading(store: CabinetClientStore): (props: { readonly
 const smTxt = (text: string) => ce('span', { style: { fontSize: '11px' } }, text), smTag = (text: string, mod = '') => ce('span', { className: `dsha-cab-tag${mod ? ` ${mod}` : ''}` }, text)
 const MATTER_HOVER_STATUS: Readonly<Record<string, readonly [cls: string, zh: string, en: string]>> = { delivered: ['ok', '✓ 已交付', '✓ Ready'], waiting_approval: ['warn', '⚠ 待确认', '⚠ Approval'], turned: ['', '◉ 对话中', '◉ In conversation'], archived: ['', '已归档', 'Archived'] }
 
-export function createSeatHover(store: CabinetClientStore): (props: { readonly sessionId: string }) => ReturnType<typeof ce> | null {
+export function createSeatHover(store: CabinetClientStore): (props: { sessionId: string }) => ReturnType<typeof ce> | null {
   return function CabinetSeatHover({ sessionId }) {
     const [lang, t] = useT(), state = useCabinetState(store), seat = findSeatBySession(state, sessionId)
     if (seat === undefined) {
@@ -66,8 +66,8 @@ export function createSeatHover(store: CabinetClientStore): (props: { readonly s
 function menuActionBtn(store: CabinetClientStore, busy: boolean, setBusy: (b: boolean) => void, setMenuOpen: (o: boolean) => void, testId: string, runAction: () => Promise<void>, ...children: unknown[]): ReturnType<typeof ce> {
   return ce('button', { type: 'button', role: 'menuitem', disabled: busy, className: 'dsha-menu-btn', 'data-testid': testId, onClick: () => { if (busy) return; setBusy(true); setMenuOpen(false); void runAction().catch((err: unknown) => { store.setError(err instanceof Error ? err.message : String(err)) }).finally(() => setBusy(false)) } }, ...(children as never[]))
 }
-const createSessionMenuSlot = <T>(store: CabinetClientStore, resolve: (state: ReturnType<CabinetClientStore['getSnapshot']>, sessionId: string, lang: 'zh' | 'en') => T | undefined, build: (item: T, lang: 'zh' | 'en') => { readonly testId: string; readonly run: () => Promise<void>; readonly children: unknown[] }) =>
-  function CabinetSessionMenuItem({ sessionId, useMenuOpenState }: { readonly sessionId: string; readonly useMenuOpenState: () => readonly [boolean, (open: boolean) => void] }) {
+const createSessionMenuSlot = <T>(store: CabinetClientStore, resolve: (state: ReturnType<CabinetClientStore['getSnapshot']>, sessionId: string, lang: 'zh' | 'en') => T | undefined, build: (item: T, lang: 'zh' | 'en') => { testId: string; run: () => Promise<void>; children: unknown[] }) =>
+  function CabinetSessionMenuItem({ sessionId, useMenuOpenState }: { sessionId: string; useMenuOpenState: () => readonly [boolean, (open: boolean) => void] }) {
     const [lang] = useT(), { useState } = reactSurface(), [busy, setBusy] = useState(false), [, setMenuOpen] = useMenuOpenState(), item = resolve(useCabinetState(store), sessionId, lang)
     if (item === undefined) return null; const cfg = build(item, lang)
     return menuActionBtn(store, busy, setBusy, setMenuOpen, cfg.testId, cfg.run, ...cfg.children)
@@ -114,7 +114,7 @@ function focusComposerEnd(): void {
   const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const sel = window.getSelection(); sel?.removeAllRanges(); sel?.addRange(r)
 }
 
-export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore): (props?: { readonly sessionId?: string; readonly useInput?: <T>(sel: (s: { readonly draft: string }) => T) => T; readonly inputActions?: { readonly setDraft?: (text: string) => void; readonly submit?: () => void } }) => ReturnType<typeof ce> | null {
+export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore): (props?: { sessionId?: string; useInput?: <T>(sel: (s: { draft: string }) => T) => T; inputActions?: { setDraft?: (text: string) => void; submit?: () => void } }) => ReturnType<typeof ce> | null {
   return function CabinetHeroSeat(props) {
     const [lang, t] = useT(), { useEffect, useState } = reactSurface(), state = useCabinetState(store), liveDraft = props?.useInput ? props.useInput(s => s.draft) : ''
     const [sid, setSid] = useState<string | undefined>(() => ctx.sidebarRight?.mounted?.getSnapshot())
@@ -171,7 +171,7 @@ export function createHeroSeatChip(ctx: ClientContext, store: CabinetClientStore
 }
 
 const withoutTrailingStop = (text: string): string => text.replace(/[。．.!！?？\s]+$/u, '')
-export function createMatterHeaderBack(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> | null {
+export function createMatterHeaderBack(ctx: ClientContext, store: CabinetClientStore): (props: { sessionId?: string }) => ReturnType<typeof ce> | null {
   return function CabinetMatterHeaderBack({ sessionId }) {
     const [lang, t] = useT(), state = useCabinetState(store), activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot(), primary = findPrimarySeat(state)
     if (primary?.currentSessionId === undefined || activeSid === undefined || activeSid === primary.currentSessionId) return null
@@ -185,7 +185,7 @@ function syncSurfaceDataset(state: ReturnType<CabinetClientStore['getSnapshot']>
   document.documentElement.dataset.dshaSurface = matter !== undefined ? 'matter' : seat !== undefined && seat.id !== primary?.id ? 'specialist' : 'lobby'
 }
 
-export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> | null {
+export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStore): (props: { sessionId?: string }) => ReturnType<typeof ce> | null {
   return function CabinetHeaderUtility({ sessionId }) {
     const [lang, t] = useT(), { useEffect, useState } = reactSurface(), [archiving, setArchiving] = useState(false)
     const state = useCabinetState(store), activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot()

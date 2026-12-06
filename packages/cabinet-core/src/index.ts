@@ -34,6 +34,7 @@ export * from './knowledge/index-engine.ts'
 
 export * from './growth/proposals.ts'
 export * from './growth/telemetry.ts'
+export * from './growth/sleep.ts'
 
 export * from './brain/seed.ts'
 export * from './brain/recall.ts'

@@ -11,16 +11,16 @@ import { showCabinetToast, smBtn } from './chrome/primitives'
 import { createElement as ce, reactSurface, readOptionalService, subscribeOptionalServices } from './chrome/runtime'
 import { openDeliverableInReader } from './reader-tab'
 
-interface NativeQuestionOption { readonly label: string; readonly description?: string }
-interface NativeQuestionItem { readonly id: string; readonly question: string; readonly options?: readonly NativeQuestionOption[]; readonly multiSelect?: boolean }
-interface NativePendingQuestion { readonly callId: string; readonly state: string; readonly questions: readonly NativeQuestionItem[] }
+interface NativeQuestionOption { label: string; description?: string }
+interface NativeQuestionItem { id: string; question: string; options?: readonly NativeQuestionOption[]; multiSelect?: boolean }
+interface NativePendingQuestion { callId: string; state: string; questions: readonly NativeQuestionItem[] }
 
 const REC_SUFFIX_RE = /\s*(?:\((?:recommended|推荐)\)|（(?:recommended|推荐)）)\s*$/iu
-const splitRecLabel = (raw: string): { readonly label: string; readonly recommended: boolean } => REC_SUFFIX_RE.test(raw) ? { label: raw.replace(REC_SUFFIX_RE, ''), recommended: true } : { label: raw, recommended: false }
+const splitRecLabel = (raw: string): { label: string; recommended: boolean } => REC_SUFFIX_RE.test(raw) ? { label: raw.replace(REC_SUFFIX_RE, ''), recommended: true } : { label: raw, recommended: false }
 
 const queuedReplyIds = (inbox: unknown): Set<string> => {
   const out = new Set<string>(), rec = inbox as { readonly 'next-step'?: readonly unknown[]; readonly 'next-turn'?: readonly unknown[] } | undefined
-  for (const m of [...(rec?.['next-step'] ?? []), ...(rec?.['next-turn'] ?? [])]) { const s = (m as { readonly source?: { readonly kind?: unknown; readonly callId?: unknown } } | null)?.source; if (s?.kind === 'user-question-reply' && typeof s.callId === 'string') out.add(s.callId) }
+  for (const m of [...(rec?.['next-step'] ?? []), ...(rec?.['next-turn'] ?? [])]) { const s = (m as { source?: { kind?: unknown; callId?: unknown } } | null)?.source; if (s?.kind === 'user-question-reply' && typeof s.callId === 'string') out.add(s.callId) }
   return out
 }
 function useNativePendingQuestions(ctx: ClientContext, sessionId: string | undefined, submitted: readonly string[]): readonly NativePendingQuestion[] {
@@ -29,7 +29,7 @@ function useNativePendingQuestions(ctx: ClientContext, sessionId: string | undef
   const readActive = (): readonly NativePendingQuestion[] => {
     if (sessionId === undefined) return []
     const sessions = readOptionalService<ClientContext['sessions']>(ctx, 'sessions'), proj = sessions?.binding?.(sessionId)?.session?.projections, lv = sessions?.list?.getSnapshot?.().projectionsBySession?.[sessionId]?.values
-    const snap = (proj?.faceOf?.('userQuestions')?.getSnapshot() ?? lv?.userQuestions) as { readonly active?: readonly NativePendingQuestion[] } | undefined, q = queuedReplyIds(proj?.faceOf?.('inbox')?.getSnapshot() ?? lv?.inbox)
+    const snap = (proj?.faceOf?.('userQuestions')?.getSnapshot() ?? lv?.userQuestions) as { active?: readonly NativePendingQuestion[] } | undefined, q = queuedReplyIds(proj?.faceOf?.('inbox')?.getSnapshot() ?? lv?.inbox)
     return (Array.isArray(snap?.active) ? snap.active : []).filter(x => !submitted.includes(x.callId) && !(x.state === 'continued' && q.has(x.callId)))
   }
   const [active, setActive] = useState<readonly NativePendingQuestion[]>(readActive)
@@ -41,10 +41,10 @@ function useNativePendingQuestions(ctx: ClientContext, sessionId: string | undef
   }, [sessionId, svcEpoch, submitted.join(',')])
   return active
 }
-interface ToolViewBlock { readonly name?: string; readonly phase?: 'preparing' | 'start'; readonly kind?: 'tool-result'; readonly argsRaw?: string; readonly call?: { readonly name: string; readonly argsRaw: string } | null; readonly content?: readonly { readonly type: string; readonly text?: string }[]; readonly isError?: boolean }
-export interface CabinetToolViewProps { readonly callId: string; readonly toolName: string; readonly phase: 'preparing' | 'start' | 'result'; readonly block: ToolViewBlock }
-interface ChatTurnSnapshot { readonly locations?: { readonly getTurn?: (turn: number) => readonly string[] }; readonly nodes?: { readonly get?: (key: string) => { readonly kind?: string; readonly data?: { readonly root?: ToolViewBlock } } | undefined } }
-export interface TurnTailProps { readonly turn: number | { readonly turn: number }; readonly seq: number; readonly useChat?: <T>(selector: (snap: ChatTurnSnapshot) => T) => T }
+interface ToolViewBlock { name?: string; phase?: 'preparing' | 'start'; kind?: 'tool-result'; argsRaw?: string; call?: { name: string; argsRaw: string } | null; content?: readonly { type: string; text?: string }[]; isError?: boolean }
+export interface CabinetToolViewProps { callId: string; toolName: string; phase: 'preparing' | 'start' | 'result'; block: ToolViewBlock }
+interface ChatTurnSnapshot { locations?: { getTurn?: (turn: number) => readonly string[] }; nodes?: { get?: (key: string) => { kind?: string; data?: { root?: ToolViewBlock } } | undefined } }
+export interface TurnTailProps { turn: number | { turn: number }; seq: number; useChat?: <T>(selector: (snap: ChatTurnSnapshot) => T) => T }
 function parseArgs(block: ToolViewBlock | undefined): Record<string, unknown> {
   const raw = block?.kind === 'tool-result' ? block.call?.argsRaw : block?.argsRaw; if (typeof raw !== 'string' || raw.trim() === '') return {}
   try { const p = JSON.parse(raw) as unknown; return p !== null && typeof p === 'object' && !Array.isArray(p) ? (p as Record<string, unknown>) : {} } catch { return {} }
@@ -139,7 +139,7 @@ export function createOpenMatterToolView(ctx: ClientContext, store: CabinetClien
   }
 }
 
-function TurnMatterCardItem({ ctx, store, block }: { readonly ctx: ClientContext; readonly store: CabinetClientStore; readonly block: ToolViewBlock }): ReturnType<typeof ce> {
+function TurnMatterCardItem({ ctx, store, block }: { ctx: ClientContext; store: CabinetClientStore; block: ToolViewBlock }): ReturnType<typeof ce> {
   return renderMatterCard(ctx, store, block.kind === 'tool-result' ? 'result' : (block.phase ?? 'start'), block, 'dsha-turn-matter')
 }
 
@@ -168,7 +168,7 @@ export function createMatterTurnTail(ctx: ClientContext, store: CabinetClientSto
 }
 
 const ASK_STATUS: Readonly<Record<string, readonly [cls: string, zh: string, en: string]>> = { done: ['ok', '✓ 已回流', '✓ Settled'], waiting_approval: ['warn', '⚠ 待确认', '⚠ Approval'], busy: ['warn', '专席繁忙未派发', 'Advisor busy'], error: ['warn', '中断', 'Error'], interrupted: ['warn', '中断', 'Error'] }
-function parseAskResultFallback(raw: string): { readonly status: string; readonly summary?: string } {
+function parseAskResultFallback(raw: string): { status: string; summary?: string } {
   const kind = /^\[cabinet_ask\s+([a-z_]+)/u.exec(raw)?.[1]
   const status = kind === 'completed' ? 'done' : kind === 'busy_with_user' ? 'busy' : kind === 'awaiting_principal_in_advisor_session' ? 'waiting_approval' : kind === 'error' ? 'error' : kind === 'dispatched' ? 'running' : 'running'
   const body = raw.replace(/^\[cabinet_ask[^\]]*\]\s*/u, '').trim()

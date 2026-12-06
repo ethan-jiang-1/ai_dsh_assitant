@@ -15,13 +15,13 @@ const DESK_ERR_ZH: Readonly<Record<string, string>> = {
   cabinet_home: '不能将幕僚数据目录或保留子目录设为工作台，请改选独立干净目录。',
   reserved_subdir: '不能将幕僚数据目录或保留子目录设为工作台，请改选独立干净目录。',
 }
-function deskErrText(r: { readonly error?: string; readonly errorCode?: string; readonly forbiddenReason?: string }, lang: 'zh' | 'en'): string {
+function deskErrText(r: { error?: string; errorCode?: string; forbiddenReason?: string }, lang: 'zh' | 'en'): string {
   if (lang === 'en') return r.error ?? 'Invalid desk path.'
   if (r.errorCode === 'empty_or_relative') return '请输入有效的绝对路径（支持 ~/ 开头）。'
   if (r.errorCode === 'forbidden_root') return DESK_ERR_ZH[r.forbiddenReason ?? ''] ?? '禁止将系统凭据目录（如 ~/.ssh）设为工作台，请改选独立干净目录。'
   return r.errorCode === 'root_home' ? '不能直接把家目录或 DSH 根目录设为工作台，请选择子目录。' : (r.error ?? '工作台路径无效。')
 }
-const deskWarnText = (r: { readonly warnings?: readonly string[]; readonly warningCodes?: readonly string[] }, lang: 'zh' | 'en'): readonly string[] =>
+const deskWarnText = (r: { warnings?: readonly string[]; warningCodes?: readonly string[] }, lang: 'zh' | 'en'): readonly string[] =>
   (lang === 'en' || !r.warningCodes?.length) ? (r.warnings ?? []) : r.warningCodes.map(c => c === 'agents_md' ? '所选目录含 AGENTS.md，工程指令可能影响幕僚行为' : '所选目录含 .git 仓库，建议改用独立干净子目录')
 
 export const CABINET_PANEL_ID = 'cabinet'
@@ -40,7 +40,7 @@ interface SeatDraft {
   preset: CabinetPresetId; clearance: ClearanceLevel; badge: string; color: string; canDispatch: boolean
   canConsultText: string; whenToConsult: string; fsMode: 'read-write' | 'read-only'; reasoningEffort: SeatReasoningEffort; authorizedDirs: AuthorizedDir[]
 }
-type Notice = { readonly text: string; readonly tone: 'ok' | 'warn' | 'err' }
+type Notice = { text: string; tone: 'ok' | 'warn' | 'err' }
 const BLANK_DRAFT = (): SeatDraft => ({
   mode: 'create', id: '', displayName: '', roleSummary: '', preset: 'cabinet-general', clearance: 'internal',
   badge: '', color: '#0f766e', canDispatch: false, canConsultText: '', whenToConsult: '', fsMode: 'read-write', reasoningEffort: 'inherit', authorizedDirs: [],
@@ -63,14 +63,14 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     const { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store)
     const [tab, setTabState] = useState<'seats' | 'brain' | 'audit'>(() => (panelDrafts.files.size > 0 ? panelDrafts.tab : 'seats'))
     const [notice, setNotice] = useState<Notice | undefined>(), [deskInput, setDeskInput] = useState(state.deskDir)
-    const [browse, setBrowse] = useState<{ readonly target: 'desk' | 'seat-dir'; readonly listing: DirectoryListingView } | undefined>()
+    const [browse, setBrowse] = useState<{ target: 'desk' | 'seat-dir'; listing: DirectoryListingView } | undefined>()
     const [picking, setPicking] = useState(false), [draft, setDraftState] = useState<SeatDraft | undefined>(() => panelDrafts.seatDraft)
     const [newDirPath, setNewDirPath] = useState(''), [saving, setSaving] = useState(false), [conflictBusy, setConflictBusy] = useState(false)
     const [newDirMode, setNewDirMode] = useState<'read' | 'read-write'>('read'), [newDirClass, setNewDirClass] = useState<KnowledgeClassification>('confidential')
     const [openingSeatId, setOpeningSeatId] = useState<string | undefined>(), [openMenuSeatId, setOpenMenuSeatId] = useState<string | undefined>()
-    const [confirmDlg, setConfirmDlg] = useState<{ readonly title: string; readonly desc: string; readonly onConfirm: () => void } | undefined>()
+    const [confirmDlg, setConfirmDlg] = useState<{ title: string; desc: string; onConfirm: () => void } | undefined>()
     const [fileKey, setFileKeyState] = useState(() => panelDrafts.fileKey), [fileText, setFileText] = useState(''), [savedText, setSavedText] = useState('')
-    const [savedSha, setSavedSha] = useState<string | undefined>(), [fileLoad, setFileLoad] = useState<{ readonly state: 'loading' | 'ready' | 'error'; readonly key?: string }>({ state: 'loading' })
+    const [savedSha, setSavedSha] = useState<string | undefined>(), [fileLoad, setFileLoad] = useState<{ state: 'loading' | 'ready' | 'error'; key?: string }>({ state: 'loading' })
     const setDraft = (next: SeatDraft | undefined): void => { panelDrafts.seatDraft = next; setDraftState(next) }
     const setTab = (k: 'seats' | 'brain' | 'audit'): void => { panelDrafts.tab = k; setTabState(k) }
     const setFileKey = (k: string): void => { panelDrafts.fileKey = k; setFileKeyState(k) }
@@ -88,7 +88,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     useEffect(() => () => { aliveRef.current = false; relocStopRef.current?.(); if (relocTimerRef.current !== undefined) clearTimeout(relocTimerRef.current) }, [])
     useEffect(() => { void store.refresh() }, [])
     useEffect(() => { if (state.deskDir) setDeskInput(state.deskDir) }, [state.deskDir])
-    const applyFile = (key: string, r: { readonly content: string; readonly sha256?: string }, overwriteText: boolean): void => {
+    const applyFile = (key: string, r: { content: string; sha256?: string }, overwriteText: boolean): void => {
       panelDrafts.files.delete(key); setSavedText(r.content); setSavedSha(r.sha256); setFileLoad({ state: 'ready', key }); if (overwriteText) setFileText(r.content)
     }
     useEffect(() => {
@@ -216,7 +216,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     const runConflict = (work: () => Promise<unknown>): void => {
       if (!conflictBusyRef.current) { conflictBusyRef.current = true; setConflictBusy(true); void work().finally(() => { conflictBusyRef.current = false; setConflictBusy(false) }) }
     }
-    const doAcceptConflict = (c: { readonly id: string; readonly targetFile: string }, okOverwrite: boolean): void => {
+    const doAcceptConflict = (c: { id: string; targetFile: string }, okOverwrite: boolean): void => {
       if (conflictBusyRef.current) return
       const fb = fileKeys.includes(c.targetFile.trim()) ? c.targetFile.trim() : 'shared/MEMORY.md'; clearErr()
       runConflict(() => store.resolveConflict(c.id, 'accept_proposed').then(async res => {
@@ -228,7 +228,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
         const m = t('已采纳新观察。', 'Accepted proposed.'); setNotice({ text: m, tone: 'ok' }); showCabinetToast(m, { tone: 'success' })
       }, (e: unknown) => setNotice({ text: fmtErr(e, lang), tone: 'err' })))
     }
-    const acceptConflict = (c: { readonly id: string; readonly targetFile: string; readonly untrusted?: boolean }): void => {
+    const acceptConflict = (c: { id: string; targetFile: string; untrusted?: boolean }): void => {
       if (c.untrusted === true) { setNotice({ text: t('外部来源的覆盖请在「记忆与成果」里确认后再采纳。', 'External-source overwrite: confirm in Memory & Vault.'), tone: 'warn' }); return }
       const fb = fileKeys.includes(c.targetFile.trim()) ? c.targetFile.trim() : 'shared/MEMORY.md'
       if (fileKeyRef.current === fb && fileDirty) guardDirty('当前文件有未保存的修改，采纳新观察将用磁盘最新内容刷新编辑器并放弃未保存改动，是否继续？', 'Discard unsaved edits in this file and accept the proposed claim?', () => doAcceptConflict(c, true))

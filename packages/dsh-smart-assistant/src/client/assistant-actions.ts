@@ -11,7 +11,7 @@ const PIN_ERR: Readonly<Record<string, readonly [zh: string, en: string]>> = {
   empty_extract: ['当前回复仅含链接或代码块，没有可摘录的正文要点。', 'Reply only contained links or code blocks; nothing to pin.'],
   restricted_content: ['该内容包含受限外链或模式，无法直接记入长期记忆。', 'Content contains restricted URLs or patterns and cannot be pinned.'],
 }
-export function createAssistantPinAction(ctx: ClientContext, store: CabinetClientStore): (props: { readonly messageId?: string; readonly sessionId?: string }) => ReturnType<typeof ce> | null {
+export function createAssistantPinAction(ctx: ClientContext, store: CabinetClientStore): (props: { messageId?: string; sessionId?: string }) => ReturnType<typeof ce> | null {
   return function CabinetAssistantPinAction({ messageId, sessionId }) {
     const lang = useProductLang(), { useState } = reactSurface(), state = useCabinetState(store), [status, setStatus] = useState<'idle' | 'busy' | 'pinned'>('idle')
     const activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot()

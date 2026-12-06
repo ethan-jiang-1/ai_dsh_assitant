@@ -12,11 +12,13 @@ import * as React from 'react'
 import { fireEvent, render, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { CabinetClientStore } from '../../packages/dsh-smart-assistant/src/client/api'
+import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/chrome/i18n'
 import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
 import {
   createDeliverableGrowthAction,
   createGrowthTurnTail,
 } from '../../packages/dsh-smart-assistant/src/client/growth-slots'
+import { createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
 
 bindClientRequire((spec: string) => {
   if (spec === 'react') return React
@@ -141,5 +143,83 @@ describe('V6 Slice 2 growth client slots', () => {
     await waitFor(() => {
       expect(calls.some(c => c.url === 'api/cabinet.growth' && c.body.action === 'ingest-deliverable' && c.body.actionUrl === actionUrl)).toBe(true)
     })
+  })
+
+  it('renders V6 Slice 3a Memory Hub kb search, skills editor/export, golden toggle, and stays CJK-free under en-US', async () => {
+    const calls: Array<{ url: string; body?: Record<string, unknown> }> = []
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : undefined
+      calls.push({ url: input, ...(body ? { body } : {}) })
+      if (input.startsWith('api/cabinet.state')) {
+        return makeJsonResponse({
+          ok: true,
+          dataDir: '/tmp/d',
+          deskDir: '/tmp/desk',
+          manifest: {
+            schemaVersion: 1,
+            revision: 1,
+            seats: [{ id: 'chief', primary: true, displayName: 'Chief', roleSummary: 'Lead', preset: 'cabinet-general', clearance: 'confidential', badge: 'C', color: '#0f766e', canDispatch: true, canConsult: [], skills: [], authorizedDirs: [], currentSessionId: 's-1' }],
+          },
+          conflicts: [],
+          auditTail: [],
+          deliverables: [{ dir: '2026-12-06-q4', title: 'Q4 Memo', files: ['memo.md'], updatedAt: '2026-12-06T00:00:00Z' }],
+          schedulesBySeat: {},
+          knowledgeBySeat: { chief: [{ id: 'shared-kb', title: 'Shared Policy', classification: 'internal', trust: 'curated', root: '/tmp/d/shared/knowledge', docCount: 3 }] },
+          growthTelemetry: { schemaVersion: 1, skills: {}, knowledge: {}, memories: {}, goldenDeliverables: [], knowledgeGaps: [] },
+        })
+      }
+      if (input.startsWith('api/cabinet.file')) return makeJsonResponse({ ok: true, key: 'USER.md', content: '- Prefer brief summaries\n', sha256: 'abc' })
+      if (input === 'api/cabinet.growth') {
+        if (body?.action === 'kb-search') {
+          return makeJsonResponse({ ok: true, backend: 'sqlite-fts5', indexedFiles: 3, hits: [{ collectionId: 'shared-kb', collectionTitle: 'Shared Policy', relativePath: 'policy.md', absolutePath: '/tmp/d/shared/knowledge/policy.md', format: 'markdown', lineStart: 14, lineEnd: 16, sectionPath: '2. Travel Cap', snippet: 'Flight cap is 5000 RMB', score: 1, classification: 'internal', trust: 'curated' }] })
+        }
+        if (body?.action === 'list-skills') {
+          return makeJsonResponse({ ok: true, skills: [{ slug: 'board-memo', title: 'Board Memo Flow', description: 'Use when drafting board memos', scope: 'shared', body: '# Board Memo\n\n1. Summary first.', hits: 3, negativeCount: 0 }] })
+        }
+        if (body?.action === 'export-skills') return makeJsonResponse({ ok: true, markdown: '# Exported Cabinet Skills\n\n## Board Memo Flow' })
+        if (body?.action === 'save-skill') return makeJsonResponse({ ok: true, skills: [{ slug: 'board-memo', title: 'Board Memo Flow', description: 'Use when drafting board memos', scope: 'shared', body: body.body, hits: 3, negativeCount: 0 }] })
+        if (body?.action === 'toggle-golden') return makeJsonResponse({ ok: true, marked: true })
+      }
+      return makeJsonResponse({ ok: true })
+    })
+
+    const unbind = bindLocaleSource({
+      register: () => () => {},
+      getSnapshot: () => ({ active: 'en-US' }),
+      subscribe: () => () => {},
+    })
+    try {
+      const store = new CabinetClientStore(fetchMock)
+      await store.refresh()
+      const Hub = createMemoryHubPanel({ root: {}, effect: () => () => {} }, store)
+      const view = render(React.createElement(Hub))
+
+      fireEvent.click(view.getByTestId('dsha-memhub-tab-kb'))
+      fireEvent.change(view.getByTestId('dsha-memhub-kb-input'), { target: { value: 'travel cap' } })
+      fireEvent.click(view.getByTestId('dsha-memhub-kb-search'))
+      await waitFor(() => {
+        expect(view.getByTestId('dsha-memhub-kb-hits').textContent).toContain('policy.md:L14')
+        expect(view.getByTestId('dsha-memhub-kb-hits').textContent).toContain('2. Travel Cap')
+      })
+      expect(/[\u4e00-\u9fff]/u.test(view.getByTestId('dsha-memhub-kb').textContent ?? '')).toBe(false)
+
+      fireEvent.click(view.getByTestId('dsha-memhub-tab-skills'))
+      await waitFor(() => expect(view.getByTestId('dsha-memhub-skill-board-memo')).toBeTruthy())
+      expect(/[\u4e00-\u9fff]/u.test(view.getByTestId('dsha-memhub-skills').textContent ?? '')).toBe(false)
+
+      fireEvent.click(view.getByTestId('dsha-memhub-skill-edit-board-memo'))
+      fireEvent.change(view.getByTestId('dsha-memhub-skill-body'), { target: { value: '# Board Memo\n\n1. Updated step.' } })
+      fireEvent.click(view.getByTestId('dsha-memhub-skill-save'))
+      await waitFor(() => expect(calls.some(c => c.url === 'api/cabinet.growth' && c.body?.action === 'save-skill')).toBe(true))
+
+      fireEvent.click(view.getByTestId('dsha-memhub-skills-export'))
+      await waitFor(() => expect(view.getByTestId('dsha-memhub-skills-export-box')).toBeTruthy())
+
+      fireEvent.click(view.getByTestId('dsha-memhub-tab-deliverables'))
+      fireEvent.click(view.getByTestId('dsha-memhub-golden-2026-12-06-q4'))
+      await waitFor(() => expect(calls.some(c => c.url === 'api/cabinet.growth' && c.body?.action === 'toggle-golden' && c.body?.dir === '2026-12-06-q4')).toBe(true))
+    } finally {
+      unbind()
+    }
   })
 })

@@ -390,3 +390,34 @@ export function revertSkillProposalOnDisk(
     },
   }
 }
+
+/** Archive/remove a learned skill on disk for a confirmed `prune` proposal, preserving `previousContent` for undo. */
+export function pruneLearnedSkillOnDisk(
+  dataDir: string,
+  proposal: GrowthProposalRecord,
+): { readonly ok: true; readonly record: GrowthProposalRecord } | { readonly ok: false; readonly reason: string } {
+  const relPath = proposal.targetFile
+    ?? (proposal.skillSlug !== undefined ? resolveSkillProposalRelPath(proposal.targetScope, proposal.skillSlug) : undefined)
+  if (relPath === undefined) return { ok: false, reason: 'Missing target skill path to prune.' }
+  const absPath = join(dataDir, relPath)
+  const prevContent = existsSync(absPath) ? readFileSync(absPath, 'utf8') : undefined
+  if (existsSync(absPath)) {
+    rmSync(absPath, { force: true })
+    const dir = join(absPath, '..')
+    try {
+      if (existsSync(dir) && readdirSync(dir).length === 0) rmSync(dir, { recursive: true, force: true })
+    } catch {
+      // ignore cleanup error
+    }
+  }
+  return {
+    ok: true,
+    record: {
+      ...proposal,
+      status: 'applied',
+      resolvedAt: new Date().toISOString(),
+      writtenRelPath: relPath,
+      ...(prevContent !== undefined ? { previousContent: prevContent } : {}),
+    },
+  }
+}

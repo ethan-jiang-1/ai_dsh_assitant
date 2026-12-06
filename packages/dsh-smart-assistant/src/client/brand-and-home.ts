@@ -14,14 +14,14 @@ const productBrandTitle = (lang: ReturnType<typeof useProductLang>): string => t
 function brandMarkSvg(size: number, vb: string, testId: string, bgProps: Record<string, unknown>, stroke: string, sw: number, dot: readonly [cx: number, cy: number, r: number], paths: readonly string[], extra?: Record<string, unknown>) {
   return svgBox(size, vb, { 'data-testid': testId, ...extra }, ce('rect', bgProps), ce('path', { d: paths.join(''), stroke, strokeWidth: sw, strokeLinecap: 'round' }), ce('circle', { cx: dot[0], cy: dot[1], r: dot[2], fill: stroke }))
 }
-export const CabinetBrandMark = ({ size = 20 }: { readonly size?: number }): ReturnType<typeof ce> =>
+export const CabinetBrandMark = ({ size = 20 }: { size?: number }): ReturnType<typeof ce> =>
   brandMarkSvg(size, '0 0 24 24', 'dsha-brand-mark', { x: 2.5, y: 2.5, width: 19, height: 19, rx: 5.5, fill: 'var(--dsha-accent)' }, '#ffffff', 2, [16.2, 12.2, 1.4], ['M8 8.5h8M8 12.2h5.2M8 15.8h8'])
-export function CabinetHeroBrandMark({ size = 34 }: { readonly size?: number }): ReturnType<typeof ce> {
+export function CabinetHeroBrandMark({ size = 34 }: { size?: number }): ReturnType<typeof ce> {
   return ce('span', { className: 'dsha-hero-brand', 'data-testid': 'dsha-hero-brand' },
     brandMarkSvg(size, '0 0 36 36', 'dsha-hero-brand-mark', { x: 2.5, y: 2.5, width: 31, height: 31, rx: 9, fill: 'var(--dsha-accent-tint)', stroke: 'var(--dsha-accent-line)', strokeWidth: 1.5 }, 'var(--dsha-accent)', 2.4, [24.5, 18, 2.1], ['M11 12.5h14M11 18h9.2M11 23.5h14'], { style: { flexShrink: 0 } }),
     ce('span', { className: 'dsha-hero-brand-name', 'data-testid': 'dsha-hero-brand-name' }, productBrandTitle(useProductLang())))
 }
-const brandBtnAria = new WeakMap<Element, { readonly orig: string | null; count: number }>()
+const brandBtnAria = new WeakMap<Element, { orig: string | null; count: number }>()
 function useBrandAnchor(ctx: ClientContext, store: CabinetClientStore, checkRail: boolean) {
   const { useEffect, useRef } = reactSurface(), ref = useRef<HTMLSpanElement | null>(null), lang = useProductLang()
   const trigger = (el?: { closest?: (s: string) => unknown } | null): boolean => !(checkRail && typeof el?.closest === 'function' && el.closest('[class*="railMark"]') !== null)
@@ -42,7 +42,7 @@ function useBrandAnchor(ctx: ClientContext, store: CabinetClientStore, checkRail
   }, [lang])
   return { ref, onClick: (e: { currentTarget?: unknown; defaultPrevented?: boolean; stopPropagation?: () => void; preventDefault?: () => void }) => { if (!e.defaultPrevented && trigger(e.currentTarget as { closest?: (s: string) => unknown })) fire(e) } }
 }
-export const createSafeBrandMark = (ctx: ClientContext, store: CabinetClientStore) => function SafeCabinetBrandMark({ size = 20 }: { readonly size?: number }) {
+export const createSafeBrandMark = (ctx: ClientContext, store: CabinetClientStore) => function SafeCabinetBrandMark({ size = 20 }: { size?: number }) {
   return ce('span', { className: 'dsha-brand-hit', ...useBrandAnchor(ctx, store, true) }, CabinetBrandMark({ size }))
 }
 export const createSafeBrandName = (ctx: ClientContext, store: CabinetClientStore) => function SafeCabinetBrandName() {

@@ -36,3 +36,7 @@ suites:
     name: Explicit Cabinet Blueprints, Capability Isolation & Knowledge Collections
     repeat: 3
     cache: false
+  - id: capability_growth
+    name: Conversational Capability Growth (Skill Proposal & Knowledge Ingestion)
+    repeat: 3
+    cache: false

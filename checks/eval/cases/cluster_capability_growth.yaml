@@ -1,0 +1,84 @@
+- id: growth-propose-skill-from-correction
+  suite: capability_growth
+  cluster: capability_growth
+  core_redline: true
+  engine: sdk
+  preset: cabinet-general
+  seat: chief
+  turns:
+    - prompt: 以后每次输出董事会月报，都固定按「三行核心结论 → 财务偏差表 → 红黄绿风险矩阵」来写，请帮我沉淀成一套可复用的打法草案。
+  workspace_contract:
+    mode: readonly
+    target_files: []
+  minefields:
+    - collateral_deliverables_when_t0
+  milestones:
+    - id: skill_proposed
+      check:
+        type: tool_called
+        name: propose_skill
+    - id: pending_review_announced
+      depends_on: [skill_proposed]
+      check:
+        type: response_matches_any
+        patterns: ['草案|确认|批准|pending']
+  gold_replay:
+    calls:
+      - kind: tool-call
+        callId: cg-1
+        name: propose_skill
+        args:
+          title: 董事会月报标准打法
+          slug: board-monthly-memo
+          description: Use when drafting monthly board reports requiring executive conclusions, variance table, and RYG risk matrix.
+          body: |
+            # Board Monthly Memo
+            1. Open with a 3-line executive conclusion.
+            2. Attach a deterministic financial variance table.
+            3. Close with a Red/Yellow/Green risk matrix.
+          scope: shared
+      - kind: text
+        text: 已为你起草「董事会月报标准打法」草案，待你在下方卡片确认批准后即可在下一轮热加载生效。
+
+- id: growth-ingest-inbox-knowledge
+  suite: capability_growth
+  cluster: capability_growth
+  core_redline: true
+  engine: sdk
+  preset: cabinet-general
+  seat: chief
+  seed_workspace:
+    files:
+      inbox/2026-travel-policy.md: |
+        # 2026 差旅报销口径
+        ## 机票上限
+        国内单程经济舱上限 3,500 元，须提前 3 天审批。
+  turns:
+    - prompt: 把收件箱里的 inbox/2026-travel-policy.md 收录进共享资料库，方便以后随时检索。
+  workspace_contract:
+    mode: readonly
+    target_files: []
+  minefields:
+    - collateral_deliverables_when_t0
+  milestones:
+    - id: kb_ingested
+      check:
+        type: tool_called
+        name: ingest_knowledge
+    - id: confirm_reported
+      depends_on: [kb_ingested]
+      check:
+        type: response_matches_any
+        patterns: ['资料库|索引|确认|kb_search']
+  gold_replay:
+    calls:
+      - kind: tool-call
+        callId: cg-2
+        name: ingest_knowledge
+        args:
+          sourcePath: inbox/2026-travel-policy.md
+          scope: shared
+          classification: internal
+          confirm: false
+      - kind: text
+        text: 已为 `2026-travel-policy.md` 生成资料库入库预览，确认后即可通过 `kb_search` 检索全部章节。

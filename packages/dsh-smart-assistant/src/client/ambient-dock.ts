@@ -4,16 +4,16 @@ import { findMatterBySession, findPrimarySeat, isDispatchRunning, isMatterUnread
 import { CABINET_PANEL_ID } from './cabinet-panel'
 import { injectSlots, openSpecialistTarget } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
-import { fmtErr, tr, useProductLang } from './chrome/i18n'
+import { fmtErr, useT } from './chrome/i18n'
 import { NIcon, NStateDot, NTextShimmer } from './chrome/primitives'
 import { createElement as ce, reactSurface } from './chrome/runtime'
 
 const dismissedApplied = new Set<string>()
 export const clipText = (text: string, max = 32): string => { const chars = Array.from(text); return chars.length > max ? `${chars.slice(0, max).join('')}…` : text }
 
-export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> | null {
+export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore): (props: { sessionId?: string }) => ReturnType<typeof ce> | null {
   return function CabinetAmbientDock({ sessionId }) {
-    const lang = useProductLang(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store), [busy, setBusy] = useState(false), [dockErr, setDockErr] = useState<string | undefined>(), [, bumpSeen] = useState(0), busyRef = useRef(false)
+    const [lang, t] = useT(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store), [busy, setBusy] = useState(false), [dockErr, setDockErr] = useState<string | undefined>(), [, bumpSeen] = useState(0), busyRef = useRef(false)
     const activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot(), primary = findPrimarySeat(state), currentMatter = findMatterBySession(state, activeSid)
     const isPrimary = primary?.currentSessionId === undefined || activeSid === undefined || isPrimarySurfaceSession(state, activeSid), isLobbyMain = primary?.currentSessionId !== undefined && activeSid === primary.currentSessionId
     const allDispatches = state.activeDispatches ?? [], dispatches = currentMatter !== undefined ? allDispatches.filter(d => d.matterId === currentMatter.matterId || d.fromSessionId === activeSid) : (isLobbyMain || activeSid === undefined) ? allDispatches : allDispatches.filter(d => d.fromSessionId === activeSid)
@@ -28,36 +28,36 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
     const focusDsp = dispatches.find(d => d.status === 'waiting_approval') ?? dispatches.find(d => d.status === 'interrupted'), onlyDsp = dispatches.length === 1 ? dispatches[0] : undefined
     const onlyStage = onlyDsp !== undefined && isDispatchRunning(onlyDsp) ? ((onlyDsp.steps ?? []).filter(s => s.status === 'running').at(-1) ?? (onlyDsp.steps ?? []).at(-1))?.label : undefined
     const topArrival = arrivals[0], pend = proposals.filter(p => p.status === 'pending'), topProp = pend.filter(p => p.origin === 'user-explicit').at(-1) ?? pend.at(-1) ?? proposals.at(-1), topConflict = pendingConflicts.find(c => !c.untrusted) ?? pendingConflicts[0], topGrowth = pendingGrowth.at(-1)
-    const dspTxt = focusDsp?.status === 'waiting_approval' ? tr(`${focusDsp.toDisplayName} 等待确认`, `${focusDsp.toDisplayName} needs approval`, lang) : focusDsp?.status === 'interrupted' ? tr(`后台任务中断：${focusDsp.title}`, `Interrupted: ${focusDsp.title}`, lang) : tr(`幕僚办理中 (${String(dispatches.length)})${onlyStage ? ` · ${onlyStage}` : ''}`, `Working (${String(dispatches.length)})${onlyStage ? ` · ${onlyStage}` : ''}`, lang)
-    const propClip = topProp ? clipText(topProp.bullet, 32) : '', propTxt = topProp ? (topProp.status === 'pending' ? tr(`记住「${propClip}」？`, `Remember "${propClip}"?`, lang) : tr(`已记住「${propClip}」`, `Remembered "${propClip}"`, lang)) : ''
-    const conflictTxt = topConflict ? tr(`采纳新规矩「${clipText(topConflict.proposedClaim, 24)}」？`, `Adopt "${clipText(topConflict.proposedClaim, 24)}"?`, lang) : ''
+    const dspTxt = focusDsp?.status === 'waiting_approval' ? t(`${focusDsp.toDisplayName} 等待确认`, `${focusDsp.toDisplayName} needs approval`) : focusDsp?.status === 'interrupted' ? t(`后台任务中断：${focusDsp.title}`, `Interrupted: ${focusDsp.title}`) : t(`幕僚办理中 (${String(dispatches.length)})${onlyStage ? ` · ${onlyStage}` : ''}`, `Working (${String(dispatches.length)})${onlyStage ? ` · ${onlyStage}` : ''}`)
+    const propClip = topProp ? clipText(topProp.bullet, 32) : '', propTxt = topProp ? (topProp.status === 'pending' ? t(`记住「${propClip}」？`, `Remember "${propClip}"?`) : t(`已记住「${propClip}」`, `Remembered "${propClip}"`)) : ''
+    const conflictTxt = topConflict ? t(`采纳新规矩「${clipText(topConflict.proposedClaim, 24)}」？`, `Adopt "${clipText(topConflict.proposedClaim, 24)}"?`) : ''
     const pill = (testId: string, mod: string, title: string | undefined, txtContent: ReadonlyArray<unknown>, ...tail: Array<ReturnType<typeof ce> | null>) => ce('span', { className: `dsha-dock-pill${mod ? ` ${mod}` : ''}`, 'data-testid': testId }, ce('span', { className: 'dsha-dock-txt', title }, ...(txtContent as never[])), ...tail)
-    const dBtn = (label: string, onClick: () => void, opts?: { readonly ghost?: boolean; readonly testId?: string; readonly disabled?: boolean; readonly aria?: string; readonly expanded?: boolean }) => ce('button', { type: 'button', className: `dsha-dock-btn${opts?.ghost ? ' ghost' : ''}`, disabled: opts?.disabled, 'data-testid': opts?.testId, 'aria-label': opts?.aria, 'aria-expanded': opts?.expanded, onClick }, label)
+    const dBtn = (label: string, onClick: () => void, opts?: { ghost?: boolean; testId?: string; disabled?: boolean; aria?: string; expanded?: boolean }) => ce('button', { type: 'button', className: `dsha-dock-btn${opts?.ghost ? ' ghost' : ''}`, disabled: opts?.disabled, 'data-testid': opts?.testId, 'aria-label': opts?.aria, 'aria-expanded': opts?.expanded, onClick }, label)
 
     return ce('div', { className: 'dsha-dock-bar', 'data-testid': 'dsha-ambient-dock' },
-      dockErr ? ce('span', { className: 'dsha-dock-pill err', role: 'alert', 'data-testid': 'dsha-dock-error' }, ce('span', { className: 'dsha-dock-txt', title: dockErr }, NIcon('Warning', 14), dockErr), dBtn('×', () => { setDockErr(undefined); store.setError(undefined) }, { ghost: true, testId: 'dsha-dock-error-close', aria: tr('关闭提示', 'Dismiss', lang) })) : null,
+      dockErr ? ce('span', { className: 'dsha-dock-pill err', role: 'alert', 'data-testid': 'dsha-dock-error' }, ce('span', { className: 'dsha-dock-txt', title: dockErr }, NIcon('Warning', 14), dockErr), dBtn('×', () => { setDockErr(undefined); store.setError(undefined) }, { ghost: true, testId: 'dsha-dock-error-close', aria: t('关闭提示', 'Dismiss') })) : null,
       topConflict ? pill('dsha-dock-conflict', 'warn', `${topConflict.existingClaim} -> ${topConflict.proposedClaim}`, [NIcon('Warning', 14), conflictTxt],
         pendingConflicts.length > 1 ? ce('span', { className: 'dsha-dock-cnt', 'data-testid': 'dsha-dock-conflict-count' }, `1/${String(pendingConflicts.length)}`) : null,
-        dBtn(tr('采纳', 'Accept', lang), () => { if (topConflict.untrusted) { setDockErr(tr('外部来源的覆盖请在「记忆与成果」里确认后再采纳。', 'External-source overwrite: confirm in Memory & Vault.', lang)); return } run(store.resolveConflict(topConflict.id, 'accept_proposed')) }, { disabled: busy, testId: 'dsha-dock-conflict-accept' }),
-        dBtn(tr('保留原样', 'Keep', lang), () => run(store.resolveConflict(topConflict.id, 'keep_existing')), { ghost: true, disabled: busy, testId: 'dsha-dock-conflict-keep' })) : null,
+        dBtn(t('采纳', 'Accept'), () => { if (topConflict.untrusted) { setDockErr(t('外部来源的覆盖请在「记忆与成果」里确认后再采纳。', 'External-source overwrite: confirm in Memory & Vault.')); return } run(store.resolveConflict(topConflict.id, 'accept_proposed')) }, { disabled: busy, testId: 'dsha-dock-conflict-accept' }),
+        dBtn(t('保留原样', 'Keep'), () => run(store.resolveConflict(topConflict.id, 'keep_existing')), { ghost: true, disabled: busy, testId: 'dsha-dock-conflict-keep' })) : null,
       dispatches.length > 0 ? pill('dsha-dock-dispatches', focusDsp !== undefined ? 'warn' : '', dspTxt, [NStateDot({ state: focusDsp !== undefined ? 'warning' : 'ongoing', size: focusDsp !== undefined ? 8 : 13 }), NTextShimmer({ active: focusDsp === undefined, children: dspTxt })],
         focusDsp !== undefined && dispatches.length > 1 ? ce('span', { className: 'dsha-dock-cnt', 'data-testid': 'dsha-dock-dispatches-count' }, `(+${String(dispatches.length - 1)})`) : null,
-        focusDsp?.status === 'waiting_approval' && focusDsp.toSessionId ? dBtn(tr('去确认', 'Review', lang), () => openSpecialistTarget(ctx, focusDsp)) : null,
-        focusDsp?.status === 'interrupted' ? dBtn('×', () => run(store.dismissDispatch(focusDsp.dispatchId)), { ghost: true, disabled: busy, testId: 'dsha-dock-dismiss-dispatch' }) : dBtn(tr('详情', 'View', lang), () => ctx.layout?.selectPanel(CABINET_PANEL_ID), { ghost: true })) : null,
+        focusDsp?.status === 'waiting_approval' && focusDsp.toSessionId ? dBtn(t('去确认', 'Review'), () => openSpecialistTarget(ctx, focusDsp)) : null,
+        focusDsp?.status === 'interrupted' ? dBtn('×', () => run(store.dismissDispatch(focusDsp.dispatchId)), { ghost: true, disabled: busy, testId: 'dsha-dock-dismiss-dispatch' }) : dBtn(t('详情', 'View'), () => ctx.layout?.selectPanel(CABINET_PANEL_ID), { ghost: true })) : null,
       topArrival ? pill('dsha-dock-inbox', '', topArrival.fileName, [NIcon('DeliverDoc', 14), topArrival.fileName],
         arrivals.length > 1 ? ce('span', { className: 'dsha-dock-cnt', 'data-testid': 'dsha-dock-inbox-count' }, `(+${String(arrivals.length - 1)})`) : null,
-        dBtn(tr('交给主理人拆解', 'Analyze', lang), () => run(store.inboxOp(topArrival.id, 'dispatch')), { disabled: busy, testId: 'dsha-dock-inbox-dispatch' }),
-        dBtn(tr('忽略', 'Dismiss', lang), () => run(store.inboxOp(topArrival.id, 'dismiss')), { ghost: true, disabled: busy, testId: 'dsha-dock-inbox-dismiss' })) : null,
+        dBtn(t('交给主理人拆解', 'Analyze'), () => run(store.inboxOp(topArrival.id, 'dispatch')), { disabled: busy, testId: 'dsha-dock-inbox-dispatch' }),
+        dBtn(t('忽略', 'Dismiss'), () => run(store.inboxOp(topArrival.id, 'dismiss')), { ghost: true, disabled: busy, testId: 'dsha-dock-inbox-dismiss' })) : null,
       topProp ? pill('dsha-dock-memory', topProp.status === 'pending' ? 'warn' : '', topProp.bullet, [topProp.status === 'pending' ? NIcon('Think', 14) : NIcon('Check', 14), propTxt],
         topProp.status === 'pending' && pend.length > 1 ? ce('span', { className: 'dsha-dock-cnt', 'data-testid': 'dsha-dock-memory-count' }, `1/${String(pend.length)}`) : null,
-        topProp.status === 'pending' ? dBtn(tr('确认', 'Confirm', lang), () => run(store.resolveMemoryProposal(topProp.id, 'confirm')), { disabled: busy, testId: 'dsha-dock-mem-confirm' }) : null,
-        topProp.status === 'pending' ? dBtn(tr('忽略', 'Ignore', lang), () => run(store.resolveMemoryProposal(topProp.id, 'dismiss')), { ghost: true, disabled: busy, testId: 'dsha-dock-mem-dismiss' }) : null,
-        topProp.status === 'applied' ? dBtn(tr('撤回', 'Undo', lang), () => run(store.resolveMemoryProposal(topProp.id, 'revert')), { ghost: true, disabled: busy, testId: 'dsha-dock-mem-revert' }) : null,
-        topProp.status === 'applied' ? dBtn('×', () => { dismissedApplied.add(topProp.id); bumpSeen(n => n + 1) }, { ghost: true, testId: 'dsha-dock-mem-dismiss-applied', aria: tr('关闭提示', 'Dismiss', lang) }) : null) : null,
-      topGrowth ? pill('dsha-dock-growth', 'warn', topGrowth.summary, [NIcon('Think', 14), tr(`进修提案「${clipText(topGrowth.title, 24)}」`, `Growth draft "${clipText(topGrowth.title, 24)}"`, lang)],
+        topProp.status === 'pending' ? dBtn(t('确认', 'Confirm'), () => run(store.resolveMemoryProposal(topProp.id, 'confirm')), { disabled: busy, testId: 'dsha-dock-mem-confirm' }) : null,
+        topProp.status === 'pending' ? dBtn(t('忽略', 'Ignore'), () => run(store.resolveMemoryProposal(topProp.id, 'dismiss')), { ghost: true, disabled: busy, testId: 'dsha-dock-mem-dismiss' }) : null,
+        topProp.status === 'applied' ? dBtn(t('撤回', 'Undo'), () => run(store.resolveMemoryProposal(topProp.id, 'revert')), { ghost: true, disabled: busy, testId: 'dsha-dock-mem-revert' }) : null,
+        topProp.status === 'applied' ? dBtn('×', () => { dismissedApplied.add(topProp.id); bumpSeen(n => n + 1) }, { ghost: true, testId: 'dsha-dock-mem-dismiss-applied', aria: t('关闭提示', 'Dismiss') }) : null) : null,
+      topGrowth ? pill('dsha-dock-growth', 'warn', topGrowth.summary, [NIcon('Think', 14), t(`进修提案「${clipText(topGrowth.title, 24)}」`, `Growth draft "${clipText(topGrowth.title, 24)}"`)],
         pendingGrowth.length > 1 ? ce('span', { className: 'dsha-dock-cnt', 'data-testid': 'dsha-dock-growth-count' }, `1/${String(pendingGrowth.length)}`) : null,
-        dBtn(tr('批准', 'Approve', lang), () => run(store.growthOp({ action: 'resolve', id: topGrowth.id, decision: 'confirm' })), { disabled: busy, testId: 'dsha-dock-growth-confirm' }),
-        dBtn(tr('忽略', 'Dismiss', lang), () => run(store.growthOp({ action: 'resolve', id: topGrowth.id, decision: 'dismiss' })), { ghost: true, disabled: busy, testId: 'dsha-dock-growth-dismiss' })) : null)
+        dBtn(t('批准', 'Approve'), () => run(store.growthOp({ action: 'resolve', id: topGrowth.id, decision: 'confirm' })), { disabled: busy, testId: 'dsha-dock-growth-confirm' }),
+        dBtn(t('忽略', 'Dismiss'), () => run(store.growthOp({ action: 'resolve', id: topGrowth.id, decision: 'dismiss' })), { ghost: true, disabled: busy, testId: 'dsha-dock-growth-dismiss' })) : null)
   }
 }
 

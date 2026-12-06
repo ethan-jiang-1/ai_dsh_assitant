@@ -4,7 +4,7 @@ import type { CabinetClientStore, CabinetDeliverableSummary, CabinetStateSnapsho
 import { findPrimarySeat, isMatterUnread } from '../api'
 import type { ClientContext } from './contracts'
 import { currentProductLang, fmtErr, tr } from './i18n'
-import { NButton, NDiffBlock, NFileIcon, NIcon, NTag, showCabinetToast } from './primitives'
+import { NDiffBlock, NFileIcon, NIcon, NTag, showCabinetToast, smBtn } from './primitives'
 import { createElement as ce } from './runtime'
 
 export const tierBadge = (preset?: string, lang: 'zh' | 'en' = 'zh'): string =>
@@ -17,16 +17,16 @@ const MATTER_STATUS_TABLE: Readonly<Record<string, readonly [cls: string, zh: st
   pending_confirm: ['warn', '待你拍板', 'Awaiting your call'], waiting_approval: ['warn', '待你确认', 'Needs review'],
   turned: ['run', '对话中', 'In conversation'], error: ['warn', '立项失败', 'Failed'], archived: ['', '已归档', 'Archived'],
 }
-export function matterStatusInfo(status: string, lang: 'zh' | 'en'): { readonly cls: string; readonly txt: string } {
+export function matterStatusInfo(status: string, lang: 'zh' | 'en'): { cls: string; txt: string } {
   const row = MATTER_STATUS_TABLE[status] ?? ['run', '执行中', 'Active']
   return { cls: row[0], txt: tr(row[1], row[2], lang) }
 }
 
 /** Derived matter view (BUG-111): single source of truth across sidebar, Hero, Lobby, and board. */
 export interface MatterView {
-  readonly status: MatterRecord['status']; readonly label: string; readonly cls: string; readonly awaiting: boolean
-  readonly pendingItems: readonly MatterPendingItem[]; readonly pendingCount: number; readonly deliverableDirs: readonly string[]
-  readonly delivery: 'none' | 'draft' | 'final'; readonly unread: boolean
+  status: MatterRecord['status']; label: string; cls: string; awaiting: boolean
+  pendingItems: readonly MatterPendingItem[]; pendingCount: number; deliverableDirs: readonly string[]
+  delivery: 'none' | 'draft' | 'final'; unread: boolean
 }
 
 export function matterView(matter: Pick<MatterRecord, 'status' | 'pendingQuestion' | 'pendingItems' | 'deliverableDirs' | 'deliverableState' | 'lastReplyAt' | 'lastSeenAt'>, lang: 'zh' | 'en'): MatterView {
@@ -42,7 +42,7 @@ export function matterView(matter: Pick<MatterRecord, 'status' | 'pendingQuestio
 }
 
 /** One parsed ledger row (BUG-152: raw `<!-- … -->` metadata never reaches the screen). */
-export interface CommitmentRow { readonly id: string; readonly status: 'open' | 'done' | 'cancelled'; readonly text: string; readonly dueAt: string; readonly quote: string; readonly sourceSessionId: string }
+export interface CommitmentRow { id: string; status: 'open' | 'done' | 'cancelled'; text: string; dueAt: string; quote: string; sourceSessionId: string }
 /** One open overdue commitment line for the browser safe layer. */
 export type OverdueCommitment = Omit<CommitmentRow, 'status'>
 
@@ -89,7 +89,7 @@ export function matchMemoryProposal(proposals: readonly MemoryProposalRecord[], 
 }
 
 /** Lobby aggregate: how many matters wait on the principal and how many decisions they hold (BUG-110). */
-export function lobbyAwaitingTotals(matters: readonly MatterRecord[] | undefined): { readonly matters: number; readonly items: number } {
+export function lobbyAwaitingTotals(matters: readonly MatterRecord[] | undefined): { matters: number; items: number } {
   let matterCount = 0, itemCount = 0
   for (const m of matters ?? []) {
     if (m.status === 'archived') continue
@@ -100,20 +100,19 @@ export function lobbyAwaitingTotals(matters: readonly MatterRecord[] | undefined
 }
 
 /** Inline pending-decision list resolved in-place from the Lobby (BUG-110). */
-export function renderMatterPendingBlock(opts: { readonly store: CabinetClientStore; readonly matter: Pick<MatterRecord, 'matterId' | 'pendingItems'>; readonly lang: 'zh' | 'en'; readonly busy?: boolean; readonly answers: Readonly<Record<string, string>>; readonly setAnswers: (fn: (prev: Readonly<Record<string, string>>) => Readonly<Record<string, string>>) => void; readonly testIdPrefix: string; readonly run: (work: Promise<unknown>) => void }): ReturnType<typeof ce> | null {
+export function renderMatterPendingBlock(opts: { store: CabinetClientStore; matter: Pick<MatterRecord, 'matterId' | 'pendingItems'>; lang: 'zh' | 'en'; busy?: boolean; answers: Readonly<Record<string, string>>; setAnswers: (fn: (prev: Readonly<Record<string, string>>) => Readonly<Record<string, string>>) => void; testIdPrefix: string; run: (work: Promise<unknown>) => void }): ReturnType<typeof ce> | null {
   const { store, matter, lang, busy = false, answers, setAnswers, testIdPrefix, run } = opts, items = matter.pendingItems ?? []
   if (items.length === 0) return null
   return ce('div', { className: 'dsha-pending-block', 'data-testid': `${testIdPrefix}-pending-${matter.matterId}` },
     ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
       ce('span', { className: 'dsha-sec-title' }, NIcon('Warning', 13), tr(`待你拍板 / 回填 ${String(items.length)} 项`, `${String(items.length)} decision(s) awaiting you`, lang)),
-      NButton({ variant: 'primary', size: 'sm', disabled: busy, 'data-testid': `${testIdPrefix}-pending-all-${matter.matterId}`, onClick: () => run(store.answerMatterPendingItems({ matterId: matter.matterId })), children: tr('全部按默认确认', 'Confirm all defaults', lang) })),
+      smBtn('primary', tr('全部按默认确认', 'Confirm all defaults', lang), () => run(store.answerMatterPendingItems({ matterId: matter.matterId })), { disabled: busy, 'data-testid': `${testIdPrefix}-pending-all-${matter.matterId}` })),
     ce('ul', { className: 'dsha-view-list', style: { margin: 0 } }, ...items.map(item => {
       const k = `${matter.matterId}:${item.id}`, val = answers[k] ?? ''
       return ce('li', { key: item.id, className: 'dsha-pending-row' },
-        // BUG-435: the full decision text stays readable (wrap + tooltip), never a silent 90-char cut.
         ce('span', { className: 'dsha-pending-label', title: item.label }, item.label),
         ce('input', { className: 'dsha-pending-input', 'aria-label': tr(`回复：${item.label}`, `Answer: ${item.label}`, lang), 'data-testid': `${testIdPrefix}-pending-input-${item.id}`, value: val, placeholder: tr('直接写下你的决定，留空按默认方案', 'Your call — leave blank to accept the recommendation', lang), onChange: (e: { target: { value: string } }) => setAnswers(prev => ({ ...prev, [k]: e.target.value })) }),
-        NButton({ variant: 'outline', size: 'sm', disabled: busy, 'data-testid': `${testIdPrefix}-pending-send-${item.id}`, onClick: () => run(store.answerMatterPendingItems({ matterId: matter.matterId, itemId: item.id, ...(val ? { answer: val } : {}) })), children: tr('回复', 'Send', lang) }))
+        smBtn('outline', tr('回复', 'Send', lang), () => run(store.answerMatterPendingItems({ matterId: matter.matterId, itemId: item.id, ...(val ? { answer: val } : {}) })), { disabled: busy, 'data-testid': `${testIdPrefix}-pending-send-${item.id}` }))
     })))
 }
 
@@ -144,7 +143,7 @@ export function autoSlug(
   }
   return `${prefix}-${Date.now().toString(36)}`.slice(0, maxLen)
 }
-export interface FileLoadMap { readonly files: Readonly<Record<string, string>>; readonly ready: Readonly<Record<string, boolean>>; readonly shas?: Readonly<Record<string, string>> }
+export interface FileLoadMap { files: Readonly<Record<string, string>>; ready: Readonly<Record<string, boolean>>; shas?: Readonly<Record<string, string>> }
 export const loadFilesStatus = (store: CabinetClientStore, keys: readonly string[]): Promise<FileLoadMap> =>
   Promise.all(keys.map(k => store.readFile(k).then(r => [k, r.content, true, r.sha256] as const, () => [k, '', false, undefined] as const))).then(rows => ({
     files: Object.fromEntries(rows.map(([k, v]) => [k, v])), ready: Object.fromEntries(rows.map(([k, , ok]) => [k, ok])), shas: Object.fromEntries(rows.filter(([, , ok, sha]) => ok && sha !== undefined).map(([k, , , sha]) => [k, sha!])),
@@ -202,7 +201,7 @@ export const archiveMatterWithToast = (ctx: ClientContext, store: CabinetClientS
 export const registerNavPanel = (ctx: ClientContext, id: string, body: unknown, effectLabel: string): void => injectSlots(ctx, effectLabel, slots => [slots.inject('main', () => slots.register({ name: 'main', key: id }, body as never))])
 export const navBadgeIcon = (icon: ReturnType<typeof ce>, count: number, testId: string, cls = 'dsha-nav-badge'): ReturnType<typeof ce> => ce('span', { style: { position: 'relative', display: 'inline-flex' } }, icon, count > 0 ? ce('span', { className: cls, 'data-testid': testId }, String(count)) : null)
 export const renderInlineBold = (text: string): readonly (string | ReturnType<typeof ce>)[] => text.split(/(\*\*[^*]+\*\*)/gu).map((s, i) => (s.startsWith('**') && s.endsWith('**') ? ce('strong', { key: String(i) }, s.slice(2, -2)) : s))
-export interface ParsedMemoryItem { readonly lineIndex: number; readonly text: string }
+export interface ParsedMemoryItem { lineIndex: number; text: string }
 const PLACEHOLDER_RE = /^\(?当前无记录\)?$|^（?当前无记录）?$/u
 export function parseMemoryItems(raw?: string): readonly ParsedMemoryItem[] {
   const out: ParsedMemoryItem[] = []
@@ -228,7 +227,7 @@ export function renderReadableBullets(text: string | undefined, emptyHint: strin
   return items.length === 0 ? ce('div', { className: 'dsha-view-muted' }, emptyHint) : ce('ul', { className: 'dsha-view-list' }, ...items.slice(0, maxLines).map((item, i) => ce('li', { key: String(i) }, ...renderInlineBold(item.text))))
 }
 /** Native `PresentedFileCard`-aligned 62px R16 clickable deliverable card (zero bulky full-width CTA buttons). */
-export function renderDeliverableCard(item: CabinetDeliverableSummary, opts: { readonly testId: string; readonly lang: 'zh' | 'en'; readonly disabled?: boolean; readonly onOpen: () => void }): ReturnType<typeof ce> {
+export function renderDeliverableCard(item: CabinetDeliverableSummary, opts: { testId: string; lang: 'zh' | 'en'; disabled?: boolean; onOpen: () => void }): ReturnType<typeof ce> {
   const { testId, lang, disabled = false, onOpen } = opts, firstFile = item.files[0] ?? `${item.dir}.md`, meta = [item.authorLabel, `${String(item.files.length)} ${tr('个文件', 'files', lang)}`, item.updatedAt ? item.updatedAt.slice(0, 10) : undefined].filter(Boolean).join(' · ')
   return ce('div', { key: item.dir, className: 'dsha-file-card', 'data-testid': testId },
     ce('button', { type: 'button', className: 'dsha-file-hit', disabled, title: `${item.title} (${item.dir})`, 'aria-label': tr(`在右栏溯源阅读：${item.title}`, `Inspect in right-sidebar reader: ${item.title}`, lang), onClick: onOpen }),
@@ -241,18 +240,18 @@ export const svgBox = (size: number, viewBox: string, extra: Record<string, unkn
 export const openSchedulesPanel = (ctx: ClientContext): void => { try { ctx.layout?.selectPanel('schedules') } catch { /* optional */ } }
 export const deliverableOrFallback = (state: CabinetStateSnapshot, dir: string): CabinetDeliverableSummary => state.deliverables.find(item => item.dir === dir) ?? { dir, title: dir.split('/').pop() ?? dir, files: [], updatedAt: '' }
 export function renderConflictDiffCard(c: MemoryConflict, opts: {
-  readonly testIdPrefix: string; readonly busy: boolean; readonly lang: 'zh' | 'en'; readonly armed?: boolean
-  readonly metaRow?: ReturnType<typeof ce> | null; readonly hideDefaultUntrustedTag?: boolean; readonly keepLabel?: string; readonly acceptLabel?: string; readonly onAccept: () => void; readonly onKeep: () => void
+  testIdPrefix: string; busy: boolean; lang: 'zh' | 'en'; armed?: boolean
+  metaRow?: ReturnType<typeof ce> | null; hideDefaultUntrustedTag?: boolean; keepLabel?: string; acceptLabel?: string; onAccept: () => void; onKeep: () => void
 }): ReturnType<typeof ce> {
   const { testIdPrefix, busy, lang, armed = false, metaRow = null, hideDefaultUntrustedTag = false, keepLabel, acceptLabel, onAccept, onKeep } = opts
   return ce('div', { key: c.id, className: 'dsha-view-item', 'data-testid': `${testIdPrefix}-${c.id}` }, metaRow,
     !hideDefaultUntrustedTag && c.untrusted ? NTag({ tone: 'warning', children: tr('源自外部网页/不可信来源 · 需核对后再采纳', 'Untrusted web provenance — verify before accepting', lang) }) : null,
     NDiffBlock({ path: c.targetFile, oldText: c.existingClaim, newText: c.proposedClaim, lang }),
-    ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'flex-end' } }, NButton({ variant: 'outline', size: 'sm', disabled: busy, 'data-testid': `${testIdPrefix}-keep-${c.id}`, onClick: onKeep, children: keepLabel ?? tr('保留原样', 'Keep current', lang) }), NButton({ variant: 'primary', size: 'sm', disabled: busy, 'data-testid': `${testIdPrefix}-accept-${c.id}`, onClick: onAccept, children: armed ? tr('再次点击确认覆盖', 'Click again to overwrite', lang) : (acceptLabel ?? tr('采纳新规矩', 'Accept new', lang)) })))
+    ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'flex-end' } }, smBtn('outline', keepLabel ?? tr('保留原样', 'Keep current', lang), onKeep, { disabled: busy, 'data-testid': `${testIdPrefix}-keep-${c.id}` }), smBtn('primary', armed ? tr('再次点击确认覆盖', 'Click again to overwrite', lang) : (acceptLabel ?? tr('采纳新规矩', 'Accept new', lang)), onAccept, { disabled: busy, 'data-testid': `${testIdPrefix}-accept-${c.id}` })))
 }
-export function renderProposalsCard(proposals: readonly MemoryProposalRecord[], opts: { readonly testId: string; readonly busy: boolean; readonly lang: 'zh' | 'en'; readonly onConfirm: (id: string) => void; readonly onDismiss: (id: string) => void }): ReturnType<typeof ce> | null {
+export function renderProposalsCard(proposals: readonly MemoryProposalRecord[], opts: { testId: string; busy: boolean; lang: 'zh' | 'en'; onConfirm: (id: string) => void; onDismiss: (id: string) => void }): ReturnType<typeof ce> | null {
   if (proposals.length === 0) return null; const { testId, busy, lang, onConfirm, onDismiss } = opts
   return ce('div', { className: 'dsha-cab-card', 'data-testid': testId },
     ce('div', { className: 'dsha-sec-hd' }, ce('span', { className: 'dsha-sec-title' }, NIcon('Think', 14), tr(`待确认的新记忆（${String(proposals.length)}）`, `Pending Memories (${String(proposals.length)})`, lang))),
-    ce('div', { className: 'dsha-view-stack' }, ...proposals.map(p => ce('div', { key: p.id, className: 'dsha-mem-item' }, ce('span', { style: { flex: 1, minWidth: 0 } }, p.bullet), ce('div', { className: 'dsha-cab-row', style: { flexShrink: 0 } }, NButton({ variant: 'ghost', size: 'sm', disabled: busy, onClick: () => onDismiss(p.id), children: tr('忽略', 'Ignore', lang) }), NButton({ variant: 'primary', size: 'sm', disabled: busy, onClick: () => onConfirm(p.id), children: tr('确认记住', 'Confirm', lang) }))))))
+    ce('div', { className: 'dsha-view-stack' }, ...proposals.map(p => ce('div', { key: p.id, className: 'dsha-mem-item' }, ce('span', { style: { flex: 1, minWidth: 0 } }, p.bullet), ce('div', { className: 'dsha-cab-row', style: { flexShrink: 0 } }, smBtn('ghost', tr('忽略', 'Ignore', lang), () => onDismiss(p.id), { disabled: busy }), smBtn('primary', tr('确认记住', 'Confirm', lang), () => onConfirm(p.id), { disabled: busy }))))))
 }

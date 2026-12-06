@@ -21,7 +21,7 @@
  *
  * @module dsh-smart-assistant/host/growth-coordinator
  */
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, join, relative } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -30,17 +30,21 @@ import {
   applyFailureModePatch,
   applySkillProposalOnDisk,
   createGrowthProposalId,
+  exportDesensitizedSkillsBundle,
   findSupersededKnowledgeFile,
   inspectKnowledgeDocumentReadability,
   lintSkillProposal,
   loadGrowthProposals,
   loadGrowthTelemetry,
+  loadMemoryProposals,
   parseSkillFrontmatterMeta,
+  pruneLearnedSkillOnDisk,
   recordGrowthHit,
   recordGrowthNegativeFeedback,
   resolvePrimarySeat,
   resolveSkillProposalRelPath,
   revertSkillProposalOnDisk,
+  runSleepSynthesis,
   saveGrowthProposals,
   selectActiveGrowthProposals,
   slugifySkillName,
@@ -51,7 +55,9 @@ import {
   type GrowthTelemetryStore,
   type KnowledgeClassification,
   type KnowledgeTrust,
+  type MatterRecord,
   type SeatSpec,
+  type SleepCorrectionSample,
 } from 'cabinet-core'
 import {
   ingestFileIntoKnowledgeDir,
@@ -75,6 +81,8 @@ export interface ListedCabinetSkill {
   readonly body: string
   readonly hits: number
   readonly negativeCount: number
+  readonly updatedAtMs?: number
+  readonly relPath?: string
 }
 
 export interface DeliverableActionCoord {
@@ -170,6 +178,78 @@ export class CabinetGrowthCoordinator {
         }
       }
     }))
+
+    // Event-driven sleep synthesis on `compaction/summary` (NEVER `ctx.schedule` polling, always public `ownEvents()`).
+    this.hookDisposers.push(this.ctx.on('session/event' as never, ((sessionId: unknown, ev: unknown) => {
+      if (this.disposed) return
+      const rec = asEventRecord(ev)
+      if (rec.type !== 'compaction/summary') return
+      const sid = String(sessionId ?? '')
+      const live = this.ctx.agents.list().find(a => String(a.id) === sid)
+      const samples = live !== undefined ? this.extractSessionCorrections(live) : []
+      void this.runSleepCycle(samples).catch((err: unknown) => {
+        cabinetLogger(this.ctx, 'growth').warn(`sleep cycle on compaction failed: ${err instanceof Error ? err.message : String(err)}`)
+      })
+    }) as never))
+  }
+
+  private extractSessionCorrections(agent: Agent): readonly SleepCorrectionSample[] {
+    const sid = String(agent.id)
+    const own = typeof agent.session?.ownEvents === 'function' ? agent.session.ownEvents() : []
+    const out: SleepCorrectionSample[] = []
+    const seat = this.host.resolveEffectiveSeat(agent)
+    for (const rawEv of own) {
+      const ev = asEventRecord(rawEv)
+      if (ev.type !== 'user/message') continue
+      const content = (ev.data as { readonly content?: unknown } | undefined)?.content
+      const text = typeof content === 'string'
+        ? content
+        : Array.isArray(content)
+          ? content.map(b => (b && typeof b === 'object' && (b as { type?: unknown }).type === 'text' ? String((b as { text?: unknown }).text ?? '') : '')).join(' ')
+          : ''
+      const trimmed = text.trim()
+      if (trimmed.length >= 12 && trimmed.length <= 240) {
+        out.push({ sessionId: sid, text: trimmed, scope: seat.id })
+      }
+    }
+    return out.slice(-12)
+  }
+
+  /** Event-driven sleep trigger called when a Matter closes/archives (`delivered → archived`). */
+  async onMatterClosed(matter: MatterRecord): Promise<readonly GrowthProposalRecord[]> {
+    if (this.disposed) return []
+    const live = this.ctx.agents.list().find(a => String(a.id) === matter.sessionId)
+    const samples = live !== undefined ? this.extractSessionCorrections(live) : []
+    return this.runSleepCycle(samples)
+  }
+
+  /** Run deterministic, zero-noise sleep synthesis and queue only novel durable proposals. */
+  async runSleepCycle(
+    extraCorrections?: readonly SleepCorrectionSample[],
+    opts?: { readonly nowIso?: string; readonly staleDays?: number },
+  ): Promise<readonly GrowthProposalRecord[]> {
+    if (this.disposed) return []
+    return this.host.withBrainWriteLock('brain:all', async () => {
+      const existingProposals = loadGrowthProposals(this.host.dataDir)
+      const mpRes = loadMemoryProposals(this.host.dataDir)
+      const generated = runSleepSynthesis({
+        ...(opts?.nowIso !== undefined ? { nowIso: opts.nowIso } : {}),
+        ...(opts?.staleDays !== undefined ? { staleDays: opts.staleDays } : {}),
+        existingSkills: this.listCabinetSkills(),
+        existingProposals,
+        memoryProposals: mpRes.kind === 'ok' ? mpRes.value : [],
+        ...(extraCorrections !== undefined ? { extraCorrections } : {}),
+        telemetry: loadGrowthTelemetry(this.host.dataDir),
+      })
+      if (generated.length === 0) return []
+      saveGrowthProposals(this.host.dataDir, [...existingProposals, ...generated])
+      return generated
+    })
+  }
+
+  /** Produce a desensitized Markdown export of user-learned skills (redacts paths, emails, secrets). */
+  exportDesensitizedSkills(): string {
+    return exportDesensitizedSkillsBundle(this.listCabinetSkills())
   }
 
   dispose(): void {
@@ -541,6 +621,17 @@ export class CabinetGrowthCoordinator {
         return { ok: true as const, record: nextRec, proposals: selectActiveGrowthProposals(nextList) }
       }
 
+      if (target.kind === 'prune') {
+        const res = decision === 'confirm'
+          ? pruneLearnedSkillOnDisk(this.host.dataDir, target)
+          : revertSkillProposalOnDisk(this.host.dataDir, target)
+        if (!res.ok) return { ok: false as const, error: res.reason }
+        const nextList = list.map((r, i) => (i === idx ? res.record : r))
+        saveGrowthProposals(this.host.dataDir, nextList)
+        this.host.invalidateSkillCatalog(target.targetScope === 'shared' ? undefined : target.targetScope)
+        return { ok: true as const, record: res.record, proposals: selectActiveGrowthProposals(nextList) }
+      }
+
       return { ok: false as const, error: `Action "${decision}" is not supported for proposal kind "${target.kind}".` }
     })
   }
@@ -578,6 +669,9 @@ export class CabinetGrowthCoordinator {
         const meta = parseSkillFrontmatterMeta(raw)
         if (meta === undefined) continue
         const stats = telemetry.skills[meta.name]
+        let updatedAtMs: number | undefined
+        try { updatedAtMs = statSync(filePath).mtimeMs } catch { updatedAtMs = undefined }
+        const relPath = scope !== 'bundled' ? relative(this.host.dataDir, filePath).replaceAll('\\', '/') : undefined
         out.push({
           slug: meta.name,
           title: meta.title ?? meta.name,
@@ -589,6 +683,8 @@ export class CabinetGrowthCoordinator {
           body: stripFrontmatterBody(raw),
           hits: stats?.hits ?? 0,
           negativeCount: stats?.negativeCount ?? 0,
+          ...(updatedAtMs !== undefined ? { updatedAtMs } : {}),
+          ...(relPath !== undefined ? { relPath } : {}),
         })
       }
     }

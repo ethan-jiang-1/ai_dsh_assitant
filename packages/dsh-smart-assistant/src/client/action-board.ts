@@ -19,24 +19,24 @@ import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
 import { CABINET_ROUTINES_PANEL_ID } from './routines-panel'
 
 interface NativeSessionSummary {
-  readonly id: string; readonly title?: string; readonly displayTitle?: string; readonly running?: boolean; readonly retainedBy?: { readonly mainView?: number }
+  id: string; title?: string; displayTitle?: string; running?: boolean; retainedBy?: { mainView?: number }
 }
-interface NativeSessionList { readonly byId?: Readonly<Record<string, NativeSessionSummary | undefined>> }
-interface NativeSessionStatus { readonly running?: boolean; readonly pendingInteraction?: unknown; readonly completed?: boolean }
-interface NativeWorkspacesSnapshot { readonly archivedSessionIds?: readonly string[] }
+interface NativeSessionList { byId?: Readonly<Record<string, NativeSessionSummary | undefined>> }
+interface NativeSessionStatus { running?: boolean; pendingInteraction?: unknown; completed?: boolean }
+interface NativeWorkspacesSnapshot { archivedSessionIds?: readonly string[] }
 
 export interface ActionBoardProps {
-  readonly wide?: boolean
-  readonly expandSidebar?: () => void
-  readonly useSessions?: <T>(sel: (s: NativeSessionList) => T) => T
-  readonly useSessionStatus?: <T>(sel: (s: ReadonlyMap<string, NativeSessionStatus>) => T) => T
-  readonly useWorkspaces?: <T>(sel: (s: NativeWorkspacesSnapshot) => T) => T
-  readonly usePanelInfo?: <T>(sel: (s: { readonly activePanelId: string | null }) => T) => T
+  wide?: boolean
+  expandSidebar?: () => void
+  useSessions?: <T>(sel: (s: NativeSessionList) => T) => T
+  useSessionStatus?: <T>(sel: (s: ReadonlyMap<string, NativeSessionStatus>) => T) => T
+  useWorkspaces?: <T>(sel: (s: NativeWorkspacesSnapshot) => T) => T
+  usePanelInfo?: <T>(sel: (s: { activePanelId: string | null }) => T) => T
 }
 
 export type MatterBucket = 'waiting' | 'active' | 'done' | 'archived'
 export interface BoardMatterEntry {
-  readonly matter: MatterRecord; readonly bucket: MatterBucket; readonly subText: string; readonly dot: 'warning' | 'ongoing' | 'done' | 'idle'
+  matter: MatterRecord; bucket: MatterBucket; subText: string; dot: 'warning' | 'ongoing' | 'done' | 'idle'
 }
 
 export function classifyMatterForBoard(matter: MatterRecord, state: CabinetStateSnapshot, nativeStatus: NativeSessionStatus | undefined, nativeSummary: NativeSessionSummary | undefined, nativeArchived: boolean, lang: 'zh' | 'en'): BoardMatterEntry {
@@ -54,10 +54,10 @@ export function classifyMatterForBoard(matter: MatterRecord, state: CabinetState
 }
 
 const navSvg = (size: number, ...children: Array<ReturnType<typeof ce>>) => svgBox(size, '0 0 20 20', {}, ...children)
-const HomeGlyph = ({ size = 16 }: { readonly size?: number }) => navSvg(size, ce('path', { d: 'M3.5 9.2L10 3.8l6.5 5.4V16a1.5 1.5 0 0 1-1.5 1.5h-3.3v-4.2a1.7 1.7 0 0 0-3.4 0v4.2H5A1.5 1.5 0 0 1 3.5 16V9.2Z', stroke: 'currentColor', strokeWidth: 1.55, strokeLinejoin: 'round' }))
-const MemGlyph = ({ size = 15 }: { readonly size?: number }) => navSvg(size, ce('path', { d: 'M4 5.5A2.5 2.5 0 0 1 6.5 3h8A1.5 1.5 0 0 1 16 4.5v11a1.5 1.5 0 0 1-1.5 1.5h-8A2.5 2.5 0 0 1 4 14.5v-9Z', stroke: 'currentColor', strokeWidth: 1.45 }), ce('path', { d: 'M7.5 7h5M7.5 10h5M7.5 13h3', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round' }))
-const RuleGlyph = ({ size = 15 }: { readonly size?: number }) => navSvg(size, ce('circle', { cx: 10, cy: 10, r: 6.8, stroke: 'currentColor', strokeWidth: 1.45 }), ce('path', { d: 'M10 6.2V10l2.6 1.6', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round', strokeLinejoin: 'round' }))
-const TeamGlyph = ({ size = 15 }: { readonly size?: number }) => navSvg(size, ce('circle', { cx: 7.5, cy: 7.5, r: 2.6, stroke: 'currentColor', strokeWidth: 1.45 }), ce('path', { d: 'M3 15.5c.5-2.2 2.2-3.5 4.5-3.5s4 1.3 4.5 3.5', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round' }), ce('circle', { cx: 13.8, cy: 8.2, r: 1.9, stroke: 'currentColor', strokeWidth: 1.4 }), ce('path', { d: 'M13.5 12.2c1.7.2 3 1.2 3.5 3', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' }))
+const HomeGlyph = ({ size = 16 }: { size?: number }) => navSvg(size, ce('path', { d: 'M3.5 9.2L10 3.8l6.5 5.4V16a1.5 1.5 0 0 1-1.5 1.5h-3.3v-4.2a1.7 1.7 0 0 0-3.4 0v4.2H5A1.5 1.5 0 0 1 3.5 16V9.2Z', stroke: 'currentColor', strokeWidth: 1.55, strokeLinejoin: 'round' }))
+const MemGlyph = ({ size = 15 }: { size?: number }) => navSvg(size, ce('path', { d: 'M4 5.5A2.5 2.5 0 0 1 6.5 3h8A1.5 1.5 0 0 1 16 4.5v11a1.5 1.5 0 0 1-1.5 1.5h-8A2.5 2.5 0 0 1 4 14.5v-9Z', stroke: 'currentColor', strokeWidth: 1.45 }), ce('path', { d: 'M7.5 7h5M7.5 10h5M7.5 13h3', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round' }))
+const RuleGlyph = ({ size = 15 }: { size?: number }) => navSvg(size, ce('circle', { cx: 10, cy: 10, r: 6.8, stroke: 'currentColor', strokeWidth: 1.45 }), ce('path', { d: 'M10 6.2V10l2.6 1.6', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round', strokeLinejoin: 'round' }))
+const TeamGlyph = ({ size = 15 }: { size?: number }) => navSvg(size, ce('circle', { cx: 7.5, cy: 7.5, r: 2.6, stroke: 'currentColor', strokeWidth: 1.45 }), ce('path', { d: 'M3 15.5c.5-2.2 2.2-3.5 4.5-3.5s4 1.3 4.5 3.5', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round' }), ce('circle', { cx: 13.8, cy: 8.2, r: 1.9, stroke: 'currentColor', strokeWidth: 1.4 }), ce('path', { d: 'M13.5 12.2c1.7.2 3 1.2 3.5 3', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' }))
 
 export function createActionBoard(ctx: ClientContext, store: CabinetClientStore): (props?: ActionBoardProps) => ReturnType<typeof ce> {
   return function CabinetActionBoard(props) {
@@ -120,7 +120,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
   }
 }
 
-export function createFooterUtilities(ctx: ClientContext, store: CabinetClientStore): (props?: { readonly wide?: boolean; readonly sessionId?: string; readonly usePanelInfo?: ActionBoardProps['usePanelInfo'] }) => ReturnType<typeof ce> {
+export function createFooterUtilities(ctx: ClientContext, store: CabinetClientStore): (props?: { wide?: boolean; sessionId?: string; usePanelInfo?: ActionBoardProps['usePanelInfo'] }) => ReturnType<typeof ce> {
   return function CabinetFooterUtilities(props) {
     const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store), wide = props?.wide !== false
     const [mountedSid, setMountedSid] = useState<string | undefined>(() => ctx.sidebarRight?.mounted?.getSnapshot())
@@ -134,7 +134,7 @@ export function createFooterUtilities(ctx: ClientContext, store: CabinetClientSt
     const activePanelId = props?.usePanelInfo ? props.usePanelInfo(s => s?.activePanelId ?? null) : panelId
     const primary = findPrimarySeat(state), curSid = props?.sessionId ?? mountedSid
     const inSpecialist = activePanelId === null && curSid !== undefined && (() => { const s = findSeatBySession(state, curSid); return s !== undefined && s.id !== primary?.id })()
-    const memCount = state.conflicts.filter(c => c.status === 'pending').length + (state.memoryProposals ?? []).filter(p => p.status === 'pending').length
+    const memCount = state.conflicts.filter(c => c.status === 'pending').length + (state.memoryProposals ?? []).filter(p => p.status === 'pending').length + (state.growthProposals ?? []).filter(p => p.status === 'pending').length
     const routinesCount = (state.routines ?? []).filter(r => r.enabled).length
     const teamCount = countAlertDispatches(state)
     const items = [

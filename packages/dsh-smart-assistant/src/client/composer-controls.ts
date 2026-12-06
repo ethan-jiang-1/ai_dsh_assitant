@@ -3,33 +3,33 @@ import type { CabinetClientStore } from './api'
 import { findPrimarySeat, isPrimarySurfaceSession, useCabinetState } from './api'
 import { fmtRoutineTrigger } from './chrome/cards'
 import type { ClientContext, CommandUiContract } from './chrome/contracts'
-import { currentProductLang, fmtErr, tr, useProductLang } from './chrome/i18n'
-import { NButton, NIcon, NMenu, showCabinetToast } from './chrome/primitives'
+import { currentProductLang, fmtErr, tr, useT } from './chrome/i18n'
+import { NIcon, NMenu, showCabinetToast, smBtn } from './chrome/primitives'
 import { createElement as ce, reactSurface, readOptionalService, subscribeOptionalServices } from './chrome/runtime'
 
 const tierCode = (preset: string, lang: 'zh' | 'en'): string => preset === 'cabinet-sealed' ? tr('断网', 'Offline', lang) : preset === 'cabinet-external' ? tr('外联', 'Web', lang) : tr('协调', 'Coord', lang)
 
 type NativeModelDirectory = {
-  readonly store: {
-    getSnapshot: () => { readonly current: { readonly provider: string; readonly model: string; readonly reasoningEffort?: string } | null; readonly routable?: boolean | null; readonly groups: readonly { readonly models: readonly { readonly id: string; readonly reasoning?: { readonly efforts: readonly { readonly id: string }[] } }[] }[] }
+  store: {
+    getSnapshot: () => { current: { provider: string; model: string; reasoningEffort?: string } | null; routable?: boolean | null; groups: readonly { models: readonly { id: string; reasoning?: { efforts: readonly { id: string }[] } }[] }[] }
     subscribe?: (listener: () => void) => () => void
   }
-  readonly load?: () => Promise<ReturnType<NativeModelDirectory['store']['getSnapshot']>>
-  select: (selection: { readonly provider: string; readonly model: string; readonly reasoningEffort?: string }) => Promise<{ readonly ok?: boolean; readonly error?: { readonly message?: string } }>
+  load?: () => Promise<ReturnType<NativeModelDirectory['store']['getSnapshot']>>
+  select: (selection: { provider: string; model: string; reasoningEffort?: string }) => Promise<{ ok?: boolean; error?: { message?: string } }>
 }
 
 /** BUG-129: the vendor per-session model selection service, bound once (optional dependency). */
-let modelDirectories: { readonly directoryFor: (sid: string) => NativeModelDirectory } | undefined
+let modelDirectories: { directoryFor: (sid: string) => NativeModelDirectory } | undefined
 const modelDirListeners = new Set<() => void>()
 const effortToHigh = (effort: string | undefined): boolean | undefined =>
   effort === 'medium' || effort === 'high' || effort === 'max' ? true : effort === 'low' || effort === 'off' ? false : undefined
 
-function readProjectedModelSelection(ctx: ClientContext, sid: string | undefined): { readonly next?: { readonly reasoningEffort?: string } | null; readonly lastUsed?: { readonly reasoningEffort?: string } | null } | undefined {
+function readProjectedModelSelection(ctx: ClientContext, sid: string | undefined): { next?: { reasoningEffort?: string } | null; lastUsed?: { reasoningEffort?: string } | null } | undefined {
   const sessions = sid !== undefined ? readOptionalService<ClientContext['sessions']>(ctx, 'sessions') : undefined
-  return sessions === undefined ? undefined : (sessions.binding?.(sid!)?.session?.projections?.faceOf?.('modelSelection')?.getSnapshot() ?? sessions.list?.getSnapshot().projectionsBySession?.[sid!]?.values?.modelSelection) as { readonly next?: { readonly reasoningEffort?: string } | null; readonly lastUsed?: { readonly reasoningEffort?: string } | null } | undefined
+  return sessions === undefined ? undefined : (sessions.binding?.(sid!)?.session?.projections?.faceOf?.('modelSelection')?.getSnapshot() ?? sessions.list?.getSnapshot().projectionsBySession?.[sid!]?.values?.modelSelection) as { next?: { reasoningEffort?: string } | null; lastUsed?: { reasoningEffort?: string } | null } | undefined
 }
 
-function readNativeModelState(ctx: ClientContext, sid: string | undefined): { readonly multiEffort: boolean; readonly high?: boolean; readonly explicitEffort?: string } {
+function readNativeModelState(ctx: ClientContext, sid: string | undefined): { multiEffort: boolean; high?: boolean; explicitEffort?: string } {
   if (sid === undefined || modelDirectories === undefined) return { multiEffort: true }
   try {
     const snap = modelDirectories.directoryFor(sid).store.getSnapshot(), cur = snap.current; if (cur === null) return { multiEffort: true }
@@ -44,7 +44,7 @@ function readNativeModelState(ctx: ClientContext, sid: string | undefined): { re
 }
 
 /** Move the native effort to the tier the toggle claims; `high` mirrors what the row actually shows. */
-export async function syncDepthToNative(sid: string, deep: boolean, hasExplicitSelection = true): Promise<{ readonly ok: boolean; readonly high?: boolean }> {
+export async function syncDepthToNative(sid: string, deep: boolean, hasExplicitSelection = true): Promise<{ ok: boolean; high?: boolean }> {
   if (modelDirectories === undefined) return { ok: true }
   try {
     const directory = modelDirectories.directoryFor(sid)
@@ -56,12 +56,12 @@ export async function syncDepthToNative(sid: string, deep: boolean, hasExplicitS
     const target = deep ? (efforts.find(e => e.id === 'high') ?? (efforts.length > 1 && efforts.at(-1)?.id !== 'low' ? efforts.at(-1) : undefined)) : (efforts.find(e => e.id === 'low') ?? (efforts.length > 1 && efforts[0]?.id !== 'high' ? efforts[0] : undefined))
     if (target === undefined) return { ok: false, ...(high !== undefined ? { high } : {}) }
     if (hasExplicitSelection && target.id === current.reasoningEffort) return { ok: true, ...(high !== undefined ? { high } : {}) }
-    const result = await directory.select({ provider: current.provider, model: current.model, reasoningEffort: target.id }), errCode = (result?.error as { readonly code?: string } | undefined)?.code
+    const result = await directory.select({ provider: current.provider, model: current.model, reasoningEffort: target.id }), errCode = (result?.error as { code?: string } | undefined)?.code
     if (result?.ok === false && (snapshot.routable === false || errCode === 'session/model-unavailable' || /model-unavailable|before sending a message/iu.test(result.error?.message ?? ''))) return { ok: true }
     return { ok: result?.ok !== false, ...(high !== undefined ? { high } : {}) }
   } catch { return { ok: false } }
 }
-export async function applyTurnIntentWithSync(store: CabinetClientStore, sid: string, patch: { readonly depthMode?: 'quick' | 'deep'; readonly delegateSeatId?: string | null }, lang: 'zh' | 'en', hasExplicitSelection = true): Promise<void> {
+export async function applyTurnIntentWithSync(store: CabinetClientStore, sid: string, patch: { depthMode?: 'quick' | 'deep'; delegateSeatId?: string | null }, lang: 'zh' | 'en', hasExplicitSelection = true): Promise<void> {
   const prevDepth = store.getSnapshot().turnIntentBySession?.[sid]?.depthMode ?? 'quick'
   try { await store.setTurnIntent(sid, patch) } catch (err: unknown) { showCabinetToast(fmtErr(err, lang), { tone: 'warning', holdMs: 4200 }); return }
   if (patch.depthMode === undefined) return
@@ -70,9 +70,9 @@ export async function applyTurnIntentWithSync(store: CabinetClientStore, sid: st
   void store.setTurnIntent(sid, { depthMode: fallbackDepth }).catch(() => {})
   showCabinetToast(tr('原生档位当前不可切换，本轮已保留当前显示。', 'Native effort cannot change right now; kept current setting.', lang), { tone: 'warning', holdMs: 4200 })
 }
-export function createComposerControls(ctx: ClientContext, store: CabinetClientStore): (props: { readonly sessionId?: string }) => ReturnType<typeof ce> | null {
+export function createComposerControls(ctx: ClientContext, store: CabinetClientStore): (props: { sessionId?: string }) => ReturnType<typeof ce> | null {
   return function CabinetComposerControls({ sessionId }) {
-    const lang = useProductLang(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store), [busy, setBusy] = useState(false), [menuOpen, setMenuOpen] = useState(false), [modelEpoch, bumpModel] = useState(0), [svcEpoch, bumpSvc] = useState(0), activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot(), syncingRef = useRef(false), lastProjRef = useRef<{ readonly sid: string; readonly effort?: string } | undefined>(undefined)
+    const [lang, t] = useT(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store), [busy, setBusy] = useState(false), [menuOpen, setMenuOpen] = useState(false), [modelEpoch, bumpModel] = useState(0), [svcEpoch, bumpSvc] = useState(0), activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot(), syncingRef = useRef(false), lastProjRef = useRef<{ sid: string; effort?: string } | undefined>(undefined)
     useEffect(() => { store.probeUnknownSession(activeSid) }, [activeSid, state.ready])
     useEffect(() => { const onMd = () => bumpModel(n => n + 1); modelDirListeners.add(onMd); const stopSvc = subscribeOptionalServices(ctx, () => bumpSvc(n => n + 1)); return () => { modelDirListeners.delete(onMd); stopSvc() } }, [ctx.root])
     useEffect(() => {
@@ -88,7 +88,7 @@ export function createComposerControls(ctx: ClientContext, store: CabinetClientS
         if (face !== undefined && stopStatus === undefined) stopStatus = face.subscribe?.(check)
         const msFace = sessions.binding?.(activeSid)?.session?.projections?.faceOf?.('modelSelection')
         if (msFace !== undefined && stopModelSel === undefined) stopModelSel = msFace.subscribe?.(() => bumpModel(n => n + 1))
-        const snap = (face?.getSnapshot() ?? sessions.list?.getSnapshot().projectionsBySession?.[activeSid]?.values?.status) as { readonly running?: boolean } | undefined
+        const snap = (face?.getSnapshot() ?? sessions.list?.getSnapshot().projectionsBySession?.[activeSid]?.values?.status) as { running?: boolean } | undefined
         const r = snap?.running === true; if (wasRun && !r) void store.refresh(true); wasRun = r
       }
       check(); const stopList = sessions.list?.subscribe?.(check); return () => { stopStatus?.(); stopModelSel?.(); stopList?.() }
@@ -111,37 +111,32 @@ export function createComposerControls(ctx: ClientContext, store: CabinetClientS
     const isDeep = nativeModel.high ?? (intent.depthMode === 'deep'), canToggleDepth = nativeModel.multiEffort
     const consultable = primary.canDispatch ? state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary.id && primary.canConsult.includes(s.id)) : []
     const activeSeat = consultable.find(s => s.id === intent.delegateSeatId)
-    const update = (patch: { readonly depthMode?: 'quick' | 'deep'; readonly delegateSeatId?: string | null }): void => {
+    const update = (patch: { depthMode?: 'quick' | 'deep'; delegateSeatId?: string | null }): void => {
       if (busy) return; setBusy(true); syncingRef.current = patch.depthMode !== undefined
       const proj = readProjectedModelSelection(ctx, activeSid), hasExplicit = proj === undefined ? true : proj.next !== null && proj.next !== undefined
       void applyTurnIntentWithSync(store, activeSid, patch, lang, hasExplicit).finally(() => { syncingRef.current = false; setBusy(false) })
     }
-    const menuItems = [{ id: '__auto__', label: tr('幕僚：自动路由', 'Team: Auto', lang) }, ...consultable.map(s => ({ id: s.id, label: `${s.displayName} [${tierCode(s.preset, lang)}]` }))]
-    const noDepthTitle = !canToggleDepth ? tr('当前模型不支持调节思考深度', 'Current model has only one reasoning effort', lang) : undefined
+    const menuItems = [{ id: '__auto__', label: t('幕僚：自动路由', 'Team: Auto') }, ...consultable.map(s => ({ id: s.id, label: `${s.displayName} [${tierCode(s.preset, lang)}]` }))]
+    const noDepthTitle = !canToggleDepth ? t('当前模型不支持调节思考深度', 'Current model has only one reasoning effort') : undefined
 
     return ce('div', { className: 'dsha-input-bar', 'data-testid': 'dsha-composer-controls' },
-      ce('div', { className: 'dsha-seg-toggle', role: 'group', 'aria-label': tr('思考深度', 'Thinking depth', lang), 'data-testid': 'dsha-input-depth-toggle', 'data-depth': isDeep ? 'deep' : 'quick' },
-        ce('button', { type: 'button', className: `dsha-seg-opt${!isDeep ? ' on' : ''}`, disabled: busy || !canToggleDepth, 'aria-pressed': !isDeep, 'data-testid': 'dsha-input-depth-quick', title: noDepthTitle ?? tr('随口快答 · 响应更快、不滥建流程', 'Quick reply · faster response', lang), onClick: () => { if (isDeep || intent.depthMode !== 'quick' || intent.explicitDepth !== true) update({ depthMode: 'quick' }) } }, tr('日常快答', 'Quick', lang)),
-        ce('button', { type: 'button', className: `dsha-seg-opt${isDeep ? ' on' : ''}`, disabled: busy || !canToggleDepth, 'aria-pressed': isDeep, 'data-testid': 'dsha-input-depth-deep', title: noDepthTitle ?? tr('深度拆解 · 启用高思考与跨幕僚研判', 'Deep analysis · structured thinking', lang), onClick: () => { if (!isDeep || intent.depthMode !== 'deep') update({ depthMode: 'deep' }) } }, NIcon('Think', 12), tr('深度研判', 'Deep', lang))),
-      consultable.length > 0
-        ? NMenu({
-            open: menuOpen, side: 'top', align: 'start', portal: true, selectedId: activeSeat?.id ?? '__auto__', items: menuItems,
-            onClose: () => setMenuOpen(false), onSelect: id => { setMenuOpen(false); update({ delegateSeatId: id === '__auto__' ? null : id }) },
-            anchor: NButton({
-              variant: activeSeat ? 'outline' : 'ghost', size: 'sm', disabled: busy, 'aria-label': tr('请幕僚协作', 'Collaborate with specialist', lang), 'aria-expanded': menuOpen, 'data-testid': 'dsha-input-delegate-select', onClick: () => setMenuOpen(v => !v),
-              children: ce('span', { className: 'dsha-cab-row', style: { gap: '4px', flexWrap: 'nowrap' } }, activeSeat ? ce('span', { className: 'dsha-seat-dot', style: { background: activeSeat.color || 'var(--dsha-accent)', width: '14px', height: '14px', fontSize: '9px' } }, Array.from(activeSeat.badge || activeSeat.displayName)[0] ?? '专') : null, ce('span', undefined, activeSeat ? tr(`请 ${activeSeat.displayName}`, `Ask ${activeSeat.displayName}`, lang) : tr('幕僚：自动', 'Team: Auto', lang)), NIcon('ChevronDown', 12)),
-            }),
-          })
-        : null)
+      ce('div', { className: 'dsha-seg-toggle', role: 'group', 'aria-label': t('思考深度', 'Thinking depth'), 'data-testid': 'dsha-input-depth-toggle', 'data-depth': isDeep ? 'deep' : 'quick' },
+        ce('button', { type: 'button', className: `dsha-seg-opt${!isDeep ? ' on' : ''}`, disabled: busy || !canToggleDepth, 'aria-pressed': !isDeep, 'data-testid': 'dsha-input-depth-quick', title: noDepthTitle ?? t('随口快答 · 响应更快、不滥建流程', 'Quick reply · faster response'), onClick: () => { if (isDeep || intent.depthMode !== 'quick' || intent.explicitDepth !== true) update({ depthMode: 'quick' }) } }, t('日常快答', 'Quick')),
+        ce('button', { type: 'button', className: `dsha-seg-opt${isDeep ? ' on' : ''}`, disabled: busy || !canToggleDepth, 'aria-pressed': isDeep, 'data-testid': 'dsha-input-depth-deep', title: noDepthTitle ?? t('深度拆解 · 启用高思考与跨幕僚研判', 'Deep analysis · structured thinking'), onClick: () => { if (!isDeep || intent.depthMode !== 'deep') update({ depthMode: 'deep' }) } }, NIcon('Think', 12), t('深度研判', 'Deep'))),
+      consultable.length > 0 ? NMenu({
+        open: menuOpen, side: 'top', align: 'start', portal: true, selectedId: activeSeat?.id ?? '__auto__', items: menuItems,
+        onClose: () => setMenuOpen(false), onSelect: id => { setMenuOpen(false); update({ delegateSeatId: id === '__auto__' ? null : id }) },
+        anchor: smBtn(activeSeat ? 'outline' : 'ghost', ce('span', { className: 'dsha-cab-row', style: { gap: '4px', flexWrap: 'nowrap' } }, activeSeat ? ce('span', { className: 'dsha-seat-dot', style: { background: activeSeat.color || 'var(--dsha-accent)', width: '14px', height: '14px', fontSize: '9px' } }, Array.from(activeSeat.badge || activeSeat.displayName)[0] ?? '专') : null, ce('span', undefined, activeSeat ? t(`请 ${activeSeat.displayName}`, `Ask ${activeSeat.displayName}`) : t('幕僚：自动', 'Team: Auto')), NIcon('ChevronDown', 12)), () => setMenuOpen(v => !v), { disabled: busy, 'aria-label': t('请幕僚协作', 'Collaborate with specialist'), 'aria-expanded': menuOpen, 'data-testid': 'dsha-input-delegate-select' }),
+      }) : null)
   }
 }
 
 export function registerComposerControls(ctx: ClientContext, store: CabinetClientStore): void {
   const slots = ctx.slots; if (slots === undefined) return
   if (typeof ctx.inject === 'function') ctx.inject(['modelDirectories'], scope => {
-    const svc = (typeof scope.get === 'function' ? scope.get('modelDirectories') : undefined) as { readonly directoryFor?: (sid: string) => NativeModelDirectory } | undefined
+    const svc = (typeof scope.get === 'function' ? scope.get('modelDirectories') : undefined) as { directoryFor?: (sid: string) => NativeModelDirectory } | undefined
     if (svc !== undefined && typeof svc.directoryFor === 'function') {
-      const bound = svc as { readonly directoryFor: (sid: string) => NativeModelDirectory }; modelDirectories = bound; modelDirListeners.forEach(fn => fn())
+      const bound = svc as { directoryFor: (sid: string) => NativeModelDirectory }; modelDirectories = bound; modelDirListeners.forEach(fn => fn())
       const target = typeof (scope as { effect?: unknown }).effect === 'function' ? (scope as { effect: (run: () => () => void, label?: string) => void }) : ctx
       target.effect(() => () => { if (modelDirectories === bound) { modelDirectories = undefined; modelDirListeners.forEach(fn => fn()) } }, 'cabinet-client: modelDirectories')
     }

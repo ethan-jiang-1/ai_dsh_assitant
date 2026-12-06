@@ -29,7 +29,7 @@ export async function handleGrowth(
 ): Promise<Response> {
   const body = await readJsonBody(req)
   if (body === undefined) return jsonError('Invalid JSON payload.', 400)
-  const growth = ctx.cabinetGrowth
+  const growth = ctx.get('cabinetGrowth')
   if (growth === undefined) return jsonError('Growth coordinator is not active.', 503)
   const action = typeof body.action === 'string' ? body.action.trim() : ''
 
@@ -203,6 +203,10 @@ export async function handleGrowth(
     if (dir === '') return jsonError('dir is required.', 400)
     const res = await growth.toggleGolden(dir, title, seatId)
     return jsonOk({ marked: res.marked, telemetry: res.store })
+  }
+
+  if (action === 'export-skills') {
+    return jsonOk({ markdown: growth.exportDesensitizedSkills() })
   }
 
   return jsonError(`Unsupported growth action: "${action}".`, 400)
