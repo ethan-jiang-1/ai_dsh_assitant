@@ -18,14 +18,23 @@ export type ScheduleRecordInput =
   | { readonly id: string; readonly kind: 'daily'; readonly title?: string; readonly prompt: string; readonly time: string; readonly timeZone: string; readonly scheduledAt: string }
   | { readonly id: string; readonly kind: 'weekly'; readonly title?: string; readonly prompt: string; readonly time: string; readonly timeZone: string; readonly weekdays: readonly number[]; readonly scheduledAt: string }
   | { readonly id: string; readonly kind: 'cron'; readonly title?: string; readonly prompt: string; readonly expression: string; readonly timeZone: string; readonly scheduledAt: string }
+  | { readonly id: string; readonly kind: 'rrule'; readonly title?: string; readonly prompt: string; readonly rrule: string; readonly scheduledAt: string }
 
-/** Snake-case payload accepted by `ctx.schedule.create(sessionId, payload)`. */
-export type ScheduleCreatePayload =
-  | { readonly title: string; readonly prompt: string; readonly at: string }
-  | { readonly title: string; readonly prompt: string; readonly every_seconds: number }
-  | { readonly title: string; readonly prompt: string; readonly daily: { readonly time: string; readonly time_zone: string } }
-  | { readonly title: string; readonly prompt: string; readonly weekly: { readonly time: string; readonly time_zone: string; readonly weekdays: number[] } }
-  | { readonly title: string; readonly prompt: string; readonly cron: { readonly expression: string; readonly time_zone: string } }
+/** Typed timing selector accepted by DSH 0.2.2 `ctx.schedule.create({ title, prompt, timing, target })`. */
+export type ScheduleTimingPayload =
+  | { readonly kind: 'at'; readonly at: string }
+  | { readonly kind: 'every'; readonly every_seconds: number }
+  | { readonly kind: 'daily'; readonly daily: { readonly time: string; readonly time_zone: string } }
+  | { readonly kind: 'weekly'; readonly weekly: { readonly time: string; readonly time_zone: string; readonly weekdays: number[] } }
+  | { readonly kind: 'cron'; readonly cron: { readonly expression: string; readonly time_zone: string } }
+  | { readonly kind: 'rrule'; readonly rrule: string }
+
+/** Create payload accepted by DSH 0.2.2 `ctx.schedule.create({ ...payload, target })`. */
+export interface ScheduleCreatePayload {
+  readonly title: string
+  readonly prompt: string
+  readonly timing: ScheduleTimingPayload
+}
 
 /** One-shot reminders within <= 2s of `now` are clamped forward by 5s so `schedule.create` never throws `not_future`. */
 export const NEAR_PAST_WINDOW_MS = 2_000
@@ -64,7 +73,7 @@ export function toScheduleCreatePayload(record: ScheduleRecordInput, nowMs: numb
       return {
         title,
         prompt: record.prompt,
-        at,
+        timing: { kind: 'at', at },
       }
     }
     case 'every':
@@ -74,25 +83,32 @@ export function toScheduleCreatePayload(record: ScheduleRecordInput, nowMs: numb
       return {
         title,
         prompt: record.prompt,
-        every_seconds: record.everySeconds,
+        timing: { kind: 'every', every_seconds: record.everySeconds },
       }
     case 'daily':
       return {
         title,
         prompt: record.prompt,
-        daily: { time: record.time, time_zone: record.timeZone },
+        timing: { kind: 'daily', daily: { time: record.time, time_zone: record.timeZone } },
       }
     case 'weekly':
       return {
         title,
         prompt: record.prompt,
-        weekly: { time: record.time, time_zone: record.timeZone, weekdays: [...record.weekdays] },
+        timing: { kind: 'weekly', weekly: { time: record.time, time_zone: record.timeZone, weekdays: [...record.weekdays] } },
       }
     case 'cron':
       return {
         title,
         prompt: record.prompt,
-        cron: { expression: record.expression, time_zone: record.timeZone },
+        timing: { kind: 'cron', cron: { expression: record.expression, time_zone: record.timeZone } },
+      }
+    case 'rrule':
+      if (record.rrule.trim() === '') return undefined
+      return {
+        title,
+        prompt: record.prompt,
+        timing: { kind: 'rrule', rrule: record.rrule },
       }
   }
 }
@@ -106,6 +122,8 @@ export interface RotationPorts {
   readonly listSchedules: (sessionId: string) => Promise<readonly ScheduleRecordInput[]>
   readonly createSchedule: (sessionId: string, payload: ScheduleCreatePayload) => Promise<{ readonly id: string }>
   readonly deleteSchedule: (req: { readonly sessionId: string; readonly id: string }) => Promise<{ readonly deleted: boolean }>
+  /** Optional DSH 0.2.2+ atomic in-place retargeting preserving ScheduleId & deliveryHistory across rotation. */
+  readonly retargetSchedule?: (req: { readonly id: string; readonly fromSessionId: string; readonly toSessionId: string }) => Promise<{ readonly retargeted: boolean }>
   readonly archiveSession: (sessionId: string) => Promise<void>
   readonly saveManifest: (manifest: CabinetManifest, expectedRevision: number) => Promise<CabinetManifest> | CabinetManifest
   readonly readManifest?: () => CabinetManifest
@@ -175,6 +193,7 @@ export async function executeSeatRotation(
   let newSessionId: string | undefined
   let oldSchedules: readonly ScheduleRecordInput[] = []
   const createdNewScheduleIds: string[] = []
+  const retargetedScheduleIds: string[] = []
   let migratedScheduleCount = 0
   try {
     const created = await ports.createSession({ workspaceId: ws.id, agentPreset: seat.preset })
@@ -185,6 +204,16 @@ export async function executeSeatRotation(
       oldSchedules = await ports.listSchedules(oldSessionId)
       const nowMs = ports.now ? ports.now() : Date.now()
       for (const rec of oldSchedules) {
+        if (ports.retargetSchedule !== undefined) {
+          // Skip expired one-shots (BUG-359) before retargeting
+          if ((rec.kind === 'after' || rec.kind === 'at') && clampOneShotIso(rec.scheduledAt, nowMs) === undefined) continue
+          const res = await ports.retargetSchedule({ id: rec.id, fromSessionId: oldSessionId, toSessionId: newSessionId })
+          if (res.retargeted) {
+            retargetedScheduleIds.push(rec.id)
+            migratedScheduleCount += 1
+          }
+          continue
+        }
         const payload = toScheduleCreatePayload(rec, nowMs)
         if (payload === undefined) continue
         const createdSched = await ports.createSchedule(newSessionId, payload)
@@ -194,6 +223,11 @@ export async function executeSeatRotation(
     }
   } catch (err) {
     if (newSessionId !== undefined) {
+      if (oldSessionId !== undefined && ports.retargetSchedule !== undefined) {
+        for (const retargetedId of retargetedScheduleIds) {
+          await ports.retargetSchedule({ id: retargetedId, fromSessionId: newSessionId, toSessionId: oldSessionId }).catch(() => {})
+        }
+      }
       for (const newSchedId of createdNewScheduleIds) {
         await ports.deleteSchedule({ sessionId: newSessionId, id: newSchedId }).catch(() => {})
       }
@@ -238,7 +272,12 @@ export async function executeSeatRotation(
   }
 
   if (committed === undefined) {
-    // Rollback newly created schedules & orphan session; old session schedules remain 100% intact
+    // Rollback retargeted / newly created schedules & orphan session; old session schedules remain 100% intact
+    if (oldSessionId !== undefined && ports.retargetSchedule !== undefined) {
+      for (const retargetedId of retargetedScheduleIds) {
+        await ports.retargetSchedule({ id: retargetedId, fromSessionId: newSessionId, toSessionId: oldSessionId }).catch(() => {})
+      }
+    }
     for (const newSchedId of createdNewScheduleIds) {
       await ports.deleteSchedule({ sessionId: newSessionId, id: newSchedId }).catch(() => {})
     }
@@ -248,10 +287,12 @@ export async function executeSeatRotation(
     throw commitError ?? new Error(`executeSeatRotation: failed to commit manifest for seat "${input.seatId}"`)
   }
 
-  // Step 5: ONLY AFTER manifest commit succeeds, delete migrated schedules from old session
+  // Step 5: ONLY AFTER manifest commit succeeds, delete non-retargeted old schedules from old session
   let deletedOldScheduleCount = 0
+  const retargetedSet = new Set(retargetedScheduleIds)
   if (oldSessionId !== undefined && oldSessionId !== newSessionId) {
     for (const rec of oldSchedules) {
+      if (retargetedSet.has(rec.id)) continue
       // One stale row must not abort the rest of the cleanup and the archive (BUG-138).
       try {
         const res = await ports.deleteSchedule({ sessionId: oldSessionId, id: rec.id })
@@ -340,12 +381,18 @@ export async function executeDeskRelocation(
     readonly newSessionId: string
     oldSchedules: readonly ScheduleRecordInput[]
     readonly createdNewScheduleIds: string[]
+    readonly retargetedScheduleIds: string[]
     migratedScheduleCount: number
   }> = []
 
   const nowMs = ports.now ? ports.now() : Date.now()
   const rollbackStaged = async (items: typeof staged): Promise<void> => {
     for (const item of items) {
+      if (item.oldSessionId !== undefined && ports.retargetSchedule !== undefined) {
+        for (const retargetedId of item.retargetedScheduleIds) {
+          await ports.retargetSchedule({ id: retargetedId, fromSessionId: item.newSessionId, toSessionId: item.oldSessionId }).catch(() => {})
+        }
+      }
       for (const newSchedId of item.createdNewScheduleIds) {
         await ports.deleteSchedule({ sessionId: item.newSessionId, id: newSchedId }).catch(() => {})
       }
@@ -365,6 +412,7 @@ export async function executeDeskRelocation(
         newSessionId,
         oldSchedules: [] as readonly ScheduleRecordInput[],
         createdNewScheduleIds: [] as string[],
+        retargetedScheduleIds: [] as string[],
         migratedScheduleCount: 0,
       }
       staged.push(entry)
@@ -374,6 +422,15 @@ export async function executeDeskRelocation(
       if (oldSessionId !== undefined && oldSessionId !== newSessionId) {
         entry.oldSchedules = await ports.listSchedules(oldSessionId)
         for (const rec of entry.oldSchedules) {
+          if (ports.retargetSchedule !== undefined) {
+            if ((rec.kind === 'after' || rec.kind === 'at') && clampOneShotIso(rec.scheduledAt, nowMs) === undefined) continue
+            const res = await ports.retargetSchedule({ id: rec.id, fromSessionId: oldSessionId, toSessionId: newSessionId })
+            if (res.retargeted) {
+              entry.retargetedScheduleIds.push(rec.id)
+              entry.migratedScheduleCount += 1
+            }
+            continue
+          }
           const payload = toScheduleCreatePayload(rec, nowMs)
           if (payload === undefined) continue
           const createdSched = await ports.createSchedule(newSessionId, payload)
@@ -433,14 +490,7 @@ export async function executeDeskRelocation(
   }
 
   if (committed === undefined) {
-    for (const item of staged) {
-      for (const newSchedId of item.createdNewScheduleIds) {
-        await ports.deleteSchedule({ sessionId: item.newSessionId, id: newSchedId }).catch(() => {})
-      }
-      if (item.newSessionId !== item.oldSessionId) {
-        await ports.archiveSession(item.newSessionId).catch(() => {})
-      }
-    }
+    await rollbackStaged(staged)
     throw commitError ?? new Error('executeDeskRelocation: failed to commit manifest')
   }
 
@@ -449,12 +499,14 @@ export async function executeDeskRelocation(
     await ports.archiveSession(staleSessionId).catch(() => {})
   }
 
-  // Phase 5-6: delete old schedules ONLY after manifest commit succeeds, then archive old sessions
+  // Phase 5-6: delete non-retargeted old schedules ONLY after manifest commit succeeds, then archive old sessions
   const outcomes: SeatRotationOutcome[] = []
   for (const item of staged) {
     let deletedOldScheduleCount = 0
+    const retargetedSet = new Set(item.retargetedScheduleIds)
     if (item.oldSessionId !== undefined && item.oldSessionId !== item.newSessionId) {
       for (const rec of item.oldSchedules) {
+        if (retargetedSet.has(rec.id)) continue
         try {
           const res = await ports.deleteSchedule({ sessionId: item.oldSessionId, id: rec.id })
           if (res.deleted) deletedOldScheduleCount += 1

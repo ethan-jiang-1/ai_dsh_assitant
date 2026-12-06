@@ -8,7 +8,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync } from 'nod
 import { dirname, join, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { ScheduleId, type ScheduleCreateRequest } from '@deepseek-ai/dsh-schedule'
+import type { ScheduleTiming } from '@deepseek-ai/dsh-schedule'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import {
   RevisionConflictError,
@@ -24,6 +24,12 @@ import {
 import type { BrainHooksHandle } from './brain-hooks.ts'
 import type { SubsystemLogger } from './observability.ts'
 import { RELOCATE_CONSOLIDATE_TIMEOUT_MS } from './roster-shared.ts'
+import {
+  createScheduleForSession,
+  deleteScheduleById,
+  listSchedulesForSession,
+  retargetScheduleToSession,
+} from './schedule-helpers.ts'
 
 export interface SeatLifecycleDeps {
   readonly ctx: Context
@@ -407,23 +413,19 @@ export class SeatLifecycleCoordinator {
             }
           },
           listSchedules: async (sessionId) => {
-            const rows = await this.ctx.schedule.list({ sessionId: SessionId(sessionId) })
+            const rows = await listSchedulesForSession(this.ctx.schedule, sessionId, true)
             return rows as unknown as readonly ScheduleRecordInput[]
           },
           createSchedule: async (sessionId, payload) => {
-            const created = await this.ctx.schedule.create(
-              SessionId(sessionId),
-              payload as unknown as ScheduleCreateRequest,
-            )
+            const created = await createScheduleForSession(this.ctx.schedule, sessionId, {
+              title: payload.title,
+              prompt: payload.prompt,
+              timing: payload.timing as ScheduleTiming,
+            })
             return { id: String(created.id) }
           },
-          deleteSchedule: async ({ sessionId, id }) => {
-            const res = await this.ctx.schedule.delete({
-              sessionId: SessionId(sessionId),
-              id: ScheduleId(id),
-            })
-            return { deleted: res.deleted }
-          },
+          deleteSchedule: async ({ id }) => deleteScheduleById(this.ctx.schedule, id),
+          retargetSchedule: async ({ id, toSessionId }) => retargetScheduleToSession(this.ctx.schedule, id, toSessionId),
           archiveSession: async (sessionId) => {
             try {
               await this.ctx.workspaceRegistry.archiveSession(SessionId(sessionId))
@@ -573,23 +575,19 @@ export class SeatLifecycleCoordinator {
           }
         },
         listSchedules: async (sessionId) => {
-          const rows = await this.ctx.schedule.list({ sessionId: SessionId(sessionId) })
+          const rows = await listSchedulesForSession(this.ctx.schedule, sessionId, true)
           return rows as unknown as readonly ScheduleRecordInput[]
         },
         createSchedule: async (sessionId, payload) => {
-          const created = await this.ctx.schedule.create(
-            SessionId(sessionId),
-            payload as unknown as ScheduleCreateRequest,
-          )
+          const created = await createScheduleForSession(this.ctx.schedule, sessionId, {
+            title: payload.title,
+            prompt: payload.prompt,
+            timing: payload.timing as ScheduleTiming,
+          })
           return { id: String(created.id) }
         },
-        deleteSchedule: async ({ sessionId, id }) => {
-          const res = await this.ctx.schedule.delete({
-            sessionId: SessionId(sessionId),
-            id: ScheduleId(id),
-          })
-          return { deleted: res.deleted }
-        },
+        deleteSchedule: async ({ id }) => deleteScheduleById(this.ctx.schedule, id),
+        retargetSchedule: async ({ id, toSessionId }) => retargetScheduleToSession(this.ctx.schedule, id, toSessionId),
         archiveSession: async (sessionId) => {
           await this.ctx.workspaceRegistry.archiveSession(SessionId(sessionId)).catch((err: unknown) => {
             this.log.warn(`archiveSession failed during relocate (${sessionId}): ${err instanceof Error ? err.message : String(err)}`)

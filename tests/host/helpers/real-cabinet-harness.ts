@@ -119,6 +119,8 @@ export interface RealCabinetHarnessOptions {
   readonly seededSearchHits?: SeededSessionHit[]
   /** Optional confidential seed file created under `<cabinetHome>/shared/confidential/<relPath>`. */
   readonly confidentialSeed?: { readonly relPath: string; readonly content: string }
+  /** Optional files written under `<storageRoot>` before `StorageJson` / `ScheduleService` mount (e.g. v1 schedule.json). */
+  readonly seedStorageFiles?: Record<string, string>
   /** Mount the real DeepSeek provider adapter so `live` suites can drive the shipping path. */
   readonly realProvider?: boolean
   /** Pre-resolved DSH native live credentials (defaults to `resolveDshLiveCredentials()` when `realProvider` is true). */
@@ -403,6 +405,11 @@ export async function createRealCabinetHarness(
   mkdirSync(dshHome, { recursive: true })
   mkdirSync(agentsHome, { recursive: true })
   mkdirSync(storageRoot, { recursive: true })
+  if (options.seedStorageFiles !== undefined) {
+    for (const [relName, content] of Object.entries(options.seedStorageFiles)) {
+      writeFileSync(join(storageRoot, relName), content, 'utf8')
+    }
+  }
   mkdirSync(sessionsRoot, { recursive: true })
   mkdirSync(replayRoot, { recursive: true })
 

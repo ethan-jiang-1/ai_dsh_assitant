@@ -470,6 +470,16 @@ export class CabinetRosterService extends Service {
 
   // --- Agent busy checks, tool binding & preset enforcement ---
 
+  private static isPassiveScheduleNotice(item: unknown): boolean {
+    const msg = item as {
+      readonly source?: { readonly kind?: unknown }
+      readonly content?: readonly { readonly type?: unknown; readonly text?: unknown }[]
+    }
+    if (msg?.source?.kind !== 'schedule') return false
+    const first = msg.content?.[0]
+    return first?.type === 'text' && typeof first.text === 'string' && first.text.startsWith('[SCHEDULE CHANGE]')
+  }
+
   private isAgentBusy(sessionId: string): { readonly busy: boolean; readonly reason?: string } {
     const pending = this.pendingInteractions.get(sessionId)
     if (pending !== undefined && pending.size > 0) {
@@ -478,7 +488,9 @@ export class CabinetRosterService extends Service {
     const live = this.ctx.agents.list().find(a => String(a.id) === sessionId)
     if (live === undefined) return { busy: false }
     if (live.status === 'running') return { busy: true, reason: 'running' }
-    if (live.inbox.nextTurn.length > 0 || live.inbox.nextStep.length > 0) {
+    const hasActionableTurn = live.inbox.nextTurn.some(item => !CabinetRosterService.isPassiveScheduleNotice(item))
+    const hasActionableStep = live.inbox.nextStep.some(item => !CabinetRosterService.isPassiveScheduleNotice(item))
+    if (hasActionableTurn || hasActionableStep) {
       return { busy: true, reason: 'non_empty_inbox' }
     }
     return { busy: false }
@@ -495,11 +507,12 @@ export class CabinetRosterService extends Service {
     if (live.status === 'running' && turnSource !== 'cabinet-consult') {
       return { busy: true, reason: turnSource === 'user' ? 'human_1v1_turn' : 'running' }
     }
-    if (live.inbox.nextStep.length > 0) {
+    if (live.inbox.nextStep.some(item => !CabinetRosterService.isPassiveScheduleNotice(item))) {
       return { busy: true, reason: 'non_empty_step_inbox' }
     }
     if (live.inbox.nextTurn.length > 0) {
       const hasNonConsult = live.inbox.nextTurn.some((item) => {
+        if (CabinetRosterService.isPassiveScheduleNotice(item)) return false
         const rec = item as { readonly source?: { readonly kind?: unknown } }
         return rec?.source?.kind !== 'cabinet-consult'
       })
@@ -705,10 +718,11 @@ export class CabinetRosterService extends Service {
 
     this.syncAgentEffort(agent)
 
-    if (caps.maxTokens === undefined || typeof agent.ctx?.on !== 'function') return
+    const maxTokens = caps.maxTokens
+    if (maxTokens === undefined || typeof agent.ctx?.on !== 'function') return
     const dispose = agent.ctx.on('agent/request', async (_payload, next) => {
       const cfg = await next()
-      return cfg.maxTokens === undefined ? { ...cfg, maxTokens: caps.maxTokens } : cfg
+      return cfg.maxTokens === undefined ? { ...cfg, maxTokens } : cfg
     }, { prepend: true })
     this.effortDisposers.set(sid, dispose)
   }

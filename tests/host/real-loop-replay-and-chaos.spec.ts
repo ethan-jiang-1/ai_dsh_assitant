@@ -267,7 +267,10 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     }])
 
     await harness.roster!.syncRoutineSchedules()
-    const scheduled = await harness.ctx.schedule.list({ sessionId: chiefAgent.id })
+    const scheduledPage = await harness.ctx.schedule.list({ active: true, limit: 500 })
+    const scheduled = scheduledPage.items.filter(
+      r => r.target.kind !== 'new' && String(r.target.sessionId) === String(chiefAgent.id),
+    )
     expect(scheduled.length).toBeGreaterThanOrEqual(1)
 
     const replay = harness.installReplay({

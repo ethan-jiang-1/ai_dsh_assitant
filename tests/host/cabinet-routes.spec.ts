@@ -113,18 +113,58 @@ async function setupRoutesHarness() {
     list: async () => ({ items: Array.from({ length: seq }, (_, idx) => ({ sessionId: `sess-${String(idx + 1)}`, blank: idx > 0 })) }),
   })
   ctx.provide('schedule', {
-    list: async ({ sessionId }: { sessionId: string }) => schedulesBySession.get(String(sessionId)) ?? [],
-    create: async (sessionId: string, req: { title: string; prompt: string; at?: string }) => {
-      const id = `sch-${String(++seq)}`
-      const rows = schedulesBySession.get(String(sessionId)) ?? []
-      rows.push({ id, title: req.title, kind: 'at', prompt: req.prompt, scheduledAt: req.at ?? new Date(Date.now() + 60_000).toISOString() })
-      schedulesBySession.set(String(sessionId), rows)
-      return { id }
+    list: async (req: { active?: boolean; limit?: number; offset?: number } = {}) => {
+      const all: Array<{ id: string; title: string; kind: string; prompt: string; scheduledAt: string; status: 'active'; target: { kind: 'session'; sessionId: string } }> = []
+      for (const [sid, rows] of schedulesBySession) {
+        for (const r of rows) {
+          all.push({ ...r, status: 'active', target: { kind: 'session', sessionId: sid } })
+        }
+      }
+      const offset = req.offset ?? 0
+      const limit = req.limit ?? 100
+      const items = all.slice(offset, offset + limit)
+      return { items, shown: items.length, total: all.length, limit, offset }
     },
-    delete: async ({ sessionId, id }: { sessionId: string; id: string }) => {
-      const rows = schedulesBySession.get(String(sessionId)) ?? []
-      schedulesBySession.set(String(sessionId), rows.filter(r => r.id !== String(id)))
-      return { deleted: true }
+    create: async (req: { title: string; prompt: string; timing?: { kind?: string; at?: string }; target?: { kind: string; sessionId?: string } }) => {
+      const id = `sch-${String(++seq)}`
+      const sid = String(req.target?.sessionId ?? '')
+      const rows = schedulesBySession.get(sid) ?? []
+      rows.push({
+        id,
+        title: req.title,
+        kind: req.timing?.kind ?? 'at',
+        prompt: req.prompt,
+        scheduledAt: req.timing?.at ?? new Date(Date.now() + 60_000).toISOString(),
+      })
+      schedulesBySession.set(sid, rows)
+      return { id, title: req.title, kind: req.timing?.kind ?? 'at', prompt: req.prompt, scheduledAt: new Date(Date.now() + 60_000).toISOString(), status: 'active', target: { kind: 'session', sessionId: sid } }
+    },
+    edit: async (req: { id: string; action: 'delete' | 'update'; patch?: { target?: { kind: string; sessionId?: string } } }) => {
+      if (req.action === 'delete') {
+        let deleted = false
+        for (const [sid, rows] of schedulesBySession) {
+          const next = rows.filter(r => r.id !== String(req.id))
+          if (next.length !== rows.length) {
+            schedulesBySession.set(sid, next)
+            deleted = true
+          }
+        }
+        return deleted ? { id: req.id, deleted: true } : { id: req.id, deleted: false, code: 'schedule_not_found' }
+      }
+      const nextSid = req.patch?.target?.sessionId
+      if (nextSid !== undefined) {
+        for (const [sid, rows] of schedulesBySession) {
+          const hit = rows.find(r => r.id === String(req.id))
+          if (hit !== undefined) {
+            schedulesBySession.set(sid, rows.filter(r => r.id !== String(req.id)))
+            const dest = schedulesBySession.get(String(nextSid)) ?? []
+            dest.push(hit)
+            schedulesBySession.set(String(nextSid), dest)
+            return { ...hit, status: 'active', target: { kind: 'session', sessionId: String(nextSid) } }
+          }
+        }
+      }
+      return { id: req.id, code: 'schedule_not_found' }
     },
   })
   ctx.provide('connection', {
@@ -1456,12 +1496,12 @@ describe('authenticated /api/cabinet.* host routes', () => {
       // BUG-379: (a) HH:mm is normalized to HH:mm:00 before calling ctx.schedule.create
       let lastCreatePayload: Record<string, unknown> | undefined
       let failCreate = false
-      const schedSvc = h.ctx.get('schedule') as unknown as { create: (sid: unknown, req: Record<string, unknown>) => Promise<{ id: string }> }
+      const schedSvc = h.ctx.get('schedule') as unknown as { create: (req: Record<string, unknown>) => Promise<{ id: string }> }
       const origCreate = schedSvc.create
-      schedSvc.create = async (sid, req) => {
+      schedSvc.create = async (req) => {
         lastCreatePayload = req
         if (failCreate) throw new Error('ScheduleInputError: invalid_rule')
-        return origCreate(sid, req)
+        return origCreate(req)
       }
       saveRoutines(h.dataDir, [{
         id: 'rt-hhmm',
@@ -1475,7 +1515,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
       }])
       const enableOk = await h.call('/api/cabinet.routine', 'POST', { action: 'toggle', id: 'rt-hhmm', enabled: true })
       expect(enableOk.status).toBe(200)
-      expect((lastCreatePayload?.daily as { time?: string } | undefined)?.time).toBe('08:30:00')
+      expect((lastCreatePayload?.timing as { daily?: { time?: string } } | undefined)?.daily?.time).toBe('08:30:00')
       expect((enableOk.json.routine as { enabled: boolean; scheduleId?: string }).scheduleId).toBeTruthy()
 
       // BUG-380: toggle-disabled on seat deletes its native schedules without falling back to primary,

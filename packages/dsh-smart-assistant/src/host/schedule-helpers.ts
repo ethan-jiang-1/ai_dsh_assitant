@@ -1,0 +1,89 @@
+/**
+ * Shared Host helpers over DSH 0.2.2 `ScheduleService` (`list` pagination, target-session filtering,
+ * single-arg `create`, atomic `edit` delete & in-place session retargeting).
+ *
+ * @module dsh-smart-assistant/host/schedule-helpers
+ */
+import {
+  MAX_LIST_LIMIT,
+  ScheduleId,
+  type ScheduleCatalogEntry,
+  type ScheduleCreateRequest,
+  type ScheduleService,
+  type ScheduleTiming,
+} from '@deepseek-ai/dsh-schedule'
+import { SessionId } from '@deepseek-ai/dsh-session'
+
+/** Extract the bound target Session ID from a Host schedule entry, or `undefined` for `kind: 'new'`. */
+export function scheduleTargetSessionId(entry: Pick<ScheduleCatalogEntry, 'target'>): string | undefined {
+  return entry.target.kind === 'new' ? undefined : String(entry.target.sessionId)
+}
+
+/** Page through the complete Host-wide schedule list without silent 100-item truncation. */
+export async function listAllSchedules(
+  schedSvc: Pick<ScheduleService, 'list'>,
+  active?: boolean,
+): Promise<ScheduleCatalogEntry[]> {
+  const out: ScheduleCatalogEntry[] = []
+  let offset = 0
+  while (true) {
+    const page = await schedSvc.list({
+      ...(active === undefined ? {} : { active }),
+      limit: MAX_LIST_LIMIT,
+      offset,
+    })
+    const items = Array.isArray(page?.items) ? page.items : []
+    out.push(...items)
+    if (items.length === 0 || out.length >= (page?.total ?? items.length)) break
+    offset += items.length
+  }
+  return out
+}
+
+/** List all Host schedules whose target is `sessionId` (with full pagination). */
+export async function listSchedulesForSession(
+  schedSvc: Pick<ScheduleService, 'list'>,
+  sessionId: string,
+  active?: boolean,
+): Promise<ScheduleCatalogEntry[]> {
+  const all = await listAllSchedules(schedSvc, active)
+  return all.filter(entry => scheduleTargetSessionId(entry) === sessionId)
+}
+
+/** Create a Host schedule targeting an existing seat Session. */
+export async function createScheduleForSession(
+  schedSvc: Pick<ScheduleService, 'create'>,
+  sessionId: string,
+  payload: { readonly title: string; readonly prompt: string; readonly timing: ScheduleTiming },
+): Promise<ScheduleCatalogEntry> {
+  const req: ScheduleCreateRequest = {
+    title: payload.title,
+    prompt: payload.prompt,
+    timing: payload.timing,
+    target: { kind: 'session', sessionId: SessionId(sessionId) },
+  }
+  return schedSvc.create(req)
+}
+
+/** Delete one Host schedule by canonical ID via `edit({ action: 'delete' })`. */
+export async function deleteScheduleById(
+  schedSvc: Pick<ScheduleService, 'edit'>,
+  id: string,
+): Promise<{ readonly deleted: boolean }> {
+  const res = await schedSvc.edit({ id: ScheduleId(id), action: 'delete' })
+  return { deleted: 'deleted' in res && res.deleted === true }
+}
+
+/** Atomically retarget an existing Host schedule to `toSessionId` while preserving ScheduleId & history. */
+export async function retargetScheduleToSession(
+  schedSvc: Pick<ScheduleService, 'edit'>,
+  id: string,
+  toSessionId: string,
+): Promise<{ readonly retargeted: boolean }> {
+  const res = await schedSvc.edit({
+    id: ScheduleId(id),
+    action: 'update',
+    patch: { target: { kind: 'session', sessionId: SessionId(toSessionId) } },
+  })
+  return { retargeted: !('code' in res) }
+}

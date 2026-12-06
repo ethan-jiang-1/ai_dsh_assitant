@@ -10,6 +10,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@deepseek-ai/dsh-schedule'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { listAllSchedules, scheduleTargetSessionId } from '../schedule-helpers.ts'
 import {
   KNOWLEDGE_CLASSIFICATIONS,
   KNOWLEDGE_TRUST_LEVELS,
@@ -297,11 +298,12 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
   const schedulesBySeat: Record<string, readonly { readonly id: string; readonly title: string; readonly scheduledAt?: string; readonly kind?: string }[]> = {}
   const schedSvc = ctx.get('schedule')
   if (schedSvc !== undefined) {
-    for (const seat of manifest.seats) {
-      if (seat.currentSessionId === undefined) continue
-      try {
-        const list = await schedSvc.list({ sessionId: SessionId(seat.currentSessionId) })
-        schedulesBySeat[seat.id] = list
+    try {
+      const allActive = await listAllSchedules(schedSvc, true)
+      for (const seat of manifest.seats) {
+        if (seat.currentSessionId === undefined) continue
+        schedulesBySeat[seat.id] = allActive
+          .filter(r => scheduleTargetSessionId(r) === seat.currentSessionId)
           .slice(0, 4)
           .map(r => ({
             id: String(r.id),
@@ -309,9 +311,11 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
             ...(typeof r.scheduledAt === 'string' ? { scheduledAt: r.scheduledAt } : {}),
             ...(typeof r.kind === 'string' ? { kind: r.kind } : {}),
           }))
-      } catch (err) {
-        cabinetLogger(ctx, 'routes').warn(`schedule.list failed for seat=${seat.id} session=${seat.currentSessionId}: ${errorMessage(err)}`)
-        schedulesBySeat[seat.id] = []
+      }
+    } catch (err) {
+      cabinetLogger(ctx, 'routes').warn(`schedule.list failed: ${errorMessage(err)}`)
+      for (const seat of manifest.seats) {
+        if (seat.currentSessionId !== undefined) schedulesBySeat[seat.id] = []
       }
     }
   }

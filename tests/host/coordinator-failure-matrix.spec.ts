@@ -114,11 +114,11 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
     const origCreate = h.ctx.schedule.create.bind(h.ctx.schedule)
     let shouldFail = true
     let createCount = 0
-    h.ctx.schedule.create = (async (sid: Parameters<typeof origCreate>[0], payload: Parameters<typeof origCreate>[1]) => {
+    h.ctx.schedule.create = (async (req: Parameters<typeof origCreate>[0], actorSid?: Parameters<typeof origCreate>[1], signal?: Parameters<typeof origCreate>[2]) => {
       createCount += 1
       if (shouldFail) throw new Error('injected_schedule_reject')
       await new Promise(resolve => setTimeout(resolve, 20))
-      return origCreate(sid, payload)
+      return origCreate(req, actorSid, signal)
     }) as typeof h.ctx.schedule.create
 
     let caught: unknown
@@ -147,8 +147,10 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
     h.ctx.schedule.create = origCreate
 
     const primarySid = h.host.getSeatById('chief')!.currentSessionId!
-    const nativeRows = await h.ctx.schedule.list({ sessionId: SessionId(primarySid) })
-    const matching = nativeRows.filter(r => r.title === `[Routine] ${routine.title}`)
+    const nativePage = await h.ctx.schedule.list({ active: true, limit: 500 })
+    const matching = nativePage.items.filter(
+      r => r.target.kind !== 'new' && String(r.target.sessionId) === primarySid && r.title === `[Routine] ${routine.title}`,
+    )
     expect(matching).toHaveLength(1)
     expect(createCount).toBe(1)
   })

@@ -11,7 +11,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createAtScheduleRecord, parseWeeklyInput, ScheduleId } from '@deepseek-ai/dsh-schedule'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import * as cabinetHost from '../../packages/dsh-smart-assistant/src/index.ts'
@@ -108,16 +108,28 @@ describe('cabinet service contracts on the real stack', () => {
     expect(after.currentSessionId).not.toBe(originalSession)
   }, 30_000)
 
-  it('BUG-388: morning-brief/SKILL.md examples use HH:mm:ss and pass real @deepseek-ai/dsh-schedule validation', () => {
+  it('BUG-388: morning-brief/SKILL.md examples use 0.2.2 rrule & schedule_edit and pass real @deepseek-ai/dsh-schedule validation', async () => {
     const skillPath = join(process.cwd(), 'packages', 'dsh-smart-assistant', 'presets', 'assistant', 'skills', 'morning-brief', 'SKILL.md')
     const md = readFileSync(skillPath, 'utf8')
-    const weeklyMatch = /weekly:\s*\{\s*weekdays:\s*\[\.\.\.\],\s*time:\s*'([^']+)'/u.exec(md)
-    expect(weeklyMatch?.[1]).toBe('09:00:00')
-    expect(() => parseWeeklyInput({ weekdays: [5], time: weeklyMatch![1]!, time_zone: 'Asia/Shanghai' })).not.toThrow()
-    const atIsoMatch = /YYYY-MM-DDT(\d{2}:\d{2}:\d{2})\+08:00/u.exec(md)
-    expect(atIsoMatch?.[1]).toBe('09:00:00')
-    expect(() => createAtScheduleRecord(ScheduleId('s1'), 'brief', `2099-12-10T${atIsoMatch![1]!}+08:00`, 0, 'title')).not.toThrow()
-    expect(() => createAtScheduleRecord(ScheduleId('s2'), 'brief', { date: '2099-12-10', time: atIsoMatch![1]!, time_zone: 'Asia/Shanghai' }, 0, 'title')).not.toThrow()
+    expect(md).not.toContain('schedule_update')
+    expect(md).not.toContain('schedule_delete')
+    expect(md).toContain('schedule_edit')
+    const rrules = [...md.matchAll(/`?(DTSTART;TZID=[^`\n]+\\nRRULE:[^`\n;]+(?:;[^`\n;]+)*)`?/gu)]
+      .map(m => m[1]!.replace(/\\n/g, '\n'))
+    expect(rrules.length).toBeGreaterThanOrEqual(2)
+    const harness = await createRealCabinetHarness({ mountRoster: true })
+    activeHarnesses.push(harness)
+    await harness.roster!.reconcileSeats()
+    const chiefSid = SessionId(harness.host.getSeatById('chief')!.currentSessionId!)
+    for (const rrule of rrules) {
+      const created = await harness.ctx.schedule.create({
+        title: 'BUG-388 rrule check',
+        prompt: 'brief',
+        timing: { kind: 'rrule', rrule },
+        target: { kind: 'session', sessionId: chiefSid },
+      })
+      expect(created.id).toBeTruthy()
+    }
   })
 
   it('BUG-389: CabinetHostService honors valid ASSISTANT_WORKSPACE when config.deskDir is omitted and refuses unsafe targets', async () => {

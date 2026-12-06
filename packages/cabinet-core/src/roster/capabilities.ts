@@ -263,8 +263,8 @@ export function effectiveToolSetForSeat(seat: SeatSpec): ReadonlySet<string> {
   if (seat.preset === 'cabinet-general') {
     tools.add('schedule_create')
     tools.add('schedule_list')
-    tools.add('schedule_update')
-    tools.add('schedule_delete')
+    tools.add('schedule_view')
+    tools.add('schedule_edit')
     tools.add('ask_user_question')
   }
   if (seat.preset === 'cabinet-external') {

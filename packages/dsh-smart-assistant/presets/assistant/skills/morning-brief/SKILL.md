@@ -17,12 +17,11 @@ dates or schedule reminders the principal did not ask for; when they do ask, wir
 
 When the principal asks for a one-off dated reminder or recurring weekly review:
 
-- For a one-time dated reminder, call `schedule_create` with concise `title` and `at` = the requested ISO timestamp (**09:00:00 on that date in the principal's IANA timezone**, e.g. `'YYYY-MM-DDT09:00:00+08:00'` or `{ date: 'YYYY-MM-DD', time: '09:00:00', time_zone: '<IANA>' }`; use `HH:mm:ss` with `:ss` omitted-seconds fails validation; ask once, then record via `remember_preference`);
-- For a recurring weekly review, use `schedule_create` with `weekly: { weekdays: [...], time: '09:00:00', time_zone: '<IANA>' }` (use `HH:mm:ss` with `:ss`; never pass `at` for a weekly cadence);
+- For a one-time dated reminder, call `schedule_create` with concise `title`, `target: 'this_session'`, and an RFC 5545 `rrule` carrying `DTSTART;TZID=<IANA>` + `RRULE:FREQ=DAILY;COUNT=1` (e.g. `DTSTART;TZID=Asia/Shanghai:20991215T090000\nRRULE:FREQ=DAILY;COUNT=1`; ask the principal's IANA timezone once, then record via `remember_preference`);
+- For a recurring weekly review, call `schedule_create` with `target: 'this_session'` and `rrule` carrying `DTSTART;TZID=<IANA>` + `RRULE:FREQ=WEEKLY;BYDAY=MO` (e.g. `DTSTART;TZID=Asia/Shanghai:20991214T090000\nRRULE:FREQ=WEEKLY;BYDAY=MO`; use `MO,TU,WE,TH,FR,SA,SU`);
 - `prompt` = `[due follow-up] <topic> — present the contextual brief per the morning-brief skill`
   (or `[weekly review] — present the weekly reconciliation per the morning-brief skill`);
-- keep one schedule per reminder: if the date moves, call `schedule_update`; if completed or
-  silenced, call `schedule_delete`.
+- keep one schedule per reminder: inspect via `schedule_list` / `schedule_view`; if the date moves, call `schedule_edit` with `action: 'update'`; if completed or silenced, call `schedule_edit` with `action: 'delete'`.
 
 ## 2. The brief moment — read context first
 
@@ -43,8 +42,8 @@ Three short blocks maximum, no essay, no tables of zeros.
 
 ## 3. Silence, defer, budget
 
-- The principal **defers** -> `schedule_update` to the new date and confirm in one line.
-- The principal **silences** -> `schedule_delete` and record the preference via `remember_preference`
+- The principal **defers** -> `schedule_edit` (`action: 'update'`) to the new `rrule` and confirm in one line.
+- The principal **silences** -> `schedule_edit` (`action: 'delete'`) and record the preference via `remember_preference`
   into `USER.md` or `shared/MEMORY.md` so a later session does not re-create it.
 - **One delivery per due.** Do not re-ping without new information.
 

@@ -151,21 +151,21 @@ describe('BUG-160 routine projection is single-flight and merge-safe', () => {
     saveRoutines(dataDir, [routine])
 
     let created = 0
-    const schedules: Array<{ id: string; title: string }> = []
+    const schedules: Array<{ id: string; title: string; target?: { kind: string; sessionId?: string } }> = []
     const ctx = await makeTestCtx(deskDir)
     ctx.provide('cabinetHost', host)
     ctx.provide('schedule', {
       // A faithful stand-in: a created row IS listed on the next pass, which is what lets the
       // queued re-run converge instead of duplicating.
-      list: async () => schedules,
-      create: async (_sid: unknown, payload: { title?: string }) => {
+      list: async () => ({ items: [...schedules], shown: schedules.length, total: schedules.length, limit: 500, offset: 0 }),
+      create: async (input: { title?: string; target?: { kind: string; sessionId?: string } }) => {
         created += 1
         await new Promise(resolve => { setTimeout(resolve, 25) })
-        const row = { id: `sch-${String(created)}`, title: String(payload.title ?? '') }
+        const row = { id: `sch-${String(created)}`, title: String(input.title ?? ''), ...(input.target ? { target: input.target } : {}) }
         schedules.push(row)
         return row
       },
-      delete: async () => ({}),
+      edit: async () => ({}),
     } as never)
     const roster = new CabinetRosterService(ctx)
     await Promise.all([roster.syncRoutineSchedules(), roster.syncRoutineSchedules()])

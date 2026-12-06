@@ -189,14 +189,25 @@ export function findRoutineByQuery(routines: readonly RoutineSpec[], query: stri
     ?? routines.find(r => r.id.toLowerCase().includes(q) || r.title.toLowerCase().includes(q))
 }
 
-/** Convert a declarative RoutineScheduleSpec into a native DSH schedule create payload. */
-export function toRoutineSchedulePayload(routine: RoutineSpec): Record<string, unknown> | undefined {
+/** Convert a declarative RoutineScheduleSpec into a native DSH 0.2.2 ScheduleCreateRequest payload (without target). */
+export function toRoutineSchedulePayload(routine: RoutineSpec): {
+  readonly title: string
+  readonly prompt: string
+  readonly timing:
+    | { readonly kind: 'daily'; readonly daily: { readonly time: string; readonly time_zone: string } }
+    | { readonly kind: 'weekly'; readonly weekly: { readonly time: string; readonly weekdays: number[]; readonly time_zone: string } }
+    | { readonly kind: 'cron'; readonly cron: { readonly expression: string; readonly time_zone: string } }
+} | undefined {
   const sched = routine.schedule
   if (routine.trigger !== 'schedule' || sched === undefined) return undefined
   const timeZone = sched.timeZone ?? 'Asia/Shanghai'
   if (!isValidTimeZone(timeZone)) return undefined
   if (sched.kind === 'daily' && sched.time && VALID_TIME_RE.test(sched.time)) {
-    return { title: `[Routine] ${routine.title}`, prompt: routine.prompt, daily: { time: normalizeClockTime(sched.time), time_zone: timeZone } }
+    return {
+      title: `[Routine] ${routine.title}`,
+      prompt: routine.prompt,
+      timing: { kind: 'daily', daily: { time: normalizeClockTime(sched.time), time_zone: timeZone } },
+    }
   }
   if (
     sched.kind === 'weekly'
@@ -204,10 +215,18 @@ export function toRoutineSchedulePayload(routine: RoutineSpec): Record<string, u
     && sched.weekdays && sched.weekdays.length > 0
     && sched.weekdays.every(n => Number.isInteger(n) && n >= 1 && n <= 7)
   ) {
-    return { title: `[Routine] ${routine.title}`, prompt: routine.prompt, weekly: { time: normalizeClockTime(sched.time), weekdays: [...sched.weekdays], time_zone: timeZone } }
+    return {
+      title: `[Routine] ${routine.title}`,
+      prompt: routine.prompt,
+      timing: { kind: 'weekly', weekly: { time: normalizeClockTime(sched.time), weekdays: [...sched.weekdays], time_zone: timeZone } },
+    }
   }
   if (sched.kind === 'cron' && sched.expression && FIVE_FIELD_CRON_RE.test(sched.expression)) {
-    return { title: `[Routine] ${routine.title}`, prompt: routine.prompt, cron: { expression: sched.expression, time_zone: timeZone } }
+    return {
+      title: `[Routine] ${routine.title}`,
+      prompt: routine.prompt,
+      timing: { kind: 'cron', cron: { expression: sched.expression, time_zone: timeZone } },
+    }
   }
   return undefined
 }
