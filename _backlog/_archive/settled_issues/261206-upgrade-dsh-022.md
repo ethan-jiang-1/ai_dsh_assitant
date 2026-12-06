@@ -1,18 +1,18 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-06
 ---
 
 # 收口卡：彻底迁移 dsh-smart-assistant 至 DSH 0.2.2（dsh-v0.2.2-rc.5，升版 0.3.0）
 
-> 立卡：2026-12-06 ｜ 状态：待落地 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：否
+> 立卡：2026-12-06 ｜ 状态：已结 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 审查：user — 实机体验确认并通过全量自动化、探索测试与 BUG-445–449 闭环 ｜ 去向：implemented（[2026-12-06-dsh-022-migration-and-boundaries.md](../../../notes/implemented/architecture/2026-12-06-dsh-022-migration-and-boundaries.md)） ｜ 可关闭：是
 
 **问题与期望结果：** 全局 `dsh` 已升级至 `0.2.2-rc.5`，工作分支 `feat/upgrade-dsh-0.2.2` 已完成 `vendor/dsh` 升 pin 至 `dsh-v0.2.2-rc.5`（`9c2670d3bc`）。本卡作为彻底迁移到 DSH `0.2.2` 的唯一实施收口卡，以**长远架构正确性**为原则，把双包代码、测试底座、组合与安全预设、模型可见技能、门禁、快照、现态文档、发布冒烟与 WebUI 实机全链路迁移干净，同步升版至 **`0.3.0`** 并断代声明 `DSH >= 0.2.2-rc.5 <0.3.0-0` / `Node >= 24.9.0`，不留短视补丁或静默行为回归。
 **当前情况：**
-- 调研报告（145 篇指南对账 + 升 pin 后真 `tsc`/真 `vitest`/真 `verify:fast` 实测 + Owner 对抗排雷）已定案：[`261206-dsh-022-upgrade-assessment.md`](../research/261206-dsh-022-upgrade-assessment/261206-dsh-022-upgrade-assessment.md)。
-- **Slice 0–4 全部研发、测试、门禁、发布冒烟与 WebUI CDP 实机验收已完成并全绿**（分支 `feat/upgrade-dsh-0.2.2`）：`pnpm check`（5 组 `typecheck` + 65 套件 505 用例含 e2e/live + 17/17 门禁）全绿；8 项发布/安装/热升/隔离冒烟（含对本机全局 `dsh 0.2.2-rc.5` 的 `web-install-smoke`）全绿；`pnpm start -- --fresh`（preflight 绿）+ `pnpm cdp:journeys`（11/11 全绿，0 console/exception）+ `pnpm walk:dirty`（16 屏 + 5 视口全绿）全绿。
-**未决问题：** 无技术阻塞；仅余 2 项须由人类维护者本人确认的收尾项（① 目视复核日用观感并在备份 `~/.dsh` 后装入日用全局 `dsh 0.2.2-rc.5`；② 审阅分支并拍板合入 `master` + 归档本卡）。
-**下一步：** 等待人类维护者审阅分支 `feat/upgrade-dsh-0.2.2` 与当前运行的 dev WebUI，确认后合入 `master` 并将本卡归档。
+- 调研报告（145 篇指南对账 + 升 pin 后真 `tsc`/真 `vitest`/真 `verify:fast` 实测 + Owner 对抗排雷）已同步归档：[`261206-dsh-022-upgrade-assessment.md`](../research/261206-dsh-022-upgrade-assessment/261206-dsh-022-upgrade-assessment.md)。
+- **Slice 0–4 全部研发、测试、门禁、发布冒烟、真模型评测、WebUI CDP 实机验收及迁移后探索测试（`BUG-445`–`BUG-449` 修复归档）已全部完成并全绿**（分支 `feat/upgrade-dsh-0.2.2`）：`pnpm check`（5 组 `typecheck` + 65 套件 508 用例含 `e2e=2` & `live=1` + 17/17 门禁）全绿；`pnpm probe:gates`（18/18）全绿；`pnpm eval -- --mode replay`（31/31 `pass^3=1.000`）与 `--metamorphic`（6/6 簇 `72/72`）全绿；真模型 `sealed-must-call-cabinet-calc`（`--mode live`，`k=3`）`3/3` 全绿；8 项发布/安装/热升/隔离冒烟（含对本机全局 `dsh 0.2.2-rc.5` 的 `web-install-smoke`）全绿；`pnpm start -- --fresh` + `pnpm cdp:journeys`（11/11，0 console/exception）+ `pnpm walk:dirty`（16 屏 + 5 视口）全绿。
+**未决问题：** 无技术未决项；分支 `feat/upgrade-dsh-0.2.2` 合入 `master` 与日用 `~/.dsh` 备份安装由人类维护者自主择机执行。
+**下一步：** 本卡与配套调研专题同变更归档；保持分支 `feat/upgrade-dsh-0.2.2` 洁净待人类拍板合入 `master`。
 
 ## 外部结果三要素
 
@@ -26,7 +26,7 @@ opened: 2026-12-06
 - [x] **AC-1（Slice 1 · 测试底座修复与 P0 核心宿主适配）**：消除 `vitest.config.ts` 双 React 冲突；清除已删包 `@deepseek-ai/dsh-deepseek-account-platform` 并补 `@deepseek-ai/dsh-tool-executor-native`；引入公共 `executeSingleTool` 清零 7 个测试文件批量工具报错；对齐 `Cordis LoggerLevel`（`WARN=1/INFO=2/DEBUG=3`）；落地 `verify-tool.ts`（`tool-fs` 全局上移 + 按全局集求交的 `tools.restrict`，附未注册工具名不抛错负例）、`roster-bridge.ts`（`agent.model.select()` + `onTurnIntentChange`）与 `dispatch-coordinator.ts`（`startActivation` 去嵌套 `request`）；`pnpm test:checks` 与 `slot-runtime-integration` / `observability` / `cabinet-host-hmr-safety` / `cabinet-composition` 全绿（`2694b58`）。
 - [x] **AC-2（Slice 2 · `ctx.schedule` 全栈与模型技能彻底迁移）**：完成 `cabinet-core`（`routines.ts`/`rotation.ts`/`capabilities.ts`）、宿主 4 文件（新增 `schedule-helpers.ts` 500 条分页与原地改绑 + `routine-coordinator.ts`/`seat-lifecycle.ts`/`state-and-seat.ts`）、`roster-bridge.ts` 识别上游被动 `[SCHEDULE CHANGE]` 通知不误锁轮转、模型可见技能（`morning-brief/SKILL.md` 切 `schedule_create` RRULE + `schedule_view`/`schedule_edit`）及全部 schedule 测试升级，并补 **存量 0.2.1 v1 `schedule.json` 无损读取与原地改绑单测**；5 组 `pnpm typecheck` 零报错、`pnpm build` / `pnpm test:checks` 绿（`e5e9425`）。
 - [x] **AC-3（Slice 3 · P1 彻底适配、安全组合、快照、门禁与文档收口）**：迁出全部 `sessionProjections.stateOf()` 调用（零弃用告警）；落地双层代理兼容 `web_fetch` SSRF 守卫（`packages/cabinet-core/src/ifc/ssrf.ts` + `ifc-hooks.ts` Layer 2 直连 DNS 反重绑定 + 红→绿对抗单测）；落地 `cordis.patch.yml`（`tool-fs` 全局上移 `applyPatch: false`、显式禁用 `ui-agent-team` 与 `skill-office`）与 `headless.patch.yml` / `profile-patch-headless.yml`（禁 `tool-agent-team`）并由 Rung 4 `cabinet-composition.spec.ts` 真 `boot()` 实证；根与包 `package.json` 齐升 `0.3.0` + `engines.node >= 24.9.0` / `engines.dsh >= 0.2.2-rc.5 <0.3.0-0`；更新 `checks/gates/composition.mjs`（`office-kit`/`skill-office`/`tool-agent-team`，配门禁负控红测）；刷新并人工审查两套 Rung 5 金样（单轮 5 档 + 多轮 `open-matter-ask-sealed` 双跑 `DSH_SNAPSHOT=refresh` 零 diff 不动点）；同步更新 `docs/`、`README.md`、`release-verification.json` 与 `notes/implemented/architecture/2026-12-06-dsh-022-migration-and-boundaries.md`；**`pnpm check`（5 组 `typecheck` + 65/65 套件 505/505 用例 + 17/17 门禁）全绿**（`7f6252b`）。
-- [ ] **AC-4（Slice 4 · 全链路发布冒烟、WebUI 实机验收与收口）**：已完成全部自动化项——`bash tools/dev/setup.sh` 绿；`pnpm pack-parity` + `pnpm export-dist`（`dsh-smart-assistant-0.3.0.tgz` + `_dist/安装手册.md`）绿；`pnpm release-smoke` / `install-parity` / `upgrade-smoke` / `standalone-smoke` / `bootstrap-guards-smoke` / `install-resilience-smoke` / `web-install-smoke`（对真全局 `dsh 0.2.2-rc.5`）全绿；`pnpm start -- --fresh`（preflight 绿）+ `pnpm cdp:journeys`（11/11 全绿，0 console/exception）+ `pnpm walk:dirty`（对齐 `SIDEBAR_DRAWER_BREAKPOINT = 768` 后 16 屏 + 5 视口全绿）。仅余人类维护者本人日用 `~/.dsh` 备份安装与合入 `master` 拍板。
+- [x] **AC-4（Slice 4 · 全链路发布冒烟、WebUI 实机验收、探索性缺陷清零与收口）**：`bash tools/dev/setup.sh` 绿；`pnpm pack-parity` + `pnpm export-dist`（`dsh-smart-assistant-0.3.0.tgz` + `_dist/安装手册.md`）绿；`pnpm release-smoke` / `install-parity` / `upgrade-smoke` / `standalone-smoke` / `bootstrap-guards-smoke` / `install-resilience-smoke` / `web-install-smoke`（对真全局 `dsh 0.2.2-rc.5`）全绿；`pnpm start -- --fresh`（preflight 绿）+ `pnpm cdp:journeys`（11/11 全绿，0 console/exception）+ `pnpm walk:dirty`（对齐 `SIDEBAR_DRAWER_BREAKPOINT = 768` 后 16 屏 + 5 视口全绿）；人类实机体验确认后追加全量资产复跑与 0.2.2 边界探索测试，建卡并先红后绿全数修复归档 [`BUG-445`](../fixed_bugs/BUG-445-paused-schedule-duplicate-and-orphan.md)–[`BUG-449`](../fixed_bugs/BUG-449-ssrf-ipv6-transition-prefixes.md)（提交 `18080c3`），刷新 `0.3.0.tgz` 并完成阶段收口 Note 全量体检。
 
 ## 方案与取舍（全部已拍定 · 长远架构原则）
 
@@ -139,12 +139,26 @@ opened: 2026-12-06
 | Slice 1 | 测试底座修复（双 React / 删包 / `tool-executor-native` / `executeSingleTool` / `LoggerLevel`）+ P0 核心宿主（`verify-tool` / `model.select()` / `startActivation`） | 已完成 | 提交 `2694b58`：`pnpm test:checks` 15/15（108/108）绿；`cabinet-routes`/`hmr-safety`/`security-tool-matrix`/`observability`/`slot-runtime-integration`/`cabinet-composition` 全绿 |
 | Slice 2 | `ctx.schedule` 全栈重写（`cabinet-core` + `schedule-helpers.ts` 500 分页与原地改绑 + 宿主 3 文件 + `[SCHEDULE CHANGE]` 被动通知识别 + `morning-brief/SKILL.md` + 0.2.1 v1 兼容测试） | 已完成 | 提交 `e5e9425`：5 组 `pnpm typecheck` 0 错、`pnpm build` 绿、`skill-and-form-schema-parity` 4/4 绿（含真实 `ScheduleService` v1 读取+原地轮转）、`matter-reconcile-and-routine-rmw` 3/3 绿 |
 | Slice 3 | P1 彻底适配（`stateOf` 迁出零弃用、双层代理兼容 SSRF、`ui-agent-team`/`skill-office`/`tool-agent-team` 禁用、双端升 `0.3.0`/`engines`、Gate 8 负控、Rung 5 金样双跑不动点、`docs/` + `notes/` + `release-verification.json`） | 已完成 | 提交 `7f6252b`：**`pnpm check` 全绿**（5 组 `typecheck` + 65/65 套件 505/505 用例含 `e2e=2` & `live=1` + 17/17 门禁全绿） |
-| Slice 4 | 刷 dev profile、8 套发布/安装/热升冒烟、WebUI 实机 preflight + CDP J1–J11 + 5 视口脏数据走查与证据收口 | 自动化全绿（待人复核合入） | `bash tools/dev/setup.sh`、`pack-parity`、`export-dist`（`0.3.0.tgz`）、`release-smoke`、`install-parity`、`upgrade-smoke`、`standalone-smoke`、`bootstrap-guards-smoke`、`install-resilience-smoke`、`web-install-smoke`（全局 `dsh 0.2.2-rc.5`）、`pnpm start -- --fresh`（preflight 绿）、`cdp:journeys`（11/11，0 错误）、`walk:dirty`（16 屏 + 5 视口绿）全部通过 |
+| Slice 4 | 刷 dev profile、8 套发布/安装/热升冒烟、WebUI 实机 preflight + CDP J1–J11 + 5 视口脏数据走查、探索测试 `BUG-445`–`BUG-449` 闭环修复与归档收口 | 已完成 | 提交 `6c747f1` + `689950e` + `18080c3`：`bash tools/dev/setup.sh`、`pack-parity`、`export-dist`（`0.3.0.tgz`）、8 套发布冒烟（含全局 `dsh 0.2.2-rc.5` `web-install-smoke`）、`pnpm check`（65/65 套件 508/508 用例 + 17/17 门禁）、`probe:gates`（18/18）、`eval` replay（31/31）+ metamorphic（6/6）+ live `sealed-must-call-cabinet-calc`（3/3）、`pnpm start -- --fresh`、`cdp:journeys`（11/11，0 错误）与 `walk:dirty`（16 屏 + 5 视口，含 `v55-slash-menu-purified` 4 项洁净）全绿 |
+
+## 阶段收口 Note 全量体检报告（规则 11）
+
+- **扫描范围**：全仓活跃 Agent Note 25 篇（`notes/implemented/` 20 篇 + `notes/rejected/` 5 篇；`notes/proposed/` 0 篇）。
+- **四类处置结果**：
+  - **Keep active（25 篇，含 3 篇同变更事实同步）**：
+    - `notes/implemented/architecture/2026-12-06-dsh-022-migration-and-boundaries.md`：同步 `BUG-445`–`BUG-449` 落地后的现态事实（`paused` 日程纳管、`agent.model.select()` 因果配对、IPv6 过渡段与 `198.18.0.0/15` SSRF、`cordis.patch.yml` 禁 `permission`）；
+    - `notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md`：按部分取代规则补齐与 `2026-12-06-dsh-022-migration-and-boundaries.md` 的双向互链并更新现行实现机制（`tool-fs` 全局上移 + `tools.restrict()`、`agent.model.select()`）；
+    - `notes/rejected/architecture/2026-11-27-thirdparty-plugin-assembly-and-ecosystem-deps.md`：更新 DSH 0.2.2 内置办公预览插件名（`office-to-pdf` → `office-kit`）；
+    - 其余 22 篇（18 篇 `implemented/` + 4 篇 `rejected/`）均承载持续生效的架构/契约/负知识/未满足重启条件，无退化或完全取代项。
+  - **Delete**：0 篇。
+  - **Archive**：0 篇（已有封存 `notes/archived/feature/2026-11-29-v3-quick-chat-and-first-mile-ux.md` 经 `pnpm verify-notes-archive` 验封完好）。
+  - **Reject**：0 篇（无活跃 `proposed/`）。
+  - **Borderline**：`2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md` 的工具/模型实现细节已被 0.2.2 迁移部分取代，但其随包自闭蓝图包、`.pack-lock.json`、三档物理天花板、一等知识库与惰性 FTS5 决策仍为现行权威，故判定 **Keep active + 更新事实并双向互链**。
 
 ## 已知与未决
 
 - **历史 ADR 与否决边界核对**：
-  - 已核对 [`docs/README.md`](../../docs/README.md)、[`notes/rejected/AGENTS.md`](../../notes/rejected/AGENTS.md) 与 [`_backlog/triggers.md`](../triggers.md)。
+  - 已核对 [`docs/README.md`](../../../docs/README.md)、[`notes/rejected/AGENTS.md`](../../../notes/rejected/AGENTS.md) 与 [`_backlog/triggers.md`](../../triggers.md)。
   - **两条随 `sync-dsh` 触发条目已复核（均保留）**：
     1. BUG-101（`vendor/dsh/packages/fs/tool-fs-search/src/glob.ts:93-122`）：`path` + 含 `/` 仍直接透传未修 → 保留触发行与技能绕行条款；
     2. BUG-129（`vendor/dsh/packages/client/ui-conversation/src/client/skeleton/ConversationContent.tsx:162`）：仍硬编码 `placeholder.hero`，无覆盖插槽 → 保留触发行。
@@ -152,10 +166,9 @@ opened: 2026-12-06
 
 ## 仍未取
 
-- Slice 4 实机 `pnpm start --fresh` 时目视复核 4 项放行的 0.2.2 原生桌面增强件（`ui-file-drag`、`message-quotes`、`deliverable-file-references`、`ui-account-notifications`）视觉观感，若有任一项违背 V5.5 极简桌面心智即当场加进 `cordis.patch.yml` 禁用；
-- Slice 4 全部冒烟与实机绿灯后，由维护者最终审阅 `feat/upgrade-dsh-0.2.2` 并拍板合入 `master`。
+- 分支 `feat/upgrade-dsh-0.2.2` 合入 `master`、推送远端/打 `0.3.0` tag 与人类维护者个人 `~/.dsh` 备份安装，均按本仓边界交由维护者自主择机拍板执行（不阻塞本卡结案）。
 
 ## 关闭条件
 
-- AC-0 至 AC-4 全部勾绿且每片均有实跑命令与输出证据；
-- 本卡 `status` 翻为 `已结`、`可关闭：是`、`审查：user`，同变更 `git mv` 归档至 `_backlog/_archive/settled_issues/` 并同步 `_backlog/issues/README.md`。
+- AC-0 至 AC-4 全部勾绿且每片均有实跑命令与输出证据（已满足）；
+- 本卡 `status` 翻为 `已结`、`可关闭：是`、`审查：user`，同变更 `git mv` 归档至 `_backlog/_archive/settled_issues/` 并同步 `_backlog/issues/README.md` 与配套调研归档（已满足）。

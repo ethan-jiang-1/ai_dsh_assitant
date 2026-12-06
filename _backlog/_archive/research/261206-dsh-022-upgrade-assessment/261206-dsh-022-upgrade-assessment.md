@@ -6,10 +6,10 @@ intent: 对照上游 dsh-v0.2.2-rc.5 精确 tag 源码、全部 145 篇升级指
 # DSH `0.2.1-rc.5` → `0.2.2-rc.5` 升级深度法医评估
 
 > **取证基线（2026-12-06，第三轮：升 Pin 后真机/真编译实测校正版）**：
-> - 本仓当前分支与钉位：分支 `feat/upgrade-dsh-0.2.2` 已将 `vendor/dsh` 干净推进至 `dsh-v0.2.2-rc.5`（`9c2670d3bce5275e0d1610272958121af87787bb`，见 [`vendor/UPSTREAM.md`](../../../vendor/UPSTREAM.md)），根与 vendor 依赖、四类构建产物与 `tsconfig.tsx.json`（388 条别名）均已重建完成。
+> - 本仓当前分支与钉位：分支 `feat/upgrade-dsh-0.2.2` 已将 `vendor/dsh` 干净推进至 `dsh-v0.2.2-rc.5`（`9c2670d3bce5275e0d1610272958121af87787bb`，见 [`vendor/UPSTREAM.md`](../../../../vendor/UPSTREAM.md)），根与 vendor 依赖、四类构建产物与 `tsconfig.tsx.json`（388 条别名）均已重建完成。
 > - 本机全局环境：`node v24.23.0`（已满足 `0.2.2` 的 `>= 24.9.0`）、`pnpm 11.28.5`（已与 `0.2.2` 一致）、全局 `dsh` 已升级为 `0.2.2-rc.5`。
 > - 权威一手取证源：钉住的 `vendor/dsh` 真实 `dsh-v0.2.2-rc.5` 源码、`git diff dsh-v0.2.1-rc.5..dsh-v0.2.2-rc.5` 逐包 diff、全部 **145 篇** `docs/upgrade-guide/**/guide.zh.md`、`_misc/plugin-migration-0.2.1-to-0.2.2/`，外加 **Slice 0 实跑全量 5 组 `tsc --noEmit` + `pnpm build` + `pnpm verify:fast` + `pnpm test:checks` + `pnpm test:spec`** 实证结果。
-> - **深挖审计覆盖度**：不依赖迁移手册摘要盲信，已完成**静态源码 6 维对账 + 升 pin 后真编译器/真 Vitest/真门禁全量实测**，并已显性化为实施主卡 [`261206-upgrade-dsh-022.md`](../../issues/261206-upgrade-dsh-022.md)。
+> - **深挖审计覆盖度**：不依赖迁移手册摘要盲信，已完成**静态源码 6 维对账 + 升 pin 后真编译器/真 Vitest/真门禁全量实测**，并已显性化为实施主卡 [`261206-upgrade-dsh-022.md`](../../settled_issues/261206-upgrade-dsh-022.md)。
 
 ---
 
@@ -26,12 +26,12 @@ intent: 对照上游 dsh-v0.2.2-rc.5 精确 tag 源码、全部 145 篇升级指
 ## 一、问题 1 深度取证：为什么不建议立刻升级全局 DSH？
 
 1. **运行链路与全局 `dsh` 完全解耦**：
-   - [`tools/dev/dsh.mjs`](../../../tools/dev/dsh.mjs) 直接启动 `vendor/dsh/apps/cli/lib/bin.js`（或 `src/bin.ts`），硬锁 `DSH_HOME=<repo>/runtime/harness-home`。
+   - [`tools/dev/dsh.mjs`](../../../../tools/dev/dsh.mjs) 直接启动 `vendor/dsh/apps/cli/lib/bin.js`（或 `src/bin.ts`），硬锁 `DSH_HOME=<repo>/runtime/harness-home`。
    - `pnpm typecheck`、`pnpm build`、`pnpm test`、`pnpm verify`、`pnpm release-smoke`、`pnpm install-parity`、`pnpm upgrade-smoke`、`pnpm standalone-smoke` 全部消费 `vendor/dsh`。
-   - 全仓仅 4 个发布矩阵脚本默认走 PATH 中的 `dsh`：[`checks/release/web-install-smoke.mjs`](../../../checks/release/web-install-smoke.mjs)、[`checks/release/pnpm-matrix.mjs`](../../../checks/release/pnpm-matrix.mjs)、[`checks/release/install-resilience-smoke.mjs`](../../../checks/release/install-resilience-smoke.mjs)、[`checks/release/compat-matrix.mjs`](../../../checks/release/compat-matrix.mjs)（且均支持 `--dsh <path>`）。
+   - 全仓仅 4 个发布矩阵脚本默认走 PATH 中的 `dsh`：[`checks/release/web-install-smoke.mjs`](../../../../checks/release/web-install-smoke.mjs)、[`checks/release/pnpm-matrix.mjs`](../../../../checks/release/pnpm-matrix.mjs)、[`checks/release/install-resilience-smoke.mjs`](../../../../checks/release/install-resilience-smoke.mjs)、[`checks/release/compat-matrix.mjs`](../../../../checks/release/compat-matrix.mjs)（且均支持 `--dsh <path>`）。
 2. **提前升全局的 3 个真实风险**：
    - **单向持久化不可逆**：`0.2.2` 写入 `team/mode`、`subagent/catalog` v3、带 `ownerName` 的 `team/task` 后，`0.2.1` 会拒绝读取同一会话日志；降级只能靠提前备份 `~/.dsh`。
-   - **旧版插件运行期必崩**：当前 [`packages/dsh-smart-assistant/package.json`](../../../packages/dsh-smart-assistant/package.json#L18) 写着 `"dsh": ">=0.2.1-rc.5 <0.3.0-0"`，`0.2.2` 会放行安装旧包，随即在主理人首轮请求（`agent/request` 改 `reasoningEffort`）、只读席位（`resolved.tools.filter`）、专席派单（`startActivation({ request })`）和例程同步（`schedule.list({ sessionId })`）全部炸掉。
+   - **旧版插件运行期必崩**：当前 [`packages/dsh-smart-assistant/package.json`](../../../../packages/dsh-smart-assistant/package.json#L18) 写着 `"dsh": ">=0.2.1-rc.5 <0.3.0-0"`，`0.2.2` 会放行安装旧包，随即在主理人首轮请求（`agent/request` 改 `reasoningEffort`）、只读席位（`resolved.tools.filter`）、专席派单（`startActivation({ request })`）和例程同步（`schedule.list({ sessionId })`）全部炸掉。
    - **对判断零增益**：本地已有 `~/deepseek-harness` 完整仓库和 `dsh-v0.2.2-rc.5` 源码，升级全局二进制不增加任何额外信息。
 3. **唯一例外**：若你的日用 `~/.dsh` 当前根本没装 `dsh-smart-assistant`，且你先完整备份了 `~/.dsh`、接受不回退 `0.2.1`，先升全局也不会阻塞本仓开发（但对本仓迁移无额外帮助）。
 
@@ -60,7 +60,7 @@ intent: 对照上游 dsh-v0.2.2-rc.5 精确 tag 源码、全部 145 篇升级指
 | `v0.2.2-alpha.2/fs-observation-policy-default-off` | **P1 拍板** | `dsh-base` 默认禁用 `fs-observation-policy`（`write`/`edit` 不再强制先 `read`）；`tool-fs` 拆出 `apply_patch`（默认 `applyPatch: false`）。 |
 | `v0.2.1-rc.2/web-fetch-private-destinations` | **P1 安全拍板** | `web_fetch` 默认不再拦截内网/私有 IP（SSRF 边界反转！需拍板是否在 `checkHardGuardSync` 给 `cabinet-external` 补私有主机拦截）。 |
 | `v0.2.2-rc.4/web-search-deepseek-model-default` + `v0.2.2-alpha.2/web-search-credential-modes` | **P1 复核** | 自定义 DeepSeek 网关下默认搜索会发往官方端点；须更新 dev/eval 配置与文档说明。 |
-| `v0.2.2-alpha.3/office-kit-package` | **P1 同步** | `dsh-office-to-pdf` → `dsh-office-kit`；Gate 8 [`checks/gates/composition.mjs:75`](../../../checks/gates/composition.mjs) 禁用表同步更新；`web-app` 新增 `office-kit` + `skill-office` 需审查。 |
+| `v0.2.2-alpha.3/office-kit-package` | **P1 同步** | `dsh-office-to-pdf` → `dsh-office-kit`；Gate 8 [`checks/gates/composition.mjs:75`](../../../../checks/gates/composition.mjs) 禁用表同步更新；`web-app` 新增 `office-kit` + `skill-office` 需审查。 |
 | `v0.2.1-rc.2/context-menu-services` + `v0.2.2-alpha.2/session-header-menu` | **P1 复核** | `ui-workspace` 现硬注入 `contextMenus`（`cordis.patch.yml` 不可禁用 `ui-context-menu`/`ui-file-actions`）；核查 `tests/client/slot-runtime-integration.spec.ts` 是否需要补服务。 |
 | `v0.2.1-alpha.2/plugin-install-over-installed` | **P1 实测** | 启用 HMR 时运行期 `installBundle` 覆盖已安装包报 `already-installed`；需在 Slice 3 实跑 `upgrade-smoke.mjs`、`web-install-smoke.mjs`（带 `--upgrade-tarball`）与 `install-resilience-smoke.mjs` 确认 CLI `dsh plugin add` 行为。 |
 
@@ -211,7 +211,7 @@ intent: 对照上游 dsh-v0.2.2-rc.5 精确 tag 源码、全部 145 篇升级指
 
 ## 六、受影响文件全清单与彻底迁移计划（已显性化至实施卡）
 
-> **落地唯一权威**：完整切片台账、逐文件改动地图、验收标准、验证命令与 4 项已拍定长远架构决策已全部显性化至实施主卡 [`_backlog/issues/261206-upgrade-dsh-022.md`](../../issues/261206-upgrade-dsh-022.md)，后续所有落地推进仅以该 Issue 卡为准。
+> **落地唯一权威**：完整切片台账、逐文件改动地图、验收标准、验证命令与 4 项已拍定长远架构决策已全部显性化至实施主卡 [`_backlog/issues/261206-upgrade-dsh-022.md`](../../settled_issues/261206-upgrade-dsh-022.md)，后续所有落地推进仅以该 Issue 卡为准。
 
 | 区域 | 受影响文件（约 34–38 文件） | 改动性质 |
 |---|---|---|
@@ -238,7 +238,7 @@ intent: 对照上游 dsh-v0.2.2-rc.5 精确 tag 源码、全部 145 篇升级指
 
 ## 八、已拍定的 4 项长远架构决策（Repo Owner 最终定案）
 
-经全量源码排雷，以下 4 项均按**长远架构正确性（拒绝短视权宜）**最终拍定，并已写入实施主卡 [`261206-upgrade-dsh-022.md`](../../issues/261206-upgrade-dsh-022.md)：
+经全量源码排雷，以下 4 项均按**长远架构正确性（拒绝短视权宜）**最终拍定，并已写入实施主卡 [`261206-upgrade-dsh-022.md`](../../settled_issues/261206-upgrade-dsh-022.md)：
 
 1. **版本断代升至 `0.3.0`**：根 `package.json` 与 `packages/dsh-smart-assistant/package.json` 同步升 `0.3.0`（满足 `tools/release/publish.mjs:42` 双端一致校验），明确声明 `engines.dsh: ">=0.2.2-rc.5 <0.3.0-0"` 与 `engines.node: ">=24.9.0"`；`0.2.0` 留作 `0.2.1` 宿主的清晰历史发行线。
 2. **只读席位采用原生 `tool-fs` 全局上移方案**：将 `tool-fs` 上移至全局层（`applyPatch: false`），3 档预设移除重复声明；只读席位通过 `verify-tool.ts` 按全局注册集求交后调原生 `agent.ctx.tools.restrict()` 实现线缆隐藏 + 提示词段自动消隐 + HMR 自动复原，其余非全局工具统一由 `checkHardGuardSync` + `ctx.tools.guard` 硬拒兜底；`headless` 零回归且与用户重开内置 `preset-standard` 零冲突。

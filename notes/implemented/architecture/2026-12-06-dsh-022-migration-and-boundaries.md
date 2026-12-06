@@ -17,18 +17,18 @@ Status: implemented
 1. **分发包升版 `0.3.0` 与显式宿主门槛**：根与包 `package.json` 同步升至 `0.3.0`，锁定 `engines.node: ">=24.9.0"` 与 `engines.dsh: ">=0.2.2-rc.5 <0.3.0-0"`，不兼容 0.2.1 宿主。
 2. **`tool-fs` 上移全局平面（`applyPatch: false`）**：从三档预设移除重复的 `tool-fs`，改为在 `cordis.patch.yml` 裸覆盖启用全局 `tool-fs`（`disabled: false, applyPatch: false`），并经 `agent.ctx.tools.restrict()` 与现有 `ctx.tools.schemas()` 求交实现只读席位写工具原生隐藏与 HMR 自动复原（与内置编程预设局部覆盖零冲突，保留 `fs-observation-policy` 上游默认关闭态）。
 3. **推理档位、子代理与投影读取全面原生化**：
-   - `roster-bridge.ts` 通过 `agent.model.select()` 同步 `reasoningEffort`（`maxTokens` 保留 `agent/request` 兜底），并通过 `service.ts` `onTurnIntentChange` 监听即时切换；
+   - `roster-bridge.ts` 通过 `agent.model.select()` 同步 `reasoningEffort`（`maxTokens` 保留 `agent/request` 兜底），并将宿主发出的 `plugin:cabinet/effort-override` 事件与紧随的 `model/selection` 因果配对以防首次自动写入自锁后续席位配置修改，同时经 `service.ts` `onTurnIntentChange` 与席位更新路由即时切换；
    - `dispatch-coordinator.ts` 切换至拍平的 `subagents.startActivation`；
    - `roster-bridge.ts` 改用 `ctx.agentPresets.presetForSession(agent.session)`，`matter-coordinator.ts` 改用 `ctx.sessionProjections.checkpoint(live.session)`，彻底消除弃用 `sessionProjections.stateOf()` 警告。
 4. **Host 级 `ctx.schedule` 原子改绑与被动通知识别**：
-   - 新增 `src/host/schedule-helpers.ts` 统一分页拉取（`limit: 500` 直到 `total`）、筛选与 `edit({ action: 'update', patch: { target } })` 原地改绑；席位 6 步轮转与工作台搬家优先原地改绑并保留 `ScheduleId`（失败自动回滚，无损兼容 0.2.1 v1 持久化 `schedule.json`）；
+   - 新增 `src/host/schedule-helpers.ts` 统一分页拉取（`limit: 500` 直到 `total`，同时纳管 `active` 与 `paused` 非终态日程）、原地恢复/启停（`setScheduleActive`）与 `edit({ action: 'update', patch: { target } })` 原地改绑；席位 6 步轮转与工作台搬家优先原地改绑并保留 `ScheduleId`（失败自动回滚，无损兼容 0.2.1 v1 持久化 `schedule.json`）；
    - `morning-brief/SKILL.md` 与 `cabinet-core` 工具清单同步迁移至 `schedule_view` / `schedule_edit` 与 RFC 5545 `rrule`；
    - `roster-bridge.ts` 在 `isAgentBusy` / `isSeatBusyWithUser` 中将上游外部编辑注入的被动 `[SCHEDULE CHANGE]` 通知识别为非忙碌，避免切换例程后误锁轮转或专事操作，同时仍将真实日程投递视为忙碌。
 5. **双层代理兼容 `web_fetch` SSRF 防护**：
-   - Layer 1（`packages/cabinet-core/src/ifc/ssrf.ts` 纯同步，挂入 `checkHardGuardSync` -> `'tools/pre-execute'` + `ctx.tools.guard`）：拦截非 `http(s)`、URL 内嵌凭据、`localhost`/`*.local`/`*.internal`/`*.home.arpa`/单段主机名，以及回环/RFC 1918/CGNAT/链路本地与云元数据/多播保留 IPv4、IPv6 与 IPv4-mapped IPv6（含十进制/十六进制/八进制混淆）；
+   - Layer 1（`packages/cabinet-core/src/ifc/ssrf.ts` 纯同步，挂入 `checkHardGuardSync` -> `'tools/pre-execute'` + `ctx.tools.guard`）：拦截非 `http(s)`、URL 内嵌凭据、`localhost`/`*.local`/`*.internal`/`*.home.arpa`/单段主机名，以及回环/RFC 1918/CGNAT/链路本地与云元数据/多播与测试基准保留段（含 `198.18.0.0/15`、TEST-NET）IPv4、IPv6、IPv4-mapped IPv6 与过渡前缀（NAT64 `64:ff9b::/96` & `64:ff9b:1::/48`、SIIT `::ffff:0:0:0/96`、6to4 `2002::/16`、Teredo `2001::/32`、文档段 `2001:db8::/32`）及十进制/十六进制/八进制混淆；
    - Layer 2（`ifc-hooks.ts` 异步 `'tools/pre-execute'`）：仅在未配置 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` 直连环境下执行 `dns.lookup(..., { all: true })` 并拦截解析至私网/回环的 DNS 重绑定域名；代理模式下跳过 Layer 2 DNS 预查以免误伤 Fake-IP，同时 Layer 1 字面私网拦截继续生效。
 6. **0.2.2 新面显式取舍与 Gate 8 同步**：
-   - `cordis.patch.yml` 显式禁用 `ui-agent-team` 与 `skill-office`（保留 `office-kit` 右栏文档预览、`ui-context-menu`、`ui-file-actions`、`ui-file-drag`、`message-quotes`、`deliverable-file-references`、`ui-account-notifications`、`mcp-manager`）；
+   - `cordis.patch.yml` 显式禁用 `ui-agent-team`、`skill-office` 与 `permission`（防止禁用 `ui-permission` 后宿主 `/permission` 斜杠命令仍泄漏至输入栏菜单；保留 `office-kit` 右栏文档预览、`ui-context-menu`、`ui-file-actions`、`ui-file-drag`、`message-quotes`、`deliverable-file-references`、`ui-account-notifications`、`mcp-manager`）；
    - `headless.patch.yml` 与 `tools/dev/overlays/profile-patch-headless.yml` 同步禁用 `tool-agent-team`；
    - `checks/gates/composition.mjs` 将旧禁用项 `@deepseek-ai/dsh-office-to-pdf` 替换为 `@deepseek-ai/dsh-office-kit` 与 `@deepseek-ai/dsh-skill-office`，并把 `tool-agent-team` 纳入 Headless 必禁清单。
 

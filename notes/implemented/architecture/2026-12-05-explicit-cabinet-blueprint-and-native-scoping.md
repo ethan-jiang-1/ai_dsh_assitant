@@ -23,9 +23,9 @@ Status: implemented
 
 2. **两层能力模型（三档物理天花板 + DSH 原生单席向下裁剪）**：
    - 三档静态 Preset（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）继续作为不可突破的物理能力天花板（Gate 4 机械守卫）；`packages/cabinet-core/src/roster/capabilities.ts` 定义单席 `capabilities`（`tools`、`skills`、`modelProfile`）及其严格天花板校验与切档自动收窄（`clampCapabilitiesForPreset`）。
-   - 向下工具裁剪采用三层协同：在 `agent/created` 经原生 `agent.ctx.tools.restrict({ deny })` 屏蔽全局/继承工具，经 `agent.ctx.on('system-prompt/assemble', ...)` 从线协议 Schema 与 `tool:<name>` 节摘除 Preset 自有写工具（如只读席位的 `write`/`edit`），并由 `checkHardGuardSync` 在运行期强制拒执行（fiber 卸载自动撤销）。
+   - 向下工具裁剪采用三层协同：随着 [DSH 0.2.2 迁移与架构边界](2026-12-06-dsh-022-migration-and-boundaries.md) 将 `tool-fs`（`applyPatch: false`）上移全局平面，在 `agent/created` 经原生 `agent.ctx.tools.restrict({ deny })` 与全局工具集求交直接在线协议层隐藏只读席位写工具，经 `agent.ctx.on('system-prompt/assemble', ...)` 同步摘除对应 `tool:<name>` 提示段，并由 `checkHardGuardSync` 在运行期强制拒执行（fiber 卸载自动撤销）。
    - 技能真隔离由 `packages/dsh-smart-assistant/src/host/skill-provider.ts` 在 `agent/created` 通过原生 `agent.ctx.skills.registerProvider(...)` 按席注册过滤后的共享策展技能（核对 `SKILL.md` `metadata.tiers` 与 `metadata.requires-tools`）及席位私有 `advisors/<id>/skills/`；Preset 级 `skill-filesystem` 仅扫描用户扩展目录，避开 `ScopedLayers` 无法向下删技能的限制，并同步驱动模型 `<available_skills>` 与 Web `/skill`。
-   - `capabilities.modelProfile`（`reasoningEffort` / `maxTokens`）通过宿主 `agent/request` 钩子与子代理 `agentOptions` 泛化生效，去除对特定示范席位 ID 的硬编码。
+   - `capabilities.modelProfile`（`reasoningEffort` / `maxTokens`）在 DSH 0.2.2+ 中分别通过 `agent.model.select()`（推理档位）与宿主 `agent/request`（`maxTokens`）及子代理 `agentOptions` 泛化生效（见 [DSH 0.2.2 迁移与架构边界](2026-12-06-dsh-022-migration-and-boundaries.md)），去除对特定示范席位 ID 的硬编码。
 
 3. **一等知识集合、精细 Lite-IFC 与惰性 `kb_search`**：
    - `packages/cabinet-core/src/knowledge/catalog.ts` 显式区分动态记忆（`MEMORY.md`）与客观只读知识集合（`shared/knowledge/`、`advisors/<id>/knowledge/` 及声明式 `knowledge:` 挂载），每个集合携带 `classification`（`public | internal | confidential`）与 `trust`（`curated | external-untrusted`），并向冻结头输出紧凑 L0 目录索引。
