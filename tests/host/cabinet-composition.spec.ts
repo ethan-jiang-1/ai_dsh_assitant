@@ -48,6 +48,7 @@ type PlaneRow = readonly [id: string, name: string, config?: string]
 /** Host-plane rows the shipped patch overrides or that the plugin injects; every name resolves locally. */
 const HOST_PLANE: ReadonlyArray<PlaneRow> = [
   ['tools', '@deepseek-ai/dsh-tools'],
+  ['tool-executor-native', '@deepseek-ai/dsh-tool-executor-native'],
   ['system-prompt', '@deepseek-ai/dsh-system-prompt'],
   ['session', '@deepseek-ai/dsh-session'],
   ['session-projection', '@deepseek-ai/dsh-session-projection'],

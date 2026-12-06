@@ -655,6 +655,13 @@ export class CabinetHostService extends Service {
     }
   }
 
+  private readonly turnIntentListeners = new Set<(sessionId: string, intent: SessionTurnIntent) => void>()
+
+  onTurnIntentChange(listener: (sessionId: string, intent: SessionTurnIntent) => void): () => void {
+    this.turnIntentListeners.add(listener)
+    return () => { this.turnIntentListeners.delete(listener) }
+  }
+
   getTurnIntent(sessionId: string): SessionTurnIntent {
     return this.turnIntents.get(sessionId) ?? { depthMode: 'quick' }
   }
@@ -675,6 +682,7 @@ export class CabinetHostService extends Service {
       ...(nextDelegate !== undefined ? { delegateSeatId: nextDelegate } : {}),
     }
     this.turnIntents.set(sessionId, next)
+    for (const listener of this.turnIntentListeners) listener(sessionId, next)
     return next
   }
 

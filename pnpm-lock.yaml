@@ -210,6 +210,9 @@ importers:
       '@deepseek-ai/dsh-tool-ask-user':
         specifier: workspace:*
         version: link:vendor/dsh/packages/interaction/tool-ask-user
+      '@deepseek-ai/dsh-tool-executor-native':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/core/tool-executor-native
       '@deepseek-ai/dsh-tool-fs':
         specifier: workspace:*
         version: link:vendor/dsh/packages/fs/tool-fs

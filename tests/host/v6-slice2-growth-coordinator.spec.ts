@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { saveGrowthProposals, type GrowthProposalRecord } from 'cabinet-core'
 import { handleGrowth } from '../../packages/dsh-smart-assistant/src/host/routes/growth-routes.ts'
+import { executeSingleTool } from './helpers/execute-tool.ts'
 import {
   createRealCabinetHarness,
   type RealCabinetHarness,
@@ -227,7 +228,7 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
     const primaryAgent = harness.ctx.agents.get(primarySeat.currentSessionId as never)!
 
     // 1. Call `propose_skill` through registered DSH ToolRuntime entry (not internal coordinator method)
-    const propRes = await harness.ctx.tools.execute({
+    const propRes = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('v6-rung2-propose-1'),
       name: 'propose_skill',
       arguments: {
@@ -249,7 +250,7 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
     const inboxDir = join(harness.deskDir, 'inbox')
     mkdirSync(inboxDir, { recursive: true })
     writeFileSync(join(inboxDir, 'q4-guideline.md'), '# Q4 Guideline\n## Margin Floor\nRUNG2-GUIDELINE-TOKEN >= 18%.\n', 'utf8')
-    const ingestRes = await harness.ctx.tools.execute({
+    const ingestRes = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('v6-rung2-ingest-1'),
       name: 'ingest_knowledge',
       arguments: {

@@ -18,6 +18,7 @@ import type { PreToolDecision } from '@deepseek-ai/dsh-tools'
 import { loadConflicts, loadDispatchRecords, readIfcAuditEntries, saveDispatchRecords, type DispatchRecord } from 'cabinet-core'
 import { type BrainHooksHandle } from '../../packages/dsh-smart-assistant/src/index.ts'
 import { CabinetRosterService } from '../../packages/dsh-smart-assistant/src/roster.ts'
+import { executeSingleTool } from './helpers/execute-tool.ts'
 import {
   createRealCabinetHarness,
   textStreamChunks,
@@ -43,7 +44,7 @@ function execTool(
   name: string,
   args: Record<string, unknown>,
 ) {
-  return ctx.tools.execute({
+  return executeSingleTool(ctx, {
     callId: ToolCallId(callId),
     name,
     arguments: args,
@@ -544,20 +545,28 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     expect(env.host.taint.effective(primarySid).confidentialRead).toBe(true)
     env.host.taint.clear(primarySid)
 
-    // Primary seat default reasoningEffort: 'low' + turn-intent deep/quick overrides
-    const defaulted = await primaryAgent.ctx.waterfall('agent/request', {} as never, async () => ({ provider: 'deepseek-official', model: 'deepseek-flash' })) as { reasoningEffort?: string }
-    expect(defaulted.reasoningEffort).toBe(ReasoningEffortId('low'))
-    const keptOff = await primaryAgent.ctx.waterfall('agent/request', {} as never, async () => ({ provider: 'deepseek-official', model: 'deepseek-chat', reasoningEffort: ReasoningEffortId('off') })) as { reasoningEffort?: string }
-    expect(keptOff.reasoningEffort).toBe(ReasoningEffortId('off'))
+    // Primary seat default reasoningEffort: 'low' + turn-intent deep/quick overrides via agent.model.select() (0.2.2)
+    expect(primaryAgent.model.current()?.reasoningEffort).toBe(ReasoningEffortId('low'))
+    // agent/request must never mutate provider/model/reasoningEffort in 0.2.2
+    const reqCheck = await primaryAgent.ctx.waterfall('agent/request', { agent: primaryAgent, turn: 1, step: 1, signal: new AbortController().signal } as never, async () => ({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: ReasoningEffortId('medium') })) as { reasoningEffort?: string }
+    expect(reqCheck.reasoningEffort).toBe(ReasoningEffortId('medium'))
+    // Preserve 'off' when model explicitly sets off
+    const baseRoute = primaryAgent.model.current()!
+    primaryAgent.model.select({ provider: baseRoute.provider, model: baseRoute.model, reasoningEffort: ReasoningEffortId('off') })
     env.host.setTurnIntent(primarySid, { depthMode: 'deep' })
-    const raisedDeep = await primaryAgent.ctx.waterfall('agent/request', {} as never, async () => ({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: ReasoningEffortId('low') })) as { reasoningEffort?: string }
-    expect(raisedDeep.reasoningEffort).toBe(ReasoningEffortId('high'))
+    expect(primaryAgent.model.current()?.reasoningEffort).toBe(ReasoningEffortId('off'))
+    // Raise 'low' -> 'high' on deep mode
+    primaryAgent.model.select({ provider: baseRoute.provider, model: baseRoute.model, reasoningEffort: ReasoningEffortId('low') })
+    env.host.setTurnIntent(primarySid, { depthMode: 'deep' })
+    expect(primaryAgent.model.current()?.reasoningEffort).toBe(ReasoningEffortId('high'))
     // BUG-417: preserve native 'max' when turnIntent.depthMode === 'deep'
-    const keptMax = await primaryAgent.ctx.waterfall('agent/request', {} as never, async () => ({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: ReasoningEffortId('max') })) as { reasoningEffort?: string }
-    expect(keptMax.reasoningEffort).toBe(ReasoningEffortId('max'))
+    primaryAgent.model.select({ provider: baseRoute.provider, model: baseRoute.model, reasoningEffort: ReasoningEffortId('max') })
+    env.host.setTurnIntent(primarySid, { depthMode: 'deep' })
+    expect(primaryAgent.model.current()?.reasoningEffort).toBe(ReasoningEffortId('max'))
+    // Lower 'high' -> 'low' on explicit quick mode
+    primaryAgent.model.select({ provider: baseRoute.provider, model: baseRoute.model, reasoningEffort: ReasoningEffortId('high') })
     env.host.setTurnIntent(primarySid, { depthMode: 'quick' })
-    const loweredQuick = await primaryAgent.ctx.waterfall('agent/request', {} as never, async () => ({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: ReasoningEffortId('high') })) as { reasoningEffort?: string }
-    expect(loweredQuick.reasoningEffort).toBe(ReasoningEffortId('low'))
+    expect(primaryAgent.model.current()?.reasoningEffort).toBe(ReasoningEffortId('low'))
 
     // Dispatch to ext & sealed in parallel with wait: false (root path by pre-materializing)
     await env.roster.ensureSeatSession(extSeat.id)

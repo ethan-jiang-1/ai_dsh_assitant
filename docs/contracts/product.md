@@ -26,6 +26,7 @@
 | `preset-cordis` | `disabled: true` | 同上（插件开发预设默认禁用） |
 | `session-query-sqlite` | `openAt: first-search` + `dshCachePath('cabinet', 'session-search.db')` | 翻开 base 出厂关闭的 FTS5 派生索引，供 `cabinet-general` 的受控 `session_recall` 使用 |
 | `tool-skill` | `disabled: false` | 确保 headless/one-shot 组合同样发布 `<available_skills>` 目录 |
+| `tool-fs` | `disabled: false` + `applyPatch: false` | 上移至全局平面（3 档预设去重，与内置编程预设局部覆盖零冲突），使只读席位能通过原生 `agent.ctx.tools.restrict()` 隐藏 `write`/`edit` 线缆 Schema 并自动支持 HMR 复原 |
 | `agent-preset-registry` | `default: cabinet-general` | 设为本包默认档；用户 Settings 的 `selectedDefault` 仍具更高优先级 |
 | `locale` | `preference: zh` | 面向中文管理者的默认界面语言；用户可在 Settings 自由切换 |
 | `ui-chat` | `transcriptView: compact`、`performanceUsage: compact` | V5.5 对话流深度降噪（默认以简洁态突出结论、事项卡、交付卡与拍板芯片，工具调用折叠；保留底部简洁状态，用户仍可在设置里切回详细模式） |

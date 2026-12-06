@@ -57,9 +57,6 @@
               customSkillDirs:
                 - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:module').createRequire(baseUrl)('@deepseek-ai/dsh-home-paths').resolveDshHome(), 'skills')
 
-          - id: tool-fs
-            name: '@deepseek-ai/dsh-tool-fs'
-
           - id: tool-fs-search
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:
@@ -148,9 +145,6 @@
               customSkillDirs:
                 - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:module').createRequire(baseUrl)('@deepseek-ai/dsh-home-paths').resolveDshHome(), 'skills')
 
-          - id: tool-fs
-            name: '@deepseek-ai/dsh-tool-fs'
-
           - id: tool-fs-search
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:
@@ -236,9 +230,6 @@
               customSkillDirs:
                 - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:module').createRequire(baseUrl)('@deepseek-ai/dsh-home-paths').resolveDshHome(), 'skills')
 
-          - id: tool-fs
-            name: '@deepseek-ai/dsh-tool-fs'
-
           - id: tool-fs-search
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:
@@ -315,6 +306,14 @@
 - id: tool-skill
   name: '@deepseek-ai/dsh-tool-skill'
   disabled: false
+
+# Hoist `tool-fs` to the global host plane (`applyPatch: false`) so per-seat read-only seats hide
+# `write`/`edit` natively via `agent.ctx.tools.restrict()` with automatic HMR unwind.
+- id: tool-fs
+  name: '@deepseek-ai/dsh-tool-fs'
+  disabled: false
+  config:
+    applyPatch: false
 
 # Bundle default preset (`selectedDefault` in user profile still overrides).
 - id: agent-preset-registry

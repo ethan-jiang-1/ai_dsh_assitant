@@ -353,7 +353,7 @@ export function installCabinetHostLogger(
 
   const exporter: Exporter = {
     colors: false,
-    // Cordis LoggerLevel: ERROR=0, INFO=1, WARN=2, DEBUG=3; default=2 ensures WARN is never dropped.
+    // Cordis LoggerLevel (0.2.2+): ERROR=0, WARN=1, INFO=2, DEBUG=3; default=2 captures ERROR/WARN/INFO without DEBUG noise.
     levels: { default: 2 },
     formatters: {
       o: (value: unknown) => safeFormatArg(value),

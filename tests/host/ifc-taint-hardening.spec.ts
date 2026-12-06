@@ -27,6 +27,7 @@ import type { PreToolDecision } from '@deepseek-ai/dsh-tools'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import * as cabinetHostPlugin from '../../packages/dsh-smart-assistant/src/index.ts'
 import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/index.ts'
+import { executeSingleTool } from './helpers/execute-tool.ts'
 import {
   createRealCabinetHarness,
   textStreamChunks,
@@ -79,7 +80,7 @@ describe('BUG-144: Lite-IFC taint cannot be laundered through parent scopes, sub
 
     // ── 1. Parent-dir grep: `<cabinetHome>/shared` is an ANCESTOR of `shared/confidential/` ──────
     expect(harness.host.taint.effective(String(chief.id)).confidentialRead).toBe(false)
-    const grepRun = await harness.ctx.tools.execute({
+    const grepRun = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug144-parent-grep'),
       name: 'grep',
       arguments: { pattern: 'SECRET_PAYROLL', path: join(harness.dataDir, 'shared') },
@@ -103,7 +104,7 @@ describe('BUG-144: Lite-IFC taint cannot be laundered through parent scopes, sub
       presetId: 'cabinet-general',
       seatId: chiefSeat.id,
     })
-    const deskRead = await harness.ctx.tools.execute({
+    const deskRead = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug144-clean-read'),
       name: 'read',
       arguments: { file_path: join(harness.deskDir, 'ifc-public-note.md') },
@@ -136,7 +137,7 @@ describe('BUG-144: Lite-IFC taint cannot be laundered through parent scopes, sub
       presetId: 'cabinet-general',
       seatId: chiefSeat.id,
     })
-    const privateGrep = await harness.ctx.tools.execute({
+    const privateGrep = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug144-private-scope'),
       name: 'grep',
       arguments: { pattern: 'PRIVATE_BOARD_MEMO', path: privateParent },
@@ -163,7 +164,7 @@ describe('BUG-144: Lite-IFC taint cannot be laundered through parent scopes, sub
     expect(harness.host.parentChainOf(String(child.id))).toEqual(['bug144-launder-parent'])
     expect(harness.host.taint.effective(String(child.id)).confidentialRead).toBe(false)
     expect(harness.host.taint.effective(String(parent.id)).confidentialRead).toBe(false)
-    const childRead = await harness.ctx.tools.execute({
+    const childRead = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug144-child-read'),
       name: 'read',
       arguments: { file_path: confidentialFile },
@@ -186,7 +187,7 @@ describe('BUG-144: Lite-IFC taint cannot be laundered through parent scopes, sub
       seatId: chiefSeat.id,
     })
     expect(harness.host.taint.effective(String(recallAgent.id)).confidentialRead).toBe(false)
-    const recall = await harness.ctx.tools.execute({
+    const recall = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug144-sealed-recall'),
       name: 'session_recall',
       arguments: { query: 'EBITDA' },
@@ -207,7 +208,7 @@ describe('BUG-144: Lite-IFC taint cannot be laundered through parent scopes, sub
       presetId: 'cabinet-general',
       seatId: chiefSeat.id,
     })
-    const cleanRecall = await harness.ctx.tools.execute({
+    const cleanRecall = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug144-clean-recall'),
       name: 'session_recall',
       arguments: { query: '公开新闻' },
@@ -236,7 +237,7 @@ describe('BUG-145: session taint survives a service restart / HMR reload', () =>
       seatId: primarySeat.id,
     })
 
-    const read = await harness.ctx.tools.execute({
+    const read = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug145-read'),
       name: 'read',
       arguments: { file_path: join(harness.host.confidentialDir, 'board.txt') },
@@ -386,7 +387,7 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
     expect(cleanDecision.kind).toBe('allow')
 
     // Now taint Lobby with a real confidential read
-    const readRes = await harness.ctx.tools.execute({
+    const readRes = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug179-lobby-read'),
       name: 'read',
       arguments: { file_path: join(harness.host.confidentialDir, 'payroll.txt') },
@@ -417,7 +418,7 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
       entries: [{ kind: 'chunks', chunks: textStreamChunks('已记录事项上下文') }],
     })
     try {
-      const openExec = await harness.ctx.tools.execute({
+      const openExec = await executeSingleTool(harness.ctx, {
         callId: ToolCallId('bug179-open-no-seat'),
         name: 'cabinet_open_matter',
         arguments: { title: '内密并购专事', brief: '处理高管薪酬结构' },
@@ -484,7 +485,7 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
       ],
     })
     try {
-      const askExec = await harness.ctx.tools.execute({
+      const askExec = await executeSingleTool(harness.ctx, {
         callId: ToolCallId('bug180-ask'),
         name: 'cabinet_ask',
         arguments: { to: generalSpecialist.id, title: '整理内外部资料', brief: '汇总内部薪酬与外部线索', wait: true },
@@ -527,7 +528,7 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
       seatId: chiefSeat.id,
     })
 
-    const recall = await harness.ctx.tools.execute({
+    const recall = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug204-recall'),
       name: 'session_recall',
       arguments: { query: 'SECRET_GENERAL_RECALL_PAYLOAD' },
@@ -564,7 +565,7 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
       ],
     })
     try {
-      const first = await harness.ctx.tools.execute({
+      const first = await executeSingleTool(harness.ctx, {
         callId: ToolCallId('reuse-open-1'),
         name: 'cabinet_open_matter',
         arguments: { title: '周末家庭烧烤', brief: '筹备周六傍晚烧烤' },
@@ -578,7 +579,7 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
 
       // Lobby reads confidential data, then principal casually sends follow-up for the same active matter
       harness.host.taint.markConfidential(String(chief.id), 'shared/confidential/deal.txt')
-      const second = await harness.ctx.tools.execute({
+      const second = await executeSingleTool(harness.ctx, {
         callId: ToolCallId('reuse-open-2'),
         name: 'cabinet_open_matter',
         arguments: { title: ' 周末家庭烧烤 ', brief: '多加两斤大虾' },
@@ -634,7 +635,7 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
       '# Probe\n\n## Evidence\n- [sec](confidential/secret-deal.md#section=CONFIDENTIAL)\n- [m](matters.json:L1-L1)\n',
       'utf8',
     )
-    const verifyRes = await harness.ctx.tools.execute({
+    const verifyRes = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug373-verify'),
       name: 'verify_deliverable',
       arguments: { file_path: join(badDelivDir, 'README.md'), workspace: harness.dataDir },
@@ -650,7 +651,7 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
       presetId: 'cabinet-general',
       seatId: chiefSeat.id,
     })
-    const readSealedAuth = await harness.ctx.tools.execute({
+    const readSealedAuth = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug374-read-auth'),
       name: 'read',
       arguments: { file_path: join(sealedDir, 'ledger.txt') },
@@ -669,7 +670,7 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
       seatId: chiefSeat.id,
     })
     writeFileSync(join(harness.dataDir, 'advisors', sealedSeat.id, 'MEMORY.md'), '# Finance\n- Secret budget\n', 'utf8')
-    const readSealedAdv = await harness.ctx.tools.execute({
+    const readSealedAdv = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug374-read-adv'),
       name: 'read',
       arguments: { file_path: join(harness.dataDir, 'advisors', sealedSeat.id, 'MEMORY.md') },
@@ -692,14 +693,14 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
       ],
     })
     try {
-      const mA = await harness.ctx.tools.execute({
+      const mA = await executeSingleTool(harness.ctx, {
         callId: ToolCallId('bug372-open-a'),
         name: 'cabinet_open_matter',
         arguments: { title: 'Matter A Secret', brief: 'Inspect payroll' },
         agent: cleanLobby,
         signal: new AbortController().signal,
       })
-      const mB = await harness.ctx.tools.execute({
+      const mB = await executeSingleTool(harness.ctx, {
         callId: ToolCallId('bug372-open-b'),
         name: 'cabinet_open_matter',
         arguments: { title: 'Matter B Clean', brief: 'Public competitor check' },
@@ -714,7 +715,7 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
       await agentB.whenIdle()
 
       // Matter A reads confidential file
-      const readInA = await harness.ctx.tools.execute({
+      const readInA = await executeSingleTool(harness.ctx, {
         callId: ToolCallId('bug372-read-a'),
         name: 'read',
         arguments: { file_path: join(harness.dataDir, 'shared', 'confidential', 'secret-deal.md') },
@@ -778,7 +779,7 @@ describe('P3: First-class Knowledge Collections, kb_search & Refined Lite-IFC Ta
       presetId: 'cabinet-general',
       seatId: chiefSeat.id,
     })
-    const readInternalDir = await harness.ctx.tools.execute({
+    const readInternalDir = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('p3-read-internal-dir'),
       name: 'read_document',
       arguments: { file_path: join(publicRefDir, 'style-guide.md') },
@@ -786,7 +787,7 @@ describe('P3: First-class Knowledge Collections, kb_search & Refined Lite-IFC Ta
       signal: new AbortController().signal,
     })
     expect(readInternalDir.isError).toBe(false)
-    const searchInternalKb = await harness.ctx.tools.execute({
+    const searchInternalKb = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('p3-search-internal-kb'),
       name: 'kb_search',
       arguments: { query: '交付分级标准', collection: 'cabinet-handbook' },
@@ -801,7 +802,7 @@ describe('P3: First-class Knowledge Collections, kb_search & Refined Lite-IFC Ta
     expect(askClean.kind).toBe('allow')
 
     // 2. Searching confidential KB marks confidentialRead TRUE -> cabinet_ask to external MUST ask!
-    const confSearch = await harness.ctx.tools.execute({
+    const confSearch = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('p3-search-conf-kb'),
       name: 'kb_search',
       arguments: { query: '毛利率目标', collection: 'board-kb' },
@@ -821,7 +822,7 @@ describe('P3: First-class Knowledge Collections, kb_search & Refined Lite-IFC Ta
       presetId: 'cabinet-general',
       seatId: chiefSeat.id,
     })
-    const untrustedSearch = await harness.ctx.tools.execute({
+    const untrustedSearch = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('p3-search-untrusted-kb'),
       name: 'kb_search',
       arguments: { query: '供应商白皮书', collection: 'vendor-docs' },
@@ -840,7 +841,7 @@ describe('P3: First-class Knowledge Collections, kb_search & Refined Lite-IFC Ta
       presetId: 'cabinet-external',
       seatId: extSeat.id,
     })
-    const extSearch = await harness.ctx.tools.execute({
+    const extSearch = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('p3-ext-search-secret'),
       name: 'kb_search',
       arguments: { query: '四流一致' },

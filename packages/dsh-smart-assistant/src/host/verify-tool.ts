@@ -65,11 +65,11 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
     const cwd = host.resolveSessionCwd(agent)
 
     // 0. DSH-native downward tool pruning (P2):
-    //    - `agent.ctx.tools.restrict({ deny })` masks global/inherited tools (`skill`, or parent preset
-    //      tools on subagents) at both `tools.schemas()` and `tools.execute()`.
-    //    - `system-prompt/assemble` strips preset-own tools (`write`, `edit`, etc.) from the LLM wire
-    //      schema and removes their `tool:<name>` prompt sections; `checkHardGuardSync` enforces
-    //      monotonic execution refusal on those same tools.
+    //    - `agent.ctx.tools.restrict({ deny })` masks global/inherited tools (`tool-fs` write/edit,
+    //      `skill`, or parent preset tools on subagents) at both `tools.schemas()` and `tools.execute()`.
+    //      Only globally registered names are passed so `tools.restrict()` never throws on unknown names.
+    //    - `system-prompt/assemble` removes `tool:<name>` prompt sections for any denied own-layer tools;
+    //      `checkHardGuardSync` + `ctx.tools.guard` enforce monotonic execution refusal on all denied tools.
     //    Both disposers live in `agentDisposers` and unwind cleanly on HMR fiber dispose.
     if (caps.denyNativeTools.length > 0) {
       const denySet = new Set(caps.denyNativeTools.filter(name => name !== 'run_code'))
@@ -103,7 +103,6 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           const resolved = await next()
           return {
             ...resolved,
-            tools: resolved.tools.filter(tool => !denySet.has(tool.name)),
             sections: resolved.sections.filter(sec => !deniedSectionNames.has(sec.name)),
           }
         }))

@@ -925,7 +925,8 @@ export class DispatchCoordinator {
           if (!shouldWait) this.subagentActivationDispatchIds.add(dispatchId)
           this.persistDispatches()
 
-          const supportsThinking = agent.options?.reasoningEffort !== ReasoningEffortId('off')
+          const activeEffort = agent.model?.current()?.reasoningEffort ?? agent.options?.reasoningEffort
+          const supportsThinking = activeEffort !== ReasoningEffortId('off')
           const targetCaps = resolveEffectiveCapabilities(targetSeat)
           const subagentEffort = supportsThinking
             ? (targetCaps.reasoningEffort === 'inherit' ? 'high' : targetCaps.reasoningEffort)
@@ -939,14 +940,12 @@ export class DispatchCoordinator {
               provider: 'spawn',
               label: `${targetSeat.displayName} · ${taskTitle}`.slice(0, 64),
               childId,
-              request: {
-                parent: agent,
-                prompt: [{ type: 'text', text: envelope }],
-                agentPreset: targetSeat.preset,
-                cwd: host.deskDir,
-                maxDepth: 1,
-                ...(Object.keys(subagentOptions).length > 0 ? { agentOptions: subagentOptions } : {}),
-              },
+              parent: agent,
+              prompt: [{ type: 'text', text: envelope }],
+              agentPreset: targetSeat.preset,
+              cwd: host.deskDir,
+              maxDepth: 1,
+              ...(Object.keys(subagentOptions).length > 0 ? { agentOptions: subagentOptions } : {}),
               signal: shouldWait ? exec.signal : new AbortController().signal,
               delivery: 'caller',
             })

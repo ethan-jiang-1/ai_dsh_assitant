@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { startMockLlmServer, type MockLlmBehavior, type MockLlmServer } from '@deepseek-ai/dsh-llm-mock-server'
 import { loadMemoryProposals, saveRoutines } from 'cabinet-core'
+import { executeSingleTool } from './helpers/execute-tool.ts'
 import {
   createRealCabinetHarness,
   textStreamChunks,
@@ -383,7 +384,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     mkdirSync(noReadmeDir, { recursive: true })
     const reportPath = join(noReadmeDir, '01-report.md')
     writeFileSync(reportPath, '# 报告\n\n- 数据：100\n', 'utf8')
-    const dirVerify = await harness.ctx.tools.execute({
+    const dirVerify = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug191-dir'),
       name: 'verify_deliverable',
       arguments: { file_path: noReadmeDir },
@@ -395,7 +396,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     expect(JSON.stringify(dirVerify.value)).toContain('README.md')
 
     // BUG-191 (b): totals-only call with invalid script / missing body number must FAIL, never VERIFIED OK
-    const totalsVerify = await harness.ctx.tools.execute({
+    const totalsVerify = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug191-totals'),
       name: 'verify_deliverable',
       arguments: {
@@ -408,7 +409,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     expect((totalsVerify.value as { ok: boolean }).ok).toBe(false)
 
     // BUG-193: repeated identical remember_preference with provenance must NOT false-conflict
-    const firstPref = await harness.ctx.tools.execute({
+    const firstPref = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug193-pref-1'),
       name: 'remember_preference',
       arguments: { bullet: '**回报风格**：先给结论', sourceQuote: '汇报先给结论' },
@@ -416,7 +417,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
       signal: new AbortController().signal,
     })
     expect((firstPref.value as { status: string }).status).toBe('applied')
-    const secondPref = await harness.ctx.tools.execute({
+    const secondPref = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug193-pref-2'),
       name: 'remember_preference',
       arguments: { bullet: '**回报风格**：先给结论', sourceQuote: '汇报先给结论' },
@@ -545,7 +546,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     symlinkSync(join(realTargetDir, 'secret-note.md'), join(relSymWrap, 'link.md'))
     symlinkSync(realTargetDir, join(harness.deskDir, 'deliverables', 'sym-dir'))
 
-    const symFileRes = await harness.ctx.tools.execute({
+    const symFileRes = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug369-rel-file'),
       name: 'verify_deliverable',
       arguments: { file_path: 'deliverables/rel-symlink-test/link.md' },
@@ -555,7 +556,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     expect((symFileRes.value as { ok: boolean }).ok).toBe(false)
     expect(JSON.stringify(symFileRes.value)).toContain('Symlink')
 
-    const symDirRes = await harness.ctx.tools.execute({
+    const symDirRes = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug369-rel-dir'),
       name: 'verify_deliverable',
       arguments: { file_path: 'deliverables/sym-dir' },
@@ -566,7 +567,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     expect(JSON.stringify(symDirRes.value)).toContain('Symlink')
 
     // BUG-375: remember_preference blocks provenance injection & serializes with withBrainWriteLock('brain:all')
-    const poisonedPref = await harness.ctx.tools.execute({
+    const poisonedPref = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug375-poison'),
       name: 'remember_preference',
       arguments: {
@@ -587,7 +588,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
       const cur = readFileSync(userMdPath, 'utf8')
       writeFileSync(userMdPath, `${cur.trimEnd()}\n- **Locked Edit**: preserved\n`, 'utf8')
     })
-    const prefTask = harness.ctx.tools.execute({
+    const prefTask = executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug375-lock'),
       name: 'remember_preference',
       arguments: { bullet: '**Unlocked Edit**: also preserved' },

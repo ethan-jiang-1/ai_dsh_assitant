@@ -107,14 +107,17 @@ function subpathAliases() {
   return entries
 }
 
-/** Package-local dependencies needed by root `tests/` without duplicating them in root `package.json`. */
+/** Package-local & root-pinned dependencies needed by `tests/` and vendor test runtimes (prevents dual React 18). */
 function packageDependencyAliases() {
   const pkgModules = new URL('packages/dsh-smart-assistant/node_modules/', repositoryRoot)
-  const names = ['react-dom', 'react', 'yaml', 'semver']
+  const rootModules = new URL('node_modules/', repositoryRoot)
+  const names = ['react-dom', 'react', 'yaml', 'semver', '@testing-library/react']
   const entries = []
   for (const name of names) {
-    const target = fileURLToPath(new URL(name, pkgModules))
-    if (existsSync(target)) entries.push({ specifier: name, entry: target })
+    const pkgTarget = fileURLToPath(new URL(name, pkgModules))
+    const rootTarget = fileURLToPath(new URL(name, rootModules))
+    const target = existsSync(pkgTarget) ? pkgTarget : (existsSync(rootTarget) ? rootTarget : undefined)
+    if (target !== undefined) entries.push({ specifier: name, entry: target })
   }
   return entries
 }

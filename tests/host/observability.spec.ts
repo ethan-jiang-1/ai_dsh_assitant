@@ -30,11 +30,12 @@ afterEach(() => {
 })
 
 describe('Host native observability & /cabinet-diagnostics (O1)', () => {
-  it('negative-control: default Cordis exporter drops WARN(2), while installCabinetHostLogger captures, redacts, rotates, handles circular errors, and disposes cleanly', () => {
+  it('negative-control: default Cordis exporter drops DEBUG(3) while installCabinetHostLogger captures WARN(1)/ERROR(0), redacts, rotates, handles circular errors, and disposes cleanly', () => {
     const home = makeTemp()
     const ctx = new Context()
 
-    // Negative control: default exporter without `levels` silently drops WARN (level 2 > INFO 1)
+    // Negative control (Cordis 0.2.2 LoggerLevel: ERROR=0, WARN=1, INFO=2, DEBUG=3):
+    // default exporter without explicit `levels` emits WARN(1)/INFO(2) and suppresses DEBUG(3).
     const defaultSeen: Message[] = []
     const defaultExporter: Exporter = {
       export(msg) { defaultSeen.push(msg) },
@@ -44,10 +45,11 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
     const hostLogger = installCabinetHostLogger(ctx, home, { maxBytes: 420, ringLimit: 10, deskDir: join(home, 'desk') })
 
     const warnLog = cabinetLogger(ctx, 'dispatch')
+    ctx.logger('cabinet:dispatch').debug('debug noise must not enter default exporter or host ring')
     warnLog.warn('secret leak check http://127.0.0.1/?token=abc123XYZ Bearer mySecretToken999 sk-live1234567890 api_key=topsecret')
 
-    // Default exporter missed the WARN; persistent levels:{default:2} exporter captured & redacted it!
-    expect(defaultSeen.some(m => m.type === 'warn')).toBe(false)
+    expect(defaultSeen.some(m => m.type === 'debug')).toBe(false)
+    expect(defaultSeen.some(m => m.type === 'warn')).toBe(true)
     expect(hostLogger.count()).toBe(1)
     const [entry] = hostLogger.recent(5)
     expect(entry?.level).toBe('warn')

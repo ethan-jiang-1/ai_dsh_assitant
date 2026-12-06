@@ -19,6 +19,7 @@ import {
   type RoutineSpec,
 } from 'cabinet-core'
 import { CabinetDomainError } from '../../packages/dsh-smart-assistant/src/host/roster-bridge.ts'
+import { executeSingleTool } from './helpers/execute-tool.ts'
 import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 
 const harnesses: RealCabinetHarness[] = []
@@ -216,7 +217,7 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
       throw new Error('injected_spawn_boom')
     }
 
-    const failedRes = await h.ctx.tools.execute({
+    const failedRes = await executeSingleTool(h.ctx, {
       callId: ToolCallId('call-spawn-fail'),
       name: 'cabinet_ask',
       arguments: { to: 'research', title: '公开舆情核查', brief: '查公开风险', wait: false },
@@ -242,7 +243,7 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
       }
     }
 
-    const okRes = await h.ctx.tools.execute({
+    const okRes = await executeSingleTool(h.ctx, {
       callId: ToolCallId('call-spawn-ok'),
       name: 'cabinet_ask',
       arguments: { to: 'research', title: '舆情追踪', brief: '持续追踪公开报道', wait: false },
@@ -293,7 +294,7 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
       }
     }
 
-    const res = await h.ctx.tools.execute({
+    const res = await executeSingleTool(h.ctx, {
       callId: ToolCallId('call-late-settle'),
       name: 'cabinet_ask',
       arguments: { to: 'research', title: '延迟回流', brief: '模拟卸载后回流', wait: false },

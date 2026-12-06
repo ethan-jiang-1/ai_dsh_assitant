@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { assembleContextFor } from '@deepseek-ai/dsh-agent'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { executeSingleTool } from './helpers/execute-tool.ts'
 import {
   createRealCabinetHarness,
   type RealCabinetHarness,
@@ -70,7 +71,7 @@ describe('cabinet-host registry contributions are revocable (HMR safety)', () =>
     expect(await hasBrainSection(harness, chief)).toBe(true)
     expect(harness.ctx.commands.find(chief, 'cabinet-diagnostics')).toBeDefined()
 
-    const denied = await harness.ctx.tools.execute({
+    const denied = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('hmr-read-before'),
       name: 'read',
       arguments: { file_path: confidentialFile },
@@ -102,7 +103,7 @@ describe('cabinet-host registry contributions are revocable (HMR safety)', () =>
     for (const name of CABINET_ROSTER_TOOLS) expect(chiefAfter, `${name} must be revoked with the cascade`).not.toContain(name)
 
     // ── the hard guard is gone: the very same read now reaches the filesystem ─
-    const allowed = await harness.ctx.tools.execute({
+    const allowed = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('hmr-read-after'),
       name: 'read',
       arguments: { file_path: confidentialFile },
@@ -126,7 +127,7 @@ describe('cabinet-host registry contributions are revocable (HMR safety)', () =>
       currentSessionId: undefined,
       skills: ['finance-compliance', 'work-delivery'],
       capabilities: {
-        tools: { fsMode: 'read-only' as const, calc: true },
+        tools: { fsMode: 'read-only' as const, calc: true, disableNativeTools: ['apply_patch'] },
         skills: { mode: 'scoped' as const },
         modelProfile: { reasoningEffort: 'high' as const },
       },
@@ -150,16 +151,17 @@ describe('cabinet-host registry contributions are revocable (HMR safety)', () =>
       seatId: 'read-only-auditor',
     })
 
-    // Downward pruning hides write/edit from the LLM wire assembly AND denies execution via hard guard
+    // Downward pruning hides write/edit from the LLM wire schemas via global tool-fs + native
+    // tools.restrict() (ignoring unregistered `apply_patch` without throwing) AND denies execution via hard guard
     const beforeAssembled = await harness.ctx.systemPrompt.assemble(assembleContextFor(auditor))
-    const beforeWireTools = beforeAssembled.tools.map(t => t.name).sort()
+    const beforeWireTools = harness.ctx.tools.schemas(auditor).map(t => t.name).sort()
     expect(beforeWireTools).toContain('read')
     expect(beforeWireTools).toContain('cabinet_calc')
     expect(beforeWireTools).not.toContain('write')
     expect(beforeWireTools).not.toContain('edit')
     expect(beforeAssembled.sections.map(s => s.name)).not.toContain('tool:write')
 
-    const deniedWrite = await harness.ctx.tools.execute({
+    const deniedWrite = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('p2-auditor-write-denied'),
       name: 'write',
       arguments: { file_path: join(harness.deskDir, 'blocked.md'), content: 'should fail' },
@@ -178,8 +180,7 @@ describe('cabinet-host registry contributions are revocable (HMR safety)', () =>
 
     // Disposing cabinet-host restores native write/edit and removes the scoped skill provider
     await harness.hostFiber.dispose()
-    const afterAssembled = await harness.ctx.systemPrompt.assemble(assembleContextFor(auditor))
-    const afterWireTools = afterAssembled.tools.map(t => t.name).sort()
+    const afterWireTools = harness.ctx.tools.schemas(auditor).map(t => t.name).sort()
     expect(afterWireTools).toEqual(expect.arrayContaining(['read', 'write', 'edit']))
     expect(afterWireTools).not.toContain('cabinet_calc')
     const afterSkills = (await harness.ctx.skills.list({ cwd: harness.deskDir, scope: auditor })).map(s => s.name)

@@ -14,6 +14,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-schedule'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subagent'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-workspace'
@@ -152,6 +153,11 @@ export class CabinetRosterService extends Service {
         void this.seats.healProtectedArchivedSeats()
       })
     }
+
+    ctx.effect(() => this.ctx.cabinetHost.onTurnIntentChange((sid) => {
+      const live = this.ctx.agents.get(SessionId(sid))
+      if (live !== undefined) this.syncAgentEffort(live)
+    }))
 
     ctx.on('session/event', (session, event) => {
       const sid = String(session.id)
@@ -622,11 +628,10 @@ export class CabinetRosterService extends Service {
     this.openMatterDisposers.set(sid, dispose)
   }
 
-  private bindPrimaryEffort(agent: Agent): void {
+  private syncAgentEffort(agent: Agent): void {
     const sid = String(agent.id)
-    if (this.effortDisposers.has(sid)) return
     if (agent.session?.header?.origin === 'subagent') return
-    if (typeof agent.ctx?.on !== 'function') return
+    if (typeof agent.model?.current !== 'function' || typeof agent.model?.select !== 'function') return
 
     const seat = this.ctx.cabinetHost.resolveEffectiveSeat(agent)
     if (seat.disabled === true) return
@@ -635,55 +640,75 @@ export class CabinetRosterService extends Service {
     const hasProfileOverride = caps.reasoningEffort !== 'inherit' || caps.maxTokens !== undefined
     if (!isPrimary && !hasProfileOverride) return
 
+    const current = agent.model.current()
+    if (current === undefined) return
+    const fromEffort = current.reasoningEffort !== undefined ? String(current.reasoningEffort) : undefined
+    const recordOnce = (applied: boolean, toEffort: string | undefined, reason: string): void => {
+      const key = `${String(applied)}:${toEffort ?? ''}:${reason}`
+      if (this.effortTraceKey.get(sid) === key) return
+      this.effortTraceKey.set(sid, key)
+      recordCabinetTrace(agent.session, 'plugin:cabinet/effort-override', {
+        applied,
+        seatId: seat.id,
+        ...(fromEffort !== undefined ? { from: fromEffort } : {}),
+        ...(toEffort !== undefined ? { to: toEffort } : {}),
+        reason,
+      }, { logger: this.log })
+    }
+    if (current.reasoningEffort === ReasoningEffortId('off')) {
+      recordOnce(false, fromEffort, 'model_off')
+      return
+    }
+    const turnIntent = this.ctx.cabinetHost.getTurnIntent(sid)
+    if (turnIntent.depthMode === 'deep') {
+      const isAlreadyDeep = current.reasoningEffort === ReasoningEffortId('high') || current.reasoningEffort === ReasoningEffortId('max')
+      recordOnce(!isAlreadyDeep, isAlreadyDeep ? (fromEffort ?? 'high') : 'high', 'user_deep_mode')
+      if (!isAlreadyDeep) agent.model.select({ ...current, reasoningEffort: ReasoningEffortId('high') })
+      return
+    }
+    if (turnIntent.explicitDepth === true) {
+      const needsLower = current.reasoningEffort !== ReasoningEffortId('low')
+      recordOnce(needsLower, 'low', 'user_quick_mode')
+      if (needsLower) agent.model.select({ ...current, reasoningEffort: ReasoningEffortId('low') })
+      return
+    }
+    const own = typeof agent.session?.ownEvents === 'function' ? agent.session.ownEvents() : []
+    const hasExplicitUserChoice = own.some((ev) => {
+      const rec = ev as { readonly type?: string; readonly data?: { readonly reasoningEffort?: unknown } }
+      return rec.type === 'model/selection'
+        && typeof rec.data?.reasoningEffort === 'string'
+        && rec.data.reasoningEffort.length > 0
+    })
+    if (hasExplicitUserChoice) {
+      recordOnce(false, fromEffort, 'explicit_user_choice')
+      return
+    }
+    if (caps.reasoningEffort === 'inherit') return
+    const targetEffort = caps.reasoningEffort
+    const reason = isPrimary && targetEffort === 'low' ? 'primary_default_low' : `seat_profile_${targetEffort}`
+    const needsApply = current.reasoningEffort !== ReasoningEffortId(targetEffort)
+    recordOnce(needsApply, targetEffort, reason)
+    if (needsApply) agent.model.select({ ...current, reasoningEffort: ReasoningEffortId(targetEffort) })
+  }
+
+  private bindPrimaryEffort(agent: Agent): void {
+    const sid = String(agent.id)
+    if (this.effortDisposers.has(sid)) return
+    if (agent.session?.header?.origin === 'subagent') return
+
+    const seat = this.ctx.cabinetHost.resolveEffectiveSeat(agent)
+    if (seat.disabled === true) return
+    const caps = resolveEffectiveCapabilities(seat)
+    const isPrimary = this.seats.isPrimarySeatId(seat.id)
+    const hasProfileOverride = caps.reasoningEffort !== 'inherit' || caps.maxTokens !== undefined
+    if (!isPrimary && !hasProfileOverride) return
+
+    this.syncAgentEffort(agent)
+
+    if (caps.maxTokens === undefined || typeof agent.ctx?.on !== 'function') return
     const dispose = agent.ctx.on('agent/request', async (_payload, next) => {
       const cfg = await next()
-      const withTokens = caps.maxTokens !== undefined && cfg.maxTokens === undefined
-        ? { ...cfg, maxTokens: caps.maxTokens }
-        : cfg
-      const fromEffort = withTokens.reasoningEffort !== undefined ? String(withTokens.reasoningEffort) : undefined
-      const recordOnce = (applied: boolean, toEffort: string | undefined, reason: string): void => {
-        const key = `${String(applied)}:${toEffort ?? ''}:${reason}`
-        if (this.effortTraceKey.get(sid) === key) return
-        this.effortTraceKey.set(sid, key)
-        recordCabinetTrace(agent.session, 'plugin:cabinet/effort-override', {
-          applied,
-          seatId: seat.id,
-          ...(fromEffort !== undefined ? { from: fromEffort } : {}),
-          ...(toEffort !== undefined ? { to: toEffort } : {}),
-          reason,
-        }, { logger: this.log })
-      }
-      if (withTokens.reasoningEffort === ReasoningEffortId('off')) {
-        recordOnce(false, fromEffort, 'model_off')
-        return withTokens
-      }
-      const turnIntent = this.ctx.cabinetHost.getTurnIntent(sid)
-      if (turnIntent.depthMode === 'deep') {
-        const isAlreadyDeep = withTokens.reasoningEffort === ReasoningEffortId('high') || withTokens.reasoningEffort === ReasoningEffortId('max')
-        recordOnce(!isAlreadyDeep, isAlreadyDeep ? (fromEffort ?? 'high') : 'high', 'user_deep_mode')
-        return isAlreadyDeep ? withTokens : { ...withTokens, reasoningEffort: ReasoningEffortId('high') }
-      }
-      if (turnIntent.explicitDepth === true) {
-        const needsLower = withTokens.reasoningEffort !== ReasoningEffortId('low')
-        recordOnce(needsLower, 'low', 'user_quick_mode')
-        return needsLower ? { ...withTokens, reasoningEffort: ReasoningEffortId('low') } : withTokens
-      }
-      const own = typeof agent.session?.ownEvents === 'function' ? agent.session.ownEvents() : []
-      const hasExplicitUserChoice = own.some((ev) => {
-        const rec = ev as { readonly type?: string; readonly data?: { readonly reasoningEffort?: unknown } }
-        return rec.type === 'model/selection'
-          && typeof rec.data?.reasoningEffort === 'string'
-          && rec.data.reasoningEffort.length > 0
-      })
-      if (hasExplicitUserChoice) {
-        recordOnce(false, fromEffort, 'explicit_user_choice')
-        return withTokens
-      }
-      if (caps.reasoningEffort === 'inherit') return withTokens
-      const targetEffort = caps.reasoningEffort
-      const reason = isPrimary && targetEffort === 'low' ? 'primary_default_low' : `seat_profile_${targetEffort}`
-      recordOnce(true, targetEffort, reason)
-      return { ...withTokens, reasoningEffort: ReasoningEffortId(targetEffort) }
+      return cfg.maxTokens === undefined ? { ...cfg, maxTokens: caps.maxTokens } : cfg
     }, { prepend: true })
     this.effortDisposers.set(sid, dispose)
   }

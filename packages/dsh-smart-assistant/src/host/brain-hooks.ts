@@ -492,8 +492,9 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
     if (agent.session?.header?.origin === 'subagent') return EMPTY_CONSOLIDATION
 
     const llm = ctx.get('llm')
-    const provider = agent.options?.provider
-    const model = agent.options?.model
+    const activeModel = agent.model?.current()
+    const provider = activeModel?.provider ?? agent.options?.provider
+    const model = activeModel?.model ?? agent.options?.model
     if (llm === undefined || provider === undefined || model === undefined) return EMPTY_CONSOLIDATION
 
     const sid = String(agent.id)

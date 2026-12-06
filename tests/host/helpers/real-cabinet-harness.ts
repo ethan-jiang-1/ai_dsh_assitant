@@ -12,7 +12,7 @@ import { loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import AuthorizationService from '@deepseek-ai/dsh-authorization'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
 import LocalCredentialProvider from '@deepseek-ai/dsh-credentials-local'
-import PlatformAccount from '@deepseek-ai/dsh-deepseek-account-platform'
+import DeepSeekAccount from '@deepseek-ai/dsh-deepseek-account'
 import GoalService from '@deepseek-ai/dsh-goal'
 import * as LlmDeepSeekAccount from '@deepseek-ai/dsh-llm-deepseek-account'
 import * as LlmDeepSeek from '@deepseek-ai/dsh-llm-deepseek-api-key'
@@ -67,6 +67,7 @@ import * as SubagentSpawnInProcess from '@deepseek-ai/dsh-subagent-spawn-in-proc
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import * as TimeContext from '@deepseek-ai/dsh-time-context'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
+import * as ToolFs from '@deepseek-ai/dsh-tool-fs'
 import * as ToolSkill from '@deepseek-ai/dsh-tool-skill'
 import { ApprovalService } from '@deepseek-ai/dsh-user-approval'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
@@ -452,7 +453,7 @@ export async function createRealCabinetHarness(
         await ctx.plugin(LocalCredentialProvider, { path: stagedCredPath, watch: false })
         if (liveCreds.provider === 'deepseek-account') {
           await ctx.plugin(AuthorizationService)
-          await ctx.plugin(PlatformAccount, {})
+          await ctx.plugin(DeepSeekAccount, {})
           await ctx.plugin(LlmDeepSeekAccount, {})
         }
       }
@@ -480,6 +481,7 @@ export async function createRealCabinetHarness(
     }
 
     await ctx.plugin(TokenMeter)
+    await ctx.plugin(ToolFs, { applyPatch: false })
     await ctx.plugin(SkillRegistry)
     await ctx.plugin(WebRuntime, {})
     await ctx.plugin(UserQuestionService, {})
