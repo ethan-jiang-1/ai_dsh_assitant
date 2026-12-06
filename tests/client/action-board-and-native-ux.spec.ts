@@ -1528,4 +1528,75 @@ describe('BUG-430/432 local time formatting and citation scroll target', () => {
       el.remove()
     }
   })
+
+  it('BUG-453: closed DSH 0.2.2 narrow drawer ([inert] role="dialog") never disables shortcut guards and Alt+Cmd+K expands the drawer to focus search', async () => {
+    const store = new CabinetClientStore(async () => Response.json(makeStatePayload()))
+    await store.refresh()
+    const opened: string[] = []
+    const cleanups: Array<() => void> = []
+    const ctx: ClientContext = {
+      root: {},
+      effect: fn => { const d = fn(); if (typeof d === 'function') cleanups.push(d); return d },
+      slots: { inject: (_n, f) => f(), register: () => () => {} },
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+      uiWorkspace: { openSession: sid => { opened.push(sid) } },
+      sidebarRight: { mounted: { getSnapshot: () => 'sess-chief', subscribe: () => () => {} }, openTab: () => {} },
+    }
+    registerBrandAndHome(ctx, store)
+
+    // Simulate DSH 0.2.2 <768px collapsed drawer: inert wrapper + role="dialog" data-shortcut-modal="sidebar" (no aria-modal)
+    const drawerWrapper = document.createElement('div')
+    drawerWrapper.setAttribute('inert', '')
+    drawerWrapper.setAttribute('data-sidebar-collapsed', '')
+    const drawerNode = document.createElement('div')
+    drawerNode.setAttribute('role', 'dialog')
+    drawerNode.setAttribute('data-shortcut-modal', 'sidebar')
+    drawerWrapper.appendChild(drawerNode)
+    document.body.appendChild(drawerWrapper)
+
+    let expandedCalls = 0
+    const Board = createActionBoard(ctx, store)
+    const root = createRoot(drawerNode)
+    try {
+      await act(async () => {
+        root.render(React.createElement(Board as unknown as React.ComponentType<Record<string, unknown>>, {
+          wide: true,
+          expandSidebar: () => {
+            expandedCalls += 1
+            drawerWrapper.removeAttribute('inert')
+            drawerWrapper.removeAttribute('data-sidebar-collapsed')
+            drawerNode.setAttribute('aria-modal', 'true')
+          },
+        }))
+      })
+
+      const fireKey = (init: KeyboardEventInit): KeyboardEvent => {
+        const ev = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+        window.dispatchEvent(ev)
+        return ev
+      }
+
+      // 1. With drawer CLOSED ([inert]), Alt+Meta+A (archive primary), Alt+Meta+N (new), Shift+Meta+F (fork) MUST still be guarded!
+      expect(fireKey({ code: 'KeyA', metaKey: true, altKey: true }).defaultPrevented).toBe(true)
+      expect(fireKey({ code: 'KeyF', metaKey: true, shiftKey: true }).defaultPrevented).toBe(true)
+      expect(fireKey({ code: 'KeyN', metaKey: true, altKey: true }).defaultPrevented).toBe(true)
+      expect(opened).toEqual(['sess-chief'])
+
+      // 2. With drawer CLOSED ([inert] + wide=true), Alt+Meta+K MUST expand the drawer and mount + focus search!
+      await act(async () => {
+        expect(fireKey({ code: 'KeyK', metaKey: true, altKey: true }).defaultPrevented).toBe(true)
+        await new Promise(resolve => setTimeout(resolve, 60))
+      })
+      expect(expandedCalls).toBe(1)
+      expect(drawerNode.querySelector('[data-testid="dsha-board-search"]')).not.toBeNull()
+
+      // 3. Once drawer IS OPEN (aria-modal="true", non-inert), global shortcuts yield to the modal drawer!
+      expect(fireKey({ code: 'KeyA', metaKey: true, altKey: true }).defaultPrevented).toBe(false)
+      expect(fireKey({ code: 'KeyN', metaKey: true, altKey: true }).defaultPrevented).toBe(false)
+    } finally {
+      act(() => { root.unmount() })
+      drawerWrapper.remove()
+      while (cleanups.length > 0) cleanups.pop()!()
+    }
+  })
 })

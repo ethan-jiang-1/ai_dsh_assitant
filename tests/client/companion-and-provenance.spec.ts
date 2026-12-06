@@ -1487,16 +1487,42 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     while (cleanups.length > 0) cleanups.pop()!()
   })
 
-  it('V5.5 Slice 1: theme-styles encodes conditional WorkspaceChip/Effort/ContextMeter/PanelList/Settings hiding with zero !important and zero [class*=]', async () => {
+  it('V5.5 Slice 1 + BUG-454/456/457/458: theme-styles encodes native purification, branch hiding, hero safe-center & tab width with zero !important/[class*=], and shadows developer-tools slot', async () => {
     const { ALL_CABINET_THEME_CSS } = await import('../../packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts')
+    const { registerBrandAndHome } = await import('../../packages/dsh-smart-assistant/src/client/brand-and-home.ts')
     expect(ALL_CABINET_THEME_CSS).toContain('[data-conversation-content] div:has(> button):has(.dsha-hero-wrap) > button')
     expect(ALL_CABINET_THEME_CSS).toContain('[data-composer-card] button[aria-haspopup="menu"][aria-busy] > span + span')
     expect(ALL_CABINET_THEME_CSS).toContain('[data-composer-dock] > span')
     expect(ALL_CABINET_THEME_CSS).toContain('nav:has(+ div > [data-slot="sidebar.workspaces"])')
     expect(ALL_CABINET_THEME_CSS).toContain('[data-slot="settings.action"] > *')
-    expect(ALL_CABINET_THEME_CSS).toContain('显示代码工作视图')
+    // BUG-454: developer-tools row is shadowed natively via settings.general.item slot (not fragile zh/en CSS)
+    expect(ALL_CABINET_THEME_CSS).not.toContain('显示代码工作视图')
+    // BUG-456: assistant message branch/fork button hidden structurally across all 8 locales
+    expect(ALL_CABINET_THEME_CSS).toContain('[data-turn-tail] [data-clock="end"] > [data-slot="conversation.chat.assistant-actions"] + button')
+    // BUG-457: short-viewport hero scrollport uses safe center so scrollTop=0 never clips top edge
+    expect(ALL_CABINET_THEME_CSS).toContain('[data-conversation-content][data-content-phase="hero"] [data-conversation-scroll]:has([data-testid="dsha-hero-brand"])')
+    expect(ALL_CABINET_THEME_CSS).toContain('justify-content:safe center')
+    // BUG-458: English companion tabs (Progress & Files / Memory & Rules) widen beyond 88px cap
+    expect(ALL_CABINET_THEME_CSS).toContain('header[data-window-drag] [data-conversation-tabs] [role="tab"] > span')
     expect((ALL_CABINET_THEME_CSS.match(/!important\b/g) ?? []).length).toBe(0)
     expect((ALL_CABINET_THEME_CSS.match(/\[class\*=/g) ?? []).length).toBe(0)
+
+    const registered: Array<{ opts: Record<string, unknown>; comp: unknown }> = []
+    const cleanups: Array<() => void> = []
+    const store = new CabinetClientStore(async () => Response.json({ ok: true, manifest: { schemaVersion: 1, revision: 1, seats: [] }, conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {} }))
+    registerBrandAndHome({
+      root: {},
+      effect: fn => { const d = fn(); if (typeof d === 'function') cleanups.push(d); return d },
+      slots: {
+        inject: (_n, f) => f(),
+        register: (opts, comp) => { registered.push({ opts: opts as Record<string, unknown>, comp }); return () => {} },
+      },
+    }, store)
+    const devShadow = registered.find(r => r.opts.name === 'settings.general.item' && r.opts.id === 'developer-tools')
+    expect(devShadow).toBeDefined()
+    expect(devShadow?.opts.priority).toBe(-10)
+    expect((devShadow?.comp as () => unknown)()).toBeNull()
+    while (cleanups.length > 0) cleanups.pop()!()
   })
 
   it('V5.5 Slice 2: right-sidebar guide isolates by session, forms auto-generate slugs, schedules open right detail, and memory meta tags disclose progressively', async () => {

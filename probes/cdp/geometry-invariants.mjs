@@ -41,6 +41,7 @@
  *   tableColumns?: readonly WidthMetric[],
  *   gridCards?: readonly WidthMetric[],
  *   iconButtons?: readonly BoxMetric[],
+ *   heroBrandTopClip?: { brandTop: number, scrollerTop: number, clippedAtTop: boolean } | null,
  * }} PageGeometrySnapshot
  */
 
@@ -361,6 +362,10 @@ export function evaluateViewportGeometry(snapshot, options = {}) {
   if (!tableAndGrid.ok) {
     violations.push(`table-or-grid-collapse: ${JSON.stringify(tableAndGrid)}`)
   }
+  const heroBrandTopClip = snapshot.heroBrandTopClip
+  if (heroBrandTopClip !== undefined && heroBrandTopClip !== null && heroBrandTopClip.clippedAtTop === true) {
+    violations.push(`hero-brand-clipped-at-top: ${JSON.stringify(heroBrandTopClip)}`)
+  }
 
   return {
     ok: violations.length === 0,
@@ -464,7 +469,9 @@ export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
     .map(el => ({ label: labelOf(el), scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }))
 
   // 6. Visible Cabinet interactive controls inside viewport & unclipped by scroll ancestors
-  const hasBlockingOverlay = document.querySelector('[role="dialog"], [aria-modal="true"], [role="menu"]') !== null
+  // Ignore closed [inert] DSH 0.2.2 narrow sidebar drawers that retain role="dialog" off-screen (BUG-453).
+  const hasBlockingOverlay = [...document.querySelectorAll('[role="dialog"], [aria-modal="true"], [role="menu"]')].some(el =>
+    el.closest('[inert], [hidden]') === null && (el.getAttribute('data-shortcut-modal') !== 'sidebar' || el.getAttribute('aria-modal') === 'true'))
   const interactiveControls = []
   if (!hasBlockingOverlay) {
     const visibleReader = [...document.querySelectorAll('.dsha-reader')].find(isVisible)
@@ -524,6 +531,27 @@ export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
       return { label: labelOf(el), width: r.width, height: r.height }
     })
 
+  // 8. Lobby Hero brand must not be pushed above scrollTop === 0 on short viewports (BUG-457)
+  let heroBrandTopClip = null
+  const heroBrand = document.querySelector('[data-testid="dsha-hero-brand"]')
+  if (heroBrand !== null && isVisible(heroBrand)) {
+    let scroller = heroBrand.parentElement
+    while (scroller !== null && scroller !== document.body) {
+      const s = getComputedStyle(scroller)
+      if (/(auto|scroll)/.test(s.overflowY)) break
+      scroller = scroller.parentElement
+    }
+    if (scroller !== null && scroller !== document.body && scroller.scrollTop === 0) {
+      const br = heroBrand.getBoundingClientRect()
+      const sr = scroller.getBoundingClientRect()
+      heroBrandTopClip = {
+        brandTop: Math.round(br.top),
+        scrollerTop: Math.round(sr.top),
+        clippedAtTop: br.top < sr.top - 1,
+      }
+    }
+  }
+
   return {
     viewport: { width: window.innerWidth, height: window.innerHeight, label: window.innerWidth + 'x' + window.innerHeight },
     headerTitles,
@@ -535,5 +563,6 @@ export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
     tableColumns,
     gridCards,
     iconButtons,
+    heroBrandTopClip,
   }
 })()`

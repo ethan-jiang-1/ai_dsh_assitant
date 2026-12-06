@@ -1046,4 +1046,61 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       vi.restoreAllMocks()
     }
   })
+
+  it('BUG-454: built lib/client/index.js natively shadows settings.general.item developer-tools to null across all locales and restores on dispose', async () => {
+    const origFetch = globalThis.fetch
+    globalThis.fetch = (async () => Response.json({
+      ok: true, dataDir: '/tmp/cab', deskDir: '/tmp/desk', primarySeatId: 'chief',
+      manifest: { schemaVersion: 1, revision: 1, seats: [] },
+      conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {},
+      matters: [], memoryProposals: [], routines: [],
+    })) as unknown as typeof fetch
+
+    const runtime = await SlotTestRuntime.create()
+    runtimes.push(runtime)
+    try {
+      runtime.ctx.provide('sidebarRightTabs' as never, { register: () => () => {} } as never)
+      runtime.ctx.provide('sidebarRight' as never, { mounted: createSnapshotStore<string | undefined>('sess-chief'), openTab: () => {}, openResource: () => {} } as never)
+      runtime.ctx.provide('uiWorkspace' as never, { openSession: () => {} } as never)
+      runtime.ctx.provide('layout' as never, { panelInfo: runtime.panelInfo, selectPanel: () => {} } as never)
+      runtime.ctx.provide('locale' as never, { register: () => () => {}, getSnapshot: () => ({ active: 'de-DE' }), subscribe: () => () => {} } as never)
+      runtime.ctx.provide('theme' as never, { overrideTokens: () => () => {} } as never)
+
+      await runtime.root.declare(
+        {
+          'sidebar.brand.mark': { kind: 'single', scope: 'root' },
+          'sidebar.brand.name': { kind: 'single', scope: 'root' },
+          'conversation.hero.brand.mark': { kind: 'single', scope: 'root' },
+          main: { kind: 'keyed', scope: 'root' },
+          'settings.general.item': { kind: 'list', scope: 'root' },
+        } as never,
+        ((props: { renderSlot: (name: string, owner: object) => React.ReactNode }) =>
+          React.createElement('div', { 'data-testid': 'settings-general-host' }, props.renderSlot('settings.general.item', {}))) as never,
+      )
+      const slotsSvc = runtime.ctx.get('slots') as unknown as { register: (d: Record<string, unknown>, c: () => React.ReactElement) => () => void }
+      slotsSvc.register({ name: 'settings.general.item', id: 'developer-tools', order: 15 }, () =>
+        React.createElement('div', { 'data-testid': 'native-dev-tools-row' }, 'Codieransicht anzeigen'))
+      slotsSvc.register({ name: 'settings.general.item', id: 'current-version', order: 100 }, () =>
+        React.createElement('div', { 'data-testid': 'native-version-row' }, 'v0.2.2'))
+
+      const settingsView = runtime.renderRoot()
+      expect(settingsView.container.querySelector('[data-testid="native-dev-tools-row"]')).not.toBeNull()
+      expect(settingsView.container.querySelector('[data-testid="native-version-row"]')).not.toBeNull()
+
+      const builtPlugin = loadBuiltClientPlugin()
+      const handle = await runtime.mount({ inject: [...builtPlugin.inject], apply: builtPlugin.apply } as Plugin)
+      await waitFor(() => {
+        expect(settingsView.container.querySelector('[data-testid="native-dev-tools-row"]')).toBeNull()
+      })
+      expect(settingsView.container.querySelector('[data-testid="native-version-row"]')).not.toBeNull()
+
+      // HMR / dispose restores the native developer-tools row cleanly
+      await handle.dispose()
+      await runtime.flush()
+      expect(settingsView.container.querySelector('[data-testid="native-dev-tools-row"]')).not.toBeNull()
+    } finally {
+      globalThis.fetch = origFetch
+      vi.restoreAllMocks()
+    }
+  })
 })

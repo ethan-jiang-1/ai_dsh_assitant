@@ -5,7 +5,8 @@ import { reactSurface } from './runtime'
 export type ProductLang = 'zh' | 'en'
 const holder: { source?: ClientContext['locale']; readonly listeners: Set<() => void> } = { listeners: new Set() }
 
-export const resolveProductLang = (active: string | undefined): ProductLang => typeof active === 'string' && active.trim().toLowerCase().startsWith('en') ? 'en' : 'zh'
+export const resolveProductLang = (active: string | undefined): ProductLang =>
+  typeof active !== 'string' || active.trim() === '' || active.trim().toLowerCase().startsWith('zh') ? 'zh' : 'en'
 export function currentProductLang(): ProductLang {
   const fromSource = holder.source?.getSnapshot?.().active
   if (typeof fromSource === 'string' && fromSource.trim() !== '') return resolveProductLang(fromSource)

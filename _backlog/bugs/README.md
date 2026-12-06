@@ -83,9 +83,3 @@ frontmatter `status` 是当前阶段的唯一家；状态行镜像它（`状态�
 
 | Bug | 标题 | 严重级 | 发现 |
 |---|---|---|---|
-| [BUG-453](BUG-453-narrow-drawer-dialog-bypasses-shortcuts.md) | DSH 0.2.2 窄屏抽屉（`< 768px`）关闭态残留 `role="dialog"` 致全部快捷键护栏失效且 `Alt+⌘K` 无法唤起搜索 | P1 | 2026-12-07 |
-| [BUG-454](BUG-454-developer-tools-switch-leaks-in-022-locales.md) | DSH 0.2.2 新增 6 国语言（`de`/`ja`/`fr`/`es`/`ru`/`pt`）下设置页「显示代码工作视图」开发者开关穿透泄漏 | P1 | 2026-12-07 |
-| [BUG-455](BUG-455-non-zh-022-locales-fallback-to-chinese.md) | DSH 0.2.2 新增 6 国语言（`de`/`ja`/`fr`/`es`/`ru`/`pt`）下幕僚台全部界面错退回中文而非国际通用英文 | P1 | 2026-12-07 |
-| [BUG-456](BUG-456-message-branch-button-bypasses-fork-isolation.md) | 回复工具条「在新对话中分支」按钮绕过分叉禁令，直接破坏专事与席位隔离 | P1 | 2026-12-07 |
-| [BUG-457](BUG-457-lobby-hero-clipped-at-top-on-short-viewport.md) | 200% 缩放 / 矮视口（`720×450`）下首屏品牌标题 `私人幕僚台 / Executive Cabinet` 被顶部不可逆裁切 | P1 | 2026-12-07 |
-| [BUG-458](BUG-458-english-companion-tabs-truncated-at-88px.md) | 英文界面下会话顶栏 2 个主伴随页签（`Progress & Files`、`Memory & Rules`）在 `1440×900` 宽屏仍被 88px 上限恒定截断 | P1 | 2026-12-07 |

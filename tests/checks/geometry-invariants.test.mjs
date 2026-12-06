@@ -150,5 +150,17 @@ describe('probes/cdp/geometry-invariants (deterministic bounding-rect checks)', 
     expect(evaluateLocaleTextPurity('Last: 2026-12-04 09:30', { allowCjk: false }).ok).toBe(true)
     expect(evaluateLocaleTextPurity('Last: 2026-12-04T09:30:00.000Z', { allowCjk: true }).ok).toBe(false)
     expect(evaluateLocaleTextPurity('Last: 新建规则', { allowCjk: false }).hasCjk).toBe(true)
+
+    // BUG-457: hero brand pushed above scrollport top at scrollTop=0 must fail viewport geometry
+    const clippedHero = evaluateViewportGeometry({
+      viewport: { width: 720, height: 450 },
+      heroBrandTopClip: { brandTop: 23, scrollerTop: 40, clippedAtTop: true },
+    })
+    expect(clippedHero.ok).toBe(false)
+    expect(clippedHero.violations.some(v => v.startsWith('hero-brand-clipped-at-top'))).toBe(true)
+    expect(evaluateViewportGeometry({
+      viewport: { width: 720, height: 450 },
+      heroBrandTopClip: { brandTop: 52, scrollerTop: 40, clippedAtTop: false },
+    }).ok).toBe(true)
   })
 })

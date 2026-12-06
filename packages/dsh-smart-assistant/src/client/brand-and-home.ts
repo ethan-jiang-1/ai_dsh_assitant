@@ -88,6 +88,7 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
     slots.inject('sidebar.brand.name', () => slots.register({ name: 'sidebar.brand.name' }, createSafeBrandName(ctx, store) as never)),
     slots.inject('conversation.hero.brand.mark', () => slots.register({ name: 'conversation.hero.brand.mark' }, CabinetHeroBrandMark as never)),
     slots.inject('main', () => slots.register({ name: 'main', key: CABINET_HOME_PANEL_ID }, createHomeRedirectPanel(ctx, store) as never)),
+    slots.inject('settings.general.item', () => slots.register({ name: 'settings.general.item', id: 'developer-tools', order: 15, priority: -10 }, (() => null) as never)),
   ])
   ctx.effect(() => {
     const stopLayout = ctx.layout?.panelInfo?.subscribe?.(() => {
@@ -99,8 +100,10 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
     }
     const blockEvent = (e: KeyboardEvent): void => { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.() }
     const warnKeyToast = (zh: string, en: string, e: KeyboardEvent): void => { blockEvent(e); showCabinetToast(tr(zh, en, currentProductLang()), { tone: 'warning' }) }
+    const hasOpenModal = (): boolean => typeof document !== 'undefined' && [...document.querySelectorAll('[role="dialog"], [aria-modal="true"], dialog[open]')].some(el =>
+      el.closest('[inert], [hidden]') === null && (el.getAttribute('data-shortcut-modal') !== 'sidebar' || el.getAttribute('aria-modal') === 'true'))
     const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.repeat || (typeof document !== 'undefined' && document.querySelector('[role="dialog"], [aria-modal="true"], dialog[open]') !== null) || (!e.metaKey && !e.ctrlKey)) return
+      if (e.repeat || hasOpenModal() || (!e.metaKey && !e.ctrlKey)) return
       const isDesktop = typeof document !== 'undefined' && document.documentElement.dataset.platform !== undefined, isAlt = e.altKey && !e.shiftKey, isShift = e.shiftKey && !e.altKey,
         isBare = isDesktop && !e.altKey && !e.shiftKey, lang = currentProductLang()
       if ((isAlt || isBare) && e.code === 'KeyK') { blockEvent(e); window.dispatchEvent(new CustomEvent('dsha:board-search')); return }

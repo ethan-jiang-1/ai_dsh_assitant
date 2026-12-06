@@ -345,3 +345,9 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-450](BUG-450-idle-turned-matters-shown-as-in-progress.md) | 左侧动作板不再把空闲 `turned` 专事归入「办理中」，收敛为「已交卷（N 份成果 / 已回复 · 可归档）」并与顶栏中性状态对齐 | 2026-12-07 |
 | [BUG-451](BUG-451-deliverable-dir-hijacked-by-later-matter.md) | `MatterCoordinator.dirOwners` 升级为派单/会话直接归属 + 日期护栏分层裁决，剔除后建专事对历史交付目录的抢占并恢复原主归属 | 2026-12-07 |
 | [BUG-452](BUG-452-stale-and-closed-items-stuck-in-awaiting-decision.md) | 交付契约识别关档/作废与 `delivered` 终态，`extractPendingItems` 跳过关档与已拍板子块，`mergePendingItems` 在重读活交付物时收敛清掉过时与历史脏项 | 2026-12-07 |
+| [BUG-453](BUG-453-narrow-drawer-dialog-bypasses-shortcuts.md) | `brand-and-home` 与 `geometry-invariants` 忽略关闭态 `[inert]` 窄屏抽屉残留 `role="dialog"` 恢复全套快捷键护栏，`action-board` 按 `Alt+⌘K` 自动展开抽屉并聚焦事项搜索框 | 2026-12-07 |
+| [BUG-454](BUG-454-developer-tools-switch-leaks-in-022-locales.md) | 通过原生 `settings.general.item` 同 `id: 'developer-tools'` 低优先级遮蔽（`priority: -10`）替代脆性中/英 CSS，跨 8 国语言彻底隐藏开发者开关且 HMR 卸载可还原 | 2026-12-07 |
+| [BUG-455](BUG-455-non-zh-022-locales-fallback-to-chinese.md) | `resolveProductLang` 改为仅空白与 `zh*` 归中文，其余 DSH 0.2.2 语言（`de`/`ja`/`fr`/`es`/`ru`/`pt`/`en` 等）统一回退国际通用英文 | 2026-12-07 |
+| [BUG-456](BUG-456-message-branch-button-bypasses-fork-isolation.md) | `theme-styles` 用跨语言结构选择器隐藏回复工具条中 `[data-slot="conversation.chat.assistant-actions"] + button` 分支按钮，堵住绕过专事与席位分叉隔离的入口 | 2026-12-07 |
+| [BUG-457](BUG-457-lobby-hero-clipped-at-top-on-short-viewport.md) | `theme-styles` 对首屏滚动容器覆盖 `justify-content: safe center` 与上下安全内边距解决 `720×450` 顶边不可逆裁切，并在 `geometry-invariants` 固化 `heroBrandTopClip` 守卫 | 2026-12-07 |
+| [BUG-458](BUG-458-english-companion-tabs-truncated-at-88px.md) | `theme-styles` 将会话顶栏页签文字上限由 88px 放宽至 148px（窄屏 112px），消除英文 `Progress & Files` 与 `Memory & Rules` 在宽屏下的恒定截断 | 2026-12-07 |

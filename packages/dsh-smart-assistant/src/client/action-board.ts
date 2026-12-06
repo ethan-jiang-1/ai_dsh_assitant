@@ -79,12 +79,23 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
   return function CabinetActionBoard(props) {
     const lang = useProductLang(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store), wide = props?.wide !== false
     const [archOpen, setArchOpen] = useState(false), [searchOpen, setSearchOpen] = useState(false), [query, setQuery] = useState('')
-    const searchRef = useRef<HTMLInputElement | null>(null), focusOnExpand = useRef(false), navSeqRef = useRef(0), reopeningRef = useRef(new Set<string>())
+    const boardRef = useRef<HTMLDivElement | null>(null), searchRef = useRef<HTMLInputElement | null>(null), focusOnExpand = useRef(false), navSeqRef = useRef(0), reopeningRef = useRef(new Set<string>())
     const openSearch = (): void => { setSearchOpen(true); setTimeout(() => searchRef.current?.focus(), 0) }
     useEffect(() => { if (wide && focusOnExpand.current) { focusOnExpand.current = false; openSearch() } }, [wide])
     useEffect(() => {
       if (typeof window === 'undefined') return undefined
-      const onSearch = (): void => { if (!wide) { focusOnExpand.current = true; props?.expandSidebar?.() } else openSearch() }
+      const closed = (): boolean => boardRef.current?.closest('[inert], [data-sidebar-collapsed]') != null
+      const onSearch = (): void => {
+        if (!wide) { focusOnExpand.current = true; props?.expandSidebar?.(); return }
+        if (!closed()) { openSearch(); return }
+        focusOnExpand.current = true; props?.expandSidebar?.(); setSearchOpen(true)
+        const poll = (n: number): void => {
+          if (!focusOnExpand.current) return
+          if (!closed() && searchRef.current) { focusOnExpand.current = false; searchRef.current.focus(); return }
+          if (n > 0) setTimeout(() => poll(n - 1), 35)
+        }
+        setTimeout(() => poll(12), 35)
+      }
       window.addEventListener('dsha:board-search', onSearch); return () => { window.removeEventListener('dsha:board-search', onSearch) }
     }, [wide, props?.expandSidebar])
     const sessionsById = props?.useSessions ? (props.useSessions(s => s?.byId) ?? {}) : {}, statusMap = props?.useSessionStatus ? props.useSessionStatus(s => s) : undefined,
@@ -159,7 +170,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
           ce('div', { className: `dsha-board-ghd ${tone}` }, NStateDot({ state: tone === 'warn' ? 'warning' : tone === 'run' ? 'ongoing' : 'done', size: tone === 'run' ? 10 : 7 }),
             ce('span', undefined, label), ce('span', { className: 'dsha-board-cnt' }, String(list.length))), ...list.map(e => row(e, e.dot)))
 
-    return ce('div', { className: 'dsha-board', 'data-testid': 'dsha-action-board' },
+    return ce('div', { ref: boardRef, className: 'dsha-board', 'data-testid': 'dsha-action-board' },
       ce('button', { type: 'button', className: `dsha-home-anchor${isHomeActive ? ' active'
         : ''}`, 'data-testid': 'dsha-home-anchor', 'aria-current': isHomeActive ? 'page' : undefined, onClick: () => { navSeqRef.current += 1; openPrimaryAssistant(ctx, store) } },
         ce('span', { className: 'dsha-home-avatar', 'aria-hidden': true }, ce(HomeGlyph, { size: 16 })),

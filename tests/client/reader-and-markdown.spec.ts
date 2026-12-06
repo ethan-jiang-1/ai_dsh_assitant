@@ -118,9 +118,15 @@ describe('salvaged client primitives', () => {
     expect(typeof SourceLinkedReader).toBe('function')
   })
 
-  it('resolves zh/en localization reactively and exposes semantic theme vars', () => {
+  it('resolves zh/en localization reactively across all 8 DSH 0.2.2 locales and exposes semantic theme vars (BUG-455)', () => {
     expect(resolveProductLang('en-US')).toBe('en')
     expect(resolveProductLang('zh-CN')).toBe('zh')
+    expect(resolveProductLang('zh-Hant')).toBe('zh')
+    expect(resolveProductLang(undefined)).toBe('zh')
+    expect(resolveProductLang('')).toBe('zh')
+    for (const loc of ['en', 'de', 'ja', 'fr', 'es', 'ru', 'pt', 'de-DE', 'ja-JP', 'pt-BR']) {
+      expect(resolveProductLang(loc), `non-zh locale ${loc} must fall back to en`).toBe('en')
+    }
     expect(tr('中文', 'English', 'en')).toBe('English')
     const unbind = bindLocaleSource({
       register: () => () => {},

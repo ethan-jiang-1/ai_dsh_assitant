@@ -2582,8 +2582,34 @@ nav:has(+ div .dsha-board) {
   display:none;
 }
 
-[data-slot="settings.general.item"] > *:has([role="switch"][aria-label="显示代码工作视图"], [role="switch"][aria-label="Show coding view"]) {
+[data-turn-tail] [data-clock="end"] > [data-slot="conversation.chat.assistant-actions"] + button {
   display:none;
+}
+
+[data-conversation-content][data-content-phase="hero"] [data-conversation-scroll]:has([data-testid="dsha-hero-brand"]) {
+  justify-content:safe center;
+  padding-block:12px;
+  box-sizing:border-box;
+}
+
+@media (max-height:540px) {
+  .dsha-hero-wrap {
+    gap:6px;
+  }
+
+  .dsha-hero-card {
+    padding:7px 10px;
+  }
+}
+
+header[data-window-drag] [data-conversation-tabs] [role="tab"] > span {
+  max-width:148px;
+}
+
+@media (max-width:680px) {
+  header[data-window-drag] [data-conversation-tabs] [role="tab"] > span {
+    max-width:112px;
+  }
 }
 
 .dsha-right-guide {
