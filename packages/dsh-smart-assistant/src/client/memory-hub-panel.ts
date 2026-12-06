@@ -50,7 +50,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       shas: Object.fromEntries(HUB_KEYS.map(k => [k, next.ready[k] ? (next.shas?.[k] ?? '') : (prev.shas?.[k] ?? '')]).filter(([, v]) => v !== '')),
     }))
     const isReady = (k: string): boolean => fileReady[k] === true, failedKeys = HUB_KEYS.filter(k => fileReady[k] === false)
-    const notReadyErr = (): void => showCabinetToast(t('原文件尚未加载完成，请先重试加载后再保存，避免误覆盖原文。', 'File failed to load; retry before editing.'), { tone: 'warning', holdMs: 4500 })
+    const notReadyErr = (): void => showCabinetToast(t('原文件未加载完成，请先重试再保存。', 'File not loaded; retry first.'), { tone: 'warning', holdMs: 4500 })
     const loadAll = (): Promise<void> => { const seq = ++loadSeqRef.current; return loadFilesStatus(store, HUB_KEYS).then(map => { if (aliveRef.current && seq === loadSeqRef.current) applyFiles(map) }) }
     const loadSkills = (): void => { void store.growthOp<{ skills?: readonly HubSkillItem[] }>({ action: 'list-skills' }).then(r => { if (aliveRef.current && Array.isArray(r.skills)) setSkills(r.skills) }, () => {}) }
     const conflictSig = state.conflicts.map(c => `${c.id}:${c.status}`).join(','), propSig = (state.memoryProposals ?? []).map(p => `${p.id}:${p.status}`).join(',')
@@ -110,19 +110,18 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       }
       setArmedConflictId(undefined); run(() => store.resolveConflict(c.id, 'accept_proposed', true), t('已采纳新规矩', 'Accepted new rule'))
     }
+    const onErr = (e: unknown): void => showCabinetToast(fmtErr(e, lang), { tone: 'warning' })
     const runKbSearch = (): void => {
       const term = kbQuery.trim(); if (!term || busyRef.current) return
       void store.searchKnowledge(term).then(r => {
         if (!aliveRef.current) return
-        setKbHits(r.hits); setKbMeta(t(`命中 ${String(r.hits.length)} 条（共索引 ${String(r.indexedFiles)} 份）`, `${String(r.hits.length)} hit(s) across ${String(r.indexedFiles)} file(s)`))
-      }, (e: unknown) => showCabinetToast(fmtErr(e, lang), { tone: 'warning' }))
+        setKbHits(r.hits); setKbMeta(t(`命中 ${String(r.hits.length)} 条（索引 ${String(r.indexedFiles)} 份）`, `${String(r.hits.length)} hit(s) / ${String(r.indexedFiles)} file(s)`))
+      }, onErr)
     }
     const saveSkillEdit = (): void => {
       if (!editSkill || busyRef.current) return
-      run(() => store.growthOp<{ skills?: readonly HubSkillItem[] }>({
-        action: 'save-skill', slug: editSkill.slug, title: editSkill.title, description: editSkill.description,
-        body: editSkill.body, targetScope: editSkill.scope, seats: editSkill.seats,
-      }).then(r => { if (Array.isArray(r.skills)) setSkills(r.skills); setEditSkill(undefined) }), t('打法已更新并热刷新', 'Skill updated & hot-reloaded'))
+      const { slug, title, description, body, scope, seats } = editSkill
+      run(() => store.growthOp<{ skills?: readonly HubSkillItem[] }>({ action: 'save-skill', slug, title, description, body, targetScope: scope, seats }).then(r => { if (Array.isArray(r.skills)) setSkills(r.skills); setEditSkill(undefined) }), t('打法已更新', 'Skill updated'))
     }
 
     const primary = findPrimarySeat(state), arrivals = state.inboxArrivals ?? [], schedules = flattenSchedules(state), history = state.memoryProposalHistory ?? []
@@ -227,12 +226,12 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
             memSeatId !== '' ? card([parseMemoryItems(seatMemText).length === 0 ? muted(t('该席位尚无专属记忆条目。', 'No private memory notes for this advisor.')) : ce('ul', { className: 'dsha-mem-list' }, ...parseMemoryItems(seatMemText).map(it => ce('li', { key: String(it.lineIndex), className: 'dsha-mem-item' }, ce('span', { style: wrapTxt }, ...renderInlineBold(it.text)))))]) : null) : null,
 
           tab === 'kb' ? ce('section', { className: 'dsha-section', 'data-testid': 'dsha-memhub-kb' },
-            secHead('Search', t(`资料库与本地即时试搜（${String(kbCollections.length)} 个集合）`, `Knowledge Base & Local Search (${String(kbCollections.length)})`)),
+            secHead('Search', t(`资料库与试搜（${String(kbCollections.length)}）`, `Knowledge (${String(kbCollections.length)})`)),
             card([
-              kbCollections.length === 0 ? muted(t('尚未挂载资料库；直接拖入文件或在交付卡点击「收入资料库」即可自动建索引。', 'No knowledge collections yet; drop a file or save a deliverable to index it.'))
-                : row(kbCollections.map(c => NTag({ key: c.id, tone: c.classification === 'confidential' ? 'warning' : 'outline', children: `${c.title} · ${String(c.docCount)}` } as never))),
+              kbCollections.length === 0 ? muted(t('尚未挂载资料库；拖入文件或点击「收入资料库」即可建索引。', 'No knowledge collections yet; drop a file or save a deliverable.'))
+                : row(kbCollections.map(c => ce('span', { key: c.id }, NTag({ tone: c.classification === 'confidential' ? 'warning' : 'outline', children: `${c.title} · ${String(c.docCount)}` })))),
               row([
-                NInput({ value: kbQuery, onChange: setKbQuery, 'data-testid': 'dsha-memhub-kb-input', placeholder: t('输入关键词即时测试本地 FTS5 检索…', 'Test instant local FTS5 knowledge search…'), onKeyDown: e => { if (e.key === 'Enter') { e.preventDefault(); runKbSearch() } } }),
+                NInput({ value: kbQuery, onChange: setKbQuery, 'data-testid': 'dsha-memhub-kb-input', placeholder: t('关键词即时检索本地资料库…', 'Search local knowledge base…'), onKeyDown: e => { if (e.key === 'Enter') { e.preventDefault(); runKbSearch() } } }),
                 smBtn('primary', t('试搜', 'Search'), runKbSearch, { 'data-testid': 'dsha-memhub-kb-search' }),
               ], { style: { marginTop: '8px' } }),
               kbMeta ? ce('div', { className: 'dsha-view-muted', style: { marginTop: '6px' } }, kbMeta) : null,
@@ -240,20 +239,20 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
             ])) : null,
 
           tab === 'skills' ? ce('section', { className: 'dsha-section', 'data-testid': 'dsha-memhub-skills' },
-            secHead('Think', t(`打法库（${String(skills.length)}）`, `Playbooks & Skills (${String(skills.length)})`), smBtn('outline', t('脱敏导出', 'Export redacted'), () => void store.growthOp<{ markdown?: string }>({ action: 'export-skills' }).then(r => { if (r.markdown) setExportMd(r.markdown); showCabinetToast(t('已生成脱敏打法包', 'Redacted skill export ready'), { tone: 'success' }) }), { 'data-testid': 'dsha-memhub-skills-export' })),
+            secHead('Think', t(`打法库（${String(skills.length)}）`, `Skills (${String(skills.length)})`), smBtn('outline', t('脱敏导出', 'Export'), () => void store.growthOp<{ markdown?: string }>({ action: 'export-skills' }).then(r => { if (!aliveRef.current) return; if (r.markdown) setExportMd(r.markdown); showCabinetToast(t('已生成脱敏打法包', 'Export ready'), { tone: 'success' }) }, e => { if (aliveRef.current) onErr(e) }), { 'data-testid': 'dsha-memhub-skills-export' })),
             exportMd ? card([ce('textarea', { className: 'dsha-cab-ta', readOnly: true, value: exportMd }), smBtn('ghost', t('收起', 'Close'), () => setExportMd(undefined))], { 'data-testid': 'dsha-memhub-skills-export-box' }) : null,
             editSkill ? card([
-              ce('strong', undefined, t(`微调打法：${editSkill.title}`, `Edit skill: ${editSkill.title}`)),
+              ce('strong', undefined, t(`微调：${editSkill.title}`, `Edit: ${editSkill.title}`)),
               ce('textarea', { className: 'dsha-cab-ta', 'data-testid': 'dsha-memhub-skill-body', value: editSkill.body, onChange: (e: { target: { value: string } }) => setEditSkill({ ...editSkill, body: e.target.value }) }),
-              row(state.manifest.seats.map(s => ce('label', { key: s.id, className: 'dsha-cab-row', style: { fontSize: '12px' } }, ce('input', { type: 'checkbox', checked: editSkill.seats.length === 0 || editSkill.seats.includes(s.id), onChange: (e: { target: { checked: boolean } }) => { const base = editSkill.seats.length === 0 ? state.manifest.seats.map(x => x.id) : editSkill.seats; setEditSkill({ ...editSkill, seats: e.target.checked ? [...new Set([...base, s.id])] : base.filter(x => x !== s.id) }) } }), s.displayName))),
-              row([smBtn('primary', t('保存并热刷新', 'Save & hot-reload'), saveSkillEdit, { 'data-testid': 'dsha-memhub-skill-save', disabled: busy }), smBtn('outline', t('取消', 'Cancel'), () => setEditSkill(undefined))]),
+              editSkill.scope === 'shared' ? row(state.manifest.seats.map(s => ce('label', { key: s.id, className: 'dsha-cab-row', style: { fontSize: '12px' } }, ce('input', { type: 'checkbox', checked: editSkill.seats.length === 0 || editSkill.seats.includes(s.id), onChange: (e: { target: { checked: boolean } }) => { const all = state.manifest.seats.map(x => x.id), b = editSkill.seats.length ? editSkill.seats : all, n = e.target.checked ? [...new Set([...b, s.id])] : b.filter(x => x !== s.id); if (n.length) setEditSkill({ ...editSkill, seats: n.length === all.length ? [] : n }) } }), s.displayName))) : null,
+              row([smBtn('primary', t('保存', 'Save'), saveSkillEdit, { 'data-testid': 'dsha-memhub-skill-save', disabled: busy }), smBtn('outline', t('取消', 'Cancel'), () => setEditSkill(undefined))]),
             ], { 'data-testid': 'dsha-memhub-skill-editor' }) : null,
-            skills.filter(s => matchText(`${s.title} ${s.description}`)).length === 0 ? ce('div', { className: 'dsha-empty-row' }, ce('span', undefined, t('暂无打法条目；对话中沉淀交付或批准进修提案后会出现在这里。', 'No skills listed yet.')))
+            skills.filter(s => matchText(`${s.title} ${s.description}`)).length === 0 ? ce('div', { className: 'dsha-empty-row' }, ce('span', undefined, t('暂无打法条目。', 'No skills yet.')))
               : stack(skills.filter(s => matchText(`${s.title} ${s.description}`)).map(sk => card([
                   row([
                     ce('strong', undefined, sk.title),
                     row([
-                      NTag({ tone: sk.scope === 'bundled' ? 'quiet' : 'info', children: sk.scope === 'bundled' ? t('内置策展', 'Bundled') : sk.scope === 'shared' ? t('全员共享', 'Shared') : t('席位专属', 'Seat') }),
+                      NTag({ tone: sk.scope === 'bundled' ? 'quiet' : 'info', children: sk.scope === 'bundled' ? t('内置', 'Bundled') : sk.scope === 'shared' ? t('共享', 'Shared') : t('专属', 'Seat') }),
                       NTag({ tone: 'neutral', children: t(`命中 ${String(sk.hits)}`, `${String(sk.hits)} hits`) }),
                       sk.negativeCount > 0 ? NTag({ tone: 'warning', children: t(`负反馈 ${String(sk.negativeCount)}`, `${String(sk.negativeCount)} flagged`) }) : null,
                       sk.scope !== 'bundled' ? smBtn('ghost', t('微调', 'Edit'), () => setEditSkill({ slug: sk.slug, title: sk.title, description: sk.description, body: sk.body, scope: sk.scope === 'seat' && sk.ownerSeatId ? sk.ownerSeatId : 'shared', seats: sk.seats ?? [] }), { 'data-testid': `dsha-memhub-skill-edit-${sk.slug}` }) : null,

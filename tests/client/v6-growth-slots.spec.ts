@@ -87,7 +87,7 @@ describe('V6 Slice 2 growth client slots', () => {
           data: {
             root: {
               name: 'skill',
-              call: { name: 'skill', arguments: JSON.stringify({ name: 'finance-compliance' }) },
+              call: { name: 'skill', argsRaw: JSON.stringify({ name: 'finance-compliance' }) },
             },
           },
         }],

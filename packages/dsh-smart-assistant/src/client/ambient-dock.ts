@@ -56,7 +56,7 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
         topProp.status === 'applied' ? dBtn('×', () => { dismissedApplied.add(topProp.id); bumpSeen(n => n + 1) }, { ghost: true, testId: 'dsha-dock-mem-dismiss-applied', aria: t('关闭提示', 'Dismiss') }) : null) : null,
       topGrowth ? pill('dsha-dock-growth', 'warn', topGrowth.summary, [NIcon('Think', 14), t(`进修提案「${clipText(topGrowth.title, 24)}」`, `Growth draft "${clipText(topGrowth.title, 24)}"`)],
         pendingGrowth.length > 1 ? ce('span', { className: 'dsha-dock-cnt', 'data-testid': 'dsha-dock-growth-count' }, `1/${String(pendingGrowth.length)}`) : null,
-        dBtn(t('批准', 'Approve'), () => run(store.growthOp({ action: 'resolve', id: topGrowth.id, decision: 'confirm' })), { disabled: busy, testId: 'dsha-dock-growth-confirm' }),
+        dBtn(t('批准', 'Approve'), () => { if (topGrowth.untrustedContext) { setDockErr(t('外源进修提案请在对话确认卡核对原文后再批准。', 'Untrusted growth draft: review card before approving.')); return } run(store.growthOp({ action: 'resolve', id: topGrowth.id, decision: 'confirm' })) }, { disabled: busy, testId: 'dsha-dock-growth-confirm' }),
         dBtn(t('忽略', 'Dismiss'), () => run(store.growthOp({ action: 'resolve', id: topGrowth.id, decision: 'dismiss' })), { ghost: true, disabled: busy, testId: 'dsha-dock-growth-dismiss' })) : null)
   }
 }

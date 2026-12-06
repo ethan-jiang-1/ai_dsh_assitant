@@ -13,7 +13,7 @@
  * @module dsh-smart-assistant/host/host-fs-gateway
  */
 import { createHash } from 'node:crypto'
-import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { isInsideDir, resolveCanonicalSync } from 'cabinet-core'
 
@@ -339,10 +339,16 @@ export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): Ing
     }
   }
 
+  const uniqueSuffix = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`
   const targetAbsPath = join(input.targetDir, safeBase)
-  const tmpPath = `${targetAbsPath}.${process.pid}.tmp`
-  copyFileSync(input.sourceCanonicalPath, tmpPath)
-  renameSync(tmpPath, targetAbsPath)
+  const tmpPath = `${targetAbsPath}.${uniqueSuffix}.tmp`
+  try {
+    copyFileSync(input.sourceCanonicalPath, tmpPath)
+    renameSync(tmpPath, targetAbsPath)
+  } catch (err) {
+    try { rmSync(tmpPath, { force: true }) } catch { /* ignore cleanup */ }
+    throw err
+  }
 
   if (input.indexMeta !== undefined) {
     const indexPath = join(input.targetDir, 'index.yaml')
@@ -355,9 +361,14 @@ export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): Ing
         `trust: ${input.indexMeta.trust}`,
         '',
       ].join('\n')
-      const idxTmp = `${indexPath}.${process.pid}.tmp`
-      writeFileSync(idxTmp, yaml, 'utf8')
-      renameSync(idxTmp, indexPath)
+      const idxTmp = `${indexPath}.${uniqueSuffix}.tmp`
+      try {
+        writeFileSync(idxTmp, yaml, 'utf8')
+        renameSync(idxTmp, indexPath)
+      } catch (err) {
+        try { rmSync(idxTmp, { force: true }) } catch { /* ignore cleanup */ }
+        throw err
+      }
     }
   }
 

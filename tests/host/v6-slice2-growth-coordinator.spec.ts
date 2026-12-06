@@ -7,9 +7,11 @@
  * - End-to-end `ingest_knowledge` with `.archive/` v1 superseding + honest refusal on scanned PDF.
  * - P0-4: deterministic hit telemetry recorded on `tools/result` for `skill` / `kb_search`.
  */
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { saveGrowthProposals, type GrowthProposalRecord } from 'cabinet-core'
+import { handleGrowth } from '../../packages/dsh-smart-assistant/src/host/routes/growth-routes.ts'
 import {
   createRealCabinetHarness,
   type RealCabinetHarness,
@@ -165,5 +167,54 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
     })
     expect(pdfRes.ok).toBe(false)
     expect(existsSync(join(sharedKb, 'scan-only.pdf'))).toBe(false)
+  })
+
+  it('rejects save-skill path traversal on HTTP route and persists/reverts rule proposals to shared/MEMORY.md', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+
+    const growth = harness.ctx.cabinetGrowth!
+    const roster = harness.ctx.get('cabinetRoster')!
+
+    // 1. save-skill path traversal must return 400 and never write outside cabinetHome
+    const travReq = new Request('http://cabinet.local/api/cabinet.growth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'save-skill',
+        targetScope: '../../outside-escape',
+        slug: 'escape-test',
+        title: 'Escape',
+        description: 'Attempt escape',
+        body: '# escape',
+      }),
+    })
+    const travRes = await handleGrowth(harness.ctx, harness.host, roster, travReq)
+    expect(travRes.status).toBe(400)
+    expect(existsSync(join(harness.dataDir, '..', 'outside-escape'))).toBe(false)
+
+    // 2. Confirming a sleep-align rule proposal actually persists to shared/MEMORY.md and reverts cleanly
+    const ruleRec: GrowthProposalRecord = {
+      id: 'gp-align-test',
+      kind: 'rule',
+      origin: 'sleep-align',
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+      targetScope: 'shared',
+      title: '口径对齐：Q4 预算基线',
+      summary: '对齐 Q4 预算基线',
+      untrustedContext: false,
+      targetFile: 'shared/MEMORY.md',
+      lineText: 'Q4 预算基线统一按不含税口径核算',
+    }
+    saveGrowthProposals(harness.dataDir, [ruleRec])
+    const confirmed = await growth.resolveProposal('gp-align-test', 'confirm')
+    expect(confirmed.ok).toBe(true)
+    const sharedMemPath = join(harness.dataDir, 'shared', 'MEMORY.md')
+    expect(readFileSync(sharedMemPath, 'utf8')).toContain('Q4 预算基线统一按不含税口径核算')
+
+    const reverted = await growth.resolveProposal('gp-align-test', 'revert')
+    expect(reverted.ok).toBe(true)
+    expect(readFileSync(sharedMemPath, 'utf8')).not.toContain('Q4 预算基线统一按不含税口径核算')
   })
 })

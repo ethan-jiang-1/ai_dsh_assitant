@@ -11,7 +11,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import {
   applySkillProposalOnDisk,
   createGrowthProposalId,
+  isSafeSkillTargetScope,
   resolvePrimarySeat,
+  SKILL_NAME_RE,
   type KnowledgeClassification,
 } from 'cabinet-core'
 import type { CabinetHostService } from '../service.ts'
@@ -157,7 +159,7 @@ export async function handleGrowth(
       ...(typeof body.collectionId === 'string' && body.collectionId.trim() !== '' ? { collectionId: body.collectionId.trim() } : {}),
       limit: 8,
     })
-    return jsonOk({ backend: res.backend, indexedFiles: res.indexedFiles, hits: res.hits })
+    return jsonOk({ backend: res.backend, indexedFiles: res.indexedFiles, hits: res.hits, gaps: growth.getKnowledgeGaps(seat) })
   }
 
   if (action === 'list-skills') {
@@ -173,6 +175,12 @@ export async function handleGrowth(
     const targetSeats = Array.isArray(body.seats) ? body.seats.filter((s): s is string => typeof s === 'string' && s.trim() !== '') : undefined
     if (slug === '' || description === '' || skillBody === '') {
       return jsonError('slug, description, and body are required.', 400)
+    }
+    if (!SKILL_NAME_RE.test(slug)) {
+      return jsonError(`Invalid skill slug "${slug}". Expected ASCII kebab-case.`, 400)
+    }
+    if (!isSafeSkillTargetScope(targetScope) || (targetScope !== 'shared' && host.getSeatById(targetScope) === undefined)) {
+      return jsonError(`Invalid skill targetScope "${targetScope}".`, 400)
     }
     const res = await host.withBrainWriteLock('brain:all', async () =>
       applySkillProposalOnDisk(host.dataDir, {

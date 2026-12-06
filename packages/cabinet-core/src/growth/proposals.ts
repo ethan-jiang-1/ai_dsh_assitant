@@ -19,7 +19,7 @@
  */
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
-import { extname, join, basename } from 'node:path'
+import { extname, join, basename, resolve, sep } from 'node:path'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 import { SKILL_NAME_RE } from '../roster/capabilities.ts'
 import type { CabinetPresetId, KnowledgeClassification, KnowledgeTrust } from '../roster/types.ts'
@@ -190,10 +190,14 @@ export function composeSkillMarkdown(input: {
 export function applyFailureModePatch(
   existingMarkdown: string,
   failureModeLine: string,
+  opts?: { readonly untrustedContext?: boolean },
 ): { readonly ok: true; readonly nextMarkdown: string; readonly changed: boolean } | { readonly ok: false; readonly reason: string } {
   const clean = stripInvisibleControls(failureModeLine).replace(/^[-*•]\s*/u, '').trim()
   if (clean === '') return { ok: false, reason: 'Failure mode text cannot be empty.' }
   if (INJECTION_RE.test(clean)) return { ok: false, reason: 'Failure mode patch rejected by static anti-injection guard.' }
+  if (opts?.untrustedContext === true && EXTERNAL_URL_RE.test(clean)) {
+    return { ok: false, reason: 'Failure mode patch containing external URLs is blocked when derived from untrusted context.' }
+  }
 
   const bullet = `- ${clean}`
   if (existingMarkdown.includes(clean)) {
@@ -295,8 +299,38 @@ export function selectActiveGrowthProposals(
     .slice(-8)
 }
 
+const SAFE_SCOPE_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/u
+
+/** Check whether a skill `targetScope` is safe (`"shared"` or a single safe seat ID segment). */
+export function isSafeSkillTargetScope(targetScope: string): boolean {
+  return targetScope === 'shared' || SAFE_SCOPE_RE.test(targetScope)
+}
+
+/** Resolve a relative path under `dataDir`, rejecting traversal or escape outside allowed prefixes. */
+function resolveContainedPath(
+  dataDir: string,
+  relPath: string,
+  allowedPrefixes: readonly string[],
+): string | undefined {
+  const norm = relPath.replaceAll('\\', '/').trim()
+  if (norm === '' || norm.startsWith('/') || norm.split('/').some(seg => seg === '..' || seg === '')) {
+    return undefined
+  }
+  if (!allowedPrefixes.some(prefix => norm.startsWith(prefix))) return undefined
+  const rootAbs = resolve(dataDir)
+  const targetAbs = resolve(rootAbs, norm)
+  if (targetAbs !== rootAbs && !targetAbs.startsWith(`${rootAbs}${sep}`)) return undefined
+  return targetAbs
+}
+
 /** Resolve the relative skill file path inside `<dataDir>` for a skill proposal. */
 export function resolveSkillProposalRelPath(targetScope: string, skillSlug: string): string {
+  if (!isSafeSkillTargetScope(targetScope)) {
+    throw new Error(`Invalid skill targetScope "${targetScope}".`)
+  }
+  if (!SKILL_NAME_RE.test(skillSlug)) {
+    throw new Error(`Invalid skill slug "${skillSlug}".`)
+  }
   return targetScope === 'shared'
     ? `skills/${skillSlug}/SKILL.md`
     : `advisors/${targetScope}/skills/${skillSlug}/SKILL.md`
@@ -308,18 +342,25 @@ export function applySkillProposalOnDisk(
   proposal: GrowthProposalRecord,
   edits?: { readonly title?: string; readonly description?: string; readonly body?: string },
 ): { readonly ok: true; readonly record: GrowthProposalRecord } | { readonly ok: false; readonly reason: string } {
+  if (!isSafeSkillTargetScope(proposal.targetScope)) {
+    return { ok: false, reason: `Invalid skill targetScope "${proposal.targetScope}".` }
+  }
   const slug = proposal.skillSlug ?? slugifySkillName(proposal.title)
+  if (!SKILL_NAME_RE.test(slug)) {
+    return { ok: false, reason: `Invalid skill slug "${slug}".` }
+  }
   const title = (edits?.title ?? proposal.title).trim()
   const description = (edits?.description ?? proposal.skillDescription ?? '').trim()
   const body = (edits?.body ?? proposal.skillBody ?? '').trim()
 
   const relPath = resolveSkillProposalRelPath(proposal.targetScope, slug)
-  const absPath = join(dataDir, relPath)
+  const absPath = resolveContainedPath(dataDir, relPath, ['skills/', 'advisors/'])
+  if (absPath === undefined) return { ok: false, reason: `Skill target path escapes cabinet home: "${relPath}".` }
   const prevContent = existsSync(absPath) ? readFileSync(absPath, 'utf8') : undefined
 
   let finalMarkdown: string
   if (proposal.skillMode === 'patch' && prevContent !== undefined && edits?.body === undefined && proposal.patchFailureMode !== undefined) {
-    const patched = applyFailureModePatch(prevContent, proposal.patchFailureMode)
+    const patched = applyFailureModePatch(prevContent, proposal.patchFailureMode, { untrustedContext: proposal.untrustedContext })
     if (!patched.ok) return patched
     finalMarkdown = patched.nextMarkdown
   } else {
@@ -341,7 +382,7 @@ export function applySkillProposalOnDisk(
     })
   }
 
-  mkdirSync(join(dataDir, relPath, '..'), { recursive: true })
+  mkdirSync(resolve(absPath, '..'), { recursive: true })
   atomicWriteFileSync(absPath, finalMarkdown)
 
   return {
@@ -366,15 +407,18 @@ export function revertSkillProposalOnDisk(
   proposal: GrowthProposalRecord,
 ): { readonly ok: true; readonly record: GrowthProposalRecord } | { readonly ok: false; readonly reason: string } {
   const relPath = proposal.writtenRelPath
-    ?? (proposal.skillSlug !== undefined ? resolveSkillProposalRelPath(proposal.targetScope, proposal.skillSlug) : undefined)
+    ?? (proposal.skillSlug !== undefined && isSafeSkillTargetScope(proposal.targetScope) && SKILL_NAME_RE.test(proposal.skillSlug)
+      ? resolveSkillProposalRelPath(proposal.targetScope, proposal.skillSlug)
+      : undefined)
   if (relPath === undefined) return { ok: false, reason: 'Missing written skill path to revert.' }
-  const absPath = join(dataDir, relPath)
+  const absPath = resolveContainedPath(dataDir, relPath, ['skills/', 'advisors/'])
+  if (absPath === undefined) return { ok: false, reason: `Skill revert path escapes cabinet home: "${relPath}".` }
   if (proposal.previousContent !== undefined) {
+    mkdirSync(resolve(absPath, '..'), { recursive: true })
     atomicWriteFileSync(absPath, proposal.previousContent)
   } else if (existsSync(absPath)) {
     rmSync(absPath, { force: true })
-    // Best-effort clean empty parent skill dir
-    const dir = join(absPath, '..')
+    const dir = resolve(absPath, '..')
     try {
       if (existsSync(dir) && readdirSync(dir).length === 0) rmSync(dir, { recursive: true, force: true })
     } catch {
@@ -397,13 +441,16 @@ export function pruneLearnedSkillOnDisk(
   proposal: GrowthProposalRecord,
 ): { readonly ok: true; readonly record: GrowthProposalRecord } | { readonly ok: false; readonly reason: string } {
   const relPath = proposal.targetFile
-    ?? (proposal.skillSlug !== undefined ? resolveSkillProposalRelPath(proposal.targetScope, proposal.skillSlug) : undefined)
+    ?? (proposal.skillSlug !== undefined && isSafeSkillTargetScope(proposal.targetScope) && SKILL_NAME_RE.test(proposal.skillSlug)
+      ? resolveSkillProposalRelPath(proposal.targetScope, proposal.skillSlug)
+      : undefined)
   if (relPath === undefined) return { ok: false, reason: 'Missing target skill path to prune.' }
-  const absPath = join(dataDir, relPath)
+  const absPath = resolveContainedPath(dataDir, relPath, ['skills/', 'advisors/'])
+  if (absPath === undefined) return { ok: false, reason: `Skill prune path escapes cabinet home: "${relPath}".` }
   const prevContent = existsSync(absPath) ? readFileSync(absPath, 'utf8') : undefined
   if (existsSync(absPath)) {
     rmSync(absPath, { force: true })
-    const dir = join(absPath, '..')
+    const dir = resolve(absPath, '..')
     try {
       if (existsSync(dir) && readdirSync(dir).length === 0) rmSync(dir, { recursive: true, force: true })
     } catch {
@@ -418,6 +465,66 @@ export function pruneLearnedSkillOnDisk(
       resolvedAt: new Date().toISOString(),
       writtenRelPath: relPath,
       ...(prevContent !== undefined ? { previousContent: prevContent } : {}),
+    },
+  }
+}
+
+/** Persist an approved `rule` (`sleep-align`) proposal into `shared/MEMORY.md` with undo snapshot. */
+export function applyRuleProposalOnDisk(
+  dataDir: string,
+  proposal: GrowthProposalRecord,
+): { readonly ok: true; readonly record: GrowthProposalRecord } | { readonly ok: false; readonly reason: string } {
+  const relPath = proposal.targetFile ?? 'shared/MEMORY.md'
+  if (relPath !== 'shared/MEMORY.md' && relPath !== 'USER.md') {
+    return { ok: false, reason: `Unsupported rule target file "${relPath}".` }
+  }
+  const absPath = resolveContainedPath(dataDir, relPath, ['shared/', 'USER.md'])
+  if (absPath === undefined) return { ok: false, reason: `Rule target path escapes cabinet home: "${relPath}".` }
+  const line = stripInvisibleControls(proposal.lineText ?? proposal.summary).replace(/^[-*•]\s*/u, '').trim()
+  if (line === '') return { ok: false, reason: 'Rule proposal lineText is empty.' }
+  if (INJECTION_RE.test(line)) return { ok: false, reason: 'Rule proposal rejected by static anti-injection guard.' }
+
+  const prevContent = existsSync(absPath) ? readFileSync(absPath, 'utf8') : ''
+  const bullet = `- ${line}`
+  const nextContent = prevContent.includes(line)
+    ? prevContent
+    : `${prevContent.trimEnd()}${prevContent.trimEnd() === '' ? '' : '\n'}${bullet}\n`
+  mkdirSync(resolve(absPath, '..'), { recursive: true })
+  atomicWriteFileSync(absPath, nextContent)
+  return {
+    ok: true,
+    record: {
+      ...proposal,
+      status: 'applied',
+      resolvedAt: new Date().toISOString(),
+      writtenRelPath: relPath,
+      previousContent: prevContent,
+    },
+  }
+}
+
+/** Losslessly revert an applied `rule` proposal on disk. */
+export function revertRuleProposalOnDisk(
+  dataDir: string,
+  proposal: GrowthProposalRecord,
+): { readonly ok: true; readonly record: GrowthProposalRecord } | { readonly ok: false; readonly reason: string } {
+  const relPath = proposal.writtenRelPath ?? proposal.targetFile ?? 'shared/MEMORY.md'
+  if (relPath !== 'shared/MEMORY.md' && relPath !== 'USER.md') {
+    return { ok: false, reason: `Unsupported rule target file "${relPath}".` }
+  }
+  const absPath = resolveContainedPath(dataDir, relPath, ['shared/', 'USER.md'])
+  if (absPath === undefined) return { ok: false, reason: `Rule revert path escapes cabinet home: "${relPath}".` }
+  if (proposal.previousContent === undefined) {
+    return { ok: false, reason: 'Rule proposal lacks previousContent snapshot for revert.' }
+  }
+  mkdirSync(resolve(absPath, '..'), { recursive: true })
+  atomicWriteFileSync(absPath, proposal.previousContent)
+  return {
+    ok: true,
+    record: {
+      ...proposal,
+      status: 'reverted',
+      resolvedAt: new Date().toISOString(),
     },
   }
 }

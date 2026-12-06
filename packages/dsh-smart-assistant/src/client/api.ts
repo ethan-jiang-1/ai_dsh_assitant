@@ -150,7 +150,8 @@ export class CabinetClientStore {
     return this.trackMutation(async () => {
       const res = await callJson<T & { growthProposals?: readonly GrowthProposalRecord[]; growthTelemetry?: GrowthTelemetryStore }>(this.fetchFn, 'api/cabinet.growth', payload)
       if (res.growthProposals !== undefined) this.publish({ ...this.snapshot, growthProposals: res.growthProposals, ...(res.growthTelemetry ? { growthTelemetry: res.growthTelemetry } : {}) })
-      else if (payload.action !== 'kb-search' && payload.action !== 'list-skills') await this.refresh(true)
+      const a = payload.action
+      if (a !== 'kb-search' && a !== 'list-skills' && a !== 'export-skills' && a !== 'feedback') await this.refresh(true)
       return res
     })
   }

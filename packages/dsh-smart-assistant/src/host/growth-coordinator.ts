@@ -28,9 +28,11 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import {
   applyFailureModePatch,
+  applyRuleProposalOnDisk,
   applySkillProposalOnDisk,
   createGrowthProposalId,
   exportDesensitizedSkillsBundle,
+  extractKnowledgeGapCandidates,
   findSupersededKnowledgeFile,
   inspectKnowledgeDocumentReadability,
   lintSkillProposal,
@@ -44,6 +46,7 @@ import {
   recordKnowledgeGap,
   resolvePrimarySeat,
   resolveSkillProposalRelPath,
+  revertRuleProposalOnDisk,
   revertSkillProposalOnDisk,
   runSleepSynthesis,
   saveGrowthProposals,
@@ -55,6 +58,7 @@ import {
   type GrowthProposalRecord,
   type GrowthTelemetryStore,
   type KnowledgeClassification,
+  type KnowledgeGapCandidate,
   type KnowledgeTrust,
   type MatterRecord,
   type SeatSpec,
@@ -165,6 +169,8 @@ export class CabinetGrowthCoordinator {
         if (skillName !== '') {
           void this.host.withBrainWriteLock('brain:all', async () => {
             recordGrowthHit(this.host.dataDir, 'skills', skillName)
+          }).catch((err: unknown) => {
+            cabinetLogger(this.ctx, 'growth').warn(`telemetry skill hit failed: ${err instanceof Error ? err.message : String(err)}`)
           })
         }
       } else if (exec.name === 'kb_search') {
@@ -175,24 +181,31 @@ export class CabinetGrowthCoordinator {
             for (const m of matches.slice(0, 6)) {
               recordGrowthHit(this.host.dataDir, 'knowledge', `${m[1]}:${m[2]}`)
             }
+          }).catch((err: unknown) => {
+            cabinetLogger(this.ctx, 'growth').warn(`telemetry kb hit failed: ${err instanceof Error ? err.message : String(err)}`)
           })
         } else if (typeof args.query === 'string' && args.query.trim().length >= 3) {
           const seatId = this.host.resolveEffectiveSeat(exec.agent).id
           const query = args.query.trim()
           void this.host.withBrainWriteLock('brain:all', async () => {
             recordKnowledgeGap(this.host.dataDir, query, seatId)
+          }).catch((err: unknown) => {
+            cabinetLogger(this.ctx, 'growth').warn(`telemetry knowledge gap failed: ${err instanceof Error ? err.message : String(err)}`)
           })
         }
       }
     }))
 
     // Event-driven sleep synthesis on `compaction/summary` (NEVER `ctx.schedule` polling, always public `ownEvents()`).
-    this.hookDisposers.push(this.ctx.on('session/event' as never, ((sessionId: unknown, ev: unknown) => {
+    // Upstream DSH `session/event` emits `(session: Session, event: SessionEvent)`.
+    this.hookDisposers.push(this.ctx.on('session/event' as never, ((sessionOrId: unknown, ev: unknown) => {
       if (this.disposed) return
       const rec = asEventRecord(ev)
       if (rec.type !== 'compaction/summary') return
-      const sid = String(sessionId ?? '')
-      const live = this.ctx.agents.list().find(a => String(a.id) === sid)
+      const sid = typeof sessionOrId === 'string'
+        ? sessionOrId
+        : String((sessionOrId as { readonly id?: unknown } | undefined)?.id ?? '')
+      const live = sid !== '' ? this.ctx.agents.list().find(a => String(a.id) === sid) : undefined
       const samples = live !== undefined ? this.extractSessionCorrections(live) : []
       void this.runSleepCycle(samples).catch((err: unknown) => {
         cabinetLogger(this.ctx, 'growth').warn(`sleep cycle on compaction failed: ${err instanceof Error ? err.message : String(err)}`)
@@ -268,6 +281,29 @@ export class CabinetGrowthCoordinator {
     return exportDesensitizedSkillsBundle(this.listCabinetSkills())
   }
 
+  /** Surface eval-gated recurring knowledge gaps (`>= 2` zero-hit searches not yet covered by indexed KB docs). */
+  getKnowledgeGaps(seat?: SeatSpec): readonly KnowledgeGapCandidate[] {
+    const resolvedSeat = seat ?? resolvePrimarySeat(this.host.getManifest())
+    const collections = resolvedSeat !== undefined ? this.host.resolveSeatKnowledge(resolvedSeat, true) : []
+    const indexedDocumentNames: string[] = []
+    for (const c of collections) {
+      indexedDocumentNames.push(c.title)
+      if (existsSync(c.rootPath)) {
+        try {
+          for (const entry of readdirSync(c.rootPath)) {
+            if (!entry.startsWith('.') && entry !== 'index.yaml') indexedDocumentNames.push(entry)
+          }
+        } catch {
+          // ignore unreadable collection dir
+        }
+      }
+    }
+    return extractKnowledgeGapCandidates({
+      telemetry: loadGrowthTelemetry(this.host.dataDir),
+      indexedDocumentNames,
+    })
+  }
+
   dispose(): void {
     this.disposed = true
     for (const d of this.toolDisposers.values()) d()
@@ -329,7 +365,7 @@ export class CabinetGrowthCoordinator {
       }
       const existing = readFileSync(abs, 'utf8')
       const fm = input.failureMode?.trim() || input.body.trim()
-      const dryRun = applyFailureModePatch(existing, fm)
+      const dryRun = applyFailureModePatch(existing, fm, { untrustedContext: taint.untrustedInput })
       if (!dryRun.ok) return { ok: false, error: dryRun.reason }
       if (!dryRun.changed) return { ok: false, error: `Skill "${slug}" already contains that failure mode guard.` }
     } else {
@@ -393,7 +429,7 @@ export class CabinetGrowthCoordinator {
     const cwd = agent !== undefined ? this.host.resolveSessionCwd(agent) : this.host.deskDir
 
     let rawPath: string | undefined
-    const targetEv = own[coord.seq] ?? own.find((ev, idx) => ev.seq === coord.seq || idx === coord.seq)
+    const targetEv = own.find(ev => ev.seq === coord.seq) ?? own[coord.seq]
     if (targetEv !== undefined && (targetEv.type === 'deliverables/presented' || targetEv.type === 'workspace/changes')) {
       const files = targetEv.data?.files as ReadonlyArray<{ readonly path?: string }> | undefined
       rawPath = files?.[coord.index]?.path
@@ -491,66 +527,67 @@ export class CabinetGrowthCoordinator {
     const targetDir = targetScope === 'shared'
       ? join(this.host.dataDir, 'shared', 'knowledge')
       : join(this.host.dataDir, 'advisors', targetScope, 'knowledge')
-    const superseded = findSupersededKnowledgeFile(targetDir, input.fileName)
     const shouldApplyNow = input.confirm === true && !taint.untrustedInput && !confidentialLeakRisk
 
-    let writtenRelPath: string | undefined
-    let archivedRelPath: string | undefined
-    if (shouldApplyNow) {
-      const res = ingestFileIntoKnowledgeDir({
-        sourceCanonicalPath: input.sourceAbsPath,
-        targetDir,
-        fileName: input.fileName,
-        ...(input.supersedeOld !== false && superseded !== undefined ? { supersedeFileName: superseded } : {}),
-        indexMeta: {
-          id: targetScope === 'shared' ? 'shared-knowledge' : `${targetScope}-knowledge`,
-          title: targetScope === 'shared' ? '全员共享资料库' : `${targetSeat.displayName}专属资料库`,
-          description: targetScope === 'shared' ? '跨幕僚共享只读参考资料与口径文档' : `${targetSeat.displayName}专属只读参考资料`,
-          classification: requestedClass,
-          trust: effectiveTrust,
-        },
-      })
-      writtenRelPath = relative(this.host.dataDir, res.targetAbsPath).replaceAll('\\', '/')
-      if (res.archivedAbsPath !== undefined) {
-        archivedRelPath = relative(this.host.dataDir, res.archivedAbsPath).replaceAll('\\', '/')
+    const proposal = await this.host.withBrainWriteLock('brain:all', async () => {
+      const superseded = findSupersededKnowledgeFile(targetDir, input.fileName)
+      let writtenRelPath: string | undefined
+      let archivedRelPath: string | undefined
+      if (shouldApplyNow) {
+        const res = ingestFileIntoKnowledgeDir({
+          sourceCanonicalPath: input.sourceAbsPath,
+          targetDir,
+          fileName: input.fileName,
+          ...(input.supersedeOld !== false && superseded !== undefined ? { supersedeFileName: superseded } : {}),
+          indexMeta: {
+            id: targetScope === 'shared' ? 'shared-knowledge' : `${targetScope}-knowledge`,
+            title: targetScope === 'shared' ? '全员共享资料库' : `${targetSeat.displayName}专属资料库`,
+            description: targetScope === 'shared' ? '跨幕僚共享只读参考资料与口径文档' : `${targetSeat.displayName}专属只读参考资料`,
+            classification: requestedClass,
+            trust: effectiveTrust,
+          },
+        })
+        writtenRelPath = relative(this.host.dataDir, res.targetAbsPath).replaceAll('\\', '/')
+        if (res.archivedAbsPath !== undefined) {
+          archivedRelPath = relative(this.host.dataDir, res.archivedAbsPath).replaceAll('\\', '/')
+        }
+        this.host.refreshSeatSnapshot(
+          targetScope === 'shared' ? undefined : targetScope,
+          `资料库新增「${input.fileName}」（${readability.chunkCount} 个章节块，可用 kb_search 检索）`,
+        )
       }
-      this.host.refreshSeatSnapshot(
-        targetScope === 'shared' ? undefined : targetScope,
-        `资料库新增「${input.fileName}」（${readability.chunkCount} 个章节块，可用 kb_search 检索）`,
-      )
-    }
 
-    const proposal: GrowthProposalRecord = {
-      id: createGrowthProposalId(`kb:${targetScope}:${input.fileName}`),
-      kind: 'knowledge',
-      origin: input.sourceKind === 'deliverable' ? 'deliverable-distill' : 'user-explicit',
-      status: shouldApplyNow ? 'applied' : 'pending',
-      createdAt: new Date().toISOString(),
-      ...(shouldApplyNow ? { resolvedAt: new Date().toISOString() } : {}),
-      ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
-      targetScope,
-      title: input.fileName,
-      summary: shouldApplyNow
-        ? `已存入${targetScope === 'shared' ? '全员共享库' : targetSeat.displayName}（${readability.chunkCount} 个章节块）`
-        : `待确认存入${targetScope === 'shared' ? '全员共享库' : targetSeat.displayName}（${readability.chunkCount} 个章节块${superseded ? `，将归档旧版 ${superseded}` : ''}）`,
-      untrustedContext: taint.untrustedInput,
-      confidentialContext: confidentialLeakRisk || taint.confidentialRead,
-      sourceFileName: input.fileName,
-      sourceKind: input.sourceKind,
-      sourceRef: input.sourceAbsPath,
-      classification: requestedClass,
-      trust: effectiveTrust,
-      ...(superseded !== undefined ? { supersededRelPath: superseded } : {}),
-      ...(archivedRelPath !== undefined ? { archivedRelPath } : {}),
-      ...(writtenRelPath !== undefined ? { writtenRelPath } : {}),
-      chunkCount: readability.chunkCount,
-      tocCount: readability.toc.length,
-      ...(readability.warning !== undefined ? { readabilityWarning: readability.warning } : {}),
-    }
+      const rec: GrowthProposalRecord = {
+        id: createGrowthProposalId(`kb:${targetScope}:${input.fileName}`),
+        kind: 'knowledge',
+        origin: input.sourceKind === 'deliverable' ? 'deliverable-distill' : 'user-explicit',
+        status: shouldApplyNow ? 'applied' : 'pending',
+        createdAt: new Date().toISOString(),
+        ...(shouldApplyNow ? { resolvedAt: new Date().toISOString() } : {}),
+        ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
+        targetScope,
+        title: input.fileName,
+        summary: shouldApplyNow
+          ? `已存入${targetScope === 'shared' ? '全员共享库' : targetSeat.displayName}（${readability.chunkCount} 个章节块）`
+          : `待确认存入${targetScope === 'shared' ? '全员共享库' : targetSeat.displayName}（${readability.chunkCount} 个章节块${superseded ? `，将归档旧版 ${superseded}` : ''}）`,
+        untrustedContext: taint.untrustedInput,
+        confidentialContext: confidentialLeakRisk || taint.confidentialRead,
+        sourceFileName: input.fileName,
+        sourceKind: input.sourceKind,
+        sourceRef: input.sourceAbsPath,
+        classification: requestedClass,
+        trust: effectiveTrust,
+        ...(superseded !== undefined ? { supersededRelPath: superseded } : {}),
+        ...(archivedRelPath !== undefined ? { archivedRelPath } : {}),
+        ...(writtenRelPath !== undefined ? { writtenRelPath } : {}),
+        chunkCount: readability.chunkCount,
+        tocCount: readability.toc.length,
+        ...(readability.warning !== undefined ? { readabilityWarning: readability.warning } : {}),
+      }
 
-    await this.host.withBrainWriteLock('brain:all', async () => {
       const list = loadGrowthProposals(this.host.dataDir)
-      saveGrowthProposals(this.host.dataDir, [...list, proposal])
+      saveGrowthProposals(this.host.dataDir, [...list, rec])
+      return rec
     })
 
     return { ok: true, status: shouldApplyNow ? 'applied' : 'pending', proposal, readability }
@@ -607,6 +644,9 @@ export class CabinetGrowthCoordinator {
           : join(this.host.dataDir, 'advisors', target.targetScope, 'knowledge')
         const targetSeat = target.targetScope === 'shared' ? undefined : this.host.getSeatById(target.targetScope)
         const cls = edits?.classification ?? target.classification ?? 'internal'
+        if (targetSeat?.preset === 'cabinet-external' && cls === 'confidential') {
+          return { ok: false as const, error: 'External-tier seats cannot ingest or own confidential knowledge collections.' }
+        }
         const res = ingestFileIntoKnowledgeDir({
           sourceCanonicalPath: src,
           targetDir,
@@ -648,12 +688,18 @@ export class CabinetGrowthCoordinator {
         return { ok: true as const, record: res.record, proposals: selectActiveGrowthProposals(nextList) }
       }
 
-      if (target.kind === 'rule' && decision === 'confirm') {
-        const nextRec: GrowthProposalRecord = { ...target, status: 'applied', resolvedAt: new Date().toISOString() }
-        const nextList = list.map((r, i) => (i === idx ? nextRec : r))
+      if (target.kind === 'rule') {
+        const res = decision === 'confirm'
+          ? applyRuleProposalOnDisk(this.host.dataDir, target)
+          : revertRuleProposalOnDisk(this.host.dataDir, target)
+        if (!res.ok) return { ok: false as const, error: res.reason }
+        const nextList = list.map((r, i) => (i === idx ? res.record : r))
         saveGrowthProposals(this.host.dataDir, nextList)
-        this.host.recordMemoryChange(`已确认跨席口径对齐：${target.title}`)
-        return { ok: true as const, record: nextRec, proposals: selectActiveGrowthProposals(nextList) }
+        this.host.refreshSeatSnapshot(
+          undefined,
+          decision === 'confirm' ? `已确认跨席口径对齐：${target.title}` : `已撤回跨席口径对齐：${target.title}`,
+        )
+        return { ok: true as const, record: res.record, proposals: selectActiveGrowthProposals(nextList) }
       }
 
       return { ok: false as const, error: `Action "${decision}" is not supported for proposal kind "${target.kind}".` }
@@ -847,10 +893,18 @@ export class CabinetGrowthCoordinator {
               if (b === null || typeof b !== 'object') continue
               const fb = b as { readonly type?: unknown; readonly attachment?: { readonly attachmentId?: unknown; readonly name?: unknown } }
               if (fb.type === 'file' && fb.attachment?.attachmentId === attachmentId && typeof attachmentsSvc?.fileHostPath === 'function') {
-                sourceAbsPath = attachmentsSvc.fileHostPath(fb.attachment)
-                fileName = typeof fb.attachment.name === 'string' && fb.attachment.name.trim() !== '' ? fb.attachment.name.trim() : basename(sourceAbsPath)
-                sourceKind = 'attachment'
-                break
+                let resolvedPath: string | undefined
+                try {
+                  resolvedPath = attachmentsSvc.fileHostPath(fb.attachment)
+                } catch {
+                  resolvedPath = undefined
+                }
+                if (typeof resolvedPath === 'string' && resolvedPath.trim() !== '') {
+                  sourceAbsPath = resolvedPath
+                  fileName = typeof fb.attachment.name === 'string' && fb.attachment.name.trim() !== '' ? fb.attachment.name.trim() : basename(resolvedPath)
+                  sourceKind = 'attachment'
+                  break
+                }
               }
             }
             if (sourceAbsPath !== undefined) break

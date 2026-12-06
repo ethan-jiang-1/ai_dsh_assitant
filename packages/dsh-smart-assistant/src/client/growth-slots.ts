@@ -21,13 +21,13 @@ function scanTurnGrowth(snap: unknown, turnNum: number): TurnGrowthScan {
   for (const k of s?.locations?.getTurn?.(turnNum) ?? []) {
     const node = s?.nodes?.get?.(k), root = (node?.kind === 'tool-call' || node?.kind === 'tool') ? node.data?.root : undefined
     if (!root) continue
-    const call = root.call as { name?: string; arguments?: string } | undefined
+    const call = root.call as { name?: string; argsRaw?: string; arguments?: string } | undefined
     const name = String(root.name ?? call?.name ?? ''), text = resultText(root)
     if (name === 'propose_skill' || name === 'ingest_knowledge') {
       const id = parseObj(text)?.proposalId
       if (typeof id === 'string' && !proposalIds.includes(id)) proposalIds.push(id)
     } else if (name === 'skill') {
-      const n = parseObj(String(call?.arguments ?? root.arguments ?? ''))?.name
+      const n = parseObj(String(call?.argsRaw ?? root.argsRaw ?? call?.arguments ?? root.arguments ?? ''))?.name
       if (typeof n === 'string' && n.trim() !== '') skills.add(n.trim())
     } else if (name === 'kb_search') {
       for (const m of text.matchAll(/^- \[([^\]]+)\]\s+([^:\n]+):L\d+/gmu)) kbDocs.add(`${m[1]}:${m[2]}`)
@@ -76,7 +76,7 @@ export function createGrowthTurnTail(store: CabinetClientStore): (props: { turn?
     if (cards.length === 0 && scan.skills.length === 0 && scan.kbDocs.length === 0) return null
     const sendNeg = (kind: 'skills' | 'knowledge', key: string): void => {
       void store.growthOp({ action: 'feedback', kind, key }).then(
-        () => { setOpenKey(undefined); showCabinetToast(t('已记入负反馈，后续自动降低该项权重', 'Feedback recorded'), { tone: 'success' }) },
+        () => { setOpenKey(undefined); showCabinetToast(t('已记入负反馈', 'Feedback recorded'), { tone: 'success' }) },
         (e: unknown) => showCabinetToast(fmtErr(e, lang), { tone: 'warning' }),
       )
     }
