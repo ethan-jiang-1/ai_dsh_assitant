@@ -1417,6 +1417,40 @@ describe('BUG-427 empty pending_confirm stays out of the awaiting queue', () => 
     expect(classifyMatterForBoard(realMatter, state, undefined, undefined, false, 'zh').bucket).toBe('waiting')
     expect(lobbyAwaitingTotals([emptyMatter, realMatter])).toEqual({ matters: 1, items: 1 })
   })
+
+  it('BUG-450: idle turned matters never appear in「办理中」, while actively running ones still do', () => {
+    const idleWithDeliv = {
+      matterId: 'm-turned-deliv', title: 'AI谈判打法', originSessionId: 's', sessionId: 's-td',
+      status: 'turned', deliverableState: 'review', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-03T00:00:00Z',
+      linkedDispatchIds: [], deliverableDirs: ['deliverables/2026-12-03-plan'], pendingItems: [],
+    } as never
+    const idleChatOnly = {
+      matterId: 'm-turned-chat', title: '川菜大餐厅', originSessionId: 's', sessionId: 's-tc',
+      status: 'turned', createdAt: '2026-12-05T00:00:00Z', updatedAt: '2026-12-05T01:00:00Z',
+      linkedDispatchIds: [], deliverableDirs: [], pendingItems: [],
+    } as never
+    const state = {
+      activeDispatches: [],
+      deliverables: [{ dir: 'deliverables/2026-12-03-plan', title: 'Plan', files: ['README.md'], updatedAt: '2026-12-03' }],
+    } as never
+
+    const withDeliv = classifyMatterForBoard(idleWithDeliv, state, { running: false }, { id: 's-td', running: false }, false, 'zh')
+    expect(withDeliv.bucket).toBe('done')
+    expect(withDeliv.dot).toBe('done')
+    expect(withDeliv.subText).toBe('1 份成果 · 可归档')
+    expect(matterView(idleWithDeliv, 'zh')).toMatchObject({ label: '待你复核', cls: '' })
+
+    const chatOnly = classifyMatterForBoard(idleChatOnly, state, { running: false }, { id: 's-tc', running: false }, false, 'zh')
+    expect(chatOnly.bucket).toBe('done')
+    expect(chatOnly.dot).toBe('done')
+    expect(chatOnly.subText).toBe('已回复 · 可归档')
+    expect(matterView(idleChatOnly, 'zh')).toMatchObject({ label: '已回复', cls: '' })
+
+    // Complementary positive case: a turned matter whose session or dispatch is genuinely running stays in active.
+    const runningNow = classifyMatterForBoard(idleChatOnly, state, { running: true }, undefined, false, 'zh')
+    expect(runningNow.bucket).toBe('active')
+    expect(runningNow.dot).toBe('ongoing')
+  })
 })
 
 

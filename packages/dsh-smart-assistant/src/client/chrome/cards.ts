@@ -15,7 +15,7 @@ export const tierBadge = (preset?: string, lang: 'zh' | 'en' = 'zh'): string =>
 const MATTER_STATUS_TABLE: Readonly<Record<string, readonly [cls: string, zh: string, en: string]>> = {
   opening: ['run', '立项中…', 'Opening…'], delivered: ['ok', '✓ 已交付', '✓ Ready'], done: ['ok', '✓ 已交付', '✓ Ready'],
   pending_confirm: ['warn', '待你拍板', 'Awaiting your call'], waiting_approval: ['warn', '待你确认', 'Needs review'],
-  turned: ['run', '对话中', 'In conversation'], error: ['warn', '立项失败', 'Failed'], archived: ['', '已归档', 'Archived'],
+  turned: ['', '已回复', 'Replied'], error: ['warn', '立项失败', 'Failed'], archived: ['', '已归档', 'Archived'],
 }
 export function matterStatusInfo(status: string, lang: 'zh' | 'en'): { cls: string; txt: string } {
   const row = MATTER_STATUS_TABLE[status] ?? ['run', '执行中', 'Active']
@@ -34,7 +34,7 @@ export function matterView(matter: Pick<MatterRecord, 'status' | 'pendingQuestio
   // BUG-427: `pending_confirm` alone only says the deliverable self-declares draft/review; an
   // orange「等你拍板」is honest only when there really is something to decide.
   const awaiting = matter.status === 'waiting_approval' || matter.pendingQuestion === true || pendingItems.length > 0
-  const reviewOnly = matter.status === 'pending_confirm' && !awaiting
+  const reviewOnly = (matter.status === 'pending_confirm' || (matter.status === 'turned' && matter.deliverableDirs.length > 0)) && !awaiting
   const delivery: MatterView['delivery'] = matter.deliverableDirs.length === 0 ? 'none' : (matter.status === 'delivered' && matter.deliverableState !== 'draft' && matter.deliverableState !== 'review' ? 'final' : 'draft')
   const label = reviewOnly ? tr('待你复核', 'Ready for review', lang) : pendingItems.length > 0 && (matter.status === 'delivered' || matter.status === 'turned' || matter.status === 'active') ? tr(`待你拍板 ${String(pendingItems.length)} 项`, `${String(pendingItems.length)} awaiting you`, lang) : matter.pendingQuestion === true && base.cls !== 'warn' ? tr('待你回答', 'Awaiting answer', lang) : base.txt
   const cls = reviewOnly ? '' : (pendingItems.length > 0 || matter.pendingQuestion === true) && base.cls !== 'warn' ? 'warn' : base.cls

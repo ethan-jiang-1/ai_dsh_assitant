@@ -41,7 +41,7 @@ export function createSeatLeading(store: CabinetClientStore): (props: { sessionI
 }
 
 const smTxt = (text: string) => ce('span', { style: { fontSize: '11px' } }, text), smTag = (text: string, mod = '') => ce('span', { className: `dsha-cab-tag${mod ? ` ${mod}` : ''}` }, text)
-const MATTER_HOVER_STATUS: Readonly<Record<string, readonly [cls: string, zh: string, en: string]>> = { delivered: ['ok', '✓ 已交付', '✓ Ready'], waiting_approval: ['warn', '⚠ 待确认', '⚠ Approval'], turned: ['', '◉ 对话中', '◉ In conversation'], archived: ['', '已归档', 'Archived'] }
+const MATTER_HOVER_STATUS: Readonly<Record<string, readonly [cls: string, zh: string, en: string]>> = { delivered: ['ok', '✓ 已交付', '✓ Ready'], waiting_approval: ['warn', '⚠ 待确认', '⚠ Approval'], turned: ['', '已回复', 'Replied'], archived: ['', '已归档', 'Archived'] }
 
 export function createSeatHover(store: CabinetClientStore): (props: { sessionId: string }) => ReturnType<typeof ce> | null {
   return function CabinetSeatHover({ sessionId }) {

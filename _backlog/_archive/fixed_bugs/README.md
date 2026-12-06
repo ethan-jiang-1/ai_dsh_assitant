@@ -342,3 +342,6 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-447](BUG-447-permission-slash-command-leak-and-probe-false-green.md) | `cordis.patch.yml` 禁用宿主 `permission` 移除 `/permission` 泄漏并登记台账，修复 `webui-ux-walk` 斜杠菜单正则假绿 | 2026-12-06 |
 | [BUG-448](BUG-448-eval-sdk-engine-leaks-root-coding-tools.md) | `checks/eval` `sdk` 引擎剥离根平面编程/外网/办公工具对齐 `web-app` 三档隔离，并兼容 `24,390` 千分位逗号（live `sealed-must-call-cabinet-calc` 3/3 绿） | 2026-12-06 |
 | [BUG-449](BUG-449-ssrf-ipv6-transition-prefixes.md) | `cabinet-core` `ssrf.ts` 补齐 IPv6 过渡前缀（NAT64 / 6to4 / SIIT / Teredo / 文档段）与字面量 `198.18.0.0/15` / TEST-NET 拦截 | 2026-12-06 |
+| [BUG-450](BUG-450-idle-turned-matters-shown-as-in-progress.md) | 左侧动作板不再把空闲 `turned` 专事归入「办理中」，收敛为「已交卷（N 份成果 / 已回复 · 可归档）」并与顶栏中性状态对齐 | 2026-12-07 |
+| [BUG-451](BUG-451-deliverable-dir-hijacked-by-later-matter.md) | `MatterCoordinator.dirOwners` 升级为派单/会话直接归属 + 日期护栏分层裁决，剔除后建专事对历史交付目录的抢占并恢复原主归属 | 2026-12-07 |
+| [BUG-452](BUG-452-stale-and-closed-items-stuck-in-awaiting-decision.md) | 交付契约识别关档/作废与 `delivered` 终态，`extractPendingItems` 跳过关档与已拍板子块，`mergePendingItems` 在重读活交付物时收敛清掉过时与历史脏项 | 2026-12-07 |

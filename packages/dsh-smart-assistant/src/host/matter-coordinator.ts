@@ -17,6 +17,8 @@ import {
   collectDeliverableDirs,
   ensureDeskBoundaryMarker,
   extractPendingItems,
+  isActionablePendingLine,
+  isDeliverableClosedOrVoid,
   isSubstantiveSummary,
   mergePendingItems,
   readDeliverableBundle,
@@ -150,22 +152,72 @@ export class MatterCoordinator {
   }
 
   /**
-   * BUG-439: `deliverableDirs` had no ownership, so a matter could promote another matter's
-   * bundle (or a `deliverables/**` glob). A bundle slug starts with its creation date: the latest
-   * matter created on/before that date owns it; without a parseable date the earliest declaration
-   * wins. Every other matter drops the dir. Unowned real directories stay with their observer.
+   * BUG-439/451: `deliverableDirs` ownership resolution.
+   * 1. Tier-1 (authoritative): dispatches that explicitly produced `rec.deliverableDir` for an
+   *    existing `rec.matterId` always own that directory, regardless of passive claims elsewhere.
+   * 2. Tier-2 (matter claims): existing `matter.deliverableDirs` (plus optional `extraClaim` for the
+   *    matter currently being updated/reconciled), rejecting non-dispatch claims where a dated
+   *    directory predates the matter's UTC creation date by >1 calendar day (timezone-safe).
+   *    Among eligible claims (`createdAt <= dirDate`), the latest eligible matter wins.
    */
-  private dirOwners(): ReadonlyMap<string, string> {
-    const claims = new Map<string, Array<{ readonly matterId: string; readonly createdAt: string }>>()
-    for (const matter of this.ctx.cabinetHost.getMatters()) {
-      for (const dir of matter.deliverableDirs) {
-        if (dir === '') continue
-        const list = claims.get(dir) ?? []
-        list.push({ matterId: matter.matterId, createdAt: matter.createdAt })
-        claims.set(dir, list)
+  private dirOwners(
+    extraClaim?: { readonly matterId: string; readonly createdAt: string; readonly dirs: readonly string[] },
+  ): ReadonlyMap<string, string> {
+    const matters = this.ctx.cabinetHost.getMatters()
+    const mattersById = new Map(matters.map(m => [m.matterId, m]))
+    const owners = new Map<string, string>()
+
+    const dirPredatesWithEarlierMatter = (dir: string, matterId: string, createdAt: string): boolean => {
+      const date = /^deliverables\/(\d{4}-\d{2}-\d{2})-/u.exec(dir)?.[1]
+      if (date === undefined) return false
+      const dirMs = Date.parse(`${date}T00:00:00Z`)
+      const matterMs = Date.parse(`${createdAt.slice(0, 10)}T00:00:00Z`)
+      if (!Number.isFinite(dirMs) || !Number.isFinite(matterMs) || matterMs - dirMs <= 86_400_000) return false
+      return matters.some(other => other.matterId !== matterId && other.createdAt.slice(0, 10) <= date)
+    }
+
+    // Tier 1a: dispatch-authored ownership beats passive prose/read mentions, while still rejecting
+    // historically mis-stamped dispatches whose bundle predates the matter when an earlier matter exists.
+    const dispatchClaims = new Map<string, { readonly matterId: string; readonly queuedAt: string; readonly dispatchId: string }>()
+    for (const rec of this.getDispatches()) {
+      const recMatter = rec.matterId !== undefined ? mattersById.get(rec.matterId) : undefined
+      if (recMatter === undefined) continue
+      const dir = rec.deliverableDir
+      if (dir === undefined || dir === '') continue
+      if (dirPredatesWithEarlierMatter(dir, recMatter.matterId, recMatter.createdAt)) continue
+      const prev = dispatchClaims.get(dir)
+      if (prev === undefined || rec.queuedAt.localeCompare(prev.queuedAt) < 0 || (rec.queuedAt === prev.queuedAt && rec.dispatchId.localeCompare(prev.dispatchId) < 0)) {
+        dispatchClaims.set(dir, { matterId: recMatter.matterId, queuedAt: rec.queuedAt, dispatchId: rec.dispatchId })
       }
     }
-    const owners = new Map<string, string>()
+    for (const [dir, claim] of dispatchClaims) owners.set(dir, claim.matterId)
+
+    // Tier 1b: direct tool-observed provenance on a matter's own session (unless owned by Tier 1a).
+    const sessionObservedOwners = new Map<string, string>()
+    for (const matter of matters) {
+      for (const dir of this.observedDeliverableDirs(matter.sessionId)) {
+        if (dir !== '' && !owners.has(dir) && !sessionObservedOwners.has(dir)) {
+          sessionObservedOwners.set(dir, matter.matterId)
+        }
+      }
+    }
+
+    // Tier 2: persisted matter claims + current candidate claims (rejecting predating hijackers).
+    const claims = new Map<string, Array<{ readonly matterId: string; readonly createdAt: string }>>()
+    const addClaim = (dir: string, matterId: string, createdAt: string): void => {
+      if (dir === '' || owners.has(dir)) return
+      const directOwner = sessionObservedOwners.get(dir)
+      if (directOwner !== matterId && dirPredatesWithEarlierMatter(dir, matterId, createdAt)) return
+      const list = claims.get(dir) ?? []
+      if (!list.some(item => item.matterId === matterId)) list.push({ matterId, createdAt })
+      claims.set(dir, list)
+    }
+    for (const matter of matters) {
+      for (const dir of matter.deliverableDirs) addClaim(dir, matter.matterId, matter.createdAt)
+    }
+    if (extraClaim !== undefined) {
+      for (const dir of extraClaim.dirs) addClaim(dir, extraClaim.matterId, extraClaim.createdAt)
+    }
     for (const [dir, list] of claims) {
       const date = /^deliverables\/(\d{4}-\d{2}-\d{2})-/u.exec(dir)?.[1]
       const byRecency = [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.matterId.localeCompare(b.matterId))
@@ -173,20 +225,24 @@ export class MatterCoordinator {
       const owner = (eligible.length > 0 ? eligible : [...byRecency].reverse())[0]
       if (owner !== undefined) owners.set(dir, owner.matterId)
     }
+    for (const [dir, matterId] of sessionObservedOwners) {
+      if (!owners.has(dir)) owners.set(dir, matterId)
+    }
     return owners
   }
 
   /**
-   * BUG-436/439 write-time gate: only real, non-empty desk directories that either belong to
-   * this matter or are still unclaimed may enter its `deliverableDirs`.
+   * BUG-436/439/451 write-time gate: only real, non-empty desk directories that belong to
+   * this matter (and do not predate it without dispatch provenance) may enter `deliverableDirs`.
    */
   private ownedDeliverableDirs(matterId: string, dirs: readonly string[]): readonly string[] {
-    const owners = this.dirOwners()
+    const matter = this.ctx.cabinetHost.getMatterById(matterId)
+    const owners = this.dirOwners(matter !== undefined ? { matterId, createdAt: matter.createdAt, dirs } : undefined)
     const out: string[] = []
     for (const dir of dirs) {
       if (dir === '' || out.includes(dir)) continue
       const owner = owners.get(dir)
-      if (owner !== undefined && owner !== matterId) continue
+      if (matter !== undefined ? owner !== matterId : (owner !== undefined && owner !== matterId)) continue
       if (!this.dirHasFiles(join(this.ctx.cabinetHost.deskDir, dir))) continue
       out.push(dir)
     }
@@ -260,6 +316,12 @@ export class MatterCoordinator {
     for (const dir of dirs) {
       const bundle = readDeliverableBundle(deskDir, dir)
       if (!bundle.ok) continue
+      const readmeClosed = bundle.readmeContent !== undefined && isDeliverableClosedOrVoid(bundle.readmeContent)
+      const primaryClosed = isDeliverableClosedOrVoid(bundle.primaryContent)
+      if (readmeClosed || primaryClosed) {
+        texts.push(readmeClosed ? bundle.readmeContent! : bundle.primaryContent)
+        continue
+      }
       if (bundle.readmeContent !== undefined) texts.push(bundle.readmeContent)
       if (bundle.primaryContent !== bundle.readmeContent) {
         texts.push(bundle.primaryContent)
@@ -387,7 +449,9 @@ export class MatterCoordinator {
       && newestDeliverableAt !== undefined
       && Date.parse(answeredStamp) >= newestDeliverableAt
     const deliverableTexts = answeredSinceDelivery ? [] : (inspected?.texts ?? [])
-    return mergePendingItems(current.pendingItems, extractPendingItems([...deliverableTexts, reply]), false)
+    return mergePendingItems(current.pendingItems, extractPendingItems([...deliverableTexts, reply]), false, {
+      replaceDeliverables: !answeredSinceDelivery && inspected !== undefined,
+    })
   }
 
   syncMatterFromDispatch(record: DispatchRecord, reply?: string): void {
@@ -523,7 +587,7 @@ export class MatterCoordinator {
         const summary = this.matterSummaryCandidate(current, undefined, hasDeliverables, conclusion)
         const contractConfirmed = inspected?.state === 'confirmed' || status === 'delivered'
         const pendingItems = !hasDeliverables && !contractConfirmed
-          ? (current.pendingItems ?? [])
+          ? (current.pendingItems ?? []).filter(item => item.source !== 'deliverable' && isActionablePendingLine(item.label))
           : this.resolveMatterPendingItems(current, deliverableDirs, inspected, undefined, contractConfirmed)
         const { deliverableState: _previousState, summary: _previousSummary, ...base } = current
         const repairedSummary = conclusion === undefined && /^>\s*/u.test(current.summary ?? '') ? undefined : summary

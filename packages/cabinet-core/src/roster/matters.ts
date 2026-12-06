@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
 import type { ReadResult } from '../safety/result.ts'
 import { scanMarkdownLines } from '../verify/markdown-scan.ts'
-import type { DeliverableContractState } from './deliverable-contract.ts'
+import { isDeliverableClosedOrVoid, type DeliverableContractState } from './deliverable-contract.ts'
 
 /**
  * Matter lifecycle (BUG-098 + BUG-109): `active` (dispatch running) -> `waiting_approval`
@@ -263,8 +263,15 @@ const HEADING_RE = /^(#{1,6})[ \t]+(.+)$/u
 /** BUG-435: never lose the options the principal must decide on — keep the full decision
  * text (400 chars is a storage guard, not the old 90-char sentence cut). */
 const MAX_PENDING_LABEL_CHARS = 400
-/** BUG-434: leading metadata is not a decision; drop it before it reaches the queue. */
-const PENDING_META_LINE_RE = /^(?:交付状态|状态|status|版本(?:状态)?|version|口径纪律|口径说明|口径约定|备注|说明|注意)\s*[:：]/iu
+/** BUG-434/452: leading metadata & informational notes are not decisions; drop before queue. */
+const PENDING_META_LINE_RE = /^(?:交付状态|状态|status|版本(?:状态)?|version|口径纪律|口径说明|口径约定|金额口径|价格口径|数据口径|执行提示|执行说明|处置(?:说明|结果)?|处理结果|变更记录|备注|说明|注意)\s*[:：]/iu
+/** BUG-452: closed/voided/already-decided rows never belong in「等你拍板」. */
+const PENDING_RESOLVED_LINE_RE = /^(?:⛔|❌|✅|✓|✔)|^(?:已(?:拍板|定稿|确认|选定|决定|批准|关档|作废|结案|关闭|取消|处置)|关档|作废|选档\s*[:：]\s*(?:主人|您|你)?已?(?:选定|确认|拍板|定为))/u
+const PENDING_VOID_LINE_RE = /本(?:方案|文件|文档|包)[^\n]{0,20}(?:整体作废|已作废|不再执行|已关档)/u
+/** BUG-452: headings/bold subheadings marking resolved or archived sub-blocks inside a pending section. */
+const RESOLVED_SECTION_RE = /(?:^|[\s（(])(?:历史未决|关档前|已拍板|已定稿|已确认|已选定|已处置|已解决|已关闭|已关档|已作废)/u
+const RESUME_PENDING_SUB_RE = /^待(?:回填|补充|确认|拍板|定|校准|核定)/u
+const BOLD_SUBHEADING_RE = /^\*\*([^*]{2,80})\*\*(?:[ \t]*[（(][^)）]{0,60}[)）])?[ \t]*[:：]?[ \t]*$/u
 /** BUG-434: process notes that mention「拍板」but carry no choice of their own. */
 const PENDING_FLOW_NOTE_RE = /^(?:本文件|本文|文档)[^\n]{0,40}(?:转|进入)\s*(?:final|定稿)|^(?:[^，,。；;]{0,14})?拍板后[，,、]?[^\n]{0,30}(?:转|进入)\s*(?:final|定稿)|^(?:待|等)(?:拍板|确认)后[^\n]{0,20}(?:转|进入)/iu
 /** BUG-434: an explanatory「已知的…折衷」is only actionable when it actually asks to choose. */
@@ -285,10 +292,12 @@ function cleanPendingLabel(raw: string): string {
   return stripped.length > MAX_PENDING_LABEL_CHARS ? `${stripped.slice(0, MAX_PENDING_LABEL_CHARS - 1)}…` : stripped
 }
 
-/** BUG-434: a line is actionable only when it is not metadata and carries a decision cue. */
-function isActionablePendingLine(label: string): boolean {
+/** BUG-434/452: a line is actionable only when it is not metadata, resolved/voided, or a non-choice note. */
+export function isActionablePendingLine(label: string): boolean {
   if (label.startsWith('>')) return false
   if (PENDING_META_LINE_RE.test(label)) return false
+  if (PENDING_RESOLVED_LINE_RE.test(label)) return false
+  if (PENDING_VOID_LINE_RE.test(label)) return false
   if (PENDING_FLOW_NOTE_RE.test(label)) return false
   if (PENDING_EXPLANATION_RE.test(label) && !PENDING_ACTION_RE.test(label)) return false
   return true
@@ -342,33 +351,57 @@ export function extractPendingItems(
   }
   for (const text of texts) {
     if (text === undefined || text.trim() === '') continue
+    if (isDeliverableClosedOrVoid(text)) continue
     let sectionLevel = 0
     let sectionHit = false
+    let sectionPaused = false
     const scanned = scanMarkdownLines(text)
     for (const entry of scanned) {
       if (entry.inFence) continue
       const line = entry.trimmed
       if (line === '' || line.startsWith('|') || line.startsWith('---') || line.startsWith('>')) continue
       const heading = HEADING_RE.exec(line)
-      const boldHeading = /^\*\*[^*]{2,80}\*\*[ \t]*$/u.test(line)
+      const boldSub = BOLD_SUBHEADING_RE.exec(line)
       if (heading !== null) {
         const level = heading[1]!.length
         const title = heading[2]!
+        if (RESOLVED_SECTION_RE.test(title)) {
+          sectionLevel = 0
+          sectionPaused = false
+          continue
+        }
         if (PENDING_MARKER_RE.test(title)) {
           sectionLevel = level
           sectionHit = true
+          sectionPaused = false
           continue
         }
-        if (sectionLevel > 0 && level <= sectionLevel) sectionLevel = 0
-        if (sectionLevel > 0) push(title, 'deliverable')
+        if (sectionLevel > 0 && level <= sectionLevel) {
+          sectionLevel = 0
+          sectionPaused = false
+        }
+        if (sectionLevel > 0 && !sectionPaused) push(title, 'deliverable')
         continue
       }
-      if (boldHeading) {
-        if (PENDING_MARKER_RE.test(line)) { sectionLevel = 3; sectionHit = true; continue }
-        if (sectionLevel > 0) { push(line, 'deliverable'); continue }
+      if (boldSub !== null) {
+        const boldTitle = boldSub[1]!
+        if (RESOLVED_SECTION_RE.test(boldTitle)) {
+          if (sectionLevel > 0) sectionPaused = true
+          continue
+        }
+        if (PENDING_MARKER_RE.test(boldTitle) || RESUME_PENDING_SUB_RE.test(boldTitle)) {
+          sectionLevel = sectionLevel > 0 ? sectionLevel : 3
+          sectionHit = true
+          sectionPaused = false
+          continue
+        }
+        if (sectionLevel > 0 && !sectionPaused && /^\*\*[^*]{2,80}\*\*[ \t]*$/u.test(line)) {
+          push(line, 'deliverable')
+          continue
+        }
         continue
       }
-      if (sectionLevel === 0) continue
+      if (sectionLevel === 0 || sectionPaused) continue
       if (!LIST_ITEM_RE.test(line)) continue
       if (/^(?:[-*•]|\d+[.)]|[（(]\d+[)）])[ \t]+\[[xX]\](?:\s|$)/u.test(line)) continue
       push(line, 'deliverable')
@@ -388,17 +421,32 @@ export function extractPendingItems(
   return out.slice(0, maxItems)
 }
 
+export interface MergePendingItemsOptions {
+  /**
+   * When true, `next` comes from a fresh read of this matter's live deliverable files, so stale
+   * `source === 'deliverable'` items from `previous` that no longer appear in `next` are dropped
+   * (BUG-452). When false (default), unanswered siblings from `previous` survive (BUG-425).
+   */
+  readonly replaceDeliverables?: boolean
+}
+
+function isTruncatedPrefixOfAny(candidateKey: string, fullKeys: readonly string[]): boolean {
+  const stem = candidateKey.replace(/…+$/u, '').trim()
+  if (stem.length < 16) return false
+  return fullKeys.some(full => full.length > stem.length && full.startsWith(stem))
+}
+
 /**
  * Merge freshly extracted pending items with what the matter already carries (BUG-110).
- * BUG-425: this is a UNION by label, not a replacement — items the new extraction did not
- * mention (the other unanswered decisions after a partial answer) survive; only a confirmed
- * contract clears the list. Items keep their original id while their label still matches, and
- * BUG-426 enforces a unique id for every surviving row.
+ * BUG-425: by default preserves unanswered siblings after a partial answer while `deliverableTexts`
+ * is suppressed; BUG-452: purges non-actionable rows, truncated duplicates, and stale deliverable
+ * rows when `replaceDeliverables` is set from a fresh disk read. BUG-426 enforces unique ids.
  */
 export function mergePendingItems(
   previous: readonly MatterPendingItem[] | undefined,
   next: readonly MatterPendingItem[],
   contractConfirmed: boolean,
+  options?: MergePendingItemsOptions,
 ): readonly MatterPendingItem[] {
   if (contractConfirmed) return []
   const prevByLabel = new Map<string, MatterPendingItem>()
@@ -418,8 +466,13 @@ export function mergePendingItems(
     out.push({ ...item, id })
   }
   for (const item of next) add(item, prevByLabel.get(pendingLabelKey(item.label)))
+  const nextKeys = [...seenLabels]
   for (const item of previous ?? []) {
-    if (seenLabels.has(pendingLabelKey(item.label))) continue
+    if (!isActionablePendingLine(item.label)) continue
+    if (options?.replaceDeliverables === true && item.source === 'deliverable') continue
+    const key = pendingLabelKey(item.label)
+    if (seenLabels.has(key)) continue
+    if (isTruncatedPrefixOfAny(key, nextKeys)) continue
     add(item, item)
   }
   return out
