@@ -6,7 +6,7 @@
 
 提交只改这个目录：新建 `BUG-<NNN>-<slug>.md`，并在下面的表加一行。号在本文件取，不和 [`../issues/`](../issues/README.md) 的推敲卡混。
 
-**下一个缺陷号**：已分配到 BUG-458，Next BUG ID = 459。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md) 和 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 一起算，取最大号加一。
+**下一个缺陷号**：已分配到 BUG-463，Next BUG ID = 464。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md) 和 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 一起算，取最大号加一。
 
 ## 缺陷卡模板
 
@@ -83,3 +83,8 @@ frontmatter `status` 是当前阶段的唯一家；状态行镜像它（`状态�
 
 | Bug | 标题 | 严重级 | 发现 |
 |---|---|---|---|
+| [BUG-459](BUG-459-message-feedback-otel-leak-on-sealed-seats.md) | 离线机密席（`cabinet-sealed`）等全部助手回复仍暴露原生赞/踩与「提交反馈（含当前对话日志）」外传遥测弹窗 | P0 | 2026-12-07 |
+| [BUG-460](BUG-460-header-context-menu-bypasses-seat-matter-isolation.md) | 会话顶栏标题右键 / `Shift+F10` 弹出 DSH 0.2.2 统一 `session` 上下文菜单，直接绕过席位与专事保护 | P0 | 2026-12-07 |
+| [BUG-461](BUG-461-automations-new-task-spawns-unbound-temp-chat.md) | 从「规矩 / 记忆」跳入原生「自动化任务」点击 `+ 新建` 会脱离主理人，将用户丢进左栏不可见的孤儿「临时对话」 | P1 | 2026-12-07 |
+| [BUG-462](BUG-462-routine-starter-dead-when-empty-and-english-slash-copy.md) | 零例程时点击第 3 张首屏起手卡「常规流程与定时」静默无反应，且 `/` 菜单中 `/routine` 暴露纯英文工程说明 | P1 | 2026-12-07 |
+| [BUG-463](BUG-463-ephemeral-right-guide-files-leak-and-branch-gap.md) | 右栏「临时对话」引导页自相矛盾地暴露「浏览工作区原始文件」直通 `desk/` 与 `deliverables/`（且分割线 CSS 变量失效），且中断回复仍泄漏分支按钮 | P1 | 2026-12-07 |
