@@ -361,18 +361,12 @@ try {
   await page.click('[data-testid="dsha-header-back-primary"], [data-testid="dsha-hero-back-primary"]', 'back to primary')
   await delay(250)
 
-  // J2: Deliverable inspect in right-sidebar SourceLinkedReader + source line citation click
+  // J2: Deliverable inspect in right-sidebar SourceLinkedReader + source line citation click (from Memory & Vault)
   {
-    await page.click('button[aria-label="我的幕僚"], button[aria-label="My Team"], [data-testid="dsha-header-cabinet-btn"], [data-testid="dsha-hero-cabinet-btn"]', 'J2 open My Team panel')
-    await page.waitFor(`return Boolean(document.querySelector('[data-testid="dsha-cabinet-panel"]'))`, 'J2 cabinet panel')
-    await page.evaluate(`(() => {
-      const adv = document.querySelector('[data-testid="dsha-desk-advanced"]')
-      if (adv) adv.setAttribute('open', '')
-      return Boolean(adv)
-    })()`, false)
-    await page.click('[data-testid="dsha-desk-advanced"] [data-testid="dsha-cab-tab-deliverables"]', 'J2 switch to deliverables tab')
-    await page.waitFor(`return Boolean(document.querySelector('[data-testid^="dsha-deliv-"] button'))`, 'J2 seeded deliverable card')
-    await page.click('[data-testid^="dsha-deliv-"] button', 'J2 inspect deliverable in right reader')
+    await page.click('button[aria-label="记忆与成果"], button[aria-label="Memory & Vault"], [data-testid="dsha-footer-memory"]', 'J2 open Memory & Vault panel')
+    await page.waitFor(`return Boolean(document.querySelector('[data-testid="dsha-memory-hub-panel"]'))`, 'J2 memory hub panel')
+    await page.waitFor(`return Boolean(document.querySelector('[data-testid^="dsha-memhub-deliv-"] button'))`, 'J2 seeded deliverable card')
+    await page.click('[data-testid^="dsha-memhub-deliv-"] button', 'J2 inspect deliverable in right reader')
     await page.waitFor(`return Boolean(document.querySelector('[data-testid="dsha-source-linked-reader"]'))`, 'J2 right-sidebar SourceLinkedReader', 15_000)
     await page.click('[data-testid^="dsha-reader-fact-"]', 'J2 select cited fact row')
     await page.waitFor(`
@@ -528,12 +522,10 @@ try {
   {
     await page.click('[data-testid="dsha-home-anchor"]', 'J9 return to primary Lobby')
     await page.waitFor(`return document.documentElement.dataset.dshaSurface === 'lobby'`, 'J9 Lobby active', 15_000)
-    await page.click('[data-testid="dsha-footer-team"]', 'J9 open My Team deliverables')
-    await page.waitFor(`return Boolean(document.querySelector('[data-testid="dsha-cabinet-panel"]'))`, 'J9 cabinet panel', 10_000)
-    await page.evaluate(`(() => { const adv = document.querySelector('[data-testid="dsha-desk-advanced"]'); if (adv) adv.setAttribute('open', ''); return Boolean(adv) })()`, false)
-    await page.click('[data-testid="dsha-desk-advanced"] [data-testid="dsha-cab-tab-deliverables"]', 'J9 deliverables tab')
-    await page.waitFor(`return Boolean(document.querySelector('[data-testid^="dsha-deliv-"] button'))`, 'J9 deliverable card', 10_000)
-    await page.click('[data-testid^="dsha-deliv-"] button', 'J9 open deliverable in Reader')
+    await page.click('[data-testid="dsha-footer-memory"]', 'J9 open Memory & Vault deliverables')
+    await page.waitFor(`return Boolean(document.querySelector('[data-testid="dsha-memory-hub-panel"]'))`, 'J9 memory hub panel', 10_000)
+    await page.waitFor(`return Boolean(document.querySelector('[data-testid^="dsha-memhub-deliv-"] button'))`, 'J9 deliverable card', 10_000)
+    await page.click('[data-testid^="dsha-memhub-deliv-"] button', 'J9 open deliverable in Reader')
     await page.waitFor(`return Boolean(document.querySelector('[data-testid="dsha-source-linked-reader"]'))`, 'J9 SourceLinkedReader open', 15_000)
     await page.click('[data-testid^="dsha-reader-fact-"]', 'J9 click citation')
     await page.waitFor(`

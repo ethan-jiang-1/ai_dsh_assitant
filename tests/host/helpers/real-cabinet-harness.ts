@@ -110,6 +110,8 @@ export interface RealCabinetHarnessOptions {
   readonly decoyCustomSkill?: { readonly name: string; readonly description: string; readonly body: string }
   /** Mount `cabinet-roster` (default: true). */
   readonly mountRoster?: boolean
+  /** Expose `/cabinet-diagnostics` on `cabinet-host` (default: false; enabled by debug overlay / HMR test). */
+  readonly diagnosticsCommand?: boolean
   /** Reconcile primary seat automatically on boot when `mountRoster` is true (default: false unless needed). */
   readonly reconcileRoster?: boolean
   /** Seed search hits returned by `ctx.sessionQuery.searchSessions`. */
@@ -587,7 +589,11 @@ export async function createRealCabinetHarness(
     }
 
     await ctx.plugin(ToolSkill, {})
-    const hostFiber = await ctx.plugin(cabinetHost, { dataDir, deskDir })
+    const hostFiber = await ctx.plugin(cabinetHost, {
+      dataDir,
+      deskDir,
+      ...(options.diagnosticsCommand === true ? { diagnosticsCommand: true } : {}),
+    })
 
     const host = ctx.get('cabinetHost') as CabinetHostService
     let roster: CabinetRosterService | undefined

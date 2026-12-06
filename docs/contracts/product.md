@@ -28,13 +28,28 @@
 | `tool-skill` | `disabled: false` | 确保 headless/one-shot 组合同样发布 `<available_skills>` 目录 |
 | `agent-preset-registry` | `default: cabinet-general` | 设为本包默认档；用户 Settings 的 `selectedDefault` 仍具更高优先级 |
 | `locale` | `preference: zh` | 面向中文管理者的默认界面语言；用户可在 Settings 自由切换 |
-| `ui-chat` | `transcriptView: standard`、`performanceUsage: compact` | V4 对话流减噪（去每轮 token 统计交互卡片与过细工具噪音，保留简洁底部状态，同时避免首次加载 `transcriptView` 缺省崩溃；用户仍可在设置里切回详细模式） |
-| `ui-plugin-manager` | `disabled: true` | 面向高管桌面主视图隐藏左栏「插件」开发管理入口；命令行与 profile patch 仍可管理插件，设置内只读清单保留 |
+| `ui-chat` | `transcriptView: compact`、`performanceUsage: compact` | V5.5 对话流深度降噪（默认以简洁态突出结论、事项卡、交付卡与拍板芯片，工具调用折叠；保留底部简洁状态，用户仍可在设置里切回详细模式） |
+| `ui-plugin-manager` | `disabled: true` | 面向高管桌面主视图隐藏左栏「插件」开发管理入口（设置内插件清单亦随 `ui-settings-plugin-inventory` 一并收起）；命令行与 profile patch 仍可管理插件 |
 | `entry-customization` | `disabled: true` | 隐藏左栏「更多」与右栏起始页「更多工具」插件定制菜单（同步消除其对 `pluginNavigation` 的依赖） |
-| `ui-sidebar-terminal` | `disabled: true` | 隐藏右栏起始页「新建终端」开发者入口，聚焦工作区文件与交付溯源阅读器；需要时可由 profile patch 恢复 |
+| `ui-sidebar-terminal` | `disabled: true` | 隐藏右栏起始页「新建终端」开发者入口，聚焦右栏「成果速览」与交付溯源阅读器；需要时可由 profile patch 恢复 |
 | `ui-trajectory` | `disabled: true` | 隐藏面向开发者的「轨迹」原始 JSON/step 调试 Tab，释放会话顶部 `conversation.view` 给面向普通用户的伴随工作面；开发者可由 profile patch 恢复 |
 | `ui-brand-official` | `disabled: true` | 释放单槽 `sidebar.brand.mark` / `sidebar.brand.name`，由本包统一呈现中文产品品牌「私人幕僚台」，消除「DSH 本地构建」测试版观感 |
 | `ui-open-in-app` | `disabled: true` | 隐藏对话顶栏右侧面向 IDE/目录的「在应用中打开」开发者按钮，把右上角留给专项状态与「✓ 办完归档」操作区 |
+| `ui-permission` | `disabled: true` | 隐藏输入栏左下角「工作区内修改 / 自动审查 [EXP]」、设置权限行与 `/permission`（幕僚台已由三档物理隔离与路径围栏兜底，避免弹窗恐吓与误设只读）；开发者可由 profile patch 恢复 |
+| `ui-agent-preset` | `disabled: true` | 隐藏首页预设下拉、顶栏重复预设标签与设置「Agent 预设」Tab（防止主理人误切非主理人预设及文案与禁用预设矛盾）；开发者可由 profile patch 恢复 |
+| `ui-plan` | `disabled: true` | 隐藏 `plan-mode` 相关输入区/右栏 UI（三档均已禁 `plan-mode`） |
+| `ui-skill` | `disabled: true` | 隐藏 `/` 菜单中暴露 13 个英文技术 slug 的 `/skill` 补全与加载行（宿主 `tool-skill` 与 `<available_skills>` 仍自动向模型发布技能）；开发者可由 profile patch 恢复 |
+| `ui-goal` | `disabled: true` | 隐藏独立 `GoalBar` 悬浮条，避免与「事项 / 规矩 / 承诺待办」产生第四套目标工作流困惑；开发者可由 profile patch 恢复 |
+| `ui-settings-plugins` | `disabled: true` | 隐藏设置弹窗「内置插件」Tab（普通高管无需查看或调整底层插件目录）；开发者可由 profile patch 恢复 |
+| `ui-settings-plugin-inventory` | `disabled: true` | 隐藏内置插件清单页（随 `ui-settings-plugins` 一并关闭）；开发者可由 profile patch 恢复 |
+| `ui-settings-shell` | `disabled: true` | 隐藏内置插件页下的终端超时/输出设置（幕僚台默认禁 Shell）；开发者可由 profile patch 恢复 |
+| `ui-settings-agent-loop` | `disabled: true` | 隐藏内置插件页下的 Agent 循环最大并行数设置；开发者可由 profile patch 恢复 |
+| `ui-settings-subagent` | `disabled: true` | 隐藏内置插件页下的子智能体模型选择设置（席位模型由 `cabinet.yaml` 管理）；开发者可由 profile patch 恢复 |
+| `ui-settings-web-search` | `disabled: true` | 隐藏内置插件页下的网页搜索提供方设置；开发者可由 profile patch 恢复 |
+| `ui-shortcuts` | `disabled: true` | 隐藏通用设置「快捷键速查」弹窗（避免列出已被拦截的 `+ 新会话` / `分叉会话` 等快捷键误导用户；底层 `shortcuts` 分发服务保持启用） |
+| `ui-settings-session-log` | `disabled: true` | 隐藏通用设置「上传 Session Log」工程开关；开发者可由 profile patch 恢复 |
+| `session-log-download` | `disabled: true` | 移除 `/` 菜单中的 `/export` 下载原始会话日志 ZIP 工程命令；开发者可由 profile patch 恢复 |
+| `command-feedback` | `disabled: true` | 移除 `/` 菜单中的 `/feedback` 命令；开发者可由 profile patch 恢复 |
 
 > **红线**：`ui-sidebar` **永不**加入覆盖禁用列表（由 Gate 3 硬守）。
 

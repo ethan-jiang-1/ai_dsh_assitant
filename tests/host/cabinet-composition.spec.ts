@@ -226,6 +226,9 @@ const CODING_ROWS = [
   'plan-mode',
   'tool-subagent-fork',
   'tool-workflow',
+  'tool-goal',
+  'command-goal',
+  'command-compact',
 ] as const
 
 /**

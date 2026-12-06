@@ -37,6 +37,7 @@
  * `--out` says otherwise. URL mode is strictly read-only; `--dirty-seed` mutates only its own
  * throwaway scratch home under `runtime/tmp/`.
  */
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -400,6 +401,15 @@ function closeStep(step) {
 let fatal = undefined
 try {
   if (typeof url !== 'string' || url === '') throw new Error('missing walk target URL')
+  if (dirtySeed) {
+    const pre = spawnSync(process.execPath, [join(__dirname, 'webui-preflight.mjs'), url], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    })
+    if (pre.status !== 0) {
+      throw new Error(`webui-preflight failed (exit ${String(pre.status)}): ${(pre.stderr || pre.stdout || '').trim()}`)
+    }
+  }
   browser = await launchCdpBrowser({ url, windowSize: size.replace('x', ',') })
   // Boot: the app is interactive when the sidebar nav rows exist.
   for (let i = 0; i < 60; i += 1) {
@@ -529,8 +539,77 @@ try {
       diskContainsBullet: userAfterConfirm.includes(DIRTY_SEED_IDS.proposalBullet),
     })
   }
+  await check(lobby, 'v55-composer-purified', `(() => {
+    const visible = ${VISIBLE}
+    const btns = [...document.querySelectorAll('button')].filter(visible)
+    const leak = btns.find(b => /工作区内修改|自动审查|仅可查看|完全权限|综合协调档/.test(b.textContent || ''))
+    const eff = document.querySelector('[data-composer-card] [class*="triggerEffort"]')
+    const meter = document.querySelector('[data-composer-dock] > span')
+    const effortHidden = eff === null || eff.getBoundingClientRect().width === 0
+    const meterHidden = meter === null || meter.getBoundingClientRect().width === 0
+    const quickBtn = document.querySelector('[data-testid="dsha-input-depth-quick"]')
+    const deepBtn = document.querySelector('[data-testid="dsha-input-depth-deep"]')
+    const depthOk = Boolean(quickBtn && (quickBtn.textContent || '').includes('日常快答') && deepBtn && (deepBtn.textContent || '').includes('深度研判'))
+    return { ok: leak === undefined && effortHidden && meterHidden && depthOk, leak: leak?.textContent?.slice(0, 40) ?? null, effortHidden, meterHidden, depthOk }
+  })()`)
+  await check(lobby, 'v55-slash-menu-purified', `(async () => {
+    const wait = ms => new Promise(r => setTimeout(r, ms))
+    const input = document.querySelector('[data-composer-input][contenteditable="true"]')
+    if (!(input instanceof HTMLElement)) return { ok: false, reason: 'composer input missing' }
+    input.focus()
+    document.execCommand('insertText', false, '/')
+    await wait(350)
+    const items = [...document.querySelectorAll('[role="listbox"] [role="option"], [role="menu"] [role="menuitem"], [data-composer-card] [role="option"]')]
+      .map(el => (el.textContent || '').replace(/\\s+/g, ' ').trim())
+    const bad = items.filter(t => /\\/(goal|compact|permission|export|cabinet-diagnostics|feedback|skill)\\b/i.test(t))
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    document.execCommand('selectAll', false)
+    document.execCommand('delete', false)
+    await wait(150)
+    return { ok: bad.length === 0, count: items.length, bad }
+  })()`)
   await shot(lobby, 'lobby')
   closeStep(lobby)
+
+  const rightGuide = await newStep('右栏 · 成果速览接管')
+  const expandedRight = await browser.evaluate(`(async () => {
+    const wait = ms => new Promise(r => setTimeout(r, ms))
+    if (document.querySelector('[data-testid="dsha-right-guide"]')) return { ok: true, already: true }
+    const btn = document.querySelector('button[aria-label="打开右侧边栏"], button[aria-label="Open right sidebar"]')
+    if (!(btn instanceof HTMLElement)) return { ok: false, reason: 'expand right sidebar button missing' }
+    btn.click()
+    for (let i = 0; i < 20; i += 1) {
+      if (document.querySelector('[data-testid="dsha-right-guide"]')) return { ok: true }
+      await wait(150)
+    }
+    return { ok: false, reason: 'dsha-right-guide did not mount' }
+  })()`)
+  const guideStatus = await browser.evaluate(`(async () => {
+    const wait = ms => new Promise(r => setTimeout(r, ms))
+    const guide = document.querySelector('[data-testid="dsha-right-guide"]')
+    const shipped = document.querySelector('[data-sidebar-right-guide]')
+    const openFilesBtn = document.querySelector('[data-testid="dsha-guide-open-files"]')
+    const hasGuide = guide !== null && guide.getBoundingClientRect().height > 0
+    const compassGone = shipped === null
+    let openedFiles = false
+    if (openFilesBtn instanceof HTMLElement) {
+      openFilesBtn.click()
+      for (let i = 0; i < 15; i += 1) {
+        if (!document.querySelector('[data-testid="dsha-right-guide"]')) { openedFiles = true; break }
+        await wait(120)
+      }
+    }
+    const collapseBtn = document.querySelector('button[aria-label="收起右侧边栏"], button[aria-label="Close right sidebar"]')
+    if (collapseBtn instanceof HTMLElement) { collapseBtn.click(); await wait(250) }
+    return { ok: hasGuide && compassGone && openedFiles, hasGuide, compassGone, openedFiles }
+  })()`)
+  record(rightGuide, {
+    name: 'v55-right-guide-takeover',
+    ok: expandedRight?.ok === true && guideStatus?.ok === true,
+    expandedRight,
+    guideStatus,
+  })
+  closeStep(rightGuide)
 
   const progress = await newStep('lobby · 进展与成果')
   await clickAndWait(clickText('进展与成果', TAB, true))
@@ -661,6 +740,11 @@ try {
       userOverwritten: userAfterMemhubClick.includes(DIRTY_SEED_IDS.untrustedProposedClaim),
     })
   }
+  await check(memoryPanel, 'v55-memory-meta-hidden-by-default', `(() => {
+    const rows = [...document.querySelectorAll('.dsha-mem-prov')]
+    const leaked = rows.map(el => el.textContent || '').filter(t => /作用域 |置信 |复审 /.test(t))
+    return { ok: rows.length > 0 && leaked.length === 0, checked: rows.length, leaked }
+  })()`)
   await shot(memoryPanel, 'panel-memory')
   closeStep(memoryPanel)
 
@@ -682,11 +766,31 @@ try {
       hasSuffix: str.includes('99887766'),
     })
   }
+  await check(routines, 'v55-routines-purified', `(async () => {
+    const wait = ms => new Promise(r => setTimeout(r, ms))
+    const cards = [...document.querySelectorAll('[data-testid^="dsha-routine-card-"]')]
+    const cliTag = cards.find(c => /\\/routine\\s+/i.test(c.textContent || ''))
+    const hasSchedulesSection = document.querySelector('[data-testid="dsha-routines-schedules-section"]') !== null
+    let advCollapsed = false
+    const addBtn = document.querySelector('[data-testid="dsha-routine-add"]')
+    if (addBtn instanceof HTMLElement) {
+      addBtn.click(); await wait(150)
+      const adv = document.querySelector('[data-testid="dsha-routine-form-advanced"]')
+      advCollapsed = adv instanceof HTMLDetailsElement && adv.open === false
+      const cancel = [...document.querySelectorAll('[data-testid="dsha-routine-form"] button')].find(b => /取消|Cancel/.test(b.textContent || ''))
+      if (cancel instanceof HTMLElement) { cancel.click(); await wait(100) }
+    }
+    return { ok: cards.length > 0 && cliTag === undefined && hasSchedulesSection && advCollapsed, cards: cards.length, hasSchedulesSection, advCollapsed }
+  })()`)
   await shot(routines, 'panel-routines')
   closeStep(routines)
 
-  const schedules = await newStep('左栏 · 自动化任务')
-  await clickAndWait(clickText('自动化任务', NAV, false))
+  const schedules = await newStep('规矩内跳转 · 自动化任务')
+  await check(schedules, 'top-panellist-hidden', `(() => {
+    const nav = document.querySelector('nav[class*="panelList"]')
+    return { ok: nav === null || nav.getBoundingClientRect().width === 0, hidden: nav === null || nav.getBoundingClientRect().width === 0 }
+  })()`)
+  await clickAndWait(clickExactTestId('dsha-routines-open-schedules'))
   await check(schedules, 'dsha-classes-defined', classesProbe)
   await shot(schedules, 'panel-schedules')
   closeStep(schedules)
@@ -706,8 +810,82 @@ try {
     await checkSurfacePhysics(cabinet)
     await clickAndWait(clickExactTestId('dsha-cab-tab-seats'))
   }
+  await check(cabinet, 'v55-cabinet-orthogonal-and-form', `(async () => {
+    const wait = ms => new Promise(r => setTimeout(r, ms))
+    const dupDelivTab = document.querySelector('[data-testid="dsha-cab-tab-deliverables"]')
+    let formCollapsed = false
+    const addBtn = document.querySelector('[data-testid="dsha-seat-add"]')
+    if (addBtn instanceof HTMLElement) {
+      addBtn.click(); await wait(150)
+      const adv = document.querySelector('[data-testid="dsha-seat-form-advanced"]')
+      formCollapsed = adv instanceof HTMLDetailsElement && adv.open === false
+      const cancel = [...document.querySelectorAll('[data-testid="dsha-seat-form"] button')].find(b => /取消|Cancel/.test(b.textContent || ''))
+      if (cancel instanceof HTMLElement) { cancel.click(); await wait(100) }
+    }
+    return { ok: dupDelivTab === null && formCollapsed, dupDelivRemoved: dupDelivTab === null, formCollapsed }
+  })()`)
   await shot(cabinet, 'panel-cabinet')
   closeStep(cabinet)
+
+  const settingsStep = await newStep('设置 · 消费级双栏净化')
+  const settingsCheck = await browser.evaluate(`(async () => {
+    const wait = ms => new Promise(r => setTimeout(r, ms))
+    const visible = ${VISIBLE}
+    const buttons = [...document.querySelectorAll('button')].filter(visible)
+    const directTrigger = buttons.find(b =>
+      b.getAttribute('aria-haspopup') === 'dialog' &&
+      /^(设置|Settings)$/i.test((b.getAttribute('aria-label') || b.textContent || '').trim()))
+    if (directTrigger instanceof HTMLElement) {
+      directTrigger.click()
+    } else {
+      const accountLauncher = buttons.find(b => b.getAttribute('aria-haspopup') === 'menu' && (b.hasAttribute('data-signed-out') || b.closest('[data-slot="settings.launcher"]')))
+      if (!(accountLauncher instanceof HTMLElement)) return { ok: false, reason: 'settings launcher button missing' }
+      accountLauncher.click()
+      let settingsItem
+      for (let i = 0; i < 20; i += 1) {
+        settingsItem = [...document.querySelectorAll('[role="menuitem"]')].filter(visible)
+          .find(m => {
+            const label = (m.querySelector('span[class*="itemLabel"]')?.textContent || m.textContent || '').trim()
+            return /^(设置|Settings)/i.test(label)
+          })
+        if (settingsItem) break
+        await wait(100)
+      }
+      if (!(settingsItem instanceof HTMLElement)) {
+        return {
+          ok: false,
+          reason: 'settings menuitem missing',
+          items: [...document.querySelectorAll('[role="menuitem"]')].map(m => (m.textContent || '').trim()),
+        }
+      }
+      settingsItem.click()
+    }
+    let dialog = null
+    for (let i = 0; i < 20; i += 1) {
+      dialog = document.querySelector('[data-shortcut-modal="settings"][role="dialog"]')
+      if (dialog) break
+      await wait(120)
+    }
+    if (!dialog) return { ok: false, reason: 'settings dialog did not open' }
+    await wait(250)
+    const actChildren = [...dialog.querySelectorAll('[data-slot="settings.action"] > *, [data-slot="settings.action"] button')].filter(visible)
+    const openDocBtn = [...dialog.querySelectorAll('button')].filter(visible).find(b => /打开配置文件|Open configuration file/i.test((b.textContent || '').trim()))
+    const actHidden = actChildren.length === 0 && openDocBtn === undefined
+    const devSwitch = dialog.querySelector('[role="switch"][aria-label="显示代码工作视图"], [role="switch"][aria-label="Show coding view"]')
+    const devHidden = devSwitch === null || !visible(devSwitch)
+    const navLabels = [...dialog.querySelectorAll('nav button')].filter(visible).map(b => (b.textContent || '').trim())
+    const devTabs = navLabels.filter(t => /内置插件|Agent 预设|快捷键|Shell|Web 搜索|Subagent|Plugins|Shortcuts|Web Search/i.test(t))
+    const closeBtn = [...dialog.querySelectorAll('button')].find(b => /^(关闭|Close)$/i.test((b.getAttribute('aria-label') || b.textContent || '').trim()))
+    if (closeBtn instanceof HTMLElement) closeBtn.click()
+    else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    for (let i = 0; i < 15; i += 1) {
+      if (!document.querySelector('[data-shortcut-modal="settings"]')) break
+      await wait(100)
+    }
+    return { ok: actHidden && devHidden && navLabels.length > 0 && devTabs.length === 0, actHidden, devHidden, navLabels, devTabs }
+  })()`)
+  record(settingsStep, { name: 'v55-settings-two-pane-purified', ...settingsCheck })
+  closeStep(settingsStep)
 
   // The blank-specialist first screen is data-dependent: walk the seat buttons until one lands on a
   // seat with no history (opening a bound seat is harmless; it only switches the conversation).
@@ -722,6 +900,13 @@ try {
   if (await browser.evaluate(`document.querySelector('[data-testid^="dsha-hero-seat"], [data-testid="dsha-hero-wrap"]') !== null`)) {
     await check(seat, 'hero-grid-single-row', heroProbe)
     await check(seat, 'dsha-classes-defined', classesProbe)
+    await check(seat, 'v55-hero-workspace-chip-hidden', `(() => {
+      const chipBtn = document.querySelector('[class*="heroWorkspaceRow"]:has(.dsha-hero-wrap) > button')
+      const chipHidden = chipBtn === null || chipBtn.getBoundingClientRect().width === 0
+      const comp = document.querySelector('[data-composer-input][contenteditable="true"]')
+      const compReady = comp !== null && comp.getBoundingClientRect().width > 0
+      return { ok: chipHidden && compReady, chipHidden, compReady }
+    })()`)
     await shot(seat, 'seat-blank')
   }
   closeStep(seat)

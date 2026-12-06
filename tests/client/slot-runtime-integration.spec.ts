@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import * as React from 'react'
-import { fireEvent, waitFor } from '@testing-library/react'
+import { fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Plugin } from '@deepseek-ai/cordis'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -582,6 +582,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
         main: { kind: 'keyed', scope: 'root' },
         'conversation.input.dock': { kind: 'list', scope: 'root' },
         'sidebar.right.pane.tab': { kind: 'keyed', scope: 'root' },
+        'sidebar.right.tab.guide': { kind: 'chain', scope: 'root' },
       } as never)
 
       const builtPlugin = loadBuiltClientPlugin()
@@ -807,7 +808,16 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
         main: { kind: 'keyed', scope: 'root' },
         'conversation.input.dock': { kind: 'list', scope: 'root' },
         'sidebar.right.pane.tab': { kind: 'keyed', scope: 'root' },
+        'sidebar.right.tab.guide': { kind: 'chain', scope: 'root' },
       } as never)
+
+      let GuideComp: ((p: unknown) => React.ReactElement) | undefined
+      const slotsSvc = runtime.ctx.get('slots') as { register: (d: { name: string }, c: (p: unknown) => React.ReactElement) => () => void }
+      const origSlotsReg = slotsSvc.register.bind(slotsSvc)
+      vi.spyOn(slotsSvc, 'register').mockImplementation((decl, comp) => {
+        if (decl.name === 'sidebar.right.tab.guide') GuideComp = comp
+        return origSlotsReg(decl, comp)
+      })
 
       const builtPlugin = loadBuiltClientPlugin()
       const handle = await runtime.mount({ inject: [...builtPlugin.inject], apply: builtPlugin.apply } as Plugin)
@@ -832,10 +842,27 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
           },
         }),
       } as never, { entryKey: CABINET_READER_ID })
+      expect(GuideComp).toBeDefined()
+      const guideView = render(React.createElement(GuideComp as React.ComponentType<Record<string, unknown>>, {
+        sessionId: 'sess-chief-en',
+        useTabInfo: () => ({
+          sidebar: { expanded: true, fullscreen: false },
+          panel: { id: 'right' },
+          tab: {
+            id: 'tab-guide',
+            kind: 'guide',
+            contentId: '',
+            visible: true,
+            navigation: { revision: 1 },
+            actions: { close: () => {}, openTab: () => {} },
+          },
+        }),
+      }))
 
       await waitFor(() => {
         expect(board.container.textContent).toContain('Personal Chief')
         expect(reader.container.textContent).toContain('Q4 Budget Pack')
+        expect(guideView.container.textContent).toContain('Q4 Budget Pack')
       })
 
       const surfaces: Array<readonly [string, string]> = [
@@ -845,6 +872,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
         ['footer', footer.container.textContent ?? ''],
         ['dock', dock.container.textContent ?? ''],
         ['reader', reader.container.textContent ?? ''],
+        ['right-guide', guideView.container.textContent ?? ''],
       ]
 
       // Render keyed `'main'` panels sequentially because SlotTestRuntime mounts each `'main'` renderSlot call into the slot surface
@@ -853,11 +881,11 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       surfaces.push(['cabinet-seats', cab.container.textContent ?? ''])
       const adv = cab.container.querySelector('[data-testid="dsha-desk-advanced"]') as HTMLDetailsElement | null
       if (adv) adv.open = true
-      const delivTab = cab.container.querySelector('[data-testid="dsha-cab-tab-deliverables"]') as HTMLButtonElement | null
-      if (delivTab) {
-        fireEvent.click(delivTab)
-        await waitFor(() => expect(cab.container.textContent).toContain('Q4 Budget Pack'))
-        surfaces.push(['cabinet-deliverables', cab.container.textContent ?? ''])
+      expect(cab.container.querySelector('[data-testid="dsha-cab-tab-deliverables"]')).toBeNull()
+      const brainTab = cab.container.querySelector('[data-testid="dsha-cab-tab-brain"]') as HTMLButtonElement | null
+      if (brainTab) {
+        fireEvent.click(brainTab)
+        await waitFor(() => expect(cab.container.textContent).toContain('Frozen Memory Conflicts'))
       }
       const auditTab = cab.container.querySelector('[data-testid="dsha-cab-tab-audit"]') as HTMLButtonElement | null
       if (auditTab) {
@@ -881,8 +909,128 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
         expect(txt, `${name} leaked internal slug`).not.toMatch(/\b(pending_confirm|waiting_approval|seat-declared|host-recomputed)\b/)
       }
 
+      guideView.unmount()
       await handle.dispose()
       await runtime.flush()
+    } finally {
+      globalThis.fetch = origFetch
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('Rung 3/4 (HMR safety): sidebar.right.tab.guide mounts via real renderSlotChain, receives useTabInfo, and restores shipped fallback on dispose', async () => {
+    const origFetch = globalThis.fetch
+    const enState = {
+      ok: true,
+      dataDir: '/runtime/cabinet',
+      deskDir: '/runtime/cabinet/desk',
+      primarySeatId: 'chief',
+      manifest: {
+        schemaVersion: 1,
+        revision: 1,
+        deskDir: '/runtime/cabinet/desk',
+        seats: [
+          {
+            id: 'chief',
+            displayName: 'Personal Chief',
+            roleSummary: 'Primary coordinator',
+            preset: 'cabinet-general',
+            clearance: 'internal',
+            canDispatch: true,
+            canConsult: [],
+            authorizedDirs: [],
+            skills: [],
+            badge: 'C',
+            color: '#0f766e',
+            primary: true,
+            currentSessionId: 'sess-chief-en',
+          },
+        ],
+      },
+      deliverables: [
+        {
+          dir: 'deliverables/q4-budget',
+          title: 'Q4 Budget Pack',
+          files: ['report.md'],
+          updatedAt: '2026-11-29T08:00:00Z',
+          verified: true,
+          authorSeatId: 'chief',
+          authorLabel: 'Personal Chief',
+        },
+      ],
+      matters: [],
+      routines: [],
+      conflicts: [],
+      auditTail: [],
+      schedulesBySeat: {},
+      memoryProposals: [],
+      memoryProposalHistory: [],
+      inboxArrivals: [],
+      activeDispatches: [],
+      recentDispatches: [],
+      turnIntentBySession: {},
+    }
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(enState)))
+    const openTabSpy = vi.fn()
+    const runtime = await SlotTestRuntime.create()
+    runtimes.push(runtime)
+    try {
+      runtime.ctx.provide('sidebarRightTabs' as never, { register: () => () => {} } as never)
+      runtime.ctx.provide('sidebarRight' as never, { mounted: createSnapshotStore<string | undefined>('sess-chief-en'), openTab: () => {}, openResource: () => {} } as never)
+      runtime.ctx.provide('uiWorkspace' as never, { openSession: () => {} } as never)
+      runtime.ctx.provide('layout' as never, { panelInfo: runtime.panelInfo, selectPanel: () => {} } as never)
+      runtime.ctx.provide('locale' as never, { register: () => () => {}, getSnapshot: () => ({ active: 'en-US' }), subscribe: () => () => {} } as never)
+      runtime.ctx.provide('theme' as never, { overrideTokens: () => () => {} } as never)
+
+      await runtime.root.declare(
+        {
+          'sidebar.right.tab.guide': {
+            kind: 'chain',
+            scope: 'root',
+            inject: { hooks: { tabInfo: (_standard: unknown, hc: unknown) => hc } },
+          },
+        } as never,
+        ((props: {
+          renderSlotChain: (
+            key: string,
+            owner: object,
+            opts: { fallback: React.ReactNode; hookContext: () => unknown },
+          ) => React.ReactNode
+        }) =>
+          props.renderSlotChain('sidebar.right.tab.guide', {}, {
+            fallback: React.createElement('div', { 'data-testid': 'shipped-guide-fallback' }, 'Fallback'),
+            hookContext: () => ({
+              sidebar: { expanded: true, fullscreen: false },
+              panel: { id: 'right' },
+              tab: {
+                id: 't-guide',
+                kind: 'guide',
+                contentId: '',
+                visible: true,
+                navigation: { revision: 1 },
+                actions: { close: () => {}, openTab: openTabSpy },
+              },
+            }),
+          })) as never,
+      )
+
+      const rootView = runtime.renderRoot()
+      expect(rootView.container.querySelector('[data-testid="shipped-guide-fallback"]')).not.toBeNull()
+
+      const builtPlugin = loadBuiltClientPlugin()
+      const handle = await runtime.mount({ inject: [...builtPlugin.inject], apply: builtPlugin.apply } as Plugin)
+
+      await waitFor(() => {
+        expect(rootView.container.querySelector('[data-testid="dsha-guide-deliv-deliverables/q4-budget"]')).not.toBeNull()
+      })
+      expect(rootView.container.querySelector('[data-testid="shipped-guide-fallback"]')).toBeNull()
+      fireEvent.click(rootView.container.querySelector('[data-testid="dsha-guide-open-files"]') as HTMLButtonElement)
+      expect(openTabSpy).toHaveBeenCalledWith('files', { replaceTab: true })
+
+      await handle.dispose()
+      await runtime.flush()
+      expect(rootView.container.querySelector('[data-testid="dsha-right-guide"]')).toBeNull()
+      expect(rootView.container.querySelector('[data-testid="shipped-guide-fallback"]')).not.toBeNull()
     } finally {
       globalThis.fetch = origFetch
       vi.restoreAllMocks()

@@ -26,7 +26,7 @@ import { createMatterTurnTail } from '../../packages/dsh-smart-assistant/src/cli
 import { registerActionBoard } from '../../packages/dsh-smart-assistant/src/client/action-board'
 import { registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/brand-and-home'
 import { applyTurnIntentWithSync, registerComposerControls, syncDepthToNative } from '../../packages/dsh-smart-assistant/src/client/composer-controls'
-import { createReaderTabBody, encodeReaderResource, openDeliverableInReader } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
+import { createReaderTabBody, createRightSidebarGuide, encodeReaderResource, openDeliverableInReader } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
 import { registerToastOverlay } from '../../packages/dsh-smart-assistant/src/client/chrome/primitives'
 import { createRoutinesPanel } from '../../packages/dsh-smart-assistant/src/client/routines-panel'
 import { cleanPreview, createMemoryView, createProgressView } from '../../packages/dsh-smart-assistant/src/client/session-views'
@@ -842,18 +842,20 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     await act(async () => { ([...cp2.el.querySelectorAll('[role="dialog"] button')].find(b => b.textContent === '放弃修改') as HTMLButtonElement).click(); await Promise.resolve() })
     await act(async () => { (cp2.el.querySelector('[data-testid="dsha-seat-add"]') as HTMLButtonElement).click(); await Promise.resolve() })
     const form = cp2.el.querySelector('[data-testid="dsha-seat-form"]') as HTMLElement
-    const inputs = [...form.querySelectorAll('input.dsha-cab-in')] as HTMLInputElement[]
+    const idIn = form.querySelector('[data-testid="dsha-seat-id"]') as HTMLInputElement
+    const nameIn = form.querySelector('[data-testid="dsha-seat-display-name"]') as HTMLInputElement
+    const colorIn = form.querySelector('[data-testid="dsha-seat-color"]') as HTMLInputElement
     await act(async () => {
-      inSet.call(inputs[0], 'legal'); inputs[0]!.dispatchEvent(new Event('input', { bubbles: true }))
-      inSet.call(inputs[1], '法务'); inputs[1]!.dispatchEvent(new Event('input', { bubbles: true }))
-      inSet.call(inputs[3], 'red'); inputs[3]!.dispatchEvent(new Event('input', { bubbles: true }))
+      inSet.call(idIn, 'legal'); idIn.dispatchEvent(new Event('input', { bubbles: true }))
+      inSet.call(nameIn, '法务'); nameIn.dispatchEvent(new Event('input', { bubbles: true }))
+      inSet.call(colorIn, 'red'); colorIn.dispatchEvent(new Event('input', { bubbles: true }))
     })
     await act(async () => { (form.querySelector('[data-testid="dsha-seat-submit"]') as HTMLButtonElement).click(); await Promise.resolve() })
     expect(postedSeats.length).toBe(0)
     expect(cp2.el.querySelector('[data-testid="dsha-cab-notice"]')?.textContent).toContain('十六进制')
-    const dirInput = inputs.at(-1)!
+    const dirInput = form.querySelector('[data-testid="dsha-seat-dir-path"]') as HTMLInputElement
     await act(async () => {
-      inSet.call(inputs[3], '#112233'); inputs[3]!.dispatchEvent(new Event('input', { bubbles: true }))
+      inSet.call(colorIn, '#112233'); colorIn.dispatchEvent(new Event('input', { bubbles: true }))
       inSet.call(dirInput, '/tmp/legal-docs'); dirInput.dispatchEvent(new Event('input', { bubbles: true }))
     })
     await act(async () => { (form.querySelector('[data-testid="dsha-seat-submit"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
@@ -1258,7 +1260,15 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     expect(intentPosts).toContainEqual({ sessionId: SEAT.currentSessionId, depthMode: 'deep' })
     expect(selectedCalls).toContainEqual({ provider: 'deepseek', model: 'v4', reasoningEffort: 'high' })
 
-    // Switching native ModelSelect to 'max' -> highlights deep and syncs turnIntent
+    // Switching native ModelSelect to 'medium' or 'max' -> highlights deep and syncs turnIntent
+    msSnap = { next: { provider: 'deepseek', model: 'v4', reasoningEffort: 'medium' }, lastUsed: null }
+    await act(async () => { msListener?.(); await Promise.resolve() })
+    expect(m.el.querySelector('[data-testid="dsha-input-depth-toggle"]')?.getAttribute('data-depth')).toBe('deep')
+    expect(m.el.querySelector('[data-testid="dsha-input-depth-quick"]')?.textContent).toBe('日常快答')
+    expect(m.el.querySelector('[data-testid="dsha-input-depth-deep"]')?.textContent).toContain('深度研判')
+    expect(m.el.querySelector('[data-testid="dsha-input-depth-quick"]')?.getAttribute('title')).not.toContain('effort')
+    expect(m.el.querySelector('[data-testid="dsha-input-depth-deep"]')?.getAttribute('title')).not.toContain('effort')
+
     msSnap = { next: { provider: 'deepseek', model: 'v4', reasoningEffort: 'max' }, lastUsed: null }
     await act(async () => { msListener?.(); await Promise.resolve() })
     expect(m.el.querySelector('[data-testid="dsha-input-depth-toggle"]')?.getAttribute('data-depth')).toBe('deep')
@@ -1474,6 +1484,183 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
         panelEl.remove()
       }
     }
+    while (cleanups.length > 0) cleanups.pop()!()
+  })
+
+  it('V5.5 Slice 1: theme-styles encodes conditional WorkspaceChip/Effort/ContextMeter/PanelList/Settings hiding without extra !important', async () => {
+    const { ALL_CABINET_THEME_CSS } = await import('../../packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts')
+    expect(ALL_CABINET_THEME_CSS).toContain('[class*="heroWorkspaceRow"]:has(.dsha-hero-wrap) > button')
+    expect(ALL_CABINET_THEME_CSS).toContain('[data-composer-card] [class*="triggerEffort"]')
+    expect(ALL_CABINET_THEME_CSS).toContain('[data-composer-dock] > span')
+    expect(ALL_CABINET_THEME_CSS).toContain('nav[class*="panelList"]')
+    expect(ALL_CABINET_THEME_CSS).toContain('[data-slot="settings.action"] > *')
+    expect(ALL_CABINET_THEME_CSS).toContain('显示代码工作视图')
+    expect((ALL_CABINET_THEME_CSS.match(/!important\b/g) ?? []).length).toBeLessThanOrEqual(20)
+  })
+
+  it('V5.5 Slice 2: right-sidebar guide isolates by session, forms auto-generate slugs, schedules open right detail, and memory meta tags disclose progressively', async () => {
+    const seatPosts: Array<Record<string, unknown>> = []
+    const routinePosts: Array<Record<string, unknown>> = []
+    const openedRightTabs: Array<{ kind: string; opts?: unknown }> = []
+    const openedResources: Array<{ addr: string; opts?: unknown }> = []
+    const openedSessions: string[] = []
+    const openTabReplaced: Array<{ kind: string; opts?: unknown }> = []
+    const cleanups: Array<() => void> = []
+    let layoutTarget: string | null = null
+
+    const fetchFn: FetchLike = async (url, init) => {
+      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {}
+      if (url === 'api/cabinet.seat') { seatPosts.push(body); return Response.json({ ok: true }) }
+      if (url === 'api/cabinet.routine') { routinePosts.push(body); return Response.json({ ok: true, routine: body.routine ?? {} }) }
+      if (url.startsWith('api/cabinet.file') && (!init?.method || init.method === 'GET')) {
+        return Response.json({ ok: true, content: '- 重要报告先给一页执行摘要\n', sha256: 'sha-v2' })
+      }
+      if (url === 'api/cabinet.state') {
+        return Response.json({
+          ok: true,
+          dataDir: '/tmp/cab',
+          deskDir: '/tmp/desk',
+          primarySeatId: 'chief',
+          manifest: {
+            schemaVersion: 1,
+            revision: 3,
+            deskDir: '/tmp/desk',
+            seats: [
+              { id: 'chief', displayName: '主理人', roleSummary: '统筹', preset: 'cabinet-general', clearance: 'internal', canDispatch: true, canConsult: ['finance'], authorizedDirs: [], skills: [], badge: '主', color: '#0f766e', primary: true, currentSessionId: 'sess-lobby' },
+              { id: 'finance', displayName: '财务顾问', roleSummary: '断网核算', preset: 'cabinet-sealed', clearance: 'confidential', canDispatch: false, canConsult: [], authorizedDirs: [], skills: [], badge: '财', color: '#b45309', currentSessionId: 'sess-fin' },
+            ],
+          },
+          matters: [
+            { matterId: 'mtr-1', title: '年度预算专项', sessionId: 'sess-mtr-1', status: 'delivered', createdAt: '2026-12-06T00:00:00Z', updatedAt: '2026-12-06T00:00:00Z', deliverableDirs: ['deliverables/mtr-pack'], dispatches: [] },
+          ],
+          deliverables: [
+            { dir: 'deliverables/mtr-pack', title: '预算专项汇报', files: ['report.md'], updatedAt: '2026-12-06T00:00:00Z', verified: true, authorSeatId: 'finance', authorLabel: '财务顾问' },
+            { dir: 'deliverables/other-pack', title: '独立行业快报', files: ['brief.md'], updatedAt: '2026-12-06T00:00:00Z', verified: false, authorSeatId: 'chief', authorLabel: '主理人' },
+          ],
+          schedulesBySeat: {
+            chief: [{ id: 'sch-fri', title: '每周五经营复盘', scheduledAt: '每周五 17:00' }],
+          },
+          routines: [
+            { id: 'morning-brief', title: '晨间简报', description: '每日汇总', trigger: 'manual', triggerLabel: '手动触发', seatId: 'chief', prompt: '汇总', enabled: true },
+          ],
+          memoryProposalHistory: [
+            { id: 'mp-1', sessionId: 'sess-lobby', targetFile: 'USER.md', bullet: '重要报告先给一页执行摘要', origin: 'user-explicit', sourceQuote: '重要报告先给一页执行摘要', scope: 'preference', confidence: 0.94, reviewTrigger: 'quarter', status: 'applied', createdAt: '2026-12-06T00:00:00Z', updatedAt: '2026-12-06T00:00:00Z' },
+          ],
+          memoryProposals: [],
+          conflicts: [],
+          auditTail: [],
+          inboxArrivals: [],
+          activeDispatches: [],
+          recentDispatches: [],
+        })
+      }
+      return Response.json({ ok: true })
+    }
+
+    const store = new CabinetClientStore(fetchFn)
+    await store.refresh()
+    let mountedSid = 'sess-mtr-1'
+    const ctx: ClientContext = {
+      root: { id: 'slice2' },
+      effect: fn => { const d = fn(); cleanups.push(d); return d },
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: layoutTarget }), subscribe: () => () => {} }, selectPanel: id => { layoutTarget = id } },
+      uiWorkspace: { openSession: sid => { mountedSid = sid; openedSessions.push(sid) } },
+      sidebarRight: {
+        mounted: { getSnapshot: () => mountedSid },
+        isExpanded: () => true,
+        openTab: (kind, opts) => { openedRightTabs.push({ kind, opts }) },
+        openResource: (addr, opts) => { openedResources.push({ addr, opts }) },
+      },
+    }
+
+    // 1. Right-sidebar guide isolates matter vs ephemeral, opens reader on card click & files on footer click
+    const Guide = createRightSidebarGuide(ctx, store)
+    const gMtr = await mount(React.createElement(Guide, {
+      sessionId: 'sess-mtr-1',
+      useTabInfo: () => ({ sidebar: { expanded: true, fullscreen: false }, panel: { id: 'right' }, tab: { id: 't1', kind: 'guide', contentId: '', visible: true, navigation: { revision: 1 }, actions: { close: () => {}, openTab: (kind, opts) => openTabReplaced.push({ kind, opts }) } } }),
+    }))
+    expect(gMtr.el.querySelector('[data-testid="dsha-guide-deliv-deliverables/mtr-pack"]')).not.toBeNull()
+    expect(gMtr.el.querySelector('[data-testid="dsha-guide-deliv-deliverables/other-pack"]')).toBeNull()
+    await act(async () => { (gMtr.el.querySelector('[data-testid="dsha-guide-deliv-deliverables/mtr-pack"] button') as HTMLButtonElement).click(); await new Promise(r => setTimeout(r, 35)) })
+    expect(openedResources.some(r => r.addr.includes('deliverables%2Fmtr-pack'))).toBe(true)
+    await act(async () => { (gMtr.el.querySelector('[data-testid="dsha-guide-open-files"]') as HTMLButtonElement).click() })
+    expect(openTabReplaced).toEqual([{ kind: 'files', opts: { replaceTab: true } }])
+    gMtr.unmount()
+
+    const gEph = await mount(React.createElement(Guide, { sessionId: 'sess-ephemeral' }))
+    expect(gEph.el.querySelector('[data-testid="dsha-guide-ephemeral"]')).not.toBeNull()
+    expect(gEph.el.querySelector('[data-testid^="dsha-guide-deliv-"]')).toBeNull()
+    gEph.unmount()
+
+    // 2. ProgressView on Lobby avoids repeating deliverables already displayed inside matters board
+    const Prog = createProgressView(ctx, store)
+    const pLobby = await mount(React.createElement(Prog, { sessionId: 'sess-lobby' }))
+    await act(async () => { await Promise.resolve() })
+    expect(pLobby.el.querySelector('[data-testid="dsha-board-deliv-mtr-1-deliverables/mtr-pack"]')).not.toBeNull()
+    expect(pLobby.el.querySelector('[data-testid="dsha-view-deliv-deliverables/mtr-pack"]')).toBeNull()
+    expect(pLobby.el.querySelector('[data-testid="dsha-view-deliv-deliverables/other-pack"]')).not.toBeNull()
+    pLobby.unmount()
+
+    // 3. CabinetPanel hides duplicate deliverables tab & progressively discloses seat form with auto-slug
+    resetCabinetPanelDrafts()
+    const Cab = createCabinetPanel(ctx, store)
+    const mCab = await mount(React.createElement(Cab))
+    await act(async () => { await Promise.resolve() })
+    const deskAdv = mCab.el.querySelector('[data-testid="dsha-desk-advanced"]') as HTMLDetailsElement
+    deskAdv.open = true
+    expect(mCab.el.querySelector('[data-testid="dsha-cab-tab-deliverables"]')).toBeNull()
+    expect(mCab.el.querySelector('[data-testid="dsha-cab-tab-brain"]')).not.toBeNull()
+    await act(async () => { (mCab.el.querySelector('[data-testid="dsha-seat-add"]') as HTMLButtonElement).click() })
+    const advSeatDetails = mCab.el.querySelector('[data-testid="dsha-seat-form-advanced"]') as HTMLDetailsElement
+    expect(advSeatDetails.open).toBe(false)
+    const inVal = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    const nameIn = mCab.el.querySelector('[data-testid="dsha-seat-display-name"]') as HTMLInputElement
+    const roleIn = mCab.el.querySelector('[data-testid="dsha-seat-role-summary"]') as HTMLInputElement
+    await act(async () => {
+      inVal.call(nameIn, '合规审查官'); nameIn.dispatchEvent(new Event('input', { bubbles: true }))
+      inVal.call(roleIn, '审阅外部合同合规条款'); roleIn.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => { (mCab.el.querySelector('[data-testid="dsha-seat-submit"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    expect(seatPosts).toHaveLength(1)
+    expect(seatPosts[0]?.id).toMatch(/^seat-[a-z0-9]+$/u)
+    expect(seatPosts[0]?.badge).toBe('合')
+    mCab.unmount()
+
+    // 4. RoutinesPanel hides /routine <id>, auto-generates slug, and opens schedule detail in right sidebar
+    const Rout = createRoutinesPanel(ctx, store)
+    const mRout = await mount(React.createElement(Rout))
+    await act(async () => { await Promise.resolve() })
+    expect(mRout.el.querySelector('[data-testid="dsha-routine-card-morning-brief"]')?.textContent).not.toContain('/routine morning-brief')
+    expect(mRout.el.querySelector('[data-testid="dsha-routines-schedules-section"]')?.textContent).toContain('每周五经营复盘')
+    await act(async () => { (mRout.el.querySelector('[data-testid="dsha-routine-sched-sch-fri"]') as HTMLButtonElement).click(); await new Promise(r => setTimeout(r, 45)) })
+    expect(openedSessions).toContain('sess-lobby')
+    expect(openedRightTabs.some(t => t.kind === 'scheduleTask' && (t.opts as { params?: { id?: string } })?.params?.id === 'sch-fri')).toBe(true)
+    await act(async () => { (mRout.el.querySelector('[data-testid="dsha-routine-add"]') as HTMLButtonElement).click() })
+    expect((mRout.el.querySelector('[data-testid="dsha-routine-form-advanced"]') as HTMLDetailsElement).open).toBe(false)
+    const rtTitle = mRout.el.querySelector('[data-testid="dsha-routine-title"]') as HTMLInputElement
+    const rtPrompt = mRout.el.querySelector('[data-testid="dsha-routine-prompt"]') as HTMLInputElement
+    await act(async () => {
+      inVal.call(rtTitle, '周例会提要'); rtTitle.dispatchEvent(new Event('input', { bubbles: true }))
+      inVal.call(rtPrompt, '整理本周核心议题'); rtPrompt.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => { (mRout.el.querySelector('[data-testid="dsha-routine-submit"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    expect(routinePosts).toHaveLength(1)
+    expect((routinePosts[0] as { routine?: { id?: string } })?.routine?.id).toMatch(/^rule-[a-z0-9]+$/u)
+    mRout.unmount()
+
+    // 5. MemoryHubPanel moves Scope/Confidence/Review tags into expanded "Why this?" block
+    const Hub = createMemoryHubPanel(ctx, store)
+    const mHub = await mount(React.createElement(Hub))
+    const provCollapsed = mHub.el.querySelector('[data-testid="dsha-memhub-user-prov-0"]')?.textContent ?? ''
+    expect(provCollapsed).not.toContain('作用域')
+    expect(provCollapsed).not.toContain('置信')
+    expect(provCollapsed).not.toContain('复审')
+    await act(async () => { (mHub.el.querySelector('[data-testid="dsha-memhub-user-why-0"]') as HTMLButtonElement).click() })
+    const detailExpanded = mHub.el.querySelector('[data-testid="dsha-memhub-user-prov-detail-0"]')?.textContent ?? ''
+    expect(detailExpanded).toContain('作用域 preference')
+    expect(detailExpanded).toContain('置信 94%')
+    expect(detailExpanded).toContain('复审 quarter')
+    mHub.unmount()
     while (cleanups.length > 0) cleanups.pop()!()
   })
 })

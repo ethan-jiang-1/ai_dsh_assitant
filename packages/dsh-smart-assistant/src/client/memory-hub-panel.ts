@@ -119,7 +119,6 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                     !isInline && cardReady ? ce('span', { className: 'dsha-mem-pencil' }, NButton({ variant: 'ghost', size: 'sm', 'aria-label': tr('行内编辑', 'Edit item', lang), title: tr('点击原地修改', 'Edit inline', lang), onClick: () => beginInlineEdit(key, item.lineIndex, item.text), children: NIcon('Edit', 13) })) : null),
                   ce('div', { className: 'dsha-mem-prov', 'data-testid': `${testId}-prov-${String(item.lineIndex)}` },
                     NTag({ tone: badge.tone, children: badge.label }),
-                    ...metaTags.map(t => NTag({ tone: 'quiet', children: t })),
                     ce('span', { className: 'dsha-view-muted' }, proposal !== undefined ? tr(`来源会话 ${readableSessionRef(state, proposal.sessionId)}`, `From ${readableSessionRef(state, proposal.sessionId)}`, lang) : tr('（手动编辑或内建模板）', '(manual edit or built-in)', lang)),
                     ce('span', { className: 'dsha-mem-act', style: { marginLeft: 'auto' } },
                       proposal?.status === 'pending' ? NButton({ variant: 'primary', size: 'sm', disabled: busy, 'data-testid': `${testId}-accept-${String(item.lineIndex)}`, onClick: () => run(store.resolveMemoryProposal(proposal.id, 'confirm'), tr('已确认记住', 'Confirmed', lang)), children: tr('对', 'Accept', lang) }) : null,
@@ -129,7 +128,8 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                       expanded && proposal !== undefined && ctx.uiWorkspace !== undefined ? NButton({ variant: 'ghost', size: 'sm', 'data-testid': `${testId}-jump-${String(item.lineIndex)}`, onClick: () => openSessionAndClose(ctx, proposal.sessionId), children: tr('跳回源会话', 'Open source chat', lang) }) : null)),
                   expanded && proposal !== undefined ? ce('div', { className: 'dsha-view-muted', 'data-testid': `${testId}-prov-detail-${String(item.lineIndex)}` },
                     hasQuote ? tr(`原话：「${proposal.sourceQuote}」`, `Verbatim: "${proposal.sourceQuote}"`, lang) : proposal.origin === 'user-explicit' ? tr('由你确认记入（未附逐字原话引文）。', 'Confirmed by you (no verbatim quote recorded).', lang) : tr('没有逐字原话：这条是主理人的综合判断。', 'No verbatim quote: this line is assistant synthesis.', lang),
-                    proposal.synthesis !== undefined ? tr(` · 引申：${proposal.synthesis}`, ` · Inferred: ${proposal.synthesis}`, lang) : null) : null)
+                    proposal.synthesis !== undefined ? tr(` · 引申：${proposal.synthesis}`, ` · Inferred: ${proposal.synthesis}`, lang) : null,
+                    metaTags.length > 0 ? ce('div', { className: 'dsha-cab-row', style: { marginTop: '4px', gap: '4px' } }, ...metaTags.map(t => NTag({ tone: 'quiet', children: t }))) : null) : null)
               }))))
     }
 
@@ -177,7 +177,28 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                 : ce('div', { className: 'dsha-cab-row' }, NButton({ variant: 'outline', size: 'sm', disabled: busy, 'data-testid': `dsha-overdue-postpone-${entry.id}`, onClick: () => run(store.commitmentsOp({ action: 'postpone', id: entry.id, days: 1 }), tr('已延期一天', 'Postponed one day', lang)), children: tr('延期 1 天', 'Postpone 1 day', lang) }), NButton({ variant: 'ghost', size: 'sm', disabled: busy, 'data-testid': `dsha-overdue-restate-${entry.id}`, onClick: () => setRestating({ id: entry.id, text: entry.text }), children: tr('改口径', 'Restate', lang) }), NButton({ variant: 'ghost', size: 'sm', disabled: busy, 'data-testid': `dsha-overdue-cancel-${entry.id}`, onClick: () => run(store.commitmentsOp({ action: 'cancel', id: entry.id }), tr('已作废并留痕', 'Cancelled with a trace', lang)), children: tr('作废', 'Cancel', lang) }), entry.sourceSessionId !== 'unknown' && ctx.uiWorkspace !== undefined ? NButton({ variant: 'ghost', size: 'sm', onClick: () => openSessionAndClose(ctx, entry.sourceSessionId), children: tr('来源会话', 'Source chat', lang) }) : null))))) : null,
           (tab === 'all' || tab === 'commitments') ? ce('section', { className: 'dsha-section', 'data-testid': 'dsha-memhub-schedules' },
             secHead('Clock', tr('承诺待办与定时提醒', 'Commitments & Reminders', lang), NButton({ variant: 'ghost', size: 'sm', onClick: openNativeSchedules, children: tr('管理定时任务 →', 'Manage schedules →', lang) })),
-            filteredSchedules.length === 0 && commitmentRows.length === 0 ? ce('div', { className: 'dsha-empty-row' }, ce('span', undefined, q !== '' ? tr('无匹配的待办或提醒。', 'No matching commitments.', lang) : tr('暂无待跟踪的承诺事项，定时提醒由左侧「自动化任务」统一管理。', 'No open commitments. Manage recurring reminders in Automations.', lang)), NButton({ variant: 'outline', size: 'sm', onClick: openNativeSchedules, children: tr('查看自动化任务', 'Open Automations', lang) }))
+            filteredSchedules.length === 0 && commitmentRows.length === 0
+              ? ce(
+                  'div',
+                  { className: 'dsha-empty-row' },
+                  ce(
+                    'span',
+                    undefined,
+                    q !== ''
+                      ? tr('无匹配的待办或提醒。', 'No matching commitments.', lang)
+                      : tr(
+                          '暂无待跟踪的承诺事项，定时提醒可在左栏「规矩」与「自动化任务」中查看管理。',
+                          'No open commitments. Manage recurring reminders in Routines or Automations.',
+                          lang,
+                        ),
+                  ),
+                  NButton({
+                    variant: 'outline',
+                    size: 'sm',
+                    onClick: openNativeSchedules,
+                    children: tr('查看自动化任务', 'Open Automations', lang),
+                  }),
+                )
               : ce('div', { className: 'dsha-cab-card' }, filteredSchedules.length > 0 ? ce('div', { className: 'dsha-cab-row' }, ...filteredSchedules.map(s => NTag({ tone: 'info', children: `${s.title}${s.scheduledAt ? ` · ${s.scheduledAt}` : ''}` }))) : null, commitmentRows.length > 0 ? ce('ul', { className: 'dsha-mem-list' }, ...commitmentRows.map(row => ce('li', { key: row.id, className: 'dsha-mem-item', 'data-testid': `dsha-commit-${row.id}` }, ce('span', { style: { flex: 1, minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-word' } }, ...renderInlineBold(row.text)), commitmentStatusTag(row, lang)))) : null)) : null,
           (tab === 'all' || tab === 'deliverables') ? ce('section', { className: 'dsha-section', 'data-testid': 'dsha-memhub-deliverables' },
             secHead('DeliverDoc', tr(`收件箱与正式交付文档（${String(delivTotal)}）`, `Inbox & Deliverables (${String(delivTotal)})`, lang)),

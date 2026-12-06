@@ -22,7 +22,7 @@ import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/
 import { bindClientRequire, provideOptionalService, readOptionalService, subscribeOptionalServices } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
 import { GROK_BOT_DSW_TOKENS, installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
 import { SourceLinkedReader } from '../../packages/dsh-smart-assistant/src/client/home/source-linked-reader'
-import { CABINET_READER_ID, CABINET_READER_KIND, openDeliverableInReader, registerRightSidebarReader } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
+import { CABINET_GUIDE_ID, CABINET_READER_ID, CABINET_READER_KIND, openDeliverableInReader, registerRightSidebarReader } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
 import { CABINET_ROUTINES_PANEL_ID, registerRoutinesPanel } from '../../packages/dsh-smart-assistant/src/client/routines-panel'
 import { CABINET_MEMORY_VIEW_ID, CABINET_PROGRESS_VIEW_ID, registerSessionViews } from '../../packages/dsh-smart-assistant/src/client/session-views'
 import { registerSidebarSlots, seatBadge } from '../../packages/dsh-smart-assistant/src/client/sidebar-slots'
@@ -440,12 +440,17 @@ describe('Phase 3 native desktop UI slots', () => {
     expect((m.el.querySelector('[data-testid="dsha-desk-pick"]') as HTMLButtonElement).disabled).toBe(false)
     expect((m.el.querySelector('[data-testid="dsha-desk-pick"]') as HTMLButtonElement).textContent).toBe('选择目录')
 
-    // Switch to Deliverables tab and trigger P1-2 two-step open matching deliverable author seat (advisor-beta -> sess-beta)
-    const delivTab = m.el.querySelector('[data-testid="dsha-cab-tab-deliverables"]') as HTMLButtonElement
-    await act(async () => { delivTab.click(); await Promise.resolve() })
-    expect(m.el.querySelector('[data-testid="dsha-deliv-deliverables/q3-review"]')?.textContent).toContain('已机械复核')
-    expect(m.el.querySelector('[data-testid="dsha-deliv-deliverables/q3-review"]')?.textContent).toContain('个文件')
-    const inspectBtn = m.el.querySelector('[data-testid="dsha-deliv-deliverables/q3-review"] button') as HTMLButtonElement
+    // Slice 2 orthogonal cleanup: duplicate Deliverables tab removed from CabinetPanel; P1-2 two-step open moves cleanly via right-sidebar guide
+    expect(m.el.querySelector('[data-testid="dsha-cab-tab-deliverables"]')).toBeNull()
+    m.unmount()
+
+    const Guide = registered.get(`sidebar.right.tab.guide:${CABINET_GUIDE_ID}`)! as (p: { sessionId?: string }) => React.ReactElement
+    expect(Guide).toBeDefined()
+    const mGuide = mount(React.createElement(Guide, { sessionId: 'sess-beta' }))
+    await act(async () => { await Promise.resolve() })
+    expect(mGuide.el.querySelector('[data-testid="dsha-guide-deliv-deliverables/q3-review"]')?.textContent).toContain('已机械复核')
+    expect(mGuide.el.querySelector('[data-testid="dsha-guide-deliv-deliverables/q3-review"]')?.textContent).toContain('个文件')
+    const inspectBtn = mGuide.el.querySelector('[data-testid="dsha-guide-deliv-deliverables/q3-review"] button') as HTMLButtonElement
     await act(async () => {
       inspectBtn.click()
       await new Promise(resolve => setTimeout(resolve, 40))
@@ -455,7 +460,7 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(openedRightTabs[0]?.kind).toBe(CABINET_READER_KIND)
     expect((openedRightTabs[0]?.params as { dir: string; authorLabel?: string }).dir).toBe('deliverables/q3-review')
     expect((openedRightTabs[0]?.params as { authorLabel?: string }).authorLabel).toBe('数据幕僚')
-    m.unmount()
+    mGuide.unmount()
 
     // Test right-sidebar ReaderTab body directly with narrow dual-tab switch
     const ReaderTab = registered.get(`sidebar.right.pane.tab:${CABINET_READER_ID}`)! as (p: {
@@ -1086,8 +1091,8 @@ describe('Phase 3 native desktop UI slots', () => {
       await act(async () => { (mPanel.el.querySelector('[data-testid="dsha-seat-more-chief"] button') as HTMLButtonElement).click(); await Promise.resolve() })
       const cloneBtn = [...mPanel.el.querySelectorAll('[data-testid="dsha-seat-card-chief"] [role="menuitem"]')].find(b => b.textContent?.includes('Clone')) as HTMLButtonElement
       await act(async () => { cloneBtn.click(); await Promise.resolve() })
-      const cloneInputs = [...mPanel.el.querySelectorAll('[data-testid="dsha-seat-form"] input')] as HTMLInputElement[]
-      expect(cloneInputs[1]?.value).toBe('首席幕僚 (Copy)')
+      const cloneName = mPanel.el.querySelector('[data-testid="dsha-seat-display-name"]') as HTMLInputElement | null
+      expect(cloneName?.value).toBe('首席幕僚 (Copy)')
 
       // Submit concurrency lock prevents duplicate request
       const submitBtn = mPanel.el.querySelector('[data-testid="dsha-seat-submit"]') as HTMLButtonElement
@@ -1277,12 +1282,13 @@ describe('Phase 3 native desktop UI slots', () => {
 
     // BUG-089: Save a seat (produces green ok notice), then go offline and click Refresh -> red localized Chinese error MUST replace green notice and offer dismiss button!
     await act(async () => { (m.el.querySelector('[data-testid="dsha-seat-add"]') as HTMLButtonElement).click(); await Promise.resolve() })
-    const formInputs = [...m.el.querySelectorAll('[data-testid="dsha-seat-form"] input')] as HTMLInputElement[]
+    const seatIdIn = m.el.querySelector('[data-testid="dsha-seat-id"]') as HTMLInputElement
+    const seatNameIn = m.el.querySelector('[data-testid="dsha-seat-display-name"]') as HTMLInputElement
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(formInputs[0]!, 'legal')
-      formInputs[0]!.dispatchEvent(new Event('input', { bubbles: true }))
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(formInputs[1]!, '法务')
-      formInputs[1]!.dispatchEvent(new Event('input', { bubbles: true }))
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(seatIdIn, 'legal')
+      seatIdIn.dispatchEvent(new Event('input', { bubbles: true }))
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(seatNameIn, '法务')
+      seatNameIn.dispatchEvent(new Event('input', { bubbles: true }))
     })
     await act(async () => { (m.el.querySelector('[data-testid="dsha-seat-submit"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve() })
     expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.className).toContain('ok')
@@ -2981,11 +2987,13 @@ describe('Phase 3 native desktop UI slots', () => {
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     const prov = hub.el.querySelector('[data-testid="dsha-memhub-user-prov-0"]')!
     expect(prov.textContent).toContain('主理人引申')
-    expect(prov.textContent).toContain('作用域 研发预算')
-    expect(prov.textContent).toContain('置信 70%')
-    expect(prov.textContent).toContain('复审 下季度预算复核时')
+    expect(prov.textContent).not.toContain('作用域 研发预算')
     await act(async () => { (hub.el.querySelector('[data-testid="dsha-memhub-user-why-0"]') as HTMLButtonElement).click() })
-    expect(hub.el.querySelector('[data-testid="dsha-memhub-user-prov-detail-0"]')?.textContent).toContain('原话：「研发是生力军」')
+    const provDetail = hub.el.querySelector('[data-testid="dsha-memhub-user-prov-detail-0"]')?.textContent ?? ''
+    expect(provDetail).toContain('原话：「研发是生力军」')
+    expect(provDetail).toContain('作用域 研发预算')
+    expect(provDetail).toContain('置信 70%')
+    expect(provDetail).toContain('复审 下季度预算复核时')
     await act(async () => { (hub.el.querySelector('[data-testid="dsha-memhub-user-forget-0"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     expect(memoryActions.at(-1)).toMatchObject({ id: 'mp-1', action: 'revert' })
 
@@ -3324,15 +3332,17 @@ describe('Phase 3 native desktop UI slots', () => {
     const mRout = mount(React.createElement(RoutPanel))
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     await act(async () => { (mRout.el.querySelector('[data-testid="dsha-routine-add"]') as HTMLButtonElement).click(); await Promise.resolve() })
-    const rInputs = [...mRout.el.querySelectorAll('[data-testid="dsha-routine-form"] input')] as HTMLInputElement[]
+    const rIdIn = mRout.el.querySelector('[data-testid="dsha-routine-id"]') as HTMLInputElement
+    const rTitleIn = mRout.el.querySelector('[data-testid="dsha-routine-title"]') as HTMLInputElement
+    const rPromptIn = mRout.el.querySelector('[data-testid="dsha-routine-prompt"]') as HTMLInputElement
     await act(async () => {
       const setIn = (el: HTMLInputElement, val: string) => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, val)
         el.dispatchEvent(new Event('input', { bubbles: true }))
       }
-      setIn(rInputs[0]!, 'weekly-risk')
-      setIn(rInputs[1]!, '周度风控复盘')
-      setIn(rInputs[2]!, '复盘本周高风险合同条款。')
+      setIn(rIdIn, 'weekly-risk')
+      setIn(rTitleIn, '周度风控复盘')
+      setIn(rPromptIn, '复盘本周高风险合同条款。')
     })
     await act(async () => { (mRout.el.querySelector('[data-testid="dsha-routine-submit"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     expect(routinePosts.some(p => p.action === 'create' && (p.routine as { id?: string })?.id === 'weekly-risk')).toBe(true)

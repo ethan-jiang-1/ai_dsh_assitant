@@ -1,0 +1,1635 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>V5.5 零困惑原生桌面 UX · 最终调整后界面原型（私人幕僚台）</title>
+  <style>
+    :root {
+      --bg-canvas: #eef1f6;
+      --bg-base: #ffffff;
+      --bg-sidebar: #f7f8fa;
+      --bg-layer-1: #ffffff;
+      --bg-layer-2: #f3f5f8;
+      --bg-hover: rgba(15, 23, 42, 0.05);
+      --border-l1: rgba(15, 23, 42, 0.06);
+      --border-l2: rgba(15, 23, 42, 0.11);
+      --border-l3: rgba(15, 23, 42, 0.16);
+      --text-1: #111827;
+      --text-2: #4b5563;
+      --text-3: #8b94a5;
+      --accent: #4176e6;
+      --accent-tint: rgba(65, 118, 230, 0.10);
+      --accent-line: rgba(65, 118, 230, 0.28);
+      --on-accent: #ffffff;
+      --warn: #c26d0a;
+      --warn-tint: rgba(245, 158, 11, 0.11);
+      --warn-line: rgba(245, 158, 11, 0.30);
+      --ok: #15803d;
+      --ok-tint: rgba(34, 197, 94, 0.11);
+      --ok-line: rgba(34, 197, 94, 0.28);
+      --danger: #dc2626;
+      --danger-tint: rgba(239, 68, 68, 0.08);
+      --danger-line: rgba(239, 68, 68, 0.42);
+      --matter-desk: #f8f5ef;
+      --matter-accent: #9a5b13;
+      --matter-line: rgba(154, 91, 19, 0.24);
+      --btn-fill: #111827;
+      --btn-fg: #ffffff;
+      --shadow-card: 0 2px 10px rgba(15, 23, 42, 0.04);
+      --shadow-pop: 0 12px 32px rgba(15, 23, 42, 0.14);
+      --shadow-win: 0 24px 60px rgba(15, 23, 42, 0.12), 0 2px 10px rgba(15, 23, 42, 0.05);
+      --font: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
+      --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    }
+
+    body.dark {
+      --bg-canvas: #0b0e14;
+      --bg-base: #14171f;
+      --bg-sidebar: #10131a;
+      --bg-layer-1: #1b1f2a;
+      --bg-layer-2: #222734;
+      --bg-hover: rgba(255, 255, 255, 0.06);
+      --border-l1: rgba(255, 255, 255, 0.06);
+      --border-l2: rgba(255, 255, 255, 0.12);
+      --border-l3: rgba(255, 255, 255, 0.18);
+      --text-1: #f3f4f6;
+      --text-2: #b4bccb;
+      --text-3: #768196;
+      --accent: #6695ff;
+      --accent-tint: rgba(102, 149, 255, 0.14);
+      --accent-line: rgba(102, 149, 255, 0.34);
+      --warn: #f5aa3c;
+      --warn-tint: rgba(245, 170, 60, 0.14);
+      --warn-line: rgba(245, 170, 60, 0.34);
+      --ok: #4ade80;
+      --ok-tint: rgba(74, 222, 128, 0.13);
+      --ok-line: rgba(74, 222, 128, 0.30);
+      --danger: #f87171;
+      --danger-tint: rgba(248, 113, 113, 0.11);
+      --danger-line: rgba(248, 113, 113, 0.45);
+      --matter-desk: #1b1814;
+      --matter-accent: #e5a956;
+      --matter-line: rgba(229, 169, 86, 0.30);
+      --btn-fill: #f3f4f6;
+      --btn-fg: #111827;
+      --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.25);
+      --shadow-pop: 0 14px 36px rgba(0, 0, 0, 0.55);
+      --shadow-win: 0 28px 70px rgba(0, 0, 0, 0.65);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%;
+      font-family: var(--font);
+      background: var(--bg-canvas);
+      color: var(--text-1);
+      font-size: 13.5px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, textarea, select { font-family: inherit; color: inherit; }
+
+    /* ── Prototype Review Bar ── */
+    .proto-shell {
+      display: flex; flex-direction: column;
+      height: 100vh; padding: 10px 14px 14px; gap: 10px;
+    }
+    .proto-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      padding: 8px 12px; border-radius: 12px;
+      background: #161b26; color: #e5e7eb;
+      border: 1px solid rgba(255,255,255,0.1);
+      box-shadow: 0 6px 20px rgba(0,0,0,0.16);
+      flex-shrink: 0;
+    }
+    .proto-title {
+      display: flex; align-items: center; gap: 8px;
+      font-size: 12.5px; font-weight: 600; color: #f9fafb; white-space: nowrap;
+    }
+    .proto-badge {
+      font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 999px;
+      background: rgba(65,118,230,0.22); color: #93c5fd; border: 1px solid rgba(147,197,253,0.3);
+    }
+    .proto-lineage {
+      font-size: 10.5px; color: #9ca3af; font-family: var(--mono);
+    }
+    .proto-nav { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+    .proto-btn {
+      border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.04);
+      color: #d1d5db; border-radius: 8px; padding: 4px 10px; font-size: 12px;
+      font-weight: 500; cursor: pointer; transition: all .14s; white-space: nowrap;
+    }
+    .proto-btn:hover { background: rgba(255,255,255,0.11); color: #fff; }
+    .proto-btn.active {
+      background: #4176e6; border-color: #6695ff; color: #fff;
+      box-shadow: 0 1px 6px rgba(65,118,230,0.45);
+    }
+    .proto-btn.xray.active {
+      background: #b91c1c; border-color: #f87171; color: #fff;
+      box-shadow: 0 1px 6px rgba(220,38,38,0.45);
+    }
+    .proto-actions { display: flex; align-items: center; gap: 6px; }
+
+    /* ── App Desktop Frame ── */
+    .app-frame {
+      flex: 1; min-height: 0; display: flex; overflow: hidden;
+      background: var(--bg-base); border-radius: 16px;
+      border: 1px solid var(--border-l2); box-shadow: var(--shadow-win);
+      position: relative;
+    }
+
+    /* ── Left Sidebar ── */
+    .sidebar {
+      width: 264px; flex-shrink: 0; display: flex; flex-direction: column;
+      background: var(--bg-sidebar); border-right: 0.5px solid var(--border-l2);
+      padding: 10px 8px 8px; gap: 8px; min-height: 0;
+    }
+    .brand-row { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 2px; }
+    .brand-btn {
+      display: inline-flex; align-items: center; gap: 8px; border: none;
+      background: transparent; cursor: pointer; padding: 4px 6px; border-radius: 8px;
+      font-size: 14px; font-weight: 600; color: var(--text-1); letter-spacing: -0.01em;
+    }
+    .brand-btn:hover { background: var(--bg-hover); }
+    .icon-btn {
+      width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center;
+      border: none; background: transparent; border-radius: 7px; color: var(--text-3); cursor: pointer;
+    }
+    .icon-btn:hover { background: var(--bg-hover); color: var(--text-1); }
+
+    .home-anchor {
+      width: 100%; text-align: left; display: flex; align-items: center; gap: 10px;
+      padding: 9px 10px; border-radius: 12px; border: 0.5px solid transparent;
+      background: transparent; cursor: pointer; transition: all .14s;
+    }
+    .home-anchor:hover { background: var(--bg-hover); }
+    .home-anchor.active {
+      background: var(--bg-layer-1); border-color: var(--accent-line);
+      box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+    }
+    .home-avatar {
+      width: 32px; height: 32px; border-radius: 9px; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      background: var(--accent-tint); color: var(--accent); border: 0.5px solid var(--accent-line);
+    }
+    .home-anchor.active .home-avatar {
+      background: var(--accent); color: var(--on-accent); border-color: var(--accent);
+    }
+    .home-meta { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+    .home-trow { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .home-title { font-size: 13.5px; font-weight: 600; color: var(--text-1); }
+    .home-hint { font-size: 11px; color: var(--accent); opacity: 0; transition: opacity .12s; }
+    .home-anchor:not(.active):hover .home-hint { opacity: 1; }
+    .home-sub { font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .board-scroll {
+      flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
+      padding-right: 2px;
+    }
+    .board-sec {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 2px 8px 0; font-size: 11px; font-weight: 600; color: var(--text-3);
+    }
+    .board-search {
+      width: 100%; border: 0.5px solid var(--border-l2); border-radius: 8px;
+      background: var(--bg-base); padding: 5px 8px; font-size: 12px; outline: none;
+    }
+    .board-search:focus { border-color: var(--accent); }
+    .board-group { display: flex; flex-direction: column; gap: 2px; }
+    .board-ghd {
+      display: flex; align-items: center; gap: 6px; padding: 3px 8px;
+      font-size: 11.5px; font-weight: 600; color: var(--text-2);
+    }
+    .board-ghd.warn { color: var(--warn); }
+    .board-cnt {
+      margin-left: auto; font-size: 11px; font-weight: 600; color: var(--text-3);
+      font-variant-numeric: tabular-nums;
+    }
+    .board-ghd.warn .board-cnt {
+      background: var(--warn-tint); color: var(--warn); border: 0.5px solid var(--warn-line);
+      padding: 0 6px; border-radius: 999px; line-height: 17px;
+    }
+    .board-item {
+      width: 100%; text-align: left; display: flex; align-items: flex-start; gap: 8px;
+      padding: 7px 9px; border-radius: 8px; border: 0.5px solid transparent;
+      background: transparent; cursor: pointer; position: relative; transition: all .12s;
+    }
+    .board-item:hover { background: var(--bg-hover); }
+    .board-item.selected {
+      background: var(--bg-layer-1); border-color: var(--matter-line);
+      box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+    }
+    .board-item.selected::before {
+      content: ""; position: absolute; left: 0; top: 7px; bottom: 7px; width: 2.5px;
+      border-radius: 0 2px 2px 0; background: var(--matter-accent);
+    }
+    .board-meta { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+    .board-title { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .board-sub { font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .board-item.waiting .board-sub { color: var(--warn); }
+    .board-item.archived { opacity: .68; }
+    .board-item.archived:hover { opacity: 1; }
+    .arch-btn {
+      width: 100%; display: flex; align-items: center; gap: 6px; padding: 5px 8px;
+      border: none; border-radius: 8px; background: transparent; color: var(--text-3);
+      font-size: 12px; cursor: pointer; text-align: left;
+    }
+    .arch-btn:hover { background: var(--bg-hover); color: var(--text-2); }
+
+    .dot { width: 8px; height: 8px; border-radius: 999px; display: inline-block; flex-shrink: 0; }
+    .dot.warn { background: var(--warn); }
+    .dot.run { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
+    .dot.ok { background: var(--ok); }
+    .dot.idle { background: var(--text-3); opacity: 0.6; }
+
+    .sidebar-foot {
+      display: flex; flex-direction: column; gap: 4px; padding-top: 6px;
+      border-top: 0.5px solid var(--border-l1);
+    }
+    .footer-utils { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+    .footer-btn {
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+      padding: 6px 4px; border: none; border-radius: 8px; background: transparent;
+      color: var(--text-2); cursor: pointer; position: relative; font-size: 11px; font-weight: 500;
+    }
+    .footer-btn:hover { background: var(--bg-hover); color: var(--text-1); }
+    .footer-btn.active {
+      background: var(--bg-layer-1); color: var(--accent);
+      box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+    }
+    .nav-badge {
+      position: absolute; top: 3px; right: 16px; min-width: 13px; height: 13px; padding: 0 3px;
+      border-radius: 999px; background: var(--warn); color: #fff; font-size: 9px; font-weight: 700;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .nav-badge.info { background: var(--accent); }
+    .settings-trigger {
+      display: flex; align-items: center; gap: 8px; width: 100%; border: none;
+      background: transparent; padding: 7px 10px; border-radius: 8px;
+      color: var(--text-2); font-size: 12.5px; font-weight: 500; cursor: pointer;
+    }
+    .settings-trigger:hover { background: var(--bg-hover); color: var(--text-1); }
+
+    /* ── Main & Right Pane ── */
+    .main-wrap { flex: 1; min-width: 0; display: flex; min-height: 0; background: var(--bg-base); }
+    .main-col {
+      flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0;
+      background: var(--bg-base); transition: background .18s;
+    }
+    .main-col.matter-surface { background: var(--matter-desk); }
+
+    /* Header */
+    .conv-header { border-bottom: 0.5px solid var(--border-l2); padding: 0 16px; flex-shrink: 0; }
+    .main-col.matter-surface .conv-header {
+      background: var(--matter-desk);
+      border-bottom-color: var(--matter-line);
+      box-shadow: inset 0 2px 0 var(--matter-accent);
+    }
+    .header-top { height: 46px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .header-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .header-title { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .header-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .header-tabs { display: flex; align-items: center; gap: 16px; }
+    .header-tab {
+      border: none; border-bottom: 2px solid transparent; background: transparent;
+      padding: 6px 2px 8px; font-size: 12.5px; font-weight: 500; color: var(--text-3); cursor: pointer;
+    }
+    .header-tab:hover { color: var(--text-1); }
+    .header-tab.active { color: var(--text-1); border-bottom-color: var(--text-1); }
+
+    .pill-btn {
+      display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px;
+      border-radius: 8px; border: 0.5px solid var(--border-l2); background: var(--bg-layer-1);
+      color: var(--text-1); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap;
+    }
+    .pill-btn:hover { background: var(--bg-hover); }
+    .pill-btn.pri { background: var(--btn-fill); color: var(--btn-fg); border-color: transparent; }
+    .pill-btn.pri:hover { opacity: 0.9; }
+    .pill-btn.warn { background: var(--warn-tint); border-color: var(--warn-line); color: var(--warn); }
+    .pill-btn.ghost { background: transparent; border-color: transparent; color: var(--text-2); }
+    .pill-btn.ghost:hover { background: var(--bg-hover); color: var(--text-1); }
+
+    .tag {
+      display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
+      border-radius: 999px; font-size: 11px; font-weight: 500;
+      background: var(--accent-tint); color: var(--accent); border: 0.5px solid var(--accent-line);
+      white-space: nowrap;
+    }
+    .tag.ok { background: var(--ok-tint); color: var(--ok); border-color: var(--ok-line); }
+    .tag.warn { background: var(--warn-tint); color: var(--warn); border-color: var(--warn-line); }
+    .tag.quiet { background: var(--bg-layer-2); color: var(--text-2); border-color: var(--border-l1); }
+
+    /* Scroll Area & Composer */
+    .scroll-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+    .chat-stream {
+      width: 100%; max-width: 780px; margin: 0 auto; padding: 20px 24px 18px;
+      display: flex; flex-direction: column; gap: 16px;
+    }
+    .hero-center {
+      flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 24px; max-width: 780px; width: 100%; margin: 0 auto; gap: 14px;
+    }
+    .hero-brand {
+      display: inline-flex; align-items: center; gap: 10px;
+      font-size: 26px; font-weight: 500; letter-spacing: -0.01em; color: var(--text-1);
+    }
+    .hero-chip-row {
+      width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    }
+    .hero-seat {
+      display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px;
+      border-radius: 999px; background: var(--accent-tint); border: 0.5px solid var(--accent-line);
+      font-size: 12px; color: var(--text-1);
+    }
+    .hero-seat-role { color: var(--text-2); font-size: 11.5px; }
+    .hero-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; width: 100%; }
+    .hero-card {
+      text-align: left; border: 0.5px solid var(--border-l2); border-radius: 14px;
+      padding: 12px 14px; background: var(--bg-layer-1); cursor: pointer;
+      display: flex; flex-direction: column; gap: 3px; transition: all .14s;
+    }
+    .hero-card:hover { border-color: var(--accent-line); background: var(--bg-hover); transform: translateY(-1px); }
+    .hero-card-k { font-family: var(--mono); font-size: 10px; font-weight: 600; color: var(--accent); }
+    .hero-card-t { font-size: 13px; font-weight: 600; color: var(--text-1); }
+    .hero-card-d { font-size: 11.5px; color: var(--text-2); line-height: 1.45; }
+
+    /* Chat Bubbles & Compact Steps */
+    .msg-user {
+      align-self: flex-end; max-width: 82%; padding: 10px 14px;
+      border-radius: 16px 16px 4px 16px; background: var(--bg-layer-2);
+      border: 0.5px solid var(--border-l1); font-size: 13.5px;
+    }
+    .msg-ai { display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; }
+    .msg-ai p { margin: 0; }
+    .compact-fold {
+      align-self: flex-start; border: 0.5px solid var(--border-l1); border-radius: 9px;
+      background: var(--bg-layer-2); padding: 4px 10px; font-size: 11.5px; color: var(--text-3);
+      cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .compact-fold:hover { color: var(--text-1); border-color: var(--border-l2); }
+    .compact-detail {
+      border-left: 2px solid var(--border-l2); padding: 4px 10px; font-size: 12px;
+      color: var(--text-3); display: flex; flex-direction: column; gap: 3px;
+    }
+    .matter-card {
+      border: 0.5px solid var(--border-l2); border-left: 3px solid var(--accent);
+      border-radius: 14px; padding: 12px 14px; background: var(--bg-layer-1);
+      display: flex; flex-direction: column; gap: 6px; box-shadow: var(--shadow-card);
+    }
+    .matter-card-hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+
+    /* Native Question Card */
+    .q-card {
+      border: 0.5px solid var(--warn-line); border-radius: 16px; padding: 14px 16px;
+      background: var(--bg-layer-1); display: flex; flex-direction: column; gap: 10px;
+      box-shadow: var(--shadow-card);
+    }
+    .q-opts { display: flex; flex-direction: column; gap: 6px; }
+    .q-opt {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 9px 12px; border-radius: 10px; border: 0.5px solid var(--border-l2);
+      background: var(--bg-base); cursor: pointer; text-align: left; transition: all .12s;
+    }
+    .q-opt:hover { border-color: var(--accent-line); background: var(--accent-tint); }
+    .q-opt.selected { border-color: var(--accent); background: var(--accent-tint); }
+
+    /* Composer Area */
+    .composer-seat { padding: 6px 24px 14px; flex-shrink: 0; position: relative; }
+    .composer-stack {
+      width: 100%; max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 6px;
+      position: relative;
+    }
+    .dock-pill {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 7px 12px; border-radius: 12px; font-size: 12.5px;
+      background: var(--warn-tint); border: 0.5px solid var(--warn-line); color: var(--warn);
+    }
+    .composer-card {
+      border: 0.5px solid var(--border-l2); border-radius: 18px; background: var(--bg-layer-1);
+      padding: 12px 14px 10px; display: flex; flex-direction: column; gap: 10px;
+      box-shadow: var(--shadow-card); position: relative;
+    }
+    .composer-card:focus-within { border-color: var(--accent); }
+    .composer-ta {
+      width: 100%; border: none; outline: none; resize: none; background: transparent;
+      font-size: 13.5px; line-height: 1.55; min-height: 44px; color: var(--text-1);
+    }
+    .composer-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .composer-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .plus-btn {
+      width: 28px; height: 28px; border-radius: 8px; border: 0.5px solid var(--border-l2);
+      background: transparent; display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer; color: var(--text-2);
+    }
+    .plus-btn:hover { background: var(--bg-hover); color: var(--text-1); }
+    .seg-toggle {
+      display: inline-flex; padding: 2px; border-radius: 8px;
+      border: 0.5px solid var(--border-l2); background: var(--bg-layer-2); gap: 2px;
+    }
+    .seg-opt {
+      border: none; border-radius: 6px; padding: 2px 9px; height: 22px; font-size: 11.5px; font-weight: 500;
+      background: transparent; color: var(--text-2); cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+    }
+    .seg-opt.on { background: var(--bg-layer-1); color: var(--text-1); box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+    .send-btn {
+      width: 30px; height: 30px; border-radius: 999px; border: none;
+      background: var(--btn-fill); color: var(--btn-fg); cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .send-btn:hover { opacity: 0.88; }
+
+    /* Popover Menu */
+    .pop-menu {
+      position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 30;
+      width: 340px; max-width: calc(100vw - 40px); padding: 6px; border-radius: 14px;
+      background: var(--bg-layer-1); border: 0.5px solid var(--border-l2); box-shadow: var(--shadow-pop);
+      display: none; flex-direction: column; gap: 2px;
+    }
+    .pop-menu.open { display: flex; }
+    .pop-menu.right { left: auto; right: 38px; width: 280px; }
+    .pop-head {
+      padding: 4px 8px; font-size: 11px; font-weight: 600; color: var(--text-3);
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .pop-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 7px 9px; border-radius: 8px; border: none; background: transparent;
+      text-align: left; cursor: pointer; font-size: 12.5px; width: 100%;
+    }
+    .pop-item:hover { background: var(--bg-hover); }
+    .pop-item.on { background: var(--accent-tint); color: var(--accent); }
+    .pop-sub { font-size: 11px; color: var(--text-3); }
+
+    /* ── Right Pane (Guide & SourceLinkedReader & ScheduleDetail) ── */
+    .right-pane {
+      width: 380px; flex-shrink: 0; border-left: 0.5px solid var(--border-l2);
+      background: var(--bg-layer-1); display: flex; flex-direction: column; min-height: 0;
+    }
+    .right-head {
+      height: 46px; padding: 0 12px; border-bottom: 0.5px solid var(--border-l2);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .right-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+    .file-card {
+      display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+      border-radius: 14px; border: 0.5px solid var(--border-l2); background: var(--bg-base);
+      cursor: pointer; text-align: left; width: 100%; transition: all .12s;
+    }
+    .file-card:hover { background: var(--bg-hover); border-color: var(--accent-line); }
+    .file-ico {
+      width: 36px; height: 36px; border-radius: 9px; background: var(--accent-tint);
+      color: var(--accent); display: grid; place-items: center; flex-shrink: 0;
+    }
+    .reader-claim {
+      padding: 8px 10px; border-radius: 8px; border: 0.5px solid transparent;
+      cursor: pointer; text-align: left; background: transparent; width: 100%;
+    }
+    .reader-claim:hover { background: var(--bg-hover); }
+    .reader-claim.active { background: var(--accent-tint); border-color: var(--accent-line); }
+    .calc-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .calc-tbl th { text-align: left; padding: 6px; font-size: 11px; color: var(--text-3); border-bottom: 0.5px solid var(--border-l2); }
+    .calc-tbl td { padding: 6px; border-bottom: 0.5px solid var(--border-l1); }
+    .calc-tbl tr.hl td { background: var(--ok-tint); }
+
+    /* ── Full Page Panels (Routines / Team / Memory) ── */
+    .page-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 24px 32px 48px; }
+    .page-inner { max-width: 900px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+    .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .page-head h1 { margin: 0; font-size: 20px; font-weight: 600; }
+    .page-sub { margin: 3px 0 0; font-size: 13px; color: var(--text-3); }
+    .card-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .card {
+      border: 0.5px solid var(--border-l2); border-radius: 18px; padding: 16px 18px;
+      background: var(--bg-layer-1); display: flex; flex-direction: column; gap: 10px;
+    }
+    .tier-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .tier-card {
+      border: 0.5px solid var(--border-l2); border-radius: 12px; padding: 10px 12px;
+      background: var(--bg-base); cursor: pointer; text-align: left; display: flex; flex-direction: column; gap: 3px;
+    }
+    .tier-card.on { border-color: var(--accent); background: var(--accent-tint); }
+    .form-in {
+      width: 100%; border: 0.5px solid var(--border-l2); border-radius: 8px;
+      padding: 7px 10px; background: var(--bg-base); font-size: 13px; outline: none;
+    }
+    .form-in:focus { border-color: var(--accent); }
+    .mem-row {
+      display: flex; flex-direction: column; gap: 6px; padding: 10px 12px;
+      border-radius: 12px; border: 0.5px solid var(--border-l1); background: var(--bg-base);
+    }
+
+    /* ── X-Ray Callouts (Removed Red + Honest Upstream Blue) ── */
+    .xray-node { display: none !important; }
+    body.xray-on .xray-node { display: flex !important; }
+    body.xray-on .xray-inline { display: inline-flex !important; }
+    .xray-inline { display: none !important; }
+    .xray-tag {
+      align-items: center; gap: 6px; padding: 5px 10px; border-radius: 8px;
+      background: var(--danger-tint); border: 1px dashed var(--danger-line);
+      color: var(--danger); font-size: 11.5px; font-weight: 500;
+    }
+    .xray-tag.boundary {
+      background: var(--accent-tint); border-color: var(--accent-line); color: var(--accent);
+    }
+    .xray-strike { text-decoration: line-through; opacity: 0.88; }
+    .xray-why { font-size: 11px; opacity: 0.94; font-weight: 400; line-height: 1.45; }
+
+    /* ── Settings Modal ── */
+    .modal-backdrop {
+      position: absolute; inset: 0; z-index: 60; background: rgba(0,0,0,0.45);
+      display: none; place-items: center; padding: 20px; backdrop-filter: blur(2px);
+    }
+    .modal-backdrop.open { display: grid; }
+    .settings-modal {
+      width: min(780px, 100%); height: min(560px, 90%); background: var(--bg-layer-1);
+      border: 0.5px solid var(--border-l2); border-radius: 18px; box-shadow: var(--shadow-pop);
+      display: flex; overflow: hidden;
+    }
+    .settings-nav {
+      width: 220px; background: var(--bg-sidebar); border-right: 0.5px solid var(--border-l2);
+      padding: 14px 10px; display: flex; flex-direction: column; gap: 4px;
+    }
+    .settings-nav-btn {
+      width: 100%; text-align: left; padding: 8px 10px; border-radius: 8px; border: none;
+      background: transparent; font-size: 13px; font-weight: 500; color: var(--text-2); cursor: pointer;
+    }
+    .settings-nav-btn.active { background: var(--bg-layer-1); color: var(--text-1); box-shadow: 0 1px 2px rgba(0,0,0,0.06); }
+    .settings-body { flex: 1; padding: 20px 24px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+    .set-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 14px;
+      padding-bottom: 12px; border-bottom: 0.5px solid var(--border-l1);
+    }
+    .set-row:last-child { border-bottom: none; }
+
+    .seat-dot {
+      width: 18px; height: 18px; border-radius: 5px; color: #fff; font-size: 10px; font-weight: 700;
+      display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+
+    @media (max-width: 1080px) {
+      .right-pane { width: 300px; }
+      .hero-cards, .card-grid, .tier-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 820px) {
+      .sidebar { width: 210px; }
+      .right-pane { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="proto-shell">
+    <!-- Top Prototype Control Bar -->
+    <div class="proto-bar">
+      <div class="proto-title">
+        <span class="proto-badge">V5.5 目标态原型</span>
+        <span>零困惑私人幕僚台</span>
+        <span class="proto-lineage">V2→V3→V3.5→V4→V5→V5.5</span>
+      </div>
+      <div class="proto-nav" id="sceneNav">
+        <button class="proto-btn active" data-scene="home">① 首页空白态</button>
+        <button class="proto-btn" data-scene="lobby">② 客厅主场</button>
+        <button class="proto-btn" data-scene="matter">③ 事项卷宗 + 右栏</button>
+        <button class="proto-btn" data-scene="routines">④ 规矩（统一入口）</button>
+        <button class="proto-btn" data-scene="team">⑤ 我的幕僚</button>
+        <button class="proto-btn" data-scene="memory">⑥ 记忆与成果</button>
+      </div>
+      <div class="proto-actions">
+        <button class="proto-btn" id="btnSettings">⚙ 净化设置弹窗</button>
+        <button class="proto-btn xray" id="btnXray">🔍 透视：已删噪音 &amp; 上游边界</button>
+        <button class="proto-btn" id="btnTheme">☾ 暗色</button>
+      </div>
+    </div>
+
+    <!-- App Frame -->
+    <div class="app-frame">
+      <!-- Left Sidebar -->
+      <aside class="sidebar">
+        <div class="brand-row">
+          <button class="brand-btn" id="brandHome" title="回到私人主理人">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+              <rect x="2.5" y="2.5" width="19" height="19" rx="5.5" fill="var(--accent)"></rect>
+              <path d="M8 8.5h8M8 12.2h5.2M8 15.8h8" stroke="#fff" stroke-width="2" stroke-linecap="round"></path>
+              <circle cx="16.2" cy="12.2" r="1.4" fill="#fff"></circle>
+            </svg>
+            <span>私人幕僚台</span>
+          </button>
+          <span class="tag quiet" style="font-size:10px;padding:1px 6px;">V5.5</span>
+        </div>
+
+        <div class="xray-node xray-tag" style="flex-direction:column;align-items:flex-start;gap:2px;">
+          <span class="xray-strike">🕒 自动化任务（原左栏最顶部）</span>
+          <span class="xray-why">已收编进底部「规矩」，主理人重回第一位；同时封堵其「新建」跳进孤儿空白会话漏洞</span>
+        </div>
+
+        <button class="home-anchor active" id="navHomeAnchor">
+          <span class="home-avatar">
+            <svg width="16" height="16" viewBox="0 0 20 20" fill="none">
+              <path d="M3.5 9.2L10 3.8l6.5 5.4V16a1.5 1.5 0 0 1-1.5 1.5h-3.3v-4.2a1.7 1.7 0 0 0-3.4 0v4.2H5A1.5 1.5 0 0 1 3.5 16V9.2Z" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"></path>
+            </svg>
+          </span>
+          <span class="home-meta">
+            <span class="home-trow">
+              <span class="home-title">私人主理人</span>
+              <span class="home-hint">↩ 回主场</span>
+            </span>
+            <span class="home-sub">随时吩咐，所有事从这里开始</span>
+          </span>
+        </button>
+
+        <div class="board-scroll">
+          <div class="board-sec">
+            <span>手头的事</span>
+            <button class="icon-btn" id="btnToggleSearch" title="搜索事项" style="width:20px;height:20px;">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            </button>
+          </div>
+          <div id="searchWrap" style="display:none;padding:0 4px;">
+            <input class="board-search" id="boardSearchInput" placeholder="搜索事项…" />
+          </div>
+
+          <div class="board-group">
+            <div class="board-ghd warn"><span class="dot warn"></span><span>等你拍板</span><span class="board-cnt">1</span></div>
+            <button class="board-item waiting" data-open-scene="matter">
+              <span class="dot warn" style="margin-top:5px;"></span>
+              <span class="board-meta">
+                <span class="board-title">Q3 华东渠道返利预算测算</span>
+                <span class="board-sub">1 项待定 · 财务参谋已交卷</span>
+              </span>
+            </button>
+          </div>
+
+          <div class="board-group">
+            <div class="board-ghd"><span class="dot run"></span><span>办理中</span><span class="board-cnt">1</span></div>
+            <button class="board-item" data-open-scene="lobby">
+              <span class="dot run" style="margin-top:5px;"></span>
+              <span class="board-meta">
+                <span class="board-title">竞品动态与出海政策周报</span>
+                <span class="board-sub">情报参谋检索公开资料中…</span>
+              </span>
+            </button>
+          </div>
+
+          <div class="board-group">
+            <div class="board-ghd"><span class="dot ok"></span><span>已交卷</span><span class="board-cnt">1</span></div>
+            <button class="board-item" data-open-scene="matter">
+              <span class="dot ok" style="margin-top:5px;"></span>
+              <span class="board-meta">
+                <span class="board-title">新办公室租约核心条款审阅</span>
+                <span class="board-sub">1 份成果 · 可归档</span>
+              </span>
+            </button>
+          </div>
+
+          <div>
+            <button class="arch-btn" id="btnArchToggle">▸ 已归档（2）</button>
+            <div id="archList" style="display:none;flex-direction:column;gap:2px;">
+              <button class="board-item archived" data-open-scene="matter">
+                <span class="dot idle" style="margin-top:5px;"></span>
+                <span class="board-meta"><span class="board-title">年度供应商续约评估</span><span class="board-sub">已归档</span></span>
+              </button>
+              <button class="board-item archived" data-open-scene="matter">
+                <span class="dot idle" style="margin-top:5px;"></span>
+                <span class="board-meta"><span class="board-title">Q2 团队人力盘点</span><span class="board-sub">已归档</span></span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="sidebar-foot">
+          <div class="footer-utils">
+            <button class="footer-btn" data-open-scene="memory" id="footMemory">
+              <span class="nav-badge">1</span>
+              <svg width="15" height="15" viewBox="0 0 20 20" fill="none"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h8A1.5 1.5 0 0 1 16 4.5v11a1.5 1.5 0 0 1-1.5 1.5h-8A2.5 2.5 0 0 1 4 14.5v-9Z" stroke="currentColor" stroke-width="1.45"/><path d="M7.5 7h5M7.5 10h5M7.5 13h3" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/></svg>
+              <span>记忆</span>
+            </button>
+            <button class="footer-btn" data-open-scene="routines" id="footRoutines">
+              <span class="nav-badge info">3</span>
+              <svg width="15" height="15" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="6.8" stroke="currentColor" stroke-width="1.45"/><path d="M10 6.2V10l2.6 1.6" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>规矩</span>
+            </button>
+            <button class="footer-btn" data-open-scene="team" id="footTeam">
+              <svg width="15" height="15" viewBox="0 0 20 20" fill="none"><circle cx="7.5" cy="7.5" r="2.6" stroke="currentColor" stroke-width="1.45"/><path d="M3 15.5c.5-2.2 2.2-3.5 4.5-3.5s4 1.3 4.5 3.5" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/><circle cx="13.8" cy="8.2" r="1.9" stroke="currentColor" stroke-width="1.4"/><path d="M13.5 12.2c1.7.2 3 1.2 3.5 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+              <span>幕僚</span>
+            </button>
+          </div>
+          <button class="settings-trigger" id="sideSettingsBtn">
+            <svg width="15" height="15" viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="2.8" stroke="currentColor" stroke-width="1.5"/><path d="M10 3v2M10 15v2M3 10h2M15 10h2M5.1 5.1l1.4 1.4M13.5 13.5l1.4 1.4M14.9 5.1l-1.4 1.4M6.5 13.5l-1.4 1.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            <span>设置</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Main + Right Workspace -->
+      <div class="main-wrap" id="mainWrap"></div>
+
+      <!-- Settings Modal -->
+      <div class="modal-backdrop" id="settingsModal">
+        <div class="settings-modal" role="dialog" aria-label="设置">
+          <div class="settings-nav">
+            <div style="font-size:15px;font-weight:600;padding:4px 10px 10px;">设置</div>
+            <button class="settings-nav-btn active" data-set-tab="general">通用设置</button>
+            <button class="settings-nav-btn" data-set-tab="models">模型</button>
+            <div class="xray-node xray-tag" style="margin-top:8px;flex-direction:column;align-items:flex-start;">
+              <span class="xray-strike">内置插件（终端/Agent循环/清单）</span>
+              <span class="xray-strike">Agent 预设（标准/创造模式）</span>
+              <span class="xray-why">8 个纯开发设置插件已默认禁用（开发者可用 overlay 恢复）</span>
+            </div>
+          </div>
+          <div class="settings-body" id="settingsBody"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      scene: 'home',
+      xray: false,
+      dark: false,
+      depth: 'quick', // 'quick' | 'deep'
+      effort: 'low',  // 'off' | 'low' | 'medium' | 'high' | 'max'
+      delegate: 'auto',
+      model: 'DeepSeek-V3.2',
+      slashOpen: false,
+      delegateOpen: false,
+      modelOpen: false,
+      modelPane: 'root', // 'root' | 'model' | 'effort'
+      lobbyFoldOpen: false,
+      matterFoldOpen: false,
+      rightTab: 'guide',
+      selectedClaim: 0,
+      selectedChoice: 0,
+      settingsOpen: false,
+      settingsTab: 'general',
+      showAddSeat: false,
+      showAddRoutine: false,
+      schedulePreviewId: null,
+      newSeatTier: 'cabinet-sealed',
+      memExpanded: null,
+      memAcked: false,
+      draft: ''
+    };
+
+    const SEATS = [
+      { id: 'auto', name: '幕僚：自动', badge: '', color: '', tier: '主理人统筹' },
+      { id: 'finance', name: '财务参谋', badge: '财', color: '#0f766e', tier: '离线核算' },
+      { id: 'research', name: '情报参谋', badge: '研', color: '#2563eb', tier: '公网查证' },
+      { id: 'legal', name: '法务顾问', badge: '法', color: '#9333ea', tier: '离线内密' }
+    ];
+
+    const MODELS = ['DeepSeek-V3.2', 'DeepSeek-Reasoner', 'Claude Sonnet (中转)'];
+    const EFFORTS = [
+      { id: 'off', label: 'Off（关闭思考）', mode: 'quick' },
+      { id: 'low', label: 'Low（轻量快答）', mode: 'quick' },
+      { id: 'medium', label: 'Medium（均衡）', mode: 'deep' },
+      { id: 'high', label: 'High（深度研判）', mode: 'deep' },
+      { id: 'max', label: 'Max（极限深思）', mode: 'deep' }
+    ];
+
+    const CLAIMS = [
+      {
+        text: '华东 A 类经销商阶梯返利总额 ¥48.6 万（较 Q2 基准口径提升 6.2%）。',
+        cite: 'sheet-q3.csv:L14-18',
+        formula: '360*0.08 + 120*0.075 + 90*0.12',
+        val: '48.6 万'
+      },
+      {
+        text: '核销前置条件：需连续两月回款率 ≥ 95%，否则按 6% 保底档兑现 ¥34.2 万。',
+        cite: 'policy-draft.md:L42',
+        formula: '(360+120+90)*0.06',
+        val: '34.2 万'
+      }
+    ];
+
+    const effortName = id => (EFFORTS.find(e => e.id === id) || EFFORTS[1]).label.split('（')[0];
+
+    function modelPopupHtml() {
+      if (state.modelPane === 'root') {
+        return `
+          <div class="pop-head"><span>模型与思考力度（真实原生两级菜单）</span></div>
+          <button class="pop-item" onclick="setModelPane('model')">
+            <span>模型</span>
+            <span class="pop-sub">${state.model} ›</span>
+          </button>
+          <button class="pop-item" onclick="setModelPane('effort')">
+            <span>思考力度</span>
+            <span class="pop-sub">${effortName(state.effort)} ›</span>
+          </button>
+          <div class="xray-node xray-tag boundary" style="margin-top:4px;flex-direction:column;align-items:flex-start;">
+            <span>ℹ 上游边界（诚实保留）</span>
+            <span class="xray-why">ModelSelect 原生点开含「思考力度」行，无法在不改 vendor/dsh 下删除。V5.5 已修复 medium 映射，使其与左侧「日常快答 / 深度研判」严格同步。</span>
+          </div>
+        `;
+      }
+      if (state.modelPane === 'model') {
+        return `
+          <div class="pop-head">
+            <button class="pill-btn ghost" style="height:20px;padding:0 4px;font-size:11px;" onclick="setModelPane('root')">‹ 返回</button>
+            <span>选择模型</span>
+          </div>
+          ${MODELS.map(m => `
+            <button class="pop-item ${state.model === m ? 'on' : ''}" onclick="pickModel('${m}')">
+              <span>${m}</span>
+              <span class="pop-sub">${state.model === m ? '✓' : ''}</span>
+            </button>
+          `).join('')}
+        `;
+      }
+      return `
+        <div class="pop-head">
+          <button class="pill-btn ghost" style="height:20px;padding:0 4px;font-size:11px;" onclick="setModelPane('root')">‹ 返回</button>
+          <span>思考力度（同步左侧开关）</span>
+        </div>
+        ${EFFORTS.map(e => `
+          <button class="pop-item ${state.effort === e.id ? 'on' : ''}" onclick="pickEffort('${e.id}')">
+            <span>${e.label}</span>
+            <span class="pop-sub">${e.mode === 'deep' ? '→ 深度研判' : '→ 日常快答'} ${state.effort === e.id ? '✓' : ''}</span>
+          </button>
+        `).join('')}
+      `;
+    }
+
+    function composerHtml(isHero) {
+      const seatObj = SEATS.find(s => s.id === state.delegate) || SEATS[0];
+      // Honest native DSH placeholders: vendor/dsh owns `placeholder.hero` & `placeholder.default`.
+      const ph = isHero
+        ? '描述你想要构建的内容, / 调用指令, @ 文件或对话'
+        : '发消息或创建任务, / 调用指令, @ 文件或对话';
+      return `
+        <div class="composer-seat">
+          <div class="composer-stack">
+            ${state.scene === 'lobby' && !state.memAcked ? `
+              <div class="dock-pill">
+                <span>💡 记住「以后周报先给 3 条结论，再附明细表」？</span>
+                <div style="display:flex;gap:6px;">
+                  <button class="pill-btn pri" style="height:24px;font-size:11.5px;" onclick="ackMem(true)">确认记住</button>
+                  <button class="pill-btn ghost" style="height:24px;font-size:11.5px;" onclick="ackMem(false)">忽略</button>
+                </div>
+              </div>
+            ` : ''}
+
+            <!-- Purified 4-item / Slash Command Popup -->
+            <div class="pop-menu ${state.slashOpen ? 'open' : ''}" id="slashMenu">
+              <div class="pop-head"><span>常用指令（已净化至 4 项）</span><span>点击填入</span></div>
+              <button class="pop-item" onclick="pickSlash('/file ')"><span style="font-weight:500;">📎 添加文件</span><span class="pop-sub">/file · 传文档或图片</span></button>
+              <button class="pop-item" onclick="pickSlash('/ask ')"><span style="font-weight:500;">👥 指定协作幕僚</span><span class="pop-sub">/ask · 点将隔离专席</span></button>
+              <button class="pop-item" onclick="pickSlash('/routine ')"><span style="font-weight:500;">🕒 常规流程与定时</span><span class="pop-sub">/routine · 试跑例行</span></button>
+              <button class="pop-item" onclick="pickSlash('/model ')"><span style="font-weight:500;">✦ 切换模型</span><span class="pop-sub">/model</span></button>
+              <div class="xray-node xray-tag" style="margin-top:4px;flex-direction:column;align-items:flex-start;">
+                <span class="xray-strike">/skill (13 英文 slug) · /goal · /compact · /feedback</span>
+                <span class="xray-strike">/permission · /export · /cabinet-diagnostics</span>
+                <span class="xray-why">7 项工程/冲突命令已全部移出（模型仍后台自动用技能，后台仍自动压缩）</span>
+              </div>
+            </div>
+
+            <!-- Delegate Specialist Popup -->
+            <div class="pop-menu ${state.delegateOpen ? 'open' : ''}" style="left:110px;width:270px;">
+              <div class="pop-head"><span>请幕僚协作</span><span>物理隔离</span></div>
+              ${SEATS.map(s => `
+                <button class="pop-item ${state.delegate === s.id ? 'on' : ''}" onclick="pickDelegate('${s.id}')">
+                  <span style="display:inline-flex;align-items:center;gap:7px;">
+                    ${s.badge ? `<span class="seat-dot" style="background:${s.color}">${s.badge}</span>` : '✨'}
+                    <span>${s.id === 'auto' ? '自动路由（主理人统筹）' : s.name}</span>
+                  </span>
+                  <span class="pop-sub">${s.tier}</span>
+                </button>
+              `).join('')}
+            </div>
+
+            <!-- Honest 2-Level ModelSelect Popup -->
+            <div class="pop-menu right ${state.modelOpen ? 'open' : ''}">
+              ${modelPopupHtml()}
+            </div>
+
+            <div class="composer-card">
+              <textarea class="composer-ta" id="composerTa" placeholder="${ph}">${state.draft}</textarea>
+              ${isHero ? `
+                <div class="xray-node xray-tag boundary" style="padding:3px 8px;">
+                  <span>ℹ 上游边界：空白页占位词“描述你想要构建的内容”属 vendor/dsh 字典（禁改源码与 ctx.locale），已登记上游优化需求</span>
+                </div>
+              ` : ''}
+              <div class="composer-row">
+                <div class="composer-tools">
+                  <button class="plus-btn" onclick="togglePop('slashOpen')" title="添加文件或调用指令">+</button>
+                  <span class="xray-inline xray-tag"><span class="xray-strike">工作区内修改 ▾</span></span>
+                  <div class="seg-toggle" title="日常快答响应快；深度研判启用高推理与多幕僚分工">
+                    <button class="seg-opt ${state.depth === 'quick' ? 'on' : ''}" onclick="setDepth('quick')" title="随口快答 · 响应更快">日常快答</button>
+                    <button class="seg-opt ${state.depth === 'deep' ? 'on' : ''}" onclick="setDepth('deep')" title="深度拆解 · 适合复杂判断与分工">深度研判</button>
+                  </div>
+                  <button class="pill-btn" style="height:26px;" onclick="togglePop('delegateOpen')">
+                    ${seatObj.badge ? `<span class="seat-dot" style="width:14px;height:14px;font-size:9px;background:${seatObj.color}">${seatObj.badge}</span>` : ''}
+                    <span>${seatObj.id === 'auto' ? '幕僚：自动' : '请 ' + seatObj.name}</span>
+                    <span style="opacity:.6;">▾</span>
+                  </button>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <button class="pill-btn ghost" style="height:26px;font-size:12.5px;" onclick="togglePop('modelOpen')">
+                    <span>${state.model}</span>
+                    <span class="xray-inline xray-tag" style="padding:1px 5px;font-size:10px;"><span class="xray-strike">· ${effortName(state.effort)}</span></span>
+                    <span style="opacity:.6;">▾</span>
+                  </button>
+                  <button class="send-btn" title="发送" onclick="sendMock()">↑</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="xray-node xray-tag" style="justify-content:flex-end;">
+              <span class="xray-strike">○ 12% 上下文已用（系统提示词 ~5.2K / 工具定义 ~3.8K / 对话消息 ~1.4K）</span>
+              <span class="xray-why">· 已隐藏 Token 百分比黑话</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderMain() {
+      const wrap = document.getElementById('mainWrap');
+      document.getElementById('navHomeAnchor').classList.toggle('active', state.scene === 'home' || state.scene === 'lobby');
+      document.getElementById('footMemory').classList.toggle('active', state.scene === 'memory');
+      document.getElementById('footRoutines').classList.toggle('active', state.scene === 'routines');
+      document.getElementById('footTeam').classList.toggle('active', state.scene === 'team');
+      document.querySelectorAll('.board-item').forEach(el => {
+        el.classList.toggle('selected', state.scene === 'matter' && el.textContent.includes('Q3 华东渠道返利'));
+      });
+
+      if (state.scene === 'home') {
+        wrap.innerHTML = `
+          <main class="main-col">
+            <div class="scroll-body">
+              <div class="hero-center">
+                <div class="hero-brand">
+                  <svg width="34" height="34" viewBox="0 0 36 36" fill="none">
+                    <rect x="2.5" y="2.5" width="31" height="31" rx="9" fill="var(--accent-tint)" stroke="var(--accent-line)" stroke-width="1.5"></rect>
+                    <path d="M11 12.5h14M11 18h9.2M11 23.5h14" stroke="var(--accent)" stroke-width="2.4" stroke-linecap="round"></path>
+                    <circle cx="24.5" cy="18" r="2.1" fill="var(--accent)"></circle>
+                  </svg>
+                  <span>私人幕僚台</span>
+                </div>
+
+                <div class="xray-node xray-tag" style="width:100%;justify-content:space-between;flex-wrap:wrap;">
+                  <span><span class="xray-strike">📁 工作区目录 ▾</span> &nbsp; <span class="xray-strike">⚙ 综合协调档 · General ▾</span></span>
+                  <span class="xray-why">条件隐藏（仅 :has(.dsha-hero-wrap) 时隐藏，冷启动异常仍保底防死锁）+ 禁用预设芯片防误切</span>
+                </div>
+
+                <div class="hero-chip-row">
+                  <span class="hero-seat">
+                    <span class="seat-dot" style="background:var(--accent)">主</span>
+                    <strong>私人主理人</strong>
+                    <span class="hero-seat-role">· 随时吩咐，复杂事项自动分项跟进</span>
+                  </span>
+                  <button class="pill-btn" onclick="goScene('team')">我的幕僚 · 3 专席</button>
+                </div>
+
+                <div class="hero-cards">
+                  <button class="hero-card" onclick="fillStarter('帮我深度拆解一下：', true)">
+                    <span class="hero-card-k">深度研判</span>
+                    <span class="hero-card-t">深想拆解难题</span>
+                    <span class="hero-card-d">切换深度研判模式，先拆核心矛盾与代价</span>
+                  </button>
+                  <button class="hero-card" onclick="fillStarter('帮我同时推进这几件事，按独立事项分别建窗并派对应幕僚处理：\\n1. ', false)">
+                    <span class="hero-card-k">多事分办</span>
+                    <span class="hero-card-t">同时交办多件事</span>
+                    <span class="hero-card-d">一次交代多件无关事务，自动分窗并行</span>
+                  </button>
+                  <button class="hero-card" onclick="goScene('routines')">
+                    <span class="hero-card-k">定时与例行</span>
+                    <span class="hero-card-t">常规流程与提醒</span>
+                    <span class="hero-card-d">查看晨报、周复盘与设好的定时提醒</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+            ${composerHtml(true)}
+          </main>
+        `;
+      } else if (state.scene === 'lobby') {
+        wrap.innerHTML = `
+          <main class="main-col">
+            <header class="conv-header">
+              <div class="header-top">
+                <div class="header-left">
+                  <span class="header-title">私人主理人</span>
+                  <span class="xray-inline xray-tag"><span class="xray-strike">综合协调档 · General</span></span>
+                </div>
+                <div class="header-right">
+                  <button class="pill-btn" onclick="goScene('team')">幕僚 · 3 位待命</button>
+                </div>
+              </div>
+              <div class="xray-node xray-tag" style="margin-bottom:8px;">
+                <span class="xray-strike">顶栏 Tab：对话 | 进展与成果 | TA 记得的 | 轨迹</span>
+                <span class="xray-why">正交收口：客厅左栏已有全部事项与底部「记忆」，顶栏不再重复复制全局大盘（事项/专席内仍保留局部视角）</span>
+              </div>
+            </header>
+            <div class="scroll-body">
+              <div class="chat-stream">
+                <div class="msg-user">帮我同时做两件事：1. 让财务参谋用最新表格测算 Q3 华东渠道返利预算；2. 让情报参谋整理一份本周竞品出海政策周报。</div>
+                <div class="msg-ai">
+                  <button class="compact-fold" onclick="toggleFold('lobbyFoldOpen')">
+                    <span>${state.lobbyFoldOpen ? '▾' : '▸'}</span>
+                    <span>已协调 2 位专席并行建窗并派单（compact 模式下默认静默折叠）</span>
+                  </button>
+                  ${state.lobbyFoldOpen ? `
+                    <div class="compact-detail">
+                      <div>· 已建立独立事项「Q3 华东渠道返利预算测算」并委派 财务参谋（离线核算）</div>
+                      <div>· 已建立独立事项「竞品动态与出海政策周报」并委派 情报参谋（公网查证）</div>
+                    </div>
+                  ` : ''}
+                  <div class="xray-node xray-tag" style="flex-direction:column;align-items:flex-start;">
+                    <span class="xray-strike">旧版 standard 刷屏：查找文件 → 读取 → 正在加载 skill → cabinet_open_matter → cabinet_ask</span>
+                    <span class="xray-why">V5.5 切为 transcriptView: compact，日常对话流只突出结论与可交互卡片</span>
+                  </div>
+                  <p>已为你拆成两个互不串台的独立事项，各自派给对应专席并行处理：</p>
+                  <div class="matter-card">
+                    <div class="matter-card-hd">
+                      <span style="font-weight:600;">Q3 华东渠道返利预算测算</span>
+                      <span class="tag warn">⚠ 等你拍板</span>
+                    </div>
+                    <div style="font-size:12.5px;color:var(--text-2);">财务参谋（离线核算）已完成确定性复算并交付方案，有 1 项返利口径待你定夺。</div>
+                    <div style="display:flex;gap:8px;margin-top:2px;">
+                      <button class="pill-btn pri" onclick="goScene('matter')">展开卷宗与溯源 →</button>
+                    </div>
+                  </div>
+                  <div class="matter-card" style="border-left-color:var(--ok);">
+                    <div class="matter-card-hd">
+                      <span style="font-weight:600;">竞品动态与出海政策周报</span>
+                      <span class="tag">◉ 办理中</span>
+                    </div>
+                    <div style="font-size:12.5px;color:var(--text-2);">情报参谋（公网查证）正在检索公开来源并整理摘要，不接触本地机密目录。</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            ${composerHtml(false)}
+          </main>
+        `;
+      } else if (state.scene === 'matter') {
+        wrap.innerHTML = `
+          <main class="main-col matter-surface">
+            <header class="conv-header">
+              <div class="header-top">
+                <div class="header-left">
+                  <button class="pill-btn" onclick="goScene('lobby')">← 私人主理人</button>
+                  <span class="header-title">Q3 华东渠道返利预算测算</span>
+                  <span class="xray-inline xray-tag"><span class="xray-strike">综合协调档</span></span>
+                </div>
+                <div class="header-right">
+                  <span class="tag warn">⚠ 1 项待定</span>
+                  <button class="pill-btn">✓ 办完归档</button>
+                  <span class="xray-inline xray-tag"><span class="xray-strike">在应用中打开</span></span>
+                </div>
+              </div>
+              <div class="header-tabs">
+                <button class="header-tab active">对话</button>
+                <button class="header-tab">本事项进展</button>
+                <button class="header-tab">本事项记忆</button>
+              </div>
+            </header>
+            <div class="scroll-body">
+              <div class="chat-stream">
+                <div class="matter-card" style="background:var(--bg-layer-1);">
+                  <div class="matter-card-hd">
+                    <span style="font-weight:600;">Q3 华东渠道返利预算测算 · 独立卷宗</span>
+                    <span class="tag ok">✓ 2 份成果</span>
+                  </div>
+                  <div style="font-size:12px;color:var(--text-2);">本对话仅围绕此事项推进；参与幕僚：财务参谋（物理断网，离线复算）。</div>
+                </div>
+
+                <div class="msg-ai">
+                  <button class="compact-fold" onclick="toggleFold('matterFoldOpen')">
+                    <span>${state.matterFoldOpen ? '▾' : '▸'}</span>
+                    <span>财务参谋已完成离线复算与交付核验（compact 折叠）</span>
+                  </button>
+                  ${state.matterFoldOpen ? `
+                    <div class="compact-detail">
+                      <div>· read_document sheet-q3.csv</div>
+                      <div>· cabinet_calc 确定性复算通过</div>
+                      <div>· verify_deliverable 交付口径一致</div>
+                    </div>
+                  ` : ''}
+                  <p>财务参谋已通过离线复算引擎核验所有数据，核心结论：若按阶梯返利上限 8% 测算，Q3 总返利池需预留 <strong>¥48.6 万</strong>；右侧可直接对照原文与算式复核。</p>
+                </div>
+
+                <div class="q-card">
+                  <div style="display:flex;align-items:center;justify-content:space-between;">
+                    <strong style="font-size:13.5px;">需要你拍板：Q3 返利预算按哪档口径锁版？</strong>
+                    <span class="tag warn">等你拍板</span>
+                  </div>
+                  <div class="q-opts">
+                    <button class="q-opt ${state.selectedChoice === 0 ? 'selected' : ''}" onclick="pickChoice(0)">
+                      <div>
+                        <div style="font-weight:600;font-size:13px;">按阶梯返利上限 8% 测算（¥48.6 万）</div>
+                        <div style="font-size:11.5px;color:var(--text-2);">覆盖冲量激励，避免 Q3 末预算穿仓</div>
+                      </div>
+                      <span class="tag">推荐</span>
+                    </button>
+                    <button class="q-opt ${state.selectedChoice === 1 ? 'selected' : ''}" onclick="pickChoice(1)">
+                      <div>
+                        <div style="font-weight:600;font-size:13px;">按保守基准 6% 测算（¥34.2 万）</div>
+                        <div style="font-size:11.5px;color:var(--text-2);">回款率不足 95% 时自动按此保底档执行</div>
+                      </div>
+                    </button>
+                  </div>
+                  <div style="display:flex;justify-content:flex-end;">
+                    <button class="pill-btn pri" onclick="alert('已拍板定稿并同步财务参谋生成终版！')">确认并继续</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            ${composerHtml(false)}
+          </main>
+
+          <aside class="right-pane">
+            <div class="right-head">
+              <div style="display:flex;gap:6px;">
+                <button class="pill-btn ${state.rightTab === 'guide' ? 'pri' : 'ghost'}" style="height:26px;" onclick="setRightTab('guide')">成果速览</button>
+                <button class="pill-btn ${state.rightTab === 'reader' ? 'pri' : 'ghost'}" style="height:26px;" onclick="setRightTab('reader')">溯源阅读器</button>
+              </div>
+              <span class="tag ok" style="font-size:10.5px;">右栏唯一家</span>
+            </div>
+
+            ${state.rightTab === 'guide' ? `
+              <div class="right-body">
+                <div class="xray-node xray-tag" style="flex-direction:column;align-items:flex-start;">
+                  <span class="xray-strike">🧭 原空态：大指南针 + 孤零零「工作区文件」树</span>
+                  <span class="xray-why">已用原生 sidebar.right.tab.guide 替换为「成果速览」，作为当前对话成果的唯一查看入口</span>
+                </div>
+                <div style="font-size:12px;font-weight:600;color:var(--text-2);">本事项正式成果（点开即溯源核验）</div>
+                <button class="file-card" onclick="setRightTab('reader')">
+                  <span class="file-ico">📄</span>
+                  <span style="min-width:0;flex:1;">
+                    <div style="font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Q3_华东返利预算测算_v2.md</div>
+                    <div style="font-size:11.5px;color:var(--ok);">✓ 宿主复算通过 · 财务参谋</div>
+                  </span>
+                  <span style="color:var(--text-3);">→</span>
+                </button>
+                <button class="file-card" onclick="setRightTab('reader')">
+                  <span class="file-ico">📊</span>
+                  <span style="min-width:0;flex:1;">
+                    <div style="font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">渠道政策口径对比表.md</div>
+                    <div style="font-size:11.5px;color:var(--text-2);">含 2 条原文条款引用 · 财务参谋</div>
+                  </span>
+                  <span style="color:var(--text-3);">→</span>
+                </button>
+                <div style="margin-top:auto;padding-top:12px;border-top:0.5px solid var(--border-l1);display:flex;align-items:center;justify-content:space-between;">
+                  <span style="font-size:11.5px;color:var(--text-3);">需要排查原始草稿？</span>
+                  <button class="pill-btn ghost" style="font-size:11.5px;" onclick="alert('切换到原生工作区文件视图')">浏览原始文件 →</button>
+                </div>
+              </div>
+            ` : `
+              <div class="right-body">
+                <div style="display:flex;align-items:center;justify-content:space-between;">
+                  <strong style="font-size:13px;">Q3_华东返利预算测算_v2.md</strong>
+                  <span class="tag ok">✓ 宿主复算通过</span>
+                </div>
+                <div style="font-size:11.5px;color:var(--text-3);">点击任意结论行，自动联动高亮对应算式与数据行：</div>
+                <div style="display:flex;flex-direction:column;gap:4px;">
+                  ${CLAIMS.map((c, idx) => `
+                    <button class="reader-claim ${state.selectedClaim === idx ? 'active' : ''}" onclick="pickClaim(${idx})">
+                      <div style="font-size:12.5px;">${c.text}</div>
+                      <span class="tag" style="margin-top:4px;font-family:var(--mono);font-size:10.5px;">${c.cite}</span>
+                    </button>
+                  `).join('')}
+                </div>
+                <div style="border:0.5px solid var(--border-l2);border-radius:12px;padding:10px;background:var(--bg-base);">
+                  <div style="font-size:11.5px;font-weight:600;color:var(--text-2);margin-bottom:6px;">确定性算式核验（离线引擎）</div>
+                  <table class="calc-tbl">
+                    <thead><tr><th>算式</th><th>核验结果</th><th>状态</th></tr></thead>
+                    <tbody>
+                      ${CLAIMS.map((c, idx) => `
+                        <tr class="${state.selectedClaim === idx ? 'hl' : ''}">
+                          <td style="font-family:var(--mono);font-size:11px;">${c.formula}</td>
+                          <td style="font-weight:600;">${c.val}</td>
+                          <td style="color:var(--ok);">✓ 一致</td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            `}
+          </aside>
+        `;
+      } else if (state.scene === 'routines') {
+        wrap.innerHTML = `
+          <div class="page-scroll">
+            <div class="page-inner">
+              <div class="page-head">
+                <div>
+                  <h1>规矩与定时提醒</h1>
+                  <p class="page-sub">常驻流程规则与主理人设定的定时提醒，统一在这里管理（不再与顶部「自动化任务」分裂）。</p>
+                </div>
+                <div style="display:flex;gap:8px;">
+                  <button class="pill-btn pri" onclick="toggleAddRoutine()">+ 新建流程规则</button>
+                  <button class="pill-btn" onclick="goScene('lobby')">回到私人主理人</button>
+                </div>
+              </div>
+
+              ${state.showAddRoutine ? `
+                <div class="card">
+                  <div style="display:flex;align-items:center;justify-content:space-between;">
+                    <strong>新建流程规则（去除了英文规则 ID）</strong>
+                    <span class="xray-inline xray-tag"><span class="xray-strike">规则 ID (e.g. weekly-risk)</span> 已自动生成</span>
+                  </div>
+                  <div style="display:grid;grid-template-columns:1fr 180px 160px;gap:8px;">
+                    <input class="form-in" placeholder="规则名称，如：每周合同风险扫盘" />
+                    <select class="form-in"><option>新文件落入收件箱时</option><option>仅手动试跑</option></select>
+                    <select class="form-in"><option>默认主理人</option><option>财务参谋</option><option>法务顾问</option></select>
+                  </div>
+                  <input class="form-in" placeholder="触发时交给幕僚执行的具体要求…" />
+                  <div style="display:flex;gap:8px;">
+                    <button class="pill-btn pri" onclick="toggleAddRoutine()">保存规则</button>
+                    <button class="pill-btn" onclick="toggleAddRoutine()">取消</button>
+                  </div>
+                </div>
+              ` : ''}
+
+              <div style="font-size:13px;font-weight:600;color:var(--text-2);">常驻流程规则（2）</div>
+              <div class="card-grid">
+                <div class="card">
+                  <div style="display:flex;justify-content:space-between;align-items:center;">
+                    <strong>每日晨报汇总</strong>
+                    <span class="tag ok">已开启</span>
+                  </div>
+                  <div style="font-size:12.5px;color:var(--text-2);">汇总待拍板事项、昨日新记忆与今日到期承诺，给出 3 条优先行动。</div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <span class="tag quiet">每天 08:30</span>
+                    <span class="tag quiet">私人主理人</span>
+                    <span class="xray-inline xray-tag"><span class="xray-strike">/routine morning-brief</span></span>
+                  </div>
+                  <div style="display:flex;justify-content:flex-end;gap:6px;margin-top:auto;">
+                    <button class="pill-btn pri">立即试跑</button>
+                  </div>
+                </div>
+                <div class="card">
+                  <div style="display:flex;justify-content:space-between;align-items:center;">
+                    <strong>收件箱新文件自动拆解</strong>
+                    <span class="tag ok">已开启</span>
+                  </div>
+                  <div style="font-size:12.5px;color:var(--text-2);">桌面收件箱落入新文档时，自动识别类型并分配合适专席拆解要点。</div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <span class="tag quiet">收件箱有新文件</span>
+                    <span class="tag quiet">综合协调</span>
+                  </div>
+                  <div style="display:flex;justify-content:flex-end;gap:6px;margin-top:auto;">
+                    <button class="pill-btn pri">立即试跑</button>
+                  </div>
+                </div>
+              </div>
+
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-top:6px;flex-wrap:wrap;gap:8px;">
+                <span style="font-size:13px;font-weight:600;color:var(--text-2);">已设定的定时提醒（2 · 复用原生调度详情）</span>
+                <span style="font-size:12px;color:var(--text-3);">想加新提醒？直接跟主理人说“每周五下午 5 点提醒我…”即可</span>
+              </div>
+              <div class="card-grid">
+                <div class="card">
+                  <div style="display:flex;justify-content:space-between;align-items:center;">
+                    <strong>周五下午同步本周经营复盘</strong>
+                    <span class="tag">已启用</span>
+                  </div>
+                  <div style="font-size:12px;color:var(--text-2);">每周五 17:00 · 回到「私人主理人」</div>
+                  <div style="display:flex;justify-content:flex-end;gap:6px;">
+                    <button class="pill-btn" onclick="openScheduleDetail('sch1')">查看与修改详情 →</button>
+                  </div>
+                </div>
+                <div class="card">
+                  <div style="display:flex;justify-content:space-between;align-items:center;">
+                    <strong>月度现金流预警检查</strong>
+                    <span class="tag">已启用</span>
+                  </div>
+                  <div style="font-size:12px;color:var(--text-2);">每月 25 日 09:00 · 回到「Q3 华东渠道返利预算测算」</div>
+                  <div style="display:flex;justify-content:flex-end;gap:6px;">
+                    <button class="pill-btn" onclick="openScheduleDetail('sch2')">查看与修改详情 →</button>
+                  </div>
+                </div>
+              </div>
+
+              ${state.schedulePreviewId ? `
+                <div class="card" style="border-color:var(--accent-line);">
+                  <div style="display:flex;justify-content:space-between;align-items:center;">
+                    <strong>右栏原生定时任务详情预览（ScheduleTaskTab）</strong>
+                    <button class="pill-btn ghost" onclick="openScheduleDetail(null)">收起</button>
+                  </div>
+                  <div style="font-size:12.5px;color:var(--text-2);">
+                    直接从「规矩」点开原生右栏任务详情页修改时间与停用，彻底绕开原「自动化任务」页面中会触发 <code>startSession()</code> 制造孤儿会话的「新建」按钮。
+                  </div>
+                </div>
+              ` : ''}
+            </div>
+          </div>
+        `;
+      } else if (state.scene === 'team') {
+        wrap.innerHTML = `
+          <div class="page-scroll">
+            <div class="page-inner">
+              <div class="page-head">
+                <div>
+                  <h1>我的幕僚</h1>
+                  <p class="page-sub">日常只需找主理人统筹；后台专席按物理安全三档严格隔离，也支持 1 对 1 直连。</p>
+                </div>
+                <button class="pill-btn pri" onclick="toggleAddSeat()">${state.showAddSeat ? '收起表单' : '+ 新增专席'}</button>
+              </div>
+
+              ${state.showAddSeat ? `
+                <div class="card" style="border-color:var(--accent-line);">
+                  <div style="display:flex;align-items:center;justify-content:space-between;">
+                    <strong>新增幕僚专席（渐进披露 · 3 项大白话必填）</strong>
+                    <span class="xray-inline xray-tag">原 14 个工程字段已默认折叠</span>
+                  </div>
+                  <div style="display:grid;grid-template-columns:200px 1fr;gap:10px;">
+                    <input class="form-in" placeholder="角色名称，如：税务顾问" />
+                    <input class="form-in" placeholder="一句话职责，如：审阅跨境税务条款与测算影响" />
+                  </div>
+                  <div style="font-size:12px;font-weight:600;color:var(--text-2);">选择安全工作档位：</div>
+                  <div class="tier-grid">
+                    <button class="tier-card ${state.newSeatTier === 'cabinet-general' ? 'on' : ''}" onclick="setTier('cabinet-general')">
+                      <strong style="font-size:12.5px;">综合协调档</strong>
+                      <span style="font-size:11.5px;color:var(--text-2);">可读记忆与日程，负责拆解协调</span>
+                    </button>
+                    <button class="tier-card ${state.newSeatTier === 'cabinet-external' ? 'on' : ''}" onclick="setTier('cabinet-external')">
+                      <strong style="font-size:12.5px;">情报外联档</strong>
+                      <span style="font-size:11.5px;color:var(--text-2);">可搜公网，物理隔离本地机密目录</span>
+                    </button>
+                    <button class="tier-card ${state.newSeatTier === 'cabinet-sealed' ? 'on' : ''}" onclick="setTier('cabinet-sealed')">
+                      <strong style="font-size:12.5px;">离线内密档（推荐）</strong>
+                      <span style="font-size:11.5px;color:var(--text-2);">物理断外网，专做财务核算与内密审阅</span>
+                    </button>
+                  </div>
+                  <details style="padding-top:4px;">
+                    <summary style="cursor:pointer;font-size:12px;color:var(--text-3);">▸ 高级权限、授权目录与路由设置（普通用户无需修改，ID 与配色自动生成）</summary>
+                    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px;">
+                      <input class="form-in" value="auto: tax-counsel" disabled />
+                      <select class="form-in"><option>工作台读写</option><option>仅只读</option></select>
+                      <select class="form-in"><option>仅本席策展技能</option><option>同档全部技能</option></select>
+                    </div>
+                  </details>
+                  <div style="display:flex;gap:8px;">
+                    <button class="pill-btn pri" onclick="toggleAddSeat()">创建专席</button>
+                    <button class="pill-btn" onclick="toggleAddSeat()">取消</button>
+                  </div>
+                </div>
+              ` : ''}
+
+              <div class="card-grid">
+                ${[
+                  { n: '私人主理人', b: '主', c: '#4176e6', t: '综合协调 · 主控席', s: '随时吩咐，统筹拆解多事项、日程与记忆。', m: '内部级 · 0 授权目录 · 主入口' },
+                  { n: '财务参谋', b: '财', c: '#0f766e', t: '离线核算 · 断网隔离', s: '物理断网，专注预算复算、现金流敏感性分析与口径核验。', m: '机密级 · 2 知识库 · 1 授权目录' },
+                  { n: '情报参谋', b: '研', c: '#2563eb', t: '公网查证 · 外联隔离', s: '检索公开行业资料与竞品动态，绝不触碰机密文件。', m: '内部级 · 1 知识库 · 禁机密目录' },
+                  { n: '法务顾问', b: '法', c: '#9333ea', t: '离线内密 · 断网隔离', s: '合同条款审阅与合规风险排查。', m: '机密级 · 1 知识库 · 1 授权目录' }
+                ].map(x => `
+                  <div class="card">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                      <span style="display:inline-flex;align-items:center;gap:8px;">
+                        <span class="seat-dot" style="background:${x.c}">${x.b}</span>
+                        <strong>${x.n}</strong>
+                      </span>
+                      <span class="tag quiet">${x.t}</span>
+                    </div>
+                    <div style="font-size:12.5px;color:var(--text-2);">${x.s}</div>
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:auto;">
+                      <span style="font-size:11.5px;color:var(--text-3);">${x.m}</span>
+                      <button class="pill-btn pri" onclick="goScene('lobby')">${x.b === '主' ? '回到主场' : '1v1 直连'}</button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+
+              <details class="card" style="padding:12px 16px;">
+                <summary style="cursor:pointer;font-size:13px;font-weight:500;color:var(--text-2);">▸ 高级运维：工作台搬家、原始档案与安全审计</summary>
+                <div class="xray-node xray-tag" style="margin-top:10px;">
+                  <span class="xray-strike">原重复子页签：档案与冲突 · 交付物</span>
+                  <span class="xray-why">正交收口：记忆冲突归左栏「记忆」，交付归右栏「成果速览」，此处只留搬家与安全审计</span>
+                </div>
+                <div style="display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap;">
+                  <input class="form-in" style="flex:1;" value="~/cabinet/desk" />
+                  <button class="pill-btn">选择目录</button>
+                  <button class="pill-btn pri">切换并 6 步搬家</button>
+                  <button class="pill-btn ghost">查看安全审计流水</button>
+                </div>
+              </details>
+            </div>
+          </div>
+        `;
+      } else if (state.scene === 'memory') {
+        const mems = [
+          { id: 0, text: '所有财务口径结论必须附原始数据行号与离线算式复算，不得口算估算。', badge: '你的原话', cls: 'ok', from: '来自「Q3 华东渠道返利预算测算」', quote: '“以后财务类数字必须给算式和原表行号，不要直接拍脑袋估算。”', meta: '作用域：global · 置信度：98% · 复审：长期' },
+          { id: 1, text: '汇报新进展时先用 3 条结论开篇，背景过程放在后面折叠。', badge: '主理人引申', cls: 'warn', from: '来自「私人主理人」', quote: '无逐字原话：根据连续 4 次对话中要求“先讲结论”综合提炼。', meta: '作用域：primary · 置信度：89% · 复审：季度' }
+        ];
+        wrap.innerHTML = `
+          <div class="page-scroll">
+            <div class="page-inner">
+              <div class="page-head">
+                <div>
+                  <h1>记忆与成果</h1>
+                  <p class="page-sub">全局长期记忆、待裁决冲突与承诺待办的唯一入口；每条都可随时修改、否决或追溯来源。</p>
+                </div>
+                <button class="pill-btn" onclick="goScene('lobby')">回到私人主理人</button>
+              </div>
+
+              <div class="card" style="padding:10px 14px;flex-direction:row;align-items:center;gap:10px;">
+                <input class="form-in" style="border:none;background:transparent;padding:4px;" placeholder="告诉主理人记住一条新偏好或约定，回车即记…" />
+                <button class="pill-btn pri">记住</button>
+              </div>
+
+              <div class="card">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <strong>我的画像与偏好</strong>
+                  <span class="xray-inline xray-tag">已把「作用域 / 置信 89%」收进「为什么记这个」</span>
+                </div>
+                ${mems.map(m => `
+                  <div class="mem-row">
+                    <div style="font-size:13.5px;">${m.text}</div>
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                      <div style="display:flex;align-items:center;gap:6px;">
+                        <span class="tag ${m.cls}">${m.badge}</span>
+                        <span style="font-size:11.5px;color:var(--text-3);">${m.from}</span>
+                      </div>
+                      <div style="display:flex;gap:4px;">
+                        <button class="pill-btn ghost" style="height:24px;font-size:11.5px;">改</button>
+                        <button class="pill-btn ghost" style="height:24px;font-size:11.5px;">别记</button>
+                        <button class="pill-btn" style="height:24px;font-size:11.5px;" onclick="toggleMemProv(${m.id})">为什么记这个</button>
+                      </div>
+                    </div>
+                    ${state.memExpanded === m.id ? `
+                      <div style="padding:8px 10px;border-radius:8px;background:var(--bg-layer-2);font-size:12px;color:var(--text-2);display:flex;flex-direction:column;gap:4px;">
+                        <div>${m.quote}</div>
+                        <div style="font-size:11px;color:var(--text-3);">${m.meta}</div>
+                      </div>
+                    ` : ''}
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+      renderSettings();
+    }
+
+    function renderSettings() {
+      const modal = document.getElementById('settingsModal');
+      modal.classList.toggle('open', state.settingsOpen);
+      document.querySelectorAll('.settings-nav-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.setTab === state.settingsTab);
+      });
+      const body = document.getElementById('settingsBody');
+      if (state.settingsTab === 'general') {
+        body.innerHTML = `
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <strong style="font-size:16px;">通用设置（V5.5 如实呈现保留项）</strong>
+            <button class="pill-btn" onclick="toggleSettings(false)">关闭</button>
+          </div>
+          <div class="xray-node xray-tag" style="flex-direction:column;align-items:flex-start;">
+            <span class="xray-strike">已精准移除 5 项开发/易误操作设置：</span>
+            <span class="xray-why">① 打开配置文件（[data-slot="settings.action"] 零 [class*=] 稳藏） · ② 显示代码工作视图（语义 aria-label 稳藏） · ③ 权限模式（禁用 ui-permission） · ④ 快捷键速查（禁用 ui-shortcuts，保活底层热键） · ⑤ 上传 Session Log（禁用 ui-settings-session-log）</span>
+          </div>
+          <div class="set-row">
+            <div><div style="font-weight:500;">外观主题</div><div style="font-size:12px;color:var(--text-3);">切换浅色、深色或跟随系统</div></div>
+            <button class="pill-btn" onclick="toggleTheme()">${state.dark ? '当前：深色' : '当前：浅色'}</button>
+          </div>
+          <div class="set-row">
+            <div><div style="font-weight:500;">字体大小</div><div style="font-size:12px;color:var(--text-3);">调节对话与界面阅读字号</div></div>
+            <span class="tag quiet">标准</span>
+          </div>
+          <div class="set-row">
+            <div><div style="font-weight:500;">界面语言</div><div style="font-size:12px;color:var(--text-3);">决定界面与内置提示语言</div></div>
+            <span class="tag quiet">简体中文</span>
+          </div>
+          <div class="set-row">
+            <div><div style="font-weight:500;">工作步骤展示</div><div style="font-size:12px;color:var(--text-3);">V5.5 默认切为「简洁」，隐藏繁杂工具调用过程</div></div>
+            <span class="tag ok">简洁（推荐）</span>
+          </div>
+          <div class="set-row">
+            <div><div style="font-weight:500;">工作步骤收起时机</div><div style="font-size:12px;color:var(--text-3);">回答结束后自动折叠过程条</div></div>
+            <span class="tag quiet">回答结束后</span>
+          </div>
+          <div class="set-row">
+            <div><div style="font-weight:500;">性能与用量</div><div style="font-size:12px;color:var(--text-3);">底部状态信息的简洁程度</div></div>
+            <span class="tag quiet">简洁</span>
+          </div>
+          <div class="set-row">
+            <div><div style="font-weight:500;">网页链接默认打开方式</div><div style="font-size:12px;color:var(--text-3);">对话中引用链接的打开位置</div></div>
+            <span class="tag quiet">默认浏览器</span>
+          </div>
+          <div class="set-row">
+            <div><div style="font-weight:500;">繁忙时的发送行为</div><div style="font-size:12px;color:var(--text-3);">幕僚运行中按 Enter 是排队还是插话</div></div>
+            <span class="tag quiet">排队发送</span>
+          </div>
+          <div class="set-row">
+            <div><div style="font-weight:500;">当前版本</div><div style="font-size:12px;color:var(--text-3);">dsh-smart-assistant v0.2.0 (V5.5)</div></div>
+          </div>
+        `;
+      } else {
+        body.innerHTML = `
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <strong style="font-size:16px;">模型</strong>
+            <button class="pill-btn" onclick="toggleSettings(false)">关闭</button>
+          </div>
+          <div style="font-size:12.5px;color:var(--text-2);">仅保留配置 API 密钥与提供商所需的清晰条目；会话内切换模型走输入框右下角极简选择器。</div>
+          <div class="card" style="padding:12px 14px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <strong>DeepSeek 官方模型</strong>
+              <span class="tag ok">✓ API 密钥已配置</span>
+            </div>
+            <div style="font-size:12px;color:var(--text-3);">默认用于主理人协调、情报检索与离线核算底座。</div>
+          </div>
+          <button class="pill-btn" style="align-self:flex-start;">+ 添加模型提供商</button>
+        `;
+      }
+    }
+
+    function goScene(s) {
+      state.scene = s;
+      state.slashOpen = false; state.delegateOpen = false; state.modelOpen = false; state.modelPane = 'root';
+      document.querySelectorAll('#sceneNav .proto-btn').forEach(b => b.classList.toggle('active', b.dataset.scene === s));
+      renderMain();
+    }
+    function setDepth(d) {
+      state.depth = d;
+      state.effort = d === 'deep' ? 'high' : 'low';
+      renderMain();
+    }
+    function togglePop(key) {
+      const next = !state[key];
+      state.slashOpen = false; state.delegateOpen = false; state.modelOpen = false; state.modelPane = 'root';
+      state[key] = next; renderMain();
+    }
+    function setModelPane(p) { state.modelPane = p; renderMain(); }
+    function pickSlash(cmd) { state.draft = cmd; state.slashOpen = false; renderMain(); }
+    function pickDelegate(id) { state.delegate = id; state.delegateOpen = false; renderMain(); }
+    function pickModel(m) { state.model = m; state.modelOpen = false; state.modelPane = 'root'; renderMain(); }
+    function pickEffort(eId) {
+      state.effort = eId;
+      const found = EFFORTS.find(e => e.id === eId);
+      if (found) state.depth = found.mode;
+      state.modelOpen = false; state.modelPane = 'root';
+      renderMain();
+    }
+    function toggleFold(key) { state[key] = !state[key]; renderMain(); }
+    function fillStarter(txt, deep) {
+      state.draft = txt;
+      if (deep) { state.depth = 'deep'; state.effort = 'high'; }
+      renderMain();
+    }
+    function sendMock() { state.draft = ''; goScene('lobby'); }
+    function ackMem() { state.memAcked = true; renderMain(); }
+    function setRightTab(t) { state.rightTab = t; renderMain(); }
+    function pickClaim(i) { state.selectedClaim = i; renderMain(); }
+    function pickChoice(i) { state.selectedChoice = i; renderMain(); }
+    function toggleAddRoutine() { state.showAddRoutine = !state.showAddRoutine; renderMain(); }
+    function openScheduleDetail(id) { state.schedulePreviewId = id; renderMain(); }
+    function toggleAddSeat() { state.showAddSeat = !state.showAddSeat; renderMain(); }
+    function setTier(t) { state.newSeatTier = t; renderMain(); }
+    function toggleMemProv(id) { state.memExpanded = state.memExpanded === id ? null : id; renderMain(); }
+    function toggleSettings(open) { state.settingsOpen = open; renderSettings(); }
+    function toggleTheme() {
+      state.dark = !state.dark;
+      document.body.classList.toggle('dark', state.dark);
+      document.getElementById('btnTheme').textContent = state.dark ? '☀ 亮色' : '☾ 暗色';
+      renderSettings();
+    }
+
+    document.querySelectorAll('#sceneNav .proto-btn').forEach(btn => {
+      btn.addEventListener('click', () => goScene(btn.dataset.scene));
+    });
+    document.getElementById('brandHome').addEventListener('click', () => goScene('lobby'));
+    document.getElementById('navHomeAnchor').addEventListener('click', () => goScene(state.scene === 'home' ? 'home' : 'lobby'));
+    document.querySelectorAll('[data-open-scene]').forEach(el => {
+      el.addEventListener('click', () => goScene(el.dataset.openScene));
+    });
+    document.getElementById('btnToggleSearch').addEventListener('click', () => {
+      const w = document.getElementById('searchWrap');
+      w.style.display = w.style.display === 'none' ? 'block' : 'none';
+    });
+    document.getElementById('boardSearchInput').addEventListener('input', e => {
+      const q = e.target.value.trim().toLowerCase();
+      document.querySelectorAll('.board-item').forEach(item => {
+        item.style.display = !q || item.textContent.toLowerCase().includes(q) ? 'flex' : 'none';
+      });
+    });
+    document.getElementById('btnArchToggle').addEventListener('click', e => {
+      const list = document.getElementById('archList');
+      const open = list.style.display === 'none';
+      list.style.display = open ? 'flex' : 'none';
+      e.target.textContent = (open ? '▾ ' : '▸ ') + '已归档（2）';
+    });
+    document.getElementById('btnXray').addEventListener('click', e => {
+      state.xray = !state.xray;
+      document.body.classList.toggle('xray-on', state.xray);
+      e.target.classList.toggle('active', state.xray);
+    });
+    document.getElementById('btnTheme').addEventListener('click', toggleTheme);
+    document.getElementById('btnSettings').addEventListener('click', () => toggleSettings(true));
+    document.getElementById('sideSettingsBtn').addEventListener('click', () => toggleSettings(true));
+    document.getElementById('settingsModal').addEventListener('click', e => {
+      if (e.target.id === 'settingsModal') toggleSettings(false);
+    });
+    document.querySelectorAll('.settings-nav-btn').forEach(btn => {
+      btn.addEventListener('click', () => { state.settingsTab = btn.dataset.setTab; renderSettings(); });
+    });
+
+    renderMain();
+  </script>
+</body>
+</html>

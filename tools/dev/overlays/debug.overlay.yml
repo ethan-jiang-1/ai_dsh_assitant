@@ -10,6 +10,10 @@
 - id: ui-trajectory
   disabled: false
 
+- id: cabinet-host
+  config:
+    diagnosticsCommand: true
+
 - insert:
     - id: experimental-inspector
       name: '@deepseek-ai/dsh-experimental-inspector'

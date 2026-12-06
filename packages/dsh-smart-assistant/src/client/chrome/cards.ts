@@ -120,7 +120,30 @@ export function renderMatterPendingBlock(opts: { readonly store: CabinetClientSt
 /** BUG-430: turn a UTC ISO instant into the principal's local `YYYY-MM-DD HH:mm` wall clock. */
 export const fmtLocalDateTime = (iso: string): string => { const d = new Date(iso), pad = (n: number): string => String(n).padStart(2, '0'); return Number.isNaN(d.getTime()) ? iso.slice(0, 16).replace('T', ' ') : `${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` }
 export const flattenSchedules = (state: CabinetStateSnapshot) =>
-  Object.entries(state.schedulesBySeat).flatMap(([seatId, list]) => { const seatName = state.manifest.seats.find(s => s.id === seatId)?.displayName ?? seatId; return list.map(item => ({ ...item, seatName })) })
+  Object.entries(state.schedulesBySeat).flatMap(([seatId, list]) => {
+    const seatName = state.manifest.seats.find(s => s.id === seatId)?.displayName ?? seatId
+    return list.map(item => ({ ...item, seatId, seatName }))
+  })
+
+export function autoSlug(
+  prefix: string,
+  name: string,
+  taken: Iterable<string>,
+  maxLen: number,
+): string {
+  const used = new Set(taken)
+  const ascii = name.toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-+|-+$/gu, '')
+  let h = 2166136261
+  for (let i = 0; i < name.length; i += 1) h = Math.imul(h ^ name.charCodeAt(i), 16777619)
+  const raw = ascii || `${prefix}-${(h >>> 0).toString(36).slice(0, 6)}`
+  const base = raw.slice(0, maxLen).replace(/-+$/u, '') || prefix
+  if (!used.has(base)) return base
+  for (let i = 2; i < 1000; i += 1) {
+    const s = `-${String(i)}`, cand = `${base.slice(0, Math.max(1, maxLen - s.length))}${s}`
+    if (!used.has(cand)) return cand
+  }
+  return `${prefix}-${Date.now().toString(36)}`.slice(0, maxLen)
+}
 export interface FileLoadMap { readonly files: Readonly<Record<string, string>>; readonly ready: Readonly<Record<string, boolean>>; readonly shas?: Readonly<Record<string, string>> }
 export const loadFilesStatus = (store: CabinetClientStore, keys: readonly string[]): Promise<FileLoadMap> =>
   Promise.all(keys.map(k => store.readFile(k).then(r => [k, r.content, true, r.sha256] as const, () => [k, '', false, undefined] as const))).then(rows => ({

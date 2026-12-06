@@ -440,18 +440,21 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
     expect(clientProblems.some(p => p.includes('classic script'))).toBe(true)
   })
 
-  it('gate 8 catches non-closure experimental packages, missing exports when lib/ is absent, and missing headless cabinet-roster disablement', () => {
+  it('gate 8 catches non-closure experimental packages, missing exports when lib/ is absent, missing headless cabinet-roster disablement, unknown vendor override ids, and headless goal/compact drift', () => {
     const problems = compositionHygieneProblems({
       yamlFiles: [],
-      patchText: '- id: foo\n  name: "@deepseek-ai/dsh-tool-session-query"\n',
-      headlessText: '- id: other\n  disabled: true\n',
+      vendorBundleYamlFiles: [{ path: 'base/cordis.patch.yml', text: '- id: ui-plan\n- id: tool-goal\n' }],
+      patchText: '- id: foo\n  name: "@deepseek-ai/dsh-tool-session-query"\n- id: ui-typo-ghost\n  disabled: true\n- insert:\n  - id: preset-cabinet-general\n    config:\n      plugins:\n        - id: persona\n          config: { prefix: "ok" }\n        - id: agent-instructions\n          config: { maxBytes: 1 }\n        - id: skill-filesystem\n          config: { includeDefaultRoots: false }\n',
+      headlessText: '- id: other\n  disabled: true\n- insert:\n  - id: agent-preset-registry\n    config: { default: cabinet-general }\n- id: system-prompt\n  config: { personaPrefix: "ok" }\n- id: agent-instructions\n  config: { maxBytes: 1 }\n- id: skill-filesystem\n  config: { includeDefaultRoots: false }\n',
       packageManifest: { exports: { '.': { default: './lib/index.js' } } },
-      productDocText: '',
+      productDocText: '| `ui-typo-ghost` | `disabled: true` | test |\n',
       packageDir: '/nonexistent',
     })
     expect(problems.some(p => p.includes('dsh-tool-session-query'))).toBe(true)
     expect(problems.some(p => p.includes('cabinet-roster'))).toBe(true)
     expect(problems.some(p => p.includes('exports["."]') && p.includes('missing target ./lib/index.js'))).toBe(true)
+    expect(problems.some(p => p.includes('ui-typo-ghost') && p.includes('does not exist in vendor/dsh bundles'))).toBe(true)
+    expect(problems.some(p => p.includes('must disable "tool-goal"'))).toBe(true)
   })
 })
 
@@ -977,6 +980,12 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     const reorderedHeadlessText = [
       '- id: cabinet-roster',
       '  disabled: true',
+      '- id: tool-goal',
+      '  disabled: true',
+      '- id: command-goal',
+      '  disabled: true',
+      '- id: command-compact',
+      '  disabled: true',
       '- insert:',
       '    - name: "@deepseek-ai/dsh-agent-preset-registry"',
       '      config:',
@@ -995,6 +1004,12 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     const reorderedShippedHeadlessText = [
       '- disabled: true',
       '  id: cabinet-roster',
+      '- disabled: true',
+      '  id: tool-goal',
+      '- disabled: true',
+      '  id: command-goal',
+      '- disabled: true',
+      '  id: command-compact',
       '- insert:',
       '    - config:',
       '        default: cabinet-general',

@@ -232,11 +232,13 @@ describe('UX Contract 2: Editable surface dirty-state, load-guard & single-fligh
     await act(async () => { submitBtn.click() })
     expect(routineCreates).toBe(0)
 
-    const inputs = [...mRt.el.querySelectorAll('[data-testid="dsha-routine-form"] input')] as HTMLInputElement[]
+    const rId = mRt.el.querySelector('[data-testid="dsha-routine-id"]') as HTMLInputElement
+    const rTitle = mRt.el.querySelector('[data-testid="dsha-routine-title"]') as HTMLInputElement
+    const rPrompt = mRt.el.querySelector('[data-testid="dsha-routine-prompt"]') as HTMLInputElement
     await act(async () => {
-      setTextControl(inputs[0]!, 'weekly-risk')
-      setTextControl(inputs[1]!, 'Weekly Risk')
-      setTextControl(inputs[2]!, 'Review all open risks')
+      setTextControl(rId, 'weekly-risk')
+      setTextControl(rTitle, 'Weekly Risk')
+      setTextControl(rPrompt, 'Review all open risks')
     })
     await act(async () => { submitBtn.click(); submitBtn.click() })
     expect(routineCreates).toBe(1)

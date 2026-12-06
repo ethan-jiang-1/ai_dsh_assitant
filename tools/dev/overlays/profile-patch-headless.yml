@@ -68,3 +68,9 @@
   disabled: true
 - id: tool-workflow
   disabled: true
+- id: tool-goal
+  disabled: true
+- id: command-goal
+  disabled: true
+- id: command-compact
+  disabled: true

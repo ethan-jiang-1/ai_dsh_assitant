@@ -69,12 +69,6 @@
           - id: tool-schedule
             name: '@deepseek-ai/dsh-tool-schedule'
 
-          - id: command-goal
-            name: '@deepseek-ai/dsh-command-goal'
-
-          - id: tool-goal
-            name: '@deepseek-ai/dsh-tool-goal'
-
           - id: tool-ask-user
             name: '@deepseek-ai/dsh-tool-ask-user'
             config:
@@ -112,9 +106,6 @@
             config:
               - id: compaction-basic
                 name: '@deepseek-ai/dsh-compaction-basic'
-
-              - id: command-compact
-                name: '@deepseek-ai/dsh-command-compact'
 
               - id: tool-result-pruner
                 name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
@@ -206,9 +197,6 @@
               - id: compaction-basic
                 name: '@deepseek-ai/dsh-compaction-basic'
 
-              - id: command-compact
-                name: '@deepseek-ai/dsh-command-compact'
-
               - id: tool-result-pruner
                 name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
                 config:
@@ -292,9 +280,6 @@
               - id: compaction-basic
                 name: '@deepseek-ai/dsh-compaction-basic'
 
-              - id: command-compact
-                name: '@deepseek-ai/dsh-command-compact'
-
               - id: tool-result-pruner
                 name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
                 config:
@@ -348,7 +333,7 @@
 - id: ui-chat
   name: '@deepseek-ai/dsh-client-ui-chat'
   config:
-    transcriptView: standard
+    transcriptView: compact
     performanceUsage: compact
 
 # Hide developer/meta chrome from the desktop principal shell (native `ui-schedule` stays enabled).
@@ -368,4 +353,50 @@
   disabled: true
 
 - id: ui-open-in-app
+  disabled: true
+
+# V5.5 Zero-confusion UX: hide developer/conflicting native UI controls & non-business slash commands.
+- id: ui-permission
+  disabled: true
+
+- id: ui-agent-preset
+  disabled: true
+
+- id: ui-plan
+  disabled: true
+
+- id: ui-skill
+  disabled: true
+
+- id: ui-goal
+  disabled: true
+
+- id: ui-settings-plugins
+  disabled: true
+
+- id: ui-settings-plugin-inventory
+  disabled: true
+
+- id: ui-settings-shell
+  disabled: true
+
+- id: ui-settings-agent-loop
+  disabled: true
+
+- id: ui-settings-subagent
+  disabled: true
+
+- id: ui-settings-web-search
+  disabled: true
+
+- id: ui-shortcuts
+  disabled: true
+
+- id: ui-settings-session-log
+  disabled: true
+
+- id: session-log-download
+  disabled: true
+
+- id: command-feedback
   disabled: true

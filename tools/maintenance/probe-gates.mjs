@@ -30,7 +30,7 @@
  * Style: checks/README.md —— 纯 ESM，Node 内置，注释写"为什么"。
  */
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { repoRoot, tmpDir } from '../dev/tmp.mjs'
@@ -45,37 +45,53 @@ const VERBOSE = process.argv.includes('--verbose')
  * `git ls-files --cached --others --exclude-standard`（已跟踪 + 未跟踪且未被忽略），
  * 克隆因此等于当前工作树的真实样子，边改边验才成立。
  */
-function overlayWorktree(dir) {
-  const listed = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
+/**
+ * Capture the working-tree delta relative to HEAD once per run so each probe
+ * only copies/deletes the files that actually differ from HEAD instead of
+ * re-copying the entire repository 19 times.
+ */
+function captureWorktreeDelta() {
+  const dirtyChanged = execFileSync('git', ['diff', '--name-only', '--diff-filter=ACMRT', '-z', 'HEAD'], {
     cwd: repoRoot,
     encoding: 'utf8',
   })
     .split('\0')
     .filter(Boolean)
-  const liveSet = new Set(listed.filter(rel => {
-    const source = join(repoRoot, rel)
-    return existsSync(source) && statSync(source).isFile()
-  }))
-  // Remove tracked files present in HEAD clone that were deleted or renamed in the current working tree
-  // so probes never run against a hybrid HEAD + worktree residue (H5).
-  const cloneTracked = execFileSync('git', ['-C', dir, 'ls-files', '-z'], { encoding: 'utf8' })
+  const untracked = execFileSync('git', ['ls-files', '-z', '--others', '--exclude-standard'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  })
     .split('\0')
     .filter(Boolean)
-  for (const rel of cloneTracked) {
-    if (liveSet.has(rel)) continue
+  const changed = [...new Set([...dirtyChanged, ...untracked])].filter(rel => {
+    const source = join(repoRoot, rel)
+    return existsSync(source) && statSync(source).isFile()
+  })
+  const changedSet = new Set(changed)
+  const deleted = execFileSync('git', ['diff', '--name-only', '--diff-filter=D', '-z', 'HEAD'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  })
+    .split('\0')
+    .filter(rel => Boolean(rel) && !changedSet.has(rel))
+  return { changed, deleted }
+}
+
+/**
+ * Apply the precomputed working-tree delta onto the temp clone before a probe runs.
+ */
+function applyWorktreeDelta(dir, delta) {
+  for (const rel of delta.deleted) {
     const target = join(dir, rel)
-    // Skip submodule directories (e.g. `vendor/dsh`) — only remove deleted/renamed tracked files.
     if (existsSync(target) && statSync(target).isFile()) rmSync(target, { force: true })
   }
-  let copied = 0
-  for (const rel of liveSet) {
+  for (const rel of delta.changed) {
     const source = join(repoRoot, rel)
     const target = join(dir, rel)
     mkdirSync(dirname(target), { recursive: true })
     copyFileSync(source, target)
-    copied += 1
   }
-  return copied
+  return delta.changed.length + delta.deleted.length
 }
 
 /** 克隆 + 跑一次的容器；与探针内容无关的机械部分都收在这里。 */
@@ -83,7 +99,9 @@ function prepareClone(root) {
   const dir = join(root, 'repo')
   rmSync(dir, { recursive: true, force: true })
   execFileSync('git', ['clone', '--quiet', '--local', '--shared', repoRoot, dir], { stdio: 'pipe' })
-  return { dir, overlaid: overlayWorktree(dir) }
+  const delta = captureWorktreeDelta()
+  const overlaid = applyWorktreeDelta(dir, delta)
+  return { dir, delta, overlaid }
 }
 
 /** 跑一次真入口，返回原始输出（失败也算正常路径，不抛）。 */
@@ -352,14 +370,43 @@ const PROBES = [
       )
     },
   },
+  {
+    id: 'gate-08-裸覆盖ID不存在',
+    gate: 8,
+    expect: 'catch',
+    marker: 'ui-nonexistent-typo',
+    expectPattern: /does not exist in vendor\/dsh bundles/,
+    inject: dir => {
+      const srcBundleRoot = join(repoRoot, 'vendor/dsh/packages/bundle')
+      const dstBundleRoot = join(dir, 'vendor/dsh/packages/bundle')
+      const copyBundleYamls = (srcDir, dstDir) => {
+        for (const ent of readdirSync(srcDir, { withFileTypes: true })) {
+          const srcPath = join(srcDir, ent.name)
+          const dstPath = join(dstDir, ent.name)
+          if (ent.isDirectory()) copyBundleYamls(srcPath, dstPath)
+          else if (ent.name.endsWith('.yml')) {
+            mkdirSync(dstDir, { recursive: true })
+            copyFileSync(srcPath, dstPath)
+          }
+        }
+      }
+      if (existsSync(srcBundleRoot)) copyBundleYamls(srcBundleRoot, dstBundleRoot)
+      const patchFile = join(dir, 'packages/dsh-smart-assistant/cordis.patch.yml')
+      writeFileSync(patchFile, `${readFileSync(patchFile, 'utf8')}\n- id: ui-nonexistent-typo\n  disabled: true\n`)
+      const prodFile = join(dir, 'docs/contracts/product.md')
+      const prod = readFileSync(prodFile, 'utf8')
+      writeFileSync(prodFile, replaceRequired(prod, '| `command-feedback` |', '| `ui-nonexistent-typo` | `disabled: true` | probe |\n| `command-feedback` |', prodFile))
+    },
+  },
 ]
 
 function main() {
   const root = tmpDir('gate-probes')
   let dir
+  let delta
   let overlaid = 0
   try {
-    ;({ dir, overlaid } = prepareClone(root))
+    ;({ dir, delta, overlaid } = prepareClone(root))
   } catch (error) {
     console.error(`克隆失败，无法做反向对照：${error instanceof Error ? error.message : String(error)}`)
     return 2
@@ -373,10 +420,10 @@ function main() {
   const rows = []
   for (const probe of PROBES) {
     // 复位顺序不能换：checkout 把跟踪文件退回 HEAD；clean 扫掉落单文件；
-    // 再 overlay 一次把工作树盖回去——否则第二个探针开始就对着 HEAD 跑，overlay 白做。
+    // 再 applyWorktreeDelta 一次把工作树差量盖回去——否则第二个探针开始就对着 HEAD 跑。
     execFileSync('git', ['-C', dir, 'checkout', '--', '.'], { stdio: 'pipe' })
     execFileSync('git', ['-C', dir, 'clean', '-fdq'], { stdio: 'pipe' })
-    overlayWorktree(dir)
+    applyWorktreeDelta(dir, delta)
     probe.inject(dir)
 
     const output = runGates(dir)

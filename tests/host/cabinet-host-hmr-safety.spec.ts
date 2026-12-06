@@ -43,6 +43,7 @@ describe('cabinet-host registry contributions are revocable (HMR safety)', () =>
   it('tools, prompt section, diagnostics command, services, agent-bound hooks and the hard guard vanish on fiber dispose while native built-ins stay', async () => {
     const harness = await createRealCabinetHarness({
       reconcileRoster: true,
+      diagnosticsCommand: true,
       confidentialSeed: { relPath: 'payroll.txt', content: 'SECRET_PAYROLL_HMR_7781' },
     })
     activeHarnesses.push(harness)
@@ -182,6 +183,14 @@ describe('cabinet-host registry contributions are revocable (HMR safety)', () =>
     const afterSkills = (await harness.ctx.skills.list({ cwd: harness.deskDir, scope: auditor })).map(s => s.name)
     expect(afterSkills).not.toContain('audit-checklist')
     expect(afterSkills).not.toContain('finance-compliance')
+  })
+
+  it('hides /cabinet-diagnostics from end users by default unless diagnosticsCommand is enabled', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+    const chiefSeat = harness.host.getManifest().seats.find(s => s.primary)!
+    const chief = harness.ctx.agents.get(chiefSeat.currentSessionId as never)!
+    expect(harness.ctx.commands.find(chief, 'cabinet-diagnostics')).toBeUndefined()
   })
 })
 

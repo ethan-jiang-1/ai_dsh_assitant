@@ -63,9 +63,10 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
     const isLobbyMain = primary?.currentSessionId !== undefined && activeSid === primary.currentSessionId, specialistSeat = !isLobbyMain && seat !== undefined && seat.id !== primary?.id ? seat : undefined
     const isTopic = !isLobbyMain && currentMatter === undefined && specialistSeat === undefined && isPrimaryTopicSession(state, activeSid), isEphemeral = !isLobbyMain && currentMatter === undefined && specialistSeat === undefined && !isTopic
     const allDispatches = mergeDispatches(state), dispatches = currentMatter !== undefined ? allDispatches.filter(d => d.matterId === currentMatter.matterId || d.fromSessionId === currentMatter.sessionId) : specialistSeat !== undefined ? allDispatches.filter(d => d.toSeatId === specialistSeat.id || d.fromSessionId === activeSid) : isTopic ? allDispatches.filter(d => d.fromSessionId === activeSid) : allDispatches
-    const scopedDelivSet = new Set([...(currentMatter?.deliverableDirs ?? []), ...dispatches.map(d => d.deliverableDir).filter((x): x is string => Boolean(x))])
-    const deliverables = currentMatter !== undefined ? state.deliverables.filter(item => scopedDelivSet.has(item.dir)) : specialistSeat !== undefined ? state.deliverables.filter(item => item.authorSeatId === specialistSeat.id || scopedDelivSet.has(item.dir)) : isTopic ? state.deliverables.filter(item => scopedDelivSet.has(item.dir)) : state.deliverables
     const activeMatters = (state.matters ?? []).filter(m => m.status !== 'archived'), arrivals = isLobbyMain ? (state.inboxArrivals ?? []) : []
+    const boardDelivDirs = isLobbyMain ? new Set(activeMatters.flatMap(m => matterDeliverableDirs(state, m))) : undefined
+    const scopedDelivSet = new Set([...(currentMatter?.deliverableDirs ?? []), ...dispatches.map(d => d.deliverableDir).filter((x): x is string => Boolean(x))])
+    const deliverables = currentMatter !== undefined ? state.deliverables.filter(item => scopedDelivSet.has(item.dir)) : specialistSeat !== undefined ? state.deliverables.filter(item => item.authorSeatId === specialistSeat.id || scopedDelivSet.has(item.dir)) : isTopic ? state.deliverables.filter(item => scopedDelivSet.has(item.dir)) : state.deliverables.filter(item => !(boardDelivDirs?.has(item.dir) ?? false))
     const schedules = isLobbyMain ? flattenSchedules(state) : specialistSeat !== undefined ? (state.schedulesBySeat[specialistSeat.id] ?? []).map(s => ({ ...s, seatId: specialistSeat.id, seatName: specialistSeat.displayName })) : []
     const showCommitmentsCard = isLobbyMain || schedules.length > 0
     const run = (work: Promise<unknown>): void => { if (busy) return; setBusy(true); setErr(undefined); void work.catch((e: unknown) => setErr(fmtErr(e, lang))).finally(() => setBusy(false)) }
@@ -114,8 +115,37 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
               ce('div', { className: 'dsha-cab-row' }, d.toSessionId ? rBtn(d.status === 'waiting_approval' ? tr('前往确认', 'Review', lang) : d.executionMode === 'subagent' ? tr('右栏查看过程', 'Inspect in right pane', lang) : tr('查看幕僚对话', 'Open advisor chat', lang), () => openSpecialistTarget(ctx, d), { pri: true, testId: `dsha-rail-inspect-${d.dispatchId}` }) : null, d.deliverableDir && activeSid && canOpenDispatchDeliverable(state, d) ? rBtn(tr('对照核验文档', 'Open in reader', lang), () => openDeliverableInReader(ctx, activeSid, { dir: d.deliverableDir!, title: d.title, authorLabel: d.toDisplayName }), { testId: 'dsha-rail-open-deliverable' }) : null, d.status === 'interrupted' ? rBtn(tr('已知悉', 'Dismiss', lang), () => run(store.dismissDispatch(d.dispatchId)), { disabled: busy }) : null))
           }))),
       arrivals.length > 0 ? mvCard('dsha-view-inbox', ce('strong', undefined, tr(`桌台收件箱待拆解（${String(arrivals.length)}）`, `Desk Inbox (${String(arrivals.length)})`, lang)), ce('div', { className: 'dsha-view-stack' }, ...arrivals.map(a => ce('div', { key: a.id, className: 'dsha-cab-row', style: { justifyContent: 'space-between' } }, ce('span', undefined, `📥 ${a.fileName}`), ce('div', { className: 'dsha-cab-row' }, rBtn(tr('交给主理人拆解', 'Analyze', lang), () => run(store.inboxOp(a.id, 'dispatch')), { pri: true, disabled: busy }), rBtn(tr('忽略', 'Dismiss', lang), () => run(store.inboxOp(a.id, 'dismiss')), { disabled: busy })))))) : null,
-      mvCard('dsha-view-deliverables', ce('strong', undefined, tr(`成果与正式文档（${String(deliverables.length)}）`, `Deliverables (${String(deliverables.length)})`, lang)),
-        deliverables.length === 0 ? ce('div', { className: 'dsha-view-muted' }, currentMatter !== undefined ? tr('本专项暂未生成正式交付文档；生成后会仅归集在这里，不与其他事项混淆。', 'No formal deliverables in this matter yet.', lang) : tr('工作台暂无正式交付文档；需要成文方案或财务核验包时，产出会汇总在这里。', 'No formal deliverables yet.', lang)) : renderDelivGrid(deliverables, dir => `dsha-view-deliv-${dir}`)),
+      isLobbyMain && deliverables.length === 0 && (boardDelivDirs?.size ?? 0) > 0
+        ? mvCard(
+            'dsha-view-deliverables-link',
+            ce(
+              'div',
+              { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
+              ce(
+                'span',
+                { className: 'dsha-view-muted' },
+                tr(
+                  '以上事项成果与全部正式交付物已集中归档在左栏「记忆与成果」与右栏「成果速览」。',
+                  'All matter deliverables are available in Memory & Vault and the right-sidebar overview.',
+                  lang,
+                ),
+              ),
+              rBtn(tr('前往「记忆与成果」', 'Open Memory & Vault', lang), () => ctx.layout?.selectPanel(CABINET_MEMORY_PANEL_ID)),
+            ),
+          )
+        : mvCard(
+            'dsha-view-deliverables',
+            ce('strong', undefined, tr(`成果与正式文档（${String(deliverables.length)}）`, `Deliverables (${String(deliverables.length)})`, lang)),
+            deliverables.length === 0
+              ? ce(
+                  'div',
+                  { className: 'dsha-view-muted' },
+                  currentMatter !== undefined
+                    ? tr('本专项暂未生成正式交付文档；生成后会仅归集在这里，不与其他事项混淆。', 'No formal deliverables in this matter yet.', lang)
+                    : tr('工作台暂无正式交付文档；需要成文方案或财务核验包时，产出会汇总在这里。', 'No formal deliverables yet.', lang),
+                )
+              : renderDelivGrid(deliverables, dir => `dsha-view-deliv-${dir}`),
+          ),
       showCommitmentsCard ? mvCard('dsha-view-commitments', ce('strong', undefined, tr('承诺待办与日程提醒', 'Commitments & Schedules', lang)), schedules.length > 0 ? ce('div', { className: 'dsha-cab-row' }, ...schedules.slice(0, 6).map(s => ce('span', { key: s.id, className: 'dsha-cab-tag' }, `🕒 ${s.title}${s.scheduledAt ? ` (${s.scheduledAt})` : ''}`))) : null, isLobbyMain ? renderCommitmentList(commitments, tr('暂无待跟踪的承诺事项。', 'No open commitments yet.', lang), lang, 12) : null) : null)
   }
 }

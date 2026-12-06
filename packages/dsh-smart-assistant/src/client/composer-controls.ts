@@ -22,7 +22,7 @@ type NativeModelDirectory = {
 let modelDirectories: { readonly directoryFor: (sid: string) => NativeModelDirectory } | undefined
 const modelDirListeners = new Set<() => void>()
 const effortToHigh = (effort: string | undefined): boolean | undefined =>
-  effort === 'high' || effort === 'max' ? true : effort === 'low' || effort === 'off' || effort === 'medium' ? false : undefined
+  effort === 'medium' || effort === 'high' || effort === 'max' ? true : effort === 'low' || effort === 'off' ? false : undefined
 
 function readProjectedModelSelection(ctx: ClientContext, sid: string | undefined): { readonly next?: { readonly reasoningEffort?: string } | null; readonly lastUsed?: { readonly reasoningEffort?: string } | null } | undefined {
   const sessions = sid !== undefined ? readOptionalService<ClientContext['sessions']>(ctx, 'sessions') : undefined
@@ -121,8 +121,8 @@ export function createComposerControls(ctx: ClientContext, store: CabinetClientS
 
     return ce('div', { className: 'dsha-input-bar', 'data-testid': 'dsha-composer-controls' },
       ce('div', { className: 'dsha-seg-toggle', role: 'group', 'aria-label': tr('思考深度', 'Thinking depth', lang), 'data-testid': 'dsha-input-depth-toggle', 'data-depth': isDeep ? 'deep' : 'quick' },
-        ce('button', { type: 'button', className: `dsha-seg-opt${!isDeep ? ' on' : ''}`, disabled: busy || !canToggleDepth, 'aria-pressed': !isDeep, 'data-testid': 'dsha-input-depth-quick', title: noDepthTitle ?? tr('日常轻聊快答（low effort）', 'Quick reply (low effort)', lang), onClick: () => { if (isDeep || intent.depthMode !== 'quick' || intent.explicitDepth !== true) update({ depthMode: 'quick' }) } }, tr('快答', 'Quick', lang)),
-        ce('button', { type: 'button', className: `dsha-seg-opt${isDeep ? ' on' : ''}`, disabled: busy || !canToggleDepth, 'aria-pressed': isDeep, 'data-testid': 'dsha-input-depth-deep', title: noDepthTitle ?? tr('系统拆解与高思考（high effort）', 'Deep structured thinking (high effort)', lang), onClick: () => { if (!isDeep || intent.depthMode !== 'deep') update({ depthMode: 'deep' }) } }, NIcon('Think', 12), tr('深想', 'Deep', lang))),
+        ce('button', { type: 'button', className: `dsha-seg-opt${!isDeep ? ' on' : ''}`, disabled: busy || !canToggleDepth, 'aria-pressed': !isDeep, 'data-testid': 'dsha-input-depth-quick', title: noDepthTitle ?? tr('随口快答 · 响应更快、不滥建流程', 'Quick reply · faster response', lang), onClick: () => { if (isDeep || intent.depthMode !== 'quick' || intent.explicitDepth !== true) update({ depthMode: 'quick' }) } }, tr('日常快答', 'Quick', lang)),
+        ce('button', { type: 'button', className: `dsha-seg-opt${isDeep ? ' on' : ''}`, disabled: busy || !canToggleDepth, 'aria-pressed': isDeep, 'data-testid': 'dsha-input-depth-deep', title: noDepthTitle ?? tr('深度拆解 · 启用高思考与跨幕僚研判', 'Deep analysis · structured thinking', lang), onClick: () => { if (!isDeep || intent.depthMode !== 'deep') update({ depthMode: 'deep' }) } }, NIcon('Think', 12), tr('深度研判', 'Deep', lang))),
       consultable.length > 0
         ? NMenu({
             open: menuOpen, side: 'top', align: 'start', portal: true, selectedId: activeSeat?.id ?? '__auto__', items: menuItems,

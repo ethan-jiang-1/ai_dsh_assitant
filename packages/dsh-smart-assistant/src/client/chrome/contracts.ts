@@ -9,9 +9,20 @@ export interface SidebarRightTabDefinition {
   readonly canOpen?: (address: string) => boolean; readonly title: (address: string) => string; readonly guide?: readonly SidebarRightGuideEntry[]
 }
 export interface SidebarRightTabsRegistry { register(definition: SidebarRightTabDefinition): () => void }
+export interface SidebarRightTabActions {
+  readonly close: () => void
+  readonly openTab?: (
+    kind: string,
+    options?: { readonly replaceTab?: boolean; readonly params?: unknown },
+  ) => void
+}
 export interface SidebarRightTabInfo {
   readonly sidebar: { readonly expanded: boolean; readonly fullscreen: boolean }; readonly panel: { readonly id: string }
-  readonly tab: { readonly id: string; readonly kind: string; readonly contentId: string; readonly visible: boolean; readonly navigation: { readonly revision: number; readonly params?: unknown }; readonly actions: { readonly close: () => void } }
+  readonly tab: {
+    readonly id: string; readonly kind: string; readonly contentId: string
+    readonly visible: boolean; readonly navigation: { readonly revision: number; readonly params?: unknown }
+    readonly actions: SidebarRightTabActions
+  }
 }
 export interface DirectoryListingView {
   readonly path: string; readonly home?: string; readonly crumbs?: readonly { readonly name: string; readonly path: string }[]

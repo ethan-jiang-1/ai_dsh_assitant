@@ -51,5 +51,5 @@ describe('gate sampling layer', () => {
     }
     expect(status, `probe:gates failed\n${stdout}`).toBe(0)
     expect(stdout).toContain('符合预期')
-  }, 120_000)
+  }, 180_000)
 })

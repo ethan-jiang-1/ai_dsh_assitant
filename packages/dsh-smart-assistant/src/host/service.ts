@@ -63,6 +63,8 @@ export interface CabinetHostConfig {
   dataDir?: string
   deskDir?: string
   activePack?: string
+  /** Expose `/cabinet-diagnostics` slash command (dev/debug only; hidden from end users by default). */
+  diagnosticsCommand?: boolean
 }
 
 const DEFAULT_BLUEPRINT_PACK_ID = 'executive-cabinet'

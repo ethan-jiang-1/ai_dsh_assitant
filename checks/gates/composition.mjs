@@ -79,6 +79,7 @@ const FORBIDDEN_CORE_PACKAGES = [
  * Gate 8: Validate all owned YAML compositions, core closure rules, override ledger, exports, and headless overlay.
  * @param {{
  *   yamlFiles: Array<{ path: string, text: string }>,
+ *   vendorBundleYamlFiles?: Array<{ path: string, text: string }>,
  *   patchText: string,
  *   headlessText: string,
  *   shippedHeadlessText?: string,
@@ -91,6 +92,7 @@ const FORBIDDEN_CORE_PACKAGES = [
  */
 export function compositionHygieneProblems({
   yamlFiles,
+  vendorBundleYamlFiles,
   patchText,
   headlessText,
   shippedHeadlessText,
@@ -111,6 +113,19 @@ export function compositionHygieneProblems({
   for (const forbidden of FORBIDDEN_CORE_PACKAGES) {
     if (patchText.includes(forbidden)) {
       problems.push(`cordis.patch.yml: must not hardcode non-closure or host-managed package "${forbidden}"`)
+    }
+  }
+
+  /** @type {Set<string> | undefined} */
+  let vendorIds
+  if (Array.isArray(vendorBundleYamlFiles) && vendorBundleYamlFiles.length > 0) {
+    vendorIds = new Set()
+    for (const file of vendorBundleYamlFiles) {
+      try {
+        for (const row of collectCordisRows(parseCordisYaml(file.text))) {
+          if (typeof row.id === 'string') vendorIds.add(row.id)
+        }
+      } catch { /* vendor YAML errors are outside repo control */ }
     }
   }
 
@@ -148,6 +163,9 @@ export function compositionHygieneProblems({
           bareIds.add(row.id)
           if (!productDocText.includes(`\`${row.id}\``)) {
             problems.push(`cordis.patch.yml: bare vendor override "${row.id}" is missing from docs/contracts/product.md override ledger`)
+          }
+          if (vendorIds !== undefined && !vendorIds.has(row.id)) {
+            problems.push(`cordis.patch.yml: bare vendor override "${row.id}" does not exist in vendor/dsh bundles — upstream rename or typo would silently fail to apply`)
           }
         }
       }
@@ -209,6 +227,19 @@ export function compositionHygieneProblems({
           const right = rowConfig(findRow(allHeadlessRows, sectionId))
           if (left === undefined || right === undefined || !canonicalEqual(left, right)) {
             problems.push(`headless overlay: \`${sectionId}.config\` has drifted from \`preset-cabinet-general\``)
+          }
+        }
+        for (const removedId of ['tool-goal', 'command-goal', 'command-compact']) {
+          const presetHasIt = presetPlugins.some(r => r.id === removedId && r.disabled !== true)
+          if (!presetHasIt && !allHeadlessRows.some(r => r.id === removedId && r.disabled === true)) {
+            problems.push(`headless overlay: must disable "${removedId}" to match preset-cabinet-general`)
+          }
+        }
+      }
+      if (vendorIds !== undefined && Array.isArray(headlessRows)) {
+        for (const row of collectCordisRows(headlessRows)) {
+          if (row.disabled === true && typeof row.id === 'string' && row.id !== 'cabinet-roster' && !vendorIds.has(row.id)) {
+            problems.push(`headless overlay: disabled id "${row.id}" does not exist in vendor/dsh bundles`)
           }
         }
       }

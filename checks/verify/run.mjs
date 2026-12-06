@@ -204,6 +204,7 @@ check('gate 08: YAML composition hygiene, blueprint pack integrity, closure rule
       join(packageDir, 'headless.patch.yml'),
       ...walk(join(repoRoot, 'tools', 'dev', 'overlays'), ['.yml']),
     ]),
+    vendorBundleYamlFiles: readFileObjs(walk(join(repoRoot, 'vendor', 'dsh', 'packages', 'bundle'), ['.yml'])),
     patchText: read(join(packageDir, 'cordis.patch.yml')),
     headlessText: read(join(repoRoot, 'tools', 'dev', 'overlays', 'profile-patch-headless.yml')),
     shippedHeadlessText: read(join(packageDir, 'headless.patch.yml')),

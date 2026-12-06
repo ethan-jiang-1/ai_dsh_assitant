@@ -2442,12 +2442,6 @@ button.dsha-header-matter-tag:hover {
   .dsha-matter-archive {
     padding:0 6px!important;
   }
-  [class*="titleCluster"]:has(.dsha-matter-back) [class*="crumbs"] {
-    min-width:0;
-  }
-  [class*="titleCluster"]:has(.dsha-matter-back) [class*="crumbCurrent"] {
-    min-width:0;
-  }
   .dsha-header-matter-tag {
     max-width:76px;
     overflow:hidden;
@@ -2526,6 +2520,46 @@ button.dsha-header-matter-tag:hover {
 .dsha-uq-chip.selected .dsha-uq-rec {
   background:rgba(255,255,255,.22);
   color:inherit;
+}
+
+/* V5.5 Zero-confusion native surface purification */
+[class*="heroWorkspaceRow"]:has(.dsha-hero-wrap) > button {
+  display:none;
+}
+
+[data-composer-card] [class*="triggerEffort"] {
+  display:none;
+}
+
+[data-composer-dock] > span {
+  display:none;
+}
+
+nav[class*="panelList"] {
+  display:none;
+}
+
+[data-slot="settings.action"] > * {
+  display:none;
+}
+
+[data-slot="settings.general.item"] > *:has([role="switch"][aria-label="显示代码工作视图"], [role="switch"][aria-label="Show coding view"]) {
+  display:none;
+}
+
+.dsha-right-guide {
+  display:flex;
+  flex-direction:column;
+  gap:12px;
+  padding:14px;
+}
+
+.dsha-right-guide-foot {
+  margin-top:4px;
+  padding-top:10px;
+  border-top:1px solid var(--dsw-alias-border-subtle);
+  display:flex;
+  justify-content:flex-start;
 }
 `
 export const ALL_CABINET_THEME_CSS = [

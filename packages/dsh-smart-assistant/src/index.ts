@@ -73,6 +73,7 @@ export const Config: Schema<Config> = Schema.object({
   dataDir: Schema.string().description('Cabinet data root directory (defaults to <dshHome>/cabinet).'),
   deskDir: Schema.string().description('Default clean desk workspace directory (defaults to <cabinetHome>/desk).'),
   activePack: Schema.string().description('Blueprint pack identifier under packs/ used on initial bootstrap (defaults to executive-cabinet).'),
+  diagnosticsCommand: Schema.boolean().default(false).description('Expose /cabinet-diagnostics slash command (dev/debug only; hidden from end users by default).'),
 })
 
 export function apply(ctx: Context, config: Config = {}): void {
@@ -82,5 +83,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   ctx.provide('cabinetBrain', brainHooks)
   installVerifyTools(ctx, host)
   installScopedSkillProviders(ctx, host)
-  installDiagnosticsCommand(ctx, host)
+  if (config.diagnosticsCommand === true) {
+    installDiagnosticsCommand(ctx, host)
+  }
 }
