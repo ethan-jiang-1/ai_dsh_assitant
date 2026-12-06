@@ -985,11 +985,13 @@ try {
 
   if (geometryViewports.length > 0) {
     // Multi-viewport deterministic geometric invariants (BUG-210/213/221/230) in one browser session.
-    // Keep the right-sidebar reader open across 1440x900 / 1280x800 / 1024x768, and collapse the
-    // left sidebar into the narrow rail on short viewports (height <= 600, e.g. 1024x560).
+    // Keep the right-sidebar reader open across 1440x900 / 1280x800 / 1024x768; collapse the left
+    // sidebar into the narrow rail on short desktop viewports (width >= 768 && height <= 600, e.g.
+    // 1024x560). Below DSH 0.2.2's `SIDEBAR_DRAWER_BREAKPOINT` (768px, e.g. 720x450), the host
+    // intentionally hides the rail and uses an overlay drawer.
     for (const vp of geometryViewports) {
-      const wantNarrowRail = vp.height <= 600
-      const geoStep = await newStep(`视口几何 · ${vp.label}${wantNarrowRail ? ' (窄轨)' : ''}`)
+      const wantNarrowRail = vp.height <= 600 && vp.width >= 768
+      const geoStep = await newStep(`视口几何 · ${vp.label}${wantNarrowRail ? ' (窄轨)' : vp.width < 768 ? ' (抽屉)' : ''}`)
       await browser.setViewport(vp.width, vp.height)
       await sleep(350)
 
