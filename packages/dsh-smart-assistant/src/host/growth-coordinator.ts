@@ -41,6 +41,7 @@ import {
   pruneLearnedSkillOnDisk,
   recordGrowthHit,
   recordGrowthNegativeFeedback,
+  recordKnowledgeGap,
   resolvePrimarySeat,
   resolveSkillProposalRelPath,
   revertSkillProposalOnDisk,
@@ -175,6 +176,12 @@ export class CabinetGrowthCoordinator {
               recordGrowthHit(this.host.dataDir, 'knowledge', `${m[1]}:${m[2]}`)
             }
           })
+        } else if (typeof args.query === 'string' && args.query.trim().length >= 3) {
+          const seatId = this.host.resolveEffectiveSeat(exec.agent).id
+          const query = args.query.trim()
+          void this.host.withBrainWriteLock('brain:all', async () => {
+            recordKnowledgeGap(this.host.dataDir, query, seatId)
+          })
         }
       }
     }))
@@ -232,6 +239,14 @@ export class CabinetGrowthCoordinator {
     return this.host.withBrainWriteLock('brain:all', async () => {
       const existingProposals = loadGrowthProposals(this.host.dataDir)
       const mpRes = loadMemoryProposals(this.host.dataDir)
+      const seatMemories = this.host.getManifest().seats
+        .filter(s => s.disabled !== true)
+        .map(s => {
+          const p = join(this.host.dataDir, 'advisors', s.id, 'MEMORY.md')
+          let memoryMarkdown = ''
+          try { if (existsSync(p)) memoryMarkdown = readFileSync(p, 'utf8') } catch { memoryMarkdown = '' }
+          return { seatId: s.id, displayName: s.displayName, memoryMarkdown }
+        })
       const generated = runSleepSynthesis({
         ...(opts?.nowIso !== undefined ? { nowIso: opts.nowIso } : {}),
         ...(opts?.staleDays !== undefined ? { staleDays: opts.staleDays } : {}),
@@ -239,6 +254,7 @@ export class CabinetGrowthCoordinator {
         existingProposals,
         memoryProposals: mpRes.kind === 'ok' ? mpRes.value : [],
         ...(extraCorrections !== undefined ? { extraCorrections } : {}),
+        seatMemories,
         telemetry: loadGrowthTelemetry(this.host.dataDir),
       })
       if (generated.length === 0) return []
@@ -630,6 +646,14 @@ export class CabinetGrowthCoordinator {
         saveGrowthProposals(this.host.dataDir, nextList)
         this.host.invalidateSkillCatalog(target.targetScope === 'shared' ? undefined : target.targetScope)
         return { ok: true as const, record: res.record, proposals: selectActiveGrowthProposals(nextList) }
+      }
+
+      if (target.kind === 'rule' && decision === 'confirm') {
+        const nextRec: GrowthProposalRecord = { ...target, status: 'applied', resolvedAt: new Date().toISOString() }
+        const nextList = list.map((r, i) => (i === idx ? nextRec : r))
+        saveGrowthProposals(this.host.dataDir, nextList)
+        this.host.recordMemoryChange(`已确认跨席口径对齐：${target.title}`)
+        return { ok: true as const, record: nextRec, proposals: selectActiveGrowthProposals(nextList) }
       }
 
       return { ok: false as const, error: `Action "${decision}" is not supported for proposal kind "${target.kind}".` }

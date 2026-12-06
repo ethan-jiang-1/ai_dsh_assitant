@@ -48,4 +48,4 @@
 
 ## 五、关键决策（唯一正本在 `notes/`）
 
-- **数据结构与拓扑正本**：[幕僚显性蓝图包、DSH 原生能力裁剪与一等知识库架构](../../notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md) · [结构化委派轨与声明式 Routines](../../notes/implemented/feature/2026-11-29-grokbot-ux-and-native-routines.md) · [多事项 `matters.json` 与隔离子代理预绑定](../../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md)
+- **数据结构与拓扑正本**：[幕僚显性蓝图包、DSH 原生能力裁剪与一等知识库架构](../../notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md) · [幕僚能力增长与「对话即养成」（A+ 极薄双轨 · DSH-Native）](../../notes/implemented/feature/2026-12-06-conversational-capability-growth.md) · [结构化委派轨与声明式 Routines](../../notes/implemented/feature/2026-11-29-grokbot-ux-and-native-routines.md) · [多事项 `matters.json` 与隔离子代理预绑定](../../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md)

@@ -1,11 +1,11 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-06
 ---
 
 # 收口卡：V6 幕僚能力增长与「对话即养成」（A+ 极薄双轨 · DSH-Native）
 
-> 立卡：2026-12-06 ｜ 状态：待落地 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：否
+> 立卡：2026-12-06 ｜ 状态：已结 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：[2026-12-06-conversational-capability-growth.md](../../../notes/implemented/feature/2026-12-06-conversational-capability-growth.md) ｜ 审查：agent ｜ 可关闭：是
 > 授权来源：用户于 2026-12-06 审阅 [可行性实证与原型](../research/261206-conversational-capability-growth/README.md) 后明确授权按「Phase 0 → Slice 1（清偿 `BUG-441`–`BUG-444` 选方案 A）→ Slice 2 → Slice 3a → Slice 3b → 收口」自主静默推进落地。
 
 ## 外部结果三要素
@@ -19,15 +19,15 @@ opened: 2026-12-06
 ## 已知与未决
 
 - **历史 ADR 与否决边界核对**：
-  - 已核对 `docs/architecture.md`、`docs/contracts/{product,presets,security,data-model}.md`、`docs/guides/customization.md` 直链正本（含 [幕僚显性蓝图包、DSH 原生能力裁剪与一等知识库架构](../../notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md) 与 [薄宿主单责协调、结构防呆与真接缝验证转向](../../notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md)）；
-  - 已核对 [`notes/rejected/`](../../notes/rejected/AGENTS.md) 与 [`_backlog/triggers.md`](../triggers.md)：严守不引入外置向量库/第三方重包、不另起平行重型 UI 壳（Gate 7b 硬守）、不禁用 `ui-sidebar`、绝不触碰 `vendor/dsh/`。
+  - 已核对 `docs/architecture.md`、`docs/contracts/{product,presets,security,data-model}.md`、`docs/guides/customization.md` 直链正本（含 [幕僚显性蓝图包、DSH 原生能力裁剪与一等知识库架构](../../../notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md) 与 [薄宿主单责协调、结构防呆与真接缝验证转向](../../../notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md)）；
+  - 已核对 [`notes/rejected/`](../../../notes/rejected/AGENTS.md) 与 [`_backlog/triggers.md`](../../triggers.md)：严守不引入外置向量库/第三方重包、不另起平行重型 UI 壳（Gate 7b 硬守）、不禁用 `ui-sidebar`、绝不触碰 `vendor/dsh/`。
 - **二阶源码交叉评审核销**：完整吸收 [可行性实证与架构蓝图](../research/261206-conversational-capability-growth/261206-dsh-native-capability-growth-feasibility.md) 中的 5 项 P0、4 项 P1 与 3 项 P2 修订意见。
 
 ## 方案与取舍
 
 - **取**：A（对话即养成 85%）+ 极薄 B（资产抽屉兜底 15%），100% 复用 DSH 原生原语（`dsh-skill` `agent/pre-step`、`AttachmentStore`、`deliverables.file.actions`、`conversation.chat.turnTail` + `useChat`、`compaction/summary` + `ownEvents()`）。
 - **舍**：放弃纯 A 静默写指令层（防投毒与漂移）、放弃另建重型独立能力 IDE（撞 Gate 7b）、放弃 `appendPluginRecord` 写权威状态（违反上游与 `observability.ts` 红线）、放弃浏览器内双路实时 LLM A/B 试跑 UI（转交 `checks/eval/` 与 `cabinet-cli.mjs`）、放弃 `ctx.schedule` 睡眠轮询（改纯事件驱动）。
-- **计划归属 Note**：待收口期落 `` `notes/implemented/feature/2026-12-06-conversational-capability-growth.md` `` 并原地挂入活 `docs/` 合同页。
+- **已落归属 Note**：[2026-12-06-conversational-capability-growth.md](../../../notes/implemented/feature/2026-12-06-conversational-capability-growth.md)（已从 `docs/contracts/product.md` 与 `docs/contracts/data-model.md` 原地入链）。
 
 ## 验收标准
 
@@ -59,9 +59,9 @@ opened: 2026-12-06
 | Slice 1 | 安全与底座清偿（`BUG-441`–`BUG-444` + 附件读围栏与防投毒） | 已完成 | `pnpm check`（481/481, 17 gates）+ `pack-parity` + `release-smoke` + `bootstrap-guards-smoke` 全绿；`BUG-441`–`BUG-444` 已归档 `_archive/fixed_bugs/` |
 | Slice 2 | 轨道 A 对话即养成主闭环（`cabinet-core/src/growth/` + `growth-coordinator` + 托管工具 + `turnTail` 不折叠提案与工具溯源） | 已完成 | `pnpm check`（489/489, 17 gates）+ `v6-slice2-growth-core` + `v6-slice2-growth-coordinator` + `v6-growth-slots` + `route-invariants-matrix` + `v2-bundle` 全绿 |
 | Slice 3a | 极薄 Track B 资产抽屉（先去重再增量，保既有页签 + 双语）+ 事件驱动睡眠主干 + 标杆回归 Eval | 已完成 | `pnpm check`（494/494, 17 gates）+ `capability_growth` Eval replay（pass@1=1.000, pass^3=1.000, Mb=0）+ `pnpm cdp:journeys`（10/10 全绿, 0 exceptions） |
-| Slice 3b | 实验演进项（跨席口径对齐 + 知识盲区雷达，Eval/负控 0 误报门控后接 UI） | 进行中 | — |
-| 收口 | 合同同步、`notes/implemented/` 正本、Note 体检与语义漂移审计、归档 | 待推进 | — |
+| Slice 3b | 实验演进项（跨席口径对齐 + 知识盲区雷达，Eval/负控 0 误报门控后接 UI） | 已完成 | `detectCrossSeatAlignmentIssues` + `extractKnowledgeGapCandidates` 落地并接入零命中 `kb_search` 埋点与睡眠扫描；`v6-slice3-sleep-and-hub.spec.ts`（6/6）证实跨年/跨区/预算vs实际/单次噪音/已收录文档 0 误报 |
+| 收口 | 合同同步、`notes/implemented/` 正本、Note 体检与语义漂移审计、归档 | 已完成 | 落地 `notes/implemented/feature/2026-12-06-conversational-capability-growth.md` 并从 `docs/contracts/{product,data-model}.md` 入链；阶段 Note 语料全量体检（活跃 `implemented/` 19 篇保留、`rejected/` 5 篇保留无复活、删除 0、归档 0，洁净无边界项）；全量 `pnpm check` + `pack-parity` + `release-smoke` + `bootstrap-guards-smoke` + `cdp:journeys` + `capability_growth` Eval replay 全绿，零碰 `vendor/dsh/` |
 
 ## 仍未取
 
-- 暂无阻塞人判断；收口期视真机视觉验收需要可留实机截图复核。
+- 暂无未决阻断项；本轮全部验收标准已达成。

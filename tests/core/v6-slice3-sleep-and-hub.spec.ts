@@ -14,7 +14,9 @@ import {
   analyzeActivePruning,
   analyzeAntiPatternPatches,
   analyzeCrossMatterEscalation,
+  detectCrossSeatAlignmentIssues,
   exportDesensitizedSkillsBundle,
+  extractKnowledgeGapCandidates,
   pruneLearnedSkillOnDisk,
   revertSkillProposalOnDisk,
   runSleepSynthesis,
@@ -208,5 +210,41 @@ describe('V6 Slice 3a sleep synthesis pure kernel', () => {
     expect(md).toContain('[REDACTED_PATH]')
     expect(md).toContain('[REDACTED_EMAIL]')
     expect(md).toContain('[REDACTED_SECRET]')
+  })
+
+  it('Slice 3b cross-seat alignment keeps 0% false positives across multi-context qualifiers and flags true same-scope contradictions', () => {
+    // Negative controls: different years, different regions, budget vs actual -> MUST emit 0 proposals
+    const multiContextClean = detectCrossSeatAlignmentIssues([
+      { seatId: 'seat-a', displayName: 'Seat A', memoryMarkdown: '- 2025年毛利率目标: 35%\n- 国内机票上限: 3500元\n- 预算审批周期: 5天\n' },
+      { seatId: 'seat-b', displayName: 'Seat B', memoryMarkdown: '- 2026年毛利率目标: 38%\n- 海外机票上限: 9000元\n- 实际审批周期: 2天\n' },
+    ], [])
+    expect(multiContextClean).toHaveLength(0)
+
+    // True contradiction: identical metric + identical qualifier + conflicting numbers
+    const realConflict = detectCrossSeatAlignmentIssues([
+      { seatId: 'seat-a', displayName: 'Seat A', memoryMarkdown: '- Q4毛利率红线: 38%\n' },
+      { seatId: 'seat-b', displayName: 'Seat B', memoryMarkdown: '- Q4毛利率红线: 35%\n' },
+    ], [])
+    expect(realConflict).toHaveLength(1)
+    expect(realConflict[0]!.origin).toBe('sleep-align')
+    expect(realConflict[0]!.evidence).toHaveLength(2)
+  })
+
+  it('Slice 3b knowledge-gap radar keeps 0% false positives on single hits or already-indexed docs and flags repeated gaps', () => {
+    const gaps = extractKnowledgeGapCandidates({
+      deliverableTexts: [
+        'Report 1: 华东定价缺失 [待补数据: 2026渠道返点政策] 以及一次性项 [待补数据: 临时会议室编号]',
+        'Report 2: 渠道测算仍缺 [待补数据: 2026渠道返点政策]，已补齐 [待补数据: 差旅报销标准]',
+      ],
+      telemetry: {
+        ...EMPTY_TEL,
+        knowledgeGaps: [
+          { topic: '期权归属条款', count: 2, lastSeenAt: '2026-12-06T00:00:00Z' },
+          { topic: '偶发单次查询', count: 1, lastSeenAt: '2026-12-06T00:00:00Z' },
+        ],
+      },
+      indexedDocumentNames: ['2026-差旅报销标准.md'],
+    })
+    expect(gaps.map(g => g.topic)).toEqual(['2026渠道返点政策', '期权归属条款'])
   })
 })

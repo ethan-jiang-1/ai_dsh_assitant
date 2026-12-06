@@ -7,9 +7,10 @@ opened: 2026-12-06
 
 > 状态：已定性 ｜ 立题：2026-12-06
 > 问题：面向普通高管，幕僚在记忆、知识、技能（打法）与规矩四条线上的能力增长，能否以「A. 对话即养成（日常说话、拖文件、批改交付 → 自动提议沉淀，面板仅兜底）」为主干、100% 复用 DSH 原生机制落地？哪些环节存在硬瓶颈必须由「B. 极薄能力工作台」双轨兜底？
-> 消费者：[261206-v6-conversational-capability-growth.md](../../issues/261206-v6-conversational-capability-growth.md)
-> 产出的卡：[261206-v6-conversational-capability-growth.md](../../issues/261206-v6-conversational-capability-growth.md) · [`BUG-441`](../../_archive/fixed_bugs/BUG-441-hard-guard-misses-skills-and-empty-knowledge-dirs.md) · [`BUG-442`](../../_archive/fixed_bugs/BUG-442-skill-provider-no-hot-reload-invalid-name-and-tier-bypass.md) · [`BUG-443`](../../_archive/fixed_bugs/BUG-443-kb-index-fts5-tf-loss-and-64kb-preview-clamp.md) · [`BUG-444`](../../_archive/fixed_bugs/BUG-444-subagent-seats-miss-b8-memory-deltas.md)
-> 结论：已定案采用 **「A 为主干 85% + 极薄 B 兜底 15%」DSH-Native 双轨架构**（经二阶源码交叉核验修正 5 项 P0 契约偏差、4 项 P1 安全/门禁盲区与 3 项 P2 预算控盘），已正式转入总收口卡按 Slice 1（清偿 `BUG-441`–`BUG-444` 选方案 A）→ Slice 2 → Slice 3a → Slice 3b 推进落地。
+> 历史消费者：[261206-v6-conversational-capability-growth.md](../../settled_issues/261206-v6-conversational-capability-growth.md)
+> 产出的卡：[261206-v6-conversational-capability-growth.md](../../settled_issues/261206-v6-conversational-capability-growth.md) · [`BUG-441`](../../fixed_bugs/BUG-441-hard-guard-misses-skills-and-empty-knowledge-dirs.md) · [`BUG-442`](../../fixed_bugs/BUG-442-skill-provider-no-hot-reload-invalid-name-and-tier-bypass.md) · [`BUG-443`](../../fixed_bugs/BUG-443-kb-index-fts5-tf-loss-and-64kb-preview-clamp.md) · [`BUG-444`](../../fixed_bugs/BUG-444-subagent-seats-miss-b8-memory-deltas.md)
+> 结论：已定案采用 **「A 为主干 85% + 极薄 B 兜底 15%」DSH-Native 双轨架构**（经二阶源码交叉核验修正 5 项 P0 契约偏差、4 项 P1 安全/门禁盲区与 3 项 P2 预算控盘），已随总收口卡全量落地结案并升格为 [2026-12-06-conversational-capability-growth.md](../../../../notes/implemented/feature/2026-12-06-conversational-capability-growth.md)。
+> 归档：2026-12-06
 
 ## 材料
 

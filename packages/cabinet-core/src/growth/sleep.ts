@@ -46,6 +46,12 @@ export interface SleepCorrectionSample {
   readonly label?: string
 }
 
+export interface SleepSeatMemorySnapshot {
+  readonly seatId: string
+  readonly displayName: string
+  readonly memoryMarkdown: string
+}
+
 export interface SleepSynthesisInput {
   readonly nowIso?: string
   readonly staleDays?: number
@@ -53,6 +59,7 @@ export interface SleepSynthesisInput {
   readonly existingProposals: readonly GrowthProposalRecord[]
   readonly memoryProposals: readonly MemoryProposalRecord[]
   readonly extraCorrections?: readonly SleepCorrectionSample[]
+  readonly seatMemories?: readonly SleepSeatMemorySnapshot[]
   readonly telemetry: GrowthTelemetryStore
   readonly maxProposals?: number
 }
@@ -249,13 +256,14 @@ export function analyzeActivePruning(input: SleepSynthesisInput): readonly Growt
   return out
 }
 
-/** Run all deterministic Slice 3a sleep analyzers with strict zero-noise discipline. */
+/** Run all deterministic Slice 3a + eval-gated Slice 3b sleep analyzers with strict zero-noise discipline. */
 export function runSleepSynthesis(input: SleepSynthesisInput): readonly GrowthProposalRecord[] {
   const max = input.maxProposals ?? 5
   const combined: GrowthProposalRecord[] = [
     ...analyzeCrossMatterEscalation(input),
     ...analyzeAntiPatternPatches(input),
     ...analyzeActivePruning(input),
+    ...detectCrossSeatAlignmentIssues(input.seatMemories ?? [], input.existingProposals, input.nowIso),
   ]
   const seen = new Set<string>()
   const deduped: GrowthProposalRecord[] = []
@@ -267,6 +275,145 @@ export function runSleepSynthesis(input: SleepSynthesisInput): readonly GrowthPr
     if (deduped.length >= max) break
   }
   return deduped
+}
+
+const QUALIFIER_RE = /(?:20\d{2}年?|Q[1-4]|国内|海外|北美|欧洲|亚太|华东|华南|华北|预算|实际|历史|同比|环比|高管|普通|全员|SaaS|硬件|软件|线上|线下)/giu
+const METRIC_CLAIM_RE = /^[-*•]?\s*([^:：\n]{2,36}?)\s*(?:[:：=为是达])\s*(\d+(?:\.\d+)?)\s*(%|元|万元|万|亿元|亿|天|年|小时|RMB|USD)(?=$|[\s,，。；;）)])/u
+
+interface ParsedMetricClaim {
+  readonly seatId: string
+  readonly displayName: string
+  readonly subject: string
+  readonly qualifiers: string
+  readonly value: number
+  readonly unit: string
+  readonly raw: string
+}
+
+function parseSeatMetricClaims(snap: SleepSeatMemorySnapshot): readonly ParsedMetricClaim[] {
+  const out: ParsedMetricClaim[] = []
+  for (const rawLine of snap.memoryMarkdown.split(/\r?\n/u)) {
+    const line = rawLine.trim()
+    if (line === '' || line.startsWith('#') || line.startsWith('>')) continue
+    const clean = line.replace(/^[-*•]\s+/u, '').trim()
+    const m = METRIC_CLAIM_RE.exec(clean)
+    if (m === null) continue
+    const rawSubject = m[1]!.trim()
+    const value = Number(m[2])
+    const unit = m[3]!.toUpperCase()
+    if (!Number.isFinite(value)) continue
+    const quals = [...new Set([...clean.matchAll(QUALIFIER_RE)].map(q => q[0].toUpperCase()))].sort().join('|')
+    const baseSubject = rawSubject.replace(QUALIFIER_RE, '').replace(/[\s\-_·，,。()（）]+/gu, '').toLowerCase()
+    if (baseSubject.length < 2) continue
+    out.push({ seatId: snap.seatId, displayName: snap.displayName, subject: baseSubject, qualifiers: quals, value, unit, raw: clean })
+  }
+  return out
+}
+
+/**
+ * Slice 3b (eval-gated, 0% FP on multi-context): detect genuine numeric contradictions across
+ * different advisor seats on the EXACT same metric subject, unit, and extracted context qualifiers
+ * (different years/quarters/regions/budget-vs-actual are NEVER flagged as contradictions).
+ */
+export function detectCrossSeatAlignmentIssues(
+  seatMemories: readonly SleepSeatMemorySnapshot[],
+  existingProposals: readonly GrowthProposalRecord[],
+  nowIso = new Date().toISOString(),
+): readonly GrowthProposalRecord[] {
+  if (seatMemories.length < 2) return []
+  const byKey = new Map<string, ParsedMetricClaim[]>()
+  for (const snap of seatMemories) {
+    for (const claim of parseSeatMetricClaims(snap)) {
+      const k = `${claim.subject}::${claim.qualifiers}::${claim.unit}`
+      const bucket = byKey.get(k) ?? []
+      bucket.push(claim)
+      byKey.set(k, bucket)
+    }
+  }
+  const out: GrowthProposalRecord[] = []
+  for (const [k, list] of byKey) {
+    const bySeat = new Map<string, ParsedMetricClaim>()
+    for (const c of list) bySeat.set(c.seatId, c)
+    if (bySeat.size < 2) continue
+    const distinct = [...bySeat.values()]
+    const vals = new Set(distinct.map(c => c.value))
+    if (vals.size < 2) continue
+    const title = `跨席口径差异：${distinct[0]!.subject}`
+    if (alreadyProposedKey(existingProposals, 'rule', 'sleep-align', title)) continue
+    const evidence = distinct.map(c => `${c.displayName}(${c.seatId}): ${c.raw}`)
+    out.push({
+      id: createGrowthProposalId(`sleep-align:${k}`),
+      kind: 'rule',
+      origin: 'sleep-align',
+      status: 'pending',
+      createdAt: nowIso,
+      targetScope: 'shared',
+      title,
+      summary: `${distinct.map(c => `${c.displayName}=${String(c.value)}${c.unit}`).join(' vs ')}，建议在共享记忆统一口径`,
+      untrustedContext: false,
+      evidence,
+      targetFile: 'shared/MEMORY.md',
+      lineText: `${distinct[0]!.raw}（已对齐）`,
+    })
+  }
+  return out
+}
+
+const MISSING_DATA_RE = /\[(?:待补数据|MISSING_DATA)\s*[:：]\s*([^\]\n]{2,60})\]/giu
+
+export interface KnowledgeGapCandidate {
+  readonly topic: string
+  readonly count: number
+  readonly source: 'marker' | 'zero-hit-search'
+}
+
+/**
+ * Slice 3b (eval-gated, 0% FP on single-occurrence / already-indexed topics): extract durable
+ * knowledge gaps from repeated `[待补数据: ...]` markers (`>= 2` docs) or repeated zero-hit
+ * `kb_search` queries (`count >= 2`), filtering out topics already covered by indexed KB titles/files.
+ */
+export function extractKnowledgeGapCandidates(input: {
+  readonly deliverableTexts?: readonly string[]
+  readonly telemetry: GrowthTelemetryStore
+  readonly indexedDocumentNames?: readonly string[]
+  readonly minCount?: number
+}): readonly KnowledgeGapCandidate[] {
+  const minCount = input.minCount ?? 2
+  const coveredLower = (input.indexedDocumentNames ?? []).map(n => n.toLowerCase())
+  const isCovered = (topic: string): boolean => {
+    const norm = topic.trim().toLowerCase()
+    return norm !== '' && coveredLower.some(doc => doc.includes(norm))
+  }
+
+  const markerCounts = new Map<string, { display: string; count: number }>()
+  for (const text of input.deliverableTexts ?? []) {
+    const perDocSeen = new Set<string>()
+    for (const m of text.matchAll(MISSING_DATA_RE)) {
+      const display = (m[1] ?? '').trim()
+      const key = display.toLowerCase()
+      if (key.length < 2 || perDocSeen.has(key)) continue
+      perDocSeen.add(key)
+      const prev = markerCounts.get(key)
+      markerCounts.set(key, { display: prev?.display ?? display, count: (prev?.count ?? 0) + 1 })
+    }
+  }
+
+  const out: KnowledgeGapCandidate[] = []
+  const emitted = new Set<string>()
+  for (const [key, entry] of markerCounts) {
+    if (entry.count >= minCount && !isCovered(entry.display)) {
+      emitted.add(key)
+      out.push({ topic: entry.display, count: entry.count, source: 'marker' })
+    }
+  }
+  for (const gap of input.telemetry.knowledgeGaps) {
+    const key = gap.topic.trim().toLowerCase()
+    if (gap.count >= minCount && key.length >= 2 && !emitted.has(key) && !isCovered(gap.topic)) {
+      emitted.add(key)
+      out.push({ topic: gap.topic.trim(), count: gap.count, source: 'zero-hit-search' })
+    }
+  }
+  return out
 }
 
 const SECRET_RE = /\b(?:sk-[a-zA-Z0-9_-]{12,}|ghp_[a-zA-Z0-9]{20,}|AIza[0-9A-Za-z_-]{20,}|Bearer\s+[a-zA-Z0-9._-]{16,})\b/gu
