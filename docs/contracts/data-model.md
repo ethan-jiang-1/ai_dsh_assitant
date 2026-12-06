@@ -10,7 +10,8 @@
   - `shared/commitments.md`：显式承诺账本（带原话与来源锚点）；
   - `shared/conflicts.json`：记忆矛盾冻结队列（待人二选一）；
   - `shared/memory-proposals.json`：V3 来源分轨记忆提案与 1-click 确认/撤回记录。每条记录携带 `origin`（`user-explicit` 仅用于主人逐字原话；主理人引申与后台归纳分别为 `model-synthesis` / `reflection`）与 `sourceQuote` / `synthesis` / `scope` / `confidence` / `reviewTrigger` 溯源字段；该文件是来源的**长期**载体，面板的「为什么记这个」不受回执 TTL 影响；
-  - `shared/growth-proposals.json` & `shared/growth-telemetry.json`：V6 指令层（`skill` / 避坑补丁 / 规则）与资料入库待审提案及宿主权威遥测账本（记录标准 `skill`/`kb_search` 工具真实命中、负反馈与离线标杆案例，绝不写入 `ignorable: true` 会话插件事件）；
+  - `shared/growth-proposals.json` & `shared/growth-telemetry.json`：V6 指令层（`skill` / 避坑补丁 / `rule` / `prune`）与资料入库（`knowledge`）待审提案及宿主权威遥测账本（记录标准 `skill`/`kb_search` 工具真实命中、负反馈与离线标杆案例，绝不写入 `ignorable: true` 会话插件事件）；
+  - `shared/session-taint.json` & `shared/verification-receipts.json`：Lite-IFC 会话污点持久化侧文件与宿主复算验证收据（物理位于 `<deskDir>` 之外，阻断席位伪造或改后残留绿标）；
   - `shared/confidential/`：仅高密级席位可读的机密资料区；
   - `shared/knowledge/`：跨席位共享只读知识集合目录（按 `index.yaml` 声明 `classification` / `trust`，可由 `kb_search` 检索；被新版替代的旧文档归档至点开头目录 `.archive/`，自动排除在索引之外）；
   - `dispatches.json`：V3 异步跨席委派持久化队列（进程重启时自动将未完在途单标为 `interrupted`；`deliverableDir` 只在该派单自身的 `childSessionId` / `toSessionId` 上由 `present` / `verify_deliverable` 工具事件与 `deliverables/presented` 落定，不从回复散文正则抠，`steps[]` 记录执行期真实里程碑）；
@@ -25,7 +26,7 @@
 
 ## 二、声明式席位、主入口与安全克隆（Q2 / V3）
 
-- 每个席位由声明字段驱动：`id`、`displayName`、`roleSummary`、`whenToConsult`、`preset`（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）、`clearance`（`internal` / `confidential`）、`primary`（可选布尔，最多 1 席且须为 `cabinet-general`）、`canDispatch`、`canConsult`、`capabilities`（`tools` / `skills` / `modelProfile`）、`knowledge`、`authorizedDirs`（支持 `classification` / `trust`）、`skills`、`currentSessionId`。
+- 每个席位由声明字段驱动：`id`、`displayName`、`roleSummary`、`routing`（`{ whenToConsult, cannotHandle, typicalOutputs }`）、`preset`（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）、`clearance`（`internal` / `confidential`）、`primary`（可选布尔，最多 1 席且须为 `cabinet-general`）、`canDispatch`、`canConsult`、`capabilities`（`tools` / `skills` / `modelProfile`）、`knowledge`、`authorizedDirs`（支持 `classification` / `trust`）、`skills`、`currentSessionId`。
 - **主入口解析与 V2 兼容**：`resolvePrimarySeat(manifest)` 优先取显式 `primary: true` 席位；对无 `primary` 字段的 V2 旧 `cabinet.yaml` 自动回退首个启用的 `canDispatch: true` 席位（再回退首个启用席位）。默认仅 `primary` 席置顶，其余专席按需懒创建不霸占左栏置顶位。
 - **安全克隆红线**：克隆席位只复制 `SOUL.md`、`preset`、`skills`、`roleSummary` 与建议节律，**强制剥离** `primary`、`canDispatch`、`canConsult`、`currentSessionId`、私有 `MEMORY.md`/`topics/`、`authorizedDirs`、凭据与活跃日程。
 - **幂等蓝图与防复生安全**：首次缺席时从 `packs/executive-cabinet/`（可由 `cabinet-host.activePack` 选择）编出起步结构并写入 `.pack-lock.json`，**包升级永不覆盖已有用户文件，用户删除的示范席位重启永不复生**。

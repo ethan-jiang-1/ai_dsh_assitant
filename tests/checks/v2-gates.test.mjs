@@ -190,6 +190,11 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
             name: '@deepseek-ai/dsh-tool-subagent'
             config:
               agentPreset: standard
+          - id: bad-fs-skills
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              customSkillDirs:
+                - !!js join(resolveDshHome(), 'cabinet', 'skills')
     - id: preset-cabinet-external
       name: '@deepseek-ai/dsh-agent-preset'
       config:
@@ -211,6 +216,7 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     expect(problems.some(p => p.includes('cabinet-external') && p.includes('dsh-tool-bash'))).toBe(true)
     expect(problems.some(p => p.includes('cabinet-sealed') && p.includes('dsh-tool-web'))).toBe(true)
     expect(problems.some(p => p.includes('agentPreset'))).toBe(true)
+    expect(problems.some(p => p.includes('BUG-442') && p.includes('cabinet/skills'))).toBe(true)
   })
 
   it('gate 2 hostFsGatewayProblems blocks raw readFileSync/lstatSync in verify-tool.ts and raw writeFileSync/appendFileSync outside gateway/observability', () => {

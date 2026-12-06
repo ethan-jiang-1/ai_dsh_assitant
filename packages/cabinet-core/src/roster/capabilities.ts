@@ -256,13 +256,15 @@ export function effectiveToolSetForSeat(seat: SeatSpec): ReadonlySet<string> {
     'subagent',
     'read_document',
     'verify_deliverable',
+    'kb_search',
+    'propose_skill',
+    'ingest_knowledge',
   ])
   if (seat.preset === 'cabinet-general') {
     tools.add('schedule_create')
     tools.add('schedule_list')
     tools.add('schedule_update')
     tools.add('schedule_delete')
-    tools.add('goal_create')
     tools.add('ask_user_question')
   }
   if (seat.preset === 'cabinet-external') {

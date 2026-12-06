@@ -13,6 +13,7 @@
 | `session_recall`（基于内置 `ctx.sessionQuery`） | **有**（宿主注册，外源自动打污点） | **物理无** | **物理无** |
 | `cabinet_ask` / `cabinet_open_matter` | `cabinet_ask` 按 `canDispatch` 挂载；`cabinet_open_matter` 仅主理人/分话题挂载 | 无 | 无 |
 | `tool-subagent` | `spawn`（禁配 `agentPreset`） | `spawn`（禁配 `agentPreset`） | `spawn`（禁配 `agentPreset`） |
+| `propose_skill` / `ingest_knowledge` | 全档非 `ephemeral` 根会话宿主注入（`cabinet-host` 能力成长提案与受控知识入库，受 Lite-IFC 与静态安全 Linter 约束） | 同左（禁入库 `confidential` 知识） | 同左 |
 | `tool-working-directory` | 全局禁用 | 全局禁用 | 全局禁用 |
 
 ## 二、核心闭包与可选外挂红线
@@ -26,8 +27,8 @@
 | 注入项 | 预算 / 机制 | 缓存与隔离策略 |
 |---|---|---|
 | 冻结热记忆头（`cabinet:brain`） | 总上限 **14,000 chars**（`SOUL` ≤ 3,500 · `USER.md` ≤ 2,500 · `shared/MEMORY.md` ≤ 3,000 · 席位 `MEMORY.md` ≤ 3,000 · 承诺 ≤ 1,500 · 词法摘要 Top 5） | `buildFrozenPromptSnapshot` 每根会话首轮冻结一次（不含逐轮变化时间戳），保持 LLM Prompt Cache 前缀稳定（B8）；`origin === 'subagent'` 跳过注入（B6） |
-| 策展英文技能目录（`presets/assistant/skills/`） | 全英文精简目录由宿主在 `agent/created` 通过原生 `agent.ctx.skills.registerProvider` 按席位 `capabilities.skills.mode`（`scoped` / `all`）与 `SKILL.md` `metadata.tiers` / `metadata.requires-tools` 过滤注入，同步驱动模型 `<available_skills>` 与 Web `/skill`；席位私有技能住 `<cabinetHome>/advisors/<id>/skills/` | Preset 级 `skill-filesystem` 仅扫用户目录；策展正文受 Gate 16 纯英文校验，fiber 卸载自动撤销 |
-| 宿主注入与向下裁剪工具 schema | 全档挂载 `read_document` + `kb_search`（惰性 `node:sqlite` FTS5 缓存于 `dshCachePath('cabinet', 'kb-index.db')`，零第三方包，收编席位 `topics/`）+ `verify_deliverable`；`cabinet_calc`（`external` 物理禁开）与 `session_recall`（仅 `general` 可开）按 `capabilities.tools` 绑定；声明式 `primary` 席额外挂载 `remember_preference` 与 `cabinet_open_matter`；`capabilities.tools.fsMode: 'read-only'` 与 `disableNativeTools` 经原生 `tools.restrict` + `system-prompt/assemble` + `checkHardGuardSync` 向下收窄 | 物理天花板由 Host + Gate 4 双重保证，插件卸载时随 `ctx.effect` 清理 |
+| 策展英文技能目录（`presets/assistant/skills/`） | 全英文精简目录由宿主在 `agent/created` 通过原生 `agent.ctx.skills.registerProvider` 按席位 `capabilities.skills.mode`（`scoped` / `all`）与 `SKILL.md` `metadata.tiers` / `metadata.seats` / `metadata.requires-tools` 过滤并热刷新注入模型 `<available_skills>`（`ui-skill` 默认禁用，不向桌面用户暴露 `/skill` 命令）；共享扩展技能住 `<cabinetHome>/skills/`（rank 300），席位私有技能住 `<cabinetHome>/advisors/<id>/skills/`（rank 400） | Preset 级 `skill-filesystem` 仅扫 `<dshHome>/skills`（禁挂 `cabinet/skills`，Gate 4 硬守）；策展正文受 Gate 16 纯英文校验，fiber 卸载自动撤销 |
+| 宿主注入与向下裁剪工具 schema | 全档挂载 `read_document` + `kb_search`（惰性 `node:sqlite` FTS5 缓存于 `dshCachePath('cabinet', 'kb-index.db')`，零第三方包，收编席位 `topics/`）+ `verify_deliverable` + `propose_skill` + `ingest_knowledge`（非 `ephemeral` 根会话）；`cabinet_calc`（`external` 物理禁开）与 `session_recall`（仅 `general` 可开）按 `capabilities.tools` 绑定；声明式 `primary` 席额外挂载 `remember_preference` 与 `cabinet_open_matter`；`capabilities.tools.fsMode: 'read-only'` 与 `disableNativeTools` 经原生 `tools.restrict` + `system-prompt/assemble` + `checkHardGuardSync` 向下收窄 | 物理天花板由 Host + Gate 4 双重保证，插件卸载时随 `ctx.effect` 清理 |
 | 工作台隔离与推理档位（V3） | 三档 `agent-instructions` 均声明 `projectRootMarkers: ['.cabinet-desk', '.git']`，`skill-filesystem` 声明 `includeDefaultRoots: false`；`capabilities.modelProfile`（`reasoningEffort` / `maxTokens`）经 `agent/request`（`prepend: true`）与子代理 `agentOptions` 原生生效（`primary` 默认 `low`，尊重非思考模型 `off` 与显式 `model/selection`） | 杜绝 dev 仓根 `AGENTS.md` 与研发技能泄漏进运行态幕僚，确保前台收单 ~2–4s 响应 |
 | B8 增量记忆同步（V3） | 活记忆更新时推进 `memoryRev`，经 `agent/pre-step` 在下一轮附加 `≤ 400 chars` 的 `系统通知`（`MEMORY_NOTICE_SOURCE_KIND`，历史旧值 `cabinet-memory-notice`，`& ContextFormed`） | 不改写首轮冻结的 `cabinet:brain` 系统提示前缀，100% 保持 LLM Prompt Cache 命中 |
 

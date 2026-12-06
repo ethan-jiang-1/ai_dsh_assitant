@@ -4,8 +4,8 @@
  *
  * Boots a 100% isolated temporary `DSH_HOME` under `runtime/tmp/cdp/frozen/`
  * with `@deepseek-ai/dsh-llm-replay` mounted via `--patch` (zero live API keys)
- * and plain `compression: 'none'` JSONL logging, drives headless Chrome through 10
- * end-to-end Desktop Cabinet V5 journeys (J1–J10) via CDP, and verifies BOTH browser
+ * and plain `compression: 'none'` JSONL logging, drives headless Chrome through 11
+ * end-to-end Desktop Cabinet journeys (J1–J11, including V6 KB FTS5 search & Skills hub) via CDP, and verifies BOTH browser
  * DOM state and persisted disk/session logs (`consoleProblems=0`, `exceptions=0`).
  *
  * Usage:
@@ -598,6 +598,29 @@ try {
     await page.waitFor(`return Boolean(document.querySelector('[data-testid="dsha-memory-hub-panel"]'))`, 'J10 Memory Hub open', 10_000)
     await page.waitFor(`return (window.__dshaPollCount || 0) >= 1`, 'J10 background /api/cabinet.state polling active on panel', 12_000)
     journeyResults.push({ id: 'J10', title: 'Brand guard, primary Alt+Meta+A protection & panel background polling (BUG-395/396/398)', ok: true, detail: 'brand+lockout+polling' })
+  }
+
+  // J11 (V6 Capability Growth Hub): KB local FTS5 search + Skills tab list + desensitized export
+  {
+    await page.click('[data-testid="dsha-memhub-tab-kb"]', 'J11 open Memory Hub KB tab')
+    await page.waitFor(`return Boolean(document.querySelector('[data-testid="dsha-memhub-kb-input"]'))`, 'J11 KB search input visible', 10_000)
+    await page.evaluate(`(() => {
+      const inp = document.querySelector('[data-testid="dsha-memhub-kb-input"]')
+      if (!(inp instanceof HTMLInputElement)) return false
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(inp, '口径')
+      inp.dispatchEvent(new Event('input', { bubbles: true }))
+      return true
+    })()`, false)
+    await delay(100)
+    await page.click('[data-testid="dsha-memhub-kb-search"]', 'J11 run local FTS5 KB search')
+    await page.waitFor(`return (document.querySelector('[data-testid="dsha-memhub-kb-hits"]')?.textContent || '').trim().length > 0`, 'J11 KB FTS5 hits rendered', 10_000)
+
+    await page.click('[data-testid="dsha-memhub-tab-skills"]', 'J11 open Memory Hub Skills tab')
+    await page.waitFor(`return document.querySelectorAll('[data-testid^="dsha-memhub-skill-"]').length >= 1`, 'J11 bundled/learned skill cards rendered', 10_000)
+    const skillCount = Number(await page.evaluate(`document.querySelectorAll('[data-testid^="dsha-memhub-skill-"]').length`, false))
+    await page.click('[data-testid="dsha-memhub-skills-export"]', 'J11 trigger desensitized skills export')
+    await page.waitFor(`return ((document.querySelector('[data-testid="dsha-memhub-skills-export-box"] textarea')?.value) || '').includes('Exported Cabinet Skills')`, 'J11 desensitized skills export rendered', 10_000)
+    journeyResults.push({ id: 'J11', title: 'V6 Memory Hub local FTS5 KB search + Skills hub & desensitized export', ok: true, detail: `kb=fts5,skills=${skillCount}` })
   }
 
   // Let Host flush persistence queues cleanly

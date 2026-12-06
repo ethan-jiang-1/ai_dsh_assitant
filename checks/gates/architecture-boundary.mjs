@@ -227,6 +227,14 @@ export function presetIsolationProblems({ patchText }) {
           problems.push(`${tier}: tool-subagent must not declare agentPreset/allowedAgentPresets (prevents tier escape)`)
         }
       }
+      if (plugin.name === '@deepseek-ai/dsh-skill-filesystem' && plugin.config && typeof plugin.config === 'object') {
+        const dirs = Array.isArray(plugin.config.customSkillDirs) ? plugin.config.customSkillDirs : []
+        for (const dir of dirs) {
+          if (typeof dir === 'string' && /(?:['"]cabinet['"]\s*,\s*['"]skills['"]|cabinet[/\\]skills)/.test(dir)) {
+            problems.push(`${tier}: skill-filesystem customSkillDirs must not mount cabinet/skills (bypasses cabinet-host tier/seat scoping and hot-reload, BUG-442)`)
+          }
+        }
+      }
     }
   }
 

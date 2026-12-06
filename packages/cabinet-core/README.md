@@ -12,6 +12,7 @@
 | [`src/safety/`](src/safety/) | `SafeBoundaryFs`、branded paths、严格 JSON/YAML 解析、原子写与 5 态 `ReadResult` | [`host-fs-gateway.ts`](../dsh-smart-assistant/src/host/host-fs-gateway.ts) |
 | [`src/roster/`](src/roster/) | 声明式名册、`cabinet.yaml` 乐观锁、蓝图包校验与 `.pack-lock.json`、两层能力模型、安全克隆、6 步轮转、`matters` / `dispatches` / `routines` 状态机 | [`roster-bridge.ts`](../dsh-smart-assistant/src/host/roster-bridge.ts) 与 4 个 `*-coordinator.ts` |
 | [`src/knowledge/`](src/knowledge/) | 一等知识集合目录与 L0 摘要（`catalog.ts`）、惰性 `node:sqlite` FTS5 / 纯 JS 词法索引（`index-engine.ts`） | [`verify-tool.ts`](../dsh-smart-assistant/src/host/verify-tool.ts) 与 [`cabinet-routes.ts`](../dsh-smart-assistant/src/host/cabinet-routes.ts) |
+| [`src/growth/`](src/growth/) | 统一能力成长提案、技能安全/预算 Linter 与避坑补丁（`proposals.ts`）、宿主权威遥测（`telemetry.ts`）与事件驱动睡眠综合/脱敏导出（`sleep.ts`） | [`growth-coordinator.ts`](../dsh-smart-assistant/src/host/growth-coordinator.ts) 与 [`routes/growth-routes.ts`](../dsh-smart-assistant/src/host/routes/growth-routes.ts) |
 | [`src/brain/`](src/brain/) | 幂等种子（`.cabinet-desk`）、文件脑、中文 2-gram 召回、200 行写守卫、来源分轨提案、记忆巩固与冻结快照 | [`brain-hooks.ts`](../dsh-smart-assistant/src/host/brain-hooks.ts) |
 | [`src/ifc/`](src/ifc/) | 纯同步 `checkHardGuardSync`、动态密级与污点隔离、5 条件 `WriteApprover`、写预算、侧文件审计与离线 `node:vm` `calc` | [`ifc-hooks.ts`](../dsh-smart-assistant/src/host/ifc-hooks.ts) |
 | [`src/verify/`](src/verify/) | 交付物读取、算术/引用/备忘录核验、脏源追踪与只读文档提取 | [`verify-tool.ts`](../dsh-smart-assistant/src/host/verify-tool.ts) |

@@ -26,7 +26,7 @@
 
 | 路径 | 是什么 | 谁能改 |
 |---|---|---|
-| [`packages/cabinet-core/`](packages/cabinet-core/README.md) | 零 `@deepseek-ai/*` 依赖纯核（`safety/` · `verify/` · `roster/` · `knowledge/` · `brain/` · `ifc/`） | 不碰 `@deepseek-ai/*` 的纯规则/格式/算法动这里 |
+| [`packages/cabinet-core/`](packages/cabinet-core/README.md) | 零 `@deepseek-ai/*` 依赖纯核（`safety/` · `verify/` · `roster/` · `knowledge/` · `growth/` · `brain/` · `ifc/`） | 不碰 `@deepseek-ai/*` 的纯规则/格式/算法动这里 |
 | [`packages/dsh-smart-assistant/`](packages/dsh-smart-assistant/AGENTS.md) | 极薄 DSH 分发包（`cabinet-host` · `cabinet-roster` · `src/host/` · `src/client/` · `packs/` · `cordis.patch.yml` · `presets/`） | 碰 DSH 钩子/工具/路由/UI/蓝图/技能动这里（双包对照见 [`packages/README.md`](packages/README.md)） |
 | [`docs/`](docs/README.md) | 人机共读现态主干（`contracts/` · `guides/` · `reference/` · `policy.md` · `testing.md`） | 现行契约与指南进这里（禁回链 `_backlog/`，禁写决策理由） |
 | [`notes/`](notes/README.md) | Agent Note：持久决策理由、备选与负知识（`{lifecycle}/{class}/`：`proposed/` · `implemented/` · `rejected/`；冻结归档在 `archived/`） | 提案、决定理由与负知识复盘进这里 |

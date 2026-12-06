@@ -153,6 +153,7 @@ describe('shipped composition boots through the real Loader (REAL composition)',
 
     expect(ctx.get('cabinetHost'), 'cabinet-host must be ACTIVE after the real patch applies').toBeDefined()
     expect(ctx.get('cabinetBrain'), 'brain hooks are provided by the same entry').toBeDefined()
+    expect(ctx.get('cabinetGrowth'), 'growth coordinator is provided by cabinet-host in both Web and headless').toBeDefined()
 
     // Default config derivation: no `dataDir` in the patch, so the service must land inside the
     // sealed DSH home of this test rather than the developer's `~/.dsh`.
@@ -193,6 +194,7 @@ describe('shipped composition boots through the real Loader (REAL composition)',
     const { ctx } = await bootHostPlane('unpatched', false)
     expect(ctx.get('cabinetHost')).toBeUndefined()
     expect(ctx.get('cabinetBrain')).toBeUndefined()
+    expect(ctx.get('cabinetGrowth')).toBeUndefined()
     const handle = await ctx.agents.create({
       sessionId: SessionId('composition-agent-2'),
       meta: { cwd: process.env.DSH_HOME ?? '' },

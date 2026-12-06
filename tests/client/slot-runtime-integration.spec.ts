@@ -198,6 +198,8 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       'sidebar.panellist': { kind: 'list', scope: 'root' },
       main: { kind: 'keyed', scope: 'root' },
       'conversation.input.dock': { kind: 'list', scope: 'root' },
+      'conversation.chat.turnTail': { kind: 'list', scope: 'session' },
+      'deliverables.file.actions': { kind: 'list', scope: 'session' },
       'sidebar.right.pane.tab': { kind: 'keyed', scope: 'root' },
     } as never)
 
@@ -233,6 +235,8 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     expect(footerSlot.container.querySelector('[data-testid="dsha-footer-routines"]')?.getAttribute('aria-label')).toBe('流程规则')
     expect(footerSlot.container.querySelector('[data-testid="dsha-footer-team"]')?.getAttribute('aria-label')).toBe('我的幕僚')
     expect(runtime.slots.entries('sidebar.panellist' as never)).toHaveLength(0)
+    expect(runtime.slots.entries('conversation.chat.turnTail' as never)).toHaveLength(2)
+    expect(runtime.slots.entries('deliverables.file.actions' as never)).toHaveLength(1)
 
     // BUG-212 (HMR safety): Alt+Meta+N is intercepted while mounted and released on dispose
     const kBefore = new KeyboardEvent('keydown', { code: 'KeyN', altKey: true, metaKey: true, bubbles: true, cancelable: true })
@@ -281,6 +285,8 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     await runtime.flush()
     expect(runtime.slots.entries('sidebar.footer.action' as never)).toHaveLength(0)
     expect(runtime.slots.entries('conversation.hero.brand.mark' as never)).toHaveLength(0)
+    expect(runtime.slots.entries('conversation.chat.turnTail' as never)).toHaveLength(0)
+    expect(runtime.slots.entries('deliverables.file.actions' as never)).toHaveLength(0)
     expect(runtime.slots.entries('main' as never)).toHaveLength(0)
     expect(runtime.slots.entries('sidebar.right.pane.tab' as never)).toHaveLength(0)
     expect(boardSlot.container.querySelector('[data-testid="native-workspace-fallback"]')).not.toBeNull()
@@ -296,9 +302,13 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     // HMR reload generation 2: remounts cleanly with zero duplicate registrations
     const handle2 = await runtime.mount(pluginDef)
     expect(runtime.slots.entries('sidebar.footer.action' as never).length).toBe(1)
+    expect(runtime.slots.entries('conversation.chat.turnTail' as never).length).toBe(2)
+    expect(runtime.slots.entries('deliverables.file.actions' as never).length).toBe(1)
     await handle2.dispose()
     await runtime.flush()
     expect(runtime.slots.entries('sidebar.footer.action' as never)).toHaveLength(0)
+    expect(runtime.slots.entries('conversation.chat.turnTail' as never)).toHaveLength(0)
+    expect(runtime.slots.entries('deliverables.file.actions' as never)).toHaveLength(0)
     if (typeof disposeNativeWorkspace === 'function') disposeNativeWorkspace()
   })
 

@@ -10,6 +10,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { saveGrowthProposals, type GrowthProposalRecord } from 'cabinet-core'
 import { handleGrowth } from '../../packages/dsh-smart-assistant/src/host/routes/growth-routes.ts'
 import {
@@ -216,5 +217,62 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
     const reverted = await growth.resolveProposal('gp-align-test', 'revert')
     expect(reverted.ok).toBe(true)
     expect(readFileSync(sharedMemPath, 'utf8')).not.toContain('Q4 预算基线统一按不含税口径核算')
+  })
+
+  it('Rung 2: executes propose_skill & ingest_knowledge through real ctx.tools.execute and handles upstream session/event Session objects', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+
+    const primarySeat = harness.host.getManifest().seats.find(s => s.primary === true) ?? harness.host.getManifest().seats[0]!
+    const primaryAgent = harness.ctx.agents.get(primarySeat.currentSessionId as never)!
+
+    // 1. Call `propose_skill` through registered DSH ToolRuntime entry (not internal coordinator method)
+    const propRes = await harness.ctx.tools.execute({
+      callId: ToolCallId('v6-rung2-propose-1'),
+      name: 'propose_skill',
+      arguments: {
+        title: '高管周报核验清单',
+        slug: 'exec-weekly-checklist',
+        description: 'Use when compiling weekly executive briefings with metric provenance.',
+        body: '1. Lead with key deltas.\n2. Cite exact source files.',
+        scope: 'shared',
+      },
+      agent: primaryAgent,
+      signal: new AbortController().signal,
+    })
+    expect(propRes.isError, JSON.stringify(propRes.content)).toBe(false)
+    const propPayload = JSON.parse(propRes.content.map(b => (b.type === 'text' ? b.text : '')).join('')) as { ok?: boolean; proposalId?: string }
+    expect(propPayload.ok).toBe(true)
+    expect(typeof propPayload.proposalId).toBe('string')
+
+    // 2. Call `ingest_knowledge` through registered DSH ToolRuntime entry on a fenced inbox file
+    const inboxDir = join(harness.deskDir, 'inbox')
+    mkdirSync(inboxDir, { recursive: true })
+    writeFileSync(join(inboxDir, 'q4-guideline.md'), '# Q4 Guideline\n## Margin Floor\nRUNG2-GUIDELINE-TOKEN >= 18%.\n', 'utf8')
+    const ingestRes = await harness.ctx.tools.execute({
+      callId: ToolCallId('v6-rung2-ingest-1'),
+      name: 'ingest_knowledge',
+      arguments: {
+        sourcePath: 'inbox/q4-guideline.md',
+        scope: 'shared',
+        classification: 'internal',
+        confirm: true,
+      },
+      agent: primaryAgent,
+      signal: new AbortController().signal,
+    })
+    expect(ingestRes.isError, JSON.stringify(ingestRes.content)).toBe(false)
+    const ingestPayload = JSON.parse(ingestRes.content.map(b => (b.type === 'text' ? b.text : '')).join('')) as { ok?: boolean; status?: string }
+    expect(ingestPayload.ok).toBe(true)
+    expect(ingestPayload.status).toBe('applied')
+
+    // 3. Emit real `compaction/summary` through `primaryAgent.session.append` (triggers real DSH `(session, event)` listener)
+    const nextSeq = primaryAgent.session.ownEvents().length
+    expect(() => {
+      ;(primaryAgent.session as unknown as { append(type: string, data: Record<string, unknown>): void }).append(
+        'compaction/summary',
+        { summary: 'Compacted Q4 review context.', keptFromSeq: nextSeq },
+      )
+    }).not.toThrow()
   })
 })

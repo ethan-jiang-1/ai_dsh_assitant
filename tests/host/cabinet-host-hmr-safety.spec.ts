@@ -24,8 +24,8 @@ afterEach(async () => {
   await Promise.all(activeHarnesses.splice(0).map(h => h.dispose()))
 })
 
-/** Registered by `cabinet-host` (`installVerifyTools` + `installBrainHooks`) on the agent scope. */
-const CABINET_HOST_TOOLS = ['session_recall', 'remember_preference', 'verify_deliverable', 'read_document', 'kb_search']
+/** Registered by `cabinet-host` (`installVerifyTools` + `installBrainHooks` + `CabinetGrowthCoordinator`) on the agent scope. */
+const CABINET_HOST_TOOLS = ['session_recall', 'remember_preference', 'verify_deliverable', 'read_document', 'kb_search', 'propose_skill', 'ingest_knowledge']
 /** Registered by `cabinet-roster` (`CabinetRosterService`) on the agent scope. */
 const CABINET_ROSTER_TOOLS = ['cabinet_open_matter', 'cabinet_ask']
 const NATIVE_BUILT_INS = ['read', 'glob', 'skill']
@@ -63,6 +63,7 @@ describe('cabinet-host registry contributions are revocable (HMR safety)', () =>
     // ── present ──────────────────────────────────────────────────────────────
     expect(harness.ctx.get('cabinetHost')).toBeDefined()
     expect(harness.ctx.get('cabinetBrain')).toBeDefined()
+    expect(harness.ctx.get('cabinetGrowth')).toBeDefined()
     expect(toolNames(harness, chief)).toEqual(expect.arrayContaining([...CABINET_HOST_TOOLS, ...CABINET_ROSTER_TOOLS, ...NATIVE_BUILT_INS]))
     expect(toolNames(harness, external)).toEqual(expect.arrayContaining(['verify_deliverable', 'read_document', ...NATIVE_BUILT_INS]))
     expect(toolNames(harness, external)).not.toContain('cabinet_ask')
@@ -86,6 +87,7 @@ describe('cabinet-host registry contributions are revocable (HMR safety)', () =>
     // ── removed ──────────────────────────────────────────────────────────────
     expect(harness.ctx.get('cabinetHost')).toBeUndefined()
     expect(harness.ctx.get('cabinetBrain')).toBeUndefined()
+    expect(harness.ctx.get('cabinetGrowth')).toBeUndefined()
     const chiefAfter = toolNames(harness, chief)
     for (const name of CABINET_HOST_TOOLS) expect(chiefAfter, `${name} must be revoked with the fiber`).not.toContain(name)
     expect(await hasBrainSection(harness, chief)).toBe(false)
