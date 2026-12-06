@@ -6,6 +6,7 @@ import { registerAssistantActions } from './assistant-actions'
 import { registerBrandAndHome } from './brand-and-home'
 import { maybeFocusPrimaryOnDay0, registerCabinetPanel } from './cabinet-panel'
 import { registerCabinetCommands, registerComposerControls } from './composer-controls'
+import { registerGrowthSlots } from './growth-slots'
 import { registerMatterCards } from './matter-cards'
 import { registerMemoryHubPanel } from './memory-hub-panel'
 import type { ClientContext, ClientRequire, ModuleLoaderFacade } from './chrome/contracts'
@@ -39,6 +40,7 @@ function applyCabinetClient(ctx: ClientContext, store: CabinetClientStore = new 
   registerComposerControls(ctx, store)
   registerCabinetCommands(ctx, store)
   registerMatterCards(ctx, store)
+  registerGrowthSlots(ctx, store)
   registerAssistantActions(ctx, store)
   registerAmbientDock(ctx, store)
   registerMemoryHubPanel(ctx, store)

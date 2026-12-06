@@ -57,8 +57,8 @@ opened: 2026-12-06
 | 切片 | 内容 | 状态 | 证据 / 锚点 |
 |---|---|---|---|
 | Slice 1 | 安全与底座清偿（`BUG-441`–`BUG-444` + 附件读围栏与防投毒） | 已完成 | `pnpm check`（481/481, 17 gates）+ `pack-parity` + `release-smoke` + `bootstrap-guards-smoke` 全绿；`BUG-441`–`BUG-444` 已归档 `_archive/fixed_bugs/` |
-| Slice 2 | 轨道 A 对话即养成主闭环（`cabinet-core/src/growth/` + `growth-coordinator` + 托管工具 + `turnTail` 不折叠提案与工具溯源） | 进行中 | — |
-| Slice 3a | 极薄 Track B 资产抽屉（先去重再增量，保既有页签 + 双语）+ 事件驱动睡眠主干 + 标杆回归 Eval | 待推进 | — |
+| Slice 2 | 轨道 A 对话即养成主闭环（`cabinet-core/src/growth/` + `growth-coordinator` + 托管工具 + `turnTail` 不折叠提案与工具溯源） | 已完成 | `pnpm check`（489/489, 17 gates）+ `v6-slice2-growth-core` + `v6-slice2-growth-coordinator` + `v6-growth-slots` + `route-invariants-matrix` + `v2-bundle` 全绿 |
+| Slice 3a | 极薄 Track B 资产抽屉（先去重再增量，保既有页签 + 双语）+ 事件驱动睡眠主干 + 标杆回归 Eval | 进行中 | — |
 | Slice 3b | 实验演进项（跨席口径对齐 + 知识盲区雷达，Eval/负控 0 误报门控后接 UI） | 待推进 | — |
 | 收口 | 合同同步、`notes/implemented/` 正本、Note 体检与语义漂移审计、归档 | 待推进 | — |
 

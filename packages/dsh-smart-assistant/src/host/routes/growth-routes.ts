@@ -1,0 +1,209 @@
+/**
+ * Growth & capability lifecycle HTTP routes (`/api/cabinet.growth`, V6 Slice 2 & 3a).
+ *
+ * Delegates all state mutations and disk IO to `ctx.cabinetGrowth` (`CabinetGrowthCoordinator`),
+ * `cabinet-core`, and `host-fs-gateway.ts` (zero raw fs writes here, Gate 2 compliant).
+ *
+ * @module dsh-smart-assistant/host/routes/growth-routes
+ */
+import { join } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import {
+  applySkillProposalOnDisk,
+  createGrowthProposalId,
+  resolvePrimarySeat,
+  type KnowledgeClassification,
+} from 'cabinet-core'
+import type { CabinetHostService } from '../service.ts'
+import type { CabinetRosterService } from '../roster-bridge.ts'
+import { jsonRes, readJsonBody } from './shared.ts'
+
+const jsonOk = (payload: Record<string, unknown>): Response => jsonRes({ ok: true, ...payload })
+const jsonError = (error: string, status = 400): Response => jsonRes({ ok: false, error }, status)
+
+export async function handleGrowth(
+  ctx: Context,
+  host: CabinetHostService,
+  roster: CabinetRosterService,
+  req: Request,
+): Promise<Response> {
+  const body = await readJsonBody(req)
+  if (body === undefined) return jsonError('Invalid JSON payload.', 400)
+  const growth = ctx.cabinetGrowth
+  if (growth === undefined) return jsonError('Growth coordinator is not active.', 503)
+  const action = typeof body.action === 'string' ? body.action.trim() : ''
+
+  if (action === 'resolve') {
+    const id = typeof body.id === 'string' ? body.id.trim() : ''
+    const decision = body.decision
+    if (id === '' || (decision !== 'confirm' && decision !== 'dismiss' && decision !== 'revert')) {
+      return jsonError('Invalid id or decision (expected confirm | dismiss | revert).', 400)
+    }
+    const edits = (body.edits !== null && typeof body.edits === 'object' && !Array.isArray(body.edits))
+      ? (body.edits as { readonly title?: string; readonly description?: string; readonly body?: string; readonly classification?: KnowledgeClassification; readonly supersedeOld?: boolean })
+      : undefined
+    const res = await growth.resolveProposal(id, decision, edits)
+    if (!res.ok) return jsonError(res.error, 400)
+    return jsonOk({ record: res.record, growthProposals: res.proposals })
+  }
+
+  if (action === 'ingest-deliverable') {
+    const actionUrl = typeof body.actionUrl === 'string' ? body.actionUrl.trim() : ''
+    if (actionUrl === '') return jsonError('actionUrl is required.', 400)
+    const resolved = growth.resolveDeliverableCoordinate(actionUrl)
+    if (!resolved.ok) return jsonError(resolved.error, 400)
+    const seat = host.getSeatById(resolved.seatId) ?? resolvePrimarySeat(host.getManifest())
+    if (seat === undefined) return jsonError('No active seat found.', 400)
+    const res = await growth.ingestKnowledgeFile({
+      sourceAbsPath: resolved.absPath,
+      fileName: resolved.fileName,
+      sourceKind: 'deliverable',
+      sourceRef: actionUrl,
+      callerSeat: seat,
+      sessionId: resolved.sessionId,
+      scope: body.scope === 'shared' ? 'shared' : 'seat',
+      ...(body.classification === 'public' || body.classification === 'internal' || body.classification === 'confidential'
+        ? { classification: body.classification }
+        : {}),
+      supersedeOld: body.supersedeOld !== false,
+      confirm: body.confirm !== false,
+    })
+    if (!res.ok) return jsonError(res.error, 400)
+    return jsonOk({
+      status: res.status,
+      proposal: res.proposal,
+      growthProposals: growth.getActiveProposals(),
+    })
+  }
+
+  if (action === 'distill-deliverable') {
+    const actionUrl = typeof body.actionUrl === 'string' ? body.actionUrl.trim() : ''
+    if (actionUrl === '') return jsonError('actionUrl is required.', 400)
+    const resolved = growth.resolveDeliverableCoordinate(actionUrl)
+    if (!resolved.ok) return jsonError(resolved.error, 400)
+    const seat = host.getSeatById(resolved.seatId) ?? resolvePrimarySeat(host.getManifest())
+    if (seat === undefined) return jsonError('No active seat found.', 400)
+    const headings = (resolved.markdown ?? '')
+      .split(/\r?\n/u)
+      .filter(l => /^#{1,3}\s+/u.test(l.trim()))
+      .slice(0, 6)
+      .map((h, i) => `${i + 1}. ${h.replace(/^#+\s*/u, '').trim()}`)
+    const baseName = resolved.fileName.replace(/\.[^.]+$/u, '')
+    const draftBody = headings.length > 0
+      ? `# ${baseName}\n\nFollow the verified workflow distilled from "${resolved.fileName}":\n\n${headings.join('\n')}\n\n## Known Failure Modes\n\n- Verify all figures with deterministic tools and mark missing source data explicitly.\n`
+      : `# ${baseName}\n\n1. Follow the structure and verification discipline established in "${resolved.fileName}".\n2. Cite exact source lines and mark missing data explicitly.\n`
+    const res = await growth.proposeSkill({
+      sessionId: resolved.sessionId,
+      callerSeat: seat,
+      title: `${baseName} 打法`,
+      description: `Apply the reusable workflow distilled from "${resolved.fileName}" when handling similar tasks.`,
+      body: draftBody,
+      scope: 'seat',
+      origin: 'deliverable-distill',
+      evidence: [resolved.fileName],
+    })
+    if (!res.ok) return jsonError(res.error, 400)
+    return jsonOk({ proposal: res.proposal, growthProposals: growth.getActiveProposals() })
+  }
+
+  if (action === 'ingest-inbox') {
+    const inboxId = typeof body.inboxId === 'string' ? body.inboxId.trim() : ''
+    const arrival = roster.getInboxArrivals().find(a => a.id === inboxId)
+    if (arrival === undefined) return jsonError('Inbox arrival not found.', 404)
+    const primary = resolvePrimarySeat(host.getManifest())
+    if (primary === undefined) return jsonError('No primary seat found.', 400)
+    const res = await growth.ingestKnowledgeFile({
+      sourceAbsPath: join(host.deskDir, arrival.relativePath),
+      fileName: arrival.fileName,
+      sourceKind: 'inbox',
+      sourceRef: arrival.relativePath,
+      callerSeat: primary,
+      scope: body.scope === 'seat' ? 'seat' : 'shared',
+      ...(typeof body.targetSeatId === 'string' ? { targetSeatId: body.targetSeatId } : {}),
+      ...(body.classification === 'public' || body.classification === 'internal' || body.classification === 'confidential'
+        ? { classification: body.classification }
+        : {}),
+      supersedeOld: body.supersedeOld !== false,
+      confirm: true,
+    })
+    if (!res.ok) return jsonError(res.error, 400)
+    roster.dismissInboxArrival(inboxId)
+    return jsonOk({
+      status: res.status,
+      proposal: res.proposal,
+      growthProposals: growth.getActiveProposals(),
+      inboxArrivals: roster.getInboxArrivals(),
+    })
+  }
+
+  if (action === 'feedback') {
+    const kind = body.kind === 'skills' || body.kind === 'knowledge' || body.kind === 'memories' ? body.kind : undefined
+    const key = typeof body.key === 'string' ? body.key.trim() : ''
+    if (kind === undefined || key === '') return jsonError('kind (skills|knowledge|memories) and key are required.', 400)
+    const note = typeof body.note === 'string' ? body.note : undefined
+    const telemetry = await growth.recordNegativeFeedback(kind, key, note)
+    return jsonOk({ telemetry })
+  }
+
+  if (action === 'kb-search') {
+    const query = typeof body.query === 'string' ? body.query.trim() : ''
+    const seatId = typeof body.seatId === 'string' ? body.seatId.trim() : ''
+    const seat = (seatId !== '' ? host.getSeatById(seatId) : undefined) ?? resolvePrimarySeat(host.getManifest())
+    if (seat === undefined) return jsonError('No seat found for knowledge search.', 400)
+    const collections = host.resolveSeatKnowledge(seat, true)
+    const res = await host.knowledgeIndex.search({
+      query,
+      collections,
+      ...(typeof body.collectionId === 'string' && body.collectionId.trim() !== '' ? { collectionId: body.collectionId.trim() } : {}),
+      limit: 8,
+    })
+    return jsonOk({ backend: res.backend, indexedFiles: res.indexedFiles, hits: res.hits })
+  }
+
+  if (action === 'list-skills') {
+    return jsonOk({ skills: growth.listCabinetSkills(), telemetry: growth.getTelemetry() })
+  }
+
+  if (action === 'save-skill') {
+    const slug = typeof body.slug === 'string' ? body.slug.trim() : ''
+    const title = typeof body.title === 'string' ? body.title.trim() : ''
+    const description = typeof body.description === 'string' ? body.description.trim() : ''
+    const skillBody = typeof body.body === 'string' ? body.body.trim() : ''
+    const targetScope = typeof body.targetScope === 'string' && body.targetScope.trim() !== '' ? body.targetScope.trim() : 'shared'
+    const targetSeats = Array.isArray(body.seats) ? body.seats.filter((s): s is string => typeof s === 'string' && s.trim() !== '') : undefined
+    if (slug === '' || description === '' || skillBody === '') {
+      return jsonError('slug, description, and body are required.', 400)
+    }
+    const res = await host.withBrainWriteLock('brain:all', async () =>
+      applySkillProposalOnDisk(host.dataDir, {
+        id: createGrowthProposalId(`edit:${slug}`),
+        kind: 'skill',
+        origin: 'user-explicit',
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+        targetScope,
+        title: title || slug,
+        summary: description.slice(0, 120),
+        untrustedContext: false,
+        skillSlug: slug,
+        skillDescription: description,
+        skillBody,
+        ...(targetSeats !== undefined ? { targetSeats } : {}),
+      }),
+    )
+    if (!res.ok) return jsonError(res.reason, 400)
+    host.invalidateSkillCatalog(targetScope === 'shared' ? undefined : targetScope)
+    return jsonOk({ skill: res.record, skills: growth.listCabinetSkills() })
+  }
+
+  if (action === 'toggle-golden') {
+    const dir = typeof body.dir === 'string' ? body.dir.trim() : ''
+    const title = typeof body.title === 'string' ? body.title.trim() : dir
+    const seatId = typeof body.seatId === 'string' ? body.seatId.trim() : undefined
+    if (dir === '') return jsonError('dir is required.', 400)
+    const res = await growth.toggleGolden(dir, title, seatId)
+    return jsonOk({ marked: res.marked, telemetry: res.store })
+  }
+
+  return jsonError(`Unsupported growth action: "${action}".`, 400)
+}

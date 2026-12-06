@@ -11,7 +11,8 @@ packages/
 │       ├── safety/                # SafeBoundaryFs、branded paths、严格 JSON/YAML 解析、原子写
 │       ├── verify/                # 交付物读取（readDeliverableBundle / readDeliverableFile）、算术/引用/备忘录核验、脏源追踪与只读文档提取
 │       ├── roster/                # 声明式名册与 primary 解析、显性蓝图包与 .pack-lock.json（pack.ts）、两层能力模型（capabilities.ts）、安全导包与 3-way 升级（portability.ts）、乐观锁原子写、安全克隆、6 步轮转、matters.json、dispatches.json 与 routines.json
-│       ├── knowledge/             # 一等知识集合目录与 L0 摘要（catalog.ts）、惰性 node:sqlite FTS5 派生索引与纯 JS 词法回落（index-engine.ts）
+│       ├── knowledge/             # 一等知识集合目录与 L0 摘要（catalog.ts）、惰性 node:sqlite FTS5 章节分块与 0-Token L1 骨架索引（index-engine.ts）
+│       ├── growth/                # 统一能力成长提案状态机、技能安全/预算 Linter 与避坑补丁（proposals.ts）、宿主权威遥测与标杆账本（telemetry.ts）
 │       ├── brain/                 # 幂等种子（.cabinet-desk）、文件脑、结构化 Delegatable Peer Roster、中文 2-gram 召回、200 行守卫、来源分轨记忆提案与无工具巩固
 │       └── ifc/                   # 纯同步 checkHardGuard、动态 confidentialRead + 精细知识密级/可信度与载荷检测 IFC、单事项污点隔离、5 条件 WriteApprover、侧文件审计与离线 cabinet_calc
 │
@@ -57,7 +58,8 @@ packages/
 | `host/seat-lifecycle.ts` | 席位会话建档/懒唤醒、6 步安全轮转与工作台迁移、`rotatingSeats` / `ensuringSeats` |
 | `host/matter-coordinator.ts` | 专事生命周期（开立/待确认/归档/重开/双向同步）、`sessionDeliverableDirs` / `latestMatterReply` / `openingMatterLocks` / `pendingMatterTurnSids` |
 | `host/dispatch-coordinator.ts` | `cabinet_ask` 派单账本、防抖合并结算、防无限自激、归档中断与活跃等待句柄 |
-| `host/host-fs-gateway.ts` | 宿主受控目录/交付物读取（含软链越界拦截）、唯一记忆写入入口与 `<cabinetHome>/shared/verification-receipts.json` 主机核验收据 |
+| `host/host-fs-gateway.ts` | 宿主受控目录/交付物读取（含软链越界拦截）、知识库受控入库与 `.archive/` 替代、唯一记忆写入入口与 `<cabinetHome>/shared/verification-receipts.json` 主机核验收据 |
+| `host/growth-coordinator.ts` | 通用 `cabinet-host` 能力成长协调器（`propose_skill` / `ingest_knowledge` 工具生命周期、`shared/growth-proposals.json` 确认/撤回、交付坐标反查与工具结果事件确定性遥测） |
 | `client/sidebar-slots.ts` | `document.documentElement.dataset.dshaSurface` 根级 `ctx.effect` 单一读写主权（覆盖空白会话与 Hero 卸载场景） |
 
 ## 四、外部依赖边界

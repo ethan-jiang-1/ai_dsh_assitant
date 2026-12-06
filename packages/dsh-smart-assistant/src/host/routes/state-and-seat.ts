@@ -382,6 +382,8 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
   )
 
   const reconcileError = roster.getReconcileError()
+  const growthProposals = ctx.cabinetGrowth?.getActiveProposals() ?? []
+  const growthTelemetry = ctx.cabinetGrowth?.getTelemetry()
   return jsonRes({
     ok: true,
     dataDir: host.dataDir,
@@ -401,6 +403,8 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
     recentDispatches,
     memoryProposals,
     memoryProposalHistory,
+    growthProposals,
+    ...(growthTelemetry !== undefined ? { growthTelemetry } : {}),
     inboxArrivals,
     routines: roster.getRoutines(),
     ...(reconcileError !== undefined ? { reconcileError } : {}),

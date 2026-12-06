@@ -2561,6 +2561,31 @@ nav[class*="panelList"] {
   display:flex;
   justify-content:flex-start;
 }
+
+.dsha-turn-growth {
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  margin-top:6px;
+}
+
+.dsha-attr-bar {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:6px;
+  font-size:12px;
+}
+
+.dsha-attr-pill {
+  border:1px solid var(--dsw-alias-border-l2);
+  background:var(--dsw-alias-bg-layer-1);
+  color:var(--dsw-alias-label-secondary);
+  border-radius:999px;
+  padding:2px 8px;
+  font-size:11.5px;
+  cursor:pointer;
+}
 `
 export const ALL_CABINET_THEME_CSS = [
   SEMANTIC_VARS,

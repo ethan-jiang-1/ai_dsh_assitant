@@ -23,6 +23,7 @@ export function useProductLang(): ProductLang {
   return lang
 }
 export const tr = (zhText: string, enText: string, lang: ProductLang = currentProductLang()): string => (lang === 'en' ? enText : zhText)
+export const useT = (): readonly [ProductLang, (zhText: string, enText: string) => string] => { const lang = useProductLang(); return [lang, (z, e) => tr(z, e, lang)] as const }
 export const fmtErr = (e: unknown, lang: ProductLang = currentProductLang()): string => {
   const s = e instanceof Error ? e.message : String(e)
   if (/unknown session/iu.test(s)) return tr('原会话已归档或不存在。', 'Original thread no longer exists or was archived.', lang)

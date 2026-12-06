@@ -75,6 +75,43 @@
       }
     },
     {
+      "name": "ingest_knowledge",
+      "description": "Safely archive a user-attached file (`attachmentId`), inbox file, or deliverable into the read-only cabinet knowledge base for `kb_search`. Checks readability honestly (refuses unextractable scanned PDFs), detects older versions for `.archive/` superseding, and enforces Lite-IFC classification/trust.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "attachmentId": {
+            "type": "string",
+            "description": "Exact `attachmentId` from a FileBlock attached in this session."
+          },
+          "sourcePath": {
+            "type": "string",
+            "description": "Relative path inside `<deskDir>/inbox/` or `<deskDir>/deliverables/` when not using attachmentId."
+          },
+          "scope": {
+            "type": "string",
+            "description": "Store in \"shared\" knowledge (primary seat only) or \"seat\" (advisor-private)."
+          },
+          "targetSeatId": {
+            "type": "string",
+            "description": "Optional target seat id when called from the primary seat."
+          },
+          "classification": {
+            "type": "string",
+            "description": "Lite-IFC classification label: \"public\" | \"internal\" | \"confidential\"."
+          },
+          "supersedeOld": {
+            "type": "boolean",
+            "description": "Archive older same-topic file to `.archive/` (default true)."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Apply immediately when clean and explicitly requested by the principal (defaults to false / pending preview card)."
+          }
+        }
+      }
+    },
+    {
       "name": "interrupt_agent",
       "description": "Ask a subagent to stop its current work. This call returns without waiting for it to stop. You can continue a local direct child's conversation later with send_message. External executions stop permanently and cannot receive follow-ups. Subagents it started will keep running.",
       "parameters": {
@@ -144,6 +181,52 @@
         },
         "required": [
           "files"
+        ]
+      }
+    },
+    {
+      "name": "propose_skill",
+      "description": "Propose a reusable self-contained advisor playbook (`SKILL.md`) or patch an existing skill with a Known Failure Mode guard. Always creates a human-reviewed pending proposal card (never silently writes instructions). Put both WHAT the skill does and WHEN to trigger it inside `description` (<= 500 chars) because DSH publishes only name + description to the model.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Human-readable skill title stored in metadata.title."
+          },
+          "slug": {
+            "type": "string",
+            "description": "Optional ASCII kebab-case slug (auto-generated if omitted)."
+          },
+          "description": {
+            "type": "string",
+            "description": "Concise trigger + purpose statement (<= 500 chars) — must state WHEN to load this skill."
+          },
+          "body": {
+            "type": "string",
+            "description": "Self-contained step-by-step instructions (<= 120 lines)."
+          },
+          "mode": {
+            "type": "string",
+            "description": "\"create\" (default) or \"patch\" to add a Known Failure Mode guard to an existing skill."
+          },
+          "failureMode": {
+            "type": "string",
+            "description": "Single concise failure-mode guard bullet when mode=\"patch\"."
+          },
+          "scope": {
+            "type": "string",
+            "description": "Target scope: \"seat\" (default, advisor-private) or \"shared\" (primary seat only)."
+          },
+          "targetSeatId": {
+            "type": "string",
+            "description": "Optional target seat id when called from the primary seat."
+          }
+        },
+        "required": [
+          "title",
+          "description",
+          "body"
         ]
       }
     },

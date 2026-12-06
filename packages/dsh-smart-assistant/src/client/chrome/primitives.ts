@@ -25,6 +25,7 @@ export function NButton(props: { readonly variant?: 'primary' | 'ghost' | 'outli
   const B = primitives()?.Button; if (isComp(B)) return ce(B as never, props as never)
   const { variant = 'outline', icon, className, children, ...rest } = props; return ce('button', { type: 'button', className: `${variant === 'primary' ? 'dsha-reader-btn pri' : 'dsha-reader-btn'}${className ? ` ${className}` : ''}`, ...rest }, icon ?? null, children as never)
 }
+export const smBtn = (variant: 'primary' | 'ghost' | 'outline', children: unknown, onClick: () => void, extra?: Record<string, unknown>): ReturnType<typeof ce> => NButton({ variant, size: 'sm', onClick, children, ...extra } as never)
 export function NInput(props: { readonly value: string; readonly onChange: (v: string) => void; readonly placeholder?: string; readonly type?: string; readonly icon?: ReturnType<typeof ce>; readonly className?: string; readonly disabled?: boolean; readonly 'aria-label'?: string; readonly 'data-testid'?: string; readonly onKeyDown?: (e: { readonly key: string; readonly shiftKey?: boolean; readonly nativeEvent?: { readonly isComposing?: boolean }; preventDefault: () => void }) => void }): ReturnType<typeof ce> {
   const I = primitives()?.Input, { onChange, icon, className, ...rest } = props
   if (isComp(I)) return ce(I as never, { ...rest, ...(icon ? { icon } : {}), ...(className ? { className } : {}), onChange: (e: { target: { value: string } }) => onChange(e.target.value) })

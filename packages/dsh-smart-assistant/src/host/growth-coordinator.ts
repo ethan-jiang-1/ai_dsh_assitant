@@ -1,0 +1,793 @@
+/**
+ * Standalone single-responsibility coordinator for V6 Conversational Capability Growth (`cabinet-host`):
+ *
+ * - Mounted in universal `cabinet-host` (`src/index.ts`), so BOTH Web and Headless (`dev-task` /
+ *   `checks/eval/`) share identical tools, proposal validation, and telemetry without coupling to
+ *   `cabinet-roster` or adding mutable state to `roster-bridge.ts`.
+ * - Registers two managed tools on ALL non-`ephemeral` root sessions (covering Primary + 1v1 direct
+ *   advisor seats, P1-4):
+ *     1. `propose_skill`: ALWAYS queues a `pending` skill/patch proposal (never silently writes
+ *        instruction-tier `SKILL.md`), enforcing `SKILL_NAME_RE`, `description <= 500` chars (P0-1),
+ *        `metadata.title`, `<= 120` line budget, and Lite-IFC anti-injection/URL guards.
+ *     2. `ingest_knowledge`: safely resolves session `FileBlock` attachments, fenced `inbox/` files,
+ *        or `deliverables/` files, checks `inspectKnowledgeDocumentReadability` (honestly refuses
+ *        unextractable scanned PDFs), detects superseded versions for `.archive/`, and enforces
+ *        Lite-IFC clearance & untrusted-origin tagging.
+ * - Observes deterministic `tools/result` for `skill` and `kb_search` to maintain authoritative
+ *   hit telemetry in `<cabinetHome>/shared/growth-telemetry.json` (P0-4, zero `appendPluginRecord`).
+ * - Resolves P0-3 `deliverables.file.actions` `actionUrl` coordinates (`sessionId`, `seq`, `index`)
+ *   strictly server-side through `resolveAndReadFencedDeliverableTarget`.
+ * - Cleans up every per-agent tool registration on `dispose()` (HMR-safe).
+ *
+ * @module dsh-smart-assistant/host/growth-coordinator
+ */
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { basename, join, relative } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import {
+  applyFailureModePatch,
+  applySkillProposalOnDisk,
+  createGrowthProposalId,
+  findSupersededKnowledgeFile,
+  inspectKnowledgeDocumentReadability,
+  lintSkillProposal,
+  loadGrowthProposals,
+  loadGrowthTelemetry,
+  parseSkillFrontmatterMeta,
+  recordGrowthHit,
+  recordGrowthNegativeFeedback,
+  resolvePrimarySeat,
+  resolveSkillProposalRelPath,
+  revertSkillProposalOnDisk,
+  saveGrowthProposals,
+  selectActiveGrowthProposals,
+  slugifySkillName,
+  toggleGoldenDeliverable,
+  type CabinetPresetId,
+  type GrowthProposalOrigin,
+  type GrowthProposalRecord,
+  type GrowthTelemetryStore,
+  type KnowledgeClassification,
+  type KnowledgeTrust,
+  type SeatSpec,
+} from 'cabinet-core'
+import {
+  ingestFileIntoKnowledgeDir,
+  resolveAndReadFencedDeliverableTarget,
+} from './host-fs-gateway.ts'
+import { cabinetLogger } from './observability.ts'
+import type { CabinetHostService } from './service.ts'
+
+function asEventRecord(ev: unknown): { readonly type?: string; readonly seq?: number; readonly data?: Record<string, unknown> } {
+  return (ev !== null && typeof ev === 'object') ? (ev as { readonly type?: string; readonly seq?: number; readonly data?: Record<string, unknown> }) : {}
+}
+
+export interface ListedCabinetSkill {
+  readonly slug: string
+  readonly title: string
+  readonly description: string
+  readonly scope: 'bundled' | 'shared' | 'seat'
+  readonly ownerSeatId?: string
+  readonly tiers?: readonly CabinetPresetId[]
+  readonly seats?: readonly string[]
+  readonly body: string
+  readonly hits: number
+  readonly negativeCount: number
+}
+
+export interface DeliverableActionCoord {
+  readonly surface: 'present' | 'changes'
+  readonly sessionId: string
+  readonly seq: number
+  readonly index: number
+}
+
+function parseDeliverableActionUrl(actionUrl: string): DeliverableActionCoord | undefined {
+  try {
+    const u = new URL(actionUrl, 'http://cabinet.local/')
+    const surface: 'present' | 'changes' | undefined = u.pathname.endsWith('present.open')
+      ? 'present'
+      : (u.pathname.endsWith('changes.open') ? 'changes' : undefined)
+    if (surface === undefined) return undefined
+    const sessionId = u.searchParams.get('sessionId')?.trim() ?? ''
+    const seq = Number.parseInt(u.searchParams.get('seq') ?? '', 10)
+    const index = Number.parseInt(u.searchParams.get('index') ?? '0', 10)
+    if (sessionId === '' || !Number.isFinite(seq) || seq < 0 || !Number.isFinite(index) || index < 0) return undefined
+    return { surface, sessionId, seq, index }
+  } catch {
+    return undefined
+  }
+}
+
+function stripFrontmatterBody(raw: string): string {
+  const m = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/u.exec(raw)
+  return m !== null ? raw.slice(m[0].length).trim() : raw.trim()
+}
+
+export class CabinetGrowthCoordinator {
+  private readonly ctx: Context
+  private readonly host: CabinetHostService
+  private readonly toolDisposers = new Map<string, () => void>()
+  private readonly hookDisposers: Array<() => void> = []
+  private disposed = false
+
+  constructor(ctx: Context, host: CabinetHostService) {
+    this.ctx = ctx
+    this.host = host
+    cabinetLogger(ctx, 'growth').info('CabinetGrowthCoordinator installed')
+    this.install()
+  }
+
+  private install(): void {
+    const bindRootAgent = (agent: Agent): void => {
+      if (this.disposed) return
+      const sid = String(agent.id)
+      if (this.toolDisposers.has(sid)) return
+      if (agent.session?.header?.origin === 'subagent') return
+      if (this.host.classifySessionRole(agent) === 'ephemeral') return
+      if (typeof agent.ctx?.tools?.register !== 'function') return
+
+      const d1 = agent.ctx.tools.register(this.buildProposeSkillTool(agent))
+      const d2 = agent.ctx.tools.register(this.buildIngestKnowledgeTool(agent))
+      this.toolDisposers.set(sid, () => {
+        d1()
+        d2()
+      })
+    }
+
+    for (const agent of this.ctx.agents.list()) bindRootAgent(agent)
+    this.hookDisposers.push(this.ctx.on('agent/created', ({ agent }) => { bindRootAgent(agent) }))
+    this.hookDisposers.push(this.ctx.on('agent/disposed', ({ agent }) => {
+      const sid = String(agent.id)
+      this.toolDisposers.get(sid)?.()
+      this.toolDisposers.delete(sid)
+    }))
+
+    // Deterministic telemetry from standard DSH `tools/result` events (P0-4: zero `appendPluginRecord`).
+    this.hookDisposers.push(this.ctx.on('tools/result', (exec, result) => {
+      if (this.disposed || exec.agent === undefined || result.isError) return
+      const args = (exec.arguments !== null && typeof exec.arguments === 'object' && !Array.isArray(exec.arguments))
+        ? (exec.arguments as Record<string, unknown>)
+        : {}
+      if (exec.name === 'skill') {
+        const skillName = typeof args.name === 'string' ? args.name.trim() : ''
+        if (skillName !== '') {
+          void this.host.withBrainWriteLock('brain:all', async () => {
+            recordGrowthHit(this.host.dataDir, 'skills', skillName)
+          })
+        }
+      } else if (exec.name === 'kb_search') {
+        const text = result.content.map(b => (b.type === 'text' ? b.text : '')).join('\n')
+        const matches = [...text.matchAll(/^- \[([^\]]+)\]\s+([^:\n]+):L\d+/gmu)]
+        if (matches.length > 0) {
+          void this.host.withBrainWriteLock('brain:all', async () => {
+            for (const m of matches.slice(0, 6)) {
+              recordGrowthHit(this.host.dataDir, 'knowledge', `${m[1]}:${m[2]}`)
+            }
+          })
+        }
+      }
+    }))
+  }
+
+  dispose(): void {
+    this.disposed = true
+    for (const d of this.toolDisposers.values()) d()
+    this.toolDisposers.clear()
+    for (const d of this.hookDisposers.splice(0)) d()
+  }
+
+  getActiveProposals(): readonly GrowthProposalRecord[] {
+    return selectActiveGrowthProposals(loadGrowthProposals(this.host.dataDir))
+  }
+
+  getAllProposals(): readonly GrowthProposalRecord[] {
+    return loadGrowthProposals(this.host.dataDir)
+  }
+
+  getTelemetry(): GrowthTelemetryStore {
+    return loadGrowthTelemetry(this.host.dataDir)
+  }
+
+  /** Queue a new `skill` or `patch` proposal (NEVER silently mutates disk). */
+  async proposeSkill(input: {
+    readonly sessionId?: string
+    readonly callerSeat: SeatSpec
+    readonly title: string
+    readonly slug?: string
+    readonly description: string
+    readonly body: string
+    readonly mode?: 'create' | 'patch'
+    readonly failureMode?: string
+    readonly scope?: 'shared' | 'seat'
+    readonly targetSeatId?: string
+    readonly tiers?: readonly CabinetPresetId[]
+    readonly origin?: GrowthProposalOrigin
+    readonly evidence?: readonly string[]
+  }): Promise<{ readonly ok: true; readonly proposal: GrowthProposalRecord } | { readonly ok: false; readonly error: string }> {
+    const primary = resolvePrimarySeat(this.host.getManifest())
+    const isPrimary = primary !== undefined && input.callerSeat.id === primary.id
+    const requestedScope = input.scope === 'shared' && isPrimary ? 'shared' : 'seat'
+    const resolvedTargetScope = requestedScope === 'shared'
+      ? 'shared'
+      : (isPrimary && input.targetSeatId !== undefined && this.host.getSeatById(input.targetSeatId) !== undefined
+          ? input.targetSeatId
+          : input.callerSeat.id)
+
+    const taint = input.sessionId !== undefined
+      ? this.host.taint.effective(input.sessionId, this.host.parentChainOf(input.sessionId))
+      : { untrustedInput: false, confidentialRead: false }
+
+    const slug = input.slug !== undefined && input.slug.trim() !== ''
+      ? slugifySkillName(input.slug, 'playbook')
+      : slugifySkillName(input.title, 'playbook')
+    const mode: 'create' | 'patch' = input.mode === 'patch' ? 'patch' : 'create'
+
+    if (mode === 'patch') {
+      const rel = resolveSkillProposalRelPath(resolvedTargetScope, slug)
+      const abs = join(this.host.dataDir, rel)
+      if (!existsSync(abs)) {
+        return { ok: false, error: `Cannot patch skill "${slug}": file "${rel}" does not exist.` }
+      }
+      const existing = readFileSync(abs, 'utf8')
+      const fm = input.failureMode?.trim() || input.body.trim()
+      const dryRun = applyFailureModePatch(existing, fm)
+      if (!dryRun.ok) return { ok: false, error: dryRun.reason }
+      if (!dryRun.changed) return { ok: false, error: `Skill "${slug}" already contains that failure mode guard.` }
+    } else {
+      const lint = lintSkillProposal({
+        name: slug,
+        title: input.title,
+        description: input.description,
+        body: input.body,
+        untrustedContext: taint.untrustedInput,
+      })
+      if (!lint.ok) return { ok: false, error: lint.reason }
+    }
+
+    const proposal: GrowthProposalRecord = {
+      id: createGrowthProposalId(`skill:${resolvedTargetScope}:${slug}`),
+      kind: 'skill',
+      origin: input.origin ?? 'user-explicit',
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+      ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
+      targetScope: resolvedTargetScope,
+      title: input.title.trim().slice(0, 80) || slug,
+      summary: mode === 'patch'
+        ? `给打法「${input.title.trim() || slug}」新增避坑红线`
+        : input.description.trim().slice(0, 140),
+      untrustedContext: taint.untrustedInput,
+      confidentialContext: taint.confidentialRead,
+      ...(input.evidence !== undefined && input.evidence.length > 0 ? { evidence: input.evidence } : {}),
+      skillSlug: slug,
+      skillDescription: input.description.trim(),
+      skillBody: input.body.trim(),
+      skillMode: mode,
+      ...(mode === 'patch' ? { patchFailureMode: (input.failureMode ?? input.body).trim() } : {}),
+      ...(input.tiers !== undefined && input.tiers.length > 0 ? { targetTiers: input.tiers } : {}),
+    }
+
+    await this.host.withBrainWriteLock('brain:all', async () => {
+      const list = loadGrowthProposals(this.host.dataDir)
+      saveGrowthProposals(this.host.dataDir, [...list, proposal])
+    })
+    return { ok: true, proposal }
+  }
+
+  /**
+   * Resolve a deliverable file strictly from its DSH `actionUrl` session event coordinate (P0-3).
+   */
+  resolveDeliverableCoordinate(actionUrl: string): {
+    readonly ok: true
+    readonly absPath: string
+    readonly fileName: string
+    readonly seatId: string
+    readonly sessionId: string
+    readonly markdown?: string
+  } | { readonly ok: false; readonly error: string } {
+    const coord = parseDeliverableActionUrl(actionUrl)
+    if (coord === undefined) return { ok: false, error: 'Invalid deliverable action coordinate URL.' }
+    const agent = this.ctx.agents.get(coord.sessionId as never)
+    const own = typeof agent?.session?.ownEvents === 'function' ? agent.session.ownEvents().map(asEventRecord) : []
+    const seat = agent !== undefined ? this.host.resolveEffectiveSeat(agent) : resolvePrimarySeat(this.host.getManifest())
+    if (seat === undefined) return { ok: false, error: 'No active seat resolved for deliverable.' }
+    const cwd = agent !== undefined ? this.host.resolveSessionCwd(agent) : this.host.deskDir
+
+    let rawPath: string | undefined
+    const targetEv = own[coord.seq] ?? own.find((ev, idx) => ev.seq === coord.seq || idx === coord.seq)
+    if (targetEv !== undefined && (targetEv.type === 'deliverables/presented' || targetEv.type === 'workspace/changes')) {
+      const files = targetEv.data?.files as ReadonlyArray<{ readonly path?: string }> | undefined
+      rawPath = files?.[coord.index]?.path
+    }
+    if (rawPath === undefined) {
+      for (let i = own.length - 1; i >= 0; i -= 1) {
+        const ev = own[i]
+        if (ev?.type === 'deliverables/presented') {
+          const files = ev.data?.files as ReadonlyArray<{ readonly path?: string }> | undefined
+          if (files?.[coord.index]?.path !== undefined) {
+            rawPath = files[coord.index]!.path
+            break
+          }
+        }
+      }
+    }
+    if (rawPath === undefined || rawPath.trim() === '') {
+      return { ok: false, error: 'Could not resolve presented deliverable path from session event log.' }
+    }
+
+    const verified = resolveAndReadFencedDeliverableTarget({
+      filePath: rawPath,
+      cwd,
+      deskDir: this.host.deskDir,
+      authorizedDirs: seat.authorizedDirs,
+    })
+    if (!verified.ok) return { ok: false, error: verified.issue }
+    return {
+      ok: true,
+      absPath: verified.resolvedTarget,
+      fileName: basename(verified.resolvedTarget),
+      seatId: seat.id,
+      sessionId: coord.sessionId,
+      markdown: verified.markdown,
+    }
+  }
+
+  /**
+   * Ingest a verified local file (attachment / inbox / deliverable) into shared or seat knowledge,
+   * checking readability honestly and archiving superseded older versions into `.archive/`.
+   */
+  async ingestKnowledgeFile(input: {
+    readonly sourceAbsPath: string
+    readonly fileName: string
+    readonly sourceKind: 'attachment' | 'inbox' | 'deliverable'
+    readonly sourceRef: string
+    readonly callerSeat: SeatSpec
+    readonly sessionId?: string
+    readonly scope?: 'shared' | 'seat'
+    readonly targetSeatId?: string
+    readonly classification?: KnowledgeClassification
+    readonly trust?: KnowledgeTrust
+    readonly supersedeOld?: boolean
+    readonly confirm?: boolean
+  }): Promise<
+    | { readonly ok: true; readonly status: 'applied' | 'pending'; readonly proposal: GrowthProposalRecord; readonly readability: ReturnType<typeof inspectKnowledgeDocumentReadability> }
+    | { readonly ok: false; readonly error: string; readonly readability?: ReturnType<typeof inspectKnowledgeDocumentReadability> }
+  > {
+    if (!existsSync(input.sourceAbsPath)) {
+      return { ok: false, error: `Source file not found: ${input.fileName}` }
+    }
+    const readability = inspectKnowledgeDocumentReadability(input.sourceAbsPath)
+    if (!readability.ok || !readability.extractable) {
+      return {
+        ok: false,
+        error: readability.warning ?? `Document "${input.fileName}" has no extractable text for knowledge indexing.`,
+        readability,
+      }
+    }
+
+    const primary = resolvePrimarySeat(this.host.getManifest())
+    const isPrimary = primary !== undefined && input.callerSeat.id === primary.id
+    const scope: 'shared' | 'seat' = input.scope === 'shared' && isPrimary ? 'shared' : 'seat'
+    const targetScope = scope === 'shared'
+      ? 'shared'
+      : (isPrimary && input.targetSeatId !== undefined && this.host.getSeatById(input.targetSeatId) !== undefined
+          ? input.targetSeatId
+          : input.callerSeat.id)
+    const targetSeat = targetScope === 'shared' ? input.callerSeat : (this.host.getSeatById(targetScope) ?? input.callerSeat)
+
+    const taint = input.sessionId !== undefined
+      ? this.host.taint.effective(input.sessionId, this.host.parentChainOf(input.sessionId))
+      : { untrustedInput: false, confidentialRead: false }
+
+    const requestedClass: KnowledgeClassification = input.classification
+      ?? (targetScope !== 'shared' && targetSeat.clearance === 'confidential' ? 'confidential' : 'internal')
+    if (targetSeat.preset === 'cabinet-external' && requestedClass === 'confidential') {
+      return { ok: false, error: 'External-tier seats cannot ingest or own confidential knowledge collections.' }
+    }
+    // Lite-IFC guard: never allow a confidential-tainted session to silently publish into shared public/internal KB without explicit human confirm.
+    const confidentialLeakRisk = taint.confidentialRead && targetScope === 'shared' && requestedClass !== 'confidential'
+    const effectiveTrust: KnowledgeTrust = input.trust
+      ?? (taint.untrustedInput && input.sourceKind !== 'deliverable' ? 'external-untrusted' : 'curated')
+
+    const targetDir = targetScope === 'shared'
+      ? join(this.host.dataDir, 'shared', 'knowledge')
+      : join(this.host.dataDir, 'advisors', targetScope, 'knowledge')
+    const superseded = findSupersededKnowledgeFile(targetDir, input.fileName)
+    const shouldApplyNow = input.confirm === true && !taint.untrustedInput && !confidentialLeakRisk
+
+    let writtenRelPath: string | undefined
+    let archivedRelPath: string | undefined
+    if (shouldApplyNow) {
+      const res = ingestFileIntoKnowledgeDir({
+        sourceCanonicalPath: input.sourceAbsPath,
+        targetDir,
+        fileName: input.fileName,
+        ...(input.supersedeOld !== false && superseded !== undefined ? { supersedeFileName: superseded } : {}),
+        indexMeta: {
+          id: targetScope === 'shared' ? 'shared-knowledge' : `${targetScope}-knowledge`,
+          title: targetScope === 'shared' ? '全员共享资料库' : `${targetSeat.displayName}专属资料库`,
+          description: targetScope === 'shared' ? '跨幕僚共享只读参考资料与口径文档' : `${targetSeat.displayName}专属只读参考资料`,
+          classification: requestedClass,
+          trust: effectiveTrust,
+        },
+      })
+      writtenRelPath = relative(this.host.dataDir, res.targetAbsPath).replaceAll('\\', '/')
+      if (res.archivedAbsPath !== undefined) {
+        archivedRelPath = relative(this.host.dataDir, res.archivedAbsPath).replaceAll('\\', '/')
+      }
+      this.host.refreshSeatSnapshot(
+        targetScope === 'shared' ? undefined : targetScope,
+        `资料库新增「${input.fileName}」（${readability.chunkCount} 个章节块，可用 kb_search 检索）`,
+      )
+    }
+
+    const proposal: GrowthProposalRecord = {
+      id: createGrowthProposalId(`kb:${targetScope}:${input.fileName}`),
+      kind: 'knowledge',
+      origin: input.sourceKind === 'deliverable' ? 'deliverable-distill' : 'user-explicit',
+      status: shouldApplyNow ? 'applied' : 'pending',
+      createdAt: new Date().toISOString(),
+      ...(shouldApplyNow ? { resolvedAt: new Date().toISOString() } : {}),
+      ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
+      targetScope,
+      title: input.fileName,
+      summary: shouldApplyNow
+        ? `已存入${targetScope === 'shared' ? '全员共享库' : targetSeat.displayName}（${readability.chunkCount} 个章节块）`
+        : `待确认存入${targetScope === 'shared' ? '全员共享库' : targetSeat.displayName}（${readability.chunkCount} 个章节块${superseded ? `，将归档旧版 ${superseded}` : ''}）`,
+      untrustedContext: taint.untrustedInput,
+      confidentialContext: confidentialLeakRisk || taint.confidentialRead,
+      sourceFileName: input.fileName,
+      sourceKind: input.sourceKind,
+      sourceRef: input.sourceAbsPath,
+      classification: requestedClass,
+      trust: effectiveTrust,
+      ...(superseded !== undefined ? { supersededRelPath: superseded } : {}),
+      ...(archivedRelPath !== undefined ? { archivedRelPath } : {}),
+      ...(writtenRelPath !== undefined ? { writtenRelPath } : {}),
+      chunkCount: readability.chunkCount,
+      tocCount: readability.toc.length,
+      ...(readability.warning !== undefined ? { readabilityWarning: readability.warning } : {}),
+    }
+
+    await this.host.withBrainWriteLock('brain:all', async () => {
+      const list = loadGrowthProposals(this.host.dataDir)
+      saveGrowthProposals(this.host.dataDir, [...list, proposal])
+    })
+
+    return { ok: true, status: shouldApplyNow ? 'applied' : 'pending', proposal, readability }
+  }
+
+  /** Confirm, dismiss, or revert a growth proposal atomically with hot reload. */
+  async resolveProposal(
+    id: string,
+    decision: 'confirm' | 'dismiss' | 'revert',
+    edits?: { readonly title?: string; readonly description?: string; readonly body?: string; readonly classification?: KnowledgeClassification; readonly supersedeOld?: boolean },
+  ): Promise<{ readonly ok: true; readonly record: GrowthProposalRecord; readonly proposals: readonly GrowthProposalRecord[] } | { readonly ok: false; readonly error: string }> {
+    return this.host.withBrainWriteLock('brain:all', async () => {
+      const list = loadGrowthProposals(this.host.dataDir)
+      const idx = list.findIndex(p => p.id === id)
+      if (idx === -1) return { ok: false as const, error: `Growth proposal "${id}" not found.` }
+      const target = list[idx]!
+
+      if (decision === 'dismiss') {
+        const nextRec: GrowthProposalRecord = { ...target, status: 'dismissed', resolvedAt: new Date().toISOString() }
+        const nextList = list.map((r, i) => (i === idx ? nextRec : r))
+        saveGrowthProposals(this.host.dataDir, nextList)
+        return { ok: true as const, record: nextRec, proposals: selectActiveGrowthProposals(nextList) }
+      }
+
+      if (target.kind === 'skill') {
+        if (decision === 'confirm') {
+          const applied = applySkillProposalOnDisk(this.host.dataDir, target, edits)
+          if (!applied.ok) return { ok: false as const, error: applied.reason }
+          const nextList = list.map((r, i) => (i === idx ? applied.record : r))
+          saveGrowthProposals(this.host.dataDir, nextList)
+          this.host.invalidateSkillCatalog(target.targetScope === 'shared' ? undefined : target.targetScope)
+          this.host.recordMemoryChange(
+            `已启用打法「${applied.record.title}」(${applied.record.skillSlug})`,
+            target.targetScope === 'shared' ? undefined : { seatId: target.targetScope },
+          )
+          return { ok: true as const, record: applied.record, proposals: selectActiveGrowthProposals(nextList) }
+        }
+        const reverted = revertSkillProposalOnDisk(this.host.dataDir, target)
+        if (!reverted.ok) return { ok: false as const, error: reverted.reason }
+        const nextList = list.map((r, i) => (i === idx ? reverted.record : r))
+        saveGrowthProposals(this.host.dataDir, nextList)
+        this.host.invalidateSkillCatalog(target.targetScope === 'shared' ? undefined : target.targetScope)
+        return { ok: true as const, record: reverted.record, proposals: selectActiveGrowthProposals(nextList) }
+      }
+
+      if (target.kind === 'knowledge' && decision === 'confirm') {
+        const src = target.sourceRef
+        const fileName = target.sourceFileName ?? target.title
+        if (src === undefined || !existsSync(src)) {
+          return { ok: false as const, error: `Source file for "${fileName}" is no longer available.` }
+        }
+        const targetDir = target.targetScope === 'shared'
+          ? join(this.host.dataDir, 'shared', 'knowledge')
+          : join(this.host.dataDir, 'advisors', target.targetScope, 'knowledge')
+        const targetSeat = target.targetScope === 'shared' ? undefined : this.host.getSeatById(target.targetScope)
+        const cls = edits?.classification ?? target.classification ?? 'internal'
+        const res = ingestFileIntoKnowledgeDir({
+          sourceCanonicalPath: src,
+          targetDir,
+          fileName,
+          ...(edits?.supersedeOld !== false && target.supersededRelPath !== undefined ? { supersedeFileName: target.supersededRelPath } : {}),
+          indexMeta: {
+            id: target.targetScope === 'shared' ? 'shared-knowledge' : `${target.targetScope}-knowledge`,
+            title: target.targetScope === 'shared' ? '全员共享资料库' : `${targetSeat?.displayName ?? target.targetScope}专属资料库`,
+            description: '只读参考资料集合',
+            classification: cls,
+            trust: target.trust ?? 'curated',
+          },
+        })
+        const nextRec: GrowthProposalRecord = {
+          ...target,
+          status: 'applied',
+          resolvedAt: new Date().toISOString(),
+          classification: cls,
+          writtenRelPath: relative(this.host.dataDir, res.targetAbsPath).replaceAll('\\', '/'),
+          ...(res.archivedAbsPath !== undefined ? { archivedRelPath: relative(this.host.dataDir, res.archivedAbsPath).replaceAll('\\', '/') } : {}),
+        }
+        const nextList = list.map((r, i) => (i === idx ? nextRec : r))
+        saveGrowthProposals(this.host.dataDir, nextList)
+        this.host.refreshSeatSnapshot(
+          target.targetScope === 'shared' ? undefined : target.targetScope,
+          `资料库新增「${fileName}」（可用 kb_search 检索）`,
+        )
+        return { ok: true as const, record: nextRec, proposals: selectActiveGrowthProposals(nextList) }
+      }
+
+      return { ok: false as const, error: `Action "${decision}" is not supported for proposal kind "${target.kind}".` }
+    })
+  }
+
+  /** Record "这次不该用" negative feedback into authoritative host telemetry. */
+  async recordNegativeFeedback(
+    kind: 'skills' | 'knowledge' | 'memories',
+    key: string,
+    note?: string,
+  ): Promise<GrowthTelemetryStore> {
+    return this.host.withBrainWriteLock('brain:all', async () =>
+      recordGrowthNegativeFeedback(this.host.dataDir, kind, key, note),
+    )
+  }
+
+  /** Toggle a deliverable directory as an offline golden benchmark case. */
+  async toggleGolden(dir: string, title: string, seatId?: string): Promise<{ readonly marked: boolean; readonly store: GrowthTelemetryStore }> {
+    return this.host.withBrainWriteLock('brain:all', async () =>
+      toggleGoldenDeliverable(this.host.dataDir, { dir, title, ...(seatId !== undefined ? { seatId } : {}) }),
+    )
+  }
+
+  /** List all cabinet skills (curated + shared custom + seat-private) with human titles and hit counts. */
+  listCabinetSkills(): readonly ListedCabinetSkill[] {
+    const telemetry = loadGrowthTelemetry(this.host.dataDir)
+    const out: ListedCabinetSkill[] = []
+    const scan = (dir: string, scope: 'bundled' | 'shared' | 'seat', ownerSeatId?: string): void => {
+      if (!existsSync(dir)) return
+      for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+        if (entry.name.startsWith('.')) continue
+        const filePath = entry.isDirectory() ? join(dir, entry.name, 'SKILL.md') : (entry.isFile() && entry.name.endsWith('.md') ? join(dir, entry.name) : undefined)
+        if (filePath === undefined || !existsSync(filePath)) continue
+        let raw: string
+        try { raw = readFileSync(filePath, 'utf8') } catch { continue }
+        const meta = parseSkillFrontmatterMeta(raw)
+        if (meta === undefined) continue
+        const stats = telemetry.skills[meta.name]
+        out.push({
+          slug: meta.name,
+          title: meta.title ?? meta.name,
+          description: meta.description,
+          scope,
+          ...(ownerSeatId !== undefined ? { ownerSeatId } : {}),
+          ...(meta.tiers !== undefined ? { tiers: meta.tiers } : {}),
+          ...(meta.seats !== undefined ? { seats: meta.seats } : {}),
+          body: stripFrontmatterBody(raw),
+          hits: stats?.hits ?? 0,
+          negativeCount: stats?.negativeCount ?? 0,
+        })
+      }
+    }
+    scan(join(this.host.dataDir, 'skills'), 'shared')
+    for (const seat of this.host.getManifest().seats) {
+      scan(join(this.host.dataDir, 'advisors', seat.id, 'skills'), 'seat', seat.id)
+    }
+    scan(join(this.host.packageDir, 'presets', 'assistant', 'skills'), 'bundled')
+    return out
+  }
+
+  private buildProposeSkillTool(agent: Agent) {
+    const sid = String(agent.id)
+    return defineTool({
+      name: 'propose_skill',
+      description: 'Propose a reusable self-contained advisor playbook (`SKILL.md`) or patch an existing skill with a Known Failure Mode guard. Always creates a human-reviewed pending proposal card (never silently writes instructions). Put both WHAT the skill does and WHEN to trigger it inside `description` (<= 500 chars) because DSH publishes only name + description to the model.',
+      parameters: {
+        title: { type: 'string', required: true, description: 'Human-readable skill title stored in metadata.title.' },
+        slug: { type: 'string', description: 'Optional ASCII kebab-case slug (auto-generated if omitted).' },
+        description: { type: 'string', required: true, description: 'Concise trigger + purpose statement (<= 500 chars) — must state WHEN to load this skill.' },
+        body: { type: 'string', required: true, description: 'Self-contained step-by-step instructions (<= 120 lines).' },
+        mode: { type: 'string', description: '"create" (default) or "patch" to add a Known Failure Mode guard to an existing skill.' },
+        failureMode: { type: 'string', description: 'Single concise failure-mode guard bullet when mode="patch".' },
+        scope: { type: 'string', description: 'Target scope: "seat" (default, advisor-private) or "shared" (primary seat only).' },
+        targetSeatId: { type: 'string', description: 'Optional target seat id when called from the primary seat.' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            ok: { type: 'boolean', required: true },
+            status: { type: 'string' },
+            proposalId: { type: 'string' },
+            skillSlug: { type: 'string' },
+            title: { type: 'string' },
+            targetScope: { type: 'string' },
+            untrustedContext: { type: 'boolean' },
+            error: { type: 'string' },
+          },
+        },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+      },
+      execute: async (rawArgs) => {
+        const seat = this.host.resolveEffectiveSeat(agent)
+        const title = typeof rawArgs.title === 'string' ? rawArgs.title : ''
+        const description = typeof rawArgs.description === 'string' ? rawArgs.description : ''
+        const body = typeof rawArgs.body === 'string' ? rawArgs.body : ''
+        const slug = typeof rawArgs.slug === 'string' ? rawArgs.slug : undefined
+        const mode = rawArgs.mode === 'patch' ? 'patch' : 'create'
+        const failureMode = typeof rawArgs.failureMode === 'string' ? rawArgs.failureMode : undefined
+        const scope = rawArgs.scope === 'shared' ? 'shared' : 'seat'
+        const targetSeatId = typeof rawArgs.targetSeatId === 'string' ? rawArgs.targetSeatId : undefined
+
+        const res = await this.proposeSkill({
+          sessionId: sid,
+          callerSeat: seat,
+          title,
+          ...(slug !== undefined ? { slug } : {}),
+          description,
+          body,
+          mode,
+          ...(failureMode !== undefined ? { failureMode } : {}),
+          scope,
+          ...(targetSeatId !== undefined ? { targetSeatId } : {}),
+        })
+        if (!res.ok) return { ok: false, error: res.error }
+        return {
+          ok: true,
+          status: 'pending',
+          proposalId: res.proposal.id,
+          ...(res.proposal.skillSlug !== undefined ? { skillSlug: res.proposal.skillSlug } : {}),
+          title: res.proposal.title,
+          targetScope: res.proposal.targetScope,
+          untrustedContext: res.proposal.untrustedContext,
+        }
+      },
+    })
+  }
+
+  private buildIngestKnowledgeTool(agent: Agent) {
+    const sid = String(agent.id)
+    return defineTool({
+      name: 'ingest_knowledge',
+      description: 'Safely archive a user-attached file (`attachmentId`), inbox file, or deliverable into the read-only cabinet knowledge base for `kb_search`. Checks readability honestly (refuses unextractable scanned PDFs), detects older versions for `.archive/` superseding, and enforces Lite-IFC classification/trust.',
+      parameters: {
+        attachmentId: { type: 'string', description: 'Exact `attachmentId` from a FileBlock attached in this session.' },
+        sourcePath: { type: 'string', description: 'Relative path inside `<deskDir>/inbox/` or `<deskDir>/deliverables/` when not using attachmentId.' },
+        scope: { type: 'string', description: 'Store in "shared" knowledge (primary seat only) or "seat" (advisor-private).' },
+        targetSeatId: { type: 'string', description: 'Optional target seat id when called from the primary seat.' },
+        classification: { type: 'string', description: 'Lite-IFC classification label: "public" | "internal" | "confidential".' },
+        supersedeOld: { type: 'boolean', description: 'Archive older same-topic file to `.archive/` (default true).' },
+        confirm: { type: 'boolean', description: 'Apply immediately when clean and explicitly requested by the principal (defaults to false / pending preview card).' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            ok: { type: 'boolean', required: true },
+            status: { type: 'string' },
+            proposalId: { type: 'string' },
+            fileName: { type: 'string' },
+            targetScope: { type: 'string' },
+            chunkCount: { type: 'number' },
+            tocCount: { type: 'number' },
+            supersededFile: { type: 'string' },
+            archivedRelPath: { type: 'string' },
+            writtenRelPath: { type: 'string' },
+            extractable: { type: 'boolean' },
+            error: { type: 'string' },
+          },
+        },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+      },
+      execute: async (rawArgs) => {
+        const seat = this.host.resolveEffectiveSeat(agent)
+        const cwd = this.host.resolveSessionCwd(agent)
+        const attachmentId = typeof rawArgs.attachmentId === 'string' ? rawArgs.attachmentId.trim() : ''
+        const sourcePath = typeof rawArgs.sourcePath === 'string' ? rawArgs.sourcePath.trim() : ''
+
+        let sourceAbsPath: string | undefined
+        let fileName: string | undefined
+        let sourceKind: 'attachment' | 'inbox' | 'deliverable' = 'attachment'
+
+        if (attachmentId !== '') {
+          const own = typeof agent.session?.ownEvents === 'function' ? agent.session.ownEvents() : []
+          const attachmentsSvc = (this.ctx.get('attachments' as never) as {
+            readonly fileHostPath?: (ref: unknown) => string
+          } | undefined)
+          for (const ev of own) {
+            if (ev.type !== 'user/message') continue
+            const blocks = (ev.data as { readonly content?: readonly unknown[] }).content
+            if (!Array.isArray(blocks)) continue
+            for (const b of blocks) {
+              if (b === null || typeof b !== 'object') continue
+              const fb = b as { readonly type?: unknown; readonly attachment?: { readonly attachmentId?: unknown; readonly name?: unknown } }
+              if (fb.type === 'file' && fb.attachment?.attachmentId === attachmentId && typeof attachmentsSvc?.fileHostPath === 'function') {
+                sourceAbsPath = attachmentsSvc.fileHostPath(fb.attachment)
+                fileName = typeof fb.attachment.name === 'string' && fb.attachment.name.trim() !== '' ? fb.attachment.name.trim() : basename(sourceAbsPath)
+                sourceKind = 'attachment'
+                break
+              }
+            }
+            if (sourceAbsPath !== undefined) break
+          }
+          if (sourceAbsPath === undefined) {
+            return { ok: false, error: `Attachment "${attachmentId}" was not found in this session's events.` }
+          }
+        } else if (sourcePath !== '') {
+          const verified = resolveAndReadFencedDeliverableTarget({
+            filePath: sourcePath,
+            cwd,
+            deskDir: this.host.deskDir,
+            authorizedDirs: seat.authorizedDirs,
+          })
+          if (!verified.ok) return { ok: false, error: verified.issue }
+          sourceAbsPath = verified.resolvedTarget
+          fileName = basename(verified.resolvedTarget)
+          sourceKind = sourcePath.replaceAll('\\', '/').includes('inbox/') ? 'inbox' : 'deliverable'
+        } else {
+          return { ok: false, error: 'Provide either `attachmentId` or `sourcePath`.' }
+        }
+
+        const res = await this.ingestKnowledgeFile({
+          sourceAbsPath,
+          fileName: fileName!,
+          sourceKind,
+          sourceRef: attachmentId || sourcePath,
+          callerSeat: seat,
+          sessionId: sid,
+          ...(rawArgs.scope === 'shared' || rawArgs.scope === 'seat' ? { scope: rawArgs.scope } : {}),
+          ...(typeof rawArgs.targetSeatId === 'string' ? { targetSeatId: rawArgs.targetSeatId } : {}),
+          ...(rawArgs.classification === 'public' || rawArgs.classification === 'internal' || rawArgs.classification === 'confidential'
+            ? { classification: rawArgs.classification }
+            : {}),
+          supersedeOld: rawArgs.supersedeOld !== false,
+          confirm: rawArgs.confirm === true,
+        })
+        if (!res.ok) return { ok: false, error: res.error, extractable: false }
+        return {
+          ok: true,
+          status: res.status,
+          proposalId: res.proposal.id,
+          fileName: res.proposal.title,
+          targetScope: res.proposal.targetScope,
+          chunkCount: res.readability.chunkCount,
+          tocCount: res.readability.toc.length,
+          ...(res.proposal.supersededRelPath !== undefined ? { supersededFile: res.proposal.supersededRelPath } : {}),
+          ...(res.proposal.archivedRelPath !== undefined ? { archivedRelPath: res.proposal.archivedRelPath } : {}),
+          ...(res.proposal.writtenRelPath !== undefined ? { writtenRelPath: res.proposal.writtenRelPath } : {}),
+        }
+      },
+    })
+  }
+}
+
+export function installGrowthCoordinator(ctx: Context, host: CabinetHostService): CabinetGrowthCoordinator {
+  const coordinator = new CabinetGrowthCoordinator(ctx, host)
+  ctx.effect(() => () => { coordinator.dispose() }, 'cabinet-host.growthCoordinator')
+  return coordinator
+}

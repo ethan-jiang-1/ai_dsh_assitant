@@ -10,8 +10,9 @@
   - `shared/commitments.md`：显式承诺账本（带原话与来源锚点）；
   - `shared/conflicts.json`：记忆矛盾冻结队列（待人二选一）；
   - `shared/memory-proposals.json`：V3 来源分轨记忆提案与 1-click 确认/撤回记录。每条记录携带 `origin`（`user-explicit` 仅用于主人逐字原话；主理人引申与后台归纳分别为 `model-synthesis` / `reflection`）与 `sourceQuote` / `synthesis` / `scope` / `confidence` / `reviewTrigger` 溯源字段；该文件是来源的**长期**载体，面板的「为什么记这个」不受回执 TTL 影响；
+  - `shared/growth-proposals.json` & `shared/growth-telemetry.json`：V6 指令层（`skill` / 避坑补丁 / 规则）与资料入库待审提案及宿主权威遥测账本（记录标准 `skill`/`kb_search` 工具真实命中、负反馈与离线标杆案例，绝不写入 `ignorable: true` 会话插件事件）；
   - `shared/confidential/`：仅高密级席位可读的机密资料区；
-  - `shared/knowledge/`：跨席位共享只读知识集合目录（按 `index.yaml` 声明 `classification` / `trust`，可由 `kb_search` 检索）；
+  - `shared/knowledge/`：跨席位共享只读知识集合目录（按 `index.yaml` 声明 `classification` / `trust`，可由 `kb_search` 检索；被新版替代的旧文档归档至点开头目录 `.archive/`，自动排除在索引之外）；
   - `dispatches.json`：V3 异步跨席委派持久化队列（进程重启时自动将未完在途单标为 `interrupted`；`deliverableDir` 只在该派单自身的 `childSessionId` / `toSessionId` 上由 `present` / `verify_deliverable` 工具事件与 `deliverables/presented` 落定，不从回复散文正则抠，`steps[]` 记录执行期真实里程碑）；
   - `shared/matters.json`：独立专事台账。`status` 六档 `active → waiting_approval → pending_confirm → turned → delivered → archived`：**`delivered` 只在交付文件存在且文件自述已定稿时成立**（文件显式 `draft`/`for review` 一律落 `pending_confirm`，`deliverableState` 记录该判定，此时仅在存在待决项或原生提问时才进入「等你拍板」提醒）；`pendingItems[]` 保存结构化待拍板/待回填项（`id` 按标签稳定哈希、`label` 保留完整决策文本、`source` 记录来源），每次抽取按标签并集合并并保证 `id` 唯一，回合结束不清零，仅由主人答复或契约转正消解；`状态：`、引用块、口径纪律与流程说明等元信息行不进入列表；`deliverableDirs[]` 只收 desk 内真实存在且归属本事项的交付目录（通配符与已被别的事项声明的目录剔除）；
   - `shared/routines.json`：常规流程声明。除触发方式与上次结果外，记录 `sourceSessionId` / `sourceQuote`（这条例程出自哪次对话哪句话）与 `lastTrigger`（`{kind, reason, at, files?}`，结构化触发原因）；`desk-inbox` 类例程在 `inbox/` 为空时不唤醒专席，只落「手动试跑（收件箱当前为空）」；

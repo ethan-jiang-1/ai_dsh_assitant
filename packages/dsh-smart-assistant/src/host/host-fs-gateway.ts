@@ -13,7 +13,7 @@
  * @module dsh-smart-assistant/host/host-fs-gateway
  */
 import { createHash } from 'node:crypto'
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { isInsideDir, resolveCanonicalSync } from 'cabinet-core'
 
@@ -290,4 +290,79 @@ export function readMatchingHostVerificationReceipt(
   }
   const candidates = typeof currentDocumentTexts === 'string' ? [currentDocumentTexts] : currentDocumentTexts
   return candidates.some(text => entry.contentSha256 === sha256Text(text)) ? entry : undefined
+}
+
+export interface IngestKnowledgeFileInput {
+  readonly sourceCanonicalPath: string
+  readonly targetDir: string
+  readonly fileName: string
+  readonly supersedeFileName?: string
+  readonly indexMeta?: {
+    readonly id: string
+    readonly title: string
+    readonly description: string
+    readonly classification: 'public' | 'internal' | 'confidential'
+    readonly trust: 'curated' | 'external-untrusted'
+  }
+}
+
+export interface IngestKnowledgeFileResult {
+  readonly targetAbsPath: string
+  readonly archivedAbsPath?: string
+}
+
+/**
+ * Copy a verified regular file into a cabinet knowledge directory via host-fs-gateway (Gate 2),
+ * optionally archiving a superseded older version into `.archive/` (dot-prefixed so FTS5 skips it)
+ * and seeding `index.yaml` when absent.
+ */
+export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): IngestKnowledgeFileResult {
+  const safeBase = input.fileName.replace(/[/\\:\0]/gu, '_').replace(/^\.+/u, '').trim()
+  if (safeBase === '' || safeBase === 'index.yaml') {
+    throw new Error(`Invalid knowledge target filename: "${input.fileName}"`)
+  }
+  const srcStat = lstatSync(input.sourceCanonicalPath)
+  if (srcStat.isSymbolicLink() || !srcStat.isFile()) {
+    throw new Error(`Refusing non-regular source file: ${input.sourceCanonicalPath}`)
+  }
+
+  mkdirSync(input.targetDir, { recursive: true })
+  let archivedAbsPath: string | undefined
+  if (input.supersedeFileName !== undefined && input.supersedeFileName !== '') {
+    const oldAbs = join(input.targetDir, input.supersedeFileName)
+    if (existsSync(oldAbs)) {
+      const archiveDir = join(input.targetDir, '.archive')
+      mkdirSync(archiveDir, { recursive: true })
+      const stamp = new Date().toISOString().replace(/[:.]/gu, '-').slice(0, 19)
+      archivedAbsPath = join(archiveDir, `${stamp}-${input.supersedeFileName}`)
+      renameSync(oldAbs, archivedAbsPath)
+    }
+  }
+
+  const targetAbsPath = join(input.targetDir, safeBase)
+  const tmpPath = `${targetAbsPath}.${process.pid}.tmp`
+  copyFileSync(input.sourceCanonicalPath, tmpPath)
+  renameSync(tmpPath, targetAbsPath)
+
+  if (input.indexMeta !== undefined) {
+    const indexPath = join(input.targetDir, 'index.yaml')
+    if (!existsSync(indexPath)) {
+      const yaml = [
+        `id: ${input.indexMeta.id}`,
+        `title: ${JSON.stringify(input.indexMeta.title)}`,
+        `description: ${JSON.stringify(input.indexMeta.description)}`,
+        `classification: ${input.indexMeta.classification}`,
+        `trust: ${input.indexMeta.trust}`,
+        '',
+      ].join('\n')
+      const idxTmp = `${indexPath}.${process.pid}.tmp`
+      writeFileSync(idxTmp, yaml, 'utf8')
+      renameSync(idxTmp, indexPath)
+    }
+  }
+
+  return {
+    targetAbsPath,
+    ...(archivedAbsPath !== undefined ? { archivedAbsPath } : {}),
+  }
 }

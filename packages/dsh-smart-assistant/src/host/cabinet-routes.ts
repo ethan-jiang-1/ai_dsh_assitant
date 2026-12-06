@@ -18,6 +18,7 @@ import {
   handlePinMemory,
 } from './routes/brain-routes.ts'
 import { handleDeliverable, handleSource } from './routes/deliverable-routes.ts'
+import { handleGrowth } from './routes/growth-routes.ts'
 import { handleGetState, handlePostDesk, handlePostSeat, handleSeatDirect } from './routes/state-and-seat.ts'
 import { handleDispatch, handleInbox, handleMatter, handleRoutine, handleTurnIntent } from './routes/workflow-routes.ts'
 import type { CabinetHostService } from './service.ts'
@@ -36,6 +37,7 @@ export function registerCabinetRoutes(
     { path: '/api/cabinet.file', methods: ['GET', 'POST'] as const, handler: (req: Request) => handleFile(host, req) },
     { path: '/api/cabinet.conflict', methods: ['POST'] as const, handler: (req: Request) => handleConflict(host, req) },
     { path: '/api/cabinet.memory-proposal', methods: ['POST'] as const, handler: (req: Request) => handleMemoryProposal(host, req) },
+    { path: '/api/cabinet.growth', methods: ['POST'] as const, handler: (req: Request) => handleGrowth(ctx, host, roster, req) },
     { path: '/api/cabinet.inbox', methods: ['POST'] as const, handler: (req: Request) => handleInbox(ctx, host, roster, req) },
     { path: '/api/cabinet.dispatch', methods: ['POST'] as const, handler: (req: Request) => handleDispatch(roster, req) },
     { path: '/api/cabinet.turn-intent', methods: ['POST'] as const, handler: (req: Request) => handleTurnIntent(host, req) },

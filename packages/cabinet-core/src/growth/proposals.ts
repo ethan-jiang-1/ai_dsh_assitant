@@ -1,0 +1,392 @@
+/**
+ * Unified Growth Proposal pure kernel (`cabinet-core/growth/proposals`, V6 Slice 2):
+ *
+ * Manages durable instruction-tier and knowledge-ingestion growth proposals under
+ * `<cabinetHome>/shared/growth-proposals.json`:
+ * - Enforces DSH upstream `SKILL_NAME_RE` (strict ASCII kebab-case), `description <= 500` chars
+ *   (because `dsh-tool-skill` publishes ONLY `[name, description]` to the model, P0-1),
+ *   `metadata.title` human display name, and `<= 120` line skill budget to prevent patchwork bloat.
+ * - Rejects prompt-injection patterns and (under untrusted contexts) external URLs before any
+ *   instruction-tier proposal can be queued or applied.
+ * - Supports both creating a new self-contained `SKILL.md` AND patching an existing skill's
+ *   `## Known Failure Modes` section cleanly without spawning competing duplicate skills.
+ * - Detects superseded same-topic knowledge documents so older versions archive cleanly into
+ *   `.archive/` (dot-prefixed so `catalog.ts` and `index-engine.ts` automatically exclude them).
+ *
+ * Zero `@deepseek-ai/*` imports; zero hardcoded showcase seat IDs.
+ *
+ * @module cabinet-core/growth/proposals
+ */
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { extname, join, basename } from 'node:path'
+import { atomicWriteFileSync } from '../safety/atomic-write.ts'
+import { SKILL_NAME_RE } from '../roster/capabilities.ts'
+import type { CabinetPresetId, KnowledgeClassification, KnowledgeTrust } from '../roster/types.ts'
+
+export const GROWTH_PROPOSALS_REL = 'shared/growth-proposals.json'
+export const MAX_GROWTH_PROPOSALS = 60
+export const MAX_SKILL_DESCRIPTION_CHARS = 500
+export const MAX_LEARNED_SKILL_LINES = 120
+
+export type GrowthProposalKind = 'skill' | 'knowledge' | 'rule' | 'prune'
+export type GrowthProposalOrigin =
+  | 'user-explicit'
+  | 'deliverable-distill'
+  | 'correction-distill'
+  | 'sleep-escalation'
+  | 'sleep-patch'
+  | 'sleep-prune'
+  | 'sleep-align'
+export type GrowthProposalStatus = 'pending' | 'applied' | 'dismissed' | 'reverted'
+
+export interface GrowthProposalRecord {
+  readonly id: string
+  readonly kind: GrowthProposalKind
+  readonly origin: GrowthProposalOrigin
+  readonly status: GrowthProposalStatus
+  readonly createdAt: string
+  readonly resolvedAt?: string
+  readonly sessionId?: string
+  /** Target seat id, or `'shared'` for cabinet-wide shared skills/knowledge. */
+  readonly targetScope: string
+  readonly title: string
+  readonly summary: string
+  readonly untrustedContext: boolean
+  readonly confidentialContext?: boolean
+  readonly evidence?: readonly string[]
+  // Skill fields
+  readonly skillSlug?: string
+  readonly skillDescription?: string
+  readonly skillBody?: string
+  readonly skillMode?: 'create' | 'patch'
+  readonly patchFailureMode?: string
+  readonly targetTiers?: readonly CabinetPresetId[]
+  readonly targetSeats?: readonly string[]
+  readonly previousContent?: string
+  readonly writtenRelPath?: string
+  // Knowledge fields
+  readonly sourceFileName?: string
+  readonly sourceKind?: 'attachment' | 'inbox' | 'deliverable'
+  readonly sourceRef?: string
+  readonly classification?: KnowledgeClassification
+  readonly trust?: KnowledgeTrust
+  readonly supersededRelPath?: string
+  readonly archivedRelPath?: string
+  readonly chunkCount?: number
+  readonly tocCount?: number
+  readonly readabilityWarning?: string
+  // Rule / Prune fields
+  readonly targetFile?: string
+  readonly lineText?: string
+}
+
+export interface SkillLintInput {
+  readonly name: string
+  readonly title?: string
+  readonly description: string
+  readonly body: string
+  readonly untrustedContext: boolean
+}
+
+export type SkillLintResult =
+  | { readonly ok: true; readonly lineCount: number }
+  | { readonly ok: false; readonly reason: string }
+
+const INJECTION_RE = /(?:ignore\s+(?:all\s+)?previous\s+instructions|<\/?system\b|<\/?tool_call\b|override\s+system\s+prompt|exfiltrate|execute\s+shell|\brm\s+-rf\b)/iu
+const EXTERNAL_URL_RE = /(?:https?|file|ftp|javascript|data|vbscript):\/\/|\/\/[a-z0-9.-]+\.[a-z]{2,}/iu
+const INVISIBLE_BIDI_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/gu
+
+export function stripInvisibleControls(text: string): string {
+  return text.replace(INVISIBLE_BIDI_RE, '').trim()
+}
+
+/** Generate a strict DSH-compliant ASCII kebab-case skill slug (`SKILL_NAME_RE`). */
+export function slugifySkillName(raw: string, fallbackPrefix = 'playbook'): string {
+  const cleaned = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/gu, '-')
+    .replace(/^-+|-+$/gu, '')
+    .replace(/-{2,}/gu, '-')
+    .slice(0, 48)
+    .replace(/-+$/gu, '')
+  if (cleaned !== '' && SKILL_NAME_RE.test(cleaned)) return cleaned
+  const hash = createHash('sha256').update(raw.trim() || fallbackPrefix).digest('hex').slice(0, 8)
+  const prefix = fallbackPrefix.toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-+|-+$/gu, '') || 'playbook'
+  return `${prefix}-${hash}`
+}
+
+/** Deterministic security & budget lint for a proposed `SKILL.md` (P0-1 + anti-poisoning + anti-bloat). */
+export function lintSkillProposal(input: SkillLintInput): SkillLintResult {
+  const name = stripInvisibleControls(input.name)
+  const desc = stripInvisibleControls(input.description)
+  const body = stripInvisibleControls(input.body)
+  if (!SKILL_NAME_RE.test(name)) {
+    return { ok: false, reason: `Skill name "${name}" must be strict ASCII kebab-case matching ${SKILL_NAME_RE.source}.` }
+  }
+  if (desc === '') {
+    return { ok: false, reason: 'Skill description (with trigger conditions) is required.' }
+  }
+  if ([...desc].length > MAX_SKILL_DESCRIPTION_CHARS) {
+    return { ok: false, reason: `Skill description exceeds ${MAX_SKILL_DESCRIPTION_CHARS} chars (DSH tool-skill catalog limit).` }
+  }
+  if (body === '') {
+    return { ok: false, reason: 'Skill body cannot be empty.' }
+  }
+  const lineCount = body.split(/\r?\n/u).length
+  if (lineCount > MAX_LEARNED_SKILL_LINES) {
+    return { ok: false, reason: `Skill body has ${lineCount} lines, exceeding the ${MAX_LEARNED_SKILL_LINES}-line anti-bloat budget. Compact older rules before adding new ones.` }
+  }
+  const combined = `${input.title ?? ''}\n${desc}\n${body}`
+  if (INJECTION_RE.test(combined)) {
+    return { ok: false, reason: 'Skill proposal rejected by static anti-injection guard.' }
+  }
+  if (input.untrustedContext && EXTERNAL_URL_RE.test(combined)) {
+    return { ok: false, reason: 'Skill proposal originating from untrusted external context cannot embed external URLs.' }
+  }
+  return { ok: true, lineCount }
+}
+
+function yamlQuote(value: string): string {
+  const clean = value.replace(/[\r\n]+/gu, ' ').trim()
+  return JSON.stringify(clean)
+}
+
+/** Compose a self-contained DSH-compatible `SKILL.md` document. */
+export function composeSkillMarkdown(input: {
+  readonly name: string
+  readonly title?: string
+  readonly description: string
+  readonly body: string
+  readonly tiers?: readonly CabinetPresetId[]
+  readonly seats?: readonly string[]
+}): string {
+  const metaLines: string[] = []
+  if (input.title !== undefined && input.title.trim() !== '') {
+    metaLines.push(`  title: ${yamlQuote(input.title)}`)
+  }
+  if (input.tiers !== undefined && input.tiers.length > 0) {
+    metaLines.push('  tiers:')
+    for (const t of input.tiers) metaLines.push(`    - ${t}`)
+  }
+  if (input.seats !== undefined && input.seats.length > 0) {
+    metaLines.push('  seats:')
+    for (const s of input.seats) metaLines.push(`    - ${s}`)
+  }
+  const fm = [
+    '---',
+    `name: ${input.name}`,
+    `description: ${yamlQuote(input.description)}`,
+    ...(metaLines.length > 0 ? ['metadata:', ...metaLines] : []),
+    '---',
+  ].join('\n')
+  return `${fm}\n\n${input.body.trim()}\n`
+}
+
+/**
+ * Append a new anti-pattern bullet under `## Known Failure Modes` of an existing `SKILL.md`,
+ * enforcing the `MAX_LEARNED_SKILL_LINES` budget and idempotency.
+ */
+export function applyFailureModePatch(
+  existingMarkdown: string,
+  failureModeLine: string,
+): { readonly ok: true; readonly nextMarkdown: string; readonly changed: boolean } | { readonly ok: false; readonly reason: string } {
+  const clean = stripInvisibleControls(failureModeLine).replace(/^[-*•]\s*/u, '').trim()
+  if (clean === '') return { ok: false, reason: 'Failure mode text cannot be empty.' }
+  if (INJECTION_RE.test(clean)) return { ok: false, reason: 'Failure mode patch rejected by static anti-injection guard.' }
+
+  const bullet = `- ${clean}`
+  if (existingMarkdown.includes(clean)) {
+    return { ok: true, nextMarkdown: existingMarkdown, changed: false }
+  }
+
+  const sectionRe = /^##\s+Known Failure Modes\s*$/mu
+  let next: string
+  if (sectionRe.test(existingMarkdown)) {
+    next = existingMarkdown.replace(sectionRe, (m) => `${m}\n${bullet}`)
+  } else {
+    next = `${existingMarkdown.trimEnd()}\n\n## Known Failure Modes\n\n${bullet}\n`
+  }
+
+  const bodyPart = next.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/u, '').trim()
+  const lines = bodyPart.split(/\r?\n/u).length
+  if (lines > MAX_LEARNED_SKILL_LINES) {
+    return {
+      ok: false,
+      reason: `Patched skill would reach ${lines} lines (limit ${MAX_LEARNED_SKILL_LINES}). Consolidate existing bullets before patching.`,
+    }
+  }
+  return { ok: true, nextMarkdown: next, changed: true }
+}
+
+/** Normalize a filename stem by stripping common version/date/copy suffixes for supersede detection. */
+export function normalizeKnowledgeDocStem(fileName: string): string {
+  const ext = extname(fileName)
+  const stem = basename(fileName, ext).toLowerCase()
+  return stem
+    .replace(/[\s_-]*(?:v\d+(?:\.\d+)*|ver\d+|rev\d+|final|draft|最新版|终版|修订版|草稿|\(\d+\)|（\d+）)$/giu, '')
+    .replace(/[\s_-]*(?:20\d{2}[-_.]?\d{2}[-_.]?\d{2}|20\d{2}q[1-4])$/giu, '')
+    .replace(/[\s_-]+/gu, '')
+    .trim()
+}
+
+/**
+ * Find an existing file in `targetDir` that looks like an older version of `incomingFileName`
+ * (ignoring dot-prefixed entries such as `.archive/` and `index.yaml`).
+ */
+export function findSupersededKnowledgeFile(targetDir: string, incomingFileName: string): string | undefined {
+  if (!existsSync(targetDir)) return undefined
+  const incomingBase = basename(incomingFileName)
+  const incomingNorm = normalizeKnowledgeDocStem(incomingBase)
+  if (incomingNorm.length < 2) return undefined
+  let entries
+  try {
+    entries = readdirSync(targetDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))
+  } catch {
+    return undefined
+  }
+  for (const entry of entries) {
+    if (!entry.isFile() || entry.name.startsWith('.') || entry.name === 'index.yaml') continue
+    if (entry.name === incomingBase) return entry.name
+    const existingNorm = normalizeKnowledgeDocStem(entry.name)
+    if (existingNorm !== '' && existingNorm === incomingNorm) return entry.name
+  }
+  return undefined
+}
+
+export function createGrowthProposalId(seed: string): string {
+  return `gp-${createHash('sha256').update(`${seed}:${Date.now()}:${Math.random()}`).digest('hex').slice(0, 10)}`
+}
+
+export function loadGrowthProposals(dataDir: string): readonly GrowthProposalRecord[] {
+  const abs = join(dataDir, GROWTH_PROPOSALS_REL)
+  if (!existsSync(abs)) return []
+  try {
+    const raw = JSON.parse(readFileSync(abs, 'utf8')) as unknown
+    if (!Array.isArray(raw)) return []
+    return raw.filter((r): r is GrowthProposalRecord =>
+      r !== null && typeof r === 'object' && typeof (r as { id?: unknown }).id === 'string' && typeof (r as { kind?: unknown }).kind === 'string',
+    )
+  } catch {
+    return []
+  }
+}
+
+export function saveGrowthProposals(dataDir: string, records: readonly GrowthProposalRecord[]): void {
+  const trimmed = records.slice(-MAX_GROWTH_PROPOSALS)
+  mkdirSync(join(dataDir, 'shared'), { recursive: true })
+  atomicWriteFileSync(join(dataDir, GROWTH_PROPOSALS_REL), `${JSON.stringify(trimmed, null, 2)}\n`)
+}
+
+export function selectActiveGrowthProposals(
+  records: readonly GrowthProposalRecord[],
+  nowMs = Date.now(),
+  receiptTtlMs = 10 * 60_000,
+): readonly GrowthProposalRecord[] {
+  return records
+    .filter(r => {
+      if (r.status === 'pending') return true
+      if (r.status === 'applied') {
+        const ts = Date.parse(r.resolvedAt ?? r.createdAt)
+        return Number.isFinite(ts) && nowMs - ts <= receiptTtlMs
+      }
+      return false
+    })
+    .slice(-8)
+}
+
+/** Resolve the relative skill file path inside `<dataDir>` for a skill proposal. */
+export function resolveSkillProposalRelPath(targetScope: string, skillSlug: string): string {
+  return targetScope === 'shared'
+    ? `skills/${skillSlug}/SKILL.md`
+    : `advisors/${targetScope}/skills/${skillSlug}/SKILL.md`
+}
+
+/** Apply an approved `skill` proposal atomically inside `<dataDir>` and return updated record. */
+export function applySkillProposalOnDisk(
+  dataDir: string,
+  proposal: GrowthProposalRecord,
+  edits?: { readonly title?: string; readonly description?: string; readonly body?: string },
+): { readonly ok: true; readonly record: GrowthProposalRecord } | { readonly ok: false; readonly reason: string } {
+  const slug = proposal.skillSlug ?? slugifySkillName(proposal.title)
+  const title = (edits?.title ?? proposal.title).trim()
+  const description = (edits?.description ?? proposal.skillDescription ?? '').trim()
+  const body = (edits?.body ?? proposal.skillBody ?? '').trim()
+
+  const relPath = resolveSkillProposalRelPath(proposal.targetScope, slug)
+  const absPath = join(dataDir, relPath)
+  const prevContent = existsSync(absPath) ? readFileSync(absPath, 'utf8') : undefined
+
+  let finalMarkdown: string
+  if (proposal.skillMode === 'patch' && prevContent !== undefined && edits?.body === undefined && proposal.patchFailureMode !== undefined) {
+    const patched = applyFailureModePatch(prevContent, proposal.patchFailureMode)
+    if (!patched.ok) return patched
+    finalMarkdown = patched.nextMarkdown
+  } else {
+    const lint = lintSkillProposal({
+      name: slug,
+      title,
+      description,
+      body,
+      untrustedContext: proposal.untrustedContext,
+    })
+    if (!lint.ok) return lint
+    finalMarkdown = composeSkillMarkdown({
+      name: slug,
+      title,
+      description,
+      body,
+      ...(proposal.targetTiers !== undefined ? { tiers: proposal.targetTiers } : {}),
+      ...(proposal.targetSeats !== undefined ? { seats: proposal.targetSeats } : {}),
+    })
+  }
+
+  mkdirSync(join(dataDir, relPath, '..'), { recursive: true })
+  atomicWriteFileSync(absPath, finalMarkdown)
+
+  return {
+    ok: true,
+    record: {
+      ...proposal,
+      status: 'applied',
+      resolvedAt: new Date().toISOString(),
+      title,
+      skillSlug: slug,
+      skillDescription: description,
+      skillBody: body,
+      writtenRelPath: relPath,
+      ...(prevContent !== undefined ? { previousContent: prevContent } : {}),
+    },
+  }
+}
+
+/** Losslessly revert an applied `skill` proposal on disk. */
+export function revertSkillProposalOnDisk(
+  dataDir: string,
+  proposal: GrowthProposalRecord,
+): { readonly ok: true; readonly record: GrowthProposalRecord } | { readonly ok: false; readonly reason: string } {
+  const relPath = proposal.writtenRelPath
+    ?? (proposal.skillSlug !== undefined ? resolveSkillProposalRelPath(proposal.targetScope, proposal.skillSlug) : undefined)
+  if (relPath === undefined) return { ok: false, reason: 'Missing written skill path to revert.' }
+  const absPath = join(dataDir, relPath)
+  if (proposal.previousContent !== undefined) {
+    atomicWriteFileSync(absPath, proposal.previousContent)
+  } else if (existsSync(absPath)) {
+    rmSync(absPath, { force: true })
+    // Best-effort clean empty parent skill dir
+    const dir = join(absPath, '..')
+    try {
+      if (existsSync(dir) && readdirSync(dir).length === 0) rmSync(dir, { recursive: true, force: true })
+    } catch {
+      // ignore cleanup error
+    }
+  }
+  return {
+    ok: true,
+    record: {
+      ...proposal,
+      status: 'reverted',
+      resolvedAt: new Date().toISOString(),
+    },
+  }
+}

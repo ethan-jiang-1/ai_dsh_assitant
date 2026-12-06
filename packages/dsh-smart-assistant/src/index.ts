@@ -17,6 +17,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { installBrainHooks, type BrainHooksHandle } from './host/brain-hooks.ts'
 import { formatCabinetDiagnostics, installDiagnosticsCommand } from './host/diagnostics-command.ts'
+import { installGrowthCoordinator, type CabinetGrowthCoordinator } from './host/growth-coordinator.ts'
 import { installIfcHooks } from './host/ifc-hooks.ts'
 import {
   CABINET_HOST_LOG_MAX_BYTES,
@@ -40,6 +41,7 @@ import { installVerifyTools } from './host/verify-tool.ts'
 export { CabinetHostService, type CabinetHostConfig } from './host/service.ts'
 export { installIfcHooks } from './host/ifc-hooks.ts'
 export { installBrainHooks, type BrainHooksHandle } from './host/brain-hooks.ts'
+export { installGrowthCoordinator, CabinetGrowthCoordinator } from './host/growth-coordinator.ts'
 export { installVerifyTools } from './host/verify-tool.ts'
 export { formatCabinetDiagnostics, installDiagnosticsCommand }
 export {
@@ -61,6 +63,7 @@ export {
 declare module '@deepseek-ai/cordis' {
   interface Context {
     cabinetBrain?: BrainHooksHandle
+    cabinetGrowth?: CabinetGrowthCoordinator
   }
 }
 
@@ -83,6 +86,8 @@ export function apply(ctx: Context, config: Config = {}): void {
   ctx.provide('cabinetBrain', brainHooks)
   installVerifyTools(ctx, host)
   installScopedSkillProviders(ctx, host)
+  const growth = installGrowthCoordinator(ctx, host)
+  ctx.provide('cabinetGrowth', growth)
   if (config.diagnosticsCommand === true) {
     installDiagnosticsCommand(ctx, host)
   }

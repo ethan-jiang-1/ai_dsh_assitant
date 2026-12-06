@@ -1,0 +1,169 @@
+/**
+ * V6 Slice 2 real-stack host tests for `CabinetGrowthCoordinator`:
+ * - P1-4: mounts `propose_skill` and `ingest_knowledge` on BOTH primary and 1v1 specialist root
+ *   sessions (and skips subagents); HMR-safe removal on `dispose()`.
+ * - End-to-end `propose_skill` → pending (disk untouched) → confirm → live `ctx.skills.list()`
+ *   hot-reloads new skill → revert removes it cleanly.
+ * - End-to-end `ingest_knowledge` with `.archive/` v1 superseding + honest refusal on scanned PDF.
+ * - P0-4: deterministic hit telemetry recorded on `tools/result` for `skill` / `kb_search`.
+ */
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  createRealCabinetHarness,
+  type RealCabinetHarness,
+} from './helpers/real-cabinet-harness.ts'
+
+const activeHarnesses: RealCabinetHarness[] = []
+
+afterEach(async () => {
+  await Promise.all(activeHarnesses.splice(0).map(h => h.dispose()))
+})
+
+describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
+  it('mounts propose_skill & ingest_knowledge on primary AND 1v1 specialist roots, hot-reloads approved skills, and cleans up on dispose (P1-4 + Rung 3)', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+
+    const manifest = harness.host.getManifest()
+    const primarySeat = manifest.seats.find(s => s.primary === true) ?? manifest.seats[0]!
+    const specialistSeat = manifest.seats.find(s => s.primary !== true)!
+
+    const primaryAgent = await harness.createAgent({
+      sessionId: 'v6-s2-primary',
+      cwd: harness.deskDir,
+      presetId: primarySeat.preset,
+      seatId: primarySeat.id,
+    })
+    const specAgent = await harness.createAgent({
+      sessionId: 'v6-s2-spec-1v1',
+      cwd: harness.deskDir,
+      presetId: specialistSeat.preset,
+      seatId: specialistSeat.id,
+    })
+
+    const primaryTools = harness.ctx.tools.schemas(primaryAgent).map(t => t.name)
+    const specTools = harness.ctx.tools.schemas(specAgent).map(t => t.name)
+    expect(primaryTools).toContain('propose_skill')
+    expect(primaryTools).toContain('ingest_knowledge')
+    expect(specTools).toContain('propose_skill')
+    expect(specTools).toContain('ingest_knowledge')
+
+    const growth = harness.ctx.cabinetGrowth!
+    expect(growth).toBeDefined()
+
+    // Non-primary seat proposing shared skill is safely constrained to its own seat scope!
+    const proposed = await growth.proposeSkill({
+      sessionId: String(specAgent.id),
+      callerSeat: specialistSeat,
+      title: '毛利扣非测算打法',
+      slug: 'margin-adjusted-check',
+      description: 'Use when reviewing quarterly gross margin excluding one-off subsidies.',
+      body: '1. Strip one-off subsidies.\n2. Recompute via cabinet_calc.',
+      scope: 'shared',
+    })
+    expect(proposed.ok).toBe(true)
+    if (!proposed.ok) return
+    expect(proposed.proposal.targetScope).toBe(specialistSeat.id)
+    expect(proposed.proposal.status).toBe('pending')
+
+    // Pending proposal MUST NOT touch disk yet
+    const skillPath = join(harness.dataDir, 'advisors', specialistSeat.id, 'skills', 'margin-adjusted-check', 'SKILL.md')
+    expect(existsSync(skillPath)).toBe(false)
+
+    // Confirm -> writes SKILL.md AND immediately hot-reloads on the live specialist session
+    const confirmed = await growth.resolveProposal(proposed.proposal.id, 'confirm')
+    expect(confirmed.ok).toBe(true)
+    expect(existsSync(skillPath)).toBe(true)
+    const afterConfirmNames = (await harness.ctx.skills.list({ cwd: harness.deskDir, scope: specAgent })).map(s => s.name)
+    expect(afterConfirmNames).toContain('margin-adjusted-check')
+
+    // Patch existing skill with Known Failure Mode
+    const patchProp = await growth.proposeSkill({
+      sessionId: String(specAgent.id),
+      callerSeat: specialistSeat,
+      title: '毛利扣非测算打法',
+      slug: 'margin-adjusted-check',
+      description: 'Use when reviewing quarterly gross margin excluding one-off subsidies.',
+      body: '1. Strip one-off subsidies.',
+      mode: 'patch',
+      failureMode: '每月 5 号前须标明暂估口径。',
+    })
+    expect(patchProp.ok).toBe(true)
+    if (patchProp.ok) {
+      const patched = await growth.resolveProposal(patchProp.proposal.id, 'confirm')
+      expect(patched.ok).toBe(true)
+    }
+
+    // Revert removes skill cleanly and refreshes live catalog
+    const reverted = await growth.resolveProposal(proposed.proposal.id, 'revert')
+    expect(reverted.ok).toBe(true)
+    expect(existsSync(skillPath)).toBe(false)
+    const afterRevertNames = (await harness.ctx.skills.list({ cwd: harness.deskDir, scope: specAgent })).map(s => s.name)
+    expect(afterRevertNames).not.toContain('margin-adjusted-check')
+
+    // HMR safety: dispose removes tools cleanly
+    growth.dispose()
+    const toolsAfterDispose = harness.ctx.tools.schemas(primaryAgent).map(t => t.name)
+    expect(toolsAfterDispose).not.toContain('propose_skill')
+    expect(toolsAfterDispose).not.toContain('ingest_knowledge')
+  })
+
+  it('ingests readable documents with .archive/ superseding and honestly refuses unextractable scanned PDFs', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+
+    const primarySeat = harness.host.getManifest().seats.find(s => s.primary === true) ?? harness.host.getManifest().seats[0]!
+    const growth = harness.ctx.cabinetGrowth!
+    const inboxDir = join(harness.deskDir, 'inbox')
+    mkdirSync(inboxDir, { recursive: true })
+
+    // Seed v1 directly in shared/knowledge
+    const sharedKb = join(harness.dataDir, 'shared', 'knowledge')
+    mkdirSync(sharedKb, { recursive: true })
+    writeFileSync(join(sharedKb, 'budget-policy-v1.md'), '# V1\nOLD-V1-STALE-TOKEN\n', 'utf8')
+
+    // Ingest v2 from inbox
+    const v2Src = join(inboxDir, 'budget-policy-v2.md')
+    writeFileSync(v2Src, '# 2026 Budget Policy\n## Adjusted Margin\nNEW-V2-CANONICAL-TOKEN excluding subsidies.\n', 'utf8')
+    const ingested = await growth.ingestKnowledgeFile({
+      sourceAbsPath: v2Src,
+      fileName: 'budget-policy-v2.md',
+      sourceKind: 'inbox',
+      sourceRef: 'inbox/budget-policy-v2.md',
+      callerSeat: primarySeat,
+      scope: 'shared',
+      classification: 'internal',
+      supersedeOld: true,
+      confirm: true,
+    })
+    expect(ingested.ok).toBe(true)
+    if (ingested.ok) {
+      expect(ingested.status).toBe('applied')
+      expect(ingested.proposal.archivedRelPath).toContain('.archive/')
+    }
+
+    // Verify v2 is searchable and superseded v1 in `.archive/` is NOT returned
+    const collections = harness.host.resolveSeatKnowledge(primarySeat, false)
+    const searchV2 = await harness.host.knowledgeIndex.search({ query: 'NEW-V2-CANONICAL-TOKEN', collections })
+    expect(searchV2.hits.length).toBeGreaterThan(0)
+    const searchV1 = await harness.host.knowledgeIndex.search({ query: 'OLD-V1-STALE-TOKEN', collections })
+    expect(searchV1.hits.length).toBe(0)
+
+    // Unextractable scanned PDF MUST be refused honestly without writing into knowledge/
+    const scanPdf = join(inboxDir, 'scan-only.pdf')
+    writeFileSync(scanPdf, '%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n', 'utf8')
+    const pdfRes = await growth.ingestKnowledgeFile({
+      sourceAbsPath: scanPdf,
+      fileName: 'scan-only.pdf',
+      sourceKind: 'inbox',
+      sourceRef: 'inbox/scan-only.pdf',
+      callerSeat: primarySeat,
+      scope: 'shared',
+      confirm: true,
+    })
+    expect(pdfRes.ok).toBe(false)
+    expect(existsSync(join(sharedKb, 'scan-only.pdf'))).toBe(false)
+  })
+})
