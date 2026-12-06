@@ -4,9 +4,23 @@
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { join, dirname } from 'node:path'
 import { pinnedTagFrom } from '../../tools/maintenance/sync-bookkeeping.mjs'
 import { guardDirectExecution, read } from './shared.mjs'
+
+const pkgRequire = createRequire(new URL('../../packages/dsh-smart-assistant/package.json', import.meta.url))
+/**
+ * @typedef {{
+ *   valid(v: string): string | null,
+ *   validRange(range: string): string | null,
+ *   satisfies(version: string, range: string, opts?: { includePrerelease?: boolean }): boolean,
+ *   minVersion(range: string): { version: string } | null,
+ *   lt(a: { version: string } | string, b: { version: string } | string): boolean,
+ * }} SemverApi
+ */
+/** @type {SemverApi} */
+const semver = pkgRequire('semver')
 
 /**
  * Run a git read command against `cwd` and return trimmed stdout or `undefined` on failure.
@@ -98,14 +112,17 @@ export function tagVersionProblems({ tags }) {
 
 /**
  * Gate 6a: Harness packages stay in `peerDependencies`, `cabinet-core` is never a runtime dependency,
- * `typecheck` uses `--noEmit`, root `typecheck` includes `cabinet-core`, and `engines` + pin ledger agree.
- * @param {{ packageJsonPath: string, upstreamPath: string, rootPackageJsonPath?: string, verificationPath?: string }} input
+ * `typecheck` uses `--noEmit`, root `typecheck` includes `cabinet-core`, and `engines` + pin ledger agree
+ * with `vendor/dsh` compatibility rules (`plugin-engines-dsh` + Node 24 floor + cross-package version parity).
+ * @param {{ packageJsonPath: string, upstreamPath: string, rootPackageJsonPath?: string, corePackageJsonPath?: string, vendorPackageJsonPath?: string, verificationPath?: string }} input
  * @returns {string[]}
  */
 export function dependencyPoseProblems({
   packageJsonPath,
   upstreamPath,
   rootPackageJsonPath,
+  corePackageJsonPath,
+  vendorPackageJsonPath,
   verificationPath = join(dirname(packageJsonPath), 'release-verification.json'),
 }) {
   const problems = []
@@ -133,10 +150,21 @@ export function dependencyPoseProblems({
   ) {
     problems.push('packages/dsh-smart-assistant must declare a `prepublishOnly` guard rejecting unresolved `workspace:` specifiers across dependencies/peerDependencies/optionalDependencies')
   }
+  let rootPkg
   if (rootPackageJsonPath !== undefined && existsSync(rootPackageJsonPath)) {
-    const rootPkg = JSON.parse(read(rootPackageJsonPath))
+    rootPkg = JSON.parse(read(rootPackageJsonPath))
     if (typeof rootPkg.scripts?.typecheck !== 'string' || !rootPkg.scripts.typecheck.includes('cabinet-core')) {
       problems.push('root package.json typecheck script must include `cabinet-core`')
+    }
+    if (typeof pkg.version === 'string' && typeof rootPkg.version === 'string' && rootPkg.version !== pkg.version) {
+      problems.push(`root package.json version (${rootPkg.version}) does not match packages/dsh-smart-assistant (${pkg.version})`)
+    }
+  }
+  let corePkg
+  if (corePackageJsonPath !== undefined && existsSync(corePackageJsonPath)) {
+    corePkg = JSON.parse(read(corePackageJsonPath))
+    if (typeof pkg.version === 'string' && typeof corePkg.version === 'string' && corePkg.version !== pkg.version) {
+      problems.push(`packages/cabinet-core version (${corePkg.version}) does not match packages/dsh-smart-assistant (${pkg.version})`)
     }
   }
   for (const engine of ['dsh', 'node', 'pnpm']) {
@@ -146,6 +174,42 @@ export function dependencyPoseProblems({
   }
   const tag = pinnedTagFrom(read(upstreamPath))
   const pinned = tag === undefined ? undefined : tag.replace(/^dsh-v/, '')
+  const dshRange = typeof pkg.engines?.dsh === 'string' ? pkg.engines.dsh.trim() : ''
+  if (dshRange !== '') {
+    if (dshRange.startsWith('workspace:')) {
+      problems.push(`engines.dsh (${dshRange}) must not use workspace: protocol — DSH refuses workspace: in engines.dsh`)
+    } else if (semver.validRange(dshRange) === null) {
+      problems.push(`engines.dsh (${dshRange}) is not a valid SemVer range`)
+    } else if (pinned !== undefined && semver.valid(pinned) !== null && !semver.satisfies(pinned, dshRange, { includePrerelease: true })) {
+      problems.push(`engines.dsh (${dshRange}) does not satisfy pinned vendor/dsh version ${pinned}`)
+    }
+  }
+  if (vendorPackageJsonPath !== undefined && existsSync(vendorPackageJsonPath)) {
+    const vendorPkg = JSON.parse(read(vendorPackageJsonPath))
+    const vendorNodeRange = typeof vendorPkg.engines?.node === 'string' ? vendorPkg.engines.node.trim() : ''
+    const vendorMinNode = vendorNodeRange !== '' ? semver.minVersion(vendorNodeRange) : null
+    if (vendorMinNode !== null) {
+      /**
+       * @param {string} label
+       * @param {unknown} range
+       */
+      const checkNodeFloor = (label, range) => {
+        if (typeof range !== 'string' || range.trim() === '') {
+          problems.push(`${label} engines.node is missing (vendor/dsh requires ${vendorNodeRange})`)
+          return
+        }
+        const minNode = semver.minVersion(range)
+        if (minNode === null) {
+          problems.push(`${label} engines.node (${range}) is not a valid SemVer range`)
+        } else if (semver.lt(minNode, vendorMinNode)) {
+          problems.push(`${label} engines.node (${range}) allows Node ${minNode.version}, below vendor/dsh minimum ${vendorMinNode.version}`)
+        }
+      }
+      checkNodeFloor('packages/dsh-smart-assistant', pkg.engines?.node)
+      if (rootPkg !== undefined) checkNodeFloor('root package.json', rootPkg.engines?.node)
+      if (corePkg !== undefined) checkNodeFloor('packages/cabinet-core', corePkg.engines?.node)
+    }
+  }
   const releases = existsSync(verificationPath)
     ? Object.keys(JSON.parse(read(verificationPath)).dshReleases ?? {})
     : []

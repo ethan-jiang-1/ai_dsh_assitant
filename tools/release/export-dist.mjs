@@ -161,10 +161,34 @@ const minDsh = packedManifest?.engines?.dsh ? semver.minVersion(String(packedMan
 const incompatiblePeers = minDsh === null
   ? ['engines.dsh is unparseable']
   : Object.entries(packedManifest?.peerDependencies ?? {})
-      .filter(([name, range]) => name.startsWith('@deepseek-ai/dsh-') && !semver.satisfies(minDsh, String(range)))
+      .filter(([name, range]) => name.startsWith('@deepseek-ai/dsh-') && !semver.satisfies(minDsh, String(range), { includePrerelease: true }))
       .map(([name, range]) => `${name} (${range}) rejects min engines.dsh ${minDsh.version}`)
 report('engines.dsh lower bound satisfies packed dsh-* peer ranges', incompatiblePeers.length === 0,
   incompatiblePeers.length === 0 ? `${minDsh?.version} satisfies all @deepseek-ai/dsh-* peers` : incompatiblePeers.slice(0, 3).join('; '))
+
+// Direct vendor/dsh authority check (zero shadow schema): invoke app-boot's evaluatePluginCompatibility
+// and compare engines.node against vendor/dsh/package.json.
+const pinnedVersion = upstreamTag.replace(/^dsh-v/, '')
+const vendorRootPkg = JSON.parse(readFileSync(join(repoRoot, 'vendor', 'dsh', 'package.json'), 'utf8'))
+const vendorMinNode = vendorRootPkg?.engines?.node ? semver.minVersion(String(vendorRootPkg.engines.node)) : null
+const packedMinNode = packedManifest?.engines?.node ? semver.minVersion(String(packedManifest.engines.node)) : null
+const nodeFloorOk = vendorMinNode !== null && packedMinNode !== null && !semver.lt(packedMinNode, vendorMinNode)
+report('engines.node meets vendor/dsh Node floor', nodeFloorOk,
+  nodeFloorOk ? `package ${packedManifest.engines.node} >= vendor/dsh ${vendorRootPkg.engines.node}`
+    : `package ${String(packedManifest?.engines?.node)} vs vendor/dsh ${String(vendorRootPkg?.engines?.node)}`)
+
+const appBootLib = join(repoRoot, 'vendor', 'dsh', 'packages', 'boot', 'app-boot', 'lib', 'index.js')
+if (existsSync(appBootLib) && packedManifest !== undefined) {
+  const { evaluatePluginCompatibility } = await import(appBootLib)
+  const acceptPinned = evaluatePluginCompatibility(packedManifest, {}, pinnedVersion) === undefined
+  const acceptGa = evaluatePluginCompatibility(packedManifest, {}, '0.2.2') === undefined
+  const rejectOld = evaluatePluginCompatibility(packedManifest, {}, '0.2.1-rc.5')?.requirements?.['engines.dsh'] !== undefined
+  const rejectNext = evaluatePluginCompatibility(packedManifest, {}, '0.3.0')?.requirements?.['engines.dsh'] !== undefined
+  const compatOk = acceptPinned && acceptGa && rejectOld && rejectNext
+  report('vendor/dsh evaluatePluginCompatibility accepts 0.2.2+ and rejects 0.2.1 / 0.3.0', compatOk,
+    compatOk ? `accepts ${pinnedVersion} & 0.2.2; rejects 0.2.1-rc.5 & 0.3.0 via engines.dsh`
+      : `acceptPinned=${acceptPinned} acceptGa=${acceptGa} rejectOld=${rejectOld} rejectNext=${rejectNext}`)
+}
 
 const prodDeps = Object.keys(packedManifest?.dependencies ?? {})
 const date = new Date().toISOString().slice(0, 10)
@@ -175,8 +199,9 @@ const manual = `# dsh-smart-assistant V2 手动安装手册
 | 版本 | ${manifest.version} |
 | 安装包 | \`${tarballName}\`（与本手册同目录） |
 | 打包日期 | ${date} |
-| 验证基线 | DSH \`${upstreamTag}\`（Node ^22.19.0 || >=24） |
-| 安装前提 | pnpm \`>=10.6.0\`；更老的 pnpm 会以 \`ERR_PNPM_ADDING_TO_ROOT\` 失败 |
+| 验证基线 | DSH \`${upstreamTag}\`（Node \`${manifest.engines.node}\`，不再支持 Node 22） |
+| 兼容范围 | DSH \`${manifest.engines.dsh}\`（由 \`engines.dsh\` 优先判定，不兼容宿主自动拒绝） |
+| 安装前提 | pnpm \`${manifest.engines.pnpm}\`；更老的 pnpm 会以 \`ERR_PNPM_ADDING_TO_ROOT\` 失败 |
 
 本安装包自闭内联领域纯核（\`cabinet-core\`），除唯一运行期依赖 ${prodDeps.map((name) => `\`${name}\``).join('、') || '（无）'} 外无其他 npm 依赖；
 所有 \`@deepseek-ai/*\` 由宿主 DSH 按 \`peerDependencies\` 提供。独立安装器资产 \`bootstrap.mjs\`（含 \`.sha256\`）位于本手册同目录，不打入 tarball。
@@ -251,7 +276,7 @@ dsh plugin --profile assistant remove dsh-smart-assistant
 node bootstrap.mjs --cleanup-legacy --home ~/.dsh-smart-assistant --profile assistant
 \`\`\`
 
-> 若曾从 V1（\`selectedDefault: assistant\`）升级或卸载本包，运行 \`bootstrap.mjs --cleanup-legacy\` 可安全移除 profile patch 中残留的旧 \`assistant\` 或 \`cabinet-*\` 预设选择。
+> 若从 \`0.2.x\`（DSH \`0.2.1\`）升级至 \`${manifest.version}\`，请先将宿主 \`dsh\` 升级至 \`${manifest.engines.dsh}\` 并将 Node.js 升级至 \`${manifest.engines.node}\`（DSH 0.2.2 已不再支持 Node 22）；旧版 DSH 会按 \`engines.dsh\` 自动拒绝安装且保持原 profile 不变。若曾从 V1（\`selectedDefault: assistant\`）升级或卸载本包，运行 \`bootstrap.mjs --cleanup-legacy\` 可安全移除 profile patch 中残留的旧 \`assistant\` 或 \`cabinet-*\` 预设选择。
 
 ## 五、Headless / 自动化
 
@@ -267,7 +292,7 @@ cp "${'${DSH_HOME:-~/.dsh}'}/profiles/assistant-headless/node_modules/dsh-smart-
 dsh --profile assistant-headless --dump-config
 \`\`\`
 
-> 若 profile patch 已有用户自定义行，请合并 \`headless.patch.yml\` 中的全部条目：\`agent-preset-registry\`（\`default: cabinet-general\`）、\`cabinet-roster: { disabled: true }\`、\`system-prompt\`、\`agent-instructions\`、\`skill-filesystem\`，以及禁用 \`tool-bash\`、\`tool-pwsh\`、\`tool-jobs\`、\`tool-web\`、\`plan-mode\`、\`tool-subagent-fork\`、\`tool-workflow\`。
+> 若 profile patch 已有用户自定义行，请合并 \`headless.patch.yml\` 中的全部条目：\`agent-preset-registry\`（\`default: cabinet-general\`）、\`cabinet-roster: { disabled: true }\`、\`system-prompt\`、\`agent-instructions\`、\`skill-filesystem\`，以及禁用 \`tool-bash\`、\`tool-pwsh\`、\`tool-jobs\`、\`tool-web\`、\`plan-mode\`、\`tool-subagent-fork\`、\`tool-workflow\`、\`tool-goal\`、\`command-goal\`、\`command-compact\`、\`tool-agent-team\`。
 
 ## 六、安全与常见问题
 

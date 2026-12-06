@@ -406,6 +406,74 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
     expect(tsxProblems).toHaveLength(3)
   })
 
+  it('gate 6a rejects workspace: engines.dsh, incompatible engines.dsh for pinned DSH, Node 22 drift vs vendor/dsh, and cross-package version drift', () => {
+    const root = mkdtempSync(join(tmpdir(), 'v2-gate6-compat-'))
+    dirs.push(root)
+    const upstreamPath = join(root, 'UPSTREAM.md')
+    const verifyPath = join(root, 'release-verification.json')
+    const vendorPkgPath = join(root, 'vendor-package.json')
+    const rootPkgPath = join(root, 'root-package.json')
+    const corePkgPath = join(root, 'core-package.json')
+    const pkgPath = join(root, 'pkg.json')
+
+    writeFileSync(upstreamPath, '| 钉住的 tag | `dsh-v0.2.2-rc.5` |\n', 'utf8')
+    writeFileSync(verifyPath, JSON.stringify({ dshReleases: { '0.2.2-rc.5': 'verified' } }), 'utf8')
+    writeFileSync(vendorPkgPath, JSON.stringify({ version: '0.2.2-rc.5', engines: { node: '>=24.9.0' } }), 'utf8')
+    writeFileSync(rootPkgPath, JSON.stringify({ version: '0.3.0', engines: { node: '>=22.19.0' }, scripts: { typecheck: 'pnpm --filter cabinet-core run typecheck' } }), 'utf8')
+    writeFileSync(corePkgPath, JSON.stringify({ version: '0.2.0', engines: { node: '>=22.19.0' } }), 'utf8')
+
+    // 1. workspace: engines.dsh + Node 22 floor + version drift across root/core
+    writeFileSync(pkgPath, JSON.stringify({
+      version: '0.3.0',
+      scripts: { typecheck: 'tsc --noEmit', prepack: 'echo ok', prepublishOnly: 'echo workspace: optionalDependencies' },
+      engines: { dsh: 'workspace:^', node: '>=22.19.0', pnpm: '>=10.6.0' },
+    }), 'utf8')
+    const wsProblems = dependencyPoseProblems({
+      packageJsonPath: pkgPath,
+      upstreamPath,
+      rootPackageJsonPath: rootPkgPath,
+      corePackageJsonPath: corePkgPath,
+      vendorPackageJsonPath: vendorPkgPath,
+      verificationPath: verifyPath,
+    })
+    expect(wsProblems.some(p => p.includes('engines.dsh') && p.includes('workspace:'))).toBe(true)
+    expect(wsProblems.some(p => p.includes('engines.node') && p.includes('24.9.0'))).toBe(true)
+    expect(wsProblems.some(p => p.includes('cabinet-core') && p.includes('0.2.0'))).toBe(true)
+
+    // 2. Valid SemVer engines.dsh that excludes the pinned DSH version
+    writeFileSync(pkgPath, JSON.stringify({
+      version: '0.3.0',
+      scripts: { typecheck: 'tsc --noEmit', prepack: 'echo ok', prepublishOnly: 'echo workspace: optionalDependencies' },
+      engines: { dsh: '>=0.2.1-rc.5 <0.2.2-0', node: '>=24.9.0', pnpm: '>=10.6.0' },
+    }), 'utf8')
+    writeFileSync(rootPkgPath, JSON.stringify({ version: '0.3.0', engines: { node: '>=24.9.0' }, scripts: { typecheck: 'pnpm --filter cabinet-core run typecheck' } }), 'utf8')
+    writeFileSync(corePkgPath, JSON.stringify({ version: '0.3.0', engines: { node: '>=24.9.0' } }), 'utf8')
+    const rangeProblems = dependencyPoseProblems({
+      packageJsonPath: pkgPath,
+      upstreamPath,
+      rootPackageJsonPath: rootPkgPath,
+      corePackageJsonPath: corePkgPath,
+      vendorPackageJsonPath: vendorPkgPath,
+      verificationPath: verifyPath,
+    })
+    expect(rangeProblems.some(p => p.includes('engines.dsh') && p.includes('0.2.2-rc.5'))).toBe(true)
+
+    // 3. Fully aligned 0.2.2 + Node 24.9+ passes cleanly
+    writeFileSync(pkgPath, JSON.stringify({
+      version: '0.3.0',
+      scripts: { typecheck: 'tsc --noEmit', prepack: 'echo ok', prepublishOnly: 'echo workspace: optionalDependencies' },
+      engines: { dsh: '>=0.2.2-rc.5 <0.3.0-0', node: '>=24.9.0', pnpm: '>=10.6.0' },
+    }), 'utf8')
+    expect(dependencyPoseProblems({
+      packageJsonPath: pkgPath,
+      upstreamPath,
+      rootPackageJsonPath: rootPkgPath,
+      corePackageJsonPath: corePkgPath,
+      vendorPackageJsonPath: vendorPkgPath,
+      verificationPath: verifyPath,
+    })).toEqual([])
+  })
+
   it('gate 7 catches stale/failed tsdown rebuilds, bare client imports, missing __ModuleLoader__, syntax errors, and LOC budget overrun', () => {
     const root = mkdtempSync(join(tmpdir(), 'v2-gate7-'))
     dirs.push(root)

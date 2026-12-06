@@ -14,7 +14,7 @@ export default {
   format: 'esm',
   outputOptions: { entryFileNames: '[name].js' },
   platform: 'node',
-  target: 'node22',
+  target: 'node24',
   tsconfig: './tsconfig.json',
   dts: {
     resolve: ['cabinet-core'],

@@ -85,6 +85,30 @@ export function stripLegacyPatchBlock(text) {
 export const RETIRED_PRESET_IDS = ['assistant']
 export const OWNED_PRESET_IDS = ['assistant', 'cabinet-general', 'cabinet-external', 'cabinet-sealed']
 
+export const MIN_NODE = [24, 9, 0]
+
+/**
+ * Verify Node.js meets the DSH 0.2.2+ runtime floor (`>= 24.9.0`; Node 22 is no longer supported).
+ * Exported so unit tests can prove-it-red without spawning old Node runtimes.
+ * @param {string} [nodeVersion]
+ * @returns {{ ok: boolean, message?: string }}
+ */
+export function checkNodeFloor(nodeVersion = process.versions.node) {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(String(nodeVersion).trim())
+  if (match === null) {
+    return { ok: false, message: `Node.js ${String(nodeVersion)} is unparseable; DSH >=0.2.2-rc.5 requires Node.js >= 24.9.0.` }
+  }
+  const parsed = [Number(match[1]), Number(match[2]), Number(match[3])]
+  for (let i = 0; i < MIN_NODE.length; i += 1) {
+    if (parsed[i] !== MIN_NODE[i]) {
+      return parsed[i] > MIN_NODE[i]
+        ? { ok: true }
+        : { ok: false, message: `Node.js ${String(nodeVersion)} is too old; DSH >=0.2.2-rc.5 requires Node.js >= 24.9.0 (Node 22 is no longer supported).` }
+    }
+  }
+  return { ok: true }
+}
+
 export function hasWorkspaceProtocol(manifest) {
   if (manifest === null || typeof manifest !== 'object') return false
   for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
@@ -361,6 +385,8 @@ function versionAtLeast(version, minimum) {
 }
 
 if (!stop) {
+  const nodeFloor = checkNodeFloor(process.versions.node)
+  if (!nodeFloor.ok) fail(nodeFloor.message ?? 'Node.js >= 24.9.0 is required')
   const pnpmVersion = toolVersion('pnpm')
   if (pnpmVersion === undefined) {
     fail('pnpm was not found on PATH; install pnpm >= 10.6.0 (or enable corepack) and retry')

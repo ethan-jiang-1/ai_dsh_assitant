@@ -11,6 +11,8 @@
 
 ## 快速开始（仓内隔离开发）
 
+> 运行前提：Node `>=24.9.0`（对齐当前钉位 `vendor/dsh` `dsh-v0.2.2-rc.5`，不再支持 Node 22）、pnpm `>=10.6.0`。
+
 ```sh
 git submodule update --init
 pnpm install

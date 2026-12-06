@@ -169,6 +169,8 @@ check('gate 06: tsconfig resolution, peer dependency pose, --noEmit typecheck & 
     packageJsonPath: join(packageDir, 'package.json'),
     upstreamPath: join(repoRoot, 'vendor', 'UPSTREAM.md'),
     rootPackageJsonPath: join(repoRoot, 'package.json'),
+    corePackageJsonPath: join(repoRoot, 'packages', 'cabinet-core', 'package.json'),
+    vendorPackageJsonPath: join(repoRoot, 'vendor', 'dsh', 'package.json'),
   }),
   ...importResolutionProblems({
     repoRoot,

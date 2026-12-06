@@ -70,8 +70,17 @@ export function manifestShapeProblems(manifest) {
   const dsh = manifest.dsh
   if (dsh?.bundle?.patch === undefined) problems.push('package.json: declares no dsh.bundle.patch — the host would treat it as a plain dependency')
   const engines = manifest.engines
-  if (typeof engines?.dsh !== 'string' || engines.dsh.trim() === '') {
-    problems.push('package.json: declares no engines.dsh — install and boot would have no version gate')
+  if (engines !== undefined && (typeof engines !== 'object' || engines === null || Array.isArray(engines))) {
+    problems.push('package.json: engines must be an object — DSH refuses non-object engines as malformed')
+  } else {
+    if (typeof engines?.dsh !== 'string' || engines.dsh.trim() === '') {
+      problems.push('package.json: declares no engines.dsh — install and boot would have no version gate')
+    } else if (engines.dsh.trim().startsWith('workspace:')) {
+      problems.push(`package.json: engines.dsh (${engines.dsh}) must not use workspace: protocol — DSH refuses workspace: in engines.dsh`)
+    }
+    if (typeof engines?.node !== 'string' || engines.node.trim() === '') {
+      problems.push('package.json: declares no engines.node — runtime Node floor is undeclared')
+    }
   }
   if (typeof manifest.icon !== 'string' || manifest.icon.trim() === '') {
     problems.push('package.json: declares no icon — the Plugins page falls back to a generic mark')

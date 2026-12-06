@@ -2,7 +2,7 @@
  * Derived local full-text knowledge index (`kb_search` pure core, P3b / V6 Slice 1 / BUG-443).
  *
  * Mirrors `@deepseek-ai/dsh-session-query-sqlite` (`openAt: 'first-search'`):
- * - Lazily imports Node 22 built-in `node:sqlite` (`DatabaseSync`) on first search — zero external
+ * - Lazily imports Node 24 built-in `node:sqlite` (`DatabaseSync`) on first search — zero external
  *   npm dependencies, zero startup cost when unused.
  * - Uses `PRAGMA application_id` (`0x4341424B` = 'CABK') and `PRAGMA user_version` (`2`) to protect
  *   unrelated databases and auto-rebuild on schema upgrade or corruption.

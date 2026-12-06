@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import {
   OWNED_PRESET_IDS,
   RETIRED_PRESET_IDS,
+  checkNodeFloor,
   hasWorkspaceProtocol,
   inspectProfileManifest,
   recordedPid,
@@ -62,8 +63,25 @@ describe('checks/release pure judges', () => {
     }).length).toBeGreaterThanOrEqual(3)
 
     expect(manifestShapeProblems({ private: true }).length).toBeGreaterThan(0)
+    expect(manifestShapeProblems({
+      dsh: { bundle: { patch: './cordis.patch.yml' } },
+      engines: { dsh: 'workspace:^', node: '>=24.9.0' },
+      icon: './icon.svg',
+      description: 'desc',
+    }).some(p => p.includes('workspace:'))).toBe(true)
+    expect(manifestShapeProblems({
+      dsh: { bundle: { patch: './cordis.patch.yml' } },
+      engines: { dsh: '>=0.2.2-rc.5 <0.3.0-0' },
+      icon: './icon.svg',
+      description: 'desc',
+    }).some(p => p.includes('engines.node'))).toBe(true)
     expect(manualProfileCreateProblems('dsh --profile assistant --from-default-profile web\n')).toHaveLength(1)
     expect(manualProfileCreateProblems('dsh --profile assistant --from-default-profile web --dump-config\n')).toHaveLength(0)
+
+    expect(checkNodeFloor('22.19.0').ok).toBe(false)
+    expect(checkNodeFloor('24.8.9').ok).toBe(false)
+    expect(checkNodeFloor('24.9.0').ok).toBe(true)
+    expect(checkNodeFloor('24.23.0').ok).toBe(true)
   })
 })
 
