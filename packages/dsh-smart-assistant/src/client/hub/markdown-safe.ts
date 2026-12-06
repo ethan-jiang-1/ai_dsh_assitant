@@ -31,13 +31,17 @@ function renderInline(line: string, prefix: string, onOpenCitation?: (target: st
     if (raw.startsWith('**')) out.push(ce('strong', { key: `${prefix}:b:${String(idx++)}` }, raw.slice(2, -2)))
     else if (raw.startsWith('[')) {
       const lm = /^\[([^\]\n]+)\]\(((?:[^()\s]|\([^)\s]*\))+)\)$/u.exec(raw), lbl = lm?.[1] ?? raw, href = lm?.[2] ?? ''
-      if (href.startsWith('http://') || href.startsWith('https://')) out.push(ce('a', { key: `${prefix}:a:${String(idx++)}`, href, target: '_blank', rel: 'noopener noreferrer', className: 'dsha-md-link' }, lbl))
-      else if (onOpenCitation !== undefined && !href.startsWith('/') && !href.includes('..') && LOCAL_RE.test(href)) out.push(ce('button', { key: `${prefix}:c:${String(idx++)}`, type: 'button', className: 'dsha-md-cite', onClick: () => onOpenCitation(href) }, lbl))
+      if (href.startsWith('http://')
+        || href.startsWith('https://')) out.push(ce('a', { key: `${prefix}:a:${String(idx++)}`, href, target: '_blank', rel: 'noopener noreferrer', className: 'dsha-md-link' }, lbl))
+      else if (onOpenCitation !== undefined && !href.startsWith('/') && !href.includes('..')
+        && LOCAL_RE.test(href)) out.push(ce('button', { key: `${prefix}:c:${String(idx++)}`, type: 'button', className: 'dsha-md-cite', onClick: () => onOpenCitation(href) }, lbl))
       else out.push(lbl)
     } else {
       const code = raw.slice(1, -1)
       const isLocal = onOpenCitation !== undefined && !code.startsWith('/') && !code.includes('..') && LOCAL_RE.test(code)
-      out.push(isLocal ? ce('button', { key: `${prefix}:c:${String(idx++)}`, type: 'button', className: 'dsha-md-cite', onClick: () => onOpenCitation(code) }, code) : ce('code', { key: `${prefix}:k:${String(idx++)}`, className: 'dsha-md-code' }, code))
+      out.push(isLocal ? ce('button',
+        { key: `${prefix}:c:${String(idx++)}`, type: 'button', className: 'dsha-md-cite', onClick: () => onOpenCitation(code) }, code)
+          : ce('code', { key: `${prefix}:k:${String(idx++)}`, className: 'dsha-md-code' }, code))
     }
     cursor = start + raw.length
   }
@@ -61,7 +65,8 @@ export function MarkdownSafe(props: MarkdownSafeProps): ReturnType<typeof ce> {
       if (i < lines.length) i++; blocks.push(ce('pre', { key: `pre:${String(bk++)}`, className: 'dsha-md-pre' }, ce('code', undefined, code.join('\n')))); continue
     }
     const h = /^(#{1,3})\s+(.+)$/u.exec(trimmed)
-    if (h !== null) { const tag = h[1]!.length === 1 ? 'h3' : h[1]!.length === 2 ? 'h4' : 'h5'; blocks.push(ce(tag, { key: `h:${String(bk++)}`, style: { margin: '10px 0 5px', fontWeight: 600 } }, ...renderInline(h[2]!, `hi:${String(bk)}`, props.onOpenCitation))); i++; continue }
+    if (h !== null) { const tag = h[1]!.length === 1 ? 'h3' : h[1]!.length === 2 ? 'h4' : 'h5';
+      blocks.push(ce(tag, { key: `h:${String(bk++)}`, style: { margin: '10px 0 5px', fontWeight: 600 } }, ...renderInline(h[2]!, `hi:${String(bk)}`, props.onOpenCitation))); i++; continue }
     if (trimmed.startsWith('> ')) {
       const q: string[] = []
       while (i < lines.length && (lines[i] ?? '').trim().startsWith('> ')) { q.push((lines[i] ?? '').trim().slice(2)); i++ }
@@ -69,7 +74,9 @@ export function MarkdownSafe(props: MarkdownSafeProps): ReturnType<typeof ce> {
     }
     if (/^(?:[-*+]|\d+\.)\s+/u.test(trimmed)) {
       const ordered = /^\d+\./u.test(trimmed), re = ordered ? /^\d+\.\s+/u : /^[-*+]\s+/u, items: Array<ReturnType<typeof ce>> = []
-      while (i < lines.length && re.test((lines[i] ?? '').trim())) { items.push(ce('li', { key: `li:${String(i)}` }, ...renderInline((lines[i] ?? '').trim().replace(re, ''), `lii:${String(i)}`, props.onOpenCitation))); i++ }
+      while (i < lines.length
+        && re.test((lines[i] ?? '').trim())) { items.push(ce('li',
+          { key: `li:${String(i)}` }, ...renderInline((lines[i] ?? '').trim().replace(re, ''), `lii:${String(i)}`, props.onOpenCitation))); i++ }
       blocks.push(ce(ordered ? 'ol' : 'ul', { key: `l:${String(bk++)}`, style: { margin: '6px 0', paddingLeft: '18px' } }, ...items)); continue
     }
     if (trimmed.includes('|') && i + 1 < lines.length && isSep(lines[i + 1] ?? '')) {
@@ -78,7 +85,9 @@ export function MarkdownSafe(props: MarkdownSafeProps): ReturnType<typeof ce> {
       blocks.push(ce('div', { key: `tw:${String(bk)}`, style: { overflowX: 'auto', margin: '8px 0' } },
         ce('table', { key: `t:${String(bk++)}`, className: 'dsha-md-tbl' },
           ce('thead', undefined, ce('tr', undefined, ...headers.map((c, ci) => ce('th', { key: String(ci) }, ...renderInline(c, `th:${String(bk)}:${String(ci)}`, props.onOpenCitation))))),
-          ce('tbody', undefined, ...rows.map((r, ri) => ce('tr', { key: String(ri) }, ...headers.map((_, ci) => ce('td', { key: String(ci) }, ...renderInline(r[ci] ?? '', `td:${String(bk)}:${String(ri)}:${String(ci)}`, props.onOpenCitation))))))))); continue
+          ce('tbody', undefined, ...rows.map((r, ri) =>
+            ce('tr', { key: String(ri) },
+              ...headers.map((_, ci) => ce('td', { key: String(ci) }, ...renderInline(r[ci] ?? '', `td:${String(bk)}:${String(ri)}:${String(ci)}`, props.onOpenCitation))))))))); continue
     }
     blocks.push(ce('p', { key: `p:${String(bk++)}`, style: { margin: '5px 0' } }, ...renderInline(trimmed, `p:${String(bk)}`, props.onOpenCitation))); i++
   }

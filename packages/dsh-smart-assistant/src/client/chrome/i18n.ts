@@ -19,7 +19,8 @@ export function bindLocaleSource(locale: ClientContext['locale']): () => void {
 }
 export function useProductLang(): ProductLang {
   const { useEffect, useState } = reactSurface(), [lang, setLang] = useState<ProductLang>(currentProductLang)
-  useEffect(() => { const sync = (): void => { const next = currentProductLang(); setLang(prev => (prev === next ? prev : next)) }; sync(); holder.listeners.add(sync); return () => { holder.listeners.delete(sync) } }, [])
+  useEffect(() => { const sync = (): void => { const next = currentProductLang(); setLang(prev => (prev === next ? prev : next)) }; sync(); holder.listeners.add(sync); return () => {
+    holder.listeners.delete(sync) } }, [])
   return lang
 }
 export const tr = (zhText: string, enText: string, lang: ProductLang = currentProductLang()): string => (lang === 'en' ? enText : zhText)
@@ -27,5 +28,6 @@ export const useT = (): readonly [ProductLang, (zhText: string, enText: string) 
 export const fmtErr = (e: unknown, lang: ProductLang = currentProductLang()): string => {
   const s = e instanceof Error ? e.message : String(e)
   if (/unknown session/iu.test(s)) return tr('原会话已归档或不存在。', 'Original thread no longer exists or was archived.', lang)
-  return /failed to fetch|networkerror|load failed|fetch failed|err_internet_disconnected/iu.test(s) ? tr('网络连接失败，无法连接幕僚服务，请检查网络或服务状态后重试。', 'Network error: unable to reach Cabinet service. Please check your connection and retry.', lang) : s
+  return /failed to fetch|networkerror|load failed|fetch failed|err_internet_disconnected/iu.test(s)
+    ? tr('网络连接失败，无法连接幕僚服务，请检查网络或服务状态后重试。', 'Network error: unable to reach Cabinet service. Please check your connection and retry.', lang) : s
 }

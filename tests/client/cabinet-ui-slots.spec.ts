@@ -784,8 +784,8 @@ describe('Phase 3 native desktop UI slots', () => {
     // BUG-438/433: the audit table keeps a readable width and scrolls; reader file tabs scroll too.
     expect(styleText).toContain('.dsha-audit-tbl{min-width:920px;width:100%;table-layout:fixed;}')
     expect(styleText).toContain('flex-wrap:nowrap;overflow-x:auto;')
-    expect(styleText).toContain('[class*="heroOptions"]:has(.dsha-hero-wrap){flex:1 0 100%;margin-left:0;min-width:0;max-width:100%;overflow:visible;}')
-    expect(styleText).toContain('[class*="heroWorkspaceRow"]:has(.dsha-hero-wrap){flex-wrap:wrap;row-gap:6px;}')
+    expect(styleText).toContain('[data-conversation-content] div:has(> [data-slot="conversation.hero.options"] .dsha-hero-wrap),[data-conversation-content] div:has(> .dsha-hero-wrap){flex:1 0 100%;margin-left:0;min-width:0;max-width:100%;overflow:visible;}')
+    expect(styleText).toContain('[data-conversation-content] div:has(> button):has(.dsha-hero-wrap){flex-wrap:wrap;row-gap:6px;}')
     expect(styleText).toContain('.dsha-util-txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px;}')
     expect(styleText).toContain('.dsha-hero-starter{border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;corner-shape:round;padding:3px 10px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:11.5px;cursor:pointer;font-family:var(--dsha-font);white-space:nowrap;max-width:240px;overflow:hidden;text-overflow:ellipsis;}')
     disposeTheme?.()
@@ -2108,8 +2108,8 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(overrides[0]?.tokens['--dsw-alias-bg-base']).toEqual({ light: '#f8f9fb', dark: '#09090b' })
 
     const styleEl = document.getElementById('dsha-theme-vars')
-    expect(styleEl?.textContent).toContain('[class*="headline"]:has([data-testid="dsha-hero-brand-mark"])>[class*="titleGroup"]{display:none;}')
-    expect(styleEl?.textContent).toContain('[class*="fishHitbox"]:has([data-testid="dsha-hero-brand-mark"]){flex:0 1 auto;min-width:0;max-width:100%;}')
+    expect(styleEl?.textContent).toContain('span:has([data-testid="dsha-hero-brand-mark"]) + span{display:none;}')
+    expect(styleEl?.textContent).toContain('div:has(> span [data-testid="dsha-hero-brand-mark"]) > span:first-child{flex:0 1 auto;min-width:0;max-width:100%;}')
 
     let activeLocale = 'zh-CN'
     const localeListeners = new Set<() => void>()

@@ -4,7 +4,8 @@
  */
 import type { CabinetClientStore } from './api'
 import { findMatterById, findMatterBySession, useCabinetState } from './api'
-import { canOpenDispatchDeliverable, deliverableOrFallback, injectSlots, matterDeliverableDirs, matterStatusInfo, matterView, openSpecialistTarget, renderDeliverableCard, renderMatterPendingBlock, tierBadge } from './chrome/cards'
+import { canOpenDispatchDeliverable, deliverableOrFallback, injectSlots, matterDeliverableDirs, matterStatusInfo, matterView, openSpecialistTarget, renderDeliverableCard,
+  renderMatterPendingBlock, tierBadge } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useT } from './chrome/i18n'
 import { showCabinetToast, smBtn } from './chrome/primitives'
@@ -20,7 +21,8 @@ const splitRecLabel = (raw: string): { label: string; recommended: boolean } => 
 
 const queuedReplyIds = (inbox: unknown): Set<string> => {
   const out = new Set<string>(), rec = inbox as { readonly 'next-step'?: readonly unknown[]; readonly 'next-turn'?: readonly unknown[] } | undefined
-  for (const m of [...(rec?.['next-step'] ?? []), ...(rec?.['next-turn'] ?? [])]) { const s = (m as { source?: { kind?: unknown; callId?: unknown } } | null)?.source; if (s?.kind === 'user-question-reply' && typeof s.callId === 'string') out.add(s.callId) }
+  for (const m of [...(rec?.['next-step'] ?? []), ...(rec?.['next-turn'] ?? [])]) { const s = (m as { source?: { kind?: unknown; callId?: unknown } } | null)?.source;
+    if (s?.kind === 'user-question-reply' && typeof s.callId === 'string') out.add(s.callId) }
   return out
 }
 function useNativePendingQuestions(ctx: ClientContext, sessionId: string | undefined, submitted: readonly string[]): readonly NativePendingQuestion[] {
@@ -28,8 +30,10 @@ function useNativePendingQuestions(ctx: ClientContext, sessionId: string | undef
   useEffect(() => subscribeOptionalServices(ctx, () => bumpSvc(n => n + 1)), [ctx.root])
   const readActive = (): readonly NativePendingQuestion[] => {
     if (sessionId === undefined) return []
-    const sessions = readOptionalService<ClientContext['sessions']>(ctx, 'sessions'), proj = sessions?.binding?.(sessionId)?.session?.projections, lv = sessions?.list?.getSnapshot?.().projectionsBySession?.[sessionId]?.values
-    const snap = (proj?.faceOf?.('userQuestions')?.getSnapshot() ?? lv?.userQuestions) as { active?: readonly NativePendingQuestion[] } | undefined, q = queuedReplyIds(proj?.faceOf?.('inbox')?.getSnapshot() ?? lv?.inbox)
+    const sessions = readOptionalService<ClientContext['sessions']>(ctx, 'sessions'), proj = sessions?.binding?.(sessionId)?.session?.projections,
+      lv = sessions?.list?.getSnapshot?.().projectionsBySession?.[sessionId]?.values
+    const snap = (proj?.faceOf?.('userQuestions')?.getSnapshot() ?? lv?.userQuestions) as { active?: readonly NativePendingQuestion[] } | undefined,
+      q = queuedReplyIds(proj?.faceOf?.('inbox')?.getSnapshot() ?? lv?.inbox)
     return (Array.isArray(snap?.active) ? snap.active : []).filter(x => !submitted.includes(x.callId) && !(x.state === 'continued' && q.has(x.callId)))
   }
   const [active, setActive] = useState<readonly NativePendingQuestion[]>(readActive)
@@ -41,7 +45,15 @@ function useNativePendingQuestions(ctx: ClientContext, sessionId: string | undef
   }, [sessionId, svcEpoch, submitted.join(',')])
   return active
 }
-interface ToolViewBlock { name?: string; phase?: 'preparing' | 'start'; kind?: 'tool-result'; argsRaw?: string; call?: { name: string; argsRaw: string } | null; content?: readonly { type: string; text?: string }[]; isError?: boolean }
+interface ToolViewBlock { name?: string;
+  phase?: 'preparing' | 'start';
+  kind?: 'tool-result';
+  argsRaw?: string;
+  call?: { name: string;
+    argsRaw: string } | null;
+  content?: readonly { type: string;
+    text?: string }[];
+  isError?: boolean }
 export interface CabinetToolViewProps { callId: string; toolName: string; phase: 'preparing' | 'start' | 'result'; block: ToolViewBlock }
 interface ChatTurnSnapshot { locations?: { getTurn?: (turn: number) => readonly string[] }; nodes?: { get?: (key: string) => { kind?: string; data?: { root?: ToolViewBlock } } | undefined } }
 export interface TurnTailProps { turn: number | { turn: number }; seq: number; useChat?: <T>(selector: (snap: ChatTurnSnapshot) => T) => T }
@@ -65,14 +77,16 @@ function resolveMatterBase(state: ReturnType<CabinetClientStore['getSnapshot']>,
   const title = matter?.title ?? kv.title ?? (typeof args.title === 'string' && args.title.trim() ? args.title.trim() : tr('新事项', 'New Matter', lang))
   const targetSid = matter?.sessionId ?? sessionId, isErr = phase === 'result' && (block.isError === true || resultText(block).startsWith('[cabinet_open_matter error]'))
   const view = matter !== undefined ? matterView(matter, lang) : undefined
-  const baseSt = kv.reused === 'true' ? { cls: 'ok', txt: tr('已同步更新', 'Updated', lang) } : view !== undefined ? { cls: view.cls, txt: view.label } : matterStatusInfo(isErr ? 'error' : phase !== 'result' ? 'opening' : (matter?.status ?? 'active'), lang)
+  const baseSt = kv.reused === 'true' ? { cls: 'ok', txt: tr('已同步更新', 'Updated', lang) } : view !== undefined ? { cls: view.cls, txt: view.label }
+    : matterStatusInfo(isErr ? 'error' : phase !== 'result' ? 'opening' : (matter?.status ?? 'active'), lang)
   return { args, kv, matterId, sessionId, matter, title, targetSid, isErr, view, baseSt }
 }
 
 function renderMatterCard(ctx: ClientContext, store: CabinetClientStore, phase: 'preparing' | 'start' | 'result', block: ToolViewBlock, keyPrefix: string): ReturnType<typeof ce> {
   const [lang, t] = useT(), { useEffect, useState } = reactSurface(), state = useCabinetState(store)
   const { args, kv, matterId, sessionId, matter, title, targetSid, isErr, view, baseSt } = resolveMatterBase(state, phase, block, lang)
-  const [pendingAnswers, setPendingAnswers] = useState<Readonly<Record<string, string>>>({}), [uqPicks, setUqPicks] = useState<Readonly<Record<string, readonly string[]>>>({}), [uqCustom, setUqCustom] = useState<Readonly<Record<string, string>>>({}), [uqSubmitted, setUqSubmitted] = useState<readonly string[]>([]), [busy, setBusy] = useState(false)
+  const [pendingAnswers, setPendingAnswers] = useState<Readonly<Record<string, string>>>({}), [uqPicks, setUqPicks] = useState<Readonly<Record<string, readonly string[]>>>({}),
+    [uqCustom, setUqCustom] = useState<Readonly<Record<string, string>>>({}), [uqSubmitted, setUqSubmitted] = useState<readonly string[]>([]), [busy, setBusy] = useState(false)
   useEffect(() => { if (phase === 'result' && (matterId || sessionId) && matter === undefined) void store.refresh(true) }, [phase, matterId, sessionId, matter === undefined])
 
   const initSeatId = kv.initialSeat ?? (typeof args.initialSeat === 'string' ? args.initialSeat.trim() : undefined)
@@ -82,7 +96,9 @@ function renderMatterCard(ctx: ClientContext, store: CabinetClientStore, phase: 
   const status = isErr ? 'error' : phase !== 'result' ? 'opening' : (matter?.status ?? 'active')
   const st = firstNativeQ !== undefined && kv.reused !== 'true' ? { cls: 'warn', txt: t('等你拍板', 'Awaiting you') } : baseSt
   const readerSid = ctx.sidebarRight?.mounted?.getSnapshot() ?? targetSid
-  const runPending = (work: Promise<unknown>): void => { if (busy) return; setBusy(true); void work.catch((e: unknown) => { showCabinetToast(fmtErr(e, lang), { tone: 'warning' }) }).finally(() => setBusy(false)) }
+  const runPending = (work: Promise<unknown>): void => { if (busy) return;
+    setBusy(true);
+    void work.catch((e: unknown) => { showCabinetToast(fmtErr(e, lang), { tone: 'warning' }) }).finally(() => setBusy(false)) }
   const remoteUq = readOptionalService<NonNullable<ClientContext['remote']>['userQuestions']>(ctx, 'remote.userQuestions') ?? (() => {
     try { return readOptionalService<ClientContext['remote']>(ctx, 'remote')?.userQuestions } catch { return undefined }
   })()
@@ -94,17 +110,29 @@ function renderMatterCard(ctx: ClientContext, store: CabinetClientStore, phase: 
   const canConfirmUq = canInlineAnswer && firstNativeQ.questions.every(q => pickSelected(q, firstNativeQ.callId).length > 0 || (uqCustom[`${firstNativeQ.callId}:${q.id}`] ?? '').trim() !== '')
   const submitNativeQuestions = (pending: NativePendingQuestion): void => {
     if (!canConfirmUq || targetSid === undefined || typeof remoteUq?.answer !== 'function') { if (targetSid !== undefined) ctx.uiWorkspace?.openSession(targetSid); return }
-    const answers = pending.questions.map(q => { const custom = (uqCustom[`${pending.callId}:${q.id}`] ?? '').trim(); return { id: q.id, selected: [...pickSelected(q, pending.callId)], ...(custom !== '' ? { custom } : {}) } })
-    runPending(remoteUq.answer(targetSid, pending.callId, { answers }).then(res => { if (res?.ok === false) throw new Error(res.error?.message ?? t('提交失败', 'Submit failed')); if (res?.value === false) ctx.uiWorkspace?.openSession(targetSid); else { setUqSubmitted(prev => [...prev, pending.callId]); showCabinetToast(t('已发送你的决定，幕僚正在继续跟进。', 'Decision sent; assistant is continuing.'), { tone: 'success' }); return store.refresh(true) } }))
+    const answers = pending.questions.map(q => {
+      const custom = (uqCustom[`${pending.callId}:${q.id}`] ?? '').trim(); return { id: q.id, selected: [...pickSelected(q, pending.callId)], ...(custom !== '' ? { custom } : {}) } })
+    runPending(remoteUq.answer(targetSid, pending.callId,
+      { answers }).then(res => {
+        if (res?.ok === false) throw new Error(res.error?.message ?? t('提交失败', 'Submit failed'));
+        if (res?.value === false) ctx.uiWorkspace?.openSession(targetSid);
+        else { setUqSubmitted(prev => [...prev, pending.callId]);
+          showCabinetToast(t('已发送你的决定，幕僚正在继续跟进。', 'Decision sent; assistant is continuing.'), { tone: 'success' });
+          return store.refresh(true) } }))
   }
-  const visibleDelivDirs = matter !== undefined ? matterDeliverableDirs(state, matter) : [], deliverableCards = matter !== undefined && targetSid !== undefined ? visibleDelivDirs.slice(0, 3).map(dir => { const item = deliverableOrFallback(state, dir); return renderDeliverableCard(item, { testId: `${keyPrefix}-deliv-${dir}`, lang, disabled: readerSid === undefined, onOpen: () => { if (readerSid !== undefined) openDeliverableInReader(ctx, readerSid, { dir, title: item.title }) } }) }) : []
+  const visibleDelivDirs = matter !== undefined ? matterDeliverableDirs(state, matter) : [], deliverableCards = matter !== undefined && targetSid !== undefined
+    ? visibleDelivDirs.slice(0,
+      3).map(dir => { const item = deliverableOrFallback(state, dir); return renderDeliverableCard(item,
+        { testId: `${keyPrefix}-deliv-${dir}`, lang, disabled: readerSid === undefined,
+          onOpen: () => { if (readerSid !== undefined) openDeliverableInReader(ctx, readerSid, { dir, title: item.title }) } }) }) : []
 
   const nativeUqBlock = firstNativeQ !== undefined ? ce('div', { className: 'dsha-uq-block', 'data-testid': `${keyPrefix}-uq-${firstNativeQ.callId}` },
-    ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } },
+    ce('div', { className: 'dsha-cab-row dsha-between' },
       ce('span', { className: 'dsha-sec-title' }, t(`等你拍板（${String(firstNativeQ.questions.length)} 项）`, `${String(firstNativeQ.questions.length)} decision(s)`)),
       canInlineAnswer
         ? smBtn('primary', t('确认决定', 'Confirm'), () => submitNativeQuestions(firstNativeQ), { disabled: busy || !canConfirmUq, 'data-testid': `${keyPrefix}-uq-confirm-${firstNativeQ.callId}` })
-        : (targetSid !== undefined ? smBtn('primary', t('前往专项作答 →', 'Answer in thread →'), () => ctx.uiWorkspace?.openSession(targetSid), { 'data-testid': `${keyPrefix}-uq-open-${firstNativeQ.callId}` }) : null)),
+        : (targetSid !== undefined
+          ? smBtn('primary', t('前往专项作答 →', 'Answer in thread →'), () => ctx.uiWorkspace?.openSession(targetSid), { 'data-testid': `${keyPrefix}-uq-open-${firstNativeQ.callId}` }) : null)),
     ...firstNativeQ.questions.map(q => {
       const k = `${firstNativeQ.callId}:${q.id}`, selected = pickSelected(q, firstNativeQ.callId)
       return ce('div', { key: q.id, className: 'dsha-uq-item' }, ce('div', { className: 'dsha-uq-q' }, q.question),
@@ -112,10 +140,28 @@ function renderMatterCard(ctx: ClientContext, store: CabinetClientStore, phase: 
           ? (q.options?.length ? ce('div', { className: 'dsha-view-muted' }, q.options.map(o => splitRecLabel(o.label).label).join(' / ')) : null)
           : q.options?.length ? ce('div', { className: 'dsha-uq-chips' }, ...q.options.map(opt => {
             const parsed = splitRecLabel(opt.label), isSel = selected.includes(opt.label)
-            return ce('button', { key: opt.label, type: 'button', className: `dsha-uq-chip${isSel ? ' selected' : ''}`, 'data-testid': `${keyPrefix}-uq-opt-${q.id}`, onClick: () => setUqPicks(prev => ({ ...prev, [k]: q.multiSelect ? (isSel ? selected.filter(x => x !== opt.label) : [...selected, opt.label]) : [opt.label] })) }, parsed.label, parsed.recommended ? ce('span', { className: 'dsha-uq-rec' }, t('推荐', 'Rec')) : null)
-          })) : ce('input', { className: 'dsha-pending-input', 'data-testid': `${keyPrefix}-uq-custom-${q.id}`, 'aria-label': q.question, value: uqCustom[k] ?? '', placeholder: t('请写下你的决定…', 'Enter your decision…'), onChange: (e: { target: { value: string } }) => setUqCustom(prev => ({ ...prev, [k]: e.target.value })) }))
+            return ce('button', {
+              key: opt.label,
+              type: 'button',
+              className: `dsha-uq-chip${isSel ? ' selected' : ''}`,
+              'data-testid': `${keyPrefix}-uq-opt-${q.id}`,
+              onClick: () => setUqPicks(prev => ({
+                ...prev,
+                [k]: q.multiSelect ? (isSel ? selected.filter(x => x !== opt.label) : [...selected, opt.label]) : [opt.label],
+              })),
+            }, parsed.label, parsed.recommended ? ce('span', { className: 'dsha-uq-rec' }, t('推荐', 'Rec')) : null)
+          })) : ce('input', { className: 'dsha-pending-input',
+            'data-testid': `${keyPrefix}-uq-custom-${q.id}`, 'aria-label': q.question, value: uqCustom[k] ?? '', placeholder: t('请写下你的决定…', 'Enter your decision…'),
+              onChange: (e: { target: { value: string } }) => setUqCustom(prev => ({ ...prev, [k]: e.target.value })) }))
     })) : null
-  const pendingFallbackBlock = nativeUqBlock ?? (matter !== undefined && (matter.pendingItems?.length ?? 0) > 0 ? renderMatterPendingBlock({ store, matter, lang, busy, answers: pendingAnswers, setAnswers: setPendingAnswers, testIdPrefix: keyPrefix, run: runPending }) : matter?.pendingQuestion === true && targetSid !== undefined ? ce('div', { className: 'dsha-uq-block', 'data-testid': `${keyPrefix}-uq-fallback-${matter.matterId}` }, ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between' } }, ce('span', { className: 'dsha-sec-title' }, t('待你拍板', 'Awaiting your decision')), smBtn('primary', t('前往专项作答 →', 'Answer in thread →'), () => ctx.uiWorkspace?.openSession(targetSid)))) : null)
+  const pendingFallbackBlock = nativeUqBlock
+    ?? (matter !== undefined && (matter.pendingItems?.length ?? 0) > 0
+      ? renderMatterPendingBlock({ store, matter, lang, busy, answers: pendingAnswers, setAnswers: setPendingAnswers, testIdPrefix: keyPrefix, run: runPending })
+        : matter?.pendingQuestion === true && targetSid !== undefined
+          ? ce('div', { className: 'dsha-uq-block',
+            'data-testid': `${keyPrefix}-uq-fallback-${matter.matterId}` },
+              ce('div', { className: 'dsha-cab-row dsha-between' }, ce('span', { className: 'dsha-sec-title' }, t('待你拍板', 'Awaiting your decision')),
+                smBtn('primary', t('前往专项作答 →', 'Answer in thread →'), () => ctx.uiWorkspace?.openSession(targetSid)))) : null)
 
   return ce('div', { className: `dsha-matter-card${status === 'archived' ? ' muted' : ''}`, 'data-testid': `${keyPrefix}-${matterId ?? 'pending'}`, 'data-status': status },
     ce('div', { className: 'dsha-matter-hd' },
@@ -126,7 +172,15 @@ function renderMatterCard(ctx: ClientContext, store: CabinetClientStore, phase: 
     summary ? ce('div', { className: 'dsha-matter-sum' }, summary) : null,
     deliverableCards.length > 0 ? ce('div', { className: 'dsha-file-grid', 'data-testid': `${keyPrefix}-delivs-${matterId ?? 'pending'}` }, ...deliverableCards) : null,
     pendingFallbackBlock,
-    ce('div', { className: 'dsha-matter-act' }, targetSid ? ce('button', { type: 'button', className: 'dsha-reader-btn pri', style: { marginLeft: 'auto' }, 'data-testid': `${keyPrefix}-open-${matterId ?? targetSid}`, onClick: () => ctx.uiWorkspace?.openSession(targetSid) }, t('展开卷宗 →', 'Open Matter →')) : ce('span', { className: 'dsha-view-muted' }, isErr ? resultText(block) : t('正在准备卷宗…', 'Preparing thread…'))))
+    ce('div', { className: 'dsha-matter-act' }, targetSid
+      ? ce('button', {
+        type: 'button',
+        className: 'dsha-reader-btn pri',
+        style: { marginLeft: 'auto' },
+        'data-testid': `${keyPrefix}-open-${matterId ?? targetSid}`,
+        onClick: () => ctx.uiWorkspace?.openSession(targetSid),
+      }, t('展开卷宗 →', 'Open Matter →'))
+      : ce('span', { className: 'dsha-view-muted' }, isErr ? resultText(block) : t('正在准备卷宗…', 'Preparing thread…'))))
 }
 
 export function createOpenMatterToolView(ctx: ClientContext, store: CabinetClientStore): (props: CabinetToolViewProps) => ReturnType<typeof ce> {
@@ -135,7 +189,9 @@ export function createOpenMatterToolView(ctx: ClientContext, store: CabinetClien
     const { matterId, matter, title, targetSid, isErr, baseSt } = resolveMatterBase(state, phase, block, lang)
     return ce('div', { className: 'dsha-matter-tool-row', 'data-testid': `dsha-matter-tool-${matterId ?? 'pending'}`, 'data-status': matter?.status ?? (isErr ? 'error' : 'opening') },
       ce('span', { className: 'dsha-matter-dot' }, t('事', 'M')), ce('span', { className: 'dsha-matter-title' }, title), ce('span', { className: `dsha-cab-tag ${baseSt.cls}` }, baseSt.txt),
-      targetSid ? ce('button', { type: 'button', className: 'dsha-reader-btn', style: { marginLeft: 'auto' }, 'data-testid': `dsha-matter-tool-open-${matterId ?? targetSid}`, onClick: () => ctx.uiWorkspace?.openSession(targetSid) }, t('展开 →', 'Open →')) : null)
+      targetSid ? ce('button',
+        { type: 'button', className: 'dsha-reader-btn', style: { marginLeft: 'auto' }, 'data-testid': `dsha-matter-tool-open-${matterId
+          ?? targetSid}`, onClick: () => ctx.uiWorkspace?.openSession(targetSid) }, t('展开 →', 'Open →')) : null)
   }
 }
 
@@ -163,27 +219,42 @@ export function createMatterTurnTail(ctx: ClientContext, store: CabinetClientSto
       cacheRef.current = { sig, blocks: out }
       return out
     }) : []
-    return blocks.length === 0 ? null : ce('div', { className: 'dsha-turn-matters', 'data-testid': 'dsha-turn-matter-cards' }, ...blocks.map((block, i) => ce(TurnMatterCardItem, { key: String(i), ctx, store, block })))
+    return blocks.length === 0 ? null
+      : ce('div', { className: 'dsha-turn-matters', 'data-testid': 'dsha-turn-matter-cards' }, ...blocks.map((block, i) => ce(TurnMatterCardItem, { key: String(i), ctx, store, block })))
   }
 }
 
-const ASK_STATUS: Readonly<Record<string, readonly [cls: string, zh: string, en: string]>> = { done: ['ok', '✓ 已回流', '✓ Settled'], waiting_approval: ['warn', '⚠ 待确认', '⚠ Approval'], busy: ['warn', '专席繁忙未派发', 'Advisor busy'], error: ['warn', '中断', 'Error'], interrupted: ['warn', '中断', 'Error'] }
+const ASK_STATUS: Readonly<Record<string,
+  readonly [cls: string, zh: string, en: string]>> = { done: ['ok', '✓ 已回流', '✓ Settled'], waiting_approval: ['warn', '⚠ 待确认', '⚠ Approval'], busy: ['warn', '专席繁忙未派发', 'Advisor busy'],
+    error: ['warn', '中断', 'Error'], interrupted: ['warn', '中断', 'Error'] }
 function parseAskResultFallback(raw: string): { status: string; summary?: string } {
   const kind = /^\[cabinet_ask\s+([a-z_]+)/u.exec(raw)?.[1]
-  const status = kind === 'completed' ? 'done' : kind === 'busy_with_user' ? 'busy' : kind === 'awaiting_principal_in_advisor_session' ? 'waiting_approval' : kind === 'error' ? 'error' : kind === 'dispatched' ? 'running' : 'running'
+  const status = kind === 'completed' ? 'done' : kind === 'busy_with_user' ? 'busy' : kind === 'awaiting_principal_in_advisor_session' ? 'waiting_approval' : kind === 'error' ? 'error'
+    : kind === 'dispatched' ? 'running' : 'running'
   const body = raw.replace(/^\[cabinet_ask[^\]]*\]\s*/u, '').trim()
   return { status, ...(body !== '' && status !== 'running' ? { summary: body.slice(0, 200) } : {}) }
 }
 export function createCabinetAskToolView(ctx: ClientContext, store: CabinetClientStore): (props: CabinetToolViewProps) => ReturnType<typeof ce> {
   return function CabinetAskCard({ phase, block }) {
-    const [lang, t] = useT(), state = useCabinetState(store), args = parseArgs(block), rawText = phase === 'result' ? resultText(block) : '', kv = phase === 'result' ? parseKV(rawText) : {}, dispatchId = kv.dispatchId || undefined, toId = kv.to ?? (typeof args.to === 'string' ? args.to.trim() : ''), seat = state.manifest.seats.find(s => s.id === toId)
+    const [lang, t] = useT(), state = useCabinetState(store), args = parseArgs(block), rawText = phase === 'result' ? resultText(block) : '', kv = phase === 'result' ? parseKV(rawText) : {},
+      dispatchId = kv.dispatchId || undefined, toId = kv.to ?? (typeof args.to === 'string' ? args.to.trim() : ''), seat = state.manifest.seats.find(s => s.id === toId)
     const dispatch = dispatchId ? (state.recentDispatches ?? []).find(d => d.dispatchId === dispatchId) ?? (state.activeDispatches ?? []).find(d => d.dispatchId === dispatchId) : undefined
     const fb = phase === 'result' && dispatch === undefined ? parseAskResultFallback(rawText) : undefined
-    const title = dispatch?.title ?? kv.title ?? (typeof args.title === 'string' && args.title.trim() ? args.title.trim() : t('幕僚协同办理', 'Specialist Handoff')), status = dispatch?.status ?? (phase !== 'result' ? 'running' : (block.isError ? 'error' : (fb?.status ?? 'running'))), [statusCls, statusZh, statusEn] = ASK_STATUS[status] ?? ['run', '◉ 幕僚办理中', '◉ Working'], activeSid = ctx.sidebarRight?.mounted?.getSnapshot(), preview = dispatch?.replyPreview ?? fb?.summary
+    const title = dispatch?.title ?? kv.title ?? (typeof args.title === 'string' && args.title.trim() ? args.title.trim() : t('幕僚协同办理', 'Specialist Handoff')), status = dispatch?.status
+      ?? (phase !== 'result' ? 'running' : (block.isError ? 'error' : (fb?.status ?? 'running'))), [statusCls, statusZh, statusEn] = ASK_STATUS[status] ?? ['run', '◉ 幕僚办理中', '◉ Working'],
+        activeSid = ctx.sidebarRight?.mounted?.getSnapshot(), preview = dispatch?.replyPreview ?? fb?.summary
     return ce('div', { className: 'dsha-ask-card', 'data-testid': `dsha-ask-card-${dispatchId ?? (toId || 'pending')}`, 'data-status': status },
-      ce('div', { className: 'dsha-matter-hd' }, ce('span', { className: 'dsha-seat-dot', style: { background: seat?.color || 'var(--dsha-accent)' } }, seat?.badge || '专'), ce('strong', { className: 'dsha-matter-title' }, `${seat?.displayName ?? toId} · ${title}`), ce('span', { className: 'dsha-cab-tag' }, tierBadge(dispatch?.toPreset ?? seat?.preset, lang)), ce('span', { className: `dsha-cab-tag ${statusCls}` }, t(statusZh, statusEn))),
+      ce('div', { className: 'dsha-matter-hd' }, ce('span', { className: 'dsha-seat-dot', style: { background: seat?.color || 'var(--dsha-accent)' } }, seat?.badge || '专'),
+        ce('strong', { className: 'dsha-matter-title' }, `${seat?.displayName
+          ?? toId} · ${title}`), ce('span', { className: 'dsha-cab-tag' }, tierBadge(dispatch?.toPreset ?? seat?.preset, lang)), ce('span', { className: `dsha-cab-tag ${statusCls}` }, t(statusZh, statusEn))),
       preview ? ce('div', { className: 'dsha-matter-sum' }, preview) : null,
-      dispatch && (dispatch.toSessionId || (dispatch.deliverableDir && activeSid)) ? ce('div', { className: 'dsha-matter-act' }, dispatch.toSessionId ? ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => openSpecialistTarget(ctx, dispatch) }, dispatch.executionMode === 'subagent' ? t('右栏查看过程', 'Inspect in right pane') : t('查看幕僚对话', 'Open advisor chat')) : null, dispatch.deliverableDir && activeSid && canOpenDispatchDeliverable(state, dispatch) ? ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => openDeliverableInReader(ctx, activeSid, { dir: dispatch.deliverableDir!, title: dispatch.title, authorLabel: dispatch.toDisplayName }) }, t('对照核验文档', 'Open in reader')) : null) : null)
+      dispatch && (dispatch.toSessionId || (dispatch.deliverableDir && activeSid))
+        ? ce('div', { className: 'dsha-matter-act' }, dispatch.toSessionId
+          ? ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () => openSpecialistTarget(ctx, dispatch) }, dispatch.executionMode === 'subagent'
+            ? t('右栏查看过程', 'Inspect in right pane') : t('查看幕僚对话', 'Open advisor chat')) : null, dispatch.deliverableDir && activeSid && canOpenDispatchDeliverable(state, dispatch)
+              ? ce('button', { type: 'button', className: 'dsha-reader-btn', onClick: () =>
+                openDeliverableInReader(ctx, activeSid, { dir: dispatch.deliverableDir!, title: dispatch.title, authorLabel: dispatch.toDisplayName }) }, t('对照核验文档', 'Open in reader')) : null)
+                  : null)
   }
 }
 

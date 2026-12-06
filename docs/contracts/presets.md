@@ -20,7 +20,7 @@
 
 1. **核心零非闭包实验包**：`cordis.patch.yml` 仅允许引用 `vendor/dsh` `base` / `web-app` 发布闭包内自带插件，严禁写入 `@deepseek-ai/dsh-tool-session-query`、`browser-use`、`voice-input-bundle`、`directory-picker` 或把 `office-kit` / `skill-office` 冒充工具写进预设 `plugins:`（Gate 8 硬守）。
 2. **可选浏览器扩展**：独立 overlay 成对挂载 `@deepseek-ai/dsh-browser-use` + `@deepseek-ai/dsh-experimental-browser-use-playwright-mcp` 于 `isolate: { browserUse: true }` 组内，硬锁 `mode: 'launch'`（`--isolated` 空白实例），严禁 `attach` 日用 Chrome。
-3. **Host 拆行与 Headless 兼容**：Web 专有行 `cabinet-roster` 由 [`tools/dev/overlays/profile-patch-headless.yml`](../../tools/dev/overlays/profile-patch-headless.yml) 显式 `disabled: true`，保证 `dev-task` 无 pending 启动。
+3. **Host 拆行与 Headless 兼容**：Web 专有行 `cabinet-roster` 由 [`packages/dsh-smart-assistant/headless.patch.yml`](../../packages/dsh-smart-assistant/headless.patch.yml) 显式 `disabled: true`，保证 `dev-task` 无 pending 启动。
 
 ## 三、常驻上下文预算与模型体验账本（Model Experience）
 

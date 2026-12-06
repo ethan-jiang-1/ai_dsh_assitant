@@ -2,8 +2,8 @@
  * Human-reviewable CSS stylesheets for `dsh-smart-assistant/client` (split from `theme.ts` in Slice 3).
  *
  * Pure static CSS template literals — zero runtime logic, formatted so every rule is line-diffable
- * in `git diff`. Governed by Gate 7b style hygiene (no minified lines > 320 chars, `!important`
- * count capped at <= 20).
+ * in `git diff`. Governed by Gate 7b style hygiene (no minified lines > 320 chars, zero `!important`,
+ * zero host CSS-module `[class*=...]` coupling).
  * @module dsh-smart-assistant/client/chrome/theme-styles
  */
 export const SEMANTIC_VARS = `
@@ -390,22 +390,22 @@ export const PAGE_AND_CARD_CSS = `
   border-color:var(--dsha-accent);
 }
 
-.dsha-quick-bar>span {
+html body .dsha-quick-bar>span {
   flex:1;
   min-width:0;
-  border:0!important;
-  background:transparent!important;
-  padding:0!important;
-  height:30px!important;
-  display:flex!important;
+  border:0;
+  background:transparent;
+  padding:0;
+  height:30px;
+  display:flex;
 }
 
-.dsha-quick-bar input,.dsha-search-box input {
+html body .dsha-quick-bar input,html body .dsha-search-box input {
   width:100%;
   min-width:0;
-  border:0!important;
-  background:transparent!important;
-  outline:none!important;
+  border:0;
+  background:transparent;
+  outline:none;
   font-size:13.5px;
 }
 
@@ -470,13 +470,13 @@ export const PAGE_AND_CARD_CSS = `
   border-color:var(--dsha-accent);
 }
 
-.dsha-search-box>:not(button) {
+html body .dsha-search-box>:not(button) {
   flex:1;
   min-width:0;
-  border:0!important;
-  background:transparent!important;
-  padding:0!important;
-  height:100%!important;
+  border:0;
+  background:transparent;
+  padding:0;
+  height:100%;
 }
 
 .dsha-search-box>button {
@@ -795,11 +795,11 @@ export const MD_AND_SHELL_CSS = `
   color:var(--dsw-alias-label-secondary);
 }
 
-[class*="headline"]:has([data-testid="dsha-hero-brand-mark"])>[class*="titleGroup"] {
+span:has([data-testid="dsha-hero-brand-mark"]) + span {
   display:none;
 }
 
-[class*="fishHitbox"]:has([data-testid="dsha-hero-brand-mark"]) {
+div:has(> span [data-testid="dsha-hero-brand-mark"]) > span:first-child {
   flex:0 1 auto;
   min-width:0;
   max-width:100%;
@@ -824,12 +824,13 @@ export const MD_AND_SHELL_CSS = `
   color:var(--dsw-alias-label-primary);
 }
 
-[class*="heroWorkspaceRow"]:has(.dsha-hero-wrap) {
+[data-conversation-content] div:has(> button):has(.dsha-hero-wrap) {
   flex-wrap:wrap;
   row-gap:6px;
 }
 
-[class*="heroOptions"]:has(.dsha-hero-wrap) {
+[data-conversation-content] div:has(> [data-slot="conversation.hero.options"] .dsha-hero-wrap),
+[data-conversation-content] div:has(> .dsha-hero-wrap) {
   flex:1 0 100%;
   margin-left:0;
   min-width:0;
@@ -892,6 +893,43 @@ export const MD_AND_SHELL_CSS = `
   gap:8px;
   flex-wrap:wrap;
   min-width:0;
+}
+
+.dsha-toast-fb {
+  margin-top:6px;
+  display:flex;
+  align-items:center;
+  gap:8px;
+  padding:8px 12px;
+  border-radius:10px;
+  background:var(--dsw-bg-elevated,#1f2937);
+  color:#fff;
+  font-size:12.5px;
+}
+
+.dsha-toast-act {
+  background:transparent;
+  border:none;
+  color:#93c5fd;
+  cursor:pointer;
+}
+
+.dsha-toast-x {
+  background:transparent;
+  border:none;
+  color:#9ca3af;
+  cursor:pointer;
+}
+
+.dsha-toast-stack {
+  position:fixed;
+  bottom:18px;
+  right:18px;
+  z-index:9999;
+}
+
+.dsha-between {
+  justify-content:space-between;
 }
 
 .dsha-hero-starter {
@@ -1872,8 +1910,8 @@ export const COMPANION_AND_PROVENANCE_CSS = `
 `
 
 export const ACTION_BOARD_AND_SURFACE_CSS = `
-button[class*="newSession"] {
-  display:none!important;
+html body [data-slot="sidebar.session.action"] button[type="button"] {
+  display:none;
 }
 
 [data-shell-leading] button + button {
@@ -2311,12 +2349,12 @@ body[data-ds-dark-theme] {
   --dsha-matter-line:rgba(229,169,86,.3);
 }
 
-html[data-dsha-surface="matter"] [data-conversation-content],html[data-dsha-surface="matter"] [data-conversation-scroll] {
-  background:var(--dsha-matter-desk)!important;
+html[data-dsha-surface="matter"] body [data-conversation-content],html[data-dsha-surface="matter"] body [data-conversation-scroll] {
+  background:var(--dsha-matter-desk);
 }
 
-html[data-dsha-surface="matter"] [data-composer-seat] {
-  background:linear-gradient(180deg,color-mix(in srgb,var(--dsha-matter-desk) 0%,transparent) 0px,var(--dsha-matter-desk) 36px)!important;
+html[data-dsha-surface="matter"] body [data-composer-seat] {
+  background:linear-gradient(180deg,color-mix(in srgb,var(--dsha-matter-desk) 0%,transparent) 0px,var(--dsha-matter-desk) 36px);
 }
 
 html[data-dsha-surface="matter"] header[data-window-drag] {
@@ -2366,48 +2404,48 @@ button.dsha-header-matter-tag:hover {
   filter:brightness(.96);
 }
 
-[class*="titleCluster"]:has(.dsha-matter-back) {
+header[data-window-drag] div:has(> nav):has(.dsha-matter-back) {
   min-width:0;
   gap:6px;
 }
 
-[class*="titleCluster"]:has(.dsha-matter-back) [class*="crumbs"] {
+header[data-window-drag] div:has(> nav):has(.dsha-matter-back) > nav {
   flex:1 1 0;
   min-width:0;
   overflow:hidden;
 }
 
-[class*="titleCluster"]:has(.dsha-matter-back) [class*="crumbSeg"] {
+header[data-window-drag] div:has(> nav):has(.dsha-matter-back) > nav > span {
   flex:1 1 auto;
   min-width:0;
   max-width:100%;
 }
 
-[class*="titleCluster"]:has(.dsha-matter-back) [class*="crumbCurrent"] {
+header[data-window-drag] div:has(> nav):has(.dsha-matter-back) > nav > span > span:last-of-type {
   flex:1 1 0;
   min-width:0;
   overflow:hidden;
   text-overflow:ellipsis;
 }
 
-[class*="titleCluster"]:has(.dsha-matter-back) [class*="headerActions"] {
+header[data-window-drag] div:has(> nav):has(.dsha-matter-back) > div {
   flex:0 0 auto;
 }
 
 @container (max-width:640px) {
-  [class*="titleCluster"]:has(.dsha-matter-back) [class*="headerActions"] {
+  header[data-window-drag] div:has(> nav):has(.dsha-matter-back) > div {
     gap:4px;
   }
-  [class*="headerUtilities"]:has(.dsha-header-utils) {
+  header[data-window-drag] div:has(.dsha-header-utils):not(:has(> nav)) {
     margin-left:8px;
     gap:4px;
   }
   .dsha-header-utils {
     gap:4px;
   }
-  .dsha-matter-back {
-    padding:0 7px!important;
-    font-size:12px!important;
+  header[data-window-drag] button.dsha-matter-back {
+    padding:0 7px;
+    font-size:12px;
   }
   .dsha-back-name {
     display:none;
@@ -2415,9 +2453,9 @@ button.dsha-header-matter-tag:hover {
   .dsha-matter-back span[data-short]::after {
     content:attr(data-short);
   }
-  .dsha-matter-archive {
-    padding:0 8px!important;
-    font-size:12px!important;
+  header[data-window-drag] button.dsha-matter-archive {
+    padding:0 8px;
+    font-size:12px;
   }
   .dsha-collapsed-alert {
     padding:2px 7px;
@@ -2432,15 +2470,15 @@ button.dsha-header-matter-tag:hover {
   .dsha-alert-short {
     display:inline;
   }
-  [class*="headerUtilities"]:has(.dsha-header-utils) {
+  header[data-window-drag] div:has(.dsha-header-utils):not(:has(> nav)) {
     margin-left:4px;
     gap:3px;
   }
   .dsha-header-utils {
     gap:3px;
   }
-  .dsha-matter-archive {
-    padding:0 6px!important;
+  header[data-window-drag] button.dsha-matter-archive {
+    padding:0 6px;
   }
   .dsha-header-matter-tag {
     max-width:76px;
@@ -2523,11 +2561,11 @@ button.dsha-header-matter-tag:hover {
 }
 
 /* V5.5 Zero-confusion native surface purification */
-[class*="heroWorkspaceRow"]:has(.dsha-hero-wrap) > button {
+[data-conversation-content] div:has(> button):has(.dsha-hero-wrap) > button {
   display:none;
 }
 
-[data-composer-card] [class*="triggerEffort"] {
+[data-composer-card] button[aria-haspopup="menu"][aria-busy] > span + span {
   display:none;
 }
 
@@ -2535,7 +2573,8 @@ button.dsha-header-matter-tag:hover {
   display:none;
 }
 
-nav[class*="panelList"] {
+nav:has(+ div > [data-slot="sidebar.workspaces"]),
+nav:has(+ div .dsha-board) {
   display:none;
 }
 

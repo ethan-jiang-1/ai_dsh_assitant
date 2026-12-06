@@ -766,7 +766,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     expect(css).toContain('.dsha-board-rail{')
     expect(css).toContain('overflow-y:auto')
     expect(css).toContain('background:#b45309;color:#fff;')
-    expect(css).toContain('html[data-dsha-surface="matter"] [data-composer-seat]')
+    expect(css).toContain('html[data-dsha-surface="matter"] body [data-composer-seat]')
     expect(css).toContain('.dsha-alert-short{display:inline;}')
     // BUG-431: the rail owns the remaining column height and scrolls instead of slipping under the footer.
     expect(css).toContain('flex:1 1 auto;height:auto;max-height:100%;min-height:0;overflow-y:auto;')
@@ -1261,7 +1261,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
       expect(styleText).toContain('.dsha-search-box>:not(button)')
       expect(styleText).not.toContain('.dsha-search-box>*')
       // BUG-404: titleCluster does NOT clip headerActions with overflow:hidden
-      const tcBlock = /\[class\*="titleCluster"\]:has\(\.dsha-matter-back\)\s*\{([^}]*)\}/u.exec(styleText)?.[1] ?? ''
+      const tcBlock = /header\[data-window-drag\] div:has\(> nav\):has\(\.dsha-matter-back\)\s*\{([^}]*)\}/u.exec(styleText)?.[1] ?? ''
       expect(tcBlock).not.toContain('overflow:hidden')
       // BUG-405: responsive auto-fit grid on hero cards
       expect(styleText).toContain('repeat(auto-fit,minmax(min(176px,100%),1fr))')

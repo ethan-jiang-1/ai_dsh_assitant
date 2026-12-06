@@ -66,10 +66,10 @@ else
   built=1
   pnpm_vendor run build:native-system
 fi
-if present 'vendor/dsh/packages/client/*/lib/client.js'; then
-  echo "▸ client libs (build:lib): present"
+if present 'vendor/dsh/packages/client/*/lib/client.js' && [ -f 'vendor/dsh/apps/cli/lib/bin.js' ] && [ ! 'vendor/UPSTREAM.md' -nt 'vendor/dsh/apps/cli/lib/bin.js' ]; then
+  echo "▸ host/client libs (build:lib): present & fresh"
 else
-  echo "▸ client libs (build:lib): missing — building"
+  echo "▸ host/client libs (build:lib): missing or older than vendor/UPSTREAM.md — building"
   built=1
   pnpm_vendor run build:lib
 fi

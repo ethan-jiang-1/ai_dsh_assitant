@@ -9,14 +9,17 @@ import { NIcon, NTag, showCabinetToast, smBtn } from './chrome/primitives'
 import { createElement as ce, reactSurface } from './chrome/runtime'
 
 interface TurnGrowthScan { proposalIds: readonly string[]; skills: readonly string[]; kbDocs: readonly string[] }
-const parseObj = (raw: string): Record<string, unknown> | undefined => { try { const v = JSON.parse(raw) as unknown; return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined } catch { return undefined } }
+const parseObj = (raw: string): Record<string, unknown> | undefined => { try { const v = JSON.parse(raw) as unknown;
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined } catch { return undefined } }
 const resultText = (root: Record<string, unknown>): string => {
   const c = ((root.result ?? root) as { content?: ReadonlyArray<{ type?: string; text?: string }> }).content
   return Array.isArray(c) ? c.map(b => (b.type === 'text' ? (b.text ?? '') : '')).join('\n') : ''
 }
 
 function scanTurnGrowth(snap: unknown, turnNum: number): TurnGrowthScan {
-  const s = snap as { locations?: { getTurn?: (t: number) => readonly string[] | undefined }; nodes?: { get?: (k: string) => { kind?: string; data?: { root?: Record<string, unknown> } } | undefined } } | undefined
+  const s = snap as { locations?: { getTurn?: (t: number) => readonly string[] | undefined };
+    nodes?: { get?: (k: string) => { kind?: string;
+        data?: { root?: Record<string, unknown> } } | undefined } } | undefined
   const proposalIds: string[] = [], skills = new Set<string>(), kbDocs = new Set<string>()
   for (const k of s?.locations?.getTurn?.(turnNum) ?? []) {
     const node = s?.nodes?.get?.(k), root = (node?.kind === 'tool-call' || node?.kind === 'tool') ? node.data?.root : undefined
@@ -54,9 +57,11 @@ function GrowthProposalCard({ store, proposal }: { store: CabinetClientStore; pr
       NTag({ tone: pending ? 'warning' : 'success', children: pending ? t('待你确认', 'Pending') : t('已生效', 'Applied') })),
     ce('div', { className: 'dsha-view-muted' }, proposal.summary),
     proposal.untrustedContext ? NTag({ tone: 'warning', children: t('含外源上下文 · 须人工确认', 'Untrusted context · confirm required') }) : null,
-    pending && proposal.kind === 'skill' && proposal.skillBody ? ce('textarea', { className: 'dsha-cab-ta', value: bodyDraft, onChange: (e: { target: { value: string } }) => setBodyDraft(e.target.value) }) : null,
+    pending && proposal.kind === 'skill' && proposal.skillBody
+      ? ce('textarea', { className: 'dsha-cab-ta', value: bodyDraft, onChange: (e: { target: { value: string } }) => setBodyDraft(e.target.value) }) : null,
     ce('div', { className: 'dsha-cab-row' },
-      pending ? smBtn('primary', proposal.kind === 'skill' ? t('批准并生效', 'Approve & apply') : t('确认存入', 'Confirm ingest'), () => act('confirm'), { disabled: busy, 'data-testid': `dsha-growth-confirm-${proposal.id}` }) : null,
+      pending ? smBtn('primary', proposal.kind === 'skill' ? t('批准并生效', 'Approve & apply') : t('确认存入', 'Confirm ingest'), () => act('confirm'),
+        { disabled: busy, 'data-testid': `dsha-growth-confirm-${proposal.id}` }) : null,
       pending ? smBtn('ghost', t('忽略', 'Dismiss'), () => act('dismiss'), { disabled: busy }) : null,
       proposal.status === 'applied' && proposal.kind === 'skill' ? smBtn('outline', t('撤回', 'Revert'), () => act('revert'), { disabled: busy }) : null))
 }
@@ -86,7 +91,8 @@ export function createGrowthTurnTail(store: CabinetClientStore): (props: { turn?
         ce('span', { className: 'dsha-view-muted' }, t('本轮调用：', 'Used this turn:')),
         ...scan.skills.map(sk => ce('button', { key: `s:${sk}`, type: 'button', className: 'dsha-attr-pill', onClick: () => setOpenKey(openKey === `s:${sk}` ? undefined : `s:${sk}`) }, `✨ ${sk}`)),
         ...scan.kbDocs.map(doc => ce('button', { key: `k:${doc}`, type: 'button', className: 'dsha-attr-pill', onClick: () => setOpenKey(openKey === `k:${doc}` ? undefined : `k:${doc}`) }, `📚 ${doc}`)),
-        openKey ? ce('button', { type: 'button', className: 'dsha-dock-btn ghost', onClick: () => sendNeg(openKey.startsWith('s:') ? 'skills' : 'knowledge', openKey.slice(2)) }, t('这次不该用', 'Not helpful')) : null) : null)
+        openKey ? ce('button', { type: 'button', className: 'dsha-dock-btn ghost', onClick: () => sendNeg(openKey.startsWith('s:') ? 'skills' : 'knowledge', openKey.slice(2)) },
+          t('这次不该用', 'Not helpful')) : null) : null)
   }
 }
 

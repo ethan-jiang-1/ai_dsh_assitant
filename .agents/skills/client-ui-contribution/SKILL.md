@@ -39,7 +39,7 @@ Whenever a client slot shadows, replaces, or trims a native DSH surface (for exa
 ## Readable CSS, Budgets & `!important` High-Interest Debt
 
 - Keep all client CSS formatted and line-diffable in `src/client/chrome/theme-styles.ts` (never minify rules onto single lines; Gate 7b rejects CSS lines `> 320` chars and compacts whitespace only at DOM injection in `theme.ts`).
-- Anti-Goodhart Gate 7b client budgets (`checks/gates/build-freshness.mjs`): total client non-whitespace chars `<= 340,000` (eliminating line-stuffing incentives), TypeScript line length ratchet `<= 426` lines over `220` chars (never add new `> 220` char TS lines), CSS `[class*=]` host-internal attribute selectors `<= 23`, `!important <= 20` (ratcheted down only), and static `.dsha-*` className parity between `theme-styles.ts` and JSX.
+- Anti-Goodhart Gate 7b client budgets (`checks/gates/build-freshness.mjs`): total client non-whitespace chars `<= 340,000` (eliminating line-stuffing incentives), TypeScript line length cap `0` lines over `220` chars (never add `> 220` char TS lines), CSS `[class*=]` host-internal attribute selectors `= 0`, `!important = 0`, and static `.dsha-*` className parity between `theme-styles.ts` and JSX.
 - Gate 2 forbids bare `.toISOString()` display formatting inside `src/client/` (use explicit localized formatting or date-slice helpers) and forbids spreading fake `ctx.provide('sessions'|'remote'|'modelDirectories', ...)` mocks outside `tests/client/slot-runtime-integration.spec.ts`.
 
 ## 6-Blade UI Feature-Exit Checklist (Before Calling Any UI Change Done)
@@ -54,10 +54,10 @@ Whenever a client slot shadows, replaces, or trims a native DSH surface (for exa
 ## Checks
 
 1. `pnpm build` — the dev profile links the package and the composition consumes `lib/`.
-2. Restart the web UI with a clean session cwd. A repo cwd leaks this repo's AGENTS.md into the session; the launcher pins the session cwd to the repo root unless overridden:
+2. Restart the web UI (`pnpm dsh` defaults to `<DSH_HOME>/cabinet/desk`, keeping repo `AGENTS.md` isolated; pass `ASSISTANT_SESSION_CWD` to use a one-off scratch desk):
    `mkdir -p runtime/tmp/scratch/client-ui && ASSISTANT_SESSION_CWD=$(mktemp -d "$PWD/runtime/tmp/scratch/client-ui/session-cwd-XXXXXX") node <repo>/tools/dev/dsh.mjs --profile dev --port 0 --no-open`.
 3. `node probes/cdp/webui-preflight.mjs '<url with token>'` — green before a human opens it. It checks auth, that every combo parses, that our bundle registers, that the boot graph is satisfiable, and that every `remote.<ns>` we inject exists in the Remote manifest.
-4. Run `pnpm check:ui` (build + `tests/client` specs + `verify:fast` + `cdp:journeys` J1–J10 + 5-viewport `walk:dirty`) for layout, shortcut, or cross-slot changes before handing over.
+4. Run `pnpm check:ui` (build + `tests/client` specs + `verify:fast` + `cdp:journeys` J1–J11 + 5-viewport `walk:dirty`) for layout, shortcut, or cross-slot changes before handing over.
 5. Hand over the URL only after that.
 
 `pnpm verify` is the static half (the client bundle stays classic-script-safe, including no bare runtime imports). Preflight is the live half. One green does not cover the other.

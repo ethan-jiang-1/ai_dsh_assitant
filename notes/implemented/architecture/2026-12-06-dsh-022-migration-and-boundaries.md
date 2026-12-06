@@ -29,7 +29,7 @@ Status: implemented
    - Layer 2（`ifc-hooks.ts` 异步 `'tools/pre-execute'`）：仅在未配置 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` 直连环境下执行 `dns.lookup(..., { all: true })` 并拦截解析至私网/回环的 DNS 重绑定域名；代理模式下跳过 Layer 2 DNS 预查以免误伤 Fake-IP，同时 Layer 1 字面私网拦截继续生效。
 6. **0.2.2 新面显式取舍与 Gate 8 同步**：
    - `cordis.patch.yml` 显式禁用 `ui-agent-team`、`skill-office` 与 `permission`（防止禁用 `ui-permission` 后宿主 `/permission` 斜杠命令仍泄漏至输入栏菜单；保留 `office-kit` 右栏文档预览、`ui-context-menu`、`ui-file-actions`、`ui-file-drag`、`message-quotes`、`deliverable-file-references`、`ui-account-notifications`、`mcp-manager`）；
-   - `headless.patch.yml` 与 `tools/dev/overlays/profile-patch-headless.yml` 同步禁用 `tool-agent-team`；
+   - `headless.patch.yml` 同步禁用 `tool-agent-team`（`dev-task` 直接消费同一正本）；
    - `checks/gates/composition.mjs` 将旧禁用项 `@deepseek-ai/dsh-office-to-pdf` 替换为 `@deepseek-ai/dsh-office-kit` 与 `@deepseek-ai/dsh-skill-office`，并把 `tool-agent-team` 纳入 Headless 必禁清单。
 
 ## Alternatives considered

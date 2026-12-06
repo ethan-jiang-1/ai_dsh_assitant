@@ -12,7 +12,7 @@ import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { pinnedTagFrom } from '../maintenance/sync-bookkeeping.mjs'
-import { docShapeProblems, localeShapeProblems, manualProfileCreateProblems, manifestShapeProblems, sourcemapLeakProblems } from '../../checks/release/publish-shape.mjs'
+import { docShapeProblems, localeShapeProblems, manualBootstrapUnpackProblems, manualProfileCreateProblems, manifestShapeProblems, sourcemapLeakProblems } from '../../checks/release/publish-shape.mjs'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const packageDir = join(repoRoot, 'packages', 'dsh-smart-assistant')
@@ -240,6 +240,7 @@ dsh --profile assistant --port 0
 
 \`\`\`sh
 shasum -a 256 -c bootstrap.mjs.sha256
+tar -xzf ${tarballName}
 node bootstrap.mjs --package ./package --product
 node bootstrap.mjs --package ./package --stop --home ~/.dsh-smart-assistant --product
 \`\`\`
@@ -314,6 +315,10 @@ report('docs keep their contractual sections', docProblems.length === 0,
 const manualBootProblems = manualProfileCreateProblems(manual)
 report('manual only quotes dump-mode profile creation', manualBootProblems.length === 0,
   manualBootProblems.length === 0 ? 'every --from-default-profile carries --dump-config' : manualBootProblems[0])
+
+const manualUnpackProblems = manualBootstrapUnpackProblems(manual)
+report('manual unpacks tarball before bootstrap --package ./package', manualUnpackProblems.length === 0,
+  manualUnpackProblems.length === 0 ? 'tar -xzf precedes node bootstrap.mjs --package ./package' : manualUnpackProblems[0])
 
 if (failed.length > 0) {
   console.error(`\nexport-dist: ${failed.length} check(s) failed`)

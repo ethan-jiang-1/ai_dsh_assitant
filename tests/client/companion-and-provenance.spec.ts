@@ -1487,15 +1487,16 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     while (cleanups.length > 0) cleanups.pop()!()
   })
 
-  it('V5.5 Slice 1: theme-styles encodes conditional WorkspaceChip/Effort/ContextMeter/PanelList/Settings hiding without extra !important', async () => {
+  it('V5.5 Slice 1: theme-styles encodes conditional WorkspaceChip/Effort/ContextMeter/PanelList/Settings hiding with zero !important and zero [class*=]', async () => {
     const { ALL_CABINET_THEME_CSS } = await import('../../packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts')
-    expect(ALL_CABINET_THEME_CSS).toContain('[class*="heroWorkspaceRow"]:has(.dsha-hero-wrap) > button')
-    expect(ALL_CABINET_THEME_CSS).toContain('[data-composer-card] [class*="triggerEffort"]')
+    expect(ALL_CABINET_THEME_CSS).toContain('[data-conversation-content] div:has(> button):has(.dsha-hero-wrap) > button')
+    expect(ALL_CABINET_THEME_CSS).toContain('[data-composer-card] button[aria-haspopup="menu"][aria-busy] > span + span')
     expect(ALL_CABINET_THEME_CSS).toContain('[data-composer-dock] > span')
-    expect(ALL_CABINET_THEME_CSS).toContain('nav[class*="panelList"]')
+    expect(ALL_CABINET_THEME_CSS).toContain('nav:has(+ div > [data-slot="sidebar.workspaces"])')
     expect(ALL_CABINET_THEME_CSS).toContain('[data-slot="settings.action"] > *')
     expect(ALL_CABINET_THEME_CSS).toContain('显示代码工作视图')
-    expect((ALL_CABINET_THEME_CSS.match(/!important\b/g) ?? []).length).toBeLessThanOrEqual(20)
+    expect((ALL_CABINET_THEME_CSS.match(/!important\b/g) ?? []).length).toBe(0)
+    expect((ALL_CABINET_THEME_CSS.match(/\[class\*=/g) ?? []).length).toBe(0)
   })
 
   it('V5.5 Slice 2: right-sidebar guide isolates by session, forms auto-generate slugs, schedules open right detail, and memory meta tags disclose progressively', async () => {

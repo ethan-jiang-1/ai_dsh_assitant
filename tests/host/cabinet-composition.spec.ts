@@ -33,8 +33,8 @@ import { buildReplaySessionJsonl, textStreamChunks } from './helpers/real-cabine
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const BUNDLE_DIR = join(REPO_ROOT, 'packages', 'dsh-smart-assistant')
 const PATCH_PATH = join(BUNDLE_DIR, 'cordis.patch.yml')
-/** The `dev-task` headless overlay: a `--patch` layer, not a bundle patch (BUG-172). */
-const HEADLESS_OVERLAY_PATH = join(REPO_ROOT, 'tools', 'dev', 'overlays', 'profile-patch-headless.yml')
+/** The single-source headless overlay (`packages/dsh-smart-assistant/headless.patch.yml`, BUG-172). */
+const HEADLESS_OVERLAY_PATH = join(BUNDLE_DIR, 'headless.patch.yml')
 /** The vendor planes the overlay patches, read as the rename/typo guard for every disabled row id. */
 const VENDOR_PLANE_PATCHES = [
   join(REPO_ROOT, 'vendor', 'dsh', 'packages', 'bundle', 'base', 'cordis.patch.yml'),
@@ -216,7 +216,7 @@ describe('shipped composition boots through the real Loader (REAL composition)',
 
 /**
  * BUG-172: `headless-runner` never consumes `agent-preset-registry`, so the `dev-task` profile only
- * honours the cabinet surface when `tools/dev/overlays/profile-patch-headless.yml` states it for the
+ * honours the cabinet surface when `packages/dsh-smart-assistant/headless.patch.yml` states it for the
  * root plane. These specs pin that overlay two ways: the patch list itself (ids + exact parity with
  * the `cabinet-general` preset) and a REAL boot of the headless-shaped plane, where the leaked
  * `AGENTS.md`, the leaked developer skills and the coding persona must all be gone.

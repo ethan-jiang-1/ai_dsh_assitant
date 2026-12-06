@@ -41,7 +41,7 @@ import { join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { connect } from 'node:net'
-import { chooseLaunchMode, isPluginSubcommand } from './launch-mode.mjs'
+import { chooseLaunchMode, isPluginSubcommand, resolveSessionCwd } from './launch-mode.mjs'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const devHome = join(repoRoot, 'runtime', 'harness-home')
@@ -145,14 +145,18 @@ if (proxyUrl !== '' && !proxyAlreadySet) {
   console.error(`[dsh] outbound via local proxy ${proxyUrl} (web_fetch needs it under fake-ip DNS; see tools/dev/dsh.mjs rule 4)`)
 }
 
-// ── 从钉住的源码启动 CLI ─────────────────────────────────────────────────────
-// 会话 workspace 默认钉在仓根（dev 会话就在本仓上工作，这是对的）。但评测与人手交接需要
-// 干净目录：仓根 cwd 会把本仓自己的 AGENTS.md 注入会话的 workspace 指令，跟助手 persona
-// 抢方向盘（BUG-003 实测：冷启动首开会话绕进仓库探索、不加载开场技能）。显式出口与
-// ASSISTANT_DSH_HOME 同款哲学：ASSISTANT_SESSION_CWD 指定时会话落在那里，不指定默认不变。
-const sessionCwd = process.env.ASSISTANT_SESSION_CWD !== undefined && process.env.ASSISTANT_SESSION_CWD !== ''
-  ? resolve(process.env.ASSISTANT_SESSION_CWD)
-  : repoRoot
+// ── 会话工作目录默认隔离到 <DSH_HOME>/cabinet/desk（BUG-003）─────────────────
+// 仓根 cwd 会把本仓自己的 AGENTS.md 注入会话的 workspace 指令，跟助手 persona 抢方向盘，
+// 也会把 `.desk/` / `deliverables/` 落在仓根。非 `plugin` 子命令默认落在隔离工作台，
+// `plugin` 子命令留在仓根以支持相对路径；显式 `ASSISTANT_SESSION_CWD` 仍拥有最高优先级。
+const forwardedArgs = process.argv.slice(2)
+const sessionCwd = resolveSessionCwd({
+  explicitCwd: process.env.ASSISTANT_SESSION_CWD,
+  forwardedArgs,
+  dshHome: process.env.DSH_HOME,
+  repoRoot,
+})
+if (sessionCwd !== repoRoot) mkdirSync(sessionCwd, { recursive: true })
 // `--import tsx/esm` 是裸包名，Node 按子进程 cwd 解析——session cwd 挪去仓外时找不到本仓的
 // node_modules。从启动器自身位置解析成绝对 file URL，cwd 无关。
 const tsxEntry = import.meta.resolve('tsx/esm')
@@ -193,7 +197,6 @@ if (launch.mode === 'built') {
 // `$DSH_HOME/dev-overlay-<profile>.yml`，而不是 profile 的用户层；这里按 `--profile` 注入，
 // 让 `pnpm dsh --profile dev-task ...` 与 `pnpm start` 拿到同一份组合。`--patch` 可重复，
 // 调用者自己的 patch 仍会叠加在它后面。
-const forwardedArgs = process.argv.slice(2)
 const profileFlagIndex = forwardedArgs.findIndex(token => token === '--profile' || token.startsWith('--profile='))
 const profileName = profileFlagIndex === -1
   ? undefined

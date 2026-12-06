@@ -82,10 +82,7 @@ export interface SessionTurnIntent {
 function resolvePackageRoot(): string {
   const here = dirname(fileURLToPath(import.meta.url))
   for (const candidate of [resolve(here, '..'), resolve(here, '..', '..'), resolve(here, '..', '..', '..')]) {
-    if (
-      existsSync(join(candidate, 'package.json'))
-      && (existsSync(join(candidate, 'packs')) || existsSync(join(candidate, 'seeds')))
-    ) {
+    if (existsSync(join(candidate, 'package.json')) && existsSync(join(candidate, 'packs'))) {
       return candidate
     }
   }
@@ -97,7 +94,6 @@ function resolveBlueprintPackDir(packageDir: string, activePack?: string): strin
   const candidates = [
     join(packageDir, 'packs', packId),
     join(packageDir, 'packs', DEFAULT_BLUEPRINT_PACK_ID),
-    join(packageDir, 'seeds', 'default-showcase'),
   ]
   for (const dir of candidates) {
     if (existsSync(dir)) return dir

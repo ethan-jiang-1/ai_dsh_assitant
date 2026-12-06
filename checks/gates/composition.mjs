@@ -138,12 +138,12 @@ export function compositionHygieneProblems({
     const disablesRoster = Array.isArray(headlessRows)
       && headlessRows.some(r => r && typeof r === 'object' && r.id === 'cabinet-roster' && r.disabled === true)
     if (!disablesRoster) {
-      problems.push('tools/dev/overlays/profile-patch-headless.yml: must explicitly set `cabinet-roster` `disabled: true`')
+      problems.push('packages/dsh-smart-assistant/headless.patch.yml: must explicitly set `cabinet-roster` `disabled: true`')
     }
     if (shippedHeadlessText !== undefined) {
       const shippedRows = parseCordisYaml(shippedHeadlessText)
       if (!canonicalEqual(shippedRows, headlessRows)) {
-        problems.push('packages/dsh-smart-assistant/headless.patch.yml has drifted from tools/dev/overlays/profile-patch-headless.yml')
+        problems.push('packages/dsh-smart-assistant/headless.patch.yml has drifted from the headless overlay')
       }
       if (!Array.isArray(packageManifest.files) || !packageManifest.files.includes('headless.patch.yml')) {
         problems.push('package.json files[] must include "headless.patch.yml"')

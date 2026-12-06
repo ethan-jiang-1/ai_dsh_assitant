@@ -21,5 +21,5 @@
 | `launch-mode.mjs` | vendor CLI 预编译 vs 源码启动判据 |
 | `plugin-link.mjs` | plugin symlink / 依赖指纹对比辅助 |
 | `tmp.mjs` | `runtime/tmp/<用途>` 与 `scratch/<topic>` 仓内临时路径单一入口 |
-| `overlays/` | 仅通过 `--patch` 注入的开发期 overlay YAML（`profile-patch-dev.yml`、`profile-patch-headless.yml`、`debug.overlay.yml`） |
+| `overlays/` | 仅通过 `--patch` 注入的开发期 overlay YAML（`profile-patch-dev.yml`、`debug.overlay.yml`；`dev-task` 直接消费随包唯一正本 `packages/dsh-smart-assistant/headless.patch.yml`） |
 | `lib/` | `dev-credentials.mjs` 等隔离凭证读取辅助 |

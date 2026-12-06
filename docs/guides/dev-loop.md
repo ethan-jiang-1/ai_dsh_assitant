@@ -15,7 +15,7 @@
 
 ## 三、Dev Overlay（profile 用户层零写入）
 
-`tools/dev/setup.sh` 从 [`tools/dev/overlays/profile-patch-dev.yml`](../../tools/dev/overlays/profile-patch-dev.yml) 与 [`tools/dev/overlays/profile-patch-headless.yml`](../../tools/dev/overlays/profile-patch-headless.yml) 生成 `$DSH_HOME/dev-overlay-<profile>.yml`，由 `tools/dev/dsh.mjs` 以 `--patch` 注入，不污染 profile 用户层。
+`tools/dev/setup.sh` 从 [`tools/dev/overlays/profile-patch-dev.yml`](../../tools/dev/overlays/profile-patch-dev.yml) 与随包唯一正本 [`packages/dsh-smart-assistant/headless.patch.yml`](../../packages/dsh-smart-assistant/headless.patch.yml) 生成 `$DSH_HOME/dev-overlay-<profile>.yml`，由 `tools/dev/dsh.mjs` 以 `--patch` 注入，不污染 profile 用户层。
 
 ## 四、入库边界
 

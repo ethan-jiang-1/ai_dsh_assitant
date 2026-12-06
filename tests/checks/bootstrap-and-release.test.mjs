@@ -12,9 +12,9 @@ import {
   stripLegacyPatchBlock,
   stripPresetSelection,
 } from '../../packages/dsh-smart-assistant/bootstrap.mjs'
-import { isPluginSubcommand } from '../../tools/dev/launch-mode.mjs'
+import { isPluginSubcommand, resolveSessionCwd } from '../../tools/dev/launch-mode.mjs'
 import { handoffProblems } from '../../checks/release/handoff-core.mjs'
-import { manualProfileCreateProblems, manifestShapeProblems } from '../../checks/release/publish-shape.mjs'
+import { manualBootstrapUnpackProblems, manualProfileCreateProblems, manifestShapeProblems } from '../../checks/release/publish-shape.mjs'
 
 describe('bootstrap.mjs V1->V2 preset selection cleanup', () => {
   it('strips retired V1 selectedDefault: assistant during upgrade while keeping V2 cabinet selections', () => {
@@ -77,6 +77,9 @@ describe('checks/release pure judges', () => {
     }).some(p => p.includes('engines.node'))).toBe(true)
     expect(manualProfileCreateProblems('dsh --profile assistant --from-default-profile web\n')).toHaveLength(1)
     expect(manualProfileCreateProblems('dsh --profile assistant --from-default-profile web --dump-config\n')).toHaveLength(0)
+    expect(manualBootstrapUnpackProblems('node bootstrap.mjs --package ./package --product\n')).toHaveLength(1)
+    expect(manualBootstrapUnpackProblems('node bootstrap.mjs --package ./package --product\ntar -xzf pkg-0.3.0.tgz\n')).toHaveLength(1)
+    expect(manualBootstrapUnpackProblems('tar -xzf pkg-0.3.0.tgz\nnode bootstrap.mjs --package ./package --product\n')).toHaveLength(0)
 
     expect(checkNodeFloor('22.19.0').ok).toBe(false)
     expect(checkNodeFloor('24.8.9').ok).toBe(false)
@@ -113,5 +116,13 @@ describe('BUG-205 & BUG-207 launcher guards', () => {
     expect(isPluginSubcommand(['--profile', 'plugin', '--port', '0'])).toBe(false)
     expect(isPluginSubcommand(['--profile', 'dev-task', '--dump-config'])).toBe(false)
     expect(isPluginSubcommand(['--profile', 'dev-task', 'chat', 'plugin'])).toBe(false)
+  })
+
+  it('isolates default sessionCwd to <DSH_HOME>/cabinet/desk for non-plugin runs while preserving repoRoot for plugin subcommands', () => {
+    const base = { dshHome: '/tmp/harness-home', repoRoot: '/tmp/repo' }
+    expect(resolveSessionCwd({ ...base, forwardedArgs: ['--profile', 'dev-task', 'ping'] })).toBe('/tmp/harness-home/cabinet/desk')
+    expect(resolveSessionCwd({ ...base, forwardedArgs: ['--profile', 'dev', '--port', '0'] })).toBe('/tmp/harness-home/cabinet/desk')
+    expect(resolveSessionCwd({ ...base, forwardedArgs: ['plugin', '--profile', 'dev', 'add', 'packages/dsh-smart-assistant'] })).toBe('/tmp/repo')
+    expect(resolveSessionCwd({ ...base, explicitCwd: '/tmp/custom-desk', forwardedArgs: ['--profile', 'dev-task', 'ping'] })).toBe('/tmp/custom-desk')
   })
 })

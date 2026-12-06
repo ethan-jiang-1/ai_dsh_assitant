@@ -41,7 +41,7 @@ packages/
 
 1. **宿主拆行保活 Headless**：
    - `cabinet-host`（裸包名 `dsh-smart-assistant`，同时承载浏览器客户端半场）：Web 与 Headless 均独立激活；
-   - `cabinet-roster`（`dsh-smart-assistant/roster`）：依赖 `sessionController` / `workspaceRegistry` / `schedule`（并按 `connection` 挂载认证 `/api/cabinet.*` 路由），仅 Web 激活，由 [`tools/dev/overlays/profile-patch-headless.yml`](../tools/dev/overlays/profile-patch-headless.yml) 显式 `disabled: true`。
+   - `cabinet-roster`（`dsh-smart-assistant/roster`）：依赖 `sessionController` / `workspaceRegistry` / `schedule`（并按 `connection` 挂载认证 `/api/cabinet.*` 路由），仅 Web 激活，由 [`packages/dsh-smart-assistant/headless.patch.yml`](../packages/dsh-smart-assistant/headless.patch.yml) 显式 `disabled: true`。
 2. **三档物理能力预设**（详规见 [contracts/presets.md](contracts/presets.md)）：
    - `cabinet-general`（默认）：综合协调，具备 `tool-fs`、`tool-fs-search`、`tool-subagent`（禁配 `agentPreset`）、`tool-schedule`、`tool-ask-user`、`tool-todo`、`tool-present`（V5.5 已收起 `command-goal` / `tool-goal` / `command-compact`），以及宿主注入的 `read_document` / `kb_search` / `verify_deliverable` / `propose_skill` / `ingest_knowledge` / `session_recall` / `cabinet_ask`（按 `canDispatch`）与主理人专属 `remember_preference` / `cabinet_open_matter`；
    - `cabinet-external`：外部调研，具备 `tool-web` 与只读 `read_document` / `kb_search`（仅限非机密集合）、`propose_skill` / `ingest_knowledge`，**物理无 `tool-bash`/`tool-pwsh`/`tool-session-query`/`tool-goal`/`command-goal`/`tool-schedule`**；

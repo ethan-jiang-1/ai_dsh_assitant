@@ -208,7 +208,7 @@ check('gate 08: YAML composition hygiene, blueprint pack integrity, closure rule
     ]),
     vendorBundleYamlFiles: readFileObjs(walk(join(repoRoot, 'vendor', 'dsh', 'packages', 'bundle'), ['.yml'])),
     patchText: read(join(packageDir, 'cordis.patch.yml')),
-    headlessText: read(join(repoRoot, 'tools', 'dev', 'overlays', 'profile-patch-headless.yml')),
+    headlessText: read(join(packageDir, 'headless.patch.yml')),
     shippedHeadlessText: read(join(packageDir, 'headless.patch.yml')),
     packageManifest: JSON.parse(read(join(packageDir, 'package.json'))),
     productDocText: read(join(repoRoot, 'docs', 'contracts', 'product.md')),
@@ -324,7 +324,6 @@ check('gate 13: docs & entrypoint relative links & backticked repo paths exist',
     'packages/cabinet-core/README.md',
     'packages/dsh-smart-assistant/README.md',
     'packages/dsh-smart-assistant/AGENTS.md',
-    'packages/cabinet-core/AGENTS.md',
     'notes/README.md',
     'notes/AGENTS.md',
     'notes/implemented/AGENTS.md',
@@ -367,7 +366,6 @@ check('gate 16: Agent Note tree/format/body/owner/discovery/pointers/archive & s
   ].filter(existsSync)
   const packageAgents = [
     join(packageDir, 'AGENTS.md'),
-    join(coreDir, 'AGENTS.md'),
   ].filter(existsSync)
   const processOwners = [
     join(repoRoot, 'AGENTS.md'),

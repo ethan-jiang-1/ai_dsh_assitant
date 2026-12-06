@@ -143,6 +143,23 @@ export function manualProfileCreateProblems(manual) {
     .map(line => `manual quotes a booting profile create (needs --dump-config): ${line.trim().slice(0, 120)}`)
 }
 
+/**
+ * When the manual invokes `bootstrap.mjs --package ./package`, it must precede that line with
+ * `tar -xzf ...tgz` so a user holding only `_dist/*.tgz` + `bootstrap.mjs` does not hit missing `./package`.
+ * @param {string} manual - the generated manual's text.
+ * @returns {string[]}
+ */
+export function manualBootstrapUnpackProblems(manual) {
+  const lines = manual.split('\n')
+  const bootstrapIdx = lines.findIndex(line => /\bnode\s+bootstrap\.mjs\b/.test(line) && /--package\s+\.\/package\b/.test(line))
+  if (bootstrapIdx === -1) return []
+  const unpackIdx = lines.findIndex(line => /\btar\s+-xzf\s+\S+\.tgz\b/.test(line))
+  if (unpackIdx === -1 || unpackIdx > bootstrapIdx) {
+    return ['manual runs `node bootstrap.mjs --package ./package` without a preceding `tar -xzf <tarball>.tgz` unpack step']
+  }
+  return []
+}
+
 export function docShapeProblems({ readme, manual }) {
   const problems = []
   // The plugin README's seven sections as the host's own packages present them to an installer:

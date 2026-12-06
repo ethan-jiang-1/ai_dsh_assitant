@@ -147,7 +147,7 @@ normalize_profile_store() { # <profile-name> <profile-dir>
 }
 
 for pair in "$profile:$profile_dir:$repo_root/tools/dev/overlays/profile-patch-dev.yml" \
-            "$task_profile:$task_dir:$repo_root/tools/dev/overlays/profile-patch-headless.yml"; do
+            "$task_profile:$task_dir:$package_dir/headless.patch.yml"; do
   name="${pair%%:*}"
   rest="${pair#*:}"
   dir="${rest%%:*}"

@@ -199,9 +199,9 @@ export function clientBudgetNotice({
 
 /**
  * Gate 7b: Client source tree stays free of bare external runtime imports, stays within the
- * anti-Goodhart `<= 340,000` non-WS chars thin-UI budget, ratchets horizontally compressed TS lines
- * (`<= 426` lines > `220` chars), ratchets stylesheet hygiene (`<= 320` CSS line length, `!important <= 20`,
- * host `[class*=...]` selectors `<= 23`), verifies static `.dsha-*` className parity against
+ * anti-Goodhart `<= 340,000` non-WS chars thin-UI budget, enforces zero horizontally compressed TS lines
+ * (`0` lines > `220` chars), enforces clean stylesheet hygiene (`<= 320` CSS line length, `0` `!important`,
+ * `0` host `[class*=...]` selectors), verifies static `.dsha-*` className parity against
  * stylesheet modules, registers via `__ModuleLoader__`, and parses cleanly as a classic script.
  * @param {{
  *   clientDir: string,
@@ -222,10 +222,10 @@ export function clientScriptSafetyProblems({
   maxClientNonWsChars = 340_000,
   maxClientLines,
   maxTsLineLength = 220,
-  maxOverlongTsLines = 426,
+  maxOverlongTsLines = 0,
   maxCssLineLength = 320,
-  maxCssImportantCount = 20,
-  maxHostAttrSelectors = 23,
+  maxCssImportantCount = 0,
+  maxHostAttrSelectors = 0,
 }) {
   const problems = []
   const sources = walk(clientDir, ['.ts', '.tsx'])

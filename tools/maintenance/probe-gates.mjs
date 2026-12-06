@@ -31,7 +31,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 
 import { repoRoot, tmpDir } from '../dev/tmp.mjs'
 
@@ -106,11 +106,17 @@ function prepareClone(root) {
 
 /** 跑一次真入口，返回原始输出（失败也算正常路径，不抛）。 */
 function runGates(dir) {
+  const nodePath = [
+    join(repoRoot, 'packages', 'dsh-smart-assistant', 'node_modules'),
+    join(repoRoot, 'node_modules'),
+    process.env.NODE_PATH,
+  ].filter(Boolean).join(delimiter)
   try {
     return execFileSync(process.execPath, ['checks/verify/run.mjs', '--fast'], {
       cwd: dir,
       encoding: 'utf8',
       stdio: 'pipe',
+      env: { ...process.env, NODE_PATH: nodePath },
     })
   } catch (error) {
     // run.mjs 在 FAIL 时以非零退出，但 stdout 仍带着每条 gate 的行——那是我们要的。

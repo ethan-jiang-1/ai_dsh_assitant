@@ -98,7 +98,7 @@
 |---|---|---|---|
 | `cabinet-host`（`src/index.ts`） | tool + service 混合，进模型可见面 | 1 + 2 + 3 + 4 + 5 | 1：门禁 2 + `v2-bundle.spec`；2：`real-loop-replay-and-chaos` / `cabinet-host-and-roster` / `cabinet-service-contracts` / `scenario-transcript`（世界断言）；3：`cabinet-host-hmr-safety.spec`；4：`cabinet-composition.spec` / `built-esm.e2e.mjs` / `release-smoke`；5：`prompt-and-schema-snapshot`（单轮）+ `scenario-transcript`（多轮） |
 | `cabinet-roster`（`src/roster.ts`） | service（认证路由 / 根会话桥），用户可见 | 1 + 2 + 3 + 4 | 1：门禁 2；2：`cabinet-routes.spec`；3：`cabinet-host-hmr-safety.spec`（宿主机半边）+ `slot-runtime-integration`（客户端半边）；4：`cabinet-composition.spec` + `cdp:journeys` |
-| 客户端半边（`src/client/`） | client UI | 2 + 3 + 浏览器面 | `cabinet-ui-slots` / `reader-and-markdown` / `ux-invariants-contracts`（happy-dom）；`slot-runtime-integration`（真 `SlotTestRuntime` 挂卸 + `en` 纯净度）；浏览器面 `cdp:journeys`（J1–J10）+ `walk:dirty`（5 视口） |
+| 客户端半边（`src/client/`） | client UI | 2 + 3 + 浏览器面 | `cabinet-ui-slots` / `reader-and-markdown` / `ux-invariants-contracts`（happy-dom）；`slot-runtime-integration`（真 `SlotTestRuntime` 挂卸 + `en` 纯净度）；浏览器面 `cdp:journeys`（J1–J11）+ `walk:dirty`（5 视口） |
 | `cordis.patch.yml` 组合层 | bundle | 4 + 静态门 | 门禁 3 / 4 / 8；浏览器面 `cdp:journeys`；子进程产物面 `release-smoke` |
 | `packages/cabinet-core` | 零依赖纯核 | 2 | `tests/core/*.spec.ts` |
 

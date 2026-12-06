@@ -79,7 +79,6 @@ try {
     if (!listing.includes(required)) fail(`tarball is missing ${required} — did \`pnpm build\` run?`)
   }
   if (listing.some(entry => entry.includes('/vendor/'))) fail('tarball contains a vendor/ path')
-  if (listing.some(entry => entry.startsWith('package/seeds/management/'))) fail('tarball still ships dead seeds/management/ files')
   if (listing.includes('package/bootstrap.mjs')) fail('tarball still ships bootstrap.mjs — keep it as a separate release asset')
 
   const libFiles = listing.filter(entry => /^package\/lib\/.*\.(?:m?js|d\.m?ts)$/.test(entry))

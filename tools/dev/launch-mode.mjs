@@ -58,6 +58,28 @@ function normaliseSha(value) {
   return match?.[0]
 }
 
+import { join, resolve } from 'node:path'
+
+/**
+ * Resolve the child working directory for `pnpm dsh`:
+ * - Explicit `ASSISTANT_SESSION_CWD` always wins (including `.` for repo root).
+ * - `dsh plugin ...` subcommands stay in `repoRoot` so relative package paths resolve.
+ * - Normal dev Web / Headless (`dev-task`) sessions default to `<DSH_HOME>/cabinet/desk`
+ *   so repo `AGENTS.md` never collides with advisor personas and sessions never write `.desk/`
+ *   or `deliverables/` into the repository root (BUG-003).
+ * @param {{ explicitCwd?: string, forwardedArgs: readonly string[], dshHome: string, repoRoot: string }} input
+ * @returns {string}
+ */
+export function resolveSessionCwd({ explicitCwd, forwardedArgs, dshHome, repoRoot }) {
+  if (explicitCwd !== undefined && explicitCwd.trim() !== '') {
+    return resolve(explicitCwd)
+  }
+  if (isPluginSubcommand(forwardedArgs)) {
+    return repoRoot
+  }
+  return join(dshHome, 'cabinet', 'desk')
+}
+
 /**
  * BUG-205: subcommands like `dsh plugin ...` parse their own flags and reject `--patch`.
  * @param {readonly string[]} forwardedArgs

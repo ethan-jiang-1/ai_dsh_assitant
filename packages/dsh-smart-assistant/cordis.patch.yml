@@ -2,7 +2,7 @@
 #
 # Architecture:
 # - Host split: universal `cabinet-host` (bare package name, carries browser client half; Web + Headless)
-#   and Web-only `cabinet-roster` (disabled in `tools/dev/overlays/profile-patch-headless.yml`).
+#   and Web-only `cabinet-roster` (disabled in `packages/dsh-smart-assistant/headless.patch.yml`).
 # - Three physically isolated capability tiers (`cabinet-general`, `cabinet-external`, `cabinet-sealed`)
 #   using ONLY packages inside DSH base/web-app release closure (zero experimental hard dependencies).
 # - Native `ui-sidebar` and `ui-workspace` stay ENABLED; never disable `ui-sidebar`.

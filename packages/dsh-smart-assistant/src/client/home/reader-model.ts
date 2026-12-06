@@ -37,7 +37,8 @@ export function parseDeliverableSections(markdown: string): ParsedDeliverableSec
     if (line === '') { if (extra.length > 0 && extra.at(-1) !== '') extra.push(''); continue }
     if (/^#{1,4}\s+/u.test(line)) {
       const h = line.replace(/^#{1,4}\s+/u, '').toLowerCase()
-      section = /(?:事实|结论|摘要|要点|发现|fact|summary|conclusion|finding)/u.test(h) ? 'facts' : /(?:假设|前提|assumption)/u.test(h) ? 'assumptions' : /(?:建议|行动|下一步|recommend|next step|action)/u.test(h) ? 'recommendations' : undefined
+      section = /(?:事实|结论|摘要|要点|发现|fact|summary|conclusion|finding)/u.test(h) ? 'facts' : /(?:假设|前提|assumption)/u.test(h) ? 'assumptions' : /(?:建议|行动|下一步|recommend|next step|action)/u.test(h)
+        ? 'recommendations' : undefined
       if (section === undefined) { lastHeading = rawLine; if (!line.startsWith('# ')) extra.push(rawLine) } else lastHeading = ''
       continue
     }
@@ -53,7 +54,8 @@ export function parseDeliverableSections(markdown: string): ParsedDeliverableSec
     }
     if (bullet === null || section === undefined) { if (lastHeading !== '' && extra.at(-1) !== lastHeading) extra.push(lastHeading); lastHeading = ''; extra.push(rawLine); continue }
     const rawBody = bullet[1]!.trim(), citation = section === 'facts' ? extractCitation(rawBody) : undefined
-    const unwrapped = rawBody.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+|(?:[^()\s]|\([^)\s]*\))+)\)/gu, (_, lbl: string, url: string) => (url.startsWith('http://') || url.startsWith('https://')) ? `${lbl} (${url})` : (citation === url ? lbl : `${lbl} (${url})`)).replace(/`([^`]+)`/gu, '$1').replace(/\*\*([^*]+)\*\*/gu, '$1')
+    const unwrapped = rawBody.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+|(?:[^()\s]|\([^)\s]*\))+)\)/gu, (_, lbl: string, url: string) =>
+      (url.startsWith('http://') || url.startsWith('https://')) ? `${lbl} (${url})` : (citation === url ? lbl : `${lbl} (${url})`)).replace(/`([^`]+)`/gu, '$1').replace(/\*\*([^*]+)\*\*/gu, '$1')
     const stripped = citation !== undefined ? unwrapped.replace(citation, '') : unwrapped
     const cleanText = stripped.replace(/(?:（|\()\s*(?:见|详见|来源[：:]?|出处[：:]?|see|source[：:]?)?\s*(?:）|\))/giu, '').replace(/\[\s*\]/gu, '').replace(/\s+([，。、；：,.;:!?])/gu, '$1').replace(/\s+/gu, ' ').trim()
     if (section === 'facts') facts.push({ id: `fact-${String(facts.length)}`, text: cleanText, ...(citation === undefined ? {} : { citation }) })
@@ -70,7 +72,10 @@ export interface ReaderTarget {
 }
 export interface LiveReaderSession {
   target: ReaderTarget; bundle?: DeliverableBundleView | undefined; activeFactId?: string | undefined
-  verificationHeader?: string | undefined; verificationRows?: readonly V4ReaderVerifyRow[] | undefined; verificationTrust?: 'host-recomputed' | 'seat-declared' | undefined; verificationTrustReason?: string | undefined
+  verificationHeader?: string | undefined;
+  verificationRows?: readonly V4ReaderVerifyRow[] | undefined;
+  verificationTrust?: 'host-recomputed' | 'seat-declared' | undefined;
+  verificationTrustReason?: string | undefined
   scriptLines: readonly V4ReaderScriptLine[]; scriptTitle?: string | undefined
   sourceLines: readonly V4ReaderSourceLine[]; sourceTitle?: string | undefined; error?: string | undefined
 }
@@ -119,13 +124,18 @@ function fmtVerifyMeta(raw: string | undefined, lang: 'zh' | 'en'): string | und
 
 export function buildReaderViewProps(
   session: LiveReaderSession,
-  callbacks: { onSelectFact: (factId: string, citation: string | undefined) => void; onOpenCitation?: ((citation: string) => void) | undefined; onSelectFile?: ((file: string) => void) | undefined; onClose?: (() => void) | undefined },
+  callbacks: { onSelectFact: (factId: string, citation: string | undefined) => void;
+    onOpenCitation?: ((citation: string) => void) | undefined;
+    onSelectFile?: ((file: string) => void) | undefined;
+    onClose?: (() => void) | undefined },
 ): V4SourceLinkedReader {
-  const parsed = session.bundle !== undefined ? parseDeliverableSections(session.bundle.primaryContent || session.bundle.readmeContent || '') : { facts: [], assumptions: [], recommendations: [], extraMarkdown: undefined }
+  const parsed = session.bundle !== undefined ? parseDeliverableSections(session.bundle.primaryContent || session.bundle.readmeContent || '')
+    : { facts: [], assumptions: [], recommendations: [], extraMarkdown: undefined }
   const facts: V4ReaderFact[] = parsed.facts.map((fact, idx) => ({ ...fact, active: session.activeFactId !== undefined ? fact.id === session.activeFactId : idx === 0 }))
   const lang = currentProductLang()
   const { authorLabel: author, verifierLabels: verifiers } = session.target
-  const badge = author === undefined ? undefined : verifiers !== undefined && verifiers.length > 0 ? tr(`${author}起草 · ${verifiers.join('/')}复核 ✓`, `Drafted by ${author} · Verified by ${verifiers.join('/')} ✓`, lang) : tr(`${author}起草`, `Drafted by ${author}`, lang)
+  const badge = author === undefined ? undefined : verifiers !== undefined && verifiers.length > 0
+    ? tr(`${author}起草 · ${verifiers.join('/')}复核 ✓`, `Drafted by ${author} · Verified by ${verifiers.join('/')} ✓`, lang) : tr(`${author}起草`, `Drafted by ${author}`, lang)
   const verifyRows = session.verificationRows !== undefined && session.verificationRows.length > 0
     ? session.verificationRows
     : buildVerifyRows(session.target)
