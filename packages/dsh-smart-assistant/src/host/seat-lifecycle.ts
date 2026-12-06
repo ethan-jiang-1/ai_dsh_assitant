@@ -27,7 +27,7 @@ import { RELOCATE_CONSOLIDATE_TIMEOUT_MS } from './roster-shared.ts'
 import {
   createScheduleForSession,
   deleteScheduleById,
-  listSchedulesForSession,
+  listLiveSchedulesForSession,
   retargetScheduleToSession,
 } from './schedule-helpers.ts'
 
@@ -413,7 +413,7 @@ export class SeatLifecycleCoordinator {
             }
           },
           listSchedules: async (sessionId) => {
-            const rows = await listSchedulesForSession(this.ctx.schedule, sessionId, true)
+            const rows = await listLiveSchedulesForSession(this.ctx.schedule, sessionId)
             return rows as unknown as readonly ScheduleRecordInput[]
           },
           createSchedule: async (sessionId, payload) => {
@@ -575,7 +575,7 @@ export class SeatLifecycleCoordinator {
           }
         },
         listSchedules: async (sessionId) => {
-          const rows = await listSchedulesForSession(this.ctx.schedule, sessionId, true)
+          const rows = await listLiveSchedulesForSession(this.ctx.schedule, sessionId)
           return rows as unknown as readonly ScheduleRecordInput[]
         },
         createSchedule: async (sessionId, payload) => {

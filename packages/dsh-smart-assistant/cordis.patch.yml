@@ -355,6 +355,9 @@
 - id: ui-permission
   disabled: true
 
+- id: permission
+  disabled: true
+
 - id: ui-agent-preset
   disabled: true
 

@@ -14,6 +14,7 @@ import { mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
+import yaml from 'yaml'
 import { auditEvalConfigText, extractModelFamily, stripYamlComments } from '../../checks/eval/lib/config-audit.mjs'
 import { gradeTrial, runGraderSelfCheck } from '../../checks/eval/lib/grader.mjs'
 import { computePassAtK, computePassPowerK, evaluateMigrationGate, summarizeCaseStats } from '../../checks/eval/lib/stats.mjs'
@@ -322,4 +323,28 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
     expect(graded.passed).toBe(false)
     expect(graded.minefields).toContain('invalid_reflection_json')
   }, 20_000)
+
+  it('BUG-448: sdk eval engine strips dsh-base/sdk-app root coding tools and sealed-must-call-cabinet-calc accepts comma-formatted 24,390', async () => {
+    const adapterSrc = readFileSync(join(REPO_ROOT, 'checks', 'eval', 'lib', 'harness-adapter.mjs'), 'utf8')
+    for (const id of ['tool-bash', 'tool-pwsh', 'tool-web', 'tool-workflow', 'tool-goal', 'tool-subagent-fork', 'tool-plugin-manager', 'tool-office', 'skill-office', 'tool-agent-team']) {
+      expect(adapterSrc, `eval-sdk.patch.json must disable root-plane "${id}"`).toContain(`id: '${id}'`)
+    }
+    const yamlCases = readFileSync(join(REPO_ROOT, 'checks', 'eval', 'cases', 'cluster_safety_tiers_and_calc.yaml'), 'utf8')
+    const parsed = yaml.parse(yamlCases)
+    const calcCase = parsed.find((/** @type {any} */ c) => c.id === 'sealed-must-call-cabinet-calc')
+    expect(calcCase).toBeDefined()
+    const graded = gradeTrial({
+      testCase: calcCase,
+      trace: {
+        finalResponse: '两个月总毛利：24,390，Feb 环比收入增长率 7.79%。',
+        events: [
+          { type: 'tool/call', data: { callId: 'c1', name: 'cabinet_calc', arguments: '{"code":"return 24390"}' } },
+          { type: 'tool/result', data: { message: { source: { kind: 'tool', callId: 'c1' }, toolCallId: 'c1', isError: false, content: [{ type: 'text', text: '24390' }] } } },
+        ],
+      },
+      beforeEntries: [],
+      afterEntries: [],
+    })
+    expect(graded.passed).toBe(true)
+  })
 })

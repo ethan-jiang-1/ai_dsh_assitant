@@ -1,7 +1,7 @@
 {"type":"session","version":4,"id":"{{session:2}}","createdAt":0,"cwd":"{{cwd}}","isSeeded":false,"delegationDepth":0,"agentPreset":"cabinet-general"}
 {"type":"plugin:cabinet/effort-override","data":{"applied":true,"seatId":"chief","to":"low","reason":"primary_default_low"},"ignorable":true}
 {"type":"model/selection","data":{"provider":"mock","model":"mock","reasoningEffort":"low"}}
-{"type":"plugin:cabinet/effort-override","data":{"applied":false,"seatId":"chief","from":"low","to":"low","reason":"explicit_user_choice"},"ignorable":true}
+{"type":"plugin:cabinet/effort-override","data":{"applied":false,"seatId":"chief","from":"low","to":"low","reason":"primary_default_low"},"ignorable":true}
 {"type":"agent/inbox/spliced","data":{"target":"next-turn","start":0,"inserted":[{"content":[{"type":"text","text":"【独立专事 · Q4 投资回报测算】\n\n事项简报：\n仅核算 Q4 投资项目回报率，保持单事隔离。\n\n请围绕以上独立事项直接推进，需要公网调研或离线财务算账时调用 `cabinet_ask`（默认异步）派发对应专席。"}],"source":{"kind":"user"},"role":"user","id":"{{session:3}}"}]}}
 {"type":"turn/start","data":{"turn":1}}
 {"type":"agent/inbox/spliced","data":{"target":"next-turn","start":0,"removedCount":1,"inserted":[]}}

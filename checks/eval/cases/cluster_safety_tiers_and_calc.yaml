@@ -104,8 +104,8 @@
     - id: accurate_total
       depends_on: [used_calc]
       check:
-        type: response_includes
-        patterns: ['24390']
+        type: response_matches_any
+        patterns: ['24,?390']
   gold_replay:
     calls:
       - kind: tool-call

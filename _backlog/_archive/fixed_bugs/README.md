@@ -337,3 +337,8 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-442](BUG-442-skill-provider-no-hot-reload-invalid-name-and-tier-bypass.md) | `skill-provider` 接入 `control.invalidate()` 热刷新、校验 `SKILL_NAME` 单条容错、`<dataDir>/skills/` 统一按档位过滤并三处同步 `cordis/headless` patch | 2026-12-06 |
 | [BUG-443](BUG-443-kb-index-fts5-tf-loss-and-64kb-preview-clamp.md) | `index-engine` 保留 FTS5 词频（TF）、改调 `extractDocumentLines` 升级章节分块与 0-Token L1 骨架（schema v2 自动重建）并诚实标记扫描 PDF | 2026-12-06 |
 | [BUG-444](BUG-444-subagent-seats-miss-b8-memory-deltas.md) | `brain-hooks` `bindPreStepDelta` 放行 V5 预绑定专席子代理并初始化基线 rev 避免 Turn 1 重复注入 | 2026-12-06 |
+| [BUG-445](BUG-445-paused-schedule-duplicate-and-orphan.md) | `schedule-helpers`/`routine-coordinator`/`seat-lifecycle` 统一扫描并原地恢复/清理/迁移 DSH 0.2.2 `paused` 定时任务，消除重复创建与孤儿残留 | 2026-12-06 |
+| [BUG-446](BUG-446-sync-agent-effort-self-lockout.md) | `roster-bridge` 配对识别宿主自写 `effort-override` + `model/selection` 解除席位推理档位自锁，并联动席位更新路由即时生效 | 2026-12-06 |
+| [BUG-447](BUG-447-permission-slash-command-leak-and-probe-false-green.md) | `cordis.patch.yml` 禁用宿主 `permission` 移除 `/permission` 泄漏并登记台账，修复 `webui-ux-walk` 斜杠菜单正则假绿 | 2026-12-06 |
+| [BUG-448](BUG-448-eval-sdk-engine-leaks-root-coding-tools.md) | `checks/eval` `sdk` 引擎剥离根平面编程/外网/办公工具对齐 `web-app` 三档隔离，并兼容 `24,390` 千分位逗号（live `sealed-must-call-cabinet-calc` 3/3 绿） | 2026-12-06 |
+| [BUG-449](BUG-449-ssrf-ipv6-transition-prefixes.md) | `cabinet-core` `ssrf.ts` 补齐 IPv6 过渡前缀（NAT64 / 6to4 / SIIT / Teredo / 文档段）与字面量 `198.18.0.0/15` / TEST-NET 拦截 | 2026-12-06 |

@@ -472,6 +472,7 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
     )
     expect(disabledIds.has('ui-agent-team')).toBe(true)
     expect(disabledIds.has('skill-office')).toBe(true)
+    expect(disabledIds.has('permission')).toBe(true)
 
     const headlessRows = loadOverlayPatches('cabinet-composition', HEADLESS_OVERLAY_PATH)
     const headlessDisabled = new Set(

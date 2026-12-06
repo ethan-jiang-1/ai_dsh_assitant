@@ -561,7 +561,9 @@ try {
     await wait(350)
     const items = [...document.querySelectorAll('[role="listbox"] [role="option"], [role="menu"] [role="menuitem"], [data-composer-card] [role="option"]')]
       .map(el => (el.textContent || '').replace(/\\s+/g, ' ').trim())
-    const bad = items.filter(t => /\\/(goal|compact|permission|export|cabinet-diagnostics|feedback|skill)\\b/i.test(t))
+    // BUG-447: DSH 0.2.2 slash menu renders command names without a leading \`/\` (e.g. "权限 permission ...");
+    // match both leading-slash and bare command tokens so leaked commands can never false-green.
+    const bad = items.filter(t => /(?:^|[\\s/])(goal|compact|permission|export|cabinet-diagnostics|feedback|skill)\\b|切换权限预设/i.test(t))
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     document.execCommand('selectAll', false)
     document.execCommand('delete', false)

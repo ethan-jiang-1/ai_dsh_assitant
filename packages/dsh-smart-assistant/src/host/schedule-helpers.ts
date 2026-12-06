@@ -50,6 +50,40 @@ export async function listSchedulesForSession(
   return all.filter(entry => scheduleTargetSessionId(entry) === sessionId)
 }
 
+/**
+ * List all non-ended Host schedules (`active` + `paused`, excluding historical `ended` rows).
+ * Required on DSH 0.2.2 so routines paused in native UI are reconciled/cleaned instead of duplicated (BUG-445).
+ */
+export async function listLiveSchedules(
+  schedSvc: Pick<ScheduleService, 'list'>,
+): Promise<ScheduleCatalogEntry[]> {
+  const all = await listAllSchedules(schedSvc)
+  return all.filter(entry => entry.status !== 'ended')
+}
+
+/** List all non-ended Host schedules (`active` + `paused`) targeting `sessionId` (BUG-445). */
+export async function listLiveSchedulesForSession(
+  schedSvc: Pick<ScheduleService, 'list'>,
+  sessionId: string,
+): Promise<ScheduleCatalogEntry[]> {
+  const all = await listLiveSchedules(schedSvc)
+  return all.filter(entry => scheduleTargetSessionId(entry) === sessionId)
+}
+
+/** Toggle a Host schedule's active/paused state in place while preserving ScheduleId & history (BUG-445). */
+export async function setScheduleActive(
+  schedSvc: Pick<ScheduleService, 'edit'>,
+  id: string,
+  active: boolean,
+): Promise<{ readonly updated: boolean }> {
+  const res = await schedSvc.edit({
+    id: ScheduleId(id),
+    action: 'update',
+    patch: { active },
+  })
+  return { updated: !('code' in res) }
+}
+
 /** Create a Host schedule targeting an existing seat Session. */
 export async function createScheduleForSession(
   schedSvc: Pick<ScheduleService, 'create'>,

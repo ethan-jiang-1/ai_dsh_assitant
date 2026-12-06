@@ -572,6 +572,7 @@ export async function handlePostSeat(ctx: Context, host: CabinetHostService, ros
       host.refreshSeatSnapshot(undefined, `Added advisor seat "${nextSeat.displayName}" (${nextSeat.id})`)
       await roster.reconcileSeats()
       roster.syncDispatchTools()
+      roster.syncSeatEffort(id)
       return jsonRes({ ok: true, seat: host.getSeatById(id), manifest: host.getManifest() })
     }
 
@@ -718,6 +719,7 @@ export async function handlePostSeat(ctx: Context, host: CabinetHostService, ros
         })
       }
       roster.syncDispatchTools()
+      roster.syncSeatEffort(seatId)
       return jsonRes({
         ok: true,
         seat: host.getSeatById(seatId),

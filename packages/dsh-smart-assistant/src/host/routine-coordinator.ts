@@ -29,8 +29,9 @@ import { CabinetDomainError, nowIso } from './roster-shared.ts'
 import {
   createScheduleForSession,
   deleteScheduleById,
-  listAllSchedules,
+  listLiveSchedules,
   scheduleTargetSessionId,
+  setScheduleActive,
 } from './schedule-helpers.ts'
 
 export interface RoutineCoordinatorDeps {
@@ -134,11 +135,12 @@ export class RoutineCoordinator {
     for (const s of manifest.seats) {
       if (s.currentSessionId !== undefined) seatSessions.add(s.currentSessionId)
     }
-    // BUG-247: even when routines.length === 0, clean up any orphaned `[Routine] ` schedules on seat sessions.
+    // BUG-247 + BUG-445: scan all non-ended (`active` + `paused`) schedules so paused routines are
+    // reactivated in place or cleaned up cleanly instead of duplicating / leaving paused orphans.
     const existingBySession = new Map<string, ScheduleCatalogEntry[]>()
     for (const sid of seatSessions) existingBySession.set(sid, [])
-    const allActive = await listAllSchedules(schedSvc, true).catch(() => [] as ScheduleCatalogEntry[])
-    for (const entry of allActive) {
+    const allLive = await listLiveSchedules(schedSvc).catch(() => [] as ScheduleCatalogEntry[])
+    for (const entry of allLive) {
       const targetSid = scheduleTargetSessionId(entry)
       if (targetSid !== undefined && existingBySession.has(targetSid)) {
         existingBySession.get(targetSid)!.push(entry)
@@ -190,7 +192,7 @@ export class RoutineCoordinator {
           if (!existingBySession.has(targetSid)) {
             existingBySession.set(
               targetSid,
-              allActive.filter(entry => scheduleTargetSessionId(entry) === targetSid),
+              allLive.filter(entry => scheduleTargetSessionId(entry) === targetSid),
             )
           }
         } catch {
@@ -213,6 +215,11 @@ export class RoutineCoordinator {
         }
         if (matched !== undefined && scheduleMatchesSpec(matched, r)) {
           const mid = String(matched.id)
+          if (matched.status === 'paused' && typeof schedSvc.edit === 'function') {
+            await setScheduleActive(schedSvc, mid, true).catch((err: unknown) => {
+              this.log.warn(`failed to reactivate paused routine schedule ${mid}: ${err instanceof Error ? err.message : String(err)}`)
+            })
+          }
           const claimed = claimedRowIdsBySession.get(targetSid) ?? new Set<string>()
           claimed.add(mid)
           claimedRowIdsBySession.set(targetSid, claimed)

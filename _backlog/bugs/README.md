@@ -83,8 +83,3 @@ frontmatter `status` 是当前阶段的唯一家；状态行镜像它（`状态�
 
 | Bug | 标题 | 严重级 | 发现 |
 |---|---|---|---|
-| [BUG-445](BUG-445-paused-schedule-duplicate-and-orphan.md) | DSH 0.2.2 `paused` 定时日程被 `routine-coordinator` 与 `seat-lifecycle` 遗漏，导致重复创建与孤儿残留 | P1 | 2026-12-06 |
-| [BUG-446](BUG-446-sync-agent-effort-self-lockout.md) | `syncAgentEffort` 迁至 `agent.model.select()` 后，首次写入的 `model/selection` 被误判为 `explicit_user_choice`，锁死后续席位推理档位修改 | P2 | 2026-12-06 |
-| [BUG-447](BUG-447-permission-slash-command-leak-and-probe-false-green.md) | DSH 0.2.2 `/permission` 斜杠命令在禁用 `ui-permission` 后仍泄漏至输入栏菜单，且 `v55-slash-menu-purified` 探针假绿漏检 | P2 | 2026-12-06 |
-| [BUG-448](BUG-448-eval-sdk-engine-leaks-root-coding-tools.md) | `checks/eval` 的 `sdk` 引擎未禁用根平面编程工具，导致 `cabinet-sealed`/`cabinet-external` 评测会话暴露 `bash`/`web_fetch`/`workflow` | P1 | 2026-12-06 |
-| [BUG-449](BUG-449-ssrf-ipv6-transition-prefixes.md) | `cabinet-core` Layer 1 SSRF 守卫未覆盖 IPv6 过渡前缀（NAT64 / 6to4 / SIIT）与字面量 `198.18.0.0/15` | P2 | 2026-12-06 |

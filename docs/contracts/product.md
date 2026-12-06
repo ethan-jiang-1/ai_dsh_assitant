@@ -36,7 +36,8 @@
 | `ui-trajectory` | `disabled: true` | 隐藏面向开发者的「轨迹」原始 JSON/step 调试 Tab，释放会话顶部 `conversation.view` 给面向普通用户的伴随工作面；开发者可由 profile patch 恢复 |
 | `ui-brand-official` | `disabled: true` | 释放单槽 `sidebar.brand.mark` / `sidebar.brand.name`，由本包统一呈现中文产品品牌「私人幕僚台」，消除「DSH 本地构建」测试版观感 |
 | `ui-open-in-app` | `disabled: true` | 隐藏对话顶栏右侧面向 IDE/目录的「在应用中打开」开发者按钮，把右上角留给专项状态与「✓ 办完归档」操作区 |
-| `ui-permission` | `disabled: true` | 隐藏输入栏左下角「工作区内修改 / 自动审查 [EXP]」、设置权限行与 `/permission`（幕僚台已由三档物理隔离与路径围栏兜底，避免弹窗恐吓与误设只读）；开发者可由 profile patch 恢复 |
+| `ui-permission` | `disabled: true` | 隐藏输入栏左下角「工作区内修改 / 自动审查 [EXP]」与设置权限行（幕僚台已由三档物理隔离与路径围栏兜底，避免弹窗恐吓与误设只读）；开发者可由 profile patch 恢复 |
+| `permission` | `disabled: true` | 关闭 DSH 0.2.2 宿主 `permission-presets` 注册的 `/permission` 斜杠命令（避免非技术用户在 `/` 菜单误切只读或完全访问沙箱预设，BUG-447）；开发者可由 profile patch 恢复 |
 | `ui-agent-preset` | `disabled: true` | 隐藏首页预设下拉、顶栏重复预设标签与设置「Agent 预设」Tab（防止主理人误切非主理人预设及文案与禁用预设矛盾）；开发者可由 profile patch 恢复 |
 | `ui-plan` | `disabled: true` | 隐藏 `plan-mode` 相关输入区/右栏 UI（三档均已禁 `plan-mode`） |
 | `ui-skill` | `disabled: true` | 隐藏 `/` 菜单中暴露 13 个英文技术 slug 的 `/skill` 补全与加载行（宿主 `tool-skill` 与 `<available_skills>` 仍自动向模型发布技能）；开发者可由 profile patch 恢复 |

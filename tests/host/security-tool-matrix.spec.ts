@@ -381,6 +381,19 @@ describe('Security tool matrix (schema-driven meta-guard + control-plane + URL/d
       'http://2130706433/',
       'http://0x7f000001/',
       'http://0177.0.0.1/',
+      // BUG-449: IPv6 transition prefixes (NAT64, 6to4, SIIT, Teredo, documentation) & RFC 2544/doc IPv4 literals
+      'http://[64:ff9b::127.0.0.1]/',
+      'http://[64:ff9b::7f00:1]/',
+      'http://[64:ff9b::169.254.169.254]/',
+      'http://[64:ff9b:1::1]/',
+      'http://[2002:7f00:0001::1]/',
+      'http://[::ffff:0:127.0.0.1]/',
+      'http://[2001:0::1]/',
+      'http://[2001:db8::1]/',
+      'http://198.18.0.1/',
+      'http://192.0.2.1/',
+      'http://198.51.100.1/',
+      'http://203.0.113.1/',
     ]
     for (const url of ssrfBlocked) {
       expect(checkHardGuardSync(guardCtx, 'web_fetch', { url }), `SSRF must block web_fetch ${url}`).toBeDefined()

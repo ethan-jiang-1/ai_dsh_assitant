@@ -217,4 +217,89 @@ describe('Skill examples & UI form payloads ↔ real DSH ScheduleService / tool 
     expect(String(moved[0]!.id)).toBe('sch-v1-morning-brief')
     expect(moved[0]!.target).toEqual({ kind: 'session', sessionId: chiefSid })
   })
+
+  it('BUG-445: handles DSH 0.2.2 paused schedules without duplicating routines, cleans paused orphans on disable, and migrates paused schedules across rotateSeat', async () => {
+    const h = await createRealCabinetHarness({ mountRoster: true })
+    harnesses.push(h)
+    await h.roster!.reconcileSeats()
+    const chiefSid = h.host.getSeatById('chief')!.currentSessionId!
+
+    saveRoutines(h.dataDir, [{
+      id: 'rtn-bug445',
+      title: '暂停回归晨报',
+      description: '验证 paused 态不重复且可清理',
+      trigger: 'schedule',
+      triggerLabel: '每天 09:00',
+      schedule: { kind: 'daily', time: '09:00', timeZone: 'Asia/Shanghai' },
+      prompt: '输出晨报',
+      enabled: true,
+    }])
+    await h.roster!.syncRoutineSchedules()
+    const initial = await h.ctx.schedule.list({ limit: 500 })
+    expect(initial.total).toBe(1)
+    const origId = initial.items[0]!.id
+
+    // User pauses the routine schedule in native 0.2.2 `自动化任务` UI
+    await h.ctx.schedule.edit({ id: origId, action: 'update', patch: { active: false } })
+    const afterPause = await h.ctx.schedule.list({ limit: 500 })
+    expect(afterPause.items[0]?.status).toBe('paused')
+
+    // Re-sync reactivates in place (same ScheduleId) instead of creating a duplicate!
+    await h.roster!.syncRoutineSchedules()
+    const afterResync = await h.ctx.schedule.list({ limit: 500 })
+    expect(afterResync.total).toBe(1)
+    expect(String(afterResync.items[0]!.id)).toBe(String(origId))
+    expect(afterResync.items[0]!.status).toBe('active')
+
+    // Pause again, then disable in Routines -> paused row MUST be deleted (zero orphans)
+    await h.ctx.schedule.edit({ id: origId, action: 'update', patch: { active: false } })
+    await h.roster!.toggleRoutine('rtn-bug445', false)
+    const afterDisable = await h.ctx.schedule.list({ limit: 500 })
+    expect(afterDisable.total).toBe(0)
+
+    // Paused user schedule on chief MUST migrate across rotateSeat (not stranded on archived session)
+    const pausedUserSched = await h.ctx.schedule.create({
+      title: '用户暂停的提醒',
+      prompt: '稍后恢复',
+      timing: { kind: 'daily', daily: { time: '10:00:00', time_zone: 'Asia/Shanghai' } },
+      target: { kind: 'session', sessionId: SessionId(chiefSid) },
+    })
+    await h.ctx.schedule.edit({ id: pausedUserSched.id, action: 'update', patch: { active: false } })
+
+    const rotated = await h.roster!.rotateSeat('chief')
+    const oldLeft = await listSchedulesForSession(h.ctx.schedule, chiefSid)
+    const newMoved = await listSchedulesForSession(h.ctx.schedule, rotated.newSessionId)
+    expect(oldLeft).toHaveLength(0)
+    expect(newMoved).toHaveLength(1)
+    expect(String(newMoved[0]!.id)).toBe(String(pausedUserSched.id))
+    expect(newMoved[0]!.status).toBe('paused')
+  })
+
+  it('BUG-446: applies updated seat reasoningEffort after initial host model.select(), while still respecting explicit manual user model/selection', async () => {
+    const h = await createRealCabinetHarness({ mountRoster: true })
+    harnesses.push(h)
+    await h.roster!.reconcileSeats()
+    const chiefSid = h.host.getSeatById('chief')!.currentSessionId!
+    const resolved = await h.ctx.sessionController.resolveAgent(SessionId(chiefSid))
+    if ('error' in resolved) throw new Error('failed to resolve chief')
+    const chiefAgent = resolved.agent
+    expect(String(chiefAgent.model.current()?.reasoningEffort)).toBe('low')
+
+    // Update seat capabilities.modelProfile.reasoningEffort from 'low' -> 'medium'
+    const m = h.host.getManifest()
+    h.host.commitManifest({
+      ...m,
+      seats: m.seats.map(s => s.id === 'chief'
+        ? { ...s, capabilities: { ...(s.capabilities ?? {}), modelProfile: { reasoningEffort: 'medium' } } }
+        : s),
+    }, m.revision)
+    h.roster!.syncSeatEffort('chief')
+    expect(String(chiefAgent.model.current()?.reasoningEffort)).toBe('medium')
+
+    // Negative control: explicit manual user selection MUST be respected on subsequent syncs
+    const cur = chiefAgent.model.current()!
+    chiefAgent.model.select({ provider: cur.provider, model: cur.model, reasoningEffort: 'high' as never })
+    h.roster!.syncSeatEffort('chief')
+    expect(String(chiefAgent.model.current()?.reasoningEffort)).toBe('high')
+  })
 })

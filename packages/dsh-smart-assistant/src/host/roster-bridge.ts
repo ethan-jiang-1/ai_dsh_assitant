@@ -432,6 +432,14 @@ export class CabinetRosterService extends Service {
     return this.seats.syncSeatPresetOrRotate(seatId)
   }
 
+  /** Re-sync a bound seat's live session reasoningEffort with its latest seat capabilities (BUG-446). */
+  syncSeatEffort(seatId: string): void {
+    const seat = this.ctx.cabinetHost.getSeatById(seatId)
+    if (seat?.currentSessionId === undefined || seat.disabled === true) return
+    const live = this.ctx.agents.list().find(a => String(a.id) === seat.currentSessionId)
+    if (live !== undefined) this.syncAgentEffort(live)
+  }
+
   rotateSeat(seatId: string, targetDeskDir?: string): Promise<SeatRotationOutcome> {
     return this.seats.rotateSeat(seatId, targetDeskDir)
   }
@@ -686,12 +694,33 @@ export class CabinetRosterService extends Service {
       return
     }
     const own = typeof agent.session?.ownEvents === 'function' ? agent.session.ownEvents() : []
-    const hasExplicitUserChoice = own.some((ev) => {
-      const rec = ev as { readonly type?: string; readonly data?: { readonly reasoningEffort?: unknown } }
-      return rec.type === 'model/selection'
-        && typeof rec.data?.reasoningEffort === 'string'
-        && rec.data.reasoningEffort.length > 0
-    })
+    // BUG-446: distinguish our own host-applied `model/selection` (immediately preceded by a matching
+    // `plugin:cabinet/effort-override(applied: true, to)` trace) from genuine explicit user selection.
+    let hasExplicitUserChoice = false
+    let pendingHostAppliedTo: string | undefined
+    for (const ev of own) {
+      const rec = ev as {
+        readonly type?: string
+        readonly data?: {
+          readonly reasoningEffort?: unknown
+          readonly applied?: unknown
+          readonly to?: unknown
+        }
+      }
+      if (rec.type === 'plugin:cabinet/effort-override') {
+        if (rec.data?.applied === true && typeof rec.data?.to === 'string') {
+          pendingHostAppliedTo = rec.data.to
+        }
+        continue
+      }
+      if (rec.type === 'model/selection' && typeof rec.data?.reasoningEffort === 'string' && rec.data.reasoningEffort.length > 0) {
+        if (pendingHostAppliedTo !== undefined && rec.data.reasoningEffort === pendingHostAppliedTo) {
+          pendingHostAppliedTo = undefined
+        } else {
+          hasExplicitUserChoice = true
+        }
+      }
+    }
     if (hasExplicitUserChoice) {
       recordOnce(false, fromEffort, 'explicit_user_choice')
       return

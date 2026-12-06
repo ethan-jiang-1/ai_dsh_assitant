@@ -45,8 +45,11 @@ function isPrivateOrReservedIpv4(octets: readonly [number, number, number, numbe
   if (a === 127) return true // 127.0.0.0/8 (loopback)
   if (a === 169 && b === 254) return true // 169.254.0.0/16 (link-local + cloud metadata 169.254.169.254)
   if (a === 172 && b >= 16 && b <= 31) return true // 172.16.0.0/12 (RFC 1918)
-  if (a === 192 && b === 0 && c === 0) return true // 192.0.0.0/24 (IETF protocol assignments)
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true // 192.0.0.0/24 (IETF) & 192.0.2.0/24 (TEST-NET-1)
   if (a === 192 && b === 168) return true // 192.168.0.0/16 (RFC 1918)
+  if (a === 198 && (b === 18 || b === 19)) return true // 198.18.0.0/15 (RFC 2544 benchmarking / Fake-IP literal, BUG-449)
+  if (a === 198 && b === 51 && c === 100) return true // 198.51.100.0/24 (TEST-NET-2)
+  if (a === 203 && b === 0 && c === 113) return true // 203.0.113.0/24 (TEST-NET-3)
   if (a >= 224) return true // 224.0.0.0/4 (multicast) & 240.0.0.0/4 (reserved/broadcast)
   return false
 }
@@ -111,6 +114,22 @@ function isPrivateOrReservedIpv6(groups: readonly number[]): boolean {
     // Deprecated IPv4-compatible IPv6 (`::a.b.c.d`)
     return isPrivateOrReservedIpv4([g6 >> 8, g6 & 0xff, g7 >> 8, g7 & 0xff])
   }
+  // BUG-449: IPv6 transition & special-purpose prefixes that can tunnel private/metadata IPv4 targets
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0xffff && g5 === 0) {
+    // RFC 2765 SIIT IPv4-translated prefix (`::ffff:0:0:0/96`)
+    return isPrivateOrReservedIpv4([g6 >> 8, g6 & 0xff, g7 >> 8, g7 & 0xff])
+  }
+  if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
+    // RFC 6052 NAT64 well-known prefix (`64:ff9b::/96`)
+    return isPrivateOrReservedIpv4([g6 >> 8, g6 & 0xff, g7 >> 8, g7 & 0xff])
+  }
+  if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0x0001) return true // RFC 8215 NAT64 local-use (`64:ff9b:1::/48`)
+  if (g0 === 0x2002) {
+    // RFC 3056 6to4 (`2002::/16`): embedded IPv4 sits in g1..g2; block private/reserved or entire transition prefix
+    return isPrivateOrReservedIpv4([g1 >> 8, g1 & 0xff, g2 >> 8, g2 & 0xff])
+  }
+  if (g0 === 0x2001 && g1 === 0x0000) return true // RFC 4380 Teredo (`2001:0000::/32`)
+  if (g0 === 0x2001 && g1 === 0x0db8) return true // RFC 3849 Documentation (`2001:db8::/32`)
   if ((g0 & 0xfe00) === 0xfc00) return true // fc00::/7 (Unique Local Address)
   if ((g0 & 0xffc0) === 0xfe80) return true // fe80::/10 (Link-Local)
   if ((g0 & 0xffc0) === 0xfec0) return true // fec0::/10 (Site-Local deprecated)
