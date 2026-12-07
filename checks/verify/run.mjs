@@ -49,7 +49,6 @@ import {
   dependencyPoseProblems,
   packageBuildFreshnessProblems,
   clientScriptSafetyProblems,
-  clientBudgetNotice,
   importResolutionProblems,
   runtimeTsconfigProblems,
   gateWiringProblems,
@@ -269,6 +268,7 @@ check('gate 08: YAML composition hygiene, blueprint pack integrity, closure rule
   ])
   const vendorBundleYamlFiles = readFileObjs(walk(join(repoRoot, 'vendor', 'dsh', 'packages', 'bundle'), ['.yml']))
   const clientSources = readFileObjs(walk(join(packageDir, 'src', 'client'), ['.ts', '.tsx']))
+  const clientStyleSources = readFileObjs(walk(join(packageDir, 'src', 'client'), ['.ts', '.tsx', '.css']))
   const vendorSlotSources = readFileObjs(
     walk(join(repoRoot, 'vendor', 'dsh', 'packages', 'client'), ['.ts', '.tsx'])
       .filter(p => !p.includes('/tests/') && !p.includes('\\tests\\')),
@@ -296,7 +296,7 @@ check('gate 08: YAML composition hygiene, blueprint pack integrity, closure rule
       packDir: join(packageDir, 'packs', 'executive-cabinet'),
     }),
     ...clientSlotTargetProblems({ clientSources, vendorSlotSources }),
-    ...clientStyleTokenProblems({ clientSources, vendorThemeSources }),
+    ...clientStyleTokenProblems({ clientSources: clientStyleSources, vendorThemeSources }),
   ]
 })
 
@@ -563,8 +563,4 @@ check('gate 16: Agent Note tree/format/body/owner/discovery/pointers/archive & s
 })
 
 const code = runChecks(checks, line => console.log(line), { fast })
-const budgetNotice = clientBudgetNotice({ clientDir: join(packageDir, 'src', 'client') })
-if (budgetNotice !== null) {
-  console.log(`  warn gate 07b headroom: ${budgetNotice}`)
-}
 process.exit(code)

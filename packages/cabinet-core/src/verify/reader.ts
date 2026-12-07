@@ -11,6 +11,9 @@ import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { parseCitationLocator } from './citations.ts'
 import { extractDocumentLines, extractDocumentText, formatDocumentLineWindow, isBinaryDocumentExtension } from './document-reader.ts'
+import type { DeliverableBundleView, DeliverableFileView } from '../types.ts'
+
+export type { DeliverableBundleView, DeliverableFileView } from '../types.ts'
 
 const OPAQUE_BINARY_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.bmp', '.zip', '.gz', '.tar', '.7z', '.bin', '.exe'])
 
@@ -26,27 +29,6 @@ export const DELIVERABLES_ROOT = 'deliverables'
 export const README_NAME = 'README.md'
 
 const MAX_READ_CHARS = 262_144
-
-/** Read-only summary of a prepared deliverable bundle under `<workspace>/deliverables/<folder>`. */
-export interface DeliverableBundleView {
-  readonly ok: true
-  readonly dir: string
-  readonly files: readonly string[]
-  readonly primaryFile: string
-  readonly primaryContent: string
-  readonly readmeContent?: string
-  readonly citations: readonly string[]
-}
-
-/** Read-only single file content inside a bundle or cited workspace source. */
-export interface DeliverableFileView {
-  readonly ok: true
-  readonly path: string
-  readonly content: string
-  readonly truncated: boolean
-  readonly startLine?: number
-  readonly highlightLines?: readonly [number, number]
-}
 
 /** Safe refusal envelope when a path is invalid, missing, or attempts boundary escape. */
 export interface DeliverableReadError {

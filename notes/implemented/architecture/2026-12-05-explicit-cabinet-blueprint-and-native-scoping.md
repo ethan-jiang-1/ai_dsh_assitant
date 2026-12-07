@@ -34,7 +34,7 @@ Status: implemented
 
 4. **安全移植、薄 UI 增量与四类耐久验证资产**：
    - `packages/cabinet-core/src/roster/portability.ts` 实现席位导出/导入与 6 态 3-way 蓝图升级规划：导出强制复用 `cloneSeatSafe` 剥离 `MEMORY.md`、`topics/`、`currentSessionId`、`authorizedDirs`、`mount` 与 `confidential` 知识；导入拒绝软链、路径穿越、私密泄漏与跨档越权。
-   - `src/client/cabinet-panel.ts` 与 `src/client/routines-panel.ts` 仅做薄表单与抽屉增量（支持编辑 `whenToConsult`、技能模式、只读模式、推理档、授权目录密级与例程增删），客户端逻辑 TS 保持在 Gate 7b 预警线之下。
+   - `packages/dsh-smart-assistant/src/client/panels/cabinet-panel.tsx` 与 `packages/dsh-smart-assistant/src/client/panels/routines-panel.tsx` 仅做薄表单与抽屉增量（支持编辑 `whenToConsult`、技能模式、只读模式、推理档、授权目录密级与例程增删），并通过 Gate 2 域分层依赖与 Gate 7b 结构纯净度校验。
    - 配套沉淀四类耐久测试与门禁资产：纯核不变量与差分测试 `tests/core/customization-invariants.spec.ts`（覆盖天花板全矩阵、导入零泄漏、3-way 合并真值表与 SQLite/纯 JS 检索等价）、Gate 8 蓝图包单源契约门禁（`checks/gates/composition.mjs` 直接复用 `cabinet-cli.mjs validate --json`，配 `tools/maintenance/probe-gates.mjs` 负控探针）、客户端 DOM + API 双 Oracle 断言（`tests/client/cabinet-ui-slots.spec.ts`）以及第 7 簇行为评测 `checks/eval/cases/cluster_cabinet_customization.yaml`。
 
 ## Alternatives considered
@@ -48,4 +48,4 @@ Status: implemented
 ## Consequences
 
 - **收益**：用户与维护者可通过单一自包含目录 `packs/<id>/` 与声明式 `seat.yaml` / `index.yaml` 定制幕僚组织、能力、技能与知识库，同时由静态三档 Preset、原生钩子与 Gate 8 单源校验机械守住物理安全天花板；公共/内部知识库彻底摆脱机密审批误报，离线办公文档支持免外网中文检索；导出/升级契约保证私有记忆零外泄与零覆盖。
-- **代价与维护义务**：新增随包策展技能时须维护 `SKILL.md` 的 `metadata.tiers` 与 `metadata.requires-tools`，并随 `packs/` 变更通过 `pnpm cabinet:validate` 与 Gate 8 校验；修改 Preset 内置工具名时须同步复核 `verify-tool.ts` 中 `system-prompt/assemble` 与 `checkHardGuardSync` 的裁剪集合；客户端抽屉增量须持续守住 Gate 7b 逻辑 TS 预警线。
+- **代价与维护义务**：新增随包策展技能时须维护 `SKILL.md` 的 `metadata.tiers` 与 `metadata.requires-tools`，并随 `packs/` 变更通过 `pnpm cabinet:validate` 与 Gate 8 校验；修改 Preset 内置工具名时须同步复核 `verify-tool.ts` 中 `system-prompt/assemble` 与 `checkHardGuardSync` 的裁剪集合；客户端抽屉增量须持续守住 Gate 2 域分层依赖与 Gate 7b 结构纯净度 / CSS Modules 卫生门禁。

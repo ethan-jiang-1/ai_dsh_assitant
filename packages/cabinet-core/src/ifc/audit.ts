@@ -8,25 +8,11 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import type { IfcAuditEntry } from '../types.ts'
+
+export type { IfcAuditEntry } from '../types.ts'
 
 export const IFC_AUDIT_REL_PATH = 'audit/ifc-approvals.jsonl'
-
-export interface IfcAuditEntry {
-  readonly timestamp: string
-  readonly kind:
-    | 'hard-deny'
-    | 'ifc-transfer'
-    | 'write-auto-approved'
-    | 'write-budget-ask'
-    | 'write-budget-overflow-allowed'
-    | 'memory-conflict'
-  readonly seatId: string
-  readonly sessionId: string
-  readonly toolName: string
-  readonly outcome: 'denied' | 'asked' | 'allowed-once' | 'allowed-clean-query' | 'rejected' | 'frozen'
-  readonly payloadHash?: string
-  readonly detail: string
-}
 
 /** Append one immutable JSONL audit record to `<dataDir>/audit/ifc-approvals.jsonl`. */
 export function appendIfcAuditEntry(dataDir: string, entry: IfcAuditEntry): void {

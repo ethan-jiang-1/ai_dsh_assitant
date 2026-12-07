@@ -8,21 +8,6 @@
   "packages/cabinet-core/src/roster/routines.ts": {
     "7ab827142598b49d49f964509d5c6df7232c7e4f9c74db1dee10ba4be71e387b": 1
   },
-  "packages/dsh-smart-assistant/src/client/chrome/cards.ts": {
-    "6ca3169e7881ca1d1da66a737f966836f6ad9ea5447f630d0e54016e5c9917dc": 1
-  },
-  "packages/dsh-smart-assistant/src/client/growth-slots.ts": {
-    "d3b6dad64b3538d5889bda2b5951b807880cbe039d6128f64c63afc7971b2a42": 1
-  },
-  "packages/dsh-smart-assistant/src/client/home/source-linked-reader.ts": {
-    "5bac990cc31d94c6b9bc4feafe3e0990faa126a25824b839002815c5a918cd05": 1
-  },
-  "packages/dsh-smart-assistant/src/client/index.ts": {
-    "90c4112ed922aaa80fad3a1ba370391314436e75870659362b9aed30da2e4b0c": 1
-  },
-  "packages/dsh-smart-assistant/src/client/matter-cards.ts": {
-    "d3b6dad64b3538d5889bda2b5951b807880cbe039d6128f64c63afc7971b2a42": 1
-  },
   "packages/dsh-smart-assistant/src/host/diagnostics-command.ts": {
     "38a7cf3dfd5da2f739390f5b233b97731f3bfa1ac3a51fdb8e1594735764bb80": 2
   },

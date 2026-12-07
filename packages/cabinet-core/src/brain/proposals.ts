@@ -10,44 +10,23 @@ import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-wri
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { ok, type ReadResult } from '../safety/result.ts'
+import type {
+  MemoryProposalOrigin,
+  MemoryProposalRecord,
+  MemoryProposalStatus,
+  MemoryProposalTarget,
+} from '../types.ts'
 import { checkMemoryCap } from './memory-guard.ts'
+
+export type {
+  MemoryProposalOrigin,
+  MemoryProposalRecord,
+  MemoryProposalStatus,
+  MemoryProposalTarget,
+} from '../types.ts'
 
 export const MEMORY_PROPOSALS_FILE = 'shared/memory-proposals.json'
 const MAX_PROPOSALS = 40
-
-export type MemoryProposalTarget = 'USER.md' | 'shared/MEMORY.md'
-/**
- * `user-explicit` — the bullet IS the principal's verbatim words (BUG-112: only this qualifies).
- * `reflection` — background consolidation derived from direct human utterances.
- * `model-synthesis` — the principal said something, the assistant generalised a standing rule.
- */
-export type MemoryProposalOrigin = 'user-explicit' | 'reflection' | 'model-synthesis'
-export type MemoryProposalStatus = 'pending' | 'applied' | 'reverted' | 'dismissed'
-
-export interface MemoryProposalRecord {
-  readonly id: string
-  readonly targetFile: MemoryProposalTarget
-  readonly bullet: string
-  readonly origin: MemoryProposalOrigin
-  readonly untrustedContext: boolean
-  readonly status: MemoryProposalStatus
-  readonly createdAt: string
-  readonly sessionId: string
-  /** Verbatim principal words this memory rests on (BUG-112 provenance). */
-  readonly sourceQuote?: string
-  /** The part the assistant derived on its own, separable from the quote. */
-  readonly synthesis?: string
-  /** Where the rule applies (`全员沟通` / `研发预算` …). */
-  readonly scope?: string
-  /** 0–1 self-reported confidence; assumption-like memories also carry `reviewTrigger`. */
-  readonly confidence?: number
-  /** When this should be re-examined (e.g. `下季度预算复核时`). */
-  readonly reviewTrigger?: string
-  /** Optional substring/heading target to replace an existing bullet in-place instead of appending. */
-  readonly replaces?: string
-  /** Original bullet line overwritten during in-place supersede, restored verbatim on 1-click Undo. */
-  readonly previousLine?: string
-}
 
 const PROMPT_INJECTION_RE = new RegExp(
   [

@@ -775,8 +775,9 @@ function astExtendsNamedBase(symbol, checker, allowedNames) {
  *   1. Every Node plugin entry (`src/index.ts`, `src/roster.ts`) must export ONLY protocol
  *      slots (`{ name, inject, Config, reusable, apply }`), types, and classes constructing
  *      Cordis `Service` or `Error`. Any extra runtime export (helpers, loggers, handlers) fails.
- *   2. Browser client entry (`src/client/index.ts`) `clientFactory` returned object literal must
- *      carry ONLY protocol keys (`{ inject, apply, name, reusable, Config }`).
+ *   2. Browser client entry (`src/client/index.ts`) must export ONLY ESM named protocol keys
+ *      (`{ name, inject, Config, reusable, apply }`), require `apply`, forbid `export default`
+ *      and `export *`, and leave `window.__ModuleLoader__.load` generation to `tsdown.config.ts`.
  * @param {{ repoRoot?: string, entries: Array<{ path: string, text: string }>, clientEntry?: { path: string, text: string } }} input
  * @returns {string[]}
  */
@@ -850,48 +851,62 @@ export function pluginEntryExtraExportProblems({ repoRoot = process.cwd(), entri
 
   if (clientEntry !== undefined) {
     const sf = ts.createSourceFile(clientEntry.path, clientEntry.text, ts.ScriptTarget.Latest, true)
-    /** @param {ts.FunctionDeclaration | ts.FunctionExpression} fnNode */
-    const checkReturnLiteral = (fnNode) => {
-      /** @param {ts.Expression} expr */
-      const inspectExpr = (expr) => {
-        let inner = expr
-        while (ts.isParenthesizedExpression(inner) || ts.isAsExpression(inner) || ts.isSatisfiesExpression(inner)) inner = inner.expression
-        if (!ts.isObjectLiteralExpression(inner)) return
-        for (const prop of inner.properties) {
-          if (ts.isSpreadAssignment(prop)) {
-            const line = sf.getLineAndCharacterOfPosition(prop.getStart(sf)).line + 1
-            problems.push(`${clientEntry.path}:${line}: clientFactory return must not spread arbitrary keys`)
-            continue
-          }
-          const propName = prop.name !== undefined && (ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name))
-            ? prop.name.text
-            : undefined
-          if (propName !== undefined && !CLIENT_FACTORY_FIELDS.has(propName)) {
-            const line = sf.getLineAndCharacterOfPosition(prop.getStart(sf)).line + 1
-            problems.push(`${clientEntry.path}:${line}: clientFactory forbids extra key "${propName}" (keep only name/inject/Config/reusable/apply)`)
-          }
+    /** @type {Set<string>} */
+    const exportedValues = new Set()
+    /** @param {string} exportName */
+    const recordExport = (exportName) => {
+      if (exportName === 'default') {
+        problems.push(`${clientEntry.path}: forbids default export — client entry must export protocol keys (name/inject/Config/reusable/apply) via ESM named exports`)
+      } else if (!CLIENT_FACTORY_FIELDS.has(exportName)) {
+        problems.push(`${clientEntry.path}: client entry forbids extra export "${exportName}" (keep only name/inject/Config/reusable/apply)`)
+      } else {
+        exportedValues.add(exportName)
+      }
+    }
+    for (const stmt of sf.statements) {
+      if (ts.isExportAssignment(stmt)) {
+        const line = sf.getLineAndCharacterOfPosition(stmt.getStart(sf)).line + 1
+        problems.push(`${clientEntry.path}:${line}: forbids default/export= assignment — use ESM named exports`)
+        continue
+      }
+      if (ts.isExportDeclaration(stmt)) {
+        if (stmt.isTypeOnly) continue
+        const clause = stmt.exportClause
+        if (clause === undefined) {
+          const line = sf.getLineAndCharacterOfPosition(stmt.getStart(sf)).line + 1
+          problems.push(`${clientEntry.path}:${line}: forbids star re-export (export *) in client entry`)
+          continue
         }
+        if (ts.isNamespaceExport(clause)) {
+          recordExport(clause.name.text)
+          continue
+        }
+        for (const spec of clause.elements) {
+          if (!spec.isTypeOnly) recordExport(spec.name.text)
+        }
+        continue
       }
-      if (fnNode.body && !ts.isBlock(fnNode.body)) {
-        inspectExpr(fnNode.body)
-        return
+      if (ts.isTypeAliasDeclaration(stmt) || ts.isInterfaceDeclaration(stmt)) continue
+      if (hasModifier(stmt, ts.SyntaxKind.DefaultKeyword)) {
+        const line = sf.getLineAndCharacterOfPosition(stmt.getStart(sf)).line + 1
+        problems.push(`${clientEntry.path}:${line}: forbids export default — use ESM named exports`)
       }
-      /** @param {ts.Node} node */
-      const walkBody = (node) => {
-        if (ts.isFunctionLike(node) && node !== fnNode) return
-        if (ts.isReturnStatement(node) && node.expression !== undefined) inspectExpr(node.expression)
-        ts.forEachChild(node, walkBody)
+      if (!hasModifier(stmt, ts.SyntaxKind.ExportKeyword)) continue
+      if (ts.isVariableStatement(stmt)) {
+        for (const decl of stmt.declarationList.declarations) {
+          if (ts.isIdentifier(decl.name)) recordExport(decl.name.text)
+        }
+      } else if ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) && stmt.name !== undefined) {
+        recordExport(stmt.name.text)
       }
-      if (fnNode.body) walkBody(fnNode.body)
     }
-    /** @param {ts.Node} node */
-    const visitClient = (node) => {
-      if ((ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node)) && node.name?.text === 'clientFactory') {
-        checkReturnLiteral(node)
-      }
-      ts.forEachChild(node, visitClient)
+    if (!exportedValues.has('apply')) {
+      problems.push(`${clientEntry.path}: client entry must export named apply(ctx) function`)
     }
-    visitClient(sf)
+    const entryCode = stripCodeComments(clientEntry.text, clientEntry.path)
+    if (/\b__ModuleLoader__\b|\bclientFactory\b/.test(entryCode)) {
+      problems.push(`${clientEntry.path}: must stay pure ESM (do not hand-write __ModuleLoader__ or clientFactory — tsdown injects the loader wrapper)`)
+    }
   }
   return problems
 }
@@ -1001,8 +1016,8 @@ export function unknownCastRatchetProblems({ files, baseline }) {
 /**
  * Gate 2 (DSH `verify-client-domain-graph` parity):
  * Enforces 3-layer directory isolation inside `src/client/`:
- *   - Layer 0 (`sharedDirs`, default `chrome/` + `contract/`): shared infrastructure/contracts.
- *   - Layer 1 (domain subdirs `home/`, `hub/`, etc. and top-level feature modules): domain subdirs
+ *   - Layer 0 (`sharedDirs`, default `contract/`): shared infrastructure/contracts.
+ *   - Layer 1 (domain subdirs `board/`, `reader/`, `panels/`, `conversation/`): domain subdirs
  *     must not import sibling domains; non-assembly top-level modules must not import domain subdirs.
  *   - Layer 2 (`assemblyFiles`, default `index.ts`, `index.tsx`, `apply.ts`): may assemble across domains.
  * @param {{ clientSources: Array<{ path: string, text: string }>, sharedDirs?: ReadonlySet<string>, assemblyFiles?: ReadonlySet<string> }} input
@@ -1010,7 +1025,7 @@ export function unknownCastRatchetProblems({ files, baseline }) {
  */
 export function clientDomainGraphProblems({
   clientSources,
-  sharedDirs = new Set(['chrome', 'contract']),
+  sharedDirs = new Set(['contract']),
   assemblyFiles = new Set(['apply.ts', 'index.ts', 'index.tsx']),
 }) {
   /** @type {string[]} */
@@ -1043,7 +1058,7 @@ export function clientDomainGraphProblems({
       if (toDomain === '' || sharedDirs.has(toDomain) || fromDomain === toDomain) continue
       const reason = fromDomain === ''
         ? `top-level non-assembly file imports domain "${toDomain}" (only index.ts / apply.ts may assemble)`
-        : `domain "${fromDomain}" imports sibling domain "${toDomain}" (route shared helpers through shared contract/chrome layer)`
+        : `domain "${fromDomain}" imports sibling domain "${toDomain}" (route shared helpers through shared contract layer)`
       problems.push(`${file.path} -> ${spec}: ${reason}`)
     }
   }

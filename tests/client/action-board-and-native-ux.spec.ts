@@ -8,28 +8,65 @@
  * - Single-point alerting (calm Lobby header + `.dsha-collapsed-alert` + clean `ambient-dock`)
  * - Native `ui-user-questions` chip bridge on Lobby Matter Card (`(推荐)` pre-highlighted) & `reused=true` forwarding receipt
  */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { transform } from 'lightningcss'
 import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { classifyMatterForBoard, createActionBoard, createFooterUtilities, registerActionBoard, type ActionBoardProps } from '../../packages/dsh-smart-assistant/src/client/action-board'
-import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/api'
-import { createHomeRedirectPanel, createSafeBrandMark, createSafeBrandName, registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/brand-and-home'
-import { CABINET_PANEL_ID, createCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
-import type { ClientContext } from '../../packages/dsh-smart-assistant/src/client/chrome/contracts'
-import { resetPrimitivesCache, registerToastOverlay, showCabinetToast, clearCabinetToast } from '../../packages/dsh-smart-assistant/src/client/chrome/primitives'
-import { canOpenDispatchDeliverable, fmtLocalDateTime, lobbyAwaitingTotals, matterDeliverableDirs, matterView, safeOpenSession } from '../../packages/dsh-smart-assistant/src/client/chrome/cards'
-import { bindClientRequire, provideOptionalService } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
-import { createCabinetAskToolView, createMatterTurnTail, createOpenMatterToolView } from '../../packages/dsh-smart-assistant/src/client/matter-cards'
-import { CABINET_MEMORY_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
-import { createReaderTabBody, createReaderTabTitle, openDeliverableInReader } from '../../packages/dsh-smart-assistant/src/client/home/reader-tab'
-import { buildReaderViewProps } from '../../packages/dsh-smart-assistant/src/client/home/reader-model'
-import { SourceLinkedReader } from '../../packages/dsh-smart-assistant/src/client/home/source-linked-reader'
-import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/chrome/i18n'
-import { createRoutinesPanel, CABINET_ROUTINES_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/routines-panel'
-import { createProgressView } from '../../packages/dsh-smart-assistant/src/client/session-views'
-import { createHeaderUtility, createHeroSeatChip, createMatterHeaderBack, tierLabel } from '../../packages/dsh-smart-assistant/src/client/sidebar-slots'
-import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
+import { classifyMatterForBoard, createActionBoard, createFooterUtilities, registerActionBoard, type ActionBoardProps } from '../../packages/dsh-smart-assistant/src/client/board/action-board'
+import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/contract/api'
+import { createHomeRedirectPanel, createSafeBrandMark, createSafeBrandName, registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/board/brand-and-home'
+import { CABINET_PANEL_ID, createCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/panels/cabinet-panel'
+import type { ClientContext } from '../../packages/dsh-smart-assistant/src/client/contract/contracts'
+import { clearCabinetToast, registerToastOverlay, showCabinetToast } from '../../packages/dsh-smart-assistant/src/client/contract/primitives'
+import { canOpenDispatchDeliverable, fmtLocalDateTime, lobbyAwaitingTotals, matterDeliverableDirs, matterView } from '../../packages/dsh-smart-assistant/src/client/contract/cards'
+import { provideOptionalService } from '../../packages/dsh-smart-assistant/src/client/contract/runtime'
+import { safeOpenSession } from '../../packages/dsh-smart-assistant/src/client/contract/navigation'
+import { createCabinetAskToolView, createMatterTurnTail, createOpenMatterToolView } from '../../packages/dsh-smart-assistant/src/client/conversation/matter-cards'
+import { CABINET_MEMORY_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel'
+import { createReaderTabBody, createReaderTabTitle, openDeliverableInReader } from '../../packages/dsh-smart-assistant/src/client/reader/reader-tab'
+import { buildReaderViewProps } from '../../packages/dsh-smart-assistant/src/client/reader/reader-model'
+import { SourceLinkedReader } from '../../packages/dsh-smart-assistant/src/client/reader/source-linked-reader'
+import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/contract/i18n'
+import { createRoutinesPanel, CABINET_ROUTINES_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/panels/routines-panel'
+import { createProgressView } from '../../packages/dsh-smart-assistant/src/client/conversation/session-views'
+import { createHeaderUtility, createHeroSeatChip, createMatterHeaderBack, tierLabel } from '../../packages/dsh-smart-assistant/src/client/conversation/sidebar-slots'
+import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/contract/theme'
+import convStyles from '../../packages/dsh-smart-assistant/src/client/conversation/conversation.module.css'
+
+const primMockState = vi.hoisted(() => ({
+  toastImpl: undefined as ((props: {
+    readonly text: string
+    readonly actions?: readonly { readonly label: string; readonly onClick: () => void }[]
+    readonly onDone?: () => void
+  }) => React.ReactElement) | undefined,
+}))
+
+vi.mock('@deepseek-ai/dsh-client-ui-primitives', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>()
+  const stub = Object.fromEntries(Object.keys(actual).map(k => [k, undefined]))
+  return {
+    ...stub,
+    get Toast() {
+      return primMockState.toastImpl
+    },
+  }
+})
+
+function compileClientModuleCss(relPath: string): { readonly css: string; readonly exports: Readonly<Record<string, string>> } {
+  const code = readFileSync(join(process.cwd(), 'packages', 'dsh-smart-assistant', 'src', 'client', relPath))
+  const res = transform({
+    filename: `src/client/${relPath}`,
+    code,
+    ...(relPath.endsWith('.module.css') ? { cssModules: { pattern: 'dsha-[hash]_[local]' } } : {}),
+    minify: true,
+  })
+  const exports: Record<string, string> = {}
+  for (const [k, v] of Object.entries(res.exports ?? {})) exports[k] = v.name
+  return { css: res.code.toString(), exports }
+}
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -79,27 +116,18 @@ function makeStatePayload(overrides: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
-  bindClientRequire((spec: string) => {
-    if (spec === 'react') return React
-    if (spec === '@deepseek-ai/dsh-client-ui-primitives') {
-      return {
-        Toast: (props: {
-          readonly text: string
-          readonly actions?: readonly { readonly label: string; readonly onClick: () => void }[]
-          readonly onDone?: () => void
-        }) =>
-          React.createElement('div', { 'data-testid': 'toast' }, props.text,
-            ...(props.actions ?? []).map((a, i) => React.createElement('button', {
-              key: String(i),
-              type: 'button',
-              'data-testid': 'toast-action',
-              onClick: () => { props.onDone?.(); a.onClick() },
-            }, a.label))),
-      }
-    }
-    throw new Error(`unexpected require(${spec})`)
-  })
-  resetPrimitivesCache()
+  primMockState.toastImpl = (props: {
+    readonly text: string
+    readonly actions?: readonly { readonly label: string; readonly onClick: () => void }[]
+    readonly onDone?: () => void
+  }) =>
+    React.createElement('div', { 'data-testid': 'toast' }, props.text,
+      ...(props.actions ?? []).map((a, i) => React.createElement('button', {
+        key: String(i),
+        type: 'button',
+        'data-testid': 'toast-action',
+        onClick: () => { props.onDone?.(); a.onClick() },
+      }, a.label)))
 })
 
 afterEach(() => {
@@ -222,7 +250,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
       React.createElement(BrandName),
     ))
     await act(async () => { (mExpanded.el.querySelector('[data-testid="dsha-brand-name"]') as HTMLElement).click() })
-    await act(async () => { (mExpanded.el.querySelector('.dsha-brand-hit') as HTMLElement).click() })
+    await act(async () => { (mExpanded.el.querySelector('[data-dsha-brand-hit]') as HTMLElement).click() })
     expect(outerBrandClicks).toBe(0)
     expect(opened).toEqual(['sess-chief', 'sess-chief'])
     mExpanded.unmount()
@@ -231,7 +259,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     const mCollapsed = mount(React.createElement('button', { onClick: () => { railExpandClicks += 1 } },
       React.createElement('span', { className: 'SidebarRoot_railMark_abc' }, React.createElement(BrandMark, { size: 24 })),
     ))
-    await act(async () => { (mCollapsed.el.querySelector('.dsha-brand-hit') as HTMLElement).click() })
+    await act(async () => { (mCollapsed.el.querySelector('[data-dsha-brand-hit]') as HTMLElement).click() })
     expect(railExpandClicks).toBe(1)
     mCollapsed.unmount()
   })
@@ -354,7 +382,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
       callId: 'c1', toolName: 'cabinet_open_matter', phase: 'result',
       block: { kind: 'tool-result', call: { name: 'cabinet_open_matter', argsRaw: '{}' }, content: [{ type: 'text', text: '[cabinet_open_matter ok | matterId=mtr-wait | sessionId=sess-wait | title=周末家庭烧烤]' }] },
     }))
-    expect(mTool.el.querySelector('.dsha-matter-card')).toBeNull()
+    expect(mTool.el.querySelector('[data-dsha-matter-card]')).toBeNull()
     expect(mTool.el.querySelector('[data-testid="dsha-matter-tool-mtr-wait"]')?.textContent).toContain('周末家庭烧烤')
     mTool.unmount()
   })
@@ -431,13 +459,11 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     expect(mProg.el.querySelector('[data-testid="dsha-view-close-matter"]')).toBeNull()
     mProg.unmount()
 
-    // BUG-213: theme CSS anchors .dsha-nav-badge outside the 15x15 icon (left:100%, never right:-6px)
-    const disposers: Array<() => void> = []
-    installThemeVars({ effect: (run) => { disposers.push(run()) } })
-    const cssText = document.getElementById('dsha-theme-vars')?.textContent ?? ''
-    expect(cssText).toContain('.dsha-nav-badge{position:absolute;top:-5px;left:100%;')
-    expect(cssText).toContain('.dsha-rail-overflow{')
-    for (const d of disposers) d()
+    // BUG-213: shared.module.css anchors .navBadge outside the 15x15 icon (left:100%, never right:-6px)
+    const sharedMod = compileClientModuleCss('contract/shared.module.css')
+    const boardMod = compileClientModuleCss('board/board.module.css')
+    expect(sharedMod.css).toMatch(new RegExp(`\\.${sharedMod.exports.navBadge}\\{[^}]*top:-5px;left:100%`))
+    expect(boardMod.css).toContain(`.${boardMod.exports.railOverflow}{`)
   })
 
   it('BUG-209 & BUG-211: embeds pendingItems inside Matter ProgressView, routes header badge click, syncs reopenMatter, and catches unknown sessions', async () => {
@@ -789,14 +815,17 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     const cleanups: Array<() => void> = []
     installThemeVars({ effect: (r) => { const d = r(); cleanups.push(d); return d } })
     const css = document.getElementById('dsha-theme-vars')?.textContent ?? ''
-    expect(css).toContain('.dsha-board-rail{')
-    expect(css).toContain('overflow-y:auto')
-    expect(css).toContain('background:#b45309;color:#fff;')
+    const boardMod = compileClientModuleCss('board/board.module.css')
+    const sharedMod = compileClientModuleCss('contract/shared.module.css')
+    const convMod = compileClientModuleCss('conversation/conversation.module.css')
+    expect(boardMod.css).toContain(`.${boardMod.exports.boardRail}{`)
+    expect(boardMod.css).toContain('overflow-y:auto')
+    expect(sharedMod.css).toContain('background:#b45309;')
     expect(css).toContain('html[data-dsha-surface="matter"] body [data-composer-seat]')
-    expect(css).toContain('.dsha-alert-short{display:inline;}')
+    expect(convMod.css).toContain(`.${convMod.exports.alertShort}{display:inline}`)
     // BUG-431: the rail owns the remaining column height and scrolls instead of slipping under the footer.
-    expect(css).toContain('flex:1 1 auto;height:auto;max-height:100%;min-height:0;overflow-y:auto;')
-    expect(css).toContain('overscroll-behavior:contain')
+    expect(boardMod.css).toContain('min-height:0;max-height:100%;')
+    expect(boardMod.css).toContain('overscroll-behavior:contain')
 
     const unbindEn = bindLocaleSource({ register: () => () => {}, getSnapshot: () => ({ active: 'en-US' }) })
     try {
@@ -817,7 +846,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
       const mU = mount(React.createElement(Util, { sessionId: 'sess-m1' }))
       const pill = mU.el.querySelector('[data-testid="dsha-header-collapsed-alert"]')
       expect(pill?.getAttribute('aria-label')).toContain('awaiting you')
-      expect(pill?.querySelector('.dsha-alert-short')?.textContent).toBe(' due')
+      expect(pill?.querySelector(`.${convStyles.alertShort}`)?.textContent).toBe(' due')
       mU.unmount()
 
       const Rout = createRoutinesPanel(ctx, store)
@@ -850,11 +879,11 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
       await act(async () => { root.render(React.createElement(SourceLinkedReader, { reader: baseReader('Report One'), wide: false })) })
       await act(async () => { (el.querySelector('[data-testid="dsha-reader-tab-evidence"]') as HTMLButtonElement).click() })
       expect(el.querySelector('[data-testid="dsha-reader-tab-evidence"]')?.getAttribute('aria-selected')).toBe('true')
-      const body = el.querySelector('.dsha-reader-body') as HTMLDivElement
+      const body = el.querySelector('[data-dsha-reader-body]') as HTMLDivElement
       body.scrollTop = 180
       await act(async () => { root.render(React.createElement(SourceLinkedReader, { reader: baseReader('Report Two'), wide: false })) })
       expect(el.querySelector('[data-testid="dsha-reader-tab-summary"]')?.getAttribute('aria-selected')).toBe('true')
-      expect((el.querySelector('.dsha-reader-body') as HTMLDivElement).scrollTop).toBe(0)
+      expect((el.querySelector('[data-dsha-reader-body]') as HTMLDivElement).scrollTop).toBe(0)
       act(() => { root.unmount() })
       el.remove()
     } finally {
@@ -941,7 +970,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     const TurnTail = createMatterTurnTail({
       ...ctxBoard,
       sessions: { list: listMock },
-      uiWorkspace: { openSession: sid => openedFromUq.push(sid) },
+      uiWorkspace: { openSession: (sid) => { openedFromUq.push(sid) } },
       remote: { userQuestions: { answer: async () => ({ ok: true, value: false }) } },
     }, store)
     const mUq = mount(React.createElement(TurnTail, {
@@ -991,8 +1020,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     } finally { unbindEn() }
 
     // BUG-358 & BUG-256 safeOpenSession: fallback Toast stacks cleanly without primitives.Toast & formats unknown session
-    bindClientRequire(spec => (spec === 'react' ? React : {}))
-    resetPrimitivesCache()
+    primMockState.toastImpl = undefined
     clearCabinetToast()
     let fbToast!: ReturnType<typeof mount>
     registerToastOverlay({
@@ -1064,7 +1092,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     })))
     await store385.refresh()
     const opened385: string[] = []
-    const ctx385: ClientContext = { root: root385, effect: fn => fn(), uiWorkspace: { openSession: sid => opened385.push(sid) } }
+    const ctx385: ClientContext = { root: root385, effect: fn => fn(), uiWorkspace: { openSession: (sid) => { opened385.push(sid) } } }
     const Tail385 = createMatterTurnTail(ctx385, store385)
     const chat385 = (sel: (snap: unknown) => unknown) => sel({
       locations: { getTurn: () => ['k1'] },
@@ -1246,7 +1274,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
         unarchiveSession: async (sid) => { reopenedCalls.push(sid) },
       },
     }
-    const { archiveMatterWithToast } = await import('../../packages/dsh-smart-assistant/src/client/chrome/cards')
+    const { archiveMatterWithToast } = await import('../../packages/dsh-smart-assistant/src/client/contract/cards')
     const okArch = await archiveMatterWithToast(ctx400, store400, makeStatePayload().matters[2]!, 'zh', true)
     expect(okArch).toBe(true)
     expect(opened400).toEqual(['sess-chief'])
@@ -1296,37 +1324,34 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     installThemeVars({ effect: (fn) => { cleanCss = fn(); return cleanCss } })
     try {
       const styleText = Array.from(document.querySelectorAll('style')).map(s => s.textContent ?? '').join('\n')
+      const panelsMod = compileClientModuleCss('panels/panels.module.css')
+      const convMod = compileClientModuleCss('conversation/conversation.module.css')
+      const primMod = compileClientModuleCss('contract/primitives.module.css')
+      const boardMod = compileClientModuleCss('board/board.module.css')
       // BUG-402: search box scopes flex:1 away from clear button
-      expect(styleText).toContain('.dsha-search-box>:not(button)')
-      expect(styleText).not.toContain('.dsha-search-box>*')
+      expect(panelsMod.css).toContain(`.${panelsMod.exports.searchBox}>:not(button)`)
+      expect(panelsMod.css).not.toContain(`.${panelsMod.exports.searchBox}>*`)
       // BUG-404: titleCluster does NOT clip headerActions with overflow:hidden
-      const tcBlock = /header\[data-window-drag\] div:has\(> nav\):has\(\.dsha-matter-back\)\s*\{([^}]*)\}/u.exec(styleText)?.[1] ?? ''
+      const tcRe = new RegExp(`header\\[data-window-drag\\] div:has\\(>nav\\):has\\(\\.${convMod.exports.matterBack}\\)\\{([^}]*)\\}`, 'u')
+      const tcBlock = tcRe.exec(convMod.css)?.[1] ?? ''
       expect(tcBlock).not.toContain('overflow:hidden')
       // BUG-405: responsive auto-fit grid on hero cards
-      expect(styleText).toContain('repeat(auto-fit,minmax(min(176px,100%),1fr))')
+      expect(convMod.css).toContain('repeat(auto-fit,minmax(min(176px,100%),1fr))')
       // BUG-406: darwin top clearance on page head and legacy body
-      expect(styleText).toContain('[data-platform="darwin"] .dsha-page-head')
-      expect(styleText).toContain('[data-platform="darwin"] .dsha-cab-body')
-      expect(styleText).toContain('--dsh-frame-top-clearance')
+      expect(primMod.css).toContain(`[data-platform=darwin] .${primMod.exports.pageHead}`)
+      expect(boardMod.css).toContain(`[data-platform=darwin] .${boardMod.exports.cabBody}`)
+      expect(primMod.css).toContain('--dsh-frame-top-clearance')
+      expect(styleText).toContain('--dsha-font')
     } finally {
       cleanCss?.()
     }
 
     // BUG-403: concurrent native Toasts render strictly 1 portal at a time and advance via onDone
     const nativeDoneCallbacks: Array<() => void> = []
-    bindClientRequire((spec) => {
-      if (spec === 'react') return React
-      if (spec === '@deepseek-ai/dsh-client-ui-primitives') {
-        return {
-          Toast: (props: { readonly text: string; readonly onDone?: () => void }) => {
-            if (props.onDone) nativeDoneCallbacks.push(props.onDone)
-            return React.createElement('div', { 'data-testid': 'native-toast-portal' }, props.text)
-          },
-        }
-      }
-      return {}
-    })
-    resetPrimitivesCache()
+    primMockState.toastImpl = (props: { readonly text: string; readonly onDone?: () => void }) => {
+      if (props.onDone) nativeDoneCallbacks.push(props.onDone)
+      return React.createElement('div', { 'data-testid': 'native-toast-portal' }, props.text)
+    }
     clearCabinetToast()
     let nToast!: ReturnType<typeof mount>
     registerToastOverlay({
@@ -1381,8 +1406,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
       expect(rv.verificationHeader).toBe('2/2 arithmetic checks passed')
 
       // BUG-407 + BUG-408: CabinetPanel English tier options + inline seat-dir browser without clobbering deskInput
-      bindClientRequire(spec => (spec === 'react' ? React : {}))
-      resetPrimitivesCache()
+      primMockState.toastImpl = undefined
       const cabCtx: ClientContext = {
         root: {}, effect: fn => fn(),
         layout: {
@@ -1567,7 +1591,7 @@ describe('BUG-430/432 local time formatting and citation scroll target', () => {
       })
       await act(async () => { (el.querySelector('[data-testid="dsha-reader-tab-evidence"]') as HTMLButtonElement).click() })
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 40)) })
-      const highlight = el.querySelector('.dsha-reader-hl')
+      const highlight = el.querySelector('[data-dsha-src-hl="true"]')
       expect(highlight).not.toBeNull()
       expect(calls.length).toBeGreaterThan(0)
       expect(calls.at(-1)).toBe(highlight)

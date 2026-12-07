@@ -21,7 +21,9 @@ import type { DatabaseSync } from 'node:sqlite'
 import { tokenizeLexical, tokenizeLexicalStream } from '../brain/recall.ts'
 import { extractDocumentLines } from '../verify/document-reader.ts'
 import { walkKnowledgeDirectoryTree, type ResolvedKnowledgeCollection } from './catalog.ts'
-import type { KnowledgeClassification, KnowledgeTrust } from '../roster/types.ts'
+import type { KnowledgeSearchHit } from '../types.ts'
+
+export type { KnowledgeSearchHit } from '../types.ts'
 
 /** SQLite application id ('CABK') identifying disposable Cabinet KB derived caches. */
 export const CABINET_KB_SQLITE_APPLICATION_ID = 0x4341424B
@@ -61,21 +63,6 @@ export interface KnowledgeDocumentReadability {
   readonly chunkCount: number
   readonly toc: readonly KnowledgeTocEntry[]
   readonly warning?: string
-}
-
-export interface KnowledgeSearchHit {
-  readonly collectionId: string
-  readonly collectionTitle: string
-  readonly relativePath: string
-  readonly absolutePath: string
-  readonly format: string
-  readonly sectionPath?: string
-  readonly lineStart: number
-  readonly lineEnd: number
-  readonly snippet: string
-  readonly score: number
-  readonly classification: KnowledgeClassification
-  readonly trust: KnowledgeTrust
 }
 
 export interface KnowledgeSearchRequest {

@@ -127,7 +127,7 @@ const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 export default defineConfig({
   test: {
     include: [
-      'tests/**/*.spec.{ts,mjs}',
+      'tests/**/*.spec.{ts,tsx,mjs}',
       'tests/**/*.e2e.{ts,mjs}',
       'tests/**/*.entry.{ts,mjs}',
       'tests/**/*.test.{ts,mjs}',
@@ -156,7 +156,17 @@ export default defineConfig({
       provider: 'v8',
       reporter: ['text', 'json-summary'],
       reportsDirectory: fileURLToPath(new URL('runtime/reports/coverage', repositoryRoot)),
-      include: ['packages/cabinet-core/src/**/*.ts', 'packages/dsh-smart-assistant/src/**/*.ts'],
+      include: [
+        'packages/cabinet-core/src/**/*.ts',
+        'packages/dsh-smart-assistant/src/**/*.ts',
+        'packages/dsh-smart-assistant/src/**/*.tsx',
+      ],
+    },
+    css: {
+      include: [/\.module\.css$/, /theme-surface\.css/],
+      modules: {
+        classNameStrategy: 'non-scoped',
+      },
     },
     env: {
       TZ: 'Asia/Shanghai',
@@ -168,6 +178,7 @@ export default defineConfig({
   resolve: {
     alias: [
       { specifier: 'cabinet-core', entry: fileURLToPath(new URL('packages/cabinet-core/src/index.ts', repositoryRoot)), exact: true },
+      { specifier: 'cabinet-core/types', entry: fileURLToPath(new URL('packages/cabinet-core/src/types.ts', repositoryRoot)), exact: true },
       ...subpathAliases(),
       ...runtimeAliases(),
       ...nestedVendorAliases(),

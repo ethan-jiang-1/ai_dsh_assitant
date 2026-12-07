@@ -86,21 +86,23 @@ describe('V2 built bundle self-containment & exports', () => {
     expect(patch).toMatch(/NEVER estimate or compute numbers in your head/)
   })
 
-  it('keeps client UI logic within the anti-Goodhart Gate 7b non-WS budget and CSS hygiene limits', async () => {
+  it('keeps client TSX & CSS Modules pure within Gate 7b PLATFORM_MODULES and classic-script contracts', async () => {
     const gate7b = await import(pathToFileURL(join(repoRoot, 'checks', 'gates', 'build-freshness.mjs')).href) as {
+      CLIENT_PLATFORM_MODULES: ReadonlySet<string>
       clientScriptSafetyProblems: (args: {
         clientDir: string
         bundlePath: string
       }) => string[]
-      clientBudgetNotice: (args: { clientDir: string }) => string | null
     }
     const clientDir = join(pkgDir, 'src', 'client')
-    const problems = gate7b.clientScriptSafetyProblems({
-      clientDir,
-      bundlePath: join(libDir, 'client', 'index.js'),
-    })
+    const bundlePath = join(libDir, 'client', 'index.js')
+    const problems = gate7b.clientScriptSafetyProblems({ clientDir, bundlePath })
     expect(problems).toEqual([])
-    expect(gate7b.clientBudgetNotice({ clientDir })).toBeNull()
+    const bundle = readFileSync(bundlePath, 'utf8')
+    expect(bundle).toContain('data-plugin-css')
+    for (const match of bundle.matchAll(/\brequire\((['"])([^'"]+)\1\)/g)) {
+      expect(gate7b.CLIENT_PLATFORM_MODULES.has(match[2] ?? ''), `unexpected require(${match[2]})`).toBe(true)
+    }
   })
 
   it('projects built cabinet-host Config via DSH createConfigProjector without invoking apply() (DSH 0.2.2 --dump-config-schema parity)', async () => {

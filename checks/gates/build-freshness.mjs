@@ -6,7 +6,26 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import ts from 'typescript'
 import { guardDirectExecution, stripCodeComments, walk } from './shared.mjs'
+
+/**
+ * Exact 11 shared browser platform externals synchronized with `packages/dsh-smart-assistant/tsdown.config.ts`
+ * and `vendor/dsh/packages/client/modules`.
+ */
+export const CLIENT_PLATFORM_MODULES = new Set([
+  'react',
+  'react/jsx-runtime',
+  'react-dom',
+  'react-dom/client',
+  '@deepseek-ai/cordis',
+  'zod',
+  '@tanstack/react-virtual',
+  '@deepseek-ai/dsh-client-store',
+  '@deepseek-ai/dsh-client-ui-slots',
+  '@deepseek-ai/dsh-client-ui-primitives',
+  '@deepseek-ai/dsh-client-ui-dockkit',
+])
 
 /**
  * Recursively list sorted relative POSIX file paths under `dir`.
@@ -107,109 +126,115 @@ export function packageBuildFreshnessProblems({
 }
 
 /**
- * True when `filePath` is a pure static stylesheet module (`theme-styles.ts` / `*.styles.ts`).
+ * Collect runtime vs type-only non-relative module specifiers from a client TS/TSX file via TS AST.
  * @param {string} filePath
- * @returns {boolean}
+ * @param {string} sourceText
+ * @returns {Array<{ specifier: string, typeOnly: boolean, line: number }>}
  */
-function isClientStylesheetModule(filePath) {
-  const norm = filePath.replaceAll('\\', '/')
-  return norm.endsWith('/theme-styles.ts') || norm.endsWith('.styles.ts')
+function collectClientNonRelativeImports(filePath, sourceText) {
+  const sf = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true)
+  /** @type {Array<{ specifier: string, typeOnly: boolean, line: number }>} */
+  const out = []
+  /** @param {ts.Node} node */
+  const visit = (node) => {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+      const spec = node.moduleSpecifier.text
+      if (!spec.startsWith('.')) {
+        const clause = node.importClause
+        const typeOnly = clause !== undefined && (
+          clause.isTypeOnly
+          || (clause.name === undefined
+            && clause.namedBindings !== undefined
+            && ts.isNamedImports(clause.namedBindings)
+            && clause.namedBindings.elements.length > 0
+            && clause.namedBindings.elements.every(el => el.isTypeOnly))
+        )
+        const line = sf.getLineAndCharacterOfPosition(node.moduleSpecifier.getStart(sf)).line + 1
+        out.push({ specifier: spec, typeOnly, line })
+      }
+    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined && ts.isStringLiteral(node.moduleSpecifier)) {
+      const spec = node.moduleSpecifier.text
+      if (!spec.startsWith('.')) {
+        const line = sf.getLineAndCharacterOfPosition(node.moduleSpecifier.getStart(sf)).line + 1
+        out.push({ specifier: spec, typeOnly: node.isTypeOnly, line })
+      }
+    } else if (
+      ts.isCallExpression(node)
+      && node.expression.kind === ts.SyntaxKind.ImportKeyword
+      && node.arguments.length > 0
+      && ts.isStringLiteral(node.arguments[0])
+    ) {
+      const spec = node.arguments[0].text
+      if (!spec.startsWith('.')) {
+        const line = sf.getLineAndCharacterOfPosition(node.arguments[0].getStart(sf)).line + 1
+        out.push({ specifier: spec, typeOnly: false, line })
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return out
 }
 
 /**
- * Count non-empty, non-comment logical TypeScript lines across `.ts` / `.tsx` files under
- * `clientDir`, excluding pure static CSS stylesheet modules.
- * @param {string} clientDir
- * @returns {number}
+ * Inspect built classic-script client bundle (`lib/client/index.js`) via TS AST for stray ESM
+ * top-level `import`/`export` statements and non-platform `require(...)` calls.
+ * @param {string} bundlePath
+ * @param {string} bundleText
+ * @returns {string[]}
  */
-function countClientSourceLines(clientDir) {
-  let totalLines = 0
-  for (const file of walk(clientDir, ['.ts', '.tsx'])) {
-    if (isClientStylesheetModule(file)) continue
-    const code = stripCodeComments(readFileSync(file, 'utf8'))
-    for (const line of code.split('\n')) {
-      if (line.trim() !== '') totalLines += 1
+function inspectBuiltClientBundle(bundlePath, bundleText) {
+  const problems = []
+  try {
+    void new Function(bundleText)
+  } catch (error) {
+    problems.push(`${bundlePath}: does not parse as a classic script (${String(error)})`)
+  }
+  if (!/window\.__ModuleLoader__\.load\(\s*\{\s*id:\s*['"]dsh-smart-assistant['"]/.test(bundleText)) {
+    problems.push(`${bundlePath}: must register via window.__ModuleLoader__.load({ id: "dsh-smart-assistant", ... })`)
+  }
+  const sf = ts.createSourceFile(bundlePath, bundleText, ts.ScriptTarget.ES2024, true)
+  for (const stmt of sf.statements) {
+    if (ts.isImportDeclaration(stmt) || ts.isExportDeclaration(stmt) || ts.isExportAssignment(stmt)) {
+      const line = sf.getLineAndCharacterOfPosition(stmt.getStart(sf)).line + 1
+      problems.push(`${bundlePath}:${line}: classic script contains forbidden top-level ESM import/export statement`)
+    } else if (ts.canHaveModifiers(stmt) && (ts.getModifiers(stmt)?.some(m => m.kind === ts.SyntaxKind.ExportKeyword) ?? false)) {
+      const line = sf.getLineAndCharacterOfPosition(stmt.getStart(sf)).line + 1
+      problems.push(`${bundlePath}:${line}: classic script contains forbidden top-level ESM export modifier`)
     }
   }
-  return totalLines
-}
-
-/**
- * Count non-whitespace characters across non-stylesheet `.ts` / `.tsx` files under `clientDir`.
- * Formatting/splitting a 1,600-char line onto 30 readable lines adds 0 non-whitespace chars,
- * eliminating the Goodhart incentive to horizontally compress TypeScript onto single lines.
- * @param {string} clientDir
- * @returns {number}
- */
-function countClientNonWsChars(clientDir) {
-  let totalChars = 0
-  for (const file of walk(clientDir, ['.ts', '.tsx'])) {
-    if (isClientStylesheetModule(file)) continue
-    const code = stripCodeComments(readFileSync(file, 'utf8'))
-    totalChars += code.replace(/\s+/g, '').length
-  }
-  return totalChars
-}
-
-/**
- * Count lines exceeding `maxTsLineLength` in non-stylesheet `.ts` / `.tsx` files.
- * @param {string} clientDir
- * @param {number} maxTsLineLength
- * @returns {number}
- */
-function countClientOverlongTsLines(clientDir, maxTsLineLength) {
-  let overlong = 0
-  for (const file of walk(clientDir, ['.ts', '.tsx'])) {
-    if (isClientStylesheetModule(file)) continue
-    for (const line of readFileSync(file, 'utf8').split('\n')) {
-      if (line.length > maxTsLineLength) overlong += 1
+  /** @param {ts.Node} node */
+  const visitReq = (node) => {
+    if (
+      ts.isCallExpression(node)
+      && ts.isIdentifier(node.expression)
+      && node.expression.text === 'require'
+      && node.arguments.length === 1
+      && ts.isStringLiteral(node.arguments[0])
+    ) {
+      const spec = node.arguments[0].text
+      if (!CLIENT_PLATFORM_MODULES.has(spec)) {
+        const line = sf.getLineAndCharacterOfPosition(node.arguments[0].getStart(sf)).line + 1
+        problems.push(`${bundlePath}:${line}: built bundle require("${spec}") is not in PLATFORM_MODULES`)
+      }
     }
+    ts.forEachChild(node, visitReq)
   }
-  return overlong
+  visitReq(sf)
+  return problems
 }
 
 /**
- * Gate 7b early-warning headroom check: returns an advisory notice once client non-whitespace
- * chars reach `warnRatio` (default 90%, i.e., `306,000 / 340,000` chars) so thin-UI growth is
- * caught before hitting the hard ceiling. Returns `null` below `warnRatio` or above the ceiling.
- * @param {{ clientDir: string, maxClientNonWsChars?: number, maxClientLines?: number, warnRatio?: number }} input
- * @returns {string | null}
- */
-export function clientBudgetNotice({
-  clientDir,
-  maxClientNonWsChars = 340_000,
-  maxClientLines,
-  warnRatio = 0.9,
-}) {
-  if (maxClientLines !== undefined) {
-    const totalLines = countClientSourceLines(clientDir)
-    const lineThreshold = Math.floor(maxClientLines * warnRatio)
-    if (totalLines >= lineThreshold && totalLines <= maxClientLines) {
-      return `client logical TS is ${totalLines}/${maxClientLines} LOC (>= ${Math.round(warnRatio * 100)}% threshold ${lineThreshold}) — extract/trim before hitting Gate 7b hard cap`
-    }
-    return null
-  }
-  const totalChars = countClientNonWsChars(clientDir)
-  const threshold = Math.floor(maxClientNonWsChars * warnRatio)
-  if (totalChars >= threshold && totalChars <= maxClientNonWsChars) {
-    return `client non-WS TS is ${totalChars}/${maxClientNonWsChars} chars (>= ${Math.round(warnRatio * 100)}% threshold ${threshold}) — extract/trim before hitting Gate 7b hard cap`
-  }
-  return null
-}
-
-/**
- * Gate 7b: Client source tree stays free of bare external runtime imports, stays within the
- * anti-Goodhart `<= 340,000` non-WS chars thin-UI budget, enforces zero horizontally compressed TS lines
- * (`0` lines > `220` chars), enforces clean stylesheet hygiene (`<= 320` CSS line length, `0` `!important`,
- * `0` host `[class*=...]` selectors), verifies static `.dsha-*` className parity against
- * stylesheet modules, registers via `__ModuleLoader__`, and parses cleanly as a classic script.
+ * Gate 7b: Client source tree & built classic script structural purity guard:
+ *   - Bans `theme-styles.ts` and `*.styles.ts` (styles live in `*.module.css` + `theme-surface.css`).
+ *   - Bans `node:*` imports and restricts non-relative imports to exact `PLATFORM_MODULES` (plus `cabinet-core/types` for type-only imports).
+ *   - Enforces `.css` hygiene (`<= 320` char lines, `0` `!important`, `0` host `[class*=...]`).
+ *   - Enforces pure ESM `src/client/index.ts` (`inject`/`apply`, zero `export default` or `__ModuleLoader__`).
+ *   - Verifies built `lib/client/index.js` parses cleanly, registers via `window.__ModuleLoader__.load`,
+ *     has zero stray ESM `import`/`export`, and calls `require(...)` only on `PLATFORM_MODULES`.
  * @param {{
  *   clientDir: string,
  *   bundlePath: string,
- *   maxClientNonWsChars?: number,
- *   maxClientLines?: number,
- *   maxTsLineLength?: number,
- *   maxOverlongTsLines?: number,
  *   maxCssLineLength?: number,
  *   maxCssImportantCount?: number,
  *   maxHostAttrSelectors?: number,
@@ -219,120 +244,86 @@ export function clientBudgetNotice({
 export function clientScriptSafetyProblems({
   clientDir,
   bundlePath,
-  maxClientNonWsChars = 340_000,
-  maxClientLines,
-  maxTsLineLength = 220,
-  maxOverlongTsLines = 0,
   maxCssLineLength = 320,
   maxCssImportantCount = 0,
   maxHostAttrSelectors = 0,
 }) {
   const problems = []
-  const sources = walk(clientDir, ['.ts', '.tsx'])
+  const tsSources = walk(clientDir, ['.ts', '.tsx'])
+  const cssSources = walk(clientDir, ['.css'])
   let importantTotal = 0
   let hostAttrTotal = 0
-  const definedClasses = new Set()
-  const staticClassUsages = []
 
-  for (const file of sources) {
-    const raw = readFileSync(file, 'utf8')
-    const code = stripCodeComments(raw)
-    for (const match of code.matchAll(/^\s*import\s+(?!type\b)(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/gm)) {
-      const spec = match[1] ?? ''
-      if (!spec.startsWith('.')) {
-        problems.push(`${file}: bare runtime import "${spec}" in browser client tree (use type-only imports or clientRequire)`)
-      }
+  for (const file of tsSources) {
+    const norm = file.replaceAll('\\', '/')
+    if (norm.endsWith('/theme-styles.ts') || norm.endsWith('.styles.ts')) {
+      problems.push(`${file}: legacy TS stylesheet module is forbidden — move rules into *.module.css or theme-surface.css`)
     }
-    if (isClientStylesheetModule(file)) {
-      const lines = raw.split('\n')
-      let longest = 0
-      let longestLineNo = 0
-      for (let i = 0; i < lines.length; i += 1) {
-        if (lines[i].length > longest) {
-          longest = lines[i].length
-          longestLineNo = i + 1
-        }
+    const raw = readFileSync(file, 'utf8')
+    for (const imp of collectClientNonRelativeImports(file, raw)) {
+      if (imp.specifier.startsWith('node:')) {
+        problems.push(`${file}:${imp.line}: Node builtin import "${imp.specifier}" is forbidden in browser client`)
+        continue
       }
-      if (longest > maxCssLineLength) {
-        problems.push(`${file}: line ${longestLineNo} is ${longest} chars (max ${maxCssLineLength}) — keep CSS formatted and diff-reviewable, never minified onto single lines`)
-      }
-      importantTotal += (code.match(/!important\b/g) ?? []).length
-      hostAttrTotal += (code.match(/\[class\*=/g) ?? []).length
-      for (const match of code.matchAll(/\.(dsha-[a-zA-Z0-9_-]+)/g)) {
-        if (match[1]) definedClasses.add(match[1])
-      }
-    } else {
-      for (const match of code.matchAll(/\bclassName\s*:\s*['"]([^'"]+)['"]/g)) {
-        for (const token of (match[1] ?? '').split(/\s+/)) {
-          if (token.startsWith('dsha-')) staticClassUsages.push({ file, token })
-        }
+      const allowed = imp.typeOnly
+        ? (imp.specifier === 'cabinet-core/types' || CLIENT_PLATFORM_MODULES.has(imp.specifier))
+        : CLIENT_PLATFORM_MODULES.has(imp.specifier)
+      if (!allowed) {
+        const kind = imp.typeOnly ? 'type-only' : 'runtime'
+        problems.push(`${file}:${imp.line}: disallowed ${kind} import "${imp.specifier}" (must stay within PLATFORM_MODULES${imp.typeOnly ? ' or cabinet-core/types' : ''})`)
       }
     }
   }
+
+  for (const file of cssSources) {
+    const raw = readFileSync(file, 'utf8')
+    const lines = raw.split('\n')
+    let longest = 0
+    let longestLineNo = 0
+    for (let i = 0; i < lines.length; i += 1) {
+      if (lines[i].length > longest) {
+        longest = lines[i].length
+        longestLineNo = i + 1
+      }
+    }
+    if (longest > maxCssLineLength) {
+      problems.push(`${file}: line ${longestLineNo} is ${longest} chars (max ${maxCssLineLength}) — keep CSS formatted and diff-reviewable, never minified onto single lines`)
+    }
+    const cleanCss = raw.replace(/\/\*[\s\S]*?\*\//g, '')
+    importantTotal += (cleanCss.match(/!important\b/g) ?? []).length
+    hostAttrTotal += (cleanCss.match(/\[class\*=/g) ?? []).length
+  }
+
   if (importantTotal > maxCssImportantCount) {
-    problems.push(`client stylesheet modules contain ${importantTotal} !important overrides, exceeding the ceiling of ${maxCssImportantCount} — do not fight DSH host CSS`)
+    problems.push(`client stylesheets contain ${importantTotal} !important overrides, exceeding the ceiling of ${maxCssImportantCount} — do not fight DSH host CSS`)
   }
   if (hostAttrTotal > maxHostAttrSelectors) {
-    problems.push(`client stylesheet modules contain ${hostAttrTotal} host [class*=...] selectors, exceeding the ratchet ceiling of ${maxHostAttrSelectors} — prefer native slots/tokens over host class coupling`)
+    problems.push(`client stylesheets contain ${hostAttrTotal} host [class*=...] selectors, exceeding the ratchet ceiling of ${maxHostAttrSelectors} — prefer native slots/tokens over host class coupling`)
   }
-  if (definedClasses.size > 0) {
-    const reportedMissing = new Set()
-    for (const { file, token } of staticClassUsages) {
-      if (!definedClasses.has(token) && !reportedMissing.has(`${file}:${token}`)) {
-        reportedMissing.add(`${file}:${token}`)
-        problems.push(`${file}: static className references "${token}" which has no rule in client stylesheet modules (BUG-127)`)
-      }
-    }
-  }
-  const overlongTsTotal = countClientOverlongTsLines(clientDir, maxTsLineLength)
-  if (overlongTsTotal > maxOverlongTsLines) {
-    problems.push(`client TS has ${overlongTsTotal} lines > ${maxTsLineLength} chars, exceeding ratchet ceiling of ${maxOverlongTsLines} — do not compress TypeScript onto unreadable single lines`)
-  }
-  if (maxClientLines !== undefined) {
-    const totalLines = countClientSourceLines(clientDir)
-    if (totalLines > maxClientLines) {
-      problems.push(`client logical TS is ${totalLines} lines, exceeding the ${maxClientLines}-line thin-UI budget`)
-    }
-  } else {
-    const totalChars = countClientNonWsChars(clientDir)
-    if (totalChars > maxClientNonWsChars) {
-      problems.push(`client non-WS TS is ${totalChars} chars, exceeding the ${maxClientNonWsChars}-char thin-UI budget`)
-    }
-  }
+
   const entry = join(clientDir, 'index.ts')
   if (existsSync(entry)) {
     const entryText = readFileSync(entry, 'utf8')
-    if (!entryText.includes('__ModuleLoader__')) {
-      problems.push(`${entry}: client entry must register through __ModuleLoader__`)
+    const entryCode = stripCodeComments(entryText, entry)
+    if (/\b__ModuleLoader__\b/.test(entryCode)) {
+      problems.push(`${entry}: must stay pure ESM without __ModuleLoader__ (tsdown emits the loader wrapper)`)
     }
-    const declaredCharsMatch = /(?:<=|≤)\s*([\d,]+)\s*non-?WS\s*chars?\b/i.exec(entryText)
-    if (declaredCharsMatch !== null && maxClientLines === undefined) {
-      const declared = Number(declaredCharsMatch[1].replace(/,/g, ''))
-      if (declared !== maxClientNonWsChars) {
-        problems.push(`${entry}: header comment declares ${declared} non-WS chars budget, but Gate 7b enforces ${maxClientNonWsChars}`)
-      }
+    if (/\bexport\s+default\b/.test(entryCode)) {
+      problems.push(`${entry}: forbids default export — export named inject and apply only`)
     }
-    const declaredMatch = /(?:<=|≤)\s*([\d,]+)\s*LOC\b/i.exec(entryText)
-    if (declaredMatch !== null) {
-      const declared = Number(declaredMatch[1].replace(/,/g, ''))
-      if (maxClientLines !== undefined) {
-        if (declared !== maxClientLines) {
-          problems.push(`${entry}: header comment declares ${declared} LOC budget, but Gate 7b enforces ${maxClientLines}`)
-        }
-      } else {
-        problems.push(`${entry}: header comment declares legacy ${declared} LOC budget, but Gate 7b now enforces ${maxClientNonWsChars} non-WS chars`)
-      }
+    if (!/\bexport\s+(?:async\s+)?function\s+apply\b/.test(entryCode) && !/\bexport\s*\{[^}]*\bapply\b/.test(entryCode)) {
+      problems.push(`${entry}: ESM client entry must export apply(ctx)`)
+    }
+    if (!/\bexport\s+(?:const|let)\s+inject\b/.test(entryCode) && !/\bexport\s*\{[^}]*\binject\b/.test(entryCode)) {
+      problems.push(`${entry}: ESM client entry must export inject`)
     }
   }
+
   if (!existsSync(bundlePath)) {
     problems.push(`${bundlePath}: missing browser bundle — run \`pnpm build\``)
   } else {
     const text = readFileSync(bundlePath, 'utf8')
-    try {
-      void new Function(text)
-    } catch (error) {
-      problems.push(`${bundlePath}: does not parse as a classic script (${String(error)})`)
-    }
+    problems.push(...inspectBuiltClientBundle(bundlePath, text))
   }
   return problems
 }

@@ -1,0 +1,210 @@
+/* Source-Linked Reader and Right-Sidebar Deliverables Guide styles. */
+
+.reader {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--dsha-font);
+  font-size: 13px;
+  line-height: 1.55;
+  outline: none;
+}
+
+.readerHead {
+  padding: 10px 14px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.readerTabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 14px 3px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  overscroll-behavior-x: contain;
+}
+
+.readerTab {
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  font-family: inherit;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.readerTab:focus-visible {
+  outline: 2px solid var(--dsha-accent);
+  outline-offset: -2px;
+  border-radius: 4px;
+}
+
+.readerTab.on {
+  color: var(--dsw-alias-label-primary);
+  border-bottom-color: var(--dsw-alias-label-primary);
+}
+
+.readerBody {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.readerWide .readerBody {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  align-items: start;
+}
+
+.readerCol {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.readerItem {
+  padding: 7px 9px;
+  border-radius: var(--dsw-radius-sm, 8px);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--dsw-alias-label-primary);
+  border: none;
+  background: transparent;
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  transition: background 0.12s;
+}
+
+.readerItem:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.readerItem.linked {
+  background: var(--dsha-accent-tint);
+}
+
+.readerPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--dsha-success-tint);
+  color: var(--dsha-success);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.readerCite {
+  display: inline-block;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  box-sizing: border-box;
+  vertical-align: middle;
+  font-family: var(--dsha-mono);
+  font-size: 11px;
+  color: var(--dsha-accent);
+  background: var(--dsw-alias-bg-layer-1);
+  border: 0.5px solid var(--dsha-accent-line);
+  padding: 1px 5px;
+  border-radius: var(--dsw-radius-xs, 4px);
+  margin-left: 6px;
+}
+
+.reader .readerTable td:last-child {
+  padding-right: 10px;
+  white-space: nowrap;
+}
+
+.readerCode {
+  font-family: var(--dsha-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  background: var(--dsw-alias-bg-base);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm, 8px);
+  padding: 9px 10px;
+  overflow-x: auto;
+  margin: 0;
+  white-space: pre;
+}
+
+.readerHl {
+  background: var(--dsha-accent-tint);
+  color: var(--dsha-accent);
+  font-weight: 600;
+  border-radius: 3px;
+  padding: 1px 3px;
+}
+
+.rightGuide {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+}
+
+.rightGuideFoot {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--dsw-alias-border-l3);
+  display: flex;
+  justify-content: flex-start;
+}
+
+.curDef {
+  cursor: default;
+}
+
+.curRec {
+  cursor: default;
+  background: var(--dsha-accent-tint);
+}
+
+.cWarn {
+  color: var(--dsha-warn);
+}
+
+.cOk {
+  color: var(--dsha-success);
+}
+
+.taR {
+  text-align: right;
+}
+
+.mb6 {
+  margin-bottom: 6px;
+}

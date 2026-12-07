@@ -10,20 +10,25 @@
 import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/api'
-import { createSafeBrandName, registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/brand-and-home'
-import { createCabinetPanel, resetCabinetPanelDrafts } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
-import type { ClientContext } from '../../packages/dsh-smart-assistant/src/client/chrome/contracts'
-import { clearCabinetToast, resetPrimitivesCache } from '../../packages/dsh-smart-assistant/src/client/chrome/primitives'
-import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
-import { applyTurnIntentWithSync, registerCabinetCommands } from '../../packages/dsh-smart-assistant/src/client/composer-controls'
-import { createAmbientDock } from '../../packages/dsh-smart-assistant/src/client/ambient-dock'
-import { NMenu, NModal, registerToastOverlay, showCabinetToast } from '../../packages/dsh-smart-assistant/src/client/chrome/primitives'
-import { ALL_CABINET_THEME_CSS } from '../../packages/dsh-smart-assistant/src/client/chrome/theme-styles'
-import { fmtVerifyMeta } from '../../packages/dsh-smart-assistant/src/client/home/reader-model'
-import { CABINET_MEMORY_PANEL_ID, createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
-import { createRoutinesPanel } from '../../packages/dsh-smart-assistant/src/client/routines-panel'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/contract/api'
+import { createSafeBrandName, registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/board/brand-and-home'
+import { createCabinetPanel, resetCabinetPanelDrafts } from '../../packages/dsh-smart-assistant/src/client/panels/cabinet-panel'
+import type { ClientContext } from '../../packages/dsh-smart-assistant/src/client/contract/contracts'
+import {
+  clearCabinetToast, NMenu, NModal, registerToastOverlay, showCabinetToast,
+} from '../../packages/dsh-smart-assistant/src/client/contract/primitives'
+import { applyTurnIntentWithSync, registerCabinetCommands } from '../../packages/dsh-smart-assistant/src/client/conversation/composer-controls'
+import { createAmbientDock } from '../../packages/dsh-smart-assistant/src/client/conversation/ambient-dock'
+import { THEME_SURFACE_CSS } from '../../packages/dsh-smart-assistant/src/client/contract/theme'
+import { fmtVerifyMeta } from '../../packages/dsh-smart-assistant/src/client/reader/reader-model'
+import { CABINET_MEMORY_PANEL_ID, createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel'
+import { createRoutinesPanel } from '../../packages/dsh-smart-assistant/src/client/panels/routines-panel'
+
+vi.mock('@deepseek-ai/dsh-client-ui-primitives', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>()
+  return Object.fromEntries(Object.keys(actual).map(k => [k, undefined]))
+})
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -97,12 +102,6 @@ function parseBodyJson(init?: RequestInit): Record<string, unknown> {
 
 beforeEach(() => {
   resetCabinetPanelDrafts()
-  bindClientRequire((spec: string) => {
-    if (spec === 'react') return React
-    if (spec === '@deepseek-ai/dsh-client-ui-primitives') return {}
-    throw new Error(`unexpected require(${spec})`)
-  })
-  resetPrimitivesCache()
 })
 
 afterEach(() => {
@@ -617,13 +616,13 @@ describe('UX Contract 5: Round-3 DSH 0.2.2 UI/UX hardening (BUG-478..488)', () =
     }
 
     // BUG-487: fallback NMenu, NModal, and Toast overlays carry data-window-drag-exclude & no dead --dsw-bg-elevated token
-    expect(ALL_CABINET_THEME_CSS).not.toContain('--dsw-bg-elevated')
+    expect(THEME_SURFACE_CSS).not.toContain('--dsw-bg-elevated')
     const mFallback = mount(React.createElement('div', undefined,
       NMenu({ open: true, anchor: React.createElement('button', undefined, 'Open'), items: [{ id: 'a', label: 'A' }], onSelect: () => {}, onClose: () => {} }),
       NModal({ open: true, title: 'Confirm', closeLabel: 'Close', onClose: () => {} }),
     ))
-    expect(mFallback.el.querySelector('.dsha-card-menu')?.hasAttribute('data-window-drag-exclude')).toBe(true)
-    expect(mFallback.el.querySelector('.dsha-modal-fb')?.hasAttribute('data-window-drag-exclude')).toBe(true)
+    expect(mFallback.el.querySelector('[data-dsha-card-menu]')?.hasAttribute('data-window-drag-exclude')).toBe(true)
+    expect(mFallback.el.querySelector('[data-dsha-modal-fb]')?.hasAttribute('data-window-drag-exclude')).toBe(true)
     mFallback.unmount()
 
     let overlayComp: (() => React.ReactElement | null) | undefined

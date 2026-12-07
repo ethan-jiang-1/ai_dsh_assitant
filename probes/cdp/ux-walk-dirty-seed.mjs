@@ -411,9 +411,10 @@ export function parseCssAlpha(color) {
 }
 
 /**
- * Evaluate BUG-175 tripwire: every visible `.dsha-dock-pill.warn` / `.err` must have an opaque
+ * Evaluate BUG-175 tripwire: every visible warning/error dock pill (`[data-dsha-dock-pill]` with
+ * `data-dsha-tone="warn"|"err"` or legacy `.dsha-dock-pill.warn/.err`) must have an opaque
  * computed background (alpha >= 0.99) so scrolled text never bleeds through floating dock banners.
- * @param {Array<{ testId?: string, className: string, backgroundColor: string }>} pills
+ * @param {Array<{ testId?: string, isDockPill?: boolean, tone?: string, className: string, backgroundColor: string }>} pills
  * @returns {{ ok: boolean, checked: number, translucent: Array<{ testId: string, className: string, backgroundColor: string, alpha: number }> }}
  */
 export function evaluateDockPillOpacity(pills) {
@@ -421,8 +422,9 @@ export function evaluateDockPillOpacity(pills) {
   let checked = 0
   for (const pill of Array.isArray(pills) ? pills : []) {
     const cls = String(pill.className ?? '')
-    if (!/\bdsha-dock-pill\b/.test(cls)) continue
-    if (!/\b(warn|err)\b/.test(cls)) continue
+    const isModularWarnErr = pill.isDockPill === true && (pill.tone === 'warn' || pill.tone === 'err')
+    const isLegacyWarnErr = /\bdsha-dock-pill\b/.test(cls) && /\b(warn|err)\b/.test(cls)
+    if (!isModularWarnErr && !isLegacyWarnErr) continue
     checked += 1
     const alpha = parseCssAlpha(pill.backgroundColor)
     if (alpha < 0.99) {

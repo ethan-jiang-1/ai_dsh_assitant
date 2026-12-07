@@ -183,8 +183,8 @@ describe('probes/cdp/geometry-invariants (deterministic bounding-rect checks)', 
     expect(clippedFocus.violations.some(v => v.startsWith('focus-ring-clipped'))).toBe(true)
 
     // BUG-471: active multi-target focus ring sweep catches clipped board items & reader tabs
-    expect(FOCUS_RING_SWEEP_SELECTORS).toContain('.dsha-board-item')
-    expect(FOCUS_RING_SWEEP_SELECTORS).toContain('.dsha-reader-tab')
+    expect(FOCUS_RING_SWEEP_SELECTORS).toContain('[data-dsha-board-item]')
+    expect(FOCUS_RING_SWEEP_SELECTORS).toContain('[data-dsha-reader-tab]')
     expect(evaluateFocusRingSweep([
       { selector: '.dsha-board-item', label: 'dsha-board-item-1', clippedBy: [] },
       { selector: '.dsha-reader-tab', label: 'dsha-reader-tab-summary', clippedBy: [] },
@@ -213,10 +213,12 @@ describe('probes/cdp/geometry-invariants (deterministic bounding-rect checks)', 
     expect(crushedMobile.violations.some(v => v.startsWith('mobile-input-crushed'))).toBe(true)
 
     // BUG-483 & BUG-488: collector covers KB/routine mobile inputs and ignores children inside closed <details>
-    expect(PAGE_GEOMETRY_COLLECTOR_JS).toContain('.dsha-kb-search input')
+    expect(PAGE_GEOMETRY_COLLECTOR_JS).toContain('[data-dsha-kb-search] input')
     expect(PAGE_GEOMETRY_COLLECTOR_JS).toContain('[data-testid="dsha-routine-title"]')
     expect(PAGE_GEOMETRY_COLLECTOR_JS).toContain('details:not([open])')
     expect(PAGE_GEOMETRY_COLLECTOR_JS).toContain('-webkit-app-region')
+    expect(PAGE_GEOMETRY_COLLECTOR_JS).toContain('data-conversation-scroll')
+    expect(PAGE_GEOMETRY_COLLECTOR_JS).toContain('data-composer-seat')
   })
 
   it('NEGATIVE CONTROLS: catches -webkit-app-region drag occlusion, cross-panel count drift, and restores withPageStyle', async () => {

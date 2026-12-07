@@ -27,6 +27,9 @@ import {
   type KnowledgeTrust,
   type SeatSpec,
 } from '../roster/types.ts'
+import type { ResolvedKnowledgeCollection } from '../types.ts'
+
+export type { ResolvedKnowledgeCollection } from '../types.ts'
 
 export const KNOWLEDGE_INDEX_FILE = 'index.yaml'
 export const KNOWLEDGE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/u
@@ -52,23 +55,6 @@ const READABLE_DOC_EXTS = new Set([
 ])
 
 const CASE_FOLDING_PLATFORMS = new Set<NodeJS.Platform>(['darwin', 'win32'])
-
-/** One runtime-resolved knowledge collection visible to a seat. */
-export interface ResolvedKnowledgeCollection {
-  readonly id: string
-  readonly title: string
-  readonly description: string
-  readonly scope: KnowledgeScope
-  /** Display path (relative under `<cabinetHome>` for shared/seat, or mount path). */
-  readonly path: string
-  /** Canonical absolute root directory on disk. */
-  readonly rootPath: string
-  readonly classification: KnowledgeClassification
-  readonly trust: KnowledgeTrust
-  readonly readOnly: boolean
-  readonly docCount: number
-  readonly source: 'pack' | 'seat' | 'discovered' | 'topics'
-}
 
 export interface KnowledgePathMatch {
   readonly matched: boolean

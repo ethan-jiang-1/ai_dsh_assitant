@@ -14,21 +14,9 @@
  * @module cabinet-core/verify/arithmetic-gate
  */
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
+import type { Figure, FigureTotal } from '../types.ts'
 
-/** One figure a delivery claims. */
-export interface Figure {
-  readonly label: string
-  readonly value: number
-  readonly script: string
-}
-
-/** A claimed total over a set of figures. */
-export interface FigureTotal {
-  readonly label: string
-  readonly over: readonly string[]
-  readonly value: number
-  readonly script: string
-}
+export type { Figure, FigureTotal } from '../types.ts'
 
 /** Why the arithmetic gate refused one entry. */
 export type ArithmeticProblemReason =

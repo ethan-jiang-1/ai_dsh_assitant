@@ -156,10 +156,12 @@ const visibleTextProbe = `(() => document.body.innerText || '')()`
 
 const dockPillsProbe = `(() => {
   const visible = ${VISIBLE}
-  return [...document.querySelectorAll('.dsha-dock-pill')]
+  return [...document.querySelectorAll('[data-dsha-dock-pill]')]
     .filter(visible)
     .map(el => ({
       testId: el.getAttribute('data-testid') || '',
+      isDockPill: true,
+      tone: el.getAttribute('data-dsha-tone') || '',
       className: String(el.className || ''),
       backgroundColor: getComputedStyle(el).backgroundColor || '',
     }))
@@ -182,7 +184,7 @@ const occlusionProbe = selector => `(() => {
     if (box === null || el.scrollHeight - el.clientHeight > box.scrollHeight - box.clientHeight) box = el
   }
   if (box !== null) box.scrollTop = box.scrollHeight
-  const cards = [...root.querySelectorAll('.dsha-cab-card, .dsha-section, .dsha-view-item, .dsha-file-card')].filter(visible)
+  const cards = [...root.querySelectorAll('[data-dsha-cab-card], [data-dsha-section], [data-dsha-view-item], [data-dsha-file-card]')].filter(visible)
   if (cards.length === 0) return { ok: true, note: 'no cards to occlude' }
   const last = cards.reduce((acc, cur) => cur.getBoundingClientRect().bottom > acc.getBoundingClientRect().bottom ? cur : acc)
   const r = last.getBoundingClientRect()
@@ -241,7 +243,7 @@ const heroProbe = `(() => {
   const grid = document.querySelector('[data-testid="dsha-specialist-onboarding"]')
   if (grid === null) return { ok: true, note: 'seat already has history (no blank onboarding)' }
   const onboard = grid
-  const starters = [...grid.querySelectorAll('.dsha-hero-starter')]
+  const starters = [...grid.querySelectorAll('[data-dsha-hero-starter]')]
   const intro = onboard.querySelector('[data-testid="dsha-specialist-intro"]')
   const row = onboard.previousElementSibling
   const rowHeight = row === null ? null : Math.round(row.getBoundingClientRect().height)
@@ -271,7 +273,7 @@ const clickTestIdPrefix = prefix => `(() => {
   const visible = ${VISIBLE}
   const el = [...document.querySelectorAll('[data-testid^=' + ${JSON.stringify(JSON.stringify(prefix))} + ']')].find(visible)
   if (el === undefined) return { ok: false }
-  const target = el.querySelector('button.dsha-file-hit') ?? el
+  const target = el.querySelector('button[data-dsha-file-hit], [data-dsha-file-hit]') ?? el
   target.click()
   return { ok: true, testId: el.getAttribute('data-testid') }
 })()`
@@ -280,7 +282,7 @@ const clickExactTestId = testId => `(() => {
   const visible = ${VISIBLE}
   const el = [...document.querySelectorAll('[data-testid=' + ${JSON.stringify(JSON.stringify(testId))} + ']')].find(visible)
   if (el === undefined) return { ok: false, testId: ${JSON.stringify(testId)} }
-  const target = el.querySelector('button.dsha-file-hit') ?? el
+  const target = el.querySelector('button[data-dsha-file-hit], [data-dsha-file-hit]') ?? el
   target.click()
   return { ok: true, testId: ${JSON.stringify(testId)} }
 })()`
@@ -563,10 +565,10 @@ try {
     const depthOk = Boolean(quickBtn && (quickBtn.textContent || '').includes('日常快答') && deepBtn && (deepBtn.textContent || '').includes('深度研判'))
     return { ok: leak === undefined && effortHidden && meterHidden && depthOk, leak: leak?.textContent?.slice(0, 40) ?? null, effortHidden, meterHidden, depthOk }
   })()`)
-  await check(lobby, 'v55-slash-menu-purified', `(async () => {
+  const slashScan = await browser.evaluate(`(async () => {
     const wait = ms => new Promise(r => setTimeout(r, ms))
     const input = document.querySelector('[data-composer-input][contenteditable="true"]')
-    if (!(input instanceof HTMLElement)) return { ok: false, reason: 'composer input missing' }
+    if (!(input instanceof HTMLElement)) return { ok: false, reason: 'composer input missing', count: 0, bad: [] }
     input.focus()
     document.execCommand('insertText', false, '/')
     await wait(350)
@@ -575,12 +577,50 @@ try {
     // BUG-447: DSH 0.2.2 slash menu renders command names without a leading \`/\` (e.g. "权限 permission ...");
     // match both leading-slash and bare command tokens so leaked commands can never false-green.
     const bad = items.filter(t => /(?:^|[\\s/])(goal|compact|permission|export|cabinet-diagnostics|feedback|skill)\\b|切换权限预设/i.test(t))
-    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    document.execCommand('selectAll', false)
-    document.execCommand('delete', false)
-    await wait(150)
     return { ok: bad.length === 0, count: items.length, bad }
   })()`)
+  await browser.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 })
+  await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 })
+  await sleep(80)
+  for (let i = 0; i < 4; i += 1) {
+    const remaining = await browser.evaluate(`(() => {
+      const el = document.querySelector('[data-composer-input][contenteditable="true"]')
+      if (!(el instanceof HTMLElement)) return ''
+      el.focus()
+      const sel = window.getSelection()
+      if (sel !== null) {
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        range.collapse(false)
+        sel.removeAllRanges()
+        sel.addRange(range)
+      }
+      return (el.textContent || '').trim()
+    })()`)
+    if (remaining === '') break
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8 })
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8, nativeVirtualKeyCode: 8 })
+    await sleep(40)
+  }
+  await sleep(150)
+  const slashCleared = await browser.evaluate(`(() => {
+    const el = document.querySelector('[data-composer-input][contenteditable="true"]')
+    const empty = el instanceof HTMLElement && (el.textContent || '').trim() === ''
+    const openPopup = [...document.querySelectorAll('[role="listbox"], [role="menu"]')].some(node => {
+      if (node.closest('[inert], [hidden]') !== null) return false
+      const r = node.getBoundingClientRect()
+      return r.width > 0 && r.height > 0
+    })
+    return { empty, openPopup, cleared: empty && !openPopup }
+  })()`)
+  const slashResult = slashScan !== null && typeof slashScan === 'object' ? slashScan : { ok: false, count: 0, bad: [] }
+  const clearedOk = slashCleared !== null && typeof slashCleared === 'object' && slashCleared.cleared === true
+  record(lobby, {
+    name: 'v55-slash-menu-purified',
+    ok: slashResult.ok === true && clearedOk,
+    ...slashResult,
+    cleared: clearedOk,
+  })
   await shot(lobby, 'lobby')
   closeStep(lobby)
 
@@ -754,7 +794,7 @@ try {
     })
   }
   await check(memoryPanel, 'v55-memory-meta-hidden-by-default', `(() => {
-    const rows = [...document.querySelectorAll('.dsha-mem-prov')]
+    const rows = [...document.querySelectorAll('[data-dsha-mem-prov]')]
     const leaked = rows.map(el => el.textContent || '').filter(t => /作用域 |置信 |复审 /.test(t))
     return { ok: rows.length > 0 && leaked.length === 0, checked: rows.length, leaked }
   })()`)
@@ -915,7 +955,7 @@ try {
     await check(seat, 'hero-grid-single-row', heroProbe)
     await check(seat, 'dsha-classes-defined', classesProbe)
     await check(seat, 'v55-hero-workspace-chip-hidden', `(() => {
-      const chipBtn = document.querySelector('[class*="heroWorkspaceRow"]:has(.dsha-hero-wrap) > button')
+      const chipBtn = document.querySelector('[class*="heroWorkspaceRow"]:has([data-dsha-hero-wrap]) > button')
       const chipHidden = chipBtn === null || chipBtn.getBoundingClientRect().width === 0
       const comp = document.querySelector('[data-composer-input][contenteditable="true"]')
       const compReady = comp !== null && comp.getBoundingClientRect().width > 0
@@ -970,7 +1010,7 @@ try {
   if (openedReader !== null && typeof openedReader === 'object' && openedReader.ok === true) {
     // Poll briefly for async deliverable fetch + SourceLinkedReader mount.
     for (let i = 0; i < 20; i += 1) {
-      const ready = await browser.evaluate(`(document.querySelector('.dsha-reader')?.innerText || '').includes('0 < margin')`)
+      const ready = await browser.evaluate(`(document.querySelector('[data-dsha-reader]')?.innerText || '').includes('0 < margin')`)
       if (ready === true) break
       await sleep(250)
     }
@@ -978,16 +1018,16 @@ try {
     await checkNoHtmlCommentLeak(reader)
     await checkSurfacePhysics(reader, { includeFocusSweep: true })
     await check(reader, 'deliverable-titles-not-clipped', `(() => {
-      const grid = document.querySelector('.dsha-file-grid')
+      const grid = document.querySelector('[data-dsha-file-grid]')
       if (grid === null) return { ok: true, note: 'no deliverable grid on this screen' }
       const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length
-      const clipped = [...grid.querySelectorAll('.dsha-file-name')]
+      const clipped = [...grid.querySelectorAll('[data-dsha-file-name]')]
         .filter(el => el.scrollWidth > el.clientWidth + 1)
         .map(el => (el.textContent || '').slice(0, 40))
       return { ok: clipped.length === 0 && cols >= 1, cols, width: Math.round(grid.getBoundingClientRect().width), clipped: clipped.slice(0, 4) }
     })()`)
     if (dirtySeed) {
-      const readerText = await browser.evaluate(`document.querySelector('.dsha-reader')?.innerText || ''`)
+      const readerText = await browser.evaluate(`document.querySelector('[data-dsha-reader]')?.innerText || ''`)
       const fidelity = evaluateReaderFidelity(typeof readerText === 'string' ? readerText : '')
       record(reader, { name: 'reader-markdown-fidelity', ...fidelity })
     }
@@ -1093,14 +1133,14 @@ try {
       const state = await fetch('api/cabinet.state').then(r => r.json())
       const activeMatters = (state.matters || []).filter(m => m.status !== 'archived').length
       const boardMatterCount = [...document.querySelectorAll('[data-testid^="dsha-board-item-"]')]
-        .filter(el => el.closest('.dsha-board-arch-list') === null).length
+        .filter(el => el.closest('[data-dsha-board-arch-list]') === null).length
       const pendingProposals = (state.memoryProposals || []).filter(p => p.status === 'pending').length
       const openConflicts = (state.conflicts || []).filter(c => c.status === 'pending').length
       const pendingGrowthProposals = (state.growthProposals || []).filter(g => g.status === 'pending').length
       const badgeEl = document.querySelector('[data-testid="dsha-nav-memory-badge"]')
       const badgeRaw = badgeEl ? (badgeEl.textContent || '').trim() : ''
       const memoryBadgeCount = badgeRaw === '' ? 0 : (/^\\d+$/.test(badgeRaw) ? Number(badgeRaw) : null)
-      const deadEndErrors = [...document.querySelectorAll('.dsha-err, .dsha-error, [data-testid*="error"]')]
+      const deadEndErrors = [...document.querySelectorAll('[data-dsha-err], [data-testid*="error"]')]
         .filter(el => el.getBoundingClientRect().height > 0)
         .map(el => (el.textContent || '').trim().slice(0, 80))
         .filter(Boolean)
@@ -1184,12 +1224,12 @@ try {
       '[data-testid="dsha-input-depth-toggle"]',
       '[data-testid="dsha-input-delegate-select"]',
       '[data-testid="dsha-board-arch-toggle"]',
-      '.dsha-board-sec',
-      '.dsha-board-ghd',
+      '[data-dsha-board-sec]',
+      '[data-dsha-board-ghd]',
       '[data-testid^="dsha-cab-tab-"]',
       '[data-testid^="dsha-memhub-tab-"]',
       '[data-testid^="dsha-reader-tab-"]',
-      '.dsha-filter-tab',
+      '[data-dsha-filter-tab]',
     ]
     const readChromeText = (b) => b.evaluate(`(() => {
       const sels = ${JSON.stringify(chromeSelectors)}

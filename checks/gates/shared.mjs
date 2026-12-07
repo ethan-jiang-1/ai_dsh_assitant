@@ -159,6 +159,7 @@ function stripHashComments(source) {
  * @returns {string}
  */
 export function stripCodeComments(source, filePath = '') {
+  if (/\.css$/i.test(filePath)) return source.replace(/\/\*[\s\S]*?\*\//g, '')
   if (/\.(?:sh|bash|zsh|py|ya?ml)$/i.test(filePath)) return stripHashComments(source)
   let out = ''
   let state = 'code'

@@ -11,19 +11,13 @@
 import * as React from 'react'
 import { fireEvent, render, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { CabinetClientStore } from '../../packages/dsh-smart-assistant/src/client/api'
-import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/chrome/i18n'
-import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
+import { CabinetClientStore } from '../../packages/dsh-smart-assistant/src/client/contract/api'
+import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/contract/i18n'
 import {
   createDeliverableGrowthAction,
   createGrowthTurnTail,
-} from '../../packages/dsh-smart-assistant/src/client/growth-slots'
-import { createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
-
-bindClientRequire((spec: string) => {
-  if (spec === 'react') return React
-  throw new Error(`unexpected require(${spec})`)
-})
+} from '../../packages/dsh-smart-assistant/src/client/conversation/growth-slots'
+import { createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel'
 
 function makeJsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })

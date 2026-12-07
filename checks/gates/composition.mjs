@@ -570,7 +570,7 @@ export function clientSlotTargetProblems({ clientSources, vendorSlotSources }) {
 }
 
 const ALLOWED_BRITTLE_CSS_SELECTORS = new Map([
-  ['packages/dsh-smart-assistant/src/client/brand-and-home.ts', new Set(['[class*="railMark"]'])],
+  ['packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx', new Set(['[class*="railMark"]'])],
 ])
 
 /**

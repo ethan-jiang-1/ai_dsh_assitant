@@ -1,0 +1,66 @@
+/* Stylesheet for `MarkdownSafe` safe structural markdown rendering. */
+
+.mdPre {
+  padding: 9px 11px;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-bg-base);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  overflow-x: auto;
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 8px 0;
+}
+
+.mdQ {
+  border-left: 2px solid var(--dsha-accent);
+  margin: 8px 0;
+  padding: 6px 10px;
+  background: var(--dsha-accent-tint);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.mdCite {
+  border: 0.5px solid var(--dsha-accent-line);
+  background: var(--dsha-accent-tint);
+  color: var(--dsha-accent);
+  border-radius: 4px;
+  padding: 0 5px;
+  margin: 0 2px;
+  font-size: 12px;
+  cursor: pointer;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.mdCode {
+  background: var(--dsw-alias-bg-base);
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.mdTbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.mdTbl th,
+.mdTbl td {
+  text-align: left;
+  padding: 5px 8px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.mdLink {
+  color: var(--dsha-accent);
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}

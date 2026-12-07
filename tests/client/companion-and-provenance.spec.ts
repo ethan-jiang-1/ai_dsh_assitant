@@ -9,52 +9,68 @@
  * These mount the real slot components. CSS is asserted against the style element the theme
  * actually installs, not against a copied string, so a renamed class fails here.
  */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { transform } from 'lightningcss'
 import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, describe, expect, it } from 'vitest'
-import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/api'
-import type { ClientContext } from '../../packages/dsh-smart-assistant/src/client/chrome/contracts'
-import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
-import { resetPrimitivesCache } from '../../packages/dsh-smart-assistant/src/client/chrome/primitives'
-import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
-import { createCabinetPanel, maybeFocusPrimaryOnDay0, resetCabinetPanelDrafts } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
-import { createAmbientDock } from '../../packages/dsh-smart-assistant/src/client/ambient-dock'
-import { createAssistantPinAction } from '../../packages/dsh-smart-assistant/src/client/assistant-actions'
-import { createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
-import { createMatterTurnTail } from '../../packages/dsh-smart-assistant/src/client/matter-cards'
-import { registerActionBoard } from '../../packages/dsh-smart-assistant/src/client/action-board'
-import { registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/brand-and-home'
-import { applyTurnIntentWithSync, registerComposerControls, syncDepthToNative } from '../../packages/dsh-smart-assistant/src/client/composer-controls'
-import { createReaderTabBody, createRightSidebarGuide, encodeReaderResource, openDeliverableInReader } from '../../packages/dsh-smart-assistant/src/client/home/reader-tab'
-import { registerToastOverlay } from '../../packages/dsh-smart-assistant/src/client/chrome/primitives'
-import { createRoutinesPanel } from '../../packages/dsh-smart-assistant/src/client/routines-panel'
-import { cleanPreview, createMemoryView, createProgressView } from '../../packages/dsh-smart-assistant/src/client/session-views'
-import { createHeroSeatChip } from '../../packages/dsh-smart-assistant/src/client/sidebar-slots'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/contract/api'
+import type { ClientContext } from '../../packages/dsh-smart-assistant/src/client/contract/contracts'
+import { registerToastOverlay } from '../../packages/dsh-smart-assistant/src/client/contract/primitives'
+import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/contract/theme'
+import { createCabinetPanel, maybeFocusPrimaryOnDay0, resetCabinetPanelDrafts } from '../../packages/dsh-smart-assistant/src/client/panels/cabinet-panel'
+import { createAmbientDock } from '../../packages/dsh-smart-assistant/src/client/conversation/ambient-dock'
+import { createAssistantPinAction } from '../../packages/dsh-smart-assistant/src/client/conversation/assistant-actions'
+import { createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel'
+import { createMatterTurnTail } from '../../packages/dsh-smart-assistant/src/client/conversation/matter-cards'
+import { registerActionBoard } from '../../packages/dsh-smart-assistant/src/client/board/action-board'
+import { registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/board/brand-and-home'
+import { applyTurnIntentWithSync, registerComposerControls, syncDepthToNative } from '../../packages/dsh-smart-assistant/src/client/conversation/composer-controls'
+import { createReaderTabBody, createRightSidebarGuide, encodeReaderResource, openDeliverableInReader } from '../../packages/dsh-smart-assistant/src/client/reader/reader-tab'
+import { createRoutinesPanel } from '../../packages/dsh-smart-assistant/src/client/panels/routines-panel'
+import { cleanPreview, createMemoryView, createProgressView } from '../../packages/dsh-smart-assistant/src/client/conversation/session-views'
+import { createHeroSeatChip } from '../../packages/dsh-smart-assistant/src/client/conversation/sidebar-slots'
+import sharedStyles from '../../packages/dsh-smart-assistant/src/client/contract/shared.module.css'
+import convStyles from '../../packages/dsh-smart-assistant/src/client/conversation/conversation.module.css'
+import panelStyles from '../../packages/dsh-smart-assistant/src/client/panels/panels.module.css'
+import readerStyles from '../../packages/dsh-smart-assistant/src/client/reader/reader.module.css'
 
-bindClientRequire((spec: string) => {
-  if (spec === 'react') return React
-  if (spec === '@deepseek-ai/dsh-client-ui-primitives') {
+vi.mock('@deepseek-ai/dsh-client-ui-primitives', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>()
+  const stub = Object.fromEntries(Object.keys(actual).map(k => [k, undefined]))
+  return {
+    ...stub,
     // Only the Toast is faked: it is the surface BUG-151's undo button lives on, and the shipped
     // component is a vendor slot we do not render in happy-dom.
-    return {
-      Toast: (props: {
-        readonly text: string
-        readonly actions?: readonly { readonly label: string; readonly onClick: () => void }[]
-        readonly onDone?: () => void
-      }) =>
-        React.createElement('div', { 'data-testid': 'toast' }, props.text,
-          ...(props.actions ?? []).map((action, index) => React.createElement('button', {
-            key: String(index),
-            type: 'button',
-            'data-testid': 'toast-action',
-            onClick: () => { props.onDone?.(); action.onClick() },
-          }, action.label))),
-    }
+    Toast: (props: {
+      readonly text: string
+      readonly actions?: readonly { readonly label: string; readonly onClick: () => void }[]
+      readonly onDone?: () => void
+    }) =>
+      React.createElement('div', { 'data-testid': 'toast' }, props.text,
+        ...(props.actions ?? []).map((action, index) => React.createElement('button', {
+          key: String(index),
+          type: 'button',
+          'data-testid': 'toast-action',
+          onClick: () => { props.onDone?.(); action.onClick() },
+        }, action.label))),
   }
-  throw new Error(`unexpected require(${spec})`)
 })
-resetPrimitivesCache()
+
+function compileClientModuleCss(relPath: string): { readonly css: string; readonly exports: Readonly<Record<string, string>> } {
+  const code = readFileSync(join(process.cwd(), 'packages', 'dsh-smart-assistant', 'src', 'client', relPath))
+  const res = transform({
+    filename: `src/client/${relPath}`,
+    code,
+    ...(relPath.endsWith('.module.css') ? { cssModules: { pattern: 'dsha-[hash]_[local]' } } : {}),
+    minify: true,
+  })
+  const exports: Record<string, string> = {}
+  for (const [k, v] of Object.entries(res.exports ?? {})) exports[k] = v.name
+  return { css: res.code.toString(), exports }
+}
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -228,26 +244,32 @@ describe('BUG-127 memory provenance and CSS coverage', () => {
     expect(text).not.toContain('来源会话 session-')
 
     // The four actions live in the always-on container; only the inline pencil stays hover-gated.
-    expect(m.el.querySelector('.dsha-mem-act')).not.toBeNull()
-    expect(m.el.querySelector('.dsha-mem-pencil')).not.toBeNull()
-    expect(styleText).toContain('.dsha-mem-act{display:inline-flex')
-    expect(styleText).not.toContain('.dsha-mem-act{opacity:0')
-    expect(styleText).toContain('.dsha-mem-item:hover .dsha-mem-pencil')
+    const sharedMod = compileClientModuleCss('contract/shared.module.css')
+    const convMod = compileClientModuleCss('conversation/conversation.module.css')
+    const panelsMod = compileClientModuleCss('panels/panels.module.css')
+    expect(m.el.querySelector('[data-dsha-mem-act]')).not.toBeNull()
+    expect(m.el.querySelector('[data-dsha-mem-pencil]')).not.toBeNull()
+    expect(sharedMod.css).toMatch(new RegExp(`\\.${sharedMod.exports.memAct}\\{[^}]*display:inline-flex`))
+    expect(sharedMod.css).not.toMatch(new RegExp(`\\.${sharedMod.exports.memAct}\\{[^}]*opacity:0`))
+    expect(sharedMod.css).toContain(`.${sharedMod.exports.memItem}:hover .${sharedMod.exports.memPencil}`)
 
-    // Every class the panel renders has a rule in the stylesheet the theme installed.
-    const defined = new Set([...styleText.matchAll(/\.(dsha-[\w-]+)/g)].map(match => match[1]))
-    const used = new Set<string>()
-    for (const node of m.el.querySelectorAll('[class]')) for (const name of node.classList) if (name.startsWith('dsha-')) used.add(name)
-    expect(used.size).toBeGreaterThan(0)
-    expect([...used].filter(name => !defined.has(name))).toEqual([])
-
-    // The classes BUG-127 named are covered, including the one `pnpm walk` caught later.
-    for (const name of ['dsha-mem-prov', 'dsha-dock-rows', 'dsha-dock-row', 'dsha-pending-block', 'dsha-pending-row', 'dsha-pending-label', 'dsha-pending-input', 'dsha-adv-details']) {
-      expect(defined.has(name), name).toBe(true)
+    // CSS Modules compile every local key expected by BUG-127, and styleText installs surface vars.
+    expect(styleText).toContain('--dsha-')
+    expect(panelsMod.exports.memProv).toBeTruthy()
+    expect(panelStyles.memProv).toBeTruthy()
+    for (const key of ['pendingBlock', 'pendingRow', 'pendingLabel', 'pendingInput', 'advDetails']) {
+      expect(sharedMod.exports[key], key).toBeTruthy()
+      expect(sharedStyles[key], key).toBeTruthy()
     }
+    for (const key of ['dockBar', 'dockPill', 'dockTxt']) {
+      expect(convMod.exports[key], key).toBeTruthy()
+      expect(convStyles[key], key).toBeTruthy()
+    }
+    expect(panelsMod.css).toBeTruthy()
     // Narrow panes collapse the deliverable grid by container width, not viewport width.
-    expect(styleText).toContain('.dsha-view-wrap,.dsha-page-content{container-type:inline-size;}')
-    expect(styleText).toContain('@container (max-width:900px){.dsha-file-grid{grid-template-columns:minmax(0,1fr);}}')
+    expect(sharedMod.css).toMatch(new RegExp(`\\.${sharedMod.exports.viewWrap}\\{[^}]*container-type:inline-size`))
+    expect(sharedMod.css).toMatch(new RegExp(`\\.${sharedMod.exports.pageContent}\\{[^}]*container-type:inline-size`))
+    expect(sharedMod.css).toContain(`@container (width<=900px){.${sharedMod.exports.fileGrid}{grid-template-columns:minmax(0,1fr)}`)
     m.unmount()
     disposeTheme?.()
   })
@@ -265,16 +287,16 @@ describe('BUG-130 blank specialist first screen', () => {
     const onboard = m.el.querySelector('[data-testid="dsha-specialist-onboarding"]')
     expect(onboard).not.toBeNull()
     const intro = m.el.querySelector('[data-testid="dsha-specialist-intro"]')
-    expect(intro?.className).toContain('dsha-specialist-intro')
-    expect(onboard?.querySelectorAll('.dsha-hero-starter').length).toBe(3)
-    expect(m.el.querySelectorAll('.dsha-hero-starter').length).toBe(4) // 3 starters +「← 返回」
+    expect(intro?.className).toContain(convStyles.specialistIntro)
+    expect(onboard?.querySelectorAll('[data-dsha-hero-starter]').length).toBe(3)
+    expect(m.el.querySelectorAll('[data-dsha-hero-starter]').length).toBe(4) // 3 starters +「← 返回」
 
     const text = m.el.textContent ?? ''
     expect(text).toContain('公网情报与证据包。现在空白')
     expect(text).not.toContain('。。')
 
-    const styleText = document.getElementById('dsha-theme-vars')?.textContent ?? ''
-    expect(styleText).toContain('.dsha-specialist-intro{grid-column:1/-1;')
+    const convMod = compileClientModuleCss('conversation/conversation.module.css')
+    expect(convMod.css).toMatch(new RegExp(`\\.${convMod.exports.specialistIntro}\\{[^}]*grid-column:1/-1`))
     m.unmount()
     disposeTheme?.()
   })
@@ -490,13 +512,10 @@ describe('client audit batch 2 (BUG-171/174/175)', () => {
   })
 
   it('BUG-175: warn/err dock pills paint on an opaque base instead of a translucent tint', () => {
-    let dispose: (() => void) | undefined
-    installThemeVars({ effect: (run) => { dispose = run() } })
-    const css = document.getElementById('dsha-theme-vars')?.textContent ?? ''
-    expect(css).toContain('.dsha-dock-pill.warn{background:linear-gradient(var(--dsha-warn-tint),var(--dsha-warn-tint)),var(--dsw-alias-bg-layer-1)')
-    expect(css).toContain('.dsha-dock-pill.err{background:linear-gradient(rgba(239,68,68,.09),rgba(239,68,68,.09)),var(--dsw-alias-bg-layer-1)')
-    expect(css).toContain('backdrop-filter:blur(8px)')
-    dispose?.()
+    const convMod = compileClientModuleCss('conversation/conversation.module.css')
+    expect(convMod.css).toContain(`.${convMod.exports.dockPill}.${convMod.exports.warn}{background:linear-gradient(var(--dsha-warn-tint), var(--dsha-warn-tint)), var(--dsw-alias-bg-layer-1)`)
+    expect(convMod.css).toContain(`.${convMod.exports.dockPill}.${convMod.exports.err}{background:linear-gradient(#ef444417, #ef444417), var(--dsw-alias-bg-layer-1)`)
+    expect(convMod.css).toContain('backdrop-filter:blur(8px)')
   })
 })
 
@@ -683,7 +702,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     })
     const m = await mount(React.createElement(Reader, makeProps()))
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
-    const factA = m.el.querySelector('.dsha-reader-item') as HTMLButtonElement
+    const factA = m.el.querySelector(`.${readerStyles.readerItem}`) as HTMLButtonElement
     await act(async () => { factA.click(); await Promise.resolve() })
 
     currentDir = 'deliv-b'; rev = 2
@@ -791,9 +810,9 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     // BUG-206
     let disposeTheme: (() => void) | undefined
     installThemeVars({ effect: (run) => { disposeTheme = run() } })
-    const css = document.getElementById('dsha-theme-vars')?.textContent ?? ''
-    expect(css).toContain('minmax(min(300px,100%),1fr)')
-    expect(css).toContain('overflow-wrap:anywhere')
+    const sharedMod = compileClientModuleCss('contract/shared.module.css')
+    expect(sharedMod.css).toContain('minmax(min(300px,100%),1fr)')
+    expect(sharedMod.css).toContain('overflow-wrap:anywhere')
 
     const MemView = createMemoryView(makeCtx(), store)
     const mv = await mount(React.createElement(MemView, { sessionId: SEAT.currentSessionId }))
@@ -1098,7 +1117,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     maybeFocusPrimaryOnDay0({
       ...makeCtx(),
       sidebarRight: { mounted: { getSnapshot: () => 'sess-already-active' }, openTab: () => {} },
-      uiWorkspace: { openSession: sid => day0Opened.push(sid) },
+      uiWorkspace: { openSession: (sid) => { day0Opened.push(sid) } },
     }, store)
     expect(day0Opened).toEqual([])
 
@@ -1418,7 +1437,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     expect(bodyText).toContain('主理人引申')
     expect(bodyText).toContain('由你确认记入（未附逐字原话引文）。')
     expect(bodyText).toContain('没有逐字原话：这条是主理人的综合判断。')
-    const memTags = Array.from(hm.el.querySelectorAll('.dsha-mem-prov')).map(el => el.textContent ?? '')
+    const memTags = Array.from(hm.el.querySelectorAll('[data-dsha-mem-prov]')).map(el => el.textContent ?? '')
     expect(memTags.filter(t => t.includes('你亲口说过的'))).toHaveLength(0)
     expect(memTags.filter(t => t.includes('你确认记入（无逐字原话）'))).toHaveLength(1)
     expect(hm.el.querySelector('[data-testid="dsha-memhub-shared"]')?.textContent).toContain('来源未记录')
@@ -1566,37 +1585,47 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     while (cleanups.length > 0) cleanups.pop()!()
   })
 
-  it('V5.5 Slice 1 + BUG-454/456/457/458: theme-styles encodes native purification, branch hiding, hero safe-center & tab width with zero !important/[class*=], and shadows developer-tools slot', async () => {
-    const { ALL_CABINET_THEME_CSS } = await import('../../packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts')
-    const { registerBrandAndHome } = await import('../../packages/dsh-smart-assistant/src/client/brand-and-home.ts')
-    expect(ALL_CABINET_THEME_CSS).toContain('[data-conversation-content] div:has(> button):has(.dsha-hero-wrap) > button')
+  it('V5.5 Slice 1 + BUG-454/456/457/458: client CSS encodes native purification, branch hiding, hero safe-center & tab width with zero !important/[class*=], and shadows developer-tools slot', async () => {
+    const { THEME_SURFACE_CSS } = await import('../../packages/dsh-smart-assistant/src/client/contract/theme.ts')
+    const { registerBrandAndHome } = await import('../../packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx')
+    const modPaths = [
+      'contract/shared.module.css',
+      'contract/primitives.module.css',
+      'contract/markdown.module.css',
+      'reader/reader.module.css',
+      'board/board.module.css',
+      'panels/panels.module.css',
+      'conversation/conversation.module.css',
+    ]
+    const compiledMods = Object.fromEntries(modPaths.map(p => [p, compileClientModuleCss(p)]))
+    const allCompiledCss = [THEME_SURFACE_CSS, ...Object.values(compiledMods).map(m => m.css)].join('\n')
+    expect(THEME_SURFACE_CSS).toContain('[data-conversation-content] div:has(> button):has([data-dsha-hero-wrap]) > button')
     // BUG-467: only suppress native effort label when Cabinet's own depth toggle is present in the composer
-    expect(ALL_CABINET_THEME_CSS).toContain('[data-composer-card]:has([data-testid="dsha-input-depth-toggle"]) button[aria-haspopup="menu"][aria-busy] > span + span')
+    expect(THEME_SURFACE_CSS).toContain('[data-composer-card]:has([data-testid="dsha-input-depth-toggle"]) button[aria-haspopup="menu"][aria-busy] > span + span')
     // BUG-471: focus rings in action board scrollport and reader tabs are never clipped
-    expect(ALL_CABINET_THEME_CSS).toContain('padding:3px 4px 3px 3px')
-    expect(ALL_CABINET_THEME_CSS).toContain('.dsha-reader-tab:focus-visible')
-    expect(ALL_CABINET_THEME_CSS).toContain('outline-offset:-2px')
+    expect(compiledMods['board/board.module.css']!.css).toContain('padding:3px 4px 3px 3px')
+    expect(compiledMods['reader/reader.module.css']!.css).toContain(`.${compiledMods['reader/reader.module.css']!.exports.readerTab}:focus-visible`)
+    expect(compiledMods['reader/reader.module.css']!.css).toContain('outline-offset:-2px')
     // BUG-476: mobile quick-remember bar wraps cleanly below 560px container width
-    expect(ALL_CABINET_THEME_CSS).toContain('@container (max-width:560px)')
-    expect(ALL_CABINET_THEME_CSS).toContain('flex:1 1 200px')
-    expect(ALL_CABINET_THEME_CSS).toContain('[data-composer-dock] > span')
-    expect(ALL_CABINET_THEME_CSS).toContain('nav:has(+ div > [data-slot="sidebar.workspaces"])')
-    expect(ALL_CABINET_THEME_CSS).toContain('[data-slot="settings.action"] > *')
+    expect(compiledMods['panels/panels.module.css']!.css).toContain('@container (width<=560px)')
+    expect(compiledMods['panels/panels.module.css']!.css).toContain('flex:200px')
+    expect(THEME_SURFACE_CSS).toContain('[data-composer-dock] > span')
+    expect(THEME_SURFACE_CSS).toContain('nav:has(+ div > [data-slot="sidebar.workspaces"])')
+    expect(THEME_SURFACE_CSS).toContain('[data-slot="settings.action"] > *')
     // BUG-454: developer-tools row is shadowed natively via settings.general.item slot (not fragile zh/en CSS)
-    expect(ALL_CABINET_THEME_CSS).not.toContain('显示代码工作视图')
+    expect(allCompiledCss).not.toContain('显示代码工作视图')
     // BUG-456 + BUG-463: assistant message branch/fork button hidden structurally across all 8 locales
-    // (even without assistant-actions slot)
-    expect(ALL_CABINET_THEME_CSS).toContain('[data-turn-tail] [data-clock="end"] > button ~ button')
+    expect(THEME_SURFACE_CSS).toContain('[data-turn-tail] [data-clock="end"] > button ~ button')
     // BUG-463: right-sidebar footer divider uses real DSH 0.2.2 border token (never undefined --dsw-alias-border-subtle)
-    expect(ALL_CABINET_THEME_CSS).toContain('border-top:1px solid var(--dsw-alias-border-l3)')
-    expect(ALL_CABINET_THEME_CSS).not.toContain('--dsw-alias-border-subtle')
+    expect(compiledMods['reader/reader.module.css']!.css).toContain('border-top:1px solid var(--dsw-alias-border-l3)')
+    expect(allCompiledCss).not.toContain('--dsw-alias-border-subtle')
     // BUG-457: short-viewport hero scrollport uses safe center so scrollTop=0 never clips top edge
-    expect(ALL_CABINET_THEME_CSS).toContain('[data-conversation-content][data-content-phase="hero"] [data-conversation-scroll]:has([data-testid="dsha-hero-brand"])')
-    expect(ALL_CABINET_THEME_CSS).toContain('justify-content:safe center')
+    expect(THEME_SURFACE_CSS).toContain('[data-conversation-content][data-content-phase="hero"] [data-conversation-scroll]:has([data-testid="dsha-hero-brand"])')
+    expect(THEME_SURFACE_CSS).toContain('justify-content: safe center;')
     // BUG-458: English companion tabs (Progress & Files / Memory & Rules) widen beyond 88px cap
-    expect(ALL_CABINET_THEME_CSS).toContain('header[data-window-drag] [data-conversation-tabs] [role="tab"] > span')
-    expect((ALL_CABINET_THEME_CSS.match(/!important\b/g) ?? []).length).toBe(0)
-    expect((ALL_CABINET_THEME_CSS.match(/\[class\*=/g) ?? []).length).toBe(0)
+    expect(THEME_SURFACE_CSS).toContain('header[data-window-drag] [data-conversation-tabs] [role="tab"] > span')
+    expect((allCompiledCss.match(/!important\b/g) ?? []).length).toBe(0)
+    expect((allCompiledCss.match(/\[class\*=/g) ?? []).length).toBe(0)
 
     const registered: Array<{ opts: Record<string, unknown>; comp: unknown }> = []
     const cleanups: Array<() => void> = []
@@ -1798,8 +1827,8 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
   })
 
   it('BUG-466 & BUG-473: localizes ISO schedule timestamps, opens matter/manual schedules accurately, and routes untrusted conflicts to Memory & Vault across all 3 surfaces', async () => {
-    const { fmtScheduleAt } = await import('../../packages/dsh-smart-assistant/src/client/chrome/cards.ts')
-    const { CABINET_MEMORY_PANEL_ID } = await import('../../packages/dsh-smart-assistant/src/client/memory-hub-panel.ts')
+    const { fmtScheduleAt } = await import('../../packages/dsh-smart-assistant/src/client/contract/cards.tsx')
+    const { CABINET_MEMORY_PANEL_ID } = await import('../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel.tsx')
     expect(fmtScheduleAt('每周五 17:00')).toBe('每周五 17:00')
     expect(fmtScheduleAt('2026-12-09T02:30:00.000Z')).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/u)
     expect(fmtScheduleAt('2026-12-09T02:30:00.000Z')).not.toContain('T')

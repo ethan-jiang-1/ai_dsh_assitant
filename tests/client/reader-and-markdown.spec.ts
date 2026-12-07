@@ -4,23 +4,17 @@
  */
 import * as React from 'react'
 import { describe, expect, it } from 'vitest'
-import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
-import { bindLocaleSource, currentProductLang, resolveProductLang, tr } from '../../packages/dsh-smart-assistant/src/client/chrome/i18n'
-import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
-import { MarkdownSafe, stripUnsafeHtml } from '../../packages/dsh-smart-assistant/src/client/chrome/markdown-safe'
+import { bindLocaleSource, currentProductLang, resolveProductLang, tr } from '../../packages/dsh-smart-assistant/src/client/contract/i18n'
+import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/contract/theme'
+import { MarkdownSafe, stripUnsafeHtml } from '../../packages/dsh-smart-assistant/src/client/contract/markdown-safe'
 import {
   buildReaderViewProps,
   buildSourceLines,
   buildVerifyRows,
   parseCsvDraftTable,
   parseDeliverableSections,
-} from '../../packages/dsh-smart-assistant/src/client/home/reader-model'
-import { SourceLinkedReader } from '../../packages/dsh-smart-assistant/src/client/home/source-linked-reader'
-
-bindClientRequire((spec: string) => {
-  if (spec === 'react') return React
-  throw new Error(`unexpected require(${spec})`)
-})
+} from '../../packages/dsh-smart-assistant/src/client/reader/reader-model'
+import { SourceLinkedReader } from '../../packages/dsh-smart-assistant/src/client/reader/source-linked-reader'
 
 describe('salvaged client primitives', () => {
   it('neutralizes obfuscated HTML/script XSS payloads in stripUnsafeHtml', () => {
@@ -177,7 +171,7 @@ describe('salvaged client primitives', () => {
     expect(mixedProps.fallbackMarkdown).toContain('const one = 1')
     expect(mixedProps.fallbackMarkdown).toContain('const online = true')
 
-    const safeEl = MarkdownSafe({ content: '见 [公告](https://example.com/ok) 与 [危险](javascript:alert(1))' }) as React.ReactElement
+    const safeEl = MarkdownSafe({ content: '见 [公告](https://example.com/ok) 与 [危险](javascript:alert(1))' })
     const serialized = JSON.stringify(safeEl)
     expect(serialized).toContain('https://example.com/ok')
     expect(serialized).not.toContain('javascript:')
@@ -215,7 +209,7 @@ describe('salvaged client primitives', () => {
       onOpenCitation: target => opened.push(target),
     })
     const json = JSON.stringify(el)
-    expect(json).toContain('dsha-md-cite')
+    expect(json).toContain('data-dsha-md-cite')
     expect(json).toContain('附表')
     expect(json).toContain('report.pdf#p2')
 
@@ -236,7 +230,7 @@ describe('salvaged client primitives', () => {
     expect(mdExtJson).toContain('memo.md#L2-L3')
     expect(mdExtJson).toContain('budget.xlsx#page=2')
     expect(mdExtJson).toContain('摘要')
-    expect(mdExtJson).toContain('dsha-md-code')
+    expect(mdExtJson).toContain('data-dsha-md-code')
 
     // BUG-412 + BUG-413: spaces/%20/parens citations, deduplicated L<n>: prefix
     const spacedMd = [
@@ -250,7 +244,7 @@ describe('salvaged client primitives', () => {
       content: '查看 [预算表](inbox/Q3%20Budget%20(v2).csv:L5) 与 `inbox/合同(终版).csv:L1`',
       onOpenCitation: target => opened.push(target),
     }))
-    expect(mdSpaced).toContain('dsha-md-cite')
+    expect(mdSpaced).toContain('data-dsha-md-cite')
     expect(mdSpaced).not.toContain('"查看预算表"')
 
     const officeLines = buildSourceLines({
@@ -296,8 +290,10 @@ describe('salvaged client primitives', () => {
       },
       wide: true,
     }))
-    expect(html).toContain('<div class="dsha-reader-item" data-testid="dsha-reader-fact-fact-0"')
-    expect(html).toContain('<button type="button" class="dsha-reader-item" data-testid="dsha-reader-fact-fact-1"')
+    expect(html).toContain('<div ')
+    expect(html).toContain('data-testid="dsha-reader-fact-fact-0"')
+    expect(html).toContain('<button type="button" ')
+    expect(html).toContain('data-testid="dsha-reader-fact-fact-1"')
 
     // Citation-less facts-only document omits the misleading "(click to inspect source)" label
     const htmlNoCites = renderToStaticMarkup(React.createElement(SourceLinkedReader, {

@@ -42,10 +42,11 @@ describe('Built classic-script assembled Web boot with real dsh-web-app (Rung 4 
       expect(call.url.startsWith('/'), `expected document-relative URL, got ${call.url}`).toBe(false)
     }
 
-    // Native purification stylesheet injected by dsh-smart-assistant
+    // Native purification stylesheet & 7 CSS Module stylesheets injected by dsh-smart-assistant
     const themeStyle = document.head.querySelector('style#dsha-theme-vars[data-plugin="dsh-smart-assistant"]')
     expect(themeStyle).not.toBeNull()
     expect(themeStyle?.textContent).toContain('--dsha-')
+    expect(document.head.querySelectorAll('style[data-plugin="dsh-smart-assistant"][data-plugin-css]').length).toBe(7)
   })
 
   it('mounts cleanly under zh-CN locale, opens real Settings dialog with developer-tools shadowed (BUG-454), and survives Remote stream failure', async () => {

@@ -26,7 +26,6 @@ import {
   dependencyPoseProblems,
   packageBuildFreshnessProblems,
   clientScriptSafetyProblems,
-  clientBudgetNotice,
   importResolutionProblems,
   runtimeTsconfigProblems,
   gateWiringProblems,
@@ -562,7 +561,7 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
     })).toEqual([])
   })
 
-  it('gate 7 catches stale/failed tsdown rebuilds, bare client imports, missing __ModuleLoader__, syntax errors, and LOC budget overrun', () => {
+  it('gate 7 catches stale/failed tsdown rebuilds, non-platform client imports, ESM leakage, syntax errors, and missing __ModuleLoader__', () => {
     const root = mkdtempSync(join(tmpdir(), 'v2-gate7-'))
     dirs.push(root)
     const pkgDir = join(root, 'pkg')
@@ -573,7 +572,7 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
     writeFileSync(join(pkgDir, 'tsdown.node.config.ts'), 'export default {}\n', 'utf8')
     const emptyPkg = join(root, 'empty-pkg')
     mkdirSync(join(emptyPkg, 'src', 'client'), { recursive: true })
-    writeFileSync(join(emptyPkg, 'src', 'client', 'index.ts'), '__ModuleLoader__.load({})\n', 'utf8')
+    writeFileSync(join(emptyPkg, 'src', 'client', 'index.ts'), 'export const inject = [] as const\nexport function apply() {}\n', 'utf8')
     expect(packageBuildFreshnessProblems({
       packageDir: emptyPkg,
       scratchDir: join(root, 'scratch-empty'),
@@ -592,14 +591,35 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
     })
     expect(buildProblems.some(p => p.includes('Node tsdown rebuild failed'))).toBe(true)
 
-    writeFileSync(join(clientDir, 'index.ts'), "import React from 'react'\nconsole.log(React)\n", 'utf8')
+    writeFileSync(
+      join(clientDir, 'index.ts'),
+      [
+        "import React from 'react'",
+        "import { readFileSync } from 'node:fs'",
+        "import { uniq } from 'lodash'",
+        'console.log(React, readFileSync, uniq)',
+        'export const inject = [] as const',
+        'export function apply() {}',
+      ].join('\n'),
+      'utf8',
+    )
     const bundlePath = join(libDir, 'index.js')
     writeFileSync(bundlePath, 'const broken = (\n', 'utf8')
-    const clientProblems = clientScriptSafetyProblems({ clientDir, bundlePath, maxClientLines: 1 })
-    expect(clientProblems.some(p => p.includes('bare runtime import "react"'))).toBe(true)
-    expect(clientProblems.some(p => p.includes('thin-UI budget'))).toBe(true)
-    expect(clientProblems.some(p => p.includes('__ModuleLoader__'))).toBe(true)
-    expect(clientProblems.some(p => p.includes('classic script'))).toBe(true)
+    const syntaxProblems = clientScriptSafetyProblems({ clientDir, bundlePath })
+    expect(syntaxProblems.some(p => p.includes('Node builtin import "node:fs"'))).toBe(true)
+    expect(syntaxProblems.some(p => p.includes('disallowed runtime import "lodash"'))).toBe(true)
+    expect(syntaxProblems.some(p => p.includes('disallowed runtime import "react"'))).toBe(false)
+    expect(syntaxProblems.some(p => p.includes('classic script'))).toBe(true)
+
+    writeFileSync(
+      bundlePath,
+      'export const leak = 1; const x = require("lodash"); window.__OtherLoader__.load({});\n',
+      'utf8',
+    )
+    const builtProblems = clientScriptSafetyProblems({ clientDir, bundlePath })
+    expect(builtProblems.some(p => p.includes('__ModuleLoader__.load'))).toBe(true)
+    expect(builtProblems.some(p => p.includes('top-level ESM export modifier'))).toBe(true)
+    expect(builtProblems.some(p => p.includes('built bundle require("lodash")'))).toBe(true)
   })
 
   it('gate 8 catches non-closure experimental packages, missing exports when lib/ is absent, missing headless cabinet-roster disablement, unknown vendor override ids, and headless goal/compact drift', () => {
@@ -1013,54 +1033,57 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     })
     expect(tsxExcludeProblems.some(p => p.includes('exclude blind spots'))).toBe(true)
 
-    // 3. Gate 7b: src/client/index.ts header comment non-WS chars parity + anti-Goodhart ratchets
+    // 3. Gate 7b: Structural CSS Modules + ESM purity + PLATFORM_MODULES contract
     const root = mkdtempSync(join(tmpdir(), 'antidrift-'))
     dirs.push(root)
     const clientDir = join(root, 'src', 'client')
     mkdirSync(clientDir, { recursive: true })
-    writeFileSync(join(clientDir, 'index.ts'), '// thin UI (<= 250,000 non-WS chars budget)\nexport const x = "__ModuleLoader__"\n', 'utf8')
-    const bundlePath = join(root, 'lib', 'client', 'index.js')
-    mkdirSync(join(root, 'lib', 'client'), { recursive: true })
-    writeFileSync(bundlePath, 'void 0;\n', 'utf8')
-    const charsCommentProblems = clientScriptSafetyProblems({ clientDir, bundlePath, maxClientNonWsChars: 340_000 })
-    expect(charsCommentProblems.some(p => p.includes('declares 250000 non-WS chars budget, but Gate 7b enforces 340000'))).toBe(true)
-
-    writeFileSync(join(clientDir, 'index.ts'), '// thin UI (<= 2,500 LOC budget)\nexport const x = "__ModuleLoader__"\n', 'utf8')
-    const locCommentProblems = clientScriptSafetyProblems({ clientDir, bundlePath, maxClientLines: 3000 })
-    expect(locCommentProblems.some(p => p.includes('declares 2500 LOC budget, but Gate 7b enforces 3000'))).toBe(true)
-
-    // 3b. Gate 7b 90% early-warning headroom check (non-WS chars & legacy LOC)
-    const warnClientDir = join(root, 'src-warn', 'client')
-    mkdirSync(join(warnClientDir, 'chrome'), { recursive: true })
-    writeFileSync(join(warnClientDir, 'chrome', 'theme-styles.ts'), `${'export const CSS = `\n.a { color: red; }\n`\n'.repeat(40)}`, 'utf8')
-    writeFileSync(join(warnClientDir, 'index.ts'), 'x'.repeat(89), 'utf8')
-    expect(clientBudgetNotice({ clientDir: warnClientDir, maxClientNonWsChars: 100 })).toBeNull()
-    writeFileSync(join(warnClientDir, 'index.ts'), 'x'.repeat(90), 'utf8')
-    expect(clientBudgetNotice({ clientDir: warnClientDir, maxClientNonWsChars: 100 })).toContain('90/100 chars')
-    writeFileSync(join(warnClientDir, 'index.ts'), 'x'.repeat(101), 'utf8')
-    expect(clientBudgetNotice({ clientDir: warnClientDir, maxClientNonWsChars: 100 })).toBeNull()
-
-    writeFileSync(join(warnClientDir, 'index.ts'), `${'// comment line does not count\n'.repeat(50)}${'export const a = 1\n'.repeat(89)}`, 'utf8')
-    expect(clientBudgetNotice({ clientDir: warnClientDir, maxClientLines: 100 })).toBeNull()
-    writeFileSync(join(warnClientDir, 'index.ts'), `${'export const a = 1\n'.repeat(90)}`, 'utf8')
-    expect(clientBudgetNotice({ clientDir: warnClientDir, maxClientLines: 100 })).toContain('90/100 LOC')
-
-    // 3c. Gate 7b style hygiene + anti-Goodhart ratchets (overlong TS lines, [class*=], undefined dsha-* class, non-WS cap)
-    const badCssDir = join(root, 'src-bad-css', 'client')
-    mkdirSync(join(badCssDir, 'chrome'), { recursive: true })
-    writeFileSync(join(badCssDir, 'index.ts'), `export const x = "__ModuleLoader__"\nconst cls = { className: 'dsha-ghost-class' }\nexport const longLine = '${'a'.repeat(230)}'\n`, 'utf8')
     writeFileSync(
-      join(badCssDir, 'chrome', 'theme-styles.ts'),
-      `export const CSS = \`\n.dsha-existing { color: black; }\n.${'a'.repeat(330)} { color: red !important; }\n${'.b { display: none !important; }\n'.repeat(21)}${'[class*="host"] { color: blue; }\n'.repeat(24)}\`\n`,
+      join(clientDir, 'index.ts'),
+      '__ModuleLoader__.load({})\nexport default function badDefault() {}\n',
       'utf8',
     )
-    const cssProblems = clientScriptSafetyProblems({ clientDir: badCssDir, bundlePath, maxClientNonWsChars: 10, maxOverlongTsLines: 0 })
+    const bundlePath = join(root, 'lib', 'client', 'index.js')
+    mkdirSync(join(root, 'lib', 'client'), { recursive: true })
+    writeFileSync(bundlePath, 'window.__ModuleLoader__.load({ id: "dsh-smart-assistant", factory: () => ({}) });\n', 'utf8')
+    const entryProblems = clientScriptSafetyProblems({ clientDir, bundlePath })
+    expect(entryProblems.some(p => p.includes('must stay pure ESM without __ModuleLoader__'))).toBe(true)
+    expect(entryProblems.some(p => p.includes('forbids default export'))).toBe(true)
+    expect(entryProblems.some(p => p.includes('must export apply(ctx)'))).toBe(true)
+    expect(entryProblems.some(p => p.includes('must export inject'))).toBe(true)
+
+    // 3b. Gate 7b bans legacy TS stylesheet modules and enforces *.css hygiene (>320 chars, !important, [class*=])
+    const badCssDir = join(root, 'src-bad-css', 'client')
+    mkdirSync(join(badCssDir, 'contract'), { recursive: true })
+    writeFileSync(join(badCssDir, 'index.ts'), 'export const inject = [] as const\nexport function apply() {}\n', 'utf8')
+    writeFileSync(join(badCssDir, 'contract', 'theme-styles.ts'), 'export const CSS = ".a{}"\n', 'utf8')
+    writeFileSync(join(badCssDir, 'contract', 'extra.styles.ts'), 'export const CSS = ".b{}"\n', 'utf8')
+    writeFileSync(
+      join(badCssDir, 'contract', 'bad.module.css'),
+      [
+        '/* Comment mentioning !important and [class*="ok"] must be ignored */',
+        `.${'a'.repeat(330)} { color: red !important; }`,
+        '[class*="host"] { color: blue; }',
+      ].join('\n'),
+      'utf8',
+    )
+    const cssProblems = clientScriptSafetyProblems({ clientDir: badCssDir, bundlePath })
+    expect(cssProblems.some(p => p.includes('theme-styles.ts') && p.includes('legacy TS stylesheet module is forbidden'))).toBe(true)
+    expect(cssProblems.some(p => p.includes('extra.styles.ts') && p.includes('legacy TS stylesheet module is forbidden'))).toBe(true)
     expect(cssProblems.some(p => p.includes('never minified onto single lines'))).toBe(true)
     expect(cssProblems.some(p => p.includes('!important overrides'))).toBe(true)
     expect(cssProblems.some(p => p.includes('[class*=...] selectors'))).toBe(true)
-    expect(cssProblems.some(p => p.includes('dsha-ghost-class'))).toBe(true)
-    expect(cssProblems.some(p => p.includes('lines > 220 chars'))).toBe(true)
-    expect(cssProblems.some(p => p.includes('non-WS TS is'))).toBe(true)
+
+    // Comments alone inside CSS never trip !important / [class*=]
+    const cleanCssDir = join(root, 'src-clean-css', 'client')
+    mkdirSync(join(cleanCssDir, 'contract'), { recursive: true })
+    writeFileSync(
+      join(cleanCssDir, 'index.ts'),
+      "import type { SeatSpec } from 'cabinet-core/types'\nimport * as React from 'react'\nexport const inject = [] as const\nexport function apply(_s?: SeatSpec) { void React }\n",
+      'utf8',
+    )
+    writeFileSync(join(cleanCssDir, 'contract', 'clean.module.css'), '/* zero !important and zero [class*=] */\n.ok { color: inherit; }\n', 'utf8')
+    expect(clientScriptSafetyProblems({ clientDir: cleanCssDir, bundlePath })).toEqual([])
 
     // 3d. Gate 2 single-owner guard rejects multiple client files mutating data-dsha-surface (BUG-387)
     const dualSurfaceProblems = clientAntiPatternProblems({
@@ -1797,17 +1820,21 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     expect(compProblems.some(p => p.includes('ghost-override') && p.includes('does not exist in vendor/dsh bundles'))).toBe(true)
     expect(compProblems.some(p => p.includes('exports "./client" but declares no dsh.client block'))).toBe(true)
 
-    // 5. CSS --dsw-* token reconciliation & [class*="..."] ban
+    // 5. CSS --dsw-* token reconciliation & [class*="..."] ban across TSX and CSS Modules
     const styleBad = clientStyleTokenProblems({
       vendorThemeSources: [{ path: 'vendor/ui-theme/base.css', text: 'body { --dsw-alias-bg-overlay: #fff; }\n' }],
       clientSources: [
         { path: 'packages/dsh-smart-assistant/src/client/ok.ts', text: 'const x = "var(--dsw-alias-bg-overlay)";\n' },
+        { path: 'packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx', text: 'document.querySelector(\'[class*="railMark"]\');\n' },
         { path: 'packages/dsh-smart-assistant/src/client/bad.tsx', text: 'const c = "var(--dsw-bg-elevated)"; el.closest("[class*=\\"foo\\"]");\n' },
+        { path: 'packages/dsh-smart-assistant/src/client/panels/bad.module.css', text: '.x { color: var(--dsw-ghost-var); }\n[class*="bar"] { display: block; }\n' },
       ],
     })
     expect(styleBad.some(p => p.includes('--dsw-bg-elevated'))).toBe(true)
+    expect(styleBad.some(p => p.includes('bad.module.css') && p.includes('--dsw-ghost-var'))).toBe(true)
+    expect(styleBad.some(p => p.includes('bad.module.css') && p.includes('CSS-module substring selector'))).toBe(true)
     expect(styleBad.some(p => p.includes('CSS-module substring selector'))).toBe(true)
-    expect(styleBad.some(p => p.includes('ok.ts'))).toBe(false)
+    expect(styleBad.some(p => p.includes('ok.ts') || p.includes('brand-and-home.tsx'))).toBe(false)
 
     // 6. Publication closure check
     const closureBad = publishedClosureProblems({
@@ -1851,7 +1878,7 @@ describe('V2 TypeScript alignment guards (6 structural, consumer & language gate
     expect(dirty.some(p => p.includes('tools/dev/start.sh') && p.includes('permanent Class B/C set'))).toBe(true)
   })
 
-  it('pluginEntryExtraExportProblems catches extra Node runtime exports and extra clientFactory keys', () => {
+  it('pluginEntryExtraExportProblems catches extra Node runtime exports and invalid ESM client entry exports', () => {
     const clean = pluginEntryExtraExportProblems({
       repoRoot: resolve(import.meta.dirname, '..', '..'),
       entries: [
@@ -1868,7 +1895,11 @@ describe('V2 TypeScript alignment guards (6 structural, consumer & language gate
       ],
       clientEntry: {
         path: 'packages/dsh-smart-assistant/src/client/index.ts',
-        text: 'function clientFactory() { return { inject: [], apply() {} } }\n',
+        text: [
+          'export type ClientOnlyType = string',
+          'export const inject = ["slots"] as const',
+          'export function apply(): void {}',
+        ].join('\n'),
       },
     })
     expect(clean).toEqual([])
@@ -1889,13 +1920,22 @@ describe('V2 TypeScript alignment guards (6 structural, consumer & language gate
       ],
       clientEntry: {
         path: 'packages/dsh-smart-assistant/src/client/index.ts',
-        text: 'function clientFactory() { return { inject: [], apply() {}, readerPrimitives: {} } }\n',
+        text: [
+          'export const inject = [] as const',
+          'export function helperExport() {}',
+          'export default function legacyDefault() {}',
+          'function clientFactory() { return { inject: [], apply() {} } }',
+          'void clientFactory',
+        ].join('\n'),
       },
     })
     expect(dirty.some(p => p.includes('"extraHelperConst"'))).toBe(true)
     expect(dirty.some(p => p.includes('"helperFn"'))).toBe(true)
     expect(dirty.some(p => p.includes('PureTypeOnly'))).toBe(false)
-    expect(dirty.some(p => p.includes('"readerPrimitives"'))).toBe(true)
+    expect(dirty.some(p => p.includes('forbids extra export "helperExport"'))).toBe(true)
+    expect(dirty.some(p => p.includes('forbids export default'))).toBe(true)
+    expect(dirty.some(p => p.includes('must export named apply(ctx)'))).toBe(true)
+    expect(dirty.some(p => p.includes('must stay pure ESM'))).toBe(true)
   })
 
   it('unknownCastRatchetProblems blocks new unknown assertions and stale baseline entries', () => {
@@ -1924,25 +1964,26 @@ describe('V2 TypeScript alignment guards (6 structural, consumer & language gate
     expect(staleBaseline.some(p => p.includes('retired unknown cast still in checks/gates/unknown-casts.baseline.json'))).toBe(true)
   })
 
-  it('clientDomainGraphProblems forbids sibling domain imports and top-level domain imports outside index/apply', () => {
+  it('clientDomainGraphProblems enforces Layer 0 contract/-only sharing and forbids chrome/ & sibling domain imports', () => {
     const clean = clientDomainGraphProblems({
       clientSources: [
-        { path: 'packages/dsh-smart-assistant/src/client/chrome/safe.ts', text: 'export const x = 1\n' },
-        { path: 'packages/dsh-smart-assistant/src/client/home/view.ts', text: "import { x } from '../chrome/safe'\nexport { x }\n" },
-        { path: 'packages/dsh-smart-assistant/src/client/panel.ts', text: "import { x } from './chrome/safe'\nexport { x }\n" },
-        { path: 'packages/dsh-smart-assistant/src/client/index.ts', text: "import './home/view'\nimport './hub/tab'\n" },
+        { path: 'packages/dsh-smart-assistant/src/client/contract/safe.ts', text: 'export const x = 1\n' },
+        { path: 'packages/dsh-smart-assistant/src/client/board/view.ts', text: "import { x } from '../contract/safe'\nexport { x }\n" },
+        { path: 'packages/dsh-smart-assistant/src/client/panel.ts', text: "import { x } from './contract/safe'\nexport { x }\n" },
+        { path: 'packages/dsh-smart-assistant/src/client/index.ts', text: "import './board/view'\nimport './panels/tab'\n" },
       ],
     })
     expect(clean).toEqual([])
 
     const dirty = clientDomainGraphProblems({
       clientSources: [
-        { path: 'packages/dsh-smart-assistant/src/client/home/view.ts', text: "import { m } from '../hub/tab'\nexport { m }\n" },
-        { path: 'packages/dsh-smart-assistant/src/client/panel.ts', text: "import { v } from './home/view'\nexport { v }\n" },
+        { path: 'packages/dsh-smart-assistant/src/client/reader/view.ts', text: "import { m } from '../panels/tab'\nimport { c } from '../chrome/legacy'\nexport { m, c }\n" },
+        { path: 'packages/dsh-smart-assistant/src/client/panel.ts', text: "import { v } from './board/view'\nexport { v }\n" },
       ],
     })
-    expect(dirty.some(p => p.includes('domain "home" imports sibling domain "hub"'))).toBe(true)
-    expect(dirty.some(p => p.includes('top-level non-assembly file imports domain "home"'))).toBe(true)
+    expect(dirty.some(p => p.includes('domain "reader" imports sibling domain "panels"'))).toBe(true)
+    expect(dirty.some(p => p.includes('domain "reader" imports sibling domain "chrome"'))).toBe(true)
+    expect(dirty.some(p => p.includes('top-level non-assembly file imports domain "board"'))).toBe(true)
   })
 
   it('exportJsdocProblems enforces JSDoc on restricted package exports while exempting protocol slots and ./src/* packages', () => {

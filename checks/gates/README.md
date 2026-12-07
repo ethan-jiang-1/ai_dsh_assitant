@@ -7,8 +7,8 @@
 | `architecture-boundary.mjs` | 门禁 1–4：`cabinet-core` 零 `@deepseek-ai/*` 依赖与核心零硬编码示范席位 ID、5 条 DSH 跨版本护栏（含 `pluginEntryExtraExportProblems` 入口导出闭集且禁 `export default`）、`unknownCastRatchetProblems`（配合 `unknown-casts.baseline.json` 禁增 `as unknown`）、`clientDomainGraphProblems`（客户端域分层依赖守卫）、协议常量防漂移、客户端反模式、测试区禁私域脆 Mock、保留原生 `ui-sidebar` 与三档能力预设物理隔离 |
 | `vendor-release.mjs` | 门禁 5 & 6a：`vendor/dsh` 只读洁净与 pin 簿记一致、semver tag 版本对齐（豁免 `archive/*`）、`@deepseek-ai/*` peer 姿态、`cabinet-core` 不进依赖、`--noEmit` / `prepack` / `engines` 与 `release-verification.json` 校验 |
 | `resolution.mjs` | 门禁 6b & `wiring` 元检查：`@deepseek-ai/*` import 与 `tsconfig.base.json` 双向解析、`tsconfig.tsx.json` 新鲜度、`tsconfig.scripts.json` 零 `exclude` 盲区、`languageDisciplineProblems`（配合 `legacy-mjs-allowlist.json` 双向严格闭集禁增 `.mjs`/`.js`）、`exportJsdocProblems`（严格公开导出包 JSDoc 校核）与 `verify-checks.mjs` 接线零漏接 |
-| `build-freshness.mjs` | 门禁 7：Node + Browser 双端 `tsdown` scratch 字节新鲜度、浏览器 classic-script 安全与客户端行数预算（Gate 7b） |
-| `composition.mjs` | 门禁 8：`cordis.patch.yml` YAML 合法、核心零非闭包实验包、vendor 覆写台账、导出子路径目标存在性与 Headless 禁用 `cabinet-roster` |
+| `build-freshness.mjs` | 门禁 7：Node + Browser 双端 `tsdown` scratch 字节新鲜度、浏览器 CJS 装载器安全、`PLATFORM_MODULES` AST 纯净度与 CSS Modules 样式卫生（Gate 7b） |
+| `composition.mjs` | 门禁 8：`cordis.patch.yml` YAML 合法、核心零非闭包实验包、vendor 覆写台账、导出子路径目标存在性、Headless 禁用 `cabinet-roster` 与 Gate 8c/8d `SlotMap`/CSS 变量 Token 校验 |
 | `safety-isolation.mjs` | 门禁 9–10 & 11b：双 home 不碰 `~/.dsh`、临时目录经 `tools/dev/tmp.mjs` 落 `runtime/tmp/`、工作树文本与配置零宿主机绝对用户路径 |
 | `commit-safety.mjs` | 门禁 11a：`.gitignore`、工作树构建/运行残留与单文件体积上限（`1 MiB`，`pnpm-lock.yaml` 豁免） |
 | `self-containment.mjs` | 门禁 12：发布包源码与 `lib/**/*.{js,d.ts}` 自闭合，零 `vendor/` 越界、零未打包 `cabinet-core` 泄漏、Node 产物 `@deepseek-ai/*` 具名导入运行时存在性，以及 `nodeNextTypesProblems`（`lib/` `.d.ts` 扩展名与外部 `NodeNext` 消费型检） |

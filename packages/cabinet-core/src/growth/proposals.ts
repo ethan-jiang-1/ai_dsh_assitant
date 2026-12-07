@@ -22,64 +22,20 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:f
 import { extname, join, basename, resolve, sep } from 'node:path'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 import { SKILL_NAME_RE } from '../roster/capabilities.ts'
-import type { CabinetPresetId, KnowledgeClassification, KnowledgeTrust } from '../roster/types.ts'
+import type { CabinetPresetId } from '../roster/types.ts'
+import type { GrowthProposalRecord } from '../types.ts'
+
+export type {
+  GrowthProposalKind,
+  GrowthProposalOrigin,
+  GrowthProposalRecord,
+  GrowthProposalStatus,
+} from '../types.ts'
 
 export const GROWTH_PROPOSALS_REL = 'shared/growth-proposals.json'
 export const MAX_GROWTH_PROPOSALS = 60
 export const MAX_SKILL_DESCRIPTION_CHARS = 500
 export const MAX_LEARNED_SKILL_LINES = 120
-
-export type GrowthProposalKind = 'skill' | 'knowledge' | 'rule' | 'prune'
-export type GrowthProposalOrigin =
-  | 'user-explicit'
-  | 'deliverable-distill'
-  | 'correction-distill'
-  | 'sleep-escalation'
-  | 'sleep-patch'
-  | 'sleep-prune'
-  | 'sleep-align'
-export type GrowthProposalStatus = 'pending' | 'applied' | 'dismissed' | 'reverted'
-
-export interface GrowthProposalRecord {
-  readonly id: string
-  readonly kind: GrowthProposalKind
-  readonly origin: GrowthProposalOrigin
-  readonly status: GrowthProposalStatus
-  readonly createdAt: string
-  readonly resolvedAt?: string
-  readonly sessionId?: string
-  /** Target seat id, or `'shared'` for cabinet-wide shared skills/knowledge. */
-  readonly targetScope: string
-  readonly title: string
-  readonly summary: string
-  readonly untrustedContext: boolean
-  readonly confidentialContext?: boolean
-  readonly evidence?: readonly string[]
-  // Skill fields
-  readonly skillSlug?: string
-  readonly skillDescription?: string
-  readonly skillBody?: string
-  readonly skillMode?: 'create' | 'patch'
-  readonly patchFailureMode?: string
-  readonly targetTiers?: readonly CabinetPresetId[]
-  readonly targetSeats?: readonly string[]
-  readonly previousContent?: string
-  readonly writtenRelPath?: string
-  // Knowledge fields
-  readonly sourceFileName?: string
-  readonly sourceKind?: 'attachment' | 'inbox' | 'deliverable'
-  readonly sourceRef?: string
-  readonly classification?: KnowledgeClassification
-  readonly trust?: KnowledgeTrust
-  readonly supersededRelPath?: string
-  readonly archivedRelPath?: string
-  readonly chunkCount?: number
-  readonly tocCount?: number
-  readonly readabilityWarning?: string
-  // Rule / Prune fields
-  readonly targetFile?: string
-  readonly lineText?: string
-}
 
 export interface SkillLintInput {
   readonly name: string

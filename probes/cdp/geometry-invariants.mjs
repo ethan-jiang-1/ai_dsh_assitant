@@ -63,11 +63,11 @@ export const MOBILE_VIEWPORT_SPEC = '390x844'
 
 /** Interactive Cabinet targets swept by active keyboard focus checks (`BUG-471`). */
 export const FOCUS_RING_SWEEP_SELECTORS = Object.freeze([
-  '.dsha-board-item',
-  '.dsha-board-srch-btn',
-  '.dsha-reader-tab',
-  '.dsha-quick-bar input',
-  '.dsha-footer-btn',
+  '[data-dsha-board-item]',
+  '[data-dsha-board-srch-btn]',
+  '[data-dsha-reader-tab]',
+  '[data-dsha-quick-bar] input',
+  '[data-dsha-footer-btn]',
 ])
 
 const RAW_ISO_UTC_RE = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/gu
@@ -587,10 +587,10 @@ export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
 
   // 2. Visible interactive controls inside the conversation session header row (top < 84px)
   const headerRoot = document.querySelector('[data-conversation-header-corner]')?.parentElement
-    ?? document.querySelector('.dsha-header-utils')?.closest('header, [class*="header"]')
+    ?? document.querySelector('[data-dsha-header-utils]')?.closest('header, [class*="header"]')
     ?? null
   const rawHeaderControls = headerRoot
-    ? [...headerRoot.querySelectorAll('button, a, [role="button"], .dsha-header-matter-tag, .dsha-util-pill')].filter(isVisible)
+    ? [...headerRoot.querySelectorAll('button, a, [role="button"], [data-dsha-header-matter-tag], [data-dsha-util-pill]')].filter(isVisible)
     : []
   const headerControls = rawHeaderControls
     .filter(el => !rawHeaderControls.some(other => other !== el && other.contains(el)))
@@ -602,9 +602,9 @@ export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
 
   // 3. Nav badges & their parent icon SVGs
   const badgePairs = []
-  for (const badge of document.querySelectorAll('.dsha-nav-badge')) {
+  for (const badge of document.querySelectorAll('[data-dsha-nav-badge]')) {
     if (!isVisible(badge)) continue
-    const wrap = badge.closest('.dsha-nav-icon-wrap, button')
+    const wrap = badge.closest('[data-dsha-nav-icon-wrap], button')
     const svg = wrap ? wrap.querySelector('svg') : null
     if (svg !== null && isVisible(svg)) {
       badgePairs.push({
@@ -617,15 +617,15 @@ export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
 
   // 4. Collapsed narrow rail vs bottom footer utility buttons
   const railRoot = document.querySelector('[data-testid="dsha-action-board-rail"]')
-  const railFooter = document.querySelector('.dsha-footer-utils.rail')
+  const railFooter = document.querySelector('[data-dsha-footer-rail]')
   const railVisible = railRoot !== null && isVisible(railRoot)
   const railItems = railVisible
-    ? [...railRoot.querySelectorAll('button, .dsha-rail-btn, [data-testid="dsha-rail-overflow"]')].filter(isVisible).map(el => ({ label: labelOf(el), rect: toRect(el) }))
+    ? [...railRoot.querySelectorAll('button, [data-dsha-rail-btn], [data-testid="dsha-rail-overflow"]')].filter(isVisible).map(el => ({ label: labelOf(el), rect: toRect(el) }))
     : []
   const footerRect = railFooter !== null && isVisible(railFooter) ? toRect(railFooter) : null
 
   // 5. Non-scrolling Cabinet layout containers must not overflow horizontally
-  const overflowContainers = [...document.querySelectorAll('.dsha-page-content, .dsha-board, .dsha-view')]
+  const overflowContainers = [...document.querySelectorAll('[data-dsha-page-content], [data-dsha-board], [data-dsha-view]')]
     .filter(isVisible)
     .filter(el => {
       const ox = getComputedStyle(el).overflowX
@@ -639,15 +639,15 @@ export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
     el.closest('[inert], [hidden]') === null && (el.getAttribute('data-shortcut-modal') !== 'sidebar' || el.getAttribute('aria-modal') === 'true'))
   const interactiveControls = []
   if (!hasBlockingOverlay) {
-    const visibleReader = [...document.querySelectorAll('.dsha-reader')].find(isVisible)
+    const visibleReader = [...document.querySelectorAll('[data-dsha-reader]')].find(isVisible)
     const isFullscreenReader = visibleReader !== undefined && visibleReader.getBoundingClientRect().width >= window.innerWidth * 0.8
     const surfaceRoots = isFullscreenReader
       ? [visibleReader]
-      : [...document.querySelectorAll('.dsha-page, .dsha-reader, .dsha-view, .dsha-board, .dsha-footer-utils, .dsha-dock')].filter(isVisible)
+      : [...document.querySelectorAll('[data-dsha-page], [data-dsha-reader], [data-dsha-view], [data-dsha-board], [data-dsha-footer-utils], [data-dsha-dock]')].filter(isVisible)
     const insideCabinetSurface = surfaceRoots
       .flatMap(root => [...root.querySelectorAll('button, [role="tab"], input')])
       .filter(isVisible)
-    const uniqueCtrls = [...new Set(insideCabinetSurface)].filter(el => !el.classList.contains('dsha-file-hit'))
+    const uniqueCtrls = [...new Set(insideCabinetSurface)].filter(el => !el.hasAttribute('data-dsha-file-hit'))
     for (const el of uniqueCtrls) {
       const r = el.getBoundingClientRect()
       const cx = r.left + r.width / 2
@@ -658,7 +658,14 @@ export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
         const ps = getComputedStyle(p)
         if (/(auto|scroll)/.test(ps.overflowY) || /(auto|scroll)/.test(ps.overflowX)) {
           const pr = p.getBoundingClientRect()
-          if (cx < pr.left + 1 || cx > pr.right - 1 || cy < pr.top + 1 || cy > pr.bottom - 1) {
+          let effBottom = pr.bottom
+          if (p.hasAttribute('data-conversation-scroll') && el.closest('[data-composer-seat]') === null) {
+            const seat = p.querySelector(':scope > [data-composer-seat]')
+            if (seat !== null && isVisible(seat)) {
+              effBottom = Math.min(effBottom, seat.getBoundingClientRect().top)
+            }
+          }
+          if (cx < pr.left + 1 || cx > pr.right - 1 || cy < pr.top + 1 || cy > effBottom - 1) {
             clippedOffScroll = true
             break
           }
@@ -678,17 +685,17 @@ export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
 
   // 7. Audit table columns, Grid cards & Icon-only buttons
   const tableColumns = []
-  const firstAuditRow = document.querySelector('.dsha-audit-tbl thead tr') ?? document.querySelector('.dsha-audit-tbl tbody tr')
+  const firstAuditRow = document.querySelector('[data-dsha-audit-tbl] thead tr') ?? document.querySelector('[data-dsha-audit-tbl] tbody tr')
   if (firstAuditRow !== null && isVisible(firstAuditRow)) {
     for (const cell of firstAuditRow.querySelectorAll('th, td')) {
       if (!isVisible(cell)) continue
       tableColumns.push({ label: labelOf(cell), width: cell.getBoundingClientRect().width })
     }
   }
-  const gridCards = [...document.querySelectorAll('.dsha-cab-grid > *, .dsha-file-grid > *, .dsha-hero-starter')]
+  const gridCards = [...document.querySelectorAll('[data-dsha-cab-grid] > *, [data-dsha-file-grid] > *, [data-dsha-hero-starter]')]
     .filter(isVisible)
     .map(el => ({ label: labelOf(el), width: el.getBoundingClientRect().width }))
-  const iconButtons = [...document.querySelectorAll('.dsha-page button[aria-label], .dsha-board button[aria-label], .dsha-reader button[aria-label]')]
+  const iconButtons = [...document.querySelectorAll('[data-dsha-page] button[aria-label], [data-dsha-board] button[aria-label], [data-dsha-reader] button[aria-label]')]
     .filter(isVisible)
     .filter(el => el.querySelector('svg') !== null && (el.textContent || '').trim() === '')
     .map(el => {
@@ -745,7 +752,7 @@ export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
   }
 
   // 10. Mobile text/search inputs inside Cabinet pages must retain usable typing width (BUG-476, BUG-483)
-  const mobileInputs = [...document.querySelectorAll('.dsha-quick-bar input, .dsha-search-box input, .dsha-kb-search input, [data-testid="dsha-routine-title"]')]
+  const mobileInputs = [...document.querySelectorAll('[data-dsha-quick-bar] input, [data-dsha-search-box] input, [data-dsha-kb-search] input, [data-testid="dsha-routine-title"]')]
     .filter(isVisible)
     .map(el => ({ label: labelOf(el), width: el.getBoundingClientRect().width }))
 
@@ -760,9 +767,9 @@ export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
   }
   const dragRegions = []
   if (!hasBlockingOverlay) {
-    const dragTargets = [...document.querySelectorAll('[class*="header"] button, [class*="header"] a, .dsha-page button, .dsha-page a, .dsha-board button, .dsha-reader button, .dsha-footer-utils button, .dsha-dock button')]
+    const dragTargets = [...document.querySelectorAll('[class*="header"] button, [class*="header"] a, [data-dsha-page] button, [data-dsha-page] a, [data-dsha-board] button, [data-dsha-reader] button, [data-dsha-footer-utils] button, [data-dsha-dock] button')]
       .filter(isVisible)
-      .filter(el => !el.classList.contains('dsha-file-hit'))
+      .filter(el => !el.hasAttribute('data-dsha-file-hit'))
     for (const el of dragTargets) {
       const r = el.getBoundingClientRect()
       const cx = r.left + r.width / 2

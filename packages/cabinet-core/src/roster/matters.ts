@@ -14,57 +14,12 @@ import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-wri
 import type { ReadResult } from '../safety/result.ts'
 import { scanMarkdownLines } from '../verify/markdown-scan.ts'
 import { isDeliverableClosedOrVoid, type DeliverableContractState } from './deliverable-contract.ts'
+import type { MatterPendingItem, MatterRecord, MatterStatus } from '../types.ts'
 
-/**
- * Matter lifecycle (BUG-098 + BUG-109): `active` (dispatch running) -> `waiting_approval`
- * (a human verdict is genuinely pending on an approval) -> `pending_confirm` (deliverables
- * exist but their own self-declaration still says draft / for review) -> `turned` (someone
- * is talking in the thread) -> `delivered` (dispatch done AND every deliverable declares
- * itself final) -> `archived`.
- * Legacy `'done'` records read-migrate to `'delivered'`; a turn end alone never means
- * delivered — the old model stamped `done` on every conversational turn.
- */
-export type MatterStatus = 'active' | 'waiting_approval' | 'pending_confirm' | 'turned' | 'delivered' | 'archived'
+export type { MatterPendingItem, MatterRecord, MatterStatus } from '../types.ts'
 
 /** Legacy pre-V2.1 status accepted on load and migrated to `'delivered'`. */
 export const LEGACY_MATTER_STATUS_DONE = 'done' as const
-
-/** One decision / backfill item a matter is waiting on the principal for (BUG-110). */
-export interface MatterPendingItem {
-  readonly id: string
-  readonly label: string
-  /** Where the item was read from (`deliverable` / `reply`). */
-  readonly source: string
-}
-
-export interface MatterRecord {
-  readonly matterId: string
-  readonly title: string
-  readonly summary?: string
-  readonly originSessionId: string
-  readonly sessionId: string
-  readonly status: MatterStatus
-  readonly createdAt: string
-  readonly updatedAt: string
-  readonly linkedDispatchIds: readonly string[]
-  readonly deliverableDirs: readonly string[]
-  /** Self-declared contract state of the deliverables on disk (BUG-109). */
-  readonly deliverableState?: DeliverableContractState
-  /** Structured items the principal still has to decide / backfill (BUG-110). */
-  readonly pendingItems?: readonly MatterPendingItem[]
-  /** Maps specialist `seatId -> childSessionId` for same-matter continuable subagent reuse. */
-  readonly specialistChildren?: Readonly<Record<string, string>>
-  /** Last assistant reply time in the matter thread (drives the Lobby unread badge, BUG-097). */
-  readonly lastReplyAt?: string
-  /** Last time the principal viewed this matter thread (`lastReplyAt > lastSeenAt` = unread). */
-  readonly lastSeenAt?: string
-  /** Last time the principal answered pending decisions on this matter (BUG-185). */
-  readonly pendingAnsweredAt?: string
-  /** True while the thread's latest assistant turn ended on a pending `ask_user_question` (BUG-097). */
-  readonly pendingQuestion?: boolean
-  /** Status immediately before archiving so `reopenMatter` restores delivered vs turned accurately (BUG-222). */
-  readonly archivedFromStatus?: Exclude<MatterStatus, 'archived'>
-}
 
 export const MATTERS_RELATIVE_PATH = join('shared', 'matters.json')
 const VALID_STATUSES = new Set<string>(['active', 'waiting_approval', 'pending_confirm', 'turned', 'delivered', 'archived', LEGACY_MATTER_STATUS_DONE])

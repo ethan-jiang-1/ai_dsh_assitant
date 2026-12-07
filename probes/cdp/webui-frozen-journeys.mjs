@@ -343,8 +343,8 @@ try {
       return Boolean(block && confirmBtn)
     `, 'J7 native timed ask_user_question inline chips on Lobby Matter Card', 20_000)
     const preHighlight = await page.evaluate(`(() => {
-      const selectedChip = document.querySelector('[data-testid="dsha-turn-matter-uq-opt-q-scope"].selected')
-      const recBadge = selectedChip?.querySelector('.dsha-uq-rec')
+      const selectedChip = document.querySelector('[data-testid="dsha-turn-matter-uq-opt-q-scope"][data-dsha-uq-selected="true"]')
+      const recBadge = selectedChip?.querySelector('[data-dsha-uq-rec]')
       return {
         ok: Boolean(selectedChip && recBadge && (selectedChip.textContent || '').includes('合并云资源与外采全口径')),
         text: (selectedChip?.textContent || '').trim(),
@@ -471,8 +471,8 @@ try {
   {
     // 8a. Reopen archived matter from collapsed 已归档 section
     await page.click('[data-testid="dsha-board-arch-toggle"]', 'J8 expand archived matters')
-    await page.waitFor(`return Boolean(document.querySelector('.dsha-board-arch-list [data-testid^="dsha-board-item-"]'))`, 'J8 archived matter row visible', 10_000)
-    await page.click('.dsha-board-arch-list [data-testid^="dsha-board-item-"]', 'J8 reopen archived matter')
+    await page.waitFor(`return Boolean(document.querySelector('[data-dsha-board-arch-list] [data-testid^="dsha-board-item-"]'))`, 'J8 archived matter row visible', 10_000)
+    await page.click('[data-dsha-board-arch-list] [data-testid^="dsha-board-item-"]', 'J8 reopen archived matter')
     await page.waitFor(`
       return Boolean(document.querySelector('[data-testid="dsha-header-matter-tag"]')) &&
         document.documentElement.dataset.dshaSurface === 'matter'
@@ -558,7 +558,7 @@ try {
     await page.click('[data-testid^="dsha-reader-fact-"]', 'J9 click citation')
     await page.waitFor(`
       const code = document.querySelector('[data-testid="dsha-reader-src-code"]')
-      const hl = code?.querySelector('.dsha-src-line.hl, [data-highlighted="true"]')
+      const hl = code?.querySelector('[data-dsha-src-hl="true"], [data-highlighted="true"]')
       return Boolean(code && code.textContent?.includes('cloud_infra,30000,31280,1280') && (hl || code.textContent?.includes('L2')))
     `, 'J9 citation source highlighted', 15_000)
 

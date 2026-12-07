@@ -10,41 +10,12 @@ import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-wri
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { ok, type ReadResult } from '../safety/result.ts'
-import type { CabinetPresetId } from './types.ts'
+import type { DispatchRecord, DispatchStep } from '../types.ts'
+
+export type { DispatchRecord, DispatchStatus, DispatchStep } from '../types.ts'
 
 export const CABINET_DISPATCHES_FILE = 'dispatches.json'
 const MAX_DISPATCH_RECORDS = 50
-
-export type DispatchStatus = 'queued' | 'running' | 'waiting_approval' | 'done' | 'interrupted' | 'error'
-
-export interface DispatchStep {
-  readonly label: string
-  readonly status: 'done' | 'running' | 'warn'
-  readonly at: string
-}
-
-export interface DispatchRecord {
-  readonly dispatchId: string
-  readonly fromSeatId: string
-  readonly fromSessionId: string
-  readonly toSeatId: string
-  readonly toDisplayName: string
-  readonly toSessionId?: string
-  readonly toPreset?: CabinetPresetId
-  readonly title: string
-  readonly status: DispatchStatus
-  readonly queuedAt: string
-  readonly startedAt?: string
-  readonly finishedAt?: string
-  readonly reason?: string
-  readonly replyPreview?: string
-  readonly taintProvenance?: 'local-trusted' | 'web-tainted'
-  readonly deliverableDir?: string
-  readonly steps?: readonly DispatchStep[]
-  readonly matterId?: string
-  readonly executionMode?: 'subagent' | 'root-session'
-  readonly childSessionId?: string
-}
 
 /** Immutably append a Handoff Rail step, flipping any prior `running` step to `done`. */
 export function appendDispatchStep(

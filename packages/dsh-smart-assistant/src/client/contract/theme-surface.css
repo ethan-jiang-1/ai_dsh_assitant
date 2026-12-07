@@ -1,0 +1,123 @@
+/* Global theme tokens, warm-paper dual surface, and host surface purification rules. */
+
+body {
+  --dsha-warn: var(--dsw-alias-state-warn-label, #d97706);
+  --dsha-warn-tint: rgba(245, 158, 11, 0.1);
+  --dsha-warn-line: rgba(245, 158, 11, 0.28);
+  --dsha-accent: var(--dsw-alias-state-business-primary, #4176e6);
+  --dsha-accent-tint: color-mix(in srgb, var(--dsha-accent) 10%, transparent);
+  --dsha-on-accent: var(--dsw-alias-label-primary-foreground, #fff);
+  --dsha-accent-line: color-mix(in srgb, var(--dsha-accent) 30%, transparent);
+  --dsha-success: var(--dsw-alias-state-success-primary, #22c55e);
+  --dsha-success-tint: rgba(34, 197, 94, 0.1);
+  --dsha-info: var(--dsha-accent);
+  --dsha-info-tint: var(--dsha-accent-tint);
+  --dsha-neg: var(--dsw-alias-state-error-primary, #ef4444);
+  --dsha-font: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "PingFang SC", sans-serif;
+  --dsha-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --dsha-matter-desk: #f8f5ef;
+  --dsha-matter-accent: #9a5b13;
+  --dsha-matter-line: rgba(154, 91, 19, 0.24);
+}
+
+body[data-ds-dark-theme] {
+  --dsha-warn: var(--dsw-alias-state-warn-secondary, #f7ad31);
+  --dsha-warn-tint: rgba(245, 158, 11, 0.13);
+  --dsha-warn-line: rgba(245, 158, 11, 0.32);
+  --dsha-success-tint: rgba(78, 209, 126, 0.12);
+  --dsha-matter-desk: #1b1814;
+  --dsha-matter-accent: #e5a956;
+  --dsha-matter-line: rgba(229, 169, 86, 0.3);
+}
+
+html[data-dsha-surface="matter"] body [data-conversation-content],
+html[data-dsha-surface="matter"] body [data-conversation-scroll] {
+  background: var(--dsha-matter-desk);
+}
+
+html[data-dsha-surface="matter"] body [data-composer-seat] {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--dsha-matter-desk) 0%, transparent) 0px,
+    var(--dsha-matter-desk) 36px
+  );
+}
+
+html[data-dsha-surface="matter"] header[data-window-drag] {
+  background: var(--dsha-matter-desk);
+  border-bottom-color: var(--dsha-matter-line);
+  box-shadow: inset 0 2px 0 var(--dsha-matter-accent);
+}
+
+/* Brand mark truncation & fallback suppression in host shell */
+span:has([data-testid="dsha-hero-brand-mark"]) + span {
+  display: none;
+}
+
+div:has(> span [data-testid="dsha-hero-brand-mark"]) > span:first-child {
+  flex: 0 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Host hero layout wrapper when CabinetHeroSeat is mounted */
+[data-conversation-content] div:has(> button):has([data-dsha-hero-wrap]) {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+[data-conversation-content] div:has(> [data-slot="conversation.hero.options"] [data-dsha-hero-wrap]),
+[data-conversation-content] div:has(> [data-dsha-hero-wrap]) {
+  flex: 1 0 100%;
+  margin-left: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow: visible;
+}
+
+/* Zero-confusion native host chrome purification */
+[data-conversation-content] div:has(> button):has([data-dsha-hero-wrap]) > button {
+  display: none;
+}
+
+[data-composer-card]:has([data-testid="dsha-input-depth-toggle"]) button[aria-haspopup="menu"][aria-busy] > span + span {
+  display: none;
+}
+
+[data-composer-dock] > span {
+  display: none;
+}
+
+nav:has(+ div > [data-slot="sidebar.workspaces"]),
+nav:has(+ div [data-dsha-board]) {
+  display: none;
+}
+
+[data-slot="settings.action"] > * {
+  display: none;
+}
+
+[data-turn-tail] [data-clock="end"] > button ~ button {
+  display: none;
+}
+
+html body [data-slot="sidebar.session.action"] button[type="button"],
+[data-shell-leading] button + button {
+  display: none;
+}
+
+[data-conversation-content][data-content-phase="hero"] [data-conversation-scroll]:has([data-testid="dsha-hero-brand"]) {
+  justify-content: safe center;
+  padding-block: 12px;
+  box-sizing: border-box;
+}
+
+header[data-window-drag] [data-conversation-tabs] [role="tab"] > span {
+  max-width: 148px;
+}
+
+@media (max-width: 680px) {
+  header[data-window-drag] [data-conversation-tabs] [role="tab"] > span {
+    max-width: 112px;
+  }
+}

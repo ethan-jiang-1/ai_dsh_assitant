@@ -12,39 +12,16 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
+import type { GrowthTelemetryStore, TelemetryCounter } from '../types.ts'
+
+export type {
+  GoldenDeliverableEntry,
+  GrowthTelemetryStore,
+  KnowledgeGapEntry,
+  TelemetryCounter,
+} from '../types.ts'
 
 export const GROWTH_TELEMETRY_REL = 'shared/growth-telemetry.json'
-
-export interface TelemetryCounter {
-  readonly hits: number
-  readonly lastHitAt?: string
-  readonly negativeCount: number
-  readonly lastNegativeAt?: string
-  readonly lastNote?: string
-}
-
-export interface GoldenDeliverableEntry {
-  readonly dir: string
-  readonly title: string
-  readonly seatId?: string
-  readonly markedAt: string
-}
-
-export interface KnowledgeGapEntry {
-  readonly topic: string
-  readonly count: number
-  readonly lastSeenAt: string
-  readonly seatId?: string
-}
-
-export interface GrowthTelemetryStore {
-  readonly schemaVersion: 1
-  readonly skills: Readonly<Record<string, TelemetryCounter>>
-  readonly knowledge: Readonly<Record<string, TelemetryCounter>>
-  readonly memories: Readonly<Record<string, TelemetryCounter>>
-  readonly goldenDeliverables: readonly GoldenDeliverableEntry[]
-  readonly knowledgeGaps: readonly KnowledgeGapEntry[]
-}
 
 const EMPTY_TELEMETRY: GrowthTelemetryStore = {
   schemaVersion: 1,

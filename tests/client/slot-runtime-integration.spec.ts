@@ -3,19 +3,41 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import vm from 'node:vm'
 import * as React from 'react'
+import * as ReactDom from 'react-dom'
+import * as ReactDomClient from 'react-dom/client'
+import * as ReactJsxRuntime from 'react/jsx-runtime'
 import { fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as Cordis from '@deepseek-ai/cordis'
 import type { Plugin } from '@deepseek-ai/cordis'
+import * as DshClientStore from '@deepseek-ai/dsh-client-store'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
+import * as DshPrimitives from '@deepseek-ai/dsh-client-ui-primitives'
+import * as DshSlots from '@deepseek-ai/dsh-client-ui-slots'
 import { ok, openStream, RemoteMock } from '@deepseek-ai/dsh-remote-mock'
-import { CABINET_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
-import { CABINET_MEMORY_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
-import { CABINET_READER_ID } from '../../packages/dsh-smart-assistant/src/client/home/reader-tab'
-import { CABINET_ROUTINES_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/routines-panel'
+import * as Zod from 'zod'
+import { CABINET_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/panels/cabinet-panel'
+import { CABINET_MEMORY_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel'
+import { CABINET_READER_ID } from '../../packages/dsh-smart-assistant/src/client/reader/reader-tab'
+import { CABINET_ROUTINES_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/panels/routines-panel'
 import { createDshClientContractKit } from './helpers/dsh-client-contract-harness'
 
 const CLIENT_BUNDLE_PATH = join(process.cwd(), 'packages', 'dsh-smart-assistant', 'lib', 'client', 'index.js')
+
+const BUILT_PLATFORM_MODULES: Readonly<Record<string, unknown>> = {
+  react: React,
+  'react/jsx-runtime': ReactJsxRuntime,
+  'react-dom': ReactDom,
+  'react-dom/client': ReactDomClient,
+  '@deepseek-ai/cordis': Cordis,
+  zod: Zod,
+  '@tanstack/react-virtual': {},
+  '@deepseek-ai/dsh-client-store': DshClientStore,
+  '@deepseek-ai/dsh-client-ui-slots': DshSlots,
+  '@deepseek-ai/dsh-client-ui-primitives': DshPrimitives,
+  '@deepseek-ai/dsh-client-ui-dockkit': {},
+}
 
 interface ClientPluginExport {
   readonly inject: readonly string[]
@@ -43,7 +65,7 @@ function loadBuiltClientPlugin(): ClientPluginExport {
     throw new Error('failed to load dsh-smart-assistant classic client bundle via __ModuleLoader__')
   }
   return loaded.factory((spec: string) => {
-    if (spec === 'react') return React
+    if (Object.hasOwn(BUILT_PLATFORM_MODULES, spec)) return BUILT_PLATFORM_MODULES[spec]
     throw new Error(`unexpected client bundle require(${spec})`)
   })
 }
@@ -130,6 +152,7 @@ afterEach(async () => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   await Promise.all(runtimes.splice(0).map(r => r.dispose()))
+  document.head.querySelectorAll('style[data-plugin="dsh-smart-assistant"]').forEach((el) => { el.remove() })
 })
 
 describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
@@ -212,10 +235,15 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     )
 
     const builtPlugin = loadBuiltClientPlugin()
+    expect(Object.keys(builtPlugin).sort()).toEqual(['apply', 'inject'])
+    expect([...builtPlugin.inject]).toEqual(['slots', 'sidebarRightTabs', 'sidebarRight', 'uiWorkspace', 'layout', 'locale', 'theme'])
+    const initialCssTags = [...document.head.querySelectorAll('style[data-plugin="dsh-smart-assistant"][data-plugin-css]')]
+    expect(initialCssTags.length).toBe(7)
     const pluginDef = { inject: [...builtPlugin.inject], apply: builtPlugin.apply } as Plugin
 
     // Mount generation 1
     const handle1 = await runtime.mount(pluginDef)
+    expect(document.head.querySelector('style#dsha-theme-vars[data-plugin="dsh-smart-assistant"]')).not.toBeNull()
 
     // Real SlotRegistry renders brand, hero brand, shadowed Action Board (priority -10), footer utils, main panels,
     // and right-sidebar reader
@@ -251,7 +279,9 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       expect(routinesSlot.container.textContent).toContain('每日晨报')
     })
 
-    const toggleBtn = routinesSlot.container.querySelector('[data-testid="dsha-routine-toggle-rt-morning"]') as HTMLButtonElement | null
+    const toggleBtn = routinesSlot.container.querySelector(
+      '[data-testid="dsha-routine-toggle-rt-morning"] [role="switch"], [role="switch"][data-testid="dsha-routine-toggle-rt-morning"]',
+    ) as HTMLButtonElement | null
     expect(toggleBtn).not.toBeNull()
     fireEvent.click(toggleBtn!)
     await waitFor(() => {
@@ -262,6 +292,20 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     const cabinetMain = runtime.renderSlot('main' as never, {}, { entryKey: CABINET_PANEL_ID })
     expect(cabinetMain.container.textContent).toContain('私人主理人')
     expect(cabinetMain.container.textContent).toContain('财务与数据官')
+
+    // Every dsha-* CSS Module class rendered by the built bundle resolves in <style data-plugin="dsh-smart-assistant">
+    const pluginCssText = [...document.head.querySelectorAll('style[data-plugin="dsh-smart-assistant"]')]
+      .map(s => s.textContent ?? '')
+      .join('\n')
+    const definedBuiltClasses = new Set([...pluginCssText.matchAll(/\.(dsha-[\w-]+)/g)].map(m => m[1]))
+    const renderedBuiltClasses = new Set<string>()
+    for (const rootEl of [boardSlot.container, footerSlot.container, routinesSlot.container, cabinetMain.container]) {
+      for (const node of rootEl.querySelectorAll('[class]')) {
+        for (const clsName of node.classList) if (clsName.startsWith('dsha-')) renderedBuiltClasses.add(clsName)
+      }
+    }
+    expect(renderedBuiltClasses.size).toBeGreaterThan(0)
+    expect([...renderedBuiltClasses].filter(c => !definedBuiltClasses.has(c))).toEqual([])
 
     const readerWithProps = runtime.renderSlot('sidebar.right.pane.tab' as never, {
       useTabInfo: () => ({
@@ -282,9 +326,10 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     fireEvent.click(goCabinetBtn!)
     expect(selectedPanels).toContain('cabinet')
 
-    // Dispose mounted fiber -> HMR cleanup removes every slot & effect listener AND falls back to native WorkspaceBrowser
+    // Dispose mounted fiber -> HMR cleanup removes #dsha-theme-vars, every slot & effect listener AND falls back to native WorkspaceBrowser
     await handle1.dispose()
     await runtime.flush()
+    expect(document.head.querySelector('style#dsha-theme-vars[data-plugin="dsh-smart-assistant"]')).toBeNull()
     expect(runtime.slots.entries('sidebar.footer.action' as never)).toHaveLength(0)
     expect(runtime.slots.entries('conversation.hero.brand.mark')).toHaveLength(0)
     expect(runtime.slots.entries('conversation.chat.turnTail')).toHaveLength(0)
@@ -301,13 +346,23 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     window.dispatchEvent(kAfterDispose)
     expect(kAfterDispose.defaultPrevented).toBe(false)
 
+    // HMR module reload simulation: remove CSS-Module tags, re-evaluate factory, and verify all 7 re-inject with 0 duplicates
+    document.head.querySelectorAll('style[data-plugin="dsh-smart-assistant"][data-plugin-css]').forEach((el) => { el.remove() })
+    const reloadedPlugin = loadBuiltClientPlugin()
+    expect(document.head.querySelectorAll('style[data-plugin="dsh-smart-assistant"][data-plugin-css]')).toHaveLength(7)
+    // Calling factory while tags already exist stays idempotent (still 7 tags, never 14)
+    loadBuiltClientPlugin()
+    expect(document.head.querySelectorAll('style[data-plugin="dsh-smart-assistant"][data-plugin-css]')).toHaveLength(7)
+
     // HMR reload generation 2: remounts cleanly with zero duplicate registrations
-    const handle2 = await runtime.mount(pluginDef)
+    const handle2 = await runtime.mount({ inject: [...reloadedPlugin.inject], apply: reloadedPlugin.apply } as Plugin)
+    expect(document.head.querySelector('style#dsha-theme-vars[data-plugin="dsh-smart-assistant"]')).not.toBeNull()
     expect(runtime.slots.entries('sidebar.footer.action' as never).length).toBe(1)
     expect(runtime.slots.entries('conversation.chat.turnTail').length).toBe(2)
     expect(runtime.slots.entries('deliverables.file.actions' as never).length).toBe(1)
     await handle2.dispose()
     await runtime.flush()
+    expect(document.head.querySelector('style#dsha-theme-vars[data-plugin="dsh-smart-assistant"]')).toBeNull()
     expect(runtime.slots.entries('sidebar.footer.action' as never)).toHaveLength(0)
     expect(runtime.slots.entries('conversation.chat.turnTail')).toHaveLength(0)
     expect(runtime.slots.entries('deliverables.file.actions' as never)).toHaveLength(0)

@@ -8,13 +8,9 @@
  * @module cabinet-core/roster/deliverable-contract
  */
 import { DELIVERABLES_ROOT } from '../verify/reader.ts'
+import type { DeliverableContractState } from '../types.ts'
 
-/**
- * `draft` — the file says「草案 / draft」; `review` — the file says「待主人拍板 / for review」;
- * `confirmed` — the file declares itself final. Absent means the file never declares a state,
- * which callers must read as `confirmed` for backward compatibility (BUG-098 semantics).
- */
-export type DeliverableContractState = 'draft' | 'review' | 'confirmed'
+export type { DeliverableContractState } from '../types.ts'
 
 /** Explicit declaration line, e.g. `**状态**：已定稿` or `Status: for review`. */
 const STATE_LINE_RE = /(?:^|\n)[ \t>*_-]*(?:\*\*|__)?(?:交付状态|状态|status)(?:\*\*|__)?[ \t]*[:：][ \t]*([^\n]{1,90})/iu

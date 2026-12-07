@@ -11,45 +11,19 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
 import type { ReadResult } from '../safety/result.ts'
+import type {
+  RoutineScheduleSpec,
+  RoutineSpec,
+  RoutineTriggerKind,
+  RoutineTriggerRecord,
+} from '../types.ts'
 
-export type RoutineTriggerKind = 'schedule' | 'desk-inbox' | 'manual'
-
-export interface RoutineScheduleSpec {
-  readonly kind: 'daily' | 'weekly' | 'cron'
-  readonly time?: string
-  readonly weekdays?: readonly number[]
-  readonly expression?: string
-  readonly timeZone?: string
-}
-
-/** Why a routine fired this time (BUG-114): manual trial, an inbox file, or a schedule hit. */
-export interface RoutineTriggerRecord {
-  readonly kind: RoutineTriggerKind
-  readonly reason: string
-  readonly at: string
-  readonly files?: readonly string[]
-}
-
-export interface RoutineSpec {
-  readonly id: string
-  readonly title: string
-  readonly description?: string
-  readonly trigger: RoutineTriggerKind
-  readonly triggerLabel: string
-  readonly schedule?: RoutineScheduleSpec
-  readonly seatId?: string
-  readonly prompt: string
-  readonly enabled: boolean
-  readonly scheduleId?: string
-  readonly lastRunAt?: string
-  readonly lastStatus?: 'ok' | 'running' | 'error'
-  readonly lastSummary?: string
-  /** Where this routine came from: the chat that created it, with the verbatim ask (BUG-114). */
-  readonly sourceSessionId?: string
-  readonly sourceQuote?: string
-  /** Structured reason for the latest run, so the card never says only「已派发至 X」. */
-  readonly lastTrigger?: RoutineTriggerRecord
-}
+export type {
+  RoutineScheduleSpec,
+  RoutineSpec,
+  RoutineTriggerKind,
+  RoutineTriggerRecord,
+} from '../types.ts'
 
 export const ROUTINES_RELATIVE_PATH = join('shared', 'routines.json')
 const VALID_TRIGGERS = new Set<RoutineTriggerKind>(['schedule', 'desk-inbox', 'manual'])

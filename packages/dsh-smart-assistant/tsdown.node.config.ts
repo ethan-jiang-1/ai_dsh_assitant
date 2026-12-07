@@ -15,7 +15,7 @@ export default {
   outputOptions: { entryFileNames: '[name].js' },
   platform: 'node',
   target: 'node24',
-  tsconfig: './tsconfig.json',
+  tsconfig: './tsconfig.host.json',
   dts: {
     resolve: ['cabinet-core'],
   },

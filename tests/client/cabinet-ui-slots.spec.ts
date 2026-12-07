@@ -5,32 +5,51 @@
  * - `sidebar.panellist` + `main[key='cabinet']` (seats, pickDirectory + listDirectory fallback, conflicts, audit)
  * - Two-phase `sidebarRightTabs` + `sidebar.right.pane.tab` (`SourceLinkedReader` narrow dual-tab + P1-2 handoff)
  */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { transform } from 'lightningcss'
 import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { clipText, registerAmbientDock } from '../../packages/dsh-smart-assistant/src/client/ambient-dock'
-import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/api'
-import { registerAssistantActions } from '../../packages/dsh-smart-assistant/src/client/assistant-actions'
-import { CABINET_HOME_PANEL_ID, registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/brand-and-home'
-import { CABINET_PANEL_ID, createCabinetPanel, maybeFocusPrimaryOnDay0, registerCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
-import { registerCabinetCommands, registerComposerControls } from '../../packages/dsh-smart-assistant/src/client/composer-controls'
-import { registerMatterCards } from '../../packages/dsh-smart-assistant/src/client/matter-cards'
-import { CABINET_MEMORY_PANEL_ID, registerMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
-import type { ClientContext, SidebarRightTabDefinition } from '../../packages/dsh-smart-assistant/src/client/chrome/contracts'
-import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/chrome/i18n'
-import { bindClientRequire, provideOptionalService, readOptionalService, subscribeOptionalServices } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
-import { GROK_BOT_DSW_TOKENS, installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
-import { SourceLinkedReader } from '../../packages/dsh-smart-assistant/src/client/home/source-linked-reader'
-import { CABINET_GUIDE_ID, CABINET_READER_ID, CABINET_READER_KIND, openDeliverableInReader, registerRightSidebarReader } from '../../packages/dsh-smart-assistant/src/client/home/reader-tab'
-import { CABINET_ROUTINES_PANEL_ID, registerRoutinesPanel } from '../../packages/dsh-smart-assistant/src/client/routines-panel'
-import { CABINET_MEMORY_VIEW_ID, CABINET_PROGRESS_VIEW_ID, registerSessionViews } from '../../packages/dsh-smart-assistant/src/client/session-views'
-import { registerSidebarSlots, seatBadge } from '../../packages/dsh-smart-assistant/src/client/sidebar-slots'
+import { clipText, registerAmbientDock } from '../../packages/dsh-smart-assistant/src/client/conversation/ambient-dock'
+import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/contract/api'
+import { registerAssistantActions } from '../../packages/dsh-smart-assistant/src/client/conversation/assistant-actions'
+import { CABINET_HOME_PANEL_ID, registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/board/brand-and-home'
+import { CABINET_PANEL_ID, createCabinetPanel, maybeFocusPrimaryOnDay0, registerCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/panels/cabinet-panel'
+import { registerCabinetCommands, registerComposerControls } from '../../packages/dsh-smart-assistant/src/client/conversation/composer-controls'
+import { registerMatterCards } from '../../packages/dsh-smart-assistant/src/client/conversation/matter-cards'
+import { CABINET_MEMORY_PANEL_ID, registerMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel'
+import type { ClientContext, SidebarRightTabDefinition } from '../../packages/dsh-smart-assistant/src/client/contract/contracts'
+import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/contract/i18n'
+import { provideOptionalService, readOptionalService, subscribeOptionalServices } from '../../packages/dsh-smart-assistant/src/client/contract/runtime'
+import { GROK_BOT_DSW_TOKENS, installThemeVars } from '../../packages/dsh-smart-assistant/src/client/contract/theme'
+import { SourceLinkedReader } from '../../packages/dsh-smart-assistant/src/client/reader/source-linked-reader'
+import { CABINET_GUIDE_ID, CABINET_READER_ID, CABINET_READER_KIND, openDeliverableInReader, registerRightSidebarReader } from '../../packages/dsh-smart-assistant/src/client/reader/reader-tab'
+import { CABINET_ROUTINES_PANEL_ID, registerRoutinesPanel } from '../../packages/dsh-smart-assistant/src/client/panels/routines-panel'
+import { CABINET_MEMORY_VIEW_ID, CABINET_PROGRESS_VIEW_ID, registerSessionViews } from '../../packages/dsh-smart-assistant/src/client/conversation/session-views'
+import { registerSidebarSlots, seatBadge } from '../../packages/dsh-smart-assistant/src/client/conversation/sidebar-slots'
+import sharedStyles from '../../packages/dsh-smart-assistant/src/client/contract/shared.module.css'
+import convStyles from '../../packages/dsh-smart-assistant/src/client/conversation/conversation.module.css'
+import readerStyles from '../../packages/dsh-smart-assistant/src/client/reader/reader.module.css'
 
-bindClientRequire((spec: string) => {
-  if (spec === 'react') return React
-  throw new Error(`unexpected require(${spec})`)
+vi.mock('@deepseek-ai/dsh-client-ui-primitives', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>()
+  return Object.fromEntries(Object.keys(actual).map(k => [k, undefined]))
 })
+
+function compileClientModuleCss(relPath: string): { readonly css: string; readonly exports: Readonly<Record<string, string>> } {
+  const code = readFileSync(join(process.cwd(), 'packages', 'dsh-smart-assistant', 'src', 'client', relPath))
+  const res = transform({
+    filename: `src/client/${relPath}`,
+    code,
+    ...(relPath.endsWith('.module.css') ? { cssModules: { pattern: 'dsha-[hash]_[local]' } } : {}),
+    minify: true,
+  })
+  const exports: Record<string, string> = {}
+  for (const [k, v] of Object.entries(res.exports ?? {})) exports[k] = v.name
+  return { css: res.code.toString(), exports }
+}
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -301,7 +320,7 @@ describe('Phase 3 native desktop UI slots', () => {
       const mSeat = mount(React.createElement(heroComp))
       expect(mSeat.el.querySelector('[data-testid="dsha-hero-seat"]')?.textContent).toContain('数据幕僚')
       expect(mSeat.el.querySelector('[data-testid="dsha-hero-seat"]')?.textContent).toContain('机密级')
-      expect(mSeat.el.querySelector('[data-testid="dsha-hero-seat"] .dsha-hero-role')?.textContent).toContain('离线财务核算与报表核验')
+      expect(mSeat.el.querySelector(`[data-testid="dsha-hero-seat"] .${convStyles.heroRole}`)?.textContent).toContain('离线财务核算与报表核验')
       mSeat.unmount()
 
       currentSid = 'sess-unbound'
@@ -394,7 +413,7 @@ describe('Phase 3 native desktop UI slots', () => {
     })
     await act(async () => { valBtn.click(); await Promise.resolve(); await Promise.resolve() })
     const warnNotice = m.el.querySelector('[data-testid="dsha-cab-notice"]')
-    expect(warnNotice?.className).toContain('warn')
+    expect(warnNotice?.getAttribute('data-dsha-tone')).toBe('warn')
     expect(warnNotice?.textContent).toContain('AGENTS.md')
     expect(warnNotice?.textContent).not.toContain('路径校验通过')
 
@@ -445,17 +464,17 @@ describe('Phase 3 native desktop UI slots', () => {
     await act(async () => { auditTab.click(); await Promise.resolve() })
     expect(m.el.querySelector('thead')?.textContent).toContain('详情')
     expect(m.el.textContent).toContain('sealed tier blocks external network')
-    const tags = [...m.el.querySelectorAll('span.dsha-cab-tag')]
-    expect(tags.find(el => el.textContent?.includes('asked'))?.className).toContain('warn')
-    expect(tags.find(el => el.textContent?.includes('allowed-once'))?.className).toContain('ok')
-    expect(tags.find(el => el.textContent?.includes('denied'))?.className).toContain('err')
+    const tags = [...m.el.querySelectorAll(`span.${sharedStyles.cabTag}`)]
+    expect(tags.find(el => el.textContent?.includes('asked'))?.className).toContain(sharedStyles.warn)
+    expect(tags.find(el => el.textContent?.includes('allowed-once'))?.className).toContain(sharedStyles.ok)
+    expect(tags.find(el => el.textContent?.includes('denied'))?.className).toContain(sharedStyles.err)
 
     // Native browse-capability failure gives friendly Chinese warn notice instead of silent failure
     await act(async () => { (m.el.querySelector('[data-testid="dsha-cab-tab-seats"]') as HTMLButtonElement).click(); await Promise.resolve() })
     pickDirMock.mockRejectedValueOnce(new Error('picker unavailable'))
     ;(ctx.uiWorkspace!.listDirectory as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('directoryPicker.list needs the browse capability'))
     await act(async () => { (m.el.querySelector('[data-testid="dsha-desk-pick"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
-    expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.className).toContain('warn')
+    expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.getAttribute('data-dsha-tone')).toBe('warn')
     expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.textContent).toContain('不支持网页目录浏览')
 
     // Pending pickDirectory disables button with busy copy and re-enables on settle
@@ -564,8 +583,8 @@ describe('Phase 3 native desktop UI slots', () => {
         onClose: () => {},
       },
     }))
-    expect(mWide.el.querySelector('[data-testid="dsha-source-linked-reader"]')?.className).toContain('dsha-reader-wide')
-    expect(mWide.el.querySelectorAll('.dsha-reader-col')).toHaveLength(2)
+    expect(mWide.el.querySelector('[data-testid="dsha-source-linked-reader"]')?.className).toContain(readerStyles.readerWide)
+    expect(mWide.el.querySelectorAll('[data-dsha-reader-col]')).toHaveLength(2)
     expect([...mWide.el.querySelectorAll('button')].some(b => b.textContent === '关闭' || b.textContent === 'Close')).toBe(false)
     expect(mWide.el.querySelector('[data-testid="dsha-reader-tab-summary"]')).toBeNull()
     expect(mWide.el.querySelector('[data-testid="dsha-reader-fact-f0"]')).not.toBeNull()
@@ -666,7 +685,7 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(relocateBtn.getAttribute('aria-busy')).toBe('true')
     expect(relocateBtn.textContent).toContain('搬家中')
     expect(m1.el.querySelector('[data-testid="dsha-relocate-busy"]')).not.toBeNull()
-    expect(m1.el.querySelector('[data-testid="dsha-cab-notice"]')?.className).toContain('warn')
+    expect(m1.el.querySelector('[data-testid="dsha-cab-notice"]')?.getAttribute('data-dsha-tone')).toBe('warn')
 
     // Simulate ui-workspace.clearArchivedCurrent() kicking activePanelId to null while relocating
     setActivePanel(null)
@@ -688,9 +707,9 @@ describe('Phase 3 native desktop UI slots', () => {
     // Both 6-step pills AND green success notice MUST survive remount + store.refresh()!
     const stepsEl = m2.el.querySelector('[data-testid="dsha-relocate-steps"]')
     expect(stepsEl).not.toBeNull()
-    expect(stepsEl?.querySelectorAll('.dsha-cab-tag.ok')).toHaveLength(6)
+    expect(stepsEl?.querySelectorAll(`.${sharedStyles.cabTag}.${sharedStyles.ok}`)).toHaveLength(6)
     const noticeEl = m2.el.querySelector('[data-testid="dsha-cab-notice"]')
-    expect(noticeEl?.className).toContain('ok')
+    expect(noticeEl?.className).toContain(sharedStyles.ok)
     expect(noticeEl?.textContent).toContain('6 步无损搬家')
 
     // Clicking close button clears both notice and 6-step pills
@@ -816,19 +835,23 @@ describe('Phase 3 native desktop UI slots', () => {
   })
 
   it('scopes audit table wrapping, hero chip elastic shrinking, and catches sidebar rotate errors with progress indicator (BUG-082, BUG-084, BUG-085)', async () => {
-    // 1. Verify injected theme CSS rules for BUG-082 & BUG-085
+    // 1. Verify compiled client stylesheets & theme surface rules for BUG-082 & BUG-085
     let disposeTheme: (() => void) | undefined
     installThemeVars({ effect: (run) => { disposeTheme = run() } })
-    const styleText = document.getElementById('dsha-theme-vars')?.textContent ?? ''
-    expect(styleText).toContain('.dsha-reader .dsha-reader-table td:last-child{padding-right:10px;white-space:nowrap;}')
-    expect(styleText).toContain('.dsha-audit-tbl td:last-child{white-space:normal;word-break:break-word;overflow-wrap:anywhere;}')
+    const styleText = compileClientModuleCss('contract/theme-surface.css').css
+    const readerMod = compileClientModuleCss('reader/reader.module.css')
+    const panelsMod = compileClientModuleCss('panels/panels.module.css')
+    const convMod = compileClientModuleCss('conversation/conversation.module.css')
+    expect(readerMod.css).toContain(`.${readerMod.exports.reader} .${readerMod.exports.readerTable} td:last-child{white-space:nowrap;padding-right:10px}`)
+    expect(panelsMod.css).toMatch(new RegExp(`\\.${panelsMod.exports.auditTbl} td:last-child\\{white-space:normal;overflow-wrap:anywhere;word-break:break-word\\}`))
     // BUG-438/433: the audit table keeps a readable width and scrolls; reader file tabs scroll too.
-    expect(styleText).toContain('.dsha-audit-tbl{min-width:920px;width:100%;table-layout:fixed;}')
-    expect(styleText).toContain('flex-wrap:nowrap;overflow-x:auto;')
-    expect(styleText).toContain('[data-conversation-content] div:has(> [data-slot="conversation.hero.options"] .dsha-hero-wrap),[data-conversation-content] div:has(> .dsha-hero-wrap){flex:1 0 100%;margin-left:0;min-width:0;max-width:100%;overflow:visible;}')
-    expect(styleText).toContain('[data-conversation-content] div:has(> button):has(.dsha-hero-wrap){flex-wrap:wrap;row-gap:6px;}')
-    expect(styleText).toContain('.dsha-util-txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px;}')
-    expect(styleText).toContain('.dsha-hero-starter{border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;corner-shape:round;padding:3px 10px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:11.5px;cursor:pointer;font-family:var(--dsha-font);white-space:nowrap;max-width:240px;overflow:hidden;text-overflow:ellipsis;}')
+    expect(panelsMod.css).toContain(`.${panelsMod.exports.auditTbl}{table-layout:fixed;width:100%;min-width:920px}`)
+    expect(readerMod.css).toMatch(new RegExp(`\\.${readerMod.exports.readerTabs}\\{[^}]*flex-wrap:nowrap`))
+    expect(readerMod.css).toMatch(new RegExp(`\\.${readerMod.exports.readerTabs}\\{[^}]*overflow:auto hidden`))
+    expect(styleText).toContain('[data-conversation-content] div:has(>[data-slot="conversation.hero.options"] [data-dsha-hero-wrap]),[data-conversation-content] div:has(>[data-dsha-hero-wrap]){flex:1 0 100%;min-width:0;max-width:100%;margin-left:0;overflow:visible}')
+    expect(styleText).toContain('[data-conversation-content] div:has(>button):has([data-dsha-hero-wrap]){flex-wrap:wrap;row-gap:6px}')
+    expect(convMod.css).toMatch(new RegExp(`\\.${convMod.exports.heroRole}\\{[^}]*text-overflow:ellipsis;white-space:nowrap`))
+    expect(convMod.css).toMatch(new RegExp(`\\.${convMod.exports.heroStarter}\\{[^}]*white-space:nowrap;text-overflow:ellipsis;[^}]*max-width:240px`))
     disposeTheme?.()
 
     // 2. Verify RotateSeatMenuItem catches errors cleanly (no unhandled rejection) and shows leading progress indicator (BUG-084)
@@ -899,8 +922,8 @@ describe('Phase 3 native desktop UI slots', () => {
     const Panel = registered.get(`main:${CABINET_PANEL_ID}`)!
     const mPanel = mount(React.createElement(Panel as () => React.ReactElement))
     await act(async () => { (mPanel.el.querySelector('[data-testid="dsha-cab-tab-audit"]') as HTMLButtonElement).click(); await Promise.resolve() })
-    expect(mPanel.el.querySelector('[data-testid="dsha-audit-wrap"] table.dsha-audit-tbl')).not.toBeNull()
-    expect(mPanel.el.querySelector('[data-testid="dsha-audit-wrap"] table.dsha-reader-table')).toBeNull()
+    expect(mPanel.el.querySelector('[data-testid="dsha-audit-wrap"] table[data-dsha-audit-tbl]')).not.toBeNull()
+    expect(mPanel.el.querySelector(`[data-testid="dsha-audit-wrap"] table.${readerStyles.readerTable}`)).toBeNull()
     mPanel.unmount()
 
     // Sidebar rotate shows rotating indicator on leading dot & catches rejection into store.error
@@ -1078,12 +1101,12 @@ describe('Phase 3 native desktop UI slots', () => {
       useTabInfo: () => ({ sidebar: { expanded: true, fullscreen: false }, panel: { id: 'p1' }, tab: { id: 't2', kind: CABINET_READER_KIND, contentId: 'c', visible: true, navigation: { revision: 1, params: { dir: 'deliverables/plain' } }, actions: { close: () => {} } } }),
     }))
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
-    const citeBtns = [...mPlain.el.querySelectorAll('button.dsha-md-cite')] as HTMLButtonElement[]
+    const citeBtns = [...mPlain.el.querySelectorAll('button[data-dsha-md-cite]')] as HTMLButtonElement[]
     expect(citeBtns).toHaveLength(2)
     await act(async () => { citeBtns[0]!.click(); await Promise.resolve(); await Promise.resolve() })
     expect(mPlain.el.querySelector('[data-testid="dsha-reader-src-code"]')?.textContent).toContain('L2: net,1300')
     await act(async () => { (mPlain.el.querySelector('[data-testid="dsha-reader-tab-summary"]') as HTMLButtonElement).click(); await Promise.resolve() })
-    const citeBtns2 = [...mPlain.el.querySelectorAll('button.dsha-md-cite')] as HTMLButtonElement[]
+    const citeBtns2 = [...mPlain.el.querySelectorAll('button[data-dsha-md-cite]')] as HTMLButtonElement[]
     await act(async () => { citeBtns2[1]!.click(); await Promise.resolve(); await Promise.resolve() })
     expect(mPlain.el.querySelector('[data-testid="dsha-reader-src-code"]')?.textContent).toContain('未找到引用的原文文件：sources/missing.csv')
     mPlain.unmount()
@@ -1151,7 +1174,7 @@ describe('Phase 3 native desktop UI slots', () => {
       const Panel = registered.get(`main:${CABINET_PANEL_ID}`)!
       const mPanel = mount(React.createElement(Panel as () => React.ReactElement))
       await act(async () => { await Promise.resolve() })
-      expect(mPanel.el.querySelector('[data-testid="dsha-seat-card-chief"] .dsha-seat-dot')?.textContent).toBe('A📊')
+      expect(mPanel.el.querySelector(`[data-testid="dsha-seat-card-chief"] .${sharedStyles.seatDot}`)?.textContent).toBe('A📊')
 
       // English clone suffix `(Copy)` instead of `(副本)` (via native ⋯ Menu)
       await act(async () => { (mPanel.el.querySelector('[data-testid="dsha-seat-more-chief"] button') as HTMLButtonElement).click(); await Promise.resolve() })
@@ -1194,7 +1217,7 @@ describe('Phase 3 native desktop UI slots', () => {
         sessionId: 'sess-blank',
         useTabInfo: () => ({ sidebar: { expanded: true, fullscreen: false }, panel: { id: 'p1' }, tab: { id: 't-empty', kind: CABINET_READER_KIND, contentId: 'c', visible: true, navigation: { revision: 1, params: {} }, actions: { close: () => {} } } }),
       }))
-      expect(mBlank.el.querySelector('.dsha-reader [data-testid="dsha-reader-empty"]')).not.toBeNull()
+      expect(mBlank.el.querySelector('[data-dsha-reader] [data-testid="dsha-reader-empty"]')).not.toBeNull()
       const openCabBtn = mBlank.el.querySelector('[data-testid="dsha-reader-open-cabinet"]') as HTMLButtonElement
       expect(openCabBtn.textContent).toBe('Open My Team')
       await act(async () => { openCabBtn.click(); await Promise.resolve() })
@@ -1215,7 +1238,7 @@ describe('Phase 3 native desktop UI slots', () => {
           onSelectFact: () => {},
         },
       }))
-      const tblWrap = mReader.el.querySelector('.dsha-reader-table')?.parentElement as HTMLElement | null
+      const tblWrap = mReader.el.querySelector(`.${readerStyles.readerTable}`)?.parentElement as HTMLElement | null
       expect(tblWrap?.style.overflowX).toBe('auto')
       mReader.unmount()
     } finally {
@@ -1261,15 +1284,13 @@ describe('Phase 3 native desktop UI slots', () => {
     }
 
     // 2. BUG-088: Theme CSS includes responsive single-column diff fallback + anywhere-wrapping on boxes, reader items, and citations
-    let disposeTheme: (() => void) | undefined
-    installThemeVars({ effect: (run) => { disposeTheme = run() } })
-    const css = document.getElementById('dsha-theme-vars')?.textContent ?? ''
-    expect(css).toContain('.dsha-cab-diff{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:8px;min-width:0;}')
-    expect(css).toContain('.dsha-cab-box{padding:8px 10px;border-radius:var(--dsw-radius-sm,8px);font-size:12px;border:.5px solid var(--dsw-alias-border-l1);min-width:0;overflow-wrap:anywhere;word-break:break-word;}')
-    expect(css).toContain('.dsha-reader-item{')
-    expect(css).toContain('overflow-wrap:anywhere;word-break:break-word;')
-    expect(css).toContain('.dsha-reader-cite{display:inline-block;max-width:100%;white-space:normal;overflow-wrap:anywhere;word-break:break-word;')
-    disposeTheme?.()
+    const sharedMod = compileClientModuleCss('contract/shared.module.css')
+    const readerMod = compileClientModuleCss('reader/reader.module.css')
+    expect(sharedMod.css).toMatch(new RegExp(`\\.${sharedMod.exports.cabDiff}\\{[^}]*grid-template-columns:repeat\\(auto-fit,minmax\\(min\\(260px,100%\\),1fr\\)\\);gap:8px`))
+    expect(sharedMod.css).toMatch(new RegExp(`\\.${sharedMod.exports.cabBox}\\{[^}]*overflow-wrap:anywhere;word-break:break-word`))
+    expect(readerMod.css).toContain(`.${readerMod.exports.readerItem}{`)
+    expect(readerMod.css).toContain('overflow-wrap:anywhere;word-break:break-word')
+    expect(readerMod.css).toMatch(new RegExp(`\\.${readerMod.exports.readerCite}\\{[^}]*white-space:normal;overflow-wrap:anywhere;word-break:break-word`))
 
     // 3. BUG-087 & BUG-089: Dirty tab-switch & conflict-accept confirm guards + store.error priority, localization, and dismiss button
     let failState = false
@@ -1358,13 +1379,13 @@ describe('Phase 3 native desktop UI slots', () => {
       seatNameIn.dispatchEvent(new Event('input', { bubbles: true }))
     })
     await act(async () => { (m.el.querySelector('[data-testid="dsha-seat-submit"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve() })
-    expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.className).toContain('ok')
+    expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.className).toContain(sharedStyles.ok)
 
     failState = true
-    const refreshBtn = m.el.querySelector('.dsha-page-head button[aria-label="刷新"]') as HTMLButtonElement
+    const refreshBtn = m.el.querySelector('[data-dsha-page-head] button[aria-label="刷新"]') as HTMLButtonElement
     await act(async () => { refreshBtn.click(); await Promise.resolve(); await Promise.resolve() })
     const errBanner = m.el.querySelector('[data-testid="dsha-cab-notice"]')
-    expect(errBanner?.className).toContain('err')
+    expect(errBanner?.className).toContain(sharedStyles.err)
     expect(errBanner?.textContent).toContain('网络连接失败')
     expect(errBanner?.textContent).not.toContain('Failed to fetch')
     const closeErrBtn = m.el.querySelector('[data-testid="dsha-cab-notice-close"]') as HTMLButtonElement
@@ -1512,7 +1533,7 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(mHero.el.textContent).toContain('私人主理人')
     expect(mHero.el.textContent).not.toContain('机密级')
     expect(mHero.el.querySelector('[data-testid="dsha-hero-cabinet-btn"]')?.textContent).toContain('我的幕僚 · 1 专席')
-    expect(mHero.el.querySelectorAll('.dsha-hero-starter')).toHaveLength(3)
+    expect(mHero.el.querySelectorAll('[data-dsha-hero-starter]')).toHaveLength(3)
     // V5 AC-09 Day-0 starters: 0=MODE·DEEP (prefill + deep), 1=MATTER·MULTI (prefill), 2=ROUTINE·RUN (auto-send /routine)
     const starter0 = mHero.el.querySelector('[data-testid="dsha-hero-starter-0"]') as HTMLButtonElement
     await act(async () => { starter0.click(); await Promise.resolve() })
@@ -1653,14 +1674,11 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(clipText('短文本无需截断', 32)).toBe('短文本无需截断')
 
     // 2. V4 input.dock CSS: full-width slim floating bar above composer with single-line text truncation
-    let disposeTheme: (() => void) | undefined
-    installThemeVars({ effect: (run) => { disposeTheme = run() } })
-    const css = document.getElementById('dsha-theme-vars')?.textContent ?? ''
-    expect(css).toContain('.dsha-dock-bar{display:flex;flex-direction:column;gap:6px;width:100%;max-width:780px;margin:0 auto 6px;box-sizing:border-box;font-family:var(--dsha-font);}')
-    expect(css).toContain('.dsha-dock-pill{display:flex;align-items:center;gap:8px;padding:7px 12px;border-radius:var(--dsw-radius-md,12px);font-size:12.5px;')
-    expect(css).toContain('.dsha-dock-txt{display:inline-flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}')
-    expect(css).toContain('.dsha-dock-pill.err{')
-    disposeTheme?.()
+    const convMod = compileClientModuleCss('conversation/conversation.module.css')
+    expect(convMod.css).toMatch(new RegExp(`\\.${convMod.exports.dockBar}\\{[^}]*max-width:780px;font-family:var\\(--dsha-font\\)`))
+    expect(convMod.css).toMatch(new RegExp(`\\.${convMod.exports.dockPill}\\{[^}]*font-size:12\\.5px`))
+    expect(convMod.css).toMatch(new RegExp(`\\.${convMod.exports.dockTxt}\\{[^}]*text-overflow:ellipsis;white-space:nowrap`))
+    expect(convMod.css).toContain(`.${convMod.exports.dockPill}.${convMod.exports.err}{`)
 
     // 3. BUG-090 + BUG-091 + BUG-092 + BUG-093 interactive flows
     let failDockOps = true
@@ -1736,7 +1754,7 @@ describe('Phase 3 native desktop UI slots', () => {
 
     // BUG-090: memory pill renders clean emoji + `…` without lone surrogate and preserves full bullet in `title`
     const memPill = mDock.el.querySelector('[data-testid="dsha-dock-memory"]')!
-    const memTxt = memPill.querySelector('.dsha-dock-txt') as HTMLElement
+    const memTxt = memPill.querySelector(`.${convStyles.dockTxt}`) as HTMLElement
     expect(hasLoneSurrogate(memTxt.textContent ?? '')).toBe(false)
     expect(memTxt.textContent).toContain('📊…')
     expect(memTxt.getAttribute('title')).toBe(emojiBoundary)
@@ -2190,8 +2208,10 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(overrides[0]?.tokens['--dsw-alias-bg-base']).toEqual({ light: '#f8f9fb', dark: '#09090b' })
 
     const styleEl = document.getElementById('dsha-theme-vars')
-    expect(styleEl?.textContent).toContain('span:has([data-testid="dsha-hero-brand-mark"]) + span{display:none;}')
-    expect(styleEl?.textContent).toContain('div:has(> span [data-testid="dsha-hero-brand-mark"]) > span:first-child{flex:0 1 auto;min-width:0;max-width:100%;}')
+    const compiledSurface = compileClientModuleCss('contract/theme-surface.css').css
+    expect(styleEl?.textContent).toContain('--dsha-')
+    expect(compiledSurface).toContain('span:has([data-testid=dsha-hero-brand-mark])+span{display:none}')
+    expect(compiledSurface).toContain('div:has(>span [data-testid=dsha-hero-brand-mark])>span:first-child{flex:0 auto;min-width:0;max-width:100%}')
 
     let activeLocale = 'zh-CN'
     const localeListeners = new Set<() => void>()
@@ -2606,7 +2626,7 @@ describe('Phase 3 native desktop UI slots', () => {
         content: [{ type: 'text', text: '[cabinet_open_matter ok | matterId=mtr-party | sessionId=sess-matter-party | title=家庭 Party 方案 | initialSeat=advisor-ext]' }],
       },
     }))
-    expect(mCard.el.querySelector('.dsha-matter-card')).toBeNull()
+    expect(mCard.el.querySelector('[data-dsha-matter-card]')).toBeNull()
     const cardEl = mCard.el.querySelector('[data-testid="dsha-matter-tool-mtr-party"]')!
     expect(cardEl.textContent).toContain('家庭 Party 方案')
     expect(cardEl.textContent).toContain('✓ 已交付')
@@ -2917,7 +2937,7 @@ describe('Phase 3 native desktop UI slots', () => {
 
     // 1. Placeholder `(当前无记录)` is hidden in empty commitments state; deliverables use native clickable file cards
     expect(m.el.querySelector('[data-testid="dsha-memhub-schedules"]')?.textContent).not.toContain('当前无记录')
-    expect(m.el.querySelector('[data-testid="dsha-memhub-deliv-2026-11-30-plan"] .dsha-file-hit')).not.toBeNull()
+    expect(m.el.querySelector('[data-testid="dsha-memhub-deliv-2026-11-30-plan"] [data-dsha-file-hit]')).not.toBeNull()
 
     // 2. Quick remember appends cleanly without clobbering system headers
     const qIn = m.el.querySelector('[data-testid="dsha-memhub-quick-input"]') as HTMLInputElement
@@ -3081,10 +3101,10 @@ describe('Phase 3 native desktop UI slots', () => {
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     const row = board.el.querySelector('[data-testid="dsha-board-matter-mtr-party"]')!
     expect(row.textContent).toContain('待你拍板')
-    expect(row.querySelector('[data-testid="dsha-board-deliv-mtr-party-deliverables/2026-12-01-outdoor-party-procurement"] .dsha-file-hit')).not.toBeNull()
+    expect(row.querySelector('[data-testid="dsha-board-deliv-mtr-party-deliverables/2026-12-01-outdoor-party-procurement"] [data-dsha-file-hit]')).not.toBeNull()
     expect(row.querySelector('[data-testid="dsha-board-pending-mtr-party"]')).not.toBeNull()
     // BUG-435: the full decision text is present and mirrored into `title`, never silently truncated.
-    const pendingLabel = row.querySelector('.dsha-pending-label')!
+    const pendingLabel = row.querySelector(`.${sharedStyles.pendingLabel}`)!
     expect(pendingLabel.getAttribute('title')).toBe('预算档位：A 档 8,000 / B 档 15,000')
     expect(pendingLabel.textContent).toBe('预算档位：A 档 8,000 / B 档 15,000')
     await act(async () => { (row.querySelector('[data-testid="dsha-board-pending-all-mtr-party"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
@@ -3214,7 +3234,7 @@ describe('Phase 3 native desktop UI slots', () => {
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
       sidebarRight: { mounted: { getSnapshot: () => 'sess-unbound-blank' }, openTab: () => {} },
       sessions: { list: { getSnapshot: () => ({ byId: { 'sess-unbound-blank': { blank: true } } }) } },
-      uiWorkspace: { openSession: sid => opened.push(sid) },
+      uiWorkspace: { openSession: (sid) => { opened.push(sid) } },
     }, store)
     expect(opened).toEqual(['sess-alpha'])
 
@@ -3224,7 +3244,7 @@ describe('Phase 3 native desktop UI slots', () => {
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
       sidebarRight: { mounted: { getSnapshot: () => 'sess-real-topic' }, openTab: () => {} },
       sessions: { list: { getSnapshot: () => ({ byId: { 'sess-real-topic': { blank: false } } }) } },
-      uiWorkspace: { openSession: sid => opened.push(sid) },
+      uiWorkspace: { openSession: (sid) => { opened.push(sid) } },
     }, store)
     expect(opened).toEqual(['sess-alpha'])
 
@@ -3233,7 +3253,7 @@ describe('Phase 3 native desktop UI slots', () => {
       root: {},
       effect: fn => fn(),
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: CABINET_PANEL_ID }), subscribe: () => () => {} }, selectPanel: () => {} },
-      uiWorkspace: { openSession: sid => opened.push(sid) },
+      uiWorkspace: { openSession: (sid) => { opened.push(sid) } },
     }, store)
     const m = mount(React.createElement(Panel))
     await act(async () => {
@@ -3437,7 +3457,7 @@ describe('Phase 3 native desktop UI slots', () => {
       slots: { inject: (_n, c) => c(), register: (d, c) => { registered.set(slotKey(d), c as never); return () => {} } },
     }
     registerCabinetPanel(ctx, store)
-    const { registerRoutinesPanel, CABINET_ROUTINES_PANEL_ID } = await import('../../packages/dsh-smart-assistant/src/client/routines-panel')
+    const { registerRoutinesPanel, CABINET_ROUTINES_PANEL_ID } = await import('../../packages/dsh-smart-assistant/src/client/panels/routines-panel')
     registerRoutinesPanel(ctx, store)
 
     const CabPanel = registered.get(`main:${CABINET_PANEL_ID}`)!
@@ -3521,7 +3541,7 @@ describe('Phase 3 native desktop UI slots', () => {
       })
     })
     await store.refresh()
-    const { createMemoryHubPanel } = await import('../../packages/dsh-smart-assistant/src/client/memory-hub-panel.ts')
+    const { createMemoryHubPanel } = await import('../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel')
     const Hub = createMemoryHubPanel({ root: {}, effect: fn => fn() }, store)
     const m = mount(React.createElement(Hub))
     await act(async () => { await Promise.resolve(); await Promise.resolve() })

@@ -1,0 +1,253 @@
+/* Fallback controls and page shell layout owned by `contract/primitives.tsx`. */
+
+.readerBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 28px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  border-radius: var(--dsw-radius-sm, 8px);
+  padding: 4px 10px;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.readerBtn:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.readerBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.readerBtn.pri {
+  background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-label-primary));
+  color: var(--dsw-alias-label-primary-foreground, #fff);
+  border-color: transparent;
+}
+
+.readerBtn.pri:hover {
+  opacity: 0.9;
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--dsha-font);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow: hidden;
+}
+
+.pageScroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.pageHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding-top: 28px;
+  flex-wrap: wrap;
+}
+
+[data-platform="darwin"] .pageHead {
+  padding-top: calc(28px + var(--dsh-frame-top-clearance, 0px));
+}
+
+.pageHead h1 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--dsw-alias-label-primary);
+}
+
+.pageSub {
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.saveBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--dsw-radius-md, 12px);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+  font-size: 12.5px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.toastFb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-overlay);
+  color: var(--dsw-alias-label-primary);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
+  font-size: 12.5px;
+}
+
+.toastAct {
+  background: none;
+  border: none;
+  color: var(--dsha-accent);
+  cursor: pointer;
+}
+
+.toastX {
+  background: none;
+  border: none;
+  color: var(--dsw-alias-label-tertiary);
+  cursor: pointer;
+}
+
+.toastStack {
+  position: fixed;
+  bottom: 18px;
+  right: 18px;
+  z-index: 9999;
+}
+
+.cardMore {
+  position: relative;
+  display: inline-flex;
+}
+
+.cardMenu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  min-width: 128px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--dsw-radius-md, 12px);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-overlay);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+
+.cardMenu > button {
+  border: none;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  border-radius: var(--dsw-radius-sm, 8px);
+  padding: 6px 9px;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  width: 100%;
+  font-family: inherit;
+}
+
+.cardMenu > button:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.dotFb {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--dsw-alias-label-tertiary);
+}
+
+.dotFb.done {
+  background: var(--dsha-success);
+}
+
+.dotFb.warning {
+  background: var(--dsha-warn);
+}
+
+.dotFb.ongoing {
+  background: var(--dsha-accent);
+}
+
+.dotFb.error {
+  background: var(--dsha-neg);
+}
+
+.switchFb {
+  display: inline-flex;
+  align-items: center;
+  width: 34px;
+  height: 20px;
+  border-radius: 999px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  padding: 2px;
+  cursor: pointer;
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.switchFb.on {
+  background: var(--dsha-accent);
+  justify-content: flex-end;
+}
+
+.switchThumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.modalFb {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(0, 0, 0, 0.45);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+.modalCard {
+  width: min(440px, 100%);
+  border-radius: var(--dsw-radius-xl, 20px);
+  background: var(--dsw-alias-bg-layer-1);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.inputWrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+}
