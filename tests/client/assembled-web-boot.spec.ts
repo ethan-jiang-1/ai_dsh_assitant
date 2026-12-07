@@ -101,7 +101,9 @@ describe('Built classic-script assembled Web boot with real dsh-web-app (Rung 4 
     const slots = ctx.get!('slots') as {
       snapshot(): Array<{ name: string; occupants?: Array<{ id?: string; key?: string }>; children?: unknown[] }>
     }
-    const flattenSlots = (nodes: ReturnType<typeof slots.snapshot>): Array<{ name: string; occupants: Array<{ id?: string; key?: string }> }> => {
+    const flattenSlots = (
+      nodes: ReturnType<typeof slots.snapshot>,
+    ): Array<{ name: string; occupants: Array<{ id?: string; key?: string }> }> => {
       const out: Array<{ name: string; occupants: Array<{ id?: string; key?: string }> }> = []
       const walk = (arr: unknown[]) => {
         for (const item of arr) {
@@ -118,7 +120,7 @@ describe('Built classic-script assembled Web boot with real dsh-web-app (Rung 4 
     const settingsGeneral = allSlots.find(s => s.name === 'settings.general.item')
     expect(settingsGeneral?.occupants.some(o => o.id === 'developer-tools')).toBe(true)
     const msgActions = allSlots.find(s => s.name === 'conversation.message.actions')
-    expect((msgActions?.occupants ?? []).some(o => String(o.id ?? '').includes('feedback'))).toBe(false)
+    expect((msgActions?.occupants ?? []).some(o => (o.id ?? '').includes('feedback'))).toBe(false)
 
     // Closed-set shortcut radar: catches newly added DSH shortcuts (like BUG-465 KeyP) before they ship unchecked.
     const shortcuts = ctx.get!('shortcuts') as {

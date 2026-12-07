@@ -58,7 +58,7 @@ async function cabinetAskDecision(harness: RealCabinetHarness, agent: Agent, toS
       signal: new AbortController().signal,
     } as never,
     async (): Promise<PreToolDecision> => ({ kind: 'allow' }),
-  ) as Promise<PreToolDecision>
+  )
 }
 
 describe('BUG-144: Lite-IFC taint cannot be laundered through parent scopes, subagents or sealed recall', () => {
@@ -293,7 +293,7 @@ describe('BUG-168: the hard guard and WriteApprover keep the front slot across a
     await harness.hostFiber.dispose()
     expect(harness.ctx.get('cabinetHost')).toBeUndefined()
     await harness.ctx.plugin(cabinetHostPlugin, { dataDir: harness.dataDir, deskDir: harness.deskDir })
-    const host = harness.ctx.get('cabinetHost') as CabinetHostService | undefined
+    const host = harness.ctx.get('cabinetHost')
     expect(host).toBeDefined()
 
     const agent = await harness.createAgent({
@@ -341,7 +341,7 @@ describe('BUG-168: the hard guard and WriteApprover keep the front slot across a
           'approval/request',
           { agent, toolName: 'write', callId: ToolCallId('bug168-write'), reason: 'write outside workspace sandbox' } as never,
           async () => 'rejected',
-        ) as string
+        )
         return { isError: false, value: {}, content: [] }
       },
     )
@@ -384,7 +384,7 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
         signal: new AbortController().signal,
       } as never,
       async (): Promise<PreToolDecision> => ({ kind: 'allow' }),
-    ) as PreToolDecision
+    )
     expect(cleanDecision.kind).toBe('allow')
 
     // Now taint Lobby with a real confidential read
@@ -411,7 +411,7 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
         signal: new AbortController().signal,
       } as never,
       async (): Promise<PreToolDecision> => ({ kind: 'allow' }),
-    ) as PreToolDecision
+    )
     expect(openAsk.kind).toBe('ask')
 
     // 2. Opening a matter WITHOUT initialSeat still inherits origin taint onto the new matter session
@@ -726,7 +726,9 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
       expect(readInA.isError).toBe(false)
       expect(harness.host.taint.effective(aSid, harness.host.parentChainOf(aSid)).confidentialRead).toBe(true)
       // Lobby and sibling Matter B MUST remain clean!
-      expect(harness.host.taint.effective(String(cleanLobby.id), harness.host.parentChainOf(String(cleanLobby.id))).confidentialRead).toBe(false)
+      expect(
+        harness.host.taint.effective(String(cleanLobby.id), harness.host.parentChainOf(String(cleanLobby.id))).confidentialRead,
+      ).toBe(false)
       expect(harness.host.taint.effective(bSid, harness.host.parentChainOf(bSid)).confidentialRead).toBe(false)
       const askFromB = await cabinetAskDecision(harness, agentB, extSeat.id)
       expect(askFromB.kind).toBe('allow')
@@ -759,16 +761,16 @@ describe('P3: First-class Knowledge Collections, kb_search & Refined Lite-IFC Ta
     const updatedSeats = manifest.seats.map(s => (
       s.id === chiefSeat.id
         ? {
-            ...s,
-            authorizedDirs: [
-              ...s.authorizedDirs,
-              { path: publicRefDir, mode: 'read' as const, classification: 'internal' as const, trust: 'curated' as const },
-            ],
-            knowledge: [
-              { id: 'vendor-docs', title: '外源供应商资料', scope: 'mount' as const, path: untrustedKbDir, classification: 'public' as const, trust: 'external-untrusted' as const, readOnly: true as const },
-              { id: 'board-kb', title: '董事会机密库', scope: 'mount' as const, path: confidentialKbDir, classification: 'confidential' as const, trust: 'curated' as const, readOnly: true as const },
-            ],
-          }
+          ...s,
+          authorizedDirs: [
+            ...s.authorizedDirs,
+            { path: publicRefDir, mode: 'read' as const, classification: 'internal' as const, trust: 'curated' as const },
+          ],
+          knowledge: [
+            { id: 'vendor-docs', title: '外源供应商资料', scope: 'mount' as const, path: untrustedKbDir, classification: 'public' as const, trust: 'external-untrusted' as const, readOnly: true as const },
+            { id: 'board-kb', title: '董事会机密库', scope: 'mount' as const, path: confidentialKbDir, classification: 'confidential' as const, trust: 'curated' as const, readOnly: true as const },
+          ],
+        }
         : s
     ))
     harness.host.commitManifest({ ...manifest, seats: updatedSeats }, manifest.revision)
@@ -908,7 +910,7 @@ describe('BUG-477: sessionReferenceResolver enforces Cabinet physical isolation 
     // `remoteExportCandidates` (`this.listCandidates`) interception + HMR unwind.
     class FakeSessionReferenceResolver extends Service {
       constructor(c: Context) {
-        super(c, 'sessionReferenceResolver' as never)
+        super(c, 'sessionReferenceResolver')
       }
       async listCandidates(_agent: Agent, _query?: string) {
         return origListCandidates()
@@ -921,14 +923,20 @@ describe('BUG-477: sessionReferenceResolver enforces Cabinet physical isolation 
       }
     }
     await harness.ctx.plugin(FakeSessionReferenceResolver)
-    const resolver = harness.ctx.get('sessionReferenceResolver' as never) as unknown as {
+    const resolver = (harness.ctx.get as (k: string) => {
       listCandidates: (agent: Agent, query?: string) => Promise<Array<{ sessionId: string }>>
       remoteExportCandidates: (agent: Agent, query?: string) => Promise<Array<{ sessionId: string }>>
-      prepare: (agent: Agent, content: unknown[], refs: Array<{ sessionId: string }>, route: { provider: string; model: string }) => Promise<unknown>
-    }
+      prepare: (
+        agent: Agent,
+        content: unknown[],
+        refs: Array<{ sessionId: string }>,
+        route: { provider: string; model: string },
+      ) => Promise<unknown>
+    })('sessionReferenceResolver')
     const route = { provider: 'mock', model: 'mock' }
 
-    // 1. External (public-web) seat sees ZERO cross-session candidates (both direct & remote RPC) and is hard-denied on prepare (with Lite-IFC audit)
+    // 1. External (public-web) seat sees ZERO cross-session candidates (both direct & remote RPC)
+    // and is hard-denied on prepare (with Lite-IFC audit)
     expect(await resolver.listCandidates(extAgent)).toEqual([])
     expect(await resolver.remoteExportCandidates(extAgent)).toEqual([])
     await expect(resolver.prepare(extAgent, [], [{ sessionId: finSid }], route)).rejects.toThrow(/Cabinet isolation/i)

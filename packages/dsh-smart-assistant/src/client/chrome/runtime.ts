@@ -2,7 +2,7 @@
  * Module-table `require` bridge handed to the classic-script client factory.
  * @module dsh-smart-assistant/client/runtime
  */
-import type { ClientRequire } from './contracts'
+import type { ClientContext, ClientRequire } from './contracts'
 
 const bound: { require?: ClientRequire } = {}
 
@@ -10,13 +10,13 @@ export function bindClientRequire(require: ClientRequire): void {
   bound.require = require
 }
 
-export function clientRequire<T = unknown>(specifier: string): T {
+export function clientRequire(specifier: string): unknown {
   if (bound.require == null) throw new Error('client factory not materialized — no module-table require is bound')
-  return bound.require(specifier) as T
+  return bound.require(specifier)
 }
 
 export function reactSurface(): typeof import('react') {
-  return clientRequire<typeof import('react')>('react')
+  return clientRequire('react') as typeof import('react')
 }
 
 export const createElement: typeof import('react')['createElement'] = ((
@@ -44,21 +44,44 @@ export function provideOptionalService(ctx: { readonly root: object }, name: str
     if (wasTop) optSub.get(ctx.root)?.forEach((fn) => { fn() })
   }
 }
-export function readOptionalService<T>(
+export interface OptionalServiceMap {
+  readonly sessions: ClientContext['sessions']
+  readonly remote: ClientContext['remote']
+  readonly 'remote.userQuestions': NonNullable<ClientContext['remote']>['userQuestions']
+}
+
+export function readOptionalService<K extends keyof OptionalServiceMap>(
+  ctx: { readonly root?: object; readonly get?: (n: string) => unknown },
+  name: K,
+): OptionalServiceMap[K] | undefined
+export function readOptionalService(
   ctx: { readonly root?: object; readonly get?: (n: string) => unknown },
   name: string,
-): T | undefined {
+): unknown
+export function readOptionalService(
+  ctx: { readonly root?: object; readonly get?: (n: string) => unknown },
+  name: string,
+): unknown {
   const stack = ctx.root != null ? optSvc.get(ctx.root)?.get(name) : undefined
-  const cached = stack != null && stack.length > 0 ? stack[stack.length - 1]!.svc : undefined
-  if (cached != null) return cached as T
+  const cached = stack != null && stack.length > 0 ? stack[stack.length - 1]?.svc : undefined
+  if (cached != null) return cached
   try {
     const viaGet = ctx.get?.(name)
-    if (viaGet != null) return viaGet as T
+    if (viaGet != null) return viaGet
   } catch { /* uninjected Cordis service */ }
   if (name.includes('.')) return undefined
-  try { return (ctx as Readonly<Record<string, unknown>>)[name] as T | undefined } catch { return undefined }
+  try { return (ctx as Readonly<Record<string, unknown>>)[name] } catch { return undefined }
 }
 export function subscribeOptionalServices(ctx: { readonly root?: object }, fn: () => void): () => void {
   if (ctx.root == null) return () => {}
   const set = optSub.get(ctx.root) ?? new Set<() => void>(); optSub.set(ctx.root, set); set.add(fn); return () => { set.delete(fn) }
+}
+export function mountedSid(ctx: ClientContext): string | undefined {
+  return ctx.sidebarRight?.mounted?.getSnapshot()
+}
+export function useMountedSessionId(ctx: ClientContext): string | undefined {
+  const { useEffect, useState } = reactSurface(), m = ctx.sidebarRight?.mounted
+  const [sid, setSid] = useState<string | undefined>(() => m?.getSnapshot())
+  useEffect(() => { setSid(m?.getSnapshot()); return m?.subscribe?.(() => { setSid(m.getSnapshot()) }) }, [m])
+  return sid
 }

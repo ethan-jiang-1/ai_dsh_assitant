@@ -25,7 +25,7 @@ import {
 } from 'cabinet-core'
 import { inspectValidInboxFile } from './inbox-watcher.ts'
 import type { SubsystemLogger } from './observability.ts'
-import { CabinetDomainError, nowIso } from './roster-shared.ts'
+import { CabinetDomainError, nowIso, type RunRoutineResult } from './roster-shared.ts'
 import {
   createScheduleForSession,
   deleteScheduleById,
@@ -104,6 +104,10 @@ export class RoutineCoordinator {
     return this.getRoutines().find(r => r.enabled && r.trigger === 'desk-inbox')
   }
 
+  private currentRoutineSync(): Promise<ReadonlyMap<string, string>> | undefined {
+    return this.routineSyncInFlight
+  }
+
   /**
    * V4-S3: Project enabled `schedule` routines onto native DSH `ctx.schedule` on the target seat.
    * Single-flight with one queued rerun (BUG-160).
@@ -111,7 +115,8 @@ export class RoutineCoordinator {
   async syncRoutineSchedules(): Promise<ReadonlyMap<string, string>> {
     if (this.routineSyncInFlight !== undefined) {
       await this.routineSyncInFlight.catch(() => {})
-      if (this.routineSyncInFlight !== undefined) return this.routineSyncInFlight
+      const pending = this.currentRoutineSync()
+      if (pending !== undefined) return pending
     }
     const run = this.runSyncRoutineSchedules().finally(() => {
       if (this.routineSyncInFlight === run) this.routineSyncInFlight = undefined
@@ -142,8 +147,9 @@ export class RoutineCoordinator {
     const allLive = await listLiveSchedules(schedSvc).catch(() => [] as ScheduleCatalogEntry[])
     for (const entry of allLive) {
       const targetSid = scheduleTargetSessionId(entry)
-      if (targetSid !== undefined && existingBySession.has(targetSid)) {
-        existingBySession.get(targetSid)!.push(entry)
+      const bucket = targetSid !== undefined ? existingBySession.get(targetSid) : undefined
+      if (bucket !== undefined) {
+        bucket.push(entry)
       }
     }
 
@@ -412,13 +418,7 @@ export class RoutineCoordinator {
     queryOrId: string,
     triggerContext?: string,
     trigger?: { readonly kind: RoutineTriggerKind; readonly files?: readonly string[] },
-  ): Promise<{
-    readonly routine: RoutineSpec
-    readonly sessionId?: string
-    readonly seatId: string
-    readonly skipped?: boolean
-    readonly notice?: string
-  }> {
+  ): Promise<RunRoutineResult> {
     const host = this.ctx.cabinetHost
     const list = this.getRoutines()
     const routine = findRoutineByQuery(list, queryOrId)

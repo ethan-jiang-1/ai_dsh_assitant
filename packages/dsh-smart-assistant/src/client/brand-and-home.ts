@@ -5,7 +5,7 @@ import type { ClientContext } from './chrome/contracts'
 import { archiveMatterWithToast, injectSlots, openSessionAndClose, svgBox } from './chrome/cards'
 import { currentProductLang, tr, useProductLang } from './chrome/i18n'
 import { rdrBtn, dv, toastOk, toastWarn } from './chrome/primitives'
-import { createElement as ce, reactSurface, readOptionalService, type El } from './chrome/runtime'
+import { createElement as ce, mountedSid as getMountedSid, reactSurface, readOptionalService, type El } from './chrome/runtime'
 
 export const CABINET_HOME_PANEL_ID = 'cabinet-home'
 
@@ -72,7 +72,7 @@ function useBrandAnchor(ctx: ClientContext, store: CabinetClientStore, checkRail
     openPrimaryAssistant(ctx, store)
   }
   useEffect(() => {
-    const btn = ref.current?.closest?.('button'); if (!btn || !trigger(ref.current)) return undefined
+    const btn = ref.current?.closest('button'); if (!btn || !trigger(ref.current)) return undefined
     const entry = brandBtnAria.get(btn) ?? { orig: btn.getAttribute('aria-label'), count: 0 }
     entry.count += 1; brandBtnAria.set(btn, entry)
     btn.setAttribute('aria-label', tr('回到私人主理人', 'Return to Personal Assistant', lang))
@@ -145,15 +145,16 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
     slots.inject('settings.general.item', () => slots.register({ name: 'settings.general.item', id: 'developer-tools', order: 15, priority: -10 }, (() => null))),
   ])
   ctx.effect(() => {
-    const stopLayout = ctx.layout?.panelInfo?.subscribe?.(() => {
+    const activePanel = (): string | null => ctx.layout?.panelInfo.getSnapshot().activePanelId ?? null
+    const stopLayout = ctx.layout?.panelInfo.subscribe(() => {
       try {
-        if (ctx.layout?.panelInfo.getSnapshot().activePanelId === CABINET_HOME_PANEL_ID) openPrimaryAssistant(ctx, store)
+        if (activePanel() === CABINET_HOME_PANEL_ID) openPrimaryAssistant(ctx, store)
       } catch { /* startup */ }
     })
     const activeMainSid = (): string | undefined => {
-      const byId = readOptionalService<ClientContext['sessions']>(ctx, 'sessions')?.list?.getSnapshot().byId
+      const byId = readOptionalService(ctx, 'sessions')?.list?.getSnapshot().byId
       return (byId ? Object.entries(byId).find(([, v]) => (v?.retainedBy?.mainView ?? 0) > 0)?.[0] : undefined)
-        ?? ctx.sidebarRight?.mounted?.getSnapshot()
+        ?? getMountedSid(ctx)
     }
     const blockEvent = (e: Event): void => {
       e.preventDefault()
@@ -162,7 +163,7 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
     }
     const focusComp = (): void => {
       setTimeout(() => {
-        document.querySelector<HTMLElement>('[data-composer-input][contenteditable="true"], [data-composer-input] textarea, .dsw-composer [contenteditable="true"]')?.focus?.()
+        document.querySelector<HTMLElement>('[data-composer-input][contenteditable="true"], [data-composer-input] textarea, .dsw-composer [contenteditable="true"]')?.focus()
       }, 0)
     }
     const warnKeyToast = (zh: string, en: string, e: Event): void => { blockEvent(e); toastWarn(tr(zh, en, currentProductLang())) }
@@ -172,7 +173,7 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
     const inHdr = (t: EventTarget | null): boolean => typeof Element !== 'undefined' && t instanceof Element && t.closest('header[data-window-drag]') !== null
     const onCtx = (e: Event): void => { if (inHdr(e.target)) blockEvent(e) }
     const onClick = (e: MouseEvent): void => {
-      if ((ctx.layout?.panelInfo.getSnapshot().activePanelId ?? null) !== 'schedules' || !(e.target instanceof Element)) return
+      if (activePanel() !== 'schedules' || !(e.target instanceof Element)) return
       const btn = e.target.closest('button'), mi = e.target.closest('[role="menuitem"]'), menu = mi?.closest('[role="menu"]')
       const btnGrp = btn?.closest('[data-testid="task-manager-page"] [role="group"]')
       const isNewBtn = btn !== null
@@ -199,7 +200,7 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
         blockEvent(e); toastOk(tr('直接在此交代新事项即可', 'Start any new matter right here', lang)); focusComp(); return
       }
       if ((isAlt || isBare) && e.code === 'KeyO') { warnKeyToast('请在「我的幕僚 → 高级设置」管理工作台目录', 'Manage desk directory in My Team → Advanced', e); return }
-      if ((isAlt || isBare) && e.code === 'KeyP' && (ctx.layout?.panelInfo.getSnapshot().activePanelId ?? null) === null) {
+      if ((isAlt || isBare) && e.code === 'KeyP' && activePanel() === null) {
         const sid = activeMainSid(), st = store.getSnapshot()
         if (st.ready && sid != null && scopeSessionContext(st, sid).isEphemeral) {
           warnKeyToast('临时对话独立隔离，不支持检索工作台文件；请切回主理人或具体事项。', 'Temporary chat is isolated from desk file search; switch to Lobby or a Matter.', e); return
@@ -207,7 +208,7 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
       }
       if (isAlt && e.code === 'KeyG') { warnKeyToast('请通过事项或「我的幕僚」管理名称', 'Rename items from My Team or matter records', e); return }
       if (((!isDesktop && isShift) || (isDesktop && isAlt)) && e.code === 'KeyF') { warnKeyToast('为保障事项与席位隔离，不支持直接分叉会话', 'Forking is disabled to preserve seat & matter isolation', e); return }
-      if (!((!isDesktop && isAlt) || (isDesktop && (isShift || isAlt))) || e.code !== 'KeyA' || (ctx.layout?.panelInfo.getSnapshot().activePanelId ?? null) !== null) return
+      if (!((!isDesktop && isAlt) || (isDesktop && (isShift || isAlt))) || e.code !== 'KeyA' || activePanel() !== null) return
       const sid = activeMainSid(); if (sid == null) return
       const st = store.getSnapshot(), matter = (st.matters ?? []).find(m => m.sessionId === sid && m.status !== 'archived')
       if (matter != null) { blockEvent(e); void archiveMatterWithToast(ctx, store, matter, lang, true); return }

@@ -1,8 +1,8 @@
 /**
  * Pure presentation helpers (`stripUnsafeHtml`, `MarkdownSafe`) rendered with React text nodes only.
- * @module dsh-smart-assistant/client/hub/markdown-safe
+ * @module dsh-smart-assistant/client/chrome/markdown-safe
  */
-import { createElement as ce, type El } from '../chrome/runtime'
+import { createElement as ce, type El } from './runtime'
 
 /**
  * BUG-170: React renders every node as an escaped text child (no `dangerouslySetInnerHTML`, no
@@ -30,7 +30,7 @@ function renderInline(line: string, prefix: string, onOpenCitation?: (target: st
   )
   let cursor = 0, idx = 0
   for (const m of line.matchAll(/(\*\*[^*]+\*\*|`[^`]+`|\[[^\]\n]+\]\((?:https?:\/\/[^)\s]+|(?:[^()\s]|\([^)\s]*\))+)\))/gu)) {
-    const start = m.index ?? 0
+    const start = m.index
     if (start > cursor) out.push(line.slice(cursor, start))
     const raw = m[0]
     if (raw.startsWith('**')) out.push(ce('strong', { key: `${prefix}:b:${idx++}` }, raw.slice(2, -2)))
@@ -69,9 +69,9 @@ export function MarkdownSafe(props: MarkdownSafeProps): El {
       while (i < lines.length && !(lines[i] ?? '').trim().startsWith('```')) { code.push(lines[i] ?? ''); i++ }
       if (i < lines.length) i++; blocks.push(ce('pre', { key: `pre:${bk++}`, className: 'dsha-md-pre' }, ce('code', undefined, code.join('\n')))); continue
     }
-    const h = /^(#{1,3})\s+(.+)$/u.exec(trimmed)
-    if (h !== null) { const tag = h[1]!.length === 1 ? 'h3' : h[1]!.length === 2 ? 'h4' : 'h5'
-      blocks.push(ce(tag, { key: `h:${bk++}`, style: { margin: '10px 0 5px', fontWeight: 600 } }, ...renderInline(h[2]!, `hi:${bk}`, props.onOpenCitation))); i++; continue }
+    const h = /^(#{1,3})\s+(.+)$/u.exec(trimmed), hPrefix = h?.[1], hText = h?.[2]
+    if (hPrefix !== undefined && hText !== undefined) { const tag = hPrefix.length === 1 ? 'h3' : hPrefix.length === 2 ? 'h4' : 'h5'
+      blocks.push(ce(tag, { key: `h:${bk++}`, style: { margin: '10px 0 5px', fontWeight: 600 } }, ...renderInline(hText, `hi:${bk}`, props.onOpenCitation))); i++; continue }
     if (trimmed.startsWith('> ')) {
       const q: string[] = []
       while (i < lines.length && (lines[i] ?? '').trim().startsWith('> ')) { q.push((lines[i] ?? '').trim().slice(2)); i++ }

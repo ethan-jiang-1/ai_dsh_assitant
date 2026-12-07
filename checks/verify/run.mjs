@@ -41,6 +41,9 @@ import {
   privateMockRegressionProblems,
   hostFsGatewayProblems,
   topLevelAwaitProblems,
+  pluginEntryExtraExportProblems,
+  unknownCastRatchetProblems,
+  clientDomainGraphProblems,
   pinProblems,
   tagVersionProblems,
   dependencyPoseProblems,
@@ -50,6 +53,8 @@ import {
   importResolutionProblems,
   runtimeTsconfigProblems,
   gateWiringProblems,
+  languageDisciplineProblems,
+  exportJsdocProblems,
   compositionHygieneProblems,
   blueprintPackIntegrityProblems,
   clientSlotTargetProblems,
@@ -62,6 +67,7 @@ import {
   selfContainmentProblems,
   builtEsmExportProblems,
   publishedClosureProblems,
+  nodeNextTypesProblems,
   docsLinksAndPathsProblems,
   docsBacklogLinkProblems,
   backlogConsistencyProblems,
@@ -81,6 +87,20 @@ import { tmpDir } from '../../tools/dev/tmp.mjs'
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const coreDir = join(repoRoot, 'packages', 'cabinet-core')
 const packageDir = join(repoRoot, 'packages', 'dsh-smart-assistant')
+const fast = process.argv.includes('--fast')
+
+let cachedRepoFiles
+function repoWorkingTreeFiles() {
+  if (cachedRepoFiles !== undefined) return cachedRepoFiles
+  cachedRepoFiles = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+  })
+    .split('\0')
+    .filter(p => Boolean(p) && existsSync(join(repoRoot, p)) && statSync(join(repoRoot, p)).isFile())
+  return cachedRepoFiles
+}
 
 const readFileObjs = (paths) => paths.filter(existsSync).map(p => ({ path: relative(repoRoot, p), text: read(p) }))
 
@@ -131,16 +151,32 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
   const clientSources = readFileObjs(walk(join(packageDir, 'src', 'client'), ['.ts', '.tsx']))
   const testSources = readFileObjs(walk(join(repoRoot, 'tests'), ['.ts', '.tsx', '.mts']))
   const hostSources = readFileObjs(walk(join(packageDir, 'src', 'host'), ['.ts']))
+  const pluginEntries = readFileObjs(functionPluginEntryFiles())
+  const clientEntryPath = join(packageDir, 'src', 'client', 'index.ts')
+  const clientEntry = existsSync(clientEntryPath) ? { path: relative(repoRoot, clientEntryPath), text: read(clientEntryPath) } : undefined
+  const castScanFiles = repoWorkingTreeFiles()
+    .filter(p =>
+      !p.startsWith('vendor/')
+      && !p.startsWith('packages/dsh-smart-assistant/lib/')
+      && !p.startsWith('runtime/')
+      && !p.startsWith('_dist/')
+      && !p.includes('node_modules/')
+      && /\.(?:[cm]?[jt]s|[jt]sx)$/u.test(p))
+    .map(p => ({ path: p, text: read(join(repoRoot, p)) }))
+  const unknownCastBaseline = JSON.parse(read(join(repoRoot, 'checks', 'gates', 'unknown-casts.baseline.json')))
   return [
     ...nonEmptyCorpusProblems('gate 02 clientSources', clientSources),
     ...nonEmptyCorpusProblems('gate 02 hostSources', hostSources),
     ...nonEmptyCorpusProblems('gate 02 testSources', testSources),
     ...dshCrossVersionGuardrailProblems({ sources: pkgAndCoreSources }),
     ...topLevelAwaitProblems({ sources: pkgAndCoreSources }),
-    ...functionPluginExportShapeProblems({ entries: readFileObjs(functionPluginEntryFiles()) }),
+    ...functionPluginExportShapeProblems({ entries: pluginEntries }),
+    ...pluginEntryExtraExportProblems({ repoRoot, entries: pluginEntries, clientEntry }),
+    ...unknownCastRatchetProblems({ files: castScanFiles, baseline: unknownCastBaseline }),
+    ...clientDomainGraphProblems({ clientSources }),
     ...protocolConstantSyncProblems({
       sourcesTsText: read(join(coreDir, 'src', 'roster', 'sources.ts')),
-      probeFiles: readFileObjs(walk(join(repoRoot, 'probes'), ['.mjs'])),
+      probeFiles: readFileObjs(walk(join(repoRoot, 'probes'), ['.mjs', '.ts'])),
     }),
     ...clientAntiPatternProblems({ clientSources }),
     ...privateMockRegressionProblems({ testSources }),
@@ -188,16 +224,29 @@ check('gate 06: tsconfig resolution, peer dependency pose, --noEmit typecheck & 
   ...importResolutionProblems({
     repoRoot,
     baseText: read(join(repoRoot, 'tsconfig.base.json')),
-    sources: walk(join(packageDir, 'src'), ['.ts']).map(p => ({ path: p, text: read(p) })),
+    sources: walk(join(packageDir, 'src'), ['.ts', '.tsx']).map(p => ({ path: p, text: read(p) })),
     exists: existsSync,
   }),
   ...runtimeTsconfigProblems({
     runtimeText: read(join(repoRoot, 'tsconfig.tsx.json')),
-    launcherText: read(join(repoRoot, 'tools', 'dev', 'dsh.mjs')),
+    launcherText: read(
+      existsSync(join(repoRoot, 'tools', 'dev', 'dsh.ts'))
+        ? join(repoRoot, 'tools', 'dev', 'dsh.ts')
+        : join(repoRoot, 'tools', 'dev', 'dsh.mjs'),
+    ),
     loadedByBoot: ['@deepseek-ai/dsh-app-boot', '@deepseek-ai/dsh-agent-preset-registry'],
     scriptsTsconfigText: read(join(repoRoot, 'tsconfig.scripts.json')),
   }),
   ...pathsFreshnessProblems(repoRoot),
+  ...languageDisciplineProblems({
+    files: repoWorkingTreeFiles(),
+    allowlist: JSON.parse(read(join(repoRoot, 'checks', 'gates', 'legacy-mjs-allowlist.json'))),
+  }),
+  ...exportJsdocProblems({
+    packageDir,
+    packageManifest: JSON.parse(read(join(packageDir, 'package.json'))),
+    tsconfigPath: join(repoRoot, 'tsconfig.base.json'),
+  }),
 ])
 
 check('gate 07: dual-end tsdown build freshness (Node + Browser) & classic-script safety', () => [
@@ -255,8 +304,8 @@ check('gate 08: YAML composition hygiene, blueprint pack integrity, closure rule
 
 check('gate 09: dual-home iron rule (no ambient DSH_HOME / ~/.dsh inheritance)', () =>
   dshHomeInheritanceProblems(readFileObjs([
-    ...walk(join(repoRoot, 'tools'), ['.mjs']),
-    ...walk(join(repoRoot, 'probes'), ['.mjs']),
+    ...walk(join(repoRoot, 'tools'), ['.mjs', '.ts']),
+    ...walk(join(repoRoot, 'probes'), ['.mjs', '.ts']),
   ])))
 
 check('gate 10: temporary files confined to runtime/tmp/', () =>
@@ -276,7 +325,7 @@ check('gate 11: commit safety, tracked residue & zero machine-local paths', () =
     .filter(p => existsSync(join(repoRoot, p)) && statSync(join(repoRoot, p)).isFile())
     .map(p => ({ path: p, size: statSync(join(repoRoot, p)).size }))
   const pathScanFiles = listed
-    .filter(p => !p.startsWith('vendor/') && !p.startsWith('notes/rejected/') && !p.startsWith('_backlog/') && /\.(?:ts|mjs|json|ya?ml|md|sh)$/.test(p) && p !== 'pnpm-lock.yaml' && existsSync(join(repoRoot, p)))
+    .filter(p => !p.startsWith('vendor/') && !p.startsWith('notes/rejected/') && !p.startsWith('_backlog/') && /\.(?:tsx?|mjs|json|ya?ml|md|sh)$/.test(p) && p !== 'pnpm-lock.yaml' && existsSync(join(repoRoot, p)))
     .map(p => ({ path: p, text: read(join(repoRoot, p)) }))
   return [
     ...commitSafetyProblems({
@@ -335,6 +384,16 @@ check('gate 12: published package self-containment, publication closure & bare N
     ...builtEsmExportProblems({
       libFiles: nodeJsObjs,
       resolvePackageExports: spec => exportMap[spec],
+    }),
+    ...nodeNextTypesProblems({
+      repoRoot,
+      packageDir,
+      packageManifest,
+      libDtsFiles: libFileObjs
+        .filter(f => /\.(?:d\.ts|d\.mts|d\.cts)$/.test(f.path))
+        .map(f => ({ path: relative(repoRoot, f.path), text: f.text })),
+      scratchDir: tmpDir('build-check'),
+      runTsc: !fast,
     }),
   ]
 })
@@ -462,7 +521,7 @@ check('gate 16: Agent Note tree/format/body/owner/discovery/pointers/archive & s
   ]
   const nonMarkdownNotePointerFiles = readFileObjs([
     ...walk(join(coreDir, 'src'), ['.ts']),
-    ...walk(join(packageDir, 'src'), ['.ts']),
+    ...walk(join(packageDir, 'src'), ['.ts', '.tsx']),
     ...walk(join(packageDir, 'presets'), ['.yml', '.yaml']),
     ...walk(join(packageDir, 'packs'), ['.yml', '.yaml']),
     join(packageDir, 'cordis.patch.yml'),
@@ -503,7 +562,6 @@ check('gate 16: Agent Note tree/format/body/owner/discovery/pointers/archive & s
   ]
 })
 
-const fast = process.argv.includes('--fast')
 const code = runChecks(checks, line => console.log(line), { fast })
 const budgetNotice = clientBudgetNotice({ clientDir: join(packageDir, 'src', 'client') })
 if (budgetNotice !== null) {

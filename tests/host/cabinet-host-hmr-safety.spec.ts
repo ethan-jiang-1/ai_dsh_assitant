@@ -171,7 +171,8 @@ describe('cabinet-host registry contributions are revocable (HMR safety)', () =>
     expect(deniedWrite.isError).toBe(true)
     expect(JSON.stringify(deniedWrite.content)).toContain('read-only')
 
-    // Native scoped SkillProvider exposes ONLY scoped curated skills + seat-private skill (never morning-brief/session-recall/market-sizing)
+    // Native scoped SkillProvider exposes ONLY scoped curated skills + seat-private skill
+    // (never morning-brief/session-recall/market-sizing)
     const beforeSkills = (await harness.ctx.skills.list({ cwd: harness.deskDir, scope: auditor })).map(s => s.name)
     expect(beforeSkills).toEqual(expect.arrayContaining(['finance-compliance', 'work-delivery', 'workspace-discovery', 'audit-checklist']))
     expect(beforeSkills).not.toContain('morning-brief')

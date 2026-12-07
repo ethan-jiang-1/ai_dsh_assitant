@@ -51,7 +51,7 @@ async function setupRealHttpHarness() {
   await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 })
   await ctx.plugin({ inject: [...connectionInject], apply: applyConnection })
   await ctx.plugin(cabinetRoster)
-  const roster = ctx.get('cabinetRoster' as never) as unknown as { reconcileSeats(): Promise<void> }
+  const roster = (ctx.get as (k: string) => { reconcileSeats(): Promise<void> })('cabinetRoster')
   await roster.reconcileSeats()
 
   const webServer = (ctx as unknown as {
@@ -87,16 +87,13 @@ async function setupRealHttpHarness() {
     throw new Error(`Expected browser auth cookie from ${authUrl}, got status=${tokenRes.status}`)
   }
 
-  const authedFetch = (path: string, init: RequestInit = {}) =>
-    fetch(`${origin}${path}`, {
-      ...init,
-      headers: {
-        cookie,
-        origin,
-        ...(init.body !== undefined ? { 'content-type': 'application/json' } : {}),
-        ...init.headers,
-      },
-    })
+  const authedFetch = (path: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers)
+    headers.set('cookie', cookie)
+    headers.set('origin', origin)
+    if (init.body !== undefined && !headers.has('content-type')) headers.set('content-type', 'application/json')
+    return fetch(`${origin}${path}`, { ...init, headers })
+  }
 
   return { harness, origin, cookie, authedFetch }
 }
@@ -140,7 +137,7 @@ describe('Real HTTP stack integration (WebServer + ClientConnection + ScheduleSe
 
     const afterCreate = await harness.ctx.schedule.list({})
     expect(afterCreate.items.length).toBe(beforeCount + 1)
-    expect(afterCreate.items.some(item => String(item.title ?? '').includes('实栈周一经营简报') || String(item.prompt ?? '').includes('本周经营要点'))).toBe(true)
+    expect(afterCreate.items.some(item => item.title.includes('实栈周一经营简报') || item.prompt.includes('本周经营要点'))).toBe(true)
 
     const disableRes = await authedFetch('/api/cabinet.routine', {
       method: 'POST',

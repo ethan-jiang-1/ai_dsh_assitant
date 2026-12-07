@@ -312,7 +312,7 @@ describe('Committed scenario transcripts replay through the real AgentLoop (rung
   it('negative control: assertNoUnknownToolInTranscript rejects poisoned tool/result logs before refresh or replay', () => {
     const scenario = loadScenarioDirectory('open-matter-ask-sealed')
     const committed = readCommittedTranscript(scenario)
-    expect(() => assertNoUnknownToolInTranscript(committed)).not.toThrow()
+    expect(() =>{  assertNoUnknownToolInTranscript(committed) }).not.toThrow()
 
     const poisonedLines = committed[0]!.trimEnd().split('\n').map((line) => {
       const parsed = JSON.parse(line) as { type?: string; data?: { message?: Record<string, unknown> } }
@@ -333,7 +333,7 @@ describe('Committed scenario transcripts replay through the real AgentLoop (rung
       return line
     })
     const poisonedLog = `${poisonedLines.join('\n')}\n`
-    expect(() => assertNoUnknownToolInTranscript([poisonedLog], ['synthetic.v4.jsonl']))
+    expect(() =>{  assertNoUnknownToolInTranscript([poisonedLog], ['synthetic.v4.jsonl']) })
       .toThrow(/UNKNOWN_TOOL/)
   })
 })

@@ -580,7 +580,7 @@ describe('cabinet-core 6-step rotation & schedule camelCase→snake_case convers
         },
         renameSession: async ({ sessionId, title }) => { trace.push(`rename:${sessionId}:${title}`) },
         pinSession: async (sid) => { trace.push(`pin:${sid}`) },
-        listSchedules: async (sid) => (sid === 'sess-a-1'
+        listSchedules: async sid => (sid === 'sess-a-1'
           ? [{ id: 'sch-a', kind: 'daily', title: 'Morning', prompt: 'Brief', time: '09:00:00', timeZone: 'Asia/Shanghai', scheduledAt: '2026-11-29T01:00:00Z' }]
           : []),
         createSchedule: async (sid, payload) => { trace.push(`createSched:${sid}:${payload.title}`); return { id: 'sch-a-new' } },
@@ -915,7 +915,7 @@ describe('rotation rollback and disabled-seat relocation', () => {
       createSchedule: async () => { log.push('createSchedule'); return { id: 'sch-new' } },
       deleteSchedule: async () => { log.push('deleteSchedule'); return { deleted: true } },
       archiveSession: async () => { log.push('archiveSession') },
-      saveManifest: async m => { log.push('saveManifest'); return m as never },
+      saveManifest: async (m) => { log.push('saveManifest'); return m },
       ...over,
     }
     return Object.assign(base, { log })

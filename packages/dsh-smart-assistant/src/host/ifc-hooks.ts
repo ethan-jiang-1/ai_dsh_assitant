@@ -35,7 +35,7 @@ import {
   DISPATCH_RESULT_SOURCE_KIND,
   MEMORY_NOTICE_SOURCE_KIND,
 } from 'cabinet-core'
-import { cabinetLogger, recordCabinetTrace } from './observability.ts'
+import { cabinetLogger, getOptionalCtxService, recordCabinetTrace } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 
 const UNTRUSTED_PRODUCER_TOOLS = new Set(['web_search', 'web_fetch'])
@@ -132,8 +132,8 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
           }
         }
       }
-      if (matchedKey !== undefined) {
-        const pending = pendingAskByCall.get(matchedKey)!
+      const pending = matchedKey !== undefined ? pendingAskByCall.get(matchedKey) : undefined
+      if (matchedKey !== undefined && pending !== undefined) {
         pendingAskByCall.delete(matchedKey)
         pendingAskByApprovalId.set(`${sid}:${approvalId}`, pending)
       }
@@ -144,7 +144,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       const pending = pendingAskByApprovalId.get(approvalKey)
       if (pending === undefined) return
       pendingAskByApprovalId.delete(approvalKey)
-      const rawOutcome = String(event.data.outcome)
+      const rawOutcome = event.data.outcome
       const outcome: 'allowed-once' | 'denied' = rawOutcome === 'allowed-once' ? 'allowed-once' : 'denied'
       const prefix = outcome === 'allowed-once'
         ? '高管裁决：允许一次 — '
@@ -226,7 +226,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     if (exec.name === 'web_fetch' && !hasOutboundHttpProxy(process.env)) {
       const resolveAddresses = host.ssrfLookup
         ?? (async (hostname: string): Promise<readonly string[]> => {
-          const rows = await dnsLookup(hostname, { all: true, verbatim: true })
+          const rows = await dnsLookup(hostname, { all: true, order: 'verbatim' })
           return rows.map(r => r.address)
         })
       for (const rawUrl of extractUrlArgs(args)) {
@@ -298,84 +298,58 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
           brief,
           contextFiles,
         })
-        if (decision.kind === 'deny') {
+        const callerSession = exec.agent.session
+        const recordIfcDecision = (
+          outcome: 'denied' | 'allowed-clean-query' | 'asked',
+          payloadHash: string,
+          detail: string,
+          reason?: string,
+        ): void => {
           appendIfcAuditEntry(host.dataDir, {
             timestamp: nowIso(),
             kind: 'ifc-transfer',
             seatId: seat.id,
             sessionId: sid,
             toolName: exec.name,
-            outcome: 'denied',
-            payloadHash: decision.payloadHash,
-            detail: decision.reason.slice(0, 240),
+            outcome,
+            payloadHash,
+            detail,
           })
-          recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
+          recordCabinetTrace(callerSession, 'plugin:cabinet/ifc-gate', {
             kind: 'ifc-transfer',
-            outcome: 'denied',
+            outcome,
             seatId: seat.id,
             targetSeatId: toSeat.id,
             toolName: exec.name,
-            ...(decision.payloadHash !== undefined ? { payloadHash: decision.payloadHash } : {}),
-            reason: decision.reason.slice(0, 200),
+            payloadHash,
+            ...(reason !== undefined ? { reason: reason.slice(0, 200) } : {}),
             confidentialRead: taint.confidentialRead,
             untrustedInput: taint.untrustedInput,
           }, { logger: log })
+        }
+        if (decision.kind === 'deny') {
+          recordIfcDecision('denied', decision.payloadHash, decision.reason.slice(0, 240), decision.reason)
           log.warn(`ifc-transfer denied ${seat.id}->${toSeat.id}: ${decision.reason.slice(0, 180)}`)
           return { kind: 'deny', reason: decision.reason }
         }
         if (decision.kind === 'allow' && decision.cleanQuery === true) {
-          appendIfcAuditEntry(host.dataDir, {
-            timestamp: nowIso(),
-            kind: 'ifc-transfer',
-            seatId: seat.id,
-            sessionId: sid,
-            toolName: exec.name,
-            outcome: 'allowed-clean-query',
-            payloadHash: decision.payloadHash,
-            detail: `动态 IFC 放行干净公开检索（confidentialRead=false，无附件）→ ${toSeat.displayName}`,
-          })
-          recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
-            kind: 'ifc-transfer',
-            outcome: 'allowed-clean-query',
-            seatId: seat.id,
-            targetSeatId: toSeat.id,
-            toolName: exec.name,
-            ...(decision.payloadHash !== undefined ? { payloadHash: decision.payloadHash } : {}),
-            confidentialRead: taint.confidentialRead,
-            untrustedInput: taint.untrustedInput,
-          }, { logger: log })
+          recordIfcDecision(
+            'allowed-clean-query',
+            decision.payloadHash,
+            `动态 IFC 放行干净公开检索（confidentialRead=false，无附件）→ ${toSeat.displayName}`,
+          )
         }
         if (decision.kind === 'ask') {
-          const detail = (decision.displayReason?.zh || decision.reason).slice(0, 240)
+          const detail = (decision.displayReason.zh || decision.reason).slice(0, 240)
           pendingAskByCall.set(`${sid}:${String(exec.callId)}`, {
             kind: 'ifc-transfer',
             seatId: seat.id,
             sessionId: sid,
             toolName: exec.name,
-            ...(decision.payloadHash !== undefined ? { payloadHash: decision.payloadHash } : {}),
-            detail,
-          })
-          appendIfcAuditEntry(host.dataDir, {
-            timestamp: nowIso(),
-            kind: 'ifc-transfer',
-            seatId: seat.id,
-            sessionId: sid,
-            toolName: exec.name,
-            outcome: 'asked',
             payloadHash: decision.payloadHash,
             detail,
           })
-          recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
-            kind: 'ifc-transfer',
-            outcome: 'asked',
-            seatId: seat.id,
-            targetSeatId: toSeat.id,
-            toolName: exec.name,
-            ...(decision.payloadHash !== undefined ? { payloadHash: decision.payloadHash } : {}),
-            reason: decision.reason.slice(0, 200),
-            confidentialRead: taint.confidentialRead,
-            untrustedInput: taint.untrustedInput,
-          }, { logger: log })
+          recordIfcDecision('asked', decision.payloadHash, detail, decision.reason)
           return {
             kind: 'ask',
             reason: decision.reason,
@@ -395,7 +369,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       // auto-reject within milliseconds and silently truncate multi-file deliverables
       // mid-flight (BUG-095/096). Degrade to allow + audit; the hard guard remains the
       // security boundary for sensitive operations and unauthorized paths.
-      const approvalPolicy = exec.agent.session?.header?.origin === 'subagent' ? 'never' as const : 'interactive' as const
+      const approvalPolicy = exec.agent.session.header.origin === 'subagent' ? 'never' as const : 'interactive' as const
       const evalRes = host.writeBudget.evaluatePreExecute(sid, exec.name, { targetLabel: targetPath, approvalPolicy })
       if (evalRes.stage === 'overflow-allow' && evalRes.reason !== undefined) {
         const detail = (evalRes.displayReason?.zh || evalRes.reason).slice(0, 240)
@@ -599,7 +573,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     // 4b. Committed write budget tracking & soft reminder via `additionalContexts`
     if (exec.name === 'write' || exec.name === 'edit') {
       const committed = host.writeBudget.recordCommittedWrite(sid, exec.name)
-      const isNeverSeat = exec.agent.session?.header?.origin === 'subagent'
+      const isNeverSeat = exec.agent.session.header.origin === 'subagent'
       const cap = host.writeBudget.hardLimit - 1
       // Warn inside the free band, and after the wall: never-seats are overflow-allowed
       // (BUG-096), interactive seats may be approved past the ask — the seat deserves the
@@ -678,10 +652,8 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     if (targetSid === callerSid) return false
     const agentsSvc = ctx.get('agents') as { get?: (id: unknown) => { session?: { header?: { parentSession?: unknown } } } | undefined } | undefined
     const targetAgent = agentsSvc?.get?.(targetSid)
-    const isDirectChild = (
-      targetAgent?.session?.header?.parentSession !== undefined
-      && String(targetAgent.session.header.parentSession) === callerSid
-    )
+    const targetParent = targetAgent?.session?.header?.parentSession
+    const isDirectChild = (typeof targetParent === 'string' && targetParent === callerSid)
       || (host.rootSessionIdOf(targetSid) === callerSid && targetSid !== callerSid)
     if (isDirectChild) return true
     const role = host.classifySessionRole(agent)
@@ -693,20 +665,20 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     return true
   }
   ctx.inject(['sessionReferenceResolver' as never], (refCtx) => {
-    const resolver = refCtx.get('sessionReferenceResolver' as never) as SessionRefResolverLike | undefined
+    const resolver = getOptionalCtxService(refCtx, 'sessionReferenceResolver') as SessionRefResolverLike | undefined
     if (resolver === undefined || typeof resolver.listCandidates !== 'function' || typeof resolver.prepare !== 'function') return
     refCtx.effect(() => {
       const origList = resolver.listCandidates
       const origPrepare = resolver.prepare
       resolver.listCandidates = async function guardedListCandidates(agent, query = '', limit, signal) {
         const list = await origList.call(this, agent, query, limit, signal)
-        return list.filter(item => isSessionReferenceAllowed(agent, String(item.sessionId)))
+        return list.filter(item => isSessionReferenceAllowed(agent, item.sessionId))
       }
       resolver.prepare = async function guardedPrepare(agent, content, references, route, signal) {
         const typedAgent = agent as Parameters<CabinetHostService['classifySessionRole']>[0]
         const callerSid = String(typedAgent.id)
-        for (const ref of references ?? []) {
-          const targetSid = String(ref.sessionId)
+        for (const ref of references) {
+          const targetSid = ref.sessionId
           if (!isSessionReferenceAllowed(agent, targetSid)) {
             const seat = host.resolveEffectiveSeat(typedAgent)
             appendIfcAuditEntry(host.dataDir, {

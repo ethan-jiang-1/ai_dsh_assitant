@@ -145,15 +145,16 @@ export function assessSeatVerification(input: {
 }): SeatVerificationAssessment {
   const check = crossCheckDeclaredNumbers(input.documentText, input.declared)
   const totalProblems = input.declaredTotalProblems ?? []
-  if (check.mismatches.length > 0) {
-    const first = check.mismatches[0]!
-    const reason = first.reason === 'not-finite'
-      ? `「${first.label}」不是有限数字`
-      : `「${first.label}」= ${String(first.value)} 在交付正文里找不到，宿主无法复算`
+  const [firstMismatch] = check.mismatches
+  if (firstMismatch !== undefined) {
+    const reason = firstMismatch.reason === 'not-finite'
+      ? `「${firstMismatch.label}」不是有限数字`
+      : `「${firstMismatch.label}」= ${String(firstMismatch.value)} 在交付正文里找不到，宿主无法复算`
     return { ...check, trust: 'seat-declared', downgradeReason: reason }
   }
-  if (totalProblems.length > 0) {
-    return { ...check, trust: 'seat-declared', downgradeReason: totalProblems[0]! }
+  const [firstTotalProblem] = totalProblems
+  if (firstTotalProblem !== undefined) {
+    return { ...check, trust: 'seat-declared', downgradeReason: firstTotalProblem }
   }
   if (check.checked === 0) {
     return { ...check, trust: 'seat-declared', downgradeReason: '核验记录没有声明任何可复算的数字' }

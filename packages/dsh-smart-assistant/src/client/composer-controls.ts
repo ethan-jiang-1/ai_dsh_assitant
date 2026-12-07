@@ -8,8 +8,8 @@ import { fmtRoutineTrigger } from './chrome/cards'
 import type { ClientContext, CommandUiContract } from './chrome/contracts'
 import { CABINET_ROUTINES_PANEL_ID } from './routines-panel'
 import { currentProductLang, fmtErr, tr, useT } from './chrome/i18n'
-import { NIcon, NMenu, showCabinetToast, smBtn, useBusyLock, sp, toastOk, toastWarn } from './chrome/primitives'
-import { createElement as ce, reactSurface, readOptionalService, subscribeOptionalServices, type El } from './chrome/runtime'
+import { NIcon, NMenu, hBtn, showCabinetToast, smBtn, useBusyLock, sp, tdv, tid, toastOk, toastWarn } from './chrome/primitives'
+import { createElement as ce, mountedSid, reactSurface, readOptionalService, subscribeOptionalServices, type El } from './chrome/runtime'
 
 const tierCode = (preset: string, lang: 'zh' | 'en'): string => preset === 'cabinet-sealed' ? tr('断网', 'Offline', lang) : preset === 'cabinet-external' ? tr('外联', 'Web', lang) : tr('协调', 'Coord', lang)
 
@@ -34,7 +34,7 @@ type NativeModelDirectory = {
   load?: () => Promise<ReturnType<NativeModelDirectory['store']['getSnapshot']>>
   select: (
     selection: { provider: string; model: string; reasoningEffort?: string },
-  ) => Promise<{ ok?: boolean; error?: { message?: string } }>
+  ) => Promise<{ ok?: boolean; error?: { code?: string; message?: string } }>
 }
 
 /** BUG-129: the vendor per-session model selection service, bound once (optional dependency). */
@@ -47,13 +47,14 @@ function readProjectedModelSelection(
   ctx: ClientContext,
   sid: string | undefined,
 ): { next?: { reasoningEffort?: string } | null; lastUsed?: { reasoningEffort?: string } | null } | undefined {
-  const sessions = sid != null ? readOptionalService<ClientContext['sessions']>(ctx, 'sessions') : undefined
-  return sessions == null ? undefined
-    : (sessions.binding?.(sid!)?.session?.projections?.faceOf?.('modelSelection')?.getSnapshot()
-      ?? sessions.list?.getSnapshot().projectionsBySession?.[sid!]?.values?.modelSelection) as {
-        next?: { reasoningEffort?: string } | null
-        lastUsed?: { reasoningEffort?: string } | null
-      } | undefined
+  if (sid == null) return undefined
+  const sessions = readOptionalService(ctx, 'sessions')
+  if (sessions == null) return undefined
+  return (sessions.binding?.(sid)?.session?.projections?.faceOf?.('modelSelection')?.getSnapshot()
+    ?? sessions.list?.getSnapshot().projectionsBySession?.[sid]?.values?.modelSelection) as {
+      next?: { reasoningEffort?: string } | null
+      lastUsed?: { reasoningEffort?: string } | null
+    } | undefined
 }
 
 function readNativeModelState(
@@ -90,9 +91,12 @@ export async function syncDepthToNative(sid: string, deep: boolean, hasExplicitS
     if (target == null) return { ok: false, ...(high != null ? { high } : {}) }
     if (hasExplicitSelection && target.id === current.reasoningEffort) return { ok: true, ...(high != null ? { high } : {}) }
     const result = await directory.select({ provider: current.provider, model: current.model, reasoningEffort: target.id })
-    const errCode = (result?.error as { code?: string } | undefined)?.code
-    if (result?.ok === false && (snapshot.routable === false || errCode === 'session/model-unavailable' || /model-unavailable|before sending a message/iu.test(result.error?.message ?? ''))) return { ok: true }
-    return { ok: result?.ok !== false, ...(high != null ? { high } : {}) }
+    const errCode = result.error?.code
+    if (
+      result.ok === false
+      && (snapshot.routable === false || errCode === 'session/model-unavailable' || /model-unavailable|before sending a message/iu.test(result.error?.message ?? ''))
+    ) return { ok: true }
+    return { ok: result.ok !== false, ...(high != null ? { high } : {}) }
   } catch { return { ok: false } }
 }
 export async function applyTurnIntentWithSync(
@@ -115,7 +119,7 @@ export function createComposerControls(ctx: ClientContext, store: CabinetClientS
     const [lang, t] = useT(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store)
     const [busy, lock] = useBusyLock(), [menuOpen, setMenuOpen] = useState(false)
     const [modelEpoch, bumpModel] = useState(0), [svcEpoch, bumpSvc] = useState(0)
-    const activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot(), syncingRef = useRef(false)
+    const activeSid = sessionId ?? mountedSid(ctx), syncingRef = useRef(false)
     const lastProjRef = useRef<{ sid: string; effort?: string } | undefined>(undefined)
     useEffect(() => { store.probeUnknownSession(activeSid) }, [activeSid, state.ready])
     useEffect(() => { const onMd = () =>{
@@ -129,14 +133,14 @@ export function createComposerControls(ctx: ClientContext, store: CabinetClientS
       try { return modelDirectories.directoryFor(activeSid).store.subscribe?.(() =>{  bumpModel(n => n + 1) }) } catch { return undefined }
     }, [activeSid, modelEpoch])
     useEffect(() => {
-      const sessions = readOptionalService<ClientContext['sessions']>(ctx, 'sessions')
+      const sessions = readOptionalService(ctx, 'sessions')
       if (activeSid == null || sessions == null) return undefined
       let wasRun = false, stopStatus: (() => void) | undefined, stopModelSel: (() => void) | undefined
       const check = (): void => {
         const face = sessions.binding?.(activeSid)?.session?.projections?.faceOf?.('status')
-        if (face != null && stopStatus == null) stopStatus = face.subscribe?.(check)
+        if (face != null && stopStatus == null) stopStatus = face.subscribe(check)
         const msFace = sessions.binding?.(activeSid)?.session?.projections?.faceOf?.('modelSelection')
-        if (msFace != null && stopModelSel == null) stopModelSel = msFace.subscribe?.(() =>{  bumpModel(n => n + 1) })
+        if (msFace != null && stopModelSel == null) stopModelSel = msFace.subscribe(() => { bumpModel(n => n + 1) })
         const snap = (face?.getSnapshot()
           ?? sessions.list?.getSnapshot().projectionsBySession?.[activeSid]?.values?.status) as { running?: boolean } | undefined
         const r = snap?.running === true; if (wasRun && !r) void store.refresh(true); wasRun = r
@@ -177,42 +181,30 @@ export function createComposerControls(ctx: ClientContext, store: CabinetClientS
     const menuItems = [{ id: '__auto__', label: t('幕僚：自动路由', 'Team: Auto') }, ...consultable.map(s => ({ id: s.id, label: `${s.displayName} [${tierCode(s.preset, lang)}]` }))]
     const noDepthTitle = !canToggleDepth ? t('当前模型不支持调节思考深度', 'Current model has only one reasoning effort') : undefined
 
-    return ce('div', { className: 'dsha-input-bar', 'data-testid': 'dsha-composer-controls' },
-      ce('div', {
-        className: 'dsha-seg-toggle',
-        role: 'group',
-        'aria-label': t('思考深度', 'Thinking depth'),
-        'data-testid': 'dsha-input-depth-toggle',
-        'data-depth': isDeep ? 'deep' : 'quick',
-      },
-      ce('button', {
-        type: 'button',
-        className: `dsha-seg-opt${!isDeep ? ' on' : ''}`,
-        disabled: busy || !canToggleDepth,
-        'aria-pressed': !isDeep,
-        'data-testid': 'dsha-input-depth-quick',
+    return tdv('dsha-input-bar', 'dsha-composer-controls',
+      ce('div', tid('dsha-input-depth-toggle', {
+        className: 'dsha-seg-toggle', role: 'group', 'aria-label': t('思考深度', 'Thinking depth'), 'data-depth': isDeep ? 'deep' : 'quick',
+      }),
+      hBtn(tid('dsha-input-depth-quick', {
+        className: `dsha-seg-opt${!isDeep ? ' on' : ''}`, disabled: busy || !canToggleDepth, 'aria-pressed': !isDeep,
         title: noDepthTitle ?? t('随口快答 · 响应更快、不滥建流程', 'Quick reply · faster response'),
         onClick: () => { if (isDeep || intent.depthMode !== 'quick' || intent.explicitDepth !== true) update({ depthMode: 'quick' }) },
-      }, t('日常快答', 'Quick')),
-      ce('button', {
-        type: 'button',
-        className: `dsha-seg-opt${isDeep ? ' on' : ''}`,
-        disabled: busy || !canToggleDepth,
-        'aria-pressed': isDeep,
-        'data-testid': 'dsha-input-depth-deep',
+      }), t('日常快答', 'Quick')),
+      hBtn(tid('dsha-input-depth-deep', {
+        className: `dsha-seg-opt${isDeep ? ' on' : ''}`, disabled: busy || !canToggleDepth, 'aria-pressed': isDeep,
         title: noDepthTitle ?? t('深度拆解 · 启用高思考与跨幕僚研判', 'Deep analysis · structured thinking'),
         onClick: () => { if (!isDeep || intent.depthMode !== 'deep') update({ depthMode: 'deep' }) },
-      }, NIcon('Think', 12), t('深度研判', 'Deep'))),
+      }), NIcon('Think', 12), t('深度研判', 'Deep'))),
       consultable.length > 0 ? NMenu({
         open: menuOpen, side: 'top', align: 'start', portal: true, selectedId: activeSeat?.id ?? '__auto__', items: menuItems,
-        onClose: () =>{  setMenuOpen(false) }, onSelect: (id) => { setMenuOpen(false); update({ delegateSeatId: id === '__auto__' ? null : id }) },
+        onClose: () => { setMenuOpen(false) }, onSelect: (id) => { setMenuOpen(false); update({ delegateSeatId: id === '__auto__' ? null : id }) },
         anchor: smBtn(activeSeat ? 'outline' : 'ghost',
           ce('span', { className: 'dsha-cab-row', style: { gap: '4px', flexWrap: 'nowrap' } }, activeSeat
             ? ce('span', { className: 'dsha-seat-dot', style: { background: activeSeat.color || 'var(--dsha-accent)', width: '14px', height: '14px', fontSize: '9px' } },
               Array.from(activeSeat.badge || activeSeat.displayName)[0] ?? '专') : null,
           sp( activeSeat
-            ? t(`请 ${activeSeat.displayName}`, `Ask ${activeSeat.displayName}`) : t('幕僚：自动', 'Team: Auto')), NIcon('ChevronDown', 12)), () =>{  setMenuOpen(v => !v) },
-          { disabled: busy, 'aria-label': t('请幕僚协作', 'Collaborate with specialist'), 'aria-expanded': menuOpen, 'data-testid': 'dsha-input-delegate-select' }),
+            ? t(`请 ${activeSeat.displayName}`, `Ask ${activeSeat.displayName}`) : t('幕僚：自动', 'Team: Auto')), NIcon('ChevronDown', 12)), () => { setMenuOpen(v => !v) },
+          tid('dsha-input-delegate-select', { disabled: busy, 'aria-label': t('请幕僚协作', 'Collaborate with specialist'), 'aria-expanded': menuOpen })),
       }) : null)
   }
 }
@@ -249,20 +241,20 @@ export function registerCabinetCommands(ctx: ClientContext, store: CabinetClient
         ui: {
           kind: 'popupSelect', searchMode: 'fuzzy-label',
           searchLabels: () => ({ placeholder: tr('搜索幕僚名称或职责…', 'Search specialists…'), empty: tr('暂无可咨询幕僚', 'No specialists available'), noResults: tr('无匹配幕僚', 'No matching specialist') }),
-          options: async (s) => {
+          options: (s) => {
             const lang = currentProductLang(), st = store.getSnapshot(), primary = findPrimarySeat(st)
             const cur = s.sessionId ? st.turnIntentBySession?.[s.sessionId]?.delegateSeatId : undefined
             const list = primary?.canDispatch
               ? st.manifest.seats.filter(x => !x.disabled && x.id !== primary.id && primary.canConsult.includes(x.id))
               : []
-            return [{
+            return Promise.resolve([{
               id: '__auto__',
               label: tr('自动路由（主理人统筹）', 'Auto route (Chief of Staff)', lang),
               detail: tr('按问题复杂度自动决定是否委派', 'Let your primary advisor decide', lang),
               active: cur == null,
             }, ...list.map(x => ({
               id: x.id, label: x.displayName, badge: tierCode(x.preset, lang), detail: x.roleSummary, active: cur === x.id,
-            }))]
+            }))])
           },
           onSelect: async (opt, s) => {
             const lang = currentProductLang()
@@ -281,10 +273,10 @@ export function registerCabinetCommands(ctx: ClientContext, store: CabinetClient
           kind: 'popupSelect', searchMode: 'fuzzy-label',
           searchLabels: () => { const lang = currentProductLang()
             return { placeholder: tr('搜索并立即试跑常规流程…', 'Search routines to run…', lang), empty: tr('暂无常规流程', 'No routines', lang), noResults: tr('无匹配流程', 'No match', lang) } },
-          options: async () => { const lang = currentProductLang(), list = store.getSnapshot().routines ?? []
-            return !list.length
+          options: () => { const lang = currentProductLang(), list = store.getSnapshot().routines ?? []
+            return Promise.resolve(!list.length
               ? [{ id: '__manage__', label: tr('前往「流程规则」新建常规流程', 'Open Flow rules to create a routine', lang), detail: tr('当前尚未配置例行流程', 'No standing routines configured yet', lang) }]
-              : list.map(r => ({ id: r.id, label: r.title, badge: r.enabled ? tr('已开启', 'ON', lang) : tr('已暂停', 'OFF', lang), detail: fmtRoutineTrigger(r, lang) })) },
+              : list.map(r => ({ id: r.id, label: r.title, badge: r.enabled ? tr('已开启', 'ON', lang) : tr('已暂停', 'OFF', lang), detail: fmtRoutineTrigger(r, lang) }))) },
           onSelect: async (opt) => { const lang = currentProductLang()
             if (opt.id === '__manage__') { ctx.layout?.selectPanel(CABINET_ROUTINES_PANEL_ID); return }
             try { const res = await store.runRoutine(opt.id)

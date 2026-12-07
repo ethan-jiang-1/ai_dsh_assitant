@@ -62,7 +62,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     }))
     await agent.whenIdle()
 
-    expect(() => replay.assertConsumed()).toThrow(/fixture not fully consumed/)
+    expect(() =>{  replay.assertConsumed() }).toThrow(/fixture not fully consumed/)
     replay.dispose()
   })
 
@@ -237,7 +237,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
         })) },
       ],
     })
-    const brain = harness.ctx.get('cabinetBrain' as never) as unknown as { consolidateSessionNow?: (a: typeof agent) => Promise<void> }
+    const brain = (harness.ctx.get as (k: string) => { consolidateSessionNow?: (a: typeof agent) => Promise<void> })('cabinetBrain')
     await brain.consolidateSessionNow!(agent)
     reflectionReplay.assertConsumed()
     reflectionReplay.dispose()
@@ -470,7 +470,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
       ],
     })
     try {
-      const brain = harness.ctx.get('cabinetBrain' as never) as unknown as { consolidateSessionNow?: (a: typeof extAgent) => Promise<void> }
+      const brain = (harness.ctx.get as (k: string) => { consolidateSessionNow?: (a: typeof extAgent) => Promise<void> })('cabinetBrain')
       await brain.consolidateSessionNow!(extAgent)
       reflectionReplay.assertConsumed()
       const proposals = loadMemoryProposals(harness.dataDir)
@@ -845,7 +845,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
         toolStarted()
         await new Promise<void>((resolve) => {
           if (exec.signal.aborted) { resolve(); return }
-          exec.signal.addEventListener('abort', () => resolve(), { once: true })
+          exec.signal.addEventListener('abort', () =>{  resolve() }, { once: true })
         })
         return { status: 'aborted' }
       },

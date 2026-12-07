@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import vm from 'node:vm'
 import * as React from 'react'
 import { fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -10,7 +11,7 @@ import { SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
 import { ok, openStream, RemoteMock } from '@deepseek-ai/dsh-remote-mock'
 import { CABINET_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
 import { CABINET_MEMORY_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
-import { CABINET_READER_ID } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
+import { CABINET_READER_ID } from '../../packages/dsh-smart-assistant/src/client/home/reader-tab'
 import { CABINET_ROUTINES_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/routines-panel'
 import { createDshClientContractKit } from './helpers/dsh-client-contract-harness'
 
@@ -33,7 +34,7 @@ function loadBuiltClientPlugin(): ClientPluginExport {
     },
   }
   try {
-    new Function(code)()
+    vm.runInThisContext(code)
   } finally {
     if (prevLoader === undefined) Reflect.deleteProperty(g, '__ModuleLoader__')
     else g.__ModuleLoader__ = prevLoader
@@ -216,26 +217,27 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     // Mount generation 1
     const handle1 = await runtime.mount(pluginDef)
 
-    // Real SlotRegistry renders brand, hero brand, shadowed Action Board (priority -10), footer utils, main panels, and right-sidebar reader
-    const brandSlot = runtime.renderSlot('sidebar.brand.name' as never, {} as never)
+    // Real SlotRegistry renders brand, hero brand, shadowed Action Board (priority -10), footer utils, main panels,
+    // and right-sidebar reader
+    const brandSlot = runtime.renderSlot('sidebar.brand.name' as never, {})
     expect(brandSlot.container.textContent?.length).toBeGreaterThan(0)
-    const heroSlot = runtime.renderSlot('conversation.hero.brand.mark' as never, { size: 34 } as never)
+    const heroSlot = runtime.renderSlot('conversation.hero.brand.mark' as never, { size: 34 })
     expect(heroSlot.container.querySelector('[data-testid="dsha-hero-brand-mark"]')).not.toBeNull()
     expect(heroSlot.container.querySelector('[data-testid="dsha-hero-brand-name"]')?.textContent).toBe('私人幕僚台')
 
-    const boardSlot = runtime.renderSlot('sidebar.workspaces' as never, { wide: true } as never)
+    const boardSlot = runtime.renderSlot('sidebar.workspaces' as never, { wide: true })
     await waitFor(() => {
       expect(boardSlot.container.querySelector('[data-testid="dsha-action-board"]')).not.toBeNull()
       expect(boardSlot.container.querySelector('[data-testid="dsha-home-anchor"]')?.textContent).toContain('私人主理人')
       expect(boardSlot.container.querySelector('[data-testid="dsha-board-item-mtr-slot-01"]')?.textContent).toContain('Q4 经营复核')
     })
 
-    const footerSlot = runtime.renderSlot('sidebar.footer.action' as never, { wide: true } as never)
+    const footerSlot = runtime.renderSlot('sidebar.footer.action' as never, { wide: true })
     expect(footerSlot.container.querySelector('[data-testid="dsha-footer-memory"]')?.getAttribute('aria-label')).toBe('记忆与成果')
     expect(footerSlot.container.querySelector('[data-testid="dsha-footer-routines"]')?.getAttribute('aria-label')).toBe('流程规则')
     expect(footerSlot.container.querySelector('[data-testid="dsha-footer-team"]')?.getAttribute('aria-label')).toBe('我的幕僚')
     expect(runtime.slots.entries('sidebar.panellist' as never)).toHaveLength(0)
-    expect(runtime.slots.entries('conversation.chat.turnTail' as never)).toHaveLength(2)
+    expect(runtime.slots.entries('conversation.chat.turnTail')).toHaveLength(2)
     expect(runtime.slots.entries('deliverables.file.actions' as never)).toHaveLength(1)
 
     // BUG-212 (HMR safety): Alt+Meta+N is intercepted while mounted and released on dispose
@@ -244,7 +246,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     expect(kBefore.defaultPrevented).toBe(true)
     expect(openedSessions).toContain('sess-chief-1')
 
-    const routinesSlot = runtime.renderSlot('main' as never, {} as never, { entryKey: CABINET_ROUTINES_PANEL_ID })
+    const routinesSlot = runtime.renderSlot('main' as never, {}, { entryKey: CABINET_ROUTINES_PANEL_ID })
     await waitFor(() => {
       expect(routinesSlot.container.textContent).toContain('每日晨报')
     })
@@ -257,7 +259,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       expect(routineEnabled).toBe(false)
     })
 
-    const cabinetMain = runtime.renderSlot('main' as never, {} as never, { entryKey: CABINET_PANEL_ID })
+    const cabinetMain = runtime.renderSlot('main' as never, {}, { entryKey: CABINET_PANEL_ID })
     expect(cabinetMain.container.textContent).toContain('私人主理人')
     expect(cabinetMain.container.textContent).toContain('财务与数据官')
 
@@ -274,7 +276,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
           actions: { close: () => {} },
         },
       }),
-    } as never, { entryKey: CABINET_READER_ID })
+    }, { entryKey: CABINET_READER_ID })
     const goCabinetBtn = readerWithProps.container.querySelector('[data-testid="dsha-reader-open-cabinet"]') as HTMLButtonElement | null
     expect(goCabinetBtn).not.toBeNull()
     fireEvent.click(goCabinetBtn!)
@@ -284,10 +286,10 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     await handle1.dispose()
     await runtime.flush()
     expect(runtime.slots.entries('sidebar.footer.action' as never)).toHaveLength(0)
-    expect(runtime.slots.entries('conversation.hero.brand.mark' as never)).toHaveLength(0)
-    expect(runtime.slots.entries('conversation.chat.turnTail' as never)).toHaveLength(0)
+    expect(runtime.slots.entries('conversation.hero.brand.mark')).toHaveLength(0)
+    expect(runtime.slots.entries('conversation.chat.turnTail')).toHaveLength(0)
     expect(runtime.slots.entries('deliverables.file.actions' as never)).toHaveLength(0)
-    expect(runtime.slots.entries('main' as never)).toHaveLength(0)
+    expect(runtime.slots.entries('main')).toHaveLength(0)
     expect(runtime.slots.entries('sidebar.right.pane.tab' as never)).toHaveLength(0)
     expect(boardSlot.container.querySelector('[data-testid="native-workspace-fallback"]')).not.toBeNull()
     expect(disposers.rightTab).toBe(1)
@@ -302,12 +304,12 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     // HMR reload generation 2: remounts cleanly with zero duplicate registrations
     const handle2 = await runtime.mount(pluginDef)
     expect(runtime.slots.entries('sidebar.footer.action' as never).length).toBe(1)
-    expect(runtime.slots.entries('conversation.chat.turnTail' as never).length).toBe(2)
+    expect(runtime.slots.entries('conversation.chat.turnTail').length).toBe(2)
     expect(runtime.slots.entries('deliverables.file.actions' as never).length).toBe(1)
     await handle2.dispose()
     await runtime.flush()
     expect(runtime.slots.entries('sidebar.footer.action' as never)).toHaveLength(0)
-    expect(runtime.slots.entries('conversation.chat.turnTail' as never)).toHaveLength(0)
+    expect(runtime.slots.entries('conversation.chat.turnTail')).toHaveLength(0)
     expect(runtime.slots.entries('deliverables.file.actions' as never)).toHaveLength(0)
     if (typeof disposeNativeWorkspace === 'function') disposeNativeWorkspace()
   })
@@ -326,7 +328,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
       if (url.endsWith('api/cabinet.state')) return Response.json(stateFixture)
       return Response.json({ ok: true })
-    }) as typeof fetch
+    })
     vi.spyOn(console, 'warn').mockImplementation(() => {})
 
     try {
@@ -364,15 +366,15 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       const builtPlugin = loadBuiltClientPlugin()
       const handle = await runtime.mount({ inject: [...builtPlugin.inject], apply: builtPlugin.apply } as Plugin)
 
-      const brand = runtime.renderSlot('sidebar.brand.name' as never, {} as never)
+      const brand = runtime.renderSlot('sidebar.brand.name' as never, {})
       await waitFor(() => {
         expect(brand.container.querySelector('[data-testid="dsha-brand-name"]')).toBeTruthy()
       })
 
-      const unaryRes = await mock.rpc.call('main' as never, 'cabinet/getState', { args: [] })
+      const unaryRes = await mock.rpc.call('main', 'cabinet/getState', { args: [] })
       expect(unaryRes).toEqual({ ok: true, value: { revision: 7, matterCount: 1 } })
 
-      const streamIter = mock.rpc.open!('main' as never, 'cabinet/events', { args: ['mtr-1'] }, new AbortController().signal)
+      const streamIter = mock.rpc.open!('main', 'cabinet/events', { args: ['mtr-1'] }, new AbortController().signal)
       const iterator = streamIter[Symbol.asyncIterator]()
       await mock.streams.opened('cabinet/events', 1)
       expect(mock.streams.push('cabinet/events', { type: 'matter-updated', matterId: 'mtr-1' })).toBe(1)
@@ -382,14 +384,14 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       expect(await iterator.next()).toEqual({ done: true, value: undefined })
 
       // Negative control: unstubbed RPC fails loud rather than silently returning undefined
-      await expect(mock.rpc.call('main' as never, 'cabinet/nonexistent', { args: [] })).rejects.toThrow()
+      await expect(mock.rpc.call('main', 'cabinet/nonexistent', { args: [] })).rejects.toThrow()
       expect(mock.log.calls('cabinet/getState')).toHaveLength(1)
 
       // TestRemote event delivery & cleanup after listener removal
       const forwarded: unknown[] = []
-      const off = runtime.remote.$on('settings/document-updated' as never, ((ns: string) => {
+      const off = runtime.remote.$on('settings/document-updated', ((ns: string) => {
         forwarded.push(ns)
-      }) as never)
+      }))
       runtime.remote.emit('settings/document-updated', ['cabinet', 1])
       expect(forwarded).toEqual(['cabinet'])
       off()
@@ -415,7 +417,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
       if (url.endsWith('api/cabinet.state')) return Response.json(stateFixture)
       return Response.json({ ok: true })
-    }) as typeof fetch
+    })
     vi.spyOn(console, 'warn').mockImplementation(() => {})
 
     try {
@@ -479,7 +481,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
 
       const turnTail = runtime.renderSlot('conversation.chat.turnTail' as never, {
         turn: 1,
-        useChat: <T,>(sel: (snap: unknown) => T): T => sel({
+        useChat: <T>(sel: (snap: unknown) => T): T => sel({
           locations: { getTurn: () => ['tc-matter-1'] },
           nodes: new Map([['tc-matter-1', {
             kind: 'tool-call',
@@ -493,7 +495,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
             },
           }]]),
         }),
-      } as never)
+      })
 
       // Publish timed userQuestions projection onto REAL TestSessions (state: 'continued', active[], list projection — BUG-219/393)
       const timedPayload = {
@@ -597,7 +599,8 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     const origFetch = globalThis.fetch
     let statePolls = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input).startsWith('api/cabinet.state')) {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.startsWith('api/cabinet.state')) {
         statePolls += 1
         return Response.json({
           ok: true,
@@ -626,7 +629,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
         })
       }
       return Response.json({ ok: true })
-    }) as typeof fetch
+    })
 
     let hiddenFlag = false
     const origHidden = Object.getOwnPropertyDescriptor(document, 'hidden')
@@ -855,7 +858,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
         })
       }
       return Response.json({ ok: true })
-    }) as typeof fetch
+    })
 
     const runtime = await SlotTestRuntime.create()
     runtimes.push(runtime)
@@ -889,11 +892,11 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       const builtPlugin = loadBuiltClientPlugin()
       const handle = await runtime.mount({ inject: [...builtPlugin.inject], apply: builtPlugin.apply } as Plugin)
 
-      const brand = runtime.renderSlot('sidebar.brand.name' as never, {} as never)
-      const hero = runtime.renderSlot('conversation.hero.brand.mark' as never, { size: 34 } as never)
-      const board = runtime.renderSlot('sidebar.workspaces' as never, { wide: true } as never)
-      const footer = runtime.renderSlot('sidebar.footer.action' as never, { wide: true } as never)
-      const dock = runtime.renderSlot('conversation.input.dock' as never, { sessionId: 'sess-chief-en' } as never)
+      const brand = runtime.renderSlot('sidebar.brand.name' as never, {})
+      const hero = runtime.renderSlot('conversation.hero.brand.mark' as never, { size: 34 })
+      const board = runtime.renderSlot('sidebar.workspaces' as never, { wide: true })
+      const footer = runtime.renderSlot('sidebar.footer.action' as never, { wide: true })
+      const dock = runtime.renderSlot('conversation.input.dock' as never, { sessionId: 'sess-chief-en' })
       const reader = runtime.renderSlot('sidebar.right.pane.tab' as never, {
         sessionId: 'sess-chief-en',
         useTabInfo: () => ({
@@ -908,7 +911,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
             actions: { close: () => {} },
           },
         }),
-      } as never, { entryKey: CABINET_READER_ID })
+      }, { entryKey: CABINET_READER_ID })
       expect(GuideComp).toBeDefined()
       const guideView = render(React.createElement(GuideComp as React.ComponentType<Record<string, unknown>>, {
         sessionId: 'sess-chief-en',
@@ -943,8 +946,8 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       ]
 
       // Render keyed `'main'` panels sequentially because SlotTestRuntime mounts each `'main'` renderSlot call into the slot surface
-      const cab = runtime.renderSlot('main' as never, {} as never, { entryKey: CABINET_PANEL_ID })
-      await waitFor(() => expect(cab.container.textContent).toContain('Personal Chief'))
+      const cab = runtime.renderSlot('main' as never, {}, { entryKey: CABINET_PANEL_ID })
+      await waitFor(() =>{  expect(cab.container.textContent).toContain('Personal Chief') })
       surfaces.push(['cabinet-seats', cab.container.textContent ?? ''])
       const adv = cab.container.querySelector('[data-testid="dsha-desk-advanced"]') as HTMLDetailsElement | null
       if (adv) adv.open = true
@@ -952,21 +955,21 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       const brainTab = cab.container.querySelector('[data-testid="dsha-cab-tab-brain"]') as HTMLButtonElement | null
       if (brainTab) {
         fireEvent.click(brainTab)
-        await waitFor(() => expect(cab.container.textContent).toContain('Frozen Memory Conflicts'))
+        await waitFor(() =>{  expect(cab.container.textContent).toContain('Frozen Memory Conflicts') })
       }
       const auditTab = cab.container.querySelector('[data-testid="dsha-cab-tab-audit"]') as HTMLButtonElement | null
       if (auditTab) {
         fireEvent.click(auditTab)
-        await waitFor(() => expect(cab.container.textContent).toContain('cabinet_calc'))
+        await waitFor(() =>{  expect(cab.container.textContent).toContain('cabinet_calc') })
         surfaces.push(['cabinet-audit', cab.container.textContent ?? ''])
       }
 
-      const mem = runtime.renderSlot('main' as never, {} as never, { entryKey: CABINET_MEMORY_PANEL_ID })
-      await waitFor(() => expect(mem.container.textContent).toContain('Always cite CSV row numbers'))
+      const mem = runtime.renderSlot('main' as never, {}, { entryKey: CABINET_MEMORY_PANEL_ID })
+      await waitFor(() =>{  expect(mem.container.textContent).toContain('Always cite CSV row numbers') })
       surfaces.push(['memory-hub', mem.container.textContent ?? ''])
 
-      const routines = runtime.renderSlot('main' as never, {} as never, { entryKey: CABINET_ROUTINES_PANEL_ID })
-      await waitFor(() => expect(routines.container.textContent).toContain('Daily Finance Brief'))
+      const routines = runtime.renderSlot('main' as never, {}, { entryKey: CABINET_ROUTINES_PANEL_ID })
+      await waitFor(() =>{  expect(routines.container.textContent).toContain('Daily Finance Brief') })
       surfaces.push(['routines', routines.container.textContent ?? ''])
 
       for (const [name, txt] of surfaces) {
@@ -1106,12 +1109,12 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
 
   it('BUG-454: built lib/client/index.js natively shadows settings.general.item developer-tools to null across all locales and restores on dispose', async () => {
     const origFetch = globalThis.fetch
-    globalThis.fetch = (async () => Response.json({
+    globalThis.fetch = async () => Response.json({
       ok: true, dataDir: '/tmp/cab', deskDir: '/tmp/desk', primarySeatId: 'chief',
       manifest: { schemaVersion: 1, revision: 1, seats: [] },
       conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {},
       matters: [], memoryProposals: [], routines: [],
-    })) as unknown as typeof fetch
+    })
 
     const runtime = await SlotTestRuntime.create()
     runtimes.push(runtime)

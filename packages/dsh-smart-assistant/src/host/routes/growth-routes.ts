@@ -15,13 +15,36 @@ import {
   resolvePrimarySeat,
   SKILL_NAME_RE,
   type KnowledgeClassification,
+  type SeatSpec,
 } from 'cabinet-core'
+import type { CabinetGrowthCoordinator } from '../growth-coordinator.ts'
 import type { CabinetHostService } from '../service.ts'
 import type { CabinetRosterService } from '../roster-bridge.ts'
 import { jsonRes, readJsonBody } from './shared.ts'
 
 const jsonOk = (payload: Record<string, unknown>): Response => jsonRes({ ok: true, ...payload })
 const jsonError = (error: string, status = 400): Response => jsonRes({ ok: false, error }, status)
+
+function resolveDeliverableSeat(
+  host: CabinetHostService,
+  growth: CabinetGrowthCoordinator,
+  body: Record<string, unknown>,
+):
+  | {
+    readonly ok: true
+    readonly actionUrl: string
+    readonly resolved: Extract<ReturnType<CabinetGrowthCoordinator['resolveDeliverableCoordinate']>, { readonly ok: true }>
+    readonly seat: SeatSpec
+  }
+  | { readonly ok: false; readonly response: Response } {
+  const actionUrl = typeof body.actionUrl === 'string' ? body.actionUrl.trim() : ''
+  if (actionUrl === '') return { ok: false, response: jsonError('actionUrl is required.', 400) }
+  const resolved = growth.resolveDeliverableCoordinate(actionUrl)
+  if (!resolved.ok) return { ok: false, response: jsonError(resolved.error, 400) }
+  const seat = host.getSeatById(resolved.seatId) ?? resolvePrimarySeat(host.getManifest())
+  if (seat === undefined) return { ok: false, response: jsonError('No active seat found.', 400) }
+  return { ok: true, actionUrl, resolved, seat }
+}
 
 export async function handleGrowth(
   ctx: Context,
@@ -56,12 +79,9 @@ export async function handleGrowth(
   }
 
   if (action === 'ingest-deliverable') {
-    const actionUrl = typeof body.actionUrl === 'string' ? body.actionUrl.trim() : ''
-    if (actionUrl === '') return jsonError('actionUrl is required.', 400)
-    const resolved = growth.resolveDeliverableCoordinate(actionUrl)
-    if (!resolved.ok) return jsonError(resolved.error, 400)
-    const seat = host.getSeatById(resolved.seatId) ?? resolvePrimarySeat(host.getManifest())
-    if (seat === undefined) return jsonError('No active seat found.', 400)
+    const picked = resolveDeliverableSeat(host, growth, body)
+    if (!picked.ok) return picked.response
+    const { actionUrl, resolved, seat } = picked
     const res = await growth.ingestKnowledgeFile({
       sourceAbsPath: resolved.absPath,
       fileName: resolved.fileName,
@@ -85,12 +105,9 @@ export async function handleGrowth(
   }
 
   if (action === 'distill-deliverable') {
-    const actionUrl = typeof body.actionUrl === 'string' ? body.actionUrl.trim() : ''
-    if (actionUrl === '') return jsonError('actionUrl is required.', 400)
-    const resolved = growth.resolveDeliverableCoordinate(actionUrl)
-    if (!resolved.ok) return jsonError(resolved.error, 400)
-    const seat = host.getSeatById(resolved.seatId) ?? resolvePrimarySeat(host.getManifest())
-    if (seat === undefined) return jsonError('No active seat found.', 400)
+    const picked = resolveDeliverableSeat(host, growth, body)
+    if (!picked.ok) return picked.response
+    const { resolved, seat } = picked
     const headings = (resolved.markdown ?? '')
       .split(/\r?\n/u)
       .filter(l => /^#{1,3}\s+/u.test(l.trim()))
@@ -188,7 +205,7 @@ export async function handleGrowth(
     if (!isSafeSkillTargetScope(targetScope) || (targetScope !== 'shared' && host.getSeatById(targetScope) === undefined)) {
       return jsonError(`Invalid skill targetScope "${targetScope}".`, 400)
     }
-    const res = await host.withBrainWriteLock('brain:all', async () =>
+    const res = await host.withBrainWriteLock('brain:all', () =>
       applySkillProposalOnDisk(host.dataDir, {
         id: createGrowthProposalId(`edit:${slug}`),
         kind: 'skill',

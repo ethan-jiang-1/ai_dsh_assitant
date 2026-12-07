@@ -127,7 +127,7 @@ function parseTopicMeta(fileName: string, relPath: string, raw: string): TopicEn
     }
     if (summary === '' && !trimmed.startsWith('#')) {
       // Code points, not UTF-16 units: never split an emoji or surrogate pair (BUG-167).
-      summary = [...trimmed].slice(0, 160).join('')
+      summary = Array.from(trimmed).slice(0, 160).join('')
       break
     }
   }

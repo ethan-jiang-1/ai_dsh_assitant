@@ -6,6 +6,10 @@
 | `pnpm dsh <args>` | 在隔离 `runtime/harness-home` 下运行钉住的 DSH CLI |
 | `pnpm gen-paths` | 从 `vendor/dsh` 重新生成运行期 `tsconfig.tsx.json` |
 | `pnpm typecheck` | 纯 `--noEmit` 类型检查（`cabinet-core` + `dsh-smart-assistant` + `tests` + `scripts`） |
+| `pnpm lint` | 全仓类型感知静态检查（`oxlint --type-aware --disable-nested-config .`，含 `sonarjs` 与 `@stylistic`） |
+| `pnpm lint:fix` | 自动修复全仓可修格式与静态规则问题（`oxlint --type-aware --disable-nested-config --fix .`） |
+| `pnpm lint:staged` | 对显式文件运行无类型推导极速 Lint（`oxlint --config .oxlintrc.staged.json --disable-nested-config`，供 `pre-commit` Hook 复用） |
+| `pnpm dup` | 检测 `packages/` TypeScript 源码精确克隆（`jscpd --config .jscpd.json packages`） |
 | `pnpm build` | 双端 `tsdown` 构建（Node ESM+DTS 内联 `cabinet-core` + Browser classic-script IIFE） |
 | `pnpm clean` | 清除 `packages/dsh-smart-assistant/lib` |
 | `pnpm test` | `pnpm build` + Vitest 全量运行 |
@@ -41,7 +45,7 @@
 | `pnpm compat-matrix` | 指定版本 `dsh` CLI 的安装接受/拒绝兼容矩阵测试 |
 | `pnpm pack-parity` | 验证 `pnpm pack` 与 `npm pack` 文件集合、非 manifest 字节及规范化清单一致性 |
 | `pnpm sync-dsh -- --tag <tag> --confirm-human-sync` | **仅限人类明确、确定性、显性化要求后使用**：唯一允许调整只读 `vendor/dsh` submodule 钉位的上游同步命令（须洁净树与人类确认标志） |
-| `pnpm install-hooks` | 检查、安装或卸载可选本地 Git `pre-push` 防线（`-- --install` / `-- --uninstall`） |
+| `pnpm install-hooks` | 检查、安装或卸载可选本地 Git `pre-commit`（`git diff --cached --check` + staged `oxlint --fix` + `vendor/dsh` 保护）与 `pre-push` 防线（`-- --install` / `-- --uninstall` / `-- --check`） |
 | `pnpm cabinet:validate [path]` | 静态校验幕僚蓝图包（默认 `packs/executive-cabinet`）或运行态 `<cabinetHome>` 的组织、能力、知识库与路由契约完整性 |
 | `pnpm cabinet:inspect [path]` | 透视打印幕僚编队分组、席位档位、能力、知识库、技能、例程与路由摘要（加 `--json` 输出结构化 JSON） |
 | `pnpm cabinet:export-seat <home> <seatId> <outDir>` | 安全导出可移植席位包（剥离 `MEMORY.md`、会话 ID、本机挂载与机密知识库） |

@@ -310,7 +310,7 @@ const CALC_BOOTSTRAP = `(function install(hostBridge) {
 
 /** JSON envelope used on BOTH sides of the bridge — primitives only, never objects. */
 function envelope(payload: Record<string, unknown>): string {
-  return JSON.stringify(payload) ?? '{"ok":false,"error":"calculation bridge failed"}'
+  return JSON.stringify(payload)
 }
 
 /**

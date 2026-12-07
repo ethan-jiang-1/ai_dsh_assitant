@@ -32,6 +32,7 @@ import {
   validateSeatKnowledge,
   writeSeatYaml,
   type AuthorizedDir,
+  type CabinetManifest,
   type CabinetPresetId,
   type ClearanceLevel,
   type KnowledgeClassification,
@@ -223,6 +224,47 @@ function rollbackSeatArtifacts(ctx: Context, seatId: string, snapshot: SeatArtif
   }
 }
 
+async function commitNewSeatWithArtifacts(params: {
+  readonly ctx: Context
+  readonly host: CabinetHostService
+  readonly roster: CabinetRosterService
+  readonly manifest: CabinetManifest
+  readonly newSeat: SeatSpec
+  readonly autoConnectPrimary: boolean
+  readonly stagedFiles: Readonly<Record<string, string>>
+  readonly postSyncEffort: boolean
+}): Promise<Response> {
+  const { ctx, host, roster, manifest, newSeat, autoConnectPrimary, stagedFiles, postSyncEffort } = params
+  const connected = connectSeatToPrimaryIfEnabled(host, [...manifest.seats, newSeat], newSeat.id, !autoConnectPrimary)
+  const candidate = { ...manifest, seats: connected.seats }
+  const rejection = seatCandidateRejection(candidate)
+  if (rejection !== undefined) return jsonRes({ ok: false, error: rejection }, 400)
+  const advisorDir = join(host.dataDir, 'advisors', newSeat.id)
+  let snapshot: SeatArtifactSnapshot
+  try {
+    snapshot = writeSeatArtifacts(advisorDir, stagedFiles)
+  } catch (err) {
+    return jsonRes({ ok: false, error: errorMessage(err) }, 500)
+  }
+  try {
+    host.commitManifest(candidate, manifest.revision)
+  } catch (err) {
+    rollbackSeatArtifacts(ctx, newSeat.id, snapshot)
+    if (err instanceof RevisionConflictError) throw err
+    return jsonRes({ ok: false, error: errorMessage(err) }, 500)
+  }
+  if (connected.updatedPrimary !== undefined) {
+    syncSeatYamlIfTracked(host.dataDir, connected.updatedPrimary)
+  }
+  host.refreshSeatSnapshot(undefined, `Added advisor seat "${newSeat.displayName}" (${newSeat.id})`)
+  await roster.reconcileSeats()
+  if (postSyncEffort) {
+    roster.syncDispatchTools()
+    roster.syncSeatEffort(newSeat.id)
+  }
+  return jsonRes({ ok: true, seat: host.getSeatById(newSeat.id), manifest: host.getManifest() })
+}
+
 /**
  * BUG-142: restore the WHOLE previous seat spec (preset, clearance, canDispatch, primary, persona,
  * authorized dirs) after a failed preset rotation. Restoring `preset` alone could either re-create
@@ -232,22 +274,22 @@ function rollbackSeatArtifacts(ctx: Context, seatId: string, snapshot: SeatArtif
  * Optimistic-lock retries re-read the latest manifest so a concurrent unrelated commit is never
  * clobbered; a session rebound by another path is kept rather than resurrecting an archived one.
  */
-async function restoreSeatSpec(
+function restoreSeatSpec(
   ctx: Context,
   host: CabinetHostService,
   roster: CabinetRosterService,
   seatId: string,
   existing: SeatSpec,
-): Promise<boolean> {
+): boolean {
   const { primary: existingPrimary, ...existingRest } = existing
   for (let attempt = 0; attempt < 4; attempt += 1) {
     const current = host.getManifest()
     const index = current.seats.findIndex(seat => seat.id === seatId)
-    if (index === -1) {
+    const latest = index !== -1 ? current.seats[index] : undefined
+    if (latest === undefined) {
       cabinetLogger(ctx, 'routes').error(`preset rollback failed for seat=${seatId}: seat disappeared from cabinet.yaml`)
       return false
     }
-    const latest = current.seats[index]!
     const otherPrimary = current.seats.some(seat => seat.id !== seatId && seat.disabled !== true && seat.primary === true)
     const restored: SeatSpec = otherPrimary && existingPrimary === true ? { ...existingRest } : { ...existing }
     const latestSessionId = latest.currentSessionId
@@ -306,8 +348,8 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
   if (sc !== undefined && typeof sc.list === 'function') {
     try {
       const res = await sc.list({}, new AbortController().signal)
-      const items = Array.isArray(res) ? res : (Array.isArray(res?.items) ? res.items : [])
-      for (const s of items) blankBySid.set(String(s.sessionId), s.blank === true)
+      const items = res.items
+      for (const s of items) blankBySid.set(String(s.sessionId), s.blank)
       for (const item of items) {
         const sid = String(item.sessionId)
         if (boundSessionIds.has(sid) || matterSessionIds.has(sid)) continue
@@ -334,9 +376,10 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
     for (const agent of agentsSvc.list()) {
       const sid = String(agent.id)
       if (boundSessionIds.has(sid) || matterSessionIds.has(sid) || primaryTopicSessionIds.includes(sid)) continue
-      if (agent.session?.header?.origin === 'subagent') continue
+      if (agent.session.header.origin === 'subagent') continue
       if (blankBySid.get(sid) === true) continue
-      const own = typeof agent.session?.ownEvents === 'function' ? agent.session.ownEvents() : []
+      // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
+      const own = agent.session.ownEvents()
       if (own.length > 0 && !own.some(e => (e as { type?: string }).type === 'turn/start' || (e as { type?: string }).type === 'user/message')) continue
       if (host.classifySessionRole(agent) === 'primary-topic') primaryTopicSessionIds.push(sid)
     }
@@ -480,45 +523,26 @@ export async function handlePostSeat(
         ...(typeof body.color === 'string' && body.color.trim() !== '' ? { color: body.color.trim() } : {}),
         ...(clonedRouting !== undefined ? { routing: clonedRouting } : {}),
       })
-      const connected = connectSeatToPrimaryIfEnabled(
-        host,
-        [...manifest.seats, cloned],
-        cloned.id,
-        body.autoConnectPrimary === false,
-      )
-      const candidate = { ...manifest, seats: connected.seats }
-      const rejection = seatCandidateRejection(candidate)
-      if (rejection !== undefined) return jsonRes({ ok: false, error: rejection }, 400)
-      const advisorDir = join(host.dataDir, 'advisors', cloned.id)
       const staged: Record<string, string> = {
         [SEAT_MANIFEST_FILE]: serializeSeatYaml(cloned),
       }
       const srcSoul = join(host.dataDir, 'advisors', source.id, 'SOUL.md')
-      if (existsSync(srcSoul) && !existsSync(join(advisorDir, 'SOUL.md'))) {
+      if (existsSync(srcSoul) && !existsSync(join(host.dataDir, 'advisors', cloned.id, 'SOUL.md'))) {
         staged['SOUL.md'] = readFileSync(srcSoul, 'utf8')
       }
-      if (!existsSync(join(advisorDir, 'MEMORY.md'))) {
+      if (!existsSync(join(host.dataDir, 'advisors', cloned.id, 'MEMORY.md'))) {
         staged['MEMORY.md'] = `# ${cloned.displayName} — Memory\n`
       }
-      let snapshot: SeatArtifactSnapshot
-      try {
-        snapshot = writeSeatArtifacts(advisorDir, staged)
-      } catch (err) {
-        return jsonRes({ ok: false, error: errorMessage(err) }, 500)
-      }
-      try {
-        host.commitManifest(candidate, manifest.revision)
-      } catch (err) {
-        rollbackSeatArtifacts(ctx, cloned.id, snapshot)
-        if (err instanceof RevisionConflictError) throw err
-        return jsonRes({ ok: false, error: errorMessage(err) }, 500)
-      }
-      if (connected.updatedPrimary !== undefined) {
-        syncSeatYamlIfTracked(host.dataDir, connected.updatedPrimary)
-      }
-      host.refreshSeatSnapshot(undefined, `Added advisor seat "${cloned.displayName}" (${cloned.id})`)
-      await roster.reconcileSeats()
-      return jsonRes({ ok: true, seat: host.getSeatById(cloned.id), manifest: host.getManifest() })
+      return await commitNewSeatWithArtifacts({
+        ctx,
+        host,
+        roster,
+        manifest,
+        newSeat: cloned,
+        autoConnectPrimary: body.autoConnectPrimary !== false,
+        stagedFiles: staged,
+        postSyncEffort: false,
+      })
     }
 
     if (action === 'create') {
@@ -570,41 +594,20 @@ export async function handlePostSeat(
         ...(nextCaps !== undefined ? { capabilities: nextCaps } : {}),
         ...(nextKnowledge !== undefined && nextKnowledge.length > 0 ? { knowledge: nextKnowledge } : {}),
       }
-      const connected = connectSeatToPrimaryIfEnabled(
+      return await commitNewSeatWithArtifacts({
+        ctx,
         host,
-        [...manifest.seats, nextSeat],
-        nextSeat.id,
-        body.autoConnectPrimary === false,
-      )
-      const candidate = { ...manifest, seats: connected.seats }
-      const rejection = seatCandidateRejection(candidate)
-      if (rejection !== undefined) return jsonRes({ ok: false, error: rejection }, 400)
-      const advisorDir = join(host.dataDir, 'advisors', id)
-      let snapshot: SeatArtifactSnapshot
-      try {
-        snapshot = writeSeatArtifacts(advisorDir, {
+        roster,
+        manifest,
+        newSeat: nextSeat,
+        autoConnectPrimary: body.autoConnectPrimary !== false,
+        stagedFiles: {
           [SEAT_MANIFEST_FILE]: serializeSeatYaml(nextSeat),
           'SOUL.md': `# ${displayName}\n\n${nextSeat.roleSummary}\n`,
           'MEMORY.md': `# ${displayName} — Memory\n`,
-        })
-      } catch (err) {
-        return jsonRes({ ok: false, error: errorMessage(err) }, 500)
-      }
-      try {
-        host.commitManifest(candidate, manifest.revision)
-      } catch (err) {
-        rollbackSeatArtifacts(ctx, id, snapshot)
-        if (err instanceof RevisionConflictError) throw err
-        return jsonRes({ ok: false, error: errorMessage(err) }, 500)
-      }
-      if (connected.updatedPrimary !== undefined) {
-        syncSeatYamlIfTracked(host.dataDir, connected.updatedPrimary)
-      }
-      host.refreshSeatSnapshot(undefined, `Added advisor seat "${nextSeat.displayName}" (${nextSeat.id})`)
-      await roster.reconcileSeats()
-      roster.syncDispatchTools()
-      roster.syncSeatEffort(id)
-      return jsonRes({ ok: true, seat: host.getSeatById(id), manifest: host.getManifest() })
+        },
+        postSyncEffort: true,
+      })
     }
 
     if (action === 'update' || action === 'toggle-disabled') {
@@ -730,7 +733,7 @@ export async function handlePostSeat(
           // BUG-142: a preset-only rollback can re-create the forbidden external+confidential pair
           // (the rollback then throws and the escalation becomes permanent), or silently strip the
           // principal's primary/canDispatch authority. Restore the WHOLE previous seat snapshot.
-          const restored = await restoreSeatSpec(ctx, host, roster, seatId, existing)
+          const restored = restoreSeatSpec(ctx, host, roster, seatId, existing)
           if (!restored) {
             cabinetLogger(ctx, 'routes').error(
               `seat=${seatId} may still advertise a preset that diverges from its bound session; manual review required`,

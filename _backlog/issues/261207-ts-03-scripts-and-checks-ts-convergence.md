@@ -7,7 +7,7 @@ opened: 2026-12-07
 
 > 立卡：2026-12-07 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 可关闭：否
 > 来源与授权：**本卡源自定性调研 [261207-typescript-alignment-with-vendor-dsh](../research/261207-typescript-alignment-with-vendor-dsh/README.md)（[原则与 ADR 核查](../research/261207-typescript-alignment-with-vendor-dsh/261207-dsh-ts-alignment-principles-and-adr-check.md)、[实盘语言审计](../research/261207-typescript-alignment-with-vendor-dsh/261207-assistant-language-audit.md)、[三卡重构路线图](../research/261207-typescript-alignment-with-vendor-dsh/261207-assistant-ts-refactoring-roadmap.md)）；`待落地` 不代表实施授权，须待用户点名授权且前置卡完成后方可推进。**
-> **前置依赖**：必须等待 **[ts-01](261207-ts-01-oxlint-gates-and-product-cleanup.md)** 已结归档（推荐在 **[ts-02](261207-ts-02-client-dual-face-tsx-and-css-modules.md)** 之后收口以一次闭环 Tier A）。
+> **前置依赖**：**[ts-01](../_archive/settled_issues/261207-ts-01-oxlint-gates-and-product-cleanup.md)** 已结归档（推荐在 **[ts-02](261207-ts-02-client-dual-face-tsx-and-css-modules.md)** 之后收口以一次闭环 Tier A）。
 > 去向说明：按 [`notes/implemented/process/2026-11-30-note-intake-owner-first.md`](../../notes/implemented/process/2026-11-30-note-intake-owner-first.md) 默认 `none`（纯工程执行面收敛至既有 TS/Vitest/`tsx` 规则，不新建重复 Note；同步更新 `docs/policy.md`、`docs/testing.md`、`docs/reference/commands.md` 与目录 `README.md`）。
 
 ## 外部结果三要素

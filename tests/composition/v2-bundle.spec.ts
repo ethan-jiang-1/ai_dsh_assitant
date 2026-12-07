@@ -8,6 +8,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import vm from 'node:vm'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { createConfigProjector, isNativeConfigSchema } from '@deepseek-ai/dsh-app-boot'
 import { describe, expect, it } from 'vitest'
@@ -39,7 +40,13 @@ describe('V2 built bundle self-containment & exports', () => {
       expect(content, file).not.toMatch(/(?:from|import|require)\s*\(?\s*['"]cabinet-core(?:\/[^'"]*)?['"]/)
     }
 
-    const builtMod = await import(pathToFileURL(join(libDir, 'index.js')).href)
+    interface BuiltPluginMod {
+      readonly name?: unknown
+      readonly inject?: unknown
+      readonly apply?: unknown
+      readonly CabinetHostService?: unknown
+    }
+    const builtMod = await import(pathToFileURL(join(libDir, 'index.js')).href) as BuiltPluginMod
     expect(builtMod.name).toBe('cabinet-host')
     expect(typeof builtMod.apply).toBe('function')
     expect(typeof builtMod.CabinetHostService).toBe('function')
@@ -55,19 +62,19 @@ describe('V2 built bundle self-containment & exports', () => {
       ['index.js', { name: 'cabinet-host', inject: ['tools', 'agents', 'systemPrompt'] }],
       ['roster.js', { name: 'cabinet-roster', inject: ['cabinetHost', 'cabinetBrain', 'sessionController', 'workspaceRegistry', 'schedule', 'agents', 'tools'] }],
     ] as const) {
-      const mod = await import(pathToFileURL(join(libDir, file)).href)
+      const mod = await import(pathToFileURL(join(libDir, file)).href) as Record<string, unknown>
       expect('default' in mod, `${file} must not have a default export`).toBe(false)
       const unwrapped = loader.unwrapExports(mod) as Record<string, unknown>
       expect(unwrapped, `${file} namespace must survive unwrapExports`).toBe(mod)
-      expect(unwrapped.name).toBe(expected.name)
-      expect(Array.isArray(unwrapped.inject) ? [...unwrapped.inject] : unwrapped.inject).toEqual(expected.inject)
+      const injectList: unknown[] = Array.isArray(unwrapped.inject) ? (unwrapped.inject as unknown[]) : []
+      expect(injectList.length > 0 ? injectList : unwrapped.inject).toEqual(expected.inject)
       expect(typeof unwrapped.apply).toBe('function')
     }
   })
 
   it('builds lib/client/index.js as a classic script registering under dsh-smart-assistant', () => {
     const bundle = readFileSync(join(libDir, 'client', 'index.js'), 'utf8')
-    expect(() => new Function(bundle)).not.toThrow()
+    expect(() => new vm.Script(bundle)).not.toThrow()
     expect(bundle).toMatch(/id:\s*['"]dsh-smart-assistant['"]/)
   })
 

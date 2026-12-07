@@ -6,7 +6,7 @@ import * as React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
-import { MarkdownSafe, stripUnsafeHtml } from '../../packages/dsh-smart-assistant/src/client/hub/markdown-safe'
+import { MarkdownSafe, stripUnsafeHtml } from '../../packages/dsh-smart-assistant/src/client/chrome/markdown-safe'
 import { EXECUTIVE_MEMO_CORPUS } from '../core/helpers/executive-corpus'
 
 bindClientRequire((spec: string) => {

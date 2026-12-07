@@ -174,7 +174,8 @@ async function captureSurface(
         && (ev.data?.source?.kind === 'agent-instructions' || ev.data?.source?.kind === 'skill-catalog'),
       )
       .map((ev) => {
-        const kind = String(ev.data?.source?.kind ?? 'context')
+        const rawKind = ev.data?.source?.kind
+        const kind = typeof rawKind === 'string' ? rawKind : 'context'
         const body = (ev.data?.content ?? [])
           .filter(b => b.type === 'text' && typeof b.text === 'string')
           .map(b => b.text as string)
@@ -279,7 +280,7 @@ describe('Real prompt and tool-schema golden snapshots (AC-03)', () => {
       },
     ],
   ])('matches frozen system prompt and tool schemas for %s without dev leaks', async (surface, policy) => {
-    const harness = await createRealCabinetHarness()
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
     activeHarnesses.push(harness)
 
     const captured = await captureSurface(harness, surface)

@@ -7,14 +7,14 @@
  */
 import type { MatterRecord } from 'cabinet-core'
 import type { CabinetClientStore, CabinetStateSnapshot } from './api'
-import { countAlertDispatches, findPrimarySeat, findSeatBySession, isDispatchRunning, isMatterUnread, useCabinetState } from './api'
+import { countAlertDispatches, findPrimarySeat, findSeatBySession, isDispatchRunning, isMatterUnread, pendingOf, useCabinetState } from './api'
 import { openPrimaryAssistant } from './brand-and-home'
 import { CABINET_PANEL_ID } from './cabinet-panel'
 import { injectSlots, matterDeliverableDirs, matterView, navBadgeIcon, openSessionAndClose, svgBox } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
-import { NIcon, NStateDot, dv, sc, toastOk, toastWarn } from './chrome/primitives'
-import { createElement as ce, reactSurface, type El } from './chrome/runtime'
+import { NIcon, NStateDot, dv, hBtn, sc, sp as cSp, tdv, tid, toastOk, toastWarn } from './chrome/primitives'
+import { createElement as ce, mountedSid as getMountedSid, reactSurface, useMountedSessionId, type El } from './chrome/runtime'
 import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
 import { CABINET_ROUTINES_PANEL_ID } from './routines-panel'
 
@@ -75,20 +75,21 @@ export function classifyMatterForBoard(
 }
 
 const navSvg = (size: number, ...children: Array<El>) => svgBox(size, '0 0 20 20', {}, ...children)
+const pth = (d: string, extra?: Record<string, unknown>) => ce('path', { d, stroke: 'currentColor', strokeWidth: 1.45, ...extra })
 const HomeGlyph = ({ size = 16 }: { size?: number }) =>
-  navSvg(size, ce('path', { d: 'M3.5 9.2L10 3.8l6.5 5.4V16a1.5 1.5 0 0 1-1.5 1.5h-3.3v-4.2a1.7 1.7 0 0 0-3.4 0v4.2H5A1.5 1.5 0 0 1 3.5 16V9.2Z', stroke: 'currentColor', strokeWidth: 1.55,
-    strokeLinejoin: 'round' }))
+  navSvg(size, pth('M3.5 9.2L10 3.8l6.5 5.4V16a1.5 1.5 0 0 1-1.5 1.5h-3.3v-4.2a1.7 1.7 0 0 0-3.4 0v4.2H5A1.5 1.5 0 0 1 3.5 16V9.2Z',
+    { strokeWidth: 1.55, strokeLinejoin: 'round' }))
 const MemGlyph = ({ size = 15 }: { size?: number }) =>
-  navSvg(size, ce('path', { d: 'M4 5.5A2.5 2.5 0 0 1 6.5 3h8A1.5 1.5 0 0 1 16 4.5v11a1.5 1.5 0 0 1-1.5 1.5h-8A2.5 2.5 0 0 1 4 14.5v-9Z', stroke: 'currentColor', strokeWidth: 1.45 }),
-    ce('path', { d: 'M7.5 7h5M7.5 10h5M7.5 13h3', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round' }))
+  navSvg(size, pth('M4 5.5A2.5 2.5 0 0 1 6.5 3h8A1.5 1.5 0 0 1 16 4.5v11a1.5 1.5 0 0 1-1.5 1.5h-8A2.5 2.5 0 0 1 4 14.5v-9Z'),
+    pth('M7.5 7h5M7.5 10h5M7.5 13h3', { strokeLinecap: 'round' }))
 const RuleGlyph = ({ size = 15 }: { size?: number }) =>
   navSvg(size, ce('circle', { cx: 10, cy: 10, r: 6.8, stroke: 'currentColor', strokeWidth: 1.45 }),
-    ce('path', { d: 'M10 6.2V10l2.6 1.6', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round', strokeLinejoin: 'round' }))
+    pth('M10 6.2V10l2.6 1.6', { strokeLinecap: 'round', strokeLinejoin: 'round' }))
 const TeamGlyph = ({ size = 15 }: { size?: number }) =>
   navSvg(size, ce('circle', { cx: 7.5, cy: 7.5, r: 2.6, stroke: 'currentColor', strokeWidth: 1.45 }),
-    ce('path', { d: 'M3 15.5c.5-2.2 2.2-3.5 4.5-3.5s4 1.3 4.5 3.5', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round' }),
+    pth('M3 15.5c.5-2.2 2.2-3.5 4.5-3.5s4 1.3 4.5 3.5', { strokeLinecap: 'round' }),
     ce('circle', { cx: 13.8, cy: 8.2, r: 1.9, stroke: 'currentColor', strokeWidth: 1.4 }),
-    ce('path', { d: 'M13.5 12.2c1.7.2 3 1.2 3.5 3', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' }))
+    pth('M13.5 12.2c1.7.2 3 1.2 3.5 3', { strokeWidth: 1.4, strokeLinecap: 'round' }))
 
 export function createActionBoard(ctx: ClientContext, store: CabinetClientStore): (props?: ActionBoardProps) => El {
   return function CabinetActionBoard(props) {
@@ -103,7 +104,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
       if (typeof window === 'undefined') return undefined
       const closed = (): boolean => boardRef.current?.closest('[inert], [data-sidebar-collapsed]') != null
       const onSearch = (): void => {
-        if (!wide) { focusOnExpand.current = true; props?.expandSidebar?.(); return }
+        if (!wide) { focusOnExpand.current = true; props.expandSidebar?.(); return }
         if (!closed()) { openSearch(); return }
         focusOnExpand.current = true; props?.expandSidebar?.(); setSearchOpen(true)
         const poll = (n: number): void => {
@@ -115,13 +116,12 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
       }
       window.addEventListener('dsha:board-search', onSearch); return () => { window.removeEventListener('dsha:board-search', onSearch) }
     }, [wide, props?.expandSidebar])
-    const sessionsById = props?.useSessions ? (props.useSessions(s => s?.byId) ?? {}) : {}
+    const sessionsById = props?.useSessions ? (props.useSessions(s => s.byId) ?? {}) : {}
     const statusMap = props?.useSessionStatus ? props.useSessionStatus(s => s) : undefined
-    const archivedIds = props?.useWorkspaces ? (props.useWorkspaces(s => s?.archivedSessionIds) ?? []) : []
-    const activePanelId = props?.usePanelInfo ? props.usePanelInfo(s => s?.activePanelId ?? null)
+    const archivedIds = props?.useWorkspaces ? (props.useWorkspaces(s => s.archivedSessionIds) ?? []) : []
+    const activePanelId = props?.usePanelInfo ? props.usePanelInfo(s => s.activePanelId)
       : (ctx.layout?.panelInfo.getSnapshot().activePanelId ?? null)
-    const mainSid = Object.values(sessionsById).find(s => (s?.retainedBy?.mainView ?? 0) > 0)?.id
-      ?? ctx.sidebarRight?.mounted?.getSnapshot()
+    const mainSid = Object.values(sessionsById).find(s => (s?.retainedBy?.mainView ?? 0) > 0)?.id ?? getMountedSid(ctx)
     const primary = findPrimarySeat(state), primaryName = primary?.displayName ?? tr('私人主理人', 'Personal Assistant', lang)
     useEffect(() => { navSeqRef.current += 1 }, [activePanelId, mainSid])
     const isHomeActive = activePanelId === null && primary?.currentSessionId !== undefined && mainSid === primary.currentSessionId
@@ -158,8 +158,9 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
       })()
     }
 
-    const sp = (cls: string, ...kids: Array<El | string | null>) => ce('span', { className: cls }, ...kids)
-    const bBtn = (cls: string, propsObj: Record<string, unknown>, ...kids: Array<El | string | null>) => ce('button', { type: 'button', className: cls, ...propsObj }, ...kids)
+    const sp = (cls: string, ...kids: Array<El | string | null>) => sc(cls, ...kids)
+    const bBtn = (cls: string, propsObj: Record<string, unknown>, ...kids: Array<El | string | null>) =>
+      hBtn({ className: cls, ...propsObj }, ...kids)
     if (!wide) {
       // BUG-250: collapsed rail renders unfiltered matters since no search filter UI exists in narrow mode.
       const railItems = [...by('waiting', all), ...by('active', all), ...by('done', all)], overflow = railItems.length - 6,
@@ -169,7 +170,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
           onClick: () => { navSeqRef.current += 1; openPrimaryAssistant(ctx, store) } }, ce(HomeGlyph, { size: 17 })),
         // BUG-431: keep the「expand all」affordance above the fold; the rail itself scrolls.
         overflow > 0 ? bBtn('dsha-rail-btn dsha-rail-overflow', { 'data-testid': 'dsha-rail-overflow', title: expandLbl, 'aria-label': expandLbl,
-          onClick: () => { props?.expandSidebar?.() } }, `+${overflow}`) : null,
+          onClick: () => { props.expandSidebar?.() } }, `+${overflow}`) : null,
         ...railItems.slice(0, 6).map(e => bBtn(`dsha-rail-btn${activePanelId === null && mainSid === e.matter.sessionId ? ' active' : ''}`,
           { key: e.matter.matterId, 'data-testid': `dsha-board-item-${e.matter.matterId}`, title: `${e.matter.title} · ${e.subText}`, 'aria-label': e.matter.title,
             onClick: () =>{  openMatter(e) } }, NStateDot({ state: e.dot, size: 9 }))))
@@ -181,39 +182,39 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
         sp('dsha-board-dot', NStateDot({ state: dotState, size: dotState === 'ongoing' ? 10 : 7 })),
         sp('dsha-board-meta', sp('dsha-board-title', e.matter.title), sp('dsha-board-sub', e.subText)))
     const grp = (key: string, label: string, list: readonly BoardMatterEntry[], tone: 'warn' | 'run' | 'ok') => !list.length ? null
-      : ce('div', { key, className: 'dsha-board-group', 'data-testid': `dsha-board-group-${key}` },
-        ce('div', { className: `dsha-board-ghd ${tone}` }, NStateDot({ state: tone === 'warn' ? 'warning' : tone === 'run' ? 'ongoing' : 'done', size: tone === 'run' ? 10 : 7 }),
-          ce('span', undefined, label), sp('dsha-board-cnt', String(list.length))), ...list.map(e => row(e, e.dot)))
+      : ce('div', tid(`dsha-board-group-${key}`, { key, className: 'dsha-board-group' }),
+        dv(`dsha-board-ghd ${tone}`, NStateDot({ state: tone === 'warn' ? 'warning' : tone === 'run' ? 'ongoing' : 'done', size: tone === 'run' ? 10 : 7 }),
+          cSp(label), sp('dsha-board-cnt', String(list.length))), ...list.map(e => row(e, e.dot)))
 
-    return ce('div', { ref: boardRef, className: 'dsha-board', 'data-testid': 'dsha-action-board' },
-      bBtn(`dsha-home-anchor${isHomeActive ? ' active' : ''}`, { 'data-testid': 'dsha-home-anchor', 'aria-current': isHomeActive ? 'page' : undefined,
-        onClick: () => { navSeqRef.current += 1; openPrimaryAssistant(ctx, store) } },
+    return ce('div', tid('dsha-action-board', { ref: boardRef, className: 'dsha-board' }),
+      bBtn(`dsha-home-anchor${isHomeActive ? ' active' : ''}`, tid('dsha-home-anchor', { 'aria-current': isHomeActive ? 'page' : undefined,
+        onClick: () => { navSeqRef.current += 1; openPrimaryAssistant(ctx, store) } }),
       ce('span', { className: 'dsha-home-avatar', 'aria-hidden': true }, ce(HomeGlyph, { size: 16 })),
       sp('dsha-home-meta', sp('dsha-home-trow', sp('dsha-home-title', primaryName), !isHomeActive ? sp('dsha-home-hint', tr('↩ 回主场', '↩ Home', lang)) : null),
         sp('dsha-home-sub', tr('随时吩咐，所有事从这里开始', 'Start anything right here', lang)))),
       dv('dsha-board-scroll',
         (waiting.length + active.length + done.length + archived.length + topics.length > 0 || searchOpen || q !== '')
-          ? dv('dsha-board-sec dsha-cab-row dsha-between', ce('span', undefined, tr('手头的事', 'Matters', lang)),
-            bBtn('dsha-board-srch-btn', { 'data-testid': 'dsha-board-search-btn', title: tr('搜索事项与话题 (Alt+⌘K)', 'Search matters & topics', lang),
-              onClick: () => { if (searchOpen && q === '') setSearchOpen(false); else openSearch() } }, NIcon('Search', 12))) : null,
+          ? dv('dsha-board-sec dsha-cab-row dsha-between', cSp(tr('手头的事', 'Matters', lang)),
+            bBtn('dsha-board-srch-btn', tid('dsha-board-search-btn', { title: tr('搜索事项与话题 (Alt+⌘K)', 'Search matters & topics', lang),
+              onClick: () => { if (searchOpen && q === '') setSearchOpen(false); else openSearch() } }), NIcon('Search', 12))) : null,
         searchOpen || q !== '' ? dv('dsha-board-search-row',
-          ce('input', { ref: searchRef, type: 'search', className: 'dsha-cab-in', 'data-testid': 'dsha-board-search', value: query,
-            placeholder: tr('搜索事项或分话题…', 'Filter matters or topics…', lang), onChange: (e: { target: { value: string } }) =>{  setQuery(e.target.value) },
-            onKeyDown: (e: { key: string }) => { if (e.key === 'Escape') { setQuery(''); setSearchOpen(false) } } })) : null,
-        noSearchMatch ? ce('div', { className: 'dsha-board-empty', 'data-testid': 'dsha-board-search-empty' },
-          ce('span', undefined, tr('没有匹配的事项或分话题', 'No matching matters or topics', lang)),
-          bBtn('dsha-board-clear-btn', { 'data-testid': 'dsha-board-search-clear', onClick: () => { setQuery(''); setSearchOpen(false) } }, tr('清空搜索', 'Clear search', lang))) : null,
+          ce('input', tid('dsha-board-search', { ref: searchRef, type: 'search', className: 'dsha-cab-in', value: query,
+            placeholder: tr('搜索事项或分话题…', 'Filter matters or topics…', lang), onChange: (e: { target: { value: string } }) => { setQuery(e.target.value) },
+            onKeyDown: (e: { key: string }) => { if (e.key === 'Escape') { setQuery(''); setSearchOpen(false) } } }))) : null,
+        noSearchMatch ? tdv('dsha-board-empty', 'dsha-board-search-empty',
+          cSp(tr('没有匹配的事项或分话题', 'No matching matters or topics', lang)),
+          bBtn('dsha-board-clear-btn', tid('dsha-board-search-clear', { onClick: () => { setQuery(''); setSearchOpen(false) } }), tr('清空搜索', 'Clear search', lang))) : null,
         grp('waiting', tr('等你拍板', 'Awaiting your call', lang), waiting, 'warn'), grp('active', tr('办理中', 'In progress', lang), active, 'run'), grp('done', tr('已交卷', 'Ready', lang), done, 'ok'),
-        topics.length > 0 ? ce('div', { className: 'dsha-board-group', 'data-testid': 'dsha-board-group-topics' },
-          dv('dsha-board-ghd', sp('dsha-topic-dot', tr('话', 'T', lang)), ce('span', undefined, tr('分话题', 'Topics', lang)), sp('dsha-board-cnt', String(topics.length))),
+        topics.length > 0 ? tdv('dsha-board-group', 'dsha-board-group-topics',
+          dv('dsha-board-ghd', sp('dsha-topic-dot', tr('话', 'T', lang)), cSp(tr('分话题', 'Topics', lang)), sp('dsha-board-cnt', String(topics.length))),
           ...topics.map(t => bBtn(`dsha-board-item${activePanelId === null && !isHomeActive && mainSid === t.sid ? ' selected' : ''}`,
-            { key: t.sid, 'data-testid': `dsha-board-topic-${t.sid}`, title: t.title, onClick: () => { navSeqRef.current += 1; openSessionAndClose(ctx, t.sid) } },
+            tid(`dsha-board-topic-${t.sid}`, { key: t.sid, title: t.title, onClick: () => { navSeqRef.current += 1; openSessionAndClose(ctx, t.sid) } }),
             sp('dsha-board-dot', sp('dsha-topic-dot', tr('话', 'T', lang))), sp('dsha-board-meta', sp('dsha-board-title', t.title))))) : null,
         archived.length > 0 ? dv('dsha-board-arch',
           bBtn(`dsha-board-arch-btn${archOpen || q !== '' ? ' open' : ''}`,
-            { 'data-testid': 'dsha-board-arch-toggle', 'aria-expanded': archOpen || q !== '', onClick: () =>{  setArchOpen(o => !o) } },
+            tid('dsha-board-arch-toggle', { 'aria-expanded': archOpen || q !== '', onClick: () => { setArchOpen(o => !o) } }),
             NIcon(archOpen || q !== '' ? 'ChevronDown' : 'ChevronRight', 12),
-            ce('span', undefined, tr(`已归档（${archived.length}）`, `Archived (${archived.length})`, lang))),
+            cSp(tr(`已归档（${archived.length}）`, `Archived (${archived.length})`, lang))),
           archOpen || q !== '' ? dv('dsha-board-arch-list', ...archived.map(e => row(e, 'idle'))) : null) : null))
   }
 }
@@ -221,23 +222,20 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
 export function createFooterUtilities(ctx: ClientContext, store: CabinetClientStore): (props?: { wide?: boolean; sessionId?: string; usePanelInfo?: ActionBoardProps['usePanelInfo'] }) => El {
   return function CabinetFooterUtilities(props) {
     const lang = useProductLang(), { useEffect, useState } = reactSurface(), state = useCabinetState(store), wide = props?.wide !== false
-    const [mountedSid, setMountedSid] = useState<string | undefined>(() => ctx.sidebarRight?.mounted?.getSnapshot())
+    const mountedSid = useMountedSessionId(ctx)
     const [panelId, setPanelId] = useState<string | null>(() => ctx.layout?.panelInfo.getSnapshot().activePanelId ?? null)
     useEffect(() => {
-      const m = ctx.sidebarRight?.mounted, p = ctx.layout?.panelInfo
-      setMountedSid(m?.getSnapshot()); setPanelId(p?.getSnapshot().activePanelId ?? null)
-      const u1 = m?.subscribe?.(() => { setMountedSid(m.getSnapshot()) })
-      const u2 = props?.usePanelInfo ? undefined : p?.subscribe?.(() => { setPanelId(p.getSnapshot().activePanelId ?? null) })
-      return () => { u1?.(); u2?.() }
-    }, [ctx.sidebarRight?.mounted, ctx.layout?.panelInfo, props?.usePanelInfo])
-    const activePanelId = props?.usePanelInfo ? props.usePanelInfo(s => s?.activePanelId ?? null) : panelId
+      const p = ctx.layout?.panelInfo
+      setPanelId(p?.getSnapshot().activePanelId ?? null)
+      return props?.usePanelInfo ? undefined : p?.subscribe(() => { setPanelId(p.getSnapshot().activePanelId ?? null) })
+    }, [ctx.layout?.panelInfo, props?.usePanelInfo])
+    const activePanelId = props?.usePanelInfo ? props.usePanelInfo(s => s.activePanelId) : panelId
     const primary = findPrimarySeat(state), curSid = props?.sessionId ?? mountedSid
     const inSpecialist = activePanelId === null && curSid !== undefined && (() => {
       const s = findSeatBySession(state, curSid)
       return s !== undefined && s.id !== primary?.id
     })()
-    const memCount = state.conflicts.filter(c => c.status === 'pending').length + (state.memoryProposals ?? []).filter(p => p.status === 'pending').length + (state.growthProposals
-      ?? []).filter(p => p.status === 'pending').length
+    const memCount = pendingOf(state.conflicts).length + pendingOf(state.memoryProposals).length + pendingOf(state.growthProposals).length
     const routinesCount = (state.routines ?? []).filter(r => r.enabled).length
     const teamCount = countAlertDispatches(state)
     const items = [
@@ -248,17 +246,15 @@ export function createFooterUtilities(ctx: ClientContext, store: CabinetClientSt
       { id: CABINET_PANEL_ID, short: tr('幕僚', 'Team', lang), aria: tr('我的幕僚', 'My Team', lang), testId: 'dsha-footer-team', badge: teamCount, badgeId: 'dsha-nav-conflict-badge',
         badgeCls: 'dsha-nav-badge', icon: TeamGlyph, active: activePanelId === CABINET_PANEL_ID || inSpecialist },
     ] as const
-    return ce('div', { className: `dsha-footer-utils${wide ? '' : ' rail'}`, 'data-testid': 'dsha-footer-utils' },
-      ...items.map(it => ce('button', {
+    return tdv(`dsha-footer-utils${wide ? '' : ' rail'}`, 'dsha-footer-utils',
+      ...items.map(it => hBtn(tid(it.testId, {
         key: it.id,
-        type: 'button',
         className: `dsha-footer-btn${it.active ? ' active' : ''}`,
-        'data-testid': it.testId,
         'aria-label': it.aria,
         title: it.aria,
         'aria-current': it.active ? 'page' : undefined,
         onClick: () => ctx.layout?.selectPanel(it.id),
-      },
+      }),
       navBadgeIcon(ce(it.icon, { size: wide ? 15 : 17 }), it.badge, it.badgeId, it.badgeCls),
       wide ? sc('dsha-footer-lbl', it.short) : null)))
   }

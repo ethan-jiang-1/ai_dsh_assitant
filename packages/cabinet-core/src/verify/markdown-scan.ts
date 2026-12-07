@@ -28,11 +28,12 @@ export function scanMarkdownLines(markdown: string): readonly ScannedMarkdownLin
     const m = FENCE_RE.exec(trimmed)
     if (fence === undefined) {
       if (m !== null) {
-        const marker = m[1]!
+        const marker = m[1] ?? ''
+        const markerChar = marker[0]
         const info = m[2] ?? ''
         // CommonMark: backtick fence info strings cannot contain backticks.
-        if (marker[0] !== '`' || !info.includes('`')) {
-          fence = { char: marker[0]!, len: marker.length }
+        if (markerChar !== undefined && (markerChar !== '`' || !info.includes('`'))) {
+          fence = { char: markerChar, len: marker.length }
           out.push({ lineNumber: i + 1, raw, trimmed, inFence: true })
           continue
         }
@@ -40,7 +41,8 @@ export function scanMarkdownLines(markdown: string): readonly ScannedMarkdownLin
       out.push({ lineNumber: i + 1, raw, trimmed, inFence: false })
     } else {
       out.push({ lineNumber: i + 1, raw, trimmed, inFence: true })
-      if (m !== null && m[1]![0] === fence.char && m[1]!.length >= fence.len && (m[2] ?? '').trim() === '') {
+      const closer = m?.[1]
+      if (closer !== undefined && closer[0] === fence.char && closer.length >= fence.len && (m?.[2] ?? '').trim() === '') {
         fence = undefined
       }
     }

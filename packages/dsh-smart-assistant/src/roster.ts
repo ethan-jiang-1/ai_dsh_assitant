@@ -12,7 +12,6 @@ import { registerCabinetRoutes } from './host/cabinet-routes.ts'
 import { CabinetRosterService } from './host/roster-bridge.ts'
 
 export { CabinetRosterService } from './host/roster-bridge.ts'
-export { registerCabinetRoutes } from './host/cabinet-routes.ts'
 
 export const name = 'cabinet-roster'
 export const inject = [
@@ -35,7 +34,7 @@ export function apply(ctx: Context): void {
     const host = cmdCtx.cabinetHost
     const bound = new Map<string, () => void>()
     const isRoutineAllowed = (agent: Parameters<typeof host.classifySessionRole>[0]): boolean => {
-      if (agent.session?.header?.parentSession !== undefined) return false
+      if (agent.session.header.parentSession !== undefined) return false
       const role = host.classifySessionRole(agent)
       if (role === 'ephemeral') return false
       if (role === 'matter' || role === 'primary-topic') return true

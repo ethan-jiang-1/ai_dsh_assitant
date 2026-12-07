@@ -35,7 +35,7 @@ import {
   type SeatSpec,
 } from 'cabinet-core'
 import type { BrainHooksHandle } from './brain-hooks.ts'
-import type { SubsystemLogger } from './observability.ts'
+import { getOptionalCtxService, type SubsystemLogger } from './observability.ts'
 import { CabinetDomainError, RELOCATE_CONSOLIDATE_TIMEOUT_MS, nowIso } from './roster-shared.ts'
 
 function sameMatterState(a: MatterRecord, b: MatterRecord): boolean {
@@ -90,7 +90,7 @@ export class MatterCoordinator {
     this.stampDispatchDeliverableDir = deps.stampDispatchDeliverableDir
     this.interruptOpenDispatchesForMatter = deps.interruptOpenDispatchesForMatter
     this.hasPendingQuestionInteraction = deps.hasPendingQuestionInteraction ?? (() => false)
-    this.prevArchivedSids = new Set((deps.ctx.workspaceRegistry?.archivedSessionIds ?? []).map(String))
+    this.prevArchivedSids = new Set((deps.ctx.get('workspaceRegistry')?.archivedSessionIds ?? []).map(String))
   }
 
   dispose(): void {
@@ -103,7 +103,7 @@ export class MatterCoordinator {
 
   /** Keep `matters.json` synchronized when native workspace shortcuts/menus archive or unarchive a matter session (BUG-224). */
   onWorkspaceArchiveDomainChanged(): void {
-    const nextArchived = new Set((this.ctx.workspaceRegistry?.archivedSessionIds ?? []).map(String))
+    const nextArchived = new Set((this.ctx.get('workspaceRegistry')?.archivedSessionIds ?? []).map(String))
     for (const matter of this.ctx.cabinetHost.getMatters()) {
       if (matter.status !== 'archived' && nextArchived.has(matter.sessionId)) {
         void this.closeAndArchiveMatter(matter.matterId, { skipWorkspaceArchive: true }).catch((err: unknown) => {
@@ -405,7 +405,7 @@ export class MatterCoordinator {
 
   private hasActiveQuestion(sessionId: string): boolean {
     if (this.hasPendingQuestionInteraction(sessionId)) return true
-    const proj = this.ctx.get('sessionProjections' as never) as {
+    const proj = getOptionalCtxService(this.ctx, 'sessionProjections') as {
       checkpoint?: (session: unknown) => Record<string, { readonly val?: unknown } | undefined>
     } | undefined
     if (typeof proj?.checkpoint !== 'function') return false
@@ -446,7 +446,7 @@ export class MatterCoordinator {
   }
 
   private proseDeliverableDirs(reply: string): readonly string[] {
-    return [...reply.matchAll(/(deliverables\/[a-zA-Z0-9._-]+)/gu)].map(match => match[1]!).slice(0, 4)
+    return [...reply.matchAll(/(deliverables\/[a-zA-Z0-9._-]+)/gu)].map(match => match[1] ?? '').filter(Boolean).slice(0, 4)
   }
 
   private resolveMatterPendingItems(
@@ -557,7 +557,7 @@ export class MatterCoordinator {
 
   reconcileActiveMatters(): number {
     const host = this.ctx.cabinetHost
-    const archivedSessionIds = new Set((this.ctx.workspaceRegistry?.archivedSessionIds ?? []).map(String))
+    const archivedSessionIds = new Set((this.ctx.get('workspaceRegistry')?.archivedSessionIds ?? []).map(String))
     let changed = 0
     for (const current of host.getMatters()) {
       if (current.status === 'archived') continue
@@ -860,7 +860,7 @@ export class MatterCoordinator {
     const current = host.getMatterById(matterId)
     if (current === undefined) throw new CabinetDomainError('NOT_FOUND', 404, `Matter not found: ${matterId}`)
     if (current.status !== 'archived') return current
-    if (opts?.skipWorkspaceUnarchive !== true && typeof this.ctx.workspaceRegistry?.unarchiveSession === 'function') {
+    if (opts?.skipWorkspaceUnarchive !== true && typeof this.ctx.get('workspaceRegistry')?.unarchiveSession === 'function') {
       await this.ctx.workspaceRegistry.unarchiveSession(SessionId(current.sessionId)).catch((err: unknown) => {
         this.log.warn(`unarchiveSession failed for matter ${matterId}: ${err instanceof Error ? err.message : String(err)}`)
       })

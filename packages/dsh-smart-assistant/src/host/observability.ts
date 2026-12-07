@@ -165,7 +165,7 @@ export interface SubsystemLogger {
 }
 
 const TOKEN_QUERY = /((?:[?&]|\b)token=)[^\s&"'<>]+/gi
-const BEARER_SECRET = /(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi
+const BEARER_SECRET = /(Bearer\s+)[a-z0-9._~+/=-]{8,}/gi
 const SK_SECRET = /\bsk-[A-Za-z0-9_-]{8,}\b/g
 const API_KEY_PARAM = /((?:api[_-]?key|secret|password)\s*[=:]\s*)[^\s&"',;]+/gi
 
@@ -231,7 +231,8 @@ function isCabinetLoggerMessage(message: Message): boolean {
   ) {
     return true
   }
-  const first = message.args[0]
+  const args: readonly unknown[] = message.args
+  const first = args[0]
   if (typeof first === 'string') {
     return first.startsWith('cabinet-host')
       || first.startsWith('cabinet-roster')
@@ -390,8 +391,9 @@ export function installCabinetHostLogger(
     buffer?: readonly Message[]
     exporter?: (target: Exporter) => () => void
   } | undefined
-  if (Array.isArray(loggerSvc?.buffer)) {
-    for (const buffered of loggerSvc.buffer) {
+  const bufferedList = loggerSvc?.buffer
+  if (bufferedList !== undefined) {
+    for (const buffered of bufferedList) {
       if (buffered.type === 'warn' || buffered.type === 'error') {
         exporter.export(buffered)
       }
@@ -412,4 +414,9 @@ export function installCabinetHostLogger(
       unregister?.()
     },
   }
+}
+
+/** Read an optional/loosely typed Cordis service without tripping `no-confusing-void-expression` on `as never`. */
+export function getOptionalCtxService(ctx: Context, name: string): unknown {
+  return (ctx.get as (serviceName: string) => unknown)(name)
 }

@@ -4,7 +4,7 @@
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { encodeBucketDir, loadBucketSessions } from '../../probes/diagnose/diagnose-core.mjs'
 import {
@@ -18,6 +18,9 @@ import {
   privateMockRegressionProblems,
   hostFsGatewayProblems,
   topLevelAwaitProblems,
+  pluginEntryExtraExportProblems,
+  unknownCastRatchetProblems,
+  clientDomainGraphProblems,
   pinProblems,
   tagVersionProblems,
   dependencyPoseProblems,
@@ -27,6 +30,8 @@ import {
   importResolutionProblems,
   runtimeTsconfigProblems,
   gateWiringProblems,
+  languageDisciplineProblems,
+  exportJsdocProblems,
   compositionHygieneProblems,
   clientSlotTargetProblems,
   clientStyleTokenProblems,
@@ -38,6 +43,7 @@ import {
   selfContainmentProblems,
   builtEsmExportProblems,
   publishedClosureProblems,
+  nodeNextTypesProblems,
   docsLinksAndPathsProblems,
   docsBacklogLinkProblems,
   backlogConsistencyProblems,
@@ -1812,5 +1818,237 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     })
     expect(closureBad.some(p => p.includes('missing file "lib/chunk.js"'))).toBe(true)
     expect(closureBad.some(p => p.includes('excluded from package.json files[]'))).toBe(true)
+  })
+})
+
+describe('V2 TypeScript alignment guards (6 structural, consumer & language gates)', () => {
+  it('languageDisciplineProblems enforces closed non-TS set and rejects stale retired allowlist entries', () => {
+    const clean = languageDisciplineProblems({
+      files: [
+        'packages/dsh-smart-assistant/bootstrap.mjs',
+        'tools/dev/start.sh',
+        'checks/verify/run.mjs',
+        'packages/cabinet-core/src/index.ts',
+        'vendor/dsh/ignored.mjs',
+        'packages/dsh-smart-assistant/lib/index.js',
+      ],
+      allowlist: ['checks/verify/run.mjs'],
+    })
+    expect(clean).toEqual([])
+
+    const dirty = languageDisciplineProblems({
+      files: [
+        'packages/dsh-smart-assistant/bootstrap.mjs',
+        'checks/verify/new-script.mjs',
+      ],
+      allowlist: [
+        'checks/verify/run.mjs', // retired, missing from disk
+        'tools/dev/start.sh', // permanent allowlist overlap
+      ],
+    })
+    expect(dirty.some(p => p.includes('new-script.mjs') && p.includes('new non-TypeScript code file'))).toBe(true)
+    expect(dirty.some(p => p.includes('checks/verify/run.mjs') && p.includes('retired or missing'))).toBe(true)
+    expect(dirty.some(p => p.includes('tools/dev/start.sh') && p.includes('permanent Class B/C set'))).toBe(true)
+  })
+
+  it('pluginEntryExtraExportProblems catches extra Node runtime exports and extra clientFactory keys', () => {
+    const clean = pluginEntryExtraExportProblems({
+      repoRoot: resolve(import.meta.dirname, '..', '..'),
+      entries: [
+        {
+          path: 'packages/dsh-smart-assistant/src/synthetic-clean.ts',
+          text: [
+            "export const name = 'demo'",
+            'export const inject = [] as const',
+            'export type Config = { enabled: boolean }',
+            'export class DemoError extends Error {}',
+            'export function apply(): void {}',
+          ].join('\n'),
+        },
+      ],
+      clientEntry: {
+        path: 'packages/dsh-smart-assistant/src/client/index.ts',
+        text: 'function clientFactory() { return { inject: [], apply() {} } }\n',
+      },
+    })
+    expect(clean).toEqual([])
+
+    const dirty = pluginEntryExtraExportProblems({
+      repoRoot: resolve(import.meta.dirname, '..', '..'),
+      entries: [
+        {
+          path: 'packages/dsh-smart-assistant/src/synthetic-dirty.ts',
+          text: [
+            "export const name = 'demo'",
+            'export const extraHelperConst = 123',
+            'export function helperFn(): void {}',
+            'export type PureTypeOnly = string',
+            'export function apply(): void {}',
+          ].join('\n'),
+        },
+      ],
+      clientEntry: {
+        path: 'packages/dsh-smart-assistant/src/client/index.ts',
+        text: 'function clientFactory() { return { inject: [], apply() {}, readerPrimitives: {} } }\n',
+      },
+    })
+    expect(dirty.some(p => p.includes('"extraHelperConst"'))).toBe(true)
+    expect(dirty.some(p => p.includes('"helperFn"'))).toBe(true)
+    expect(dirty.some(p => p.includes('PureTypeOnly'))).toBe(false)
+    expect(dirty.some(p => p.includes('"readerPrimitives"'))).toBe(true)
+  })
+
+  it('unknownCastRatchetProblems blocks new unknown assertions and stale baseline entries', () => {
+    const baselineFile = [{ path: 'tests/sample.ts', text: 'const a = (1 as unknown) as string\n' }]
+    const firstViolation = unknownCastRatchetProblems({ files: baselineFile, baseline: {} })
+    expect(firstViolation.length).toBe(1)
+    const fpMatch = /\(([a-f0-9]{64})\)/.exec(firstViolation[0] ?? '')
+    expect(fpMatch?.[1]).toBeTruthy()
+    const fp = fpMatch?.[1] ?? ''
+
+    const matchingBaseline = { 'tests/sample.ts': { [fp]: 1 } }
+    expect(unknownCastRatchetProblems({ files: baselineFile, baseline: matchingBaseline })).toEqual([])
+
+    // Adding a second cast fails
+    const addedCast = unknownCastRatchetProblems({
+      files: [{ path: 'tests/sample.ts', text: 'const a = (1 as unknown) as string\nconst b = <unknown>2\n' }],
+      baseline: matchingBaseline,
+    })
+    expect(addedCast.some(p => p.includes('new cast to unknown'))).toBe(true)
+
+    // Removing cast without pruning baseline fails
+    const staleBaseline = unknownCastRatchetProblems({
+      files: [{ path: 'tests/sample.ts', text: 'const a = 1\n' }],
+      baseline: matchingBaseline,
+    })
+    expect(staleBaseline.some(p => p.includes('retired unknown cast still in checks/gates/unknown-casts.baseline.json'))).toBe(true)
+  })
+
+  it('clientDomainGraphProblems forbids sibling domain imports and top-level domain imports outside index/apply', () => {
+    const clean = clientDomainGraphProblems({
+      clientSources: [
+        { path: 'packages/dsh-smart-assistant/src/client/chrome/safe.ts', text: 'export const x = 1\n' },
+        { path: 'packages/dsh-smart-assistant/src/client/home/view.ts', text: "import { x } from '../chrome/safe'\nexport { x }\n" },
+        { path: 'packages/dsh-smart-assistant/src/client/panel.ts', text: "import { x } from './chrome/safe'\nexport { x }\n" },
+        { path: 'packages/dsh-smart-assistant/src/client/index.ts', text: "import './home/view'\nimport './hub/tab'\n" },
+      ],
+    })
+    expect(clean).toEqual([])
+
+    const dirty = clientDomainGraphProblems({
+      clientSources: [
+        { path: 'packages/dsh-smart-assistant/src/client/home/view.ts', text: "import { m } from '../hub/tab'\nexport { m }\n" },
+        { path: 'packages/dsh-smart-assistant/src/client/panel.ts', text: "import { v } from './home/view'\nexport { v }\n" },
+      ],
+    })
+    expect(dirty.some(p => p.includes('domain "home" imports sibling domain "hub"'))).toBe(true)
+    expect(dirty.some(p => p.includes('top-level non-assembly file imports domain "home"'))).toBe(true)
+  })
+
+  it('exportJsdocProblems enforces JSDoc on restricted package exports while exempting protocol slots and ./src/* packages', () => {
+    const pkgDir = mkdtempSync(join(tmpdir(), 'v2-jsdoc-gate-'))
+    dirs.push(pkgDir)
+    writeFixture(pkgDir, 'src/service.ts', [
+      '/** Clean documented service. */',
+      'export class GoodService {',
+      '  /**',
+      '   * Greet a caller.',
+      '   * @param target - receiver',
+      '   * @returns greeting text',
+      '   */',
+      '  greet(target: string): string { return target }',
+      '}',
+      'export class BadService {',
+      '  undocumented(arg: string): number { return arg.length }',
+      '}',
+    ].join('\n'))
+    writeFixture(pkgDir, 'src/index.ts', [
+      "export const name = 'demo'",
+      'export const inject = [] as const',
+      'export type Config = { enabled: boolean }',
+      'export function apply(): void {}',
+      'export { BadService } from "./service.ts"',
+    ].join('\n'))
+    writeFixture(pkgDir, 'src/clean-index.ts', [
+      "export const name = 'demo'",
+      'export function apply(): void {}',
+      'export { GoodService } from "./service.ts"',
+    ].join('\n'))
+
+    // Package exposing ./src/* is exempt
+    expect(exportJsdocProblems({
+      packageDir: pkgDir,
+      packageManifest: { exports: { '.': './lib/index.js', './src/*': './src/*' } },
+    })).toEqual([])
+
+    // Restricted package without JSDoc fails on BadService & undocumented method
+    const bad = exportJsdocProblems({
+      packageDir: pkgDir,
+      packageManifest: { exports: { '.': { types: './lib/index.d.ts', default: './lib/index.js' } } },
+    })
+    expect(bad.some(p => p.includes("exported class 'BadService'"))).toBe(true)
+    expect(bad.some(p => p.includes("exported class method 'BadService.undocumented'"))).toBe(true)
+
+    // Documented GoodService passes clean
+    const clean = exportJsdocProblems({
+      packageDir: pkgDir,
+      packageManifest: { exports: { '.': { types: './lib/clean-index.d.ts', default: './lib/clean-index.js' } } },
+    })
+    expect(clean).toEqual([])
+  })
+
+  it('nodeNextTypesProblems detects extensionless relative .d.ts specifiers and verifies real NodeNext compilation', () => {
+    const repoRoot = resolve(import.meta.dirname, '..', '..')
+    const pkgRoot = mkdtempSync(join(tmpdir(), 'v2-nodenext-gate-'))
+    const scratch = mkdtempSync(join(tmpdir(), 'v2-nodenext-scratch-'))
+    dirs.push(pkgRoot, scratch)
+
+    writeFixture(pkgRoot, 'package.json', JSON.stringify({
+      name: 'synthetic-nodenext-pkg',
+      type: 'module',
+      types: './lib/index.d.ts',
+      exports: { '.': { types: './lib/index.d.ts', default: './lib/index.js' } },
+    }, null, 2))
+    writeFixture(pkgRoot, 'lib/dep.d.ts', 'export declare const dep: number;\n')
+    writeFixture(pkgRoot, 'lib/dep.js', 'export const dep = 1;\n')
+    writeFixture(pkgRoot, 'lib/index.d.ts', 'export { dep } from "./dep.js";\n')
+    writeFixture(pkgRoot, 'lib/index.js', 'export { dep } from "./dep.js";\n')
+
+    // Valid NodeNext .d.ts compiles cleanly
+    expect(nodeNextTypesProblems({
+      repoRoot,
+      packageDir: pkgRoot,
+      packageManifest: {
+        name: 'synthetic-nodenext-pkg',
+        types: './lib/index.d.ts',
+        exports: { '.': { types: './lib/index.d.ts', default: './lib/index.js' } },
+      },
+      libDtsFiles: [
+        { path: 'lib/index.d.ts', text: 'export { dep } from "./dep.js";\n' },
+      ],
+      scratchDir: scratch,
+      runTsc: true,
+    })).toEqual([])
+
+    // Extensionless specifier + missing declared .d.ts fail closed
+    const bad = nodeNextTypesProblems({
+      repoRoot,
+      packageDir: pkgRoot,
+      packageManifest: {
+        name: 'synthetic-nodenext-pkg',
+        types: './lib/index.d.ts',
+        exports: {
+          '.': { types: './lib/index.d.ts', default: './lib/index.js' },
+          './missing': { types: './lib/missing.d.ts', default: './lib/missing.js' },
+        },
+      },
+      libDtsFiles: [
+        { path: 'lib/index.d.ts', text: 'export { dep } from "./dep";\n' },
+      ],
+      scratchDir: scratch,
+      runTsc: false,
+    })
+    expect(bad.some(p => p.includes('omits extension'))).toBe(true)
+    expect(bad.some(p => p.includes('missing built declaration output ./lib/missing.d.ts'))).toBe(true)
   })
 })

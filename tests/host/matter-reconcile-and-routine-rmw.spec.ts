@@ -287,8 +287,8 @@ describe('BUG-160 routine projection is single-flight and merge-safe', () => {
       list: async () => ({ items: [...schedules], shown: schedules.length, total: schedules.length, limit: 500, offset: 0 }),
       create: async (input: { title?: string; target?: { kind: string; sessionId?: string } }) => {
         created += 1
-        await new Promise(resolve => { setTimeout(resolve, 25) })
-        const row = { id: `sch-${String(created)}`, title: String(input.title ?? ''), ...(input.target ? { target: input.target } : {}) }
+        await new Promise((resolve) => { setTimeout(resolve, 25) })
+        const row = { id: `sch-${String(created)}`, title: input.title ?? '', ...(input.target ? { target: input.target } : {}) }
         schedules.push(row)
         return row
       },

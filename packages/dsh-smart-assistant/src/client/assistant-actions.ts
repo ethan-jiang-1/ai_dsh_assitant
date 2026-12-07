@@ -4,7 +4,7 @@ import { injectSlots } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
 import { NIcon, showCabinetToast, toastOk } from './chrome/primitives'
-import { createElement as ce, reactSurface, type El } from './chrome/runtime'
+import { createElement as ce, mountedSid, reactSurface, type El } from './chrome/runtime'
 
 const PIN_ERR: Readonly<Record<string, readonly [zh: string, en: string]>> = {
   message_not_found: ['未找到该条回复记录，可能已被清理。', 'Reply message was not found.'],
@@ -17,7 +17,7 @@ export function createAssistantPinAction(
 ): (props: { messageId?: string; sessionId?: string }) => El | null {
   return function CabinetAssistantPinAction({ messageId, sessionId }) {
     const lang = useProductLang(), { useState } = reactSurface(), state = useCabinetState(store), [status, setStatus] = useState<'idle' | 'busy' | 'pinned'>('idle')
-    const activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot()
+    const activeSid = sessionId ?? mountedSid(ctx)
     if (!isPrimarySurfaceSession(state, activeSid) || activeSid == null) return null
     const onPin = (): void => {
       if (status !== 'idle') return; setStatus('busy')

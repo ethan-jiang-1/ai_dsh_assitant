@@ -52,7 +52,7 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
         throw new Error('injected_rename_failure')
       }
       return origRename(req)
-    }) as typeof h.ctx.sessionController.rename
+    })
 
     await expect(roster.rotateSeat('chief')).rejects.toThrow('injected_rename_failure')
     // Manifest must still point to original session (zero partial write)
@@ -65,7 +65,7 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
       const err = new Error('cannot archive currently active session')
       err.name = 'WorkspaceActiveSessionError'
       throw err
-    }) as typeof h.ctx.workspaceRegistry.archiveSession
+    })
 
     const outcome = await roster.rotateSeat('chief')
     h.ctx.workspaceRegistry.archiveSession = origArchive
@@ -82,7 +82,7 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
       createCalls += 1
       await new Promise(resolve => setTimeout(resolve, 25))
       return origCreate(req)
-    }) as typeof h.ctx.sessionController.create
+    })
 
     const [sidA, sidB, sidC] = await Promise.all([
       roster.ensureSeatSession('research'),
@@ -114,12 +114,16 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
     const origCreate = h.ctx.schedule.create.bind(h.ctx.schedule)
     let shouldFail = true
     let createCount = 0
-    h.ctx.schedule.create = (async (req: Parameters<typeof origCreate>[0], actorSid?: Parameters<typeof origCreate>[1], signal?: Parameters<typeof origCreate>[2]) => {
+    h.ctx.schedule.create = (async (
+      req: Parameters<typeof origCreate>[0],
+      actorSid?: Parameters<typeof origCreate>[1],
+      signal?: Parameters<typeof origCreate>[2],
+    ) => {
       createCount += 1
       if (shouldFail) throw new Error('injected_schedule_reject')
       await new Promise(resolve => setTimeout(resolve, 20))
       return origCreate(req, actorSid, signal)
-    }) as typeof h.ctx.schedule.create
+    })
 
     let caught: unknown
     try {
@@ -168,7 +172,7 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
         throw new Error('injected_matter_rename_fail')
       }
       return origRename(req)
-    }) as typeof h.ctx.sessionController.rename
+    })
 
     await expect(roster.openMatter({
       title: 'Q3 预算复核',
@@ -236,7 +240,7 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
 
     // 2. Successful async subagent dispatch interrupted immediately when matter is archived
     subagents.startActivation = async (spec: { childId?: unknown }) => {
-      const cid = String(spec.childId ?? 'sub-never-finishes')
+      const cid = typeof spec.childId === 'string' ? spec.childId : 'sub-never-finishes'
       return {
         childId: SessionId(cid),
         messageId: `msg-${cid}`,
@@ -287,11 +291,11 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
     const origStart = subagents.startActivation
     let resolveLate!: (v: { output: unknown[]; stopReason: string }) => void
     subagents.startActivation = async (spec: { childId?: unknown }) => {
-      const cid = String(spec.childId ?? 'sub-late-settle')
+      const cid = typeof spec.childId === 'string' ? spec.childId : 'sub-late-settle'
       return {
         childId: SessionId(cid),
         messageId: `msg-${cid}`,
-        result: new Promise(resolve => { resolveLate = resolve }),
+        result: new Promise((resolve) => { resolveLate = resolve }),
         dispose: async () => {},
       }
     }

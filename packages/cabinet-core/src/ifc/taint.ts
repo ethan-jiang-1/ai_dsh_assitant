@@ -290,7 +290,7 @@ export type CrossSeatTransferDecision =
 const SENSITIVE_BRIEF_PATTERNS: readonly { readonly label: string; readonly re: RegExp }[] = [
   { label: 'credential-or-secret-token', re: /\b(?:AKIA[0-9A-Z]{16}|sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{12,}|Bearer\s+[A-Za-z0-9._-]{16,})\b|BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY/u },
   { label: 'personal-identity-pii', re: /(?:^|[\s"'`(/:：=])(?:[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx]|1[3-9]\d{9})(?=$|[\s"'`),.，。;；])/u },
-  { label: 'restricted-path', re: /(?:^|[\s"'`(])(?:~\/\.(?:ssh|aws|gnupg|config\/gh)|\/Users\/|\/home\/|[A-Za-z]:\\|shared\/confidential\/|confidential\/|\.credentials)/iu },
+  { label: 'restricted-path', re: /(?:^|[\s"'`(])(?:~\/\.(?:ssh|aws|gnupg|config\/gh)|\/Users\/|\/home\/|[a-z]:\\|shared\/confidential\/|confidential\/|\.credentials)/iu },
   { label: 'confidential-marker', re: /(?:绝密|机密文件|内部财报原件|内部底稿|strictly confidential)/iu },
 ]
 

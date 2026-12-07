@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
 import { bindLocaleSource, currentProductLang, resolveProductLang, tr } from '../../packages/dsh-smart-assistant/src/client/chrome/i18n'
 import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
-import { MarkdownSafe, stripUnsafeHtml } from '../../packages/dsh-smart-assistant/src/client/hub/markdown-safe'
+import { MarkdownSafe, stripUnsafeHtml } from '../../packages/dsh-smart-assistant/src/client/chrome/markdown-safe'
 import {
   buildReaderViewProps,
   buildSourceLines,
@@ -136,7 +136,7 @@ describe('salvaged client primitives', () => {
     unbind()
     expect(currentProductLang()).toBe('zh')
     // Headless no-DOM call is a safe no-op
-    expect(() => installThemeVars({ effect: () => {} })).not.toThrow()
+    expect(() =>{  installThemeVars({ effect: () => {} }) }).not.toThrow()
   })
 
   it('BUG-199: ignores emails and dotted software names instead of misreading them as file citations', () => {

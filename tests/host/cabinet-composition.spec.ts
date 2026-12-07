@@ -496,11 +496,11 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
     const composed = composeEntries(layers)
     const activeIds = new Set(
       composed
-        .filter(e => e.disabled !== true && typeof e.id === 'string' && !e.id.startsWith('preset-'))
-        .map(e => String(e.id)),
+        .filter((e): e is typeof e & { readonly id: string } => e.disabled !== true && typeof e.id === 'string' && !e.id.startsWith('preset-'))
+        .map(e => e.id),
     )
     const disabledIds = new Set(
-      composed.filter(e => e.disabled === true && typeof e.id === 'string').map(e => String(e.id)),
+      composed.filter((e): e is typeof e & { readonly id: string } => e.disabled === true && typeof e.id === 'string').map(e => e.id),
     )
 
     // Isolation-critical surfaces that MUST remain disabled in the desktop cabinet Web composition.

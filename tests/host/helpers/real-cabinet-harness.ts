@@ -139,7 +139,10 @@ export interface RealCabinetHarnessOptions {
     readonly initialDelayMs?: number
     readonly maxDelayMs?: number
   }
-  /** Mount the three DSH 0.2.2 `dsh-base` runtime guards (`timeout-policy`, `session-checkpoint-policy`, `repeat-tool-reminder`; defaults to `true`). */
+  /**
+   * Mount the three DSH 0.2.2 `dsh-base` runtime guards
+   * (`timeout-policy`, `session-checkpoint-policy`, `repeat-tool-reminder`; defaults to `true`).
+   */
   readonly baseGuards?: boolean
   /** Optional persistence compression mode (`'none'` default for replay inspection, or `'zstd'` for cold rehydration). */
   readonly compression?: 'none' | 'zstd'
@@ -323,7 +326,7 @@ export function buildReplaySessionJsonl(
       isSeeded: false,
       delegationDepth: header.delegationDepth ?? 1,
     },
-    0 as never,
+    0,
   )
   const encodedEvents = (events as unknown as readonly SessionFormatEvent[]).map(ev => sessionFormatCatalog.encodeCurrentEvent(ev))
   return [JSON.stringify(headerLine), ...encodedEvents.map(ev => JSON.stringify(ev)), ''].join('\n')
@@ -629,7 +632,8 @@ export async function createRealCabinetHarness(
     let rosterFiber: PluginFiber | undefined
     if (options.mountRoster !== false) {
       rosterFiber = await ctx.plugin(cabinetRoster)
-      roster = ctx.get('cabinetRoster') as CabinetRosterService
+      roster = ctx.get('cabinetRoster')
+      if (roster === undefined) throw new Error('cabinetRoster service missing after mount')
       if (options.reconcileRoster === true || options.removeDeskMarker === true) {
         await roster.reconcileSeats()
       }

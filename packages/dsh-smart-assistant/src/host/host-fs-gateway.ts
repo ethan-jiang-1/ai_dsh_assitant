@@ -259,7 +259,7 @@ export function recordHostVerificationReceipt(
     rows: input.rows,
   }
   const entries = Object.entries(ledger)
-    .sort((a, b) => (b[1].verifiedAt ?? '').localeCompare(a[1].verifiedAt ?? ''))
+    .sort((a, b) => b[1].verifiedAt.localeCompare(a[1].verifiedAt))
     .slice(0, RECEIPTS_MAX_ENTRIES)
   const bounded = Object.fromEntries(entries)
 

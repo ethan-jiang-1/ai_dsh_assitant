@@ -7,12 +7,12 @@ opened: 2026-12-07
 
 > 立卡：2026-12-07 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：否
 > 来源与授权：**本卡源自定性调研 [261207-typescript-alignment-with-vendor-dsh](../research/261207-typescript-alignment-with-vendor-dsh/README.md)（[原则与 ADR 核查](../research/261207-typescript-alignment-with-vendor-dsh/261207-dsh-ts-alignment-principles-and-adr-check.md)、[实盘语言审计](../research/261207-typescript-alignment-with-vendor-dsh/261207-assistant-language-audit.md)、[三卡重构路线图](../research/261207-typescript-alignment-with-vendor-dsh/261207-assistant-ts-refactoring-roadmap.md)）；`待落地` 不代表实施授权，须待用户点名授权且前置卡完成后方可推进。**
-> **硬前置依赖**：必须等待 **[ts-01](261207-ts-01-oxlint-gates-and-product-cleanup.md)** 已结归档（`oxlint`、`jscpd`、`verify-client-domain-graph`、`pre-commit` 与 `specs: ['.spec.ts', '.spec.tsx', ...]` 均已就位）。
+> **硬前置依赖**：**[ts-01](../_archive/settled_issues/261207-ts-01-oxlint-gates-and-product-cleanup.md)** 已结归档（`oxlint`、`jscpd`、`verify-client-domain-graph`、`pre-commit` 与 `specs: ['.spec.ts', '.spec.tsx', ...]` 均已就位）。
 > 计划持久化去向：就地更新 [`docs/architecture.md`](../../docs/architecture.md)、[`docs/policy.md`](../../docs/policy.md)、[`.agents/skills/client-ui-contribution/SKILL.md`](../../.agents/skills/client-ui-contribution/SKILL.md)，并演进更新 [`notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md`](../../notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md) 的 Gate 7b 与样式分离条款。
 
 ## 外部结果三要素
 
-- **触发**：人类维护者点名授权，且 [ts-01](261207-ts-01-oxlint-gates-and-product-cleanup.md) 已完成归档。
+- **触发**：人类维护者点名授权，且 [ts-01](../_archive/settled_issues/261207-ts-01-oxlint-gates-and-product-cleanup.md) 已完成归档。
 - **用户与维护者得到**：`packages/dsh-smart-assistant` 彻底对齐 `vendor/dsh` UI 插件架构——Host（`node`）与 Client（浏览器无 `@types/node`）物理拆分成双编译面、`src/client/` 26 个模块升级为原生 `.tsx`（直连 DSH `PLATFORM_MODULES` `react/jsx-runtime`，删掉 `342` 处 `ce()`/`createElement()` 与 `clientRequire('react')` 胶水）、`55.4 KiB` JS 样式字符串物理拆入 `*.module.css`（经 `lightningcss` 编译注入 `<style data-plugin="dsh-smart-assistant" data-plugin-css="...">` 并接入 DSH HMR `removeOwnedStyles` 自动回收），并用结构门禁正式取代旧 340,000 字符帽——且**全部 UI/UX 交互、8 国语言、`--dsw-*` 主题与 DOM 行为 100% 等价保持**。
 - **完成条件**：`pnpm build && pnpm typecheck && pnpm lint && pnpm dup && pnpm test && pnpm verify && pnpm check:ui && pnpm release-smoke` 全绿，`git -C vendor/dsh status --short` 为空。
 

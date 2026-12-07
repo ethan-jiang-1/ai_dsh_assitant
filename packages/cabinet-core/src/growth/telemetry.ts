@@ -100,21 +100,30 @@ function bumpCounter(
   }
 }
 
-export function recordGrowthHit(
+function applyCounterUpdate(
   dataDir: string,
   kind: 'skills' | 'knowledge' | 'memories',
   key: string,
-  nowIso = new Date().toISOString(),
+  update: { readonly hit?: boolean; readonly negative?: boolean; readonly note?: string; readonly nowIso: string },
 ): GrowthTelemetryStore {
   const cleanKey = key.trim()
   if (cleanKey === '') return loadGrowthTelemetry(dataDir)
   const prev = loadGrowthTelemetry(dataDir)
   const next: GrowthTelemetryStore = {
     ...prev,
-    [kind]: bumpCounter(prev[kind], cleanKey, { hit: true, nowIso }),
+    [kind]: bumpCounter(prev[kind], cleanKey, update),
   }
   saveGrowthTelemetry(dataDir, next)
   return next
+}
+
+export function recordGrowthHit(
+  dataDir: string,
+  kind: 'skills' | 'knowledge' | 'memories',
+  key: string,
+  nowIso = new Date().toISOString(),
+): GrowthTelemetryStore {
+  return applyCounterUpdate(dataDir, kind, key, { hit: true, nowIso })
 }
 
 export function recordGrowthNegativeFeedback(
@@ -124,15 +133,7 @@ export function recordGrowthNegativeFeedback(
   note?: string,
   nowIso = new Date().toISOString(),
 ): GrowthTelemetryStore {
-  const cleanKey = key.trim()
-  if (cleanKey === '') return loadGrowthTelemetry(dataDir)
-  const prev = loadGrowthTelemetry(dataDir)
-  const next: GrowthTelemetryStore = {
-    ...prev,
-    [kind]: bumpCounter(prev[kind], cleanKey, { negative: true, ...(note !== undefined ? { note } : {}), nowIso }),
-  }
-  saveGrowthTelemetry(dataDir, next)
-  return next
+  return applyCounterUpdate(dataDir, kind, key, { negative: true, ...(note !== undefined ? { note } : {}), nowIso })
 }
 
 export function toggleGoldenDeliverable(

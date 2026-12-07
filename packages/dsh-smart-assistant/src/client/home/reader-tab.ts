@@ -1,42 +1,36 @@
 /** Right-sidebar two-phase registration for `SourceLinkedReader` + P1-2 cross-panel handoff. */
-import { CabinetApiError, findPrimarySeat, scopeSessionContext, useCabinetState, type CabinetClientStore } from './api'
-import type { ClientContext, SidebarRightTabInfo } from './chrome/contracts'
-import { injectSlots, renderDeliverableCard } from './chrome/cards'
-import { tr, useT } from './chrome/i18n'
-import { cabBetween as between, cabCard as card, cabMuted as muted, rdrBtn, showCabinetToast, dv, st, tid, sc } from './chrome/primitives'
-import { createElement as ce, reactSurface, type El } from './chrome/runtime'
-import { buildReaderViewProps, buildSourceLines, type LiveReaderSession, type ReaderTarget } from './home/reader-model'
-import { SourceLinkedReader } from './home/source-linked-reader'
+import { CabinetApiError, findPrimarySeat, scopeDeliverablesForSession, scopeSessionContext, useCabinetState, type CabinetClientStore } from '../api'
+import type { ClientContext, SidebarRightTabInfo } from '../chrome/contracts'
+import { injectSlots, renderDeliverableCard } from '../chrome/cards'
+import { tr, useT } from '../chrome/i18n'
+import { cabBetween as between, cabCard as card, cabMuted as muted, dv0, rdrBtn, dv, st, tdv, tid, sc } from '../chrome/primitives'
+import {
+  CABINET_GUIDE_ID, CABINET_READER_ID, CABINET_READER_KIND, decodeReaderResource, encodeReaderResource, openDeliverableInReader,
+  openRightTabForSession, RESOURCE_PREFIX, type ReaderOpenParams,
+} from '../chrome/reader-nav'
+import { createElement as ce, mountedSid, reactSurface, type El } from '../chrome/runtime'
+import { buildReaderViewProps, buildSourceLines, type LiveReaderSession, type ReaderTarget } from './reader-model'
+import { SourceLinkedReader } from './source-linked-reader'
 
-export const CABINET_READER_ID = 'dsh-smart-assistant/reader'
-export const CABINET_GUIDE_ID = 'dsh-smart-assistant/guide'
-export const CABINET_READER_KIND = 'cabinetReader'
-export interface ReaderOpenParams { dir: string; title?: string; authorLabel?: string }
-const RESOURCE_PREFIX = 'dsh-resource://cabinet-deliverable/'
+export {
+  CABINET_GUIDE_ID, CABINET_READER_ID, CABINET_READER_KIND, decodeReaderResource, encodeReaderResource, openDeliverableInReader,
+  openRightTabForSession, type ReaderOpenParams,
+}
 const STORAGE_PREFIX = 'dsha.reader.v1.'
 
+const safeStorage = (): Storage | undefined => (typeof localStorage !== 'undefined' ? localStorage : undefined)
 const rememberedTargets = new Map<string, ReaderTarget>()
 const setTargetCache = (key: string, target?: ReaderTarget): void => {
   if (target == null) rememberedTargets.delete(key); else rememberedTargets.set(key, target)
   try {
-    if (target == null) localStorage?.removeItem(STORAGE_PREFIX + key)
-    else localStorage?.setItem(STORAGE_PREFIX + key, JSON.stringify(target))
+    const store = safeStorage()
+    if (target == null) store?.removeItem(STORAGE_PREFIX + key)
+    else store?.setItem(STORAGE_PREFIX + key, JSON.stringify(target))
   } catch { /* optional */ }
 }
-export const encodeReaderResource = (p: ReaderOpenParams): string => {
-  const q = new URLSearchParams({ ...(p.title ? { title: p.title } : {}), ...(p.authorLabel ? { author: p.authorLabel } : {}) }).toString()
-  return `${RESOURCE_PREFIX}${encodeURIComponent(p.dir)}${q ? `?${q}` : ''}`
-}
-export function decodeReaderResource(addr: string): ReaderTarget | undefined {
-  if (!addr.startsWith(RESOURCE_PREFIX)) return undefined
-  const body = addr.slice(RESOURCE_PREFIX.length), qIdx = body.indexOf('?'), rawDir = qIdx >= 0 ? body.slice(0, qIdx) : body
-  let dir = rawDir; try { dir = decodeURIComponent(rawDir) } catch { /* literal */ }
-  if (!dir) return undefined
-  const qs = qIdx >= 0 ? new URLSearchParams(body.slice(qIdx + 1)) : undefined, author = qs?.get('author') ?? undefined
-  return { dir, title: qs?.get('title') ?? (dir.split('/').pop() || dir), ...(author ? { authorLabel: author } : {}) }
-}
+export const decodeTarget = decodeReaderResource
 const loadPersistedTarget = (key: string): ReaderTarget | undefined => {
-  try { const raw = localStorage?.getItem(STORAGE_PREFIX + key)
+  try { const raw = safeStorage()?.getItem(STORAGE_PREFIX + key)
     if (!raw) return undefined
     const p = JSON.parse(raw) as Partial<ReaderTarget>
     return typeof p.dir === 'string' && p.dir !== ''
@@ -48,92 +42,6 @@ function extractTarget(params: unknown, contentId: string | undefined, key: stri
     : (contentId ? decodeReaderResource(contentId) : undefined)
   if (fromParam != null) { setTargetCache(key, fromParam); return fromParam }
   return rememberedTargets.get(key) ?? loadPersistedTarget(key)
-}
-
-/**
- * P1-2 two-step handoff from a global panel: open advisor session first, then open
- * right-sidebar tab with rAF retry + post-commit seat guard.
- */
-function hasLivePanel(sessionId: string): boolean {
-  if (typeof document === 'undefined') return true
-  return Array.from(document.querySelectorAll('[data-sidebar-right-panel]'))
-    .some(el => el.getAttribute('data-sidebar-right-session') === sessionId && el.closest('[hidden]') === null)
-}
-
-export function openRightTabForSession(
-  ctx: ClientContext,
-  sessionId: string,
-  invokeOpen: () => void,
-  errPrefix: readonly [zh: string, en: string] = ['无法打开右栏阅读器：', 'Could not open right reader: '],
-): void {
-  ctx.uiWorkspace?.openSession(sessionId)
-  const sr = ctx.sidebarRight
-  if (sr == null) return
-  const sched = (fn: () => void): void => {
-    let fired = false
-    const run = (): void => { if (!fired) { fired = true; fn() } }
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run)
-    setTimeout(run, 25)
-  }
-  const verify = (deadline: number): void => {
-    if (sr.mounted?.getSnapshot() !== sessionId || typeof sr.isExpanded !== 'function') return
-    if (!hasLivePanel(sessionId)) { if (Date.now() < deadline) setTimeout(() => { verify(deadline) }, 16); return }
-    if (!sr.isExpanded()) try { invokeOpen() } catch { /* ignore late race */ }
-  }
-  const runOpen = (left: number): void => {
-    try {
-      invokeOpen()
-      if (typeof sr.isExpanded === 'function') sched(() => { verify(Date.now() + 800) })
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err)
-      if (sr.mounted?.getSnapshot() === sessionId && /no session surface/iu.test(msg) && left > 0) {
-        sched(() => { runOpen(left - 1) })
-        return
-      }
-      showCabinetToast(tr(`${errPrefix[0]}${msg}`, `${errPrefix[1]}${msg}`))
-    }
-  }
-  if (sr.mounted == null || sr.mounted.getSnapshot() === sessionId) {
-    sched(() => { runOpen(20) })
-    return
-  }
-  let done = false
-  let unsub: (() => void) | undefined
-  const timer = setTimeout(() => {
-    if (!done) {
-      done = true
-      unsub?.()
-      showCabinetToast(tr('打开右栏页面超时，请重试。', 'Timed out opening right pane; please retry.'))
-    }
-  }, 2000)
-  const check = (): void => {
-    if (!done && sr.mounted?.getSnapshot() === sessionId) {
-      done = true
-      clearTimeout(timer)
-      unsub?.()
-      runOpen(20)
-    }
-  }
-  unsub = sr.mounted.subscribe?.(check)
-  if (unsub == null) {
-    clearTimeout(timer)
-    setTimeout(() => { if (sr.mounted?.getSnapshot() === sessionId) runOpen(20) }, 40)
-  } else check()
-}
-
-export function openDeliverableInReader(ctx: ClientContext, sessionId: string, params: ReaderOpenParams): void {
-  const sr = ctx.sidebarRight
-  if (sr == null) { ctx.uiWorkspace?.openSession(sessionId); return }
-  openRightTabForSession(ctx, sessionId, () => {
-    if (typeof sr.openResource === 'function') {
-      sr.openResource(encodeReaderResource(params), {
-        kind: CABINET_READER_KIND,
-        params,
-        revealIfOpened: true,
-        preferNewPane: false,
-      })
-    } else sr.openTab(CABINET_READER_KIND, { params, revealIfOpened: true, preferNewPane: false })
-  })
 }
 
 export function createReaderTabBody(
@@ -178,9 +86,9 @@ export function createReaderTabBody(
     }, [target?.dir, tab.navigation.revision])
 
     if (target == null || target.dir === '') {
-      return dv('dsha-reader', ce('div', { className: 'dsha-reader-body', 'data-testid': 'dsha-reader-empty' },
-        ce('div', undefined, t('请从左栏「记忆与成果」或右栏「成果速览」中选择一份成果以展开核验。', 'Pick a deliverable in Memory & Vault or the right-sidebar overview to inspect verified facts.')),
-        openCabinet == null ? null : ce('div', undefined, rdrBtn(t('打开我的幕僚', 'Open My Team'), openCabinet, { pri: true, testId: 'dsha-reader-open-cabinet' }))))
+      return dv('dsha-reader', tdv('dsha-reader-body', 'dsha-reader-empty',
+        dv0(t('请从左栏「记忆与成果」或右栏「成果速览」中选择一份成果以展开核验。', 'Pick a deliverable in Memory & Vault or the right-sidebar overview to inspect verified facts.')),
+        openCabinet == null ? null : dv0(rdrBtn(t('打开我的幕僚', 'Open My Team'), openCabinet, { pri: true, testId: 'dsha-reader-open-cabinet' }))))
     }
     const loadSource = (citation: string, factId?: string): void => { const reqId = ++sourceReqRef.current
       void store.readSource(citation,
@@ -225,33 +133,29 @@ export function createRightSidebarGuide(
   return function CabinetRightGuide({ sessionId, useTabInfo }) {
     const [lang, t] = useT(), { useEffect } = reactSurface(), state = useCabinetState(store), tabInfo = useTabInfo?.()
     useEffect(() => { if (!state.ready && !state.loading) void store.refresh(true) }, [])
-    const activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot() ?? findPrimarySeat(state)?.currentSessionId
-    const { currentMatter, specialistSeat, isTopic, isEphemeral, scopedDelivSet } = scopeSessionContext(state, activeSid)
-    const deliverables = (isEphemeral && activeSid != null) ? []
-      : currentMatter != null ? state.deliverables.filter(i => scopedDelivSet.has(i.dir))
-        : specialistSeat != null ? state.deliverables.filter(i => i.authorSeatId === specialistSeat.id || scopedDelivSet.has(i.dir))
-          : isTopic ? state.deliverables.filter(i => scopedDelivSet.has(i.dir))
-            : state.deliverables
+    const activeSid = sessionId ?? mountedSid(ctx) ?? findPrimarySeat(state)?.currentSessionId
+    const { currentMatter, specialistSeat, isEphemeral } = scopeSessionContext(state, activeSid)
+    const deliverables = scopeDeliverablesForSession(state, activeSid)
     const heading = currentMatter != null ? t('本事项成果速览', 'Matter Deliverables') : specialistSeat != null
       ? t(`${specialistSeat.displayName} · 成果速览`, `${specialistSeat.displayName} · Deliverables`) : t('工作台成果速览', 'Desk Deliverables')
-    const openFiles = (): void => { const fn = tabInfo?.tab?.actions?.openTab
+    const openFiles = (): void => { const fn = tabInfo?.tab.actions.openTab
       if (typeof fn === 'function') fn('files', { replaceTab: true })
       else ctx.sidebarRight?.openTab('files', { revealIfOpened: true, preferNewPane: false }) }
     const filesBtn = dv('dsha-right-guide-foot',
       rdrBtn(t('浏览工作区原始文件', 'Browse workspace files'), openFiles, { testId: 'dsha-guide-open-files' }))
     if (isEphemeral && activeSid != null && state.ready) {
-      const primary = findPrimarySeat(state)
-      return ce('div', { className: 'dsha-right-guide', 'data-testid': 'dsha-right-guide' },
+      const primary = findPrimarySeat(state), primarySid = primary?.currentSessionId
+      return tdv('dsha-right-guide', 'dsha-right-guide',
         card([st( t('临时对话（独立不入卷宗）', 'Temporary chat (isolated)')),
           muted(t('当前会话不读取工作台机密交付；如需查阅正式成果，请切换回「私人主理人」或具体事项。', 'Desk deliverables stay hidden in temporary chats; switch to Lobby or a Matter to browse deliverables.'))],
         tid('dsha-guide-ephemeral')),
-        primary?.currentSessionId ? dv('dsha-right-guide-foot',
-          rdrBtn(t(`← 回到${primary.displayName}`, `← Back to ${primary.displayName}`), () => ctx.uiWorkspace?.openSession(primary.currentSessionId!), { pri: true, testId: 'dsha-guide-back-primary' })) : null)
+        primarySid ? dv('dsha-right-guide-foot',
+          rdrBtn(t(`← 回到${primary.displayName}`, `← Back to ${primary.displayName}`), () => ctx.uiWorkspace?.openSession(primarySid), { pri: true, testId: 'dsha-guide-back-primary' })) : null)
     }
-    return ce('div', { className: 'dsha-right-guide', 'data-testid': 'dsha-right-guide' },
+    return tdv('dsha-right-guide', 'dsha-right-guide',
       between([st( heading), deliverables.length > 0 ? sc('dsha-view-muted', String(deliverables.length)) : null]),
       !deliverables.length
-        ? ce('div', { className: 'dsha-view-muted', 'data-testid': 'dsha-guide-empty' },
+        ? tdv('dsha-view-muted', 'dsha-guide-empty',
           t('当前范围暂无正式交付文档；生成汇报或核验包后，这里会直接呈现点击即开的成果卡片。', 'No formal deliverables in this scope yet; generated reports appear here ready to inspect.'))
         : dv('dsha-file-grid',
           ...deliverables.map(item =>
@@ -274,8 +178,9 @@ export function createRightSidebarGuide(
 }
 
 export function registerRightSidebarReader(ctx: ClientContext, store: CabinetClientStore): void {
-  if (ctx.sidebarRightTabs != null) {
-    ctx.effect(() => ctx.sidebarRightTabs!.register({
+  const srTabs = ctx.sidebarRightTabs, layoutSvc = ctx.layout
+  if (srTabs != null) {
+    ctx.effect(() => srTabs.register({
       id: CABINET_READER_ID, kind: CABINET_READER_KIND, priority: 'extension',
       patterns: [`${RESOURCE_PREFIX}*`], canOpen: addr => addr.startsWith(RESOURCE_PREFIX),
       title: addr => decodeReaderResource(addr)?.title ?? tr('溯源阅读', 'Source Reader'),
@@ -287,10 +192,10 @@ export function registerRightSidebarReader(ctx: ClientContext, store: CabinetCli
       }],
     }), 'cabinet-client: right-sidebar tab def')
   }
-  const openCabinet = ctx.layout == null
+  const openCabinet = layoutSvc == null
     ? undefined
     : (): void => {
-      try { ctx.layout!.selectPanel('cabinet') }
+      try { layoutSvc.selectPanel('cabinet') }
       catch (e) { store.setError(e instanceof Error ? e.message : String(e)) }
     }
   injectSlots(ctx, 'cabinet-client: right-sidebar tab body', slots => [

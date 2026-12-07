@@ -49,6 +49,33 @@ import {
 import { cabinetLogger, recordCabinetTrace } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 
+const COMMON_SEARCH_OUTPUT_PROPS = {
+  ok: { type: 'boolean' as const, required: true as const },
+  hitCount: { type: 'integer' as const, required: true as const },
+  text: { type: 'string' as const, required: true as const },
+} as const
+
+function renderSearchText(_args: unknown, value: { readonly text: string }): [{ type: 'text'; text: string }] {
+  return [{ type: 'text', text: value.text }]
+}
+
+function propagateSelfAndAncestorsTaint(
+  host: CabinetHostService,
+  sid: string,
+  kind: 'confidential' | 'untrusted',
+  selfReason: string,
+  ancestorReason: string,
+): void {
+  if (kind === 'confidential') host.taint.markConfidential(sid, selfReason)
+  else host.taint.markUntrusted(sid, selfReason)
+  if (host.getSubagentSeatBinding(sid) === undefined) {
+    for (const ancestor of host.parentChainOf(sid)) {
+      if (kind === 'confidential') host.taint.markConfidential(ancestor, ancestorReason)
+      else host.taint.markUntrusted(ancestor, ancestorReason)
+    }
+  }
+}
+
 export function installVerifyTools(ctx: Context, host: CabinetHostService): void {
   const log = cabinetLogger(ctx, 'verify')
   const agentDisposers = new Map<string, Array<() => void>>()
@@ -74,9 +101,9 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
     if (caps.denyNativeTools.length > 0) {
       const denySet = new Set(caps.denyNativeTools.filter(name => name !== 'run_code'))
       if (denySet.size > 0) {
-        if (typeof agent.ctx?.tools?.restrict === 'function') {
+        if (typeof agent.ctx.tools.restrict === 'function') {
           const globalNames = new Set(
-            (typeof ctx.tools?.schemas === 'function' ? ctx.tools.schemas() : []).map(s => s.name),
+            (typeof ctx.tools.schemas === 'function' ? ctx.tools.schemas() : []).map(s => s.name),
           )
           const restrictCandidates = [...denySet].filter(name => globalNames.has(name))
           if (restrictCandidates.length > 0) {
@@ -140,14 +167,14 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         }],
       },
       isConcurrencySafe: () => true,
-      execute: async ({ file_path, start_line, max_lines }) => {
+      execute: ({ file_path, start_line, max_lines }) => {
         const canonical = resolveCanonicalSync(file_path, cwd)
         const extracted = extractDocumentText(canonical, {
           ...(start_line !== undefined ? { startLine: start_line } : {}),
           ...(max_lines !== undefined ? { maxLines: max_lines } : {}),
         })
         const isUntrusted = extracted.ok && host.isUntrustedReadTarget(canonical, cwd, seat)
-        return {
+        return Promise.resolve({
           ok: extracted.ok,
           path: extracted.path,
           format: extracted.format,
@@ -155,7 +182,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           truncated: extracted.truncated,
           content: isUntrusted ? wrapUntrustedExternalContent(`doc:${extracted.path}`, extracted.content) : extracted.content,
           ...(extracted.error !== undefined ? { error: extracted.error } : {}),
-        }
+        })
       },
     })))
 
@@ -173,14 +200,12 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           type: 'object',
           additionalProperties: false,
           properties: {
-            ok: { type: 'boolean', required: true },
+            ...COMMON_SEARCH_OUTPUT_PROPS,
             backend: { type: 'string', required: true },
             indexedFiles: { type: 'integer', required: true },
-            hitCount: { type: 'integer', required: true },
-            text: { type: 'string', required: true },
           },
         },
-        render: (_args, value) => [{ type: 'text', text: value.text }],
+        render: renderSearchText,
       },
       isConcurrencySafe: () => true,
       execute: async ({ query, collection, limit }) => {
@@ -211,30 +236,23 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         }
         let touchedConfidential = false
         let touchedUntrusted = false
-        const lines = res.hits.map((hit) => {
+        const lines: string[] = []
+        for (const hit of res.hits) {
           if (hit.classification === 'confidential') touchedConfidential = true
           if (hit.trust === 'external-untrusted') touchedUntrusted = true
           const body = hit.trust === 'external-untrusted'
             ? wrapUntrustedExternalContent(`kb:${hit.collectionId}/${hit.relativePath}`, hit.snippet)
             : hit.snippet
           const sectionTag = hit.sectionPath !== undefined && hit.sectionPath !== '' ? ` · §${hit.sectionPath}` : ''
-          return `- [${hit.collectionId}] ${hit.relativePath}:L${hit.lineStart}-L${hit.lineEnd}${sectionTag} (${hit.format} | ${hit.classification}/${hit.trust})\n${body}`
-        })
+          lines.push(`- [${hit.collectionId}] ${hit.relativePath}:L${hit.lineStart}-L${hit.lineEnd}${sectionTag} (${hit.format} | ${hit.classification}/${hit.trust})\n${body}`)
+        }
         if (touchedConfidential) {
-          host.taint.markConfidential(sid, `kb_search:${query.slice(0, 60)}`)
-          if (host.getSubagentSeatBinding(sid) === undefined) {
-            for (const ancestor of host.parentChainOf(sid)) {
-              host.taint.markConfidential(ancestor, `subagent:kb_search:${query.slice(0, 60)}`)
-            }
-          }
+          const reason = `kb_search:${query.slice(0, 60)}`
+          propagateSelfAndAncestorsTaint(host, sid, 'confidential', reason, `subagent:${reason}`)
         }
         if (touchedUntrusted) {
-          host.taint.markUntrusted(sid, `kb_search:untrusted:${query.slice(0, 60)}`)
-          if (host.getSubagentSeatBinding(sid) === undefined) {
-            for (const ancestor of host.parentChainOf(sid)) {
-              host.taint.markUntrusted(ancestor, `subagent:kb_search:untrusted:${query.slice(0, 60)}`)
-            }
-          }
+          const reason = `kb_search:untrusted:${query.slice(0, 60)}`
+          propagateSelfAndAncestorsTaint(host, sid, 'untrusted', reason, `subagent:${reason}`)
         }
         return {
           ok: true,
@@ -315,7 +333,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         }],
       },
       isConcurrencySafe: () => true,
-      execute: async ({ file_path, workspace, check_memo_structure, figures, totals, source_fingerprints }) => {
+      execute: ({ file_path, workspace, check_memo_structure, figures, totals, source_fingerprints }) => Promise.resolve((() => {
         const fenced = resolveAndReadFencedDeliverableTarget({
           filePath: file_path,
           cwd,
@@ -492,7 +510,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           })
         }
         return { ok: issues.length === 0, filePath: targetFile, summary, issues, warnings }
-      },
+      })()),
     })))
 
     // 3. `cabinet_calc` — governed by `resolveEffectiveCapabilities(seat).calc` (zero-network deterministic VM; external always false)
@@ -523,7 +541,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           }],
         },
         isConcurrencySafe: () => true,
-        execute: async ({ code, timeout_ms }) => {
+        execute: ({ code, timeout_ms }) => {
           const roots = [
             host.deskDir,
             join(host.dataDir, 'advisors', seat.id),
@@ -547,12 +565,12 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           if (!res.ok) {
             log.warn(`cabinet_calc failed seat=${seat.id}: ${res.error ?? 'unknown error'}`)
           }
-          return {
+          return Promise.resolve({
             ok: res.ok,
             resultJson: res.ok ? JSON.stringify(res.result, null, 2) : 'null',
             filesRead: [...res.filesRead],
             ...(res.error !== undefined ? { error: res.error } : {}),
-          }
+          })
         },
       })))
     }
@@ -570,13 +588,9 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           schema: {
             type: 'object',
             additionalProperties: false,
-            properties: {
-              ok: { type: 'boolean', required: true },
-              hitCount: { type: 'integer', required: true },
-              text: { type: 'string', required: true },
-            },
+            properties: COMMON_SEARCH_OUTPUT_PROPS,
           },
-          render: (_args, value) => [{ type: 'text', text: value.text }],
+          render: renderSearchText,
         },
         isConcurrencySafe: () => true,
         execute: async ({ query, limit }, exec) => {
@@ -593,7 +607,8 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
           }
           let touchedExternal = false
           let touchedSealed = false
-          const formatted = page.items.map((hit) => {
+          const formatted: string[] = []
+          for (const hit of page.items) {
             const hitSid = String(hit.header.id)
             const rawPreset = hit.header.agentPreset
             const preset = rawPreset === undefined || rawPreset === '' ? 'unknown' : rawPreset
@@ -610,26 +625,16 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
             const body = isExternal
               ? wrapUntrustedExternalContent(`session:${hit.header.id}`, excerpt)
               : excerpt
-            return `- session=${hit.header.id} (preset=${preset}, seq=${hit.bestMatch.seq}):\n  ${body}`
-          })
+            formatted.push(`- session=${hit.header.id} (preset=${preset}, seq=${hit.bestMatch.seq}):\n  ${body}`)
+          }
           if (touchedExternal) {
-            host.taint.markUntrusted(sid, 'session_recall:external-session')
-            if (host.getSubagentSeatBinding(sid) === undefined) {
-              for (const ancestor of host.parentChainOf(sid)) {
-                host.taint.markUntrusted(ancestor, 'session_recall:external-session')
-              }
-            }
+            propagateSelfAndAncestorsTaint(host, sid, 'untrusted', 'session_recall:external-session', 'session_recall:external-session')
           }
           if (touchedSealed) {
-            host.taint.markConfidential(sid, 'session_recall:sealed-session')
             // A delegated child can call `session_recall` too (it inherits the general-tier tool
             // surface), so the recall must reach its caller or the parent could launder it.
             // V5 spawned specialist subagents propagate taint exclusively on dispatch settlement.
-            if (host.getSubagentSeatBinding(sid) === undefined) {
-              for (const ancestor of host.parentChainOf(sid)) {
-                host.taint.markConfidential(ancestor, 'session_recall:sealed-session')
-              }
-            }
+            propagateSelfAndAncestorsTaint(host, sid, 'confidential', 'session_recall:sealed-session', 'session_recall:sealed-session')
           }
           return {
             ok: true,

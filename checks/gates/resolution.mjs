@@ -1,8 +1,20 @@
 /**
- * Gate 6 (tsconfig resolution) & Gate wiring self-check.
+ * Gate 6 (tsconfig resolution, language discipline, public JSDoc) & Gate wiring self-check.
  */
-import { join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import ts from 'typescript'
 import { guardDirectExecution, stripCodeComments } from './shared.mjs'
+
+export const PERMANENT_NON_TS_ALLOWLIST = new Set([
+  'packages/dsh-smart-assistant/bootstrap.mjs',
+  'tools/dev/dev-tab-diag/client.js',
+  'tools/dev/dev-tab-diag/index.js',
+  'tools/dev/env.sh',
+  'tools/dev/prepare.sh',
+  'tools/dev/setup.sh',
+  'tools/dev/start.sh',
+])
 
 /**
  * Every `@deepseek-ai/*` import in `sources` has a paths entry in `tsconfig.base.json` whose target
@@ -101,6 +113,744 @@ export function gateWiringProblems({ exportedCores, verifySource }) {
     }
   }
   return problems
+}
+
+/**
+ * Gate 6 (TypeScript-first language discipline):
+ *   1. Forbids any non-TS code file (`.js`/`.mjs`/`.cjs`/`.d.mts`/`.sh`/`.py`) outside
+ *      `vendor/`, `runtime/`, `_dist/`, `node_modules/`, and `packages/dsh-smart-assistant/lib/`
+ *      unless declared in `permanentAllowlist` (permanent shims/shell wrappers) or `allowlist`
+ *      (`checks/gates/legacy-mjs-allowlist.json` shrinking transition list).
+ *   2. Rejects stale entries in `allowlist` that no longer exist on disk so migrated files cannot
+ *      remain as zombie allowlist debt.
+ * @param {{ files: string[], allowlist: string[], permanentAllowlist?: ReadonlySet<string> }} input
+ * @returns {string[]}
+ */
+export function languageDisciplineProblems({
+  files,
+  allowlist,
+  permanentAllowlist = PERMANENT_NON_TS_ALLOWLIST,
+}) {
+  /** @type {string[]} */
+  const problems = []
+  const normalizedFiles = files.map(f => f.replaceAll('\\', '/').replace(/^\.\//, ''))
+  const existingSet = new Set(normalizedFiles)
+  /** @type {Set<string>} */
+  const allowSet = new Set()
+
+  for (const rawEntry of allowlist) {
+    const entry = rawEntry.replaceAll('\\', '/').replace(/^\.\//, '')
+    if (allowSet.has(entry)) {
+      problems.push(`legacy-mjs-allowlist: duplicate entry "${entry}"`)
+      continue
+    }
+    allowSet.add(entry)
+    if (permanentAllowlist.has(entry)) {
+      problems.push(`legacy-mjs-allowlist: "${entry}" belongs in permanent Class B/C set, not transitional allowlist`)
+      continue
+    }
+    if (!existingSet.has(entry)) {
+      problems.push(`legacy-mjs-allowlist: retired or missing file "${entry}" still listed — remove it from checks/gates/legacy-mjs-allowlist.json`)
+    }
+  }
+
+  for (const file of normalizedFiles) {
+    if (
+      file.startsWith('vendor/')
+      || file.startsWith('runtime/')
+      || file.startsWith('_dist/')
+      || file.startsWith('packages/dsh-smart-assistant/lib/')
+      || file.includes('/node_modules/')
+      || file.startsWith('node_modules/')
+    ) {
+      continue
+    }
+    const isNonTsCode = /\.(?:mjs|cjs|js|sh|py)$/.test(file) || file.endsWith('.d.mts')
+    if (!isNonTsCode) continue
+    if (!permanentAllowlist.has(file) && !allowSet.has(file)) {
+      problems.push(`${file}: new non-TypeScript code file is forbidden (author in .ts/.tsx or add to allowlist only for justified non-TS shims)`)
+    }
+  }
+  return problems
+}
+
+/**
+ * @param {unknown} value
+ * @returns {string[]}
+ */
+function flattenExportTargets(value) {
+  if (typeof value === 'string') return [value]
+  if (value === null || typeof value !== 'object') return []
+  return Object.values(value).flatMap(flattenExportTargets)
+}
+
+/**
+ * @param {string} target
+ * @returns {string | undefined}
+ */
+function exportTargetToSource(target) {
+  if (target.startsWith('./lib/types/') && target.endsWith('.d.ts')) {
+    return `src/${target.slice('./lib/types/'.length, -'.d.ts'.length)}.ts`
+  }
+  if (target.startsWith('./lib/') && target.endsWith('.d.ts')) {
+    return `src/${target.slice('./lib/'.length, -'.d.ts'.length)}.ts`
+  }
+  if (target.startsWith('./lib/') && target.endsWith('.js') && !target.startsWith('./lib/client/')) {
+    return `src/${target.slice('./lib/'.length, -'.js'.length)}.ts`
+  }
+  return undefined
+}
+
+const PROTOCOL_STATICS = new Set(['Config', 'inject', 'name', 'reusable'])
+const PROTOCOL_EXPORTS = new Set(['Config', 'inject', 'name', 'reusable', 'apply'])
+
+/**
+ * @param {string} rel
+ * @param {ts.SourceFile} sf
+ * @param {ts.Node} node
+ * @returns {string}
+ */
+function pointer(rel, sf, node) {
+  const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf))
+  return `${rel}:${line + 1}`
+}
+
+/**
+ * @param {string} text
+ * @param {ts.Node} node
+ * @returns {string}
+ */
+function rawJsDoc(text, node) {
+  const ranges = ts.getLeadingCommentRanges(text, node.getFullStart()) ?? []
+  const jsdoc = ranges.filter(r => text.slice(r.pos, r.pos + 3) === '/**').at(-1)
+  return jsdoc ? text.slice(jsdoc.pos, jsdoc.end) : ''
+}
+
+/**
+ * @param {string} raw
+ * @returns {string}
+ */
+function parseJsDocProse(raw) {
+  const inner = raw
+    .replace(/^\/\*\*/, '')
+    .replace(/\*\/$/, '')
+    .split('\n')
+    .map(l => l.replace(/^\s*\*?\s?/, '').replace(/\s+$/, ''))
+  let inTags = false
+  /** @type {string[]} */
+  const blocks = []
+  /** @type {string[]} */
+  let para = []
+  /** @type {string[]} */
+  let list = []
+  /** @type {string[]} */
+  let item = []
+  /** @param {string[]} parts */
+  const joinParts = parts => parts.join(' ').replace(/\s+/g, ' ').trim()
+  const flushItem = () => {
+    if (item.length) list.push(joinParts(item))
+    item = []
+  }
+  const flushList = () => {
+    flushItem()
+    if (list.length) blocks.push(list.join('\n'))
+    list = []
+  }
+  const flushPara = () => {
+    flushList()
+    if (para.length) blocks.push(joinParts(para))
+    para = []
+  }
+  for (const line of inner) {
+    const tagLine = line.trimStart()
+    if (tagLine.startsWith('@')) {
+      flushPara()
+      inTags = true
+      continue
+    }
+    if (inTags) continue
+    if (line.trim() === '') {
+      flushPara()
+      continue
+    }
+    if (/^-\s+/.test(line)) {
+      flushItem()
+      if (para.length) {
+        blocks.push(joinParts(para))
+        para = []
+      }
+      item.push(line)
+      continue
+    }
+    if (item.length) {
+      item.push(line)
+      continue
+    }
+    para.push(line)
+  }
+  flushPara()
+  return blocks.join('\n\n').replace(/\{@link\s+([^}]+)\}/g, '$1').trim()
+}
+
+/**
+ * @param {string} raw
+ * @returns {{ params: Map<string, string>, returns: string | null }}
+ */
+function parseJsDocTags(raw) {
+  const inner = raw
+    .replace(/^\/\*\*/, '')
+    .replace(/\*\/$/, '')
+    .split('\n')
+    .map(l => l.replace(/^\s*\*?\s?/, '').replace(/\s+$/, ''))
+  /** @type {Map<string, string>} */
+  const params = new Map()
+  /** @type {string | null} */
+  let returns = null
+  /** @type {((text: string) => void) | null} */
+  let sink = null
+  for (const line of inner) {
+    const param = /^@param\s+(?:\{[^}]+\}\s+)?(\[?[\w$]+\]?)\s*(?:[-—–]\s*)?(.*)$/.exec(line)
+    if (param) {
+      const name = (param[1] ?? '').replace(/^\[|\]$/g, '')
+      let acc = param[2] ?? ''
+      params.set(name, acc)
+      sink = (t) => {
+        acc = acc ? `${acc} ${t}` : t
+        params.set(name, acc)
+      }
+      continue
+    }
+    const ret = /^@returns?(?:\s+\{[^}]+\})?(?:\s+[-—–]?\s*(.*))?$/.exec(line)
+    if (ret) {
+      let acc = ret[1] ?? ''
+      returns = acc
+      sink = (t) => {
+        acc = acc ? `${acc} ${t}` : t
+        returns = acc
+      }
+      continue
+    }
+    if (line.startsWith('@') || line.trim() === '') {
+      sink = null
+      continue
+    }
+    sink?.(line.trim())
+  }
+  return { params, returns }
+}
+
+/**
+ * @param {string} where
+ * @param {readonly ts.ParameterDeclaration[]} parameters
+ * @param {Map<string, string>} tags
+ * @param {ts.SourceFile} sf
+ * @param {(p: ts.ParameterDeclaration) => boolean} isExempt
+ * @param {string[]} violations
+ */
+function checkParams(where, parameters, tags, sf, isExempt, violations) {
+  for (const p of parameters) {
+    if (!ts.isIdentifier(p.name)) {
+      violations.push(`${where}: parameter '${p.name.getText(sf)}' is a binding pattern; exported APIs need identifier parameters for @param docs.`)
+      continue
+    }
+    if (isExempt(p)) continue
+    const desc = tags.get(p.name.text)
+    if (desc === undefined) violations.push(`${where} is missing @param ${p.name.text}.`)
+    else if (!desc.trim()) violations.push(`${where}: @param ${p.name.text} has an empty description.`)
+  }
+  for (const tag of tags.keys()) {
+    if (!parameters.some(p => ts.isIdentifier(p.name) && p.name.text === tag)) {
+      violations.push(`${where}: @param ${tag} does not match any parameter (stale tag?).`)
+    }
+  }
+}
+
+/**
+ * @param {string} where
+ * @param {ts.TypeNode | undefined} typeNode
+ * @param {string | null} returns
+ * @param {ts.SourceFile} sf
+ * @param {string[]} violations
+ */
+function checkReturns(where, typeNode, returns, sf, violations) {
+  if (typeNode === undefined) {
+    violations.push(`${where} has no return type annotation; annotate it explicitly so the gate can classify the result.`)
+    return
+  }
+  const rt = typeNode.getText(sf).replace(/\s+/g, ' ')
+  if (/^(void|Promise<void>)$/.test(rt)) return
+  if (returns === null) violations.push(`${where} is missing @returns (return type: ${rt}).`)
+  else if (!returns.trim()) violations.push(`${where}: @returns has an empty description.`)
+}
+
+/** @param {ts.Statement} stmt */
+function isExported(stmt) {
+  return ts.canHaveModifiers(stmt) && (ts.getModifiers(stmt)?.some(m => m.kind === ts.SyntaxKind.ExportKeyword) ?? false)
+}
+
+/** @param {ts.ClassElement} member */
+function isNonPublic(member) {
+  const mods = ts.canHaveModifiers(member) ? ts.getModifiers(member) : undefined
+  return (mods?.some(m => m.kind === ts.SyntaxKind.PrivateKeyword || m.kind === ts.SyntaxKind.ProtectedKeyword) ?? false)
+    || ('name' in member && member.name !== undefined && ts.isPrivateIdentifier(member.name))
+}
+
+/** @param {ts.ClassElement} member */
+function isStatic(member) {
+  const mods = ts.canHaveModifiers(member) ? ts.getModifiers(member) : undefined
+  return mods?.some(m => m.kind === ts.SyntaxKind.StaticKeyword) ?? false
+}
+
+/** @param {ts.ParameterDeclaration} p */
+function thisReceiver(p) {
+  return ts.isIdentifier(p.name) && p.name.text === 'this'
+}
+
+/** @param {ts.Expression} expr */
+function unwrapExpression(expr) {
+  let inner = expr
+  while (
+    ts.isParenthesizedExpression(inner) || ts.isAsExpression(inner) || ts.isSatisfiesExpression(inner)
+    || ts.isNonNullExpression(inner) || ts.isTypeAssertionExpression(inner)
+  ) inner = inner.expression
+  return inner
+}
+
+/**
+ * @param {ts.TypeNode} type
+ * @returns {ts.SignatureDeclarationBase | 'refuse' | null}
+ */
+function callableAnnotation(type) {
+  if (ts.isFunctionTypeNode(type)) return type
+  if (!ts.isTypeLiteralNode(type)) return null
+  const signatures = type.members.filter(m => ts.isCallSignatureDeclaration(m) || ts.isConstructSignatureDeclaration(m))
+  if (signatures.length === 0) return null
+  if (signatures.length === 1 && type.members.length === 1 && signatures[0] !== undefined && ts.isCallSignatureDeclaration(signatures[0])) {
+    return signatures[0]
+  }
+  return 'refuse'
+}
+
+/**
+ * @param {ts.ClassDeclaration} cls
+ * @param {string} name
+ * @param {boolean} staticSide
+ * @param {ts.TypeChecker} checker
+ * @returns {{ baseParams: Set<string> | null, baseVoidReturn: boolean | null } | null}
+ */
+function heritageExemption(cls, name, staticSide, checker) {
+  /** @param {ts.Declaration} d */
+  const isProtected = d =>
+    (ts.canHaveModifiers(d) ? ts.getModifiers(d) : undefined)?.some(m => m.kind === ts.SyntaxKind.ProtectedKeyword) ?? false
+  for (const clause of cls.heritageClauses ?? []) {
+    for (const t of clause.types) {
+      const type = staticSide ? checker.getTypeAtLocation(t.expression) : checker.getTypeAtLocation(t)
+      const prop = type.getProperty(name)
+      if (prop === undefined) continue
+      const decls = prop.declarations ?? []
+      if (decls.length > 0 && decls.every(isProtected)) continue
+      /** @type {Set<string> | null} */
+      let baseParams = null
+      /** @type {boolean | null} */
+      let baseVoidReturn = null
+      for (const d of decls) {
+        /** @type {readonly ts.ParameterDeclaration[] | undefined} */
+        let params
+        /** @type {ts.TypeNode | undefined} */
+        let returnType
+        if (ts.isMethodDeclaration(d) || ts.isMethodSignature(d)) {
+          params = d.parameters
+          returnType = d.type
+        } else if ((ts.isPropertySignature(d) || ts.isPropertyDeclaration(d)) && d.type !== undefined && ts.isFunctionTypeNode(d.type)) {
+          params = d.type.parameters
+          returnType = d.type.type
+        } else {
+          continue
+        }
+        baseParams ??= new Set()
+        for (const p of params) {
+          if (ts.isIdentifier(p.name)) baseParams.add(p.name.text.replace(/^_+/, ''))
+        }
+        if (returnType !== undefined) {
+          const voidish = /^(void|Promise<void>)$/.test(returnType.getText(d.getSourceFile()).replace(/\s+/g, ' '))
+          baseVoidReturn = (baseVoidReturn ?? true) && voidish
+        }
+      }
+      return { baseParams, baseVoidReturn }
+    }
+  }
+  return null
+}
+
+/**
+ * @param {ts.MethodDeclaration} m
+ * @param {ts.TypeChecker} checker
+ */
+function inferredReturnIsVoidish(m, checker) {
+  const sig = checker.getSignatureFromDeclaration(m)
+  if (sig === undefined) return true
+  const returned = checker.getReturnTypeOfSignature(sig)
+  const awaited = checker.getAwaitedType(returned) ?? returned
+  return (awaited.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined | ts.TypeFlags.Never)) !== 0
+}
+
+/**
+ * @param {string} where
+ * @param {string} raw
+ * @param {{ violations: string[] }} w
+ */
+function checkDescribed(where, raw, w) {
+  if (!raw) w.violations.push(`${where} has no JSDoc.`)
+  else if (!parseJsDocProse(raw)) w.violations.push(`${where} has no description prose above its block tags.`)
+}
+
+/**
+ * @param {string} where
+ * @param {string} raw
+ * @param {readonly ts.ParameterDeclaration[]} parameters
+ * @param {ts.TypeNode | undefined} returnType
+ * @param {boolean} returnsWaived
+ * @param {{ sf: ts.SourceFile, violations: string[] }} w
+ */
+function checkFunctionLike(where, raw, parameters, returnType, returnsWaived, w) {
+  if (!raw) {
+    w.violations.push(`${where} has no JSDoc.`)
+    return
+  }
+  if (!parseJsDocProse(raw)) w.violations.push(`${where} has no description prose above its block tags.`)
+  const { params, returns } = parseJsDocTags(raw)
+  checkParams(where, parameters, params, w.sf, thisReceiver, w.violations)
+  if (!returnsWaived) checkReturns(where, returnType, returns, w.sf, w.violations)
+}
+
+/** @param {ts.Node} declaration */
+function declarationName(declaration) {
+  if ('name' in declaration && declaration.name !== undefined && declaration.name !== null) {
+    const named = /** @type {{ name: ts.Node }} */ (declaration).name
+    if (ts.isIdentifier(named)) return named.text
+  }
+  return undefined
+}
+
+/**
+ * @typedef {{ rel: string, sf: ts.SourceFile, text: string, checker: ts.TypeChecker, violations: string[] }} JsdocWalkState
+ */
+
+/**
+ * @param {ts.ClassDeclaration} cls
+ * @param {string} name
+ * @param {JsdocWalkState} w
+ */
+function checkClass(cls, name, w) {
+  checkDescribed(`exported class '${name}' (${pointer(w.rel, w.sf, cls)})`, rawJsDoc(w.text, cls), w)
+  /** @type {Set<string>} */
+  const overloadSigs = new Set()
+  /** @type {Set<string>} */
+  const documentedGetters = new Set()
+  for (const m of cls.members) {
+    if ('name' in m && m.name !== undefined && ts.isComputedPropertyName(m.name)) continue
+    if (ts.isMethodDeclaration(m) && !m.body && m.name !== undefined) overloadSigs.add(m.name.getText(w.sf))
+    if (ts.isGetAccessorDeclaration(m) && m.name !== undefined) documentedGetters.add(m.name.getText(w.sf))
+  }
+  for (const m of cls.members) {
+    if (isNonPublic(m) || ts.isConstructorDeclaration(m)) continue
+    if (!('name' in m) || m.name === undefined || ts.isComputedPropertyName(m.name)) continue
+    const mname = m.name.getText(w.sf)
+    if (isStatic(m) && PROTOCOL_STATICS.has(mname)) continue
+    const exemption = heritageExemption(cls, mname, isStatic(m), w.checker)
+    if (ts.isMethodDeclaration(m)) {
+      if (m.body && overloadSigs.has(mname)) continue
+      const where = `exported class method '${name}.${mname}' (${pointer(w.rel, w.sf, m)})`
+      if (exemption !== null) {
+        const raw = rawJsDoc(w.text, m)
+        const base = exemption.baseParams
+        /** @param {ts.ParameterDeclaration} p */
+        const inBase = p => base !== null && ts.isIdentifier(p.name) && base.has(p.name.text.replace(/^_+/, ''))
+        if (base !== null && m.parameters.some(p => !thisReceiver(p) && !inBase(p))) {
+          checkParams(where, m.parameters, parseJsDocTags(raw).params, w.sf, p => thisReceiver(p) || inBase(p), w.violations)
+        }
+        if (exemption.baseVoidReturn === true) {
+          if (m.type !== undefined) {
+            checkReturns(where, m.type, parseJsDocTags(raw).returns, w.sf, w.violations)
+          } else if (!inferredReturnIsVoidish(m, w.checker)) {
+            w.violations.push(`${where} returns a non-void result its heritage declaration does not document; annotate the return type and add @returns.`)
+          }
+        }
+        continue
+      }
+      checkFunctionLike(where, rawJsDoc(w.text, m), m.parameters, m.type, false, w)
+    } else if (exemption !== null) {
+      continue
+    } else if (ts.isGetAccessorDeclaration(m) || ts.isPropertyDeclaration(m)) {
+      const kind = ts.isPropertyDeclaration(m) ? 'property' : 'accessor'
+      checkDescribed(`exported class ${kind} '${name}.${mname}' (${pointer(w.rel, w.sf, m)})`, rawJsDoc(w.text, m), w)
+    } else if (ts.isSetAccessorDeclaration(m) && !documentedGetters.has(mname)) {
+      checkDescribed(`exported class accessor '${name}.${mname}' (${pointer(w.rel, w.sf, m)})`, rawJsDoc(w.text, m), w)
+    }
+  }
+}
+
+/**
+ * @param {ts.Statement} stmt
+ * @param {string} prefix
+ * @param {Set<string>} overloadSigs
+ * @param {Map<string, ts.Statement[]>} byName
+ * @param {boolean} ambient
+ * @param {JsdocWalkState} w
+ * @param {ReadonlySet<string> | null} only
+ */
+function checkDecl(stmt, prefix, overloadSigs, byName, ambient, w, only = null) {
+  /** @param {ts.Node} n */
+  const at = n => ` (${pointer(w.rel, w.sf, n)})`
+  if (ts.isFunctionDeclaration(stmt)) {
+    const name = stmt.name?.text ?? 'default'
+    if (prefix === '' && PROTOCOL_EXPORTS.has(name)) return
+    if (stmt.body && overloadSigs.has(name)) return
+    checkFunctionLike(`exported function '${prefix}${name}'${at(stmt)}`, rawJsDoc(w.text, stmt), stmt.parameters, stmt.type, false, w)
+    return
+  }
+  if (ts.isClassDeclaration(stmt)) {
+    checkClass(stmt, `${prefix}${stmt.name?.text ?? 'default'}`, w)
+    return
+  }
+  if (ts.isInterfaceDeclaration(stmt)) {
+    if (prefix === '' && PROTOCOL_EXPORTS.has(stmt.name.text)) return
+    checkDescribed(`exported interface '${prefix}${stmt.name.text}'${at(stmt)}`, rawJsDoc(w.text, stmt), w)
+    return
+  }
+  if (ts.isTypeAliasDeclaration(stmt)) {
+    if (prefix === '' && PROTOCOL_EXPORTS.has(stmt.name.text)) return
+    checkDescribed(`exported type '${prefix}${stmt.name.text}'${at(stmt)}`, rawJsDoc(w.text, stmt), w)
+    return
+  }
+  if (ts.isEnumDeclaration(stmt)) {
+    checkDescribed(`exported enum '${prefix}${stmt.name.text}'${at(stmt)}`, rawJsDoc(w.text, stmt), w)
+    return
+  }
+  if (ts.isVariableStatement(stmt)) {
+    const raw = rawJsDoc(w.text, stmt)
+    for (const d of stmt.declarationList.declarations) {
+      const name = ts.isIdentifier(d.name) ? d.name.text : d.name.getText(w.sf)
+      if (only !== null && !only.has(name)) continue
+      if (prefix === '' && PROTOCOL_EXPORTS.has(name)) continue
+      const where = `exported const '${prefix}${name}'${at(d)}`
+      const annotation = d.type !== undefined ? callableAnnotation(d.type) : null
+      const init = d.initializer !== undefined ? unwrapExpression(d.initializer) : undefined
+      if (annotation === 'refuse') {
+        w.violations.push(`${where}: callable type literal is not gate-classifiable; extract a named type and document it there.`)
+      } else if (annotation !== null) {
+        checkFunctionLike(where, raw, annotation.parameters, annotation.type, false, w)
+      } else if (init !== undefined && (ts.isArrowFunction(init) || ts.isFunctionExpression(init))) {
+        checkFunctionLike(where, raw, init.parameters, init.type, init.type === undefined && d.type !== undefined, w)
+      } else {
+        checkDescribed(where, raw, w)
+      }
+    }
+    return
+  }
+  if (ts.isModuleDeclaration(stmt) && ts.isIdentifier(stmt.name)) {
+    const siblings = (byName.get(stmt.name.text) ?? []).filter(s => s !== stmt)
+    const merged = siblings.some(s => parseJsDocProse(rawJsDoc(w.text, s)) !== '')
+    if (!merged) checkDescribed(`exported namespace '${prefix}${stmt.name.text}'${at(stmt)}`, rawJsDoc(w.text, stmt), w)
+    let body = stmt.body
+    let nsPrefix = `${prefix}${stmt.name.text}.`
+    while (body !== undefined && ts.isModuleDeclaration(body)) {
+      nsPrefix += `${body.name.getText(w.sf)}.`
+      body = body.body
+    }
+    const declared = ambient
+      || ((ts.canHaveModifiers(stmt) ? ts.getModifiers(stmt) : undefined)?.some(m => m.kind === ts.SyntaxKind.DeclareKeyword) ?? false)
+    if (body !== undefined && ts.isModuleBlock(body)) checkScope(body.statements, nsPrefix, w, declared)
+    return
+  }
+  if (ts.isImportEqualsDeclaration(stmt)) {
+    const where = `exported alias '${prefix}${stmt.name.text}'${at(stmt)}`
+    checkDescribed(where, rawJsDoc(w.text, stmt), w)
+    return
+  }
+  w.violations.push(`exported statement${at(stmt)} uses an export form exportJsdocProblems does not handle.`)
+}
+
+/**
+ * @param {readonly ts.Statement[]} statements
+ * @param {string} prefix
+ * @param {JsdocWalkState} w
+ * @param {boolean} ambient
+ * @param {ReadonlySet<string>} [allowedNames]
+ */
+function checkScope(statements, prefix, w, ambient, allowedNames) {
+  /** @type {Map<string, ts.Statement[]>} */
+  const byName = new Map()
+  /** @type {Set<string>} */
+  const overloadSigs = new Set()
+  /** @param {string} name @param {ts.Statement} stmt */
+  const add = (name, stmt) => {
+    byName.set(name, [...(byName.get(name) ?? []), stmt])
+  }
+  for (const stmt of statements) {
+    if (ts.isFunctionDeclaration(stmt)) {
+      if (stmt.name) add(stmt.name.text, stmt)
+      if (!stmt.body && stmt.name) overloadSigs.add(stmt.name.text)
+    } else if (ts.isClassDeclaration(stmt) || ts.isInterfaceDeclaration(stmt)
+      || ts.isTypeAliasDeclaration(stmt) || ts.isEnumDeclaration(stmt)) {
+      if (stmt.name) add(stmt.name.text, stmt)
+    } else if (ts.isModuleDeclaration(stmt) && ts.isIdentifier(stmt.name)) {
+      add(stmt.name.text, stmt)
+    } else if (ts.isVariableStatement(stmt)) {
+      for (const d of stmt.declarationList.declarations) {
+        if (ts.isIdentifier(d.name)) add(d.name.text, stmt)
+      }
+    }
+  }
+  /** @type {Map<ts.Statement, Set<string> | null>} */
+  const requested = new Map()
+  /** @param {ts.Statement} stmt @param {string | null} name */
+  const request = (stmt, name) => {
+    const prior = requested.get(stmt)
+    if (name === null || prior === null) {
+      requested.set(stmt, null)
+      return
+    }
+    requested.set(stmt, prior === undefined ? new Set([name]) : prior.add(name))
+  }
+  for (const stmt of statements) {
+    if (ts.isModuleDeclaration(stmt)
+      && (ts.isStringLiteral(stmt.name) || (stmt.flags & ts.NodeFlags.GlobalAugmentation) !== 0)) {
+      continue
+    }
+    if (ts.isExportDeclaration(stmt)) {
+      if (stmt.moduleSpecifier) continue
+      if (stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
+        for (const el of stmt.exportClause.elements) {
+          const local = (el.propertyName ?? el.name).text
+          for (const decl of byName.get(local) ?? []) request(decl, local)
+        }
+      }
+      continue
+    }
+    if (ts.isExportAssignment(stmt)) {
+      if (stmt.isExportEquals) {
+        w.violations.push(`export-equals assignment (${pointer(w.rel, w.sf, stmt)}) is unsupported; use ESM named exports.`)
+        continue
+      }
+      const where = `default export (${pointer(w.rel, w.sf, stmt)})`
+      const expr = unwrapExpression(stmt.expression)
+      if (ts.isIdentifier(expr)) {
+        for (const decl of byName.get(expr.text) ?? []) request(decl, expr.text)
+      } else if (ts.isArrowFunction(expr) || ts.isFunctionExpression(expr)) {
+        checkFunctionLike(where, rawJsDoc(w.text, stmt), expr.parameters, expr.type, false, w)
+      } else {
+        checkDescribed(where, rawJsDoc(w.text, stmt), w)
+      }
+      continue
+    }
+    if (isExported(stmt) || (ambient && !ts.isImportDeclaration(stmt))) {
+      if (allowedNames === undefined) {
+        request(stmt, null)
+      } else if (ts.isVariableStatement(stmt)) {
+        for (const declaration of stmt.declarationList.declarations) {
+          if (ts.isIdentifier(declaration.name) && allowedNames.has(declaration.name.text)) {
+            request(stmt, declaration.name.text)
+          }
+        }
+      } else {
+        const name = declarationName(stmt) ?? 'default'
+        if (allowedNames.has(name)) request(stmt, null)
+      }
+    }
+  }
+  for (const stmt of statements) {
+    const only = requested.get(stmt)
+    if (only !== undefined) checkDecl(stmt, prefix, overloadSigs, byName, ambient, w, only)
+  }
+}
+
+/**
+ * @param {{ packageDir: string, entryRels: string[], compilerOptions: ts.CompilerOptions }} input
+ * @returns {string[]}
+ */
+function collectPackageExportJsdocViolations({ packageDir, entryRels, compilerOptions }) {
+  const rootFiles = entryRels.map(rel => resolve(packageDir, rel)).filter(existsSync)
+  if (rootFiles.length === 0) return []
+  const program = ts.createProgram(rootFiles, compilerOptions)
+  const checker = program.getTypeChecker()
+  /** @type {Map<string, Set<string>>} */
+  const namesByFile = new Map()
+  for (const entryPath of rootFiles) {
+    const sf = program.getSourceFile(entryPath)
+    if (sf === undefined) continue
+    const moduleSymbol = checker.getSymbolAtLocation(sf)
+    if (moduleSymbol === undefined) continue
+    for (const exported of checker.getExportsOfModule(moduleSymbol)) {
+      const target = (exported.flags & ts.SymbolFlags.Alias) !== 0 ? checker.getAliasedSymbol(exported) : exported
+      for (const declaration of target.declarations ?? []) {
+        const name = declarationName(declaration)
+        const declFile = declaration.getSourceFile().fileName
+        const rel = relative(packageDir, declFile).split(sep).join('/')
+        if (!name || rel.startsWith('..') || isAbsolute(rel) || !rel.startsWith('src/')) continue
+        const set = namesByFile.get(rel) ?? new Set()
+        set.add(name)
+        namesByFile.set(rel, set)
+      }
+    }
+  }
+  /** @type {string[]} */
+  const violations = []
+  for (const [rel, names] of [...namesByFile.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const abs = resolve(packageDir, rel)
+    const sf = program.getSourceFile(abs)
+    if (sf === undefined || sf.isDeclarationFile) continue
+    checkScope(sf.statements, '', { rel, sf, text: sf.getFullText(), checker, violations }, false, names)
+  }
+  return violations
+}
+
+/**
+ * Gate 6 (public exported API JSDoc completeness, DSH `verify-export-jsdoc` parity):
+ * When `packageManifest.exports` omits `./src/*`, every runtime/type export reachable via public
+ * entrypoints (`src/index.ts`, `src/roster.ts`) must carry JSDoc prose (plus `@param` and
+ * non-void `@returns` on callable APIs and public non-inherited class members).
+ * @param {{ packageDir: string, packageManifest: { exports?: Record<string, unknown> }, tsconfigPath?: string }} input
+ * @returns {string[]}
+ */
+export function exportJsdocProblems({ packageDir, packageManifest, tsconfigPath }) {
+  const exportsMap = packageManifest.exports
+  if (exportsMap === undefined || exportsMap['./src/*'] !== undefined) return []
+  const entryRels = [...new Set(
+    Object.values(exportsMap)
+      .flatMap(flattenExportTargets)
+      .map(exportTargetToSource)
+      .filter(/** @param {string | undefined} v @returns {v is string} */ v => v !== undefined),
+  )]
+  if (entryRels.length === 0) return []
+
+  /** @type {ts.CompilerOptions} */
+  let compilerOptions = {
+    target: ts.ScriptTarget.ES2024,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    allowImportingTsExtensions: true,
+    strict: true,
+    skipLibCheck: true,
+    noEmit: true,
+  }
+  const cfgPath = tsconfigPath ?? resolve(packageDir, '..', '..', 'tsconfig.base.json')
+  if (existsSync(cfgPath)) {
+    const rawCfg = ts.readConfigFile(cfgPath, p => ts.sys.readFile(p))
+    if (rawCfg.config !== undefined) {
+      const parsed = ts.parseJsonConfigFileContent(rawCfg.config, ts.sys, resolve(cfgPath, '..'))
+      compilerOptions = {
+        ...parsed.options,
+        noEmit: true,
+        composite: false,
+        declaration: false,
+        declarationMap: false,
+        sourceMap: false,
+        incremental: false,
+      }
+    }
+  }
+  return collectPackageExportJsdocViolations({ packageDir, entryRels, compilerOptions })
 }
 // 库模块：单独执行时必须响亮失败，绝不静默 exit 0（BUG-118）。
 guardDirectExecution(import.meta.url)

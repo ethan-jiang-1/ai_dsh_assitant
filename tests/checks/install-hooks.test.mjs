@@ -8,10 +8,13 @@ import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   MANAGED_HOOK_MARKER,
+  checkPreCommitHook,
   checkPrePushHook,
   classifyChangedSurfaces,
+  installPreCommitHook,
   installPrePushHook,
   resolveHooksDir,
+  uninstallPreCommitHook,
   uninstallPrePushHook,
 } from '../../tools/maintenance/install-hooks.mjs'
 
@@ -243,5 +246,129 @@ exit 0
       }),
     ).toThrow()
     expect(readFileSync(logFile, 'utf8')).toBe('')
+  })
+})
+
+describe('pre-commit hook lifecycle, CLI & sandbox execution', () => {
+  it('installs, inspects, refuses foreign overwrite without --force, and uninstalls pre-commit', () => {
+    const fakeRoot = makeTempDir('hooks-precommit-')
+    mkdirSync(join(fakeRoot, '.git', 'hooks'), { recursive: true })
+
+    expect(checkPreCommitHook({ root: fakeRoot }).status).toBe('absent')
+    expect(installPreCommitHook({ root: fakeRoot })).toMatchObject({ status: 'installed', overwritten: false })
+    expect(checkPreCommitHook({ root: fakeRoot })).toMatchObject({ status: 'installed', executable: true })
+    expect(installPreCommitHook({ root: fakeRoot })).toMatchObject({ status: 'installed', overwritten: true })
+    expect(uninstallPreCommitHook({ root: fakeRoot }).status).toBe('removed')
+    expect(checkPreCommitHook({ root: fakeRoot }).status).toBe('absent')
+
+    const hookPath = join(fakeRoot, '.git', 'hooks', 'pre-commit')
+    writeFileSync(hookPath, '#!/usr/bin/env sh\necho custom pre-commit\n', { mode: 0o755 })
+    expect(checkPreCommitHook({ root: fakeRoot }).status).toBe('unmanaged')
+    expect(installPreCommitHook({ root: fakeRoot }).status).toBe('refused-unmanaged')
+    expect(uninstallPreCommitHook({ root: fakeRoot }).status).toBe('refused-unmanaged')
+    expect(installPreCommitHook({ root: fakeRoot, force: true }).status).toBe('installed')
+    expect(readFileSync(hookPath, 'utf8')).toContain(MANAGED_HOOK_MARKER)
+  })
+
+  it('CLI --install, --check, and --uninstall manage both pre-commit and pre-push atomically', () => {
+    const fakeGitDir = makeTempDir('hooks-cli-gitdir-')
+    const installer = join(REPO_ROOT, 'tools', 'maintenance', 'install-hooks.mjs')
+
+    // Foreign pre-commit refuses installing either hook
+    mkdirSync(join(fakeGitDir, 'hooks'), { recursive: true })
+    writeFileSync(join(fakeGitDir, 'hooks', 'pre-commit'), '#!/usr/bin/env sh\necho custom\n', { mode: 0o755 })
+    expect(() =>
+      execFileSync(process.execPath, [installer, '--install', '--git-dir', fakeGitDir], { encoding: 'utf8', stdio: 'pipe' }),
+    ).toThrow()
+    expect(existsSync(join(fakeGitDir, 'hooks', 'pre-push'))).toBe(false)
+
+    // --force replaces and --check succeeds
+    execFileSync(process.execPath, [installer, '--install', '--force', '--git-dir', fakeGitDir], { encoding: 'utf8' })
+    expect(existsSync(join(fakeGitDir, 'hooks', 'pre-commit'))).toBe(true)
+    expect(existsSync(join(fakeGitDir, 'hooks', 'pre-push'))).toBe(true)
+    const checkOut = execFileSync(process.execPath, [installer, '--check', '--git-dir', fakeGitDir], { encoding: 'utf8' })
+    expect(checkOut).toContain('pre-commit hook status is "installed"')
+    expect(checkOut).toContain('pre-push hook status is "installed"')
+
+    execFileSync(process.execPath, [installer, '--uninstall', '--git-dir', fakeGitDir], { encoding: 'utf8' })
+    expect(existsSync(join(fakeGitDir, 'hooks', 'pre-commit'))).toBe(false)
+    expect(existsSync(join(fakeGitDir, 'hooks', 'pre-push'))).toBe(false)
+  })
+
+  it('runs staged oxlint --fix + re-stage, blocks lint/whitespace/vendor violations, and honors skip flag in real git sandbox', () => {
+    const fakeRepo = makeTempDir('hooks-precommit-git-')
+    execFileSync('git', ['init'], { cwd: fakeRepo, stdio: 'pipe' })
+    execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: fakeRepo, stdio: 'pipe' })
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: fakeRepo, stdio: 'pipe' })
+
+    // Link root config & node_modules so the real .oxlintrc.staged.json runs inside the temp git repo
+    symlinkSync(join(REPO_ROOT, 'node_modules'), join(fakeRepo, 'node_modules'))
+    symlinkSync(join(REPO_ROOT, '.oxlintrc.json'), join(fakeRepo, '.oxlintrc.json'))
+    symlinkSync(join(REPO_ROOT, '.oxlintrc.staged.json'), join(fakeRepo, '.oxlintrc.staged.json'))
+    mkdirSync(join(fakeRepo, 'packages', 'cabinet-core', 'src'), { recursive: true })
+    writeFileSync(join(fakeRepo, 'README.md'), 'init\n')
+    execFileSync('git', ['add', 'README.md'], { cwd: fakeRepo, stdio: 'pipe' })
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: fakeRepo, stdio: 'pipe' })
+
+    const { path: hookPath } = installPreCommitHook({ root: fakeRepo })
+
+    // 1. Staged TS with fixable stylistic issues gets auto-fixed & re-staged
+    const targetRel = 'packages/cabinet-core/src/sample.ts'
+    const targetAbs = join(fakeRepo, targetRel)
+    writeFileSync(targetAbs, 'export const greeting = "hello";\n')
+    execFileSync('git', ['add', targetRel], { cwd: fakeRepo, stdio: 'pipe' })
+    execFileSync('sh', [hookPath], { cwd: fakeRepo, encoding: 'utf8', stdio: 'pipe' })
+    const stagedContent = execFileSync('git', ['show', `:${targetRel}`], { cwd: fakeRepo, encoding: 'utf8' })
+    expect(stagedContent).toBe("export const greeting = 'hello'\n")
+
+    // 2. Unfixable semantic lint error blocks commit unless bypassed
+    writeFileSync(targetAbs, "export const bad: any = 'oops'\n")
+    execFileSync('git', ['add', targetRel], { cwd: fakeRepo, stdio: 'pipe' })
+    expect(() => execFileSync('sh', [hookPath], { cwd: fakeRepo, encoding: 'utf8', stdio: 'pipe' })).toThrow()
+
+    const skipOut = execFileSync('sh', [hookPath], {
+      cwd: fakeRepo,
+      env: { ...process.env, CABINET_SKIP_PRE_COMMIT_HOOK: '1' },
+      encoding: 'utf8',
+    })
+    expect(skipOut).toContain('CABINET_SKIP_PRE_COMMIT_HOOK=1')
+
+    // 3. Trailing whitespace fails git diff --cached --check (even in .md)
+    writeFileSync(join(fakeRepo, 'README.md'), 'trailing   \n')
+    execFileSync('git', ['add', 'README.md'], { cwd: fakeRepo, stdio: 'pipe' })
+    expect(() => execFileSync('sh', [hookPath], { cwd: fakeRepo, encoding: 'utf8', stdio: 'pipe' })).toThrow()
+  })
+
+  it('blocks pre-commit when vendor/dsh is dirty or checked out onto a branch', () => {
+    const fakeRepo = makeTempDir('hooks-precommit-vendor-')
+    const fakeBin = makeTempDir('hooks-precommit-bin-')
+    mkdirSync(join(fakeRepo, '.git', 'hooks'), { recursive: true })
+    mkdirSync(join(fakeRepo, 'vendor', 'dsh', '.git'), { recursive: true })
+    const { path: hookPath } = installPreCommitHook({ root: fakeRepo })
+
+    const gitStub = `#!/usr/bin/env sh
+if [ "$1" = "rev-parse" ] && [ "$2" = "--show-toplevel" ]; then
+  echo "$FAKE_REPO_ROOT"
+  exit 0
+fi
+if [ "$1" = "-C" ] && [ "$2" = "vendor/dsh" ] && [ "$3" = "status" ]; then
+  [ "\${VENDOR_DIRTY:-0}" = "1" ] && echo " M dirty.ts"
+  exit 0
+fi
+if [ "$1" = "-C" ] && [ "$2" = "vendor/dsh" ] && [ "$3" = "symbolic-ref" ]; then
+  if [ "\${VENDOR_BRANCH:-0}" = "1" ]; then
+    echo "feature-hack"
+    exit 0
+  fi
+  exit 1
+fi
+exit 0
+`
+    writeFileSync(join(fakeBin, 'git'), gitStub, { mode: 0o755 })
+    chmodSync(join(fakeBin, 'git'), 0o755)
+    const env = { ...process.env, PATH: `${fakeBin}:${process.env.PATH ?? ''}`, FAKE_REPO_ROOT: fakeRepo }
+
+    expect(() => execFileSync('sh', [hookPath], { env: { ...env, VENDOR_DIRTY: '1' }, stdio: 'pipe' })).toThrow()
+    expect(() => execFileSync('sh', [hookPath], { env: { ...env, VENDOR_BRANCH: '1' }, stdio: 'pipe' })).toThrow()
   })
 })

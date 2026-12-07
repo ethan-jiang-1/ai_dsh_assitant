@@ -90,6 +90,27 @@ export function extractLocalCitations(markdown: string): string[] {
   return [...found].sort()
 }
 
+function openBundleDirectory(
+  workspace: string,
+  dir: string,
+):
+  | { readonly ok: true; readonly fs: SafeBoundaryFs; readonly normalizedDir: string; readonly entries: readonly string[] }
+  | DeliverableReadError {
+  const valid = validateBundleDir(dir)
+  if (!valid.ok) return valid
+  const opened = SafeBoundaryFs.open({ root: workspace, label: 'the project workspace' })
+  if (opened.kind !== 'ok') return { ok: false, reason: `workspace unreadable (${opened.kind})` }
+  const fs = opened.value
+  const relDir = asRelativePath(valid.normalized)
+  if (relDir.kind !== 'ok') return { ok: false, reason: relDir.reason }
+  const listed = fs.list(relDir.value)
+  if (listed.kind !== 'ok') {
+    const detail = 'reason' in listed ? listed.reason : listed.kind
+    return { ok: false, reason: `bundle unavailable: ${detail}` }
+  }
+  return { ok: true, fs, normalizedDir: valid.normalized, entries: listed.value }
+}
+
 /**
  * Inspect and read a deliverable bundle inside `workspace`.
  * Refuses any path outside `<workspace>/deliverables/` and excludes symlinks.
@@ -99,24 +120,14 @@ export function readDeliverableBundle(
   dir: string,
   requestedFile?: string,
 ): DeliverableBundleView | DeliverableReadError {
-  const valid = validateBundleDir(dir)
-  if (!valid.ok) return valid
-  const opened = SafeBoundaryFs.open({ root: workspace, label: 'the project workspace' })
-  if (opened.kind !== 'ok') return { ok: false, reason: `workspace unreadable (${opened.kind})` }
-  const fs = opened.value
-  const relDir = asRelativePath(valid.normalized)
-  if (relDir.kind !== 'ok') return { ok: false, reason: relDir.reason }
-
-  const listed = fs.list(relDir.value)
-  if (listed.kind !== 'ok') {
-    const detail = 'reason' in listed ? listed.reason : listed.kind
-    return { ok: false, reason: `bundle unavailable: ${detail}` }
-  }
+  const opened = openBundleDirectory(workspace, dir)
+  if (!opened.ok) return opened
+  const { fs, normalizedDir, entries } = opened
 
   const files: string[] = []
   const resolvedFiles = new Map<string, string>()
-  for (const entry of listed.value) {
-    const child = asRelativePath(`${valid.normalized}/${entry}`)
+  for (const entry of entries) {
+    const child = asRelativePath(`${normalizedDir}/${entry}`)
     if (child.kind !== 'ok') continue
     const probe = fs.resolveRegularFile(child.value)
     if (probe.kind === 'ok') {
@@ -125,7 +136,7 @@ export function readDeliverableBundle(
     }
   }
 
-  const readmePath = asRelativePath(`${valid.normalized}/${README_NAME}`)
+  const readmePath = asRelativePath(`${normalizedDir}/${README_NAME}`)
   const readmeRead = readmePath.kind === 'ok' ? fs.readText(readmePath.value) : undefined
   const readmeContent = readmeRead?.kind === 'ok' ? truncateText(readmeRead.value).content : undefined
 
@@ -147,7 +158,7 @@ export function readDeliverableBundle(
     } else if (OPAQUE_BINARY_EXTENSIONS.has(ext)) {
       primaryContent = `[Binary file: ${primaryFile}]`
     } else {
-      const p = asRelativePath(`${valid.normalized}/${primaryFile}`)
+      const p = asRelativePath(`${normalizedDir}/${primaryFile}`)
       if (p.kind === 'ok') {
         const r = fs.readText(p.value)
         if (r.kind === 'ok') primaryContent = truncateText(r.value).content
@@ -158,7 +169,7 @@ export function readDeliverableBundle(
   const citations = extractLocalCitations(`${readmeContent ?? ''}\n${primaryContent}`)
   return {
     ok: true,
-    dir: valid.normalized,
+    dir: normalizedDir,
     files,
     primaryFile,
     primaryContent,
@@ -274,7 +285,7 @@ export function readCitedSource(
   if (isBinaryDocumentExtension(ext)) {
     const extracted = extractDocumentLines(resolved.value)
     if (!extracted.ok) {
-      return { ok: false, errorCode: 'unreadable', reason: extracted.error ?? `unreadable document "${rel.value}"` }
+      return { ok: false, errorCode: 'unreadable', reason: extracted.error }
     }
     if (extracted.lines.length === 0) {
       rawText = `[Empty ${extracted.format.toUpperCase()} document: ${rel.value}]`
@@ -326,23 +337,14 @@ export function inspectDeliverableDrafts(
   readonly draftFile?: string
   readonly draftContent?: string
 } | DeliverableReadError {
-  const valid = validateBundleDir(dir)
-  if (!valid.ok) return valid
-  const opened = SafeBoundaryFs.open({ root: workspace, label: 'the project workspace' })
-  if (opened.kind !== 'ok') return { ok: false, reason: `workspace unreadable (${opened.kind})` }
-  const fs = opened.value
-  const relDir = asRelativePath(valid.normalized)
-  if (relDir.kind !== 'ok') return { ok: false, reason: relDir.reason }
-  const listed = fs.list(relDir.value)
-  if (listed.kind !== 'ok') {
-    const detail = 'reason' in listed ? listed.reason : listed.kind
-    return { ok: false, reason: `bundle unavailable: ${detail}` }
-  }
+  const opened = openBundleDirectory(workspace, dir)
+  if (!opened.ok) return opened
+  const { fs, normalizedDir, entries } = opened
   const regularFiles: string[] = []
   let draftFile: string | undefined
   let draftContent: string | undefined
-  for (const entry of listed.value) {
-    const child = asRelativePath(`${valid.normalized}/${entry}`)
+  for (const entry of entries) {
+    const child = asRelativePath(`${normalizedDir}/${entry}`)
     if (child.kind !== 'ok') continue
     const probe = fs.readText(child.value)
     if (probe.kind !== 'ok') continue

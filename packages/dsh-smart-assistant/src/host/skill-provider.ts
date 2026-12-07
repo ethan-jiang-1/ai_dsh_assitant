@@ -30,7 +30,7 @@ import {
   resolveEffectiveCapabilities,
   type SeatSpec,
 } from 'cabinet-core'
-import { cabinetLogger, type SubsystemLogger } from './observability.ts'
+import { cabinetLogger, getOptionalCtxService, type SubsystemLogger } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 
 /** Structural mirror of `@deepseek-ai/dsh-skill`'s `SkillCandidate` / `SkillDefinition` / `SkillProvider`. */
@@ -235,19 +235,18 @@ export function installScopedSkillProviders(ctx: Context, host: CabinetHostServi
   const bindAgent = (agent: Agent): void => {
     const sid = String(agent.id)
     if (entries.has(sid)) return
-    const skillsService = (agent.ctx as unknown as {
-      readonly get?: (name: string) => {
-        readonly registerProvider?: (factory: (control?: DshSkillProviderControl) => DshSkillProvider) => () => void
-      } | undefined
-    })?.get?.('skills')
+    const skillsService = getOptionalCtxService(agent.ctx, 'skills') as {
+      readonly registerProvider?: (factory: (control?: DshSkillProviderControl) => DshSkillProvider) => () => void
+    } | undefined
     if (typeof skillsService?.registerProvider !== 'function') return
 
     host.observeAgent(agent)
     const initialSeat = host.resolveEffectiveSeat(agent)
     let capturedInvalidate: (() => void) | undefined
     const dispose = skillsService.registerProvider((control) => {
-      if (typeof control?.invalidate === 'function') {
-        capturedInvalidate = () =>{  control.invalidate!() }
+      const invalidateFn = control?.invalidate
+      if (typeof invalidateFn === 'function') {
+        capturedInvalidate = () => { invalidateFn() }
       }
       return buildSeatSkillProvider(host, agent, initialSeat, log)
     })

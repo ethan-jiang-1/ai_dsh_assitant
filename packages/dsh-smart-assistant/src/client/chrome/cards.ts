@@ -4,7 +4,8 @@ import type { CabinetClientStore, CabinetDeliverableSummary, CabinetStateSnapsho
 import { findPrimarySeat, isMatterUnread } from '../api'
 import type { ClientContext } from './contracts'
 import { currentProductLang, fmtErr, tr } from './i18n'
-import { NDiffBlock, NFileIcon, NIcon, NTag, cabBetween as between, cabCard as card, cabMuted as muted, cabRow as row, cabStack as stack, smBtn, dv, sp, nTag, tid, sc, toastOk, toastWarn } from './primitives'
+import { NDiffBlock, NFileIcon, NIcon, NTag, cabBetween as between, cabCard as card, cabMuted as muted, cabRow as row, cabStack as stack, rdrBtn, smBtn, dv, sp, nTag, tid, sc, toastOk, toastWarn } from './primitives'
+import { openDeliverableInReader } from './reader-nav'
 import { createElement as ce, type El } from './runtime'
 
 export const tierBadge = (preset?: string, lang: 'zh' | 'en' = 'zh'): string =>
@@ -194,7 +195,7 @@ export interface FileLoadMap {
 export const loadFilesStatus = (store: CabinetClientStore, keys: readonly string[]): Promise<FileLoadMap> =>
   Promise.all(keys.map(k => store.readFile(k).then(r => [k, r.content, true, r.sha256] as const, () => [k, '', false, undefined] as const))).then(rows => ({
     files: Object.fromEntries(rows.map(([k, v]) => [k, v])), ready: Object.fromEntries(rows.map(([k, , ok]) => [k, ok])),
-    shas: Object.fromEntries(rows.filter(([, , ok, sha]) => ok && sha != null).map(([k, , , sha]) => [k, sha!])),
+    shas: Object.fromEntries(rows.flatMap(([k, , ok, sha]) => (ok && sha != null ? [[k, sha] as const] : []))),
   }))
 export const loadFilesMap = (store: CabinetClientStore, keys: readonly string[]): Promise<Readonly<Record<string, string>>> =>
   loadFilesStatus(store, keys).then(r => r.files)
@@ -205,7 +206,7 @@ export function injectSlots(ctx: ClientContext, label: string, install: (slots: 
 export const safeOpenSession = (ctx: ClientContext, sessionId: string | undefined, lang: 'zh' | 'en' = currentProductLang()): boolean => {
   if (sessionId == null) return false
   try { const ret = ctx.uiWorkspace?.openSession(sessionId) as unknown
-    if (ret && typeof (ret as Promise<unknown>).catch === 'function') void (ret as Promise<unknown>).catch((e) =>{  toastWarn(fmtErr(e, lang)) })
+    if (ret && typeof (ret as Promise<unknown>).catch === 'function') void (ret as Promise<unknown>).catch((e: unknown) =>{  toastWarn(fmtErr(e, lang)) })
     return true }
   catch (err: unknown) { toastWarn(fmtErr(err, lang)); return false }
 }
@@ -348,6 +349,33 @@ export function renderConflictDiffCard(c: MemoryConflict, opts: {
       smBtn('primary', armed ? tr('再次点击确认覆盖', 'Click again to overwrite', lang) : (acceptLabel ?? tr('采纳新规矩', 'Accept new', lang)), onAccept,
         tid(`${testIdPrefix}-accept-${c.id}`, { disabled: busy })),
     ], { className: 'dsha-cab-row dsha-end' }))
+}
+export function renderDispatchActions(
+  ctx: ClientContext,
+  state: CabinetStateSnapshot,
+  dispatch: DispatchRecord,
+  opts: { activeSid?: string | undefined; lang: 'zh' | 'en'; pri?: boolean; inspectTestId?: string; readerTestId?: string; includeApprovalLabel?: boolean },
+): Array<El | null> {
+  const { activeSid, lang, pri = false, inspectTestId, readerTestId, includeApprovalLabel = false } = opts
+  const dlvDir = dispatch.deliverableDir
+  const inspectLbl = includeApprovalLabel && dispatch.status === 'waiting_approval'
+    ? tr('前往确认', 'Review', lang)
+    : dispatch.executionMode === 'subagent'
+      ? tr('右栏查看过程', 'Inspect in right pane', lang)
+      : tr('查看幕僚对话', 'Open advisor chat', lang)
+  return [
+    dispatch.toSessionId
+      ? rdrBtn(inspectLbl, () => { openSpecialistTarget(ctx, dispatch) }, {
+        ...(pri ? { pri: true } : {}),
+        ...(inspectTestId ? { testId: inspectTestId } : {}),
+      })
+      : null,
+    dlvDir && activeSid && canOpenDispatchDeliverable(state, dispatch)
+      ? rdrBtn(tr('对照核验文档', 'Open in reader', lang), () => {
+        openDeliverableInReader(ctx, activeSid, { dir: dlvDir, title: dispatch.title, authorLabel: dispatch.toDisplayName })
+      }, readerTestId ? { testId: readerTestId } : undefined)
+      : null,
+  ]
 }
 export function renderProposalsCard(proposals: readonly MemoryProposalRecord[],
   opts: { testId: string; busy: boolean; lang: 'zh' | 'en'; onConfirm: (id: string) => void; onDismiss: (id: string) => void }): El | null {

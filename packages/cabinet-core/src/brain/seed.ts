@@ -56,8 +56,8 @@ function loadPackLock(dataDir: string, defaultPackId: string): { lock: PackLockF
     return { lock: { schemaVersion: 1, packId: defaultPackId, entries: {} }, existed: false }
   }
   try {
-    const raw = JSON.parse(readFileSync(lockPath, 'utf8')) as Partial<PackLockFile>
-    if (raw && raw.schemaVersion === 1 && typeof raw.packId === 'string' && raw.entries && typeof raw.entries === 'object') {
+    const raw = JSON.parse(readFileSync(lockPath, 'utf8')) as Partial<PackLockFile> | null | undefined
+    if (raw != null && raw.schemaVersion === 1 && typeof raw.packId === 'string' && raw.entries != null && typeof raw.entries === 'object') {
       return {
         lock: {
           schemaVersion: 1,

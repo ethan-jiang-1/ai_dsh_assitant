@@ -262,7 +262,7 @@ describe('cabinet-core file-brain: seeding, CJK 2-gram recall, 200-line write+ed
       expect(snap).toContain('## Seat Charter (SOUL)')
       expect(snap).toContain('## Principal Profile')
       if (seat.skills.length > 0) {
-        expect(snap).toContain(`Recommended Curated Skills`)
+        expect(snap).toContain('Recommended Curated Skills')
         expect(snap).toContain(seat.skills[0]!)
       }
       const noSkillsSnap = buildFrozenPromptSnapshot({ dataDir, deskDir, seat: { ...seat, skills: [] } })

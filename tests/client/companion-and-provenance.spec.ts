@@ -26,7 +26,7 @@ import { createMatterTurnTail } from '../../packages/dsh-smart-assistant/src/cli
 import { registerActionBoard } from '../../packages/dsh-smart-assistant/src/client/action-board'
 import { registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/brand-and-home'
 import { applyTurnIntentWithSync, registerComposerControls, syncDepthToNative } from '../../packages/dsh-smart-assistant/src/client/composer-controls'
-import { createReaderTabBody, createRightSidebarGuide, encodeReaderResource, openDeliverableInReader } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
+import { createReaderTabBody, createRightSidebarGuide, encodeReaderResource, openDeliverableInReader } from '../../packages/dsh-smart-assistant/src/client/home/reader-tab'
 import { registerToastOverlay } from '../../packages/dsh-smart-assistant/src/client/chrome/primitives'
 import { createRoutinesPanel } from '../../packages/dsh-smart-assistant/src/client/routines-panel'
 import { cleanPreview, createMemoryView, createProgressView } from '../../packages/dsh-smart-assistant/src/client/session-views'
@@ -38,9 +38,18 @@ bindClientRequire((spec: string) => {
     // Only the Toast is faked: it is the surface BUG-151's undo button lives on, and the shipped
     // component is a vendor slot we do not render in happy-dom.
     return {
-      Toast: (props: { readonly text: string; readonly actions?: readonly { readonly label: string; readonly onClick: () => void }[]; readonly onDone?: () => void }) =>
+      Toast: (props: {
+        readonly text: string
+        readonly actions?: readonly { readonly label: string; readonly onClick: () => void }[]
+        readonly onDone?: () => void
+      }) =>
         React.createElement('div', { 'data-testid': 'toast' }, props.text,
-          ...(props.actions ?? []).map((action, index) => React.createElement('button', { key: String(index), type: 'button', 'data-testid': 'toast-action', onClick: () => { props.onDone?.(); action.onClick() } }, action.label))),
+          ...(props.actions ?? []).map((action, index) => React.createElement('button', {
+            key: String(index),
+            type: 'button',
+            'data-testid': 'toast-action',
+            onClick: () => { props.onDone?.(); action.onClick() },
+          }, action.label))),
     }
   }
   throw new Error(`unexpected require(${spec})`)
@@ -53,6 +62,23 @@ const containers: HTMLElement[] = []
 afterEach(() => {
   while (containers.length > 0) containers.pop()!.remove()
 })
+
+function parseBodyJson(init?: RequestInit): Record<string, unknown> {
+  const raw = typeof init?.body === 'string' ? init.body : '{}'
+  return JSON.parse(raw) as Record<string, unknown>
+}
+
+function setNativeControlValue(
+  el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
+  value: string,
+): void {
+  const proto = el instanceof HTMLTextAreaElement
+    ? HTMLTextAreaElement.prototype
+    : el instanceof HTMLSelectElement
+      ? HTMLSelectElement.prototype
+      : HTMLInputElement.prototype
+  Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(el, value)
+}
 
 const SEAT = {
   id: 'chief', displayName: '私人主理人', roleSummary: '统筹客厅', preset: 'cabinet-general' as const,
@@ -94,7 +120,7 @@ function makeStore(blankSeat = false): CabinetClientStore {
     memoryProposalHistory: PROPOSALS, memoryProposals: [], inboxArrivals: [], routines: [],
     turnIntentBySession: {}, activeDispatches: [],
   }
-  const fetchFn: FetchLike = async input => {
+  const fetchFn: FetchLike = async (input) => {
     if (input.startsWith('api/cabinet.state')) return Response.json(payload)
     if (input.startsWith('api/cabinet.file')) {
       const key = new URL(input, 'http://localhost').searchParams.get('key') ?? ''
@@ -188,7 +214,7 @@ describe('BUG-126 companion tab scroll anchor', () => {
 describe('BUG-127 memory provenance and CSS coverage', () => {
   it('names the source session instead of the bare `session-` prefix, and keeps actions visible', async () => {
     let disposeTheme: (() => void) | undefined
-    installThemeVars({ effect: run => { disposeTheme = run() } })
+    installThemeVars({ effect: (run) => { disposeTheme = run() } })
     const styleText = document.getElementById('dsha-theme-vars')?.textContent ?? ''
 
     const store = makeStore()
@@ -230,7 +256,7 @@ describe('BUG-127 memory provenance and CSS coverage', () => {
 describe('BUG-130 blank specialist first screen', () => {
   it('gives the explainer a full row, keeps three starters on one line, and never doubles the stop', async () => {
     let disposeTheme: (() => void) | undefined
-    installThemeVars({ effect: run => { disposeTheme = run() } })
+    installThemeVars({ effect: (run) => { disposeTheme = run() } })
     const store = makeStore(true)
     await store.refresh()
     const Hero = createHeroSeatChip(makeCtx(), store) as (props: { sessionId?: string }) => React.ReactElement | null
@@ -274,7 +300,7 @@ describe('client audit batch (BUG-128/129/151/152/153)', () => {
         prompt: '汇总', enabled: true, sourceSessionId: 'session-99887766-5544-3322-1100-aabbccddeeff', sourceQuote: '每天给我晨报',
       }],
     }
-    const fetchFn: FetchLike = async input => {
+    const fetchFn: FetchLike = async (input) => {
       if (input.startsWith('api/cabinet.state')) return Response.json(payload)
       if (input.startsWith('api/cabinet.file')) {
         const key = new URL(input, 'http://localhost').searchParams.get('key') ?? ''
@@ -293,11 +319,17 @@ describe('client audit batch (BUG-128/129/151/152/153)', () => {
   it('BUG-128: the rail entry carries the primary name and the routines panel states its boundary', async () => {
     const store = storeWithRoutines()
     await store.refresh()
-    const registered: Array<{ decl: { name?: string; label?: () => string }; comp: unknown }> = []
-    const ctx = {
+    const registered: Array<{ decl: { readonly name?: string }; comp: unknown }> = []
+    const ctx: ClientContext = {
       ...makeCtx(),
-      slots: { inject: (_name: string, contribute: () => unknown) => contribute(), register: (decl: { name?: string; label?: () => string }, comp: unknown) => { registered.push({ decl, comp }); return () => {} } },
-    } as unknown as ClientContext
+      slots: {
+        inject: (_name, contribute) => contribute(),
+        register: (decl, comp) => {
+          registered.push({ decl, comp })
+          return () => {}
+        },
+      },
+    }
     registerBrandAndHome(ctx, store)
     registerActionBoard(ctx, store)
     const Board = registered.find(entry => entry.decl.name === 'sidebar.workspaces')?.comp as (() => React.ReactElement) | undefined
@@ -320,7 +352,11 @@ describe('client audit batch (BUG-128/129/151/152/153)', () => {
     let effort = 'low'
     const directory = {
       store: { getSnapshot: () => ({ current: { provider: 'deepseek', model: 'v4', reasoningEffort: effort }, groups: [{ models: [{ id: 'v4', reasoning: { efforts: [{ id: 'low' }, { id: 'high' }] } }] }] }) },
-      select: async (selection: { reasoningEffort?: string }) => { selections.push(selection); effort = selection.reasoningEffort ?? effort; return { ok: true } },
+      select: async (selection: { reasoningEffort?: string }) => {
+        selections.push(selection)
+        effort = selection.reasoningEffort ?? effort
+        return { ok: true }
+      },
     }
     const registered: Array<{ comp: unknown }> = []
     const ctx: ClientContext = {
@@ -346,10 +382,16 @@ describe('client audit batch (BUG-128/129/151/152/153)', () => {
 
   it('BUG-151/152: restate closes the editor and its undo really writes back; ledger rows render clean', async () => {
     let overlay: Promise<{ unmount: () => void }> | undefined
-    const ctx = {
+    const ctx: ClientContext = {
       ...makeCtx(),
-      slots: { inject: (_name: string, contribute: () => unknown) => contribute(), register: (_decl: unknown, comp: unknown) => { overlay = mount(React.createElement(comp as () => React.ReactElement)); return () => {} } },
-    } as unknown as ClientContext
+      slots: {
+        inject: (_name, contribute) => contribute(),
+        register: (_decl, comp) => {
+          overlay = mount(React.createElement(comp as () => React.ReactElement))
+          return () => {}
+        },
+      },
+    }
     registerToastOverlay(ctx)
     await overlay
 
@@ -357,7 +399,7 @@ describe('client audit batch (BUG-128/129/151/152/153)', () => {
     const store = storeWithRoutines()
     await store.refresh()
     const original = store.commitmentsOp.bind(store)
-    store.commitmentsOp = (payload: never) => { calls.push(payload as unknown as Record<string, unknown>); return original(payload) }
+    store.commitmentsOp = (payload: never) => { calls.push(payload); return original(payload) }
 
     const Panel = createMemoryHubPanel(ctx, store)
     const m = await mount(React.createElement(Panel))
@@ -385,7 +427,7 @@ describe('client audit batch (BUG-128/129/151/152/153)', () => {
     await act(async () => { undo!.click(); await Promise.resolve(); await Promise.resolve() })
     expect(calls.filter(call => call.action === 'edit' && call.id === 'cmt-1').length).toBe(2)
     m.unmount()
-    await overlay?.then(entry => { entry.unmount() })
+    await overlay?.then((entry) => { entry.unmount() })
   })
 })
 
@@ -406,7 +448,7 @@ describe('client audit batch 2 (BUG-171/174/175)', () => {
       memoryProposals: [{ id: 'p1', targetFile: 'USER.md', bullet: '预算口径：按季度复核', origin: 'user-explicit', untrustedContext: false, status: proposalStatus, createdAt: '2026-12-01T08:00:00.000Z', sessionId: SEAT.currentSessionId }],
       memoryProposalHistory: [],
     }
-    const fetchFn: FetchLike = async input => {
+    const fetchFn: FetchLike = async (input) => {
       if (input.startsWith('api/cabinet.state')) return Response.json({ ...payload, memoryProposals: [{ ...payload.memoryProposals[0], status: proposalStatus }] })
       if (input.startsWith('api/cabinet.file')) {
         const key = new URL(input, 'http://localhost').searchParams.get('key') ?? ''
@@ -436,12 +478,11 @@ describe('client audit batch 2 (BUG-171/174/175)', () => {
     await store.refresh()
     const View = createProgressView(makeCtx(), store)
     const m = await mount(React.createElement(View, { sessionId: SEAT.currentSessionId }))
-    const find = () => m.el.querySelector('[data-testid="dsha-board-pending-input-i1"]') as HTMLInputElement | null
+    const find = () => m.el.querySelector<HTMLInputElement>('[data-testid="dsha-board-pending-input-i1"]')
     const input = find()
     expect(input).not.toBeNull()
     // React's value tracker ignores a plain `.value =` write; go through the native setter.
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
-    setter?.call(input, 'B 档')
+    setNativeControlValue(input!, 'B 档')
     await act(async () => { input!.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
     await act(async () => { await store.refresh(true); await Promise.resolve() })
     expect(find()?.value).toBe('B 档')
@@ -450,7 +491,7 @@ describe('client audit batch 2 (BUG-171/174/175)', () => {
 
   it('BUG-175: warn/err dock pills paint on an opaque base instead of a translucent tint', () => {
     let dispose: (() => void) | undefined
-    installThemeVars({ effect: run => { dispose = run() } })
+    installThemeVars({ effect: (run) => { dispose = run() } })
     const css = document.getElementById('dsha-theme-vars')?.textContent ?? ''
     expect(css).toContain('.dsha-dock-pill.warn{background:linear-gradient(var(--dsha-warn-tint),var(--dsha-warn-tint)),var(--dsw-alias-bg-layer-1)')
     expect(css).toContain('.dsha-dock-pill.err{background:linear-gradient(rgba(239,68,68,.09),rgba(239,68,68,.09)),var(--dsw-alias-bg-layer-1)')
@@ -480,7 +521,7 @@ describe('BUG-169 client half', () => {
         return Response.json({ ok: true, key, content: '' })
       }
       if (input.startsWith('api/cabinet.conflict')) {
-        posts.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
+        posts.push(parseBodyJson(init))
         return Response.json({ ok: true, conflicts: [] })
       }
       return Response.json({ ok: false, error: 'not found' }, { status: 404 })
@@ -521,13 +562,13 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
       if (input.startsWith('api/cabinet.state')) {
         if (delayFirstRefresh) {
           delayFirstRefresh = false
-          return await new Promise<Response>(r => { releaseRefresh = r })
+          return await new Promise<Response>((r) => { releaseRefresh = r })
         }
         return Response.json(statePayload())
       }
       if (input.startsWith('api/cabinet.turn-intent')) {
         if (failTurnIntent) return new Response('<html>Bad Gateway</html>', { status: 502 })
-        const body = JSON.parse(String(init?.body ?? '{}')) as { sessionId: string; depthMode?: 'quick' | 'deep' }
+        const body = parseBodyJson(init) as { sessionId: string; depthMode?: 'quick' | 'deep' }
         turnMap[body.sessionId] = { depthMode: body.depthMode ?? 'quick' }
         return Response.json({ ok: true, intent: turnMap[body.sessionId], turnIntentBySession: { ...turnMap } })
       }
@@ -568,7 +609,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
         })
       }
       if (input.startsWith('api/cabinet.turn-intent')) {
-        const body = JSON.parse(String(init?.body ?? '{}')) as { sessionId: string; depthMode?: 'quick' | 'deep' }
+        const body = parseBodyJson(init) as { sessionId: string; depthMode?: 'quick' | 'deep' }
         const intent = { depthMode: body.depthMode ?? 'quick' }
         return Response.json({ ok: true, intent, turnIntentBySession: { [body.sessionId]: intent } })
       }
@@ -581,7 +622,11 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
       slots: { inject: (_name, contribute) => contribute(), register: () => () => {} },
       inject: (deps, callback) => {
         if (deps.includes('modelDirectories')) {
-          callback({ ...makeCtx(), effect: run => { const fn = run(); cleanups.push(fn); return fn }, get: () => ({ directoryFor: () => directory }) })
+          callback({
+            ...makeCtx(),
+            effect: (run) => { const fn = run(); cleanups.push(fn); return fn },
+            get: () => ({ directoryFor: () => directory }),
+          })
         }
         return undefined
       },
@@ -591,9 +636,15 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
 
     const Hero = createHeroSeatChip(ctx, store) as React.FC<{ sessionId?: string; inputActions?: { setDraft?: (t: string) => void } }>
     let draftSet = ''
-    const m = await mount(React.createElement(Hero, { sessionId: SEAT.currentSessionId, inputActions: { setDraft: (v: string) => { draftSet = v } } }))
+    const m = await mount(React.createElement(Hero, {
+      sessionId: SEAT.currentSessionId,
+      inputActions: { setDraft: (v: string) => { draftSet = v } },
+    }))
     const deepCard = m.el.querySelector('[data-testid="dsha-hero-starter-0"]') as HTMLButtonElement
-    await act(async () => { deepCard.click(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve() })
+    await act(async () => {
+      deepCard.click()
+      await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+    })
     expect(draftSet).not.toBe('')
     expect(store.getSnapshot().turnIntentBySession?.[SEAT.currentSessionId]?.depthMode).toBe('quick')
     m.unmount()
@@ -604,7 +655,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
 
   it('BUG-197: reader-tab ignores stale source response from a previous deliverable after switching target', async () => {
     let resolveSourceA!: (res: Response) => void
-    const store = new CabinetClientStore(async input => {
+    const store = new CabinetClientStore(async (input) => {
       if (input.startsWith('api/cabinet.deliverable')) {
         const dir = new URL(input, 'http://localhost').searchParams.get('dir') ?? ''
         return Response.json({
@@ -614,7 +665,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
       }
       if (input.startsWith('api/cabinet.source')) {
         const target = new URL(input, 'http://localhost').searchParams.get('target') ?? ''
-        if (target.includes('deliv-a')) return await new Promise<Response>(r => { resolveSourceA = r })
+        if (target.includes('deliv-a')) return await new Promise<Response>((r) => { resolveSourceA = r })
         return Response.json({ ok: true, path: target, content: 'line-from-b', truncated: false })
       }
       return Response.json({ ok: true })
@@ -636,7 +687,10 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     await act(async () => { factA.click(); await Promise.resolve() })
 
     currentDir = 'deliv-b'; rev = 2
-    await act(async () => { m.root.render(React.createElement(Reader, makeProps())); await Promise.resolve(); await Promise.resolve(); await Promise.resolve() })
+    await act(async () => {
+      m.root.render(React.createElement(Reader, makeProps()))
+      await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+    })
     resolveSourceA(Response.json({ ok: true, path: 'sources/deliv-a.csv', content: 'STALE_LINE_A', truncated: false }))
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     expect(m.el.textContent).not.toContain('STALE_LINE_A')
@@ -663,12 +717,12 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
         })
       }
       if (input.startsWith('api/cabinet.file')) {
-        if (init?.method === 'POST') return await new Promise<Response>(r => { resolveSaveA = () => r(Response.json({ ok: true })) })
+        if (init?.method === 'POST') return await new Promise<Response>((r) => { resolveSaveA = () =>{  r(Response.json({ ok: true })) } })
         const key = new URL(input, 'http://localhost').searchParams.get('key') ?? ''
         return Response.json({ ok: true, key, content: files[key] ?? '' })
       }
       if (input.startsWith('api/cabinet.matter')) {
-        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        const body = parseBodyJson(init)
         if (body.action === 'answer-pending' && body.answer === 'FAIL') return Response.json({ ok: false, error: 'matter-boom' }, { status: 500 })
         submitted.push(body)
         return Response.json({ ok: true, matter: { ...matter, pendingItems: [] }, matters: [{ ...matter, pendingItems: [] }] })
@@ -683,16 +737,14 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     const pm = await mount(React.createElement(Panel))
     await act(async () => { (pm.el.querySelector('[data-testid="dsha-cab-tab-brain"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     const ta = pm.el.querySelector('[data-testid="dsha-file-editor"]') as HTMLTextAreaElement
-    const taSet = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
-    taSet?.call(ta, 'edited-user')
+    setNativeControlValue(ta, 'edited-user')
     await act(async () => { ta.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
     await act(async () => { (pm.el.querySelector('[data-testid="dsha-file-save"]') as HTMLButtonElement).click(); await Promise.resolve() })
-    // Force confirm switch via select when clean? Actually saving in flight with fileDirty already false? Wait: user clicks Save while modified -> immediately switches to shared/MEMORY.md before resolveSaveA!
+    // User clicks Save while modified -> immediately switches to shared/MEMORY.md before resolveSaveA!
     const sel = pm.el.querySelector('[data-testid="dsha-file-select"]') as HTMLSelectElement
-    const selSet = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
-    selSet?.call(sel, 'shared/MEMORY.md')
+    setNativeControlValue(sel, 'shared/MEMORY.md')
     await act(async () => { sel.dispatchEvent(new Event('change', { bubbles: true })); await Promise.resolve() })
-    const confirmDiscard = [...document.querySelectorAll('button')].find(b => b.textContent?.includes('放弃') || b.textContent?.includes('Discard') || b.textContent?.includes('确认')) as HTMLButtonElement | undefined
+    const confirmDiscard = [...document.querySelectorAll('button')].find(b => b.textContent?.includes('放弃') || b.textContent?.includes('Discard') || b.textContent?.includes('确认'))
     if (confirmDiscard) await act(async () => { confirmDiscard.click(); await Promise.resolve(); await Promise.resolve() })
     resolveSaveA()
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
@@ -704,12 +756,17 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     const Progress = createProgressView(makeCtx(), store)
     const pr = await mount(React.createElement(Progress, { sessionId: SEAT.currentSessionId }))
     const prInput = pr.el.querySelector('[data-testid="dsha-board-pending-input-p1"]') as HTMLInputElement
-    const inSet = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
-    inSet?.call(prInput, 'FAIL')
+    setNativeControlValue(prInput, 'FAIL')
     await act(async () => { prInput.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
-    await act(async () => { (pr.el.querySelector('[data-testid="dsha-board-pending-send-p1"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve() })
+    await act(async () => {
+      (pr.el.querySelector('[data-testid="dsha-board-pending-send-p1"]') as HTMLButtonElement).click()
+      await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+    })
     expect(pr.el.textContent).toContain('matter-boom')
-    await act(async () => { pr.root.render(React.createElement(Progress, { sessionId: RESEARCH.currentSessionId })); await Promise.resolve() })
+    await act(async () => {
+      pr.root.render(React.createElement(Progress, { sessionId: RESEARCH.currentSessionId }))
+      await Promise.resolve()
+    })
     expect(pr.el.textContent).not.toContain('matter-boom')
     pr.unmount()
 
@@ -724,7 +781,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
       })) as never,
     }))
     const pInput = mm.el.querySelector('[data-testid="dsha-turn-matter-pending-input-p1"]') as HTMLInputElement
-    inSet?.call(pInput, '选B')
+    setNativeControlValue(pInput, '选B')
     await act(async () => { pInput.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
     expect(pInput.value).toBe('选B')
     await act(async () => { (mm.el.querySelector('[data-testid="dsha-turn-matter-pending-send-p1"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
@@ -733,14 +790,17 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
 
     // BUG-206
     let disposeTheme: (() => void) | undefined
-    installThemeVars({ effect: run => { disposeTheme = run() } })
+    installThemeVars({ effect: (run) => { disposeTheme = run() } })
     const css = document.getElementById('dsha-theme-vars')?.textContent ?? ''
     expect(css).toContain('minmax(min(300px,100%),1fr)')
     expect(css).toContain('overflow-wrap:anywhere')
 
     const MemView = createMemoryView(makeCtx(), store)
     const mv = await mount(React.createElement(MemView, { sessionId: SEAT.currentSessionId }))
-    await act(async () => { mv.root.render(React.createElement(MemView, { sessionId: RESEARCH.currentSessionId })); await Promise.resolve() })
+    await act(async () => {
+      mv.root.render(React.createElement(MemView, { sessionId: RESEARCH.currentSessionId }))
+      await Promise.resolve()
+    })
     mv.unmount()
     disposeTheme?.()
   })
@@ -792,11 +852,11 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
       }
       if (input.startsWith('api/cabinet.conflict') && init?.method === 'POST') {
         conflictCalls += 1
-        await new Promise<void>(r => { resolveKeep = r })
+        await new Promise<void>((r) => { resolveKeep = r })
         return Response.json({ ok: true })
       }
       if (input.startsWith('api/cabinet.seat') && init?.method === 'POST') {
-        postedSeats.push(JSON.parse(String(init.body ?? '{}')))
+        postedSeats.push(parseBodyJson(init))
         return Response.json({ ok: true })
       }
       if (input.startsWith('api/cabinet.commitments') && init?.method === 'POST') {
@@ -810,15 +870,12 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     })
     await store.refresh()
 
-    const taSet = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
-    const inSet = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
-
     // BUG-226 + BUG-231 + BUG-238: CabinetMainPanel draft survival, conflict double-click lock & seat form validation/auto-dir
     const CabPanel = createCabinetPanel(makeCtx(), store)
     const cp1 = await mount(React.createElement(CabPanel))
     await act(async () => { (cp1.el.querySelector('[data-testid="dsha-cab-tab-brain"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     const ta = cp1.el.querySelector('[data-testid="dsha-file-editor"]') as HTMLTextAreaElement
-    await act(async () => { taSet.call(ta, `${USER_MEMORY}- 草稿未保存行\n`); ta.dispatchEvent(new Event('input', { bubbles: true })) })
+    await act(async () => { setNativeControlValue(ta, `${USER_MEMORY}- 草稿未保存行\n`); ta.dispatchEvent(new Event('input', { bubbles: true })) })
     expect(cp1.el.querySelector('[data-testid="dsha-file-dirty"]')).not.toBeNull()
     // BUG-231: double-click Keep existing -> sends only 1 conflict POST
     const keepBtn = [...cp1.el.querySelectorAll('[data-testid="dsha-conflict-cfl-trusted"] button')].find(b => b.textContent === '保留原结论') as HTMLButtonElement
@@ -846,17 +903,17 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     const nameIn = form.querySelector('[data-testid="dsha-seat-display-name"]') as HTMLInputElement
     const colorIn = form.querySelector('[data-testid="dsha-seat-color"]') as HTMLInputElement
     await act(async () => {
-      inSet.call(idIn, 'legal'); idIn.dispatchEvent(new Event('input', { bubbles: true }))
-      inSet.call(nameIn, '法务'); nameIn.dispatchEvent(new Event('input', { bubbles: true }))
-      inSet.call(colorIn, 'red'); colorIn.dispatchEvent(new Event('input', { bubbles: true }))
+      setNativeControlValue(idIn, 'legal'); idIn.dispatchEvent(new Event('input', { bubbles: true }))
+      setNativeControlValue(nameIn, '法务'); nameIn.dispatchEvent(new Event('input', { bubbles: true }))
+      setNativeControlValue(colorIn, 'red'); colorIn.dispatchEvent(new Event('input', { bubbles: true }))
     })
     await act(async () => { (form.querySelector('[data-testid="dsha-seat-submit"]') as HTMLButtonElement).click(); await Promise.resolve() })
     expect(postedSeats.length).toBe(0)
     expect(cp2.el.querySelector('[data-testid="dsha-cab-notice"]')?.textContent).toContain('十六进制')
     const dirInput = form.querySelector('[data-testid="dsha-seat-dir-path"]') as HTMLInputElement
     await act(async () => {
-      inSet.call(colorIn, '#112233'); colorIn.dispatchEvent(new Event('input', { bubbles: true }))
-      inSet.call(dirInput, '/tmp/legal-docs'); dirInput.dispatchEvent(new Event('input', { bubbles: true }))
+      setNativeControlValue(colorIn, '#112233'); colorIn.dispatchEvent(new Event('input', { bubbles: true }))
+      setNativeControlValue(dirInput, '/tmp/legal-docs'); dirInput.dispatchEvent(new Event('input', { bubbles: true }))
     })
     await act(async () => { (form.querySelector('[data-testid="dsha-seat-submit"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     expect(postedSeats.length).toBe(1)
@@ -866,10 +923,13 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
 
     // BUG-227 + BUG-232: MemoryHub filters conflicts/proposals/overdue, dedupes overdue, rejects whitespace restate
     let overlayProm: Promise<{ el: HTMLElement; unmount: () => void }> | undefined
-    const toastCtx = {
+    const toastCtx: ClientContext = {
       ...makeCtx(),
-      slots: { inject: (_n: string, f: () => unknown) => f(), register: (_d: unknown, c: unknown) => { overlayProm = mount(React.createElement(c as () => React.ReactElement)); return () => {} } },
-    } as unknown as ClientContext
+      slots: {
+        inject: (_n, f) => f(),
+        register: (_d, c) => { overlayProm = mount(React.createElement(c as () => React.ReactElement)); return () => {} },
+      },
+    }
     registerToastOverlay(toastCtx)
     const tm = (await overlayProm)!
     const Hub = createMemoryHubPanel(toastCtx, store)
@@ -877,13 +937,13 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     expect(hb.el.querySelector('[data-testid="dsha-overdue-ov-1"]')).not.toBeNull()
     expect(hb.el.querySelector('[data-testid="dsha-commit-ov-1"]')).toBeNull()
     const searchIn = hb.el.querySelector('input[type="search"]') as HTMLInputElement
-    await act(async () => { inSet.call(searchIn, '非过期正常'); searchIn.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
+    await act(async () => { setNativeControlValue(searchIn, '非过期正常'); searchIn.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
     expect(hb.el.querySelector('[data-testid="dsha-memhub-conflicts"]')).toBeNull()
     expect(hb.el.querySelector('[data-testid="dsha-memhub-overdue"]')).toBeNull()
-    await act(async () => { inSet.call(searchIn, ''); searchIn.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
+    await act(async () => { setNativeControlValue(searchIn, ''); searchIn.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
     await act(async () => { (hb.el.querySelector('[data-testid="dsha-overdue-restate-ov-1"]') as HTMLButtonElement).click(); await Promise.resolve() })
     const edIn = hb.el.querySelector('[data-testid="dsha-overdue-ov-1"] textarea') as HTMLTextAreaElement
-    await act(async () => { taSet.call(edIn, '   '); edIn.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
+    await act(async () => { setNativeControlValue(edIn, '   '); edIn.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
     await act(async () => { edIn.dispatchEvent(Object.assign(new Event('keydown', { bubbles: true }), { key: 'Enter', shiftKey: false, preventDefault: () => {} })); await Promise.resolve() })
     expect(commitCalls).toBe(0)
     expect(tm.el.textContent).toContain('承诺内容')
@@ -918,7 +978,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     let deferSharedRead = false
     let resolvedConflict = false
     let propConfirmed = false
-    let hubState = {
+    const hubState = {
       ok: true, dataDir: '/tmp/cabinet', deskDir: '/tmp/cabinet/desk',
       manifest: { schemaVersion: 1 as const, revision: 2, deskDir: '/tmp/cabinet/desk', seats: [SEAT, RESEARCH] },
       conflicts: [{ id: 'cf-1', targetFile: 'USER.md', existingClaim: '旧偏好', proposedClaim: '新偏好', sourceSessionId: SEAT.currentSessionId, untrusted: false, detectedAt: '2026-12-01T00:00:00Z', status: 'pending' }],
@@ -947,20 +1007,20 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
       if (input.startsWith('api/cabinet.file') && (!init?.method || init.method === 'GET')) {
         const key = new URL(input, 'http://localhost').searchParams.get('key') ?? ''
         if (deferSharedRead && key === 'shared/MEMORY.md') {
-          return new Promise<Response>(r => { readDeferred = r })
+          return new Promise<Response>((r) => { readDeferred = r })
         }
         return Response.json({ ok: true, key, content: key === 'USER.md' && resolvedConflict ? '# 我的画像\n- 新偏好\n' : USER_MEMORY })
       }
       if (input === 'api/cabinet.file' && init?.method === 'POST') {
-        const body = JSON.parse(String(init.body ?? '{}')) as { key: string; content: string }
+        const body = parseBodyJson(init) as { key: string; content: string }
         saves.push(body)
         return Response.json({ ok: true, key: body.key })
       }
       if (input === 'api/cabinet.memory-proposal' && init?.method === 'POST') {
-        const body = JSON.parse(String(init.body ?? '{}')) as { id: string }
+        const body = parseBodyJson(init) as { id: string }
         confirms.push(body.id)
         propConfirmed = true
-        return new Promise(r => setTimeout(() => r(Response.json({ ok: true, proposal: { id: body.id, status: 'applied' }, memoryProposals: [hubState.memoryProposals[1]!] })), 15))
+        return new Promise(r => setTimeout(() =>{  r(Response.json({ ok: true, proposal: { id: body.id, status: 'applied' }, memoryProposals: [hubState.memoryProposals[1]!] })) }, 15))
       }
       if (input === 'api/cabinet.conflict' && init?.method === 'POST') {
         return Response.json({ ok: false, error: 'Mock conflict refusal' }, { status: 422 })
@@ -969,14 +1029,22 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     }
     const store = new CabinetClientStore(fetchFn)
     await store.refresh()
-    const makeCtx = (): ClientContext => ({ root: {}, effect: fn => fn(), layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} }, uiWorkspace: { openSession: () => {} } })
+    const makeCtx = (): ClientContext => ({
+      root: {},
+      effect: fn => fn(),
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+      uiWorkspace: { openSession: () => {} },
+    })
 
     // BUG-251 & BUG-319: empty inline edit refused, double confirm guarded by busyRef, Escape dirty prompt
     let overlayProm: Promise<{ el: HTMLElement; unmount: () => void }> | undefined
-    const toastCtx = {
+    const toastCtx: ClientContext = {
       ...makeCtx(),
-      slots: { inject: (_n: string, f: () => unknown) => f(), register: (_d: unknown, c: unknown) => { overlayProm = mount(React.createElement(c as () => React.ReactElement)); return () => {} } },
-    } as unknown as ClientContext
+      slots: {
+        inject: (_n, f) => f(),
+        register: (_d, c) => { overlayProm = mount(React.createElement(c as () => React.ReactElement)); return () => {} },
+      },
+    }
     registerToastOverlay(toastCtx)
     const tm = (await overlayProm)!
     const Hub = createMemoryHubPanel(toastCtx, store)
@@ -984,8 +1052,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     await act(async () => { (hb.el.querySelector('[data-testid="dsha-memhub-user-edit-1"]') as HTMLButtonElement).click(); await Promise.resolve() })
     const inlTa = hb.el.querySelector('[data-testid="dsha-memhub-user"] textarea') as HTMLTextAreaElement
-    const taSet = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
-    await act(async () => { taSet.call(inlTa, '   '); inlTa.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
+    await act(async () => { setNativeControlValue(inlTa, '   '); inlTa.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
     await act(async () => { inlTa.dispatchEvent(Object.assign(new Event('keydown', { bubbles: true }), { key: 'Enter', shiftKey: false, preventDefault: () => {} })); await Promise.resolve() })
     expect(saves.length).toBe(0)
     expect(tm.el.textContent).toContain('不能为空')
@@ -998,12 +1065,13 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     // Source editor dirty guard on Escape
     await act(async () => { (hb.el.querySelector('[data-testid="dsha-memhub-user-edit"]') as HTMLButtonElement).click(); await Promise.resolve() })
     const srcTa = hb.el.querySelector('[data-testid="dsha-memhub-user-ta"]') as HTMLTextAreaElement
-    await act(async () => { taSet.call(srcTa, '# modified dirty'); srcTa.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
+    await act(async () => { setNativeControlValue(srcTa, '# modified dirty'); srcTa.dispatchEvent(new Event('input', { bubbles: true })); await Promise.resolve() })
     await act(async () => { srcTa.dispatchEvent(Object.assign(new Event('keydown', { bubbles: true }), { key: 'Escape', preventDefault: () => {} })); await Promise.resolve() })
     expect(hb.el.querySelector('[data-testid="dsha-memhub-user-discard-confirm"]')).not.toBeNull()
     hb.unmount()
 
-    // BUG-260(client) + BUG-304 + BUG-316: seatDraft survives tab switch; file save locked while loading; Day-0 respects existing mounted session
+    // BUG-260(client) + BUG-304 + BUG-316: seatDraft survives tab switch; file save locked while loading;
+    // Day-0 respects existing mounted session
     deferSharedRead = true
     resetCabinetPanelDrafts()
     const CapPanel = createCabinetPanel(makeCtx(), store)
@@ -1013,8 +1081,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     // BUG-304: switch to brain tab and switch to shared/MEMORY.md while deferred read is still pending -> save disabled
     await act(async () => { (cp.el.querySelector('[data-testid="dsha-cab-tab-brain"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     const sel = cp.el.querySelector('[data-testid="dsha-file-select"]') as HTMLSelectElement
-    const selSet = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!
-    await act(async () => { selSet.call(sel, 'shared/MEMORY.md'); sel.dispatchEvent(new Event('change', { bubbles: true })); await Promise.resolve() })
+    await act(async () => { setNativeControlValue(sel, 'shared/MEMORY.md'); sel.dispatchEvent(new Event('change', { bubbles: true })); await Promise.resolve() })
     expect(sel.value).toBe('shared/MEMORY.md')
     expect(typeof readDeferred).toBe('function')
     const saveBtn = cp.el.querySelector('[data-testid="dsha-file-save"]') as HTMLButtonElement
@@ -1107,7 +1174,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     const savedWrites: Array<{ key: string; content: string }> = []
     const store383 = new CabinetClientStore(async (input, init) => {
       if (input.startsWith('api/cabinet.file') && init?.method === 'POST') {
-        savedWrites.push(JSON.parse(String(init.body ?? '{}')))
+        savedWrites.push(parseBodyJson(init) as { key: string; content: string })
         return Response.json({ ok: true })
       }
       if (input.startsWith('api/cabinet.file')) {
@@ -1145,7 +1212,8 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     expect(savedWrites[0]?.content).toContain('新增一条')
     mh.unmount()
 
-    // BUG-386: (a) late modelDirectories binding wakes mounted ComposerControls; (b) failed setTurnIntent never touches native directory.select
+    // BUG-386: (a) late modelDirectories binding wakes mounted ComposerControls;
+    // (b) failed setTurnIntent never touches native directory.select
     const selectCalls: unknown[] = []
     let lateCb: ((s: ClientContext) => void) | undefined
     let regLateComp: ((props: { readonly sessionId?: string }) => React.ReactElement | null) | undefined
@@ -1157,7 +1225,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     await store386.refresh()
     registerComposerControls({
       root: { id: 'bug386' },
-      effect: fn => { const c = fn(); lateCleanups.push(c); return c },
+      effect: (fn) => { const c = fn(); lateCleanups.push(c); return c },
       slots: { inject: (_n, f) => f(), register: (_d, c) => { regLateComp = c as typeof regLateComp; return () => {} } },
       inject: (deps, cb) => { if (deps.includes('modelDirectories')) lateCb = cb; return undefined },
     }, store386)
@@ -1165,7 +1233,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     await act(async () => {
       lateCb?.({
         root: { id: 'bug386' },
-        effect: fn => { const c = fn(); lateCleanups.push(c); return c },
+        effect: (fn) => { const c = fn(); lateCleanups.push(c); return c },
         get: () => ({
           directoryFor: () => ({
             store: { getSnapshot: () => ({ current: { provider: 'deepseek', model: 'm1', reasoningEffort: 'high' }, groups: [{ models: [{ id: 'm1', reasoning: { efforts: [{ id: 'low' }, { id: 'high' }] } }] }] }), subscribe: () => () => {} },
@@ -1185,8 +1253,8 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
   it('BUG-417: ignores un-selected catalog default high when modelSelection.next is null, and maps max/off effort cleanly', async () => {
     const intentPosts: unknown[] = []
     const store = new CabinetClientStore(async (input, init) => {
-      if (String(input).startsWith('api/cabinet.turn-intent') && init?.method === 'POST') {
-        const body = JSON.parse(String(init.body ?? '{}')) as { sessionId: string; depthMode?: 'quick' | 'deep' }
+      if (input.startsWith('api/cabinet.turn-intent') && init?.method === 'POST') {
+        const body = parseBodyJson(init) as { sessionId: string; depthMode?: 'quick' | 'deep' }
         intentPosts.push(body)
         return Response.json({ ok: true, intent: { depthMode: body.depthMode ?? 'quick', explicitDepth: true } })
       }
@@ -1206,13 +1274,16 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     await store.refresh()
 
     const selectedCalls: unknown[] = []
-    let msSnap: { next: { provider: string; model: string; reasoningEffort?: string } | null; lastUsed: null } = { next: null, lastUsed: null }
+    let msSnap: {
+      next: { provider: string; model: string; reasoningEffort?: string } | null
+      lastUsed: null
+    } = { next: null, lastUsed: null }
     let msListener: (() => void) | undefined
     let regComp: ((p: { sessionId?: string }) => React.ReactElement | null) | undefined
     const cleanups: Array<() => void> = []
     const ctx: ClientContext = {
       root: { id: 'bug417' },
-      effect: fn => { const c = fn(); cleanups.push(c); return c },
+      effect: (fn) => { const c = fn(); cleanups.push(c); return c },
       slots: { inject: (_n, f) => f(), register: (_d, c) => { regComp = c as typeof regComp; return () => {} } },
       sessions: {
         binding: () => ({
@@ -1229,7 +1300,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
         if (deps.includes('modelDirectories')) {
           cb({
             root: { id: 'bug417-md' },
-            effect: fn => { const c = fn(); cleanups.push(c); return c },
+            effect: (fn) => { const c = fn(); cleanups.push(c); return c },
             get: () => ({
               directoryFor: () => ({
                 store: {
@@ -1323,7 +1394,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
         return Response.json({ ok: true, key, content: '- **直接交代**：优先用表格\n', sha256: `sha-${key}` })
       }
       if (input === 'api/cabinet.file' && init?.method === 'POST') {
-        const body = JSON.parse(String(init.body ?? '{}')) as { key: string; content: string; expectedSha256?: string }
+        const body = parseBodyJson(init) as { key: string; content: string; expectedSha256?: string }
         fileSaves.push(body)
         return Response.json({ ok: true, key: body.key, sha256: 'sha-saved' })
       }
@@ -1333,11 +1404,12 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     await store.refresh()
     const ctx: ClientContext = {
       root: { id: 'bug423' },
-      effect: fn => { const c = fn(); cleanups.push(c); return c },
-      sidebarRight: { openTab: (_kind: string, opts?: { readonly params?: unknown }) => { readerOpens.push((opts?.params ?? {}) as Record<string, string>) } },
+      effect: (fn) => { const c = fn(); cleanups.push(c); return c },
+      sidebarRight: { openTab: (_kind: string, opts?: { readonly params?: unknown }) => { readerOpens.push((opts?.params ?? {})) } },
     }
 
-    // BUG-401 + BUG-416: MemoryHub distinguishes user-explicit vs model-synthesis provenance and does NOT match shared/MEMORY.md line to USER.md proposal; sends expectedSha256 on save
+    // BUG-401 + BUG-416: MemoryHub distinguishes user-explicit vs model-synthesis provenance,
+    // does NOT match shared/MEMORY.md line to USER.md proposal, and sends expectedSha256 on save
     const Hub = createMemoryHubPanel(ctx, store)
     const hm = await mount(React.createElement(Hub))
     await act(async () => { (hm.el.querySelector('[data-testid="dsha-memhub-user-why-0"]') as HTMLButtonElement).click(); await Promise.resolve() })
@@ -1373,7 +1445,8 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     expect(sp.el.textContent).not.toContain('提交周报')
     sp.unmount()
 
-    // 3. Lobby sees board, opens deliverable with real deliverable title ('机密财务报告', not matter title '季度事项A'), and Refresh updates commitments
+    // 3. Lobby sees board, opens deliverable with real deliverable title ('机密财务报告', not matter title '季度事项A'),
+    // and Refresh updates commitments
     const lb = await mount(React.createElement(Prog, { sessionId: SEAT.currentSessionId }))
     expect(lb.el.querySelector('[data-testid="dsha-view-inbox"]')).not.toBeNull()
     expect(lb.el.textContent).toContain('提交周报')
@@ -1385,7 +1458,8 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     expect(lb.el.textContent).toContain('新承诺条目')
     lb.unmount()
 
-    // BUG-410 + BUG-411 + BUG-413: resource persistence across F5 reload, rAF retry when surface not yet adopted, and auto-scroll on highlight
+    // BUG-410 + BUG-411 + BUG-413: resource persistence across F5 reload, rAF retry when surface not yet adopted,
+    // and auto-scroll on highlight
     const openedResources: Array<{ addr: string; opts?: unknown }> = []
     let failSurfaceOnce = true
     openDeliverableInReader({
@@ -1416,8 +1490,12 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
       }
       return Response.json({ ok: true })
     }))
-    const origScroll = HTMLElement.prototype.scrollIntoView
-    HTMLElement.prototype.scrollIntoView = () => { scrolledIntoView += 1 }
+    const origScrollDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      writable: true,
+      value: () => { scrolledIntoView += 1 },
+    })
     try {
       // Reloaded tab with `navigation.params === undefined` recovers cleanly from persisted resource contentId!
       const reloaded = await mount(React.createElement(ReaderComp, {
@@ -1434,7 +1512,8 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
       expect(scrolledIntoView).toBeGreaterThanOrEqual(1)
       reloaded.unmount()
     } finally {
-      HTMLElement.prototype.scrollIntoView = origScroll
+      if (origScrollDesc) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', origScrollDesc)
+      else delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView
     }
 
     // J9 regression: stale store written synchronously before fresh RightbarSeat panel mounts -> re-opens on live seat & stops
@@ -1452,7 +1531,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
           root: { id: 'r-j9' },
           effect: fn => fn(),
           uiWorkspace: {
-            openSession: sid => {
+            openSession: (sid) => {
               queueMicrotask(() => {
                 curMounted = sid
                 listener?.()
@@ -1467,7 +1546,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
           sidebarRight: {
             mounted: {
               getSnapshot: () => curMounted,
-              subscribe: fn => { listener = fn; return () => { listener = undefined } },
+              subscribe: (fn) => { listener = fn; return () => { listener = undefined } },
             },
             isExpanded: () => liveExpanded,
             openTab: () => {},
@@ -1505,7 +1584,8 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     expect(ALL_CABINET_THEME_CSS).toContain('[data-slot="settings.action"] > *')
     // BUG-454: developer-tools row is shadowed natively via settings.general.item slot (not fragile zh/en CSS)
     expect(ALL_CABINET_THEME_CSS).not.toContain('显示代码工作视图')
-    // BUG-456 + BUG-463: assistant message branch/fork button hidden structurally across all 8 locales (even without assistant-actions slot)
+    // BUG-456 + BUG-463: assistant message branch/fork button hidden structurally across all 8 locales
+    // (even without assistant-actions slot)
     expect(ALL_CABINET_THEME_CSS).toContain('[data-turn-tail] [data-clock="end"] > button ~ button')
     // BUG-463: right-sidebar footer divider uses real DSH 0.2.2 border token (never undefined --dsw-alias-border-subtle)
     expect(ALL_CABINET_THEME_CSS).toContain('border-top:1px solid var(--dsw-alias-border-l3)')
@@ -1520,13 +1600,20 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
 
     const registered: Array<{ opts: Record<string, unknown>; comp: unknown }> = []
     const cleanups: Array<() => void> = []
-    const store = new CabinetClientStore(async () => Response.json({ ok: true, manifest: { schemaVersion: 1, revision: 1, seats: [] }, conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {} }))
+    const store = new CabinetClientStore(async () => Response.json({
+      ok: true,
+      manifest: { schemaVersion: 1, revision: 1, seats: [] },
+      conflicts: [],
+      auditTail: [],
+      deliverables: [],
+      schedulesBySeat: {},
+    }))
     registerBrandAndHome({
       root: {},
-      effect: fn => { const d = fn(); if (typeof d === 'function') cleanups.push(d); return d },
+      effect: (fn) => { const d = fn(); if (typeof d === 'function') cleanups.push(d); return d },
       slots: {
         inject: (_n, f) => f(),
-        register: (opts, comp) => { registered.push({ opts: opts as Record<string, unknown>, comp }); return () => {} },
+        register: (opts, comp) => { registered.push({ opts: opts, comp }); return () => {} },
       },
     }, store)
     const devShadow = registered.find(r => r.opts.name === 'settings.general.item' && r.opts.id === 'developer-tools')
@@ -1547,7 +1634,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     let layoutTarget: string | null = null
 
     const fetchFn: FetchLike = async (url, init) => {
-      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {}
+      const body = parseBodyJson(init)
       if (url === 'api/cabinet.seat') { seatPosts.push(body); return Response.json({ ok: true }) }
       if (url === 'api/cabinet.routine') { routinePosts.push(body); return Response.json({ ok: true, routine: body.routine ?? {} }) }
       if (url.startsWith('api/cabinet.file') && (!init?.method || init.method === 'GET')) {
@@ -1600,9 +1687,12 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     let mountedSid = 'sess-mtr-1'
     const ctx: ClientContext = {
       root: { id: 'slice2' },
-      effect: fn => { const d = fn(); cleanups.push(d); return d },
-      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: layoutTarget }), subscribe: () => () => {} }, selectPanel: id => { layoutTarget = id } },
-      uiWorkspace: { openSession: sid => { mountedSid = sid; openedSessions.push(sid) } },
+      effect: (fn) => { const d = fn(); cleanups.push(d); return d },
+      layout: {
+        panelInfo: { getSnapshot: () => ({ activePanelId: layoutTarget }), subscribe: () => () => {} },
+        selectPanel: (id) => { layoutTarget = id },
+      },
+      uiWorkspace: { openSession: (sid) => { mountedSid = sid; openedSessions.push(sid) } },
       sidebarRight: {
         mounted: { getSnapshot: () => mountedSid },
         isExpanded: () => true,
@@ -1657,12 +1747,11 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     await act(async () => { (mCab.el.querySelector('[data-testid="dsha-seat-add"]') as HTMLButtonElement).click() })
     const advSeatDetails = mCab.el.querySelector('[data-testid="dsha-seat-form-advanced"]') as HTMLDetailsElement
     expect(advSeatDetails.open).toBe(false)
-    const inVal = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
     const nameIn = mCab.el.querySelector('[data-testid="dsha-seat-display-name"]') as HTMLInputElement
     const roleIn = mCab.el.querySelector('[data-testid="dsha-seat-role-summary"]') as HTMLInputElement
     await act(async () => {
-      inVal.call(nameIn, '合规审查官'); nameIn.dispatchEvent(new Event('input', { bubbles: true }))
-      inVal.call(roleIn, '审阅外部合同合规条款'); roleIn.dispatchEvent(new Event('input', { bubbles: true }))
+      setNativeControlValue(nameIn, '合规审查官'); nameIn.dispatchEvent(new Event('input', { bubbles: true }))
+      setNativeControlValue(roleIn, '审阅外部合同合规条款'); roleIn.dispatchEvent(new Event('input', { bubbles: true }))
     })
     await act(async () => { (mCab.el.querySelector('[data-testid="dsha-seat-submit"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     expect(seatPosts).toHaveLength(1)
@@ -1684,8 +1773,8 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     const rtTitle = mRout.el.querySelector('[data-testid="dsha-routine-title"]') as HTMLInputElement
     const rtPrompt = mRout.el.querySelector('[data-testid="dsha-routine-prompt"]') as HTMLInputElement
     await act(async () => {
-      inVal.call(rtTitle, '周例会提要'); rtTitle.dispatchEvent(new Event('input', { bubbles: true }))
-      inVal.call(rtPrompt, '整理本周核心议题'); rtPrompt.dispatchEvent(new Event('input', { bubbles: true }))
+      setNativeControlValue(rtTitle, '周例会提要'); rtTitle.dispatchEvent(new Event('input', { bubbles: true }))
+      setNativeControlValue(rtPrompt, '整理本周核心议题'); rtPrompt.dispatchEvent(new Event('input', { bubbles: true }))
     })
     await act(async () => { (mRout.el.querySelector('[data-testid="dsha-routine-submit"]') as HTMLButtonElement).click(); await Promise.resolve() })
     expect(routinePosts).toHaveLength(1)
@@ -1740,16 +1829,30 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
           id: 'cfl-ext-473', targetFile: 'USER.md', existingClaim: '旧规则', proposedClaim: '外源注入新规则',
           sourceSessionId: 'sess-ext', untrusted: true, status: 'pending', createdAt: '2026-12-06T00:00:00Z',
         }],
-        deliverables: [], auditTail: [], routines: [], memoryProposals: [], memoryProposalHistory: [], inboxArrivals: [], activeDispatches: [], recentDispatches: [],
+        deliverables: [],
+        auditTail: [],
+        routines: [],
+        memoryProposals: [],
+        memoryProposalHistory: [],
+        inboxArrivals: [],
+        activeDispatches: [],
+        recentDispatches: [],
       })
     })
     await store.refresh()
     let mountedSid = 'sess-lobby'
     const ctx: ClientContext = {
       root: {}, effect: fn => fn(),
-      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: id => openedPanels.push(id) },
-      uiWorkspace: { openSession: sid => { mountedSid = sid; openedSessions.push(sid) } },
-      sidebarRight: { mounted: { getSnapshot: () => mountedSid }, isExpanded: () => true, openTab: (kind, opts) => openedRightTabs.push({ kind, opts }) },
+      layout: {
+        panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} },
+        selectPanel: id => openedPanels.push(id),
+      },
+      uiWorkspace: { openSession: (sid) => { mountedSid = sid; openedSessions.push(sid) } },
+      sidebarRight: {
+        mounted: { getSnapshot: () => mountedSid },
+        isExpanded: () => true,
+        openTab: (kind, opts) => openedRightTabs.push({ kind, opts }),
+      },
     }
 
     // BUG-466 client: localized timestamps + matter session target + manual schedule opens Automations

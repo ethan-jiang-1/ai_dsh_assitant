@@ -34,7 +34,7 @@ afterEach(async () => {
 function attachFollowupSpy(agent: Agent, bag: unknown[]): void {
   agent.followup = ((msg: unknown) => {
     bag.push(msg)
-  }) as Agent['followup']
+  })
 }
 
 function execTool(
@@ -107,18 +107,14 @@ async function createControlledRosterEnv(opts: {
 
   const spawnResolvers: Array<{ readonly childId: string; resolve: (r: { output: Array<{ type: 'text'; text: string }>; stopReason: 'completed' }) => void }> = []
   if (opts.deferSubagents === true) {
-    const realSubagents = harness.ctx.subagents as unknown as {
-      startActivation: (spec: { childId?: unknown }) => Promise<unknown>
-      sendMessage: () => Promise<string>
-    }
-    realSubagents.startActivation = async (spec: { childId?: unknown }) => {
-      const cid = String(spec.childId ?? `sub-ctrl-${spawnResolvers.length + 1}`)
+    Reflect.set(harness.ctx.subagents as object, 'startActivation', async (spec: { childId?: unknown }) => {
+      const cid = typeof spec.childId === 'string' ? spec.childId : `sub-ctrl-${spawnResolvers.length + 1}`
       let resolve!: (r: { output: Array<{ type: 'text'; text: string }>; stopReason: 'completed' }) => void
       const result = new Promise<{ output: Array<{ type: 'text'; text: string }>; stopReason: 'completed' }>((res) => { resolve = res })
       spawnResolvers.push({ childId: cid, resolve })
       return { childId: SessionId(cid), messageId: `msg-${cid}`, result, dispose: async () => {} }
-    }
-    realSubagents.sendMessage = async () => 'msg-cont-1'
+    })
+    Reflect.set(harness.ctx.subagents as object, 'sendMessage', async () => 'msg-cont-1')
   } else if (opts.rootFallback === true) {
     Reflect.set(harness.ctx.subagents as object, 'startActivation', undefined)
   }
@@ -203,7 +199,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
         token: Symbol('tok') as never,
         name: 'read',
         arguments: { file_path: join(harness.host.confidentialDir, 'secret.txt') },
-        agent: extSubagent as never,
+        agent: extSubagent,
         signal: new AbortController().signal,
       },
       async (): Promise<PreToolDecision> => ({ kind: 'ask', reason: 'should never reach ask' }),
@@ -220,13 +216,13 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
         token: Symbol('tok2') as never,
         name: 'write',
         arguments: { file_path: join(bizRw, 'summary.md'), content: 'ok' },
-        agent: sealedAgent as never,
+        agent: sealedAgent,
         signal: new AbortController().signal,
       },
       async () => {
         approvalOutcome = await harness.ctx.waterfall(
           'approval/request',
-          { agent: sealedAgent as never, toolName: 'write', callId: 'c-w-1' as never, reason: 'write outside workspace' },
+          { agent: sealedAgent, toolName: 'write', callId: 'c-w-1' as never, reason: 'write outside workspace' },
           async () => 'rejected',
         )
         return { isError: false, value: {}, content: [] }
@@ -236,7 +232,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
 
     const bashOutcome = await harness.ctx.waterfall(
       'approval/request',
-      { agent: sealedAgent as never, toolName: 'bash', callId: 'c-w-2' as never, reason: 'write outside workspace' },
+      { agent: sealedAgent, toolName: 'bash', callId: 'c-w-2' as never, reason: 'write outside workspace' },
       async () => 'rejected',
     )
     expect(bashOutcome).toBe('rejected')
@@ -307,7 +303,10 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
 
     // Switch whitelisted `llm` mock to verify consolidation error logging + user-only reflection prompt
     const llmSvc = harness.ctx.llm as unknown as {
-      prepareCall: (opts: unknown) => Promise<{ config: Record<string, unknown>; stream: (req: { messages: Array<{ content: Array<{ text?: string }> }> }) => AsyncGenerator<{ type: string; text: string }> }>
+      prepareCall: (opts: unknown) => Promise<{
+        config: Record<string, unknown>
+        stream: (req: { messages: Array<{ content: Array<{ text?: string }> }> }) => AsyncGenerator<{ type: string; text: string }>
+      }>
     }
     llmSvc.prepareCall = async () => { throw new Error('simulated upstream timeout') }
     sealedAgent.session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'Summarize Q4' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
@@ -493,7 +492,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     await harness.roster!.relocateDeskDir(deskV2)
 
     expect(existsSync(join(deskV2, '.cabinet-desk'))).toBe(true)
-    const wsPathsAfter = harness.ctx.workspaceRegistry.list().map(w => String(w.path))
+    const wsPathsAfter = harness.ctx.workspaceRegistry.list().map(w => w.path)
     expect(wsPathsAfter).not.toContain(dupArchivedDir)
     expect(wsPathsAfter).toContain(dupLiveDir)
     expect(wsPathsAfter).toContain(deskV2)
@@ -678,7 +677,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
         agent: agent as never,
         signal: new AbortController().signal,
       }
-      const decision = await env.ctx.waterfall('tools/pre-execute', exec, async (): Promise<PreToolDecision> => ({ kind: 'allow' })) as PreToolDecision
+      const decision = await env.ctx.waterfall('tools/pre-execute', exec, async (): Promise<PreToolDecision> => ({ kind: 'allow' }))
       const post = await env.ctx.waterfall('tools/post-execute', exec, { isError: false, content: [], value: {} } as never, async () => ({ kind: 'accept' as const })) as unknown as {
         additionalContexts?: Array<{ content?: Array<{ text?: string }>; source?: { kind?: string; summary?: string } }>
       }
@@ -1066,7 +1065,8 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     expect(afterTurnEnd.pendingQuestion).toBe(false)
     expect(afterTurnEnd.status).toBe('pending_confirm')
 
-    // BUG-419: timed ask_user_question returning { pending: true } enters `continued` and keeps pendingQuestion: true until user-question-reply
+    // BUG-419: timed ask_user_question returning { pending: true } enters `continued` and keeps pendingQuestion: true
+    // until user-question-reply
     emitWithSeq(env.ctx, m378Agent.session, 'tool/call', { name: 'ask_user_question', callId: 'qa-timed-1' })
     expect(env.host.getMatterById(matter378.matter.matterId)?.pendingQuestion).toBe(true)
     emitWithSeq(env.ctx, m378Agent.session, 'tool/result', {
@@ -1107,7 +1107,11 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
   }, 30_000)
 
   it('BUG-428: sibling dispatches stamp only the bundle their own child session observed', async () => {
-    const seedDispatch = (dispatchId: string, seat: { readonly id: string; readonly displayName: string }, childSessionId: string): DispatchRecord => ({
+    const seedDispatch = (
+      dispatchId: string,
+      seat: { readonly id: string; readonly displayName: string },
+      childSessionId: string,
+    ): DispatchRecord => ({
       dispatchId,
       fromSeatId: 'primary',
       fromSessionId: 'sess-primary',

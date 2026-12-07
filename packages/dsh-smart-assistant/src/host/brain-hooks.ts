@@ -79,6 +79,7 @@ export interface ConsolidationRunResult {
   readonly pendingDraftsCount: number
 }
 
+/** Host-managed handle for long-term memory consolidation and brain-tool synchronization. */
 export interface BrainHooksHandle {
   /** Explicitly consolidate a session's recent transcript before 6-step rotation archives it. */
   consolidateSessionNow: (agent: Agent, seat?: SeatSpec, timeoutMs?: number) => Promise<ConsolidationRunResult>
@@ -95,8 +96,8 @@ const MIN_EVENTS_FOR_REFLECTION = 4
  */
 function extractTranscriptExcerpt(agent: Agent): string {
   const session = agent.session
-  if (session === undefined) return ''
   // Read surface events via official public `ownEvents()` (never raw disk JSONL)
+  // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
   const own = typeof session.ownEvents === 'function' ? session.ownEvents() : []
   const lines: string[] = []
   for (const ev of own.slice(-60)) {
@@ -143,9 +144,9 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
     if (preStepDisposers.has(sid)) return
     // BUG-444: allow V5 pre-bound specialist subagents (`cabinet_ask`) to receive subsequent B8 deltas,
     // while keeping anonymous/plain subagents out of delta injection.
-    const isSubagent = agent.session?.header?.origin === 'subagent'
+    const isSubagent = agent.session.header.origin === 'subagent'
     if (isSubagent && host.getSubagentSeatBinding(sid) === undefined) return
-    if (typeof agent.ctx?.on !== 'function') return
+    if (typeof agent.ctx.on !== 'function') return
     if (isSubagent) {
       // Seed baseline rev on first bind so Turn 1 never duplicates deltas already baked into the fresh frozen snapshot.
       host.initSessionMemoryRev(sid)
@@ -153,7 +154,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
 
     const dispose = agent.ctx.on('agent/pre-step', async (payload, next) => {
       const decision = await next()
-      if (decision.kind !== 'enter' ||  payload.signal?.aborted) return decision
+      if (decision.kind !== 'enter' || payload.signal.aborted) return decision
       // Skip empty step proposals (turn closes without opening a step) so one-shot intent isn't lost.
       if (decision.messages.length === 0 && (payload.step === 1 || payload.messages.length > 0)) return decision
       const extra: ReturnType<typeof createUserMessage>[] = []
@@ -178,14 +179,16 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
       // `ownEvents()`. Gate turn guidance strictly on `pendingHuman.length > 0` so Step 2+ and
       // background callbacks never steal one-shot `delegateSeatId`, key dedup by pending message id,
       // and roll back if the step aborts before committing `user/message`.
-      const pendingHuman = Array.isArray(payload.messages)
-        ? payload.messages.filter(m => m.source?.kind === undefined || m.source.kind === 'user')
-        : []
+      const pendingHuman = payload.messages.filter(m => m.source.kind === 'user')
       if (pendingHuman.length > 0) {
         const msgIds = pendingHuman
-          .map(m => String((m as { readonly id?: unknown }).id ?? ''))
+          .map((m) => {
+            const id = (m as { readonly id?: unknown }).id
+            return typeof id === 'string' ? id : ''
+          })
           .filter(Boolean)
-        const own = typeof agent.session?.ownEvents === 'function' ? agent.session.ownEvents() : []
+        // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
+        const own = typeof agent.session.ownEvents === 'function' ? agent.session.ownEvents() : []
         let ownUserCount = 0
         for (const ev of own) {
           const typed = ev as { readonly type?: string; readonly data?: { readonly source?: { readonly kind?: string } } }
@@ -197,9 +200,10 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
           ? `user-msg:${msgIds.join(',')}`
           : `user-turn:${String(ownUserCount + pendingHuman.length)}`
         const guidance = host.consumeTurnGuidance(sid, turnKey, {
-          ...(payload.signal !== undefined ? { signal: payload.signal } : {}),
+          signal: payload.signal,
           isCommitted: () => {
-            if (msgIds.length === 0 || typeof agent.session?.ownEvents !== 'function') return false
+            if (msgIds.length === 0) return false
+            // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
             return agent.session.ownEvents().some((ev) => {
               const typed = ev as { readonly type?: string; readonly data?: { readonly id?: unknown } }
               return typed.type === 'user/message' && typeof typed.data?.id === 'string' && msgIds.includes(typed.data.id)
@@ -226,8 +230,8 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
   const bindRememberTool = (agent: Agent): void => {
     const sid = String(agent.id)
     if (rememberDisposers.has(sid)) return
-    if (agent.session?.header?.origin === 'subagent') return
-    if (typeof agent.ctx?.tools?.register !== 'function') return
+    if (agent.session.header.origin === 'subagent') return
+    if (typeof agent.ctx.tools.register !== 'function') return
 
     const seat = host.resolveEffectiveSeat(agent)
     const primarySeat = resolvePrimarySeat(host.getManifest())
@@ -292,14 +296,14 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
 
         // BUG-375: serialize read-modify-write under `brain:all` and validate provenance against
         // prompt-injection / untrusted URLs before persisting.
-        return host.withBrainWriteLock('brain:all', async () => {
+        return host.withBrainWriteLock('brain:all', () => {
           const taint = host.taint.effective(sid, host.parentChainOf(sid))
           const norm = normalizeMemoryBullet(composed, { untrustedContext: taint.untrustedInput })
-          const provErr = norm.ok
-            ? validateProvenanceSafety(rawProvenance, { untrustedContext: taint.untrustedInput })
-            : norm.error
-          if (!norm.ok || provErr !== undefined) {
-            const reason = !norm.ok ? norm.error : provErr!
+          const rejectReason = !norm.ok
+            ? norm.error
+            : validateProvenanceSafety(rawProvenance, { untrustedContext: taint.untrustedInput })
+          if (!norm.ok || rejectReason !== undefined) {
+            const reason = rejectReason ?? 'Invalid memory bullet.'
             recordCabinetTrace(agent.session, 'plugin:cabinet/memory', {
               op: 'reject',
               targetFile: target,
@@ -427,7 +431,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
     const primaryId = resolvePrimarySeat(host.getManifest())?.id
     for (const agent of ctx.agents.list()) {
       const sid = String(agent.id)
-      if (agent.session?.header?.origin === 'subagent') continue
+      if (agent.session.header.origin === 'subagent') continue
       bindPreStepDelta(agent)
       const seat = host.resolveEffectiveSeat(agent)
       const shouldHave = primaryId !== undefined && seat.id === primaryId && seat.disabled !== true
@@ -459,7 +463,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
       // B6: Generic model-spawned subagents skip advisor persona & long-term memory injection,
       // while V5 Host-bound specialist subagents (`cabinet_ask`) MUST receive their bound seat's
       // SOUL.md / MEMORY.md / USER.md so they act identically to that specialist seat.
-      if (agent.session?.header?.origin === 'subagent' && host.getSubagentSeatBinding(sid) === undefined) {
+      if (agent.session.header.origin === 'subagent' && host.getSubagentSeatBinding(sid) === undefined) {
         return ''
       }
       const seat = host.resolveEffectiveSeat(agent)
@@ -489,12 +493,12 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
   const consolidateSessionNow = async (agent: Agent, explicitSeat?: SeatSpec, timeoutMs = 30_000): Promise<ConsolidationRunResult> => {
     // Hard gate: never initiate new LLM calls if fiber is unloading or disposed!
     if (!isActive()) return EMPTY_CONSOLIDATION
-    if (agent.session?.header?.origin === 'subagent') return EMPTY_CONSOLIDATION
+    if (agent.session.header.origin === 'subagent') return EMPTY_CONSOLIDATION
 
     const llm = ctx.get('llm')
-    const activeModel = agent.model?.current()
-    const provider = activeModel?.provider ?? agent.options?.provider
-    const model = activeModel?.model ?? agent.options?.model
+    const activeModel = agent.model.current()
+    const provider = activeModel?.provider ?? agent.options.provider
+    const model = activeModel?.model ?? agent.options.model
     if (llm === undefined || provider === undefined || model === undefined) return EMPTY_CONSOLIDATION
 
     const sid = String(agent.id)
@@ -647,9 +651,10 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
     clearIdleTimer(sid)
     if (status !== 'idle') return
     if (!isActive()) return
-    if (agent.session?.header?.origin === 'subagent') return
+    if (agent.session.header.origin === 'subagent') return
 
-    const evCount = typeof agent.session?.ownEvents === 'function' ? agent.session.ownEvents().length : 0
+    // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
+    const evCount = typeof agent.session.ownEvents === 'function' ? agent.session.ownEvents().length : 0
     const prevCount = lastReflectedCount.get(sid) ?? 0
     if (evCount - prevCount < MIN_EVENTS_FOR_REFLECTION) return
 

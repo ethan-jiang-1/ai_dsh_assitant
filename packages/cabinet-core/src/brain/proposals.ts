@@ -212,6 +212,8 @@ export function createMemoryProposal(input: {
   }
   const sourceQuote = trimTo(input.sourceQuote, 220)
   const synthesis = trimTo(input.synthesis, 220)
+  const scope = trimTo(input.scope, 60)
+  const reviewTrigger = trimTo(input.reviewTrigger, 120)
   return {
     id: `mp-${randomUUID().slice(0, 10)}`,
     targetFile: input.targetFile,
@@ -223,11 +225,11 @@ export function createMemoryProposal(input: {
     sessionId: input.sessionId,
     ...(sourceQuote !== undefined ? { sourceQuote } : {}),
     ...(synthesis !== undefined ? { synthesis } : {}),
-    ...(trimTo(input.scope, 60) !== undefined ? { scope: trimTo(input.scope, 60)! } : {}),
+    ...(scope !== undefined ? { scope } : {}),
     ...(input.confidence !== undefined && Number.isFinite(input.confidence)
       ? { confidence: Math.min(1, Math.max(0, input.confidence)) }
       : {}),
-    ...(trimTo(input.reviewTrigger, 120) !== undefined ? { reviewTrigger: trimTo(input.reviewTrigger, 120)! } : {}),
+    ...(reviewTrigger !== undefined ? { reviewTrigger } : {}),
     ...(input.replaces !== undefined && input.replaces.trim() !== '' ? { replaces: input.replaces.trim() } : {}),
     ...(input.previousLine !== undefined ? { previousLine: input.previousLine } : {}),
   }
@@ -350,7 +352,7 @@ export function findConflictingLine(currentText: string, rawBullet: string): str
   if (!norm.ok) return undefined
   const newHeading = extractBulletHeading(norm.bullet)?.toLowerCase()
   if (newHeading === undefined) return undefined
-  const stripProvenance = (text: string): string => text.split(/｜\s*(?:原话|引申)/u)[0]!.replace(/\s+/gu, '')
+  const stripProvenance = (text: string): string => (text.split(/｜\s*(?:原话|引申)/u)[0] ?? '').replace(/\s+/gu, '')
   const target = stripProvenance(norm.bullet)
   for (const line of currentText.split(/\r?\n/)) {
     if (!/^\s*[-*•]\s+/u.test(line)) continue

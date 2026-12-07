@@ -6,7 +6,6 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
-| [261207-ts-01-oxlint-gates-and-product-cleanup](261207-ts-01-oxlint-gates-and-product-cleanup.md) | 待落地 | [1/3 · Phase 0+1] Oxlint/jscpd/pre-commit 基座、6 项结构守卫与产品包 103 文件清债（约 1.5–2 人日） |
 | [261207-ts-02-client-dual-face-tsx-and-css-modules](261207-ts-02-client-dual-face-tsx-and-css-modules.md) | 待落地 | [2/3 · Phase 2] Host/Client 双编译面、`src/client/` 26 文件迁 TSX + `lightningcss` CSS Modules 与 Gate 7b 升级（约 2.5–3.5 人日） |
 | [261207-ts-03-scripts-and-checks-ts-convergence](261207-ts-03-scripts-and-checks-ts-convergence.md) | 待落地 | [3/3 · Phase 3] 80 份维护脚本与 17 份 `.mjs` 测试迁 TS + `tsx`/Vitest、退役 `.d.mts` 并核销过渡例外（约 2.5–3.5 人日） |
 

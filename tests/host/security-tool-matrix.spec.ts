@@ -37,7 +37,11 @@ afterEach(async () => {
   await Promise.all(activeHarnesses.splice(0).map(h => h.dispose()))
 })
 
-const PATH_PROP_RE = /^(?:file_?path|path|dir|directory|cwd|cd|target|source|destination|deliverable_?dir|workspace|paths|files|file_?paths|contextFiles|attachments|source_fingerprints|script)$/iu
+const PATH_PROP_RE = new RegExp(
+  '^(?:file_?path|path|dir|directory|cwd|cd|target|source|destination|deliverable_?dir|workspace|paths|files|file_?paths'
+    + '|contextFiles|attachments|source_fingerprints|script)$',
+  'iu',
+)
 const NESTED_PATH_CONTAINER_RE = /^(?:files|source_fingerprints|figures|totals|attachments|items)$/iu
 
 interface SchemaField {
@@ -451,7 +455,7 @@ describe('Security tool matrix (schema-driven meta-guard + control-plane + URL/d
       parameters: { url: { type: 'string', required: true, description: 'Target URL' } },
       output: {
         schema: { type: 'string' },
-        render: (_args, value) => [{ type: 'text', text: String(value) }],
+        render: (_args, value) => [{ type: 'text', text: value }],
       },
       execute: async ({ url }) => {
         fetchedUrls.push(url)

@@ -19,6 +19,13 @@ export function scheduleTargetSessionId(entry: Pick<ScheduleCatalogEntry, 'targe
   return entry.target.kind === 'new' ? undefined : String(entry.target.sessionId)
 }
 
+function readSchedulePage(
+  page: { readonly items?: readonly ScheduleCatalogEntry[]; readonly total?: number } | undefined,
+): { readonly items: readonly ScheduleCatalogEntry[]; readonly total: number } {
+  const items = page?.items ?? []
+  return { items, total: typeof page?.total === 'number' ? page.total : items.length }
+}
+
 /** Page through the complete Host-wide schedule list without silent 100-item truncation. */
 export async function listAllSchedules(
   schedSvc: Pick<ScheduleService, 'list'>,
@@ -32,9 +39,9 @@ export async function listAllSchedules(
       limit: MAX_LIST_LIMIT,
       offset,
     })
-    const items = Array.isArray(page?.items) ? page.items : []
+    const { items, total } = readSchedulePage(page)
     out.push(...items)
-    if (items.length === 0 || out.length >= (page?.total ?? items.length)) break
+    if (items.length === 0 || out.length >= total) break
     offset += items.length
   }
   return out

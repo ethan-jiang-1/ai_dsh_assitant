@@ -154,7 +154,10 @@ export function parseRoutineSpec(item: unknown, defaultSeatId?: string): Routine
     ...(typeof item.sourceQuote === 'string' && item.sourceQuote.trim() !== ''
       ? { sourceQuote: item.sourceQuote.trim().slice(0, 200) }
       : {}),
-    ...(parseTriggerRecord(item.lastTrigger) !== undefined ? { lastTrigger: parseTriggerRecord(item.lastTrigger)! } : {}),
+    ...(() => {
+      const lastTrigger = parseTriggerRecord(item.lastTrigger)
+      return lastTrigger !== undefined ? { lastTrigger } : {}
+    })(),
   }
 }
 

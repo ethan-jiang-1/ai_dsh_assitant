@@ -163,7 +163,7 @@ function readZipEntries(
 }
 
 const NAMED_XML_ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
-const XML_ENTITY_RE = /&(?:(amp|lt|gt|quot|apos)|#(\d+)|#x([0-9a-fA-F]+));/gi
+const XML_ENTITY_RE = /&(?:(amp|lt|gt|quot|apos)|#(\d+)|#x([0-9a-f]+));/gi
 
 /**
  * True for code points the XML 1.0 `Char` production accepts. Keeps `&#...;` from injecting
@@ -223,7 +223,8 @@ function extractXmlElements(
     let quote: string | undefined
     let openEnd = -1
     while (pos < xml.length) {
-      const ch = xml[pos]!
+      const ch = xml[pos]
+      if (ch === undefined) break
       if (quote !== undefined) {
         if (ch === quote) quote = undefined
       } else if (ch === '"' || ch === "'") {
@@ -237,7 +238,7 @@ function extractXmlElements(
     if (openEnd === -1) break
 
     let lastBeforeGt = openEnd - 1
-    while (lastBeforeGt >= afterNameIdx && /\s/.test(xml[lastBeforeGt]!)) {
+    while (lastBeforeGt >= afterNameIdx && /\s/.test(xml[lastBeforeGt] ?? '')) {
       lastBeforeGt -= 1
     }
     if (xml[lastBeforeGt] === '/') {
@@ -340,7 +341,7 @@ function extractXlsxLines(buf: Buffer, budget: InflateBudget): ZipExtractResult 
       for (const cell of extractXmlElements(row.body, 'c', { includeSelfClosing: true })) {
         const attrs = cell.attrs
         const body = cell.body
-        const refMatch = /\br=(?:"([A-Za-z]+)\d+"|'([A-Za-z]+)\d+')/i.exec(attrs)
+        const refMatch = /\br=(?:"([a-z]+)\d+"|'([a-z]+)\d+')/i.exec(attrs)
         const colLetters = (refMatch?.[1] ?? refMatch?.[2])?.toUpperCase()
         const targetIdx = colLetters !== undefined ? columnLettersToIndex(colLetters) : cells.length
         while (cells.length < targetIdx) cells.push('')
@@ -375,7 +376,7 @@ function extractPdfTextFromBlock(body: string): string[] {
       const text = unescapePdfString(m[2]).trim()
       if (text !== '') out.push(text)
     } else {
-      const arr = m[1]!
+      const arr = m[1] ?? ''
       let combined = ''
       for (const tok of arr.matchAll(/\(([^()\\]*(?:\\.[^()\\]*)*)\)|(-?\d+(?:\.\d+)?)/g)) {
         if (tok[1] !== undefined) {
@@ -399,7 +400,7 @@ function extractPdfLines(buf: Buffer, budget: InflateBudget): string[] {
   let sawStreams = false
   for (const m of latin.matchAll(streamRe)) {
     sawStreams = true
-    const start = (m.index ?? 0) + m[0].indexOf('\n') + 1
+    const start = m.index + m[0].indexOf('\n') + 1
     const rawStr = m[1] ?? ''
     const rawBuf = buf.subarray(start, start + rawStr.length)
     if (rawBuf.length > 2 && rawBuf[0] === 0x78) {

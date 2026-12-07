@@ -150,6 +150,7 @@ export default defineConfig({
     pool: 'forks',
     isolate: true,
     fileParallelism: true,
+    execArgv: process.allowedNodeEnvironmentFlags.has('--webstorage') ? ['--no-webstorage'] : [],
     testTimeout: 20_000,
     coverage: {
       provider: 'v8',

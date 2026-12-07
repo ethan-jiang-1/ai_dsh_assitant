@@ -14,9 +14,7 @@ import { bindLocaleSource } from './chrome/i18n'
 import { registerToastOverlay, resetPrimitivesCache } from './chrome/primitives'
 import { bindClientRequire, provideOptionalService } from './chrome/runtime'
 import { installThemeVars } from './chrome/theme'
-import { SourceLinkedReader } from './home/source-linked-reader'
-import { MarkdownSafe } from './hub/markdown-safe'
-import { registerRightSidebarReader } from './reader-tab'
+import { registerRightSidebarReader } from './home/reader-tab'
 import { registerRoutinesPanel } from './routines-panel'
 import { registerSessionViews } from './session-views'
 import { registerSidebarSlots } from './sidebar-slots'
@@ -78,7 +76,6 @@ function clientFactory(require: ClientRequire): Record<string, unknown> {
   return {
     inject,
     apply(ctx: ClientContext): void { applyCabinetClient(ctx) },
-    readerPrimitives: { SourceLinkedReader, MarkdownSafe, installThemeVars },
   }
 }
 

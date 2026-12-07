@@ -2,7 +2,8 @@
  * V6 Slice 3a pure-core contract tests (`cabinet-core/growth/sleep` & `proposals` pruning):
  * - Cross-matter escalation promotes repeated user corrections across >= 2 sessions while emitting 0 on single-session noise.
  * - Anti-pattern patch queues `+ Known Failure Mode` when negativeCount >= 2 (0 on <= 1).
- * - Active pruning flags stale (>= 60d unused) or heavily downvoted learned skills, skips bundled skills, and supports reversible prune/revert on disk.
+ * - Active pruning flags stale (>= 60d unused) or heavily downvoted learned skills,
+ *   skips bundled skills, and supports reversible prune/revert on disk.
  * - Zero-noise discipline deduplicates against dismissed proposals and produces `[]` on quiet workspaces.
  * - Desensitized skill export strips local paths, API keys, and emails.
  */

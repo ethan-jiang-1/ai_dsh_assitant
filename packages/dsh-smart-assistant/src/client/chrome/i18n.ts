@@ -10,7 +10,7 @@ export const resolveProductLang = (active: string | undefined): ProductLang =>
 export function currentProductLang(): ProductLang {
   const fromSource = holder.source?.getSnapshot?.().active
   if (typeof fromSource === 'string' && fromSource.trim() !== '') return resolveProductLang(fromSource)
-  if (typeof document !== 'undefined' && typeof document.documentElement?.lang === 'string' && document.documentElement.lang.trim() !== '') return resolveProductLang(document.documentElement.lang)
+  if (typeof document !== 'undefined' && typeof document.documentElement.lang === 'string' && document.documentElement.lang.trim() !== '') return resolveProductLang(document.documentElement.lang)
   return 'zh'
 }
 const notify = (): void => { for (const fn of [...holder.listeners]) fn() }

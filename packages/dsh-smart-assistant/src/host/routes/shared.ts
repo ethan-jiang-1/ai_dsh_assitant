@@ -43,6 +43,25 @@ export async function readJsonBody(request: Request): Promise<Record<string, unk
   }
 }
 
+export async function readIdAndActionBody<T extends string>(
+  request: Request,
+  allowed: readonly T[],
+  invalidActionMsg: string,
+): Promise<
+  | { readonly ok: true; readonly body: Record<string, unknown>; readonly id: string; readonly action: T }
+  | { readonly ok: false; readonly response: Response }
+> {
+  const body = await readJsonBody(request)
+  if (body === undefined || typeof body.id !== 'string' || body.id.trim() === '') {
+    return { ok: false, response: jsonRes({ ok: false, error: 'id and action are required.' }, 400) }
+  }
+  const action = body.action
+  if (typeof action !== 'string' || !allowed.includes(action as T)) {
+    return { ok: false, response: jsonRes({ ok: false, error: invalidActionMsg }, 400) }
+  }
+  return { ok: true, body, id: body.id.trim(), action: action as T }
+}
+
 export function seatIdFromBrainKey(canonicalKey: string): string | undefined {
   return /^advisors\/([^/]+)\//u.exec(canonicalKey)?.[1]
 }
@@ -58,8 +77,8 @@ export function resolveEditableBrainKey(host: CabinetHostService, key: string): 
     return canonicalKey
   }
   const match = /^advisors\/([^/]+)\/(SOUL|MEMORY)\.md$/u.exec(canonicalKey)
-  if (match === null) return undefined
-  const seatId = match[1]!
+  const seatId = match?.[1]
+  if (seatId === undefined) return undefined
   if (!SEAT_ID_RE.test(seatId) || host.getSeatById(seatId) === undefined) return undefined
   return canonicalKey
 }

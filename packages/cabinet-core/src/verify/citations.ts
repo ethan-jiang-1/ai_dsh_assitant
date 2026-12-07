@@ -81,14 +81,14 @@ export function parseCitationLocator(rawTarget: string): ParsedCitationLocator {
     const fragment = pathPart.slice(hashIdx + 1)
     pathPart = pathPart.slice(0, hashIdx)
     const pageMatch = /^(?:p|page=)(\d+)$/iu.exec(fragment)
+    const fragLineMatch = /^L(\d+)(?:-L?(\d+))?$/iu.exec(fragment)
     if (pageMatch !== null) {
       page = Number(pageMatch[1])
     } else if (/^section=/iu.test(fragment)) {
       section = fragment.slice('section='.length).trim()
-    } else if (/^L(\d+)(?:-L?(\d+))?$/iu.test(fragment)) {
-      const m = /^L(\d+)(?:-L?(\d+))?$/iu.exec(fragment)!
-      startLine = Number(m[1])
-      endLine = m[2] !== undefined ? Number(m[2]) : startLine
+    } else if (fragLineMatch !== null) {
+      startLine = Number(fragLineMatch[1])
+      endLine = fragLineMatch[2] !== undefined ? Number(fragLineMatch[2]) : startLine
     } else if (fragment.trim() !== '') {
       section = fragment.trim()
     }
@@ -132,7 +132,7 @@ function documentHasSection(lines: readonly string[], section: string): boolean 
     const trimmed = raw.replace(/^L\d+:\s*/u, '').trim()
     if (trimmed === '') continue
     const headingMatch = /^#{1,6}\s+(.+)$/u.exec(trimmed)
-    const candidateText = headingMatch ? headingMatch[1]! : trimmed
+    const candidateText = headingMatch ? (headingMatch[1] ?? trimmed) : trimmed
     const norm = normalizeSectionToken(candidateText)
     if (norm === target || norm.replace(/\s+/gu, '-') === targetSlug) return true
     if (headingMatch && norm.includes(target)) return true
@@ -323,16 +323,15 @@ export function citationsFromRecord(record: string): readonly Citation[] {
             'u',
           ).exec(body)
           if (backtickTarget !== null) {
-            rawTarget = backtickTarget[1]!
+            rawTarget = backtickTarget[1] ?? body
           } else {
             const urlTarget = /(https?:\/\/[^\s)）\]>]+)/iu.exec(body)
-            if (urlTarget !== null) rawTarget = urlTarget[1]!
-            else rawTarget = body
+            rawTarget = urlTarget?.[1] ?? body
           }
         }
       }
     }
-    const target = cleanTarget(rawTarget ?? body)
+    const target = cleanTarget(rawTarget)
     if (target === '') continue
     citations.push({ target, claim: claim === '' ? target : claim })
   }

@@ -32,9 +32,10 @@ export interface MemoryConflict {
 
 function validateConflictList(raw: unknown): ReadResult<readonly MemoryConflict[]> {
   if (!Array.isArray(raw)) return corrupt('conflicts.json must be a JSON array')
+  const items: readonly unknown[] = raw
   const out: MemoryConflict[] = []
-  for (let i = 0; i < raw.length; i += 1) {
-    const item = raw[i]
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]
     if (item === null || typeof item !== 'object' || Array.isArray(item)) {
       return corrupt(`conflicts.json[${i}] must be an object`)
     }

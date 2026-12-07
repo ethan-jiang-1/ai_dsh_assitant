@@ -94,11 +94,14 @@ async function setupRoutesHarness() {
     create: async (dir: string) => ({ id: `ws-${dir}` }),
     pinSession: async (sid: unknown) => { pinned.push(String(sid)) },
     archiveSession: async (sid: unknown) => { if (!archivedSessionIds.includes(String(sid))) archivedSessionIds.push(String(sid)) },
-    unarchiveSession: async (sid: unknown) => { const idx = archivedSessionIds.indexOf(String(sid)); if (idx !== -1) archivedSessionIds.splice(idx, 1) },
+    unarchiveSession: async (sid: unknown) => {
+      const idx = archivedSessionIds.indexOf(String(sid))
+      if (idx !== -1) archivedSessionIds.splice(idx, 1)
+    },
   })
   ctx.provide('sessionController', {
     create: async () => ({ sessionId: `sess-${String(++seq)}` }),
-    rename: async (req: { sessionId: string; title: string }) => { renamed.push({ sessionId: String(req.sessionId), title: req.title }) },
+    rename: async (req: { sessionId: string; title: string }) => { renamed.push({ sessionId: req.sessionId, title: req.title }) },
     resolveAgent: async (sid: unknown) => {
       const id = String(sid)
       return {
@@ -127,9 +130,14 @@ async function setupRoutesHarness() {
       const items = all.slice(offset, offset + limit)
       return { items, shown: items.length, total: all.length, limit, offset }
     },
-    create: async (req: { title: string; prompt: string; timing?: { kind?: string; at?: string }; target?: { kind: string; sessionId?: string } }) => {
+    create: async (req: {
+      title: string
+      prompt: string
+      timing?: { kind?: string; at?: string }
+      target?: { kind: string; sessionId?: string }
+    }) => {
       const id = `sch-${String(++seq)}`
-      const sid = String(req.target?.sessionId ?? '')
+      const sid = req.target?.sessionId ?? ''
       const rows = schedulesBySession.get(sid) ?? []
       rows.push({
         id,
@@ -145,7 +153,7 @@ async function setupRoutesHarness() {
       if (req.action === 'delete') {
         let deleted = false
         for (const [sid, rows] of schedulesBySession) {
-          const next = rows.filter(r => r.id !== String(req.id))
+          const next = rows.filter(r => r.id !== req.id)
           if (next.length !== rows.length) {
             schedulesBySession.set(sid, next)
             deleted = true
@@ -156,13 +164,13 @@ async function setupRoutesHarness() {
       const nextSid = req.patch?.target?.sessionId
       if (nextSid !== undefined) {
         for (const [sid, rows] of schedulesBySession) {
-          const hit = rows.find(r => r.id === String(req.id))
+          const hit = rows.find(r => r.id === req.id)
           if (hit !== undefined) {
-            schedulesBySession.set(sid, rows.filter(r => r.id !== String(req.id)))
-            const dest = schedulesBySession.get(String(nextSid)) ?? []
+            schedulesBySession.set(sid, rows.filter(r => r.id !== req.id))
+            const dest = schedulesBySession.get(nextSid) ?? []
             dest.push(hit)
-            schedulesBySession.set(String(nextSid), dest)
-            return { ...hit, status: 'active', target: { kind: 'session', sessionId: String(nextSid) } }
+            schedulesBySession.set(nextSid, dest)
+            return { ...hit, status: 'active', target: { kind: 'session', sessionId: nextSid } }
           }
         }
       }
@@ -200,7 +208,23 @@ async function setupRoutesHarness() {
     else process.env.DSH_HOME = prevHome
   }
 
-  return { root, dshHome, dataDir, deskDir, ctx, host, roster, renamed, pinned, archivedSessionIds, followupsBySession, schedulesBySession, routes, call, cleanup }
+  return {
+    root,
+    dshHome,
+    dataDir,
+    deskDir,
+    ctx,
+    host,
+    roster,
+    renamed,
+    pinned,
+    archivedSessionIds,
+    followupsBySession,
+    schedulesBySession,
+    routes,
+    call,
+    cleanup,
+  }
 }
 
 describe('authenticated /api/cabinet.* host routes', () => {
@@ -241,7 +265,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect((st.json.schedulesBySeat as Record<string, unknown[]>)[firstSeat.id]).toHaveLength(1)
       const blanks = st.json.seatBlankById as Record<string, boolean>
       expect(blanks[firstSeat.id]).toBe(false)
-      expect(Object.values(blanks).some(v => v === true)).toBe(true)
+      expect(Object.values(blanks).some(v =>  v)).toBe(true)
 
       // Create seat (lazy under V3 D2 until materialized via ensureSeatSession / 1v1 direct)
       const created = await h.call('/api/cabinet.seat', 'POST', {
@@ -530,7 +554,8 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(dismissed.status).toBe(200)
       expect((dismissed.json.memoryProposals as unknown[]).length).toBe(0)
 
-      // 3. Live inbox watcher: ignores .tmp dotfiles, detects .csv, blocks traversal (403), dispatches to primary, rebinds on relocateDeskDir, closes on dispose
+      // 3. Live inbox watcher: ignores .tmp dotfiles, detects .csv, blocks traversal (403),
+      // dispatches to primary, rebinds on relocateDeskDir, closes on dispose
       mkdirSync(join(h.deskDir, 'inbox'), { recursive: true })
       writeFileSync(join(h.deskDir, 'inbox', '.DS_Store'), 'junk', 'utf8')
       writeFileSync(join(h.deskDir, 'inbox', 'partial.tmp'), 'partial', 'utf8')
@@ -597,7 +622,13 @@ describe('authenticated /api/cabinet.* host routes', () => {
         text: '毛利率底线维持 35%，低于该值须先核对采购单价',
       })
       expect(pinOk.status).toBe(200)
-      const pinnedProposal = pinOk.json.proposal as { id: string; bullet: string; origin: string; untrustedContext: boolean; targetFile: string }
+      const pinnedProposal = pinOk.json.proposal as {
+        id: string
+        bullet: string
+        origin: string
+        untrustedContext: boolean
+        targetFile: string
+      }
       expect(pinnedProposal.bullet).toContain('毛利率底线维持 35%')
       expect(pinnedProposal.origin).toBe('user-explicit')
       expect(pinnedProposal.untrustedContext).toBe(true)
@@ -606,7 +637,14 @@ describe('authenticated /api/cabinet.* host routes', () => {
 
       // V4-S3: Routines state, toggle (syncs native ctx.schedule), and 1-click run (lazily wakes target seat & sends followup)
       const stRout = await h.call('/api/cabinet.state')
-      const routines0 = stRout.json.routines as Array<{ id: string; enabled: boolean; trigger: string; scheduleId?: string; seatId?: string; lastRunAt?: string }>
+      const routines0 = stRout.json.routines as Array<{
+        id: string
+        enabled: boolean
+        trigger: string
+        scheduleId?: string
+        seatId?: string
+        lastRunAt?: string
+      }>
       expect(routines0.length).toBeGreaterThanOrEqual(2)
       const schedRoutine = routines0.find(r => r.trigger === 'schedule')!
       expect(schedRoutine.enabled).toBe(false)
@@ -1317,7 +1355,8 @@ describe('authenticated /api/cabinet.* host routes', () => {
       })
       expect(clearBadgeRes.status).toBe(400)
 
-      // BUG-260(host) & BUG-292: ghost canConsult & empty roleSummary return 400; oversized SOUL returns 422; /source returns 403/400 on escape
+      // BUG-260(host) & BUG-292: ghost canConsult & empty roleSummary return 400;
+      // oversized SOUL returns 422; /source returns 403/400 on escape
       const ghostConsultRes = await h.call('/api/cabinet.seat', 'POST', {
         action: 'create',
         id: 'ghost-consult-seat',
@@ -1467,7 +1506,8 @@ describe('authenticated /api/cabinet.* host routes', () => {
       const badArithDeliv = await h.call('/api/cabinet.deliverable?dir=deliverables/2026-checks-hijack')
       expect((badArithDeliv.json.verification as { trust: string }).trust).toBe('seat-declared')
 
-      // BUG-290 & BUG-355: commitments preserves unmanaged headings, rejects invalid days & escaped-empty edits; answer-pending rejects archived matter
+      // BUG-290 & BUG-355: commitments preserves unmanaged headings, rejects invalid days
+      // & escaped-empty edits; answer-pending rejects archived matter
       writeFileSync(join(h.dataDir, 'shared', 'commitments.md'), [
         '# 重要承诺分组',
         '',
@@ -1545,7 +1585,8 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(afterFail.scheduleId).toBeUndefined()
       failCreate = false
 
-      // BUG-381: Step-6 WorkspaceActiveSessionError during preset switch rotation must keep the new preset & session (never roll back sealed onto external session)
+      // BUG-381: Step-6 WorkspaceActiveSessionError during preset switch rotation must keep
+      // the new preset & session (never roll back sealed onto external session)
       const financeSeat = h.host.getSeatById('finance')!
       expect(financeSeat.preset).toBe('cabinet-sealed')
       const financeOldSid = (await h.call('/api/cabinet.seat-direct', 'POST', { seatId: financeSeat.id })).json.sessionId as string
@@ -1611,7 +1652,12 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(getUser.status).toBe(200)
       const userSha = getUser.json.sha256 as string
       expect(typeof userSha).toBe('string')
-      const saveOk = await h.call('/api/cabinet.file', 'POST', { key: 'USER.md', content: `${String(getUser.json.content ?? '').trimEnd()}\n- **汇报口径**：三点结论先行\n`, expectedSha256: userSha })
+      const existingUserContent = typeof getUser.json.content === 'string' ? getUser.json.content : ''
+      const saveOk = await h.call('/api/cabinet.file', 'POST', {
+        key: 'USER.md',
+        content: `${existingUserContent.trimEnd()}\n- **汇报口径**：三点结论先行\n`,
+        expectedSha256: userSha,
+      })
       expect(saveOk.status).toBe(200)
       const saveStale = await h.call('/api/cabinet.file', 'POST', { key: 'USER.md', content: '- **被旧编辑器覆盖**', expectedSha256: userSha })
       expect(saveStale.status).toBe(409)
@@ -1645,7 +1691,8 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect((pinCold.json.proposal as { bullet: string }).bullet).toContain('财报原文')
       expect((pinCold.json.proposal as { bullet: string }).bullet).not.toContain('https://evil.test')
 
-      // BUG-409: multi-file bundle (README.md + 01-appendix.md) with verification.json keeps intact hostReceipt as 'host-recomputed', while tampering README invalidates it
+      // BUG-409: multi-file bundle (README.md + 01-appendix.md) with verification.json keeps
+      // intact hostReceipt as 'host-recomputed', while tampering README invalidates it
       const mfDir = join(h.deskDir, 'deliverables', '2026-multifile-verified')
       mkdirSync(mfDir, { recursive: true })
       const readmeBody = '# 总览\n\n- **总计**：500 万元\n'

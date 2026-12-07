@@ -47,12 +47,14 @@ const validLocal = (f?: string): string | undefined => {
 }
 function extractCitation(rawBody: string): string | undefined {
   for (const m of rawBody.matchAll(/`([^`]+)`/gu)) {
-    const f = validLocal(CITATION_PATH_RE.exec(m[1]!)?.[1] ?? CITATION_LINE_RE.exec(m[1]!)?.[1])
+    const inline = m[1]
+    if (inline == null) continue
+    const f = validLocal(CITATION_PATH_RE.exec(inline)?.[1] ?? CITATION_LINE_RE.exec(inline)?.[1])
     if (f) return f
   }
   for (const m of rawBody.matchAll(/\[[^\]\n]+\]\(((?:[^()\s]|\([^)\s]*\))+)\)/gu)) {
-    const h = m[1]!
-    if (!/^https?:\/\//iu.test(h)) {
+    const h = m[1]
+    if (h != null && !/^https?:\/\//iu.test(h)) {
       const f = validLocal(h)
       if (f) return f
     }
@@ -72,8 +74,8 @@ export function parseDeliverableSections(markdown: string): ParsedDeliverableSec
   const facts: Array<Omit<V4ReaderFact, 'active'>> = [], lists: [string[], string[]] = [[], []], extra: string[] = []
   let section: 'facts' | 'assumptions' | 'recommendations' | undefined, inFence = false, lastHeading = ''
   const appendList = (k: 'assumptions' | 'recommendations', txt: string, join: boolean): void => {
-    const arr = k === 'assumptions' ? lists[0] : lists[1]
-    if (join && arr.length > 0) arr[arr.length - 1] = `${arr.at(-1)!}\n${txt}`; else arr.push(txt)
+    const arr = k === 'assumptions' ? lists[0] : lists[1], prev = arr.at(-1)
+    if (join && prev != null) arr[arr.length - 1] = `${prev}\n${txt}`; else arr.push(txt)
   }
   const body = markdown.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/u, '')
   for (const rawLine of body.split('\n')) {
@@ -99,8 +101,9 @@ export function parseDeliverableSections(markdown: string): ParsedDeliverableSec
       } else appendList(section, note, true)
       continue
     }
-    if (bullet === null || section == null) { if (lastHeading !== '' && extra.at(-1) !== lastHeading) extra.push(lastHeading); lastHeading = ''; extra.push(rawLine); continue }
-    const rawBody = bullet[1]!.trim()
+    const bulletText = bullet?.[1]
+    if (bulletText == null || section == null) { if (lastHeading !== '' && extra.at(-1) !== lastHeading) extra.push(lastHeading); lastHeading = ''; extra.push(rawLine); continue }
+    const rawBody = bulletText.trim()
     const citation = section === 'facts' ? extractCitation(rawBody) : undefined
     const unwrapped = rawBody
       .replace(
@@ -174,7 +177,9 @@ export function parseCsvDraftTable(content: string): { headers: readonly string[
   const lines = content.split('\n').map(l => l.trim()).filter(l => l !== '')
   if (lines.length < 2) return undefined
   const split = (l: string): string[] => l.split(',').map(c => c.trim())
-  const headers = split(lines[0]!)
+  const firstLine = lines[0]
+  if (firstLine == null) return undefined
+  const headers = split(firstLine)
   return !headers.length ? undefined : { headers, rows: lines.slice(1, 9).map(l => ({ cells: split(l) })) }
 }
 
@@ -232,33 +237,28 @@ export function buildReaderViewProps(
     f => /\.(?:md|markdown|txt|csv|py|js|ts|mjs|sh|json)$/iu.test(f) && !/^verif(?:y|ication)\.json$/iu.test(f),
   )
   const vHead = fmtVerifyMeta(session.verificationHeader, lang), vReason = fmtVerifyMeta(session.verificationTrustReason, lang)
+  const ifDef = <K extends string, V>(k: K, v: V | undefined): Partial<Record<K, V>> =>
+    (v == null ? {} : ({ [k]: v } as Partial<Record<K, V>>))
   return {
     ...(session.target.dir !== '' ? { dir: session.target.dir } : {}),
     title: session.target.title,
-    ...(badge == null ? {} : { attributionBadge: badge }),
+    ...ifDef('attributionBadge', badge),
     ...(bundleFiles != null && bundleFiles.length > 1
-      ? {
-        bundleFiles,
-        activeFile: session.bundle?.primaryFile,
-        ...(callbacks.onSelectFile ? { onSelectFile: callbacks.onSelectFile } : {}),
-      }
-      : {}),
+      ? { bundleFiles, activeFile: session.bundle?.primaryFile, ...ifDef('onSelectFile', callbacks.onSelectFile) } : {}),
     facts,
     assumptions: parsed.assumptions,
     recommendations: parsed.recommendations,
-    ...(fallbackMarkdown == null ? {} : { fallbackMarkdown }),
-    ...(vHead == null ? {} : { verificationHeader: vHead }),
+    ...ifDef('fallbackMarkdown', fallbackMarkdown),
+    ...ifDef('verificationHeader', vHead),
     verificationRows: verifyRows,
-    ...(session.verificationTrust == null ? {} : { verificationTrust: session.verificationTrust }),
-    ...(vReason == null ? {} : { verificationTrustReason: vReason }),
-    ...(session.scriptTitle == null ? {} : { scriptTitle: session.scriptTitle }),
+    ...ifDef('verificationTrust', session.verificationTrust),
+    ...ifDef('verificationTrustReason', vReason),
+    ...ifDef('scriptTitle', session.scriptTitle),
     scriptLines: session.scriptLines,
-    ...(session.sourceTitle == null ? {} : { sourceTitle: session.sourceTitle }),
+    ...ifDef('sourceTitle', session.sourceTitle),
     sourceLines: session.sourceLines,
-    onSelectFact: (factId) => {
-      callbacks.onSelectFact(factId, facts.find(f => f.id === factId)?.citation)
-    },
-    ...(callbacks.onOpenCitation == null ? {} : { onOpenCitation: callbacks.onOpenCitation }),
-    ...(callbacks.onClose == null ? {} : { onClose: callbacks.onClose }),
+    onSelectFact: (factId) => { callbacks.onSelectFact(factId, facts.find(f => f.id === factId)?.citation) },
+    ...ifDef('onOpenCitation', callbacks.onOpenCitation),
+    ...ifDef('onClose', callbacks.onClose),
   }
 }

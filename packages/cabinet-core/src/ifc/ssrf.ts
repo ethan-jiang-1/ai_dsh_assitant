@@ -34,7 +34,9 @@ function parseIpv4Octets(raw: string): readonly [number, number, number, number]
     if (!Number.isInteger(n) || n < 0 || n > 255) return undefined
     nums.push(n)
   }
-  return [nums[0]!, nums[1]!, nums[2]!, nums[3]!]
+  const [n0, n1, n2, n3] = nums
+  if (n0 === undefined || n1 === undefined || n2 === undefined || n3 === undefined) return undefined
+  return [n0, n1, n2, n3]
 }
 
 function isPrivateOrReservedIpv4(octets: readonly [number, number, number, number]): boolean {
@@ -88,12 +90,16 @@ function parseIpv6Groups(rawInput: string): readonly number[] | undefined {
   }
 
   if (halves.length === 1) {
-    const groups = parseSide(halves[0]!)
+    const [single] = halves
+    if (single === undefined) return undefined
+    const groups = parseSide(single)
     return groups !== undefined && groups.length === 8 ? groups : undefined
   }
 
-  const left = parseSide(halves[0]!)
-  const right = parseSide(halves[1]!)
+  const [leftHalf, rightHalf] = halves
+  if (leftHalf === undefined || rightHalf === undefined) return undefined
+  const left = parseSide(leftHalf)
+  const right = parseSide(rightHalf)
   if (left === undefined || right === undefined) return undefined
   const missing = 8 - (left.length + right.length)
   if (missing < 1) return undefined

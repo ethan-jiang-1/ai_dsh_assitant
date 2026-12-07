@@ -5,15 +5,18 @@ import { useCabinetState } from './api'
 import { injectSlots } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, useT } from './chrome/i18n'
-import { NIcon, cabBetween as between, cabCard as card, cabMuted as muted, cabRow as row, onVal, smBtn, useBusyLock, st, nTag, tid, sc, toastOk, toastWarn } from './chrome/primitives'
+import { NIcon, cabBetween as between, cabCard as card, cabMuted as muted, cabRow as row, hBtn, onVal, smBtn, useBusyLock, st, nTag, tdv, tid, tsc, sc, toastOk, toastWarn } from './chrome/primitives'
 import { createElement as ce, reactSurface, type El } from './chrome/runtime'
 
 interface TurnGrowthScan { proposalIds: readonly string[]; skills: readonly string[]; kbDocs: readonly string[] }
 const parseObj = (raw: string): Record<string, unknown> | undefined => { try { const v = JSON.parse(raw) as unknown
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined } catch { return undefined } }
 const resultText = (root: Record<string, unknown>): string => {
-  const c = ((root.result ?? root) as { content?: ReadonlyArray<{ type?: string; text?: string }> }).content
-  return Array.isArray(c) ? c.map(b => (b.type === 'text' ? (b.text ?? '') : '')).join('\n') : ''
+  const c = ((root.result ?? root) as { content?: ReadonlyArray<{ type?: unknown; text?: unknown }> }).content
+  const blocks: readonly { readonly type?: unknown; readonly text?: unknown }[] = Array.isArray(c)
+    ? (c as readonly { readonly type?: unknown; readonly text?: unknown }[])
+    : []
+  return blocks.map(b => (b.type === 'text' && typeof b.text === 'string' ? b.text : '')).join('\n')
 }
 
 function scanTurnGrowth(snap: unknown, turnNum: number): TurnGrowthScan {
@@ -24,13 +27,14 @@ function scanTurnGrowth(snap: unknown, turnNum: number): TurnGrowthScan {
   for (const k of s?.locations?.getTurn?.(turnNum) ?? []) {
     const node = s?.nodes?.get?.(k), root = (node?.kind === 'tool-call' || node?.kind === 'tool') ? node.data?.root : undefined
     if (!root) continue
-    const call = root.call as { name?: string; argsRaw?: string; arguments?: string } | undefined
-    const name = String(root.name ?? call?.name ?? ''), text = resultText(root)
+    const call = root.call as { name?: unknown; argsRaw?: unknown; arguments?: unknown } | undefined
+    const rawName = root.name ?? call?.name, name = typeof rawName === 'string' ? rawName : '', text = resultText(root)
     if (name === 'propose_skill' || name === 'ingest_knowledge') {
       const id = parseObj(text)?.proposalId
       if (typeof id === 'string' && !proposalIds.includes(id)) proposalIds.push(id)
     } else if (name === 'skill') {
-      const n = parseObj(String(call?.argsRaw ?? root.argsRaw ?? call?.arguments ?? root.arguments ?? ''))?.name
+      const rawArgs = call?.argsRaw ?? root.argsRaw ?? call?.arguments ?? root.arguments
+      const n = (typeof rawArgs === 'string' ? parseObj(rawArgs) : (rawArgs !== null && typeof rawArgs === 'object' ? (rawArgs as Record<string, unknown>) : undefined))?.name
       if (typeof n === 'string' && n.trim() !== '') skills.add(n.trim())
     } else if (name === 'kb_search') {
       for (const m of text.matchAll(/^- \[([^\]]+)\]\s+([^:\n]+):L\d+/gmu)) kbDocs.add(`${m[1]}:${m[2]}`)
@@ -118,13 +122,16 @@ export function createGrowthTurnTail(
         (e: unknown) =>{  toastWarn(fmtErr(e, lang)) },
       )
     }
-    return ce('div', { className: 'dsha-turn-growth', 'data-testid': 'dsha-turn-growth' },
+    const pills: ReadonlyArray<readonly [key: string, label: string]> = [
+      ...scan.skills.map(sk => [`s:${sk}`, `✨ ${sk}`] as const),
+      ...scan.kbDocs.map(doc => [`k:${doc}`, `📚 ${doc}`] as const),
+    ]
+    return tdv('dsha-turn-growth', 'dsha-turn-growth',
       ...cards.map(p => ce(GrowthProposalCard, { key: p.id, store, proposal: p })),
-      (scan.skills.length > 0 || scan.kbDocs.length > 0) ? ce('div', { className: 'dsha-attr-bar', 'data-testid': 'dsha-turn-attribution' },
+      pills.length > 0 ? tdv('dsha-attr-bar', 'dsha-turn-attribution',
         sc('dsha-view-muted', t('本轮调用：', 'Used this turn:')),
-        ...scan.skills.map(sk => ce('button', { key: `s:${sk}`, type: 'button', className: 'dsha-attr-pill', onClick: () =>{  setOpenKey(openKey === `s:${sk}` ? undefined : `s:${sk}`) } }, `✨ ${sk}`)),
-        ...scan.kbDocs.map(doc => ce('button', { key: `k:${doc}`, type: 'button', className: 'dsha-attr-pill', onClick: () =>{  setOpenKey(openKey === `k:${doc}` ? undefined : `k:${doc}`) } }, `📚 ${doc}`)),
-        openKey ? ce('button', { type: 'button', className: 'dsha-dock-btn ghost', onClick: () =>{  sendNeg(openKey.startsWith('s:') ? 'skills' : 'knowledge', openKey.slice(2)) } },
+        ...pills.map(([key, label]) => hBtn({ key, className: 'dsha-attr-pill', onClick: () => { setOpenKey(openKey === key ? undefined : key) } }, label)),
+        openKey ? hBtn({ className: 'dsha-dock-btn ghost', onClick: () => { sendNeg(openKey.startsWith('s:') ? 'skills' : 'knowledge', openKey.slice(2)) } },
           t('这次不该用', 'Not helpful')) : null) : null)
   }
 }
@@ -147,9 +154,9 @@ export function createDeliverableGrowthAction(store: CabinetClientStore): (props
         },
       ))
     }
-    return ce('span', { className: 'dsha-cab-row', 'data-testid': 'dsha-deliv-growth-actions' },
-      smBtn('ghost', t('收入资料库', 'Save to KB'), () =>{  run('ingest-deliverable') }, { disabled: busy, icon: NIcon('DeliverDoc', 12) }),
-      smBtn('ghost', t('沉淀打法', 'Distill skill'), () =>{  run('distill-deliverable') }, { disabled: busy, icon: NIcon('Think', 12) }))
+    return tsc('dsha-cab-row', 'dsha-deliv-growth-actions',
+      smBtn('ghost', t('收入资料库', 'Save to KB'), () => { run('ingest-deliverable') }, { disabled: busy, icon: NIcon('DeliverDoc', 12) }),
+      smBtn('ghost', t('沉淀打法', 'Distill skill'), () => { run('distill-deliverable') }, { disabled: busy, icon: NIcon('Think', 12) }))
   }
 }
 

@@ -63,10 +63,11 @@ function readLaunchEnvProvenance(ctx: Context): string | undefined {
   const svc = (root as { get?: (key: string) => unknown } | undefined)?.get?.('launchEnvironment') as {
     readonly get?: (name: string) => LaunchEnvEntryLike | undefined
   } | undefined
-  if (typeof svc?.get !== 'function') return undefined
+  const getEntry = svc?.get
+  if (typeof getEntry !== 'function') return undefined
 
   const describe = (name: string, includeValue: boolean): string | undefined => {
-    const entry = svc.get!(name)
+    const entry = getEntry.call(svc, name)
     if (entry === undefined || typeof entry !== 'object') return undefined
     const src = typeof entry.source === 'string' && entry.source !== '' ? entry.source : 'unknown'
     const srcPath = typeof entry.path === 'string' && entry.path !== '' ? entry.path : undefined
@@ -237,7 +238,7 @@ export function installDiagnosticsCommand(ctx: Context, host: CabinetHostService
       handler: ({ agent, rawInput }) => formatCabinetDiagnostics(
         cmdCtx,
         host,
-        agent !== undefined ? String(agent.id) : undefined,
+        String(agent.id),
         rawInput,
       ),
     }), 'cabinet-host.diagnosticsCommand')

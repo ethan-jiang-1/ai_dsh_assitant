@@ -167,8 +167,9 @@ export function parseAndValidatePackManifest(raw: unknown): ReadResult<PackManif
 
   const seats: string[] = []
   const seen = new Set<string>()
-  for (let i = 0; i < raw.seats.length; i += 1) {
-    const entry = raw.seats[i]
+  const rawSeats: readonly unknown[] = raw.seats
+  for (let i = 0; i < rawSeats.length; i += 1) {
+    const entry = rawSeats[i]
     if (typeof entry !== 'string' || !SEAT_ID_RE.test(entry.trim())) {
       return corrupt(`pack.yaml.seats[${i}] must be a valid seat id`)
     }
@@ -190,8 +191,9 @@ export function parseAndValidatePackManifest(raw: unknown): ReadResult<PackManif
     }
     groups = []
     const seenGroups = new Set<string>()
-    for (let i = 0; i < raw.organization.groups.length; i += 1) {
-      const g = raw.organization.groups[i]
+    const rawGroups: readonly unknown[] = raw.organization.groups
+    for (let i = 0; i < rawGroups.length; i += 1) {
+      const g = rawGroups[i]
       if (!isPlainRecord(g)) return corrupt(`pack.yaml.organization.groups[${i}] must be a mapping`)
       for (const k of Object.keys(g)) {
         if (!GROUP_KEYS.has(k)) return corrupt(`pack.yaml.organization.groups[${i}] has unknown key "${k}"`)
@@ -422,11 +424,6 @@ export function inspectCabinetWorkspace(options: {
 }): CabinetInspectionReport {
   const errors: string[] = []
   const warnings: string[] = []
-  const buildSkillDirs = (rootDir: string, seatId: string): readonly string[] => {
-    const dirs: string[] = [join(rootDir, 'advisors', seatId, 'skills'), join(rootDir, 'skills')]
-    if (options.curatedSkillsDir !== undefined) dirs.push(resolve(options.curatedSkillsDir))
-    return dirs
-  }
 
   if (options.packDir !== undefined) {
     const rootDir = resolve(options.packDir)
@@ -454,45 +451,18 @@ export function inspectCabinetWorkspace(options: {
         warnings.push(`advisors/${dirName}/ exists on disk but is not listed in pack.yaml.seats`)
       }
     }
-    const seats: CabinetSeatInspection[] = manifest.seats.map((seat) => {
-      const soulPath = join(rootDir, 'advisors', seat.id, 'SOUL.md')
-      const memPath = join(rootDir, 'advisors', seat.id, 'MEMORY.md')
-      if (!existsSync(soulPath)) warnings.push(`advisors/${seat.id}/SOUL.md is missing`)
-      const skillCheck = validateSeatSkillsAgainstCatalog(seat, buildSkillDirs(rootDir, seat.id))
-      errors.push(...skillCheck.errors)
-      warnings.push(...skillCheck.warnings)
-      const knowledgeCollections = resolveSeatKnowledgeCollections({
-        dataDir: rootDir,
-        seat,
-        ...(pack.knowledge !== undefined ? { sharedKnowledge: pack.knowledge } : {}),
-      })
-      return {
-        id: seat.id,
-        displayName: seat.displayName,
-        preset: seat.preset,
-        clearance: seat.clearance,
-        primary: seat.primary === true,
-        disabled: seat.disabled === true,
-        canDispatch: seat.canDispatch,
-        canConsult: seat.canConsult,
-        skills: seat.skills,
-        effectiveCapabilities: resolveEffectiveCapabilities(seat),
-        knowledgeCollections,
-        ...(seat.routing !== undefined ? { routing: seat.routing } : {}),
-        authorizedDirsCount: seat.authorizedDirs.length,
-        routineIds: routines.filter(r => r.seatId === seat.id).map(r => r.id),
-        hasSeatYaml: existsSync(join(rootDir, 'advisors', seat.id, SEAT_MANIFEST_FILE)),
-        hasSoul: existsSync(soulPath),
-        hasMemory: existsSync(memPath),
-      }
+    const seats = inspectManifestSeats({
+      rootDir,
+      manifest,
+      routines,
+      sharedKnowledge: pack.knowledge,
+      ...(options.curatedSkillsDir !== undefined ? { curatedSkillsDir: options.curatedSkillsDir } : {}),
+      checkLstatSoul: false,
+      includeCurrentSessionId: false,
+      errors,
+      warnings,
     })
-    if (primary !== undefined) {
-      for (const s of manifest.seats) {
-        if (s.id !== primary.id && s.disabled !== true && !primary.canConsult.includes(s.id)) {
-          warnings.push(`primary seat "${primary.id}".canConsult does not include active seat "${s.id}"`)
-        }
-      }
-    }
+    collectPrimaryConsultWarnings(primary, manifest.seats, warnings)
     return {
       ok: errors.length === 0,
       mode: 'pack',
@@ -534,19 +504,65 @@ export function inspectCabinetWorkspace(options: {
   }
   const routines = routinesLoaded.kind === 'ok' ? routinesLoaded.value : []
   const primary = resolvePrimarySeat(manifest)
-  const seats: CabinetSeatInspection[] = manifest.seats.map((seat) => {
+  const seats = inspectManifestSeats({
+    rootDir,
+    manifest,
+    routines,
+    sharedKnowledge: packLoaded.kind === 'ok' ? packLoaded.value.knowledge : undefined,
+    ...(options.curatedSkillsDir !== undefined ? { curatedSkillsDir: options.curatedSkillsDir } : {}),
+    checkLstatSoul: true,
+    includeCurrentSessionId: true,
+    errors,
+    warnings,
+  })
+  collectPrimaryConsultWarnings(primary, manifest.seats, warnings, true)
+
+  return {
+    ok: errors.length === 0,
+    mode: 'home',
+    rootDir,
+    ...(manifest.activePack !== undefined ? { packId: manifest.activePack } : (packLoaded.kind === 'ok' ? { packId: packLoaded.value.id } : {})),
+    topology: packLoaded.kind === 'ok' ? packLoaded.value.organization.topology : 'hub-and-spoke',
+    ...(primary !== undefined ? { primarySeatId: primary.id } : {}),
+    autoConnectNewSeatsToPrimary: packLoaded.kind === 'ok' ? packLoaded.value.organization.autoConnectNewSeatsToPrimary : true,
+    groups: packLoaded.kind === 'ok' ? (packLoaded.value.organization.groups ?? []) : [],
+    errors,
+    warnings,
+    seats,
+  }
+}
+
+function inspectManifestSeats(params: {
+  readonly rootDir: string
+  readonly manifest: CabinetManifest
+  readonly routines: readonly RoutineSpec[]
+  readonly sharedKnowledge: readonly KnowledgeCollectionSpec[] | undefined
+  readonly curatedSkillsDir?: string
+  readonly checkLstatSoul: boolean
+  readonly includeCurrentSessionId: boolean
+  readonly errors: string[]
+  readonly warnings: string[]
+}): CabinetSeatInspection[] {
+  const {
+    rootDir, manifest, routines, sharedKnowledge, curatedSkillsDir, checkLstatSoul, includeCurrentSessionId, errors, warnings,
+  } = params
+  return manifest.seats.map((seat) => {
     const soulPath = join(rootDir, 'advisors', seat.id, 'SOUL.md')
     const memPath = join(rootDir, 'advisors', seat.id, 'MEMORY.md')
-    const seatYamlPath = join(rootDir, 'advisors', seat.id, SEAT_MANIFEST_FILE)
-    const soulSt = lstatSync(soulPath, { throwIfNoEntry: false })
-    if (soulSt === undefined) warnings.push(`advisors/${seat.id}/SOUL.md is missing`)
-    const skillCheck = validateSeatSkillsAgainstCatalog(seat, buildSkillDirs(rootDir, seat.id))
+    const hasSoul = checkLstatSoul ? lstatSync(soulPath, { throwIfNoEntry: false }) !== undefined : existsSync(soulPath)
+    if (!hasSoul) warnings.push(`advisors/${seat.id}/SOUL.md is missing`)
+    const skillDirs = [
+      join(rootDir, 'advisors', seat.id, 'skills'),
+      join(rootDir, 'skills'),
+      ...(curatedSkillsDir !== undefined ? [resolve(curatedSkillsDir)] : []),
+    ]
+    const skillCheck = validateSeatSkillsAgainstCatalog(seat, skillDirs)
     errors.push(...skillCheck.errors)
     warnings.push(...skillCheck.warnings)
     const knowledgeCollections = resolveSeatKnowledgeCollections({
       dataDir: rootDir,
       seat,
-      ...(packLoaded.kind === 'ok' && packLoaded.value.knowledge !== undefined ? { sharedKnowledge: packLoaded.value.knowledge } : {}),
+      ...(sharedKnowledge !== undefined ? { sharedKnowledge } : {}),
     })
     return {
       id: seat.id,
@@ -562,34 +578,26 @@ export function inspectCabinetWorkspace(options: {
       knowledgeCollections,
       ...(seat.routing !== undefined ? { routing: seat.routing } : {}),
       authorizedDirsCount: seat.authorizedDirs.length,
-      ...(seat.currentSessionId !== undefined ? { currentSessionId: seat.currentSessionId } : {}),
+      ...(includeCurrentSessionId && seat.currentSessionId !== undefined ? { currentSessionId: seat.currentSessionId } : {}),
       routineIds: routines.filter(r => r.seatId === seat.id).map(r => r.id),
-      hasSeatYaml: existsSync(seatYamlPath),
-      hasSoul: soulSt !== undefined,
+      hasSeatYaml: existsSync(join(rootDir, 'advisors', seat.id, SEAT_MANIFEST_FILE)),
+      hasSoul,
       hasMemory: existsSync(memPath),
     }
   })
+}
 
-  if (primary !== undefined && primary.canDispatch) {
-    for (const s of manifest.seats) {
-      if (s.id !== primary.id && s.disabled !== true && !primary.canConsult.includes(s.id)) {
-        warnings.push(`primary seat "${primary.id}".canConsult does not include active seat "${s.id}"`)
-      }
+function collectPrimaryConsultWarnings(
+  primary: SeatSpec | undefined,
+  seats: readonly SeatSpec[],
+  warnings: string[],
+  requireCanDispatch = false,
+): void {
+  if (primary === undefined || (requireCanDispatch && !primary.canDispatch)) return
+  for (const s of seats) {
+    if (s.id !== primary.id && s.disabled !== true && !primary.canConsult.includes(s.id)) {
+      warnings.push(`primary seat "${primary.id}".canConsult does not include active seat "${s.id}"`)
     }
-  }
-
-  return {
-    ok: errors.length === 0,
-    mode: 'home',
-    rootDir,
-    ...(manifest.activePack !== undefined ? { packId: manifest.activePack } : (packLoaded.kind === 'ok' ? { packId: packLoaded.value.id } : {})),
-    topology: packLoaded.kind === 'ok' ? packLoaded.value.organization.topology : 'hub-and-spoke',
-    ...(primary !== undefined ? { primarySeatId: primary.id } : {}),
-    autoConnectNewSeatsToPrimary: packLoaded.kind === 'ok' ? packLoaded.value.organization.autoConnectNewSeatsToPrimary : true,
-    groups: packLoaded.kind === 'ok' ? (packLoaded.value.organization.groups ?? []) : [],
-    errors,
-    warnings,
-    seats,
   }
 }
 

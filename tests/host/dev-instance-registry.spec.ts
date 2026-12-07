@@ -9,7 +9,12 @@ import { describe, expect, it } from 'vitest'
 
 const require = createRequire(import.meta.url)
 const { instanceReusable, pidAlive, registryPath } = require('../../tools/dev/instance.mjs') as {
-  instanceReusable: (input: { repoRoot: string; profile: string; home?: string; entry: Record<string, unknown> | null }) => { reusable: boolean; reasons: string[] }
+  instanceReusable: (input: {
+    repoRoot: string
+    profile: string
+    home?: string
+    entry: Record<string, unknown> | null
+  }) => { reusable: boolean; reasons: string[] }
   pidAlive: (pid: unknown) => boolean
   registryPath: (repoRoot: string, profile?: string, home?: string) => string
 }

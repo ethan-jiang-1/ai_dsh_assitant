@@ -1,11 +1,12 @@
 /** V3.5 Green Box 2 (`conversation.view`): per-session companion tabs `进展与成果` and `TA 记得的`. */
 import type { SeatSpec } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
-import { findPrimarySeat, findSeatBySession, isPrimarySurfaceSession, scopeSessionContext, useCabinetState } from './api'
+import {
+  findPrimarySeat, findSeatBySession, isPrimarySurfaceSession, pendingOf, scopeDeliverablesForSession, scopeSessionContext, useCabinetState,
+} from './api'
 import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
 import {
   archiveMatterWithToast,
-  canOpenDispatchDeliverable,
   deliverableOrFallback,
   flattenSchedules,
   fmtScheduleAt,
@@ -13,11 +14,11 @@ import {
   loadFilesMap,
   matterDeliverableDirs,
   matterView,
-  openSpecialistTarget,
   openUntrustedConflict,
   renderCommitmentList,
   renderConflictDiffCard,
   renderDeliverableCard,
+  renderDispatchActions,
   renderMatterPendingBlock,
   renderProposalsCard,
   renderReadableBullets,
@@ -25,9 +26,9 @@ import {
 } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useT } from './chrome/i18n'
-import { cabBetween as between, cabMuted as muted, cabRow as row, cabStack as stack, cabTag, rdrBtn as rBtn, useBusyLock, dv, st, sp, sc } from './chrome/primitives'
+import { cabBetween as between, cabMuted as muted, cabRow as row, cabStack as stack, cabTag, rdrBtn as rBtn, useBusyLock, dv, st, sp, sc, tdv } from './chrome/primitives'
 import { createElement as ce, reactSurface, type El } from './chrome/runtime'
-import { openDeliverableInReader } from './reader-tab'
+import { openDeliverableInReader } from './chrome/reader-nav'
 import { clearanceLabel, tierLabel } from './sidebar-slots'
 
 export const CABINET_PROGRESS_VIEW_ID = 'cabinet-progress'
@@ -64,7 +65,7 @@ function useCompanionTopAnchor(sessionId?: string): { ref: (node: HTMLElement | 
   return { ref: (node) => { nodeRef.current = node } }
 }
 
-const mvCard = (testId: string, ...children: Array<El | null>) => ce('div', { className: 'dsha-cab-card', 'data-testid': testId }, ...children)
+const mvCard = (testId: string, ...children: Array<El | null>) => tdv('dsha-cab-card', testId, ...children)
 const DISPATCH_BADGE: Readonly<Record<string, readonly [cls: string, zh: string, en: string]>> = {
   waiting_approval: ['warn', '待你确认', 'Needs approval'],
   interrupted: ['warn', '已中断', 'Interrupted'],
@@ -92,16 +93,11 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
 
     const activeSid = sessionId ?? findPrimarySeat(state)?.currentSessionId
     const {
-      currentMatter, isLobbyMain, specialistSeat, isTopic, isEphemeral, dispatches, scopedDelivSet,
+      currentMatter, isLobbyMain, specialistSeat, isEphemeral, dispatches,
     } = scopeSessionContext(state, activeSid)
     const activeMatters = (state.matters ?? []).filter(m => m.status !== 'archived'), arrivals = isLobbyMain ? (state.inboxArrivals ?? []) : []
     const boardDelivDirs = isLobbyMain ? new Set(activeMatters.flatMap(m => matterDeliverableDirs(state, m))) : undefined
-    const deliverables = currentMatter != null
-      ? state.deliverables.filter(item => scopedDelivSet.has(item.dir))
-      : specialistSeat != null
-        ? state.deliverables.filter(item => item.authorSeatId === specialistSeat.id || scopedDelivSet.has(item.dir))
-        : isTopic ? state.deliverables.filter(item => scopedDelivSet.has(item.dir))
-          : state.deliverables.filter(item => !(boardDelivDirs?.has(item.dir) ?? false))
+    const deliverables = scopeDeliverablesForSession(state, activeSid, boardDelivDirs)
     const schedules = isLobbyMain ? flattenSchedules(state) : specialistSeat != null
       ? (state.schedulesBySeat[specialistSeat.id] ?? [])
         .map(s => ({ ...s, seatId: specialistSeat.id, seatName: specialistSeat.displayName }))
@@ -178,17 +174,15 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
                 d.taintProvenance === 'web-tainted' ? cabTag(t('🌐 外部来源', '🌐 Web'), 'warn') : null]),
               cabTag(t(dZh, dEn), dCls)]),
               d.steps && d.steps.length > 0
-                ? ce('div', { className: 'dsha-handoff-steps',
-                  'data-testid': `dsha-handoff-steps-${d.dispatchId}` }, ...d.steps.map((s, idx) => ce('span', { key: String(idx), className: `dsha-step-pill ${s.status}` }, `${s.status === 'done'
+                ? tdv('dsha-handoff-steps', `dsha-handoff-steps-${d.dispatchId}`, ...d.steps.map((s, idx) => ce('span', { key: String(idx), className: `dsha-step-pill ${s.status}` }, `${s.status === 'done'
                   ? '✓' : s.status === 'warn' ? '⚠' : '◉'} ${s.label}`))) : null,
               d.replyPreview ? muted(cleanPreview(d.replyPreview)) : null,
               row([
-                d.toSessionId ? rBtn(d.status === 'waiting_approval' ? t('前往确认', 'Review') : d.executionMode === 'subagent' ? t('右栏查看过程', 'Inspect in right pane')
-                  : t('查看幕僚对话', 'Open advisor chat'), () =>{  openSpecialistTarget(ctx, d) }, { pri: true, testId: `dsha-rail-inspect-${d.dispatchId}` }) : null,
-                d.deliverableDir && activeSid && canOpenDispatchDeliverable(state, d)
-                  ? rBtn(t('对照核验文档', 'Open in reader'), () =>{  openDeliverableInReader(ctx, activeSid, { dir: d.deliverableDir!, title: d.title, authorLabel: d.toDisplayName }) },
-                    { testId: 'dsha-rail-open-deliverable' }) : null,
-                d.status === 'interrupted' ? rBtn(t('已知悉', 'Dismiss'), () =>{  run(store.dismissDispatch(d.dispatchId)) }, { disabled: busy }) : null,
+                ...renderDispatchActions(ctx, state, d, {
+                  activeSid, lang, pri: true, includeApprovalLabel: true,
+                  inspectTestId: `dsha-rail-inspect-${d.dispatchId}`, readerTestId: 'dsha-rail-open-deliverable',
+                }),
+                d.status === 'interrupted' ? rBtn(t('已知悉', 'Dismiss'), () => { run(store.dismissDispatch(d.dispatchId)) }, { disabled: busy }) : null,
               ]))
           }))),
       arrivals.length > 0 ? mvCard('dsha-view-inbox',
@@ -257,19 +251,19 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
         })
     }
 
+    const priSid = primary?.currentSessionId
     if (effectiveSeat == null) {
-      return ce('div', { className: 'dsha-view-wrap', 'data-testid': 'dsha-view-memory-ephemeral' },
+      return tdv('dsha-view-wrap', 'dsha-view-memory-ephemeral',
         dv('dsha-cab-card',
           st( t('临时自由对话', 'Ephemeral Ad-Hoc Chat')),
           muted(
             t('当前会话不读取也不写入你的长期记忆与偏好；如需连贯上下文和后台幕僚协同，请回到你的私人主理人。', 'This temporary chat does not read or write your long-term memory. Return to your Personal Assistant for continuity.')),
-          primary?.currentSessionId ? rBtn(t(`← 回到${primary.displayName}`, `← Back to ${primary.displayName}`), () => ctx.uiWorkspace?.openSession(primary.currentSessionId!), { pri: true }) : null))
+          primary != null && priSid != null ? rBtn(t(`← 回到${primary.displayName}`, `← Back to ${primary.displayName}`), () => ctx.uiWorkspace?.openSession(priSid), { pri: true }) : null))
     }
 
-    const pendingConflicts = state.conflicts.filter(c => c.status === 'pending')
-    const pendingProposals = (state.memoryProposals ?? []).filter(p => p.status === 'pending')
+    const pendingConflicts = pendingOf(state.conflicts), pendingProposals = pendingOf(state.memoryProposals)
     return ce('div', { className: 'dsha-view-wrap', ref: topAnchor.ref, 'data-testid': 'dsha-view-memory' },
-      notice ? ce('div', { className: `dsha-cab-notice ${notice.tone}`, 'data-testid': 'dsha-view-memory-notice' }, notice.text) : null,
+      notice ? tdv(`dsha-cab-notice ${notice.tone}`, 'dsha-view-memory-notice', notice.text) : null,
       isPrimary && pendingConflicts.length > 0 ? mvCard('dsha-view-conflicts',
         st( t(`⚖️ 待你裁决的记忆冲突（${pendingConflicts.length}）`, `⚖️ Memory Conflicts (${pendingConflicts.length})`)),
         stack(pendingConflicts.map(c => renderConflictDiffCard(c, {

@@ -5,8 +5,9 @@
  *   3. Every named `@deepseek-ai/*` import in built Node `lib/` JS files exists in that package's
  *      actual runtime ESM exports (catches erased TypeScript `const enum` imports like `FiberState`).
  */
-import { existsSync } from 'node:fs'
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { guardDirectExecution, stripCodeComments } from './shared.mjs'
 
@@ -123,6 +124,151 @@ export function publishedClosureProblems({ packageDir, packageManifest, libFiles
         problems.push(`${file.path}: relative import "${spec}" -> "${rel}" is excluded from package.json files[] publication closure`)
       }
     }
+  }
+  return problems
+}
+
+const DECLARATION_SPECIFIER_RE = /(?:from\s*|import\s*\(\s*|import\s+|declare\s+module\s*)["'](\.{0,2}(?:\/[^"']*)?)["']/g
+const EXTENSION_SUFFIX_RE = /\.[^/.]+$/
+
+/**
+ * @param {unknown} value
+ * @returns {string[]}
+ */
+function collectTargetStrings(value) {
+  if (typeof value === 'string') return [value]
+  if (value === null || typeof value !== 'object') return []
+  return Object.values(value).flatMap(collectTargetStrings)
+}
+
+/**
+ * @param {{ name?: string, types?: string, exports?: Record<string, unknown> }} manifest
+ * @returns {string[]}
+ */
+function publicTypeSpecifiers(manifest) {
+  const pkgName = manifest.name
+  if (typeof pkgName !== 'string' || pkgName.length === 0) return []
+  /** @type {Set<string>} */
+  const specifiers = new Set()
+  if (typeof manifest.types === 'string' && manifest.types.length > 0) specifiers.add(pkgName)
+  for (const [key, target] of Object.entries(manifest.exports ?? {})) {
+    if (key.includes('*') || key === './package.json') continue
+    if (typeof target !== 'object' || target === null || !('types' in target) || typeof target.types !== 'string') continue
+    specifiers.add(key === '.' ? pkgName : `${pkgName}/${key.slice(2)}`)
+  }
+  return [...specifiers].sort()
+}
+
+/**
+ * Gate 12 (DSH `verify-node-next-types` parity):
+ *   1. Ensures built declaration files under `lib/` never contain relative specifiers lacking file extensions.
+ *   2. Optionally (`runTsc !== false`) verifies a temp external ESM consumer project using
+ *      `moduleResolution: "NodeNext"` inside `scratchDir` (`runtime/tmp/...`) compiles against
+ *      all public `types` entrypoints (`dsh-smart-assistant`, `dsh-smart-assistant/roster`).
+ * @param {{
+ *   repoRoot: string,
+ *   packageDir: string,
+ *   packageManifest: { name?: string, types?: string, exports?: Record<string, unknown> },
+ *   libDtsFiles: Array<{ path: string, text: string }>,
+ *   scratchDir?: string,
+ *   runTsc?: boolean,
+ * }} input
+ * @returns {string[]}
+ */
+export function nodeNextTypesProblems({
+  repoRoot,
+  packageDir,
+  packageManifest,
+  libDtsFiles,
+  scratchDir,
+  runTsc = true,
+}) {
+  /** @type {string[]} */
+  const problems = []
+  for (const file of libDtsFiles) {
+    if (!/\.(?:d\.ts|d\.mts|d\.cts)$/.test(file.path)) continue
+    for (const match of file.text.matchAll(DECLARATION_SPECIFIER_RE)) {
+      const spec = match[1]
+      if (spec === undefined) continue
+      const isRelative = spec === '.' || spec.startsWith('./') || spec.startsWith('../')
+      if (isRelative && !EXTENSION_SUFFIX_RE.test(spec)) {
+        problems.push(`${file.path}: declaration relative specifier "${spec}" omits extension (fails NodeNext resolution)`)
+      }
+    }
+  }
+  const specifiers = publicTypeSpecifiers(packageManifest)
+  for (const target of Object.values(packageManifest.exports ?? {}).flatMap(collectTargetStrings)) {
+    if (!target.endsWith('.d.ts') && !target.endsWith('.d.mts')) continue
+    if (!existsSync(resolve(packageDir, target))) {
+      problems.push(`${packageManifest.name ?? 'package'}: missing built declaration output ${target}`)
+    }
+  }
+  if (!runTsc || specifiers.length === 0 || problems.length > 0) return problems
+
+  const tscBin = resolve(repoRoot, 'node_modules', 'typescript', 'bin', 'tsc')
+  if (!existsSync(tscBin)) {
+    return ['nodeNextTypesProblems: node_modules/typescript/bin/tsc not found (run pnpm install)']
+  }
+  if (!scratchDir) {
+    return ['nodeNextTypesProblems: scratchDir is required when runTsc is true']
+  }
+  mkdirSync(scratchDir, { recursive: true })
+  const tmp = mkdtempSync(join(scratchDir, 'nodenext-'))
+  try {
+    const nm = join(tmp, 'node_modules')
+    mkdirSync(nm, { recursive: true })
+    if (typeof packageManifest.name === 'string') {
+      const link = join(nm, ...packageManifest.name.split('/'))
+      mkdirSync(dirname(link), { recursive: true })
+      symlinkSync(packageDir, link, 'dir')
+    }
+    for (const scopeParent of [join(packageDir, 'node_modules'), join(repoRoot, 'node_modules')]) {
+      const dshScope = join(scopeParent, '@deepseek-ai')
+      if (!existsSync(dshScope)) continue
+      const outScope = join(nm, '@deepseek-ai')
+      mkdirSync(outScope, { recursive: true })
+      for (const entry of readdirSync(dshScope)) {
+        const dest = join(outScope, entry)
+        if (!existsSync(dest)) symlinkSync(join(dshScope, entry), dest, 'dir')
+      }
+    }
+    const rootTypesNode = join(repoRoot, 'node_modules', '@types', 'node')
+    if (existsSync(rootTypesNode)) {
+      mkdirSync(join(nm, '@types'), { recursive: true })
+      symlinkSync(rootTypesNode, join(nm, '@types', 'node'), 'dir')
+    }
+
+    writeFileSync(join(tmp, 'package.json'), `${JSON.stringify({ type: 'module', private: true }, null, 2)}\n`)
+    writeFileSync(join(tmp, 'tsconfig.json'), `${JSON.stringify({
+      compilerOptions: {
+        target: 'es2024',
+        module: 'NodeNext',
+        moduleResolution: 'NodeNext',
+        strict: true,
+        skipLibCheck: true,
+        preserveSymlinks: true,
+        noEmit: true,
+        types: ['node'],
+      },
+      include: ['index.ts'],
+    }, null, 2)}\n`)
+    const imports = specifiers
+      .map((spec, index) => `import * as mod${index} from ${JSON.stringify(spec)};\nvoid mod${index};`)
+      .join('\n')
+    writeFileSync(join(tmp, 'index.ts'), `${imports}\n`)
+
+    execFileSync(process.execPath, [tscBin, '-p', join(tmp, 'tsconfig.json'), '--pretty', 'false'], {
+      cwd: repoRoot,
+      stdio: 'pipe',
+      encoding: 'utf8',
+    })
+  } catch (error) {
+    const out = typeof error === 'object' && error !== null
+      ? `${'stdout' in error ? String(error.stdout ?? '') : ''}${'stderr' in error ? String(error.stderr ?? '') : ''}`.trim()
+      : String(error)
+    problems.push(`NodeNext external declaration check failed: ${out || String(error)}`)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
   }
   return problems
 }

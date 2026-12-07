@@ -5,8 +5,8 @@ import path from 'node:path';
  * The test lane grammar: one file belongs to exactly one lane, and the suffix
  * names the evidence.
  *
- * - `checks`: repository policy tests under `tests/checks/<family>/*.test.mjs`
- * - `spec`: in-process product/contract specs (`*.spec.{ts,mjs}`, no `child_process`)
+ * - `checks`: repository policy tests under `tests/checks/<family>/*.test.{mjs,ts}`
+ * - `spec`: in-process product/contract specs (`*.spec.{ts,tsx,mjs}`, no `child_process`)
  * - `e2e`: suites that spawn a child process (`*.e2e.{ts,mjs}`)
  * - `live`: with-key real-model smoke under `tests/live/*.live.e2e.ts` (uses DSH native `.credentials.yaml` or `DEEPSEEK_API_KEY`; self-skips when unconfigured)
  */
@@ -22,7 +22,7 @@ export const LANES = [
   {
     id: 'spec',
     describe: 'in-process; no child process',
-    suffixes: ['.spec.ts', '.spec.mjs'],
+    suffixes: ['.spec.ts', '.spec.tsx', '.spec.mjs'],
     required: true,
   },
   {
@@ -288,8 +288,8 @@ export function discover(root) {
 export function misdeclaration(rel, text) {
   const lane = assignLane(rel).lane;
   if (!lane) return null;
-  if (lane.id === 'checks' && !String(rel).endsWith('.test.mjs')) {
-    return 'a checks suite must end .test.mjs';
+  if (lane.id === 'checks' && !String(rel).endsWith('.test.mjs') && !String(rel).endsWith('.test.ts')) {
+    return 'a checks suite must end .test.mjs or .test.ts';
   }
   const body = stripComments(text);
   if (lane.id === 'spec') {

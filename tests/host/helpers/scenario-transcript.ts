@@ -141,9 +141,11 @@ export function assertNoUnknownToolInTranscript(rawLogs: readonly string[], labe
       const msg = data.message
       const code = msg?.error?.info?.code
       const name = msg?.error?.info?.name
-      const text = Array.isArray(msg?.content)
-        ? msg.content.map(c => (typeof c?.text === 'string' ? c.text : '')).join('\n')
-        : ''
+      const rawContent = msg?.content
+      const items: ReadonlyArray<{ readonly text?: unknown }> = Array.isArray(rawContent)
+        ? (rawContent as ReadonlyArray<{ readonly text?: unknown }>)
+        : []
+      const text = items.map(c => (typeof c.text === 'string' ? c.text : '')).join('\n')
       if (
         code === 'UNKNOWN_TOOL'
         || name === 'ToolNotFoundError'

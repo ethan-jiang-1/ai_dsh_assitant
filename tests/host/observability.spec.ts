@@ -5,16 +5,18 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Context, type Exporter, type Message } from '@deepseek-ai/cordis'
 import { SessionId, SessionStore, pluginRecordOf } from '@deepseek-ai/dsh-session'
 import {
-  CABINET_HOST_LOG_REL,
-  CabinetHostService,
-  cabinetLogger,
   formatCabinetDiagnostics,
-  installCabinetHostLogger,
   installDiagnosticsCommand,
+} from '../../packages/dsh-smart-assistant/src/host/diagnostics-command.ts'
+import {
+  CABINET_HOST_LOG_REL,
+  cabinetLogger,
+  installCabinetHostLogger,
   readRecentHostLogFile,
   recordCabinetTrace,
   redactLogText,
-} from '../../packages/dsh-smart-assistant/src/index.ts'
+} from '../../packages/dsh-smart-assistant/src/host/observability.ts'
+import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/index.ts'
 import { createRealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 
 const tmpRoot = join(fileURLToPath(new URL('../..', import.meta.url)), 'runtime', 'tmp', 'vitest')
@@ -31,7 +33,7 @@ afterEach(() => {
 })
 
 describe('Host native observability & /cabinet-diagnostics (O1)', () => {
-  it('negative-control: default Cordis exporter drops DEBUG(3) while installCabinetHostLogger captures WARN(1)/ERROR(0), redacts, rotates, handles circular errors, and disposes cleanly', () => {
+  it('negative-control: default Cordis exporter drops DEBUG(3) while installCabinetHostLogger captures WARN(1)/ERROR(0), redacts, rotates, handles circular errors, and disposes cleanly', async () => {
     const home = makeTemp()
     const ctx = new Context()
 
@@ -88,7 +90,7 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
     // Dispose stops capturing further logs
     const beforeDispose = hostLogger.count()
     hostLogger.dispose()
-    offDefault()
+    await offDefault()
     warnLog.warn('after-dispose-should-not-capture')
     expect(hostLogger.count()).toBe(beforeDispose)
     expect(redactLogText('?token=secret1&x=1')).toBe('?token=<redacted>&x=1')
@@ -183,7 +185,7 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
       sessionId: 'sess-beta',
     })
     // Wait for microtasks to flush deferred records
-    await new Promise<void>(resolve => queueMicrotask(() => queueMicrotask(resolve)))
+    await new Promise<void>((resolve) => { queueMicrotask(() => { queueMicrotask(resolve) }) })
 
     const records = session.ownEvents()
       .map(ev => pluginRecordOf(ev))
@@ -208,7 +210,7 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
     expect(recordCabinetTrace(session, 'plugin:cabinet/memory', badData, {
       logger: { warn: (msg) => { traceWarns.push(msg) } },
     })).toBeUndefined()
-    await new Promise<void>(resolve => queueMicrotask(() => queueMicrotask(resolve)))
+    await new Promise<void>((resolve) => { queueMicrotask(() => { queueMicrotask(resolve) }) })
     expect(traceWarns.some(w => w.includes('failed to append plugin:cabinet/memory'))).toBe(true)
   })
 
@@ -220,14 +222,17 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
       // 1. Headless mode without `commands` service: installs cleanly with zero error
       const headlessCtx = new Context()
       const headlessHost = new CabinetHostService(headlessCtx, { dataDir: join(home, 'cabinet') })
-      expect(() => installDiagnosticsCommand(headlessCtx, headlessHost)).not.toThrow()
+      expect(() =>{  installDiagnosticsCommand(headlessCtx, headlessHost) }).not.toThrow()
       const headlessStatus = formatCabinetDiagnostics(headlessCtx, headlessHost, undefined, '')
       expect(headlessStatus.kind).toBe('success')
       expect(headlessStatus.text).toContain('roster=inactive/headless')
       headlessHost.observability.dispose()
 
       // 2. Interactive mode with `commands` + mock `cabinetRoster`
-      const registered: Array<{ name: string; handler: (inv: { agent: { id: string }; rawInput: string }) => { kind: string; text?: string } }> = []
+      const registered: Array<{
+        name: string
+        handler: (inv: { agent: { id: string }; rawInput: string }) => { kind: string; text?: string }
+      }> = []
       const ctx = new Context()
       ctx.provide('commands' as never, {
         register(def: (typeof registered)[number]) {
@@ -266,7 +271,7 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
       installDiagnosticsCommand(ctx, host)
 
       // Allow Cordis inject callback to run
-      await new Promise<void>(resolve => queueMicrotask(resolve))
+      await new Promise<void>((resolve) =>{  queueMicrotask(resolve) })
       const cmd = registered.find(c => c.name === 'cabinet-diagnostics')
       expect(cmd).toBeDefined()
 
@@ -329,7 +334,8 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
       const badStatus = formatCabinetDiagnostics(coldCtx, coldHost, undefined, 'status')
       expect(badStatus.kind).toBe('success')
       expect(badStatus.text).toContain('CORRUPT')
-      const activeCorrupt = formatCabinetDiagnostics(ctx, host, ctx.get('cabinetRoster' as never), 'status')
+      const activeRoster = (ctx.get as (k: string) => Parameters<typeof formatCabinetDiagnostics>[2])('cabinetRoster')
+      const activeCorrupt = formatCabinetDiagnostics(ctx, host, activeRoster, 'status')
       expect(activeCorrupt.text).toContain('CORRUPT')
       coldHost.observability.dispose()
     } finally {
@@ -375,7 +381,7 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
       await harness.roster!.answerMatterPendingItems({ matterId: matter.matterId, itemId: 'pi-1', answer: 'Confirmed' })
       expect(warnings.filter(w => /sessionProjections\.stateOf.*deprecated/iu.test(w))).toEqual([])
     } finally {
-      off()
+      await off()
       await harness.dispose()
     }
   })

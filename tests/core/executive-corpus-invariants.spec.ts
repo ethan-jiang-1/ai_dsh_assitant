@@ -181,7 +181,7 @@ describe('Executive bilingual & adversarial corpus invariants (cabinet-core)', (
 
     // 1. RFC 4180 CSV with BOM, quoted newline, doubled quotes, and thousands comma.
     const calc = runOfflineCalc(
-      `const rows = readCsv('ledger.csv'); return { count: rows.length, r0: rows[0], r1: rows[1] }`,
+      'const rows = readCsv(\'ledger.csv\'); return { count: rows.length, r0: rows[0], r1: rows[1] }',
       [dir],
       dir,
     )

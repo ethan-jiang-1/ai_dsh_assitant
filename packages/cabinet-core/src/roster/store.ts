@@ -121,8 +121,9 @@ function validateAuthorizedDirs(
   if (raw === undefined) return ok([])
   if (!Array.isArray(raw)) return corrupt(`${label}.authorizedDirs must be an array`)
   const out: AuthorizedDir[] = []
-  for (let i = 0; i < raw.length; i += 1) {
-    const entry = raw[i]
+  const entries: readonly unknown[] = raw
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]
     if (!isPlainRecord(entry)) return corrupt(`${label}.authorizedDirs[${i}] must be a mapping`)
     const extra = unknownKeys(entry, AUTH_DIR_KEYS)
     if (extra.length > 0) return corrupt(`${label}.authorizedDirs[${i}] has unknown field(s): ${extra.join(', ')}`)
@@ -166,8 +167,9 @@ function validateStringList(raw: unknown, field: string): ReadResult<readonly st
   if (raw === undefined) return ok([])
   if (!Array.isArray(raw)) return corrupt(`${field} must be an array of strings`)
   const out: string[] = []
-  for (let i = 0; i < raw.length; i += 1) {
-    const item = raw[i]
+  const items: readonly unknown[] = raw
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]
     if (typeof item !== 'string' || item.trim() === '') {
       return corrupt(`${field}[${i}] must be a non-empty string`)
     }

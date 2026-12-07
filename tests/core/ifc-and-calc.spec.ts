@@ -377,7 +377,7 @@ describe('cabinet-core Lite-IFC pure synchronous checkHardGuardSync (adversarial
     expect(okRes.result).toEqual({ count: 2, totalProfit: 950, avg: 475 })
 
     // Network fetch is physically undefined in VM sandbox
-    const netRes = runOfflineCalc(`return fetch('https://1.1.1.1')`, [env.deskDir], env.deskDir)
+    const netRes = runOfflineCalc('return fetch(\'https://1.1.1.1\')', [env.deskDir], env.deskDir)
     expect(netRes.ok).toBe(false)
 
     // Reading outside allowed roots is rejected
@@ -655,7 +655,12 @@ describe('BUG-145: Lite-IFC taint durability (explicit atomic sidecar, reload on
     expect(readdirSync(join(root, 'shared')).filter(name => name.endsWith('.tmp'))).toEqual([])
     const persisted = JSON.parse(readFileSync(statePath, 'utf8')) as {
       version: number
-      sessions: Record<string, { untrustedInput: boolean; confidentialRead: boolean; untrustedSources: string[]; confidentialSources: string[] }>
+      sessions: Record<string, {
+        untrustedInput: boolean
+        confidentialRead: boolean
+        untrustedSources: string[]
+        confidentialSources: string[]
+      }>
     }
     expect(persisted.version).toBe(1)
     expect(persisted.sessions['sess-chief']?.confidentialRead).toBe(true)

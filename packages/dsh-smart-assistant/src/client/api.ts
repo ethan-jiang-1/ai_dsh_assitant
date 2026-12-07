@@ -176,22 +176,17 @@ export class CabinetClientStore {
     if (val == null) return this.refresh(true); this.publish({ ...this.snapshot, [key]: val }); return Promise.resolve()
   }
   private postRef<T>(url: string, body: unknown, silent = true): Promise<T> {
-    return this.trackMutation(async () => {
-      const res = await callJson<T>(this.fetchFn, url, body)
-      await this.refresh(silent)
-      return res
-    })
+    return this.postMut(url, body, () => this.refresh(silent))
   }
   private postApply<T extends Record<string, unknown>>(
     url: string,
     body: unknown,
     key: 'memoryProposals' | 'routines' | 'matters',
   ): Promise<T> {
-    return this.trackMutation(async () => {
-      const res = await callJson<T>(this.fetchFn, url, body)
-      await this.applyOrRefresh(key, res[key])
-      return res
-    })
+    return this.postMut(url, body, res => this.applyOrRefresh(key, res[key]))
+  }
+  private postMut<T>(url: string, body: unknown, sync: (res: T) => Promise<void>): Promise<T> {
+    return this.trackMutation(async () => { const res = await callJson<T>(this.fetchFn, url, body); await sync(res); return res })
   }
   async refresh(silent = false): Promise<void> {
     const seq = ++this.refreshSeq, epoch = this.mutationEpoch; this.droppedRefresh = false
@@ -259,7 +254,7 @@ export class CabinetClientStore {
         else this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined })
       }
       return data
-    }).catch((err) => { if (isReloc) this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }); throw err })
+    }).catch((err: unknown) => { if (isReloc) this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }); throw err })
   }
   openSeatDirect(seatId: string): Promise<string> { return this.postRef<{ sessionId: string }>('seat-direct', { seatId }).then(r => r.sessionId) }
   resolveMemoryProposal(id: string, action: 'confirm' | 'revert' | 'dismiss'): Promise<{ conflictQueued?: boolean }> { return this.postRef('memory-proposal', { id, action }) }
@@ -300,8 +295,8 @@ export class CabinetClientStore {
         })
         return res.intent
       } catch (err) {
-        const rolled = { ...(this.snapshot.turnIntentBySession ?? {}) }
-        if (hadPrev) rolled[sessionId] = prev; else delete rolled[sessionId]
+        const { [sessionId]: _drop, ...rest } = this.snapshot.turnIntentBySession ?? {}
+        const rolled = hadPrev ? { ...rest, [sessionId]: prev } : rest
         this.publish({ ...this.snapshot, turnIntentBySession: rolled }); throw err
       }
     })
@@ -341,6 +336,7 @@ export class CabinetClientStore {
 }
 export const isDispatchRunning = (d: Pick<DispatchRecord, 'status'>): boolean => d.status === 'queued' || d.status === 'running'
 export const isDispatchAlert = (d: Pick<DispatchRecord, 'status'>): boolean => d.status === 'waiting_approval' || d.status === 'interrupted'
+export const pendingOf = <T extends { status?: string }>(xs?: readonly T[]): readonly T[] => (xs ?? []).filter(x => x.status === 'pending')
 export function mergeDispatches(state: CabinetStateSnapshot): readonly DispatchRecord[] {
   const out: DispatchRecord[] = [], seen = new Set<string>()
   for (const d of [...(state.activeDispatches ?? []), ...(state.recentDispatches ?? [])]) {
@@ -396,6 +392,17 @@ export function scopeSessionContext(state: CabinetStateSnapshot, activeSid: stri
     ...dispatches.map(d => d.deliverableDir).filter((x): x is string => Boolean(x)),
   ])
   return { primary, currentMatter, seat, isLobbyMain, specialistSeat, isTopic, isEphemeral, dispatches, scopedDelivSet }
+}
+export function scopeDeliverablesForSession(
+  state: CabinetStateSnapshot,
+  activeSid: string | undefined,
+  excludeDirs?: ReadonlySet<string>,
+): readonly CabinetDeliverableSummary[] {
+  const { currentMatter, specialistSeat, isTopic, isEphemeral, scopedDelivSet } = scopeSessionContext(state, activeSid)
+  if (isEphemeral && activeSid != null) return []
+  if (currentMatter != null || isTopic) return state.deliverables.filter(i => scopedDelivSet.has(i.dir))
+  if (specialistSeat != null) return state.deliverables.filter(i => i.authorSeatId === specialistSeat.id || scopedDelivSet.has(i.dir))
+  return excludeDirs == null ? state.deliverables : state.deliverables.filter(i => !excludeDirs.has(i.dir))
 }
 export function useCabinetState(store: CabinetClientStore): CabinetStateSnapshot {
   const { useEffect, useState } = reactSurface(), [snap, setSnap] = useState<CabinetStateSnapshot>(store.getSnapshot)

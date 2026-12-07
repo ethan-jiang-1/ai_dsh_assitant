@@ -106,7 +106,7 @@ describe('V6 Slice 2 growth client slots', () => {
     const TurnTail = createGrowthTurnTail(store)
     const view = render(React.createElement(TurnTail as unknown as React.FC<{ turn: number; useChat: <T>(s: (snap: unknown) => T) => T }>, {
       turn: 1,
-      useChat: <T,>(sel: (snap: unknown) => T) => sel(fakeSnap),
+      useChat: <T>(sel: (snap: unknown) => T) => sel(fakeSnap),
     }))
 
     expect(view.getByTestId('dsha-growth-card-gp-100')).toBeTruthy()
@@ -204,20 +204,20 @@ describe('V6 Slice 2 growth client slots', () => {
       expect(/[\u4e00-\u9fff]/u.test(view.getByTestId('dsha-memhub-kb').textContent ?? '')).toBe(false)
 
       fireEvent.click(view.getByTestId('dsha-memhub-tab-skills'))
-      await waitFor(() => expect(view.getByTestId('dsha-memhub-skill-board-memo')).toBeTruthy())
+      await waitFor(() =>{  expect(view.getByTestId('dsha-memhub-skill-board-memo')).toBeTruthy() })
       expect(/[\u4e00-\u9fff]/u.test(view.getByTestId('dsha-memhub-skills').textContent ?? '')).toBe(false)
 
       fireEvent.click(view.getByTestId('dsha-memhub-skill-edit-board-memo'))
       fireEvent.change(view.getByTestId('dsha-memhub-skill-body'), { target: { value: '# Board Memo\n\n1. Updated step.' } })
       fireEvent.click(view.getByTestId('dsha-memhub-skill-save'))
-      await waitFor(() => expect(calls.some(c => c.url === 'api/cabinet.growth' && c.body?.action === 'save-skill')).toBe(true))
+      await waitFor(() =>{  expect(calls.some(c => c.url === 'api/cabinet.growth' && c.body?.action === 'save-skill')).toBe(true) })
 
       fireEvent.click(view.getByTestId('dsha-memhub-skills-export'))
-      await waitFor(() => expect(view.getByTestId('dsha-memhub-skills-export-box')).toBeTruthy())
+      await waitFor(() =>{  expect(view.getByTestId('dsha-memhub-skills-export-box')).toBeTruthy() })
 
       fireEvent.click(view.getByTestId('dsha-memhub-tab-deliverables'))
       fireEvent.click(view.getByTestId('dsha-memhub-golden-2026-12-06-q4'))
-      await waitFor(() => expect(calls.some(c => c.url === 'api/cabinet.growth' && c.body?.action === 'toggle-golden' && c.body?.dir === '2026-12-06-q4')).toBe(true))
+      await waitFor(() =>{  expect(calls.some(c => c.url === 'api/cabinet.growth' && c.body?.action === 'toggle-golden' && c.body?.dir === '2026-12-06-q4')).toBe(true) })
     } finally {
       unbind()
     }

@@ -142,6 +142,10 @@ export function loadMatters(dataDir: string): ReadResult<readonly MatterRecord[]
       const pendingItems = pendingItemsOf(item.pendingItems)
       const optionalTimestamp = (v: unknown): string | undefined =>
         typeof v === 'string' && v !== '' ? v : undefined
+      const lastReplyAt = optionalTimestamp(item.lastReplyAt)
+      const lastSeenAt = optionalTimestamp(item.lastSeenAt)
+      const pendingAnsweredAt = optionalTimestamp(item.pendingAnsweredAt)
+      const archivedFrom = normalizeMatterStatus(item.archivedFromStatus)
       out.push({
         matterId,
         title,
@@ -158,14 +162,12 @@ export function loadMatters(dataDir: string): ReadResult<readonly MatterRecord[]
           : {}),
         ...(pendingItems !== undefined ? { pendingItems } : {}),
         ...(specialistChildren !== undefined ? { specialistChildren } : {}),
-        ...(optionalTimestamp(item.lastReplyAt) !== undefined ? { lastReplyAt: optionalTimestamp(item.lastReplyAt)! } : {}),
-        ...(optionalTimestamp(item.lastSeenAt) !== undefined ? { lastSeenAt: optionalTimestamp(item.lastSeenAt)! } : {}),
-        ...(optionalTimestamp(item.pendingAnsweredAt) !== undefined
-          ? { pendingAnsweredAt: optionalTimestamp(item.pendingAnsweredAt)! }
-          : {}),
+        ...(lastReplyAt !== undefined ? { lastReplyAt } : {}),
+        ...(lastSeenAt !== undefined ? { lastSeenAt } : {}),
+        ...(pendingAnsweredAt !== undefined ? { pendingAnsweredAt } : {}),
         ...(item.pendingQuestion === true ? { pendingQuestion: true } : {}),
-        ...(normalizeMatterStatus(item.archivedFromStatus) !== undefined && normalizeMatterStatus(item.archivedFromStatus) !== 'archived'
-          ? { archivedFromStatus: normalizeMatterStatus(item.archivedFromStatus) as Exclude<MatterStatus, 'archived'> }
+        ...(archivedFrom !== undefined && archivedFrom !== 'archived'
+          ? { archivedFromStatus: archivedFrom }
           : {}),
       })
     }
@@ -181,7 +183,8 @@ export function trimMatterRecords(matters: readonly MatterRecord[], maxMatters =
   let archivedBudget = Math.max(0, maxMatters - activeCount)
   const kept: MatterRecord[] = []
   for (let i = matters.length - 1; i >= 0; i -= 1) {
-    const m = matters[i]!
+    const m = matters[i]
+    if (m === undefined) continue
     if (m.status !== 'archived') {
       kept.push(m)
     } else if (archivedBudget > 0) {
@@ -391,8 +394,8 @@ export function extractPendingItems(
       const heading = HEADING_RE.exec(line)
       const boldSub = BOLD_SUBHEADING_RE.exec(line)
       if (heading !== null) {
-        const level = heading[1]!.length
-        const title = heading[2]!
+        const level = (heading[1] ?? '#').length
+        const title = heading[2] ?? ''
         if (RESOLVED_SECTION_RE.test(title)) {
           sectionLevel = 0
           sectionPaused = false
@@ -412,7 +415,7 @@ export function extractPendingItems(
         continue
       }
       if (boldSub !== null) {
-        const boldTitle = boldSub[1]!
+        const boldTitle = boldSub[1] ?? ''
         if (RESOLVED_SECTION_RE.test(boldTitle)) {
           if (sectionLevel > 0) sectionPaused = true
           continue
@@ -489,7 +492,7 @@ export function mergePendingItems(
     const key = pendingLabelKey(item.label)
     if (seenLabels.has(key)) return
     seenLabels.add(key)
-    const id = uniquePendingItemId(reuse?.id ?? item.id ?? pendingItemId(item.label), usedIds)
+    const id = uniquePendingItemId(reuse?.id ?? item.id, usedIds)
     usedIds.add(id)
     out.push({ ...item, id })
   }

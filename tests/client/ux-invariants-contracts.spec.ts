@@ -75,12 +75,24 @@ const settle = async (ms = 20): Promise<void> => {
   await act(async () => { await new Promise(r => setTimeout(r, ms)) })
 }
 
-function setTextControl(el: HTMLInputElement | HTMLTextAreaElement, value: string): void {
-  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
-  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set
-  setter?.call(el, value)
-  el.dispatchEvent(new Event('input', { bubbles: true }))
-  el.dispatchEvent(new Event('change', { bubbles: true }))
+function setTextControl(
+  el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
+  value: string,
+  events: ReadonlyArray<'input' | 'change'> = ['input', 'change'],
+): void {
+  const proto = el instanceof HTMLTextAreaElement
+    ? HTMLTextAreaElement.prototype
+    : el instanceof HTMLSelectElement
+      ? HTMLSelectElement.prototype
+      : HTMLInputElement.prototype
+  const desc = Object.getOwnPropertyDescriptor(proto, 'value')
+  desc?.set?.call(el, value)
+  for (const type of events) el.dispatchEvent(new Event(type, { bubbles: true }))
+}
+
+function parseBodyJson(init?: RequestInit): Record<string, unknown> {
+  const raw = typeof init?.body === 'string' ? init.body : '{}'
+  return JSON.parse(raw) as Record<string, unknown>
 }
 
 beforeEach(() => {
@@ -178,9 +190,9 @@ describe('UX Contract 2: Editable surface dirty-state, load-guard & single-fligh
     let fileWrites = 0
     let routineCreates = 0
     let releaseWrite!: () => void
-    const writeGate = new Promise<void>(r => { releaseWrite = r })
+    const writeGate = new Promise<void>((r) => { releaseWrite = r })
     let releaseCreate!: () => void
-    const createGate = new Promise<void>(r => { releaseCreate = r })
+    const createGate = new Promise<void>((r) => { releaseCreate = r })
 
     const fetchFn: FetchLike = async (url, init) => {
       if (url.startsWith('api/cabinet.state')) return Response.json(makeBaseState())
@@ -256,9 +268,9 @@ describe('UX Contract 3: CabinetClientStore concurrency & out-of-order refresh m
   it('never drops overlapping refresh during mutation (BUG-399) and discards stale out-of-order refresh (BUG-195)', async () => {
     let rev = 1
     let releaseSlowRefresh!: () => void
-    const slowRefreshGate = new Promise<void>(r => { releaseSlowRefresh = r })
+    const slowRefreshGate = new Promise<void>((r) => { releaseSlowRefresh = r })
     let releaseMutation!: () => void
-    const mutationGate = new Promise<void>(r => { releaseMutation = r })
+    const mutationGate = new Promise<void>((r) => { releaseMutation = r })
     let stateCalls = 0
 
     const store = new CabinetClientStore(async (url) => {
@@ -316,7 +328,7 @@ describe('UX Contract 4: Host-seam shortcuts, brand home guard & depth-toggle ma
       slots: { inject: (_n, c) => c(), register: () => () => {} },
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
       sidebarRight: { mounted: { getSnapshot: () => mountedSid, subscribe: () => () => {} }, openTab: () => {}, openResource: () => {} },
-      uiWorkspace: { openSession: sid => { opened.push(sid) }, archiveSession: async sid => { archived.push(sid) } },
+      uiWorkspace: { openSession: (sid) => { opened.push(sid) }, archiveSession: async (sid) => { archived.push(sid) } },
     }
     registerBrandAndHome(ctx, store)
 
@@ -355,7 +367,7 @@ describe('UX Contract 4: Host-seam shortcuts, brand home guard & depth-toggle ma
     const store = new CabinetClientStore(async (url, init) => {
       if (url === 'api/cabinet.state') return Response.json(makeBaseState())
       if (url === 'api/cabinet.turn-intent') {
-        posted = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        posted = parseBodyJson(init)
         return Response.json({ ok: true, turnIntentBySession: { 'sess-chief': { depthMode: posted.depthMode, explicitDepth: true } } })
       }
       return Response.json({ ok: true })
@@ -409,7 +421,7 @@ describe('UX Contract 5: Round-3 DSH 0.2.2 UI/UX hardening (BUG-478..488)', () =
         return Response.json({ ok: true, content: '# Chief Memory\n- Keeps Q4 notes', mtimeMs: 100 })
       }
       if (url === 'api/cabinet.growth') {
-        const body = JSON.parse(String(init?.body ?? '{}')) as { action?: string; id?: string; decision?: string }
+        const body = parseBodyJson(init) as { action?: string; id?: string; decision?: string }
         if (body.action === 'resolve') {
           approveGrowthCalls++
           approvedIds.push(`${body.id ?? ''}:${body.decision ?? ''}`)
@@ -427,7 +439,10 @@ describe('UX Contract 5: Round-3 DSH 0.2.2 UI/UX hardening (BUG-478..488)', () =
     const ctx: ClientContext = {
       root: {},
       effect: fn => fn(),
-      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: id => { selectedPanels.push(id) } },
+      layout: {
+        panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} },
+        selectPanel: (id) => { selectedPanels.push(id) },
+      },
       sidebarRight: { mounted: { getSnapshot: () => 'sess-chief', subscribe: () => () => {} }, openTab: () => {}, openResource: () => {} },
     }
 
@@ -477,8 +492,11 @@ describe('UX Contract 5: Round-3 DSH 0.2.2 UI/UX hardening (BUG-478..488)', () =
     const memTab = mHub.el.querySelector('[data-testid="dsha-memhub-tab-memory"]') as HTMLButtonElement
     await act(async () => { memTab.click(); await Promise.resolve(); await Promise.resolve() })
     const seatSel = mHub.el.querySelector('[data-testid="dsha-memhub-seat-select"]') as HTMLSelectElement
-    const setSel = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!
-    await act(async () => { setSel.call(seatSel, 'chief'); seatSel.dispatchEvent(new Event('change', { bubbles: true })); await Promise.resolve(); await Promise.resolve() })
+    await act(async () => {
+      setTextControl(seatSel, 'chief', ['change'])
+      await Promise.resolve()
+      await Promise.resolve()
+    })
     const errBox = mHub.el.querySelector('[data-testid="dsha-memhub-seat-mem-error"]')
     expect(errBox).not.toBeNull()
     failSeatMem = false
@@ -494,8 +512,7 @@ describe('UX Contract 5: Round-3 DSH 0.2.2 UI/UX hardening (BUG-478..488)', () =
     expect(editBtn).toBeDefined()
     await act(async () => { editBtn.click(); await Promise.resolve() })
     const ta = mHub.el.querySelector('[data-testid="dsha-memhub-skill-body"]') as HTMLTextAreaElement
-    const setTa = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
-    await act(async () => { setTa.call(ta, '   '); ta.dispatchEvent(new Event('input', { bubbles: true })) })
+    await act(async () => { setTextControl(ta, '   ', ['input']) })
     const saveSkillBtn = mHub.el.querySelector('[data-testid="dsha-memhub-skill-save"]') as HTMLButtonElement
     await act(async () => { saveSkillBtn.click(); await Promise.resolve() })
     expect(saveSkillCalls).toBe(0)
@@ -510,7 +527,7 @@ describe('UX Contract 5: Round-3 DSH 0.2.2 UI/UX hardening (BUG-478..488)', () =
   it('BUG-479/480: Raw Files double-click save is single-flight and seat form validates authorizedDirs & expands collapsed advanced details', async () => {
     let fileSaveCalls = 0
     let releaseSave!: () => void
-    const saveGate = new Promise<void>(r => { releaseSave = r })
+    const saveGate = new Promise<void>((r) => { releaseSave = r })
     const store = new CabinetClientStore(async (url, init) => {
       if (url === 'api/cabinet.state') return Response.json(makeBaseState())
       if (url.startsWith('api/cabinet.file?')) return Response.json({ ok: true, content: '# Charter\nOriginal', mtimeMs: 42 })
@@ -529,8 +546,7 @@ describe('UX Contract 5: Round-3 DSH 0.2.2 UI/UX hardening (BUG-478..488)', () =
     const filesTab = m.el.querySelector('[data-testid="dsha-cab-tab-brain"]') as HTMLButtonElement
     await act(async () => { filesTab.click(); await Promise.resolve(); await Promise.resolve() })
     const ta = m.el.querySelector('textarea') as HTMLTextAreaElement
-    const setTa = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
-    await act(async () => { setTa.call(ta, '# Charter\nEdited'); ta.dispatchEvent(new Event('input', { bubbles: true })) })
+    await act(async () => { setTextControl(ta, '# Charter\nEdited', ['input']) })
     const saveBtn = m.el.querySelector('[data-testid="dsha-file-save"]') as HTMLButtonElement
     await act(async () => { saveBtn.click(); saveBtn.click() })
     expect(fileSaveCalls).toBe(1)
@@ -544,8 +560,7 @@ describe('UX Contract 5: Round-3 DSH 0.2.2 UI/UX hardening (BUG-478..488)', () =
     const advDetails = m.el.querySelector('[data-testid="dsha-seat-form-advanced"]') as HTMLDetailsElement
     expect(advDetails.open).toBe(false)
     const dirIn = m.el.querySelector('[data-testid="dsha-seat-dir-path"]') as HTMLInputElement
-    const setIn = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
-    await act(async () => { setIn.call(dirIn, 'relative/path'); dirIn.dispatchEvent(new Event('input', { bubbles: true })) })
+    await act(async () => { setTextControl(dirIn, 'relative/path', ['input']) })
     const addDirBtn = [...m.el.querySelectorAll('[data-testid="dsha-seat-form"] button')].find(b => b.textContent === '添加') as HTMLButtonElement
     await act(async () => { addDirBtn.click(); await Promise.resolve() })
     expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.textContent).toContain('绝对路径')
@@ -554,8 +569,8 @@ describe('UX Contract 5: Round-3 DSH 0.2.2 UI/UX hardening (BUG-478..488)', () =
     const nameIn = m.el.querySelector('[data-testid="dsha-seat-display-name"]') as HTMLInputElement
     const idIn = m.el.querySelector('[data-testid="dsha-seat-id"]') as HTMLInputElement
     await act(async () => {
-      setIn.call(nameIn, '测试席位'); nameIn.dispatchEvent(new Event('input', { bubbles: true }))
-      setIn.call(idIn, 'BAD ID!!'); idIn.dispatchEvent(new Event('input', { bubbles: true }))
+      setTextControl(nameIn, '测试席位', ['input'])
+      setTextControl(idIn, 'BAD ID!!', ['input'])
     })
     const saveSeatBtn = [...m.el.querySelectorAll('[data-testid="dsha-seat-form"] button')].find(b => b.textContent === '保存') as HTMLButtonElement
     await act(async () => { saveSeatBtn.click(); await Promise.resolve() })
@@ -572,7 +587,7 @@ describe('UX Contract 5: Round-3 DSH 0.2.2 UI/UX hardening (BUG-478..488)', () =
       effect: fn => fn(),
       commandUi: {
         register: () => () => {},
-        decorate: (d) => { decorated.push(d as never); return () => {} },
+        decorate: (d) => { decorated.push(d); return () => {} },
         dismiss: () => {},
       },
     }

@@ -66,7 +66,7 @@ describe('cabinet service contracts on the real stack', () => {
 
     // The workspace registry is pruned: the retired cabinet workspace no longer pins the old desk.
     const workspaces = harness.ctx.workspaceRegistry.list()
-    expect(workspaces.some(w => String(w.path) === newDesk)).toBe(true)
+    expect(workspaces.some(w => w.path === newDesk)).toBe(true)
   }, 30_000)
 
   it('BUG-437: relocation never overwrites an existing target file and reports the conflict', async () => {

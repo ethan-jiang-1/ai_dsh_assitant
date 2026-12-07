@@ -47,7 +47,8 @@ function formatPeerDirectoryLine(peerId: string, peerMap: ReadonlyMap<string, Se
   const peer = peerMap.get(peerId)
   if (peer === undefined) return `  - ${peerId}`
   const cue = peer.routing?.whenToConsult?.trim() || peer.roleSummary
-  const clampedCue = [...cue].length > 28 ? `${[...cue].slice(0, 27).join('')}…` : cue
+  const cueChars = Array.from(cue)
+  const clampedCue = cueChars.length > 28 ? `${cueChars.slice(0, 27).join('')}…` : cue
   const clearanceTag = peer.clearance === 'confidential' ? 'conf' : 'int'
   return `  - \`${peer.id}\` (${peer.displayName}|${tierShortTag(peer.preset)}|${clearanceTag}): ${clampedCue}`
 }

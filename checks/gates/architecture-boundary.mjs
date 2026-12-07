@@ -6,6 +6,9 @@
  *   3. Native `ui-sidebar` preservation (never `disabled: true`).
  *   4. Three-tier capability preset physical isolation (`cabinet-general` / `cabinet-external` / `cabinet-sealed`).
  */
+import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { posix, resolve } from 'node:path'
 import ts from 'typescript'
 import { guardDirectExecution, parseCordisYaml, stripCodeComments } from './shared.mjs'
 
@@ -560,6 +563,488 @@ export function hostFsGatewayProblems({ hostSources }) {
     const allowedRawWriters = norm.endsWith('/host/host-fs-gateway.ts') || norm.endsWith('/host/observability.ts')
     if (!allowedRawWriters && /\b(?:writeFileSync|appendFileSync)\b/.test(code)) {
       problems.push(`${file.path}: forbids raw writeFileSync/appendFileSync outside host-fs-gateway.ts / observability.ts — route durable writes through cabinet-core or host-fs-gateway.ts`)
+    }
+  }
+  return problems
+}
+
+const NODE_LOADER_FIELDS = new Set(['name', 'inject', 'Config', 'reusable', 'apply'])
+const CLIENT_FACTORY_FIELDS = new Set(['name', 'inject', 'Config', 'reusable', 'apply'])
+
+/** @param {ts.Node} node @param {ts.SyntaxKind} kind */
+function hasModifier(node, kind) {
+  return ts.canHaveModifiers(node) && (ts.getModifiers(node)?.some(m => m.kind === kind) ?? false)
+}
+
+/** @param {ts.BindingName} name @returns {string[]} */
+function bindingNames(name) {
+  if (ts.isIdentifier(name)) return [name.text]
+  return name.elements.flatMap(el => ts.isOmittedExpression(el) ? [] : bindingNames(el.name))
+}
+
+/** @param {ts.Symbol} symbol @param {ts.TypeChecker} checker */
+function isTypeOnlyAlias(symbol, checker) {
+  /** @type {Set<ts.Symbol>} */
+  const seen = new Set()
+  /** @type {ts.Symbol | undefined} */
+  let current = symbol
+  while (current !== undefined && !seen.has(current)) {
+    seen.add(current)
+    if (current.declarations?.some(d => ts.isTypeOnlyImportOrExportDeclaration(d)) === true) return true
+    if ((current.flags & ts.SymbolFlags.Alias) === 0) return false
+    current = checker.getImmediateAliasedSymbol(current)
+  }
+  return false
+}
+
+/** @param {ts.Symbol} symbol @param {ts.TypeChecker} checker */
+function resolveAliasSafe(symbol, checker) {
+  return (symbol.flags & ts.SymbolFlags.Alias) !== 0 ? checker.getAliasedSymbol(symbol) : symbol
+}
+
+/** @param {ts.Symbol} symbol @param {ts.TypeChecker} checker */
+function resolvedTarget(symbol, checker) {
+  const target = resolveAliasSafe(symbol, checker)
+  return (target.declarations ?? []).length === 0 ? undefined : target
+}
+
+/**
+ * @typedef {{ node: ts.Node | undefined, symbol: ts.Symbol | undefined }} RuntimeExportEntry
+ * @typedef {Map<ts.Symbol, Map<string, RuntimeExportEntry>>} RuntimeExportCache
+ */
+
+/**
+ * @param {ts.Symbol} moduleSymbol
+ * @param {ts.TypeChecker} checker
+ * @param {RuntimeExportCache} cache
+ * @returns {Map<string, RuntimeExportEntry>}
+ */
+function runtimeExportsOfModule(moduleSymbol, checker, cache) {
+  const cached = cache.get(moduleSymbol)
+  if (cached !== undefined) return cached
+  /** @type {Map<string, RuntimeExportEntry>} */
+  const result = new Map()
+  cache.set(moduleSymbol, result)
+  const file = moduleSymbol.valueDeclaration
+  if (file === undefined || !ts.isSourceFile(file) || file.isDeclarationFile) {
+    for (const exported of checker.getExportsOfModule(moduleSymbol)) {
+      if (isTypeOnlyAlias(exported, checker)) continue
+      const target = resolvedTarget(exported, checker)
+      if (target === undefined || (target.flags & ts.SymbolFlags.Value) !== 0) {
+        result.set(exported.name, { node: undefined, symbol: target })
+      }
+    }
+    return result
+  }
+  const table = new Map(checker.getExportsOfModule(moduleSymbol).map(sym => [sym.name, sym]))
+  /** @param {string} exportName */
+  const own = (exportName) => {
+    const sym = table.get(exportName)
+    return sym === undefined ? undefined : resolvedTarget(sym, checker)
+  }
+  /** @param {string} exportName @param {ts.Node} node @param {ts.Symbol | undefined} symbol */
+  const add = (exportName, node, symbol) => {
+    if (!result.has(exportName)) result.set(exportName, { node, symbol })
+  }
+  /** @type {ts.ExportDeclaration[]} */
+  const stars = []
+  /** @param {ts.Expression} specifier */
+  const moduleRuntimeExports = (specifier) => {
+    const sym = checker.getSymbolAtLocation(specifier)
+    return sym === undefined ? undefined : runtimeExportsOfModule(sym, checker, cache)
+  }
+  for (const statement of file.statements) {
+    if (ts.isExportDeclaration(statement)) {
+      if (statement.isTypeOnly) continue
+      const clause = statement.exportClause
+      const specifier = statement.moduleSpecifier
+      if (clause === undefined) {
+        stars.push(statement)
+      } else if (ts.isNamespaceExport(clause)) {
+        add(clause.name.text, clause, specifier === undefined ? undefined : checker.getSymbolAtLocation(specifier))
+      } else {
+        for (const el of clause.elements) {
+          if (el.isTypeOnly) continue
+          if (specifier === undefined) {
+            const local = checker.getExportSpecifierLocalTargetSymbol(el)
+            if (local !== undefined && isTypeOnlyAlias(local, checker)) continue
+            const target = local === undefined ? undefined : resolvedTarget(local, checker)
+            if (target === undefined || (target.flags & ts.SymbolFlags.Value) !== 0) add(el.name.text, el, target)
+          } else {
+            const srcExports = moduleRuntimeExports(specifier)
+            const reexp = srcExports?.get((el.propertyName ?? el.name).text)
+            if (srcExports === undefined || reexp !== undefined) add(el.name.text, el, reexp?.symbol)
+          }
+        }
+      }
+    } else if (ts.isExportAssignment(statement)) {
+      if (statement.isExportEquals !== true) add('default', statement, own('default'))
+    } else if (hasModifier(statement, ts.SyntaxKind.ExportKeyword) && !hasModifier(statement, ts.SyntaxKind.DeclareKeyword)) {
+      const asDefault = hasModifier(statement, ts.SyntaxKind.DefaultKeyword) ? 'default' : undefined
+      if (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) {
+        const exportName = asDefault ?? statement.name?.text
+        if (exportName !== undefined) add(exportName, statement, own(exportName))
+      } else if (ts.isVariableStatement(statement)) {
+        for (const decl of statement.declarationList.declarations) {
+          for (const exportName of bindingNames(decl.name)) add(exportName, decl, own(exportName))
+        }
+      } else if (ts.isEnumDeclaration(statement)) {
+        if (!hasModifier(statement, ts.SyntaxKind.ConstKeyword)) add(statement.name.text, statement, own(statement.name.text))
+      } else if (ts.isModuleDeclaration(statement) && ts.isIdentifier(statement.name)) {
+        const ns = own(statement.name.text)
+        if (ns !== undefined && (ns.flags & ts.SymbolFlags.ValueModule) !== 0) {
+          add(statement.name.text, statement, ns)
+        }
+      }
+    }
+  }
+  const explicit = new Set(result.keys())
+  for (const star of stars) {
+    const srcExports = star.moduleSpecifier === undefined ? undefined : moduleRuntimeExports(star.moduleSpecifier)
+    if (srcExports === undefined) {
+      add('*', star, undefined)
+      continue
+    }
+    for (const [exportName, { symbol }] of srcExports) {
+      if (exportName !== 'default' && !explicit.has(exportName)) add(exportName, star, symbol)
+    }
+  }
+  return result
+}
+
+/** @param {ts.Program} program @param {ts.TypeChecker} checker @param {string} repoRoot */
+function resolveCordisServiceSymbol(program, checker, repoRoot) {
+  const resolved = ts.resolveModuleName(
+    '@deepseek-ai/cordis',
+    resolve(repoRoot, 'package.json'),
+    program.getCompilerOptions(),
+    ts.sys,
+  ).resolvedModule
+  const sf = resolved === undefined ? undefined : program.getSourceFile(resolved.resolvedFileName)
+  const modSym = sf === undefined ? undefined : checker.getSymbolAtLocation(sf)
+  if (modSym === undefined) return undefined
+  const serviceSym = checker.getExportsOfModule(modSym).find(s => s.name === 'Service')
+  return serviceSym === undefined ? undefined : resolveAliasSafe(serviceSym, checker)
+}
+
+/**
+ * @param {ts.Type} type
+ * @param {ts.TypeChecker} checker
+ * @param {(sym: ts.Symbol) => boolean} isRoot
+ * @param {Set<ts.Type>} seen
+ * @returns {boolean}
+ */
+function reachesAllowedClassRoot(type, checker, isRoot, seen) {
+  if (seen.has(type)) return false
+  seen.add(type)
+  if (type.isIntersection()) return type.types.some(part => reachesAllowedClassRoot(part, checker, isRoot, seen))
+  const isRef = (type.flags & ts.TypeFlags.Object) !== 0 && ((/** @type {ts.ObjectType} */ (type)).objectFlags & ts.ObjectFlags.Reference) !== 0
+  const declared = isRef ? (/** @type {ts.TypeReference} */ (type)).target : type
+  const sym = declared.getSymbol()
+  if (sym !== undefined && isRoot(sym)) return true
+  return declared.isClassOrInterface()
+    && checker.getBaseTypes(declared).some(base => reachesAllowedClassRoot(base, checker, isRoot, seen))
+}
+
+/**
+ * @param {ts.Symbol} symbol
+ * @param {ts.TypeChecker} checker
+ * @param {ReadonlySet<string>} allowedNames
+ * @returns {boolean}
+ */
+function astExtendsNamedBase(symbol, checker, allowedNames) {
+  for (const decl of symbol.declarations ?? []) {
+    if (!ts.isClassDeclaration(decl) && !ts.isClassExpression(decl)) continue
+    for (const clause of decl.heritageClauses ?? []) {
+      for (const exprType of clause.types) {
+        if (ts.isIdentifier(exprType.expression) && allowedNames.has(exprType.expression.text)) {
+          const baseSym = checker.getSymbolAtLocation(exprType.expression)
+          const srcText = decl.getSourceFile().getFullText()
+          if (exprType.expression.text === 'Error') return true
+          if (srcText.includes('@deepseek-ai/cordis')) return true
+          if (baseSym !== undefined && astExtendsNamedBase(resolveAliasSafe(baseSym, checker), checker, allowedNames)) return true
+        }
+      }
+    }
+  }
+  return false
+}
+
+/**
+ * Gate 2 (DSH `verify-plugin-entry-exports` parity):
+ *   1. Every Node plugin entry (`src/index.ts`, `src/roster.ts`) must export ONLY protocol
+ *      slots (`{ name, inject, Config, reusable, apply }`), types, and classes constructing
+ *      Cordis `Service` or `Error`. Any extra runtime export (helpers, loggers, handlers) fails.
+ *   2. Browser client entry (`src/client/index.ts`) `clientFactory` returned object literal must
+ *      carry ONLY protocol keys (`{ inject, apply, name, reusable, Config }`).
+ * @param {{ repoRoot?: string, entries: Array<{ path: string, text: string }>, clientEntry?: { path: string, text: string } }} input
+ * @returns {string[]}
+ */
+export function pluginEntryExtraExportProblems({ repoRoot = process.cwd(), entries, clientEntry }) {
+  /** @type {string[]} */
+  const problems = []
+  if (entries.length > 0) {
+    /** @type {ts.CompilerOptions} */
+    let options = {
+      target: ts.ScriptTarget.ES2024,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      allowImportingTsExtensions: true,
+      noEmit: true,
+      skipLibCheck: true,
+    }
+    const cfgPath = resolve(repoRoot, 'tsconfig.base.json')
+    if (existsSync(cfgPath)) {
+      const cfg = ts.readConfigFile(cfgPath, p => ts.sys.readFile(p))
+      if (cfg.config !== undefined) {
+        const parsed = ts.parseJsonConfigFileContent(cfg.config, ts.sys, repoRoot)
+        options = { ...parsed.options, noEmit: true, composite: false, declaration: false, declarationMap: false, sourceMap: false, incremental: false }
+      }
+    }
+    const overrides = new Map(entries.map(e => [resolve(repoRoot, e.path), e.text]))
+    const baseHost = ts.createCompilerHost(options, true)
+    /** @type {ts.CompilerHost} */
+    const host = {
+      ...baseHost,
+      fileExists: file => overrides.has(resolve(file)) || baseHost.fileExists(file),
+      readFile: file => overrides.get(resolve(file)) ?? baseHost.readFile(file),
+      getSourceFile: (fileName, lang, onErr, shouldCreate) => {
+        const overrideText = overrides.get(resolve(fileName))
+        if (overrideText !== undefined) return ts.createSourceFile(fileName, overrideText, lang, true)
+        return baseHost.getSourceFile(fileName, lang, onErr, shouldCreate)
+      },
+    }
+    const rootNames = entries.map(e => resolve(repoRoot, e.path))
+    const program = ts.createProgram(rootNames, options, host)
+    const checker = program.getTypeChecker()
+    const cordisSym = resolveCordisServiceSymbol(program, checker, repoRoot)
+    /** @type {RuntimeExportCache} */
+    const cache = new Map()
+    /** @param {ts.Symbol} sym */
+    const isRoot = sym => sym === cordisSym
+      || (sym.name === 'Error' && (sym.declarations ?? []).some(d => program.isSourceFileDefaultLibrary(d.getSourceFile())))
+
+    for (const entry of entries) {
+      const abs = resolve(repoRoot, entry.path)
+      const sf = program.getSourceFile(abs)
+      const modSym = sf === undefined ? undefined : checker.getSymbolAtLocation(sf)
+      if (sf === undefined || modSym === undefined) continue
+      const exportsMap = runtimeExportsOfModule(modSym, checker, cache)
+      const isFunctionPlugin = exportsMap.get('apply')?.symbol !== undefined
+      const pluginDefaultSym = exportsMap.get('default')?.symbol
+      for (const [exportName, { node, symbol }] of exportsMap) {
+        if (isFunctionPlugin && NODE_LOADER_FIELDS.has(exportName)) continue
+        if (!isFunctionPlugin && pluginDefaultSym !== undefined && symbol === pluginDefaultSym) continue
+        if (exportName !== 'default' && symbol !== undefined) {
+          const sigs = checker.getTypeOfSymbol(symbol).getConstructSignatures()
+          const constructsRoot = sigs.length > 0 && sigs.every(sig => reachesAllowedClassRoot(sig.getReturnType(), checker, isRoot, new Set()))
+          // Fallback ONLY when @deepseek-ai/cordis is absent in isolated unit sandboxes or unpopulated submodule clones
+          const fallbackService = cordisSym === undefined && astExtendsNamedBase(symbol, checker, new Set(['Service', 'Error']))
+          if (constructsRoot || fallbackService) continue
+        }
+        const line = node === undefined ? 1 : sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+        problems.push(`${entry.path}:${line}: forbids extra runtime export "${exportName}" from plugin entry (keep only name/inject/Config/reusable/apply, types, and Service/Error classes)`)
+      }
+    }
+  }
+
+  if (clientEntry !== undefined) {
+    const sf = ts.createSourceFile(clientEntry.path, clientEntry.text, ts.ScriptTarget.Latest, true)
+    /** @param {ts.FunctionDeclaration | ts.FunctionExpression} fnNode */
+    const checkReturnLiteral = (fnNode) => {
+      /** @param {ts.Expression} expr */
+      const inspectExpr = (expr) => {
+        let inner = expr
+        while (ts.isParenthesizedExpression(inner) || ts.isAsExpression(inner) || ts.isSatisfiesExpression(inner)) inner = inner.expression
+        if (!ts.isObjectLiteralExpression(inner)) return
+        for (const prop of inner.properties) {
+          if (ts.isSpreadAssignment(prop)) {
+            const line = sf.getLineAndCharacterOfPosition(prop.getStart(sf)).line + 1
+            problems.push(`${clientEntry.path}:${line}: clientFactory return must not spread arbitrary keys`)
+            continue
+          }
+          const propName = prop.name !== undefined && (ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name))
+            ? prop.name.text
+            : undefined
+          if (propName !== undefined && !CLIENT_FACTORY_FIELDS.has(propName)) {
+            const line = sf.getLineAndCharacterOfPosition(prop.getStart(sf)).line + 1
+            problems.push(`${clientEntry.path}:${line}: clientFactory forbids extra key "${propName}" (keep only name/inject/Config/reusable/apply)`)
+          }
+        }
+      }
+      if (fnNode.body && !ts.isBlock(fnNode.body)) {
+        inspectExpr(fnNode.body)
+        return
+      }
+      /** @param {ts.Node} node */
+      const walkBody = (node) => {
+        if (ts.isFunctionLike(node) && node !== fnNode) return
+        if (ts.isReturnStatement(node) && node.expression !== undefined) inspectExpr(node.expression)
+        ts.forEachChild(node, walkBody)
+      }
+      if (fnNode.body) walkBody(fnNode.body)
+    }
+    /** @param {ts.Node} node */
+    const visitClient = (node) => {
+      if ((ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node)) && node.name?.text === 'clientFactory') {
+        checkReturnLiteral(node)
+      }
+      ts.forEachChild(node, visitClient)
+    }
+    visitClient(sf)
+  }
+  return problems
+}
+
+/** @param {ts.Node} node @param {ts.SourceFile} sf */
+function unknownCastFingerprint(node, sf) {
+  /** @type {string[]} */
+  const tokens = []
+  /** @param {ts.Node} child */
+  const visit = (child) => {
+    if (ts.isJSDoc(child)) return
+    if (ts.isToken(child)) tokens.push(child.getText(sf))
+    else child.getChildren(sf).forEach(visit)
+  }
+  visit(node)
+  return createHash('sha256').update(JSON.stringify(tokens)).digest('hex')
+}
+
+/** @param {ts.TypeNode} type @returns {boolean} */
+function assertsUnknownType(type) {
+  if (ts.isParenthesizedTypeNode(type)) return assertsUnknownType(type.type)
+  return type.kind === ts.SyntaxKind.UnknownKeyword
+    || (ts.isUnionTypeNode(type) && type.types.some(assertsUnknownType))
+}
+
+/**
+ * Scan authored TS/TSX files for direct assertions to `unknown` (`as unknown`, `<unknown>`, or
+ * unions containing `unknown`) matching `vendor/dsh/scripts/verify-no-unknown-casts.ts`.
+ * @param {Array<{ path: string, text: string }>} files
+ * @returns {Array<{ file: string, line: number, fingerprint: string }>}
+ */
+function findUnknownCastsInFiles(files) {
+  /** @type {Array<{ file: string, line: number, fingerprint: string }>} */
+  const casts = []
+  for (const f of files) {
+    const file = f.path.replaceAll('\\', '/').replace(/^\.\//, '')
+    const sf = ts.createSourceFile(file, f.text, ts.ScriptTarget.Latest, true)
+    /** @param {ts.Node} node */
+    const visit = (node) => {
+      if ((ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) && assertsUnknownType(node.type)) {
+        casts.push({
+          file,
+          line: sf.getLineAndCharacterOfPosition(node.type.getStart(sf)).line + 1,
+          fingerprint: unknownCastFingerprint(node, sf),
+        })
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+  }
+  return casts
+}
+
+/**
+ * Gate 2 (DSH `verify-no-unknown-casts` parity):
+ * Ratchets direct casts to `unknown` against `checks/gates/unknown-casts.baseline.json`.
+ * Forbids new or increased casts AND flags retired baseline entries that should be pruned.
+ * @param {{ files: Array<{ path: string, text: string }>, baseline: Record<string, Record<string, number>> }} input
+ * @returns {string[]}
+ */
+export function unknownCastRatchetProblems({ files, baseline }) {
+  /** @type {string[]} */
+  const problems = []
+  if (typeof baseline !== 'object' || baseline === null || Array.isArray(baseline)) {
+    return ['unknown-casts.baseline.json must be a file-to-counts object']
+  }
+  /** @type {Record<string, Record<string, number>>} */
+  const remaining = {}
+  for (const [file, counts] of Object.entries(baseline)) {
+    if (file.startsWith('/') || file.includes('\\') || file.split('/').includes('..')
+      || typeof counts !== 'object' || counts === null || Array.isArray(counts) || Object.keys(counts).length === 0) {
+      problems.push(`unknown-casts.baseline.json: invalid entry for "${file}"`)
+      continue
+    }
+    /** @type {Record<string, number>} */
+    const bucket = {}
+    for (const [fp, count] of Object.entries(counts)) {
+      if (!/^[a-f0-9]{64}$/u.test(fp) || typeof count !== 'number' || !Number.isSafeInteger(count) || count <= 0) {
+        problems.push(`unknown-casts.baseline.json: invalid count for ${file}:${fp}`)
+      } else {
+        bucket[fp] = count
+      }
+    }
+    remaining[file] = bucket
+  }
+
+  const casts = findUnknownCastsInFiles(files)
+  for (const cast of casts) {
+    const counts = remaining[cast.file]
+    const allowance = counts?.[cast.fingerprint] ?? 0
+    if (counts !== undefined && allowance > 0) {
+      counts[cast.fingerprint] = allowance - 1
+    } else {
+      problems.push(`${cast.file}:${cast.line}: new cast to unknown (${cast.fingerprint}) is forbidden — narrow or type the value cleanly`)
+    }
+  }
+  for (const [file, counts] of Object.entries(remaining)) {
+    for (const [fp, left] of Object.entries(counts)) {
+      if (left > 0) {
+        problems.push(`${file} (${fp}): retired unknown cast still in checks/gates/unknown-casts.baseline.json (count ${left}) — prune stale entry`)
+      }
+    }
+  }
+  return problems
+}
+
+/**
+ * Gate 2 (DSH `verify-client-domain-graph` parity):
+ * Enforces 3-layer directory isolation inside `src/client/`:
+ *   - Layer 0 (`sharedDirs`, default `chrome/` + `contract/`): shared infrastructure/contracts.
+ *   - Layer 1 (domain subdirs `home/`, `hub/`, etc. and top-level feature modules): domain subdirs
+ *     must not import sibling domains; non-assembly top-level modules must not import domain subdirs.
+ *   - Layer 2 (`assemblyFiles`, default `index.ts`, `index.tsx`, `apply.ts`): may assemble across domains.
+ * @param {{ clientSources: Array<{ path: string, text: string }>, sharedDirs?: ReadonlySet<string>, assemblyFiles?: ReadonlySet<string> }} input
+ * @returns {string[]}
+ */
+export function clientDomainGraphProblems({
+  clientSources,
+  sharedDirs = new Set(['chrome', 'contract']),
+  assemblyFiles = new Set(['apply.ts', 'index.ts', 'index.tsx']),
+}) {
+  /** @type {string[]} */
+  const problems = []
+  /** @param {string} rawPath */
+  const toClientRel = (rawPath) => {
+    const norm = rawPath.replaceAll('\\', '/')
+    const marker = '/src/client/'
+    const idx = norm.indexOf(marker)
+    if (idx >= 0) return norm.slice(idx + marker.length)
+    return norm.startsWith('src/client/') ? norm.slice('src/client/'.length) : norm
+  }
+  /** @param {string} rel */
+  const domainOf = (rel) => {
+    const ix = rel.indexOf('/')
+    return ix === -1 ? '' : rel.slice(0, ix)
+  }
+
+  for (const file of clientSources) {
+    const rel = toClientRel(file.path)
+    const fromDomain = domainOf(rel)
+    if (fromDomain === '' && assemblyFiles.has(rel)) continue
+    const pre = ts.preProcessFile(file.text, true, true)
+    for (const imp of pre.importedFiles) {
+      const spec = imp.fileName
+      if (!spec.startsWith('.')) continue
+      const target = posix.normalize(posix.join(posix.dirname(rel), spec))
+      if (target === '..' || target.startsWith('../')) continue
+      const toDomain = domainOf(target)
+      if (toDomain === '' || sharedDirs.has(toDomain) || fromDomain === toDomain) continue
+      const reason = fromDomain === ''
+        ? `top-level non-assembly file imports domain "${toDomain}" (only index.ts / apply.ts may assemble)`
+        : `domain "${fromDomain}" imports sibling domain "${toDomain}" (route shared helpers through shared contract/chrome layer)`
+      problems.push(`${file.path} -> ${spec}: ${reason}`)
     }
   }
   return problems

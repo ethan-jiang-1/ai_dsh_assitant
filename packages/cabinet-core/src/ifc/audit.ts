@@ -43,8 +43,8 @@ export function readIfcAuditEntries(dataDir: string, limit = 100): readonly IfcA
   const parsed: IfcAuditEntry[] = []
   for (const line of lines.slice(-limit)) {
     try {
-      const obj = JSON.parse(line) as IfcAuditEntry
-      if (obj && typeof obj === 'object' && typeof obj.kind === 'string') parsed.push(obj)
+      const obj = JSON.parse(line) as IfcAuditEntry | null | undefined
+      if (obj != null && typeof obj === 'object' && typeof obj.kind === 'string') parsed.push(obj)
     } catch {
       // Skip torn trailing line rather than crashing audit viewer
     }

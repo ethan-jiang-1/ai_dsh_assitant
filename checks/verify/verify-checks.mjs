@@ -13,6 +13,9 @@ export {
   privateMockRegressionProblems,
   hostFsGatewayProblems,
   topLevelAwaitProblems,
+  pluginEntryExtraExportProblems,
+  unknownCastRatchetProblems,
+  clientDomainGraphProblems,
 } from '../gates/architecture-boundary.mjs'
 export {
   pinProblems,
@@ -28,6 +31,8 @@ export {
   importResolutionProblems,
   runtimeTsconfigProblems,
   gateWiringProblems,
+  languageDisciplineProblems,
+  exportJsdocProblems,
 } from '../gates/resolution.mjs'
 export {
   compositionHygieneProblems,
@@ -48,6 +53,7 @@ export {
   selfContainmentProblems,
   builtEsmExportProblems,
   publishedClosureProblems,
+  nodeNextTypesProblems,
 } from '../gates/self-containment.mjs'
 export {
   docsLinksAndPathsProblems,

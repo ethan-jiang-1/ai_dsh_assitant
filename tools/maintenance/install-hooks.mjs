@@ -1,13 +1,20 @@
 #!/usr/bin/env node
 /**
- * Optional, reversible Git `pre-push` hook installer (`pnpm install-hooks`).
+ * Optional, reversible Git `pre-commit` & `pre-push` hook installer (`pnpm install-hooks`).
  *
  * Usage:
  *   pnpm install-hooks -- --install [--force] [--git-dir <dir>]
  *   pnpm install-hooks -- --uninstall [--force] [--git-dir <dir>]
  *   pnpm install-hooks -- --check [--git-dir <dir>]
  *
- * Hook behavior:
+ * `pre-commit` behavior:
+ *   1. Honors `CABINET_SKIP_PRE_COMMIT_HOOK=1` as an explicit bypass.
+ *   2. Blocks if `vendor/dsh` has local modifications, untracked files, or non-detached HEAD.
+ *   3. Runs `git diff --cached --check` to catch whitespace/conflict markers.
+ *   4. Runs fast staged `oxlint --config .oxlintrc.staged.json --fix` on staged TS/TSX/MTS/CTS files
+ *      outside `vendor/` (up to 2 passes) and re-stages auto-fixed files via `git add --`.
+ *
+ * `pre-push` behavior:
  *   1. Honors `CABINET_SKIP_PRE_PUSH_HOOK=1` as an explicit bypass.
  *   2. Runs `pnpm typecheck && pnpm verify:fast` before every push.
  *   3. Classifies changed paths in pushed refs and prints supplemental
@@ -107,6 +114,81 @@ export function classifyChangedSurfaces(paths) {
 }
 
 /**
+ * Shared POSIX sh snippet enforcing the read-only `vendor/dsh` iron rule.
+ * @param {'pre-commit' | 'pre-push'} hookLabel
+ * @returns {string}
+ */
+function renderVendorCleanGuard(hookLabel) {
+  return `if [ -d "vendor/dsh/.git" ] || [ -f "vendor/dsh/.git" ]; then
+  if [ -n "$(git -C vendor/dsh status --porcelain 2>/dev/null || true)" ]; then
+    echo "[${hookLabel}] BLOCKED: vendor/dsh is strictly read-only and has local modifications or untracked files." >&2
+    exit 1
+  fi
+  if branch="$(git -C vendor/dsh symbolic-ref -q --short HEAD 2>/dev/null)"; then
+    if [ -n "$branch" ]; then
+      echo "[${hookLabel}] BLOCKED: vendor/dsh must stay detached at its pinned tag, not on branch '$branch'." >&2
+      exit 1
+    fi
+  fi
+fi`
+}
+
+/**
+ * Render the POSIX sh script written to `.git/hooks/pre-commit`.
+ * @returns {string}
+ */
+export function renderPreCommitHook() {
+  return `#!/usr/bin/env sh
+${MANAGED_HOOK_MARKER}
+set -eu
+
+if [ "\${CABINET_SKIP_PRE_COMMIT_HOOK:-0}" = "1" ]; then
+  echo "[pre-commit] skipped because CABINET_SKIP_PRE_COMMIT_HOOK=1"
+  exit 0
+fi
+
+root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+cd "$root"
+
+${renderVendorCleanGuard('pre-commit')}
+
+if ! git diff --cached --check; then
+  echo "[pre-commit] BLOCKED: git diff --cached --check found whitespace errors or conflict markers." >&2
+  exit 1
+fi
+
+staged_all="$(git diff --cached --name-only --diff-filter=ACM)"
+staged_ts="$(printf '%s\\n' "$staged_all" | grep -E '\\.(ts|tsx|mts|cts)$' | grep -v '^vendor/' || true)"
+if [ -n "$staged_ts" ]; then
+  oxlint_bin="./node_modules/.bin/oxlint"
+  if [ ! -x "$oxlint_bin" ]; then
+    oxlint_bin="$(command -v oxlint 2>/dev/null || true)"
+  fi
+  if [ -z "$oxlint_bin" ]; then
+    echo "[pre-commit] BLOCKED: oxlint binary not found (run pnpm install)." >&2
+    exit 1
+  fi
+  OLD_IFS="$IFS"
+  IFS='
+'
+  set -f
+  # shellcheck disable=SC2086
+  set -- $staged_ts
+  set +f
+  IFS="$OLD_IFS"
+  pass1=0
+  "$oxlint_bin" --config .oxlintrc.staged.json --disable-nested-config --no-error-on-unmatched-pattern --fix "$@" || pass1=$?
+  changed_by_fix="$(git diff --name-only -- "$@" || true)"
+  if [ "$pass1" -ne 0 ] || [ -n "$changed_by_fix" ]; then
+    git add -- "$@"
+    "$oxlint_bin" --config .oxlintrc.staged.json --disable-nested-config --no-error-on-unmatched-pattern --fix "$@"
+  fi
+  git add -- "$@"
+fi
+`
+}
+
+/**
  * Render the POSIX sh script written to `.git/hooks/pre-push`.
  * @returns {string}
  */
@@ -126,18 +208,7 @@ push_refs="$(cat || true)"
 root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 cd "$root"
 
-if [ -d "vendor/dsh/.git" ] || [ -f "vendor/dsh/.git" ]; then
-  if [ -n "$(git -C vendor/dsh status --porcelain 2>/dev/null || true)" ]; then
-    echo "[pre-push] BLOCKED: vendor/dsh is strictly read-only and has local modifications or untracked files." >&2
-    exit 1
-  fi
-  if branch="$(git -C vendor/dsh symbolic-ref -q --short HEAD 2>/dev/null)"; then
-    if [ -n "$branch" ]; then
-      echo "[pre-push] BLOCKED: vendor/dsh must stay detached at its pinned tag, not on branch '$branch'." >&2
-      exit 1
-    fi
-  fi
-fi
+${renderVendorCleanGuard('pre-push')}
 
 echo "[pre-push] running fast pre-push baseline: pnpm typecheck && pnpm verify:fast"
 pnpm typecheck
@@ -211,13 +282,13 @@ export function resolveHooksDir(options = {}) {
 }
 
 /**
- * Inspect whether the managed `pre-push` hook is present and executable.
+ * @param {'pre-commit' | 'pre-push'} hookName
  * @param {{ root?: string, gitDir?: string }} [options]
  * @returns {{ status: 'installed' | 'absent' | 'unmanaged' | 'not-executable', path: string, executable: boolean }}
  */
-export function checkPrePushHook(options = {}) {
+function checkManagedHook(hookName, options = {}) {
   const hooksDir = resolveHooksDir(options)
-  const hookPath = join(hooksDir, 'pre-push')
+  const hookPath = join(hooksDir, hookName)
   if (!existsSync(hookPath)) {
     return { status: 'absent', path: hookPath, executable: false }
   }
@@ -236,13 +307,14 @@ export function checkPrePushHook(options = {}) {
 }
 
 /**
- * Install (or update) the managed `pre-push` hook without silently overwriting foreign hooks.
+ * @param {'pre-commit' | 'pre-push'} hookName
+ * @param {() => string} render
  * @param {{ root?: string, gitDir?: string, force?: boolean }} [options]
  * @returns {{ status: 'installed' | 'refused-unmanaged', path: string, overwritten: boolean }}
  */
-export function installPrePushHook(options = {}) {
+function installManagedHook(hookName, render, options = {}) {
   const hooksDir = resolveHooksDir(options)
-  const hookPath = join(hooksDir, 'pre-push')
+  const hookPath = join(hooksDir, hookName)
   const exists = existsSync(hookPath)
   if (exists) {
     const current = readFileSync(hookPath, 'utf8')
@@ -251,19 +323,19 @@ export function installPrePushHook(options = {}) {
     }
   }
   mkdirSync(hooksDir, { recursive: true })
-  writeFileSync(hookPath, renderPrePushHook(), { encoding: 'utf8', mode: 0o755 })
+  writeFileSync(hookPath, render(), { encoding: 'utf8', mode: 0o755 })
   chmodSync(hookPath, 0o755)
   return { status: 'installed', path: hookPath, overwritten: exists }
 }
 
 /**
- * Uninstall the managed `pre-push` hook (refusing foreign hooks unless `--force` is set).
+ * @param {'pre-commit' | 'pre-push'} hookName
  * @param {{ root?: string, gitDir?: string, force?: boolean }} [options]
  * @returns {{ status: 'removed' | 'absent' | 'refused-unmanaged', path: string }}
  */
-export function uninstallPrePushHook(options = {}) {
+function uninstallManagedHook(hookName, options = {}) {
   const hooksDir = resolveHooksDir(options)
-  const hookPath = join(hooksDir, 'pre-push')
+  const hookPath = join(hooksDir, hookName)
   if (!existsSync(hookPath)) {
     return { status: 'absent', path: hookPath }
   }
@@ -273,6 +345,57 @@ export function uninstallPrePushHook(options = {}) {
   }
   rmSync(hookPath)
   return { status: 'removed', path: hookPath }
+}
+
+/**
+ * Inspect whether the managed `pre-commit` hook is present and executable.
+ * @param {{ root?: string, gitDir?: string }} [options]
+ */
+export function checkPreCommitHook(options = {}) {
+  return checkManagedHook('pre-commit', options)
+}
+
+/**
+ * Install (or update) the managed `pre-commit` hook without silently overwriting foreign hooks.
+ * @param {{ root?: string, gitDir?: string, force?: boolean }} [options]
+ */
+export function installPreCommitHook(options = {}) {
+  return installManagedHook('pre-commit', renderPreCommitHook, options)
+}
+
+/**
+ * Uninstall the managed `pre-commit` hook (refusing foreign hooks unless `--force` is set).
+ * @param {{ root?: string, gitDir?: string, force?: boolean }} [options]
+ */
+export function uninstallPreCommitHook(options = {}) {
+  return uninstallManagedHook('pre-commit', options)
+}
+
+/**
+ * Inspect whether the managed `pre-push` hook is present and executable.
+ * @param {{ root?: string, gitDir?: string }} [options]
+ * @returns {{ status: 'installed' | 'absent' | 'unmanaged' | 'not-executable', path: string, executable: boolean }}
+ */
+export function checkPrePushHook(options = {}) {
+  return checkManagedHook('pre-push', options)
+}
+
+/**
+ * Install (or update) the managed `pre-push` hook without silently overwriting foreign hooks.
+ * @param {{ root?: string, gitDir?: string, force?: boolean }} [options]
+ * @returns {{ status: 'installed' | 'refused-unmanaged', path: string, overwritten: boolean }}
+ */
+export function installPrePushHook(options = {}) {
+  return installManagedHook('pre-push', renderPrePushHook, options)
+}
+
+/**
+ * Uninstall the managed `pre-push` hook (refusing foreign hooks unless `--force` is set).
+ * @param {{ root?: string, gitDir?: string, force?: boolean }} [options]
+ * @returns {{ status: 'removed' | 'absent' | 'refused-unmanaged', path: string }}
+ */
+export function uninstallPrePushHook(options = {}) {
+  return uninstallManagedHook('pre-push', options)
 }
 
 /**
@@ -319,29 +442,45 @@ function main() {
   }
 
   if (args.uninstall) {
-    const res = uninstallPrePushHook({ gitDir: args.gitDir, force: args.force })
-    if (res.status === 'refused-unmanaged') {
-      console.error(`install-hooks: refused to remove unmanaged hook at ${res.path} (pass --force to override)`)
+    const statuses = [checkPreCommitHook({ gitDir: args.gitDir }), checkPrePushHook({ gitDir: args.gitDir })]
+    const blocked = statuses.find(s => s.status === 'unmanaged' && args.force !== true)
+    if (blocked !== undefined) {
+      console.error(`install-hooks: refused to remove unmanaged hook at ${blocked.path} (pass --force to override)`)
       process.exit(1)
     }
-    console.log(`install-hooks: ${res.status} (${res.path})`)
+    for (const res of [
+      uninstallPreCommitHook({ gitDir: args.gitDir, force: args.force }),
+      uninstallPrePushHook({ gitDir: args.gitDir, force: args.force }),
+    ]) {
+      console.log(`install-hooks: ${res.status} (${res.path})`)
+    }
     process.exit(0)
   }
 
   if (args.install) {
-    const res = installPrePushHook({ gitDir: args.gitDir, force: args.force })
-    if (res.status === 'refused-unmanaged') {
-      console.error(`install-hooks: refused to overwrite existing custom hook at ${res.path} (pass --force to replace)`)
+    const statuses = [checkPreCommitHook({ gitDir: args.gitDir }), checkPrePushHook({ gitDir: args.gitDir })]
+    const blocked = statuses.find(s => s.status === 'unmanaged' && args.force !== true)
+    if (blocked !== undefined) {
+      console.error(`install-hooks: refused to overwrite existing custom hook at ${blocked.path} (pass --force to replace)`)
       process.exit(1)
     }
-    console.log(`install-hooks: ${res.status}${res.overwritten ? ' (updated)' : ''} -> ${res.path}`)
+    for (const res of [
+      installPreCommitHook({ gitDir: args.gitDir, force: args.force }),
+      installPrePushHook({ gitDir: args.gitDir, force: args.force }),
+    ]) {
+      console.log(`install-hooks: ${res.status}${res.overwritten ? ' (updated)' : ''} -> ${res.path}`)
+    }
     process.exit(0)
   }
 
   // Default action when neither --install nor --uninstall is supplied: non-mutating check.
-  const status = checkPrePushHook({ gitDir: args.gitDir })
-  console.log(`install-hooks: pre-push hook status is "${status.status}" (${status.path})`)
-  process.exit(status.status === 'not-executable' || status.status === 'unmanaged' ? 1 : 0)
+  const preCommit = checkPreCommitHook({ gitDir: args.gitDir })
+  const prePush = checkPrePushHook({ gitDir: args.gitDir })
+  console.log(`install-hooks: pre-commit hook status is "${preCommit.status}" (${preCommit.path})`)
+  console.log(`install-hooks: pre-push hook status is "${prePush.status}" (${prePush.path})`)
+  /** @param {{ status: string }} s */
+  const bad = s => s.status === 'not-executable' || s.status === 'unmanaged'
+  process.exit(bad(preCommit) || bad(prePush) ? 1 : 0)
 }
 
 if (

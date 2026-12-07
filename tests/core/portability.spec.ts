@@ -47,13 +47,13 @@ describe('P4 Portable Seat Export/Import & 3-Way Pack Upgrade Diff', () => {
     const enrichedSeats = srcLoaded.value.seats.map(s => (
       s.id === 'finance'
         ? {
-            ...s,
-            currentSessionId: 'sess-live-secret-99',
-            authorizedDirs: [{ path: localMount, mode: 'read' as const }],
-            knowledge: [
-              { id: 'local-only', title: '本机挂载', scope: 'mount' as const, path: localMount, classification: 'confidential' as const, trust: 'curated' as const, readOnly: true as const },
-            ],
-          }
+          ...s,
+          currentSessionId: 'sess-live-secret-99',
+          authorizedDirs: [{ path: localMount, mode: 'read' as const }],
+          knowledge: [
+            { id: 'local-only', title: '本机挂载', scope: 'mount' as const, path: localMount, classification: 'confidential' as const, trust: 'curated' as const, readOnly: true as const },
+          ],
+        }
         : s
     ))
     saveCabinetManifest(srcHome, { ...srcLoaded.value, seats: enrichedSeats }, srcLoaded.value.revision)

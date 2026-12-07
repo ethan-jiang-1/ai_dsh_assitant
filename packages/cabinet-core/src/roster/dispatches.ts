@@ -93,7 +93,8 @@ export function trimDispatchRecords(records: readonly DispatchRecord[], maxRecor
   let terminalKeepBudget = Math.max(0, maxRecords - openCount)
   const kept: DispatchRecord[] = []
   for (let i = records.length - 1; i >= 0; i -= 1) {
-    const r = records[i]!
+    const r = records[i]
+    if (r === undefined) continue
     if (isOpen(r)) {
       kept.push(r)
     } else if (terminalKeepBudget > 0) {

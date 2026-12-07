@@ -133,7 +133,7 @@ export function lintSkillProposal(input: SkillLintInput): SkillLintResult {
   if (desc === '') {
     return { ok: false, reason: 'Skill description (with trigger conditions) is required.' }
   }
-  if ([...desc].length > MAX_SKILL_DESCRIPTION_CHARS) {
+  if (Array.from(desc).length > MAX_SKILL_DESCRIPTION_CHARS) {
     return { ok: false, reason: `Skill description exceeds ${MAX_SKILL_DESCRIPTION_CHARS} chars (DSH tool-skill catalog limit).` }
   }
   if (body === '') {
@@ -407,29 +407,41 @@ export function applySkillProposalOnDisk(
   }
 }
 
+function removeFileAndEmptyParent(absPath: string): void {
+  if (!existsSync(absPath)) return
+  rmSync(absPath, { force: true })
+  const dir = resolve(absPath, '..')
+  try {
+    if (existsSync(dir) && readdirSync(dir).length === 0) rmSync(dir, { recursive: true, force: true })
+  } catch {
+    // ignore cleanup error
+  }
+}
+
+function resolveExistingProposalRelPath(
+  explicitRel: string | undefined,
+  proposal: GrowthProposalRecord,
+): string | undefined {
+  return explicitRel
+    ?? (proposal.skillSlug !== undefined && isSafeSkillTargetScope(proposal.targetScope) && SKILL_NAME_RE.test(proposal.skillSlug)
+      ? resolveSkillProposalRelPath(proposal.targetScope, proposal.skillSlug)
+      : undefined)
+}
+
 /** Losslessly revert an applied `skill` proposal on disk. */
 export function revertSkillProposalOnDisk(
   dataDir: string,
   proposal: GrowthProposalRecord,
 ): { readonly ok: true; readonly record: GrowthProposalRecord } | { readonly ok: false; readonly reason: string } {
-  const relPath = proposal.writtenRelPath
-    ?? (proposal.skillSlug !== undefined && isSafeSkillTargetScope(proposal.targetScope) && SKILL_NAME_RE.test(proposal.skillSlug)
-      ? resolveSkillProposalRelPath(proposal.targetScope, proposal.skillSlug)
-      : undefined)
+  const relPath = resolveExistingProposalRelPath(proposal.writtenRelPath, proposal)
   if (relPath === undefined) return { ok: false, reason: 'Missing written skill path to revert.' }
   const absPath = resolveContainedPath(dataDir, relPath, ['skills/', 'advisors/'])
   if (absPath === undefined) return { ok: false, reason: `Skill revert path escapes cabinet home: "${relPath}".` }
   if (proposal.previousContent !== undefined) {
     mkdirSync(resolve(absPath, '..'), { recursive: true })
     atomicWriteFileSync(absPath, proposal.previousContent)
-  } else if (existsSync(absPath)) {
-    rmSync(absPath, { force: true })
-    const dir = resolve(absPath, '..')
-    try {
-      if (existsSync(dir) && readdirSync(dir).length === 0) rmSync(dir, { recursive: true, force: true })
-    } catch {
-      // ignore cleanup error
-    }
+  } else {
+    removeFileAndEmptyParent(absPath)
   }
   return {
     ok: true,
@@ -446,23 +458,12 @@ export function pruneLearnedSkillOnDisk(
   dataDir: string,
   proposal: GrowthProposalRecord,
 ): { readonly ok: true; readonly record: GrowthProposalRecord } | { readonly ok: false; readonly reason: string } {
-  const relPath = proposal.targetFile
-    ?? (proposal.skillSlug !== undefined && isSafeSkillTargetScope(proposal.targetScope) && SKILL_NAME_RE.test(proposal.skillSlug)
-      ? resolveSkillProposalRelPath(proposal.targetScope, proposal.skillSlug)
-      : undefined)
+  const relPath = resolveExistingProposalRelPath(proposal.targetFile, proposal)
   if (relPath === undefined) return { ok: false, reason: 'Missing target skill path to prune.' }
   const absPath = resolveContainedPath(dataDir, relPath, ['skills/', 'advisors/'])
   if (absPath === undefined) return { ok: false, reason: `Skill prune path escapes cabinet home: "${relPath}".` }
   const prevContent = existsSync(absPath) ? readFileSync(absPath, 'utf8') : undefined
-  if (existsSync(absPath)) {
-    rmSync(absPath, { force: true })
-    const dir = resolve(absPath, '..')
-    try {
-      if (existsSync(dir) && readdirSync(dir).length === 0) rmSync(dir, { recursive: true, force: true })
-    } catch {
-      // ignore cleanup error
-    }
-  }
+  removeFileAndEmptyParent(absPath)
   return {
     ok: true,
     record: {

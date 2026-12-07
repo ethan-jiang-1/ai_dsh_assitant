@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 /**
  * Rung 2 behaviour spec for DSH-Native Final UX (Slices 1-3):
- * - Thin left-sidebar Action Board (`sidebar.workspaces` priority -10) consuming native `useSessions` / `useSessionStatus` / `useWorkspaces`
+ * - Thin left-sidebar Action Board (`sidebar.workspaces` priority -10)
+ *   consuming native `useSessions` / `useSessionStatus` / `useWorkspaces`
  * - Bottom utility bar (`sidebar.footer.action`) & safe Brand click interception (expanded vs collapsed rail)
  * - Warm-paper dual surface (`data-dsha-surface`), Matter header back & archive (linked to native `uiWorkspace.archiveSession`)
  * - Single-point alerting (calm Lobby header + `.dsha-collapsed-alert` + clean `ambient-dock`)
@@ -21,7 +22,7 @@ import { canOpenDispatchDeliverable, fmtLocalDateTime, lobbyAwaitingTotals, matt
 import { bindClientRequire, provideOptionalService } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
 import { createCabinetAskToolView, createMatterTurnTail, createOpenMatterToolView } from '../../packages/dsh-smart-assistant/src/client/matter-cards'
 import { CABINET_MEMORY_PANEL_ID } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
-import { createReaderTabBody, createReaderTabTitle, openDeliverableInReader } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
+import { createReaderTabBody, createReaderTabTitle, openDeliverableInReader } from '../../packages/dsh-smart-assistant/src/client/home/reader-tab'
 import { buildReaderViewProps } from '../../packages/dsh-smart-assistant/src/client/home/reader-model'
 import { SourceLinkedReader } from '../../packages/dsh-smart-assistant/src/client/home/source-linked-reader'
 import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/chrome/i18n'
@@ -82,9 +83,18 @@ beforeEach(() => {
     if (spec === 'react') return React
     if (spec === '@deepseek-ai/dsh-client-ui-primitives') {
       return {
-        Toast: (props: { readonly text: string; readonly actions?: readonly { readonly label: string; readonly onClick: () => void }[]; readonly onDone?: () => void }) =>
+        Toast: (props: {
+          readonly text: string
+          readonly actions?: readonly { readonly label: string; readonly onClick: () => void }[]
+          readonly onDone?: () => void
+        }) =>
           React.createElement('div', { 'data-testid': 'toast' }, props.text,
-            ...(props.actions ?? []).map((a, i) => React.createElement('button', { key: String(i), type: 'button', 'data-testid': 'toast-action', onClick: () => { props.onDone?.(); a.onClick() } }, a.label))),
+            ...(props.actions ?? []).map((a, i) => React.createElement('button', {
+              key: String(i),
+              type: 'button',
+              'data-testid': 'toast-action',
+              onClick: () => { props.onDone?.(); a.onClick() },
+            }, a.label))),
       }
     }
     throw new Error(`unexpected require(${spec})`)
@@ -96,6 +106,22 @@ afterEach(() => {
   delete document.documentElement.dataset.dshaSurface
   document.body.innerHTML = ''
 })
+
+function parseBodyJson(init?: RequestInit): Record<string, unknown> {
+  const raw = typeof init?.body === 'string' ? init.body : '{}'
+  return JSON.parse(raw) as Record<string, unknown>
+}
+
+function setInputValue(el: HTMLInputElement, value: string): void {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(el, value)
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+function fireKey(init: KeyboardEventInit): KeyboardEvent {
+  const ev = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+  window.dispatchEvent(ev)
+  return ev
+}
 
 describe('DSH-Native Final UX (Slices 1-3)', () => {
   it('buckets matters using native useSessionStatus/useWorkspaces, supports rail mode & archived unarchive, and registers priority -10', async () => {
@@ -109,12 +135,15 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
 
     const ctx: ClientContext = {
       root: {},
-      effect: (fn) => fn(),
+      effect: fn => fn(),
       slots: {
         inject: (_n, c) => c(),
         register: (d) => { regDecls.push({ name: d.name, ...(typeof d.priority === 'number' ? { priority: d.priority } : {}), ...(typeof d.id === 'string' ? { id: d.id } : {}) }); return () => {} },
       },
-      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: (id) => { selectedPanels.push(id) } },
+      layout: {
+        panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} },
+        selectPanel: (id) => { selectedPanels.push(id) },
+      },
       uiWorkspace: {
         openSession: (sid) => { opened.push(sid) },
         unarchiveSession: async (sid) => { unarchived.push(sid) },
@@ -180,7 +209,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     const opened: string[] = []
     const ctx: ClientContext = {
       root: {},
-      effect: (fn) => fn(),
+      effect: fn => fn(),
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
       uiWorkspace: { openSession: (sid) => { opened.push(sid) } },
     }
@@ -211,7 +240,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     const posts: unknown[] = []
     const fetchFn: FetchLike = async (input, init) => {
       if (input.startsWith('api/cabinet.matter') && init?.method === 'POST') {
-        posts.push(JSON.parse(String(init.body ?? '{}')))
+        posts.push(parseBodyJson(init))
         return Response.json({ ok: true, matter: { ...makeStatePayload().matters[2], status: 'archived' } })
       }
       return Response.json(makeStatePayload())
@@ -223,7 +252,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     const opened: string[] = []
     const ctx: ClientContext = {
       root: {},
-      effect: (fn) => fn(),
+      effect: fn => fn(),
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
       uiWorkspace: {
         openSession: (sid) => { opened.push(sid) },
@@ -261,13 +290,13 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     const answerSpy = vi.fn().mockResolvedValue({ ok: true })
     const ctx: ClientContext = {
       root: {},
-      effect: (fn) => fn(),
+      effect: fn => fn(),
       uiWorkspace: { openSession: () => {} },
       sessions: {
-        binding: (sid) => sid === 'sess-wait' ? {
+        binding: sid => sid === 'sess-wait' ? {
           session: {
             projections: {
-              faceOf: (name) => name === 'userQuestions' ? {
+              faceOf: name => name === 'userQuestions' ? {
                 getSnapshot: () => ({
                   active: [{
                     callId: 'call-uq-1',
@@ -347,7 +376,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     const posts: unknown[] = []
     const store = new CabinetClientStore(async (input, init) => {
       if (input.startsWith('api/cabinet.matter') && init?.method === 'POST') {
-        posts.push(JSON.parse(String(init.body ?? '{}')))
+        posts.push(parseBodyJson(init))
         return Response.json({ ok: true, matter: { ...manyMatters[0], status: 'archived' } })
       }
       return Response.json(makeStatePayload({ matters: manyMatters }))
@@ -357,7 +386,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     let expanded = 0
     const ctx: ClientContext = {
       root: {},
-      effect: (fn) => fn(),
+      effect: fn => fn(),
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
       uiWorkspace: { openSession: () => {}, archiveSession: async () => {} },
     }
@@ -421,7 +450,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     ]
     const store = new CabinetClientStore(async (input, init) => {
       if (input.startsWith('api/cabinet.matter') && init?.method === 'POST') {
-        const body = JSON.parse(String(init.body ?? '{}')) as { action?: string; matterId?: string }
+        const body = parseBodyJson(init) as { action?: string; matterId?: string }
         matterPosts.push(body)
         if (body.action === 'reopen') {
           const updated = matters.map(m => m.matterId === body.matterId ? { ...m, status: 'active' } : m)
@@ -436,7 +465,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     const unarchived: string[] = []
     const ctx: ClientContext = {
       root: {},
-      effect: (fn) => fn(),
+      effect: fn => fn(),
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
       uiWorkspace: {
         openSession: (sid) => { if (sid === 'sess-missing') throw new Error(`sessions.retain: unknown session ${sid}`) },
@@ -532,7 +561,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     await store.refresh()
     const ctx: ClientContext = {
       root: {},
-      effect: (fn) => fn(),
+      effect: fn => fn(),
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
       uiWorkspace: { openSession: () => {} },
     }
@@ -597,7 +626,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
 
     const ctx: ClientContext = {
       root: {},
-      effect: (fn) => fn(),
+      effect: fn => fn(),
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
       uiWorkspace: {
         openSession: () => {},
@@ -707,9 +736,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     await act(async () => { multiOpts[1]!.click() })
     const customInput = mTail.el.querySelector('[data-testid="dsha-turn-matter-uq-custom-q-free"]') as HTMLInputElement
     expect(customInput).not.toBeNull()
-    const inSet = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
-    inSet?.call(customInput, '带投影仪')
-    await act(async () => { customInput.dispatchEvent(new Event('input', { bubbles: true })) })
+    await act(async () => { setInputValue(customInput, '带投影仪') })
     await act(async () => { (mTail.el.querySelector('[data-testid="dsha-turn-matter-uq-confirm-call-unmounted"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     expect(answerSpy).toHaveBeenCalledWith('sess-wait', 'call-unmounted', {
       answers: [
@@ -749,8 +776,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     expect(evSearchK.defaultPrevented).toBe(true)
     const searchInput = mBoard.el.querySelector('[data-testid="dsha-board-search"]') as HTMLInputElement
     expect(searchInput).not.toBeNull()
-    inSet?.call(searchInput, '跨境税务')
-    await act(async () => { searchInput.dispatchEvent(new Event('input', { bubbles: true })) })
+    await act(async () => { setInputValue(searchInput, '跨境税务') })
     expect(mBoard.el.querySelector('[data-testid="dsha-board-topic-sess-topic-1"]')).not.toBeNull()
     expect(mBoard.el.querySelector('[data-testid="dsha-board-item-mtr-run"]')).toBeNull()
     expect(expanded).toBe(0)
@@ -761,7 +787,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
 
   it('BUG-221/230/233/239/240: enforces theme invariants, English localization, collapsed pill fallback, and reader scroll/tab reset', async () => {
     const cleanups: Array<() => void> = []
-    installThemeVars({ effect: r => { const d = r(); cleanups.push(d); return d } })
+    installThemeVars({ effect: (r) => { const d = r(); cleanups.push(d); return d } })
     const css = document.getElementById('dsha-theme-vars')?.textContent ?? ''
     expect(css).toContain('.dsha-board-rail{')
     expect(css).toContain('overflow-y:auto')
@@ -852,7 +878,12 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     // BUG-250: ActionBoard collapsed rail keeps unfiltered matters when search hides them in wide mode
     const store = new CabinetClientStore(async () => Response.json(makeStatePayload()))
     await store.refresh()
-    const ctxBoard: ClientContext = { root: {}, effect: fn => fn(), layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} }, uiWorkspace: { openSession: () => {} } }
+    const ctxBoard: ClientContext = {
+      root: {},
+      effect: fn => fn(),
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+      uiWorkspace: { openSession: () => {} },
+    }
     const Board = createActionBoard(ctxBoard, store) as unknown as React.FC<ActionBoardProps>
     const elWrap = document.createElement('div'); document.body.appendChild(elWrap); const boardRoot = createRoot(elWrap)
     await act(async () => { boardRoot.render(React.createElement(Board, { wide: true })) })
@@ -871,10 +902,14 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
       ...makeStatePayload({ seatBlankById: { finance: true } }),
     }))
     await blankStore.refresh()
-    const Hero = createHeroSeatChip(ctxBoard, blankStore) as unknown as React.FC<{ sessionId?: string; useInput?: <T>(sel: (s: { draft: string }) => T) => T; inputActions?: { setDraft?: (t: string) => void } }>
+    const Hero = createHeroSeatChip(ctxBoard, blankStore) as unknown as React.FC<{
+      sessionId?: string
+      useInput?: <T>(sel: (s: { draft: string }) => T) => T
+      inputActions?: { setDraft?: (t: string) => void }
+    }>
     const mHero = mount(React.createElement(Hero, {
       sessionId: 'sess-fin',
-      useInput: <T,>(sel: (s: { draft: string }) => T) => sel({ draft: curDraft }),
+      useInput: <T>(sel: (s: { draft: string }) => T) => sel({ draft: curDraft }),
       inputActions: { setDraft: (txt: string) => { curDraft = txt } },
     }))
     await act(async () => { (mHero.el.querySelector('[data-testid="dsha-specialist-starter-0"]') as HTMLButtonElement).click() })
@@ -961,8 +996,12 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     clearCabinetToast()
     let fbToast!: ReturnType<typeof mount>
     registerToastOverlay({
-      root: {}, effect: fn => fn(),
-      slots: { inject: (_n, f) => f(), register: (_d, c) => { fbToast = mount(React.createElement(c as () => React.ReactElement)); return () => {} } },
+      root: {},
+      effect: fn => fn(),
+      slots: {
+        inject: (_n, f) => f(),
+        register: (_d, c) => { fbToast = mount(React.createElement(c as () => React.ReactElement)); return () => {} },
+      },
     })
     await act(async () => {
       showCabinetToast('First warning notice')
@@ -983,7 +1022,11 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
       manifest: { schemaVersion: 1, revision: 1, deskDir: '/tmp/desk', seats: [] },
     })))
     await noPrimaryStore.refresh()
-    registerBrandAndHome({ root: {}, effect: fn => { cleanBrand.push(fn()) }, slots: { inject: () => () => {}, register: () => () => {} } }, noPrimaryStore)
+    registerBrandAndHome({
+      root: {},
+      effect: (fn) => { cleanBrand.push(fn()) },
+      slots: { inject: () => () => {}, register: () => () => {} },
+    }, noPrimaryStore)
     const evNoPri = new KeyboardEvent('keydown', { code: 'KeyN', altKey: true, metaKey: true, bubbles: true, cancelable: true })
     window.dispatchEvent(evNoPri)
     expect(evNoPri.defaultPrevented).toBe(false)
@@ -997,8 +1040,8 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
       root: {}, effect: fn => fn(),
       uiWorkspace: { openSession: () => {} },
       sidebarRight: {
-        mounted: { getSnapshot: () => curMounted, subscribe: fn => { listener = fn; return () => { listener = undefined } } },
-        openTab: kind => { openedTabs.push({ kind, mountedAtOpen: curMounted }) },
+        mounted: { getSnapshot: () => curMounted, subscribe: (fn) => { listener = fn; return () => { listener = undefined } } },
+        openTab: (kind) => { openedTabs.push({ kind, mountedAtOpen: curMounted }) },
       },
     }, 'sess-new', { dir: 'deliverables/d1', title: 'D1' })
     expect(openedTabs).toEqual([])
@@ -1097,7 +1140,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     const opened: string[] = []
     const posted: Array<{ url: string; body: unknown }> = []
     const store = new CabinetClientStore(async (input, init) => {
-      if (init?.method === 'POST') posted.push({ url: String(input), body: JSON.parse(String(init.body ?? '{}')) })
+      if (init?.method === 'POST') posted.push({ url: input, body: parseBodyJson(init) })
       return Response.json(makeStatePayload())
     })
     await store.refresh()
@@ -1105,7 +1148,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     let activeSid = 'sess-chief'
     const ctx: ClientContext = {
       root: {},
-      effect: (fn) => fn(),
+      effect: fn => fn(),
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
       sidebarRight: { mounted: { getSnapshot: () => activeSid }, openTab: () => {} },
       uiWorkspace: {
@@ -1135,11 +1178,6 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
       slots: { inject: (_n, f) => f(), register: () => () => {} },
     }, store)
 
-    const fireKey = (init: KeyboardEventInit): KeyboardEvent => {
-      const ev = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
-      window.dispatchEvent(ev)
-      return ev
-    }
     // Alt+Meta+A on primary seat must be intercepted (never triggers native session.archive)
     expect(fireKey({ code: 'KeyA', metaKey: true, altKey: true }).defaultPrevented).toBe(true)
     // Meta+Shift+F (fork), Alt+Meta+G (rename), Alt+Meta+O (add workspace) must be intercepted
@@ -1165,12 +1203,12 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     let resolveSeen!: (r: Response) => void
     let getCount = 0
     const store399 = new CabinetClientStore(async (input) => {
-      const url = String(input)
+      const url = input
       if (url.startsWith('api/cabinet.matter')) {
-        return new Promise<Response>(r => { resolveSeen = r })
+        return new Promise<Response>((r) => { resolveSeen = r })
       }
       getCount += 1
-      if (getCount === 1) return new Promise<Response>(r => { resolveGet1 = r })
+      if (getCount === 1) return new Promise<Response>((r) => { resolveGet1 = r })
       return Response.json(makeStatePayload({ deskDir: '/tmp/desk-fresh' }))
     })
     const pRefresh = store399.refresh(false)
@@ -1184,14 +1222,15 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     expect(store399.getSnapshot().loading).toBe(false)
     expect(store399.getSnapshot().deskDir).toBe('/tmp/desk-fresh')
 
-    // BUG-400: (a) archiveMatterWithToast switches to primary even if uiWorkspace.archiveSession throws; (b) reopen race is cancelled on newer nav
+    // BUG-400: (a) archiveMatterWithToast switches to primary even if uiWorkspace.archiveSession throws;
+    // (b) reopen race is cancelled on newer nav
     const reopenedCalls: string[] = []
     let resolveReopen!: (r: Response) => void
     const opened400: string[] = []
     const store400 = new CabinetClientStore(async (input, init) => {
-      if (String(input).startsWith('api/cabinet.matter') && init?.method === 'POST') {
-        const body = JSON.parse(String(init.body ?? '{}')) as { action: string }
-        if (body.action === 'reopen') return new Promise<Response>(r => { resolveReopen = r })
+      if (input.startsWith('api/cabinet.matter') && init?.method === 'POST') {
+        const body = parseBodyJson(init) as { action: string }
+        if (body.action === 'reopen') return new Promise<Response>((r) => { resolveReopen = r })
         return Response.json({ ok: true, matter: { ...makeStatePayload().matters[2], status: 'archived' } })
       }
       return Response.json(makeStatePayload())
@@ -1202,7 +1241,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
       effect: fn => fn(),
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
       uiWorkspace: {
-        openSession: sid => { opened400.push(sid) },
+        openSession: (sid) => { opened400.push(sid) },
         archiveSession: async () => { throw new Error('already archived') },
         unarchiveSession: async (sid) => { reopenedCalls.push(sid) },
       },
@@ -1254,7 +1293,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
 
   it('BUG-402/403/404/405/406/407/408: fixes search clear stretch, sequential native Toasts, unclipped header actions, responsive hero, macOS clearance, English i18n, and scoped seat dir picker', async () => {
     let cleanCss: (() => void) | undefined
-    installThemeVars({ effect: fn => { cleanCss = fn(); return cleanCss } })
+    installThemeVars({ effect: (fn) => { cleanCss = fn(); return cleanCss } })
     try {
       const styleText = Array.from(document.querySelectorAll('style')).map(s => s.textContent ?? '').join('\n')
       // BUG-402: search box scopes flex:1 away from clear button
@@ -1274,8 +1313,8 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     }
 
     // BUG-403: concurrent native Toasts render strictly 1 portal at a time and advance via onDone
-    let nativeDoneCallbacks: Array<() => void> = []
-    bindClientRequire(spec => {
+    const nativeDoneCallbacks: Array<() => void> = []
+    bindClientRequire((spec) => {
       if (spec === 'react') return React
       if (spec === '@deepseek-ai/dsh-client-ui-primitives') {
         return {
@@ -1291,8 +1330,12 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     clearCabinetToast()
     let nToast!: ReturnType<typeof mount>
     registerToastOverlay({
-      root: {}, effect: fn => fn(),
-      slots: { inject: (_n, f) => f(), register: (_d, c) => { nToast = mount(React.createElement(c as () => React.ReactElement)); return () => {} } },
+      root: {},
+      effect: fn => fn(),
+      slots: {
+        inject: (_n, f) => f(),
+        register: (_d, c) => { nToast = mount(React.createElement(c as () => React.ReactElement)); return () => {} },
+      },
     })
     await act(async () => {
       showCabinetToast('Saved change A', { tone: 'success', actions: [{ label: 'Undo', onClick: () => {} }] })
@@ -1342,10 +1385,13 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
       resetPrimitivesCache()
       const cabCtx: ClientContext = {
         root: {}, effect: fn => fn(),
-        layout: { panelInfo: { getSnapshot: () => ({ activePanelId: CABINET_PANEL_ID }), subscribe: () => () => {} }, selectPanel: () => {} },
+        layout: {
+          panelInfo: { getSnapshot: () => ({ activePanelId: CABINET_PANEL_ID }), subscribe: () => () => {} },
+          selectPanel: () => {},
+        },
         uiWorkspace: {
           openSession: () => {},
-          listDirectory: async (path) => ({
+          listDirectory: async path => ({
             path: path || '/workspace',
             entries: [{ name: 'finance-docs', path: '/workspace/finance-docs' }],
           }),
@@ -1485,7 +1531,11 @@ describe('BUG-430/432 local time formatting and citation scroll target', () => {
       routines: [{ id: 'inbox-finance-check', title: '桌台表格离线核验', trigger: 'desk-inbox', triggerLabel: '收件箱新文件', seatId: 'chief', prompt: 'p', enabled: true, lastRunAt: '2026-11-30T16:35:50.021Z', lastStatus: 'ok' }],
     })))
     await store.refresh()
-    const ctx: ClientContext = { root: {}, effect: fn => fn(), layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} } }
+    const ctx: ClientContext = {
+      root: {},
+      effect: fn => fn(),
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
+    }
     const Routines = createRoutinesPanel(ctx, store)
     const m = mount(React.createElement(Routines))
     await act(async () => { await Promise.resolve() })
@@ -1512,7 +1562,7 @@ describe('BUG-430/432 local time formatting and citation scroll target', () => {
             scriptLines: [], sourceTitle: '原文', dir: 'deliverables/long',
             sourceLines: [{ text: 'L1', lineNo: 1 }, { text: 'HIT', lineNo: 120, highlight: true }],
             onSelectFact: () => {},
-          } as never,
+          },
         }))
       })
       await act(async () => { (el.querySelector('[data-testid="dsha-reader-tab-evidence"]') as HTMLButtonElement).click() })
@@ -1536,10 +1586,10 @@ describe('BUG-430/432 local time formatting and citation scroll target', () => {
     const cleanups: Array<() => void> = []
     const ctx: ClientContext = {
       root: {},
-      effect: fn => { const d = fn(); if (typeof d === 'function') cleanups.push(d); return d },
+      effect: (fn) => { const d = fn(); if (typeof d === 'function') cleanups.push(d); return d },
       slots: { inject: (_n, f) => f(), register: () => () => {} },
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
-      uiWorkspace: { openSession: sid => { opened.push(sid) } },
+      uiWorkspace: { openSession: (sid) => { opened.push(sid) } },
       sidebarRight: { mounted: { getSnapshot: () => 'sess-chief', subscribe: () => () => {} }, openTab: () => {} },
     }
     registerBrandAndHome(ctx, store)
@@ -1569,12 +1619,6 @@ describe('BUG-430/432 local time formatting and citation scroll target', () => {
           },
         }))
       })
-
-      const fireKey = (init: KeyboardEventInit): KeyboardEvent => {
-        const ev = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
-        window.dispatchEvent(ev)
-        return ev
-      }
 
       // 1. With drawer CLOSED ([inert]), Alt+Meta+A (archive primary), Alt+Meta+N (new), Shift+Meta+F (fork) MUST still be guarded!
       expect(fireKey({ code: 'KeyA', metaKey: true, altKey: true }).defaultPrevented).toBe(true)
@@ -1608,10 +1652,13 @@ describe('BUG-430/432 local time formatting and citation scroll target', () => {
     let activePanel: string | null = null
     const ctx: ClientContext = {
       root: {},
-      effect: fn => { const d = fn(); if (typeof d === 'function') cleanups.push(d); return d },
+      effect: (fn) => { const d = fn(); if (typeof d === 'function') cleanups.push(d); return d },
       slots: { inject: (_n, f) => f(), register: () => () => {} },
-      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: activePanel }), subscribe: () => () => {} }, selectPanel: p => { activePanel = p } },
-      uiWorkspace: { openSession: sid => { opened.push(sid) } },
+      layout: {
+        panelInfo: { getSnapshot: () => ({ activePanelId: activePanel }), subscribe: () => () => {} },
+        selectPanel: (p) => { activePanel = p },
+      },
+      uiWorkspace: { openSession: (sid) => { opened.push(sid) } },
       sidebarRight: { mounted: { getSnapshot: () => 'sess-chief', subscribe: () => () => {} }, openTab: () => {} },
     }
     registerBrandAndHome(ctx, store)
@@ -1689,7 +1736,7 @@ describe('BUG-430/432 local time formatting and citation scroll target', () => {
       const ephCleanups: Array<() => void> = []
       const ephCtx: ClientContext = {
         ...ctx,
-        effect: fn => { const d = fn(); if (typeof d === 'function') ephCleanups.push(d); return d },
+        effect: (fn) => { const d = fn(); if (typeof d === 'function') ephCleanups.push(d); return d },
         sidebarRight: { mounted: { getSnapshot: () => 'sess-ephemeral-999', subscribe: () => () => {} }, openTab: () => {} },
       }
       registerBrandAndHome(ephCtx, store)
@@ -1716,7 +1763,7 @@ describe('BUG-430/432 local time formatting and citation scroll target', () => {
       }))
       await boardStore.refresh()
       const Board = createActionBoard(ctx, boardStore)
-      const boardMount = await mount(React.createElement(Board as (p: { wide?: boolean }) => React.ReactElement, { wide: true }))
+      const boardMount = mount(React.createElement(Board as (p: { wide?: boolean }) => React.ReactElement, { wide: true }))
       try {
         await act(async () => { (boardMount.el.querySelector('[data-testid="dsha-board-search-btn"]') as HTMLButtonElement).click() })
         const srchIn = boardMount.el.querySelector('[data-testid="dsha-board-search"]') as HTMLInputElement
