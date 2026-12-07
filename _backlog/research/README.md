@@ -77,7 +77,6 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| [261207-dsh-022-qa-round2-gap-audit](261207-dsh-022-qa-round2-gap-audit/README.md) | 继一轮 `684e279`/`eaa4b0e` 落地后，复盘跨 `0.2.1→0.2.2` 历史逃逸（重点剖析一轮后仍漏网的 `BUG-464..488`）与现役工具链盲洞，从 `vendor/dsh` `0.2.2` 精选二轮高杠杆补漏项 | 二轮 QA 工具链优化决策（待拍板） | [261207-dsh-022-round2-escape-and-delta.md](261207-dsh-022-qa-round2-gap-audit/261207-dsh-022-round2-escape-and-delta.md) |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

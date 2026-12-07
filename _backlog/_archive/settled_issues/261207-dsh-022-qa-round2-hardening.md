@@ -1,11 +1,11 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-07
 ---
 
 # 收口卡：落地 DSH 0.2.2 QA 与端到端工具链二轮补漏（精准 5 件套）
 
-> 立卡：2026-12-07 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 可关闭：否 ｜ 授权来源：用户指令「你是Owner，你来判断需要拍板的事情，立案并 setup goal 自主落地」
+> 立卡：2026-12-07 ｜ 结案：2026-12-07 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 审查：agent — 4 切片全量落地并通过 pnpm check（573/573 + 17/17）、pnpm probe:gates（18/18）、pnpm cdp:journeys（12/12）、pnpm walk:dirty 与 pnpm eval replay/noop，vendor/dsh 绝对零改动 ｜ 可关闭：是 ｜ 授权来源：用户指令「你是Owner，你来判断需要拍板的事情，立案并 setup goal 自主落地」
 
 ## 外部结果三要素
 
@@ -20,7 +20,7 @@ opened: 2026-12-07
 
 ## 已知与未决
 
-- **历史 ADR 与否决边界核对**：已查 [`docs/testing.md`](../../docs/testing.md) §五–§八、[`docs/policy.md`](../../docs/policy.md) 与 [`notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md`](../../notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md)。继续坚持不引入 Playwright、不加 per-file 100% 覆盖率 KPI、全层禁 retry、不接入外发 OTel 遥测、不将实验包写入生产 `cordis.patch.yml`、不照搬英文硬编码 `verify-client-ui-i18n.ts` 与源码态双轨 `TestClient`。
+- **历史 ADR 与否决边界核对**：已查 [`docs/testing.md`](../../../docs/testing.md) §五–§八、[`docs/policy.md`](../../../docs/policy.md) 与 [`notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md`](../../../notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md)。继续坚持不引入 Playwright、不加 per-file 100% 覆盖率 KPI、全层禁 retry、不接入外发 OTel 遥测、不将实验包写入生产 `cordis.patch.yml`、不照搬英文硬编码 `verify-client-ui-i18n.ts` 与源码态双轨 `TestClient`。
 - **Owner 拍板落地口径**：
   1. Batch 1–3 全量纳入本卡分 4 个切片落地；
   2. `observability.ts` 保留 `plugin:cabinet/effort-override` 有限 fail-safe 例外并更新注释契约，同时在 `roster-bridge.ts` 席位轮转/搬家处真实发射 `plugin:cabinet/lifecycle`；
@@ -52,7 +52,7 @@ opened: 2026-12-07
 | Slice 1 | Batch 1：门禁止漏 + 4 条静态守卫 + Vitest 隔离 + 上游表面闭集雷达 | 已完成 | `pnpm typecheck` 0 err；`pnpm test:spec tests/client/assembled-web-boot.spec.ts` 11/11；`tests/host/cabinet-composition.spec.ts` 9/9；`pnpm test:checks` 16 files 124/124；`pnpm verify` 17/17 |
 | Slice 2 | Batch 2：CDP 单核收口 + DSH 四大浏览器验证模式移植 | 已完成 | `pnpm typecheck` 0 err；`pnpm test:checks` 16 files 127/127；`pnpm cdp:journeys` 12/12（`/dsh/` prefix-proxy + 3× WS drop recovery + RPC budget，`consoleProblems=0, failedRequests=0, assistantCalls=7`）；`pnpm walk:dirty` green（cross-panel + dark + en-US chrome）；`pnpm verify:fast` 16/16 (1 skipped `--fast`) |
 | Slice 3 | Batch 3：宿主真栈路由/并发 RMW + 多轮不动点扩展 + 排障/观测/Eval 收口 | 已完成 | `pnpm typecheck` 0 err；`pnpm test:checks` 16 files 133/133；`pnpm verify` 17/17；`pnpm eval -- --mode replay` 31/31 `pass^3=1.000`；`pnpm eval -- --mode noop` 0/31 pass（零假绿）；4 条 Rung-5 剧本两次 `DSH_SNAPSHOT=refresh` 零 diff |
-| Slice 4 | 现态文档同步、全量验证地板与卡/调研双归档 | 待推进 | — |
+| Slice 4 | 现态文档同步、全量验证地板与卡/调研双归档 | 已完成 | 同步 `docs/testing.md` / `docs/policy.md` / `probes/{cdp,diagnose}/README.md` / `tools/dev/README.md` / `checks/eval/suite.yaml`；实跑 `pnpm check`（573/573 across 68 files + 17/17 门禁）、`pnpm probe:gates`（18/18 符合预期）、`pnpm cdp:journeys`（12/12）、`pnpm walk:dirty`、`pnpm eval -- --mode replay`（31/31 `pass^3=1.000`）与 `pnpm eval -- --mode noop`（0/31 pass）全绿，零碰 `vendor/dsh` |
 
 ## 仍未取
 
