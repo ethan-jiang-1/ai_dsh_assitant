@@ -5,7 +5,9 @@
  *   3. Every named `@deepseek-ai/*` import in built Node `lib/` JS files exists in that package's
  *      actual runtime ESM exports (catches erased TypeScript `const enum` imports like `FiberState`).
  */
-import { dirname, relative, resolve } from 'node:path'
+import { existsSync } from 'node:fs'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import ts from 'typescript'
 import { guardDirectExecution, stripCodeComments } from './shared.mjs'
 
 const CORE_SPECIFIER = /(?:from\s+|import\s*\(|require\s*\(|import\s+)['"]cabinet-core(?:\/[^'"]*)?['"]/
@@ -70,6 +72,55 @@ export function builtEsmExportProblems({ libFiles, resolvePackageExports }) {
         if (exportedName && !exportsSet.has(exportedName)) {
           problems.push(`${file.path}: ${spec} does not export "${exportedName}" at runtime (erased const enum or missing export)`)
         }
+      }
+    }
+  }
+  return problems
+}
+
+/**
+ * Publication closure check (DSH `publint-all` parity): every relative `import` / `export` /
+ * `import()` / `require()` target in built `lib/*.js` must exist on disk and be covered by
+ * `package.json`'s `files[]` publication closure.
+ * @param {{
+ *   packageDir: string,
+ *   packageManifest: { files?: unknown },
+ *   libFiles: Array<{ path: string, text: string }>,
+ *   fileExists?: (absPath: string) => boolean,
+ * }} input
+ * @returns {string[]}
+ */
+export function publishedClosureProblems({ packageDir, packageManifest, libFiles, fileExists = existsSync }) {
+  const problems = []
+  const declaredFiles = Array.isArray(packageManifest.files) ? packageManifest.files.filter(f => typeof f === 'string') : []
+  const positiveRoots = declaredFiles
+    .filter(f => !f.startsWith('!'))
+    .map(f => f.replace(/^\.\//, '').replace(/\/+$/, ''))
+  const jsFiles = libFiles.filter(f => /\.(?:m?js|cjs)$/.test(f.path))
+  for (const file of jsFiles) {
+    const pkgRel = file.path.replaceAll('\\', '/').replace(/^packages\/dsh-smart-assistant\//, '')
+    const absFile = isAbsolute(file.path) ? file.path : resolve(packageDir, pkgRel)
+    const pre = ts.preProcessFile(file.text, true, true)
+    /** @type {Set<string>} */
+    const specs = new Set(pre.importedFiles.map(i => i.fileName))
+    for (const m of stripCodeComments(file.text, file.path).matchAll(/\brequire\s*\(\s*['"](\.[^'"]+)['"]\s*\)/g)) {
+      if (m[1]) specs.add(m[1])
+    }
+    for (const spec of specs) {
+      if (!spec.startsWith('./') && !spec.startsWith('../')) continue
+      const targetAbs = resolve(dirname(absFile), spec)
+      const rel = relative(packageDir, targetAbs).split(sep).join('/')
+      if (rel.startsWith('..')) {
+        problems.push(`${file.path}: relative import "${spec}" escapes package root`)
+        continue
+      }
+      if (!fileExists(targetAbs)) {
+        problems.push(`${file.path}: relative import "${spec}" points to missing file "${rel}"`)
+        continue
+      }
+      const covered = positiveRoots.some(entry => rel === entry || rel.startsWith(`${entry}/`))
+      if (!covered) {
+        problems.push(`${file.path}: relative import "${spec}" -> "${rel}" is excluded from package.json files[] publication closure`)
       }
     }
   }

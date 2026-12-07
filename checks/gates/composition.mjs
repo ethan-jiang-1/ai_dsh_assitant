@@ -6,8 +6,9 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { Script } from 'node:vm'
 import ts from 'typescript'
-import { guardDirectExecution, parseCordisYaml } from './shared.mjs'
+import { CordisJsExpr, guardDirectExecution, parseCordisYaml, parseCordisYamlWithJsMarkers, stripCodeComments } from './shared.mjs'
 
 /**
  * Recursively normalize plain objects by sorted key order so YAML structural comparisons are
@@ -77,6 +78,68 @@ const FORBIDDEN_CORE_PACKAGES = [
   '@deepseek-ai/dsh-skill-office',
 ]
 
+const NON_INTERPOLATED_METADATA_FIELDS = ['id', 'name', 'group', 'inject', 'intercept', 'isolate']
+
+/** @param {unknown} value @param {string} prefix @param {string[]} out */
+function collectJsExprPaths(value, prefix, out) {
+  if (value instanceof CordisJsExpr) {
+    out.push(prefix)
+    return
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) collectJsExprPaths(value[i], `${prefix}[${i}]`, out)
+    return
+  }
+  if (value !== null && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) collectJsExprPaths(v, `${prefix}.${k}`, out)
+  }
+}
+
+/** @param {unknown} doc @param {string} filePath @returns {string[]} */
+function cordisYamlMetadataProblems(doc, filePath) {
+  if (!Array.isArray(doc)) return []
+  /** @type {string[]} */
+  const problems = []
+  /** @param {unknown} entry @param {string} path */
+  const visitEntry = (entry, path) => {
+    if (!entry || typeof entry !== 'object') return
+    const rec = /** @type {Record<string, unknown>} */ (entry)
+    for (const field of NON_INTERPOLATED_METADATA_FIELDS) {
+      if (field in rec) {
+        /** @type {string[]} */
+        const paths = []
+        collectJsExprPaths(rec[field], `${path}.${field}`, paths)
+        for (const p of paths) problems.push(`${filePath}${p}: !!js is not interpolated in metadata field "${field}"`)
+      }
+    }
+    if ('disabled' in rec) {
+      if (rec.disabled instanceof CordisJsExpr) {
+        try {
+          new Script(`(${rec.disabled.expr})`)
+        } catch (err) {
+          problems.push(`${filePath}${path}.disabled: !!js expression does not parse: ${err instanceof Error ? err.message : String(err)}`)
+        }
+      } else {
+        /** @type {string[]} */
+        const paths = []
+        collectJsExprPaths(rec.disabled, `${path}.disabled`, paths)
+        for (const p of paths) problems.push(`${filePath}${p}: nested !!js under disabled is not evaluated`)
+      }
+    }
+    if (Array.isArray(rec.insert)) {
+      rec.insert.forEach((child, i) => visitEntry(child, `${path}.insert[${i}]`))
+    }
+    const cfg = rec.config
+    if (rec.group === true && Array.isArray(cfg)) {
+      cfg.forEach((child, i) => visitEntry(child, `${path}.config[${i}]`))
+    } else if (cfg && typeof cfg === 'object' && Array.isArray(/** @type {Record<string, unknown>} */ (cfg).plugins)) {
+      /** @type {unknown[]} */ (/** @type {Record<string, unknown>} */ (cfg).plugins).forEach((child, i) => visitEntry(child, `${path}.config.plugins[${i}]`))
+    }
+  }
+  doc.forEach((entry, i) => visitEntry(entry, `[${i}]`))
+  return problems
+}
+
 /**
  * Gate 8: Validate all owned YAML compositions, core closure rules, override ledger, exports, and headless overlay.
  * @param {{
@@ -106,7 +169,8 @@ export function compositionHygieneProblems({
   const problems = []
   for (const file of yamlFiles) {
     try {
-      parseCordisYaml(file.text)
+      const parsedWithMarkers = parseCordisYamlWithJsMarkers(file.text)
+      problems.push(...cordisYamlMetadataProblems(parsedWithMarkers, file.path))
     } catch (error) {
       problems.push(`${file.path}: YAML parse error (${String(error)})`)
     }
@@ -239,14 +303,45 @@ export function compositionHygieneProblems({
         }
       }
       if (vendorIds !== undefined && Array.isArray(headlessRows)) {
-        for (const row of collectCordisRows(headlessRows)) {
-          if (row.disabled === true && typeof row.id === 'string' && row.id !== 'cabinet-roster' && !vendorIds.has(row.id)) {
-            problems.push(`headless overlay: disabled id "${row.id}" does not exist in vendor/dsh bundles`)
+        for (const row of headlessRows) {
+          if (row && typeof row === 'object' && !('insert' in row) && typeof row.id === 'string' && row.id !== 'cabinet-roster' && row.id !== 'cabinet-host' && !vendorIds.has(row.id)) {
+            problems.push(`headless overlay: override id "${row.id}" does not exist in vendor/dsh bundles`)
+          }
+        }
+      }
+      // Host-plane vs preset-plane ID separation inside cordis.patch.yml (DSH verify-cordis-config parity).
+      const hostPlaneActiveIds = new Set()
+      for (const row of patchRows) {
+        if (!row || typeof row !== 'object') continue
+        const items = Array.isArray(row.insert) ? row.insert : [row]
+        for (const item of items) {
+          if (!item || typeof item !== 'object' || typeof item.id !== 'string') continue
+          if (item.id.startsWith('preset-cabinet-') || item.disabled === true) continue
+          hostPlaneActiveIds.add(item.id)
+        }
+      }
+      for (const row of allPatchRows) {
+        if (typeof row.id === 'string' && row.id.startsWith('preset-cabinet-')) {
+          const cfg = row.config && typeof row.config === 'object' ? /** @type {Record<string, unknown>} */ (row.config) : undefined
+          for (const pluginRow of collectCordisRows(cfg?.plugins)) {
+            if (typeof pluginRow.id === 'string' && typeof pluginRow.name === 'string' && hostPlaneActiveIds.has(pluginRow.id)) {
+              problems.push(`cordis.patch.yml#${row.id}: preset plugin row "${pluginRow.id}" collides with active host-plane row`)
+            }
           }
         }
       }
     }
   } catch { /* reported above */ }
+
+  // ./client export <-> dsh.client declaration parity (DSH verify-cordis-config parity).
+  const exportsObj = packageManifest.exports ?? {}
+  const shipsClient = typeof exportsObj === 'object' && exportsObj !== null && './client' in exportsObj
+  const declaresClient = packageManifest.dsh?.client !== undefined
+  if (shipsClient && !declaresClient) {
+    problems.push('package.json: exports "./client" but declares no dsh.client block')
+  } else if (!shipsClient && declaresClient) {
+    problems.push('package.json: declares dsh.client but exports no "./client" entry')
+  }
 
   // Every declared non-wildcard export target in package.json must exist on disk (no silent skip when lib/ is missing).
   for (const [key, entry] of Object.entries(packageManifest.exports ?? {})) {
@@ -469,6 +564,55 @@ export function clientSlotTargetProblems({ clientSources, vendorSlotSources }) {
       if (seen.has(dedupeKey)) continue
       seen.add(dedupeKey)
       problems.push(`${file.path}:${String(target.line)}: targets unknown SlotMap key "${target.key}" (not declared in vendor/dsh SlotMap — upstream rename or typo would silently fail to mount)`)
+    }
+  }
+  return problems
+}
+
+const ALLOWED_BRITTLE_CSS_SELECTORS = new Map([
+  ['packages/dsh-smart-assistant/src/client/brand-and-home.ts', new Set(['[class*="railMark"]'])],
+])
+
+/**
+ * Gate 8d: Reconcile all `--dsw-*` theme tokens referenced in `src/client/` against vendor DSH
+ * CSS/Theme definitions (`BUG-463`/`BUG-487`), and ban new fragile `[class*="..."]` CSS-module
+ * selectors outside the shrinking allowlist.
+ * @param {{
+ *   clientSources: Array<{ path: string, text: string }>,
+ *   vendorThemeSources: Array<{ path: string, text: string }>,
+ * }} input
+ * @returns {string[]}
+ */
+export function clientStyleTokenProblems({ clientSources, vendorThemeSources }) {
+  /** @type {Set<string>} */
+  const definedTokens = new Set()
+  for (const file of vendorThemeSources) {
+    for (const m of file.text.matchAll(/(--dsw-[a-z0-9-]+)\s*:/g)) {
+      if (m[1]) definedTokens.add(m[1])
+    }
+    for (const m of file.text.matchAll(/name:\s*['"](--dsw-[a-z0-9-]+)['"]/g)) {
+      if (m[1]) definedTokens.add(m[1])
+    }
+  }
+  if (definedTokens.size === 0) {
+    return ['Gate 8d: zero --dsw-* theme tokens discovered in vendor/dsh — verify vendor/dsh submodule is initialized']
+  }
+  /** @type {string[]} */
+  const problems = []
+  for (const file of clientSources) {
+    const code = stripCodeComments(file.text, file.path)
+    const norm = file.path.replaceAll('\\', '/')
+    for (const m of code.matchAll(/--dsw-[a-z0-9-]+/g)) {
+      const tok = m[0]
+      if (!definedTokens.has(tok)) {
+        problems.push(`${file.path}: references unknown/retired DSH CSS variable "${tok}" (absent in vendor/dsh ui-theme/web)`)
+      }
+    }
+    const allowed = ALLOWED_BRITTLE_CSS_SELECTORS.get(norm)
+    for (const m of code.matchAll(/\[class\*=\s*\\?['"][^'"\\]+\\?['"]\s*\]/g)) {
+      const sel = m[0].replace(/\\(?=['"])/g, '').replace(/\s+/g, '')
+      if (allowed?.has(sel)) continue
+      problems.push(`${file.path}: forbids fragile CSS-module substring selector ${m[0]} — use stable data-* attributes instead`)
     }
   }
   return problems

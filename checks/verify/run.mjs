@@ -40,6 +40,7 @@ import {
   clientAntiPatternProblems,
   privateMockRegressionProblems,
   hostFsGatewayProblems,
+  topLevelAwaitProblems,
   pinProblems,
   tagVersionProblems,
   dependencyPoseProblems,
@@ -52,6 +53,7 @@ import {
   compositionHygieneProblems,
   blueprintPackIntegrityProblems,
   clientSlotTargetProblems,
+  clientStyleTokenProblems,
   dshHomeInheritanceProblems,
   scratchPathProblems,
   machineLocalPathProblems,
@@ -59,6 +61,7 @@ import {
   trackedContentProblems,
   selfContainmentProblems,
   builtEsmExportProblems,
+  publishedClosureProblems,
   docsLinksAndPathsProblems,
   docsBacklogLinkProblems,
   backlogConsistencyProblems,
@@ -71,7 +74,7 @@ import {
   liveNotePointerProblems,
   noteArchiveProblems,
 } from './verify-checks.mjs'
-import { MAINTENANCE_SCAN_ROOTS, read, walk } from '../gates/shared.mjs'
+import { MAINTENANCE_SCAN_ROOTS, nonEmptyCorpusProblems, read, walk } from '../gates/shared.mjs'
 import { pathsFreshnessProblems } from '../../tools/build/gen-paths.mjs'
 import { tmpDir } from '../../tools/dev/tmp.mjs'
 
@@ -90,15 +93,22 @@ check('wiring: all exported V2 gate cores are wired', () =>
 
 // ── Group A: Architecture Boundary (Gates 1–4) ──────────────────────────────────────────────
 
-check('gate 01: cabinet-core zero @deepseek-ai/* deps & zero hardcoded showcase seat IDs', () =>
-  corePurityAndSeatHardcodingProblems({
-    corePkgText: read(join(coreDir, 'package.json')),
-    coreSources: readFileObjs(walk(join(coreDir, 'src'), ['.ts'])),
-    runtimeSources: readFileObjs([
-      ...walk(join(coreDir, 'src'), ['.ts']),
-      ...walk(join(packageDir, 'src'), ['.ts']),
-    ]),
-  }))
+check('gate 01: cabinet-core zero @deepseek-ai/* deps & zero hardcoded showcase seat IDs', () => {
+  const coreSources = readFileObjs(walk(join(coreDir, 'src'), ['.ts']))
+  const runtimeSources = readFileObjs([
+    ...walk(join(coreDir, 'src'), ['.ts']),
+    ...walk(join(packageDir, 'src'), ['.ts', '.tsx']),
+  ])
+  return [
+    ...nonEmptyCorpusProblems('gate 01 coreSources', coreSources),
+    ...nonEmptyCorpusProblems('gate 01 runtimeSources', runtimeSources),
+    ...corePurityAndSeatHardcodingProblems({
+      corePkgText: read(join(coreDir, 'package.json')),
+      coreSources,
+      runtimeSources,
+    }),
+  ]
+})
 
 /** Node function-plugin entries: every non-client `exports` target under `./lib/` maps back to its `src/*.ts`. */
 function functionPluginEntryFiles() {
@@ -113,28 +123,30 @@ function functionPluginEntryFiles() {
   return out
 }
 
-check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/JSONL writes; function plugin entries: named name/inject/apply, no export default; protocol constant sync & client anti-patterns)', () => [
-  ...dshCrossVersionGuardrailProblems({
-    sources: readFileObjs([
-      ...walk(join(coreDir, 'src'), ['.ts']),
-      ...walk(join(packageDir, 'src'), ['.ts']),
-    ]),
-  }),
-  ...functionPluginExportShapeProblems({ entries: readFileObjs(functionPluginEntryFiles()) }),
-  ...protocolConstantSyncProblems({
-    sourcesTsText: read(join(coreDir, 'src', 'roster', 'sources.ts')),
-    probeFiles: readFileObjs(walk(join(repoRoot, 'probes'), ['.mjs'])),
-  }),
-  ...clientAntiPatternProblems({
-    clientSources: readFileObjs(walk(join(packageDir, 'src', 'client'), ['.ts'])),
-  }),
-  ...privateMockRegressionProblems({
-    testSources: readFileObjs(walk(join(repoRoot, 'tests'), ['.ts', '.tsx', '.mts'])),
-  }),
-  ...hostFsGatewayProblems({
-    hostSources: readFileObjs(walk(join(packageDir, 'src', 'host'), ['.ts'])),
-  }),
-])
+check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/JSONL writes; function plugin entries: named name/inject/apply, no export default; protocol constant sync, top-level await & client anti-patterns)', () => {
+  const pkgAndCoreSources = readFileObjs([
+    ...walk(join(coreDir, 'src'), ['.ts']),
+    ...walk(join(packageDir, 'src'), ['.ts', '.tsx']),
+  ])
+  const clientSources = readFileObjs(walk(join(packageDir, 'src', 'client'), ['.ts', '.tsx']))
+  const testSources = readFileObjs(walk(join(repoRoot, 'tests'), ['.ts', '.tsx', '.mts']))
+  const hostSources = readFileObjs(walk(join(packageDir, 'src', 'host'), ['.ts']))
+  return [
+    ...nonEmptyCorpusProblems('gate 02 clientSources', clientSources),
+    ...nonEmptyCorpusProblems('gate 02 hostSources', hostSources),
+    ...nonEmptyCorpusProblems('gate 02 testSources', testSources),
+    ...dshCrossVersionGuardrailProblems({ sources: pkgAndCoreSources }),
+    ...topLevelAwaitProblems({ sources: pkgAndCoreSources }),
+    ...functionPluginExportShapeProblems({ entries: readFileObjs(functionPluginEntryFiles()) }),
+    ...protocolConstantSyncProblems({
+      sourcesTsText: read(join(coreDir, 'src', 'roster', 'sources.ts')),
+      probeFiles: readFileObjs(walk(join(repoRoot, 'probes'), ['.mjs'])),
+    }),
+    ...clientAntiPatternProblems({ clientSources }),
+    ...privateMockRegressionProblems({ testSources }),
+    ...hostFsGatewayProblems({ hostSources }),
+  ]
+})
 
 check('gate 03: native ui-sidebar is never disabled', () =>
   sidebarPreservationProblems({
@@ -200,34 +212,44 @@ check('gate 07: dual-end tsdown build freshness (Node + Browser) & classic-scrip
   }),
 ], { slow: true })
 
-check('gate 08: YAML composition hygiene, blueprint pack integrity, closure rules, override ledger & headless parity', () => [
-  ...compositionHygieneProblems({
-    yamlFiles: readFileObjs([
-      join(packageDir, 'cordis.patch.yml'),
-      join(packageDir, 'headless.patch.yml'),
-      ...walk(join(repoRoot, 'tools', 'dev', 'overlays'), ['.yml']),
-    ]),
-    vendorBundleYamlFiles: readFileObjs(walk(join(repoRoot, 'vendor', 'dsh', 'packages', 'bundle'), ['.yml'])),
-    patchText: read(join(packageDir, 'cordis.patch.yml')),
-    headlessText: read(join(packageDir, 'headless.patch.yml')),
-    shippedHeadlessText: read(join(packageDir, 'headless.patch.yml')),
-    packageManifest: JSON.parse(read(join(packageDir, 'package.json'))),
-    productDocText: read(join(repoRoot, 'docs', 'contracts', 'product.md')),
-    packageDir,
-    upstreamDocText: read(join(repoRoot, 'vendor', 'UPSTREAM.md')),
-  }),
-  ...blueprintPackIntegrityProblems({
-    repoRoot,
-    packDir: join(packageDir, 'packs', 'executive-cabinet'),
-  }),
-  ...clientSlotTargetProblems({
-    clientSources: readFileObjs(walk(join(packageDir, 'src', 'client'), ['.ts', '.tsx'])),
-    vendorSlotSources: readFileObjs(
-      walk(join(repoRoot, 'vendor', 'dsh', 'packages', 'client'), ['.ts', '.tsx'])
-        .filter(p => !p.includes('/tests/') && !p.includes('\\tests\\')),
-    ),
-  }),
-])
+check('gate 08: YAML composition hygiene, blueprint pack integrity, closure rules, override ledger, SlotMap & style tokens', () => {
+  const yamlFiles = readFileObjs([
+    join(packageDir, 'cordis.patch.yml'),
+    join(packageDir, 'headless.patch.yml'),
+    ...walk(join(repoRoot, 'tools', 'dev', 'overlays'), ['.yml']),
+  ])
+  const vendorBundleYamlFiles = readFileObjs(walk(join(repoRoot, 'vendor', 'dsh', 'packages', 'bundle'), ['.yml']))
+  const clientSources = readFileObjs(walk(join(packageDir, 'src', 'client'), ['.ts', '.tsx']))
+  const vendorSlotSources = readFileObjs(
+    walk(join(repoRoot, 'vendor', 'dsh', 'packages', 'client'), ['.ts', '.tsx'])
+      .filter(p => !p.includes('/tests/') && !p.includes('\\tests\\')),
+  )
+  const vendorThemeSources = readFileObjs(
+    walk(join(repoRoot, 'vendor', 'dsh', 'packages', 'client'), ['.css', '.ts', '.tsx'])
+      .filter(p => !p.includes('/tests/') && !p.includes('\\tests\\')),
+  )
+  return [
+    ...nonEmptyCorpusProblems('gate 08 yamlFiles', yamlFiles),
+    ...nonEmptyCorpusProblems('gate 08 vendorBundleYamlFiles', vendorBundleYamlFiles),
+    ...nonEmptyCorpusProblems('gate 08 vendorSlotSources', vendorSlotSources),
+    ...compositionHygieneProblems({
+      yamlFiles,
+      vendorBundleYamlFiles,
+      patchText: read(join(packageDir, 'cordis.patch.yml')),
+      headlessText: read(join(packageDir, 'headless.patch.yml')),
+      packageManifest: JSON.parse(read(join(packageDir, 'package.json'))),
+      productDocText: read(join(repoRoot, 'docs', 'contracts', 'product.md')),
+      packageDir,
+      upstreamDocText: read(join(repoRoot, 'vendor', 'UPSTREAM.md')),
+    }),
+    ...blueprintPackIntegrityProblems({
+      repoRoot,
+      packDir: join(packageDir, 'packs', 'executive-cabinet'),
+    }),
+    ...clientSlotTargetProblems({ clientSources, vendorSlotSources }),
+    ...clientStyleTokenProblems({ clientSources, vendorThemeSources }),
+  ]
+})
 
 // ── Group C: Safety & Isolation (Gates 9–12) ────────────────────────────────────────────────
 
@@ -267,7 +289,7 @@ check('gate 11: commit safety, tracked residue & zero machine-local paths', () =
   ]
 })
 
-check('gate 12: published package self-containment & bare Node ESM exports', () => {
+check('gate 12: published package self-containment, publication closure & bare Node ESM exports', () => {
   const libFileObjs = walk(join(packageDir, 'lib'), ['.js', '.mjs', '.d.ts', '.d.mts']).map(p => ({ path: p, text: read(p) }))
   const nodeJsObjs = libFileObjs
     .filter(f => /\.(?:m?js)$/.test(f.path) && !f.path.includes('/client/'))
@@ -292,16 +314,23 @@ check('gate 12: published package self-containment & bare Node ESM exports', () 
       exportMap = {}
     }
   }
+  const packageManifest = JSON.parse(read(join(packageDir, 'package.json')))
   return [
+    ...nonEmptyCorpusProblems('gate 12 libFiles', libFileObjs),
     ...selfContainmentProblems({
       repoRoot,
       packageDir,
       files: [
-        ...walk(join(packageDir, 'src'), ['.ts']),
+        ...walk(join(packageDir, 'src'), ['.ts', '.tsx']),
         ...walk(join(packageDir, 'presets'), ['.yml', '.md']),
         join(packageDir, 'cordis.patch.yml'),
       ].filter(existsSync).map(p => ({ path: p, text: read(p) })),
       libFiles: libFileObjs,
+    }),
+    ...publishedClosureProblems({
+      packageDir,
+      packageManifest,
+      libFiles: libFileObjs.map(f => ({ path: relative(packageDir, f.path), text: f.text })),
     }),
     ...builtEsmExportProblems({
       libFiles: nodeJsObjs,

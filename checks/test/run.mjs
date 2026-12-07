@@ -279,7 +279,9 @@ function newestInputMtime(rootDir) {
  */
 export function builtPackageStalenessProblems(rootDir, targets) {
   const needsBuiltPackage = targets.some(
-    (rel) => rel.startsWith('tests/composition/') || rel === 'tests/client/slot-runtime-integration.spec.ts',
+    (rel) => rel.startsWith('tests/composition/')
+      || rel === 'tests/client/slot-runtime-integration.spec.ts'
+      || rel === 'tests/client/assembled-web-boot.spec.ts',
   );
   if (!needsBuiltPackage) return [];
 
@@ -300,6 +302,24 @@ export function builtPackageStalenessProblems(rootDir, targets) {
     problems.push('packages/dsh-smart-assistant/lib/ has stale artifacts older than src/ or build config — run `pnpm build` first');
   }
   return problems;
+}
+
+/**
+ * Summarize abnormal Vitest child/worker exits (signal, OOM, missing JSON report).
+ * @param {{ status: number | null, signal: NodeJS.Signals | null, targets: readonly string[], reportExists: boolean }} info
+ * @returns {string | undefined}
+ */
+export function formatWorkerCrashDiagnostic({ status, signal, targets, reportExists }) {
+  if (signal === null && reportExists && status === 0) return undefined;
+  if (signal === null && reportExists) return undefined;
+  return JSON.stringify({
+    event: 'vitest_worker_abnormal_exit',
+    status,
+    signal,
+    reportExists,
+    targetCount: targets.length,
+    sampleTargets: targets.slice(0, 8),
+  });
 }
 
 function main() {
@@ -420,6 +440,9 @@ function main() {
 
   const started = Date.now();
   let status = 1;
+  /** @type {NodeJS.Signals | null} */
+  let exitSignal = null;
+  let reportExists = false;
   let report = null;
   let captured = { stdout: '', stderr: '' };
   try {
@@ -437,10 +460,12 @@ function main() {
       },
     });
     status = result.status ?? 1;
+    exitSignal = result.signal;
     if (options.quiet) {
       captured = { stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
     }
-    if (fs.existsSync(reportPath)) {
+    reportExists = fs.existsSync(reportPath);
+    if (reportExists) {
       try {
         report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
       } catch {
@@ -483,6 +508,10 @@ function main() {
     .map((id) => `${id}=${byLane.get(id)?.length ?? 0}`)
     .join(' ');
 
+  const crashDiag = formatWorkerCrashDiagnostic({ status, signal: exitSignal, targets, reportExists });
+  if (crashDiag !== undefined) {
+    process.stderr.write(`test: ${crashDiag}\n`);
+  }
   const passedAll = status === 0 && reportEval.ok;
 
   if (options.quiet) {

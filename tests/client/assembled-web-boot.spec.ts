@@ -84,4 +84,130 @@ describe('Built classic-script assembled Web boot with real dsh-web-app (Rung 4 
       expect(document.querySelector('[data-testid="dsha-home-anchor"]')).not.toBeNull()
     }, { timeout: 5_000 })
   })
+
+  it('enforces a closed-set audit over live DSH 0.2.2 client slots, shortcuts, context-menu kinds, and theme tokens', async () => {
+    const app = mountCabinetAssembledApp({ locale: 'en' })
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="root"]')).not.toBeNull()
+      expect(document.querySelector('[data-testid="dsha-home-anchor"]')).not.toBeNull()
+      const ctx = app.ctx()
+      expect(ctx?.get?.('slots')).toBeDefined()
+      expect(ctx?.get?.('shortcuts')).toBeDefined()
+      expect(ctx?.get?.('contextMenus')).toBeDefined()
+      expect(ctx?.get?.('theme')).toBeDefined()
+    }, { timeout: 10_000 })
+
+    const ctx = app.ctx()!
+    const slots = ctx.get!('slots') as {
+      snapshot(): Array<{ name: string; occupants?: Array<{ id?: string; key?: string }>; children?: unknown[] }>
+    }
+    const flattenSlots = (nodes: ReturnType<typeof slots.snapshot>): Array<{ name: string; occupants: Array<{ id?: string; key?: string }> }> => {
+      const out: Array<{ name: string; occupants: Array<{ id?: string; key?: string }> }> = []
+      const walk = (arr: unknown[]) => {
+        for (const item of arr) {
+          if (!item || typeof item !== 'object') continue
+          const rec = item as { name?: string; occupants?: Array<{ id?: string; key?: string }>; children?: unknown[] }
+          if (typeof rec.name === 'string') out.push({ name: rec.name, occupants: rec.occupants ?? [] })
+          if (Array.isArray(rec.children)) walk(rec.children)
+        }
+      }
+      walk(nodes)
+      return out
+    }
+    const allSlots = flattenSlots(slots.snapshot())
+    const settingsGeneral = allSlots.find(s => s.name === 'settings.general.item')
+    expect(settingsGeneral?.occupants.some(o => o.id === 'developer-tools')).toBe(true)
+    const msgActions = allSlots.find(s => s.name === 'conversation.message.actions')
+    expect((msgActions?.occupants ?? []).some(o => String(o.id ?? '').includes('feedback'))).toBe(false)
+
+    // Closed-set shortcut radar: catches newly added DSH shortcuts (like BUG-465 KeyP) before they ship unchecked.
+    const shortcuts = ctx.get!('shortcuts') as {
+      catalog: { getSnapshot(): ReadonlyArray<{ id: string }> }
+      fixedCatalog: { getSnapshot(): ReadonlyArray<{ id: string }> }
+    }
+    const knownEditableShortcuts = new Set([
+      'browser.new',
+      'page.close',
+      'page.refresh',
+      'pane.fullscreen.toggle',
+      'pane.split',
+      'session.archive',
+      'session.fork',
+      'session.new',
+      'session.rename',
+      'session.search',
+      'settings.open',
+      'sidebar.left.toggle',
+      'sidebar.right.toggle',
+      'workspace.add',
+      'workspace.files',
+    ])
+    const actualShortcutIds = shortcuts.catalog.getSnapshot().map(e => e.id).sort()
+    const unexpectedShortcuts = actualShortcutIds.filter(id => !knownEditableShortcuts.has(id))
+    expect(unexpectedShortcuts, `untriaged upstream shortcuts: ${unexpectedShortcuts.join(', ')}`).toEqual([])
+    expect(actualShortcutIds).toContain('workspace.files')
+    expect(shortcuts.fixedCatalog.getSnapshot().length).toBeGreaterThanOrEqual(0)
+
+    const contextMenus = ctx.get!('contextMenus') as {
+      registeredKinds: { getSnapshot(): readonly string[] }
+    }
+    const knownMenuKinds = new Set([
+      'file',
+      'image',
+      'link',
+      'message',
+      'pluginDocument',
+      'session',
+      'settingsSection',
+      'sidebarTab',
+      'tab',
+      'workspace',
+    ])
+    const actualMenuKinds = [...contextMenus.registeredKinds.getSnapshot()].sort()
+    const unexpectedMenus = actualMenuKinds.filter(k => !knownMenuKinds.has(k))
+    expect(unexpectedMenus, `untriaged upstream context-menu target kinds: ${unexpectedMenus.join(', ')}`).toEqual([])
+
+    const theme = ctx.get!('theme') as {
+      exportInspectTokens(): ReadonlyArray<{ name: string }>
+    }
+    const tokenNames = new Set(theme.exportInspectTokens().map(t => t.name))
+    expect(tokenNames.has('--dsw-alias-bg-overlay')).toBe(true)
+    expect(tokenNames.has('--dsw-alias-border-l2')).toBe(true)
+    expect(tokenNames.has('--dsw-alias-label-primary')).toBe(true)
+  })
+
+  it.each(['en', 'de', 'ja', 'fr', 'es', 'ru', 'pt'] as const)(
+    'renders international English cabinet chrome with zero CJK leaks under DSH locale %s (BUG-454/455)',
+    async (locale) => {
+      mountCabinetAssembledApp({ locale })
+      await waitFor(() => {
+        expect(document.querySelector('[data-testid="dsha-brand-name"]')?.textContent).toBe('Executive Cabinet')
+        expect(document.querySelector('[data-testid="dsha-home-anchor"]')).not.toBeNull()
+        expect(document.querySelector('[data-testid="dsha-footer-utils"]')).not.toBeNull()
+      }, { timeout: 10_000 })
+
+      const cabinetText = [...document.querySelectorAll('[data-testid^="dsha-"]')]
+        .map(el => el.textContent ?? '')
+        .join('\n')
+      expect(cabinetText, `CJK characters leaked into ${locale} Cabinet chrome`).not.toMatch(/[\u4e00-\u9fff]/)
+    },
+  )
+
+  it('keeps document-relative api/cabinet.* fetches under a /dsh/ reverse-proxy sub-path and cleans up on dispose()', async () => {
+    const app = mountCabinetAssembledApp({ locale: 'en', basePath: '/dsh/' })
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="root"]')).not.toBeNull()
+      expect(document.querySelector('[data-testid="dsha-home-anchor"]')).not.toBeNull()
+      expect(document.head.querySelector('style#dsha-theme-vars[data-plugin="dsh-smart-assistant"]')).not.toBeNull()
+    }, { timeout: 10_000 })
+
+    const cabinetCalls = app.fetchCalls.filter(c => c.url.includes('cabinet.'))
+    expect(cabinetCalls.length).toBeGreaterThan(0)
+    for (const call of cabinetCalls) {
+      expect(call.url.startsWith('/'), `expected document-relative URL under /dsh/, got ${call.url}`).toBe(false)
+    }
+
+    await app.dispose()
+    expect(document.head.querySelector('style#dsha-theme-vars[data-plugin="dsh-smart-assistant"]')).toBeNull()
+  })
 })

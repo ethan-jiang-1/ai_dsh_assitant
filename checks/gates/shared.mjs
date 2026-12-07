@@ -32,6 +32,21 @@ const CORDIS_JS_TAG = {
   resolve: value => value,
 }
 
+export class CordisJsExpr {
+  /** @param {string} expr */
+  constructor(expr) {
+    this.expr = expr
+  }
+}
+
+const CORDIS_JS_MARKER_TAG = {
+  tag: 'tag:yaml.org,2002:js',
+  /** @param {unknown} v */
+  identify: v => v instanceof CordisJsExpr,
+  /** @param {string} value */
+  resolve: value => new CordisJsExpr(value),
+}
+
 /**
  * Parse Cordis patch YAML including DSH's `!!js` expression scalar tag.
  * @param {string} text
@@ -39,6 +54,26 @@ const CORDIS_JS_TAG = {
  */
 export function parseCordisYaml(text) {
   return parseYaml(text, { customTags: [CORDIS_JS_TAG] })
+}
+
+/**
+ * Parse Cordis YAML preserving `!!js` scalar expressions as {@link CordisJsExpr} markers so gates
+ * can syntax-check `disabled: !!js` and forbid `!!js` in non-interpolated metadata fields.
+ * @param {string} text
+ * @returns {unknown}
+ */
+export function parseCordisYamlWithJsMarkers(text) {
+  return parseYaml(text, { customTags: [CORDIS_JS_MARKER_TAG] })
+}
+
+/**
+ * Fail-loud empty-corpus self-guard so refactored directories never silently turn a gate into a no-op.
+ * @param {string} label
+ * @param {readonly unknown[]} items
+ * @returns {string[]}
+ */
+export function nonEmptyCorpusProblems(label, items) {
+  return items.length === 0 ? [`${label}: corpus matched 0 files — check directory layout or scan glob`] : []
 }
 
 /**

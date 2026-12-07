@@ -117,12 +117,34 @@ function loadCabinetAssembledPlugins(): readonly AssembledPlugin[] {
 const PLUGINS = loadCabinetAssembledPlugins()
 const BOOTSTRAP_IDS = new Set(['@deepseek-ai/dsh-client-modules'])
 
+const OBSERVER_PLUGIN_ID = '@test/cabinet-assembled-observer'
+const OBSERVER_PLUGIN_URL = `plugins/??${OBSERVER_PLUGIN_ID}/client.js&rev=fx`
+const OBSERVER_PLUGIN_CODE = `window.__ModuleLoader__.load({ id: ${JSON.stringify(OBSERVER_PLUGIN_ID)}, factory: function () { return { name: 'cabinet-assembled-observer', inject: [], apply: function (ctx) { globalThis.__CABINET_ASSEMBLED_CTX__ = ctx; } }; } });`
+
+const LOCALE_NAVIGATOR_TAG = {
+  zh: 'zh-CN',
+  'zh-CN': 'zh-CN',
+  en: 'en-US',
+  de: 'de-DE',
+  ja: 'ja-JP',
+  fr: 'fr-FR',
+  es: 'es-ES',
+  ru: 'ru-RU',
+  pt: 'pt-BR',
+} as const
+
+export type AssembledLocale = keyof typeof LOCALE_NAVIGATOR_TAG
+
 function buildBootGraph(plugins: readonly AssembledPlugin[]): WebBootGraph {
   const bootstrapEntries = plugins.map(p => p.id).filter(id => BOOTSTRAP_IDS.has(id))
-  const applicationEntries = plugins.map(p => p.id).filter(id => !BOOTSTRAP_IDS.has(id))
+  const applicationEntries = [...plugins.map(p => p.id).filter(id => !BOOTSTRAP_IDS.has(id)), OBSERVER_PLUGIN_ID]
+  const allEntries: WebBootEntry[] = [
+    ...plugins.map(({ bundlePath: _bundlePath, ...rest }) => rest),
+    { id: OBSERVER_PLUGIN_ID, url: OBSERVER_PLUGIN_URL, rev: 'fx' },
+  ]
   return {
     rev: 'fx',
-    entries: plugins.map(({ bundlePath: _bundlePath, ...rest }) => rest),
+    entries: allEntries,
     batches: [
       ...(bootstrapEntries.length === 0 ? [] : [{
         phase: 'bootstrap' as const,
@@ -142,8 +164,10 @@ function buildBootGraph(plugins: readonly AssembledPlugin[]): WebBootGraph {
 
 function buildBundleTable(graph: WebBootGraph, plugins: readonly AssembledPlugin[]): Map<string, string> {
   const byUrl = new Map(plugins.map(p => [p.url, readFileSync(p.bundlePath, 'utf8')]))
+  byUrl.set(OBSERVER_PLUGIN_URL, OBSERVER_PLUGIN_CODE)
   for (const batch of graph.batches) {
     byUrl.set(batch.url, batch.entries.map((id) => {
+      if (id === OBSERVER_PLUGIN_ID) return OBSERVER_PLUGIN_CODE
       const plugin = plugins.find(p => p.id === id)
       if (plugin === undefined) throw new Error(`assembled-web-boot: batch names unknown plugin ${id}`)
       const code = byUrl.get(plugin.url)
@@ -170,9 +194,14 @@ export interface CabinetFetchResponder {
 }
 
 export interface MountCabinetAssembledOptions {
-  readonly locale?: 'en' | 'zh-CN'
+  readonly locale?: AssembledLocale
+  readonly basePath?: string
   readonly extraRemote?: RemoteTable
   readonly cabinetFetch?: CabinetFetchResponder
+}
+
+export interface AssembledClientContextObserver {
+  readonly get?: (service: string) => unknown
 }
 
 export interface MountedCabinetAssembled {
@@ -180,9 +209,12 @@ export interface MountedCabinetAssembled {
   readonly pluginIds: readonly string[]
   readonly fetchCalls: readonly { readonly url: string; readonly method: string }[]
   readonly root: HTMLElement
+  readonly ctx: () => AssembledClientContextObserver | undefined
+  readonly dispose: () => Promise<void>
 }
 
-export function defaultCabinetStateFixture(): Record<string, unknown> {
+export function defaultCabinetStateFixture(lang = 'zh-CN'): Record<string, unknown> {
+  const isZh = lang === 'zh' || lang === 'zh-CN'
   return {
     ok: true,
     dataDir: '/runtime/cabinet',
@@ -195,8 +227,8 @@ export function defaultCabinetStateFixture(): Record<string, unknown> {
       seats: [
         {
           id: 'chief',
-          displayName: '私人主理人',
-          roleSummary: '统筹协调与专事派发',
+          displayName: isZh ? '私人主理人' : 'Chief Advisor',
+          roleSummary: isZh ? '统筹协调与专事派发' : 'Coordination and specialist routing',
           preset: 'cabinet-general',
           clearance: 'confidential',
           primary: true,
@@ -208,8 +240,8 @@ export function defaultCabinetStateFixture(): Record<string, unknown> {
         },
         {
           id: 'finance',
-          displayName: '财务与数据官',
-          roleSummary: '离线核算与确定性算术校验',
+          displayName: isZh ? '财务与数据官' : 'Finance Officer',
+          roleSummary: isZh ? '离线核算与确定性算术校验' : 'Offline deterministic financial calculation',
           preset: 'cabinet-sealed',
           clearance: 'confidential',
           canDispatch: false,
@@ -287,6 +319,7 @@ export function installCabinetAssembledBootEnv(): void {
     }
     unmountCurrent = undefined
     currentMock = undefined
+    delete (globalThis as { __CABINET_ASSEMBLED_CTX__?: unknown }).__CABINET_ASSEMBLED_CTX__
     cleanup()
     delete win.__DSH_BOOT__
     delete win.__ModuleLoader__
@@ -311,9 +344,11 @@ export function installCabinetAssembledBootEnv(): void {
 }
 
 export function mountCabinetAssembledApp(options: MountCabinetAssembledOptions = {}): MountedCabinetAssembled {
-  const locale = options.locale ?? 'en'
-  Object.defineProperty(navigator, 'languages', { value: [locale === 'zh-CN' ? 'zh-CN' : 'en-US'], configurable: true })
-  Object.defineProperty(navigator, 'language', { value: locale === 'zh-CN' ? 'zh-CN' : 'en-US', configurable: true })
+  const rawLocale = options.locale ?? 'en'
+  const dshLang = rawLocale === 'zh-CN' ? 'zh' : rawLocale
+  const navLang = LOCALE_NAVIGATOR_TAG[rawLocale]
+  Object.defineProperty(navigator, 'languages', { value: [navLang], configurable: true })
+  Object.defineProperty(navigator, 'language', { value: navLang, configurable: true })
 
   const mock = RemoteMock.create().load(remoteDefaultResponses).load({
     unary: {
@@ -323,7 +358,7 @@ export function mountCabinetAssembledApp(options: MountCabinetAssembledOptions =
         namespaces: [
           {
             namespace: 'locale',
-            values: { language: locale },
+            values: { language: dshLang },
           },
         ],
       }),
@@ -338,7 +373,7 @@ export function mountCabinetAssembledApp(options: MountCabinetAssembledOptions =
   const fetchCalls: Array<{ readonly url: string; readonly method: string }> = []
   const cabinetFetch: CabinetFetchResponder = options.cabinetFetch ?? ((url) => {
     if (url.includes('api/cabinet.state')) {
-      return new Response(JSON.stringify(defaultCabinetStateFixture()), {
+      return new Response(JSON.stringify(defaultCabinetStateFixture(dshLang)), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       })
@@ -356,7 +391,7 @@ export function mountCabinetAssembledApp(options: MountCabinetAssembledOptions =
 
   const win = window as FixtureWindow
   win.__DSH_TRANSPORT__ = { rpc: mock.rpc }
-  history.replaceState(null, '', '/')
+  history.replaceState(null, '', options.basePath ?? '/')
   const root = document.createElement('div')
   root.id = 'root'
   document.body.appendChild(root)
@@ -372,6 +407,7 @@ export function mountCabinetAssembledApp(options: MountCabinetAssembledOptions =
   if (bootstrapCode === undefined) throw new Error('assembled-web-boot: missing bootstrap batch')
   ;(0, eval)(bootstrapCode)
 
+  let entryInstance: AppWebEntry | undefined
   act(() => {
     const entry = new AppWebEntry(root, {
       loadBundle: async (url) => {
@@ -380,8 +416,14 @@ export function mountCabinetAssembledApp(options: MountCabinetAssembledOptions =
         ;(0, eval)(code)
       },
     })
+    entryInstance = entry
     void entry.run()
-    unmountCurrent = () => entry.dispose()
+    unmountCurrent = async () => {
+      if (entryInstance === undefined) return
+      const target = entryInstance
+      entryInstance = undefined
+      await target.dispose()
+    }
   })
 
   return {
@@ -389,5 +431,10 @@ export function mountCabinetAssembledApp(options: MountCabinetAssembledOptions =
     pluginIds: PLUGINS.map(p => p.id),
     fetchCalls,
     root,
+    ctx: () => (globalThis as { __CABINET_ASSEMBLED_CTX__?: AssembledClientContextObserver }).__CABINET_ASSEMBLED_CTX__,
+    dispose: async () => {
+      await act(async () => { await unmountCurrent?.() })
+      unmountCurrent = undefined
+    },
   }
 }

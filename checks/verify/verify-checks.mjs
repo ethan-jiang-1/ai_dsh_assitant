@@ -12,6 +12,7 @@ export {
   clientAntiPatternProblems,
   privateMockRegressionProblems,
   hostFsGatewayProblems,
+  topLevelAwaitProblems,
 } from '../gates/architecture-boundary.mjs'
 export {
   pinProblems,
@@ -32,6 +33,7 @@ export {
   compositionHygieneProblems,
   blueprintPackIntegrityProblems,
   clientSlotTargetProblems,
+  clientStyleTokenProblems,
 } from '../gates/composition.mjs'
 export {
   dshHomeInheritanceProblems,
@@ -45,6 +47,7 @@ export {
 export {
   selfContainmentProblems,
   builtEsmExportProblems,
+  publishedClosureProblems,
 } from '../gates/self-containment.mjs'
 export {
   docsLinksAndPathsProblems,

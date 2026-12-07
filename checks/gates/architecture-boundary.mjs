@@ -424,6 +424,9 @@ export function clientAntiPatternProblems({ clientSources }) {
     if (/\.toISOString\s*\(/.test(code)) {
       problems.push(`${file.path}: formats timestamp via raw .toISOString() in client UI — use fmtLocalDateTime / locale formatter instead (BUG-430)`)
     }
+    if (/\bcrypto\s*\.\s*randomUUID\s*\(/.test(code) || /\bfrom\s+['"](?:node:)?crypto['"]/.test(code)) {
+      problems.push(`${file.path}: forbids crypto.randomUUID() / node:crypto in browser client (withheld outside HTTPS secure contexts) — use safe fallback ID helper`)
+    }
     if (/(?:dataset\.dshaSurface\s*=|delete\s+[^\n;]*dataset\.dshaSurface\b|setAttribute\s*\(\s*['"]data-dsha-surface['"]|removeAttribute\s*\(\s*['"]data-dsha-surface['"])/.test(code)) {
       surfaceWriters.push(file.path)
     }
@@ -435,9 +438,19 @@ export function clientAntiPatternProblems({ clientSources }) {
   return problems
 }
 
+const ALLOWED_LEGACY_HOST_MOCK_FILES = new Set([
+  'tests/host/cabinet-routes.spec.ts',
+  'tests/host/route-invariants-matrix.spec.ts',
+  'tests/host/helpers/real-cabinet-harness.ts',
+  'tests/host/host-fs-gateway.spec.ts',
+  'tests/host/matter-reconcile-and-routine-rmw.spec.ts',
+])
+
 /**
  * Gate 2 (anti-drift guard): forbid retired private brittle mocks (`FakeAgent` / `makeFakeAgent` and
- * `ctx.provide('tools' | 'agents' | 'systemPrompt', ...)`) across `tests/`.
+ * `ctx.provide('tools' | 'agents' | 'systemPrompt', ...)`) across `tests/`, and block new
+ * `ctx.provide('sessionController'|'workspaceRegistry'|'schedule'|'connection'|'sessionQuery', ...)`
+ * mocks outside the shrinking legacy allowlist.
  * @param {{ testSources: Array<{ path: string, text: string }> }} input
  * @returns {string[]}
  */
@@ -456,6 +469,70 @@ export function privateMockRegressionProblems({ testSources }) {
     if (isClientUnitTest && /\bctx\d*\s*\.\s*provide\s*\(\s*['"](?:sessions|remote|modelDirectories)['"]/.test(code)) {
       problems.push(`${file.path}: forbids ad-hoc ctx.provide('sessions'|'remote'|'modelDirectories', ...) in client unit tests — use dsh-client-contract-harness in slot-runtime-integration.spec.ts (Slice 4)`)
     }
+    if (!ALLOWED_LEGACY_HOST_MOCK_FILES.has(norm) && /\bctx\d*\s*\.\s*provide\s*\(\s*['"](?:sessionController|workspaceRegistry|schedule|connection|sessionQuery)['"]/.test(code)) {
+      problems.push(`${file.path}: forbids new hand-mocked ctx.provide('sessionController'|'workspaceRegistry'|'schedule'|'connection'|'sessionQuery', ...) — mount real DSH services instead`)
+    }
+  }
+  return problems
+}
+
+/**
+ * AST check (DSH 0.2.2 `verify-no-top-level-await` parity): forbid module-scope `await`,
+ * `for await`, and `await using` inside importable package sources (`packages/*\/src/`).
+ * @param {{ sources: Array<{ path: string, text: string }> }} input
+ * @returns {string[]}
+ */
+export function topLevelAwaitProblems({ sources }) {
+  /** @type {string[]} */
+  const problems = []
+  const AWAIT_USING = ts.NodeFlags.AwaitUsing
+  /** @param {ts.Node} node */
+  const startsFunctionScope = node =>
+    ts.isFunctionDeclaration(node)
+    || ts.isFunctionExpression(node)
+    || ts.isArrowFunction(node)
+    || ts.isMethodDeclaration(node)
+    || ts.isConstructorDeclaration(node)
+    || ts.isGetAccessorDeclaration(node)
+    || ts.isSetAccessorDeclaration(node)
+    || ts.isClassStaticBlockDeclaration(node)
+  /** @param {ts.Node} scope @param {ts.Node} child */
+  const runsInsideScope = (scope, child) => {
+    if (ts.isClassStaticBlockDeclaration(scope)) return true
+    if ('body' in scope && child === scope.body) return true
+    if ('parameters' in scope && Array.isArray(scope.parameters)) {
+      return scope.parameters.some(p => p === child)
+    }
+    return false
+  }
+  /** @param {ts.Node} node */
+  const atModuleScope = (node) => {
+    let child = node
+    for (let parent = node.parent; parent !== undefined && !ts.isSourceFile(parent); child = parent, parent = parent.parent) {
+      if (startsFunctionScope(parent) && runsInsideScope(parent, child)) return false
+    }
+    return true
+  }
+
+  for (const file of sources) {
+    if (!file.text.includes('await')) continue
+    if (file.text.startsWith('#!')) continue
+    const sf = ts.createSourceFile(file.path, file.text, ts.ScriptTarget.Latest, true, file.path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
+    /** @param {ts.Node} node */
+    const visit = (node) => {
+      if (ts.isAwaitExpression(node) && atModuleScope(node)) {
+        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+        problems.push(`${file.path}:${line}: forbids module-scope top-level await expression`)
+      } else if (ts.isForOfStatement(node) && node.awaitModifier !== undefined && atModuleScope(node)) {
+        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+        problems.push(`${file.path}:${line}: forbids module-scope top-level for-await loop`)
+      } else if (ts.isVariableDeclarationList(node) && (node.flags & ts.NodeFlags.BlockScoped) === AWAIT_USING && atModuleScope(node)) {
+        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+        problems.push(`${file.path}:${line}: forbids module-scope top-level await using declaration`)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
   }
   return problems
 }

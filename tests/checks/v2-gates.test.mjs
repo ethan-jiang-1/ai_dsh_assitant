@@ -17,6 +17,7 @@ import {
   clientAntiPatternProblems,
   privateMockRegressionProblems,
   hostFsGatewayProblems,
+  topLevelAwaitProblems,
   pinProblems,
   tagVersionProblems,
   dependencyPoseProblems,
@@ -28,6 +29,7 @@ import {
   gateWiringProblems,
   compositionHygieneProblems,
   clientSlotTargetProblems,
+  clientStyleTokenProblems,
   dshHomeInheritanceProblems,
   scratchPathProblems,
   machineLocalPathProblems,
@@ -35,6 +37,7 @@ import {
   trackedContentProblems,
   selfContainmentProblems,
   builtEsmExportProblems,
+  publishedClosureProblems,
   docsLinksAndPathsProblems,
   docsBacklogLinkProblems,
   backlogConsistencyProblems,
@@ -47,6 +50,7 @@ import {
   liveNotePointerProblems,
   noteArchiveProblems,
 } from '../../checks/verify/verify-checks.mjs'
+import { nonEmptyCorpusProblems } from '../../checks/gates/shared.mjs'
 import { vendorStatusProblems } from '../../checks/gates/vendor-release.mjs'
 import { noteContentHash } from '../../checks/gates/notes.mjs'
 import { syncPreconditionProblems } from '../../tools/maintenance/sync-bookkeeping.mjs'
@@ -1683,5 +1687,130 @@ describe('Gate 16 (Agent Notes): tree, format, body references and frozen archiv
     const foundOther = loadBucketSessions(sessRoot, activeDesk, 'sess-other-2')
     expect(foundOther.bucketDir).toBe(otherBucket)
     expect(foundOther.sessionsById.has('sess-other-2')).toBe(true)
+  })
+
+  it('catches Round-2 QA static guardrails: !!js metadata/syntax, client/host collisions, ./client manifest parity, --dsw-* tokens, [class*=...], crypto.randomUUID, top-level await, new legacy host mocks, pub closure & empty corpus', () => {
+    // 1. Empty-corpus self-guard (never let a refactored dir pass vacuously)
+    expect(nonEmptyCorpusProblems('gate 02 clientSources', [])).toHaveLength(1)
+    expect(nonEmptyCorpusProblems('gate 02 clientSources', ['a.ts'])).toEqual([])
+
+    // 2. Top-level await AST guard (allows await inside functions/methods, blocks module-scope await / for-await / computed member await)
+    const tlaOk = topLevelAwaitProblems({
+      sources: [{
+        path: 'packages/dsh-smart-assistant/src/ok.ts',
+        text: "const s = 'await x';\nexport async function run() { await Promise.resolve(1) }\n",
+      }],
+    })
+    expect(tlaOk).toEqual([])
+    const tlaBad = topLevelAwaitProblems({
+      sources: [{
+        path: 'packages/dsh-smart-assistant/src/bad.ts',
+        text: 'const v = await Promise.resolve(1)\nfor await (const x of []) {}\n',
+      }],
+    })
+    expect(tlaBad).toHaveLength(2)
+
+    // 3. Browser crypto.randomUUID() + new host ctx.provide mock ban
+    const cryptoBad = clientAntiPatternProblems({
+      clientSources: [{
+        path: 'packages/dsh-smart-assistant/src/client/bad-uuid.tsx',
+        text: "import { randomUUID } from 'node:crypto'; const id = crypto.randomUUID();\n",
+      }],
+    })
+    expect(cryptoBad.some(p => p.includes('crypto.randomUUID()'))).toBe(true)
+
+    const hostMockBad = privateMockRegressionProblems({
+      testSources: [
+        { path: 'tests/host/new-unapproved-mock.spec.ts', text: "ctx.provide('sessionController', {})\nctx.provide('schedule', {})\n" },
+        { path: 'tests/host/cabinet-routes.spec.ts', text: "ctx.provide('sessionController', {})\n" },
+      ],
+    })
+    expect(hostMockBad).toHaveLength(1)
+    expect(hostMockBad[0]).toContain('new-unapproved-mock.spec.ts')
+
+    // 4. Cordis YAML metadata !!js, broken disabled: !!js syntax, host/preset collision, headless override check & ./client parity
+    const root = mkdtempSync(join(tmpdir(), 'round2-gates-'))
+    dirs.push(root)
+    const pkgDir = join(root, 'pkg')
+    mkdirSync(join(pkgDir, 'lib'), { recursive: true })
+    writeFileSync(join(pkgDir, 'lib', 'index.js'), "import './chunk.js'\nimport './secret.js'\n", 'utf8')
+    const compProblems = compositionHygieneProblems({
+      yamlFiles: [{
+        path: 'bad.patch.yml',
+        text: [
+          '- id: !!js badId',
+          '  disabled: !!js broken(((',
+          '- id: valid-row',
+          '  disabled:',
+          '    nested: !!js process.platform',
+        ].join('\n'),
+      }],
+      vendorBundleYamlFiles: [{ path: 'base/cordis.patch.yml', text: '- id: ui-plan\n- id: tool-goal\n' }],
+      patchText: [
+        '- id: time-context',
+        '  name: "@deepseek-ai/dsh-time-context"',
+        '- insert:',
+        '  - id: preset-cabinet-general',
+        '    config:',
+        '      plugins:',
+        '        - id: time-context',
+        '          name: "@deepseek-ai/dsh-time-context"',
+        '        - id: persona',
+        '          config: { prefix: "ok" }',
+        '        - id: agent-instructions',
+        '          config: { maxBytes: 1 }',
+        '        - id: skill-filesystem',
+        '          config: { includeDefaultRoots: false }',
+      ].join('\n'),
+      headlessText: [
+        '- id: cabinet-roster',
+        '  disabled: true',
+        '- id: ghost-override',
+        '  config: { x: 1 }',
+        '- insert:',
+        '  - id: agent-preset-registry',
+        '    config: { default: cabinet-general }',
+        '- id: system-prompt',
+        '  config: { personaPrefix: "ok" }',
+        '- id: agent-instructions',
+        '  config: { maxBytes: 1 }',
+        '- id: skill-filesystem',
+        '  config: { includeDefaultRoots: false }',
+      ].join('\n'),
+      packageManifest: {
+        exports: { '.': './lib/index.js', './client': './lib/client/index.js' },
+        files: ['lib'],
+      },
+      productDocText: '| `time-context` | override | test |\n',
+      packageDir: pkgDir,
+    })
+    expect(compProblems.some(p => p.includes('!!js is not interpolated in metadata field "id"'))).toBe(true)
+    expect(compProblems.some(p => p.includes('!!js expression does not parse'))).toBe(true)
+    expect(compProblems.some(p => p.includes('nested !!js under disabled'))).toBe(true)
+    expect(compProblems.some(p => p.includes('collides with active host-plane row'))).toBe(true)
+    expect(compProblems.some(p => p.includes('ghost-override') && p.includes('does not exist in vendor/dsh bundles'))).toBe(true)
+    expect(compProblems.some(p => p.includes('exports "./client" but declares no dsh.client block'))).toBe(true)
+
+    // 5. CSS --dsw-* token reconciliation & [class*="..."] ban
+    const styleBad = clientStyleTokenProblems({
+      vendorThemeSources: [{ path: 'vendor/ui-theme/base.css', text: 'body { --dsw-alias-bg-overlay: #fff; }\n' }],
+      clientSources: [
+        { path: 'packages/dsh-smart-assistant/src/client/ok.ts', text: 'const x = "var(--dsw-alias-bg-overlay)";\n' },
+        { path: 'packages/dsh-smart-assistant/src/client/bad.tsx', text: 'const c = "var(--dsw-bg-elevated)"; el.closest("[class*=\\"foo\\"]");\n' },
+      ],
+    })
+    expect(styleBad.some(p => p.includes('--dsw-bg-elevated'))).toBe(true)
+    expect(styleBad.some(p => p.includes('CSS-module substring selector'))).toBe(true)
+    expect(styleBad.some(p => p.includes('ok.ts'))).toBe(false)
+
+    // 6. Publication closure check
+    const closureBad = publishedClosureProblems({
+      packageDir: pkgDir,
+      packageManifest: { files: ['lib'] },
+      libFiles: [{ path: 'lib/index.js', text: "import './chunk.js'\nimport '../outside/secret.js'\n" }],
+      fileExists: abs => abs.endsWith('outside/secret.js'),
+    })
+    expect(closureBad.some(p => p.includes('missing file "lib/chunk.js"'))).toBe(true)
+    expect(closureBad.some(p => p.includes('excluded from package.json files[]'))).toBe(true)
   })
 })

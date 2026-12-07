@@ -7,7 +7,8 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { testCount, testDirectiveProblems } from '../../checks/test/lanes.mjs'
-import { builtPackageStalenessProblems, evaluateVitestReport } from '../../checks/test/run.mjs'
+import { builtPackageStalenessProblems, evaluateVitestReport, formatWorkerCrashDiagnostic } from '../../checks/test/run.mjs'
+import { clearAmbientProxyEnv, installOfficialListingGuard, OFFICIAL_MODEL_LISTING_URL } from '../../checks/test/preload.mjs'
 
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const tmpBase = join(repoRoot, 'runtime', 'tmp', 'vitest')
@@ -253,5 +254,40 @@ describe('Test runner anti-false-green & testCount accuracy (AC-01)', () => {
       utimesSync(join(libDir, rel), freshTime, freshTime)
     }
     expect(builtPackageStalenessProblems(ws, ['tests/client/slot-runtime-integration.spec.ts'])).toEqual([])
+    expect(builtPackageStalenessProblems(ws, ['tests/client/assembled-web-boot.spec.ts'])).toEqual([])
+  })
+
+  it('strips ambient proxy env vars, blocks official DeepSeek /models in non-live runs, and formats worker crash diagnostics', async () => {
+    // 1. Proxy clearing
+    const env = { HTTP_PROXY: 'http://127.0.0.1:7890', https_proxy: 'http://127.0.0.1:7890', KEEP_ME: 'yes' }
+    const cleared = clearAmbientProxyEnv(env)
+    expect(cleared).toContain('HTTP_PROXY')
+    expect(cleared).toContain('https_proxy')
+    expect(env.HTTP_PROXY).toBeUndefined()
+    expect(env.KEEP_ME).toBe('yes')
+
+    // 2. Official listing guard
+    let forwarded = 0
+    const fakeGlobal = {
+      fetch: async () => {
+        forwarded += 1
+        return new Response('ok', { status: 200 })
+      },
+    }
+    const restore = installOfficialListingGuard(/** @type {any} */ (fakeGlobal), { isLiveRun: () => false })
+    try {
+      await expect(fakeGlobal.fetch(OFFICIAL_MODEL_LISTING_URL)).rejects.toThrow('unit suites must not reach')
+      expect(forwarded).toBe(0)
+      await expect(fakeGlobal.fetch('http://127.0.0.1:1234/v1/messages')).resolves.toBeInstanceOf(Response)
+      expect(forwarded).toBe(1)
+    } finally {
+      restore()
+    }
+
+    // 3. Worker crash diagnostic
+    expect(formatWorkerCrashDiagnostic({ status: 0, signal: null, targets: ['a.spec.ts'], reportExists: true })).toBeUndefined()
+    const diag = formatWorkerCrashDiagnostic({ status: null, signal: 'SIGKILL', targets: ['a.spec.ts', 'b.spec.ts'], reportExists: false })
+    expect(diag).toContain('vitest_worker_abnormal_exit')
+    expect(diag).toContain('SIGKILL')
   })
 })
