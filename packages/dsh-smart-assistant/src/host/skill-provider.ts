@@ -247,7 +247,7 @@ export function installScopedSkillProviders(ctx: Context, host: CabinetHostServi
     let capturedInvalidate: (() => void) | undefined
     const dispose = skillsService.registerProvider((control) => {
       if (typeof control?.invalidate === 'function') {
-        capturedInvalidate = () => control.invalidate!()
+        capturedInvalidate = () =>{  control.invalidate!() }
       }
       return buildSeatSkillProvider(host, agent, initialSeat, log)
     })

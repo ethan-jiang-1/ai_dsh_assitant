@@ -160,7 +160,9 @@ export function loadMatters(dataDir: string): ReadResult<readonly MatterRecord[]
         ...(specialistChildren !== undefined ? { specialistChildren } : {}),
         ...(optionalTimestamp(item.lastReplyAt) !== undefined ? { lastReplyAt: optionalTimestamp(item.lastReplyAt)! } : {}),
         ...(optionalTimestamp(item.lastSeenAt) !== undefined ? { lastSeenAt: optionalTimestamp(item.lastSeenAt)! } : {}),
-        ...(optionalTimestamp(item.pendingAnsweredAt) !== undefined ? { pendingAnsweredAt: optionalTimestamp(item.pendingAnsweredAt)! } : {}),
+        ...(optionalTimestamp(item.pendingAnsweredAt) !== undefined
+          ? { pendingAnsweredAt: optionalTimestamp(item.pendingAnsweredAt)! }
+          : {}),
         ...(item.pendingQuestion === true ? { pendingQuestion: true } : {}),
         ...(normalizeMatterStatus(item.archivedFromStatus) !== undefined && normalizeMatterStatus(item.archivedFromStatus) !== 'archived'
           ? { archivedFromStatus: normalizeMatterStatus(item.archivedFromStatus) as Exclude<MatterStatus, 'archived'> }
@@ -264,19 +266,45 @@ const HEADING_RE = /^(#{1,6})[ \t]+(.+)$/u
  * text (400 chars is a storage guard, not the old 90-char sentence cut). */
 const MAX_PENDING_LABEL_CHARS = 400
 /** BUG-434/452: leading metadata & informational notes are not decisions; drop before queue. */
-const PENDING_META_LINE_RE = /^(?:交付状态|状态|status|版本(?:状态)?|version|口径纪律|口径说明|口径约定|金额口径|价格口径|数据口径|执行提示|执行说明|处置(?:说明|结果)?|处理结果|变更记录|备注|说明|注意)\s*[:：]/iu
+const PENDING_META_LINE_RE = new RegExp(
+  [
+    String.raw`^(?:交付状态|状态|status|版本(?:状态)?|version|口径纪律|口径说明|口径约定`,
+    String.raw`|金额口径|价格口径|数据口径|执行提示|执行说明|处置(?:说明|结果)?|处理结果|变更记录|备注|说明|注意)\s*[:：]`,
+  ].join(''),
+  'iu',
+)
 /** BUG-452: closed/voided/already-decided rows never belong in「等你拍板」. */
-const PENDING_RESOLVED_LINE_RE = /^(?:⛔|❌|✅|✓|✔)|^(?:已(?:拍板|定稿|确认|选定|决定|批准|关档|作废|结案|关闭|取消|处置)|关档|作废|选档\s*[:：]\s*(?:主人|您|你)?已?(?:选定|确认|拍板|定为))/u
+const PENDING_RESOLVED_LINE_RE = new RegExp(
+  [
+    String.raw`^(?:⛔|❌|✅|✓|✔)|^(?:已(?:拍板|定稿|确认|选定|决定|批准|关档|作废|结案|关闭|取消|处置)`,
+    String.raw`|关档|作废|选档\s*[:：]\s*(?:主人|您|你)?已?(?:选定|确认|拍板|定为))`,
+  ].join(''),
+  'u',
+)
 const PENDING_VOID_LINE_RE = /本(?:方案|文件|文档|包)[^\n]{0,20}(?:整体作废|已作废|不再执行|已关档)/u
 /** BUG-452: headings/bold subheadings marking resolved or archived sub-blocks inside a pending section. */
 const RESOLVED_SECTION_RE = /(?:^|[\s（(])(?:历史未决|关档前|已拍板|已定稿|已确认|已选定|已处置|已解决|已关闭|已关档|已作废)/u
 const RESUME_PENDING_SUB_RE = /^待(?:回填|补充|确认|拍板|定|校准|核定)/u
 const BOLD_SUBHEADING_RE = /^\*\*([^*]{2,80})\*\*(?:[ \t]*[（(][^)）]{0,60}[)）])?[ \t]*[:：]?[ \t]*$/u
 /** BUG-434: process notes that mention「拍板」but carry no choice of their own. */
-const PENDING_FLOW_NOTE_RE = /^(?:本文件|本文|文档)[^\n]{0,40}(?:转|进入)\s*(?:final|定稿)|^(?:[^，,。；;]{0,14})?拍板后[，,、]?[^\n]{0,30}(?:转|进入)\s*(?:final|定稿)|^(?:待|等)(?:拍板|确认)后[^\n]{0,20}(?:转|进入)/iu
+const PENDING_FLOW_NOTE_RE = new RegExp(
+  [
+    String.raw`^(?:本文件|本文|文档)[^\n]{0,40}(?:转|进入)\s*(?:final|定稿)`,
+    String.raw`|^(?:[^，,。；;]{0,14})?拍板后[，,、]?[^\n]{0,30}(?:转|进入)\s*(?:final|定稿)`,
+    String.raw`|^(?:待|等)(?:拍板|确认)后[^\n]{0,20}(?:转|进入)`,
+  ].join(''),
+  'iu',
+)
 /** BUG-434: an explanatory「已知的…折衷」is only actionable when it actually asks to choose. */
 const PENDING_EXPLANATION_RE = /^已知的(?:口径)?折[衷中]/u
-const PENDING_ACTION_RE = /[？?]|是否|要不要|待(?:主人|你|您|用户)?[ \t]*(?:拍板|确认|决定|裁决|回填|补充|核定|审批)|(?:请|需要)[^\n]{0,12}(?:选择|确认|拍板|决定|回填)|(?:选择|选档|拍板|决定|确认)(?:一下|哪|方案|档|项)|预算|人数|日期|时间|金额|期限|底线|结构|比例|选项|默认|冲突/u
+const PENDING_ACTION_RE = new RegExp(
+  [
+    String.raw`[？?]|是否|要不要|待(?:主人|你|您|用户)?[ \t]*(?:拍板|确认|决定|裁决|回填|补充|核定|审批)`,
+    String.raw`|(?:请|需要)[^\n]{0,12}(?:选择|确认|拍板|决定|回填)|(?:选择|选档|拍板|决定|确认)(?:一下|哪|方案|档|项)`,
+    String.raw`|预算|人数|日期|时间|金额|期限|底线|结构|比例|选项|默认|冲突`,
+  ].join(''),
+  'u',
+)
 
 function cleanPendingLabel(raw: string): string {
   const stripped = raw

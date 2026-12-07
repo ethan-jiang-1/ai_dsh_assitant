@@ -188,7 +188,11 @@ export class MatterCoordinator {
       if (dir === undefined || dir === '') continue
       if (dirPredatesWithEarlierMatter(dir, recMatter.matterId, recMatter.createdAt)) continue
       const prev = dispatchClaims.get(dir)
-      if (prev === undefined || rec.queuedAt.localeCompare(prev.queuedAt) < 0 || (rec.queuedAt === prev.queuedAt && rec.dispatchId.localeCompare(prev.dispatchId) < 0)) {
+      if (
+        prev === undefined
+        || rec.queuedAt.localeCompare(prev.queuedAt) < 0
+        || (rec.queuedAt === prev.queuedAt && rec.dispatchId.localeCompare(prev.dispatchId) < 0)
+      ) {
         dispatchClaims.set(dir, { matterId: recMatter.matterId, queuedAt: rec.queuedAt, dispatchId: rec.dispatchId })
       }
     }
@@ -321,7 +325,7 @@ export class MatterCoordinator {
       const readmeClosed = bundle.readmeContent !== undefined && isDeliverableClosedOrVoid(bundle.readmeContent)
       const primaryClosed = isDeliverableClosedOrVoid(bundle.primaryContent)
       if (readmeClosed || primaryClosed) {
-        texts.push(readmeClosed ? bundle.readmeContent! : bundle.primaryContent)
+        texts.push(readmeClosed ? bundle.readmeContent : bundle.primaryContent)
         continue
       }
       if (bundle.readmeContent !== undefined) texts.push(bundle.readmeContent)
@@ -523,7 +527,11 @@ export class MatterCoordinator {
     const inspected = hasDeliverables ? this.inspectDeliverables(deliverableDirs) : undefined
     const status = this.computeMatterStatus(
       current.matterId,
-      resolveDeliveredStatus(hasDeliverables, inspected?.state ?? (!hasDeliverables ? current.deliverableState : undefined), current.status),
+      resolveDeliveredStatus(
+        hasDeliverables,
+        inspected?.state ?? (!hasDeliverables ? current.deliverableState : undefined),
+        current.status,
+      ),
     )
     const conclusion = inspected?.primary !== undefined ? summarizeDeliverableConclusion(inspected.primary) : undefined
     const summary = this.matterSummaryCandidate(current, reply, hasDeliverables, conclusion)

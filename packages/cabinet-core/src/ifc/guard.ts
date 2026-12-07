@@ -317,8 +317,8 @@ export function checkHardGuardSync(
         ? 'DSH credentials root (<dshHome>/.credentials*)'
         : isSubtreeTool
           ? SENSITIVE_USER_ENTRIES
-              .map(entry => ({ label: entry.label, path: join(userHomeCanonical, entry.rel) }))
-              .find(({ path }) => inside(path, canonical))?.label
+            .map(entry => ({ label: entry.label, path: join(userHomeCanonical, entry.rel) }))
+            .find(({ path }) => inside(path, canonical))?.label
           : undefined)
     if (credHit !== undefined) {
       return formatThreePartRefusal({
@@ -428,7 +428,7 @@ export function checkHardGuardSync(
         return formatThreePartRefusal({
           reason: `核心档案 ${fileLabel} 禁止通过底层文件工具（${toolName}）直接改写，以免触发工作区外提权弹窗或绕过记忆防投毒闸门。`,
           impact: `本次 ${toolName} 写入已被同步拦截，原文件未修改。`,
-          howToFix: `请改用内置工具 remember_preference（支持可选 replaces 参数原地替换既有条目、免提权直写并附带一键撤回）；非主理人席位请在回复中提出建议交由主理人或主人确认。`,
+          howToFix: '请改用内置工具 remember_preference（支持可选 replaces 参数原地替换既有条目、免提权直写并附带一键撤回）；非主理人席位请在回复中提出建议交由主理人或主人确认。',
         })
       }
       if ((matchedKnowledge.matched && matchedKnowledge.readOnly === true) || isReservedKnowledgeDir(canonical)) {

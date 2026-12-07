@@ -96,7 +96,7 @@ export class CabinetRosterService extends Service {
     this.inboxLog = cabinetLogger(ctx, 'inbox')
     this.inboxWatcher = new DeskInboxWatcher(ctx.cabinetHost.deskDir, {
       ...(options.inboxDebounceMs !== undefined ? { debounceMs: options.inboxDebounceMs } : {}),
-      onWarn: msg => this.inboxLog.warn(msg),
+      onWarn: (msg) =>{  this.inboxLog.warn(msg) },
     })
 
     this.routines = new RoutineCoordinator({
@@ -110,10 +110,10 @@ export class CabinetRosterService extends Service {
       log: this.log,
       brainHooks: this.brainHooks,
       isAgentBusy: sid => this.isAgentBusy(sid),
-      syncDispatchTools: skipSid => this.syncDispatchTools(skipSid),
+      syncDispatchTools: (skipSid) =>{  this.syncDispatchTools(skipSid) },
       syncRoutineSchedules: () => this.routines.syncRoutineSchedules(),
       reconcileActiveMatters: () => this.matters.reconcileActiveMatters(),
-      rebindInboxWatcher: deskDir => this.inboxWatcher.rebind(deskDir),
+      rebindInboxWatcher: (deskDir) =>{  this.inboxWatcher.rebind(deskDir) },
     })
 
     this.matters = new MatterCoordinator({
@@ -121,12 +121,12 @@ export class CabinetRosterService extends Service {
       log: this.log,
       brainHooks: this.brainHooks,
       isAgentBusy: sid => this.isAgentBusy(sid),
-      syncDispatchTools: skipSid => this.syncDispatchTools(skipSid),
+      syncDispatchTools: (skipSid) =>{  this.syncDispatchTools(skipSid) },
       getDispatches: () => this.dispatches.getDispatches(),
       computeMatterStatus: (matterId, fallback) => this.dispatches.computeMatterStatus(matterId, fallback),
-      stampDispatchDeliverableDir: (sid, dirs) => this.dispatches.stampDeliverableDir(sid, dirs),
+      stampDispatchDeliverableDir: (sid, dirs) =>{  this.dispatches.stampDeliverableDir(sid, dirs) },
       interruptOpenDispatchesForMatter: matterId => this.dispatches.interruptOpenDispatchesForMatter(matterId),
-      hasPendingQuestionInteraction: sid => {
+      hasPendingQuestionInteraction: (sid) => {
         const set = this.pendingInteractions.get(sid)
         return set !== undefined && [...set].some(k => k.startsWith('question:'))
       },
@@ -143,7 +143,7 @@ export class CabinetRosterService extends Service {
       ensureSeatSession: seatId => this.seats.ensureSeatSession(seatId),
       observedDeliverableDirs: sid => this.matters.observedDeliverableDirs(sid),
       hasLiveDeliverables: (matter, extraDirs) => this.matters.hasLiveDeliverables(matter, extraDirs),
-      syncMatterFromDispatch: (record, reply) => this.matters.syncMatterFromDispatch(record, reply),
+      syncMatterFromDispatch: (record, reply) =>{  this.matters.syncMatterFromDispatch(record, reply) },
     })
 
     if (typeof ctx.on === 'function') {
@@ -169,7 +169,7 @@ export class CabinetRosterService extends Service {
         }
         if (sourceKind === 'user') {
           this.dispatches.onHumanMessage(sid)
-          this.routines.onUserMessage(sid, extractAssistantText(event.data.content as never))
+          this.routines.onUserMessage(sid, extractAssistantText(event.data.content))
         } else if ((sourceKind as string) === 'user-question-reply') {
           const replyCallId = (event.data.source as { readonly callId?: unknown }).callId
           const pendingSet = this.pendingInteractions.get(sid)
@@ -187,7 +187,7 @@ export class CabinetRosterService extends Service {
       }
 
       if (event.type === 'assistant/message') {
-        const text = extractAssistantText(event.data.message.content as never)
+        const text = extractAssistantText(event.data.message.content)
         if (text !== '') {
           this.dispatches.onAssistantMessage(sid, text)
           this.matters.onAssistantMessage(sid, text)
@@ -248,7 +248,12 @@ export class CabinetRosterService extends Service {
       }
 
       if ((event as { type: string }).type === 'tool/ptc-dispatch') {
-        const ptc = event.data as { readonly name?: unknown; readonly subCallId?: unknown; readonly isError?: unknown; readonly content?: unknown }
+        const ptc = event.data as {
+          readonly name?: unknown
+          readonly subCallId?: unknown
+          readonly isError?: unknown
+          readonly content?: unknown
+        }
         if (ptc.name === 'ask_user_question' && ptc.isError !== true && isPendingQuestionResult(ptc.content)) {
           const subId = String(ptc.subCallId ?? 'q')
           const set = this.pendingInteractions.get(sid) ?? new Set<string>()

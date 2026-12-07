@@ -22,7 +22,12 @@ export function stripUnsafeHtml(raw: string): string {
 }
 
 function renderInline(line: string, prefix: string, onOpenCitation?: (target: string) => void): Array<string | El> {
-  const out: Array<string | El> = [], LOCAL_RE = /^(?:[\p{L}\p{N}_./()（）-]|%[0-9A-Fa-f]{2}|(?<=\S) (?=\S))+\.[A-Za-z0-9]{1,8}(?::L\d+(?:-L?\d+)?|#[^\s`<>]+)?$/u
+  const out: Array<string | El> = []
+  const LOCAL_RE = new RegExp(
+    String.raw`^(?:[\p{L}\p{N}_./()（）-]|%[0-9A-Fa-f]{2}|(?<=\S) (?=\S))+\.[A-Za-z0-9]{1,8}(?::L\d+(?:-L?\d+)?|#[^\s`
+      + '<>]+)?$',
+    'u',
+  )
   let cursor = 0, idx = 0
   for (const m of line.matchAll(/(\*\*[^*]+\*\*|`[^`]+`|\[[^\]\n]+\]\((?:https?:\/\/[^)\s]+|(?:[^()\s]|\([^)\s]*\))+)\))/gu)) {
     const start = m.index ?? 0
@@ -34,14 +39,14 @@ function renderInline(line: string, prefix: string, onOpenCitation?: (target: st
       if (href.startsWith('http://')
         || href.startsWith('https://')) out.push(ce('a', { key: `${prefix}:a:${idx++}`, href, target: '_blank', rel: 'noopener noreferrer', className: 'dsha-md-link' }, lbl))
       else if (onOpenCitation != null && !href.startsWith('/') && !href.includes('..')
-        && LOCAL_RE.test(href)) out.push(ce('button', { key: `${prefix}:c:${idx++}`, type: 'button', className: 'dsha-md-cite', onClick: () => onOpenCitation(href) }, lbl))
+        && LOCAL_RE.test(href)) out.push(ce('button', { key: `${prefix}:c:${idx++}`, type: 'button', className: 'dsha-md-cite', onClick: () =>{  onOpenCitation(href) } }, lbl))
       else out.push(lbl)
     } else {
       const code = raw.slice(1, -1)
       const isLocal = onOpenCitation != null && !code.startsWith('/') && !code.includes('..') && LOCAL_RE.test(code)
       out.push(isLocal ? ce('button',
-        { key: `${prefix}:c:${idx++}`, type: 'button', className: 'dsha-md-cite', onClick: () => onOpenCitation(code) }, code)
-          : ce('code', { key: `${prefix}:k:${idx++}`, className: 'dsha-md-code' }, code))
+        { key: `${prefix}:c:${idx++}`, type: 'button', className: 'dsha-md-cite', onClick: () =>{  onOpenCitation(code) } }, code)
+        : ce('code', { key: `${prefix}:k:${idx++}`, className: 'dsha-md-code' }, code))
     }
     cursor = start + raw.length
   }
@@ -65,7 +70,7 @@ export function MarkdownSafe(props: MarkdownSafeProps): El {
       if (i < lines.length) i++; blocks.push(ce('pre', { key: `pre:${bk++}`, className: 'dsha-md-pre' }, ce('code', undefined, code.join('\n')))); continue
     }
     const h = /^(#{1,3})\s+(.+)$/u.exec(trimmed)
-    if (h !== null) { const tag = h[1]!.length === 1 ? 'h3' : h[1]!.length === 2 ? 'h4' : 'h5';
+    if (h !== null) { const tag = h[1]!.length === 1 ? 'h3' : h[1]!.length === 2 ? 'h4' : 'h5'
       blocks.push(ce(tag, { key: `h:${bk++}`, style: { margin: '10px 0 5px', fontWeight: 600 } }, ...renderInline(h[2]!, `hi:${bk}`, props.onOpenCitation))); i++; continue }
     if (trimmed.startsWith('> ')) {
       const q: string[] = []
@@ -76,7 +81,7 @@ export function MarkdownSafe(props: MarkdownSafeProps): El {
       const ordered = /^\d+\./u.test(trimmed), re = ordered ? /^\d+\.\s+/u : /^[-*+]\s+/u, items: Array<El> = []
       while (i < lines.length
         && re.test((lines[i] ?? '').trim())) { items.push(ce('li',
-          { key: `li:${i}` }, ...renderInline((lines[i] ?? '').trim().replace(re, ''), `lii:${i}`, props.onOpenCitation))); i++ }
+        { key: `li:${i}` }, ...renderInline((lines[i] ?? '').trim().replace(re, ''), `lii:${i}`, props.onOpenCitation))); i++ }
       blocks.push(ce(ordered ? 'ol' : 'ul', { key: `l:${bk++}`, style: { margin: '6px 0', paddingLeft: '18px' } }, ...items)); continue
     }
     if (trimmed.includes('|') && i + 1 < lines.length && isSep(lines[i + 1] ?? '')) {

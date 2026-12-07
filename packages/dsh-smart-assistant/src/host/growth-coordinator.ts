@@ -72,7 +72,7 @@ import { cabinetLogger } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 
 function asEventRecord(ev: unknown): { readonly type?: string; readonly seq?: number; readonly data?: Record<string, unknown> } {
-  return (ev !== null && typeof ev === 'object') ? (ev as { readonly type?: string; readonly seq?: number; readonly data?: Record<string, unknown> }) : {}
+  return (ev !== null && typeof ev === 'object') ? (ev) : {}
 }
 
 export interface ListedCabinetSkill {
@@ -254,7 +254,7 @@ export class CabinetGrowthCoordinator {
       const mpRes = loadMemoryProposals(this.host.dataDir)
       const seatMemories = this.host.getManifest().seats
         .filter(s => s.disabled !== true)
-        .map(s => {
+        .map((s) => {
           const p = join(this.host.dataDir, 'advisors', s.id, 'MEMORY.md')
           let memoryMarkdown = ''
           try { if (existsSync(p)) memoryMarkdown = readFileSync(p, 'utf8') } catch { memoryMarkdown = '' }
@@ -345,8 +345,8 @@ export class CabinetGrowthCoordinator {
     const resolvedTargetScope = requestedScope === 'shared'
       ? 'shared'
       : (isPrimary && input.targetSeatId !== undefined && this.host.getSeatById(input.targetSeatId) !== undefined
-          ? input.targetSeatId
-          : input.callerSeat.id)
+        ? input.targetSeatId
+        : input.callerSeat.id)
 
     const taint = input.sessionId !== undefined
       ? this.host.taint.effective(input.sessionId, this.host.parentChainOf(input.sessionId))
@@ -506,8 +506,8 @@ export class CabinetGrowthCoordinator {
     const targetScope = scope === 'shared'
       ? 'shared'
       : (isPrimary && input.targetSeatId !== undefined && this.host.getSeatById(input.targetSeatId) !== undefined
-          ? input.targetSeatId
-          : input.callerSeat.id)
+        ? input.targetSeatId
+        : input.callerSeat.id)
     const targetSeat = targetScope === 'shared' ? input.callerSeat : (this.host.getSeatById(targetScope) ?? input.callerSeat)
 
     const taint = input.sessionId !== undefined
@@ -519,7 +519,8 @@ export class CabinetGrowthCoordinator {
     if (targetSeat.preset === 'cabinet-external' && requestedClass === 'confidential') {
       return { ok: false, error: 'External-tier seats cannot ingest or own confidential knowledge collections.' }
     }
-    // Lite-IFC guard: never allow a confidential-tainted session to silently publish into shared public/internal KB without explicit human confirm.
+    // Lite-IFC guard: never allow a confidential-tainted session to silently publish into
+    // shared public/internal KB without explicit human confirm.
     const confidentialLeakRisk = taint.confidentialRead && targetScope === 'shared' && requestedClass !== 'confidential'
     const effectiveTrust: KnowledgeTrust = input.trust
       ?? (taint.untrustedInput && input.sourceKind !== 'deliverable' ? 'external-untrusted' : 'curated')
@@ -597,8 +598,17 @@ export class CabinetGrowthCoordinator {
   async resolveProposal(
     id: string,
     decision: 'confirm' | 'dismiss' | 'revert',
-    edits?: { readonly title?: string; readonly description?: string; readonly body?: string; readonly classification?: KnowledgeClassification; readonly supersedeOld?: boolean },
-  ): Promise<{ readonly ok: true; readonly record: GrowthProposalRecord; readonly proposals: readonly GrowthProposalRecord[] } | { readonly ok: false; readonly error: string }> {
+    edits?: {
+      readonly title?: string
+      readonly description?: string
+      readonly body?: string
+      readonly classification?: KnowledgeClassification
+      readonly supersedeOld?: boolean
+    },
+  ): Promise<
+    | { readonly ok: true; readonly record: GrowthProposalRecord; readonly proposals: readonly GrowthProposalRecord[] }
+    | { readonly ok: false; readonly error: string }
+  > {
     return this.host.withBrainWriteLock('brain:all', async () => {
       const list = loadGrowthProposals(this.host.dataDir)
       const idx = list.findIndex(p => p.id === id)
@@ -651,7 +661,9 @@ export class CabinetGrowthCoordinator {
           sourceCanonicalPath: src,
           targetDir,
           fileName,
-          ...(edits?.supersedeOld !== false && target.supersededRelPath !== undefined ? { supersedeFileName: target.supersededRelPath } : {}),
+          ...(edits?.supersedeOld !== false && target.supersededRelPath !== undefined
+            ? { supersedeFileName: target.supersededRelPath }
+            : {}),
           indexMeta: {
             id: target.targetScope === 'shared' ? 'shared-knowledge' : `${target.targetScope}-knowledge`,
             title: target.targetScope === 'shared' ? '全员共享资料库' : `${targetSeat?.displayName ?? target.targetScope}专属资料库`,
@@ -718,7 +730,11 @@ export class CabinetGrowthCoordinator {
   }
 
   /** Toggle a deliverable directory as an offline golden benchmark case. */
-  async toggleGolden(dir: string, title: string, seatId?: string): Promise<{ readonly marked: boolean; readonly store: GrowthTelemetryStore }> {
+  async toggleGolden(
+    dir: string,
+    title: string,
+    seatId?: string,
+  ): Promise<{ readonly marked: boolean; readonly store: GrowthTelemetryStore }> {
     return this.host.withBrainWriteLock('brain:all', async () =>
       toggleGoldenDeliverable(this.host.dataDir, { dir, title, ...(seatId !== undefined ? { seatId } : {}) }),
     )
@@ -891,7 +907,10 @@ export class CabinetGrowthCoordinator {
             if (!Array.isArray(blocks)) continue
             for (const b of blocks) {
               if (b === null || typeof b !== 'object') continue
-              const fb = b as { readonly type?: unknown; readonly attachment?: { readonly attachmentId?: unknown; readonly name?: unknown } }
+              const fb = b as {
+                readonly type?: unknown
+                readonly attachment?: { readonly attachmentId?: unknown; readonly name?: unknown }
+              }
               if (fb.type === 'file' && fb.attachment?.attachmentId === attachmentId && typeof attachmentsSvc?.fileHostPath === 'function') {
                 let resolvedPath: string | undefined
                 try {

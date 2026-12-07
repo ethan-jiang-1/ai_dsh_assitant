@@ -137,7 +137,12 @@ export function checkDecisionMemo(text: string): ReadResult<MemoVerdict> {
   if (text.trim() === '') return corrupt('the memo is empty')
   // Variable-length fenced code holds examples, not memo structure (BUG-140, BUG-345).
   const scanned = scanMarkdownLines(text)
-  const headingLines: Array<{ readonly index: number; readonly level: number; readonly raw: string; readonly sections: readonly MemoSection[] }> = []
+  const headingLines: Array<{
+    readonly index: number
+    readonly level: number
+    readonly raw: string
+    readonly sections: readonly MemoSection[]
+  }> = []
   scanned.forEach((entry, index) => {
     if (entry.inFence) return
     const match = /^(#{1,6})\s+/u.exec(entry.trimmed)

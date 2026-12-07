@@ -195,7 +195,7 @@ export class DispatchCoordinator {
 
   private persistDispatches(): void {
     if (this.disposed) return
-    const host = this.ctx.get('cabinetHost') as CabinetHostService | undefined
+    const host = this.ctx.get('cabinetHost')
     if (host === undefined) return
     try {
       saveDispatchRecords(host.dataDir, [...this.dispatches.values()])
@@ -409,7 +409,7 @@ export class DispatchCoordinator {
 
   private settleAsyncDispatch(dispatchId: string, sessionId: string, rawReply: string, errorReason?: string): void {
     if (this.disposed) return
-    const host = this.ctx.get('cabinetHost') as CabinetHostService | undefined
+    const host = this.ctx.get('cabinetHost')
     if (host === undefined) return
     const existing = this.dispatches.get(dispatchId)
     if (
@@ -850,10 +850,17 @@ export class DispatchCoordinator {
                 }
               }
 
-              const syncOutcome = await this.waitForSessionTurn(existingChildId, dispatchId, targetSeat, taskTitle, sid, exec.signal, async () => {
-                await subagents.sendMessage(agent, SessionId(existingChildId), [{ type: 'text', text: envelope }], { signal: exec.signal })
-                this.syncMatterFromDispatch(record)
-              }, true)
+              const syncOutcome = await this.waitForSessionTurn(
+                existingChildId,
+                dispatchId,
+                targetSeat,
+                taskTitle,
+                sid,
+                exec.signal,
+                async () => {
+                  await subagents.sendMessage(agent, SessionId(existingChildId), [{ type: 'text', text: envelope }], { signal: exec.signal })
+                  this.syncMatterFromDispatch(record)
+                }, true)
               if (syncOutcome.status === 'completed') {
                 this.cleanupDispatchTracking(dispatchId, existingChildId)
                 this.settleSyncDispatchRecord(record, syncOutcome.reply ?? '', existingChildId)
@@ -964,7 +971,7 @@ export class DispatchCoordinator {
               void activation.result.then(
                 (subRes) => {
                   if (this.disposed) return
-                  const text = extractAssistantText(subRes.output as never) || subRes.diagnostic || '(completed with no text output)'
+                  const text = extractAssistantText(subRes.output) || subRes.diagnostic || '(completed with no text output)'
                   const errReason = subRes.stopReason !== 'completed' ? String(subRes.stopReason) : undefined
                   this.settleAsyncDispatch(dispatchId, childSid, text, errReason)
                 },
@@ -1100,7 +1107,7 @@ export class DispatchCoordinator {
               void activation.result.then(
                 (subRes) => {
                   if (this.disposed) return
-                  const rawReply = extractAssistantText(subRes.output as never) || subRes.diagnostic || '(completed with no text output)'
+                  const rawReply = extractAssistantText(subRes.output) || subRes.diagnostic || '(completed with no text output)'
                   const errReason = subRes.stopReason !== 'completed' ? String(subRes.stopReason) : undefined
                   if (unwoundToAsync) {
                     this.settleAsyncDispatch(dispatchId, childSid, rawReply, errReason)
@@ -1117,7 +1124,7 @@ export class DispatchCoordinator {
                     })
                     return
                   }
-                  const liveHost = this.ctx.get('cabinetHost') as CabinetHostService | undefined
+                  const liveHost = this.ctx.get('cabinetHost')
                   if (liveHost === undefined) return
                   this.propagateDispatchResultTaint(sid, targetSeat, dispatchId, childSid)
                   this.cleanupDispatchTracking(dispatchId, childSid)
@@ -1165,17 +1172,17 @@ export class DispatchCoordinator {
                 const { specialistChildren: oldChildren, ...matterRest } = latestMatter
                 const restChildren = oldChildren !== undefined && oldChildren[to] === childSid
                   ? (() => {
-                      const { [to]: _removed, ...rest } = oldChildren
-                      return prevBoundChild !== undefined ? { ...rest, [to]: prevBoundChild } : rest
-                    })()
+                    const { [to]: _removed, ...rest } = oldChildren
+                    return prevBoundChild !== undefined ? { ...rest, [to]: prevBoundChild } : rest
+                  })()
                   : oldChildren
                 const nextLinks = latestMatter.linkedDispatchIds.filter(id => id !== dispatchId)
                 const fallbackStatus = latestMatter.status === 'active'
                   ? resolveDeliveredStatus(
-                      this.hasLiveDeliverables(latestMatter, latestMatter.deliverableDirs),
-                      latestMatter.deliverableState,
-                      'turned',
-                    )
+                    this.hasLiveDeliverables(latestMatter, latestMatter.deliverableDirs),
+                    latestMatter.deliverableState,
+                    'turned',
+                  )
                   : latestMatter.status
                 host.commitMatter({
                   ...matterRest,
@@ -1535,7 +1542,7 @@ export class DispatchCoordinator {
           return
         }
         if (event.type === 'assistant/message') {
-          const text = extractAssistantText(event.data.message.content as never)
+          const text = extractAssistantText(event.data.message.content)
           if (text !== '') latestReply = text
           return
         }

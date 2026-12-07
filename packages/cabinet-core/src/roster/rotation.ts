@@ -123,7 +123,11 @@ export interface RotationPorts {
   readonly createSchedule: (sessionId: string, payload: ScheduleCreatePayload) => Promise<{ readonly id: string }>
   readonly deleteSchedule: (req: { readonly sessionId: string; readonly id: string }) => Promise<{ readonly deleted: boolean }>
   /** Optional DSH 0.2.2+ atomic in-place retargeting preserving ScheduleId & deliveryHistory across rotation. */
-  readonly retargetSchedule?: (req: { readonly id: string; readonly fromSessionId: string; readonly toSessionId: string }) => Promise<{ readonly retargeted: boolean }>
+  readonly retargetSchedule?: (req: {
+    readonly id: string
+    readonly fromSessionId: string
+    readonly toSessionId: string
+  }) => Promise<{ readonly retargeted: boolean }>
   readonly archiveSession: (sessionId: string) => Promise<void>
   readonly saveManifest: (manifest: CabinetManifest, expectedRevision: number) => Promise<CabinetManifest> | CabinetManifest
   readonly readManifest?: () => CabinetManifest
@@ -390,7 +394,11 @@ export async function executeDeskRelocation(
     for (const item of items) {
       if (item.oldSessionId !== undefined && ports.retargetSchedule !== undefined) {
         for (const retargetedId of item.retargetedScheduleIds) {
-          await ports.retargetSchedule({ id: retargetedId, fromSessionId: item.newSessionId, toSessionId: item.oldSessionId }).catch(() => {})
+          await ports.retargetSchedule({
+            id: retargetedId,
+            fromSessionId: item.newSessionId,
+            toSessionId: item.oldSessionId,
+          }).catch(() => {})
         }
       }
       for (const newSchedId of item.createdNewScheduleIds) {
@@ -466,7 +474,7 @@ export async function executeDeskRelocation(
       commitError = new Error(concurrentConflict)
       break
     }
-    const nextSeats = base.seats.map(seat => {
+    const nextSeats = base.seats.map((seat) => {
       const nextSid = newSidBySeatId.get(seat.id)
       if (nextSid !== undefined) return { ...seat, currentSessionId: nextSid }
       if (seat.disabled === true && seat.currentSessionId !== undefined) {

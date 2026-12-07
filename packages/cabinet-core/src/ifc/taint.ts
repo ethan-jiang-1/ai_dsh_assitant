@@ -132,7 +132,7 @@ export class TaintTracker {
   private readonly storePath: string | undefined
   private readonly maxPersistedSessions: number
 
-  constructor(options: TaintStoreOptions | undefined = undefined) {
+  constructor(options?: TaintStoreOptions  ) {
     this.storePath = options?.path
     this.maxPersistedSessions = options?.maxSessions ?? MAX_PERSISTED_SESSIONS
     if (this.storePath !== undefined) this.hydrate(this.storePath)

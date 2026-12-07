@@ -294,17 +294,34 @@ export function citationsFromRecord(record: string): readonly Citation[] {
       if (rawTarget.startsWith('<') && rawTarget.endsWith('>')) rawTarget = rawTarget.slice(1, -1).trim()
       claim = (linkMatch[1] ?? rawTarget).trim()
     } else {
-      const dashLead = /^((?:`[^`]+`|\*\*[^*]+\*\*|https?:\/\/\S+|[\p{L}\p{N}_./-]+\.[A-Za-z0-9]{1,8}(?:(?::L\d+(?:-L?\d+)?|#[^\s]+))?|[\p{L}\p{N}_./-]+))\s+[—–-]\s+(.+)$/u.exec(body)
+      const dashLead = new RegExp(
+        [
+          '^((?:`[^`]+`|\\*\\*[^*]+\\*\\*|https?://\\S+',
+          '|[\\p{L}\\p{N}_./-]+\\.[A-Za-z0-9]{1,8}(?:(?::L\\d+(?:-L?\\d+)?|#[^\\s]+))?',
+          '|[\\p{L}\\p{N}_./-]+))\\s+[—–-]\\s+(.+)$',
+        ].join(''),
+        'u',
+      ).exec(body)
       if (dashLead !== null) {
         rawTarget = dashLead[1] ?? body
         claim = (dashLead[2] ?? rawTarget).trim()
       } else {
-        const colonMatch = /^((?:`[^`]+`|\*\*[^*]+\*\*|https?:\/\/[^\s:]+|(?:[\p{L}\p{N}_./-]+\/[\p{L}\p{N}_./-]+|[\p{L}\p{N}_./-]+\.[A-Za-z0-9]{1,8})(?:(?::L\d+(?:-L?\d+)?|#[^\s:：]+))?))\s*[:：]\s*(.+)$/iu.exec(body)
+        const colonMatch = new RegExp(
+          [
+            '^((?:`[^`]+`|\\*\\*[^*]+\\*\\*|https?://[^\\s:]+',
+            '|(?:[\\p{L}\\p{N}_./-]+/[\\p{L}\\p{N}_./-]+|[\\p{L}\\p{N}_./-]+\\.[A-Za-z0-9]{1,8})',
+            '(?:(?::L\\d+(?:-L?\\d+)?|#[^\\s:：]+))?))\\s*[:：]\\s*(.+)$',
+          ].join(''),
+          'iu',
+        ).exec(body)
         if (colonMatch !== null) {
           rawTarget = colonMatch[1] ?? body
           claim = (colonMatch[2] ?? rawTarget).trim()
         } else {
-          const backtickTarget = /`((?:https?:\/\/[^`\s]+|[\p{L}\p{N}_./-]+\.[A-Za-z0-9]{1,8}(?:(?::L\d+(?:-L?\d+)?|#[^\s`]+))?))`/u.exec(body)
+          const backtickTarget = new RegExp(
+            '`((?:https?://[^`\\s]+|[\\p{L}\\p{N}_./-]+\\.[A-Za-z0-9]{1,8}(?:(?::L\\d+(?:-L?\\d+)?|#[^\\s`]+))?))`',
+            'u',
+          ).exec(body)
           if (backtickTarget !== null) {
             rawTarget = backtickTarget[1]!
           } else {

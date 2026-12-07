@@ -147,7 +147,7 @@ function copyTreeWithLock(state: SeedState, srcDir: string, dstRoot: string, key
     } else if (st.isFile()) {
       const relKey = relative(keyRootDir, srcPath).replaceAll('\\', '/')
       const buf = readFileSync(srcPath)
-      seedPayloadIfEligible(state, relKey, dstPath, buf, () => copyFileSync(srcPath, dstPath))
+      seedPayloadIfEligible(state, relKey, dstPath, buf, () =>{  copyFileSync(srcPath, dstPath) })
     }
   }
 }
@@ -220,7 +220,7 @@ export function bootstrapCabinetHome(options: BootstrapCabinetOptions): Bootstra
       } else if (st.isFile()) {
         const relKey = name
         const buf = readFileSync(srcPath)
-        seedPayloadIfEligible(state, relKey, dstPath, buf, () => copyFileSync(srcPath, dstPath))
+        seedPayloadIfEligible(state, relKey, dstPath, buf, () =>{  copyFileSync(srcPath, dstPath) })
       }
     }
 
@@ -236,7 +236,7 @@ export function bootstrapCabinetHome(options: BootstrapCabinetOptions): Bootstra
         CABINET_MANIFEST_FILE,
         join(dataDir, CABINET_MANIFEST_FILE),
         Buffer.from(manifestYaml, 'utf8'),
-        () => atomicWriteFileSync(join(dataDir, CABINET_MANIFEST_FILE), manifestYaml),
+        () =>{  atomicWriteFileSync(join(dataDir, CABINET_MANIFEST_FILE), manifestYaml) },
       )
 
       const routinesRel = ROUTINES_RELATIVE_PATH.replaceAll('\\', '/')
@@ -246,7 +246,7 @@ export function bootstrapCabinetHome(options: BootstrapCabinetOptions): Bootstra
         routinesRel,
         join(dataDir, ROUTINES_RELATIVE_PATH),
         Buffer.from(routinesJson, 'utf8'),
-        () => atomicWriteFileSync(join(dataDir, ROUTINES_RELATIVE_PATH), routinesJson),
+        () =>{  atomicWriteFileSync(join(dataDir, ROUTINES_RELATIVE_PATH), routinesJson) },
       )
     }
 

@@ -5,7 +5,8 @@
  * - `safety/`: SafeBoundaryFs, branded paths, atomic writes, 5-state ReadResult
  * - `roster/`: Declarative seats, cabinet.yaml schema/optimistic lock, safe clone, 6-step rotation
  * - `knowledge/`: First-class knowledge collection catalog (L0 summaries) and lazy node:sqlite FTS5 / JS fallback search index
- * - `brain/`: Idempotent seeding, CJK 2-gram recall, 200-line write+edit guard, commitments, conflicts, consolidation, frozen prompt snapshot
+ * - `brain/`: Idempotent seeding, CJK 2-gram recall, 200-line write+edit guard, commitments, conflicts,
+ *   consolidation, frozen prompt snapshot
  * - `ifc/`: Pure sync checkHardGuardSync, taint & cross-seat Lite-IFC, 5-condition WriteApprover, turn write budget, audit, offline calc
  * - `verify/`: Safe deliverable reader, arithmetic/memo/citations gates, source freshness, read-only document extractor
  *

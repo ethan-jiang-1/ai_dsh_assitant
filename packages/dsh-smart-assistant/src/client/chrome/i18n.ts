@@ -19,13 +19,28 @@ export function bindLocaleSource(locale: ClientContext['locale']): () => void {
   return () => { unsub?.(); if (holder.source === locale) { holder.source = undefined; notify() } }
 }
 export function useProductLang(): ProductLang {
-  const { useEffect, useState } = reactSurface(), [lang, setLang] = useState<ProductLang>(currentProductLang)
-  useEffect(() => { const sync = (): void => { const next = currentProductLang(); setLang(prev => (prev === next ? prev : next)) }; sync(); holder.listeners.add(sync); return () => {
-    holder.listeners.delete(sync) } }, [])
+  const { useEffect, useState } = reactSurface()
+  const [lang, setLang] = useState<ProductLang>(currentProductLang)
+  useEffect(() => {
+    const sync = (): void => {
+      const next = currentProductLang()
+      setLang(prev => (prev === next ? prev : next))
+    }
+    sync()
+    holder.listeners.add(sync)
+    return () => {
+      holder.listeners.delete(sync)
+    }
+  }, [])
   return lang
 }
-export const tr = (zhText: string, enText: string, lang: ProductLang = currentProductLang()): string => (lang === 'en' ? enText : zhText)
-export const useT = (): readonly [ProductLang, (zhText: string, enText: string) => string] => { const lang = useProductLang(); return [lang, (z, e) => tr(z, e, lang)] as const }
+export const tr = (zhText: string, enText: string, lang: ProductLang = currentProductLang()): string => (
+  lang === 'en' ? enText : zhText
+)
+export const useT = (): readonly [ProductLang, (zhText: string, enText: string) => string] => {
+  const lang = useProductLang()
+  return [lang, (z, e) => tr(z, e, lang)] as const
+}
 export const fmtErr = (e: unknown, lang: ProductLang = currentProductLang()): string => {
   const s = e instanceof Error ? e.message : String(e)
   if (/unknown session/iu.test(s)) return tr('原会话已归档或不存在。', 'Original thread no longer exists or was archived.', lang)

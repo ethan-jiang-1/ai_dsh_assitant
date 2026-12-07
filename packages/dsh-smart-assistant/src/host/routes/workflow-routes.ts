@@ -15,7 +15,12 @@ import type { CabinetRosterService } from '../roster-bridge.ts'
 import type { CabinetHostService } from '../service.ts'
 import { errorMessage, jsonRes, readJsonBody, routeErrorResponse } from './shared.ts'
 
-export async function handleInbox(ctx: Context, host: CabinetHostService, roster: CabinetRosterService, request: Request): Promise<Response> {
+export async function handleInbox(
+  ctx: Context,
+  host: CabinetHostService,
+  roster: CabinetRosterService,
+  request: Request,
+): Promise<Response> {
   const body = await readJsonBody(request)
   if (body === undefined || typeof body.id !== 'string' || body.id.trim() === '') {
     return jsonRes({ ok: false, error: 'id and action are required.' }, 400)

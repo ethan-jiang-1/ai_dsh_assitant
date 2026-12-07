@@ -329,7 +329,17 @@ export function serializeSeatYaml(seat: SeatSpec, routines?: readonly RoutineSpe
   const { currentSessionId: _volatileSid, ...declarative } = seat
   const payload: Record<string, unknown> = { ...declarative }
   if (routines !== undefined && routines.length > 0) {
-    payload.routines = routines.map(({ seatId: _omitSeatId, scheduleId: _omitSchedId, lastRunAt: _omitLastRun, lastStatus: _omitLastStatus, lastSummary: _omitLastSum, sourceSessionId: _omitSrcSid, sourceQuote: _omitSrcQuote, lastTrigger: _omitTrig, ...clean }) => clean)
+    payload.routines = routines.map(({
+      seatId: _omitSeatId,
+      scheduleId: _omitSchedId,
+      lastRunAt: _omitLastRun,
+      lastStatus: _omitLastStatus,
+      lastSummary: _omitLastSum,
+      sourceSessionId: _omitSrcSid,
+      sourceQuote: _omitSrcQuote,
+      lastTrigger: _omitTrig,
+      ...clean
+    }) => clean)
   }
   return stringifyYaml(payload)
 }

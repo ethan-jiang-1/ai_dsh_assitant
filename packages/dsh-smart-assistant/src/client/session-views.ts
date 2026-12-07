@@ -3,9 +3,26 @@ import type { SeatSpec } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, findSeatBySession, isPrimarySurfaceSession, scopeSessionContext, useCabinetState } from './api'
 import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
-import { archiveMatterWithToast, canOpenDispatchDeliverable, deliverableOrFallback, flattenSchedules, fmtScheduleAt, injectSlots, loadFilesMap, matterDeliverableDirs, matterView,
-  openSpecialistTarget, openUntrustedConflict, renderCommitmentList, renderConflictDiffCard, renderDeliverableCard, renderMatterPendingBlock, renderProposalsCard, renderReadableBullets,
-  tierBadge } from './chrome/cards'
+import {
+  archiveMatterWithToast,
+  canOpenDispatchDeliverable,
+  deliverableOrFallback,
+  flattenSchedules,
+  fmtScheduleAt,
+  injectSlots,
+  loadFilesMap,
+  matterDeliverableDirs,
+  matterView,
+  openSpecialistTarget,
+  openUntrustedConflict,
+  renderCommitmentList,
+  renderConflictDiffCard,
+  renderDeliverableCard,
+  renderMatterPendingBlock,
+  renderProposalsCard,
+  renderReadableBullets,
+  tierBadge,
+} from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useT } from './chrome/i18n'
 import { cabBetween as between, cabMuted as muted, cabRow as row, cabStack as stack, cabTag, rdrBtn as rBtn, useBusyLock, dv, st, sp, sc } from './chrome/primitives'
@@ -44,38 +61,74 @@ function useCompanionTopAnchor(sessionId?: string): { ref: (node: HTMLElement | 
     const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(toTop) : undefined
     return () => { if (raf != null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf) }
   }, [sessionId])
-  return { ref: node => { nodeRef.current = node } }
+  return { ref: (node) => { nodeRef.current = node } }
 }
 
 const mvCard = (testId: string, ...children: Array<El | null>) => ce('div', { className: 'dsha-cab-card', 'data-testid': testId }, ...children)
-const DISPATCH_BADGE: Readonly<Record<string,
-  readonly [cls: string, zh: string, en: string]>> = { waiting_approval: ['warn', '待你确认', 'Needs approval'], interrupted: ['warn', '已中断', 'Interrupted'], done: ['ok', '已完成', 'Done'] }
+const DISPATCH_BADGE: Readonly<Record<string, readonly [cls: string, zh: string, en: string]>> = {
+  waiting_approval: ['warn', '待你确认', 'Needs approval'],
+  interrupted: ['warn', '已中断', 'Interrupted'],
+  done: ['ok', '已完成', 'Done'],
+}
 
 export function createProgressView(ctx: ClientContext, store: CabinetClientStore): (props: { sessionId?: string }) => El {
   return function CabinetProgressView({ sessionId }) {
-    const [lang, t] = useT(), { useEffect, useState } = reactSurface(), state = useCabinetState(store), topAnchor = useCompanionTopAnchor(sessionId)
-    const [commitments, setCommitments] = useState(''), [busy, lock] = useBusyLock(), [err, setErr] = useState<string>(),
-      [pendingAnswers, setPendingAnswers] = useState<Readonly<Record<string, string>>>({})
-    const refreshCommitments = (isMounted = () => true): void => { void store.readFile('shared/commitments.md').then(r => { if (isMounted()) setCommitments(r.content) }, () => {}) }
-    useEffect(() => { let off = false; setErr(undefined); void store.refresh(true); refreshCommitments(() => !off); return () => { off = true } }, [sessionId])
+    const [lang, t] = useT(), { useEffect, useState } = reactSurface(), state = useCabinetState(store)
+    const topAnchor = useCompanionTopAnchor(sessionId)
+    const [commitments, setCommitments] = useState('')
+    const [busy, lock] = useBusyLock()
+    const [err, setErr] = useState<string>()
+    const [pendingAnswers, setPendingAnswers] = useState<Readonly<Record<string, string>>>({})
+    const refreshCommitments = (isMounted = () => true): void => {
+      void store.readFile('shared/commitments.md').then((r) => { if (isMounted()) setCommitments(r.content) }, () => {})
+    }
+    useEffect(() => {
+      let off = false
+      setErr(undefined)
+      void store.refresh(true)
+      refreshCommitments(() => !off)
+      return () => { off = true }
+    }, [sessionId])
 
     const activeSid = sessionId ?? findPrimarySeat(state)?.currentSessionId
-    const { currentMatter, isLobbyMain, specialistSeat, isTopic, isEphemeral, dispatches, scopedDelivSet } = scopeSessionContext(state, activeSid)
+    const {
+      currentMatter, isLobbyMain, specialistSeat, isTopic, isEphemeral, dispatches, scopedDelivSet,
+    } = scopeSessionContext(state, activeSid)
     const activeMatters = (state.matters ?? []).filter(m => m.status !== 'archived'), arrivals = isLobbyMain ? (state.inboxArrivals ?? []) : []
     const boardDelivDirs = isLobbyMain ? new Set(activeMatters.flatMap(m => matterDeliverableDirs(state, m))) : undefined
-    const deliverables = currentMatter != null ? state.deliverables.filter(item => scopedDelivSet.has(item.dir)) : specialistSeat != null
-      ? state.deliverables.filter(item => item.authorSeatId === specialistSeat.id || scopedDelivSet.has(item.dir)) : isTopic ? state.deliverables.filter(item => scopedDelivSet.has(item.dir))
-        : state.deliverables.filter(item => !(boardDelivDirs?.has(item.dir) ?? false))
+    const deliverables = currentMatter != null
+      ? state.deliverables.filter(item => scopedDelivSet.has(item.dir))
+      : specialistSeat != null
+        ? state.deliverables.filter(item => item.authorSeatId === specialistSeat.id || scopedDelivSet.has(item.dir))
+        : isTopic ? state.deliverables.filter(item => scopedDelivSet.has(item.dir))
+          : state.deliverables.filter(item => !(boardDelivDirs?.has(item.dir) ?? false))
     const schedules = isLobbyMain ? flattenSchedules(state) : specialistSeat != null
-      ? (state.schedulesBySeat[specialistSeat.id] ?? []).map(s => ({ ...s, seatId: specialistSeat.id, seatName: specialistSeat.displayName })) : []
+      ? (state.schedulesBySeat[specialistSeat.id] ?? [])
+        .map(s => ({ ...s, seatId: specialistSeat.id, seatName: specialistSeat.displayName }))
+      : []
     const showCommitmentsCard = isLobbyMain || schedules.length > 0
-    const run = (work: Promise<unknown>): void => lock(() => { setErr(undefined); return work.catch((e: unknown) => setErr(fmtErr(e, lang))) })
-    const openDeliverable = (dir: string, title: string, authorLabel?: string): void => { const sid = activeSid ?? currentMatter?.sessionId;
+    const run = (work: Promise<unknown>): void => {
+      lock(() => {
+        setErr(undefined)
+        return work.catch((e: unknown) => {
+          setErr(fmtErr(e, lang))
+        })
+      })
+    }
+    const openDeliverable = (dir: string, title: string, authorLabel?: string): void => { const sid = activeSid ?? currentMatter?.sessionId
       if (sid != null) openDeliverableInReader(ctx, sid, { dir, title, ...(authorLabel ? { authorLabel } : {}) }) }
-    const renderDelivGrid = (items: readonly ReturnType<typeof deliverableOrFallback>[], testIdFn: (dir: string) => string, fallbackSid?: string) =>
+    const renderDelivGrid = (
+      items: readonly ReturnType<typeof deliverableOrFallback>[],
+      testIdFn: (dir: string) => string,
+      fallbackSid?: string,
+    ) =>
       dv('dsha-file-grid',
-        ...items.map(item => renderDeliverableCard(item,
-          { testId: testIdFn(item.dir), lang, disabled: activeSid == null && fallbackSid == null, onOpen: () => openDeliverable(item.dir, item.title, item.authorLabel) })))
+        ...items.map(item => renderDeliverableCard(item, {
+          testId: testIdFn(item.dir),
+          lang,
+          disabled: activeSid == null && fallbackSid == null,
+          onOpen: () => { openDeliverable(item.dir, item.title, item.authorLabel) },
+        })))
 
     if (isEphemeral) {
       return ce('div', { className: 'dsha-view-wrap', ref: topAnchor.ref, 'data-testid': 'dsha-view-progress' },
@@ -97,14 +150,14 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
       isLobbyMain && activeMatters.length > 0 ? mvCard('dsha-view-matters-board',
         between([st( t(`手头的事（${activeMatters.length}）`, `Active Matters (${activeMatters.length})`)),
           sc('dsha-view-muted', t('每件事独立跟进，不串台', 'Each matter runs in its own thread'))]),
-        stack(activeMatters.map(m => {
+        stack(activeMatters.map((m) => {
           const mv = matterView(m, lang), dirs = matterDeliverableDirs(state, m)
           return ce('div', { key: m.matterId, className: 'dsha-view-item', 'data-testid': `dsha-board-matter-${m.matterId}` },
             between([
               row([sc('dsha-matter-dot', t('事', 'M')), st( m.title),
                 cabTag(mv.label, mv.cls), dirs.length > 0 ? cabTag(t(`📎 ${dirs.length} 份`, `📎 ${dirs.length}`), 'ok') : null]),
               row([rBtn(t('展开卷宗 →', 'Open →'), () => ctx.uiWorkspace?.openSession(m.sessionId), { pri: true, testId: `dsha-board-open-${m.matterId}` }),
-                rBtn(t('办完归档', 'Archive'), () => lock(() => archiveMatterWithToast(ctx, store, m, lang, false)),
+                rBtn(t('办完归档', 'Archive'), () =>{  lock(() => archiveMatterWithToast(ctx, store, m, lang, false)) },
                   { disabled: busy, testId: `dsha-board-close-${m.matterId}` })]),
             ]),
             m.summary ? muted(m.summary) : null,
@@ -115,72 +168,93 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
         between([st( currentMatter != null
           ? t(`本专项幕僚协作记录（${dispatches.length}）`, `Matter Handoffs (${dispatches.length})`)
           : t(`幕僚协作记录（${dispatches.length}）`, `Specialist Handoffs (${dispatches.length})`)),
-          rBtn(t('刷新', 'Refresh'), () => { void store.refresh(true); if (isLobbyMain) refreshCommitments() })]),
+        rBtn(t('刷新', 'Refresh'), () => { void store.refresh(true); if (isLobbyMain) refreshCommitments() })]),
         !dispatches.length ? muted(t('当前没有幕僚协同任务；在输入框点将或交给主理人重活时，这里会实时展开协同交接轨。', 'No specialist handoffs yet.'))
-          : stack(dispatches.map(d => {
-              const [dCls, dZh, dEn] = DISPATCH_BADGE[d.status] ?? ['ok', '进行中', 'Running']
-              return ce('div', { key: d.dispatchId, className: 'dsha-view-item', 'data-testid': `dsha-view-dispatch-${d.dispatchId}` },
-                between([row([st( `${d.toDisplayName} · ${d.title}`),
-                  cabTag(tierBadge(d.toPreset ?? state.manifest.seats.find(s => s.id === d.toSeatId)?.preset, lang)),
-                  d.taintProvenance === 'web-tainted' ? cabTag(t('🌐 外部来源', '🌐 Web'), 'warn') : null]),
-                  cabTag(t(dZh, dEn), dCls)]),
-                d.steps && d.steps.length > 0
-                  ? ce('div', { className: 'dsha-handoff-steps',
-                    'data-testid': `dsha-handoff-steps-${d.dispatchId}` }, ...d.steps.map((s, idx) => ce('span', { key: String(idx), className: `dsha-step-pill ${s.status}` }, `${s.status === 'done'
-                      ? '✓' : s.status === 'warn' ? '⚠' : '◉'} ${s.label}`))) : null,
-                d.replyPreview ? muted(cleanPreview(d.replyPreview)) : null,
-                row([
-                  d.toSessionId ? rBtn(d.status === 'waiting_approval' ? t('前往确认', 'Review') : d.executionMode === 'subagent' ? t('右栏查看过程', 'Inspect in right pane')
-                    : t('查看幕僚对话', 'Open advisor chat'), () => openSpecialistTarget(ctx, d), { pri: true, testId: `dsha-rail-inspect-${d.dispatchId}` }) : null,
-                  d.deliverableDir && activeSid && canOpenDispatchDeliverable(state, d)
-                    ? rBtn(t('对照核验文档', 'Open in reader'), () => openDeliverableInReader(ctx, activeSid, { dir: d.deliverableDir!, title: d.title, authorLabel: d.toDisplayName }),
-                      { testId: 'dsha-rail-open-deliverable' }) : null,
-                  d.status === 'interrupted' ? rBtn(t('已知悉', 'Dismiss'), () => run(store.dismissDispatch(d.dispatchId)), { disabled: busy }) : null,
-                ]))
-            }))),
+          : stack(dispatches.map((d) => {
+            const [dCls, dZh, dEn] = DISPATCH_BADGE[d.status] ?? ['ok', '进行中', 'Running']
+            return ce('div', { key: d.dispatchId, className: 'dsha-view-item', 'data-testid': `dsha-view-dispatch-${d.dispatchId}` },
+              between([row([st( `${d.toDisplayName} · ${d.title}`),
+                cabTag(tierBadge(d.toPreset ?? state.manifest.seats.find(s => s.id === d.toSeatId)?.preset, lang)),
+                d.taintProvenance === 'web-tainted' ? cabTag(t('🌐 外部来源', '🌐 Web'), 'warn') : null]),
+              cabTag(t(dZh, dEn), dCls)]),
+              d.steps && d.steps.length > 0
+                ? ce('div', { className: 'dsha-handoff-steps',
+                  'data-testid': `dsha-handoff-steps-${d.dispatchId}` }, ...d.steps.map((s, idx) => ce('span', { key: String(idx), className: `dsha-step-pill ${s.status}` }, `${s.status === 'done'
+                  ? '✓' : s.status === 'warn' ? '⚠' : '◉'} ${s.label}`))) : null,
+              d.replyPreview ? muted(cleanPreview(d.replyPreview)) : null,
+              row([
+                d.toSessionId ? rBtn(d.status === 'waiting_approval' ? t('前往确认', 'Review') : d.executionMode === 'subagent' ? t('右栏查看过程', 'Inspect in right pane')
+                  : t('查看幕僚对话', 'Open advisor chat'), () =>{  openSpecialistTarget(ctx, d) }, { pri: true, testId: `dsha-rail-inspect-${d.dispatchId}` }) : null,
+                d.deliverableDir && activeSid && canOpenDispatchDeliverable(state, d)
+                  ? rBtn(t('对照核验文档', 'Open in reader'), () =>{  openDeliverableInReader(ctx, activeSid, { dir: d.deliverableDir!, title: d.title, authorLabel: d.toDisplayName }) },
+                    { testId: 'dsha-rail-open-deliverable' }) : null,
+                d.status === 'interrupted' ? rBtn(t('已知悉', 'Dismiss'), () =>{  run(store.dismissDispatch(d.dispatchId)) }, { disabled: busy }) : null,
+              ]))
+          }))),
       arrivals.length > 0 ? mvCard('dsha-view-inbox',
         st(
           t(`桌台收件箱待拆解（${arrivals.length}）`, `Desk Inbox (${arrivals.length})`)),
-            stack(
-              arrivals.map(a =>
-                row([sp( `📥 ${a.fileName}`),
-                  row([rBtn(t('交给主理人拆解', 'Analyze'), () => run(store.inboxOp(a.id, 'dispatch')), { pri: true, disabled: busy }),
-                    rBtn(t('忽略', 'Dismiss'), () => run(store.inboxOp(a.id, 'dismiss')), { disabled: busy })])], { key: a.id, style: { justifyContent: 'space-between' } })))) : null,
+        stack(
+          arrivals.map(a =>
+            row([sp( `📥 ${a.fileName}`),
+              row([rBtn(t('交给主理人拆解', 'Analyze'), () =>{  run(store.inboxOp(a.id, 'dispatch')) }, { pri: true, disabled: busy }),
+                rBtn(t('忽略', 'Dismiss'), () =>{  run(store.inboxOp(a.id, 'dismiss')) }, { disabled: busy })])], { key: a.id, style: { justifyContent: 'space-between' } })))) : null,
       isLobbyMain && !deliverables.length && (boardDelivDirs?.size ?? 0) > 0
         ? mvCard('dsha-view-deliverables-link',
           between([sc('dsha-view-muted',
             t('以上事项成果与全部正式交付物已集中归档在左栏「记忆与成果」与右栏「成果速览」。', 'All matter deliverables are available in Memory & Vault and the right-sidebar overview.')),
-            rBtn(t('前往「记忆与成果」', 'Open Memory & Vault'), () => ctx.layout?.selectPanel(CABINET_MEMORY_PANEL_ID))]))
+          rBtn(t('前往「记忆与成果」', 'Open Memory & Vault'), () => ctx.layout?.selectPanel(CABINET_MEMORY_PANEL_ID))]))
         : mvCard('dsha-view-deliverables',
           st(
             t(`成果与正式文档（${deliverables.length}）`, `Deliverables (${deliverables.length})`)), !deliverables.length
-              ? muted(currentMatter != null ? t('本专项暂未生成正式交付文档；生成后会仅归集在这里，不与其他事项混淆。', 'No formal deliverables in this matter yet.')
-                : t('工作台暂无正式交付文档；需要成文方案或财务核验包时，产出会汇总在这里。', 'No formal deliverables yet.')) : renderDelivGrid(deliverables, dir => `dsha-view-deliv-${dir}`)),
+            ? muted(currentMatter != null ? t('本专项暂未生成正式交付文档；生成后会仅归集在这里，不与其他事项混淆。', 'No formal deliverables in this matter yet.')
+              : t('工作台暂无正式交付文档；需要成文方案或财务核验包时，产出会汇总在这里。', 'No formal deliverables yet.')) : renderDelivGrid(deliverables, dir => `dsha-view-deliv-${dir}`)),
       showCommitmentsCard ? mvCard('dsha-view-commitments', st( t('承诺待办与日程提醒', 'Commitments & Schedules')), schedules.length > 0
         ? row(schedules.slice(0, 6).map(s => cabTag(`🕒 ${s.title}${s.scheduledAt ? ` (${fmtScheduleAt(s.scheduledAt)})` : ''}`, '', { key: s.id }))) : null, isLobbyMain
-          ? renderCommitmentList(commitments, t('暂无待跟踪的承诺事项。', 'No open commitments yet.'), lang, 12) : null) : null)
+        ? renderCommitmentList(commitments, t('暂无待跟踪的承诺事项。', 'No open commitments yet.'), lang, 12) : null) : null)
   }
 }
 
 export function createMemoryView(ctx: ClientContext, store: CabinetClientStore): (props: { sessionId?: string }) => El {
   return function CabinetMemoryView({ sessionId }) {
-    const [lang, t] = useT(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store), topAnchor = useCompanionTopAnchor(sessionId)
+    const [lang, t] = useT(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store)
+    const topAnchor = useCompanionTopAnchor(sessionId)
     const [files, setFiles] = useState<Readonly<Record<string, string>>>({}), [busy, setBusy] = useState(false), busyRef = useRef(false), [notice, setNotice] = useState<{ text: string; tone: 'ok' | 'err' }>()
     useEffect(() => { setNotice(undefined) }, [sessionId])
 
-    const primary = findPrimarySeat(state), seat = sessionId ? findSeatBySession(state, sessionId) : undefined, isPrimary = isPrimarySurfaceSession(state, sessionId), effectiveSeat = isPrimary ? primary : seat
-    const keysToLoad = isPrimary && primary != null ? ['USER.md', 'shared/MEMORY.md', `advisors/${primary.id}/MEMORY.md`] : (effectiveSeat != null ? [`advisors/${effectiveSeat.id}/MEMORY.md`] : [])
-    const proposalSig = (state.memoryProposals ?? []).map(p => `${p.id}:${p.status}`).join(','), conflictSig = state.conflicts.map(c => `${c.id}:${c.status}`).join(',')
+    const primary = findPrimarySeat(state)
+    const seat = sessionId ? findSeatBySession(state, sessionId) : undefined
+    const isPrimary = isPrimarySurfaceSession(state, sessionId)
+    const effectiveSeat = isPrimary ? primary : seat
+    const keysToLoad = isPrimary && primary != null
+      ? ['USER.md', 'shared/MEMORY.md', `advisors/${primary.id}/MEMORY.md`]
+      : (effectiveSeat != null ? [`advisors/${effectiveSeat.id}/MEMORY.md`] : [])
+    const proposalSig = (state.memoryProposals ?? []).map(p => `${p.id}:${p.status}`).join(',')
+    const conflictSig = state.conflicts.map(c => `${c.id}:${c.status}`).join(',')
     useEffect(() => {
       if (!keysToLoad.length) return undefined
-      let off = false; void loadFilesMap(store, keysToLoad).then(map => { if (!off) setFiles(map) }); return () => { off = true }
+      let off = false; void loadFilesMap(store, keysToLoad).then((map) => { if (!off) setFiles(map) }); return () => { off = true }
     }, [keysToLoad.join('|'), state.manifest.revision, conflictSig, proposalSig])
 
     const run = (work: Promise<unknown>, okMsg: string): void => {
       if (busyRef.current) return
-      busyRef.current = true; setBusy(true); setNotice(undefined)
-      void work.then(() => { setNotice({ text: okMsg, tone: 'ok' }); return loadFilesMap(store, keysToLoad).then(setFiles) }, (e: unknown) =>
-        setNotice({ text: fmtErr(e, lang), tone: 'err' })).finally(() => { busyRef.current = false; setBusy(false) })
+      busyRef.current = true
+      setBusy(true)
+      setNotice(undefined)
+      void work
+        .then(
+          () => {
+            setNotice({ text: okMsg, tone: 'ok' })
+            return loadFilesMap(store, keysToLoad).then(setFiles)
+          },
+          (e: unknown) => {
+            setNotice({ text: fmtErr(e, lang), tone: 'err' })
+          },
+        )
+        .finally(() => {
+          busyRef.current = false
+          setBusy(false)
+        })
     }
 
     if (effectiveSeat == null) {
@@ -192,7 +266,8 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
           primary?.currentSessionId ? rBtn(t(`← 回到${primary.displayName}`, `← Back to ${primary.displayName}`), () => ctx.uiWorkspace?.openSession(primary.currentSessionId!), { pri: true }) : null))
     }
 
-    const pendingConflicts = state.conflicts.filter(c => c.status === 'pending'), pendingProposals = (state.memoryProposals ?? []).filter(p => p.status === 'pending')
+    const pendingConflicts = state.conflicts.filter(c => c.status === 'pending')
+    const pendingProposals = (state.memoryProposals ?? []).filter(p => p.status === 'pending')
     return ce('div', { className: 'dsha-view-wrap', ref: topAnchor.ref, 'data-testid': 'dsha-view-memory' },
       notice ? ce('div', { className: `dsha-cab-notice ${notice.tone}`, 'data-testid': 'dsha-view-memory-notice' }, notice.text) : null,
       isPrimary && pendingConflicts.length > 0 ? mvCard('dsha-view-conflicts',
@@ -201,14 +276,14 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
           testIdPrefix: 'dsha-view-conflict', busy, lang,
           ...(c.untrusted ? { acceptLabel: t('前往「记忆与成果」核对', 'Review in Memory & Vault') } : {}),
           onAccept: () => {
-            if (c.untrusted) { openUntrustedConflict(ctx, CABINET_MEMORY_PANEL_ID, lang, text => setNotice({ text, tone: 'err' })); return }
+            if (c.untrusted) { openUntrustedConflict(ctx, CABINET_MEMORY_PANEL_ID, lang, (text) =>{  setNotice({ text, tone: 'err' }) }); return }
             run(store.resolveConflict(c.id, 'accept_proposed'), t('已采纳新规矩并落盘生效。', 'Accepted and saved.'))
           },
-          onKeep: () => run(store.resolveConflict(c.id, 'keep_existing'), t('已保留原规矩。', 'Kept existing.')),
+          onKeep: () =>{  run(store.resolveConflict(c.id, 'keep_existing'), t('已保留原规矩。', 'Kept existing.')) },
         })))) : null,
       isPrimary ? renderProposalsCard(pendingProposals,
-        { testId: 'dsha-view-proposals', busy, lang, onConfirm: id => run(store.resolveMemoryProposal(id, 'confirm'), t('已记住。', 'Saved.')), onDismiss: id =>
-          run(store.resolveMemoryProposal(id, 'dismiss'), t('已忽略。', 'Dismissed.')) }) : null,
+        { testId: 'dsha-view-proposals', busy, lang, onConfirm: (id) =>{  run(store.resolveMemoryProposal(id, 'confirm'), t('已记住。', 'Saved.')) }, onDismiss: (id) =>{
+          run(store.resolveMemoryProposal(id, 'dismiss'), t('已忽略。', 'Dismissed.')) } }) : null,
       !isPrimary ? mvCard('dsha-view-safety-boundary',
         between([st( `${effectiveSeat.displayName} · ${t('安全与权限边界', 'Safety Boundary')}`),
           cabTag(`${tierLabel(effectiveSeat.preset, lang)} · ${clearanceLabel(effectiveSeat.clearance, lang)}`, 'ok')]),
@@ -224,7 +299,7 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
       mvCard('dsha-view-seat-memory',
         st(
           t(`${effectiveSeat.displayName} 记住的要点`, `${effectiveSeat.displayName} Memory`)),
-            renderReadableBullets(files[`advisors/${effectiveSeat.id}/MEMORY.md`] ?? '', t('这位顾问目前还没有沉淀专项记忆。', 'No advisor-specific notes yet.'), 12)))
+        renderReadableBullets(files[`advisors/${effectiveSeat.id}/MEMORY.md`] ?? '', t('这位顾问目前还没有沉淀专项记忆。', 'No advisor-specific notes yet.'), 12)))
   }
 }
 

@@ -8,7 +8,6 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync } from 'nod
 import { dirname, join, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { ScheduleTiming } from '@deepseek-ai/dsh-schedule'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import {
   RevisionConflictError,
@@ -17,7 +16,6 @@ import {
   executeSeatRotation,
   resolvePrimarySeat,
   validateDeskDir,
-  type ScheduleRecordInput,
   type SeatRotationOutcome,
   type SeatSpec,
 } from 'cabinet-core'
@@ -414,13 +412,13 @@ export class SeatLifecycleCoordinator {
           },
           listSchedules: async (sessionId) => {
             const rows = await listLiveSchedulesForSession(this.ctx.schedule, sessionId)
-            return rows as unknown as readonly ScheduleRecordInput[]
+            return rows
           },
           createSchedule: async (sessionId, payload) => {
             const created = await createScheduleForSession(this.ctx.schedule, sessionId, {
               title: payload.title,
               prompt: payload.prompt,
-              timing: payload.timing as ScheduleTiming,
+              timing: payload.timing,
             })
             return { id: String(created.id) }
           },
@@ -489,7 +487,10 @@ export class SeatLifecycleCoordinator {
    * boundary marker) into the new desk without overwriting anything there; the old desk stays
    * untouched as a recoverable snapshot. Symlinks and non-file entries are counted as skipped.
    */
-  private migrateDeskContents(oldDeskDir: string, newDeskDir: string): { readonly migratedFiles: number; readonly skippedConflicts: number } {
+  private migrateDeskContents(
+    oldDeskDir: string,
+    newDeskDir: string,
+  ): { readonly migratedFiles: number; readonly skippedConflicts: number } {
     if (oldDeskDir === newDeskDir || !existsSync(oldDeskDir)) return { migratedFiles: 0, skippedConflicts: 0 }
     let migratedFiles = 0
     let skippedConflicts = 0
@@ -586,13 +587,13 @@ export class SeatLifecycleCoordinator {
         },
         listSchedules: async (sessionId) => {
           const rows = await listLiveSchedulesForSession(this.ctx.schedule, sessionId)
-          return rows as unknown as readonly ScheduleRecordInput[]
+          return rows
         },
         createSchedule: async (sessionId, payload) => {
           const created = await createScheduleForSession(this.ctx.schedule, sessionId, {
             title: payload.title,
             prompt: payload.prompt,
-            timing: payload.timing as ScheduleTiming,
+            timing: payload.timing,
           })
           return { id: String(created.id) }
         },

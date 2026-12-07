@@ -42,7 +42,13 @@ export async function handleGrowth(
       return jsonError('Invalid id or decision (expected confirm | dismiss | revert).', 400)
     }
     const edits = (body.edits !== null && typeof body.edits === 'object' && !Array.isArray(body.edits))
-      ? (body.edits as { readonly title?: string; readonly description?: string; readonly body?: string; readonly classification?: KnowledgeClassification; readonly supersedeOld?: boolean })
+      ? (body.edits as {
+        readonly title?: string
+        readonly description?: string
+        readonly body?: string
+        readonly classification?: KnowledgeClassification
+        readonly supersedeOld?: boolean
+      })
       : undefined
     const res = await growth.resolveProposal(id, decision, edits)
     if (!res.ok) return jsonError(res.error, 400)

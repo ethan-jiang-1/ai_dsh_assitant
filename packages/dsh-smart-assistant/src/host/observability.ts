@@ -254,9 +254,9 @@ export function cabinetLogger(ctx: Context | undefined, subsystem: string): Subs
       named[level](msg, ...args)
     }
     return {
-      info: (msg, ...args) => callLevel('info', msg, args),
-      warn: (msg, ...args) => callLevel('warn', msg, args),
-      error: (msg, ...args) => callLevel('error', msg, args),
+      info: (msg, ...args) =>{  callLevel('info', msg, args) },
+      warn: (msg, ...args) =>{  callLevel('warn', msg, args) },
+      error: (msg, ...args) =>{  callLevel('error', msg, args) },
     }
   }
   const fallback = raw as Partial<SubsystemLogger> | undefined
@@ -321,7 +321,7 @@ export function readRecentHostLogFile(dshHome: string, limit = 20): readonly Cab
         if (typeof parsed.ts === 'string' && typeof parsed.message === 'string') {
           out.push({
             ts: parsed.ts,
-            level: (parsed.level ?? 'info') as Message['type'],
+            level: (parsed.level ?? 'info'),
             name: typeof parsed.name === 'string' ? parsed.name : 'cabinet',
             message: parsed.message,
             ...(typeof parsed.deskDir === 'string' ? { deskDir: parsed.deskDir } : {}),

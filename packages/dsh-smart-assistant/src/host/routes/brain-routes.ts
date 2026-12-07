@@ -119,7 +119,7 @@ export async function handleConflict(host: CabinetHostService, request: Request)
     if (resolution === 'accept_proposed') {
       // BUG-169: accepting an externally-sourced claim overwrites the principal's standing rule;
       // the server must not take any client's word for it without the explicit acknowledgement flag.
-      if (target.untrusted === true && body.confirmUntrusted !== true) {
+      if (target.untrusted && body.confirmUntrusted !== true) {
         return jsonRes({ ok: false, error: 'This conflict came from an untrusted external source; resend with confirmUntrusted: true after the principal acknowledged it.' }, 409)
       }
       // BUG-291: unknown/deleted targetFile must be rejected with 403, never degraded to shared/MEMORY.md.
@@ -295,12 +295,30 @@ export async function handlePinMemory(ctx: Context, host: CabinetHostService, re
     const events = await readSessionEventsForPin(ctx, sessionId)
     const assistantTexts: Array<{ readonly id: string; readonly text: string }> = []
     for (const ev of events) {
-      const rec = ev as { readonly type?: string; readonly id?: unknown; readonly seq?: unknown; readonly data?: { readonly id?: unknown; readonly messageId?: unknown; readonly message?: { readonly id?: unknown; readonly content?: readonly { readonly type?: string; readonly text?: string }[] } } }
+      const rec = ev as {
+        readonly type?: string
+        readonly id?: unknown
+        readonly seq?: unknown
+        readonly data?: {
+          readonly id?: unknown
+          readonly messageId?: unknown
+          readonly message?: {
+            readonly id?: unknown
+            readonly content?: readonly { readonly type?: string; readonly text?: string }[]
+          }
+        }
+      }
       if (rec.type !== 'assistant/message') continue
       const content = rec.data?.message?.content ?? []
       const text = content.map(b => (b.type === 'text' && typeof b.text === 'string' ? b.text : '')).join(' ').trim()
       if (text === '') continue
-      const candidateIds = [rec.id, rec.data?.id, rec.data?.messageId, rec.data?.message?.id, rec.seq].filter(v => v !== undefined).map(String)
+      const candidateIds = [
+        rec.id,
+        rec.data?.id,
+        rec.data?.messageId,
+        rec.data?.message?.id,
+        rec.seq,
+      ].filter(v => v !== undefined).map(String)
       assistantTexts.push({ id: candidateIds.join('|'), text })
     }
     if (messageId !== '') {
@@ -389,7 +407,7 @@ export async function handleCommitments(host: CabinetHostService, request: Reque
     if (target === undefined) return jsonRes({ ok: false, error: `Commitment not found: ${id}` }, 404)
     const now = new Date()
     const nowIso = now.toISOString()
-    const next = entries.map(entry => {
+    const next = entries.map((entry) => {
       if (entry.id !== id) return entry
       if (action === 'cancel') return { ...entry, status: 'cancelled' as const, updatedAt: nowIso }
       if (action === 'postpone') {

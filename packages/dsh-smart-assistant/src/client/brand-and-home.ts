@@ -11,29 +11,68 @@ export const CABINET_HOME_PANEL_ID = 'cabinet-home'
 
 const productBrandTitle = (lang: ReturnType<typeof useProductLang>): string => tr('私人幕僚台', 'Executive Cabinet', lang)
 
-function brandMarkSvg(size: number, vb: string, testId: string, bgProps: Record<string, unknown>, stroke: string, sw: number, dot: readonly [cx: number, cy: number, r: number],
-  paths: readonly string[], extra?: Record<string, unknown>) {
-  return svgBox(size, vb, { 'data-testid': testId, ...extra }, ce('rect', bgProps), ce('path', { d: paths.join(''), stroke, strokeWidth: sw, strokeLinecap: 'round' }),
-    ce('circle', { cx: dot[0], cy: dot[1], r: dot[2], fill: stroke }))
+function brandMarkSvg(
+  size: number,
+  vb: string,
+  testId: string,
+  bgProps: Record<string, unknown>,
+  stroke: string,
+  sw: number,
+  dot: readonly [cx: number, cy: number, r: number],
+  paths: readonly string[],
+  extra?: Record<string, unknown>,
+) {
+  return svgBox(
+    size,
+    vb,
+    { 'data-testid': testId, ...extra },
+    ce('rect', bgProps),
+    ce('path', { d: paths.join(''), stroke, strokeWidth: sw, strokeLinecap: 'round' }),
+    ce('circle', { cx: dot[0], cy: dot[1], r: dot[2], fill: stroke }),
+  )
 }
 export const CabinetBrandMark = ({ size = 20 }: { size?: number }): El =>
-  brandMarkSvg(size, '0 0 24 24', 'dsha-brand-mark', { x: 2.5, y: 2.5, width: 19, height: 19, rx: 5.5, fill: 'var(--dsha-accent)' }, '#ffffff', 2, [16.2, 12.2, 1.4], ['M8 8.5h8M8 12.2h5.2M8 15.8h8'])
+  brandMarkSvg(
+    size,
+    '0 0 24 24',
+    'dsha-brand-mark',
+    { x: 2.5, y: 2.5, width: 19, height: 19, rx: 5.5, fill: 'var(--dsha-accent)' },
+    '#ffffff',
+    2,
+    [16.2, 12.2, 1.4],
+    ['M8 8.5h8M8 12.2h5.2M8 15.8h8'],
+  )
 export function CabinetHeroBrandMark({ size = 34 }: { size?: number }): El {
-  return ce('span', { className: 'dsha-hero-brand', 'data-testid': 'dsha-hero-brand' },
-    brandMarkSvg(size, '0 0 36 36', 'dsha-hero-brand-mark', { x: 2.5, y: 2.5, width: 31, height: 31, rx: 9, fill: 'var(--dsha-accent-tint)', stroke: 'var(--dsha-accent-line)', strokeWidth: 1.5 },
-      'var(--dsha-accent)', 2.4, [24.5, 18, 2.1], ['M11 12.5h14M11 18h9.2M11 23.5h14'], { style: { flexShrink: 0 } }),
-    ce('span', { className: 'dsha-hero-brand-name', 'data-testid': 'dsha-hero-brand-name' }, productBrandTitle(useProductLang())))
+  return ce(
+    'span',
+    { className: 'dsha-hero-brand', 'data-testid': 'dsha-hero-brand' },
+    brandMarkSvg(
+      size,
+      '0 0 36 36',
+      'dsha-hero-brand-mark',
+      { x: 2.5, y: 2.5, width: 31, height: 31, rx: 9, fill: 'var(--dsha-accent-tint)', stroke: 'var(--dsha-accent-line)', strokeWidth: 1.5 },
+      'var(--dsha-accent)',
+      2.4,
+      [24.5, 18, 2.1],
+      ['M11 12.5h14M11 18h9.2M11 23.5h14'],
+      { style: { flexShrink: 0 } },
+    ),
+    ce('span', { className: 'dsha-hero-brand-name', 'data-testid': 'dsha-hero-brand-name' }, productBrandTitle(useProductLang())),
+  )
 }
 const brandBtnAria = new WeakMap<Element, { orig: string | null; count: number }>()
 function useBrandAnchor(ctx: ClientContext, store: CabinetClientStore, checkRail: boolean) {
   const { useEffect, useRef } = reactSurface(), ref = useRef<HTMLSpanElement | null>(null), lang = useProductLang()
-  const trigger = (el?: { closest?: (s: string) => unknown } | null): boolean => !(checkRail && typeof el?.closest === 'function' && el.closest('[class*="railMark"]') !== null)
-  const fire = (e: { preventDefault?: () => void; stopPropagation?: () => void; stopImmediatePropagation?: () => void }): void => { e.preventDefault?.();
-    e.stopPropagation?.();
-    e.stopImmediatePropagation?.();
-    openPrimaryAssistant(ctx, store) }
+  const trigger = (el?: { closest?: (s: string) => unknown } | null): boolean =>
+    !(checkRail && typeof el?.closest === 'function' && el.closest('[class*="railMark"]') !== null)
+  const fire = (e: { preventDefault?: () => void; stopPropagation?: () => void; stopImmediatePropagation?: () => void }): void => {
+    e.preventDefault?.()
+    e.stopPropagation?.()
+    e.stopImmediatePropagation?.()
+    openPrimaryAssistant(ctx, store)
+  }
   useEffect(() => {
-    const btn = ref.current?.closest?.('button') as HTMLButtonElement | null | undefined; if (!btn || !trigger(ref.current)) return undefined
+    const btn = ref.current?.closest?.('button'); if (!btn || !trigger(ref.current)) return undefined
     const entry = brandBtnAria.get(btn) ?? { orig: btn.getAttribute('aria-label'), count: 0 }
     entry.count += 1; brandBtnAria.set(btn, entry)
     btn.setAttribute('aria-label', tr('回到私人主理人', 'Return to Personal Assistant', lang))
@@ -43,18 +82,31 @@ function useBrandAnchor(ctx: ClientContext, store: CabinetClientStore, checkRail
     return () => {
       btn.removeEventListener('keydown', onKey, true); btn.removeEventListener('click', onBtnClick, true)
       const cur = brandBtnAria.get(btn); if (!cur) return
-      if (--cur.count <= 0) { brandBtnAria.delete(btn); if (cur.orig !== null) btn.setAttribute('aria-label', cur.orig); else btn.removeAttribute('aria-label') }
+      if (--cur.count <= 0) {
+        brandBtnAria.delete(btn)
+        if (cur.orig !== null) btn.setAttribute('aria-label', cur.orig); else btn.removeAttribute('aria-label')
+      }
     }
   }, [lang])
-  return { ref, onClick: (e: { currentTarget?: unknown; defaultPrevented?: boolean; stopPropagation?: () => void; preventDefault?: () => void }) => {
-    if (!e.defaultPrevented && trigger(e.currentTarget as { closest?: (s: string) => unknown })) fire(e) } }
+  return {
+    ref,
+    onClick: (e: { currentTarget?: unknown; defaultPrevented?: boolean; stopPropagation?: () => void; preventDefault?: () => void }) => {
+      if (!e.defaultPrevented && trigger(e.currentTarget as { closest?: (s: string) => unknown })) fire(e)
+    },
+  }
 }
-export const createSafeBrandMark = (ctx: ClientContext, store: CabinetClientStore) => function SafeCabinetBrandMark({ size = 20 }: { size?: number }) {
-  return ce('span', { className: 'dsha-brand-hit', ...useBrandAnchor(ctx, store, true) }, CabinetBrandMark({ size }))
-}
-export const createSafeBrandName = (ctx: ClientContext, store: CabinetClientStore) => function SafeCabinetBrandName() {
-  return ce('span', { className: 'dsha-brand-name', 'data-testid': 'dsha-brand-name', ...useBrandAnchor(ctx, store, false) }, productBrandTitle(useProductLang()))
-}
+export const createSafeBrandMark = (ctx: ClientContext, store: CabinetClientStore) =>
+  function SafeCabinetBrandMark({ size = 20 }: { size?: number }) {
+    return ce('span', { className: 'dsha-brand-hit', ...useBrandAnchor(ctx, store, true) }, CabinetBrandMark({ size }))
+  }
+export const createSafeBrandName = (ctx: ClientContext, store: CabinetClientStore) =>
+  function SafeCabinetBrandName() {
+    return ce(
+      'span',
+      { className: 'dsha-brand-name', 'data-testid': 'dsha-brand-name', ...useBrandAnchor(ctx, store, false) },
+      productBrandTitle(useProductLang()),
+    )
+  }
 export function CabinetBrandName(): El {
   return ce('span', { className: 'dsha-brand-name', 'data-testid': 'dsha-brand-name' }, productBrandTitle(useProductLang()))
 }
@@ -65,14 +117,18 @@ export function openPrimaryAssistant(ctx: ClientContext, store: CabinetClientSto
   if (primary.currentSessionId != null) {
     try { openSessionAndClose(ctx, primary.currentSessionId); return true } catch { /* fall through */ }
   }
-  void store.openSeatDirect(primary.id).then(sid => openSessionAndClose(ctx, sid)).catch(() => {})
+  void store.openSeatDirect(primary.id).then((sid) =>{  openSessionAndClose(ctx, sid) }).catch(() => {})
   return true
 }
 
 export function createHomeRedirectPanel(ctx: ClientContext, store: CabinetClientStore): () => El {
   return function CabinetHomeRedirectPanel() {
     const lang = useProductLang(), { useEffect } = reactSurface(), primary = findPrimarySeat(useCabinetState(store))
-    useEffect(() => { if (!openPrimaryAssistant(ctx, store)) void store.refresh(true).then(() => { openPrimaryAssistant(ctx, store) }) }, [primary?.currentSessionId])
+    useEffect(() => {
+      if (!openPrimaryAssistant(ctx, store)) {
+        void store.refresh(true).then(() => { openPrimaryAssistant(ctx, store) })
+      }
+    }, [primary?.currentSessionId])
     return ce('div', { className: 'dsha-cab', 'data-testid': 'dsha-home-redirect' },
       dv('dsha-cab-body', dv('dsha-cab-card',
         ce('strong', undefined, tr('正在回到私人主理人…', 'Returning to your Personal Assistant…', lang)),
@@ -82,34 +138,48 @@ export function createHomeRedirectPanel(ctx: ClientContext, store: CabinetClient
 
 export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientStore): void {
   injectSlots(ctx, 'cabinet-client: brand slots', slots => [
-    slots.inject('sidebar.brand.mark', () => slots.register({ name: 'sidebar.brand.mark' }, createSafeBrandMark(ctx, store) as never)),
-    slots.inject('sidebar.brand.name', () => slots.register({ name: 'sidebar.brand.name' }, createSafeBrandName(ctx, store) as never)),
+    slots.inject('sidebar.brand.mark', () => slots.register({ name: 'sidebar.brand.mark' }, createSafeBrandMark(ctx, store))),
+    slots.inject('sidebar.brand.name', () => slots.register({ name: 'sidebar.brand.name' }, createSafeBrandName(ctx, store))),
     slots.inject('conversation.hero.brand.mark', () => slots.register({ name: 'conversation.hero.brand.mark' }, CabinetHeroBrandMark as never)),
     slots.inject('main', () => slots.register({ name: 'main', key: CABINET_HOME_PANEL_ID }, createHomeRedirectPanel(ctx, store) as never)),
-    slots.inject('settings.general.item', () => slots.register({ name: 'settings.general.item', id: 'developer-tools', order: 15, priority: -10 }, (() => null) as never)),
+    slots.inject('settings.general.item', () => slots.register({ name: 'settings.general.item', id: 'developer-tools', order: 15, priority: -10 }, (() => null))),
   ])
   ctx.effect(() => {
     const stopLayout = ctx.layout?.panelInfo?.subscribe?.(() => {
-      try { if (ctx.layout?.panelInfo.getSnapshot().activePanelId === CABINET_HOME_PANEL_ID) openPrimaryAssistant(ctx, store) } catch { /* startup */ }
+      try {
+        if (ctx.layout?.panelInfo.getSnapshot().activePanelId === CABINET_HOME_PANEL_ID) openPrimaryAssistant(ctx, store)
+      } catch { /* startup */ }
     })
     const activeMainSid = (): string | undefined => {
       const byId = readOptionalService<ClientContext['sessions']>(ctx, 'sessions')?.list?.getSnapshot().byId
-      return (byId ? Object.entries(byId).find(([, v]) => (v?.retainedBy?.mainView ?? 0) > 0)?.[0] : undefined) ?? ctx.sidebarRight?.mounted?.getSnapshot()
+      return (byId ? Object.entries(byId).find(([, v]) => (v?.retainedBy?.mainView ?? 0) > 0)?.[0] : undefined)
+        ?? ctx.sidebarRight?.mounted?.getSnapshot()
     }
-    const blockEvent = (e: Event): void => { e.preventDefault(); e.stopPropagation(); (e as { stopImmediatePropagation?: () => void }).stopImmediatePropagation?.() }
+    const blockEvent = (e: Event): void => {
+      e.preventDefault()
+      e.stopPropagation()
+      ;(e as { stopImmediatePropagation?: () => void }).stopImmediatePropagation?.()
+    }
     const focusComp = (): void => {
-      setTimeout(() => { (document.querySelector('[data-composer-input][contenteditable="true"], [data-composer-input] textarea, .dsw-composer [contenteditable="true"]') as HTMLElement | null)?.focus?.() }, 0)
+      setTimeout(() => {
+        document.querySelector<HTMLElement>('[data-composer-input][contenteditable="true"], [data-composer-input] textarea, .dsw-composer [contenteditable="true"]')?.focus?.()
+      }, 0)
     }
     const warnKeyToast = (zh: string, en: string, e: Event): void => { blockEvent(e); toastWarn(tr(zh, en, currentProductLang())) }
-    const hasOpenModal = (): boolean => typeof document !== 'undefined' && [...document.querySelectorAll('[role="dialog"], [aria-modal="true"], dialog[open]')].some(el =>
-      el.closest('[inert], [hidden]') === null && (el.getAttribute('data-shortcut-modal') !== 'sidebar' || el.getAttribute('aria-modal') === 'true'))
+    const hasOpenModal = (): boolean => typeof document !== 'undefined'
+      && [...document.querySelectorAll('[role="dialog"], [aria-modal="true"], dialog[open]')].some(el =>
+        el.closest('[inert], [hidden]') === null && (el.getAttribute('data-shortcut-modal') !== 'sidebar' || el.getAttribute('aria-modal') === 'true'))
     const inHdr = (t: EventTarget | null): boolean => typeof Element !== 'undefined' && t instanceof Element && t.closest('header[data-window-drag]') !== null
     const onCtx = (e: Event): void => { if (inHdr(e.target)) blockEvent(e) }
     const onClick = (e: MouseEvent): void => {
       if ((ctx.layout?.panelInfo.getSnapshot().activePanelId ?? null) !== 'schedules' || !(e.target instanceof Element)) return
       const btn = e.target.closest('button'), mi = e.target.closest('[role="menuitem"]'), menu = mi?.closest('[role="menu"]')
       const btnGrp = btn?.closest('[data-testid="task-manager-page"] [role="group"]')
-      const isNewBtn = btn !== null && btnGrp != null && btnGrp.querySelector('button[aria-haspopup="menu"]') !== null && btn.matches(':first-child') && !btn.hasAttribute('aria-haspopup')
+      const isNewBtn = btn !== null
+        && btnGrp != null
+        && btnGrp.querySelector('button[aria-haspopup="menu"]') !== null
+        && btn.matches(':first-child')
+        && !btn.hasAttribute('aria-haspopup')
       const isChatItem = mi !== null && menu != null && menu.querySelector('[role="menuitem"]') === mi
         && document.querySelector('[data-testid="task-manager-page"] [role="group"] button[aria-haspopup="menu"][aria-expanded="true"]') !== null
       if ((!isNewBtn && !isChatItem) || !openPrimaryAssistant(ctx, store)) return
@@ -119,8 +189,11 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
     const onKeyDown = (e: KeyboardEvent): void => {
       if (!e.repeat && inHdr(e.target) && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) { blockEvent(e); return }
       if (e.repeat || hasOpenModal() || (!e.metaKey && !e.ctrlKey)) return
-      const isDesktop = typeof document !== 'undefined' && document.documentElement.dataset.platform != null, isAlt = e.altKey && !e.shiftKey, isShift = e.shiftKey && !e.altKey,
-        isBare = isDesktop && !e.altKey && !e.shiftKey, lang = currentProductLang()
+      const isDesktop = typeof document !== 'undefined' && document.documentElement.dataset.platform != null
+      const isAlt = e.altKey && !e.shiftKey
+      const isShift = e.shiftKey && !e.altKey
+      const isBare = isDesktop && !e.altKey && !e.shiftKey
+      const lang = currentProductLang()
       if ((isAlt || isBare) && e.code === 'KeyK') { blockEvent(e); window.dispatchEvent(new CustomEvent('dsha:board-search')); return }
       if ((isAlt || isBare) && e.code === 'KeyN' && openPrimaryAssistant(ctx, store)) {
         blockEvent(e); toastOk(tr('直接在此交代新事项即可', 'Start any new matter right here', lang)); focusComp(); return
@@ -138,7 +211,13 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
       const sid = activeMainSid(); if (sid == null) return
       const st = store.getSnapshot(), matter = (st.matters ?? []).find(m => m.sessionId === sid && m.status !== 'archived')
       if (matter != null) { blockEvent(e); void archiveMatterWithToast(ctx, store, matter, lang, true); return }
-      if (findSeatBySession(st, sid) != null) warnKeyToast('主理人与专业幕僚会话受保护，不可归档；如需新对话请用「开启新篇章」。', 'Advisor seats are protected from archival; use "New chapter" to rotate.', e)
+      if (findSeatBySession(st, sid) != null) {
+        warnKeyToast(
+          '主理人与专业幕僚会话受保护，不可归档；如需新对话请用「开启新篇章」。',
+          'Advisor seats are protected from archival; use "New chapter" to rotate.',
+          e,
+        )
+      }
     }
     if (typeof window !== 'undefined') {
       window.addEventListener('keydown', onKeyDown, true); window.addEventListener('contextmenu', onCtx, true); window.addEventListener('click', onClick, true)

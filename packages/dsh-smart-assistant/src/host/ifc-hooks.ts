@@ -83,7 +83,11 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       if (isDir) {
         const readmeCandidate = join(dirCandidate, 'README.md')
         const hasReadme = (() => {
-          try { return existsSync(readmeCandidate) || lstatSync(readmeCandidate, { throwIfNoEntry: false }) !== undefined } catch { return false }
+          try {
+            return existsSync(readmeCandidate) || lstatSync(readmeCandidate, { throwIfNoEntry: false }) !== undefined
+          } catch {
+            return false
+          }
         })()
         if (hasReadme) {
           return checkHardGuardSync(guardCtx, exec.name, { ...rawArgs, file_path: readmeCandidate })
@@ -529,7 +533,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     if (UNTRUSTED_PRODUCER_TOOLS.has(exec.name) || exec.name.startsWith('mcp__')) {
       const before = host.taint.effective(sid, host.parentChainOf(sid))
       host.taint.markUntrusted(sid, exec.name)
-      taintAncestors(sid, (ancestor) => host.taint.markUntrusted(ancestor, `subagent:${exec.name}`))
+      taintAncestors(sid, (ancestor) =>{  host.taint.markUntrusted(ancestor, `subagent:${exec.name}`) })
       if (!before.untrustedInput) {
         recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
           kind: 'taint',
@@ -554,7 +558,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
         const canonical = resolveCanonicalSync(rawPath, cwd)
         if (host.isUntrustedReadTarget(canonical, cwd, seat)) {
           host.taint.markUntrusted(sid, `untrusted-kb:${rawPath}`)
-          taintAncestors(sid, (ancestor) => host.taint.markUntrusted(ancestor, `subagent:untrusted-kb:${rawPath}`))
+          taintAncestors(sid, (ancestor) =>{  host.taint.markUntrusted(ancestor, `subagent:untrusted-kb:${rawPath}`) })
           newlyUntrusted = true
         }
         const directHit = host.isConfidentialReadTarget(canonical, cwd, seat.id)
@@ -568,7 +572,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
           ? rawPath
           : `${exec.name}:scope:${rawPath}`
         host.taint.markConfidential(sid, source)
-        taintAncestors(sid, (ancestor) => host.taint.markConfidential(ancestor, `subagent:${source}`))
+        taintAncestors(sid, (ancestor) =>{  host.taint.markConfidential(ancestor, `subagent:${source}`) })
         newlyMarked = true
       }
       if (newlyMarked && !before.confidentialRead) {
@@ -639,7 +643,13 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
   type SessionRefInputLike = { readonly sessionId: string; readonly label?: string }
   type SessionRefResolverLike = {
     listCandidates: (agent: unknown, query?: string, limit?: number, signal?: AbortSignal) => Promise<SessionRefCandidateLike[]>
-    prepare: (agent: unknown, content: unknown, references: readonly SessionRefInputLike[], route: unknown, signal?: AbortSignal) => Promise<unknown>
+    prepare: (
+      agent: unknown,
+      content: unknown,
+      references: readonly SessionRefInputLike[],
+      route: unknown,
+      signal?: AbortSignal,
+    ) => Promise<unknown>
   }
   const resolveTargetSeat = (targetSid: string) => {
     const manifest = host.getManifest()
@@ -649,13 +659,13 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       ?? manifest.seats.find(s => s.currentSessionId === targetSid || s.currentSessionId === targetRoot)
     if (fromManifest !== undefined) return fromManifest
     const agentsSvc = ctx.get('agents') as { get?: (id: unknown) => Parameters<CabinetHostService['resolveEffectiveSeat']>[0] | undefined } | undefined
-    const targetAgent = agentsSvc?.get?.(targetSid as never)
+    const targetAgent = agentsSvc?.get?.(targetSid)
     if (targetAgent !== undefined) return host.resolveEffectiveSeat(targetAgent)
     return undefined
   }
   const isTargetSealedOrConfidential = (targetSid: string): { readonly sealed: boolean; readonly confidential: boolean } => {
     const agentsSvc = ctx.get('agents') as { get?: (id: unknown) => { session?: { header?: { agentPreset?: string } } } | undefined } | undefined
-    const targetPreset = agentsSvc?.get?.(targetSid as never)?.session?.header?.agentPreset
+    const targetPreset = agentsSvc?.get?.(targetSid)?.session?.header?.agentPreset
     const targetSeat = resolveTargetSeat(targetSid)
     const targetTaint = host.taint.effective(targetSid, host.parentChainOf(targetSid))
     const sealed = targetPreset === 'cabinet-sealed' || targetSeat?.preset === 'cabinet-sealed'
@@ -667,8 +677,11 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     const callerSid = String(agent.id)
     if (targetSid === callerSid) return false
     const agentsSvc = ctx.get('agents') as { get?: (id: unknown) => { session?: { header?: { parentSession?: unknown } } } | undefined } | undefined
-    const targetAgent = agentsSvc?.get?.(targetSid as never)
-    const isDirectChild = (targetAgent?.session?.header?.parentSession !== undefined && String(targetAgent.session.header.parentSession) === callerSid)
+    const targetAgent = agentsSvc?.get?.(targetSid)
+    const isDirectChild = (
+      targetAgent?.session?.header?.parentSession !== undefined
+      && String(targetAgent.session.header.parentSession) === callerSid
+    )
       || (host.rootSessionIdOf(targetSid) === callerSid && targetSid !== callerSid)
     if (isDirectChild) return true
     const role = host.classifySessionRole(agent)

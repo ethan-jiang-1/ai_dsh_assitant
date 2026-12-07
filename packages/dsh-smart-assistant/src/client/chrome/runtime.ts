@@ -24,19 +24,30 @@ export const createElement: typeof import('react')['createElement'] = ((
 ): ReturnType<typeof import('react')['createElement']> => reactSurface().createElement(...args)) as typeof import('react')['createElement']
 export type El = ReturnType<typeof createElement>
 
-const optSvc = new WeakMap<object, Map<string, { readonly token: symbol; readonly svc: unknown }[]>>(), optSub = new WeakMap<object, Set<() => void>>()
+const optSvc = new WeakMap<object, Map<string, { readonly token: symbol; readonly svc: unknown }[]>>()
+const optSub = new WeakMap<object, Set<() => void>>()
 export function provideOptionalService(ctx: { readonly root: object }, name: string, svc: unknown): () => void {
-  const token = Symbol(name), map = optSvc.get(ctx.root) ?? new Map<string, { readonly token: symbol; readonly svc: unknown }[]>(); optSvc.set(ctx.root, map)
-  const stack = map.get(name) ?? []; stack.push({ token, svc }); map.set(name, stack); optSub.get(ctx.root)?.forEach(fn => fn())
+  const token = Symbol(name)
+  const map = optSvc.get(ctx.root) ?? new Map<string, { readonly token: symbol; readonly svc: unknown }[]>()
+  optSvc.set(ctx.root, map)
+  const stack = map.get(name) ?? []
+  stack.push({ token, svc })
+  map.set(name, stack)
+  optSub.get(ctx.root)?.forEach((fn) => { fn() })
   return () => {
-    const cur = optSvc.get(ctx.root)?.get(name); const idx = cur?.findIndex(e => e.token === token) ?? -1
+    const cur = optSvc.get(ctx.root)?.get(name)
+    const idx = cur?.findIndex(e => e.token === token) ?? -1
     if (cur == null || idx < 0) return
-    const wasTop = idx === cur.length - 1; cur.splice(idx, 1)
+    const wasTop = idx === cur.length - 1
+    cur.splice(idx, 1)
     if (!cur.length) optSvc.get(ctx.root)?.delete(name)
-    if (wasTop) optSub.get(ctx.root)?.forEach(fn => fn())
+    if (wasTop) optSub.get(ctx.root)?.forEach((fn) => { fn() })
   }
 }
-export function readOptionalService<T>(ctx: { readonly root?: object; readonly get?: (n: string) => unknown }, name: string): T | undefined {
+export function readOptionalService<T>(
+  ctx: { readonly root?: object; readonly get?: (n: string) => unknown },
+  name: string,
+): T | undefined {
   const stack = ctx.root != null ? optSvc.get(ctx.root)?.get(name) : undefined
   const cached = stack != null && stack.length > 0 ? stack[stack.length - 1]!.svc : undefined
   if (cached != null) return cached as T

@@ -68,7 +68,7 @@ export function checkMemoryCap(currentContent: string, nextContent: string, file
     return (
       `[拒绝原因] ${fileLabel} 写入后将达到 ${next.lines} 行 / ${(next.bytes / 1024).toFixed(1)} KB，超过 200 行 / 25 KB 硬上限。`
       + ` / [影响范围] 本次对 ${fileLabel} 的增量写入已被同步拦截。`
-      + ` / [怎么改] 先精简旧条目或将长说明拆入 advisors/<seatId>/topics/*.md，仅在 MEMORY.md 保留索引摘要后再写入。`
+      + ' / [怎么改] 先精简旧条目或将长说明拆入 advisors/<seatId>/topics/*.md，仅在 MEMORY.md 保留索引摘要后再写入。'
     )
   }
   return undefined

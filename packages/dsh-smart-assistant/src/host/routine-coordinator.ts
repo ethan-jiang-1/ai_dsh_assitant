@@ -148,7 +148,15 @@ export class RoutineCoordinator {
     }
 
     const scheduleMatchesSpec = (
-      row: { title?: string; prompt?: string; kind?: string; time?: string; weekdays?: readonly number[]; expression?: string; timeZone?: string },
+      row: {
+        title?: string
+        prompt?: string
+        kind?: string
+        time?: string
+        weekdays?: readonly number[]
+        expression?: string
+        timeZone?: string
+      },
       r: RoutineSpec,
     ): boolean => {
       const sched = r.schedule
@@ -289,7 +297,7 @@ export class RoutineCoordinator {
 
     if (!dirty || routines.length === 0) return syncErrors
     const latest = this.getRoutines()
-    const merged = latest.map(routine => {
+    const merged = latest.map((routine) => {
       const projected = next.find(entry => entry.id === routine.id)
       if (projected === undefined) return routine
       if (projected.scheduleId === undefined) {
@@ -328,7 +336,8 @@ export class RoutineCoordinator {
     }
     const latest = this.getRoutines().find(r => r.id === id)
     const assignedSeat = latest?.seatId !== undefined ? host.getSeatById(latest.seatId) : undefined
-    // BUG-414: refuse enabling a scheduled routine whose assigned seat is disabled instead of deleting native schedules silently while claiming success.
+    // BUG-414: refuse enabling a scheduled routine whose assigned seat is disabled instead of
+    // deleting native schedules silently while claiming success.
     if (enabled && latest?.trigger === 'schedule' && assignedSeat?.disabled === true) {
       this.commitRoutineFields(id, { enabled: prev.enabled })
       throw new CabinetDomainError('INVALID', 422, `无法开启「${prev.title}」：负责专席（${assignedSeat.displayName}）已停用，请先在「我的幕僚」启用该专席。`)

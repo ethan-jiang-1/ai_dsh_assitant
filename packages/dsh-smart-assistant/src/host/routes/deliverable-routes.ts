@@ -55,14 +55,29 @@ export function listDeliverableBundles(
   seats: readonly SeatSpec[],
   ctx?: Context,
 ): readonly {
-  readonly dir: string; readonly title: string; readonly files: readonly string[]; readonly updatedAt: string
-  readonly verified: boolean; readonly verificationTrust?: VerificationTrust; readonly factCount: number; readonly authorSeatId?: string; readonly authorLabel?: string
+  readonly dir: string
+  readonly title: string
+  readonly files: readonly string[]
+  readonly updatedAt: string
+  readonly verified: boolean
+  readonly verificationTrust?: VerificationTrust
+  readonly factCount: number
+  readonly authorSeatId?: string
+  readonly authorLabel?: string
 }[] {
   const root = join(deskDir, DELIVERABLES_ROOT)
   if (!existsSync(root)) return []
   const items: {
-    readonly dir: string; readonly title: string; readonly files: readonly string[]; readonly updatedAt: string
-    readonly verified: boolean; readonly verificationTrust?: VerificationTrust; readonly factCount: number; readonly authorSeatId?: string; readonly authorLabel?: string; readonly mtimeMs: number
+    readonly dir: string
+    readonly title: string
+    readonly files: readonly string[]
+    readonly updatedAt: string
+    readonly verified: boolean
+    readonly verificationTrust?: VerificationTrust
+    readonly factCount: number
+    readonly authorSeatId?: string
+    readonly authorLabel?: string
+    readonly mtimeMs: number
   }[] = []
   try {
     for (const entry of readdirSync(root, { withFileTypes: true })) {
@@ -253,19 +268,19 @@ export function parseDeliverableVerification(
   // directory, instead of trusting the seat's self-reported ticks.
   const arithmetic = figures.length > 0 || totals.length > 0
     ? checkArithmetic(figures, totals, {
-        scriptExists: scriptPath => isSafeRegularFileInDir(bundleDir, scriptPath),
-      })
+      scriptExists: scriptPath => isSafeRegularFileInDir(bundleDir, scriptPath),
+    })
     : undefined
   const totalDeclaredArithmetic = figures.length + totals.length
   const arithmeticProblems = arithmetic === undefined
     ? []
     : arithmetic.kind === 'ok'
       ? [
-          ...arithmetic.value.problems.map(problem => `算术复核未通过「${problem.label}」（${problem.reason}）：${problem.detail}`),
-          ...(totalDeclaredArithmetic > 0 && arithmetic.value.recomputed < totalDeclaredArithmetic && arithmetic.value.problems.length === 0
-            ? ['核验包含未在宿主执行的外包脚本（仅校验存在性，未机械复算），降级为「席位自报」']
-            : []),
-        ]
+        ...arithmetic.value.problems.map(problem => `算术复核未通过「${problem.label}」（${problem.reason}）：${problem.detail}`),
+        ...(totalDeclaredArithmetic > 0 && arithmetic.value.recomputed < totalDeclaredArithmetic && arithmetic.value.problems.length === 0
+          ? ['核验包含未在宿主执行的外包脚本（仅校验存在性，未机械复算），降级为「席位自报」']
+          : []),
+      ]
       : [arithmetic.kind === 'corrupt' ? `算术复核无法执行：${arithmetic.reason}` : `算术复核结论：${arithmetic.kind}`]
   for (const entry of totals) internalRows.push({ label: entry.label, value: entry.value.toLocaleString('en-US'), source: 'total' })
   for (const entry of figures) internalRows.push({ label: entry.label, value: entry.value.toLocaleString('en-US'), source: 'figure' })

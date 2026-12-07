@@ -1,31 +1,76 @@
 /** Shared observable client store over authenticated document-relative `/api/cabinet.*` routes. */
-import type { CabinetManifest, DeliverableBundleView, DeliverableFileView, DispatchRecord, GrowthProposalRecord, GrowthTelemetryStore, IfcAuditEntry, KnowledgeSearchHit, MatterRecord,
-  MemoryConflict, MemoryProposalRecord, ResolvedKnowledgeCollection, RoutineSpec, SeatSpec } from 'cabinet-core'
+import type {
+  CabinetManifest,
+  DeliverableBundleView,
+  DeliverableFileView,
+  DispatchRecord,
+  GrowthProposalRecord,
+  GrowthTelemetryStore,
+  IfcAuditEntry,
+  KnowledgeSearchHit,
+  MatterRecord,
+  MemoryConflict,
+  MemoryProposalRecord,
+  ResolvedKnowledgeCollection,
+  RoutineSpec,
+  SeatSpec,
+} from 'cabinet-core'
 import { reactSurface } from './chrome/runtime'
 
-export interface CabinetScheduleSummary { id: string; title: string; scheduledAt?: string; kind?: string; sessionId?: string; scopeTitle?: string; targetKind?: 'session' | 'new' }
-export interface CabinetDeliverableSummary { dir: string;
-  title: string;
-  files: readonly string[];
-  updatedAt: string;
-  verified?: boolean;
-  verificationTrust?: 'host-recomputed' | 'seat-declared';
-  factCount?: number;
-  authorSeatId?: string;
-  authorLabel?: string }
-export interface CabinetVerificationPayload { header?: string; rows: readonly { label: string; value: string; ok?: boolean }[]; trust?: 'host-recomputed' | 'seat-declared'; trustReason?: string }
-export interface DeskRelocateFeedback { state: 'relocating' | 'done';
-  deskDir: string;
-  warnings?: readonly string[];
-  warningCodes?: readonly string[];
-  migratedFiles?: number;
-  skippedConflicts?: number;
-  at: number }
-export interface InboxArrivalSummary { id: string; fileName: string; relativePath: string; sizeBytes: number; detectedAt: string; status: string }
+export interface CabinetScheduleSummary {
+  id: string
+  title: string
+  scheduledAt?: string
+  kind?: string
+  sessionId?: string
+  scopeTitle?: string
+  targetKind?: 'session' | 'new'
+}
+export interface CabinetDeliverableSummary {
+  dir: string
+  title: string
+  files: readonly string[]
+  updatedAt: string
+  verified?: boolean
+  verificationTrust?: 'host-recomputed' | 'seat-declared'
+  factCount?: number
+  authorSeatId?: string
+  authorLabel?: string
+}
+export interface CabinetVerificationPayload {
+  header?: string
+  rows: readonly { label: string; value: string; ok?: boolean }[]
+  trust?: 'host-recomputed' | 'seat-declared'
+  trustReason?: string
+}
+export interface DeskRelocateFeedback {
+  state: 'relocating' | 'done'
+  deskDir: string
+  warnings?: readonly string[]
+  warningCodes?: readonly string[]
+  migratedFiles?: number
+  skippedConflicts?: number
+  at: number
+}
+export interface InboxArrivalSummary {
+  id: string
+  fileName: string
+  relativePath: string
+  sizeBytes: number
+  detectedAt: string
+  status: string
+}
 export interface SessionTurnIntentView { depthMode: 'quick' | 'deep'; explicitDepth?: boolean; delegateSeatId?: string }
 export interface CabinetStateSnapshot {
-  ready: boolean; loading: boolean; error?: string | undefined; dataDir: string; deskDir: string; primarySeatId?: string
-  manifest: CabinetManifest; conflicts: readonly MemoryConflict[]; auditTail: readonly IfcAuditEntry[]
+  ready: boolean
+  loading: boolean
+  error?: string | undefined
+  dataDir: string
+  deskDir: string
+  primarySeatId?: string
+  manifest: CabinetManifest
+  conflicts: readonly MemoryConflict[]
+  auditTail: readonly IfcAuditEntry[]
   deliverables: readonly CabinetDeliverableSummary[]
   schedulesBySeat: Readonly<Record<string, readonly CabinetScheduleSummary[]>>
   knowledgeBySeat?: Readonly<Record<string, readonly ResolvedKnowledgeCollection[]>>
@@ -33,15 +78,39 @@ export interface CabinetStateSnapshot {
   primaryTopicSessionIds?: readonly string[]
   matters?: readonly MatterRecord[]
   turnIntentBySession?: Readonly<Record<string, SessionTurnIntentView>>
-  activeDispatches?: readonly DispatchRecord[]; recentDispatches?: readonly DispatchRecord[]
-  memoryProposals?: readonly MemoryProposalRecord[]; memoryProposalHistory?: readonly MemoryProposalRecord[]
-  growthProposals?: readonly GrowthProposalRecord[]; growthTelemetry?: GrowthTelemetryStore
-  inboxArrivals?: readonly InboxArrivalSummary[]; routines?: readonly RoutineSpec[]
-  relocate?: DeskRelocateFeedback | undefined; relocatedAt?: number | undefined; rotatingSeatId?: string | undefined
+  activeDispatches?: readonly DispatchRecord[]
+  recentDispatches?: readonly DispatchRecord[]
+  memoryProposals?: readonly MemoryProposalRecord[]
+  memoryProposalHistory?: readonly MemoryProposalRecord[]
+  growthProposals?: readonly GrowthProposalRecord[]
+  growthTelemetry?: GrowthTelemetryStore
+  inboxArrivals?: readonly InboxArrivalSummary[]
+  routines?: readonly RoutineSpec[]
+  relocate?: DeskRelocateFeedback | undefined
+  relocatedAt?: number | undefined
+  rotatingSeatId?: string | undefined
 }
-const EMPTY_STATE: CabinetStateSnapshot = { ready: false, loading: false, dataDir: '', deskDir: '', manifest: { schemaVersion: 1, revision: 0, seats: [] }, conflicts: [], auditTail: [],
-  deliverables: [], schedulesBySeat: {}, primaryTopicSessionIds: [], matters: [], turnIntentBySession: {}, activeDispatches: [], recentDispatches: [], memoryProposals: [],
-  memoryProposalHistory: [], growthProposals: [], inboxArrivals: [], routines: [] }
+const EMPTY_STATE: CabinetStateSnapshot = {
+  ready: false,
+  loading: false,
+  dataDir: '',
+  deskDir: '',
+  manifest: { schemaVersion: 1, revision: 0, seats: [] },
+  conflicts: [],
+  auditTail: [],
+  deliverables: [],
+  schedulesBySeat: {},
+  primaryTopicSessionIds: [],
+  matters: [],
+  turnIntentBySession: {},
+  activeDispatches: [],
+  recentDispatches: [],
+  memoryProposals: [],
+  memoryProposalHistory: [],
+  growthProposals: [],
+  inboxArrivals: [],
+  routines: [],
+}
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 const jsonInit = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
 
@@ -58,14 +127,14 @@ async function callJson<T>(fetchFn: FetchLike, path: string, body?: unknown): Pr
   const data = await readJsonPayload<T>(res); if (!res.ok || data.ok === false) throw new CabinetApiError(data.error ?? `HTTP ${res.status}`, res.status, data.errorCode); return data
 }
 
-type DeskOpResult = { ok: boolean;
-  error?: string;
-  errorCode?: string;
-  forbiddenReason?: string;
-  warnings?: readonly string[];
-  warningCodes?: readonly string[];
-  deskDir?: string;
-  migration?: { migratedFiles: number;
+type DeskOpResult = { ok: boolean
+  error?: string
+  errorCode?: string
+  forbiddenReason?: string
+  warnings?: readonly string[]
+  warningCodes?: readonly string[]
+  deskDir?: string
+  migration?: { migratedFiles: number
     skippedConflicts: number } }
 
 export class CabinetClientStore {
@@ -75,16 +144,27 @@ export class CabinetClientStore {
   private mutationEpoch = 0; private activeMutations = 0; private droppedRefresh = false; private refreshSeq = 0
   constructor(private readonly fetchFn: FetchLike = (input, init) => fetch(input, init)) {}
   readonly getSnapshot = (): CabinetStateSnapshot => this.snapshot
-  readonly subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
   probeUnknownSession(sessionId: string | undefined): void {
     if (!sessionId || !this.snapshot.ready) return
-    if (findSeatBySession(this.snapshot, sessionId) != null || findMatterBySession(this.snapshot, sessionId) != null || this.snapshot.primaryTopicSessionIds?.includes(sessionId)) return
+    if (
+      findSeatBySession(this.snapshot, sessionId) != null
+      || findMatterBySession(this.snapshot, sessionId) != null
+      || this.snapshot.primaryTopicSessionIds?.includes(sessionId)
+    ) return
     const now = Date.now(); if (now - (this.probedSids.get(sessionId) ?? 0) < 3_000) return
     this.probedSids.set(sessionId, now); void this.refresh(true)
   }
   private publish(next: CabinetStateSnapshot): void { this.snapshot = next; for (const fn of [...this.listeners]) fn() }
   setError(error?: string): void { this.publish({ ...this.snapshot, error }) }
-  clearRelocateFeedback(): void { if (this.snapshot.relocate != null || this.snapshot.relocatedAt != null) this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }) }
+  clearRelocateFeedback(): void {
+    if (this.snapshot.relocate != null || this.snapshot.relocatedAt != null) {
+      this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined })
+    }
+  }
   private async trackMutation<T>(fn: () => Promise<T>): Promise<T> {
     this.mutationEpoch += 1; this.activeMutations += 1
     try { return await fn() } finally {
@@ -96,10 +176,22 @@ export class CabinetClientStore {
     if (val == null) return this.refresh(true); this.publish({ ...this.snapshot, [key]: val }); return Promise.resolve()
   }
   private postRef<T>(url: string, body: unknown, silent = true): Promise<T> {
-    return this.trackMutation(async () => { const res = await callJson<T>(this.fetchFn, url, body); await this.refresh(silent); return res })
+    return this.trackMutation(async () => {
+      const res = await callJson<T>(this.fetchFn, url, body)
+      await this.refresh(silent)
+      return res
+    })
   }
-  private postApply<T extends Record<string, unknown>>(url: string, body: unknown, key: 'memoryProposals' | 'routines' | 'matters'): Promise<T> {
-    return this.trackMutation(async () => { const res = await callJson<T>(this.fetchFn, url, body); await this.applyOrRefresh(key, res[key]); return res })
+  private postApply<T extends Record<string, unknown>>(
+    url: string,
+    body: unknown,
+    key: 'memoryProposals' | 'routines' | 'matters',
+  ): Promise<T> {
+    return this.trackMutation(async () => {
+      const res = await callJson<T>(this.fetchFn, url, body)
+      await this.applyOrRefresh(key, res[key])
+      return res
+    })
   }
   async refresh(silent = false): Promise<void> {
     const seq = ++this.refreshSeq, epoch = this.mutationEpoch; this.droppedRefresh = false
@@ -114,11 +206,21 @@ export class CabinetClientStore {
         return
       }
       const { relocate, relocatedAt, rotatingSeatId } = this.snapshot
-      this.publish({ ready: true, loading: false, ...data, ...(relocate ? { relocate } : {}), ...(relocatedAt != null ? { relocatedAt } : {}), ...(rotatingSeatId ? { rotatingSeatId } : {}) })
+      this.publish({
+        ready: true,
+        loading: false,
+        ...data,
+        ...(relocate ? { relocate } : {}),
+        ...(relocatedAt != null ? { relocatedAt } : {}),
+        ...(rotatingSeatId ? { rotatingSeatId } : {}),
+      })
     } catch (err) {
       if (seq !== this.refreshSeq) return
-      if (!silent && epoch === this.mutationEpoch) this.publish({ ...this.snapshot, loading: false, error: err instanceof Error ? err.message : String(err) })
-      else if (this.snapshot.loading) this.publish({ ...this.snapshot, loading: false })
+      if (!silent && epoch === this.mutationEpoch) {
+        this.publish({ ...this.snapshot, loading: false, error: err instanceof Error ? err.message : String(err) })
+      } else if (this.snapshot.loading) {
+        this.publish({ ...this.snapshot, loading: false })
+      }
     }
   }
   async mutateSeat(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -134,18 +236,30 @@ export class CabinetClientStore {
     return this.trackMutation(async () => {
       const res = await this.fetchFn('api/cabinet.desk', jsonInit(payload))
       const data = await readJsonPayload<DeskOpResult>(res)
-      if (!res.ok && data.ok !== false) throw new CabinetApiError(data.error ?? `HTTP ${res.status}`, res.status, data.errorCode)
+      if (!res.ok &&  data.ok) throw new CabinetApiError(data.error ?? `HTTP ${res.status}`, res.status, data.errorCode)
       if (isReloc) {
-        if (data.ok) { const at = Date.now();
-          this.publish({ ...this.snapshot,
-            relocate: { state: 'done', deskDir: data.deskDir ?? payload.deskDir, ...(data.warnings ? { warnings: data.warnings } : {}),
+        if (data.ok) {
+          const at = Date.now()
+          this.publish({
+            ...this.snapshot,
+            relocate: {
+              state: 'done',
+              deskDir: data.deskDir ?? payload.deskDir,
+              ...(data.warnings ? { warnings: data.warnings } : {}),
               ...(data.warningCodes ? { warningCodes: data.warningCodes } : {}),
-                ...(data.migration ? { migratedFiles: data.migration.migratedFiles, skippedConflicts: data.migration.skippedConflicts } : {}), at }, relocatedAt: at });
-          await this.refresh() }
+              ...(data.migration
+                ? { migratedFiles: data.migration.migratedFiles, skippedConflicts: data.migration.skippedConflicts }
+                : {}),
+              at,
+            },
+            relocatedAt: at,
+          })
+          await this.refresh()
+        }
         else this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined })
       }
       return data
-    }).catch(err => { if (isReloc) this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }); throw err })
+    }).catch((err) => { if (isReloc) this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }); throw err })
   }
   openSeatDirect(seatId: string): Promise<string> { return this.postRef<{ sessionId: string }>('seat-direct', { seatId }).then(r => r.sessionId) }
   resolveMemoryProposal(id: string, action: 'confirm' | 'revert' | 'dismiss'): Promise<{ conflictQueued?: boolean }> { return this.postRef('memory-proposal', { id, action }) }
@@ -180,10 +294,14 @@ export class CabinetClientStore {
     return this.trackMutation(async () => {
       try {
         const res = await callJson<{ intent: SessionTurnIntentView; turnIntentBySession?: Readonly<Record<string, SessionTurnIntentView>> }>(this.fetchFn, 'turn-intent', { sessionId, ...patch })
-        this.publish({ ...this.snapshot, turnIntentBySession: res.turnIntentBySession ?? { ...(this.snapshot.turnIntentBySession ?? {}), [sessionId]: res.intent } })
+        this.publish({
+          ...this.snapshot,
+          turnIntentBySession: res.turnIntentBySession ?? { ...(this.snapshot.turnIntentBySession ?? {}), [sessionId]: res.intent },
+        })
         return res.intent
       } catch (err) {
-        const rolled = { ...(this.snapshot.turnIntentBySession ?? {}) }; if (hadPrev) rolled[sessionId] = prev; else delete rolled[sessionId]
+        const rolled = { ...(this.snapshot.turnIntentBySession ?? {}) }
+        if (hadPrev) rolled[sessionId] = prev; else delete rolled[sessionId]
         this.publish({ ...this.snapshot, turnIntentBySession: rolled }); throw err
       }
     })
@@ -195,14 +313,23 @@ export class CabinetClientStore {
   resolveConflict(id: string, resolution: 'keep_existing' | 'accept_proposed', confirmUntrusted = false): Promise<{ writtenFileKey?: string }> {
     return this.postRef('conflict', { id, resolution, ...(confirmUntrusted ? { confirmUntrusted: true } : {}) }, false)
   }
-  readDeliverable(dir: string, file?: string): Promise<{ bundle: DeliverableBundleView; scriptFile?: string; scriptContent?: string; verification?: CabinetVerificationPayload }> {
+  readDeliverable(
+    dir: string,
+    file?: string,
+  ): Promise<{ bundle: DeliverableBundleView; scriptFile?: string; scriptContent?: string; verification?: CabinetVerificationPayload }> {
     return callJson(this.fetchFn, `deliverable?${new URLSearchParams({ dir, ...(file ? { file } : {}) })}`)
   }
   readSource(target: string, dir?: string): Promise<DeliverableFileView> { return callJson(this.fetchFn, `source?${new URLSearchParams({ target, ...(dir ? { dir } : {}) })}`) }
   growthOp<T = Record<string, unknown>>(payload: Record<string, unknown>): Promise<T> {
     return this.trackMutation(async () => {
       const res = await callJson<T & { growthProposals?: readonly GrowthProposalRecord[]; growthTelemetry?: GrowthTelemetryStore }>(this.fetchFn, 'growth', payload)
-      if (res.growthProposals != null) this.publish({ ...this.snapshot, growthProposals: res.growthProposals, ...(res.growthTelemetry ? { growthTelemetry: res.growthTelemetry } : {}) })
+      if (res.growthProposals != null) {
+        this.publish({
+          ...this.snapshot,
+          growthProposals: res.growthProposals,
+          ...(res.growthTelemetry ? { growthTelemetry: res.growthTelemetry } : {}),
+        })
+      }
       const a = payload.action
       if (a !== 'kb-search' && a !== 'list-skills' && a !== 'export-skills' && a !== 'feedback') await this.refresh(true)
       return res
@@ -216,18 +343,30 @@ export const isDispatchRunning = (d: Pick<DispatchRecord, 'status'>): boolean =>
 export const isDispatchAlert = (d: Pick<DispatchRecord, 'status'>): boolean => d.status === 'waiting_approval' || d.status === 'interrupted'
 export function mergeDispatches(state: CabinetStateSnapshot): readonly DispatchRecord[] {
   const out: DispatchRecord[] = [], seen = new Set<string>()
-  for (const d of [...(state.activeDispatches ?? []), ...(state.recentDispatches ?? [])]) { if (!seen.has(d.dispatchId)) { seen.add(d.dispatchId); out.push(d) } }
+  for (const d of [...(state.activeDispatches ?? []), ...(state.recentDispatches ?? [])]) {
+    if (!seen.has(d.dispatchId)) {
+      seen.add(d.dispatchId)
+      out.push(d)
+    }
+  }
   return out
 }
-export const isSeatRunning = (state: CabinetStateSnapshot, seatId: string): boolean => (state.activeDispatches ?? []).some(d => d.toSeatId === seatId && isDispatchRunning(d))
+export const isSeatRunning = (state: CabinetStateSnapshot, seatId: string): boolean =>
+  (state.activeDispatches ?? []).some(d => d.toSeatId === seatId && isDispatchRunning(d))
 export const countAlertDispatches = (state: CabinetStateSnapshot): number => (state.activeDispatches ?? []).filter(isDispatchAlert).length
-export const findSeatBySession = (state: CabinetStateSnapshot, sessionId: string): SeatSpec | undefined => state.manifest.seats.find(s => s.currentSessionId === sessionId)
-export const findMatterBySession = (state: CabinetStateSnapshot, sessionId?: string): MatterRecord | undefined => sessionId == null ? undefined : (state.matters ?? []).find(m => m.sessionId === sessionId)
-export const findMatterById = (state: CabinetStateSnapshot, matterId?: string): MatterRecord | undefined => matterId == null ? undefined : (state.matters ?? []).find(m => m.matterId === matterId)
+export const findSeatBySession = (state: CabinetStateSnapshot, sessionId: string): SeatSpec | undefined =>
+  state.manifest.seats.find(s => s.currentSessionId === sessionId)
+export const findMatterBySession = (state: CabinetStateSnapshot, sessionId?: string): MatterRecord | undefined =>
+  sessionId == null ? undefined : (state.matters ?? []).find(m => m.sessionId === sessionId)
+export const findMatterById = (state: CabinetStateSnapshot, matterId?: string): MatterRecord | undefined =>
+  matterId == null ? undefined : (state.matters ?? []).find(m => m.matterId === matterId)
 export const isMatterSession = (state: CabinetStateSnapshot, sessionId?: string): boolean => findMatterBySession(state, sessionId) != null
 export const isMatterUnread = (m: MatterRecord): boolean => m.status !== 'archived' && m.lastReplyAt != null && (m.lastSeenAt == null || m.lastReplyAt > m.lastSeenAt)
-export const isPrimaryTopicSession = (state: CabinetStateSnapshot, sessionId?: string): boolean => sessionId != null && findSeatBySession(state, sessionId) == null
-  && findMatterBySession(state, sessionId) == null && (state.primaryTopicSessionIds?.includes(sessionId) ?? false)
+export const isPrimaryTopicSession = (state: CabinetStateSnapshot, sessionId?: string): boolean =>
+  sessionId != null
+  && findSeatBySession(state, sessionId) == null
+  && findMatterBySession(state, sessionId) == null
+  && (state.primaryTopicSessionIds?.includes(sessionId) ?? false)
 export const isPrimarySurfaceSession = (state: CabinetStateSnapshot, sessionId: string | undefined): boolean => {
   if (sessionId == null) return false
   const primary = findPrimarySeat(state); if (primary == null) return false
@@ -236,22 +375,30 @@ export const isPrimarySurfaceSession = (state: CabinetStateSnapshot, sessionId: 
 }
 export const findPrimarySeat = (state: CabinetStateSnapshot): SeatSpec | undefined => {
   const en = state.manifest.seats.filter(s => s.disabled !== true)
-  return (state.primarySeatId ? en.find(s => s.id === state.primarySeatId) : undefined) ?? en.find(s => s.primary === true) ?? en.find(s => s.canDispatch) ?? en[0]
+  return (state.primarySeatId ? en.find(s => s.id === state.primarySeatId) : undefined)
+    ?? en.find(s => s.primary === true) ?? en.find(s => s.canDispatch) ?? en[0]
 }
 export function scopeSessionContext(state: CabinetStateSnapshot, activeSid: string | undefined) {
-  const primary = findPrimarySeat(state), currentMatter = findMatterBySession(state, activeSid), seat = activeSid ? findSeatBySession(state, activeSid) : undefined
+  const primary = findPrimarySeat(state), currentMatter = findMatterBySession(state, activeSid)
+  const seat = activeSid ? findSeatBySession(state, activeSid) : undefined
   const isLobbyMain = primary?.currentSessionId != null && activeSid === primary.currentSessionId
   const specialistSeat = !isLobbyMain && seat != null && seat.id !== primary?.id ? seat : undefined
   const isTopic = !isLobbyMain && currentMatter == null && specialistSeat == null && isPrimaryTopicSession(state, activeSid)
   const isEphemeral = !isLobbyMain && currentMatter == null && specialistSeat == null && !isTopic
   const allDsp = mergeDispatches(state)
-  const dispatches = currentMatter != null ? allDsp.filter(d => d.matterId === currentMatter.matterId || d.fromSessionId === currentMatter.sessionId) : specialistSeat != null
-    ? allDsp.filter(d => d.toSeatId === specialistSeat.id || d.fromSessionId === activeSid) : isTopic ? allDsp.filter(d => d.fromSessionId === activeSid) : allDsp
-  const scopedDelivSet = new Set([...(currentMatter?.deliverableDirs ?? []), ...dispatches.map(d => d.deliverableDir).filter((x): x is string => Boolean(x))])
+  const dispatches = currentMatter != null
+    ? allDsp.filter(d => d.matterId === currentMatter.matterId || d.fromSessionId === currentMatter.sessionId)
+    : specialistSeat != null
+      ? allDsp.filter(d => d.toSeatId === specialistSeat.id || d.fromSessionId === activeSid)
+      : isTopic ? allDsp.filter(d => d.fromSessionId === activeSid) : allDsp
+  const scopedDelivSet = new Set([
+    ...(currentMatter?.deliverableDirs ?? []),
+    ...dispatches.map(d => d.deliverableDir).filter((x): x is string => Boolean(x)),
+  ])
   return { primary, currentMatter, seat, isLobbyMain, specialistSeat, isTopic, isEphemeral, dispatches, scopedDelivSet }
 }
 export function useCabinetState(store: CabinetClientStore): CabinetStateSnapshot {
   const { useEffect, useState } = reactSurface(), [snap, setSnap] = useState<CabinetStateSnapshot>(store.getSnapshot)
-  useEffect(() => { setSnap(store.getSnapshot()); return store.subscribe(() => setSnap(store.getSnapshot())) }, [store])
+  useEffect(() => { setSnap(store.getSnapshot()); return store.subscribe(() => { setSnap(store.getSnapshot()) }) }, [store])
   return snap
 }

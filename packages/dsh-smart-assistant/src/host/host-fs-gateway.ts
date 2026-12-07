@@ -27,18 +27,18 @@ export interface FencedDeliverableReadInput {
 
 export type FencedDeliverableReadResult =
   | {
-      readonly ok: true
-      readonly targetFile: string
-      readonly resolvedTarget: string
-      readonly baseWorkspace: string
-      readonly markdown: string
-    }
+    readonly ok: true
+    readonly targetFile: string
+    readonly resolvedTarget: string
+    readonly baseWorkspace: string
+    readonly markdown: string
+  }
   | {
-      readonly ok: false
-      readonly filePath: string
-      readonly summary: string
-      readonly issue: string
-    }
+    readonly ok: false
+    readonly filePath: string
+    readonly summary: string
+    readonly issue: string
+  }
 
 /**
  * Resolve and read a deliverable file (or bundle directory's `README.md`) strictly inside

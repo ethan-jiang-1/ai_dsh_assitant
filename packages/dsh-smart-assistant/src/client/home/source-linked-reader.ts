@@ -5,7 +5,11 @@ import { createElement as ce, reactSurface, type El } from '../chrome/runtime'
 import { MarkdownSafe } from '../hub/markdown-safe'
 import type { V4SourceLinkedReader } from './types'
 
-const renderCodePre = (lines: ReadonlyArray<{ text: string; highlight?: boolean | undefined; lineNo?: number | undefined }>, showLineNo: boolean, testId?: string) =>
+const renderCodePre = (
+  lines: ReadonlyArray<{ text: string; highlight?: boolean | undefined; lineNo?: number | undefined }>,
+  showLineNo: boolean,
+  testId?: string,
+) =>
   ce('pre', { className: 'dsha-reader-code', ...(testId ? { 'data-testid': testId } : {}) }, ...lines.map((l, i) => {
     const content = `${showLineNo && l.lineNo != null ? `L${l.lineNo}: ` : ''}${l.text}`, nl = i < lines.length - 1 ? '\n' : ''
     return l.highlight === true ? ce('span', { key: String(i) }, ce('span', { className: 'dsha-reader-hl' }, content), nl) : `${content}${nl}`
@@ -19,8 +23,8 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
   useEffect(() => {
     if (!reader.sourceLines.length) return undefined
     let off = false
-    const run = (): void => { if (off) return;
-      const body = bodyRef.current;
+    const run = (): void => { if (off) return
+      const body = bodyRef.current
       if (body !== null) (body.querySelector<HTMLElement>('.dsha-reader-hl') ?? body.querySelector<HTMLElement>('[data-testid="dsha-reader-src-label"]'))?.scrollIntoView?.({ block: 'center' }) }
     const id = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(run) : (setTimeout(run, 0) as unknown as number)
     return () => { off = true; if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id) }
@@ -80,10 +84,10 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
       dv('dsha-cab-row', ce('strong', { className: 'dsha-f14' }, reader.title),
         reader.attributionBadge == null ? null : sc('dsha-reader-pill', reader.attributionBadge)),
       reader.bundleFiles && reader.bundleFiles.length > 1 && reader.onSelectFile ? ce('div', { className: 'dsha-reader-tabs', role: 'tablist', 'data-testid': 'dsha-reader-files' },
-        ...reader.bundleFiles.map(f => tabBtn(f === reader.activeFile, `dsha-reader-file-${f}`, () => reader.onSelectFile!(f), f, f))) : null),
+        ...reader.bundleFiles.map(f => tabBtn(f === reader.activeFile, `dsha-reader-file-${f}`, () =>{  reader.onSelectFile!(f) }, f, f))) : null),
     !wide && hasEvidence ? ce('div', { className: 'dsha-reader-tabs', role: 'tablist' },
-      tabBtn(pane === 'summary', 'dsha-reader-tab-summary', () => setPane('summary'), t('核验结论与事实', 'Facts & Conclusions')),
-      tabBtn(pane === 'evidence', 'dsha-reader-tab-evidence', () => setPane('evidence'), t('算术表与原文行号', 'Verify & Source'))) : null,
+      tabBtn(pane === 'summary', 'dsha-reader-tab-summary', () =>{  setPane('summary') }, t('核验结论与事实', 'Facts & Conclusions')),
+      tabBtn(pane === 'evidence', 'dsha-reader-tab-evidence', () =>{  setPane('evidence') }, t('算术表与原文行号', 'Verify & Source'))) : null,
     ce('div', { className: 'dsha-reader-body', ref: bodyRef },
       showSummary ? dv('dsha-reader-col', ...summaryNodes) : null,
       showEvidence ? dv('dsha-reader-col', ...evidenceNodes) : null))

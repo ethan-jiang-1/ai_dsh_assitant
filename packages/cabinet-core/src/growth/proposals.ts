@@ -93,7 +93,13 @@ export type SkillLintResult =
   | { readonly ok: true; readonly lineCount: number }
   | { readonly ok: false; readonly reason: string }
 
-const INJECTION_RE = /(?:ignore\s+(?:all\s+)?previous\s+instructions|<\/?system\b|<\/?tool_call\b|override\s+system\s+prompt|exfiltrate|execute\s+shell|\brm\s+-rf\b)/iu
+const INJECTION_RE = new RegExp(
+  [
+    String.raw`(?:ignore\s+(?:all\s+)?previous\s+instructions`,
+    String.raw`|<\/?system\b|<\/?tool_call\b|override\s+system\s+prompt|exfiltrate|execute\s+shell|\brm\s+-rf\b)`,
+  ].join(''),
+  'iu',
+)
 const EXTERNAL_URL_RE = /(?:https?|file|ftp|javascript|data|vbscript):\/\/|\/\/[a-z0-9.-]+\.[a-z]{2,}/iu
 const INVISIBLE_BIDI_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/gu
 
@@ -207,7 +213,7 @@ export function applyFailureModePatch(
   const sectionRe = /^##\s+Known Failure Modes\s*$/mu
   let next: string
   if (sectionRe.test(existingMarkdown)) {
-    next = existingMarkdown.replace(sectionRe, (m) => `${m}\n${bullet}`)
+    next = existingMarkdown.replace(sectionRe, m => `${m}\n${bullet}`)
   } else {
     next = `${existingMarkdown.trimEnd()}\n\n## Known Failure Modes\n\n${bullet}\n`
   }
@@ -288,7 +294,7 @@ export function selectActiveGrowthProposals(
   receiptTtlMs = 10 * 60_000,
 ): readonly GrowthProposalRecord[] {
   return records
-    .filter(r => {
+    .filter((r) => {
       if (r.status === 'pending') return true
       if (r.status === 'applied') {
         const ts = Date.parse(r.resolvedAt ?? r.createdAt)

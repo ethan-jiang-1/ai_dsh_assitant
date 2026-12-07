@@ -11,7 +11,10 @@ const PIN_ERR: Readonly<Record<string, readonly [zh: string, en: string]>> = {
   empty_extract: ['当前回复仅含链接或代码块，没有可摘录的正文要点。', 'Reply only contained links or code blocks; nothing to pin.'],
   restricted_content: ['该内容包含受限外链或模式，无法直接记入长期记忆。', 'Content contains restricted URLs or patterns and cannot be pinned.'],
 }
-export function createAssistantPinAction(ctx: ClientContext, store: CabinetClientStore): (props: { messageId?: string; sessionId?: string }) => El | null {
+export function createAssistantPinAction(
+  ctx: ClientContext,
+  store: CabinetClientStore,
+): (props: { messageId?: string; sessionId?: string }) => El | null {
   return function CabinetAssistantPinAction({ messageId, sessionId }) {
     const lang = useProductLang(), { useState } = reactSurface(), state = useCabinetState(store), [status, setStatus] = useState<'idle' | 'busy' | 'pinned'>('idle')
     const activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot()
@@ -29,7 +32,7 @@ export function createAssistantPinAction(ctx: ClientContext, store: CabinetClien
     }
     return ce('button', { type: 'button', className: `dsha-pin-btn${status === 'pinned' ? ' saved'
       : ''}`, disabled: status !== 'idle', 'data-testid': 'dsha-pin-memory-btn', title: tr('把这条回复的要点送入上方 1 键记忆确认条', 'Send this reply to the 1-click memory confirmation bar', lang), onClick: onPin },
-      status === 'pinned' ? NIcon('Check', 12) : NIcon('Think', 12), status === 'pinned' ? tr('已送入确认', 'Queued', lang) : status === 'busy' ? tr('摘录中…', 'Pinning…', lang) : tr('记住这条', 'Remember', lang))
+    status === 'pinned' ? NIcon('Check', 12) : NIcon('Think', 12), status === 'pinned' ? tr('已送入确认', 'Queued', lang) : status === 'busy' ? tr('摘录中…', 'Pinning…', lang) : tr('记住这条', 'Remember', lang))
   }
 }
 

@@ -153,7 +153,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
 
     const dispose = agent.ctx.on('agent/pre-step', async (payload, next) => {
       const decision = await next()
-      if (decision.kind !== 'enter' || payload.signal?.aborted === true) return decision
+      if (decision.kind !== 'enter' ||  payload.signal?.aborted) return decision
       // Skip empty step proposals (turn closes without opening a step) so one-shot intent isn't lost.
       if (decision.messages.length === 0 && (payload.step === 1 || payload.messages.length > 0)) return decision
       const extra: ReturnType<typeof createUserMessage>[] = []
@@ -519,7 +519,7 @@ export function installBrainHooks(ctx: Context, host: CabinetHostService): Brain
     })
 
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    const timer = setTimeout(() =>{  controller.abort() }, timeoutMs)
     let rawOutput = ''
     try {
       const prepared = await llm.prepareCall({ provider, model, maxTokens: 1024 }, controller.signal)

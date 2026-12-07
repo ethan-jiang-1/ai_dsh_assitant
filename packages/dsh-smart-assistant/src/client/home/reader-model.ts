@@ -1,17 +1,62 @@
 /** Pure data transformations for `SourceLinkedReader`. */
 import type { DeliverableBundleView, DeliverableFileView, Figure, FigureTotal } from 'cabinet-core'
 import { currentProductLang, tr } from '../chrome/i18n'
-import type { V4DraftTableRow, V4ReaderFact, V4ReaderScriptLine, V4ReaderSourceLine, V4ReaderVerifyRow, V4SourceLinkedReader } from './types'
+import type {
+  V4DraftTableRow,
+  V4ReaderFact,
+  V4ReaderScriptLine,
+  V4ReaderSourceLine,
+  V4ReaderVerifyRow,
+  V4SourceLinkedReader,
+} from './types'
 
 export const VERIFY_SCRIPT_RE = /\.(?:mjs|js|ts|py|sh)$/iu
-const CITATION_PATH_RE = /(?<![@\w/.-])((?:[\p{L}\p{N}_. ()（）%-]+\/)+[\p{L}\p{N}_./ ()（）%-]+\.[A-Za-z][A-Za-z0-9]{0,7}(?::L\d+(?:-L?\d+)?|#[^\s`"'<>，。；、]+)?)/u
-const CITATION_LINE_RE = /(?<![@\w/.-])([\p{L}\p{N}_. ()（）%-]+\.[A-Za-z][A-Za-z0-9]{0,7}(?::L\d+(?:-L?\d+)?|#[^\s`"'<>，。；、]+))/u
-const BARE_PATH_RE = /(?<![@\w/.-])((?:[\p{L}\p{N}_.-]+\/)+[\p{L}\p{N}_./()-]+\.[A-Za-z][A-Za-z0-9]{0,7}(?::L\d+(?:-L?\d+)?|#[^\s`)\]）"'<>，。；、]+)?)/u
-const BARE_LINE_RE = /(?<![@\w/.-])([\p{L}\p{N}_.-]+\.[A-Za-z][A-Za-z0-9]{0,7}(?::L\d+(?:-L?\d+)?|#[^\s`)\]）"'<>，。；、]+))/u
-const validLocal = (f?: string): string | undefined => { const c = f?.trim(); return c && !c.includes('..') && !c.startsWith('/') ? c : undefined }
+const CITATION_PATH_RE = new RegExp(
+  [
+    '(?<![@\\w/.-])((?:[\\p{L}\\p{N}_. ()（）%-]+/)+',
+    '[\\p{L}\\p{N}_./ ()（）%-]+\\.[A-Za-z][A-Za-z0-9]{0,7}',
+    '(?::L\\d+(?:-L?\\d+)?|#[^\\s`"\'<>，。；、]+)?)',
+  ].join(''),
+  'u',
+)
+const CITATION_LINE_RE = new RegExp(
+  [
+    '(?<![@\\w/.-])([\\p{L}\\p{N}_. ()（）%-]+\\.[A-Za-z][A-Za-z0-9]{0,7}',
+    '(?::L\\d+(?:-L?\\d+)?|#[^\\s`"\'<>，。；、]+))',
+  ].join(''),
+  'u',
+)
+const BARE_PATH_RE = new RegExp(
+  [
+    '(?<![@\\w/.-])((?:[\\p{L}\\p{N}_.-]+/)+',
+    '[\\p{L}\\p{N}_./()-]+\\.[A-Za-z][A-Za-z0-9]{0,7}',
+    '(?::L\\d+(?:-L?\\d+)?|#[^\\s`)\\]）"\'<>，。；、]+)?)',
+  ].join(''),
+  'u',
+)
+const BARE_LINE_RE = new RegExp(
+  [
+    '(?<![@\\w/.-])([\\p{L}\\p{N}_.-]+\\.[A-Za-z][A-Za-z0-9]{0,7}',
+    '(?::L\\d+(?:-L?\\d+)?|#[^\\s`)\\]）"\'<>，。；、]+))',
+  ].join(''),
+  'u',
+)
+const validLocal = (f?: string): string | undefined => {
+  const c = f?.trim()
+  return c && !c.includes('..') && !c.startsWith('/') ? c : undefined
+}
 function extractCitation(rawBody: string): string | undefined {
-  for (const m of rawBody.matchAll(/`([^`]+)`/gu)) { const f = validLocal(CITATION_PATH_RE.exec(m[1]!)?.[1] ?? CITATION_LINE_RE.exec(m[1]!)?.[1]); if (f) return f }
-  for (const m of rawBody.matchAll(/\[[^\]\n]+\]\(((?:[^()\s]|\([^)\s]*\))+)\)/gu)) { const h = m[1]!; if (!/^https?:\/\//iu.test(h)) { const f = validLocal(h); if (f) return f } }
+  for (const m of rawBody.matchAll(/`([^`]+)`/gu)) {
+    const f = validLocal(CITATION_PATH_RE.exec(m[1]!)?.[1] ?? CITATION_LINE_RE.exec(m[1]!)?.[1])
+    if (f) return f
+  }
+  for (const m of rawBody.matchAll(/\[[^\]\n]+\]\(((?:[^()\s]|\([^)\s]*\))+)\)/gu)) {
+    const h = m[1]!
+    if (!/^https?:\/\//iu.test(h)) {
+      const f = validLocal(h)
+      if (f) return f
+    }
+  }
   const p = rawBody.replace(/https?:\/\/\S+/gu, ' ')
   return validLocal(BARE_PATH_RE.exec(p)?.[1] ?? BARE_LINE_RE.exec(p)?.[1])
 }
@@ -55,11 +100,26 @@ export function parseDeliverableSections(markdown: string): ParsedDeliverableSec
       continue
     }
     if (bullet === null || section == null) { if (lastHeading !== '' && extra.at(-1) !== lastHeading) extra.push(lastHeading); lastHeading = ''; extra.push(rawLine); continue }
-    const rawBody = bullet[1]!.trim(), citation = section === 'facts' ? extractCitation(rawBody) : undefined
-    const unwrapped = rawBody.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+|(?:[^()\s]|\([^)\s]*\))+)\)/gu, (_, lbl: string, url: string) =>
-      (url.startsWith('http://') || url.startsWith('https://')) ? `${lbl} (${url})` : (citation === url ? lbl : `${lbl} (${url})`)).replace(/`([^`]+)`/gu, '$1').replace(/\*\*([^*]+)\*\*/gu, '$1')
+    const rawBody = bullet[1]!.trim()
+    const citation = section === 'facts' ? extractCitation(rawBody) : undefined
+    const unwrapped = rawBody
+      .replace(
+        /\[([^\]\n]+)\]\((https?:\/\/[^)\s]+|(?:[^()\s]|\([^)\s]*\))+)\)/gu,
+        (_, lbl: string, url: string) => (
+          (url.startsWith('http://') || url.startsWith('https://'))
+            ? `${lbl} (${url})`
+            : (citation === url ? lbl : `${lbl} (${url})`)
+        ),
+      )
+      .replace(/`([^`]+)`/gu, '$1')
+      .replace(/\*\*([^*]+)\*\*/gu, '$1')
     const stripped = citation != null ? unwrapped.replace(citation, '') : unwrapped
-    const cleanText = stripped.replace(/(?:（|\()\s*(?:见|详见|来源[：:]?|出处[：:]?|see|source[：:]?)?\s*(?:）|\))/giu, '').replace(/\[\s*\]/gu, '').replace(/\s+([，。、；：,.;:!?])/gu, '$1').replace(/\s+/gu, ' ').trim()
+    const cleanText = stripped
+      .replace(/(?:（|\()\s*(?:见|详见|来源[：:]?|出处[：:]?|see|source[：:]?)?\s*(?:）|\))/giu, '')
+      .replace(/\[\s*\]/gu, '')
+      .replace(/\s+([，。、；：,.;:!?])/gu, '$1')
+      .replace(/\s+/gu, ' ')
+      .trim()
     if (section === 'facts') facts.push({ id: `fact-${facts.length}`, text: cleanText, ...(citation == null ? {} : { citation }) })
     else appendList(section, cleanText, false)
   }
@@ -68,18 +128,25 @@ export function parseDeliverableSections(markdown: string): ParsedDeliverableSec
 }
 
 export interface ReaderTarget {
-  title: string; dir: string; authorLabel?: string | undefined
+  title: string
+  dir: string
+  authorLabel?: string | undefined
   verifierLabels?: readonly string[] | undefined
   arithmetic?: { figures: readonly Figure[]; totals: readonly FigureTotal[] } | undefined
 }
 export interface LiveReaderSession {
-  target: ReaderTarget; bundle?: DeliverableBundleView | undefined; activeFactId?: string | undefined
-  verificationHeader?: string | undefined;
-  verificationRows?: readonly V4ReaderVerifyRow[] | undefined;
-  verificationTrust?: 'host-recomputed' | 'seat-declared' | undefined;
+  target: ReaderTarget
+  bundle?: DeliverableBundleView | undefined
+  activeFactId?: string | undefined
+  verificationHeader?: string | undefined
+  verificationRows?: readonly V4ReaderVerifyRow[] | undefined
+  verificationTrust?: 'host-recomputed' | 'seat-declared' | undefined
   verificationTrustReason?: string | undefined
-  scriptLines: readonly V4ReaderScriptLine[]; scriptTitle?: string | undefined
-  sourceLines: readonly V4ReaderSourceLine[]; sourceTitle?: string | undefined; error?: string | undefined
+  scriptLines: readonly V4ReaderScriptLine[]
+  scriptTitle?: string | undefined
+  sourceLines: readonly V4ReaderSourceLine[]
+  sourceTitle?: string | undefined
+  error?: string | undefined
 }
 
 export function buildSourceLines(file: DeliverableFileView): readonly V4ReaderSourceLine[] {
@@ -135,36 +202,63 @@ export function fmtVerifyMeta(raw: string | undefined, lang: 'zh' | 'en'): strin
 
 export function buildReaderViewProps(
   session: LiveReaderSession,
-  callbacks: { onSelectFact: (factId: string, citation: string | undefined) => void;
-    onOpenCitation?: ((citation: string) => void) | undefined;
-    onSelectFile?: ((file: string) => void) | undefined;
-    onClose?: (() => void) | undefined },
+  callbacks: {
+    onSelectFact: (factId: string, citation: string | undefined) => void
+    onOpenCitation?: ((citation: string) => void) | undefined
+    onSelectFile?: ((file: string) => void) | undefined
+    onClose?: (() => void) | undefined
+  },
 ): V4SourceLinkedReader {
-  const parsed = session.bundle != null ? parseDeliverableSections(session.bundle.primaryContent || session.bundle.readmeContent || '')
+  const parsed = session.bundle != null
+    ? parseDeliverableSections(session.bundle.primaryContent || session.bundle.readmeContent || '')
     : { facts: [], assumptions: [], recommendations: [], extraMarkdown: undefined }
-  const facts: V4ReaderFact[] = parsed.facts.map((fact, idx) => ({ ...fact, active: session.activeFactId != null ? fact.id === session.activeFactId : idx === 0 }))
+  const facts: V4ReaderFact[] = parsed.facts.map((fact, idx) => ({
+    ...fact,
+    active: session.activeFactId != null ? fact.id === session.activeFactId : idx === 0,
+  }))
   const lang = currentProductLang()
   const { authorLabel: author, verifierLabels: verifiers } = session.target
   const badge = author == null ? undefined : verifiers != null && verifiers.length > 0
-    ? tr(`${author}起草 · ${verifiers.join('/')}复核 ✓`, `Drafted by ${author} · Verified by ${verifiers.join('/')} ✓`, lang) : tr(`${author}起草`, `Drafted by ${author}`, lang)
+    ? tr(`${author}起草 · ${verifiers.join('/')}复核 ✓`, `Drafted by ${author} · Verified by ${verifiers.join('/')} ✓`, lang)
+    : tr(`${author}起草`, `Drafted by ${author}`, lang)
   const verifyRows = session.verificationRows != null && session.verificationRows.length > 0
     ? session.verificationRows
     : buildVerifyRows(session.target)
   const hasExtracted = facts.length > 0 || parsed.assumptions.length > 0 || parsed.recommendations.length > 0
-  const fallbackMarkdown = !hasExtracted ? (session.bundle?.primaryContent ?? session.error ?? tr('正在读取交付内容…', 'Loading deliverable content…', lang)) : parsed.extraMarkdown
-  const bundleFiles = session.bundle?.files.filter(f => /\.(?:md|markdown|txt|csv|py|js|ts|mjs|sh|json)$/iu.test(f) && !/^verif(?:y|ication)\.json$/iu.test(f))
+  const fallbackMarkdown = !hasExtracted
+    ? (session.bundle?.primaryContent ?? session.error ?? tr('正在读取交付内容…', 'Loading deliverable content…', lang))
+    : parsed.extraMarkdown
+  const bundleFiles = session.bundle?.files.filter(
+    f => /\.(?:md|markdown|txt|csv|py|js|ts|mjs|sh|json)$/iu.test(f) && !/^verif(?:y|ication)\.json$/iu.test(f),
+  )
   const vHead = fmtVerifyMeta(session.verificationHeader, lang), vReason = fmtVerifyMeta(session.verificationTrustReason, lang)
   return {
-    ...(session.target.dir !== '' ? { dir: session.target.dir } : {}), title: session.target.title, ...(badge == null ? {} : { attributionBadge: badge }),
-    ...(bundleFiles != null && bundleFiles.length > 1 ? { bundleFiles, activeFile: session.bundle?.primaryFile, ...(callbacks.onSelectFile ? { onSelectFile: callbacks.onSelectFile } : {}) } : {}),
-    facts, assumptions: parsed.assumptions, recommendations: parsed.recommendations,
+    ...(session.target.dir !== '' ? { dir: session.target.dir } : {}),
+    title: session.target.title,
+    ...(badge == null ? {} : { attributionBadge: badge }),
+    ...(bundleFiles != null && bundleFiles.length > 1
+      ? {
+        bundleFiles,
+        activeFile: session.bundle?.primaryFile,
+        ...(callbacks.onSelectFile ? { onSelectFile: callbacks.onSelectFile } : {}),
+      }
+      : {}),
+    facts,
+    assumptions: parsed.assumptions,
+    recommendations: parsed.recommendations,
     ...(fallbackMarkdown == null ? {} : { fallbackMarkdown }),
-    ...(vHead == null ? {} : { verificationHeader: vHead }), verificationRows: verifyRows,
+    ...(vHead == null ? {} : { verificationHeader: vHead }),
+    verificationRows: verifyRows,
     ...(session.verificationTrust == null ? {} : { verificationTrust: session.verificationTrust }),
     ...(vReason == null ? {} : { verificationTrustReason: vReason }),
-    ...(session.scriptTitle == null ? {} : { scriptTitle: session.scriptTitle }), scriptLines: session.scriptLines,
-    ...(session.sourceTitle == null ? {} : { sourceTitle: session.sourceTitle }), sourceLines: session.sourceLines,
-    onSelectFact: factId => callbacks.onSelectFact(factId, facts.find(f => f.id === factId)?.citation),
-    ...(callbacks.onOpenCitation == null ? {} : { onOpenCitation: callbacks.onOpenCitation }), ...(callbacks.onClose == null ? {} : { onClose: callbacks.onClose }),
+    ...(session.scriptTitle == null ? {} : { scriptTitle: session.scriptTitle }),
+    scriptLines: session.scriptLines,
+    ...(session.sourceTitle == null ? {} : { sourceTitle: session.sourceTitle }),
+    sourceLines: session.sourceLines,
+    onSelectFact: (factId) => {
+      callbacks.onSelectFact(factId, facts.find(f => f.id === factId)?.citation)
+    },
+    ...(callbacks.onOpenCitation == null ? {} : { onOpenCitation: callbacks.onOpenCitation }),
+    ...(callbacks.onClose == null ? {} : { onClose: callbacks.onClose }),
   }
 }

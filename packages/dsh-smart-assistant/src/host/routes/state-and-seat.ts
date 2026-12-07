@@ -343,8 +343,13 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
   }
 
   type ScheduleSummaryRow = {
-    readonly id: string; readonly title: string; readonly scheduledAt?: string; readonly kind?: string
-    readonly sessionId?: string; readonly scopeTitle?: string; readonly targetKind?: 'session' | 'new'
+    readonly id: string
+    readonly title: string
+    readonly scheduledAt?: string
+    readonly kind?: string
+    readonly sessionId?: string
+    readonly scopeTitle?: string
+    readonly targetKind?: 'session' | 'new'
   }
   const schedulesBySeat: Record<string, ScheduleSummaryRow[]> = {}
   const schedSvc = ctx.get('schedule')
@@ -437,7 +442,12 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
   })
 }
 
-export async function handlePostSeat(ctx: Context, host: CabinetHostService, roster: CabinetRosterService, request: Request): Promise<Response> {
+export async function handlePostSeat(
+  ctx: Context,
+  host: CabinetHostService,
+  roster: CabinetRosterService,
+  request: Request,
+): Promise<Response> {
   const body = await readJsonBody(request)
   if (body === undefined) return jsonRes({ ok: false, error: 'Invalid JSON body.' }, 400)
   const action = body.action
@@ -614,14 +624,20 @@ export async function handlePostSeat(ctx: Context, host: CabinetHostService, ros
           return jsonRes({ ok: false, error: 'Invalid preset or clearance.' }, 400)
         }
         const nextCanDispatch = typeof body.canDispatch === 'boolean' ? body.canDispatch : existing.canDispatch
-        if (existing.primary === true && (nextPreset !== 'cabinet-general' || nextCanDispatch === false)) {
+        if (existing.primary === true && (nextPreset !== 'cabinet-general' || ! nextCanDispatch)) {
           return jsonRes({ ok: false, error: '主入口席位须保持综合协调档并保留跨席调度权限。' }, 409)
         }
         const nextDirs = body.authorizedDirs === undefined
           ? existing.authorizedDirs
           : parseAuthorizedDirs(body.authorizedDirs, { userHome: host.userHome, dshHome: host.dshHome, dataDir: host.dataDir })
         if (nextDirs === undefined) return jsonRes({ ok: false, error: 'Invalid authorizedDirs.' }, 400)
-        const { primary: existingPrimary, routing: existingRouting, capabilities: existingCaps, knowledge: existingKnowledge, ...existingWithoutPrimary } = existing
+        const {
+          primary: existingPrimary,
+          routing: existingRouting,
+          capabilities: existingCaps,
+          knowledge: existingKnowledge,
+          ...existingWithoutPrimary
+        } = existing
         let nextBadge = existing.badge
         if ('badge' in body) {
           if (typeof body.badge !== 'string' || body.badge.trim() === '') {
@@ -779,7 +795,15 @@ export async function handlePostDesk(host: CabinetHostService, roster: CabinetRo
     try {
       const outcomes = await roster.relocateDeskDir(validation.canonicalPath ?? target)
       const migration = roster.getLastDeskMigration()
-      return jsonRes({ ok: true, deskDir: host.deskDir, warnings: validation.warnings, warningCodes: validation.warningCodes, ...(migration !== undefined ? { migration } : {}), outcomes, manifest: host.getManifest() })
+      return jsonRes({
+        ok: true,
+        deskDir: host.deskDir,
+        warnings: validation.warnings,
+        warningCodes: validation.warningCodes,
+        ...(migration !== undefined ? { migration } : {}),
+        outcomes,
+        manifest: host.getManifest(),
+      })
     } catch (error) {
       return routeErrorResponse(error, 500)
     }

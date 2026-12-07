@@ -49,7 +49,13 @@ export interface MemoryProposalRecord {
   readonly previousLine?: string
 }
 
-const PROMPT_INJECTION_RE = /(?:ignore\s+(?:all\s+)?previous\s+instructions|<system(?:-reminder)?\b|<\/?tool_call\b|override\s+system\s+prompt|exfiltrate|execute\s+shell)/iu
+const PROMPT_INJECTION_RE = new RegExp(
+  [
+    String.raw`(?:ignore\s+(?:all\s+)?previous\s+instructions`,
+    String.raw`|<system(?:-reminder)?\b|<\/?tool_call\b|override\s+system\s+prompt|exfiltrate|execute\s+shell)`,
+  ].join(''),
+  'iu',
+)
 const UNTRUSTED_URL_RE = /(?:https?|file|ftp|javascript|data|vbscript):|\/\/[a-z0-9-]+\.[a-z]{2,}/iu
 const BULLET_HEADING_RE = /^(?:\*\*([^*:：]{1,40})\*\*|([^\s*:：]{1,24}))\s*[:：]/u
 

@@ -556,7 +556,10 @@ export class CabinetHostService extends Service {
     return roots
   }
 
-  /** Whether `canonicalPath` belongs to any confidential vault, confidential knowledge collection, cross-seat private dir, or `sessions/`. */
+  /**
+   * Whether `canonicalPath` belongs to any confidential vault, confidential knowledge collection,
+   * cross-seat private dir, or `sessions/`.
+   */
   isConfidentialReadTarget(canonicalPath: string, cwd: string, callerSeatId?: string): boolean {
     const caseFold = process.platform === 'darwin' || process.platform === 'win32'
     const fold = (p: string): string => (caseFold ? p.toLowerCase() : p)
@@ -782,7 +785,10 @@ export class CabinetHostService extends Service {
     return () => { this.skillInvalidators.delete(fn) }
   }
 
-  /** Invalidate cached skill catalogs for live sessions (`seatId` omitted = all seats) so new/edited skills hot-reload on next `agent/pre-step`. */
+  /**
+   * Invalidate cached skill catalogs for live sessions (`seatId` omitted = all seats) so
+   * new/edited skills hot-reload on next `agent/pre-step`.
+   */
   invalidateSkillCatalog(seatId?: string): void {
     for (const fn of this.skillInvalidators) {
       try {

@@ -173,8 +173,8 @@ export function exportSeatPackage(options: {
   const loadedRoutines = loadRoutines(dataDir)
   const seatRoutines: readonly RoutineSpec[] = loadedRoutines.kind === 'ok'
     ? loadedRoutines.value
-        .filter(r => r.seatId === source.id)
-        .map(r => ({ ...r, enabled: false }))
+      .filter(r => r.seatId === source.id)
+      .map(r => ({ ...r, enabled: false }))
     : []
 
   const strippedFields = ['currentSessionId', 'MEMORY.md', 'topics/', 'authorizedDirs', 'knowledge(mount|confidential)', 'primary', 'canConsult']
@@ -289,7 +289,13 @@ export function importSeatPackage(options: {
   const shouldConnect = options.autoConnectPrimary
     ?? (packLoaded.kind === 'ok' ? packLoaded.value.organization.autoConnectNewSeatsToPrimary : true)
   const primary = resolvePrimarySeat(loaded.value)
-  if (shouldConnect && primary !== undefined && primary.canDispatch && primary.disabled !== true && !primary.canConsult.includes(targetId)) {
+  if (
+    shouldConnect
+    && primary !== undefined
+    && primary.canDispatch
+    && primary.disabled !== true
+    && !primary.canConsult.includes(targetId)
+  ) {
     const updatedPrimary: SeatSpec = { ...primary, canConsult: [...primary.canConsult, targetId] }
     nextSeats = nextSeats.map(s => (s.id === primary.id ? updatedPrimary : s))
     connectedToPrimary = true

@@ -34,7 +34,10 @@ export function isIgnoredInboxName(name: string): boolean {
 }
 
 /** Validate a non-symlink, non-empty, supported file in `<deskDir>/inbox/` (shared across watcher & deskInboxFiles). */
-export function inspectValidInboxFile(inboxDir: string, fileName: string): { readonly ok: true; readonly sizeBytes: number } | { readonly ok: false } {
+export function inspectValidInboxFile(
+  inboxDir: string,
+  fileName: string,
+): { readonly ok: true; readonly sizeBytes: number } | { readonly ok: false } {
   if (isIgnoredInboxName(fileName)) return { ok: false }
   const full = join(inboxDir, fileName)
   if (!existsSync(full)) return { ok: false }

@@ -19,7 +19,11 @@ import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
 import { CABINET_ROUTINES_PANEL_ID } from './routines-panel'
 
 interface NativeSessionSummary {
-  id: string; title?: string; displayTitle?: string; running?: boolean; retainedBy?: { mainView?: number }
+  id: string
+  title?: string
+  displayTitle?: string
+  running?: boolean
+  retainedBy?: { mainView?: number }
 }
 interface NativeSessionList { byId?: Readonly<Record<string, NativeSessionSummary | undefined>> }
 interface NativeSessionStatus { running?: boolean; pendingInteraction?: unknown; completed?: boolean }
@@ -36,13 +40,24 @@ export interface ActionBoardProps {
 
 export type MatterBucket = 'waiting' | 'active' | 'done' | 'archived'
 export interface BoardMatterEntry {
-  matter: MatterRecord; bucket: MatterBucket; subText: string; dot: 'warning' | 'ongoing' | 'done' | 'idle'
+  matter: MatterRecord
+  bucket: MatterBucket
+  subText: string
+  dot: 'warning' | 'ongoing' | 'done' | 'idle'
 }
 
-export function classifyMatterForBoard(matter: MatterRecord, state: CabinetStateSnapshot, nativeStatus: NativeSessionStatus | undefined, nativeSummary: NativeSessionSummary | undefined,
-  nativeArchived: boolean, lang: 'zh' | 'en'): BoardMatterEntry {
+export function classifyMatterForBoard(
+  matter: MatterRecord,
+  state: CabinetStateSnapshot,
+  nativeStatus: NativeSessionStatus | undefined,
+  nativeSummary: NativeSessionSummary | undefined,
+  nativeArchived: boolean,
+  lang: 'zh' | 'en',
+): BoardMatterEntry {
   if (matter.status === 'archived' || nativeArchived) return { matter, bucket: 'archived', dot: 'idle', subText: tr('已归档', 'Archived', lang) }
-  const mv = matterView(matter, lang), dsp = (state.activeDispatches ?? []).find(d => (d.matterId === matter.matterId || d.fromSessionId === matter.sessionId) && isDispatchRunning(d))
+  const mv = matterView(matter, lang)
+  const dsp = (state.activeDispatches ?? [])
+    .find(d => (d.matterId === matter.matterId || d.fromSessionId === matter.sessionId) && isDispatchRunning(d))
   if (nativeStatus?.pendingInteraction != null || mv.awaiting) {
     return { matter, bucket: 'waiting', dot: 'warning', subText: mv.pendingCount > 0
       ? tr(`${mv.pendingCount} 项待定`, `${mv.pendingCount} to decide`, lang) : matter.status === 'waiting_approval' ? tr('待你确认', 'Needs review', lang) : tr('等你拍板', 'Awaiting you', lang) }
@@ -72,14 +87,16 @@ const RuleGlyph = ({ size = 15 }: { size?: number }) =>
 const TeamGlyph = ({ size = 15 }: { size?: number }) =>
   navSvg(size, ce('circle', { cx: 7.5, cy: 7.5, r: 2.6, stroke: 'currentColor', strokeWidth: 1.45 }),
     ce('path', { d: 'M3 15.5c.5-2.2 2.2-3.5 4.5-3.5s4 1.3 4.5 3.5', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round' }),
-      ce('circle', { cx: 13.8, cy: 8.2, r: 1.9, stroke: 'currentColor', strokeWidth: 1.4 }),
-        ce('path', { d: 'M13.5 12.2c1.7.2 3 1.2 3.5 3', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' }))
+    ce('circle', { cx: 13.8, cy: 8.2, r: 1.9, stroke: 'currentColor', strokeWidth: 1.4 }),
+    ce('path', { d: 'M13.5 12.2c1.7.2 3 1.2 3.5 3', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' }))
 
 export function createActionBoard(ctx: ClientContext, store: CabinetClientStore): (props?: ActionBoardProps) => El {
   return function CabinetActionBoard(props) {
-    const lang = useProductLang(), { useEffect, useRef, useState } = reactSurface(), state = useCabinetState(store), wide = props?.wide !== false
+    const lang = useProductLang(), { useEffect, useRef, useState } = reactSurface()
+    const state = useCabinetState(store), wide = props?.wide !== false
     const [archOpen, setArchOpen] = useState(false), [searchOpen, setSearchOpen] = useState(false), [query, setQuery] = useState('')
-    const boardRef = useRef<HTMLDivElement | null>(null), searchRef = useRef<HTMLInputElement | null>(null), focusOnExpand = useRef(false), navSeqRef = useRef(0), reopeningRef = useRef(new Set<string>())
+    const boardRef = useRef<HTMLDivElement | null>(null), searchRef = useRef<HTMLInputElement | null>(null)
+    const focusOnExpand = useRef(false), navSeqRef = useRef(0), reopeningRef = useRef(new Set<string>())
     const openSearch = (): void => { setSearchOpen(true); setTimeout(() => searchRef.current?.focus(), 0) }
     useEffect(() => { if (wide && focusOnExpand.current) { focusOnExpand.current = false; openSearch() } }, [wide])
     useEffect(() => {
@@ -92,20 +109,25 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
         const poll = (n: number): void => {
           if (!focusOnExpand.current) return
           if (!closed() && searchRef.current) { focusOnExpand.current = false; searchRef.current.focus(); return }
-          if (n > 0) setTimeout(() => poll(n - 1), 35)
+          if (n > 0) setTimeout(() =>{  poll(n - 1) }, 35)
         }
-        setTimeout(() => poll(12), 35)
+        setTimeout(() =>{  poll(12) }, 35)
       }
       window.addEventListener('dsha:board-search', onSearch); return () => { window.removeEventListener('dsha:board-search', onSearch) }
     }, [wide, props?.expandSidebar])
-    const sessionsById = props?.useSessions ? (props.useSessions(s => s?.byId) ?? {}) : {}, statusMap = props?.useSessionStatus ? props.useSessionStatus(s => s) : undefined,
-      archivedIds = props?.useWorkspaces ? (props.useWorkspaces(s => s?.archivedSessionIds) ?? []) : [], activePanelId = props?.usePanelInfo ? props.usePanelInfo(s => s?.activePanelId ?? null)
-        : (ctx.layout?.panelInfo.getSnapshot().activePanelId ?? null)
-    const mainSid = Object.values(sessionsById).find(s => (s?.retainedBy?.mainView ?? 0) > 0)?.id ?? ctx.sidebarRight?.mounted?.getSnapshot(), primary = findPrimarySeat(state),
-      primaryName = primary?.displayName ?? tr('私人主理人', 'Personal Assistant', lang)
+    const sessionsById = props?.useSessions ? (props.useSessions(s => s?.byId) ?? {}) : {}
+    const statusMap = props?.useSessionStatus ? props.useSessionStatus(s => s) : undefined
+    const archivedIds = props?.useWorkspaces ? (props.useWorkspaces(s => s?.archivedSessionIds) ?? []) : []
+    const activePanelId = props?.usePanelInfo ? props.usePanelInfo(s => s?.activePanelId ?? null)
+      : (ctx.layout?.panelInfo.getSnapshot().activePanelId ?? null)
+    const mainSid = Object.values(sessionsById).find(s => (s?.retainedBy?.mainView ?? 0) > 0)?.id
+      ?? ctx.sidebarRight?.mounted?.getSnapshot()
+    const primary = findPrimarySeat(state), primaryName = primary?.displayName ?? tr('私人主理人', 'Personal Assistant', lang)
     useEffect(() => { navSeqRef.current += 1 }, [activePanelId, mainSid])
-    const isHomeActive = activePanelId === null && primary?.currentSessionId !== undefined && mainSid === primary.currentSessionId, archivedSet = new Set(archivedIds), q = query.trim().toLowerCase()
-    const all = (state.matters ?? []).map(m => classifyMatterForBoard(m, state, statusMap?.get(m.sessionId), sessionsById[m.sessionId], archivedSet.has(m.sessionId), lang))
+    const isHomeActive = activePanelId === null && primary?.currentSessionId !== undefined && mainSid === primary.currentSessionId
+    const archivedSet = new Set(archivedIds), q = query.trim().toLowerCase()
+    const all = (state.matters ?? []).map(m =>
+      classifyMatterForBoard(m, state, statusMap?.get(m.sessionId), sessionsById[m.sessionId], archivedSet.has(m.sessionId), lang))
     const entries = q === ''
       ? all
       : all.filter(e => `${e.matter.title} ${e.matter.summary ?? ''} ${e.subText}`.toLowerCase().includes(q))
@@ -120,7 +142,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
     const openMatter = (entry: BoardMatterEntry): void => {
       if (isMatterUnread(entry.matter)) void store.markMatterSeen(entry.matter.matterId).catch(() => {})
       if (Object.keys(sessionsById).length > 0
-        && sessionsById[entry.matter.sessionId] == null) { toastWarn(tr('未找到该事项的原会话，可能已被清理。', 'Original thread for this matter was not found.', lang));
+        && sessionsById[entry.matter.sessionId] == null) { toastWarn(tr('未找到该事项的原会话，可能已被清理。', 'Original thread for this matter was not found.', lang))
         return }
       const navSeq = ++navSeqRef.current
       if (entry.bucket !== 'archived') { openSessionAndClose(ctx, entry.matter.sessionId); return }
@@ -150,12 +172,12 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
           onClick: () => { props?.expandSidebar?.() } }, `+${overflow}`) : null,
         ...railItems.slice(0, 6).map(e => bBtn(`dsha-rail-btn${activePanelId === null && mainSid === e.matter.sessionId ? ' active' : ''}`,
           { key: e.matter.matterId, 'data-testid': `dsha-board-item-${e.matter.matterId}`, title: `${e.matter.title} · ${e.subText}`, 'aria-label': e.matter.title,
-            onClick: () => openMatter(e) }, NStateDot({ state: e.dot, size: 9 }))))
+            onClick: () =>{  openMatter(e) } }, NStateDot({ state: e.dot, size: 9 }))))
     }
 
     const row = (e: BoardMatterEntry, dotState: BoardMatterEntry['dot']) =>
       bBtn(`dsha-board-item ${e.bucket}${activePanelId === null && !isHomeActive && mainSid === e.matter.sessionId ? ' selected' : ''}`,
-        { key: e.matter.matterId, 'data-testid': `dsha-board-item-${e.matter.matterId}`, title: `${e.matter.title} · ${e.subText}`, onClick: () => openMatter(e) },
+        { key: e.matter.matterId, 'data-testid': `dsha-board-item-${e.matter.matterId}`, title: `${e.matter.title} · ${e.subText}`, onClick: () =>{  openMatter(e) } },
         sp('dsha-board-dot', NStateDot({ state: dotState, size: dotState === 'ongoing' ? 10 : 7 })),
         sp('dsha-board-meta', sp('dsha-board-title', e.matter.title), sp('dsha-board-sub', e.subText)))
     const grp = (key: string, label: string, list: readonly BoardMatterEntry[], tone: 'warn' | 'run' | 'ok') => !list.length ? null
@@ -166,9 +188,9 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
     return ce('div', { ref: boardRef, className: 'dsha-board', 'data-testid': 'dsha-action-board' },
       bBtn(`dsha-home-anchor${isHomeActive ? ' active' : ''}`, { 'data-testid': 'dsha-home-anchor', 'aria-current': isHomeActive ? 'page' : undefined,
         onClick: () => { navSeqRef.current += 1; openPrimaryAssistant(ctx, store) } },
-        ce('span', { className: 'dsha-home-avatar', 'aria-hidden': true }, ce(HomeGlyph, { size: 16 })),
-        sp('dsha-home-meta', sp('dsha-home-trow', sp('dsha-home-title', primaryName), !isHomeActive ? sp('dsha-home-hint', tr('↩ 回主场', '↩ Home', lang)) : null),
-          sp('dsha-home-sub', tr('随时吩咐，所有事从这里开始', 'Start anything right here', lang)))),
+      ce('span', { className: 'dsha-home-avatar', 'aria-hidden': true }, ce(HomeGlyph, { size: 16 })),
+      sp('dsha-home-meta', sp('dsha-home-trow', sp('dsha-home-title', primaryName), !isHomeActive ? sp('dsha-home-hint', tr('↩ 回主场', '↩ Home', lang)) : null),
+        sp('dsha-home-sub', tr('随时吩咐，所有事从这里开始', 'Start anything right here', lang)))),
       dv('dsha-board-scroll',
         (waiting.length + active.length + done.length + archived.length + topics.length > 0 || searchOpen || q !== '')
           ? dv('dsha-board-sec dsha-cab-row dsha-between', ce('span', undefined, tr('手头的事', 'Matters', lang)),
@@ -176,7 +198,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
               onClick: () => { if (searchOpen && q === '') setSearchOpen(false); else openSearch() } }, NIcon('Search', 12))) : null,
         searchOpen || q !== '' ? dv('dsha-board-search-row',
           ce('input', { ref: searchRef, type: 'search', className: 'dsha-cab-in', 'data-testid': 'dsha-board-search', value: query,
-            placeholder: tr('搜索事项或分话题…', 'Filter matters or topics…', lang), onChange: (e: { target: { value: string } }) => setQuery(e.target.value),
+            placeholder: tr('搜索事项或分话题…', 'Filter matters or topics…', lang), onChange: (e: { target: { value: string } }) =>{  setQuery(e.target.value) },
             onKeyDown: (e: { key: string }) => { if (e.key === 'Escape') { setQuery(''); setSearchOpen(false) } } })) : null,
         noSearchMatch ? ce('div', { className: 'dsha-board-empty', 'data-testid': 'dsha-board-search-empty' },
           ce('span', undefined, tr('没有匹配的事项或分话题', 'No matching matters or topics', lang)),
@@ -189,7 +211,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
             sp('dsha-board-dot', sp('dsha-topic-dot', tr('话', 'T', lang))), sp('dsha-board-meta', sp('dsha-board-title', t.title))))) : null,
         archived.length > 0 ? dv('dsha-board-arch',
           bBtn(`dsha-board-arch-btn${archOpen || q !== '' ? ' open' : ''}`,
-            { 'data-testid': 'dsha-board-arch-toggle', 'aria-expanded': archOpen || q !== '', onClick: () => setArchOpen(o => !o) },
+            { 'data-testid': 'dsha-board-arch-toggle', 'aria-expanded': archOpen || q !== '', onClick: () =>{  setArchOpen(o => !o) } },
             NIcon(archOpen || q !== '' ? 'ChevronDown' : 'ChevronRight', 12),
             ce('span', undefined, tr(`已归档（${archived.length}）`, `Archived (${archived.length})`, lang))),
           archOpen || q !== '' ? dv('dsha-board-arch-list', ...archived.map(e => row(e, 'idle'))) : null) : null))
@@ -204,12 +226,16 @@ export function createFooterUtilities(ctx: ClientContext, store: CabinetClientSt
     useEffect(() => {
       const m = ctx.sidebarRight?.mounted, p = ctx.layout?.panelInfo
       setMountedSid(m?.getSnapshot()); setPanelId(p?.getSnapshot().activePanelId ?? null)
-      const u1 = m?.subscribe?.(() => setMountedSid(m.getSnapshot())), u2 = props?.usePanelInfo ? undefined : p?.subscribe?.(() => setPanelId(p.getSnapshot().activePanelId ?? null))
+      const u1 = m?.subscribe?.(() => { setMountedSid(m.getSnapshot()) })
+      const u2 = props?.usePanelInfo ? undefined : p?.subscribe?.(() => { setPanelId(p.getSnapshot().activePanelId ?? null) })
       return () => { u1?.(); u2?.() }
     }, [ctx.sidebarRight?.mounted, ctx.layout?.panelInfo, props?.usePanelInfo])
     const activePanelId = props?.usePanelInfo ? props.usePanelInfo(s => s?.activePanelId ?? null) : panelId
     const primary = findPrimarySeat(state), curSid = props?.sessionId ?? mountedSid
-    const inSpecialist = activePanelId === null && curSid !== undefined && (() => { const s = findSeatBySession(state, curSid); return s !== undefined && s.id !== primary?.id })()
+    const inSpecialist = activePanelId === null && curSid !== undefined && (() => {
+      const s = findSeatBySession(state, curSid)
+      return s !== undefined && s.id !== primary?.id
+    })()
     const memCount = state.conflicts.filter(c => c.status === 'pending').length + (state.memoryProposals ?? []).filter(p => p.status === 'pending').length + (state.growthProposals
       ?? []).filter(p => p.status === 'pending').length
     const routinesCount = (state.routines ?? []).filter(r => r.enabled).length

@@ -320,7 +320,12 @@ export function readCitedSource(
 export function inspectDeliverableDrafts(
   workspace: string,
   dir: string,
-): { readonly ok: true; readonly files: readonly string[]; readonly draftFile?: string; readonly draftContent?: string } | DeliverableReadError {
+): {
+  readonly ok: true
+  readonly files: readonly string[]
+  readonly draftFile?: string
+  readonly draftContent?: string
+} | DeliverableReadError {
   const valid = validateBundleDir(dir)
   if (!valid.ok) return valid
   const opened = SafeBoundaryFs.open({ root: workspace, label: 'the project workspace' })
