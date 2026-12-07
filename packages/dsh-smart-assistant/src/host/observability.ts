@@ -4,9 +4,10 @@
  *    `appendPluginRecord(session, 'plugin:cabinet/...', data)` — zero model/KV-cache footprint,
  *    automatically included in native `/export` ZIPs and Session Inspector.
  * 2. Process-level logger exporter: registers ONE persistent Cordis `ctx.logger.exporter({ levels: { default: 2 } })`
- *    bound to the host fiber so `WARN(2)` logs are no longer silently dropped after `app-boot` disposes
- *    its startup exporter (Cordis built-in buffer defaults to `INFO(1)`). Feeds both a bounded
- *    in-memory ring buffer (for `/cabinet-diagnostics`) and a redacted, 256 KiB rotating log file
+ *    bound to the host fiber (Cordis 0.2.2+ levels: ERROR=0, WARN=1, INFO=2, DEBUG=3), replaying
+ *    `ctx.logger.buffer` on install so early-boot cabinet WARN/ERROR records are never dropped after
+ *    `app-boot` disposes its startup exporter. Feeds both a bounded in-memory ring buffer
+ *    (for `/cabinet-diagnostics`) and a redacted, 256 KiB rotating log file
  *    `<DSH_HOME>/logs/cabinet-host.log`.
  *
  * Hard boundaries:
@@ -383,7 +384,17 @@ export function installCabinetHostLogger(
   }
 
   let unregister: (() => void) | undefined
-  const loggerSvc = ctx.logger as unknown as { exporter?: (target: Exporter) => () => void } | undefined
+  const loggerSvc = ctx.logger as unknown as {
+    buffer?: readonly Message[]
+    exporter?: (target: Exporter) => () => void
+  } | undefined
+  if (Array.isArray(loggerSvc?.buffer)) {
+    for (const buffered of loggerSvc.buffer) {
+      if (buffered.type === 'warn' || buffered.type === 'error') {
+        exporter.export(buffered)
+      }
+    }
+  }
   if (typeof loggerSvc?.exporter === 'function') {
     unregister = loggerSvc.exporter(exporter)
   }

@@ -42,6 +42,7 @@
  *   gridCards?: readonly WidthMetric[],
  *   iconButtons?: readonly BoxMetric[],
  *   heroBrandTopClip?: { brandTop: number, scrollerTop: number, clippedAtTop: boolean } | null,
+ *   focusRingClip?: { label: string, clippedBy: readonly string[] } | null,
  * }} PageGeometrySnapshot
  */
 
@@ -305,6 +306,26 @@ export function evaluateLocaleTextPurity(text, { allowCjk = true } = {}) {
 }
 
 /**
+ * Invariant 9 (DSH `focus-rings.e2e.ts` `ringCutBy`): an active keyboard focus ring (`:focus-visible`
+ * outline box = element rect expanded by `outlineWidth + outlineOffset`) must not be clipped by an
+ * `overflow: hidden|clip|auto|scroll` ancestor.
+ * @param {{ label: string, clippedBy: readonly string[] } | null | undefined} focusRingClip
+ * @returns {{ ok: boolean, active: boolean, label?: string, clippedBy: readonly string[] }}
+ */
+export function evaluateFocusRingClipping(focusRingClip) {
+  if (focusRingClip === undefined || focusRingClip === null) {
+    return { ok: true, active: false, clippedBy: [] }
+  }
+  const clippedBy = Array.isArray(focusRingClip.clippedBy) ? focusRingClip.clippedBy : []
+  return {
+    ok: clippedBy.length === 0,
+    active: true,
+    label: focusRingClip.label,
+    clippedBy,
+  }
+}
+
+/**
  * Evaluate all deterministic geometric invariants against a single page snapshot.
  * @param {PageGeometrySnapshot} snapshot
  * @param {{ requireNarrowRail?: boolean }} [options]
@@ -319,6 +340,7 @@ export function evaluateLocaleTextPurity(text, { allowCjk = true } = {}) {
  *     horizontalOverflow: ReturnType<typeof evaluateHorizontalOverflow>,
  *     interactiveVisibility: ReturnType<typeof evaluateInteractiveVisibility>,
  *     tableAndGrid: ReturnType<typeof evaluateTableAndGridGeometry>,
+ *     focusRingClipping: ReturnType<typeof evaluateFocusRingClipping>,
  *   },
  *   violations: string[],
  * }}
@@ -335,6 +357,7 @@ export function evaluateViewportGeometry(snapshot, options = {}) {
     gridCards: snapshot.gridCards ?? [],
     iconButtons: snapshot.iconButtons ?? [],
   })
+  const focusRingClipping = evaluateFocusRingClipping(snapshot.focusRingClip)
 
   /** @type {string[]} */
   const violations = []
@@ -366,6 +389,9 @@ export function evaluateViewportGeometry(snapshot, options = {}) {
   if (heroBrandTopClip !== undefined && heroBrandTopClip !== null && heroBrandTopClip.clippedAtTop === true) {
     violations.push(`hero-brand-clipped-at-top: ${JSON.stringify(heroBrandTopClip)}`)
   }
+  if (!focusRingClipping.ok) {
+    violations.push(`focus-ring-clipped: ${JSON.stringify({ label: focusRingClipping.label, clippedBy: focusRingClipping.clippedBy })}`)
+  }
 
   return {
     ok: violations.length === 0,
@@ -378,6 +404,7 @@ export function evaluateViewportGeometry(snapshot, options = {}) {
       horizontalOverflow,
       interactiveVisibility,
       tableAndGrid,
+      focusRingClipping,
     },
     violations,
   }
@@ -552,6 +579,33 @@ export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
     }
   }
 
+  // 9. Active :focus-visible outline must not be clipped by overflow ancestors (DSH focus-rings.e2e.ts ringCutBy)
+  let focusRingClip = null
+  const activeEl = document.activeElement
+  if (activeEl instanceof Element && activeEl !== document.body && activeEl !== document.documentElement && isVisible(activeEl)) {
+    let matchesFocusVisible = false
+    try { matchesFocusVisible = activeEl.matches(':focus-visible') } catch {}
+    if (matchesFocusVisible) {
+      const style = getComputedStyle(activeEl)
+      const width = Number.parseFloat(style.outlineWidth) || 0
+      const offset = Number.parseFloat(style.outlineOffset) || 0
+      if (style.outlineStyle !== 'none' && width > 0) {
+        const box = activeEl.getBoundingClientRect()
+        const ring = { left: box.left - width - offset, top: box.top - width - offset, right: box.right + width + offset, bottom: box.bottom + width + offset }
+        const clippedBy = []
+        for (let node = activeEl.parentElement; node !== null && node !== document.documentElement; node = node.parentElement) {
+          const ov = getComputedStyle(node)
+          if (ov.overflow === 'visible' && ov.overflowX === 'visible' && ov.overflowY === 'visible') continue
+          const pr = node.getBoundingClientRect()
+          if (ring.left < pr.left - 1 || ring.top < pr.top - 1 || ring.right > pr.right + 1 || ring.bottom > pr.bottom + 1) {
+            clippedBy.push(labelOf(node))
+          }
+        }
+        focusRingClip = { label: labelOf(activeEl), clippedBy }
+      }
+    }
+  }
+
   return {
     viewport: { width: window.innerWidth, height: window.innerHeight, label: window.innerWidth + 'x' + window.innerHeight },
     headerTitles,
@@ -564,5 +618,6 @@ export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
     gridCards,
     iconButtons,
     heroBrandTopClip,
+    focusRingClip,
   }
 })()`

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_VIEWPORT_MATRIX,
   evaluateBadgeGeometry,
+  evaluateFocusRingClipping,
   evaluateHeaderTitleGeometry,
   evaluateHorizontalOverflow,
   evaluateInteractiveVisibility,
@@ -162,5 +163,15 @@ describe('probes/cdp/geometry-invariants (deterministic bounding-rect checks)', 
       viewport: { width: 720, height: 450 },
       heroBrandTopClip: { brandTop: 52, scrollerTop: 40, clippedAtTop: false },
     }).ok).toBe(true)
+
+    // Invariant 9 (DSH focus-rings ringCutBy): clipped focus ring must fail viewport geometry
+    expect(evaluateFocusRingClipping(null).ok).toBe(true)
+    expect(evaluateFocusRingClipping({ label: 'btn-save', clippedBy: [] }).ok).toBe(true)
+    const clippedFocus = evaluateViewportGeometry({
+      viewport: { width: 1280, height: 800 },
+      focusRingClip: { label: 'dsha-card-action', clippedBy: ['dsha-card-shell'] },
+    })
+    expect(clippedFocus.ok).toBe(false)
+    expect(clippedFocus.violations.some(v => v.startsWith('focus-ring-clipped'))).toBe(true)
   })
 })

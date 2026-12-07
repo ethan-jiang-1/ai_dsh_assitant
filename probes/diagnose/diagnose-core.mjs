@@ -838,6 +838,11 @@ export function summarizeCabinetSession(records, options = {}) {
         if (isMatterSession) {
           checkSiblingMatterLeak(text, 'Matter consult message')
         }
+      } else if (sourceKind === 'repeat-tool-reminder') {
+        const summary = typeof source.summary === 'string' && source.summary.trim() !== ''
+          ? source.summary.trim()
+          : text.trim().slice(0, 120)
+        addSmell('dsh-repeat-tool-loop', 'warn', `DSH repeat-tool-reminder triggered: ${summary || 'repeated identical tool call'}`)
       } else if (DISPATCH_RESULT_SOURCE_KINDS.has(sourceKind)) {
         currentTurnSawDispatchResult = true
         if (Array.isArray(source.dispatchIds)) {

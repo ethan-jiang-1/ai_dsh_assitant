@@ -1,18 +1,23 @@
 /**
  * Unit + negative-control checks for `probes/cdp/frozen-journeys-core.mjs` (`TE-S3` / `AC-06`).
  */
+import { createServer } from 'node:http'
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseSessionLog } from '@deepseek-ai/dsh-llm-replay'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  acknowledgeReloadConnectionLoss,
   buildFrozenReplayPatch,
+  buildPinnedClockScript,
   buildProjectedChildSessionJsonl,
   buildReplayTextChunks,
   buildReplayToolCallChunks,
+  classifyConsoleEvent,
   verifyFrozenJourneyDiskAndLogs,
 } from '../../probes/cdp/frozen-journeys-core.mjs'
+import { startPrefixProxy } from '../../probes/cdp/prefix-proxy.mjs'
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const TMP_BASE = join(REPO_ROOT, 'runtime', 'tmp', 'tests-frozen-journeys')
@@ -152,5 +157,63 @@ describe('frozen CDP journeys core', () => {
     expect(existsSync(join(home, '.cabinet-probe-service.pid'))).toBe(false)
     expect(existsSync(join(home, 'zero.pid'))).toBe(false)
     expect(existsSync(join(home, 'neg.pid'))).toBe(false)
+  })
+
+  it('catches all 4 DSH watchConsole degradation warning patterns and scopes reload acknowledgement to connection lost only', () => {
+    expect(classifyConsoleEvent('error', 'boom')).toBe('error')
+    expect(classifyConsoleEvent('warning', 'web boot: warning: optional plugin foo did not activate')).toBe('degradation-warning')
+    expect(classifyConsoleEvent('warning', 'WS connection lost, reconnecting')).toBe('degradation-warning')
+    expect(classifyConsoleEvent('warning', 'session stream gap repair triggered')).toBe('degradation-warning')
+    expect(classifyConsoleEvent('warning', 'discontinuous sequence detected')).toBe('degradation-warning')
+    expect(classifyConsoleEvent('warning', 'ordinary non-fatal deprecation notice')).toBeNull()
+    expect(classifyConsoleEvent('log', 'web boot: warning')).toBeNull()
+
+    const problems = [
+      'console.warn: pre-reload connection lost',
+      'console.warn: post-reload connection lost',
+      'console.warn: post-reload gap repair triggered',
+      'console.warn: web boot: warning: plugin inactive',
+    ]
+    acknowledgeReloadConnectionLoss(problems, 1)
+    expect(problems).toEqual([
+      'console.warn: pre-reload connection lost',
+      'console.warn: post-reload gap repair triggered',
+      'console.warn: web boot: warning: plugin inactive',
+    ])
+
+    const clockSrc = buildPinnedClockScript(Date.parse('2026-11-29T10:00:00.000Z'))
+    expect(() => new Function(clockSrc)).not.toThrow()
+    expect(clockSrc).toContain('1795946400000')
+  })
+
+  it('startPrefixProxy strips /dsh/ mount prefix, rejects outside paths with 404, and rewrites Set-Cookie Path=/', async () => {
+    const upstream = createServer((req, res) => {
+      if (req.url === '/api/cabinet.state?x=1') {
+        res.writeHead(200, {
+          'content-type': 'application/json',
+          'set-cookie': 'dsh_auth=tok; Path=/; HttpOnly',
+        })
+        res.end(JSON.stringify({ ok: true, url: req.url }))
+        return
+      }
+      res.writeHead(404)
+      res.end('upstream-404')
+    })
+    await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve))
+    const upAddr = upstream.address()
+    const upPort = typeof upAddr === 'object' && upAddr !== null ? upAddr.port : 0
+    const proxy = await startPrefixProxy({ prefix: '/dsh/', targetPort: upPort })
+    try {
+      const miss = await fetch(`http://127.0.0.1:${proxy.port}/api/cabinet.state`)
+      expect(miss.status).toBe(404)
+
+      const hit = await fetch(`http://127.0.0.1:${proxy.port}/dsh/api/cabinet.state?x=1`)
+      expect(hit.status).toBe(200)
+      expect(hit.headers.get('set-cookie')).toContain('Path=/dsh/')
+      expect(await hit.json()).toEqual({ ok: true, url: '/api/cabinet.state?x=1' })
+    } finally {
+      await proxy.close()
+      await new Promise(resolve => upstream.close(resolve))
+    }
   })
 })

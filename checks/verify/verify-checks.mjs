@@ -31,6 +31,7 @@ export {
 export {
   compositionHygieneProblems,
   blueprintPackIntegrityProblems,
+  clientSlotTargetProblems,
 } from '../gates/composition.mjs'
 export {
   dshHomeInheritanceProblems,

@@ -105,10 +105,11 @@ export function apply(ctx, config = {}) {
     } catch { /* never break host */ }
   }
 
-  // Capture WARN(2) and ERROR(0) across ALL DSH & plugin subsystems
+  // Cordis 0.2.2 LoggerLevel: ERROR=0, WARN=1, INFO=2, DEBUG=3.
+  // `default: 1` captures WARN(1) and ERROR(0) across ALL DSH & plugin subsystems without INFO/DEBUG noise.
   const exporter = {
     colors: false,
-    levels: { default: 2 },
+    levels: { default: 1 },
     export(message) {
       if (!message || (message.type !== 'warn' && message.type !== 'error')) return
       const text = redactText(formatCordisArgs(message.args)).replace(/\s+/g, ' ').trim().slice(0, 1000)
@@ -124,6 +125,13 @@ export function apply(ctx, config = {}) {
   }
 
   ctx.effect(() => {
+    // Replay early-boot WARN/ERROR records buffered before `connection` activated
+    // (mirrors vendor/dsh web-failure-matrix.expected.e2e.ts `ctx.logger.buffer.forEach`).
+    if (Array.isArray(ctx.logger?.buffer)) {
+      for (const buffered of ctx.logger.buffer) {
+        try { exporter.export(buffered) } catch { /* never break host */ }
+      }
+    }
     let unregisterExporter
     if (typeof ctx.logger?.exporter === 'function') {
       unregisterExporter = ctx.logger.exporter(exporter)

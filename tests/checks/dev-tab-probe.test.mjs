@@ -6,9 +6,11 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   fetchLiveBlackbox,
+  fetchLivePluginInventory,
   formatLiveProbeText,
   isPermissionError,
   parseLsofFieldNames,
+  readRecentStartupLogs,
   redactDiagText,
   scanRepoDevState,
   verifyPidIsDshInstance,
@@ -82,6 +84,10 @@ describe('261205 generic dev-tab-probe & @dsh-dev/tab-diag', () => {
         return key === 'baseDir' ? join(fakeHome, 'profiles', 'dev') : undefined
       },
       logger: {
+        buffer: [
+          { type: 'info', name: 'loader', args: ['early info skipped'], ts: 1796454411700 },
+          { type: 'warn', name: 'loader', args: ['early boot warning token=earlysecret99'], ts: 1796454411710 },
+        ],
         exporter(exp) {
           registeredExporter = exp
           return () => { registeredExporter = null }
@@ -133,8 +139,10 @@ describe('261205 generic dev-tab-probe & @dsh-dev/tab-diag', () => {
     const snap = await snapRes.json()
     expect(snap.ok).toBe(true)
     expect(snap.homeDir).toBe(fakeHome)
-    expect(snap.hostLogs).toHaveLength(1)
-    expect(snap.hostLogs[0].message).toContain('token=<redacted>')
+    expect(snap.hostLogs).toHaveLength(2)
+    expect(snap.hostLogs[0].message).toContain('early boot warning token=<redacted>')
+    expect(snap.hostLogs[0].message).not.toContain('earlysecret99')
+    expect(snap.hostLogs[1].message).toContain('token=<redacted>')
     expect(snap.clientEvents).toHaveLength(1)
     expect(snap.clientEvents[0].message).toContain('token=<redacted>')
     expect(snap.clientEvents[0].path).toContain('token=<redacted>')
@@ -149,7 +157,7 @@ describe('261205 generic dev-tab-probe & @dsh-dev/tab-diag', () => {
     const blackboxPath = join(fakeHome, 'logs', 'dev-blackbox.jsonl')
     expect(existsSync(blackboxPath)).toBe(true)
     const lines = readFileSync(blackboxPath, 'utf8').trim().split('\n')
-    expect(lines).toHaveLength(2)
+    expect(lines).toHaveLength(3)
 
     ctx._cleanup()
     expect(disposedCount).toBe(2)
@@ -244,6 +252,98 @@ describe('261205 generic dev-tab-probe & @dsh-dev/tab-diag', () => {
       expect(text).not.toContain('live-tok')
     } finally {
       child.kill('SIGKILL')
+      await new Promise(resolve => srv.close(resolve))
+    }
+  })
+
+  it('reads redacted DSH 0.2.2 startup-*.log dumps and queries live pluginInventory/list via cookie auth', async () => {
+    const fakeHome = makeTempDir('startup-inv-home-')
+    const logsDir = join(fakeHome, 'logs')
+    mkdirSync(logsDir, { recursive: true })
+    writeFileSync(
+      join(logsDir, 'startup-2026-12-07T01-00-00.000Z-aaa.log'),
+      'WARNING: Raw diagnostics may contain credentials.\n\ndsh: startup failed: missing webServer api_key=topsecret999\n',
+      'utf8',
+    )
+    const startupLogs = readRecentStartupLogs(fakeHome, 3)
+    expect(startupLogs).toHaveLength(1)
+    expect(startupLogs[0].summaryLine).toContain('dsh: startup failed: missing webServer')
+    expect(startupLogs[0].summaryLine).not.toContain('topsecret999')
+    expect(startupLogs[0].excerpt).toContain('api_key=<redacted>')
+
+    const srv = createServer((req, res) => {
+      if (req.url === '/?token=inv-tok') {
+        res.writeHead(200, { 'set-cookie': 'dsh_auth=inv; Path=/; HttpOnly' })
+        res.end('ok')
+        return
+      }
+      if (req.url === '/api/pluginInventory/list' && req.method === 'POST' && req.headers.cookie?.includes('dsh_auth=inv')) {
+        const chunks = []
+        req.on('data', c => chunks.push(c))
+        req.on('end', () => {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+          const args = parsed?.payload?.args
+          if (args === null || typeof args !== 'object' || Array.isArray(args)) {
+            res.writeHead(200, { 'content-type': 'application/json' })
+            res.end(JSON.stringify({ result: { ok: false, error: { message: 'Remote payload must contain exactly one plain-object args field' } } }))
+            return
+          }
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({
+            result: {
+              ok: true,
+              value: {
+                entries: [
+                  { entryId: 'cabinet-host', moduleName: 'dsh-smart-assistant', enabled: true, fiberPhase: 'active' },
+                  { entryId: 'broken-opt', moduleName: 'opt-pkg', enabled: true, fiberPhase: 'failed', diagnostic: 'boom token=leaked123' },
+                ],
+                agentPresets: [
+                  { id: 'cabinet-general', isDefault: true, rows: [] },
+                  { id: 'bad-preset', isDefault: false, broken: 'invalid yaml sk-secret123456', rows: [] },
+                ],
+              },
+            },
+          }))
+        })
+        return
+      }
+      res.writeHead(404)
+      res.end('not found')
+    })
+    await new Promise(resolve => srv.listen(0, '127.0.0.1', resolve))
+    const addr = srv.address()
+    const port = typeof addr === 'object' && addr ? addr.port : 0
+    try {
+      const res = await fetchLivePluginInventory(`http://127.0.0.1:${port}/?token=inv-tok`)
+      expect(res.ok).toBe(true)
+      expect(res.inventory.activeCount).toBe(1)
+      expect(res.inventory.totalEntries).toBe(2)
+      expect(res.inventory.inactiveEnabled).toEqual([
+        { entryId: 'broken-opt', moduleName: 'opt-pkg', fiberPhase: 'failed', diagnostic: 'boom token=<redacted>' },
+      ])
+      expect(res.inventory.brokenPresets).toEqual([
+        { id: 'bad-preset', broken: 'invalid yaml sk-<redacted>' },
+      ])
+      const formatted = formatLiveProbeText({
+        profile: 'dev',
+        home: fakeHome,
+        ledger: null,
+        orphanDshHolders: [],
+        liveHolders: [],
+        lockedSessions: [],
+        recentSessions: [],
+        liveBlackbox: { ok: false, reason: 'none' },
+        livePluginInventory: res,
+        blackboxLogTail: [],
+        startupLogs,
+        serverLogTail: [],
+        staleTestLedgers: 0,
+      })
+      expect(formatted).toContain('Live Plugin Inventory: active=1/2, inactiveEnabled=1, presets=2, brokenPresets=1')
+      expect(formatted).toContain('Startup Diagnostic Logs (1 recent under logs/startup-*.log):')
+      expect(formatted).not.toContain('leaked123')
+      expect(formatted).not.toContain('topsecret999')
+    } finally {
       await new Promise(resolve => srv.close(resolve))
     }
   })

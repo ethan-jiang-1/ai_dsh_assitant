@@ -117,3 +117,43 @@ export function userMessages(log: string): string[] {
 export function readCommittedTranscript(scenario: ScenarioDirectory): string[] {
   return [scenario.primary, ...scenario.children].map(path => readFileSync(path, 'utf8'))
 }
+
+/**
+ * Snapshot anti-poisoning guard (DSH 0.2.2 `snapshot-replay` lesson):
+ * reject any harvested or committed session log containing an `UNKNOWN_TOOL` / `ToolNotFoundError`
+ * `tool/result`. Otherwise a missing tool registration can be silently baked into committed
+ * fixtures during `DSH_SNAPSHOT=refresh` and then replayed as "green".
+ */
+export function assertNoUnknownToolInTranscript(rawLogs: readonly string[], labels?: readonly string[]): void {
+  const poisoned: string[] = []
+  for (const [index, log] of rawLogs.entries()) {
+    const label = labels?.[index] ?? `role[${String(index)}]`
+    for (const event of parseSessionLog(log)) {
+      if (event.type !== 'tool/result') continue
+      const data = event.data as {
+        message?: {
+          toolCallId?: string
+          isError?: boolean
+          content?: ReadonlyArray<{ type?: string; text?: string }>
+          error?: { message?: string; info?: { code?: string; name?: string } }
+        }
+      }
+      const msg = data.message
+      const code = msg?.error?.info?.code
+      const name = msg?.error?.info?.name
+      const text = Array.isArray(msg?.content)
+        ? msg.content.map(c => (typeof c?.text === 'string' ? c.text : '')).join('\n')
+        : ''
+      if (
+        code === 'UNKNOWN_TOOL'
+        || name === 'ToolNotFoundError'
+        || /\bUNKNOWN_TOOL\b|ToolNotFoundError|Unknown tool:/i.test(text)
+      ) {
+        poisoned.push(`${label} (callId=${msg?.toolCallId ?? '?'}): ${code ?? name ?? text.slice(0, 120)}`)
+      }
+    }
+  }
+  if (poisoned.length > 0) {
+    throw new Error(`Refusing to accept or refresh snapshot poisoned with UNKNOWN_TOOL:\n- ${poisoned.join('\n- ')}`)
+  }
+}

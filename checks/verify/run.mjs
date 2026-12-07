@@ -51,6 +51,7 @@ import {
   gateWiringProblems,
   compositionHygieneProblems,
   blueprintPackIntegrityProblems,
+  clientSlotTargetProblems,
   dshHomeInheritanceProblems,
   scratchPathProblems,
   machineLocalPathProblems,
@@ -218,6 +219,13 @@ check('gate 08: YAML composition hygiene, blueprint pack integrity, closure rule
   ...blueprintPackIntegrityProblems({
     repoRoot,
     packDir: join(packageDir, 'packs', 'executive-cabinet'),
+  }),
+  ...clientSlotTargetProblems({
+    clientSources: readFileObjs(walk(join(packageDir, 'src', 'client'), ['.ts', '.tsx'])),
+    vendorSlotSources: readFileObjs(
+      walk(join(repoRoot, 'vendor', 'dsh', 'packages', 'client'), ['.ts', '.tsx'])
+        .filter(p => !p.includes('/tests/') && !p.includes('\\tests\\')),
+    ),
   }),
 ])
 

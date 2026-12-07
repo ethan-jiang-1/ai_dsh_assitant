@@ -94,6 +94,22 @@ describe('Offline multi-seat diagnosis & incident reconstruction (O3)', () => {
     expect(redactDiagnosticText('Bearer abcdefgh12345 sk-test12345678')).toBe('Bearer <redacted> sk-<redacted>')
   })
 
+  it('detects native DSH 0.2.2 repeat-tool-reminder injections as dsh-repeat-tool-loop smell', () => {
+    const summary = summarizeCabinetSession([
+      { type: 'session', version: 4, id: 'sess-loop-1', cwd: '/desk', agentPreset: 'cabinet-general', createdAt: 1000 },
+      { type: 'user/message', time: 1010, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'check file' }] } },
+      {
+        type: 'user/message',
+        time: 1050,
+        data: {
+          source: { kind: 'repeat-tool-reminder', form: 'notice', summary: 'cabinet_ask × 3' },
+          content: [{ type: 'text', text: 'You have called cabinet_ask with identical arguments 3 times.' }],
+        },
+      },
+    ])
+    expect(summary.smells.some(s => s.code === 'dsh-repeat-tool-loop' && s.detail.includes('cabinet_ask × 3'))).toBe(true)
+  })
+
   it('reconstructs multi-seat V3 federation (primary + specialist + subagent), correlates logs, and catches all 5 V3 smells with real DSH v4 schema', () => {
     const primaryEvents = [
       { type: 'session', version: 4, id: 'sess-primary', cwd: '/desk', agentPreset: 'cabinet-general', createdAt: 10_000 },

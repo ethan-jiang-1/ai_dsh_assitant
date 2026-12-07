@@ -11,7 +11,8 @@
  *
  * Usage: node probes/cdp/webui-preflight.mjs 'http://127.0.0.1:<port>/?token=<token>'
  */
-import { inspectRemoteNamespaces, inspectThemeBoot } from './preflight-core.mjs'
+import { randomUUID } from 'node:crypto'
+import { inspectPluginInventory, inspectRemoteNamespaces, inspectThemeBoot } from './preflight-core.mjs'
 
 const positional = process.argv.slice(2)
 const given = positional.find(argument => !argument.startsWith('--'))
@@ -163,6 +164,44 @@ if (bootStart < 0) {
         fail(`cannot read the Remote manifest: ${String(error)}`)
       }
     }
+  }
+}
+
+if (failures === 0) {
+  // Verify real Host Cordis Loader fiber phases via DSH 0.2.2 `@deepseek-ai/dsh-host-plugin-inventory`.
+  try {
+    const invRes = await fetch(new URL('/api/pluginInventory/list', base), {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...(cookies.length > 0 ? { cookie: cookies } : {}),
+      },
+      body: JSON.stringify({
+        type: 'client-request',
+        rpcId: randomUUID(),
+        method: 'pluginInventory/list',
+        payload: { args: {} },
+      }),
+    })
+    if (invRes.status === 404) {
+      ok('pluginInventory/list not mounted on this profile (skipped live fiber check)')
+    } else if (!invRes.ok) {
+      fail(`pluginInventory/list returned HTTP ${invRes.status}`)
+    } else {
+      const payload = await invRes.json()
+      const rpcResult = payload?.result
+      if (rpcResult?.ok !== true) {
+        fail(`pluginInventory/list RPC failed: ${String(rpcResult?.error?.message ?? 'unknown error')}`)
+      } else {
+        const inv = inspectPluginInventory(rpcResult.value)
+        for (const problem of inv.problems) fail(problem)
+        if (inv.problems.length === 0) {
+          ok(`pluginInventory: ${inv.activeCount}/${inv.totalEntries} active, cabinet-host & cabinet-roster ACTIVE`)
+        }
+      }
+    }
+  } catch (error) {
+    fail(`cannot query pluginInventory/list: ${String(error)}`)
   }
 }
 

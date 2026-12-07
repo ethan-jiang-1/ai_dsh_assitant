@@ -222,6 +222,7 @@ try {
     url: bootUrl,
     userDataDir: chromeUserDir,
     lang: 'zh-CN',
+    pinnedClockEpochMs: Date.parse('2026-11-29T10:00:00.000Z'),
   })
 
   // Ensure Desktop Cabinet client slots mounted cleanly (either lobby seat opener or active composer)
@@ -683,6 +684,8 @@ try {
         title: document.title,
         text: (document.body?.innerText ?? '').slice(0, 1200),
         hasComposer: Boolean(document.querySelector('[data-composer-input][contenteditable="true"]')),
+        delegateBtn: document.querySelector('[data-testid="dsha-input-delegate-select"]')?.outerHTML ?? null,
+        menuItems: [...document.querySelectorAll('[role="menuitem"], [role="option"]')].map(e => e.textContent),
         testids: [...document.querySelectorAll('[data-testid]')].slice(0, 30).map(e => e.getAttribute('data-testid')),
       })`, false)
       console.error(`dom diag: ${String(domDiag)}`)

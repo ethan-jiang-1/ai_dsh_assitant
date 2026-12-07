@@ -6,6 +6,7 @@
  *   3. Native `ui-sidebar` preservation (never `disabled: true`).
  *   4. Three-tier capability preset physical isolation (`cabinet-general` / `cabinet-external` / `cabinet-sealed`).
  */
+import ts from 'typescript'
 import { guardDirectExecution, parseCordisYaml, stripCodeComments } from './shared.mjs'
 
 const SHOWCASE_SEAT_LITERAL = /['"](?:chief|secretary|research|finance)['"]/g
@@ -265,11 +266,137 @@ export function protocolConstantSyncProblems({ sourcesTsText, probeFiles }) {
   return problems
 }
 
+const APP_ROUTE_PREFIX = '(?:api|plugins|open-in-app)(?:/|$)'
+const ROOT_ABSOLUTE_APP_ROUTE_RE = new RegExp(`^/{1,2}${APP_ROUTE_PREFIX}`)
+const ABSOLUTE_ORIGIN_APP_ROUTE_RE = new RegExp(`^(?:[A-Za-z][A-Za-z\\d+.-]*:)?//[^/]+/${APP_ROUTE_PREFIX}`)
+const RELATIVE_APP_ROUTE_RE = new RegExp(`^(?:\\./)*${APP_ROUTE_PREFIX}`)
+const LOCATION_EXPR_RE = /^(?:(?:window|self|globalThis|document|top|parent|frames)\.)?(?:defaultView\.)?location$/
+const REQUEST_CONSTRUCTORS = new Set(['Request', 'EventSource', 'WebSocket', 'URL'])
+const REQUEST_PROPERTIES = new Set(['href', 'src'])
+
 /**
- * Gate 2 (client anti-regression guard, BUG-127 / BUG-153 / XSS floor): browser client source must
- * never introduce `dangerouslySetInnerHTML`, `.innerHTML =`, `document.write(`, or bare
- * `.slice(0, 8)` on a `*sessionId` / `*SessionId` (every real DSH session ID starts with the 8-char
- * prefix `session-`, so `.slice(0, 8)` strips 100% of the UUID).
+ * @param {ts.Expression} expr
+ * @returns {string | undefined}
+ */
+function calleeName(expr) {
+  if (ts.isIdentifier(expr)) return expr.text
+  return ts.isPropertyAccessExpression(expr) ? expr.name.text : undefined
+}
+
+/**
+ * @param {ts.Node} node
+ * @returns {boolean}
+ */
+function readsLocation(node) {
+  if (ts.isExpression(node)) {
+    const compact = node.getText().replace(/\s+/g, '')
+    if (LOCATION_EXPR_RE.test(compact)) return true
+  }
+  return node.forEachChild(readsLocation) === true
+}
+
+/**
+ * Extract literal string fragments from string literals, templates, `+` concat, and conditionals.
+ * @param {ts.Expression} node
+ * @returns {Array<{ node: ts.Node, text: string }>}
+ */
+function literalFragments(node) {
+  if (ts.isParenthesizedExpression(node)) return literalFragments(node.expression)
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    return [...literalFragments(node.left), ...literalFragments(node.right)]
+  }
+  if (ts.isConditionalExpression(node)) {
+    return [...literalFragments(node.whenTrue), ...literalFragments(node.whenFalse)]
+  }
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+    return [{ node, text: node.text }]
+  }
+  if (ts.isTemplateExpression(node)) {
+    return [
+      { node, text: node.head.text },
+      ...node.templateSpans.map(span => ({ node, text: span.literal.text })),
+    ]
+  }
+  return []
+}
+
+/**
+ * Extract the request-target expression of a fetch / wrapper / Request / EventSource / WebSocket / URL / href / src node.
+ * @param {ts.Node} node
+ * @returns {ts.Expression | undefined}
+ */
+function requestTargetOf(node) {
+  if (ts.isCallExpression(node)) {
+    const name = calleeName(node.expression)
+    if (name === 'callJson') return node.arguments[1]
+    if (name === 'postRef' || name === 'postApply') return node.arguments[0]
+    if (name !== undefined && /^(?:.*fetch(?:er|Fn)?)$/iu.test(name)) return node.arguments[0]
+    if (node.expression.kind === ts.SyntaxKind.ImportKeyword) return node.arguments[0]
+    return undefined
+  }
+  if (ts.isNewExpression(node)) {
+    const name = calleeName(node.expression)
+    return name !== undefined && REQUEST_CONSTRUCTORS.has(name) ? node.arguments?.[0] : undefined
+  }
+  if (
+    ts.isBinaryExpression(node)
+    && node.operatorToken.kind === ts.SyntaxKind.EqualsToken
+    && ts.isPropertyAccessExpression(node.left)
+    && REQUEST_PROPERTIES.has(node.left.name.text)
+  ) {
+    return node.right
+  }
+  return undefined
+}
+
+/**
+ * AST check (DSH 0.2.2 `verify-client-route-resolution` parity): every app-owned browser route
+ * (`/api/*`, `/plugins/*`, `/open-in-app/*`) in request targets must stay document-relative so
+ * sub-path reverse proxies never break client fetches or asset loads.
+ * @param {string} filePath
+ * @param {string} text
+ * @returns {string[]}
+ */
+function clientRouteResolutionProblems(filePath, text) {
+  /** @type {string[]} */
+  const problems = []
+  const sf = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true, filePath.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
+  /** @param {ts.Node} node */
+  const visit = (node) => {
+    const target = requestTargetOf(node)
+    if (target !== undefined) {
+      const fragments = literalFragments(target)
+      const hasLocationBase = readsLocation(target) || (ts.isNewExpression(node) && calleeName(node.expression) === 'URL' && node.arguments?.[1] !== undefined && readsLocation(node.arguments[1]))
+      let reported = false
+      for (const frag of fragments) {
+        if (ROOT_ABSOLUTE_APP_ROUTE_RE.test(frag.text) || ABSOLUTE_ORIGIN_APP_ROUTE_RE.test(frag.text)) {
+          const line = sf.getLineAndCharacterOfPosition(frag.node.getStart(sf)).line + 1
+          problems.push(`${filePath}:${line}: root-absolute or hardcoded-origin app route ${JSON.stringify(frag.text)} breaks sub-path reverse proxies — write document-relative (e.g. 'api/...')`)
+          reported = true
+          break
+        }
+        if (hasLocationBase && (RELATIVE_APP_ROUTE_RE.test(frag.text) || /(?:^|\/)(?:api|plugins|open-in-app)(?:\/|$)/.test(frag.text))) {
+          const line = sf.getLineAndCharacterOfPosition(target.getStart(sf)).line + 1
+          problems.push(`${filePath}:${line}: resolves app route against window/document location — resolve document-relative against document.baseURI instead`)
+          reported = true
+          break
+        }
+      }
+      if (!reported && hasLocationBase && ts.isNewExpression(node) && calleeName(node.expression) === 'URL' && fragments.some(f => RELATIVE_APP_ROUTE_RE.test(f.text))) {
+        const line = sf.getLineAndCharacterOfPosition(target.getStart(sf)).line + 1
+        problems.push(`${filePath}:${line}: resolves app route against window/document location — resolve document-relative against document.baseURI instead`)
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return problems
+}
+
+/**
+ * Gate 2 (client anti-regression guard, BUG-127 / BUG-153 / XSS floor + DSH 0.2.2 document-relative route AST guard):
+ * browser client source must never introduce `dangerouslySetInnerHTML`, `.innerHTML =`, `document.write(`,
+ * bare `.slice(0, 8)` on a `*sessionId` / `*SessionId`, or root-absolute `/api/...` / `location`-based request targets.
  * @param {{ clientSources: Array<{ path: string, text: string }> }} input
  * @returns {string[]}
  */
@@ -300,6 +427,7 @@ export function clientAntiPatternProblems({ clientSources }) {
     if (/(?:dataset\.dshaSurface\s*=|delete\s+[^\n;]*dataset\.dshaSurface\b|setAttribute\s*\(\s*['"]data-dsha-surface['"]|removeAttribute\s*\(\s*['"]data-dsha-surface['"])/.test(code)) {
       surfaceWriters.push(file.path)
     }
+    problems.push(...clientRouteResolutionProblems(file.path, file.text))
   }
   if (surfaceWriters.length > 1) {
     problems.push(`multiple client files mutate data-dsha-surface (${surfaceWriters.join(', ')}) — keep single surface owner to prevent unmount races (BUG-387)`)

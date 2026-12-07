@@ -515,9 +515,76 @@ export function delay(ms) {
  */
 
 /**
+ * Console degradation warning tripwire aligned with `vendor/dsh/apps/web/tests/scaffold.ts` `watchConsole`:
+ * optional plugin boot failures (`web boot: warning`) and silent WebSocket self-healing
+ * (`connection lost`, `gap repair`, `discontinuous`) must fail CDP runs rather than pass green.
+ */
+export const CONSOLE_DEGRADATION_WARNING_RE = /connection lost|gap repair|discontinuous|web boot: warning/i
+
+/**
+ * Classify a CDP `Runtime.consoleAPICalled` event into `'error' | 'degradation-warning' | null`.
+ * @param {string} type
+ * @param {string} text
+ * @returns {'error' | 'degradation-warning' | null}
+ */
+export function classifyConsoleEvent(type, text) {
+  if (type === 'error') return 'error'
+  if (type === 'warning' && CONSOLE_DEGRADATION_WARNING_RE.test(String(text ?? ''))) {
+    return 'degradation-warning'
+  }
+  return null
+}
+
+/**
+ * Remove only `connection lost` warnings emitted during an intentional `Page.reload()` window.
+ * Earlier warnings and all `gap repair` / `discontinuous` / `web boot: warning` entries remain fatal.
+ * Mirrors `vendor/dsh/apps/web/tests/scaffold.ts` `acknowledgeReloadConnectionLoss`.
+ * @param {string[]} consoleProblems
+ * @param {number} warningStart
+ */
+export function acknowledgeReloadConnectionLoss(consoleProblems, warningStart) {
+  const start = Math.max(0, Math.min(consoleProblems.length, warningStart))
+  const reloadTail = consoleProblems.splice(start)
+  for (const entry of reloadTail) {
+    if (!/^console\.warn:\s*.*connection lost/i.test(entry)) {
+      consoleProblems.push(entry)
+    }
+  }
+}
+
+/**
+ * Build a browser preload script that anchors `Date` to `anchorEpochMs` while still advancing
+ * with real elapsed wall time (leaving native `setTimeout`/`setInterval` intact so timers &
+ * polling remain real). Prevents midnight/date-bucket drift in frozen CDP journeys.
+ * @param {number} anchorEpochMs
+ * @returns {string}
+ */
+export function buildPinnedClockScript(anchorEpochMs) {
+  const anchor = Number(anchorEpochMs)
+  if (!Number.isFinite(anchor)) throw new Error(`invalid anchorEpochMs: ${String(anchorEpochMs)}`)
+  return `(() => {
+    const NativeDate = Date
+    const realStart = NativeDate.now()
+    const anchor = ${JSON.stringify(anchor)}
+    const nowMs = () => anchor + (NativeDate.now() - realStart)
+    function PinnedDate(...args) {
+      if (!(this instanceof PinnedDate)) return new NativeDate(nowMs()).toString()
+      if (args.length === 0) return new NativeDate(nowMs())
+      return new NativeDate(...args)
+    }
+    PinnedDate.prototype = NativeDate.prototype
+    Object.setPrototypeOf(PinnedDate, NativeDate)
+    PinnedDate.now = nowMs
+    PinnedDate.parse = NativeDate.parse
+    PinnedDate.UTC = NativeDate.UTC
+    globalThis.Date = PinnedDate
+  })()`
+}
+
+/**
  * Minimal Promise-capable CDP WebSocket page controller matching Chrome 153 headless flags
  * established in `webui-shots.mjs` (group cleanup, `--no-proxy-server`, `--crash-dumps-dir`).
- * @param {{ chromeBin: string, url: string, userDataDir: string, lang?: string, viewport?: { width: number, height: number }, bootTimeoutMs?: number }} options
+ * @param {{ chromeBin: string, url: string, userDataDir: string, lang?: string, viewport?: { width: number, height: number }, bootTimeoutMs?: number, pinnedClockEpochMs?: number }} options
  * @returns {Promise<FrozenCdpPage>}
  */
 export async function launchFrozenCdpPage({
@@ -527,6 +594,7 @@ export async function launchFrozenCdpPage({
   lang = 'zh-CN',
   viewport = { width: 1280, height: 900 },
   bootTimeoutMs = 30_000,
+  pinnedClockEpochMs,
 }) {
   mkdirSync(userDataDir, { recursive: true })
   const args = [
@@ -812,9 +880,14 @@ export async function launchFrozenCdpPage({
         pending.delete(msg.id)
         return
       }
-      if (msg.method === 'Runtime.consoleAPICalled' && msg.params?.type === 'error') {
-        const text = (msg.params.args ?? []).map((/** @type {{ value?: unknown, description?: string, type?: string }} */ a) => String(a.value ?? a.description ?? a.type ?? '')).join(' ')
-        consoleProblems.push(text.slice(0, 300))
+      if (msg.method === 'Runtime.consoleAPICalled') {
+        const text = (msg.params?.args ?? []).map((/** @type {{ value?: unknown, description?: string, type?: string }} */ a) => String(a.value ?? a.description ?? a.type ?? '')).join(' ')
+        const kind = classifyConsoleEvent(String(msg.params?.type ?? ''), text)
+        if (kind === 'error') {
+          consoleProblems.push(text.slice(0, 300))
+        } else if (kind === 'degradation-warning') {
+          consoleProblems.push(`console.warn: ${text.slice(0, 280)}`)
+        }
       } else if (msg.method === 'Runtime.exceptionThrown') {
         const details = msg.params?.exceptionDetails
         exceptions.push(String(details?.exception?.description ?? details?.text ?? 'exception').slice(0, 300))
@@ -827,14 +900,19 @@ export async function launchFrozenCdpPage({
 
     await send('Page.enable')
     await send('Runtime.enable')
+    if (typeof pinnedClockEpochMs === 'number' && Number.isFinite(pinnedClockEpochMs)) {
+      await send('Page.addScriptToEvaluateOnNewDocument', { source: buildPinnedClockScript(pinnedClockEpochMs) })
+    }
     await send('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false })
     await send('Emulation.setLocaleOverride', { locale: lang })
     await send('Emulation.setUserAgentOverride', { acceptLanguage: `${lang},${lang.split('-')[0]};q=0.9,en;q=0.8` })
 
     const reload = async () => {
+      const warningStart = consoleProblems.length
       await send('Page.reload', {})
       await delay(400)
       await waitFor('return document.readyState === "complete" && (document.querySelectorAll("*").length > 10)', 'reloaded document boot', bootTimeoutMs)
+      acknowledgeReloadConnectionLoss(consoleProblems, warningStart)
     }
 
     await waitFor('return document.readyState === "complete" && (document.querySelectorAll("*").length > 10)', 'initial document boot', bootTimeoutMs)

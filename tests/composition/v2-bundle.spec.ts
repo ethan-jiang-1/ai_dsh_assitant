@@ -9,6 +9,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
+import { createConfigProjector, isNativeConfigSchema } from '@deepseek-ai/dsh-app-boot'
 import { describe, expect, it } from 'vitest'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
@@ -93,5 +94,23 @@ describe('V2 built bundle self-containment & exports', () => {
     })
     expect(problems).toEqual([])
     expect(gate7b.clientBudgetNotice({ clientDir })).toBeNull()
+  })
+
+  it('projects built cabinet-host Config via DSH createConfigProjector without invoking apply() (DSH 0.2.2 --dump-config-schema parity)', async () => {
+    const hostMod = await import(pathToFileURL(join(libDir, 'index.js')).href) as Record<string, unknown>
+    const rosterMod = await import(pathToFileURL(join(libDir, 'roster.js')).href) as Record<string, unknown>
+
+    expect(isNativeConfigSchema(hostMod.Config)).toBe(true)
+    const project = await createConfigProjector()
+    const projected = project(hostMod.Config as Parameters<typeof project>[0], 'cabinetHost')
+
+    expect(projected.limitations).toEqual([])
+    expect(projected.acceptsMissing).toBe(true)
+    const serialized = JSON.stringify(projected.schema)
+    for (const key of ['dataDir', 'deskDir', 'activePack', 'diagnosticsCommand']) {
+      expect(serialized, `projected schema should describe "${key}"`).toContain(`"${key}"`)
+    }
+    // cabinet-roster takes no plugin Config (must not export a malformed non-Schema Config object).
+    expect(rosterMod.Config).toBeUndefined()
   })
 })

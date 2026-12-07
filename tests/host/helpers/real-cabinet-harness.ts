@@ -23,6 +23,9 @@ import {
   type ReplayProviderConfig,
 } from '@deepseek-ai/dsh-llm-replay'
 import * as Retry from '@deepseek-ai/dsh-llm-retry'
+import * as RepeatToolReminder from '@deepseek-ai/dsh-repeat-tool-reminder'
+import * as SessionCheckpointPolicy from '@deepseek-ai/dsh-session-checkpoint-policy'
+import * as ToolCallTimeoutPolicy from '@deepseek-ai/dsh-tool-call-timeout-policy'
 import {
   AssistantStreamAccumulator,
   BlockAssembler,
@@ -136,6 +139,10 @@ export interface RealCabinetHarnessOptions {
     readonly initialDelayMs?: number
     readonly maxDelayMs?: number
   }
+  /** Mount the three DSH 0.2.2 `dsh-base` runtime guards (`timeout-policy`, `session-checkpoint-policy`, `repeat-tool-reminder`). */
+  readonly baseGuards?: boolean
+  /** Optional custom thresholds for `repeat-tool-reminder` when `baseGuards` is true. */
+  readonly repeatToolThresholds?: number[]
 }
 
 export interface RealCabinetHarness {
@@ -505,6 +512,11 @@ export async function createRealCabinetHarness(
     await ctx.plugin(StorageJson, { root: storageRoot })
     await ctx.plugin(StorageDomain, { backend: 'json' })
     await ctx.plugin(JsonlSessionPersistence, { root: sessionsRoot, compression: 'none' })
+    if (options.baseGuards === true) {
+      await ctx.plugin(ToolCallTimeoutPolicy)
+      await ctx.plugin(SessionCheckpointPolicy)
+      await ctx.plugin(RepeatToolReminder, options.repeatToolThresholds === undefined ? {} : { thresholds: options.repeatToolThresholds })
+    }
     await ctx.plugin(WorkspaceRegistry)
 
     const sessionTitles = new Map<string, string>()

@@ -6,6 +6,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import ts from 'typescript'
 import { guardDirectExecution, parseCordisYaml } from './shared.mjs'
 
 /**
@@ -301,6 +302,176 @@ export function blueprintPackIntegrityProblems({ repoRoot, packDir }) {
   } catch {
     return [`blueprint pack validator produced non-JSON output — run \`pnpm cabinet:validate\` to inspect`]
   }
+}
+
+const SLOTS_MODULE_SPECIFIER = '@deepseek-ai/dsh-client-ui-slots'
+
+/**
+ * Extract all declared `SlotMap` property keys from a TS/TSX source file (both
+ * `declare module '@deepseek-ai/dsh-client-ui-slots' { interface SlotMap { ... } }` merges and
+ * top-level `interface SlotMap { ... }` definitions).
+ * @param {string} filePath
+ * @param {string} text
+ * @returns {string[]}
+ */
+function extractDeclaredSlotKeys(filePath, text) {
+  if (!/\binterface\s+SlotMap\b/.test(text)) return []
+  const sf = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true, filePath.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
+  /** @type {string[]} */
+  const keys = []
+  /** @param {ts.InterfaceDeclaration} iface */
+  const collectMembers = (iface) => {
+    for (const member of iface.members) {
+      if (!ts.isPropertySignature(member)) continue
+      if (ts.isStringLiteral(member.name) || ts.isNoSubstitutionTemplateLiteral(member.name) || ts.isIdentifier(member.name)) {
+        keys.push(member.name.text)
+      }
+    }
+  }
+  for (const stmt of sf.statements) {
+    if (ts.isInterfaceDeclaration(stmt) && stmt.name.text === 'SlotMap') {
+      collectMembers(stmt)
+      continue
+    }
+    if (
+      ts.isModuleDeclaration(stmt)
+      && ts.isStringLiteral(stmt.name)
+      && stmt.name.text === SLOTS_MODULE_SPECIFIER
+      && stmt.body !== undefined
+      && ts.isModuleBlock(stmt.body)
+    ) {
+      for (const inner of stmt.body.statements) {
+        if (ts.isInterfaceDeclaration(inner) && inner.name.text === 'SlotMap') {
+          collectMembers(inner)
+        }
+      }
+    }
+  }
+  return keys
+}
+
+/**
+ * Extract every target slot key passed to `slots.register({ name: '...' })`,
+ * `slots.registerFactory({ name: '...' })`, `slots.inject('...', ...)`, or a local tuple array
+ * `const defs = [['slot.key', ...], ...]` iterated into `slots.inject(name, ...)`.
+ * @param {string} filePath
+ * @param {string} text
+ * @returns {Array<{ key: string, line: number }>}
+ */
+function extractClientSlotTargets(filePath, text) {
+  if (!/\.(?:register|registerFactory|inject)\s*\(/.test(text)) return []
+  const sf = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true, filePath.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
+  /** @type {Array<{ key: string, line: number }>} */
+  const targets = []
+  /** @type {Map<string, Array<{ key: string, line: number }>>} */
+  const tupleArraySlotNames = new Map()
+
+  /** @param {ts.Node} node */
+  const collectTupleArrays = (node) => {
+    if (
+      ts.isVariableDeclaration(node)
+      && ts.isIdentifier(node.name)
+      && node.initializer !== undefined
+      && ts.isArrayLiteralExpression(node.initializer)
+    ) {
+      /** @type {Array<{ key: string, line: number }>} */
+      const entries = []
+      for (const el of node.initializer.elements) {
+        if (!ts.isArrayLiteralExpression(el) || el.elements.length === 0) continue
+        const first = el.elements[0]
+        if (first !== undefined && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first))) {
+          entries.push({
+            key: first.text,
+            line: sf.getLineAndCharacterOfPosition(first.getStart(sf)).line + 1,
+          })
+        }
+      }
+      if (entries.length > 0) tupleArraySlotNames.set(node.name.text, entries)
+    }
+    ts.forEachChild(node, collectTupleArrays)
+  }
+  collectTupleArrays(sf)
+
+  /** @param {ts.Node} node */
+  const visit = (node) => {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const method = node.expression.name.text
+      const receiver = node.expression.expression
+      const receiverName = ts.isIdentifier(receiver)
+        ? receiver.text
+        : (ts.isPropertyAccessExpression(receiver) ? receiver.name.text : '')
+      if (receiverName === 'slots' && method === 'inject') {
+        const arg0 = node.arguments[0]
+        if (arg0 !== undefined && (ts.isStringLiteral(arg0) || ts.isNoSubstitutionTemplateLiteral(arg0))) {
+          targets.push({
+            key: arg0.text,
+            line: sf.getLineAndCharacterOfPosition(arg0.getStart(sf)).line + 1,
+          })
+        }
+      } else if (receiverName === 'slots' && (method === 'register' || method === 'registerFactory')) {
+        const arg0 = node.arguments[0]
+        if (arg0 !== undefined && ts.isObjectLiteralExpression(arg0)) {
+          for (const prop of arg0.properties) {
+            if (
+              ts.isPropertyAssignment(prop)
+              && ((ts.isIdentifier(prop.name) && prop.name.text === 'name') || (ts.isStringLiteral(prop.name) && prop.name.text === 'name'))
+              && (ts.isStringLiteral(prop.initializer) || ts.isNoSubstitutionTemplateLiteral(prop.initializer))
+            ) {
+              targets.push({
+                key: prop.initializer.text,
+                line: sf.getLineAndCharacterOfPosition(prop.initializer.getStart(sf)).line + 1,
+              })
+            }
+          }
+        }
+      } else if (method === 'map' && ts.isIdentifier(receiver)) {
+        const tupleEntries = tupleArraySlotNames.get(receiver.text)
+        const cb = node.arguments[0]
+        if (tupleEntries !== undefined && cb !== undefined && /\bslots\.(?:inject|register)\b/.test(cb.getText(sf))) {
+          targets.push(...tupleEntries)
+        }
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return targets
+}
+
+/**
+ * Gate 8c (DSH 0.2.2 `slot-walk` AST parity): every client slot target registered or injected by
+ * `packages/dsh-smart-assistant/src/client/` must exist in upstream `SlotMap` declarations under
+ * `vendor/dsh/packages/client/` (or local `SlotMap` merges), catching silent slot renames before
+ * runtime.
+ * @param {{
+ *   clientSources: Array<{ path: string, text: string }>,
+ *   vendorSlotSources: Array<{ path: string, text: string }>,
+ * }} input
+ * @returns {string[]}
+ */
+export function clientSlotTargetProblems({ clientSources, vendorSlotSources }) {
+  /** @type {Set<string>} */
+  const declared = new Set()
+  for (const file of [...vendorSlotSources, ...clientSources]) {
+    for (const key of extractDeclaredSlotKeys(file.path, file.text)) declared.add(key)
+  }
+  if (declared.size === 0) {
+    return ['Gate 8c: zero SlotMap keys discovered in vendor/dsh/packages/client/ — verify vendor/dsh submodule is initialized']
+  }
+  /** @type {string[]} */
+  const problems = []
+  /** @type {Set<string>} */
+  const seen = new Set()
+  for (const file of clientSources) {
+    for (const target of extractClientSlotTargets(file.path, file.text)) {
+      if (declared.has(target.key)) continue
+      const dedupeKey = `${file.path}:${String(target.line)}:${target.key}`
+      if (seen.has(dedupeKey)) continue
+      seen.add(dedupeKey)
+      problems.push(`${file.path}:${String(target.line)}: targets unknown SlotMap key "${target.key}" (not declared in vendor/dsh SlotMap — upstream rename or typo would silently fail to mount)`)
+    }
+  }
+  return problems
 }
 // 库模块：单独执行时必须响亮失败，绝不静默 exit 0（BUG-118）。
 guardDirectExecution(import.meta.url)

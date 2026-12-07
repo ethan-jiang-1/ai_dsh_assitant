@@ -27,6 +27,7 @@ import {
   runtimeTsconfigProblems,
   gateWiringProblems,
   compositionHygieneProblems,
+  clientSlotTargetProblems,
   dshHomeInheritanceProblems,
   scratchPathProblems,
   machineLocalPathProblems,
@@ -249,6 +250,35 @@ describe('V2 Group A gates (1–4): architecture boundaries', () => {
     expect(clientMockBad).toHaveLength(1)
     expect(clientMockBad[0]).toContain('dsh-client-contract-harness')
   })
+
+  it('gate 2 AST route guard catches root-absolute /api & /plugins request targets and location-based bases while allowing document-relative routes', () => {
+    const clean = clientAntiPatternProblems({
+      clientSources: [{
+        path: 'packages/dsh-smart-assistant/src/client/api.ts',
+        text: [
+          '/** Comment mentioning /api/cabinet.* is ignored by AST */',
+          "export const run = (fetchFn) => fetchFn('api/cabinet.state')",
+          "export const run2 = () => fetch('plugins/dsh-smart-assistant/index.js')",
+        ].join('\n'),
+      }],
+    })
+    expect(clean).toEqual([])
+
+    const bad = clientAntiPatternProblems({
+      clientSources: [{
+        path: 'packages/dsh-smart-assistant/src/client/bad-routes.ts',
+        text: [
+          "fetch('/api/cabinet.state')",
+          "callJson(fetchFn, '/api/cabinet.matters')",
+          "new EventSource('/api/events')",
+          "fetch(`${window.location.origin}/api/cabinet.state`)",
+          "el.src = '/plugins/dsh-smart-assistant/index.js'",
+        ].join('\n'),
+      }],
+    })
+    expect(bad).toHaveLength(5)
+    expect(bad.every(p => p.includes('bad-routes.ts'))).toBe(true)
+  })
 })
 
 describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
@@ -268,6 +298,54 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
     expect(problems).toHaveLength(2)
     expect(problems.some(p => p.includes('unusedGate'))).toBe(true)
     expect(problems.some(p => p.includes('commentedOnly'))).toBe(true)
+  })
+
+  it('gate 8c AST SlotMap guard catches unknown slot targets in slots.register, slots.inject, and tuple arrays while passing declared keys', () => {
+    const vendorSlotSources = [{
+      path: 'vendor/dsh/packages/client/ui-sidebar/src/client/contract/slots.ts',
+      text: [
+        "declare module '@deepseek-ai/dsh-client-ui-slots' {",
+        '  interface SlotMap {',
+        "    'sidebar.workspaces': { kind: 'single'; scope: 'root' }",
+        "    'sidebar.brand.mark': { kind: 'single'; scope: 'root' }",
+        '  }',
+        '}',
+      ].join('\n'),
+    }]
+
+    const clean = clientSlotTargetProblems({
+      vendorSlotSources,
+      clientSources: [{
+        path: 'packages/dsh-smart-assistant/src/client/ok.ts',
+        text: [
+          "slots.inject('sidebar.workspaces', () => slots.register({ name: 'sidebar.workspaces' }, Comp))",
+          "const defs = [['sidebar.brand.mark', 'id', 10, Comp]]",
+          'defs.map(([name, id, order, comp]) => slots.inject(name, () => slots.register({ name, id, order }, comp)))',
+        ].join('\n'),
+      }],
+    })
+    expect(clean).toEqual([])
+
+    const bad = clientSlotTargetProblems({
+      vendorSlotSources,
+      clientSources: [{
+        path: 'packages/dsh-smart-assistant/src/client/bad-slot.ts',
+        text: [
+          "slots.register({ name: 'sidebar.renamed_upstream' }, Comp)",
+          "slots.inject('sidebar.missing_inject', () => null)",
+          "const defs = [['sidebar.missing_tuple', 'id', 10, Comp]]",
+          'defs.map(([name, id, order, comp]) => slots.inject(name, () => slots.register({ name, id, order }, comp)))',
+        ].join('\n'),
+      }],
+    })
+    expect(bad).toHaveLength(3)
+    expect(bad.some(p => p.includes('sidebar.renamed_upstream'))).toBe(true)
+    expect(bad.some(p => p.includes('sidebar.missing_inject'))).toBe(true)
+    expect(bad.some(p => p.includes('sidebar.missing_tuple'))).toBe(true)
+
+    const emptyVendor = clientSlotTargetProblems({ vendorSlotSources: [], clientSources: [] })
+    expect(emptyVendor).toHaveLength(1)
+    expect(emptyVendor[0]).toContain('zero SlotMap keys')
   })
 
   it('gate 5a rejects any modification or untracked file inside read-only vendor/dsh and missing checkout', () => {

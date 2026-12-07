@@ -22,6 +22,7 @@ import {
   type RealCabinetHarness,
 } from './helpers/real-cabinet-harness.ts'
 import {
+  assertNoUnknownToolInTranscript,
   loadScenarioDirectory,
   normalizeTranscript,
   readCommittedTranscript,
@@ -121,12 +122,15 @@ describe('Committed scenario transcripts replay through the real AgentLoop (rung
     expect(calcText?.type).toBe('text')
     if (calcText?.type === 'text') expect(calcText.text).toMatch(/^CALC RESULT:\n/)
 
-    const actual = normalizeTranscript([lobbyRaw, matterRaw, sealedRaw], {
+    const rawLogs = [lobbyRaw, matterRaw, sealedRaw]
+    const paths = [scenario.primary, ...scenario.children]
+    assertNoUnknownToolInTranscript(rawLogs, paths)
+
+    const actual = normalizeTranscript(rawLogs, {
       dshHome: harness.dshHome,
       tempRoot: harness.tempRoot,
       cwd: harness.deskDir,
     })
-    const paths = [scenario.primary, ...scenario.children]
     if (UPDATE) {
       for (const [index, path] of paths.entries()) writeFileSync(path, actual[index]!, 'utf8')
       return
@@ -136,5 +140,33 @@ describe('Committed scenario transcripts replay through the real AgentLoop (rung
       expect.soft(existsSync(path), `missing committed fixture ${path}`).toBe(true)
       if (existsSync(path)) expect.soft(actual[index], `transcript drift in ${path}`).toBe(readFileSync(path, 'utf8'))
     }
+  })
+
+  it('negative control: assertNoUnknownToolInTranscript rejects poisoned tool/result logs before refresh or replay', () => {
+    const scenario = loadScenarioDirectory('open-matter-ask-sealed')
+    const committed = readCommittedTranscript(scenario)
+    expect(() => assertNoUnknownToolInTranscript(committed)).not.toThrow()
+
+    const poisonedLines = committed[0]!.trimEnd().split('\n').map((line) => {
+      const parsed = JSON.parse(line) as { type?: string; data?: { message?: Record<string, unknown> } }
+      if (parsed.type === 'tool/result' && parsed.data?.message !== undefined) {
+        return JSON.stringify({
+          ...parsed,
+          data: {
+            ...parsed.data,
+            message: {
+              ...parsed.data.message,
+              isError: true,
+              content: [{ type: 'text', text: 'Error: Unknown tool: cabinet_nonexistent' }],
+              error: { message: 'Unknown tool: cabinet_nonexistent', info: { name: 'ToolNotFoundError', code: 'UNKNOWN_TOOL' } },
+            },
+          },
+        })
+      }
+      return line
+    })
+    const poisonedLog = `${poisonedLines.join('\n')}\n`
+    expect(() => assertNoUnknownToolInTranscript([poisonedLog], ['synthetic.v4.jsonl']))
+      .toThrow(/UNKNOWN_TOOL/)
   })
 })

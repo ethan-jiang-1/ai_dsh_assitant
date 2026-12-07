@@ -94,6 +94,30 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
     expect(redactLogText('?token=secret1&x=1')).toBe('?token=<redacted>&x=1')
   })
 
+  it('replays buffered early-boot cabinet WARN/ERROR records on install while ignoring unrelated buffered logs', () => {
+    const home = makeTemp()
+    const ctx = new Context()
+    // Emit before installCabinetHostLogger attaches
+    ctx.logger('unrelated-early').warn('unrelated early warning must be ignored')
+    ctx.logger('cabinet:boot').info('early info must not replay')
+    ctx.logger('cabinet:boot').warn('early cabinet warning token=bootsecret123')
+    ctx.logger('cabinet:boot').error('early cabinet error sk-earlysecret999')
+
+    const hostLogger = installCabinetHostLogger(ctx, home, { ringLimit: 10 })
+    try {
+      expect(hostLogger.count()).toBe(2)
+      const entries = hostLogger.recent(5)
+      expect(entries[0]?.level).toBe('warn')
+      expect(entries[0]?.message).toContain('token=<redacted>')
+      expect(entries[0]?.message).not.toContain('bootsecret123')
+      expect(entries[1]?.level).toBe('error')
+      expect(entries[1]?.message).toContain('sk-<redacted>')
+      expect(entries[1]?.message).not.toContain('earlysecret999')
+    } finally {
+      hostLogger.dispose()
+    }
+  })
+
   it('appends ignorable plugin:cabinet/* records on real Session without entering deriveMessages(), and safely defers on reentrant callbacks', async () => {
     const home = makeTemp()
     const ctx = new Context()

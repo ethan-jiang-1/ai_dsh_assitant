@@ -60,6 +60,9 @@ importers:
       '@deepseek-ai/dsh-client-locale':
         specifier: workspace:*
         version: link:vendor/dsh/packages/client/locale
+      '@deepseek-ai/dsh-client-modules':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/client/modules
       '@deepseek-ai/dsh-client-store':
         specifier: workspace:*
         version: link:vendor/dsh/packages/client/store
@@ -135,6 +138,9 @@ importers:
       '@deepseek-ai/dsh-remote-mock':
         specifier: workspace:*
         version: link:vendor/dsh/packages/test-support/remote-mock
+      '@deepseek-ai/dsh-repeat-tool-reminder':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/guard/repeat-tool-reminder
       '@deepseek-ai/dsh-schedule':
         specifier: workspace:*
         version: link:vendor/dsh/packages/schedule/schedule
@@ -153,6 +159,9 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:vendor/dsh/packages/core/session
+      '@deepseek-ai/dsh-session-checkpoint-policy':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/session/session-checkpoint-policy
       '@deepseek-ai/dsh-session-format':
         specifier: workspace:*
         version: link:vendor/dsh/packages/session/session-format
@@ -210,6 +219,9 @@ importers:
       '@deepseek-ai/dsh-tool-ask-user':
         specifier: workspace:*
         version: link:vendor/dsh/packages/interaction/tool-ask-user
+      '@deepseek-ai/dsh-tool-call-timeout-policy':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/guard/timeout-policy
       '@deepseek-ai/dsh-tool-executor-native':
         specifier: workspace:*
         version: link:vendor/dsh/packages/core/tool-executor-native

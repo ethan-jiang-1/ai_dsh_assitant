@@ -13,6 +13,7 @@
  *   (or explicit `ASSISTANT_DSH_HOME` / `--home`), never falls back to `~/.dsh`.
  */
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { basename, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -393,6 +394,118 @@ function readTextTail(filePath, limit = 20) {
   }
 }
 
+/**
+ * Read newest DSH 0.2.2 native startup diagnostic files (`<DSH_HOME>/logs/startup-*.log`)
+ * written by `apps/cli/src/startup-diagnostics.ts` on `StartupError`, redacted and bounded.
+ * @param {string} absHome
+ * @param {number} [limit]
+ * @returns {Array<{ file: string, mtimeMs: number, summaryLine: string, excerpt: string }>}
+ */
+export function readRecentStartupLogs(absHome, limit = 3) {
+  const logsDir = join(absHome, 'logs')
+  if (!existsSync(logsDir)) return []
+  try {
+    const candidates = readdirSync(logsDir)
+      .filter(name => /^startup-[\w.-]+\.log$/u.test(name))
+      .map((file) => {
+        const full = join(logsDir, file)
+        let mtimeMs = 0
+        try { mtimeMs = statSync(full).mtimeMs } catch { /* ignore */ }
+        return { file, full, mtimeMs }
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs || b.file.localeCompare(a.file))
+      .slice(0, Math.max(1, limit))
+
+    return candidates.map(({ file, full, mtimeMs }) => {
+      let raw = ''
+      try { raw = readFileSync(full, 'utf8') } catch { /* ignore */ }
+      const redacted = redactDiagText(raw)
+      const nonEmpty = redacted.split(/\r?\n/u).map(l => l.trim()).filter(Boolean)
+      const summaryLine = nonEmpty.find(l => !l.startsWith('WARNING:')) ?? nonEmpty[0] ?? ''
+      return {
+        file,
+        mtimeMs,
+        summaryLine: summaryLine.slice(0, 240),
+        excerpt: redacted.slice(0, 1200),
+      }
+    })
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Query DSH 0.2.2 `@deepseek-ai/dsh-host-plugin-inventory` (`POST /api/pluginInventory/list`)
+ * through the authenticated cookie boundary to observe real Cordis Loader Fiber phases and
+ * per-preset composition health.
+ * @param {string} url
+ * @param {number} [timeoutMs]
+ */
+export async function fetchLivePluginInventory(url, timeoutMs = 1500) {
+  if (typeof url !== 'string' || url === '') return { ok: false, reason: 'no instance URL recorded' }
+  try {
+    const u = new URL(url)
+    const ac = new AbortController()
+    const timer = setTimeout(() => ac.abort(), timeoutMs)
+    try {
+      const boot = await fetch(url, { redirect: 'manual', signal: ac.signal })
+      const cookies = boot.headers.getSetCookie().map(entry => entry.split(';')[0]).join('; ')
+      const target = `${u.origin}/api/pluginInventory/list`
+      /** @type {Record<string, string>} */
+      const headers = {
+        'content-type': 'application/json',
+        ...(cookies.length > 0 ? { cookie: cookies } : {}),
+      }
+      const res = await fetch(target, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          type: 'client-request',
+          rpcId: randomUUID(),
+          method: 'pluginInventory/list',
+          payload: { args: {} },
+        }),
+        signal: ac.signal,
+      })
+      if (res.status === 404) return { ok: false, status: 404, reason: 'pluginInventory/list not mounted in this instance' }
+      if (!res.ok) return { ok: false, status: res.status, reason: `HTTP ${res.status}` }
+      const body = await res.json()
+      if (body?.result?.ok !== true || !Array.isArray(body?.result?.value?.entries)) {
+        return { ok: false, reason: String(body?.result?.error?.message ?? 'invalid pluginInventory/list response') }
+      }
+      const snap = body.result.value
+      const entries = snap.entries
+      const activeCount = entries.filter(e => e?.fiberPhase === 'active').length
+      const inactiveEnabled = entries
+        .filter(e => e?.enabled === true && e?.fiberPhase !== 'active')
+        .map(e => ({
+          entryId: String(e.entryId ?? ''),
+          moduleName: String(e.moduleName ?? ''),
+          fiberPhase: e.fiberPhase ?? null,
+          ...(typeof e.diagnostic === 'string' && e.diagnostic !== '' ? { diagnostic: redactDiagText(e.diagnostic).slice(0, 300) } : {}),
+        }))
+      const presets = Array.isArray(snap.agentPresets) ? snap.agentPresets : []
+      const brokenPresets = presets
+        .filter(p => typeof p?.broken === 'string' && p.broken.trim() !== '')
+        .map(p => ({ id: String(p.id ?? ''), broken: redactDiagText(String(p.broken)).slice(0, 300) }))
+      return {
+        ok: true,
+        inventory: {
+          totalEntries: entries.length,
+          activeCount,
+          inactiveEnabled,
+          agentPresetsCount: presets.length,
+          brokenPresets,
+        },
+      }
+    } finally {
+      clearTimeout(timer)
+    }
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) }
+  }
+}
+
 export async function fetchLiveBlackbox(url, timeoutMs = 1500) {
   if (typeof url !== 'string' || url === '') return { ok: false, reason: 'no instance URL recorded' }
   try {
@@ -492,14 +605,22 @@ export async function scanRepoDevState({
   }
   sessions.sort((a, b) => b.mtimeMs - a.mtimeMs)
 
-  // Live blackbox snapshot from current instance (if alive)
-  const liveBlackbox = fetchLive && currentLedgerAlive && typeof currentLedger?.url === 'string'
-    ? await fetchLiveBlackbox(currentLedger.url)
-    : { ok: false, reason: currentLedgerAlive ? 'skipped' : 'no live recorded instance' }
+  // Live blackbox & plugin inventory snapshots from current instance (if alive)
+  const canQueryLive = fetchLive && currentLedgerAlive && typeof currentLedger?.url === 'string'
+  const [liveBlackbox, livePluginInventory] = canQueryLive
+    ? await Promise.all([
+        fetchLiveBlackbox(currentLedger.url),
+        fetchLivePluginInventory(currentLedger.url),
+      ])
+    : [
+        { ok: false, reason: currentLedgerAlive ? 'skipped' : 'no live recorded instance' },
+        { ok: false, reason: currentLedgerAlive ? 'skipped' : 'no live recorded instance' },
+      ]
 
   const blackboxLogTail = readJsonlTail(join(absHome, 'logs', 'dev-blackbox.jsonl'), limit)
   const serverLogTail = readTextTail(join(absRoot, 'runtime', 'state', 'start', 'server.log'), 15)
   const cabinetLogTail = readJsonlTail(join(absHome, 'logs', 'cabinet-host.log'), 10)
+  const startupLogs = readRecentStartupLogs(absHome, 3)
 
   const staleTestLedgers = ledgers.filter(l => typeof l.home === 'string' && l.home.includes('runtime/tmp/') && !existsSync(l.home)).length
 
@@ -525,8 +646,10 @@ export async function scanRepoDevState({
     lockedSessions: sessions.filter(s => s.lockHolders.length > 0),
     recentSessions: sessions.slice(0, limit),
     liveBlackbox,
+    livePluginInventory,
     blackboxLogTail,
     cabinetLogTail,
+    startupLogs,
     serverLogTail,
     /** @type {Record<string, unknown> | null} */
     pluginContext: null,
@@ -628,6 +751,29 @@ export function formatLiveProbeText(report) {
       for (const ev of report.blackboxLogTail.slice(-8)) {
         lines.push(`  [${ev.source ?? 'log'}:${ev.kind ?? ev.level ?? 'info'}] ${ev.ts ?? '-'} ${redactDiagText(String(ev.message ?? ev.raw ?? ''))}`)
       }
+    }
+  }
+
+  if (report.livePluginInventory?.ok) {
+    const inv = report.livePluginInventory.inventory
+    lines.push('')
+    lines.push(
+      `Live Plugin Inventory: active=${inv.activeCount}/${inv.totalEntries},`
+      + ` inactiveEnabled=${inv.inactiveEnabled.length}, presets=${inv.agentPresetsCount}, brokenPresets=${inv.brokenPresets.length}`,
+    )
+    for (const row of inv.inactiveEnabled.slice(0, 8)) {
+      lines.push(`  - [${String(row.fiberPhase)}] ${row.entryId || row.moduleName}${row.diagnostic ? `: ${row.diagnostic}` : ''}`)
+    }
+    for (const bp of inv.brokenPresets.slice(0, 5)) {
+      lines.push(`  - [broken-preset] ${bp.id}: ${bp.broken}`)
+    }
+  }
+
+  if (Array.isArray(report.startupLogs) && report.startupLogs.length > 0) {
+    lines.push('')
+    lines.push(`Startup Diagnostic Logs (${report.startupLogs.length} recent under logs/startup-*.log):`)
+    for (const sl of report.startupLogs) {
+      lines.push(`  - ${sl.file} (${fmtTime(sl.mtimeMs)}): ${sl.summaryLine}`)
     }
   }
 
