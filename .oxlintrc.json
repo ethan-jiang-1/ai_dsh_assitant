@@ -26,6 +26,9 @@
     {
       "files": [
         "packages/*/src/**/*.{ts,tsx}",
+        "checks/**/*.{ts,tsx}",
+        "tools/**/*.{ts,tsx}",
+        "probes/**/*.{ts,tsx}",
         "tests/**/*.{ts,tsx}"
       ],
       "rules": {
@@ -196,7 +199,32 @@
     },
     {
       "files": [
+        "checks/eval/lib/harness-adapter.ts"
+      ],
+      "rules": {
+        "typescript/no-deprecated": [
+          "error",
+          {
+            "allow": [
+              {
+                "from": "file",
+                "name": ["snapshotEvents"],
+                "path": "vendor/dsh/packages/core/session/lib/types/index.d.ts"
+              }
+            ]
+          }
+        ]
+      },
+      "plugins": [
+        "typescript"
+      ]
+    },
+    {
+      "files": [
         "packages/*/src/**/*.{ts,tsx}",
+        "checks/**/*.{ts,tsx}",
+        "tools/**/*.{ts,tsx}",
+        "probes/**/*.{ts,tsx}",
         "tests/**/*.{ts,tsx}"
       ],
       "rules": {
@@ -216,6 +244,9 @@
     {
       "files": [
         "packages/*/src/**/*.{ts,tsx}",
+        "checks/**/*.{ts,tsx}",
+        "tools/**/*.{ts,tsx}",
+        "probes/**/*.{ts,tsx}",
         "tests/**/*.{ts,tsx}"
       ],
       "rules": {

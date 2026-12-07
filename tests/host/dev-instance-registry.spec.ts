@@ -2,22 +2,10 @@
  * BUG-156: the dev instance ledger is keyed by (profile, home), and a recycled pid whose command
  * line is not the dsh CLI must never be handed over as the live instance.
  */
-import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-
-const require = createRequire(import.meta.url)
-const { instanceReusable, pidAlive, registryPath } = require('../../tools/dev/instance.mjs') as {
-  instanceReusable: (input: {
-    repoRoot: string
-    profile: string
-    home?: string
-    entry: Record<string, unknown> | null
-  }) => { reusable: boolean; reasons: string[] }
-  pidAlive: (pid: unknown) => boolean
-  registryPath: (repoRoot: string, profile?: string, home?: string) => string
-}
+import { instanceReusable, pidAlive, registryPath } from '../../tools/dev/instance.ts'
 
 const repoRoot = join(fileURLToPath(new URL('../..', import.meta.url)))
 

@@ -34,4 +34,4 @@ Status: implemented
 
 ## Testing
 
-三层与闭集由门禁 16a 硬守，负例在 [`tests/checks/v2-gates.test.mjs`](../../../tests/checks/v2-gates.test.mjs)：深度 4、`INDEX.md`、未知 class、未知生命周期目录四种形态各自见红。重开条件本身不可机械判——它是给人读的裁决，不是门禁。
+三层与闭集由门禁 16a 硬守，负例在 [`tests/checks/v2-gates.test.ts`](../../../tests/checks/v2-gates.test.ts)：深度 4、`INDEX.md`、未知 class、未知生命周期目录四种形态各自见红。重开条件本身不可机械判——它是给人读的裁决，不是门禁。

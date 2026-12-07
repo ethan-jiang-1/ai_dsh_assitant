@@ -17,7 +17,7 @@ Status: implemented
 
 **整体照搬上游 `vendor/dsh/.agents/notes/` 的体系**，不为本仓发明变体。上游用它管理三百余篇活跃 note 与九百余个冻结归档主题，一套规则被长期敲打过；本仓的问题正是「自己发明一套轻量版」。
 
-**路径即元数据。** 目录改为 `{lifecycle}/{class}/yyyy-mm-dd-topic.md`，lifecycle 封闭为 `proposed` / `implemented` / `rejected`（`archived` 独立），class 封闭为 `feature` / `bug-fix` / `simplification` / `architecture` / `process` / `testing`。禁中心化 `INDEX.md`。规则住在本仓的 [`notes/README.md`](../../../notes/README.md)（上游原文在 `vendor/dsh/.agents/notes/README.md`），代码住在 [`checks/gates/notes.mjs`](../../../checks/gates/notes.mjs)。
+**路径即元数据。** 目录改为 `{lifecycle}/{class}/yyyy-mm-dd-topic.md`，lifecycle 封闭为 `proposed` / `implemented` / `rejected`（`archived` 独立），class 封闭为 `feature` / `bug-fix` / `simplification` / `architecture` / `process` / `testing`。禁中心化 `INDEX.md`。规则住在本仓的 [`notes/README.md`](../../../notes/README.md)（上游原文在 `vendor/dsh/.agents/notes/README.md`），代码住在 [`checks/gates/notes.ts`](../../../checks/gates/notes.ts)。
 
 **格式机械校验。** 头部块固定为 `# Agent Note: <title>` / 空行 / `Status: …` / 空行；`Status:` 三种文法由目录交叉校验；正文首段必须是 `## Problem`；`implemented/` 必须有 `## Decision` 与 `## Consequences`，并禁止提案期标题（`## Proposal`、`## Plan`、`## Migration plan`、`## Acceptance criteria`）；`## Alternatives considered` **每篇强制**。全部折进**门禁 16**，不新开第 17 条。
 
@@ -27,7 +27,7 @@ Status: implemented
 
 **正文引用可核验。** 门禁 16 另查 `implemented/` 正文的两件事：反引号里的仓内路径与相对链接必须解析；不得指向 `_backlog/`、`notes/proposed/` 与 `notes/archived/{class}/`——这三层都会移动，指过去就是死指针。这是「与交付保持一致」义务里唯一能机械判的那一半：此前 `docs/` 有门禁 13，而 note 正文不在任何门禁的作用域里，所以它只能靠人记得。
 
-**归档冻结。** `archived/{class}/` 只允许「移动 + 插入 `Archived: YYYY-MM-DD`」这一种变更；`notes/archived/manifest.json` 逐文件 `sha256` 只追加，[`checks/verify/seal-notes-archive.mjs`](../../../checks/verify/seal-notes-archive.mjs)（`pnpm verify-notes-archive --write`）先证明既有封条仍然匹配再追加新哈希，门禁 16 用只读路径复核。归档 note 的出链永不检查、永不修复。封条防的是误改而非蓄意伪造：清单与内容同仓，两者被协调改写时只有 git 历史能发现——这条边界写在 [`notes/archived/AGENTS.md`](../../../notes/archived/AGENTS.md)。
+**归档冻结。** `archived/{class}/` 只允许「移动 + 插入 `Archived: YYYY-MM-DD`」这一种变更；`notes/archived/manifest.json` 逐文件 `sha256` 只追加，[`checks/verify/seal-notes-archive.ts`](../../../checks/verify/seal-notes-archive.ts)（`pnpm verify-notes-archive --write`）先证明既有封条仍然匹配再追加新哈希，门禁 16 用只读路径复核。归档 note 的出链永不检查、永不修复。封条防的是误改而非蓄意伪造：清单与内容同仓，两者被协调改写时只有 git 历史能发现——这条边界写在 [`notes/archived/AGENTS.md`](../../../notes/archived/AGENTS.md)。
 
 **本次迁移重切过一次封条。** 归档那篇 note 的四个相对链接因目录加深（`archived/` → `archived/feature/`）而失效，第一版封条是在链接未修正时盖的。收口前把链接修好并重切封条一次——这是**迁移期的修正**，不是「封存后还能编辑」的许可：规则本身、`--write` 的拒绝路径与负例都没有放宽。
 
@@ -69,4 +69,4 @@ Status: implemented
 
 ## Testing
 
-门禁 16 的四块（tree / format / body / archive）各配负例，住在 [`tests/checks/v2-gates.test.mjs`](../../../tests/checks/v2-gates.test.mjs)：未知 class 目录、深度错误、`INDEX.md`、缺 `## Alternatives considered`、`implemented/` 里的 `## Proposal`、错误的 `Status:` 文法、`.zh.md`、正文死路径、指向 `_backlog/` 与冻结层的链接、缺少 `Archived:` 行、篡改已封存文件、未封存的新归档文件。封条本身由 `pnpm verify-notes-archive` 的 `--write` 路径追加、只读路径复核。后续纯二层挂链、三步找法、负知识吐出与复活核销演进见 [ADR 脉络与 DSH-Native SSOT 闭环](2026-12-04-adr-lineage-dsh-native-ssot.md)。
+门禁 16 的四块（tree / format / body / archive）各配负例，住在 [`tests/checks/v2-gates.test.ts`](../../../tests/checks/v2-gates.test.ts)：未知 class 目录、深度错误、`INDEX.md`、缺 `## Alternatives considered`、`implemented/` 里的 `## Proposal`、错误的 `Status:` 文法、`.zh.md`、正文死路径、指向 `_backlog/` 与冻结层的链接、缺少 `Archived:` 行、篡改已封存文件、未封存的新归档文件。封条本身由 `pnpm verify-notes-archive` 的 `--write` 路径追加、只读路径复核。后续纯二层挂链、三步找法、负知识吐出与复活核销演进见 [ADR 脉络与 DSH-Native SSOT 闭环](2026-12-04-adr-lineage-dsh-native-ssot.md)。

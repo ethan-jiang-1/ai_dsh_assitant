@@ -4,6 +4,6 @@
 
 | 文件 | 用途 |
 |---|---|
-| `export-dist.mjs` | `pnpm export-dist`：构建打包、执行形状与交接扫描，写出 `_dist/` tarball、sha256 与《安装手册》 |
-| `market.mjs` | `pnpm market`：校验已发布版本并生成/更新 DSH 市场发现索引 JSON |
-| `publish.mjs` | `pnpm publish-release`：版本/干净树/smoke 预检后执行发布流程 |
+| `export-dist.ts` | `pnpm export-dist`：构建打包、执行形状与交接扫描，写出 `_dist/` tarball、sha256 与《安装手册》 |
+| `market.ts` | `pnpm market`：校验已发布版本并生成/更新 DSH 市场发现索引 JSON |
+| `publish.ts` | `pnpm publish-release`：版本/干净树/smoke 预检后执行发布流程 |

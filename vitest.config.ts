@@ -127,10 +127,10 @@ const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 export default defineConfig({
   test: {
     include: [
-      'tests/**/*.spec.{ts,tsx,mjs}',
-      'tests/**/*.e2e.{ts,mjs}',
-      'tests/**/*.entry.{ts,mjs}',
-      'tests/**/*.test.{ts,mjs}',
+      'tests/**/*.spec.{ts,tsx}',
+      'tests/**/*.e2e.ts',
+      'tests/**/*.entry.ts',
+      'tests/**/*.test.ts',
     ],
     exclude: [
       '**/node_modules/**',
@@ -138,14 +138,14 @@ export default defineConfig({
       'tests/fixtures/**',
       'tests/helpers/**',
     ],
-    setupFiles: [fileURLToPath(new URL('checks/test/preload.mjs', repositoryRoot))],
+    setupFiles: [fileURLToPath(new URL('checks/test/preload.ts', repositoryRoot))],
     /**
      * Process-global state is a shared-world invariant (vendor/dsh docs/testing.md "How specs execute").
      * `tests/host/**` rewrites `process.env.DSH_HOME`, allocates temp homes and binds ports, so every
      * suite must run in its own forked process: `forks` gives each file a real child process, `isolate`
      * keeps module registries per file, and `fileParallelism` keeps the lanes concurrent without sharing
      * a worker thread. Declared explicitly instead of relying on a default that can move between major
-     * versions; `tests/checks/test-runner.test.mjs` pins it.
+     * versions; `tests/checks/test-runner.test.ts` pins it.
      */
     pool: 'forks',
     isolate: true,

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { startMockLlmServer, type MockLlmBehavior, type MockLlmServer } from '@deepseek-ai/dsh-llm-mock-server'
 import { loadDispatchRecords, loadMatters, loadMemoryProposals, saveRoutines } from 'cabinet-core'
-import { findSessionLogFilesInDir, readSessionLogFile, summarizeCabinetSession } from '../../probes/diagnose/diagnose-core.mjs'
+import { findSessionLogFilesInDir, readSessionLogFile, summarizeCabinetSession } from '../../probes/diagnose/diagnose-core.ts'
 import { executeSingleTool } from './helpers/execute-tool.ts'
 import {
   createRealCabinetHarness,

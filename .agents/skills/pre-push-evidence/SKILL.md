@@ -28,7 +28,7 @@ harness commands. This skill selects this repo's commands.
   untouched files stay untouched — `Mb == 0`) rather than only checking UI confirmation banners or
   assistant prose. For model-behavior claims, never rely on `n=1` or aggregate averages alone;
   require `repeat >= 3`, no-cache isolation, `pass^k`, and per-case regression checks.
-- **Name the lane by its test root.** This repo has four Vitest lanes (`checks/test/lanes.mjs`): `spec`
+- **Name the lane by its test root.** This repo has four Vitest lanes (`checks/test/lanes.ts`): `spec`
   (`pnpm test:spec`, covering `tests/core/`, `tests/host/`, `tests/client/`, `tests/composition/`), `e2e`
   (`pnpm test:e2e`, covering `*.e2e.{ts,mjs}`), `checks` (`pnpm test:checks`, covering `tests/checks/`),
   and `live` (`tests/live/*.live.e2e.ts`, real API smoke; included in default `pnpm test`, where it
@@ -52,7 +52,7 @@ harness commands. This skill selects this repo's commands.
   `pnpm release-smoke` read `packages/dsh-smart-assistant/lib/`; without `pnpm build` they test
   yesterday's artifact and can go green anyway.
 - **A new gate without a red fixture is a claim, not a guard.** Introduce the regression in
-  `tests/checks/v2-gates.test.mjs`, watch it fail, then verify green.
+  `tests/checks/v2-gates.test.ts`, watch it fail, then verify green.
 - **Never touch `vendor/dsh/` (charter hard floor).** Confirm `git -C vendor/dsh status --porcelain` is empty, `vendor/dsh` remains on detached HEAD at its pinned tag, and Gate 5 passes (`pnpm verify:fast` now runs it every time); any workaround or fix belongs strictly in this repo's packages. Pin changes happen ONLY upon an explicit, deterministic human request and ONLY via upstream sync (`pnpm sync-dsh -- --tag <tag> --confirm-human-sync`).
 - **Report only what actually ran.** A blocked or skipped check is reported as blocked with its
   reason; it never joins the green list.

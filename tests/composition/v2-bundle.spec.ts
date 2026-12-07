@@ -87,7 +87,7 @@ describe('V2 built bundle self-containment & exports', () => {
   })
 
   it('keeps client TSX & CSS Modules pure within Gate 7b PLATFORM_MODULES and classic-script contracts', async () => {
-    const gate7b = await import(pathToFileURL(join(repoRoot, 'checks', 'gates', 'build-freshness.mjs')).href) as {
+    const gate7b = await import(pathToFileURL(join(repoRoot, 'checks', 'gates', 'build-freshness.ts')).href) as {
       CLIENT_PLATFORM_MODULES: ReadonlySet<string>
       clientScriptSafetyProblems: (args: {
         clientDir: string

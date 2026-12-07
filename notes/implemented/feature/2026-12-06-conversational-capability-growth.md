@@ -55,4 +55,4 @@ Status: implemented
 - 底座与安全单测：`tests/core/v6-slice1-foundations.spec.ts`、`tests/host/v6-slice1-host-wiring.spec.ts`；
 - 成长核、协调器与睡眠/负控单测：`tests/core/v6-slice2-growth-core.spec.ts`、`tests/host/v6-slice2-growth-coordinator.spec.ts`、`tests/core/v6-slice3-sleep-and-hub.spec.ts`；
 - 客户端槽位与双语纯度单测：`tests/client/v6-growth-slots.spec.ts`、`tests/client/slot-runtime-integration.spec.ts`、`tests/composition/v2-bundle.spec.ts`；
-- 离线评测与真实浏览器端到端：`checks/eval/cases/cluster_capability_growth.yaml` 与 `probes/cdp/webui-frozen-journeys.mjs`。
+- 离线评测与真实浏览器端到端：`checks/eval/cases/cluster_capability_growth.yaml` 与 `probes/cdp/webui-frozen-journeys.ts`。

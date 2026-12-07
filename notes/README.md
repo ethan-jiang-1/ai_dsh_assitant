@@ -25,7 +25,7 @@ note 之间的交叉引用用相对 Markdown 链接（`[主题](implemented/arch
 
 ## 类目
 
-每条 note 属于下列封闭集合中的一个类目；`checks/gates/notes.mjs` 拒绝集合外的目录。新增类目要同时改代码里的集合与本表。
+每条 note 属于下列封闭集合中的一个类目；`checks/gates/notes.ts` 拒绝集合外的目录。新增类目要同时改代码里的集合与本表。
 
 | 类目 | 覆盖什么 |
 |---|---|
@@ -84,7 +84,7 @@ note 之间的交叉引用用相对 Markdown 链接（`[主题](implemented/arch
 
 ## 文件格式
 
-活跃 note 一律使用同一种格式，由门禁 16（`checks/gates/notes.mjs`）机械校验——同时校验 `implemented/` 正文引用与计划体行内词、按类目分层的活拥有者入链、ADR 找法基线（`.rgignore` / 四层宪章 / 6 处入口指针）及非 Markdown 文件里的 `notes/` 死指针。归档 note 保留封存时的格式，外加归档日期行。
+活跃 note 一律使用同一种格式，由门禁 16（`checks/gates/notes.ts`）机械校验——同时校验 `implemented/` 正文引用与计划体行内词、按类目分层的活拥有者入链、ADR 找法基线（`.rgignore` / 四层宪章 / 6 处入口指针）及非 Markdown 文件里的 `notes/` 死指针。归档 note 保留封存时的格式，外加归档日期行。
 
 ### 头部块
 
@@ -163,6 +163,6 @@ rejected note **保留它提出时的提案小节**（含 `## Acceptance criteri
 
 本仓的 note **只有中文一种**：机器可校验的头部 token（`# Agent Note: `、`Status: …`）与固定小节名（`## Problem`、`## Decision`、`## Alternatives considered`、`## Consequences`）保持英文原样，正文用中文——这也是上游 `.zh.md` 对照文件本来的做法。
 
-上游的 note 是 en/zh 双语对，外加一份 `.i18n.yaml` 逐节哈希一致性记录。那层机制服务「同一批文档要同时发行中英两个市场」；本仓的产品与维护者都只有中文读者，双语层只会把每次编辑变成一次配对操作、把文件数翻三倍而无人受益。因此 `checks/gates/notes.mjs` **拒绝** `.zh.md` 与 `.i18n.yaml`，也拒绝生命周期目录里的任何非 note 杂散文件——半采纳的双语层比不采纳更糟。
+上游的 note 是 en/zh 双语对，外加一份 `.i18n.yaml` 逐节哈希一致性记录。那层机制服务「同一批文档要同时发行中英两个市场」；本仓的产品与维护者都只有中文读者，双语层只会把每次编辑变成一次配对操作、把文件数翻三倍而无人受益。因此 `checks/gates/notes.ts` **拒绝** `.zh.md` 与 `.i18n.yaml`，也拒绝生命周期目录里的任何非 note 杂散文件——半采纳的双语层比不采纳更糟。
 
 重新引入的条件：本仓开始对外发布英文文档。届时按上游 `docs/i18n/README.md` 整体照搬，不要自创变体。

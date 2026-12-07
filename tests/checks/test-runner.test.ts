@@ -1,0 +1,308 @@
+/**
+ * Negative-control & subprocess proof tests for `checks/test/lanes.ts` & `checks/test/run.ts` (AC-01).
+ */
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterEach, describe, expect, it } from 'vitest'
+import { misdeclaration, testCount, testDirectiveProblems } from '../../checks/test/lanes.ts'
+import { builtPackageStalenessProblems, evaluateVitestReport, formatWorkerCrashDiagnostic } from '../../checks/test/run.ts'
+import { clearAmbientProxyEnv, installOfficialListingGuard, OFFICIAL_MODEL_LISTING_URL } from '../../checks/test/preload.ts'
+
+const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)))
+const tmpBase = join(repoRoot, 'runtime', 'tmp', 'vitest')
+const runnerScript = join(repoRoot, 'checks', 'test', 'run.ts')
+
+const temps: string[] = []
+function makeWorkspace(): string {
+  mkdirSync(tmpBase, { recursive: true })
+  const dir = mkdtempSync(join(tmpBase, 'runner-ac01-'))
+  temps.push(dir)
+  return dir
+}
+
+afterEach(() => {
+  while (temps.length > 0) {
+    const dir = temps.pop()
+    if (dir !== undefined) rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+describe('Test runner anti-false-green & testCount accuracy (AC-01)', () => {
+  it('excludes RegExp.test(, member .test(, comments, and literals from static testCount while counting real tests', () => {
+    const fakeOnly = `
+      const re = /^hello/;
+      if (re.test('hello')) console.log('matched');
+      const ok = /world/?.test('world');
+      const multiline = /x/
+        .test('x');
+      const s = "it('fake in string', () => {}) test('also fake')";
+      // it('commented out', () => {})
+      /* test('block commented', () => {}) */
+      function test(x) { return x }
+    `
+    expect(testCount(fakeOnly)).toBe(0)
+
+    const realSuite = `
+      it('first case', () => { expect(/a/.test('a')).toBe(true) })
+      test.each([1, 2])('parameterized %s', () => {})
+      test.for([3])('for %s', () => {})
+      it.skip('skipped does not count as runnable', () => {})
+    `
+    expect(testCount(realSuite)).toBe(3)
+  })
+
+  it('rejects transitional .test.mjs / .spec.mjs / .e2e.mjs suffixes in lane grammar (negative control)', () => {
+    expect(misdeclaration('tests/checks/legacy.test.mjs', "it('x', () => {})")).toContain('.test.ts')
+    const wsLegacy = makeWorkspace()
+    mkdirSync(join(wsLegacy, 'tests', 'checks'), { recursive: true })
+    writeFileSync(join(wsLegacy, 'tests', 'checks', 'legacy.test.mjs'), "import { it, expect } from 'vitest'\nit('x', () => { expect(1).toBe(1) })\n", 'utf8')
+    const res = spawnSync(process.execPath, [runnerScript, '--root', wsLegacy, '--lane', 'checks'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    })
+    expect(res.status).not.toBe(0)
+  })
+
+  it('flags .skip/.only/.todo/fit/xit and file-level wide suppressions while ignoring string literals', () => {
+    const cleanWithStrings = `
+      const msg = "it.skip('inside string', () => {})";
+      // @ts-expect-error intentional narrow check
+      it('ok', () => { expect(msg).toContain('skip') })
+    `
+    expect(testDirectiveProblems('tests/checks/ok.test.ts', cleanWithStrings)).toEqual([])
+
+    const dirty = [
+      '// @ts-nocheck',
+      '/* eslint-disable */',
+      "it.skip('bad skip', () => {})",
+      "describe.only('bad only', () => {})",
+    ].join('\n')
+    const problems = testDirectiveProblems('tests/checks/bad.test.ts', dirty)
+    expect(problems.length).toBe(4)
+    expect(problems.some(p => p.includes('.skip()'))).toBe(true)
+    expect(problems.some(p => p.includes('.only()'))).toBe(true)
+    expect(problems.some(p => p.includes('@ts-nocheck'))).toBe(true)
+    expect(problems.some(p => p.includes('eslint/oxlint-disable'))).toBe(true)
+  })
+
+  it('rejects 0-executed-test Vitest reports and per-file 0-test suites', () => {
+    const emptyEval = evaluateVitestReport(
+      { success: true, numTotalTests: 0, numPassedTests: 0, numFailedTests: 0, numPendingTests: 0, numTodoTests: 0, testResults: [] },
+      ['tests/checks/empty.test.ts'],
+      repoRoot,
+    )
+    expect(emptyEval.ok).toBe(false)
+    expect(emptyEval.problems.some(p => p.includes('0 test cases executed'))).toBe(true)
+
+    const skippedOnlyEval = evaluateVitestReport(
+      {
+        success: true,
+        numTotalTests: 1,
+        numPassedTests: 0,
+        numFailedTests: 0,
+        numPendingTests: 1,
+        numTodoTests: 0,
+        testResults: [{ name: join(repoRoot, 'tests/checks/skip.test.ts'), assertionResults: [{ status: 'pending', fullName: 's' }] }],
+      },
+      ['tests/checks/skip.test.ts'],
+      repoRoot,
+    )
+    expect(skippedOnlyEval.ok).toBe(false)
+    expect(skippedOnlyEval.problems.some(p => p.includes('0 test cases executed'))).toBe(true)
+
+    const partialZeroEval = evaluateVitestReport(
+      {
+        success: true,
+        numTotalTests: 1,
+        numPassedTests: 1,
+        numFailedTests: 0,
+        numPendingTests: 0,
+        numTodoTests: 0,
+        testResults: [
+          { name: join(repoRoot, 'tests/checks/a.test.ts'), assertionResults: [{ status: 'passed', fullName: 'a' }] },
+          { name: join(repoRoot, 'tests/checks/b.test.ts'), assertionResults: [] },
+        ],
+      },
+      ['tests/checks/a.test.ts', 'tests/checks/b.test.ts'],
+      repoRoot,
+    )
+    expect(partialZeroEval.ok).toBe(false)
+    expect(partialZeroEval.problems.some(p => p.includes('tests/checks/b.test.ts: 0 test cases executed'))).toBe(true)
+
+    // BUG-264: live lane's allowSkip must NEVER leak to spec/checks/e2e suites in mixed runs.
+    const mixedLeakEval = evaluateVitestReport(
+      {
+        success: true,
+        numTotalTests: 1,
+        numPassedTests: 0,
+        numFailedTests: 0,
+        numPendingTests: 1,
+        numTodoTests: 0,
+        testResults: [
+          { name: join(repoRoot, 'tests/live/advisor-smoke.live.e2e.ts'), assertionResults: [{ status: 'pending', fullName: 'live' }] },
+          { name: join(repoRoot, 'tests/core/empty.spec.ts'), assertionResults: [] },
+        ],
+      },
+      ['tests/live/advisor-smoke.live.e2e.ts', 'tests/core/empty.spec.ts'],
+      repoRoot,
+      { allowSkipOnly: false, skipAllowedFiles: new Set(['tests/live/advisor-smoke.live.e2e.ts']) },
+    )
+    expect(mixedLeakEval.ok).toBe(false)
+    expect(mixedLeakEval.problems.some(p => p.includes('tests/core/empty.spec.ts: 0 test cases executed'))).toBe(true)
+
+    const mixedSkipSpecEval = evaluateVitestReport(
+      {
+        success: true,
+        numTotalTests: 2,
+        numPassedTests: 1,
+        numFailedTests: 0,
+        numPendingTests: 2,
+        numTodoTests: 0,
+        testResults: [
+          { name: join(repoRoot, 'tests/live/advisor-smoke.live.e2e.ts'), assertionResults: [{ status: 'pending', fullName: 'live' }] },
+          { name: join(repoRoot, 'tests/core/bad.spec.ts'), assertionResults: [{ status: 'passed', fullName: 'ok' }, { status: 'pending', fullName: 'skipped' }] },
+        ],
+      },
+      ['tests/live/advisor-smoke.live.e2e.ts', 'tests/core/bad.spec.ts'],
+      repoRoot,
+      { allowSkipOnly: false, skipAllowedFiles: new Set(['tests/live/advisor-smoke.live.e2e.ts']) },
+    )
+    expect(mixedSkipSpecEval.ok).toBe(false)
+    expect(mixedSkipSpecEval.problems.some(p => p.includes('tests/core/bad.spec.ts: skipped/todo tests are forbidden'))).toBe(true)
+  })
+
+  it('pins explicit process isolation in vitest.config.ts (forks + isolate) instead of a movable default', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { fileURLToPath } = await import('node:url')
+    const config = readFileSync(fileURLToPath(new URL('../../vitest.config.ts', import.meta.url)), 'utf8')
+    // `tests/host/**` rewrites process.env.DSH_HOME and binds ports; a worker-thread default would put
+    // suites from different files in the same process and let one leak into another.
+    expect(config).toMatch(/\n\s*pool:\s*'forks',/)
+    expect(config).toMatch(/\n\s*isolate:\s*true,/)
+  })
+
+  it('blocks empty/RegExp.test-only and .skip suites in real subprocess runs, and supports --quiet backpressure', () => {
+    // 1. Negative: empty / RegExp.test(-only suite MUST exit non-zero
+    const wsEmpty = makeWorkspace()
+    mkdirSync(join(wsEmpty, 'tests', 'checks'), { recursive: true })
+    writeFileSync(join(wsEmpty, 'tests', 'checks', 'empty.test.ts'), "const r = /abc/; if (!r.test('abc')) throw new Error('nope');\n", 'utf8')
+    const emptyRes = spawnSync(process.execPath, [runnerScript, '--root', wsEmpty, '--lane', 'checks'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    })
+    expect(emptyRes.status).not.toBe(0)
+
+    // 2. Negative: .skip suite MUST exit non-zero
+    const wsSkip = makeWorkspace()
+    mkdirSync(join(wsSkip, 'tests', 'checks'), { recursive: true })
+    writeFileSync(join(wsSkip, 'tests', 'checks', 'skip.test.ts'), "import { it, expect } from 'vitest'\nit.skip('bypassed', () => { expect(1).toBe(2) })\n", 'utf8')
+    const skipRes = spawnSync(process.execPath, [runnerScript, '--root', wsSkip, '--lane', 'checks'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    })
+    expect(skipRes.status).not.toBe(0)
+    expect(`${skipRes.stdout}${skipRes.stderr}`).toContain('.skip()')
+
+    // 3. Positive with --quiet: concise 1-line summary
+    const wsOk = makeWorkspace()
+    mkdirSync(join(wsOk, 'tests', 'checks'), { recursive: true })
+    writeFileSync(join(wsOk, 'tests', 'checks', 'ok.test.ts'), "import { it, expect } from 'vitest'\nit('real assertion', () => { expect(2 + 2).toBe(4) })\n", 'utf8')
+    const okRes = spawnSync(process.execPath, [runnerScript, '--root', wsOk, '--lane', 'checks', '--quiet'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    })
+    expect(okRes.status).toBe(0)
+    expect(okRes.stdout.trim()).toMatch(/^✓ test: 1 passed across 1 file\(s\)/)
+
+    // 4. Failure with --quiet: dumps assertion failure details
+    const wsFail = makeWorkspace()
+    mkdirSync(join(wsFail, 'tests', 'checks'), { recursive: true })
+    writeFileSync(join(wsFail, 'tests', 'checks', 'fail.test.ts'), "import { it, expect } from 'vitest'\nit('intentional failure', () => { expect(1).toBe(99) })\n", 'utf8')
+    const failRes = spawnSync(process.execPath, [runnerScript, '--root', wsFail, '--lane', 'checks', '--quiet'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    })
+    expect(failRes.status).not.toBe(0)
+    const combinedFail = `${failRes.stdout}${failRes.stderr}`
+    expect(combinedFail).toContain('intentional failure')
+    expect(combinedFail).toContain('99')
+  }, 30_000)
+
+  it('rejects missing or stale lib/client/index.js & lib/roster.js when running built-dependent suites', () => {
+    const ws = makeWorkspace()
+    const pkgDir = join(ws, 'packages', 'dsh-smart-assistant')
+    const coreSrc = join(ws, 'packages', 'cabinet-core', 'src')
+    const clientSrc = join(pkgDir, 'src', 'client')
+    const libDir = join(pkgDir, 'lib')
+    mkdirSync(join(libDir, 'client'), { recursive: true })
+    mkdirSync(coreSrc, { recursive: true })
+    mkdirSync(clientSrc, { recursive: true })
+    writeFileSync(join(pkgDir, 'package.json'), '{}', 'utf8')
+    writeFileSync(join(pkgDir, 'tsdown.config.ts'), 'export default {}', 'utf8')
+    writeFileSync(join(pkgDir, 'tsdown.node.config.ts'), 'export default {}', 'utf8')
+    writeFileSync(join(coreSrc, 'index.ts'), 'export const x = 1\n', 'utf8')
+    writeFileSync(join(clientSrc, 'index.ts'), 'export {}\n', 'utf8')
+
+    // Missing lib/client/index.js & lib/roster.js must be caught for slot-runtime-integration too.
+    writeFileSync(join(libDir, 'index.js'), '// built', 'utf8')
+    writeFileSync(join(libDir, 'index.d.ts'), 'export {}', 'utf8')
+    const missing = builtPackageStalenessProblems(ws, ['tests/client/slot-runtime-integration.spec.ts'])
+    expect(missing.some(p => p.includes('lib/roster.js'))).toBe(true)
+    expect(missing.some(p => p.includes('lib/client/index.js'))).toBe(true)
+
+    // Make all 5 built outputs older than tsdown.config.ts -> stale must fail.
+    writeFileSync(join(libDir, 'roster.js'), '// built', 'utf8')
+    writeFileSync(join(libDir, 'roster.d.ts'), 'export {}', 'utf8')
+    writeFileSync(join(libDir, 'client', 'index.js'), '// built', 'utf8')
+    const oldTime = new Date(Date.now() - 10_000)
+    for (const rel of ['index.js', 'index.d.ts', 'roster.js', 'roster.d.ts', 'client/index.js']) {
+      utimesSync(join(libDir, rel), oldTime, oldTime)
+    }
+    const stale = builtPackageStalenessProblems(ws, ['tests/composition/v2-bundle.spec.ts'])
+    expect(stale.some(p => p.includes('stale artifacts'))).toBe(true)
+
+    // Touch built outputs newer than inputs -> passes clean.
+    const freshTime = new Date(Date.now() + 10_000)
+    for (const rel of ['index.js', 'index.d.ts', 'roster.js', 'roster.d.ts', 'client/index.js']) {
+      utimesSync(join(libDir, rel), freshTime, freshTime)
+    }
+    expect(builtPackageStalenessProblems(ws, ['tests/client/slot-runtime-integration.spec.ts'])).toEqual([])
+    expect(builtPackageStalenessProblems(ws, ['tests/client/assembled-web-boot.spec.ts'])).toEqual([])
+  })
+
+  it('strips ambient proxy env vars, blocks official DeepSeek /models in non-live runs, and formats worker crash diagnostics', async () => {
+    // 1. Proxy clearing
+    const env: NodeJS.ProcessEnv = { HTTP_PROXY: 'http://127.0.0.1:7890', https_proxy: 'http://127.0.0.1:7890', KEEP_ME: 'yes' }
+    const cleared = clearAmbientProxyEnv(env)
+    expect(cleared).toContain('HTTP_PROXY')
+    expect(cleared).toContain('https_proxy')
+    expect(env.HTTP_PROXY).toBeUndefined()
+    expect(env.KEEP_ME).toBe('yes')
+
+    // 2. Official listing guard
+    let forwarded = 0
+    const fakeGlobal: { fetch: typeof fetch } = {
+      fetch: async () => {
+        forwarded += 1
+        return new Response('ok', { status: 200 })
+      },
+    }
+    const restore = installOfficialListingGuard(fakeGlobal, { isLiveRun: () => false })
+    try {
+      await expect(fakeGlobal.fetch(OFFICIAL_MODEL_LISTING_URL)).rejects.toThrow('unit suites must not reach')
+      expect(forwarded).toBe(0)
+      await expect(fakeGlobal.fetch('http://127.0.0.1:1234/v1/messages')).resolves.toBeInstanceOf(Response)
+      expect(forwarded).toBe(1)
+    } finally {
+      restore()
+    }
+
+    // 3. Worker crash diagnostic
+    expect(formatWorkerCrashDiagnostic({ status: 0, signal: null, targets: ['a.spec.ts'], reportExists: true })).toBeUndefined()
+    const diag = formatWorkerCrashDiagnostic({ status: null, signal: 'SIGKILL', targets: ['a.spec.ts', 'b.spec.ts'], reportExists: false })
+    expect(diag).toContain('vitest_worker_abnormal_exit')
+    expect(diag).toContain('SIGKILL')
+  })
+})

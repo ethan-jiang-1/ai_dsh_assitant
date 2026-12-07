@@ -1,5 +1,5 @@
 # Dev web profile overlay source (`pnpm start`).
-# Injected via `--patch` by `tools/dev/dsh.mjs`; the profile user layer stays untouched.
+# Injected via `--patch` by `tools/dev/dsh.ts`; the profile user layer stays untouched.
 #
 # Mounts the generic, zero-business-coupling `@dsh-dev/tab-diag` blackbox plugin
 # (browser Toast/alert/error capture + host WARN/ERROR ring + `[dev:<port>]` tab badge).

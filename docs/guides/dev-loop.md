@@ -2,20 +2,20 @@
 
 ## 一、构建与类型检查彻底解耦
 
-- **`pnpm typecheck`（纯 `--noEmit`）**：依次检查 `packages/cabinet-core`、`packages/dsh-smart-assistant`、`tsconfig.test.json`、`tsconfig.scripts.json` 与 `tsconfig.scripts.strict.json`，**绝不向 `lib/` 发射或覆盖文件**。
+- **`pnpm typecheck`（纯 `--noEmit`）**：依次检查 `packages/cabinet-core`、`packages/dsh-smart-assistant`、`tsconfig.test.json` 与统一全严格的 `tsconfig.scripts.json`（含 `bootstrap.mjs` 的 `checkJs`），**绝不向 `lib/` 发射或覆盖文件**。
 - **`pnpm build`（双端 `tsdown`）**：
   1. Node 端（[`packages/dsh-smart-assistant/tsdown.node.config.ts`](../../packages/dsh-smart-assistant/tsdown.node.config.ts)）：打包 `src/index.ts` 与 `src/roster.ts`，通过 `deps.alwaysBundle: ['cabinet-core']` 与 `dts: { resolve: ['cabinet-core'] }` 将纯核代码与 `.d.ts` 完整内联进 `lib/`；
   2. Browser 端（[`packages/dsh-smart-assistant/tsdown.config.ts`](../../packages/dsh-smart-assistant/tsdown.config.ts)）：将纯 ESM `src/client/index.ts` 与 `*.module.css` / `theme-surface.css?inline` 经 `lightningcss` 编译并以 `window.__ModuleLoader__.load(...)` CJS 工厂打包为单文件 `lib/client/index.js`（零 sourcemap）。
-- **新鲜度门禁（Gate 7）**：[`checks/gates/build-freshness.mjs`](../../checks/gates/build-freshness.mjs) 将双端 `tsdown` 重建到 `runtime/tmp/verify-bundle/` 并与 `lib/` 逐字节比对。
+- **新鲜度门禁（Gate 7）**：[`checks/gates/build-freshness.ts`](../../checks/gates/build-freshness.ts) 将双端 `tsdown` 重建到 `runtime/tmp/verify-bundle/` 并与 `lib/` 逐字节比对。
 
 ## 二、两个 tsconfig 解析入口
 
 - 编译与门禁索引：[`tsconfig.base.json`](../../tsconfig.base.json) 提供严格编译基线与直接导入 `@deepseek-ai/*` 的源码索引（由 Gate 6 双向校核无缺失、无死映射），`packages/dsh-smart-assistant/` 拆分为 [`packages/dsh-smart-assistant/tsconfig.host.json`](../../packages/dsh-smart-assistant/tsconfig.host.json)（Node 宿主）与 [`packages/dsh-smart-assistant/tsconfig.client.json`](../../packages/dsh-smart-assistant/tsconfig.client.json)（DOM + React TSX + CSS Modules，[`packages/dsh-smart-assistant/tsconfig.json`](../../packages/dsh-smart-assistant/tsconfig.json) 为 Solution Root）；`pnpm typecheck` 经 `node_modules/@deepseek-ai/*` 消费 `bash tools/dev/prepare.sh` 产出的声明产物，避免把 `vendor/dsh` 源码直接拉入本仓严格检查；
-- 运行期自动生成：[`tsconfig.tsx.json`](../../tsconfig.tsx.json)（由 `pnpm gen-paths` 从 `vendor/dsh` 生成，供 `tsx` 源码启动与 Vitest 复用）。
+- 运行期自动生成：[`tsconfig.tsx.json`](../../tsconfig.tsx.json)（由 `pnpm gen-paths` 从 `vendor/dsh` 生成，供 `tsx` 源码启动与 Vitest 复用）；根 [`tsconfig.json`](../../tsconfig.json) 作为 Solution Root 通过 `references` 联动包、测试与脚本配置，供 `oxlint --type-aware` 解析类型感知上下文。
 
 ## 三、Dev Overlay（profile 用户层零写入）
 
-`tools/dev/setup.sh` 从 [`tools/dev/overlays/profile-patch-dev.yml`](../../tools/dev/overlays/profile-patch-dev.yml) 与随包唯一正本 [`packages/dsh-smart-assistant/headless.patch.yml`](../../packages/dsh-smart-assistant/headless.patch.yml) 生成 `$DSH_HOME/dev-overlay-<profile>.yml`，由 `tools/dev/dsh.mjs` 以 `--patch` 注入，不污染 profile 用户层。
+`tools/dev/setup.sh` 从 [`tools/dev/overlays/profile-patch-dev.yml`](../../tools/dev/overlays/profile-patch-dev.yml) 与随包唯一正本 [`packages/dsh-smart-assistant/headless.patch.yml`](../../packages/dsh-smart-assistant/headless.patch.yml) 生成 `$DSH_HOME/dev-overlay-<profile>.yml`，由 `tools/dev/dsh.ts` 以 `--patch` 注入，不污染 profile 用户层。
 
 ## 四、入库边界
 

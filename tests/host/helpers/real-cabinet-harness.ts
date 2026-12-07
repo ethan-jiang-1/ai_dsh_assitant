@@ -85,7 +85,7 @@ import {
   resolveDshLiveCredentials,
   stageIsolatedCredentials,
   type ResolvedDshLiveCredentials,
-} from '../../../tools/dev/lib/dev-credentials.mjs'
+} from '../../../tools/dev/lib/dev-credentials.ts'
 
 export const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
 export const BUNDLE_PKG_DIR = join(REPO_ROOT, 'packages', 'dsh-smart-assistant')

@@ -43,4 +43,4 @@ V4 实机试用中，用户在主理人对话里一次连续嘱咐 3 件完全�
 
 ## Testing
 
-`tests/core/roster-and-rotation.spec.ts` 钉住事项域模型与轮转；`tests/host/cabinet-host-and-roster.spec.ts` 钉住预绑定、席位解析与冷重启恢复；`tests/host/cabinet-routes.spec.ts` 钉住事项路由；`tests/host/real-loop-replay-and-chaos.spec.ts` 用真实子代理激活钉住并行、续聊与污点包裹；`tests/host/scenario-transcript.spec.ts` 的提交场景（`open-matter-ask-sealed`）逐字节比对「客厅 → 事项 → 断网专席」的完整转录；`probes/cdp/webui-frozen-journeys.mjs` 验证事项卡与专事级视图。
+`tests/core/roster-and-rotation.spec.ts` 钉住事项域模型与轮转；`tests/host/cabinet-host-and-roster.spec.ts` 钉住预绑定、席位解析与冷重启恢复；`tests/host/cabinet-routes.spec.ts` 钉住事项路由；`tests/host/real-loop-replay-and-chaos.spec.ts` 用真实子代理激活钉住并行、续聊与污点包裹；`tests/host/scenario-transcript.spec.ts` 的提交场景（`open-matter-ask-sealed`）逐字节比对「客厅 → 事项 → 断网专席」的完整转录；`probes/cdp/webui-frozen-journeys.ts` 验证事项卡与专事级视图。

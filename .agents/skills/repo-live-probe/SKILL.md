@@ -19,7 +19,7 @@ loop that answers "did it actually ride in the request?" without guessing.
    mkdir -p runtime/tmp/scratch/live-probe
    pnpm dsh --profile dev-task "<probe task>" > runtime/tmp/scratch/live-probe/probe.log 2>&1
    ```
-   Root matters: `tools/dev/dsh.mjs` pins `DSH_HOME` to `<repo>/runtime/harness-home` (hard rule 2)
+   Root matters: `tools/dev/dsh.ts` pins `DSH_HOME` to `<repo>/runtime/harness-home` (hard rule 2)
    and resolves the profile from the repo root. All ad-hoc probe files stay under `runtime/tmp/scratch/<topic>/`
    (hard rule 9).
 3. **Write the probe task so it can only answer from resident context** — e.g. "do not call any

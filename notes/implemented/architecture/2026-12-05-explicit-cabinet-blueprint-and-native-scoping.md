@@ -19,7 +19,7 @@ Status: implemented
 1. **随包自闭显性蓝图包与 `.pack-lock.json` 溯源**：
    - 默认高管编队统一收口为随包自闭目录 `packages/dsh-smart-assistant/packs/executive-cabinet/`，包含组织蓝图 `pack.yaml`、共享知识与模板 `shared/`、以及自包含席位目录 `advisors/<id>/{seat.yaml,SOUL.md,MEMORY.md,knowledge/}`；`packages/cabinet-core/src/roster/pack.ts` 负责蓝图加载、向下兼容无 `seat.yaml` 的旧版 `cabinet.yaml`、以及 `<cabinetHome>/.pack-lock.json`（记录文件 SHA-256 与用户已删除席位，阻断包升级覆写与已删席位复生）。
    - `packages/cabinet-core/src/brain/snapshot.ts` 向可委派席位冻结头注入紧凑结构化 `Delegatable Peer Roster`（涵盖角色、预设、密级、`whenToConsult` 与知识集合摘要），新建席位无需改代码即自动接入主理人拓扑。
-   - 全局蓝图选择通过 `cabinet-host` 的 Cordis `Config` Schema（`activePack`）声明；日常校验、透视、导包与 3-way 升级预览由 `tools/maintenance/cabinet-cli.mjs` 提供确定性 CLI。
+   - 全局蓝图选择通过 `cabinet-host` 的 Cordis `Config` Schema（`activePack`）声明；日常校验、透视、导包与 3-way 升级预览由 `tools/maintenance/cabinet-cli.ts` 提供确定性 CLI。
 
 2. **两层能力模型（三档物理天花板 + DSH 原生单席向下裁剪）**：
    - 三档静态 Preset（`cabinet-general` / `cabinet-external` / `cabinet-sealed`）继续作为不可突破的物理能力天花板（Gate 4 机械守卫）；`packages/cabinet-core/src/roster/capabilities.ts` 定义单席 `capabilities`（`tools`、`skills`、`modelProfile`）及其严格天花板校验与切档自动收窄（`clampCapabilitiesForPreset`）。
@@ -35,7 +35,7 @@ Status: implemented
 4. **安全移植、薄 UI 增量与四类耐久验证资产**：
    - `packages/cabinet-core/src/roster/portability.ts` 实现席位导出/导入与 6 态 3-way 蓝图升级规划：导出强制复用 `cloneSeatSafe` 剥离 `MEMORY.md`、`topics/`、`currentSessionId`、`authorizedDirs`、`mount` 与 `confidential` 知识；导入拒绝软链、路径穿越、私密泄漏与跨档越权。
    - `packages/dsh-smart-assistant/src/client/panels/cabinet-panel.tsx` 与 `packages/dsh-smart-assistant/src/client/panels/routines-panel.tsx` 仅做薄表单与抽屉增量（支持编辑 `whenToConsult`、技能模式、只读模式、推理档、授权目录密级与例程增删），并通过 Gate 2 域分层依赖与 Gate 7b 结构纯净度校验。
-   - 配套沉淀四类耐久测试与门禁资产：纯核不变量与差分测试 `tests/core/customization-invariants.spec.ts`（覆盖天花板全矩阵、导入零泄漏、3-way 合并真值表与 SQLite/纯 JS 检索等价）、Gate 8 蓝图包单源契约门禁（`checks/gates/composition.mjs` 直接复用 `cabinet-cli.mjs validate --json`，配 `tools/maintenance/probe-gates.mjs` 负控探针）、客户端 DOM + API 双 Oracle 断言（`tests/client/cabinet-ui-slots.spec.ts`）以及第 7 簇行为评测 `checks/eval/cases/cluster_cabinet_customization.yaml`。
+   - 配套沉淀四类耐久测试与门禁资产：纯核不变量与差分测试 `tests/core/customization-invariants.spec.ts`（覆盖天花板全矩阵、导入零泄漏、3-way 合并真值表与 SQLite/纯 JS 检索等价）、Gate 8 蓝图包单源契约门禁（`checks/gates/composition.ts` 直接复用 `cabinet-cli.ts validate --json`，配 `tools/maintenance/probe-gates.ts` 负控探针）、客户端 DOM + API 双 Oracle 断言（`tests/client/cabinet-ui-slots.spec.ts`）以及第 7 簇行为评测 `checks/eval/cases/cluster_cabinet_customization.yaml`。
 
 ## Alternatives considered
 
@@ -43,7 +43,7 @@ Status: implemented
 - **仅靠 `agent.ctx.tools.restrict({ deny })` 做单席写工具隐藏**：实测 `vendor/dsh/packages/core/tools/src/index.ts` 中 `tools.restrict` 仅过滤 `inherited` 层工具而不裁切作用域 `own` 层（Preset 自身挂载的 `tool-fs` `write`/`edit`），单独使用会在根会话上漏出写工具。
 - **在 Preset 级 `skill-filesystem` 保留全量策展技能并用子层剔除**：DSH `ScopedLayers` 的设计只允许子层覆盖或增量注册而不能删除上层技能，无法实现真正的单席技能白名单隔离。
 - **引入外置向量数据库或第三方 RAG / Eval 框架**：违背零重型第三方包与零外置守护进程边界（见 [V1 外置服务路线否决](../../rejected/architecture/2026-11-27-v1-pivot.md) 与 [重型第三方生态包否决](../../rejected/architecture/2026-11-27-thirdparty-plugin-assembly-and-ecosystem-deps.md)），也增加跨平台打包与损坏恢复成本。
-- **用 `checks/gates/` 手写一份影子蓝图校验器替代调用 `cabinet-cli.mjs`**：会制造双事实源，在 `capabilities.ts` 或 `pack.ts` 演进后产生假绿漂移。
+- **用 `checks/gates/` 手写一份影子蓝图校验器替代调用 `cabinet-cli.ts`**：会制造双事实源，在 `capabilities.ts` 或 `pack.ts` 演进后产生假绿漂移。
 
 ## Consequences
 

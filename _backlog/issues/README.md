@@ -6,7 +6,7 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
-| [261207-ts-03-scripts-and-checks-ts-convergence](261207-ts-03-scripts-and-checks-ts-convergence.md) | 待落地 | [3/3 · Phase 3] 80 份维护脚本与 17 份 `.mjs` 测试迁 TS + `tsx`/Vitest、退役 `.d.mts` 并核销过渡例外（约 2.5–3.5 人日） |
+| （当前无活跃 issue） | — | 已结案问题见 [`../_archive/settled_issues/README.md`](../_archive/settled_issues/README.md) |
 
 ## 写一张卡
 

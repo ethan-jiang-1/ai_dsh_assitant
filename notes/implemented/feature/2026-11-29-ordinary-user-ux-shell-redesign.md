@@ -42,4 +42,4 @@ V3 打通了前台唯一主理人、异步非阻塞回流与动态 Lite-IFC，�
 
 ## Testing
 
-`tests/client/cabinet-ui-slots.spec.ts`、`tests/client/action-board-and-native-ux.spec.ts` 与 `tests/client/slot-runtime-integration.spec.ts` 钉住槽位挂卸、左栏薄壳行动看板（含 `priority: -10` 阴影与 HMR 自动回退原生 `WorkspaceBrowser`）、安全 Brand 点击、暖纸双境、单点降噪与原生 `userQuestions` 芯片桥接；`tests/host/ifc-taint-hardening.spec.ts` 钉住主场随口补充复用活跃事项与污点继承；`tests/host/prompt-and-schema-snapshot.spec.ts` 钉住 `ephemeral` 的防冒充快照；`probes/cdp/webui-frozen-journeys.mjs` 与 `probes/cdp/webui-ux-walk.mjs --dirty-seed` 在真实 Chromium 下验证 Day-0、五条冻结旅程、1440/1280 视口与落盘闭环。
+`tests/client/cabinet-ui-slots.spec.ts`、`tests/client/action-board-and-native-ux.spec.ts` 与 `tests/client/slot-runtime-integration.spec.ts` 钉住槽位挂卸、左栏薄壳行动看板（含 `priority: -10` 阴影与 HMR 自动回退原生 `WorkspaceBrowser`）、安全 Brand 点击、暖纸双境、单点降噪与原生 `userQuestions` 芯片桥接；`tests/host/ifc-taint-hardening.spec.ts` 钉住主场随口补充复用活跃事项与污点继承；`tests/host/prompt-and-schema-snapshot.spec.ts` 钉住 `ephemeral` 的防冒充快照；`probes/cdp/webui-frozen-journeys.ts` 与 `probes/cdp/webui-ux-walk.ts --dirty-seed` 在真实 Chromium 下验证 Day-0、五条冻结旅程、1440/1280 视口与落盘闭环。

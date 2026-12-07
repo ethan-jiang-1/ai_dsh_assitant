@@ -20,7 +20,7 @@ import {
   sanitizeMatters,
   summarizeCabinetFederation,
   summarizeCabinetSession,
-} from '../../probes/diagnose/diagnose-core.mjs'
+} from '../../probes/diagnose/diagnose-core.ts'
 
 const tmpRoot = join(fileURLToPath(new URL('../..', import.meta.url)), 'runtime', 'tmp', 'vitest')
 const temps: string[] = []
@@ -563,7 +563,7 @@ describe('Offline multi-seat diagnosis & incident reconstruction (O3)', () => {
   })
 
   it('recognizes the shared 派单回传 dispatch-result source kind without a false-positive cabinet_calc smell (BUG-162)', () => {
-    // Pin the mirror constant in diagnose-core.mjs to the real cabinet-core value: a rename there
+    // Pin the mirror constant in diagnose-core.ts to the real cabinet-core value: a rename there
     // must fail this test instead of silently re-breaking the probe.
     expect(DISPATCH_RESULT_SOURCE_KIND).toBe('派单回传')
 

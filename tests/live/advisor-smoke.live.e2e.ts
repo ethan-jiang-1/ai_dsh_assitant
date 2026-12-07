@@ -5,13 +5,13 @@
  * `@deepseek-ai/dsh-credentials-local` store (supporting both `deepseek-official` API keys and
  * `deepseek-account` OAuth grants) and that the turn produces a durable effect the test can re-read.
  *
- * Credential resolution (`tools/dev/lib/dev-credentials.mjs`):
+ * Credential resolution (`tools/dev/lib/dev-credentials.ts`):
  * 1. Explicit `DEEPSEEK_API_KEY` env var (CI `.github/workflows/e2e.yml` or one-off override)
  * 2. DSH native `<devHome>/.credentials.yaml` (`runtime/harness-home` or `$ASSISTANT_DSH_HOME`)
  * 3. Legacy `<repo>/.env.local` fallback
  *
  * Keyless / opt-out behaviour: `describe.skipIf(...)` self-skips when no DSH credential is present
- * (or `ASSISTANT_SKIP_LIVE=1`), the `live` lane allows that skip, and `checks/test/run.mjs` prints
+ * (or `ASSISTANT_SKIP_LIVE=1`), the `live` lane allows that skip, and `checks/test/run.ts` prints
  * how many suites were skipped. CI owns the credential preflight (`.github/workflows/e2e.yml`).
  */
 import { existsSync } from 'node:fs'
@@ -19,7 +19,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { createRealCabinetHarness, REPO_ROOT, type RealCabinetHarness } from '../host/helpers/real-cabinet-harness.ts'
-import { describeCredentialSource, resolveDshLiveCredentials } from '../../tools/dev/lib/dev-credentials.mjs'
+import { describeCredentialSource, resolveDshLiveCredentials } from '../../tools/dev/lib/dev-credentials.ts'
 
 const LIVE_CREDS = process.env.ASSISTANT_SKIP_LIVE === '1'
   ? undefined

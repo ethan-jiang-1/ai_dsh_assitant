@@ -58,13 +58,13 @@ pnpm sweep                # 预览 runtime/tmp/ 过期临时文件（加 --apply
 | 顶层目录 | 定位 | 所有者 | 清理策略 |
 |---|---|---|---|
 | `runtime/harness-home/` | 隔离 Dev Home（profiles、凭据、sessions、`cabinet/`） | `tools/dev/setup.sh`、`pnpm dsh` | 持久态；`pnpm sweep` 永不碰，需要复位时重建 profile 或显式清理 |
-| `runtime/state/` | 运行中控制面账本（`start/instance-*.json`、`server.log`） | `tools/dev/start.sh`、`tools/dev/instance.mjs` | 活态控制面；由启停脚本自管 |
+| `runtime/state/` | 运行中控制面账本（`start/instance-*.json`、`server.log`） | `tools/dev/start.sh`、`tools/dev/instance.ts` | 活态控制面；由启停脚本自管 |
 | `runtime/reports/` | 可审阅离线报告（`evals/*.json`、`coverage/`） | `pnpm eval`、`pnpm test:coverage` | 通过 `pnpm sweep --reports [--keep-reports 5] --apply` 按最新份数轮替 |
-| `runtime/tmp/` | 纯临时、可随时回收的 scratch 根 | `tools/dev/tmp.mjs`、测试、探针 | 全部可由 `pnpm sweep` 回收 |
+| `runtime/tmp/` | 纯临时、可随时回收的 scratch 根 | `tools/dev/tmp.ts`、测试、探针 | 全部可由 `pnpm sweep` 回收 |
 
 `runtime/tmp/` 内部只允许两类目录，**禁止直接往 `runtime/tmp/` 根部丢散装 `.log`/`.txt` 文件或随机名目录**：
 
-- **固定工具槽**（登记于 [`tools/dev/tmp.mjs`](../../tools/dev/tmp.mjs) `RUNTIME_TMP_BUCKETS`，Gate 10 禁止脚本绕过手拼）：`vitest/`（测试 `TMPDIR` 与 worker home）、`host/`（`pnpm dsh` `TMPDIR`）、`build-check/`、`verify-bundle/`、`gate-probes/`、`cdp/`（`chrome-profile/`、`shots/`、`frozen/`、`ux-walk/` 等）、`release/`、`evals/`、`npm-cache/`；
+- **固定工具槽**（登记于 [`tools/dev/tmp.ts`](../../tools/dev/tmp.ts) `RUNTIME_TMP_BUCKETS`，Gate 10 禁止脚本绕过手拼）：`vitest/`（测试 `TMPDIR` 与 worker home）、`host/`（`pnpm dsh` `TMPDIR`）、`build-check/`、`verify-bundle/`、`gate-probes/`、`cdp/`（`chrome-profile/`、`shots/`、`frozen/`、`ux-walk/` 等）、`release/`、`evals/`、`npm-cache/`；
 - **手工 / Agent 临时排查槽**：`runtime/tmp/scratch/<topic>/`（脚本里通过 `scratchDir('<topic>')` 获取）。
 
 日常清扫套路：

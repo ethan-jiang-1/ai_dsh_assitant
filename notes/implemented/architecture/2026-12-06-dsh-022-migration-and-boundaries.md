@@ -30,7 +30,7 @@ Status: implemented
 6. **0.2.2 新面显式取舍与 Gate 8 同步**：
    - `cordis.patch.yml` 显式禁用 `ui-agent-team`、`skill-office` 与 `permission`（防止禁用 `ui-permission` 后宿主 `/permission` 斜杠命令仍泄漏至输入栏菜单；保留 `office-kit` 右栏文档预览、`ui-context-menu`、`ui-file-actions`、`ui-file-drag`、`message-quotes`、`deliverable-file-references`、`ui-account-notifications`、`mcp-manager`）；
    - `headless.patch.yml` 同步禁用 `tool-agent-team`（`dev-task` 直接消费同一正本）；
-   - `checks/gates/composition.mjs` 将旧禁用项 `@deepseek-ai/dsh-office-to-pdf` 替换为 `@deepseek-ai/dsh-office-kit` 与 `@deepseek-ai/dsh-skill-office`，并把 `tool-agent-team` 纳入 Headless 必禁清单。
+   - `checks/gates/composition.ts` 将旧禁用项 `@deepseek-ai/dsh-office-to-pdf` 替换为 `@deepseek-ai/dsh-office-kit` 与 `@deepseek-ai/dsh-skill-office`，并把 `tool-agent-team` 纳入 Headless 必禁清单。
 
 ## Alternatives considered
 
@@ -46,6 +46,6 @@ Status: implemented
 
 ## Verification
 
-- Rung 1–4：`tests/host/cabinet-host-hmr-safety.spec.ts`、`tests/host/cabinet-composition.spec.ts`、`tests/host/observability.spec.ts`、`tests/host/security-tool-matrix.spec.ts`、`tests/host/skill-and-form-schema-parity.spec.ts`、`tests/checks/v2-gates.test.mjs`。
+- Rung 1–4：`tests/host/cabinet-host-hmr-safety.spec.ts`、`tests/host/cabinet-composition.spec.ts`、`tests/host/observability.spec.ts`、`tests/host/security-tool-matrix.spec.ts`、`tests/host/skill-and-form-schema-parity.spec.ts`、`tests/checks/v2-gates.test.ts`。
 - Rung 5：`tests/host/prompt-and-schema-snapshot.spec.ts`、`tests/host/scenario-transcript.spec.ts`（双次刷新零 diff 不动点）。
 - 全量门禁与发布验收：`pnpm check`、`pnpm release-smoke`、`pnpm upgrade-smoke`、`pnpm web-install-smoke`、`pnpm cdp:journeys`、`pnpm walk:dirty`。

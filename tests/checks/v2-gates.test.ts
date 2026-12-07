@@ -1,0 +1,2128 @@
+/**
+ * Negative-control (prove-it-red) tests for ALL 16 V2 mechanical gates + `wiring`.
+ */
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { encodeBucketDir, loadBucketSessions } from '../../probes/diagnose/diagnose-core.ts'
+import {
+  corePurityAndSeatHardcodingProblems,
+  dshCrossVersionGuardrailProblems,
+  functionPluginExportShapeProblems,
+  sidebarPreservationProblems,
+  presetIsolationProblems,
+  protocolConstantSyncProblems,
+  clientAntiPatternProblems,
+  privateMockRegressionProblems,
+  hostFsGatewayProblems,
+  topLevelAwaitProblems,
+  pluginEntryExtraExportProblems,
+  unknownCastRatchetProblems,
+  clientDomainGraphProblems,
+  pinProblems,
+  tagVersionProblems,
+  dependencyPoseProblems,
+  packageBuildFreshnessProblems,
+  clientScriptSafetyProblems,
+  importResolutionProblems,
+  runtimeTsconfigProblems,
+  gateWiringProblems,
+  languageDisciplineProblems,
+  exportJsdocProblems,
+  compositionHygieneProblems,
+  clientSlotTargetProblems,
+  clientStyleTokenProblems,
+  dshHomeInheritanceProblems,
+  scratchPathProblems,
+  machineLocalPathProblems,
+  commitSafetyProblems,
+  trackedContentProblems,
+  selfContainmentProblems,
+  builtEsmExportProblems,
+  publishedClosureProblems,
+  nodeNextTypesProblems,
+  docsLinksAndPathsProblems,
+  docsBacklogLinkProblems,
+  backlogConsistencyProblems,
+  skillsHomeProblems,
+  noteTreeProblems,
+  noteFormatProblems,
+  noteBodyProblems,
+  noteOwnerProblems,
+  adrDiscoveryGuardProblems,
+  liveNotePointerProblems,
+  noteArchiveProblems,
+} from '../../checks/verify/verify-checks.ts'
+import { nonEmptyCorpusProblems } from '../../checks/gates/shared.ts'
+import { vendorStatusProblems } from '../../checks/gates/vendor-release.ts'
+import { noteContentHash } from '../../checks/gates/notes.ts'
+import { PERMANENT_NON_TS_ALLOWLIST } from '../../checks/gates/resolution.ts'
+import { syncPreconditionProblems } from '../../tools/maintenance/sync-bookkeeping.ts'
+
+const dirs: string[] = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+/** Write a fixture file, creating its parent directories. */
+function writeFixture(root: string, rel: string, body: string): string {
+  const path = join(root, rel)
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, body, 'utf8')
+  return path
+}
+
+const VALID_IMPLEMENTED_NOTE = `# Agent Note: A decision
+
+Status: implemented
+
+## Problem
+
+Why.
+
+## Decision
+
+What.
+
+## Alternatives considered
+
+**Something else** — rejected because.
+
+## Consequences
+
+Cost and gain.
+`
+
+const VALID_ARCHIVED_NOTE = `# Agent Note: A frozen decision
+
+Status: implemented
+Archived: 2026-11-30
+
+## Problem
+
+Why.
+
+## Decision
+
+What.
+`
+
+describe('V2 Group A gates (1–4): architecture boundaries', () => {
+  it('gate 1 catches @deepseek-ai/* in cabinet-core and hardcoded showcase seat IDs while allowing criterion IDs', () => {
+    const problems = corePurityAndSeatHardcodingProblems({
+      corePkgText: JSON.stringify({ name: 'cabinet-core', dependencies: { '@deepseek-ai/cordis': '^1.0.0' } }),
+      coreSources: [{ path: 'packages/cabinet-core/src/bad.ts', text: "import { Context } from '@deepseek-ai/cordis'\n" }],
+      runtimeSources: [
+        { path: 'packages/cabinet-core/src/ok.ts', text: "export const ID = 'research-synthesis'\n" },
+        { path: 'packages/dsh-smart-assistant/src/bad.ts', text: "const seat = 'chief'; const f = 'finance'\n" },
+      ],
+    })
+    expect(problems.some(p => p.includes('forbidden dependencies.@deepseek-ai/cordis'))).toBe(true)
+    expect(problems.some(p => p.includes('imports @deepseek-ai/*'))).toBe(true)
+    expect(problems.some(p => p.includes("'chief'") && p.includes("'finance'"))).toBe(true)
+    expect(problems.some(p => p.includes('ok.ts'))).toBe(false)
+  })
+
+  it('gate 2 catches roots(), resume(), settings.register(), session JSONL writes, and non-ContextFormed MessageSourceMap', () => {
+    const problems = dshCrossVersionGuardrailProblems({
+      sources: [{
+        path: 'packages/dsh-smart-assistant/src/bad.ts',
+        text: [
+          'ctx.agents.roots()',
+          'ctx.agents.resume(id)',
+          'ctx.settings.register({})',
+          'writeFileSync("session.v4.jsonl", "{}")',
+          'interface MessageSourceMap { cabinet: { from: string } }',
+        ].join('\n'),
+      }],
+    })
+    expect(problems).toHaveLength(5)
+  })
+
+  it('gate 2 (5th guardrail) rejects a default export on a function plugin entry and a missing named export, and passes a namespace-only entry', () => {
+    const withDefault = functionPluginExportShapeProblems({
+      entries: [{
+        path: 'packages/dsh-smart-assistant/src/index.ts',
+        text: [
+          "export const name = 'cabinet-host'",
+          "export const inject = ['tools'] as const",
+          'export function apply(ctx) {}',
+          'export default { name, inject, apply }',
+          '// export default commented out must not count',
+        ].join('\n'),
+      }],
+    })
+    expect(withDefault).toHaveLength(1)
+    expect(withDefault[0]).toContain('export default')
+    expect(withDefault[0]).toContain('postmortem 0001')
+
+    const asDefault = functionPluginExportShapeProblems({
+      entries: [{ path: 'x.ts', text: 'export { apply as default }' }],
+    })
+    expect(asDefault.filter(p => p.includes('export default'))).toHaveLength(1)
+
+    const missingInject = functionPluginExportShapeProblems({
+      entries: [{ path: 'x.ts', text: "export const name = 'x'\nexport function apply() {}" }],
+    })
+    expect(missingInject).toEqual(['x.ts: function plugin entry must named-export inject'])
+
+    const namespaceOnly = functionPluginExportShapeProblems({
+      entries: [{
+        path: 'ok.ts',
+        text: "export const name = 'ok'\nexport const inject = ['tools'] as const\nexport function apply() {}",
+      }],
+    })
+    expect(namespaceOnly).toEqual([])
+
+    const viaExportList = functionPluginExportShapeProblems({
+      entries: [{ path: 'list.ts', text: "const n = 'x'\nconst i = ['a']\nfunction a() {}\nexport { n as name, i as inject, a as apply }" }],
+    })
+    expect(viaExportList).toEqual([])
+  })
+
+  it('gate 3 forbids disabling native ui-sidebar', () => {
+    const problems = sidebarPreservationProblems({
+      yamlFiles: [{ path: 'cordis.patch.yml', text: '- id: ui-sidebar\n  disabled: true\n' }],
+    })
+    expect(problems).toHaveLength(1)
+  })
+
+  it('gate 4 enforces global tool-working-directory disablement and three-tier isolation', () => {
+    const badPatch = `
+- insert:
+    - id: preset-cabinet-general
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: cabinet-general
+        plugins:
+          - id: sub
+            name: '@deepseek-ai/dsh-tool-subagent'
+            config:
+              agentPreset: standard
+          - id: bad-fs-skills
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              customSkillDirs:
+                - !!js join(resolveDshHome(), 'cabinet', 'skills')
+    - id: preset-cabinet-external
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: cabinet-external
+        plugins:
+          - id: bad-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+    - id: preset-cabinet-sealed
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: cabinet-sealed
+        plugins:
+          - id: bad-web
+            name: '@deepseek-ai/dsh-tool-web'
+`
+
+    const problems = presetIsolationProblems({ patchText: badPatch })
+    expect(problems.some(p => p.includes('tool-working-directory'))).toBe(true)
+    expect(problems.some(p => p.includes('cabinet-external') && p.includes('dsh-tool-bash'))).toBe(true)
+    expect(problems.some(p => p.includes('cabinet-sealed') && p.includes('dsh-tool-web'))).toBe(true)
+    expect(problems.some(p => p.includes('agentPreset'))).toBe(true)
+    expect(problems.some(p => p.includes('BUG-442') && p.includes('cabinet/skills'))).toBe(true)
+  })
+
+  it('gate 2 hostFsGatewayProblems blocks raw readFileSync/lstatSync in verify-tool.ts and raw writeFileSync/appendFileSync outside gateway/observability', () => {
+    const clean = hostFsGatewayProblems({
+      hostSources: [
+        { path: 'packages/dsh-smart-assistant/src/host/verify-tool.ts', text: "import { resolveAndReadFencedDeliverableTarget } from './host-fs-gateway.ts'\n" },
+        { path: 'packages/dsh-smart-assistant/src/host/host-fs-gateway.ts', text: "writeFileSync(p, 'ok')\nappendFileSync(p, 'ok')\n" },
+        { path: 'packages/dsh-smart-assistant/src/host/observability.ts', text: 'appendFileSync(logPath, line)\n' },
+      ],
+    })
+    expect(clean).toEqual([])
+
+    const bad = hostFsGatewayProblems({
+      hostSources: [
+        { path: 'packages/dsh-smart-assistant/src/host/verify-tool.ts', text: "import { readFileSync, lstatSync } from 'node:fs'\nconst x = readFileSync(p, 'utf8')\n" },
+        { path: 'packages/dsh-smart-assistant/src/host/brain-hooks.ts', text: "appendFileSync(draftPath, line, 'utf8')\n" },
+        { path: 'packages/dsh-smart-assistant/src/host/cabinet-routes.ts', text: "writeFileSync(userMd, content, 'utf8')\n" },
+      ],
+    })
+    expect(bad.some(p => p.includes('verify-tool.ts') && p.includes('host-fs-gateway'))).toBe(true)
+    expect(bad.some(p => p.includes('brain-hooks.ts') && p.includes('writeFileSync/appendFileSync'))).toBe(true)
+    expect(bad.some(p => p.includes('cabinet-routes.ts') && p.includes('writeFileSync/appendFileSync'))).toBe(true)
+
+    const clientMockBad = privateMockRegressionProblems({
+      testSources: [
+        { path: 'tests/client/some-unit.spec.ts', text: "ctx.provide('sessions', { list: {} })\n" },
+        { path: 'tests/client/slot-runtime-integration.spec.ts', text: "ctx.provide('sessions', kit.sessions)\n" },
+        { path: 'tests/composition/bad.e2e.ts', text: "ctx.provide('tools', {})\n" },
+      ],
+    })
+    expect(clientMockBad).toHaveLength(2)
+    expect(clientMockBad[0]).toContain('dsh-client-contract-harness')
+    expect(clientMockBad[1]).toContain('mountAgentLoopTestDependencies')
+  })
+
+  it('gate 2 AST route guard catches root-absolute /api & /plugins request targets and location-based bases while allowing document-relative routes', () => {
+    const clean = clientAntiPatternProblems({
+      clientSources: [{
+        path: 'packages/dsh-smart-assistant/src/client/api.ts',
+        text: [
+          '/** Comment mentioning /api/cabinet.* is ignored by AST */',
+          "export const run = (fetchFn) => fetchFn('api/cabinet.state')",
+          "export const run2 = () => fetch('plugins/dsh-smart-assistant/index.js')",
+        ].join('\n'),
+      }],
+    })
+    expect(clean).toEqual([])
+
+    const bad = clientAntiPatternProblems({
+      clientSources: [{
+        path: 'packages/dsh-smart-assistant/src/client/bad-routes.ts',
+        text: [
+          "fetch('/api/cabinet.state')",
+          "callJson(fetchFn, '/api/cabinet.matters')",
+          "new EventSource('/api/events')",
+          'fetch(`${window.location.origin}/api/cabinet.state`)',
+          "el.src = '/plugins/dsh-smart-assistant/index.js'",
+        ].join('\n'),
+      }],
+    })
+    expect(bad).toHaveLength(5)
+    expect(bad.every(p => p.includes('bad-routes.ts'))).toBe(true)
+  })
+})
+
+describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
+  it('wiring catches any exported gate core not invoked by checks/verify/run.mjs (including multi-line imports and comments)', () => {
+    const problems = gateWiringProblems({
+      exportedCores: { usedGate: () => [], unusedGate: () => [], commentedOnly: () => [] },
+      verifySource: [
+        'import {',
+        '  usedGate,',
+        '  unusedGate,',
+        '  commentedOnly,',
+        "} from './verify-checks.mjs'",
+        '// commentedOnly()',
+        "check('x', () => usedGate())",
+      ].join('\n'),
+    })
+    expect(problems).toHaveLength(2)
+    expect(problems.some(p => p.includes('unusedGate'))).toBe(true)
+    expect(problems.some(p => p.includes('commentedOnly'))).toBe(true)
+  })
+
+  it('gate 8c AST SlotMap guard catches unknown slot targets in slots.register, slots.inject, and tuple arrays while passing declared keys', () => {
+    const vendorSlotSources = [{
+      path: 'vendor/dsh/packages/client/ui-sidebar/src/client/contract/slots.ts',
+      text: [
+        "declare module '@deepseek-ai/dsh-client-ui-slots' {",
+        '  interface SlotMap {',
+        "    'sidebar.workspaces': { kind: 'single'; scope: 'root' }",
+        "    'sidebar.brand.mark': { kind: 'single'; scope: 'root' }",
+        '  }',
+        '}',
+      ].join('\n'),
+    }]
+
+    const clean = clientSlotTargetProblems({
+      vendorSlotSources,
+      clientSources: [{
+        path: 'packages/dsh-smart-assistant/src/client/ok.ts',
+        text: [
+          "slots.inject('sidebar.workspaces', () => slots.register({ name: 'sidebar.workspaces' }, Comp))",
+          "const defs = [['sidebar.brand.mark', 'id', 10, Comp]]",
+          'defs.map(([name, id, order, comp]) => slots.inject(name, () => slots.register({ name, id, order }, comp)))',
+        ].join('\n'),
+      }],
+    })
+    expect(clean).toEqual([])
+
+    const bad = clientSlotTargetProblems({
+      vendorSlotSources,
+      clientSources: [{
+        path: 'packages/dsh-smart-assistant/src/client/bad-slot.ts',
+        text: [
+          "slots.register({ name: 'sidebar.renamed_upstream' }, Comp)",
+          "slots.inject('sidebar.missing_inject', () => null)",
+          "const defs = [['sidebar.missing_tuple', 'id', 10, Comp]]",
+          'defs.map(([name, id, order, comp]) => slots.inject(name, () => slots.register({ name, id, order }, comp)))',
+        ].join('\n'),
+      }],
+    })
+    expect(bad).toHaveLength(3)
+    expect(bad.some(p => p.includes('sidebar.renamed_upstream'))).toBe(true)
+    expect(bad.some(p => p.includes('sidebar.missing_inject'))).toBe(true)
+    expect(bad.some(p => p.includes('sidebar.missing_tuple'))).toBe(true)
+
+    const emptyVendor = clientSlotTargetProblems({ vendorSlotSources: [], clientSources: [] })
+    expect(emptyVendor).toHaveLength(1)
+    expect(emptyVendor[0]).toContain('zero SlotMap keys')
+  })
+
+  it('gate 5a rejects any modification or untracked file inside read-only vendor/dsh and missing checkout', () => {
+    expect(vendorStatusProblems('')).toEqual([])
+    const trackedProblems = vendorStatusProblems(' M packages/core/tools/src/index.ts\n')
+    expect(trackedProblems).toHaveLength(1)
+    expect(trackedProblems[0]).toContain('read-only')
+
+    const untrackedProblems = vendorStatusProblems('?? packages/core/tools/src/hack.ts\n')
+    expect(untrackedProblems).toHaveLength(1)
+    expect(untrackedProblems[0]).toContain('untracked')
+
+    const emptyRepo = mkdtempSync(join(tmpdir(), 'v2-pin-'))
+    dirs.push(emptyRepo)
+    expect(pinProblems(emptyRepo).some(p => p.includes('vendor/dsh is not checked out'))).toBe(true)
+  })
+
+  it('gate 5a rejects branch checkout, non-tag commit, dirty edit, and untracked file in real git fixture', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'v2-pin-real-'))
+    dirs.push(repo)
+    const vendorDir = join(repo, 'vendor', 'dsh')
+    writeFixture(repo, '.gitmodules', '[submodule "vendor/dsh"]\n\tpath = vendor/dsh\n\turl = https://example.com/dsh.git\n')
+    writeFixture(vendorDir, 'packages/core/tools/src/index.ts', 'export const ok = true\n')
+
+    const gitV = (args: readonly string[]): string => execFileSync('git', ['-C', vendorDir, ...args], { encoding: 'utf8' }).trim()
+    gitV(['init'])
+    gitV(['config', 'user.email', 'test@example.com'])
+    gitV(['config', 'user.name', 'Test'])
+    gitV(['add', '.'])
+    gitV(['commit', '-m', 'init'])
+    gitV(['tag', 'dsh-v0.2.1-rc.5'])
+    const sha = gitV(['rev-parse', 'HEAD'])
+    gitV(['checkout', '--detach', 'dsh-v0.2.1-rc.5'])
+
+    writeFixture(repo, 'vendor/UPSTREAM.md', `| 钉住的 tag | \`dsh-v0.2.1-rc.5\` |\n| 精确 SHA | \`${sha}\` |\n`)
+    expect(pinProblems(repo)).toEqual([])
+
+    // Untracked file inside vendor/dsh
+    writeFixture(vendorDir, 'hack.ts', 'export const hack = 1\n')
+    expect(pinProblems(repo).some(p => p.includes('untracked'))).toBe(true)
+    rmSync(join(vendorDir, 'hack.ts'))
+
+    // Modified tracked file inside vendor/dsh
+    writeFixture(vendorDir, 'packages/core/tools/src/index.ts', 'export const ok = false\n')
+    expect(pinProblems(repo).some(p => p.includes('modified/staged'))).toBe(true)
+    gitV(['checkout', '--', 'packages/core/tools/src/index.ts'])
+
+    // Checked out on a local branch instead of detached tag
+    gitV(['checkout', '-b', 'local-hack'])
+    expect(pinProblems(repo).some(p => p.includes('must stay detached at the pinned tag, not on branch "local-hack"'))).toBe(true)
+
+    // Extra commit ahead of tag
+    writeFixture(vendorDir, 'packages/core/tools/src/index.ts', 'export const ahead = true\n')
+    gitV(['add', '.'])
+    gitV(['commit', '-m', 'ahead'])
+    gitV(['checkout', '--detach', 'HEAD'])
+    expect(pinProblems(repo).some(p => p.includes('not at an exact release tag'))).toBe(true)
+  })
+
+  it('sync-dsh precondition guard requires --confirm-human-sync, --tag, and clean vendor/dsh', () => {
+    expect(syncPreconditionProblems({ tag: 'dsh-v0.2.1-rc.5', confirmHumanSync: false, vendorStatus: '' }).some(p => p.includes('--confirm-human-sync'))).toBe(true)
+    expect(syncPreconditionProblems({ tag: '', confirmHumanSync: true, vendorStatus: '' }).some(p => p.includes('--tag'))).toBe(true)
+    expect(syncPreconditionProblems({ tag: 'dsh-v0.2.1-rc.5', confirmHumanSync: true, vendorStatus: ' M foo.ts\n' }).some(p => p.includes('dirty'))).toBe(true)
+    expect(syncPreconditionProblems({ tag: 'dsh-v0.2.1-rc.5', confirmHumanSync: true, vendorStatus: '' })).toEqual([])
+  })
+
+  it('gate 5b exempts archive/* tags while still flagging mismatched semver release tags', () => {
+    const problems = tagVersionProblems({
+      tags: [
+        { name: 'archive/v1-pre-cabinet-pivot', version: '0.1.13' },
+        { name: '0.1.12', version: '0.1.12' },
+        { name: '0.2.0', version: '0.1.13' },
+      ],
+    })
+    expect(problems).toHaveLength(1)
+    expect(problems[0]).toContain('tag 0.2.0')
+  })
+
+  it('gate 6 catches dependency pose errors, missing/stale tsconfig paths, and unwired tsconfig.tsx.json', () => {
+    const root = mkdtempSync(join(tmpdir(), 'v2-gate6-'))
+    dirs.push(root)
+    const pkgPath = join(root, 'package.json')
+    const rootPkgPath = join(root, 'root-package.json')
+    const upstreamPath = join(root, 'UPSTREAM.md')
+    const verifyPath = join(root, 'release-verification.json')
+    writeFileSync(pkgPath, JSON.stringify({
+      dependencies: { '@deepseek-ai/cordis': '^4.0.0', 'cabinet-core': 'workspace:*' },
+      scripts: { typecheck: 'tsc' },
+      engines: { node: '>=22' },
+    }), 'utf8')
+    writeFileSync(rootPkgPath, JSON.stringify({ scripts: { typecheck: 'tsc' } }), 'utf8')
+    writeFileSync(upstreamPath, '| 钉住的 tag | `dsh-v0.2.1-rc.5` |\n', 'utf8')
+    writeFileSync(verifyPath, JSON.stringify({ dshReleases: { '0.2.0-rc.2': 'verified' } }), 'utf8')
+
+    const depProblems = dependencyPoseProblems({
+      packageJsonPath: pkgPath,
+      upstreamPath,
+      rootPackageJsonPath: rootPkgPath,
+      verificationPath: verifyPath,
+    })
+    expect(depProblems.some(p => p.includes('dependencies.@deepseek-ai/cordis'))).toBe(true)
+    expect(depProblems.some(p => p.includes('dependencies.cabinet-core'))).toBe(true)
+    expect(depProblems.some(p => p.includes('--noEmit'))).toBe(true)
+    expect(depProblems.some(p => p.includes('prepack'))).toBe(true)
+    expect(depProblems.some(p => p.includes('prepublishOnly'))).toBe(true)
+    const shallowPrepublish = join(root, 'pkg-shallow-prepublish.json')
+    writeFileSync(shallowPrepublish, JSON.stringify({
+      scripts: { typecheck: 'tsc --noEmit', prepack: 'echo ok', prepublishOnly: 'echo workspace:' },
+      engines: { dsh: '>=0.2.1-rc.5', node: '>=22', pnpm: '>=10.6.0' },
+    }), 'utf8')
+    const shallowDepProblems = dependencyPoseProblems({
+      packageJsonPath: shallowPrepublish,
+      upstreamPath,
+      verificationPath: verifyPath,
+    })
+    expect(shallowDepProblems.some(p => p.includes('prepublishOnly') && p.includes('optionalDependencies'))).toBe(true)
+    expect(depProblems.some(p => p.includes('cabinet-core'))).toBe(true)
+    expect(depProblems.some(p => p.includes('engines.dsh is missing'))).toBe(true)
+    expect(depProblems.some(p => p.includes('0.2.1-rc.5'))).toBe(true)
+
+    const resProblems = importResolutionProblems({
+      repoRoot: root,
+      baseText: '"@deepseek-ai/cordis": ["./vendor/dsh/vendor/cordis/src"],\n"@deepseek-ai/stale-v1": ["./vendor/dsh/stale"]',
+      sources: [{ path: 'src/a.ts', text: "import { x } from '@deepseek-ai/dsh-tools'\nimport { Context } from '@deepseek-ai/cordis'\n" }],
+      exists: () => false,
+    })
+    expect(resProblems.some(p => p.includes('dsh-tools') && p.includes('no paths entry'))).toBe(true)
+    expect(resProblems.some(p => p.includes('cordis') && p.includes('no index.ts'))).toBe(true)
+    expect(resProblems.some(p => p.includes('stale-v1') && p.includes('never imported'))).toBe(true)
+
+    const tsxProblems = runtimeTsconfigProblems({
+      runtimeText: '{}',
+      launcherText: 'node bin.js',
+      loadedByBoot: ['@deepseek-ai/dsh-app-boot'],
+    })
+    expect(tsxProblems).toHaveLength(3)
+  })
+
+  it('gate 6a rejects workspace: engines.dsh, incompatible engines.dsh for pinned DSH, Node 22 drift vs vendor/dsh, and cross-package version drift', () => {
+    const root = mkdtempSync(join(tmpdir(), 'v2-gate6-compat-'))
+    dirs.push(root)
+    const upstreamPath = join(root, 'UPSTREAM.md')
+    const verifyPath = join(root, 'release-verification.json')
+    const vendorPkgPath = join(root, 'vendor-package.json')
+    const rootPkgPath = join(root, 'root-package.json')
+    const corePkgPath = join(root, 'core-package.json')
+    const pkgPath = join(root, 'pkg.json')
+
+    writeFileSync(upstreamPath, '| 钉住的 tag | `dsh-v0.2.2-rc.5` |\n', 'utf8')
+    writeFileSync(verifyPath, JSON.stringify({ dshReleases: { '0.2.2-rc.5': 'verified' } }), 'utf8')
+    writeFileSync(vendorPkgPath, JSON.stringify({ version: '0.2.2-rc.5', engines: { node: '>=24.9.0' } }), 'utf8')
+    writeFileSync(rootPkgPath, JSON.stringify({ version: '0.3.0', engines: { node: '>=22.19.0' }, scripts: { typecheck: 'pnpm --filter cabinet-core run typecheck' } }), 'utf8')
+    writeFileSync(corePkgPath, JSON.stringify({ version: '0.2.0', engines: { node: '>=22.19.0' } }), 'utf8')
+
+    // 1. workspace: engines.dsh + Node 22 floor + version drift across root/core
+    writeFileSync(pkgPath, JSON.stringify({
+      version: '0.3.0',
+      scripts: { typecheck: 'tsc --noEmit', prepack: 'echo ok', prepublishOnly: 'echo workspace: optionalDependencies' },
+      engines: { dsh: 'workspace:^', node: '>=22.19.0', pnpm: '>=10.6.0' },
+    }), 'utf8')
+    const wsProblems = dependencyPoseProblems({
+      packageJsonPath: pkgPath,
+      upstreamPath,
+      rootPackageJsonPath: rootPkgPath,
+      corePackageJsonPath: corePkgPath,
+      vendorPackageJsonPath: vendorPkgPath,
+      verificationPath: verifyPath,
+    })
+    expect(wsProblems.some(p => p.includes('engines.dsh') && p.includes('workspace:'))).toBe(true)
+    expect(wsProblems.some(p => p.includes('engines.node') && p.includes('24.9.0'))).toBe(true)
+    expect(wsProblems.some(p => p.includes('cabinet-core') && p.includes('0.2.0'))).toBe(true)
+
+    // 2. Valid SemVer engines.dsh that excludes the pinned DSH version
+    writeFileSync(pkgPath, JSON.stringify({
+      version: '0.3.0',
+      scripts: { typecheck: 'tsc --noEmit', prepack: 'echo ok', prepublishOnly: 'echo workspace: optionalDependencies' },
+      engines: { dsh: '>=0.2.1-rc.5 <0.2.2-0', node: '>=24.9.0', pnpm: '>=10.6.0' },
+    }), 'utf8')
+    writeFileSync(rootPkgPath, JSON.stringify({ version: '0.3.0', engines: { node: '>=24.9.0' }, scripts: { typecheck: 'pnpm --filter cabinet-core run typecheck' } }), 'utf8')
+    writeFileSync(corePkgPath, JSON.stringify({ version: '0.3.0', engines: { node: '>=24.9.0' } }), 'utf8')
+    const rangeProblems = dependencyPoseProblems({
+      packageJsonPath: pkgPath,
+      upstreamPath,
+      rootPackageJsonPath: rootPkgPath,
+      corePackageJsonPath: corePkgPath,
+      vendorPackageJsonPath: vendorPkgPath,
+      verificationPath: verifyPath,
+    })
+    expect(rangeProblems.some(p => p.includes('engines.dsh') && p.includes('0.2.2-rc.5'))).toBe(true)
+
+    // 3. Fully aligned 0.2.2 + Node 24.9+ passes cleanly
+    writeFileSync(pkgPath, JSON.stringify({
+      version: '0.3.0',
+      scripts: { typecheck: 'tsc --noEmit', prepack: 'echo ok', prepublishOnly: 'echo workspace: optionalDependencies' },
+      engines: { dsh: '>=0.2.2-rc.5 <0.3.0-0', node: '>=24.9.0', pnpm: '>=10.6.0' },
+    }), 'utf8')
+    expect(dependencyPoseProblems({
+      packageJsonPath: pkgPath,
+      upstreamPath,
+      rootPackageJsonPath: rootPkgPath,
+      corePackageJsonPath: corePkgPath,
+      vendorPackageJsonPath: vendorPkgPath,
+      verificationPath: verifyPath,
+    })).toEqual([])
+  })
+
+  it('gate 7 catches stale/failed tsdown rebuilds, non-platform client imports, ESM leakage, syntax errors, and missing __ModuleLoader__', () => {
+    const root = mkdtempSync(join(tmpdir(), 'v2-gate7-'))
+    dirs.push(root)
+    const pkgDir = join(root, 'pkg')
+    const clientDir = join(pkgDir, 'src', 'client')
+    const libDir = join(pkgDir, 'lib', 'client')
+    mkdirSync(clientDir, { recursive: true })
+    mkdirSync(libDir, { recursive: true })
+    writeFileSync(join(pkgDir, 'tsdown.node.config.ts'), 'export default {}\n', 'utf8')
+    const emptyPkg = join(root, 'empty-pkg')
+    mkdirSync(join(emptyPkg, 'src', 'client'), { recursive: true })
+    writeFileSync(join(emptyPkg, 'src', 'client', 'index.ts'), 'export const inject = [] as const\nexport function apply() {}\n', 'utf8')
+    expect(packageBuildFreshnessProblems({
+      packageDir: emptyPkg,
+      scratchDir: join(root, 'scratch-empty'),
+      label: 'empty-pkg',
+    }).some(p => p.includes('lib` is missing'))).toBe(true)
+    expect(clientScriptSafetyProblems({
+      clientDir: join(emptyPkg, 'src', 'client'),
+      bundlePath: join(emptyPkg, 'lib', 'client', 'index.js'),
+    }).some(p => p.includes('missing browser bundle'))).toBe(true)
+
+    const buildProblems = packageBuildFreshnessProblems({
+      packageDir: pkgDir,
+      scratchDir: join(root, 'scratch'),
+      binDir: join(root, 'missing-bin'),
+      label: 'pkg',
+    })
+    expect(buildProblems.some(p => p.includes('Node tsdown rebuild failed'))).toBe(true)
+
+    writeFileSync(
+      join(clientDir, 'index.ts'),
+      [
+        "import React from 'react'",
+        "import { readFileSync } from 'node:fs'",
+        "import { uniq } from 'lodash'",
+        'console.log(React, readFileSync, uniq)',
+        'export const inject = [] as const',
+        'export function apply() {}',
+      ].join('\n'),
+      'utf8',
+    )
+    const bundlePath = join(libDir, 'index.js')
+    writeFileSync(bundlePath, 'const broken = (\n', 'utf8')
+    const syntaxProblems = clientScriptSafetyProblems({ clientDir, bundlePath })
+    expect(syntaxProblems.some(p => p.includes('Node builtin import "node:fs"'))).toBe(true)
+    expect(syntaxProblems.some(p => p.includes('disallowed runtime import "lodash"'))).toBe(true)
+    expect(syntaxProblems.some(p => p.includes('disallowed runtime import "react"'))).toBe(false)
+    expect(syntaxProblems.some(p => p.includes('classic script'))).toBe(true)
+
+    writeFileSync(
+      bundlePath,
+      'export const leak = 1; const x = require("lodash"); window.__OtherLoader__.load({});\n',
+      'utf8',
+    )
+    const builtProblems = clientScriptSafetyProblems({ clientDir, bundlePath })
+    expect(builtProblems.some(p => p.includes('__ModuleLoader__.load'))).toBe(true)
+    expect(builtProblems.some(p => p.includes('top-level ESM export modifier'))).toBe(true)
+    expect(builtProblems.some(p => p.includes('built bundle require("lodash")'))).toBe(true)
+  })
+
+  it('gate 8 catches non-closure experimental packages, missing exports when lib/ is absent, missing headless cabinet-roster disablement, unknown vendor override ids, and headless goal/compact drift', () => {
+    const problems = compositionHygieneProblems({
+      yamlFiles: [],
+      vendorBundleYamlFiles: [{ path: 'base/cordis.patch.yml', text: '- id: ui-plan\n- id: tool-goal\n' }],
+      patchText: '- id: foo\n  name: "@deepseek-ai/dsh-tool-session-query"\n- id: bar\n  name: "@deepseek-ai/dsh-office-kit"\n- id: baz\n  name: "@deepseek-ai/dsh-skill-office"\n- id: ui-typo-ghost\n  disabled: true\n- insert:\n  - id: preset-cabinet-general\n    config:\n      plugins:\n        - id: persona\n          config: { prefix: "ok" }\n        - id: agent-instructions\n          config: { maxBytes: 1 }\n        - id: skill-filesystem\n          config: { includeDefaultRoots: false }\n',
+      headlessText: '- id: other\n  disabled: true\n- insert:\n  - id: agent-preset-registry\n    config: { default: cabinet-general }\n- id: system-prompt\n  config: { personaPrefix: "ok" }\n- id: agent-instructions\n  config: { maxBytes: 1 }\n- id: skill-filesystem\n  config: { includeDefaultRoots: false }\n',
+      packageManifest: { exports: { '.': { default: './lib/index.js' } } },
+      productDocText: '| `ui-typo-ghost` | `disabled: true` | test |\n',
+      packageDir: '/nonexistent',
+    })
+    expect(problems.some(p => p.includes('dsh-tool-session-query'))).toBe(true)
+    expect(problems.some(p => p.includes('dsh-office-kit'))).toBe(true)
+    expect(problems.some(p => p.includes('dsh-skill-office'))).toBe(true)
+    expect(problems.some(p => p.includes('cabinet-roster'))).toBe(true)
+    expect(problems.some(p => p.includes('exports["."]') && p.includes('missing target ./lib/index.js'))).toBe(true)
+    expect(problems.some(p => p.includes('ui-typo-ghost') && p.includes('does not exist in vendor/dsh bundles'))).toBe(true)
+    expect(problems.some(p => p.includes('must disable "tool-goal"'))).toBe(true)
+    expect(problems.some(p => p.includes('must disable "tool-agent-team"'))).toBe(true)
+  })
+})
+
+describe('V2 Group C–D gates (9–16): safety, self-containment & docs', () => {
+  it('gates 9, 10, 11, 12, 13, 14, 15, and 16 all catch their target regressions', () => {
+    // Gates 9 & 10 (+ BUG-311: shell globs `/*` & JS regex quotes `/[^']/` must not blind comment stripping)
+    expect(dshHomeInheritanceProblems([{ path: 'tools/x.mjs', text: 'const h = process.env.DSH_HOME || homedir()' }])).toHaveLength(1)
+    expect(scratchPathProblems([{ path: 'tools/x.mjs', text: 'const d = tmpdir()' }])).toHaveLength(1)
+    expect(scratchPathProblems([{ path: 'tools/x.mjs', text: "const d = join(repoRoot, 'runtime', 'tmp', 'rogue')" }])).toHaveLength(1)
+    expect(scratchPathProblems([{ path: 'tools/dev/leak.sh', text: 'ls /* >/dev/null\ncp a /tmp/leak\n' }])).toHaveLength(1)
+    expect(scratchPathProblems([{ path: 'tools/dev/regex.ts', text: "const r = /[^']/;\nconst s = tmpdir();\n" }])).toHaveLength(1)
+
+    // Gate 11: commit safety, residue, oversized blob, machine-local paths
+    expect(commitSafetyProblems({
+      mustIgnore: ['runtime/tmp/x'],
+      mustTrack: ['AGENTS.md'],
+      isIgnored: p => p === 'AGENTS.md',
+    })).toHaveLength(2)
+    expect(trackedContentProblems({
+      files: [
+        { path: 'packages/dsh-smart-assistant/lib/index.js', size: 10 },
+        { path: 'docs/huge.bin', size: 2 * 1024 * 1024 },
+      ],
+    })).toHaveLength(2)
+    expect(machineLocalPathProblems([{ path: 'docs/a.md', text: 'Path: ' + '/Users' + '/alice/secret/file' }])).toHaveLength(1)
+
+    // Gate 12: leftover cabinet-core + dynamic/require escape + re-export + erased const enum import (BUG-315)
+    expect(selfContainmentProblems({
+      repoRoot: '/repo',
+      packageDir: '/repo/packages/dsh-smart-assistant',
+      files: [
+        { path: '/repo/packages/dsh-smart-assistant/src/dyn.ts', text: "await import('../../../tools/dev/tmp.mjs')\nrequire('../../../tools/a.mjs')\nimport '../../../outside.mjs'\n" },
+      ],
+      libFiles: [{ path: '/repo/packages/dsh-smart-assistant/lib/index.d.ts', text: "export * from 'cabinet-core'\n" }],
+    })).toHaveLength(4)
+    expect(builtEsmExportProblems({
+      libFiles: [],
+      resolvePackageExports: () => [],
+    }).some(p => p.includes('built Node JS artifacts are missing'))).toBe(true)
+    const esmProblems = builtEsmExportProblems({
+      libFiles: [{
+        path: 'packages/dsh-smart-assistant/lib/index.js',
+        text: 'import { FiberState, Service } from "@deepseek-ai/cordis";\nexport { MissingReexport } from "@deepseek-ai/cordis";\n',
+      }],
+      resolvePackageExports: () => ['Service', 'Context'],
+    })
+    expect(esmProblems).toHaveLength(2)
+    expect(esmProblems[0]).toContain('FiberState')
+    expect(esmProblems[1]).toContain('MissingReexport')
+
+    const root = mkdtempSync(join(tmpdir(), 'v2-gates-'))
+    dirs.push(root)
+
+    // Gate 13 & 14: broken relative link, nonexistent backticked path, and _backlog back-link
+    const docsDir = join(root, 'docs')
+    mkdirSync(docsDir, { recursive: true })
+    const docFile = join(docsDir, 'doc.md')
+    writeFileSync(docFile, 'See [bad](../_backlog/issues/x.md) and `docs/missing-file.md`\n', 'utf8')
+    const linkProblems = docsLinksAndPathsProblems({
+      repoRoot: root,
+      markdownFiles: [{ file: docFile, where: 'docs/doc.md' }],
+      docsFiles: [{ file: docFile, where: 'docs/doc.md' }],
+    })
+    expect(linkProblems.some(p => p.includes('broken relative link'))).toBe(true)
+    expect(linkProblems.some(p => p.includes('docs/missing-file.md'))).toBe(true)
+    expect(docsBacklogLinkProblems({ repoRoot: root, docsFiles: [{ file: docFile, where: 'docs/x.md' }] })).toHaveLength(1)
+    // BUG-122: a position suffix cites the file, not a different one — but a missing file still fails.
+    const positioned = join(docsDir, 'positioned.md')
+    writeFileSync(positioned, 'See `docs/doc.md:24`, `docs/doc.md:24-30` and `docs/doc.md#L24`\n', 'utf8')
+    expect(docsLinksAndPathsProblems({ repoRoot: root, markdownFiles: [], docsFiles: [{ file: positioned, where: 'docs/positioned.md' }] })).toHaveLength(0)
+    const missingPositioned = join(docsDir, 'missing-positioned.md')
+    writeFileSync(missingPositioned, 'See `docs/nope.md:9`\n', 'utf8')
+    expect(docsLinksAndPathsProblems({ repoRoot: root, markdownFiles: [], docsFiles: [{ file: missingPositioned, where: 'docs/missing-positioned.md' }] })).toHaveLength(1)
+    // BUG-119: the directory link without a trailing slash is the same violation.
+    const dirDoc = join(docsDir, 'dir.md')
+    writeFileSync(dirDoc, 'Back to [explore](../_backlog) without a slash\n', 'utf8')
+    expect(docsBacklogLinkProblems({ repoRoot: root, docsFiles: [{ file: dirDoc, where: 'docs/dir.md' }] })).toHaveLength(1)
+
+    // Gate 15: _backlog issues & research index consistency
+    const backlogDir = join(root, '_backlog')
+    mkdirSync(join(backlogDir, 'issues'), { recursive: true })
+    mkdirSync(join(backlogDir, 'research', 'unlisted-topic'), { recursive: true })
+    writeFileSync(join(backlogDir, 'issues', 'README.md'), '# Issues\n', 'utf8')
+    writeFileSync(join(backlogDir, 'issues', '261128-card.md'), '# missing frontmatter\n', 'utf8')
+    writeFileSync(join(backlogDir, 'research', 'README.md'), '# Research\n', 'utf8')
+    const blProblems = backlogConsistencyProblems(backlogDir)
+    expect(blProblems.some(p => p.includes('missing frontmatter status'))).toBe(true)
+    expect(blProblems.some(p => p.includes('not listed in _backlog/issues/README.md'))).toBe(true)
+    expect(blProblems.some(p => p.includes('unlisted-topic'))).toBe(true)
+
+    // Gate 16 (skill half): CJK in curated skills
+    const skillsDir = join(root, 'skills')
+    mkdirSync(join(skillsDir, 'demo-skill'), { recursive: true })
+    writeFileSync(join(skillsDir, 'demo-skill', 'SKILL.md'), '---\nname: demo-skill\ndescription: demo\n---\n包含中文\n', 'utf8')
+    const skillProblems = skillsHomeProblems({ curatedSkillsDir: skillsDir, devSkillsDir: join(root, 'dev-skills') })
+    expect(skillProblems.some(p => p.includes('English-only'))).toBe(true)
+  })
+})
+
+describe('Gate 16 (Agent Notes): tree, format, body references and frozen archive', () => {
+  /** A fresh `notes/` root registered for cleanup. */
+  const freshNotesRoot = () => {
+    const root = mkdtempSync(join(tmpdir(), 'agent-notes-'))
+    dirs.push(root)
+    return join(root, 'notes')
+  }
+
+  it('accepts a conforming tree and rejects structure outside the closed sets', () => {
+    const notesRoot = freshNotesRoot()
+    writeFixture(notesRoot, 'implemented/architecture/2026-11-30-ok.md', VALID_IMPLEMENTED_NOTE)
+    writeFixture(notesRoot, 'implemented/AGENTS.md', '# orders\n')
+    expect(noteTreeProblems({ notesRoot })).toEqual([])
+
+    const bad = mkdtempSync(join(tmpdir(), 'agent-notes-bad-'))
+    dirs.push(bad)
+    const badRoot = join(bad, 'notes')
+    writeFixture(badRoot, 'INDEX.md', '# index\n')
+    writeFixture(badRoot, 'implemented/README.md', '# readme\n')
+    writeFixture(badRoot, 'implemented/writing/2026-11-30-x.md', VALID_IMPLEMENTED_NOTE)
+    writeFixture(badRoot, 'implemented/architecture/nested/2026-11-30-deep.md', VALID_IMPLEMENTED_NOTE)
+    writeFixture(badRoot, 'rejected/architecture/2026-11-30-Bad_Name.md', VALID_IMPLEMENTED_NOTE)
+    writeFixture(badRoot, 'proposed/feature/2026-11-30-zh.zh.md', VALID_IMPLEMENTED_NOTE)
+    writeFixture(badRoot, 'implemented/feature/2026-11-30-sidecar.i18n.yaml', 'en: 0\n')
+    writeFixture(badRoot, 'implemented/feature/notes.txt', 'stray\n')
+    writeFixture(badRoot, 'elsewhere/feature/2026-11-30-x.md', VALID_IMPLEMENTED_NOTE)
+    const problems = noteTreeProblems({ notesRoot: badRoot })
+    expect(problems.some(p => p.includes('centralized note indexes are forbidden'))).toBe(true)
+    expect(problems.some(p => p.includes('a file directly in a lifecycle folder is not a note'))).toBe(true)
+    expect(problems.some(p => p.includes('unknown class folder "writing"'))).toBe(true)
+    expect(problems.some(p => p.includes('got depth 4'))).toBe(true)
+    expect(problems.some(p => p.includes('filename must be yyyy-mm-dd-topic.md'))).toBe(true)
+    expect(problems.some(p => p.includes('bilingual counterparts are not part of this tree'))).toBe(true)
+    expect(problems.some(p => p.includes('a stray non-note file is not part of the tree'))).toBe(true)
+    expect(problems.some(p => p.includes('unknown lifecycle folder'))).toBe(true)
+  })
+
+  it('rejects header, status, skeleton, alternatives and proposal-era regressions', () => {
+    const notesRoot = freshNotesRoot()
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-ok.md', VALID_IMPLEMENTED_NOTE)
+    expect(noteFormatProblems({ notesRoot })).toEqual([])
+
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-header.md', VALID_IMPLEMENTED_NOTE.replace('# Agent Note: A decision', '# A decision'))
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-status.md', VALID_IMPLEMENTED_NOTE.replace('Status: implemented', 'Status: done'))
+    writeFixture(notesRoot, 'proposed/feature/2026-11-30-wrong-status.md', VALID_IMPLEMENTED_NOTE)
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-no-problem.md', VALID_IMPLEMENTED_NOTE.replace('## Problem', '## Motivation'))
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-no-alternatives.md', VALID_IMPLEMENTED_NOTE.replace('## Alternatives considered', '## Other options'))
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-plan.md', `${VALID_IMPLEMENTED_NOTE}\n## Plan\n\nDo it.\n`)
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-cn-criteria.md', `${VALID_IMPLEMENTED_NOTE}\n## 验收标准\n\n必须通过。\n`)
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-plan-phrase.md', VALID_IMPLEMENTED_NOTE.replace('What.', 'TODO 后续再补。'))
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-plan-backtick.md', VALID_IMPLEMENTED_NOTE.replace('What.', '门禁会拒裸文本里的 `TODO` 与 `待实施` 词；主画布展示待办事项且缩进代码不误伤：\n\n  ~~~md\n  TODO inside tilde fence\n  ~~~\n'))
+    writeFixture(notesRoot, 'rejected/architecture/2026-11-30-no-proposal.md', VALID_IMPLEMENTED_NOTE.replace('Status: implemented', 'Status: rejected — not worth it'))
+    writeFixture(notesRoot, 'implemented/testing/2026-11-30-two-status.md', VALID_IMPLEMENTED_NOTE.replace('## Decision', 'Status: implemented\n\n## Decision'))
+
+    const problems = noteFormatProblems({ notesRoot })
+    expect(problems.some(p => p.includes('line 1 must be `# Agent Note: <title>`'))).toBe(true)
+    expect(problems.some(p => p.includes('line 3 must match the implemented status grammar'))).toBe(true)
+    expect(problems.some(p => p.includes('the first section must be `## Problem`'))).toBe(true)
+    expect(problems.some(p => p.includes('missing `## Alternatives considered`'))).toBe(true)
+    expect(problems.some(p => p.includes('`## Plan` is proposal-era spec-speak'))).toBe(true)
+    expect(problems.some(p => p.includes('`## 验收标准` is proposal-era spec-speak'))).toBe(true)
+    expect(problems.some(p => p.includes('2026-11-30-plan-phrase.md') && p.includes('inline plan-tense marker "TODO"'))).toBe(true)
+    expect(problems.some(p => p.includes('2026-11-30-plan-backtick.md'))).toBe(false)
+    expect(problems.some(p => p.includes('missing the required `## Proposal`'))).toBe(true)
+    expect(problems.some(p => p.includes('must be the only one in the file'))).toBe(true)
+    expect(problems.some(p => p.includes('proposed/feature/2026-11-30-wrong-status.md') && p.includes('status grammar'))).toBe(true)
+  })
+
+  it('rejects body references that do not resolve or that depend on exploratory and frozen layers', () => {
+    const notesRoot = freshNotesRoot()
+    const repoRoot = dirname(notesRoot)
+    writeFixture(repoRoot, 'docs/policy.md', '# policy\n')
+    writeFixture(repoRoot, 'notes/proposed/AGENTS.md', '# proposed charter\n')
+    writeFixture(repoRoot, 'packages/dsh-smart-assistant/src/index.ts', 'export const name = "x"\n')
+    writeFixture(repoRoot, '_backlog/issues/261130-x.md', '# card\n')
+
+    /** The valid note with its Decision replaced, so the fixture cites something on purpose. */
+    const citing = (decision: string): string => VALID_IMPLEMENTED_NOTE.replace('What.', decision)
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-live.md', citing('See `docs/policy.md`, `notes/proposed/AGENTS.md` and `src/index.ts`.'))
+    expect(noteBodyProblems({ notesRoot, repoRoot })).toEqual([])
+
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-dead.md', citing('See `docs/gone.md`.'))
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-dead-link.md', citing('See [policy](../../../docs/gone.md).'))
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-backlog.md', citing('See [card](../../../_backlog/issues/261130-x.md).'))
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-layers.md', citing('Never point at `_backlog/`, `notes/proposed/` or `notes/archived/`; point at a file only when it exists.'))
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-frozen.md', citing('See `notes/archived/feature/2026-11-29-old.md`.'))
+    writeFixture(notesRoot, 'implemented/feature/2026-11-30-fenced.md', citing('```sh\ncat docs/gone.md\n```'))
+    writeFixture(notesRoot, 'proposed/feature/2026-11-30-planned.md',
+      VALID_IMPLEMENTED_NOTE.replace('Status: implemented', 'Status: proposed').replace('What.', 'See `docs/not-yet.md`.'))
+
+    const problems = noteBodyProblems({ notesRoot, repoRoot })
+    expect(problems.some(p => p.includes('`docs/gone.md` does not resolve'))).toBe(true)
+    expect(problems.some(p => p.includes('`../../../docs/gone.md` does not resolve'))).toBe(true)
+    expect(problems.some(p => p.includes('points into the exploratory backlog'))).toBe(true)
+    expect(problems.some(p => p.includes('points into frozen history'))).toBe(true)
+    expect(problems.some(p => p.includes('layers.md'))).toBe(false)
+    expect(problems.some(p => p.includes('fenced.md'))).toBe(false)
+    expect(problems.some(p => p.includes('planned.md'))).toBe(false)
+  })
+
+  it('seals the archive and rejects metadata, unsealed, missing and tampered artifacts', () => {
+    const notesRoot = freshNotesRoot()
+    writeFixture(notesRoot, 'archived/AGENTS.md', '# frozen\n')
+    writeFixture(notesRoot, 'archived/feature/2026-11-30-frozen.md', VALID_ARCHIVED_NOTE)
+    const manifestPath = writeFixture(notesRoot, 'archived/manifest.json', JSON.stringify({ version: 1, files: {} }))
+    const withoutSeal = noteArchiveProblems({ notesRoot })
+    expect(withoutSeal.some(p => p.includes('not sealed in manifest.json'))).toBe(true)
+
+    const hash = noteContentHash(Buffer.from(VALID_ARCHIVED_NOTE))
+    const seal = (files: Record<string, string>): void => {
+      writeFileSync(manifestPath, JSON.stringify({ version: 1, files }), 'utf8')
+    }
+    seal({ 'feature/2026-11-30-frozen.md': hash })
+    expect(noteArchiveProblems({ notesRoot })).toEqual([])
+
+    writeFixture(notesRoot, 'archived/testing/2026-11-30-no-archive-line.md', VALID_ARCHIVED_NOTE.replace('Archived: 2026-11-30\n', ''))
+    writeFixture(notesRoot, 'archived/testing/2026-11-30-bad-date.md', VALID_ARCHIVED_NOTE.replace('Archived: 2026-11-30', 'Archived: 2026-02-31'))
+    writeFixture(notesRoot, 'archived/testing/2026-11-30-wrong-status.md', VALID_ARCHIVED_NOTE.replace('Status: implemented', 'Status: proposed'))
+    writeFixture(notesRoot, 'archived/implemented/2026-11-30-nested.md', VALID_ARCHIVED_NOTE)
+    writeFixture(notesRoot, 'archived/feature/2026-11-30-tampered.md', `${VALID_ARCHIVED_NOTE}edited\n`)
+    // A sealed path whose artifact was deleted must stay an error even when the manifest keeps its entry.
+    writeFixture(notesRoot, 'archived/feature/2026-11-30-vanished.md', VALID_ARCHIVED_NOTE)
+    seal({
+      'feature/2026-11-30-frozen.md': hash,
+      'feature/2026-11-30-tampered.md': hash,
+      'feature/2026-11-30-vanished.md': hash,
+    })
+    rmSync(join(notesRoot, 'archived/feature/2026-11-30-vanished.md'))
+
+    const problems = noteArchiveProblems({ notesRoot })
+    expect(problems.some(p => p.includes('requires `Archived: YYYY-MM-DD` immediately after the status'))).toBe(true)
+    expect(problems.some(p => p.includes('`Archived: 2026-02-31` is not a calendar date'))).toBe(true)
+    expect(problems.some(p => p.includes('requires `Status: implemented`'))).toBe(true)
+    expect(problems.some(p => p.includes('the archive path is archived/{class}/'))).toBe(true)
+    expect(problems.some(p => p.includes('sealed content hash changed'))).toBe(true)
+    expect(problems.some(p => p.includes('sealed artifact is missing'))).toBe(true)
+  })
+
+  it('enforces class-aware inbound owner links for active rejected and implemented notes', () => {
+    const notesRoot = freshNotesRoot()
+    const repoRoot = dirname(notesRoot)
+    const validRejected = '# Agent Note: Bad idea\n\nStatus: rejected — proven worse\n\n## Problem\n\nWhy.\n\n## Proposal\n\nBad.\n\n## Alternatives considered\n\nGood.\n'
+    writeFixture(notesRoot, 'implemented/feature/2026-12-04-feat.md', VALID_IMPLEMENTED_NOTE)
+    writeFixture(notesRoot, 'implemented/process/2026-12-04-proc.md', VALID_IMPLEMENTED_NOTE)
+    writeFixture(notesRoot, 'rejected/architecture/2026-12-04-bad.md', validRejected)
+
+    // Disguised non-owners: fenced link, backticked link, note-to-note, skill calibration table, shipped README, backlog card
+    const docContract = writeFixture(
+      repoRoot,
+      'docs/contracts/product.md',
+      '```md\n[fenced](../../notes/rejected/architecture/2026-12-04-bad.md)\n```\n`[inline](../../notes/implemented/feature/2026-12-04-feat.md)`\n',
+    )
+    const notesReadme = writeFixture(
+      repoRoot,
+      'notes/README.md',
+      'Backdoor attempt: [feat](implemented/feature/2026-12-04-feat.md) and [bad](rejected/architecture/2026-12-04-bad.md) and [proc](implemented/process/2026-12-04-proc.md)\n',
+    )
+    writeFixture(repoRoot, '.agents/skills/agent-note-judgment/SKILL.md', '[bad](../../../notes/rejected/architecture/2026-12-04-bad.md)\n')
+    writeFixture(repoRoot, 'packages/dsh-smart-assistant/README.md', '[feat](../../notes/implemented/feature/2026-12-04-feat.md)\n')
+    writeFixture(repoRoot, '_backlog/issues/261204-x.md', '[bad](../../notes/rejected/architecture/2026-12-04-bad.md)\n')
+
+    const initial = noteOwnerProblems({
+      notesRoot,
+      repoRoot,
+      liveDocsFiles: [docContract],
+      packageAgentsFiles: [],
+      processOwnerFiles: [notesReadme],
+    })
+    // `proc` passes via notes/README.md (process owner), while `bad` and `feat` must FAIL
+    // (notes/README.md cannot backdoor-own feature/rejected)
+    expect(initial.some(p => p.includes('2026-12-04-bad.md') && p.includes('rejected Agent Note'))).toBe(true)
+    expect(initial.some(p => p.includes('2026-12-04-feat.md') && p.includes('active feature Agent Note'))).toBe(true)
+    expect(initial.some(p => p.includes('2026-12-04-proc.md'))).toBe(false)
+
+    // Real inbound links (including anchor fragment) satisfy both rejected and feature rules
+    writeFixture(
+      repoRoot,
+      'docs/contracts/product.md',
+      'See [feat](../../notes/implemented/feature/2026-12-04-feat.md#decision) and [bad](../../notes/rejected/architecture/2026-12-04-bad.md#重启条件).\n',
+    )
+    expect(noteOwnerProblems({
+      notesRoot,
+      repoRoot,
+      liveDocsFiles: [docContract],
+      packageAgentsFiles: [],
+      processOwnerFiles: [notesReadme],
+    })).toEqual([])
+
+    // Empty liveDocsFiles fails loud (anti-empty-corpus)
+    expect(noteOwnerProblems({
+      notesRoot,
+      repoRoot,
+      liveDocsFiles: [],
+      packageAgentsFiles: [],
+      processOwnerFiles: [notesReadme],
+    }).some(p => p.includes('empty live docs surface'))).toBe(true)
+  })
+
+  it('guards ADR discovery substrate (.rgignore, lifecycle charters, entry pointers) and non-Markdown note pointers', () => {
+    const notesRoot = freshNotesRoot()
+    const repoRoot = dirname(notesRoot)
+    const rgignorePath = join(repoRoot, '.rgignore')
+    const rootAgents = writeFixture(repoRoot, 'AGENTS.md', '# Root\n')
+    const entrySpecs = [{ file: rootAgents, where: 'AGENTS.md', patterns: [/notes\/rejected\/?/, /\.rgignore/], hint: 'must mention notes/rejected/ and .rgignore' }]
+
+    // Everything missing fails loud
+    const missing = adrDiscoveryGuardProblems({ notesRoot, rgignorePath, entrySpecs })
+    expect(missing.some(p => p.includes('missing root .rgignore'))).toBe(true)
+    expect(missing.some(p => p.includes('notes/proposed/AGENTS.md: missing lifecycle charter'))).toBe(true)
+    expect(missing.some(p => p.includes('notes/implemented/AGENTS.md: missing lifecycle charter'))).toBe(true)
+    expect(missing.some(p => p.includes('notes/rejected/AGENTS.md: missing lifecycle charter'))).toBe(true)
+    expect(missing.some(p => p.includes('notes/archived/AGENTS.md: missing lifecycle charter'))).toBe(true)
+    expect(missing.some(p => p.includes('AGENTS.md: missing ADR discovery pointer'))).toBe(true)
+
+    // Partial .rgignore (missing _backlog/_archive) still fails
+    writeFileSync(rgignorePath, '/notes/archived/\n', 'utf8')
+    writeFixture(notesRoot, 'proposed/AGENTS.md', '# proposed\n')
+    writeFixture(notesRoot, 'implemented/AGENTS.md', '# implemented\n')
+    writeFixture(notesRoot, 'rejected/AGENTS.md', '# rejected\n')
+    writeFixture(notesRoot, 'archived/AGENTS.md', '# archived\n')
+    writeFileSync(rootAgents, 'See notes/rejected/ and .rgignore\n', 'utf8')
+    expect(adrDiscoveryGuardProblems({ notesRoot, rgignorePath, entrySpecs }).some(p => p.includes('/_backlog/_archive/'))).toBe(true)
+
+    // Complete substrate passes
+    writeFileSync(rgignorePath, '/notes/archived/\n/_backlog/_archive/\n', 'utf8')
+    expect(adrDiscoveryGuardProblems({ notesRoot, rgignorePath, entrySpecs })).toEqual([])
+
+    // Non-Markdown note pointers: dead pointer fails; live pointer and external docs/ comment pass
+    writeFixture(notesRoot, 'implemented/architecture/2026-12-04-live.md', VALID_IMPLEMENTED_NOTE)
+    const pointerProblems = liveNotePointerProblems({
+      repoRoot,
+      files: [
+        { path: 'packages/dsh-smart-assistant/cordis.patch.yml', text: '# see notes/proposed/2026-12-04-gone.md and notes/rejected/GoneCase.md\n' },
+        { path: 'packages/dsh-smart-assistant/src/index.ts', text: '// rationale: notes/implemented/architecture/2026-12-04-live.md\n' },
+        { path: 'probes/cdp/cdp-driver.ts', text: '// copied from sibling repo docs/cdp-probe.md\n' },
+      ],
+    })
+    expect(pointerProblems).toHaveLength(2)
+    expect(pointerProblems[0]).toContain('notes/proposed/2026-12-04-gone.md')
+    expect(pointerProblems[1]).toContain('notes/rejected/GoneCase.md')
+  })
+
+  it('Gate 2 extensions catch protocol-constant drift (BUG-162) and client XSS / session-.slice(0,8) anti-patterns (BUG-127/153)', () => {
+    const sourcesTs = "export const DISPATCH_RESULT_SOURCE_KIND = '派单回传' as const\n"
+    expect(protocolConstantSyncProblems({
+      sourcesTsText: sourcesTs,
+      probeFiles: [{ path: 'probes/diagnose/diagnose-core.ts', text: "const DISPATCH_RESULT_SOURCE_KINDS = new Set(['派单回传', 'cabinet-dispatch-result'])\n" }],
+    })).toEqual([])
+
+    const drifted = protocolConstantSyncProblems({
+      sourcesTsText: sourcesTs,
+      probeFiles: [{ path: 'probes/diagnose/diagnose-core.ts', text: "if (kind === 'cabinet-dispatch-result') {}\n" }],
+    })
+    expect(drifted.some(p => p.includes("canonical '派单回传'"))).toBe(true)
+
+    expect(clientAntiPatternProblems({
+      clientSources: [{ path: 'packages/dsh-smart-assistant/src/client/ok.ts', text: 'const label = readableSessionRef(state, r.sourceSessionId)\n' }],
+    })).toEqual([])
+
+    const clientBad = clientAntiPatternProblems({
+      clientSources: [
+        { path: 'packages/dsh-smart-assistant/src/client/bad-slice.ts', text: 'const s = r.sourceSessionId.slice(0, 8)\n' },
+        { path: 'packages/dsh-smart-assistant/src/client/bad-xss.ts', text: 'el.innerHTML = raw; const x = { dangerouslySetInnerHTML: { __html: raw } }\n' },
+        { path: 'packages/dsh-smart-assistant/src/client/bad-err.ts', text: 'if (/404|not found|enoent/i.test(m)) {}; const y = err.message.match(/oops/)\n' },
+        { path: 'packages/dsh-smart-assistant/src/client/bad-utc.ts', text: 'const stamp = new Date().toISOString()\n' },
+      ],
+    })
+    expect(clientBad.some(p => p.includes('literal "session-"'))).toBe(true)
+    expect(clientBad.some(p => p.includes('dangerouslySetInnerHTML'))).toBe(true)
+    expect(clientBad.some(p => p.includes('.innerHTML'))).toBe(true)
+    expect(clientBad.some(p => p.includes('structured errorCode / forbiddenReason'))).toBe(true)
+    expect(clientBad.some(p => p.includes('raw .toISOString()'))).toBe(true)
+  })
+
+  it('Anti-drift guardrails catch private mocks, tsconfig excludes, LOC comment drift, bidirectional ledger drift, package README _backlog leaks, and premature issue closure', () => {
+    // 1. Gate 2: private FakeAgent & ctx.provide stand-ins
+    expect(privateMockRegressionProblems({
+      testSources: [{ path: 'tests/host/ok.spec.ts', text: '// makeFakeAgent comment ignored\nctx.provide(\'llm\' as never, {})\n' }],
+    })).toEqual([])
+    const mockProblems = privateMockRegressionProblems({
+      testSources: [
+        { path: 'tests/host/bad1.spec.ts', text: 'interface FakeAgent { id: string }\nconst a = makeFakeAgent(\'x\')\n' },
+        { path: 'tests/host/bad2.spec.ts', text: 'ctx.provide(\'tools\', {})\nctx2.provide(\'agents\', {})\nctx.provide(\'systemPrompt\', {})\n' },
+      ],
+    })
+    expect(mockProblems.some(p => p.includes('FakeAgent/makeFakeAgent'))).toBe(true)
+    expect(mockProblems.some(p => p.includes("ctx.provide('tools'|'agents'|'systemPrompt'"))).toBe(true)
+
+    // 2. Gate 6: tsconfig.scripts.json zero exclude
+    const tsxExcludeProblems = runtimeTsconfigProblems({
+      runtimeText: '// GENERATED by tools/build/gen-paths.ts\n"@deepseek-ai/dsh-app-boot": []',
+      launcherText: 'TSX_TSCONFIG_PATH tsconfig.tsx.json',
+      loadedByBoot: ['@deepseek-ai/dsh-app-boot'],
+      scriptsTsconfigText: JSON.stringify({ exclude: ['tools/maintenance/repair-vendor-artifacts.mjs'] }),
+    })
+    expect(tsxExcludeProblems.some(p => p.includes('exclude blind spots'))).toBe(true)
+
+    // 3. Gate 7b: Structural CSS Modules + ESM purity + PLATFORM_MODULES contract
+    const root = mkdtempSync(join(tmpdir(), 'antidrift-'))
+    dirs.push(root)
+    const clientDir = join(root, 'src', 'client')
+    mkdirSync(clientDir, { recursive: true })
+    writeFileSync(
+      join(clientDir, 'index.ts'),
+      '__ModuleLoader__.load({})\nexport default function badDefault() {}\n',
+      'utf8',
+    )
+    const bundlePath = join(root, 'lib', 'client', 'index.js')
+    mkdirSync(join(root, 'lib', 'client'), { recursive: true })
+    writeFileSync(bundlePath, 'window.__ModuleLoader__.load({ id: "dsh-smart-assistant", factory: () => ({}) });\n', 'utf8')
+    const entryProblems = clientScriptSafetyProblems({ clientDir, bundlePath })
+    expect(entryProblems.some(p => p.includes('must stay pure ESM without __ModuleLoader__'))).toBe(true)
+    expect(entryProblems.some(p => p.includes('forbids default export'))).toBe(true)
+    expect(entryProblems.some(p => p.includes('must export apply(ctx)'))).toBe(true)
+    expect(entryProblems.some(p => p.includes('must export inject'))).toBe(true)
+
+    // 3b. Gate 7b bans legacy TS stylesheet modules and enforces *.css hygiene (>320 chars, !important, [class*=])
+    const badCssDir = join(root, 'src-bad-css', 'client')
+    mkdirSync(join(badCssDir, 'contract'), { recursive: true })
+    writeFileSync(join(badCssDir, 'index.ts'), 'export const inject = [] as const\nexport function apply() {}\n', 'utf8')
+    writeFileSync(join(badCssDir, 'contract', 'theme-styles.ts'), 'export const CSS = ".a{}"\n', 'utf8')
+    writeFileSync(join(badCssDir, 'contract', 'extra.styles.ts'), 'export const CSS = ".b{}"\n', 'utf8')
+    writeFileSync(
+      join(badCssDir, 'contract', 'bad.module.css'),
+      [
+        '/* Comment mentioning !important and [class*="ok"] must be ignored */',
+        `.${'a'.repeat(330)} { color: red !important; }`,
+        '[class*="host"] { color: blue; }',
+      ].join('\n'),
+      'utf8',
+    )
+    const cssProblems = clientScriptSafetyProblems({ clientDir: badCssDir, bundlePath })
+    expect(cssProblems.some(p => p.includes('theme-styles.ts') && p.includes('legacy TS stylesheet module is forbidden'))).toBe(true)
+    expect(cssProblems.some(p => p.includes('extra.styles.ts') && p.includes('legacy TS stylesheet module is forbidden'))).toBe(true)
+    expect(cssProblems.some(p => p.includes('never minified onto single lines'))).toBe(true)
+    expect(cssProblems.some(p => p.includes('!important overrides'))).toBe(true)
+    expect(cssProblems.some(p => p.includes('[class*=...] selectors'))).toBe(true)
+
+    // Comments alone inside CSS never trip !important / [class*=]
+    const cleanCssDir = join(root, 'src-clean-css', 'client')
+    mkdirSync(join(cleanCssDir, 'contract'), { recursive: true })
+    writeFileSync(
+      join(cleanCssDir, 'index.ts'),
+      "import type { SeatSpec } from 'cabinet-core/types'\nimport * as React from 'react'\nexport const inject = [] as const\nexport function apply(_s?: SeatSpec) { void React }\n",
+      'utf8',
+    )
+    writeFileSync(join(cleanCssDir, 'contract', 'clean.module.css'), '/* zero !important and zero [class*=] */\n.ok { color: inherit; }\n', 'utf8')
+    expect(clientScriptSafetyProblems({ clientDir: cleanCssDir, bundlePath })).toEqual([])
+
+    // 3d. Gate 2 single-owner guard rejects multiple client files mutating data-dsha-surface (BUG-387)
+    const dualSurfaceProblems = clientAntiPatternProblems({
+      clientSources: [
+        { path: 'src/client/sidebar-slots.ts', text: "document.documentElement.dataset.dshaSurface = 'lobby'\n" },
+        { path: 'src/client/hero-seat.ts', text: 'delete document.documentElement.dataset.dshaSurface\n' },
+      ],
+    })
+    expect(dualSurfaceProblems.some(p => p.includes('multiple client files mutate data-dsha-surface'))).toBe(true)
+
+    // 4. Gate 8: bidirectional override ledger & UPSTREAM count parity
+    const pkgDir = join(root, 'pkg')
+    mkdirSync(pkgDir, { recursive: true })
+    writeFileSync(join(pkgDir, 'entry.js'), 'export {}\n', 'utf8')
+    const compProblems = compositionHygieneProblems({
+      yamlFiles: [],
+      patchText: '- id: tool-working-directory\n  disabled: true\n',
+      headlessText: '- id: cabinet-roster\n  disabled: true\n',
+      packageManifest: { exports: { '.': './entry.js' } },
+      productDocText: '| `tool-working-directory` | `disabled: true` | reason |\n| `ghost-override` | `disabled: true` | stale |\n',
+      packageDir: pkgDir,
+      upstreamDocText: '10 条裸 `- id:` 覆盖',
+    })
+    expect(compProblems.some(p => p.includes('override ledger row "ghost-override"'))).toBe(true)
+    expect(compProblems.some(p => p.includes('declares 10 bare overrides, but cordis.patch.yml has 1'))).toBe(true)
+
+    // BUG-390: shipped headless.patch.yml parity & package.json exposure checks
+    writeFileSync(join(pkgDir, 'headless.patch.yml'), '- id: cabinet-roster\n  disabled: true\n', 'utf8')
+    const headlessDriftProblems = compositionHygieneProblems({
+      yamlFiles: [],
+      patchText: '- id: tool-working-directory\n  disabled: true\n',
+      headlessText: '- id: cabinet-roster\n  disabled: true\n- id: tool-bash\n  disabled: true\n',
+      shippedHeadlessText: '- id: cabinet-roster\n  disabled: true\n',
+      packageManifest: { exports: { '.': './entry.js' }, files: ['lib'] },
+      productDocText: '| `tool-working-directory` | `disabled: true` | reason |\n',
+      packageDir: pkgDir,
+    })
+    expect(headlessDriftProblems.some(p => p.includes('headless.patch.yml has drifted'))).toBe(true)
+    expect(headlessDriftProblems.some(p => p.includes('files[] must include "headless.patch.yml"'))).toBe(true)
+    expect(headlessDriftProblems.some(p => p.includes('exports must expose "./headless.patch.yml"'))).toBe(true)
+
+    const syncedPatchText = [
+      '- insert:',
+      '    - id: preset-cabinet-general',
+      '      config:',
+      '        id: cabinet-general',
+      '        plugins:',
+      '          - id: persona',
+      '            config:',
+      '              prefix: Canonical prompt',
+      '          - id: agent-instructions',
+      '            config:',
+      '              maxBytes: 65536',
+      '          - id: skill-filesystem',
+      '            config:',
+      '              includeDefaultRoots: false',
+    ].join('\n')
+    const driftedHeadlessText = [
+      '- id: cabinet-roster',
+      '  disabled: true',
+      '- id: system-prompt',
+      '  config:',
+      '    personaPrefix: Stale prompt',
+      '- id: agent-instructions',
+      '  config:',
+      '    maxBytes: 1024',
+    ].join('\n')
+    const headlessParityProblems = compositionHygieneProblems({
+      yamlFiles: [],
+      patchText: syncedPatchText,
+      headlessText: driftedHeadlessText,
+      packageManifest: { exports: { '.': './entry.js' }, files: ['lib'] },
+      productDocText: '',
+      packageDir: pkgDir,
+    })
+    expect(headlessParityProblems.some(p => p.includes('agent-preset-registry'))).toBe(true)
+    expect(headlessParityProblems.some(p => p.includes('system-prompt.config.personaPrefix'))).toBe(true)
+    expect(headlessParityProblems.some(p => p.includes('agent-instructions.config'))).toBe(true)
+    expect(headlessParityProblems.some(p => p.includes('skill-filesystem.config'))).toBe(true)
+
+    // Key-reordered YAML with identical semantics across insert/nested groups must pass (no false positive).
+    const reorderedHeadlessText = [
+      '- id: cabinet-roster',
+      '  disabled: true',
+      '- id: tool-goal',
+      '  disabled: true',
+      '- id: command-goal',
+      '  disabled: true',
+      '- id: command-compact',
+      '  disabled: true',
+      '- id: tool-agent-team',
+      '  disabled: true',
+      '- insert:',
+      '    - name: "@deepseek-ai/dsh-agent-preset-registry"',
+      '      config:',
+      '        default: cabinet-general',
+      '      id: agent-preset-registry',
+      '- config:',
+      '    personaPrefix: Canonical prompt',
+      '  id: system-prompt',
+      '- config:',
+      '    maxBytes: 65536',
+      '  id: agent-instructions',
+      '- config:',
+      '    includeDefaultRoots: false',
+      '  id: skill-filesystem',
+    ].join('\n')
+    const reorderedShippedHeadlessText = [
+      '- disabled: true',
+      '  id: cabinet-roster',
+      '- disabled: true',
+      '  id: tool-goal',
+      '- disabled: true',
+      '  id: command-goal',
+      '- disabled: true',
+      '  id: command-compact',
+      '- disabled: true',
+      '  id: tool-agent-team',
+      '- insert:',
+      '    - config:',
+      '        default: cabinet-general',
+      '      id: agent-preset-registry',
+      '      name: "@deepseek-ai/dsh-agent-preset-registry"',
+      '- id: system-prompt',
+      '  config:',
+      '    personaPrefix: Canonical prompt',
+      '- id: agent-instructions',
+      '  config:',
+      '    maxBytes: 65536',
+      '- id: skill-filesystem',
+      '  config:',
+      '    includeDefaultRoots: false',
+    ].join('\n')
+    expect(compositionHygieneProblems({
+      yamlFiles: [],
+      patchText: syncedPatchText,
+      headlessText: reorderedHeadlessText,
+      shippedHeadlessText: reorderedShippedHeadlessText,
+      packageManifest: { exports: { '.': './entry.js', './headless.patch.yml': './headless.patch.yml' }, files: ['lib', 'headless.patch.yml'] },
+      productDocText: '',
+      packageDir: pkgDir,
+    })).toEqual([])
+
+    // Missing section on both preset and headless must not pass silently as `undefined === undefined`.
+    const sparsePatchText = [
+      '- insert:',
+      '    - id: preset-cabinet-general',
+      '      config:',
+      '        id: cabinet-general',
+      '        plugins: []',
+    ].join('\n')
+    const sparseProblems = compositionHygieneProblems({
+      yamlFiles: [],
+      patchText: sparsePatchText,
+      headlessText: '- id: cabinet-roster\n  disabled: true\n- insert:\n    - id: agent-preset-registry\n      config:\n        default: cabinet-general\n',
+      packageManifest: { exports: { '.': './entry.js' }, files: ['lib'] },
+      productDocText: '',
+      packageDir: pkgDir,
+    })
+    expect(sparseProblems.some(p => p.includes('personaPrefix'))).toBe(true)
+    expect(sparseProblems.some(p => p.includes('agent-instructions.config'))).toBe(true)
+    expect(sparseProblems.some(p => p.includes('skill-filesystem.config'))).toBe(true)
+
+    // 5. Gate 14 + 15: shipped package README _backlog/notes/ & package-escape ban + premature/unarchived issue closure ban
+    const pkgSubdir = join(root, 'packages', 'demo')
+    mkdirSync(pkgSubdir, { recursive: true })
+    const readmePath = join(pkgSubdir, 'README.md')
+    writeFileSync(
+      readmePath,
+      'See _backlog TL-S10, [rationale](../../notes/implemented/process/x.md), [testing](../../docs/testing.md), and [license](LICENSE).\n',
+      'utf8',
+    )
+    const pkgReadmeProblems = docsBacklogLinkProblems({
+      repoRoot: root,
+      docsFiles: [],
+      packageReadme: { file: readmePath, where: 'packages/dsh-smart-assistant/README.md' },
+    })
+    expect(pkgReadmeProblems.some(p => p.includes('must not point into internal _backlog/'))).toBe(true)
+    expect(pkgReadmeProblems.some(p => p.includes('must not point into repo-internal notes/'))).toBe(true)
+    expect(pkgReadmeProblems.some(p => p.includes('must not link outside package root (../../docs/testing.md)'))).toBe(true)
+    writeFileSync(readmePath, 'See [license](LICENSE) and [online](https://example.com) and `#install`.\n', 'utf8')
+    expect(docsBacklogLinkProblems({
+      repoRoot: root,
+      docsFiles: [],
+      packageReadme: { file: readmePath, where: 'packages/dsh-smart-assistant/README.md' },
+    })).toEqual([])
+
+    const blDir = join(root, '_backlog')
+    mkdirSync(join(blDir, 'issues'), { recursive: true })
+    writeFileSync(
+      join(blDir, 'issues', 'README.md'),
+      '- [card](261203-card.md)\n- [inline](261204-inline.md)\n- [stale](261204-stale.md)\n- [prose](261204-prose.md)\n',
+      'utf8',
+    )
+    writeFileSync(
+      join(blDir, 'issues', '261203-card.md'),
+      '---\nstatus: 待落地\nopened: 2026-12-03\n---\n# Card\n## 切片台账\n| ID | desc | 状态 |\n|---|---|---|\n| S1 | x | 待推进 |\n\n可关闭：是\n',
+      'utf8',
+    )
+    // BUG-365: real inline blockquote status line with unfinished slice & settled card left unarchived
+    writeFileSync(
+      join(blDir, 'issues', '261204-inline.md'),
+      '---\nstatus: 待落地\nopened: 2026-12-04\n---\n# Inline\n\n> 立卡：2026-12-04 ｜ 状态：待落地 ｜ 可关闭：是\n\n## 切片台账\n| ID | desc | 状态 |\n|---|---|---|\n| S1 | x | 待推进 |\n',
+      'utf8',
+    )
+    writeFileSync(
+      join(blDir, 'issues', '261204-stale.md'),
+      '---\nstatus: 待落地\nopened: 2026-12-04\n---\n# Stale\n\n> 立卡：2026-12-04 ｜ 状态：待落地 ｜ 可关闭：是\n\n## 切片台账\n| ID | desc | 状态 |\n|---|---|---|\n| S1 | x | 已完成 |\n',
+      'utf8',
+    )
+    // Prose under ## 关闭条件 mentioning 可关闭：是 while header is 可关闭：否 must NOT false-positive
+    writeFileSync(
+      join(blDir, 'issues', '261204-prose.md'),
+      '---\nstatus: 待落地\nopened: 2026-12-04\n---\n# Prose\n\n> 立卡：2026-12-04 ｜ 状态：待落地 ｜ 可关闭：否\n\n## 关闭条件\n\n> 只有全部验收绿灯才标 可关闭：是\n',
+      'utf8',
+    )
+    const closeProblems = backlogConsistencyProblems(blDir)
+    expect(closeProblems.some(p => p.includes('261203-card.md') && p.includes('unfinished slice status "待推进"'))).toBe(true)
+    expect(closeProblems.some(p => p.includes('261204-inline.md') && p.includes('unfinished slice status "待推进"'))).toBe(true)
+    expect(closeProblems.some(p => p.includes('261204-stale.md') && p.includes('must be archived out of _backlog/issues/'))).toBe(true)
+    expect(closeProblems.some(p => p.includes('261204-prose.md'))).toBe(false)
+  })
+
+  it('hardens CommonMark parsing, 4-column slice ledgers, CRLF notes, bug cards, path normalization, HTML comments, and URL boundaries', () => {
+    const root = mkdtempSync(join(tmpdir(), 'hardened-gates-'))
+    dirs.push(root)
+
+    // H1 + H6 + M6: 4-column slice ledger (status not last column), CRLF, escaped pipe, quoted/叫停 status, and bugCardProblems
+    const bl = join(root, '_backlog')
+    mkdirSync(join(bl, 'issues'), { recursive: true })
+    mkdirSync(join(bl, 'bugs'), { recursive: true })
+    mkdirSync(join(bl, 'research', 'topic-a'), { recursive: true })
+    writeFileSync(join(bl, 'research', 'README.md'), '- [topic-a](topic-a/README.md)\n- [ghost-r](ghost-r/README.md)\n', 'utf8')
+    writeFileSync(join(bl, 'issues', 'README.md'), '- [four](261204-four.md)\n- [halted](261204-halted.md)\n', 'utf8')
+    writeFileSync(
+      join(bl, 'issues', '261204-four.md'),
+      '---\r\nstatus: "已结"\r\nopened: 2026-12-04\r\n---\r\n# Four col\r\n\r\n```md\r\n## 切片台账\r\n| 切片 | 范围 | 状态 | 证据 |\r\n|---|---|---|---|\r\n| S0 | fence | 已完成 | ok |\r\n```\r\n\r\n## 切片台账  \r\n| 切片 | 范围 | 状态 | 证据 |\r\n|---|---|---|---|\r\n| S1 | a \\| b | 待推进 | some evidence |\r\n',
+      'utf8',
+    )
+    writeFileSync(
+      join(bl, 'issues', '261204-halted.md'),
+      '---\nstatus: 叫停\nopened: 2026-12-04\n---\n# Halted\n',
+      'utf8',
+    )
+    writeFileSync(
+      join(bl, 'bugs', 'README.md'),
+      '已分配到 BUG-10，Next BUG ID = 99\n\n- [BUG-10](BUG-10-bad.md)\n- [BUG-11](BUG-11-done.md)\n',
+      'utf8',
+    )
+    writeFileSync(join(bl, 'bugs', 'BUG-10-bad.md'), '---\nstatus: 排查中\nseverity: P99 # trailing comment\nopened: 2026-12-04\n---\n', 'utf8')
+    writeFileSync(join(bl, 'bugs', 'BUG-11-done.md'), '---\nstatus: 已修\nseverity: P2\nopened: 2026-12-04\n---\n', 'utf8')
+    const blErrs = backlogConsistencyProblems(bl)
+    expect(blErrs.some(p => p.includes('261204-four.md') && p.includes('unfinished slice status "待推进"'))).toBe(true)
+    expect(blErrs.some(p => p.includes('261204-halted.md') && p.includes('must be archived out of _backlog/issues/'))).toBe(true)
+    expect(blErrs.some(p => p.includes('ghost-r/README.md'))).toBe(true)
+    expect(blErrs.some(p => p.includes('BUG-10-bad.md') && p.includes('outside the P0/P1/P2 vocabulary'))).toBe(true)
+    expect(blErrs.some(p => p.includes('BUG-11-done.md') && p.includes('must be archived out of _backlog/bugs/'))).toBe(true)
+    expect(blErrs.some(p => p.includes('Next BUG ID = 99'))).toBe(true)
+
+    // H3 + H4 + M3 + M4 + L1 + L2: CommonMark titles, <angle>, ref-links, nested brackets,
+    // fence pairing, external URLs, empty quoted skill desc
+    const docsDir = join(root, 'docs')
+    mkdirSync(docsDir, { recursive: true })
+    writeFileSync(join(docsDir, 'ok.md'), '# ok\n', 'utf8')
+    const trickyDoc = join(docsDir, 'tricky.md')
+    writeFileSync(
+      trickyDoc,
+      [
+        'Inline ` ``` ` fence mention must not swallow the link below.',
+        '[title-back](../_backlog/issues/261204-four.md "title")',
+        '[angle-back](<../_backlog/issues/261204-four.md>)',
+        '[ref-back][r1] and [ADR [v1]](<ok.md> "ok") and [HTTPS](HTTPS://example.com/a)',
+        'Inline code examples `[bad](missing.md)` and ``[bad2](../_backlog/x.md)`` and `checks/verify/run.mjs --fast` and `notes/implemented/…` are ignored.',
+        '````md',
+        '```',
+        '[fenced](../_backlog/issues/x.md)',
+        '```',
+        '````',
+        '~~~md',
+        '[tilde-fenced](../_backlog/issues/x.md)',
+        '~~~',
+        'Second inline ` ``` ` mention.',
+        '',
+        '[r1]: ../_backlog/issues/261204-four.md "ref title"',
+      ].join('\n'),
+      'utf8',
+    )
+    const linkErrs = docsLinksAndPathsProblems({
+      repoRoot: root,
+      markdownFiles: [{ file: trickyDoc, where: 'docs/tricky.md' }],
+      docsFiles: [{ file: trickyDoc, where: 'docs/tricky.md' }],
+    })
+    expect(linkErrs).toEqual([])
+    const backErrs = docsBacklogLinkProblems({
+      repoRoot: root,
+      docsFiles: [{ file: trickyDoc, where: 'docs/tricky.md' }],
+    })
+    expect(backErrs).toHaveLength(3)
+
+    // M4: packageReadme allows external https://.../notes/... URL, blocks ref-link escape into notes/
+    const pkgDir = join(root, 'packages', 'demo')
+    mkdirSync(pkgDir, { recursive: true })
+    const pkgReadme = join(pkgDir, 'README.md')
+    writeFileSync(pkgReadme, 'See [release notes](https://example.com/org/notes/v2.md).\n', 'utf8')
+    expect(docsBacklogLinkProblems({ repoRoot: root, docsFiles: [], packageReadme: { file: pkgReadme, where: 'packages/demo/README.md' } })).toEqual([])
+    writeFileSync(pkgReadme, 'See [why][r].\n\n[r]: ../../notes/README.md\n', 'utf8')
+    const refEscape = docsBacklogLinkProblems({ repoRoot: root, docsFiles: [], packageReadme: { file: pkgReadme, where: 'packages/demo/README.md' } })
+    expect(refEscape.some(p => p.includes('outside package root'))).toBe(true)
+    expect(refEscape.some(p => p.includes('repo-internal notes/'))).toBe(true)
+
+    // L1: empty quoted skill description fails
+    const skillDir = join(root, 'dev-skills', 'empty-desc')
+    mkdirSync(skillDir, { recursive: true })
+    writeFileSync(join(skillDir, 'SKILL.md'), '---\nname: empty-desc\ndescription: ""\n---\nbody\n', 'utf8')
+    expect(skillsHomeProblems({ curatedSkillsDir: join(root, 'none'), devSkillsDir: join(root, 'dev-skills') }).some(p => p.includes('description is required'))).toBe(true)
+
+    // H7 + M1 + M2 + M7 + M8: CRLF notes, nested fence bypass, path traversal,
+    // :line suffix, double backticks, HTML comments, URL boundary, .rgignore negation
+    const notesRoot = join(root, 'notes')
+    const validNoteCrlf = VALID_IMPLEMENTED_NOTE.replace(/\n/g, '\r\n')
+    writeFixture(notesRoot, 'implemented/feature/2026-12-04-crlf.md', validNoteCrlf)
+    writeFixture(
+      notesRoot,
+      'implemented/feature/2026-12-04-nested.md',
+      `${VALID_IMPLEMENTED_NOTE.replace('What.', '``see `TODO` `` ok.')}\n~~~md\n\`\`\`\n~~~\n待实施\n`,
+    )
+    const fmtErrs = noteFormatProblems({ notesRoot })
+    expect(fmtErrs.some(p => p.includes('2026-12-04-crlf.md'))).toBe(false)
+    expect(fmtErrs.some(p => p.includes('2026-12-04-nested.md') && p.includes('inline plan-tense marker "待实施"'))).toBe(true)
+
+    // M1: path traversal & :line suffix caught; inline-backticked link ignored
+    writeFixture(
+      notesRoot,
+      'implemented/feature/2026-12-04-body.md',
+      VALID_IMPLEMENTED_NOTE.replace(
+        'What.',
+        'Bad traversal `docs/../_backlog/issues/261204-four.md`, bad line `docs/gone.md:24`, ok inline `[ex](../../../_backlog/issues/x.md)`.',
+      ),
+    )
+    const bodyErrs = noteBodyProblems({ notesRoot, repoRoot: root })
+    expect(bodyErrs.some(p => p.includes('docs/../_backlog/issues/261204-four.md') && p.includes('exploratory backlog'))).toBe(true)
+    expect(bodyErrs.some(p => p.includes('docs/gone.md:24') && p.includes('does not resolve'))).toBe(true)
+    expect(bodyErrs.some(p => p.includes('../../../_backlog/issues/x.md'))).toBe(false)
+
+    // M2 + H3 + L4: HTML comments & double-backticks never satisfy noteOwnerProblems; title/angle/ref links DO satisfy it
+    const ownerDoc = writeFixture(
+      root,
+      'docs/owner.md',
+      '<!-- [c](../notes/implemented/feature/2026-12-04-crlf.md) -->\n``[d](../notes/implemented/feature/2026-12-04-nested.md)``\n[ok](../notes/implemented/feature/2026-12-04-body.md "title")\n',
+    )
+    const ownerErrs = noteOwnerProblems({
+      notesRoot,
+      repoRoot: root,
+      liveDocsFiles: [ownerDoc],
+      packageAgentsFiles: [],
+      processOwnerFiles: [],
+    })
+    expect(ownerErrs.some(p => p.includes('2026-12-04-crlf.md'))).toBe(true)
+    expect(ownerErrs.some(p => p.includes('2026-12-04-nested.md'))).toBe(true)
+    expect(ownerErrs.some(p => p.includes('2026-12-04-body.md'))).toBe(false)
+
+    // M7: liveNotePointerProblems ignores https://.../notes/... and catches dotted dead filename
+    const ptrErrs = liveNotePointerProblems({
+      repoRoot: root,
+      files: [{
+        path: 'checks/eval/suite.yaml',
+        text: '# https://example.com/notes/implemented/v1.md other-notes/implemented/x.md notes/implemented/feature/v0.2-missing.md\n',
+      }],
+    })
+    expect(ptrErrs).toHaveLength(1)
+    expect(ptrErrs[0]).toContain('notes/implemented/feature/v0.2-missing.md')
+
+    // M8: .rgignore negation re-inclusion & HTML-commented entry pointer both fail
+    const rgPath = join(root, '.rgignore')
+    writeFileSync(rgPath, '/notes/archived/\n!/notes/archived/\n/_backlog/_archive/\n', 'utf8')
+    writeFixture(notesRoot, 'proposed/AGENTS.md', '# p\n')
+    writeFixture(notesRoot, 'implemented/AGENTS.md', '# i\n')
+    writeFixture(notesRoot, 'rejected/AGENTS.md', '# r\n')
+    writeFixture(notesRoot, 'archived/AGENTS.md', '# a\n')
+    const commentedEntry = writeFixture(root, 'AGENTS.md', '<!-- notes/rejected/ .rgignore -->\n')
+    const discErrs = adrDiscoveryGuardProblems({
+      notesRoot,
+      rgignorePath: rgPath,
+      entrySpecs: [{ file: commentedEntry, where: 'AGENTS.md', patterns: [/notes\/rejected\/?/], hint: 'need pointer' }],
+    })
+    expect(discErrs.some(p => p.includes('must exclude /notes/archived/'))).toBe(true)
+    expect(discErrs.some(p => p.includes('AGENTS.md: missing ADR discovery pointer'))).toBe(true)
+
+    // H7: CRLF archived note seals cleanly
+    const crlfArchived = VALID_ARCHIVED_NOTE.replace(/\n/g, '\r\n')
+    writeFixture(notesRoot, 'archived/feature/2026-11-30-crlf.md', crlfArchived)
+    writeFixture(
+      notesRoot,
+      'archived/manifest.json',
+      JSON.stringify({ version: 1, files: { 'feature/2026-11-30-crlf.md': noteContentHash(Buffer.from(crlfArchived)) } }),
+    )
+    expect(noteArchiveProblems({ notesRoot })).toEqual([])
+  })
+
+  it('closes Round-3 parser and wiring edge cases (escaped backticks, 1-2 dash tables, multi-line ref-defs, HTML comments with fences, aliased/side-effect imports)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'round3-gates-'))
+    dirs.push(root)
+
+    // M1 + L1: backslash-escaped backticks must not invert code-span parity; multi-line inline code wrapping TODO must not false-positive
+    const docsDir = join(root, 'docs')
+    mkdirSync(docsDir, { recursive: true })
+    const escapedDoc = join(docsDir, 'escaped.md')
+    writeFileSync(
+      escapedDoc,
+      'Use \\` for ticks, see `docs/missing-a.md` and `docs/missing-b.md`.\n',
+      'utf8',
+    )
+    const escapedErrs = docsLinksAndPathsProblems({
+      repoRoot: root,
+      markdownFiles: [{ file: escapedDoc, where: 'docs/escaped.md' }],
+      docsFiles: [{ file: escapedDoc, where: 'docs/escaped.md' }],
+    })
+    expect(escapedErrs.some(p => p.includes('docs/missing-a.md'))).toBe(true)
+    expect(escapedErrs.some(p => p.includes('docs/missing-b.md'))).toBe(true)
+
+    const notesRoot = join(root, 'notes')
+    writeFixture(
+      notesRoot,
+      'implemented/feature/2026-12-04-escaped-todo.md',
+      VALID_IMPLEMENTED_NOTE.replace('What.', 'Write \\` and TODO and \\` in prose.'),
+    )
+    writeFixture(
+      notesRoot,
+      'implemented/feature/2026-12-04-multiline-code.md',
+      VALID_IMPLEMENTED_NOTE.replace('What.', 'Example `line1\nTODO\nline3` stays inside inline code.'),
+    )
+    const r3FmtErrs = noteFormatProblems({ notesRoot })
+    expect(r3FmtErrs.some(p => p.includes('2026-12-04-escaped-todo.md') && p.includes('TODO'))).toBe(true)
+    expect(r3FmtErrs.some(p => p.includes('2026-12-04-multiline-code.md'))).toBe(false)
+
+    // M2 + L2(b): 1-dash / 2-dash GFM pipe tables and `\\|` (escaped backslash before real delimiter) in ## 切片台账
+    const bl = join(root, '_backlog')
+    mkdirSync(join(bl, 'issues'), { recursive: true })
+    writeFileSync(join(bl, 'issues', 'README.md'), '- [s](261204-short-dash.md)\n- [b](261204-bs-pipe.md)\n', 'utf8')
+    writeFileSync(
+      join(bl, 'issues', '261204-short-dash.md'),
+      '---\nstatus: 已结\nopened: 2026-12-04\n---\n# Short dash\n\n## 切片台账\n| 切片 | 状态 |\n| - | -- |\n| S1 | 待推进 |\n',
+      'utf8',
+    )
+    writeFileSync(
+      join(bl, 'issues', '261204-bs-pipe.md'),
+      '---\nstatus: 已结\nopened: 2026-12-04\n---\n# Escaped backslash before pipe\n\n## 切片台账\n| 切片 | 范围 | 状态 | 证据 |\n|---|---|---|---|\n| S1 | dir\\\\| 待推进 | ok |\n',
+      'utf8',
+    )
+    const tableErrs = backlogConsistencyProblems(bl)
+    expect(tableErrs.some(p => p.includes('261204-short-dash.md') && p.includes('unfinished slice status "待推进"'))).toBe(true)
+    expect(tableErrs.some(p => p.includes('261204-bs-pipe.md') && p.includes('unfinished slice status "待推进"'))).toBe(true)
+
+    // M3: CommonMark §4.7 two-line ref-defs caught, and prose line `[Note]: see (foo) and [bad](...)` not swallowed
+    const refDoc = join(docsDir, 'refs.md')
+    writeFileSync(
+      refDoc,
+      [
+        '[multi][r]',
+        '[Note]: see (foo) and [prose-bad](../_backlog/issues/261204-short-dash.md)',
+        '',
+        '[r]:',
+        '  ../_backlog/issues/261204-bs-pipe.md',
+      ].join('\n'),
+      'utf8',
+    )
+    const refBackErrs = docsBacklogLinkProblems({ repoRoot: root, docsFiles: [{ file: refDoc, where: 'docs/refs.md' }] })
+    expect(refBackErrs).toHaveLength(2)
+
+    // L2(a): HTML comment containing col-0 fence must not swallow trailing owner link; inline code `<!--` must not strip between links
+    const ownerDoc = writeFixture(
+      root,
+      'docs/owner-r3.md',
+      [
+        '<!--',
+        '```md',
+        'commented fence',
+        '-->',
+        '[live-1](../notes/implemented/feature/2026-12-04-escaped-todo.md)',
+        'Literal `<!--` followed by [live-2](../notes/implemented/feature/2026-12-04-multiline-code.md) and `-->`.',
+      ].join('\n'),
+    )
+    const r3OwnerErrs = noteOwnerProblems({
+      notesRoot,
+      repoRoot: root,
+      liveDocsFiles: [ownerDoc],
+      packageAgentsFiles: [],
+      processOwnerFiles: [],
+    })
+    expect(r3OwnerErrs).toEqual([])
+
+    // M4: gateWiringProblems handles side-effect imports followed by later `from` imports AND aliased imports (`as`)
+    const wiredWithSideEffectAndAlias = [
+      'import "./polyfill.mjs"',
+      'import {',
+      '  usedA,',
+      '  usedB as runUsedB,',
+      '  unusedC,',
+      '} from "./verify-checks.mjs"',
+      'check("a", () => usedA())',
+      'import { helper } from "./other.mjs"',
+      'check("b", () => runUsedB(helper))',
+    ].join('\n')
+    const wireErrs = gateWiringProblems({
+      exportedCores: { usedA: () => [], usedB: () => [], unusedC: () => [] },
+      verifySource: wiredWithSideEffectAndAlias,
+    })
+    expect(wireErrs).toEqual(['unusedC is exported by verify-checks.ts but never invoked in checks/verify/run.ts'])
+  })
+
+  it('closes Round-4 parser and backlog edge cases (HTML-comment-with-fence order, unclosed HTML comments, formatted statuses, mid-line shortcut refs, nested images, unclosed backticks before fences, missing bug sequence)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'round4-gates-'))
+    dirs.push(root)
+
+    // H1 + M1 + L1: HTML comments containing fences, unclosed HTML comments, and unclosed backticks before fences
+    const notesRoot = join(root, 'notes')
+    const rgPath = join(root, '.rgignore')
+    writeFileSync(rgPath, '/notes/archived/\n/_backlog/_archive/\n', 'utf8')
+    writeFixture(notesRoot, 'proposed/AGENTS.md', '# p\n')
+    writeFixture(notesRoot, 'implemented/AGENTS.md', '# i\n')
+    writeFixture(notesRoot, 'rejected/AGENTS.md', '# r\n')
+    writeFixture(notesRoot, 'archived/AGENTS.md', '# a\n')
+
+    const bypassEntry = writeFixture(root, 'BYPASS.md', '<!--\nnotes/rejected/ .rgignore\n```md\n-->\n')
+    const fpEntry = writeFixture(root, 'FP.md', '<!--\n```md\ncommented\n-->\nSee notes/rejected/ and .rgignore\n')
+    const unclosedEntry = writeFixture(root, 'UNCLOSED.md', '<!-- notes/rejected/ .rgignore\n')
+    const r4Disc = adrDiscoveryGuardProblems({
+      notesRoot,
+      rgignorePath: rgPath,
+      entrySpecs: [
+        { file: bypassEntry, where: 'BYPASS.md', patterns: [/notes\/rejected\/?/, /\.rgignore/], hint: 'need' },
+        { file: fpEntry, where: 'FP.md', patterns: [/notes\/rejected\/?/, /\.rgignore/], hint: 'need' },
+        { file: unclosedEntry, where: 'UNCLOSED.md', patterns: [/notes\/rejected\/?/, /\.rgignore/], hint: 'need' },
+      ],
+    })
+    expect(r4Disc.some(p => p.includes('BYPASS.md'))).toBe(true)
+    expect(r4Disc.some(p => p.includes('FP.md'))).toBe(false)
+    expect(r4Disc.some(p => p.includes('UNCLOSED.md'))).toBe(true)
+
+    // H1 + M1 + L1 in noteFormatProblems, noteBodyProblems, and noteOwnerProblems
+    writeFixture(
+      notesRoot,
+      'implemented/feature/2026-12-04-html-fence.md',
+      VALID_IMPLEMENTED_NOTE.replace('What.', '<!--\n```md\n-->\nTODO unbuilt\nSee `docs/nonexistent.md` and [bad](../../../_backlog/issues/y.md).'),
+    )
+    const r4Fmt = noteFormatProblems({ notesRoot })
+    expect(r4Fmt.some(p => p.includes('2026-12-04-html-fence.md') && p.includes('TODO'))).toBe(true)
+    expect(r4Fmt.some(p => p.includes('missing the required `## Consequences`'))).toBe(false)
+    const r4Body = noteBodyProblems({ notesRoot, repoRoot: root })
+    expect(r4Body.some(p => p.includes('docs/nonexistent.md'))).toBe(true)
+    expect(r4Body.some(p => p.includes('../../../_backlog/issues/y.md'))).toBe(true)
+
+    const unclosedOwner = writeFixture(
+      root,
+      'docs/unclosed-owner.md',
+      'Unclosed ` tick\n```md\n<!--\n```\n` <!-- [fake](../notes/implemented/feature/2026-12-04-html-fence.md)\n',
+    )
+    const r4Owner = noteOwnerProblems({
+      notesRoot,
+      repoRoot: root,
+      liveDocsFiles: [unclosedOwner],
+      packageAgentsFiles: [],
+      processOwnerFiles: [],
+    })
+    expect(r4Owner.some(p => p.includes('2026-12-04-html-fence.md'))).toBe(true)
+
+    // H1 + M3: HTML comment with fence, mid-line shortcut ref followed by `:`, and nested image inside link (`[![alt](img)](url)`)
+    const docsDir = join(root, 'docs')
+    mkdirSync(docsDir, { recursive: true })
+    const r4Doc = join(docsDir, 'r4-links.md')
+    writeFileSync(
+      r4Doc,
+      [
+        '<!--',
+        '```md',
+        'commented',
+        '-->',
+        '[after-comment](../_backlog/issues/x.md)',
+        'See [midref]: check this.',
+        '[![badge](missing-img.png)](https://example.com)',
+        '[![backimg](../_backlog/issues/img.png)](https://example.com)',
+        '',
+        '[midref]: ../_backlog/issues/mid.md',
+      ].join('\n'),
+      'utf8',
+    )
+    const r4LinkErrs = docsLinksAndPathsProblems({
+      repoRoot: root,
+      markdownFiles: [{ file: r4Doc, where: 'docs/r4-links.md' }],
+      docsFiles: [{ file: r4Doc, where: 'docs/r4-links.md' }],
+    })
+    expect(r4LinkErrs.some(p => p.includes('missing-img.png'))).toBe(true)
+    const r4BackErrs = docsBacklogLinkProblems({ repoRoot: root, docsFiles: [{ file: r4Doc, where: 'docs/r4-links.md' }] })
+    expect(r4BackErrs).toHaveLength(3)
+
+    // M2 + H1 + L5: formatted slice status (`**待推进**`, `` `进行中` ``), bold `**可关闭：是**`,
+    // HTML-comment-with-fence before ledger, and missing bugs sequence lines
+    const bl = join(root, '_backlog')
+    mkdirSync(join(bl, 'issues'), { recursive: true })
+    mkdirSync(join(bl, 'bugs'), { recursive: true })
+    writeFileSync(join(bl, 'issues', 'README.md'), '- [f](261204-fmt.md)\n- [b](261204-bold.md)\n', 'utf8')
+    writeFileSync(
+      join(bl, 'issues', '261204-fmt.md'),
+      '---\nstatus: 已结\nopened: 2026-12-04\n---\n# Formatted\n\n<!--\n```md\n-->\n\n## 切片台账\n| 切片 | **状态** |\n|---|---|\n| S1 | **待推进** |\n| S2 | `进行中` |\n',
+      'utf8',
+    )
+    writeFileSync(
+      join(bl, 'issues', '261204-bold.md'),
+      '---\nstatus: 待落地\nopened: 2026-12-04\n---\n# Bold closable\n\n> 立卡：2026-12-04 ｜ 状态：待落地 ｜ **可关闭：是**\n\n## 切片台账\n| 切片 | 状态 |\n|---|---|\n| S1 | 待推进 |\n',
+      'utf8',
+    )
+    writeFileSync(join(bl, 'bugs', 'README.md'), '# Bugs (missing sequence lines)\n', 'utf8')
+    const r4Bl = backlogConsistencyProblems(bl)
+    expect(r4Bl.some(p => p.includes('261204-fmt.md') && p.includes('unfinished slice status "待推进"'))).toBe(true)
+    expect(r4Bl.some(p => p.includes('261204-fmt.md') && p.includes('unfinished slice status "进行中"'))).toBe(true)
+    expect(r4Bl.some(p => p.includes('261204-bold.md') && p.includes('must be archived out of _backlog/issues/'))).toBe(true)
+    expect(r4Bl.some(p => p.includes('261204-bold.md') && p.includes('unfinished slice status "待推进"'))).toBe(true)
+    expect(r4Bl.some(p => p.includes('missing "已分配到 BUG-0"'))).toBe(true)
+    expect(r4Bl.some(p => p.includes('missing "Next BUG ID = 1"'))).toBe(true)
+
+    // BUG-391: loadBucketSessions finds explicitSessionId across all buckets even when active deskDir bucket exists
+    const diagRoot = mkdtempSync(join(tmpdir(), 'bug391-diag-'))
+    dirs.push(diagRoot)
+    const activeDesk = join(diagRoot, 'active-desk')
+    const otherDesk = join(diagRoot, 'other-repo')
+    const sessRoot = join(diagRoot, 'sessions')
+    const activeBucket = join(sessRoot, encodeBucketDir(activeDesk))
+    const otherBucket = join(sessRoot, encodeBucketDir(otherDesk))
+    mkdirSync(join(activeBucket, 'sess-desk-1'), { recursive: true })
+    mkdirSync(join(otherBucket, 'sess-other-2'), { recursive: true })
+    writeFileSync(join(activeBucket, 'sess-desk-1', 'session.v4.jsonl'), JSON.stringify({ type: 'session', id: 'sess-desk-1', cwd: activeDesk }) + '\n', 'utf8')
+    writeFileSync(join(otherBucket, 'sess-other-2', 'session.v4.jsonl'), JSON.stringify({ type: 'session', id: 'sess-other-2', cwd: otherDesk }) + '\n', 'utf8')
+    const foundOther = loadBucketSessions(sessRoot, activeDesk, 'sess-other-2')
+    expect(foundOther.bucketDir).toBe(otherBucket)
+    expect(foundOther.sessionsById.has('sess-other-2')).toBe(true)
+  })
+
+  it('catches Round-2 QA static guardrails: !!js metadata/syntax, client/host collisions, ./client manifest parity, --dsw-* tokens, [class*=...], crypto.randomUUID, top-level await, new legacy host mocks, pub closure & empty corpus', () => {
+    // 1. Empty-corpus self-guard (never let a refactored dir pass vacuously)
+    expect(nonEmptyCorpusProblems('gate 02 clientSources', [])).toHaveLength(1)
+    expect(nonEmptyCorpusProblems('gate 02 clientSources', ['a.ts'])).toEqual([])
+
+    // 2. Top-level await AST guard (allows await inside functions/methods, blocks module-scope await / for-await / computed member await)
+    const tlaOk = topLevelAwaitProblems({
+      sources: [{
+        path: 'packages/dsh-smart-assistant/src/ok.ts',
+        text: "const s = 'await x';\nexport async function run() { await Promise.resolve(1) }\n",
+      }],
+    })
+    expect(tlaOk).toEqual([])
+    const tlaBad = topLevelAwaitProblems({
+      sources: [{
+        path: 'packages/dsh-smart-assistant/src/bad.ts',
+        text: 'const v = await Promise.resolve(1)\nfor await (const x of []) {}\n',
+      }],
+    })
+    expect(tlaBad).toHaveLength(2)
+
+    // 3. Browser crypto.randomUUID() + new host ctx.provide mock ban
+    const cryptoBad = clientAntiPatternProblems({
+      clientSources: [{
+        path: 'packages/dsh-smart-assistant/src/client/bad-uuid.tsx',
+        text: "import { randomUUID } from 'node:crypto'; const id = crypto.randomUUID();\n",
+      }],
+    })
+    expect(cryptoBad.some(p => p.includes('crypto.randomUUID()'))).toBe(true)
+
+    const hostMockBad = privateMockRegressionProblems({
+      testSources: [
+        { path: 'tests/host/new-unapproved-mock.spec.ts', text: "ctx.provide('sessionController', {})\nctx.provide('schedule', {})\n" },
+        { path: 'tests/host/cabinet-routes.spec.ts', text: "ctx.provide('sessionController', {})\n" },
+      ],
+    })
+    expect(hostMockBad).toHaveLength(1)
+    expect(hostMockBad[0]).toContain('new-unapproved-mock.spec.ts')
+
+    // 4. Cordis YAML metadata !!js, broken disabled: !!js syntax, host/preset collision, headless override check & ./client parity
+    const root = mkdtempSync(join(tmpdir(), 'round2-gates-'))
+    dirs.push(root)
+    const pkgDir = join(root, 'pkg')
+    mkdirSync(join(pkgDir, 'lib'), { recursive: true })
+    writeFileSync(join(pkgDir, 'lib', 'index.js'), "import './chunk.js'\nimport './secret.js'\n", 'utf8')
+    const compProblems = compositionHygieneProblems({
+      yamlFiles: [{
+        path: 'bad.patch.yml',
+        text: [
+          '- id: !!js badId',
+          '  disabled: !!js broken(((',
+          '- id: valid-row',
+          '  disabled:',
+          '    nested: !!js process.platform',
+        ].join('\n'),
+      }],
+      vendorBundleYamlFiles: [{ path: 'base/cordis.patch.yml', text: '- id: ui-plan\n- id: tool-goal\n' }],
+      patchText: [
+        '- id: time-context',
+        '  name: "@deepseek-ai/dsh-time-context"',
+        '- insert:',
+        '  - id: preset-cabinet-general',
+        '    config:',
+        '      plugins:',
+        '        - id: time-context',
+        '          name: "@deepseek-ai/dsh-time-context"',
+        '        - id: persona',
+        '          config: { prefix: "ok" }',
+        '        - id: agent-instructions',
+        '          config: { maxBytes: 1 }',
+        '        - id: skill-filesystem',
+        '          config: { includeDefaultRoots: false }',
+      ].join('\n'),
+      headlessText: [
+        '- id: cabinet-roster',
+        '  disabled: true',
+        '- id: ghost-override',
+        '  config: { x: 1 }',
+        '- insert:',
+        '  - id: agent-preset-registry',
+        '    config: { default: cabinet-general }',
+        '- id: system-prompt',
+        '  config: { personaPrefix: "ok" }',
+        '- id: agent-instructions',
+        '  config: { maxBytes: 1 }',
+        '- id: skill-filesystem',
+        '  config: { includeDefaultRoots: false }',
+      ].join('\n'),
+      packageManifest: {
+        exports: { '.': './lib/index.js', './client': './lib/client/index.js' },
+        files: ['lib'],
+      },
+      productDocText: '| `time-context` | override | test |\n',
+      packageDir: pkgDir,
+    })
+    expect(compProblems.some(p => p.includes('!!js is not interpolated in metadata field "id"'))).toBe(true)
+    expect(compProblems.some(p => p.includes('!!js expression does not parse'))).toBe(true)
+    expect(compProblems.some(p => p.includes('nested !!js under disabled'))).toBe(true)
+    expect(compProblems.some(p => p.includes('collides with active host-plane row'))).toBe(true)
+    expect(compProblems.some(p => p.includes('ghost-override') && p.includes('does not exist in vendor/dsh bundles'))).toBe(true)
+    expect(compProblems.some(p => p.includes('exports "./client" but declares no dsh.client block'))).toBe(true)
+
+    // 5. CSS --dsw-* token reconciliation & [class*="..."] ban across TSX and CSS Modules
+    const styleBad = clientStyleTokenProblems({
+      vendorThemeSources: [{ path: 'vendor/ui-theme/base.css', text: 'body { --dsw-alias-bg-overlay: #fff; }\n' }],
+      clientSources: [
+        { path: 'packages/dsh-smart-assistant/src/client/ok.ts', text: 'const x = "var(--dsw-alias-bg-overlay)";\n' },
+        { path: 'packages/dsh-smart-assistant/src/client/board/brand-and-home.tsx', text: 'document.querySelector(\'[class*="railMark"]\');\n' },
+        { path: 'packages/dsh-smart-assistant/src/client/bad.tsx', text: 'const c = "var(--dsw-bg-elevated)"; el.closest("[class*=\\"foo\\"]");\n' },
+        { path: 'packages/dsh-smart-assistant/src/client/panels/bad.module.css', text: '.x { color: var(--dsw-ghost-var); }\n[class*="bar"] { display: block; }\n' },
+      ],
+    })
+    expect(styleBad.some(p => p.includes('--dsw-bg-elevated'))).toBe(true)
+    expect(styleBad.some(p => p.includes('bad.module.css') && p.includes('--dsw-ghost-var'))).toBe(true)
+    expect(styleBad.some(p => p.includes('bad.module.css') && p.includes('CSS-module substring selector'))).toBe(true)
+    expect(styleBad.some(p => p.includes('CSS-module substring selector'))).toBe(true)
+    expect(styleBad.some(p => p.includes('ok.ts') || p.includes('brand-and-home.tsx'))).toBe(false)
+
+    // 6. Publication closure check
+    const closureBad = publishedClosureProblems({
+      packageDir: pkgDir,
+      packageManifest: { files: ['lib'] },
+      libFiles: [{ path: 'lib/index.js', text: "import './chunk.js'\nimport '../outside/secret.js'\n" }],
+      fileExists: abs => abs.endsWith('outside/secret.js'),
+    })
+    expect(closureBad.some(p => p.includes('missing file "lib/chunk.js"'))).toBe(true)
+    expect(closureBad.some(p => p.includes('excluded from package.json files[]'))).toBe(true)
+  })
+})
+
+describe('V2 TypeScript alignment guards (6 structural, consumer & language gates)', () => {
+  it('languageDisciplineProblems locks ONLY the 3 permanent Class B/C groups and blocks any new non-TS files', () => {
+    const repoRoot = resolve(import.meta.dirname, '..', '..')
+    expect(existsSync(join(repoRoot, 'checks', 'gates', 'legacy-mjs-allowlist.json'))).toBe(false)
+    expect([...PERMANENT_NON_TS_ALLOWLIST].sort()).toEqual([
+      'packages/dsh-smart-assistant/bootstrap.mjs',
+      'tools/dev/dev-tab-diag/client.js',
+      'tools/dev/dev-tab-diag/index.js',
+      'tools/dev/env.sh',
+      'tools/dev/prepare.sh',
+      'tools/dev/setup.sh',
+      'tools/dev/start.sh',
+    ])
+
+    const clean = languageDisciplineProblems({
+      files: [
+        'packages/dsh-smart-assistant/bootstrap.mjs',
+        'tools/dev/dev-tab-diag/client.js',
+        'tools/dev/dev-tab-diag/index.js',
+        'tools/dev/env.sh',
+        'tools/dev/prepare.sh',
+        'tools/dev/setup.sh',
+        'tools/dev/start.sh',
+        'packages/cabinet-core/src/index.ts',
+        'checks/verify/run.ts',
+        'vendor/dsh/ignored.mjs',
+        'packages/dsh-smart-assistant/lib/index.js',
+      ],
+    })
+    expect(clean).toEqual([])
+
+    const dirty = languageDisciplineProblems({
+      files: [
+        'packages/dsh-smart-assistant/bootstrap.mjs',
+        'checks/verify/new-script.mjs',
+        'tools/dev/extra-helper.js',
+        'probes/cdp/new-probe.mjs',
+        'tests/checks/new-check.test.mjs',
+        'packages/cabinet-core/src/shim.d.mts',
+      ],
+      allowlist: [
+        'checks/verify/retired.mjs', // stale / missing from disk
+        'tools/dev/start.sh', // permanent allowlist overlap
+      ],
+    })
+    expect(dirty.some(p => p.includes('checks/verify/new-script.mjs') && p.includes('new non-TypeScript code file'))).toBe(true)
+    expect(dirty.some(p => p.includes('tools/dev/extra-helper.js') && p.includes('new non-TypeScript code file'))).toBe(true)
+    expect(dirty.some(p => p.includes('probes/cdp/new-probe.mjs') && p.includes('new non-TypeScript code file'))).toBe(true)
+    expect(dirty.some(p => p.includes('tests/checks/new-check.test.mjs') && p.includes('new non-TypeScript code file'))).toBe(true)
+    expect(dirty.some(p => p.includes('packages/cabinet-core/src/shim.d.mts') && p.includes('new non-TypeScript code file'))).toBe(true)
+    expect(dirty.some(p => p.includes('checks/verify/retired.mjs') && p.includes('retired or missing'))).toBe(true)
+    expect(dirty.some(p => p.includes('tools/dev/start.sh') && p.includes('permanent Class B/C set'))).toBe(true)
+  })
+
+  it('pluginEntryExtraExportProblems catches extra Node runtime exports and invalid ESM client entry exports', () => {
+    const clean = pluginEntryExtraExportProblems({
+      repoRoot: resolve(import.meta.dirname, '..', '..'),
+      entries: [
+        {
+          path: 'packages/dsh-smart-assistant/src/synthetic-clean.ts',
+          text: [
+            "export const name = 'demo'",
+            'export const inject = [] as const',
+            'export type Config = { enabled: boolean }',
+            'export class DemoError extends Error {}',
+            'export function apply(): void {}',
+          ].join('\n'),
+        },
+      ],
+      clientEntry: {
+        path: 'packages/dsh-smart-assistant/src/client/index.ts',
+        text: [
+          'export type ClientOnlyType = string',
+          'export const inject = ["slots"] as const',
+          'export function apply(): void {}',
+        ].join('\n'),
+      },
+    })
+    expect(clean).toEqual([])
+
+    const dirty = pluginEntryExtraExportProblems({
+      repoRoot: resolve(import.meta.dirname, '..', '..'),
+      entries: [
+        {
+          path: 'packages/dsh-smart-assistant/src/synthetic-dirty.ts',
+          text: [
+            "export const name = 'demo'",
+            'export const extraHelperConst = 123',
+            'export function helperFn(): void {}',
+            'export type PureTypeOnly = string',
+            'export function apply(): void {}',
+          ].join('\n'),
+        },
+      ],
+      clientEntry: {
+        path: 'packages/dsh-smart-assistant/src/client/index.ts',
+        text: [
+          'export const inject = [] as const',
+          'export function helperExport() {}',
+          'export default function legacyDefault() {}',
+          'function clientFactory() { return { inject: [], apply() {} } }',
+          'void clientFactory',
+        ].join('\n'),
+      },
+    })
+    expect(dirty.some(p => p.includes('"extraHelperConst"'))).toBe(true)
+    expect(dirty.some(p => p.includes('"helperFn"'))).toBe(true)
+    expect(dirty.some(p => p.includes('PureTypeOnly'))).toBe(false)
+    expect(dirty.some(p => p.includes('forbids extra export "helperExport"'))).toBe(true)
+    expect(dirty.some(p => p.includes('forbids export default'))).toBe(true)
+    expect(dirty.some(p => p.includes('must export named apply(ctx)'))).toBe(true)
+    expect(dirty.some(p => p.includes('must stay pure ESM'))).toBe(true)
+  }, 60_000)
+
+  it('unknownCastRatchetProblems blocks new unknown assertions and stale baseline entries', () => {
+    const baselineFile = [{ path: 'tests/sample.ts', text: 'const a = (1 as unknown) as string\n' }]
+    const firstViolation = unknownCastRatchetProblems({ files: baselineFile, baseline: {} })
+    expect(firstViolation.length).toBe(1)
+    const fpMatch = /\(([a-f0-9]{64})\)/.exec(firstViolation[0] ?? '')
+    expect(fpMatch?.[1]).toBeTruthy()
+    const fp = fpMatch?.[1] ?? ''
+
+    const matchingBaseline = { 'tests/sample.ts': { [fp]: 1 } }
+    expect(unknownCastRatchetProblems({ files: baselineFile, baseline: matchingBaseline })).toEqual([])
+
+    // Adding a second cast fails
+    const addedCast = unknownCastRatchetProblems({
+      files: [{ path: 'tests/sample.ts', text: 'const a = (1 as unknown) as string\nconst b = <unknown>2\n' }],
+      baseline: matchingBaseline,
+    })
+    expect(addedCast.some(p => p.includes('new cast to unknown'))).toBe(true)
+
+    // Removing cast without pruning baseline fails
+    const staleBaseline = unknownCastRatchetProblems({
+      files: [{ path: 'tests/sample.ts', text: 'const a = 1\n' }],
+      baseline: matchingBaseline,
+    })
+    expect(staleBaseline.some(p => p.includes('retired unknown cast still in checks/gates/unknown-casts.baseline.json'))).toBe(true)
+  })
+
+  it('clientDomainGraphProblems enforces Layer 0 contract/-only sharing and forbids chrome/ & sibling domain imports', () => {
+    const clean = clientDomainGraphProblems({
+      clientSources: [
+        { path: 'packages/dsh-smart-assistant/src/client/contract/safe.ts', text: 'export const x = 1\n' },
+        { path: 'packages/dsh-smart-assistant/src/client/board/view.ts', text: "import { x } from '../contract/safe'\nexport { x }\n" },
+        { path: 'packages/dsh-smart-assistant/src/client/panel.ts', text: "import { x } from './contract/safe'\nexport { x }\n" },
+        { path: 'packages/dsh-smart-assistant/src/client/index.ts', text: "import './board/view'\nimport './panels/tab'\n" },
+      ],
+    })
+    expect(clean).toEqual([])
+
+    const dirty = clientDomainGraphProblems({
+      clientSources: [
+        { path: 'packages/dsh-smart-assistant/src/client/reader/view.ts', text: "import { m } from '../panels/tab'\nimport { c } from '../chrome/legacy'\nexport { m, c }\n" },
+        { path: 'packages/dsh-smart-assistant/src/client/panel.ts', text: "import { v } from './board/view'\nexport { v }\n" },
+      ],
+    })
+    expect(dirty.some(p => p.includes('domain "reader" imports sibling domain "panels"'))).toBe(true)
+    expect(dirty.some(p => p.includes('domain "reader" imports sibling domain "chrome"'))).toBe(true)
+    expect(dirty.some(p => p.includes('top-level non-assembly file imports domain "board"'))).toBe(true)
+  })
+
+  it('exportJsdocProblems enforces JSDoc on restricted package exports while exempting protocol slots and ./src/* packages', () => {
+    const pkgDir = mkdtempSync(join(tmpdir(), 'v2-jsdoc-gate-'))
+    dirs.push(pkgDir)
+    writeFixture(pkgDir, 'src/service.ts', [
+      '/** Clean documented service. */',
+      'export class GoodService {',
+      '  /**',
+      '   * Greet a caller.',
+      '   * @param target - receiver',
+      '   * @returns greeting text',
+      '   */',
+      '  greet(target: string): string { return target }',
+      '}',
+      'export class BadService {',
+      '  undocumented(arg: string): number { return arg.length }',
+      '}',
+    ].join('\n'))
+    writeFixture(pkgDir, 'src/index.ts', [
+      "export const name = 'demo'",
+      'export const inject = [] as const',
+      'export type Config = { enabled: boolean }',
+      'export function apply(): void {}',
+      'export { BadService } from "./service.ts"',
+    ].join('\n'))
+    writeFixture(pkgDir, 'src/clean-index.ts', [
+      "export const name = 'demo'",
+      'export function apply(): void {}',
+      'export { GoodService } from "./service.ts"',
+    ].join('\n'))
+
+    // Package exposing ./src/* is exempt
+    expect(exportJsdocProblems({
+      packageDir: pkgDir,
+      packageManifest: { exports: { '.': './lib/index.js', './src/*': './src/*' } },
+    })).toEqual([])
+
+    // Restricted package without JSDoc fails on BadService & undocumented method
+    const bad = exportJsdocProblems({
+      packageDir: pkgDir,
+      packageManifest: { exports: { '.': { types: './lib/index.d.ts', default: './lib/index.js' } } },
+    })
+    expect(bad.some(p => p.includes("exported class 'BadService'"))).toBe(true)
+    expect(bad.some(p => p.includes("exported class method 'BadService.undocumented'"))).toBe(true)
+
+    // Documented GoodService passes clean
+    const clean = exportJsdocProblems({
+      packageDir: pkgDir,
+      packageManifest: { exports: { '.': { types: './lib/clean-index.d.ts', default: './lib/clean-index.js' } } },
+    })
+    expect(clean).toEqual([])
+  })
+
+  it('nodeNextTypesProblems detects extensionless relative .d.ts specifiers and verifies real NodeNext compilation', () => {
+    const repoRoot = resolve(import.meta.dirname, '..', '..')
+    const pkgRoot = mkdtempSync(join(tmpdir(), 'v2-nodenext-gate-'))
+    const scratch = mkdtempSync(join(tmpdir(), 'v2-nodenext-scratch-'))
+    dirs.push(pkgRoot, scratch)
+
+    writeFixture(pkgRoot, 'package.json', JSON.stringify({
+      name: 'synthetic-nodenext-pkg',
+      type: 'module',
+      types: './lib/index.d.ts',
+      exports: { '.': { types: './lib/index.d.ts', default: './lib/index.js' } },
+    }, null, 2))
+    writeFixture(pkgRoot, 'lib/dep.d.ts', 'export declare const dep: number;\n')
+    writeFixture(pkgRoot, 'lib/dep.js', 'export const dep = 1;\n')
+    writeFixture(pkgRoot, 'lib/index.d.ts', 'export { dep } from "./dep.js";\n')
+    writeFixture(pkgRoot, 'lib/index.js', 'export { dep } from "./dep.js";\n')
+
+    // Valid NodeNext .d.ts compiles cleanly
+    expect(nodeNextTypesProblems({
+      repoRoot,
+      packageDir: pkgRoot,
+      packageManifest: {
+        name: 'synthetic-nodenext-pkg',
+        types: './lib/index.d.ts',
+        exports: { '.': { types: './lib/index.d.ts', default: './lib/index.js' } },
+      },
+      libDtsFiles: [
+        { path: 'lib/index.d.ts', text: 'export { dep } from "./dep.js";\n' },
+      ],
+      scratchDir: scratch,
+      runTsc: true,
+    })).toEqual([])
+
+    // Extensionless specifier + missing declared .d.ts fail closed
+    const bad = nodeNextTypesProblems({
+      repoRoot,
+      packageDir: pkgRoot,
+      packageManifest: {
+        name: 'synthetic-nodenext-pkg',
+        types: './lib/index.d.ts',
+        exports: {
+          '.': { types: './lib/index.d.ts', default: './lib/index.js' },
+          './missing': { types: './lib/missing.d.ts', default: './lib/missing.js' },
+        },
+      },
+      libDtsFiles: [
+        { path: 'lib/index.d.ts', text: 'export { dep } from "./dep";\n' },
+      ],
+      scratchDir: scratch,
+      runTsc: false,
+    })
+    expect(bad.some(p => p.includes('omits extension'))).toBe(true)
+    expect(bad.some(p => p.includes('missing built declaration output ./lib/missing.d.ts'))).toBe(true)
+  })
+})

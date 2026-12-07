@@ -19,9 +19,9 @@ behavior actually being proven, not by the fact that the product uses an agent:
 | Plan behavior class | Existing evidence route | Proves | Does not prove |
 |---|---|---|---|
 | Deterministic core, host, or client unit behavior | `pnpm test:spec` (`tests/core/`, `tests/host/`, `tests/client/`), scoped to the owning spec | Repeatable pure-core rules, Cordis host contracts, route guards, or client view models | Loader composition, real browser rendering, model quality |
-| Composition, bundle self-containment, or live Web boot | `pnpm build` then `pnpm test` (`tests/composition/`); for live browser surfaces, `pnpm start` (`pnpm preflight`) and `pnpm shots` / `probes/cdp/cdp-driver.mjs` | Built `lib/` exports, classic-script boot, Remote namespaces, and actual rendered DOM | Product value, arbitrary end-to-end behavior, model quality |
+| Composition, bundle self-containment, or live Web boot | `pnpm build` then `pnpm test` (`tests/composition/`); for live browser surfaces, `pnpm start` (`pnpm preflight`) and `pnpm shots` / `probes/cdp/cdp-driver.ts` | Built `lib/` exports, classic-script boot, Remote namespaces, and actual rendered DOM | Product value, arbitrary end-to-end behavior, model quality |
 | Model-visible behavior | `pnpm build` → `pnpm dsh --profile dev-task` one-shot or isolated `dev` Web live probe (`repo-live-probe`) | Actual assembled system prompt, tool list, and live model side effects | Domain taste or business acceptance when human judgment is required |
-| Documentation, plan or gate shape | `pnpm test:checks` + `pnpm verify`, plus a prove-it-red negative fixture in `tests/checks/v2-gates.test.mjs` | Links, contracts, build freshness, and gate wiring | Semantic correctness of the requirement itself |
+| Documentation, plan or gate shape | `pnpm test:checks` + `pnpm verify`, plus a prove-it-red negative fixture in `tests/checks/v2-gates.test.ts` | Links, contracts, build freshness, and gate wiring | Semantic correctness of the requirement itself |
 | Release packaging & clean-home install | `pnpm export-dist` + `pnpm release-smoke` (`checks/release/*`) | Tarball closure, `engines.dsh`, Headless + Web clean installs, upgrade/cleanup parity | Live LLM quality or unexercised UI paths |
 
 ## 1b. When no permanent test owner exists, name the reading protocol
@@ -34,7 +34,7 @@ Before reporting such a row, take these three steps instead of inventing a bucke
 
 1. **Name the reading protocol, not just the artifact.** Write down the assertion object, the input/state,
    and the exact command that carries the *reading* (e.g., `pnpm shots`, a CDP probe built on
-   [`probes/cdp/cdp-driver.mjs`](../../probes/cdp/cdp-driver.mjs) + [`probes/cdp/probe-service.mjs`](../../probes/cdp/probe-service.mjs),
+   [`probes/cdp/cdp-driver.ts`](../../probes/cdp/cdp-driver.ts) + [`probes/cdp/probe-service.ts`](../../probes/cdp/probe-service.ts),
    or unpacking a headless `dev-task` session log via `zstd -dc` per `repo-live-probe` — never hardcode a
    `session.v<n>` generation). The protocol is what a later session re-runs.
 2. **Record the row honestly when un-reproducible.** Evidence that cannot be re-obtained at the stated

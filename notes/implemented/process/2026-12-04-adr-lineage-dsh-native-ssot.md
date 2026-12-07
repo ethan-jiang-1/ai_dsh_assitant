@@ -22,9 +22,9 @@ Status: implemented
 
 **全部新机械守卫折入既有 Gate 13 / 14 / 16 与 CI（零新增第 17 条门禁）。**
 
-- **Gate 13**（[`checks/verify/run.mjs`](../../../checks/verify/run.mjs)）：入口链接扫描扩至 `packages/dsh-smart-assistant/AGENTS.md`、`notes/{rejected,proposed}/AGENTS.md`、`_backlog/{AGENTS,README,methods}` 与 `.agents/skills/*/SKILL.md`；
-- **Gate 14**（[`checks/gates/docs-collab.mjs`](../../../checks/gates/docs-collab.mjs)）：禁止随包分发的 `packages/dsh-smart-assistant/README.md` 引用仓内 `notes/` 或使用任何跳出包根（`../`）的相对链接；
-- **Gate 16**（[`checks/gates/notes.mjs`](../../../checks/gates/notes.mjs)）：新增按 `class` 分层的 `noteOwnerProblems`（`rejected/` 须由活 `docs/` 域文档入链；非 `process` `implemented/` 须由活 `docs/` 或 `packages/` `AGENTS.md` 入链，禁止 `notes/README.md`、技能表、随包 README 或 `_backlog/` 卡片冒充；`process` `implemented/` 须由活 `docs/` 或过程规章入链）、`adrDiscoveryGuardProblems`（守 `.rgignore` 双排、四层宪章与 6 处核心入口找法指针）、`liveNotePointerProblems`（守非 Markdown 源码/YAML 中的活跃 `notes/` 死指针），以及 `noteFormatProblems` 对 `implemented/` 围栏与反引号外计划体行内词的检查；
+- **Gate 13**（[`checks/verify/run.ts`](../../../checks/verify/run.ts)）：入口链接扫描扩至 `packages/dsh-smart-assistant/AGENTS.md`、`notes/{rejected,proposed}/AGENTS.md`、`_backlog/{AGENTS,README,methods}` 与 `.agents/skills/*/SKILL.md`；
+- **Gate 14**（[`checks/gates/docs-collab.ts`](../../../checks/gates/docs-collab.ts)）：禁止随包分发的 `packages/dsh-smart-assistant/README.md` 引用仓内 `notes/` 或使用任何跳出包根（`../`）的相对链接；
+- **Gate 16**（[`checks/gates/notes.ts`](../../../checks/gates/notes.ts)）：新增按 `class` 分层的 `noteOwnerProblems`（`rejected/` 须由活 `docs/` 域文档入链；非 `process` `implemented/` 须由活 `docs/` 或 `packages/` `AGENTS.md` 入链，禁止 `notes/README.md`、技能表、随包 README 或 `_backlog/` 卡片冒充；`process` `implemented/` 须由活 `docs/` 或过程规章入链）、`adrDiscoveryGuardProblems`（守 `.rgignore` 双排、四层宪章与 6 处核心入口找法指针）、`liveNotePointerProblems`（守非 Markdown 源码/YAML 中的活跃 `notes/` 死指针），以及 `noteFormatProblems` 对 `implemented/` 围栏与反引号外计划体行内词的检查；
 - **CI**（[`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml)）：在 `pnpm check` 后固定运行 `pnpm probe:gates` 真实克隆反向对照。
 
 ## Alternatives considered
@@ -47,4 +47,4 @@ Status: implemented
 
 ## Testing
 
-[`tests/checks/v2-gates.test.mjs`](../../../tests/checks/v2-gates.test.mjs) 覆盖 `noteOwnerProblems`（含拒 `notes/README.md` 兜底非 `process` Note、拒围栏/反引号伪装、拒空语料）、`adrDiscoveryGuardProblems`（缺失 `.rgignore`/单边缺失/缺宪章/缺入口指针）、`liveNotePointerProblems`（非 Markdown `notes/` 死指针）、`noteFormatProblems`（计划体行内词与反引号放行）及 Gate 14 随包 README `notes/` 禁令的负例单测；[`tools/maintenance/probe-gates.mjs`](../../../tools/maintenance/probe-gates.mjs) 在真实隔离克隆中执行含 `gate-16-孤立rejected无docs入链` 与 `gate-16-缺失rgignore` 在内的反向对照探针，并接入 `pnpm test:checks` 与 CI；`pnpm check && pnpm probe:gates && pnpm verify-notes-archive` 为全量验证地板。
+[`tests/checks/v2-gates.test.ts`](../../../tests/checks/v2-gates.test.ts) 覆盖 `noteOwnerProblems`（含拒 `notes/README.md` 兜底非 `process` Note、拒围栏/反引号伪装、拒空语料）、`adrDiscoveryGuardProblems`（缺失 `.rgignore`/单边缺失/缺宪章/缺入口指针）、`liveNotePointerProblems`（非 Markdown `notes/` 死指针）、`noteFormatProblems`（计划体行内词与反引号放行）及 Gate 14 随包 README `notes/` 禁令的负例单测；[`tools/maintenance/probe-gates.ts`](../../../tools/maintenance/probe-gates.ts) 在真实隔离克隆中执行含 `gate-16-孤立rejected无docs入链` 与 `gate-16-缺失rgignore` 在内的反向对照探针，并接入 `pnpm test:checks` 与 CI；`pnpm check && pnpm probe:gates && pnpm verify-notes-archive` 为全量验证地板。

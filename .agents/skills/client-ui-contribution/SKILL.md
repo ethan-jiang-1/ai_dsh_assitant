@@ -39,7 +39,7 @@ Whenever a client slot shadows, replaces, or trims a native DSH surface (for exa
 ## Readable CSS, Budgets & `!important` High-Interest Debt
 
 - Keep all client CSS formatted and line-diffable in CSS Modules (`src/client/contract/{shared,primitives,markdown}.module.css`, `src/client/panels/panels.module.css`, `src/client/reader/reader.module.css`, `src/client/board/board.module.css`, `src/client/conversation/conversation.module.css`) and `src/client/contract/theme-surface.css` (`?inline`, injected in `contract/theme.ts`). Never add `theme-styles.ts` or `*.styles.ts` files (banned by Gate 7b).
-- Gate 7b client purity & style hygiene (`checks/gates/build-freshness.mjs`): non-relative imports strictly confined to `CLIENT_PLATFORM_MODULES` (and `import type` from `cabinet-core/types`), zero `node:*` imports, CSS line length `<= 320` chars, CSS `[class*=]` host-internal attribute selectors `= 0`, CSS `!important = 0`, pure ESM entry `src/client/index.ts`, and AST-verified `lib/client/index.js` `__ModuleLoader__.load` + `require` allowlist.
+- Gate 7b client purity & style hygiene (`checks/gates/build-freshness.ts`): non-relative imports strictly confined to `CLIENT_PLATFORM_MODULES` (and `import type` from `cabinet-core/types`), zero `node:*` imports, CSS line length `<= 320` chars, CSS `[class*=]` host-internal attribute selectors `= 0`, CSS `!important = 0`, pure ESM entry `src/client/index.ts`, and AST-verified `lib/client/index.js` `__ModuleLoader__.load` + `require` allowlist.
 - Gate 2 forbids bare `.toISOString()` display formatting inside `src/client/` (use explicit localized formatting or date-slice helpers) and forbids spreading fake `ctx.provide('sessions'|'remote'|'modelDirectories', ...)` mocks outside `tests/client/slot-runtime-integration.spec.ts`.
 
 ## 6-Blade UI Feature-Exit Checklist (Before Calling Any UI Change Done)
@@ -55,7 +55,7 @@ Whenever a client slot shadows, replaces, or trims a native DSH surface (for exa
 
 1. `pnpm build` — the dev profile links the package and the composition consumes `lib/`.
 2. Restart the web UI (`pnpm dsh` defaults to `<DSH_HOME>/cabinet/desk`, keeping repo `AGENTS.md` isolated; pass `ASSISTANT_SESSION_CWD` to use a one-off scratch desk):
-   `mkdir -p runtime/tmp/scratch/client-ui && ASSISTANT_SESSION_CWD=$(mktemp -d "$PWD/runtime/tmp/scratch/client-ui/session-cwd-XXXXXX") node <repo>/tools/dev/dsh.mjs --profile dev --port 0 --no-open`.
+   `mkdir -p runtime/tmp/scratch/client-ui && ASSISTANT_SESSION_CWD=$(mktemp -d "$PWD/runtime/tmp/scratch/client-ui/session-cwd-XXXXXX") node <repo>/tools/dev/dsh.ts --profile dev --port 0 --no-open`.
 3. `node probes/cdp/webui-preflight.mjs '<url with token>'` — green before a human opens it. It checks auth, that every combo parses, that our bundle registers, that the boot graph is satisfiable, and that every `remote.<ns>` we inject exists in the Remote manifest.
 4. Run `pnpm check:ui` (build + `tests/client` specs + `verify:fast` + `cdp:journeys` J1–J11 + 5-viewport `walk:dirty`) for layout, shortcut, or cross-slot changes before handing over.
 5. Hand over the URL only after that.

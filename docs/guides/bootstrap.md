@@ -2,7 +2,7 @@
 
 ## 一、双 Home 隔离模型
 
-`pnpm dsh`（[`tools/dev/dsh.mjs`](../../tools/dev/dsh.mjs)）**永远强制** `DSH_HOME=<repo>/runtime/harness-home`、`DSH_AGENTS_HOME=<DSH_HOME>/agents-home` 与 `TMPDIR=<repo>/runtime/tmp/host/`，**绝不碰日用 `~/.dsh`**。唯一显式覆盖出口为 `ASSISTANT_DSH_HOME`。
+`pnpm dsh`（[`tools/dev/dsh.ts`](../../tools/dev/dsh.ts)）**永远强制** `DSH_HOME=<repo>/runtime/harness-home`、`DSH_AGENTS_HOME=<DSH_HOME>/agents-home` 与 `TMPDIR=<repo>/runtime/tmp/host/`，**绝不碰日用 `~/.dsh`**。唯一显式覆盖出口为 `ASSISTANT_DSH_HOME`。
 
 ## 二、首次克隆准备
 

@@ -63,4 +63,4 @@ jobs:
       - name: Run the with-key lane
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-        run: node checks/test/run.mjs --lane live
+        run: node checks/test/run.ts --lane live
