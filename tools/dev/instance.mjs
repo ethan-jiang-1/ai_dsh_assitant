@@ -32,7 +32,12 @@ import { findLiveHomeHolders, verifyPidIsDshInstance } from './dev-probe-core.mj
  * 把它算进"必须重启"会让最常见的迭代（调一个 SKILL.md）白付一整次 boot。预设组合行本身
  * 走 `patchReload: live`（新会话取下一世代），同样不靠重启。
  */
-const ARTIFACT_ROOTS = ['packages/dsh-smart-assistant/lib']
+const ARTIFACT_ROOTS = [
+  'packages/dsh-smart-assistant/lib',
+  'packages/dsh-smart-assistant/cordis.patch.yml',
+  'packages/dsh-smart-assistant/packs/executive-cabinet',
+  'tools/dev/dev-tab-diag',
+]
 
 /**
  * pin 面：升级 vendor/dsh 后必须重启实例——它加载的 host/client 代码全来自那里。

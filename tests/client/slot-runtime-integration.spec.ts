@@ -312,7 +312,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     if (typeof disposeNativeWorkspace === 'function') disposeNativeWorkspace()
   })
 
-  it('exercises dsh-remote-mock unary/stream RPCs + TestRemote forwarding and fails loud on unstubbed calls', async () => {
+  it('mounts built lib/client/index.js alongside RemoteMock unary/stream RPCs, enforces fail-loud on unstubbed calls, and cleanly handles remote/settings disposal', async () => {
     const runtime = await SlotTestRuntime.create()
     runtimes.push(runtime)
 
@@ -320,32 +320,89 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
       .unary('cabinet/getState', ok({ revision: 7, matterCount: 1 }))
       .stream('cabinet/events', openStream())
 
-    const unaryRes = await mock.rpc.call('main' as never, 'cabinet/getState', { args: [] })
-    expect(unaryRes).toEqual({ ok: true, value: { revision: 7, matterCount: 1 } })
+    const origFetch = globalThis.fetch
+    const stateFixture = makeCabinetStateFixture(true)
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith('api/cabinet.state')) return Response.json(stateFixture)
+      return Response.json({ ok: true })
+    }) as typeof fetch
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
 
-    const streamIter = mock.rpc.open!('main' as never, 'cabinet/events', { args: ['mtr-1'] }, new AbortController().signal)
-    const iterator = streamIter[Symbol.asyncIterator]()
-    await mock.streams.opened('cabinet/events', 1)
-    expect(mock.streams.push('cabinet/events', { type: 'matter-updated', matterId: 'mtr-1' })).toBe(1)
-    const firstFrame = await iterator.next()
-    expect(firstFrame).toEqual({ done: false, value: { type: 'matter-updated', matterId: 'mtr-1' } })
-    expect(mock.streams.end('cabinet/events')).toBe(1)
-    expect(await iterator.next()).toEqual({ done: true, value: undefined })
+    try {
+      runtime.ctx.provide('sidebarRightTabs' as never, { register: () => () => {} } as never)
+      runtime.ctx.provide('sidebarRight' as never, {
+        mounted: createSnapshotStore<string | undefined>(undefined),
+        openTab: () => {},
+        openResource: () => {},
+      } as never)
+      runtime.ctx.provide('uiWorkspace' as never, { openSession: () => {} } as never)
+      runtime.ctx.provide('layout' as never, { panelInfo: runtime.panelInfo, selectPanel: () => {} } as never)
+      runtime.ctx.provide('locale' as never, {
+        register: () => () => {},
+        getSnapshot: () => ({ active: 'zh-CN' }),
+        subscribe: () => () => {},
+      } as never)
+      runtime.ctx.provide('theme' as never, { overrideTokens: () => () => {} } as never)
+      Object.assign(runtime.remote as unknown as Record<string, unknown>, {
+        rpc: mock.rpc,
+      })
 
-    // Negative control: unstubbed RPC fails loud rather than silently returning undefined
-    await expect(mock.rpc.call('main' as never, 'cabinet/nonexistent', { args: [] })).rejects.toThrow()
-    expect(mock.log.calls('cabinet/getState')).toHaveLength(1)
+      await runtime.declare({
+        'sidebar.brand.mark': { kind: 'single', scope: 'root' },
+        'sidebar.brand.name': { kind: 'single', scope: 'root' },
+        'conversation.hero.brand.mark': { kind: 'single', scope: 'root' },
+        'sidebar.workspaces': { kind: 'single', scope: 'root' },
+        'sidebar.footer.action': { kind: 'list', scope: 'root' },
+        'sidebar.panellist': { kind: 'list', scope: 'root' },
+        main: { kind: 'keyed', scope: 'root' },
+        'conversation.input.dock': { kind: 'list', scope: 'root' },
+        'sidebar.right.pane.tab': { kind: 'keyed', scope: 'root' },
+        'conversation.chat.turnTail': { kind: 'list', scope: 'root' },
+      } as never)
 
-    // TestRemote event delivery & cleanup after listener removal
-    const forwarded: unknown[] = []
-    const off = runtime.remote.$on('settings/document-updated' as never, ((ns: string) => {
-      forwarded.push(ns)
-    }) as never)
-    runtime.remote.emit('settings/document-updated', ['cabinet', 1])
-    expect(forwarded).toEqual(['cabinet'])
-    off()
-    runtime.remote.emit('settings/document-updated', ['cabinet', 2])
-    expect(forwarded).toEqual(['cabinet'])
+      const builtPlugin = loadBuiltClientPlugin()
+      const handle = await runtime.mount({ inject: [...builtPlugin.inject], apply: builtPlugin.apply } as Plugin)
+
+      const brand = runtime.renderSlot('sidebar.brand.name' as never, {} as never)
+      await waitFor(() => {
+        expect(brand.container.querySelector('[data-testid="dsha-brand-name"]')).toBeTruthy()
+      })
+
+      const unaryRes = await mock.rpc.call('main' as never, 'cabinet/getState', { args: [] })
+      expect(unaryRes).toEqual({ ok: true, value: { revision: 7, matterCount: 1 } })
+
+      const streamIter = mock.rpc.open!('main' as never, 'cabinet/events', { args: ['mtr-1'] }, new AbortController().signal)
+      const iterator = streamIter[Symbol.asyncIterator]()
+      await mock.streams.opened('cabinet/events', 1)
+      expect(mock.streams.push('cabinet/events', { type: 'matter-updated', matterId: 'mtr-1' })).toBe(1)
+      const firstFrame = await iterator.next()
+      expect(firstFrame).toEqual({ done: false, value: { type: 'matter-updated', matterId: 'mtr-1' } })
+      expect(mock.streams.end('cabinet/events')).toBe(1)
+      expect(await iterator.next()).toEqual({ done: true, value: undefined })
+
+      // Negative control: unstubbed RPC fails loud rather than silently returning undefined
+      await expect(mock.rpc.call('main' as never, 'cabinet/nonexistent', { args: [] })).rejects.toThrow()
+      expect(mock.log.calls('cabinet/getState')).toHaveLength(1)
+
+      // TestRemote event delivery & cleanup after listener removal
+      const forwarded: unknown[] = []
+      const off = runtime.remote.$on('settings/document-updated' as never, ((ns: string) => {
+        forwarded.push(ns)
+      }) as never)
+      runtime.remote.emit('settings/document-updated', ['cabinet', 1])
+      expect(forwarded).toEqual(['cabinet'])
+      off()
+      runtime.remote.emit('settings/document-updated', ['cabinet', 2])
+      expect(forwarded).toEqual(['cabinet'])
+
+      await handle.dispose()
+      await runtime.flush()
+      expect(brand.container.textContent).toBe('')
+    } finally {
+      globalThis.fetch = origFetch
+      vi.restoreAllMocks()
+    }
   })
 
   it('proves built lib/client/index.js late-binds sessions & remote after mount and blocks double-submit on timed userQuestions (Slice 4 / BUG-385/386/393)', async () => {

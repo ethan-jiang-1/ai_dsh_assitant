@@ -139,16 +139,21 @@ export interface RealCabinetHarnessOptions {
     readonly initialDelayMs?: number
     readonly maxDelayMs?: number
   }
-  /** Mount the three DSH 0.2.2 `dsh-base` runtime guards (`timeout-policy`, `session-checkpoint-policy`, `repeat-tool-reminder`). */
+  /** Mount the three DSH 0.2.2 `dsh-base` runtime guards (`timeout-policy`, `session-checkpoint-policy`, `repeat-tool-reminder`; defaults to `true`). */
   readonly baseGuards?: boolean
-  /** Optional custom thresholds for `repeat-tool-reminder` when `baseGuards` is true. */
+  /** Optional persistence compression mode (`'none'` default for replay inspection, or `'zstd'` for cold rehydration). */
+  readonly compression?: 'none' | 'zstd'
+  /** Optional custom thresholds for `repeat-tool-reminder` when `baseGuards` is enabled. */
   readonly repeatToolThresholds?: number[]
+  /** Keep tempRoot intact after `dispose()` so cold rehydration tests can inspect disk logs (caller removes `tempRoot`). */
+  readonly keepTempDir?: boolean
 }
 
 export interface RealCabinetHarness {
   readonly ctx: Context
   readonly tempRoot: string
   readonly dshHome: string
+  readonly sessionsRoot: string
   readonly dataDir: string
   readonly deskDir: string
   readonly host: CabinetHostService
@@ -511,8 +516,8 @@ export async function createRealCabinetHarness(
     await ctx.plugin(Storage)
     await ctx.plugin(StorageJson, { root: storageRoot })
     await ctx.plugin(StorageDomain, { backend: 'json' })
-    await ctx.plugin(JsonlSessionPersistence, { root: sessionsRoot, compression: 'none' })
-    if (options.baseGuards === true) {
+    await ctx.plugin(JsonlSessionPersistence, { root: sessionsRoot, compression: options.compression ?? 'none' })
+    if (options.baseGuards !== false) {
       await ctx.plugin(ToolCallTimeoutPolicy)
       await ctx.plugin(SessionCheckpointPolicy)
       await ctx.plugin(RepeatToolReminder, options.repeatToolThresholds === undefined ? {} : { thresholds: options.repeatToolThresholds })
@@ -657,6 +662,7 @@ export async function createRealCabinetHarness(
       ctx,
       tempRoot,
       dshHome,
+      sessionsRoot,
       dataDir: host.dataDir,
       deskDir: host.deskDir,
       host,
@@ -752,7 +758,9 @@ export async function createRealCabinetHarness(
         }
         await ctx.fiber.dispose().catch(() => {})
         restoreEnv()
-        rmSync(tempRoot, { recursive: true, force: true })
+        if (options.keepTempDir !== true) {
+          rmSync(tempRoot, { recursive: true, force: true })
+        }
       },
     }
   } catch (err) {

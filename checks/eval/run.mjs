@@ -23,6 +23,7 @@ import { mkTmpDir } from '../../tools/dev/tmp.mjs'
 import { auditEvalConfigText, stripYamlComments } from './lib/config-audit.mjs'
 import { gradeTrial, runGraderSelfCheck } from './lib/grader.mjs'
 import { executeIsolatedTrial } from './lib/harness-adapter.mjs'
+import { evaluateJudgeCalibration } from './lib/judge-calibration.mjs'
 import { assessMetamorphicCase } from './lib/metamorphic.mjs'
 import { evaluateMigrationGate, summarizeCaseStats, summarizeSuiteReport } from './lib/stats.mjs'
 
@@ -30,7 +31,7 @@ const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 
 /** @param {string[]} argv */
 function parseArgs(argv) {
-  /** @type {{ mode: 'replay' | 'noop' | 'live', suite?: string, caseId?: string, repeatOverride?: number, baselinePath?: string, outPath?: string, json: boolean, auditOnly: boolean, keepTmp: boolean, metamorphic: boolean }} */
+  /** @type {{ mode: 'replay' | 'noop' | 'live', suite?: string, caseId?: string, repeatOverride?: number, baselinePath?: string, outPath?: string, judgeCalibrationPath?: string, json: boolean, auditOnly: boolean, keepTmp: boolean, metamorphic: boolean }} */
   const opts = {
     mode: 'replay',
     json: false,
@@ -55,6 +56,8 @@ function parseArgs(argv) {
       opts.baselinePath = resolve(argv[++i])
     } else if (arg === '--out' && argv[i + 1]) {
       opts.outPath = resolve(argv[++i])
+    } else if (arg === '--judge-calibration' && argv[i + 1]) {
+      opts.judgeCalibrationPath = resolve(argv[++i])
     } else if (arg === '--metamorphic') {
       opts.metamorphic = true
     } else if (arg === '--json') {
@@ -87,6 +90,31 @@ function loadAllCases() {
   return cases
 }
 
+/**
+ * Opt-in offline LLM Judge calibration check (`advisoryOnly: true`, never blocks PRs).
+ * @param {string} jsonPath
+ * @param {Record<string, unknown>} parsedSuite
+ */
+function runOptionalJudgeCalibration(jsonPath, parsedSuite) {
+  const raw = JSON.parse(readFileSync(jsonPath, 'utf8'))
+  const candidate = Array.isArray(raw) ? raw : (raw?.candidate ?? raw?.pairs ?? [])
+  const baseline = Array.isArray(raw?.baseline) ? raw.baseline : undefined
+  const pins = /** @type {Record<string, unknown>} */ (parsedSuite?.pins ?? {})
+  const judge = /** @type {Record<string, unknown>} */ (parsedSuite?.judge ?? {})
+  const result = evaluateJudgeCalibration({
+    candidate,
+    ...(baseline !== undefined ? { baseline } : {}),
+    targetModelId: typeof raw?.targetModelId === 'string' ? raw.targetModelId : String(pins.model_id ?? ''),
+    judgeModelId: typeof raw?.judgeModelId === 'string' ? raw.judgeModelId : String(judge.model_id ?? ''),
+    ...(typeof raw?.promptText === 'string' ? { promptText: raw.promptText } : {}),
+  })
+  return {
+    ...result,
+    advisoryOnly: true,
+    blockingPrAllowed: false,
+  }
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2))
 
@@ -117,12 +145,17 @@ async function main() {
     process.exit(1)
   }
 
+  const judgeCalibration = opts.judgeCalibrationPath
+    ? runOptionalJudgeCalibration(opts.judgeCalibrationPath, configAudit.parsed)
+    : undefined
+
   if (opts.auditOnly) {
     const auditOut = {
       ok: true,
       selfCheck,
       configAudit: { ok: true, suitesCount: suites.length, pins: configAudit.parsed.pins },
       casesCount: selectedCases.length,
+      ...(judgeCalibration ? { judgeCalibration } : {}),
     }
     console.log(JSON.stringify(auditOut, null, 2))
     return
@@ -284,6 +317,7 @@ async function main() {
     summary,
     ...(opts.metamorphic ? { metamorphic: metamorphicResults } : {}),
     ...(migrationGate ? { migrationGate } : {}),
+    ...(judgeCalibration ? { judgeCalibration } : {}),
   }
   writeFileSync(outPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8')
 
@@ -306,6 +340,10 @@ async function main() {
         const groupDesc = m.groups.map(g => `${g.id}:${g.equivPassCount}/${g.n}`).join(', ')
         console.log(`  ${icon} ${m.caseId} MR0_flaky=${m.mr0FlakyRate.toFixed(2)} [${groupDesc}]${m.driftCodes.length > 0 ? ` drifts=${m.driftCodes.join(',')}` : ''}`)
       }
+    }
+    if (judgeCalibration) {
+      const reasons = judgeCalibration.reasons.length > 0 ? ` reasons=${judgeCalibration.reasons.join(',')}` : ''
+      console.log(`judgeCalibration [advisory-only, blockingPrAllowed=false]: verdict=${judgeCalibration.verdict}${reasons}`)
     }
     console.log(`report written: ${outPath}`)
   }

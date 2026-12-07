@@ -76,6 +76,7 @@ export class MatterCoordinator {
   private readonly latestMatterReply = new Map<string, string>()
   private readonly openingMatterLocks = new Map<string, Promise<unknown>>()
   private readonly pendingMatterTurnSids = new Set<string>()
+  private readonly pendingAnswerInFlight = new Set<string>()
   private prevArchivedSids: Set<string>
 
   constructor(deps: MatterCoordinatorDeps) {
@@ -97,6 +98,7 @@ export class MatterCoordinator {
     this.latestMatterReply.clear()
     this.openingMatterLocks.clear()
     this.pendingMatterTurnSids.clear()
+    this.pendingAnswerInFlight.clear()
   }
 
   /** Keep `matters.json` synchronized when native workspace shortcuts/menus archive or unarchive a matter session (BUG-224). */
@@ -340,53 +342,61 @@ export class MatterCoordinator {
     readonly itemId?: string
     readonly answer?: string
   }): Promise<MatterRecord> {
-    const host = this.ctx.cabinetHost
-    const matter = host.getMatterById(input.matterId)
-    if (matter === undefined) throw new CabinetDomainError('NOT_FOUND', 404, `Matter not found: ${input.matterId}`)
-    if (matter.status === 'archived') {
-      throw new CabinetDomainError('CONFLICT', 409, `Matter ${input.matterId} is archived and cannot answer pending items.`)
+    if (this.pendingAnswerInFlight.has(input.matterId)) {
+      throw new CabinetDomainError('CONFLICT', 409, `Matter ${input.matterId} pending-item answer is already in flight.`)
     }
-    const items = matter.pendingItems ?? []
-    const target = input.itemId !== undefined ? items.find(item => item.id === input.itemId) : undefined
-    if (input.itemId !== undefined && target === undefined) {
-      throw new CabinetDomainError('NOT_FOUND', 404, `Pending item not found: ${input.itemId}`)
+    this.pendingAnswerInFlight.add(input.matterId)
+    try {
+      const host = this.ctx.cabinetHost
+      const matter = host.getMatterById(input.matterId)
+      if (matter === undefined) throw new CabinetDomainError('NOT_FOUND', 404, `Matter not found: ${input.matterId}`)
+      if (matter.status === 'archived') {
+        throw new CabinetDomainError('CONFLICT', 409, `Matter ${input.matterId} is archived and cannot answer pending items.`)
+      }
+      const items = matter.pendingItems ?? []
+      const target = input.itemId !== undefined ? items.find(item => item.id === input.itemId) : undefined
+      if (input.itemId !== undefined && target === undefined) {
+        throw new CabinetDomainError('NOT_FOUND', 404, `Pending item not found: ${input.itemId}`)
+      }
+      if (items.length === 0) {
+        throw new CabinetDomainError('CONFLICT', 409, `Matter ${input.matterId} has no pending items to answer.`)
+      }
+      const resolved = await this.ctx.sessionController.resolveAgent(SessionId(matter.sessionId))
+      if ('error' in resolved) {
+        throw new CabinetDomainError('NOT_FOUND', 404, `Matter session unavailable: ${matter.sessionId}`)
+      }
+      const answer = input.answer?.trim() ?? ''
+      const heading = target !== undefined
+        ? `[专事待决项回复] ${target.label}`
+        : '[专事待决项回复] 我确认下列待决项按你的建议默认方案全部推进，不需要再逐项等我拍板：'
+      const lines = target !== undefined
+        ? [heading, answer !== '' ? answer : '按你的建议默认方案处理，继续推进。']
+        : [heading, ...items.map((item, index) => `${String(index + 1)}. ${item.label}`)]
+      resolved.agent.followup(createUserMessage({
+        content: [{ type: 'text', text: lines.join('\n') }],
+        source: { kind: 'user' },
+      }))
+      const latest = host.getMatterById(input.matterId) ?? matter
+      const itemsNow = latest.pendingItems ?? []
+      const remaining = target !== undefined ? itemsNow.filter(item => item.id !== input.itemId) : []
+      if (remaining.length === 0) {
+        this.pendingMatterTurnSids.add(matter.sessionId)
+      }
+      const now = nowIso()
+      const next: MatterRecord = {
+        ...latest,
+        updatedAt: now,
+        pendingAnsweredAt: now,
+        pendingItems: remaining,
+        pendingQuestion: remaining.length > 0 || this.hasActiveQuestion(matter.sessionId),
+        status: remaining.length === 0 && (latest.status === 'pending_confirm' || latest.status === 'turned')
+          ? 'active'
+          : latest.status,
+      }
+      return host.commitMatter(next)
+    } finally {
+      this.pendingAnswerInFlight.delete(input.matterId)
     }
-    if (items.length === 0) {
-      throw new CabinetDomainError('CONFLICT', 409, `Matter ${input.matterId} has no pending items to answer.`)
-    }
-    const resolved = await this.ctx.sessionController.resolveAgent(SessionId(matter.sessionId))
-    if ('error' in resolved) {
-      throw new CabinetDomainError('NOT_FOUND', 404, `Matter session unavailable: ${matter.sessionId}`)
-    }
-    const answer = input.answer?.trim() ?? ''
-    const heading = target !== undefined
-      ? `[专事待决项回复] ${target.label}`
-      : '[专事待决项回复] 我确认下列待决项按你的建议默认方案全部推进，不需要再逐项等我拍板：'
-    const lines = target !== undefined
-      ? [heading, answer !== '' ? answer : '按你的建议默认方案处理，继续推进。']
-      : [heading, ...items.map((item, index) => `${String(index + 1)}. ${item.label}`)]
-    resolved.agent.followup(createUserMessage({
-      content: [{ type: 'text', text: lines.join('\n') }],
-      source: { kind: 'user' },
-    }))
-    const latest = host.getMatterById(input.matterId) ?? matter
-    const itemsNow = latest.pendingItems ?? []
-    const remaining = target !== undefined ? itemsNow.filter(item => item.id !== input.itemId) : []
-    if (remaining.length === 0) {
-      this.pendingMatterTurnSids.add(matter.sessionId)
-    }
-    const now = nowIso()
-    const next: MatterRecord = {
-      ...latest,
-      updatedAt: now,
-      pendingAnsweredAt: now,
-      pendingItems: remaining,
-      pendingQuestion: remaining.length > 0 || this.hasActiveQuestion(matter.sessionId),
-      status: remaining.length === 0 && (latest.status === 'pending_confirm' || latest.status === 'turned')
-        ? 'active'
-        : latest.status,
-    }
-    return host.commitMatter(next)
   }
 
   private hasActiveQuestion(sessionId: string): boolean {

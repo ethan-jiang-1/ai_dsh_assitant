@@ -9,12 +9,14 @@ import {
   buildDiagnosisReport,
   DiagnosisInputError,
   encodeBucketDir,
+  exportSessionAsMarkdown,
   findSessionLogFilesInDir,
   formatDiagnosisText,
   loadBucketSessions,
   readManifestLite,
   readSessionLogFile,
   redactDiagnosticText,
+  resolveSessionLogFile,
   sanitizeMatters,
   summarizeCabinetFederation,
   summarizeCabinetSession,
@@ -751,5 +753,56 @@ describe('Offline multi-seat diagnosis & incident reconstruction (O3)', () => {
     const ids = report.sessions.map(s => s.session.id)
     expect(ids).toContain('sess-chief')
     expect(ids).toContain('sess-topic')
+  })
+
+  it('exports plain .jsonl and multi-frame .jsonl.zstd session logs as readable Markdown via @deepseek-ai/dsh-session-log-export', () => {
+    const home = makeTemp()
+    const cabinetDir = join(home, 'cabinet')
+    const deskDir = join(cabinetDir, 'desk')
+    const bucketDir = join(home, 'sessions', encodeBucketDir(deskDir))
+    mkdirSync(join(cabinetDir, 'shared'), { recursive: true })
+    mkdirSync(join(bucketDir, 'sess-md-plain'), { recursive: true })
+    mkdirSync(join(bucketDir, 'sess-md-zstd'), { recursive: true })
+    writeFileSync(join(cabinetDir, 'cabinet.yaml'), [
+      'schemaVersion: 1',
+      `deskDir: "${deskDir}"`,
+      'seats:',
+      '  - id: chief',
+      '    preset: cabinet-general',
+      '    primary: true',
+      '    currentSessionId: sess-md-zstd',
+    ].join('\n'), 'utf8')
+
+    const frame1Events = [
+      { type: 'session', version: 4, id: 'sess-md-zstd', cwd: deskDir, agentPreset: 'cabinet-general', createdAt: 1000 },
+      { type: 'session/title', time: 1010, data: { title: '季度财务复盘对话' } },
+      { type: 'turn/start', time: 1020, data: { turn: 1 } },
+      { type: 'user/message', time: 1030, surfaceOp: 'append', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '帮我看下 Q4 预算执行率' }] } },
+    ]
+    const frame2Events = [
+      { type: 'assistant/message', time: 1040, surfaceOp: 'append', data: { turn: 1, step: 1, message: { content: [{ type: 'text', text: 'Q4 预算执行率当前为 82.4%。' }] } } },
+      { type: 'turn/end', time: 1050, data: { turn: 1, reason: { kind: 'completed' } } },
+    ]
+
+    const plainPath = join(bucketDir, 'sess-md-plain', 'session.v4.jsonl')
+    writeFileSync(plainPath, `${[...frame1Events, ...frame2Events].map(e => JSON.stringify(e)).join('\n')}\n`, 'utf8')
+
+    const zstdPath = join(bucketDir, 'sess-md-zstd', 'session.v4.jsonl.zstd')
+    writeFileSync(zstdPath, Buffer.concat([
+      zstdCompressSync(Buffer.from(`${frame1Events.map(e => JSON.stringify(e)).join('\n')}\n`)),
+      zstdCompressSync(Buffer.from(`${frame2Events.map(e => JSON.stringify(e)).join('\n')}\n`)),
+    ]))
+
+    const resolvedFromHome = resolveSessionLogFile({ home, session: 'sess-md-zstd' })
+    expect(resolvedFromHome).toBe(zstdPath)
+
+    const mdZstd = exportSessionAsMarkdown(zstdPath)
+    expect(mdZstd).toContain('# 季度财务复盘对话')
+    expect(mdZstd).toContain('帮我看下 Q4 预算执行率')
+    expect(mdZstd).toContain('Q4 预算执行率当前为 82.4%。')
+
+    const mdPlain = exportSessionAsMarkdown(plainPath)
+    expect(mdPlain).toContain('# 季度财务复盘对话')
+    expect(mdPlain).toContain('Q4 预算执行率当前为 82.4%。')
   })
 })

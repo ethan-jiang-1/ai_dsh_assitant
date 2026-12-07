@@ -1,6 +1,12 @@
 export function redactDiagnosticText(text: unknown): string
 export function parseSessionJsonl(text: unknown): Record<string, unknown>[]
 export function readSessionLogFile(filePath: string): Record<string, unknown>[]
+export function exportSessionAsMarkdown(filePath: string): string
+export function resolveSessionLogFile(options: {
+  readonly home?: string
+  readonly session?: string
+  readonly file?: string
+}): string
 export function findSessionLogFilesInDir(dir: string): string[]
 export function encodeBucketDir(cwd: unknown): string
 

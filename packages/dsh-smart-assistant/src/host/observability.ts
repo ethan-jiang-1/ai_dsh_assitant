@@ -11,7 +11,9 @@
  *    `<DSH_HOME>/logs/cabinet-host.log`.
  *
  * Hard boundaries:
- * - Never writes authoritative business state into `ignorable: true` plugin records.
+ * - Never writes authoritative business state into `ignorable: true` plugin records
+ *   (bounded fail-safe exception: `plugin:cabinet/effort-override` serves strictly as an advisory
+ *   read-back heuristic to preserve a principal's manual effort selection over host defaults).
  * - Never throws back into host business flows; skips non-`Session` stubs and defers inside
  *   `session/event` listener stacks to avoid reentrant append errors.
  *

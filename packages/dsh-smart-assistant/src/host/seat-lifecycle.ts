@@ -22,7 +22,7 @@ import {
   type SeatSpec,
 } from 'cabinet-core'
 import type { BrainHooksHandle } from './brain-hooks.ts'
-import type { SubsystemLogger } from './observability.ts'
+import { recordCabinetTrace, type SubsystemLogger } from './observability.ts'
 import { RELOCATE_CONSOLIDATE_TIMEOUT_MS } from './roster-shared.ts'
 import {
   createScheduleForSession,
@@ -460,6 +460,16 @@ export class SeatLifecycleCoordinator {
         },
       )
       this.syncDispatchTools()
+      const rotatedSession = this.ctx.agents.get(SessionId(outcome.newSessionId))?.session
+        ?? (outcome.oldSessionId !== undefined ? this.ctx.agents.get(SessionId(outcome.oldSessionId))?.session : undefined)
+      if (rotatedSession !== undefined) {
+        recordCabinetTrace(rotatedSession, 'plugin:cabinet/lifecycle', {
+          op: 'seat_rotate',
+          seatId,
+          sessionId: outcome.newSessionId,
+          detail: outcome.oldSessionId !== undefined ? `from=${outcome.oldSessionId}` : 'fresh',
+        })
+      }
       await this.syncRoutineSchedules().catch((err: unknown) => {
         this.log.warn(`syncRoutineSchedules failed after rotateSeat(${seatId}): ${err instanceof Error ? err.message : String(err)}`)
       })
@@ -621,6 +631,17 @@ export class SeatLifecycleCoordinator {
     await this.pruneStaleCabinetWorkspaces(keepWsId)
     this.rebindInboxWatcher(host.deskDir)
     this.syncDispatchTools()
+    const relocatedSession = outcomes
+      .map(o => this.ctx.agents.get(SessionId(o.newSessionId))?.session)
+      .find((s): s is NonNullable<typeof s> => s !== undefined)
+      ?? this.ctx.agents.list()[0]?.session
+    if (relocatedSession !== undefined) {
+      recordCabinetTrace(relocatedSession, 'plugin:cabinet/lifecycle', {
+        op: 'desk_relocate',
+        sessionId: String(relocatedSession.id),
+        detail: `${canonicalPath} (seats=${outcomes.length})`,
+      })
+    }
     await this.syncRoutineSchedules().catch((err: unknown) => {
       this.log.warn(`syncRoutineSchedules failed after relocateDeskDir: ${err instanceof Error ? err.message : String(err)}`)
     })

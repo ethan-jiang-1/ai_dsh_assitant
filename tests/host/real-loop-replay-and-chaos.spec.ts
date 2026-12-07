@@ -1,10 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { startMockLlmServer, type MockLlmBehavior, type MockLlmServer } from '@deepseek-ai/dsh-llm-mock-server'
 import { loadDispatchRecords, loadMatters, loadMemoryProposals, saveRoutines } from 'cabinet-core'
-import { summarizeCabinetSession } from '../../probes/diagnose/diagnose-core.mjs'
+import { findSessionLogFilesInDir, readSessionLogFile, summarizeCabinetSession } from '../../probes/diagnose/diagnose-core.mjs'
 import { executeSingleTool } from './helpers/execute-tool.ts'
 import {
   createRealCabinetHarness,
@@ -885,6 +885,61 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
       expect(loadDispatchRecords(harness.dataDir).kind).toBe('ok')
     } finally {
       disposeSlowTool()
+    }
+  })
+
+  it('persists native .jsonl.zstd session logs and rehydrates them cleanly after dispose', async () => {
+    const harness = await createRealCabinetHarness({
+      reconcileRoster: true,
+      compression: 'zstd',
+      keepTempDir: true,
+    })
+    try {
+      const primary = harness.host.getManifest().seats.find(s => s.primary)!
+      const primarySid = primary.currentSessionId!
+      const lobby = harness.ctx.agents.get(primarySid as never)!
+      expect(lobby).toBeDefined()
+
+      const replay = harness.installReplay({
+        entries: [
+          { kind: 'chunks', chunks: textStreamChunks('压缩帧持久化与冷恢复校验完成。') },
+        ],
+      })
+      lobby.followup(createUserMessage({
+        content: [{ type: 'text', text: '测试 zstd 压缩持久化并冷恢复' }],
+        source: { kind: 'user' },
+      }))
+      await lobby.whenIdle()
+      replay.assertConsumed()
+      replay.dispose()
+
+      await harness.dispose()
+
+      const zstdFiles: string[] = []
+      const scanDir = (dir: string): void => {
+        const candidates = findSessionLogFilesInDir(dir)
+        for (const f of candidates) {
+          if (f.endsWith('.jsonl.zstd')) zstdFiles.push(f)
+        }
+        if (existsSync(dir)) {
+          for (const entry of readdirSync(dir, { withFileTypes: true })) {
+            if (entry.isDirectory()) scanDir(join(dir, entry.name))
+          }
+        }
+      }
+      scanDir(harness.sessionsRoot)
+      expect(zstdFiles.length).toBeGreaterThanOrEqual(1)
+
+      const decoded = zstdFiles.flatMap(file => readSessionLogFile(file))
+      const rehydratedReplies = decoded
+        .filter((ev: Record<string, unknown>) => ev.type === 'assistant/message')
+        .flatMap((ev: Record<string, unknown>) => {
+          const msg = (ev.data as { message?: { content?: Array<{ type?: string; text?: string }> } })?.message
+          return (msg?.content ?? []).filter(c => c.type === 'text' && typeof c.text === 'string').map(c => c.text!)
+        })
+      expect(rehydratedReplies.join('')).toContain('压缩帧持久化与冷恢复校验完成。')
+    } finally {
+      rmSync(harness.tempRoot, { recursive: true, force: true })
     }
   })
 })

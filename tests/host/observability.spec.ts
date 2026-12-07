@@ -379,4 +379,45 @@ describe('Host native observability & /cabinet-diagnostics (O1)', () => {
       await harness.dispose()
     }
   })
+
+  it('surfaces launchEnvironment provenance for DSH_HOME and DEEPSEEK_BASE_URL without secrets and emits plugin:cabinet/lifecycle on seat rotate & desk relocate', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    try {
+      harness.ctx.provide('launchEnvironment' as never, {
+        get: (name: string) => {
+          if (name === 'DSH_HOME') return { value: harness.dshHome, source: 'process' }
+          if (name === 'DEEPSEEK_BASE_URL') return { value: 'https://api.deepseek.com/v1?token=secret-tok', source: 'dotenv', path: '/tmp/.env.local' }
+          if (name === 'DEEPSEEK_API_KEY') return { value: 'sk-super-secret-value', source: 'dotenv' }
+          return undefined
+        },
+        getFrom: () => undefined,
+      } as never)
+
+      const diag = formatCabinetDiagnostics(harness.ctx, harness.host, undefined, 'status')
+      expect(diag.kind).toBe('success')
+      expect(diag.text).toContain('launchEnv: DSH_HOME=process, DEEPSEEK_BASE_URL=dotenv(https://api.deepseek.com/v1?token=<redacted>)')
+      expect(diag.text).not.toContain('sk-super-secret-value')
+      expect(diag.text).not.toContain('secret-tok')
+
+      const rotateOutcome = await harness.roster!.rotateSeat('research')
+      const rotatedAgent = harness.ctx.agents.get(SessionId(rotateOutcome.newSessionId))
+      expect(rotatedAgent).toBeDefined()
+      const rotateEvents = rotatedAgent!.session.snapshotEvents() as ReadonlyArray<{ readonly type: string; readonly data?: unknown }>
+      const rotateLifecycle = rotateEvents.filter(e => e.type === 'plugin:cabinet/lifecycle')
+      expect(rotateLifecycle.some(e => (e.data as { op?: string; seatId?: string })?.op === 'seat_rotate' && (e.data as { seatId?: string })?.seatId === 'research')).toBe(true)
+
+      const movedDesk = join(harness.tempRoot, 'moved-desk')
+      const relocateOutcomes = await harness.roster!.relocateDeskDir(movedDesk)
+      const relocatedAgents = relocateOutcomes
+        .map(o => harness.ctx.agents.get(SessionId(o.newSessionId)))
+        .filter((a): a is NonNullable<typeof a> => a !== undefined)
+      const relocateRecords = relocatedAgents.flatMap(a =>
+        (a.session.snapshotEvents() as ReadonlyArray<{ readonly type: string; readonly data?: unknown }>)
+          .filter(e => e.type === 'plugin:cabinet/lifecycle'),
+      )
+      expect(relocateRecords.some(e => (e.data as { op?: string })?.op === 'desk_relocate')).toBe(true)
+    } finally {
+      await harness.dispose()
+    }
+  })
 })

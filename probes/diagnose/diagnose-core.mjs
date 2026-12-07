@@ -23,7 +23,8 @@
  */
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { zstdDecompressSync } from 'node:zlib'
+import { formatSessionMarkdown } from '@deepseek-ai/dsh-session-log-export'
+import { decodeMultiFrameZstd } from '../../tools/dev/lib/zstd-frames.mjs'
 
 const TOKEN_QUERY = /((?:[?&]|\b)token=)[^\s&"'<>]+/gi
 const BEARER_SECRET = /(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi
@@ -182,83 +183,75 @@ export function parseSessionJsonl(text) {
   return out
 }
 
-const ZSTD_MAGIC = 0xFD2FB528
-const ZSTD_SKIPPABLE_MIN = 0x184D2A50
-const ZSTD_SKIPPABLE_MAX = 0x184D2A5F
-
-/**
- * Decode a single or concatenated multi-frame Zstandard buffer (DSH appends one zstd frame per
- * durable event batch, whereas Node's `zstdDecompressSync` stops after the first frame).
- * Supports RFC 8878 §3.1.2 skippable frames and safely ignores an incomplete or corrupt trailing
- * frame on a live session file without crashing the whole bucket scan.
- * @param {Buffer} buffer
- */
-function decodeMultiFrameZstd(buffer) {
-  /** @type {Buffer[]} */
-  const chunks = []
-  let offset = 0
-  while (offset + 4 <= buffer.length) {
-    const start = offset
-    const magic = buffer.readUInt32LE(offset)
-    if (magic >= ZSTD_SKIPPABLE_MIN && magic <= ZSTD_SKIPPABLE_MAX) {
-      if (buffer.length - offset < 8) break
-      const skipSize = buffer.readUInt32LE(offset + 4)
-      const nextOffset = offset + 8 + skipSize
-      if (nextOffset > buffer.length) break
-      offset = nextOffset
-      continue
-    }
-    if (magic !== ZSTD_MAGIC) break
-    offset += 4
-    if (offset >= buffer.length) break
-    const desc = buffer.readUInt8(offset++)
-    if ((desc & 0x18) !== 0) break
-    const fcsFlag = desc >>> 6
-    const singleSeg = (desc & 0x20) !== 0
-    const checksum = (desc & 0x04) !== 0
-    const dictFlag = desc & 0x03
-    const dictBytes = dictFlag === 3 ? 4 : dictFlag
-    const fcsBytes = fcsFlag === 0 ? (singleSeg ? 1 : 0) : (1 << fcsFlag)
-    const hdrRem = (singleSeg ? 0 : 1) + dictBytes + fcsBytes
-    if (buffer.length - offset < hdrRem) break
-    offset += hdrRem
-
-    let complete = true
-    for (;;) {
-      if (buffer.length - offset < 3) { complete = false; break }
-      const bh = buffer.readUIntLE(offset, 3)
-      offset += 3
-      const lastBlock = (bh & 1) !== 0
-      const blockType = (bh >>> 1) & 0x03
-      const blockSize = bh >>> 3
-      if (blockType === 0x03) { complete = false; break }
-      const payloadBytes = blockType === 0x01 ? 1 : blockSize
-      if (buffer.length - offset < payloadBytes) { complete = false; break }
-      offset += payloadBytes
-      if (lastBlock) break
-    }
-    if (!complete) break
-    if (checksum) {
-      if (buffer.length - offset < 4) break
-      offset += 4
-    }
-    try {
-      chunks.push(zstdDecompressSync(buffer.subarray(start, offset)))
-    } catch {
-      break
-    }
-  }
-  return Buffer.concat(chunks).toString('utf8')
-}
-
 /** Read and decode either `.jsonl` or concatenated multi-frame `.jsonl.zstd` from disk. */
 export function readSessionLogFile(filePath) {
   if (!existsSync(filePath)) return []
   const raw = readFileSync(filePath)
   const text = filePath.endsWith('.zstd') || filePath.endsWith('.zst')
-    ? decodeMultiFrameZstd(raw)
+    ? decodeMultiFrameZstd(raw, { lenient: true })
     : raw.toString('utf8')
   return parseSessionJsonl(text)
+}
+
+/** Export a `.jsonl` or `.jsonl.zstd` session log as readable Markdown via `@deepseek-ai/dsh-session-log-export`. */
+export function exportSessionAsMarkdown(filePath) {
+  if (!existsSync(filePath)) {
+    throw new DiagnosisInputError(`session log file not found: ${filePath}`)
+  }
+  const events = readSessionLogFile(filePath)
+  return formatSessionMarkdown(/** @type {any} */ (events), filePath)
+}
+
+/** Locate the primary `.jsonl`/`.jsonl.zstd` file for `--markdown` export given explicit `--file` or `--home` + `--session`. */
+export function resolveSessionLogFile({ home, session, file }) {
+  if (typeof file === 'string' && file.trim() !== '') {
+    const abs = resolve(file)
+    if (!existsSync(abs)) {
+      throw new DiagnosisInputError(`session log file not found: ${abs}`)
+    }
+    return abs
+  }
+  const cabinetDir = join(String(home ?? ''), 'cabinet')
+  const manifest = readManifestLite(cabinetDir)
+  const sessionsRoot = join(String(home ?? ''), 'sessions')
+  if (!existsSync(sessionsRoot)) {
+    throw new DiagnosisInputError(`no sessions directory found under ${String(home ?? '')}`)
+  }
+  const canonicalDesk = canonicalizePath(manifest.deskDir)
+  const candidateBuckets = [...new Set([manifest.deskDir, canonicalDesk].filter(Boolean))].map(p => join(sessionsRoot, encodeBucketDir(p)))
+  const dirs = readdirSync(sessionsRoot, { withFileTypes: true })
+    .filter(d => d.isDirectory())
+    .map(d => join(sessionsRoot, d.name))
+  const orderedBuckets = [...new Set([...candidateBuckets.filter(d => existsSync(d)), ...dirs])]
+
+  const primarySeat = manifest.seats.find(s => s.primary === true) ?? manifest.seats[0]
+  const wantedSid = (typeof session === 'string' && session.trim() !== '')
+    ? session.trim()
+    : primarySeat?.currentSessionId
+
+  let latestFile
+  let latestMtime = -1
+  for (const bucket of orderedBuckets) {
+    for (const sub of readdirSync(bucket, { withFileTypes: true })) {
+      if (!sub.isDirectory()) continue
+      if (wantedSid && sub.name !== wantedSid) continue
+      const candidates = findSessionLogFilesInDir(join(bucket, sub.name))
+      for (const candidate of candidates) {
+        let mtime = 0
+        try { mtime = statSync(candidate).mtimeMs } catch { /* ignore */ }
+        if (mtime > latestMtime) {
+          latestMtime = mtime
+          latestFile = candidate
+        }
+        break
+      }
+      if (wantedSid && latestFile) return latestFile
+    }
+  }
+  if (!latestFile) {
+    throw new DiagnosisInputError(`no matching session log file found under ${sessionsRoot}`)
+  }
+  return latestFile
 }
 
 const SESSION_LOG_CANDIDATES = ['session.v4.jsonl.zstd', 'session.v4.jsonl', 'session.v3.jsonl.zstd', 'session.v3.jsonl']

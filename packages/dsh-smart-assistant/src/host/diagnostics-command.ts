@@ -50,6 +50,41 @@ function formatLogLine(e: CabinetHostLogEntry): string {
   return `- ${e.ts} [${e.level}] ${e.name}: ${e.message}`
 }
 
+const SENSITIVE_DIAG_PARAM_RE = /((?:[?&]|\b)token=)[^\s&"'<>]+/gi
+
+interface LaunchEnvEntryLike {
+  readonly value?: unknown
+  readonly source?: unknown
+  readonly path?: unknown
+}
+
+function readLaunchEnvProvenance(ctx: Context): string | undefined {
+  const root = (ctx as unknown as { readonly root?: unknown }).root ?? ctx
+  const svc = (root as { get?: (key: string) => unknown } | undefined)?.get?.('launchEnvironment') as {
+    readonly get?: (name: string) => LaunchEnvEntryLike | undefined
+  } | undefined
+  if (typeof svc?.get !== 'function') return undefined
+
+  const describe = (name: string, includeValue: boolean): string | undefined => {
+    const entry = svc.get!(name)
+    if (entry === undefined || typeof entry !== 'object') return undefined
+    const src = typeof entry.source === 'string' && entry.source !== '' ? entry.source : 'unknown'
+    const srcPath = typeof entry.path === 'string' && entry.path !== '' ? entry.path : undefined
+    if (includeValue && typeof entry.value === 'string' && entry.value !== '') {
+      const safeVal = entry.value.replace(SENSITIVE_DIAG_PARAM_RE, '$1<redacted>')
+      return `${name}=${src}(${safeVal})`
+    }
+    return srcPath !== undefined ? `${name}=${src}(${srcPath})` : `${name}=${src}`
+  }
+
+  const parts = [
+    describe('DSH_HOME', false),
+    describe('DEEPSEEK_BASE_URL', true),
+  ].filter((x): x is string => x !== undefined)
+
+  return parts.length > 0 ? parts.join(', ') : undefined
+}
+
 export function formatCabinetDiagnostics(
   ctx: Context,
   host: CabinetHostService,
@@ -163,10 +198,13 @@ export function formatCabinetDiagnostics(
     ? host.taint.effective(currentSessionId, host.parentChainOf(currentSessionId))
     : undefined
 
+  const launchEnvLine = readLaunchEnvProvenance(ctx)
+
   const lines = [
     `Cabinet Diagnostics (rev=${manifest.revision}, roster=${roster !== undefined ? 'active' : 'inactive/headless'})`,
     `dataDir: ${host.dataDir}`,
     `deskDir: ${host.deskDir}`,
+    ...(launchEnvLine !== undefined ? [`launchEnv: ${launchEnvLine}`] : []),
     `primarySeat: ${primary !== undefined ? `${primary.id} (${primary.displayName}) sid=${primary.currentSessionId ?? 'unbound'}` : 'none'}`,
     `memory: rev=${host.getMemoryRevision()}, pendingProposals=${pendingProposalsText}, pendingConflicts=${pendingConflictsText}`,
     ...(currentTaint !== undefined

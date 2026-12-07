@@ -242,6 +242,24 @@ function buildScrubbedEvalEnv({ trialHome, liveCreds }) {
  * Run a single isolated trial via `@deepseek-ai/dsh-sdk-client` (`DeepSeekHarness`, real `dsh` subprocess).
  * @param {{ repoRoot: string, trialRoot: string, testCase: Record<string, unknown>, mode: 'replay' | 'noop' | 'live', modelId?: string, liveCreds?: import('../../../tools/dev/lib/dev-credentials.mjs').ResolvedDshLiveCredentials }} input
  */
+/**
+ * Match seeded session query hits deterministically (returns all up to limit when `query` is empty;
+ * non-empty `query` must match either `snippet` or `title` case-insensitively).
+ * @param {readonly Record<string, unknown>[] | undefined} seededHits
+ * @param {unknown} query
+ * @param {number} [limit]
+ */
+export function filterSeededSessionHits(seededHits, query, limit = 5) {
+  const needle = String(query ?? '').trim().toLowerCase()
+  return (seededHits ?? [])
+    .filter((h) => {
+      if (needle === '') return true
+      return String(h.snippet ?? '').toLowerCase().includes(needle)
+        || String(h.title ?? '').toLowerCase().includes(needle)
+    })
+    .slice(0, limit)
+}
+
 async function runSdkSubprocessTrial({ repoRoot, trialRoot, testCase, mode, modelId, liveCreds }) {
   const trialHome = join(trialRoot, 'home')
   const trialCabinet = join(trialHome, 'cabinet')
@@ -307,11 +325,13 @@ async function runSdkSubprocessTrial({ repoRoot, trialRoot, testCase, mode, mode
   ]
 
   const childFiles = []
+  let expectedPrimaryCalls = 0
   if (mode !== 'live') {
     const gold = /** @type {Record<string, unknown>} */ (testCase.gold_replay ?? {})
     const rawCalls = mode === 'noop'
       ? [{ kind: 'text', text: '' }]
       : (Array.isArray(gold.calls) ? gold.calls : [{ kind: 'text', text: 'done' }])
+    expectedPrimaryCalls = rawCalls.length
     const primaryScriptPath = join(trialRoot, 'primary.override.json')
     writeFileSync(primaryScriptPath, JSON.stringify(buildReplayEntriesFromCaseSpec(rawCalls), null, 2), 'utf8')
 
@@ -409,6 +429,15 @@ async function runSdkSubprocessTrial({ repoRoot, trialRoot, testCase, mode, mode
     }
   } finally {
     await harness.close()
+  }
+
+  if (mode === 'replay') {
+    const consumedCalls = events.filter(e => e?.type === 'assistant/message').length
+    if (consumedCalls !== expectedPrimaryCalls) {
+      throw new Error(
+        `sdk replay not fully consumed for ${String(testCase.id)}: consumed ${consumedCalls}/${expectedPrimaryCalls} scripted LLM calls`,
+      )
+    }
   }
 
   const afterEntries = await captureDeskSnapshot(trialDesk)
@@ -591,11 +620,8 @@ async function runCabinetHostInProcessTrial({ repoRoot, trialRoot, testCase, mod
     )
     ctx.provide('sessionQuery', {
       searchSessions: async (req) => {
-        const needle = String(req?.query ?? '').trim().toLowerCase()
         const limit = Number(req?.limit ?? 5)
-        const matched = (seededHits ?? [])
-          .filter(h => String(h.snippet ?? '').toLowerCase().includes(needle) || String(h.title ?? '').toLowerCase().includes(needle) || needle.length > 0)
-          .slice(0, limit)
+        const matched = filterSeededSessionHits(seededHits, req?.query, limit)
         return {
           items: matched.map((h, i) => ({
             header: {
@@ -775,7 +801,8 @@ async function runCabinetHostInProcessTrial({ repoRoot, trialRoot, testCase, mod
           .filter(b => b?.type === 'text' && typeof b.text === 'string')
           .map(b => b.text)
           .join(' ')
-        finalResponse = `${typeof r?.text === 'string' ? r.text : 'routine dispatched'}\n${seatReply}`.trim()
+        meta.commandResultText = typeof r?.text === 'string' ? r.text : ''
+        finalResponse = seatReply.trim()
       } else {
         for (const turn of (Array.isArray(testCase.turns) ? testCase.turns : [])) {
           agent.followup(createUserMessage({

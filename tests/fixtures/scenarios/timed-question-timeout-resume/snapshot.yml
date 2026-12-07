@@ -1,0 +1,8 @@
+version: 1
+scenario: timed-question-timeout-resume
+profile: headless
+recording: authored
+header:
+  class: cabinet-general
+workspace:
+  final: true

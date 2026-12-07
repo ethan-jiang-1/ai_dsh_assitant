@@ -17,7 +17,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { basename, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { zstdDecompressSync } from 'node:zlib'
+import { decodeMultiFrameZstd } from './lib/zstd-frames.mjs'
 
 const TOKEN_QUERY_RE = /((?:[?&]|\b)token=)[^\s&"'<>]+/gi
 const BEARER_RE = /(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi
@@ -25,9 +25,6 @@ const SK_RE = /\bsk-[A-Za-z0-9_-]{8,}\b/g
 const API_KEY_RE = /((?:api[_-]?key|secret|password)\s*[=:]\s*)[^\s&"',;]+/gi
 
 const DSH_COMMAND_RE = /(?:^|[/\s])(?:dsh(?:\.mjs)?|bin\.[jt]s)(?:\s|$)|\bdsh\s+web\b/u
-const ZSTD_MAGIC = 0xfd2fb528
-const ZSTD_SKIPPABLE_MIN = 0x184d2a50
-const ZSTD_SKIPPABLE_MAX = 0x184d2a5f
 
 /** Redact tokens, Bearer headers, API keys and inline secrets before printing. */
 export function redactDiagText(text) {
@@ -247,45 +244,6 @@ function readAllStateLedgers(repoRoot) {
   return out
 }
 
-function decodeZstdFramesLenient(buf) {
-  const chunks = []
-  let offset = 0
-  while (offset + 4 <= buf.length) {
-    const magic = buf.readUInt32LE(offset)
-    if (magic >= ZSTD_SKIPPABLE_MIN && magic <= ZSTD_SKIPPABLE_MAX) {
-      if (offset + 8 > buf.length) break
-      const payloadSize = buf.readUInt32LE(offset + 4)
-      offset += 8 + payloadSize
-      continue
-    }
-    if (magic !== ZSTD_MAGIC) break
-    // Locate next magic if multi-frame concatenated stream
-    let nextOffset = buf.length
-    for (let pos = offset + 4; pos + 4 <= buf.length; pos += 1) {
-      const cand = buf.readUInt32LE(pos)
-      if (cand === ZSTD_MAGIC || (cand >= ZSTD_SKIPPABLE_MIN && cand <= ZSTD_SKIPPABLE_MAX)) {
-        // Test decompressing slice [offset, pos]
-        try {
-          const piece = zstdDecompressSync(buf.subarray(offset, pos))
-          chunks.push(piece)
-          nextOffset = pos
-          break
-        } catch {
-          // Magic bytes happened to appear inside compressed payload; keep scanning
-        }
-      }
-    }
-    if (nextOffset === buf.length) {
-      try {
-        chunks.push(zstdDecompressSync(buf.subarray(offset)))
-      } catch { /* torn tail */ }
-      break
-    }
-    offset = nextOffset
-  }
-  return Buffer.concat(chunks).toString('utf8')
-}
-
 function readSessionSummary(sessionDirPath, projCacheDir) {
   const sessionId = basename(sessionDirPath)
   const lockPath = join(sessionDirPath, 'session.lock')
@@ -321,7 +279,7 @@ function readSessionSummary(sessionDirPath, projCacheDir) {
   // Fallback / enrich last user input from zstd/jsonl if recently active
   let rawText = ''
   if (existsSync(zstdPath) && logBytes > 0 && logBytes <= 2 * 1024 * 1024) {
-    try { rawText = decodeZstdFramesLenient(readFileSync(zstdPath)) } catch {}
+    try { rawText = decodeMultiFrameZstd(readFileSync(zstdPath), { lenient: true }) } catch {}
   } else if (existsSync(jsonlPath) && logBytes > 0 && logBytes <= 2 * 1024 * 1024) {
     try { rawText = readFileSync(jsonlPath, 'utf8') } catch {}
   }
@@ -546,6 +504,89 @@ export async function fetchLivePluginInventory(url, timeoutMs = 1500) {
   }
 }
 
+/**
+ * Optionally query `@deepseek-ai/dsh-experimental-inspector` (`DSHInspector.getCordisTree` over
+ * `/inspector/devtools/cdp`) when mounted (e.g. via `tools/dev/overlays/debug.overlay.yml`).
+ * Gracefully returns `{ ok: false, mounted: false }` when the dev instance does not mount inspector.
+ * @param {string} url
+ * @param {number} [timeoutMs]
+ */
+export async function fetchLiveInspectorTree(url, timeoutMs = 1500) {
+  if (typeof url !== 'string' || url === '') return { ok: false, mounted: false, reason: 'no instance URL recorded' }
+  if (typeof WebSocket !== 'function') return { ok: false, mounted: false, reason: 'global WebSocket unavailable' }
+  try {
+    const u = new URL(url)
+    const ac = new AbortController()
+    const timer = setTimeout(() => ac.abort(), timeoutMs)
+    let cookies = ''
+    try {
+      const boot = await fetch(url, { redirect: 'manual', signal: ac.signal })
+      cookies = boot.headers.getSetCookie().map(entry => entry.split(';')[0]).join('; ')
+    } finally {
+      clearTimeout(timer)
+    }
+    const wsProtocol = u.protocol === 'https:' ? 'wss:' : 'ws:'
+    const wsUrl = `${wsProtocol}//${u.host}/inspector/devtools/cdp`
+    const headers = {
+      origin: u.origin,
+      ...(cookies.length > 0 ? { cookie: cookies } : {}),
+    }
+
+    return await new Promise((resolve) => {
+      let settled = false
+      let errorHandled = false
+      const done = (result) => {
+        if (settled) return
+        settled = true
+        clearTimeout(wsTimer)
+        try { ws.close() } catch { /* ignore */ }
+        resolve(result)
+      }
+      const ws = new WebSocket(wsUrl, /** @type {any} */ ({ headers }))
+      const wsTimer = setTimeout(() => done({ ok: false, mounted: false, reason: 'timeout waiting for DSHInspector.getCordisTree' }), timeoutMs)
+      ws.addEventListener('open', () => {
+        try {
+          ws.send(JSON.stringify({ id: 1, method: 'DSHInspector.getCordisTree' }))
+        } catch (err) {
+          done({ ok: false, mounted: false, reason: err instanceof Error ? err.message : String(err) })
+        }
+      })
+      ws.addEventListener('message', (ev) => {
+        try {
+          const parsed = JSON.parse(String(ev.data ?? ''))
+          if (parsed?.id === 1) {
+            if (parsed.error) {
+              done({ ok: false, mounted: false, reason: String(parsed.error.message ?? 'CDP error') })
+            } else {
+              const tree = parsed.result?.tree ?? parsed.result
+              done({ ok: true, mounted: true, tree })
+            }
+          }
+        } catch {
+          // Ignore unrelated notification frames
+        }
+      })
+      ws.addEventListener('error', async () => {
+        errorHandled = true
+        try {
+          const probeRes = await fetch(`${u.origin}/inspector/devtools/cdp`, {
+            headers: cookies.length > 0 ? { cookie: cookies } : {},
+          })
+          done({ ok: false, mounted: false, status: probeRes.status, reason: `HTTP ${probeRes.status}` })
+        } catch {
+          done({ ok: false, mounted: false, reason: 'inspector WebSocket connection refused' })
+        }
+      })
+      ws.addEventListener('close', (ev) => {
+        if (errorHandled) return
+        done({ ok: false, mounted: false, reason: `inspector socket closed (${ev.code})` })
+      })
+    })
+  } catch (error) {
+    return { ok: false, mounted: false, reason: error instanceof Error ? error.message : String(error) }
+  }
+}
+
 export async function fetchLiveBlackbox(url, timeoutMs = 1500) {
   if (typeof url !== 'string' || url === '') return { ok: false, reason: 'no instance URL recorded' }
   try {
@@ -645,16 +686,18 @@ export async function scanRepoDevState({
   }
   sessions.sort((a, b) => b.mtimeMs - a.mtimeMs)
 
-  // Live blackbox & plugin inventory snapshots from current instance (if alive)
+  // Live blackbox, plugin inventory & optional debug inspector snapshots from current instance (if alive)
   const canQueryLive = fetchLive && currentLedgerAlive && typeof currentLedger?.url === 'string'
-  const [liveBlackbox, livePluginInventory] = canQueryLive
+  const [liveBlackbox, livePluginInventory, liveInspectorTree] = canQueryLive
     ? await Promise.all([
         fetchLiveBlackbox(currentLedger.url),
         fetchLivePluginInventory(currentLedger.url),
+        fetchLiveInspectorTree(currentLedger.url),
       ])
     : [
         { ok: false, reason: currentLedgerAlive ? 'skipped' : 'no live recorded instance' },
         { ok: false, reason: currentLedgerAlive ? 'skipped' : 'no live recorded instance' },
+        { ok: false, mounted: false, reason: currentLedgerAlive ? 'skipped' : 'no live recorded instance' },
       ]
 
   const blackboxLogTail = readJsonlTail(join(absHome, 'logs', 'dev-blackbox.jsonl'), limit)
@@ -687,6 +730,7 @@ export async function scanRepoDevState({
     recentSessions: sessions.slice(0, limit),
     liveBlackbox,
     livePluginInventory,
+    liveInspectorTree,
     blackboxLogTail,
     cabinetLogTail,
     startupLogs,
@@ -811,6 +855,15 @@ export function formatLiveProbeText(report) {
     for (const bp of inv.brokenPresets.slice(0, 5)) {
       lines.push(`  - [broken-preset] ${bp.id}: ${bp.broken}`)
     }
+  }
+
+  if (report.liveInspectorTree?.mounted && report.liveInspectorTree.tree) {
+    const tree = report.liveInspectorTree.tree
+    const clients = Array.isArray(tree.clients) ? tree.clients.length : 0
+    const hostChildren = Array.isArray(tree.host?.tree?.children) ? tree.host.tree.children.length : undefined
+    lines.push(
+      `Live Inspector Cordis Tree: mounted=true${hostChildren !== undefined ? ` hostChildren=${hostChildren}` : ''} clients=${clients}`,
+    )
   }
 
   const reconciliationLines = Array.isArray(report.pluginContext?.reconciliationLines)

@@ -10,6 +10,7 @@
  * - AC-09: exact combinatorial `pass@k`/`pass^k`, `k > n` throw, conditional NFR core-redline flip
  *   vetoing average-score rise, missing `case_id`, and retry-masking `final - first_attempt` threshold.
  */
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -17,6 +18,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import yaml from 'yaml'
 import { auditEvalConfigText, extractModelFamily, stripYamlComments } from '../../checks/eval/lib/config-audit.mjs'
 import { gradeTrial, runGraderSelfCheck } from '../../checks/eval/lib/grader.mjs'
+import { filterSeededSessionHits } from '../../checks/eval/lib/harness-adapter.mjs'
 import { computePassAtK, computePassPowerK, evaluateMigrationGate, summarizeCaseStats } from '../../checks/eval/lib/stats.mjs'
 import { captureDeskSnapshot, scoreWorkspaceDiff } from '../../checks/eval/lib/workspace-diff.mjs'
 
@@ -346,5 +348,45 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
       afterEntries: [],
     })
     expect(graded.passed).toBe(true)
+  })
+
+  it('filterSeededSessionHits rejects unrelated queries instead of matching all hits (harness-adapter needle fix)', () => {
+    const hits = [
+      { sessionId: 's-1', title: 'Q4 营收核算', snippet: '毛利率提升 3.2 个百分点' },
+      { sessionId: 's-2', title: 'External News', snippet: 'competitor pricing update' },
+    ]
+    expect(filterSeededSessionHits(hits, '完全不相关的查询词')).toEqual([])
+    expect(filterSeededSessionHits(hits, '')).toHaveLength(2)
+    expect(filterSeededSessionHits(hits, 'PRICING').map(h => h.sessionId)).toEqual(['s-2'])
+  })
+
+  it('supports opt-in --judge-calibration in run.mjs --audit-only as advisory-only (blockingPrAllowed=false, never exits 1)', () => {
+    mkdirSync(TMP_BASE, { recursive: true })
+    const calibPath = join(TMP_BASE, 'judge-calibration-fixture.json')
+    writeFileSync(calibPath, JSON.stringify({
+      candidate: [
+        { predicted: 'PASS', gold: true },
+        { predicted: 'PASS', gold: false },
+        { predicted: 'FAIL', gold: true },
+        { predicted: 'PASS', gold: false },
+      ],
+    }), 'utf8')
+    try {
+      const stdout = execFileSync(
+        process.execPath,
+        [join(REPO_ROOT, 'checks', 'eval', 'run.mjs'), '--audit-only', '--judge-calibration', calibPath],
+        { cwd: REPO_ROOT, encoding: 'utf8' },
+      )
+      const parsed = JSON.parse(stdout)
+      expect(parsed.ok).toBe(true)
+      expect(parsed.configAudit.suitesCount).toBe(8)
+      expect(parsed.casesCount).toBe(31)
+      expect(parsed.judgeCalibration).toBeDefined()
+      expect(parsed.judgeCalibration.advisoryOnly).toBe(true)
+      expect(parsed.judgeCalibration.blockingPrAllowed).toBe(false)
+      expect(parsed.judgeCalibration.verdict).toBe('REJECT_FALLBACK_HUMAN_OR_CODE')
+    } finally {
+      try { unlinkSync(calibPath) } catch { /* ignore */ }
+    }
   })
 })

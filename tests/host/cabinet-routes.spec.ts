@@ -3,8 +3,8 @@
  * on a real Cordis Context (`ctx.connection.fetch.register`).
  */
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import FsLocal from '@deepseek-ai/dsh-fs-local'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -25,9 +25,11 @@ import { registerCabinetRoutes } from '../../packages/dsh-smart-assistant/src/ho
 import { CabinetRosterService } from '../../packages/dsh-smart-assistant/src/host/roster-bridge'
 import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/host/service'
 
+const TMP_BASE = fileURLToPath(new URL('../../runtime/tmp/vitest/cabinet-routes', import.meta.url))
 const tempDirs: string[] = []
 function makeTempDir(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix))
+  mkdirSync(TMP_BASE, { recursive: true })
+  const dir = mkdtempSync(join(TMP_BASE, prefix))
   tempDirs.push(dir)
   return dir
 }

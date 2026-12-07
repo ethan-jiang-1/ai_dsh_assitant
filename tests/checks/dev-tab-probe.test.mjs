@@ -1,11 +1,16 @@
+import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { runInNewContext } from 'node:vm'
+import { zstdCompressSync } from 'node:zlib'
+import yaml from 'yaml'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   fetchLiveBlackbox,
+  fetchLiveInspectorTree,
   fetchLivePluginInventory,
   formatLiveProbeText,
   isPermissionError,
@@ -15,7 +20,8 @@ import {
   scanRepoDevState,
   verifyPidIsDshInstance,
 } from '../../tools/dev/dev-probe-core.mjs'
-import { registryPath } from '../../tools/dev/instance.mjs'
+import { decodeMultiFrameZstd } from '../../tools/dev/lib/zstd-frames.mjs'
+import { instanceReusable, registryPath } from '../../tools/dev/instance.mjs'
 import { mkTmpDir } from '../../tools/dev/tmp.mjs'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
@@ -490,6 +496,270 @@ describe('261205 generic dev-tab-probe & @dsh-dev/tab-diag', () => {
       expect(text).not.toContain('rec-tok')
     } finally {
       await new Promise(resolve => srv.close(resolve))
+    }
+  })
+
+  it('decodes multi-frame Zstandard streams linearly and tolerates torn trailing frames only when lenient=true', () => {
+    const f1 = zstdCompressSync(Buffer.from('{"a":1}\n'))
+    const f2 = zstdCompressSync(Buffer.from('{"b":2}\n'))
+    const combined = Buffer.concat([f1, f2])
+    expect(decodeMultiFrameZstd(combined)).toBe('{"a":1}\n{"b":2}\n')
+    expect(decodeMultiFrameZstd(combined, { lenient: false })).toBe('{"a":1}\n{"b":2}\n')
+
+    const withTornTail = Buffer.concat([f1, f2.subarray(0, Math.max(4, f2.length - 3))])
+    expect(decodeMultiFrameZstd(withTornTail, { lenient: true })).toBe('{"a":1}\n')
+    expect(() => decodeMultiFrameZstd(withTornTail, { lenient: false })).toThrow(/decodeMultiFrameZstd/)
+
+    expect(decodeMultiFrameZstd(Buffer.alloc(0))).toBe('')
+    expect(decodeMultiFrameZstd(Buffer.from([0x00, 0x01, 0x02, 0x03]))).toBe('')
+  })
+
+  it('dev-tab-diag client captures console.error/warn and WebSocket remote.mux errors and restores cleanly on dispose', () => {
+    const clientSource = readFileSync(join(repoRoot, 'tools/dev/dev-tab-diag/client.js'), 'utf8')
+    const baseConsoleErrors = []
+    const baseConsoleWarns = []
+    const origError = (...args) => baseConsoleErrors.push(args.join(' '))
+    const origWarn = (...args) => baseConsoleWarns.push(args.join(' '))
+    const consoleMock = { error: origError, warn: origWarn, log: () => {} }
+    const origFetch = async () => ({ status: 200, ok: true })
+    const wsInstances = []
+    class FakeWebSocket {
+      static CONNECTING = 0
+      static OPEN = 1
+      static CLOSING = 2
+      static CLOSED = 3
+      constructor(url) {
+        this.url = url
+        this._listeners = new Map()
+        wsInstances.push(this)
+      }
+      addEventListener(type, fn) {
+        if (!this._listeners.has(type)) this._listeners.set(type, [])
+        this._listeners.get(type).push(fn)
+      }
+      emit(type, ev) {
+        for (const fn of this._listeners.get(type) ?? []) fn(ev)
+      }
+    }
+    const listeners = new Map()
+    const windowMock = {
+      fetch: origFetch,
+      WebSocket: FakeWebSocket,
+      location: { pathname: '/' },
+      addEventListener(type, fn) { listeners.set(type, fn) },
+      removeEventListener(type, fn) { if (listeners.get(type) === fn) listeners.delete(type) },
+    }
+    let registeredEntry
+    const sandbox = {
+      window: windowMock,
+      location: windowMock.location,
+      document: { title: 'Dev Tab', baseURI: 'http://127.0.0.1:4100/' },
+      console: consoleMock,
+      Date,
+      URL,
+      String,
+      JSON,
+      globalThis: null,
+      __ModuleLoader__: {
+        load(entry) { registeredEntry = entry },
+      },
+    }
+    sandbox.globalThis = sandbox
+    runInNewContext(clientSource, sandbox)
+    expect(registeredEntry?.id).toBe('@dsh-dev/tab-diag')
+    const registeredPlugin = registeredEntry.factory()
+    expect(typeof registeredPlugin?.apply).toBe('function')
+
+    let disposeEffect
+    registeredPlugin.apply({
+      effect(fn) { disposeEffect = fn() },
+    })
+
+    consoleMock.error('secret-err token=abc123')
+    consoleMock.warn('slow warn')
+    const sock = new windowMock.WebSocket('ws://127.0.0.1:4100/api/remote.mux?token=abc')
+    sock.emit('message', { data: JSON.stringify({ error: { message: 'Method boom' } }) })
+    sock.emit('close', { code: 1006, reason: 'network drop' })
+    sock.emit('error', {})
+
+    const events = sandbox.__DSH_DEV_DIAG__.events()
+    expect(baseConsoleErrors).toHaveLength(1)
+    expect(baseConsoleWarns).toHaveLength(1)
+    expect(events.some(e => e.kind === 'console-error' && e.message.includes('token=<redacted>'))).toBe(true)
+    expect(events.some(e => e.kind === 'console-warn' && e.message.includes('slow warn'))).toBe(true)
+    expect(events.some(e => e.kind === 'rpc-error' && e.message.includes('Method boom'))).toBe(true)
+    expect(events.some(e => e.kind === 'ws-close' && e.message.includes('code=1006'))).toBe(true)
+    expect(events.some(e => e.kind === 'ws-error')).toBe(true)
+
+    // Clean dispose restores original console, fetch, and WebSocket globals
+    disposeEffect()
+    expect(consoleMock.error).toBe(origError)
+    expect(consoleMock.warn).toBe(origWarn)
+    expect(windowMock.WebSocket).toBe(FakeWebSocket)
+    expect(windowMock.fetch).toBe(origFetch)
+  })
+
+  it('fetchLiveInspectorTree handles 404 gracefully and reads DSHInspector.getCordisTree when mounted', async () => {
+    const srv404 = createServer((req, res) => {
+      if (req.url?.startsWith('/?token=')) {
+        res.writeHead(303, { 'set-cookie': 'dsh_session=insp404; Path=/', location: '/' }).end()
+        return
+      }
+      res.writeHead(404).end('not found')
+    })
+    await new Promise(resolve => srv404.listen(0, '127.0.0.1', resolve))
+    try {
+      const port404 = srv404.address().port
+      const res404 = await fetchLiveInspectorTree(`http://127.0.0.1:${port404}/?token=t1`, 1200)
+      expect(res404.ok).toBe(false)
+      expect(res404.mounted).toBe(false)
+      expect(res404.status).toBe(404)
+    } finally {
+      srv404.closeAllConnections?.()
+      await new Promise(resolve => srv404.close(resolve))
+    }
+
+    const srvWs = createServer((req, res) => {
+      if (req.url?.startsWith('/?token=')) {
+        res.writeHead(303, { 'set-cookie': 'dsh_session=inspws; Path=/', location: '/' }).end()
+        return
+      }
+      res.writeHead(404).end()
+    })
+    const upgradedSockets = new Set()
+    srvWs.on('upgrade', (req, socket) => {
+      upgradedSockets.add(socket)
+      socket.once('close', () => upgradedSockets.delete(socket))
+      if (req.url !== '/inspector/devtools/cdp' || req.headers.cookie !== 'dsh_session=inspws') {
+        socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
+        return
+      }
+      const key = String(req.headers['sec-websocket-key'] ?? '')
+      const accept = createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64')
+      socket.write(
+        'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
+        + `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
+      )
+      socket.once('data', () => {
+        const payload = Buffer.from(JSON.stringify({
+          id: 1,
+          result: { tree: { host: { tree: { children: [{}, {}] } }, clients: [{ source: { sourceId: 'main' } }] } },
+        }), 'utf8')
+        const header = payload.length < 126
+          ? Buffer.from([0x81, payload.length])
+          : Buffer.from([0x81, 126, (payload.length >> 8) & 0xff, payload.length & 0xff])
+        socket.write(Buffer.concat([header, payload]))
+        socket.end()
+      })
+    })
+    await new Promise(resolve => srvWs.listen(0, '127.0.0.1', resolve))
+    try {
+      const portWs = srvWs.address().port
+      const okTree = await fetchLiveInspectorTree(`http://127.0.0.1:${portWs}/?token=t2`, 1500)
+      expect(okTree.ok).toBe(true)
+      expect(okTree.mounted).toBe(true)
+      expect(okTree.tree.clients).toHaveLength(1)
+
+      const fakeHome = makeTempDir('inspector-text')
+      const text = formatLiveProbeText({
+        profile: 'dev',
+        home: fakeHome,
+        ledger: null,
+        orphanDshHolders: [],
+        liveHolders: [],
+        lockedSessions: [],
+        recentSessions: [],
+        liveBlackbox: { ok: false, reason: 'none' },
+        livePluginInventory: { ok: false, reason: 'none' },
+        liveInspectorTree: okTree,
+        blackboxLogTail: [],
+        startupLogs: [],
+        serverLogTail: [],
+        staleTestLedgers: 0,
+        pluginContext: null,
+      })
+      expect(text).toContain('Live Inspector Cordis Tree: mounted=true hostChildren=2 clients=1')
+    } finally {
+      for (const sock of upgradedSockets) sock.destroy()
+      srvWs.closeAllConnections?.()
+      await new Promise(resolve => srvWs.close(resolve))
+    }
+  })
+
+  it('validates debug.overlay.yml package resolution + start.sh --debug flag + expanded ARTIFACT_ROOTS invalidation', () => {
+    const startSh = readFileSync(join(repoRoot, 'tools/dev/start.sh'), 'utf8')
+    expect(startSh).toContain('--debug')
+    expect(startSh).toContain('debug.overlay.yml')
+
+    const overlayRaw = readFileSync(join(repoRoot, 'tools/dev/overlays/debug.overlay.yml'), 'utf8')
+    const parsed = yaml.parse(overlayRaw)
+    expect(Array.isArray(parsed)).toBe(true)
+    const pkgNames = []
+    for (const row of parsed) {
+      if (row && Array.isArray(row.insert)) {
+        for (const item of row.insert) {
+          if (typeof item?.name === 'string') pkgNames.push(item.name)
+        }
+      }
+    }
+    expect(pkgNames).toContain('@deepseek-ai/dsh-experimental-inspector')
+    expect(pkgNames).toContain('@deepseek-ai/dsh-experimental-client-ui-stats')
+    for (const pkg of pkgNames) {
+      const vendorPkgJson = join(
+        repoRoot,
+        'vendor/dsh/packages/experimental',
+        pkg.replace(/^@deepseek-ai\/dsh-experimental-/u, ''),
+        'package.json',
+      )
+      const nodeModulesPkgJson = join(repoRoot, 'node_modules', pkg, 'package.json')
+      const resolvedJson = existsSync(nodeModulesPkgJson) ? nodeModulesPkgJson : vendorPkgJson
+      expect(existsSync(resolvedJson), `missing ${pkg}`).toBe(true)
+      const pkgMeta = JSON.parse(readFileSync(resolvedJson, 'utf8'))
+      expect(pkgMeta.name).toBe(pkg)
+    }
+
+    const fakeRepo = makeTempDir('instance-roots')
+    const fakeHome = join(fakeRepo, 'home')
+    mkdirSync(join(fakeRepo, 'packages/dsh-smart-assistant/lib'), { recursive: true })
+    mkdirSync(join(fakeRepo, 'packages/dsh-smart-assistant/packs/executive-cabinet'), { recursive: true })
+    mkdirSync(join(fakeRepo, 'tools/dev/dev-tab-diag'), { recursive: true })
+    mkdirSync(join(fakeRepo, 'vendor'), { recursive: true })
+    mkdirSync(fakeHome, { recursive: true })
+    writeFileSync(join(fakeRepo, 'vendor/UPSTREAM.md'), 'pin\n', 'utf8')
+    writeFileSync(join(fakeRepo, 'packages/dsh-smart-assistant/lib/index.js'), '// built\n', 'utf8')
+    writeFileSync(join(fakeRepo, 'packages/dsh-smart-assistant/cordis.patch.yml'), '[]\n', 'utf8')
+    writeFileSync(join(fakeRepo, 'packages/dsh-smart-assistant/packs/executive-cabinet/pack.yaml'), 'id: exec\n', 'utf8')
+    writeFileSync(join(fakeRepo, 'tools/dev/dev-tab-diag/client.js'), '// diag\n', 'utf8')
+
+    const baseTime = new Date(Date.now() - 60_000)
+    for (const rel of [
+      'vendor/UPSTREAM.md',
+      'packages/dsh-smart-assistant/lib/index.js',
+      'packages/dsh-smart-assistant/cordis.patch.yml',
+      'packages/dsh-smart-assistant/packs/executive-cabinet/pack.yaml',
+      'tools/dev/dev-tab-diag/client.js',
+    ]) {
+      utimesSync(join(fakeRepo, rel), baseTime, baseTime)
+    }
+    const entry = {
+      profile: 'dev',
+      home: fakeHome,
+      url: 'http://127.0.0.1:43123/?token=ok',
+      pid: process.pid,
+      startedAt: Date.now() - 10_000,
+    }
+
+    for (const mutatedRel of [
+      'packages/dsh-smart-assistant/cordis.patch.yml',
+      'packages/dsh-smart-assistant/packs/executive-cabinet/pack.yaml',
+      'tools/dev/dev-tab-diag/client.js',
+    ]) {
+      const target = join(fakeRepo, mutatedRel)
+      const now = new Date()
+      utimesSync(target, now, now)
+      const res = instanceReusable({ repoRoot: fakeRepo, profile: 'dev', home: fakeHome, entry })
+      expect(res.reusable, `expected ${mutatedRel} edit to invalidate reuse`).toBe(false)
+      utimesSync(target, baseTime, baseTime)
     }
   })
 })

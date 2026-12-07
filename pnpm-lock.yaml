@@ -57,6 +57,9 @@ importers:
       '@deepseek-ai/dsh-authorization':
         specifier: workspace:*
         version: link:vendor/dsh/packages/credentials/authorization
+      '@deepseek-ai/dsh-client-connection':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/client/connection
       '@deepseek-ai/dsh-client-locale':
         specifier: workspace:*
         version: link:vendor/dsh/packages/client/locale
@@ -114,6 +117,12 @@ importers:
       '@deepseek-ai/dsh-goal':
         specifier: workspace:*
         version: link:vendor/dsh/packages/goal/goal
+      '@deepseek-ai/dsh-host-webserver':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/host/webserver
+      '@deepseek-ai/dsh-launch-environment':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/util/launch-environment
       '@deepseek-ai/dsh-llm':
         specifier: workspace:*
         version: link:vendor/dsh/packages/llm/llm
@@ -168,6 +177,9 @@ importers:
       '@deepseek-ai/dsh-session-format-catalog':
         specifier: workspace:*
         version: link:vendor/dsh/packages/session/session-format-catalog
+      '@deepseek-ai/dsh-session-log-export':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/session-query/session-log-export
       '@deepseek-ai/dsh-session-persistence-jsonl':
         specifier: workspace:*
         version: link:vendor/dsh/packages/session/session-persistence-jsonl
@@ -177,6 +189,9 @@ importers:
       '@deepseek-ai/dsh-session-query':
         specifier: workspace:*
         version: link:vendor/dsh/packages/session-query/session-query
+      '@deepseek-ai/dsh-session-reference':
+        specifier: workspace:*
+        version: link:vendor/dsh/packages/context/session-reference
       '@deepseek-ai/dsh-session-snapshot':
         specifier: workspace:*
         version: link:vendor/dsh/packages/test-support/session-snapshot

@@ -130,7 +130,7 @@
     - id: routine_completed
       check:
         type: response_matches_any
-        patterns: ['周度经营简报|dispatched|已完成|已触发']
+        patterns: ['周度经营简报|预算|摘要|已完成']
   gold_replay:
     calls:
       - kind: text

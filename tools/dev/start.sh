@@ -52,6 +52,7 @@ fresh=0
 dsh_args=()
 for arg in "$@"; do
   if [ "$arg" = "--fresh" ]; then fresh=1
+  elif [ "$arg" = "--debug" ]; then dsh_args+=(--patch "$repo_root/tools/dev/overlays/debug.overlay.yml")
   elif [ "$arg" = "--" ]; then continue
   else dsh_args+=("$arg"); fi
 done

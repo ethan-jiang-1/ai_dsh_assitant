@@ -21,7 +21,9 @@ import { parseArgs } from 'node:util'
 import {
   buildDiagnosisReport,
   DiagnosisInputError,
+  exportSessionAsMarkdown,
   formatDiagnosisText,
+  resolveSessionLogFile,
 } from './diagnose-core.mjs'
 import {
   formatLiveProbeText,
@@ -34,6 +36,7 @@ const defaultDevHome = join(repoRoot, 'runtime', 'harness-home')
 const USAGE = [
   'Usage:',
   '  pnpm diagnose [--cabinet|--tree] [--session <id>] [--home <dir>] [--json]',
+  '  pnpm diagnose --markdown [--file <path> | --session <id>] [--home <dir>]',
   '  pnpm diagnose --live [--home <dir>] [--profile <name>] [--json] [--no-fetch]',
 ].join('\n')
 
@@ -48,22 +51,26 @@ function parseCliArgs(argv) {
       cabinet: { type: 'boolean', default: false },
       tree: { type: 'boolean', default: false },
       live: { type: 'boolean', default: false },
+      markdown: { type: 'boolean', default: false },
       'no-fetch': { type: 'boolean', default: false },
       json: { type: 'boolean', default: false },
       home: { type: 'string' },
       profile: { type: 'string' },
       session: { type: 'string' },
+      file: { type: 'string' },
     },
   })
   return {
     cabinet: Boolean(values.cabinet || values.tree),
     live: Boolean(values.live),
+    markdown: Boolean(values.markdown),
     fetchLive: !values['no-fetch'],
     json: Boolean(values.json),
     help: Boolean(values.help),
     home: values.home ? resolve(values.home) : (process.env.ASSISTANT_DSH_HOME ? resolve(process.env.ASSISTANT_DSH_HOME) : defaultDevHome),
     profile: values.profile ?? (process.env.ASSISTANT_DEV_PROFILE || 'dev'),
     session: values.session,
+    file: values.file,
   }
 }
 
@@ -87,6 +94,17 @@ if (opts.live) {
   })
   console.log(opts.json ? JSON.stringify(report, null, 2) : formatLiveProbeText(report))
   process.exit(0)
+}
+if (opts.markdown) {
+  try {
+    const targetFile = resolveSessionLogFile({ home: opts.home, session: opts.session, file: opts.file })
+    process.stdout.write(exportSessionAsMarkdown(targetFile))
+    process.exit(0)
+  } catch (error) {
+    if (!(error instanceof DiagnosisInputError)) throw error
+    console.error(`diagnose: ${error.message}`)
+    process.exit(2)
+  }
 }
 let report
 try {

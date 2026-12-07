@@ -89,7 +89,9 @@ async function createControlledRosterEnv(opts: {
   readonly deferSubagents?: boolean
   readonly rootFallback?: boolean
 } = {}) {
-  const harness = await createRealCabinetHarness({ mountRoster: false })
+  // Synthetic `emitWithSeq` tests inject out-of-band `session/event`s without advancing contiguous
+  // `Session` seq, so `SessionCheckpointPolicy`'s fail-closed flush intentionally rejects them.
+  const harness = await createRealCabinetHarness({ mountRoster: false, baseGuards: false })
   activeHarnesses.push(harness)
 
   if (opts.seedDispatches !== undefined) {

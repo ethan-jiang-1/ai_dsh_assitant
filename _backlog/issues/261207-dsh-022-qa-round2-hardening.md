@@ -51,7 +51,7 @@ opened: 2026-12-07
 |---|---|---|---|
 | Slice 1 | Batch 1：门禁止漏 + 4 条静态守卫 + Vitest 隔离 + 上游表面闭集雷达 | 已完成 | `pnpm typecheck` 0 err；`pnpm test:spec tests/client/assembled-web-boot.spec.ts` 11/11；`tests/host/cabinet-composition.spec.ts` 9/9；`pnpm test:checks` 16 files 124/124；`pnpm verify` 17/17 |
 | Slice 2 | Batch 2：CDP 单核收口 + DSH 四大浏览器验证模式移植 | 已完成 | `pnpm typecheck` 0 err；`pnpm test:checks` 16 files 127/127；`pnpm cdp:journeys` 12/12（`/dsh/` prefix-proxy + 3× WS drop recovery + RPC budget，`consoleProblems=0, failedRequests=0, assistantCalls=7`）；`pnpm walk:dirty` green（cross-panel + dark + en-US chrome）；`pnpm verify:fast` 16/16 (1 skipped `--fast`) |
-| Slice 3 | Batch 3：宿主真栈路由/并发 RMW + 多轮不动点扩展 + 排障/观测/Eval 收口 | 待推进 | — |
+| Slice 3 | Batch 3：宿主真栈路由/并发 RMW + 多轮不动点扩展 + 排障/观测/Eval 收口 | 已完成 | `pnpm typecheck` 0 err；`pnpm test:checks` 16 files 133/133；`pnpm verify` 17/17；`pnpm eval -- --mode replay` 31/31 `pass^3=1.000`；`pnpm eval -- --mode noop` 0/31 pass（零假绿）；4 条 Rung-5 剧本两次 `DSH_SNAPSHOT=refresh` 零 diff |
 | Slice 4 | 现态文档同步、全量验证地板与卡/调研双归档 | 待推进 | — |
 
 ## 仍未取
