@@ -97,7 +97,7 @@ export async function handleGrowth(
     const res = await growth.proposeSkill({
       sessionId: resolved.sessionId,
       callerSeat: seat,
-      title: `${baseName} 打法`,
+      title: /[\u4e00-\u9fff]/u.test(baseName) ? `${baseName} 打法` : `${baseName} Playbook`,
       description: `Apply the reusable workflow distilled from "${resolved.fileName}" when handling similar tasks.`,
       body: draftBody,
       scope: 'seat',

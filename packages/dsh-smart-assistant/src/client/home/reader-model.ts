@@ -41,26 +41,26 @@ export function parseDeliverableSections(markdown: string): ParsedDeliverableSec
       const h = line.replace(/^#{1,4}\s+/u, '').toLowerCase()
       section = /(?:事实|结论|摘要|要点|发现|fact|summary|conclusion|finding)/u.test(h) ? 'facts' : /(?:假设|前提|assumption)/u.test(h) ? 'assumptions' : /(?:建议|行动|下一步|recommend|next step|action)/u.test(h)
         ? 'recommendations' : undefined
-      if (section === undefined) { lastHeading = rawLine; if (!line.startsWith('# ')) extra.push(rawLine) } else lastHeading = ''
+      if (section == null) { lastHeading = rawLine; if (!line.startsWith('# ')) extra.push(rawLine) } else lastHeading = ''
       continue
     }
     const bullet = /^(?:[-*+]|\d+\.)\s+(.+)$/u.exec(line)
-    if (section !== undefined && bullet === null && !/^[|>]/u.test(line)) {
+    if (section != null && bullet === null && !/^[|>]/u.test(line)) {
       const note = line.replace(/\*\*([^*]+)\*\*/gu, '$1').replace(/`([^`]+)`/gu, '$1').trim()
       if (section === 'facts') {
         const last = facts.at(-1)
-        if (last !== undefined) facts[facts.length - 1] = { ...last, text: `${last.text}\n${note}` }
-        else facts.push({ id: `fact-${String(facts.length)}`, text: note })
+        if (last != null) facts[facts.length - 1] = { ...last, text: `${last.text}\n${note}` }
+        else facts.push({ id: `fact-${facts.length}`, text: note })
       } else appendList(section, note, true)
       continue
     }
-    if (bullet === null || section === undefined) { if (lastHeading !== '' && extra.at(-1) !== lastHeading) extra.push(lastHeading); lastHeading = ''; extra.push(rawLine); continue }
+    if (bullet === null || section == null) { if (lastHeading !== '' && extra.at(-1) !== lastHeading) extra.push(lastHeading); lastHeading = ''; extra.push(rawLine); continue }
     const rawBody = bullet[1]!.trim(), citation = section === 'facts' ? extractCitation(rawBody) : undefined
     const unwrapped = rawBody.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+|(?:[^()\s]|\([^)\s]*\))+)\)/gu, (_, lbl: string, url: string) =>
       (url.startsWith('http://') || url.startsWith('https://')) ? `${lbl} (${url})` : (citation === url ? lbl : `${lbl} (${url})`)).replace(/`([^`]+)`/gu, '$1').replace(/\*\*([^*]+)\*\*/gu, '$1')
-    const stripped = citation !== undefined ? unwrapped.replace(citation, '') : unwrapped
+    const stripped = citation != null ? unwrapped.replace(citation, '') : unwrapped
     const cleanText = stripped.replace(/(?:（|\()\s*(?:见|详见|来源[：:]?|出处[：:]?|see|source[：:]?)?\s*(?:）|\))/giu, '').replace(/\[\s*\]/gu, '').replace(/\s+([，。、；：,.;:!?])/gu, '$1').replace(/\s+/gu, ' ').trim()
-    if (section === 'facts') facts.push({ id: `fact-${String(facts.length)}`, text: cleanText, ...(citation === undefined ? {} : { citation }) })
+    if (section === 'facts') facts.push({ id: `fact-${facts.length}`, text: cleanText, ...(citation == null ? {} : { citation }) })
     else appendList(section, cleanText, false)
   }
   const extraMarkdown = extra.join('\n').trim()
@@ -87,16 +87,16 @@ export function buildSourceLines(file: DeliverableFileView): readonly V4ReaderSo
   if (raw.length > 1 && raw[raw.length - 1] === '') raw.pop()
   const hl = file.highlightLines, base = file.startLine ?? 1
   return raw.map((rawLine, idx) => {
-    const lineNo = base + idx, prefix = `L${String(lineNo)}: `
+    const lineNo = base + idx, prefix = `L${lineNo}: `
     const text = rawLine.startsWith(prefix) ? rawLine.slice(prefix.length) : rawLine
-    return { lineNo, text, ...(hl !== undefined && lineNo >= hl[0] && lineNo <= hl[1] ? { highlight: true } : {}) }
+    return { lineNo, text, ...(hl != null && lineNo >= hl[0] && lineNo <= hl[1] ? { highlight: true } : {}) }
   })
 }
 
 export function buildVerifyRows(target: ReaderTarget): readonly V4ReaderVerifyRow[] {
   const rows: V4ReaderVerifyRow[] = []
   // BUG-116: nothing here is host-checked, so no row may wear a green tick.
-  if (target.arithmetic !== undefined) {
+  if (target.arithmetic != null) {
     for (const t of target.arithmetic.totals) rows.push({ label: t.label, value: t.value.toLocaleString('en-US') })
     for (const f of target.arithmetic.figures.slice(0, 4)) rows.push({ label: f.label, value: f.value.toLocaleString('en-US') })
   }
@@ -108,20 +108,29 @@ export function parseCsvDraftTable(content: string): { headers: readonly string[
   if (lines.length < 2) return undefined
   const split = (l: string): string[] => l.split(',').map(c => c.trim())
   const headers = split(lines[0]!)
-  return headers.length === 0 ? undefined : { headers, rows: lines.slice(1, 9).map(l => ({ cells: split(l) })) }
+  return !headers.length ? undefined : { headers, rows: lines.slice(1, 9).map(l => ({ cells: split(l) })) }
 }
 
-const VERIFY_META_EN: ReadonlyArray<readonly [RegExp, string]> = [
+const VERIFY_META_EN: ReadonlyArray<readonly [RegExp, string, boolean?]> = [
   [/没有声明任何可复算/, 'Verification record declared no recomputable numbers'],
-  [/外包脚本/, 'External verification script was not re-run by the host (seat-declared)'],
-  [/JSON 损坏|结构非法/, 'Verification JSON is corrupt or invalid (seat-declared)'],
-  [/checks 包含未通过/, 'Verification checks include failed entries (seat-declared)'],
+  [/外包脚本/, 'External verification script was not re-run by the host', true],
+  [/软链|非普通文件/, 'Verification file is a symlink or non-regular file', true],
+  [/JSON 损坏|结构非法/, 'Verification JSON is corrupt or invalid', true],
+  [/checks 字段格式非法|checks 包含非法条目/, 'Verification checks field is malformed', true],
+  [/checks 包含未通过/, 'Verification checks include failed entries', true],
+  [/totals 字段格式非法|totals 包含(?:非法|非数字)/, 'Verification totals field is malformed', true],
+  [/figures 字段格式非法|figures 包含(?:非法|非数字)/, 'Verification figures field is malformed', true],
+  [/算术复核未通过/, 'Host arithmetic verification failed', true],
+  [/算术复核无法执行|算术复核结论/, 'Host arithmetic check could not complete', true],
   [/在交付正文里找不到/, 'Declared number missing from deliverable body; host could not recompute'],
 ]
-function fmtVerifyMeta(raw: string | undefined, lang: 'zh' | 'en'): string | undefined {
-  if (raw === undefined || lang === 'zh') return raw
+export function fmtVerifyMeta(raw: string | undefined, lang: 'zh' | 'en'): string | undefined {
+  if (raw == null || lang === 'zh') return raw
   const passed = /^(\d+)\/(\d+)\s*算术核验通过$/u.exec(raw.trim())
-  return passed !== null ? `${passed[1]}/${passed[2]} arithmetic checks passed` : (VERIFY_META_EN.find(([re]) => re.test(raw))?.[1] ?? raw)
+  if (passed !== null) return `${passed[1]}/${passed[2]} arithmetic checks passed`
+  const hit = VERIFY_META_EN.find(([re]) => re.test(raw))
+  if (hit != null) return hit[2] ? `${hit[1]} (seat-declared)` : hit[1]
+  return /[\u4e00-\u9fff]/u.test(raw) ? 'Seat-declared verification (not recomputed by host)' : raw
 }
 
 export function buildReaderViewProps(
@@ -131,14 +140,14 @@ export function buildReaderViewProps(
     onSelectFile?: ((file: string) => void) | undefined;
     onClose?: (() => void) | undefined },
 ): V4SourceLinkedReader {
-  const parsed = session.bundle !== undefined ? parseDeliverableSections(session.bundle.primaryContent || session.bundle.readmeContent || '')
+  const parsed = session.bundle != null ? parseDeliverableSections(session.bundle.primaryContent || session.bundle.readmeContent || '')
     : { facts: [], assumptions: [], recommendations: [], extraMarkdown: undefined }
-  const facts: V4ReaderFact[] = parsed.facts.map((fact, idx) => ({ ...fact, active: session.activeFactId !== undefined ? fact.id === session.activeFactId : idx === 0 }))
+  const facts: V4ReaderFact[] = parsed.facts.map((fact, idx) => ({ ...fact, active: session.activeFactId != null ? fact.id === session.activeFactId : idx === 0 }))
   const lang = currentProductLang()
   const { authorLabel: author, verifierLabels: verifiers } = session.target
-  const badge = author === undefined ? undefined : verifiers !== undefined && verifiers.length > 0
+  const badge = author == null ? undefined : verifiers != null && verifiers.length > 0
     ? tr(`${author}起草 · ${verifiers.join('/')}复核 ✓`, `Drafted by ${author} · Verified by ${verifiers.join('/')} ✓`, lang) : tr(`${author}起草`, `Drafted by ${author}`, lang)
-  const verifyRows = session.verificationRows !== undefined && session.verificationRows.length > 0
+  const verifyRows = session.verificationRows != null && session.verificationRows.length > 0
     ? session.verificationRows
     : buildVerifyRows(session.target)
   const hasExtracted = facts.length > 0 || parsed.assumptions.length > 0 || parsed.recommendations.length > 0
@@ -146,16 +155,16 @@ export function buildReaderViewProps(
   const bundleFiles = session.bundle?.files.filter(f => /\.(?:md|markdown|txt|csv|py|js|ts|mjs|sh|json)$/iu.test(f) && !/^verif(?:y|ication)\.json$/iu.test(f))
   const vHead = fmtVerifyMeta(session.verificationHeader, lang), vReason = fmtVerifyMeta(session.verificationTrustReason, lang)
   return {
-    ...(session.target.dir !== '' ? { dir: session.target.dir } : {}), title: session.target.title, ...(badge === undefined ? {} : { attributionBadge: badge }),
-    ...(bundleFiles !== undefined && bundleFiles.length > 1 ? { bundleFiles, activeFile: session.bundle?.primaryFile, ...(callbacks.onSelectFile ? { onSelectFile: callbacks.onSelectFile } : {}) } : {}),
+    ...(session.target.dir !== '' ? { dir: session.target.dir } : {}), title: session.target.title, ...(badge == null ? {} : { attributionBadge: badge }),
+    ...(bundleFiles != null && bundleFiles.length > 1 ? { bundleFiles, activeFile: session.bundle?.primaryFile, ...(callbacks.onSelectFile ? { onSelectFile: callbacks.onSelectFile } : {}) } : {}),
     facts, assumptions: parsed.assumptions, recommendations: parsed.recommendations,
-    ...(fallbackMarkdown === undefined ? {} : { fallbackMarkdown }),
-    ...(vHead === undefined ? {} : { verificationHeader: vHead }), verificationRows: verifyRows,
-    ...(session.verificationTrust === undefined ? {} : { verificationTrust: session.verificationTrust }),
-    ...(vReason === undefined ? {} : { verificationTrustReason: vReason }),
-    ...(session.scriptTitle === undefined ? {} : { scriptTitle: session.scriptTitle }), scriptLines: session.scriptLines,
-    ...(session.sourceTitle === undefined ? {} : { sourceTitle: session.sourceTitle }), sourceLines: session.sourceLines,
+    ...(fallbackMarkdown == null ? {} : { fallbackMarkdown }),
+    ...(vHead == null ? {} : { verificationHeader: vHead }), verificationRows: verifyRows,
+    ...(session.verificationTrust == null ? {} : { verificationTrust: session.verificationTrust }),
+    ...(vReason == null ? {} : { verificationTrustReason: vReason }),
+    ...(session.scriptTitle == null ? {} : { scriptTitle: session.scriptTitle }), scriptLines: session.scriptLines,
+    ...(session.sourceTitle == null ? {} : { sourceTitle: session.sourceTitle }), sourceLines: session.sourceLines,
     onSelectFact: factId => callbacks.onSelectFact(factId, facts.find(f => f.id === factId)?.citation),
-    ...(callbacks.onOpenCitation === undefined ? {} : { onOpenCitation: callbacks.onOpenCitation }), ...(callbacks.onClose === undefined ? {} : { onClose: callbacks.onClose }),
+    ...(callbacks.onOpenCitation == null ? {} : { onOpenCitation: callbacks.onOpenCitation }), ...(callbacks.onClose == null ? {} : { onClose: callbacks.onClose }),
   }
 }

@@ -4,7 +4,7 @@ import { findPrimarySeat, findSeatBySession, scopeSessionContext, useCabinetStat
 import type { ClientContext } from './chrome/contracts'
 import { archiveMatterWithToast, injectSlots, openSessionAndClose, svgBox } from './chrome/cards'
 import { currentProductLang, tr, useProductLang } from './chrome/i18n'
-import { rdrBtn, showCabinetToast } from './chrome/primitives'
+import { rdrBtn, dv, toastOk, toastWarn } from './chrome/primitives'
 import { createElement as ce, reactSurface, readOptionalService, type El } from './chrome/runtime'
 
 export const CABINET_HOME_PANEL_ID = 'cabinet-home'
@@ -61,8 +61,8 @@ export function CabinetBrandName(): El {
 
 export function openPrimaryAssistant(ctx: ClientContext, store: CabinetClientStore): boolean {
   const primary = findPrimarySeat(store.getSnapshot())
-  if (primary === undefined) return false
-  if (primary.currentSessionId !== undefined) {
+  if (primary == null) return false
+  if (primary.currentSessionId != null) {
     try { openSessionAndClose(ctx, primary.currentSessionId); return true } catch { /* fall through */ }
   }
   void store.openSeatDirect(primary.id).then(sid => openSessionAndClose(ctx, sid)).catch(() => {})
@@ -74,7 +74,7 @@ export function createHomeRedirectPanel(ctx: ClientContext, store: CabinetClient
     const lang = useProductLang(), { useEffect } = reactSurface(), primary = findPrimarySeat(useCabinetState(store))
     useEffect(() => { if (!openPrimaryAssistant(ctx, store)) void store.refresh(true).then(() => { openPrimaryAssistant(ctx, store) }) }, [primary?.currentSessionId])
     return ce('div', { className: 'dsha-cab', 'data-testid': 'dsha-home-redirect' },
-      ce('div', { className: 'dsha-cab-body' }, ce('div', { className: 'dsha-cab-card' },
+      dv('dsha-cab-body', dv('dsha-cab-card',
         ce('strong', undefined, tr('正在回到私人主理人…', 'Returning to your Personal Assistant…', lang)),
         primary?.currentSessionId ? rdrBtn(tr('立即回到主理人对话', 'Open Home Chat', lang), () => openPrimaryAssistant(ctx, store), { pri: true, testId: 'dsha-home-open-primary' }) : null)))
   }
@@ -100,7 +100,7 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
     const focusComp = (): void => {
       setTimeout(() => { (document.querySelector('[data-composer-input][contenteditable="true"], [data-composer-input] textarea, .dsw-composer [contenteditable="true"]') as HTMLElement | null)?.focus?.() }, 0)
     }
-    const warnKeyToast = (zh: string, en: string, e: Event): void => { blockEvent(e); showCabinetToast(tr(zh, en, currentProductLang()), { tone: 'warning' }) }
+    const warnKeyToast = (zh: string, en: string, e: Event): void => { blockEvent(e); toastWarn(tr(zh, en, currentProductLang())) }
     const hasOpenModal = (): boolean => typeof document !== 'undefined' && [...document.querySelectorAll('[role="dialog"], [aria-modal="true"], dialog[open]')].some(el =>
       el.closest('[inert], [hidden]') === null && (el.getAttribute('data-shortcut-modal') !== 'sidebar' || el.getAttribute('aria-modal') === 'true'))
     const inHdr = (t: EventTarget | null): boolean => typeof Element !== 'undefined' && t instanceof Element && t.closest('header[data-window-drag]') !== null
@@ -113,32 +113,32 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
       const isChatItem = mi !== null && menu != null && menu.querySelector('[role="menuitem"]') === mi
         && document.querySelector('[data-testid="task-manager-page"] [role="group"] button[aria-haspopup="menu"][aria-expanded="true"]') !== null
       if ((!isNewBtn && !isChatItem) || !openPrimaryAssistant(ctx, store)) return
-      blockEvent(e); showCabinetToast(tr('请直接向主理人交代定时要求，或在「自动化任务」下拉选「手动创建」', 'Tell your assistant your schedule request, or choose Create manually.', currentProductLang()), { tone: 'success' })
+      blockEvent(e); toastOk(tr('请直接向主理人交代定时要求，或在「自动化任务」下拉选「手动创建」', 'Tell your assistant your schedule request, or choose Create manually.', currentProductLang()))
       focusComp()
     }
     const onKeyDown = (e: KeyboardEvent): void => {
       if (!e.repeat && inHdr(e.target) && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) { blockEvent(e); return }
       if (e.repeat || hasOpenModal() || (!e.metaKey && !e.ctrlKey)) return
-      const isDesktop = typeof document !== 'undefined' && document.documentElement.dataset.platform !== undefined, isAlt = e.altKey && !e.shiftKey, isShift = e.shiftKey && !e.altKey,
+      const isDesktop = typeof document !== 'undefined' && document.documentElement.dataset.platform != null, isAlt = e.altKey && !e.shiftKey, isShift = e.shiftKey && !e.altKey,
         isBare = isDesktop && !e.altKey && !e.shiftKey, lang = currentProductLang()
       if ((isAlt || isBare) && e.code === 'KeyK') { blockEvent(e); window.dispatchEvent(new CustomEvent('dsha:board-search')); return }
       if ((isAlt || isBare) && e.code === 'KeyN' && openPrimaryAssistant(ctx, store)) {
-        blockEvent(e); showCabinetToast(tr('直接在此交代新事项即可', 'Start any new matter right here', lang), { tone: 'success' }); focusComp(); return
+        blockEvent(e); toastOk(tr('直接在此交代新事项即可', 'Start any new matter right here', lang)); focusComp(); return
       }
       if ((isAlt || isBare) && e.code === 'KeyO') { warnKeyToast('请在「我的幕僚 → 高级设置」管理工作台目录', 'Manage desk directory in My Team → Advanced', e); return }
       if ((isAlt || isBare) && e.code === 'KeyP' && (ctx.layout?.panelInfo.getSnapshot().activePanelId ?? null) === null) {
         const sid = activeMainSid(), st = store.getSnapshot()
-        if (st.ready && sid !== undefined && scopeSessionContext(st, sid).isEphemeral) {
+        if (st.ready && sid != null && scopeSessionContext(st, sid).isEphemeral) {
           warnKeyToast('临时对话独立隔离，不支持检索工作台文件；请切回主理人或具体事项。', 'Temporary chat is isolated from desk file search; switch to Lobby or a Matter.', e); return
         }
       }
       if (isAlt && e.code === 'KeyG') { warnKeyToast('请通过事项或「我的幕僚」管理名称', 'Rename items from My Team or matter records', e); return }
       if (((!isDesktop && isShift) || (isDesktop && isAlt)) && e.code === 'KeyF') { warnKeyToast('为保障事项与席位隔离，不支持直接分叉会话', 'Forking is disabled to preserve seat & matter isolation', e); return }
       if (!((!isDesktop && isAlt) || (isDesktop && (isShift || isAlt))) || e.code !== 'KeyA' || (ctx.layout?.panelInfo.getSnapshot().activePanelId ?? null) !== null) return
-      const sid = activeMainSid(); if (sid === undefined) return
+      const sid = activeMainSid(); if (sid == null) return
       const st = store.getSnapshot(), matter = (st.matters ?? []).find(m => m.sessionId === sid && m.status !== 'archived')
-      if (matter !== undefined) { blockEvent(e); void archiveMatterWithToast(ctx, store, matter, lang, true); return }
-      if (findSeatBySession(st, sid) !== undefined) warnKeyToast('主理人与专业幕僚会话受保护，不可归档；如需新对话请用「开启新篇章」。', 'Advisor seats are protected from archival; use "New chapter" to rotate.', e)
+      if (matter != null) { blockEvent(e); void archiveMatterWithToast(ctx, store, matter, lang, true); return }
+      if (findSeatBySession(st, sid) != null) warnKeyToast('主理人与专业幕僚会话受保护，不可归档；如需新对话请用「开启新篇章」。', 'Advisor seats are protected from archival; use "New chapter" to rotate.', e)
     }
     if (typeof window !== 'undefined') {
       window.addEventListener('keydown', onKeyDown, true); window.addEventListener('contextmenu', onCtx, true); window.addEventListener('click', onClick, true)

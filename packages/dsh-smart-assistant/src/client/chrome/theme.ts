@@ -26,7 +26,7 @@ function compactThemeCss(css: string): string {
 }
 
 export function installThemeVars(ctx: { effect: (run: () => () => void, label?: string) => void; theme?: ThemeRegistrySurface }): void {
-  if (ctx.theme !== undefined && typeof ctx.theme.overrideTokens === 'function') {
+  if (ctx.theme != null && typeof ctx.theme.overrideTokens === 'function') {
     const themeSvc = ctx.theme
     ctx.effect(() => themeSvc.overrideTokens('dsh-smart-assistant', GROK_BOT_DSW_TOKENS), 'assistant-theme: dsw tokens')
   }

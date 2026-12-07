@@ -13,7 +13,7 @@ import { CABINET_PANEL_ID } from './cabinet-panel'
 import { injectSlots, matterDeliverableDirs, matterView, navBadgeIcon, openSessionAndClose, svgBox } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
-import { NIcon, NStateDot, showCabinetToast } from './chrome/primitives'
+import { NIcon, NStateDot, dv, sc, toastOk, toastWarn } from './chrome/primitives'
 import { createElement as ce, reactSurface, type El } from './chrome/runtime'
 import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
 import { CABINET_ROUTINES_PANEL_ID } from './routines-panel'
@@ -45,7 +45,7 @@ export function classifyMatterForBoard(matter: MatterRecord, state: CabinetState
   const mv = matterView(matter, lang), dsp = (state.activeDispatches ?? []).find(d => (d.matterId === matter.matterId || d.fromSessionId === matter.sessionId) && isDispatchRunning(d))
   if (nativeStatus?.pendingInteraction != null || mv.awaiting) {
     return { matter, bucket: 'waiting', dot: 'warning', subText: mv.pendingCount > 0
-      ? tr(`${String(mv.pendingCount)} 项待定`, `${String(mv.pendingCount)} to decide`, lang) : matter.status === 'waiting_approval' ? tr('待你确认', 'Needs review', lang) : tr('等你拍板', 'Awaiting you', lang) }
+      ? tr(`${mv.pendingCount} 项待定`, `${mv.pendingCount} to decide`, lang) : matter.status === 'waiting_approval' ? tr('待你确认', 'Needs review', lang) : tr('等你拍板', 'Awaiting you', lang) }
   }
   const unread = isMatterUnread(matter)
   if (nativeStatus?.running || nativeSummary?.running || dsp || matter.status === 'active') {
@@ -53,7 +53,7 @@ export function classifyMatterForBoard(matter: MatterRecord, state: CabinetState
     return { matter, bucket: 'active', dot: 'ongoing', subText: stage ? tr(`${stage}进行中…`, `${stage}…`, lang) : unread ? tr('有新进展', 'New update', lang) : tr('办理中', 'In progress', lang) }
   }
   const n = matterDeliverableDirs(state, matter).length
-  const subText = n > 0 ? tr(`${String(n)} 份成果 · 可归档`, `${String(n)} deliverable(s) · ready`, lang)
+  const subText = n > 0 ? tr(`${n} 份成果 · 可归档`, `${n} deliverable(s) · ready`, lang)
     : matter.status === 'turned' ? (unread ? tr('有新回复 · 可归档', 'New reply · ready', lang) : tr('已回复 · 可归档', 'Replied · ready', lang))
       : tr('已交卷 · 可归档', 'Ready to archive', lang)
   return { matter, bucket: 'done', dot: 'done', subText }
@@ -115,12 +115,12 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
       .filter(t => q === '' || t.title.toLowerCase().includes(q))
     const by = (b: MatterBucket, src = entries) => src.filter(e => e.bucket === b)
     const waiting = by('waiting'), active = by('active'), done = by('done'), archived = by('archived')
-    const noSearchMatch = q !== '' && entries.length === 0 && topics.length === 0
+    const noSearchMatch = q !== '' && !entries.length && !topics.length
 
     const openMatter = (entry: BoardMatterEntry): void => {
       if (isMatterUnread(entry.matter)) void store.markMatterSeen(entry.matter.matterId).catch(() => {})
       if (Object.keys(sessionsById).length > 0
-        && sessionsById[entry.matter.sessionId] === undefined) { showCabinetToast(tr('未找到该事项的原会话，可能已被清理。', 'Original thread for this matter was not found.', lang), { tone: 'warning' });
+        && sessionsById[entry.matter.sessionId] == null) { toastWarn(tr('未找到该事项的原会话，可能已被清理。', 'Original thread for this matter was not found.', lang));
         return }
       const navSeq = ++navSeqRef.current
       if (entry.bucket !== 'archived') { openSessionAndClose(ctx, entry.matter.sessionId); return }
@@ -131,8 +131,8 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
           if (archivedSet.has(entry.matter.sessionId) && typeof ctx.uiWorkspace?.unarchiveSession === 'function') await ctx.uiWorkspace.unarchiveSession(entry.matter.sessionId)
           if (entry.matter.status === 'archived') await store.reopenMatter(entry.matter.matterId)
           if (navSeqRef.current === navSeq) openSessionAndClose(ctx, entry.matter.sessionId)
-          showCabinetToast(tr(`已恢复办理「${entry.matter.title}」`, `Reopened "${entry.matter.title}"`, lang), { tone: 'success' })
-        } catch (e: unknown) { showCabinetToast(fmtErr(e, lang), { tone: 'warning' }) } finally { reopeningRef.current.delete(entry.matter.matterId) }
+          toastOk(tr(`已恢复办理「${entry.matter.title}」`, `Reopened "${entry.matter.title}"`, lang))
+        } catch (e: unknown) { toastWarn(fmtErr(e, lang)) } finally { reopeningRef.current.delete(entry.matter.matterId) }
       })()
     }
 
@@ -141,13 +141,13 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
     if (!wide) {
       // BUG-250: collapsed rail renders unfiltered matters since no search filter UI exists in narrow mode.
       const railItems = [...by('waiting', all), ...by('active', all), ...by('done', all)], overflow = railItems.length - 6,
-        expandLbl = tr(`展开全部 ${String(railItems.length)} 件事项`, `Expand all ${String(railItems.length)} matters`, lang)
+        expandLbl = tr(`展开全部 ${railItems.length} 件事项`, `Expand all ${railItems.length} matters`, lang)
       return ce('div', { className: 'dsha-board-rail', 'data-testid': 'dsha-action-board-rail' },
         bBtn(`dsha-rail-btn${isHomeActive ? ' active' : ''}`, { 'data-testid': 'dsha-home-anchor', title: primaryName, 'aria-label': primaryName,
           onClick: () => { navSeqRef.current += 1; openPrimaryAssistant(ctx, store) } }, ce(HomeGlyph, { size: 17 })),
         // BUG-431: keep the「expand all」affordance above the fold; the rail itself scrolls.
         overflow > 0 ? bBtn('dsha-rail-btn dsha-rail-overflow', { 'data-testid': 'dsha-rail-overflow', title: expandLbl, 'aria-label': expandLbl,
-          onClick: () => { props?.expandSidebar?.() } }, `+${String(overflow)}`) : null,
+          onClick: () => { props?.expandSidebar?.() } }, `+${overflow}`) : null,
         ...railItems.slice(0, 6).map(e => bBtn(`dsha-rail-btn${activePanelId === null && mainSid === e.matter.sessionId ? ' active' : ''}`,
           { key: e.matter.matterId, 'data-testid': `dsha-board-item-${e.matter.matterId}`, title: `${e.matter.title} · ${e.subText}`, 'aria-label': e.matter.title,
             onClick: () => openMatter(e) }, NStateDot({ state: e.dot, size: 9 }))))
@@ -158,7 +158,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
         { key: e.matter.matterId, 'data-testid': `dsha-board-item-${e.matter.matterId}`, title: `${e.matter.title} · ${e.subText}`, onClick: () => openMatter(e) },
         sp('dsha-board-dot', NStateDot({ state: dotState, size: dotState === 'ongoing' ? 10 : 7 })),
         sp('dsha-board-meta', sp('dsha-board-title', e.matter.title), sp('dsha-board-sub', e.subText)))
-    const grp = (key: string, label: string, list: readonly BoardMatterEntry[], tone: 'warn' | 'run' | 'ok') => list.length === 0 ? null
+    const grp = (key: string, label: string, list: readonly BoardMatterEntry[], tone: 'warn' | 'run' | 'ok') => !list.length ? null
       : ce('div', { key, className: 'dsha-board-group', 'data-testid': `dsha-board-group-${key}` },
         ce('div', { className: `dsha-board-ghd ${tone}` }, NStateDot({ state: tone === 'warn' ? 'warning' : tone === 'run' ? 'ongoing' : 'done', size: tone === 'run' ? 10 : 7 }),
           ce('span', undefined, label), sp('dsha-board-cnt', String(list.length))), ...list.map(e => row(e, e.dot)))
@@ -169,12 +169,12 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
         ce('span', { className: 'dsha-home-avatar', 'aria-hidden': true }, ce(HomeGlyph, { size: 16 })),
         sp('dsha-home-meta', sp('dsha-home-trow', sp('dsha-home-title', primaryName), !isHomeActive ? sp('dsha-home-hint', tr('↩ 回主场', '↩ Home', lang)) : null),
           sp('dsha-home-sub', tr('随时吩咐，所有事从这里开始', 'Start anything right here', lang)))),
-      ce('div', { className: 'dsha-board-scroll' },
+      dv('dsha-board-scroll',
         (waiting.length + active.length + done.length + archived.length + topics.length > 0 || searchOpen || q !== '')
-          ? ce('div', { className: 'dsha-board-sec dsha-cab-row dsha-between' }, ce('span', undefined, tr('手头的事', 'Matters', lang)),
+          ? dv('dsha-board-sec dsha-cab-row dsha-between', ce('span', undefined, tr('手头的事', 'Matters', lang)),
             bBtn('dsha-board-srch-btn', { 'data-testid': 'dsha-board-search-btn', title: tr('搜索事项与话题 (Alt+⌘K)', 'Search matters & topics', lang),
               onClick: () => { if (searchOpen && q === '') setSearchOpen(false); else openSearch() } }, NIcon('Search', 12))) : null,
-        searchOpen || q !== '' ? ce('div', { className: 'dsha-board-search-row' },
+        searchOpen || q !== '' ? dv('dsha-board-search-row',
           ce('input', { ref: searchRef, type: 'search', className: 'dsha-cab-in', 'data-testid': 'dsha-board-search', value: query,
             placeholder: tr('搜索事项或分话题…', 'Filter matters or topics…', lang), onChange: (e: { target: { value: string } }) => setQuery(e.target.value),
             onKeyDown: (e: { key: string }) => { if (e.key === 'Escape') { setQuery(''); setSearchOpen(false) } } })) : null,
@@ -183,16 +183,16 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
           bBtn('dsha-board-clear-btn', { 'data-testid': 'dsha-board-search-clear', onClick: () => { setQuery(''); setSearchOpen(false) } }, tr('清空搜索', 'Clear search', lang))) : null,
         grp('waiting', tr('等你拍板', 'Awaiting your call', lang), waiting, 'warn'), grp('active', tr('办理中', 'In progress', lang), active, 'run'), grp('done', tr('已交卷', 'Ready', lang), done, 'ok'),
         topics.length > 0 ? ce('div', { className: 'dsha-board-group', 'data-testid': 'dsha-board-group-topics' },
-          ce('div', { className: 'dsha-board-ghd' }, sp('dsha-topic-dot', tr('话', 'T', lang)), ce('span', undefined, tr('分话题', 'Topics', lang)), sp('dsha-board-cnt', String(topics.length))),
+          dv('dsha-board-ghd', sp('dsha-topic-dot', tr('话', 'T', lang)), ce('span', undefined, tr('分话题', 'Topics', lang)), sp('dsha-board-cnt', String(topics.length))),
           ...topics.map(t => bBtn(`dsha-board-item${activePanelId === null && !isHomeActive && mainSid === t.sid ? ' selected' : ''}`,
             { key: t.sid, 'data-testid': `dsha-board-topic-${t.sid}`, title: t.title, onClick: () => { navSeqRef.current += 1; openSessionAndClose(ctx, t.sid) } },
             sp('dsha-board-dot', sp('dsha-topic-dot', tr('话', 'T', lang))), sp('dsha-board-meta', sp('dsha-board-title', t.title))))) : null,
-        archived.length > 0 ? ce('div', { className: 'dsha-board-arch' },
+        archived.length > 0 ? dv('dsha-board-arch',
           bBtn(`dsha-board-arch-btn${archOpen || q !== '' ? ' open' : ''}`,
             { 'data-testid': 'dsha-board-arch-toggle', 'aria-expanded': archOpen || q !== '', onClick: () => setArchOpen(o => !o) },
             NIcon(archOpen || q !== '' ? 'ChevronDown' : 'ChevronRight', 12),
-            ce('span', undefined, tr(`已归档（${String(archived.length)}）`, `Archived (${String(archived.length)})`, lang))),
-          archOpen || q !== '' ? ce('div', { className: 'dsha-board-arch-list' }, ...archived.map(e => row(e, 'idle'))) : null) : null))
+            ce('span', undefined, tr(`已归档（${archived.length}）`, `Archived (${archived.length})`, lang))),
+          archOpen || q !== '' ? dv('dsha-board-arch-list', ...archived.map(e => row(e, 'idle'))) : null) : null))
   }
 }
 
@@ -234,7 +234,7 @@ export function createFooterUtilities(ctx: ClientContext, store: CabinetClientSt
         onClick: () => ctx.layout?.selectPanel(it.id),
       },
       navBadgeIcon(ce(it.icon, { size: wide ? 15 : 17 }), it.badge, it.badgeId, it.badgeCls),
-      wide ? ce('span', { className: 'dsha-footer-lbl' }, it.short) : null)))
+      wide ? sc('dsha-footer-lbl', it.short) : null)))
   }
 }
 

@@ -369,3 +369,15 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-474](BUG-474-routines-delete-no-confirmation-next-to-run.md) | `routines-panel` 为流程规则「删除」接入原生 `NModal` 二次确认弹窗，防止紧邻「立即试跑」误触导致永久删毁规则 | 2026-12-07 |
 | [BUG-475](BUG-475-action-board-empty-search-blank-no-feedback.md) | `action-board` 与 `theme-styles` 在零匹配搜索时渲染「没有匹配的事项或分话题」空态与一键「清空搜索」按钮 | 2026-12-07 |
 | [BUG-476](BUG-476-memory-hub-quick-bar-crushes-input-on-mobile.md) | `theme-styles` 增加 `@container (max-width:560px)` 规则令 `.dsha-quick-bar` 自动换行且输入框 `flex:1 1 200px`，`390×844` 实测输入宽度恢复至 `292px` 且零横向溢出 | 2026-12-07 |
+| [BUG-477](BUG-477-session-reference-bypasses-external-seat-isolation.md) | `ifc-hooks` 经 `ctx.inject(['sessionReferenceResolver'])` 拦截 DSH 0.2.2 `@session` `listCandidates`/`prepare` 并落盘 Lite-IFC `hard-deny` 审计，堵住跨席与临时对话隔离绕过且 HMR-safe 卸载恢复 | 2026-12-07 |
+| [BUG-478](BUG-478-orphaned-growth-proposals-badge-mismatch-and-dead-end.md) | `memory-hub-panel` 补齐 `dsha-memhub-growth` 待批准进修提案区与统一 `NRiskConfirm` 外源二次风险确认，`ambient-dock` 外源提案改为「前往核对」直达记忆与成果 | 2026-12-07 |
+| [BUG-479](BUG-479-raw-file-save-and-sibling-actions-lack-sync-busy-lock.md) | `primitives` 抽取同步单飞锁 `useBusyLock()`，统一接入「原始档案」保存及伴生页签/卡片/顶栏归档/成长卡，双击并发零 `HTTP 409` | 2026-12-07 |
+| [BUG-480](BUG-480-seat-form-auth-dir-validation-bypass-and-collapsed-error.md) | `cabinet-panel` 为授权目录添加与提交补齐绝对路径/`~/` 前缀和去重校验，高级区字段报错自动展开 `<details>` 并本地化 `Invalid authorizedDirs.` | 2026-12-07 |
+| [BUG-481](BUG-481-overdue-restate-inline-editor-missing-save-cancel-buttons.md) | `memory-hub-panel` 为逾期承诺「改口径」行内编辑器接入 `saveBarUi`，补齐显式保存/取消按钮与快捷键提示 | 2026-12-07 |
+| [BUG-482](BUG-482-skills-editor-discards-dirty-draft-and-submits-empty-400.md) | `memory-hub-panel` 为打法库编辑器补齐空白正文拦截与脏草稿追踪，取消/切打法/切页签均经 `saveBarUi` 二次确认防静默丢失 | 2026-12-07 |
+| [BUG-483](BUG-483-mobile-crushes-kb-search-and-routine-title-inputs.md) | `theme-styles`/`memory-hub-panel`/`routines-panel` 引入 `.dsha-kb-search` 与 `.dsha-in-title` 恢复移动端输入宽度（实测 `229px`/`299px`），并纳入 `geometry-invariants` 移动端输入巡检 | 2026-12-07 |
+| [BUG-484](BUG-484-routine-slash-command-locale-leak-and-isolation-bypass.md) | `roster.ts` 将 `/routine` 收紧为按主表面根代理注册并统一纯英文宿主说明，`composer-controls` `available` 同步锁定 `isPrimarySurfaceSession` | 2026-12-07 |
+| [BUG-485](BUG-485-english-reader-malformed-verification-cjk-leak.md) | `reader-model` 扩充 `VERIFY_META_EN` 覆盖全部 11 类宿主降级原因并加非中文 CJK 兜底，`growth-routes` 按文件名语言分流 `打法`/`Playbook` 后缀 | 2026-12-07 |
+| [BUG-486](BUG-486-chinese-seat-form-english-enums-and-picker-cancel-false-error.md) | `cabinet-panel` 补齐推理深度与目录密级中文映射并修正 `pickDirectory -> null` 取消静默收口，仅在不可用/异常时降级目录浏览 | 2026-12-07 |
+| [BUG-487](BUG-487-fallback-overlays-missing-drag-exclude-and-dead-dsw-token.md) | `primitives` 为降级 `NMenu`/`NModal`/`Toast` 补齐 `data-window-drag-exclude`，`theme-styles` 将 `.dsha-toast-fb` 死令牌 `--dsw-bg-elevated` 替换为真实 DSH 0.2.2 令牌 | 2026-12-07 |
+| [BUG-488](BUG-488-per-seat-memory-silent-error-and-closed-details-probe-false-red.md) | `memory-hub-panel` 将席位专属记忆升级为显式加载/报错/重试状态机并联动刷新，`geometry-invariants`/`explore-kit` `isVisible()` 排除闭合 `<details>` 内部隐藏子节点 | 2026-12-07 |

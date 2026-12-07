@@ -486,6 +486,8 @@ export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
   }
   const isVisible = el => {
     if (!(el instanceof Element)) return false
+    const closedDetails = el.closest('details:not([open])')
+    if (closedDetails !== null && el.closest('summary')?.parentElement !== closedDetails) return false
     const s = getComputedStyle(el)
     if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) return false
     const r = el.getBoundingClientRect()
@@ -671,8 +673,8 @@ export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
     }
   }
 
-  // 10. Mobile text/search inputs inside Cabinet pages must retain usable typing width (BUG-476)
-  const mobileInputs = [...document.querySelectorAll('.dsha-quick-bar input, .dsha-search-box input')]
+  // 10. Mobile text/search inputs inside Cabinet pages must retain usable typing width (BUG-476, BUG-483)
+  const mobileInputs = [...document.querySelectorAll('.dsha-quick-bar input, .dsha-search-box input, .dsha-kb-search input, [data-testid="dsha-routine-title"]')]
     .filter(isVisible)
     .map(el => ({ label: labelOf(el), width: el.getBoundingClientRect().width }))
 

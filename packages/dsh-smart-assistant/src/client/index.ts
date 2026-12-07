@@ -26,11 +26,11 @@ const inject = ['slots', 'sidebarRightTabs', 'sidebarRight', 'uiWorkspace', 'lay
 function applyCabinetClient(ctx: ClientContext, store: CabinetClientStore = new CabinetClientStore()): CabinetClientStore {
   installThemeVars(ctx)
   registerToastOverlay(ctx)
-  if (ctx.locale !== undefined) ctx.effect(() => bindLocaleSource(ctx.locale), 'cabinet-client: locale')
+  if (ctx.locale != null) ctx.effect(() => bindLocaleSource(ctx.locale), 'cabinet-client: locale')
   if (typeof ctx.inject === 'function') for (const name of ['sessions', 'remote', 'remote.userQuestions'] as const) {
     ctx.inject([name], scope => {
       const svc = scope.get?.(name) ?? (name === 'remote.userQuestions' ? scope.remote?.userQuestions : (scope as unknown as Readonly<Record<string, unknown>>)[name])
-      if (svc !== undefined) scope.effect(() => provideOptionalService(ctx, name, svc), `cabinet-client: optional ${name}`)
+      if (svc != null) scope.effect(() => provideOptionalService(ctx, name, svc), `cabinet-client: optional ${name}`)
     })
   }
   registerBrandAndHome(ctx, store)
@@ -51,7 +51,7 @@ function applyCabinetClient(ctx: ClientContext, store: CabinetClientStore = new 
     const ac = new AbortController(); let stopRetry: (() => void) | undefined
     void store.refresh().then(() => { if (!ac.signal.aborted) stopRetry = maybeFocusPrimaryOnDay0(ctx, store, ac.signal) })
     let pollTimer: ReturnType<typeof setTimeout> | undefined
-    const clearPoll = (): void => { if (pollTimer !== undefined) { clearTimeout(pollTimer); pollTimer = undefined } }
+    const clearPoll = (): void => { if (pollTimer != null) { clearTimeout(pollTimer); pollTimer = undefined } }
     const schedule = (): void => {
       clearPoll()
       if (ac.signal.aborted || (typeof document !== 'undefined' && document.hidden)) return
@@ -61,7 +61,7 @@ function applyCabinetClient(ctx: ClientContext, store: CabinetClientStore = new 
       pollTimer = setTimeout(() => { pollTimer = undefined; if (!ac.signal.aborted && !(typeof document !== 'undefined' && document.hidden)) void store.refresh(true).finally(schedule) }, fast ? 2_000 : 6_000)
     }
     const onVis = (): void => { if (typeof document !== 'undefined' && !document.hidden) { void store.refresh(true); schedule() } else clearPoll() }
-    const stopSub = store.subscribe(() => { if (pollTimer === undefined && !(typeof document !== 'undefined' && document.hidden)) schedule() })
+    const stopSub = store.subscribe(() => { if (pollTimer == null && !(typeof document !== 'undefined' && document.hidden)) schedule() })
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVis)
     schedule()
     return () => {
@@ -83,4 +83,4 @@ function clientFactory(require: ClientRequire): Record<string, unknown> {
 }
 
 const facade = (globalThis as { __ModuleLoader__?: ModuleLoaderFacade }).__ModuleLoader__
-if (facade !== undefined) facade.load({ id: 'dsh-smart-assistant', factory: clientFactory })
+if (facade != null) facade.load({ id: 'dsh-smart-assistant', factory: clientFactory })

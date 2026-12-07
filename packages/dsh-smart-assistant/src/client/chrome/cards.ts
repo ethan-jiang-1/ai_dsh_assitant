@@ -4,7 +4,7 @@ import type { CabinetClientStore, CabinetDeliverableSummary, CabinetStateSnapsho
 import { findPrimarySeat, isMatterUnread } from '../api'
 import type { ClientContext } from './contracts'
 import { currentProductLang, fmtErr, tr } from './i18n'
-import { NDiffBlock, NFileIcon, NIcon, NTag, cabBetween as between, cabCard as card, cabMuted as muted, cabRow as row, cabStack as stack, showCabinetToast, smBtn } from './primitives'
+import { NDiffBlock, NFileIcon, NIcon, NTag, cabBetween as between, cabCard as card, cabMuted as muted, cabRow as row, cabStack as stack, smBtn, dv, sp, nTag, tid, sc, toastOk, toastWarn } from './primitives'
 import { createElement as ce, type El } from './runtime'
 
 export const tierBadge = (preset?: string, lang: 'zh' | 'en' = 'zh'): string =>
@@ -35,10 +35,10 @@ export function matterView(matter: Pick<MatterRecord, 'status' | 'pendingQuestio
   // orange「等你拍板」is honest only when there really is something to decide.
   const awaiting = matter.status === 'waiting_approval' || matter.pendingQuestion === true || pendingItems.length > 0
   const reviewOnly = (matter.status === 'pending_confirm' || (matter.status === 'turned' && matter.deliverableDirs.length > 0)) && !awaiting
-  const delivery: MatterView['delivery'] = matter.deliverableDirs.length === 0 ? 'none'
+  const delivery: MatterView['delivery'] = !matter.deliverableDirs.length ? 'none'
     : (matter.status === 'delivered' && matter.deliverableState !== 'draft' && matter.deliverableState !== 'review' ? 'final' : 'draft')
   const label = reviewOnly ? tr('待你复核', 'Ready for review', lang) : pendingItems.length > 0 && (matter.status === 'delivered' || matter.status === 'turned' || matter.status === 'active')
-    ? tr(`待你拍板 ${String(pendingItems.length)} 项`, `${String(pendingItems.length)} awaiting you`, lang) : matter.pendingQuestion === true && base.cls !== 'warn' ? tr('待你回答', 'Awaiting answer', lang) : base.txt
+    ? tr(`待你拍板 ${pendingItems.length} 项`, `${pendingItems.length} awaiting you`, lang) : matter.pendingQuestion === true && base.cls !== 'warn' ? tr('待你回答', 'Awaiting answer', lang) : base.txt
   const cls = reviewOnly ? '' : (pendingItems.length > 0 || matter.pendingQuestion === true) && base.cls !== 'warn' ? 'warn' : base.cls
   return { status: matter.status, label, cls, awaiting, pendingItems, pendingCount: pendingItems.length, deliverableDirs: matter.deliverableDirs, delivery, unread: isMatterUnread(matter as MatterRecord) }
 }
@@ -84,7 +84,7 @@ export function overdueCommitments(markdown: string, now: number = Date.now()): 
 export function matchMemoryProposal(proposals: readonly MemoryProposalRecord[], line: string, targetFile?: string): MemoryProposalRecord | undefined {
   const norm = (t: string): string => t.replace(/^[-*•]\s+/u, '').replace(/\s+/gu, '').toLowerCase(), normalized = norm(line)
   if (normalized === '') return undefined
-  const scoped = targetFile !== undefined ? proposals.filter(p => p.targetFile === targetFile) : proposals
+  const scoped = targetFile != null ? proposals.filter(p => p.targetFile === targetFile) : proposals
   for (let i = scoped.length - 1; i >= 0; i -= 1) {
     const p = scoped[i], c = p ? norm(p.bullet) : ''
     if (c !== '' && (normalized === c || normalized.startsWith(`${c}｜原话`) || normalized.startsWith(`${c}｜引申`))) return p
@@ -113,12 +113,12 @@ export function renderMatterPendingBlock(opts: { store: CabinetClientStore; matt
   testIdPrefix: string;
   run: (work: Promise<unknown>) => void }): El | null {
   const { store, matter, lang, busy = false, answers, setAnswers, testIdPrefix, run } = opts, items = matter.pendingItems ?? []
-  if (items.length === 0) return null
+  if (!items.length) return null
   return ce('div', { className: 'dsha-pending-block', 'data-testid': `${testIdPrefix}-pending-${matter.matterId}` },
     between([
-      ce('span', { className: 'dsha-sec-title' }, NIcon('Warning', 13), tr(`待你拍板 / 回填 ${String(items.length)} 项`, `${String(items.length)} decision(s) awaiting you`, lang)),
+      sc('dsha-sec-title', NIcon('Warning', 13), tr(`待你拍板 / 回填 ${items.length} 项`, `${items.length} decision(s) awaiting you`, lang)),
       smBtn('primary', tr('全部按默认确认', 'Confirm all defaults', lang), () => run(store.answerMatterPendingItems({ matterId: matter.matterId })),
-        { disabled: busy, 'data-testid': `${testIdPrefix}-pending-all-${matter.matterId}` }),
+        tid(`${testIdPrefix}-pending-all-${matter.matterId}`, { disabled: busy })),
     ]),
     ce('ul', { className: 'dsha-view-list', style: { margin: 0 } }, ...items.map(item => {
       const k = `${matter.matterId}:${item.id}`, val = answers[k] ?? ''
@@ -129,7 +129,7 @@ export function renderMatterPendingBlock(opts: { store: CabinetClientStore; matt
             placeholder: tr('直接写下你的决定，留空按默认方案', 'Your call — leave blank to accept the recommendation', lang), onChange: (e: { target: { value: string } }) =>
               setAnswers(prev => ({ ...prev, [k]: e.target.value })) }),
         smBtn('outline', tr('回复', 'Send', lang), () => run(store.answerMatterPendingItems({ matterId: matter.matterId, itemId: item.id, ...(val ? { answer: val } : {}) })),
-          { disabled: busy, 'data-testid': `${testIdPrefix}-pending-send-${item.id}` }))
+          tid(`${testIdPrefix}-pending-send-${item.id}`, { disabled: busy })))
     })))
 }
 
@@ -137,7 +137,7 @@ export function renderMatterPendingBlock(opts: { store: CabinetClientStore; matt
 export const fmtLocalDateTime = (iso: string): string => { const d = new Date(iso), pad = (n: number): string => String(n).padStart(2, '0');
   return Number.isNaN(d.getTime()) ? iso.slice(0, 16).replace('T', ' ') : `${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` }
 /** BUG-466: localize ISO UTC timestamps in schedule chips while preserving human labels. */
-export const fmtScheduleAt = (raw?: string): string => (raw === undefined ? '' : (/^\d{4}-\d{2}-\d{2}T/u.test(raw) ? fmtLocalDateTime(raw) : raw))
+export const fmtScheduleAt = (raw?: string): string => (raw == null ? '' : (/^\d{4}-\d{2}-\d{2}T/u.test(raw) ? fmtLocalDateTime(raw) : raw))
 export const flattenSchedules = (state: CabinetStateSnapshot) =>
   Object.entries(state.schedulesBySeat).flatMap(([seatId, list]) => {
     const seatName = state.manifest.seats.find(s => s.id === seatId)?.displayName ?? seatId
@@ -158,7 +158,7 @@ export function autoSlug(
   const base = raw.slice(0, maxLen).replace(/-+$/u, '') || prefix
   if (!used.has(base)) return base
   for (let i = 2; i < 1000; i += 1) {
-    const s = `-${String(i)}`, cand = `${base.slice(0, Math.max(1, maxLen - s.length))}${s}`
+    const s = `-${i}`, cand = `${base.slice(0, Math.max(1, maxLen - s.length))}${s}`
     if (!used.has(cand)) return cand
   }
   return `${prefix}-${Date.now().toString(36)}`.slice(0, maxLen)
@@ -167,19 +167,19 @@ export interface FileLoadMap { files: Readonly<Record<string, string>>; ready: R
 export const loadFilesStatus = (store: CabinetClientStore, keys: readonly string[]): Promise<FileLoadMap> =>
   Promise.all(keys.map(k => store.readFile(k).then(r => [k, r.content, true, r.sha256] as const, () => [k, '', false, undefined] as const))).then(rows => ({
     files: Object.fromEntries(rows.map(([k, v]) => [k, v])), ready: Object.fromEntries(rows.map(([k, , ok]) => [k, ok])),
-      shas: Object.fromEntries(rows.filter(([, , ok, sha]) => ok && sha !== undefined).map(([k, , , sha]) => [k, sha!])),
+      shas: Object.fromEntries(rows.filter(([, , ok, sha]) => ok && sha != null).map(([k, , , sha]) => [k, sha!])),
   }))
 export const loadFilesMap = (store: CabinetClientStore, keys: readonly string[]): Promise<Readonly<Record<string, string>>> => loadFilesStatus(store, keys).then(r => r.files)
 export function injectSlots(ctx: ClientContext, label: string, install: (slots: NonNullable<ClientContext['slots']>) => ReadonlyArray<unknown>): void {
-  const slots = ctx.slots; if (slots === undefined) return
+  const slots = ctx.slots; if (slots == null) return
   ctx.effect(() => { const ds = install(slots); return () => { for (const d of ds) if (typeof d === 'function') (d as () => void)() } }, label)
 }
 export const safeOpenSession = (ctx: ClientContext, sessionId: string | undefined, lang: 'zh' | 'en' = currentProductLang()): boolean => {
-  if (sessionId === undefined) return false
+  if (sessionId == null) return false
   try { const ret = ctx.uiWorkspace?.openSession(sessionId) as unknown;
-    if (ret && typeof (ret as Promise<unknown>).catch === 'function') void (ret as Promise<unknown>).catch(e => showCabinetToast(fmtErr(e, lang), { tone: 'warning' }));
+    if (ret && typeof (ret as Promise<unknown>).catch === 'function') void (ret as Promise<unknown>).catch(e => toastWarn(fmtErr(e, lang)));
     return true }
-  catch (err: unknown) { showCabinetToast(fmtErr(err, lang), { tone: 'warning' }); return false }
+  catch (err: unknown) { toastWarn(fmtErr(err, lang)); return false }
 }
 export function openSpecialistTarget(ctx: ClientContext, dispatch: Pick<DispatchRecord, 'executionMode' | 'childSessionId' | 'toSessionId' | 'fromSessionId'>): void {
   const childId = dispatch.childSessionId ?? dispatch.toSessionId
@@ -195,8 +195,8 @@ export function openSpecialistTarget(ctx: ClientContext, dispatch: Pick<Dispatch
  * dispatch's own seat.
  */
 export const canOpenDispatchDeliverable = (state: CabinetStateSnapshot, dispatch: Pick<DispatchRecord, 'deliverableDir' | 'toSeatId'>): boolean => {
-  const dir = dispatch.deliverableDir, item = dir === undefined ? undefined : state.deliverables.find(entry => entry.dir === dir)
-  return item !== undefined && (item.authorSeatId === undefined || item.authorSeatId === dispatch.toSeatId)
+  const dir = dispatch.deliverableDir, item = dir == null ? undefined : state.deliverables.find(entry => entry.dir === dir)
+  return item != null && (item.authorSeatId == null || item.authorSeatId === dispatch.toSeatId)
 }
 /** BUG-436/439: cards and counts only ever show dirs that exist in the deliverable index. */
 export const matterDeliverableDirs = (state: Pick<CabinetStateSnapshot, 'deliverables'>, matter: Pick<MatterRecord, 'deliverableDirs'>): readonly string[] =>
@@ -225,8 +225,8 @@ export const archiveMatterWithToast = (ctx: ClientContext, store: CabinetClientS
   store.closeMatter(matter.matterId).then(async () => {
     if (returnToPrimary) safeOpenSession(ctx, findPrimarySeat(store.getSnapshot())?.currentSessionId, lang)
     if (typeof ctx.uiWorkspace?.archiveSession === 'function') await ctx.uiWorkspace.archiveSession(matter.sessionId, { stopActivity: true }).catch(() => {})
-    showCabinetToast(tr(`已办完归档「${matter.title}」`, `Archived "${matter.title}"`, lang), { tone: 'success' }); return true
-  }).catch((e: unknown) => { showCabinetToast(fmtErr(e, lang), { tone: 'warning' }); return false })
+    toastOk(tr(`已办完归档「${matter.title}」`, `Archived "${matter.title}"`, lang)); return true
+  }).catch((e: unknown) => { toastWarn(fmtErr(e, lang)); return false })
 export const registerNavPanel = (ctx: ClientContext, id: string, body: unknown, effectLabel: string): void =>
   injectSlots(ctx, effectLabel, slots => [slots.inject('main', () => slots.register({ name: 'main', key: id }, body as never))])
 export const navBadgeIcon = (icon: El, count: number, testId: string, cls = 'dsha-nav-badge'): El =>
@@ -255,36 +255,36 @@ export function appendMemoryLine(raw: string, text: string): string {
   const body = raw.split(/\r?\n/u).filter(l => !PLACEHOLDER_RE.test(l.trim().replace(/^[-*]\s+/u, '').trim())).join('\n').replace(/\n+$/u, ''); return `${body === '' ? '' : `${body}\n`}- ${clean}\n`
 }
 export const commitmentStatusTag = (row: Pick<CommitmentRow, 'status' | 'dueAt'>, lang: 'zh' | 'en'): El | null =>
-  row.status === 'done' ? NTag({ tone: 'quiet', children: tr('已完成', 'Done', lang) }) : row.dueAt !== ''
+  row.status === 'done' ? nTag('quiet', tr('已完成', 'Done', lang)) : row.dueAt !== ''
     ? NTag({ tone: 'info', children: tr(`到期 ${row.dueAt.slice(0, 10)}`, `Due ${row.dueAt.slice(0, 10)}`, lang) }) : null
 /** BUG-152: commitments rendered from parsed rows — no `<!-- … -->` metadata, no cancelled rows. */
 export function renderCommitmentList(markdown: string | undefined, emptyHint: string, lang: 'zh' | 'en', maxRows = 12): El {
   const rows = parseCommitmentRows(markdown ?? '').filter(r => r.status !== 'cancelled')
-  return rows.length === 0 ? muted(emptyHint)
+  return !rows.length ? muted(emptyHint)
     : ce('ul', { className: 'dsha-view-list' },
       ...rows.slice(0, maxRows).map(r =>
-        ce('li', { key: r.id, 'data-testid': `dsha-commit-${r.id}` }, ce('span', undefined, ...renderInlineBold(r.text)), commitmentStatusTag(r, lang))))
+        ce('li', tid(`dsha-commit-${r.id}`, { key: r.id }), sp(...renderInlineBold(r.text)), commitmentStatusTag(r, lang))))
 }
 export function renderReadableBullets(text: string | undefined, emptyHint: string, maxLines = 16): El {
   const items = parseMemoryItems(text)
-  return items.length === 0 ? muted(emptyHint)
+  return !items.length ? muted(emptyHint)
     : ce('ul', { className: 'dsha-view-list' }, ...items.slice(0, maxLines).map((item, i) => ce('li', { key: String(i) }, ...renderInlineBold(item.text))))
 }
 /** Native `PresentedFileCard`-aligned 62px R16 clickable deliverable card (zero bulky full-width CTA buttons). */
 export function renderDeliverableCard(item: CabinetDeliverableSummary, opts: { testId: string; lang: 'zh' | 'en'; disabled?: boolean; onOpen: () => void }): El {
   const { testId, lang, disabled = false, onOpen } = opts, firstFile = item.files[0]
-    ?? `${item.dir}.md`, meta = [item.authorLabel, `${String(item.files.length)} ${tr('个文件', 'files',
+    ?? `${item.dir}.md`, meta = [item.authorLabel, `${item.files.length} ${tr('个文件', 'files',
       lang)}`, item.updatedAt ? item.updatedAt.slice(0, 10) : undefined].filter(Boolean).join(' · ')
   return ce('div', { key: item.dir, className: 'dsha-file-card', 'data-testid': testId },
     ce('button', { type: 'button', className: 'dsha-file-hit', disabled,
       title: `${item.title} (${item.dir})`, 'aria-label': tr(`在右栏溯源阅读：${item.title}`, `Inspect in right-sidebar reader: ${item.title}`, lang), onClick: onOpen }),
-    ce('span', { className: 'dsha-file-icon' }, NFileIcon({ path: firstFile, size: 20 })),
-    ce('div', { className: 'dsha-file-body' },
-      ce('div', { className: 'dsha-file-meta' }, ce('span', { className: 'dsha-file-name' }, item.title),
-        ce('span', { className: 'dsha-file-sub' }, ce('span', { className: 'dsha-file-def' }, meta),
-          ce('span', { className: 'dsha-file-hover' }, tr('在右栏溯源阅读 →', 'Open in source reader →', lang)))),
-      item.verified ? NTag({ tone: 'success', children: tr('已机械复核', 'Verified', lang) }) : item.verificationTrust === 'seat-declared'
-        ? NTag({ tone: 'warning', children: tr('席位自报', 'Seat-declared', lang) }) : null))
+    sc('dsha-file-icon', NFileIcon({ path: firstFile, size: 20 })),
+    dv('dsha-file-body',
+      dv('dsha-file-meta', sc('dsha-file-name', item.title),
+        sc('dsha-file-sub', sc('dsha-file-def', meta),
+          sc('dsha-file-hover', tr('在右栏溯源阅读 →', 'Open in source reader →', lang)))),
+      item.verified ? nTag('success', tr('已机械复核', 'Verified', lang)) : item.verificationTrust === 'seat-declared'
+        ? nTag('warning', tr('席位自报', 'Seat-declared', lang)) : null))
 }
 export const svgBox = (size: number, viewBox: string, extra: Record<string, unknown>, ...children: Array<El>): El =>
   ce('svg', { width: size, height: size, viewBox, fill: 'none', 'aria-hidden': true, ...extra }, ...children)
@@ -301,21 +301,21 @@ export function renderConflictDiffCard(c: MemoryConflict, opts: {
 }): El {
   const { testIdPrefix, busy, lang, armed = false, metaRow = null, hideDefaultUntrustedTag = false, keepLabel, acceptLabel, onAccept, onKeep } = opts
   return ce('div', { key: c.id, className: 'dsha-view-item', 'data-testid': `${testIdPrefix}-${c.id}` }, metaRow,
-    !hideDefaultUntrustedTag && c.untrusted ? NTag({ tone: 'warning', children: tr('源自外部网页/不可信来源 · 需核对后再采纳', 'Untrusted web provenance — verify before accepting', lang) }) : null,
+    !hideDefaultUntrustedTag && c.untrusted ? nTag('warning', tr('源自外部网页/不可信来源 · 需核对后再采纳', 'Untrusted web provenance — verify before accepting', lang)) : null,
     NDiffBlock({ path: c.targetFile, oldText: c.existingClaim, newText: c.proposedClaim, lang }),
     row([
-      smBtn('outline', keepLabel ?? tr('保留原样', 'Keep current', lang), onKeep, { disabled: busy, 'data-testid': `${testIdPrefix}-keep-${c.id}` }),
+      smBtn('outline', keepLabel ?? tr('保留原样', 'Keep current', lang), onKeep, tid(`${testIdPrefix}-keep-${c.id}`, { disabled: busy })),
       smBtn('primary', armed ? tr('再次点击确认覆盖', 'Click again to overwrite', lang) : (acceptLabel ?? tr('采纳新规矩', 'Accept new', lang)), onAccept,
-        { disabled: busy, 'data-testid': `${testIdPrefix}-accept-${c.id}` }),
-    ], { style: { justifyContent: 'flex-end' } }))
+        tid(`${testIdPrefix}-accept-${c.id}`, { disabled: busy })),
+    ], { className: 'dsha-cab-row dsha-end' }))
 }
 export function renderProposalsCard(proposals: readonly MemoryProposalRecord[],
   opts: { testId: string; busy: boolean; lang: 'zh' | 'en'; onConfirm: (id: string) => void; onDismiss: (id: string) => void }): El | null {
-  if (proposals.length === 0) return null; const { testId, busy, lang, onConfirm, onDismiss } = opts
+  if (!proposals.length) return null; const { testId, busy, lang, onConfirm, onDismiss } = opts
   return card([
-    ce('div', { className: 'dsha-sec-hd' }, ce('span', { className: 'dsha-sec-title' }, NIcon('Think', 14), tr(`待确认的新记忆（${String(proposals.length)}）`, `Pending Memories (${String(proposals.length)})`, lang))),
+    dv('dsha-sec-hd', sc('dsha-sec-title', NIcon('Think', 14), tr(`待确认的新记忆（${proposals.length}）`, `Pending Memories (${proposals.length})`, lang))),
     stack(proposals.map(p => ce('div', { key: p.id, className: 'dsha-mem-item' }, ce('span', { style: { flex: 1, minWidth: 0 } }, p.bullet),
       row([smBtn('ghost', tr('忽略', 'Ignore', lang), () => onDismiss(p.id), { disabled: busy }),
         smBtn('primary', tr('确认记住', 'Confirm', lang), () => onConfirm(p.id), { disabled: busy })], { style: { flexShrink: 0 } })))),
-  ], { 'data-testid': testId })
+  ], tid(testId))
 }

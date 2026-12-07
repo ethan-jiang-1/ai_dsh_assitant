@@ -3,7 +3,7 @@ import { CabinetApiError, type CabinetClientStore, isPrimarySurfaceSession, useC
 import { injectSlots } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, tr, useProductLang } from './chrome/i18n'
-import { NIcon, showCabinetToast } from './chrome/primitives'
+import { NIcon, showCabinetToast, toastOk } from './chrome/primitives'
 import { createElement as ce, reactSurface, type El } from './chrome/runtime'
 
 const PIN_ERR: Readonly<Record<string, readonly [zh: string, en: string]>> = {
@@ -15,11 +15,11 @@ export function createAssistantPinAction(ctx: ClientContext, store: CabinetClien
   return function CabinetAssistantPinAction({ messageId, sessionId }) {
     const lang = useProductLang(), { useState } = reactSurface(), state = useCabinetState(store), [status, setStatus] = useState<'idle' | 'busy' | 'pinned'>('idle')
     const activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot()
-    if (!isPrimarySurfaceSession(state, activeSid) || activeSid === undefined) return null
+    if (!isPrimarySurfaceSession(state, activeSid) || activeSid == null) return null
     const onPin = (): void => {
       if (status !== 'idle') return; setStatus('busy')
       void store.pinMemory(activeSid, messageId).then(
-        () => { setStatus('pinned'); showCabinetToast(tr('已送入记忆确认条', 'Queued for memory confirmation', lang), { tone: 'success' }) },
+        () => { setStatus('pinned'); toastOk(tr('已送入记忆确认条', 'Queued for memory confirmation', lang)) },
         (err: unknown) => {
           setStatus('idle')
           const code = err instanceof CabinetApiError ? (err.errorCode ?? (err.status === 404 ? 'empty_reply' : err.status === 422 ? 'restricted_content' : '')) : '', pair = PIN_ERR[code]

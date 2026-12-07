@@ -73,6 +73,8 @@ export function buildFocusRingSweepExpression(selectors) {
     const sels = ${JSON.stringify([...selectors])};
     const isVisible = el => {
       if (!(el instanceof Element)) return false;
+      const closedDetails = el.closest('details:not([open])');
+      if (closedDetails !== null && el.closest('summary')?.parentElement !== closedDetails) return false;
       const s = getComputedStyle(el);
       if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) return false;
       const r = el.getBoundingClientRect();

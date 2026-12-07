@@ -275,5 +275,31 @@ describe('V6 Slice 2 CabinetGrowthCoordinator on the real stack', () => {
         { summary: 'Compacted Q4 review context.', keptFromSeq: nextSeq },
       )
     }).not.toThrow()
+
+    // BUG-485: distill-deliverable uses English "Playbook" suffix for ASCII filenames and "打法" for CJK filenames
+    const roster = harness.ctx.get('cabinetRoster')!
+    const enDeliv = join(harness.deskDir, 'q3-audit.md')
+    const zhDeliv = join(harness.deskDir, '季度汇报.md')
+    writeFileSync(enDeliv, '# Q3 Audit\n- Verified cashflow.\n', 'utf8')
+    writeFileSync(zhDeliv, '# 季度汇报\n- 已核对现金流。\n', 'utf8')
+    const presentSeq = primaryAgent.session.ownEvents().length
+    ;(primaryAgent.session as unknown as { append(type: string, data: Record<string, unknown>): void }).append(
+      'deliverables/presented',
+      { files: [{ path: enDeliv }, { path: zhDeliv }] },
+    )
+    const mkDistillReq = (index: number) => new Request('http://cabinet.local/api/cabinet.growth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'distill-deliverable',
+        actionUrl: `api/present.open?sessionId=${encodeURIComponent(String(primaryAgent.id))}&seq=${String(presentSeq)}&index=${String(index)}`,
+      }),
+    })
+    const resEn = await handleGrowth(harness.ctx, harness.host, roster, mkDistillReq(0))
+    expect(resEn.status).toBe(200)
+    expect(((await resEn.json()) as { proposal?: { title?: string } }).proposal?.title).toBe('q3-audit Playbook')
+    const resZh = await handleGrowth(harness.ctx, harness.host, roster, mkDistillReq(1))
+    expect(resZh.status).toBe(200)
+    expect(((await resZh.json()) as { proposal?: { title?: string } }).proposal?.title).toBe('季度汇报 打法')
   })
 })

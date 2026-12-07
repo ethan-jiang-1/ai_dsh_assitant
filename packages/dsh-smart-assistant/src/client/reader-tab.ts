@@ -3,7 +3,7 @@ import { CabinetApiError, findPrimarySeat, scopeSessionContext, useCabinetState,
 import type { ClientContext, SidebarRightTabInfo } from './chrome/contracts'
 import { injectSlots, renderDeliverableCard } from './chrome/cards'
 import { tr, useT } from './chrome/i18n'
-import { cabBetween as between, cabCard as card, cabMuted as muted, rdrBtn, showCabinetToast } from './chrome/primitives'
+import { cabBetween as between, cabCard as card, cabMuted as muted, rdrBtn, showCabinetToast, dv, st, tid, sc } from './chrome/primitives'
 import { createElement as ce, reactSurface, type El } from './chrome/runtime'
 import { buildReaderViewProps, buildSourceLines, type LiveReaderSession, type ReaderTarget } from './home/reader-model'
 import { SourceLinkedReader } from './home/source-linked-reader'
@@ -17,8 +17,8 @@ const STORAGE_PREFIX = 'dsha.reader.v1.'
 
 const rememberedTargets = new Map<string, ReaderTarget>()
 const setTargetCache = (key: string, target?: ReaderTarget): void => {
-  if (target === undefined) rememberedTargets.delete(key); else rememberedTargets.set(key, target)
-  try { if (target === undefined) localStorage?.removeItem(STORAGE_PREFIX + key); else localStorage?.setItem(STORAGE_PREFIX + key, JSON.stringify(target)) } catch { /* optional */ }
+  if (target == null) rememberedTargets.delete(key); else rememberedTargets.set(key, target)
+  try { if (target == null) localStorage?.removeItem(STORAGE_PREFIX + key); else localStorage?.setItem(STORAGE_PREFIX + key, JSON.stringify(target)) } catch { /* optional */ }
 }
 export const encodeReaderResource = (p: ReaderOpenParams): string => {
   const q = new URLSearchParams({ ...(p.title ? { title: p.title } : {}), ...(p.authorLabel ? { author: p.authorLabel } : {}) }).toString()
@@ -41,9 +41,9 @@ const loadPersistedTarget = (key: string): ReaderTarget | undefined => {
 }
 function extractTarget(params: unknown, contentId: string | undefined, key: string): ReaderTarget | undefined {
   const fromParam = params !== null && typeof params === 'object' && typeof (params as { dir?: unknown }).dir === 'string'
-    ? (() => { const p = params as ReaderOpenParams; return { dir: p.dir, title: p.title ?? p.dir.split('/').pop() ?? p.dir, ...(p.authorLabel === undefined ? {} : { authorLabel: p.authorLabel }) } })()
+    ? (() => { const p = params as ReaderOpenParams; return { dir: p.dir, title: p.title ?? p.dir.split('/').pop() ?? p.dir, ...(p.authorLabel == null ? {} : { authorLabel: p.authorLabel }) } })()
     : (contentId ? decodeReaderResource(contentId) : undefined)
-  if (fromParam !== undefined) { setTargetCache(key, fromParam); return fromParam }
+  if (fromParam != null) { setTargetCache(key, fromParam); return fromParam }
   return rememberedTargets.get(key) ?? loadPersistedTarget(key)
 }
 
@@ -62,7 +62,7 @@ export function openRightTabForSession(
 ): void {
   ctx.uiWorkspace?.openSession(sessionId)
   const sr = ctx.sidebarRight
-  if (sr === undefined) return
+  if (sr == null) return
   const sched = (fn: () => void): void => {
     let fired = false
     const run = (): void => { if (!fired) { fired = true; fn() } }
@@ -87,7 +87,7 @@ export function openRightTabForSession(
       showCabinetToast(tr(`${errPrefix[0]}${msg}`, `${errPrefix[1]}${msg}`))
     }
   }
-  if (sr.mounted === undefined || sr.mounted.getSnapshot() === sessionId) {
+  if (sr.mounted == null || sr.mounted.getSnapshot() === sessionId) {
     sched(() => runOpen(20))
     return
   }
@@ -109,7 +109,7 @@ export function openRightTabForSession(
     }
   }
   unsub = sr.mounted.subscribe?.(check)
-  if (unsub === undefined) {
+  if (unsub == null) {
     clearTimeout(timer)
     setTimeout(() => { if (sr.mounted?.getSnapshot() === sessionId) runOpen(20) }, 40)
   } else check()
@@ -117,7 +117,7 @@ export function openRightTabForSession(
 
 export function openDeliverableInReader(ctx: ClientContext, sessionId: string, params: ReaderOpenParams): void {
   const sr = ctx.sidebarRight
-  if (sr === undefined) { ctx.uiWorkspace?.openSession(sessionId); return }
+  if (sr == null) { ctx.uiWorkspace?.openSession(sessionId); return }
   openRightTabForSession(ctx, sessionId, () => {
     if (typeof sr.openResource === 'function') {
       sr.openResource(encodeReaderResource(params), {
@@ -144,10 +144,10 @@ export function createReaderTabBody(store: CabinetClientStore, openCabinet?: () 
         setLive(prev => ({
           ...(prev.target.dir === tgt.dir ? prev : { scriptLines: [], sourceLines: [] }),
           target: tgt, bundle,
-          ...(verification?.header === undefined ? {} : { verificationHeader: verification.header }),
-          ...(verification !== undefined ? { verificationRows: verification.rows } : {}),
-          ...(verification?.trust === undefined ? {} : { verificationTrust: verification.trust }),
-          ...(verification?.trustReason === undefined ? {} : { verificationTrustReason: verification.trustReason }),
+          ...(verification?.header == null ? {} : { verificationHeader: verification.header }),
+          ...(verification != null ? { verificationRows: verification.rows } : {}),
+          ...(verification?.trust == null ? {} : { verificationTrust: verification.trust }),
+          ...(verification?.trustReason == null ? {} : { verificationTrustReason: verification.trustReason }),
           scriptTitle: scriptFile, scriptLines: scriptContent ? scriptContent.split('\n').map(text => ({ text })) : [],
         }))
       }, (err: unknown) => {
@@ -158,16 +158,16 @@ export function createReaderTabBody(store: CabinetClientStore, openCabinet?: () 
     }
 
     useEffect(() => {
-      sourceReqRef.current += 1; if (target === undefined || target.dir === '') return undefined
+      sourceReqRef.current += 1; if (target == null || target.dir === '') return undefined
       setLive(prev => prev.target.dir === target.dir ? prev : { target, scriptLines: [], sourceLines: [] })
       loadDeliverable(target.dir, target)
       return () => { delivReqRef.current += 1; sourceReqRef.current += 1 }
     }, [target?.dir, tab.navigation.revision])
 
-    if (target === undefined || target.dir === '') {
-      return ce('div', { className: 'dsha-reader' }, ce('div', { className: 'dsha-reader-body', 'data-testid': 'dsha-reader-empty' },
+    if (target == null || target.dir === '') {
+      return dv('dsha-reader', ce('div', { className: 'dsha-reader-body', 'data-testid': 'dsha-reader-empty' },
         ce('div', undefined, t('请从左栏「记忆与成果」或右栏「成果速览」中选择一份成果以展开核验。', 'Pick a deliverable in Memory & Vault or the right-sidebar overview to inspect verified facts.')),
-        openCabinet === undefined ? null : ce('div', undefined, rdrBtn(t('打开我的幕僚', 'Open My Team'), openCabinet, { pri: true, testId: 'dsha-reader-open-cabinet' }))))
+        openCabinet == null ? null : ce('div', undefined, rdrBtn(t('打开我的幕僚', 'Open My Team'), openCabinet, { pri: true, testId: 'dsha-reader-open-cabinet' }))))
     }
     const loadSource = (citation: string, factId?: string): void => { const reqId = ++sourceReqRef.current;
       void store.readSource(citation,
@@ -181,7 +181,7 @@ export function createReaderTabBody(store: CabinetClientStore, openCabinet?: () 
     return ce(SourceLinkedReader,
       { key: target.dir, reader: buildReaderViewProps(live,
         { onSelectFact: (factId, citation) => { setLive(prev => ({ ...prev, activeFactId: factId }));
-            if (citation !== undefined) loadSource(citation, factId) }, onOpenCitation: citation => loadSource(citation), onSelectFile: f => loadDeliverable(target.dir, target, f),
+            if (citation != null) loadSource(citation, factId) }, onOpenCitation: citation => loadSource(citation), onSelectFile: f => loadDeliverable(target.dir, target, f),
               onClose: () => { setTargetCache(targetKey);
             tab.actions.close() } }), wide: sidebar.fullscreen })
   }
@@ -200,40 +200,40 @@ export function createRightSidebarGuide(ctx: ClientContext, store: CabinetClient
     useEffect(() => { if (!state.ready && !state.loading) void store.refresh(true) }, [])
     const activeSid = sessionId ?? ctx.sidebarRight?.mounted?.getSnapshot() ?? findPrimarySeat(state)?.currentSessionId
     const { currentMatter, specialistSeat, isTopic, isEphemeral, scopedDelivSet } = scopeSessionContext(state, activeSid)
-    const deliverables = (isEphemeral && activeSid !== undefined) ? [] : currentMatter !== undefined ? state.deliverables.filter(i => scopedDelivSet.has(i.dir)) : specialistSeat !== undefined
+    const deliverables = (isEphemeral && activeSid != null) ? [] : currentMatter != null ? state.deliverables.filter(i => scopedDelivSet.has(i.dir)) : specialistSeat != null
       ? state.deliverables.filter(i => i.authorSeatId === specialistSeat.id || scopedDelivSet.has(i.dir)) : isTopic ? state.deliverables.filter(i => scopedDelivSet.has(i.dir))
         : state.deliverables
-    const heading = currentMatter !== undefined ? t('本事项成果速览', 'Matter Deliverables') : specialistSeat !== undefined
+    const heading = currentMatter != null ? t('本事项成果速览', 'Matter Deliverables') : specialistSeat != null
       ? t(`${specialistSeat.displayName} · 成果速览`, `${specialistSeat.displayName} · Deliverables`) : t('工作台成果速览', 'Desk Deliverables')
     const openFiles = (): void => { const fn = tabInfo?.tab?.actions?.openTab;
       if (typeof fn === 'function') fn('files', { replaceTab: true });
       else ctx.sidebarRight?.openTab('files', { revealIfOpened: true, preferNewPane: false }) }
-    const filesBtn = ce('div', { className: 'dsha-right-guide-foot' },
+    const filesBtn = dv('dsha-right-guide-foot',
       rdrBtn(t('浏览工作区原始文件', 'Browse workspace files'), openFiles, { testId: 'dsha-guide-open-files' }))
-    if (isEphemeral && activeSid !== undefined && state.ready) {
+    if (isEphemeral && activeSid != null && state.ready) {
       const primary = findPrimarySeat(state)
       return ce('div', { className: 'dsha-right-guide', 'data-testid': 'dsha-right-guide' },
-        card([ce('strong', undefined, t('临时对话（独立不入卷宗）', 'Temporary chat (isolated)')),
+        card([st( t('临时对话（独立不入卷宗）', 'Temporary chat (isolated)')),
           muted(t('当前会话不读取工作台机密交付；如需查阅正式成果，请切换回「私人主理人」或具体事项。', 'Desk deliverables stay hidden in temporary chats; switch to Lobby or a Matter to browse deliverables.'))],
-          { 'data-testid': 'dsha-guide-ephemeral' }),
-        primary?.currentSessionId ? ce('div', { className: 'dsha-right-guide-foot' },
+          tid('dsha-guide-ephemeral')),
+        primary?.currentSessionId ? dv('dsha-right-guide-foot',
           rdrBtn(t(`← 回到${primary.displayName}`, `← Back to ${primary.displayName}`), () => ctx.uiWorkspace?.openSession(primary.currentSessionId!), { pri: true, testId: 'dsha-guide-back-primary' })) : null)
     }
     return ce('div', { className: 'dsha-right-guide', 'data-testid': 'dsha-right-guide' },
-      between([ce('strong', undefined, heading), deliverables.length > 0 ? ce('span', { className: 'dsha-view-muted' }, String(deliverables.length)) : null]),
-      deliverables.length === 0
+      between([st( heading), deliverables.length > 0 ? sc('dsha-view-muted', String(deliverables.length)) : null]),
+      !deliverables.length
         ? ce('div', { className: 'dsha-view-muted', 'data-testid': 'dsha-guide-empty' },
           t('当前范围暂无正式交付文档；生成汇报或核验包后，这里会直接呈现点击即开的成果卡片。', 'No formal deliverables in this scope yet; generated reports appear here ready to inspect.'))
-        : ce('div', { className: 'dsha-file-grid' },
+        : dv('dsha-file-grid',
           ...deliverables.map(item =>
-            renderDeliverableCard(item, { testId: `dsha-guide-deliv-${item.dir}`, lang, disabled: activeSid === undefined,
-              onOpen: () => { if (activeSid !== undefined) openDeliverableInReader(ctx, activeSid, { dir: item.dir, title: item.title, ...(item.authorLabel ? { authorLabel: item.authorLabel } : {}) }) } }))),
+            renderDeliverableCard(item, { testId: `dsha-guide-deliv-${item.dir}`, lang, disabled: activeSid == null,
+              onOpen: () => { if (activeSid != null) openDeliverableInReader(ctx, activeSid, { dir: item.dir, title: item.title, ...(item.authorLabel ? { authorLabel: item.authorLabel } : {}) }) } }))),
       filesBtn)
   }
 }
 
 export function registerRightSidebarReader(ctx: ClientContext, store: CabinetClientStore): void {
-  if (ctx.sidebarRightTabs !== undefined) {
+  if (ctx.sidebarRightTabs != null) {
     ctx.effect(() => ctx.sidebarRightTabs!.register({
       id: CABINET_READER_ID, kind: CABINET_READER_KIND, priority: 'extension',
       patterns: [`${RESOURCE_PREFIX}*`], canOpen: addr => addr.startsWith(RESOURCE_PREFIX),
@@ -246,7 +246,7 @@ export function registerRightSidebarReader(ctx: ClientContext, store: CabinetCli
       }],
     }), 'cabinet-client: right-sidebar tab def')
   }
-  const openCabinet = ctx.layout === undefined
+  const openCabinet = ctx.layout == null
     ? undefined
     : (): void => {
         try { ctx.layout!.selectPanel('cabinet') }

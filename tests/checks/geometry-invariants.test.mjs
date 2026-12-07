@@ -3,6 +3,7 @@ import {
   DEFAULT_VIEWPORT_MATRIX,
   FOCUS_RING_SWEEP_SELECTORS,
   MOBILE_VIEWPORT_SPEC,
+  PAGE_GEOMETRY_COLLECTOR_JS,
   evaluateBadgeGeometry,
   evaluateFocusRingClipping,
   evaluateFocusRingSweep,
@@ -198,9 +199,19 @@ describe('probes/cdp/geometry-invariants (deterministic bounding-rect checks)', 
     expect(evaluateMobileInputCrushing([{ label: 'dsha-memhub-quick-input', width: 292 }], { viewportWidth: 390 }).ok).toBe(true)
     const crushedMobile = evaluateViewportGeometry({
       viewport: { width: 390, height: 844, label: '390x844' },
-      mobileInputs: [{ label: 'dsha-memhub-quick-input', width: 128 }],
+      mobileInputs: [
+        { label: 'dsha-memhub-quick-input', width: 128 },
+        { label: 'dsha-memhub-kb-input', width: 158 },
+        { label: 'dsha-routine-title', width: 175 },
+      ],
     })
     expect(crushedMobile.ok).toBe(false)
+    expect(crushedMobile.checks.mobileInputCrushing.crushed).toHaveLength(3)
     expect(crushedMobile.violations.some(v => v.startsWith('mobile-input-crushed'))).toBe(true)
+
+    // BUG-483 & BUG-488: collector covers KB/routine mobile inputs and ignores children inside closed <details>
+    expect(PAGE_GEOMETRY_COLLECTOR_JS).toContain('.dsha-kb-search input')
+    expect(PAGE_GEOMETRY_COLLECTOR_JS).toContain('[data-testid="dsha-routine-title"]')
+    expect(PAGE_GEOMETRY_COLLECTOR_JS).toContain('details:not([open])')
   })
 })

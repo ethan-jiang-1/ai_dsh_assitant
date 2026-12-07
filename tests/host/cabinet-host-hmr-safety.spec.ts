@@ -203,8 +203,25 @@ describe('cabinet-roster registry contributions are revocable (HMR safety)', () 
     activeHarnesses.push(harness)
     const chiefSeat = harness.host.getManifest().seats.find(s => s.primary)!
     const chief = harness.ctx.agents.get(chiefSeat.currentSessionId as never)!
+    const finSeat = harness.host.getManifest().seats.find(s => s.preset === 'cabinet-sealed')!
+    const fin = harness.ctx.agents.get(finSeat.currentSessionId as never)!
+    const extSeat = harness.host.getManifest().seats.find(s => s.preset === 'cabinet-external')!
+    const ext = harness.ctx.agents.get(extSeat.currentSessionId as never)!
+    const ephemeral = await harness.createAgent({
+      sessionId: 'bug484-ephemeral',
+      cwd: `${harness.dshHome}/ephemeral-cmd-test`,
+      presetId: 'cabinet-general',
+    })
 
-    expect(harness.ctx.commands.find(chief, 'routine')).toBeDefined()
+    // BUG-484: /routine is scoped to primary-surface root sessions with pure English host description
+    // and never leaks into isolated 1v1 specialists or ephemeral sessions.
+    const chiefRoutine = harness.ctx.commands.find(chief, 'routine')
+    expect(chiefRoutine).toBeDefined()
+    expect(chiefRoutine?.description).toBe('List or run standing routines')
+    expect(/[\u4e00-\u9fff]/.test(chiefRoutine?.description ?? '')).toBe(false)
+    expect(harness.ctx.commands.find(fin, 'routine')).toBeUndefined()
+    expect(harness.ctx.commands.find(ext, 'routine')).toBeUndefined()
+    expect(harness.ctx.commands.find(ephemeral, 'routine')).toBeUndefined()
     expect(toolNames(harness, chief)).toEqual(expect.arrayContaining(CABINET_ROSTER_TOOLS))
     expect(harness.ctx.get('cabinetRoster')).toBeDefined()
 

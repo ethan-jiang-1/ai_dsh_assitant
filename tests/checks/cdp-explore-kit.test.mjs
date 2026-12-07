@@ -8,6 +8,7 @@ import {
 import {
   NATIVE_OS_MODAL_SELECTORS,
   auditCurrentPage,
+  buildFocusRingSweepExpression,
   isNativeOsModalSelector,
   safeClick,
   sweepFocusRingClips,
@@ -171,5 +172,8 @@ describe('probes/cdp/cdp-driver exploration helpers & explore-kit', () => {
     const sweep = await sweepFocusRingClips(badBrowser, ['.dsha-board-item'])
     expect(sweep.ok).toBe(false)
     expect(sweep.clipped).toHaveLength(1)
+
+    // BUG-488: focus-ring sweep script excludes children inside closed <details:not([open])>
+    expect(buildFocusRingSweepExpression(['input'])).toContain('details:not([open])')
   })
 })

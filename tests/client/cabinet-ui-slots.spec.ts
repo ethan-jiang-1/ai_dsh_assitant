@@ -345,9 +345,14 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(cardAlpha.textContent).toContain('发起首轮对话')
     expect(cardAlpha.textContent).not.toContain('0 sched')
 
-    // Native pickDirectory returning null (canceled) also degrades to listDirectory browser
+    // BUG-486: native pickDirectory returning null (user canceled) stays silent without opening fallback browser;
+    // only a rejected/unavailable pickDirectory degrades to listDirectory browser.
     ;(ctx.uiWorkspace!.pickDirectory as ReturnType<typeof vi.fn>).mockResolvedValueOnce(null)
     const pickBtn = m.el.querySelector('[data-testid="dsha-desk-pick"]') as HTMLButtonElement
+    await act(async () => { pickBtn.click(); await Promise.resolve(); await Promise.resolve() })
+    expect(m.el.querySelector('[data-testid="dsha-dir-browser"]')).toBeNull()
+    expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')).toBeNull()
+    ;(ctx.uiWorkspace!.pickDirectory as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('picker unavailable'))
     await act(async () => { pickBtn.click(); await Promise.resolve(); await Promise.resolve() })
     expect(m.el.querySelector('[data-testid="dsha-dir-browser"]')?.textContent).toContain('DesktopDesk')
 
@@ -423,7 +428,7 @@ describe('Phase 3 native desktop UI slots', () => {
 
     // Native browse-capability failure gives friendly Chinese warn notice instead of silent failure
     await act(async () => { (m.el.querySelector('[data-testid="dsha-cab-tab-seats"]') as HTMLButtonElement).click(); await Promise.resolve() })
-    ;(ctx.uiWorkspace!.pickDirectory as ReturnType<typeof vi.fn>).mockResolvedValueOnce(null)
+    ;(ctx.uiWorkspace!.pickDirectory as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('picker unavailable'))
     ;(ctx.uiWorkspace!.listDirectory as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('directoryPicker.list needs the browse capability'))
     await act(async () => { (m.el.querySelector('[data-testid="dsha-desk-pick"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.className).toContain('warn')
@@ -952,8 +957,13 @@ describe('Phase 3 native desktop UI slots', () => {
     })
     const addDirBtn = [...m.el.querySelectorAll('[data-testid="dsha-seat-form"] button')].find(b => b.textContent === '添加') as HTMLButtonElement
     await act(async () => { addDirBtn.click() })
-    expect(m.el.querySelector('[data-testid="dsha-seat-form"]')?.textContent).toContain('/tmp/ext-research [只读 · internal]')
-    expect(m.el.querySelector('[data-testid="dsha-seat-form"]')?.textContent).not.toContain('/tmp/ext-research [只读 · confidential]')
+    // BUG-486: Chinese seat form localizes dir classification and effort options (zero raw English enums)
+    const formText = m.el.querySelector('[data-testid="dsha-seat-form"]')?.textContent ?? ''
+    expect(formText).toContain('/tmp/ext-research [只读 · 内部]')
+    expect(formText).not.toContain('/tmp/ext-research [只读 · confidential]')
+    expect(formText).not.toContain('internal')
+    expect(formText).toContain('跟随全局')
+    expect(formText).not.toContain('inherit')
 
     await act(async () => { (m.el.querySelector('[data-testid="dsha-seat-more-advisor-alpha"] button') as HTMLButtonElement).click(); await Promise.resolve() })
     const editAlpha = [...m.el.querySelectorAll('[data-testid="dsha-seat-card-advisor-alpha"] [role="menuitem"]')].find(b => b.textContent?.includes('编辑')) as HTMLButtonElement

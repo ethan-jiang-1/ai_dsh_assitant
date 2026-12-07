@@ -19,12 +19,13 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
-import { Context } from '@deepseek-ai/cordis'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Context, Service } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { PreToolDecision } from '@deepseek-ai/dsh-tools'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { readIfcAuditEntries } from '../../packages/cabinet-core/src/index.ts'
 import * as cabinetHostPlugin from '../../packages/dsh-smart-assistant/src/index.ts'
 import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/index.ts'
 import { executeSingleTool } from './helpers/execute-tool.ts'
@@ -852,5 +853,110 @@ describe('P3: First-class Knowledge Collections, kb_search & Refined Lite-IFC Ta
     expect((extSearch.value as { hitCount: number }).hitCount).toBe(0)
     expect(JSON.stringify(extSearch.content)).not.toContain('finance-standards')
     expect(JSON.stringify(extSearch.content)).not.toContain('合同流')
+  })
+})
+
+describe('BUG-477: sessionReferenceResolver enforces Cabinet physical isolation and HMR safety', () => {
+  it('blocks cross-session @reference candidates and prepare across external/sealed/ephemeral boundaries and restores methods on dispose', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+
+    const manifest = harness.host.getManifest()
+    const chiefSeat = manifest.seats.find(s => s.primary)!
+    const finSeat = manifest.seats.find(s => s.preset === 'cabinet-sealed')!
+    const extSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
+
+    const chiefAgent = harness.ctx.agents.get(chiefSeat.currentSessionId as never)!
+    const finAgent = harness.ctx.agents.get(finSeat.currentSessionId as never)
+      ?? await harness.createAgent({ sessionId: 'bug477-fin', cwd: harness.deskDir, presetId: 'cabinet-sealed', seatId: finSeat.id })
+    const extAgent = harness.ctx.agents.get(extSeat.currentSessionId as never)
+      ?? await harness.createAgent({ sessionId: 'bug477-ext', cwd: harness.deskDir, presetId: 'cabinet-external', seatId: extSeat.id })
+
+    const chiefSid = String(chiefAgent.id)
+    const finSid = String(finAgent.id)
+    const extSid = String(extAgent.id)
+    harness.host.bindSeatSession(finSeat.id, finSid, harness.deskDir)
+    harness.host.bindSeatSession(extSeat.id, extSid, harness.deskDir)
+
+    const ephemeralDir = join(harness.dshHome, 'ephemeral-workspace')
+    const ephemeralAgent = await harness.createAgent({
+      sessionId: 'bug477-ephemeral',
+      cwd: ephemeralDir,
+      presetId: 'cabinet-general',
+    })
+    const chiefSubagent = await harness.createAgent({
+      sessionId: 'bug477-chief-sub',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+      meta: { origin: 'subagent', parentSession: SessionId(chiefSid) },
+    })
+
+    const rawCandidates = [
+      { sessionId: chiefSid, label: 'Chief Lobby', displayTitle: 'Chief Lobby' },
+      { sessionId: finSid, label: 'Confidential Finance Ledger', displayTitle: 'Confidential Finance Ledger' },
+      { sessionId: extSid, label: 'Public Research', displayTitle: 'Public Research' },
+      { sessionId: String(chiefSubagent.id), label: 'Chief Direct Subagent', displayTitle: 'Chief Direct Subagent' },
+    ]
+    const origListCandidates = vi.fn(async () => rawCandidates)
+    const origPrepare = vi.fn(async (_agent: unknown, _content: unknown, refs: ReadonlyArray<{ sessionId: string }>) => ({
+      content: [],
+      refs,
+    }))
+
+    // Provide DSH 0.2.2 sessionReferenceResolver via a real Cordis Service plugin (same mechanism as
+    // `@deepseek-ai/dsh-session-reference`), verifying both direct `listCandidates` / `prepare` and
+    // `remoteExportCandidates` (`this.listCandidates`) interception + HMR unwind.
+    class FakeSessionReferenceResolver extends Service {
+      constructor(c: Context) {
+        super(c, 'sessionReferenceResolver' as never)
+      }
+      async listCandidates(_agent: Agent, _query?: string) {
+        return origListCandidates()
+      }
+      async remoteExportCandidates(agent: Agent, query = '') {
+        return this.listCandidates(agent, query)
+      }
+      async prepare(agent: Agent, content: unknown[], refs: ReadonlyArray<{ sessionId: string }>) {
+        return origPrepare(agent, content, refs)
+      }
+    }
+    await harness.ctx.plugin(FakeSessionReferenceResolver)
+    const resolver = harness.ctx.get('sessionReferenceResolver' as never) as unknown as {
+      listCandidates: (agent: Agent, query?: string) => Promise<Array<{ sessionId: string }>>
+      remoteExportCandidates: (agent: Agent, query?: string) => Promise<Array<{ sessionId: string }>>
+      prepare: (agent: Agent, content: unknown[], refs: Array<{ sessionId: string }>, route: { provider: string; model: string }) => Promise<unknown>
+    }
+    const route = { provider: 'mock', model: 'mock' }
+
+    // 1. External (public-web) seat sees ZERO cross-session candidates (both direct & remote RPC) and is hard-denied on prepare (with Lite-IFC audit)
+    expect(await resolver.listCandidates(extAgent)).toEqual([])
+    expect(await resolver.remoteExportCandidates(extAgent)).toEqual([])
+    await expect(resolver.prepare(extAgent, [], [{ sessionId: finSid }], route)).rejects.toThrow(/Cabinet isolation/i)
+    expect(origPrepare).not.toHaveBeenCalled()
+    expect(readIfcAuditEntries(harness.dataDir, 20).some(e => e.kind === 'hard-deny' && e.toolName === 'session_reference')).toBe(true)
+
+    // 2. Ephemeral session is equally isolated from Cabinet seats
+    expect(await resolver.listCandidates(ephemeralAgent)).toEqual([])
+    await expect(resolver.prepare(ephemeralAgent, [], [{ sessionId: chiefSid }], route)).rejects.toThrow(/Cabinet isolation/i)
+
+    // 3. Sealed (finance) seat cannot pull sibling seats via @reference
+    expect(await resolver.listCandidates(finAgent)).toEqual([])
+    await expect(resolver.prepare(finAgent, [], [{ sessionId: chiefSid }], route)).rejects.toThrow(/Cabinet isolation/i)
+
+    // 4. Primary (cabinet-general) sees direct subagent & non-sealed candidates, NEVER sealed finance
+    const chiefVisible = await resolver.listCandidates(chiefAgent)
+    expect(chiefVisible.map(c => c.sessionId)).not.toContain(finSid)
+    expect(chiefVisible.map(c => c.sessionId)).toContain(String(chiefSubagent.id))
+    await expect(resolver.prepare(chiefAgent, [], [{ sessionId: finSid }], route)).rejects.toThrow(/Cabinet isolation/i)
+    await expect(resolver.prepare(chiefAgent, [], [{ sessionId: String(chiefSubagent.id) }], route)).resolves.toMatchObject({
+      refs: [{ sessionId: String(chiefSubagent.id) }],
+    })
+
+    // 5. HMR safety: disposing cabinet-host removes the guard completely
+    await harness.hostFiber.dispose()
+    expect(await resolver.listCandidates(extAgent)).toHaveLength(rawCandidates.length)
+    await expect(resolver.prepare(extAgent, [], [{ sessionId: finSid }], route)).resolves.toMatchObject({
+      refs: [{ sessionId: finSid }],
+    })
   })
 })

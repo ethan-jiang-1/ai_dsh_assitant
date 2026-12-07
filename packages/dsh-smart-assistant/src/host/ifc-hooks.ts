@@ -632,4 +632,97 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
 
     return decision
   })
+
+  // 5. BUG-477: Enforce seat tier & ephemeral isolation on DSH 0.2.2 `@session` references
+  // (`sessionReferenceResolver.listCandidates` & `prepare`) with HMR-safe unwind.
+  type SessionRefCandidateLike = { readonly sessionId: string }
+  type SessionRefInputLike = { readonly sessionId: string; readonly label?: string }
+  type SessionRefResolverLike = {
+    listCandidates: (agent: unknown, query?: string, limit?: number, signal?: AbortSignal) => Promise<SessionRefCandidateLike[]>
+    prepare: (agent: unknown, content: unknown, references: readonly SessionRefInputLike[], route: unknown, signal?: AbortSignal) => Promise<unknown>
+  }
+  const resolveTargetSeat = (targetSid: string) => {
+    const manifest = host.getManifest()
+    const targetRoot = host.rootSessionIdOf(targetSid)
+    const targetSub = host.getSubagentSeatBinding(targetSid)
+    const fromManifest = (targetSub !== undefined ? host.getSeatById(targetSub.seatId) : undefined)
+      ?? manifest.seats.find(s => s.currentSessionId === targetSid || s.currentSessionId === targetRoot)
+    if (fromManifest !== undefined) return fromManifest
+    const agentsSvc = ctx.get('agents') as { get?: (id: unknown) => Parameters<CabinetHostService['resolveEffectiveSeat']>[0] | undefined } | undefined
+    const targetAgent = agentsSvc?.get?.(targetSid as never)
+    if (targetAgent !== undefined) return host.resolveEffectiveSeat(targetAgent)
+    return undefined
+  }
+  const isTargetSealedOrConfidential = (targetSid: string): { readonly sealed: boolean; readonly confidential: boolean } => {
+    const agentsSvc = ctx.get('agents') as { get?: (id: unknown) => { session?: { header?: { agentPreset?: string } } } | undefined } | undefined
+    const targetPreset = agentsSvc?.get?.(targetSid as never)?.session?.header?.agentPreset
+    const targetSeat = resolveTargetSeat(targetSid)
+    const targetTaint = host.taint.effective(targetSid, host.parentChainOf(targetSid))
+    const sealed = targetPreset === 'cabinet-sealed' || targetSeat?.preset === 'cabinet-sealed'
+    const confidential = sealed || targetSeat?.clearance === 'confidential' || targetTaint.confidentialRead
+    return { sealed, confidential }
+  }
+  const isSessionReferenceAllowed = (callerAgent: unknown, targetSid: string): boolean => {
+    const agent = callerAgent as Parameters<CabinetHostService['classifySessionRole']>[0]
+    const callerSid = String(agent.id)
+    if (targetSid === callerSid) return false
+    const agentsSvc = ctx.get('agents') as { get?: (id: unknown) => { session?: { header?: { parentSession?: unknown } } } | undefined } | undefined
+    const targetAgent = agentsSvc?.get?.(targetSid as never)
+    const isDirectChild = (targetAgent?.session?.header?.parentSession !== undefined && String(targetAgent.session.header.parentSession) === callerSid)
+      || (host.rootSessionIdOf(targetSid) === callerSid && targetSid !== callerSid)
+    if (isDirectChild) return true
+    const role = host.classifySessionRole(agent)
+    const seat = host.resolveEffectiveSeat(agent)
+    if (role === 'ephemeral' || seat.preset === 'cabinet-external' || seat.preset === 'cabinet-sealed') return false
+    const targetInfo = isTargetSealedOrConfidential(targetSid)
+    if (targetInfo.sealed) return false
+    if (seat.clearance !== 'confidential' && targetInfo.confidential) return false
+    return true
+  }
+  ctx.inject(['sessionReferenceResolver' as never], (refCtx) => {
+    const resolver = refCtx.get('sessionReferenceResolver' as never) as SessionRefResolverLike | undefined
+    if (resolver === undefined || typeof resolver.listCandidates !== 'function' || typeof resolver.prepare !== 'function') return
+    refCtx.effect(() => {
+      const origList = resolver.listCandidates
+      const origPrepare = resolver.prepare
+      resolver.listCandidates = async function guardedListCandidates(agent, query = '', limit, signal) {
+        const list = await origList.call(this, agent, query, limit, signal)
+        return list.filter(item => isSessionReferenceAllowed(agent, String(item.sessionId)))
+      }
+      resolver.prepare = async function guardedPrepare(agent, content, references, route, signal) {
+        const typedAgent = agent as Parameters<CabinetHostService['classifySessionRole']>[0]
+        const callerSid = String(typedAgent.id)
+        for (const ref of references ?? []) {
+          const targetSid = String(ref.sessionId)
+          if (!isSessionReferenceAllowed(agent, targetSid)) {
+            const seat = host.resolveEffectiveSeat(typedAgent)
+            appendIfcAuditEntry(host.dataDir, {
+              timestamp: nowIso(),
+              kind: 'hard-deny',
+              seatId: seat.id,
+              sessionId: callerSid,
+              toolName: 'session_reference',
+              outcome: 'denied',
+              detail: `Blocked cross-session @reference from ${seat.id} (${seat.preset}) to ${targetSid}`.slice(0, 240),
+            })
+            const err = new Error(
+              `Cross-session reference to "${targetSid}" is blocked by Cabinet isolation (${seat.preset}).`,
+            ) as Error & { code?: string }
+            err.code = 'SESSION_REFERENCE_ACCESS_DENIED'
+            throw err
+          }
+          const targetSeat = resolveTargetSeat(targetSid)
+          const targetTaint = host.taint.effective(targetSid, host.parentChainOf(targetSid))
+          if (targetSeat?.preset === 'cabinet-external' || targetTaint.untrustedInput) {
+            host.taint.markUntrusted(callerSid, `session_reference:${targetSid}`)
+          }
+        }
+        return origPrepare.call(this, agent, content, references, route, signal)
+      }
+      return () => {
+        if (resolver.listCandidates !== origList) resolver.listCandidates = origList
+        if (resolver.prepare !== origPrepare) resolver.prepare = origPrepare
+      }
+    }, 'cabinet-ifc: sessionReferenceResolver isolation guard')
+  })
 }

@@ -288,6 +288,7 @@ export class CabinetHostService extends Service {
     this.sessionSeatId.set(sessionId, seatId)
     this.sessionCwd.set(sessionId, cwd)
     this.frozenSnapshots.delete(sessionId)
+    this.notifySessionBindingChange()
   }
 
   /** V5-S1: Bind a spawned specialist subagent `childId` to its governing `seatId` (before `agent/created`). */
@@ -340,6 +341,7 @@ export class CabinetHostService extends Service {
         this.subagentSeatBindings.set(cid, { seatId, matterId: matter.matterId })
       }
     }
+    this.notifySessionBindingChange()
     return matter
   }
 
@@ -656,6 +658,16 @@ export class CabinetHostService extends Service {
   }
 
   private readonly turnIntentListeners = new Set<(sessionId: string, intent: SessionTurnIntent) => void>()
+  private readonly sessionBindingListeners = new Set<() => void>()
+
+  onSessionBindingChange(listener: () => void): () => void {
+    this.sessionBindingListeners.add(listener)
+    return () => { this.sessionBindingListeners.delete(listener) }
+  }
+
+  private notifySessionBindingChange(): void {
+    for (const listener of [...this.sessionBindingListeners]) listener()
+  }
 
   onTurnIntentChange(listener: (sessionId: string, intent: SessionTurnIntent) => void): () => void {
     this.turnIntentListeners.add(listener)
@@ -883,5 +895,6 @@ export class CabinetHostService extends Service {
         this.sessionSeatId.set(seat.currentSessionId, seat.id)
       }
     }
+    this.notifySessionBindingChange()
   }
 }
