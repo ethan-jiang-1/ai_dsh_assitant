@@ -5,7 +5,7 @@ import { useCabinetState } from './api'
 import { injectSlots } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, useT } from './chrome/i18n'
-import { NIcon, NTag, showCabinetToast, smBtn } from './chrome/primitives'
+import { NIcon, NTag, cabBetween as between, cabCard as card, cabMuted as muted, cabRow as row, onVal, showCabinetToast, smBtn } from './chrome/primitives'
 import { createElement as ce, reactSurface, type El } from './chrome/runtime'
 
 interface TurnGrowthScan { proposalIds: readonly string[]; skills: readonly string[]; kbDocs: readonly string[] }
@@ -51,19 +51,19 @@ function GrowthProposalCard({ store, proposal }: { store: CabinetClientStore; pr
     ).finally(() => setBusy(false))
   }
   const pending = proposal.status === 'pending'
-  return ce('div', { className: 'dsha-cab-card', 'data-testid': `dsha-growth-card-${proposal.id}` },
-    ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'space-between', alignItems: 'center' } },
-      ce('strong', undefined, proposal.kind === 'skill' ? t(`✨ 新打法草案：${proposal.title}`, `✨ Skill draft: ${proposal.title}`) : t(`📚 资料入库：${proposal.title}`, `📚 KB ingest: ${proposal.title}`)),
-      NTag({ tone: pending ? 'warning' : 'success', children: pending ? t('待你确认', 'Pending') : t('已生效', 'Applied') })),
-    ce('div', { className: 'dsha-view-muted' }, proposal.summary),
+  return card([
+    between([ce('strong', undefined, proposal.kind === 'skill' ? t(`✨ 新打法草案：${proposal.title}`, `✨ Skill draft: ${proposal.title}`) : t(`📚 资料入库：${proposal.title}`, `📚 KB ingest: ${proposal.title}`)),
+      NTag({ tone: pending ? 'warning' : 'success', children: pending ? t('待你确认', 'Pending') : t('已生效', 'Applied') })]),
+    muted(proposal.summary),
     proposal.untrustedContext ? NTag({ tone: 'warning', children: t('含外源上下文 · 须人工确认', 'Untrusted context · confirm required') }) : null,
-    pending && proposal.kind === 'skill' && proposal.skillBody
-      ? ce('textarea', { className: 'dsha-cab-ta', value: bodyDraft, onChange: (e: { target: { value: string } }) => setBodyDraft(e.target.value) }) : null,
-    ce('div', { className: 'dsha-cab-row' },
+    pending && proposal.kind === 'skill' && proposal.skillBody ? ce('textarea', { className: 'dsha-cab-ta', value: bodyDraft, onChange: onVal(setBodyDraft) }) : null,
+    row([
       pending ? smBtn('primary', proposal.kind === 'skill' ? t('批准并生效', 'Approve & apply') : t('确认存入', 'Confirm ingest'), () => act('confirm'),
         { disabled: busy, 'data-testid': `dsha-growth-confirm-${proposal.id}` }) : null,
       pending ? smBtn('ghost', t('忽略', 'Dismiss'), () => act('dismiss'), { disabled: busy }) : null,
-      proposal.status === 'applied' && proposal.kind === 'skill' ? smBtn('outline', t('撤回', 'Revert'), () => act('revert'), { disabled: busy }) : null))
+      proposal.status === 'applied' && proposal.kind === 'skill' ? smBtn('outline', t('撤回', 'Revert'), () => act('revert'), { disabled: busy }) : null,
+    ]),
+  ], { 'data-testid': `dsha-growth-card-${proposal.id}` })
 }
 
 export function createGrowthTurnTail(store: CabinetClientStore): (props: { turn?: number | { turn?: number }; useChat?: <T>(sel: (snap: unknown) => T) => T }) => El | null {

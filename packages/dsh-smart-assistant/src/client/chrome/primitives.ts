@@ -15,16 +15,13 @@ export function primitives(): PrimMod | undefined {
 }
 
 export type NativeIconName = 'Search' | 'Plus' | 'Edit' | 'Check' | 'Close' | 'Refresh' | 'Warning' | 'Clock' | 'Ellipsis' | 'ChevronRight' | 'DeliverDoc' | 'Think' | 'Trash' | 'Copy' | 'Link' | 'ChevronDown'
-const ICON_KEYS: Readonly<Record<NativeIconName,
-  string>> = { Search: 'IconSearchOutlineRegular', Plus: 'IconPlusOutlineRegular', Edit: 'IconEditOutlineRegular', Check: 'IconCheckOutlineRegular', Close: 'IconCloseOutlineRegular',
-    Refresh: 'IconRefreshOutlineRegular', Warning: 'IconWarningOutlineRegular', Clock: 'IconClockOutlineRegular', Ellipsis: 'IconEllipsisOutlineRegular',
-      ChevronRight: 'IconChevronRightOutlineRegular', ChevronDown: 'IconChevronDownOutlineRegular', DeliverDoc: 'IconDeliverDocRegular', Think: 'IconThinkOutlineRegular',
-        Trash: 'IconTrashOutlineRegular', Copy: 'IconCopyOutlineRegular', Link: 'IconLinkOutlineRegular' }
-const FB_GLYPH: Readonly<Record<NativeIconName,
-  string>> = { Search: '⌕', Plus: '+', Edit: '✎', Check: '✓', Close: '×', Refresh: '↻', Warning: '!', Clock: '◷', Ellipsis: '⋯', ChevronRight: '›', ChevronDown: '▾', DeliverDoc: '▤', Think: '✦',
-    Trash: '⌫', Copy: '❐', Link: '↗' }
+const iconKey = (n: NativeIconName): string => (n === 'DeliverDoc' ? 'IconDeliverDocRegular' : `Icon${n}OutlineRegular`)
+const FB_GLYPH: Readonly<Record<NativeIconName, string>> = {
+  Search: '⌕', Plus: '+', Edit: '✎', Check: '✓', Close: '×', Refresh: '↻', Warning: '!', Clock: '◷', Ellipsis: '⋯', ChevronRight: '›', ChevronDown: '▾', DeliverDoc: '▤', Think: '✦',
+  Trash: '⌫', Copy: '❐', Link: '↗',
+}
 export function NIcon(name: NativeIconName, size = 14, className?: string): El {
-  const Icon = primitives()?.[ICON_KEYS[name]]
+  const Icon = primitives()?.[iconKey(name)]
   return isComp(Icon) ? ce(Icon as never, { size, ...(className ? { className } : {}) })
     : ce('span', { className, 'aria-hidden': true, style: { fontSize: `${String(size)}px`, lineHeight: 1, display: 'inline-flex', alignItems: 'center' } }, FB_GLYPH[name])
 }
@@ -40,27 +37,25 @@ export const smBtn = (variant: 'primary' | 'ghost' | 'outline', children: unknow
   NButton({ variant, size: 'sm', onClick, children, ...extra } as never)
 export const cabRow = (kids: readonly unknown[], extra?: Record<string, unknown>): El =>
   ce('div', { className: 'dsha-cab-row', ...extra }, ...(kids as never[]))
+export const cabBetween = (kids: readonly unknown[], extra?: Record<string, unknown>): El =>
+  ce('div', { className: 'dsha-cab-row dsha-between', ...extra }, ...(kids as never[]))
 export const cabCard = (kids: readonly unknown[], extra?: Record<string, unknown>): El =>
   ce('div', { className: 'dsha-cab-card', ...extra }, ...(kids as never[]))
 export const cabStack = (kids: readonly unknown[], extra?: Record<string, unknown>): El =>
   ce('div', { className: 'dsha-view-stack', ...extra }, ...(kids as never[]))
 export const cabMuted = (...kids: unknown[]): El =>
   ce('div', { className: 'dsha-view-muted' }, ...(kids as never[]))
+export const cabTag = (text: unknown, mod = '', extra?: Record<string, unknown>): El =>
+  ce('span', { className: `dsha-cab-tag${mod ? ` ${mod}` : ''}`, ...extra }, text as never)
+export const rdrBtn = (label: unknown, onClick: () => void, opts?: { pri?: boolean; disabled?: boolean; testId?: string; style?: Record<string, string | number> }): El =>
+  ce('button', { type: 'button', className: `dsha-reader-btn${opts?.pri ? ' pri' : ''}`, disabled: opts?.disabled, 'data-testid': opts?.testId, style: opts?.style, onClick }, label as never)
 export const onVal = (fn: (v: string) => void) => (e: { target: { value: string } }): void => fn(e.target.value)
-export function NInput(props: { value: string; onChange: (v: string) =>
-  void;
-  placeholder?: string;
-  type?: string;
-  icon?: El;
-  className?: string;
-  disabled?: boolean;
-  readonly 'aria-label'?: string;
-  readonly 'data-testid'?: string;
-  onKeyDown?: (e: { key: string; shiftKey?: boolean; nativeEvent?: { isComposing?: boolean }; preventDefault: () => void }) => void }): El {
+export function NInput(props: { value: string; onChange: (v: string) => void; placeholder?: string; type?: string; icon?: El; className?: string; disabled?: boolean;
+  readonly 'aria-label'?: string; readonly 'data-testid'?: string; onKeyDown?: (e: { key: string; shiftKey?: boolean; nativeEvent?: { isComposing?: boolean }; preventDefault: () => void }) => void }): El {
   const I = primitives()?.Input, { onChange, icon, className, ...rest } = props
-  if (isComp(I)) return ce(I as never, { ...rest, ...(icon ? { icon } : {}), ...(className ? { className } : {}), onChange: (e: { target: { value: string } }) => onChange(e.target.value) })
+  if (isComp(I)) return ce(I as never, { ...rest, ...(icon ? { icon } : {}), ...(className ? { className } : {}), onChange: onVal(onChange) })
   return ce('span', { className: `dsha-input-wrap${className ? ` ${className}` : ''}` }, icon ?? null,
-    ce('input', { ...rest, className: 'dsha-cab-in', style: { flex: 1, minWidth: 0 }, onChange: (e: { target: { value: string } }) => onChange(e.target.value) }))
+    ce('input', { ...rest, className: 'dsha-cab-in', style: { flex: 1, minWidth: 0 }, onChange: onVal(onChange) }))
 }
 export function NSwitch(props: { checked: boolean; onChange: (next: boolean) => void; label: string; disabled?: boolean; readonly 'data-testid'?: string }): El {
   const S = primitives()?.Switch, { 'data-testid': tid, ...rest } = props; if (isComp(S)) return ce('span', { 'data-testid': tid, style: { display: 'inline-flex' } }, ce(S as never, rest as never))
@@ -89,10 +84,9 @@ export function NInlineEditor(props: { value: string; label: string; onChange: (
   const E = primitives()?.InlineEditor
   if (isComp(E)) return ce(E as never, props as never)
   return ce('textarea', { className: `dsha-cab-ta dsha-inline-fb${props.className ? ` ${props.className}` : ''}`, rows: 2, 'aria-label': props.label, value: props.value, autoFocus: true,
-    onChange: (e: { target: { value: string } }) => props.onChange(e.target.value),
-      onKeyDown: (e: { key: string; shiftKey?: boolean; preventDefault: () => void }) => { if (e.key === 'Escape') props.onCancel();
-      else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault();
-        props.onSave() } } })
+    onChange: onVal(props.onChange), onKeyDown: (e: { key: string; shiftKey?: boolean; preventDefault: () => void }) => {
+      if (e.key === 'Escape') props.onCancel(); else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); props.onSave() }
+    } })
 }
 
 export function NDiffBlock(props: { path: string; oldText: string; newText: string; lang: 'zh' | 'en' }): El {
@@ -117,27 +111,24 @@ export function NMenu(props: { open: boolean; anchor: El; items: readonly NMenuI
       ...props.items.map(it => ce('button', { key: it.id, type: 'button', role: 'menuitem', disabled: it.disabled, onClick: () => { props.onSelect(it.id); props.onClose() } }, it.label))) : null)
 }
 
-export function NModal(props: { open: boolean; title: string; description?: string | undefined; closeLabel: string; onClose: () =>
-  void; footer?: El; children?: unknown }): El | null {
+export function NModal(props: { open: boolean; title: string; description?: string | undefined; closeLabel: string; onClose: () => void; footer?: El; children?: unknown }): El | null {
   if (!props.open) return null
   const M = primitives()?.Modal
   if (isComp(M)) return ce(M as never, props as never)
   return ce('div', { className: 'dsha-modal-fb', role: 'dialog', 'aria-modal': true, 'aria-label': props.title },
-    ce('div', { className: 'dsha-modal-card' }, ce('strong', undefined, props.title), props.description ? ce('div', { className: 'dsha-view-muted' }, props.description) : null,
-      props.children as never, props.footer ? ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'flex-end', marginTop: '8px' } }, props.footer) : null))
+    ce('div', { className: 'dsha-modal-card' }, ce('strong', undefined, props.title), props.description ? cabMuted(props.description) : null,
+      props.children as never, props.footer ? cabRow([props.footer], { style: { justifyContent: 'flex-end', marginTop: '8px' } }) : null))
 }
 
 export function NRiskConfirm(props: { open: boolean; title: string; description: string; acknowledgeLabel: string; cancelLabel: string; closeLabel: string; confirmLabel: string;
-  acknowledged: boolean; disabled?: boolean; onAcknowledgedChange: (v: boolean) =>
-  void; onCancel: () => void; onConfirm: () => void }): El | null {
+  acknowledged: boolean; disabled?: boolean; onAcknowledgedChange: (v: boolean) => void; onCancel: () => void; onConfirm: () => void }): El | null {
   if (!props.open) return null
   const R = primitives()?.RiskConfirmation
   if (isComp(R)) return ce(R as never, props as never)
   return NModal({ open: props.open, title: props.title, description: props.description, closeLabel: props.closeLabel, onClose: props.onCancel,
     children: ce('label', { className: 'dsha-cab-row', style: { fontSize: '12.5px', cursor: 'pointer' } },
       ce('input', { type: 'checkbox', checked: props.acknowledged, onChange: (e: { target: { checked: boolean } }) => props.onAcknowledgedChange(e.target.checked) }), props.acknowledgeLabel),
-        footer: ce('div', { className: 'dsha-cab-row' }, NButton({ variant: 'outline', size: 'sm', onClick: props.onCancel, children: props.cancelLabel }),
-          NButton({ variant: 'primary', size: 'sm', disabled: props.disabled || !props.acknowledged, onClick: props.onConfirm, children: props.confirmLabel })) })
+    footer: cabRow([smBtn('outline', props.cancelLabel, props.onCancel), smBtn('primary', props.confirmLabel, props.onConfirm, { disabled: props.disabled || !props.acknowledged })]) })
 }
 
 export interface ToastAction { label: string; prefix?: string; onClick: () => void }

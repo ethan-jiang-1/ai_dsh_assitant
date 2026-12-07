@@ -295,31 +295,6 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
   const memoryProposalHistory = selectMemoryProposalHistory(host.dataDir)
   const inboxArrivals = roster.getInboxArrivals()
 
-  const schedulesBySeat: Record<string, readonly { readonly id: string; readonly title: string; readonly scheduledAt?: string; readonly kind?: string }[]> = {}
-  const schedSvc = ctx.get('schedule')
-  if (schedSvc !== undefined) {
-    try {
-      const allActive = await listAllSchedules(schedSvc, true)
-      for (const seat of manifest.seats) {
-        if (seat.currentSessionId === undefined) continue
-        schedulesBySeat[seat.id] = allActive
-          .filter(r => scheduleTargetSessionId(r) === seat.currentSessionId)
-          .slice(0, 4)
-          .map(r => ({
-            id: String(r.id),
-            title: r.title,
-            ...(typeof r.scheduledAt === 'string' ? { scheduledAt: r.scheduledAt } : {}),
-            ...(typeof r.kind === 'string' ? { kind: r.kind } : {}),
-          }))
-      }
-    } catch (err) {
-      cabinetLogger(ctx, 'routes').warn(`schedule.list failed: ${errorMessage(err)}`)
-      for (const seat of manifest.seats) {
-        if (seat.currentSessionId !== undefined) schedulesBySeat[seat.id] = []
-      }
-    }
-  }
-
   const seatBlankById: Record<string, boolean> = {}
   const primaryTopicSessionIds: string[] = []
   const matters = host.getMatters()
@@ -364,6 +339,52 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
       const own = typeof agent.session?.ownEvents === 'function' ? agent.session.ownEvents() : []
       if (own.length > 0 && !own.some(e => (e as { type?: string }).type === 'turn/start' || (e as { type?: string }).type === 'user/message')) continue
       if (host.classifySessionRole(agent) === 'primary-topic') primaryTopicSessionIds.push(sid)
+    }
+  }
+
+  type ScheduleSummaryRow = {
+    readonly id: string; readonly title: string; readonly scheduledAt?: string; readonly kind?: string
+    readonly sessionId?: string; readonly scopeTitle?: string; readonly targetKind?: 'session' | 'new'
+  }
+  const schedulesBySeat: Record<string, ScheduleSummaryRow[]> = {}
+  const schedSvc = ctx.get('schedule')
+  if (schedSvc !== undefined) {
+    const seatBySid = new Map<string, string>()
+    for (const seat of manifest.seats) {
+      if (seat.currentSessionId !== undefined) {
+        seatBySid.set(seat.currentSessionId, seat.id)
+        schedulesBySeat[seat.id] = []
+      }
+    }
+    const activeMatterBySid = new Map(matters.filter(m => m.status !== 'archived').map(m => [m.sessionId, m]))
+    const topicSet = new Set(primaryTopicSessionIds)
+    try {
+      const allActive = await listAllSchedules(schedSvc, true)
+      for (const r of allActive) {
+        const targetSid = scheduleTargetSessionId(r)
+        const directSeatId = targetSid !== undefined ? seatBySid.get(targetSid) : undefined
+        const matter = targetSid !== undefined ? activeMatterBySid.get(targetSid) : undefined
+        const isPrimaryExtra = directSeatId === undefined && primarySeatId !== undefined
+          && (targetSid === undefined || matter !== undefined || topicSet.has(targetSid))
+        const bucketSeatId = directSeatId ?? (isPrimaryExtra ? primarySeatId : undefined)
+        if (bucketSeatId === undefined) continue
+        const bucket = (schedulesBySeat[bucketSeatId] ??= [])
+        const id = String(r.id)
+        if (bucket.length >= 8 || bucket.some(entry => entry.id === id)) continue
+        bucket.push({
+          id,
+          title: r.title,
+          ...(typeof r.scheduledAt === 'string' ? { scheduledAt: r.scheduledAt } : {}),
+          ...(typeof r.kind === 'string' ? { kind: r.kind } : {}),
+          ...(targetSid !== undefined ? { sessionId: targetSid, targetKind: 'session' as const } : { targetKind: 'new' as const }),
+          ...(matter !== undefined ? { scopeTitle: matter.title } : {}),
+        })
+      }
+    } catch (err) {
+      cabinetLogger(ctx, 'routes').warn(`schedule.list failed: ${errorMessage(err)}`)
+      for (const seat of manifest.seats) {
+        if (seat.currentSessionId !== undefined) schedulesBySeat[seat.id] = []
+      }
     }
   }
 

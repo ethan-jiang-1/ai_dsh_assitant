@@ -4,7 +4,7 @@ import type { CabinetClientStore, CabinetDeliverableSummary, CabinetStateSnapsho
 import { findPrimarySeat, isMatterUnread } from '../api'
 import type { ClientContext } from './contracts'
 import { currentProductLang, fmtErr, tr } from './i18n'
-import { NDiffBlock, NFileIcon, NIcon, NTag, showCabinetToast, smBtn } from './primitives'
+import { NDiffBlock, NFileIcon, NIcon, NTag, cabBetween as between, cabCard as card, cabMuted as muted, cabRow as row, cabStack as stack, showCabinetToast, smBtn } from './primitives'
 import { createElement as ce, type El } from './runtime'
 
 export const tierBadge = (preset?: string, lang: 'zh' | 'en' = 'zh'): string =>
@@ -115,10 +115,11 @@ export function renderMatterPendingBlock(opts: { store: CabinetClientStore; matt
   const { store, matter, lang, busy = false, answers, setAnswers, testIdPrefix, run } = opts, items = matter.pendingItems ?? []
   if (items.length === 0) return null
   return ce('div', { className: 'dsha-pending-block', 'data-testid': `${testIdPrefix}-pending-${matter.matterId}` },
-    ce('div', { className: 'dsha-cab-row dsha-between' },
+    between([
       ce('span', { className: 'dsha-sec-title' }, NIcon('Warning', 13), tr(`待你拍板 / 回填 ${String(items.length)} 项`, `${String(items.length)} decision(s) awaiting you`, lang)),
       smBtn('primary', tr('全部按默认确认', 'Confirm all defaults', lang), () => run(store.answerMatterPendingItems({ matterId: matter.matterId })),
-        { disabled: busy, 'data-testid': `${testIdPrefix}-pending-all-${matter.matterId}` })),
+        { disabled: busy, 'data-testid': `${testIdPrefix}-pending-all-${matter.matterId}` }),
+    ]),
     ce('ul', { className: 'dsha-view-list', style: { margin: 0 } }, ...items.map(item => {
       const k = `${matter.matterId}:${item.id}`, val = answers[k] ?? ''
       return ce('li', { key: item.id, className: 'dsha-pending-row' },
@@ -135,6 +136,8 @@ export function renderMatterPendingBlock(opts: { store: CabinetClientStore; matt
 /** BUG-430: turn a UTC ISO instant into the principal's local `YYYY-MM-DD HH:mm` wall clock. */
 export const fmtLocalDateTime = (iso: string): string => { const d = new Date(iso), pad = (n: number): string => String(n).padStart(2, '0');
   return Number.isNaN(d.getTime()) ? iso.slice(0, 16).replace('T', ' ') : `${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` }
+/** BUG-466: localize ISO UTC timestamps in schedule chips while preserving human labels. */
+export const fmtScheduleAt = (raw?: string): string => (raw === undefined ? '' : (/^\d{4}-\d{2}-\d{2}T/u.test(raw) ? fmtLocalDateTime(raw) : raw))
 export const flattenSchedules = (state: CabinetStateSnapshot) =>
   Object.entries(state.schedulesBySeat).flatMap(([seatId, list]) => {
     const seatName = state.manifest.seats.find(s => s.id === seatId)?.displayName ?? seatId
@@ -257,14 +260,14 @@ export const commitmentStatusTag = (row: Pick<CommitmentRow, 'status' | 'dueAt'>
 /** BUG-152: commitments rendered from parsed rows — no `<!-- … -->` metadata, no cancelled rows. */
 export function renderCommitmentList(markdown: string | undefined, emptyHint: string, lang: 'zh' | 'en', maxRows = 12): El {
   const rows = parseCommitmentRows(markdown ?? '').filter(r => r.status !== 'cancelled')
-  return rows.length === 0 ? ce('div', { className: 'dsha-view-muted' }, emptyHint)
+  return rows.length === 0 ? muted(emptyHint)
     : ce('ul', { className: 'dsha-view-list' },
-      ...rows.slice(0, maxRows).map(row =>
-        ce('li', { key: row.id, 'data-testid': `dsha-commit-${row.id}` }, ce('span', undefined, ...renderInlineBold(row.text)), commitmentStatusTag(row, lang))))
+      ...rows.slice(0, maxRows).map(r =>
+        ce('li', { key: r.id, 'data-testid': `dsha-commit-${r.id}` }, ce('span', undefined, ...renderInlineBold(r.text)), commitmentStatusTag(r, lang))))
 }
 export function renderReadableBullets(text: string | undefined, emptyHint: string, maxLines = 16): El {
   const items = parseMemoryItems(text)
-  return items.length === 0 ? ce('div', { className: 'dsha-view-muted' }, emptyHint)
+  return items.length === 0 ? muted(emptyHint)
     : ce('ul', { className: 'dsha-view-list' }, ...items.slice(0, maxLines).map((item, i) => ce('li', { key: String(i) }, ...renderInlineBold(item.text))))
 }
 /** Native `PresentedFileCard`-aligned 62px R16 clickable deliverable card (zero bulky full-width CTA buttons). */
@@ -286,6 +289,10 @@ export function renderDeliverableCard(item: CabinetDeliverableSummary, opts: { t
 export const svgBox = (size: number, viewBox: string, extra: Record<string, unknown>, ...children: Array<El>): El =>
   ce('svg', { width: size, height: size, viewBox, fill: 'none', 'aria-hidden': true, ...extra }, ...children)
 export const openSchedulesPanel = (ctx: ClientContext): void => { try { ctx.layout?.selectPanel('schedules') } catch { /* optional */ } }
+export const openUntrustedConflict = (ctx: ClientContext, panelId: string, lang: 'zh' | 'en', onFallback: (msg: string) => void): void => {
+  if (ctx.layout?.selectPanel) { ctx.layout.selectPanel(panelId); return }
+  onFallback(tr('外部来源的覆盖请在「记忆与成果」里确认后再采纳。', 'External-source overwrite: confirm in Memory & Vault.', lang))
+}
 export const deliverableOrFallback = (state: CabinetStateSnapshot, dir: string): CabinetDeliverableSummary => state.deliverables.find(item => item.dir === dir)
   ?? { dir, title: dir.split('/').pop() ?? dir, files: [], updatedAt: '' }
 export function renderConflictDiffCard(c: MemoryConflict, opts: {
@@ -296,19 +303,19 @@ export function renderConflictDiffCard(c: MemoryConflict, opts: {
   return ce('div', { key: c.id, className: 'dsha-view-item', 'data-testid': `${testIdPrefix}-${c.id}` }, metaRow,
     !hideDefaultUntrustedTag && c.untrusted ? NTag({ tone: 'warning', children: tr('源自外部网页/不可信来源 · 需核对后再采纳', 'Untrusted web provenance — verify before accepting', lang) }) : null,
     NDiffBlock({ path: c.targetFile, oldText: c.existingClaim, newText: c.proposedClaim, lang }),
-    ce('div', { className: 'dsha-cab-row', style: { justifyContent: 'flex-end' } },
-      smBtn('outline', keepLabel ?? tr('保留原样', 'Keep current', lang), onKeep,
-        { disabled: busy, 'data-testid': `${testIdPrefix}-keep-${c.id}` }),
-          smBtn('primary', armed ? tr('再次点击确认覆盖', 'Click again to overwrite', lang) : (acceptLabel ?? tr('采纳新规矩', 'Accept new', lang)), onAccept,
-            { disabled: busy, 'data-testid': `${testIdPrefix}-accept-${c.id}` })))
+    row([
+      smBtn('outline', keepLabel ?? tr('保留原样', 'Keep current', lang), onKeep, { disabled: busy, 'data-testid': `${testIdPrefix}-keep-${c.id}` }),
+      smBtn('primary', armed ? tr('再次点击确认覆盖', 'Click again to overwrite', lang) : (acceptLabel ?? tr('采纳新规矩', 'Accept new', lang)), onAccept,
+        { disabled: busy, 'data-testid': `${testIdPrefix}-accept-${c.id}` }),
+    ], { style: { justifyContent: 'flex-end' } }))
 }
 export function renderProposalsCard(proposals: readonly MemoryProposalRecord[],
   opts: { testId: string; busy: boolean; lang: 'zh' | 'en'; onConfirm: (id: string) => void; onDismiss: (id: string) => void }): El | null {
   if (proposals.length === 0) return null; const { testId, busy, lang, onConfirm, onDismiss } = opts
-  return ce('div', { className: 'dsha-cab-card', 'data-testid': testId },
+  return card([
     ce('div', { className: 'dsha-sec-hd' }, ce('span', { className: 'dsha-sec-title' }, NIcon('Think', 14), tr(`待确认的新记忆（${String(proposals.length)}）`, `Pending Memories (${String(proposals.length)})`, lang))),
-    ce('div', { className: 'dsha-view-stack' },
-      ...proposals.map(p => ce('div', { key: p.id, className: 'dsha-mem-item' }, ce('span', { style: { flex: 1, minWidth: 0 } }, p.bullet),
-        ce('div', { className: 'dsha-cab-row', style: { flexShrink: 0 } }, smBtn('ghost', tr('忽略', 'Ignore', lang), () => onDismiss(p.id), { disabled: busy }),
-          smBtn('primary', tr('确认记住', 'Confirm', lang), () => onConfirm(p.id), { disabled: busy }))))))
+    stack(proposals.map(p => ce('div', { key: p.id, className: 'dsha-mem-item' }, ce('span', { style: { flex: 1, minWidth: 0 } }, p.bullet),
+      row([smBtn('ghost', tr('忽略', 'Ignore', lang), () => onDismiss(p.id), { disabled: busy }),
+        smBtn('primary', tr('确认记住', 'Confirm', lang), () => onConfirm(p.id), { disabled: busy })], { style: { flexShrink: 0 } })))),
+  ], { 'data-testid': testId })
 }

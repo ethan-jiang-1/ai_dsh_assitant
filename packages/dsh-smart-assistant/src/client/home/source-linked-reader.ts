@@ -38,20 +38,22 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
     ? t(`席位自报（未经宿主复算）${reader.verificationTrustReason !== undefined ? ` · ${reader.verificationTrustReason}` : ''}`,
       `Seat-declared, not recomputed by the host${reader.verificationTrustReason !== undefined ? ` · ${reader.verificationTrustReason}` : ''}`)
     : reader.verificationHeader ?? t('机械复核结果', 'Deterministic verification')
+  const lbl = (txt: string, extra?: Record<string, unknown>) => ce('div', { className: 'dsha-reader-label', ...extra }, txt)
+  const tabBtn = (on: boolean, testId: string, onClick: () => void, txt: string, key?: string) =>
+    ce('button', { ...(key ? { key } : {}), type: 'button', role: 'tab', 'aria-selected': on, className: `dsha-reader-tab${on ? ' on' : ''}`, 'data-testid': testId, onClick }, txt)
   const summaryNodes = showSummary ? [
-    !wide && reader.verificationTrust === 'seat-declared'
-      ? ce('div', { key: 'trust-warn', className: 'dsha-reader-label', 'data-testid': 'dsha-reader-trust-warn', style: { color: 'var(--dsha-warn)', marginBottom: '6px' } }, trustLabel) : null,
+    !wide && reader.verificationTrust === 'seat-declared' ? lbl(trustLabel, { key: 'trust-warn', 'data-testid': 'dsha-reader-trust-warn', style: { color: 'var(--dsha-warn)', marginBottom: '6px' } }) : null,
     reader.facts.length > 0 ? ce('section', { key: 'facts' },
-      ce('div', { className: 'dsha-reader-label' }, t('事实（点击查看原文出处）', 'Facts (click to inspect source)')),
-      ...reader.facts.map(f => ce('button', {
-        key: f.id, type: 'button', className: `dsha-reader-item${f.active ? ' linked' : ''}`, 'data-testid': `dsha-reader-fact-${f.id}`,
-        onClick: () => { reader.onSelectFact(f.id); if (!wide && f.citation !== undefined) setPane('evidence') },
-      }, f.text, f.citation === undefined ? null : ce('span', { className: 'dsha-reader-cite' }, f.citation)))) : null,
-    reader.assumptions.length > 0 ? ce('section', { key: 'assump' },
-      ce('div', { className: 'dsha-reader-label' }, t('假设', 'Assumptions')),
+      lbl(reader.facts.some(f => f.citation !== undefined) ? t('事实（点击查看原文出处）', 'Facts (click to inspect source)') : t('事实', 'Facts')),
+      ...reader.facts.map(f => (f.citation !== undefined
+        ? ce('button', {
+          key: f.id, type: 'button', className: `dsha-reader-item${f.active ? ' linked' : ''}`, 'data-testid': `dsha-reader-fact-${f.id}`,
+          onClick: () => { reader.onSelectFact(f.id); if (!wide) setPane('evidence') },
+        }, f.text, ce('span', { className: 'dsha-reader-cite' }, f.citation))
+        : ce('div', { key: f.id, className: 'dsha-reader-item', 'data-testid': `dsha-reader-fact-${f.id}`, style: { cursor: 'default' } }, f.text)))) : null,
+    reader.assumptions.length > 0 ? ce('section', { key: 'assump' }, lbl(t('假设', 'Assumptions')),
       ...reader.assumptions.map((item, i) => ce('div', { key: `a:${String(i)}`, className: 'dsha-reader-item', style: { cursor: 'default' } }, item))) : null,
-    reader.recommendations.length > 0 ? ce('section', { key: 'rec' },
-      ce('div', { className: 'dsha-reader-label' }, t('建议', 'Recommendations')),
+    reader.recommendations.length > 0 ? ce('section', { key: 'rec' }, lbl(t('建议', 'Recommendations')),
       ...reader.recommendations.map((item, i) => ce('div', { key: `r:${String(i)}`, className: 'dsha-reader-item', style: { cursor: 'default', background: 'var(--dsha-accent-tint)' } }, item))) : null,
     reader.fallbackMarkdown !== undefined
       ? ce(MarkdownSafe, { key: 'md', content: reader.fallbackMarkdown,
@@ -59,34 +61,27 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
   ] : []
   const evidenceNodes = showEvidence ? [
     hasVerHead ? ce('section', { key: 'ver' },
-      ce('div', { className: 'dsha-reader-label', 'data-testid': 'dsha-reader-verification-head',
-        style: { color: reader.verificationTrust === 'seat-declared' ? 'var(--dsha-warn)' : 'var(--dsha-success)' } }, trustLabel),
+      lbl(trustLabel, { 'data-testid': 'dsha-reader-verification-head', style: { color: reader.verificationTrust === 'seat-declared' ? 'var(--dsha-warn)' : 'var(--dsha-success)' } }),
       reader.verificationRows.length > 0
         ? ce('div', { style: { overflowX: 'auto' } },
           ce('table', { className: 'dsha-reader-table' }, ce('tbody', undefined, ...reader.verificationRows.map((row, i) => ce('tr', { key: String(i) },
-        ce('td', undefined, row.ok === true ? ce('strong', undefined, row.label) : row.label),
-        ce('td', { className: 'dsha-reader-mono', style: { textAlign: 'right', ...(row.ok === true ? { color: 'var(--dsha-success)' } : {}) } }, row.value)))))) : null) : null,
-    reader.scriptLines.length > 0
-      ? ce('section', { key: 'scr' }, ce('div', { className: 'dsha-reader-label' }, reader.scriptTitle ?? t('核验脚本', 'Verification script')), renderCodePre(reader.scriptLines, false)) : null,
+            ce('td', undefined, row.ok === true ? ce('strong', undefined, row.label) : row.label),
+            ce('td', { className: 'dsha-reader-mono', style: { textAlign: 'right', ...(row.ok === true ? { color: 'var(--dsha-success)' } : {}) } }, row.value)))))) : null) : null,
+    reader.scriptLines.length > 0 ? ce('section', { key: 'scr' }, lbl(reader.scriptTitle ?? t('核验脚本', 'Verification script')), renderCodePre(reader.scriptLines, false)) : null,
     reader.sourceLines.length > 0
-      ? ce('section', { key: 'src' }, ce('div', { className: 'dsha-reader-label', 'data-testid': 'dsha-reader-src-label' }, reader.sourceTitle ?? t('原文片段', 'Source excerpt')),
+      ? ce('section', { key: 'src' }, lbl(reader.sourceTitle ?? t('原文片段', 'Source excerpt'), { 'data-testid': 'dsha-reader-src-label' }),
         renderCodePre(reader.sourceLines, true, 'dsha-reader-src-code')) : null,
   ] : []
 
   return ce('div', { className: `dsha-reader${wide ? ' dsha-reader-wide' : ''}`, 'data-testid': 'dsha-source-linked-reader', tabIndex: -1, onKeyDown },
     ce('div', { className: 'dsha-reader-head' },
-      ce('div', { className: 'dsha-cab-row' },
-        ce('strong', { style: { fontSize: '14px' } }, reader.title),
+      ce('div', { className: 'dsha-cab-row' }, ce('strong', { style: { fontSize: '14px' } }, reader.title),
         reader.attributionBadge === undefined ? null : ce('span', { className: 'dsha-reader-pill' }, reader.attributionBadge)),
       reader.bundleFiles && reader.bundleFiles.length > 1 && reader.onSelectFile ? ce('div', { className: 'dsha-reader-tabs', role: 'tablist', 'data-testid': 'dsha-reader-files' },
-        ...reader.bundleFiles.map(f =>
-          ce('button', { key: f, type: 'button', role: 'tab', 'aria-selected': f === reader.activeFile, className: `dsha-reader-tab${f === reader.activeFile ? ' on'
-            : ''}`, 'data-testid': `dsha-reader-file-${f}`, onClick: () => reader.onSelectFile!(f) }, f))) : null),
+        ...reader.bundleFiles.map(f => tabBtn(f === reader.activeFile, `dsha-reader-file-${f}`, () => reader.onSelectFile!(f), f, f))) : null),
     !wide && hasEvidence ? ce('div', { className: 'dsha-reader-tabs', role: 'tablist' },
-      ce('button', { type: 'button', role: 'tab', 'aria-selected': pane === 'summary', className: `dsha-reader-tab${pane === 'summary' ? ' on'
-        : ''}`, 'data-testid': 'dsha-reader-tab-summary', onClick: () => setPane('summary') }, t('核验结论与事实', 'Facts & Conclusions')),
-      ce('button', { type: 'button', role: 'tab', 'aria-selected': pane === 'evidence', className: `dsha-reader-tab${pane === 'evidence' ? ' on'
-        : ''}`, 'data-testid': 'dsha-reader-tab-evidence', onClick: () => setPane('evidence') }, t('算术表与原文行号', 'Verify & Source'))) : null,
+      tabBtn(pane === 'summary', 'dsha-reader-tab-summary', () => setPane('summary'), t('核验结论与事实', 'Facts & Conclusions')),
+      tabBtn(pane === 'evidence', 'dsha-reader-tab-evidence', () => setPane('evidence'), t('算术表与原文行号', 'Verify & Source'))) : null,
     ce('div', { className: 'dsha-reader-body', ref: bodyRef },
       showSummary ? ce('div', { className: 'dsha-reader-col' }, ...summaryNodes) : null,
       showEvidence ? ce('div', { className: 'dsha-reader-col' }, ...evidenceNodes) : null))

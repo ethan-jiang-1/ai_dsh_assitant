@@ -933,8 +933,27 @@ describe('Phase 3 native desktop UI slots', () => {
     const m = mount(React.createElement(Panel as () => React.ReactElement))
     await act(async () => { (m.el.querySelector('[data-testid="dsha-seat-add"]') as HTMLButtonElement).click(); await Promise.resolve() })
     await act(async () => { (m.el.querySelector('[data-testid="dsha-seat-submit"]') as HTMLButtonElement).click(); await Promise.resolve() })
-    expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.textContent).toContain('席位 ID 须为小写字母')
+    // BUG-469: empty submit validates the visible Display name field first instead of the hidden Seat ID
+    expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.textContent).toContain('请填写席位显示名称')
     expect(calls.some(c => c.url === 'api/cabinet.seat')).toBe(false)
+
+    // BUG-468: switching preset to cabinet-external downgrades dir classification from confidential to internal in both state & DOM
+    const presetSel = m.el.querySelector('[data-testid="dsha-seat-preset"]') as HTMLSelectElement
+    const dirInNew = m.el.querySelector('[data-testid="dsha-seat-dir-path"]') as HTMLInputElement
+    const setIn = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    const setSel = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!
+    await act(async () => {
+      setIn.call(dirInNew, '/tmp/ext-research')
+      dirInNew.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      setSel.call(presetSel, 'cabinet-external')
+      presetSel.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const addDirBtn = [...m.el.querySelectorAll('[data-testid="dsha-seat-form"] button')].find(b => b.textContent === '添加') as HTMLButtonElement
+    await act(async () => { addDirBtn.click() })
+    expect(m.el.querySelector('[data-testid="dsha-seat-form"]')?.textContent).toContain('/tmp/ext-research [只读 · internal]')
+    expect(m.el.querySelector('[data-testid="dsha-seat-form"]')?.textContent).not.toContain('/tmp/ext-research [只读 · confidential]')
 
     await act(async () => { (m.el.querySelector('[data-testid="dsha-seat-more-advisor-alpha"] button') as HTMLButtonElement).click(); await Promise.resolve() })
     const editAlpha = [...m.el.querySelectorAll('[data-testid="dsha-seat-card-advisor-alpha"] [role="menuitem"]')].find(b => b.textContent?.includes('编辑')) as HTMLButtonElement
@@ -3371,9 +3390,52 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(routinePosts.some(p => p.action === 'create' && (p.routine as { id?: string })?.id === 'weekly-risk')).toBe(true)
     expect(mRout.el.querySelector('[data-testid="dsha-routine-card-weekly-risk"]')).not.toBeNull()
 
-    await act(async () => { (mRout.el.querySelector('[data-testid="dsha-routine-del-weekly-risk"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    // BUG-474: deleting a routine requires explicit modal confirmation; cancel keeps it intact
+    await act(async () => { (mRout.el.querySelector('[data-testid="dsha-routine-del-weekly-risk"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    expect(routinePosts.some(p => p.action === 'delete' && p.id === 'weekly-risk')).toBe(false)
+    await act(async () => { (mRout.el.querySelector('[data-testid="dsha-routine-del-cancel"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    expect(mRout.el.querySelector('[data-testid="dsha-routine-card-weekly-risk"]')).not.toBeNull()
+
+    await act(async () => { (mRout.el.querySelector('[data-testid="dsha-routine-del-weekly-risk"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    await act(async () => { (mRout.el.querySelector('[data-testid="dsha-routine-del-confirm"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     expect(routinePosts.some(p => p.action === 'delete' && p.id === 'weekly-risk')).toBe(true)
     expect(mRout.el.querySelector('[data-testid="dsha-routine-card-weekly-risk"]')).toBeNull()
     mRout.unmount()
+  })
+
+  it('BUG-470: MemoryHubPanel provides a one-click Forget button on manually-added entries without provenance proposals', async () => {
+    let userMd = '# 我的画像\n- 手动输入的临时偏好\n- 长期保留偏好\n'
+    const saves: Array<{ key: string; content: string }> = []
+    const store = new CabinetClientStore(async (url, init) => {
+      if (url.startsWith('api/cabinet.file') && (!init?.method || init.method === 'GET')) {
+        const key = new URL(url, 'http://localhost').searchParams.get('key')
+        return Response.json({ ok: true, key, content: key === 'USER.md' ? userMd : '', sha256: 'sha-470' })
+      }
+      if (url === 'api/cabinet.file' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { key: string; content: string }
+        saves.push(body)
+        if (body.key === 'USER.md') userMd = body.content
+        return Response.json({ ok: true })
+      }
+      return Response.json({
+        ok: true, dataDir: '/tmp/c', deskDir: '/tmp/d', primarySeatId: 'chief',
+        manifest: { schemaVersion: 1, revision: 1, deskDir: '/tmp/d', seats: [{ id: 'chief', displayName: '主理人', roleSummary: '统筹', preset: 'cabinet-general', clearance: 'internal', canDispatch: true, canConsult: [], authorizedDirs: [], skills: [], badge: '主', color: '#0f766e', primary: true, currentSessionId: 'sess-1' }] },
+        conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, memoryProposals: [], memoryProposalHistory: [], routines: [],
+      })
+    })
+    await store.refresh()
+    const { createMemoryHubPanel } = await import('../../packages/dsh-smart-assistant/src/client/memory-hub-panel.ts')
+    const Hub = createMemoryHubPanel({ root: {}, effect: fn => fn() }, store)
+    const m = mount(React.createElement(Hub))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    const forgetBtn = m.el.querySelector('[data-testid="dsha-memhub-user-forget-1"]') as HTMLButtonElement | null
+    expect(forgetBtn).not.toBeNull()
+    expect(forgetBtn?.textContent).toBe('别记')
+    await act(async () => { forgetBtn!.click(); await Promise.resolve(); await Promise.resolve() })
+    expect(saves).toHaveLength(1)
+    expect(saves[0]?.key).toBe('USER.md')
+    expect(saves[0]?.content).not.toContain('手动输入的临时偏好')
+    expect(saves[0]?.content).toContain('长期保留偏好')
+    m.unmount()
   })
 })

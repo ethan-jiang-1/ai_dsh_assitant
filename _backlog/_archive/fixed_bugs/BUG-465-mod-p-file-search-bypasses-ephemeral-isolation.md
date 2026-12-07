@@ -12,11 +12,11 @@ opened: 2026-12-07
 
 - 读码 `vendor/dsh/packages/client/ui-sidebar-files/src/client/index.ts:131-138`：DSH 0.2.2 新注册 `KeyP`（Desktop `Mod+P`、Web `Alt+Mod+P`）快捷键，直接打开右侧边栏 `files` 标签并聚焦全工作区搜索。
 - 实机 Chrome CDP（`probe-b7.mjs` `B7-2-ALT-CMD-P`）派发 `Alt+Meta+P` 后右侧栏立即展开 648px 显示 `文件 / deliverables / inbox / README.md`。
-- [`packages/dsh-smart-assistant/src/client/brand-and-home.ts`](../../packages/dsh-smart-assistant/src/client/brand-and-home.ts) `onKeyDown` 仅拦截 `KeyK/N/O/G/F/A`，对 DSH 0.2.2 新增的 `KeyP` 完全放行。
+- [`packages/dsh-smart-assistant/src/client/brand-and-home.ts`](../../../packages/dsh-smart-assistant/src/client/brand-and-home.ts) `onKeyDown` 仅拦截 `KeyK/N/O/G/F/A`，对 DSH 0.2.2 新增的 `KeyP` 完全放行。
 
 ## 根因（读码确认）
 
-- [`packages/dsh-smart-assistant/src/client/brand-and-home.ts`](../../packages/dsh-smart-assistant/src/client/brand-and-home.ts) 快捷键捕获层未同步覆盖 DSH 0.2.2 `ui-sidebar-files` 新注册的 `KeyP`（`Alt+Mod+P` / `Mod+P`）在临时对话（`isEphemeral`）下的隔离约束。
+- [`packages/dsh-smart-assistant/src/client/brand-and-home.ts`](../../../packages/dsh-smart-assistant/src/client/brand-and-home.ts) 快捷键捕获层未同步覆盖 DSH 0.2.2 `ui-sidebar-files` 新注册的 `KeyP`（`Alt+Mod+P` / `Mod+P`）在临时对话（`isEphemeral`）下的隔离约束。
 
 ## 复现
 
@@ -26,10 +26,15 @@ opened: 2026-12-07
 
 ## 修复方案（选定）
 
-- 在 [`packages/dsh-smart-assistant/src/client/brand-and-home.ts`](../../packages/dsh-smart-assistant/src/client/brand-and-home.ts) `onKeyDown` 中增加 `(isAlt || isBare) && e.code === 'KeyP'` 检查：当当前无打开面板且活动会话经 `scopeSessionContext(st, sid).isEphemeral` 判为临时对话（且 `store.getSnapshot().ready === true`）时，拦截事件并弹出中英双语提示 Toast，引导用户切回私人主理人或具体事项；在主理人、事项与专席会话内正常放行 DSH 0.2.2 文件搜索。
+- 在 [`packages/dsh-smart-assistant/src/client/brand-and-home.ts`](../../../packages/dsh-smart-assistant/src/client/brand-and-home.ts) `onKeyDown` 中增加 `(isAlt || isBare) && e.code === 'KeyP'` 检查：当当前无打开面板且活动会话经 `scopeSessionContext(st, sid).isEphemeral` 判为临时对话（且 `store.getSnapshot().ready === true`）时，拦截事件并弹出中英双语提示 Toast，引导用户切回私人主理人或具体事项；在主理人、事项与专席会话内正常放行 DSH 0.2.2 文件搜索。
 
 ## 修好定义
 
 1. 临时对话下按 Web `Alt+⌘P`（及 Desktop `⌘P`）被捕获阻断，弹出隔离提示 Toast，不打开右栏文件树。
 2. 主理人主场、专事与专席会话按 `Alt+⌘P` / `⌘P` 不受影响，继续正常使用 DSH 0.2.2 文件搜索。
 3. 新增单测（先红后绿）+ `pnpm check` 全绿。
+
+## 验收证据
+
+- [`tests/client/action-board-and-native-ux.spec.ts`](../../../tests/client/action-board-and-native-ux.spec.ts)：新增 `BUG-465` 回归，验证临时对话下 Web `Alt+⌘P` 与 Desktop `⌘P` 均被捕获拦截（`defaultPrevented === true`），而主理人客厅会话放行（`defaultPrevented === false`）。
+- `pnpm check`（536/536 单测、17/17 门禁）与 `pnpm check:ui`（`walk: green`）全绿。

@@ -15,7 +15,7 @@ opened: 2026-12-07
 
 ## 根因（读码确认）
 
-- [`packages/dsh-smart-assistant/src/client/memory-hub-panel.ts`](../../packages/dsh-smart-assistant/src/client/memory-hub-panel.ts) 第 227–229 行仅当 `proposal?.status === 'applied'` 时才渲染「别记」按钮，未给无 `proposal` 记录的直写/手动/快速记住条目提供 `updateMemoryLine(files[key], item.lineIndex, '')` + `saveWithUndo` 删除动作。
+- [`packages/dsh-smart-assistant/src/client/memory-hub-panel.ts`](../../../packages/dsh-smart-assistant/src/client/memory-hub-panel.ts) 第 227–229 行仅当 `proposal?.status === 'applied'` 时才渲染「别记」按钮，未给无 `proposal` 记录的直写/手动/快速记住条目提供 `updateMemoryLine(files[key], item.lineIndex, '')` + `saveWithUndo` 删除动作。
 
 ## 复现
 
@@ -25,7 +25,7 @@ opened: 2026-12-07
 
 ## 修复方案（选定）
 
-- 在 [`packages/dsh-smart-assistant/src/client/memory-hub-panel.ts`](../../packages/dsh-smart-assistant/src/client/memory-hub-panel.ts) 对所有 `cardReady` 的记忆行统一提供「别记」（`Forget`）按钮：
+- 在 [`packages/dsh-smart-assistant/src/client/memory-hub-panel.ts`](../../../packages/dsh-smart-assistant/src/client/memory-hub-panel.ts) 对所有 `cardReady` 的记忆行统一提供「别记」（`Forget`）按钮：
   - 若存在 `proposal?.status === 'applied'`，继续走 `store.resolveMemoryProposal(proposal.id, 'revert')`（同步回滚提案状态）；
   - 否则走 `saveWithUndo(key, updateMemoryLine(files[key] ?? '', item.lineIndex, ''), t('已剔除这条记忆', 'Forgotten'))`，带一键「撤销」Toast 与 `expectedSha256` 并发保护。
 
@@ -34,3 +34,9 @@ opened: 2026-12-07
 1. 「快速记住」与手动编辑写入的记忆行均显示「别记」（`data-testid="${testId}-forget-${lineIndex}"`）按钮。
 2. 点击「别记」可安全删除该条记忆并弹出带「撤销」的成功 Toast，点击「撤销」可恢复原条目。
 3. 客户端单测（先红后绿）+ 实机 Chrome CDP 复测全绿。
+
+## 验收证据
+
+- [`tests/client/cabinet-ui-slots.spec.ts`](../../../tests/client/cabinet-ui-slots.spec.ts)：新增 `BUG-470` 回归，验证无提案来源的手动记忆条目渲染「别记」按钮，点击后经 `api/cabinet.file` 精准删除该行并保留其他条目（自带撤销 Toast）。
+- 实机 Chrome CDP 复测：`BUG-470 -> { ok: true, totalRows: 13, manualRows: 4, missingForget: 0 }`。
+- `pnpm check`（536/536 单测、17/17 门禁）与 `pnpm check:ui`（`walk: green`）全绿。

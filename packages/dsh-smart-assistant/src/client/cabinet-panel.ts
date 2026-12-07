@@ -2,18 +2,21 @@
 import type { AuthorizedDir, CabinetPresetId, ClearanceLevel, KnowledgeClassification, SeatReasoningEffort, SeatSpec } from 'cabinet-core'
 import type { CabinetClientStore } from './api'
 import { findPrimarySeat, isSeatRunning, useCabinetState } from './api'
-import { autoSlug, registerNavPanel, renderConflictDiffCard } from './chrome/cards'
+import { autoSlug, openUntrustedConflict, registerNavPanel, renderConflictDiffCard } from './chrome/cards'
 import type { ClientContext, DirectoryListingView } from './chrome/contracts'
 import { fmtErr, tr, useT } from './chrome/i18n'
-import { NIcon, NMenu, NModal, NStateDot, NTag, NTextShimmer, cabCard as card, cabMuted as muted, cabRow as row, cabStack as stack, onVal, showCabinetToast, smBtn as btn } from './chrome/primitives'
+import { NIcon, NMenu, NModal, NStateDot, NTag, NTextShimmer, cabBetween as between, cabCard as card, cabMuted as muted, cabRow as row, cabStack as stack, onVal, showCabinetToast,
+  smBtn as btn } from './chrome/primitives'
 import { createElement as ce, reactSurface, readOptionalService, type El } from './chrome/runtime'
 import { clearanceLabel, seatBadge, tierLabel } from './sidebar-slots'
+import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
 
+const CAB_DIR_ERR = '不能将幕僚数据目录或保留子目录设为工作台，请改选独立干净目录。'
 const DESK_ERR_ZH: Readonly<Record<string, string>> = {
   plugin_package: '不能将包含插件源码的目录设为工作台，请改选独立干净目录。',
   sessions: '禁止将 DSH 会话目录设为工作台，请改选独立干净目录。',
-  cabinet_home: '不能将幕僚数据目录或保留子目录设为工作台，请改选独立干净目录。',
-  reserved_subdir: '不能将幕僚数据目录或保留子目录设为工作台，请改选独立干净目录。',
+  cabinet_home: CAB_DIR_ERR,
+  reserved_subdir: CAB_DIR_ERR,
 }
 function deskErrText(r: { error?: string; errorCode?: string; forbiddenReason?: string }, lang: 'zh' | 'en'): string {
   if (lang === 'en') return r.error ?? 'Invalid desk path.'
@@ -54,11 +57,13 @@ const auditTone = (o: string): 'danger' | 'warning' | 'success' => /deny|denied|
 const fmtTime = (iso: string): string => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso.slice(11, 19) : d.toLocaleTimeString([], { hour12: false }) }
 const RELOCATE_STEPS = (lang: 'zh' | 'en'): readonly string[] =>
   tr('1.校验目录,2.迁移文件并补齐骨架,3.新建会话,4.迁入日程,5.切换清单,6.归档旧台', '1.Validated,2.Migrated files & scaffolded,3.New sessions,4.Migrated schedules,5.Switched manifest,6.Archived old', lang).split(',')
-const opt = (value: string, label: string) => ce('option', { value }, label)
+const clampDirClass = (preset: CabinetPresetId, cls: KnowledgeClassification): KnowledgeClassification => (preset === 'cabinet-external' && cls === 'confidential' ? 'internal' : cls)
+const clampDirsForPreset = (dirs: readonly AuthorizedDir[], preset: CabinetPresetId): AuthorizedDir[] =>
+  preset === 'cabinet-external' ? dirs.map(d => (d.classification === undefined || d.classification === 'confidential' ? { ...d, classification: 'internal' as const } : d)) : [...dirs]
 const inp = (value: string, onChange: (v: string) => void, extra?: Record<string, unknown>) =>
   ce('input', { className: 'dsha-cab-in', value, onChange: onVal(onChange), ...extra })
 const sel = (value: string, onChange: (v: string) => void, opts: ReadonlyArray<readonly [string, string]>, extra?: Record<string, unknown>) =>
-  ce('select', { className: 'dsha-cab-in', value, onChange: onVal(onChange), ...extra }, ...opts.map(([v, l]) => opt(v, l)))
+  ce('select', { className: 'dsha-cab-in', value, onChange: onVal(onChange), ...extra }, ...opts.map(([v, l]) => ce('option', { value: v }, l)))
 
 export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore): () => El {
   return function CabinetMainPanel() {
@@ -105,16 +110,16 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
           setSavedText(r.content); setSavedSha(r.sha256); setFileLoad({ state: 'ready', key: fileKey }); setFileText(cached.draft)
           if (cached.base !== r.content) setNotice({ text: t('磁盘文件在离开期间已被更新，已保留你未保存的草稿（可保存覆盖或点放弃修改）。', 'Disk file changed while away; kept your unsaved draft.'), tone: 'warn' })
         }
-      }, (e: unknown) => { if (!off && aliveRef.current) { setFileLoad({ state: 'error' }); setNotice({ text: fmtErr(e, lang), tone: 'err' }) } })
+      }, (e: unknown) => { if (!off && aliveRef.current) { setFileLoad({ state: 'error' }); setErr(e) } })
       return () => { off = true }
     }, [tab, fileKey])
 
     const clearErr = (): void => { setNotice(undefined); store.setError(undefined) }
+    const setErr = (e: unknown): void => setNotice({ text: fmtErr(e, lang), tone: 'err' })
+    const setOk = (m: string): void => { setNotice({ text: m, tone: 'ok' }); showCabinetToast(m, { tone: 'success' }) }
     const runAction = (work: Promise<unknown>, okMsg: string): void => {
       clearErr()
-      void work.then(() => { setNotice({ text: okMsg, tone: 'ok' }); showCabinetToast(okMsg, { tone: 'success' }) }, (e: unknown) => {
-        const m = fmtErr(e, lang); setNotice({ text: m, tone: 'err' }); showCabinetToast(m, { tone: 'warning' })
-      })
+      void work.then(() => setOk(okMsg), (e: unknown) => { const m = fmtErr(e, lang); setNotice({ text: m, tone: 'err' }); showCabinetToast(m, { tone: 'warning' }) })
     }
     const browseErr = (e: unknown): void => setNotice({
       text: (e instanceof Error && (e.name === 'DirectoryBrowseError' || e.message.includes('browse capability')))
@@ -155,7 +160,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
         if (stopGuard !== undefined) { relocStopRef.current = stopGuard; relocTimerRef.current = setTimeout(() => { stopGuard(); relocStopRef.current = undefined }, 600) }
       }, (e: unknown) => {
         if (relocTimerRef.current !== undefined) clearTimeout(relocTimerRef.current); stopGuard?.(); relocStopRef.current = undefined
-        if (aliveRef.current) setNotice({ text: fmtErr(e, lang), tone: 'err' })
+        if (aliveRef.current) setErr(e)
       })
     }
     const openDraft = (next: SeatDraft | undefined): void => {
@@ -164,7 +169,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     const openDirect = (seat: SeatSpec): void => {
       if (openingRef.current === seat.id) return
       openingRef.current = seat.id; setOpeningSeatId(seat.id); clearErr()
-      void store.openSeatDirect(seat.id).then(sid => ctx.uiWorkspace?.openSession(sid), (e: unknown) => setNotice({ text: fmtErr(e, lang), tone: 'err' }))
+      void store.openSeatDirect(seat.id).then(sid => ctx.uiWorkspace?.openSession(sid), setErr)
         .finally(() => { if (openingRef.current === seat.id) openingRef.current = undefined; setOpeningSeatId(prev => prev === seat.id ? undefined : prev) })
     }
     const submitDraft = (): void => {
@@ -172,15 +177,16 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
       const dname = draft.displayName.trim(), rawSid = draft.id.trim()
       const sid = draft.mode !== 'edit' && rawSid === '' && dname !== '' ? autoSlug('seat', dname, state.manifest.seats.map(s => s.id), 32) : rawSid
       const role = draft.roleSummary.trim(), color = draft.color.trim(), badge = draft.badge.trim() || Array.from(dname)[0] || '幕', pendingDir = draft.mode !== 'clone' ? newDirPath.trim() : ''
-      const errMsg = draft.mode !== 'edit' && !/^[a-z0-9][a-z0-9-]{0,31}$/u.test(sid) ? t('席位 ID 须为小写字母、数字或连字符（如 legal）。', 'Seat ID must use lowercase letters, digits, or hyphens.')
-        : draft.mode !== 'edit' && state.manifest.seats.some(s => s.id === sid) ? t(`席位 ID「${sid}」已存在，请更换。`, `Seat ID "${sid}" already exists.`)
-          : dname === '' ? t('请填写席位显示名称。', 'Display name is required.')
+      const errMsg = dname === '' ? t('请填写席位显示名称。', 'Display name is required.')
+        : draft.mode !== 'edit' && !/^[a-z0-9][a-z0-9-]{0,31}$/u.test(sid) ? t('席位 ID 须为小写字母、数字或连字符（如 legal）。', 'Seat ID must use lowercase letters, digits, or hyphens.')
+          : draft.mode !== 'edit' && state.manifest.seats.some(s => s.id === sid) ? t(`席位 ID「${sid}」已存在，请更换。`, `Seat ID "${sid}" already exists.`)
             : draft.mode === 'edit' && role === '' ? t('请填写席位职责简介。', 'Role summary is required.')
               : !/^#[0-9a-fA-F]{3,8}$/u.test(color) ? t('色值须为十六进制颜色（如 #0f766e）。', 'Color must be a hex color (e.g. #0f766e).')
                 : pendingDir !== '' && !/^(?:\/|~\/)/u.test(pendingDir) ? t('授权目录须为绝对路径或 ~/ 开头。', 'Authorized directory must start with / or ~/.') : undefined
       if (errMsg !== undefined) { setNotice({ text: errMsg, tone: 'err' }); return }
-      const authorizedDirs = pendingDir !== '' && !draft.authorizedDirs.some(d => d.path === pendingDir && d.mode === newDirMode)
-        ? [...draft.authorizedDirs, { path: pendingDir, mode: newDirMode, ...(newDirClass !== 'confidential' ? { classification: newDirClass } : {}) }] : draft.authorizedDirs
+      const effDirClass = clampDirClass(draft.preset, newDirClass), baseDirs = clampDirsForPreset(draft.authorizedDirs, draft.preset)
+      const authorizedDirs = pendingDir !== '' && !baseDirs.some(d => d.path === pendingDir && d.mode === newDirMode)
+        ? [...baseDirs, { path: pendingDir, mode: newDirMode, ...(effDirClass !== 'confidential' ? { classification: effDirClass } : {}) }] : baseDirs
       const canConsult = draft.canConsultText.split(',').map(s => s.trim()).filter(Boolean)
       const routing = draft.whenToConsult.trim() !== '' ? { whenToConsult: draft.whenToConsult.trim() } : undefined
       const prevSkillCap = draft.mode === 'edit' ? state.manifest.seats.find(s => s.id === draft.id)?.capabilities?.skills : undefined
@@ -193,8 +199,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
       savingRef.current = true; clearErr(); setSaving(true)
       void store.mutateSeat(payload).then(res => {
         openDraft(undefined)
-        const m = res.rotated === true ? t('席位已保存，已自动开启新篇章并迁移日程以切换能力档位。', 'Seat saved; rotated to a fresh session for the new tier.') : t('席位已保存。', 'Seat saved.')
-        setNotice({ text: m, tone: 'ok' }); showCabinetToast(m, { tone: 'success' })
+        setOk(res.rotated === true ? t('席位已保存，已自动开启新篇章并迁移日程以切换能力档位。', 'Seat saved; rotated to a fresh session for the new tier.') : t('席位已保存。', 'Seat saved.'))
       }, (e: unknown) => setNotice({ text: fmtSeatErr(e, lang), tone: 'err' })).finally(() => { savingRef.current = false; setSaving(false) })
     }
     const fileKeys = ['USER.md', 'shared/MEMORY.md', 'shared/commitments.md', ...state.manifest.seats.flatMap(s => [`advisors/${s.id}/SOUL.md`, `advisors/${s.id}/MEMORY.md`])]
@@ -232,11 +237,11 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
           if (fileDirtyRef.current && !okOverwrite) { setNotice({ text: t('已采纳新观察落盘，当前编辑器保留未保存改动（请手动保存或切换文件刷新）。', 'Accepted to disk; kept your unsaved editor edits.'), tone: 'warn' }); return }
           applyFile(k, await store.readFile(k), true)
         }
-        const m = t('已采纳新观察。', 'Accepted proposed.'); setNotice({ text: m, tone: 'ok' }); showCabinetToast(m, { tone: 'success' })
-      }, (e: unknown) => setNotice({ text: fmtErr(e, lang), tone: 'err' })))
+        setOk(t('已采纳新观察。', 'Accepted proposed.'))
+      }, setErr))
     }
     const acceptConflict = (c: { id: string; targetFile: string; untrusted?: boolean }): void => {
-      if (c.untrusted === true) { setNotice({ text: t('外部来源的覆盖请在「记忆与成果」里确认后再采纳。', 'External-source overwrite: confirm in Memory & Vault.'), tone: 'warn' }); return }
+      if (c.untrusted === true) { openUntrustedConflict(ctx, CABINET_MEMORY_PANEL_ID, lang, text => setNotice({ text, tone: 'warn' })); return }
       const fb = fileKeys.includes(c.targetFile.trim()) ? c.targetFile.trim() : 'shared/MEMORY.md'
       if (fileKeyRef.current === fb && fileDirty) guardDirty('当前文件有未保存的修改，采纳新观察将用磁盘最新内容刷新编辑器并放弃未保存改动，是否继续？', 'Discard unsaved edits in this file and accept the proposed claim?', () => doAcceptConflict(c, true))
       else doAcceptConflict(c, false)
@@ -279,37 +284,37 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
         })
         else if (id === 'toggle') runAction(store.mutateSeat({ action: 'toggle-disabled', seatId: seat.id }), t('状态已更新。', 'Updated.'))
       }
-      const kbN = String(state.knowledgeBySeat?.[seat.id]?.length ?? 0), dirN = String(seat.authorizedDirs.length), scN = String(state.schedulesBySeat[seat.id]?.length ?? 0)
-      return card([
-        row([
-          row([
-            ce('span', { className: `dsha-seat-dot${isRun ? ' running' : ''}`, style: { background: seat.color || 'var(--dsha-accent)' } }, seatBadge(seat.badge, seat.displayName)),
-            ce('strong', { style: { minWidth: '0', overflowWrap: 'anywhere', fontWeight: 500 } }, seat.displayName), statusNode,
-          ], { style: { flex: '1', minWidth: '0', flexWrap: 'nowrap' } }),
-          NTag({ tone: seat.preset === 'cabinet-sealed' ? 'success' : seat.preset === 'cabinet-external' ? 'warning' : 'outline', children: sealText(seat.preset) }),
-        ], { style: { justifyContent: 'space-between', alignItems: 'flex-start' } }),
-        muted(seat.roleSummary),
-        row([
-          ce('span', { style: { fontSize: '11.5px', color: 'var(--dsw-alias-label-tertiary)' } },
-            `${clearanceLabel(seat.clearance, lang)} · ${t(`${kbN} 知识库`, `${kbN} KB`)} · ${t(`授权 ${dirN} 目录`, `${dirN} dirs`)} · ${t(`${scN} 项日程`, `${scN} sched`)}`),
-          row([
-            !seat.disabled ? btn('primary', isOpening ? t('打开中…', 'Opening…') : isPri ? (isBlank ? t('发起首轮对话', 'Start first chat') : t('回到主场对话', 'Open Home Chat')) : t('1v1 直连', '1v1 Direct'),
-              () => openDirect(seat), { disabled: isOpening, 'aria-busy': isOpening, 'data-testid': `dsha-seat-open-${seat.id}` }) : null,
-            NMenu({
-              open: openMenuSeatId === seat.id, align: 'end', side: 'bottom', portal: true, items: menuItems, 'data-testid': `dsha-seat-more-${seat.id}`,
-              onSelect: onMenuSelect, onClose: () => setOpenMenuSeatId(undefined),
-              anchor: btn('ghost', NIcon('Ellipsis', 15), () => setOpenMenuSeatId(prev => (prev === seat.id ? undefined : seat.id)),
-                { 'aria-label': t('更多操作', 'More actions'), 'aria-expanded': openMenuSeatId === seat.id, title: t('更多操作', 'More actions') }),
-            }),
-          ], { style: { gap: '6px' } }),
-        ], { style: { justifyContent: 'space-between', marginTop: 'auto', paddingTop: '4px' } })], { key: seat.id, 'data-testid': `dsha-seat-card-${seat.id}`, style: seat.disabled ? { opacity: 0.55 } : undefined })
+        const { id: sid } = seat
+        const kbN = state.knowledgeBySeat?.[sid]?.length ?? 0, dirN = seat.authorizedDirs.length, scN = state.schedulesBySeat[sid]?.length ?? 0
+        return card([
+          between([
+            row([ce('span', { className: `dsha-seat-dot${isRun ? ' running' : ''}`, style: { background: seat.color || 'var(--dsha-accent)' } }, seatBadge(seat.badge, seat.displayName)),
+              ce('strong', { style: { minWidth: '0', overflowWrap: 'anywhere', fontWeight: 500 } }, seat.displayName), statusNode], { style: { flex: '1', minWidth: '0', flexWrap: 'nowrap' } }),
+            NTag({ tone: seat.preset === 'cabinet-sealed' ? 'success' : seat.preset === 'cabinet-external' ? 'warning' : 'outline', children: sealText(seat.preset) }),
+          ], { style: { alignItems: 'flex-start' } }),
+          muted(seat.roleSummary),
+          between([
+            ce('span', { style: { fontSize: '11.5px', color: 'var(--dsw-alias-label-tertiary)' } },
+              `${clearanceLabel(seat.clearance, lang)} · ${t(`${String(kbN)} 知识库`, `${String(kbN)} KB`)} · ${t(`授权 ${String(dirN)} 目录`, `${String(dirN)} dirs`)} · ${t(`${String(scN)} 项日程`, `${String(scN)} sched`)}`),
+            row([
+              !seat.disabled ? btn('primary', isOpening ? t('打开中…', 'Opening…') : isPri ? (isBlank ? t('发起首轮对话', 'Start first chat') : t('回到主场对话', 'Open Home Chat')) : t('1v1 直连', '1v1 Direct'),
+                () => openDirect(seat), { disabled: isOpening, 'aria-busy': isOpening, 'data-testid': `dsha-seat-open-${sid}` }) : null,
+              NMenu({
+                open: openMenuSeatId === sid, align: 'end', side: 'bottom', portal: true, items: menuItems, 'data-testid': `dsha-seat-more-${sid}`,
+                onSelect: onMenuSelect, onClose: () => setOpenMenuSeatId(undefined),
+                anchor: btn('ghost', NIcon('Ellipsis', 15), () => setOpenMenuSeatId(prev => (prev === sid ? undefined : sid)),
+                  { 'aria-label': t('更多操作', 'More actions'), 'aria-expanded': openMenuSeatId === sid, title: t('更多操作', 'More actions') }),
+              }),
+            ], { style: { gap: '6px' } }),
+          ], { style: { marginTop: 'auto', paddingTop: '4px' } }),
+        ], { key: sid, 'data-testid': `dsha-seat-card-${sid}`, style: seat.disabled ? { opacity: 0.55 } : undefined })
     }
 
-    const editingPrimary = draft?.mode === 'edit' && primarySeat?.id === draft.id
-    const fullIn = { width: '100%', boxSizing: 'border-box' }
+    const editingPrimary = draft?.mode === 'edit' && primarySeat?.id === draft.id, fullIn = { width: '100%', boxSizing: 'border-box' }, col14 = { display: 'flex', flexDirection: 'column', gap: '14px' }
     const addAuthDir = (): void => {
       if (draft === undefined || !newDirPath.trim()) return
-      setDraft({ ...draft, authorizedDirs: [...draft.authorizedDirs, { path: newDirPath.trim(), mode: newDirMode, ...(newDirClass !== 'confidential' ? { classification: newDirClass } : {}) }] })
+      const effClass = clampDirClass(draft.preset, newDirClass)
+      setDraft({ ...draft, authorizedDirs: [...draft.authorizedDirs, { path: newDirPath.trim(), mode: newDirMode, ...(effClass !== 'confidential' ? { classification: effClass } : {}) }] })
       setNewDirPath(''); if (browse?.target === 'seat-dir') setBrowse(undefined)
     }
 
@@ -330,7 +335,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
             ce('span', undefined, banner.text),
             !isRelocating ? btn('ghost', NIcon('Close', 12), dismissNotice, { 'data-testid': 'dsha-cab-notice-close', 'aria-label': t('关闭提示', 'Dismiss') }) : null) : null,
 
-          tab === 'seats' ? ce('div', { style: { display: 'flex', flexDirection: 'column', gap: '14px' } },
+          tab === 'seats' ? ce('div', { style: col14 },
             allBlank ? ce('div', { className: 'dsha-cab-warn', 'data-testid': 'dsha-day0-guide' },
               t('提示：日常仅需在左栏与唯一主理人对话；后台专业幕僚默认按需唤醒，也可在此点「1v1 直连」直接进入隔离专席。',
                 'Tip: Chat with your primary Personal Agent daily; isolated background specialists wake on demand or via 1v1 Direct below.')) : null,
@@ -353,7 +358,9 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                     { style: fullIn, 'data-testid': 'dsha-seat-role-summary', placeholder: t('一句说明职责与把关边界', 'Concise role summary') }), { flex: '1', minWidth: '200px' }),
                 draft.mode !== 'clone' ? field(t('能力档位', 'Tier'), sel(draft.preset, v => {
                   const p = v as CabinetPresetId
-                  setDraft({ ...draft, preset: p, ...(p === 'cabinet-external' ? { clearance: 'internal' } : {}), ...(p !== 'cabinet-general' ? { canDispatch: false } : {}) })
+                  if (p === 'cabinet-external' && newDirClass === 'confidential') setNewDirClass('internal')
+                  setDraft({ ...draft, preset: p, authorizedDirs: clampDirsForPreset(draft.authorizedDirs, p),
+                    ...(p === 'cabinet-external' ? { clearance: 'internal' } : {}), ...(p !== 'cabinet-general' ? { canDispatch: false } : {}) })
                 }, (['cabinet-general', 'cabinet-external', 'cabinet-sealed'] as const).map(p => [p, tierLabel(p, lang)]),
                   { 'data-testid': 'dsha-seat-preset', disabled: editingPrimary, title: editingPrimary ? t('主入口席位须保持综合协调档', 'Primary seat stays on General tier') : undefined })) : null,
               ]),
@@ -404,7 +411,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                     row([
                       inp(newDirPath, setNewDirPath, { style: { flex: 1 }, 'data-testid': 'dsha-seat-dir-path', placeholder: t('输入目录路径（支持 ~/）或点选', '/path/to/folder') }),
                       sel(newDirMode, v => setNewDirMode(v as 'read' | 'read-write'), [['read', t('只读', 'read')], ['read-write', t('读写', 'read-write')]]),
-                      sel(newDirClass, v => setNewDirClass(v as KnowledgeClassification),
+                      sel(clampDirClass(draft.preset, newDirClass), v => setNewDirClass(v as KnowledgeClassification),
                         [...(draft.preset !== 'cabinet-external' ? [['confidential', t('机密', 'confidential')] as const] : []), ['internal', t('内部', 'internal')], ['public', t('公开', 'public')]]),
                       btn('outline', t('选目录', 'Pick'), () => pickDir('seat-dir', setNewDirPath), { 'data-testid': 'dsha-seat-dir-pick', disabled: picking }),
                       btn('outline', t('添加', 'Add'), addAuthDir),
@@ -426,7 +433,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                   void store.deskOp({ action: 'validate', deskDir: deskInput }).then(r => {
                     const w = deskWarnText(r, lang)
                     setNotice(!r.ok ? { text: deskErrText(r, lang), tone: 'err' } : w.length > 0 ? { text: w.join('；'), tone: 'warn' } : { text: t('路径校验通过，干净可用。', 'Desk path valid.'), tone: 'ok' })
-                  }, (e: unknown) => setNotice({ text: fmtErr(e, lang), tone: 'err' }))
+                  }, setErr)
                 }, { disabled: isRelocating }),
                 btn('primary', isRelocating ? t('搬家中…', 'Relocating…') : t('切换并搬家', 'Relocate'), startRelocate, { disabled: isRelocating, 'aria-busy': isRelocating, 'data-testid': 'dsha-desk-relocate' }),
               ], { style: { marginTop: '10px' } }),
@@ -434,9 +441,9 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
               (!isRelocating && relocateDone) ? row(RELOCATE_STEPS(lang).map(st => NTag({ key: st, tone: 'success', children: `✓ ${st}` } as never)), { 'data-testid': 'dsha-relocate-steps' }) : null,
               renderDirBrowser('desk', setDeskInput, 'dsha-dir-browser'))) : null,
 
-          tab === 'brain' ? ce('div', { style: { display: 'flex', flexDirection: 'column', gap: '14px' } },
+          tab === 'brain' ? ce('div', { style: col14 },
             card([
-              row([
+              between([
                 row([
                   sel(fileKey, nextK => guardDirty('当前文件有未保存的修改，切换将放弃改动，是否继续？', 'Discard unsaved edits and switch file?', () => { setNotice(undefined); setFileKey(nextK) }),
                     fileKeys.map(k => [k, k]), { 'data-testid': 'dsha-file-select' }),
@@ -453,7 +460,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                     else panelDrafts.files.delete(saveKey)
                   }), t('文件已保存。', 'File saved.'))
                 }, { 'data-testid': 'dsha-file-save', disabled: !fileReady || saving }),
-              ], { className: 'dsha-cab-row dsha-between' }),
+              ]),
               ce('textarea', { className: 'dsha-cab-ta', 'data-testid': 'dsha-file-editor', disabled: !fileReady, value: fileText, onChange: onVal(onEditFile) })]),
             card([
               ce('strong', undefined, t(`记忆冲突冻结队列（${String(pendingConflicts.length)} 待裁决）`, `Frozen Memory Conflicts (${String(pendingConflicts.length)} pending)`)),
@@ -462,13 +469,11 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                     const srcName = state.manifest.seats.find(s => s.currentSessionId === c.sourceSessionId)?.displayName
                     return renderConflictDiffCard(c, {
                       testIdPrefix: 'dsha-conflict', busy: conflictBusy, lang, hideDefaultUntrustedTag: true,
-                      keepLabel: t('保留原结论', 'Keep existing'), acceptLabel: t('采纳新观察', 'Accept proposed'),
+                      keepLabel: t('保留原结论', 'Keep existing'),
+                      acceptLabel: c.untrusted ? t('前往「记忆与成果」核对', 'Review in Memory & Vault') : t('采纳新观察', 'Accept proposed'),
                       metaRow: row([ce('span', { className: 'dsha-reader-mono' }, c.targetFile), srcName ? NTag({ tone: 'neutral', children: srcName }) : null, c.untrusted
                         ? NTag({ tone: 'warning', children: t('外部/不可信来源', 'Untrusted source') }) : null], { style: { fontSize: '12px' } }),
-                      onKeep: () => runConflict(() =>
-                        store.resolveConflict(c.id,
-                          'keep_existing').then(() => { const m = t('已保留原结论。', 'Kept existing.'); setNotice({ text: m, tone: 'ok' }); showCabinetToast(m, { tone: 'success' }) }, (e: unknown) =>
-                            setNotice({ text: fmtErr(e, lang), tone: 'err' }))),
+                      onKeep: () => runConflict(() => store.resolveConflict(c.id, 'keep_existing').then(() => setOk(t('已保留原结论。', 'Kept existing.')), setErr)),
                       onAccept: () => acceptConflict(c),
                     })
                   }))])) : null,

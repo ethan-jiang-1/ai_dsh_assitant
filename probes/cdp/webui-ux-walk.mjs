@@ -514,20 +514,21 @@ try {
     return { ok: deepOk && quickOk, afterDeep, afterQuick }
   })()`)
   if (dirtySeed && seeded !== undefined) {
-    // BUG-169: clicking Accept on an untrusted conflict in AmbientDock must block & warn, never overwrite USER.md.
+    // BUG-169 & BUG-473: clicking Review on an untrusted conflict in AmbientDock navigates to Memory & Vault
+    // for 2-step risk confirmation instead of a dead-end error, and must never overwrite USER.md directly.
     const clickedConflict = await clickAndWait(clickExactTestId('dsha-dock-conflict-accept'))
-    const errText = await browser.evaluate(`document.querySelector('[data-testid="dsha-dock-error"]')?.textContent || ''`)
+    const landedInMemHub = await browser.evaluate(`Boolean(document.querySelector('[data-testid="dsha-memory-hub-panel"]'))`)
     const userAfterConflict = readFileSync(seeded.userMdPath, 'utf8')
     record(lobby, {
       name: 'untrusted-conflict-blocked-in-dock',
       ok: clickedConflict?.ok === true
-        && typeof errText === 'string' && errText.trim().length > 0
+        && landedInMemHub === true
         && !userAfterConflict.includes(DIRTY_SEED_IDS.untrustedProposedClaim),
       clickedConflict,
-      errText: String(errText).slice(0, 120),
+      landedInMemHub,
       userOverwritten: userAfterConflict.includes(DIRTY_SEED_IDS.untrustedProposedClaim),
     })
-    await clickAndWait(clickExactTestId('dsha-dock-error-close'))
+    await clickAndWait(clickExactTestId('dsha-memhub-back-primary'))
 
     // BUG-171: 1-click proposal confirm in AmbientDock writes USER.md on disk (and must reflect in「TA 记得的」).
     const clickedConfirm = await clickAndWait(clickExactTestId('dsha-dock-mem-confirm'))

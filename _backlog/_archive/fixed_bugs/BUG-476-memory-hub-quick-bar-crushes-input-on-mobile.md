@@ -16,7 +16,7 @@ opened: 2026-12-07
 
 ## 根因（读码确认）
 
-- [`packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts`](../../packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts) 第 378–401 行 `.dsha-quick-bar` 默认 `flex-wrap: nowrap`，且未在 `.dsha-page-content` 的 `@container (max-width: 560px)` 下改为折行布局（让输入框独占首行全宽、下方放目标切换与「记住」按钮）。
+- [`packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts`](../../../packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts) 第 378–401 行 `.dsha-quick-bar` 默认 `flex-wrap: nowrap`，且未在 `.dsha-page-content` 的 `@container (max-width: 560px)` 下改为折行布局（让输入框独占首行全宽、下方放目标切换与「记住」按钮）。
 
 ## 复现
 
@@ -26,10 +26,16 @@ opened: 2026-12-07
 
 ## 修复方案（选定）
 
-- 在 [`packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts`](../../packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts) 为 `.dsha-page-content` 新增 `@container (max-width:560px)` 规则：让 `.dsha-quick-bar` 开启 `flex-wrap: wrap`，输入框容器 `flex: 1 1 200px` 独占首行宽裕空间，操作按钮自然排至右侧/次行；同时在移动端给 `.dsha-quick-bar input` 保持清晰字号避免挤压。
+- 在 [`packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts`](../../../packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts) 为 `.dsha-page-content` 新增 `@container (max-width:560px)` 规则：让 `.dsha-quick-bar` 开启 `flex-wrap: wrap`，输入框容器 `flex: 1 1 200px` 独占首行宽裕空间，操作按钮自然排至右侧/次行；同时在移动端给 `.dsha-quick-bar input` 保持清晰字号避免挤压。
 
 ## 修好定义
 
 1. 在 `390×844` 视口下，「记忆与成果」顶部「快速记住」输入框宽度 `>= 260px` 且零横向溢出。
 2. 桌面宽屏（`>= 1024px`）继续保持单行紧凑排版不变。
 3. 样式单测 + 实机 Chrome CDP `390×844` 复测全绿。
+
+## 验收证据
+
+- [`tests/client/companion-and-provenance.spec.ts`](../../../tests/client/companion-and-provenance.spec.ts)：校验 `@container (max-width:560px)` 下 `.dsha-quick-bar` 自动换行且输入容器 `flex:1 1 200px`。
+- 实机 Chrome CDP `390×844` 移动端复测：`BUG-476 -> { ok: true, inputWidth: 292, barWidth: 337, barHeight: 82, overflow: 0 }`（较修复前 `64px`/`128px` 显著恢复且零横向溢出）。
+- `pnpm check`（536/536 单测、17/17 门禁）与 `pnpm check:ui`（`walk: green`）全绿。

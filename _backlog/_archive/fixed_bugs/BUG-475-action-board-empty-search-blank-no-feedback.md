@@ -16,7 +16,7 @@ opened: 2026-12-07
 
 ## 根因（读码确认）
 
-- [`packages/dsh-smart-assistant/src/client/action-board.ts`](../../packages/dsh-smart-assistant/src/client/action-board.ts) 第 191–215 行在 `q !== ''` 且 `waiting/active/done/archived/topics` 全部为空时均返回 `null`，未渲染空搜索状态。
+- [`packages/dsh-smart-assistant/src/client/action-board.ts`](../../../packages/dsh-smart-assistant/src/client/action-board.ts) 第 191–215 行在 `q !== ''` 且 `waiting/active/done/archived/topics` 全部为空时均返回 `null`，未渲染空搜索状态。
 
 ## 复现
 
@@ -26,10 +26,16 @@ opened: 2026-12-07
 
 ## 修复方案（选定）
 
-- 在 [`packages/dsh-smart-assistant/src/client/action-board.ts`](../../packages/dsh-smart-assistant/src/client/action-board.ts) 中当 `q !== ''` 且 `waiting.length + active.length + done.length + archived.length + topics.length === 0` 时，渲染简洁的空搜索反馈块（`data-testid="dsha-board-search-empty"`），提示「未找到匹配的事项或话题」并附一键「清空搜索」按钮。
+- 在 [`packages/dsh-smart-assistant/src/client/action-board.ts`](../../../packages/dsh-smart-assistant/src/client/action-board.ts) 中当 `q !== ''` 且 `waiting.length + active.length + done.length + archived.length + topics.length === 0` 时，渲染简洁的空搜索反馈块（`data-testid="dsha-board-search-empty"`），提示「未找到匹配的事项或话题」并附一键「清空搜索」按钮。
 
 ## 修好定义
 
 1. 左栏搜索输入无命中关键词时，显示 `dsha-board-search-empty` 空态提示与「清空搜索」按钮（中英双语）。
 2. 点击「清空搜索」立即清空输入并恢复完整事项列表。
 3. 客户端单测（先红后绿）+ 实机 Chrome CDP 复测全绿。
+
+## 验收证据
+
+- [`tests/client/action-board-and-native-ux.spec.ts`](../../../tests/client/action-board-and-native-ux.spec.ts)：新增 `BUG-475` 回归，验证左栏行动看板零匹配搜索呈现 `dsha-board-search-empty` 空态提示，点击 `dsha-board-search-clear` 一键清空并恢复事项列表。
+- 实机 Chrome CDP 复测：`BUG-475 -> { ok: true, cleared: true }`。
+- `pnpm check`（536/536 单测、17/17 门禁）与 `pnpm check:ui`（`walk: green`）全绿。

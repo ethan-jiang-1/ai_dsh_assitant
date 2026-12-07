@@ -1621,7 +1621,11 @@ describe('BUG-430/432 local time formatting and citation scroll target', () => {
       <header data-window-drag=""><span class="crumb">私人主理人</span></header>
       <p class="msg-body">Normal assistant reply</p>
       <section data-testid="task-manager-page">
-        <div role="group">
+        <div role="group" id="tm-filter-group">
+          <button type="button" id="tm-filter-active" aria-pressed="true">已开启</button>
+          <button type="button" id="tm-filter-paused" aria-pressed="false">已停用</button>
+        </div>
+        <div role="group" id="tm-create-group">
           <button type="button" id="tm-new">新建</button>
           <button type="button" id="tm-more" aria-haspopup="menu" aria-expanded="true">v</button>
         </div>
@@ -1668,6 +1672,65 @@ describe('BUG-430/432 local time formatting and citation scroll target', () => {
       const manualClick = new MouseEvent('click', { bubbles: true, cancelable: true })
       host.querySelector('#tm-manual-create')!.dispatchEvent(manualClick)
       expect(manualClick.defaultPrevented).toBe(false)
+
+      // BUG-464: status filter group's first button ("已开启") has no menu trigger and must never be hijacked
+      const filterClick = new MouseEvent('click', { bubbles: true, cancelable: true })
+      host.querySelector('#tm-filter-active')!.dispatchEvent(filterClick)
+      expect(filterClick.defaultPrevented).toBe(false)
+      expect(opened).toEqual(['sess-chief', 'sess-chief'])
+
+      // BUG-465: Mod+P / Alt+Mod+P file search is blocked on ephemeral sessions but allowed on Lobby
+      activePanel = null
+      const lobbyModP = new KeyboardEvent('keydown', { code: 'KeyP', metaKey: true, altKey: true, bubbles: true, cancelable: true })
+      window.dispatchEvent(lobbyModP)
+      expect(lobbyModP.defaultPrevented).toBe(false)
+
+      // Mount an ephemeral session ID via sessions service simulation and re-register
+      const ephCleanups: Array<() => void> = []
+      const ephCtx: ClientContext = {
+        ...ctx,
+        effect: fn => { const d = fn(); if (typeof d === 'function') ephCleanups.push(d); return d },
+        sidebarRight: { mounted: { getSnapshot: () => 'sess-ephemeral-999', subscribe: () => () => {} }, openTab: () => {} },
+      }
+      registerBrandAndHome(ephCtx, store)
+      try {
+        const ephWebP = new KeyboardEvent('keydown', { code: 'KeyP', metaKey: true, altKey: true, bubbles: true, cancelable: true })
+        window.dispatchEvent(ephWebP)
+        expect(ephWebP.defaultPrevented).toBe(true)
+
+        document.documentElement.dataset.platform = 'darwin'
+        const ephDesktopP = new KeyboardEvent('keydown', { code: 'KeyP', metaKey: true, bubbles: true, cancelable: true })
+        window.dispatchEvent(ephDesktopP)
+        expect(ephDesktopP.defaultPrevented).toBe(true)
+      } finally {
+        delete document.documentElement.dataset.platform
+        while (ephCleanups.length > 0) ephCleanups.pop()!()
+      }
+
+      // BUG-475: ActionBoard zero-match search shows explicit empty state + Clear button
+      const boardStore = new CabinetClientStore(async () => Response.json({
+        ok: true, dataDir: '/tmp/c', deskDir: '/tmp/d', primarySeatId: 'chief',
+        manifest: { schemaVersion: 1, revision: 1, deskDir: '/tmp/d', seats: [{ id: 'chief', displayName: '主理人', roleSummary: '统筹', preset: 'cabinet-general', clearance: 'internal', canDispatch: true, canConsult: [], authorizedDirs: [], skills: [], badge: '主', color: '#0f766e', primary: true, currentSessionId: 'sess-chief' }] },
+        matters: [{ matterId: 'mtr-1', title: '年度预算专项', sessionId: 'sess-mtr-1', status: 'active', createdAt: '2026-12-06T00:00:00Z', updatedAt: '2026-12-06T00:00:00Z', deliverableDirs: [], dispatches: [] }],
+        conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {},
+      }))
+      await boardStore.refresh()
+      const Board = createActionBoard(ctx, boardStore)
+      const boardMount = await mount(React.createElement(Board as (p: { wide?: boolean }) => React.ReactElement, { wide: true }))
+      try {
+        await act(async () => { (boardMount.el.querySelector('[data-testid="dsha-board-search-btn"]') as HTMLButtonElement).click() })
+        const srchIn = boardMount.el.querySelector('[data-testid="dsha-board-search"]') as HTMLInputElement
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(srchIn, 'zzzz-no-such-matter')
+          srchIn.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+        expect(boardMount.el.querySelector('[data-testid="dsha-board-search-empty"]')?.textContent).toContain('没有匹配的事项或分话题')
+        await act(async () => { (boardMount.el.querySelector('[data-testid="dsha-board-search-clear"]') as HTMLButtonElement).click() })
+        expect(boardMount.el.querySelector('[data-testid="dsha-board-search-empty"]')).toBeNull()
+        expect(boardMount.el.querySelector('[data-testid="dsha-board-item-mtr-1"]')).not.toBeNull()
+      } finally {
+        boardMount.unmount()
+      }
       expect(opened).toEqual(['sess-chief', 'sess-chief'])
     } finally {
       host.remove()

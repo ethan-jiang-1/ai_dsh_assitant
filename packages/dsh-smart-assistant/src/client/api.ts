@@ -3,7 +3,7 @@ import type { CabinetManifest, DeliverableBundleView, DeliverableFileView, Dispa
   MemoryConflict, MemoryProposalRecord, ResolvedKnowledgeCollection, RoutineSpec, SeatSpec } from 'cabinet-core'
 import { reactSurface } from './chrome/runtime'
 
-export interface CabinetScheduleSummary { id: string; title: string; scheduledAt?: string; kind?: string }
+export interface CabinetScheduleSummary { id: string; title: string; scheduledAt?: string; kind?: string; sessionId?: string; scopeTitle?: string; targetKind?: 'session' | 'new' }
 export interface CabinetDeliverableSummary { dir: string;
   title: string;
   files: readonly string[];
@@ -26,27 +26,24 @@ export interface SessionTurnIntentView { depthMode: 'quick' | 'deep'; explicitDe
 export interface CabinetStateSnapshot {
   ready: boolean; loading: boolean; error?: string | undefined; dataDir: string; deskDir: string; primarySeatId?: string
   manifest: CabinetManifest; conflicts: readonly MemoryConflict[]; auditTail: readonly IfcAuditEntry[]
-  deliverables: readonly CabinetDeliverableSummary[];
-  schedulesBySeat: Readonly<Record<string, readonly CabinetScheduleSummary[]>>;
+  deliverables: readonly CabinetDeliverableSummary[]
+  schedulesBySeat: Readonly<Record<string, readonly CabinetScheduleSummary[]>>
   knowledgeBySeat?: Readonly<Record<string, readonly ResolvedKnowledgeCollection[]>>
-  seatBlankById?: Readonly<Record<string, boolean>>;
-  primaryTopicSessionIds?: readonly string[];
-  matters?: readonly MatterRecord[];
-  turnIntentBySession?: Readonly<Record<string, SessionTurnIntentView>>;
-  activeDispatches?: readonly DispatchRecord[];
-  recentDispatches?: readonly DispatchRecord[];
-  memoryProposals?: readonly MemoryProposalRecord[];
-  memoryProposalHistory?: readonly MemoryProposalRecord[];
-  growthProposals?: readonly GrowthProposalRecord[];
-  growthTelemetry?: GrowthTelemetryStore;
-  inboxArrivals?: readonly InboxArrivalSummary[];
-  routines?: readonly RoutineSpec[]
+  seatBlankById?: Readonly<Record<string, boolean>>
+  primaryTopicSessionIds?: readonly string[]
+  matters?: readonly MatterRecord[]
+  turnIntentBySession?: Readonly<Record<string, SessionTurnIntentView>>
+  activeDispatches?: readonly DispatchRecord[]; recentDispatches?: readonly DispatchRecord[]
+  memoryProposals?: readonly MemoryProposalRecord[]; memoryProposalHistory?: readonly MemoryProposalRecord[]
+  growthProposals?: readonly GrowthProposalRecord[]; growthTelemetry?: GrowthTelemetryStore
+  inboxArrivals?: readonly InboxArrivalSummary[]; routines?: readonly RoutineSpec[]
   relocate?: DeskRelocateFeedback | undefined; relocatedAt?: number | undefined; rotatingSeatId?: string | undefined
 }
 const EMPTY_STATE: CabinetStateSnapshot = { ready: false, loading: false, dataDir: '', deskDir: '', manifest: { schemaVersion: 1, revision: 0, seats: [] }, conflicts: [], auditTail: [],
   deliverables: [], schedulesBySeat: {}, primaryTopicSessionIds: [], matters: [], turnIntentBySession: {}, activeDispatches: [], recentDispatches: [], memoryProposals: [],
-    memoryProposalHistory: [], growthProposals: [], inboxArrivals: [], routines: [] }
+  memoryProposalHistory: [], growthProposals: [], inboxArrivals: [], routines: [] }
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
+const jsonInit = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
 
 export class CabinetApiError extends Error {
   constructor(message: string, readonly status: number, readonly errorCode?: string) { super(message); this.name = 'CabinetApiError' }
@@ -56,7 +53,7 @@ async function readJsonPayload<T>(res: Response): Promise<T & { ok?: boolean; er
   const raw = await res.text(); try { return JSON.parse(raw) as T & { ok?: boolean; error?: string; errorCode?: string } } catch { throw new CabinetApiError(`HTTP ${String(res.status)}`, res.status) }
 }
 async function callJson<T>(fetchFn: FetchLike, url: string, body?: unknown): Promise<T> {
-  const res = await fetchFn(url, body === undefined ? { method: 'GET' } : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const res = await fetchFn(url, body === undefined ? { method: 'GET' } : jsonInit(body))
   const data = await readJsonPayload<T>(res); if (!res.ok || data.ok === false) throw new CabinetApiError(data.error ?? `HTTP ${String(res.status)}`, res.status, data.errorCode); return data
 }
 
@@ -134,7 +131,7 @@ export class CabinetClientStore {
     const isReloc = payload.action === 'relocate'
     if (isReloc) this.publish({ ...this.snapshot, relocate: { state: 'relocating', deskDir: payload.deskDir, at: Date.now() }, relocatedAt: undefined })
     return this.trackMutation(async () => {
-      const res = await this.fetchFn('api/cabinet.desk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
+      const res = await this.fetchFn('api/cabinet.desk', jsonInit(payload))
       const data = await readJsonPayload<DeskOpResult>(res)
       if (!res.ok && data.ok !== false) throw new CabinetApiError(data.error ?? `HTTP ${String(res.status)}`, res.status, data.errorCode)
       if (isReloc) {

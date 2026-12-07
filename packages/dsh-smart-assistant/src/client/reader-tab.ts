@@ -3,7 +3,7 @@ import { CabinetApiError, findPrimarySeat, scopeSessionContext, useCabinetState,
 import type { ClientContext, SidebarRightTabInfo } from './chrome/contracts'
 import { injectSlots, renderDeliverableCard } from './chrome/cards'
 import { tr, useT } from './chrome/i18n'
-import { showCabinetToast } from './chrome/primitives'
+import { cabBetween as between, cabCard as card, cabMuted as muted, rdrBtn, showCabinetToast } from './chrome/primitives'
 import { createElement as ce, reactSurface, type El } from './chrome/runtime'
 import { buildReaderViewProps, buildSourceLines, type LiveReaderSession, type ReaderTarget } from './home/reader-model'
 import { SourceLinkedReader } from './home/source-linked-reader'
@@ -167,9 +167,7 @@ export function createReaderTabBody(store: CabinetClientStore, openCabinet?: () 
     if (target === undefined || target.dir === '') {
       return ce('div', { className: 'dsha-reader' }, ce('div', { className: 'dsha-reader-body', 'data-testid': 'dsha-reader-empty' },
         ce('div', undefined, t('请从左栏「记忆与成果」或右栏「成果速览」中选择一份成果以展开核验。', 'Pick a deliverable in Memory & Vault or the right-sidebar overview to inspect verified facts.')),
-        openCabinet === undefined ? null
-          : ce('div', undefined, ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': 'dsha-reader-open-cabinet', onClick: openCabinet },
-            t('打开我的幕僚', 'Open My Team')))))
+        openCabinet === undefined ? null : ce('div', undefined, rdrBtn(t('打开我的幕僚', 'Open My Team'), openCabinet, { pri: true, testId: 'dsha-reader-open-cabinet' }))))
     }
     const loadSource = (citation: string, factId?: string): void => { const reqId = ++sourceReqRef.current;
       void store.readSource(citation,
@@ -211,29 +209,25 @@ export function createRightSidebarGuide(ctx: ClientContext, store: CabinetClient
       if (typeof fn === 'function') fn('files', { replaceTab: true });
       else ctx.sidebarRight?.openTab('files', { revealIfOpened: true, preferNewPane: false }) }
     const filesBtn = ce('div', { className: 'dsha-right-guide-foot' },
-      ce('button', { type: 'button', className: 'dsha-reader-btn', 'data-testid': 'dsha-guide-open-files', onClick: openFiles }, t('浏览工作区原始文件', 'Browse workspace files')))
+      rdrBtn(t('浏览工作区原始文件', 'Browse workspace files'), openFiles, { testId: 'dsha-guide-open-files' }))
     if (isEphemeral && activeSid !== undefined && state.ready) {
       const primary = findPrimarySeat(state)
       return ce('div', { className: 'dsha-right-guide', 'data-testid': 'dsha-right-guide' },
-        ce('div', { className: 'dsha-cab-card', 'data-testid': 'dsha-guide-ephemeral' }, ce('strong', undefined, t('临时对话（独立不入卷宗）', 'Temporary chat (isolated)')),
-          ce('div', { className: 'dsha-view-muted' },
-            t('当前会话不读取工作台机密交付；如需查阅正式成果，请切换回「私人主理人」或具体事项。', 'Desk deliverables stay hidden in temporary chats; switch to Lobby or a Matter to browse deliverables.'))),
+        card([ce('strong', undefined, t('临时对话（独立不入卷宗）', 'Temporary chat (isolated)')),
+          muted(t('当前会话不读取工作台机密交付；如需查阅正式成果，请切换回「私人主理人」或具体事项。', 'Desk deliverables stay hidden in temporary chats; switch to Lobby or a Matter to browse deliverables.'))],
+          { 'data-testid': 'dsha-guide-ephemeral' }),
         primary?.currentSessionId ? ce('div', { className: 'dsha-right-guide-foot' },
-          ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': 'dsha-guide-back-primary', onClick: () => ctx.uiWorkspace?.openSession(primary.currentSessionId!) },
-            t(`← 回到${primary.displayName}`, `← Back to ${primary.displayName}`))) : null)
+          rdrBtn(t(`← 回到${primary.displayName}`, `← Back to ${primary.displayName}`), () => ctx.uiWorkspace?.openSession(primary.currentSessionId!), { pri: true, testId: 'dsha-guide-back-primary' })) : null)
     }
     return ce('div', { className: 'dsha-right-guide', 'data-testid': 'dsha-right-guide' },
-      ce('div', { className: 'dsha-cab-row dsha-between' }, ce('strong', undefined, heading), deliverables.length > 0
-        ? ce('span', { className: 'dsha-view-muted' }, String(deliverables.length)) : null),
+      between([ce('strong', undefined, heading), deliverables.length > 0 ? ce('span', { className: 'dsha-view-muted' }, String(deliverables.length)) : null]),
       deliverables.length === 0
         ? ce('div', { className: 'dsha-view-muted', 'data-testid': 'dsha-guide-empty' },
           t('当前范围暂无正式交付文档；生成汇报或核验包后，这里会直接呈现点击即开的成果卡片。', 'No formal deliverables in this scope yet; generated reports appear here ready to inspect.'))
         : ce('div', { className: 'dsha-file-grid' },
           ...deliverables.map(item =>
-            renderDeliverableCard(item,
-              { testId: `dsha-guide-deliv-${item.dir}`, lang, disabled: activeSid === undefined,
-                onOpen: () => { if (activeSid !== undefined) openDeliverableInReader(ctx, activeSid,
-                  { dir: item.dir, title: item.title, ...(item.authorLabel ? { authorLabel: item.authorLabel } : {}) }) } }))),
+            renderDeliverableCard(item, { testId: `dsha-guide-deliv-${item.dir}`, lang, disabled: activeSid === undefined,
+              onOpen: () => { if (activeSid !== undefined) openDeliverableInReader(ctx, activeSid, { dir: item.dir, title: item.title, ...(item.authorLabel ? { authorLabel: item.authorLabel } : {}) }) } }))),
       filesBtn)
   }
 }

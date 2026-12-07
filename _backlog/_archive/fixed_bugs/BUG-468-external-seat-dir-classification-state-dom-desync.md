@@ -18,7 +18,7 @@ opened: 2026-12-07
 
 ## 根因（读码确认）
 
-- [`packages/dsh-smart-assistant/src/client/cabinet-panel.ts`](../../packages/dsh-smart-assistant/src/client/cabinet-panel.ts) 第 354–356 行切换 `preset` 为 `cabinet-external` 时仅把 `draft.clearance` 降为 `'internal'`，未同步把 `newDirClass` 从 `'confidential'` 重置为 `'internal'`，也未对已暂存或待提交目录执行 `external` 档位密级收口。
+- [`packages/dsh-smart-assistant/src/client/cabinet-panel.ts`](../../../packages/dsh-smart-assistant/src/client/cabinet-panel.ts) 第 354–356 行切换 `preset` 为 `cabinet-external` 时仅把 `draft.clearance` 降为 `'internal'`，未同步把 `newDirClass` 从 `'confidential'` 重置为 `'internal'`，也未对已暂存或待提交目录执行 `external` 档位密级收口。
 
 ## 复现
 
@@ -29,9 +29,15 @@ opened: 2026-12-07
 
 ## 修复方案（选定）
 
-- 在 [`packages/dsh-smart-assistant/src/client/cabinet-panel.ts`](../../packages/dsh-smart-assistant/src/client/cabinet-panel.ts) 切换 `preset` 为 `cabinet-external` 时，同步将 `newDirClass` 由 `'confidential'` 重置为 `'internal'`（并将草稿中已存在的 `confidential` / 缺省密级目录同步降级为 `'internal'`），同时在 `addAuthDir` 与 `submitDraft` 中统一按 `effectiveDirClass = draft.preset === 'cabinet-external' && newDirClass === 'confidential' ? 'internal' : newDirClass` 收口。
+- 在 [`packages/dsh-smart-assistant/src/client/cabinet-panel.ts`](../../../packages/dsh-smart-assistant/src/client/cabinet-panel.ts) 切换 `preset` 为 `cabinet-external` 时，同步将 `newDirClass` 由 `'confidential'` 重置为 `'internal'`（并将草稿中已存在的 `confidential` / 缺省密级目录同步降级为 `'internal'`），同时在 `addAuthDir` 与 `submitDraft` 中统一按 `effectiveDirClass = draft.preset === 'cabinet-external' && newDirClass === 'confidential' ? 'internal' : newDirClass` 收口。
 
 ## 修好定义
 
 1. 切换「能力档位」至 `cabinet-external` 后，不手动碰密级下拉直接添加目录或保存，产出的目录密级为 `internal`（绝不为 `confidential`）。
 2. 客户端单测（先红后绿）+ 实机 Chrome CDP 复测全绿。
+
+## 验收证据
+
+- [`tests/client/cabinet-ui-slots.spec.ts`](../../../tests/client/cabinet-ui-slots.spec.ts)：新增 `BUG-468` 回归，验证切至 `cabinet-external` 后授权目录密级下拉与状态同步重置为 `internal`，新增目录标记为 `[只读 · internal]` 而非 `confidential`。
+- 实机 Chrome CDP 复测：`BUG-468 -> { b468Ok: true }`（目录 `/tmp/verify-ext-468 [只读 · internal]`）。
+- `pnpm check`（536/536 单测、17/17 门禁）与 `pnpm check:ui`（`walk: green`）全绿。

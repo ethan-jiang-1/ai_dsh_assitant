@@ -1708,4 +1708,43 @@ describe('authenticated /api/cabinet.* host routes', () => {
       await h.cleanup()
     }
   })
+
+  it('BUG-466: /api/cabinet.state surfaces active Matter schedules and DSH 0.2.2 manual target.kind=new schedules on the primary seat', async () => {
+    const h = await setupRoutesHarness()
+    try {
+      const opened = await h.call('/api/cabinet.matter', 'POST', { action: 'create', title: 'Q4 采购复盘', brief: '复盘供应商 SLA' })
+      expect(opened.status).toBe(200)
+      const matter = opened.json.matter as { matterId: string; sessionId: string }
+      const primarySid = h.host.getSeatById('chief')!.currentSessionId!
+      const schedSvc = h.ctx.get('schedule') as {
+        list: (opts?: { activeOnly?: boolean }) => Promise<{ items: unknown[] }>
+      }
+      const origList = schedSvc.list.bind(schedSvc)
+      schedSvc.list = async () => ({
+        items: [
+          { id: 'sch-primary', title: '晨报', kind: 'cron', scheduledAt: '2026-12-08T01:00:00.000Z', target: { kind: 'session', sessionId: primarySid } },
+          { id: 'sch-matter', title: 'SLA 跟进提醒', kind: 'once', scheduledAt: '2026-12-09T02:00:00.000Z', target: { kind: 'session', sessionId: matter.sessionId } },
+          { id: 'sch-manual', title: '手动新建提醒', kind: 'cron', scheduledAt: '2026-12-10T03:00:00.000Z', target: { kind: 'new', cwd: h.deskDir } },
+          { id: 'sch-foreign', title: '无关会话提醒', kind: 'once', scheduledAt: '2026-12-11T04:00:00.000Z', target: { kind: 'session', sessionId: 'sess-outside-foreign' } },
+        ],
+      })
+      try {
+        const st = await h.call('/api/cabinet.state')
+        expect(st.status).toBe(200)
+        const chiefScheds = (st.json.schedulesBySeat as Record<string, Array<Record<string, unknown>>>).chief ?? []
+        expect(chiefScheds.map(s => s.id)).toEqual(['sch-primary', 'sch-matter', 'sch-manual'])
+        const mRow = chiefScheds.find(s => s.id === 'sch-matter')
+        expect(mRow?.sessionId).toBe(matter.sessionId)
+        expect(mRow?.scopeTitle).toBe('Q4 采购复盘')
+        expect(mRow?.targetKind).toBe('session')
+        const newRow = chiefScheds.find(s => s.id === 'sch-manual')
+        expect(newRow?.sessionId).toBeUndefined()
+        expect(newRow?.targetKind).toBe('new')
+      } finally {
+        schedSvc.list = origList
+      }
+    } finally {
+      await h.cleanup()
+    }
+  })
 })

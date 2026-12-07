@@ -15,7 +15,7 @@ opened: 2026-12-07
 
 ## 根因（读码确认）
 
-- [`packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts`](../../packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts)：
+- [`packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts`](../../../packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts)：
   - `.dsha-board-scroll`（第 2071–2079 行）设了 `overflow-y: auto; padding-right: 4px;` 却无左侧与上下内边距，紧贴左缘的 100% 宽 `.dsha-board-item` 外扩 2px 焦点环必然越出滚动裁剪盒；
   - `.dsha-reader-tabs`（第 59–69 行）设了 `padding: 8px 14px 0; overflow-x: auto; overflow-y: hidden;`，导致 `.dsha-reader-tab` 底部紧贴裁剪盒底边，焦点环底边被裁切。
 
@@ -27,7 +27,7 @@ opened: 2026-12-07
 
 ## 修复方案（选定）
 
-- 在 [`packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts`](../../packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts)：
+- 在 [`packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts`](../../../packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts)：
   - 为 `.dsha-board-scroll` 补充 `padding: 3px 4px 3px 3px;`；
   - 为 `.dsha-reader-tabs` 补充底部焦点余量 `padding: 8px 14px 3px;` 并给 `.dsha-reader-tab:focus-visible` 设 `outline-offset: -2px;`（或足够内边距确保 `r.bottom + pad <= pr.bottom`）。
 
@@ -35,3 +35,9 @@ opened: 2026-12-07
 
 1. 实机 Chrome CDP `ringCutBy` 巡检左栏所有 `.dsha-board-item` 与右栏 `.dsha-reader-tab` 裁切数为 `0`。
 2. 样式单测与 `pnpm check:ui`（含 `walk:dirty` 9 项几何不变量）全绿。
+
+## 验收证据
+
+- [`tests/client/companion-and-provenance.spec.ts`](../../../tests/client/companion-and-provenance.spec.ts)：校验 `.dsha-board-scroll` 安全内边距 `padding:3px 4px 3px 3px` 及 `.dsha-reader-tab:focus-visible` `outline-offset:-2px` 内收焦点环规则。
+- 实机 Chrome CDP 复测：`BUG-471-board -> { ok: true, padLeft: 3, padTop: 3 }`；`BUG-472+471-reader -> { ok: true, tabPadBottom: 3, hasTab: true }`。
+- `pnpm check`（536/536 单测、17/17 门禁）与 `pnpm check:ui`（`walk: green`）全绿。

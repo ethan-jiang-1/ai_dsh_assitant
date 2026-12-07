@@ -2,7 +2,8 @@
 import type { CabinetClientStore } from './api'
 import { findMatterBySession, findPrimarySeat, isDispatchRunning, isMatterUnread, isPrimarySurfaceSession, useCabinetState } from './api'
 import { CABINET_PANEL_ID } from './cabinet-panel'
-import { injectSlots, openSpecialistTarget } from './chrome/cards'
+import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
+import { injectSlots, openSpecialistTarget, openUntrustedConflict } from './chrome/cards'
 import type { ClientContext } from './chrome/contracts'
 import { fmtErr, useT } from './chrome/i18n'
 import { NIcon, NStateDot, NTextShimmer } from './chrome/primitives'
@@ -63,9 +64,10 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
           dBtn('×', () => { setDockErr(undefined); store.setError(undefined) }, { ghost: true, testId: 'dsha-dock-error-close', aria: t('关闭提示', 'Dismiss') })) : null,
       topConflict ? pill('dsha-dock-conflict', 'warn', `${topConflict.existingClaim} -> ${topConflict.proposedClaim}`, [NIcon('Warning', 14), conflictTxt],
         pendingConflicts.length > 1 ? ce('span', { className: 'dsha-dock-cnt', 'data-testid': 'dsha-dock-conflict-count' }, `1/${String(pendingConflicts.length)}`) : null,
-        dBtn(t('采纳', 'Accept'), () => {
-          if (topConflict.untrusted) { setDockErr(t('外部来源的覆盖请在「记忆与成果」里确认后再采纳。', 'External-source overwrite: confirm in Memory & Vault.'));
-            return } run(store.resolveConflict(topConflict.id, 'accept_proposed')) }, { disabled: busy, testId: 'dsha-dock-conflict-accept' }),
+        dBtn(topConflict.untrusted ? t('前往核对', 'Review') : t('采纳', 'Accept'), () => {
+          if (topConflict.untrusted) { openUntrustedConflict(ctx, CABINET_MEMORY_PANEL_ID, lang, setDockErr); return }
+          run(store.resolveConflict(topConflict.id, 'accept_proposed'))
+        }, { disabled: busy, testId: 'dsha-dock-conflict-accept' }),
         dBtn(t('保留原样', 'Keep'), () => run(store.resolveConflict(topConflict.id, 'keep_existing')), { ghost: true, disabled: busy, testId: 'dsha-dock-conflict-keep' })) : null,
       dispatches.length > 0 ? pill('dsha-dock-dispatches', focusDsp !== undefined ? 'warn' : '', dspTxt,
         [NStateDot({ state: focusDsp !== undefined ? 'warning' : 'ongoing', size: focusDsp !== undefined ? 8 : 13 }), NTextShimmer({ active: focusDsp === undefined, children: dspTxt })],

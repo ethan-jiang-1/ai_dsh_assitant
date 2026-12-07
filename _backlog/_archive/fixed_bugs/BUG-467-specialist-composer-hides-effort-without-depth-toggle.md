@@ -17,7 +17,7 @@ opened: 2026-12-07
 
 ## 根因（读码确认）
 
-- [`packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts`](../../packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts) 第 2568 行使用全局无条件选择器 `[data-composer-card] button[aria-haspopup="menu"][aria-busy] > span + span { display:none; }`，未限定当前输入栏确实挂载了 `[data-testid="dsha-input-depth-toggle"]`。
+- [`packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts`](../../../packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts) 第 2568 行使用全局无条件选择器 `[data-composer-card] button[aria-haspopup="menu"][aria-busy] > span + span { display:none; }`，未限定当前输入栏确实挂载了 `[data-testid="dsha-input-depth-toggle"]`。
 
 ## 复现
 
@@ -26,10 +26,16 @@ opened: 2026-12-07
 
 ## 修复方案（选定）
 
-- 在 [`packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts`](../../packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts) 将该规则收窄为 `[data-composer-card]:has([data-testid="dsha-input-depth-toggle"]) button[aria-haspopup="menu"][aria-busy] > span + span { display:none; }`：仅在确实存在「日常快答 / 深度研判」时隐藏重复的原生 `triggerEffort`；1v1 专席与临时对话自动恢复原生推理深度标识。
+- 在 [`packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts`](../../../packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts) 将该规则收窄为 `[data-composer-card]:has([data-testid="dsha-input-depth-toggle"]) button[aria-haspopup="menu"][aria-busy] > span + span { display:none; }`：仅在确实存在「日常快答 / 深度研判」时隐藏重复的原生 `triggerEffort`；1v1 专席与临时对话自动恢复原生推理深度标识。
 
 ## 修好定义
 
 1. 主理人主场与专事会话继续隐藏模型按钮上的重复 `Low/High` 标签。
 2. 1v1 专席（如 `finance` / `research` / `secretary`）与临时对话恢复显示原生模型按钮的推理深度标识（`finEffortVisible === true`）。
 3. 客户端单测 + 实机 Chrome CDP 复测全绿。
+
+## 验收证据
+
+- [`tests/client/companion-and-provenance.spec.ts`](../../../tests/client/companion-and-provenance.spec.ts)：校验 `ALL_CABINET_THEME_CSS` 仅在 `[data-composer-card]:has([data-testid="dsha-input-depth-toggle"])` 存在时隐藏原生推理深度标识，零 `!important` / `[class*=]`。
+- 实机 Chrome CDP 复测：`BUG-467 -> { ok: true, lobbyEffort: { w: 0, h: 0, text: "Low", display: "none" }, specEffort: { w: 28, h: 20, text: "High", display: "block" }, hasDepthToggle: false }`。
+- `pnpm check`（536/536 单测、17/17 门禁）与 `pnpm check:ui`（`walk: green`）全绿。

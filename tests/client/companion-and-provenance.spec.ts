@@ -1491,7 +1491,15 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     const { ALL_CABINET_THEME_CSS } = await import('../../packages/dsh-smart-assistant/src/client/chrome/theme-styles.ts')
     const { registerBrandAndHome } = await import('../../packages/dsh-smart-assistant/src/client/brand-and-home.ts')
     expect(ALL_CABINET_THEME_CSS).toContain('[data-conversation-content] div:has(> button):has(.dsha-hero-wrap) > button')
-    expect(ALL_CABINET_THEME_CSS).toContain('[data-composer-card] button[aria-haspopup="menu"][aria-busy] > span + span')
+    // BUG-467: only suppress native effort label when Cabinet's own depth toggle is present in the composer
+    expect(ALL_CABINET_THEME_CSS).toContain('[data-composer-card]:has([data-testid="dsha-input-depth-toggle"]) button[aria-haspopup="menu"][aria-busy] > span + span')
+    // BUG-471: focus rings in action board scrollport and reader tabs are never clipped
+    expect(ALL_CABINET_THEME_CSS).toContain('padding:3px 4px 3px 3px')
+    expect(ALL_CABINET_THEME_CSS).toContain('.dsha-reader-tab:focus-visible')
+    expect(ALL_CABINET_THEME_CSS).toContain('outline-offset:-2px')
+    // BUG-476: mobile quick-remember bar wraps cleanly below 560px container width
+    expect(ALL_CABINET_THEME_CSS).toContain('@container (max-width:560px)')
+    expect(ALL_CABINET_THEME_CSS).toContain('flex:1 1 200px')
     expect(ALL_CABINET_THEME_CSS).toContain('[data-composer-dock] > span')
     expect(ALL_CABINET_THEME_CSS).toContain('nav:has(+ div > [data-slot="sidebar.workspaces"])')
     expect(ALL_CABINET_THEME_CSS).toContain('[data-slot="settings.action"] > *')
@@ -1698,5 +1706,96 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
     expect(detailExpanded).toContain('复审 quarter')
     mHub.unmount()
     while (cleanups.length > 0) cleanups.pop()!()
+  })
+
+  it('BUG-466 & BUG-473: localizes ISO schedule timestamps, opens matter/manual schedules accurately, and routes untrusted conflicts to Memory & Vault across all 3 surfaces', async () => {
+    const { fmtScheduleAt } = await import('../../packages/dsh-smart-assistant/src/client/chrome/cards.ts')
+    const { CABINET_MEMORY_PANEL_ID } = await import('../../packages/dsh-smart-assistant/src/client/memory-hub-panel.ts')
+    expect(fmtScheduleAt('每周五 17:00')).toBe('每周五 17:00')
+    expect(fmtScheduleAt('2026-12-09T02:30:00.000Z')).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/u)
+    expect(fmtScheduleAt('2026-12-09T02:30:00.000Z')).not.toContain('T')
+    expect(fmtScheduleAt('2026-12-09T02:30:00.000Z')).not.toContain('Z')
+
+    const conflictPosts: unknown[] = []
+    const openedPanels: Array<string | null> = []
+    const openedSessions: string[] = []
+    const openedRightTabs: Array<{ kind: string; opts?: unknown }> = []
+    const store = new CabinetClientStore(async (url, init) => {
+      if (url === 'api/cabinet.conflict') { conflictPosts.push(init?.body); return Response.json({ ok: true }) }
+      if (url.startsWith('api/cabinet.file')) return Response.json({ ok: true, content: '- 现行规则\n', sha256: 'sha-1' })
+      return Response.json({
+        ok: true, dataDir: '/tmp/c', deskDir: '/tmp/d', primarySeatId: 'chief',
+        manifest: {
+          schemaVersion: 1, revision: 1, deskDir: '/tmp/d',
+          seats: [{ id: 'chief', displayName: '主理人', roleSummary: '统筹', preset: 'cabinet-general', clearance: 'internal', canDispatch: true, canConsult: [], authorizedDirs: [], skills: [], badge: '主', color: '#0f766e', primary: true, currentSessionId: 'sess-lobby' }],
+        },
+        matters: [{ matterId: 'mtr-1', title: 'SLA 专项', sessionId: 'sess-mtr-1', status: 'active', createdAt: '2026-12-06T00:00:00Z', updatedAt: '2026-12-06T00:00:00Z', deliverableDirs: [], dispatches: [] }],
+        schedulesBySeat: {
+          chief: [
+            { id: 'sch-m', title: 'SLA 复核', scheduledAt: '2026-12-09T02:30:00.000Z', sessionId: 'sess-mtr-1', scopeTitle: 'SLA 专项', targetKind: 'session' },
+            { id: 'sch-new', title: '手动日程', scheduledAt: '2026-12-10T03:00:00.000Z', targetKind: 'new' },
+          ],
+        },
+        conflicts: [{
+          id: 'cfl-ext-473', targetFile: 'USER.md', existingClaim: '旧规则', proposedClaim: '外源注入新规则',
+          sourceSessionId: 'sess-ext', untrusted: true, status: 'pending', createdAt: '2026-12-06T00:00:00Z',
+        }],
+        deliverables: [], auditTail: [], routines: [], memoryProposals: [], memoryProposalHistory: [], inboxArrivals: [], activeDispatches: [], recentDispatches: [],
+      })
+    })
+    await store.refresh()
+    let mountedSid = 'sess-lobby'
+    const ctx: ClientContext = {
+      root: {}, effect: fn => fn(),
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: id => openedPanels.push(id) },
+      uiWorkspace: { openSession: sid => { mountedSid = sid; openedSessions.push(sid) } },
+      sidebarRight: { mounted: { getSnapshot: () => mountedSid }, isExpanded: () => true, openTab: (kind, opts) => openedRightTabs.push({ kind, opts }) },
+    }
+
+    // BUG-466 client: localized timestamps + matter session target + manual schedule opens Automations
+    const Rout = createRoutinesPanel(ctx, store)
+    const mR = await mount(React.createElement(Rout))
+    const schedSec = mR.el.querySelector('[data-testid="dsha-routines-schedules-section"]')?.textContent ?? ''
+    expect(schedSec).toContain('SLA 复核 · SLA 专项')
+    expect(schedSec).not.toContain('2026-12-09T02:30:00.000Z')
+    await act(async () => { (mR.el.querySelector('[data-testid="dsha-routine-sched-sch-m"]') as HTMLButtonElement).click(); await new Promise(r => setTimeout(r, 40)) })
+    expect(openedSessions).toContain('sess-mtr-1')
+    expect(openedRightTabs.some(t => t.kind === 'scheduleTask' && (t.opts as { params?: { sessionId?: string } })?.params?.sessionId === 'sess-mtr-1')).toBe(true)
+    await act(async () => { (mR.el.querySelector('[data-testid="dsha-routine-sched-sch-new"]') as HTMLButtonElement).click() })
+    expect(openedPanels).toContain('schedules')
+    mR.unmount()
+
+    // BUG-473: all 3 non-MemHub surfaces route untrusted conflicts to Memory & Vault without calling api/cabinet.conflict
+    openedPanels.length = 0
+    const Dock = createAmbientDock(ctx, store)
+    const mDock = await mount(React.createElement(Dock, { sessionId: 'sess-lobby' }))
+    const dockBtn = mDock.el.querySelector('[data-testid="dsha-dock-conflict-accept"]') as HTMLButtonElement
+    expect(dockBtn.textContent).toBe('前往核对')
+    await act(async () => { dockBtn.click() })
+    expect(openedPanels).toEqual([CABINET_MEMORY_PANEL_ID])
+    mDock.unmount()
+
+    openedPanels.length = 0
+    const MV = createMemoryView(ctx, store)
+    const mView = await mount(React.createElement(MV, { sessionId: 'sess-lobby' }))
+    const viewBtn = mView.el.querySelector('[data-testid="dsha-view-conflict-accept-cfl-ext-473"]') as HTMLButtonElement
+    expect(viewBtn.textContent).toBe('前往「记忆与成果」核对')
+    await act(async () => { viewBtn.click() })
+    expect(openedPanels).toEqual([CABINET_MEMORY_PANEL_ID])
+    mView.unmount()
+
+    openedPanels.length = 0
+    resetCabinetPanelDrafts()
+    const Cab = createCabinetPanel(ctx, store)
+    const mCab = await mount(React.createElement(Cab))
+    const adv = mCab.el.querySelector('[data-testid="dsha-desk-advanced"]') as HTMLDetailsElement
+    adv.open = true
+    await act(async () => { (mCab.el.querySelector('[data-testid="dsha-cab-tab-brain"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    const cabBtn = mCab.el.querySelector('[data-testid="dsha-conflict-accept-cfl-ext-473"]') as HTMLButtonElement
+    expect(cabBtn.textContent).toBe('前往「记忆与成果」核对')
+    await act(async () => { cabBtn.click() })
+    expect(openedPanels).toEqual([CABINET_MEMORY_PANEL_ID])
+    expect(conflictPosts).toEqual([])
+    mCab.unmount()
   })
 })

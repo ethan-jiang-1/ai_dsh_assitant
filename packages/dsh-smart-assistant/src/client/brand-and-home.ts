@@ -1,10 +1,10 @@
 /** Chinese product brand (`sidebar.brand.*`) with safe return-to-primary click interception and Home redirect panel. */
 import type { CabinetClientStore } from './api'
-import { findPrimarySeat, findSeatBySession, useCabinetState } from './api'
+import { findPrimarySeat, findSeatBySession, scopeSessionContext, useCabinetState } from './api'
 import type { ClientContext } from './chrome/contracts'
 import { archiveMatterWithToast, injectSlots, openSessionAndClose, svgBox } from './chrome/cards'
 import { currentProductLang, tr, useProductLang } from './chrome/i18n'
-import { showCabinetToast } from './chrome/primitives'
+import { rdrBtn, showCabinetToast } from './chrome/primitives'
 import { createElement as ce, reactSurface, readOptionalService, type El } from './chrome/runtime'
 
 export const CABINET_HOME_PANEL_ID = 'cabinet-home'
@@ -76,9 +76,7 @@ export function createHomeRedirectPanel(ctx: ClientContext, store: CabinetClient
     return ce('div', { className: 'dsha-cab', 'data-testid': 'dsha-home-redirect' },
       ce('div', { className: 'dsha-cab-body' }, ce('div', { className: 'dsha-cab-card' },
         ce('strong', undefined, tr('正在回到私人主理人…', 'Returning to your Personal Assistant…', lang)),
-        primary?.currentSessionId
-          ? ce('button', { type: 'button', className: 'dsha-reader-btn pri', 'data-testid': 'dsha-home-open-primary', onClick: () => openPrimaryAssistant(ctx, store) },
-            tr('立即回到主理人对话', 'Open Home Chat', lang)) : null)))
+        primary?.currentSessionId ? rdrBtn(tr('立即回到主理人对话', 'Open Home Chat', lang), () => openPrimaryAssistant(ctx, store), { pri: true, testId: 'dsha-home-open-primary' }) : null)))
   }
 }
 
@@ -110,7 +108,8 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
     const onClick = (e: MouseEvent): void => {
       if ((ctx.layout?.panelInfo.getSnapshot().activePanelId ?? null) !== 'schedules' || !(e.target instanceof Element)) return
       const btn = e.target.closest('button'), mi = e.target.closest('[role="menuitem"]'), menu = mi?.closest('[role="menu"]')
-      const isNewBtn = btn !== null && btn.closest('[data-testid="task-manager-page"] [role="group"]') !== null && btn.matches(':first-child') && !btn.hasAttribute('aria-haspopup')
+      const btnGrp = btn?.closest('[data-testid="task-manager-page"] [role="group"]')
+      const isNewBtn = btn !== null && btnGrp != null && btnGrp.querySelector('button[aria-haspopup="menu"]') !== null && btn.matches(':first-child') && !btn.hasAttribute('aria-haspopup')
       const isChatItem = mi !== null && menu != null && menu.querySelector('[role="menuitem"]') === mi
         && document.querySelector('[data-testid="task-manager-page"] [role="group"] button[aria-haspopup="menu"][aria-expanded="true"]') !== null
       if ((!isNewBtn && !isChatItem) || !openPrimaryAssistant(ctx, store)) return
@@ -127,6 +126,12 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
         blockEvent(e); showCabinetToast(tr('直接在此交代新事项即可', 'Start any new matter right here', lang), { tone: 'success' }); focusComp(); return
       }
       if ((isAlt || isBare) && e.code === 'KeyO') { warnKeyToast('请在「我的幕僚 → 高级设置」管理工作台目录', 'Manage desk directory in My Team → Advanced', e); return }
+      if ((isAlt || isBare) && e.code === 'KeyP' && (ctx.layout?.panelInfo.getSnapshot().activePanelId ?? null) === null) {
+        const sid = activeMainSid(), st = store.getSnapshot()
+        if (st.ready && sid !== undefined && scopeSessionContext(st, sid).isEphemeral) {
+          warnKeyToast('临时对话独立隔离，不支持检索工作台文件；请切回主理人或具体事项。', 'Temporary chat is isolated from desk file search; switch to Lobby or a Matter.', e); return
+        }
+      }
       if (isAlt && e.code === 'KeyG') { warnKeyToast('请通过事项或「我的幕僚」管理名称', 'Rename items from My Team or matter records', e); return }
       if (((!isDesktop && isShift) || (isDesktop && isAlt)) && e.code === 'KeyF') { warnKeyToast('为保障事项与席位隔离，不支持直接分叉会话', 'Forking is disabled to preserve seat & matter isolation', e); return }
       if (!((!isDesktop && isAlt) || (isDesktop && (isShift || isAlt))) || e.code !== 'KeyA' || (ctx.layout?.panelInfo.getSnapshot().activePanelId ?? null) !== null) return

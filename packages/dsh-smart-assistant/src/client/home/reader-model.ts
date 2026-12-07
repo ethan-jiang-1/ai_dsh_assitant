@@ -30,11 +30,13 @@ export function parseDeliverableSections(markdown: string): ParsedDeliverableSec
     const arr = k === 'assumptions' ? lists[0] : lists[1]
     if (join && arr.length > 0) arr[arr.length - 1] = `${arr.at(-1)!}\n${txt}`; else arr.push(txt)
   }
-  for (const rawLine of markdown.split('\n')) {
+  const body = markdown.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/u, '')
+  for (const rawLine of body.split('\n')) {
     const line = rawLine.trim()
     if (/^```/u.test(line)) { inFence = !inFence; extra.push(rawLine); continue }
     if (inFence) { extra.push(rawLine); continue }
     if (line === '') { if (extra.length > 0 && extra.at(-1) !== '') extra.push(''); continue }
+    if (/^(?:---+|\*\*\*+|___+)$/u.test(line)) continue
     if (/^#{1,4}\s+/u.test(line)) {
       const h = line.replace(/^#{1,4}\s+/u, '').toLowerCase()
       section = /(?:事实|结论|摘要|要点|发现|fact|summary|conclusion|finding)/u.test(h) ? 'facts' : /(?:假设|前提|assumption)/u.test(h) ? 'assumptions' : /(?:建议|行动|下一步|recommend|next step|action)/u.test(h)

@@ -16,10 +16,10 @@ opened: 2026-12-07
 
 ## 根因（读码确认）
 
-- [`packages/dsh-smart-assistant/src/client/home/reader-model.ts`](../../packages/dsh-smart-assistant/src/client/home/reader-model.ts) `parseDeliverableSections` 第 33–54 行：
+- [`packages/dsh-smart-assistant/src/client/home/reader-model.ts`](../../../packages/dsh-smart-assistant/src/client/home/reader-model.ts) `parseDeliverableSections` 第 33–54 行：
   - 未剥离文档顶部的 YAML Frontmatter 块（`---\n...\n---`），也未跳过 Markdown 水平分隔线（`/^(?:-{3,}|\*{3,}|_{3,})$/u`）；
   - 当分隔线落在 `facts` / `assumptions` / `recommendations` 章节内时，第 46 行把它当成非列表正文直接推进 `facts` 数组并吞并后续段落。
-- [`packages/dsh-smart-assistant/src/client/home/source-linked-reader.ts`](../../packages/dsh-smart-assistant/src/client/home/source-linked-reader.ts) 第 46–49 行将无 `citation` 的事实仍渲染成手型可点击 `<button>`，造成死点击错觉。
+- [`packages/dsh-smart-assistant/src/client/home/source-linked-reader.ts`](../../../packages/dsh-smart-assistant/src/client/home/source-linked-reader.ts) 第 46–49 行将无 `citation` 的事实仍渲染成手型可点击 `<button>`，造成死点击错觉。
 
 ## 复现
 
@@ -28,13 +28,19 @@ opened: 2026-12-07
 
 ## 修复方案（选定）
 
-- 在 [`packages/dsh-smart-assistant/src/client/home/reader-model.ts`](../../packages/dsh-smart-assistant/src/client/home/reader-model.ts) `parseDeliverableSections` 中：
+- 在 [`packages/dsh-smart-assistant/src/client/home/reader-model.ts`](../../../packages/dsh-smart-assistant/src/client/home/reader-model.ts) `parseDeliverableSections` 中：
   1. 跳过文首 YAML Frontmatter 块；
   2. 跳过章节内的 Markdown 水平分隔线（`/^(?:-{3,}|\*{3,}|_{3,})$/u`），避免拼进 `facts`/`assumptions`/`recommendations`；
-- 在 [`packages/dsh-smart-assistant/src/client/home/source-linked-reader.ts`](../../packages/dsh-smart-assistant/src/client/home/source-linked-reader.ts) 中：仅对有 `citation` 的事实渲染可点击 `<button>`，无引用的纯结论条目渲染为非交互只读 `<div>`（保留阅读清晰度，消除死点击）。
+- 在 [`packages/dsh-smart-assistant/src/client/home/source-linked-reader.ts`](../../../packages/dsh-smart-assistant/src/client/home/source-linked-reader.ts) 中：仅对有 `citation` 的事实渲染可点击 `<button>`，无引用的纯结论条目渲染为非交互只读 `<div>`（保留阅读清晰度，消除死点击）。
 
 ## 修好定义
 
 1. 打开 `00-结论摘要与改动对照.md` 或含 Frontmatter/`---` 的交付物，零字面 `---` 混入事实列表。
 2. 无引用路径的事实不再表现为无效可点击按钮；带引用的事实点击仍正常切至证据页签并高亮原文行。
 3. 单元回归（先红后绿）+ 实机 Chrome CDP 复测全绿。
+
+## 验收证据
+
+- [`tests/client/reader-and-markdown.spec.ts`](../../../tests/client/reader-and-markdown.spec.ts)：新增 `BUG-472` 回归，验证 `parseDeliverableSections` 剥离前导 YAML frontmatter 与 `---`/`***`/`___` 分隔线，`SourceLinkedReader` 将无引用事实渲染为非交互 `<div>` 并在全无引用时隐藏「点击查看原文出处」文案。
+- 实机 Chrome CDP 复测：`BUG-472+471-reader -> { ok: true, factCount: 3, deadBtns: 0, hrFacts: 0 }`。
+- `pnpm check`（536/536 单测、17/17 门禁）与 `pnpm check:ui`（`walk: green`）全绿。

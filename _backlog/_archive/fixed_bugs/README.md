@@ -356,3 +356,16 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-461](BUG-461-automations-new-task-spawns-unbound-temp-chat.md) | `brand-and-home` 拦截原生「自动化任务」`+ 新建` 与下拉首项「通过对话创建」并路由回私人主理人聚焦输入，杜绝孤儿临时会话泄漏且完整保留「手动创建」表单 | 2026-12-07 |
 | [BUG-462](BUG-462-routine-starter-dead-when-empty-and-english-slash-copy.md) | `composer-controls` 放开空例程 `/routine` 弹窗提供直达「流程规则」引导项解决第 3 张起手卡死点，`roster.ts` 收敛 `/routine` 为简洁中英双语说明 | 2026-12-07 |
 | [BUG-463](BUG-463-ephemeral-right-guide-files-leak-and-branch-gap.md) | `reader-tab` 临时对话右栏引导页移除工作区文件入口改为回主理人，`theme-styles` 修正分割线变量为 `--dsw-alias-border-l3` 并用 `> button ~ button` 加固中断与无槽位回合的分支隐藏 | 2026-12-07 |
+| [BUG-464](BUG-464-automations-active-filter-tab-hijacked-by-new-btn-guard.md) | `brand-and-home` 将「自动化任务」新建拦截限定于含 `button[aria-haspopup="menu"]` 的分裂按钮组，恢复「已开启」状态筛选标签正常切换 | 2026-12-07 |
+| [BUG-465](BUG-465-mod-p-file-search-bypasses-ephemeral-isolation.md) | `brand-and-home` 在临时对话下捕获拦截 DSH 0.2.2 全局文件搜索快捷键 `Alt+⌘P` / `⌘P` 并提示切回主理人或专事，守住临时对话隔离 | 2026-12-07 |
+| [BUG-466](BUG-466-matter-and-manual-schedules-missing-and-raw-utc.md) | `state-and-seat` 将活跃专事、分话题及 DSH 0.2.2 手动 `target.kind="new"` 定时提醒归集到主席位并附 `sessionId`/`scopeTitle`/`targetKind`，客户端 `fmtScheduleAt` 统一本地化 ISO UTC 并精准打开右栏详情或原生自动化任务 | 2026-12-07 |
+| [BUG-467](BUG-467-specialist-composer-hides-effort-without-depth-toggle.md) | `theme-styles` 用 `[data-composer-card]:has([data-testid="dsha-input-depth-toggle"])` 限定原生推理深度标签隐藏，恢复 1v1 专席与临时对话原生深度可见性 | 2026-12-07 |
+| [BUG-468](BUG-468-external-seat-dir-classification-state-dom-desync.md) | `cabinet-panel` 切至 `cabinet-external` 时同步重置目录密级状态与已有目录为 `internal` 并在添加/提交双处夹紧，消除状态与下拉显示脱节 | 2026-12-07 |
+| [BUG-469](BUG-469-add-seat-empty-submit-blames-hidden-seat-id.md) | `cabinet-panel` 调整 `submitDraft` 校验顺序优先校验可见必填项「显示名」，消除空表单提交报错指向折叠隐藏「席位 ID」的困惑 | 2026-12-07 |
+| [BUG-470](BUG-470-memory-hub-manual-entries-missing-forget-button.md) | `memory-hub-panel` 为全部已加载记忆行（含手动/快速记住与内建条目）提供一键「别记」按钮并接入 `saveWithUndo` 撤销 Toast | 2026-12-07 |
+| [BUG-471](BUG-471-focus-ring-clipped-in-action-board-and-reader-tabs.md) | `theme-styles` 为 `.dsha-board-scroll` 补齐四边安全内边距并为 `.dsha-reader-tab:focus-visible` 采用 `outline-offset:-2px` 内收焦点环，消除裁切 | 2026-12-07 |
+| [BUG-472](BUG-472-reader-parses-horizontal-rule-as-clickable-dead-fact.md) | `reader-model` 剥离 YAML frontmatter 与 Markdown 分隔线（`---`/`***`/`___`），`source-linked-reader` 将无引用事实渲染为非交互 `<div>` 并在全无引用时隐藏点击提示 | 2026-12-07 |
+| [BUG-473](BUG-473-untrusted-conflict-accept-dead-end-across-three-surfaces.md) | `cards.ts` 统一 `openUntrustedConflict`，`AmbientDock`、`TA 记得的` 与「原始档案」面对外源冲突改为「前往核对」并一键跳转「记忆与成果」二次风险确认（零直写） | 2026-12-07 |
+| [BUG-474](BUG-474-routines-delete-no-confirmation-next-to-run.md) | `routines-panel` 为流程规则「删除」接入原生 `NModal` 二次确认弹窗，防止紧邻「立即试跑」误触导致永久删毁规则 | 2026-12-07 |
+| [BUG-475](BUG-475-action-board-empty-search-blank-no-feedback.md) | `action-board` 与 `theme-styles` 在零匹配搜索时渲染「没有匹配的事项或分话题」空态与一键「清空搜索」按钮 | 2026-12-07 |
+| [BUG-476](BUG-476-memory-hub-quick-bar-crushes-input-on-mobile.md) | `theme-styles` 增加 `@container (max-width:560px)` 规则令 `.dsha-quick-bar` 自动换行且输入框 `flex:1 1 200px`，`390×844` 实测输入宽度恢复至 `292px` 且零横向溢出 | 2026-12-07 |

@@ -115,6 +115,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
       .filter(t => q === '' || t.title.toLowerCase().includes(q))
     const by = (b: MatterBucket, src = entries) => src.filter(e => e.bucket === b)
     const waiting = by('waiting'), active = by('active'), done = by('done'), archived = by('archived')
+    const noSearchMatch = q !== '' && entries.length === 0 && topics.length === 0
 
     const openMatter = (entry: BoardMatterEntry): void => {
       if (isMatterUnread(entry.matter)) void store.markMatterSeen(entry.matter.matterId).catch(() => {})
@@ -135,83 +136,62 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
       })()
     }
 
+    const sp = (cls: string, ...kids: Array<El | string | null>) => ce('span', { className: cls }, ...kids)
+    const bBtn = (cls: string, propsObj: Record<string, unknown>, ...kids: Array<El | string | null>) => ce('button', { type: 'button', className: cls, ...propsObj }, ...kids)
     if (!wide) {
       // BUG-250: collapsed rail renders unfiltered matters since no search filter UI exists in narrow mode.
       const railItems = [...by('waiting', all), ...by('active', all), ...by('done', all)], overflow = railItems.length - 6,
         expandLbl = tr(`展开全部 ${String(railItems.length)} 件事项`, `Expand all ${String(railItems.length)} matters`, lang)
       return ce('div', { className: 'dsha-board-rail', 'data-testid': 'dsha-action-board-rail' },
-        ce('button', { type: 'button', className: `dsha-rail-btn${isHomeActive ? ' active'
-          : ''}`, 'data-testid': 'dsha-home-anchor', title: primaryName, 'aria-label': primaryName, onClick: () => { navSeqRef.current += 1; openPrimaryAssistant(ctx, store) } }, ce(HomeGlyph, { size: 17 })),
+        bBtn(`dsha-rail-btn${isHomeActive ? ' active' : ''}`, { 'data-testid': 'dsha-home-anchor', title: primaryName, 'aria-label': primaryName,
+          onClick: () => { navSeqRef.current += 1; openPrimaryAssistant(ctx, store) } }, ce(HomeGlyph, { size: 17 })),
         // BUG-431: keep the「expand all」affordance above the fold; the rail itself scrolls.
-        overflow > 0 ? ce('button',
-          { type: 'button', className: 'dsha-rail-btn dsha-rail-overflow', 'data-testid': 'dsha-rail-overflow', title: expandLbl, 'aria-label': expandLbl,
-            onClick: () => { props?.expandSidebar?.() } }, `+${String(overflow)}`) : null,
-        ...railItems.slice(0, 6).map(e =>
-          ce('button', { key: e.matter.matterId, type: 'button', className: `dsha-rail-btn${activePanelId === null && mainSid === e.matter.sessionId ? ' active'
-            : ''}`, 'data-testid': `dsha-board-item-${e.matter.matterId}`, title: `${e.matter.title} · ${e.subText}`, 'aria-label': e.matter.title, onClick: () => openMatter(e) }, NStateDot({ state: e.dot, size: 9 }))))
+        overflow > 0 ? bBtn('dsha-rail-btn dsha-rail-overflow', { 'data-testid': 'dsha-rail-overflow', title: expandLbl, 'aria-label': expandLbl,
+          onClick: () => { props?.expandSidebar?.() } }, `+${String(overflow)}`) : null,
+        ...railItems.slice(0, 6).map(e => bBtn(`dsha-rail-btn${activePanelId === null && mainSid === e.matter.sessionId ? ' active' : ''}`,
+          { key: e.matter.matterId, 'data-testid': `dsha-board-item-${e.matter.matterId}`, title: `${e.matter.title} · ${e.subText}`, 'aria-label': e.matter.title,
+            onClick: () => openMatter(e) }, NStateDot({ state: e.dot, size: 9 }))))
     }
 
     const row = (e: BoardMatterEntry, dotState: BoardMatterEntry['dot']) =>
-      ce('button', {
-        key: e.matter.matterId,
-        type: 'button',
-        className: `dsha-board-item ${e.bucket}${activePanelId === null && !isHomeActive && mainSid === e.matter.sessionId ? ' selected' : ''}`,
-        'data-testid': `dsha-board-item-${e.matter.matterId}`,
-        title: `${e.matter.title} · ${e.subText}`,
-        onClick: () => openMatter(e),
-      },
-      ce('span', { className: 'dsha-board-dot' }, NStateDot({ state: dotState, size: dotState === 'ongoing' ? 10 : 7 })),
-      ce('span', { className: 'dsha-board-meta' },
-        ce('span', { className: 'dsha-board-title' }, e.matter.title),
-        ce('span', { className: 'dsha-board-sub' }, e.subText)))
+      bBtn(`dsha-board-item ${e.bucket}${activePanelId === null && !isHomeActive && mainSid === e.matter.sessionId ? ' selected' : ''}`,
+        { key: e.matter.matterId, 'data-testid': `dsha-board-item-${e.matter.matterId}`, title: `${e.matter.title} · ${e.subText}`, onClick: () => openMatter(e) },
+        sp('dsha-board-dot', NStateDot({ state: dotState, size: dotState === 'ongoing' ? 10 : 7 })),
+        sp('dsha-board-meta', sp('dsha-board-title', e.matter.title), sp('dsha-board-sub', e.subText)))
     const grp = (key: string, label: string, list: readonly BoardMatterEntry[], tone: 'warn' | 'run' | 'ok') => list.length === 0 ? null
-      : ce('div', { key, className: 'dsha-board-group',
-        'data-testid': `dsha-board-group-${key}` },
-          ce('div', { className: `dsha-board-ghd ${tone}` }, NStateDot({ state: tone === 'warn' ? 'warning' : tone === 'run' ? 'ongoing' : 'done', size: tone === 'run' ? 10 : 7 }),
-            ce('span', undefined, label), ce('span', { className: 'dsha-board-cnt' }, String(list.length))), ...list.map(e => row(e, e.dot)))
+      : ce('div', { key, className: 'dsha-board-group', 'data-testid': `dsha-board-group-${key}` },
+        ce('div', { className: `dsha-board-ghd ${tone}` }, NStateDot({ state: tone === 'warn' ? 'warning' : tone === 'run' ? 'ongoing' : 'done', size: tone === 'run' ? 10 : 7 }),
+          ce('span', undefined, label), sp('dsha-board-cnt', String(list.length))), ...list.map(e => row(e, e.dot)))
 
     return ce('div', { ref: boardRef, className: 'dsha-board', 'data-testid': 'dsha-action-board' },
-      ce('button', { type: 'button', className: `dsha-home-anchor${isHomeActive ? ' active'
-        : ''}`, 'data-testid': 'dsha-home-anchor', 'aria-current': isHomeActive ? 'page' : undefined, onClick: () => { navSeqRef.current += 1; openPrimaryAssistant(ctx, store) } },
+      bBtn(`dsha-home-anchor${isHomeActive ? ' active' : ''}`, { 'data-testid': 'dsha-home-anchor', 'aria-current': isHomeActive ? 'page' : undefined,
+        onClick: () => { navSeqRef.current += 1; openPrimaryAssistant(ctx, store) } },
         ce('span', { className: 'dsha-home-avatar', 'aria-hidden': true }, ce(HomeGlyph, { size: 16 })),
-        ce('span', { className: 'dsha-home-meta' },
-          ce('span', { className: 'dsha-home-trow' }, ce('span', { className: 'dsha-home-title' }, primaryName), !isHomeActive
-            ? ce('span', { className: 'dsha-home-hint' }, tr('↩ 回主场', '↩ Home', lang)) : null),
-              ce('span', { className: 'dsha-home-sub' }, tr('随时吩咐，所有事从这里开始', 'Start anything right here', lang)))),
+        sp('dsha-home-meta', sp('dsha-home-trow', sp('dsha-home-title', primaryName), !isHomeActive ? sp('dsha-home-hint', tr('↩ 回主场', '↩ Home', lang)) : null),
+          sp('dsha-home-sub', tr('随时吩咐，所有事从这里开始', 'Start anything right here', lang)))),
       ce('div', { className: 'dsha-board-scroll' },
         (waiting.length + active.length + done.length + archived.length + topics.length > 0 || searchOpen || q !== '')
           ? ce('div', { className: 'dsha-board-sec dsha-cab-row dsha-between' }, ce('span', undefined, tr('手头的事', 'Matters', lang)),
-            ce('button', { type: 'button', className: 'dsha-board-srch-btn', 'data-testid': 'dsha-board-search-btn', title: tr('搜索事项与话题 (Alt+⌘K)', 'Search matters & topics', lang),
+            bBtn('dsha-board-srch-btn', { 'data-testid': 'dsha-board-search-btn', title: tr('搜索事项与话题 (Alt+⌘K)', 'Search matters & topics', lang),
               onClick: () => { if (searchOpen && q === '') setSearchOpen(false); else openSearch() } }, NIcon('Search', 12))) : null,
         searchOpen || q !== '' ? ce('div', { className: 'dsha-board-search-row' },
           ce('input', { ref: searchRef, type: 'search', className: 'dsha-cab-in', 'data-testid': 'dsha-board-search', value: query,
             placeholder: tr('搜索事项或分话题…', 'Filter matters or topics…', lang), onChange: (e: { target: { value: string } }) => setQuery(e.target.value),
-              onKeyDown: (e: { key: string }) => { if (e.key === 'Escape') { setQuery('');
-                setSearchOpen(false) } } })) : null,
+            onKeyDown: (e: { key: string }) => { if (e.key === 'Escape') { setQuery(''); setSearchOpen(false) } } })) : null,
+        noSearchMatch ? ce('div', { className: 'dsha-board-empty', 'data-testid': 'dsha-board-search-empty' },
+          ce('span', undefined, tr('没有匹配的事项或分话题', 'No matching matters or topics', lang)),
+          bBtn('dsha-board-clear-btn', { 'data-testid': 'dsha-board-search-clear', onClick: () => { setQuery(''); setSearchOpen(false) } }, tr('清空搜索', 'Clear search', lang))) : null,
         grp('waiting', tr('等你拍板', 'Awaiting your call', lang), waiting, 'warn'), grp('active', tr('办理中', 'In progress', lang), active, 'run'), grp('done', tr('已交卷', 'Ready', lang), done, 'ok'),
         topics.length > 0 ? ce('div', { className: 'dsha-board-group', 'data-testid': 'dsha-board-group-topics' },
-          ce('div', { className: 'dsha-board-ghd' }, ce('span', { className: 'dsha-topic-dot' }, tr('话', 'T', lang)), ce('span', undefined, tr('分话题', 'Topics', lang)),
-            ce('span', { className: 'dsha-board-cnt' }, String(topics.length))),
-              ...topics.map(t => ce('button', {
-                key: t.sid,
-                type: 'button',
-                className: `dsha-board-item${activePanelId === null && !isHomeActive && mainSid === t.sid ? ' selected' : ''}`,
-                'data-testid': `dsha-board-topic-${t.sid}`,
-                title: t.title,
-                onClick: () => { navSeqRef.current += 1; openSessionAndClose(ctx, t.sid) },
-              },
-              ce('span', { className: 'dsha-board-dot' }, ce('span', { className: 'dsha-topic-dot' }, tr('话', 'T', lang))),
-              ce('span', { className: 'dsha-board-meta' }, ce('span', { className: 'dsha-board-title' }, t.title))))) : null,
+          ce('div', { className: 'dsha-board-ghd' }, sp('dsha-topic-dot', tr('话', 'T', lang)), ce('span', undefined, tr('分话题', 'Topics', lang)), sp('dsha-board-cnt', String(topics.length))),
+          ...topics.map(t => bBtn(`dsha-board-item${activePanelId === null && !isHomeActive && mainSid === t.sid ? ' selected' : ''}`,
+            { key: t.sid, 'data-testid': `dsha-board-topic-${t.sid}`, title: t.title, onClick: () => { navSeqRef.current += 1; openSessionAndClose(ctx, t.sid) } },
+            sp('dsha-board-dot', sp('dsha-topic-dot', tr('话', 'T', lang))), sp('dsha-board-meta', sp('dsha-board-title', t.title))))) : null,
         archived.length > 0 ? ce('div', { className: 'dsha-board-arch' },
-          ce('button', {
-            type: 'button',
-            className: `dsha-board-arch-btn${archOpen || q !== '' ? ' open' : ''}`,
-            'data-testid': 'dsha-board-arch-toggle',
-            'aria-expanded': archOpen || q !== '',
-            onClick: () => setArchOpen(o => !o),
-          },
-          NIcon(archOpen || q !== '' ? 'ChevronDown' : 'ChevronRight', 12),
-          ce('span', undefined, tr(`已归档（${String(archived.length)}）`, `Archived (${String(archived.length)})`, lang))),
+          bBtn(`dsha-board-arch-btn${archOpen || q !== '' ? ' open' : ''}`,
+            { 'data-testid': 'dsha-board-arch-toggle', 'aria-expanded': archOpen || q !== '', onClick: () => setArchOpen(o => !o) },
+            NIcon(archOpen || q !== '' ? 'ChevronDown' : 'ChevronRight', 12),
+            ce('span', undefined, tr(`已归档（${String(archived.length)}）`, `Archived (${String(archived.length)})`, lang))),
           archOpen || q !== '' ? ce('div', { className: 'dsha-board-arch-list' }, ...archived.map(e => row(e, 'idle'))) : null) : null))
   }
 }

@@ -260,4 +260,60 @@ describe('salvaged client primitives', () => {
     expect(officeLines.map(l => l.text)).toEqual(['[Sheet1]', 'Revenue', '100'])
     expect(officeLines[1]?.highlight).toBe(true)
   })
+
+  it('BUG-472: strips YAML frontmatter and Markdown horizontal rules in parseDeliverableSections and renders citation-less facts as non-interactive divs', async () => {
+    const md = [
+      '---',
+      'title: Q3 摘要',
+      'status: final',
+      '---',
+      '## 核心结论',
+      '---',
+      '- 无出处的一条总结事实',
+      '***',
+      '- 带出处的事实 (`sources/q3.csv:L4`)',
+      '___',
+    ].join('\n')
+    const parsed = parseDeliverableSections(md)
+    expect(parsed.facts).toHaveLength(2)
+    expect(parsed.facts.map(f => f.text)).toEqual(['无出处的一条总结事实', '带出处的事实'])
+    expect(parsed.facts.some(f => f.text.includes('---') || f.text.includes('***') || f.text.includes('___'))).toBe(false)
+
+    const { renderToStaticMarkup } = await import('react-dom/server')
+    const html = renderToStaticMarkup(React.createElement(SourceLinkedReader, {
+      reader: {
+        title: 'Test',
+        facts: [
+          { id: 'fact-0', text: '无出处事实', active: true },
+          { id: 'fact-1', text: '有出处事实', citation: 'sources/q3.csv:L4', active: false },
+        ],
+        assumptions: [],
+        recommendations: [],
+        verificationRows: [],
+        scriptLines: [],
+        sourceLines: [],
+        onSelectFact: () => {},
+      },
+      wide: true,
+    }))
+    expect(html).toContain('<div class="dsha-reader-item" data-testid="dsha-reader-fact-fact-0"')
+    expect(html).toContain('<button type="button" class="dsha-reader-item" data-testid="dsha-reader-fact-fact-1"')
+
+    // Citation-less facts-only document omits the misleading "(click to inspect source)" label
+    const htmlNoCites = renderToStaticMarkup(React.createElement(SourceLinkedReader, {
+      reader: {
+        title: 'NoCites',
+        facts: [{ id: 'fact-0', text: '纯结论', active: true }],
+        assumptions: [],
+        recommendations: [],
+        verificationRows: [],
+        scriptLines: [],
+        sourceLines: [],
+        onSelectFact: () => {},
+      },
+      wide: true,
+    }))
+    expect(htmlNoCites).not.toContain('点击查看原文出处')
+    expect(htmlNoCites).toContain('>事实</div>')
+  })
 })

@@ -5,9 +5,9 @@ import { CABINET_PANEL_ID } from './cabinet-panel'
 import { CABINET_MEMORY_PANEL_ID } from './memory-hub-panel'
 import { applyTurnIntentWithSync } from './composer-controls'
 import type { ClientContext } from './chrome/contracts'
-import { archiveMatterWithToast, injectSlots, lobbyAwaitingTotals, matterDeliverableDirs, matterView, safeOpenSession, svgBox } from './chrome/cards'
+import { archiveMatterWithToast, fmtScheduleAt, injectSlots, lobbyAwaitingTotals, matterDeliverableDirs, matterView, safeOpenSession, svgBox } from './chrome/cards'
 import { tr, useT } from './chrome/i18n'
-import { NStateDot, smBtn } from './chrome/primitives'
+import { NStateDot, cabTag as smTag, smBtn } from './chrome/primitives'
 import { createElement as ce, reactSurface, type El } from './chrome/runtime'
 
 const TIER_LABELS: Readonly<Record<string,
@@ -50,7 +50,7 @@ export function createSeatLeading(store: CabinetClientStore): (props: { sessionI
   }
 }
 
-const smTxt = (text: string) => ce('span', { style: { fontSize: '11px' } }, text), smTag = (text: string, mod = '') => ce('span', { className: `dsha-cab-tag${mod ? ` ${mod}` : ''}` }, text)
+const smTxt = (text: string) => ce('span', { style: { fontSize: '11px' } }, text)
 const MATTER_HOVER_STATUS: Readonly<Record<string,
   readonly [cls: string, zh: string, en: string]>> = { delivered: ['ok', '✓ 已交付', '✓ Ready'], waiting_approval: ['warn', '⚠ 待确认', '⚠ Approval'], turned: ['', '已回复', 'Replied'],
     archived: ['', '已归档', 'Archived'] }
@@ -76,7 +76,7 @@ export function createSeatHover(store: CabinetClientStore): (props: { sessionId:
       ce('div', undefined, seat.roleSummary),
       nextSched === undefined ? null
         : ce('div', { style: { fontSize: '11px', color: 'var(--dsha-accent)' } },
-          t(`下次日程：${nextSched.title}`, `Next: ${nextSched.title}`), nextSched.scheduledAt ? ` · ${nextSched.scheduledAt}` : ''))
+          t(`下次日程：${nextSched.title}`, `Next: ${nextSched.title}`), nextSched.scheduledAt ? ` · ${fmtScheduleAt(nextSched.scheduledAt)}` : ''))
   }
 }
 
@@ -191,8 +191,8 @@ export function createHeroSeatChip(ctx: ClientContext,
           ? t(`${String(visibleCount)} 份成果`, `${String(visibleCount)} file(s)`) : t('尚无成果', 'No deliverables yet')
         return heroShell(ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-matter' },
           NStateDot({ state: mv.awaiting ? 'warning' : matter.status === 'active' ? 'ongoing' : 'done', size: 8 }), ce('strong', undefined, matter.title),
-            ce('span', { className: `dsha-cab-tag ${mv.cls}`, 'data-testid': 'dsha-hero-matter-status' }, mv.label),
-              ce('span', { className: 'dsha-hero-role' }, t(`· ${dlvTxt} · 仅针对此事讨论与交付`, `· ${dlvTxt} · scoped to this matter`))), backLbl)
+          smTag(mv.label, mv.cls, { 'data-testid': 'dsha-hero-matter-status' }),
+          ce('span', { className: 'dsha-hero-role' }, t(`· ${dlvTxt} · 仅针对此事讨论与交付`, `· ${dlvTxt} · scoped to this matter`))), backLbl)
       }
       if (isTopic) return heroShell(ce('span', { className: 'dsha-hero-seat', 'data-testid': 'dsha-hero-topic' },
         ce('strong', undefined, `${primary.displayName} · ${t('分话题', 'Topic')}`), ce('span', { className: 'dsha-hero-role' }, t('· 共享你的偏好与幕僚团', '· Shares your preferences & team'))), backLbl)
@@ -288,8 +288,8 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
         matter !== undefined && mv !== undefined
           ? (mv.pendingCount > 0 ? ce('button',
             { type: 'button', className: `dsha-cab-tag dsha-header-matter-tag ${mv.cls}`, 'data-testid': 'dsha-header-matter-tag', title: t('点击查看并答复待拍板项', 'Click to review pending items'),
-              onClick: openMatterPending }, mv.label) : ce('span', { className: `dsha-cab-tag dsha-header-matter-tag ${mv.cls}`, 'data-testid': 'dsha-header-matter-tag' }, mv.label))
-                : seat === undefined && !isTopic ? ce('span', { className: 'dsha-cab-tag', 'data-testid': 'dsha-header-ephemeral-tag' }, t('临时对话', 'Temporary')) : null,
+              onClick: openMatterPending }, mv.label) : smTag(mv.label, `dsha-header-matter-tag ${mv.cls}`, { 'data-testid': 'dsha-header-matter-tag' }))
+          : seat === undefined && !isTopic ? smTag(t('临时对话', 'Temporary'), '', { 'data-testid': 'dsha-header-ephemeral-tag' }) : null,
         matter !== undefined && matter.status !== 'archived'
           ? smBtn('outline', ce('span', undefined, '✓ ', ce('span', { className: 'dsha-arch-verb' }, t('办完', '')), t('归档', 'Archive')), onArchive,
             { className: 'dsha-matter-archive', disabled: archiving, 'data-testid': 'dsha-header-archive-matter' }) : null)
