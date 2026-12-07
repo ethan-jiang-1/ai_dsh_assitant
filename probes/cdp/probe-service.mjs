@@ -13,8 +13,9 @@
  * Style: checks/README.md — pure ESM, Node built-ins only.
  */
 import { execFileSync, spawn } from 'node:child_process'
-import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
+import { chooseLaunchMode } from '../../tools/dev/launch-mode.mjs'
 import { sleep } from './probe-utils.mjs'
 
 /** Default pid files registered in a probe home — pass extra names via `stopStaleProbeServices`. */
@@ -79,6 +80,43 @@ export function countSessions(home) {
 }
 
 /**
+ * @param {string} repoRoot
+ * @param {string[]} cliArgs
+ * @returns {string[]}
+ */
+function resolveVendorCliSpawnArgs(repoRoot, cliArgs) {
+  const builtBin = join(repoRoot, 'vendor', 'dsh', 'apps', 'cli', 'lib', 'bin.js')
+  const vendorBin = join(repoRoot, 'vendor', 'dsh', 'apps', 'cli', 'src', 'bin.ts')
+  const upstreamPath = join(repoRoot, 'vendor', 'UPSTREAM.md')
+  const built = existsSync(builtBin)
+  const builtMtime = built ? statSync(builtBin).mtimeMs : undefined
+  const recordMtime = existsSync(upstreamPath) ? statSync(upstreamPath).mtimeMs : undefined
+  const recordedSha = existsSync(upstreamPath) ? readFileSync(upstreamPath, 'utf8') : undefined
+  let headSha
+  try {
+    headSha = execFileSync('git', ['-C', join(repoRoot, 'vendor', 'dsh'), 'rev-parse', 'HEAD'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim()
+  } catch {
+    headSha = undefined
+  }
+  const decision = chooseLaunchMode({
+    fromSource: process.env.ASSISTANT_DSH_FROM_SOURCE === '1',
+    built,
+    builtMtime,
+    recordMtime,
+    recordedSha,
+    headSha,
+  })
+  if (decision.mode === 'built') {
+    return [builtBin, ...cliArgs]
+  }
+  const tsxEntry = import.meta.resolve('tsx/esm')
+  return ['--import', tsxEntry, vendorBin, ...cliArgs]
+}
+
+/**
  * Spawn the real web service against a probe home and wait for its URL line.
  * @param {object} options
  * @param {string} options.repoRoot - repository root (spawn cwd; paths resolve against it).
@@ -90,15 +128,13 @@ export function countSessions(home) {
  * @throws when the service never prints its URL (the service is killed; stderr tail included).
  */
 export async function startProbeService({ repoRoot, home, pidName, patch, extraEnv = {} }) {
-  const vendorBin = join(repoRoot, 'vendor', 'dsh', 'apps', 'cli', 'src', 'bin.ts')
-  const tsxEntry = import.meta.resolve('tsx/esm')
-  const service = spawn(process.execPath, [
-    '--import', tsxEntry, vendorBin,
+  const spawnArgs = resolveVendorCliSpawnArgs(repoRoot, [
     '--profile', 'dev',
     ...(patch !== undefined ? ['--patch', patch] : []),
     '--port', '0',
     '--no-open',
-  ], {
+  ])
+  const service = spawn(process.execPath, spawnArgs, {
     cwd: repoRoot,
     env: {
       ...process.env,

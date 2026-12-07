@@ -26,6 +26,7 @@
  * @typedef {{ label: string, rect: GeometryRect, hitOk: boolean, hitTag?: string }} InteractiveControlMetric
  * @typedef {{ label: string, width: number }} WidthMetric
  * @typedef {{ label: string, width: number, height: number }} BoxMetric
+ * @typedef {{ label: string, ownRegion: string, hitsDrag: number }} DragRegionMetric
  * @typedef {{
  *   viewport: { width: number, height: number, label?: string },
  *   headerTitles?: readonly LabeledRect[],
@@ -44,6 +45,7 @@
  *   heroBrandTopClip?: { brandTop: number, scrollerTop: number, clippedAtTop: boolean } | null,
  *   focusRingClip?: { label: string, clippedBy: readonly string[] } | null,
  *   mobileInputs?: readonly WidthMetric[],
+ *   dragRegions?: readonly DragRegionMetric[],
  * }} PageGeometrySnapshot
  */
 
@@ -383,6 +385,69 @@ export function evaluateMobileInputCrushing(inputs, { viewportWidth, minWidthPx 
 }
 
 /**
+ * Invariant 11 (DSH `collectWindowSurface`): interactive Cabinet & header controls must never
+ * carry `-webkit-app-region: drag` themselves or let hit points fall into an unshielded drag region.
+ * @param {readonly DragRegionMetric[] | undefined} entries
+ * @returns {{ ok: boolean, checked: number, blocked: Array<{ label: string, ownRegion: string, hitsDrag: number }> }}
+ */
+export function evaluateWindowDragRegions(entries) {
+  const list = Array.isArray(entries) ? entries : []
+  /** @type {Array<{ label: string, ownRegion: string, hitsDrag: number }>} */
+  const blocked = []
+  for (const item of list) {
+    if (item.ownRegion === 'drag' || item.hitsDrag > 0) {
+      blocked.push({
+        label: item.label,
+        ownRegion: item.ownRegion,
+        hitsDrag: item.hitsDrag,
+      })
+    }
+  }
+  return { ok: blocked.length === 0, checked: list.length, blocked }
+}
+
+/**
+ * Cross-panel consistency evaluator: `/api/cabinet.state` pending proposal/conflict/growth and
+ * active matter counts must agree with rendered badge/board counts when those surfaces are present.
+ * @param {{
+ *   activeMatters: number,
+ *   boardMatterCount: number,
+ *   pendingProposals: number,
+ *   openConflicts: number,
+ *   pendingGrowthProposals?: number,
+ *   memoryBadgeCount?: number | null,
+ *   deadEndErrors?: readonly string[],
+ * }} input
+ */
+export function evaluateCrossPanelConsistency({
+  activeMatters,
+  boardMatterCount,
+  pendingProposals,
+  openConflicts,
+  pendingGrowthProposals = 0,
+  memoryBadgeCount = null,
+  deadEndErrors = [],
+}) {
+  /** @type {string[]} */
+  const problems = []
+  if (boardMatterCount !== activeMatters) {
+    problems.push(`board active matter count=${boardMatterCount} disagrees with /api/cabinet.state activeMatters=${activeMatters}`)
+  }
+  const expectedPending = pendingProposals + openConflicts + pendingGrowthProposals
+  if (memoryBadgeCount !== null && memoryBadgeCount !== expectedPending) {
+    problems.push(`memory nav badge count=${memoryBadgeCount} disagrees with pendingProposals(${pendingProposals})+pendingConflicts(${openConflicts})+pendingGrowth(${pendingGrowthProposals})=${expectedPending}`)
+  }
+  if (deadEndErrors.length > 0) {
+    problems.push(`unexpected error/dead-end banner(s): ${deadEndErrors.join(' | ')}`)
+  }
+  return {
+    ok: problems.length === 0,
+    problems,
+    summary: { activeMatters, boardMatterCount, expectedPending, memoryBadgeCount },
+  }
+}
+
+/**
  * Evaluate all deterministic geometric invariants against a single page snapshot.
  * @param {PageGeometrySnapshot} snapshot
  * @param {{ requireNarrowRail?: boolean }} [options]
@@ -399,6 +464,7 @@ export function evaluateMobileInputCrushing(inputs, { viewportWidth, minWidthPx 
  *     tableAndGrid: ReturnType<typeof evaluateTableAndGridGeometry>,
  *     focusRingClipping: ReturnType<typeof evaluateFocusRingClipping>,
  *     mobileInputCrushing: ReturnType<typeof evaluateMobileInputCrushing>,
+ *     dragRegions: ReturnType<typeof evaluateWindowDragRegions>,
  *   },
  *   violations: string[],
  * }}
@@ -419,6 +485,7 @@ export function evaluateViewportGeometry(snapshot, options = {}) {
   const mobileInputCrushing = evaluateMobileInputCrushing(snapshot.mobileInputs, {
     viewportWidth: snapshot.viewport.width,
   })
+  const dragRegions = evaluateWindowDragRegions(snapshot.dragRegions)
 
   /** @type {string[]} */
   const violations = []
@@ -456,6 +523,9 @@ export function evaluateViewportGeometry(snapshot, options = {}) {
   if (!mobileInputCrushing.ok) {
     violations.push(`mobile-input-crushed: ${JSON.stringify(mobileInputCrushing.crushed)}`)
   }
+  if (!dragRegions.ok) {
+    violations.push(`window-drag-swallows-control: ${JSON.stringify(dragRegions.blocked.slice(0, 5))}`)
+  }
 
   return {
     ok: violations.length === 0,
@@ -470,6 +540,7 @@ export function evaluateViewportGeometry(snapshot, options = {}) {
       tableAndGrid,
       focusRingClipping,
       mobileInputCrushing,
+      dragRegions,
     },
     violations,
   }
@@ -678,6 +749,47 @@ export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
     .filter(isVisible)
     .map(el => ({ label: labelOf(el), width: el.getBoundingClientRect().width }))
 
+  // 11. Window drag region exclusions: interactive controls must not resolve -webkit-app-region: drag
+  const appRegionAtPoint = (x, y) => {
+    const top = document.elementFromPoint(x, y)
+    for (let node = top; node !== null && node !== document.documentElement; node = node.parentElement) {
+      const region = (getComputedStyle(node).getPropertyValue('-webkit-app-region') || '').trim()
+      if (region === 'drag' || region === 'no-drag') return region
+    }
+    return 'none'
+  }
+  const dragRegions = []
+  if (!hasBlockingOverlay) {
+    const dragTargets = [...document.querySelectorAll('[class*="header"] button, [class*="header"] a, .dsha-page button, .dsha-page a, .dsha-board button, .dsha-reader button, .dsha-footer-utils button, .dsha-dock button')]
+      .filter(isVisible)
+      .filter(el => !el.classList.contains('dsha-file-hit'))
+    for (const el of dragTargets) {
+      const r = el.getBoundingClientRect()
+      const cx = r.left + r.width / 2
+      const cy = r.top + r.height / 2
+      if (cx < 2 || cx > window.innerWidth - 2 || cy < 2 || cy > window.innerHeight - 2) continue
+      const ownRegion = (getComputedStyle(el).getPropertyValue('-webkit-app-region') || 'none').trim() || 'none'
+      const ix = Math.min(2, r.width / 4)
+      const iy = Math.min(2, r.height / 4)
+      const samples = [
+        [cx, cy],
+        [r.left + ix, r.top + iy],
+        [r.right - ix, r.top + iy],
+        [r.left + ix, r.bottom - iy],
+        [r.right - ix, r.bottom - iy],
+      ]
+      let hitsDrag = 0
+      for (const [sx, sy] of samples) {
+        if (appRegionAtPoint(sx, sy) === 'drag') hitsDrag += 1
+      }
+      if (ownRegion === 'drag' || hitsDrag > 0) {
+        dragRegions.push({ label: labelOf(el), ownRegion, hitsDrag })
+      } else {
+        dragRegions.push({ label: labelOf(el), ownRegion, hitsDrag: 0 })
+      }
+    }
+  }
+
   return {
     viewport: { width: window.innerWidth, height: window.innerHeight, label: window.innerWidth + 'x' + window.innerHeight },
     headerTitles,
@@ -692,5 +804,6 @@ export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
     heroBrandTopClip,
     focusRingClip,
     mobileInputs,
+    dragRegions,
   }
 })()`

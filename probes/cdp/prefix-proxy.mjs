@@ -35,7 +35,7 @@ export function rewriteProxyResponseHeaders(headers, prefix) {
 /**
  * Start a loopback reverse proxy mounted at `prefix` (must begin and end with `/`, e.g. `/dsh/`).
  * @param {{ prefix: string, targetPort?: number }} options
- * @returns {Promise<{ port: number, prefix: string, setTarget: (port: number) => void, close: () => Promise<void> }>}
+ * @returns {Promise<{ port: number, prefix: string, setTarget: (port: number) => void, dropWebSockets: () => number, wsUpgradeCount: () => number, close: () => Promise<void> }>}
  */
 export async function startPrefixProxy({ prefix, targetPort: initialTargetPort }) {
   if (typeof prefix !== 'string' || !prefix.startsWith('/') || !prefix.endsWith('/') || prefix === '/') {
@@ -48,6 +48,9 @@ export async function startPrefixProxy({ prefix, targetPort: initialTargetPort }
   let closing
   /** @type {Set<import('node:stream').Duplex>} */
   const sockets = new Set()
+  /** @type {Set<{ client: import('node:stream').Duplex, upstream: import('node:stream').Duplex }>} */
+  const wsPairs = new Set()
+  let wsUpgrades = 0
 
   /** @param {import('node:stream').Duplex} socket */
   const track = (socket) => {
@@ -92,14 +95,17 @@ export async function startPrefixProxy({ prefix, targetPort: initialTargetPort }
       method: req.method,
       path: routed,
       headers: forwardHeaders(req.headers),
+      agent: false,
     }, (upRes) => {
       res.writeHead(upRes.statusCode ?? 502, upRes.statusMessage, rewriteProxyResponseHeaders(upRes.headers, prefix))
       upRes.pipe(res)
     })
+    upstream.on('socket', track)
     upstream.on('error', () => {
       if (!res.headersSent) res.writeHead(502)
       res.end()
     })
+    res.once('close', () => { upstream.destroy() })
     req.pipe(upstream)
   })
 
@@ -114,7 +120,13 @@ export async function startPrefixProxy({ prefix, targetPort: initialTargetPort }
     }
     const upstreamSocket = netConnect({ host: '127.0.0.1', port: targetPort })
     track(upstreamSocket)
+    const pair = { client: clientSocket, upstream: upstreamSocket }
+    wsPairs.add(pair)
+    const dropPair = () => { wsPairs.delete(pair) }
+    clientSocket.once('close', dropPair)
+    upstreamSocket.once('close', dropPair)
     upstreamSocket.once('connect', () => {
+      wsUpgrades += 1
       const rawHeaders = []
       for (let i = 0; i < req.rawHeaders.length; i += 2) {
         rawHeaders.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`)
@@ -146,6 +158,16 @@ export async function startPrefixProxy({ prefix, targetPort: initialTargetPort }
     port,
     prefix,
     setTarget(nextPort) { targetPort = nextPort },
+    wsUpgradeCount() { return wsUpgrades },
+    dropWebSockets() {
+      const count = wsPairs.size
+      for (const pair of wsPairs) {
+        pair.client.destroy()
+        pair.upstream.destroy()
+      }
+      wsPairs.clear()
+      return count
+    },
     close() {
       if (closing !== undefined) return closing
       closing = new Promise((resolve) => {

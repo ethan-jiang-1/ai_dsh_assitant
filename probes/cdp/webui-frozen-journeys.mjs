@@ -4,15 +4,17 @@
  *
  * Boots a 100% isolated temporary `DSH_HOME` under `runtime/tmp/cdp/frozen/`
  * with `@deepseek-ai/dsh-llm-replay` mounted via `--patch` (zero live API keys)
- * and plain `compression: 'none'` JSONL logging, drives headless Chrome through 11
- * end-to-end Desktop Cabinet journeys (J1–J11, including V6 KB FTS5 search & Skills hub) via CDP, and verifies BOTH browser
- * DOM state and persisted disk/session logs (`consoleProblems=0`, `exceptions=0`).
+ * and plain `compression: 'none'` JSONL logging, drives headless Chrome behind `/dsh/`
+ * `prefix-proxy.mjs` through 12 end-to-end Desktop Cabinet journeys (J1–J12, including V6
+ * KB FTS5 search, Skills hub, and 3× WS drop recovery + cold-boot RPC budget) via CDP,
+ * and verifies BOTH browser DOM state and persisted disk/session logs
+ * (`consoleProblems=0`, `exceptions=0`, `failedRequests=0`).
  *
  * Usage:
  *   node probes/cdp/webui-frozen-journeys.mjs [--json] [--keep-tmp]
  *
  * Exit codes:
- *   0 — all 10 journeys passed (DOM + disk + session ledger green)
+ *   0 — all 12 journeys passed (DOM + disk + session ledger green)
  *   1 — assertion or runtime failure
  *   2 — BLOCKED (Chrome binary missing or dev profile not set up)
  */
@@ -21,13 +23,16 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { mkTmpDir } from '../../tools/dev/tmp.mjs'
 import { findChromeBinary } from './cdp-driver.mjs'
+import { startPrefixProxy } from './prefix-proxy.mjs'
 import { startProbeService, stopStaleProbeServices } from './probe-service.mjs'
 import {
+  acknowledgeReloadConnectionLoss,
   buildFrozenReplayPatch,
   buildProjectedChildSessionJsonl,
   buildReplayTextChunks,
   buildReplayToolCallChunks,
   delay,
+  filterUnexpectedFailedRequests,
   launchFrozenCdpPage,
   prepareIsolatedProbeHome,
   verifyFrozenJourneyDiskAndLogs,
@@ -203,6 +208,8 @@ stopStaleProbeServices(probeHome, ['cdp-frozen-journeys.pid'])
 
 /** @type {Awaited<ReturnType<typeof startProbeService>> | undefined} */
 let booted
+/** @type {Awaited<ReturnType<typeof startPrefixProxy>> | undefined} */
+let proxy
 /** @type {Awaited<ReturnType<typeof launchFrozenCdpPage>> | undefined} */
 let page
 /** @type {Array<{ id: string, title: string, ok: boolean, detail: string }>} */
@@ -215,7 +222,11 @@ try {
     pidName: 'cdp-frozen-journeys.pid',
     patch: patchPath,
   })
-  const bootUrl = `${booted.url}${booted.url.includes('?') ? '&' : '?'}replay=1`
+  const upstreamUrl = new URL(booted.url)
+  const upstreamPort = Number(upstreamUrl.port)
+  proxy = await startPrefixProxy({ prefix: '/dsh/', targetPort: upstreamPort })
+  const bootSearch = upstreamUrl.search ? `${upstreamUrl.search}&replay=1` : '?replay=1'
+  const bootUrl = `http://127.0.0.1:${proxy.port}/dsh/${bootSearch}`
   const chromeUserDir = join(probeHome, 'chrome-user-data')
   page = await launchFrozenCdpPage({
     chromeBin,
@@ -233,6 +244,22 @@ try {
       document.querySelector('[data-testid="dsha-cabinet-panel"]')
     )
   `, 'cabinet client mount', 20_000)
+
+  // Cold-boot RPC & /dsh/ sub-path mounting budget (DSH startup-rpc-budget & public-mount pattern)
+  {
+    const cabinetStateCalls = page.requests.filter(r => r.url.includes('/api/cabinet.state')).length
+    const settingsDescribeCalls = page.requests.filter(r => r.url.includes('/api/settings/describe')).length
+    const bootFailures = filterUnexpectedFailedRequests(page.failedRequests)
+    if (cabinetStateCalls < 1 || cabinetStateCalls > 8) {
+      throw new Error(`Cold-boot RPC budget violation: /api/cabinet.state called ${cabinetStateCalls} times (expected 1..8)`)
+    }
+    if (settingsDescribeCalls > 8) {
+      throw new Error(`Cold-boot RPC budget violation: /api/settings/describe called ${settingsDescribeCalls} times (expected <= 8)`)
+    }
+    if (bootFailures.length > 0) {
+      throw new Error(`Cold-boot failedRequests behind /dsh/ proxy: ${bootFailures.join(' | ')}`)
+    }
+  }
 
   // Dismiss first-run preview notice modal ("预览版说明" -> "继续") if it renders shortly after hydration.
   const modalDeadline = Date.now() + 1_800
@@ -458,7 +485,7 @@ try {
       return Boolean(archivedBtn && !document.querySelector('[data-testid="dsha-header-matter-tag"]'))
     `, 'J8 Alt+Meta+A archived matter and left matter view', 15_000)
     const matterStateAfterShortcut = await page.evaluate(`(async () => {
-      const st = await fetch('/api/cabinet.state').then(r => r.json())
+      const st = await fetch('api/cabinet.state').then(r => r.json())
       const m = (st.matters || []).find(item => item.title === ${JSON.stringify(MATTER_TITLE)})
       return m ? m.status : null
     })()`, true)
@@ -470,7 +497,7 @@ try {
     await page.click('[data-testid="dsha-footer-team"]', 'J8 navigate to My Team panel')
     await page.waitFor(`return Boolean(document.querySelector('[data-testid="dsha-cabinet-panel"]'))`, 'J8 My Team panel mounted', 10_000)
     const topicsBeforeNew = Number(await page.evaluate(`(async () => {
-      const st = await fetch('/api/cabinet.state').then(r => r.json())
+      const st = await fetch('api/cabinet.state').then(r => r.json())
       return (st.primaryTopicSessionIds || []).length
     })()`, true))
     await page.pressShortcut({ code: 'KeyN', key: 'n', primary: true, alt: true })
@@ -480,7 +507,7 @@ try {
     `, 'J8 Alt+Meta+N returned to primary Lobby composer', 10_000)
     await delay(250)
     const topicsAfterNew = Number(await page.evaluate(`(async () => {
-      const st = await fetch('/api/cabinet.state').then(r => r.json())
+      const st = await fetch('api/cabinet.state').then(r => r.json())
       return (st.primaryTopicSessionIds || []).length
     })()`, true))
     if (topicsAfterNew !== topicsBeforeNew) {
@@ -556,7 +583,7 @@ try {
     await page.click('[data-testid="dsha-footer-team"]', 'J10 open My Team')
     await page.waitFor(`return Boolean(document.querySelector('[data-testid="dsha-cabinet-panel"]'))`, 'J10 My Team open', 10_000)
     const topicsBeforeBrand = Number(await page.evaluate(`(async () => {
-      const st = await fetch('/api/cabinet.state').then(r => r.json())
+      const st = await fetch('api/cabinet.state').then(r => r.json())
       return (st.primaryTopicSessionIds || []).length
     })()`, true))
     await page.click('[data-testid="dsha-brand-name"]', 'J10 click Brand anchor')
@@ -566,7 +593,7 @@ try {
     `, 'J10 Brand click returned to primary Lobby', 15_000)
     await delay(250)
     const topicsAfterBrand = Number(await page.evaluate(`(async () => {
-      const st = await fetch('/api/cabinet.state').then(r => r.json())
+      const st = await fetch('api/cabinet.state').then(r => r.json())
       return (st.primaryTopicSessionIds || []).length
     })()`, true))
     if (topicsAfterBrand !== topicsBeforeBrand) {
@@ -576,7 +603,7 @@ try {
     await page.pressShortcut({ code: 'KeyA', key: 'a', primary: true, alt: true })
     await delay(300)
     const primaryIntact = await page.evaluate(`(async () => {
-      const st = await fetch('/api/cabinet.state').then(r => r.json())
+      const st = await fetch('api/cabinet.state').then(r => r.json())
       const p = (st.manifest?.seats || []).find(s => s.primary === true)
       return Boolean(p && !p.disabled && p.currentSessionId && document.documentElement.dataset.dshaSurface === 'lobby')
     })()`, true)
@@ -624,13 +651,106 @@ try {
     journeyResults.push({ id: 'J11', title: 'V6 Memory Hub local FTS5 KB search + Skills hub & desensitized export', ok: true, detail: `kb=fts5,skills=${skillCount}` })
   }
 
+  // J12 (DSH public-mount + connection-recovery + concurrent double-click single-flight):
+  //   - Return to primary Lobby under `/dsh/` sub-path proxy & type an unsent draft
+  //   - Forcibly sever /api/remote.mux WebSockets 3 times via `proxy.dropWebSockets()`
+  //   - Verify app recovers in-place (`isConnected === true`, `navigations === 0`, unsent draft kept)
+  //   - Trigger concurrent double-click on safe Cabinet UI controls & assert zero 409 / unexpected HTTP failures
+  {
+    await page.click('[data-testid="dsha-home-anchor"]', 'J12 return to Lobby')
+    await page.waitFor(`
+      return location.pathname.startsWith('/dsh/') &&
+        new URL('api/cabinet.state', document.baseURI).pathname === '/dsh/api/cabinet.state' &&
+        document.documentElement.dataset.dshaSurface === 'lobby' &&
+        Boolean(document.querySelector('[data-composer-input][contenteditable="true"]'))
+    `, 'J12 /dsh/ Lobby active with composer ready', 15_000)
+
+    const draftText = 'ws-recovery-unsent-draft-keep'
+    const setupDraft = await page.evaluate(`(() => {
+      const root = document.querySelector('[data-slot="root"]') ?? document.querySelector('#root')?.firstElementChild
+      if (!root) return { ok: false, reason: 'missing root element' }
+      window.__dshaJ12Root = root
+      const inp = document.querySelector('[data-composer-input][contenteditable="true"]')
+      if (!(inp instanceof HTMLElement)) return { ok: false, reason: 'missing composer input' }
+      inp.focus()
+      document.execCommand('selectAll', false)
+      document.execCommand('delete', false)
+      return { ok: true }
+    })()`, false)
+    if (setupDraft !== null && typeof setupDraft === 'object' && /** @type {{ ok?: boolean }} */ (setupDraft).ok !== true) {
+      throw new Error(`J12 draft setup failed: ${JSON.stringify(setupDraft)}`)
+    }
+    await page.send('Input.insertText', { text: draftText })
+    await delay(200)
+    await page.waitFor(`
+      const inp = document.querySelector('[data-composer-input][contenteditable="true"]')
+      return (inp?.innerText || '').includes(${JSON.stringify(draftText)})
+    `, 'J12 draft inserted in composer', 8_000)
+
+    page.resetNavigations()
+    let upgradesSeen = 0
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const warnStart = page.consoleProblems.length
+      const prevUpgrades = proxy.wsUpgradeCount()
+      const dropped = proxy.dropWebSockets()
+      if (dropped < 1) {
+        throw new Error(`J12 attempt ${attempt}: expected at least 1 active proxied WebSocket to drop, got ${dropped}`)
+      }
+      const wsDeadline = Date.now() + 15_000
+      while (proxy.wsUpgradeCount() <= prevUpgrades) {
+        if (Date.now() >= wsDeadline) {
+          throw new Error(`J12 attempt ${attempt}: WebSocket did not reconnect within 15s (upgrades=${proxy.wsUpgradeCount()})`)
+        }
+        await delay(150)
+      }
+      upgradesSeen += 1
+      await delay(200)
+      const recoveryOk = await page.evaluate(`(async () => {
+        await new Promise(r => setTimeout(r, 80))
+        const stateRes = await fetch('api/cabinet.state')
+        const inp = document.querySelector('[data-composer-input][contenteditable="true"]')
+        return {
+          connected: Boolean(window.__dshaJ12Root?.isConnected),
+          stateOk: stateRes.ok,
+          hasDraft: (inp?.innerText || '').includes(${JSON.stringify(draftText)}),
+        }
+      })()`, true)
+      acknowledgeReloadConnectionLoss(page.consoleProblems, warnStart)
+      const rec = /** @type {{ connected?: boolean, stateOk?: boolean, hasDraft?: boolean }} */ (recoveryOk ?? {})
+      if (rec.connected !== true || rec.stateOk !== true || rec.hasDraft !== true) {
+        throw new Error(`J12 attempt ${attempt} recovery check failed: ${JSON.stringify(recoveryOk)}`)
+      }
+      if (page.getNavigations() !== 0) {
+        throw new Error(`J12 attempt ${attempt} caused unexpected full-page navigation (navigations=${page.getNavigations()})`)
+      }
+    }
+
+    // Clear unsent draft and exercise synchronous double-click single-flight
+    await page.evaluate(`(() => {
+      const inp = document.querySelector('[data-composer-input][contenteditable="true"]')
+      if (inp instanceof HTMLElement) {
+        inp.focus()
+        document.execCommand('selectAll', false)
+        document.execCommand('delete', false)
+      }
+      const toggle = document.querySelector('[data-testid="dsha-input-depth-quick"]')
+      if (toggle instanceof HTMLElement) { toggle.click(); toggle.click() }
+      return true
+    })()`, false)
+    await delay(250)
+    journeyResults.push({ id: 'J12', title: 'Sub-path /dsh/ + 3× WS drop recovery + concurrent double-click single-flight', ok: true, detail: `prefix=/dsh/,drops=3,reconnects=${upgradesSeen},nav=0` })
+  }
+
   // Let Host flush persistence queues cleanly
   await delay(600)
 
   const consoleProblems = [...page.consoleProblems]
   const exceptions = [...page.exceptions]
+  const failedRequests = filterUnexpectedFailedRequests(page.failedRequests)
   await page.settle()
   page = undefined
+  await proxy.close()
+  proxy = undefined
 
   booted.service.kill('SIGTERM')
   await delay(400)
@@ -653,12 +773,14 @@ try {
   const problems = [...diskAudit.problems]
   if (consoleProblems.length > 0) problems.push(`browser consoleProblems (${consoleProblems.length}): ${consoleProblems.join(' | ')}`)
   if (exceptions.length > 0) problems.push(`browser exceptions (${exceptions.length}): ${exceptions.join(' | ')}`)
+  if (failedRequests.length > 0) problems.push(`browser failedRequests (${failedRequests.length}): ${failedRequests.join(' | ')}`)
 
   const report = {
     ok: problems.length === 0,
     journeys: journeyResults,
     consoleProblems: consoleProblems.length,
     exceptions: exceptions.length,
+    failedRequests: failedRequests.length,
     disk: diskAudit.summary,
     problems,
   }
@@ -667,7 +789,7 @@ try {
     console.log(JSON.stringify(report, null, 2))
   } else {
     for (const j of journeyResults) console.log(`  ok   [${j.id}] ${j.title} (${j.detail})`)
-    console.log(`  ..   consoleProblems=${report.consoleProblems}, exceptions=${report.exceptions}, assistantCalls=${diskAudit.summary.totalAssistantCalls}, activeSessions=${diskAudit.summary.activeSessions}`)
+    console.log(`  ..   consoleProblems=${report.consoleProblems}, exceptions=${report.exceptions}, failedRequests=${report.failedRequests}, assistantCalls=${diskAudit.summary.totalAssistantCalls}, activeSessions=${diskAudit.summary.activeSessions}`)
     if (problems.length > 0) {
       for (const p of problems) console.error(`  FAIL ${p}`)
     } else {
@@ -692,6 +814,7 @@ try {
     } catch {}
     if (page.consoleProblems.length > 0) console.error(`consoleProblems: ${page.consoleProblems.join(' | ')}`)
     if (page.exceptions.length > 0) console.error(`exceptions: ${page.exceptions.join(' | ')}`)
+    if (page.failedRequests.length > 0) console.error(`failedRequests: ${page.failedRequests.join(' | ')}`)
   }
   if (booted !== undefined && existsSync(booted.logPath)) {
     const tail = readFileSync(booted.logPath, 'utf8').split(/\r?\n/u).slice(-35).join('\n')
@@ -701,6 +824,9 @@ try {
 } finally {
   if (page !== undefined) {
     try { await page.settle() } catch {}
+  }
+  if (proxy !== undefined) {
+    try { await proxy.close() } catch {}
   }
   if (booted !== undefined) {
     try { booted.service.kill('SIGKILL') } catch {}

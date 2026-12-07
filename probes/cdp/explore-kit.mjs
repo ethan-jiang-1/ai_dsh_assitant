@@ -137,6 +137,36 @@ export async function sweepFocusRingClips(browser, selectors = FOCUS_RING_SWEEP_
 }
 
 /**
+ * Inject a temporary `<style id="...">` rule during a browser measurement callback and always
+ * remove it afterwards (adapted from `vendor/dsh/apps/web/tests/composer-tab-geometry.e2e.ts`
+ * `withPageStyle` for deterministic red->green geometry negative controls).
+ * @template T
+ * @param {{ evaluate: (expr: string) => Promise<any> }} browser
+ * @param {string} id
+ * @param {string} cssText
+ * @param {() => Promise<T>} measure
+ * @returns {Promise<T>}
+ */
+export async function withPageStyle(browser, id, cssText, measure) {
+  await browser.evaluate(`(() => {
+    document.getElementById(${JSON.stringify(id)})?.remove();
+    const style = document.createElement('style');
+    style.id = ${JSON.stringify(id)};
+    style.textContent = ${JSON.stringify(cssText)};
+    document.head.appendChild(style);
+    return true;
+  })()`)
+  try {
+    return await measure()
+  } finally {
+    await browser.evaluate(`(() => {
+      document.getElementById(${JSON.stringify(id)})?.remove();
+      return true;
+    })()`)
+  }
+}
+
+/**
  * One-call page audit combining deterministic viewport geometry, locale text purity, and optional
  * active keyboard focus-ring sweep so `webui-ux-walk.mjs` and scratch exploration scripts share one
  * single source of truth.

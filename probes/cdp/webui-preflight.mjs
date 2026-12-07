@@ -184,7 +184,7 @@ if (failures === 0) {
       }),
     })
     if (invRes.status === 404) {
-      ok('pluginInventory/list not mounted on this profile (skipped live fiber check)')
+      fail('pluginInventory/list returned HTTP 404 — @deepseek-ai/dsh-host-plugin-inventory is missing or failed to mount')
     } else if (!invRes.ok) {
       fail(`pluginInventory/list returned HTTP ${invRes.status}`)
     } else {

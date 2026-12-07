@@ -9,9 +9,9 @@
  * - Verifies BOTH frontend state expectations (returned to caller) and persisted disk +
  *   session `.jsonl` consumption counts (`verifyFrozenJourneyDiskAndLogs`).
  */
-import { spawn } from 'node:child_process'
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { launchCdpBrowser } from './cdp-driver.mjs'
 
 /**
  * Build a minimal assistant text response as `StreamChunk[]` for `@deepseek-ai/dsh-llm-replay`.
@@ -507,12 +507,31 @@ export function delay(ms) {
  *   submitComposerPrompt: (selector: string, text: string) => Promise<void>,
  *   pressShortcut: (spec: { code: string, key: string, primary?: boolean, alt?: boolean, shift?: boolean }) => Promise<void>,
  *   reload: () => Promise<void>,
+ *   setNetworkOffline: (offline: boolean) => Promise<unknown>,
+ *   setColorScheme: (scheme: 'light' | 'dark' | 'no-preference') => Promise<unknown>,
+ *   getNavigations: () => number,
+ *   resetNavigations: () => void,
+ *   send: (method: string, params?: Record<string, unknown>) => Promise<any>,
  *   consoleProblems: string[],
  *   exceptions: string[],
+ *   failedRequests: string[],
+ *   requests: Array<{ url: string, method: string, timestamp: number }>,
  *   close: () => Promise<void>,
  *   settle: () => Promise<void>,
  * }} FrozenCdpPage
  */
+
+const KNOWN_NATIVE_ANNOUNCEMENT_RE = /^http 404: .*\/api\/changes\.summary\?/
+
+/**
+ * Filter captured CDP HTTP/network failures down to unexpected product errors,
+ * exempting only DSH's intentional `/api/changes.summary?` 404 after expired turns.
+ * @param {readonly string[]} failedRequests
+ * @returns {string[]}
+ */
+export function filterUnexpectedFailedRequests(failedRequests) {
+  return failedRequests.filter(entry => !KNOWN_NATIVE_ANNOUNCEMENT_RE.test(entry))
+}
 
 /**
  * Console degradation warning tripwire aligned with `vendor/dsh/apps/web/tests/scaffold.ts` `watchConsole`:
@@ -596,64 +615,48 @@ export async function launchFrozenCdpPage({
   bootTimeoutMs = 30_000,
   pinnedClockEpochMs,
 }) {
-  mkdirSync(userDataDir, { recursive: true })
-  const args = [
-    '--headless=new',
-    '--no-sandbox',
-    '--disable-gpu',
-    '--hide-scrollbars',
-    '--no-first-run',
-    '--no-default-browser-check',
-    '--no-proxy-server',
-    `--lang=${lang}`,
-    `--user-data-dir=${userDataDir}`,
-    `--crash-dumps-dir=${userDataDir}`,
-    `--window-size=${viewport.width},${viewport.height}`,
-    '--remote-allow-origins=*',
-    '--remote-debugging-port=0',
+  /**
+   * @type {{
+   *   send: (method: string, params?: Record<string, unknown>) => Promise<any>,
+   *   setViewport: (width: number, height: number) => Promise<unknown>,
+   *   setNetworkOffline: (offline: boolean) => Promise<unknown>,
+   *   setColorScheme: (scheme: 'light' | 'dark' | 'no-preference') => Promise<unknown>,
+   *   reload: (params?: Record<string, unknown>) => Promise<unknown>,
+   *   getNavigations: () => number,
+   *   resetNavigations: () => void,
+   *   consoleProblems: string[],
+   *   exceptions: string[],
+   *   failedRequests: string[],
+   *   requests: Array<{ url: string, method: string, timestamp: number }>,
+   *   settle: () => Promise<void>,
+   * }}
+   */
+  const driver = /** @type {any} */ (await launchCdpBrowser({
     url,
-  ]
+    chromeBin,
+    userDataDir,
+    windowSize: `${viewport.width},${viewport.height}`,
+    lang,
+    preloadScript: typeof pinnedClockEpochMs === 'number' && Number.isFinite(pinnedClockEpochMs)
+      ? buildPinnedClockScript(pinnedClockEpochMs)
+      : undefined,
+    consoleClassifier: (msgType, text) => {
+      const kind = classifyConsoleEvent(msgType, text)
+      if (kind === 'error') return text.slice(0, 300)
+      if (kind === 'degradation-warning') return `console.warn: ${text.slice(0, 280)}`
+      return null
+    },
+    bootTimeoutMs,
+    evaluateTimeoutMs: Math.max(20_000, bootTimeoutMs),
+  }))
 
-  const proc = spawn(chromeBin, args, { env: process.env, detached: true })
-  let chromeStderr = ''
-  proc.stderr?.on('data', chunk => {
-    chromeStderr = (chromeStderr + String(chunk)).slice(-4000)
-  })
-
-  /** @type {WebSocket | undefined} */
-  let socket
-  /** @type {Map<number, (msg: Record<string, unknown>) => void>} */
-  const pending = new Map()
-  let nextId = 0
-  /** @type {string[]} */
-  const consoleProblems = []
-  /** @type {string[]} */
-  const exceptions = []
-
-  const close = async () => {
-    try { socket?.close() } catch {}
-    const killGroup = (/** @type {NodeJS.Signals} */ sig) => {
-      if (proc.pid !== undefined) {
-        try { process.kill(-proc.pid, sig) } catch {}
-      }
-    }
-    killGroup('SIGTERM')
-    await new Promise(resolve => {
-      const timer = setTimeout(() => resolve(undefined), 3000)
-      proc.once('exit', () => { clearTimeout(timer); resolve(undefined) })
-    })
-    killGroup('SIGKILL')
-    try { rmSync(userDataDir, { recursive: true, force: true }) } catch {}
-  }
-
-  /** @param {string} method @param {Record<string, unknown>} [params] */
-  const send = (method, params = {}) => {
-    const id = ++nextId
-    return new Promise((resolve) => {
-      pending.set(id, resolve)
-      socket?.send(JSON.stringify({ id, method, params }))
-    })
-  }
+  const {
+    send,
+    consoleProblems,
+    exceptions,
+    failedRequests,
+    requests,
+  } = driver
 
   /** @param {string} expression @param {boolean} [awaitPromise] */
   const evaluate = async (expression, awaitPromise = false) => {
@@ -847,89 +850,39 @@ export async function launchFrozenCdpPage({
   }
 
   try {
-    const browserWs = await new Promise((resolve, reject) => {
-      let buf = ''
-      const timer = setTimeout(() => reject(new Error(`Chrome DevTools URL timeout: ${chromeStderr.slice(-300)}`)), bootTimeoutMs)
-      proc.stderr?.on('data', chunk => {
-        buf += String(chunk)
-        const m = /DevTools listening on (ws:\/\/\S+)/.exec(buf)
-        if (m) {
-          clearTimeout(timer)
-          resolve(m[1])
-        }
-      })
-      proc.once('exit', code => {
-        clearTimeout(timer)
-        reject(new Error(`Chrome exited prematurely (${code}): ${chromeStderr.slice(-300)}`))
-      })
-    })
-    const httpBase = String(browserWs).replace(/^ws:/, 'http:').replace(/\/devtools\/browser\/.*$/, '')
-    const targets = await (await fetch(`${httpBase}/json/list`)).json()
-    const page = Array.isArray(targets) ? targets.find(t => t.type === 'page') : undefined
-    if (!page?.webSocketDebuggerUrl) throw new Error('Chrome exposed no page target')
-
-    socket = new WebSocket(page.webSocketDebuggerUrl)
-    await new Promise((resolve, reject) => {
-      socket?.addEventListener('open', resolve)
-      socket?.addEventListener('error', () => reject(new Error('CDP WebSocket failed to open')))
-    })
-    socket.addEventListener('message', ev => {
-      const msg = JSON.parse(String(ev.data))
-      if (msg.id !== undefined) {
-        pending.get(msg.id)?.(msg)
-        pending.delete(msg.id)
-        return
-      }
-      if (msg.method === 'Runtime.consoleAPICalled') {
-        const text = (msg.params?.args ?? []).map((/** @type {{ value?: unknown, description?: string, type?: string }} */ a) => String(a.value ?? a.description ?? a.type ?? '')).join(' ')
-        const kind = classifyConsoleEvent(String(msg.params?.type ?? ''), text)
-        if (kind === 'error') {
-          consoleProblems.push(text.slice(0, 300))
-        } else if (kind === 'degradation-warning') {
-          consoleProblems.push(`console.warn: ${text.slice(0, 280)}`)
-        }
-      } else if (msg.method === 'Runtime.exceptionThrown') {
-        const details = msg.params?.exceptionDetails
-        exceptions.push(String(details?.exception?.description ?? details?.text ?? 'exception').slice(0, 300))
-      }
-    })
-    socket.addEventListener('close', () => {
-      for (const resolve of pending.values()) resolve({ error: { message: 'CDP socket closed' } })
-      pending.clear()
-    })
-
-    await send('Page.enable')
-    await send('Runtime.enable')
-    if (typeof pinnedClockEpochMs === 'number' && Number.isFinite(pinnedClockEpochMs)) {
-      await send('Page.addScriptToEvaluateOnNewDocument', { source: buildPinnedClockScript(pinnedClockEpochMs) })
-    }
-    await send('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false })
-    await send('Emulation.setLocaleOverride', { locale: lang })
-    await send('Emulation.setUserAgentOverride', { acceptLanguage: `${lang},${lang.split('-')[0]};q=0.9,en;q=0.8` })
+    await driver.setViewport(viewport.width, viewport.height)
 
     const reload = async () => {
       const warningStart = consoleProblems.length
-      await send('Page.reload', {})
+      await driver.reload()
       await delay(400)
       await waitFor('return document.readyState === "complete" && (document.querySelectorAll("*").length > 10)', 'reloaded document boot', bootTimeoutMs)
       acknowledgeReloadConnectionLoss(consoleProblems, warningStart)
     }
 
     await waitFor('return document.readyState === "complete" && (document.querySelectorAll("*").length > 10)', 'initial document boot', bootTimeoutMs)
+    driver.resetNavigations()
     return {
       evaluate,
       waitFor,
       click,
       reload,
+      setNetworkOffline: driver.setNetworkOffline,
+      setColorScheme: driver.setColorScheme,
+      getNavigations: driver.getNavigations,
+      resetNavigations: driver.resetNavigations,
+      send,
       submitComposerPrompt,
       pressShortcut,
       consoleProblems,
       exceptions,
-      close,
-      settle: close,
+      failedRequests,
+      requests,
+      close: driver.settle,
+      settle: driver.settle,
     }
   } catch (err) {
-    await close()
+    await driver.settle()
     throw err
   }
 }

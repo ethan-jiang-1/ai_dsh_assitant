@@ -1,8 +1,14 @@
 /**
  * Unit + negative-control checks for the boot-theme extraction in `probes/cdp/preflight-core.mjs` (BUG-440).
  */
+import { spawn } from 'node:child_process'
+import { createServer } from 'node:http'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { inspectPluginInventory, inspectThemeBoot } from '../../probes/cdp/preflight-core.mjs'
+
+const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 
 const LIGHT = ':root{color-scheme:light}body{background-color:#fff;--dsh-boot-bg:#fff}'
 const DARK = ':root{color-scheme:dark}body{background-color:#151517;--dsh-boot-bg:#151517}'
@@ -117,5 +123,70 @@ describe('inspectPluginInventory', () => {
     expect(res.problems.some(p => p.includes('cabinet-roster') && p.includes('missing'))).toBe(true)
     expect(res.problems.some(p => p.includes('other-plugin') && p.includes('init crash'))).toBe(true)
     expect(res.problems.some(p => p.includes('cabinet-external') && p.includes('missing plugin'))).toBe(true)
+  })
+
+  it('PROVE-IT-RED: webui-preflight.mjs fails loud on HTTP 404 from /api/pluginInventory/list', async () => {
+    const server = createServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      if (url.pathname === '/' && url.searchParams.get('token') === 'tok') {
+        res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': 'dsh_auth=ok; Path=/' })
+        res.end('ok')
+        return
+      }
+      if (url.pathname === '/') {
+        const boot = {
+          rev: 1,
+          entries: [
+            { id: 'dsh-smart-assistant', url: '/plugins/dsh-smart-assistant.js', inject: [] },
+            { id: '@deepseek-ai/dsh-api-remotes', url: '/plugins/remotes.js', inject: [] },
+          ],
+        }
+        res.writeHead(200, { 'content-type': 'text/html' })
+        res.end([
+          '<!doctype html><html><head>',
+          '<style>:root{color-scheme:light}body{background-color:#fff;--dsh-boot-bg:#fff}@media(prefers-color-scheme:dark){:root{color-scheme:dark}body{background-color:#151517;--dsh-boot-bg:#151517}}</style>',
+          '</head><body>',
+          '<script>(() => {\n  const preference = "system"\n})()</script>',
+          '<script src="/plugins/dsh-smart-assistant.js"></script>',
+          `<script>globalThis["__DSH_BOOT__"] = ${JSON.stringify(boot)};</script>`,
+          '<script>/* __ModuleLoader__ */</script>',
+          '</body></html>',
+        ].join(''))
+        return
+      }
+      if (url.pathname === '/plugins/dsh-smart-assistant.js') {
+        res.writeHead(200, { 'content-type': 'application/javascript' })
+        res.end('__ModuleLoader__.load({ id: "dsh-smart-assistant" });')
+        return
+      }
+      if (url.pathname === '/plugins/remotes.js') {
+        res.writeHead(200, { 'content-type': 'application/javascript' })
+        res.end('const r = { "cabinet/state": {} };')
+        return
+      }
+      res.writeHead(404)
+      res.end('not found')
+    })
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+    const addr = server.address()
+    const port = typeof addr === 'object' && addr !== null ? addr.port : 0
+    try {
+      const result = await new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, [
+          join(REPO_ROOT, 'probes', 'cdp', 'webui-preflight.mjs'),
+          `http://127.0.0.1:${port}/?token=tok`,
+        ], { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+        let stdout = ''
+        let stderr = ''
+        child.stdout.on('data', d => { stdout += String(d) })
+        child.stderr.on('data', d => { stderr += String(d) })
+        child.once('error', reject)
+        child.once('close', code => resolve({ code, stdout, stderr }))
+      })
+      expect(result.code).toBe(1)
+      expect(result.stderr).toContain('pluginInventory/list returned HTTP 404')
+    } finally {
+      await new Promise(resolve => server.close(resolve))
+    }
   })
 })

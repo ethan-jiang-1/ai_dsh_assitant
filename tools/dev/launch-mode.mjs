@@ -51,7 +51,11 @@ export function chooseLaunchMode({ fromSource, built, builtMtime, recordMtime, r
   return { mode: 'built', reason: '' }
 }
 
-/** SHA 在簿记里是反引号包着的一段 hex；取不出就返回 undefined（交给"未知不放行"以外的分支）。 */
+/**
+ * SHA 在簿记里是反引号包着的一段 hex；取不出就返回 undefined（交给"未知不放行"以外的分支）。
+ * @param {string | undefined} value
+ * @returns {string | undefined}
+ */
 function normaliseSha(value) {
   if (typeof value !== 'string') return undefined
   const match = /[0-9a-f]{40}/u.exec(value)

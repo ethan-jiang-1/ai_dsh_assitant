@@ -40,6 +40,9 @@ const CHROME_CANDIDATES = [
   process.env.CHROME_BIN,
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
 ].filter(/** @returns {x is string} */ (x) => typeof x === 'string' && x.length > 0);
 
 export function findChromeBinary() {
@@ -51,29 +54,62 @@ export function findChromeBinary() {
  * @param {object} options
  * @param {string} options.url - the page to load (include any auth token).
  * @param {string} [options.chromeBin] - browser binary; auto-detected when absent.
+ * @param {string} [options.userDataDir] - explicit throwaway profile directory; defaults to a fresh slot under `runtime/tmp/cdp/`.
  * @param {string} [options.windowSize] - `--window-size` value; default `1600,1000`.
+ * @param {string} [options.lang] - browser language / locale override (e.g. `zh-CN`, `en-US`).
+ * @param {'light' | 'dark' | 'no-preference'} [options.scheme] - preferred color scheme emulated via CDP.
+ * @param {string} [options.preloadScript] - JS source registered via `Page.addScriptToEvaluateOnNewDocument` before loading `url`.
+ * @param {boolean} [options.noProxyServer] - pass `--no-proxy-server` (default `true` for loopback determinism).
+ * @param {(type: string, text: string) => (string | null)} [options.consoleClassifier] - optional console filter returning formatted problem line or `null`.
  * @param {number} [options.bootTimeoutMs] - how long to wait for CDP + the page.
  * @param {number} [options.evaluateTimeoutMs] - timeout for evaluate calls.
- * @returns {Promise<object>} handle: { evaluate, click, consoleProblems, exceptions, close }.
+ * @returns {Promise<object>} handle: { evaluate, click, consoleProblems, exceptions, failedRequests, requests, setViewport, setColorScheme, setNetworkOffline, reload, getNavigations, resetNavigations, close, settle, send }.
  */
-export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000', bootTimeoutMs = 20000, evaluateTimeoutMs = 20000 }) {
+export async function launchCdpBrowser({
+  url,
+  chromeBin,
+  userDataDir,
+  windowSize = '1600,1000',
+  lang,
+  scheme,
+  preloadScript,
+  noProxyServer = true,
+  consoleClassifier,
+  bootTimeoutMs = 20000,
+  evaluateTimeoutMs = 20000,
+}) {
   const bin = chromeBin ?? findChromeBinary();
   if (bin === undefined) throw new Error('no Chrome/Edge binary found (set DSH_PROBE_CHROME or CHROME_BIN)');
-  const profileDir = mkTmpDir('cdp/chrome-profile', 'cdp-driver-');
-  const chrome = spawn(bin, [
+  const profileDir = userDataDir ?? mkTmpDir('cdp/chrome-profile', 'cdp-driver-');
+  fs.mkdirSync(profileDir, { recursive: true });
+  const hasLang = typeof lang === 'string' && lang.length > 0;
+  const hasScheme = scheme === 'light' || scheme === 'dark' || scheme === 'no-preference';
+  const needsPreBoot = preloadScript !== undefined || hasLang || hasScheme;
+  const initialLaunchUrl = needsPreBoot ? 'about:blank' : url;
+  const chromeArgs = [
     '--headless=new',
     '--no-sandbox',
     '--disable-gpu',
     '--disable-software-rasterizer',
     '--disable-dev-shm-usage',
     '--disable-crash-reporter',
+    '--hide-scrollbars',
+    '--no-first-run',
+    '--no-default-browser-check',
+    ...(noProxyServer ? ['--no-proxy-server'] : []),
+    ...(typeof lang === 'string' && lang.length > 0 ? [`--lang=${lang}`] : []),
+    '--remote-allow-origins=*',
     `--crash-dumps-dir=${profileDir}`,
     `--user-data-dir=${profileDir}`,
-    '--no-first-run',
     '--remote-debugging-port=0',
     `--window-size=${windowSize}`,
-    url,
-  ], { stdio: 'ignore', detached: true });
+    initialLaunchUrl,
+  ];
+  const chrome = spawn(bin, chromeArgs, { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
+  let chromeStderr = '';
+  chrome.stderr?.on('data', (chunk) => {
+    chromeStderr = (chromeStderr + String(chunk)).slice(-4000);
+  });
 
   /** @param {NodeJS.Signals} [signal] */
   const killChromeGroup = (signal = 'SIGTERM') => {
@@ -110,9 +146,12 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
         if (Number.isInteger(parsed) && parsed > 0) cdpPort = parsed;
       } catch {}
       if (cdpPort !== null || Date.now() >= deadline) break;
+      if (chrome.exitCode !== null) {
+        throw new Error(`Chrome exited prematurely (${chrome.exitCode}): ${chromeStderr.slice(-300)}`);
+      }
       await sleep(Math.min(250, Math.max(25, deadline - Date.now())));
     }
-    if (cdpPort === null) throw new Error('DevToolsActivePort never appeared');
+    if (cdpPort === null) throw new Error(`DevToolsActivePort never appeared${chromeStderr ? `: ${chromeStderr.slice(-300)}` : ''}`);
 
     let target = undefined;
     while (target === undefined) {
@@ -146,7 +185,24 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
   /** HTTP ≥ 400 and transport failures, so a probe cannot call a broken boot healthy. */
   /** @type {string[]} */
   const failedRequests = [];
+  /** Bounded HTTP/RPC request ledger for startup RPC budget assertions. */
+  /** @type {Array<{ url: string, method: string, timestamp: number }>} */
+  const requests = [];
   const requestsById = new Map();
+  let navigations = 0;
+  let initialNavSettled = false;
+
+  ws.onclose = () => {
+    for (const [id, entry] of pending) {
+      clearTimeout(entry.timer);
+      entry.resolve({
+        result: { exceptionDetails: { text: 'CDP socket closed' } },
+        error: { message: 'CDP socket closed' },
+      });
+      pending.delete(id);
+    }
+  };
+
   ws.onmessage = (event) => {
     const message = JSON.parse(event.data);
     if (message.id !== undefined && pending.has(message.id)) {
@@ -158,16 +214,30 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
       }
       return;
     }
-    if (message.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(message.params.type)) {
-      const text = message.params.args.map((/** @type {{ value?: unknown, description?: string }} */ arg) => arg.value ?? arg.description ?? '').join(' ');
-      problems.push(`console.${message.params.type}: ${text.slice(0, 300)}`);
+    if (message.method === 'Runtime.consoleAPICalled') {
+      const msgType = String(message.params?.type ?? '');
+      const text = (message.params?.args ?? []).map((/** @type {{ value?: unknown, description?: string }} */ arg) => arg.value ?? arg.description ?? '').join(' ');
+      if (typeof consoleClassifier === 'function') {
+        const formatted = consoleClassifier(msgType, text);
+        if (typeof formatted === 'string' && formatted.length > 0) problems.push(formatted);
+      } else if (['error', 'warning'].includes(msgType)) {
+        problems.push(`console.${msgType}: ${text.slice(0, 300)}`);
+      }
     }
     if (message.method === 'Runtime.exceptionThrown') {
       const details = message.params.exceptionDetails;
       exceptions.push(`exception: ${(details.exception?.description ?? details.text).slice(0, 300)}`);
     }
+    if (message.method === 'Page.frameNavigated' && initialNavSettled && !message.params?.frame?.parentId) {
+      navigations += 1;
+    }
     if (message.method === 'Network.requestWillBeSent') {
-      requestsById.set(message.params.requestId, message.params.request?.url ?? '');
+      const reqUrl = String(message.params.request?.url ?? '');
+      const reqMethod = String(message.params.request?.method ?? 'GET');
+      requestsById.set(message.params.requestId, reqUrl);
+      if (requests.length < 2000) {
+        requests.push({ url: reqUrl, method: reqMethod, timestamp: Date.now() });
+      }
     }
     if (message.method === 'Network.responseReceived') {
       const { response } = message.params;
@@ -176,10 +246,10 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
       }
     }
     if (message.method === 'Network.loadingFailed') {
-      const url = requestsById.get(message.params.requestId) ?? '';
+      const reqUrl = requestsById.get(message.params.requestId) ?? '';
       // A user navigation away aborts in-flight requests; that is not a product failure.
       if (message.params.errorText !== 'net::ERR_ABORTED') {
-        failedRequests.push(`network ${String(message.params.errorText ?? 'failed')}: ${String(url).slice(0, 300)}`);
+        failedRequests.push(`network ${String(message.params.errorText ?? 'failed')}: ${String(reqUrl).slice(0, 300)}`);
       }
     }
   };
@@ -203,8 +273,42 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
     ws.send(JSON.stringify({ id, method, params }));
   });
 
+  /** @param {'light' | 'dark' | 'no-preference'} nextScheme */
+  const setColorScheme = (nextScheme) => send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-color-scheme', value: nextScheme }],
+  });
+
+  await send('Page.enable');
   await send('Runtime.enable');
   await send('Network.enable');
+  if (hasLang) {
+    const primarySubtag = lang.split('-')[0];
+    const langs = primarySubtag && primarySubtag !== lang ? [lang, primarySubtag] : [lang];
+    const uaReply = await send('Runtime.evaluate', { expression: 'navigator.userAgent', returnByValue: true });
+    const ua = typeof uaReply?.result?.result?.value === 'string' ? uaReply.result.result.value : undefined;
+    await send('Emulation.setLocaleOverride', { locale: lang });
+    if (ua !== undefined) {
+      await send('Emulation.setUserAgentOverride', { userAgent: ua, acceptLanguage: `${langs.join(',')};q=0.9,en;q=0.8` });
+    }
+    await send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `(() => {
+        try {
+          Object.defineProperty(Navigator.prototype, 'language', { get: () => ${JSON.stringify(lang)}, configurable: true });
+          Object.defineProperty(Navigator.prototype, 'languages', { get: () => Object.freeze(${JSON.stringify(langs)}), configurable: true });
+        } catch {}
+      })()`,
+    });
+  }
+  if (hasScheme) {
+    await setColorScheme(scheme);
+  }
+  if (preloadScript !== undefined) {
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: preloadScript });
+  }
+  if (needsPreBoot) {
+    await send('Page.navigate', { url });
+  }
+  initialNavSettled = true;
 
   /** @param {string} expression */
   const evaluate = async (expression) => {
@@ -261,6 +365,10 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
     ...helpers,
     send,
     setViewport,
+    setColorScheme,
+    reload: (params = {}) => send('Page.reload', params),
+    getNavigations: () => navigations,
+    resetNavigations: () => { navigations = 0; },
     captureScreenshot: async () => {
       await send('Page.enable');
       const reply = await send('Page.captureScreenshot', { format: 'png' });
@@ -271,6 +379,7 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
     consoleProblems: problems,
     exceptions,
     failedRequests,
+    requests,
     profileDir,
     close: () => {
       clearPendingTimers();

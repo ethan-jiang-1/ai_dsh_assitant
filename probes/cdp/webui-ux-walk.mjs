@@ -52,6 +52,8 @@ import {
 } from './ux-walk-dirty-seed.mjs'
 import {
   MOBILE_VIEWPORT_SPEC,
+  evaluateCrossPanelConsistency,
+  evaluateLocaleTextPurity,
   parseViewportMatrix,
   parseViewportSize,
 } from './geometry-invariants.mjs'
@@ -66,7 +68,7 @@ const dirtySeed = argv.includes('--dirty-seed')
 const keepTmp = argv.includes('--keep-tmp')
 const printJson = argv.includes('--json')
 const flag = name => { const i = argv.indexOf(`--${name}`); return i === -1 ? undefined : argv[i + 1] }
-const valueFlags = new Set(['--out', '--size', '--settle', '--viewports'])
+const valueFlags = new Set(['--out', '--size', '--settle', '--viewports', '--lang', '--scheme'])
 let positionalUrl = undefined
 for (let i = 0; i < argv.length; i += 1) {
   const token = argv[i]
@@ -77,13 +79,16 @@ for (let i = 0; i < argv.length; i += 1) {
 }
 
 if ((!dirtySeed && positionalUrl === undefined) || argv.includes('--help') || argv.includes('-h')) {
-  console.error("usage: node probes/cdp/webui-ux-walk.mjs '<url>' [--out <dir>] [--size <WxH>] [--viewports <W1xH1,W2xH2>] [--settle <ms>] [--json]")
-  console.error('   or: node probes/cdp/webui-ux-walk.mjs --dirty-seed [--out <dir>] [--size <WxH>] [--viewports <W1xH1,...>] [--settle <ms>] [--json] [--keep-tmp]')
+  console.error("usage: node probes/cdp/webui-ux-walk.mjs '<url>' [--out <dir>] [--size <WxH>] [--viewports <W1xH1,W2xH2>] [--lang <zh|en>] [--scheme <light|dark>] [--settle <ms>] [--json]")
+  console.error('   or: node probes/cdp/webui-ux-walk.mjs --dirty-seed [--out <dir>] [--size <WxH>] [--viewports <W1xH1,...>] [--lang <zh|en>] [--scheme <light|dark>] [--settle <ms>] [--json] [--keep-tmp]')
   process.exit(2)
 }
 
 const outDir = flag('out') ?? mkTmpDir(dirtySeed ? 'cdp/ux-walk-dirty-out' : 'cdp/ux-walk', 'run-')
 const size = flag('size') ?? '1600x1000'
+const walkLang = flag('lang') === 'en' ? 'en' : 'zh'
+const walkSchemeRaw = flag('scheme') ?? 'light'
+const walkScheme = walkSchemeRaw === 'dark' ? 'dark' : 'light'
 const viewportsFlag = flag('viewports')
 const geometryViewports = dirtySeed || viewportsFlag !== undefined ? parseViewportMatrix(viewportsFlag) : []
 const settleMs = Number(flag('settle') ?? '1200')
@@ -347,7 +352,7 @@ async function checkNoHtmlCommentLeak(step) {
 }
 
 async function checkSurfacePhysics(step, { includeFocusSweep = false } = {}) {
-  const audited = await auditCurrentPage(browser, { allowCjk: true, includeFocusSweep })
+  const audited = await auditCurrentPage(browser, { allowCjk: walkLang !== 'en', includeFocusSweep })
   record(step, {
     name: 'layout-physics',
     ok: audited.geometry.ok,
@@ -410,7 +415,12 @@ try {
       throw new Error(`webui-preflight failed (exit ${String(pre.status)}): ${(pre.stderr || pre.stdout || '').trim()}`)
     }
   }
-  browser = await launchCdpBrowser({ url, windowSize: size.replace('x', ',') })
+  browser = await launchCdpBrowser({
+    url,
+    windowSize: size.replace('x', ','),
+    lang: walkLang === 'en' ? 'en-US' : 'zh-CN',
+    scheme: walkScheme,
+  })
   // Boot: the app is interactive when the sidebar nav rows exist.
   for (let i = 0; i < 60; i += 1) {
     const rows = await browser.evaluate(`document.querySelectorAll('[class*="panelRow"]').length`)
@@ -437,7 +447,7 @@ try {
 
   const primaryNavName = await browser.evaluate(`(async () => {
     try {
-      const state = await fetch('/api/cabinet.state').then(r => r.json())
+      const state = await fetch('api/cabinet.state').then(r => r.json())
       const primary = (state.manifest?.seats ?? []).find(seat => seat.primary === true)
       return typeof primary?.displayName === 'string' && primary.displayName.trim() !== '' ? primary.displayName.trim() : '私人主理人'
     } catch { return '私人主理人' }
@@ -488,7 +498,7 @@ try {
   await checkSurfacePhysics(lobby)
   // BUG-128: the Home anchor in the Action Board carries the primary seat's displayName.
   await check(lobby, 'nav-entry-names-primary', `(async () => {
-    const state = await fetch('/api/cabinet.state').then(r => r.json())
+    const state = await fetch('api/cabinet.state').then(r => r.json())
     const primary = (state.manifest?.seats ?? []).find(seat => seat.primary === true)
     const nav = [...document.querySelectorAll('[data-testid="dsha-home-anchor"], [class*="panelRow"]')].map(el => (el.textContent || '').replace(/\\s+/g, ' ').trim())
     if (primary === undefined) return { ok: true, note: 'no primary seat declared' }
@@ -1070,6 +1080,154 @@ try {
     await shot(mobileStep, `viewport-${mobileVp.label}`)
     closeStep(mobileStep)
   }
+
+  if (dirtySeed) {
+    // Restore desktop viewport cleanly, switch to Lobby, and audit cross-panel counts + dark mode
+    await browser.setViewport(1280, 800)
+    await sleep(250)
+    await clickAndWait(clickExactTestId('dsha-home-anchor'))
+    await sleep(300)
+
+    const crossStep = await newStep('跨面板一致 · 角标对账与深色主题')
+    const crossData = await browser.evaluate(`(async () => {
+      const state = await fetch('api/cabinet.state').then(r => r.json())
+      const activeMatters = (state.matters || []).filter(m => m.status !== 'archived').length
+      const boardMatterCount = [...document.querySelectorAll('[data-testid^="dsha-board-item-"]')]
+        .filter(el => el.closest('.dsha-board-arch-list') === null).length
+      const pendingProposals = (state.memoryProposals || []).filter(p => p.status === 'pending').length
+      const openConflicts = (state.conflicts || []).filter(c => c.status === 'pending').length
+      const pendingGrowthProposals = (state.growthProposals || []).filter(g => g.status === 'pending').length
+      const badgeEl = document.querySelector('[data-testid="dsha-nav-memory-badge"]')
+      const badgeRaw = badgeEl ? (badgeEl.textContent || '').trim() : ''
+      const memoryBadgeCount = badgeRaw === '' ? 0 : (/^\\d+$/.test(badgeRaw) ? Number(badgeRaw) : null)
+      const deadEndErrors = [...document.querySelectorAll('.dsha-err, .dsha-error, [data-testid*="error"]')]
+        .filter(el => el.getBoundingClientRect().height > 0)
+        .map(el => (el.textContent || '').trim().slice(0, 80))
+        .filter(Boolean)
+      return { activeMatters, boardMatterCount, pendingProposals, openConflicts, pendingGrowthProposals, memoryBadgeCount, deadEndErrors }
+    })()`)
+    const consistency = crossData !== null && typeof crossData === 'object'
+      ? evaluateCrossPanelConsistency(crossData)
+      : { ok: false, problems: [`failed to evaluate cross-panel counts: ${JSON.stringify(crossData)}`] }
+    record(crossStep, { name: 'cross-panel-badge-and-board-sync', ...consistency })
+
+    await browser.setColorScheme('dark')
+    await sleep(350)
+    await check(crossStep, 'dark-scheme-dsha-classes-defined', classesProbe)
+    await checkDockPillOpacity(crossStep, { requireWarnPill: false })
+    await checkSurfacePhysics(crossStep)
+    await shot(crossStep, 'dark-lobby')
+    closeStep(crossStep)
+
+    // Switch live UI language to English via Settings -> General -> Language while keeping dark scheme
+    const enStep = await newStep('英文与暗色叠加 · Cabinet Chrome 零中文与物理一致')
+    const switchedToEn = await browser.evaluate(`(async () => {
+      const wait = ms => new Promise(r => setTimeout(r, ms))
+      const visible = ${VISIBLE}
+      const buttons = [...document.querySelectorAll('button')].filter(visible)
+      const directTrigger = buttons.find(b =>
+        b.getAttribute('aria-haspopup') === 'dialog' &&
+        /^(设置|Settings)$/i.test((b.getAttribute('aria-label') || b.textContent || '').trim()))
+      if (directTrigger instanceof HTMLElement) {
+        directTrigger.click()
+      } else {
+        const accountLauncher = buttons.find(b => b.getAttribute('aria-haspopup') === 'menu' && (b.hasAttribute('data-signed-out') || b.closest('[data-slot="settings.launcher"]')))
+        if (!(accountLauncher instanceof HTMLElement)) return { ok: false, reason: 'settings launcher missing' }
+        accountLauncher.click()
+        let settingsItem
+        for (let i = 0; i < 20; i += 1) {
+          settingsItem = [...document.querySelectorAll('[role="menuitem"]')].filter(visible)
+            .find(m => /^(设置|Settings)/i.test((m.querySelector('span[class*="itemLabel"]')?.textContent || m.textContent || '').trim()))
+          if (settingsItem) break
+          await wait(100)
+        }
+        if (!(settingsItem instanceof HTMLElement)) return { ok: false, reason: 'settings menuitem missing' }
+        settingsItem.click()
+      }
+      let dialog = null
+      for (let i = 0; i < 20; i += 1) {
+        dialog = document.querySelector('[data-shortcut-modal="settings"][role="dialog"]')
+        if (dialog) break
+        await wait(120)
+      }
+      if (!dialog) return { ok: false, reason: 'settings dialog did not open' }
+      await wait(200)
+      const langTrigger = [...dialog.querySelectorAll('button[aria-haspopup="menu"]')]
+        .find(b => /简体中文|中文|Chinese/i.test((b.textContent || '').trim()))
+      if (!(langTrigger instanceof HTMLElement)) return { ok: false, reason: 'language selector button missing' }
+      langTrigger.click()
+      let enItem
+      for (let i = 0; i < 20; i += 1) {
+        enItem = [...document.querySelectorAll('[role="menuitem"]')]
+          .find(m => /^English$/i.test((m.textContent || '').trim()))
+        if (enItem) break
+        await wait(100)
+      }
+      if (!(enItem instanceof HTMLElement)) return { ok: false, reason: 'English menuitem missing' }
+      enItem.click()
+      for (let i = 0; i < 25; i += 1) {
+        if (document.documentElement.lang === 'en') break
+        await wait(100)
+      }
+      const closeBtn = [...dialog.querySelectorAll('button')].find(b => /^(关闭|Close)$/i.test((b.getAttribute('aria-label') || b.textContent || '').trim()))
+      if (closeBtn instanceof HTMLElement) closeBtn.click()
+      else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      for (let i = 0; i < 15; i += 1) {
+        if (!document.querySelector('[data-shortcut-modal="settings"]')) break
+        await wait(100)
+      }
+      return { ok: document.documentElement.lang === 'en', htmlLang: document.documentElement.lang }
+    })()`)
+
+    const chromeSelectors = [
+      '[data-testid^="dsha-footer-"]',
+      '[data-testid="dsha-input-depth-toggle"]',
+      '[data-testid="dsha-input-delegate-select"]',
+      '[data-testid="dsha-board-arch-toggle"]',
+      '.dsha-board-sec',
+      '.dsha-board-ghd',
+      '[data-testid^="dsha-cab-tab-"]',
+      '[data-testid^="dsha-memhub-tab-"]',
+      '[data-testid^="dsha-reader-tab-"]',
+      '.dsha-filter-tab',
+    ]
+    const readChromeText = (b) => b.evaluate(`(() => {
+      const sels = ${JSON.stringify(chromeSelectors)}
+      return sels.flatMap(s => [...document.querySelectorAll(s)])
+        .filter(el => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0)
+        .map(el => (el.textContent || '').replace(/\\s+/g, ' ').trim())
+        .filter(Boolean)
+        .join(' | ')
+    })()`)
+
+    await clickAndWait(clickExactTestId('dsha-home-anchor'))
+    await sleep(350)
+    const lobbyChrome = String(await readChromeText(browser) ?? '')
+    const lobbyAudit = await auditCurrentPage(browser, { allowCjk: false, checkTextPurity: false })
+    await clickAndWait(clickExactTestId('dsha-footer-memory'))
+    await sleep(400)
+    const memChrome = String(await readChromeText(browser) ?? '')
+    const memAudit = await auditCurrentPage(browser, { allowCjk: false, checkTextPurity: false })
+    await clickAndWait(clickExactTestId('dsha-footer-team'))
+    await sleep(400)
+    const teamChrome = String(await readChromeText(browser) ?? '')
+
+    const combinedChrome = [lobbyChrome, memChrome, teamChrome].filter(Boolean).join(' | ')
+    const cjkSamples = combinedChrome.split(' | ').filter(s => /[\u4e00-\u9fff]/.test(s)).slice(0, 6)
+    const purity = evaluateLocaleTextPurity(combinedChrome, { allowCjk: false })
+    const hasEnglishChrome = /Memory|Rules|Team|Quick|Deep|Matters/i.test(combinedChrome)
+    record(enStep, {
+      name: 'en-us-dark-chrome-zero-cjk',
+      ok: switchedToEn?.ok === true && combinedChrome.length > 0 && hasEnglishChrome && purity.ok && lobbyAudit.ok && memAudit.ok,
+      switchedToEn,
+      hasEnglishChrome,
+      cjkSamples,
+      purity,
+      lobbyViolations: lobbyAudit.violations,
+      memViolations: memAudit.violations,
+    })
+    closeStep(enStep)
+  }
 } catch (error) {
   fatal = error instanceof Error ? String(error.stack ?? error.message) : String(error)
 } finally {
@@ -1083,6 +1241,8 @@ try {
 const report = {
   probe: 'webui-ux-walk',
   mode: dirtySeed ? 'dirty-seed' : 'url',
+  lang: walkLang,
+  scheme: walkScheme,
   url,
   windowSize: size,
   finishedAt: new Date().toISOString(),

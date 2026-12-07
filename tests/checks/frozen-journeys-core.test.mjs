@@ -2,6 +2,7 @@
  * Unit + negative-control checks for `probes/cdp/frozen-journeys-core.mjs` (`TE-S3` / `AC-06`).
  */
 import { createServer } from 'node:http'
+import { connect as netConnect } from 'node:net'
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -15,6 +16,7 @@ import {
   buildReplayTextChunks,
   buildReplayToolCallChunks,
   classifyConsoleEvent,
+  filterUnexpectedFailedRequests,
   verifyFrozenJourneyDiskAndLogs,
 } from '../../probes/cdp/frozen-journeys-core.mjs'
 import { startPrefixProxy } from '../../probes/cdp/prefix-proxy.mjs'
@@ -212,6 +214,54 @@ describe('frozen CDP journeys core', () => {
       expect(hit.headers.get('set-cookie')).toContain('Path=/dsh/')
       expect(await hit.json()).toEqual({ ok: true, url: '/api/cabinet.state?x=1' })
     } finally {
+      await proxy.close()
+      await new Promise(resolve => upstream.close(resolve))
+    }
+  })
+
+  it('startPrefixProxy dropWebSockets() forcibly closes active upgraded sockets and filterUnexpectedFailedRequests keeps product errors', async () => {
+    expect(filterUnexpectedFailedRequests([
+      'http 404: http://127.0.0.1:9999/dsh/api/changes.summary?id=1',
+      'http 404: http://127.0.0.1:9999/dsh/api/pluginInventory/list',
+      'http 500: http://127.0.0.1:9999/dsh/api/cabinet.state',
+      'network net::ERR_CONNECTION_REFUSED: http://127.0.0.1:9999/dsh/api/remote.mux',
+    ])).toEqual([
+      'http 404: http://127.0.0.1:9999/dsh/api/pluginInventory/list',
+      'http 500: http://127.0.0.1:9999/dsh/api/cabinet.state',
+      'network net::ERR_CONNECTION_REFUSED: http://127.0.0.1:9999/dsh/api/remote.mux',
+    ])
+
+    /** @type {Set<import('node:stream').Duplex>} */
+    const upSockets = new Set()
+    const upstream = createServer()
+    upstream.on('upgrade', (req, socket) => {
+      upSockets.add(socket)
+      socket.once('close', () => upSockets.delete(socket))
+      socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n')
+    })
+    await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve))
+    const upAddr = upstream.address()
+    const upPort = typeof upAddr === 'object' && upAddr !== null ? upAddr.port : 0
+    const proxy = await startPrefixProxy({ prefix: '/dsh/', targetPort: upPort })
+    try {
+      const client = netConnect({ host: '127.0.0.1', port: proxy.port })
+      const upgraded = new Promise((resolve, reject) => {
+        let buf = ''
+        client.on('data', chunk => {
+          buf += chunk.toString('utf8')
+          if (buf.includes('101 Switching Protocols')) resolve(undefined)
+        })
+        client.once('error', reject)
+      })
+      const closed = new Promise(resolve => client.once('close', resolve))
+      client.write(`GET /dsh/api/remote.mux HTTP/1.1\r\nHost: 127.0.0.1:${proxy.port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`)
+      await upgraded
+      expect(proxy.wsUpgradeCount()).toBe(1)
+      expect(proxy.dropWebSockets()).toBe(1)
+      await closed
+      expect(proxy.dropWebSockets()).toBe(0)
+    } finally {
+      for (const s of upSockets) s.destroy()
       await proxy.close()
       await new Promise(resolve => upstream.close(resolve))
     }

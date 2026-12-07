@@ -5,6 +5,7 @@ import {
   MOBILE_VIEWPORT_SPEC,
   PAGE_GEOMETRY_COLLECTOR_JS,
   evaluateBadgeGeometry,
+  evaluateCrossPanelConsistency,
   evaluateFocusRingClipping,
   evaluateFocusRingSweep,
   evaluateHeaderTitleGeometry,
@@ -16,10 +17,12 @@ import {
   evaluateSiblingNoOverlap,
   evaluateTableAndGridGeometry,
   evaluateViewportGeometry,
+  evaluateWindowDragRegions,
   parseViewportMatrix,
   parseViewportSize,
   rectsOverlap,
 } from '../../probes/cdp/geometry-invariants.mjs'
+import { withPageStyle } from '../../probes/cdp/explore-kit.mjs'
 
 /**
  * @param {number} left
@@ -213,5 +216,67 @@ describe('probes/cdp/geometry-invariants (deterministic bounding-rect checks)', 
     expect(PAGE_GEOMETRY_COLLECTOR_JS).toContain('.dsha-kb-search input')
     expect(PAGE_GEOMETRY_COLLECTOR_JS).toContain('[data-testid="dsha-routine-title"]')
     expect(PAGE_GEOMETRY_COLLECTOR_JS).toContain('details:not([open])')
+    expect(PAGE_GEOMETRY_COLLECTOR_JS).toContain('-webkit-app-region')
+  })
+
+  it('NEGATIVE CONTROLS: catches -webkit-app-region drag occlusion, cross-panel count drift, and restores withPageStyle', async () => {
+    expect(evaluateWindowDragRegions([
+      { label: 'dsha-header-back-primary', ownRegion: 'no-drag', hitsDrag: 0 },
+    ]).ok).toBe(true)
+
+    const badDrag = evaluateViewportGeometry({
+      viewport: { width: 1280, height: 800 },
+      dragRegions: [
+        { label: 'dsha-header-back-primary', ownRegion: 'drag', hitsDrag: 5 },
+      ],
+    })
+    expect(badDrag.ok).toBe(false)
+    expect(badDrag.violations.some(v => v.startsWith('window-drag-swallows-control'))).toBe(true)
+
+    expect(evaluateCrossPanelConsistency({
+      activeMatters: 2,
+      boardMatterCount: 2,
+      pendingProposals: 1,
+      openConflicts: 1,
+      pendingGrowthProposals: 0,
+      memoryBadgeCount: 2,
+      deadEndErrors: [],
+    }).ok).toBe(true)
+
+    const badPanel = evaluateCrossPanelConsistency({
+      activeMatters: 2,
+      boardMatterCount: 1,
+      pendingProposals: 1,
+      openConflicts: 1,
+      pendingGrowthProposals: 1,
+      memoryBadgeCount: 1,
+      deadEndErrors: ['500 Internal Error'],
+    })
+    expect(badPanel.ok).toBe(false)
+    expect(badPanel.problems).toHaveLength(3)
+
+    // Prove-it-Red withPageStyle negative control: injected style breaks measurement, finally strips it
+    const activeStyles = new Map()
+    const fakeBrowser = {
+      evaluate: async (expr) => {
+        if (expr.includes('document.head.appendChild(style)')) {
+          activeStyles.set('neg-control-drag', '* { -webkit-app-region: drag !important; }')
+          return true
+        }
+        if (expr.includes('?.remove()')) {
+          activeStyles.delete('neg-control-drag')
+          return true
+        }
+        return activeStyles.has('neg-control-drag') ? 'drag' : 'no-drag'
+      },
+    }
+    expect(await fakeBrowser.evaluate('probe')).toBe('no-drag')
+    await expect(withPageStyle(fakeBrowser, 'neg-control-drag', '* { -webkit-app-region: drag !important; }', async () => {
+      const mutated = await fakeBrowser.evaluate('probe')
+      expect(mutated).toBe('drag')
+      throw new Error('forced negative control failure')
+    })).rejects.toThrow('forced negative control failure')
+    expect(activeStyles.has('neg-control-drag')).toBe(false)
+    expect(await fakeBrowser.evaluate('probe')).toBe('no-drag')
   })
 })
