@@ -51,11 +51,11 @@ import {
   prepareDirtyWalkHome,
 } from './ux-walk-dirty-seed.mjs'
 import {
-  evaluateLocaleTextPurity,
-  evaluateViewportGeometry,
-  PAGE_GEOMETRY_COLLECTOR_JS,
+  MOBILE_VIEWPORT_SPEC,
   parseViewportMatrix,
+  parseViewportSize,
 } from './geometry-invariants.mjs'
+import { auditCurrentPage } from './explore-kit.mjs'
 import { mkTmpDir } from '../../tools/dev/tmp.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -346,18 +346,18 @@ async function checkNoHtmlCommentLeak(step) {
   record(step, { name: 'no-raw-html-comments', ...evaluated })
 }
 
-async function checkSurfacePhysics(step) {
-  const rawSnapshot = await browser.evaluate(PAGE_GEOMETRY_COLLECTOR_JS)
-  const evaluated = evaluateViewportGeometry(rawSnapshot)
+async function checkSurfacePhysics(step, { includeFocusSweep = false } = {}) {
+  const audited = await auditCurrentPage(browser, { allowCjk: true, includeFocusSweep })
   record(step, {
     name: 'layout-physics',
-    ok: evaluated.ok,
-    viewport: evaluated.viewport,
-    violations: evaluated.violations,
+    ok: audited.geometry.ok,
+    viewport: audited.viewport,
+    violations: audited.geometry.violations,
   })
-  const text = await browser.evaluate(visibleTextProbe)
-  const purity = evaluateLocaleTextPurity(typeof text === 'string' ? text : '', { allowCjk: true })
-  record(step, { name: 'no-raw-utc-timestamp', ...purity })
+  record(step, { name: 'no-raw-utc-timestamp', ...(audited.textPurity ?? { ok: true, rawUtcSamples: [], hasCjk: false }) })
+  if (includeFocusSweep && audited.focusSweep !== null) {
+    record(step, { name: 'focus-ring-sweep', ...audited.focusSweep })
+  }
 }
 
 async function checkDockPillOpacity(step, { requireWarnPill = false } = {}) {
@@ -748,6 +748,7 @@ try {
     const leaked = rows.map(el => el.textContent || '').filter(t => /作用域 |置信 |复审 /.test(t))
     return { ok: rows.length > 0 && leaked.length === 0, checked: rows.length, leaked }
   })()`)
+  await checkSurfacePhysics(memoryPanel, { includeFocusSweep: true })
   await shot(memoryPanel, 'panel-memory')
   closeStep(memoryPanel)
 
@@ -965,7 +966,7 @@ try {
     }
     await check(reader, 'dsha-classes-defined', classesProbe)
     await checkNoHtmlCommentLeak(reader)
-    await checkSurfacePhysics(reader)
+    await checkSurfacePhysics(reader, { includeFocusSweep: true })
     await check(reader, 'deliverable-titles-not-clipped', `(() => {
       const grid = document.querySelector('.dsha-file-grid')
       if (grid === null) return { ok: true, note: 'no deliverable grid on this screen' }
@@ -1025,8 +1026,12 @@ try {
         }
       }
 
-      const rawSnapshot = await browser.evaluate(PAGE_GEOMETRY_COLLECTOR_JS)
-      const evaluated = evaluateViewportGeometry(rawSnapshot, { requireNarrowRail: wantNarrowRail })
+      const audited = await auditCurrentPage(browser, {
+        allowCjk: true,
+        requireNarrowRail: wantNarrowRail,
+        checkTextPurity: false,
+      })
+      const evaluated = audited.geometry
       record(geoStep, {
         name: `geometry-invariants-${vp.label}`,
         ok: evaluated.ok,
@@ -1043,6 +1048,27 @@ try {
       await shot(geoStep, `viewport-${vp.label}`)
       closeStep(geoStep)
     }
+
+    // Mobile 390x844 drawer + quick-remember input crushing check (BUG-476)
+    const mobileVp = parseViewportSize(MOBILE_VIEWPORT_SPEC)
+    const mobileStep = await newStep(`视口几何 · ${mobileVp.label} (移动端记忆面板)`)
+    await browser.setViewport(1280, 800)
+    await sleep(250)
+    await clickAndWait(clickExactTestId('dsha-footer-memory'))
+    await browser.setViewport(mobileVp.width, mobileVp.height)
+    await sleep(350)
+    const mobileAudit = await auditCurrentPage(browser, { allowCjk: true, includeFocusSweep: true })
+    const mobileInputsChecked = mobileAudit.geometry.checks.mobileInputCrushing.checked
+    record(mobileStep, {
+      name: `geometry-invariants-${mobileVp.label}`,
+      ok: mobileAudit.ok && mobileInputsChecked >= 1,
+      viewport: mobileAudit.viewport,
+      violations: mobileAudit.violations,
+      mobileInputsChecked,
+      focusSweepChecked: mobileAudit.focusSweep?.checked ?? 0,
+    })
+    await shot(mobileStep, `viewport-${mobileVp.label}`)
+    closeStep(mobileStep)
   }
 } catch (error) {
   fatal = error instanceof Error ? String(error.stack ?? error.message) : String(error)

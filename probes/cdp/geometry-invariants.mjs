@@ -43,6 +43,7 @@
  *   iconButtons?: readonly BoxMetric[],
  *   heroBrandTopClip?: { brandTop: number, scrollerTop: number, clippedAtTop: boolean } | null,
  *   focusRingClip?: { label: string, clippedBy: readonly string[] } | null,
+ *   mobileInputs?: readonly WidthMetric[],
  * }} PageGeometrySnapshot
  */
 
@@ -53,6 +54,18 @@ export const DEFAULT_VIEWPORT_MATRIX = Object.freeze([
   '1024x768',
   '1024x560',
   '720x450',
+])
+
+/** Mobile drawer viewport used to catch DSH 0.2.2 `< 768px` input crushing and horizontal overflow (`BUG-476`). */
+export const MOBILE_VIEWPORT_SPEC = '390x844'
+
+/** Interactive Cabinet targets swept by active keyboard focus checks (`BUG-471`). */
+export const FOCUS_RING_SWEEP_SELECTORS = Object.freeze([
+  '.dsha-board-item',
+  '.dsha-board-srch-btn',
+  '.dsha-reader-tab',
+  '.dsha-quick-bar input',
+  '.dsha-footer-btn',
 ])
 
 const RAW_ISO_UTC_RE = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/gu
@@ -326,6 +339,50 @@ export function evaluateFocusRingClipping(focusRingClip) {
 }
 
 /**
+ * Evaluate an active multi-target keyboard focus-ring sweep (`BUG-471`).
+ * @param {readonly { selector?: string, label: string, clippedBy: readonly string[] }[] | undefined} entries
+ * @returns {{ ok: boolean, checked: number, clipped: Array<{ selector?: string, label: string, clippedBy: readonly string[] }> }}
+ */
+export function evaluateFocusRingSweep(entries) {
+  const list = Array.isArray(entries) ? entries : []
+  /** @type {Array<{ selector?: string, label: string, clippedBy: readonly string[] }>} */
+  const clipped = []
+  for (const item of list) {
+    const res = evaluateFocusRingClipping(item)
+    if (!res.ok) {
+      clipped.push({
+        ...(item.selector ? { selector: item.selector } : {}),
+        label: item.label,
+        clippedBy: res.clippedBy,
+      })
+    }
+  }
+  return { ok: clipped.length === 0, checked: list.length, clipped }
+}
+
+/**
+ * Invariant 10 (`BUG-476`): on narrow/mobile viewports (`width < 560px`), visible text/search inputs
+ * inside Cabinet panels must retain usable typing width (`>= minWidthPx`, default `180px`).
+ * @param {readonly WidthMetric[] | undefined} inputs
+ * @param {{ viewportWidth: number, minWidthPx?: number }} options
+ * @returns {{ ok: boolean, active: boolean, checked: number, crushed: Array<{ label: string, width: number }> }}
+ */
+export function evaluateMobileInputCrushing(inputs, { viewportWidth, minWidthPx = 180 }) {
+  if (!Number.isFinite(viewportWidth) || viewportWidth >= 560) {
+    return { ok: true, active: false, checked: 0, crushed: [] }
+  }
+  const list = Array.isArray(inputs) ? inputs : []
+  /** @type {Array<{ label: string, width: number }>} */
+  const crushed = []
+  for (const item of list) {
+    if (item.width < minWidthPx) {
+      crushed.push({ label: item.label, width: Math.round(item.width) })
+    }
+  }
+  return { ok: crushed.length === 0, active: true, checked: list.length, crushed }
+}
+
+/**
  * Evaluate all deterministic geometric invariants against a single page snapshot.
  * @param {PageGeometrySnapshot} snapshot
  * @param {{ requireNarrowRail?: boolean }} [options]
@@ -341,6 +398,7 @@ export function evaluateFocusRingClipping(focusRingClip) {
  *     interactiveVisibility: ReturnType<typeof evaluateInteractiveVisibility>,
  *     tableAndGrid: ReturnType<typeof evaluateTableAndGridGeometry>,
  *     focusRingClipping: ReturnType<typeof evaluateFocusRingClipping>,
+ *     mobileInputCrushing: ReturnType<typeof evaluateMobileInputCrushing>,
  *   },
  *   violations: string[],
  * }}
@@ -358,6 +416,9 @@ export function evaluateViewportGeometry(snapshot, options = {}) {
     iconButtons: snapshot.iconButtons ?? [],
   })
   const focusRingClipping = evaluateFocusRingClipping(snapshot.focusRingClip)
+  const mobileInputCrushing = evaluateMobileInputCrushing(snapshot.mobileInputs, {
+    viewportWidth: snapshot.viewport.width,
+  })
 
   /** @type {string[]} */
   const violations = []
@@ -392,6 +453,9 @@ export function evaluateViewportGeometry(snapshot, options = {}) {
   if (!focusRingClipping.ok) {
     violations.push(`focus-ring-clipped: ${JSON.stringify({ label: focusRingClipping.label, clippedBy: focusRingClipping.clippedBy })}`)
   }
+  if (!mobileInputCrushing.ok) {
+    violations.push(`mobile-input-crushed: ${JSON.stringify(mobileInputCrushing.crushed)}`)
+  }
 
   return {
     ok: violations.length === 0,
@@ -405,6 +469,7 @@ export function evaluateViewportGeometry(snapshot, options = {}) {
       interactiveVisibility,
       tableAndGrid,
       focusRingClipping,
+      mobileInputCrushing,
     },
     violations,
   }
@@ -606,6 +671,11 @@ export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
     }
   }
 
+  // 10. Mobile text/search inputs inside Cabinet pages must retain usable typing width (BUG-476)
+  const mobileInputs = [...document.querySelectorAll('.dsha-quick-bar input, .dsha-search-box input')]
+    .filter(isVisible)
+    .map(el => ({ label: labelOf(el), width: el.getBoundingClientRect().width }))
+
   return {
     viewport: { width: window.innerWidth, height: window.innerHeight, label: window.innerWidth + 'x' + window.innerHeight },
     headerTitles,
@@ -619,5 +689,6 @@ export const PAGE_GEOMETRY_COLLECTOR_JS = `(() => {
     iconButtons,
     heroBrandTopClip,
     focusRingClip,
+    mobileInputs,
   }
 })()`

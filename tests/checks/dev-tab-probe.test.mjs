@@ -347,4 +347,149 @@ describe('261205 generic dev-tab-probe & @dsh-dev/tab-diag', () => {
       await new Promise(resolve => srv.close(resolve))
     }
   })
+
+  it('reconciles native schedules and active matters against Cabinet state in dev-probe-adapter (parity & drift controls)', async () => {
+    const {
+      enrichLiveProbe,
+      evaluateCabinetReconciliation,
+      readDiskActiveSchedules,
+    } = await import('../../tools/dev/dev-probe-adapter.mjs')
+    const { fetchAuthedJson } = await import('../../tools/dev/dev-probe-core.mjs')
+
+    // 1. Offline schedule.json v1/v2 parsing (active only, paused/completed excluded)
+    const fakeHome = makeTempDir('reconcile-home-')
+    mkdirSync(join(fakeHome, 'storages'), { recursive: true })
+    mkdirSync(join(fakeHome, 'cabinet', 'shared'), { recursive: true })
+    mkdirSync(join(fakeHome, 'sessions', '--desk--', 'sess-chief'), { recursive: true })
+    mkdirSync(join(fakeHome, 'sessions', '--desk--', 'sess-mtr-1'), { recursive: true })
+    writeFileSync(join(fakeHome, 'cabinet', 'cabinet.yaml'), [
+      'schemaVersion: 1',
+      'revision: 1',
+      'deskDir: /tmp/desk',
+      'seats:',
+      '  - id: chief',
+      '    displayName: 私人主理人',
+      '    currentSessionId: sess-chief',
+    ].join('\n'), 'utf8')
+    writeFileSync(join(fakeHome, 'cabinet', 'shared', 'matters.json'), JSON.stringify({
+      records: [
+        { matterId: 'mtr-1', title: '存活事项', sessionId: 'sess-mtr-1', status: 'active' },
+        { matterId: 'mtr-2', title: '已归档事项', sessionId: 'sess-archived', status: 'archived' },
+      ],
+    }), 'utf8')
+    writeFileSync(join(fakeHome, 'storages', 'schedule.json'), JSON.stringify({
+      unit: { name: 'schedule', version: 2 },
+      tables: {
+        tasks: {
+          'sch-1': { status: 'active', target: { kind: 'session', sessionId: 'sess-mtr-1' } },
+          'sch-2': { status: 'active', target: { kind: 'new' } },
+          'sch-paused': { status: 'paused', target: { kind: 'session', sessionId: 'sess-chief' } },
+        },
+      },
+    }), 'utf8')
+
+    const diskScheds = readDiskActiveSchedules(fakeHome)
+    expect(diskScheds).toEqual([
+      { id: 'sch-1', targetKind: 'session', sessionId: 'sess-mtr-1' },
+      { id: 'sch-2', targetKind: 'new' },
+    ])
+
+    // 2. Pure evaluator positive + NEGATIVE CONTROLS (schedule drift & orphan matter)
+    const clean = evaluateCabinetReconciliation({
+      mode: 'live',
+      activeMatters: [{ matterId: 'mtr-1', sessionId: 'sess-mtr-1', title: '存活事项' }],
+      diskSessionIds: new Set(['sess-chief', 'sess-mtr-1']),
+      nativeActiveSchedules: diskScheds,
+      cabinetVisibleScheduleIds: new Set(['sch-1', 'sch-2']),
+      scopedSessionIds: new Set(['sess-chief', 'sess-mtr-1']),
+    })
+    expect(clean.drift).toBe(false)
+    expect(clean.lines[0]).toContain('delta=0')
+    expect(clean.lines[0]).not.toContain('[DRIFT]')
+
+    const drifted = evaluateCabinetReconciliation({
+      mode: 'live',
+      activeMatters: [
+        { matterId: 'mtr-1', sessionId: 'sess-mtr-1', title: '存活事项' },
+        { matterId: 'mtr-orphan', sessionId: 'sess-missing', title: '孤儿事项' },
+      ],
+      diskSessionIds: new Set(['sess-chief', 'sess-mtr-1']),
+      nativeActiveSchedules: diskScheds,
+      cabinetVisibleScheduleIds: new Set(['sch-1']),
+      scopedSessionIds: new Set(['sess-chief', 'sess-mtr-1']),
+    })
+    expect(drifted.drift).toBe(true)
+    expect(drifted.schedules.delta).toBe(1)
+    expect(drifted.matters.orphan).toBe(1)
+    expect(drifted.lines[0]).toContain('[DRIFT]')
+
+    // 3. Live enrichLiveProbe + formatLiveProbeText integration over real HTTP auth boundary
+    const srv = createServer((req, res) => {
+      if (req.url === '/?token=rec-tok') {
+        res.writeHead(200, { 'set-cookie': 'dsh_auth=rec; Path=/; HttpOnly' })
+        res.end('ok')
+        return
+      }
+      if (req.url === '/api/cabinet.state' && req.headers.cookie?.includes('dsh_auth=rec')) {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({
+          ok: true,
+          schedulesBySeat: { chief: [{ id: 'sch-1', title: '提醒1' }] },
+          primaryTopicSessionIds: [],
+        }))
+        return
+      }
+      if (req.url === '/api/schedule/list' && req.method === 'POST' && req.headers.cookie?.includes('dsh_auth=rec')) {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({
+          result: {
+            ok: true,
+            value: {
+              items: [
+                { id: 'sch-1', target: { kind: 'session', sessionId: 'sess-mtr-1' } },
+                { id: 'sch-2', target: { kind: 'new' } },
+              ],
+            },
+          },
+        }))
+        return
+      }
+      res.writeHead(404)
+      res.end('not found')
+    })
+    await new Promise(resolve => srv.listen(0, '127.0.0.1', resolve))
+    const addr = srv.address()
+    const port = typeof addr === 'object' && addr ? addr.port : 0
+    try {
+      const report = {
+        profile: 'dev',
+        home: fakeHome,
+        ledger: null,
+        orphanDshHolders: [],
+        liveHolders: [],
+        lockedSessions: [],
+        recentSessions: [],
+        liveBlackbox: { ok: false, reason: 'none' },
+        livePluginInventory: { ok: false, reason: 'none' },
+        blackboxLogTail: [],
+        startupLogs: [],
+        serverLogTail: [],
+        staleTestLedgers: 0,
+        pluginContext: null,
+      }
+      await enrichLiveProbe(report, {
+        liveUrl: `http://127.0.0.1:${port}/?token=rec-tok`,
+        fetchLive: true,
+        fetchAuthedJson,
+      })
+      expect(report.pluginContext?.reconciliation?.drift).toBe(true)
+      expect(report.pluginContext?.reconciliation?.schedules?.delta).toBe(1)
+      const text = formatLiveProbeText(report)
+      expect(text).toContain('Cabinet Reconciliation (live): schedules(nativeInScope=2, cabinetVisible=1, delta=1)')
+      expect(text).toContain('[DRIFT]')
+      expect(text).not.toContain('rec-tok')
+    } finally {
+      await new Promise(resolve => srv.close(resolve))
+    }
+  })
 })

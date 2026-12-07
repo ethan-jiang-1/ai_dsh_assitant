@@ -6,7 +6,7 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
-| [261207-exploratory-cdp-probe-ergonomics-and-coverage](261207-exploratory-cdp-probe-ergonomics-and-coverage.md) | 推敲中 | 打磨 DSH 0.2.2 探索测试探针与几何巡检的顺手度（`evalFn`/共享 `auditCurrentPage`/焦点环与 `390×844` 覆盖/原生弹窗防死锁/`dev:probe` 跨源对账） |
+| — | — | （当前无活跃推敲/待落地问题卡） |
 
 ## 写一张卡
 

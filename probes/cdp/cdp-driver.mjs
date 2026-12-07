@@ -141,6 +141,7 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
   }
 
   let seq = 0;
+  /** @type {Map<number, { resolve: (msg: any) => void, timer: ReturnType<typeof setTimeout> }>} */
   const pending = new Map();
   /** HTTP ≥ 400 and transport failures, so a probe cannot call a broken boot healthy. */
   /** @type {string[]} */
@@ -149,8 +150,12 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
   ws.onmessage = (event) => {
     const message = JSON.parse(event.data);
     if (message.id !== undefined && pending.has(message.id)) {
-      pending.get(message.id)(message);
+      const entry = pending.get(message.id);
       pending.delete(message.id);
+      if (entry !== undefined) {
+        clearTimeout(entry.timer);
+        entry.resolve(message);
+      }
       return;
     }
     if (message.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(message.params.type)) {
@@ -185,19 +190,17 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
    */
   const send = (method, params = {}) => new Promise((resolve) => {
     const id = ++seq;
-    pending.set(id, resolve);
-    ws.send(JSON.stringify({ id, method, params }));
-    // A dropped CDP socket must fail the call, not hang the probe forever. The budget is the
-    // caller's: a heavy mount (a conversation's first render, a replay burst) can legitimately
-    // need more than the 20s default on a loaded machine, and a probe that reds there blames the
-    // code for the host (BUG-009, 2026-10-11: load 20-26 on 10 cores reproduced it on two
-    // different code revisions).
-    setTimeout(() => {
+    // A dropped CDP socket must fail the call, not hang the probe forever. Clear on reply and
+    // unref so finished probe scripts exit immediately instead of waiting out 20s timers.
+    const timer = setTimeout(() => {
       if (pending.has(id)) {
         pending.delete(id);
         resolve({ result: { exceptionDetails: { text: `CDP evaluate timed out after ${evaluateTimeoutMs}ms: ${method}` } } });
       }
     }, evaluateTimeoutMs);
+    timer.unref?.();
+    pending.set(id, { resolve, timer });
+    ws.send(JSON.stringify({ id, method, params }));
   });
 
   await send('Runtime.enable');
@@ -221,6 +224,13 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
     el.click();
     return 'clicked';
   })()`);
+  const helpers = createDriverHelpers({
+    evaluate,
+    send,
+    consoleProblems: problems,
+    exceptions,
+    failedRequests,
+  });
 
   // Viewport emulation: the projection panel's narrow-pane layout is container-query driven,
   // so a real metrics override — not a CSS trick — is the honest resize.
@@ -234,7 +244,13 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
   const setNetworkOffline = (offline) => send('Network.enable').then(() =>
     send('Network.emulateNetworkConditions', { offline, latency: 0, downloadThroughput: 0, uploadThroughput: 0 }));
 
+  const clearPendingTimers = () => {
+    for (const entry of pending.values()) clearTimeout(entry.timer);
+    pending.clear();
+  };
+
   process.once('exit', () => {
+    clearPendingTimers();
     killChromeGroup('SIGKILL');
     cleanupProfile();
   });
@@ -242,6 +258,7 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
   const handle = {
     evaluate,
     click,
+    ...helpers,
     send,
     setViewport,
     captureScreenshot: async () => {
@@ -256,6 +273,7 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
     failedRequests,
     profileDir,
     close: () => {
+      clearPendingTimers();
       try { ws.close(); } catch {}
       killChromeGroup('SIGTERM');
       const timer = setTimeout(() => {
@@ -265,6 +283,7 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
       timer.unref();
     },
     settle: async () => {
+      clearPendingTimers();
       try { ws.close(); } catch {}
       killChromeGroup('SIGTERM');
       // Chrome releases the throwaway profile asynchronously; a plain settle —
@@ -275,4 +294,149 @@ export async function launchCdpBrowser({ url, chromeBin, windowSize = '1600,1000
     },
   };
   return handle;
+}
+
+/**
+ * Serialize a JS function and JSON-safe arguments into a browser IIFE string so exploratory probes
+ * never hand-escape nested template literals.
+ * @param {(...args: any[]) => unknown} fn
+ * @param {readonly unknown[]} args
+ * @returns {string}
+ */
+export function buildEvalFnExpression(fn, args = []) {
+  if (typeof fn !== 'function') throw new TypeError('evalFn requires a function')
+  return `(${fn.toString()})(...${JSON.stringify(args)})`
+}
+
+/**
+ * Serialize a React-controlled input/textarea/select fill expression (using the native prototype
+ * value setter + `input`/`change` dispatch so controlled React state updates reliably).
+ * @param {string} selector
+ * @param {string} value
+ * @returns {string}
+ */
+export function buildFillControlExpression(selector, value) {
+  return `(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (el === null) return { ok: false, reason: 'no-element' };
+    const next = ${JSON.stringify(String(value))};
+    if (el instanceof HTMLSelectElement) {
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+      if (setter) setter.call(el, next); else el.value = next;
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return { ok: true, tag: 'SELECT', value: el.value };
+    }
+    if (el instanceof HTMLTextAreaElement) {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+      if (setter) setter.call(el, next); else el.value = next;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return { ok: true, tag: 'TEXTAREA', value: el.value };
+    }
+    if (el instanceof HTMLInputElement) {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      if (setter) setter.call(el, next); else el.value = next;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return { ok: true, tag: 'INPUT', value: el.value };
+    }
+    if (el instanceof HTMLElement && el.isContentEditable) {
+      el.focus();
+      document.execCommand('selectAll', false);
+      document.execCommand('insertText', false, next);
+      return { ok: true, tag: 'CONTENTEDITABLE', value: el.textContent ?? '' };
+    }
+    return { ok: false, reason: 'unsupported-element', tag: el.tagName };
+  })()`
+}
+
+/**
+ * Convert modifier names into the CDP `Input.dispatchKeyEvent` bitmask (`Alt=1, Ctrl=2, Meta=4, Shift=8`).
+ * @param {readonly string[]} [modifiers]
+ * @returns {number}
+ */
+export function shortcutModifiersBitmask(modifiers = []) {
+  let mask = 0
+  for (const mod of modifiers) {
+    const norm = String(mod).toLowerCase()
+    if (norm === 'alt' || norm === 'option') mask |= 1
+    else if (norm === 'ctrl' || norm === 'control') mask |= 2
+    else if (norm === 'meta' || norm === 'cmd' || norm === 'command') mask |= 4
+    else if (norm === 'shift') mask |= 8
+  }
+  return mask
+}
+
+/**
+ * Create the 5 project-agnostic exploration helpers over any CDP `{ evaluate, send }` transport.
+ * Exported for deterministic unit testing without launching Chrome.
+ * @param {{
+ *   evaluate: (expression: string) => Promise<any>,
+ *   send: (method: string, params?: Record<string, unknown>) => Promise<any>,
+ *   consoleProblems: string[],
+ *   exceptions: string[],
+ *   failedRequests: string[],
+ * }} transport
+ */
+export function createDriverHelpers({ evaluate, send, consoleProblems, exceptions, failedRequests }) {
+  let probCursor = 0
+  let excCursor = 0
+  let reqCursor = 0
+
+  /** @param {(...args: any[]) => unknown} fn @param {...unknown} args */
+  const evalFn = (fn, ...args) => evaluate(buildEvalFnExpression(fn, args))
+
+  /**
+   * Poll a browser predicate (function or JS expression) until it returns a truthy non-error value.
+   * @param {((...args: any[]) => unknown) | string} predicate
+   * @param {{ timeoutMs?: number, intervalMs?: number, args?: readonly unknown[], label?: string }} [options]
+   */
+  const waitFor = async (predicate, { timeoutMs = 10_000, intervalMs = 150, args = [], label = 'condition' } = {}) => {
+    const expr = typeof predicate === 'function' ? buildEvalFnExpression(predicate, args) : String(predicate)
+    const deadline = Date.now() + Math.max(10, timeoutMs)
+    let lastValue
+    while (true) {
+      lastValue = await evaluate(expr)
+      const isEvalError = lastValue !== null && typeof lastValue === 'object' && typeof lastValue.error === 'string'
+      if (!isEvalError && Boolean(lastValue)) return lastValue
+      if (Date.now() >= deadline) {
+        throw new Error(`waitFor(${label}) timed out after ${timeoutMs}ms (last=${JSON.stringify(lastValue)})`)
+      }
+      await new Promise((resolve) => { setTimeout(resolve, Math.min(intervalMs, Math.max(10, deadline - Date.now()))) })
+    }
+  }
+
+  /** @param {string} selector @param {string} value */
+  const fillControl = (selector, value) => evaluate(buildFillControlExpression(selector, value))
+
+  /**
+   * Dispatch a real browser keyboard shortcut via CDP `Input.dispatchKeyEvent`.
+   * @param {{ code: string, key?: string, modifiers?: readonly string[] }} spec
+   */
+  const pressShortcut = async ({ code, key, modifiers = [] }) => {
+    const bitmask = shortcutModifiersBitmask(modifiers)
+    const resolvedKey = key ?? (/^Key([A-Z])$/u.test(code) ? code.slice(3).toLowerCase() : code)
+    const base = { code, key: resolvedKey, modifiers: bitmask }
+    await send('Input.dispatchKeyEvent', { ...base, type: 'rawKeyDown' })
+    await send('Input.dispatchKeyEvent', { ...base, type: 'keyUp' })
+    return { ok: true, code, key: resolvedKey, modifiers: bitmask }
+  }
+
+  /**
+   * Return only diagnostics captured since the previous `drainDiagnostics()` call while leaving
+   * the cumulative `consoleProblems` / `exceptions` / `failedRequests` arrays untouched.
+   */
+  const drainDiagnostics = () => {
+    const out = {
+      consoleProblems: consoleProblems.slice(probCursor),
+      exceptions: exceptions.slice(excCursor),
+      failedRequests: failedRequests.slice(reqCursor),
+    }
+    probCursor = consoleProblems.length
+    excCursor = exceptions.length
+    reqCursor = failedRequests.length
+    return out
+  }
+
+  return { evalFn, waitFor, fillControl, pressShortcut, drainDiagnostics }
 }

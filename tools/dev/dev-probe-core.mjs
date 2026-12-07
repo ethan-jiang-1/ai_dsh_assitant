@@ -435,6 +435,46 @@ export function readRecentStartupLogs(absHome, limit = 3) {
 }
 
 /**
+ * Exchange a token-authenticated instance URL for its session cookie and fetch one JSON endpoint.
+ * Generic across all DSH plugin repos; never persists raw tokens into report structures.
+ * @param {string} url
+ * @param {string} apiPath
+ * @param {{ method?: string, body?: unknown, timeoutMs?: number }} [options]
+ * @returns {Promise<{ ok: true, status: number, data: any } | { ok: false, status?: number, reason: string }>}
+ */
+export async function fetchAuthedJson(url, apiPath, { method = 'GET', body, timeoutMs = 1500 } = {}) {
+  if (typeof url !== 'string' || url === '') return { ok: false, reason: 'no instance URL recorded' }
+  try {
+    const u = new URL(url)
+    const ac = new AbortController()
+    const timer = setTimeout(() => ac.abort(), timeoutMs)
+    try {
+      const boot = await fetch(url, { redirect: 'manual', signal: ac.signal })
+      const cookies = boot.headers.getSetCookie().map(entry => entry.split(';')[0]).join('; ')
+      const target = `${u.origin}${apiPath.startsWith('/') ? apiPath : `/${apiPath}`}`
+      /** @type {Record<string, string>} */
+      const headers = {
+        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+        ...(cookies.length > 0 ? { cookie: cookies } : {}),
+      }
+      const res = await fetch(target, {
+        method,
+        headers,
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        signal: ac.signal,
+      })
+      if (!res.ok) return { ok: false, status: res.status, reason: `HTTP ${res.status}` }
+      const data = await res.json()
+      return { ok: true, status: res.status, data }
+    } finally {
+      clearTimeout(timer)
+    }
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+/**
  * Query DSH 0.2.2 `@deepseek-ai/dsh-host-plugin-inventory` (`POST /api/pluginInventory/list`)
  * through the authenticated cookie boundary to observe real Cordis Loader Fiber phases and
  * per-preset composition health.
@@ -658,7 +698,11 @@ export async function scanRepoDevState({
   const enrich = await loadOptionalAdapter(absRoot)
   if (enrich !== null) {
     try {
-      await enrich(report)
+      await enrich(report, {
+        liveUrl: canQueryLive ? currentLedger.url : null,
+        fetchLive: canQueryLive,
+        fetchAuthedJson,
+      })
     } catch (error) {
       report.pluginContext = { adapterError: error instanceof Error ? error.message : String(error) }
     }
@@ -766,6 +810,16 @@ export function formatLiveProbeText(report) {
     }
     for (const bp of inv.brokenPresets.slice(0, 5)) {
       lines.push(`  - [broken-preset] ${bp.id}: ${bp.broken}`)
+    }
+  }
+
+  const reconciliationLines = Array.isArray(report.pluginContext?.reconciliationLines)
+    ? report.pluginContext.reconciliationLines
+    : []
+  if (reconciliationLines.length > 0) {
+    lines.push('')
+    for (const line of reconciliationLines) {
+      lines.push(redactDiagText(String(line)))
     }
   }
 

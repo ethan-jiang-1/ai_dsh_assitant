@@ -5,6 +5,7 @@
     "noImplicitAny": true
   },
   "include": [
+    "probes/cdp/explore-kit.mjs",
     "probes/cdp/frozen-journeys-core.mjs",
     "probes/cdp/webui-frozen-journeys.mjs",
     "probes/cdp/ux-walk-dirty-seed.mjs",

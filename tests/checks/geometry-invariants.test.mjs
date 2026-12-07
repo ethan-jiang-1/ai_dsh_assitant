@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_VIEWPORT_MATRIX,
+  FOCUS_RING_SWEEP_SELECTORS,
+  MOBILE_VIEWPORT_SPEC,
   evaluateBadgeGeometry,
   evaluateFocusRingClipping,
+  evaluateFocusRingSweep,
   evaluateHeaderTitleGeometry,
   evaluateHorizontalOverflow,
   evaluateInteractiveVisibility,
   evaluateLocaleTextPurity,
+  evaluateMobileInputCrushing,
   evaluateNarrowRailGeometry,
   evaluateSiblingNoOverlap,
   evaluateTableAndGridGeometry,
@@ -173,5 +177,30 @@ describe('probes/cdp/geometry-invariants (deterministic bounding-rect checks)', 
     })
     expect(clippedFocus.ok).toBe(false)
     expect(clippedFocus.violations.some(v => v.startsWith('focus-ring-clipped'))).toBe(true)
+
+    // BUG-471: active multi-target focus ring sweep catches clipped board items & reader tabs
+    expect(FOCUS_RING_SWEEP_SELECTORS).toContain('.dsha-board-item')
+    expect(FOCUS_RING_SWEEP_SELECTORS).toContain('.dsha-reader-tab')
+    expect(evaluateFocusRingSweep([
+      { selector: '.dsha-board-item', label: 'dsha-board-item-1', clippedBy: [] },
+      { selector: '.dsha-reader-tab', label: 'dsha-reader-tab-summary', clippedBy: [] },
+    ]).ok).toBe(true)
+    const badSweep = evaluateFocusRingSweep([
+      { selector: '.dsha-board-item', label: 'dsha-board-item-1', clippedBy: ['dsha-board-scroll'] },
+      { selector: '.dsha-reader-tab', label: 'dsha-reader-tab-summary', clippedBy: ['dsha-reader-tabs'] },
+    ])
+    expect(badSweep.ok).toBe(false)
+    expect(badSweep.clipped).toHaveLength(2)
+
+    // BUG-476: mobile (< 560px) input crushing guard catches 64px/128px crushed quick-remember bar
+    expect(parseViewportSize(MOBILE_VIEWPORT_SPEC)).toEqual({ width: 390, height: 844, label: '390x844' })
+    expect(evaluateMobileInputCrushing([{ label: 'dsha-memhub-quick-input', width: 96 }], { viewportWidth: 1280 }).active).toBe(false)
+    expect(evaluateMobileInputCrushing([{ label: 'dsha-memhub-quick-input', width: 292 }], { viewportWidth: 390 }).ok).toBe(true)
+    const crushedMobile = evaluateViewportGeometry({
+      viewport: { width: 390, height: 844, label: '390x844' },
+      mobileInputs: [{ label: 'dsha-memhub-quick-input', width: 128 }],
+    })
+    expect(crushedMobile.ok).toBe(false)
+    expect(crushedMobile.violations.some(v => v.startsWith('mobile-input-crushed'))).toBe(true)
   })
 })
