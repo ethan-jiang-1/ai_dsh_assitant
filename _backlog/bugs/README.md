@@ -6,7 +6,7 @@
 
 提交只改这个目录：新建 `BUG-<NNN>-<slug>.md`，并在下面的表加一行。号在本文件取，不和 [`../issues/`](../issues/README.md) 的推敲卡混。
 
-**下一个缺陷号**：已分配到 BUG-476，Next BUG ID = 477。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md) 和 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 一起算，取最大号加一。
+**下一个缺陷号**：已分配到 BUG-488，Next BUG ID = 489。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md) 和 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 一起算，取最大号加一。
 
 ## 缺陷卡模板
 
@@ -83,4 +83,15 @@ frontmatter `status` 是当前阶段的唯一家；状态行镜像它（`状态�
 
 | Bug | 标题 | 严重级 | 发现 |
 |---|---|---|---|
-| — | （当前无活跃待修缺陷） | — | — |
+| [BUG-477](BUG-477-session-reference-bypasses-external-seat-isolation.md) | DSH 0.2.2 `@session` 引用绕过 `cabinet-external` 物理隔离与临时对话隔离 | P0 | 2026-12-07 |
+| [BUG-478](BUG-478-orphaned-growth-proposals-badge-mismatch-and-dead-end.md) | 待批准进修提案在「记忆与成果」缺失导致左栏角标虚高，且外源提案在 `AmbientDock` 陷入死胡同 | P1 | 2026-12-07 |
+| [BUG-479](BUG-479-raw-file-save-and-sibling-actions-lack-sync-busy-lock.md) | 「原始档案编辑」保存文件与伴生页签/卡片操作缺少同步 `busyRef` 单飞锁，双击并发触发 `HTTP 409` | P1 | 2026-12-07 |
+| [BUG-480](BUG-480-seat-form-auth-dir-validation-bypass-and-collapsed-error.md) | 「我的幕僚」席位表单添加授权目录绕过校验爆英文 `HTTP 400`，且高级区报错后 `<details>` 不自动展开 | P1 | 2026-12-07 |
+| [BUG-481](BUG-481-overdue-restate-inline-editor-missing-save-cancel-buttons.md) | 「记忆与成果」逾期承诺「改口径」渲染裸文本框且无保存/取消按钮 | P1 | 2026-12-07 |
+| [BUG-482](BUG-482-skills-editor-discards-dirty-draft-and-submits-empty-400.md) | 「记忆与成果 → 打法库」编辑器切页签静默丢弃未保存草稿，且空正文提交触发英文 `HTTP 400` | P1 | 2026-12-07 |
+| [BUG-483](BUG-483-mobile-crushes-kb-search-and-routine-title-inputs.md) | DSH 0.2.2 移动端（`390×844`）压扁资料库搜索框与新建规则标题框，且移动端输入巡检存在盲区 | P1 | 2026-12-07 |
+| [BUG-484](BUG-484-routine-slash-command-locale-leak-and-isolation-bypass.md) | `/routine` 斜杠指令泄露中英混杂文案、英文模式回复中文，且越界暴露于隔离专席与临时对话 | P1 | 2026-12-07 |
+| [BUG-485](BUG-485-english-reader-malformed-verification-cjk-leak.md) | 英文/非中文 0.2.2 语言下「溯源阅读器」核验降级原因泄露中文，且「沉淀打法」硬编码中文后缀 | P1 | 2026-12-07 |
+| [BUG-486](BUG-486-chinese-seat-form-english-enums-and-picker-cancel-false-error.md) | 「我的幕僚」中文表单泄露原始英文枚举值，且取消系统目录弹窗误触发错误横幅 | P1 | 2026-12-07 |
+| [BUG-487](BUG-487-fallback-overlays-missing-drag-exclude-and-dead-dsw-token.md) | DSH 0.2.2 降级浮层缺失 `data-window-drag-exclude` 且 `.dsha-toast-fb` 引用不存在的 `--dsw-bg-elevated` | P1 | 2026-12-07 |
+| [BUG-488](BUG-488-per-seat-memory-silent-error-and-closed-details-probe-false-red.md) | 「按席位查看专属记忆」静默吞错伪装为空状态且不刷新，且几何探针误报闭合 `<details>` 隐藏控件 | P1 | 2026-12-07 |
