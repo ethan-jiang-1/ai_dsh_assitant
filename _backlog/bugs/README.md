@@ -6,7 +6,7 @@
 
 提交只改这个目录：新建 `BUG-<NNN>-<slug>.md`，并在下面的表加一行。号在本文件取，不和 [`../issues/`](../issues/README.md) 的推敲卡混。
 
-**下一个缺陷号**：已分配到 BUG-463，Next BUG ID = 464。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md) 和 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 一起算，取最大号加一。
+**下一个缺陷号**：已分配到 BUG-476，Next BUG ID = 477。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md) 和 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 一起算，取最大号加一。
 
 ## 缺陷卡模板
 
@@ -83,3 +83,16 @@ frontmatter `status` 是当前阶段的唯一家；状态行镜像它（`状态�
 
 | Bug | 标题 | 严重级 | 发现 |
 |---|---|---|---|
+| [BUG-464](BUG-464-automations-active-filter-tab-hijacked-by-new-btn-guard.md) | 「自动化任务」页点击「已开启」状态筛选标签被 `brand-and-home.ts` 误拦截，用户被踢回主理人对话 | P1 | 2026-12-07 |
+| [BUG-465](BUG-465-mod-p-file-search-bypasses-ephemeral-isolation.md) | DSH 0.2.2 全局文件搜索快捷键 `Alt+⌘P` / `⌘P` 绕过临时对话隔离，直接打开工作台文件树 | P1 | 2026-12-07 |
+| [BUG-466](BUG-466-matter-and-manual-schedules-missing-and-raw-utc.md) | 专事、分话题及 DSH 0.2.2 手动创建的活跃定时提醒在「规矩 / 记忆 / 进展」三处全面隐身，且 `scheduledAt` 裸露原始 ISO UTC 时间 | P1 | 2026-12-07 |
+| [BUG-467](BUG-467-specialist-composer-hides-effort-without-depth-toggle.md) | 1v1 专席与临时对话未挂载「日常快答 / 深度研判」，原生模型按钮却仍被全局隐藏推理深度标识 | P1 | 2026-12-07 |
+| [BUG-468](BUG-468-external-seat-dir-classification-state-dom-desync.md) | 「我的幕僚」新增/编辑席位切到「情报外联档」时授权目录密级状态与下拉显示脱节，错误写入禁止的 `confidential` 导致保存失败 | P1 | 2026-12-07 |
+| [BUG-469](BUG-469-add-seat-empty-submit-blames-hidden-seat-id.md) | 「我的幕僚」新增席位空表单点「保存」报错指向折叠隐藏的技术字段「席位 ID」，而非可见必填项「显示名」 | P1 | 2026-12-07 |
+| [BUG-470](BUG-470-memory-hub-manual-entries-missing-forget-button.md) | 「记忆与成果」手动/快速记住的条目缺失「别记」按钮，行内清空保存却反指用户去点不存在的「别记」 | P1 | 2026-12-07 |
+| [BUG-471](BUG-471-focus-ring-clipped-in-action-board-and-reader-tabs.md) | 左栏行动看板 `.dsha-board-scroll` 与右栏溯源阅读器 `.dsha-reader-tabs` 裁切键盘焦点环（`ringCutBy` 命中） | P1 | 2026-12-07 |
+| [BUG-472](BUG-472-reader-parses-horizontal-rule-as-clickable-dead-fact.md) | 右栏「溯源阅读」将 Markdown 分隔线 `---` 与 Frontmatter 误解析为可点击「事实」按钮，导致死点击与脏正文 | P1 | 2026-12-07 |
+| [BUG-473](BUG-473-untrusted-conflict-accept-dead-end-across-three-surfaces.md) | 外源不可信记忆冲突在 `AmbientDock`、`TA 记得的` 与「原始档案」三处均呈主按钮「采纳」，点击必报死胡同错误且无跳转入口 | P1 | 2026-12-07 |
+| [BUG-474](BUG-474-routines-delete-no-confirmation-next-to-run.md) | 「流程规则」卡片破坏性「删除」按钮紧贴「立即试跑」且零二次确认，误点即永久删毁规则（含内置默认例程） | P1 | 2026-12-07 |
+| [BUG-475](BUG-475-action-board-empty-search-blank-no-feedback.md) | 左栏行动看板搜索无匹配时呈现整片纯空白无反馈，缺少空态提示与一键清空入口 | P1 | 2026-12-07 |
+| [BUG-476](BUG-476-memory-hub-quick-bar-crushes-input-on-mobile.md) | DSH 0.2.2 窄屏/移动端（`390×844`）下「记忆与成果」顶部「快速记住」栏不换行，输入框被压扁至 `128px` | P1 | 2026-12-07 |
