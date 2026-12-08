@@ -198,9 +198,16 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
             smBtn('outline', t('取消', 'Cancel'), () => { setCreating(false); setAdvancedOpen(false); setFormError(undefined) }, { key: 'c' }),
           ], { key: 'act' }),
         ], tid('dsha-routine-form', { key: 'create-form' })) : null,
-        !routines.length ? (
+        !state.ready && state.error == null ? (
+          <div key="loading" className={sharedStyles.emptyRow} aria-live="polite">{t('正在加载流程规则…', 'Loading flow rules…')}</div>
+        ) : state.error != null ? (
+          <div key="err" className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-routines-state-error">
+            <span>{t('流程规则加载失败，当前可能不是最新。', 'Flow rules failed to load; this view may be stale.')}</span>
+            {smBtn('outline', t('重试加载', 'Retry'), () => { void store.refresh() })}
+          </div>
+        ) : !routines.length ? (
           <div key="empty" className={sharedStyles.emptyRow}>
-            <span>{t('当前尚未配置流程规则（可在 shared/routines.json 中声明）。', 'No routines configured yet.')}</span>
+            <span>{t('当前尚未配置流程规则。', 'No routines configured yet.')}</span>
           </div>
         ) : (
           <div key="grid" className={sharedStyles.cabGrid} data-dsha-cab-grid="1">

@@ -197,12 +197,16 @@ export function createDeliverableGrowthAction(store: CabinetClientStore): (props
     const [busy, lock] = useBusyLock()
     if (typeof actionUrl !== 'string' || actionUrl.trim() === '') return null
     const run = (action: 'ingest-deliverable' | 'distill-deliverable'): void => {
-      lock(() => store.growthOp({ action, actionUrl }).then(
-        () => {
+      lock(() => store.growthOp<{ status?: string }>({ action, actionUrl }).then(
+        (r) => {
+          if (action === 'ingest-deliverable' && r.status !== 'applied') {
+            toastWarn(t('已排队，尚未写入资料库；请在记忆与成果中确认后才会可检索。', 'Queued, not ingested yet; confirm it in Memory & Vault before it becomes searchable.'), { holdMs: 5200 })
+            return
+          }
           toastOk(
             action === 'ingest-deliverable'
               ? t('已收入资料库并可即时检索', 'Saved to Knowledge Base')
-              : t('已生成打法草案，请在下方确认', 'Skill draft queued for review'),
+              : t('已生成打法草案，请在记忆与成果中确认', 'Skill draft queued for review'),
           )
         },
         (e: unknown) => { toastWarn(fmtErr(e, lang)) },

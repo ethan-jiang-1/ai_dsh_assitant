@@ -90,6 +90,11 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
       ? (topProp.status === 'pending' ? t(`记住「${propClip}」？`, `Remember "${propClip}"?`) : t(`已记住「${propClip}」`, `Remembered "${propClip}"`))
       : ''
     const conflictTxt = topConflict ? t(`采纳新规矩「${clipText(topConflict.proposedClaim, 24)}」？`, `Adopt "${clipText(topConflict.proposedClaim, 24)}"?`) : ''
+    const liveText = topConflict ? t('新的记忆冲突待裁决', 'New memory conflict to review')
+      : pend.length > 0 ? t('新的记忆提案待确认', 'New memory proposal to confirm')
+        : arrivals.length > 0 ? t('收件箱有新文件', 'New inbox file')
+          : topGrowth != null ? t('有新的进修提案', 'New growth proposal')
+            : dispatches.length > 0 ? dspTxt : ''
 
     const pill = (testId: string, mod: '' | 'warn' | 'err', title: string | undefined, txtContent: ReactNode, ...tail: ReactNode[]): ReactElement => (
       <span
@@ -126,7 +131,8 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
     )
 
     return (
-      <div className={styles.dockBar} data-dsha-dock="1" data-testid="dsha-ambient-dock" role="status" aria-live="polite">
+      <div className={styles.dockBar} data-dsha-dock="1" data-testid="dsha-ambient-dock">
+        {liveText !== '' ? <span className={styles.srOnly} role="status" aria-live="polite">{liveText}</span> : null}
         {dockErr ? (
           <span
             data-testid="dsha-dock-error"
@@ -191,7 +197,7 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
                 setDockErr(t('该记忆来自外源内容，已展开二次核对；再次点击确认写入。', 'This memory came from external content; click again to confirm writing it.'))
                 return
               }
-              run(store.resolveMemoryProposal(topProp.id, 'confirm', topProp.untrustedContext))
+              run(store.resolveMemoryProposal(topProp.id, 'confirm', topProp.untrustedContext).then((r) => { if (r.conflictQueued) throw new Error(t('已冻结为记忆冲突，尚未写入。', 'Frozen as a memory conflict; nothing was written.')) }))
             },
             'dsha-dock-mem-confirm',
             { dis: busy },

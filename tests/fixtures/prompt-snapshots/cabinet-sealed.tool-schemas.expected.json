@@ -12,7 +12,7 @@
           },
           "timeout_ms": {
             "type": "integer",
-            "description": "Optional timeout in milliseconds (100..10000, default 2000)."
+            "description": "Optional timeout in milliseconds (100..2000, default 2000)."
           }
         },
         "required": [

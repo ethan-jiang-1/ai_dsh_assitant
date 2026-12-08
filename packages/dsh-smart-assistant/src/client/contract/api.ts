@@ -25,6 +25,7 @@ export interface CabinetScheduleSummary {
   sessionId?: string
   scopeTitle?: string
   targetKind?: 'session' | 'new'
+  archivedMatter?: boolean
 }
 export interface CabinetDeliverableSummary {
   dir: string
@@ -70,6 +71,7 @@ export interface CabinetStateSnapshot {
   primarySeatId?: string
   manifest: CabinetManifest
   conflicts: readonly MemoryConflict[]
+  conflictsError?: boolean
   auditTail: readonly IfcAuditEntry[]
   deliverables: readonly CabinetDeliverableSummary[]
   schedulesBySeat: Readonly<Record<string, readonly CabinetScheduleSummary[]>>
@@ -98,6 +100,7 @@ const EMPTY_STATE: CabinetStateSnapshot = {
   deskDir: '',
   manifest: { schemaVersion: 1, revision: 0, seats: [] },
   conflicts: [],
+  conflictsError: false,
   auditTail: [],
   deliverables: [],
   schedulesBySeat: {},
@@ -382,7 +385,8 @@ export function scopeSessionContext(state: CabinetStateSnapshot, activeSid: stri
   const isLobbyMain = primary?.currentSessionId != null && activeSid === primary.currentSessionId
   const specialistSeat = !isLobbyMain && seat != null && seat.id !== primary?.id ? seat : undefined
   const isTopic = !isLobbyMain && currentMatter == null && specialistSeat == null && isPrimaryTopicSession(state, activeSid)
-  const isEphemeral = !isLobbyMain && currentMatter == null && specialistSeat == null && !isTopic
+  // A seat-owned session (including the primary's retired chapter) is never an ephemeral chat.
+  const isEphemeral = !isLobbyMain && currentMatter == null && seat == null && !isTopic
   const allDsp = mergeDispatches(state)
   const dispatches = currentMatter != null
     ? allDsp.filter(d => d.matterId === currentMatter.matterId || d.fromSessionId === currentMatter.sessionId)

@@ -2,6 +2,7 @@
  * Cabinet Room panel (`main[key='cabinet']`, opened from the sidebar footer utilities;
  * DSH 960px page, native Menu, StateDot/TextShimmer, Modal confirm).
  */
+import { seatInk } from '../contract/cards'
 import type { AuthorizedDir, CabinetPresetId, ClearanceLevel, KnowledgeClassification, SeatReasoningEffort, SeatSpec } from 'cabinet-core/types'
 import { useEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
 import { CabinetApiError, findPrimarySeat, isSeatRunning, pendingOf, useCabinetState, type CabinetClientStore } from '../contract/api'
@@ -101,7 +102,7 @@ interface SeatDraft {
   authorizedDirs: AuthorizedDir[]
 }
 
-type Notice = { text: string; tone: 'ok' | 'warn' | 'err' }
+type Notice = { text: string; tone: 'ok' | 'warn' | 'err'; field?: 'display' | 'id' | 'color' | 'dir' | 'role' }
 const BLANK_DRAFT = (): SeatDraft => ({
   mode: 'create', id: '', displayName: '', roleSummary: '', preset: 'cabinet-general', clearance: 'internal',
   badge: '', color: '#0f766e', canDispatch: false, canConsultText: '', whenToConsult: '', fsMode: 'read-write', reasoningEffort: 'inherit', authorizedDirs: [],
@@ -114,8 +115,12 @@ const field = (label: string, child: ReactElement, style?: CSSProperties): React
   </label>
 )
 
-const auditTone = (o: string): 'danger' | 'warning' | 'success' =>
-  /deny|denied|reject/i.test(o) ? 'danger' : /pending|frozen|unwound|ask/i.test(o) ? 'warning' : 'success'
+const auditTone = (o: string, kind = ''): 'danger' | 'warning' | 'success' | 'neutral' => {
+  if (kind === 'hard-deny' || /deny|denied|reject|fail|error/iu.test(o)) return 'danger'
+  if (/ask|pending|frozen|unwound|untrusted|confidential/iu.test(o)) return 'warning'
+  if (/allow|ok|approved|done/iu.test(o)) return 'success'
+  return 'neutral'
+}
 
 const fmtTime = (iso: string): string => {
   const d = new Date(iso)
@@ -127,6 +132,12 @@ const auditKindLabel = (kind: string, lang: 'zh' | 'en'): string => {
   const map: Readonly<Record<string, readonly [string, string]>> = {
     fs: ['文件', 'File'], schedule: ['日程', 'Schedule'], dispatch: ['派单', 'Dispatch'],
     tool: ['工具', 'Tool'], ask: ['问询', 'Ask'], memory: ['记忆', 'Memory'], ifc: ['IFC', 'IFC'],
+    'hard-deny': ['硬拒绝', 'Hard deny'], 'ifc-transfer': ['跨席转移', 'IFC transfer'],
+    'write-auto-approved': ['写入自动放行', 'Write auto-approved'], 'write-budget-ask': ['写入预算问询', 'Write budget ask'],
+    'write-budget-overflow-allowed': ['写入超预算放行', 'Write over budget allowed'], 'memory-conflict': ['记忆冲突', 'Memory conflict'],
+    'approval-decided': ['审批裁决', 'Approval decided'], taint: ['污染标记', 'Taint'],
+    'untrusted-marked': ['未可信标记', 'Untrusted marked'], 'confidential-marked': ['机密标记', 'Confidential marked'],
+    'cabinet-consult': ['幕僚咨询', 'Cabinet consult'], deny: ['拒绝', 'Denied'], allow: ['允许', 'Allowed'],
   }
   const pair = map[kind]
   return pair ? tr(pair[0], pair[1], lang) : kind
@@ -138,6 +149,11 @@ const auditOutcomeLabel = (outcome: string, lang: 'zh' | 'en'): string => {
     frozen: ['已冻结', 'Frozen'], unwound: ['已回滚', 'Unwound'], ask: ['待问询', 'Awaiting answer'],
     asked: ['待问询', 'Awaiting answer'], 'allowed-once': ['单次允许', 'Allowed once'],
     ok: ['通过', 'OK'], error: ['失败', 'Failed'],
+    'allowed-clean-query': ['干净查询允许', 'Clean query allowed'], 'untrusted-marked': ['未可信标记', 'Untrusted marked'],
+    'confidential-marked': ['机密标记', 'Confidential marked'], 'approval-decided': ['审批已裁决', 'Approval decided'],
+    'write-auto-approved': ['自动放行', 'Auto-approved'], 'write-budget-ask': ['预算问询', 'Budget ask'],
+    'write-budget-overflow-allowed': ['超预算放行', 'Over-budget allowed'], 'memory-conflict': ['记忆冲突', 'Memory conflict'],
+    'cabinet-consult': ['幕僚咨询', 'Cabinet consult'], taint: ['污染标记', 'Taint'],
   }
   const pair = map[outcome]
   return pair ? tr(pair[0], pair[1], lang) : outcome
@@ -216,7 +232,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     const setD = <K extends keyof SeatDraft>(k: K) => (v: SeatDraft[K]): void => {
       if (panelDrafts.seatDraft != null) setDraft({ ...panelDrafts.seatDraft, [k]: v })
     }
-    const td = (c: ReactNode, tdCls?: string): ReactElement => <td {...(tdCls ? { className: tdCls } : {})}>{c}</td>
+    const td = (c: ReactNode, tdCls?: string): ReactElement => <td {...(tdCls ? { className: tdCls } : {})} {...(typeof c === 'string' ? { title: c } : {})}>{c}</td>
     const fIn = (label: string, key: 'canConsultText' | 'whenToConsult', placeholder: string, minWidth = '200px'): ReactElement =>
       field(label, inp(draft?.[key] ?? '', setD(key), { className: cls(sharedStyles.cabIn, styles.inFull), placeholder }), { flex: '1', minWidth })
     const setTab = (k: 'seats' | 'brain' | 'audit'): void => { panelDrafts.tab = k; setTabState(k) }
@@ -372,6 +388,14 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
       setNewDirMode('read')
       setNewDirClass(next?.preset === 'cabinet-external' ? 'internal' : 'confidential')
       setBrowse(undefined)
+      if (next == null) return
+      requestAnimationFrame(() => {
+        const form = document.querySelector('[data-testid="dsha-seat-form"]')
+        if (!(form instanceof HTMLElement)) return
+        form.scrollIntoView({ block: 'start' })
+        const first = form.querySelector('[data-testid="dsha-seat-display-name"]')
+        if (first instanceof HTMLElement) first.focus({ preventScroll: true })
+      })
     }
 
     const openDirect = (seat: SeatSpec): void => {
@@ -404,7 +428,21 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
             : draft.mode === 'edit' && role === '' ? t('请填写席位职责简介。', 'Role summary is required.')
               : !/^#[0-9a-fA-F]{3,8}$/u.test(color) ? t('色值须为十六进制颜色（如 #0f766e）。', 'Color must be a hex color (e.g. #0f766e).')
                 : (pendingDir !== '' && !/^(?:\/|~\/)/u.test(pendingDir)) || badAuthDir ? t('授权目录须为绝对路径或 ~/ 开头。', 'Authorized directory must start with / or ~/.') : undefined
-      if (errMsg != null) { if (advErr) setAdvOpen(true); setNotice({ text: errMsg, tone: 'err' }); return }
+      const errField = dname === '' ? 'display' as const
+        : draft.mode !== 'edit' && (!/^[a-z0-9][a-z0-9-]{0,31}$/u.test(sid) || state.manifest.seats.some(s => s.id === sid)) ? 'id' as const
+          : draft.mode === 'edit' && role === '' ? 'role' as const
+            : !/^#[0-9a-fA-F]{3,8}$/u.test(color) ? 'color' as const
+              : 'dir' as const
+      if (errMsg != null) {
+        if (advErr) setAdvOpen(true)
+        setNotice({ text: errMsg, tone: 'err', field: errField })
+        requestAnimationFrame(() => {
+          const map = { display: 'dsha-seat-display-name', id: 'dsha-seat-id', color: 'dsha-seat-color', dir: 'dsha-seat-dir-path', role: 'dsha-seat-role-summary' } as const
+          const el = document.querySelector(`[data-testid="${map[errField]}"]`)
+          if (el instanceof HTMLElement) { el.focus({ preventScroll: true }); el.scrollIntoView({ block: 'center' }) }
+        })
+        return
+      }
       const effDirClass = clampDirClass(draft.preset, newDirClass)
       const baseDirs = clampDirsForPreset(draft.authorizedDirs, draft.preset)
       const authorizedDirs = pendingDir !== '' && !baseDirs.some(d => d.path === pendingDir && d.mode === newDirMode)
@@ -525,7 +563,18 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
 
     const switchTab = (k: 'seats' | 'brain' | 'audit'): void => {
       if (k === tab) return
-      const go = (): void => { setTab(k); clearErr(); if (!isRelocating) store.clearRelocateFeedback(); if (k !== 'seats') void store.refresh() }
+      const go = (): void => {
+        setTab(k); clearErr(); if (!isRelocating) store.clearRelocateFeedback(); if (k !== 'seats') void store.refresh()
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          const root = document.querySelector('[data-testid="dsha-cabinet-panel"]')
+          const heading = root?.querySelector('h1')
+          if (heading instanceof HTMLElement) {
+            heading.tabIndex = -1
+            heading.focus({ preventScroll: true })
+            heading.scrollIntoView({ block: 'start' })
+          }
+        }))
+      }
       if (tab === 'brain') guardDirty('当前档案有未保存的修改，切换页签将放弃改动，是否继续？', 'Discard unsaved file edits and switch tab?', go)
       else go()
     }
@@ -558,7 +607,13 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
       ]
       const onMenuSelect = (id: string): void => {
         setOpenMenuSeatId(undefined)
-        if (id === 'rotate') runAction(store.mutateSeat({ action: 'rotate', seatId: seat.id }), t('已开启新篇章。', 'Rotated.'))
+        if (id === 'rotate') {
+          setConfirmDlg({
+            title: t('为席开启新篇章？', 'Start a new chapter for this seat?'),
+            desc: t('将归档当前会话并迁移日程到新会话；旧篇章可在原生已归档列表中找回。', 'The current session will be archived and schedules moved to a new one; the old chapter stays recoverable in the native archived list.'),
+            onConfirm: () => { setConfirmDlg(undefined); runAction(store.mutateSeat({ action: 'rotate', seatId: seat.id }), t('已开启新篇章。', 'Rotated.')) },
+          })
+        }
         else if (id === 'edit' || id === 'clone') openDraft({
           mode: id,
           ...(id === 'clone' ? { sourceSeatId: seat.id } : {}),
@@ -576,7 +631,15 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
           reasoningEffort: seat.capabilities?.modelProfile?.reasoningEffort ?? 'inherit',
           authorizedDirs: id === 'edit' ? [...seat.authorizedDirs] : [],
         })
-        else if (id === 'toggle') runAction(store.mutateSeat({ action: 'toggle-disabled', seatId: seat.id }), t('状态已更新。', 'Updated.'))
+        else if (id === 'toggle') {
+          setConfirmDlg({
+            title: seat.disabled ? t('启用该席位？', 'Enable this seat?') : t('停用该席位？', 'Disable this seat?'),
+            desc: seat.disabled
+              ? t('启用后席位会重新参与调度，并可按需唤醒新会话。', 'It will rejoin dispatch and can be woken for a new session.')
+              : t('停用会把它从调度中移除；已有会话与档案保留，可随时重新启用。', 'It leaves dispatch; existing sessions and files are kept and it can be re-enabled.'),
+            onConfirm: () => { setConfirmDlg(undefined); runAction(store.mutateSeat({ action: 'toggle-disabled', seatId: seat.id }), t('状态已更新。', 'Updated.')) },
+          })
+        }
       }
       const { id: sid } = seat
       const kbN = state.knowledgeBySeat?.[sid]?.length ?? 0
@@ -588,7 +651,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
             <span
               key="dot"
               className={cls(sharedStyles.seatDot, isRun && sharedStyles.running)}
-              style={{ background: seat.color || 'var(--dsha-accent)' }}
+              style={{ background: seat.color || 'var(--dsha-accent)', color: seatInk(seat.color) }}
             >
               {seatBadge(seat.badge, seat.displayName)}
             </span>,
@@ -649,7 +712,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
       'dsha-cabinet-panel',
       t('我的幕僚', 'My Team'),
       <div>
-        <h1>{t('我的幕僚', 'My Team')}</h1>
+        <h1 tabIndex={-1}>{t('我的幕僚', 'My Team')}</h1>
         <p className={primStyles.pageSub}>
           {t('主理人统筹全局，专业幕僚按物理三档独立隔离并支持 1v1 直连。', 'Chief of Staff coordinates; isolated specialists run in sealed or external tiers.')}
         </p>
@@ -718,7 +781,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                   </span>,
                   <span key="rs" style={{ flex: '1', minWidth: '200px', display: 'flex' }}>
                     {field(t('职责简介', 'Role summary'),
-                      inp(draft.roleSummary, setD('roleSummary'), tid('dsha-seat-role-summary', { className: cls(sharedStyles.cabIn, styles.inFull), placeholder: t('一句说明职责与把关边界', 'Concise role summary') })),
+                      inp(draft.roleSummary, setD('roleSummary'), tid('dsha-seat-role-summary', { className: cls(sharedStyles.cabIn, styles.inFull), placeholder: t('一句说明职责与把关边界', 'Concise role summary'), ...(banner?.tone === 'err' && banner.field === 'role' ? { 'aria-invalid': true, 'aria-describedby': 'dsha-cab-notice' } : {}) })),
                       { flex: '1', minWidth: '200px' })}
                   </span>,
                   draft.mode !== 'clone' ? (
@@ -756,7 +819,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                         {field(t(zl, el), inp(
                           draft[k],
                           setD(k),
-                          tid(idKey, { style: { width: w }, disabled: dis, placeholder: t(zp, ep) }),
+                          tid(idKey, { style: { width: w }, disabled: dis, placeholder: t(zp, ep), ...(banner?.tone === 'err' && banner.field === k ? { 'aria-invalid': true, 'aria-describedby': 'dsha-cab-notice' } : {}) }),
                         ))}
                       </span>
                     )))}
@@ -813,14 +876,14 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                           }),
                         ], { key: `${d.path}:${idx}` }))}
                         {row([
-                          inp(newDirPath, setNewDirPath, tid('dsha-seat-dir-path', { key: 'path', className: cls(sharedStyles.cabIn, styles.flex1), placeholder: t('输入目录路径（支持 ~/）或点选', '/path/to/folder') })),
-                          <span key="mode">{sel(newDirMode, setNewDirMode, [['read', t('只读', 'read')], ['read-write', t('读写', 'read-write')]])}</span>,
+                          inp(newDirPath, setNewDirPath, tid('dsha-seat-dir-path', { key: 'path', className: cls(sharedStyles.cabIn, styles.flex1), placeholder: t('输入目录路径（支持 ~/）或点选', '/path/to/folder'), 'aria-label': t('目录路径', 'Directory path') })),
+                          <span key="mode">{sel(newDirMode, setNewDirMode, [['read', t('只读', 'read')], ['read-write', t('读写', 'read-write')]], { 'aria-label': t('访问模式', 'Access mode') })}</span>,
                           <span key="cls">
                             {sel(clampDirClass(draft.preset, newDirClass), setNewDirClass, [
                               ...(draft.preset !== 'cabinet-external' ? [['confidential', t('机密', 'confidential')] as const] : []),
                               ['internal', t('内部', 'internal')],
                               ['public', t('公开', 'public')],
-                            ])}
+                            ], { 'aria-label': t('目录密级', 'Directory classification') })}
                           </span>,
                           btn('outline', t('选目录', 'Pick'), () => { pickDir('seat-dir', setNewDirPath) }, tid('dsha-seat-dir-pick', { key: 'pick', disabled: picking })),
                           btn('outline', t('添加', 'Add'), addAuthDir, { key: 'add' }),
@@ -930,7 +993,6 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                 data-testid="dsha-file-editor"
                 className={sharedStyles.cabTa}
                 aria-label={t(`原始档案正文：${fileKey}`, `Raw file content: ${fileKey}`)}
-                {...(banner?.tone === 'err' ? { 'aria-invalid': true, 'aria-describedby': 'dsha-cab-notice' } : {})}
                 disabled={!fileReady}
                 value={fileText}
                 onChange={onVal(onEditFile)}
@@ -963,18 +1025,18 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
         tab === 'audit' ? card([
           <strong key="ttl">{t('Lite-IFC 审批与隔离审计流水（只读）', 'Lite-IFC Audit Log (read-only)')}</strong>,
           !state.auditTail.length ? keyed('none', muted(t('暂无审批记录。', 'No audit entries yet.'))) : (
-            <div key="wrap" className={styles.auditWrap} data-testid="dsha-audit-wrap">
-              <table className={cls(sharedStyles.dataTable, styles.auditTbl)} data-dsha-audit-tbl="1">
+            <div key="wrap" className={styles.auditWrap} data-testid="dsha-audit-wrap" tabIndex={0} role="region" aria-label={t('Lite-IFC 审批与隔离审计流水，可横向滚动', 'Lite-IFC audit log, horizontally scrollable')}>
+              <table className={cls(sharedStyles.dataTable, styles.auditTbl)} data-dsha-audit-tbl="1" aria-label={t('Lite-IFC 审批与隔离审计流水', 'Lite-IFC audit log')}>
                 <thead>
                   <tr>
-                    {[t('时间', 'Time'), t('类型 / 结果', 'Type / Outcome'), t('席位', 'Seat'), t('工具', 'Tool'), t('详情', 'Detail')].map(h => <th key={h}>{h}</th>)}
+                    {[t('时间', 'Time'), t('类型 / 结果', 'Type / Outcome'), t('席位', 'Seat'), t('工具', 'Tool'), t('详情', 'Detail')].map(h => <th key={h} scope="col">{h}</th>)}
                   </tr>
                 </thead>
                 <tbody>
                   {state.auditTail.slice().reverse().map((e, i) => (
                     <tr key={String(i)}>
                       {td(fmtTime(e.timestamp), sharedStyles.readerMono)}
-                      {td(<NTag tone={auditTone(e.outcome)}>{`${auditKindLabel(e.kind, lang)} / ${auditOutcomeLabel(e.outcome, lang)}`}</NTag>)}
+                      {td(<span title={`${auditKindLabel(e.kind, lang)} / ${auditOutcomeLabel(e.outcome, lang)}`}><NTag tone={auditTone(e.outcome, e.kind)}>{`${auditKindLabel(e.kind, lang)} / ${auditOutcomeLabel(e.outcome, lang)}`}</NTag></span>)}
                       {td(e.seatId, sharedStyles.readerMono)}
                       {td(e.toolName, sharedStyles.readerMono)}
                       {td(e.detail)}

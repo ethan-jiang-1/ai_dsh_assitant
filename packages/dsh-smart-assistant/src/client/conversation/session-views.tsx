@@ -15,7 +15,7 @@ import type { ClientContext } from '../contract/contracts'
 import { fmtErr, tr, useT } from '../contract/i18n'
 import { CABINET_MEMORY_PANEL_ID, CABINET_MEMORY_VIEW_ID, CABINET_PROGRESS_VIEW_ID } from '../contract/ids'
 import { openDeliverableInReader } from '../contract/navigation'
-import { cabBetween as between, cabMuted as muted, cabRow as row, cabStack as stack, cabTag, cls, rdrBtn as rBtn, tailSlots, useBusyLock } from '../contract/primitives'
+import { cabBetween as between, cabMuted as muted, cabRow as row, cabStack as stack, cabTag, cls, rdrBtn as rBtn, smBtn, tailSlots, useBusyLock } from '../contract/primitives'
 import sharedStyles from '../contract/shared.module.css'
 import styles from './conversation.module.css'
 
@@ -66,10 +66,12 @@ const mvCard = (testId: string, ...children: ReactNode[]): ReactElement => (
   <div className={sharedStyles.cabCard} data-dsha-cab-card="1" data-testid={testId}>{tailSlots(children)}</div>
 )
 
-const DISPATCH_BADGE: Readonly<Record<string, readonly [cls: '' | 'ok' | 'warn', zh: string, en: string]>> = {
+const DISPATCH_BADGE: Readonly<Record<string, readonly [cls: '' | 'ok' | 'warn' | 'err' | 'run', zh: string, en: string]>> = {
+  queued: ['warn', '排队中', 'Queued'],
+  running: ['run', '办理中', 'Working'],
   waiting_approval: ['warn', '待你确认', 'Needs approval'],
   interrupted: ['warn', '已中断', 'Interrupted'],
-  error: ['warn', '失败', 'Failed'],
+  error: ['err', '失败', 'Failed'],
   done: ['ok', '已完成', 'Done'],
 }
 
@@ -150,6 +152,10 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
     return (
       <div className={sharedStyles.viewWrap} data-dsha-view="1" ref={topAnchor.ref} data-testid="dsha-view-progress">
         {err ? <div className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-dsha-err="1">{err}</div> : null}
+        {state.error != null ? <div className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-view-state-error">
+          <span>{t('看板数据加载失败，当前显示的是上次成功加载的内容。', 'Could not refresh cabinet data; showing the last successful load.')}</span>
+          {smBtn('ghost', t('重试加载', 'Retry'), () => { void store.refresh() }, { key: 'state-retry' })}
+        </div> : null}
         {currentMatter != null ? (() => {
           const mv = matterView(currentMatter, lang)
           return mvCard(
@@ -204,7 +210,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
                 ? t(`本专项幕僚协作记录（${dispatches.length}）`, `Matter Handoffs (${dispatches.length})`)
                 : t(`幕僚协作记录（${dispatches.length}）`, `Specialist Handoffs (${dispatches.length})`)}
             </strong>,
-            rBtn(t('刷新', 'Refresh'), () => { void store.refresh(true); if (isLobbyMain) refreshCommitments() }, { key: 'refresh' }),
+            rBtn(t('刷新', 'Refresh'), () => { void store.refresh(); if (isLobbyMain) refreshCommitments() }, { key: 'refresh' }),
           ]),
           !dispatches.length ? muted(t('当前没有幕僚协同任务；在输入框点将或交给主理人重活时，这里会实时展开协同交接轨。', 'No specialist handoffs yet.'))
             : stack(dispatches.map((d) => {
@@ -281,6 +287,12 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
         {showCommitmentsCard ? mvCard(
           'dsha-view-commitments',
           <strong>{t('承诺待办与日程提醒', 'Commitments & Schedules')}</strong>,
+          state.schedulesError === true
+            ? <div className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-view-schedules-error">
+              <span>{t('日程提醒加载失败，当前列表可能不完整。', 'Schedules failed to load; this list may be incomplete.')}</span>
+              {smBtn('ghost', t('重试加载', 'Retry'), () => { void store.refresh() }, { key: 'sched-retry' })}
+            </div>
+            : null,
           schedules.length > 0
             ? row(schedules.slice(0, 6).map(s => cabTag(`🕒 ${s.title}${s.scheduledAt ? ` (${fmtScheduleAt(s.scheduledAt)})` : ''}`, '', { key: s.id })))
             : null,
@@ -387,7 +399,7 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
           testId: 'dsha-view-proposals',
           busy,
           lang,
-          onConfirm: (id) => { run(store.resolveMemoryProposal(id, 'confirm'), t('已记住。', 'Saved.')) },
+          onConfirm: (id) => { run(store.resolveMemoryProposal(id, 'confirm').then((r) => { if (r.conflictQueued) throw new Error(t('已冻结为记忆冲突，尚未写入。', 'Frozen as a memory conflict; nothing was written.')) }), t('已记住。', 'Saved.')) },
           onDismiss: (id) => { run(store.resolveMemoryProposal(id, 'dismiss'), t('已忽略。', 'Dismissed.')) },
         }) : null}
         {!isPrimary ? mvCard(

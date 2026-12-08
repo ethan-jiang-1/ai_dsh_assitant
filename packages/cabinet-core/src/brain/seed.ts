@@ -18,6 +18,7 @@ import {
   type PackLockFile,
 } from '../roster/pack.ts'
 import { ROUTINES_RELATIVE_PATH } from '../roster/routines.ts'
+import { quarantineCorruptFile } from '../safety/atomic-write.ts'
 import { CABINET_MANIFEST_FILE, loadCabinetManifest } from '../roster/store.ts'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 
@@ -50,7 +51,7 @@ export interface BootstrapCabinetResult {
   readonly skippedExisting: readonly string[]
 }
 
-function loadPackLock(dataDir: string, defaultPackId: string): { lock: PackLockFile; existed: boolean } {
+function loadPackLock(dataDir: string, defaultPackId: string): { lock: PackLockFile; existed: boolean; corrupt?: boolean } {
   const lockPath = join(dataDir, PACK_LOCK_FILE)
   if (!existsSync(lockPath)) {
     return { lock: { schemaVersion: 1, packId: defaultPackId, entries: {} }, existed: false }
@@ -68,9 +69,12 @@ function loadPackLock(dataDir: string, defaultPackId: string): { lock: PackLockF
       }
     }
   } catch {
-    // Fall through to safe fresh lock if corrupted
+    // Quarantine and refuse to seed: an empty lock would resurrect user-deleted seats.
+    quarantineCorruptFile(lockPath)
+    return { lock: { schemaVersion: 1, packId: defaultPackId, entries: {} }, existed: true, corrupt: true }
   }
-  return { lock: { schemaVersion: 1, packId: defaultPackId, entries: {} }, existed: true }
+  quarantineCorruptFile(lockPath)
+  return { lock: { schemaVersion: 1, packId: defaultPackId, entries: {} }, existed: true, corrupt: true }
 }
 
 function seatIdForRelPath(relKey: string): string | undefined {
@@ -196,7 +200,10 @@ export function bootstrapCabinetHome(options: BootstrapCabinetOptions): Bootstra
       ? new Set(existingManifest.value.seats.map(s => s.id))
       : undefined
     const packId = compiled?.kind === 'ok' ? compiled.value.pack.id : 'legacy-showcase'
-    const { lock, existed: lockExisted } = loadPackLock(dataDir, packId)
+    const { lock, existed: lockExisted, corrupt: lockCorrupt } = loadPackLock(dataDir, packId)
+    if (lockCorrupt === true) {
+      throw new Error('bootstrapCabinetHome: .pack-lock.json is corrupt; it was quarantined and seeding is refused to avoid resurrecting deleted seats')
+    }
     const state: SeedState = {
       created,
       skipped,

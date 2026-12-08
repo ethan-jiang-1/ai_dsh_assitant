@@ -2,6 +2,7 @@
  * V5-S3 Native `conversation.chat.turnTail` + `tool.call.toolview` cards (`cabinet_open_matter` & `cabinet_ask`).
  * @module dsh-smart-assistant/client/conversation/matter-cards
  */
+import { seatInk } from '../contract/cards'
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { findMatterById, findMatterBySession, useCabinetState, type CabinetClientStore } from '../contract/api'
 import {
@@ -447,7 +448,7 @@ export function createCabinetAskToolView(ctx: ClientContext, store: CabinetClien
     return (
       <div className={styles.askCard} data-testid={`dsha-ask-card-${dispatchId ?? (toId || 'pending')}`} data-status={status}>
         <div className={styles.matterHd}>
-          <span className={sharedStyles.seatDot} style={{ background: seat?.color || 'var(--dsha-accent)' }}>{seat?.badge || '专'}</span>
+          <span className={sharedStyles.seatDot} style={{ background: seat?.color || 'var(--dsha-accent)', color: seatInk(seat?.color) }}>{seat?.badge || '专'}</span>
           <strong className={styles.matterTitle}>{`${seat?.displayName ?? toId} · ${title}`}</strong>
           {cabTag(tierBadge(dispatch?.toPreset ?? seat?.preset, lang))}
           {cabTag(t(statusZh, statusEn), statusCls)}

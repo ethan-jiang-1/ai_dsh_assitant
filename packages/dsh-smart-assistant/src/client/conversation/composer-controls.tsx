@@ -2,6 +2,7 @@
  * Native `conversation.input.left` composer controls (depth toggle + frosted Menu
  * specialist picker) + `ctx.commandUi` slash popups (`/ask`, `/routine`).
  */
+import { seatInk } from '../contract/cards'
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { findPrimarySeat, isPrimarySurfaceSession, useCabinetState, type CabinetClientStore } from '../contract/api'
 import { fmtRoutineTrigger, injectSlots } from '../contract/cards'
@@ -261,7 +262,7 @@ export function createComposerControls(
                 {activeSeat ? (
                   <span
                     className={sharedStyles.seatDot}
-                    style={{ background: activeSeat.color || 'var(--dsha-accent)', width: '14px', height: '14px', fontSize: '9px' }}
+                    style={{ background: activeSeat.color || 'var(--dsha-accent)', color: seatInk(activeSeat.color), width: '14px', height: '14px', fontSize: '9px' }}
                   >
                     {Array.from(activeSeat.badge || activeSeat.displayName)[0] ?? '专'}
                   </span>

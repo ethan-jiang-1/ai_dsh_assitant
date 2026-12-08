@@ -31,6 +31,7 @@ import {
   citationsFromRecord,
   crossCheckDeclaredNumbers,
   extractDocumentText,
+  isForbiddenAuthorizedDir,
   missingMemoSectionMessage,
   parseCitationLocator,
   resolveCanonicalSync,
@@ -199,7 +200,9 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
       },
       isConcurrencySafe: () => true,
       execute: async ({ query, collection, limit }) => {
-        const collections = host.resolveSeatKnowledge(seat, true)
+        const collections = host.resolveSeatKnowledge(seat, true).filter(c => isForbiddenAuthorizedDir(c.rootPath, {
+          userHome: host.userHome, dshHome: host.dshHome, dataDir: host.dataDir,
+        }) === undefined)
         if (collections.length === 0) {
           return {
             ok: true,
@@ -510,7 +513,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         description: 'Execute deterministic offline JavaScript calculations in a network-free VM sandbox. Exposes readText(path), readCsv(path), round(n, digits), sum(arr), and mean(arr) fenced to the clean desk and authorized directories.',
         parameters: {
           code: { type: 'string', required: true, description: 'JavaScript function body returning a JSON-serializable calculation result.' },
-          timeout_ms: { type: 'integer', description: 'Optional timeout in milliseconds (100..10000, default 2000).' },
+          timeout_ms: { type: 'integer', description: 'Optional timeout in milliseconds (100..2000, default 2000).' },
         },
         output: {
           schema: {
@@ -540,7 +543,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
             ...seat.authorizedDirs.map(d => d.path),
           ]
           const res = runOfflineCalc(code, roots, cwd, {
-            ...(timeout_ms !== undefined ? { timeoutMs: timeout_ms } : {}),
+            ...(timeout_ms !== undefined ? { timeoutMs: Math.min(timeout_ms, 2000) } : {}),
             dshHome: host.dshHome,
             userHome: host.userHome,
             dataDir: host.dataDir,

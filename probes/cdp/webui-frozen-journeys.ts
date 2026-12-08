@@ -307,7 +307,14 @@ try {
       const delBtn = document.querySelector('[data-testid="dsha-input-delegate-select"]')
       return toggle?.getAttribute('data-depth') === 'deep' && delBtn !== null && !delBtn.hasAttribute('disabled')
     `, 'J6 depth=deep active & delegate button ready', 10_000)
+    await delay(300)
     await page.click('[data-testid="dsha-input-delegate-select"]', 'J6 open specialist delegate menu')
+    await delay(150)
+    const j6MenuReady = await page.evaluate(`
+      [...document.querySelectorAll('[role="menuitem"], [role="option"]')]
+        .some(el => (el.textContent || '').includes('财务') || (el.textContent || '').toLowerCase().includes('finance'))
+    `, false)
+    if (!j6MenuReady) await page.click('[data-testid="dsha-input-delegate-select"]', 'J6 retry specialist delegate menu')
     await page.waitFor(`
       const items = [...document.querySelectorAll('[role="menuitem"], [role="option"]')]
       return items.some(el => (el.textContent || '').includes('财务') || (el.textContent || '').toLowerCase().includes('finance'))

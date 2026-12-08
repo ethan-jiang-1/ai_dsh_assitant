@@ -322,6 +322,7 @@ function restoreSeatSpec(
 export async function handleGetState(ctx: Context, host: CabinetHostService, roster: CabinetRosterService): Promise<Response> {
   const manifest = host.getManifest()
   const loadedConflicts = loadConflicts(host.dataDir)
+  const conflictsError = loadedConflicts.kind !== 'ok'
   const conflicts = loadedConflicts.kind === 'ok' ? loadedConflicts.value : []
   const auditTail = readIfcAuditEntries(host.dataDir, 40)
   const deliverables = listDeliverableBundles(host.dataDir, host.deskDir, manifest.seats, ctx)
@@ -394,6 +395,7 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
     readonly sessionId?: string
     readonly scopeTitle?: string
     readonly targetKind?: 'session' | 'new'
+    readonly archivedMatter?: boolean
   }
   const schedulesBySeat: Record<string, ScheduleSummaryRow[]> = {}
   let schedulesError = false
@@ -431,6 +433,7 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
           ...(typeof r.kind === 'string' ? { kind: r.kind } : {}),
           ...(targetSid !== undefined ? { sessionId: targetSid, targetKind: 'session' as const } : { targetKind: 'new' as const }),
           ...(matter !== undefined ? { scopeTitle: matter.title } : {}),
+          ...(matter?.status === 'archived' ? { archivedMatter: true } : {}),
         })
       }
     } catch (err) {
@@ -471,6 +474,7 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
     ...(primarySeatId !== undefined ? { primarySeatId } : {}),
     manifest: clientManifest,
     conflicts,
+    ...(conflictsError ? { conflictsError: true } : {}),
     auditTail,
     deliverables,
     schedulesBySeat,
@@ -813,7 +817,8 @@ export async function handlePostSeat(
     if (error instanceof RevisionConflictError) {
       return jsonRes({ ok: false, error: error.message }, 409)
     }
-    return routeErrorResponse(error, 409)
+    const msg = errorMessage(error)
+    return routeErrorResponse(error, /corrupt cabinet\.yaml|EACCES|EPERM/iu.test(msg) ? 500 : 409)
   }
 }
 
@@ -835,6 +840,12 @@ export async function handlePostDesk(host: CabinetHostService, roster: CabinetRo
   }
   if (body.action === 'relocate') {
     if (!validation.ok) return jsonRes({ ok: false, error: validation.error ?? 'Invalid desk directory.', errorCode: validation.errorCode, ...(validation.forbiddenReason !== undefined ? { forbiddenReason: validation.forbiddenReason } : {}), warnings: validation.warnings }, 422)
+    const current = validateDeskDir(host.deskDir, {
+      dshHome: host.dshHome, userHome: host.userHome, packageDir: host.packageDir, dataDir: host.dataDir,
+    })
+    if (current.ok && current.canonicalPath === validation.canonicalPath) {
+      return jsonRes({ ok: true, noop: true, deskDir: host.deskDir, message: '工作台已经是该目录，未做任何搬移。', outcomes: [], manifest: host.getManifest() })
+    }
     try {
       const outcomes = await roster.relocateDeskDir(validation.canonicalPath ?? target)
       const migration = roster.getLastDeskMigration()

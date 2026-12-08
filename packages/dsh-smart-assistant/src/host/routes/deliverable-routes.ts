@@ -49,12 +49,7 @@ function countFactBullets(markdown: string): number {
   return count
 }
 
-export function listDeliverableBundles(
-  dataDir: string,
-  deskDir: string,
-  seats: readonly SeatSpec[],
-  ctx?: Context,
-): readonly {
+interface ListedDeliverable {
   readonly dir: string
   readonly title: string
   readonly files: readonly string[]
@@ -64,36 +59,41 @@ export function listDeliverableBundles(
   readonly factCount: number
   readonly authorSeatId?: string
   readonly authorLabel?: string
-}[] {
+}
+const bundleCache = new Map<string, { mtimeMs: number; fileSig: string; item: ListedDeliverable }>()
+
+export function listDeliverableBundles(
+  dataDir: string,
+  deskDir: string,
+  seats: readonly SeatSpec[],
+  ctx?: Context,
+): readonly ListedDeliverable[] {
   const root = join(deskDir, DELIVERABLES_ROOT)
   if (!existsSync(root)) return []
-  const items: {
-    readonly dir: string
-    readonly title: string
-    readonly files: readonly string[]
-    readonly updatedAt: string
-    readonly verified: boolean
-    readonly verificationTrust?: VerificationTrust
-    readonly factCount: number
-    readonly authorSeatId?: string
-    readonly authorLabel?: string
-    readonly mtimeMs: number
-  }[] = []
+  const items: (ListedDeliverable & { readonly mtimeMs: number })[] = []
   try {
     for (const entry of readdirSync(root, { withFileTypes: true })) {
       if (!entry.isDirectory() || entry.name.startsWith('.')) continue
       const dirRel = `${DELIVERABLES_ROOT}/${entry.name}`
-      const bundle = readDeliverableBundle(deskDir, dirRel)
-      if (!bundle.ok) continue
       const full = join(root, entry.name)
       const st = statSync(full)
+      const cached = bundleCache.get(full)
+      const sigOf = (files: readonly string[]): string => files.map((f) => {
+        try { return `${f}:${statSync(join(full, f)).mtimeMs}` } catch { return `${f}:missing` }
+      }).join('|')
+      if (cached !== undefined && cached.mtimeMs === st.mtimeMs && cached.fileSig === sigOf(cached.item.files)) {
+        items.push({ ...cached.item, mtimeMs: st.mtimeMs })
+        continue
+      }
+      const bundle = readDeliverableBundle(deskDir, dirRel)
+      if (!bundle.ok) continue
       const heading = /^#\s+(.+)$/mu.exec(bundle.primaryContent)?.[1]?.trim()
       const verify = parseDeliverableVerification(dataDir, deskDir, dirRel, bundle.files, bundle.primaryContent || bundle.readmeContent || '', bundle.readmeContent)
       const matchedById = verify?.authorSeatId ? seats.find(s => s.id === verify.authorSeatId) : undefined
       const matchedByLabel = verify?.authorLabel ? seats.find(s => s.displayName === verify.authorLabel) : undefined
       const authorSeatId = matchedById?.id ?? matchedByLabel?.id ?? verify?.authorSeatId
       const authorLabel = verify?.authorLabel ?? matchedById?.displayName
-      items.push({
+      const item: ListedDeliverable = {
         dir: dirRel,
         title: heading ?? entry.name,
         files: bundle.files,
@@ -103,8 +103,10 @@ export function listDeliverableBundles(
         factCount: countFactBullets(bundle.primaryContent || bundle.readmeContent || ''),
         ...(authorSeatId ? { authorSeatId } : {}),
         ...(authorLabel ? { authorLabel } : {}),
-        mtimeMs: st.mtimeMs,
-      })
+      }
+      bundleCache.set(full, { mtimeMs: st.mtimeMs, fileSig: sigOf(item.files), item })
+      items.push({ ...item, mtimeMs: st.mtimeMs })
+      if (bundleCache.size > 500) bundleCache.clear()
     }
   } catch (err) {
     cabinetLogger(ctx, 'routes').warn(`failed to list deliverables under ${root}: ${errorMessage(err)}`)

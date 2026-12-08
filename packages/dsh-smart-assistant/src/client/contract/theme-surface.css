@@ -2,6 +2,7 @@
 
 body {
   --dsha-warn: var(--dsw-alias-state-warn-label, #d97706);
+  --dsha-warn-text: #78350f;
   --dsha-warn-tint: rgba(245, 158, 11, 0.1);
   --dsha-warn-line: rgba(245, 158, 11, 0.28);
   --dsha-accent: var(--dsw-alias-state-business-primary, #4176e6);
@@ -9,10 +10,13 @@ body {
   --dsha-on-accent: var(--dsw-alias-label-primary-foreground, #fff);
   --dsha-accent-line: color-mix(in srgb, var(--dsha-accent) 30%, transparent);
   --dsha-success: var(--dsw-alias-state-success-primary, #22c55e);
+  --dsha-success-text: #14532d;
   --dsha-success-tint: rgba(34, 197, 94, 0.1);
   --dsha-info: var(--dsha-accent);
   --dsha-info-tint: var(--dsha-accent-tint);
   --dsha-neg: var(--dsw-alias-state-error-primary, #ef4444);
+  --dsha-neg-text: #7f1d1d;
+  --dsha-text-size: var(--dsh-content-font-size, 13px);
   --dsha-font: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif);
   --dsha-mono: var(--ds-font-family-code, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
   --dsha-matter-desk: #f8f5ef;
@@ -21,6 +25,9 @@ body {
 }
 
 body[data-ds-dark-theme] {
+  --dsha-success-text: #4ade80;
+  --dsha-warn-text: #fbbf24;
+  --dsha-neg-text: #f87171;
   --dsha-warn: var(--dsw-alias-state-warn-secondary, #f7ad31);
   --dsha-warn-tint: rgba(245, 158, 11, 0.13);
   --dsha-warn-line: rgba(245, 158, 11, 0.32);
@@ -120,4 +127,19 @@ header[data-window-drag] [data-conversation-tabs] [role="tab"] > span {
   header[data-window-drag] [data-conversation-tabs] [role="tab"] > span {
     max-width: 112px;
   }
+}
+
+/* Native Tag tone text is too bright on its tinted light surface; keep the dot/ring colors,
+   raise only the text color on plugin-owned surfaces to WCAG AA. */
+:is([data-dsha-page], [data-dsha-view], [data-dsha-dock], [data-dsha-header-utils],
+  [data-testid="dsha-source-linked-reader"], [data-testid^="dsha-ask-card"]) [data-tone="danger"] {
+  color: var(--dsha-neg-text, var(--dsha-neg));
+}
+:is([data-dsha-page], [data-dsha-view], [data-dsha-dock], [data-dsha-header-utils],
+  [data-testid="dsha-source-linked-reader"], [data-testid^="dsha-ask-card"]) [data-tone="warning"] {
+  color: var(--dsha-warn-text, var(--dsha-warn));
+}
+:is([data-dsha-page], [data-dsha-view], [data-dsha-dock], [data-dsha-header-utils],
+  [data-testid="dsha-source-linked-reader"], [data-testid^="dsha-ask-card"]) [data-tone="success"] {
+  color: var(--dsha-success-text, var(--dsha-success));
 }

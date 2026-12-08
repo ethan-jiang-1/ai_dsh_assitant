@@ -1,6 +1,7 @@
 /** Direct bridge to `@deepseek-ai/dsh-client-ui-primitives` + `shell.overlay` Toast bus with defensive fallbacks. */
 import * as DshPrimitives from '@deepseek-ai/dsh-client-ui-primitives'
 import { Fragment, useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type ComponentType, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
+import { useT } from './i18n'
 import type { ClientContext } from './contracts'
 import primStyles from './primitives.module.css'
 import sharedStyles from './shared.module.css'
@@ -640,7 +641,9 @@ export function registerToastOverlay(ctx: ClientContext): void {
   const slots = ctx.slots
   if (slots == null) return
   function CabinetToastOverlay(): ReactElement | null {
+    const [, t] = useT()
     const [list, setList] = useState<readonly ToastMsg[]>(() => toastQueue)
+    const [paused, setPaused] = useState(false)
     const NativeToast = primComp('Toast')
     const native = NativeToast !== undefined
     useEffect(() => {
@@ -650,10 +653,10 @@ export function registerToastOverlay(ctx: ClientContext): void {
       return () => { toastListeners.delete(fn) }
     }, [])
     useEffect(() => {
-      if (native || !list.length) return undefined
+      if (native || !list.length || paused) return undefined
       const timers = list.map(cur => setTimeout(() => { clearCabinetToast(cur.seq) }, cur.holdMs ?? 3600))
       return () => { for (const id of timers) clearTimeout(id) }
-    }, [native, list])
+    }, [native, list, paused])
     if (!list.length) return null
     const renderItem = (cur: ToastMsg): ReactElement => {
       const acts = cur.actions?.map(a => ({ ...a, onClick: () => { clearCabinetToast(cur.seq); a.onClick() } }))
@@ -676,6 +679,10 @@ export function registerToastOverlay(ctx: ClientContext): void {
           role="status"
           data-window-drag-exclude=""
           className={primStyles.toastFb}
+          onMouseEnter={() => { setPaused(true) }}
+          onMouseLeave={() => { setPaused(false) }}
+          onFocus={() => { setPaused(true) }}
+          onBlur={() => { setPaused(false) }}
         >
           <span>{cur.text}</span>
           {(acts ?? []).map((a, i) => (
@@ -683,7 +690,7 @@ export function registerToastOverlay(ctx: ClientContext): void {
               {a.label}
             </button>
           ))}
-          <button type="button" aria-label="Close" className={primStyles.toastX} onClick={() => { clearCabinetToast(cur.seq) }}>
+          <button type="button" aria-label={t('关闭', 'Close')} className={primStyles.toastX} onClick={() => { clearCabinetToast(cur.seq) }}>
             ×
           </button>
         </div>
@@ -694,7 +701,7 @@ export function registerToastOverlay(ctx: ClientContext): void {
     if (head == null) return null
     if (native || list.length === 1) return renderItem(head)
     return (
-      <div className={primStyles.toastStack} data-testid="dsha-toast-stack" data-window-drag-exclude="">
+      <div className={primStyles.toastStack} data-testid="dsha-toast-stack" data-window-drag-exclude="" onMouseEnter={() => { setPaused(true) }} onMouseLeave={() => { setPaused(false) }} onFocus={() => { setPaused(true) }} onBlur={() => { setPaused(false) }}>
         {list.map(renderItem)}
       </div>
     )

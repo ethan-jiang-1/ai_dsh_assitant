@@ -1,4 +1,5 @@
 /** Native `ui-workspace` & `ui-conversation` slots: leading avatar, hover card, rotate menu item, hero chip, and header utility pill. */
+import { seatInk } from '../contract/cards'
 import { useEffect, type ReactElement, type ReactNode } from 'react'
 import {
   findMatterBySession, findPrimarySeat, findSeatBySession, isDispatchAlert, isDispatchRunning,
@@ -69,7 +70,7 @@ export function createSeatLeading(store: CabinetClientStore): (props: { sessionI
         data-testid={`dsha-seat-leading-${seat.id}`}
         {...(rot ? { 'data-rotating': 'true', 'aria-busy': true } : {})}
         {...(running ? { 'data-status': 'running' } : {})}
-        style={{ background: seat.color || 'var(--dsha-accent)', ...(off ? { opacity: 0.4, filter: 'grayscale(1)' } : {}) }}
+        style={{ background: seat.color || 'var(--dsha-accent)', color: seatInk(seat.color), ...(off ? { opacity: 0.4, filter: 'grayscale(1)' } : {}) }}
         title={rot ? t(`${seat.displayName}（开启新篇章中…）`, `${seat.displayName} (Rotating…)`)
           : off ? t(`${seat.displayName}（已停用）`, `${seat.displayName} (Disabled)`)
             : running ? t(`${seat.displayName}（后台协同执行中…）`, `${seat.displayName} (Running handoff…)`) : seat.displayName}
@@ -429,7 +430,7 @@ export function createHeroSeatChip(
     const arr = state.inboxArrivals?.[0]
     const chip = (
       <span data-testid="dsha-hero-seat" className={styles.heroSeat} title={seat.roleSummary}>
-        <span className={sharedStyles.seatDot} style={{ background: seat.color || 'var(--dsha-accent)' }}>
+        <span className={sharedStyles.seatDot} style={{ background: seat.color || 'var(--dsha-accent)', color: seatInk(seat.color) }}>
           {seatBadge(seat.badge, seat.displayName)}
         </span>
         <strong>{seat.displayName}</strong>
@@ -578,7 +579,7 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
           className={cls(styles.utilPill, styles.warn, styles.collapsedAlert)}
           title={t(`${count} 件其他事项等你拍板 · 点击前往`, `${count} matter(s) awaiting you · Click to open`)}
           aria-label={t(`${count} 件其他事项等你拍板`, `${count} matter(s) awaiting you`)}
-          onClick={() => { safeOpenSession(ctx, target.sessionId, lang); void store.markMatterSeen(target.matterId).catch(() => {}) }}
+          onClick={() => { if (safeOpenSession(ctx, target.sessionId, lang)) void store.markMatterSeen(target.matterId).catch(() => {}) }}
         >
           <NStateDot state="warning" size={7} />
           <span>
@@ -666,7 +667,9 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
     const liveLabel = runningCount > 0
       ? t(`${runningCount} 位幕僚办理中`, `${runningCount} working`)
       : nonMatterAlerts > 0 ? t(`${nonMatterAlerts} 项待确认`, `${nonMatterAlerts} needs review`)
-        : t(`幕僚 · ${specialists.length} 位待命`, `Team · ${specialists.length} ready`)
+        : state.error != null ? t('幕僚 · 数据不可用', 'Team · unavailable')
+          : !state.ready ? t('幕僚 · 加载中', 'Team · loading')
+            : t(`幕僚 · ${specialists.length} 位待命`, `Team · ${specialists.length} ready`)
     const targetPanelId = waitingCount === 0 && (pendingConflicts > 0 || pendingProposals > 0) ? CABINET_MEMORY_PANEL_ID : CABINET_PANEL_ID
     return (
       <span className={styles.headerUtils} data-dsha-header-utils="1">

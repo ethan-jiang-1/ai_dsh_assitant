@@ -66,11 +66,13 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
   const log = cabinetLogger(ctx, 'ifc')
   const pendingAskByCall = new Map<string, PendingAuditAsk>()
   const pendingAskByApprovalId = new Map<string, PendingAuditAsk>()
+  const guardContextByExec = new WeakMap<object, ReturnType<typeof host.buildHardGuardContext>>()
 
   // Pure synchronous hard guard shared across pre-execute front AND irrevocable ctx.tools.guard
   const evaluateHardGuard = (exec: Readonly<ToolExecution>): string | undefined => {
     if (exec.agent === undefined) return undefined
-    const guardCtx = host.buildHardGuardContext(exec.agent)
+    const guardCtx = guardContextByExec.get(exec) ?? host.buildHardGuardContext(exec.agent)
+    if (!guardContextByExec.has(exec)) guardContextByExec.set(exec, guardCtx)
     const rawArgs = asRecord(exec.arguments)
     const baseDeny = checkHardGuardSync(guardCtx, exec.name, rawArgs)
     if (baseDeny !== undefined) return baseDeny

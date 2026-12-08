@@ -41,6 +41,7 @@ import {
   openSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -608,13 +609,11 @@ if (profileExisted) {
   // A moved home leaves the profile manifest pointing at the old absolute tarball path, and a
   // truncated/primitive JSON value like `null` is not a usable object manifest (BUG-207).
   const check = inspectProfileManifest(readFileSync(profileManifestPath, 'utf8'))
-  if (check.status === 'corrupt') {
-    console.log('bootstrap: profile manifest is corrupt; recreating the profile; data dirs stay')
-    rmSync(profileDir, { recursive: true, force: true })
-    profileExisted = false
-  } else if (check.status === 'missing-tarball') {
-    console.log('bootstrap: profile points at a missing package tarball (home moved?); recreating the profile; data dirs stay')
-    rmSync(profileDir, { recursive: true, force: true })
+  if (check.status === 'corrupt' || check.status === 'missing-tarball') {
+    // Never rm -rf a profile: it also owns the documented hand-edit cordis.patch.yml and config.
+    const quarantine = `${profileDir}.corrupt-${new Date().toISOString().replace(/[:.]/gu, '-')}`
+    console.log(`bootstrap: profile manifest is ${check.status === 'corrupt' ? 'corrupt' : 'pointing at a missing tarball'}; quarantining the whole profile to ${quarantine} before recreating it`)
+    renameSync(profileDir, quarantine)
     profileExisted = false
   } else if (check.status === 'foreign') {
     fail(`profile "${profile}" exists but is not owned by dsh-smart-assistant; choose another --profile or remove it`)

@@ -218,13 +218,22 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
             {trustLabel}
           </div>
           {reader.verificationRows.length > 0 ? (
-            <div style={{ overflowX: 'auto' }}>
+            <div style={{ overflowX: 'auto' }} tabIndex={0} role="region" aria-label={t('核验结果，可横向滚动', 'Verification results, horizontally scrollable')}>
               <table className={cls(sharedStyles.dataTable, styles.readerTable)}>
+                <thead>
+                  <tr>
+                    <th scope="col">{t('检查项', 'Check')}</th>
+                    <th scope="col">{t('结果', 'Result')}</th>
+                  </tr>
+                </thead>
                 <tbody>
                   {reader.verificationRows.map((row, i) => (
                     <tr key={String(i)}>
                       <td>{row.ok === true ? <strong>{row.label}</strong> : row.label}</td>
-                      <td className={cls(sharedStyles.readerMono, styles.taR, row.ok === true && styles.cOk)}>{row.value}</td>
+                      <td className={cls(sharedStyles.readerMono, styles.taR, row.ok === true && styles.cOk)}>
+                        <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' }}>{row.ok === true ? t('通过', 'Pass') : t('失败', 'Fail')}</span>
+                        {row.value}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

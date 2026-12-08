@@ -847,7 +847,7 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(readerMod.css).toContain(`.${readerMod.exports.reader} .${readerMod.exports.readerTable} td:last-child{white-space:nowrap;padding-right:10px}`)
     expect(panelsMod.css).toMatch(new RegExp(`\\.${panelsMod.exports.auditTbl} td:last-child\\{white-space:normal;overflow-wrap:anywhere;word-break:break-word\\}`))
     // BUG-438/433: the audit table keeps a readable width and scrolls; reader file tabs scroll too.
-    expect(panelsMod.css).toContain(`.${panelsMod.exports.auditTbl}{table-layout:fixed;width:100%;min-width:920px}`)
+    expect(panelsMod.css).toMatch(new RegExp(`\\.${panelsMod.exports.auditTbl}\\{table-layout:fixed;width:100%;min-width:1000px\\}`))
     expect(readerMod.css).toMatch(new RegExp(`\\.${readerMod.exports.readerTabs}\\{[^}]*flex-wrap:nowrap`))
     expect(readerMod.css).toMatch(new RegExp(`\\.${readerMod.exports.readerTabs}\\{[^}]*overflow:auto hidden`))
     expect(styleText).toContain('[data-conversation-content] div:has(>[data-slot="conversation.hero.options"] [data-dsha-hero-wrap]),[data-conversation-content] div:has(>[data-dsha-hero-wrap]){flex:1 0 100%;min-width:0;max-width:100%;margin-left:0;overflow:visible}')

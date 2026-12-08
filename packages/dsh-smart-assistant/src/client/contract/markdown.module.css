@@ -6,7 +6,7 @@
   background: var(--dsw-alias-bg-base);
   border: 0.5px solid var(--dsw-alias-border-l2);
   overflow-x: auto;
-  font-size: 12px;
+  font-size: var(--dsha-text-size, 12px);
   line-height: 1.5;
   margin: 8px 0;
 }
@@ -17,7 +17,7 @@
   padding: 6px 10px;
   background: var(--dsha-accent-tint);
   color: var(--dsw-alias-label-secondary);
-  font-size: 13px;
+  font-size: var(--dsha-text-size, 13px);
   overflow-wrap: anywhere;
   word-break: break-word;
 }
@@ -29,7 +29,7 @@
   border-radius: 4px;
   padding: 0 5px;
   margin: 0 2px;
-  font-size: 12px;
+  font-size: var(--dsha-text-size, 12px);
   cursor: pointer;
   max-width: 100%;
   overflow-wrap: anywhere;
@@ -40,7 +40,7 @@
   background: var(--dsw-alias-bg-base);
   padding: 1px 4px;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: var(--dsha-text-size, 12px);
   overflow-wrap: anywhere;
   word-break: break-word;
 }
@@ -48,7 +48,7 @@
 .mdTbl {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: var(--dsha-text-size, 12px);
   line-height: 1.5;
 }
 

@@ -83,7 +83,7 @@
 
 .pageSub {
   margin: 2px 0 0;
-  font-size: 13px;
+  font-size: var(--dsha-text-size, 13px);
   line-height: 1.5;
   color: var(--dsw-alias-label-tertiary);
 }

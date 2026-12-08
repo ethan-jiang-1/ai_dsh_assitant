@@ -461,3 +461,43 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-567](BUG-567-directory-browser-cap-8.md) | 目录浏览器只渲染前 8 个条目，无搜索/更多，无法选择第 9 个目录 | 2026-12-08 |
 | [BUG-568](BUG-568-routine-schedule-chip-noop.md) | 定时提醒 chip 找不到 session 时静默 return，点击完全无反应 | 2026-12-08 |
 | [BUG-569](BUG-569-schedule-list-failure-empty.md) | 日程服务读取失败时 state 聚合返回空日程，UI 显示“没有提醒” | 2026-12-08 |
+| [BUG-570](BUG-570-cabinet-view-switch-focus-lost.md) | 切换幕僚台视图（审计/原始档案/画廊）后键盘焦点掉到 body，滚动位置也不重置 | 2026-12-09 |
+| [BUG-571](BUG-571-seat-form-invalid-focus-and-misapplied-aria.md) | 席位保存失败不聚焦首个错误字段，且 aria-invalid 被错误地挂在显示名/原始档案上 | 2026-12-09 |
+| [BUG-572](BUG-572-seat-auth-dir-controls-unlabeled.md) | 席位授权目录行的路径、访问模式、密级三个控件没有可访问名称 | 2026-12-09 |
+| [BUG-573](BUG-573-seat-form-open-no-focus-scroll.md) | 从席位菜单打开编辑/克隆/新增表单后不聚焦、不滚动，表单出现在当前视口上方 | 2026-12-09 |
+| [BUG-574](BUG-574-audit-table-scroll-and-header-semantics.md) | 审计表横向滚动容器不可键盘访问，表头无 scope/caption/可访问名称 | 2026-12-09 |
+| [BUG-575](BUG-575-reader-verification-table-semantics.md) | 阅读器核验表没有表头，通过/失败只靠加粗+颜色 | 2026-12-09 |
+| [BUG-576](BUG-576-memory-tablist-inside-tabpanel.md) | 记忆与成果的 tablist 被渲染在它控制的 tabpanel 内部，aria-controls/labelledby 自指 | 2026-12-09 |
+| [BUG-577](BUG-577-conflict-proposal-actions-identical-names.md) | 多条记忆冲突/待确认提案的操作按钮可访问名称完全相同，无法区分作用于哪条 | 2026-12-09 |
+| [BUG-578](BUG-578-ambient-dock-live-region-granularity.md) | ambient dock 整个可交互容器是 role=status，且内部嵌套 role=alert，导致重复/噪声播报 | 2026-12-09 |
+| [BUG-579](BUG-579-board-search-toggle-state.md) | 左栏搜索按钮没有 aria-expanded/aria-controls，且输入后再次点击变成静默 no-op | 2026-12-09 |
+| [BUG-580](BUG-580-knowledge-mount-boundary-dead.md) | 知识 mount / authorizedDirs 的敏感根围栏是死代码，外席可通过 kb_search 索引 $HOME 凭据 | 2026-12-09 |
+| [BUG-581](BUG-581-authorized-dirs-symlink.md) | 授权目录保存词法路径不 realpath，一个指向 $HOME 的符号链接把席位围栏放大到整个主目录 | 2026-12-09 |
+| [BUG-582](BUG-582-relocate-same-path-server.md) | desk relocate 服务端没有同路径 no-op 守卫，API/重试/~/ 变体可让全部席位轮转并归档旧会话 | 2026-12-09 |
+| [BUG-583](BUG-583-deskdir-two-owners.md) | deskDir 在 config/env 与 cabinet.yaml 有两个所有者，搬家后重启/下一次提交会被旧值覆盖 | 2026-12-09 |
+| [BUG-584](BUG-584-audit-jsonl-unbounded.md) | 审计 JSONL 无轮转，且每次 state 轮询都整文件 readFileSync+split，文件无界增长并阻塞宿主 | 2026-12-09 |
+| [BUG-585](BUG-585-corrupt-conflicts-empty.md) | conflicts.json / memory-proposals.json 损坏时被当作“没有待裁决”，安全队列静默消失 | 2026-12-09 |
+| [BUG-586](BUG-586-bootstrap-profile-delete.md) | bootstrap 为修复损坏/移动 manifest 直接 rm -rf 整个 profile，连同用户 cordis.patch.yml 与 config | 2026-12-09 |
+| [BUG-587](BUG-587-packlock-corrupt-resurrect.md) | .pack-lock.json 损坏被当成空锁且不修复，升级后已删除席位可复活 | 2026-12-09 |
+| [BUG-588](BUG-588-archived-matter-reminders.md) | 归档事项的原生日程仍活跃，却从所有幕僚视图消失并继续唤醒已归档会话 | 2026-12-09 |
+| [BUG-589](BUG-589-seat-route-409-internal.md) | 席位路由把所有非 revision 内部失败都映射成 409，客户端误当并发冲突反复重试 | 2026-12-09 |
+| [BUG-590](BUG-590-state-poll-full-recompute.md) | /api/cabinet.state 每次 2s 轮询都全量重算 cabinet，并枚举全部持久会话，历史越长越卡 | 2026-12-09 |
+| [BUG-591](BUG-591-binary-deliverable-reparse-per-poll.md) | 只有 PDF/DOCX/XLSX 的交付物每次 state 轮询都被完整 inflate+解析，直接冻住宿主 | 2026-12-09 |
+| [BUG-592](BUG-592-hard-guard-rebuild-per-tool-call.md) | 硬守卫每次工具调用重建两次 pack.yaml/知识集合，并递归 lstat 每个集合最多 400 文件 | 2026-12-09 |
+| [BUG-593](BUG-593-cabinet-calc-blocks-event-loop.md) | cabinet_calc 用 Atomics.wait 同步阻塞宿主事件循环最多 10s，普通计算请求会冻结整个应用 | 2026-12-09 |
+| [BUG-594](BUG-594-pending-input-focus-ring.md) | 待拍板输入的 `:focus` 直接移除 outline，键盘用户看不到焦点 | 2026-12-09 |
+| [BUG-595](BUG-595-fast-poll-no-backoff.md) | fast 轮询由“未读/活跃”粘性状态驱动，永不休眠/退避；未知会话还额外触发全量 refresh | 2026-12-09 |
+| [BUG-596](BUG-596-primary-rotated-session-ephemeral.md) | 主理人轮转后的上一篇章仍被判为“临时对话”，成果/记忆/核验全被隐藏（BUG-544 残留） | 2026-12-09 |
+| [BUG-597](BUG-597-schedules-error-memory-hub.md) | schedulesError 只接到流程规则页，记忆与成果/伴随视图仍把失败日程显示成“暂无提醒”（BUG-569 残留） | 2026-12-09 |
+| [BUG-598](BUG-598-memory-hub-editor-rebases-sha.md) | 记忆与成果的原文/行内编辑器每次 loadAll 都把 expectedSha256 重绑到最新磁盘版本，草稿静默覆盖外部修改 | 2026-12-09 |
+| [BUG-599](BUG-599-proposal-conflict-false-saved.md) | 冲突提案确认后实际未写入、提案被 dismissed，但所有表面 toast「已记住 / Saved」 | 2026-12-09 |
+| [BUG-600](BUG-600-kb-ingest-queued-false-success.md) | 「收入资料库」在未可信会话里只排队未落盘，却提示「已收入并即时检索」 | 2026-12-09 |
+| [BUG-601](BUG-601-board-false-empty-on-state-error.md) | /api/cabinet.state 失败时左栏行动看板显示真空，头部“0 位待命/0 告警”，无错误无重试 | 2026-12-09 |
+| [BUG-602](BUG-602-relocate-strands-open-matters.md) | 工作台搬家只轮转席位，所有在办事项仍绑定旧 desk，后续交付写到旧目录并从新索引消失 | 2026-12-09 |
+| [BUG-603](BUG-603-header-pending-clears-unread-on-failed-open.md) | 头部「N 件等你拍板」在打开失败（会话已归档/不存在）时仍清掉事项未读 | 2026-12-09 |
+| [BUG-604](BUG-604-light-status-contrast.md) | 浅色主题下成功/等待/错误状态文字对比度不足（低至 2.09:1），徽章/横幅/阅读器状态不可读 | 2026-12-09 |
+| [BUG-605](BUG-605-audit-enum-raw-and-wrong-tone.md) | 审计流水的 kind/outcome 大量渲染原始英文枚举，untrusted/confidential 事件还被标成绿色成功 | 2026-12-09 |
+| [BUG-606](BUG-606-audit-columns-truncate.md) | 审计表固定 126/124/118/112px 列宽把时间、类型、工具静默省略，且无 title 可看全文 | 2026-12-09 |
+| [BUG-607](BUG-607-dispatch-running-unknown.md) | queued/running 派发在交接轨显示“状态未知/Unknown”，error 与等待审批同为琥珀色 | 2026-12-09 |
+| [BUG-608](BUG-608-routines-false-empty.md) | 流程规则页在 state 未就绪/失败时显示“尚未配置规则”，无加载/错误/重试 | 2026-12-09 |
+| [BUG-609](BUG-609-manual-refresh-silent.md) | 进展与成果/记忆与成果的手动刷新仍用 silent refresh，state 失败无提示，旧数据冒充最新 | 2026-12-09 |

@@ -101,7 +101,7 @@ export interface CommitmentRow { id: string; status: 'open' | 'done' | 'cancelle
 /** One open overdue commitment line for the browser safe layer. */
 export type OverdueCommitment = Omit<CommitmentRow, 'status'>
 
-const COMMITMENT_LINE_RE = /^- \[( |x|-)\]\s+`([^`]+)`\s+(.+?)\s+<!--\s*(.+?)\s*-->$/u
+const COMMITMENT_LINE_RE = /^- \[( |x|-)\]\s+`([^`]+)`\s+(.*)$/u
 /**
  * Parse `<sharedDir>/commitments.md` into rows (BUG-152). Kept here as the browser-safe mirror of
  * the core ledger format: the client bundle is a classic script with no node built-ins.
@@ -111,15 +111,19 @@ export function parseCommitmentRows(markdown: string): readonly CommitmentRow[] 
   for (const rawLine of markdown.split(/\r?\n/u)) {
     const match = COMMITMENT_LINE_RE.exec(rawLine.trim())
     if (match === null) continue
+    const body = (match[3] ?? '').trim()
+    const open = body.lastIndexOf('<!--')
+    if (open < 0 || !body.endsWith('-->')) continue
+    const text = body.slice(0, open).trim()
     const fields = new Map<string, string>()
-    for (const part of (match[4] ?? '').split('|')) {
+    for (const part of body.slice(open + 4, -3).split('|')) {
       const eq = part.indexOf('=')
       if (eq > 0) fields.set(part.slice(0, eq).trim(), part.slice(eq + 1).trim())
     }
     out.push({
       id: match[2] ?? '',
       status: match[1] === ' ' ? 'open' : match[1] === 'x' ? 'done' : 'cancelled',
-      text: (match[3] ?? '').trim(),
+      text,
       dueAt: fields.get('due') ?? '',
       quote: fields.get('quote') ?? '',
       sourceSessionId: fields.get('session') ?? 'unknown',
@@ -548,12 +552,12 @@ export function renderConflictDiffCard(c: MemoryConflict, opts: {
         : null}
       <NDiffBlock path={c.targetFile} oldText={c.existingClaim} newText={c.proposedClaim} lang={lang} />
       {row([
-        smBtn('outline', keepLabel ?? tr('保留原样', 'Keep current', lang), onKeep, tid(`${testIdPrefix}-keep-${c.id}`, { key: 'keep', disabled: busy })),
+        smBtn('outline', keepLabel ?? tr('保留原样', 'Keep current', lang), onKeep, tid(`${testIdPrefix}-keep-${c.id}`, { key: 'keep', disabled: busy, 'aria-label': tr(`${keepLabel ?? '保留原样'}：${c.existingClaim.slice(0, 40)}`, `${keepLabel ?? 'Keep current'}: ${c.existingClaim.slice(0, 40)}`, lang) })),
         smBtn(
           'primary',
           armed ? tr('再次点击确认覆盖', 'Click again to overwrite', lang) : (acceptLabel ?? tr('采纳新规矩', 'Accept new', lang)),
           onAccept,
-          tid(`${testIdPrefix}-accept-${c.id}`, { key: 'accept', disabled: busy }),
+          tid(`${testIdPrefix}-accept-${c.id}`, { key: 'accept', disabled: busy, 'aria-label': tr(`${armed ? '再次点击确认覆盖' : (acceptLabel ?? '采纳新规矩')}：${c.proposedClaim.slice(0, 40)}`, `${armed ? 'Click again to overwrite' : (acceptLabel ?? 'Accept new')}: ${c.proposedClaim.slice(0, 40)}`, lang) }),
         ),
       ], { className: sharedStyles.end })}
     </div>
@@ -606,10 +610,18 @@ export function renderProposalsCard(
       <div key={p.id} className={sharedStyles.memItem} data-dsha-mem-item="1">
         <span style={{ flex: 1, minWidth: 0 }}>{p.bullet}</span>
         {row([
-          smBtn('ghost', tr('忽略', 'Ignore', lang), () => { onDismiss(p.id) }, { key: 'ig', disabled: busy }),
-          smBtn('primary', tr('确认记住', 'Confirm', lang), () => { onConfirm(p.id) }, { key: 'ok', disabled: busy }),
+          smBtn('ghost', tr('忽略', 'Ignore', lang), () => { onDismiss(p.id) }, { key: 'ig', disabled: busy, 'aria-label': tr(`忽略：${p.bullet.slice(0, 40)}`, `Ignore: ${p.bullet.slice(0, 40)}`, lang) }),
+          smBtn('primary', tr('确认记住', 'Confirm', lang), () => { onConfirm(p.id) }, { key: 'ok', disabled: busy, 'aria-label': tr(`确认记住：${p.bullet.slice(0, 40)}`, `Confirm: ${p.bullet.slice(0, 40)}`, lang) }),
         ], { style: { flexShrink: 0 } })}
       </div>
     )), { key: 'st' }),
   ], tid(testId))
+}
+/** Pick a readable foreground for an arbitrary seat hex color (white-on-white seat dots). */
+export function seatInk(hex: string | undefined): string {
+  const raw = (hex ?? '').replace('#', '')
+  const full = raw.length === 3 ? raw.split('').map(c => c + c).join('') : raw
+  if (!/^[0-9a-fA-F]{6}$/u.test(full)) return '#fff'
+  const r = Number.parseInt(full.slice(0, 2), 16), g = Number.parseInt(full.slice(2, 4), 16), b = Number.parseInt(full.slice(4, 6), 16)
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.62 ? '#111827' : '#fff'
 }

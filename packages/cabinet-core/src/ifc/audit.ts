@@ -6,7 +6,7 @@
  *
  * @module cabinet-core/ifc/audit
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync, renameSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import type { IfcAuditEntry } from '../types.ts'
 
@@ -18,6 +18,9 @@ export const IFC_AUDIT_REL_PATH = 'audit/ifc-approvals.jsonl'
 export function appendIfcAuditEntry(dataDir: string, entry: IfcAuditEntry): void {
   const filePath = join(resolve(dataDir), IFC_AUDIT_REL_PATH)
   mkdirSync(dirname(filePath), { recursive: true })
+  try {
+    if (statSync(filePath).size > 4 * 1024 * 1024) renameSync(filePath, `${filePath}.1`)
+  } catch { /* missing file or rotation race — append will recreate */ }
   appendFileSync(filePath, `${JSON.stringify(entry)}\n`, 'utf8')
 }
 
@@ -25,7 +28,19 @@ export function appendIfcAuditEntry(dataDir: string, entry: IfcAuditEntry): void
 export function readIfcAuditEntries(dataDir: string, limit = 100): readonly IfcAuditEntry[] {
   const filePath = join(resolve(dataDir), IFC_AUDIT_REL_PATH)
   if (!existsSync(filePath)) return []
-  const lines = readFileSync(filePath, 'utf8').split(/\r?\n/).filter(l => l.trim().length > 0)
+  // Tail-read a bounded window instead of loading the entire lifetime audit on every poll.
+  const fd = openSync(filePath, 'r')
+  let text: string
+  try {
+    const size = fstatSync(fd).size
+    const start = Math.max(0, size - 256 * 1024)
+    const buf = Buffer.alloc(size - start)
+    readSync(fd, buf, 0, buf.length, start)
+    text = buf.toString('utf8')
+  } finally {
+    closeSync(fd)
+  }
+  const lines = text.split(/\r?\n/).filter(l => l.trim().length > 0)
   const parsed: IfcAuditEntry[] = []
   for (const line of lines.slice(-limit)) {
     try {

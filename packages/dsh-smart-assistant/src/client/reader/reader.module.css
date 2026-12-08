@@ -8,7 +8,7 @@
   background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-primary);
   font-family: var(--dsha-font);
-  font-size: 13px;
+  font-size: var(--dsha-text-size, 13px);
   line-height: 1.55;
   outline: none;
 }
@@ -40,7 +40,7 @@
   border-bottom: 2px solid transparent;
   background: transparent;
   padding: 6px 10px;
-  font-size: 12px;
+  font-size: var(--dsha-text-size, 12px);
   font-weight: 500;
   color: var(--dsw-alias-label-secondary);
   cursor: pointer;
@@ -87,7 +87,7 @@
 .readerItem {
   padding: 7px 9px;
   border-radius: var(--dsw-radius-sm, 8px);
-  font-size: 13px;
+  font-size: var(--dsha-text-size, 13px);
   line-height: 1.55;
   color: var(--dsw-alias-label-primary);
   border: none;
@@ -120,8 +120,8 @@
   border-radius: 999px;
   corner-shape: round;
   background: var(--dsha-success-tint);
-  color: var(--dsha-success);
-  font-size: 11px;
+  color: var(--dsha-success-text, var(--dsha-success));
+  font-size: var(--dsha-text-size, 11px);
   font-weight: 500;
 }
 
@@ -134,7 +134,7 @@
   box-sizing: border-box;
   vertical-align: middle;
   font-family: var(--dsha-mono);
-  font-size: 11px;
+  font-size: var(--dsha-text-size, 11px);
   color: var(--dsha-accent);
   background: var(--dsw-alias-bg-layer-1);
   border: 0.5px solid var(--dsha-accent-line);
@@ -194,11 +194,11 @@
 }
 
 .cWarn {
-  color: var(--dsha-warn);
+  color: var(--dsha-warn-text, var(--dsha-warn));
 }
 
 .cOk {
-  color: var(--dsha-success);
+  color: var(--dsha-success-text, var(--dsha-success));
 }
 
 .taR {

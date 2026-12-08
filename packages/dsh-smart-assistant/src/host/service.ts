@@ -37,6 +37,7 @@ import {
   matchKnowledgeCollectionPath,
   resolveCanonicalSync,
   resolvePrimarySeat,
+  isForbiddenAuthorizedDir,
   resolveSeatKnowledgeCollections,
   saveCabinetManifest,
   saveMatters,
@@ -211,7 +212,10 @@ export class CabinetHostService extends Service {
       }
       envDesk = checked.canonicalPath
     }
-    const deskHint = resolve(config.deskDir ?? envDesk ?? (typeof loadedDesk === 'string' && loadedDesk !== '' ? loadedDesk : join(this.dataDir, 'desk')))
+    // `cabinet.yaml.deskDir` is the durable owner after first boot; config/env are only hints,
+    // otherwise a panel relocation is silently reverted on the next launch/commit.
+    const deskHint = resolve((typeof loadedDesk === 'string' && loadedDesk !== '' ? loadedDesk : undefined)
+      ?? config.deskDir ?? envDesk ?? join(this.dataDir, 'desk'))
     const seedDir = resolveBlueprintPackDir(this.packageDir, config.activePack)
     bootstrapCabinetHome({
       dataDir: this.dataDir,
@@ -227,7 +231,7 @@ export class CabinetHostService extends Service {
       throw new Error(`cabinet-host: refusing to start with invalid cabinet.yaml (${'reason' in loaded ? loaded.reason : loaded.kind})`)
     }
 
-    this.activeDeskDir = resolve(config.deskDir ?? envDesk ?? this.manifest.deskDir ?? deskHint)
+    this.activeDeskDir = resolve(this.manifest.deskDir ?? config.deskDir ?? envDesk ?? deskHint)
     this.observability = installCabinetHostLogger(ctx, this.dshHome, { deskDir: this.activeDeskDir })
     this.reindexManifestSessions()
     this.reloadMattersAndBindings()
@@ -616,7 +620,9 @@ export class CabinetHostService extends Service {
       seat,
       ...(sharedKnowledge !== undefined ? { sharedKnowledge } : {}),
       includeTopics,
-    })
+    }).filter(c => isForbiddenAuthorizedDir(c.rootPath, {
+      userHome: this.userHome, dshHome: this.dshHome, dataDir: this.dataDir,
+    }) === undefined)
   }
 
   /**

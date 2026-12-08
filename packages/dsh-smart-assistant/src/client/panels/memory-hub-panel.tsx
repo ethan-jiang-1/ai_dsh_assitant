@@ -1,7 +1,7 @@
 /** AI-native `记忆与成果` (Memory & Vault) panel, opened from the sidebar footer utilities. */
 import type { GrowthProposalRecord, KnowledgeSearchHit, MemoryConflict, MemoryProposalRecord } from 'cabinet-core/types'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
-import { findPrimarySeat, pendingOf, useCabinetState, type CabinetClientStore } from '../contract/api'
+import { CabinetApiError, findPrimarySeat, pendingOf, useCabinetState, type CabinetClientStore } from '../contract/api'
 import {
   appendMemoryLine, commitmentStatusTag, flattenSchedules, fmtScheduleAt, loadFilesStatus, matchMemoryProposal,
   openSchedulesPanel, openSessionAndClose, overdueCommitments, parseCommitmentRows, parseMemoryItems,
@@ -119,6 +119,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const [skillDiscard, setSkillDiscard] = useState<{ kind: 'close' } | { kind: 'tab'; tab: HubTab } | { kind: 'skill'; next: EditSkillState }>()
     const [growthDrafts, setGrowthDrafts] = useState<Readonly<Record<string, string>>>({})
     const [pruneArm, setPruneArm] = useState<string>()
+    const [draftShas, setDraftShas] = useState<Readonly<Record<string, string>>>({})
     const [exportMd, setExportMd] = useState<string>()
     const armTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
     const loadSeqRef = useRef(0)
@@ -171,13 +172,21 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
         (typeof work === 'function' ? work() : work).then(async () => {
           await loadAll()
           toastOk(okMsg, undo ? { actions: [{ prefix: ' · ', label: t('撤销', 'Undo'), onClick: undo }] } : undefined)
-        }, (e: unknown) => { onErr(e, 4500) }))
+        }, (e: unknown) => {
+          if (e instanceof CabinetApiError && e.status === 409) {
+            toastWarn(t('文件已被外部修改；请先载入最新内容再保存。', 'The file changed externally; load the latest version before saving.'), {
+              actions: [{ label: t('载入最新', 'Load latest'), onClick: () => { void loadAll() } }],
+            })
+            return
+          }
+          onErr(e, 4500)
+        }))
     }
 
-    const saveWithUndo = (key: string, nextContent: string, okMsg: string, onDone?: () => void): void => {
+    const saveWithUndo = (key: string, nextContent: string, okMsg: string, onDone?: () => void, expectedShaOverride?: string): void => {
       if (!isReady(key)) { notReadyErr(); return }
       const prev = files[key] ?? ''
-      const expectedSha = shas?.[key]
+      const expectedSha = expectedShaOverride ?? draftShas[key] ?? shas?.[key]
       run(() => store.saveFile(key, nextContent, expectedSha).then(() => onDone?.()), okMsg, () => {
         void store.readFile(key).then((cur) => {
           if (cur.content !== nextContent) {
@@ -207,6 +216,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       setInlineEdit(undefined)
       setEditingKey(target)
       setDraftText(target != null ? (files[target] ?? '') : '')
+      if (target != null) setDraftShas(prev => ({ ...prev, [target]: shas?.[target] ?? '' }))
     }
     const startEdit = (key: string): void => {
       if (!isReady(key)) notReadyErr()
@@ -226,6 +236,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       }
       setInlineDiscardTarget(undefined)
       setInlineEdit({ key, lineIndex, value, original: value })
+      setDraftShas(prev => ({ ...prev, [key]: shas?.[key] ?? '' }))
     }
     const discardInlineEdit = (): void => {
       const target = inlineDiscardTarget
@@ -255,6 +266,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
           updateMemoryLine(r.content, edit.lineIndex, edit.value),
           t('已更新该条记忆', 'Memory updated'),
           () => { setInlineEdit(undefined); setInlineDiscardTarget(undefined) },
+          r.sha256,
         )
       }, onErr)
     }
@@ -495,7 +507,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                             </span>
                             <span className={sharedStyles.memAct} data-dsha-mem-act="1" style={{ marginLeft: 'auto' }}>
                               {proposal?.status === 'pending'
-                                ? opBtn('primary', t('对', 'Accept'), () => store.resolveMemoryProposal(proposal.id, 'confirm'), '已确认记住', 'Confirmed', mTid(`accept-${item.lineIndex}`, { key: 'acc', disabled: busy, 'aria-label': t(`确认记住：${item.text.slice(0, 24)}`, `Accept memory: ${item.text.slice(0, 24)}`) }))
+                                ? opBtn('primary', t('对', 'Accept'), () => store.resolveMemoryProposal(proposal.id, 'confirm').then((r) => { if (r.conflictQueued) throw new Error(t('已冻结为记忆冲突，尚未写入；请前往裁决。', 'Frozen as a memory conflict; nothing was written.')) }), '已确认记住', 'Confirmed', mTid(`accept-${item.lineIndex}`, { key: 'acc', disabled: busy, 'aria-label': t(`确认记住：${item.text.slice(0, 24)}`, `Accept memory: ${item.text.slice(0, 24)}`) }))
                                 : null}
                               {smBtn('ghost', t('改', 'Edit'), () => { beginInlineEdit(key, item.lineIndex, item.text) }, mTid(`edit-${item.lineIndex}`, { key: 'ed', disabled: busy || isInline || !cardReady, 'aria-label': t(`改：${item.text.slice(0, 24)}`, `Edit: ${item.text.slice(0, 24)}`) }))}
                               {cardReady ? smBtn('ghost', t('别记', 'Forget'), () => {
@@ -571,7 +583,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
           ? smBtn('outline', t(`回到${primary.displayName}`, `Back to ${primary.displayName}`), () => { openSessionAndClose(ctx, primary.currentSessionId) }, mId('back-primary', { key: 'bp' }))
           : null,
         smBtn('ghost', NIcon('Refresh', 14), () => {
-          void Promise.all([store.refresh(true), loadAll()]).catch((e: unknown) => { onErr(e) })
+          void Promise.all([store.refresh(), loadAll()]).catch((e: unknown) => { onErr(e) })
           if (tab === 'skills') loadSkills()
           if (memSeatId !== '') setSeatMemTick(n => n + 1)
         }, { key: 'ref', 'aria-label': t('刷新', 'Refresh'), title: t('刷新', 'Refresh') }),
@@ -593,6 +605,12 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
           }, { disabled: busy, title: t('切换写入位置', 'Switch target memory') })}
           {smBtn('primary', t('记住', 'Save'), submitQuickRemember, mId('quick-submit', { disabled: busy || quickText.trim() === '' || !isReady(quickTarget) }))}
         </div>,
+        state.error != null ? (
+          <div key="serr" className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-memhub-state-error">
+            <span>{t('记忆与成果数据加载失败，当前显示的是上次成功加载的内容。', 'Memory & Vault could not refresh; showing the last successful load.')}</span>
+            {smBtn('ghost', t('重试加载', 'Retry'), () => { void Promise.all([store.refresh(), loadAll()]).catch((e: unknown) => { onErr(e) }) })}
+          </div>
+        ) : null,
         failedKeys.length > 0 ? (
           <div key="lerr" className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" aria-live="assertive" data-dsha-err="1" data-testid="dsha-memhub-load-error">
             <span>{t(`部分文件读取失败（${failedKeys.join(', ')}），写入已锁定以防误清空：`, `Failed to load (${failedKeys.join(', ')}); writes locked to protect existing data:`)}</span>
@@ -601,7 +619,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
         ) : null,
 
         <div key="frow" className={styles.filterRow}>
-          <div className={styles.filterTabs} role="tablist" aria-label={t('内容分区', 'Sections')}>
+          <div className={styles.filterTabs} role="group" aria-label={t('内容分区', 'Sections')}>
             {tabs.map(([id, label]) => (
               <button
                 key={id}
@@ -609,10 +627,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                 data-testid={`dsha-memhub-tab-${id}`}
                 data-dsha-filter-tab="1"
                 id={`dsha-memhub-tab-${id}`}
-                role="tab"
-                aria-selected={tab === id}
-                aria-controls={tab === id ? `dsha-memhub-panel-${id}` : undefined}
-                tabIndex={tab === id ? 0 : -1}
+                aria-pressed={tab === id}
                 className={cls(styles.filterTab, tab === id && styles.on)}
                 onClick={() => { switchTab(id) }}
                 onKeyDown={(e) => { onTabKeyDown(e, id) }}
@@ -634,6 +649,12 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
           </div>
         </div>,
 
+        state.conflictsError === true ? (
+          <div key="cerr" className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-memhub-conflicts-error">
+            <span>{t('记忆冲突队列读取失败；待裁决项可能未显示。', 'The memory conflict queue could not be read; pending decisions may be missing.')}</span>
+            {smBtn('ghost', t('重试加载', 'Retry'), () => { void store.refresh() })}
+          </div>
+        ) : null,
         filteredConflicts.length > 0 ? sec(
           'dsha-memhub-conflicts',
           secHead('Warning', t(`待你裁决的记忆冲突（${filteredConflicts.length}）`, `Memory Conflicts (${filteredConflicts.length})`)),
@@ -654,7 +675,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
             onConfirm: (id) => {
               const proposal = pendingProposals.find(p => p.id === id)
               if (proposal?.untrustedContext === true) { setRiskModal({ kind: 'proposal', item: proposal }); setRiskAck(false); return }
-              run(() => store.resolveMemoryProposal(id, 'confirm'), t('已确认记住', 'Saved to memory'))
+              run(() => store.resolveMemoryProposal(id, 'confirm').then((r) => { if (r.conflictQueued) throw new Error(t('已冻结为记忆冲突，尚未写入；请前往裁决。', 'Frozen as a memory conflict; nothing was written.')) }), t('已确认记住', 'Saved to memory'))
             },
             onDismiss: (id) => { run(() => store.resolveMemoryProposal(id, 'dismiss'), t('已忽略', 'Ignored')) },
           })}
@@ -918,7 +939,12 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
         (tab === 'all' || tab === 'commitments') ? sec(
           'dsha-memhub-schedules',
           secHead('Clock', t('承诺待办与定时提醒', 'Commitments & Reminders'), smBtn('ghost', t('管理定时任务 →', 'Manage schedules →'), openNativeSchedules)),
-          !filteredSchedules.length && !commitmentRows.length ? emptyRow(
+          state.schedulesError === true ? (
+            <div className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-memhub-schedules-error">
+              <span>{t('日程提醒加载失败，当前列表可能不完整。', 'Schedules failed to load; this list may be incomplete.')}</span>
+              {smBtn('ghost', t('重试加载', 'Retry'), () => { void store.refresh() }, tid('dsha-memhub-schedules-retry'))}
+            </div>
+          ) : !filteredSchedules.length && !commitmentRows.length ? emptyRow(
             q !== ''
               ? t('无匹配的待办或提醒。', 'No matching commitments.')
               : t('暂无待跟踪的承诺事项，定时提醒可在左栏「规矩」与「自动化任务」中查看管理。', 'No open commitments. Manage recurring reminders in Routines or Automations.'),
@@ -1046,13 +1072,12 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               setRiskModal(undefined)
               setRiskAck(false)
               if (target.kind === 'growth') resolveGrowthProposal(target.item, 'confirm', target.bodyDraft)
-              else if (target.kind === 'proposal') run(store.resolveMemoryProposal(target.item.id, 'confirm', true), t('已确认记住', 'Saved to memory'))
+              else if (target.kind === 'proposal') run(store.resolveMemoryProposal(target.item.id, 'confirm', true).then((r) => { if (r.conflictQueued) throw new Error(t('已冻结为记忆冲突，尚未写入；请前往裁决。', 'Frozen as a memory conflict; nothing was written.')) }), t('已确认记住', 'Saved to memory'))
               else run(store.resolveConflict(target.item.id, 'accept_proposed', true), t('已采纳新规矩', 'Accepted new rule'))
             }}
           />
         )
       })(),
-      { role: 'tabpanel', id: `dsha-memhub-panel-${tab}`, 'aria-labelledby': `dsha-memhub-tab-${tab}` },
     )
   }
 }

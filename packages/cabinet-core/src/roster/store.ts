@@ -113,6 +113,10 @@ export function isForbiddenAuthorizedDir(
   return undefined
 }
 
+function canonicalizeExistingPath(value: string): string {
+  try { return existsSync(value) ? resolveCanonicalSync(value, value) : value } catch { return value }
+}
+
 function validateAuthorizedDirs(
   raw: unknown,
   label: string,
@@ -151,7 +155,7 @@ function validateAuthorizedDirs(
       }
       trust = entry.trust as KnowledgeTrust
     }
-    const resolved = resolve(entry.path)
+    const resolved = canonicalizeExistingPath(resolve(entry.path))
     const forbidden = isForbiddenAuthorizedDir(resolved)
     if (forbidden !== undefined) return corrupt(`${label}.authorizedDirs[${i}].path ${forbidden}`)
     out.push({
@@ -296,7 +300,7 @@ export function validateSeatEntry(
   if (knowledge.value !== undefined) {
     for (const col of knowledge.value) {
       if (col.scope === 'mount') {
-        const forbidden = isForbiddenAuthorizedDir(resolve(col.path))
+        const forbidden = isForbiddenAuthorizedDir(canonicalizeExistingPath(resolve(col.path)))
         if (forbidden !== undefined) {
           return corrupt(`${label}.knowledge "${col.id}" mount path ${forbidden}`)
         }

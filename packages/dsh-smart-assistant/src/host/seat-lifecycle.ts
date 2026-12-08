@@ -581,6 +581,18 @@ export class SeatLifecycleCoordinator {
       throw new Error(check.error ?? `Invalid desk directory: ${newDeskDir}`)
     }
     const canonicalPath = check.canonicalPath
+    const currentDesk = validateDeskDir(host.deskDir, {
+      dshHome: host.dshHome,
+      userHome: host.userHome,
+      packageDir: host.packageDir,
+      dataDir: host.dataDir,
+    })
+    if (currentDesk.ok && currentDesk.canonicalPath === canonicalPath) return []
+    const liveMatters = host.getMatters().filter(m => m.status !== 'archived'
+      && this.ctx.agents.get(SessionId(m.sessionId)) !== undefined)
+    if (liveMatters.length > 0) {
+      throw new Error(`还有 ${liveMatters.length} 件在办事项仍绑定当前工作台（${liveMatters.map(m => m.title).slice(0, 3).join('、')}）。请先办完归档或等待完成后再搬家。`)
+    }
 
     for (const seat of host.getManifest().seats) {
       if (seat.disabled === true || seat.currentSessionId === undefined) continue

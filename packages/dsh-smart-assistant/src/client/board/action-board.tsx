@@ -320,6 +320,15 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
           </span>
         </button>
         <div className={styles.boardScroll}>
+          {state.error != null ? (
+            <div className={styles.boardEmpty} role="alert" data-testid="dsha-board-error">
+              <span>{tr('看板数据加载失败，当前可能不是最新。', 'Board data failed to load; this view may be stale.', lang)}</span>
+              <button type="button" className={styles.boardClearBtn} onClick={() => { void store.refresh() }}>{tr('重试加载', 'Retry', lang)}</button>
+            </div>
+          ) : null}
+          {!state.ready && state.error == null ? (
+            <div className={styles.boardEmpty} aria-live="polite" data-testid="dsha-board-loading">{tr('正在加载看板…', 'Loading board…', lang)}</div>
+          ) : null}
           {(waiting.length + active.length + done.length + archived.length + topics.length > 0 || searchOpen || q !== '') ? (
             <div className={cls(styles.boardSec, sharedStyles.cabRow, sharedStyles.between)} data-dsha-board-sec="1">
               <span>{tr('手头的事', 'Matters', lang)}</span>
@@ -329,7 +338,14 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                 data-dsha-board-srch-btn="1"
                 data-testid="dsha-board-search-btn"
                 title={tr('搜索事项与话题 (Alt+⌘K)', 'Search matters & topics', lang)}
-                onClick={() => { if (searchOpen && q === '') setSearchOpen(false); else openSearch() }}
+                aria-expanded={searchOpen || q !== ''}
+                aria-controls="dsha-board-search"
+                onClick={() => {
+                  if (searchOpen || q !== '') {
+                    setQuery(''); setSearchOpen(false)
+                    setTimeout(() => { const btn = document.querySelector('[data-testid="dsha-board-search-btn"]'); if (btn instanceof HTMLElement) btn.focus({ preventScroll: true }) }, 0)
+                  } else openSearch()
+                }}
               >
                 {NIcon('Search', 12)}
               </button>
@@ -339,6 +355,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
             <div className={styles.boardSearchRow}>
               <input
                 ref={searchRef}
+                id="dsha-board-search"
                 type="search"
                 data-testid="dsha-board-search"
                 className={sharedStyles.cabIn}

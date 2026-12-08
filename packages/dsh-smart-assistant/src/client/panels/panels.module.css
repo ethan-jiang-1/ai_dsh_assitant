@@ -76,7 +76,7 @@ html body .searchBox input {
   background: transparent;
   color: var(--dsw-alias-label-tertiary);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--dsha-text-size, 13px);
   line-height: 20px;
   cursor: pointer;
   display: inline-flex;
@@ -187,7 +187,7 @@ html body .searchBox > :not(button) {
 
 .auditTbl {
   width: 100%;
-  min-width: 920px;
+  min-width: 1000px;
   table-layout: fixed;
 }
 
@@ -205,22 +205,22 @@ html body .searchBox > :not(button) {
 
 .auditTbl th:nth-child(1),
 .auditTbl td:nth-child(1) {
-  width: 126px;
+  width: 160px;
 }
 
 .auditTbl th:nth-child(2),
 .auditTbl td:nth-child(2) {
-  width: 124px;
+  width: 180px;
 }
 
 .auditTbl th:nth-child(3),
 .auditTbl td:nth-child(3) {
-  width: 118px;
+  width: 130px;
 }
 
 .auditTbl th:nth-child(4),
 .auditTbl td:nth-child(4) {
-  width: 112px;
+  width: 150px;
 }
 
 .cabLbl {
