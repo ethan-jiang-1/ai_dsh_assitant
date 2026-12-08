@@ -333,3 +333,10 @@ html body .searchBox > :not(button) {
 .aiStart {
   align-items: flex-start;
 }
+
+html body .quickBar input:focus-visible,
+html body .searchBox input:focus-visible {
+  outline: 2px solid var(--dsha-accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}

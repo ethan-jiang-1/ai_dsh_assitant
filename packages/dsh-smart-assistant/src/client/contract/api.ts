@@ -72,10 +72,12 @@ export interface CabinetStateSnapshot {
   manifest: CabinetManifest
   conflicts: readonly MemoryConflict[]
   conflictsError?: boolean
+  memoryProposalsError?: boolean
   auditTail: readonly IfcAuditEntry[]
   deliverables: readonly CabinetDeliverableSummary[]
   schedulesBySeat: Readonly<Record<string, readonly CabinetScheduleSummary[]>>
   schedulesError?: boolean
+  reconcileError?: string
   knowledgeBySeat?: Readonly<Record<string, readonly ResolvedKnowledgeCollection[]>>
   seatBlankById?: Readonly<Record<string, boolean>>
   primaryTopicSessionIds?: readonly string[]

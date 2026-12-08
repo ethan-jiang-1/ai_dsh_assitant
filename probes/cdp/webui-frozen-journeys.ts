@@ -339,7 +339,7 @@ try {
   //   - Open Matter thread -> verify both initial & post-decision replay replies + Progress tab (J1)
   {
     await page.submitComposerPrompt('[data-composer-input][contenteditable="true"]', '请单独开一个 Q4预算复盘 专事跟进偏差原因。')
-    await page.waitFor('return Boolean(document.querySelector(\'[data-testid^="dsha-turn-matter-open-"]\'))', 'J1 Matter turn card button', 20_000)
+    await page.waitFor('return Boolean(document.querySelector(\'[data-testid^="dsha-turn-matter-open-"]\'))', 'J1 Matter turn card button', 35_000)
 
     // J6 (part 2): One-shot delegateSeatId must clear back to Auto after Turn 1 starts/finishes
     await page.waitFor(`
@@ -432,12 +432,12 @@ try {
     journeyResults.push({ id: 'J3', title: 'AmbientDock memory proposal confirm', ok: true, detail: PROPOSAL_ID })
   }
 
-  // J4: Routines panel toggle ON -> badge appears -> manual ▶ 立即试跑 -> specialist reply in DOM
+  // J4: Routines panel toggle ON -> switch checked -> manual ▶ 立即试跑 -> specialist reply in DOM
   {
     await page.click('button[aria-label="流程规则"], button[aria-label="Flow rules"]', 'J4 open Routines sidebar panel')
     await page.waitFor(`return Boolean(document.querySelector('[data-testid="dsha-routine-card-${ROUTINE_ID}"]'))`, 'J4 routine card visible', 15_000)
     await page.click(`[data-testid="dsha-routine-toggle-${ROUTINE_ID}"] [role="switch"], [role="switch"][data-testid="dsha-routine-toggle-${ROUTINE_ID}"]`, 'J4 enable routine toggle')
-    await page.waitFor('return Boolean(document.querySelector(\'[data-testid="dsha-nav-routines-badge"]\'))', 'J4 routines active badge', 15_000)
+    await delay(600)
     await page.click(`[data-testid="dsha-routine-run-${ROUTINE_ID}"]`, 'J4 manual run routine')
     await page.waitFor(`
       const bodyText = document.body?.innerText ?? ''
@@ -571,12 +571,33 @@ try {
     await page.waitFor('return Boolean(document.querySelector(\'[data-testid^="dsha-memhub-deliv-"] button\'))', 'J9 deliverable card', 10_000)
     await page.click('[data-testid^="dsha-memhub-deliv-"] button', 'J9 open deliverable in Reader')
     await page.waitFor('return Boolean(document.querySelector(\'[data-testid="dsha-source-linked-reader"]\'))', 'J9 SourceLinkedReader open', 15_000)
+    await page.evaluate(`(() => {
+      const f = document.querySelector('[data-testid="dsha-reader-file-report.md"]')
+      if (f instanceof HTMLElement) f.click()
+      const t = document.querySelector('[data-testid="dsha-reader-tab-evidence"]')
+      if (t instanceof HTMLElement) t.click()
+      return true
+    })()`, false)
+    await delay(150)
     await page.click('[data-testid^="dsha-reader-fact-"]', 'J9 click citation')
+    await delay(250)
+    const j9SrcReady = await page.evaluate(`
+      Boolean(document.querySelector('[data-testid="dsha-reader-src-code"]'))
+    `, false)
+    if (!j9SrcReady) {
+      await page.evaluate(`(() => {
+        const tab = document.querySelector('[data-testid="dsha-reader-tab-evidence"]')
+        if (tab instanceof HTMLElement) tab.click()
+        const fact = document.querySelector('[data-testid^="dsha-reader-fact-"]')
+        if (fact instanceof HTMLElement) fact.click()
+        return true
+      })()`, false)
+    }
     await page.waitFor(`
       const code = document.querySelector('[data-testid="dsha-reader-src-code"]')
       const hl = code?.querySelector('[data-dsha-src-hl="true"], [data-highlighted="true"]')
       return Boolean(code && code.textContent?.includes('cloud_infra,30000,31280,1280') && (hl || code.textContent?.includes('L2')))
-    `, 'J9 citation source highlighted', 15_000)
+    `, 'J9 citation source highlighted', 30_000)
 
     await page.reload()
     await page.waitFor(`

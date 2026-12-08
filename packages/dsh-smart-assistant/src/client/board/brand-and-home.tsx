@@ -41,7 +41,7 @@ export const CabinetBrandMark = ({ size = 20 }: { size?: number }): ReactElement
     '0 0 24 24',
     'dsha-brand-mark',
     { x: 2.5, y: 2.5, width: 19, height: 19, rx: 5.5, fill: 'var(--dsha-accent)' },
-    '#ffffff',
+    'var(--dsha-on-accent)',
     2,
     [16.2, 12.2, 1.4],
     ['M8 8.5h8M8 12.2h5.2M8 15.8h8'],

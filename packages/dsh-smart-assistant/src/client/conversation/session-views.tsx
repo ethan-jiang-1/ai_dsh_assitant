@@ -152,6 +152,9 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
     return (
       <div className={sharedStyles.viewWrap} data-dsha-view="1" ref={topAnchor.ref} data-testid="dsha-view-progress">
         {err ? <div className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-dsha-err="1">{err}</div> : null}
+        {state.reconcileError != null ? <div className={cls(sharedStyles.cabNotice, sharedStyles.warn)} role="status" data-testid="dsha-view-reconcile-error">
+          <span>{t('事项状态复核失败，部分状态可能不是最新。', 'Matter status reconciliation failed; some states may be stale.')}</span>
+        </div> : null}
         {state.error != null ? <div className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-view-state-error">
           <span>{t('看板数据加载失败，当前显示的是上次成功加载的内容。', 'Could not refresh cabinet data; showing the last successful load.')}</span>
           {smBtn('ghost', t('重试加载', 'Retry'), () => { void store.refresh() }, { key: 'state-retry' })}
@@ -399,7 +402,11 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
           testId: 'dsha-view-proposals',
           busy,
           lang,
-          onConfirm: (id) => { run(store.resolveMemoryProposal(id, 'confirm').then((r) => { if (r.conflictQueued) throw new Error(t('已冻结为记忆冲突，尚未写入。', 'Frozen as a memory conflict; nothing was written.')) }), t('已记住。', 'Saved.')) },
+          onConfirm: (id) => {
+            const proposal = (state.memoryProposals ?? []).find(p => p.id === id)
+            if (proposal?.untrustedContext === true) { openUntrustedConflict(ctx, CABINET_MEMORY_PANEL_ID, lang, (text) => { setNotice({ text, tone: 'err' }) }); return }
+            run(store.resolveMemoryProposal(id, 'confirm').then((r) => { if (r.conflictQueued) throw new Error(t('已冻结为记忆冲突，尚未写入。', 'Frozen as a memory conflict; nothing was written.')) }), t('已记住。', 'Saved.'))
+          },
           onDismiss: (id) => { run(store.resolveMemoryProposal(id, 'dismiss'), t('已忽略。', 'Dismissed.')) },
         }) : null}
         {!isPrimary ? mvCard(
@@ -410,7 +417,7 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
           ]),
           <div style={{ fontSize: '12.5px' }}>{plainBoundarySummary(effectiveSeat, lang)}</div>,
           muted(effectiveSeat.authorizedDirs.length > 0
-            ? t(`显式授权目录：${effectiveSeat.authorizedDirs.map(d => `${d.path} (${d.mode})`).join('；')}`,
+            ? t(`显式授权目录：${effectiveSeat.authorizedDirs.map(d => `${d.path} (${d.mode === 'read-write' ? t('读写', 'read-write') : t('只读', 'read')})`).join('；')}`,
               `Authorized dirs: ${effectiveSeat.authorizedDirs.map(d => d.path).join(', ')}`)
             : t('显式授权目录：仅干净工作台（无额外外部目录权限）。', 'Authorized dirs: clean desk only.')),
         ) : null}
@@ -420,17 +427,17 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
             <strong key="t">{t('我的画像与偏好', 'About Me & Preferences')}</strong>,
             rBtn(t('编辑档案', 'Edit'), () => ctx.layout?.selectPanel(CABINET_MEMORY_PANEL_ID), { key: 'edit' }),
           ]),
-          renderReadableBullets(files['USER.md'] ?? '', t('还没有记录你的偏好；对话里直接说「记住：…」即可自动保存。', 'No preferences saved yet.'), 12),
+          renderReadableBullets(files['USER.md'] ?? '', t('还没有记录你的偏好；对话里直接说「记住：…」即可自动保存。', 'No preferences saved yet.'), 12, lang),
         ) : null}
         {isPrimary ? mvCard(
           'dsha-view-shared-memory',
           <strong>{t('跨幕僚共享背景', 'Shared Background')}</strong>,
-          renderReadableBullets(files['shared/MEMORY.md'] ?? '', t('暂无跨幕僚共享记录。', 'No shared notes yet.'), 12),
+          renderReadableBullets(files['shared/MEMORY.md'] ?? '', t('暂无跨幕僚共享记录。', 'No shared notes yet.'), 12, lang),
         ) : null}
         {mvCard(
           'dsha-view-seat-memory',
           <strong>{t(`${effectiveSeat.displayName} 记住的要点`, `${effectiveSeat.displayName} Memory`)}</strong>,
-          renderReadableBullets(files[`advisors/${effectiveSeat.id}/MEMORY.md`] ?? '', t('这位顾问目前还没有沉淀专项记忆。', 'No advisor-specific notes yet.'), 12),
+          renderReadableBullets(files[`advisors/${effectiveSeat.id}/MEMORY.md`] ?? '', t('这位顾问目前还没有沉淀专项记忆。', 'No advisor-specific notes yet.'), 12, lang),
         )}
       </div>
     )

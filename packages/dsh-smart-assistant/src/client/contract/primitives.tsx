@@ -1,6 +1,6 @@
 /** Direct bridge to `@deepseek-ai/dsh-client-ui-primitives` + `shell.overlay` Toast bus with defensive fallbacks. */
 import * as DshPrimitives from '@deepseek-ai/dsh-client-ui-primitives'
-import { Fragment, useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type ComponentType, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useRef, useState, type ChangeEvent, type CSSProperties, type ComponentType, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
 import { useT } from './i18n'
 import type { ClientContext } from './contracts'
 import primStyles from './primitives.module.css'
@@ -508,16 +508,66 @@ export function NMenu(props: {
     const menuEl = <NativeMenu {...rest} compact />
     return id ? <span data-testid={id} className={sharedStyles.ib}>{menuEl}</span> : menuEl
   }
+  return <FallbackMenu {...props} {...(id !== undefined ? { testId: id } : {})} />
+}
+
+function FallbackMenu(props: {
+  open: boolean
+  items: readonly NMenuItem[]
+  selectedId?: string
+  align?: 'start' | 'end'
+  side?: 'bottom' | 'top'
+  portal?: boolean
+  onClose: () => void
+  onSelect: (id: string) => void
+  anchor: ReactNode
+  'data-testid'?: string
+  testId?: string
+}): ReactElement {
+  const ref = useRef<HTMLDivElement>(null)
+  const { open, onClose } = props
+  useEffect(() => {
+    if (!open) return undefined
+    const onDown = (event: MouseEvent): void => {
+      if (!(event.target instanceof Node)) return
+      if (ref.current != null && !ref.current.contains(event.target)) onClose()
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => { document.removeEventListener('mousedown', onDown) }
+  }, [open, onClose])
+  useEffect(() => {
+    if (!props.open) return
+    const first = ref.current?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')
+    first?.focus({ preventScroll: true })
+  }, [props.open])
   return (
-    <span className={primStyles.cardMore} data-testid={id ?? ''}>
+    <span className={primStyles.cardMore} data-testid={props.testId ?? ''}>
       {props.anchor}
       {props.open ? (
-        <div className={primStyles.cardMenu} data-dsha-card-menu="1" role="menu" data-window-drag-exclude="">
+        <div
+          ref={ref}
+          className={primStyles.cardMenu}
+          data-dsha-card-menu="1"
+          role="menu"
+          data-window-drag-exclude=""
+          onKeyDown={(event) => {
+            const items = [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])') ?? [])]
+            if (items.length === 0) return
+            const at = items.indexOf(document.activeElement as HTMLElement)
+            if (event.key === 'Escape') { event.preventDefault(); props.onClose(); return }
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+              event.preventDefault()
+              const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : event.key === 'ArrowDown' ? (at + 1) % items.length : (at - 1 + items.length) % items.length
+              items[next]?.focus()
+            }
+          }}
+        >
           {props.items.map(it => (
             <button
               key={it.id}
               type="button"
               role="menuitem"
+              className={it.danger === true ? primStyles.menuDanger : undefined}
               {...(it.disabled !== undefined ? { disabled: it.disabled } : {})}
               onClick={() => { props.onSelect(it.id); props.onClose() }}
             >
@@ -539,15 +589,51 @@ export function NModal(props: {
   footer?: ReactNode
   children?: ReactNode
 }): ReactElement | null {
-  if (!props.open) return null
   const NativeModal = primComp('Modal')
+  if (!props.open) return null
   if (NativeModal !== undefined) {
     return <NativeModal {...props} />
   }
+  return <FallbackModal {...props} />
+}
+
+function FallbackModal(props: {
+  open: boolean
+  title: string
+  description?: string | undefined
+  closeLabel: string
+  onClose: () => void
+  footer?: ReactNode
+  children?: ReactNode
+}): ReactElement {
+  const dialogRef = useRef<HTMLDivElement | null>(null)
+  const titleId = useId()
+  const previous = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    previous.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const node = dialogRef.current
+    if (node == null) return undefined
+    const first = node.querySelector<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')
+    ;(first ?? node).focus({ preventScroll: true })
+    return () => { previous.current?.focus({ preventScroll: true }) }
+  }, [])
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape') { event.preventDefault(); props.onClose(); return }
+    if (event.key !== 'Tab') return
+    const node = dialogRef.current
+    if (node == null) return
+    const items = [...node.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+    if (items.length === 0) return
+    const first = items[0], last = items[items.length - 1]
+    if (first == null || last == null) return
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
+  }
   return (
-    <div className={primStyles.modalFb} data-dsha-modal-fb="1" role="dialog" aria-modal={true} aria-label={props.title} data-window-drag-exclude="">
-      <div className={primStyles.modalCard}>
-        <strong>{props.title}</strong>
+    <div className={primStyles.modalFb} data-dsha-modal-fb="1" data-window-drag-exclude="" onMouseDown={(event) => { if (event.target === event.currentTarget) props.onClose() }}>
+      <div ref={(node) => { dialogRef.current = node }} className={primStyles.modalCard} role="dialog" aria-modal={true} aria-labelledby={titleId} tabIndex={-1} onKeyDown={onKeyDown}>
+        <strong id={titleId}>{props.title}</strong>
+        <button type="button" aria-label={props.closeLabel} className={primStyles.modalX} onClick={props.onClose}>×</button>
         {props.description ? cabMuted(props.description) : null}
         {props.children}
         {props.footer ? cabRow([props.footer], { className: cls(sharedStyles.end, sharedStyles.mt8) }) : null}

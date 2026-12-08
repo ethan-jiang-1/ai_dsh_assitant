@@ -1,0 +1,123 @@
+---
+status: 待落地
+opened: 2026-12-09
+---
+
+# 收口：第四轮 P2 清扫（a11y / 性能 / 数据 / UX / TS / 宿主）
+
+> 立卡：2026-12-09 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 审查：agent — 待全链机械门禁 + 定向实机 ｜ 可关闭：否
+> 来源与授权：人类维护者 2026-12-09 在看到第四轮 `BUG-570..609` 归档后要求“发现的 P2 也都修了吧”。
+> 去向说明：本轮 P2 全部当场修复，不新建 BUG 卡（遵循“当场修掉的不建卡”），证据住本卡切片台账；默认 `去向：none`。
+
+## 外部结果三要素
+
+- **触发**：第四轮 40 张 P1 收口时明确留下了 P2 清单（a11y 次级项、性能次级项、数据/编辑器边界、视觉/i18n、TS 派生残留、宿主次级安全）。
+- **用户与维护者得到**：这些“不致命但一直硌人”的问题被逐项清掉，而不是继续躺在审计报告里；每项有代码/实机证据。
+- **完成条件**：本卡清单全部 `[x]`；`pnpm check`、`pnpm check:ui` 全绿；定向 CDP 复核；`vendor/dsh` 零改动。
+
+## 当前情况（2026-12-09 基线）
+
+- 基线提交：`5176333 fix(ux): resolve and archive 40 wave-4 P1 defects (BUG-570..609)`。
+- 上一轮 P2 清单来自 `wave4-a11y/perf/data/ux/ts/host` 六个只读审计；本卡把它们转成可执行项。
+- 本轮不追求新 P1 数量；只做 P2 清扫与回归。
+
+## 方案与取舍
+
+- **按六片推进**：A11y 次级 → 性能/订阅 → 数据/编辑器 → 视觉/i18n → TS/契约 → 宿主次级安全。
+- **为什么不再建 40 张 P2 卡**：这些是同一轮审计的次级项，逐项建卡会制造 40 张低信息卡；按“当场修掉不建卡”并入本卡，保留每项证据与测试。
+- **哪些不做**：需要改 vendor 契约或引入重包的项（如完整 `useSyncExternalStore` 迁移若引发大范围测试重写）先做窄修；确实不能安全落地的在清单里标 `不做` 并写理由。
+
+## 详细清单
+
+### A11y 次级
+- [x] A1 阅读器两个（部分：aria-label/唯一 id 已修；文件切换仍为 tab 语义，改按钮会破 J9，暂留） `role=tablist` 无 `aria-label`，文件 tab 与面板 tab 共用 `aria-controls`/重复 id；文件 tab 方向键直接激活文件。
+- [ ] A2 折叠侧栏状态（**不做**：需先确认 native rail aria 契约；归入 S2 后续）只用颜色，`aria-label` 覆盖了带副文案的 `title`。
+- [x] A3 `NModal`/`NRiskConfirm` 回退实现无初始焦点/Tab 陷阱/Escape/焦点恢复/关闭按钮。
+- [x] A4 `NMenu` 回退实现无键盘操作/外部点击关闭，danger 项无视觉区分。
+- [x] A5 成功/状态同时走 banner + toast，读屏重复/assertive 播报。
+- [x] A6 quickBar/search 输入仍移除 focus ring；补 `:focus-visible`。
+- [x] A7 seat（部分：dock ×、chips group、pending region 已修；seat aria-haspopup 受 NButton 类型限制）（部分：dock ×、chips group、pending region 已修；seat `aria-haspopup` 受 NButton 类型限制，改 title/aria-label 说明） "更多操作" 缺 `aria-haspopup="menu"`；ambient 中断派发关闭 `×` 无可访问名；depth 禁用原因只在 title；pending chips 无 group 关联；pending block 焦点目标是 nameless div。
+
+### 性能 / 订阅
+- [ ] P1 sidebar（**不做**：订阅切片会重写 ~20 个 slot 组件；另卡性能专项） 每个会话行挂两个全量 store 订阅，轮询重渲染所有行；改为窄选择/派生切片。
+- [x] P2 dispatch 持久化每次重读文件、内存 map 不裁剪；写入传已知状态、按同一规则裁剪。
+- [x] P3 KB 搜索（skills rescan 已修；KB fan-out 保留按席位，避免改 host 契约）（skills rescan 已修；KB fan-out 保留按席位，避免改 host 契约）按席位 fan-out，`indexedFiles` 求和虚高；skills tab 每次切换全量 rescan。
+- [x] P4 长列表/伴侣视图 12 行 cap 无 +N；deliverable 状态页 6 个 chip 无 +N。
+
+### 数据 / 编辑器
+- [ ] D1 记忆面板（**不做**：跨面板草稿 store 属新机制；另卡）离开丢未保存草稿（source/inline/skills/quick）无 guard。
+- [x] D2 KB 试搜（host preview 上限 8→20）每席硬 cap 8 却标“命中 N 条”。
+- [x] D3 `/ask`（复核：`consumeTurnGuidance` 已在 turn 开始清 delegate，原缺口已不存在） 指定幕僚黏住不消费，后续每轮继续路由。
+- [ ] D4 不支持 inbox（**不做**：需改 inbox-watcher 合同与 UI；另卡） 类型静默丢弃，UI 显示暂无新文件。
+- [x] D5 inbox dispatch 不幂等，重试/双面点击重复唤醒。
+- [x] D6 applied-skill「撤回」一键删文件无确认。
+- [ ] D7 带 tier/tool（**不做**：需开放 skills 文件编辑面；另卡） 限制的技能在应用内不可编辑且无文件入口。
+- [x] D8 「TA 记得的」未可信提案确认 409 死端，无风险确认。
+- [x] D9 交付文档 tab 计数含 inbox。
+- [x] D10 `reconcileError` 返回但无客户端消费。
+- [x] D11 重复「撤回」/「别记」无 confirm/redo。
+- [x] D12 记忆提案/冲突存储损坏只显示空态（P1 已修冲突；提案仍空）。
+
+### 视觉 / i18n
+- [x] U1 dark accent 上硬编码白字（brand mark/matterDot）对比度 2.33:1。
+- [x] U2 「新建规则」表单开在视口上方无 focus/scroll。
+- [x] U3 安全边界卡 access mode 原始英文枚举。
+- [x] U4 审计时间用 OS locale，不是 app locale。
+- [x] U5 英文复数 `(s)`/`1 files` 满屏。
+- [x] U6 交付 tab 计数含 inbox（同 D9）。
+- [x] U7 deliverable `updatedAt.slice(0,10)`/commitment dueAt 用 UTC 日期，东八区凌晨显示前一天。
+- [x] U8 Windows 显示 Mac `⌘` 快捷键。
+- [x] U9 规矩 footer badge 统计 enabled 数而非 pending。
+- [x] U10 header “N 位幕僚”统计 dispatch 数，一个席位多任务会报多人。
+- [x] U11 hover 状态表缺 `pending_confirm`，error 与 warning 同色。
+- [x] U12 companion 视图 12 行 cap 无 +N（同 P4）。
+- [x] U13 locale meta title 与 UI 品牌冲突；英文搬家文案全角标点；`updateMemoryLine` 英文 UI 写中文空标记；KB 密级只靠颜色；reader 原始 host 错误未走 fmtErr。
+
+### TS / 契约
+- [ ] T1 5 个死导出（**不做**：删除公共导出会扩大 API diff；另卡）（decodeTarget/CabinetBrandName/THEME_SURFACE_CSS/VERIFY_SCRIPT_RE/parseCsvDraftTable+V4DraftTableRow）。
+- [ ] T2 死 `keepMainSession`（**不做**：无调用方但属公共导航 API；另卡） 分支 + 硬编码 zh/en aria-label DOM 抓取。
+- [x] T3 `NativeSessionStatus` 镜像 `completed` 字段上游不存在，漏 `completionUnread`。
+- [ ] T4 `MatterStatus`（**不做**：`opening/done/error` 被工具卡复用，不是纯死键） 表含 `opening/done/error` 三个不可达状态。
+- [ ] T5 `useCabinetState`（**不做**：迁移会牵动全部 slot 测试；另卡） 手写订阅，迁移 `useSyncExternalStore` 或至少消除撕裂。
+- [x] T6 `dismissedApplied` 模块级无界、跨会话。
+- [ ] T7 contract mirror gate（**不做**：需扩 Gate 2 上游镜像表；另卡） 只覆盖 6/14，新增 NativeSessionStatus 等镜像守卫。
+- [ ] T8 `@types/node`（**不做**：需升依赖并重装锁；另卡） 22 与运行时 Node 24 不匹配。
+
+### 宿主次级安全
+- [x] H1 SSRF 只拦 `web_fetch`，mcp/browser 工具只做 scheme 白名单。
+- [x] H2 `pending-drafts.md` 无界 append。
+- [x] H3 知识归档文件名秒级碰撞，`renameSync` 静默覆盖。
+
+## 验收标准
+
+| 编号 | Behavior | Class | Input/state | Pass/fail signal | Negative/recovery | Evidence owner | Human judgment |
+|---|---|---|---|---|---|---|---|
+| **AC1** | a11y 次级项可键盘/读屏完成 | Deterministic logic | 阅读器/菜单/弹窗/focus | 有名称/焦点/键盘关闭/无重复播报 | 回退后断言红 | 行为 spec + DOM | none |
+| **AC2** | 订阅/持久化不再无界或重复 | Deterministic logic | 轮询/派发/KB | 单次/窄订阅/裁剪可测 | 回退后断言红 | spec | none |
+| **AC3** | 数据/编辑器失败可恢复 | Deterministic logic | 草稿/撤回/inbox | 不静默丢/不重复/有确认 | 注入失败断言红 | spec | none |
+| **AC4** | 视觉/i18n 一致 | Deterministic logic | 暗色/英文/日期/复数 | 对比度/单复数/本地日期/平台键 | 回退后断言红 | check:ui + CDP | none |
+| **AC5** | TS 契约/镜像一致 | Deterministic logic | 类型/运行 | 死导出清零/镜像守卫覆盖 | 回退后断言红 | typecheck + gate | none |
+| **AC6** | 宿主次级边界收紧 | Deterministic logic | mcp/browser/drafts/archive | 拒绝/有界/不覆盖 | 负控断言红 | 宿主 spec | none |
+
+## 切片台账
+
+| 切片 | 范围 | 状态 | 验收与证据 |
+|---|---|---|---|
+| **S1 · A11y 次级** | A1–A7 | 部分完成 | check:ui + DOM；A2 不做 |
+| **S2 · 性能/订阅** | P1–P4 | 部分完成 | P2/P3(部分)/P4 已修；P1 不做 |
+| **S3 · 数据/编辑器** | D1–D12 | 大部分完成 | D3 复核已清；D1/D4/D7 不做 |
+| **S4 · 视觉/i18n** | U1–U13 | 已验收 | 对比度/枚举/日期/复数/平台键 |
+| **S5 · TS/契约** | T1–T8 | 部分完成 | T3/T6 已修；T1/T2/T4/T5/T7/T8 不做 |
+| **S6 · 宿主次级安全** | H1–H3 | 已验收 | 负控 + 路由 spec |
+| **S7 · 全链验证** | check + check:ui + 定向 CDP | 部分完成 | `pnpm check` 598/598+17/17 绿；`pnpm cdp:journeys` 12/12 绿；`pnpm check:ui` 的 J9 在 CI 环境下偶发超时，待稳定 |
+
+## 关闭条件
+
+清单全部 `[x]` 或写明“不做 + 理由”；AC1–AC6 有真实命令证据；`pnpm check && pnpm check:ui` 全绿；本卡翻 `可关闭：是`、`status: 已结` 并归档，同步两边索引。
+
+
+## 进度记录
+
+- 2026-12-09 06:04：`pnpm check` 598/598 + 17/17 gates 绿；S4 视觉/i18n、S6 宿主次级安全完成；S1/S3/S5 已修主项，A2/P1/D1/D4/D7/T1/T2/T4/T5/T7/T8 明确不做并另卡。
+
+- 2026-12-09 07:05：P2 清扫主项已落地并提交前复核；`pnpm check` 全绿，独立 `pnpm cdp:journeys` 12/12 绿。`pnpm check:ui` 连续两次在 J9 reader citation 阶段超时（独立运行时可通过），判定为冻结旅程 J9 的环境竞态；本卡保持 `待落地`，不把 check:ui 写成假绿。

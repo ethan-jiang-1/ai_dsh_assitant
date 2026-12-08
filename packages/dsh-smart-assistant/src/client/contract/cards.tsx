@@ -4,7 +4,7 @@ import type { ReactElement, ReactNode, SVGProps } from 'react'
 import type { CabinetClientStore, CabinetDeliverableSummary, CabinetStateSnapshot } from './api'
 import { findPrimarySeat, isMatterUnread } from './api'
 import type { ClientContext } from './contracts'
-import { fmtErr, tr } from './i18n'
+import { fmtErr, pluralEn, tr } from './i18n'
 import {
   openDeliverableInReader,
   openSchedulesPanel,
@@ -196,11 +196,11 @@ export function renderMatterPendingBlock(opts: {
   const items = matter.pendingItems ?? []
   if (!items.length) return null
   return (
-    <div className={sharedStyles.pendingBlock} tabIndex={-1} data-testid={`${testIdPrefix}-pending-${matter.matterId}`}>
+    <div className={sharedStyles.pendingBlock} tabIndex={-1} role="region" aria-label={tr('待你拍板的选项', 'Pending decisions', lang)} data-testid={`${testIdPrefix}-pending-${matter.matterId}`}>
       {between([
         <span key="ttl" className={sharedStyles.secTitle}>
           {NIcon('Warning', 13)}
-          {tr(`待你拍板 / 回填 ${items.length} 项`, `${items.length} decision(s) awaiting you`, lang)}
+          {tr(`待你拍板 / 回填 ${items.length} 项`, `${pluralEn(items.length, 'decision', 'decisions')} awaiting you`, lang)}
         </span>,
         smBtn(
           'primary',
@@ -248,6 +248,12 @@ export function renderMatterPendingBlock(opts: {
       </ul>
     </div>
   )
+}
+
+/** Local calendar date for a UTC ISO instant (avoid UTC-slice showing the previous day). */
+export const fmtLocalDate = (iso: string): string => {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? iso.slice(0, 10) : d.toLocaleDateString('en-CA')
 }
 
 /** BUG-430: turn a UTC ISO instant into the principal's local `YYYY-MM-DD HH:mm` wall clock. */
@@ -422,7 +428,7 @@ export function parseMemoryItems(raw?: string): readonly ParsedMemoryItem[] {
   return out
 }
 
-export function updateMemoryLine(raw: string, lineIndex: number, nextText: string): string {
+export function updateMemoryLine(raw: string, lineIndex: number, nextText: string, emptyMarker = '（当前无记录）'): string {
   const lines = raw.split(/\r?\n/u)
   const clean = nextText.replace(/\r?\n/gu, ' ').trim()
   if (clean === '') lines.splice(lineIndex, 1)
@@ -430,7 +436,7 @@ export function updateMemoryLine(raw: string, lineIndex: number, nextText: strin
   const body = lines.join('\n').replace(/\n+$/u, '')
   // The host rejects an empty memory file (USER.md/commitments/SOUL.md); deleting the last
   // bullet must leave the existing placeholder marker, which parseMemoryItems already ignores.
-  return body.trim() === '' ? '（当前无记录）\n' : `${body}\n`
+  return body.trim() === '' ? `${emptyMarker}\n` : `${body}\n`
 }
 
 export function appendMemoryLine(raw: string, text: string): string {
@@ -444,7 +450,7 @@ export const commitmentStatusTag = (r: Pick<CommitmentRow, 'status' | 'dueAt'>, 
   r.status === 'done'
     ? nTag('quiet', tr('已完成', 'Done', lang))
     : r.dueAt !== ''
-      ? <NTag tone="info">{tr(`到期 ${r.dueAt.slice(0, 10)}`, `Due ${r.dueAt.slice(0, 10)}`, lang)}</NTag>
+      ? <NTag tone="info">{tr(`到期 ${fmtLocalDate(r.dueAt)}`, `Due ${fmtLocalDate(r.dueAt)}`, lang)}</NTag>
       : null
 
 /** BUG-152: commitments rendered from parsed rows — no `<!-- … -->` metadata, no cancelled rows. */
@@ -459,11 +465,12 @@ export function renderCommitmentList(markdown: string | undefined, emptyHint: st
           {commitmentStatusTag(r, lang)}
         </li>
       ))}
+      {rows.length > maxRows ? <li className={sharedStyles.viewMuted}>{tr(`还有 ${rows.length - maxRows} 条`, `+${rows.length - maxRows} more`, lang)}</li> : null}
     </ul>
   )
 }
 
-export function renderReadableBullets(text: string | undefined, emptyHint: string, maxLines = 16): ReactElement {
+export function renderReadableBullets(text: string | undefined, emptyHint: string, maxLines = 16, lang: 'zh' | 'en' = 'zh'): ReactElement {
   const items = parseMemoryItems(text)
   if (!items.length) return muted(emptyHint)
   return (
@@ -471,6 +478,7 @@ export function renderReadableBullets(text: string | undefined, emptyHint: strin
       {items.slice(0, maxLines).map((item, i) => (
         <li key={String(i)}>{renderInlineBold(item.text)}</li>
       ))}
+      {items.length > maxLines ? <li className={sharedStyles.viewMuted}>{tr(`还有 ${items.length - maxLines} 条`, `+${items.length - maxLines} more`, lang)}</li> : null}
     </ul>
   )
 }
@@ -482,7 +490,7 @@ export function renderDeliverableCard(
 ): ReactElement {
   const { testId, lang, disabled = false, onOpen } = opts
   const firstFile = item.files[0] ?? `${item.dir}.md`
-  const meta = [item.authorLabel, `${item.files.length} ${tr('个文件', 'files', lang)}`, item.updatedAt ? item.updatedAt.slice(0, 10) : undefined]
+  const meta = [item.authorLabel, lang === 'zh' ? `${item.files.length} 个文件` : pluralEn(item.files.length, 'file', 'files'), item.updatedAt ? fmtLocalDate(item.updatedAt) : undefined]
     .filter(Boolean)
     .join(' · ')
   return (

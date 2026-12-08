@@ -32,6 +32,7 @@ import {
   validateSeatKnowledge,
   writeSeatYaml,
   type AuthorizedDir,
+  loadMemoryProposals,
   type CabinetManifest,
   type CabinetPresetId,
   type ClearanceLevel,
@@ -333,6 +334,7 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
   const primarySeatId = resolvePrimarySeat(manifest)?.id
   const activeDispatches = roster.getActiveDispatches()
   const recentDispatches = roster.getDispatches().slice(-10).reverse()
+  const memoryProposalsError = loadMemoryProposals(host.dataDir).kind !== 'ok'
   const memoryProposals = selectActiveMemoryProposals(host.dataDir)
   // BUG-112: provenance survives the transient receipt — the panel reads the full recent history,
   // so「为什么记这个」still answers hours later instead of expiring after 10 minutes.
@@ -487,6 +489,7 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
     activeDispatches,
     recentDispatches,
     memoryProposals,
+    ...(memoryProposalsError ? { memoryProposalsError: true } : {}),
     memoryProposalHistory,
     growthProposals,
     ...(growthTelemetry !== undefined ? { growthTelemetry } : {}),

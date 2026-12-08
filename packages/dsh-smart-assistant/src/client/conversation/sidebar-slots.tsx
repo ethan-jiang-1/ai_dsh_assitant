@@ -10,7 +10,7 @@ import {
   matterDeliverableDirs, matterView, safeOpenSession, seatBadge, svgBox, tierLabel,
 } from '../contract/cards'
 import type { ClientContext } from '../contract/contracts'
-import { fmtErr, tr, useT } from '../contract/i18n'
+import { fmtErr, pluralEn, tr, useT } from '../contract/i18n'
 import { CABINET_MEMORY_PANEL_ID, CABINET_PANEL_ID } from '../contract/ids'
 import { NStateDot, cabTag as smTag, cls, keyed, smBtn, tailSlots, toastWarn, useBusyLock } from '../contract/primitives'
 import { mountedSid, useMountedSessionId } from '../contract/runtime'
@@ -85,6 +85,7 @@ const smTxt = (text: string): ReactElement => <span style={{ fontSize: '11px' }}
 
 const MATTER_HOVER_STATUS: Readonly<Record<string, readonly [cls: '' | 'ok' | 'warn', zh: string, en: string]>> = {
   delivered: ['ok', '✓ 已交付', '✓ Ready'],
+  pending_confirm: ['warn', '◐ 待你复核', '◐ Needs review'],
   waiting_approval: ['warn', '⚠ 待确认', '⚠ Approval'],
   turned: ['', '已回复', 'Replied'],
   archived: ['', '已归档', 'Archived'],
@@ -108,8 +109,8 @@ export function createSeatHover(store: CabinetClientStore): (props: { sessionId:
           <div className={sharedStyles.cabRow}>
             {smTag(t('专项跟进', 'Matter'))}
             {smTag(t(zh, en), mCls)}
-            {linked > 0 ? smTxt(t(`${linked} 位幕僚协同`, `${linked} specialist(s)`)) : null}
-            {dlvN > 0 ? smTxt(t(`${dlvN} 份交付物`, `${dlvN} file(s)`)) : null}
+            {linked > 0 ? smTxt(t(`${linked} 位幕僚协同`, pluralEn(linked, 'specialist', 'specialists'))) : null}
+            {dlvN > 0 ? smTxt(t(`${dlvN} 份交付物`, pluralEn(dlvN, 'file', 'files'))) : null}
           </div>
           {matter.summary ? <div>{matter.summary}</div> : null}
           {isMatterUnread(matter) ? (
@@ -400,7 +401,7 @@ export function createHeroSeatChip(
       if (matter != null) {
         const mv = matterView(matter, lang)
         const visibleCount = matterDeliverableDirs(state, matter).length
-        const dlvTxt = visibleCount > 0 ? t(`${visibleCount} 份成果`, `${visibleCount} file(s)`) : t('尚无成果', 'No deliverables yet')
+        const dlvTxt = visibleCount > 0 ? t(`${visibleCount} 份成果`, pluralEn(visibleCount, 'file', 'files')) : t('尚无成果', 'No deliverables yet')
         return heroShell((
           <span className={styles.heroSeat} data-testid="dsha-hero-matter">
             <NStateDot state={mv.awaiting ? 'warning' : matter.status === 'active' ? 'ongoing' : 'done'} size={8} />
@@ -563,7 +564,7 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
     const pendingProposals = pendingOf(state.memoryProposals).length
     const dispatches = state.activeDispatches ?? []
     const waitingCount = dispatches.filter(isDispatchAlert).length
-    const runningCount = dispatches.filter(isDispatchRunning).length
+    const runningCount = new Set(dispatches.filter(isDispatchRunning).map(d => d.toSeatId)).size
     const awaitingTotals = lobbyAwaitingTotals(state.matters)
     const topWaitingMatter = (state.matters ?? []).find(m => m.status !== 'archived' && matterView(m, lang).awaiting)
     const nonMatterAlerts = pendingConflicts + pendingProposals + waitingCount
@@ -577,8 +578,8 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
           data-testid="dsha-header-collapsed-alert"
           data-dsha-util-pill="1"
           className={cls(styles.utilPill, styles.warn, styles.collapsedAlert)}
-          title={t(`${count} 件其他事项等你拍板 · 点击前往`, `${count} matter(s) awaiting you · Click to open`)}
-          aria-label={t(`${count} 件其他事项等你拍板`, `${count} matter(s) awaiting you`)}
+          title={t(`${count} 件其他事项等你拍板 · 点击前往`, `${pluralEn(count, 'matter', 'matters')} awaiting you · Click to open`)}
+          aria-label={t(`${count} 件其他事项等你拍板`, `${pluralEn(count, 'matter', 'matters')} awaiting you`)}
           onClick={() => { if (safeOpenSession(ctx, target.sessionId, lang)) void store.markMatterSeen(target.matterId).catch(() => {}) }}
         >
           <NStateDot state="warning" size={7} />

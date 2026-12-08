@@ -8,12 +8,12 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactElement, typ
 import { CabinetApiError, findPrimarySeat, isSeatRunning, pendingOf, useCabinetState, type CabinetClientStore } from '../contract/api'
 import { autoSlug, clearanceLabel, openUntrustedConflict, registerNavPanel, renderConflictDiffCard, seatBadge, tierLabel } from '../contract/cards'
 import type { ClientContext, DirectoryListingView } from '../contract/contracts'
-import { fmtErr, tr, useT } from '../contract/i18n'
+import { fmtErr, tr, useT , pluralEn } from '../contract/i18n'
 import { useLatest } from '../contract/hooks'
 import { CABINET_MEMORY_PANEL_ID, CABINET_PANEL_ID } from '../contract/ids'
 import {
   NIcon, NMenu, NModal, NStateDot, NTag, NTextShimmer, cabBetween as between, cabCard as card, cabMuted as muted,
-  cabRow as row, cabStack as stack, cls, keyed, nTag, onVal, pageShell, smBtn as btn, tid, toastOk, toastWarn, useBusyLock,
+  cabRow as row, cabStack as stack, cls, keyed, nTag, onVal, pageShell, smBtn as btn, tid, useBusyLock,
 } from '../contract/primitives'
 import primStyles from '../contract/primitives.module.css'
 import { mountedSid, readOptionalService } from '../contract/runtime'
@@ -122,11 +122,11 @@ const auditTone = (o: string, kind = ''): 'danger' | 'warning' | 'success' | 'ne
   return 'neutral'
 }
 
-const fmtTime = (iso: string): string => {
+const fmtTime = (iso: string, lang: 'zh' | 'en' = 'zh'): string => {
   const d = new Date(iso)
   return Number.isNaN(d.getTime())
     ? iso
-    : d.toLocaleString([], { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+    : d.toLocaleString(lang === 'zh' ? 'zh-CN' : 'en-US', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
 }
 const auditKindLabel = (kind: string, lang: 'zh' | 'en'): string => {
   const map: Readonly<Record<string, readonly [string, string]>> = {
@@ -272,8 +272,8 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
 
     const clearErr = (): void => { setNotice(undefined); store.setError(undefined) }
     const setErr = (e: unknown): void => { setNotice({ text: fmtErr(e, lang), tone: 'err' }) }
-    const setOk = (m: string): void => { setNotice({ text: m, tone: 'ok' }); toastOk(m) }
-    const warnErr = (e: unknown): void => { const m = fmtErr(e, lang); setNotice({ text: m, tone: 'err' }); toastWarn(m) }
+    const setOk = (m: string): void => { setNotice({ text: m, tone: 'ok' }) }
+    const warnErr = (e: unknown): void => { const m = fmtErr(e, lang); setNotice({ text: m, tone: 'err' }) }
     const reloadLatestFile = (): void => {
       setNotice(undefined)
       setFileConflict(false)
@@ -511,9 +511,9 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
         const skipped = reloc.skippedConflicts
         const detail = moved != null
           ? t(`已迁入 ${moved} 个文件${skipped ? `，${skipped} 项冲突保留原样` : ''}；旧工作台原样保留。`,
-            `Moved ${moved} file(s)${skipped ? `, kept ${skipped} conflict(s) as-is` : ''}; the old desk is kept intact.`)
+            `Moved ${pluralEn(moved, 'file', 'files')}${skipped ? `, kept ${pluralEn(skipped, 'conflict', 'conflicts')} as-is` : ''}; the old desk is kept intact.`)
           : t('工作台已搬家，旧工作台原样保留。', 'Desk relocated; the old desk is kept intact.')
-        return { text: `${t('工作台已 6 步无损搬家', 'Desk relocated safely')}：${relocWarns.length > 0 ? `${relocWarns.join('；')} · ` : ''}${detail}`, tone: relocWarns.length > 0 ? 'warn' : 'ok' }
+        return { text: `${t('工作台已 6 步无损搬家', 'Desk relocated safely')} · ${relocWarns.length > 0 ? `${relocWarns.join(' · ')} · ` : ''}${detail}`, tone: relocWarns.length > 0 ? 'warn' : 'ok' }
       })() : undefined)
     const banner: Notice | undefined = isRelocating
       ? relocateNotice
@@ -925,7 +925,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                   store.clearRelocateFeedback()
                   void store.deskOp({ action: 'validate', deskDir: deskInput }).then((r) => {
                     const w = deskWarnText(r, lang)
-                    setNotice(!r.ok ? { text: deskErrText(r, lang), tone: 'err' } : w.length > 0 ? { text: w.join('；'), tone: 'warn' } : { text: t('路径校验通过，干净可用。', 'Desk path valid.'), tone: 'ok' })
+                    setNotice(!r.ok ? { text: deskErrText(r, lang), tone: 'err' } : w.length > 0 ? { text: w.join(lang === 'zh' ? '；' : ' · '), tone: 'warn' } : { text: t('路径校验通过，干净可用。', 'Desk path valid.'), tone: 'ok' })
                   }, setErr)
                 }, { key: 'val', disabled: isRelocating }),
                 btn('primary', isRelocating ? t('搬家中…', 'Relocating…') : t('切换并搬家', 'Relocate'), requestRelocate, tid('dsha-desk-relocate', { key: 'rel', disabled: isRelocating, 'aria-busy': isRelocating })),
@@ -1035,7 +1035,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                 <tbody>
                   {state.auditTail.slice().reverse().map((e, i) => (
                     <tr key={String(i)}>
-                      {td(fmtTime(e.timestamp), sharedStyles.readerMono)}
+                      {td(fmtTime(e.timestamp, lang), sharedStyles.readerMono)}
                       {td(<span title={`${auditKindLabel(e.kind, lang)} / ${auditOutcomeLabel(e.outcome, lang)}`}><NTag tone={auditTone(e.outcome, e.kind)}>{`${auditKindLabel(e.kind, lang)} / ${auditOutcomeLabel(e.outcome, lang)}`}</NTag></span>)}
                       {td(e.seatId, sharedStyles.readerMono)}
                       {td(e.toolName, sharedStyles.readerMono)}

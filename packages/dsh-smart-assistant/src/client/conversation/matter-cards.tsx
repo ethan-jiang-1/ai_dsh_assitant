@@ -10,7 +10,7 @@ import {
   openSpecialistTarget, renderDeliverableCard, renderDispatchActions, renderMatterPendingBlock, tierBadge,
 } from '../contract/cards'
 import type { ClientContext } from '../contract/contracts'
-import { fmtErr, tr, useT } from '../contract/i18n'
+import { fmtErr, pluralEn, tr, useT } from '../contract/i18n'
 import { openDeliverableInReader } from '../contract/navigation'
 import { cabBetween as between, cabTag, cls, rdrBtn, showCabinetToast, smBtn, toastWarn, useBusyLock } from '../contract/primitives'
 import { mountedSid, readOptionalService, subscribeOptionalServices } from '../contract/runtime'
@@ -216,7 +216,7 @@ function MatterCard({
   const nativeUqBlock = firstNativeQ != null ? (
     <div className={styles.uqBlock} data-testid={`${keyPrefix}-uq-${firstNativeQ.callId}`}>
       {between([
-        <span key="ttl" className={sharedStyles.secTitle}>{t(`等你拍板（${firstNativeQ.questions.length} 项）`, `${firstNativeQ.questions.length} decision(s)`)}</span>,
+        <span key="ttl" className={sharedStyles.secTitle}>{t(`等你拍板（${firstNativeQ.questions.length} 项）`, pluralEn(firstNativeQ.questions.length, 'decision', 'decisions'))}</span>,
         canInlineAnswer
           ? smBtn('primary', t('确认决定', 'Confirm'), () => { submitNativeQuestions(firstNativeQ) }, {
             key: 'cf', 'data-testid': `${keyPrefix}-uq-confirm-${firstNativeQ.callId}`, disabled: busy || !canConfirmUq,
@@ -236,7 +236,7 @@ function MatterCard({
             {!canInlineAnswer ? (
               q.options?.length ? <div className={sharedStyles.viewMuted}>{q.options.map(o => splitRecLabel(o.label).label).join(' / ')}</div> : null
             ) : q.options?.length ? (
-              <div className={styles.uqChips}>
+              <div className={styles.uqChips} role="group" aria-label={q.question}>
                 {q.options.map((opt) => {
                   const parsed = splitRecLabel(opt.label)
                   const isSel = selected.includes(opt.label)
@@ -304,7 +304,7 @@ function MatterCard({
         </span>
         <strong className={styles.matterTitle}>{title}</strong>
         {cabTag(st.txt, st.cls)}
-        {visibleDelivDirs.length > 0 ? cabTag(t(`📎 ${visibleDelivDirs.length} 份成果`, `📎 ${visibleDelivDirs.length} file(s)`), 'ok') : null}
+        {visibleDelivDirs.length > 0 ? cabTag(t(`📎 ${visibleDelivDirs.length} 份成果`, `📎 ${pluralEn(visibleDelivDirs.length, 'file', 'files')}`), 'ok') : null}
         {initSeat ? cabTag(`${initSeat.displayName} · ${tierBadge(initSeat.preset, lang)}`) : null}
       </div>
       {summary ? <div className={styles.matterSum}>{summary}</div> : null}

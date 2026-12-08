@@ -14,6 +14,7 @@ import sharedStyles from '../contract/shared.module.css'
 import styles from './conversation.module.css'
 
 const dismissedApplied = new Set<string>()
+const dismissKey = (sessionId: string | undefined, proposalId: string): string => `${sessionId ?? ''}:${proposalId}`
 export const clipText = (text: string, max = 32): string => {
   const chars = Array.from(text)
   return chars.length > max ? `${chars.slice(0, max).join('')}…` : text
@@ -25,6 +26,7 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
     const state = useCabinetState(store)
     const [busy, lock] = useBusyLock()
     const [riskPropId, setRiskPropId] = useState<string>()
+    const [revertArm, setRevertArm] = useState<string>()
     const [dockErr, setDockErr] = useState<string>()
     const [, bumpSeen] = useState(0)
     const activeSid = sessionId ?? mountedSid(ctx)
@@ -40,7 +42,7 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
     const pendingConflicts = currentMatter != null ? [] : pendingOf(state.conflicts)
     const proposals = (state.memoryProposals ?? []).filter(
       p => (p.status === 'pending' && (currentMatter == null || p.sessionId === activeSid))
-        || (p.status === 'applied' && !dismissedApplied.has(p.id) && (activeSid == null || p.sessionId === activeSid)),
+        || (p.status === 'applied' && !dismissedApplied.has(dismissKey(activeSid, p.id)) && (activeSid == null || p.sessionId === activeSid)),
     )
     const pendingGrowth = pendingOf(state.growthProposals).filter(p => currentMatter == null || p.sessionId === activeSid)
     const activeMatterUnread = currentMatter != null && isMatterUnread(currentMatter)
@@ -203,9 +205,9 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
             { dis: busy },
           ) : null,
           topProp.status === 'pending' ? dBtn(t('忽略', 'Ignore'), () => { run(store.resolveMemoryProposal(topProp.id, 'dismiss')) }, 'dsha-dock-mem-dismiss', { ghost: true, dis: busy }) : null,
-          topProp.status === 'applied' ? dBtn(t('撤回', 'Undo'), () => { run(store.resolveMemoryProposal(topProp.id, 'revert')) }, 'dsha-dock-mem-revert', { ghost: true, dis: busy }) : null,
+          topProp.status === 'applied' ? dBtn(revertArm === topProp.id ? t('再次点击确认撤回', 'Click again to undo') : t('撤回', 'Undo'), () => { if (revertArm !== topProp.id) { setRevertArm(topProp.id); setDockErr(t('撤回会删除已写入的记忆；再次点击确认。', 'Undo removes the written memory; click again to confirm.')); return } setRevertArm(undefined); run(store.resolveMemoryProposal(topProp.id, 'revert')) }, 'dsha-dock-mem-revert', { ghost: true, dis: busy }) : null,
           topProp.status === 'applied'
-            ? dBtn('×', () => { dismissedApplied.add(topProp.id); bumpSeen(n => n + 1) }, 'dsha-dock-mem-dismiss-applied', { ghost: true, aria: t('关闭提示', 'Dismiss') })
+            ? dBtn('×', () => { dismissedApplied.add(dismissKey(activeSid, topProp.id)); if (dismissedApplied.size > 200) dismissedApplied.clear(); bumpSeen(n => n + 1) }, 'dsha-dock-mem-dismiss-applied', { ghost: true, aria: t('关闭提示', 'Dismiss') })
             : null,
         ) : null}
         {topGrowth ? pill(

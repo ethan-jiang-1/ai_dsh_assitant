@@ -22,6 +22,7 @@ import {
   resolveDeliveredStatus,
   resolveEffectiveCapabilities,
   saveDispatchRecords,
+  trimDispatchRecords,
   wrapUntrustedExternalContent,
   type CabinetPresetId,
   type DispatchRecord,
@@ -244,7 +245,11 @@ export class DispatchCoordinator {
     const host = this.ctx.get('cabinetHost')
     if (host === undefined) return
     try {
-      saveDispatchRecords(host.dataDir, [...this.dispatches.values()])
+      const kept = trimDispatchRecords([...this.dispatches.values()])
+      saveDispatchRecords(host.dataDir, kept)
+      if (kept.length !== this.dispatches.size) {
+        this.dispatches.clear(); for (const record of kept) this.dispatches.set(record.dispatchId, record)
+      }
     } catch (err) {
       this.dispatchLog.warn(`failed to persist dispatches.json: ${err instanceof Error ? err.message : String(err)}`)
     }

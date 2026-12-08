@@ -13,7 +13,7 @@
  * @module dsh-smart-assistant/host/host-fs-gateway
  */
 import { createHash } from 'node:crypto'
-import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { isInsideDir, resolveCanonicalSync } from 'cabinet-core'
 
@@ -178,6 +178,12 @@ export function appendQuarantineDrafts(dataDir: string, seatId: string, lines: r
   if (lines.length === 0) return
   const draftPath = join(dataDir, 'advisors', seatId, 'pending-drafts.md')
   mkdirSync(dirname(draftPath), { recursive: true })
+  try {
+    if (statSync(draftPath).size > 256 * 1024) {
+      const tail = readFileSync(draftPath, 'utf8').slice(-128 * 1024)
+      writeFileSync(draftPath, tail, 'utf8')
+    }
+  } catch { /* missing file */ }
   appendFileSync(draftPath, `${lines.join('\n')}\n`, 'utf8')
 }
 
@@ -333,7 +339,7 @@ export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): Ing
     if (existsSync(oldAbs)) {
       const archiveDir = join(input.targetDir, '.archive')
       mkdirSync(archiveDir, { recursive: true })
-      const stamp = new Date().toISOString().replace(/[:.]/gu, '-').slice(0, 19)
+      const stamp = new Date().toISOString().replace(/[:.]/gu, '-')
       archivedAbsPath = join(archiveDir, `${stamp}-${input.supersedeFileName}`)
       renameSync(oldAbs, archivedAbsPath)
     }

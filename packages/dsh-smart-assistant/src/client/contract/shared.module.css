@@ -264,7 +264,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #fff;
+  color: var(--dsha-on-accent);
   font-size: 10px;
   font-weight: 700;
   line-height: 1;
@@ -285,7 +285,7 @@
   align-items: center;
   justify-content: center;
   background: var(--dsha-accent);
-  color: #fff;
+  color: var(--dsha-on-accent);
   font-size: 10px;
   font-weight: 700;
   line-height: 1;
@@ -330,7 +330,7 @@
   border-radius: 999px;
   corner-shape: round;
   background: #b45309;
-  color: #fff;
+  color: var(--dsha-on-accent);
   font-size: 8px;
   font-weight: 700;
   line-height: 1;
@@ -354,7 +354,7 @@ body[data-ds-dark-theme] .navBadge {
 .navBadge.info,
 body[data-ds-dark-theme] .navBadge.info {
   background: #2558d9;
-  color: #fff;
+  color: var(--dsha-on-accent);
 }
 
 .cabIn {

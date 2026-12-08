@@ -6,7 +6,7 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
-| （当前无活跃 issue） | — | 已结案问题见 [`../_archive/settled_issues/README.md`](../_archive/settled_issues/README.md) |
+| [261209-wave5-p2-sweep.md](261209-wave5-p2-sweep.md) | 待落地 | 第四轮审计 P2 全量清扫（a11y/性能/数据/UX/TS/宿主） |
 
 ## 写一张卡
 

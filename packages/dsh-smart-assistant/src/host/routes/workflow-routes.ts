@@ -44,6 +44,9 @@ export async function handleInbox(
     roster.dismissInboxArrival(arrival.id)
     return jsonRes({ ok: true, inboxArrivals: roster.getInboxArrivals() })
   }
+  if (arrival.status !== 'new') {
+    return jsonRes({ ok: false, error: `Inbox file was already ${arrival.status}; refusing to dispatch twice.` }, 409)
+  }
 
   const customPrompt = typeof body.prompt === 'string' && body.prompt.trim() !== '' ? body.prompt.trim() : undefined
   const inboxRoutine = roster.findEnabledInboxRoutine()

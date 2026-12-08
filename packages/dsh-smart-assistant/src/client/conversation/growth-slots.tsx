@@ -62,6 +62,7 @@ function scanTurnGrowth(snap: unknown, turnNum: number): TurnGrowthScan {
 function GrowthProposalCard({ store, proposal }: { store: CabinetClientStore; proposal: GrowthProposalRecord }): ReactElement {
   const [lang, t] = useT()
   const [bodyDraft, setBodyDraft] = useState(proposal.skillBody ?? '')
+  const [revertArm, setRevertArm] = useState(false)
   const [busy, lock] = useBusyLock()
   const act = (decision: 'confirm' | 'dismiss' | 'revert'): void => {
     lock(() => {
@@ -108,7 +109,7 @@ function GrowthProposalCard({ store, proposal }: { store: CabinetClientStore; pr
         : null,
       pending ? smBtn('ghost', t('忽略', 'Dismiss'), () => { act('dismiss') }, { key: 'dm', disabled: busy }) : null,
       proposal.status === 'applied' && proposal.kind === 'skill'
-        ? smBtn('outline', t('撤回', 'Revert'), () => { act('revert') }, { key: 'rv', disabled: busy })
+        ? smBtn('outline', revertArm ? t('再次点击确认撤回', 'Click again to revert') : t('撤回', 'Revert'), () => { if (!revertArm) { setRevertArm(true); toastWarn(t('撤回会删除已生效的技能文件；再次点击确认。', 'Revert deletes the applied skill file; click again to confirm.')); return } setRevertArm(false); act('revert') }, { key: 'rv', disabled: busy })
         : null,
     ], { key: 'acts' }),
   ], { 'data-testid': `dsha-growth-card-${proposal.id}` })

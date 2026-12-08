@@ -180,7 +180,7 @@ export async function handleGrowth(
       query,
       collections,
       ...(typeof body.collectionId === 'string' && body.collectionId.trim() !== '' ? { collectionId: body.collectionId.trim() } : {}),
-      limit: 8,
+      limit: 20,
     })
     return jsonOk({ backend: res.backend, indexedFiles: res.indexedFiles, hits: res.hits, gaps: growth.getKnowledgeGaps(seat) })
   }

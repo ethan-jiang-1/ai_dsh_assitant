@@ -52,3 +52,5 @@ export const fmtErr = (e: unknown, lang: ProductLang = currentProductLang()): st
   return /failed to fetch|networkerror|load failed|fetch failed|err_internet_disconnected/iu.test(s)
     ? tr('网络连接失败，无法连接幕僚服务，请检查网络或服务状态后重试。', 'Network error: unable to reach Cabinet service. Please check your connection and retry.', lang) : s
 }
+
+export const pluralEn = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`

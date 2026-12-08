@@ -284,12 +284,13 @@ export function checkHardGuardSync(
         howToFix: '仅允许 https://、http:// 与 about:blank；本地文件请使用受围栏检查的文件工具。',
       })
     }
-    if (toolName === 'web_fetch' && normalizeUrlCandidate(url) !== ABOUT_BLANK_URL) {
+    const urlFencedTool = toolName === 'web_fetch' || toolName.startsWith('mcp__') || toolName.startsWith('browser_')
+    if (urlFencedTool && normalizeUrlCandidate(url) !== ABOUT_BLANK_URL) {
       const ssrfReason = checkWebUrlSsrfSync(url)
       if (ssrfReason !== undefined) {
         return formatThreePartRefusal({
           reason: `SSRF 边界拦截：${ssrfReason}（${printableUrl(url)}）。`,
-          impact: '已阻止 web_fetch 访问本机回环、局域网/内网服务、云元数据地址或含内嵌凭据的目标。',
+          impact: '已阻止浏览器/抓取工具访问本机回环、局域网/内网服务、云元数据地址或含内嵌凭据的目标。',
           howToFix: '请仅抓取公网可访问的 http(s) 域名或公网地址；本机文件请使用受围栏检查的文件读取工具。',
         })
       }

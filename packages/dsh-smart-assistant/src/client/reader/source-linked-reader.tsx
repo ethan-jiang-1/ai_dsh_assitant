@@ -1,6 +1,6 @@
 /** Pure Source-Linked Reader with narrow right-sidebar dual-tab toggle (`核验结论与事实` ↔ `算术表与原文行号`). */
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
-import { useT } from '../contract/i18n'
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
+import { fmtErr, useT } from '../contract/i18n'
 import { MarkdownSafe } from '../contract/markdown-safe'
 import { cls } from '../contract/primitives'
 import sharedStyles from '../contract/shared.module.css'
@@ -33,7 +33,8 @@ function CodePre({
 }
 
 export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?: boolean }): ReactElement {
-  const [, t] = useT()
+  const uid = useId()
+  const [lang, t] = useT()
   const { reader, wide = false } = props
   const [pane, setPane] = useState<'summary' | 'evidence'>('summary')
   const [compact, setCompact] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768)
@@ -104,10 +105,10 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
       type="button"
       data-testid={testId}
       data-dsha-reader-tab="1"
-      id={testId}
+      id={`${uid}-${testId}`}
       role="tab"
       aria-selected={on}
-      aria-controls="dsha-reader-body"
+      aria-controls={`${uid}-dsha-reader-body`}
       tabIndex={on ? 0 : -1}
       className={cls(styles.readerTab, on && styles.on)}
       onClick={onClick}
@@ -119,7 +120,7 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
         const at = list.indexOf(event.currentTarget)
         const next = event.key === 'Home' ? 0 : event.key === 'End' ? list.length - 1 : event.key === 'ArrowRight' ? (at + 1) % list.length : (at - 1 + list.length) % list.length
         const target = list[next]
-        if (target !== undefined) { target.focus(); target.click() }
+        if (target !== undefined) target.focus()
       }}
     >
       {txt}
@@ -279,28 +280,28 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
           {reader.attributionBadge == null ? null : <span className={styles.readerPill}>{reader.attributionBadge}</span>}
         </div>
         {reader.bundleFiles && reader.bundleFiles.length > 1 && onSelFile ? (
-          <div className={styles.readerTabs} role="tablist" data-testid="dsha-reader-files">
+          <div className={styles.readerTabs} role="tablist" aria-label={t('文件切换', 'Files')} data-testid="dsha-reader-files">
             {reader.bundleFiles.map(f => tabBtn(f === reader.activeFile, `dsha-reader-file-${f}`, () => { selectFile(f) }, f, f))}
           </div>
         ) : null}
       </div>
       {reader.error != null ? (
         <div className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-reader-error">
-          <span>{reader.error}</span>
+          <span>{fmtErr(reader.error, lang)}</span>
           {reader.onRetry != null ? (
             <button type="button" onClick={reader.onRetry}>{t('重试', 'Retry')}</button>
           ) : null}
         </div>
       ) : null}
       {!wideView && hasEvidence ? (
-        <div className={styles.readerTabs} role="tablist">
+        <div className={styles.readerTabs} role="tablist" aria-label={t('阅读器视图', 'Reader views')}>
           {tabBtn(pane === 'summary', 'dsha-reader-tab-summary', () => { selectPane('summary') }, t('核验结论与事实', 'Facts & Conclusions'))}
           {tabBtn(pane === 'evidence', 'dsha-reader-tab-evidence', () => { selectPane('evidence') }, t('算术表与原文行号', 'Verify & Source'))}
         </div>
       ) : null}
       <div
         className={styles.readerBody}
-        id="dsha-reader-body"
+        id={`${uid}-dsha-reader-body`}
         role="tabpanel"
         {...(!wideView && hasEvidence ? { 'aria-labelledby': pane === 'evidence' ? 'dsha-reader-tab-evidence' : 'dsha-reader-tab-summary' } : {})}
         data-dsha-reader-body="1"

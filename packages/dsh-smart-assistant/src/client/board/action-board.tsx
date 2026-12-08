@@ -12,7 +12,7 @@ import { countAlertDispatches, findPrimarySeat, findSeatBySession, isDispatchRun
 import { injectSlots, matterDeliverableDirs, matterView, navBadgeIcon, openSessionAndClose } from '../contract/cards'
 import { openPrimaryAssistant } from '../contract/navigation'
 import type { ClientContext } from '../contract/contracts'
-import { fmtErr, tr, useProductLang } from '../contract/i18n'
+import { fmtErr, pluralEn, tr, useProductLang } from '../contract/i18n'
 import { CABINET_MEMORY_PANEL_ID, CABINET_PANEL_ID, CABINET_ROUTINES_PANEL_ID } from '../contract/ids'
 import { NIcon, NStateDot, cls, toastOk, toastWarn } from '../contract/primitives'
 import { mountedSid as getMountedSid, useMountedSessionId } from '../contract/runtime'
@@ -27,7 +27,7 @@ interface NativeSessionSummary {
   retainedBy?: { mainView?: number }
 }
 interface NativeSessionList { byId?: Readonly<Record<string, NativeSessionSummary | undefined>> }
-interface NativeSessionStatus { running?: boolean; pendingInteraction?: unknown; completed?: boolean }
+interface NativeSessionStatus { running?: boolean; pendingInteraction?: unknown; completionUnread?: boolean }
 interface NativeWorkspacesSnapshot { archivedSessionIds?: readonly string[] }
 
 export interface ActionBoardProps {
@@ -59,6 +59,9 @@ export function classifyMatterForBoard(
   const mv = matterView(matter, lang)
   const dsp = (state.activeDispatches ?? [])
     .find(d => (d.matterId === matter.matterId || d.fromSessionId === matter.sessionId) && isDispatchRunning(d))
+  if (nativeStatus?.completionUnread === true) {
+    return { matter, bucket: 'waiting', dot: 'warning', subText: tr('已完成，待你查看', 'Completed; review it', lang) }
+  }
   if (nativeStatus?.pendingInteraction != null || mv.awaiting) {
     return {
       matter,
@@ -81,7 +84,7 @@ export function classifyMatterForBoard(
   }
   const n = matterDeliverableDirs(state, matter).length
   const subText = n > 0
-    ? tr(`${n} 份成果 · 可归档`, `${n} deliverable(s) · ready`, lang)
+    ? tr(`${n} 份成果 · 可归档`, `${pluralEn(n, 'deliverable', 'deliverables')} · ready`, lang)
     : matter.status === 'turned'
       ? (unread ? tr('有新回复 · 可归档', 'New reply · ready', lang) : tr('已回复 · 可归档', 'Replied · ready', lang))
       : tr('已交卷 · 可归档', 'Ready to archive', lang)
@@ -337,7 +340,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                 className={styles.boardSrchBtn}
                 data-dsha-board-srch-btn="1"
                 data-testid="dsha-board-search-btn"
-                title={tr('搜索事项与话题 (Alt+⌘K)', 'Search matters & topics', lang)}
+                title={tr(`搜索事项与话题 (Alt+${typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl'}K)`, 'Search matters & topics', lang)}
                 aria-expanded={searchOpen || q !== ''}
                 aria-controls="dsha-board-search"
                 onClick={() => {
@@ -466,7 +469,7 @@ export function createFooterUtilities(
       return s !== undefined && s.id !== primary?.id
     })()
     const memCount = pendingOf(state.conflicts).length + pendingOf(state.memoryProposals).length + pendingOf(state.growthProposals).length
-    const routinesCount = (state.routines ?? []).filter(r => r.enabled).length
+    const routinesCount = (state.routines ?? []).filter(r => r.enabled && r.lastStatus === 'error').length
     const teamCount = countAlertDispatches(state)
     const items = [
       {
@@ -477,7 +480,7 @@ export function createFooterUtilities(
       {
         id: CABINET_ROUTINES_PANEL_ID, short: tr('规矩', 'Rules', lang), aria: tr('流程规则', 'Flow rules', lang),
         testId: 'dsha-footer-routines', badge: routinesCount, badgeId: 'dsha-nav-routines-badge',
-        infoBadge: true, icon: RuleGlyph, active: activePanelId === CABINET_ROUTINES_PANEL_ID,
+        infoBadge: false, icon: RuleGlyph, active: activePanelId === CABINET_ROUTINES_PANEL_ID,
       },
       {
         id: CABINET_PANEL_ID, short: tr('幕僚', 'Team', lang), aria: tr('我的幕僚', 'My Team', lang),

@@ -1621,6 +1621,7 @@ describe('Phase 3 native desktop UI slots', () => {
     await act(async () => { (mDock.el.querySelector('[data-testid="dsha-dock-mem-confirm"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     expect(mDock.el.querySelector('[data-testid="dsha-dock-mem-revert"]')?.textContent).toBe('撤回')
     await act(async () => { (mDock.el.querySelector('[data-testid="dsha-dock-mem-revert"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    await act(async () => { (mDock.el.querySelector('[data-testid="dsha-dock-mem-revert"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     expect(calls.some(c => c.url === 'api/cabinet.memory-proposal' && (c.body as { action?: string })?.action === 'revert')).toBe(true)
     mDock.unmount()
 

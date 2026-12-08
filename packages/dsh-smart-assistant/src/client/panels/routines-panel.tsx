@@ -127,7 +127,7 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
         </p>
       </div>,
       row([
-        smBtn('primary', t('新建规则', 'New Rule'), () => { setCreating((v) => { if (v) { setAdvancedOpen(false); setFormError(undefined) } return !v }) }, tid('dsha-routine-add', { key: 'add', icon: NIcon('Plus', 13) })),
+        smBtn('primary', t('新建规则', 'New Rule'), () => { setCreating((v) => { if (v) { setAdvancedOpen(false); setFormError(undefined) } else { requestAnimationFrame(() => { const form = document.querySelector('[data-testid="dsha-routine-form"]'); if (form instanceof HTMLElement) { form.scrollIntoView({ block: 'start' }); const input = form.querySelector('[data-testid="dsha-routine-title"]'); if (input instanceof HTMLElement) input.focus({ preventScroll: true }) } }) } return !v }) }, tid('dsha-routine-add', { key: 'add', icon: NIcon('Plus', 13) })),
         smBtn('ghost', t('去「自动化任务」', 'Open Automations'), openNativeSchedules, tid('dsha-routines-open-schedules', { key: 'sched', icon: NIcon('Clock', 14) })),
         primary?.currentSessionId
           ? smBtn('outline', t(`回到${primary.displayName}`, `Back to ${primary.displayName}`), () => { openSessionAndClose(ctx, primary.currentSessionId) },
