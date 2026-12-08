@@ -11,7 +11,7 @@ import type { CabinetClientStore, CabinetStateSnapshot } from '../contract/api'
 import { countAlertDispatches, findPrimarySeat, findSeatBySession, isDispatchRunning, isMatterUnread, pendingOf, useCabinetState } from '../contract/api'
 import { injectSlots, matterDeliverableDirs, matterView, navBadgeIcon, openSessionAndClose } from '../contract/cards'
 import { openPrimaryAssistant } from '../contract/navigation'
-import type { ClientContext } from '../contract/contracts'
+import type { ClientContext, SessionStatus } from '../contract/contracts'
 import { fmtErr, pluralEn, tr, useProductLang } from '../contract/i18n'
 import { CABINET_MEMORY_PANEL_ID, CABINET_PANEL_ID, CABINET_ROUTINES_PANEL_ID } from '../contract/ids'
 import { NIcon, NStateDot, cls, toastOk, toastWarn } from '../contract/primitives'
@@ -26,7 +26,6 @@ interface NativeSessionSummary {
   running?: boolean
   retainedBy?: { mainView?: number }
 }
-interface NativeSessionStatus { running?: boolean; pendingInteraction?: unknown; completionUnread?: boolean }
 interface NativeSessionList { byId?: Readonly<Record<string, NativeSessionSummary | undefined>> }
 interface NativeWorkspacesSnapshot { archivedSessionIds?: readonly string[] }
 
@@ -34,7 +33,7 @@ export interface ActionBoardProps {
   wide?: boolean
   expandSidebar?: () => void
   useSessions?: <T>(sel: (s: NativeSessionList) => T) => T
-  useSessionStatus?: <T>(sel: (s: ReadonlyMap<string, NativeSessionStatus>) => T) => T
+  useSessionStatus?: <T>(sel: (s: ReadonlyMap<string, SessionStatus>) => T) => T
   useWorkspaces?: <T>(sel: (s: NativeWorkspacesSnapshot) => T) => T
   usePanelInfo?: <T>(sel: (s: { activePanelId: string | null }) => T) => T
 }
@@ -50,7 +49,7 @@ export interface BoardMatterEntry {
 export function classifyMatterForBoard(
   matter: MatterRecord,
   state: CabinetStateSnapshot,
-  nativeStatus: NativeSessionStatus | undefined,
+  nativeStatus: SessionStatus | undefined,
   nativeSummary: NativeSessionSummary | undefined,
   nativeArchived: boolean,
   lang: 'zh' | 'en',

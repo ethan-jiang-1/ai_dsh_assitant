@@ -80,7 +80,7 @@ opened: 2026-12-09
 - [x] T4 `MatterStatus`（移除不可达 done；opening/error 是工具阶段，保留） 表含 `opening/done/error` 三个不可达状态。
 - [x] T5 `useCabinetState` 手写订阅，迁移 `useSyncExternalStore` 或至少消除撕裂。
 - [x] T6 `dismissedApplied` 模块级无界、跨会话。
-- [ ] T7 contract mirror gate（**不做**：需扩 Gate 2 上游镜像表；另卡） 只覆盖 6/14，新增 NativeSessionStatus 等镜像守卫。
+- [x] T7 contract mirror gate（SessionStatus 已迁入 contracts.ts 并接入 Gate 2） 只覆盖 6/14，新增 NativeSessionStatus 等镜像守卫。
 - [ ] T8 `@types/node`（**不做**：需升依赖并重装锁；另卡） 22 与运行时 Node 24 不匹配。
 
 ### 宿主次级安全
@@ -107,7 +107,7 @@ opened: 2026-12-09
 | **S2 · 性能/订阅** | P1–P4 | 已验收 | P1 派生 signal 窄修；P2/P3(部分)/P4 已修 |
 | **S3 · 数据/编辑器** | D1–D12 | 已验收 | D1/D4 已补；D7 不做 |
 | **S4 · 视觉/i18n** | U1–U13 | 已验收 | 对比度/枚举/日期/复数/平台键 |
-| **S5 · TS/契约** | T1–T8 | 大部分完成 | T1/T2/T3/T4/T5/T6 已修；T7/T8 不做 |
+| **S5 · TS/契约** | T1–T8 | 大部分完成 | T1–T7 已修；T8 不做 |
 | **S6 · 宿主次级安全** | H1–H3 | 已验收 | 负控 + 路由 spec |
 | **S7 · 全链验证** | check + check:ui + 定向 CDP | 部分完成 | `pnpm check` 598/598+17/17 绿；`pnpm cdp:journeys` 12/12 绿；`pnpm check:ui` J9 偶发超时，未写假绿 |
 
@@ -129,3 +129,5 @@ opened: 2026-12-09
 - 2026-12-09 07:22：D1（按 store 恢复草稿）、D4（unsupported inbox 提示）、T2（删死 keepMainSession）、T4（移除不可达 done）完成；`pnpm build` + `pnpm verify` 17/17 绿。剩余仅 P1/D7/T7/T8 四项结构性项，明确不做并另卡。
 
 - 2026-12-09 07:34：P1 sidebar 行组件改为 `useCabinetSignal` 派生订阅，相关字段不变不重渲染；`pnpm check` 598/598+17/17 绿。剩余 D7/T7/T8 三项结构性 P2。
+
+- 2026-12-09 07:37：T7 完成——`SessionStatus` 镜像进 `contracts.ts` 并加入 Gate 2 上游映射，`pnpm verify` 17/17 绿。剩余 D7/T8。

@@ -1003,6 +1003,7 @@ export const CONTRACT_MIRROR_UPSTREAM: Readonly<Record<string, readonly string[]
   SidebarRightTabInfo: ['vendor/dsh/packages/client/ui-sidebar-right/lib/types/client/contract/slots.d.ts'],
   CommandContribution: ['vendor/dsh/packages/client/ui-commands/lib/types/client/contract.d.ts'],
   CommandUiContract: ['vendor/dsh/packages/client/ui-commands/lib/types/client/contract.d.ts'],
+  SessionStatus: ['vendor/dsh/packages/client/ui-session/lib/types/client/index.d.ts'],
 }
 
 /** `interfaceName -> member -> isOptional`, read off an interface declaration. */

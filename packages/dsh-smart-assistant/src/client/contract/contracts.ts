@@ -166,3 +166,10 @@ export interface ClientContext {
     }
   }
 }
+
+/** Mirror of native `ui-session` `SessionStatus` used by the sidebar board. */
+export interface SessionStatus {
+  readonly running: boolean | undefined
+  readonly pendingInteraction: unknown
+  readonly completionUnread: boolean
+}
