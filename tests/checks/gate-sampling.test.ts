@@ -52,5 +52,10 @@ describe('gate sampling layer', () => {
     }
     expect(status, `probe:gates failed\n${stdout}`).toBe(0)
     expect(stdout).toContain('符合预期')
-  }, 180_000)
+    // This asserts the probe table's correctness, not its speed: one real defect probe per gate, each
+    // cloning the repo and running the fast gate entry. Measured wall time on an arm64 laptop is ~100s
+    // idle, 190–310s when the full suite's forks compete, and >465s on a host under load average 50.
+    // The ceiling is therefore a hang guard with ~6x headroom over the nominal cost, not a performance
+    // budget; a genuinely stuck probe still fails here. Re-measure before changing the probe count.
+  }, 600_000)
 })

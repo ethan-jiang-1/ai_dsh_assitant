@@ -127,6 +127,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
     const lang = useProductLang()
     const state = useCabinetState(store)
     const wide = props.wide !== false
+    const expandSidebar = props.expandSidebar
     const [archOpen, setArchOpen] = useState(false)
     const [searchOpen, setSearchOpen] = useState(false)
     const [query, setQuery] = useState('')
@@ -145,10 +146,10 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
       if (typeof window === 'undefined') return undefined
       const closed = (): boolean => boardRef.current?.closest('[inert], [data-sidebar-collapsed]') != null
       const onSearch = (): void => {
-        if (!wide) { focusOnExpand.current = true; props.expandSidebar?.(); return }
+        if (!wide) { focusOnExpand.current = true; expandSidebar?.(); return }
         if (!closed()) { openSearch(); return }
         focusOnExpand.current = true
-        props.expandSidebar?.()
+        expandSidebar?.()
         setSearchOpen(true)
         const poll = (n: number): void => {
           if (!focusOnExpand.current) return
@@ -159,7 +160,7 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
       }
       window.addEventListener('dsha:board-search', onSearch)
       return () => { window.removeEventListener('dsha:board-search', onSearch) }
-    }, [wide, props.expandSidebar])
+    }, [wide, expandSidebar])
 
     const sessionsById = props.useSessions ? (props.useSessions(s => s.byId) ?? {}) : {}
     const statusMap = props.useSessionStatus ? props.useSessionStatus(s => s) : undefined

@@ -37,7 +37,7 @@ harness commands. This skill selects this repo's commands.
 - **Browser rendering is not proven by unit tests alone.** `tests/client/*.spec.ts` exercises the
   slot registrations, Cabinet panel, and `SourceLinkedReader` in Vitest, which is fast and repeatable
   but does not render the live DSH bundle. When changing browser layout, routes, or client slots,
-  also run `pnpm start` (`webui-preflight.mjs`) plus `pnpm walk:dirty` (isolated dirty-state CDP
+  also run `pnpm start` (`webui-preflight.ts`) plus `pnpm walk:dirty` (isolated dirty-state CDP
   walk checking UI↔disk reconciliation, opaque dock banners, raw `<!--` leaks, and Reader fidelity)
   or `pnpm cdp:journeys` / `pnpm shots`.
 - **Sweep sibling surfaces before closing a fix.** When fixing a bug in a UI control, security
@@ -68,7 +68,7 @@ harness commands. This skill selects this repo's commands.
 - **An evidence set that covers one state cannot catch a state bug.** When a claim is conditional
   ("only when X"), the evidence must include the **complementary case** (not-X), not one more
   instance of X.
-- **Point instrument checks at the target, not at the runner.** `webui-preflight.mjs` checks the
+- **Point instrument checks at the target, not at the runner.** `webui-preflight.ts` checks the
   served instance through its authenticated cookie (boot graph, bundle registration, Remote
   namespaces); it must not be pointed at a different instance or an unrelated DSH home.
 

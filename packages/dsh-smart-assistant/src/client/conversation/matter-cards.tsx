@@ -34,34 +34,41 @@ const queuedReplyIds = (inbox: unknown): Set<string> => {
   return out
 }
 
+function readPendingQuestions(
+  ctx: ClientContext,
+  sessionId: string | undefined,
+  submitted: readonly string[],
+): readonly NativePendingQuestion[] {
+  if (sessionId == null) return []
+  const sessions = readOptionalService(ctx, 'sessions')
+  const proj = sessions?.binding?.(sessionId)?.session?.projections
+  const lv = sessions?.list?.getSnapshot().projectionsBySession?.[sessionId]?.values
+  const snap = (proj?.faceOf?.('userQuestions')?.getSnapshot() ?? lv?.userQuestions) as { active?: readonly NativePendingQuestion[] } | undefined
+  const q = queuedReplyIds(proj?.faceOf?.('inbox')?.getSnapshot() ?? lv?.inbox)
+  const rawActive = snap?.active
+  const activeList: readonly NativePendingQuestion[] = Array.isArray(rawActive) ? (rawActive as readonly NativePendingQuestion[]) : []
+  return activeList.filter(x => !submitted.includes(x.callId) && !(x.state === 'continued' && q.has(x.callId)))
+}
+
 function useNativePendingQuestions(
   ctx: ClientContext,
   sessionId: string | undefined,
   submitted: readonly string[],
 ): readonly NativePendingQuestion[] {
   const [svcEpoch, bumpSvc] = useState(0)
-  useEffect(() => subscribeOptionalServices(ctx, () => { bumpSvc(n => n + 1) }), [ctx.root])
-  const readActive = (): readonly NativePendingQuestion[] => {
-    if (sessionId == null) return []
-    const sessions = readOptionalService(ctx, 'sessions')
-    const proj = sessions?.binding?.(sessionId)?.session?.projections
-    const lv = sessions?.list?.getSnapshot().projectionsBySession?.[sessionId]?.values
-    const snap = (proj?.faceOf?.('userQuestions')?.getSnapshot() ?? lv?.userQuestions) as { active?: readonly NativePendingQuestion[] } | undefined
-    const q = queuedReplyIds(proj?.faceOf?.('inbox')?.getSnapshot() ?? lv?.inbox)
-    const rawActive = snap?.active
-    const activeList: readonly NativePendingQuestion[] = Array.isArray(rawActive) ? (rawActive as readonly NativePendingQuestion[]) : []
-    return activeList.filter(x => !submitted.includes(x.callId) && !(x.state === 'continued' && q.has(x.callId)))
-  }
-  const [active, setActive] = useState<readonly NativePendingQuestion[]>(readActive)
+  useEffect(() => subscribeOptionalServices(ctx, () => { bumpSvc(n => n + 1) }), [ctx])
+  const submittedSig = submitted.join(',')
+  const [active, setActive] = useState<readonly NativePendingQuestion[]>(() => readPendingQuestions(ctx, sessionId, submitted))
   useEffect(() => {
-    setActive(readActive())
+    const submittedNow = submittedSig === '' ? [] : submittedSig.split(',')
+    setActive(readPendingQuestions(ctx, sessionId, submittedNow))
     if (sessionId == null) return undefined
     const sessions = readOptionalService(ctx, 'sessions')
     const proj = sessions?.binding?.(sessionId)?.session?.projections
-    const sync = (): void => { setActive(readActive()) }
+    const sync = (): void => { setActive(readPendingQuestions(ctx, sessionId, submittedNow)) }
     const ds = [proj?.faceOf?.('userQuestions')?.subscribe(sync), proj?.faceOf?.('inbox')?.subscribe(sync), sessions?.list?.subscribe?.(sync)]
     return () => { ds.forEach(d => d?.()) }
-  }, [sessionId, svcEpoch, submitted.join(',')])
+  }, [ctx, sessionId, svcEpoch, submittedSig])
   return active
 }
 
@@ -149,7 +156,8 @@ function MatterCard({
   const [uqCustom, setUqCustom] = useState<Readonly<Record<string, string>>>({})
   const [uqSubmitted, setUqSubmitted] = useState<readonly string[]>([])
   const [busy, lock] = useBusyLock()
-  useEffect(() => { if (phase === 'result' && (matterId || sessionId) && matter == null) void store.refresh(true) }, [phase, matterId, sessionId, matter == null])
+  const matterMissing = matter == null
+  useEffect(() => { if (phase === 'result' && (matterId || sessionId) && matterMissing) void store.refresh(true) }, [phase, matterId, sessionId, matterMissing, store])
 
   const initSeatId = kv.initialSeat ?? (typeof args.initialSeat === 'string' ? args.initialSeat.trim() : undefined)
   const initSeat = initSeatId ? state.manifest.seats.find(s => s.id === initSeatId) : undefined

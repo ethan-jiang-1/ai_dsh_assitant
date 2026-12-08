@@ -7,12 +7,12 @@ settled: 2026-12-07
 # 重构：[1/3 · Phase 0+1] 搭建对齐 `vendor/dsh` 的 Oxlint/jscpd/pre-commit 基座、6 项结构守卫与产品包清债
 
 > 立卡：2026-12-07 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 审查：agent ｜ 可关闭：是 ｜ 结案：2026-12-07
-> 来源与授权：**本卡源自定性调研 [261207-typescript-alignment-with-vendor-dsh](../../research/261207-typescript-alignment-with-vendor-dsh/README.md)（[原则与 ADR 核查](../../research/261207-typescript-alignment-with-vendor-dsh/261207-dsh-ts-alignment-principles-and-adr-check.md)、[实盘语言审计](../../research/261207-typescript-alignment-with-vendor-dsh/261207-assistant-language-audit.md)、[三卡重构路线图](../../research/261207-typescript-alignment-with-vendor-dsh/261207-assistant-ts-refactoring-roadmap.md)）；由维护者授权按 `## 切片台账` 执行并全量收口验收。**
+> 来源与授权：**本卡源自定性调研 [261207-typescript-alignment-with-vendor-dsh](../research/261207-typescript-alignment-with-vendor-dsh/README.md)（[原则与 ADR 核查](../research/261207-typescript-alignment-with-vendor-dsh/261207-dsh-ts-alignment-principles-and-adr-check.md)、[实盘语言审计](../research/261207-typescript-alignment-with-vendor-dsh/261207-assistant-language-audit.md)、[三卡重构路线图](../research/261207-typescript-alignment-with-vendor-dsh/261207-assistant-ts-refactoring-roadmap.md)）；由维护者授权按 `## 切片台账` 执行并全量收口验收。**
 > 持久化去向：按 [`notes/AGENTS.md`](../../../notes/AGENTS.md) 默认 `none`（不新建重复 Note，[`2026-12-03-anti-drift-guardrails.md`](../../../notes/implemented/process/2026-12-03-anti-drift-guardrails.md) 为既定守卫决策 owner），现行门禁与命令文档已就地更新至 [`docs/policy.md`](../../../docs/policy.md)、[`docs/reference/commands.md`](../../../docs/reference/commands.md)、[`checks/gates/README.md`](../../../checks/gates/README.md) 与 [`tools/maintenance/README.md`](../../../tools/maintenance/README.md)。
 
 ## 外部结果三要素
 
-- **触发**：人类维护者点名授权执行本卡（可单独止步于本卡拿 ~80% Tier A 工程红利，或继续解锁下游 [ts-02](../../issues/261207-ts-02-client-dual-face-tsx-and-css-modules.md) 与 [ts-03](../../issues/261207-ts-03-scripts-and-checks-ts-convergence.md)）。
+- **触发**：人类维护者点名授权执行本卡（可单独止步于本卡拿 ~80% Tier A 工程红利，或继续解锁下游 [ts-02](./261207-ts-02-client-dual-face-tsx-and-css-modules.md) 与 [ts-03](./261207-ts-03-scripts-and-checks-ts-convergence.md)）。
 - **用户与维护者得到**：一套与 [`vendor/dsh`](../../../vendor/UPSTREAM.md)（`dsh-v0.2.2-rc.5`）同口径的高速类型感知 Lint（`oxlint` + `oxlint-tsgolint` + `sonarjs` + `@stylistic`）与克隆检测（`jscpd`）、秒级 `pre-commit` 拦截、阻断全仓新增 `.mjs` 与结构回潮的 6 项机械守卫，以及完成全部产品包与 TS 测试（`163` 个 `.ts` 文件：`cabinet-core` + `host` + `client` + `tests/**/*.spec.ts`）零告警/零克隆/极简入口的洁净基线——且**零产品外部 UI/行为变化、零 `vendor/dsh/` 改动**。
 - **完成条件**：`pnpm typecheck && pnpm lint && pnpm dup && pnpm test && pnpm verify && pnpm probe:gates && pnpm cdp:journeys` 全部绿灯，6 项新守卫在 `tests/checks/v2-gates.test.mjs` 全部走过「先红后绿」负例证明，`git -C vendor/dsh status --short` 为空。
 
@@ -38,10 +38,10 @@ settled: 2026-12-07
 
 ## 已知与未决
 
-- **ADR 三步核查结论（全部已核实，见 [原则与 ADR 核查](../../research/261207-typescript-alignment-with-vendor-dsh/261207-dsh-ts-alignment-principles-and-adr-check.md) §三）**：
+- **ADR 三步核查结论（全部已核实，见 [原则与 ADR 核查](../research/261207-typescript-alignment-with-vendor-dsh/261207-dsh-ts-alignment-principles-and-adr-check.md) §三）**：
   - 严守 [`vendor/UPSTREAM.md`](../../../vendor/UPSTREAM.md)（零改 `vendor/dsh/`）、[`notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md`](../../../notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md)（**拒 Tier B 覆盖率 KPI、禁 retry**）、[`notes/rejected/process/2026-11-30-note-existence-number-and-doc-wordcount-gates.md`](../../../notes/rejected/process/2026-11-30-note-existence-number-and-doc-wordcount-gates.md) 与 [`docs/policy.md` §二.5](../../../docs/policy.md#L34)（**不增脱离运行时的纯文档/词数元门禁**）、[`notes/implemented/process/2026-12-03-anti-drift-guardrails.md`](../../../notes/implemented/process/2026-12-03-anti-drift-guardrails.md)（新结构守卫折入既有 16 条门禁分组并在 `checks/verify/verify-checks.mjs` 接线）、[`notes/rejected/architecture/2026-11-27-thirdparty-plugin-assembly-and-ecosystem-deps.md`](../../../notes/rejected/architecture/2026-11-27-thirdparty-plugin-assembly-and-ecosystem-deps.md)（全部新依赖只进根 `devDependencies`）。
 - **已拍板关键细节**：
-  - `src/client/` 迁 `.tsx` + `*.module.css` + 双编译面故意**不塞入本卡**，由 [ts-02](../../issues/261207-ts-02-client-dual-face-tsx-and-css-modules.md) 独立承担，但本卡先帮 Client 清掉 `oxlint` 告警、冗余分支、`max-len > 140` 与 3 条跨域边，并顺手让 `verify-client-domain-graph` 将 `chrome/` 识别为契约层（`ts-02` 再演进至 `contract/`）；
+  - `src/client/` 迁 `.tsx` + `*.module.css` + 双编译面故意**不塞入本卡**，由 [ts-02](./261207-ts-02-client-dual-face-tsx-and-css-modules.md) 独立承担，但本卡先帮 Client 清掉 `oxlint` 告警、冗余分支、`max-len > 140` 与 3 条跨域边，并顺手让 `verify-client-domain-graph` 将 `chrome/` 识别为契约层（`ts-02` 再演进至 `contract/`）；
   - Host `30` 处 `ownEvents()`/`snapshotEvents()` 严格遵循上游 [`2026-09-09` Note](../../../vendor/dsh/.agents/notes/implemented/architecture/2026-09-09-deprecate-synchronous-session-event-reads.md)：先评估是否可安全改为基于投影/增量流，确需暂保留的既有调用点加行级 `// oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy`，绝不关全仓 `no-deprecated`；
   - `pnpm` 锁文件与运行期依赖：`packages/dsh-smart-assistant/package.json` `dependencies` 保持仅 `"yaml": "^2.8.1"`。
 - **未决项**：无（本卡已全部验收结案，可继续推进下游 `ts-02` / `ts-03`）。
@@ -116,7 +116,7 @@ settled: 2026-12-07
 - **为什么合并“基座 + 6 守卫 + 产品包 103 文件清债”为一卡，而不只建配置文件？**
   如果不当场把产品包告警、克隆、多余入口导出与 3 条 Client 跨域边清掉，就不得不在配置与守卫里留下一大堆豁免白名单，制造二次债务；一次性清零（并将 `tests/` 同步纳管）后，全仓 `pnpm lint` 与 `pnpm dup` 直接无白名单 0 告警落地。
 - **为什么暂不把 Client `26 .ts -> .tsx + *.module.css` 放进本卡？**
-  剥离为 [ts-02](../../issues/261207-ts-02-client-dual-face-tsx-and-css-modules.md) 独立承担，本卡可在零 UI/构建管线爆破下率先上线工程基座与停血守卫。
+  剥离为 [ts-02](./261207-ts-02-client-dual-face-tsx-and-css-modules.md) 独立承担，本卡可在零 UI/构建管线爆破下率先上线工程基座与停血守卫。
 - **为什么不引入 `vendor/dsh` Tier B（逐文件 100% 覆盖率门槛）？**
   与本仓 [`notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md`](../../../notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md) 冲突。
 

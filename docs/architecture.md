@@ -60,7 +60,7 @@ packages/
 | `host/dispatch-coordinator.ts` | `cabinet_ask` 派单账本、防抖合并结算、防无限自激、归档中断与活跃等待句柄 |
 | `host/host-fs-gateway.ts` | 宿主受控目录/交付物读取（含软链越界拦截）、知识库受控入库与 `.archive/` 替代、唯一记忆写入入口与 `<cabinetHome>/shared/verification-receipts.json` 主机核验收据 |
 | `host/growth-coordinator.ts` | 通用 `cabinet-host` 能力成长协调器（`propose_skill` / `ingest_knowledge` 工具生命周期、`shared/growth-proposals.json` 确认/撤回、交付坐标反查与工具结果事件确定性遥测） |
-| `client/sidebar-slots.ts` | `document.documentElement.dataset.dshaSurface` 根级 `ctx.effect` 单一读写主权（覆盖空白会话与 Hero 卸载场景） |
+| `client/sidebar-slots.tsx` | `document.documentElement.dataset.dshaSurface` 根级 `ctx.effect` 单一读写主权（覆盖空白会话与 Hero 卸载场景） |
 
 ## 四、外部依赖边界
 
@@ -70,5 +70,5 @@ packages/
 
 ## 五、关键决策与已否决路线（唯一正本在 `notes/`）
 
-- **架构正本**：[V2 纪元切代与双包分层](../notes/implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md) · [薄宿主单责协调、结构防呆与真接缝验证转向](../notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md) · [幕僚显性蓝图包、DSH 原生能力裁剪与一等知识库架构](../notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md) · [升级 DSH 0.2.2 架构边界与分发版本 0.3.0](../notes/implemented/architecture/2026-12-06-dsh-022-migration-and-boundaries.md) · [多事项上下文隔离与原生隔离子代理](../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md)
+- **架构正本**：[V2 纪元切代与双包分层](../notes/implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md) · [薄宿主单责协调、结构防呆与真接缝验证转向](../notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md) · [幕僚显性蓝图包、DSH 原生能力裁剪与一等知识库架构](../notes/implemented/architecture/2026-12-05-explicit-cabinet-blueprint-and-native-scoping.md) · [升级 DSH 0.2.2 架构边界与分发版本 0.3.0](../notes/implemented/architecture/2026-12-06-dsh-022-migration-and-boundaries.md) · [多事项上下文隔离与原生隔离子代理](../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md) · [client 契约层手写 type-only 镜像边界](../notes/implemented/architecture/2026-12-08-client-contract-mirror-boundary.md)
 - **已否决禁区（重提前先读重启条件）**：[V1 外置语义服务 / 工单内核 / 自绘外壳](../notes/rejected/architecture/2026-11-27-v1-pivot.md) · [直接拼装高星第三方生态插件](../notes/rejected/architecture/2026-11-27-thirdparty-plugin-assembly-and-ecosystem-deps.md)

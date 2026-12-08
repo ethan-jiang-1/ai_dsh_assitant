@@ -524,12 +524,17 @@ export function createMatterHeaderBack(
   }
 }
 
-function syncSurfaceDataset(state: ReturnType<CabinetClientStore['getSnapshot']>, activeSid: string | undefined): void {
-  if (typeof document === 'undefined') return
+/** Single source for the warm-paper surface discriminator; the dataset itself is written by its owner. */
+function surfaceKind(state: ReturnType<CabinetClientStore['getSnapshot']>, activeSid: string | undefined): 'matter' | 'specialist' | 'lobby' {
   const primary = findPrimarySeat(state)
   const seat = activeSid ? findSeatBySession(state, activeSid) : undefined
   const matter = findMatterBySession(state, activeSid)
-  document.documentElement.dataset.dshaSurface = matter != null ? 'matter' : seat != null && seat.id !== primary?.id ? 'specialist' : 'lobby'
+  return matter != null ? 'matter' : seat != null && seat.id !== primary?.id ? 'specialist' : 'lobby'
+}
+
+function syncSurfaceDataset(state: ReturnType<CabinetClientStore['getSnapshot']>, activeSid: string | undefined): void {
+  if (typeof document === 'undefined') return
+  document.documentElement.dataset.dshaSurface = surfaceKind(state, activeSid)
 }
 
 export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStore): (props: { sessionId?: string }) => ReactElement | null {
@@ -538,12 +543,17 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
     const [archiving, lockArchive] = useBusyLock()
     const state = useCabinetState(store)
     const activeSid = sessionId ?? mountedSid(ctx)
-    useEffect(() => { store.probeUnknownSession(activeSid) }, [activeSid, state.ready])
+    const ready = state.ready
+    useEffect(() => { store.probeUnknownSession(activeSid) }, [activeSid, ready])
     const seat = activeSid ? findSeatBySession(state, activeSid) : undefined
     const primary = findPrimarySeat(state)
     const matter = findMatterBySession(state, activeSid)
     const isTopic = isPrimaryTopicSession(state, activeSid)
-    useEffect(() => { syncSurfaceDataset(state, activeSid) }, [matter != null, seat?.id, primary?.id, activeSid])
+    const surface = surfaceKind(state, activeSid)
+    useEffect(() => {
+      if (typeof document === 'undefined') return
+      document.documentElement.dataset.dshaSurface = surface
+    }, [surface])
 
     const specialists = state.manifest.seats.filter(s => s.disabled !== true && s.id !== primary?.id)
     const pendingConflicts = pendingOf(state.conflicts).length

@@ -1,5 +1,5 @@
 /** Chinese product brand (`sidebar.brand.*`) with safe return-to-primary click interception and Home redirect panel. */
-import { useEffect, useRef, type MouseEvent as ReactMouseEvent, type ReactElement, type SVGProps } from 'react'
+import { useCallback, useEffect, useRef, type MouseEvent as ReactMouseEvent, type ReactElement, type SVGProps } from 'react'
 import { findPrimarySeat, findSeatBySession, scopeSessionContext, useCabinetState, type CabinetClientStore } from '../contract/api'
 import { archiveMatterWithToast, injectSlots } from '../contract/cards'
 import { openPrimaryAssistant } from '../contract/navigation'
@@ -70,17 +70,20 @@ export function CabinetHeroBrandMark({ size = 34 }: { size?: number }): ReactEle
 
 const brandBtnAria = new WeakMap<Element, { orig: string | null; count: number }>()
 
+/** Minimal native event surface the brand anchor needs to intercept before DSH handles it. */
+type PreventableEvent = { preventDefault?: () => void; stopPropagation?: () => void; stopImmediatePropagation?: () => void }
+
 function useBrandAnchor(ctx: ClientContext, store: CabinetClientStore, checkRail: boolean) {
   const ref = useRef<HTMLSpanElement | null>(null)
   const lang = useProductLang()
-  const trigger = (el?: { closest?: (s: string) => unknown } | null): boolean =>
-    !(checkRail && typeof el?.closest === 'function' && el.closest('[class*="railMark"]') !== null)
-  const fire = (e: { preventDefault?: () => void; stopPropagation?: () => void; stopImmediatePropagation?: () => void }): void => {
+  const trigger = useCallback((el?: { closest?: (s: string) => unknown } | null): boolean =>
+    !(checkRail && typeof el?.closest === 'function' && el.closest('[class*="railMark"]') !== null), [checkRail])
+  const fire = useCallback((e: PreventableEvent): void => {
     e.preventDefault?.()
     e.stopPropagation?.()
     e.stopImmediatePropagation?.()
     openPrimaryAssistant(ctx, store)
-  }
+  }, [ctx, store])
   useEffect(() => {
     const btn = ref.current?.closest('button')
     if (!btn || !trigger(ref.current)) return undefined
@@ -103,7 +106,7 @@ function useBrandAnchor(ctx: ClientContext, store: CabinetClientStore, checkRail
         else btn.removeAttribute('aria-label')
       }
     }
-  }, [lang])
+  }, [lang, trigger, fire])
   return {
     ref,
     onClick: (e: ReactMouseEvent<HTMLSpanElement>) => {

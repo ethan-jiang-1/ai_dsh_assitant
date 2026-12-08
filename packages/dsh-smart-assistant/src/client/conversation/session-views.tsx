@@ -310,12 +310,14 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
       : (effectiveSeat != null ? [`advisors/${effectiveSeat.id}/MEMORY.md`] : [])
     const proposalSig = (state.memoryProposals ?? []).map(p => `${p.id}:${p.status}`).join(',')
     const conflictSig = state.conflicts.map(c => `${c.id}:${c.status}`).join(',')
+    const keysSig = keysToLoad.join('|')
     useEffect(() => {
-      if (!keysToLoad.length) return undefined
+      if (keysSig === '') return undefined
+      const keys = keysSig.split('|')
       let off = false
-      void loadFilesMap(store, keysToLoad).then((map) => { if (!off) setFiles(map) })
+      void loadFilesMap(store, keys).then((map) => { if (!off) setFiles(map) })
       return () => { off = true }
-    }, [keysToLoad.join('|'), state.manifest.revision, conflictSig, proposalSig])
+    }, [keysSig, state.manifest.revision, conflictSig, proposalSig])
 
     const run = (work: Promise<unknown>, okMsg: string): void => {
       if (busyRef.current) return

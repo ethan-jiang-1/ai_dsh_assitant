@@ -45,7 +45,7 @@ Whenever a client slot shadows, replaces, or trims a native DSH surface (for exa
 ## 6-Blade UI Feature-Exit Checklist (Before Calling Any UI Change Done)
 
 1. **Right-column / panel physics (`walk:dirty` 5 viewports)**: Does `pnpm walk:dirty` pass zero overflow, zero occlusion, zero icon-button squish, and valid `elementFromPoint` hit targets across `1440×900`, `1280×800`, `1024×768`, `1024×560`, and 200%-zoom equivalent `720×450` (including tabs inside My Team, Memory Hub, Routines, and Right Reader)?
-2. **Locale purity (`en` & `zh`)**: Under `en-US`, do zero CJK characters leak into rendered slots (`tests/client/slot-runtime-integration.spec.ts` Contract 1 & `geometry-invariants.mjs` `nonCjkLocalePurity`)?
+2. **Locale purity (`en` & `zh`)**: Under `en-US`, do zero CJK characters leak into rendered slots (`tests/client/slot-runtime-integration.spec.ts` Contract 1 & `geometry-invariants.ts` `nonCjkLocalePurity`)?
 3. **Double-click & draft concurrency**: Are all create/save/confirm buttons guarded by a synchronous `busyRef` single-flight lock, and do panel switches/closings guard dirty text (`tests/client/ux-invariants-contracts.spec.ts`)?
 4. **Shortcuts & Brand safety**: Do `Alt+Meta+A/N/K` and clicking Brand keep primary Lobby/Home safe without spawning orphan sessions (`cdp:journeys` J8, J10)?
 5. **Cross-panel reader handoff & reload**: Does opening a deliverable from My Team / Matter / Memory Hub mount the live `RightbarSeat` even under throttled `rAF` or session switching, and survive a real `Page.reload()` (`cdp:journeys` J9)?
@@ -56,7 +56,7 @@ Whenever a client slot shadows, replaces, or trims a native DSH surface (for exa
 1. `pnpm build` — the dev profile links the package and the composition consumes `lib/`.
 2. Restart the web UI (`pnpm dsh` defaults to `<DSH_HOME>/cabinet/desk`, keeping repo `AGENTS.md` isolated; pass `ASSISTANT_SESSION_CWD` to use a one-off scratch desk):
    `mkdir -p runtime/tmp/scratch/client-ui && ASSISTANT_SESSION_CWD=$(mktemp -d "$PWD/runtime/tmp/scratch/client-ui/session-cwd-XXXXXX") node <repo>/tools/dev/dsh.ts --profile dev --port 0 --no-open`.
-3. `node probes/cdp/webui-preflight.mjs '<url with token>'` — green before a human opens it. It checks auth, that every combo parses, that our bundle registers, that the boot graph is satisfiable, and that every `remote.<ns>` we inject exists in the Remote manifest.
+3. `node probes/cdp/webui-preflight.ts '<url with token>'` — green before a human opens it. It checks auth, that every combo parses, that our bundle registers, that the boot graph is satisfiable, and that every `remote.<ns>` we inject exists in the Remote manifest.
 4. Run `pnpm check:ui` (build + `tests/client` specs + `verify:fast` + `cdp:journeys` J1–J11 + 5-viewport `walk:dirty`) for layout, shortcut, or cross-slot changes before handing over.
 5. Hand over the URL only after that.
 

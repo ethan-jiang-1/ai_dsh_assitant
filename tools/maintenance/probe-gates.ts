@@ -84,6 +84,10 @@ function applyWorktreeDelta(dir: string, delta: WorktreeDelta): number {
   }
   for (const rel of delta.changed) {
     const source = join(repoRoot, rel)
+    // The delta is captured once per run but applied per probe. A concurrent edit (another agent or
+    // a parallel command in the same worktree) can move or delete a path in that window; the clone
+    // then keeps HEAD's copy for it instead of aborting every remaining probe with ENOENT.
+    if (!existsSync(source)) continue
     const target = join(dir, rel)
     mkdirSync(dirname(target), { recursive: true })
     copyFileSync(source, target)

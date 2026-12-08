@@ -21,7 +21,7 @@
 | 13 | 文档协作 | 现行 `docs/` 与核心入口/方法/技能/拥有者页（`AGENTS.md`、`README.md`、`packages/{README.md,cabinet-core/README.md,dsh-smart-assistant/{README,AGENTS}.md}`、`notes/{README,AGENTS}.md`、`notes/*/AGENTS.md`、`_backlog/{AGENTS,README,methods}`、`checks/**` / `tests/` / `probes/` / `tools/` 的 `README.md`、`.agents/skills/*/SKILL.md`）的相对链接与 `docs/` 反引号仓内路径全部存在 | `checks/gates/docs-collab.ts` |
 | 14 | 文档协作 | `docs/` 严禁链接回内部 `_backlog/`；随包分发的 `packages/dsh-smart-assistant/README.md` 严禁指向 `_backlog/`、仓内 `notes/` 或任何跳出包根（`../`）的相对链接 | `checks/gates/docs-collab.ts` |
 | 15 | 文档协作 | `_backlog/` 活跃 issue（frontmatter `status:`、双向索引、行内/独立 `可关闭：是` 或已结卡滞留活跃区拦截及切片台账未竟项拦截）、活跃 research 双向索引、活跃 bugs（frontmatter / 严重级闭集 / 双向索引 / `Next BUG ID`）一致 | `checks/gates/docs-collab.ts` |
-| 16 | 文档协作 | Agent Note 树/格式（含 `implemented/` 计划体行内词）/正文引用/按类目活拥有者入链/ADR 找法基线（`.rgignore`、四层宪章与 6 处入口指针）/非 Markdown `notes/` 死指针/冻结归档（`notes.ts`）+ 技能 frontmatter 与策展技能纯英文校验（`docs-collab.mjs`） | `checks/gates/notes.ts` + `checks/gates/docs-collab.ts` |
+| 16 | 文档协作 | Agent Note 树/格式（含 `implemented/` 计划体行内词）/正文引用/按类目活拥有者入链/ADR 找法基线（`.rgignore`、四层宪章与 6 处入口指针）/非 Markdown `notes/` 死指针/冻结归档（`notes.ts`）+ 技能 frontmatter 与策展技能纯英文校验（`docs-collab.ts`） | `checks/gates/notes.ts` + `checks/gates/docs-collab.ts` |
 
 外加 1 条元门禁（`wiring`）：确保 `checks/verify/verify-checks.ts` 导出的每个门禁核都被 `checks/verify/run.ts` 真实调用，绝无空转死门禁。日常质量底线同时由 `.oxlintrc.json`（`pnpm lint`）、`.oxlintrc.staged.json`（`pnpm install-hooks` 托管 `pre-commit`）与 `.jscpd.json`（`pnpm dup`）把守。
 

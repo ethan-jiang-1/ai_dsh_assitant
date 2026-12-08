@@ -8,6 +8,7 @@ import { findPrimarySeat, isSeatRunning, pendingOf, useCabinetState, type Cabine
 import { autoSlug, clearanceLabel, openUntrustedConflict, registerNavPanel, renderConflictDiffCard, seatBadge, tierLabel } from '../contract/cards'
 import type { ClientContext, DirectoryListingView } from '../contract/contracts'
 import { fmtErr, tr, useT } from '../contract/i18n'
+import { useLatest } from '../contract/hooks'
 import { CABINET_MEMORY_PANEL_ID, CABINET_PANEL_ID } from '../contract/ids'
 import {
   NIcon, NMenu, NModal, NStateDot, NTag, NTextShimmer, cabBetween as between, cabCard as card, cabMuted as muted,
@@ -220,6 +221,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     const setOk = (m: string): void => { setNotice({ text: m, tone: 'ok' }); toastOk(m) }
     const warnErr = (e: unknown): void => { const m = fmtErr(e, lang); setNotice({ text: m, tone: 'err' }); toastWarn(m) }
 
+    const latestText = useLatest({ t, setErr })
     useEffect(() => {
       if (tab !== 'brain') return undefined
       let off = false
@@ -235,12 +237,12 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
           setFileLoad({ state: 'ready', key: fileKey })
           setFileText(cached.draft)
           if (cached.base !== r.content) {
-            setNotice({ text: t('磁盘文件在离开期间已被更新，已保留你未保存的草稿（可保存覆盖或点放弃修改）。', 'Disk file changed while away; kept your unsaved draft.'), tone: 'warn' })
+            setNotice({ text: latestText.current.t('磁盘文件在离开期间已被更新，已保留你未保存的草稿（可保存覆盖或点放弃修改）。', 'Disk file changed while away; kept your unsaved draft.'), tone: 'warn' })
           }
         }
-      }, (e: unknown) => { if (!off && aliveRef.current) { setFileLoad({ state: 'error' }); setErr(e) } })
+      }, (e: unknown) => { if (!off && aliveRef.current) { setFileLoad({ state: 'error' }); latestText.current.setErr(e) } })
       return () => { off = true }
-    }, [tab, fileKey])
+    }, [tab, fileKey, latestText])
 
     const runAction = (work: Promise<unknown>, okMsg: string): void => {
       clearErr()

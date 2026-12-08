@@ -148,7 +148,7 @@ export function createComposerControls(
       modelDirListeners.add(onMd)
       const stopSvc = subscribeOptionalServices(ctx, () => { bumpSvc(n => n + 1) })
       return () => { modelDirListeners.delete(onMd); stopSvc() }
-    }, [ctx.root])
+    }, [])
     useEffect(() => {
       if (activeSid == null || modelDirectories == null) return undefined
       try { return modelDirectories.directoryFor(activeSid).store.subscribe?.(() => { bumpModel(n => n + 1) }) } catch { return undefined }

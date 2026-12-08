@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactElement, type ReactNode } from '
 import { CabinetApiError, findPrimarySeat, scopeDeliverablesForSession, scopeSessionContext, useCabinetState, type CabinetClientStore } from '../contract/api'
 import { injectSlots, renderDeliverableCard } from '../contract/cards'
 import type { ClientContext, SidebarRightTabInfo } from '../contract/contracts'
+import { useLatest } from '../contract/hooks'
 import { tr, useT } from '../contract/i18n'
 import { CABINET_PANEL_ID, READER_STORAGE_PREFIX } from '../contract/ids'
 import {
@@ -96,13 +97,16 @@ export function createReaderTabBody(
       })
     }
 
+    const latest = useLatest({ target, loadDeliverable })
+    const targetDir = target?.dir ?? ''
     useEffect(() => {
       sourceReqRef.current += 1
-      if (target == null || target.dir === '') return undefined
-      setLive(prev => prev.target.dir === target.dir ? prev : { target, scriptLines: [], sourceLines: [] })
-      loadDeliverable(target.dir, target)
+      const tgt = latest.current.target
+      if (tgt == null || tgt.dir === '') return undefined
+      setLive(prev => prev.target.dir === tgt.dir ? prev : { target: tgt, scriptLines: [], sourceLines: [] })
+      latest.current.loadDeliverable(tgt.dir, tgt)
       return () => { delivReqRef.current += 1; sourceReqRef.current += 1 }
-    }, [target?.dir, tab.navigation.revision])
+    }, [targetDir, tab.navigation.revision, latest])
 
     if (target == null || target.dir === '') {
       return (
@@ -175,7 +179,8 @@ export function createRightSidebarGuide(
     const [lang, t] = useT()
     const state = useCabinetState(store)
     const tabInfo = useTabInfo?.()
-    useEffect(() => { if (!state.ready && !state.loading) void store.refresh(true) }, [])
+    const latestState = useLatest(state)
+    useEffect(() => { const cur = latestState.current; if (!cur.ready && !cur.loading) void store.refresh(true) }, [latestState])
     const activeSid = sessionId ?? mountedSid(ctx) ?? findPrimarySeat(state)?.currentSessionId
     const { currentMatter, specialistSeat, isEphemeral } = scopeSessionContext(state, activeSid)
     const deliverables = scopeDeliverablesForSession(state, activeSid)

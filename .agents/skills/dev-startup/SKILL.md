@@ -26,7 +26,7 @@ pnpm start --fresh    # ignore the instance registry and boot a new one
 | artifact self-check | `tools/dev/ensure-build.ts` | ~1–3s (dual-end Node + Browser `tsdown` scratch byte compare) |
 | reuse probe | `tools/dev/instance.ts` | ~0.02s |
 | boot → URL | `tools/dev/launch-mode.ts` chooses the CLI path | ~2.5s built / ~3–4s source |
-| preflight | `probes/cdp/webui-preflight.mjs` | ~0.5–1.5s (9MB combo fetch + parse) |
+| preflight | `probes/cdp/webui-preflight.ts` | ~0.5–1.5s (9MB combo fetch + parse) |
 
 The script prints `⏱` per stage and a total. **Read those numbers before optimizing anything** —
 the earlier guesswork ("it felt slow") was resolved by them, and the answer was never the plugin:

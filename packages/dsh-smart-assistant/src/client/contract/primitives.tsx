@@ -600,12 +600,11 @@ export function registerToastOverlay(ctx: ClientContext): void {
       toastListeners.add(fn)
       return () => { toastListeners.delete(fn) }
     }, [])
-    const seqSig = list.map(m => m.seq).join(',')
     useEffect(() => {
       if (native || !list.length) return undefined
       const timers = list.map(cur => setTimeout(() => { clearCabinetToast(cur.seq) }, cur.holdMs ?? 3600))
       return () => { for (const id of timers) clearTimeout(id) }
-    }, [native, seqSig])
+    }, [native, list])
     if (!list.length) return null
     const renderItem = (cur: ToastMsg): ReactElement => {
       const acts = cur.actions?.map(a => ({ ...a, onClick: () => { clearCabinetToast(cur.seq); a.onClick() } }))
