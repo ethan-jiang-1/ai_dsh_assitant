@@ -107,15 +107,20 @@ function prepareClone(root: string): { readonly dir: string; readonly delta: Wor
 
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 
-/** 跑一次真入口，返回原始输出（失败也算正常路径，不抛）。 */
-function runGates(dir: string): string {
+/**
+ * 跑一次真入口，返回原始输出（失败也算正常路径，不抛）。
+ *
+ * `gate` 给定时只跑那一道门：一条探针只关心它自己那道门，跑满十六道是纯浪费——实测 18 条探针
+ * 每条都跑全量，把这条命令推到 ~194s。基线用 `--fast` 跑全量，因为它要报告「几道门本来就红」。
+ */
+function runGates(dir: string, gate?: number): string {
   const nodePath = [
     join(repoRoot, 'packages', 'dsh-smart-assistant', 'node_modules'),
     join(repoRoot, 'node_modules'),
     process.env.NODE_PATH,
   ].filter(Boolean).join(delimiter)
   try {
-    return execFileSync(process.execPath, ['checks/verify/run.ts', '--fast'], {
+    return execFileSync(process.execPath, ['checks/verify/run.ts', ...(gate === undefined ? ['--fast'] : ['--gate', String(gate)])], {
       cwd: dir,
       encoding: 'utf8',
       stdio: 'pipe',
@@ -423,6 +428,22 @@ const PROBES: readonly GateProbeSpec[] = [
       writeFileSync(prodFile, replaceRequired(prod, '| `command-feedback` |', '| `ui-nonexistent-typo` | `disabled: true` | probe |\n| `command-feedback` |', prodFile))
     },
   },
+  {
+    // Gate 1 is the load-bearing physical-layer rule (cabinet-core stays 100% DSH-independent), and
+    // until this probe existed nothing proved it could still go red: a core that grew one
+    // `@deepseek-ai/*` import would have been reported by a gate whose failure path was never exercised.
+    id: 'gate-01-核心包引入上游依赖',
+    gate: 1,
+    expect: 'catch',
+    marker: 'probe-dsh-import.ts',
+    expectPattern: /imports @deepseek-ai\//,
+    inject: (dir) => {
+      writeFileSync(
+        join(dir, 'packages/cabinet-core/src/probe-dsh-import.ts'),
+        "import type { Context } from '@deepseek-ai/cordis'\n\nexport const probeContext = (ctx: Context): Context => ctx\n",
+      )
+    },
+  },
 ]
 
 interface ProbeRunRow {
@@ -460,7 +481,7 @@ function main(): number {
     applyWorktreeDelta(dir, delta)
     probe.inject(dir)
 
-    const output = runGates(dir)
+    const output = runGates(dir, probe.gate)
     const state = gateStates(output).get(probe.gate) ?? 'absent'
     const block = gateBlock(output, probe.gate)
     const matchingLines = block.split('\n').filter(line => line.includes(probe.marker))

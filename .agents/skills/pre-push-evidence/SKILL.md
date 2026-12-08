@@ -30,7 +30,7 @@ harness commands. This skill selects this repo's commands.
   require `repeat >= 3`, no-cache isolation, `pass^k`, and per-case regression checks.
 - **Name the lane by its test root.** This repo has four Vitest lanes (`checks/test/lanes.ts`): `spec`
   (`pnpm test:spec`, covering `tests/core/`, `tests/host/`, `tests/client/`, `tests/composition/`), `e2e`
-  (`pnpm test:e2e`, covering `*.e2e.{ts,mjs}`), `checks` (`pnpm test:checks`, covering `tests/checks/`),
+  (`pnpm test:e2e`, covering `*.e2e.ts`), `checks` (`pnpm test:checks`, covering `tests/checks/`),
   and `live` (`tests/live/*.live.e2e.ts`, real API smoke; included in default `pnpm test`, where it
   self-skips without a key and prints a visible `SKIP`). `pnpm test` runs `pnpm build` first and
   then all four Vitest lanes (`checks`, `spec`, `e2e`, `live`).

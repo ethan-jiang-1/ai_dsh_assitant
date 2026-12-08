@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Smart Assistant">
-  <!-- The same mark the sidebar and the blank-session hero draw (src/client/chrome/brand.ts):
+  <!-- The same mark the sidebar and the blank-session hero draw (src/client/board/brand-and-home.tsx):
        the octopus steward on the teal tile — many arms, one keeper. Kept as a static file so the
        DSH Plugins page and the market index can show it without evaluating plugin code. -->
   <rect width="64" height="64" rx="14" fill="#0f766e"/>

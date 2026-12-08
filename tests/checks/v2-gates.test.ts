@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { encodeBucketDir, loadBucketSessions } from '../../probes/diagnose/diagnose-core.ts'
+import { runChecks, type GateCheckSpec } from '../../checks/verify/run-gates.ts'
 import {
   corePurityAndSeatHardcodingProblems,
   dshCrossVersionGuardrailProblems,
@@ -2141,5 +2142,42 @@ describe('V2 TypeScript alignment guards (6 structural, consumer & language gate
     })
     expect(bad.some(p => p.includes('omits extension'))).toBe(true)
     expect(bad.some(p => p.includes('missing built declaration output ./lib/missing.d.ts'))).toBe(true)
+  })
+})
+
+describe('verify runner --gate selection', () => {
+  const makeChecks = (executed: string[]): GateCheckSpec[] => [
+    { name: 'gate 01: a', run: () => { executed.push('gate 01'); return [] } },
+    { name: 'gate 02: b', run: () => { executed.push('gate 02'); return [] } },
+    { name: 'wiring: c', run: () => { executed.push('wiring'); return [] } },
+    { name: 'gate 06: a slow one', slow: true, run: () => { executed.push('gate 06'); return ['boom'] } },
+  ]
+
+  it('runs only the requested gates, never the named meta-gate, and beats --fast', () => {
+    // `pnpm probe:gates` depends on exactly this: a probe asks for one gate and must not pay for the
+    // other fifteen. Explicit selection also outranks `--fast`'s slow-skip, or a probe aimed at a
+    // slow gate would silently observe "skip" instead of a verdict.
+    const executed: string[] = []
+    const lines: string[] = []
+    const code = runChecks(makeChecks(executed), line => lines.push(line), { fast: true, only: [1, 6] })
+    expect(code).toBe(1)
+    expect(executed).toEqual(['gate 01', 'gate 06'])
+    expect(lines.join('\n')).not.toContain('gate 02')
+    expect(lines.join('\n')).not.toContain('wiring')
+    expect(lines.join('\n')).toContain('verify: 1 of 2 checks failed')
+  })
+
+  it('keeps full-suite semantics when no selection is given', () => {
+    const executed: string[] = []
+    expect(runChecks(makeChecks(executed), () => {}, { fast: false })).toBe(1)
+    expect(executed).toHaveLength(4)
+  })
+
+  it('fails closed when a selection matches no gate instead of passing silently', () => {
+    const executed: string[] = []
+    const lines: string[] = []
+    expect(runChecks(makeChecks(executed), line => lines.push(line), { only: [99] })).toBe(1)
+    expect(executed).toEqual([])
+    expect(lines.join('\n')).toContain('matched no gate')
   })
 })

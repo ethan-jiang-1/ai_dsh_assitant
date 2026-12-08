@@ -17,7 +17,7 @@ packages/cabinet-core/ (private: true, 0 @deepseek-ai/* 依赖)
         │  pnpm build (tsdown.node.config.ts: alwaysBundle + dts.resolve)
         ▼
 packages/dsh-smart-assistant/lib/ (自闭 ESM + .d.ts，Gate 12 守零残留导入)
-                                + lib/client/index.js (Browser classic-script IIFE)
+                                + lib/client/index.js (Browser CJS module factory, classic-script safe)
 ```
 
 ## 改动落点速判与镜像模块对照

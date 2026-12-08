@@ -103,13 +103,13 @@ opened: 2026-12-08
 
 | 切片 | 范围与交付物 | 状态 | 验收与证据 |
 |---|---|---|---|
-| **S1 · Node 运行时界定落地** | `.nvmrc`、`nodeRuntimeProblems` + Gate 6 接线 + 负例、README/AGENTS 同步 | 待开始 | — |
-| **S2 · lint/dup 进持久地板** | `check` 脚本、`--deny-warnings`、CI 与口径文档 | 待开始 | — |
-| **S3 · 门禁自保加固** | 空语料守卫、探针覆盖声明、Gate 1 探针 | 待开始 | — |
-| **S4 · 契约镜像纠错** | Note `## Decision`/`Alternatives`/`Testing` 重写、`contracts.ts` 对齐上游 | 待开始 | — |
-| **S5 · 文档/技能漂移** | 9 处声明改准 | 待开始 | — |
-| **S6 · 卫生残渣** | `icon.svg` 指针、权限、归档索引 | 待开始 | — |
-| **S7 · 探针与地板墙钟收窄** | `runChecks` `only`、`run.ts --gate`、探针改跑单门、`gate-sampling` 包线复测 | 待开始 | — |
+| **S1 · Node 运行时界定落地** | `.nvmrc`、`nodeRuntimeProblems` + Gate 6 接线 + 负例、README/AGENTS 同步 | 已验收 | 仓根 `.nvmrc`=`24`；`node checks/verify/run.ts` 在 **Node 22.23.5** 上 `FAIL gate 06`（报错含 `nvm use` 与 `.nvmrc` 指向），在 **Node 24.23.0** 上 17/17 绿；`tests/checks/v2-gates.test.ts` 新增「engines.node floor」用例（22 红 / 24.9.0 与 26.1.0 绿 / 24.8.0 红 / 空声明红）通过 |
+| **S2 · lint/dup 进持久地板** | `check` 脚本、`--deny-warnings`、CI 与口径文档 | 已验收 | `pnpm check` = `typecheck && lint && dup && test && verify`；负控实测：同一份含无效 `oxlint-disable` 的探针文件，带 `--deny-warnings` 退出 **1**、不带退出 **0**；`pnpm lint` 全仓 0 诊断 |
+| **S3 · 门禁自保加固** | 空语料守卫、探针覆盖声明、Gate 1 探针 | 已验收 | `run.ts` 为 `pluginEntries` 与 `castScanFiles` 补 `nonEmptyCorpusProblems`；新增 `gate-01-核心包引入上游依赖` 探针 CATCH；`pnpm probe:gates` **19/19**；`commands.md`/`tools/maintenance/README.md` 改为真实覆盖（9/16 道门） |
+| **S4 · 契约镜像纠错** | Note `## Decision`/`Alternatives`/`Testing` 重写、`contracts.ts` 对齐上游 | 已验收 | Note 改为陈述真实障碍（两包未进 `peerDependencies` + client 叶 `paths: {}`），并点名 4/5 符号上游确有导出、仅 `SlotsRegistry` 无真身；`SidebarRightTabDefinition` 的 `priority` 改可选并补 `multiple?`/`keepMounted?`；`pnpm typecheck` 双叶 0 错、`pnpm verify` Gate 16 绿 |
+| **S5 · 文档/技能漂移** | 9 处声明改准（旅程 6 处、产物形态 4 处、工具/动词/后缀/清单） | 已验收 | `grep` 复核：`J1–J10`/`J1–J11` 归零，live 文档 `IIFE` 仅剩 `cdp-driver.ts` 的「序列化为浏览器 IIFE 字符串」（不同概念）；`*.e2e.{ts,mjs}` 归零；`pnpm verify` Gate 13 绿 |
+| **S6 · 卫生残渣** | `icon.svg` 指针、权限、归档索引 | 已验收 | `icon.svg` 注释改指 `src/client/board/brand-and-home.tsx`（已存在）；3 个 `0600` → `644`；归档索引摘要改 `180s→600s`；归档卡正文按冻结规则未动 |
+| **S7 · 探针与地板墙钟收窄** | `runChecks` `only`、`run.ts --gate`、探针改跑单门、`gate-sampling` 包线复测 | 已验收 | `run.ts --gate 1` 单门 **0.495s**（全量 13s）；`--gate 99` 退出 1 并报 `matched no gate`；`v2-gates.test.ts` 新增 3 条 `--gate` 负控（只跑选中门、不匹配 `wiring`、压过 `--fast`、无选择保持全量、空选择失败）；`probe:gates` **194s → 15s**，仍 19/19；`pnpm test` **235s → 60s**；`pnpm check` **271s → 91s**（且 now 含 lint+dup），589/589 全绿 |
 | **S8 · 收口** | 全链验收、归档、双清单同步 | 待开始 | — |
 
 ## 关闭条件

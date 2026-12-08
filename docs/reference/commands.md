@@ -9,8 +9,8 @@
 | `pnpm lint` | 全仓类型感知静态检查（`oxlint --type-aware --disable-nested-config .`，含 `sonarjs` 与 `@stylistic`） |
 | `pnpm lint:fix` | 自动修复全仓可修格式与静态规则问题（`oxlint --type-aware --disable-nested-config --fix .`） |
 | `pnpm lint:staged` | 对显式文件运行无类型推导极速 Lint（`oxlint --config .oxlintrc.staged.json --disable-nested-config`，供 `pre-commit` Hook 复用） |
-| `pnpm dup` | 检测 `packages/` TypeScript 源码精确克隆（`jscpd --config .jscpd.json packages`） |
-| `pnpm build` | 双端 `tsdown` 构建（Node ESM+DTS 内联 `cabinet-core` + Browser classic-script IIFE） |
+| `pnpm dup` | 检测 `packages` `checks` `tools` `probes` 的 TypeScript 精确克隆（`jscpd --config .jscpd.json packages checks tools probes`）；`tests/` 按 `.jscpd.json` 的 `ignore` 显式排除（夹具样板，实测纳入会产生 80 处克隆） |
+| `pnpm build` | 双端 `tsdown` 构建（Node ESM+DTS 内联 `cabinet-core` + Browser CJS 模块工厂 `__ModuleLoader__.load`） |
 | `pnpm clean` | 清除 `packages/dsh-smart-assistant/lib` |
 | `pnpm test` | `pnpm build` + Vitest 全量运行 |
 | `pnpm test:coverage` | `pnpm build` + Vitest 全量覆盖率报告 |
@@ -27,7 +27,7 @@
 | `pnpm shots <url>` | 对运行中 Web 实例执行无头 Chrome CDP 截图与交互取证 |
 | `pnpm walk <url>` | 以用户视角走查运行中 Web 实例的全部一级面板与伴随页签，输出截图集与滚动/CSS/遮挡/报错体检报告 |
 | `pnpm walk:dirty` | 在隔离临时 home 预埋脏态（逾期/作废承诺、不可信冲突、待确认专事、审计流水、边界交付物）自起 Web 并跑全屏物理走查（5 视口含 `720×450`）与 UI↔落盘交互绊线（CI 阻塞门） |
-| `pnpm cdp:journeys` | 无真实 API Key 回放模式下起隔离 Web 实例并跑 10 条冻结 CDP 关键旅程（J1–J10，含 `Page.reload()`、Brand/快捷键护栏与后台轮询，同验 UI DOM 与磁盘落盘） |
+| `pnpm cdp:journeys` | 无真实 API Key 回放模式下起隔离 Web 实例并跑 12 条冻结 CDP 关键旅程（J1–J12，含 `Page.reload()`、Brand/快捷键护栏与后台轮询，同验 UI DOM 与磁盘落盘） |
 | `pnpm eval` | Opt-in 生产 Agent 行为与蜕变评测闭环（`checks/eval/run.ts`，支持 `--mode replay\|noop\|live`、`--metamorphic`、`--baseline`） |
 | `pnpm diagnose` | 解析运行态会话 `.jsonl(.zstd)`、`matters.json` 与 `dispatches.json` 生成 V5 诊断与性能摘要（加 `--live` 查活态进程、`session.lock` 与黑匣子） |
 | `pnpm dev:probe` | 跨 DSH 插件仓通用的活态 dev Tab 现场一瞬查（`tools/dev/dev-tab-probe.ts`，支持 `--repo`/`--home`/`--json`） |
@@ -53,4 +53,4 @@
 | `pnpm cabinet:upgrade-preview <home> [packDir]` | 基于 `.pack-lock.json` 预览 3-way 蓝图包升级差异（不覆盖用户定制、不复生已删席位） |
 | `pnpm sweep` | 分级巡检/清理 `runtime/tmp/` 与 `runtime/reports/evals/`（加 `--apply`、`--scratch`、`--all-tmp`、`--reports`） |
 | `pnpm repair-vendor` | 修复损坏或缺失的 `vendor/dsh` 本地构建产物 |
-| `pnpm probe:gates` | 闸门反向对照：在一次性克隆里给每道门注入一条专属缺陷，验证它**能被抓住**（`--verbose` 附原始失败行）。`pnpm verify` 全绿只证明闸门跑了，这条命令证明闸门还能红 |
+| `pnpm probe:gates` | 闸门反向对照：在一次性克隆里给 **19 条探针**注入各自的门内缺陷，验证目标门**能被抓住**。覆盖 Gate 1 / 2 / 8 / 10 / 11 / 13–16 共 9 道门；**其余 7 道门目前没有负控**（不是全门覆盖，详见 [`tools/maintenance/README.md`](../../tools/maintenance/README.md)）。`pnpm verify` 全绿只证明闸门跑了，这条命令证明闸门还能红 |

@@ -97,6 +97,29 @@ const coreDir = join(repoRoot, 'packages', 'cabinet-core')
 const packageDir = join(repoRoot, 'packages', 'dsh-smart-assistant')
 const fast = process.argv.includes('--fast')
 
+/**
+ * Parse `--gate <n>`, `--gate <n>,<m>` and `--gate=<n>` into gate numbers.
+ * @returns `undefined` when the flag is absent, so the routine full-suite path is unchanged.
+ */
+function parseGateFilter(argv: readonly string[]): number[] | undefined {
+  const raw: string[] = []
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]
+    if (arg === undefined) continue
+    if (arg === '--gate') {
+      const next = argv[i + 1]
+      if (next !== undefined && !next.startsWith('--')) {
+        raw.push(next)
+        i += 1
+      }
+    } else if (arg.startsWith('--gate=')) {
+      raw.push(arg.slice('--gate='.length))
+    }
+  }
+  if (raw.length === 0) return undefined
+  return raw.flatMap(value => value.split(',')).map(value => value.trim()).filter(value => value !== '').map(Number)
+}
+
 let cachedRepoFiles: string[] | undefined
 function repoWorkingTreeFiles(): string[] {
   if (cachedRepoFiles !== undefined) return cachedRepoFiles
@@ -179,6 +202,12 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
     ...nonEmptyCorpusProblems('gate 02 clientSources', clientSources),
     ...nonEmptyCorpusProblems('gate 02 hostSources', hostSources),
     ...nonEmptyCorpusProblems('gate 02 testSources', testSources),
+    // The entry and cast-scan corpora are derived (from the package `exports` map and from a
+    // working-tree walk) rather than globbed from a fixed directory, so they can silently become
+    // empty without any directory layout changing. `nonEmptyCorpusProblems` is what stops
+    // "function plugin entries must not `export default`" from passing over zero files.
+    ...nonEmptyCorpusProblems('gate 02 pluginEntries', pluginEntries),
+    ...nonEmptyCorpusProblems('gate 02 castScanFiles', castScanFiles),
     ...dshCrossVersionGuardrailProblems({ sources: pkgAndCoreSources }),
     ...topLevelAwaitProblems({ sources: pkgAndCoreSources }),
     ...functionPluginExportShapeProblems({ entries: pluginEntries }),
@@ -571,5 +600,6 @@ check('gate 16: Agent Note tree/format/body/owner/discovery/pointers/archive & s
   ]
 })
 
-const code = runChecks(checks, (line) =>{  console.log(line) }, { fast })
+const only = parseGateFilter(process.argv)
+const code = runChecks(checks, (line) =>{  console.log(line) }, { fast, ...(only !== undefined ? { only } : {}) })
 process.exit(code)

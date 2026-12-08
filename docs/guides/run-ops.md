@@ -23,7 +23,7 @@ pnpm sweep                # 预览 runtime/tmp/ 过期临时文件（加 --apply
      pnpm diagnose --live                   # 或：pnpm dev:probe [--json]
      ```
 2. **第一档 · 现场秒查（5 秒，产品态与开发态通用，零消耗 Token）**：
-   - 会话内直接输入 `/cabinet-diagnostics`（支持 `status` / `dispatches` / `taint` / `logs [n]`），实时查看工作台目录、席位绑定、在途/中断异步派单、Lite-IFC 污点、`memoryRev`、收件箱状态与常驻 Cordis exporter 捕获的最近 `cabinet:*` 宿主日志（内存环 + `<DSH_HOME>/logs/cabinet-host.log` 回退）；
+   - 会话内直接输入 `/cabinet-diagnostics`（支持 `status` / `inspect` / `dispatches` / `taint` / `logs [n]`），实时查看工作台目录、席位绑定、在途/中断异步派单、Lite-IFC 污点、`memoryRev`、收件箱状态与常驻 Cordis exporter 捕获的最近 `cabinet:*` 宿主日志（内存环 + `<DSH_HOME>/logs/cabinet-host.log` 回退）；
    - 打开原生 **Settings → Plugins → Plugin Inventory** 核对实际挂载行与三档预设。
 3. **第二档 · 开发态实时深潜（零脚本，不污染产品包）**：
    - 使用 dev-only 调试 overlay 启动，开启原生 `ui-trajectory` + 官方 `experimental-inspector`（`captureFetch: true`）与 `session-inspector`：

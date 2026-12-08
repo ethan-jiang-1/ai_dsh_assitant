@@ -13,8 +13,13 @@ export interface SidebarRightGuideEntry {
 export interface SidebarRightTabDefinition {
   id: string
   kind: string
+  /** Each open by kind creates independent content; omission keeps one page per kind per pane. */
+  multiple?: boolean
+  /** Keep a visited body mounted through hiding, session changes and docking. */
+  keepMounted?: boolean
   patterns?: readonly string[]
-  priority: 'extension' | 'builtin' | 'fallback'
+  /** Optional upstream: the host applies its own default when a provider omits it. */
+  priority?: 'extension' | 'builtin' | 'fallback'
   canOpen?: (address: string) => boolean
   title: (address: string) => string
   guide?: readonly SidebarRightGuideEntry[]
