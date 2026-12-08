@@ -23,6 +23,9 @@
 | `pnpm verify-notes-archive` | 只读校验 `notes/archived/manifest.json` 封条；加 `--write` 先证明旧封条仍匹配再追加新文件哈希 |
 | `pnpm check` | 收尾地板：`typecheck` → `lint` → `dup` → `test` → `verify` |
 | `pnpm check:ui` | 前端改动的单条最小验证地板：`build` → `tests/client` spec → `verify:fast` → `cdp:journeys` → `walk:dirty` |
+| `pnpm e2e` | **最快 E2E 地板（~27s）**：`build` + `cdp:journeys` 的 12 条真浏览器冻结旅程（DOM + 磁盘 + 会话账本）。改动客户端后先跑这条 |
+| `pnpm e2e:full` | `pnpm check:ui` 的别名（~100s）：+ client spec 车道 + `verify:fast` + `walk:dirty` 6 视口几何。改布局/样式时跑 |
+| `pnpm e2e:release` | 发布面 8 条烟测串行（~64s）：`pack-parity` · `release-smoke` · `install-parity` · `standalone-smoke` · `bootstrap-guards-smoke` · `web-install-smoke` · `install-resilience-smoke` · `upgrade-smoke`。发版前跑 |
 | `pnpm preflight <url>` | 对运行中 Web 实例做 token、combo classic-script、boot graph 与 boot 主题契约预检，并打印一行 `theme:` 指明本页跟随浏览器还是被固定成单一配色 |
 | `pnpm shots <url>` | 对运行中 Web 实例执行无头 Chrome CDP 截图与交互取证 |
 | `pnpm walk <url>` | 以用户视角走查运行中 Web 实例的全部一级面板与伴随页签，输出截图集与滚动/CSS/遮挡/报错体检报告 |

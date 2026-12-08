@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { installDefectConsoleGuard, takeDefectConsoleHits } from '../../checks/test/preload.ts'
 import { afterEach, describe, expect, it } from 'vitest'
 import { misdeclaration, testCount, testDirectiveProblems } from '../../checks/test/lanes.ts'
 import { builtPackageStalenessProblems, evaluateVitestReport, formatWorkerCrashDiagnostic } from '../../checks/test/run.ts'
@@ -304,5 +305,28 @@ describe('Test runner anti-false-green & testCount accuracy (AC-01)', () => {
     const diag = formatWorkerCrashDiagnostic({ status: null, signal: 'SIGKILL', targets: ['a.spec.ts', 'b.spec.ts'], reportExists: false })
     expect(diag).toContain('vitest_worker_abnormal_exit')
     expect(diag).toContain('SIGKILL')
+  })
+})
+
+describe('defect-shaped console guard', () => {
+  // The guard exists because React reports list-key and prop-shape defects through console.error and
+  // then renders anyway: 25 key warnings survived a whole campaign behind 589 passing tests. Its
+  // value depends entirely on staying quiet for the benign neighbours, so both directions are pinned.
+  it('fails on defect-shaped output and stays quiet on benign noise', () => {
+    const fake = { error: (..._args: unknown[]): void => {} }
+    const uninstall = installDefectConsoleGuard(fake)
+    expect(takeDefectConsoleHits()).toEqual([])
+
+    fake.error('Warning: Each child in a list should have a unique "key" prop.')
+    fake.error('Warning: KaTeX doesn\'t work in quirks mode')
+    fake.error('Warning: An update to X inside a test was not wrapped in act(...)')
+    expect(takeDefectConsoleHits()).toHaveLength(1)
+
+    fake.error('Warning: Encountered two children with the same key, `a`.')
+    fake.error('Warning: React does not recognize the `slotKey` prop on a DOM element.')
+    expect(takeDefectConsoleHits()).toHaveLength(2)
+
+    uninstall()
+    expect(takeDefectConsoleHits()).toEqual([])
   })
 })

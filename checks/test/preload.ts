@@ -10,6 +10,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { afterEach, beforeEach } from 'vitest'
 import { TEST_HOME_ENV } from './home.ts'
 
 export const PROXY_ENV_VARS = Object.freeze([
@@ -75,6 +76,72 @@ export function installOfficialListingGuard(
   }
 }
 
+/**
+ * Console output that describes a *defect*, not a caveat, and must therefore fail the test.
+ *
+ * React reports list-key collisions, prop-shape mistakes and render-phase order violations through
+ * `console.error` and then renders anyway, so a suite can be 100% green while every render of a
+ * panel emits "each child in a list should have a unique key". That is exactly how 25 key warnings
+ * survived a whole campaign behind 589 passing tests. Making this class fatal is cheaper than
+ * remembering to grep test logs.
+ *
+ * The list is deliberately narrow. Benign neighbours that also arrive via `console.error` — KaTeX
+ * refusing quirks mode under happy-dom, unwrapped `act(...)` updates, and the malformed-markdown
+ * fixture that asserts graceful degradation — are excluded, because a guard that fires on noise is
+ * a guard people learn to bypass.
+ */
+export const DEFECT_CONSOLE_PATTERNS: readonly RegExp[] = [
+  /unique "key" prop/,
+  /Encountered two children with the same key/,
+  /React does not recognize the `?[A-Za-z_$][\w$]*`? prop/,
+  /Invalid prop/,
+  /Failed prop type/,
+  /Cannot update a component .* while rendering a different component/,
+]
+
+let defectHits: string[] = []
+const guardedTargets = new WeakSet<object>()
+
+/** Reset the per-test buffer (called automatically before every test). */
+export function resetDefectConsoleHits(): void {
+  defectHits = []
+}
+
+/** Drain the messages captured since the last reset. */
+export function takeDefectConsoleHits(): readonly string[] {
+  const hits = defectHits
+  defectHits = []
+  return hits
+}
+
+/**
+ * Route `console.error` through the defect patterns while still printing everything.
+ * @returns An uninstaller; repeated installs are harmless.
+ */
+export function installDefectConsoleGuard(target: Pick<Console, 'error'> = console): () => void {
+  // Per-target, so a test can install it on its own stub while the real console stays guarded.
+  if (guardedTargets.has(target)) return () => {}
+  guardedTargets.add(target)
+  const originalError = target.error.bind(target)
+  target.error = (...args: unknown[]): void => {
+    const text = args.map(arg => (typeof arg === 'string' ? arg : safeText(arg))).join(' ')
+    if (DEFECT_CONSOLE_PATTERNS.some(pattern => pattern.test(text))) defectHits.push(text.slice(0, 400))
+    originalError(...args)
+  }
+  return () => {
+    target.error = originalError
+    guardedTargets.delete(target)
+  }
+}
+
+function safeText(value: unknown): string {
+  try {
+    return String(value)
+  } catch {
+    return '<unstringifiable>'
+  }
+}
+
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const tmpRoot = path.join(repoRoot, 'runtime', 'tmp', 'vitest')
 const workerBase = process.env.ASSISTANT_VITEST_RUN_DIR || tmpRoot
@@ -82,6 +149,20 @@ fs.mkdirSync(workerBase, { recursive: true })
 
 clearAmbientProxyEnv(process.env)
 installOfficialListingGuard(globalThis)
+installDefectConsoleGuard()
+
+beforeEach(() => {
+  resetDefectConsoleHits()
+})
+
+afterEach(() => {
+  const hits = takeDefectConsoleHits()
+  if (hits.length === 0) return
+  throw new Error(
+    `defect-shaped console output during this test (${String(hits.length)}) — React reports these and then `
+    + `renders anyway, so nothing else would have caught it:\n${hits.map(h => `  · ${h}`).join('\n')}`,
+  )
+})
 
 const home = fs.mkdtempSync(path.join(workerBase, 'assistant-test-home-'))
 process.env.DSH_HOME = home
