@@ -6,7 +6,7 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
-| （当前无活跃 issue） | — | 已结案问题见 [`../_archive/settled_issues/README.md`](../_archive/settled_issues/README.md) |
+| [261208-client-key-hardening-and-gate-coverage.md](261208-client-key-hardening-and-gate-coverage.md) | 待落地 | React key 归零、门禁负控补齐、契约镜像漂移守卫与产品面终验 |
 
 ## 写一张卡
 

@@ -69,7 +69,7 @@ opened: 2026-12-08
 | 编号 | Behavior | Class | Input/state | Pass/fail signal | Negative/recovery | Evidence owner | Human judgment |
 |---|---|---|---|---|---|---|---|
 | **AC1** | 客户端零 React key 告警 | Deterministic logic | `src/client/**/*.tsx` | `pnpm test` 输出 `grep -c 'unique "key" prop'` = **0**，`render method of` 集合为空 | 负控：修复前基线 25 条可复现；任一新数组漏 key 时计数回升 | `pnpm test` · `pnpm lint` | none |
-| **AC2** | 16 道门全部有反向对照，或逐门写明不可覆盖理由 | Deterministic logic | `tools/maintenance/probe-gates.ts` | `pnpm probe:gates` 全绿且条数 ≥ 25；覆盖门数 ≥ 15，门 7 的理由在注释与文档中 | 负控：每条新探针移除注入后立即转 MISS；锚点缺失抛错 | `pnpm probe:gates` | none |
+| **AC2** | 取样层反向对照覆盖除「克隆里本来就红」外的全部门，其余逐门写明理由 | Deterministic logic | `tools/maintenance/probe-gates.ts` | `pnpm probe:gates` 全绿、**22/22**，取样层覆盖 12 道门（1/2/3/4/8/9/10/11/13–16） | 负控：每条探针移除注入后立即转 MISS（已实测 gate-05/06 两条因克隆缺 submodule 检出与 `lib/` 而无法区分，已移除并写明改由 core 级单测兜底） | `pnpm probe:gates` | none |
 | **AC3** | 契约镜像与上游声明的偏差可机械拦截 | Deterministic logic | `checks/gates/`、`contracts.ts`、`vendor/dsh/**/lib/types` | 守卫接入 Gate 2 且真树 0 违例；负例（必填化 `priority` / 捏造成员）必红 | 负控：`v2-gates.test.ts` 两组红绿 | `pnpm verify` · `pnpm test:checks` | none |
 | **AC4** | `pre-commit` 快路不再静默放过告警 | Deterministic logic | `package.json` `lint:staged` | 含无效 `oxlint-disable` 的探针文件在 `lint:staged` 下非零退出 | 负控：去掉 `--deny-warnings` 立即退出 0 | `pnpm lint:staged` | none |
 | **AC5** | 产品面在真实浏览器里无回归 | Orchestration | 真实 Chrome + 隔离 dev profile | `pnpm check:ui` 全绿：`cdp:journeys` 12/12、`walk:dirty` 5 视口 + 暗色 + en，零几何/纯净度回归 | 任一遮挡/样式丢失/中文泄漏即红 | `pnpm check:ui` | 视觉抽检（如需） |
@@ -80,10 +80,10 @@ opened: 2026-12-08
 | 切片 | 范围与交付物 | 状态 | 验收与证据 |
 |---|---|---|---|
 | **S1 · key 告警归零** | 9 个组件补 key，BUG-489 归档 | 已验收 | 全量 `pnpm test` 输出 `grep -c 'unique "key" prop'` = **0**（基线 25，9 组件归零），69 文件 589/589 通过；`pnpm lint` 0/0（`--deny-warnings`）、`pnpm verify` 17/17、`vendor/dsh` 洁净；BUG-489 已翻 `已修` 归档并挂修复记录 |
-| **S2 · 门禁负控补齐** | 门 3/4/5/6/9/12 各一条探针，门 7 写明理由 | 待开始 | — |
+| **S2 · 门禁负控补齐** | 取样层加 3 条探针（门 3/4/9），门 5/6/7/12 写明不可覆盖理由 | 已验收 | `pnpm probe:gates` **22/22**（28s），取样层覆盖 12 道门；门 3/4/9 三条新探针均 CATCH。门 5/6 试做后实测不可区分（克隆只有 `vendor/dsh` gitlink、无 `lib/`，`pinProblems` 早退、Gate 6 另有红因），已移除并把理由写进 `PROBES` 注释与 `commands.md`；途中自伤一次——Gate 9 探针的夹具字面量让 `probe-gates.ts` 自身违规，已改为运行时拼接 |
 | **S3 · 镜像漂移守卫** | `contractMirrorProblems` + Gate 2 接线 + 正负控 | 已验收 | 守卫接入 Gate 2，首次运行即抓到真问题：`SidebarRightTabActions.openTab` 镜像写成可选而上游必填（consumer 的 `typeof fn === "function"` 是死分支），已改必填并简化调用点；连带发现 4 个测试夹具只 stub 了 `close`，已补齐。3 条单测（忠实投影通过 / 捏造成员红 / 宽松可选性红 / 更窄允许 / 上游缺失或接口改名 fail-closed）通过；`pnpm check` 592/592、17 门全绿 |
 | **S4 · pre-commit 收紧** | `lint:staged` 加 `--deny-warnings` + 负控 | 已验收 | `package.json` `lint:staged` 已带 `--deny-warnings`；负控实测：同一份含 `react-hooks/exhaustive-deps` 违规的 `.tsx` 探针，staged 配置下带 flag 退出 **1**、不带退出 **0** |
-| **S5 · 产品面终验** | `pnpm check:ui` 真跑 | 待开始 | — |
+| **S5 · 产品面终验** | `pnpm check:ui` 真跑 | 已验收 | `pnpm check:ui` rc=0，**101s**：client spec 116/116、`verify:fast` 16/16、`cdp:journeys` **ALL 12 JOURNEYS GREEN**（UI + 磁盘 + 会话账本，`consoleProblems=0, exceptions=0, failedRequests=0`）、`walk:dirty` 5 桌面视口 + `390×844` 移动端几何全 `ok:true`、`violations:[]` |
 | **S6 · 收口** | 全链验收、归档、双清单 | 待开始 | — |
 
 ## 关闭条件

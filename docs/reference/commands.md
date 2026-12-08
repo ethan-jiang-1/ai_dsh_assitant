@@ -53,4 +53,4 @@
 | `pnpm cabinet:upgrade-preview <home> [packDir]` | 基于 `.pack-lock.json` 预览 3-way 蓝图包升级差异（不覆盖用户定制、不复生已删席位） |
 | `pnpm sweep` | 分级巡检/清理 `runtime/tmp/` 与 `runtime/reports/evals/`（加 `--apply`、`--scratch`、`--all-tmp`、`--reports`） |
 | `pnpm repair-vendor` | 修复损坏或缺失的 `vendor/dsh` 本地构建产物 |
-| `pnpm probe:gates` | 闸门反向对照：在一次性克隆里给 **19 条探针**注入各自的门内缺陷，验证目标门**能被抓住**。覆盖 Gate 1 / 2 / 8 / 10 / 11 / 13–16 共 9 道门；**其余 7 道门目前没有负控**（不是全门覆盖，详见 [`tools/maintenance/README.md`](../../tools/maintenance/README.md)）。`pnpm verify` 全绿只证明闸门跑了，这条命令证明闸门还能红 |
+| `pnpm probe:gates` | 闸门反向对照：在一次性克隆里给 **22 条探针**注入各自的门内缺陷，验证目标门**能被抓住**。取样层覆盖 Gate 1 / 2 / 3 / 4 / 8 / 9 / 10 / 11 / 13–16 共 12 道门；Gate 5 / 6 / 7 / 12 在克隆里本来就红（只有 `vendor/dsh` gitlink、没有 `lib/` 构建产物），注入无法与既有红因区分，其判据由 core 级单测兜底（详见 [`tools/maintenance/README.md`](../../tools/maintenance/README.md)）。`pnpm verify` 全绿只证明闸门跑了，这条命令证明闸门还能红 |

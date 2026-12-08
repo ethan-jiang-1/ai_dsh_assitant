@@ -188,6 +188,13 @@ interface GateProbeSpec {
 /**
  * 探针表。`inject` 收到克隆根（锚点缺失直接抛错）；`marker` 与可选 `expectPattern`
  * 仅在**目标门自身输出块**（`gateBlock`）内比对，杜绝跨门串扰或同门无关子检查假绿。
+ *
+ * 门 5 / 6 / 7 / 12 不在这里设探针，因为它们在本工具的 `git clone --local --shared` 环境里
+ * **本来就红**：克隆只有 `vendor/dsh` 的 gitlink（没有真正检出，门 5 的 `pinProblems` 直接早退）
+ * 且没有 gitignored 的 `lib/` 构建产物。在这种前提下注入缺陷无法与既有红因区分——假绿与假红一样有害。
+ * 这 4 道门的判据由 **core 级单测**兜底（`tests/checks/v2-gates.test.ts` 直接把夹具喂给
+ * `pinProblems` / `dependencyPoseProblems` / `packageBuildFreshnessProblems` /
+ * `selfContainmentProblems`），本工具负责的是它们看不到的**取样层**回归。
  */
 const PROBES: readonly GateProbeSpec[] = [
   {
@@ -442,6 +449,49 @@ const PROBES: readonly GateProbeSpec[] = [
         join(dir, 'packages/cabinet-core/src/probe-dsh-import.ts'),
         "import type { Context } from '@deepseek-ai/cordis'\n\nexport const probeContext = (ctx: Context): Context => ctx\n",
       )
+    },
+  },
+  {
+    // Gates 3/4/5/6/9 had no negative control: their red path was never exercised, so a gate that
+    // silently stopped matching anything would have gone unnoticed.
+    id: 'gate-03-原生侧栏被禁用',
+    gate: 3,
+    expect: 'catch',
+    marker: 'cordis.patch.yml',
+    expectPattern: /disables native ui-sidebar/,
+    inject: (dir) => {
+      const patchFile = join(dir, 'packages/dsh-smart-assistant/cordis.patch.yml')
+      writeFileSync(patchFile, `${readFileSync(patchFile, 'utf8')}\n- id: ui-sidebar\n  disabled: true\n`)
+    },
+  },
+  {
+    id: 'gate-04-工作目录工具未被禁用',
+    gate: 4,
+    expect: 'catch',
+    marker: 'tool-working-directory',
+    expectPattern: /must disable global/,
+    inject: (dir) => {
+      const patchFile = join(dir, 'packages/dsh-smart-assistant/cordis.patch.yml')
+      writeFileSync(patchFile, replaceRequired(
+        readFileSync(patchFile, 'utf8'),
+        '- id: tool-working-directory\n  disabled: true\n',
+        '',
+        patchFile,
+      ))
+    },
+  },
+  {
+    id: 'gate-09-探针回落日用-dsh',
+    gate: 9,
+    expect: 'catch',
+    marker: 'probe-dsh-home.ts',
+    expectPattern: /falls back to daily ~\/\.dsh/,
+    inject: (dir) => {
+      // Assembled at runtime on purpose: Gate 9 scans every file under tools/ for this exact
+      // fallback, so writing it as one literal here would make this very file a Gate 9 violation —
+      // the probe would trip on its own fixture and mask the real signal.
+      const fixture = ['export const probeHome = process.env.', 'DSH_HOME ?? ', "'~/.dsh'", '\n'].join('')
+      writeFileSync(join(dir, 'tools/dev/probe-dsh-home.ts'), fixture)
     },
   },
 ]
