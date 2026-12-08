@@ -12,6 +12,7 @@
 ## 快速开始（仓内隔离开发）
 
 > 运行前提：Node `>=24.9.0`（对齐当前钉位 `vendor/dsh` `dsh-v0.2.2-rc.5`，不再支持 Node 22）、pnpm `>=10.6.0`。
+> 仓根 `.nvmrc` 钉 `24`：先 `nvm use`。跑在 Node 22 上时 `pnpm verify` 的 Gate 6 会直接报红——这是刻意的，因为那之上的其余门禁结论都不具代表性。
 
 ```sh
 git submodule update --init

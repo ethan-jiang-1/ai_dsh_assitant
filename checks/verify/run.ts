@@ -10,7 +10,7 @@
  *   4. Three-tier capability preset physical isolation
  * Group B (Host & Build Consistency):
  *   5. vendor/dsh submodule pin + semver-only release tag alignment (exempts archive/*)
- *   6. tsconfig / @deepseek-ai/* peer pose / --noEmit typecheck / tsconfig.tsx.json freshness
+ *   6. tsconfig / @deepseek-ai/* peer pose / running Node floor / --noEmit typecheck / tsconfig.tsx.json freshness
  *   7. Dual-end tsdown build freshness (Node + Browser scratch comparison) + classic-script safety
  *   8. YAML composition hygiene, closure rules, override ledger, exports & headless parity
  * Group C (Safety & Isolation):
@@ -51,6 +51,7 @@ import {
   clientScriptSafetyProblems,
   importResolutionProblems,
   runtimeTsconfigProblems,
+  nodeRuntimeProblems,
   gateWiringProblems,
   languageDisciplineProblems,
   exportJsdocProblems,
@@ -223,7 +224,11 @@ check('gate 05: vendor/dsh submodule pin & semver release tags (archive/* exempt
   return [...pinProblems(repoRoot), ...tagVersionProblems({ tags: tagPairs })]
 })
 
-check('gate 06: tsconfig resolution, peer dependency pose, --noEmit typecheck & tsconfig.tsx.json', () => [
+check('gate 06: tsconfig resolution, peer dependency pose, running Node floor, --noEmit typecheck & tsconfig.tsx.json', () => [
+  ...nodeRuntimeProblems({
+    required: (JSON.parse(read(join(repoRoot, 'package.json'))) as PackageManifestJson & { readonly engines?: Record<string, string> }).engines?.node ?? '',
+    actual: process.versions.node,
+  }),
   ...dependencyPoseProblems({
     packageJsonPath: join(packageDir, 'package.json'),
     upstreamPath: join(repoRoot, 'vendor', 'UPSTREAM.md'),

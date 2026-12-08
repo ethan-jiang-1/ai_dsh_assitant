@@ -16,6 +16,57 @@ export const PERMANENT_NON_TS_ALLOWLIST = new Set([
   'tools/dev/start.sh',
 ])
 
+/** A `major[.minor]` pair lifted out of an `engines.node` range or a concrete version string. */
+interface VersionFloor {
+  readonly major: number
+  readonly minor: number
+}
+
+/**
+ * Parse the leading `major[.minor]` of an `engines.node` style range (`>=24.9.0`, `^24`, `24.9.0`).
+ * @returns `undefined` when the text carries no numeric component, so callers report a bad
+ * declaration instead of silently treating it as satisfied.
+ */
+function parseVersionFloor(text: string): VersionFloor | undefined {
+  const match = /(\d+)(?:\.(\d+))?/.exec(text)
+  const major = match?.[1]
+  if (major === undefined) return undefined
+  const minor = match?.[2]
+  return { major: Number(major), minor: minor === undefined ? 0 : Number(minor) }
+}
+
+/**
+ * The Node actually executing this run satisfies the `engines.node` floor the repo declares.
+ *
+ * Every workspace package declares `engines.node >= 24.9.0` and `README.md` states Node 22 is no
+ * longer supported, but pnpm prints an engine mismatch as a *warning* and no gate ever compared
+ * `process.versions.node` against the floor. A full `pnpm verify` on Node 22.23.5 therefore reported
+ * sixteen green gates, which makes every one of those verdicts untrustworthy rather than merely
+ * unrepresentative: the suite is only meaningful on the runtime it is declared to support.
+ */
+export function nodeRuntimeProblems(input: {
+  /** The `engines.node` range as declared, e.g. `>=24.9.0`. */
+  required: string
+  /** The version actually running, e.g. `process.versions.node` (`24.23.0`). */
+  actual: string
+}): string[] {
+  const floor = parseVersionFloor(input.required)
+  if (floor === undefined) {
+    return [`engines.node (${input.required}) carries no parseable major/minor floor`]
+  }
+  const running = parseVersionFloor(input.actual)
+  if (running === undefined) {
+    return [`cannot parse the running Node version (${input.actual})`]
+  }
+  const behind = running.major < floor.major || (running.major === floor.major && running.minor < floor.minor)
+  if (!behind) return []
+  return [
+    `running Node ${input.actual} is below engines.node ${input.required} — this repo does not support Node `
+      + `${String(running.major)} (see README 运行前提). Run \`nvm use\`: the repo-root .nvmrc pins `
+      + `${String(floor.major)}. Until then no other gate verdict here is representative.`,
+  ]
+}
+
 /**
  * Every `@deepseek-ai/*` import in `sources` has a paths entry in `tsconfig.base.json` whose target
  * exists under `vendor/dsh`, and `tsconfig.base.json` carries no stale unused `@deepseek-ai/*` paths.

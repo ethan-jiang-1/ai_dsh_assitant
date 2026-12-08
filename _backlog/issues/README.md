@@ -6,7 +6,7 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
-| （当前无活跃 issue） | — | 已结案问题见 [`../_archive/settled_issues/README.md`](../_archive/settled_issues/README.md) |
+| [261208-ts-campaign-post-audit-remediation.md](261208-ts-campaign-post-audit-remediation.md) | 待落地 | ts-01..03 战役第三方审计后的纠错与机械补强（Node 24 硬强制、lint/dup 进地板、门禁 fail-open、契约镜像 Note 纠错、文档漂移、探针提速） |
 
 ## 写一张卡
 

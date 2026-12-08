@@ -50,6 +50,7 @@ pnpm start   # 隔离 dev home 起 Web，preflight 绿才交 URL（--fresh 强�
 手工五步（首次克隆；`pnpm typecheck` / `pnpm check` / `pnpm start` 均以步骤 ② 为前提）：
 
 ```sh
+nvm use                                      # ⓪a 按仓根 .nvmrc 切到 Node 24（Node 22 会让 Gate 6 报红）
 git submodule update --init                 # ⓪ 拉起 vendor/dsh
 pnpm install                                # ① 依赖
 bash tools/dev/prepare.sh                   # ② 补 vendor/dsh 产物（typecheck 与启动前必跑一次）
@@ -64,7 +65,7 @@ pnpm build      # 双端 tsdown（Node 内联 cabinet-core + Browser classic-scr
 pnpm typecheck  # 纯 --noEmit（先校 vendor/dsh 产物就绪，绝不污染 lib/）
 pnpm test       # build + Vitest 全量（checks + spec + e2e + live，live 缺 Key 显式自跳）
 pnpm verify     # V2 精兵机械门禁（详见 docs/policy.md）
-pnpm check      # typecheck → test → verify
+pnpm check      # typecheck → lint → dup → test → verify
 ```
 
 完整命令清单见 [`docs/reference/commands.md`](docs/reference/commands.md)。

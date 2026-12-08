@@ -28,6 +28,7 @@ import {
   clientScriptSafetyProblems,
   importResolutionProblems,
   runtimeTsconfigProblems,
+  nodeRuntimeProblems,
   gateWiringProblems,
   languageDisciplineProblems,
   exportJsdocProblems,
@@ -494,6 +495,22 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
       loadedByBoot: ['@deepseek-ai/dsh-app-boot'],
     })
     expect(tsxProblems).toHaveLength(3)
+  })
+
+  it('gate 6 refuses a Node below the declared engines.node floor instead of reporting green', () => {
+    // The declared floor is what makes every OTHER gate verdict representative: a suite that runs on
+    // a Node the project does not support prints "ok" for sixteen gates that were only ever proved
+    // on Node 24. So this check must fail closed — a lower Node is red, the declared floor and above
+    // are green, and an unparseable declaration is a problem rather than a silent pass.
+    const behind = nodeRuntimeProblems({ required: '>=24.9.0', actual: '22.23.5' })
+    expect(behind).toHaveLength(1)
+    expect(behind.some(p => p.includes('not support Node 22'))).toBe(true)
+    expect(behind.some(p => p.includes('nvm use'))).toBe(true)
+
+    expect(nodeRuntimeProblems({ required: '>=24.9.0', actual: '24.9.0' })).toEqual([])
+    expect(nodeRuntimeProblems({ required: '>=24.9.0', actual: '26.1.0' })).toEqual([])
+    expect(nodeRuntimeProblems({ required: '>=24.9.0', actual: '24.8.0' })).toHaveLength(1)
+    expect(nodeRuntimeProblems({ required: '', actual: '24.9.0' })).toHaveLength(1)
   })
 
   it('gate 6a rejects workspace: engines.dsh, incompatible engines.dsh for pinned DSH, Node 22 drift vs vendor/dsh, and cross-package version drift', () => {

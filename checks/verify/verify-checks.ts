@@ -29,6 +29,7 @@ export {
 export {
   importResolutionProblems,
   runtimeTsconfigProblems,
+  nodeRuntimeProblems,
   gateWiringProblems,
   languageDisciplineProblems,
   exportJsdocProblems,

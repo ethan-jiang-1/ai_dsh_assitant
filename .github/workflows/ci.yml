@@ -40,7 +40,7 @@ jobs:
       - name: Prepare vendor/dsh artifacts (idempotent)
         run: bash tools/dev/prepare.sh
 
-      - name: Run full check floor (typecheck + build + Vitest + 16 verify gates + wiring)
+      - name: Run full check floor (typecheck + lint + dup + build + Vitest + 16 verify gates + wiring)
         run: pnpm check
 
       - name: Run gate negative-control probes (prove-it-red)
