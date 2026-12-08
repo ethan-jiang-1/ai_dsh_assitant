@@ -42,7 +42,7 @@ export const tierBadge = (preset?: string, lang: 'zh' | 'en' = 'zh'): string =>
       : tr('综合协调', 'Coord', lang)
 
 const MATTER_STATUS_TABLE: Readonly<Record<string, readonly [cls: '' | 'ok' | 'warn' | 'err' | 'run', zh: string, en: string]>> = {
-  opening: ['run', '立项中…', 'Opening…'], delivered: ['ok', '✓ 已交付', '✓ Ready'], done: ['ok', '✓ 已交付', '✓ Ready'],
+  opening: ['run', '立项中…', 'Opening…'], delivered: ['ok', '✓ 已交付', '✓ Ready'],
   pending_confirm: ['warn', '待你拍板', 'Awaiting your call'], waiting_approval: ['warn', '待你确认', 'Needs review'],
   turned: ['', '已回复', 'Replied'], error: ['warn', '立项失败', 'Failed'], archived: ['', '已归档', 'Archived'],
 }

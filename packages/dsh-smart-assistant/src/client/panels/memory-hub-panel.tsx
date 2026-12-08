@@ -23,6 +23,22 @@ import styles from './panels.module.css'
 export { CABINET_MEMORY_PANEL_ID }
 
 const HUB_KEYS = ['USER.md', 'shared/MEMORY.md', 'shared/commitments.md'] as const
+
+interface MemoryDraftCache {
+  quickText?: string | undefined
+  editingKey?: string | undefined
+  draftText?: string | undefined
+  inlineEdit?: { key: string; lineIndex: number; value: string; original: string } | undefined
+  editSkill?: EditSkillState | undefined
+}
+const memoryDraftCaches = new WeakMap<CabinetClientStore, MemoryDraftCache>()
+const memoryDrafts = (store: CabinetClientStore): MemoryDraftCache => {
+  const existing = memoryDraftCaches.get(store)
+  if (existing !== undefined) return existing
+  const next: MemoryDraftCache = {}
+  memoryDraftCaches.set(store, next)
+  return next
+}
 type HubTab = 'all' | 'memory' | 'kb' | 'skills' | 'commitments' | 'deliverables'
 
 interface HubSkillItem {
@@ -92,11 +108,13 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const { files, ready: fileReady, shas } = fileState
     const [tab, setTab] = useState<HubTab>('all')
     const [query, setQuery] = useState('')
-    const [quickText, setQuickText] = useState('')
+    const [quickText, setQuickText] = useState(() => memoryDrafts(store).quickText ?? '')
     const [quickTarget, setQuickTarget] = useState<'USER.md' | 'shared/MEMORY.md'>('USER.md')
-    const [editingKey, setEditingKey] = useState<string>()
-    const [draftText, setDraftText] = useState('')
-    const [inlineEdit, setInlineEdit] = useState<{ key: string; lineIndex: number; value: string; original: string }>()
+    const [editingKey, setEditingKey] = useState<string | undefined>(() => memoryDrafts(store).editingKey)
+    const [draftText, setDraftText] = useState(() => memoryDrafts(store).draftText ?? '')
+    const [inlineEdit, setInlineEdit] = useState<
+      { key: string; lineIndex: number; value: string; original: string } | undefined
+    >(() => memoryDrafts(store).inlineEdit)
     const [inlineDiscardTarget, setInlineDiscardTarget] = useState<{ key: string; lineIndex: number; value: string }>()
     const [armedConflictId, setArmedConflictId] = useState<string>()
     const [riskModal, setRiskModal] = useState<RiskModalState>()
@@ -115,7 +133,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const [kbLoading, setKbLoading] = useState(false)
     const [skills, setSkills] = useState<readonly HubSkillItem[]>([])
     const [skillsState, setSkillsState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
-    const [editSkill, setEditSkill] = useState<EditSkillState>()
+    const [editSkill, setEditSkill] = useState<EditSkillState | undefined>(() => memoryDrafts(store).editSkill)
     const [skillDiscard, setSkillDiscard] = useState<{ kind: 'close' } | { kind: 'tab'; tab: HubTab } | { kind: 'skill'; next: EditSkillState }>()
     const [growthDrafts, setGrowthDrafts] = useState<Readonly<Record<string, string>>>({})
     const [pruneArm, setPruneArm] = useState<string>()
@@ -124,6 +142,14 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const armTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
     const loadSeqRef = useRef(0)
     const aliveRef = useRef(true)
+    useEffect(() => {
+      const cache = memoryDrafts(store)
+      cache.quickText = quickText
+      cache.editingKey = editingKey
+      cache.draftText = draftText
+      cache.inlineEdit = inlineEdit
+      cache.editSkill = editSkill
+    }, [quickText, editingKey, draftText, inlineEdit, editSkill])
 
     const applyFiles = (next: FileLoadMap): void => {
       setFileState(prev => ({
@@ -1001,6 +1027,11 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
         (tab === 'all' || tab === 'deliverables') ? sec(
           'dsha-memhub-deliverables',
           secHead('DeliverDoc', t(`收件箱与正式交付文档（${delivTotal}）`, `Inbox & Deliverables (${delivTotal})`)),
+          state.ignoredInboxFiles != null && state.ignoredInboxFiles.length > 0 ? (
+            <div className={cls(sharedStyles.cabNotice, sharedStyles.warn)} role="status" data-testid="dsha-memhub-inbox-unsupported">
+              <span>{t(`有 ${state.ignoredInboxFiles.length} 个文件类型不在支持范围，未进入收件箱：${state.ignoredInboxFiles.slice(0, 3).join('、')}`, `${state.ignoredInboxFiles.length} unsupported inbox file(s) were skipped: ${state.ignoredInboxFiles.slice(0, 3).join(', ')}`)}</span>
+            </div>
+          ) : null,
           filteredArrivals.length > 0 ? card(filteredArrivals.map(a => (
             <div key={a.id} className={sharedStyles.memItem}>
               <span className={cls(sharedStyles.cabRow, styles.flex1)} style={{ flexWrap: 'nowrap' }}>

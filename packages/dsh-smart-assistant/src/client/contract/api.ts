@@ -77,6 +77,7 @@ export interface CabinetStateSnapshot {
   deliverables: readonly CabinetDeliverableSummary[]
   schedulesBySeat: Readonly<Record<string, readonly CabinetScheduleSummary[]>>
   schedulesError?: boolean
+  ignoredInboxFiles?: readonly string[]
   reconcileError?: string
   knowledgeBySeat?: Readonly<Record<string, readonly ResolvedKnowledgeCollection[]>>
   seatBlankById?: Readonly<Record<string, boolean>>

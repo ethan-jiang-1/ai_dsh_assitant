@@ -340,6 +340,7 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
   // so「为什么记这个」still answers hours later instead of expiring after 10 minutes.
   const memoryProposalHistory = selectMemoryProposalHistory(host.dataDir)
   const inboxArrivals = roster.getInboxArrivals()
+  const ignoredInboxFiles = roster.getIgnoredInboxFiles()
 
   const seatBlankById: Record<string, boolean> = {}
   const primaryTopicSessionIds: string[] = []
@@ -494,6 +495,7 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
     growthProposals,
     ...(growthTelemetry !== undefined ? { growthTelemetry } : {}),
     inboxArrivals,
+    ...(ignoredInboxFiles.length > 0 ? { ignoredInboxFiles } : {}),
     routines: roster.getRoutines(),
     ...(reconcileError !== undefined ? { reconcileError } : {}),
   })

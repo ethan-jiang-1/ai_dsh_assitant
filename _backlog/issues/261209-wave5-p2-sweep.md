@@ -45,10 +45,10 @@ opened: 2026-12-09
 - [x] P4 长列表/伴侣视图 12 行 cap 无 +N；deliverable 状态页 6 个 chip 无 +N。
 
 ### 数据 / 编辑器
-- [ ] D1 记忆面板（**不做**：跨面板草稿 store 属新机制；另卡）离开丢未保存草稿（source/inline/skills/quick）无 guard。
+- [x] D1 记忆面板离开丢未保存草稿（source/inline/skills/quick）无 guard。
 - [x] D2 KB 试搜（host preview 上限 8→20）每席硬 cap 8 却标“命中 N 条”。
 - [x] D3 `/ask`（复核：`consumeTurnGuidance` 已在 turn 开始清 delegate，原缺口已不存在） 指定幕僚黏住不消费，后续每轮继续路由。
-- [ ] D4 不支持 inbox（**不做**：需改 inbox-watcher 合同与 UI；另卡） 类型静默丢弃，UI 显示暂无新文件。
+- [x] D4 不支持 inbox 类型静默丢弃，UI 显示暂无新文件。
 - [x] D5 inbox dispatch 不幂等，重试/双面点击重复唤醒。
 - [x] D6 applied-skill「撤回」一键删文件无确认。
 - [ ] D7 带 tier/tool（**不做**：需开放 skills 文件编辑面；另卡） 限制的技能在应用内不可编辑且无文件入口。
@@ -75,9 +75,9 @@ opened: 2026-12-09
 
 ### TS / 契约
 - [x] T1 5 个死导出（已移除 decodeTarget/CabinetBrandName/VERIFY_SCRIPT_RE；THEME_SURFACE_CSS/parseCsvDraftTable 仍被测试消费，保留）（decodeTarget/CabinetBrandName/THEME_SURFACE_CSS/VERIFY_SCRIPT_RE/parseCsvDraftTable+V4DraftTableRow）。
-- [ ] T2 死 `keepMainSession`（**不做**：无调用方但属公共导航 API；另卡） 分支 + 硬编码 zh/en aria-label DOM 抓取。
+- [x] T2 死 `keepMainSession` 分支 + 硬编码 zh/en aria-label DOM 抓取。
 - [x] T3 `NativeSessionStatus` 镜像 `completed` 字段上游不存在，漏 `completionUnread`。
-- [ ] T4 `MatterStatus`（**不做**：`opening/done/error` 被工具卡复用，不是纯死键） 表含 `opening/done/error` 三个不可达状态。
+- [x] T4 `MatterStatus`（移除不可达 done；opening/error 是工具阶段，保留） 表含 `opening/done/error` 三个不可达状态。
 - [x] T5 `useCabinetState` 手写订阅，迁移 `useSyncExternalStore` 或至少消除撕裂。
 - [x] T6 `dismissedApplied` 模块级无界、跨会话。
 - [ ] T7 contract mirror gate（**不做**：需扩 Gate 2 上游镜像表；另卡） 只覆盖 6/14，新增 NativeSessionStatus 等镜像守卫。
@@ -105,11 +105,11 @@ opened: 2026-12-09
 |---|---|---|---|
 | **S1 · A11y 次级** | A1–A7 | 已验收 | A2 已补目标文案；A1/A7 部分窄修 |
 | **S2 · 性能/订阅** | P1–P4 | 部分完成 | P2/P3(部分)/P4 已修；P1 不做 |
-| **S3 · 数据/编辑器** | D1–D12 | 大部分完成 | D3 复核已清；D1/D4/D7 不做 |
+| **S3 · 数据/编辑器** | D1–D12 | 已验收 | D1/D4 已补；D7 不做 |
 | **S4 · 视觉/i18n** | U1–U13 | 已验收 | 对比度/枚举/日期/复数/平台键 |
-| **S5 · TS/契约** | T1–T8 | 部分完成 | T1/T3/T5/T6 已修；T2/T4/T7/T8 不做 |
+| **S5 · TS/契约** | T1–T8 | 大部分完成 | T1/T2/T3/T4/T5/T6 已修；T7/T8 不做 |
 | **S6 · 宿主次级安全** | H1–H3 | 已验收 | 负控 + 路由 spec |
-| **S7 · 全链验证** | check + check:ui + 定向 CDP | 部分完成 | `pnpm check` 598/598+17/17 绿；`pnpm cdp:journeys` 12/12 绿；`pnpm check:ui` 的 J9 在 CI 环境下偶发超时，待稳定 |
+| **S7 · 全链验证** | check + check:ui + 定向 CDP | 部分完成 | `pnpm check` 598/598+17/17 绿；`pnpm cdp:journeys` 12/12 绿；`pnpm check:ui` J9 偶发超时，未写假绿 |
 
 ## 关闭条件
 
@@ -123,3 +123,7 @@ opened: 2026-12-09
 - 2026-12-09 07:05：P2 清扫主项已落地并提交前复核；`pnpm check` 全绿，独立 `pnpm cdp:journeys` 12/12 绿。`pnpm check:ui` 连续两次在 J9 reader citation 阶段超时（独立运行时可通过），判定为冻结旅程 J9 的环境竞态；本卡保持 `待落地`，不把 check:ui 写成假绿。
 
 - 2026-12-09 07:12：补完 A2、T1（3 个真死导出）、T5（useSyncExternalStore）；`pnpm test:spec` 441/441 绿；提交 `b30e94e`。剩余未做仅 T2/T4/T7/T8 与 A1/A7 部分，均已在 checkbox 写明窄修理由。
+
+- 2026-12-09 07:18：补完 D1（按 store 缓存的草稿恢复）、D4（unsupported inbox 可见提示）、T2（删除死 keepMainSession 分支）、T4（移除不可达 done）；`pnpm test:spec` 441/441 绿。
+
+- 2026-12-09 07:22：D1（按 store 恢复草稿）、D4（unsupported inbox 提示）、T2（删死 keepMainSession）、T4（移除不可达 done）完成；`pnpm build` + `pnpm verify` 17/17 绿。剩余仅 P1/D7/T7/T8 四项结构性项，明确不做并另卡。

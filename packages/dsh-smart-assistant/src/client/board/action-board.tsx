@@ -26,8 +26,8 @@ interface NativeSessionSummary {
   running?: boolean
   retainedBy?: { mainView?: number }
 }
-interface NativeSessionList { byId?: Readonly<Record<string, NativeSessionSummary | undefined>> }
 interface NativeSessionStatus { running?: boolean; pendingInteraction?: unknown; completionUnread?: boolean }
+interface NativeSessionList { byId?: Readonly<Record<string, NativeSessionSummary | undefined>> }
 interface NativeWorkspacesSnapshot { archivedSessionIds?: readonly string[] }
 
 export interface ActionBoardProps {

@@ -369,6 +369,14 @@ export class CabinetRosterService extends Service {
     return this.inboxWatcher.getNewArrivals()
   }
 
+  /**
+   * Return inbox files whose extension is not supported by the watcher.
+   * @returns Up to 20 ignored file names for an explicit UI notice.
+   */
+  getIgnoredInboxFiles(): readonly string[] {
+    return this.inboxWatcher.getIgnoredInboxFiles()
+  }
+
   /** Immediately scan `<deskDir>/inbox/` for unprocessed file arrivals. */
   scanInboxNow(): void {
     this.inboxWatcher.scanNow(false)
