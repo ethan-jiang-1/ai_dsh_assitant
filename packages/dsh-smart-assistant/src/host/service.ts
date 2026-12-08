@@ -973,7 +973,9 @@ export class CabinetHostService extends Service {
       }
     }
     for (const sid of [...this.frozenSnapshots.keys()]) {
-      if (nonBlankSids.has(sid)) continue
+      // Seat-scoped edits (SOUL/routing/capabilities) must reach a live conversation; a stale
+      // frozen charter is a safety lie even though it costs a prompt-cache miss.
+      if (seatId === undefined && nonBlankSids.has(sid)) continue
       if (seatId === undefined) {
         this.frozenSnapshots.delete(sid)
         continue

@@ -402,6 +402,7 @@ export function createMatterTurnTail(ctx: ClientContext, store: CabinetClientSto
 const ASK_STATUS: Readonly<Record<string, readonly [cls: '' | 'ok' | 'warn' | 'err' | 'run', zh: string, en: string]>> = {
   done: ['ok', '✓ 已回流', '✓ Settled'],
   waiting_approval: ['warn', '⚠ 待确认', '⚠ Approval'],
+  timeout: ['warn', '未在时限内回流', 'Timed out'],
   busy: ['warn', '专席繁忙未派发', 'Advisor busy'],
   error: ['warn', '中断', 'Error'],
   interrupted: ['warn', '中断', 'Error'],
@@ -415,7 +416,9 @@ const ASK_FALLBACK_STATUS: Readonly<Record<string, string>> = {
 
 function parseAskResultFallback(raw: string): { status: string; summary?: string } {
   const kind = /^\[cabinet_ask\s+([a-z_]+)/u.exec(raw)?.[1]
-  const status = (kind !== undefined ? ASK_FALLBACK_STATUS[kind] : undefined) ?? 'running'
+  const reason = /\breason=([^\s|]+)/u.exec(raw)?.[1]
+  const timedOut = reason === 'wait_timeout_90s' || reason === 'caller_aborted' || /wait_timeout|caller_aborted/u.test(raw)
+  const status = timedOut ? 'timeout' : ((kind !== undefined ? ASK_FALLBACK_STATUS[kind] : undefined) ?? 'running')
   const body = raw.replace(/^\[cabinet_ask[^\]]*\]\s*/u, '').trim()
   return { status, ...(body !== '' && status !== 'running' ? { summary: body.slice(0, 200) } : {}) }
 }

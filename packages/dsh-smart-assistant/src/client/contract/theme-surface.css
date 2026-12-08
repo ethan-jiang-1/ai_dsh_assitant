@@ -13,8 +13,8 @@ body {
   --dsha-info: var(--dsha-accent);
   --dsha-info-tint: var(--dsha-accent-tint);
   --dsha-neg: var(--dsw-alias-state-error-primary, #ef4444);
-  --dsha-font: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "PingFang SC", sans-serif;
-  --dsha-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --dsha-font: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif);
+  --dsha-mono: var(--ds-font-family-code, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
   --dsha-matter-desk: #f8f5ef;
   --dsha-matter-accent: #9a5b13;
   --dsha-matter-line: rgba(154, 91, 19, 0.24);

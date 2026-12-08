@@ -1607,7 +1607,7 @@ describe('Phase 3 native desktop UI slots', () => {
     // Activate queue + inbox arrival + pending memory proposal -> all 3 pills appear cleanly!
     activeDispatches = [{ dispatchId: 'dsp-1', fromSeatId: 'advisor-alpha', fromSessionId: 'sess-alpha', toSeatId: 'advisor-beta', toDisplayName: '财务与数据官', title: '核对Q4毛利', status: 'running', queuedAt: '2026-11-28T10:00:00Z' }]
     inboxArrivals = [{ id: 'inb-1', fileName: 'q4.csv', relativePath: 'inbox/q4.csv', sizeBytes: 120, detectedAt: '2026-11-28T10:01:00Z', status: 'new' }]
-    memoryProposals = [{ id: 'mp-1', targetFile: 'USER.md', bullet: '结论先行三行内', origin: 'user-explicit', untrustedContext: true, status: 'pending', createdAt: '2026-11-28T10:01:00Z', sessionId: 'sess-alpha' }]
+    memoryProposals = [{ id: 'mp-1', targetFile: 'USER.md', bullet: '结论先行三行内', origin: 'user-explicit', untrustedContext: false, status: 'pending', createdAt: '2026-11-28T10:01:00Z', sessionId: 'sess-alpha' }]
     await act(async () => { await store.refresh(true) })
 
     expect(mDock.el.querySelector('[data-testid="dsha-dock-dispatches"]')?.textContent).toContain('幕僚办理中 (1)')
@@ -1697,7 +1697,7 @@ describe('Phase 3 native desktop UI slots', () => {
     let memoryProposals: Array<Record<string, unknown>> = [
       { id: 'mp-1', targetFile: 'USER.md', bullet: '历史提案一', origin: 'assistant-inferred', untrustedContext: false, status: 'pending', createdAt: '2026-11-29T01:00:00Z', sessionId: 'sess-alpha' },
       { id: 'mp-2', targetFile: 'USER.md', bullet: '历史提案二', origin: 'assistant-inferred', untrustedContext: false, status: 'pending', createdAt: '2026-11-29T01:01:00Z', sessionId: 'sess-alpha' },
-      { id: 'mp-3', targetFile: 'USER.md', bullet: emojiBoundary, origin: 'user-explicit', untrustedContext: true, status: 'pending', createdAt: '2026-11-29T01:02:00Z', sessionId: 'sess-alpha' },
+      { id: 'mp-3', targetFile: 'USER.md', bullet: emojiBoundary, origin: 'user-explicit', untrustedContext: false, status: 'pending', createdAt: '2026-11-29T01:02:00Z', sessionId: 'sess-alpha' },
     ]
 
     const fetchFn: FetchLike = async (input) => {

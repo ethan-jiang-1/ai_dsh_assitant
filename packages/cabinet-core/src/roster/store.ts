@@ -55,6 +55,7 @@ const SEAT_KEYS = new Set([
   'knowledge',
   'suggestedRhythm',
   'currentSessionId',
+  'retiredSessionIds',
   'primary',
   'disabled',
 ])
@@ -260,6 +261,10 @@ export function validateSeatEntry(
   if (row.currentSessionId !== undefined && (typeof row.currentSessionId !== 'string' || row.currentSessionId.trim() === '')) {
     return corrupt(`${label}.currentSessionId must be a non-empty string when present`)
   }
+  if (row.retiredSessionIds !== undefined && (!Array.isArray(row.retiredSessionIds)
+    || row.retiredSessionIds.some(v => typeof v !== 'string' || v.trim() === ''))) {
+    return corrupt(`${label}.retiredSessionIds must be a string array when present`)
+  }
   if (row.primary !== undefined && typeof row.primary !== 'boolean') {
     return corrupt(`${label}.primary must be a boolean when present`)
   }
@@ -316,6 +321,9 @@ export function validateSeatEntry(
     ...(knowledge.value !== undefined && knowledge.value.length > 0 ? { knowledge: knowledge.value } : {}),
     ...(row.suggestedRhythm !== undefined ? { suggestedRhythm: row.suggestedRhythm } : {}),
     ...(row.currentSessionId !== undefined ? { currentSessionId: row.currentSessionId.trim() } : {}),
+    ...(Array.isArray(row.retiredSessionIds)
+      ? { retiredSessionIds: row.retiredSessionIds.filter((v): v is string => typeof v === 'string').map(v => v.trim()).slice(-20) }
+      : {}),
     ...(row.primary !== undefined ? { primary: row.primary } : {}),
     ...(row.disabled !== undefined ? { disabled: row.disabled } : {}),
   })

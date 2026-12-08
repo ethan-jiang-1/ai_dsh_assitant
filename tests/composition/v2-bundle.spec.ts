@@ -83,7 +83,7 @@ describe('V2 built bundle self-containment & exports', () => {
     expect((patch.match(/includeDefaultRoots:\s*false/g) ?? []).length).toBe(3)
     expect((patch.match(/-\s*\.cabinet-desk/g) ?? []).length).toBe(3)
     expect(patch).toMatch(/do NOT have `schedule_create`/)
-    expect(patch).toMatch(/NEVER estimate or compute numbers in your head/)
+    expect(patch).toMatch(/Use cabinet_ask\/cabinet_calc only when present/)
   })
 
   it('keeps client TSX & CSS Modules pure within Gate 7b PLATFORM_MODULES and classic-script contracts', async () => {

@@ -4,6 +4,7 @@
  *
  * @module dsh-smart-assistant/host/seat-lifecycle
  */
+import { randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -147,9 +148,12 @@ export class SeatLifecycleCoordinator {
         }
         continue
       }
+      const preSid = SessionId(`session-${randomUUID()}`)
+      host.bindSeatSession(seat.id, String(preSid), host.deskDir)
       const created = await this.ctx.sessionController.create({
         workspaceId: ws.id,
         agentPreset: seat.preset,
+        sessionId: preSid,
       })
       await this.ctx.sessionController.rename({
         sessionId: created.sessionId,
@@ -253,9 +257,12 @@ export class SeatLifecycleCoordinator {
     mkdirSync(host.deskDir, { recursive: true })
     ensureDeskBoundaryMarker(host.deskDir)
     const ws = await this.ctx.workspaceRegistry.create(host.deskDir, '私人幕僚台')
+    const preSid = SessionId(`session-${randomUUID()}`)
+    host.bindSeatSession(initial.id, String(preSid), host.deskDir)
     const created = await this.ctx.sessionController.create({
       workspaceId: ws.id,
       agentPreset: initial.preset,
+      sessionId: preSid,
     })
     await this.ctx.sessionController.rename({
       sessionId: created.sessionId,
@@ -376,10 +383,13 @@ export class SeatLifecycleCoordinator {
         opts.onWorkspaceEnsured?.(id)
         return { id }
       },
-      createSession: async ({ workspaceId, agentPreset }) => {
+      createSession: async ({ workspaceId, agentPreset, seatId }) => {
+        const preSid = SessionId(`session-${randomUUID()}`)
+        host.bindSeatSession(seatId, String(preSid), host.deskDir)
         const res = await this.ctx.sessionController.create({
           workspaceId: workspaceId as never,
           agentPreset,
+          sessionId: preSid,
         })
         return { sessionId: String(res.sessionId) }
       },

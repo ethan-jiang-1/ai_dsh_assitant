@@ -595,17 +595,31 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
       const onArchive = (): void => { if (matter != null) lockArchive(() => archiveMatterWithToast(ctx, store, matter, lang, true)) }
       const openMatterPending = (): void => {
         if (typeof document === 'undefined' || matter == null) return
-        const el = [...document.querySelectorAll('[data-conversation-tabs] [role="tab"], [role="tab"]')].find((x) => {
+        const focusTarget = (): void => {
+          setTimeout(() => {
+            const target = document.querySelector(`[data-testid="dsha-view-pending-${matter.matterId}"]`)
+            if (target instanceof HTMLElement) {
+              target.scrollIntoView({ block: 'nearest' })
+              target.focus({ preventScroll: true })
+            }
+          }, 80)
+        }
+        const tab = [...document.querySelectorAll('[data-conversation-tabs] [role="tab"], [role="tab"]')].find((x) => {
           const txt = x.textContent
           return txt.includes('进展与成果') || txt.includes('Progress')
         })
-        if (el instanceof HTMLElement) el.click()
+        if (tab instanceof HTMLElement) { tab.click(); focusTarget(); return }
+        // Narrow layouts move non-first views into the host "More views" menu.
+        const more = document.querySelector('[data-conversation-tabs] button[aria-haspopup="menu"], [data-conversation-tabs] button[aria-label*="more" i]')
+        if (!(more instanceof HTMLElement)) { toastWarn(t('当前视图暂时无法切换，请手动打开「进展与成果」。', 'Could not switch views; open Progress & Files manually.')); return }
+        more.click()
         setTimeout(() => {
-          const target = document.querySelector(`[data-testid="dsha-view-pending-${matter.matterId}"]`)
-          if (target instanceof HTMLElement) {
-            target.scrollIntoView({ block: 'nearest' })
-            target.focus({ preventScroll: true })
-          }
+          const item = [...document.querySelectorAll('[role="menuitem"]')].find((x) => {
+            const txt = x.textContent
+            return txt.includes('进展与成果') || txt.includes('Progress')
+          })
+          if (item instanceof HTMLElement) { item.click(); focusTarget() }
+          else toastWarn(t('当前视图暂时无法切换，请手动打开「进展与成果」。', 'Could not switch views; open Progress & Files manually.'))
         }, 80)
       }
       return (

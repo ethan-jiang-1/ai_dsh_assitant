@@ -375,6 +375,14 @@ export function checkHardGuardSync(
       // dispatches.json, audit) is never a writable surface for any seat (BUG-143).
       // BUG-373: `verify_deliverable` may ONLY target `deskDir` or explicitly authorized dirs.
       const sharedRoot = join(dataDirCanonical, 'shared')
+      const sharedKnowledgeRoot = join(sharedRoot, 'knowledge')
+      if (isSubtreeTool && inside(sharedKnowledgeRoot, canonical)) {
+        return formatThreePartRefusal({
+          reason: '情报外联档严禁递归检索 shared/knowledge/ 知识库根；请只读取已解析且非机密的集合。',
+          impact: '已阻止通过 glob/grep 绕过集合级 classification 围栏。',
+          howToFix: '请在允许的集合路径内检索，或请主人提升密级/转移资料。',
+        })
+      }
       const controlPlane =
         sameFile(canonical, join(dataDirCanonical, 'cabinet.yaml'))
         || sameFile(canonical, join(dataDirCanonical, 'dispatches.json'))
@@ -384,7 +392,9 @@ export function checkHardGuardSync(
         ? false
         : inside(canonical, deskDirCanonical)
           || (!isWrite && !isVerifyTool && inside(canonical, ownAdvisorCanonical))
-          || (!isWrite && !isVerifyTool && inside(canonical, sharedRoot) && !inside(canonical, confidentialCanonical))
+          || (!isWrite && !isVerifyTool && inside(canonical, sharedRoot)
+            && !inside(canonical, confidentialCanonical)
+            && !inside(canonical, sharedKnowledgeRoot))
           || (!isWrite && !isVerifyTool && sameFile(canonical, join(dataDirCanonical, 'USER.md')))
           || (!isWrite && !isVerifyTool && matchedKnowledge.matched && matchedKnowledge.classification !== 'confidential')
           || (!isWrite && !isVerifyTool && allowedAttachmentSet.has(foldedCanonical))

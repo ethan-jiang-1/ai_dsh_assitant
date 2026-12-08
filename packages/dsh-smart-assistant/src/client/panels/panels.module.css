@@ -193,6 +193,8 @@ html body .searchBox > :not(button) {
 
 .auditTbl td:nth-child(-n+4) {
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .auditTbl td:last-child {

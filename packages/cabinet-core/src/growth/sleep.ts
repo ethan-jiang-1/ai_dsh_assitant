@@ -432,7 +432,7 @@ export function exportDesensitizedSkillsBundle(skills: readonly SleepExistingSki
     .replace(EMAIL_RE, '[REDACTED_EMAIL]')
   if (learned.length === 0) return '# Exported Cabinet Skills\n\n(No user-learned skills to export yet.)\n'
   return [
-    '# Exported Cabinet Skills (Desensitized)',
+    '# Exported Cabinet Skills (Partial redaction — review before sharing)',
     '',
     ...learned.flatMap(s => [
       `## ${sanitize(s.title)} (\`${s.slug}\`)`,

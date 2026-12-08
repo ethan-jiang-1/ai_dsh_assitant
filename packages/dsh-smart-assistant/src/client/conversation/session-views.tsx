@@ -1,6 +1,6 @@
 /** V3.5 Green Box 2 (`conversation.view`): per-session companion tabs `进展与成果` and `TA 记得的`. */
 import type { SeatSpec } from 'cabinet-core/types'
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import {
   findPrimarySeat, findSeatBySession, isPrimarySurfaceSession, pendingOf,
   scopeDeliverablesForSession, scopeSessionContext, useCabinetState, type CabinetClientStore,
@@ -69,6 +69,7 @@ const mvCard = (testId: string, ...children: ReactNode[]): ReactElement => (
 const DISPATCH_BADGE: Readonly<Record<string, readonly [cls: '' | 'ok' | 'warn', zh: string, en: string]>> = {
   waiting_approval: ['warn', '待你确认', 'Needs approval'],
   interrupted: ['warn', '已中断', 'Interrupted'],
+  error: ['warn', '失败', 'Failed'],
   done: ['ok', '已完成', 'Done'],
 }
 
@@ -82,9 +83,9 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
     const [err, setErr] = useState<string>()
     const [pendingAnswers, setPendingAnswers] = useState<Readonly<Record<string, string>>>({})
 
-    const refreshCommitments = (isMounted = () => true): void => {
-      void store.readFile('shared/commitments.md').then((r) => { if (isMounted()) setCommitments(r.content) }, () => {})
-    }
+    const refreshCommitments = useCallback((isMounted: () => boolean = () => true): void => {
+      void store.readFile('shared/commitments.md').then((r) => { if (isMounted()) setCommitments(r.content) }, (e: unknown) => { if (isMounted()) setErr(fmtErr(e, lang)) })
+    }, [lang])
 
     useEffect(() => {
       let off = false
@@ -92,7 +93,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
       void store.refresh(true)
       refreshCommitments(() => !off)
       return () => { off = true }
-    }, [sessionId])
+    }, [sessionId, refreshCommitments])
 
     const activeSid = sessionId ?? findPrimarySeat(state)?.currentSessionId
     const { currentMatter, isLobbyMain, specialistSeat, isEphemeral, dispatches } = scopeSessionContext(state, activeSid)
@@ -148,7 +149,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
 
     return (
       <div className={sharedStyles.viewWrap} data-dsha-view="1" ref={topAnchor.ref} data-testid="dsha-view-progress">
-        {err ? <div className={cls(sharedStyles.cabNotice, sharedStyles.err)} data-dsha-err="1">{err}</div> : null}
+        {err ? <div className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-dsha-err="1">{err}</div> : null}
         {currentMatter != null ? (() => {
           const mv = matterView(currentMatter, lang)
           return mvCard(
@@ -207,7 +208,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
           ]),
           !dispatches.length ? muted(t('当前没有幕僚协同任务；在输入框点将或交给主理人重活时，这里会实时展开协同交接轨。', 'No specialist handoffs yet.'))
             : stack(dispatches.map((d) => {
-              const [dCls, dZh, dEn] = DISPATCH_BADGE[d.status] ?? (['ok', '进行中', 'Running'] as const)
+              const [dCls, dZh, dEn] = DISPATCH_BADGE[d.status] ?? (['warn', '状态未知', 'Unknown'] as const)
               return (
                 <div key={d.dispatchId} className={sharedStyles.viewItem} data-dsha-view-item="1" data-testid={`dsha-view-dispatch-${d.dispatchId}`}>
                   {between([
@@ -315,9 +316,9 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
       if (keysSig === '') return undefined
       const keys = keysSig.split('|')
       let off = false
-      void loadFilesMap(store, keys).then((map) => { if (!off) setFiles(map) })
+      void loadFilesMap(store, keys).then((map) => { if (!off) setFiles(map) }, (e: unknown) => { if (!off) setNotice({ text: fmtErr(e, lang), tone: 'err' }) })
       return () => { off = true }
-    }, [keysSig, state.manifest.revision, conflictSig, proposalSig])
+    }, [keysSig, state.manifest.revision, conflictSig, proposalSig, lang])
 
     const run = (work: Promise<unknown>, okMsg: string): void => {
       if (busyRef.current) return
@@ -328,7 +329,7 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
         .then(
           () => {
             setNotice({ text: okMsg, tone: 'ok' })
-            return loadFilesMap(store, keysToLoad).then(setFiles)
+            return loadFilesMap(store, keysToLoad).then(setFiles).catch((e: unknown) => { setNotice({ text: fmtErr(e, lang), tone: 'err' }) })
           },
           (e: unknown) => { setNotice({ text: fmtErr(e, lang), tone: 'err' }) },
         )

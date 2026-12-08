@@ -1,5 +1,5 @@
 /** AI-native `记忆与成果` (Memory & Vault) panel, opened from the sidebar footer utilities. */
-import type { GrowthProposalRecord, KnowledgeSearchHit, MemoryConflict } from 'cabinet-core/types'
+import type { GrowthProposalRecord, KnowledgeSearchHit, MemoryConflict, MemoryProposalRecord } from 'cabinet-core/types'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
 import { findPrimarySeat, pendingOf, useCabinetState, type CabinetClientStore } from '../contract/api'
 import {
@@ -30,6 +30,10 @@ interface HubSkillItem {
   title: string
   description: string
   scope: 'bundled' | 'shared' | 'seat'
+  tiers?: readonly string[]
+  requiresTools?: readonly string[]
+  modelInvocable?: boolean
+  userInvocable?: boolean
   ownerSeatId?: string
   seats?: readonly string[]
   body: string
@@ -48,7 +52,7 @@ interface EditSkillState {
   originalSeats: readonly string[]
 }
 
-type RiskModalState = { kind: 'conflict'; item: MemoryConflict } | { kind: 'growth'; item: GrowthProposalRecord; bodyDraft?: string }
+type RiskModalState = { kind: 'conflict'; item: MemoryConflict } | { kind: 'growth'; item: GrowthProposalRecord; bodyDraft?: string } | { kind: 'proposal'; item: MemoryProposalRecord }
 const ORIGIN_LABEL: Readonly<Record<string, readonly [zh: string, en: string]>> = { reflection: ['后台归纳', 'Background reflection'] }
 
 function memoryBadge(p: { origin: string; sourceQuote?: string } | undefined, lang: 'zh' | 'en'): { tone: 'quiet' | 'success' | 'neutral' | 'warning'; label: string } {
@@ -100,6 +104,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const [busy, lock] = useBusyLock()
     const [expandedProv, setExpandedProv] = useState<readonly string[]>([])
     const [restating, setRestating] = useState<{ id: string; text: string; original: string }>()
+    const [cancelCommitArm, setCancelCommitArm] = useState<string>()
     const [discardTarget, setDiscardTarget] = useState<string>()
     const [memSeatId, setMemSeatId] = useState('')
     const [seatMem, setSeatMem] = useState<{ status: 'idle' | 'loading' | 'ready' | 'error'; text: string }>({ status: 'idle', text: '' })
@@ -113,6 +118,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const [editSkill, setEditSkill] = useState<EditSkillState>()
     const [skillDiscard, setSkillDiscard] = useState<{ kind: 'close' } | { kind: 'tab'; tab: HubTab } | { kind: 'skill'; next: EditSkillState }>()
     const [growthDrafts, setGrowthDrafts] = useState<Readonly<Record<string, string>>>({})
+    const [pruneArm, setPruneArm] = useState<string>()
     const [exportMd, setExportMd] = useState<string>()
     const armTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
     const loadSeqRef = useRef(0)
@@ -273,6 +279,12 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     }
     const onApproveGrowth = (p: GrowthProposalRecord): void => {
       const draft = p.kind === 'skill' ? (growthDrafts[p.id] ?? p.skillBody ?? '') : undefined
+      if (p.kind === 'prune' && pruneArm !== p.id) {
+        setPruneArm(p.id)
+        toastWarn(t(`「${p.title}」将被退役并删除技能文件；再次点击确认。`, `"${p.title}" will be retired and its skill file deleted; click again to confirm.`), { holdMs: 4200 })
+        return
+      }
+      setPruneArm(undefined)
       if (p.untrustedContext) { setRiskModal({ kind: 'growth', item: p, ...(draft != null ? { bodyDraft: draft } : {}) }); setRiskAck(false); return }
       resolveGrowthProposal(p, 'confirm', draft)
     }
@@ -281,10 +293,24 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       const term = kbQuery.trim()
       if (!term || busy || kbLoading) return
       setKbLoading(true)
-      void store.searchKnowledge(term).then((r) => {
+      const seatIds = Object.entries(state.knowledgeBySeat ?? {})
+        .filter(([, cols]) => cols.length > 0)
+        .map(([sid]) => sid)
+      const requests = seatIds.length > 0
+        ? seatIds.map(sid => store.searchKnowledge(term, sid))
+        : [store.searchKnowledge(term)]
+      void Promise.all(requests).then((rows) => {
         if (!aliveRef.current) return
-        setKbHits(r.hits)
-        setKbMeta(t(`「${term}」命中 ${r.hits.length} 条（索引 ${r.indexedFiles} 份）`, `"${term}": ${r.hits.length} hit(s) / ${r.indexedFiles} file(s)`))
+        const seen = new Set<string>()
+        const hits = rows.flatMap(r => r.hits).filter((h) => {
+          const key = `${h.relativePath}:${h.lineStart}`
+          if (seen.has(key)) return false
+          seen.add(key)
+          return true
+        })
+        const indexedFiles = rows.reduce((n, r) => n + r.indexedFiles, 0)
+        setKbHits(hits)
+        setKbMeta(t(`「${term}」命中 ${hits.length} 条（索引 ${indexedFiles} 份）`, `"${term}": ${hits.length} hit(s) / ${indexedFiles} file(s)`))
       }, onErr).finally(() => { if (aliveRef.current) setKbLoading(false) })
     }
 
@@ -545,7 +571,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
           ? smBtn('outline', t(`回到${primary.displayName}`, `Back to ${primary.displayName}`), () => { openSessionAndClose(ctx, primary.currentSessionId) }, mId('back-primary', { key: 'bp' }))
           : null,
         smBtn('ghost', NIcon('Refresh', 14), () => {
-          void Promise.all([store.refresh(true), loadAll()])
+          void Promise.all([store.refresh(true), loadAll()]).catch((e: unknown) => { onErr(e) })
           if (tab === 'skills') loadSkills()
           if (memSeatId !== '') setSeatMemTick(n => n + 1)
         }, { key: 'ref', 'aria-label': t('刷新', 'Refresh'), title: t('刷新', 'Refresh') }),
@@ -625,7 +651,11 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
             testId: 'dsha-memhub-proposals',
             busy,
             lang,
-            onConfirm: (id) => { run(() => store.resolveMemoryProposal(id, 'confirm'), t('已确认记住', 'Saved to memory')) },
+            onConfirm: (id) => {
+              const proposal = pendingProposals.find(p => p.id === id)
+              if (proposal?.untrustedContext === true) { setRiskModal({ kind: 'proposal', item: proposal }); setRiskAck(false); return }
+              run(() => store.resolveMemoryProposal(id, 'confirm'), t('已确认记住', 'Saved to memory'))
+            },
             onDismiss: (id) => { run(() => store.resolveMemoryProposal(id, 'dismiss'), t('已忽略', 'Ignored')) },
           })}
         </span>,
@@ -636,7 +666,10 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
             const gDraft = growthDrafts[gp.id] ?? gp.skillBody ?? ''
             return card([
               between([
-                <strong key="t">{gp.kind === 'skill' ? t(`✨ 打法提案：${gp.title}`, `✨ Skill draft: ${gp.title}`) : t(`📚 资料入库：${gp.title}`, `📚 KB ingest: ${gp.title}`)}</strong>,
+                <strong key="t">{gp.kind === 'skill' ? t(`✨ 打法提案：${gp.title}`, `✨ Skill draft: ${gp.title}`)
+                  : gp.kind === 'prune' ? t(`🗑 退役建议：${gp.title}`, `🗑 Retire skill: ${gp.title}`)
+                    : gp.kind === 'rule' ? t(`📌 口径合并：${gp.title}`, `📌 Merge rule: ${gp.title}`)
+                      : t(`📚 资料入库：${gp.title}`, `📚 KB ingest: ${gp.title}`)}</strong>,
                 <span key="tg">{gp.untrustedContext ? nTag('warning', t('外源上下文 · 须二次核对', 'Untrusted · confirm required')) : nTag('info', t('待批准', 'Pending'))}</span>,
               ], { key: 'h' }),
               <div key="m" className={sharedStyles.viewMuted}>{gp.summary}</div>,
@@ -652,8 +685,11 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               ) : null,
               row([
                 smBtn('ghost', tDismiss, () => { resolveGrowthProposal(gp, 'dismiss') }, mId(`growth-dismiss-${gp.id}`, { key: 'd', disabled: busy })),
-                smBtn('primary', gp.untrustedContext ? t('核对并批准', 'Review & approve') : gp.kind === 'skill' ? t('批准并生效', 'Approve & apply') : t('确认存入', 'Confirm ingest'),
-                  () => { onApproveGrowth(gp) }, mId(`growth-approve-${gp.id}`, { key: 'a', disabled: busy })),
+                smBtn('primary', gp.untrustedContext ? t('核对并批准', 'Review & approve')
+                  : gp.kind === 'skill' ? t('批准并生效', 'Approve & apply')
+                    : gp.kind === 'prune' ? (pruneArm === gp.id ? t('再次点击确认删除', 'Click again to delete') : t('退役并删除', 'Retire & delete'))
+                      : gp.kind === 'rule' ? t('确认合并', 'Confirm merge') : t('确认存入', 'Confirm ingest'),
+                () => { onApproveGrowth(gp) }, mId(`growth-approve-${gp.id}`, { key: 'a', disabled: busy })),
               ], { key: 'r', className: sharedStyles.end }),
             ], mId(`growth-${gp.id}`, { key: gp.id }))
           })),
@@ -732,15 +768,19 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
 
         tab === 'skills' ? sec(
           'dsha-memhub-skills',
-          secHead('Think', t(`打法库（${filteredSkills.length}）`, `Skills (${filteredSkills.length})`), smBtn('outline', t('脱敏导出', 'Export'), () => {
+          secHead('Think', t(`打法库（${filteredSkills.length}）`, `Skills (${filteredSkills.length})`), smBtn('outline', t('导出（未完全脱敏）', 'Export (partial redaction)'), () => {
             void store.growthOp<{ markdown?: string }>({ action: 'export-skills' }).then((r) => {
               if (!aliveRef.current) return
-              if (r.markdown) setExportMd(r.markdown)
-              toastOk(t('已生成脱敏打法包', 'Export ready'))
+              if (typeof r.markdown !== 'string' || r.markdown.trim() === '') {
+                toastWarn(t('没有可导出的打法内容。', 'No skill content to export.'))
+                return
+              }
+              setExportMd(r.markdown)
+              toastWarn(t('已生成导出包；仅脱敏凭据/邮箱/路径，分享前请复核业务内容。', 'Export ready; only credentials/emails/paths were redacted. Review business content before sharing.'))
             }, (e: unknown) => { if (aliveRef.current) onErr(e) })
           }, mId('skills-export'))),
           exportMd ? card([
-            <textarea key="ta" className={sharedStyles.cabTa} readOnly={true} value={exportMd} aria-label={t('脱敏打法包（只读）', 'Redacted skill package (read-only)')} />,
+            <textarea key="ta" className={sharedStyles.cabTa} readOnly={true} value={exportMd} aria-label={t('打法导出包（部分脱敏，分享前请复核）', 'Skill export (partial redaction; review before sharing)')} />,
             smBtn('ghost', t('收起', 'Close'), () => { setExportMd(undefined) }, { key: 'cl' }),
           ], mId('skills-export-box')) : null,
           editSkill ? card([
@@ -762,7 +802,8 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                     const all = state.manifest.seats.map(x => x.id)
                     const b = editSkill.seats.length ? editSkill.seats : all
                     const n = e.target.checked ? [...new Set([...b, s.id])] : b.filter(x => x !== s.id)
-                    if (n.length) { setSkillDiscard(undefined); setEditSkill({ ...editSkill, seats: n.length === all.length ? [] : n }) }
+                    if (n.length === 0) { toastWarn(t('至少保留一个席位；如需全席可见，请保持全部勾选。', 'Keep at least one seat; check all for shared visibility.')); return }
+                    setSkillDiscard(undefined); setEditSkill({ ...editSkill, seats: n.length === all.length ? [] : n })
                   }}
                 />
                 {s.displayName}
@@ -799,7 +840,12 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                       <span key="sc">{nTag(sk.scope === 'bundled' ? 'quiet' : 'info', sk.scope === 'bundled' ? t('内置', 'Bundled') : sk.scope === 'shared' ? t('共享', 'Shared') : t('专属', 'Seat'))}</span>,
                       <span key="ht">{nTag('neutral', t(`命中 ${sk.hits}`, `${sk.hits} hits`))}</span>,
                       sk.negativeCount > 0 ? <span key="ng">{nTag('warning', t(`负反馈 ${sk.negativeCount}`, `${sk.negativeCount} flagged`))}</span> : null,
-                      sk.scope !== 'bundled' ? smBtn('ghost', t('微调', 'Edit'), () => { openSkillEditor(sk) }, mId(`skill-edit-${sk.slug}`, { key: 'ed' })) : null,
+                      sk.scope !== 'bundled' && (sk.tiers?.length ?? 0) === 0
+                        && (sk.requiresTools?.length ?? 0) === 0 && sk.modelInvocable !== false && sk.userInvocable !== false
+                        ? smBtn('ghost', t('微调', 'Edit'), () => { openSkillEditor(sk) }, mId(`skill-edit-${sk.slug}`, { key: 'ed' }))
+                        : sk.tiers?.length || sk.requiresTools?.length || sk.modelInvocable === false || sk.userInvocable === false
+                          ? <span key="tier-note" className={sharedStyles.viewMuted}>{t('该技能带档位/工具/调用限制，需直接在 SKILL.md 中编辑以保留元数据。', 'Skill has tier/tool/invocation constraints; edit SKILL.md directly to preserve metadata.')}</span>
+                          : null,
                     ], { key: 'r' }),
                   ], { key: 'h' }),
                   <div key="d" className={sharedStyles.viewMuted}>{sk.description}</div>,
@@ -885,8 +931,34 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               <ul key="cl" className={styles.memList}>
                 {commitmentRows.map(r => (
                   <li key={r.id} className={sharedStyles.memItem} data-testid={`dsha-commit-${r.id}`}>
-                    <span className={styles.wrapTxt}>{renderInlineBold(r.text)}</span>
+                    {restating?.id === r.id
+                      ? <input className={cls(sharedStyles.cabIn, styles.flex1)} aria-label={t('承诺新口径', 'New commitment wording')} value={restating.text} onChange={(e) => { setRestating({ ...restating, text: e.target.value }) }} />
+                      : <span className={styles.wrapTxt}>{renderInlineBold(r.text)}</span>}
                     {commitmentStatusTag(r, lang)}
+                    <span className={sharedStyles.memAct}>
+                      {restating?.id === r.id ? (
+                        <>
+                          {smBtn('primary', t('保存', 'Save'), () => {
+                            const text = restating.text.trim()
+                            if (text === '') { toastWarn(t('承诺内容不能为空。', 'Commitment text cannot be empty.')); return }
+                            run(store.commitmentsOp({ action: 'edit', id: r.id, text }), t('已改口径', 'Restated'), () => {
+                              void store.commitmentsOp({ action: 'edit', id: r.id, text: r.text }).then(() => { setRestating(undefined) })
+                            })
+                          }, tid(`dsha-commit-save-${r.id}`, { key: 's' }))}
+                          {smBtn('ghost', t('取消', 'Cancel'), () => { setRestating(undefined) }, tid(`dsha-commit-cancel-${r.id}`, { key: 'c' }))}
+                        </>
+                      ) : (
+                        <>
+                          {smBtn('ghost', t('改口径', 'Restate'), () => { setRestating({ id: r.id, text: r.text, original: r.text }) }, tid(`dsha-commit-edit-${r.id}`, { key: 'e' }))}
+                          {smBtn('ghost', t('延期 1 天', '+1 day'), () => { run(store.commitmentsOp({ action: 'postpone', id: r.id, days: 1 }), t('已延期一天', 'Postponed one day')) }, tid(`dsha-commit-postpone-${r.id}`, { key: 'p' }))}
+                          {smBtn('ghost', cancelCommitArm === r.id ? t('再次点击作废', 'Click again to cancel') : t('作废', 'Cancel'), () => {
+                            if (cancelCommitArm !== r.id) { setCancelCommitArm(r.id); toastWarn(t('再次点击确认作废该承诺。', 'Click again to cancel this commitment.')); return }
+                            setCancelCommitArm(undefined)
+                            run(store.commitmentsOp({ action: 'cancel', id: r.id }), t('已作废', 'Cancelled'))
+                          }, tid(`dsha-commit-cancel-op-${r.id}`, { key: 'x' }))}
+                        </>
+                      )}
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -945,19 +1017,25 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       ],
       (() => {
         const isG = riskModal?.kind === 'growth'
+        const isP = riskModal?.kind === 'proposal'
         const gi = isG ? riskModal.item : undefined
         const ci = riskModal?.kind === 'conflict' ? riskModal.item : undefined
+        const pi = isP ? riskModal.item : undefined
         return (
           <NRiskConfirm
             open={riskModal != null}
-            title={isG ? t('确认批准含外源上下文的进修提案？', 'Approve growth proposal from external context?') : t('确认采纳外部来源的记忆覆盖？', 'Overwrite memory from external source?')}
+            title={isG ? t('确认批准含外源上下文的进修提案？', 'Approve growth proposal from external context?')
+              : isP ? t('确认记住来自外源的内容？', 'Remember content from an external source?')
+                : t('确认采纳外部来源的记忆覆盖？', 'Overwrite memory from external source?')}
             description={gi ? t(`该进修提案「${gi.title}」来源于含外部网页/不可信内容的会话：${gi.summary}`, `Untrusted context: approving "${gi.title}" will activate: ${gi.summary}`)
-              : ci ? t(`该更新来自外部网页/不可信来源：将覆盖「${ci.existingClaim}」为「${ci.proposedClaim}」。`, `Untrusted provenance: replaces "${ci.existingClaim}" with "${ci.proposedClaim}".`) : ''}
+              : pi ? t(`该记忆条目来自外部网页/不可信来源：将写入「${pi.bullet}」。`, `This memory came from untrusted external content: writes "${pi.bullet}".`)
+                : ci ? t(`该更新来自外部网页/不可信来源：将覆盖「${ci.existingClaim}」为「${ci.proposedClaim}」。`, `Untrusted provenance: replaces "${ci.existingClaim}" with "${ci.proposedClaim}".`) : ''}
             acknowledgeLabel={isG ? t('我已核对提案内容可信，确认批准生效', 'I reviewed this draft and confirm activating it')
-              : t('我已核实该外部信息可信，确认写入长期记忆', 'I verified this external claim and confirm writing it to memory')}
+              : isP ? t('我已核实该外源内容可信，确认写入长期记忆', 'I verified this external content and confirm writing it')
+                : t('我已核实该外部信息可信，确认写入长期记忆', 'I verified this external claim and confirm writing it to memory')}
             cancelLabel={t('取消', 'Cancel')}
             closeLabel={t('关闭', 'Close')}
-            confirmLabel={isG ? t('确认批准', 'Confirm approve') : t('确认采纳', 'Confirm overwrite')}
+            confirmLabel={isG ? t('确认批准', 'Confirm approve') : isP ? t('确认记住', 'Confirm remember') : t('确认采纳', 'Confirm overwrite')}
             acknowledged={riskAck}
             disabled={busy}
             onAcknowledgedChange={setRiskAck}
@@ -968,6 +1046,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               setRiskModal(undefined)
               setRiskAck(false)
               if (target.kind === 'growth') resolveGrowthProposal(target.item, 'confirm', target.bodyDraft)
+              else if (target.kind === 'proposal') run(store.resolveMemoryProposal(target.item.id, 'confirm', true), t('已确认记住', 'Saved to memory'))
               else run(store.resolveConflict(target.item.id, 'accept_proposed', true), t('已采纳新规矩', 'Accepted new rule'))
             }}
           />

@@ -74,7 +74,7 @@ export function stripLegacyPatchBlock(text) {
   }
 }
 
-export const RETIRED_PRESET_IDS = ['assistant']
+export const RETIRED_PRESET_IDS = ['assistant', 'standard', 'ptc', 'minimal', 'cordis']
 export const OWNED_PRESET_IDS = ['assistant', 'cabinet-general', 'cabinet-external', 'cabinet-sealed']
 
 export const MIN_NODE = [24, 9, 0]

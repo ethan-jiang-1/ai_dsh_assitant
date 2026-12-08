@@ -342,10 +342,15 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                 type="search"
                 data-testid="dsha-board-search"
                 className={sharedStyles.cabIn}
+                aria-label={tr('搜索事项与话题', 'Search matters and topics', lang)}
                 value={query}
                 placeholder={tr('搜索事项或分话题…', 'Filter matters or topics…', lang)}
                 onChange={(e) => { setQuery(e.target.value) }}
-                onKeyDown={(e) => { if (e.key === 'Escape') { setQuery(''); setSearchOpen(false) } }}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Escape') return
+                  setQuery(''); setSearchOpen(false)
+                  setTimeout(() => { const btn = document.querySelector('[data-testid="dsha-board-search-btn"]'); if (btn instanceof HTMLElement) btn.focus({ preventScroll: true }) }, 0)
+                }}
               />
             </div>
           ) : null}
@@ -356,7 +361,10 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                 type="button"
                 className={styles.boardClearBtn}
                 data-testid="dsha-board-search-clear"
-                onClick={() => { setQuery(''); setSearchOpen(false) }}
+                onClick={() => {
+                  setQuery(''); setSearchOpen(false)
+                  setTimeout(() => { const btn = document.querySelector('[data-testid="dsha-board-search-btn"]'); if (btn instanceof HTMLElement) btn.focus({ preventScroll: true }) }, 0)
+                }}
               >
                 {tr('清空搜索', 'Clear search', lang)}
               </button>

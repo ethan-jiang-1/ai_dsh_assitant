@@ -94,6 +94,9 @@ export interface ListedCabinetSkill {
   readonly scope: 'bundled' | 'shared' | 'seat'
   readonly ownerSeatId?: string
   readonly tiers?: readonly CabinetPresetId[]
+  readonly requiresTools?: readonly string[]
+  readonly modelInvocable?: boolean
+  readonly userInvocable?: boolean
   readonly seats?: readonly string[]
   readonly body: string
   readonly hits: number
@@ -844,6 +847,9 @@ export class CabinetGrowthCoordinator {
           scope,
           ...(ownerSeatId !== undefined ? { ownerSeatId } : {}),
           ...(meta.tiers !== undefined ? { tiers: meta.tiers } : {}),
+          ...(meta.requiresTools !== undefined ? { requiresTools: meta.requiresTools } : {}),
+          modelInvocable: meta.modelInvocable,
+          userInvocable: meta.userInvocable,
           ...(meta.seats !== undefined ? { seats: meta.seats } : {}),
           body: stripFrontmatterBody(raw),
           hits: stats?.hits ?? 0,

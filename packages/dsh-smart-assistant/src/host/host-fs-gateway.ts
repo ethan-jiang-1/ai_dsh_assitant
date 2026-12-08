@@ -369,6 +369,17 @@ export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): Ing
         try { rmSync(idxTmp, { force: true }) } catch { /* ignore cleanup */ }
         throw err
       }
+    } else {
+      // Never silently downgrade a collection's classification when an index already exists.
+      const rank: Record<string, number> = { public: 0, internal: 1, confidential: 2 }
+      const current = readFileSync(indexPath, 'utf8')
+      const currentClass = /^classification:\s*(public|internal|confidential)\s*$/mu.exec(current)?.[1] ?? 'internal'
+      if ((rank[input.indexMeta.classification] ?? 0) > (rank[currentClass] ?? 0)) {
+        const next = current.replace(/^classification:\s*(?:public|internal|confidential)\s*$/mu, `classification: ${input.indexMeta.classification}`)
+        const idxTmp = `${indexPath}.${uniqueSuffix}.tmp`
+        try { writeFileSync(idxTmp, next, 'utf8'); renameSync(idxTmp, indexPath) }
+        catch (err) { try { rmSync(idxTmp, { force: true }) } catch { /* ignore cleanup */ }; throw err }
+      }
     }
   }
 

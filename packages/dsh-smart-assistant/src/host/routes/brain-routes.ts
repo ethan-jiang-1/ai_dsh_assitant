@@ -180,7 +180,7 @@ export async function handleMemoryProposal(host: CabinetHostService, request: Re
     'action must be confirm, revert, or dismiss.',
   )
   if (!parsed.ok) return parsed.response
-  const { id: proposalId, action } = parsed
+  const { id: proposalId, action, body } = parsed
   return host.withBrainWriteLock('brain:all', async () => {
     const loaded = loadMemoryProposals(host.dataDir)
     if (loaded.kind !== 'ok') return jsonRes({ ok: false, error: 'memory-proposals.json unreadable.' }, 500)
@@ -199,6 +199,9 @@ export async function handleMemoryProposal(host: CabinetHostService, request: Re
     if (action === 'confirm') {
       if (target.status !== 'pending') {
         return jsonRes({ ok: false, error: `Proposal ${target.id} is not pending (${target.status}).` }, 409)
+      }
+      if (target.untrustedContext && body.confirmUntrusted !== true) {
+        return jsonRes({ ok: false, error: 'This proposal came from an untrusted external source; confirm it explicitly first.' }, 409)
       }
       const targetDoc = openEditableBrainTarget(host, canonicalKey)
       if (!targetDoc.ok) return targetDoc.response

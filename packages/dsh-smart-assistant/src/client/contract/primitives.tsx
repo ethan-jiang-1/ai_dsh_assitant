@@ -226,9 +226,24 @@ export function useBusyLock(): readonly [boolean, (fn: () => Promise<unknown>) =
   const lock = useRef(false)
   return [busy, (fn) => {
     if (lock.current) return
+    const previousFocus = typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null
     lock.current = true
     setBusy(true)
-    void fn().finally(() => { lock.current = false; setBusy(false) })
+    void fn().finally(() => {
+      lock.current = false
+      setBusy(false)
+      // Disabling the focused button moves focus to <body>. Restore it once the control is
+      // re-enabled, unless the user has already moved focus elsewhere.
+      if (previousFocus != null && typeof document !== 'undefined' && document.activeElement === document.body) {
+        setTimeout(() => {
+          if (document.contains(previousFocus) && !previousFocus.hasAttribute('disabled')) {
+            previousFocus.focus({ preventScroll: true })
+          }
+        }, 0)
+      }
+    })
   }]
 }
 

@@ -304,6 +304,7 @@ function restoreSeatSpec(
     const nextSeats = current.seats.map((seat, i) => (i === index ? restored : seat))
     try {
       host.commitManifest({ ...current, seats: nextSeats }, current.revision)
+      syncSeatYamlIfTracked(host.dataDir, restored)
       roster.syncDispatchTools()
       return true
     } catch (err) {
@@ -395,6 +396,7 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
     readonly targetKind?: 'session' | 'new'
   }
   const schedulesBySeat: Record<string, ScheduleSummaryRow[]> = {}
+  let schedulesError = false
   const schedSvc = ctx.get('schedule')
   if (schedSvc !== undefined) {
     const seatBySid = new Map<string, string>()
@@ -421,7 +423,7 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
         if (bucketSeatId === undefined) continue
         const bucket = (schedulesBySeat[bucketSeatId] ??= [])
         const id = String(r.id)
-        if (bucket.length >= 8 || bucket.some(entry => entry.id === id)) continue
+        if (bucket.some(entry => entry.id === id)) continue
         bucket.push({
           id,
           title: r.title,
@@ -432,6 +434,7 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
         })
       }
     } catch (err) {
+      schedulesError = true
       cabinetLogger(ctx, 'routes').warn(`schedule.list failed: ${errorMessage(err)}`)
       for (const seat of manifest.seats) {
         if (seat.currentSessionId !== undefined) schedulesBySeat[seat.id] = []
@@ -471,6 +474,7 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
     auditTail,
     deliverables,
     schedulesBySeat,
+    ...(schedulesError ? { schedulesError: true } : {}),
     knowledgeBySeat,
     seatBlankById,
     primaryTopicSessionIds,
@@ -486,6 +490,15 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
     routines: roster.getRoutines(),
     ...(reconcileError !== undefined ? { reconcileError } : {}),
   })
+}
+
+function unsupportedNativeToolNames(ctx: Context, caps: SeatCapabilitiesSpec | undefined): readonly string[] {
+  const names = caps?.tools?.disableNativeTools ?? []
+  if (names.length === 0) return []
+  const tools = ctx.get('tools') as { schemas?: () => readonly { name: string }[] } | undefined
+  if (typeof tools?.schemas !== 'function') return []
+  const known = new Set(tools.schemas().map(s => s.name))
+  return names.filter(name => !known.has(name))
 }
 
 export async function handlePostSeat(
@@ -571,6 +584,10 @@ export async function handlePostSeat(
           return jsonRes({ ok: false, error: capRes.kind === 'corrupt' ? capRes.reason : 'Invalid capabilities.' }, 400)
         }
         nextCaps = capRes.value
+      }
+      const unsupportedAdd = unsupportedNativeToolNames(ctx, nextCaps)
+      if (unsupportedAdd.length > 0) {
+        return jsonRes({ ok: false, error: `disableNativeTools cannot remove preset-layer tool(s): ${unsupportedAdd.join(', ')}; only globally restrictable tools are supported.` }, 400)
       }
       let nextKnowledge: readonly KnowledgeCollectionSpec[] | undefined
       if (body.knowledge !== undefined) {
@@ -664,6 +681,21 @@ export async function handlePostSeat(
             ? clampCapabilitiesForPreset(existingCaps, nextPreset)
             : existingCaps
         }
+        const unsupported = unsupportedNativeToolNames(ctx, nextCaps)
+        if (unsupported.length > 0) {
+          return jsonRes({ ok: false, error: `disableNativeTools cannot remove preset-layer tool(s): ${unsupported.join(', ')}; only globally restrictable tools are supported.` }, 400)
+        }
+        const capField = (caps: SeatCapabilitiesSpec | undefined, key: string): unknown => {
+          if (key === 'modelProfile') return `${caps?.modelProfile?.reasoningEffort ?? ''}|${caps?.modelProfile?.modelHint ?? ''}`
+          if (key === 'disableNativeTools') return [...(caps?.tools?.disableNativeTools ?? [])].sort().join(',')
+          return (caps?.tools as Record<string, unknown> | undefined)?.[key]
+        }
+        const capsChanged = ['fsMode', 'calc', 'sessionRecall', 'disableNativeTools', 'modelProfile']
+          .some(key => JSON.stringify(capField(nextCaps, key)) !== JSON.stringify(capField(existingCaps, key)))
+        const liveSession = existing.currentSessionId !== undefined && existing.disabled !== true
+        if (nextPreset === existing.preset && (capsChanged || nextClearance !== existing.clearance) && liveSession) {
+          return jsonRes({ ok: false, error: '能力/密级变更需要先为该席位开启新篇章；当前活会话仍在使用旧能力。' }, 409)
+        }
         let nextKnowledge: readonly KnowledgeCollectionSpec[] | undefined
         if ('knowledge' in body) {
           const kbRes = validateSeatKnowledge(body.knowledge, nextPreset, nextClearance, seatId)
@@ -715,8 +747,13 @@ export async function handlePostSeat(
       const rejection = seatCandidateRejection({ ...manifest, seats: nextSeats })
       if (rejection !== undefined) return jsonRes({ ok: false, error: rejection }, 400)
       host.commitManifest({ ...manifest, seats: nextSeats }, manifest.revision)
-      syncSeatYamlIfTracked(host.dataDir, updated)
-      host.refreshSeatSnapshot(undefined, `Updated advisor seat "${updated.displayName}" (${updated.id})`)
+      try {
+        syncSeatYamlIfTracked(host.dataDir, updated)
+      } catch (err) {
+        restoreSeatSpec(ctx, host, roster, seatId, existing)
+        throw err
+      }
+      host.refreshSeatSnapshot(seatId, `Updated advisor seat "${updated.displayName}" (${updated.id})`)
       if (archivedDisabledSid !== undefined) {
         const registry = ctx.get('workspaceRegistry')
         if (typeof registry?.archiveSession === 'function') {

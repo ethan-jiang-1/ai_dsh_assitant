@@ -101,31 +101,21 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
     if (caps.denyNativeTools.length > 0) {
       const denySet = new Set(caps.denyNativeTools.filter(name => name !== 'run_code'))
       if (denySet.size > 0) {
-        if (typeof agent.ctx.tools.restrict === 'function') {
-          const globalNames = new Set(
-            (typeof ctx.tools.schemas === 'function' ? ctx.tools.schemas() : []).map(s => s.name),
-          )
-          const restrictCandidates = [...denySet].filter(name => globalNames.has(name))
-          if (restrictCandidates.length > 0) {
-            try {
-              disposers.push(agent.ctx.tools.restrict({ deny: restrictCandidates }))
-            } catch (err) {
-              log.warn(`tools.restrict failed seat=${seat.id} deny=[${restrictCandidates.join(',')}]: ${err instanceof Error ? err.message : String(err)}`)
-            }
-          }
-          // Subagents inherit parent preset tools on an ancestor layer; restrict any remaining denied names individually.
-          if (host.parentChainOf(sid).length > 0) {
-            for (const name of denySet) {
-              if (globalNames.has(name)) continue
-              try {
-                disposers.push(agent.ctx.tools.restrict({ deny: [name] }))
-              } catch {
-                // Tool is either absent or own-layer registered (covered by system-prompt/assemble + hard guard).
-              }
-            }
+        const globalNames = new Set(
+          (typeof ctx.tools.schemas === 'function' ? ctx.tools.schemas() : []).map(s => s.name),
+        )
+        const restrictCandidates = [...denySet].filter(name => globalNames.has(name))
+        if (typeof agent.ctx.tools.restrict === 'function' && restrictCandidates.length > 0) {
+          try {
+            disposers.push(agent.ctx.tools.restrict({ deny: restrictCandidates }))
+          } catch (err) {
+            log.warn(`tools.restrict failed seat=${seat.id} deny=[${restrictCandidates.join(',')}]: ${err instanceof Error ? err.message : String(err)}`)
           }
         }
-        const deniedSectionNames = new Set([...denySet].map(name => `tool:${name}`))
+        // Own-layer/preset tools cannot be removed by `tools.restrict` (the viewing scope's own
+        // registrations are exempt). Keep their prompt description so the model is not told a
+        // callable tool is absent; the seat-save route rejects those names instead of pretending.
+        const deniedSectionNames = new Set(restrictCandidates.map(name => `tool:${name}`))
         disposers.push(agent.ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
           const resolved = await next()
           return {

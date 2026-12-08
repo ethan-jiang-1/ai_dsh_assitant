@@ -421,3 +421,43 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-527](BUG-527-memory-action-names-identical.md) | 记忆列表每行的「改 / 别记 / 为什么记这个」名称完全相同，读屏无法分辨操作哪条 | 2026-12-08 |
 | [BUG-528](BUG-528-memory-parser-frontmatter-corruption.md) | 记忆列表把 YAML frontmatter/编号列表当普通条目，按行号删除会破坏文档结构 | 2026-12-08 |
 | [BUG-529](BUG-529-memory-tab-switch-keeps-scroll.md) | 「记忆与成果」切 tab 不归零滚动，切到短分区时直接落在底部 | 2026-12-08 |
+| [BUG-530](BUG-530-untrusted-memory-proposal-one-click.md) | 未可信来源的记忆提案点击「确认记住」直接写入长期记忆，缺少冲突/进修已有的二次风险确认 | 2026-12-08 |
+| [BUG-531](BUG-531-growth-prune-mislabelled-as-kb-ingest.md) | 瘦身/退役提案被渲染成「📚 资料入库 / 确认存入」，点击却删除技能文件 | 2026-12-08 |
+| [BUG-532](BUG-532-skills-editor-drops-tier-and-tool-metadata.md) | 「微调」技能会重写 SKILL.md，静默丢掉 metadata.tiers / requires-tools / invocation 开关 | 2026-12-08 |
+| [BUG-533](BUG-533-reader-deliverable-failure-keeps-old-facts.md) | 切换交付失败时阅读器保留上一份文档的 facts/核验表/原文，只换标题 | 2026-12-08 |
+| [BUG-534](BUG-534-kb-search-primary-only.md) | 资料库列出所有席位的集合，但试搜只查主理人席位的集合，返回假 0 命中 | 2026-12-08 |
+| [BUG-535](BUG-535-desensitized-export-not-desensitized.md) | 「脱敏导出」只脱敏 token/邮箱/三类绝对路径，客户金额/PII/席位私有打法原样导出 | 2026-12-08 |
+| [BUG-536](BUG-536-keyo-guard-kills-native-open-local.md) | 桌面上 ⌘⌥O / Ctrl+Alt+O 被插件拦截并提示“去我的幕僚管理工作台”，宿主原生“用本机应用打开”失效 | 2026-12-08 |
+| [BUG-537](BUG-537-hardcoded-font-stack-ignores-host.md) | Cabinet 全部表面硬编码字体栈，宿主设置的自定义正文/代码字体不生效 | 2026-12-08 |
+| [BUG-538](BUG-538-busy-lock-drops-focus.md) | useBusyLock 在异步动作开始时禁用当前按钮，键盘焦点掉到 body | 2026-12-08 |
+| [BUG-539](BUG-539-header-pending-dead-in-more-menu.md) | 窄屏/视图被收进 More 菜单时，头部「N 项待拍板」按钮静默无效 | 2026-12-08 |
+| [BUG-540](BUG-540-board-search-close-drops-focus.md) | 关闭左栏搜索（Esc 或“清空搜索”）后焦点掉到 body | 2026-12-08 |
+| [BUG-541](BUG-541-ask-timeout-rendered-as-approval.md) | cabinet_ask 等待超时/中断被工具卡渲染成「⚠ 待你确认」，点进去无事可批 | 2026-12-08 |
+| [BUG-542](BUG-542-dispatch-timeout-stuck-running.md) | 派发等待超时/中断后记录永久停在 running，dock 与头部无限“幕僚办理中” | 2026-12-08 |
+| [BUG-543](BUG-543-dispatch-error-shown-running.md) | status:error 的派发在事项交接轨显示「进行中 / Running」 | 2026-12-08 |
+| [BUG-544](BUG-544-rotated-session-treated-ephemeral.md) | 席位轮转/工作台搬家后，旧篇章被当成「临时对话 · 不写入长期记忆」 | 2026-12-08 |
+| [BUG-545](BUG-545-ambient-dock-not-live.md) | 唯一告警面 ambient dock 不是 live region，新待办/待确认不播报 | 2026-12-08 |
+| [BUG-546](BUG-546-confidential-shared-knowledge-readable.md) | 外联/内部席可 read/grep/glob 到 shared/knowledge 下的机密集合 | 2026-12-08 |
+| [BUG-547](BUG-547-ingest-drops-confidential-label.md) | 目标 knowledge 目录已有 index.yaml 时，ingest_knowledge 静默保留旧 classification，机密文档降级为 internal | 2026-12-08 |
+| [BUG-548](BUG-548-seat-yaml-cabinet-split-brain.md) | 席位保存失败回滚只写 cabinet.yaml，seat.yaml 仍是新值；重启后失败修改复活 | 2026-12-08 |
+| [BUG-549](BUG-549-soul-routing-edit-not-live.md) | 编辑 SOUL.md/何时请托/可咨询席位后，活会话仍用冻结 charter，却提示“已在下轮生效” | 2026-12-08 |
+| [BUG-550](BUG-550-dispatch-circuit-breaker-drops-result.md) | 连续自动唤醒第 4 次时，已完成的派发结果被永久丢弃，界面仍显示 done | 2026-12-08 |
+| [BUG-551](BUG-551-capability-edit-not-live.md) | 编辑席位文件写入/会话召回/calc 后，活 Agent 的 schema/execute 仍是旧能力 | 2026-12-08 |
+| [BUG-552](BUG-552-new-session-binds-tier-defaults.md) | 新会话在 seat→session 绑定前绑定能力，使用档位默认而非席位声明 | 2026-12-08 |
+| [BUG-553](BUG-553-disable-native-tools-silent.md) | disableNativeTools 对 preset 层工具静默无效，prompt 却删掉了工具描述 | 2026-12-08 |
+| [BUG-554](BUG-554-headless-persona-promises-tools.md) | headless 人格声称可委托财务核算/创建日程，但 headless 组合没有 cabinet_ask/cabinet_calc/schedule | 2026-12-08 |
+| [BUG-555](BUG-555-morning-brief-requires-remember-on-non-primary.md) | morning-brief 技能要求非主理人秘书调用 remember_preference，但该工具只挂主理人 | 2026-12-08 |
+| [BUG-556](BUG-556-seat-save-generic-validation.md) | 席位保存把 canConsult 未知席位等字段错误折叠成通用“请检查输入项”，用户无法定位 | 2026-12-08 |
+| [BUG-557](BUG-557-stale-selected-default-breaks-new-chat.md) | 安装/升级后 profile 仍保留被禁用的 selectedDefault，点原生“新会话”永远失败 | 2026-12-08 |
+| [BUG-558](BUG-558-memory-refresh-failure-silent.md) | 记忆与成果刷新失败无任何提示，页面继续显示旧数据 | 2026-12-08 |
+| [BUG-559](BUG-559-progress-memory-load-silent.md) | 进展与成果的承诺/记忆文件读取失败静默为空，无错误与重试 | 2026-12-08 |
+| [BUG-560](BUG-560-commitments-future-items-no-actions.md) | 承诺待办里未到期的承诺没有任何改口径/延期/作废入口 | 2026-12-08 |
+| [BUG-561](BUG-561-skills-last-seat-checkbox-noop.md) | 共享技能取消最后一个席位勾选被静默忽略，复选框弹回 | 2026-12-08 |
+| [BUG-562](BUG-562-skills-export-empty-success.md) | 脱敏导出在 markdown 为空时仍 toast“已生成脱敏打法包”，界面无内容 | 2026-12-08 |
+| [BUG-563](BUG-563-board-search-unlabeled.md) | 左栏事项搜索输入只有 placeholder，无可访问名称 | 2026-12-08 |
+| [BUG-564](BUG-564-file-select-unlabeled.md) | 原始档案文件选择 select 无可访问名称 | 2026-12-08 |
+| [BUG-565](BUG-565-audit-table-nowrap-overflow.md) | 审计流水前四列 nowrap 且 table-layout:fixed，长字段覆盖详情列 | 2026-12-08 |
+| [BUG-566](BUG-566-schedule-aggregation-cap-8.md) | 每个席位的日程聚合静默截断到 8 条，无 +N 或提示 | 2026-12-08 |
+| [BUG-567](BUG-567-directory-browser-cap-8.md) | 目录浏览器只渲染前 8 个条目，无搜索/更多，无法选择第 9 个目录 | 2026-12-08 |
+| [BUG-568](BUG-568-routine-schedule-chip-noop.md) | 定时提醒 chip 找不到 session 时静默 return，点击完全无反应 | 2026-12-08 |
+| [BUG-569](BUG-569-schedule-list-failure-empty.md) | 日程服务读取失败时 state 聚合返回空日程，UI 显示“没有提醒” | 2026-12-08 |

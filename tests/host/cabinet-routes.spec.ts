@@ -541,7 +541,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect((st0.json.memoryProposals as unknown[]).length).toBe(2)
 
       const revBefore = h.host.getMemoryRevision()
-      const confirmed = await h.call('/api/cabinet.memory-proposal', 'POST', { id: p1.id, action: 'confirm' })
+      const confirmed = await h.call('/api/cabinet.memory-proposal', 'POST', { id: p1.id, action: 'confirm', confirmUntrusted: true })
       expect(confirmed.status).toBe(200)
       expect(readFileSync(join(h.dataDir, 'USER.md'), 'utf8')).toContain('周报结论控制在三条以内')
       expect(h.host.getMemoryRevision()).toBe(revBefore + 1)
@@ -1669,7 +1669,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
         origin: 'model-synthesis', untrustedContext: true, status: 'pending', sessionId: healedChief.currentSessionId!,
       })
       saveMemoryProposals(h.dataDir, [conflictProp])
-      const confirmConflict = await h.call('/api/cabinet.memory-proposal', 'POST', { id: conflictProp.id, action: 'confirm' })
+      const confirmConflict = await h.call('/api/cabinet.memory-proposal', 'POST', { id: conflictProp.id, action: 'confirm', confirmUntrusted: true })
       expect(confirmConflict.status).toBe(200)
       expect(confirmConflict.json.conflictQueued).toBe(true)
       const conflictsAfter = loadConflicts(h.dataDir)

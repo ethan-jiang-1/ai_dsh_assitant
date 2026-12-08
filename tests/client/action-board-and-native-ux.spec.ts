@@ -1211,7 +1211,8 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     // Meta+Shift+F (fork), Alt+Meta+G (rename), Alt+Meta+O (add workspace) must be intercepted
     expect(fireKey({ code: 'KeyF', metaKey: true, shiftKey: true }).defaultPrevented).toBe(true)
     expect(fireKey({ code: 'KeyG', metaKey: true, altKey: true }).defaultPrevented).toBe(true)
-    expect(fireKey({ code: 'KeyO', metaKey: true, altKey: true }).defaultPrevented).toBe(true)
+    // BUG-536: KeyO is owned by the host 'open in app' command and must not be hijacked.
+    expect(fireKey({ code: 'KeyO', metaKey: true, altKey: true }).defaultPrevented).toBe(false)
 
     // Alt+Meta+A on an active matter delegates to archiveMatterWithToast (closeMatter + archiveSession)
     activeSid = 'sess-done'

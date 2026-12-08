@@ -98,7 +98,9 @@ export function createReaderTabBody(
       }, (err: unknown) => {
         if (delivReqRef.current !== rid) return
         if (err instanceof CabinetApiError && err.status === 404) setTargetCache(targetKey)
-        setLive(prev => ({ ...prev, target: tgt, error: err instanceof Error ? err.message : String(err) }))
+        setLive(prev => (prev.target.dir === tgt.dir
+          ? { ...prev, target: tgt, error: err instanceof Error ? err.message : String(err) }
+          : { target: tgt, scriptLines: [], sourceLines: [], error: err instanceof Error ? err.message : String(err) }))
       })
     }
 

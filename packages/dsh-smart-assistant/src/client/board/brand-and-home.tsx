@@ -234,7 +234,6 @@ export function registerBrandAndHome(ctx: ClientContext, store: CabinetClientSto
         focusComp()
         return
       }
-      if ((isAlt || isBare) && e.code === 'KeyO') { warnKeyToast('请在「我的幕僚 → 高级设置」管理工作台目录', 'Manage desk directory in My Team → Advanced', e); return }
       if ((isAlt || isBare) && e.code === 'KeyP' && activePanel() === null) {
         const sid = activeMainSid()
         const st = store.getSnapshot()

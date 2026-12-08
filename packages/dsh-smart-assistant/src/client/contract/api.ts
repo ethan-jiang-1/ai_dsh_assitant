@@ -73,6 +73,7 @@ export interface CabinetStateSnapshot {
   auditTail: readonly IfcAuditEntry[]
   deliverables: readonly CabinetDeliverableSummary[]
   schedulesBySeat: Readonly<Record<string, readonly CabinetScheduleSummary[]>>
+  schedulesError?: boolean
   knowledgeBySeat?: Readonly<Record<string, readonly ResolvedKnowledgeCollection[]>>
   seatBlankById?: Readonly<Record<string, boolean>>
   primaryTopicSessionIds?: readonly string[]
@@ -100,6 +101,7 @@ const EMPTY_STATE: CabinetStateSnapshot = {
   auditTail: [],
   deliverables: [],
   schedulesBySeat: {},
+  schedulesError: false,
   primaryTopicSessionIds: [],
   matters: [],
   turnIntentBySession: {},
@@ -257,7 +259,7 @@ export class CabinetClientStore {
     }).catch((err: unknown) => { if (isReloc) this.publish({ ...this.snapshot, relocate: undefined, relocatedAt: undefined }); throw err })
   }
   openSeatDirect(seatId: string): Promise<string> { return this.postRef<{ sessionId: string }>('seat-direct', { seatId }).then(r => r.sessionId) }
-  resolveMemoryProposal(id: string, action: 'confirm' | 'revert' | 'dismiss'): Promise<{ conflictQueued?: boolean }> { return this.postRef('memory-proposal', { id, action }) }
+  resolveMemoryProposal(id: string, action: 'confirm' | 'revert' | 'dismiss', confirmUntrusted = false): Promise<{ conflictQueued?: boolean }> { return this.postRef('memory-proposal', { id, action, ...(confirmUntrusted ? { confirmUntrusted: true } : {}) }) }
   commitmentsOp(payload: { action: 'postpone' | 'cancel' | 'edit'; id: string; days?: number; text?: string }): Promise<void> { return this.postRef('commitments', payload).then(() => undefined) }
   inboxOp(id: string, action: 'dismiss' | 'dispatch', prompt?: string): Promise<{ sessionId?: string }> { return this.postRef('inbox', { id, action, ...(prompt ? { prompt } : {}) }) }
   dismissDispatch(dispatchId: string): Promise<void> { return this.postRef('dispatch', { dispatchId, action: 'dismiss' }).then(() => undefined) }
@@ -351,7 +353,7 @@ export const isSeatRunning = (state: CabinetStateSnapshot, seatId: string): bool
   (state.activeDispatches ?? []).some(d => d.toSeatId === seatId && isDispatchRunning(d))
 export const countAlertDispatches = (state: CabinetStateSnapshot): number => (state.activeDispatches ?? []).filter(isDispatchAlert).length
 export const findSeatBySession = (state: CabinetStateSnapshot, sessionId: string): SeatSpec | undefined =>
-  state.manifest.seats.find(s => s.currentSessionId === sessionId)
+  state.manifest.seats.find(s => s.currentSessionId === sessionId || (s.retiredSessionIds ?? []).includes(sessionId))
 export const findMatterBySession = (state: CabinetStateSnapshot, sessionId?: string): MatterRecord | undefined =>
   sessionId == null ? undefined : (state.matters ?? []).find(m => m.sessionId === sessionId)
 export const findMatterById = (state: CabinetStateSnapshot, matterId?: string): MatterRecord | undefined =>

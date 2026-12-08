@@ -43,7 +43,11 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
     const openScheduleDetail = (item: { id: string; seatId: string; sessionId?: string; targetKind?: 'session' | 'new' }): void => {
       if (item.targetKind === 'new') { openNativeSchedules(); return }
       const sid = item.sessionId ?? state.manifest.seats.find(s => s.id === item.seatId)?.currentSessionId ?? primary?.currentSessionId
-      if (sid == null) return
+      if (sid == null) {
+        toastWarn(t('该提醒的原会话已不存在，已打开「自动化任务」查看全部日程。', 'The reminder session no longer exists; opening Automations instead.'), { holdMs: 4200 })
+        openNativeSchedules()
+        return
+      }
       ctx.layout?.selectPanel(null)
       openRightTabForSession(
         ctx,
@@ -103,7 +107,7 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
         setRid('')
         setRtitle('')
         setRprompt('')
-        toastOk(t(`已新建流程规则「${title}」`, `Created routine "${title}"`))
+        toastOk(t(`已创建流程规则「${title}」（当前为暂停，需手动开启）`, `Created routine "${title}" (paused; enable it to run)`))
       }))
     }
     const onDelete = (id: string, title: string): void => {
@@ -131,6 +135,10 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
           : null,
       ]),
       [
+        state.schedulesError === true ? row([
+          <span key="se" className={sharedStyles.cabWarn}>{t('定时提醒加载失败，当前列表可能不完整。', 'Schedules failed to load; this list may be incomplete.')}</span>,
+          smBtn('outline', t('重试加载', 'Retry'), () => { void store.refresh() }, tid('dsha-routines-schedules-retry', { key: 'retry' })),
+        ], { key: 'sched-err' }) : null,
         creating ? card([
           row([
             <input

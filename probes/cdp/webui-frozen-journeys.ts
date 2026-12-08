@@ -417,6 +417,10 @@ try {
     }
     await page.waitFor('return Boolean(document.querySelector(\'[data-testid="dsha-dock-mem-confirm"]\'))', 'J3 AmbientDock confirm proposal button', 15_000)
     await page.click('[data-testid="dsha-dock-mem-confirm"]', 'J3 confirm pending memory proposal')
+    await delay(120)
+    if (await page.evaluate('Boolean(document.querySelector(\'[data-testid="dsha-dock-mem-confirm"]\'))', false)) {
+      await page.click('[data-testid="dsha-dock-mem-confirm"]', 'J3 acknowledge untrusted memory proposal')
+    }
     await page.waitFor('return !document.querySelector(\'[data-testid="dsha-dock-mem-confirm"]\')', 'J3 pending proposal banner dismissed', 15_000)
     journeyResults.push({ id: 'J3', title: 'AmbientDock memory proposal confirm', ok: true, detail: PROPOSAL_ID })
   }

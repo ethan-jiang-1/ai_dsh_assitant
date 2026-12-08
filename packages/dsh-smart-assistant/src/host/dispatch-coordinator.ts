@@ -637,9 +637,9 @@ export class DispatchCoordinator {
         batchSize: activeBatch.length,
         reason: `maxConsecutiveWakes=${this.maxConsecutiveWakes}`,
       }, { logger: this.dispatchLog })
-      const remaining = rawQueue.filter(e => !batchIds.has(e.record.dispatchId))
-      if (remaining.length === 0) this.pendingSettlements.delete(fromSessionId)
-      else this.pendingSettlements.set(fromSessionId, remaining)
+      // Keep the batch deferred rather than dropping it. onHumanMessage resets the wake
+      // counter; the next human turn flushes these completed results with a visible receipt.
+      this.pendingSettlements.set(fromSessionId, rawQueue)
       return
     }
 
@@ -1356,6 +1356,17 @@ export class DispatchCoordinator {
             this.dispatches.set(dispatchId, waitingRec)
             this.persistDispatches()
             this.syncMatterFromDispatch(waitingRec)
+          } else {
+            this.cleanupDispatchTracking(dispatchId, targetSid)
+            const timedOut: DispatchRecord = {
+              ...rootRecord,
+              status: syncOutcome.reason === 'caller_aborted' ? 'interrupted' : 'error',
+              reason: syncOutcome.reason ?? 'timeout',
+              finishedAt: nowIso(),
+            }
+            this.dispatches.set(dispatchId, timedOut)
+            this.persistDispatches()
+            this.syncMatterFromDispatch(timedOut)
           }
         } else if (syncOutcome.status === 'error') {
           this.cleanupDispatchTracking(dispatchId, targetSid)

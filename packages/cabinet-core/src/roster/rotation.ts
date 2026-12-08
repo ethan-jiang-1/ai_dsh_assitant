@@ -116,7 +116,11 @@ export function toScheduleCreatePayload(record: ScheduleRecordInput, nowMs: numb
 /** Host adapter ports injected into the 6-step seat rotation state machine. */
 export interface RotationPorts {
   readonly ensureWorkspace: (targetDeskDir: string) => Promise<{ readonly id: string }>
-  readonly createSession: (req: { readonly workspaceId: string; readonly agentPreset: string }) => Promise<{ readonly sessionId: string }>
+  readonly createSession: (req: {
+    readonly workspaceId: string
+    readonly agentPreset: string
+    readonly seatId: string
+  }) => Promise<{ readonly sessionId: string }>
   readonly renameSession: (req: { readonly sessionId: string; readonly title: string }) => Promise<void>
   readonly pinSession: (sessionId: string, seat?: SeatSpec) => Promise<void>
   readonly listSchedules: (sessionId: string) => Promise<readonly ScheduleRecordInput[]>
@@ -259,7 +263,7 @@ export async function executeSeatRotation(
   const retargetedScheduleIds: string[] = []
   let migratedScheduleCount = 0
   try {
-    const created = await ports.createSession({ workspaceId: ws.id, agentPreset: seat.preset })
+    const created = await ports.createSession({ workspaceId: ws.id, agentPreset: seat.preset, seatId: seat.id })
     newSessionId = created.sessionId
     await ports.renameSession({ sessionId: newSessionId, title: seat.displayName })
     await ports.pinSession(newSessionId, seat)
@@ -302,8 +306,13 @@ export async function executeSeatRotation(
       commitError = new Error(`executeSeatRotation: seat "${input.seatId}" was concurrently rotated`)
       break
     }
+    const retiredIds = oldSessionId !== undefined
+      ? [...(base.seats[seatIndex]?.retiredSessionIds ?? []), oldSessionId].slice(-20)
+      : undefined
     const nextSeats = base.seats.map((entry, idx) =>
-      idx === seatIndex ? { ...entry, currentSessionId: newSessionId } : entry,
+      idx === seatIndex
+        ? { ...entry, currentSessionId: newSessionId, ...(retiredIds !== undefined ? { retiredSessionIds: retiredIds } : {}) }
+        : entry,
     )
     const nextManifest: CabinetManifest = {
       ...base,
@@ -443,7 +452,7 @@ export async function executeDeskRelocation(
   try {
     for (const seat of activeSeats) {
       const oldSessionId = seat.currentSessionId
-      const created = await ports.createSession({ workspaceId: ws.id, agentPreset: seat.preset })
+      const created = await ports.createSession({ workspaceId: ws.id, agentPreset: seat.preset, seatId: seat.id })
       const newSessionId = created.sessionId
       // BUG-183: push immediately after createSession so mid-seat failures (rename, pin, list/create schedule)
       // still roll back this seat's newly created session and any schedules created so far.
@@ -501,7 +510,11 @@ export async function executeDeskRelocation(
     }
     const nextSeats = base.seats.map((seat) => {
       const nextSid = newSidBySeatId.get(seat.id)
-      if (nextSid !== undefined) return { ...seat, currentSessionId: nextSid }
+      if (nextSid !== undefined) {
+        const oldSid = seat.currentSessionId
+        const retired = oldSid !== undefined ? [...(seat.retiredSessionIds ?? []), oldSid].slice(-20) : undefined
+        return { ...seat, currentSessionId: nextSid, ...(retired !== undefined ? { retiredSessionIds: retired } : {}) }
+      }
       if (seat.disabled === true && seat.currentSessionId !== undefined) {
         const { currentSessionId: _stale, ...rest } = seat
         return rest

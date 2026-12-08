@@ -60,6 +60,10 @@ const fmtSeatErr = (e: unknown, lang: 'zh' | 'en'): string => {
   if (/invalid authorizeddirs/iu.test(m)) {
     return tr('授权目录路径不合法或指向受禁目录，请使用有效的绝对路径（支持 ~/）。', 'Invalid or forbidden authorized directory; use a valid absolute path.', lang)
   }
+  const badConsult = /canConsult references unknown or self seat "([^"]+)"/iu.exec(m)?.[1]
+  if (badConsult != null) {
+    return tr(`可咨询席位「${badConsult}」不存在或指向自身；请改用有效席位的 id。`, `Can-consult seat "${badConsult}" is unknown or refers to this seat; use a valid seat id.`, lang)
+  }
   return !m.includes('invalid cabinet.yaml') ? m
     : m.includes('.color') ? tr('色值须为十六进制颜色（如 #0f766e）。', 'Color must be a hex color (e.g. #0f766e).', lang)
       : m.includes('.roleSummary') ? tr('请填写席位职责简介。', 'Role summary is required.', lang)
@@ -316,7 +320,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
       browse?.target !== target ? null : row([
         <span key="p" className={cls(sharedStyles.readerMono, sharedStyles.f11)}>{browse.listing.path}</span>,
         ...(browse.listing.crumbs ?? []).slice(-3).map(c => btn('ghost', c.name || '/', () => { browseDir(target, c.path) }, { key: c.path })),
-        ...browse.listing.entries.slice(0, 8).map(e => btn('outline', e.name, () => { onSelect(e.path); browseDir(target, e.path) }, { key: e.path })),
+        ...browse.listing.entries.map(e => btn('outline', e.name, () => { onSelect(e.path); browseDir(target, e.path) }, { key: e.path })),
         target === 'seat-dir' ? btn('primary', t('选定当前目录', 'Use this folder'), () => { onSelect(browse.listing.path); setBrowse(undefined) }, tid('dsha-seat-dir-apply', { key: 'apply' })) : null,
         btn('ghost', t('收起', 'Hide'), () => { setBrowse(undefined) }, { key: 'hide' }),
       ], tid(testId))
@@ -878,7 +882,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                   <span key="sel">
                     {sel(fileKey, (nextK) => {
                       guardDirty('当前文件有未保存的修改，切换将放弃改动，是否继续？', 'Discard unsaved edits and switch file?', () => { setNotice(undefined); setFileKey(nextK) })
-                    }, fileKeys.map(k => [k, k]), tid('dsha-file-select'))}
+                    }, fileKeys.map(k => [k, k]), tid('dsha-file-select', { 'aria-label': t('选择要编辑的原始档案', 'Choose a raw file to edit') }))}
                   </span>,
                   isMem ? (
                     <NTag

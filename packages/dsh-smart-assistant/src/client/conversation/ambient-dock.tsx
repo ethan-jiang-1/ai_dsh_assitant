@@ -24,6 +24,7 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
     const [lang, t] = useT()
     const state = useCabinetState(store)
     const [busy, lock] = useBusyLock()
+    const [riskPropId, setRiskPropId] = useState<string>()
     const [dockErr, setDockErr] = useState<string>()
     const [, bumpSeen] = useState(0)
     const activeSid = sessionId ?? mountedSid(ctx)
@@ -125,7 +126,7 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
     )
 
     return (
-      <div className={styles.dockBar} data-dsha-dock="1" data-testid="dsha-ambient-dock">
+      <div className={styles.dockBar} data-dsha-dock="1" data-testid="dsha-ambient-dock" role="status" aria-live="polite">
         {dockErr ? (
           <span
             data-testid="dsha-dock-error"
@@ -180,7 +181,21 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
           topProp.bullet,
           <>{topProp.status === 'pending' ? NIcon('Think', 14) : NIcon('Check', 14)}{propTxt}</>,
           topProp.status === 'pending' && pend.length > 1 ? cnt('dsha-dock-memory-count', `1/${pend.length}`) : null,
-          topProp.status === 'pending' ? dBtn(t('确认', 'Confirm'), () => { run(store.resolveMemoryProposal(topProp.id, 'confirm')) }, 'dsha-dock-mem-confirm', { dis: busy }) : null,
+          topProp.status === 'pending' ? dBtn(
+            topProp.untrustedContext
+              ? (riskPropId === topProp.id ? t('确认写入', 'Write anyway') : t('核对', 'Review'))
+              : t('确认', 'Confirm'),
+            () => {
+              if (topProp.untrustedContext && riskPropId !== topProp.id) {
+                setRiskPropId(topProp.id)
+                setDockErr(t('该记忆来自外源内容，已展开二次核对；再次点击确认写入。', 'This memory came from external content; click again to confirm writing it.'))
+                return
+              }
+              run(store.resolveMemoryProposal(topProp.id, 'confirm', topProp.untrustedContext))
+            },
+            'dsha-dock-mem-confirm',
+            { dis: busy },
+          ) : null,
           topProp.status === 'pending' ? dBtn(t('忽略', 'Ignore'), () => { run(store.resolveMemoryProposal(topProp.id, 'dismiss')) }, 'dsha-dock-mem-dismiss', { ghost: true, dis: busy }) : null,
           topProp.status === 'applied' ? dBtn(t('撤回', 'Undo'), () => { run(store.resolveMemoryProposal(topProp.id, 'revert')) }, 'dsha-dock-mem-revert', { ghost: true, dis: busy }) : null,
           topProp.status === 'applied'
