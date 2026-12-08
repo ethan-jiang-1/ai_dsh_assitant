@@ -12,7 +12,7 @@
 
 | 卡 | 严重级 | 状态 | 一句话 |
 |---|---|---|---|
-| [BUG-489-react-key-warnings-after-tsx-migration.md](BUG-489-react-key-warnings-after-tsx-migration.md) | P2 | 修复就绪 | client TSX 迁移后仍有 25 条 React key 告警，分布在 9 个组件（`grep -c 'unique "key" prop'` 为基线） |
+| （当前无活跃缺陷） | — | — | 已修缺陷见 [`../_archive/fixed_bugs/README.md`](../_archive/fixed_bugs/README.md) |
 
 ## 缺陷卡模板
 

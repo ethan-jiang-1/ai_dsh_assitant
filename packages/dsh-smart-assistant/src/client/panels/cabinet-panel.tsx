@@ -12,7 +12,7 @@ import { useLatest } from '../contract/hooks'
 import { CABINET_MEMORY_PANEL_ID, CABINET_PANEL_ID } from '../contract/ids'
 import {
   NIcon, NMenu, NModal, NStateDot, NTag, NTextShimmer, cabBetween as between, cabCard as card, cabMuted as muted,
-  cabRow as row, cabStack as stack, cls, nTag, onVal, pageShell, smBtn as btn, tid, toastOk, toastWarn, useBusyLock,
+  cabRow as row, cabStack as stack, cls, keyed, nTag, onVal, pageShell, smBtn as btn, tid, toastOk, toastWarn, useBusyLock,
 } from '../contract/primitives'
 import primStyles from '../contract/primitives.module.css'
 import { mountedSid, readOptionalService } from '../contract/runtime'
@@ -835,7 +835,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
             ], { key: 'ed-card' })}
             {card([
               <strong key="ttl">{t(`记忆冲突冻结队列（${pendingConflicts.length} 待裁决）`, `Frozen Memory Conflicts (${pendingConflicts.length} pending)`)}</strong>,
-              !pendingConflicts.length ? muted(t('当前无待裁决冲突。', 'No pending conflicts.')) : stack(pendingConflicts.map((c) => {
+              !pendingConflicts.length ? keyed('none', muted(t('当前无待裁决冲突。', 'No pending conflicts.'))) : stack(pendingConflicts.map((c) => {
                 const srcName = state.manifest.seats.find(s => s.currentSessionId === c.sourceSessionId)?.displayName
                 return renderConflictDiffCard(c, {
                   testIdPrefix: 'dsha-conflict',
@@ -859,7 +859,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
 
         tab === 'audit' ? card([
           <strong key="ttl">{t('Lite-IFC 审批与隔离审计流水（只读）', 'Lite-IFC Audit Log (read-only)')}</strong>,
-          !state.auditTail.length ? muted(t('暂无审批记录。', 'No audit entries yet.')) : (
+          !state.auditTail.length ? keyed('none', muted(t('暂无审批记录。', 'No audit entries yet.'))) : (
             <div key="wrap" className={styles.auditWrap} data-testid="dsha-audit-wrap">
               <table className={cls(sharedStyles.dataTable, styles.auditTbl)} data-dsha-audit-tbl="1">
                 <thead>

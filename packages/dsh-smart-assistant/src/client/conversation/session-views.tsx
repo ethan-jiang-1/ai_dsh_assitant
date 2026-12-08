@@ -15,7 +15,7 @@ import type { ClientContext } from '../contract/contracts'
 import { fmtErr, tr, useT } from '../contract/i18n'
 import { CABINET_MEMORY_PANEL_ID, CABINET_MEMORY_VIEW_ID, CABINET_PROGRESS_VIEW_ID } from '../contract/ids'
 import { openDeliverableInReader } from '../contract/navigation'
-import { cabBetween as between, cabMuted as muted, cabRow as row, cabStack as stack, cabTag, cls, rdrBtn as rBtn, useBusyLock } from '../contract/primitives'
+import { cabBetween as between, cabMuted as muted, cabRow as row, cabStack as stack, cabTag, cls, rdrBtn as rBtn, tailSlots, useBusyLock } from '../contract/primitives'
 import sharedStyles from '../contract/shared.module.css'
 import styles from './conversation.module.css'
 
@@ -63,7 +63,7 @@ function useCompanionTopAnchor(sessionId?: string): { ref: (node: HTMLElement | 
 }
 
 const mvCard = (testId: string, ...children: ReactNode[]): ReactElement => (
-  <div className={sharedStyles.cabCard} data-dsha-cab-card="1" data-testid={testId}>{children}</div>
+  <div className={sharedStyles.cabCard} data-dsha-cab-card="1" data-testid={testId}>{tailSlots(children)}</div>
 )
 
 const DISPATCH_BADGE: Readonly<Record<string, readonly [cls: '' | 'ok' | 'warn', zh: string, en: string]>> = {
@@ -183,9 +183,9 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
                     rBtn(
                       t('展开卷宗 →', 'Open →'),
                       () => { void ctx.uiWorkspace?.openSession(m.sessionId) },
-                      { pri: true, testId: `dsha-board-open-${m.matterId}` },
+                      { key: 'open', pri: true, testId: `dsha-board-open-${m.matterId}` },
                     ),
-                    rBtn(t('办完归档', 'Archive'), () => { lock(() => archiveMatterWithToast(ctx, store, m, lang, false)) }, { disabled: busy, testId: `dsha-board-close-${m.matterId}` }),
+                    rBtn(t('办完归档', 'Archive'), () => { lock(() => archiveMatterWithToast(ctx, store, m, lang, false)) }, { key: 'archive', disabled: busy, testId: `dsha-board-close-${m.matterId}` }),
                   ], { key: 'r' }),
                 ])}
                 {m.summary ? muted(m.summary) : null}
@@ -203,7 +203,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
                 ? t(`本专项幕僚协作记录（${dispatches.length}）`, `Matter Handoffs (${dispatches.length})`)
                 : t(`幕僚协作记录（${dispatches.length}）`, `Specialist Handoffs (${dispatches.length})`)}
             </strong>,
-            rBtn(t('刷新', 'Refresh'), () => { void store.refresh(true); if (isLobbyMain) refreshCommitments() }),
+            rBtn(t('刷新', 'Refresh'), () => { void store.refresh(true); if (isLobbyMain) refreshCommitments() }, { key: 'refresh' }),
           ]),
           !dispatches.length ? muted(t('当前没有幕僚协同任务；在输入框点将或交给主理人重活时，这里会实时展开协同交接轨。', 'No specialist handoffs yet.'))
             : stack(dispatches.map((d) => {
@@ -241,7 +241,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
                       readerTestId: 'dsha-rail-open-deliverable',
                     }),
                     d.status === 'interrupted'
-                      ? rBtn(t('已知悉', 'Dismiss'), () => { run(store.dismissDispatch(d.dispatchId)) }, { disabled: busy })
+                      ? rBtn(t('已知悉', 'Dismiss'), () => { run(store.dismissDispatch(d.dispatchId)) }, { key: 'ack', disabled: busy })
                       : null,
                   ])}
                 </div>
@@ -255,8 +255,8 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
             row([
               <span key="fn">{`📥 ${a.fileName}`}</span>,
               row([
-                rBtn(t('交给主理人拆解', 'Analyze'), () => { run(store.inboxOp(a.id, 'dispatch')) }, { pri: true, disabled: busy }),
-                rBtn(t('忽略', 'Dismiss'), () => { run(store.inboxOp(a.id, 'dismiss')) }, { disabled: busy }),
+                rBtn(t('交给主理人拆解', 'Analyze'), () => { run(store.inboxOp(a.id, 'dispatch')) }, { key: 'analyze', pri: true, disabled: busy }),
+                rBtn(t('忽略', 'Dismiss'), () => { run(store.inboxOp(a.id, 'dismiss')) }, { key: 'dismiss', disabled: busy }),
               ], { key: 'acts' }),
             ], { key: a.id, style: { justifyContent: 'space-between' } }))),
         ) : null}
@@ -266,7 +266,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
             <span key="m" className={sharedStyles.viewMuted}>
               {t('以上事项成果与全部正式交付物已集中归档在左栏「记忆与成果」与右栏「成果速览」。', 'All matter deliverables are available in Memory & Vault and the right-sidebar overview.')}
             </span>,
-            rBtn(t('前往「记忆与成果」', 'Open Memory & Vault'), () => ctx.layout?.selectPanel(CABINET_MEMORY_PANEL_ID)),
+            rBtn(t('前往「记忆与成果」', 'Open Memory & Vault'), () => ctx.layout?.selectPanel(CABINET_MEMORY_PANEL_ID), { key: 'open' }),
           ]),
         ) : mvCard(
           'dsha-view-deliverables',
@@ -405,7 +405,7 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
           'dsha-view-user-profile',
           between([
             <strong key="t">{t('我的画像与偏好', 'About Me & Preferences')}</strong>,
-            rBtn(t('编辑档案', 'Edit'), () => ctx.layout?.selectPanel(CABINET_MEMORY_PANEL_ID)),
+            rBtn(t('编辑档案', 'Edit'), () => ctx.layout?.selectPanel(CABINET_MEMORY_PANEL_ID), { key: 'edit' }),
           ]),
           renderReadableBullets(files['USER.md'] ?? '', t('还没有记录你的偏好；对话里直接说「记住：…」即可自动保存。', 'No preferences saved yet.'), 12),
         ) : null}

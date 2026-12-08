@@ -1,12 +1,12 @@
 ---
-status: 修复就绪
+status: 已修
 severity: P2
 opened: 2026-12-08
 ---
 
 # BUG-489：client TSX 迁移后仍有 25 条 React key 告警，分布在 9 个组件
 
-> 严重级别：P2（不致功能立刻报错，但缺 key 会让 React 在列表重排/增删时复用错位的子节点状态；本包有可编辑的记忆条目与规则列表，属真实错配风险；同时是可开发期噪音）｜发现：2026-12-08（`pnpm check` 全量输出）｜状态：修复就绪
+> 严重级别：P2（不致功能立刻报错，但缺 key 会让 React 在列表重排/增删时复用错位的子节点状态；本包有可编辑的记忆条目与规则列表，属真实错配风险；同时是可开发期噪音）｜发现：2026-12-08（`pnpm check` 全量输出）｜状态：已修
 
 ## 现象与现场证据
 
@@ -58,3 +58,17 @@ React 只对**数组子节点**要求 key。本包把所有 children 数组都�
 - `pnpm test` 全量输出里 `unique "key" prop` 计数 = **0**，且 `Check the render method of` 的组件集合为空。
 - `pnpm lint` / `pnpm typecheck` / `pnpm verify` 全绿；`data-testid` 与 `--dsw-*` token 数量不变（现有门槛守卫保证）。
 - 不新增任何 `oxlint-disable` 抑制。
+
+## 修复记录（2026-12-08）
+
+根因不是"漏了几个 key"，而是**包装层把单子元素当数组渲染**：`card([x])`、`muted(x)`、`sec(id, head, body)`、`pageShell(..., body)`、`svgBox(n, vb, extra, <path/>)`、`pill(..., ...tail)` 全都把收到的 children 直接交给 React，而 React 对**任意长度**的数组都要求 key——包括长度 1。
+
+三处收敛（[`primitives.tsx`](../../../packages/dsh-smart-assistant/src/client/contract/primitives.tsx)）：
+
+1. `childOrList(x)` —— 长度 1 的数组塌缩成单子元素，让"不是列表的包装"不再伪装成列表；
+2. `tailSlots(x)` —— 位置固定的尾槽（`pill` 的计数/主操作/关闭、`sec` 的标题+正文、`pageShell` 的 body）按索引回填 key，因为这些槽的角色由位置唯一确定，索引即稳定身份；
+3. `rdrBtn` 补 `key?` 通道（`smBtn`/`cabRow` 等本就有 `extra.key`）。
+
+调用点侧另修：`renderDispatchActions` 返回的两个 `rdrBtn` 补 key（它被 `...` 展开进 `row([...])`）、`sidebar-slots` 的旋转图标改用 `keyed(...)`、`memory-hub` 的原文编辑三态与席位记忆状态链改走 `keyed(...)`。
+
+**验收**：`pnpm test` 全量输出 `grep -c 'unique "key" prop'` = **0**（基线 25），`render method of` 集合为空；69 文件 589/589 通过、`pnpm lint` 0/0、`pnpm verify` 17/17、`vendor/dsh` 洁净。

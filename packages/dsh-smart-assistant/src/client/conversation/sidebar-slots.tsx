@@ -11,7 +11,7 @@ import {
 import type { ClientContext } from '../contract/contracts'
 import { tr, useT } from '../contract/i18n'
 import { CABINET_MEMORY_PANEL_ID, CABINET_PANEL_ID } from '../contract/ids'
-import { NStateDot, cabTag as smTag, cls, smBtn, useBusyLock } from '../contract/primitives'
+import { NStateDot, cabTag as smTag, cls, keyed, smBtn, tailSlots, useBusyLock } from '../contract/primitives'
 import { mountedSid, useMountedSessionId } from '../contract/runtime'
 import sharedStyles from '../contract/shared.module.css'
 import { applyTurnIntentWithSync } from './composer-controls'
@@ -167,7 +167,7 @@ function menuActionBtn(
         })
       }}
     >
-      {children}
+      {tailSlots(children)}
     </button>
   )
 }
@@ -216,12 +216,12 @@ export const createRotateMenuItem = (store: CabinetClientStore, openSession: (si
           if (typeof nextId === 'string' && nextId !== '') openSession(nextId)
         }),
       children: [
-        svgBox(
+        keyed('rotate', svgBox(
           14,
           '0 0 16 16',
           {},
           <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7M13.5 2.5v2.6h-2.6" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" />,
-        ),
+        )),
         tr('开启新篇章（轮转会话并迁日程）', 'Start new chapter (rotate & migrate schedules)', lang),
       ],
     }),

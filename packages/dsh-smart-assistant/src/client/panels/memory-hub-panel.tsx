@@ -14,7 +14,7 @@ import { CABINET_MEMORY_PANEL_ID } from '../contract/ids'
 import { openDeliverableInReader } from '../contract/navigation'
 import {
   NFileIcon, NIcon, NInlineEditor, NInput, NRiskConfirm, cabBetween as between, cabCard as card, cabMuted as muted,
-  cabRow as row, cabStack as stack, cls, nTag, onVal, pageShell, saveBarUi, smBtn, tid, toastOk, toastWarn, useBusyLock,
+  cabRow as row, cabStack as stack, cls, keyed, nTag, onVal, pageShell, saveBarUi, smBtn, tailSlots, tid, toastOk, toastWarn, useBusyLock,
   type NativeIconName,
 } from '../contract/primitives'
 import sharedStyles from '../contract/shared.module.css'
@@ -63,7 +63,7 @@ function memoryBadge(p: { origin: string; sourceQuote?: string } | undefined, la
 }
 
 const sec = (testId: string, ...kids: ReactNode[]): ReactElement => (
-  <section className={styles.section} data-dsha-section="1" data-testid={testId}>{kids}</section>
+  <section className={styles.section} data-dsha-section="1" data-testid={testId}>{tailSlots(kids)}</section>
 )
 
 const emptyRow = (msg: string, extra?: ReactNode, testId?: string): ReactElement => (
@@ -379,11 +379,11 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                 saveId: `${testId}-save`,
               })}
             </div>,
-          ])
-            : cardFailed ? emptyRow(t('加载原文失败，为保护既有记忆已暂停编辑。', 'Failed to load file; editing disabled to prevent overwrite.'), smBtn('outline', tRetry, () => void loadAll()), `${testId}-error`)
-              : !items.length ? muted(q !== '' ? t('无匹配条目。', 'No matching items.') : emptyHint)
+          ], { key: 'edit' })
+            : cardFailed ? keyed('err', emptyRow(t('加载原文失败，为保护既有记忆已暂停编辑。', 'Failed to load file; editing disabled to prevent overwrite.'), smBtn('outline', tRetry, () => void loadAll()), `${testId}-error`))
+              : !items.length ? keyed('empty', muted(q !== '' ? t('无匹配条目。', 'No matching items.') : emptyHint))
                 : (
-                  <ul className={styles.memList}>
+                  <ul key="list" className={styles.memList}>
                     {items.map((item) => {
                       const isInline = inlineEdit?.key === key && inlineEdit.lineIndex === item.lineIndex
                       const proposal = matchMemoryProposal(history, item.text, key)
@@ -619,9 +619,9 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
           )),
           memSeatId !== '' ? card([
             seatMem.status === 'error'
-              ? emptyRow(t('加载席位专属记忆失败，请重试。', 'Failed to load advisor memory.'), smBtn('outline', tRetry, () => { setSeatMemTick(n => n + 1) }), 'dsha-memhub-seat-mem-error')
-              : seatMem.status === 'loading' ? muted(t('正在加载席位专属记忆…', 'Loading advisor memory…'))
-                : parseMemoryItems(seatMem.text).length === 0 ? muted(t('该席位尚无专属记忆条目。', 'No private memory notes for this advisor.'))
+              ? keyed('err', emptyRow(t('加载席位专属记忆失败，请重试。', 'Failed to load advisor memory.'), smBtn('outline', tRetry, () => { setSeatMemTick(n => n + 1) }), 'dsha-memhub-seat-mem-error'))
+              : seatMem.status === 'loading' ? keyed('loading', muted(t('正在加载席位专属记忆…', 'Loading advisor memory…')))
+                : parseMemoryItems(seatMem.text).length === 0 ? keyed('empty', muted(t('该席位尚无专属记忆条目。', 'No private memory notes for this advisor.')))
                   : (
                     <ul key="sl" className={styles.memList}>
                       {parseMemoryItems(seatMem.text).map(it => (

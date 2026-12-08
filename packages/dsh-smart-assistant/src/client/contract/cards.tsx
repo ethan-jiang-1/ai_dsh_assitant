@@ -15,7 +15,7 @@ import {
 } from './navigation'
 import {
   NDiffBlock, NFileIcon, NIcon, NTag, cabBetween as between, cabCard as card, cabMuted as muted,
-  cabRow as row, cabStack as stack, cls, nTag, rdrBtn, smBtn, tid, toastOk, toastWarn,
+  cabRow as row, cabStack as stack, cls, nTag, rdrBtn, smBtn, tailSlots, tid, toastOk, toastWarn,
 } from './primitives'
 import sharedStyles from './shared.module.css'
 
@@ -495,7 +495,7 @@ export const svgBox = (
   ...children: ReactNode[]
 ): ReactElement => (
   <svg width={size} height={size} viewBox={viewBox} fill="none" aria-hidden={true} {...extra}>
-    {children}
+    {tailSlots(children)}
   </svg>
 )
 
@@ -553,6 +553,7 @@ export function renderDispatchActions(
   return [
     dispatch.toSessionId
       ? rdrBtn(inspectLbl, () => { openSpecialistTarget(ctx, dispatch) }, {
+        key: 'inspect',
         ...(pri ? { pri: true } : {}),
         ...(inspectTestId ? { testId: inspectTestId } : {}),
       })
@@ -560,7 +561,7 @@ export function renderDispatchActions(
     dlvDir && activeSid && canOpenDispatchDeliverable(state, dispatch)
       ? rdrBtn(tr('对照核验文档', 'Open in reader', lang), () => {
         openDeliverableInReader(ctx, activeSid, { dir: dlvDir, title: dispatch.title, authorLabel: dispatch.toDisplayName })
-      }, readerTestId ? { testId: readerTestId } : undefined)
+      }, { key: 'reader', ...(readerTestId ? { testId: readerTestId } : {}) })
       : null,
   ]
 }

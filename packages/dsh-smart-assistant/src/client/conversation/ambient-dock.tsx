@@ -8,7 +8,7 @@ import { injectSlots, openSpecialistTarget, openUntrustedConflict } from '../con
 import type { ClientContext } from '../contract/contracts'
 import { fmtErr, useT } from '../contract/i18n'
 import { CABINET_MEMORY_PANEL_ID, CABINET_PANEL_ID } from '../contract/ids'
-import { NIcon, NStateDot, NTextShimmer, cls, useBusyLock } from '../contract/primitives'
+import { NIcon, NStateDot, NTextShimmer, cls, tailSlots, useBusyLock } from '../contract/primitives'
 import { mountedSid } from '../contract/runtime'
 import sharedStyles from '../contract/shared.module.css'
 import styles from './conversation.module.css'
@@ -98,7 +98,7 @@ export function createAmbientDock(ctx: ClientContext, store: CabinetClientStore)
         className={cls(styles.dockPill, mod !== '' && styles[mod])}
       >
         <span className={styles.dockTxt} title={title}>{txtContent}</span>
-        {tail}
+        {tailSlots(tail)}
       </span>
     )
 

@@ -1,11 +1,22 @@
 /** Direct bridge to `@deepseek-ai/dsh-client-ui-primitives` + `shell.overlay` Toast bus with defensive fallbacks. */
 import * as DshPrimitives from '@deepseek-ai/dsh-client-ui-primitives'
-import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type ComponentType, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type ComponentType, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
 import type { ClientContext } from './contracts'
 import primStyles from './primitives.module.css'
 import sharedStyles from './shared.module.css'
 
 export const cls = (...parts: ReadonlyArray<string | false | null | undefined>): string => parts.filter(Boolean).join(' ')
+
+/**
+ * Collapse a one-element children array so React sees a single child, not a list.
+ *
+ * `card([x])` and `muted(x)` both hand React an array, and React requires a key for every element
+ * of an array regardless of length — so a wrapper that is not a list at all still produced
+ * "each child in a list should have a unique key" warnings. Length-1 arrays are collapsed here;
+ * genuine multi-child lists keep their array shape and still need keys at the call site.
+ */
+export const childOrList = (children: ReactNode): ReactNode =>
+  Array.isArray(children) && children.length === 1 ? (children[0] as ReactNode) : children
 
 const isComp = (v: unknown): v is ComponentType<Record<string, unknown>> =>
   typeof v === 'function' || (typeof v === 'object' && v !== null && '$$typeof' in v)
@@ -122,7 +133,7 @@ export const cabRow = (
   extra?: { className?: string | undefined; style?: CSSProperties | undefined; key?: string | undefined; 'data-testid'?: string | undefined },
 ): ReactElement => {
   const { key, className, ...rest } = extra ?? {}
-  return <div key={key} className={cls(sharedStyles.cabRow, className)} {...rest}>{kids}</div>
+  return <div key={key} className={cls(sharedStyles.cabRow, className)} {...rest}>{childOrList(kids)}</div>
 }
 
 export const cabBetween = (
@@ -130,7 +141,7 @@ export const cabBetween = (
   extra?: { className?: string | undefined; style?: CSSProperties | undefined; key?: string | undefined; 'data-testid'?: string | undefined },
 ): ReactElement => {
   const { key, className, ...rest } = extra ?? {}
-  return <div key={key} className={cls(sharedStyles.cabRow, sharedStyles.between, className)} {...rest}>{kids}</div>
+  return <div key={key} className={cls(sharedStyles.cabRow, sharedStyles.between, className)} {...rest}>{childOrList(kids)}</div>
 }
 
 export const cabCard = (
@@ -138,7 +149,7 @@ export const cabCard = (
   extra?: { className?: string | undefined; style?: CSSProperties | undefined; key?: string | undefined; 'data-testid'?: string | undefined },
 ): ReactElement => {
   const { key, className, ...rest } = extra ?? {}
-  return <div key={key} className={cls(sharedStyles.cabCard, className)} data-dsha-cab-card="1" {...rest}>{kids}</div>
+  return <div key={key} className={cls(sharedStyles.cabCard, className)} data-dsha-cab-card="1" {...rest}>{childOrList(kids)}</div>
 }
 
 export const cabStack = (
@@ -146,12 +157,31 @@ export const cabStack = (
   extra?: { className?: string | undefined; style?: CSSProperties | undefined; key?: string | undefined; 'data-testid'?: string | undefined },
 ): ReactElement => {
   const { key, className, ...rest } = extra ?? {}
-  return <div key={key} className={cls(sharedStyles.viewStack, className)} {...rest}>{kids}</div>
+  return <div key={key} className={cls(sharedStyles.viewStack, className)} {...rest}>{childOrList(kids)}</div>
 }
 
 export const cabMuted = (...kids: ReactNode[]): ReactElement => (
-  <div className={sharedStyles.viewMuted}>{kids}</div>
+  <div className={sharedStyles.viewMuted}>{tailSlots(kids)}</div>
 )
+
+/**
+ * Give an element a key without adding a DOM node.
+ *
+ * Most helpers here accept `extra.key`, but a few (`cabMuted`, a local `emptyRow`) render a fixed
+ * wrapper and offer no key channel. React still requires a key when such an element is one member of
+ * a children array, so those sites wrap in a keyed Fragment instead of growing the helper API.
+ */
+export const keyed = (key: string, node: ReactNode): ReactElement => <Fragment key={key}>{node}</Fragment>
+
+/**
+ * Key a positional trailing-slot list (a `pill`'s count, primary action, dismiss action...).
+ *
+ * These tails are not data — position is the role, and the same pill always renders the same
+ * sequence — so the index is a stable identity here. Anything driven by a changing collection must
+ * carry a real key instead.
+ */
+export const tailSlots = (slots: ReactNode): ReactNode =>
+  Array.isArray(slots) ? (slots as ReactNode[]).map((node, i) => <Fragment key={String(i)}>{node}</Fragment>) : slots
 
 export const tid = <T extends Record<string, unknown> = Record<string, never>>(
   id: string,
@@ -172,9 +202,10 @@ export const cabTag = (
 export const rdrBtn = (
   label: ReactNode,
   onClick: () => void,
-  opts?: { pri?: boolean; disabled?: boolean; testId?: string; style?: CSSProperties },
+  opts?: { pri?: boolean; disabled?: boolean; testId?: string; style?: CSSProperties; key?: string },
 ): ReactElement => (
   <button
+    key={opts?.key}
     type="button"
     className={cls(primStyles.readerBtn, opts?.pri && primStyles.pri)}
     {...(opts?.disabled !== undefined ? { disabled: opts.disabled } : {})}
@@ -216,7 +247,7 @@ export const pageShell = (
           {headLeft}
           {headRight}
         </div>
-        {body}
+        {tailSlots(body)}
       </div>
     </div>
     {overlay ?? null}
@@ -243,11 +274,11 @@ export function saveBarUi(t: (zh: string, en: string) => string, busy: boolean, 
       <span>{o.discarding ? t('有未保存修改，确认放弃吗？', 'Discard unsaved changes?') : o.dirty ? o.dirtyMsg : o.cleanMsg}</span>
       {cabRow([
         o.discarding
-          ? smBtn('outline', t('继续编辑', 'Keep editing'), o.onKeep)
-          : smBtn('outline', t('取消', 'Cancel'), o.onCancel, { disabled: busy, ...(o.cancelId ? { 'data-testid': o.cancelId } : {}) }),
+          ? smBtn('outline', t('继续编辑', 'Keep editing'), o.onKeep, { key: 'keep' })
+          : smBtn('outline', t('取消', 'Cancel'), o.onCancel, { key: 'cancel', disabled: busy, ...(o.cancelId ? { 'data-testid': o.cancelId } : {}) }),
         o.discarding
-          ? smBtn('primary', t('放弃修改', 'Discard'), o.onDiscard, { 'data-testid': o.discardId })
-          : smBtn('primary', o.saveLabel, o.onSave, { disabled: o.saveDisabled, 'data-testid': o.saveId }),
+          ? smBtn('primary', t('放弃修改', 'Discard'), o.onDiscard, { key: 'discard', 'data-testid': o.discardId })
+          : smBtn('primary', o.saveLabel, o.onSave, { key: 'save', disabled: o.saveDisabled, 'data-testid': o.saveId }),
       ])}
     </div>
   )
