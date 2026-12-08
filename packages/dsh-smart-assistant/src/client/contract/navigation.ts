@@ -8,6 +8,7 @@ import type { ClientContext } from './contracts'
 import { currentProductLang, fmtErr, tr } from './i18n'
 import { CABINET_GUIDE_ID, CABINET_READER_ID, CABINET_READER_KIND, RESOURCE_PREFIX } from './ids'
 import { showCabinetToast, toastWarn } from './primitives'
+import { mountedSid } from './runtime'
 
 export { CABINET_GUIDE_ID, CABINET_READER_ID, CABINET_READER_KIND, RESOURCE_PREFIX }
 export interface ReaderOpenParams { dir: string; title?: string; authorLabel?: string }
@@ -89,10 +90,28 @@ export function openRightTabForSession(
   sessionId: string,
   invokeOpen: () => void,
   errPrefix: readonly [zh: string, en: string] = ['无法打开右栏阅读器：', 'Could not open right reader: '],
+  opts?: { readonly keepMainSession?: boolean; readonly restorePanelId?: string | null },
 ): void {
-  void ctx.uiWorkspace?.openSession(sessionId)
+  // A right-sidebar resource must not leave the panel that launched it. The host still needs an
+  // open session to mount the right pane, so re-select the launching panel after opening the
+  // reader when keepMainSession is requested.
+  if (opts?.keepMainSession !== true && mountedSid(ctx) !== sessionId) void ctx.uiWorkspace?.openSession(sessionId)
   const sr = ctx.sidebarRight
   if (sr == null) return
+  if (opts?.keepMainSession === true) {
+    // Open the hosting right pane without replacing the main session; the native header button is
+    // the only exposed expand affordance on the client surface. If it is absent the pane is
+    // already open, so the resource call below is enough.
+    const opener = document.querySelector('[aria-label="打开右侧边栏"], [aria-label="Open right sidebar"]')
+    if (opener instanceof HTMLElement) opener.click()
+    setTimeout(() => {
+      try { invokeOpen() } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err)
+        showCabinetToast(tr(`${errPrefix[0]}${msg}`, `${errPrefix[1]}${msg}`))
+      }
+    }, 120)
+    return
+  }
   const sched = (fn: () => void): void => {
     let fired = false
     const run = (): void => { if (!fired) { fired = true; fn() } }
@@ -146,9 +165,17 @@ export function openRightTabForSession(
   }
 }
 
-export function openDeliverableInReader(ctx: ClientContext, sessionId: string, params: ReaderOpenParams): void {
+export function openDeliverableInReader(
+  ctx: ClientContext,
+  sessionId: string,
+  params: ReaderOpenParams,
+  opts?: { readonly keepMainSession?: boolean; readonly restorePanelId?: string | null },
+): void {
   const sr = ctx.sidebarRight
-  if (sr == null) { void ctx.uiWorkspace?.openSession(sessionId); return }
+  if (sr == null) {
+    if (opts?.keepMainSession !== true && mountedSid(ctx) !== sessionId) void ctx.uiWorkspace?.openSession(sessionId)
+    return
+  }
   openRightTabForSession(ctx, sessionId, () => {
     if (typeof sr.openResource === 'function') {
       sr.openResource(encodeReaderResource(params), {
@@ -158,5 +185,5 @@ export function openDeliverableInReader(ctx: ClientContext, sessionId: string, p
         preferNewPane: false,
       })
     } else sr.openTab(CABINET_READER_KIND, { params, revealIfOpened: true, preferNewPane: false })
-  })
+  }, undefined, opts)
 }

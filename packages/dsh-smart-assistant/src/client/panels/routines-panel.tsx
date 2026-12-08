@@ -32,6 +32,8 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
     const [rseat, setRseat] = useState('')
     const [rtrigger, setRtrigger] = useState<'manual' | 'desk-inbox'>('manual')
     const [rprompt, setRprompt] = useState('')
+    const [formError, setFormError] = useState<'title' | 'prompt' | 'id' | undefined>()
+    const [advancedOpen, setAdvancedOpen] = useState(false)
 
     useEffect(() => { void store.refresh(true) }, [])
     const primary = findPrimarySeat(state)
@@ -74,17 +76,30 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
         if (res.sessionId != null) openSessionAndClose(ctx, res.sessionId)
       }))
     }
+    const focusFormField = (field: 'title' | 'prompt' | 'id'): void => {
+      const testid = field === 'title' ? 'dsha-routine-title' : field === 'prompt' ? 'dsha-routine-prompt' : 'dsha-routine-id'
+      requestAnimationFrame(() => {
+        const el = document.querySelector(`[data-testid="${testid}"]`)
+        if (el instanceof HTMLElement) el.focus({ preventScroll: false })
+      })
+    }
     const onCreate = (): void => {
       const rawId = rid.trim()
       const title = rtitle.trim()
       const prompt = rprompt.trim()
       if (title === '' || prompt === '' || (rawId !== '' && !/^[a-z0-9][a-z0-9-]{0,47}$/u.test(rawId))) {
+        const field = title === '' ? 'title' : prompt === '' ? 'prompt' : 'id'
+        setFormError(field)
+        if (field === 'id') setAdvancedOpen(true)
+        focusFormField(field)
         toastWarn(t('请填写标题与执行指令（若填自定义 ID 须为小写字母/数字/-）。', 'Title and prompt are required (custom id must use lowercase letters, digits, or -).'))
         return
       }
+      setFormError(undefined)
       const id = rawId !== '' ? rawId : autoSlug('rule', title, routines.map(r => r.id), 48)
       runBusy('__create__', () => store.createRoutine({ id, title, trigger: rtrigger, ...(rseat ? { seatId: rseat } : {}), prompt, enabled: false }).then(() => {
         setCreating(false)
+        setAdvancedOpen(false)
         setRid('')
         setRtitle('')
         setRprompt('')
@@ -108,7 +123,7 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
         </p>
       </div>,
       row([
-        smBtn('primary', t('新建规则', 'New Rule'), () => { setCreating(v => !v) }, tid('dsha-routine-add', { key: 'add', icon: NIcon('Plus', 13) })),
+        smBtn('primary', t('新建规则', 'New Rule'), () => { setCreating((v) => { if (v) { setAdvancedOpen(false); setFormError(undefined) } return !v }) }, tid('dsha-routine-add', { key: 'add', icon: NIcon('Plus', 13) })),
         smBtn('ghost', t('去「自动化任务」', 'Open Automations'), openNativeSchedules, tid('dsha-routines-open-schedules', { key: 'sched', icon: NIcon('Clock', 14) })),
         primary?.currentSessionId
           ? smBtn('outline', t(`回到${primary.displayName}`, `Back to ${primary.displayName}`), () => { openSessionAndClose(ctx, primary.currentSessionId) },
@@ -122,15 +137,18 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
               key="t"
               data-testid="dsha-routine-title"
               className={cls(sharedStyles.cabIn, styles.inTitle)}
+              aria-label={t('规则名称', 'Rule title')}
+              aria-invalid={formError === 'title'}
+              aria-describedby={formError === 'title' ? 'dsha-routine-form-error' : undefined}
               placeholder={t('规则名称', 'Title')}
               value={rtitle}
-              onChange={onVal(setRtitle)}
+              onChange={onVal((v) => { setFormError(undefined); setRtitle(v) })}
             />,
-            <select key="s" className={sharedStyles.cabIn} value={rseat} onChange={onVal(setRseat)}>
+            <select key="s" className={sharedStyles.cabIn} aria-label={t('负责幕僚', 'Owning advisor')} value={rseat} onChange={onVal(setRseat)}>
               <option value="">{t('默认主理人', 'Default primary')}</option>
               {state.manifest.seats.filter(s => !s.disabled).map(s => <option key={s.id} value={s.id}>{s.displayName}</option>)}
             </select>,
-            <select key="tr" className={sharedStyles.cabIn} value={rtrigger} onChange={onVal((v) => { setRtrigger(v as 'manual' | 'desk-inbox') })}>
+            <select key="tr" className={sharedStyles.cabIn} aria-label={t('触发方式', 'Trigger')} value={rtrigger} onChange={onVal((v) => { setRtrigger(v as 'manual' | 'desk-inbox') })}>
               <option value="manual">{t('手动触发', 'Manual')}</option>
               <option value="desk-inbox">{t('收件箱落入', 'Desk inbox')}</option>
             </select>,
@@ -139,26 +157,37 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
             key="pr"
             className={cls(sharedStyles.cabIn, styles.inFull)}
             data-testid="dsha-routine-prompt"
+            aria-label={t('执行指令', 'Prompt')}
+            aria-invalid={formError === 'prompt'}
+            aria-describedby={formError === 'prompt' ? 'dsha-routine-form-error' : undefined}
             placeholder={t('触发时发给负责幕僚的执行指令', 'Prompt sent to advisor when triggered')}
             value={rprompt}
-            onChange={onVal(setRprompt)}
+            onChange={onVal((v) => { setFormError(undefined); setRprompt(v) })}
           />,
-          <details key="adv" className={sharedStyles.advDetails} data-testid="dsha-routine-form-advanced">
+          <details key="adv" className={sharedStyles.advDetails} open={advancedOpen} onToggle={(e) => { setAdvancedOpen(e.currentTarget.open) }} data-testid="dsha-routine-form-advanced">
             <summary className={sharedStyles.advSummary}>{t('高级选项：自定义规则标识', 'Advanced: Custom rule ID')}</summary>
             {row([
               <input
                 key="rid"
                 className={cls(sharedStyles.cabIn, styles.in210)}
                 data-testid="dsha-routine-id"
+                aria-label={t('自定义规则标识', 'Custom rule ID')}
+                aria-invalid={formError === 'id'}
+                aria-describedby={formError === 'id' ? 'dsha-routine-form-error' : undefined}
                 placeholder={t('留空自动生成（如 weekly-risk）', 'Auto if blank (e.g. weekly-risk)')}
                 value={rid}
-                onChange={onVal(setRid)}
+                onChange={onVal((v) => { setFormError(undefined); setRid(v) })}
               />,
             ], { className: sharedStyles.mt8 })}
           </details>,
+          formError !== undefined ? (
+            <div key="ferr" id="dsha-routine-form-error" data-testid="dsha-routine-form-error" role="alert" className={sharedStyles.cabWarn}>
+              {t('请填写规则名称与执行指令；自定义 ID 须为小写字母、数字或 -。', 'Title and prompt are required; custom id must use lowercase letters, digits, or -.')}
+            </div>
+          ) : null,
           row([
             smBtn('primary', t('保存规则', 'Save Rule'), onCreate, tid('dsha-routine-submit', { key: 's', disabled: busyId != null })),
-            smBtn('outline', t('取消', 'Cancel'), () => { setCreating(false) }, { key: 'c' }),
+            smBtn('outline', t('取消', 'Cancel'), () => { setCreating(false); setAdvancedOpen(false); setFormError(undefined) }, { key: 'c' }),
           ], { key: 'act' }),
         ], tid('dsha-routine-form', { key: 'create-form' })) : null,
         !routines.length ? (
@@ -182,8 +211,10 @@ export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStor
                     key="sw"
                     data-testid={`dsha-routine-toggle-${r.id}`}
                     checked={r.enabled && !seatDisabled}
-                    disabled={busyId != null || (seatDisabled && !r.enabled)}
-                    label={r.enabled ? t(`暂停 ${r.title}`, `Pause ${r.title}`) : t(`开启 ${r.title}`, `Enable ${r.title}`)}
+                    disabled={busyId != null || seatDisabled}
+                    label={seatDisabled
+                      ? t(`${rawSeat.displayName} 已停用，规则已暂停`, `${rawSeat.displayName} disabled; rule paused`)
+                      : r.enabled ? t(`暂停 ${r.title}`, `Pause ${r.title}`) : t(`开启 ${r.title}`, `Enable ${r.title}`)}
                     onChange={(next) => { onToggle(r.id, next) }}
                   />,
                 ], { key: 'h' }),

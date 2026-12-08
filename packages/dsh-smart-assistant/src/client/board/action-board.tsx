@@ -189,11 +189,11 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
     const noSearchMatch = q !== '' && !entries.length && !topics.length
 
     const openMatter = (entry: BoardMatterEntry): void => {
-      if (isMatterUnread(entry.matter)) void store.markMatterSeen(entry.matter.matterId).catch(() => {})
       if (Object.keys(sessionsById).length > 0 && sessionsById[entry.matter.sessionId] == null) {
         toastWarn(tr('未找到该事项的原会话，可能已被清理。', 'Original thread for this matter was not found.', lang))
         return
       }
+      if (isMatterUnread(entry.matter)) void store.markMatterSeen(entry.matter.matterId).catch(() => {})
       const navSeq = ++navSeqRef.current
       if (entry.bucket !== 'archived') { openSessionAndClose(ctx, entry.matter.sessionId); return }
       if (reopeningRef.current.has(entry.matter.matterId)) return
@@ -395,13 +395,16 @@ export function createActionBoard(ctx: ClientContext, store: CabinetClientStore)
                 className={styles.boardArchBtn}
                 data-testid="dsha-board-arch-toggle"
                 aria-expanded={archOpen || q !== ''}
+                aria-controls="dsha-board-arch-list"
+                disabled={q !== ''}
+                title={q !== '' ? tr('清空搜索后可折叠已归档', 'Clear the search to collapse archived', lang) : undefined}
                 onClick={() => { setArchOpen(o => !o) }}
               >
                 {NIcon(archOpen || q !== '' ? 'ChevronDown' : 'ChevronRight', 12)}
                 <span>{tr(`已归档（${archived.length}）`, `Archived (${archived.length})`, lang)}</span>
               </button>
               {archOpen || q !== '' ? (
-                <div className={styles.boardArchList} data-dsha-board-arch-list="1">
+                <div className={styles.boardArchList} id="dsha-board-arch-list" data-dsha-board-arch-list="1">
                   {archived.map(e => row(e, 'idle'))}
                 </div>
               ) : null}
@@ -466,6 +469,13 @@ export function createFooterUtilities(
       >
         {items.map((it) => {
           const IconComp = it.icon
+          const countLabel = it.badge > 0
+            ? (it.testId === 'dsha-footer-memory'
+              ? tr(`，${it.badge} 项待处理`, `, ${it.badge} pending`, lang)
+              : it.testId === 'dsha-footer-routines'
+                ? tr(`，${it.badge} 条已启用`, `, ${it.badge} enabled`, lang)
+                : tr(`，${it.badge} 项待确认`, `, ${it.badge} needs review`, lang))
+            : ''
           return (
             <button
               key={it.id}
@@ -473,7 +483,7 @@ export function createFooterUtilities(
               data-testid={it.testId}
               data-dsha-footer-btn="1"
               className={cls(styles.footerBtn, it.active && styles.active)}
-              aria-label={it.aria}
+              aria-label={`${it.aria}${countLabel}`}
               title={it.aria}
               {...(it.active ? { 'aria-current': 'page' } : {})}
               onClick={() => ctx.layout?.selectPanel(it.id)}

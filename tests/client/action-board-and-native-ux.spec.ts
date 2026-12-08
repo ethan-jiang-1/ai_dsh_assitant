@@ -1276,7 +1276,8 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     }
     const { archiveMatterWithToast } = await import('../../packages/dsh-smart-assistant/src/client/contract/cards')
     const okArch = await archiveMatterWithToast(ctx400, store400, makeStatePayload().matters[2]!, 'zh', true)
-    expect(okArch).toBe(true)
+    // BUG-518: the matter closes, but a failed archiveSession must not be reported as success.
+    expect(okArch).toBe(false)
     expect(opened400).toEqual(['sess-chief'])
 
     const Board = createActionBoard(ctx400, store400) as React.FC<Record<string, unknown>>

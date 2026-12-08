@@ -36,7 +36,23 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
   const [, t] = useT()
   const { reader, wide = false } = props
   const [pane, setPane] = useState<'summary' | 'evidence'>('summary')
+  const [compact, setCompact] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768)
   const bodyRef = useRef<HTMLDivElement | null>(null)
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const wideView = wide && !compact
+  useEffect(() => {
+    const onResize = (): void => { setCompact(window.innerWidth < 768) }
+    window.addEventListener('resize', onResize)
+    return () => { window.removeEventListener('resize', onResize) }
+  }, [])
+  useEffect(() => {
+    rootRef.current?.focus({ preventScroll: true })
+  }, [reader.dir])
+  const resetScroll = (): void => {
+    requestAnimationFrame(() => { if (bodyRef.current !== null) bodyRef.current.scrollTop = 0 })
+  }
+  const selectPane = (next: 'summary' | 'evidence'): void => { setPane(next); resetScroll() }
+  const selectFile = (file: string): void => { reader.onSelectFile?.(file); resetScroll() }
   const hasVerHead = reader.verificationRows.length > 0 || reader.verificationTrust != null || reader.verificationTrustReason != null
   const hasEvidence = hasVerHead || reader.scriptLines.length > 0 || reader.sourceLines.length > 0
 
@@ -71,8 +87,8 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
     reader.onClose()
   }
 
-  const showSummary = wide || !hasEvidence || pane === 'summary'
-  const showEvidence = wide || (hasEvidence && pane === 'evidence')
+  const showSummary = wideView || !hasEvidence || pane === 'summary'
+  const showEvidence = wideView || (hasEvidence && pane === 'evidence')
   const trustLabel = reader.verificationTrust === 'seat-declared'
     ? t(
       `席位自报（未经宿主复算）${reader.verificationTrustReason != null ? ` · ${reader.verificationTrustReason}` : ''}`,
@@ -88,10 +104,23 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
       type="button"
       data-testid={testId}
       data-dsha-reader-tab="1"
+      id={testId}
       role="tab"
       aria-selected={on}
+      aria-controls="dsha-reader-body"
+      tabIndex={on ? 0 : -1}
       className={cls(styles.readerTab, on && styles.on)}
       onClick={onClick}
+      onKeyDown={(event) => {
+        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+        const list = [...(event.currentTarget.closest('[role="tablist"]')?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])]
+        if (list.length === 0) return
+        event.preventDefault()
+        const at = list.indexOf(event.currentTarget)
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? list.length - 1 : event.key === 'ArrowRight' ? (at + 1) % list.length : (at - 1 + list.length) % list.length
+        const target = list[next]
+        if (target !== undefined) { target.focus(); target.click() }
+      }}
     >
       {txt}
     </button>
@@ -99,7 +128,7 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
 
   const summaryNodes = showSummary ? (
     <>
-      {!wide && reader.verificationTrust === 'seat-declared' ? (
+      {!wideView && reader.verificationTrust === 'seat-declared' ? (
         <div
           key="trust-warn"
           data-testid="dsha-reader-trust-warn"
@@ -121,7 +150,13 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
               type="button"
               data-testid={`dsha-reader-fact-${f.id}`}
               className={cls(styles.readerItem, f.active && styles.linked)}
-              onClick={() => { reader.onSelectFact(f.id); if (!wide) setPane('evidence') }}
+              onClick={() => {
+                reader.onSelectFact(f.id)
+                if (!wideView) {
+                  selectPane('evidence')
+                  requestAnimationFrame(() => { rootRef.current?.focus({ preventScroll: true }) })
+                }
+              }}
             >
               {f.text}
               <span className={styles.readerCite}>{f.citation}</span>
@@ -159,7 +194,13 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
           key="md"
           content={reader.fallbackMarkdown}
           {...(onOpenCite == null ? {} : {
-            onOpenCitation: (c: string) => { onOpenCite(c); if (!wide) setPane('evidence') },
+            onOpenCitation: (c: string) => {
+              onOpenCite(c)
+              if (!wideView) {
+                selectPane('evidence')
+                requestAnimationFrame(() => { rootRef.current?.focus({ preventScroll: true }) })
+              }
+            },
           })}
         />
       ) : null}
@@ -203,6 +244,11 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
           <div className={sharedStyles.readerLabel} data-testid="dsha-reader-src-label">
             {reader.sourceTitle ?? t('原文片段', 'Source excerpt')}
           </div>
+          {reader.sourceTruncated === true ? (
+            <div className={sharedStyles.viewMuted} data-testid="dsha-reader-src-truncated">
+              {t('原文较长，这里只显示截断窗口；请打开原文件查看被省略的内容。', 'The source is long; this is a truncated window. Open the original file for the omitted lines.')}
+            </div>
+          ) : null}
           <CodePre lines={reader.sourceLines} showLineNo={true} testId="dsha-reader-src-code" />
         </section>
       ) : null}
@@ -213,7 +259,8 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
     <div
       data-testid="dsha-source-linked-reader"
       data-dsha-reader="1"
-      className={cls(styles.reader, wide && styles.readerWide)}
+      ref={rootRef}
+      className={cls(styles.reader, wideView && styles.readerWide)}
       tabIndex={-1}
       onKeyDown={onKeyDown}
     >
@@ -224,17 +271,32 @@ export function SourceLinkedReader(props: { reader: V4SourceLinkedReader; wide?:
         </div>
         {reader.bundleFiles && reader.bundleFiles.length > 1 && onSelFile ? (
           <div className={styles.readerTabs} role="tablist" data-testid="dsha-reader-files">
-            {reader.bundleFiles.map(f => tabBtn(f === reader.activeFile, `dsha-reader-file-${f}`, () => { onSelFile(f) }, f, f))}
+            {reader.bundleFiles.map(f => tabBtn(f === reader.activeFile, `dsha-reader-file-${f}`, () => { selectFile(f) }, f, f))}
           </div>
         ) : null}
       </div>
-      {!wide && hasEvidence ? (
-        <div className={styles.readerTabs} role="tablist">
-          {tabBtn(pane === 'summary', 'dsha-reader-tab-summary', () => { setPane('summary') }, t('核验结论与事实', 'Facts & Conclusions'))}
-          {tabBtn(pane === 'evidence', 'dsha-reader-tab-evidence', () => { setPane('evidence') }, t('算术表与原文行号', 'Verify & Source'))}
+      {reader.error != null ? (
+        <div className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-reader-error">
+          <span>{reader.error}</span>
+          {reader.onRetry != null ? (
+            <button type="button" onClick={reader.onRetry}>{t('重试', 'Retry')}</button>
+          ) : null}
         </div>
       ) : null}
-      <div className={styles.readerBody} data-dsha-reader-body="1" ref={bodyRef}>
+      {!wideView && hasEvidence ? (
+        <div className={styles.readerTabs} role="tablist">
+          {tabBtn(pane === 'summary', 'dsha-reader-tab-summary', () => { selectPane('summary') }, t('核验结论与事实', 'Facts & Conclusions'))}
+          {tabBtn(pane === 'evidence', 'dsha-reader-tab-evidence', () => { selectPane('evidence') }, t('算术表与原文行号', 'Verify & Source'))}
+        </div>
+      ) : null}
+      <div
+        className={styles.readerBody}
+        id="dsha-reader-body"
+        role="tabpanel"
+        {...(!wideView && hasEvidence ? { 'aria-labelledby': pane === 'evidence' ? 'dsha-reader-tab-evidence' : 'dsha-reader-tab-summary' } : {})}
+        data-dsha-reader-body="1"
+        ref={bodyRef}
+      >
         {showSummary ? <div className={styles.readerCol} data-dsha-reader-col="1">{summaryNodes}</div> : null}
         {showEvidence ? <div className={styles.readerCol} data-dsha-reader-col="1">{evidenceNodes}</div> : null}
       </div>

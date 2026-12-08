@@ -381,3 +381,43 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-486](BUG-486-chinese-seat-form-english-enums-and-picker-cancel-false-error.md) | `cabinet-panel` 补齐推理深度与目录密级中文映射并修正 `pickDirectory -> null` 取消静默收口，仅在不可用/异常时降级目录浏览 | 2026-12-07 |
 | [BUG-487](BUG-487-fallback-overlays-missing-drag-exclude-and-dead-dsw-token.md) | `primitives` 为降级 `NMenu`/`NModal`/`Toast` 补齐 `data-window-drag-exclude`，`theme-styles` 将 `.dsha-toast-fb` 死令牌 `--dsw-bg-elevated` 替换为真实 DSH 0.2.2 令牌 | 2026-12-07 |
 | [BUG-488](BUG-488-per-seat-memory-silent-error-and-closed-details-probe-false-red.md) | `memory-hub-panel` 将席位专属记忆升级为显式加载/报错/重试状态机并联动刷新，`geometry-invariants`/`explore-kit` `isVisible()` 排除闭合 `<details>` 内部隐藏子节点 | 2026-12-07 |
+| [BUG-490](BUG-490-file-card-focus-ring-clipped.md) | 交付文档卡片焦点环被 `overflow:hidden` 裁切，键盘用户看不见当前选中项 | 2026-12-08 |
+| [BUG-491](BUG-491-reader-fact-focus-lost-on-activation.md) | 右栏溯源阅读点击/回车「事实」后按钮卸载，焦点掉到 `<body>`，来源证据无焦点与播报 | 2026-12-08 |
+| [BUG-492](BUG-492-raw-file-editor-unlabeled-and-no-focus-ring.md) | 「原始档案编辑」主 `<textarea>` 无无障碍名且 `:focus{outline:none}`，键盘与读屏无法识别 | 2026-12-08 |
+| [BUG-493](BUG-493-desk-path-input-unlabeled.md) | 工作台路径输入没有 label / aria / placeholder，误改一个字即可触发全席搬家 | 2026-12-08 |
+| [BUG-494](BUG-494-authorized-dir-remove-unlabeled.md) | 席位授权目录的 ✕ 删除按钮无 `aria-label`，读屏无法区分要删哪一条 | 2026-12-08 |
+| [BUG-495](BUG-495-routine-form-controls-unlabeled.md) | 「新建规则」两个 `select` 与三个 `input` 无可访问名称，保存失败只有 toast 无字段级提示 | 2026-12-08 |
+| [BUG-496](BUG-496-per-seat-memory-select-unlabeled.md) | 「按席位查看专属记忆」下拉无名称，唯一入口对读屏不可解释 | 2026-12-08 |
+| [BUG-497](BUG-497-hand-rolled-tabs-missing-keyboard-contract.md) | 记忆与阅读器手写 `role="tab"` 缺少方向键、roving tabindex 与 `tabpanel`，ARIA 语义名不副实 | 2026-12-08 |
+| [BUG-498](BUG-498-error-banners-not-live-and-unassociated.md) | 错误横幅不是 live region，保存失败不播报；字段也没有 `aria-invalid`/`aria-describedby` | 2026-12-08 |
+| [BUG-499](BUG-499-pending-option-chips-no-selection-state.md) | 「等你拍板」选项 chip 没有 `aria-pressed`/radio 语义，预选推荐项对读屏不可见 | 2026-12-08 |
+| [BUG-500](BUG-500-header-pending-jump-loses-focus.md) | 头部「N 项等你拍板」按钮切 tab 后不移动焦点，键盘/读屏用户得到一次“死点击” | 2026-12-08 |
+| [BUG-501](BUG-501-archived-toggle-inert-while-searching.md) | 搜索态下「已归档」折叠按钮 `aria-expanded` 恒为 true 且点击 no-op | 2026-12-08 |
+| [BUG-502](BUG-502-raw-file-read-failure-no-retry.md) | 原始档案读取失败后没有面板内重试，页面刷新也不重发，编辑器永久禁用 | 2026-12-08 |
+| [BUG-503](BUG-503-menu-action-errors-invisible-and-poll-erased.md) | 会话菜单动作失败只写 `store.setError`，非「我的幕僚」页不可见且被下一轮 poll 抹掉 | 2026-12-08 |
+| [BUG-504](BUG-504-right-guide-false-empty-on-state-failure.md) | 右栏「成果速览」在 state 加载失败时显示“暂无交付”假空态，唯一重试静默 | 2026-12-08 |
+| [BUG-505](BUG-505-memory-conflict-accept-read-failure-unhandled.md) | 采纳记忆冲突后的 `readFile` 失败无 catch，冲突已落盘但无提示、卡片不消失且产生未处理拒绝 | 2026-12-08 |
+| [BUG-506](BUG-506-cross-matter-pill-never-visible.md) | 跨事项「N 件其他事项等你拍板」胶囊被永久 `display:none` 隐藏，生产环境没有解隐信号 | 2026-12-08 |
+| [BUG-507](BUG-507-zh-ui-raw-english-host-errors.md) | zh-CN 界面直接显示宿主英文错误（409/400），`fmtErr` 只映射了两类网络/会话错误 | 2026-12-08 |
+| [BUG-508](BUG-508-orphaned-matter-seen-before-session-check.md) | 孤儿未读事项点击先 `markMatterSeen` 再判会话存在，失败时吞掉唯一未读信号 | 2026-12-08 |
+| [BUG-509](BUG-509-inline-memory-edit-index-drift.md) | 行内/原文记忆编辑按捕获的行号写回，轮询刷新缓冲区后可能改错行 | 2026-12-08 |
+| [BUG-510](BUG-510-seat-edit-overwrites-capabilities.md) | 编辑任意席位会整体覆盖 capabilities，静默删除 disableNativeTools / sessionRecall / calc / modelHint / maxTokens | 2026-12-08 |
+| [BUG-511](BUG-511-desk-relocate-same-path-rotates-seats.md) | 「切换并搬家」在路径未改（仍是当前工作台）时仍轮转全部席位并归档旧会话，然后报告成功 | 2026-12-08 |
+| [BUG-512](BUG-512-deliverable-card-kicks-out-of-panel.md) | 点击交付文档卡打开右栏阅读器后焦点掉到 `<body>`，键盘用户失去阅读上下文 | 2026-12-08 |
+| [BUG-513](BUG-513-reader-two-column-on-mobile.md) | 右栏阅读器在 <768px 被宿主自动全屏后仍用 2 列，390px 下每列仅 171.5px 且页签消失 | 2026-12-08 |
+| [BUG-514](BUG-514-reader-stale-source-and-bundle-loss.md) | 阅读器切换文件后仍显示上一份文件的原文行号/高亮；单文件读取失败会清空整个 bundle | 2026-12-08 |
+| [BUG-515](BUG-515-last-memory-entry-cannot-be-removed.md) | 对最后一条记忆点「别记」必然 400（USER.md cannot be empty），用户无法删除第一条偏好 | 2026-12-08 |
+| [BUG-516](BUG-516-raw-file-save-409-no-reload.md) | 原始档案保存遇 409 file_modified 后没有重新载入/合并路径，重复保存永远 409 | 2026-12-08 |
+| [BUG-517](BUG-517-bulk-default-discards-typed-answers.md) | 「全部按默认确认」丢弃用户已输入的逐项答复，直接按默认提交 | 2026-12-08 |
+| [BUG-518](BUG-518-archive-session-failure-swallowed.md) | 「办完归档」吞掉 archiveSession 失败并仍 toast 成功，事项已关闭但会话未归档 | 2026-12-08 |
+| [BUG-519](BUG-519-skills-false-empty-and-count-mismatch.md) | 「打法库」加载中/失败/搜索无匹配都显示「暂无打法条目」，标题计数与列表不一致 | 2026-12-08 |
+| [BUG-520](BUG-520-kb-search-stale-hits-and-busy.md) | 「资料库」试搜结果不随查询失效：旧命中挂在新关键词下，busy 时按试搜/回车静默无反应 | 2026-12-08 |
+| [BUG-521](BUG-521-routine-custom-id-hidden-and-focus-noop.md) | 新建规则的自定义 ID 校验失败时字段藏在折叠 `<details>` 里，focus 静默 no-op | 2026-12-08 |
+| [BUG-522](BUG-522-routing-hint-clear-ignored.md) | 清空「何时请托（路由提示）」后保存被静默忽略，旧路由提示仍生效 | 2026-12-08 |
+| [BUG-523](BUG-523-routine-schedules-misattributed-and-disarmed.md) | 「流程规则」把规则自己的 [Routine] 定时项列成主理人提醒，原生暂停/删除后规则仍显示已启用但永不触发 | 2026-12-08 |
+| [BUG-524](BUG-524-routine-switch-disabled-seat-inverted.md) | 负责席位已停用时，规则开关恰好变为可点且语义反转：显示关、名为「暂停」、点击却报「已开启」 | 2026-12-08 |
+| [BUG-525](BUG-525-audit-log-time-enums-truncation.md) | 审计流水只显示时分秒、渲染原始英文枚举，并静默截断为最近 40 条 | 2026-12-08 |
+| [BUG-526](BUG-526-binary-source-truncation-silent.md) | 右栏原文行号对二进制文档的 truncated 窗口静默截断，尾部行无声消失 | 2026-12-08 |
+| [BUG-527](BUG-527-memory-action-names-identical.md) | 记忆列表每行的「改 / 别记 / 为什么记这个」名称完全相同，读屏无法分辨操作哪条 | 2026-12-08 |
+| [BUG-528](BUG-528-memory-parser-frontmatter-corruption.md) | 记忆列表把 YAML frontmatter/编号列表当普通条目，按行号删除会破坏文档结构 | 2026-12-08 |
+| [BUG-529](BUG-529-memory-tab-switch-keeps-scroll.md) | 「记忆与成果」切 tab 不归零滚动，切到短分区时直接落在底部 | 2026-12-08 |

@@ -261,9 +261,9 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
     })
 
     const footerSlot = runtime.renderSlot('sidebar.footer.action' as never, { wide: true })
-    expect(footerSlot.container.querySelector('[data-testid="dsha-footer-memory"]')?.getAttribute('aria-label')).toBe('记忆与成果')
-    expect(footerSlot.container.querySelector('[data-testid="dsha-footer-routines"]')?.getAttribute('aria-label')).toBe('流程规则')
-    expect(footerSlot.container.querySelector('[data-testid="dsha-footer-team"]')?.getAttribute('aria-label')).toBe('我的幕僚')
+    expect(footerSlot.container.querySelector('[data-testid="dsha-footer-memory"]')?.getAttribute('aria-label')).toContain('记忆与成果')
+    expect(footerSlot.container.querySelector('[data-testid="dsha-footer-routines"]')?.getAttribute('aria-label')).toContain('流程规则')
+    expect(footerSlot.container.querySelector('[data-testid="dsha-footer-team"]')?.getAttribute('aria-label')).toContain('我的幕僚')
     expect(runtime.slots.entries('sidebar.panellist' as never)).toHaveLength(0)
     expect(runtime.slots.entries('conversation.chat.turnTail')).toHaveLength(2)
     expect(runtime.slots.entries('deliverables.file.actions' as never)).toHaveLength(1)

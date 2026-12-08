@@ -23,8 +23,11 @@ export interface V4SourceLinkedReader {
   scriptTitle?: string | undefined
   scriptLines: readonly V4ReaderScriptLine[]
   sourceTitle?: string | undefined
+  sourceTruncated?: boolean | undefined
   sourceLines: readonly V4ReaderSourceLine[]
   onSelectFact: (factId: string) => void
   onOpenCitation?: ((citation: string) => void) | undefined
   onClose?: (() => void) | undefined
+  error?: string | undefined
+  onRetry?: (() => void) | undefined
 }

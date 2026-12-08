@@ -4,9 +4,10 @@
  */
 import * as React from 'react'
 import { describe, expect, it } from 'vitest'
-import { bindLocaleSource, currentProductLang, resolveProductLang, tr } from '../../packages/dsh-smart-assistant/src/client/contract/i18n'
+import { bindLocaleSource, currentProductLang, fmtErr, resolveProductLang, tr } from '../../packages/dsh-smart-assistant/src/client/contract/i18n'
 import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/contract/theme'
 import { MarkdownSafe, stripUnsafeHtml } from '../../packages/dsh-smart-assistant/src/client/contract/markdown-safe'
+import { parseMemoryItems, updateMemoryLine } from '../../packages/dsh-smart-assistant/src/client/contract/cards'
 import {
   buildReaderViewProps,
   buildSourceLines,
@@ -311,5 +312,41 @@ describe('salvaged client primitives', () => {
     }))
     expect(htmlNoCites).not.toContain('点击查看原文出处')
     expect(htmlNoCites).toContain('>事实</div>')
+  })
+})
+
+
+describe('exploratory TS/0.2.2 regression helpers', () => {
+  it('BUG-528: only bullet lines become editable memory items', () => {
+    const raw = '---\ntitle: 画像\n---\n\n1. 编号列表\n- **称呼**：Asia/Shanghai\n• 圆点\n'
+    expect(parseMemoryItems(raw).map(i => i.text)).toEqual(['**称呼**：Asia/Shanghai', '圆点'])
+  })
+
+  it('BUG-515: deleting the last bullet leaves a valid empty marker', () => {
+    expect(updateMemoryLine('- 喜欢咖啡\n', 0, '')).toBe('（当前无记录）\n')
+  })
+
+  it('BUG-528: frontmatter lines never receive destructive edit buttons', () => {
+    const raw = '---\ntitle: 画像\n---\n- 保留\n'
+    expect(parseMemoryItems(raw).every(i => !i.text.startsWith('title:'))).toBe(true)
+  })
+
+  it('BUG-507: maps known host errors to Chinese', () => {
+    expect(fmtErr(new Error('USER.md changed on disk while editing; reload before saving.'), 'zh')).toContain('重新载入')
+    expect(fmtErr(new Error('Invalid or duplicate seat id: chief'), 'zh')).toContain('chief')
+    expect(fmtErr(new Error('Commitment text cannot be empty.'), 'zh')).toBe('承诺内容不能为空。')
+    expect(fmtErr(new Error('USER.md cannot be empty.'), 'zh')).toContain('记忆文件不能为空')
+  })
+
+  it('BUG-526: passes a truncated-source flag through the reader view props', () => {
+    const view = buildReaderViewProps({
+      target: { title: 't', dir: 'd' },
+      bundle: undefined,
+      sourceLines: [{ lineNo: 1, text: 'x' }],
+      sourceTitle: 'f.pdf',
+      sourceTruncated: true,
+      scriptLines: [],
+    }, { onSelectFact: () => {} })
+    expect(view.sourceTruncated).toBe(true)
   })
 })

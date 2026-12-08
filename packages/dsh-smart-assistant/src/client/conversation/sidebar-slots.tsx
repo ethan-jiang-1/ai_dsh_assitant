@@ -9,9 +9,9 @@ import {
   matterDeliverableDirs, matterView, safeOpenSession, seatBadge, svgBox, tierLabel,
 } from '../contract/cards'
 import type { ClientContext } from '../contract/contracts'
-import { tr, useT } from '../contract/i18n'
+import { fmtErr, tr, useT } from '../contract/i18n'
 import { CABINET_MEMORY_PANEL_ID, CABINET_PANEL_ID } from '../contract/ids'
-import { NStateDot, cabTag as smTag, cls, keyed, smBtn, tailSlots, useBusyLock } from '../contract/primitives'
+import { NStateDot, cabTag as smTag, cls, keyed, smBtn, tailSlots, toastWarn, useBusyLock } from '../contract/primitives'
 import { mountedSid, useMountedSessionId } from '../contract/runtime'
 import sharedStyles from '../contract/shared.module.css'
 import { applyTurnIntentWithSync } from './composer-controls'
@@ -162,7 +162,9 @@ function menuActionBtn(
         lock(() => {
           setMenuOpen(false)
           return runAction().catch((err: unknown) => {
-            store.setError(err instanceof Error ? err.message : String(err))
+            const msg = err instanceof Error ? err.message : String(err)
+            store.setError(msg)
+            toastWarn(fmtErr(err))
           })
         })
       }}
@@ -598,7 +600,13 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
           return txt.includes('进展与成果') || txt.includes('Progress')
         })
         if (el instanceof HTMLElement) el.click()
-        setTimeout(() => { document.querySelector(`[data-testid="dsha-view-pending-${matter.matterId}"]`)?.scrollIntoView({ block: 'nearest' }) }, 40)
+        setTimeout(() => {
+          const target = document.querySelector(`[data-testid="dsha-view-pending-${matter.matterId}"]`)
+          if (target instanceof HTMLElement) {
+            target.scrollIntoView({ block: 'nearest' })
+            target.focus({ preventScroll: true })
+          }
+        }, 80)
       }
       return (
         <span className={styles.headerUtils} data-dsha-header-utils="1">

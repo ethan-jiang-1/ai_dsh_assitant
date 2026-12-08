@@ -465,9 +465,9 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(m.el.querySelector('thead')?.textContent).toContain('详情')
     expect(m.el.textContent).toContain('sealed tier blocks external network')
     const tags = [...m.el.querySelectorAll(`span.${sharedStyles.cabTag}`)]
-    expect(tags.find(el => el.textContent?.includes('asked'))?.className).toContain(sharedStyles.warn)
-    expect(tags.find(el => el.textContent?.includes('allowed-once'))?.className).toContain(sharedStyles.ok)
-    expect(tags.find(el => el.textContent?.includes('denied'))?.className).toContain(sharedStyles.err)
+    expect(tags.find(el => el.textContent?.includes('待问询'))?.className).toContain(sharedStyles.warn)
+    expect(tags.find(el => el.textContent?.includes('单次允许'))?.className).toContain(sharedStyles.ok)
+    expect(tags.find(el => el.textContent?.includes('拒绝'))?.className).toContain(sharedStyles.err)
 
     // Native browse-capability failure gives friendly Chinese warn notice instead of silent failure
     await act(async () => { (m.el.querySelector('[data-testid="dsha-cab-tab-seats"]') as HTMLButtonElement).click(); await Promise.resolve() })
@@ -679,6 +679,8 @@ describe('Phase 3 native desktop UI slots', () => {
 
     const relocateBtn = m1.el.querySelector('[data-testid="dsha-desk-relocate"]') as HTMLButtonElement
     await act(async () => { relocateBtn.click(); await Promise.resolve() })
+    expect(m1.el.querySelector('[data-testid="dsha-desk-relocate-confirm"]')).not.toBeNull()
+    await act(async () => { (m1.el.querySelector('[data-testid="dsha-desk-relocate-confirm"]') as HTMLButtonElement).click(); await Promise.resolve() })
 
     // In-flight busy state: button disabled, aria-busy, busy tag + warn banner visible
     expect(relocateBtn.disabled).toBe(true)

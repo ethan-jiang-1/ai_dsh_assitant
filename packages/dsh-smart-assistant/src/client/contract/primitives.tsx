@@ -239,6 +239,7 @@ export const pageShell = (
   headRight: ReactNode,
   body: ReactNode,
   overlay?: ReactNode,
+  bodyProps?: { role?: 'tabpanel'; id?: string; 'aria-labelledby'?: string },
 ): ReactElement => (
   <section className={primStyles.page} aria-label={ariaLabel} data-testid={testId} data-dsha-page="1">
     <div className={primStyles.pageScroll}>
@@ -247,7 +248,9 @@ export const pageShell = (
           {headLeft}
           {headRight}
         </div>
-        {tailSlots(body)}
+        {bodyProps === undefined
+          ? tailSlots(body)
+          : <div className={sharedStyles.pageBody} {...bodyProps}>{tailSlots(body)}</div>}
       </div>
     </div>
     {overlay ?? null}

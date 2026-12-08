@@ -244,6 +244,7 @@ function MatterCard({
                       key={opt.label}
                       type="button"
                       data-testid={`${keyPrefix}-uq-opt-${q.id}`}
+                      aria-pressed={isSel}
                       {...(isSel ? { 'data-dsha-uq-selected': 'true' } : {})}
                       className={cls(styles.uqChip, isSel && styles.selected)}
                       onClick={() => {

@@ -586,13 +586,12 @@
   cursor: pointer;
 }
 
-.collapsedAlert,
-.alertShort {
-  display: none;
+.collapsedAlert {
+  display: inline-flex;
 }
 
-[data-sidebar-collapsed] .collapsedAlert {
-  display: inline-flex;
+.alertShort {
+  display: none;
 }
 
 .matterBack,

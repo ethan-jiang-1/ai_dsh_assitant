@@ -1,6 +1,6 @@
 /** AI-native `记忆与成果` (Memory & Vault) panel, opened from the sidebar footer utilities. */
 import type { GrowthProposalRecord, KnowledgeSearchHit, MemoryConflict } from 'cabinet-core/types'
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
 import { findPrimarySeat, pendingOf, useCabinetState, type CabinetClientStore } from '../contract/api'
 import {
   appendMemoryLine, commitmentStatusTag, flattenSchedules, fmtScheduleAt, loadFilesStatus, matchMemoryProposal,
@@ -107,7 +107,9 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const [kbQuery, setKbQuery] = useState('')
     const [kbHits, setKbHits] = useState<readonly KnowledgeSearchHit[]>([])
     const [kbMeta, setKbMeta] = useState<string>()
+    const [kbLoading, setKbLoading] = useState(false)
     const [skills, setSkills] = useState<readonly HubSkillItem[]>([])
+    const [skillsState, setSkillsState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
     const [editSkill, setEditSkill] = useState<EditSkillState>()
     const [skillDiscard, setSkillDiscard] = useState<{ kind: 'close' } | { kind: 'tab'; tab: HubTab } | { kind: 'skill'; next: EditSkillState }>()
     const [growthDrafts, setGrowthDrafts] = useState<Readonly<Record<string, string>>>({})
@@ -134,8 +136,13 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       return loadFilesStatus(store, HUB_KEYS).then((map) => { if (aliveRef.current && seq === loadSeqRef.current) applyFiles(map) })
     }
     const loadSkills = (): void => {
+      setSkillsState('loading')
       void store.growthOp<{ skills?: readonly HubSkillItem[] }>({ action: 'list-skills' })
-        .then((r) => { if (aliveRef.current && Array.isArray(r.skills)) setSkills(r.skills) }, () => {})
+        .then((r) => {
+          if (!aliveRef.current) return
+          setSkills(Array.isArray(r.skills) ? r.skills : [])
+          setSkillsState('ready')
+        }, () => { if (aliveRef.current) { setSkills([]); setSkillsState('error') } })
     }
 
     const conflictSig = state.conflicts.map(c => `${c.id}:${c.status}`).join(',')
@@ -220,17 +227,30 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       if (target != null) setInlineEdit({ ...target, original: target.value })
     }
     const saveInlineLine = (): void => {
-      if (inlineEdit == null) return
-      if (inlineEdit.value.replace(/\r?\n/gu, ' ').trim() === '') {
+      const edit = inlineEdit
+      if (edit == null) return
+      if (edit.value.replace(/\r?\n/gu, ' ').trim() === '') {
         toastWarn(t('内容不能为空；如需删除请点「别记」或用「编辑原文」。', 'Cannot be empty; use Forget or Edit source to delete.'))
         return
       }
-      saveWithUndo(
-        inlineEdit.key,
-        updateMemoryLine(files[inlineEdit.key] ?? '', inlineEdit.lineIndex, inlineEdit.value),
-        t('已更新该条记忆', 'Memory updated'),
-        () => { setInlineEdit(undefined); setInlineDiscardTarget(undefined) },
-      )
+      // Re-read and verify the captured line before writing; a poll may have refreshed the buffer
+      // and shifted line numbers, so writing by the old index could overwrite another memory.
+      void store.readFile(edit.key).then((r) => {
+        if (!aliveRef.current) return
+        const target = parseMemoryItems(r.content).find(it => it.lineIndex === edit.lineIndex)
+        if (target == null || target.text !== edit.original) {
+          toastWarn(t('文件已被更新，原来的记忆行已移动；请重新编辑。', 'The file changed and the original line moved; please edit again.'))
+          setInlineEdit(undefined)
+          void loadAll()
+          return
+        }
+        saveWithUndo(
+          edit.key,
+          updateMemoryLine(r.content, edit.lineIndex, edit.value),
+          t('已更新该条记忆', 'Memory updated'),
+          () => { setInlineEdit(undefined); setInlineDiscardTarget(undefined) },
+        )
+      }, onErr)
     }
 
     const onAcceptConflict = (c: MemoryConflict): void => {
@@ -259,12 +279,13 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
 
     const runKbSearch = (): void => {
       const term = kbQuery.trim()
-      if (!term || busy) return
+      if (!term || busy || kbLoading) return
+      setKbLoading(true)
       void store.searchKnowledge(term).then((r) => {
         if (!aliveRef.current) return
         setKbHits(r.hits)
-        setKbMeta(t(`命中 ${r.hits.length} 条（索引 ${r.indexedFiles} 份）`, `${r.hits.length} hit(s) / ${r.indexedFiles} file(s)`))
-      }, onErr)
+        setKbMeta(t(`「${term}」命中 ${r.hits.length} 条（索引 ${r.indexedFiles} 份）`, `"${term}": ${r.hits.length} hit(s) / ${r.indexedFiles} file(s)`))
+      }, onErr).finally(() => { if (aliveRef.current) setKbLoading(false) })
     }
 
     const skillDirty = editSkill != null && (editSkill.body !== editSkill.originalBody || editSkill.seats.join(',') !== editSkill.originalSeats.join(','))
@@ -279,6 +300,11 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       if (skillDirty) { setSkillDiscard({ kind: 'tab', tab: next }); return }
       setSkillDiscard(undefined)
       setTab(next)
+      requestAnimationFrame(() => {
+        const panel = document.querySelector('[data-testid="dsha-memory-hub-panel"]')
+        const scroller = panel?.firstElementChild
+        if (scroller instanceof HTMLElement) scroller.scrollTop = 0
+      })
     }
     const openSkillEditor = (sk: HubSkillItem): void => {
       const next: EditSkillState = {
@@ -321,6 +347,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
     const filteredOverdue = overdue.filter(o => matchText(`${o.text} ${o.quote}`))
     const filteredGrowth = pendingGrowth.filter(p => matchText(`${p.title} ${p.summary}`)
       && (tab === 'all' || (tab === 'skills' && p.kind === 'skill') || (tab === 'kb' && p.kind === 'knowledge')))
+    const filteredSkills = skills.filter(s => matchText(`${s.title} ${s.description}`))
     const goldenDirs = new Set((state.growthTelemetry?.goldenDeliverables ?? []).map(g => g.dir))
     const kbCollections = [...new Map(Object.values(state.knowledgeBySeat ?? {}).flat().map(c => [c.id, c])).values()]
 
@@ -356,6 +383,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               key="ta"
               data-testid={`${testId}-ta`}
               className={sharedStyles.cabTa}
+              aria-label={t(`记忆原文：${key}`, `Memory source: ${key}`)}
               value={draftText}
               onChange={onVal((v) => { setDiscardTarget(undefined); setDraftText(v) })}
               onKeyDown={(e) => {
@@ -427,7 +455,10 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                             ) : <span key="tx" className={styles.wrapTxt}>{renderInlineBold(item.text)}</span>,
                             !isInline && cardReady ? (
                               <span key="pen" className={sharedStyles.memPencil} data-dsha-mem-pencil="1">
-                                {smBtn('ghost', NIcon('Edit', 13), () => { beginInlineEdit(key, item.lineIndex, item.text) }, { 'aria-label': t('行内编辑', 'Edit item'), title: t('点击原地修改', 'Edit inline') })}
+                                {smBtn('ghost', NIcon('Edit', 13), () => { beginInlineEdit(key, item.lineIndex, item.text) }, {
+                                  'aria-label': t(`行内编辑：${item.text.slice(0, 24)}`, `Edit item: ${item.text.slice(0, 24)}`),
+                                  title: t('点击原地修改', 'Edit inline'),
+                                })}
                               </span>
                             ) : null,
                           ], { style: { gap: '8px', alignItems: 'flex-start' } })}
@@ -438,16 +469,16 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                             </span>
                             <span className={sharedStyles.memAct} data-dsha-mem-act="1" style={{ marginLeft: 'auto' }}>
                               {proposal?.status === 'pending'
-                                ? opBtn('primary', t('对', 'Accept'), () => store.resolveMemoryProposal(proposal.id, 'confirm'), '已确认记住', 'Confirmed', mTid(`accept-${item.lineIndex}`, { key: 'acc', disabled: busy }))
+                                ? opBtn('primary', t('对', 'Accept'), () => store.resolveMemoryProposal(proposal.id, 'confirm'), '已确认记住', 'Confirmed', mTid(`accept-${item.lineIndex}`, { key: 'acc', disabled: busy, 'aria-label': t(`确认记住：${item.text.slice(0, 24)}`, `Accept memory: ${item.text.slice(0, 24)}`) }))
                                 : null}
-                              {smBtn('ghost', t('改', 'Edit'), () => { beginInlineEdit(key, item.lineIndex, item.text) }, mTid(`edit-${item.lineIndex}`, { key: 'ed', disabled: busy || isInline || !cardReady }))}
+                              {smBtn('ghost', t('改', 'Edit'), () => { beginInlineEdit(key, item.lineIndex, item.text) }, mTid(`edit-${item.lineIndex}`, { key: 'ed', disabled: busy || isInline || !cardReady, 'aria-label': t(`改：${item.text.slice(0, 24)}`, `Edit: ${item.text.slice(0, 24)}`) }))}
                               {cardReady ? smBtn('ghost', t('别记', 'Forget'), () => {
                                 if (proposal?.status === 'applied') run(store.resolveMemoryProposal(proposal.id, 'revert'), t('已剔除这条记忆', 'Forgotten'))
                                 else saveWithUndo(key, updateMemoryLine(files[key] ?? '', item.lineIndex, ''), t('已剔除这条记忆', 'Forgotten'))
-                              }, mTid(`forget-${item.lineIndex}`, { key: 'fg', disabled: busy || isInline })) : null}
+                              }, mTid(`forget-${item.lineIndex}`, { key: 'fg', disabled: busy || isInline, 'aria-label': t(`别记：${item.text.slice(0, 24)}`, `Forget: ${item.text.slice(0, 24)}`) })) : null}
                               {proposal != null ? smBtn('ghost', t('为什么记这个', 'Why this?'), () => {
                                 setExpandedProv(prev => (expanded ? prev.filter(k => k !== provKey) : [...prev, provKey]))
-                              }, mTid(`why-${item.lineIndex}`, { key: 'why', 'aria-expanded': expanded })) : null}
+                              }, mTid(`why-${item.lineIndex}`, { key: 'why', 'aria-expanded': expanded, 'aria-label': t(`为什么记这个：${item.text.slice(0, 24)}`, `Why this: ${item.text.slice(0, 24)}`) })) : null}
                               {expanded && proposal != null && ctx.uiWorkspace != null ? smBtn('ghost', t('跳回源会话', 'Open source chat'), () => {
                                 openSessionAndClose(ctx, proposal.sessionId)
                               }, mTid(`jump-${item.lineIndex}`, { key: 'jmp' })) : null}
@@ -483,6 +514,23 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
       ['skills', t('打法库', 'Skills')], ['commitments', t('承诺待办', 'Commitments')],
       ['deliverables', t(`交付文档 (${delivTotal})`, `Deliverables (${delivTotal})`)],
     ]
+    const tabIds = tabs.map(([id]) => id)
+    const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, id: HubTab): void => {
+      const idx = tabIds.indexOf(id)
+      const last = tabIds.length - 1
+      let next: HubTab | undefined
+      if (event.key === 'ArrowRight') next = tabIds[(idx + 1) % tabIds.length]
+      else if (event.key === 'ArrowLeft') next = tabIds[(idx - 1 + tabIds.length) % tabIds.length]
+      else if (event.key === 'Home') next = tabIds[0]
+      else if (event.key === 'End') next = tabIds[last]
+      if (next === undefined) return
+      event.preventDefault()
+      switchTab(next)
+      requestAnimationFrame(() => {
+        const el = document.querySelector(`[data-testid="dsha-memhub-tab-${next}"]`)
+        if (el instanceof HTMLElement) el.focus()
+      })
+    }
 
     return pageShell(
       'dsha-memory-hub-panel',
@@ -520,7 +568,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
           {smBtn('primary', t('记住', 'Save'), submitQuickRemember, mId('quick-submit', { disabled: busy || quickText.trim() === '' || !isReady(quickTarget) }))}
         </div>,
         failedKeys.length > 0 ? (
-          <div key="lerr" className={cls(sharedStyles.cabNotice, sharedStyles.err)} data-dsha-err="1" data-testid="dsha-memhub-load-error">
+          <div key="lerr" className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" aria-live="assertive" data-dsha-err="1" data-testid="dsha-memhub-load-error">
             <span>{t(`部分文件读取失败（${failedKeys.join(', ')}），写入已锁定以防误清空：`, `Failed to load (${failedKeys.join(', ')}); writes locked to protect existing data:`)}</span>
             {smBtn('ghost', tRetry, () => void loadAll())}
           </div>
@@ -534,10 +582,14 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                 type="button"
                 data-testid={`dsha-memhub-tab-${id}`}
                 data-dsha-filter-tab="1"
+                id={`dsha-memhub-tab-${id}`}
                 role="tab"
                 aria-selected={tab === id}
+                aria-controls={tab === id ? `dsha-memhub-panel-${id}` : undefined}
+                tabIndex={tab === id ? 0 : -1}
                 className={cls(styles.filterTab, tab === id && styles.on)}
                 onClick={() => { switchTab(id) }}
+                onKeyDown={(e) => { onTabKeyDown(e, id) }}
               >
                 {label}
               </button>
@@ -593,6 +645,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                   key="ta"
                   data-testid={`dsha-memhub-growth-body-${gp.id}`}
                   className={sharedStyles.cabTa}
+                  aria-label={t(`进修提案正文：${gp.title}`, `Growth proposal body: ${gp.title}`)}
                   value={gDraft}
                   onChange={onVal((v) => { setGrowthDrafts(prev => ({ ...prev, [gp.id]: v })) })}
                 />
@@ -612,7 +665,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
         tab === 'memory' && state.manifest.seats.length > 0 ? sec(
           'dsha-memhub-seat-mem',
           secHead('Think', t('按席位查看专属记忆', 'Per-Seat Memory'), (
-            <select data-testid="dsha-memhub-seat-select" className={sharedStyles.cabIn} value={memSeatId} onChange={onVal(setMemSeatId)}>
+            <select data-testid="dsha-memhub-seat-select" aria-label={t('选择要查看专属记忆的幕僚', 'Advisor whose private memory to view')} className={sharedStyles.cabIn} value={memSeatId} onChange={onVal(setMemSeatId)}>
               <option value="">{t('选择一位幕僚…', 'Select advisor…')}</option>
               {state.manifest.seats.map(s => <option key={s.id} value={s.id}>{s.displayName}</option>)}
             </select>
@@ -657,11 +710,12 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               <NInput
                 data-testid="dsha-memhub-kb-input"
                 value={kbQuery}
-                onChange={setKbQuery}
+                onChange={(v) => { setKbQuery(v); setKbHits([]); setKbMeta(undefined) }}
+                aria-label={t('搜索本地资料库', 'Search local knowledge base')}
                 placeholder={t('关键词即时检索本地资料库…', 'Search local knowledge base…')}
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); runKbSearch() } }}
               />
-              {smBtn('primary', t('试搜', 'Search'), runKbSearch, mId('kb-search'))}
+              {smBtn('primary', kbLoading ? t('搜索中…', 'Searching…') : t('试搜', 'Search'), runKbSearch, mId('kb-search', { disabled: kbLoading }))}
             </div>,
             kbMeta ? <div key="kbm" className={cls(sharedStyles.viewMuted, styles.mt6)}>{kbMeta}</div> : null,
             kbHits.length > 0 ? stack(kbHits.map((h, i) => (
@@ -678,7 +732,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
 
         tab === 'skills' ? sec(
           'dsha-memhub-skills',
-          secHead('Think', t(`打法库（${skills.length}）`, `Skills (${skills.length})`), smBtn('outline', t('脱敏导出', 'Export'), () => {
+          secHead('Think', t(`打法库（${filteredSkills.length}）`, `Skills (${filteredSkills.length})`), smBtn('outline', t('脱敏导出', 'Export'), () => {
             void store.growthOp<{ markdown?: string }>({ action: 'export-skills' }).then((r) => {
               if (!aliveRef.current) return
               if (r.markdown) setExportMd(r.markdown)
@@ -686,7 +740,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
             }, (e: unknown) => { if (aliveRef.current) onErr(e) })
           }, mId('skills-export'))),
           exportMd ? card([
-            <textarea key="ta" className={sharedStyles.cabTa} readOnly={true} value={exportMd} />,
+            <textarea key="ta" className={sharedStyles.cabTa} readOnly={true} value={exportMd} aria-label={t('脱敏打法包（只读）', 'Redacted skill package (read-only)')} />,
             smBtn('ghost', t('收起', 'Close'), () => { setExportMd(undefined) }, { key: 'cl' }),
           ], mId('skills-export-box')) : null,
           editSkill ? card([
@@ -695,6 +749,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               key="body"
               className={sharedStyles.cabTa}
               data-testid="dsha-memhub-skill-body"
+              aria-label={t(`打法正文：${editSkill.title}`, `Skill body: ${editSkill.title}`)}
               value={editSkill.body}
               onChange={onVal((v) => { setSkillDiscard(undefined); setEditSkill({ ...editSkill, body: v }) })}
             />,
@@ -731,20 +786,24 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
               })}
             </div>,
           ], mId('skill-editor')) : null,
-          skills.filter(s => matchText(`${s.title} ${s.description}`)).length === 0
-            ? emptyRow(t('暂无打法条目。', 'No skills yet.'))
-            : stack(skills.filter(s => matchText(`${s.title} ${s.description}`)).map(sk => card([
-              between([
-                <strong key="t">{sk.title}</strong>,
-                row([
-                  <span key="sc">{nTag(sk.scope === 'bundled' ? 'quiet' : 'info', sk.scope === 'bundled' ? t('内置', 'Bundled') : sk.scope === 'shared' ? t('共享', 'Shared') : t('专属', 'Seat'))}</span>,
-                  <span key="ht">{nTag('neutral', t(`命中 ${sk.hits}`, `${sk.hits} hits`))}</span>,
-                  sk.negativeCount > 0 ? <span key="ng">{nTag('warning', t(`负反馈 ${sk.negativeCount}`, `${sk.negativeCount} flagged`))}</span> : null,
-                  sk.scope !== 'bundled' ? smBtn('ghost', t('微调', 'Edit'), () => { openSkillEditor(sk) }, mId(`skill-edit-${sk.slug}`, { key: 'ed' })) : null,
-                ], { key: 'r' }),
-              ], { key: 'h' }),
-              <div key="d" className={sharedStyles.viewMuted}>{sk.description}</div>,
-            ], mId(`skill-${sk.slug}`, { key: `${sk.scope}:${sk.ownerSeatId ?? ''}:${sk.slug}` })))),
+          skillsState === 'loading'
+            ? emptyRow(t('正在加载打法库…', 'Loading skills…'))
+            : skillsState === 'error'
+              ? <div role="alert" data-testid="dsha-memhub-skills-error">{emptyRow(t('打法库加载失败。', 'Failed to load skills.'), smBtn('outline', tRetry, () => { loadSkills() }, mId('skills-retry')))}</div>
+              : filteredSkills.length === 0
+                ? emptyRow(q !== '' ? t('无匹配的打法条目。', 'No matching skills.') : t('暂无打法条目。', 'No skills yet.'))
+                : stack(filteredSkills.map(sk => card([
+                  between([
+                    <strong key="t">{sk.title}</strong>,
+                    row([
+                      <span key="sc">{nTag(sk.scope === 'bundled' ? 'quiet' : 'info', sk.scope === 'bundled' ? t('内置', 'Bundled') : sk.scope === 'shared' ? t('共享', 'Shared') : t('专属', 'Seat'))}</span>,
+                      <span key="ht">{nTag('neutral', t(`命中 ${sk.hits}`, `${sk.hits} hits`))}</span>,
+                      sk.negativeCount > 0 ? <span key="ng">{nTag('warning', t(`负反馈 ${sk.negativeCount}`, `${sk.negativeCount} flagged`))}</span> : null,
+                      sk.scope !== 'bundled' ? smBtn('ghost', t('微调', 'Edit'), () => { openSkillEditor(sk) }, mId(`skill-edit-${sk.slug}`, { key: 'ed' })) : null,
+                    ], { key: 'r' }),
+                  ], { key: 'h' }),
+                  <div key="d" className={sharedStyles.viewMuted}>{sk.description}</div>,
+                ], mId(`skill-${sk.slug}`, { key: `${sk.scope}:${sk.ownerSeatId ?? ''}:${sk.slug}` })))),
         ) : null,
 
         (tab === 'all' || tab === 'commitments') && filteredOverdue.length > 0 ? sec(
@@ -914,6 +973,7 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
           />
         )
       })(),
+      { role: 'tabpanel', id: `dsha-memhub-panel-${tab}`, 'aria-labelledby': `dsha-memhub-tab-${tab}` },
     )
   }
 }

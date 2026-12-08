@@ -149,6 +149,7 @@ export interface LiveReaderSession {
   scriptTitle?: string | undefined
   sourceLines: readonly V4ReaderSourceLine[]
   sourceTitle?: string | undefined
+  sourceTruncated?: boolean | undefined
   error?: string | undefined
 }
 
@@ -212,6 +213,7 @@ export function buildReaderViewProps(
     onOpenCitation?: ((citation: string) => void) | undefined
     onSelectFile?: ((file: string) => void) | undefined
     onClose?: (() => void) | undefined
+    onRetry?: (() => void) | undefined
   },
 ): V4SourceLinkedReader {
   const parsed = session.bundle != null
@@ -256,9 +258,12 @@ export function buildReaderViewProps(
     ...ifDef('scriptTitle', session.scriptTitle),
     scriptLines: session.scriptLines,
     ...ifDef('sourceTitle', session.sourceTitle),
+    ...ifDef('sourceTruncated', session.sourceTruncated),
     sourceLines: session.sourceLines,
     onSelectFact: (factId) => { callbacks.onSelectFact(factId, facts.find(f => f.id === factId)?.citation) },
     ...ifDef('onOpenCitation', callbacks.onOpenCitation),
     ...ifDef('onClose', callbacks.onClose),
+    ...ifDef('error', session.error),
+    ...ifDef('onRetry', callbacks.onRetry),
   }
 }

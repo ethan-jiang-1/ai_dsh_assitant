@@ -80,20 +80,25 @@ export function createReaderTabBody(
       void store.readDeliverable(dir, file).then(({ bundle, scriptFile, scriptContent, verification }) => {
         if (delivReqRef.current !== rid) return
         setLive(prev => ({
-          ...(prev.target.dir === tgt.dir ? prev : { scriptLines: [], sourceLines: [] }),
+          ...prev,
           target: tgt,
           bundle,
-          ...(verification?.header == null ? {} : { verificationHeader: verification.header }),
-          ...(verification != null ? { verificationRows: verification.rows } : {}),
-          ...(verification?.trust == null ? {} : { verificationTrust: verification.trust }),
-          ...(verification?.trustReason == null ? {} : { verificationTrustReason: verification.trustReason }),
+          verificationHeader: verification?.header,
+          verificationRows: verification?.rows,
+          verificationTrust: verification?.trust,
+          verificationTrustReason: verification?.trustReason,
           scriptTitle: scriptFile,
           scriptLines: scriptContent ? scriptContent.split('\n').map(text => ({ text })) : [],
+          sourceTitle: undefined,
+          sourceTruncated: undefined,
+          sourceLines: [],
+          activeFactId: undefined,
+          error: undefined,
         }))
       }, (err: unknown) => {
         if (delivReqRef.current !== rid) return
         if (err instanceof CabinetApiError && err.status === 404) setTargetCache(targetKey)
-        setLive({ target: tgt, scriptLines: [], sourceLines: [], error: err instanceof Error ? err.message : String(err) })
+        setLive(prev => ({ ...prev, target: tgt, error: err instanceof Error ? err.message : String(err) }))
       })
     }
 
@@ -129,6 +134,7 @@ export function createReaderTabBody(
             ...prev,
             ...(factId ? { activeFactId: factId } : {}),
             sourceTitle: citation,
+            sourceTruncated: file.truncated,
             sourceLines: buildSourceLines(file),
           }))
         }
@@ -156,6 +162,7 @@ export function createReaderTabBody(
           onOpenCitation: (citation) => { loadSource(citation) },
           onSelectFile: (f) => { loadDeliverable(target.dir, target, f) },
           onClose: () => { setTargetCache(targetKey); tab.actions.close() },
+          onRetry: () => { loadDeliverable(target.dir, target, live.bundle?.primaryFile) },
         })}
         wide={sidebar.fullscreen}
       />
@@ -180,7 +187,7 @@ export function createRightSidebarGuide(
     const state = useCabinetState(store)
     const tabInfo = useTabInfo?.()
     const latestState = useLatest(state)
-    useEffect(() => { const cur = latestState.current; if (!cur.ready && !cur.loading) void store.refresh(true) }, [latestState])
+    useEffect(() => { const cur = latestState.current; if (!cur.ready && !cur.loading) void store.refresh() }, [latestState])
     const activeSid = sessionId ?? mountedSid(ctx) ?? findPrimarySeat(state)?.currentSessionId
     const { currentMatter, specialistSeat, isEphemeral } = scopeSessionContext(state, activeSid)
     const deliverables = scopeDeliverablesForSession(state, activeSid)
@@ -227,7 +234,14 @@ export function createRightSidebarGuide(
           <strong key="h">{heading}</strong>,
           deliverables.length > 0 ? <span key="c" className={sharedStyles.viewMuted}>{String(deliverables.length)}</span> : null,
         ])}
-        {!deliverables.length ? (
+        {!state.ready ? (
+          <div className={sharedStyles.viewMuted} data-testid="dsha-guide-loading" role={state.error ? 'alert' : 'status'}>
+            {state.error
+              ? t('成果速览加载失败，请重试。', 'Failed to load deliverables; please retry.')
+              : t('正在加载成果速览…', 'Loading deliverables…')}
+            {state.error ? rdrBtn(t('重试加载', 'Retry'), () => { void store.refresh() }, { testId: 'dsha-guide-retry' }) : null}
+          </div>
+        ) : !deliverables.length ? (
           <div className={sharedStyles.viewMuted} data-testid="dsha-guide-empty">
             {t('当前范围暂无正式交付文档；生成汇报或核验包后，这里会直接呈现点击即开的成果卡片。', 'No formal deliverables in this scope yet; generated reports appear here ready to inspect.')}
           </div>

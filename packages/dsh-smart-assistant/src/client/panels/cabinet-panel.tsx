@@ -4,7 +4,7 @@
  */
 import type { AuthorizedDir, CabinetPresetId, ClearanceLevel, KnowledgeClassification, SeatReasoningEffort, SeatSpec } from 'cabinet-core/types'
 import { useEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
-import { findPrimarySeat, isSeatRunning, pendingOf, useCabinetState, type CabinetClientStore } from '../contract/api'
+import { CabinetApiError, findPrimarySeat, isSeatRunning, pendingOf, useCabinetState, type CabinetClientStore } from '../contract/api'
 import { autoSlug, clearanceLabel, openUntrustedConflict, registerNavPanel, renderConflictDiffCard, seatBadge, tierLabel } from '../contract/cards'
 import type { ClientContext, DirectoryListingView } from '../contract/contracts'
 import { fmtErr, tr, useT } from '../contract/i18n'
@@ -115,7 +115,28 @@ const auditTone = (o: string): 'danger' | 'warning' | 'success' =>
 
 const fmtTime = (iso: string): string => {
   const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso.slice(11, 19) : d.toLocaleTimeString([], { hour12: false })
+  return Number.isNaN(d.getTime())
+    ? iso
+    : d.toLocaleString([], { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+}
+const auditKindLabel = (kind: string, lang: 'zh' | 'en'): string => {
+  const map: Readonly<Record<string, readonly [string, string]>> = {
+    fs: ['文件', 'File'], schedule: ['日程', 'Schedule'], dispatch: ['派单', 'Dispatch'],
+    tool: ['工具', 'Tool'], ask: ['问询', 'Ask'], memory: ['记忆', 'Memory'], ifc: ['IFC', 'IFC'],
+  }
+  const pair = map[kind]
+  return pair ? tr(pair[0], pair[1], lang) : kind
+}
+const auditOutcomeLabel = (outcome: string, lang: 'zh' | 'en'): string => {
+  const map: Readonly<Record<string, readonly [string, string]>> = {
+    allow: ['允许', 'Allowed'], allowed: ['允许', 'Allowed'], allowed_once: ['单次允许', 'Allowed once'],
+    deny: ['拒绝', 'Denied'], denied: ['拒绝', 'Denied'], pending: ['待确认', 'Pending'],
+    frozen: ['已冻结', 'Frozen'], unwound: ['已回滚', 'Unwound'], ask: ['待问询', 'Awaiting answer'],
+    asked: ['待问询', 'Awaiting answer'], 'allowed-once': ['单次允许', 'Allowed once'],
+    ok: ['通过', 'OK'], error: ['失败', 'Failed'],
+  }
+  const pair = map[outcome]
+  return pair ? tr(pair[0], pair[1], lang) : outcome
 }
 
 const RELOCATE_STEPS = (lang: 'zh' | 'en'): readonly string[] =>
@@ -132,7 +153,17 @@ const clampDirsForPreset = (dirs: readonly AuthorizedDir[], preset: CabinetPrese
 const inp = (
   value: string,
   onChange: (v: string) => void,
-  extra?: { className?: string; placeholder?: string; style?: CSSProperties; disabled?: boolean; 'data-testid'?: string; key?: string },
+  extra?: {
+    className?: string
+    placeholder?: string
+    style?: CSSProperties
+    disabled?: boolean
+    'data-testid'?: string
+    'aria-label'?: string
+    'aria-describedby'?: string
+    'aria-invalid'?: boolean
+    key?: string
+  },
 ): ReactElement => {
   const { className, key, ...rest } = extra ?? {}
   return <input key={key} className={className ?? sharedStyles.cabIn} value={value} onChange={onVal(onChange)} {...rest} />
@@ -142,7 +173,7 @@ const sel = <T extends string>(
   value: T,
   onChange: (v: T) => void,
   opts: ReadonlyArray<readonly [T, string]>,
-  extra?: { disabled?: boolean; title?: string | undefined; 'data-testid'?: string },
+  extra?: { disabled?: boolean; title?: string | undefined; 'data-testid'?: string; 'aria-label'?: string },
 ): ReactElement => (
   <select className={sharedStyles.cabIn} value={value} onChange={onVal((v) => { onChange(v as T) })} {...extra}>
     {opts.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -168,11 +199,14 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     const [openingSeatId, setOpeningSeatId] = useState<string>()
     const [openMenuSeatId, setOpenMenuSeatId] = useState<string>()
     const [confirmDlg, setConfirmDlg] = useState<{ title: string; desc: string; onConfirm: () => void } | undefined>()
+    const [relocateConfirm, setRelocateConfirm] = useState(false)
     const [fileKey, setFileKeyState] = useState(() => panelDrafts.fileKey)
     const [fileText, setFileText] = useState('')
     const [savedText, setSavedText] = useState('')
     const [savedSha, setSavedSha] = useState<string>()
     const [fileLoad, setFileLoad] = useState<{ state: 'loading' | 'ready' | 'error'; key?: string }>({ state: 'loading' })
+    const [fileConflict, setFileConflict] = useState(false)
+    const [fileReloadTick, setFileReloadTick] = useState(0)
 
     const setDraft = (next: SeatDraft | undefined): void => { panelDrafts.seatDraft = next; setDraftState(next) }
     const setD = <K extends keyof SeatDraft>(k: K) => (v: SeatDraft[K]): void => {
@@ -182,7 +216,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     const fIn = (label: string, key: 'canConsultText' | 'whenToConsult', placeholder: string, minWidth = '200px'): ReactElement =>
       field(label, inp(draft?.[key] ?? '', setD(key), { className: cls(sharedStyles.cabIn, styles.inFull), placeholder }), { flex: '1', minWidth })
     const setTab = (k: 'seats' | 'brain' | 'audit'): void => { panelDrafts.tab = k; setTabState(k) }
-    const setFileKey = (k: string): void => { panelDrafts.fileKey = k; setFileKeyState(k) }
+    const setFileKey = (k: string): void => { panelDrafts.fileKey = k; setFileKeyState(k); setFileConflict(false) }
     const onEditFile = (v: string): void => {
       setFileText(v)
       if (v !== savedText) panelDrafts.files.set(fileKeyRef.current, { draft: v, base: savedText })
@@ -220,6 +254,15 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
     const setErr = (e: unknown): void => { setNotice({ text: fmtErr(e, lang), tone: 'err' }) }
     const setOk = (m: string): void => { setNotice({ text: m, tone: 'ok' }); toastOk(m) }
     const warnErr = (e: unknown): void => { const m = fmtErr(e, lang); setNotice({ text: m, tone: 'err' }); toastWarn(m) }
+    const reloadLatestFile = (): void => {
+      setNotice(undefined)
+      setFileConflict(false)
+      void store.readFile(fileKey).then((r) => {
+        if (!aliveRef.current) return
+        applyFile(fileKey, r, true)
+        setOk(t('已载入磁盘最新内容。', 'Loaded the latest on-disk version.'))
+      }, setErr)
+    }
 
     const latestText = useLatest({ t, setErr })
     useEffect(() => {
@@ -242,7 +285,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
         }
       }, (e: unknown) => { if (!off && aliveRef.current) { setFileLoad({ state: 'error' }); latestText.current.setErr(e) } })
       return () => { off = true }
-    }, [tab, fileKey, latestText])
+    }, [tab, fileKey, latestText, fileReloadTick])
 
     const runAction = (work: Promise<unknown>, okMsg: string): void => {
       clearErr()
@@ -278,6 +321,16 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
         btn('ghost', t('收起', 'Hide'), () => { setBrowse(undefined) }, { key: 'hide' }),
       ], tid(testId))
 
+    const requestRelocate = (): void => {
+      if (state.relocate?.state === 'relocating') return
+      const next = deskInput.trim().replace(/\/+$/u, '')
+      const current = state.deskDir.trim().replace(/\/+$/u, '')
+      if (next === current) {
+        setNotice({ text: t('工作台已经是该目录，无需搬家。', 'The desk already lives in that directory.'), tone: 'warn' })
+        return
+      }
+      setRelocateConfirm(true)
+    }
     const startRelocate = (): void => {
       if (state.relocate?.state === 'relocating') return
       clearErr()
@@ -355,11 +408,18 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
         : baseDirs
       const canConsult = draft.canConsultText.split(',').map(s => s.trim()).filter(Boolean)
       const routing = draft.whenToConsult.trim() !== '' ? { whenToConsult: draft.whenToConsult.trim() } : undefined
-      const prevSkillCap = draft.mode === 'edit' ? state.manifest.seats.find(s => s.id === draft.id)?.capabilities?.skills : undefined
+      const existingSeat = draft.mode === 'edit' ? state.manifest.seats.find(s => s.id === draft.id) : undefined
+      const existingCaps = existingSeat?.capabilities
+      // The edit form only renders fsMode, skills and reasoningEffort. Preserve every other
+      // declarative capability (calc, sessionRecall, disableNativeTools, modelHint, maxTokens);
+      // the host replaces the capabilities object wholesale, so dropping a key silently
+      // re-enables the tier default.
       const capabilities = {
-        tools: { fsMode: draft.fsMode },
-        ...(prevSkillCap ? { skills: prevSkillCap } : {}),
-        ...(draft.reasoningEffort !== 'inherit' ? { modelProfile: { reasoningEffort: draft.reasoningEffort } } : {}),
+        tools: { ...(existingCaps?.tools ?? {}), fsMode: draft.fsMode },
+        ...(existingCaps?.skills != null ? { skills: existingCaps.skills } : {}),
+        ...(draft.reasoningEffort !== 'inherit'
+          ? { modelProfile: { ...(existingCaps?.modelProfile ?? {}), reasoningEffort: draft.reasoningEffort } }
+          : (existingCaps?.modelProfile != null ? { modelProfile: { ...existingCaps.modelProfile, reasoningEffort: undefined } } : {})),
       }
       const payload = draft.mode === 'clone'
         ? { action: 'clone', sourceSeatId: draft.sourceSeatId, id: sid, displayName: dname, roleSummary: role, badge, color }
@@ -374,7 +434,9 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
           color,
           canDispatch: draft.canDispatch,
           canConsult,
-          ...(routing ? { routing } : {}),
+          // Always send routing: an omitted key means "keep existing" on the host, so clearing
+          // the field must be encoded as an explicit empty object.
+          routing: routing ?? {},
           capabilities,
           authorizedDirs,
         }
@@ -430,15 +492,20 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
       const fb = fileKeys.includes(c.targetFile.trim()) ? c.targetFile.trim() : 'shared/MEMORY.md'
       clearErr()
       runConflict(() => store.resolveConflict(c.id, 'accept_proposed').then(async (res) => {
-        const k = res.writtenFileKey ?? fb
-        if (fileKeyRef.current === k) {
-          if (fileDirtyRef.current && !okOverwrite) {
-            setNotice({ text: t('已采纳新观察落盘，当前编辑器保留未保存改动（请手动保存或切换文件刷新）。', 'Accepted to disk; kept your unsaved editor edits.'), tone: 'warn' })
-            return
+        try {
+          const k = res.writtenFileKey ?? fb
+          if (fileKeyRef.current === k) {
+            if (fileDirtyRef.current && !okOverwrite) {
+              setNotice({ text: t('已采纳新观察落盘，当前编辑器保留未保存改动（请手动保存或切换文件刷新）。', 'Accepted to disk; kept your unsaved editor edits.'), tone: 'warn' })
+              return
+            }
+            applyFile(k, await store.readFile(k), true)
           }
-          applyFile(k, await store.readFile(k), true)
+          setOk(t('已采纳新观察。', 'Accepted proposed.'))
+        } catch (readErr) {
+          setErr(readErr)
+          void store.refresh()
         }
-        setOk(t('已采纳新观察。', 'Accepted proposed.'))
       }, setErr))
     }
     const acceptConflict = (c: { id: string; targetFile: string; untrusted?: boolean }): void => {
@@ -593,7 +660,10 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
         banner ? (
           <div
             key="banner"
+            id="dsha-cab-notice"
             data-testid="dsha-cab-notice"
+            role={banner.tone === 'err' ? 'alert' : 'status'}
+            aria-live={banner.tone === 'err' ? 'assertive' : 'polite'}
             data-dsha-tone={banner.tone}
             {...(banner.tone === 'err' ? { 'data-dsha-err': '1' } : {})}
             className={cls(sharedStyles.cabNotice, banner.tone !== 'warn' && sharedStyles[banner.tone])}
@@ -636,7 +706,11 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                 {row([
                   <span key="dn">
                     {field(t('显示名', 'Display name'),
-                      inp(draft.displayName, setD('displayName'), tid('dsha-seat-display-name', { className: cls(sharedStyles.cabIn, styles.w165), placeholder: t('法务顾问', 'Legal Counsel') })))}
+                      inp(draft.displayName, setD('displayName'), tid('dsha-seat-display-name', {
+                        className: cls(sharedStyles.cabIn, styles.w165),
+                        placeholder: t('法务顾问', 'Legal Counsel'),
+                        ...(banner?.tone === 'err' ? { 'aria-invalid': true, 'aria-describedby': 'dsha-cab-notice' } : {}),
+                      })))}
                   </span>,
                   <span key="rs" style={{ flex: '1', minWidth: '200px', display: 'flex' }}>
                     {field(t('职责简介', 'Role summary'),
@@ -729,7 +803,10 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                           <span key="p" className={cls(sharedStyles.readerMono, sharedStyles.f11)}>
                             {`${d.path} [${d.mode === 'read-write' ? t('读写', 'read-write') : t('只读', 'read')} · ${dirClassLabel(d.classification, lang)}]`}
                           </span>,
-                          btn('ghost', NIcon('Close', 12), () => { setD('authorizedDirs')(draft.authorizedDirs.filter((_, i) => i !== idx)) }, { key: 'del' }),
+                          btn('ghost', NIcon('Close', 12), () => { setD('authorizedDirs')(draft.authorizedDirs.filter((_, i) => i !== idx)) }, {
+                            key: 'del',
+                            'aria-label': t(`移除授权目录 ${d.path}`, `Remove authorized directory ${d.path}`),
+                          }),
                         ], { key: `${d.path}:${idx}` }))}
                         {row([
                           inp(newDirPath, setNewDirPath, tid('dsha-seat-dir-path', { key: 'path', className: cls(sharedStyles.cabIn, styles.flex1), placeholder: t('输入目录路径（支持 ~/）或点选', '/path/to/folder') })),
@@ -769,7 +846,13 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
               </summary>
               {row(subTabBtns, { className: styles.mt10 })}
               {row([
-                inp(deskInput, setDeskInput, tid('dsha-desk-input', { key: 'desk', className: cls(sharedStyles.cabIn, styles.inDesk), disabled: isRelocating })),
+                inp(deskInput, setDeskInput, tid('dsha-desk-input', {
+                  key: 'desk',
+                  className: cls(sharedStyles.cabIn, styles.inDesk),
+                  disabled: isRelocating,
+                  'aria-label': t('工作台目录', 'Desk directory'),
+                  placeholder: t('工作台绝对路径，支持 ~/', 'Absolute desk path, ~/ supported'),
+                })),
                 btn('outline', picking ? t('选择中…', 'Picking…') : t('选择目录', 'Pick dir'), () => { pickDir('desk', setDeskInput) }, tid('dsha-desk-pick', { key: 'pick', disabled: picking || isRelocating })),
                 btn('outline', t('校验', 'Validate'), () => {
                   store.clearRelocateFeedback()
@@ -778,7 +861,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                     setNotice(!r.ok ? { text: deskErrText(r, lang), tone: 'err' } : w.length > 0 ? { text: w.join('；'), tone: 'warn' } : { text: t('路径校验通过，干净可用。', 'Desk path valid.'), tone: 'ok' })
                   }, setErr)
                 }, { key: 'val', disabled: isRelocating }),
-                btn('primary', isRelocating ? t('搬家中…', 'Relocating…') : t('切换并搬家', 'Relocate'), startRelocate, tid('dsha-desk-relocate', { key: 'rel', disabled: isRelocating, 'aria-busy': isRelocating })),
+                btn('primary', isRelocating ? t('搬家中…', 'Relocating…') : t('切换并搬家', 'Relocate'), requestRelocate, tid('dsha-desk-relocate', { key: 'rel', disabled: isRelocating, 'aria-busy': isRelocating })),
               ], { className: styles.mt10 })}
               {isRelocating ? row([<span key="w">{nTag('warning', t('正在整理记忆并原子切换全部席位…', 'Consolidating & relocating all seats…'))}</span>], tid('dsha-relocate-busy')) : null}
               {(!isRelocating && relocateDone) ? row(RELOCATE_STEPS(lang).map(rs => <NTag key={rs} tone="success">{`✓ ${rs}`}</NTag>), tid('dsha-relocate-steps')) : null}
@@ -820,14 +903,30 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                         applyFile(saveKey, { content: saveContent, ...(r?.sha256 ? { sha256: r.sha256 } : {}) }, false)
                       } else panelDrafts.files.delete(saveKey)
                       setOk(t('文件已保存。', 'File saved.'))
-                    }, warnErr)
+                    }, (e: unknown) => {
+                      if (e instanceof CabinetApiError && e.errorCode === 'file_modified') setFileConflict(true)
+                      warnErr(e)
+                    })
                   })
                 }, tid('dsha-file-save', { key: 's', disabled: !fileReady || saving, 'aria-busy': saving })),
               ], { key: 'head' }),
+              fileLoad.state === 'error' ? row([
+                <span key="msg" className={sharedStyles.viewMuted}>{t('原始档案读取失败，编辑器已锁定。', 'Raw file failed to load; the editor is locked.')}</span>,
+                btn('outline', t('重试读取', 'Retry read'), () => { setFileReloadTick(n => n + 1) }, tid('dsha-file-retry', { key: 'retry' })),
+              ], { key: 'load-err', className: sharedStyles.mt8 }) : null,
+              fileConflict ? row([
+                <span key="msg" className={sharedStyles.viewMuted}>{t('磁盘文件已被其他改动更新；当前草稿尚未保存。', 'The on-disk file changed; your draft is not saved yet.')}</span>,
+                btn('outline', t('载入磁盘最新内容', 'Load latest on disk'), () => {
+                  guardDirty('载入磁盘最新内容会放弃当前草稿，是否继续？', 'Loading the latest disk version discards your draft. Continue?', reloadLatestFile)
+                }, { key: 'reload' }),
+                btn('ghost', t('保留草稿', 'Keep draft'), () => { setFileConflict(false) }, { key: 'keep' }),
+              ], { key: 'conflict', className: sharedStyles.mt8 }) : null,
               <textarea
                 key="ed"
                 data-testid="dsha-file-editor"
                 className={sharedStyles.cabTa}
+                aria-label={t(`原始档案正文：${fileKey}`, `Raw file content: ${fileKey}`)}
+                {...(banner?.tone === 'err' ? { 'aria-invalid': true, 'aria-describedby': 'dsha-cab-notice' } : {})}
                 disabled={!fileReady}
                 value={fileText}
                 onChange={onVal(onEditFile)}
@@ -871,7 +970,7 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                   {state.auditTail.slice().reverse().map((e, i) => (
                     <tr key={String(i)}>
                       {td(fmtTime(e.timestamp), sharedStyles.readerMono)}
-                      {td(<NTag tone={auditTone(e.outcome)}>{`${e.kind}/${e.outcome}`}</NTag>)}
+                      {td(<NTag tone={auditTone(e.outcome)}>{`${auditKindLabel(e.kind, lang)} / ${auditOutcomeLabel(e.outcome, lang)}`}</NTag>)}
                       {td(e.seatId, sharedStyles.readerMono)}
                       {td(e.toolName, sharedStyles.readerMono)}
                       {td(e.detail)}
@@ -879,21 +978,39 @@ export function createCabinetPanel(ctx: ClientContext, store: CabinetClientStore
                   ))}
                 </tbody>
               </table>
+              {state.auditTail.length >= 40 ? (
+                <div className={sharedStyles.viewMuted} data-testid="dsha-audit-window-note">
+                  {t('仅显示最近 40 条审批记录。', 'Showing the most recent 40 audit entries.')}
+                </div>
+              ) : null}
             </div>
           ),
         ], { key: 'audit' }) : null,
       ],
-      <NModal
-        open={confirmDlg != null}
-        title={confirmDlg?.title ?? ''}
-        {...(confirmDlg?.desc !== undefined ? { description: confirmDlg.desc } : {})}
-        closeLabel={t('关闭', 'Close')}
-        onClose={() => { setConfirmDlg(undefined) }}
-        footer={row([
-          btn('outline', t('继续编辑', 'Keep editing'), () => { setConfirmDlg(undefined) }, { key: 'k' }),
-          btn('primary', t('放弃修改', 'Discard'), () => confirmDlg?.onConfirm(), { key: 'd' }),
-        ])}
-      />,
+      <>
+        <NModal
+          open={confirmDlg != null}
+          title={confirmDlg?.title ?? ''}
+          {...(confirmDlg?.desc !== undefined ? { description: confirmDlg.desc } : {})}
+          closeLabel={t('关闭', 'Close')}
+          onClose={() => { setConfirmDlg(undefined) }}
+          footer={row([
+            btn('outline', t('继续编辑', 'Keep editing'), () => { setConfirmDlg(undefined) }, { key: 'k' }),
+            btn('primary', t('放弃修改', 'Discard'), () => confirmDlg?.onConfirm(), { key: 'd' }),
+          ])}
+        />
+        <NModal
+          open={relocateConfirm}
+          title={t('确认迁移全部席位的工作台？', 'Relocate every seat’s desk?')}
+          description={t(`将把全部席位的文件根从「${state.deskDir}」迁到「${deskInput}」，并为各席位轮转新会话；旧工作台保留。`, `Moves every seat’s file root from "${state.deskDir}" to "${deskInput}" and rotates each seat onto a new session; the old desk is kept.`)}
+          closeLabel={t('关闭', 'Close')}
+          onClose={() => { setRelocateConfirm(false) }}
+          footer={row([
+            btn('outline', t('取消', 'Cancel'), () => { setRelocateConfirm(false) }, tid('dsha-desk-relocate-cancel', { key: 'c' })),
+            btn('primary', t('确认搬家', 'Relocate'), () => { setRelocateConfirm(false); startRelocate() }, tid('dsha-desk-relocate-confirm', { key: 'r' })),
+          ])}
+        />
+      </>,
     )
   }
 }

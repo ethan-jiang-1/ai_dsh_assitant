@@ -192,7 +192,7 @@ export function renderMatterPendingBlock(opts: {
   const items = matter.pendingItems ?? []
   if (!items.length) return null
   return (
-    <div className={sharedStyles.pendingBlock} data-testid={`${testIdPrefix}-pending-${matter.matterId}`}>
+    <div className={sharedStyles.pendingBlock} tabIndex={-1} data-testid={`${testIdPrefix}-pending-${matter.matterId}`}>
       {between([
         <span key="ttl" className={sharedStyles.secTitle}>
           {NIcon('Warning', 13)}
@@ -201,7 +201,17 @@ export function renderMatterPendingBlock(opts: {
         smBtn(
           'primary',
           tr('全部按默认确认', 'Confirm all defaults', lang),
-          () => { run(store.answerMatterPendingItems({ matterId: matter.matterId })) },
+          () => {
+            run((async () => {
+              // Preserve every answer the principal already typed; only unanswered rows fall
+              // through to the server-side default on the final bulk call.
+              for (const item of items) {
+                const answer = (answers[`${matter.matterId}:${item.id}`] ?? '').trim()
+                if (answer !== '') await store.answerMatterPendingItems({ matterId: matter.matterId, itemId: item.id, answer })
+              }
+              await store.answerMatterPendingItems({ matterId: matter.matterId })
+            })())
+          },
           tid(`${testIdPrefix}-pending-all-${matter.matterId}`, { key: 'all', disabled: busy }),
         ),
       ])}
@@ -350,7 +360,14 @@ export const archiveMatterWithToast = (
 ): Promise<boolean> =>
   store.closeMatter(matter.matterId).then(async () => {
     if (returnToPrimary) safeOpenSession(ctx, findPrimarySeat(store.getSnapshot())?.currentSessionId, lang)
-    if (typeof ctx.uiWorkspace?.archiveSession === 'function') await ctx.uiWorkspace.archiveSession(matter.sessionId, { stopActivity: true }).catch(() => {})
+    if (typeof ctx.uiWorkspace?.archiveSession === 'function') {
+      try {
+        await ctx.uiWorkspace.archiveSession(matter.sessionId, { stopActivity: true })
+      } catch (archiveErr) {
+        toastWarn(tr(`事项已结案，但会话归档失败：${fmtErr(archiveErr, lang)}`, `Matter closed, but archiving the session failed: ${fmtErr(archiveErr, lang)}`, lang))
+        return false
+      }
+    }
     toastOk(tr(`已办完归档「${matter.title}」`, `Archived "${matter.title}"`, lang))
     return true
   }).catch((e: unknown) => {
@@ -392,7 +409,10 @@ export function parseMemoryItems(raw?: string): readonly ParsedMemoryItem[] {
   ;(raw ?? '').split(/\r?\n/u).forEach((line, lineIndex) => {
     const trimmed = line.trim()
     if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('>')) return
-    const text = trimmed.replace(/^[-*]\s+/u, '').trim()
+    // Only bullet lines are memory items; YAML frontmatter, numbered lists and plain prose are
+    // structural content and must never receive destructive line-splice buttons.
+    if (!/^(?:[-*•])\s+/u.test(trimmed)) return
+    const text = trimmed.replace(/^[-*•]\s+/u, '').trim()
     if (text !== '' && !PLACEHOLDER_RE.test(text)) out.push({ lineIndex, text })
   })
   return out
@@ -403,7 +423,10 @@ export function updateMemoryLine(raw: string, lineIndex: number, nextText: strin
   const clean = nextText.replace(/\r?\n/gu, ' ').trim()
   if (clean === '') lines.splice(lineIndex, 1)
   else lines[lineIndex] = `- ${clean}`
-  return `${lines.join('\n').replace(/\n+$/u, '')}\n`
+  const body = lines.join('\n').replace(/\n+$/u, '')
+  // The host rejects an empty memory file (USER.md/commitments/SOUL.md); deleting the last
+  // bullet must leave the existing placeholder marker, which parseMemoryItems already ignores.
+  return body.trim() === '' ? '（当前无记录）\n' : `${body}\n`
 }
 
 export function appendMemoryLine(raw: string, text: string): string {

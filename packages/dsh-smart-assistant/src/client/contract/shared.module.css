@@ -11,6 +11,12 @@
   container-type: inline-size;
 }
 
+.pageBody {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
 .viewWrap {
   max-width: 960px;
   width: 100%;
@@ -140,6 +146,17 @@
   background: transparent;
   cursor: pointer;
   border-radius: inherit;
+}
+
+/* The hit layer exactly covers the card's padding box, while the theme focus ring paints
+ * outside it; `.fileCard{overflow:hidden}` would clip that ring entirely. Paint the focus
+ * ring inside the hit layer instead, so keyboard users can see which file will open. */
+.fileHit:focus {
+  outline: none;
+}
+
+.fileHit:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--dsha-accent);
 }
 
 .fileIcon {
@@ -366,8 +383,12 @@ body[data-ds-dark-theme] .navBadge.info {
 }
 
 .cabTa:focus {
-  outline: none;
   border-color: var(--dsha-accent);
+}
+
+.cabTa:focus-visible {
+  outline: 2px solid var(--dsha-accent);
+  outline-offset: -2px;
 }
 
 .cabTag {

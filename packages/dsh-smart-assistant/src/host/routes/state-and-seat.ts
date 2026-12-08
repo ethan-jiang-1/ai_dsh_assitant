@@ -409,6 +409,9 @@ export async function handleGetState(ctx: Context, host: CabinetHostService, ros
     try {
       const allActive = await listAllSchedules(schedSvc, true)
       for (const r of allActive) {
+        // Routine-generated schedules are implementation detail of the rule card; exposing them
+        // as principal reminders duplicates the rule and lets the native editor silently disarm it.
+        if (typeof r.title === 'string' && /^\[Routine\]\s/u.test(r.title)) continue
         const targetSid = scheduleTargetSessionId(r)
         const directSeatId = targetSid !== undefined ? seatBySid.get(targetSid) : undefined
         const matter = targetSid !== undefined ? activeMatterBySid.get(targetSid) : undefined
