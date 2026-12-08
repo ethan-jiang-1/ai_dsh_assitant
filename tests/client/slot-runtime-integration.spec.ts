@@ -317,7 +317,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
           contentId: 'empty',
           visible: true,
           navigation: { revision: 1 },
-          actions: { close: () => {} },
+          actions: { close: () => {}, openTab: () => {} },
         },
       }),
     }, { entryKey: CABINET_READER_ID })
@@ -963,7 +963,7 @@ describe('DSH SlotTestRuntime + RemoteMock client integration (AC-05)', () => {
             contentId: 'dsh-resource://cabinet-deliverable/deliverables%2Fq4-budget?title=Q4%20Budget%20Pack',
             visible: true,
             navigation: { revision: 1 },
-            actions: { close: () => {} },
+            actions: { close: () => {}, openTab: () => {} },
           },
         }),
       }, { entryKey: CABINET_READER_ID })

@@ -523,7 +523,7 @@ describe('Phase 3 native desktop UI slots', () => {
           contentId: string
           visible: boolean
           navigation: { revision: number; params: unknown }
-          actions: { close: () => void }
+          actions: { close: () => void; openTab: (kind: string) => void }
         }
       }
     }) => React.ReactElement
@@ -538,7 +538,7 @@ describe('Phase 3 native desktop UI slots', () => {
           contentId: 'sidebar://cabinetReader',
           visible: true,
           navigation: { revision: 1, params: { dir: 'deliverables/q3-review', title: 'Q3 经营复核' } },
-          actions: { close: () => {} },
+          actions: { close: () => {}, openTab: () => {} },
         },
       }),
     }))
@@ -1098,7 +1098,7 @@ describe('Phase 3 native desktop UI slots', () => {
     const ReaderTab2 = reg2.get(`sidebar.right.pane.tab:${CABINET_READER_ID}`)!
     const mPlain = mount(React.createElement(ReaderTab2 as (p: Record<string, unknown>) => React.ReactElement, {
       sessionId: 'sess-alpha',
-      useTabInfo: () => ({ sidebar: { expanded: true, fullscreen: false }, panel: { id: 'p1' }, tab: { id: 't2', kind: CABINET_READER_KIND, contentId: 'c', visible: true, navigation: { revision: 1, params: { dir: 'deliverables/plain' } }, actions: { close: () => {} } } }),
+      useTabInfo: () => ({ sidebar: { expanded: true, fullscreen: false }, panel: { id: 'p1' }, tab: { id: 't2', kind: CABINET_READER_KIND, contentId: 'c', visible: true, navigation: { revision: 1, params: { dir: 'deliverables/plain' } }, actions: { close: () => {}, openTab: () => {} } } }),
     }))
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     const citeBtns = [...mPlain.el.querySelectorAll('button[data-dsha-md-cite]')] as HTMLButtonElement[]
@@ -1215,7 +1215,7 @@ describe('Phase 3 native desktop UI slots', () => {
       const ReaderTab = registered.get(`sidebar.right.pane.tab:${CABINET_READER_ID}`)!
       const mBlank = mount(React.createElement(ReaderTab as (p: Record<string, unknown>) => React.ReactElement, {
         sessionId: 'sess-blank',
-        useTabInfo: () => ({ sidebar: { expanded: true, fullscreen: false }, panel: { id: 'p1' }, tab: { id: 't-empty', kind: CABINET_READER_KIND, contentId: 'c', visible: true, navigation: { revision: 1, params: {} }, actions: { close: () => {} } } }),
+        useTabInfo: () => ({ sidebar: { expanded: true, fullscreen: false }, panel: { id: 'p1' }, tab: { id: 't-empty', kind: CABINET_READER_KIND, contentId: 'c', visible: true, navigation: { revision: 1, params: {} }, actions: { close: () => {}, openTab: () => {} } } }),
       }))
       expect(mBlank.el.querySelector('[data-dsha-reader] [data-testid="dsha-reader-empty"]')).not.toBeNull()
       const openCabBtn = mBlank.el.querySelector('[data-testid="dsha-reader-open-cabinet"]') as HTMLButtonElement

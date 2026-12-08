@@ -697,7 +697,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
       useTabInfo: () => ({
         sidebar: { expanded: false, fullscreen: false },
         panel: { id: 'reader' },
-        tab: { id: 'reader', kind: 'reader', contentId: 'cabinet-reader', visible: true, navigation: { params: { dir: currentDir, title: currentDir }, revision: rev }, actions: { close: () => {} } },
+        tab: { id: 'reader', kind: 'reader', contentId: 'cabinet-reader', visible: true, navigation: { params: { dir: currentDir, title: currentDir }, revision: rev }, actions: { close: () => {}, openTab: () => {} } },
       }),
     })
     const m = await mount(React.createElement(Reader, makeProps()))
@@ -1521,7 +1521,7 @@ describe('Batch 5 client regressions (BUG-195/196/197/198/200/201/202/203/206)',
         sessionId: RESEARCH.currentSessionId,
         useTabInfo: () => ({
           sidebar: { expanded: true, fullscreen: true }, panel: { id: 'p1' },
-          tab: { id: 'tab-reload', kind: 'cabinetReader', contentId: openedResources[0]!.addr, visible: true, navigation: { revision: 1, params: undefined }, actions: { close: () => {} } },
+          tab: { id: 'tab-reload', kind: 'cabinetReader', contentId: openedResources[0]!.addr, visible: true, navigation: { revision: 1, params: undefined }, actions: { close: () => {}, openTab: () => {} } },
         }),
       }))
       await act(async () => { await Promise.resolve(); await Promise.resolve() })

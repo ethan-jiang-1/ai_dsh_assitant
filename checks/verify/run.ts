@@ -44,6 +44,8 @@ import {
   pluginEntryExtraExportProblems,
   unknownCastRatchetProblems,
   clientDomainGraphProblems,
+  contractMirrorProblems,
+  CONTRACT_MIRROR_UPSTREAM,
   pinProblems,
   tagVersionProblems,
   dependencyPoseProblems,
@@ -214,6 +216,14 @@ check('gate 02: DSH cross-version guardrails (no roots/resume/settings.register/
     ...pluginEntryExtraExportProblems({ repoRoot, entries: pluginEntries, ...(clientEntry !== undefined ? { clientEntry } : {}) }),
     ...unknownCastRatchetProblems({ files: castScanFiles, baseline: unknownCastBaseline }),
     ...clientDomainGraphProblems({ clientSources }),
+    ...contractMirrorProblems({
+      mirrorText: read(join(packageDir, 'src', 'client', 'contract', 'contracts.ts')),
+      readUpstream: (name) => {
+        const paths = CONTRACT_MIRROR_UPSTREAM[name] ?? []
+        const texts = paths.filter(p => existsSync(join(repoRoot, p))).map(p => read(join(repoRoot, p)))
+        return texts.length > 0 ? texts : undefined
+      },
+    }),
     ...protocolConstantSyncProblems({
       sourcesTsText: read(join(coreDir, 'src', 'roster', 'sources.ts')),
       probeFiles: readFileObjs(walk(join(repoRoot, 'probes'), ['.ts'])),

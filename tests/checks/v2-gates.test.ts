@@ -22,6 +22,7 @@ import {
   pluginEntryExtraExportProblems,
   unknownCastRatchetProblems,
   clientDomainGraphProblems,
+  contractMirrorProblems,
   pinProblems,
   tagVersionProblems,
   dependencyPoseProblems,
@@ -2179,5 +2180,54 @@ describe('verify runner --gate selection', () => {
     expect(runChecks(makeChecks(executed), line => lines.push(line), { only: [99] })).toBe(1)
     expect(executed).toEqual([])
     expect(lines.join('\n')).toContain('matched no gate')
+  })
+})
+
+describe('client contract mirror drift guard', () => {
+  // Every interface the guard knows about, so a case can vary exactly one of them.
+  const NAMES = ['SidebarRightGuideEntry', 'SidebarRightTabDefinition', 'SidebarRightTabActions', 'SidebarRightTabInfo', 'CommandContribution', 'CommandUiContract']
+  const upstreamText = (overrides: Record<string, string>): string => NAMES.map((n) => {
+    if (overrides[n] !== undefined) return overrides[n] ?? ''
+    return `export interface ${n} { readonly id: string; readonly name: string; readonly title: () => string }\n`
+  }).join('')
+  const readUpstreamWith = (overrides: Record<string, string>) => (name: string): readonly string[] | undefined =>
+    NAMES.includes(name) ? [upstreamText(overrides)] : undefined
+  const mirrorText = (overrides: Record<string, string>): string => NAMES.map(n =>
+    overrides[n] ?? `export interface ${n} { id: string; name: string; title: () => string }\n`).join('')
+
+  it('accepts a faithful projection and rejects a member the host does not provide', () => {
+    expect(contractMirrorProblems({ mirrorText: mirrorText({}), readUpstream: readUpstreamWith({}) })).toEqual([])
+
+    const invented = 'export interface SidebarRightTabActions { id: string; name: string; title: () => string; detach: () => void }'
+    const problems = contractMirrorProblems({
+      mirrorText: mirrorText({ SidebarRightTabActions: invented }),
+      readUpstream: readUpstreamWith({}),
+    })
+    expect(problems.some(p => p.includes('SidebarRightTabActions.detach') && p.includes('host does not provide'))).toBe(true)
+  })
+
+  it('rejects a mirror looser than upstream but accepts a tighter one', () => {
+    // The failure this guard exists for: `openTab?:` let consumer code defend against a case the
+    // host cannot produce, so the defensive branch was dead while looking load-bearing.
+    const upstreamOpenTab = 'export interface SidebarRightTabActions { readonly id: string; readonly name: string; readonly title: () => string; openTab(kind: string): void }'
+    const looser = 'export interface SidebarRightTabActions { id: string; name: string; title: () => string; openTab?: (kind: string) => void }'
+    expect(contractMirrorProblems({
+      mirrorText: mirrorText({ SidebarRightTabActions: looser }),
+      readUpstream: readUpstreamWith({ SidebarRightTabActions: upstreamOpenTab }),
+    }).some(p => p.includes('SidebarRightTabActions.openTab') && p.includes('marks it optional'))).toBe(true)
+
+    // Mirror requires what upstream makes optional — a projection is allowed to be narrower.
+    const upstreamOpt = 'export interface CommandUiContract { readonly id?: string; readonly name?: string; readonly title?: () => string }'
+    expect(contractMirrorProblems({
+      mirrorText: mirrorText({ CommandUiContract: 'export interface CommandUiContract { id: string; name: string; title: () => string }' }),
+      readUpstream: readUpstreamWith({ CommandUiContract: upstreamOpt }),
+    })).toEqual([])
+  })
+
+  it('fails closed when the upstream declaration or the mirrored interface is gone', () => {
+    expect(contractMirrorProblems({ mirrorText: mirrorText({}), readUpstream: () => undefined })
+      .some(p => p.includes('upstream declaration not found'))).toBe(true)
+    expect(contractMirrorProblems({ mirrorText: 'export interface Other { a: string }', readUpstream: readUpstreamWith({}) })
+      .some(p => p.includes('no longer declares SidebarRightTabActions'))).toBe(true)
   })
 })

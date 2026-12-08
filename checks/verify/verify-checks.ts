@@ -16,6 +16,8 @@ export {
   pluginEntryExtraExportProblems,
   unknownCastRatchetProblems,
   clientDomainGraphProblems,
+  contractMirrorProblems,
+  CONTRACT_MIRROR_UPSTREAM,
 } from '../gates/architecture-boundary.ts'
 export {
   pinProblems,

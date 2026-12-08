@@ -610,7 +610,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
     mHeroSpec.unmount()
 
     const Reader = createReaderTabBody(store, () => {})
-    const mReader = mount(React.createElement(Reader, { useTabInfo: () => ({ sidebar: { expanded: true, fullscreen: false }, panel: { id: 'right' }, tab: { id: 't1', kind: 'cabinetReader', contentId: 'e', visible: true, navigation: { revision: 1 }, actions: { close: () => {} } } }) }))
+    const mReader = mount(React.createElement(Reader, { useTabInfo: () => ({ sidebar: { expanded: true, fullscreen: false }, panel: { id: 'right' }, tab: { id: 't1', kind: 'cabinetReader', contentId: 'e', visible: true, navigation: { revision: 1 }, actions: { close: () => {}, openTab: () => {} } } }) }))
     checkClean(mReader.el.textContent ?? '')
     expect(mReader.el.textContent).toContain('打开我的幕僚')
     mReader.unmount()
@@ -1392,7 +1392,7 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
 
       const TitleComp = createReaderTabTitle()
       const mt = mount(React.createElement('span', undefined, React.createElement(TitleComp as React.FC<Record<string, unknown>>, {
-        useTabInfo: () => ({ sidebar: { expanded: true, fullscreen: false }, panel: { id: 'p1' }, tab: { id: 't1', kind: 'cabinetReader', contentId: 'dsh-page://cabinetReader', visible: true, navigation: { revision: 1 }, actions: { close: () => {} } } }),
+        useTabInfo: () => ({ sidebar: { expanded: true, fullscreen: false }, panel: { id: 'p1' }, tab: { id: 't1', kind: 'cabinetReader', contentId: 'dsh-page://cabinetReader', visible: true, navigation: { revision: 1 }, actions: { close: () => {}, openTab: () => {} } } }),
       })))
       expect(mt.el.textContent).toBe('Source Reader')
       mt.unmount()

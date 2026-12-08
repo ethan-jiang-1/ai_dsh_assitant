@@ -188,8 +188,9 @@ export function createRightSidebarGuide(
       : specialistSeat != null ? t(`${specialistSeat.displayName} · 成果速览`, `${specialistSeat.displayName} · Deliverables`)
         : t('工作台成果速览', 'Desk Deliverables')
     const openFiles = (): void => {
-      const fn = tabInfo?.tab.actions.openTab
-      if (typeof fn === 'function') fn('files', { replaceTab: true })
+      // `tab.actions.openTab` is required by the host contract, so only the tab itself can be absent.
+      const actions = tabInfo?.tab.actions
+      if (actions != null) actions.openTab('files', { replaceTab: true })
       else ctx.sidebarRight?.openTab('files', { revealIfOpened: true, preferNewPane: false })
     }
     const filesBtn = (

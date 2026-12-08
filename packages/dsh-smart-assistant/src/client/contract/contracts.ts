@@ -27,7 +27,7 @@ export interface SidebarRightTabDefinition {
 export interface SidebarRightTabsRegistry { register(definition: SidebarRightTabDefinition): () => void }
 export interface SidebarRightTabActions {
   close: () => void
-  openTab?: (kind: string, options?: { replaceTab?: boolean; params?: unknown }) => void
+  openTab: (kind: string, options?: { replaceTab?: boolean; params?: unknown }) => void
 }
 export interface SidebarRightTabInfo {
   sidebar: {

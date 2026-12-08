@@ -980,3 +980,105 @@ export function clientDomainGraphProblems(input: {
 
 // 库模块：单独执行时必须响亮失败，绝不静默 exit 0（BUG-118）。
 guardDirectExecution(import.meta.url)
+
+/**
+ * The client contract mirror, and where each of its interfaces also exists upstream.
+ *
+ * `contract/contracts.ts` is a hand-written type-only projection of the host surface. Eight of its
+ * interfaces have no upstream counterpart at all (they are this plugin's own description of what it
+ * consumes); these six do, and their members must stay faithful to it:
+ *
+ *   - mirror member absent upstream        → the mirror promises a field the host does not provide;
+ *   - mirror optional, upstream required   → consumer code is allowed to read it as `undefined`
+ *                                            when the host always supplies it, which is how a
+ *                                            "defensive" null-check silently rots into a real bug.
+ *
+ * The reverse cases (mirror required, upstream optional; mirror declares fewer members than
+ * upstream) are deliberate — the mirror is a projection, not a copy.
+ */
+export const CONTRACT_MIRROR_UPSTREAM: Readonly<Record<string, readonly string[]>> = {
+  SidebarRightGuideEntry: ['vendor/dsh/packages/client/ui-sidebar-right/lib/types/client/tab-registry.d.ts'],
+  SidebarRightTabDefinition: ['vendor/dsh/packages/client/ui-sidebar-right/lib/types/client/tab-registry.d.ts'],
+  SidebarRightTabActions: ['vendor/dsh/packages/client/ui-sidebar-right/lib/types/client/contract/slots.d.ts'],
+  SidebarRightTabInfo: ['vendor/dsh/packages/client/ui-sidebar-right/lib/types/client/contract/slots.d.ts'],
+  CommandContribution: ['vendor/dsh/packages/client/ui-commands/lib/types/client/contract.d.ts'],
+  CommandUiContract: ['vendor/dsh/packages/client/ui-commands/lib/types/client/contract.d.ts'],
+}
+
+/** `interfaceName -> member -> isOptional`, read off an interface declaration. */
+function interfaceMembers(
+  text: string,
+  wanted: ReadonlySet<string>,
+): Map<string, Map<string, boolean>> {
+  const found = new Map<string, Map<string, boolean>>()
+  const source = ts.createSourceFile('probe.ts', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+  const collect = (members: ts.NodeArray<ts.TypeElement>, into: Map<string, boolean>): void => {
+    for (const member of members) {
+      if (!ts.isPropertySignature(member) && !ts.isMethodSignature(member)) continue
+      const name = member.name.getText().replaceAll(/['"]/g, '')
+      into.set(name, member.questionToken !== undefined)
+    }
+  }
+  const visit = (node: ts.Node): void => {
+    if (ts.isInterfaceDeclaration(node) && wanted.has(node.name.text)) {
+      const into = found.get(node.name.text) ?? new Map<string, boolean>()
+      collect(node.members, into)
+      found.set(node.name.text, into)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return found
+}
+
+/**
+ * Gate 2: the client contract mirror stays faithful to the upstream declarations it projects.
+ * @param input.mirrorText - Source of `packages/dsh-smart-assistant/src/client/contract/contracts.ts`.
+ * @param input.readUpstream - Upstream `.d.ts` texts for one mirrored interface, or `undefined` when
+ * the vendor artifacts are absent. Absence is a problem, not a skip: a silent skip would turn this
+ * gate into decoration exactly where it matters.
+ */
+export function contractMirrorProblems(input: {
+  mirrorText: string
+  readUpstream: (interfaceName: string) => readonly string[] | undefined
+}): string[] {
+  const problems: string[] = []
+  const names = new Set(Object.keys(CONTRACT_MIRROR_UPSTREAM))
+  const mirror = interfaceMembers(input.mirrorText, names)
+  for (const name of names) {
+    const declared = mirror.get(name)
+    if (declared === undefined) {
+      problems.push(`contracts.ts: no longer declares ${name}, so this guard is stale — update CONTRACT_MIRROR_UPSTREAM`)
+      continue
+    }
+    const texts = input.readUpstream(name)
+    if (texts === undefined || texts.length === 0) {
+      problems.push(`${name}: upstream declaration not found under vendor/dsh (run \`bash tools/dev/prepare.sh\`)`)
+      continue
+    }
+    const upstream = new Map<string, boolean>()
+    for (const text of texts) {
+      for (const [member, optional] of interfaceMembers(text, new Set([name])).get(name) ?? []) {
+        // A member is required upstream when ANY declaring file requires it.
+        upstream.set(member, (upstream.get(member) ?? true) && optional)
+      }
+    }
+    if (upstream.size === 0) {
+      problems.push(`${name}: declared upstream file has no such interface — update CONTRACT_MIRROR_UPSTREAM`)
+      continue
+    }
+    for (const [member, optional] of declared) {
+      if (!upstream.has(member)) {
+        problems.push(`${name}.${member}: contracts.ts declares a member the host does not provide`)
+        continue
+      }
+      if (optional && upstream.get(member) === false) {
+        problems.push(
+          `${name}.${member}: contracts.ts marks it optional but the host always supplies it — `
+            + 'a mirror looser than upstream invites code to handle a case that cannot happen',
+        )
+      }
+    }
+  }
+  return problems
+}

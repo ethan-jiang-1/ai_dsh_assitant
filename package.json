@@ -16,7 +16,7 @@
     "typecheck": "node tools/dev/check-vendor-ready.ts && pnpm --filter cabinet-core run typecheck && pnpm --filter dsh-smart-assistant run typecheck && tsc -p tsconfig.test.json && tsc -p tsconfig.scripts.json",
     "lint": "oxlint --type-aware --disable-nested-config --deny-warnings .",
     "lint:fix": "oxlint --type-aware --disable-nested-config --deny-warnings --fix .",
-    "lint:staged": "oxlint --config .oxlintrc.staged.json --disable-nested-config --no-error-on-unmatched-pattern",
+    "lint:staged": "oxlint --config .oxlintrc.staged.json --disable-nested-config --deny-warnings --no-error-on-unmatched-pattern",
     "dup": "jscpd --config .jscpd.json packages checks tools probes",
     "clean": "pnpm --filter dsh-smart-assistant run clean",
     "build": "pnpm --filter dsh-smart-assistant run build",

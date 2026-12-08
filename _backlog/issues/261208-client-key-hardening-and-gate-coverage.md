@@ -81,8 +81,8 @@ opened: 2026-12-08
 |---|---|---|---|
 | **S1 · key 告警归零** | 9 个组件补 key，BUG-489 归档 | 已验收 | 全量 `pnpm test` 输出 `grep -c 'unique "key" prop'` = **0**（基线 25，9 组件归零），69 文件 589/589 通过；`pnpm lint` 0/0（`--deny-warnings`）、`pnpm verify` 17/17、`vendor/dsh` 洁净；BUG-489 已翻 `已修` 归档并挂修复记录 |
 | **S2 · 门禁负控补齐** | 门 3/4/5/6/9/12 各一条探针，门 7 写明理由 | 待开始 | — |
-| **S3 · 镜像漂移守卫** | `contractMirrorProblems` + Gate 2 接线 + 正负控 | 待开始 | — |
-| **S4 · pre-commit 收紧** | `lint:staged` 加 `--deny-warnings` + 负控 | 待开始 | — |
+| **S3 · 镜像漂移守卫** | `contractMirrorProblems` + Gate 2 接线 + 正负控 | 已验收 | 守卫接入 Gate 2，首次运行即抓到真问题：`SidebarRightTabActions.openTab` 镜像写成可选而上游必填（consumer 的 `typeof fn === "function"` 是死分支），已改必填并简化调用点；连带发现 4 个测试夹具只 stub 了 `close`，已补齐。3 条单测（忠实投影通过 / 捏造成员红 / 宽松可选性红 / 更窄允许 / 上游缺失或接口改名 fail-closed）通过；`pnpm check` 592/592、17 门全绿 |
+| **S4 · pre-commit 收紧** | `lint:staged` 加 `--deny-warnings` + 负控 | 已验收 | `package.json` `lint:staged` 已带 `--deny-warnings`；负控实测：同一份含 `react-hooks/exhaustive-deps` 违规的 `.tsx` 探针，staged 配置下带 flag 退出 **1**、不带退出 **0** |
 | **S5 · 产品面终验** | `pnpm check:ui` 真跑 | 待开始 | — |
 | **S6 · 收口** | 全链验收、归档、双清单 | 待开始 | — |
 
