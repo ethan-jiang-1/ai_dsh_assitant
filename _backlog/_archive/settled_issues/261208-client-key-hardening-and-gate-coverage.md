@@ -1,13 +1,14 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-08
+settled: 2026-12-08
 ---
 
 # 收口：React key 归零、门禁负控补齐、镜像漂移守卫与产品面终验
 
-> 立卡：2026-12-08 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 审查：agent ｜ 可关闭：否
+> 立卡：2026-12-08 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 审查：agent — 全链 `pnpm check` + `pnpm probe:gates` + `pnpm check:ui` 真跑 ｜ 可关闭：是
 > 来源与授权：人类维护者 2026-12-08 要求「需要做的一定要都做完」，点名授权全量推进并静默自主执行。
-> 去向说明：无新持久决定——key 修复属机械改动（[`notes/implemented/AGENTS.md`](../../notes/implemented/AGENTS.md) 豁免）、镜像守卫只是把既有决定机械化、门禁与探针属 [`2026-12-03-anti-drift-guardrails.md`](../../notes/implemented/process/2026-12-03-anti-drift-guardrails.md) 已拥有的决定。默认 `none`。
+> 去向说明：无新持久决定——key 修复属机械改动（[`notes/implemented/AGENTS.md`](../../../notes/implemented/AGENTS.md) 豁免）、镜像守卫只是把既有决定机械化、门禁与探针属 [`2026-12-03-anti-drift-guardrails.md`](../../../notes/implemented/process/2026-12-03-anti-drift-guardrails.md) 已拥有的决定。默认 `none`。
 
 ## 外部结果三要素
 
@@ -17,15 +18,15 @@ opened: 2026-12-08
 
 ## 当前情况（基线 `93fe26c` 实测）
 
-1. **25 条 React key 告警 / 9 个组件**，见 [BUG-489](../bugs/BUG-489-react-key-warnings-after-tsx-migration.md)。不是本战役的回归（`2e4dcc2` 同形态），但 ts-02 的「修复 2 处」严重低估；`pnpm test` 589 用例全绿，只有 stderr 露头。静态扫描给出 **33 个候选点**，分布在 `panels/{memory-hub,cabinet,routines}-panel.tsx`、`conversation/{session-views,sidebar-slots,matter-cards,ambient-dock}.tsx`、`contract/{cards,primitives}.tsx`。
+1. **25 条 React key 告警 / 9 个组件**，见 [BUG-489](../fixed_bugs/BUG-489-react-key-warnings-after-tsx-migration.md)。不是本战役的回归（`2e4dcc2` 同形态），但 ts-02 的「修复 2 处」严重低估；`pnpm test` 589 用例全绿，只有 stderr 露头。静态扫描给出 **33 个候选点**，分布在 `panels/{memory-hub,cabinet,routines}-panel.tsx`、`conversation/{session-views,sidebar-slots,matter-cards,ambient-dock}.tsx`、`contract/{cards,primitives}.tsx`。
 2. **探针只覆盖 9/16 道门**：`PROBES` 的 `gate:` 取值集中在 `1,2,8,10,11,13,14,15,16`；门 3/4/5/6/7/9/12 没有反向对照，其红路径从未被证明能红。
-3. **契约镜像无机械守卫**：`contract/contracts.ts` 里 6 个与上游同名的接口靠人记得核对（[note](../../notes/implemented/architecture/2026-12-08-client-contract-mirror-boundary.md) 已把这条义务写进 Consequences，但没有任何东西替人执行）。
+3. **契约镜像无机械守卫**：`contract/contracts.ts` 里 6 个与上游同名的接口靠人记得核对（[note](../../../notes/implemented/architecture/2026-12-08-client-contract-mirror-boundary.md) 已把这条义务写进 Consequences，但没有任何东西替人执行）。
 4. **`pre-commit` 快路仍可静默放过告警**：`.oxlintrc.staged.json` 走 `typeAware: false`，而 `lint:staged` 没有 `--deny-warnings`；全量 `pnpm lint` 已收紧，快路没有。
 5. **产品面自本轮改动后未验**：`cdp:journeys`（J1–J12）与 `walk:dirty`（5 视口 + 暗色 + en）自 `57d56fd` 起没跑过。Chrome 已确认可用。
 
 ## 已知与未决
 
-- **ADR 三步核查**：已读 [`docs/policy.md`](../../docs/policy.md)（Gate 6/7 口径）、[`docs/testing.md`](../../docs/testing.md)（禁覆盖率 KPI、禁 retry、验真实执行数）、[`2026-12-03-anti-drift-guardrails.md`](../../notes/implemented/process/2026-12-03-anti-drift-guardrails.md)（新守卫折入既有门禁并接线）。`notes/rejected/` 与 [`_backlog/triggers.md`](../triggers.md) 无相关禁区。
+- **ADR 三步核查**：已读 [`docs/policy.md`](../../../docs/policy.md)（Gate 6/7 口径）、[`docs/testing.md`](../../../docs/testing.md)（禁覆盖率 KPI、禁 retry、验真实执行数）、[`2026-12-03-anti-drift-guardrails.md`](../../../notes/implemented/process/2026-12-03-anti-drift-guardrails.md)（新守卫折入既有门禁并接线）。`notes/rejected/` 与 [`_backlog/triggers.md`](../../triggers.md) 无相关禁区。
 - **已拍板关键细节**：
   - **不替换为 `import type`**：两个上游包（`dsh-client-ui-sidebar-right`、`dsh-client-ui-commands`）未进 `peerDependencies`，且镜像本就是**有意子集**；替换会把依赖面成本和「不该读的字段」一起引进来。改为**机械化核对**而非替换。
   - 镜像守卫放 **Gate 2**（该门已承载客户端契约类检查），读取 `vendor/dsh/**/lib/types/**/*.d.ts`；`pnpm verify` 与 CI 都在 `prepare.sh` 之后运行，产物保证就位，缺失即报红（不 skip）。
@@ -84,7 +85,7 @@ opened: 2026-12-08
 | **S3 · 镜像漂移守卫** | `contractMirrorProblems` + Gate 2 接线 + 正负控 | 已验收 | 守卫接入 Gate 2，首次运行即抓到真问题：`SidebarRightTabActions.openTab` 镜像写成可选而上游必填（consumer 的 `typeof fn === "function"` 是死分支），已改必填并简化调用点；连带发现 4 个测试夹具只 stub 了 `close`，已补齐。3 条单测（忠实投影通过 / 捏造成员红 / 宽松可选性红 / 更窄允许 / 上游缺失或接口改名 fail-closed）通过；`pnpm check` 592/592、17 门全绿 |
 | **S4 · pre-commit 收紧** | `lint:staged` 加 `--deny-warnings` + 负控 | 已验收 | `package.json` `lint:staged` 已带 `--deny-warnings`；负控实测：同一份含 `react-hooks/exhaustive-deps` 违规的 `.tsx` 探针，staged 配置下带 flag 退出 **1**、不带退出 **0** |
 | **S5 · 产品面终验** | `pnpm check:ui` 真跑 | 已验收 | `pnpm check:ui` rc=0，**101s**：client spec 116/116、`verify:fast` 16/16、`cdp:journeys` **ALL 12 JOURNEYS GREEN**（UI + 磁盘 + 会话账本，`consoleProblems=0, exceptions=0, failedRequests=0`）、`walk:dirty` 5 桌面视口 + `390×844` 移动端几何全 `ok:true`、`violations:[]` |
-| **S6 · 收口** | 全链验收、归档、双清单 | 待开始 | — |
+| **S6 · 收口** | 全链验收、归档、双清单 | 已验收 | 终局（Node 24.23.0）：`pnpm check` rc=0 **592/592**（69 文件）+ 17 门 + 0 克隆；`pnpm probe:gates` rc=0 **22/22**；`pnpm check:ui` rc=0 **101s**（12/12 旅程 + 6 视口几何全绿）；`git -C vendor/dsh status --short` 为空 |
 
 ## 关闭条件
 
