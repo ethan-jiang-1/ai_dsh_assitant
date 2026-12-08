@@ -10,7 +10,6 @@ import type {
   V4SourceLinkedReader,
 } from './types'
 
-export const VERIFY_SCRIPT_RE = /\.(?:mjs|js|ts|py|sh)$/iu
 const CITATION_PATH_RE = new RegExp(
   [
     '(?<![@\\w/.-])((?:[\\p{L}\\p{N}_. ()（）%-]+/)+',

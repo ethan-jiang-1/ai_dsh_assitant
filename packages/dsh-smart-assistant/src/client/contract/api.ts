@@ -15,7 +15,7 @@ import type {
   RoutineSpec,
   SeatSpec,
 } from 'cabinet-core/types'
-import { useEffect, useState } from 'react'
+import { useSyncExternalStore } from 'react'
 
 export interface CabinetScheduleSummary {
   id: string
@@ -413,7 +413,5 @@ export function scopeDeliverablesForSession(
   return excludeDirs == null ? state.deliverables : state.deliverables.filter(i => !excludeDirs.has(i.dir))
 }
 export function useCabinetState(store: CabinetClientStore): CabinetStateSnapshot {
-  const [snap, setSnap] = useState<CabinetStateSnapshot>(store.getSnapshot)
-  useEffect(() => { setSnap(store.getSnapshot()); return store.subscribe(() => { setSnap(store.getSnapshot()) }) }, [store])
-  return snap
+  return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
 }

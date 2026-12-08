@@ -579,7 +579,7 @@ export function createHeaderUtility(ctx: ClientContext, store: CabinetClientStor
           data-dsha-util-pill="1"
           className={cls(styles.utilPill, styles.warn, styles.collapsedAlert)}
           title={t(`${count} 件其他事项等你拍板 · 点击前往`, `${pluralEn(count, 'matter', 'matters')} awaiting you · Click to open`)}
-          aria-label={t(`${count} 件其他事项等你拍板`, `${pluralEn(count, 'matter', 'matters')} awaiting you`)}
+          aria-label={t(`${count} 件其他事项等你拍板：${target.title}`, `${pluralEn(count, 'matter', 'matters')} awaiting you: ${target.title}`)}
           onClick={() => { if (safeOpenSession(ctx, target.sessionId, lang)) void store.markMatterSeen(target.matterId).catch(() => {}) }}
         >
           <NStateDot state="warning" size={7} />

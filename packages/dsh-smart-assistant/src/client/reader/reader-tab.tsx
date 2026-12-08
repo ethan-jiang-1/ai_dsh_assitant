@@ -34,8 +34,6 @@ const setTargetCache = (key: string, target?: ReaderTarget): void => {
   } catch { /* optional */ }
 }
 
-export const decodeTarget = decodeReaderResource
-
 const loadPersistedTarget = (key: string): ReaderTarget | undefined => {
   try {
     const raw = safeStorage()?.getItem(READER_STORAGE_PREFIX + key)

@@ -133,13 +133,6 @@ export const createSafeBrandName = (ctx: ClientContext, store: CabinetClientStor
     )
   }
 
-export function CabinetBrandName(): ReactElement {
-  return (
-    <span className={styles.brandName} data-testid="dsha-brand-name">
-      {productBrandTitle(useProductLang())}
-    </span>
-  )
-}
 
 export function createHomeRedirectPanel(ctx: ClientContext, store: CabinetClientStore): () => ReactElement {
   return function CabinetHomeRedirectPanel() {
