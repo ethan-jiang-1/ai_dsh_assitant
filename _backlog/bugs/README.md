@@ -6,7 +6,13 @@
 
 提交只改这个目录：新建 `BUG-<NNN>-<slug>.md`，并在下面的表加一行。号在本文件取，不和 [`../issues/`](../issues/README.md) 的推敲卡混。
 
-**下一个缺陷号**：已分配到 BUG-488，Next BUG ID = 489。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md) 和 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 一起算，取最大号加一。
+**下一个缺陷号**：已分配到 BUG-489，Next BUG ID = 490。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md) 和 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 一起算，取最大号加一。
+
+## 活跃清单
+
+| 卡 | 严重级 | 状态 | 一句话 |
+|---|---|---|---|
+| [BUG-489-react-key-warnings-after-tsx-migration.md](BUG-489-react-key-warnings-after-tsx-migration.md) | P2 | 修复就绪 | client TSX 迁移后仍有 25 条 React key 告警，分布在 9 个组件（`grep -c 'unique "key" prop'` 为基线） |
 
 ## 缺陷卡模板
 

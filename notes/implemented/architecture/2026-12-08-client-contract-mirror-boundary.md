@@ -20,7 +20,8 @@ ts-02 落地 client 三层拓扑时，计划把这些接口「替换为从 `@dee
 
 ## Consequences
 
-- 镜像与上游的同名声明保持形状一致，以 `@deepseek-ai/dsh-client-ui-sidebar-right` / `-ui-commands` 的声明为准：`SidebarRightTabDefinition` 的 `priority` 是**可选**的，并携带 `multiple?` 与 `keepMounted?`。每次改 `contracts.ts` 的结构，顺手核对字段集合与可选性——「手写镜像」的唯一代价就是这一步，不能省。
+- 镜像按**子集投影**写，不是上游声明的副本。14 个接口里 6 个在上游同名存在（`SidebarRightGuideEntry`、`SidebarRightTabDefinition`、`SidebarRightTabActions`、`SidebarRightTabInfo`、`CommandContribution`、`CommandUiContract`），这 6 个的成员与可选性以上游声明为准（`SidebarRightTabDefinition` 的 `priority` 因此是**可选**的，并携带 `multiple?` 与 `keepMounted?`）；另外 8 个（`SlotsRegistry`、`SidebarRightTabsRegistry`、`DirectoryListingView`、`ThemeTokenPair`、`ThemeRegistrySurface`、`CommandSelectOption`、`CommandSessionRef`、`ClientContext`）是本插件对宿主面的自述，上游没有对应类型。
+- 镜像**故意**不抄上游的全部成员：`SidebarRightTabInfo` 不声明 `panel.isFloating`、`tab.signal`、`tab.refreshShortcut`，`SidebarRightTabActions` 不声明 `bindCommands`、`openResource`。不消费的字段进镜像只会鼓励去读它。新增消费某项能力时，先按上游声明补上字段与可选性，再写代码。
 - 新增客户端契约时，先在 `contract/contracts.ts` 声明结构，再由 `board/`、`reader/`、`panels/`、`conversation/` 各域消费；镜像就是本插件对宿主面的单一描述，域代码不得就地复制第二份。
 - 该文件的任何改动都属于契约变更：需要同时检查 Gate 8c/8d 与 `tests/client/` 的槽位装配用例，而不是只改类型。
 - 与 [薄宿主结构不变量与真接缝验证](2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md) 的客户端分层条款是同一条边界的两侧：那份记录槽位、样式与根级单主权的结构守卫，本记录 Layer 0 契约类型的来源。
