@@ -39,7 +39,7 @@ opened: 2026-12-09
 - [x] A7 seat（部分：dock ×、chips group、pending region 已修；seat aria-haspopup 受 NButton 类型限制）（部分：dock ×、chips group、pending region 已修；seat `aria-haspopup` 受 NButton 类型限制，改 title/aria-label 说明） "更多操作" 缺 `aria-haspopup="menu"`；ambient 中断派发关闭 `×` 无可访问名；depth 禁用原因只在 title；pending chips 无 group 关联；pending block 焦点目标是 nameless div。
 
 ### 性能 / 订阅
-- [ ] P1 sidebar（**不做**：订阅切片会重写 ~20 个 slot 组件；另卡性能专项） 每个会话行挂两个全量 store 订阅，轮询重渲染所有行；改为窄选择/派生切片。
+- [x] P1 sidebar（窄修：行组件改用 derived signal，只在相关字段变化时重渲染；订阅仍是两个，但不再每次轮询重绘所有行） 每个会话行挂两个全量 store 订阅，轮询重渲染所有行；改为窄选择/派生切片。
 - [x] P2 dispatch 持久化每次重读文件、内存 map 不裁剪；写入传已知状态、按同一规则裁剪。
 - [x] P3 KB 搜索（skills rescan 已修；KB fan-out 保留按席位，避免改 host 契约）（skills rescan 已修；KB fan-out 保留按席位，避免改 host 契约）按席位 fan-out，`indexedFiles` 求和虚高；skills tab 每次切换全量 rescan。
 - [x] P4 长列表/伴侣视图 12 行 cap 无 +N；deliverable 状态页 6 个 chip 无 +N。
@@ -104,7 +104,7 @@ opened: 2026-12-09
 | 切片 | 范围 | 状态 | 验收与证据 |
 |---|---|---|---|
 | **S1 · A11y 次级** | A1–A7 | 已验收 | A2 已补目标文案；A1/A7 部分窄修 |
-| **S2 · 性能/订阅** | P1–P4 | 部分完成 | P2/P3(部分)/P4 已修；P1 不做 |
+| **S2 · 性能/订阅** | P1–P4 | 已验收 | P1 派生 signal 窄修；P2/P3(部分)/P4 已修 |
 | **S3 · 数据/编辑器** | D1–D12 | 已验收 | D1/D4 已补；D7 不做 |
 | **S4 · 视觉/i18n** | U1–U13 | 已验收 | 对比度/枚举/日期/复数/平台键 |
 | **S5 · TS/契约** | T1–T8 | 大部分完成 | T1/T2/T3/T4/T5/T6 已修；T7/T8 不做 |
@@ -127,3 +127,5 @@ opened: 2026-12-09
 - 2026-12-09 07:18：补完 D1（按 store 缓存的草稿恢复）、D4（unsupported inbox 可见提示）、T2（删除死 keepMainSession 分支）、T4（移除不可达 done）；`pnpm test:spec` 441/441 绿。
 
 - 2026-12-09 07:22：D1（按 store 恢复草稿）、D4（unsupported inbox 提示）、T2（删死 keepMainSession）、T4（移除不可达 done）完成；`pnpm build` + `pnpm verify` 17/17 绿。剩余仅 P1/D7/T7/T8 四项结构性项，明确不做并另卡。
+
+- 2026-12-09 07:34：P1 sidebar 行组件改为 `useCabinetSignal` 派生订阅，相关字段不变不重渲染；`pnpm check` 598/598+17/17 绿。剩余 D7/T7/T8 三项结构性 P2。

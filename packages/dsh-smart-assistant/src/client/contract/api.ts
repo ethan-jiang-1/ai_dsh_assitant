@@ -416,3 +416,7 @@ export function scopeDeliverablesForSession(
 export function useCabinetState(store: CabinetClientStore): CabinetStateSnapshot {
   return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
 }
+export function useCabinetSignal(store: CabinetClientStore, derive: (state: CabinetStateSnapshot) => string): string {
+  const read = (): string => derive(store.getSnapshot())
+  return useSyncExternalStore(store.subscribe, read, read)
+}

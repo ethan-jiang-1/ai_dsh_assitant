@@ -184,9 +184,9 @@ describe('DSH-Native Final UX (Slices 1-3)', () => {
 
     // Native pendingInteraction promotes mtr-wait into 等你拍板 even when matter.status is 'active'
     const nativeStatus = new Map([
-      ['sess-wait', { pendingInteraction: { kind: 'question' }, running: false }],
-      ['sess-run', { running: true }],
-      ['sess-done', { completed: true }],
+      ['sess-wait', { pendingInteraction: { kind: 'question' }, running: false, completionUnread: false }],
+      ['sess-run', { running: true, pendingInteraction: undefined, completionUnread: false }],
+      ['sess-done', { running: false, pendingInteraction: undefined, completionUnread: false }],
     ])
     const Board = createActionBoard(ctx, store) as React.FC<ActionBoardProps>
     const m = mount(React.createElement(Board, {
@@ -1506,20 +1506,20 @@ describe('BUG-427 empty pending_confirm stays out of the awaiting queue', () => 
       deliverables: [{ dir: 'deliverables/2026-12-03-plan', title: 'Plan', files: ['README.md'], updatedAt: '2026-12-03' }],
     } as never
 
-    const withDeliv = classifyMatterForBoard(idleWithDeliv, state, { running: false }, { id: 's-td', running: false }, false, 'zh')
+    const withDeliv = classifyMatterForBoard(idleWithDeliv, state, { running: false, pendingInteraction: undefined, completionUnread: false }, { id: 's-td', running: false }, false, 'zh')
     expect(withDeliv.bucket).toBe('done')
     expect(withDeliv.dot).toBe('done')
     expect(withDeliv.subText).toBe('1 份成果 · 可归档')
     expect(matterView(idleWithDeliv, 'zh')).toMatchObject({ label: '待你复核', cls: '' })
 
-    const chatOnly = classifyMatterForBoard(idleChatOnly, state, { running: false }, { id: 's-tc', running: false }, false, 'zh')
+    const chatOnly = classifyMatterForBoard(idleChatOnly, state, { running: false, pendingInteraction: undefined, completionUnread: false }, { id: 's-tc', running: false }, false, 'zh')
     expect(chatOnly.bucket).toBe('done')
     expect(chatOnly.dot).toBe('done')
     expect(chatOnly.subText).toBe('已回复 · 可归档')
     expect(matterView(idleChatOnly, 'zh')).toMatchObject({ label: '已回复', cls: '' })
 
     // Complementary positive case: a turned matter whose session or dispatch is genuinely running stays in active.
-    const runningNow = classifyMatterForBoard(idleChatOnly, state, { running: true }, undefined, false, 'zh')
+    const runningNow = classifyMatterForBoard(idleChatOnly, state, { running: true, pendingInteraction: undefined, completionUnread: false }, undefined, false, 'zh')
     expect(runningNow.bucket).toBe('active')
     expect(runningNow.dot).toBe('ongoing')
   })

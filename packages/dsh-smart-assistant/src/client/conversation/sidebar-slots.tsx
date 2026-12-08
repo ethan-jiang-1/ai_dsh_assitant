@@ -3,7 +3,7 @@ import { seatInk } from '../contract/cards'
 import { useEffect, type ReactElement, type ReactNode } from 'react'
 import {
   findMatterBySession, findPrimarySeat, findSeatBySession, isDispatchAlert, isDispatchRunning,
-  isMatterUnread, isPrimaryTopicSession, isSeatRunning, pendingOf, useCabinetState, type CabinetClientStore,
+  isMatterUnread, isPrimaryTopicSession, isSeatRunning, pendingOf, useCabinetSignal, useCabinetState, type CabinetClientStore,
 } from '../contract/api'
 import {
   archiveMatterWithToast, clearanceLabel, fmtScheduleAt, injectSlots, lobbyAwaitingTotals,
@@ -23,7 +23,15 @@ export { clearanceLabel, seatBadge, tierLabel }
 export function createSeatLeading(store: CabinetClientStore): (props: { sessionId: string }) => ReactElement | null {
   return function CabinetSeatLeading({ sessionId }) {
     const [, t] = useT()
-    const state = useCabinetState(store)
+    const signal = useCabinetSignal(store, (s) => {
+      const seat = findSeatBySession(s, sessionId)
+      if (seat != null) return `seat:${seat.id}:${String(seat.disabled)}:${String(s.rotatingSeatId === seat.id)}:${String(isSeatRunning(s, seat.id))}:${seat.color}:${seat.badge}`
+      const matter = findMatterBySession(s, sessionId)
+      if (matter != null) return `matter:${matter.matterId}:${matter.status}:${String(isMatterUnread(matter))}:${String((s.activeDispatches ?? []).some(d => d.matterId === matter.matterId))}:${String(matter.pendingQuestion != null)}`
+      return `topic:${sessionId}:${findPrimarySeat(s)?.id ?? ''}`
+    })
+    void signal
+    const state = store.getSnapshot()
     const seat = findSeatBySession(state, sessionId)
     if (seat == null) {
       const matter = findMatterBySession(state, sessionId)
@@ -94,7 +102,15 @@ const MATTER_HOVER_STATUS: Readonly<Record<string, readonly [cls: '' | 'ok' | 'w
 export function createSeatHover(store: CabinetClientStore): (props: { sessionId: string }) => ReactElement | null {
   return function CabinetSeatHover({ sessionId }) {
     const [lang, t] = useT()
-    const state = useCabinetState(store)
+    const signal = useCabinetSignal(store, (s) => {
+      const seat = findSeatBySession(s, sessionId)
+      if (seat != null) return `seat:${seat.id}:${seat.displayName}:${seat.roleSummary}:${seat.preset}:${seat.badge}`
+      const matter = findMatterBySession(s, sessionId)
+      if (matter != null) return `matter:${matter.matterId}:${matter.status}:${String(matter.pendingQuestion != null)}:${String(matterDeliverableDirs(s, matter).length)}`
+      return `none:${sessionId}`
+    })
+    void signal
+    const state = store.getSnapshot()
     const seat = findSeatBySession(state, sessionId)
     if (seat == null) {
       const matter = findMatterBySession(state, sessionId)

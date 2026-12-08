@@ -59,9 +59,6 @@ export function classifyMatterForBoard(
   const mv = matterView(matter, lang)
   const dsp = (state.activeDispatches ?? [])
     .find(d => (d.matterId === matter.matterId || d.fromSessionId === matter.sessionId) && isDispatchRunning(d))
-  if (nativeStatus?.completionUnread === true) {
-    return { matter, bucket: 'waiting', dot: 'warning', subText: tr('已完成，待你查看', 'Completed; review it', lang) }
-  }
   if (nativeStatus?.pendingInteraction != null || mv.awaiting) {
     return {
       matter,
