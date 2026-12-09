@@ -127,4 +127,4 @@
 ## 九、关键决策与已否决路线（唯一正本在 `notes/`）
 
 - **测试与评测决策正本**：[四平面 DSH-First 测试工程与 Opt-in 评测](../notes/implemented/testing/2026-11-29-testing-harness-and-agent-eval-engineering.md) · [插件测试五级台阶内化](../notes/implemented/testing/2026-11-30-dsh-test-ladder-adoption.md) · [提交的多轮会话转录归一化不动点](../notes/implemented/testing/2026-11-30-committed-scenario-transcripts.md) · [薄宿主单责协调、结构防呆与真接缝验证转向](../notes/implemented/architecture/2026-12-05-thin-host-structural-invariants-and-true-seam-verification.md)
-- **已否决禁区（重提前先读重启条件）**：[重型外部 Eval 框架 / 行覆盖 KPI 与 CI retry / 在线浏览器与未校准 VLM 进 PR 阻断门](../notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md)
+- **已否决禁区（重提前先读重启条件）**：[重型外部 Eval 框架 / 行覆盖 KPI 与 CI retry / 在线浏览器与未校准 VLM 进 PR 阻断门](../notes/rejected/testing/2026-11-29-heavy-eval-frameworks-coverage-kpis-and-vlm-pr-gates.md) · [为缩短套件墙钟拆出探针表车道](../notes/rejected/testing/2026-12-09-test-lane-split-for-probe-harness.md)（A/B 证明收益落在负载噪声内；重启条件是「连续 3 次暖跑中位数里该文件 ≥50% 且 ≥15s」）。

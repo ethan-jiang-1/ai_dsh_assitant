@@ -1,18 +1,19 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-09
 ---
 
 # 收口：门禁弱化的三条免费通道——探针/门集合地板、`no-deprecated` 棘轮与 Lint 配置指纹
 
-> 立卡：2026-12-09 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：否 ｜ 审查：agent — 三片全部先红后绿实测（删探针 / 退役门 15 / 新增弃用抑制 / 改 Lint 规则 / 删 staged `extends` 五处都见过红），`pnpm check` 全绿，`pnpm probe:gates` 23/23
+> 立卡：2026-12-09 ｜ 状态：已结 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：implemented ｜ 审查：agent — 三片全部先红后绿实测（删探针 / 退役门 15 / 新增弃用抑制 / 改 Lint 规则 / 删 staged `extends` 五处都见过红），`pnpm check` 全绿，`pnpm probe:gates` 23/23
+> 结论：三处「门禁变弱免费」通道封死——保护地板（门/探针集合闭集）、`no-deprecated` 抑制指纹棘轮（折进门禁 2）、Lint 规则集指纹；未新增门号、未新开 note，决定就地写进 Anti-drift note。附带否决「测试层拆链」（A/B 证伪）。
 > 来源：人类维护者 2026-12-09 要求复核「上游 FAQ 32 的门禁/抑制/绕过经济学能借多少、本仓资产如何、效率对不对」，并在结论后明确「需要显性化到 issue，然后按这个 REPO 的流程来推进」。
 > 调研：[261209-gate-asset-audit.md](../research/261209-gate-asset-audit/261209-gate-asset-audit.md)（十条主张逐条对照、抑制账本实测、负控三层、成本三张账、四个缺口与最便宜修法）· [题名页](../research/261209-gate-asset-audit/README.md)。
 
 **问题与期望结果：** 本仓的门禁资产已经过了「有没有」的阶段，但**变弱是免费的**：删一条负控探针、整门退役、把 `.oxlintrc.json` 某条规则改成 `off`、把一条新的 `no-deprecated` 抑制抄进源码——这四种动作今天都不会让任何东西变红。期望：**门禁与其负控的存在本身需要显式删除**（改基线 = 在 diff 里显形），而不是悄悄消失；同时顺手把上游「存量可留、新增禁止」的行为契约变成机械事实。
-**当前情况：** 结论已定、改动面已逐个文件核实（见 `## 方案与取舍`），尚未动源码。研究题已 `已定性`。
+**当前情况：** 已结。四片全量落地并验收（证据见 `## 切片台账`），2026-12-09 与调研题同变更归档；`pnpm check` 613/613 + 17/17、`probe:gates` 23/23。
 **未决问题：** 无产品层未决项。唯一可再拍的是「测试层拆链」（`gate-sampling.test.ts` 占套件 99% 墙钟）要不要并进本卡——本卡按「不做」处理，理由与设计见 `## 仍未取`。
-**下一步：** S1–S4 已全部落地并验收（证据见 `## 切片台账`）。剩 `## 仍未取` 一项待维护者过目，过目后翻 `可关闭：是` 并同变更归档（卡片 → `_archive/settled_issues/`；调研题最后一个消费者离开 → `_archive/research/`）。
+**下一步：** 无。卡片与调研题均已归档；同类需求重启前先读 [`notes/rejected/testing/2026-12-09-test-lane-split-for-probe-harness.md`](../../../notes/rejected/testing/2026-12-09-test-lane-split-for-probe-harness.md) 的重启条件与 [`anti-drift-guardrails`](../../../notes/implemented/process/2026-12-03-anti-drift-guardrails.md) 的 Decision 表（复发 = 引用本卡开新卡，不重开已结卡）。
 
 ## 外部结果三要素
 
@@ -27,7 +28,7 @@ opened: 2026-12-09
   - `wiring` 元门禁只核「`verify-checks.ts` 导出的核必被 `run.ts` 调用」这一个方向；连核带导出带 check 带文档行一起删，`wiring` 无从发现。
   - `.oxlintrc.json` 无任何指纹或规则集断言（`git grep oxlintrc -- checks tests` 只命中 hook 安装测试）。当前「规格加严」是 `--deny-warnings` 的副产品，`off`/删规则/加 `ignorePatterns`/收窄 `overrides.files` 全部零信号。
   - 15 条 `oxlint-disable-next-line typescript/no-deprecated` 的 `-- 理由` **逐字相同**（`existing reader deferred per 2026-09-09 DSH policy`），而上游同一批符号的 JSDoc 写着 `@deprecated Existing logic may remain unmigrated for now, but new calls are prohibited.`——我们只抄了前半句，后半句没有任何机械手段。
-- **历史 ADR 与否决边界核对**：已按三步找法读 `docs/` 合同直链的 [`notes/implemented/process/2026-12-03-anti-drift-guardrails.md`](../../notes/implemented/process/2026-12-03-anti-drift-guardrails.md)（**该 note 已拥有「把漂移根因固化为机械门禁」这个决定**，本卡全部三项均为其 Decision 表的自然延伸，故 `去向：implemented` = 就地更新，不新建 note）、[`notes/rejected/process/2026-11-30-note-existence-number-and-doc-wordcount-gates.md`](../../notes/rejected/process/2026-11-30-note-existence-number-and-doc-wordcount-gates.md)（否决的是散文数字正则门禁 / PR 存在性门禁 / 配额归档 / 逐文档词数硬门禁，**本卡三项都不碰这四条**）与 [`_backlog/triggers.md`](../triggers.md)（仅「文档词数预算」一行，重启条件是「同一类腐化再出现」，未触发）。
+- **历史 ADR 与否决边界核对**：已按三步找法读 `docs/` 合同直链的 [`notes/implemented/process/2026-12-03-anti-drift-guardrails.md`](../../../notes/implemented/process/2026-12-03-anti-drift-guardrails.md)（**该 note 已拥有「把漂移根因固化为机械门禁」这个决定**，本卡全部三项均为其 Decision 表的自然延伸，故 `去向：implemented` = 就地更新，不新建 note）、[`notes/rejected/process/2026-11-30-note-existence-number-and-doc-wordcount-gates.md`](../../../notes/rejected/process/2026-11-30-note-existence-number-and-doc-wordcount-gates.md)（否决的是散文数字正则门禁 / PR 存在性门禁 / 配额归档 / 逐文档词数硬门禁，**本卡三项都不碰这四条**）与 [`_backlog/triggers.md`](../../triggers.md)（仅「文档词数预算」一行，重启条件是「同一类腐化再出现」，未触发）。
 - **与 `docs/policy.md` §二.5 的关系**：该条要求「新增机械门禁必须直接消灭可复现的产品级缺陷类并配负例红测，不再扩建脱离运行时行为的纯文档/台账元门禁」。本卡三项全部落在既有门禁与测试资产内（**不新增第 17 条门、不新增纯文档门**），符合该条。
 
 ## 方案与取舍
@@ -78,10 +79,10 @@ opened: 2026-12-09
 
 | 切片 | 范围与交付物 | 状态 | 验收与证据 |
 |---|---|---|---|
-| **S1 · 保护地板** | [`gates.baseline.json`](../../checks/verify/gates.baseline.json)、[`gate-probes.baseline.json`](../../tools/maintenance/gate-probes.baseline.json)、[`protection-floor.test.ts`](../../tests/checks/protection-floor.test.ts) | 已验收 | 6/6 绿。反向实测：把探针 `gate-09-探针回落日用-dsh` 改名 → 红并点名「缺失 + 未登记」两侧；把门 15 的 `check(...)` 改名 → 红点名 `15`；恢复后全绿。覆盖 A1–A4 |
-| **S2 · 弃用抑制棘轮** | [`architecture-boundary.ts`](../../checks/gates/architecture-boundary.ts) 新核 + 共享基线校验、[`deprecated-suppressions.baseline.json`](../../checks/gates/deprecated-suppressions.baseline.json)（15 处 / 7 文件）、`verify-checks.ts` + `run.ts` 接线、[`v2-gates.test.ts`](../../tests/checks/v2-gates.test.ts) 六类负例、[`policy.md`](../../docs/policy.md) 门 2 行 | 已验收 | 反向实测：新建 `__probe-deprecated.ts` 注入新抑制 → 门 2 红并点名 `:2: new suppressed deprecated call`，删除后 `verify: 1 checks passed`。负例覆盖新增 / 重复计数 / 迁移留陈旧条目 / 挪行与插入注释不误报 / 他规则不越界 / 非法基线。`pnpm probe:gates` 23/23（门 2 探针仍 CATCH）。覆盖 A5–A7 |
-| **S3 · Lint 配置指纹** | [`lint-config-fingerprint.test.ts`](../../tests/checks/lint-config-fingerprint.test.ts)（指纹 `66fa44cc…` + 两条 options + staged `extends`） | 已验收 | 3/3 绿。反向实测：`no-var` 从 `error` 改 `off` → 指纹红；删 `.oxlintrc.staged.json` 的 `extends` → 红；恢复后绿（配置零残留，`git status` 干净）。覆盖 A8–A9 |
-| **S4 · 收口** | 就地更新 [`anti-drift-guardrails` note](../../notes/implemented/process/2026-12-03-anti-drift-guardrails.md)（Decision 三行 + Consequences + Testing）、[`policy.md`](../../docs/policy.md) 门 2 行、研究题页 `> 产出的卡`、本卡审查记录 | 已验收 | A10：`pnpm check` 全绿（`dup` 首轮抓到新代码克隆 7 行 → 抽共享基线校验后 0 clones）；`pnpm verify` 17/17；`pnpm probe:gates` 23/23；`pnpm typecheck` 干净。附带证据：新测试自身写下的 `as unknown` 被既有棘轮当场抓红（门 2），已改写——棘轮互相咬合成立 |
+| **S1 · 保护地板** | [`gates.baseline.json`](../../../checks/verify/gates.baseline.json)、[`gate-probes.baseline.json`](../../../tools/maintenance/gate-probes.baseline.json)、[`protection-floor.test.ts`](../../../tests/checks/protection-floor.test.ts) | 已验收 | 6/6 绿。反向实测：把探针 `gate-09-探针回落日用-dsh` 改名 → 红并点名「缺失 + 未登记」两侧；把门 15 的 `check(...)` 改名 → 红点名 `15`；恢复后全绿。覆盖 A1–A4 |
+| **S2 · 弃用抑制棘轮** | [`architecture-boundary.ts`](../../../checks/gates/architecture-boundary.ts) 新核 + 共享基线校验、[`deprecated-suppressions.baseline.json`](../../../checks/gates/deprecated-suppressions.baseline.json)（15 处 / 7 文件）、`verify-checks.ts` + `run.ts` 接线、[`v2-gates.test.ts`](../../../tests/checks/v2-gates.test.ts) 六类负例、[`policy.md`](../../../docs/policy.md) 门 2 行 | 已验收 | 反向实测：新建 `__probe-deprecated.ts` 注入新抑制 → 门 2 红并点名 `:2: new suppressed deprecated call`，删除后 `verify: 1 checks passed`。负例覆盖新增 / 重复计数 / 迁移留陈旧条目 / 挪行与插入注释不误报 / 他规则不越界 / 非法基线。`pnpm probe:gates` 23/23（门 2 探针仍 CATCH）。覆盖 A5–A7 |
+| **S3 · Lint 配置指纹** | [`lint-config-fingerprint.test.ts`](../../../tests/checks/lint-config-fingerprint.test.ts)（指纹 `66fa44cc…` + 两条 options + staged `extends`） | 已验收 | 3/3 绿。反向实测：`no-var` 从 `error` 改 `off` → 指纹红；删 `.oxlintrc.staged.json` 的 `extends` → 红；恢复后绿（配置零残留，`git status` 干净）。覆盖 A8–A9 |
+| **S4 · 收口** | 就地更新 [`anti-drift-guardrails` note](../../../notes/implemented/process/2026-12-03-anti-drift-guardrails.md)（Decision 三行 + Consequences + Testing）、[`policy.md`](../../../docs/policy.md) 门 2 行、研究题页 `> 产出的卡`、本卡审查记录 | 已验收 | A10：`pnpm check` 全绿（`dup` 首轮抓到新代码克隆 7 行 → 抽共享基线校验后 0 clones）；`pnpm verify` 17/17；`pnpm probe:gates` 23/23；`pnpm typecheck` 干净。附带证据：新测试自身写下的 `as unknown` 被既有棘轮当场抓红（门 2），已改写——棘轮互相咬合成立 |
 
 ## 风险
 
@@ -92,8 +93,8 @@ opened: 2026-12-09
 
 ## 仍未取
 
-- **维护者过目（不阻断验收，挡归档）**：三项机制都在往「改基线才放行」的方向加税——尤其 G2 让每次调 Lint 规则都要同步改指纹常量。这是有意为之的准入成本，但**交税的意愿只能由维护者拍**。若认为某片不值：删对应测试文件/门禁行 + 在 note 里记一句否决理由即可，成本各在 10 行内。
-- **测试层拆链**（研究 §五 第二张账）：`tests/checks/gate-sampling.test.ts` 一条测试吃掉 `pnpm test` 58.2s 墙钟里的 57.6s（独立 CLI 仅 11s、独立 lane 26s，套内被 10 worker 争用放大 5×），且 CI 另有一条 `pnpm probe:gates` 步骤跑同一份证据。设计已备（移出默认车道保留 2s 门模块守卫 / 或对该文件关并行），但**它会改变本地默认地板覆盖的内容**，属独立决定，本卡不做。需要时另立「测试层拆链」卡，不塞进本卡。
+- **已销项**：2026-12-09 维护者明确「继续推进落地」→ 不再等过目，按流程收口；三项机制一并在同次改动归档。
+- **测试层拆链——测量后否决**（[负知识](../../../notes/rejected/testing/2026-12-09-test-lane-split-for-probe-harness.md)）：A/B 对照证明抽掉该文件后套件反而 30.6s，收益落在负载噪声内；重启条件写在 note 里。留档的原始判据（已被该 A/B 推翻）：当时据一次**冷缓存首跑**认为 `gate-sampling.test.ts` 吃掉套件 58.2s 里的 57.6s、且 CI 另有一条 `pnpm probe:gates` 步骤跑同一份证据，故准备把它移出默认车道或对该文件关并行。
 
 ## 关闭条件
 

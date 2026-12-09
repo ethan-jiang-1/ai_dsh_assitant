@@ -78,7 +78,6 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
 | [事项改口连续性](261209-matter-revision-continuity/README.md) | 同一件事改口 N 次如何不拆成 N 张卡：先查、拿不准就问、没有才新开 | [261209-matter-revision-continuity](../issues/261209-matter-revision-continuity.md) | [261209-matter-revision-continuity.md](261209-matter-revision-continuity/261209-matter-revision-continuity.md) · [sidebar-before.jpg](261209-matter-revision-continuity/sidebar-before.jpg) |
-| [质量门禁与回归测试资产复核](261209-gate-asset-audit/README.md) | 上游 FAQ 32 的门禁/抑制/绕过经济学里，本仓还能借多少；17 门 + 23 探针 + 603 用例的家底与成本账对不对 | 人类维护者本轮决策（G1/G3 落地时由新 issue 卡承接） | [261209-gate-asset-audit.md](261209-gate-asset-audit/261209-gate-asset-audit.md) |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

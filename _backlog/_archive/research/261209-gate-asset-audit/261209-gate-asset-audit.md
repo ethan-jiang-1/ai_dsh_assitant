@@ -7,14 +7,14 @@ intent: 把上游 FAQ 32（门禁/抑制/绕过经济学）与本仓 17 道门�
 
 > 调研时间：2026-12-09 ｜ 基线：`c2caeaf`（master，V2 16 门 + `wiring` 元门禁）｜ 机器：arm64、Node 24.23.0、warm cache
 > 证据：`pnpm verify` / `pnpm test` / `pnpm probe:gates` / `pnpm typecheck` / `pnpm lint` / `pnpm dup` 与 `git grep` 计数，命令见 §八。
-> 未复测：`cdp:journeys`（需 Chrome，本机未起）与 `walk:dirty`；成本沿用 [`docs/reference/commands.md`](../../../docs/reference/commands.md) 既有口径（`pnpm e2e` ~27s、`pnpm e2e:full` ~100s），不当实测引用。
+> 未复测：`cdp:journeys`（需 Chrome，本机未起）与 `walk:dirty`；成本沿用 [`docs/reference/commands.md`](../../../../docs/reference/commands.md) 既有口径（`pnpm e2e` ~27s、`pnpm e2e:full` ~100s），不当实测引用。
 
 ## 结论先行
 
 1. **借鉴空间已经很小。** FAQ 32 拆成 10 条可执行主张，本仓 **5 条已有等价物**——其中 E2 异源裁判 / P2 跳过即失败 / E4 先红后绿 **3 条明确比 DSH 更硬**（用例级 skip 即 fail、采样层负控是 DSH 没有的东西、金样走归一化不动点），E1 判定面分层 / P1 空语料无绿 2 条与 DSH 同级但落成了可执行体；**3 条只做到一半**（抑制账本、准入记录、效力账本），**2 条真空**（入口配置指纹、绕过率度量）。真正值得动手的只有两条半——G1、G2 两条真空 + G3 半条卫生问题（§四）；X4 绕过率度量本仓抑制存量只有 17 处，记了也是给 17 个数记账，不急。
-2. **我们比 DSH 干净，靠的不是自律而是拒了一个 KPI。** DSH 1,732 处抑制标记里 1,070 处是 `v8 ignore`——那是它「逐文件 100% 覆盖率」的直接税。本仓拒了覆盖率 KPI（[`docs/testing.md`](../../../docs/testing.md) §八），于是 `v8 ignore = 0`、`jscpd:ignore = 0`，抑制存量 **17 处**（15 条 `oxlint-disable-next-line` + 2 条测试里的 `@ts-expect-error`）。**否决一个坏指标，比事后建一套抑制审计器便宜一个数量级。**
+2. **我们比 DSH 干净，靠的不是自律而是拒了一个 KPI。** DSH 1,732 处抑制标记里 1,070 处是 `v8 ignore`——那是它「逐文件 100% 覆盖率」的直接税。本仓拒了覆盖率 KPI（[`docs/testing.md`](../../../../docs/testing.md) §八），于是 `v8 ignore = 0`、`jscpd:ignore = 0`，抑制存量 **17 处**（15 条 `oxlint-disable-next-line` + 2 条测试里的 `@ts-expect-error`）。**否决一个坏指标，比事后建一套抑制审计器便宜一个数量级。**
 3. **速度不是问题，分配是。** `pnpm verify` 17 道门 **6.7s**、`lint` 3.8s、`dup` 0.35s，机械门禁便宜到可以忽略；贵的只有 `typecheck` 15.8s 与 `test`（冷缓存 61.7s / 暖缓存 25.9s）。两种口径下 `gate-sampling` 都是套件的**关键路径**（暖 20.9s / 冷 57.6s），而同一份证据在 CI 里还要再跑一次。
-4. **注意力倒挂。** 4/17 道阻塞门守的是可判定性最低的文档/台账面（① 词法层），而 `tests/checks/v2-gates.test.ts` 2304 行里 **1116 行（48%）**在给这 4 道门补解析器与边角用例。[`docs/policy.md`](../../../docs/policy.md) §二.5 已经冻结这类扩张——本复核用数据支持这条冻结，并建议把它从「冻结扩张」升级为「同等注意力换更强判定面」。
+4. **注意力倒挂。** 4/17 道阻塞门守的是可判定性最低的文档/台账面（① 词法层），而 `tests/checks/v2-gates.test.ts` 2304 行里 **1116 行（48%）**在给这 4 道门补解析器与边角用例。[`docs/policy.md`](../../../../docs/policy.md) §二.5 已经冻结这类扩张——本复核用数据支持这条冻结，并建议把它从「冻结扩张」升级为「同等注意力换更强判定面」。
 5. **最贵的资产没有地板。** 23 条负控探针是本仓最强的判定资产（DSH 没有等价物），但删掉一条探针、或整锅端掉一道门（连核带导出带文档行），**全仓不会有一处变红**。门禁可以退役，退役必须留痕——现在这个动作是免费的。
 
 ---
@@ -42,11 +42,11 @@ intent: 把上游 FAQ 32（门禁/抑制/绕过经济学）与本仓 17 道门�
 
 | 主张 | 本仓现状 | 判定 | 证据 |
 |---|---|---|---|
-| E1 判定面分层 | 四平面正交分工 + 五级台阶按事故成本排序，`docs/testing.md` 即宪法 | **已有** | [`docs/testing.md`](../../../docs/testing.md) §一/§五 |
+| E1 判定面分层 | 四平面正交分工 + 五级台阶按事故成本排序，`docs/testing.md` 即宪法 | **已有** | [`docs/testing.md`](../../../../docs/testing.md) §一/§五 |
 | E2 异源裁判 | 多轮金样 `session.vN.jsonl` 既是回放输入又是期望；CI 钉 `DSH_SNAPSHOT=replay` 只读；`refresh` 后 diff 人工过目；「验世界不信自报」写进宪法 | **更强** | `tests/fixtures/scenarios/`；`docs/testing.md` §七 |
-| E3 抑制账本 | 测试区禁文件级 `@ts-nocheck`/`eslint-disable`/`oxlint-disable`；`reportUnusedDisableDirectives: "warn"` + `--deny-warnings` 让失效豁免直接红 | **半个** | [`checks/test/lanes.ts`](../../../checks/test/lanes.ts) `testDirectiveProblems`；`.oxlintrc.json` `options` |
-| E4 先红后绿 | `probe:gates` 23 条探针 × 每探针二态声明（`catch` / `miss`），CI 独立步骤 + 套内再跑一遍；门模块必须 `exit 2` 拒绝裸跑（BUG-118） | **更强** | [`tools/maintenance/probe-gates.ts`](../../../tools/maintenance/probe-gates.ts)；`tests/checks/gate-sampling.test.ts` |
-| P1 空语料无绿 | `nonEmptyCorpusProblems` 13 处守在门 1/2/8/12 的取样点；测试跑器核验真实执行用例数 > 0 | **已有** | [`checks/gates/shared.ts`](../../../checks/gates/shared.ts)；`checks/test/run.ts` |
+| E3 抑制账本 | 测试区禁文件级 `@ts-nocheck`/`eslint-disable`/`oxlint-disable`；`reportUnusedDisableDirectives: "warn"` + `--deny-warnings` 让失效豁免直接红 | **半个** | [`checks/test/lanes.ts`](../../../../checks/test/lanes.ts) `testDirectiveProblems`；`.oxlintrc.json` `options` |
+| E4 先红后绿 | `probe:gates` 23 条探针 × 每探针二态声明（`catch` / `miss`），CI 独立步骤 + 套内再跑一遍；门模块必须 `exit 2` 拒绝裸跑（BUG-118） | **更强** | [`tools/maintenance/probe-gates.ts`](../../../../tools/maintenance/probe-gates.ts)；`tests/checks/gate-sampling.test.ts` |
+| P1 空语料无绿 | `nonEmptyCorpusProblems` 13 处守在门 1/2/8/12 的取样点；测试跑器核验真实执行用例数 > 0 | **已有** | [`checks/gates/shared.ts`](../../../../checks/gates/shared.ts)；`checks/test/run.ts` |
 | P2 跳过 ≠ 通过 | 非 `live` 车道 `skipped > 0` / `todo > 0` 直接 fail（比 DSH 严：DSH 只对门禁聚合做，我们对用例级做）；`BLOCKED` 绝不进绿名单 | **更强** | `docs/testing.md` §七；`testDirectiveProblems` 禁 `.skip`/`.only` |
 | X1 入口指纹 | **无。** `.oxlintrc.json` 可被改成 `off`、被塞进 `ignorePatterns`、`overrides.files` 可被收窄，零信号 | **缺口** | `git grep oxlintrc -- checks tests` 只命中 hook 安装测试 |
 | X2 效力账本 | 半张：测试名里引了 **344 个不同 BUG 号**、门实现里引了 13 个，但没有任何按门的汇总，「这道门今年拦住过几次」要人工 grep | **半个** | `git grep -oh -E 'BUG-[0-9]+' -- tests \| sort -u \| wc -l` → 344 |
@@ -139,24 +139,22 @@ intent: 把上游 FAQ 32（门禁/抑制/绕过经济学）与本仓 17 道门�
 
 **第一张·机械门禁（健康到不该动）**：17 道 6.7s，最贵的 gate 7 3.1s 是双端 scratch 重建（真干活）；`lint` 3.8s 做类型感知全仓扫。这两条的成本与收益完全不成比例地划算，**不建议做任何优化**。
 
-**第二张·测试层（有一笔明显不值）**：
+**第二张·测试层（看着像有一笔明显不值，A/B 测完不成立）**：
 
 | 事实 | 数字 |
 |---|---:|
-| `pnpm test` 总时长 | **25.5s 暖 / 58.2s 冷**（Vitest 口径） |
-| 其中 `gate-sampling.test.ts` 单文件 | **20.9s 暖 / 57.6s 冷**——两种口径下都是全套最长 |
-| 其中 `assembled-web-boot.spec.ts` | 8.1s 暖 / 42.5s 冷 |
 | 同一份证据单独跑（`pnpm probe:gates`） | 11.0s |
 | 同一份证据在 checks lane 里单独跑（冷启动隔离） | 26.0s |
+| `gate-sampling.test.ts` 单文件（套内） | 20.9s / 32.6s / 34.9s（三次暖跑） |
+| 同三次的 `pnpm test` 总时长 | 25.5s / 37.4s / 37.9s |
+| **抽掉该文件后的对照跑** | **30.6s**（71 文件，611 用例） |
 | CI 里它被跑几次 | **2 次**（`pnpm check` 内嵌一次 + 独立 step 一次） |
 
-机制很直白：这条测试自己 spawn 23 个 Node 子进程（每条 `run.ts --gate N`）+ 一次 `git clone`，放进并发 worker 后被争用放大（11s → 21s 暖 / 58s 冷）。冷缓存首跑的 transform 本身就吃掉 64.5s，所以**出仓库后的第一跑观感最差**；而无论冷暖，它都是套件的**关键路径**——`pnpm test` 不可能比它更快。
+**结论被自己的数据推翻了**：先前的「一条测试吃掉 99% 墙钟」来自一次**冷缓存首跑**（58.2s 里 57.6s）——那一跑的 transform 本身就花掉 64.5s，整机都在慢。补做 A/B 后，抽掉这条测试的对照跑反而要 **30.6s**，落在带它时 25.5–37.9s 的同一区间内：**这台机器上套件墙钟是负载主导（±50%），拆链省下的时间淹在噪声里，无法用单次测量证明。**
 
-这不是「门禁太慢」，是**一条元测试把整条链路的墙钟绑死了**，而且它证明的东西与 CI 独立步骤 100% 重合。两条改法（任一即可，都不减证据）：
-1. 把它移出默认车道（新增 `probe` 车道 / 或只在 `--lane checks` 显式请求时跑），套件内保留 2s 的「门模块拒绝裸跑」守卫；CI 独立 step 照旧跑全表 → 本地 `pnpm test` 暖 **25s → 约 8s**、冷 **58s → 约 43s**（下一个瓶颈转为 `assembled-web-boot`）。
-2. 保留在套件内，但要求 vitest 对该文件关闭并行争用（`sequence.concurrent:false` 或单独 project），把它拉回 ~26s。
+一个仍然成立、但不该据此动刀的事实：它**始终是套件里最长的单个文件**，因此它在多数跑里是关键路径；`11s → 21–35s` 的膨胀也确实来自「23 个 Node 子进程 × 并发 worker 争用」。但在没有稳定的 ≥3 次中位数之前，用一次 57.6s 去推动一个车道重构，正是本复核批评别人的那种「没有成本账就做决定」。
 
-再往下一层：`assembled-web-boot.spec.ts`（冷 42.5s / 暖 8.1s）是 8 种语言 × 全客户端真壳组装，用例内串行。改成 `describe.concurrent` 或按 locale 拆文件并行，冷启动的关键路径有希望落到 **~20s 以内**。这属于测试工程，不是门禁治理，但它是「本地反馈环能不能压到 30s 内」的唯一开关。
+**因此本复核把「测试层拆链」判为「测量后否决，暂不动」**，重启条件写进 [`notes/rejected/testing/2026-12-09-test-lane-split-for-probe-harness.md`](../../../../notes/rejected/testing/2026-12-09-test-lane-split-for-probe-harness.md)：当**连续 3 次暖跑的中位数**里该文件 ≥ 套件墙钟的 50%、且 ≥ 15s 时才重启评估。真正眼下值得做的只有一件小事——CI 里 `pnpm check` 与独立 `pnpm probe:gates` 步骤跑的是同一份证据，可以直接并进 `pnpm check`（省一次 11s，不减任何断言），但那属测试工程收口，不改变本复核的任何结论。
 
 **第三张·注意力（这是真正失衡的一张）**：
 
@@ -191,7 +189,7 @@ intent: 把上游 FAQ 32（门禁/抑制/绕过经济学）与本仓 17 道门�
 1. **G1（探针/门集合地板）** —— 最便宜、保护的是最强资产、顺带把「退役留痕」落实。一个 JSON + 30 行断言，无运行成本。
 2. **G3（`no-deprecated` 棘轮）** —— 与现成 `unknown-casts` 棘轮同构，可直接照抄；把上游「新增禁止」变成机械事实。
 3. **G2（`.oxlintrc.json` 指纹）** —— 价值最高但 Agent 痛感最强，建议等 G1/G3 落地后一并做，一次把「配置/基线/探针」三处入口都变成「改了就显形」。
-4. **测试层拆链（gate-sampling 出默认车道）** —— 纯效率，不动证据，收益是本地 `pnpm test` 58s → 43s。
+4. **测试层拆链 —— 测量后否决**（A/B 对照见 §五 第二张账：省下的时间落在负载噪声内）。重启条件与判据住 `notes/rejected/testing/2026-12-09-test-lane-split-for-probe-harness.md`。
 5. **不要做**：任何新的纯文档/台账门（`policy.md` §二.5 已冻结，本复核支持并给出理由：48% 的负控篇幅已经证明这类门的边际成本在上升）。
 
 **如果只做一件事**：做 G1。它把「门禁可以静悄悄变弱」这个唯一的系统性风险堵住，且不需要碰任何现有门。
