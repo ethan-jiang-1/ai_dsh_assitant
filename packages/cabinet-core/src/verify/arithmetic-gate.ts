@@ -131,8 +131,13 @@ export function evaluateArithmeticExpression(expression: string): number | undef
   }
 }
 
+/** Allowed distance between a recomputed and a declared number: relative 1e-9, floored at 1e-9. */
+function toleranceFor(expected: number): number {
+  return Math.max(Math.abs(expected) * 1e-9, 1e-9)
+}
+
 function nearEnough(actual: number, expected: number): boolean {
-  return Math.abs(actual - expected) <= Math.max(Math.abs(expected) * 1e-9, 1e-9)
+  return Math.abs(actual - expected) <= toleranceFor(expected)
 }
 
 /**
@@ -180,7 +185,9 @@ export function checkArithmetic(
       problems.push({
         label,
         reason: 'expression-mismatch',
-        detail: `${label} 声明 ${String(value)}，但算式 "${trimmed.slice(0, 60)}" 求得 ${String(Number(evaluated.toFixed(6)))}`,
+        // BUG-611: show the exact recomputed value (never a rounded copy that can look identical to the
+        // declaration) together with the difference and the tolerance that actually decided the verdict.
+        detail: `${label} 声明 ${String(value)}，但算式 "${trimmed.slice(0, 60)}" 求得 ${String(evaluated)}（差 ${String(Math.abs(evaluated - value))} 超出容差 ${String(toleranceFor(value))}，即相对 1e-9；循环小数请声明约 10 位有效数字并让正文印出同一数字）`,
       })
     }
   }

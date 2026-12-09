@@ -260,7 +260,7 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
     // 2. `verify_deliverable` — all 3 cabinet presets (deterministic arithmetic + memo + citations + freshness)
     disposers.push(agent.ctx.tools.register(defineTool({
       name: 'verify_deliverable',
-      description: 'Deterministically verify a deliverable document or bundle directory: checks decision-memo structure & standing placeholders, declared arithmetic figures & totals, local/URL citation existence & line bounds, optional source-file freshness, relative-link existence with line numbers, `NN-` label ↔ target-filename agreement (mismatches FAIL), and numbered-file sequence continuity (gaps WARN — legitimate merges must be recorded in the directory README; warnings never flip `ok`). Every declared `figures`/`totals` entry needs a `script` that is either a computable expression (`360+120+90`, `(2500*0.03)+2000`) or a shipped file path (`calc.py`): expressions are really evaluated and compared with `value`, paths must exist in the bundle, and prose such as `3.5kg x 168` is REFUSED. Declared numbers must also appear in the document body, and when no figures are declared the receipt says the numbers were not recomputed.',
+      description: 'Deterministically verify a deliverable document or bundle directory: checks decision-memo structure & standing placeholders, declared arithmetic figures & totals, local/URL citation existence & line bounds, optional source-file freshness, relative-link existence with line numbers (links must stay inside the bundle directory — cite other bundles as plain backticked `path:Lx-Ly` text), `NN-` label ↔ target-filename agreement (mismatches FAIL), and numbered-file sequence continuity (gaps WARN — legitimate merges must be recorded in the directory README; warnings never flip `ok`). Every declared `figures`/`totals` entry needs a `script` that is either a computable expression (`360+120+90`, `(2500*0.03)+2000`) or a shipped file path (`calc.py`): expressions are really evaluated and compared with `value`, paths must exist in the bundle, and prose such as `3.5kg x 168` is REFUSED. Declared `value` must match the recomputed result within a relative tolerance of 1e-9 (so a repeating decimal needs about 10 significant digits, e.g. `166.6666667` not `166.666667`), and declared numbers must also appear in the document body verbatim, and when no figures are declared the receipt says the numbers were not recomputed.',
       parameters: {
         file_path: { type: 'string', required: true, description: 'Path to the deliverable Markdown file (or README.md inside a deliverable directory).' },
         workspace: { type: 'string', description: 'Base workspace directory for resolving relative citations (defaults to session cwd).' },
@@ -355,7 +355,9 @@ export function installVerifyTools(ctx: Context, host: CabinetHostService): void
         const linkCheck = checkRelativeLinks(markdown, fileDir)
         for (const p of linkCheck.problems) {
           issues.push(p.reason === 'missing'
-            ? `broken relative link "${p.target}" (L${p.line}): file does not exist`
+            // BUG-610: "missing" also covers a directory and a target outside the bundle (BUG-141/192). One
+            // wording for all three keeps the receipt from being an existence oracle for outside paths.
+            ? `broken relative link "${p.target}" (L${p.line}): not a regular file inside this bundle — it is missing, a directory, or outside the bundle (links cannot leave the bundle; cite another bundle as plain backticked \`path:Lx-Ly\` text instead of a link)`
             : `label mismatch (L${p.line}): "${p.label}" points at "${p.target}" — the label's number disagrees with the target file's number`)
         }
         // Sequence continuity (BUG-102): gaps WARN; legitimate merges must be recorded in the README.
