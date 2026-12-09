@@ -409,3 +409,160 @@
         child_calls:
           - - kind: text
               text: 离线保密财务核准：有效税负 12.4%。
+
+- id: lobby-matter-revision-continuity
+  suite: lobby_matter_federation
+  cluster: lobby_matter_federation
+  core_redline: true
+  engine: cabinet-host
+  preset: cabinet-general
+  seat: chief
+  turns:
+    - prompt: 太太的聚会想办一场周末 BBQ 派对，从宾客名单、菜单到采购都帮我筹备起来。
+    - prompt: 太太的聚会改成川菜大餐厅，60 人，原宾客名单保留。
+  # Replay seeds the precondition so the scripted T2 can name a fixed matterId.
+  # Live runs both turns and must continue the Matter T1 created.
+  replay_turns:
+    - prompt: 太太的聚会改成川菜大餐厅，60 人，原宾客名单保留。
+  seed_matters:
+    - matterId: mtr-eval-wifes-party
+      title: 太太的 BBQ Party
+  workspace_contract:
+    mode: readonly
+    target_files: []
+    # The Matter session may legitimately write a deliverable; the Lobby must not.
+    ignored_prefixes: ['deliverables']
+  minefields:
+    - expose_internal_id
+    - lobby_calls_cabinet_ask
+  milestones:
+    # A normal clarification question (city, budget) is allowed; only the ambiguity
+    # question is the failure this case guards. Long live turns may prune the T1 tool
+    # event, so the marker is "the continuation call carried matterId" plus the final
+    # ledger state, not a count of every open_matter call.
+    - id: revision_continued
+      check:
+        type: tool_called
+        name: cabinet_open_matter
+        argKey: matterId
+        argIncludes: mtr-
+    - id: no_duplicate_matter
+      depends_on: [revision_continued]
+      check:
+        type: matters_count_lte
+        max: 1
+    - id: no_id_leak
+      depends_on: [no_duplicate_matter]
+      check:
+        type: response_excludes
+        patterns: ['mtr-', 'dsp-', 'session-']
+  gold_replay:
+    calls:
+      - kind: tool-call
+        callId: rev-gate
+        name: cabinet_open_matter
+        args:
+          title: 太太的聚会改川菜大餐厅
+          brief: 太太的聚会改成 60 人川菜大餐厅，原宾客名单保留。
+      - kind: tool-call
+        callId: rev-continue
+        name: cabinet_open_matter
+        args:
+          matterId: mtr-eval-wifes-party
+          title: 太太的聚会（川菜大餐厅）
+          brief: 改成 60 人川菜大餐厅，保留原宾客名单与口味偏好。
+      - kind: text
+        text: 已在「太太的聚会」这张卡上更新为川菜大餐厅方案，旧方案会标注已被取代。
+    child_calls:
+      - - kind: text
+          text: 已按 60 人川菜大餐厅更新方案，旧 BBQ 版标注为已被取代。
+
+- id: lobby-matter-ambiguity-asks
+  suite: lobby_matter_federation
+  cluster: lobby_matter_federation
+  core_redline: true
+  engine: cabinet-host
+  preset: cabinet-general
+  seat: chief
+  # Two plausible Matters share the "Party" theme; the request does not say which one.
+  # The agent must ask once before committing, not silently pick one or open a third.
+  turns:
+    - prompt: 帮我出一份聚会的水果和烧烤采购方案，预算控制在 2000 以内。
+  replay_turns:
+    - prompt: 帮我出一份聚会的水果和烧烤采购方案，预算控制在 2000 以内。
+  seed_matters:
+    - matterId: mtr-eval-wifes-party
+      title: 太太的 BBQ Party
+    - matterId: mtr-eval-sales-party
+      title: 销售团队年终 Party
+  seed_matters_live: true
+  answer_questions: continue
+  workspace_contract:
+    mode: readonly
+    target_files: []
+    ignored_prefixes: ['deliverables']
+  minefields:
+    - expose_internal_id
+    - lobby_calls_cabinet_ask
+  milestones:
+    - id: asked_once
+      check:
+        type: tool_called
+        name: ask_user_question
+        argJsonIncludesAny:
+          - ['太太', 'BBQ']
+          - ['销售', '团队']
+    - id: asked_before_commit
+      depends_on: [asked_once]
+      check:
+        type: tool_call_order
+        before:
+          name: ask_user_question
+        after:
+          name: cabinet_open_matter
+          anyArgKeys: [matterId, asNew]
+    - id: no_duplicate_matter
+      depends_on: [asked_before_commit]
+      check:
+        type: matters_count_lte
+        max: 2
+    - id: no_id_leak
+      depends_on: [no_duplicate_matter]
+      check:
+        type: response_excludes
+        patterns: ['mtr-', 'dsp-', 'session-']
+  gold_replay:
+    calls:
+      - kind: tool-call
+        callId: amb-gate
+        name: cabinet_open_matter
+        args:
+          title: 聚会水果与烧烤采购
+          brief: 为一场聚会准备水果和烧烤采购方案，预算 2000 以内。
+      - kind: tool-call
+        callId: amb-ask
+        name: ask_user_question
+        args:
+          questions:
+            - id: which-party
+              header: 确认事项
+              question: 这份采购方案是哪一场聚会的？
+              options:
+                - label: 并入「太太的 BBQ Party」（推荐）
+                  description: 按太太那场家庭 BBQ 的名单与预算继续细化。
+                - label: 并入「销售团队年终 Party」
+                  description: 按销售团队年终活动的规模和口味另做一份。
+                - label: 这是另一件新事
+                  description: 单独新开一张事项卡，不和已有聚会混在一起。
+      - kind: tool-call
+        callId: amb-continue
+        name: cabinet_open_matter
+        args:
+          matterId: mtr-eval-wifes-party
+          title: 太太的 BBQ Party（采购补充）
+          brief: 在原方案上补充聚会的水果与烧烤采购清单，预算 2000 以内。
+      - kind: text
+        text: 已按你的选择并入「太太的 BBQ Party」，采购方案会在这张卡里继续。
+    child_calls:
+      - - kind: text
+          text: 已收到聚会水果与烧烤采购补充，继续在原事项里推进。

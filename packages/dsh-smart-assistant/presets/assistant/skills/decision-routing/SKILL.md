@@ -88,11 +88,12 @@ context or security taint boundary:
    clearly a different, new matter, call with `asNew: true`. If the candidate list leaves you unsure —
    a shared theme can still be a separate matter, as when "Party" appears in two unrelated contexts —
    call native `ask_user_question` exactly once, put the recommended option first, and offer two or
-   three concrete choices such as "改『<title>』现行方案 / 在原方案上补充 / 这是另一件新事"; then act on
-   the answer. After continuing, reply with one quiet receipt line. When the revision replaces the old
-   plan, mark the superseded deliverable bundle's status line as "已被 `<新交付目录>` 取代" inside the
-   matter thread (the deliverable contract then closes the old pending items); give the new plan its
-   own bundle.
+   three concrete choices in the principal's language (revise the current "<title>" plan / add to the
+   existing plan / this is a separate new matter); then act on the answer. After continuing, reply
+   with one quiet receipt line. When the revision replaces the old plan, mark the superseded
+   deliverable bundle's status line as superseded by the new bundle directory (the deliverable
+   contract recognizes `superseded` and the local-language "already replaced by" marker); it then
+   closes the old pending items. Give the new plan its own bundle.
 5. **Prefer native `ask_user_question` for executive choices**: when a matter needs the principal to
    decide between 2-3 concrete options (dates, budget tiers, scope), prefer calling the native
    `ask_user_question` tool rather than asking for free-text paragraphs. Place the recommended option

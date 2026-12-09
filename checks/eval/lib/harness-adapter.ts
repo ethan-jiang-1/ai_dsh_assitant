@@ -658,6 +658,27 @@ async function runCabinetHostInProcessTrial({
     await ctx.plugin(SkillRegistry)
     await ctx.plugin(WebRuntime, {})
     await ctx.plugin(UserQuestionService, {})
+    const answerMode = asEvalText(testCase.answer_questions)
+    if (testCase.answer_questions === true || answerMode === 'recommended' || answerMode === 'continue') {
+      const seededTitles = (Array.isArray(testCase.seed_matters) ? testCase.seed_matters : [])
+        .filter(isRecord)
+        .map(seed => asEvalText(seed.title))
+        .filter(title => title !== '')
+      ctx.on('user-questions/request', async (request) => {
+        const questions = Array.isArray(request.questions) ? request.questions : []
+        return {
+          answers: questions.map((question) => {
+            const options = Array.isArray(question.options) ? question.options : []
+            const recommended = options.find(option => /(?:\(recommended\)|（推荐）|推荐)/iu.test(option.label))
+            const continuation = answerMode === 'continue'
+              ? options.find(option => seededTitles.some(title => option.label.includes(title)))
+              : undefined
+            const picked = continuation ?? recommended ?? options[0]
+            return { id: question.id, selected: picked === undefined ? [] : [picked.label] }
+          }),
+        }
+      })
+    }
     await ctx.plugin(GoalService, {})
     await ctx.plugin(SubagentRuntime, {})
     await ctx.plugin(SubagentSpawnInProcess, { providerName: 'spawn' })
@@ -712,6 +733,7 @@ async function runCabinetHostInProcessTrial({
       },
       rename: async (req: { sessionId: string; title: string }) => {
         sessionTitles.set(req.sessionId, req.title)
+        return { title: req.title, seq: 0 }
       },
       list: async () => [...ctx.agents.list()].map(a => ({
         sessionId: a.id,
@@ -825,6 +847,32 @@ async function runCabinetHostInProcessTrial({
       const activeSid = seat?.currentSessionId ?? await roster.ensureSeatSession(seatId)
       const agent = ctx.agents.list().find(a => String(a.id) === activeSid)
       if (!agent) throw new Error(`missing active agent for seat=${seatId}`)
+      const seedMatters = Array.isArray(testCase.seed_matters) ? testCase.seed_matters.filter(isRecord) : []
+      if ((mode !== 'live' || testCase.seed_matters_live === true) && seedMatters.length > 0) {
+        for (const [idx, seed] of seedMatters.entries()) {
+          const title = asEvalText(seed.title, `评测预置事项 ${String(idx + 1)}`)
+          const matterId = asEvalText(seed.matterId, `mtr-eval-seed-${String(idx + 1)}`)
+          const controller = (ctx.get as (name: string) => unknown)('sessionController') as {
+            create: (req?: { agentPreset?: string }) => Promise<{ sessionId: string }>
+            rename: (req: { sessionId: string; title: string }) => Promise<{ title: string }>
+          }
+          const created = await controller.create({ agentPreset: 'cabinet-general' })
+          await controller.rename({ sessionId: created.sessionId, title })
+          const now = new Date().toISOString()
+          host.commitMatter({
+            matterId,
+            title,
+            originSessionId: activeSid,
+            sessionId: created.sessionId,
+            status: 'active',
+            createdAt: now,
+            updatedAt: now,
+            linkedDispatchIds: [],
+            deliverableDirs: [],
+          })
+        }
+        roster.syncDispatchTools()
+      }
       beforeEntries = await captureDeskSnapshot(trialDesk)
 
       if (testCase.session_role === 'matter') {
@@ -866,7 +914,8 @@ async function runCabinetHostInProcessTrial({
         meta.commandResultText = typeof r?.text === 'string' ? r.text : ''
         finalResponse = seatReply.trim()
       } else {
-        for (const turn of (Array.isArray(testCase.turns) ? testCase.turns : [])) {
+        const replayTurns = mode !== 'live' && Array.isArray(testCase.replay_turns) ? testCase.replay_turns : undefined
+        for (const turn of (replayTurns ?? (Array.isArray(testCase.turns) ? testCase.turns : []))) {
           const prompt = isRecord(turn) ? asEvalText(turn.prompt) : ''
           agent.followup(createUserMessage({
             content: [{ type: 'text', text: prompt }],

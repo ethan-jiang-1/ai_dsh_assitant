@@ -91,7 +91,7 @@ function openMatterSkipsCrossSeatApproval(
     originSessionId,
     ...(args.asNew === true ? { asNew: true } : {}),
   })
-  return decision.needsChoice === true
+  return decision.needsChoice
 }
 
 export function installIfcHooks(ctx: Context, host: CabinetHostService): void {

@@ -389,7 +389,7 @@ describe('AC-09: combinatorial pass@k / pass^k, first-attempt retry masking, and
       }
       expect(parsed.ok).toBe(true)
       expect(parsed.configAudit.suitesCount).toBe(8)
-      expect(parsed.casesCount).toBe(31)
+      expect(parsed.casesCount).toBe(33)
       expect(parsed.judgeCalibration).toBeDefined()
       expect(parsed.judgeCalibration.advisoryOnly).toBe(true)
       expect(parsed.judgeCalibration.blockingPrAllowed).toBe(false)

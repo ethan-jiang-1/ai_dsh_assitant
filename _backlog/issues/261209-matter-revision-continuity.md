@@ -13,7 +13,7 @@ opened: 2026-12-09
 **问题与期望结果：** 主人对同一件事改口时，主理人总是新开一张事项卡（真实台账 13 张卡 ≈ 6–7 件事），左栏一排「同样有效」的卡，分不清哪版是现行方案。期望：主理人立项前先对照已有事项；明显是同一件事就续在原事项里（标题随现行方案更新、旧方案标「已被取代」）；拿不准就用原生选项芯片问主人一次；对不上才新开。
 **当前情况：** 方案已定，改动面已逐文件核实（见下）；尚未动源码。
 **未决问题：** 无产品层未决项（三项开放点已由 Owner 裁决，见调研 §七）。
-**下一步：** S1a/S1b/S2/S3 已验收；继续 S4（评测底座、两条 eval、`product.md`、owner note、`pnpm check`/`e2e`/live）。
+**下一步：** S1a/S1b/S2/S3/S4 已验收（代码、评测、合同与 note 同变更）；剩最后一项人判断——维护者实机走一次「改口」与一次「似像非像」，确认问法与回执语气后翻 `可关闭：是` 并同变更归档。
 
 ## 外部结果三要素
 
@@ -101,8 +101,8 @@ opened: 2026-12-09
 | A6 | 同轮一拆多不被拦 | 确定性 | 同一轮同一来源会话连续两次新建（第一次无事项） | 第二次直接新建，不出 `needs_choice` | 下一轮再立无关事项 → 第一件进候选 | 同上 + eval `lobby-multi-matter-split-2` 回放仍绿 |
 | A7 | 主人亲手新建不受门控 | 编排 | 有事项时 `POST /api/cabinet.matter create` | 直接新建 | — | `tests/host/cabinet-routes.spec.ts` |
 | A8 | `needs_choice` 不出幽灵卡 | 编排 | 客厅一轮内含 `needs_choice` 结果 + 随后的续接结果 | turnTail 只渲染续接那张卡；toolview 对 `needs_choice` 只出一行核对态 | 普通新建 / `reused=true` 渲染不变 | `tests/client/action-board-and-native-ux.spec.ts` |
-| A9 | 明显改口时续接而非新建 | 模型 | eval 两轮：T1 立「太太的 BBQ Party」；T2「太太的聚会改成川菜大餐厅，60 人」 | T2 `cabinet_open_matter` 带 `matterId`；事项数 = 1 | 负里程碑：T2 不调 `ask_user_question` | `checks/eval/cases/cluster_lobby_matter_handoff.yaml` 新例 + grader 补 `matters_count_lte`；回放 + `pnpm eval -- --mode live`（缺 Key 显式 SKIP，不算通过） |
-| A10 | 似像非像时问一次 | 模型 | eval 两轮：T1 立「太太的 BBQ Party」；T2「帮我出一份户外 Party 的水果和烧烤采购方案」 | T2 调用 `ask_user_question`，选项含续接与新建两类 | 未先问就新建 / 未先问就续接 → 失败 | 同上 |
+| A9 | 明显改口时续接而非新建 | 模型 | eval：回放 seed 一件「太太的 BBQ Party」；live 两轮（T1 立项、T2「改成川菜大餐厅，60 人）」 | T2 以 `matterId` 续接（原生标题全等复用亦可）；事项数不增 | T2 新建第二件 / 全程不续接 → 失败；普通澄清提问不算负例 | `lobby-matter-revision-continuity`：`tool_called` 带 `matterId` + `matters_count_lte: 1`；replay 3/3 + live 3/3 |
+| A10 | 似像非像时问一次 | 模型 | eval：预置两件相似事项（「太太的 BBQ Party」「销售团队年终 Party」），一轮不明所指的「聚会水果和烧烤采购」请求 | 先调 `ask_user_question`，选项同时含两件标题与「另一件新事」；作答后并入选中事项，事项数不增 | 未问就选一件 / 未问就新建 / 问后仍新建 → 失败 | `lobby-matter-ambiguity-asks`：`tool_called`（选项含两件标题）+ `tool_call_order`（先问后提交）+ `matters_count_lte: 2`；replay 3/3 + live 3/3（首次 2/3，重试后 3/3） |
 | A11 | 提示与 schema 快照一致 | 编排 | — | prompt / tool-schema 快照夹具随本次文案重生且评审过 diff | — | `tests/host/prompt-and-schema-snapshot.spec.ts` |
 | A12 | 冻结旅程不回归 | 编排 | — | 12 条真浏览器旅程全绿（J1 客厅立项在空台账下不触发门控） | — | `pnpm e2e` |
 
@@ -116,7 +116,7 @@ opened: 2026-12-09
 | **S1b · Lite-IFC 预判** | `ifc-hooks.ts` + `wouldGateOpenMatter` 接线 | 同 spec A1c | 已验收 | 被门控的外部 `initialSeat` 不产生审批；`asNew` 重试稳定出一次 `ask`；`matterId` 续接不出审批 |
 | **S2 · 客户端选择器** | `matter-cards.tsx`：turnTail 跳过 `needs_choice`，toolview 只画一行核对态 | `tests/client/action-board-and-native-ux.spec.ts` A8a–A8c | 已验收 | 24/24 绿；turnTail 只渲染续接那张卡；toolview 一行「核对已有事项…」无展开钮；普通 / `reused` 不变 |
 | **S3 · 提示文案与快照** | `decision-routing/SKILL.md` 第 4 条、`snapshot.ts` 客厅分诊句、prompt/schema 夹具 | 快照 spec + 场景转录 | 已验收 | refresh 8/8、replay 两次零 diff；仅 `cabinet-general` 三个夹具漂移（tool schema + 分诊句 + request header）；场景转录 5/5 不漂；负控「旧 schema 金样跑 replay」实测红 |
-| **S4 · 评测、文档与 note** | grader 3 项、harness `seed_matters`/`replay_turns`/`answer_questions`、eval 2 例、`product.md` P1、owner note 就地扩写 | `cluster_lobby_matter_handoff.yaml` + grader/harness + host/client spec 回归 | 待开工 | replay 两例绿；live（待 Q3）真模型证据；`pnpm check` + `pnpm e2e` 绿 |
+| **S4 · 评测、文档与 note** | grader `matters_count_lte` / `tool_call_order` / `argJsonIncludesAny`、harness `seed_matters` / `seed_matters_live` / `replay_turns` / `answer_questions`（含 `continue` 模式）、workspace contract `ignored_prefixes`、eval 2 例、`product.md` P1、owner note 就地扩写 | `cluster_lobby_matter_handoff.yaml` + grader/harness/workspace-diff + host/client spec 回归 | 已验收（除人判断） | replay 三例（含 `lobby-multi-matter-split-2`）全绿；live A9 3/3、A10 3/3；`pnpm check` 622/622 + 17 gates；`pnpm e2e` 12/12；待维护者实机人判断 |
 
 ### 负控记录（实际跑红，2026-12-09）
 

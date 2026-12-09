@@ -813,7 +813,7 @@ export class CabinetRosterService extends Service {
           if (value.needsChoice === true) {
             const candidates = value.candidates ?? []
             const lines = candidates
-              .map(c => `- ${c.matterId ?? ''} | ${c.title ?? ''} | ${c.status ?? ''}${c.archived === true ? ' (archived ≤30d — will reopen)' : ''} | ${c.updatedAt ?? ''}`)
+              .map(c => `- ${c.matterId} | ${c.title} | ${c.status}${c.archived === true ? ' (archived ≤30d — will reopen)' : ''} | ${c.updatedAt}`)
               .join('\n')
             return [{
               type: 'text',

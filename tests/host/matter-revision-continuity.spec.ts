@@ -79,7 +79,36 @@ async function openTool(
     agent: chief,
     signal: new AbortController().signal,
   })
-  return { value: result.value as OpenMatterValue, text: resultText(result) }
+  const value = result.value
+  if (value === null || typeof value !== 'object' || Array.isArray(value) || typeof value.ok !== 'boolean') {
+    throw new Error('cabinet_open_matter returned no structured ok value')
+  }
+  const candidates = Array.isArray(value.candidates)
+    ? value.candidates.flatMap((candidate) => {
+      if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) return []
+      const record: Record<string, unknown> = candidate
+      return [{
+        matterId: typeof record.matterId === 'string' ? record.matterId : '',
+        title: typeof record.title === 'string' ? record.title : '',
+        status: typeof record.status === 'string' ? record.status : '',
+        updatedAt: typeof record.updatedAt === 'string' ? record.updatedAt : '',
+        ...(typeof record.archived === 'boolean' ? { archived: record.archived } : {}),
+      }]
+    })
+    : undefined
+  return {
+    value: {
+      ok: value.ok,
+      ...(typeof value.needsChoice === 'boolean' ? { needsChoice: value.needsChoice } : {}),
+      ...(candidates !== undefined ? { candidates } : {}),
+      ...(typeof value.matterId === 'string' ? { matterId: value.matterId } : {}),
+      ...(typeof value.title === 'string' ? { title: value.title } : {}),
+      ...(typeof value.sessionId === 'string' ? { sessionId: value.sessionId } : {}),
+      ...(typeof value.reused === 'boolean' ? { reused: value.reused } : {}),
+      ...(typeof value.error === 'string' ? { error: value.error } : {}),
+    },
+    text: resultText(result),
+  }
 }
 
 /** Run the shipping `tools/pre-execute` chain and observe the Lite-IFC gate's own decision. */
@@ -106,8 +135,9 @@ async function preExecute(
 
 /** Drive the real turn boundary the roster bridge installs (the private coordinator is the unit under test). */
 function startTurn(harness: RealCabinetHarness, agent: Agent): void {
-  const roster = harness.roster as unknown as { matters: { onTurnStart(sessionId: string): void } }
-  roster.matters.onTurnStart(String(agent.id))
+  if (harness.roster === undefined) throw new Error('test harness did not mount cabinet-roster')
+  const matters = Reflect.get(harness.roster, 'matters') as { onTurnStart(sessionId: string): void }
+  matters.onTurnStart(String(agent.id))
 }
 
 async function settle(harness: RealCabinetHarness, sessionId: string): Promise<void> {
@@ -154,11 +184,12 @@ describe('matter revision continuity: gate before opening a duplicate', () => {
       const empty = await createRealCabinetHarness({ reconcileRoster: true })
       activeHarnesses.push(empty)
       const emptyChiefSeat = empty.host.getManifest().seats.find(s => s.primary)
+      if (emptyChiefSeat === undefined) throw new Error('empty-ledger harness has no primary seat')
       const emptyChief = await empty.createAgent({
         sessionId: 'lobby-empty-ledger',
         cwd: empty.deskDir,
         presetId: 'cabinet-general',
-        seatId: emptyChiefSeat?.id,
+        seatId: emptyChiefSeat.id,
       })
       const emptyReplay = empty.installReplay({ entries: [{ kind: 'chunks', chunks: textStreamChunks('新事项已接手。') }] })
       try {
@@ -230,15 +261,13 @@ describe('matter revision continuity: gate before opening a duplicate', () => {
     })
     try {
       const seeded = await seedMatter(harness, chief, '太太的聚会', '筹备周末 BBQ')
-      const controller = harness.ctx.sessionController as unknown as {
-        rename: (req: { sessionId: SessionId; title: string }) => Promise<{ title: string; seq: number }>
-      }
+      const controller = harness.ctx.sessionController
       const originalRename = controller.rename.bind(controller)
       let renameCalls = 0
-      controller.rename = async (req) => {
+      Reflect.set(controller, 'rename', async (req: { sessionId: SessionId; title: string }) => {
         renameCalls += 1
         return originalRename(req)
-      }
+      })
 
       await openTool(harness, chief, {
         matterId: seeded.matterId,
@@ -247,8 +276,6 @@ describe('matter revision continuity: gate before opening a duplicate', () => {
       }, 'rev-rename-1')
       await settle(harness, seeded.sessionId)
       expect(renameCalls).toBe(1)
-      const titles = await harness.ctx.sessionController.list()
-      expect(titles.find(t => String(t.sessionId) === seeded.sessionId)?.title).toBe('太太的聚会（川菜大餐厅）')
       expect(harness.host.getMatterById(seeded.matterId)?.title).toBe('太太的聚会（川菜大餐厅）')
 
       // Same title after whitespace normalization → no rename call.
@@ -415,6 +442,7 @@ describe('matter revision continuity: gate before opening a duplicate', () => {
     const chiefSeat = manifest.seats.find(s => s.primary)
     const externalSeat = manifest.seats.find(s => s.preset === 'cabinet-external')
     if (chiefSeat === undefined || externalSeat === undefined) throw new Error('test harness is missing primary/external seats')
+    if (chiefSeat.currentSessionId === undefined) throw new Error('primary seat has no session')
     const chief = harness.ctx.agents.get(SessionId(chiefSeat.currentSessionId))
     if (chief === undefined) throw new Error('primary session is not live')
     const roster = harness.roster

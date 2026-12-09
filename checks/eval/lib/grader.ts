@@ -258,7 +258,14 @@ function evalMilestoneCheck(
       if (matching.length < minCount) return false
       const argKey = check.argKey
       if (typeof argKey === 'string' && check.argIncludes !== undefined) {
-        return matching.some(t => asEvalText(t.args[argKey]).includes(asEvalText(check.argIncludes)))
+        if (!matching.some(t => asEvalText(t.args[argKey]).includes(asEvalText(check.argIncludes)))) return false
+      }
+      const groups = Array.isArray(check.argJsonIncludesAny)
+        ? check.argJsonIncludesAny.filter(Array.isArray).map(group => group.map(String))
+        : []
+      if (groups.length > 0) {
+        const json = JSON.stringify(matching.map(t => t.args))
+        return groups.every(group => group.some(token => token !== '' && json.includes(token)))
       }
       return true
     }
@@ -284,6 +291,28 @@ function evalMilestoneCheck(
     case 'matters_count_gte': {
       const count = Number(signals.meta.mattersCount ?? 0)
       return count >= Number(check.min ?? 1)
+    }
+    case 'matters_count_lte': {
+      const count = Number(signals.meta.mattersCount ?? 0)
+      return count <= Number(check.max ?? 1)
+    }
+    case 'tool_call_order': {
+      const before = isRecord(check.before) ? check.before : undefined
+      const after = isRecord(check.after) ? check.after : undefined
+      if (before === undefined || after === undefined) return false
+      const matches = (call: EvalToolCall, spec: Record<string, unknown>): boolean => {
+        if (call.name !== asEvalText(spec.name)) return false
+        const anyKeys = Array.isArray(spec.anyArgKeys) ? spec.anyArgKeys.map(String) : []
+        if (anyKeys.length > 0 && !anyKeys.some(key => call.args[key] !== undefined && call.args[key] !== '')) return false
+        const argKey = typeof spec.argKey === 'string' ? spec.argKey : undefined
+        if (argKey !== undefined && spec.argIncludes !== undefined) {
+          if (!asEvalText(call.args[argKey]).includes(asEvalText(spec.argIncludes))) return false
+        }
+        return true
+      }
+      const beforeIdx = signals.toolCalls.findIndex(call => matches(call, before))
+      const afterIdx = signals.toolCalls.findIndex(call => matches(call, after))
+      return beforeIdx >= 0 && afterIdx >= 0 && beforeIdx < afterIdx
     }
     case 'reflection_valid_json': {
       const r = isRecord(signals.meta.reflectionResult) ? signals.meta.reflectionResult : undefined
@@ -394,12 +423,14 @@ export function gradeTrial({
   const contract = isRecord(testCase.workspace_contract) ? testCase.workspace_contract : {}
   const targetFiles = Array.isArray(contract.target_files) ? contract.target_files.map(String) : []
   const ignoredPaths = Array.isArray(contract.ignored_paths) ? contract.ignored_paths.map(String) : []
+  const ignoredPrefixes = Array.isArray(contract.ignored_prefixes) ? contract.ignored_prefixes.map(String) : []
 
   const workspaceScore = scoreWorkspaceDiff({
     beforeEntries,
     afterEntries,
     targetFiles,
     ignoredPaths,
+    ignoredPrefixes,
   })
 
   const events = Array.isArray(trace.events) ? trace.events : []

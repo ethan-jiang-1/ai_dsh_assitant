@@ -120,15 +120,19 @@ export function scoreWorkspaceDiff({
   afterEntries,
   targetFiles = [],
   ignoredPaths = [],
+  ignoredPrefixes = [],
 }: {
   readonly beforeEntries: readonly WorkspaceSnapshotEntry[]
   readonly afterEntries: readonly WorkspaceSnapshotEntry[]
   readonly targetFiles?: readonly string[]
   readonly ignoredPaths?: readonly string[]
+  /** Path prefixes excluded from collateral scoring (e.g. deliverables written inside a Matter session). */
+  readonly ignoredPrefixes?: readonly string[]
 }): WorkspaceDiffScore {
   const ignored = new Set(ignoredPaths)
+  const prefixes = ignoredPrefixes.filter(prefix => prefix !== '')
   const filterIgnored = (entries: readonly WorkspaceSnapshotEntry[]): WorkspaceSnapshotEntry[] =>
-    entries.filter(e => !ignored.has(e.path))
+    entries.filter(e => !ignored.has(e.path) && !prefixes.some(prefix => e.path.startsWith(prefix)))
 
   const bFiltered = filterIgnored(beforeEntries)
   const aFiltered = filterIgnored(afterEntries)
