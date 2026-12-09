@@ -77,7 +77,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| （当前无活跃研究题） | — | — | 已归档研究题见 [`../_archive/research/README.md`](../_archive/research/README.md) |
+| [事项改口连续性](261209-matter-revision-continuity/README.md) | 同一件事改口 N 次如何不拆成 N 张卡：先查、拿不准就问、没有才新开 | [261209-matter-revision-continuity](../issues/261209-matter-revision-continuity.md) | [261209-matter-revision-continuity.md](261209-matter-revision-continuity/261209-matter-revision-continuity.md) · [sidebar-before.jpg](261209-matter-revision-continuity/sidebar-before.jpg) |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 
