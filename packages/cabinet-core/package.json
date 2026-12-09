@@ -1,6 +1,6 @@
 {
   "name": "cabinet-core",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Zero-DSH-dependency pure domain kernel for dsh-smart-assistant V2 (safety, verification, roster, knowledge, brain, and IFC).",
   "private": true,
   "type": "module",

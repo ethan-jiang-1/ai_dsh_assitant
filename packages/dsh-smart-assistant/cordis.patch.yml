@@ -1,4 +1,4 @@
-# V2 Cabinet Composition Patch (`dsh-smart-assistant` 0.3.0)
+# V2 Cabinet Composition Patch (`dsh-smart-assistant` 0.3.1)
 #
 # Architecture:
 # - Host split: universal `cabinet-host` (bare package name, carries browser client half; Web + Headless)

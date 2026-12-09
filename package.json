@@ -1,6 +1,6 @@
 {
   "name": "ai-dsh-assistant",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "Dev root for dsh-smart-assistant V2: configurable desktop cabinet of isolated long-lived advisors over DSH.",
   "type": "module",

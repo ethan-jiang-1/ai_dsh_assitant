@@ -16,7 +16,7 @@ packages/
 │       ├── brain/                 # 幂等种子（.cabinet-desk）、文件脑、结构化 Delegatable Peer Roster、中文 2-gram 召回、200 行守卫、来源分轨记忆提案与无工具巩固
 │       └── ifc/                   # 纯同步 checkHardGuard、动态 confidentialRead + 精细知识密级/可信度与载荷检测 IFC、单事项污点隔离、5 条件 WriteApprover、侧文件审计与离线 cabinet_calc
 │
-└── dsh-smart-assistant/           # 对外唯一分发包名（0.3.0）；构建期 tsdown 内联 cabinet-core
+└── dsh-smart-assistant/           # 对外唯一分发包名（0.3.1）；构建期 tsdown 内联 cabinet-core
     ├── cordis.patch.yml           # 通用 cabinet-host + Web 专有 cabinet-roster + 3 档物理预设（含 .cabinet-desk 隔离、ui-chat compact 视图与原生 ui-skill 隐藏）
     ├── tsdown.node.config.ts      # Node ESM + .d.ts 内联 cabinet-core（dts.resolve）
     ├── tsdown.config.ts           # Browser CJS 模块工厂封装包（__ModuleLoader__.load + CSS Modules → lib/client/index.js）
