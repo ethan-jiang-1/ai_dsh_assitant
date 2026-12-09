@@ -28,16 +28,16 @@ harness commands. This skill selects this repo's commands.
   untouched files stay untouched — `Mb == 0`) rather than only checking UI confirmation banners or
   assistant prose. For model-behavior claims, never rely on `n=1` or aggregate averages alone;
   require `repeat >= 3`, no-cache isolation, `pass^k`, and per-case regression checks.
-- **Name the lane by its test root.** This repo has four Vitest lanes (`checks/test/lanes.mjs`): `spec`
+- **Name the lane by its test root.** This repo has four Vitest lanes (`checks/test/lanes.ts`): `spec`
   (`pnpm test:spec`, covering `tests/core/`, `tests/host/`, `tests/client/`, `tests/composition/`), `e2e`
-  (`pnpm test:e2e`, covering `*.e2e.{ts,mjs}`), `checks` (`pnpm test:checks`, covering `tests/checks/`),
+  (`pnpm test:e2e`, covering `*.e2e.ts`), `checks` (`pnpm test:checks`, covering `tests/checks/`),
   and `live` (`tests/live/*.live.e2e.ts`, real API smoke; included in default `pnpm test`, where it
   self-skips without a key and prints a visible `SKIP`). `pnpm test` runs `pnpm build` first and
   then all four Vitest lanes (`checks`, `spec`, `e2e`, `live`).
 - **Browser rendering is not proven by unit tests alone.** `tests/client/*.spec.ts` exercises the
   slot registrations, Cabinet panel, and `SourceLinkedReader` in Vitest, which is fast and repeatable
   but does not render the live DSH bundle. When changing browser layout, routes, or client slots,
-  also run `pnpm start` (`webui-preflight.mjs`) plus `pnpm walk:dirty` (isolated dirty-state CDP
+  also run `pnpm start` (`webui-preflight.ts`) plus `pnpm walk:dirty` (isolated dirty-state CDP
   walk checking UI↔disk reconciliation, opaque dock banners, raw `<!--` leaks, and Reader fidelity)
   or `pnpm cdp:journeys` / `pnpm shots`.
 - **Sweep sibling surfaces before closing a fix.** When fixing a bug in a UI control, security
@@ -52,7 +52,7 @@ harness commands. This skill selects this repo's commands.
   `pnpm release-smoke` read `packages/dsh-smart-assistant/lib/`; without `pnpm build` they test
   yesterday's artifact and can go green anyway.
 - **A new gate without a red fixture is a claim, not a guard.** Introduce the regression in
-  `tests/checks/v2-gates.test.mjs`, watch it fail, then verify green.
+  `tests/checks/v2-gates.test.ts`, watch it fail, then verify green.
 - **Never touch `vendor/dsh/` (charter hard floor).** Confirm `git -C vendor/dsh status --porcelain` is empty, `vendor/dsh` remains on detached HEAD at its pinned tag, and Gate 5 passes (`pnpm verify:fast` now runs it every time); any workaround or fix belongs strictly in this repo's packages. Pin changes happen ONLY upon an explicit, deterministic human request and ONLY via upstream sync (`pnpm sync-dsh -- --tag <tag> --confirm-human-sync`).
 - **Report only what actually ran.** A blocked or skipped check is reported as blocked with its
   reason; it never joins the green list.
@@ -68,13 +68,13 @@ harness commands. This skill selects this repo's commands.
 - **An evidence set that covers one state cannot catch a state bug.** When a claim is conditional
   ("only when X"), the evidence must include the **complementary case** (not-X), not one more
   instance of X.
-- **Point instrument checks at the target, not at the runner.** `webui-preflight.mjs` checks the
+- **Point instrument checks at the target, not at the runner.** `webui-preflight.ts` checks the
   served instance through its authenticated cookie (boot graph, bundle registration, Remote
   namespaces); it must not be pointed at a different instance or an unrelated DSH home.
 
 ## Change-surface supplemental gates (beyond `pnpm check`)
 
-`pnpm check` (`typecheck` → `test` → `verify`) is the universal floor, NOT the ceiling for packaging, browser, or script surfaces:
+`pnpm check` (`typecheck` → `lint` → `dup` → `test` → `verify`) is the universal floor, NOT the ceiling for packaging, browser, or script surfaces:
 
 | If your diff touches… | Mandatory extra verification before commit/push |
 |---|---|
@@ -87,6 +87,6 @@ Optional local safety net: `pnpm install-hooks -- --install` wires `.git/hooks/p
 
 ## Finish line
 
-`pnpm check` (`typecheck` → `test` → `verify`) is the floor for every slice. Add the extra live
+`pnpm check` (`typecheck` → `lint` → `dup` → `test` → `verify`) is the floor for every slice. Add the extra live
 rows from [docs/testing.md](../../../docs/testing.md) and the table above that actually catch *this*
 regression, and stop there.

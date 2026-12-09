@@ -11,19 +11,13 @@
 import * as React from 'react'
 import { fireEvent, render, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { CabinetClientStore } from '../../packages/dsh-smart-assistant/src/client/api'
-import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/chrome/i18n'
-import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
+import { CabinetClientStore } from '../../packages/dsh-smart-assistant/src/client/contract/api'
+import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/contract/i18n'
 import {
   createDeliverableGrowthAction,
   createGrowthTurnTail,
-} from '../../packages/dsh-smart-assistant/src/client/growth-slots'
-import { createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
-
-bindClientRequire((spec: string) => {
-  if (spec === 'react') return React
-  throw new Error(`unexpected require(${spec})`)
-})
+} from '../../packages/dsh-smart-assistant/src/client/conversation/growth-slots'
+import { createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel'
 
 function makeJsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -106,7 +100,7 @@ describe('V6 Slice 2 growth client slots', () => {
     const TurnTail = createGrowthTurnTail(store)
     const view = render(React.createElement(TurnTail as unknown as React.FC<{ turn: number; useChat: <T>(s: (snap: unknown) => T) => T }>, {
       turn: 1,
-      useChat: <T,>(sel: (snap: unknown) => T) => sel(fakeSnap),
+      useChat: <T>(sel: (snap: unknown) => T) => sel(fakeSnap),
     }))
 
     expect(view.getByTestId('dsha-growth-card-gp-100')).toBeTruthy()
@@ -204,20 +198,20 @@ describe('V6 Slice 2 growth client slots', () => {
       expect(/[\u4e00-\u9fff]/u.test(view.getByTestId('dsha-memhub-kb').textContent ?? '')).toBe(false)
 
       fireEvent.click(view.getByTestId('dsha-memhub-tab-skills'))
-      await waitFor(() => expect(view.getByTestId('dsha-memhub-skill-board-memo')).toBeTruthy())
+      await waitFor(() =>{  expect(view.getByTestId('dsha-memhub-skill-board-memo')).toBeTruthy() })
       expect(/[\u4e00-\u9fff]/u.test(view.getByTestId('dsha-memhub-skills').textContent ?? '')).toBe(false)
 
       fireEvent.click(view.getByTestId('dsha-memhub-skill-edit-board-memo'))
       fireEvent.change(view.getByTestId('dsha-memhub-skill-body'), { target: { value: '# Board Memo\n\n1. Updated step.' } })
       fireEvent.click(view.getByTestId('dsha-memhub-skill-save'))
-      await waitFor(() => expect(calls.some(c => c.url === 'api/cabinet.growth' && c.body?.action === 'save-skill')).toBe(true))
+      await waitFor(() =>{  expect(calls.some(c => c.url === 'api/cabinet.growth' && c.body?.action === 'save-skill')).toBe(true) })
 
       fireEvent.click(view.getByTestId('dsha-memhub-skills-export'))
-      await waitFor(() => expect(view.getByTestId('dsha-memhub-skills-export-box')).toBeTruthy())
+      await waitFor(() =>{  expect(view.getByTestId('dsha-memhub-skills-export-box')).toBeTruthy() })
 
       fireEvent.click(view.getByTestId('dsha-memhub-tab-deliverables'))
       fireEvent.click(view.getByTestId('dsha-memhub-golden-2026-12-06-q4'))
-      await waitFor(() => expect(calls.some(c => c.url === 'api/cabinet.growth' && c.body?.action === 'toggle-golden' && c.body?.dir === '2026-12-06-q4')).toBe(true))
+      await waitFor(() =>{  expect(calls.some(c => c.url === 'api/cabinet.growth' && c.body?.action === 'toggle-golden' && c.body?.dir === '2026-12-06-q4')).toBe(true) })
     } finally {
       unbind()
     }

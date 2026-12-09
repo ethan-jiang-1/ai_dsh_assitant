@@ -23,7 +23,7 @@ pnpm sweep                # 预览 runtime/tmp/ 过期临时文件（加 --apply
      pnpm diagnose --live                   # 或：pnpm dev:probe [--json]
      ```
 2. **第一档 · 现场秒查（5 秒，产品态与开发态通用，零消耗 Token）**：
-   - 会话内直接输入 `/cabinet-diagnostics`（支持 `status` / `dispatches` / `taint` / `logs [n]`），实时查看工作台目录、席位绑定、在途/中断异步派单、Lite-IFC 污点、`memoryRev`、收件箱状态与常驻 Cordis exporter 捕获的最近 `cabinet:*` 宿主日志（内存环 + `<DSH_HOME>/logs/cabinet-host.log` 回退）；
+   - 会话内直接输入 `/cabinet-diagnostics`（支持 `status` / `inspect` / `dispatches` / `taint` / `logs [n]`），实时查看工作台目录、席位绑定、在途/中断异步派单、Lite-IFC 污点、`memoryRev`、收件箱状态与常驻 Cordis exporter 捕获的最近 `cabinet:*` 宿主日志（内存环 + `<DSH_HOME>/logs/cabinet-host.log` 回退）；
    - 打开原生 **Settings → Plugins → Plugin Inventory** 核对实际挂载行与三档预设。
 3. **第二档 · 开发态实时深潜（零脚本，不污染产品包）**：
    - 使用 dev-only 调试 overlay 启动，开启原生 `ui-trajectory` + 官方 `experimental-inspector`（`captureFetch: true`）与 `session-inspector`：
@@ -45,7 +45,7 @@ pnpm sweep                # 预览 runtime/tmp/ 过期临时文件（加 --apply
 |---|---|
 | `pnpm verify` 报 Gate 7 `lib/` 陈旧 | 改了 `src/` 未重建：执行 `pnpm build` |
 | `pnpm verify` 报 Gate 12 `cabinet-core` 泄漏 | 检查 `tsdown.node.config.ts` 的 `deps.alwaysBundle` 与 `dts.resolve` 是否含 `'cabinet-core'` |
-| `dev-task` 报 pending 服务 | 检查 `tools/dev/overlays/profile-patch-headless.yml` 是否将 `cabinet-roster` 置为 `disabled: true` |
+| `dev-task` 报 pending 服务 | 检查 `packages/dsh-smart-assistant/headless.patch.yml` 是否将 `cabinet-roster` 置为 `disabled: true` |
 | 旧 V1 profile 升级后报 `agent-preset/not-found` | 运行 `bash tools/dev/setup.sh`（dev）或 `node packages/dsh-smart-assistant/bootstrap.mjs --cleanup-legacy` 清理旧 `selectedDefault: assistant` |
 | 界面不跟随浏览器深浅色（深色浏览器里仍是浅色） | 该 profile 的 `cordis.patch.yml` 存了一条显式外观偏好（`ui-theme` 的 `preference: light`/`dark`），它会一比一压过 `prefers-color-scheme`；交接块「外观：」与 preflight 的 `theme:` 行会说明这一点。在 Settings → 外观 选「跟随系统」即回到跟随——这是持久化选择，不是启动参数 |
 | `vendor/dsh` 产物缺失导致起不来 | 执行 `bash tools/dev/prepare.sh`（或 `pnpm repair-vendor`） |
@@ -58,13 +58,13 @@ pnpm sweep                # 预览 runtime/tmp/ 过期临时文件（加 --apply
 | 顶层目录 | 定位 | 所有者 | 清理策略 |
 |---|---|---|---|
 | `runtime/harness-home/` | 隔离 Dev Home（profiles、凭据、sessions、`cabinet/`） | `tools/dev/setup.sh`、`pnpm dsh` | 持久态；`pnpm sweep` 永不碰，需要复位时重建 profile 或显式清理 |
-| `runtime/state/` | 运行中控制面账本（`start/instance-*.json`、`server.log`） | `tools/dev/start.sh`、`tools/dev/instance.mjs` | 活态控制面；由启停脚本自管 |
+| `runtime/state/` | 运行中控制面账本（`start/instance-*.json`、`server.log`） | `tools/dev/start.sh`、`tools/dev/instance.ts` | 活态控制面；由启停脚本自管 |
 | `runtime/reports/` | 可审阅离线报告（`evals/*.json`、`coverage/`） | `pnpm eval`、`pnpm test:coverage` | 通过 `pnpm sweep --reports [--keep-reports 5] --apply` 按最新份数轮替 |
-| `runtime/tmp/` | 纯临时、可随时回收的 scratch 根 | `tools/dev/tmp.mjs`、测试、探针 | 全部可由 `pnpm sweep` 回收 |
+| `runtime/tmp/` | 纯临时、可随时回收的 scratch 根 | `tools/dev/tmp.ts`、测试、探针 | 全部可由 `pnpm sweep` 回收 |
 
 `runtime/tmp/` 内部只允许两类目录，**禁止直接往 `runtime/tmp/` 根部丢散装 `.log`/`.txt` 文件或随机名目录**：
 
-- **固定工具槽**（登记于 [`tools/dev/tmp.mjs`](../../tools/dev/tmp.mjs) `RUNTIME_TMP_BUCKETS`，Gate 10 禁止脚本绕过手拼）：`vitest/`（测试 `TMPDIR` 与 worker home）、`host/`（`pnpm dsh` `TMPDIR`）、`build-check/`、`verify-bundle/`、`gate-probes/`、`cdp/`（`chrome-profile/`、`shots/`、`frozen/`、`ux-walk/` 等）、`release/`、`evals/`、`npm-cache/`；
+- **固定工具槽**（登记于 [`tools/dev/tmp.ts`](../../tools/dev/tmp.ts) `RUNTIME_TMP_BUCKETS`，Gate 10 禁止脚本绕过手拼）：`vitest/`（测试 `TMPDIR` 与 worker home）、`host/`（`pnpm dsh` `TMPDIR`）、`build-check/`、`verify-bundle/`、`gate-probes/`、`cdp/`（`chrome-profile/`、`shots/`、`frozen/`、`ux-walk/` 等）、`release/`、`evals/`、`npm-cache/`；
 - **手工 / Agent 临时排查槽**：`runtime/tmp/scratch/<topic>/`（脚本里通过 `scratchDir('<topic>')` 获取）。
 
 日常清扫套路：

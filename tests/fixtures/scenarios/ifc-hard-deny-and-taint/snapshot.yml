@@ -1,0 +1,6 @@
+version: 1
+scenario: ifc-hard-deny-and-taint
+profile: headless
+recording: authored
+header:
+  class: cabinet-general

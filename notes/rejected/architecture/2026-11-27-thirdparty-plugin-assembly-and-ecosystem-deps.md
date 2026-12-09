@@ -23,7 +23,7 @@ Status: rejected — 34 个生态样本一手源码审计证实 70% 高星「轻
 
 - **核心零第三方重包 + 只借 15 处源码机制内化进 `cabinet-core/` 与极薄适配层**——**采纳**。把 10 个轻量样本中的纯机制（中文 2-gram 词法召回、无工具复盘、首轮冻结热记忆头、`conflictFreeze`、五条件精确 `WriteApprover`、单轮写预算、冷唤醒走 `sessionController` 避 `agents.resume()`）用千行级自研代码掌控主权，运行期 npm 依赖仅留 `yaml`（见 [`docs/architecture.md`](../../../docs/architecture.md) 与 [V2 纪元切代](../../implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md)）。
 - **把少数干净轻插件（如 `@nagi-ovo/dsh-visualize`、`dsh-plugin-notify-sounds`、`@eduwork/dsh-mail`）或官方可选扩展（`browser-use` / `voice-input-bundle`）编进核心 `cordis.patch.yml`**——否决。即使是零依赖且许可证干净的插件，也只允许作为**独立可选 overlay** 按需外挂（卸载后核心 100% 正常工作），绝不污染核心发布闭包（见 [`docs/contracts/presets.md`](../../../docs/contracts/presets.md) §二与门禁 8）。
-- **引入社区 Office / 浏览器替代包取代 DSH 原生能力**——否决。Office 右栏预览直接复用 `web-app` 内置 `office-to-pdf`，无 Shell 席位文档读取由受围栏保护的只读 `read_document` 补齐；浏览器扩展仅在独立隔离 overlay 中成对挂载官方 `browser-use` + `playwright-mcp` 并硬锁 `--isolated`。
+- **引入社区 Office / 浏览器替代包取代 DSH 原生能力**——否决。Office 右栏预览直接复用 `web-app` 内置 `office-kit`（0.2.1 原名 `office-to-pdf`），无 Shell 席位文档读取由受围栏保护的只读 `read_document` 补齐；浏览器扩展仅在独立隔离 overlay 中成对挂载官方 `browser-use` + `playwright-mcp` 并硬锁 `--isolated`。
 
 ## 重启条件
 

@@ -13,25 +13,25 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { isInsideDir, resolveCanonicalSync, resolvePrimarySeat } from 'cabinet-core'
 import type { CabinetRosterService } from '../roster-bridge.ts'
 import type { CabinetHostService } from '../service.ts'
-import { errorMessage, jsonRes, readJsonBody, routeErrorResponse } from './shared.ts'
+import { errorMessage, jsonRes, readIdAndActionBody, readJsonBody, routeErrorResponse } from './shared.ts'
 
-export async function handleInbox(ctx: Context, host: CabinetHostService, roster: CabinetRosterService, request: Request): Promise<Response> {
-  const body = await readJsonBody(request)
-  if (body === undefined || typeof body.id !== 'string' || body.id.trim() === '') {
-    return jsonRes({ ok: false, error: 'id and action are required.' }, 400)
-  }
-  const action = body.action
-  if (action !== 'dismiss' && action !== 'dispatch') {
-    return jsonRes({ ok: false, error: 'action must be dismiss or dispatch.' }, 400)
-  }
+export async function handleInbox(
+  ctx: Context,
+  host: CabinetHostService,
+  roster: CabinetRosterService,
+  request: Request,
+): Promise<Response> {
+  const parsed = await readIdAndActionBody(request, ['dismiss', 'dispatch'] as const, 'action must be dismiss or dispatch.')
+  if (!parsed.ok) return parsed.response
+  const { body, id: arrivalId, action } = parsed
   roster.scanInboxNow()
-  const arrival = roster.findInboxArrival(body.id.trim())
+  const arrival = roster.findInboxArrival(arrivalId)
   if (arrival === undefined) {
     // Reject obvious path traversal attempts with 403
-    if (body.id.includes('..') || body.id.startsWith('/')) {
+    if (arrivalId.includes('..') || arrivalId.startsWith('/')) {
       return jsonRes({ ok: false, error: 'Inbox path outside workspace boundary.' }, 403)
     }
-    return jsonRes({ ok: false, error: `Inbox file not found: ${body.id}` }, 404)
+    return jsonRes({ ok: false, error: `Inbox file not found: ${arrivalId}` }, 404)
   }
 
   const inboxRoot = resolveCanonicalSync(join(host.deskDir, 'inbox'), host.deskDir)
@@ -43,6 +43,9 @@ export async function handleInbox(ctx: Context, host: CabinetHostService, roster
   if (action === 'dismiss') {
     roster.dismissInboxArrival(arrival.id)
     return jsonRes({ ok: true, inboxArrivals: roster.getInboxArrivals() })
+  }
+  if (arrival.status !== 'new') {
+    return jsonRes({ ok: false, error: `Inbox file was already ${arrival.status}; refusing to dispatch twice.` }, 409)
   }
 
   const customPrompt = typeof body.prompt === 'string' && body.prompt.trim() !== '' ? body.prompt.trim() : undefined

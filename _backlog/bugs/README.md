@@ -6,7 +6,13 @@
 
 提交只改这个目录：新建 `BUG-<NNN>-<slug>.md`，并在下面的表加一行。号在本文件取，不和 [`../issues/`](../issues/README.md) 的推敲卡混。
 
-**下一个缺陷号**：已分配到 BUG-444，Next BUG ID = 445。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md) 和 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 一起算，取最大号加一。
+**下一个缺陷号**：已分配到 BUG-609，Next BUG ID = 610。本目录、[`../_archive/fixed_bugs/`](../_archive/fixed_bugs/README.md) 和 [`../_archive/suspended_bugs/`](../_archive/suspended_bugs/README.md) 一起算，取最大号加一。
+
+## 活跃清单
+
+| 卡 | 严重级 | 状态 | 一句话 |
+|---|---|---|---|
+| （当前无活跃缺陷） | — | — | — |
 
 ## 缺陷卡模板
 
@@ -83,3 +89,4 @@ frontmatter `status` 是当前阶段的唯一家；状态行镜像它（`状态�
 
 | Bug | 标题 | 严重级 | 发现 |
 |---|---|---|---|
+| （当前无活跃缺陷） | — | — | — |

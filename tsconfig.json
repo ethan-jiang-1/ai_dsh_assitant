@@ -1,8 +1,12 @@
 {
-  // 仓库级根配置：不直接发文件；`pnpm typecheck` 委派各包 `tsc --noEmit` 及 `tsconfig.test.json` / `tsconfig.scripts.json`。
+  // 仓库级 Solution Root：不直接编译或发射文件；`pnpm typecheck` 委派各子配置，
+  // `oxlint --type-aware`（tsgolint）沿 `references` 解析包、测试与脚本程序上下文。
   "extends": "./tsconfig.base.json",
-  "compilerOptions": {
-    "noEmit": true
-  },
-  "include": []
+  "files": [],
+  "references": [
+    { "path": "./packages/cabinet-core/tsconfig.json" },
+    { "path": "./packages/dsh-smart-assistant/tsconfig.json" },
+    { "path": "./tsconfig.test.json" },
+    { "path": "./tsconfig.scripts.json" }
+  ]
 }

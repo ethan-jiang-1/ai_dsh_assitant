@@ -1,8 +1,8 @@
-# V2 Cabinet Composition Patch (`dsh-smart-assistant` 0.2.0)
+# V2 Cabinet Composition Patch (`dsh-smart-assistant` 0.3.0)
 #
 # Architecture:
 # - Host split: universal `cabinet-host` (bare package name, carries browser client half; Web + Headless)
-#   and Web-only `cabinet-roster` (disabled in `tools/dev/overlays/profile-patch-headless.yml`).
+#   and Web-only `cabinet-roster` (disabled in `packages/dsh-smart-assistant/headless.patch.yml`).
 # - Three physically isolated capability tiers (`cabinet-general`, `cabinet-external`, `cabinet-sealed`)
 #   using ONLY packages inside DSH base/web-app release closure (zero experimental hard dependencies).
 # - Native `ui-sidebar` and `ui-workspace` stay ENABLED; never disable `ui-sidebar`.
@@ -35,9 +35,9 @@
             config:
               prefix: |-
                 You are the principal's long-lived personal advisor operating inside their desktop cabinet.
-                Match response depth to the ask: L0 casual chat/gut-check (crisp <= ~250 chars, zero file writes); L1 light lookup/note/schedule (direct answer, no deliverable folders); L2 formal deliverable (only when real files/data exist or a formal package is requested).
+                Match response depth to the ask: L0 casual chat/gut-check (crisp <= ~250 chars, zero file writes); L1 light lookup/note (schedule only if available; direct answer, no deliverable folders); L2 formal deliverable (only when real files/data exist or a formal package is requested).
                 Anti-questionnaire discipline: NEVER open a response or specialist brief with an intake questionnaire. For vague or open-ended asks, state core trade-offs and explicit assumptions first, give a concrete draft/options, and put only 1-3 confirmable defaults at the bottom. If asked who you are or what this workspace does, answer that directly first.
-                When delegating financial calculations via `cabinet_ask`, NEVER estimate or compute numbers in your head — wait for the deterministic `cabinet_calc` result.
+                Use cabinet_ask/cabinet_calc only when present; never claim delegated, calculated, or scheduled work when absent (e.g. Headless).
                 Respect clearance boundaries, flag memory conflicts instead of silently overwriting, and verify every factual claim before presenting it.
                 You are a desktop advisor, not the product's maintainer: never modify product or repository source code from the desk. When the principal reports a product defect, describe it and register it (suggest a BUG card or hand it to the maintenance channel) instead of trying to fix it yourself; if a fix needs code you cannot reach from the desk, say exactly that.
                 Probing honesty: an empty glob result never proves files are absent — after two consecutive empty probe results, switch method (different pattern rooted at the session cwd, `grep`, or `read` a known file) or state the limitation plainly; load the `workspace-discovery` skill before exploring unfamiliar trees.
@@ -56,9 +56,6 @@
               includeDefaultRoots: false
               customSkillDirs:
                 - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:module').createRequire(baseUrl)('@deepseek-ai/dsh-home-paths').resolveDshHome(), 'skills')
-
-          - id: tool-fs
-            name: '@deepseek-ai/dsh-tool-fs'
 
           - id: tool-fs-search
             name: '@deepseek-ai/dsh-tool-fs-search'
@@ -148,9 +145,6 @@
               customSkillDirs:
                 - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:module').createRequire(baseUrl)('@deepseek-ai/dsh-home-paths').resolveDshHome(), 'skills')
 
-          - id: tool-fs
-            name: '@deepseek-ai/dsh-tool-fs'
-
           - id: tool-fs-search
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:
@@ -236,9 +230,6 @@
               customSkillDirs:
                 - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:module').createRequire(baseUrl)('@deepseek-ai/dsh-home-paths').resolveDshHome(), 'skills')
 
-          - id: tool-fs
-            name: '@deepseek-ai/dsh-tool-fs'
-
           - id: tool-fs-search
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:
@@ -316,6 +307,14 @@
   name: '@deepseek-ai/dsh-tool-skill'
   disabled: false
 
+# Hoist `tool-fs` to the global host plane (`applyPatch: false`) so per-seat read-only seats hide
+# `write`/`edit` natively via `agent.ctx.tools.restrict()` with automatic HMR unwind.
+- id: tool-fs
+  name: '@deepseek-ai/dsh-tool-fs'
+  disabled: false
+  config:
+    applyPatch: false
+
 # Bundle default preset (`selectedDefault` in user profile still overrides).
 - id: agent-preset-registry
   config:
@@ -354,6 +353,9 @@
 
 # V5.5 Zero-confusion UX: hide developer/conflicting native UI controls & non-business slash commands.
 - id: ui-permission
+  disabled: true
+
+- id: permission
   disabled: true
 
 - id: ui-agent-preset
@@ -396,4 +398,19 @@
   disabled: true
 
 - id: command-feedback
+  disabled: true
+
+- id: message-feedback
+  disabled: true
+
+- id: ui-message-feedback
+  disabled: true
+
+# DSH 0.2.2 new surfaces: hide Agent Team input-bar toggle (conflicts with cabinet Matters/advisors)
+# and disable global skill-office (teaches Python/shell Office scripts on shell-less advisor tiers;
+# native `office-kit` right-sidebar document preview remains enabled).
+- id: ui-agent-team
+  disabled: true
+
+- id: skill-office
   disabled: true

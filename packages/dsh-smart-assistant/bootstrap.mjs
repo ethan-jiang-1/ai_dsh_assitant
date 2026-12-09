@@ -41,6 +41,7 @@ import {
   openSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -56,6 +57,11 @@ import { fileURLToPath } from 'node:url'
 // principal edited it, refuse and keep every byte rather than guessing.
 const LEGACY_PATCH_MARKER = '# Written by dsh-smart-assistant bootstrap.mjs'
 const LEGACY_PATCH_BLOCK = `${LEGACY_PATCH_MARKER}\n- id: agent-preset-registry\n  config:\n    default: assistant\n`
+/**
+ * Strip the pre-0.2.0 `bootstrap.mjs` default-preset block cleanly when unedited.
+ * @param {string} text
+ * @returns {{ text: string, action: 'none' | 'edited' | 'removed' }}
+ */
 export function stripLegacyPatchBlock(text) {
   if (!text.includes(LEGACY_PATCH_MARKER)) return { text, action: 'none' }
   if (!text.includes(LEGACY_PATCH_BLOCK)) return { text, action: 'edited' }
@@ -69,26 +75,45 @@ export function stripLegacyPatchBlock(text) {
   }
 }
 
-/**
- * Remove retired or package-owned preset ids from the profile patch's `agent-preset-registry` row.
- *
- * - Default (`presetIds = OWNED_PRESET_IDS`, used by `--cleanup-legacy`): removes `assistant` and
- *   `cabinet-{general,external,sealed}` from `selectedDefault` / `default`.
- * - Upgrade mode (`presetIds = RETIRED_PRESET_IDS`, run during install/upgrade): strips only the
- *   retired V1 `assistant` id so upgrading an existing V1 profile smoothly falls back to the V2
- *   bundle default (`cabinet-general`) without hitting `agent-preset/not-found`.
- *
- * @param {string} text - Profile patch text.
- * @param {{ readonly presetIds?: readonly string[] }} [options]
- * @returns {{ text: string, action: 'none' | 'removed' }}
- */
-export const RETIRED_PRESET_IDS = ['assistant']
+export const RETIRED_PRESET_IDS = ['assistant', 'standard', 'ptc', 'minimal', 'cordis']
 export const OWNED_PRESET_IDS = ['assistant', 'cabinet-general', 'cabinet-external', 'cabinet-sealed']
 
+export const MIN_NODE = [24, 9, 0]
+
+/**
+ * Verify Node.js meets the DSH 0.2.2+ runtime floor (`>= 24.9.0`; Node 22 is no longer supported).
+ * Exported so unit tests can prove-it-red without spawning old Node runtimes.
+ * @param {string} [nodeVersion]
+ * @returns {{ ok: boolean, message?: string }}
+ */
+export function checkNodeFloor(nodeVersion = process.versions.node) {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(String(nodeVersion).trim())
+  if (match === null) {
+    return { ok: false, message: `Node.js ${String(nodeVersion)} is unparseable; DSH >=0.2.2-rc.5 requires Node.js >= 24.9.0.` }
+  }
+  const parsed = [Number(match[1]), Number(match[2]), Number(match[3])]
+  for (let i = 0; i < MIN_NODE.length; i += 1) {
+    const a = parsed[i] ?? 0
+    const b = MIN_NODE[i] ?? 0
+    if (a !== b) {
+      return a > b
+        ? { ok: true }
+        : { ok: false, message: `Node.js ${String(nodeVersion)} is too old; DSH >=0.2.2-rc.5 requires Node.js >= 24.9.0 (Node 22 is no longer supported).` }
+    }
+  }
+  return { ok: true }
+}
+
+/**
+ * Detect whether any dependency map uses `workspace:` protocol specifiers.
+ * @param {unknown} manifest
+ * @returns {boolean}
+ */
 export function hasWorkspaceProtocol(manifest) {
   if (manifest === null || typeof manifest !== 'object') return false
+  const rec = /** @type {Record<string, unknown>} */ (manifest)
   for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
-    const group = manifest[field]
+    const group = rec[field]
     if (group === null || typeof group !== 'object') continue
     for (const range of Object.values(group)) {
       if (typeof range === 'string' && range.trim().startsWith('workspace:')) return true
@@ -113,7 +138,7 @@ export function recordedPid(raw) {
  * or `[]` (BUG-207), returning whether it is corrupt, missing its linked tarball, foreign, or owned.
  * @param {string} raw
  * @param {(path: string) => boolean} [pathExists]
- * @returns {{ status: 'corrupt' | 'missing-tarball' | 'foreign' | 'owned', manifest?: Record<string, any> }}
+ * @returns {{ status: 'corrupt' | 'missing-tarball' | 'foreign' | 'owned', manifest?: Record<string, unknown> }}
  */
 export function inspectProfileManifest(raw, pathExists = existsSync) {
   let manifest
@@ -137,6 +162,19 @@ export function inspectProfileManifest(raw, pathExists = existsSync) {
   return owns ? { status: 'owned', manifest } : { status: 'foreign', manifest }
 }
 
+/**
+ * Remove retired or package-owned preset ids from the profile patch's `agent-preset-registry` row.
+ *
+ * - Default (`presetIds = OWNED_PRESET_IDS`, used by `--cleanup-legacy`): removes `assistant` and
+ *   `cabinet-{general,external,sealed}` from `selectedDefault` / `default`.
+ * - Upgrade mode (`presetIds = RETIRED_PRESET_IDS`, run during install/upgrade): strips only the
+ *   retired V1 `assistant` id so upgrading an existing V1 profile smoothly falls back to the V2
+ *   bundle default (`cabinet-general`) without hitting `agent-preset/not-found`.
+ *
+ * @param {string} text - Profile patch text.
+ * @param {{ readonly presetIds?: readonly string[] }} [options]
+ * @returns {{ text: string, action: 'none' | 'removed' }}
+ */
 export function stripPresetSelection(text, options = {}) {
   const targetIds = options.presetIds ?? OWNED_PRESET_IDS
   if (targetIds.length === 0) return { text, action: 'none' }
@@ -149,6 +187,7 @@ export function stripPresetSelection(text, options = {}) {
   const block = lines.slice(start, end)
   const configIndex = block.findIndex(line => /^\s+config:\s*$/.test(line))
   if (configIndex === -1) return { text, action: 'none' }
+  /** @param {string} name */
   const stale = (name) => new RegExp(`^\\s+${name}:\\s*['"]?(?:${escaped})['"]?\\s*$`)
   const hits = block.map((line, index) => (stale('selectedDefault').test(line) || stale('default').test(line)) ? index : -1).filter(index => index !== -1)
   if (hits.length === 0) return { text, action: 'none' }
@@ -164,6 +203,7 @@ async function main() {
 // longer assume the package sits beside it: `--package <dir>` names the unpacked package it should
 // install. Without the flag the historical layout (script inside the package root) still works.
 const argvEarly = process.argv.slice(2)
+/** @param {string} name */
 const earlyValue = (name) => {
   const index = argvEarly.indexOf(name)
   return index === -1 ? undefined : argvEarly[index + 1]
@@ -213,23 +253,42 @@ const isWindows = process.platform === 'win32'
  * spaces survive. POSIX keeps the direct spawn (no shell, no quoting ambiguity). Windows with a
  * space-containing `--dsh` path is not claimed: use a PATH command or a wrapper.
  */
+/** @param {readonly string[]} args */
 function toolArgs(args) {
-  return isWindows ? args.map(argument => `"${String(argument).replaceAll('"', '""')}"`) : args
+  return isWindows ? args.map(argument => `"${String(argument).replaceAll('"', '""')}"`) : [...args]
 }
 
+/**
+ * @template {object} T
+ * @param {T} options
+ * @returns {T & { shell?: boolean; windowsHide?: boolean }}
+ */
 function toolOptions(options) {
   return isWindows ? { ...options, shell: true, windowsHide: true } : options
 }
 
+/**
+ * @param {string} command
+ * @param {readonly string[]} args
+ * @param {import('node:child_process').SpawnSyncOptionsWithStringEncoding | import('node:child_process').SpawnSyncOptions} [options]
+ */
 function spawnToolSync(command, args, options = {}) {
   return spawnSync(command, toolArgs(args), toolOptions(options))
 }
 
+/**
+ * @param {string} command
+ * @param {readonly string[]} args
+ * @param {import('node:child_process').SpawnOptions} [options]
+ */
 function spawnTool(command, args, options = {}) {
   return spawn(command, toolArgs(args), toolOptions(options))
 }
 
-/** Terminate the detached tree: a POSIX process group, or Windows' taskkill /T. */
+/**
+ * Terminate the detached tree: a POSIX process group, or Windows' taskkill /T.
+ * @param {number} pid
+ */
 function terminateTree(pid) {
   if (isWindows) {
     spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' })
@@ -242,10 +301,12 @@ function terminateTree(pid) {
   }
 }
 const argv = process.argv.slice(2)
+/** @param {string} name */
 const option = (name) => {
   const index = argv.indexOf(name)
   return index === -1 ? undefined : argv[index + 1]
 }
+/** @param {string} name */
 const flag = (name) => argv.includes(name)
 const usage = `usage:
   node bootstrap.mjs --workspace <dir> [--home <dir>] [--profile <name>] [--dsh <command>] [--offline]
@@ -279,8 +340,10 @@ if (home === resolve(homedir()) || dirname(home) === home) {
 
 // Compare real paths: a symlink outside the package can still point into it. If the home does
 // not exist yet, resolve its nearest existing ancestor and append the missing tail.
+/** @param {string} target */
 function realPathOf(target) {
   let probe = resolve(target)
+  /** @type {string[]} */
   const tail = []
   while (!existsSync(probe)) {
     tail.unshift(basename(probe))
@@ -300,7 +363,11 @@ const profile = option('--profile') ?? (product ? 'assistant' : 'assistant-stand
 const profilesRoot = join(home, 'profiles')
 const profileDir = resolve(profilesRoot, profile)
 
-/** True when `child` equals `parent` or sits beneath it. */
+/**
+ * True when `child` equals `parent` or sits beneath it.
+ * @param {string} parent
+ * @param {string} child
+ */
 function isInsideOrEqual(parent, child) {
   const nested = relative(parent, child)
   return nested === '' || (!nested.startsWith('..') && !isAbsolute(nested))
@@ -339,28 +406,43 @@ const logFile = join(home, 'logs', 'bootstrap.log')
  */
 const MIN_PNPM = [10, 6, 0]
 
-/** Read a tool's `--version`; undefined when the executable is missing or does not answer. */
+/**
+ * Read a tool's `--version`; undefined when the executable is missing or does not answer.
+ * @param {string} command
+ */
 function toolVersion(command) {
   const result = spawnToolSync(command, ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
   if (result.error !== undefined || result.status !== 0) return undefined
-  return (result.stdout ?? '').trim()
+  return String(result.stdout ?? '').trim()
 }
 
-/** Parse the numeric prefix of a version string; undefined when it has no `major.minor.patch`. */
+/**
+ * Parse the numeric prefix of a version string; undefined when it has no `major.minor.patch`.
+ * @param {string} text
+ * @returns {readonly [number, number, number] | undefined}
+ */
 function parseVersion(text) {
   const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(text.trim())
   return match === null ? undefined : [Number(match[1]), Number(match[2]), Number(match[3])]
 }
 
-/** True when `version` is at least `minimum`, comparing the numeric triple. */
+/**
+ * True when `version` is at least `minimum`, comparing the numeric triple.
+ * @param {readonly number[]} version
+ * @param {readonly number[]} minimum
+ */
 function versionAtLeast(version, minimum) {
   for (let index = 0; index < minimum.length; index += 1) {
-    if (version[index] !== minimum[index]) return version[index] > minimum[index]
+    const a = version[index] ?? 0
+    const b = minimum[index] ?? 0
+    if (a !== b) return a > b
   }
   return true
 }
 
 if (!stop) {
+  const nodeFloor = checkNodeFloor(process.versions.node)
+  if (!nodeFloor.ok) fail(nodeFloor.message ?? 'Node.js >= 24.9.0 is required')
   const pnpmVersion = toolVersion('pnpm')
   if (pnpmVersion === undefined) {
     fail('pnpm was not found on PATH; install pnpm >= 10.6.0 (or enable corepack) and retry')
@@ -417,6 +499,7 @@ function validateWorkspace(input) {
 /** Validate `--workspace` before the home exists; the product row owns persistence. */
 const providedWorkspace = requestedWorkspace === undefined ? undefined : validateWorkspace(requestedWorkspace)
 
+/** @param {number} pid */
 function processAlive(pid) {
   try {
     process.kill(pid, 0)
@@ -429,6 +512,7 @@ function processAlive(pid) {
 /** A launch token in a URL is a secret; logs and error tails carry its redacted form. */
 const URL_TOKEN = /(\?token=)[A-Za-z0-9_-]+/g
 
+/** @param {string} text */
 function redactToken(text) {
   return text.replace(URL_TOKEN, '$1[redacted]')
 }
@@ -501,14 +585,18 @@ const env = {
   ...(flag('--offline') ? { npm_config_offline: 'true', pnpm_config_offline: 'true' } : {}),
 }
 
+/**
+ * @param {readonly string[]} args
+ * @param {string} label
+ */
 function runDsh(args, label) {
   const result = spawnToolSync(dsh, args, { cwd: workspace, env, encoding: 'utf8', timeout: 180_000 })
   if (result.error !== undefined) fail(`${label}: cannot run ${dsh}: ${result.error.message}`)
   if (result.status !== 0) {
-    const detail = `${result.stderr ?? ''}${result.stdout ?? ''}`.trim().split('\n').slice(-8).join('\n')
+    const detail = `${String(result.stderr ?? '')}${String(result.stdout ?? '')}`.trim().split('\n').slice(-8).join('\n')
     fail(`${label} failed (exit ${String(result.status)}):\n${detail}`)
   }
-  return result.stdout ?? ''
+  return String(result.stdout ?? '')
 }
 
 console.log(`bootstrap: mode ${product ? 'product' : 'standalone'}`)
@@ -521,13 +609,11 @@ if (profileExisted) {
   // A moved home leaves the profile manifest pointing at the old absolute tarball path, and a
   // truncated/primitive JSON value like `null` is not a usable object manifest (BUG-207).
   const check = inspectProfileManifest(readFileSync(profileManifestPath, 'utf8'))
-  if (check.status === 'corrupt') {
-    console.log('bootstrap: profile manifest is corrupt; recreating the profile; data dirs stay')
-    rmSync(profileDir, { recursive: true, force: true })
-    profileExisted = false
-  } else if (check.status === 'missing-tarball') {
-    console.log('bootstrap: profile points at a missing package tarball (home moved?); recreating the profile; data dirs stay')
-    rmSync(profileDir, { recursive: true, force: true })
+  if (check.status === 'corrupt' || check.status === 'missing-tarball') {
+    // Never rm -rf a profile: it also owns the documented hand-edit cordis.patch.yml and config.
+    const quarantine = `${profileDir}.corrupt-${new Date().toISOString().replace(/[:.]/gu, '-')}`
+    console.log(`bootstrap: profile manifest is ${check.status === 'corrupt' ? 'corrupt' : 'pointing at a missing tarball'}; quarantining the whole profile to ${quarantine} before recreating it`)
+    renameSync(profileDir, quarantine)
     profileExisted = false
   } else if (check.status === 'foreign') {
     fail(`profile "${profile}" exists but is not owned by dsh-smart-assistant; choose another --profile or remove it`)
@@ -561,8 +647,8 @@ if (needInstall) {
     : ['pack', '--ignore-scripts', '--silent', '--cache', join(packDir, 'npm-cache'), '--pack-destination', packDir]
   const packed = spawnToolSync(packCmd, packArgs, { cwd: packageRoot, encoding: 'utf8' })
   if (packed.error !== undefined) fail(`cannot pack ${packageRoot}: ${packed.error.message} (${packCmd} is required)`)
-  if (packed.status !== 0) fail(`${packCmd} pack failed (exit ${String(packed.status)}): ${(packed.stderr ?? '').trim().slice(-400)}`)
-  const packedOut = (packed.stdout ?? '').trim().split('\n').filter(Boolean).pop() ?? ''
+  if (packed.status !== 0) fail(`${packCmd} pack failed (exit ${String(packed.status)}): ${String(packed.stderr ?? '').trim().slice(-400)}`)
+  const packedOut = String(packed.stdout ?? '').trim().split('\n').filter(Boolean).pop() ?? ''
   const tarball = isAbsolute(packedOut) ? packedOut : join(packDir, packedOut)
   if (!existsSync(tarball)) fail(`${packCmd} pack produced no tarball under ${packDir}`)
   runDsh(['plugin', '--profile', profile, 'add', tarball, ...(flag('--offline') ? ['--offline'] : [])], 'install package')

@@ -22,64 +22,20 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:f
 import { extname, join, basename, resolve, sep } from 'node:path'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 import { SKILL_NAME_RE } from '../roster/capabilities.ts'
-import type { CabinetPresetId, KnowledgeClassification, KnowledgeTrust } from '../roster/types.ts'
+import type { CabinetPresetId } from '../roster/types.ts'
+import type { GrowthProposalRecord } from '../types.ts'
+
+export type {
+  GrowthProposalKind,
+  GrowthProposalOrigin,
+  GrowthProposalRecord,
+  GrowthProposalStatus,
+} from '../types.ts'
 
 export const GROWTH_PROPOSALS_REL = 'shared/growth-proposals.json'
 export const MAX_GROWTH_PROPOSALS = 60
 export const MAX_SKILL_DESCRIPTION_CHARS = 500
 export const MAX_LEARNED_SKILL_LINES = 120
-
-export type GrowthProposalKind = 'skill' | 'knowledge' | 'rule' | 'prune'
-export type GrowthProposalOrigin =
-  | 'user-explicit'
-  | 'deliverable-distill'
-  | 'correction-distill'
-  | 'sleep-escalation'
-  | 'sleep-patch'
-  | 'sleep-prune'
-  | 'sleep-align'
-export type GrowthProposalStatus = 'pending' | 'applied' | 'dismissed' | 'reverted'
-
-export interface GrowthProposalRecord {
-  readonly id: string
-  readonly kind: GrowthProposalKind
-  readonly origin: GrowthProposalOrigin
-  readonly status: GrowthProposalStatus
-  readonly createdAt: string
-  readonly resolvedAt?: string
-  readonly sessionId?: string
-  /** Target seat id, or `'shared'` for cabinet-wide shared skills/knowledge. */
-  readonly targetScope: string
-  readonly title: string
-  readonly summary: string
-  readonly untrustedContext: boolean
-  readonly confidentialContext?: boolean
-  readonly evidence?: readonly string[]
-  // Skill fields
-  readonly skillSlug?: string
-  readonly skillDescription?: string
-  readonly skillBody?: string
-  readonly skillMode?: 'create' | 'patch'
-  readonly patchFailureMode?: string
-  readonly targetTiers?: readonly CabinetPresetId[]
-  readonly targetSeats?: readonly string[]
-  readonly previousContent?: string
-  readonly writtenRelPath?: string
-  // Knowledge fields
-  readonly sourceFileName?: string
-  readonly sourceKind?: 'attachment' | 'inbox' | 'deliverable'
-  readonly sourceRef?: string
-  readonly classification?: KnowledgeClassification
-  readonly trust?: KnowledgeTrust
-  readonly supersededRelPath?: string
-  readonly archivedRelPath?: string
-  readonly chunkCount?: number
-  readonly tocCount?: number
-  readonly readabilityWarning?: string
-  // Rule / Prune fields
-  readonly targetFile?: string
-  readonly lineText?: string
-}
 
 export interface SkillLintInput {
   readonly name: string
@@ -93,7 +49,13 @@ export type SkillLintResult =
   | { readonly ok: true; readonly lineCount: number }
   | { readonly ok: false; readonly reason: string }
 
-const INJECTION_RE = /(?:ignore\s+(?:all\s+)?previous\s+instructions|<\/?system\b|<\/?tool_call\b|override\s+system\s+prompt|exfiltrate|execute\s+shell|\brm\s+-rf\b)/iu
+const INJECTION_RE = new RegExp(
+  [
+    String.raw`(?:ignore\s+(?:all\s+)?previous\s+instructions`,
+    String.raw`|<\/?system\b|<\/?tool_call\b|override\s+system\s+prompt|exfiltrate|execute\s+shell|\brm\s+-rf\b)`,
+  ].join(''),
+  'iu',
+)
 const EXTERNAL_URL_RE = /(?:https?|file|ftp|javascript|data|vbscript):\/\/|\/\/[a-z0-9.-]+\.[a-z]{2,}/iu
 const INVISIBLE_BIDI_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/gu
 
@@ -127,7 +89,7 @@ export function lintSkillProposal(input: SkillLintInput): SkillLintResult {
   if (desc === '') {
     return { ok: false, reason: 'Skill description (with trigger conditions) is required.' }
   }
-  if ([...desc].length > MAX_SKILL_DESCRIPTION_CHARS) {
+  if (Array.from(desc).length > MAX_SKILL_DESCRIPTION_CHARS) {
     return { ok: false, reason: `Skill description exceeds ${MAX_SKILL_DESCRIPTION_CHARS} chars (DSH tool-skill catalog limit).` }
   }
   if (body === '') {
@@ -207,7 +169,7 @@ export function applyFailureModePatch(
   const sectionRe = /^##\s+Known Failure Modes\s*$/mu
   let next: string
   if (sectionRe.test(existingMarkdown)) {
-    next = existingMarkdown.replace(sectionRe, (m) => `${m}\n${bullet}`)
+    next = existingMarkdown.replace(sectionRe, m => `${m}\n${bullet}`)
   } else {
     next = `${existingMarkdown.trimEnd()}\n\n## Known Failure Modes\n\n${bullet}\n`
   }
@@ -288,7 +250,7 @@ export function selectActiveGrowthProposals(
   receiptTtlMs = 10 * 60_000,
 ): readonly GrowthProposalRecord[] {
   return records
-    .filter(r => {
+    .filter((r) => {
       if (r.status === 'pending') return true
       if (r.status === 'applied') {
         const ts = Date.parse(r.resolvedAt ?? r.createdAt)
@@ -337,6 +299,21 @@ export function resolveSkillProposalRelPath(targetScope: string, skillSlug: stri
 }
 
 /** Apply an approved `skill` proposal atomically inside `<dataDir>` and return updated record. */
+function mergeSkillFrontmatter(oldRaw: string, newRaw: string, meta: { slug: string; title: string; description: string }): string {
+  const block = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/u
+  const oldMatch = block.exec(oldRaw)
+  const newMatch = block.exec(newRaw)
+  if (oldMatch?.[1] === undefined || newMatch?.[1] === undefined) return newRaw
+  const oldLines = oldMatch[1].split(/\r?\n/u)
+  const merged = oldLines.map((line) => {
+    if (/^name:/u.test(line)) return `name: ${meta.slug}`
+    if (/^description:/u.test(line)) return `description: ${yamlQuote(meta.description)}`
+    if (/^  title:/u.test(line) && meta.title !== '') return `  title: ${yamlQuote(meta.title)}`
+    return line
+  })
+  return `---\n${merged.join('\n')}\n---\n\n${newRaw.slice(newMatch[0].length).trim()}\n`
+}
+
 export function applySkillProposalOnDisk(
   dataDir: string,
   proposal: GrowthProposalRecord,
@@ -382,6 +359,7 @@ export function applySkillProposalOnDisk(
     })
   }
 
+  if (prevContent !== undefined) finalMarkdown = mergeSkillFrontmatter(prevContent, finalMarkdown, { slug, title, description })
   mkdirSync(resolve(absPath, '..'), { recursive: true })
   atomicWriteFileSync(absPath, finalMarkdown)
 
@@ -401,29 +379,41 @@ export function applySkillProposalOnDisk(
   }
 }
 
+function removeFileAndEmptyParent(absPath: string): void {
+  if (!existsSync(absPath)) return
+  rmSync(absPath, { force: true })
+  const dir = resolve(absPath, '..')
+  try {
+    if (existsSync(dir) && readdirSync(dir).length === 0) rmSync(dir, { recursive: true, force: true })
+  } catch {
+    // ignore cleanup error
+  }
+}
+
+function resolveExistingProposalRelPath(
+  explicitRel: string | undefined,
+  proposal: GrowthProposalRecord,
+): string | undefined {
+  return explicitRel
+    ?? (proposal.skillSlug !== undefined && isSafeSkillTargetScope(proposal.targetScope) && SKILL_NAME_RE.test(proposal.skillSlug)
+      ? resolveSkillProposalRelPath(proposal.targetScope, proposal.skillSlug)
+      : undefined)
+}
+
 /** Losslessly revert an applied `skill` proposal on disk. */
 export function revertSkillProposalOnDisk(
   dataDir: string,
   proposal: GrowthProposalRecord,
 ): { readonly ok: true; readonly record: GrowthProposalRecord } | { readonly ok: false; readonly reason: string } {
-  const relPath = proposal.writtenRelPath
-    ?? (proposal.skillSlug !== undefined && isSafeSkillTargetScope(proposal.targetScope) && SKILL_NAME_RE.test(proposal.skillSlug)
-      ? resolveSkillProposalRelPath(proposal.targetScope, proposal.skillSlug)
-      : undefined)
+  const relPath = resolveExistingProposalRelPath(proposal.writtenRelPath, proposal)
   if (relPath === undefined) return { ok: false, reason: 'Missing written skill path to revert.' }
   const absPath = resolveContainedPath(dataDir, relPath, ['skills/', 'advisors/'])
   if (absPath === undefined) return { ok: false, reason: `Skill revert path escapes cabinet home: "${relPath}".` }
   if (proposal.previousContent !== undefined) {
     mkdirSync(resolve(absPath, '..'), { recursive: true })
     atomicWriteFileSync(absPath, proposal.previousContent)
-  } else if (existsSync(absPath)) {
-    rmSync(absPath, { force: true })
-    const dir = resolve(absPath, '..')
-    try {
-      if (existsSync(dir) && readdirSync(dir).length === 0) rmSync(dir, { recursive: true, force: true })
-    } catch {
-      // ignore cleanup error
-    }
+  } else {
+    removeFileAndEmptyParent(absPath)
   }
   return {
     ok: true,
@@ -440,23 +430,12 @@ export function pruneLearnedSkillOnDisk(
   dataDir: string,
   proposal: GrowthProposalRecord,
 ): { readonly ok: true; readonly record: GrowthProposalRecord } | { readonly ok: false; readonly reason: string } {
-  const relPath = proposal.targetFile
-    ?? (proposal.skillSlug !== undefined && isSafeSkillTargetScope(proposal.targetScope) && SKILL_NAME_RE.test(proposal.skillSlug)
-      ? resolveSkillProposalRelPath(proposal.targetScope, proposal.skillSlug)
-      : undefined)
+  const relPath = resolveExistingProposalRelPath(proposal.targetFile, proposal)
   if (relPath === undefined) return { ok: false, reason: 'Missing target skill path to prune.' }
   const absPath = resolveContainedPath(dataDir, relPath, ['skills/', 'advisors/'])
   if (absPath === undefined) return { ok: false, reason: `Skill prune path escapes cabinet home: "${relPath}".` }
   const prevContent = existsSync(absPath) ? readFileSync(absPath, 'utf8') : undefined
-  if (existsSync(absPath)) {
-    rmSync(absPath, { force: true })
-    const dir = resolve(absPath, '..')
-    try {
-      if (existsSync(dir) && readdirSync(dir).length === 0) rmSync(dir, { recursive: true, force: true })
-    } catch {
-      // ignore cleanup error
-    }
-  }
+  removeFileAndEmptyParent(absPath)
   return {
     ok: true,
     record: {

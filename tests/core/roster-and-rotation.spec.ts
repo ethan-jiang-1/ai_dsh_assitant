@@ -342,7 +342,7 @@ describe('cabinet-core roster store, safe clone & desk validation', () => {
       expect(toRoutineSchedulePayload(loaded.value[0]!)).toEqual({
         title: '[Routine] 每日检查',
         prompt: '输出今日 3 条要点',
-        weekly: { time: '08:30:00.000', weekdays: [1, 2, 3, 4, 5], time_zone: 'Asia/Shanghai' },
+        timing: { kind: 'weekly', weekly: { time: '08:30:00.000', weekdays: [1, 2, 3, 4, 5], time_zone: 'Asia/Shanghai' } },
       })
       expect(toRoutineSchedulePayload(loaded.value[1]!)).toBeUndefined()
     }
@@ -350,7 +350,7 @@ describe('cabinet-core roster store, safe clone & desk validation', () => {
 })
 
 describe('cabinet-core 6-step rotation & schedule camelCase→snake_case conversion', () => {
-  it('converts all 6 schedule kinds and clamps near-past one-shots (+5s) to prevent not_future', () => {
+  it('converts all 7 schedule kinds (including rrule) and clamps near-past one-shots (+5s) to prevent not_future', () => {
     const now = Date.parse('2026-11-28T08:00:00.000Z')
     const records: ScheduleRecordInput[] = [
       { id: 's1', kind: 'after', title: 'Imminent', prompt: 'Ping', afterSeconds: 10, scheduledAt: '2026-11-28T08:00:01.000Z' },
@@ -359,14 +359,74 @@ describe('cabinet-core 6-step rotation & schedule camelCase→snake_case convers
       { id: 's4', kind: 'daily', title: 'Morning', prompt: 'Brief', time: '08:30:00.000', timeZone: 'Asia/Shanghai', scheduledAt: '2026-11-29T00:30:00.000Z' },
       { id: 's5', kind: 'weekly', title: 'Weekly', prompt: 'Review', time: '17:00:00.000', timeZone: 'Asia/Shanghai', weekdays: [5], scheduledAt: '2026-12-04T09:00:00.000Z' },
       { id: 's6', kind: 'cron', title: 'Monthly', prompt: 'Close', expression: '0 9 1 * *', timeZone: 'Asia/Shanghai', scheduledAt: '2026-12-01T01:00:00.000Z' },
+      { id: 's7', kind: 'rrule', title: 'RRule', prompt: 'Sync', rrule: 'DTSTART;TZID=Asia/Shanghai:20991214T090000\nRRULE:FREQ=WEEKLY;BYDAY=MO', scheduledAt: '2099-12-14T01:00:00.000Z' },
     ]
     const converted = records.map(r => toScheduleCreatePayload(r, now))
-    expect(converted[0]).toEqual({ title: 'Imminent', prompt: 'Ping', at: new Date(now + NEAR_PAST_CLAMP_OFFSET_MS).toISOString() })
-    expect(converted[1]).toEqual({ title: 'Future', prompt: 'Board', at: '2026-11-28T09:00:00.000Z' })
-    expect(converted[2]).toEqual({ title: 'Interval', prompt: 'Check', every_seconds: 300 })
-    expect(converted[3]).toEqual({ title: 'Morning', prompt: 'Brief', daily: { time: '08:30:00.000', time_zone: 'Asia/Shanghai' } })
-    expect(converted[4]).toEqual({ title: 'Weekly', prompt: 'Review', weekly: { time: '17:00:00.000', time_zone: 'Asia/Shanghai', weekdays: [5] } })
-    expect(converted[5]).toEqual({ title: 'Monthly', prompt: 'Close', cron: { expression: '0 9 1 * *', time_zone: 'Asia/Shanghai' } })
+    expect(converted[0]).toEqual({ title: 'Imminent', prompt: 'Ping', timing: { kind: 'at', at: new Date(now + NEAR_PAST_CLAMP_OFFSET_MS).toISOString() } })
+    expect(converted[1]).toEqual({ title: 'Future', prompt: 'Board', timing: { kind: 'at', at: '2026-11-28T09:00:00.000Z' } })
+    expect(converted[2]).toEqual({ title: 'Interval', prompt: 'Check', timing: { kind: 'every', every_seconds: 300 } })
+    expect(converted[3]).toEqual({ title: 'Morning', prompt: 'Brief', timing: { kind: 'daily', daily: { time: '08:30:00.000', time_zone: 'Asia/Shanghai' } } })
+    expect(converted[4]).toEqual({ title: 'Weekly', prompt: 'Review', timing: { kind: 'weekly', weekly: { time: '17:00:00.000', time_zone: 'Asia/Shanghai', weekdays: [5] } } })
+    expect(converted[5]).toEqual({ title: 'Monthly', prompt: 'Close', timing: { kind: 'cron', cron: { expression: '0 9 1 * *', time_zone: 'Asia/Shanghai' } } })
+    expect(converted[6]).toEqual({ title: 'RRule', prompt: 'Sync', timing: { kind: 'rrule', rrule: 'DTSTART;TZID=Asia/Shanghai:20991214T090000\nRRULE:FREQ=WEEKLY;BYDAY=MO' } })
+  })
+
+  it('retargets schedules atomically in place when retargetSchedule port is supplied, and rolls back target on commit failure', async () => {
+    const retargets: Array<{ id: string; from: string; to: string }> = []
+    let deletes = 0
+    const manifest: CabinetManifest = { schemaVersion: 1, revision: 3, seats: [SAMPLE_SEAT] }
+
+    const okOutcome = await executeSeatRotation(
+      {
+        ensureWorkspace: async () => ({ id: 'ws-new' }),
+        createSession: async () => ({ sessionId: 'sess-new-retarget' }),
+        renameSession: async () => {},
+        pinSession: async () => {},
+        listSchedules: async () => [
+          { id: 'sch-keep-1', kind: 'daily', title: 'Daily', prompt: 'Brief', time: '08:30:00', timeZone: 'Asia/Shanghai', scheduledAt: '2099-11-29T00:30:00Z' },
+        ],
+        createSchedule: async () => { throw new Error('must not create duplicate when retargeting') },
+        deleteSchedule: async () => { deletes += 1; return { deleted: true } },
+        retargetSchedule: async ({ id, fromSessionId, toSessionId }) => {
+          retargets.push({ id, from: fromSessionId, to: toSessionId })
+          return { retargeted: true }
+        },
+        saveManifest: (next, expectedRev) => ({ ...next, revision: expectedRev + 1 }),
+        archiveSession: async () => {},
+      },
+      { manifest, seatId: 'advisor-alpha', targetDeskDir: '/desk/relocated' },
+    )
+    expect(okOutcome.migratedScheduleCount).toBe(1)
+    expect(okOutcome.deletedOldScheduleCount).toBe(0)
+    expect(deletes).toBe(0)
+    expect(retargets).toEqual([{ id: 'sch-keep-1', from: 'sess-alpha-001', to: 'sess-new-retarget' }])
+
+    // Commit failure rolls back retarget back to old session
+    const rollbackLog: Array<{ id: string; from: string; to: string }> = []
+    await expect(executeSeatRotation(
+      {
+        ensureWorkspace: async () => ({ id: 'ws-new' }),
+        createSession: async () => ({ sessionId: 'sess-fail-retarget' }),
+        renameSession: async () => {},
+        pinSession: async () => {},
+        listSchedules: async () => [
+          { id: 'sch-keep-1', kind: 'daily', title: 'Daily', prompt: 'Brief', time: '08:30:00', timeZone: 'Asia/Shanghai', scheduledAt: '2099-11-29T00:30:00Z' },
+        ],
+        createSchedule: async () => ({ id: 'unused' }),
+        deleteSchedule: async () => ({ deleted: true }),
+        retargetSchedule: async ({ id, fromSessionId, toSessionId }) => {
+          rollbackLog.push({ id, from: fromSessionId, to: toSessionId })
+          return { retargeted: true }
+        },
+        saveManifest: () => { throw new Error('disk full') },
+        archiveSession: async () => {},
+      },
+      { manifest, seatId: 'advisor-alpha', targetDeskDir: '/desk/relocated' },
+    )).rejects.toThrow('disk full')
+    expect(rollbackLog).toEqual([
+      { id: 'sch-keep-1', from: 'sess-alpha-001', to: 'sess-fail-retarget' },
+      { id: 'sch-keep-1', from: 'sess-fail-retarget', to: 'sess-alpha-001' },
+    ])
   })
 
   it('executes all 6 steps in strict order: consolidate → create/rename → pin → migrate → delete({sessionId,id}) → save → archive', async () => {
@@ -520,7 +580,7 @@ describe('cabinet-core 6-step rotation & schedule camelCase→snake_case convers
         },
         renameSession: async ({ sessionId, title }) => { trace.push(`rename:${sessionId}:${title}`) },
         pinSession: async (sid) => { trace.push(`pin:${sid}`) },
-        listSchedules: async (sid) => (sid === 'sess-a-1'
+        listSchedules: async sid => (sid === 'sess-a-1'
           ? [{ id: 'sch-a', kind: 'daily', title: 'Morning', prompt: 'Brief', time: '09:00:00', timeZone: 'Asia/Shanghai', scheduledAt: '2026-11-29T01:00:00Z' }]
           : []),
         createSchedule: async (sid, payload) => { trace.push(`createSched:${sid}:${payload.title}`); return { id: 'sch-a-new' } },
@@ -805,7 +865,7 @@ describe('BUG-163 path hardening', () => {
       enabled: true,
       schedule: { kind: 'weekly', time: '09:30:00.000', weekdays: [7], timeZone: 'Asia/Shanghai' },
     })
-    expect((goodPayload?.weekly as { weekdays?: number[] } | undefined)?.weekdays).toEqual([7])
+    expect(goodPayload?.timing.kind === 'weekly' ? goodPayload.timing.weekly.weekdays : undefined).toEqual([7])
 
     for (const badSchedule of [
       { kind: 'weekly', time: '09:30:00.000', weekdays: [0], timeZone: 'Asia/Shanghai' },
@@ -855,7 +915,7 @@ describe('rotation rollback and disabled-seat relocation', () => {
       createSchedule: async () => { log.push('createSchedule'); return { id: 'sch-new' } },
       deleteSchedule: async () => { log.push('deleteSchedule'); return { deleted: true } },
       archiveSession: async () => { log.push('archiveSession') },
-      saveManifest: async m => { log.push('saveManifest'); return m as never },
+      saveManifest: async (m) => { log.push('saveManifest'); return m },
       ...over,
     }
     return Object.assign(base, { log })

@@ -16,7 +16,7 @@
 # 「交接」而不是「守着」是有意的：`pnpm start | tail`、后台任务、agent 的一次性 shell 都在看到
 # URL 的那一刻结束调用者；脚本若守着（`wait`）或挂着 EXIT trap，服务会跟着那层一起死
 # （实测 2026-10-18：三轮 preflight 绿的实例都在 ~90s 内消失，而不经启动器裸起的同样命令活了数分钟）。
-# 机理与补救的两个面：`ASSISTANT_DSH_DETACH=1` 让 CLI 脱离终端（tools/dev/dsh.mjs 规则 6）。
+# 机理与补救的两个面：`ASSISTANT_DSH_DETACH=1` 让 CLI 脱离终端（tools/dev/dsh.ts 规则 6）。
 # 参数：额外的 dsh 旗标原样透传，且**放在 `--port` 之前**——启动器解析到第一个不认识的 token
 # 为止，`--port` 之后的 `--patch` 不会到达 CLI（CLI 参数解析边界）。
 #   例：pnpm start -- --patch <path-to-patch.yml>
@@ -25,7 +25,7 @@
 # 两件后来加的事（2026-11-05，起因是"这次启动怎么这么久"）：
 #   · **计时**：每一步打印耗时。那次坏样本 36.8s vs 热启动 12.4s，而脚本此前不留任何分段证据，
 #     只能事后猜；现在"为什么慢"当场可读（哪一步、几秒）。
-#   · **复用**：实例账本（`runtime/state/start/instance-<profile>-<tag>.json`，判据 = `tools/dev/instance.mjs`）里记着
+#   · **复用**：实例账本（`runtime/state/start/instance-<profile>-<tag>.json`，判据 = `tools/dev/instance.ts`）里记着
 #     还活着、且**产物没有比它更新**的实例时，直接跑 preflight 交它的 URL（≈1.1s），
 #     不再重造一个（≈12.4s）。带任何 dsh 旗标（组合变了）或 `--fresh` 时照旧新起。
 set -euo pipefail
@@ -52,6 +52,7 @@ fresh=0
 dsh_args=()
 for arg in "$@"; do
   if [ "$arg" = "--fresh" ]; then fresh=1
+  elif [ "$arg" = "--debug" ]; then dsh_args+=(--patch "$repo_root/tools/dev/overlays/debug.overlay.yml")
   elif [ "$arg" = "--" ]; then continue
   else dsh_args+=("$arg"); fi
 done
@@ -99,13 +100,13 @@ log="$log_dir/server.log"
 
 step "prepare（vendor 产物，幂等）" bash tools/dev/prepare.sh
 step "setup（dev / dev-task profile，幂等）" bash tools/dev/setup.sh
-step "产物自证（lib/ 与 src/ 不一致就 build）" node tools/dev/ensure-build.mjs
+step "产物自证（lib/ 与 src/ 不一致就 build）" node tools/dev/ensure-build.ts
 
 # ── 复用：已经在跑的实例还健康就直接交接 ────────────────────────────────────────
-# 判据在 tools/dev/instance.mjs：进程还在、是同一个 profile、且 lib//presets/overlay/patch
+# 判据在 tools/dev/instance.ts：进程还在、是同一个 profile、且 lib//presets/overlay/patch
 # 都没有比它启动时刻更新。产物变过或传 --fresh 时先收掉旧实例再新起，避免多实例并发争抢 session.lock。
 profile="${ASSISTANT_DEV_PROFILE:-dev}"
-instance() { node "$repo_root/tools/dev/instance.mjs" "$@"; }
+instance() { node "$repo_root/tools/dev/instance.ts" "$@"; }
 if [ "$fresh" = 0 ] && [ "${#dsh_args[@]}" = 0 ]; then
   existing="$(instance --check "$repo_root" "$profile" 2>/dev/null || true)"
   if [ -n "$existing" ]; then
@@ -192,6 +193,6 @@ if ! preflight_out="$(pnpm preflight "$url" 2>&1)"; then
 fi
 printf '%s\n' "$preflight_out"
 
-# 记进账本：下一次 `pnpm start` 凭它直接复用（判据 = tools/dev/instance.mjs）。
+# 记进账本：下一次 `pnpm start` 凭它直接复用（判据 = tools/dev/instance.ts）。
 instance --record "$repo_root" "$profile" "$url" "${service_pid:-$server_pid}"
 handover "$url" "$service_pid" "新起" "$(appearance_line "$preflight_out")"

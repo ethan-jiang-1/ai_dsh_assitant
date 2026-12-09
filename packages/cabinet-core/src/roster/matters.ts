@@ -13,58 +13,13 @@ import { join } from 'node:path'
 import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-write.ts'
 import type { ReadResult } from '../safety/result.ts'
 import { scanMarkdownLines } from '../verify/markdown-scan.ts'
-import type { DeliverableContractState } from './deliverable-contract.ts'
+import { isDeliverableClosedOrVoid, type DeliverableContractState } from './deliverable-contract.ts'
+import type { MatterPendingItem, MatterRecord, MatterStatus } from '../types.ts'
 
-/**
- * Matter lifecycle (BUG-098 + BUG-109): `active` (dispatch running) -> `waiting_approval`
- * (a human verdict is genuinely pending on an approval) -> `pending_confirm` (deliverables
- * exist but their own self-declaration still says draft / for review) -> `turned` (someone
- * is talking in the thread) -> `delivered` (dispatch done AND every deliverable declares
- * itself final) -> `archived`.
- * Legacy `'done'` records read-migrate to `'delivered'`; a turn end alone never means
- * delivered — the old model stamped `done` on every conversational turn.
- */
-export type MatterStatus = 'active' | 'waiting_approval' | 'pending_confirm' | 'turned' | 'delivered' | 'archived'
+export type { MatterPendingItem, MatterRecord, MatterStatus } from '../types.ts'
 
 /** Legacy pre-V2.1 status accepted on load and migrated to `'delivered'`. */
 export const LEGACY_MATTER_STATUS_DONE = 'done' as const
-
-/** One decision / backfill item a matter is waiting on the principal for (BUG-110). */
-export interface MatterPendingItem {
-  readonly id: string
-  readonly label: string
-  /** Where the item was read from (`deliverable` / `reply`). */
-  readonly source: string
-}
-
-export interface MatterRecord {
-  readonly matterId: string
-  readonly title: string
-  readonly summary?: string
-  readonly originSessionId: string
-  readonly sessionId: string
-  readonly status: MatterStatus
-  readonly createdAt: string
-  readonly updatedAt: string
-  readonly linkedDispatchIds: readonly string[]
-  readonly deliverableDirs: readonly string[]
-  /** Self-declared contract state of the deliverables on disk (BUG-109). */
-  readonly deliverableState?: DeliverableContractState
-  /** Structured items the principal still has to decide / backfill (BUG-110). */
-  readonly pendingItems?: readonly MatterPendingItem[]
-  /** Maps specialist `seatId -> childSessionId` for same-matter continuable subagent reuse. */
-  readonly specialistChildren?: Readonly<Record<string, string>>
-  /** Last assistant reply time in the matter thread (drives the Lobby unread badge, BUG-097). */
-  readonly lastReplyAt?: string
-  /** Last time the principal viewed this matter thread (`lastReplyAt > lastSeenAt` = unread). */
-  readonly lastSeenAt?: string
-  /** Last time the principal answered pending decisions on this matter (BUG-185). */
-  readonly pendingAnsweredAt?: string
-  /** True while the thread's latest assistant turn ended on a pending `ask_user_question` (BUG-097). */
-  readonly pendingQuestion?: boolean
-  /** Status immediately before archiving so `reopenMatter` restores delivered vs turned accurately (BUG-222). */
-  readonly archivedFromStatus?: Exclude<MatterStatus, 'archived'>
-}
 
 export const MATTERS_RELATIVE_PATH = join('shared', 'matters.json')
 const VALID_STATUSES = new Set<string>(['active', 'waiting_approval', 'pending_confirm', 'turned', 'delivered', 'archived', LEGACY_MATTER_STATUS_DONE])
@@ -142,6 +97,10 @@ export function loadMatters(dataDir: string): ReadResult<readonly MatterRecord[]
       const pendingItems = pendingItemsOf(item.pendingItems)
       const optionalTimestamp = (v: unknown): string | undefined =>
         typeof v === 'string' && v !== '' ? v : undefined
+      const lastReplyAt = optionalTimestamp(item.lastReplyAt)
+      const lastSeenAt = optionalTimestamp(item.lastSeenAt)
+      const pendingAnsweredAt = optionalTimestamp(item.pendingAnsweredAt)
+      const archivedFrom = normalizeMatterStatus(item.archivedFromStatus)
       out.push({
         matterId,
         title,
@@ -158,12 +117,12 @@ export function loadMatters(dataDir: string): ReadResult<readonly MatterRecord[]
           : {}),
         ...(pendingItems !== undefined ? { pendingItems } : {}),
         ...(specialistChildren !== undefined ? { specialistChildren } : {}),
-        ...(optionalTimestamp(item.lastReplyAt) !== undefined ? { lastReplyAt: optionalTimestamp(item.lastReplyAt)! } : {}),
-        ...(optionalTimestamp(item.lastSeenAt) !== undefined ? { lastSeenAt: optionalTimestamp(item.lastSeenAt)! } : {}),
-        ...(optionalTimestamp(item.pendingAnsweredAt) !== undefined ? { pendingAnsweredAt: optionalTimestamp(item.pendingAnsweredAt)! } : {}),
+        ...(lastReplyAt !== undefined ? { lastReplyAt } : {}),
+        ...(lastSeenAt !== undefined ? { lastSeenAt } : {}),
+        ...(pendingAnsweredAt !== undefined ? { pendingAnsweredAt } : {}),
         ...(item.pendingQuestion === true ? { pendingQuestion: true } : {}),
-        ...(normalizeMatterStatus(item.archivedFromStatus) !== undefined && normalizeMatterStatus(item.archivedFromStatus) !== 'archived'
-          ? { archivedFromStatus: normalizeMatterStatus(item.archivedFromStatus) as Exclude<MatterStatus, 'archived'> }
+        ...(archivedFrom !== undefined && archivedFrom !== 'archived'
+          ? { archivedFromStatus: archivedFrom }
           : {}),
       })
     }
@@ -179,7 +138,8 @@ export function trimMatterRecords(matters: readonly MatterRecord[], maxMatters =
   let archivedBudget = Math.max(0, maxMatters - activeCount)
   const kept: MatterRecord[] = []
   for (let i = matters.length - 1; i >= 0; i -= 1) {
-    const m = matters[i]!
+    const m = matters[i]
+    if (m === undefined) continue
     if (m.status !== 'archived') {
       kept.push(m)
     } else if (archivedBudget > 0) {
@@ -263,13 +223,46 @@ const HEADING_RE = /^(#{1,6})[ \t]+(.+)$/u
 /** BUG-435: never lose the options the principal must decide on — keep the full decision
  * text (400 chars is a storage guard, not the old 90-char sentence cut). */
 const MAX_PENDING_LABEL_CHARS = 400
-/** BUG-434: leading metadata is not a decision; drop it before it reaches the queue. */
-const PENDING_META_LINE_RE = /^(?:交付状态|状态|status|版本(?:状态)?|version|口径纪律|口径说明|口径约定|备注|说明|注意)\s*[:：]/iu
+/** BUG-434/452: leading metadata & informational notes are not decisions; drop before queue. */
+const PENDING_META_LINE_RE = new RegExp(
+  [
+    String.raw`^(?:交付状态|状态|status|版本(?:状态)?|version|口径纪律|口径说明|口径约定`,
+    String.raw`|金额口径|价格口径|数据口径|执行提示|执行说明|处置(?:说明|结果)?|处理结果|变更记录|备注|说明|注意)\s*[:：]`,
+  ].join(''),
+  'iu',
+)
+/** BUG-452: closed/voided/already-decided rows never belong in「等你拍板」. */
+const PENDING_RESOLVED_LINE_RE = new RegExp(
+  [
+    String.raw`^(?:⛔|❌|✅|✓|✔)|^(?:已(?:拍板|定稿|确认|选定|决定|批准|关档|作废|结案|关闭|取消|处置)`,
+    String.raw`|关档|作废|选档\s*[:：]\s*(?:主人|您|你)?已?(?:选定|确认|拍板|定为))`,
+  ].join(''),
+  'u',
+)
+const PENDING_VOID_LINE_RE = /本(?:方案|文件|文档|包)[^\n]{0,20}(?:整体作废|已作废|不再执行|已关档)/u
+/** BUG-452: headings/bold subheadings marking resolved or archived sub-blocks inside a pending section. */
+const RESOLVED_SECTION_RE = /(?:^|[\s（(])(?:历史未决|关档前|已拍板|已定稿|已确认|已选定|已处置|已解决|已关闭|已关档|已作废)/u
+const RESUME_PENDING_SUB_RE = /^待(?:回填|补充|确认|拍板|定|校准|核定)/u
+const BOLD_SUBHEADING_RE = /^\*\*([^*]{2,80})\*\*(?:[ \t]*[（(][^)）]{0,60}[)）])?[ \t]*[:：]?[ \t]*$/u
 /** BUG-434: process notes that mention「拍板」but carry no choice of their own. */
-const PENDING_FLOW_NOTE_RE = /^(?:本文件|本文|文档)[^\n]{0,40}(?:转|进入)\s*(?:final|定稿)|^(?:[^，,。；;]{0,14})?拍板后[，,、]?[^\n]{0,30}(?:转|进入)\s*(?:final|定稿)|^(?:待|等)(?:拍板|确认)后[^\n]{0,20}(?:转|进入)/iu
+const PENDING_FLOW_NOTE_RE = new RegExp(
+  [
+    String.raw`^(?:本文件|本文|文档)[^\n]{0,40}(?:转|进入)\s*(?:final|定稿)`,
+    String.raw`|^(?:[^，,。；;]{0,14})?拍板后[，,、]?[^\n]{0,30}(?:转|进入)\s*(?:final|定稿)`,
+    String.raw`|^(?:待|等)(?:拍板|确认)后[^\n]{0,20}(?:转|进入)`,
+  ].join(''),
+  'iu',
+)
 /** BUG-434: an explanatory「已知的…折衷」is only actionable when it actually asks to choose. */
 const PENDING_EXPLANATION_RE = /^已知的(?:口径)?折[衷中]/u
-const PENDING_ACTION_RE = /[？?]|是否|要不要|待(?:主人|你|您|用户)?[ \t]*(?:拍板|确认|决定|裁决|回填|补充|核定|审批)|(?:请|需要)[^\n]{0,12}(?:选择|确认|拍板|决定|回填)|(?:选择|选档|拍板|决定|确认)(?:一下|哪|方案|档|项)|预算|人数|日期|时间|金额|期限|底线|结构|比例|选项|默认|冲突/u
+const PENDING_ACTION_RE = new RegExp(
+  [
+    String.raw`[？?]|是否|要不要|待(?:主人|你|您|用户)?[ \t]*(?:拍板|确认|决定|裁决|回填|补充|核定|审批)`,
+    String.raw`|(?:请|需要)[^\n]{0,12}(?:选择|确认|拍板|决定|回填)|(?:选择|选档|拍板|决定|确认)(?:一下|哪|方案|档|项)`,
+    String.raw`|预算|人数|日期|时间|金额|期限|底线|结构|比例|选项|默认|冲突`,
+  ].join(''),
+  'u',
+)
 
 function cleanPendingLabel(raw: string): string {
   const stripped = raw
@@ -285,10 +278,12 @@ function cleanPendingLabel(raw: string): string {
   return stripped.length > MAX_PENDING_LABEL_CHARS ? `${stripped.slice(0, MAX_PENDING_LABEL_CHARS - 1)}…` : stripped
 }
 
-/** BUG-434: a line is actionable only when it is not metadata and carries a decision cue. */
-function isActionablePendingLine(label: string): boolean {
+/** BUG-434/452: a line is actionable only when it is not metadata, resolved/voided, or a non-choice note. */
+export function isActionablePendingLine(label: string): boolean {
   if (label.startsWith('>')) return false
   if (PENDING_META_LINE_RE.test(label)) return false
+  if (PENDING_RESOLVED_LINE_RE.test(label)) return false
+  if (PENDING_VOID_LINE_RE.test(label)) return false
   if (PENDING_FLOW_NOTE_RE.test(label)) return false
   if (PENDING_EXPLANATION_RE.test(label) && !PENDING_ACTION_RE.test(label)) return false
   return true
@@ -342,33 +337,57 @@ export function extractPendingItems(
   }
   for (const text of texts) {
     if (text === undefined || text.trim() === '') continue
+    if (isDeliverableClosedOrVoid(text)) continue
     let sectionLevel = 0
     let sectionHit = false
+    let sectionPaused = false
     const scanned = scanMarkdownLines(text)
     for (const entry of scanned) {
       if (entry.inFence) continue
       const line = entry.trimmed
       if (line === '' || line.startsWith('|') || line.startsWith('---') || line.startsWith('>')) continue
       const heading = HEADING_RE.exec(line)
-      const boldHeading = /^\*\*[^*]{2,80}\*\*[ \t]*$/u.test(line)
+      const boldSub = BOLD_SUBHEADING_RE.exec(line)
       if (heading !== null) {
-        const level = heading[1]!.length
-        const title = heading[2]!
+        const level = (heading[1] ?? '#').length
+        const title = heading[2] ?? ''
+        if (RESOLVED_SECTION_RE.test(title)) {
+          sectionLevel = 0
+          sectionPaused = false
+          continue
+        }
         if (PENDING_MARKER_RE.test(title)) {
           sectionLevel = level
           sectionHit = true
+          sectionPaused = false
           continue
         }
-        if (sectionLevel > 0 && level <= sectionLevel) sectionLevel = 0
-        if (sectionLevel > 0) push(title, 'deliverable')
+        if (sectionLevel > 0 && level <= sectionLevel) {
+          sectionLevel = 0
+          sectionPaused = false
+        }
+        if (sectionLevel > 0 && !sectionPaused) push(title, 'deliverable')
         continue
       }
-      if (boldHeading) {
-        if (PENDING_MARKER_RE.test(line)) { sectionLevel = 3; sectionHit = true; continue }
-        if (sectionLevel > 0) { push(line, 'deliverable'); continue }
+      if (boldSub !== null) {
+        const boldTitle = boldSub[1] ?? ''
+        if (RESOLVED_SECTION_RE.test(boldTitle)) {
+          if (sectionLevel > 0) sectionPaused = true
+          continue
+        }
+        if (PENDING_MARKER_RE.test(boldTitle) || RESUME_PENDING_SUB_RE.test(boldTitle)) {
+          sectionLevel = sectionLevel > 0 ? sectionLevel : 3
+          sectionHit = true
+          sectionPaused = false
+          continue
+        }
+        if (sectionLevel > 0 && !sectionPaused && /^\*\*[^*]{2,80}\*\*[ \t]*$/u.test(line)) {
+          push(line, 'deliverable')
+          continue
+        }
         continue
       }
-      if (sectionLevel === 0) continue
+      if (sectionLevel === 0 || sectionPaused) continue
       if (!LIST_ITEM_RE.test(line)) continue
       if (/^(?:[-*•]|\d+[.)]|[（(]\d+[)）])[ \t]+\[[xX]\](?:\s|$)/u.test(line)) continue
       push(line, 'deliverable')
@@ -388,17 +407,32 @@ export function extractPendingItems(
   return out.slice(0, maxItems)
 }
 
+export interface MergePendingItemsOptions {
+  /**
+   * When true, `next` comes from a fresh read of this matter's live deliverable files, so stale
+   * `source === 'deliverable'` items from `previous` that no longer appear in `next` are dropped
+   * (BUG-452). When false (default), unanswered siblings from `previous` survive (BUG-425).
+   */
+  readonly replaceDeliverables?: boolean
+}
+
+function isTruncatedPrefixOfAny(candidateKey: string, fullKeys: readonly string[]): boolean {
+  const stem = candidateKey.replace(/…+$/u, '').trim()
+  if (stem.length < 16) return false
+  return fullKeys.some(full => full.length > stem.length && full.startsWith(stem))
+}
+
 /**
  * Merge freshly extracted pending items with what the matter already carries (BUG-110).
- * BUG-425: this is a UNION by label, not a replacement — items the new extraction did not
- * mention (the other unanswered decisions after a partial answer) survive; only a confirmed
- * contract clears the list. Items keep their original id while their label still matches, and
- * BUG-426 enforces a unique id for every surviving row.
+ * BUG-425: by default preserves unanswered siblings after a partial answer while `deliverableTexts`
+ * is suppressed; BUG-452: purges non-actionable rows, truncated duplicates, and stale deliverable
+ * rows when `replaceDeliverables` is set from a fresh disk read. BUG-426 enforces unique ids.
  */
 export function mergePendingItems(
   previous: readonly MatterPendingItem[] | undefined,
   next: readonly MatterPendingItem[],
   contractConfirmed: boolean,
+  options?: MergePendingItemsOptions,
 ): readonly MatterPendingItem[] {
   if (contractConfirmed) return []
   const prevByLabel = new Map<string, MatterPendingItem>()
@@ -413,13 +447,18 @@ export function mergePendingItems(
     const key = pendingLabelKey(item.label)
     if (seenLabels.has(key)) return
     seenLabels.add(key)
-    const id = uniquePendingItemId(reuse?.id ?? item.id ?? pendingItemId(item.label), usedIds)
+    const id = uniquePendingItemId(reuse?.id ?? item.id, usedIds)
     usedIds.add(id)
     out.push({ ...item, id })
   }
   for (const item of next) add(item, prevByLabel.get(pendingLabelKey(item.label)))
+  const nextKeys = [...seenLabels]
   for (const item of previous ?? []) {
-    if (seenLabels.has(pendingLabelKey(item.label))) continue
+    if (!isActionablePendingLine(item.label)) continue
+    if (options?.replaceDeliverables === true && item.source === 'deliverable') continue
+    const key = pendingLabelKey(item.label)
+    if (seenLabels.has(key)) continue
+    if (isTruncatedPrefixOfAny(key, nextKeys)) continue
     add(item, item)
   }
   return out

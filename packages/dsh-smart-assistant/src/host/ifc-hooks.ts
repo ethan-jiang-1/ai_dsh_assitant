@@ -12,7 +12,9 @@
  *
  * @module dsh-smart-assistant/host/ifc-hooks
  */
+import { lookup as dnsLookup } from 'node:dns/promises'
 import { existsSync, lstatSync } from 'node:fs'
+import { isIP } from 'node:net'
 import { join } from 'node:path'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-session'
@@ -24,12 +26,16 @@ import {
   checkHardGuardSync,
   evaluateCrossSeatTransfer,
   extractToolPathArgs,
+  extractUrlArgs,
+  formatThreePartRefusal,
+  hasOutboundHttpProxy,
   isInsideDir,
+  isPrivateOrReservedIp,
   resolveCanonicalSync,
   DISPATCH_RESULT_SOURCE_KIND,
   MEMORY_NOTICE_SOURCE_KIND,
 } from 'cabinet-core'
-import { cabinetLogger, recordCabinetTrace } from './observability.ts'
+import { cabinetLogger, getOptionalCtxService, recordCabinetTrace } from './observability.ts'
 import type { CabinetHostService } from './service.ts'
 
 const UNTRUSTED_PRODUCER_TOOLS = new Set(['web_search', 'web_fetch'])
@@ -60,11 +66,13 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
   const log = cabinetLogger(ctx, 'ifc')
   const pendingAskByCall = new Map<string, PendingAuditAsk>()
   const pendingAskByApprovalId = new Map<string, PendingAuditAsk>()
+  const guardContextByExec = new WeakMap<object, ReturnType<typeof host.buildHardGuardContext>>()
 
   // Pure synchronous hard guard shared across pre-execute front AND irrevocable ctx.tools.guard
   const evaluateHardGuard = (exec: Readonly<ToolExecution>): string | undefined => {
     if (exec.agent === undefined) return undefined
-    const guardCtx = host.buildHardGuardContext(exec.agent)
+    const guardCtx = guardContextByExec.get(exec) ?? host.buildHardGuardContext(exec.agent)
+    if (!guardContextByExec.has(exec)) guardContextByExec.set(exec, guardCtx)
     const rawArgs = asRecord(exec.arguments)
     const baseDeny = checkHardGuardSync(guardCtx, exec.name, rawArgs)
     if (baseDeny !== undefined) return baseDeny
@@ -77,7 +85,11 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       if (isDir) {
         const readmeCandidate = join(dirCandidate, 'README.md')
         const hasReadme = (() => {
-          try { return existsSync(readmeCandidate) || lstatSync(readmeCandidate, { throwIfNoEntry: false }) !== undefined } catch { return false }
+          try {
+            return existsSync(readmeCandidate) || lstatSync(readmeCandidate, { throwIfNoEntry: false }) !== undefined
+          } catch {
+            return false
+          }
         })()
         if (hasReadme) {
           return checkHardGuardSync(guardCtx, exec.name, { ...rawArgs, file_path: readmeCandidate })
@@ -122,8 +134,8 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
           }
         }
       }
-      if (matchedKey !== undefined) {
-        const pending = pendingAskByCall.get(matchedKey)!
+      const pending = matchedKey !== undefined ? pendingAskByCall.get(matchedKey) : undefined
+      if (matchedKey !== undefined && pending !== undefined) {
         pendingAskByCall.delete(matchedKey)
         pendingAskByApprovalId.set(`${sid}:${approvalId}`, pending)
       }
@@ -134,7 +146,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       const pending = pendingAskByApprovalId.get(approvalKey)
       if (pending === undefined) return
       pendingAskByApprovalId.delete(approvalKey)
-      const rawOutcome = String(event.data.outcome)
+      const rawOutcome = event.data.outcome
       const outcome: 'allowed-once' | 'denied' = rawOutcome === 'allowed-once' ? 'allowed-once' : 'denied'
       const prefix = outcome === 'allowed-once'
         ? '高管裁决：允许一次 — '
@@ -211,6 +223,58 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       return { kind: 'deny', reason: hardDeny }
     }
 
+    // 1a-2. Layer 2 async SSRF DNS rebinding guard for `web_fetch` in direct-connect mode
+    // (skipped when outbound HTTP(S)/ALL proxy env vars are set so Clash/Surge fake-IP users keep working).
+    if (exec.name === 'web_fetch' && !hasOutboundHttpProxy(process.env)) {
+      const resolveAddresses = host.ssrfLookup
+        ?? (async (hostname: string): Promise<readonly string[]> => {
+          const rows = await dnsLookup(hostname, { all: true, order: 'verbatim' })
+          return rows.map(r => r.address)
+        })
+      for (const rawUrl of extractUrlArgs(args)) {
+        let hostname = ''
+        try {
+          hostname = new URL(rawUrl.trim()).hostname.replace(/^\[|\]$/gu, '').replace(/\.+$/u, '')
+        } catch {
+          continue
+        }
+        if (hostname === '' || isIP(hostname) !== 0) continue
+        let addresses: readonly string[] = []
+        try {
+          addresses = await resolveAddresses(hostname)
+        } catch {
+          // DNS resolution error (e.g. offline/NXDOMAIN): let web_fetch surface the native network error.
+          continue
+        }
+        const privateAddr = addresses.find(addr => isPrivateOrReservedIp(addr))
+        if (privateAddr !== undefined) {
+          const dnsDeny = formatThreePartRefusal({
+            reason: `SSRF DNS 拦截：域名 "${hostname}" 解析到本机、内网或保留地址（${privateAddr}）。`,
+            impact: '已阻止 web_fetch 借 DNS 重绑定或内网解析访问本机回环、局域网服务或云元数据接口。',
+            howToFix: '请仅抓取解析到公网 IP 的公开网址；如在企业代理环境请通过 HTTP_PROXY/HTTPS_PROXY 访问。',
+          })
+          appendIfcAuditEntry(host.dataDir, {
+            timestamp: nowIso(),
+            kind: 'hard-deny',
+            seatId: seat.id,
+            sessionId: sid,
+            toolName: exec.name,
+            outcome: 'denied',
+            detail: dnsDeny.slice(0, 240),
+          })
+          recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
+            kind: 'hard-deny',
+            outcome: 'denied',
+            seatId: seat.id,
+            toolName: exec.name,
+            reason: dnsDeny.slice(0, 200),
+          }, { logger: log })
+          log.warn(`hard-deny(ssrf-dns) seat=${seat.id} tool=${exec.name} host=${hostname} ip=${privateAddr}`)
+          return { kind: 'deny', reason: dnsDeny }
+        }
+      }
+    }
+
     // 1b. Cross-seat Lite-IFC gate on `cabinet_ask` and `cabinet_open_matter` (BUG-179)
     if (exec.name === 'cabinet_ask' || exec.name === 'cabinet_open_matter') {
       const targetId = exec.name === 'cabinet_ask'
@@ -236,84 +300,58 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
           brief,
           contextFiles,
         })
-        if (decision.kind === 'deny') {
+        const callerSession = exec.agent.session
+        const recordIfcDecision = (
+          outcome: 'denied' | 'allowed-clean-query' | 'asked',
+          payloadHash: string,
+          detail: string,
+          reason?: string,
+        ): void => {
           appendIfcAuditEntry(host.dataDir, {
             timestamp: nowIso(),
             kind: 'ifc-transfer',
             seatId: seat.id,
             sessionId: sid,
             toolName: exec.name,
-            outcome: 'denied',
-            payloadHash: decision.payloadHash,
-            detail: decision.reason.slice(0, 240),
+            outcome,
+            payloadHash,
+            detail,
           })
-          recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
+          recordCabinetTrace(callerSession, 'plugin:cabinet/ifc-gate', {
             kind: 'ifc-transfer',
-            outcome: 'denied',
+            outcome,
             seatId: seat.id,
             targetSeatId: toSeat.id,
             toolName: exec.name,
-            ...(decision.payloadHash !== undefined ? { payloadHash: decision.payloadHash } : {}),
-            reason: decision.reason.slice(0, 200),
+            payloadHash,
+            ...(reason !== undefined ? { reason: reason.slice(0, 200) } : {}),
             confidentialRead: taint.confidentialRead,
             untrustedInput: taint.untrustedInput,
           }, { logger: log })
+        }
+        if (decision.kind === 'deny') {
+          recordIfcDecision('denied', decision.payloadHash, decision.reason.slice(0, 240), decision.reason)
           log.warn(`ifc-transfer denied ${seat.id}->${toSeat.id}: ${decision.reason.slice(0, 180)}`)
           return { kind: 'deny', reason: decision.reason }
         }
         if (decision.kind === 'allow' && decision.cleanQuery === true) {
-          appendIfcAuditEntry(host.dataDir, {
-            timestamp: nowIso(),
-            kind: 'ifc-transfer',
-            seatId: seat.id,
-            sessionId: sid,
-            toolName: exec.name,
-            outcome: 'allowed-clean-query',
-            payloadHash: decision.payloadHash,
-            detail: `动态 IFC 放行干净公开检索（confidentialRead=false，无附件）→ ${toSeat.displayName}`,
-          })
-          recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
-            kind: 'ifc-transfer',
-            outcome: 'allowed-clean-query',
-            seatId: seat.id,
-            targetSeatId: toSeat.id,
-            toolName: exec.name,
-            ...(decision.payloadHash !== undefined ? { payloadHash: decision.payloadHash } : {}),
-            confidentialRead: taint.confidentialRead,
-            untrustedInput: taint.untrustedInput,
-          }, { logger: log })
+          recordIfcDecision(
+            'allowed-clean-query',
+            decision.payloadHash,
+            `动态 IFC 放行干净公开检索（confidentialRead=false，无附件）→ ${toSeat.displayName}`,
+          )
         }
         if (decision.kind === 'ask') {
-          const detail = (decision.displayReason?.zh || decision.reason).slice(0, 240)
+          const detail = (decision.displayReason.zh || decision.reason).slice(0, 240)
           pendingAskByCall.set(`${sid}:${String(exec.callId)}`, {
             kind: 'ifc-transfer',
             seatId: seat.id,
             sessionId: sid,
             toolName: exec.name,
-            ...(decision.payloadHash !== undefined ? { payloadHash: decision.payloadHash } : {}),
-            detail,
-          })
-          appendIfcAuditEntry(host.dataDir, {
-            timestamp: nowIso(),
-            kind: 'ifc-transfer',
-            seatId: seat.id,
-            sessionId: sid,
-            toolName: exec.name,
-            outcome: 'asked',
             payloadHash: decision.payloadHash,
             detail,
           })
-          recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
-            kind: 'ifc-transfer',
-            outcome: 'asked',
-            seatId: seat.id,
-            targetSeatId: toSeat.id,
-            toolName: exec.name,
-            ...(decision.payloadHash !== undefined ? { payloadHash: decision.payloadHash } : {}),
-            reason: decision.reason.slice(0, 200),
-            confidentialRead: taint.confidentialRead,
-            untrustedInput: taint.untrustedInput,
-          }, { logger: log })
+          recordIfcDecision('asked', decision.payloadHash, detail, decision.reason)
           return {
             kind: 'ask',
             reason: decision.reason,
@@ -333,7 +371,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       // auto-reject within milliseconds and silently truncate multi-file deliverables
       // mid-flight (BUG-095/096). Degrade to allow + audit; the hard guard remains the
       // security boundary for sensitive operations and unauthorized paths.
-      const approvalPolicy = exec.agent.session?.header?.origin === 'subagent' ? 'never' as const : 'interactive' as const
+      const approvalPolicy = exec.agent.session.header.origin === 'subagent' ? 'never' as const : 'interactive' as const
       const evalRes = host.writeBudget.evaluatePreExecute(sid, exec.name, { targetLabel: targetPath, approvalPolicy })
       if (evalRes.stage === 'overflow-allow' && evalRes.reason !== undefined) {
         const detail = (evalRes.displayReason?.zh || evalRes.reason).slice(0, 240)
@@ -471,7 +509,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     if (UNTRUSTED_PRODUCER_TOOLS.has(exec.name) || exec.name.startsWith('mcp__')) {
       const before = host.taint.effective(sid, host.parentChainOf(sid))
       host.taint.markUntrusted(sid, exec.name)
-      taintAncestors(sid, (ancestor) => host.taint.markUntrusted(ancestor, `subagent:${exec.name}`))
+      taintAncestors(sid, (ancestor) =>{  host.taint.markUntrusted(ancestor, `subagent:${exec.name}`) })
       if (!before.untrustedInput) {
         recordCabinetTrace(exec.agent.session, 'plugin:cabinet/ifc-gate', {
           kind: 'taint',
@@ -496,7 +534,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
         const canonical = resolveCanonicalSync(rawPath, cwd)
         if (host.isUntrustedReadTarget(canonical, cwd, seat)) {
           host.taint.markUntrusted(sid, `untrusted-kb:${rawPath}`)
-          taintAncestors(sid, (ancestor) => host.taint.markUntrusted(ancestor, `subagent:untrusted-kb:${rawPath}`))
+          taintAncestors(sid, (ancestor) =>{  host.taint.markUntrusted(ancestor, `subagent:untrusted-kb:${rawPath}`) })
           newlyUntrusted = true
         }
         const directHit = host.isConfidentialReadTarget(canonical, cwd, seat.id)
@@ -510,7 +548,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
           ? rawPath
           : `${exec.name}:scope:${rawPath}`
         host.taint.markConfidential(sid, source)
-        taintAncestors(sid, (ancestor) => host.taint.markConfidential(ancestor, `subagent:${source}`))
+        taintAncestors(sid, (ancestor) =>{  host.taint.markConfidential(ancestor, `subagent:${source}`) })
         newlyMarked = true
       }
       if (newlyMarked && !before.confidentialRead) {
@@ -537,7 +575,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     // 4b. Committed write budget tracking & soft reminder via `additionalContexts`
     if (exec.name === 'write' || exec.name === 'edit') {
       const committed = host.writeBudget.recordCommittedWrite(sid, exec.name)
-      const isNeverSeat = exec.agent.session?.header?.origin === 'subagent'
+      const isNeverSeat = exec.agent.session.header.origin === 'subagent'
       const cap = host.writeBudget.hardLimit - 1
       // Warn inside the free band, and after the wall: never-seats are overflow-allowed
       // (BUG-096), interactive seats may be approved past the ask — the seat deserves the
@@ -573,5 +611,105 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
     }
 
     return decision
+  })
+
+  // 5. BUG-477: Enforce seat tier & ephemeral isolation on DSH 0.2.2 `@session` references
+  // (`sessionReferenceResolver.listCandidates` & `prepare`) with HMR-safe unwind.
+  type SessionRefCandidateLike = { readonly sessionId: string }
+  type SessionRefInputLike = { readonly sessionId: string; readonly label?: string }
+  type SessionRefResolverLike = {
+    listCandidates: (agent: unknown, query?: string, limit?: number, signal?: AbortSignal) => Promise<SessionRefCandidateLike[]>
+    prepare: (
+      agent: unknown,
+      content: unknown,
+      references: readonly SessionRefInputLike[],
+      route: unknown,
+      signal?: AbortSignal,
+    ) => Promise<unknown>
+  }
+  const resolveTargetSeat = (targetSid: string) => {
+    const manifest = host.getManifest()
+    const targetRoot = host.rootSessionIdOf(targetSid)
+    const targetSub = host.getSubagentSeatBinding(targetSid)
+    const fromManifest = (targetSub !== undefined ? host.getSeatById(targetSub.seatId) : undefined)
+      ?? manifest.seats.find(s => s.currentSessionId === targetSid || s.currentSessionId === targetRoot)
+    if (fromManifest !== undefined) return fromManifest
+    const agentsSvc = ctx.get('agents') as { get?: (id: unknown) => Parameters<CabinetHostService['resolveEffectiveSeat']>[0] | undefined } | undefined
+    const targetAgent = agentsSvc?.get?.(targetSid)
+    if (targetAgent !== undefined) return host.resolveEffectiveSeat(targetAgent)
+    return undefined
+  }
+  const isTargetSealedOrConfidential = (targetSid: string): { readonly sealed: boolean; readonly confidential: boolean } => {
+    const agentsSvc = ctx.get('agents') as { get?: (id: unknown) => { session?: { header?: { agentPreset?: string } } } | undefined } | undefined
+    const targetPreset = agentsSvc?.get?.(targetSid)?.session?.header?.agentPreset
+    const targetSeat = resolveTargetSeat(targetSid)
+    const targetTaint = host.taint.effective(targetSid, host.parentChainOf(targetSid))
+    const sealed = targetPreset === 'cabinet-sealed' || targetSeat?.preset === 'cabinet-sealed'
+    const confidential = sealed || targetSeat?.clearance === 'confidential' || targetTaint.confidentialRead
+    return { sealed, confidential }
+  }
+  const isSessionReferenceAllowed = (callerAgent: unknown, targetSid: string): boolean => {
+    const agent = callerAgent as Parameters<CabinetHostService['classifySessionRole']>[0]
+    const callerSid = String(agent.id)
+    if (targetSid === callerSid) return false
+    const agentsSvc = ctx.get('agents') as { get?: (id: unknown) => { session?: { header?: { parentSession?: unknown } } } | undefined } | undefined
+    const targetAgent = agentsSvc?.get?.(targetSid)
+    const targetParent = targetAgent?.session?.header?.parentSession
+    const isDirectChild = (typeof targetParent === 'string' && targetParent === callerSid)
+      || (host.rootSessionIdOf(targetSid) === callerSid && targetSid !== callerSid)
+    if (isDirectChild) return true
+    const role = host.classifySessionRole(agent)
+    const seat = host.resolveEffectiveSeat(agent)
+    if (role === 'ephemeral' || seat.preset === 'cabinet-external' || seat.preset === 'cabinet-sealed') return false
+    const targetInfo = isTargetSealedOrConfidential(targetSid)
+    if (targetInfo.sealed) return false
+    if (seat.clearance !== 'confidential' && targetInfo.confidential) return false
+    return true
+  }
+  ctx.inject(['sessionReferenceResolver' as never], (refCtx) => {
+    const resolver = getOptionalCtxService(refCtx, 'sessionReferenceResolver') as SessionRefResolverLike | undefined
+    if (resolver === undefined || typeof resolver.listCandidates !== 'function' || typeof resolver.prepare !== 'function') return
+    refCtx.effect(() => {
+      const origList = resolver.listCandidates
+      const origPrepare = resolver.prepare
+      resolver.listCandidates = async function guardedListCandidates(agent, query = '', limit, signal) {
+        const list = await origList.call(this, agent, query, limit, signal)
+        return list.filter(item => isSessionReferenceAllowed(agent, item.sessionId))
+      }
+      resolver.prepare = async function guardedPrepare(agent, content, references, route, signal) {
+        const typedAgent = agent as Parameters<CabinetHostService['classifySessionRole']>[0]
+        const callerSid = String(typedAgent.id)
+        for (const ref of references) {
+          const targetSid = ref.sessionId
+          if (!isSessionReferenceAllowed(agent, targetSid)) {
+            const seat = host.resolveEffectiveSeat(typedAgent)
+            appendIfcAuditEntry(host.dataDir, {
+              timestamp: nowIso(),
+              kind: 'hard-deny',
+              seatId: seat.id,
+              sessionId: callerSid,
+              toolName: 'session_reference',
+              outcome: 'denied',
+              detail: `Blocked cross-session @reference from ${seat.id} (${seat.preset}) to ${targetSid}`.slice(0, 240),
+            })
+            const err = new Error(
+              `Cross-session reference to "${targetSid}" is blocked by Cabinet isolation (${seat.preset}).`,
+            ) as Error & { code?: string }
+            err.code = 'SESSION_REFERENCE_ACCESS_DENIED'
+            throw err
+          }
+          const targetSeat = resolveTargetSeat(targetSid)
+          const targetTaint = host.taint.effective(targetSid, host.parentChainOf(targetSid))
+          if (targetSeat?.preset === 'cabinet-external' || targetTaint.untrustedInput) {
+            host.taint.markUntrusted(callerSid, `session_reference:${targetSid}`)
+          }
+        }
+        return origPrepare.call(this, agent, content, references, route, signal)
+      }
+      return () => {
+        if (resolver.listCandidates !== origList) resolver.listCandidates = origList
+        if (resolver.prepare !== origPrepare) resolver.prepare = origPrepare
+      }
+    }, 'cabinet-ifc: sessionReferenceResolver isolation guard')
   })
 }

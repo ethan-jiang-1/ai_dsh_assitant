@@ -4,23 +4,18 @@
  */
 import * as React from 'react'
 import { describe, expect, it } from 'vitest'
-import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
-import { bindLocaleSource, currentProductLang, resolveProductLang, tr } from '../../packages/dsh-smart-assistant/src/client/chrome/i18n'
-import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
-import { MarkdownSafe, stripUnsafeHtml } from '../../packages/dsh-smart-assistant/src/client/hub/markdown-safe'
+import { bindLocaleSource, currentProductLang, fmtErr, resolveProductLang, tr } from '../../packages/dsh-smart-assistant/src/client/contract/i18n'
+import { installThemeVars } from '../../packages/dsh-smart-assistant/src/client/contract/theme'
+import { MarkdownSafe, stripUnsafeHtml } from '../../packages/dsh-smart-assistant/src/client/contract/markdown-safe'
+import { parseMemoryItems, updateMemoryLine } from '../../packages/dsh-smart-assistant/src/client/contract/cards'
 import {
   buildReaderViewProps,
   buildSourceLines,
   buildVerifyRows,
   parseCsvDraftTable,
   parseDeliverableSections,
-} from '../../packages/dsh-smart-assistant/src/client/home/reader-model'
-import { SourceLinkedReader } from '../../packages/dsh-smart-assistant/src/client/home/source-linked-reader'
-
-bindClientRequire((spec: string) => {
-  if (spec === 'react') return React
-  throw new Error(`unexpected require(${spec})`)
-})
+} from '../../packages/dsh-smart-assistant/src/client/reader/reader-model'
+import { SourceLinkedReader } from '../../packages/dsh-smart-assistant/src/client/reader/source-linked-reader'
 
 describe('salvaged client primitives', () => {
   it('neutralizes obfuscated HTML/script XSS payloads in stripUnsafeHtml', () => {
@@ -118,9 +113,15 @@ describe('salvaged client primitives', () => {
     expect(typeof SourceLinkedReader).toBe('function')
   })
 
-  it('resolves zh/en localization reactively and exposes semantic theme vars', () => {
+  it('resolves zh/en localization reactively across all 8 DSH 0.2.2 locales and exposes semantic theme vars (BUG-455)', () => {
     expect(resolveProductLang('en-US')).toBe('en')
     expect(resolveProductLang('zh-CN')).toBe('zh')
+    expect(resolveProductLang('zh-Hant')).toBe('zh')
+    expect(resolveProductLang(undefined)).toBe('zh')
+    expect(resolveProductLang('')).toBe('zh')
+    for (const loc of ['en', 'de', 'ja', 'fr', 'es', 'ru', 'pt', 'de-DE', 'ja-JP', 'pt-BR']) {
+      expect(resolveProductLang(loc), `non-zh locale ${loc} must fall back to en`).toBe('en')
+    }
     expect(tr('中文', 'English', 'en')).toBe('English')
     const unbind = bindLocaleSource({
       register: () => () => {},
@@ -130,7 +131,7 @@ describe('salvaged client primitives', () => {
     unbind()
     expect(currentProductLang()).toBe('zh')
     // Headless no-DOM call is a safe no-op
-    expect(() => installThemeVars({ effect: () => {} })).not.toThrow()
+    expect(() =>{  installThemeVars({ effect: () => {} }) }).not.toThrow()
   })
 
   it('BUG-199: ignores emails and dotted software names instead of misreading them as file citations', () => {
@@ -171,7 +172,7 @@ describe('salvaged client primitives', () => {
     expect(mixedProps.fallbackMarkdown).toContain('const one = 1')
     expect(mixedProps.fallbackMarkdown).toContain('const online = true')
 
-    const safeEl = MarkdownSafe({ content: '见 [公告](https://example.com/ok) 与 [危险](javascript:alert(1))' }) as React.ReactElement
+    const safeEl = MarkdownSafe({ content: '见 [公告](https://example.com/ok) 与 [危险](javascript:alert(1))' })
     const serialized = JSON.stringify(safeEl)
     expect(serialized).toContain('https://example.com/ok')
     expect(serialized).not.toContain('javascript:')
@@ -209,7 +210,7 @@ describe('salvaged client primitives', () => {
       onOpenCitation: target => opened.push(target),
     })
     const json = JSON.stringify(el)
-    expect(json).toContain('dsha-md-cite')
+    expect(json).toContain('data-dsha-md-cite')
     expect(json).toContain('附表')
     expect(json).toContain('report.pdf#p2')
 
@@ -230,7 +231,7 @@ describe('salvaged client primitives', () => {
     expect(mdExtJson).toContain('memo.md#L2-L3')
     expect(mdExtJson).toContain('budget.xlsx#page=2')
     expect(mdExtJson).toContain('摘要')
-    expect(mdExtJson).toContain('dsha-md-code')
+    expect(mdExtJson).toContain('data-dsha-md-code')
 
     // BUG-412 + BUG-413: spaces/%20/parens citations, deduplicated L<n>: prefix
     const spacedMd = [
@@ -244,7 +245,7 @@ describe('salvaged client primitives', () => {
       content: '查看 [预算表](inbox/Q3%20Budget%20(v2).csv:L5) 与 `inbox/合同(终版).csv:L1`',
       onOpenCitation: target => opened.push(target),
     }))
-    expect(mdSpaced).toContain('dsha-md-cite')
+    expect(mdSpaced).toContain('data-dsha-md-cite')
     expect(mdSpaced).not.toContain('"查看预算表"')
 
     const officeLines = buildSourceLines({
@@ -253,5 +254,99 @@ describe('salvaged client primitives', () => {
     })
     expect(officeLines.map(l => l.text)).toEqual(['[Sheet1]', 'Revenue', '100'])
     expect(officeLines[1]?.highlight).toBe(true)
+  })
+
+  it('BUG-472: strips YAML frontmatter and Markdown horizontal rules in parseDeliverableSections and renders citation-less facts as non-interactive divs', async () => {
+    const md = [
+      '---',
+      'title: Q3 摘要',
+      'status: final',
+      '---',
+      '## 核心结论',
+      '---',
+      '- 无出处的一条总结事实',
+      '***',
+      '- 带出处的事实 (`sources/q3.csv:L4`)',
+      '___',
+    ].join('\n')
+    const parsed = parseDeliverableSections(md)
+    expect(parsed.facts).toHaveLength(2)
+    expect(parsed.facts.map(f => f.text)).toEqual(['无出处的一条总结事实', '带出处的事实'])
+    expect(parsed.facts.some(f => f.text.includes('---') || f.text.includes('***') || f.text.includes('___'))).toBe(false)
+
+    const { renderToStaticMarkup } = await import('react-dom/server')
+    const html = renderToStaticMarkup(React.createElement(SourceLinkedReader, {
+      reader: {
+        title: 'Test',
+        facts: [
+          { id: 'fact-0', text: '无出处事实', active: true },
+          { id: 'fact-1', text: '有出处事实', citation: 'sources/q3.csv:L4', active: false },
+        ],
+        assumptions: [],
+        recommendations: [],
+        verificationRows: [],
+        scriptLines: [],
+        sourceLines: [],
+        onSelectFact: () => {},
+      },
+      wide: true,
+    }))
+    expect(html).toContain('<div ')
+    expect(html).toContain('data-testid="dsha-reader-fact-fact-0"')
+    expect(html).toContain('<button type="button" ')
+    expect(html).toContain('data-testid="dsha-reader-fact-fact-1"')
+
+    // Citation-less facts-only document omits the misleading "(click to inspect source)" label
+    const htmlNoCites = renderToStaticMarkup(React.createElement(SourceLinkedReader, {
+      reader: {
+        title: 'NoCites',
+        facts: [{ id: 'fact-0', text: '纯结论', active: true }],
+        assumptions: [],
+        recommendations: [],
+        verificationRows: [],
+        scriptLines: [],
+        sourceLines: [],
+        onSelectFact: () => {},
+      },
+      wide: true,
+    }))
+    expect(htmlNoCites).not.toContain('点击查看原文出处')
+    expect(htmlNoCites).toContain('>事实</div>')
+  })
+})
+
+
+describe('exploratory TS/0.2.2 regression helpers', () => {
+  it('BUG-528: only bullet lines become editable memory items', () => {
+    const raw = '---\ntitle: 画像\n---\n\n1. 编号列表\n- **称呼**：Asia/Shanghai\n• 圆点\n'
+    expect(parseMemoryItems(raw).map(i => i.text)).toEqual(['**称呼**：Asia/Shanghai', '圆点'])
+  })
+
+  it('BUG-515: deleting the last bullet leaves a valid empty marker', () => {
+    expect(updateMemoryLine('- 喜欢咖啡\n', 0, '')).toBe('（当前无记录）\n')
+  })
+
+  it('BUG-528: frontmatter lines never receive destructive edit buttons', () => {
+    const raw = '---\ntitle: 画像\n---\n- 保留\n'
+    expect(parseMemoryItems(raw).every(i => !i.text.startsWith('title:'))).toBe(true)
+  })
+
+  it('BUG-507: maps known host errors to Chinese', () => {
+    expect(fmtErr(new Error('USER.md changed on disk while editing; reload before saving.'), 'zh')).toContain('重新载入')
+    expect(fmtErr(new Error('Invalid or duplicate seat id: chief'), 'zh')).toContain('chief')
+    expect(fmtErr(new Error('Commitment text cannot be empty.'), 'zh')).toBe('承诺内容不能为空。')
+    expect(fmtErr(new Error('USER.md cannot be empty.'), 'zh')).toContain('记忆文件不能为空')
+  })
+
+  it('BUG-526: passes a truncated-source flag through the reader view props', () => {
+    const view = buildReaderViewProps({
+      target: { title: 't', dir: 'd' },
+      bundle: undefined,
+      sourceLines: [{ lineNo: 1, text: 'x' }],
+      sourceTitle: 'f.pdf',
+      sourceTruncated: true,
+      scriptLines: [],
+    }, { onSelectFact: () => {} })
+    expect(view.sourceTruncated).toBe(true)
   })
 })

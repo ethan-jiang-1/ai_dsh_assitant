@@ -9,6 +9,6 @@
 | 目录 | 用途 |
 |---|---|
 | [`dev/`](dev/README.md) | 开发期双 home 隔离启动器、profile 准备、`setup.sh`、构建新鲜度自补、临时目录入口与 `--patch` overlay |
-| [`build/`](build/README.md) | 受控生成物写入器（`gen-paths.mjs` → `tsconfig.tsx.json`） |
-| [`maintenance/`](maintenance/README.md) | 仓库与隔离环境维护（`install-hooks.mjs`、`probe-gates.mjs`、`sync-dsh.mjs`、`sync-bookkeeping.mjs`、`repair-vendor-artifacts.mjs`、`sweep.mjs`） |
-| [`release/`](release/README.md) | 发布与分发的写操作入口（`export-dist.mjs`、`market.mjs`、`publish.mjs`） |
+| [`build/`](build/README.md) | 受控生成物写入器（`gen-paths.ts` → `tsconfig.tsx.json`） |
+| [`maintenance/`](maintenance/README.md) | 仓库与隔离环境维护（`install-hooks.ts`、`probe-gates.ts`、`sync-dsh.ts`、`sync-bookkeeping.ts`、`repair-vendor-artifacts.ts`、`sweep.ts`、`cabinet-cli.ts` 承 `cabinet:*` 五个动词） |
+| [`release/`](release/README.md) | 发布与分发的写操作入口（`export-dist.ts`、`market.ts`、`publish.ts`） |

@@ -13,13 +13,13 @@ V3.5 清掉工程师外壳并打通基础普通用户动线后，对标 2026 代
 
 ## Decision
 
-**明/暗双态原生换肤、对话减噪与开屏重塑。** 抽出共享 UI 原语 `src/client/chrome/cards.ts`（统一记忆要点与冲突裁决卡），后续功能只叠加不复制。经原生 `ctx.theme.overrideTokens('dsh-smart-assistant', …)` 为 7 个官方 `--dsw-*` 语义变量注入 Light 昼境与 Dark 黑曜石夜境，跟随系统或设置切换。`cordis.patch.yml` 把 `ui-chat` 配为 `transcriptView: standard` + `performanceUsage: compact` 并登记于 [`docs/contracts/product.md`](../../../docs/contracts/product.md)；`ambient-dock.ts` 迁到原生 `conversation.input.dock`（输入框正上方，Day-0 与活跃会话都覆盖，空闲 0px）；`brand-and-home.ts` 注册 `conversation.hero.brand.mark`，`sidebar-slots.ts` 提供 3 张起手卡。
+**明/暗双态原生换肤、对话减噪与开屏重塑。** 抽出共享 UI 原语 `packages/dsh-smart-assistant/src/client/contract/cards.tsx`（统一记忆要点与冲突裁决卡），后续功能只叠加不复制。经原生 `ctx.theme.overrideTokens('dsh-smart-assistant', …)` 为 7 个官方 `--dsw-*` 语义变量注入 Light 昼境与 Dark 黑曜石夜境，跟随系统或设置切换。`cordis.patch.yml` 把 `ui-chat` 配为 `transcriptView: standard` + `performanceUsage: compact` 并登记于 [`docs/contracts/product.md`](../../../docs/contracts/product.md)；`conversation/ambient-dock.tsx` 迁到原生 `conversation.input.dock`（输入框正上方，Day-0 与活跃会话都覆盖，空闲 0px）；`board/brand-and-home.tsx` 注册 `conversation.hero.brand.mark`，`conversation/sidebar-slots.tsx` 提供 3 张起手卡。
 
-**结构化协同交接轨、句尾一键记忆与分段输入栏。** `cabinet-core/src/roster/dispatches.ts` 扩展 `DispatchStep`、`toPreset`、`taintProvenance`、`deliverableDir` 与 `appendDispatchStep`，`roster-bridge.ts` 在派发、入队、执行、待确认、完成各节点实时写入。`session-views.ts` 在 `进展与成果` 展示 Handoff Rail（`SEALED/EXT/COORD` 标识 + 外部来源污点签 + 步骤胶囊 + 交付物一键右栏溯源）。`assistant-actions.ts` 接入原生 `conversation.chat.assistant-actions` 呈现 `记住这条`，点击调 `POST /api/cabinet.pin-memory`（读 `agent.session.ownEvents()` 并继承 `host.taint.effective()`），在 `conversation.input.dock` 浮出确认条，确认后才真落盘 `USER.md`。`composer-controls.ts` 升级为分段式 `快答 | 深想` + `幕僚：自动` / `请 <专席>`（下拉项标 `[断网/外联/协调]`）。
+**结构化协同交接轨、句尾一键记忆与分段输入栏。** `cabinet-core/src/roster/dispatches.ts` 扩展 `DispatchStep`、`toPreset`、`taintProvenance`、`deliverableDir` 与 `appendDispatchStep`，`roster-bridge.ts` 在派发、入队、执行、待确认、完成各节点实时写入。`conversation/session-views.tsx` 在 `进展与成果` 展示 Handoff Rail（`SEALED/EXT/COORD` 标识 + 外部来源污点签 + 步骤胶囊 + 交付物一键右栏溯源）。`conversation/assistant-actions.tsx` 接入原生 `conversation.chat.assistant-actions` 呈现 `记住这条`，点击调 `POST /api/cabinet.pin-memory`（读 `agent.session.ownEvents()` 并继承 `host.taint.effective()`），在 `conversation.input.dock` 浮出确认条，确认后才真落盘 `USER.md`。`conversation/composer-controls.tsx` 升级为分段式 `快答 | 深想` + `幕僚：自动` / `请 <专席>`（下拉项标 `[断网/外联/协调]`）。
 
-**零造轮子的常规流程与主理人专属原生目标。** `cabinet-core/src/roster/routines.ts` 定义声明式 `RoutineSpec` 与原子持久化（零示范席位硬编码；示范流程内聚在 `packages/dsh-smart-assistant/packs/executive-cabinet/advisors/*/seat.yaml`，定时类默认 `enabled: false`）。`roster-bridge.ts` 把启用中的 `schedule` 流程幂等同步到原生 `ctx.schedule`，把 `desk-inbox` 流程联动 `DeskInboxWatcher`，并支持 `runRoutineNow` 懒唤醒对应隔离专席执行；`roster.ts` 经原生 `ctx.commands` 注册 `/routine`；`cabinet-routes.ts` 暴露 `routines[]` 与 `POST /api/cabinet.routine`。`cordis.patch.yml` 只在 `preset-cabinet-general` 接入基线闭包的 `command-goal` + `tool-goal`，门禁 4（[`checks/gates/architecture-boundary.mjs`](../../../checks/gates/architecture-boundary.mjs)）机械禁止外联/断网档引入 `tool-goal` / `command-goal` / `tool-schedule`。客户端 `routines-panel.ts` 挂在 `main[key='cabinet-routines']`（入口现由 `action-board.ts` 通过 `sidebar.footer.action` 的 `规矩` 按钮打开，演进见 [面向普通用户的桌面私人助理 UX](2026-11-29-ordinary-user-ux-shell-redesign.md)）提供状态开关与 `立即试跑`。
+**零造轮子的常规流程与主理人专属原生目标。** `cabinet-core/src/roster/routines.ts` 定义声明式 `RoutineSpec` 与原子持久化（零示范席位硬编码；示范流程内聚在 `packages/dsh-smart-assistant/packs/executive-cabinet/advisors/*/seat.yaml`，定时类默认 `enabled: false`）。`roster-bridge.ts` 把启用中的 `schedule` 流程幂等同步到原生 `ctx.schedule`，把 `desk-inbox` 流程联动 `DeskInboxWatcher`，并支持 `runRoutineNow` 懒唤醒对应隔离专席执行；`roster.ts` 经原生 `ctx.commands` 注册 `/routine`；`cabinet-routes.ts` 暴露 `routines[]` 与 `POST /api/cabinet.routine`。`cordis.patch.yml` 只在 `preset-cabinet-general` 接入基线闭包的 `command-goal` + `tool-goal`，门禁 4（[`checks/gates/architecture-boundary.ts`](../../../checks/gates/architecture-boundary.ts)）机械禁止外联/断网档引入 `tool-goal` / `command-goal` / `tool-schedule`。客户端 `panels/routines-panel.tsx` 挂在 `main[key='cabinet-routines']`（入口现由 `board/action-board.tsx` 通过 `sidebar.footer.action` 的 `规矩` 按钮打开，演进见 [面向普通用户的桌面私人助理 UX](2026-11-29-ordinary-user-ux-shell-redesign.md)）提供状态开关与 `立即试跑`。
 
-**实体优先的幕僚画廊与左栏状态脉动。** `cabinet-panel.ts` 移除 `rev N` 徽标与每卡 5 按钮 CRUD，收敛为唯一主按钮（`进入主对话` / `1v1 直连`）+ `⋯` 折叠菜单，工作台搬家、原始档案与安全审计收进底部折叠区；`sidebar-slots.ts` 为运行中专席加左栏脉动环与悬浮态 `● 执行中`，1v1 专席 Hero 加物理隔离边界横幅。
+**实体优先的幕僚画廊与左栏状态脉动。** `panels/cabinet-panel.tsx` 移除 `rev N` 徽标与每卡 5 按钮 CRUD，收敛为唯一主按钮（`进入主对话` / `1v1 直连`）+ `⋯` 折叠菜单，工作台搬家、原始档案与安全审计收进底部折叠区；`conversation/sidebar-slots.tsx` 为运行中专席加左栏脉动环与悬浮态 `● 执行中`，1v1 专席 Hero 加物理隔离边界横幅。
 
 ## Alternatives considered
 
@@ -41,8 +41,8 @@ V3.5 清掉工程师外壳并打通基础普通用户动线后，对标 2026 代
 
 **`dsh-goal` 只挂在 `preset-cabinet-general`。** 外联档与断网档一旦引入 `tool-goal` / `command-goal` / `tool-schedule`，门禁 4 直接红：断网档不能有持久目标驱动（会产生无网络条件下的定时唤醒），外联档的自主目标循环会绕过 Lite-IFC 的外发审批节奏。
 
-**共享 UI 原语必须先抽后加。** `chrome/cards.ts` 存在之前，记忆卡与冲突卡在多处各写一份；后续功能叠加时先确认原语存在，否则客户端预算会被重复实现吃光。
+**共享 UI 原语必须先抽后加。** `packages/dsh-smart-assistant/src/client/contract/cards.tsx` 存在之前，记忆卡与冲突卡在多处各写一份；后续功能叠加时先确认原语存在，避免重复实现与客户端复杂度膨胀。
 
 ## Testing
 
-`tests/client/cabinet-ui-slots.spec.ts` 钉住槽位与交互（Handoff Rail、记忆确认条、分段输入栏、折叠菜单、脉冲状态）；`tests/host/prompt-and-schema-snapshot.spec.ts` 钉住 `深想` 与点将注入的提示面；`probes/cdp/webui-frozen-journeys.mjs` 在无 Key 下验证明/暗双态与记忆确认的可见结果。
+`tests/client/cabinet-ui-slots.spec.ts` 钉住槽位与交互（Handoff Rail、记忆确认条、分段输入栏、折叠菜单、脉冲状态）；`tests/host/prompt-and-schema-snapshot.spec.ts` 钉住 `深想` 与点将注入的提示面；`probes/cdp/webui-frozen-journeys.ts` 在无 Key 下验证明/暗双态与记忆确认的可见结果。

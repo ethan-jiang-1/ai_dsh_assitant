@@ -4,13 +4,16 @@
  *    `appendPluginRecord(session, 'plugin:cabinet/...', data)` — zero model/KV-cache footprint,
  *    automatically included in native `/export` ZIPs and Session Inspector.
  * 2. Process-level logger exporter: registers ONE persistent Cordis `ctx.logger.exporter({ levels: { default: 2 } })`
- *    bound to the host fiber so `WARN(2)` logs are no longer silently dropped after `app-boot` disposes
- *    its startup exporter (Cordis built-in buffer defaults to `INFO(1)`). Feeds both a bounded
- *    in-memory ring buffer (for `/cabinet-diagnostics`) and a redacted, 256 KiB rotating log file
+ *    bound to the host fiber (Cordis 0.2.2+ levels: ERROR=0, WARN=1, INFO=2, DEBUG=3), replaying
+ *    `ctx.logger.buffer` on install so early-boot cabinet WARN/ERROR records are never dropped after
+ *    `app-boot` disposes its startup exporter. Feeds both a bounded in-memory ring buffer
+ *    (for `/cabinet-diagnostics`) and a redacted, 256 KiB rotating log file
  *    `<DSH_HOME>/logs/cabinet-host.log`.
  *
  * Hard boundaries:
- * - Never writes authoritative business state into `ignorable: true` plugin records.
+ * - Never writes authoritative business state into `ignorable: true` plugin records
+ *   (bounded fail-safe exception: `plugin:cabinet/effort-override` serves strictly as an advisory
+ *   read-back heuristic to preserve a principal's manual effort selection over host defaults).
  * - Never throws back into host business flows; skips non-`Session` stubs and defers inside
  *   `session/event` listener stacks to avoid reentrant append errors.
  *
@@ -162,7 +165,7 @@ export interface SubsystemLogger {
 }
 
 const TOKEN_QUERY = /((?:[?&]|\b)token=)[^\s&"'<>]+/gi
-const BEARER_SECRET = /(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi
+const BEARER_SECRET = /(Bearer\s+)[a-z0-9._~+/=-]{8,}/gi
 const SK_SECRET = /\bsk-[A-Za-z0-9_-]{8,}\b/g
 const API_KEY_PARAM = /((?:api[_-]?key|secret|password)\s*[=:]\s*)[^\s&"',;]+/gi
 
@@ -228,7 +231,8 @@ function isCabinetLoggerMessage(message: Message): boolean {
   ) {
     return true
   }
-  const first = message.args[0]
+  const args: readonly unknown[] = message.args
+  const first = args[0]
   if (typeof first === 'string') {
     return first.startsWith('cabinet-host')
       || first.startsWith('cabinet-roster')
@@ -251,9 +255,9 @@ export function cabinetLogger(ctx: Context | undefined, subsystem: string): Subs
       named[level](msg, ...args)
     }
     return {
-      info: (msg, ...args) => callLevel('info', msg, args),
-      warn: (msg, ...args) => callLevel('warn', msg, args),
-      error: (msg, ...args) => callLevel('error', msg, args),
+      info: (msg, ...args) =>{  callLevel('info', msg, args) },
+      warn: (msg, ...args) =>{  callLevel('warn', msg, args) },
+      error: (msg, ...args) =>{  callLevel('error', msg, args) },
     }
   }
   const fallback = raw as Partial<SubsystemLogger> | undefined
@@ -318,7 +322,7 @@ export function readRecentHostLogFile(dshHome: string, limit = 20): readonly Cab
         if (typeof parsed.ts === 'string' && typeof parsed.message === 'string') {
           out.push({
             ts: parsed.ts,
-            level: (parsed.level ?? 'info') as Message['type'],
+            level: (parsed.level ?? 'info'),
             name: typeof parsed.name === 'string' ? parsed.name : 'cabinet',
             message: parsed.message,
             ...(typeof parsed.deskDir === 'string' ? { deskDir: parsed.deskDir } : {}),
@@ -353,7 +357,7 @@ export function installCabinetHostLogger(
 
   const exporter: Exporter = {
     colors: false,
-    // Cordis LoggerLevel: ERROR=0, INFO=1, WARN=2, DEBUG=3; default=2 ensures WARN is never dropped.
+    // Cordis LoggerLevel (0.2.2+): ERROR=0, WARN=1, INFO=2, DEBUG=3; default=2 captures ERROR/WARN/INFO without DEBUG noise.
     levels: { default: 2 },
     formatters: {
       o: (value: unknown) => safeFormatArg(value),
@@ -383,7 +387,18 @@ export function installCabinetHostLogger(
   }
 
   let unregister: (() => void) | undefined
-  const loggerSvc = ctx.logger as unknown as { exporter?: (target: Exporter) => () => void } | undefined
+  const loggerSvc = ctx.logger as unknown as {
+    buffer?: readonly Message[]
+    exporter?: (target: Exporter) => () => void
+  } | undefined
+  const bufferedList = loggerSvc?.buffer
+  if (bufferedList !== undefined) {
+    for (const buffered of bufferedList) {
+      if (buffered.type === 'warn' || buffered.type === 'error') {
+        exporter.export(buffered)
+      }
+    }
+  }
   if (typeof loggerSvc?.exporter === 'function') {
     unregister = loggerSvc.exporter(exporter)
   }
@@ -399,4 +414,9 @@ export function installCabinetHostLogger(
       unregister?.()
     },
   }
+}
+
+/** Read an optional/loosely typed Cordis service without tripping `no-confusing-void-expression` on `as never`. */
+export function getOptionalCtxService(ctx: Context, name: string): unknown {
+  return (ctx.get as (serviceName: string) => unknown)(name)
 }

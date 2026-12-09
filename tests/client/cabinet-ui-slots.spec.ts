@@ -5,32 +5,51 @@
  * - `sidebar.panellist` + `main[key='cabinet']` (seats, pickDirectory + listDirectory fallback, conflicts, audit)
  * - Two-phase `sidebarRightTabs` + `sidebar.right.pane.tab` (`SourceLinkedReader` narrow dual-tab + P1-2 handoff)
  */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { transform } from 'lightningcss'
 import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { clipText, registerAmbientDock } from '../../packages/dsh-smart-assistant/src/client/ambient-dock'
-import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/api'
-import { registerAssistantActions } from '../../packages/dsh-smart-assistant/src/client/assistant-actions'
-import { CABINET_HOME_PANEL_ID, registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/brand-and-home'
-import { CABINET_PANEL_ID, createCabinetPanel, maybeFocusPrimaryOnDay0, registerCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
-import { registerCabinetCommands, registerComposerControls } from '../../packages/dsh-smart-assistant/src/client/composer-controls'
-import { registerMatterCards } from '../../packages/dsh-smart-assistant/src/client/matter-cards'
-import { CABINET_MEMORY_PANEL_ID, registerMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
-import type { ClientContext, SidebarRightTabDefinition } from '../../packages/dsh-smart-assistant/src/client/chrome/contracts'
-import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/chrome/i18n'
-import { bindClientRequire, provideOptionalService, readOptionalService, subscribeOptionalServices } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
-import { GROK_BOT_DSW_TOKENS, installThemeVars } from '../../packages/dsh-smart-assistant/src/client/chrome/theme'
-import { SourceLinkedReader } from '../../packages/dsh-smart-assistant/src/client/home/source-linked-reader'
-import { CABINET_GUIDE_ID, CABINET_READER_ID, CABINET_READER_KIND, openDeliverableInReader, registerRightSidebarReader } from '../../packages/dsh-smart-assistant/src/client/reader-tab'
-import { CABINET_ROUTINES_PANEL_ID, registerRoutinesPanel } from '../../packages/dsh-smart-assistant/src/client/routines-panel'
-import { CABINET_MEMORY_VIEW_ID, CABINET_PROGRESS_VIEW_ID, registerSessionViews } from '../../packages/dsh-smart-assistant/src/client/session-views'
-import { registerSidebarSlots, seatBadge } from '../../packages/dsh-smart-assistant/src/client/sidebar-slots'
+import { clipText, registerAmbientDock } from '../../packages/dsh-smart-assistant/src/client/conversation/ambient-dock'
+import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/contract/api'
+import { registerAssistantActions } from '../../packages/dsh-smart-assistant/src/client/conversation/assistant-actions'
+import { CABINET_HOME_PANEL_ID, registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/board/brand-and-home'
+import { CABINET_PANEL_ID, createCabinetPanel, maybeFocusPrimaryOnDay0, registerCabinetPanel } from '../../packages/dsh-smart-assistant/src/client/panels/cabinet-panel'
+import { registerCabinetCommands, registerComposerControls } from '../../packages/dsh-smart-assistant/src/client/conversation/composer-controls'
+import { registerMatterCards } from '../../packages/dsh-smart-assistant/src/client/conversation/matter-cards'
+import { CABINET_MEMORY_PANEL_ID, registerMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel'
+import type { ClientContext, SidebarRightTabDefinition } from '../../packages/dsh-smart-assistant/src/client/contract/contracts'
+import { bindLocaleSource } from '../../packages/dsh-smart-assistant/src/client/contract/i18n'
+import { provideOptionalService, readOptionalService, subscribeOptionalServices } from '../../packages/dsh-smart-assistant/src/client/contract/runtime'
+import { GROK_BOT_DSW_TOKENS, installThemeVars } from '../../packages/dsh-smart-assistant/src/client/contract/theme'
+import { SourceLinkedReader } from '../../packages/dsh-smart-assistant/src/client/reader/source-linked-reader'
+import { CABINET_GUIDE_ID, CABINET_READER_ID, CABINET_READER_KIND, openDeliverableInReader, registerRightSidebarReader } from '../../packages/dsh-smart-assistant/src/client/reader/reader-tab'
+import { CABINET_ROUTINES_PANEL_ID, registerRoutinesPanel } from '../../packages/dsh-smart-assistant/src/client/panels/routines-panel'
+import { CABINET_MEMORY_VIEW_ID, CABINET_PROGRESS_VIEW_ID, registerSessionViews } from '../../packages/dsh-smart-assistant/src/client/conversation/session-views'
+import { registerSidebarSlots, seatBadge } from '../../packages/dsh-smart-assistant/src/client/conversation/sidebar-slots'
+import sharedStyles from '../../packages/dsh-smart-assistant/src/client/contract/shared.module.css'
+import convStyles from '../../packages/dsh-smart-assistant/src/client/conversation/conversation.module.css'
+import readerStyles from '../../packages/dsh-smart-assistant/src/client/reader/reader.module.css'
 
-bindClientRequire((spec: string) => {
-  if (spec === 'react') return React
-  throw new Error(`unexpected require(${spec})`)
+vi.mock('@deepseek-ai/dsh-client-ui-primitives', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>()
+  return Object.fromEntries(Object.keys(actual).map(k => [k, undefined]))
 })
+
+function compileClientModuleCss(relPath: string): { readonly css: string; readonly exports: Readonly<Record<string, string>> } {
+  const code = readFileSync(join(process.cwd(), 'packages', 'dsh-smart-assistant', 'src', 'client', relPath))
+  const res = transform({
+    filename: `src/client/${relPath}`,
+    code,
+    ...(relPath.endsWith('.module.css') ? { cssModules: { pattern: 'dsha-[hash]_[local]' } } : {}),
+    minify: true,
+  })
+  const exports: Record<string, string> = {}
+  for (const [k, v] of Object.entries(res.exports ?? {})) exports[k] = v.name
+  return { css: res.code.toString(), exports }
+}
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -47,6 +66,29 @@ function mount(element: React.ReactElement) {
 afterEach(() => {
   while (containers.length > 0) containers.pop()!.remove()
 })
+
+function slotKey(decl: { readonly name: string; readonly id?: unknown; readonly key?: unknown }, fallback = ''): string {
+  const raw = decl.id ?? decl.key
+  const suffix = typeof raw === 'string' || typeof raw === 'number' ? String(raw) : fallback
+  return `${decl.name}:${suffix}`
+}
+
+function parseBodyJson(init?: RequestInit): Record<string, unknown> {
+  const raw = typeof init?.body === 'string' ? init.body : '{}'
+  return JSON.parse(raw) as Record<string, unknown>
+}
+
+function setNativeControlValue(
+  el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
+  value: string,
+): void {
+  const proto = el instanceof HTMLTextAreaElement
+    ? HTMLTextAreaElement.prototype
+    : el instanceof HTMLSelectElement
+      ? HTMLSelectElement.prototype
+      : HTMLInputElement.prototype
+  Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(el, value)
+}
 
 function makeMockFetch() {
   const calls: Array<{ url: string; method: string; body?: unknown }> = []
@@ -142,7 +184,7 @@ function makeMockFetch() {
 
   const fetchFn: FetchLike = async (input, init) => {
     const method = init?.method ?? 'GET'
-    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+    const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : undefined
     calls.push({ url: input, method, body })
     if (input.startsWith('api/cabinet.state')) return Response.json(statePayload)
     if (input.startsWith('api/cabinet.seat-direct')) {
@@ -211,10 +253,10 @@ describe('Phase 3 native desktop UI slots', () => {
     const openedSessions: string[] = []
     const ctx: ClientContext = {
       root: {},
-      effect: (install) => install(),
+      effect: install => install(),
       slots: {
         inject: (_name, contribute) => contribute(),
-        register: (decl, comp) => { registered.set(`${decl.name}:${String(decl.id ?? decl.key ?? '')}`, { decl, comp: comp as never }); return () => {} },
+        register: (decl, comp) => { registered.set(slotKey(decl), { decl, comp: comp as never }); return () => {} },
       },
       uiWorkspace: { openSession: (sid) => { openedSessions.push(sid) } },
     }
@@ -266,10 +308,10 @@ describe('Phase 3 native desktop UI slots', () => {
       let currentSid: string | undefined = 'sess-beta'
       const ctx: ClientContext = {
         root: {},
-        effect: (install) => install(),
+        effect: install => install(),
         slots: {
           inject: (_name, contribute) => contribute(),
-          register: (decl, comp) => { registered.set(`${decl.name}:${String(decl.id ?? decl.key ?? '')}`, { comp: comp as never }); return () => {} },
+          register: (decl, comp) => { registered.set(slotKey(decl), { comp: comp as never }); return () => {} },
         },
         sidebarRight: { mounted: { getSnapshot: () => currentSid }, openTab: () => {} },
       }
@@ -278,7 +320,7 @@ describe('Phase 3 native desktop UI slots', () => {
       const mSeat = mount(React.createElement(heroComp))
       expect(mSeat.el.querySelector('[data-testid="dsha-hero-seat"]')?.textContent).toContain('数据幕僚')
       expect(mSeat.el.querySelector('[data-testid="dsha-hero-seat"]')?.textContent).toContain('机密级')
-      expect(mSeat.el.querySelector('[data-testid="dsha-hero-seat"] .dsha-hero-role')?.textContent).toContain('离线财务核算与报表核验')
+      expect(mSeat.el.querySelector(`[data-testid="dsha-hero-seat"] .${convStyles.heroRole}`)?.textContent).toContain('离线财务核算与报表核验')
       mSeat.unmount()
 
       currentSid = 'sess-unbound'
@@ -299,12 +341,13 @@ describe('Phase 3 native desktop UI slots', () => {
     let mountedSession: string | undefined
     const openedRightTabs: Array<{ kind: string; params: unknown }> = []
 
+    const pickDirMock = vi.fn<() => Promise<string | null>>().mockRejectedValue(new Error('remote host has no native chooser'))
     const ctx: ClientContext = {
       root: {},
-      effect: (install) => install(),
+      effect: install => install(),
       slots: {
         inject: (_name, contribute) => contribute(),
-        register: (decl, comp) => { registered.set(`${decl.name}:${String(decl.id ?? decl.key ?? '')}`, comp as never); return () => {} },
+        register: (decl, comp) => { registered.set(slotKey(decl), comp as never); return () => {} },
       },
       sidebarRightTabs: { register: (def) => { tabDefs.push(def); return () => {} } },
       sidebarRight: {
@@ -316,7 +359,7 @@ describe('Phase 3 native desktop UI slots', () => {
       },
       uiWorkspace: {
         openSession: (sid) => { mountedSession = sid },
-        pickDirectory: vi.fn().mockRejectedValue(new Error('remote host has no native chooser')),
+        pickDirectory: pickDirMock,
         listDirectory: vi.fn().mockResolvedValue({
           path: '/workspace/principal',
           crumbs: [{ name: 'workspace', path: '/workspace' }],
@@ -345,9 +388,14 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(cardAlpha.textContent).toContain('发起首轮对话')
     expect(cardAlpha.textContent).not.toContain('0 sched')
 
-    // Native pickDirectory returning null (canceled) also degrades to listDirectory browser
+    // BUG-486: native pickDirectory returning null (user canceled) stays silent without opening fallback browser;
+    // only a rejected/unavailable pickDirectory degrades to listDirectory browser.
     ;(ctx.uiWorkspace!.pickDirectory as ReturnType<typeof vi.fn>).mockResolvedValueOnce(null)
     const pickBtn = m.el.querySelector('[data-testid="dsha-desk-pick"]') as HTMLButtonElement
+    await act(async () => { pickBtn.click(); await Promise.resolve(); await Promise.resolve() })
+    expect(m.el.querySelector('[data-testid="dsha-dir-browser"]')).toBeNull()
+    expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')).toBeNull()
+    ;(ctx.uiWorkspace!.pickDirectory as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('picker unavailable'))
     await act(async () => { pickBtn.click(); await Promise.resolve(); await Promise.resolve() })
     expect(m.el.querySelector('[data-testid="dsha-dir-browser"]')?.textContent).toContain('DesktopDesk')
 
@@ -365,7 +413,7 @@ describe('Phase 3 native desktop UI slots', () => {
     })
     await act(async () => { valBtn.click(); await Promise.resolve(); await Promise.resolve() })
     const warnNotice = m.el.querySelector('[data-testid="dsha-cab-notice"]')
-    expect(warnNotice?.className).toContain('warn')
+    expect(warnNotice?.getAttribute('data-dsha-tone')).toBe('warn')
     expect(warnNotice?.textContent).toContain('AGENTS.md')
     expect(warnNotice?.textContent).not.toContain('路径校验通过')
 
@@ -416,22 +464,22 @@ describe('Phase 3 native desktop UI slots', () => {
     await act(async () => { auditTab.click(); await Promise.resolve() })
     expect(m.el.querySelector('thead')?.textContent).toContain('详情')
     expect(m.el.textContent).toContain('sealed tier blocks external network')
-    const tags = [...m.el.querySelectorAll('span.dsha-cab-tag')]
-    expect(tags.find(el => el.textContent?.includes('asked'))?.className).toContain('warn')
-    expect(tags.find(el => el.textContent?.includes('allowed-once'))?.className).toContain('ok')
-    expect(tags.find(el => el.textContent?.includes('denied'))?.className).toContain('err')
+    const tags = [...m.el.querySelectorAll(`span.${sharedStyles.cabTag}`)]
+    expect(tags.find(el => el.textContent?.includes('待问询'))?.className).toContain(sharedStyles.warn)
+    expect(tags.find(el => el.textContent?.includes('单次允许'))?.className).toContain(sharedStyles.ok)
+    expect(tags.find(el => el.textContent?.includes('拒绝'))?.className).toContain(sharedStyles.err)
 
     // Native browse-capability failure gives friendly Chinese warn notice instead of silent failure
     await act(async () => { (m.el.querySelector('[data-testid="dsha-cab-tab-seats"]') as HTMLButtonElement).click(); await Promise.resolve() })
-    ;(ctx.uiWorkspace!.pickDirectory as ReturnType<typeof vi.fn>).mockResolvedValueOnce(null)
+    pickDirMock.mockRejectedValueOnce(new Error('picker unavailable'))
     ;(ctx.uiWorkspace!.listDirectory as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('directoryPicker.list needs the browse capability'))
     await act(async () => { (m.el.querySelector('[data-testid="dsha-desk-pick"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
-    expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.className).toContain('warn')
+    expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.getAttribute('data-dsha-tone')).toBe('warn')
     expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.textContent).toContain('不支持网页目录浏览')
 
     // Pending pickDirectory disables button with busy copy and re-enables on settle
     let resolvePendingPick!: (val: string | null) => void
-    ;(ctx.uiWorkspace!.pickDirectory as ReturnType<typeof vi.fn>).mockImplementationOnce(() => new Promise<string | null>((r) => { resolvePendingPick = r }))
+    pickDirMock.mockImplementationOnce(() => new Promise<string | null>((r) => { resolvePendingPick = r }))
     await act(async () => { (m.el.querySelector('[data-testid="dsha-desk-pick"]') as HTMLButtonElement).click(); await Promise.resolve() })
     const busyPickBtn = m.el.querySelector('[data-testid="dsha-desk-pick"]') as HTMLButtonElement
     expect(busyPickBtn.disabled).toBe(true)
@@ -440,7 +488,8 @@ describe('Phase 3 native desktop UI slots', () => {
     expect((m.el.querySelector('[data-testid="dsha-desk-pick"]') as HTMLButtonElement).disabled).toBe(false)
     expect((m.el.querySelector('[data-testid="dsha-desk-pick"]') as HTMLButtonElement).textContent).toBe('选择目录')
 
-    // Slice 2 orthogonal cleanup: duplicate Deliverables tab removed from CabinetPanel; P1-2 two-step open moves cleanly via right-sidebar guide
+    // Slice 2 orthogonal cleanup: duplicate Deliverables tab removed from CabinetPanel;
+    // P1-2 two-step open moves cleanly via right-sidebar guide
     expect(m.el.querySelector('[data-testid="dsha-cab-tab-deliverables"]')).toBeNull()
     m.unmount()
 
@@ -468,7 +517,14 @@ describe('Phase 3 native desktop UI slots', () => {
       useTabInfo: () => {
         sidebar: { expanded: boolean; fullscreen: boolean }
         panel: { id: string }
-        tab: { id: string; kind: string; contentId: string; visible: boolean; navigation: { revision: number; params: unknown }; actions: { close: () => void } }
+        tab: {
+          id: string
+          kind: string
+          contentId: string
+          visible: boolean
+          navigation: { revision: number; params: unknown }
+          actions: { close: () => void; openTab: (kind: string) => void }
+        }
       }
     }) => React.ReactElement
     const mReader = mount(React.createElement(ReaderTab, {
@@ -482,7 +538,7 @@ describe('Phase 3 native desktop UI slots', () => {
           contentId: 'sidebar://cabinetReader',
           visible: true,
           navigation: { revision: 1, params: { dir: 'deliverables/q3-review', title: 'Q3 经营复核' } },
-          actions: { close: () => {} },
+          actions: { close: () => {}, openTab: () => {} },
         },
       }),
     }))
@@ -502,7 +558,7 @@ describe('Phase 3 native desktop UI slots', () => {
     const selectedPanels: Array<string | null> = []
     maybeFocusPrimaryOnDay0({
       root: {},
-      effect: (install) => install(),
+      effect: install => install(),
       layout: {
         panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} },
         selectPanel: (id) => { selectedPanels.push(id) },
@@ -527,8 +583,8 @@ describe('Phase 3 native desktop UI slots', () => {
         onClose: () => {},
       },
     }))
-    expect(mWide.el.querySelector('[data-testid="dsha-source-linked-reader"]')?.className).toContain('dsha-reader-wide')
-    expect(mWide.el.querySelectorAll('.dsha-reader-col')).toHaveLength(2)
+    expect(mWide.el.querySelector('[data-testid="dsha-source-linked-reader"]')?.className).toContain(readerStyles.readerWide)
+    expect(mWide.el.querySelectorAll('[data-dsha-reader-col]')).toHaveLength(2)
     expect([...mWide.el.querySelectorAll('button')].some(b => b.textContent === '关闭' || b.textContent === 'Close')).toBe(false)
     expect(mWide.el.querySelector('[data-testid="dsha-reader-tab-summary"]')).toBeNull()
     expect(mWide.el.querySelector('[data-testid="dsha-reader-fact-f0"]')).not.toBeNull()
@@ -577,7 +633,7 @@ describe('Phase 3 native desktop UI slots', () => {
         })
       }
       if (input.startsWith('api/cabinet.desk') && body?.action === 'relocate') {
-        return new Promise<Response>(resolve => { resolveDesk = resolve })
+        return new Promise<Response>((resolve) => { resolveDesk = resolve })
       }
       return Response.json({ ok: true })
     }
@@ -594,10 +650,10 @@ describe('Phase 3 native desktop UI slots', () => {
     const registered = new Map<string, () => React.ReactElement>()
     const ctx: ClientContext = {
       root: {},
-      effect: (install) => install(),
+      effect: install => install(),
       slots: {
         inject: (_name, contribute) => contribute(),
-        register: (decl, comp) => { registered.set(`${decl.name}:${String(decl.id ?? decl.key ?? '')}`, comp as never); return () => {} },
+        register: (decl, comp) => { registered.set(slotKey(decl), comp as never); return () => {} },
       },
       layout: {
         panelInfo: {
@@ -623,13 +679,15 @@ describe('Phase 3 native desktop UI slots', () => {
 
     const relocateBtn = m1.el.querySelector('[data-testid="dsha-desk-relocate"]') as HTMLButtonElement
     await act(async () => { relocateBtn.click(); await Promise.resolve() })
+    expect(m1.el.querySelector('[data-testid="dsha-desk-relocate-confirm"]')).not.toBeNull()
+    await act(async () => { (m1.el.querySelector('[data-testid="dsha-desk-relocate-confirm"]') as HTMLButtonElement).click(); await Promise.resolve() })
 
     // In-flight busy state: button disabled, aria-busy, busy tag + warn banner visible
     expect(relocateBtn.disabled).toBe(true)
     expect(relocateBtn.getAttribute('aria-busy')).toBe('true')
     expect(relocateBtn.textContent).toContain('搬家中')
     expect(m1.el.querySelector('[data-testid="dsha-relocate-busy"]')).not.toBeNull()
-    expect(m1.el.querySelector('[data-testid="dsha-cab-notice"]')?.className).toContain('warn')
+    expect(m1.el.querySelector('[data-testid="dsha-cab-notice"]')?.getAttribute('data-dsha-tone')).toBe('warn')
 
     // Simulate ui-workspace.clearArchivedCurrent() kicking activePanelId to null while relocating
     setActivePanel(null)
@@ -651,9 +709,9 @@ describe('Phase 3 native desktop UI slots', () => {
     // Both 6-step pills AND green success notice MUST survive remount + store.refresh()!
     const stepsEl = m2.el.querySelector('[data-testid="dsha-relocate-steps"]')
     expect(stepsEl).not.toBeNull()
-    expect(stepsEl?.querySelectorAll('.dsha-cab-tag.ok')).toHaveLength(6)
+    expect(stepsEl?.querySelectorAll(`.${sharedStyles.cabTag}.${sharedStyles.ok}`)).toHaveLength(6)
     const noticeEl = m2.el.querySelector('[data-testid="dsha-cab-notice"]')
-    expect(noticeEl?.className).toContain('ok')
+    expect(noticeEl?.className).toContain(sharedStyles.ok)
     expect(noticeEl?.textContent).toContain('6 步无损搬家')
 
     // Clicking close button clears both notice and 6-step pills
@@ -739,10 +797,10 @@ describe('Phase 3 native desktop UI slots', () => {
     const registered = new Map<string, () => React.ReactElement>()
     const ctx: ClientContext = {
       root: {},
-      effect: (install) => install(),
+      effect: install => install(),
       slots: {
         inject: (_name, contribute) => contribute(),
-        register: (decl, comp) => { registered.set(`${decl.name}:${String(decl.id ?? decl.key ?? '')}`, comp as never); return () => {} },
+        register: (decl, comp) => { registered.set(slotKey(decl), comp as never); return () => {} },
       },
     }
     registerCabinetPanel(ctx, store)
@@ -762,8 +820,12 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(m.el.querySelector('[data-testid="dsha-mem-line-count"]')?.textContent).toContain('3 / 200')
 
     // Click "采纳新观察" — editor and line count MUST refresh immediately!
-    const acceptBtn = [...m.el.querySelectorAll('[data-testid="dsha-conflict-cfl-sync-1"] button')].find(b => b.textContent === '采纳新观察') as HTMLButtonElement
-    await act(async () => { acceptBtn.click(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve() })
+    const acceptBtn = [...m.el.querySelectorAll('[data-testid="dsha-conflict-cfl-sync-1"] button')]
+      .find(b => b.textContent === '采纳新观察') as HTMLButtonElement
+    await act(async () => {
+      acceptBtn.click()
+      await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+    })
     expect(editor.value).toContain('毛利率目标上调至 38%')
     expect(m.el.querySelector('[data-testid="dsha-mem-line-count"]')?.textContent).toContain('4 / 200')
 
@@ -775,19 +837,23 @@ describe('Phase 3 native desktop UI slots', () => {
   })
 
   it('scopes audit table wrapping, hero chip elastic shrinking, and catches sidebar rotate errors with progress indicator (BUG-082, BUG-084, BUG-085)', async () => {
-    // 1. Verify injected theme CSS rules for BUG-082 & BUG-085
+    // 1. Verify compiled client stylesheets & theme surface rules for BUG-082 & BUG-085
     let disposeTheme: (() => void) | undefined
     installThemeVars({ effect: (run) => { disposeTheme = run() } })
-    const styleText = document.getElementById('dsha-theme-vars')?.textContent ?? ''
-    expect(styleText).toContain('.dsha-reader .dsha-reader-table td:last-child{padding-right:10px;white-space:nowrap;}')
-    expect(styleText).toContain('.dsha-audit-tbl td:last-child{white-space:normal;word-break:break-word;overflow-wrap:anywhere;}')
+    const styleText = compileClientModuleCss('contract/theme-surface.css').css
+    const readerMod = compileClientModuleCss('reader/reader.module.css')
+    const panelsMod = compileClientModuleCss('panels/panels.module.css')
+    const convMod = compileClientModuleCss('conversation/conversation.module.css')
+    expect(readerMod.css).toContain(`.${readerMod.exports.reader} .${readerMod.exports.readerTable} td:last-child{white-space:nowrap;padding-right:10px}`)
+    expect(panelsMod.css).toMatch(new RegExp(`\\.${panelsMod.exports.auditTbl} td:last-child\\{white-space:normal;overflow-wrap:anywhere;word-break:break-word\\}`))
     // BUG-438/433: the audit table keeps a readable width and scrolls; reader file tabs scroll too.
-    expect(styleText).toContain('.dsha-audit-tbl{min-width:920px;width:100%;table-layout:fixed;}')
-    expect(styleText).toContain('flex-wrap:nowrap;overflow-x:auto;')
-    expect(styleText).toContain('[class*="heroOptions"]:has(.dsha-hero-wrap){flex:1 0 100%;margin-left:0;min-width:0;max-width:100%;overflow:visible;}')
-    expect(styleText).toContain('[class*="heroWorkspaceRow"]:has(.dsha-hero-wrap){flex-wrap:wrap;row-gap:6px;}')
-    expect(styleText).toContain('.dsha-util-txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px;}')
-    expect(styleText).toContain('.dsha-hero-starter{border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;corner-shape:round;padding:3px 10px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:11.5px;cursor:pointer;font-family:var(--dsha-font);white-space:nowrap;max-width:240px;overflow:hidden;text-overflow:ellipsis;}')
+    expect(panelsMod.css).toMatch(new RegExp(`\\.${panelsMod.exports.auditTbl}\\{table-layout:fixed;width:100%;min-width:1000px\\}`))
+    expect(readerMod.css).toMatch(new RegExp(`\\.${readerMod.exports.readerTabs}\\{[^}]*flex-wrap:nowrap`))
+    expect(readerMod.css).toMatch(new RegExp(`\\.${readerMod.exports.readerTabs}\\{[^}]*overflow:auto hidden`))
+    expect(styleText).toContain('[data-conversation-content] div:has(>[data-slot="conversation.hero.options"] [data-dsha-hero-wrap]),[data-conversation-content] div:has(>[data-dsha-hero-wrap]){flex:1 0 100%;min-width:0;max-width:100%;margin-left:0;overflow:visible}')
+    expect(styleText).toContain('[data-conversation-content] div:has(>button):has([data-dsha-hero-wrap]){flex-wrap:wrap;row-gap:6px}')
+    expect(convMod.css).toMatch(new RegExp(`\\.${convMod.exports.heroRole}\\{[^}]*text-overflow:ellipsis;white-space:nowrap`))
+    expect(convMod.css).toMatch(new RegExp(`\\.${convMod.exports.heroStarter}\\{[^}]*white-space:nowrap;text-overflow:ellipsis;[^}]*max-width:240px`))
     disposeTheme?.()
 
     // 2. Verify RotateSeatMenuItem catches errors cleanly (no unhandled rejection) and shows leading progress indicator (BUG-084)
@@ -844,10 +910,10 @@ describe('Phase 3 native desktop UI slots', () => {
     const registered = new Map<string, (props: never) => React.ReactElement>()
     const ctx: ClientContext = {
       root: {},
-      effect: (install) => install(),
+      effect: install => install(),
       slots: {
         inject: (_name, contribute) => contribute(),
-        register: (decl, comp) => { registered.set(`${decl.name}:${String(decl.id ?? decl.key ?? '')}`, comp as never); return () => {} },
+        register: (decl, comp) => { registered.set(slotKey(decl), comp as never); return () => {} },
       },
       uiWorkspace: { openSession: () => {} },
     }
@@ -858,8 +924,8 @@ describe('Phase 3 native desktop UI slots', () => {
     const Panel = registered.get(`main:${CABINET_PANEL_ID}`)!
     const mPanel = mount(React.createElement(Panel as () => React.ReactElement))
     await act(async () => { (mPanel.el.querySelector('[data-testid="dsha-cab-tab-audit"]') as HTMLButtonElement).click(); await Promise.resolve() })
-    expect(mPanel.el.querySelector('[data-testid="dsha-audit-wrap"] table.dsha-audit-tbl')).not.toBeNull()
-    expect(mPanel.el.querySelector('[data-testid="dsha-audit-wrap"] table.dsha-reader-table')).toBeNull()
+    expect(mPanel.el.querySelector('[data-testid="dsha-audit-wrap"] table[data-dsha-audit-tbl]')).not.toBeNull()
+    expect(mPanel.el.querySelector(`[data-testid="dsha-audit-wrap"] table.${readerStyles.readerTable}`)).toBeNull()
     mPanel.unmount()
 
     // Sidebar rotate shows rotating indicator on leading dot & catches rejection into store.error
@@ -890,7 +956,7 @@ describe('Phase 3 native desktop UI slots', () => {
         return Response.json(json)
       }
       if (input.startsWith('api/cabinet.file') && init?.method === 'POST') {
-        const body = JSON.parse(String(init.body)) as { key: string; content: string }
+        const body = parseBodyJson(init) as { key: string; content: string }
         if (body.key === 'shared/MEMORY.md' && body.content.split('\n').length > 200) {
           return Response.json({ ok: false, error: '超过 200 行上限' }, { status: 422 })
         }
@@ -906,10 +972,10 @@ describe('Phase 3 native desktop UI slots', () => {
     const registered = new Map<string, (props: never) => React.ReactElement | null>()
     const ctx: ClientContext = {
       root: {},
-      effect: (install) => install(),
+      effect: install => install(),
       slots: {
         inject: (_name, contribute) => contribute(),
-        register: (decl, comp) => { registered.set(`${decl.name}:${String(decl.id ?? decl.key ?? '')}`, comp as never); return () => {} },
+        register: (decl, comp) => { registered.set(slotKey(decl), comp as never); return () => {} },
       },
     }
     registerSidebarSlots(ctx, store)
@@ -933,8 +999,30 @@ describe('Phase 3 native desktop UI slots', () => {
     const m = mount(React.createElement(Panel as () => React.ReactElement))
     await act(async () => { (m.el.querySelector('[data-testid="dsha-seat-add"]') as HTMLButtonElement).click(); await Promise.resolve() })
     await act(async () => { (m.el.querySelector('[data-testid="dsha-seat-submit"]') as HTMLButtonElement).click(); await Promise.resolve() })
-    expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.textContent).toContain('席位 ID 须为小写字母')
+    // BUG-469: empty submit validates the visible Display name field first instead of the hidden Seat ID
+    expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.textContent).toContain('请填写席位显示名称')
     expect(calls.some(c => c.url === 'api/cabinet.seat')).toBe(false)
+
+    // BUG-468: switching preset to cabinet-external downgrades dir classification from confidential to internal in both state & DOM
+    const presetSel = m.el.querySelector('[data-testid="dsha-seat-preset"]') as HTMLSelectElement
+    const dirInNew = m.el.querySelector('[data-testid="dsha-seat-dir-path"]') as HTMLInputElement
+    await act(async () => {
+      setNativeControlValue(dirInNew, '/tmp/ext-research')
+      dirInNew.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      setNativeControlValue(presetSel, 'cabinet-external')
+      presetSel.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const addDirBtn = [...m.el.querySelectorAll('[data-testid="dsha-seat-form"] button')].find(b => b.textContent === '添加') as HTMLButtonElement
+    await act(async () => { addDirBtn.click() })
+    // BUG-486: Chinese seat form localizes dir classification and effort options (zero raw English enums)
+    const formText = m.el.querySelector('[data-testid="dsha-seat-form"]')?.textContent ?? ''
+    expect(formText).toContain('/tmp/ext-research [只读 · 内部]')
+    expect(formText).not.toContain('/tmp/ext-research [只读 · confidential]')
+    expect(formText).not.toContain('internal')
+    expect(formText).toContain('跟随全局')
+    expect(formText).not.toContain('inherit')
 
     await act(async () => { (m.el.querySelector('[data-testid="dsha-seat-more-advisor-alpha"] button') as HTMLButtonElement).click(); await Promise.resolve() })
     const editAlpha = [...m.el.querySelectorAll('[data-testid="dsha-seat-card-advisor-alpha"] [role="menuitem"]')].find(b => b.textContent?.includes('编辑')) as HTMLButtonElement
@@ -1006,21 +1094,21 @@ describe('Phase 3 native desktop UI slots', () => {
     const reg2 = new Map<string, (props: never) => React.ReactElement>()
     registerRightSidebarReader({
       root: {},
-      effect: (install) => install(),
-      slots: { inject: (_n, c) => c(), register: (d, c) => { reg2.set(`${d.name}:${String(d.id ?? d.key ?? '')}`, c as never); return () => {} } },
+      effect: install => install(),
+      slots: { inject: (_n, c) => c(), register: (d, c) => { reg2.set(slotKey(d), c as never); return () => {} } },
     }, plainStore)
     const ReaderTab2 = reg2.get(`sidebar.right.pane.tab:${CABINET_READER_ID}`)!
     const mPlain = mount(React.createElement(ReaderTab2 as (p: Record<string, unknown>) => React.ReactElement, {
       sessionId: 'sess-alpha',
-      useTabInfo: () => ({ sidebar: { expanded: true, fullscreen: false }, panel: { id: 'p1' }, tab: { id: 't2', kind: CABINET_READER_KIND, contentId: 'c', visible: true, navigation: { revision: 1, params: { dir: 'deliverables/plain' } }, actions: { close: () => {} } } }),
+      useTabInfo: () => ({ sidebar: { expanded: true, fullscreen: false }, panel: { id: 'p1' }, tab: { id: 't2', kind: CABINET_READER_KIND, contentId: 'c', visible: true, navigation: { revision: 1, params: { dir: 'deliverables/plain' } }, actions: { close: () => {}, openTab: () => {} } } }),
     }))
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
-    const citeBtns = [...mPlain.el.querySelectorAll('button.dsha-md-cite')] as HTMLButtonElement[]
+    const citeBtns = [...mPlain.el.querySelectorAll('button[data-dsha-md-cite]')] as HTMLButtonElement[]
     expect(citeBtns).toHaveLength(2)
     await act(async () => { citeBtns[0]!.click(); await Promise.resolve(); await Promise.resolve() })
     expect(mPlain.el.querySelector('[data-testid="dsha-reader-src-code"]')?.textContent).toContain('L2: net,1300')
     await act(async () => { (mPlain.el.querySelector('[data-testid="dsha-reader-tab-summary"]') as HTMLButtonElement).click(); await Promise.resolve() })
-    const citeBtns2 = [...mPlain.el.querySelectorAll('button.dsha-md-cite')] as HTMLButtonElement[]
+    const citeBtns2 = [...mPlain.el.querySelectorAll('button[data-dsha-md-cite]')] as HTMLButtonElement[]
     await act(async () => { citeBtns2[1]!.click(); await Promise.resolve(); await Promise.resolve() })
     expect(mPlain.el.querySelector('[data-testid="dsha-reader-src-code"]')?.textContent).toContain('未找到引用的原文文件：sources/missing.csv')
     mPlain.unmount()
@@ -1065,9 +1153,12 @@ describe('Phase 3 native desktop UI slots', () => {
     const enCtx: ClientContext = {
       root: {},
       locale: { register: () => () => {}, getSnapshot: () => ({ active: 'en' }), subscribe: () => () => {} },
-      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: CABINET_PANEL_ID }), subscribe: () => () => {} }, selectPanel: (id) => { panelSelected = id } },
+      layout: {
+        panelInfo: { getSnapshot: () => ({ activePanelId: CABINET_PANEL_ID }), subscribe: () => () => {} },
+        selectPanel: (id) => { panelSelected = id },
+      },
       effect: (install) => { const d = install(); if (typeof d === 'function') disposers.push(d) },
-      slots: { inject: (_n, c) => c(), register: (d, c) => { registered.set(`${d.name}:${String(d.id ?? d.key ?? '')}`, c as never); return () => {} } },
+      slots: { inject: (_n, c) => c(), register: (d, c) => { registered.set(slotKey(d), c as never); return () => {} } },
       sidebarRightTabs: { register: () => () => {} },
     }
     registerSidebarSlots(enCtx, store)
@@ -1085,7 +1176,7 @@ describe('Phase 3 native desktop UI slots', () => {
       const Panel = registered.get(`main:${CABINET_PANEL_ID}`)!
       const mPanel = mount(React.createElement(Panel as () => React.ReactElement))
       await act(async () => { await Promise.resolve() })
-      expect(mPanel.el.querySelector('[data-testid="dsha-seat-card-chief"] .dsha-seat-dot')?.textContent).toBe('A📊')
+      expect(mPanel.el.querySelector(`[data-testid="dsha-seat-card-chief"] .${sharedStyles.seatDot}`)?.textContent).toBe('A📊')
 
       // English clone suffix `(Copy)` instead of `(副本)` (via native ⋯ Menu)
       await act(async () => { (mPanel.el.querySelector('[data-testid="dsha-seat-more-chief"] button') as HTMLButtonElement).click(); await Promise.resolve() })
@@ -1126,9 +1217,9 @@ describe('Phase 3 native desktop UI slots', () => {
       const ReaderTab = registered.get(`sidebar.right.pane.tab:${CABINET_READER_ID}`)!
       const mBlank = mount(React.createElement(ReaderTab as (p: Record<string, unknown>) => React.ReactElement, {
         sessionId: 'sess-blank',
-        useTabInfo: () => ({ sidebar: { expanded: true, fullscreen: false }, panel: { id: 'p1' }, tab: { id: 't-empty', kind: CABINET_READER_KIND, contentId: 'c', visible: true, navigation: { revision: 1, params: {} }, actions: { close: () => {} } } }),
+        useTabInfo: () => ({ sidebar: { expanded: true, fullscreen: false }, panel: { id: 'p1' }, tab: { id: 't-empty', kind: CABINET_READER_KIND, contentId: 'c', visible: true, navigation: { revision: 1, params: {} }, actions: { close: () => {}, openTab: () => {} } } }),
       }))
-      expect(mBlank.el.querySelector('.dsha-reader [data-testid="dsha-reader-empty"]')).not.toBeNull()
+      expect(mBlank.el.querySelector('[data-dsha-reader] [data-testid="dsha-reader-empty"]')).not.toBeNull()
       const openCabBtn = mBlank.el.querySelector('[data-testid="dsha-reader-open-cabinet"]') as HTMLButtonElement
       expect(openCabBtn.textContent).toBe('Open My Team')
       await act(async () => { openCabBtn.click(); await Promise.resolve() })
@@ -1149,7 +1240,7 @@ describe('Phase 3 native desktop UI slots', () => {
           onSelectFact: () => {},
         },
       }))
-      const tblWrap = mReader.el.querySelector('.dsha-reader-table')?.parentElement as HTMLElement | null
+      const tblWrap = mReader.el.querySelector(`.${readerStyles.readerTable}`)?.parentElement as HTMLElement | null
       expect(tblWrap?.style.overflowX).toBe('auto')
       mReader.unmount()
     } finally {
@@ -1195,15 +1286,13 @@ describe('Phase 3 native desktop UI slots', () => {
     }
 
     // 2. BUG-088: Theme CSS includes responsive single-column diff fallback + anywhere-wrapping on boxes, reader items, and citations
-    let disposeTheme: (() => void) | undefined
-    installThemeVars({ effect: (run) => { disposeTheme = run() } })
-    const css = document.getElementById('dsha-theme-vars')?.textContent ?? ''
-    expect(css).toContain('.dsha-cab-diff{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:8px;min-width:0;}')
-    expect(css).toContain('.dsha-cab-box{padding:8px 10px;border-radius:var(--dsw-radius-sm,8px);font-size:12px;border:.5px solid var(--dsw-alias-border-l1);min-width:0;overflow-wrap:anywhere;word-break:break-word;}')
-    expect(css).toContain('.dsha-reader-item{')
-    expect(css).toContain('overflow-wrap:anywhere;word-break:break-word;')
-    expect(css).toContain('.dsha-reader-cite{display:inline-block;max-width:100%;white-space:normal;overflow-wrap:anywhere;word-break:break-word;')
-    disposeTheme?.()
+    const sharedMod = compileClientModuleCss('contract/shared.module.css')
+    const readerMod = compileClientModuleCss('reader/reader.module.css')
+    expect(sharedMod.css).toMatch(new RegExp(`\\.${sharedMod.exports.cabDiff}\\{[^}]*grid-template-columns:repeat\\(auto-fit,minmax\\(min\\(260px,100%\\),1fr\\)\\);gap:8px`))
+    expect(sharedMod.css).toMatch(new RegExp(`\\.${sharedMod.exports.cabBox}\\{[^}]*overflow-wrap:anywhere;word-break:break-word`))
+    expect(readerMod.css).toContain(`.${readerMod.exports.readerItem}{`)
+    expect(readerMod.css).toContain('overflow-wrap:anywhere;word-break:break-word')
+    expect(readerMod.css).toMatch(new RegExp(`\\.${readerMod.exports.readerCite}\\{[^}]*white-space:normal;overflow-wrap:anywhere;word-break:break-word`))
 
     // 3. BUG-087 & BUG-089: Dirty tab-switch & conflict-accept confirm guards + store.error priority, localization, and dismiss button
     let failState = false
@@ -1273,14 +1362,15 @@ describe('Phase 3 native desktop UI slots', () => {
     const reg = new Map<string, () => React.ReactElement>()
     registerCabinetPanel({
       root: {},
-      effect: (install) => install(),
-      slots: { inject: (_n, c) => c(), register: (d, c) => { reg.set(`${d.name}:${String(d.id ?? d.key ?? '')}`, c as never); return () => {} } },
+      effect: install => install(),
+      slots: { inject: (_n, c) => c(), register: (d, c) => { reg.set(slotKey(d), c as never); return () => {} } },
     }, store)
     const Panel = reg.get(`main:${CABINET_PANEL_ID}`)!
     const m = mount(React.createElement(Panel))
     await act(async () => { await Promise.resolve() })
 
-    // BUG-089: Save a seat (produces green ok notice), then go offline and click Refresh -> red localized Chinese error MUST replace green notice and offer dismiss button!
+    // BUG-089: Save a seat (produces green ok notice), then go offline and click Refresh ->
+    // red localized Chinese error MUST replace green notice and offer dismiss button!
     await act(async () => { (m.el.querySelector('[data-testid="dsha-seat-add"]') as HTMLButtonElement).click(); await Promise.resolve() })
     const seatIdIn = m.el.querySelector('[data-testid="dsha-seat-id"]') as HTMLInputElement
     const seatNameIn = m.el.querySelector('[data-testid="dsha-seat-display-name"]') as HTMLInputElement
@@ -1291,13 +1381,13 @@ describe('Phase 3 native desktop UI slots', () => {
       seatNameIn.dispatchEvent(new Event('input', { bubbles: true }))
     })
     await act(async () => { (m.el.querySelector('[data-testid="dsha-seat-submit"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve() })
-    expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.className).toContain('ok')
+    expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.className).toContain(sharedStyles.ok)
 
     failState = true
-    const refreshBtn = m.el.querySelector('.dsha-page-head button[aria-label="刷新"]') as HTMLButtonElement
+    const refreshBtn = m.el.querySelector('[data-dsha-page-head] button[aria-label="刷新"]') as HTMLButtonElement
     await act(async () => { refreshBtn.click(); await Promise.resolve(); await Promise.resolve() })
     const errBanner = m.el.querySelector('[data-testid="dsha-cab-notice"]')
-    expect(errBanner?.className).toContain('err')
+    expect(errBanner?.className).toContain(sharedStyles.err)
     expect(errBanner?.textContent).toContain('网络连接失败')
     expect(errBanner?.textContent).not.toContain('Failed to fetch')
     const closeErrBtn = m.el.querySelector('[data-testid="dsha-cab-notice-close"]') as HTMLButtonElement
@@ -1321,7 +1411,8 @@ describe('Phase 3 native desktop UI slots', () => {
     await act(async () => { ([...m.el.querySelectorAll('[role="dialog"] button')].find(b => b.textContent === '继续编辑') as HTMLButtonElement).click(); await Promise.resolve() })
     expect((m.el.querySelector('[data-testid="dsha-file-editor"]') as HTMLTextAreaElement).value).toContain('unsaved manual line')
 
-    // Switch to shared/MEMORY.md (confirm discard of USER.md), make dirty edit, then cancel acceptConflict -> unsaved edit preserved & conflict NOT resolved!
+    // Switch to shared/MEMORY.md (confirm discard of USER.md), make dirty edit, then cancel acceptConflict ->
+    // unsaved edit preserved & conflict NOT resolved!
     const sel = m.el.querySelector('[data-testid="dsha-file-select"]') as HTMLSelectElement
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sel, 'shared/MEMORY.md')
@@ -1413,9 +1504,12 @@ describe('Phase 3 native desktop UI slots', () => {
 
     const ctx: ClientContext = {
       root: {},
-      effect: (install) => install(),
-      slots: { inject: (_n, c) => c(), register: (d, c) => { reg.set(`${d.name}:${String(d.id ?? d.key ?? '')}`, c as never); return () => {} } },
-      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: (id) => { selectedPanels.push(id) } },
+      effect: install => install(),
+      slots: { inject: (_n, c) => c(), register: (d, c) => { reg.set(slotKey(d), c as never); return () => {} } },
+      layout: {
+        panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} },
+        selectPanel: (id) => { selectedPanels.push(id) },
+      },
       uiWorkspace: { openSession: (sid) => { openedSessions.push(sid) } },
       sidebarRight: { mounted: { getSnapshot: () => mountedSid }, openTab: () => {} },
     }
@@ -1423,7 +1517,8 @@ describe('Phase 3 native desktop UI slots', () => {
     registerAmbientDock(ctx, store)
     registerCabinetPanel(ctx, store)
 
-    // 1. Primary hero chip uses two-row layout + Cabinet shortcut + 3 starter pills (0 auto-submits, 1/2 prefill+focus, custom draft protected)
+    // 1. Primary hero chip uses two-row layout + Cabinet shortcut + 3 starter pills
+    // (0 auto-submits, 1/2 prefill+focus, custom draft protected)
     const Hero = reg.get('conversation.hero.options:dsh-smart-assistant.hero-seat')! as (p: {
       sessionId?: string
       useInput?: <T>(sel: (s: { readonly draft: string }) => T) => T
@@ -1434,13 +1529,13 @@ describe('Phase 3 native desktop UI slots', () => {
     let currentDraft = ''
     const mHero = mount(React.createElement(Hero, {
       sessionId: 'sess-alpha',
-      useInput: (sel) => sel({ draft: currentDraft }),
+      useInput: sel => sel({ draft: currentDraft }),
       inputActions: { setDraft: (t) => { currentDraft = t; drafted.push(t) }, submit: () => { submittedCount += 1 } },
     }))
     expect(mHero.el.textContent).toContain('私人主理人')
     expect(mHero.el.textContent).not.toContain('机密级')
     expect(mHero.el.querySelector('[data-testid="dsha-hero-cabinet-btn"]')?.textContent).toContain('我的幕僚 · 1 专席')
-    expect(mHero.el.querySelectorAll('.dsha-hero-starter')).toHaveLength(3)
+    expect(mHero.el.querySelectorAll('[data-dsha-hero-starter]')).toHaveLength(3)
     // V5 AC-09 Day-0 starters: 0=MODE·DEEP (prefill + deep), 1=MATTER·MULTI (prefill), 2=ROUTINE·RUN (auto-send /routine)
     const starter0 = mHero.el.querySelector('[data-testid="dsha-hero-starter-0"]') as HTMLButtonElement
     await act(async () => { starter0.click(); await Promise.resolve() })
@@ -1462,7 +1557,7 @@ describe('Phase 3 native desktop UI slots', () => {
     currentDraft = '我自己正在手写的一段重要备忘'
     const mHeroProtected = mount(React.createElement(Hero, {
       sessionId: 'sess-alpha',
-      useInput: (sel) => sel({ draft: currentDraft }),
+      useInput: sel => sel({ draft: currentDraft }),
       inputActions: { setDraft: (t) => { currentDraft = t; drafted.push(t) }, submit: () => { submittedCount += 1 } },
     }))
     const pStarter0 = mHeroProtected.el.querySelector('[data-testid="dsha-hero-starter-0"]') as HTMLButtonElement
@@ -1512,7 +1607,7 @@ describe('Phase 3 native desktop UI slots', () => {
     // Activate queue + inbox arrival + pending memory proposal -> all 3 pills appear cleanly!
     activeDispatches = [{ dispatchId: 'dsp-1', fromSeatId: 'advisor-alpha', fromSessionId: 'sess-alpha', toSeatId: 'advisor-beta', toDisplayName: '财务与数据官', title: '核对Q4毛利', status: 'running', queuedAt: '2026-11-28T10:00:00Z' }]
     inboxArrivals = [{ id: 'inb-1', fileName: 'q4.csv', relativePath: 'inbox/q4.csv', sizeBytes: 120, detectedAt: '2026-11-28T10:01:00Z', status: 'new' }]
-    memoryProposals = [{ id: 'mp-1', targetFile: 'USER.md', bullet: '结论先行三行内', origin: 'user-explicit', untrustedContext: true, status: 'pending', createdAt: '2026-11-28T10:01:00Z', sessionId: 'sess-alpha' }]
+    memoryProposals = [{ id: 'mp-1', targetFile: 'USER.md', bullet: '结论先行三行内', origin: 'user-explicit', untrustedContext: false, status: 'pending', createdAt: '2026-11-28T10:01:00Z', sessionId: 'sess-alpha' }]
     await act(async () => { await store.refresh(true) })
 
     expect(mDock.el.querySelector('[data-testid="dsha-dock-dispatches"]')?.textContent).toContain('幕僚办理中 (1)')
@@ -1525,6 +1620,7 @@ describe('Phase 3 native desktop UI slots', () => {
 
     await act(async () => { (mDock.el.querySelector('[data-testid="dsha-dock-mem-confirm"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     expect(mDock.el.querySelector('[data-testid="dsha-dock-mem-revert"]')?.textContent).toBe('撤回')
+    await act(async () => { (mDock.el.querySelector('[data-testid="dsha-dock-mem-revert"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     await act(async () => { (mDock.el.querySelector('[data-testid="dsha-dock-mem-revert"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     expect(calls.some(c => c.url === 'api/cabinet.memory-proposal' && (c.body as { action?: string })?.action === 'revert')).toBe(true)
     mDock.unmount()
@@ -1581,14 +1677,11 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(clipText('短文本无需截断', 32)).toBe('短文本无需截断')
 
     // 2. V4 input.dock CSS: full-width slim floating bar above composer with single-line text truncation
-    let disposeTheme: (() => void) | undefined
-    installThemeVars({ effect: (run) => { disposeTheme = run() } })
-    const css = document.getElementById('dsha-theme-vars')?.textContent ?? ''
-    expect(css).toContain('.dsha-dock-bar{display:flex;flex-direction:column;gap:6px;width:100%;max-width:780px;margin:0 auto 6px;box-sizing:border-box;font-family:var(--dsha-font);}')
-    expect(css).toContain('.dsha-dock-pill{display:flex;align-items:center;gap:8px;padding:7px 12px;border-radius:var(--dsw-radius-md,12px);font-size:12.5px;')
-    expect(css).toContain('.dsha-dock-txt{display:inline-flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}')
-    expect(css).toContain('.dsha-dock-pill.err{')
-    disposeTheme?.()
+    const convMod = compileClientModuleCss('conversation/conversation.module.css')
+    expect(convMod.css).toMatch(new RegExp(`\\.${convMod.exports.dockBar}\\{[^}]*max-width:780px;font-family:var\\(--dsha-font\\)`))
+    expect(convMod.css).toMatch(new RegExp(`\\.${convMod.exports.dockPill}\\{[^}]*font-size:12\\.5px`))
+    expect(convMod.css).toMatch(new RegExp(`\\.${convMod.exports.dockTxt}\\{[^}]*text-overflow:ellipsis;white-space:nowrap`))
+    expect(convMod.css).toContain(`.${convMod.exports.dockPill}.${convMod.exports.err}{`)
 
     // 3. BUG-090 + BUG-091 + BUG-092 + BUG-093 interactive flows
     let failDockOps = true
@@ -1605,7 +1698,7 @@ describe('Phase 3 native desktop UI slots', () => {
     let memoryProposals: Array<Record<string, unknown>> = [
       { id: 'mp-1', targetFile: 'USER.md', bullet: '历史提案一', origin: 'assistant-inferred', untrustedContext: false, status: 'pending', createdAt: '2026-11-29T01:00:00Z', sessionId: 'sess-alpha' },
       { id: 'mp-2', targetFile: 'USER.md', bullet: '历史提案二', origin: 'assistant-inferred', untrustedContext: false, status: 'pending', createdAt: '2026-11-29T01:01:00Z', sessionId: 'sess-alpha' },
-      { id: 'mp-3', targetFile: 'USER.md', bullet: emojiBoundary, origin: 'user-explicit', untrustedContext: true, status: 'pending', createdAt: '2026-11-29T01:02:00Z', sessionId: 'sess-alpha' },
+      { id: 'mp-3', targetFile: 'USER.md', bullet: emojiBoundary, origin: 'user-explicit', untrustedContext: false, status: 'pending', createdAt: '2026-11-29T01:02:00Z', sessionId: 'sess-alpha' },
     ]
 
     const fetchFn: FetchLike = async (input) => {
@@ -1650,8 +1743,8 @@ describe('Phase 3 native desktop UI slots', () => {
     const openedSessions: string[] = []
     const ctx: ClientContext = {
       root: {},
-      effect: (install) => install(),
-      slots: { inject: (_n, c) => c(), register: (d, c) => { reg.set(`${d.name}:${String(d.id ?? d.key ?? '')}`, c as never); return () => {} } },
+      effect: install => install(),
+      slots: { inject: (_n, c) => c(), register: (d, c) => { reg.set(slotKey(d), c as never); return () => {} } },
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
       uiWorkspace: { openSession: (sid) => { openedSessions.push(sid) } },
       sidebarRight: { mounted: { getSnapshot: () => 'sess-alpha' }, openTab: () => {} },
@@ -1664,7 +1757,7 @@ describe('Phase 3 native desktop UI slots', () => {
 
     // BUG-090: memory pill renders clean emoji + `…` without lone surrogate and preserves full bullet in `title`
     const memPill = mDock.el.querySelector('[data-testid="dsha-dock-memory"]')!
-    const memTxt = memPill.querySelector('.dsha-dock-txt') as HTMLElement
+    const memTxt = memPill.querySelector(`.${convStyles.dockTxt}`) as HTMLElement
     expect(hasLoneSurrogate(memTxt.textContent ?? '')).toBe(false)
     expect(memTxt.textContent).toContain('📊…')
     expect(memTxt.getAttribute('title')).toBe(emojiBoundary)
@@ -1674,7 +1767,8 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(mDock.el.querySelector('[data-testid="dsha-dock-inbox-count"]')?.textContent).toBe('(+1)')
     expect(mDock.el.querySelector('[data-testid="dsha-dock-memory-count"]')?.textContent).toBe('1/3')
 
-    // BUG-091: offline inbox dismiss, memory confirm, and dispatch dismiss each surface inline localized Chinese error pill + dismiss button
+    // BUG-091: offline inbox dismiss, memory confirm, and dispatch dismiss each surface inline localized Chinese error pill +
+    // dismiss button
     await act(async () => { (mDock.el.querySelector('[data-testid="dsha-dock-inbox-dismiss"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     const errPill1 = mDock.el.querySelector('[data-testid="dsha-dock-error"]')
     expect(errPill1?.getAttribute('role')).toBe('alert')
@@ -1812,7 +1906,7 @@ describe('Phase 3 native desktop UI slots', () => {
     const readerOpens: Array<{ kind: string; params?: unknown }> = []
     const openedSessions: string[] = []
     const store = new CabinetClientStore(async (input, init) => {
-      const url = String(input)
+      const url = input
       if (url.startsWith('api/cabinet.file')) {
         const key = new URL(`http://x/${url}`).searchParams.get('key') ?? ''
         const map: Record<string, string> = {
@@ -1825,7 +1919,7 @@ describe('Phase 3 native desktop UI slots', () => {
         return Response.json({ ok: true, key, content: map[key] ?? '' })
       }
       if (url === 'api/cabinet.conflict') {
-        const body = JSON.parse(String(init?.body ?? '{}')) as { id: string; resolution: string }
+        const body = parseBodyJson(init) as { id: string; resolution: string }
         conflictResolutions.push(body)
         conflicts[0]!.status = body.resolution === 'accept_proposed' ? 'accepted' : 'rejected'
         return Response.json({ ok: true, writtenFileKey: 'advisors/advisor-alpha/MEMORY.md' })
@@ -1863,12 +1957,14 @@ describe('Phase 3 native desktop UI slots', () => {
       slots: {
         inject: (_name: string, fn: () => unknown) => fn(),
         register: (decl: { name: string; [key: string]: unknown }, comp: (props: never) => unknown) => {
-          reg.set(`${decl.name}:${String(decl.id ?? decl.key ?? 'single')}`, comp)
+          reg.set(slotKey(decl, 'single'), comp)
           return () => {}
         },
       },
       uiWorkspace: { openSession: (sid: string) => { openedSessions.push(sid) } },
-      sidebarRight: { openTab: (kind: string, opts?: { readonly params?: unknown }) => { readerOpens.push({ kind, params: opts?.params }) } },
+      sidebarRight: {
+        openTab: (kind: string, opts?: { readonly params?: unknown }) => { readerOpens.push({ kind, params: opts?.params }) },
+      },
     }
     registerSessionViews(ctx, store)
     registerAmbientDock(ctx, store)
@@ -1913,14 +2009,21 @@ describe('Phase 3 native desktop UI slots', () => {
     const intentCalls: Array<Record<string, unknown>> = []
     let turnIntentBySession: Record<string, { depthMode: 'quick' | 'deep'; delegateSeatId?: string }> = {}
     const store = new CabinetClientStore(async (input, init) => {
-      const url = String(input)
+      const url = input
       if (url === 'api/cabinet.turn-intent') {
-        const body = JSON.parse(String(init?.body ?? '{}')) as { sessionId: string; depthMode?: 'quick' | 'deep'; delegateSeatId?: string | null }
+        const body = parseBodyJson(init) as { sessionId: string; depthMode?: 'quick' | 'deep'; delegateSeatId?: string | null }
         intentCalls.push(body)
         const prev = turnIntentBySession[body.sessionId] ?? { depthMode: 'quick' as const }
+        const delegatePatch = body.delegateSeatId === null
+          ? {}
+          : body.delegateSeatId !== undefined
+            ? { delegateSeatId: body.delegateSeatId }
+            : prev.delegateSeatId
+              ? { delegateSeatId: prev.delegateSeatId }
+              : {}
         const next = {
           depthMode: body.depthMode ?? prev.depthMode,
-          ...(body.delegateSeatId === null ? {} : body.delegateSeatId !== undefined ? { delegateSeatId: body.delegateSeatId } : (prev.delegateSeatId ? { delegateSeatId: prev.delegateSeatId } : {})),
+          ...delegatePatch,
         }
         turnIntentBySession = { ...turnIntentBySession, [body.sessionId]: next }
         return Response.json({ ok: true, sessionId: body.sessionId, intent: next, turnIntentBySession })
@@ -1959,7 +2062,7 @@ describe('Phase 3 native desktop UI slots', () => {
       slots: {
         inject: (_name: string, fn: () => unknown) => fn(),
         register: (decl: { name: string; [key: string]: unknown }, comp: (props: never) => unknown) => {
-          reg.set(`${decl.name}:${String(decl.id ?? 'single')}`, comp)
+          reg.set(slotKey(decl, 'single'), comp)
           return () => {}
         },
       },
@@ -2000,7 +2103,7 @@ describe('Phase 3 native desktop UI slots', () => {
     const savedFiles: Array<{ key: string; content: string }> = []
     const openedSessions: string[] = []
     const store = new CabinetClientStore(async (input, init) => {
-      const url = String(input)
+      const url = input
       if (url.startsWith('api/cabinet.file') && (init?.method ?? 'GET') === 'GET') {
         const key = new URL(`http://x/${url}`).searchParams.get('key') ?? ''
         const map: Record<string, string> = {
@@ -2011,7 +2114,7 @@ describe('Phase 3 native desktop UI slots', () => {
         return Response.json({ ok: true, key, content: map[key] ?? '' })
       }
       if (url === 'api/cabinet.file' && init?.method === 'POST') {
-        const body = JSON.parse(String(init.body ?? '{}')) as { key: string; content: string }
+        const body = parseBodyJson(init) as { key: string; content: string }
         savedFiles.push(body)
         return Response.json({ ok: true })
       }
@@ -2046,7 +2149,7 @@ describe('Phase 3 native desktop UI slots', () => {
       slots: {
         inject: (_name: string, fn: () => unknown) => fn(),
         register: (decl: { name: string; [key: string]: unknown }, comp: (props: never) => unknown) => {
-          reg.set(`${decl.name}:${String(decl.id ?? decl.key ?? 'single')}`, comp)
+          reg.set(slotKey(decl, 'single'), comp)
           return () => {}
         },
       },
@@ -2094,7 +2197,7 @@ describe('Phase 3 native desktop UI slots', () => {
       },
       slots: {
         inject: (_name, fn) => fn(),
-        register: (decl, comp) => { reg.set(`${decl.name}:${String(decl.id ?? decl.key ?? 'single')}`, comp); return () => {} },
+        register: (decl, comp) => { reg.set(slotKey(decl, 'single'), comp); return () => {} },
       },
     }
     installThemeVars(ctx)
@@ -2108,8 +2211,10 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(overrides[0]?.tokens['--dsw-alias-bg-base']).toEqual({ light: '#f8f9fb', dark: '#09090b' })
 
     const styleEl = document.getElementById('dsha-theme-vars')
-    expect(styleEl?.textContent).toContain('[class*="headline"]:has([data-testid="dsha-hero-brand-mark"])>[class*="titleGroup"]{display:none;}')
-    expect(styleEl?.textContent).toContain('[class*="fishHitbox"]:has([data-testid="dsha-hero-brand-mark"]){flex:0 1 auto;min-width:0;max-width:100%;}')
+    const compiledSurface = compileClientModuleCss('contract/theme-surface.css').css
+    expect(styleEl?.textContent).toContain('--dsha-')
+    expect(compiledSurface).toContain('span:has([data-testid=dsha-hero-brand-mark])+span{display:none}')
+    expect(compiledSurface).toContain('div:has(>span [data-testid=dsha-hero-brand-mark])>span:first-child{flex:0 auto;min-width:0;max-width:100%}')
 
     let activeLocale = 'zh-CN'
     const localeListeners = new Set<() => void>()
@@ -2146,12 +2251,12 @@ describe('Phase 3 native desktop UI slots', () => {
     const pinCalls: Array<{ sessionId: string; messageId?: string }> = []
     const openedDirs: string[] = []
     const store = new CabinetClientStore(async (input, init) => {
-      const url = String(input)
+      const url = input
       if (url.startsWith('api/cabinet.file')) {
         return Response.json({ ok: true, key: 'shared/commitments.md', content: '- 周五前复核毛利\n' })
       }
       if (url === 'api/cabinet.pin-memory' && init?.method === 'POST') {
-        const body = JSON.parse(String(init.body ?? '{}')) as { sessionId: string; messageId?: string }
+        const body = parseBodyJson(init) as { sessionId: string; messageId?: string }
         pinCalls.push(body)
         return Response.json({ ok: true, proposal: { id: 'mp-1', bullet: '记住要点' }, memoryProposals: [] })
       }
@@ -2204,12 +2309,17 @@ describe('Phase 3 native desktop UI slots', () => {
     const reg = new Map<string, (props: never) => unknown>()
     const ctx: ClientContext = {
       root: {},
-      effect: (fn) => fn(),
+      effect: fn => fn(),
       slots: {
         inject: (_name, fn) => fn(),
-        register: (decl, comp) => { reg.set(`${decl.name}:${String(decl.id ?? decl.key ?? 'single')}`, comp); return () => {} },
+        register: (decl, comp) => { reg.set(slotKey(decl, 'single'), comp); return () => {} },
       },
-      sidebarRight: { openTab: (_tab, opts) => { const d = (opts?.params as { dir?: string } | undefined)?.dir; if (d) openedDirs.push(d) } },
+      sidebarRight: {
+        openTab: (_tab, opts) => {
+          const d = (opts?.params as { dir?: string } | undefined)?.dir
+          if (d) openedDirs.push(d)
+        },
+      },
     }
     registerAssistantActions(ctx, store)
     registerSessionViews(ctx, store)
@@ -2254,9 +2364,9 @@ describe('Phase 3 native desktop UI slots', () => {
       { id: 'inbox-check', title: '桌台财报核验', trigger: 'desk-inbox' as const, triggerLabel: '收件箱新文件', seatId: 'advisor-beta', prompt: '核验', enabled: false },
     ]
     const store = new CabinetClientStore(async (input, init) => {
-      const url = String(input)
+      const url = input
       if (url === 'api/cabinet.routine' && init?.method === 'POST') {
-        const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>
+        const body = parseBodyJson(init)
         routineCalls.push(body)
         if (body.action === 'toggle') {
           routines = routines.map(r => (r.id === body.id ? { ...r, enabled: Boolean(body.enabled) } : r))
@@ -2294,13 +2404,16 @@ describe('Phase 3 native desktop UI slots', () => {
     const reg = new Map<string, (props: never) => unknown>()
     const ctx: ClientContext = {
       root: {},
-      effect: (fn) => fn(),
+      effect: fn => fn(),
       slots: {
         inject: (_name, fn) => fn(),
-        register: (decl, comp) => { reg.set(`${decl.name}:${String(decl.id ?? decl.key ?? 'single')}`, comp); return () => {} },
+        register: (decl, comp) => { reg.set(slotKey(decl, 'single'), comp); return () => {} },
       },
       uiWorkspace: { openSession: (sid) => { openedSessions.push(sid) } },
-      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: panelSelected ?? null }), subscribe: () => () => {} }, selectPanel: (id) => { panelSelected = id } },
+      layout: {
+        panelInfo: { getSnapshot: () => ({ activePanelId: panelSelected ?? null }), subscribe: () => () => {} },
+        selectPanel: (id) => { panelSelected = id },
+      },
     }
     registerRoutinesPanel(ctx, store)
 
@@ -2357,10 +2470,10 @@ describe('Phase 3 native desktop UI slots', () => {
     const reg = new Map<string, (props: never) => unknown>()
     const ctx: ClientContext = {
       root: {},
-      effect: (fn) => fn(),
+      effect: fn => fn(),
       slots: {
         inject: (_name, fn) => fn(),
-        register: (decl, comp) => { reg.set(`${decl.name}:${String(decl.id ?? decl.key ?? 'single')}`, comp); return () => {} },
+        register: (decl, comp) => { reg.set(slotKey(decl, 'single'), comp); return () => {} },
       },
     }
     registerCabinetPanel(ctx, store)
@@ -2472,7 +2585,7 @@ describe('Phase 3 native desktop UI slots', () => {
 
     const store = new CabinetClientStore(async (url, init) => {
       if (url === 'api/cabinet.matter' && init?.method === 'POST') {
-        const body = JSON.parse(String(init.body))
+        const body = parseBodyJson(init) as { action?: string }
         matterPosts.push(body)
         if (body.action === 'close-and-archive') archived = true
         return Response.json({ ok: true, matter: makeState().matters[0], matters: makeState().matters })
@@ -2486,7 +2599,7 @@ describe('Phase 3 native desktop UI slots', () => {
     const openedResources: Array<{ address: string; options?: unknown }> = []
     const ctx: ClientContext = {
       root: {},
-      effect: (fn) => fn(),
+      effect: fn => fn(),
       uiWorkspace: { openSession: (sid) => { openedSessions.push(sid) } },
       sidebarRight: {
         openTab: () => {},
@@ -2494,7 +2607,7 @@ describe('Phase 3 native desktop UI slots', () => {
       },
       slots: {
         inject: (_name, fn) => fn(),
-        register: (decl, comp) => { reg.set(`${decl.name}:${String(decl.id ?? decl.key ?? 'single')}`, comp); return () => {} },
+        register: (decl, comp) => { reg.set(slotKey(decl, 'single'), comp); return () => {} },
       },
     }
     registerMatterCards(ctx, store)
@@ -2516,7 +2629,7 @@ describe('Phase 3 native desktop UI slots', () => {
         content: [{ type: 'text', text: '[cabinet_open_matter ok | matterId=mtr-party | sessionId=sess-matter-party | title=家庭 Party 方案 | initialSeat=advisor-ext]' }],
       },
     }))
-    expect(mCard.el.querySelector('.dsha-matter-card')).toBeNull()
+    expect(mCard.el.querySelector('[data-dsha-matter-card]')).toBeNull()
     const cardEl = mCard.el.querySelector('[data-testid="dsha-matter-tool-mtr-party"]')!
     expect(cardEl.textContent).toContain('家庭 Party 方案')
     expect(cardEl.textContent).toContain('✓ 已交付')
@@ -2705,8 +2818,8 @@ describe('Phase 3 native desktop UI slots', () => {
     })
     const ctx: ClientContext = {
       root: {},
-      slots: { inject: (_name, fn) => fn(), register: (decl, comp) => { reg.set(`${decl.name}:${String(decl.id ?? decl.key ?? 'd')}`, comp); return () => {} } },
-      effect: (fn) => fn(),
+      slots: { inject: (_name, fn) => fn(), register: (decl, comp) => { reg.set(slotKey(decl, 'd'), comp); return () => {} } },
+      effect: fn => fn(),
       uiWorkspace: { openSession: () => {} },
     }
     registerAmbientDock(ctx, store)
@@ -2748,29 +2861,29 @@ describe('Phase 3 native desktop UI slots', () => {
     const intentCalls: unknown[] = []
     const routineRuns: string[] = []
     const store = new CabinetClientStore(async (input, init) => {
-      const url = String(input)
+      const url = input
       const method = init?.method ?? 'GET'
       if (url.startsWith('api/cabinet.file') && method === 'GET') {
         const key = new URL(`http://x/${url}`).searchParams.get('key') ?? ''
         return Response.json({ ok: true, key, content: files[key] ?? '' })
       }
       if (url === 'api/cabinet.file' && method === 'POST') {
-        const b = JSON.parse(String(init?.body ?? '{}')) as { key: string; content: string }
+        const b = parseBodyJson(init) as { key: string; content: string }
         files[b.key] = b.content
         return Response.json({ ok: true })
       }
       if (url === 'api/cabinet.conflict' && method === 'POST') {
-        const b = JSON.parse(String(init?.body ?? '{}')) as { id: string; resolution: string }
+        const b = parseBodyJson(init) as { id: string; resolution: string }
         resolvedConflicts.push(b)
         return Response.json({ ok: true })
       }
       if (url === 'api/cabinet.turn-intent' && method === 'POST') {
-        const b = JSON.parse(String(init?.body ?? '{}')) as { sessionId: string; delegateSeatId?: string | null }
+        const b = parseBodyJson(init) as { sessionId: string; delegateSeatId?: string | null }
         intentCalls.push(b)
         return Response.json({ ok: true, intent: { depthMode: 'quick', ...(b.delegateSeatId ? { delegateSeatId: b.delegateSeatId } : {}) } })
       }
       if (url === 'api/cabinet.routine' && method === 'POST') {
-        const b = JSON.parse(String(init?.body ?? '{}')) as { id: string }
+        const b = parseBodyJson(init) as { id: string }
         routineRuns.push(b.id)
         return Response.json({ ok: true, sessionId: 'sess-alpha', seatId: 'advisor-alpha', routine: { id: b.id, title: '每日晨报', trigger: 'schedule', triggerLabel: '08:30', seatId: 'advisor-alpha', prompt: 'p', enabled: true } })
       }
@@ -2796,15 +2909,23 @@ describe('Phase 3 native desktop UI slots', () => {
     await store.refresh()
 
     const reg = new Map<string, (props: never) => unknown>()
-    const registeredCmds: Array<{ name: string; ui: { kind: string; options?: (s: { sessionId?: string }, sig: AbortSignal) => Promise<readonly { id: string; label: string }[]>; onSelect?: (opt: { id: string; label: string }, s: { sessionId?: string }) => Promise<void> | void } }> = []
+    type RegisteredCmd = {
+      name: string
+      ui: {
+        kind: string
+        options?: (s: { sessionId?: string }, sig: AbortSignal) => Promise<readonly { id: string; label: string }[]>
+        onSelect?: (opt: { id: string; label: string }, s: { sessionId?: string }) => Promise<void> | void
+      }
+    }
+    const registeredCmds: RegisteredCmd[] = []
     const decoratedCmds: typeof registeredCmds = []
     const ctx: ClientContext = {
       root: {},
       effect: fn => fn(),
-      slots: { inject: (_n, fn) => fn(), register: (decl, comp) => { reg.set(`${decl.name}:${String(decl.id ?? decl.key ?? 'single')}`, comp); return () => {} } },
+      slots: { inject: (_n, fn) => fn(), register: (decl, comp) => { reg.set(slotKey(decl, 'single'), comp); return () => {} } },
       commandUi: {
-        register: c => { registeredCmds.push(c as never); return () => {} },
-        decorate: c => { decoratedCmds.push(c as never); return () => {} },
+        register: (c) => { registeredCmds.push(c); return () => {} },
+        decorate: (c) => { decoratedCmds.push(c); return () => {} },
         dismiss: () => {},
       },
       uiWorkspace: { openSession: () => {} },
@@ -2819,7 +2940,7 @@ describe('Phase 3 native desktop UI slots', () => {
 
     // 1. Placeholder `(当前无记录)` is hidden in empty commitments state; deliverables use native clickable file cards
     expect(m.el.querySelector('[data-testid="dsha-memhub-schedules"]')?.textContent).not.toContain('当前无记录')
-    expect(m.el.querySelector('[data-testid="dsha-memhub-deliv-2026-11-30-plan"] .dsha-file-hit')).not.toBeNull()
+    expect(m.el.querySelector('[data-testid="dsha-memhub-deliv-2026-11-30-plan"] [data-dsha-file-hit]')).not.toBeNull()
 
     // 2. Quick remember appends cleanly without clobbering system headers
     const qIn = m.el.querySelector('[data-testid="dsha-memhub-quick-input"]') as HTMLInputElement
@@ -2866,6 +2987,40 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(rtOpts[0]?.id).toBe('rt-morning')
     await rtCmd!.ui.onSelect!(rtOpts[0]!, { sessionId: 'sess-alpha' })
     expect(routineRuns).toEqual(['rt-morning'])
+
+    // BUG-462: /routine popupSelect remains available even when routines list is empty and offers a direct jump to Flow rules
+    const emptyStore = new CabinetClientStore(async () => Response.json({
+      ok: true, dataDir: '/tmp/cab', deskDir: '/tmp/desk', primarySeatId: 'advisor-alpha',
+      manifest: { schemaVersion: 1, revision: 1, seats: [{ id: 'advisor-alpha', displayName: '主理人', badge: '主', color: '#2563eb', roleSummary: '', preset: 'cabinet-general', clearance: 'confidential', canDispatch: true, canConsult: [], authorizedDirs: [], primary: true, currentSessionId: 'sess-alpha' }] },
+      conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, routines: [],
+    }))
+    await emptyStore.refresh()
+    type DecoratedCmd = {
+      name: string
+      available?: (s: { sessionId?: string }) => boolean
+      ui: {
+        options?: (s: { sessionId?: string }, sig: AbortSignal) => Promise<Array<{ id: string; label: string }>>
+        onSelect?: (o: { id: string; label: string }, s: { sessionId?: string }) => Promise<void>
+      }
+    }
+    const emptyDecs: DecoratedCmd[] = []
+    const emptyPanels: Array<string | null> = []
+    registerCabinetCommands({
+      root: {},
+      effect: fn => fn(),
+      layout: {
+        panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} },
+        selectPanel: (id) => { emptyPanels.push(id) },
+      },
+      commandUi: { register: () => () => {}, decorate: (d) => { emptyDecs.push(d as never); return () => {} }, dismiss: () => {} },
+    }, emptyStore)
+    const emptyRt = emptyDecs.find(c => c.name === 'routine')!
+    expect(emptyRt.available?.({ sessionId: 'sess-alpha' })).toBe(true)
+    const emptyOpts = await emptyRt.ui.options!({ sessionId: 'sess-alpha' }, new AbortController().signal)
+    expect(emptyOpts).toHaveLength(1)
+    expect(emptyOpts[0]?.id).toBe('__manage__')
+    await emptyRt.ui.onSelect!(emptyOpts[0]!, { sessionId: 'sess-alpha' })
+    expect(emptyPanels).toEqual(['cabinet-routines'])
   })
 
   it('BUG-109/110/111/112/113/114: drafts read「待你拍板」from every Lobby surface, pending decisions resolve in place, deliverables open without a mount gate, memory shows provenance, blank specialists onboard themselves, and overdue commitments enter a review queue', async () => {
@@ -2883,26 +3038,26 @@ describe('Phase 3 native desktop UI slots', () => {
     const files: Record<string, string> = {
       'USER.md': '- **研发团队定位**：研发是核心生力军 ｜ 原话：「研发是生力军」 ｜ 引申：预算纪律仍要守\n',
       'shared/MEMORY.md': '',
-      'shared/commitments.md': `# 承诺与待办账本（Commitments）\n\n- [ ] \`cm-1\` 给研发加预算 <!-- session=sess-alpha | turn=2 | quote=给他们高兴一下 | due=2026-11-01T00:00:00.000Z | created=2026-10-01T00:00:00.000Z | updated=2026-10-01T00:00:00.000Z -->\n`,
+      'shared/commitments.md': '# 承诺与待办账本（Commitments）\n\n- [ ] `cm-1` 给研发加预算 <!-- session=sess-alpha | turn=2 | quote=给他们高兴一下 | due=2026-11-01T00:00:00.000Z | created=2026-10-01T00:00:00.000Z | updated=2026-10-01T00:00:00.000Z -->\n',
     }
     const store = new CabinetClientStore(async (input, init) => {
-      const url = String(input)
+      const url = input
       const method = init?.method ?? 'GET'
       if (url.startsWith('api/cabinet.file') && method === 'GET') {
         const key = new URL(`http://x/${url}`).searchParams.get('key') ?? ''
         return Response.json({ ok: true, key, content: files[key] ?? '' })
       }
       if (url === 'api/cabinet.matter' && method === 'POST') {
-        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        const body = parseBodyJson(init)
         buyerCalls.push(body)
         return Response.json({ ok: true, matter: matters[0], matters })
       }
       if (url === 'api/cabinet.commitments' && method === 'POST') {
-        commitmentCalls.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
+        commitmentCalls.push(parseBodyJson(init))
         return Response.json({ ok: true, commitments: [] })
       }
       if (url === 'api/cabinet.memory-proposal' && method === 'POST') {
-        memoryActions.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
+        memoryActions.push(parseBodyJson(init))
         return Response.json({ ok: true })
       }
       return Response.json({
@@ -2933,7 +3088,7 @@ describe('Phase 3 native desktop UI slots', () => {
     const ctx: ClientContext = {
       root: {},
       effect: fn => fn(),
-      slots: { inject: (_n, fn) => fn(), register: (decl, comp) => { reg.set(`${decl.name}:${String(decl.id ?? decl.key ?? 'single')}`, comp); return () => {} } },
+      slots: { inject: (_n, fn) => fn(), register: (decl, comp) => { reg.set(slotKey(decl, 'single'), comp); return () => {} } },
       uiWorkspace: { openSession: () => {} },
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
     }
@@ -2949,17 +3104,18 @@ describe('Phase 3 native desktop UI slots', () => {
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     const row = board.el.querySelector('[data-testid="dsha-board-matter-mtr-party"]')!
     expect(row.textContent).toContain('待你拍板')
-    expect(row.querySelector('[data-testid="dsha-board-deliv-mtr-party-deliverables/2026-12-01-outdoor-party-procurement"] .dsha-file-hit')).not.toBeNull()
+    expect(row.querySelector('[data-testid="dsha-board-deliv-mtr-party-deliverables/2026-12-01-outdoor-party-procurement"] [data-dsha-file-hit]')).not.toBeNull()
     expect(row.querySelector('[data-testid="dsha-board-pending-mtr-party"]')).not.toBeNull()
     // BUG-435: the full decision text is present and mirrored into `title`, never silently truncated.
-    const pendingLabel = row.querySelector('.dsha-pending-label')!
+    const pendingLabel = row.querySelector(`.${sharedStyles.pendingLabel}`)!
     expect(pendingLabel.getAttribute('title')).toBe('预算档位：A 档 8,000 / B 档 15,000')
     expect(pendingLabel.textContent).toBe('预算档位：A 档 8,000 / B 档 15,000')
     await act(async () => { (row.querySelector('[data-testid="dsha-board-pending-all-mtr-party"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     expect(buyerCalls.at(-1)).toMatchObject({ action: 'answer-pending', matterId: 'mtr-party' })
     board.unmount()
 
-    // 2. Single-point alerting: Lobby dock stays clean (no duplicate dsha-dock-matter), while collapsed header fallback carries the aggregate.
+    // 2. Single-point alerting: Lobby dock stays clean (no duplicate dsha-dock-matter),
+    // while collapsed header fallback carries the aggregate.
     const Dock = reg.get('conversation.input.dock:dsh-smart-assistant.ambient-dock') as (props: { sessionId?: string }) => React.ReactElement
     const dock = mount(React.createElement(Dock, { sessionId: 'sess-alpha' }))
     await act(async () => { await Promise.resolve() })
@@ -3049,7 +3205,7 @@ describe('Phase 3 native desktop UI slots', () => {
     let directCalls = 0
     const opened: string[] = []
     const store = new CabinetClientStore(async (input) => {
-      if (String(input).startsWith('api/cabinet.seat-direct')) {
+      if (input.startsWith('api/cabinet.seat-direct')) {
         directCalls += 1
         return Response.json({ ok: true, seatId: 'advisor-alpha', sessionId: 'sess-alpha-healed' })
       }
@@ -3081,7 +3237,7 @@ describe('Phase 3 native desktop UI slots', () => {
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
       sidebarRight: { mounted: { getSnapshot: () => 'sess-unbound-blank' }, openTab: () => {} },
       sessions: { list: { getSnapshot: () => ({ byId: { 'sess-unbound-blank': { blank: true } } }) } },
-      uiWorkspace: { openSession: sid => opened.push(sid) },
+      uiWorkspace: { openSession: (sid) => { opened.push(sid) } },
     }, store)
     expect(opened).toEqual(['sess-alpha'])
 
@@ -3091,16 +3247,16 @@ describe('Phase 3 native desktop UI slots', () => {
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
       sidebarRight: { mounted: { getSnapshot: () => 'sess-real-topic' }, openTab: () => {} },
       sessions: { list: { getSnapshot: () => ({ byId: { 'sess-real-topic': { blank: false } } }) } },
-      uiWorkspace: { openSession: sid => opened.push(sid) },
+      uiWorkspace: { openSession: (sid) => { opened.push(sid) } },
     }, store)
     expect(opened).toEqual(['sess-alpha'])
 
     // BUG-415: clicking openDirect when seat.currentSessionId is set still invokes store.openSeatDirect to self-heal if archived
     const Panel = createCabinetPanel({
       root: {},
-      effect: (fn) => fn(),
+      effect: fn => fn(),
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: CABINET_PANEL_ID }), subscribe: () => () => {} }, selectPanel: () => {} },
-      uiWorkspace: { openSession: (sid) => opened.push(sid) },
+      uiWorkspace: { openSession: (sid) => { opened.push(sid) } },
     }, store)
     const m = mount(React.createElement(Panel))
     await act(async () => {
@@ -3116,14 +3272,14 @@ describe('Phase 3 native desktop UI slots', () => {
     let user = '# Principal\n- 偏好 A\n- 偏好 B\n'
     const saved: Array<{ readonly key: string; readonly content: string }> = []
     const store = new CabinetClientStore(async (input, init) => {
-      const url = String(input)
+      const url = input
       const method = init?.method ?? 'GET'
       if (url.startsWith('api/cabinet.file') && method === 'GET') {
         const key = new URL(`http://x/${url}`).searchParams.get('key') ?? ''
         return Response.json({ ok: true, key, content: key === 'USER.md' ? user : '' })
       }
       if (url === 'api/cabinet.file' && method === 'POST') {
-        const body = JSON.parse(String(init?.body ?? '{}')) as { key: string; content: string }
+        const body = parseBodyJson(init) as { key: string; content: string }
         saved.push(body)
         if (body.key === 'USER.md') user = body.content
         return Response.json({ ok: true })
@@ -3138,7 +3294,13 @@ describe('Phase 3 native desktop UI slots', () => {
     const reg = new Map<string, (props: never) => unknown>()
     const ctx: ClientContext = {
       root: {}, effect: (fn: () => () => void) => fn(),
-      slots: { inject: (_name: string, fn: () => unknown) => fn(), register: (decl: { name: string; [key: string]: unknown }, comp: (props: never) => unknown) => { reg.set(`${decl.name}:${String(decl.id ?? decl.key ?? 'single')}`, comp); return () => {} } },
+      slots: {
+        inject: (_name: string, fn: () => unknown) => fn(),
+        register: (decl: { name: string; [key: string]: unknown }, comp: (props: never) => unknown) => {
+          reg.set(slotKey(decl, 'single'), comp)
+          return () => {}
+        },
+      },
       uiWorkspace: { openSession: () => {} },
     }
     registerMemoryHubPanel(ctx, store)
@@ -3269,11 +3431,11 @@ describe('Phase 3 native desktop UI slots', () => {
         })
       }
       if (url.endsWith('api/cabinet.seat')) {
-        seatPosts.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
+        seatPosts.push(parseBodyJson(init))
         return Response.json({ ok: true })
       }
       if (url.endsWith('api/cabinet.routine')) {
-        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        const body = parseBodyJson(init)
         routinePosts.push(body)
         if (body.action === 'create') {
           const r = body.routine as Record<string, unknown>
@@ -3295,10 +3457,10 @@ describe('Phase 3 native desktop UI slots', () => {
       locale: { register: () => () => {}, getSnapshot: () => ({ active: 'zh' }), subscribe: () => () => {} },
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: CABINET_PANEL_ID }), subscribe: () => () => {} }, selectPanel: () => {} },
       effect: (install) => { install() },
-      slots: { inject: (_n, c) => c(), register: (d, c) => { registered.set(`${d.name}:${String(d.id ?? d.key ?? '')}`, c as never); return () => {} } },
+      slots: { inject: (_n, c) => c(), register: (d, c) => { registered.set(slotKey(d), c as never); return () => {} } },
     }
     registerCabinetPanel(ctx, store)
-    const { registerRoutinesPanel, CABINET_ROUTINES_PANEL_ID } = await import('../../packages/dsh-smart-assistant/src/client/routines-panel')
+    const { registerRoutinesPanel, CABINET_ROUTINES_PANEL_ID } = await import('../../packages/dsh-smart-assistant/src/client/panels/routines-panel')
     registerRoutinesPanel(ctx, store)
 
     const CabPanel = registered.get(`main:${CABINET_PANEL_ID}`)!
@@ -3348,9 +3510,52 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(routinePosts.some(p => p.action === 'create' && (p.routine as { id?: string })?.id === 'weekly-risk')).toBe(true)
     expect(mRout.el.querySelector('[data-testid="dsha-routine-card-weekly-risk"]')).not.toBeNull()
 
-    await act(async () => { (mRout.el.querySelector('[data-testid="dsha-routine-del-weekly-risk"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
+    // BUG-474: deleting a routine requires explicit modal confirmation; cancel keeps it intact
+    await act(async () => { (mRout.el.querySelector('[data-testid="dsha-routine-del-weekly-risk"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    expect(routinePosts.some(p => p.action === 'delete' && p.id === 'weekly-risk')).toBe(false)
+    await act(async () => { (mRout.el.querySelector('[data-testid="dsha-routine-del-cancel"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    expect(mRout.el.querySelector('[data-testid="dsha-routine-card-weekly-risk"]')).not.toBeNull()
+
+    await act(async () => { (mRout.el.querySelector('[data-testid="dsha-routine-del-weekly-risk"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    await act(async () => { (mRout.el.querySelector('[data-testid="dsha-routine-del-confirm"]') as HTMLButtonElement).click(); await Promise.resolve(); await Promise.resolve() })
     expect(routinePosts.some(p => p.action === 'delete' && p.id === 'weekly-risk')).toBe(true)
     expect(mRout.el.querySelector('[data-testid="dsha-routine-card-weekly-risk"]')).toBeNull()
     mRout.unmount()
+  })
+
+  it('BUG-470: MemoryHubPanel provides a one-click Forget button on manually-added entries without provenance proposals', async () => {
+    let userMd = '# 我的画像\n- 手动输入的临时偏好\n- 长期保留偏好\n'
+    const saves: Array<{ key: string; content: string }> = []
+    const store = new CabinetClientStore(async (url, init) => {
+      if (url.startsWith('api/cabinet.file') && (!init?.method || init.method === 'GET')) {
+        const key = new URL(url, 'http://localhost').searchParams.get('key')
+        return Response.json({ ok: true, key, content: key === 'USER.md' ? userMd : '', sha256: 'sha-470' })
+      }
+      if (url === 'api/cabinet.file' && init?.method === 'POST') {
+        const body = parseBodyJson(init) as { key: string; content: string }
+        saves.push(body)
+        if (body.key === 'USER.md') userMd = body.content
+        return Response.json({ ok: true })
+      }
+      return Response.json({
+        ok: true, dataDir: '/tmp/c', deskDir: '/tmp/d', primarySeatId: 'chief',
+        manifest: { schemaVersion: 1, revision: 1, deskDir: '/tmp/d', seats: [{ id: 'chief', displayName: '主理人', roleSummary: '统筹', preset: 'cabinet-general', clearance: 'internal', canDispatch: true, canConsult: [], authorizedDirs: [], skills: [], badge: '主', color: '#0f766e', primary: true, currentSessionId: 'sess-1' }] },
+        conflicts: [], auditTail: [], deliverables: [], schedulesBySeat: {}, memoryProposals: [], memoryProposalHistory: [], routines: [],
+      })
+    })
+    await store.refresh()
+    const { createMemoryHubPanel } = await import('../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel')
+    const Hub = createMemoryHubPanel({ root: {}, effect: fn => fn() }, store)
+    const m = mount(React.createElement(Hub))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    const forgetBtn = m.el.querySelector('[data-testid="dsha-memhub-user-forget-1"]') as HTMLButtonElement | null
+    expect(forgetBtn).not.toBeNull()
+    expect(forgetBtn?.textContent).toBe('别记')
+    await act(async () => { forgetBtn!.click(); await Promise.resolve(); await Promise.resolve() })
+    expect(saves).toHaveLength(1)
+    expect(saves[0]?.key).toBe('USER.md')
+    expect(saves[0]?.content).not.toContain('手动输入的临时偏好')
+    expect(saves[0]?.content).toContain('长期保留偏好')
+    m.unmount()
   })
 })

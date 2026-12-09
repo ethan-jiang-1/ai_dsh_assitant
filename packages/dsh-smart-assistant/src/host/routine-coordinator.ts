@@ -11,7 +11,7 @@ import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { ScheduleId, type ScheduleCreateRequest } from '@deepseek-ai/dsh-schedule'
+import type { ScheduleCatalogEntry } from '@deepseek-ai/dsh-schedule'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import {
   findRoutineByQuery,
@@ -25,7 +25,14 @@ import {
 } from 'cabinet-core'
 import { inspectValidInboxFile } from './inbox-watcher.ts'
 import type { SubsystemLogger } from './observability.ts'
-import { CabinetDomainError, nowIso } from './roster-shared.ts'
+import { CabinetDomainError, nowIso, type RunRoutineResult } from './roster-shared.ts'
+import {
+  createScheduleForSession,
+  deleteScheduleById,
+  listLiveSchedules,
+  scheduleTargetSessionId,
+  setScheduleActive,
+} from './schedule-helpers.ts'
 
 export interface RoutineCoordinatorDeps {
   readonly ctx: Context
@@ -97,6 +104,10 @@ export class RoutineCoordinator {
     return this.getRoutines().find(r => r.enabled && r.trigger === 'desk-inbox')
   }
 
+  private currentRoutineSync(): Promise<ReadonlyMap<string, string>> | undefined {
+    return this.routineSyncInFlight
+  }
+
   /**
    * V4-S3: Project enabled `schedule` routines onto native DSH `ctx.schedule` on the target seat.
    * Single-flight with one queued rerun (BUG-160).
@@ -104,7 +115,8 @@ export class RoutineCoordinator {
   async syncRoutineSchedules(): Promise<ReadonlyMap<string, string>> {
     if (this.routineSyncInFlight !== undefined) {
       await this.routineSyncInFlight.catch(() => {})
-      if (this.routineSyncInFlight !== undefined) return this.routineSyncInFlight
+      const pending = this.currentRoutineSync()
+      if (pending !== undefined) return pending
     }
     const run = this.runSyncRoutineSchedules().finally(() => {
       if (this.routineSyncInFlight === run) this.routineSyncInFlight = undefined
@@ -119,21 +131,8 @@ export class RoutineCoordinator {
     const manifest = host.getManifest()
     const primary = resolvePrimarySeat(manifest)
     if (primary?.currentSessionId === undefined) return syncErrors
-    const schedSvc = this.ctx.get('schedule') as unknown as {
-      list?: (req: { sessionId: ReturnType<typeof SessionId> }) => Promise<readonly {
-        id: unknown
-        title?: string
-        prompt?: string
-        kind?: string
-        time?: string
-        weekdays?: readonly number[]
-        expression?: string
-        timeZone?: string
-      }[]>
-      create?: (sid: ReturnType<typeof SessionId>, payload: ScheduleCreateRequest) => Promise<{ id: unknown }>
-      delete?: (req: { sessionId: ReturnType<typeof SessionId>; id: ReturnType<typeof ScheduleId> }) => Promise<unknown>
-    } | undefined
-    if (typeof schedSvc?.list !== 'function' || typeof schedSvc?.create !== 'function') return syncErrors
+    const schedSvc = this.ctx.get('schedule')
+    if (schedSvc === undefined || typeof schedSvc.list !== 'function' || typeof schedSvc.create !== 'function') return syncErrors
 
     const routines = this.getRoutines()
     const seatSessions = new Set<string>()
@@ -141,16 +140,29 @@ export class RoutineCoordinator {
     for (const s of manifest.seats) {
       if (s.currentSessionId !== undefined) seatSessions.add(s.currentSessionId)
     }
-    // BUG-247: even when routines.length === 0, clean up any orphaned `[Routine] ` schedules on seat sessions.
-    const existingBySession = new Map<string, readonly {
-      id: unknown; title?: string; prompt?: string; kind?: string; time?: string; weekdays?: readonly number[]; expression?: string; timeZone?: string
-    }[]>()
-    for (const sid of seatSessions) {
-      existingBySession.set(sid, await schedSvc.list({ sessionId: SessionId(sid) }).catch(() => []))
+    // BUG-247 + BUG-445: scan all non-ended (`active` + `paused`) schedules so paused routines are
+    // reactivated in place or cleaned up cleanly instead of duplicating / leaving paused orphans.
+    const existingBySession = new Map<string, ScheduleCatalogEntry[]>()
+    for (const sid of seatSessions) existingBySession.set(sid, [])
+    const allLive = await listLiveSchedules(schedSvc).catch(() => [] as ScheduleCatalogEntry[])
+    for (const entry of allLive) {
+      const targetSid = scheduleTargetSessionId(entry)
+      const bucket = targetSid !== undefined ? existingBySession.get(targetSid) : undefined
+      if (bucket !== undefined) {
+        bucket.push(entry)
+      }
     }
 
     const scheduleMatchesSpec = (
-      row: { title?: string; prompt?: string; kind?: string; time?: string; weekdays?: readonly number[]; expression?: string; timeZone?: string },
+      row: {
+        title?: string
+        prompt?: string
+        kind?: string
+        time?: string
+        weekdays?: readonly number[]
+        expression?: string
+        timeZone?: string
+      },
       r: RoutineSpec,
     ): boolean => {
       const sched = r.schedule
@@ -192,7 +204,10 @@ export class RoutineCoordinator {
         try {
           targetSid = await this.ensureSeatSession(targetSeat.id)
           if (!existingBySession.has(targetSid)) {
-            existingBySession.set(targetSid, await schedSvc.list({ sessionId: SessionId(targetSid) }).catch(() => []))
+            existingBySession.set(
+              targetSid,
+              allLive.filter(entry => scheduleTargetSessionId(entry) === targetSid),
+            )
           }
         } catch {
           targetSid = primary.currentSessionId
@@ -206,14 +221,19 @@ export class RoutineCoordinator {
         for (const [otherSid, otherRows] of existingBySession) {
           for (const row of otherRows) {
             if (otherSid !== targetSid && (String(row.id) === r.scheduleId || row.title === expectedTitle)) {
-              if (typeof schedSvc.delete === 'function') {
-                await schedSvc.delete({ sessionId: SessionId(otherSid), id: ScheduleId(String(row.id)) }).catch(() => {})
+              if (typeof schedSvc.edit === 'function') {
+                await deleteScheduleById(schedSvc, String(row.id)).catch(() => {})
               }
             }
           }
         }
         if (matched !== undefined && scheduleMatchesSpec(matched, r)) {
           const mid = String(matched.id)
+          if (matched.status === 'paused' && typeof schedSvc.edit === 'function') {
+            await setScheduleActive(schedSvc, mid, true).catch((err: unknown) => {
+              this.log.warn(`failed to reactivate paused routine schedule ${mid}: ${err instanceof Error ? err.message : String(err)}`)
+            })
+          }
           const claimed = claimedRowIdsBySession.get(targetSid) ?? new Set<string>()
           claimed.add(mid)
           claimedRowIdsBySession.set(targetSid, claimed)
@@ -224,13 +244,13 @@ export class RoutineCoordinator {
             next.push(r)
           }
         } else {
-          if (matched !== undefined && typeof schedSvc.delete === 'function') {
-            await schedSvc.delete({ sessionId: SessionId(targetSid), id: ScheduleId(String(matched.id)) }).catch(() => {})
+          if (matched !== undefined && typeof schedSvc.edit === 'function') {
+            await deleteScheduleById(schedSvc, String(matched.id)).catch(() => {})
           }
           const payload = toRoutineSchedulePayload(r)
           if (payload !== undefined) {
             try {
-              const created = await schedSvc.create(SessionId(targetSid), payload as unknown as ScheduleCreateRequest)
+              const created = await createScheduleForSession(schedSvc, targetSid, payload)
               const cid = String(created.id)
               const claimed = claimedRowIdsBySession.get(targetSid) ?? new Set<string>()
               claimed.add(cid)
@@ -249,11 +269,11 @@ export class RoutineCoordinator {
           }
         }
       } else {
-        for (const [sid, rows] of existingBySession) {
+        for (const [, rows] of existingBySession) {
           for (const row of rows) {
             if ((r.scheduleId !== undefined && String(row.id) === r.scheduleId) || row.title === expectedTitle) {
-              if (typeof schedSvc.delete === 'function') {
-                await schedSvc.delete({ sessionId: SessionId(sid), id: ScheduleId(String(row.id)) }).catch(() => {})
+              if (typeof schedSvc.edit === 'function') {
+                await deleteScheduleById(schedSvc, String(row.id)).catch(() => {})
               }
             }
           }
@@ -269,13 +289,13 @@ export class RoutineCoordinator {
     }
 
     // Prune any orphaned [Routine] schedule rows whose routine was deleted or changed trigger (BUG-247)
-    if (typeof schedSvc.delete === 'function') {
+    if (typeof schedSvc.edit === 'function') {
       for (const [sid, rows] of existingBySession) {
         const claimed = claimedRowIdsBySession.get(sid) ?? new Set<string>()
         for (const row of rows) {
           const rid = String(row.id)
           if (typeof row.title === 'string' && row.title.startsWith('[Routine] ') && !claimed.has(rid)) {
-            await schedSvc.delete({ sessionId: SessionId(sid), id: ScheduleId(rid) }).catch(() => {})
+            await deleteScheduleById(schedSvc, rid).catch(() => {})
           }
         }
       }
@@ -283,7 +303,7 @@ export class RoutineCoordinator {
 
     if (!dirty || routines.length === 0) return syncErrors
     const latest = this.getRoutines()
-    const merged = latest.map(routine => {
+    const merged = latest.map((routine) => {
       const projected = next.find(entry => entry.id === routine.id)
       if (projected === undefined) return routine
       if (projected.scheduleId === undefined) {
@@ -322,7 +342,8 @@ export class RoutineCoordinator {
     }
     const latest = this.getRoutines().find(r => r.id === id)
     const assignedSeat = latest?.seatId !== undefined ? host.getSeatById(latest.seatId) : undefined
-    // BUG-414: refuse enabling a scheduled routine whose assigned seat is disabled instead of deleting native schedules silently while claiming success.
+    // BUG-414: refuse enabling a scheduled routine whose assigned seat is disabled instead of
+    // deleting native schedules silently while claiming success.
     if (enabled && latest?.trigger === 'schedule' && assignedSeat?.disabled === true) {
       this.commitRoutineFields(id, { enabled: prev.enabled })
       throw new CabinetDomainError('INVALID', 422, `无法开启「${prev.title}」：负责专席（${assignedSeat.displayName}）已停用，请先在「我的幕僚」启用该专席。`)
@@ -370,9 +391,9 @@ export class RoutineCoordinator {
     if (target === undefined) return false
     if (target.scheduleId !== undefined) {
       const schedSvc = this.ctx.get('schedule')
-      if (schedSvc !== undefined && typeof schedSvc.delete === 'function') {
+      if (schedSvc !== undefined && typeof schedSvc.edit === 'function') {
         try {
-          await schedSvc.delete(target.scheduleId as never)
+          await deleteScheduleById(schedSvc, target.scheduleId)
         } catch (err) {
           this.log.warn(`failed to delete native schedule ${target.scheduleId} for routine ${id}: ${err instanceof Error ? err.message : String(err)}`)
         }
@@ -397,13 +418,7 @@ export class RoutineCoordinator {
     queryOrId: string,
     triggerContext?: string,
     trigger?: { readonly kind: RoutineTriggerKind; readonly files?: readonly string[] },
-  ): Promise<{
-    readonly routine: RoutineSpec
-    readonly sessionId?: string
-    readonly seatId: string
-    readonly skipped?: boolean
-    readonly notice?: string
-  }> {
+  ): Promise<RunRoutineResult> {
     const host = this.ctx.cabinetHost
     const list = this.getRoutines()
     const routine = findRoutineByQuery(list, queryOrId)

@@ -11,9 +11,11 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
+import { createDailyScheduleRecord, ScheduleId } from '@deepseek-ai/dsh-schedule'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { saveRoutines, type RoutineSpec } from 'cabinet-core'
 import { CabinetDomainError } from '../../packages/dsh-smart-assistant/src/host/roster-bridge.ts'
+import { listAllSchedules, listSchedulesForSession, retargetScheduleToSession } from '../../packages/dsh-smart-assistant/src/host/schedule-helpers.ts'
 import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
@@ -26,40 +28,71 @@ afterEach(async () => {
 })
 
 describe('Skill examples & UI form payloads ↔ real DSH ScheduleService / tool schema parity (Slice 4)', () => {
-  it('validates morning-brief SKILL.md schedule time examples directly against real ScheduleService (and proves HH:mm fails)', async () => {
+  it('validates morning-brief SKILL.md 0.2.2 rrule examples directly against real ScheduleService, proves invalid HH:mm/rrule fail, and verifies pagination + in-place rotation retargeting', async () => {
     const h = await createRealCabinetHarness({ mountRoster: true })
     harnesses.push(h)
     await h.roster!.reconcileSeats()
     const chiefSid = SessionId(h.host.getSeatById('chief')!.currentSessionId!)
 
     const morningBrief = readFileSync(join(SKILLS_DIR, 'morning-brief', 'SKILL.md'), 'utf8')
-    const timeLiterals = [...morningBrief.matchAll(/\btime:\s*'([^']+)'/g)].map(m => m[1]!)
-    expect(timeLiterals.length).toBeGreaterThanOrEqual(2)
-    for (const t of timeLiterals) {
-      expect(t, `morning-brief SKILL.md time literal "${t}" must include :ss`).toMatch(/^\d{2}:\d{2}:\d{2}$/)
+    expect(morningBrief).not.toContain('schedule_update')
+    expect(morningBrief).not.toContain('schedule_delete')
+    expect(morningBrief).toContain('schedule_edit')
+    const rruleLiterals = [...morningBrief.matchAll(/`?(DTSTART;TZID=[^`\n]+\\nRRULE:[^`\n;]+(?:;[^`\n;]+)*)`?/gu)]
+      .map(m => m[1]!.replace(/\\n/g, '\n'))
+    expect(rruleLiterals.length).toBeGreaterThanOrEqual(2)
+
+    // Real ScheduleService accepts every rrule taught by morning-brief/SKILL.md
+    const createdIds: string[] = []
+    for (const rrule of rruleLiterals) {
+      const created = await h.ctx.schedule.create({
+        title: 'Skill rrule parity check',
+        prompt: '[weekly review] parity check',
+        timing: { kind: 'rrule', rrule },
+        target: { kind: 'session', sessionId: chiefSid },
+      })
+      expect(created.id).toBeTruthy()
+      createdIds.push(String(created.id))
     }
 
-    // Real ScheduleService accepts the weekly rule shape taught by morning-brief/SKILL.md
-    const created = await h.ctx.schedule.create(chiefSid, {
-      title: 'Skill weekly parity check',
-      prompt: '[weekly review] parity check',
-      weekly: {
-        weekdays: [1],
-        time: timeLiterals[0]!,
-        time_zone: 'Asia/Shanghai',
-      },
-    } as never)
-    expect(created.id).toBeTruthy()
-
-    // Negative control: HH:mm without seconds MUST fail real ScheduleService validation (BUG-379/388)
-    await expect(h.ctx.schedule.create(chiefSid, {
+    // Negative controls: HH:mm without seconds AND malformed RRULE MUST fail real ScheduleService validation
+    await expect(h.ctx.schedule.create({
       title: 'Bad HH:mm without seconds',
       prompt: 'should fail',
-      daily: {
-        time: '09:00',
-        time_zone: 'Asia/Shanghai',
+      timing: { kind: 'daily', daily: { time: '09:00', time_zone: 'Asia/Shanghai' } },
+      target: { kind: 'session', sessionId: chiefSid },
+    })).rejects.toThrow()
+    await expect(h.ctx.schedule.create({
+      title: 'Bad RRULE',
+      prompt: 'should fail',
+      timing: { kind: 'rrule', rrule: 'FREQ=WEEKLY;BYDAY=MO' },
+      target: { kind: 'session', sessionId: chiefSid },
+    })).rejects.toThrow()
+
+    // Pagination helper reads across multiple pages without silent truncation
+    const fakePaged = {
+      list: async ({ offset = 0 }: { offset?: number }) => {
+        const all = Array.from({ length: 505 }, (_, i) => ({
+          id: `sch-p-${i}`,
+          title: `Task ${i}`,
+          target: { kind: 'session' as const, sessionId: chiefSid },
+        }))
+        const slice = all.slice(offset, offset + 500)
+        return { items: slice, shown: slice.length, total: all.length, limit: 500, offset }
       },
-    } as never)).rejects.toThrow()
+    }
+    const allPaged = await listAllSchedules(fakePaged as never)
+    expect(allPaged).toHaveLength(505)
+
+    // Real 6-step seat rotation retargets active schedules atomically in place (same ScheduleId!) and archives old session cleanly
+    const rotated = await h.roster!.rotateSeat('chief')
+    expect(rotated.newSessionId).not.toBe(String(chiefSid))
+    expect(rotated.migratedScheduleCount).toBe(createdIds.length)
+    expect(rotated.deletedOldScheduleCount).toBe(0)
+    const oldRows = await listSchedulesForSession(h.ctx.schedule, String(chiefSid), true)
+    const newRows = await listSchedulesForSession(h.ctx.schedule, rotated.newSessionId, true)
+    expect(oldRows).toHaveLength(0)
+    expect(newRows.map(r => String(r.id)).sort()).toEqual([...createdIds].sort())
   })
 
   it('normalizes UI routine form HH:mm -> HH:mm:00 through toggleRoutine -> real ScheduleService and rejects invalid time with 422 rollback', async () => {
@@ -138,5 +171,135 @@ describe('Skill examples & UI form payloads ↔ real DSH ScheduleService / tool 
     for (const toolName of referencedTools) {
       expect(mountedTools.has(toolName), `tool "${toolName}" referenced in SKILL.md must exist in real mounted tool registries`).toBe(true)
     }
+  })
+
+  it('losslessly reads 0.2.1 v1 persisted schedule.json rows (sessionId -> target.kind=session) and retargets them in place', async () => {
+    const legacyId = ScheduleId('sch-v1-morning-brief')
+    const legacyRecord = createDailyScheduleRecord(
+      legacyId,
+      '每日晨报',
+      { time: '09:00:00', time_zone: 'Asia/Shanghai' },
+      Date.parse('2026-09-16T00:00:00.000Z'),
+      '汇总今日待办',
+    )
+    const v1Json = JSON.stringify({
+      unit: { name: 'schedule', version: 1 },
+      global: null,
+      tables: {
+        tasks: {
+          [legacyId]: {
+            record: legacyRecord,
+            sessionId: 'sess-chief-v1',
+            status: 'active',
+          },
+        },
+      },
+    }, null, 2)
+
+    const h = await createRealCabinetHarness({
+      mountRoster: true,
+      seedStorageFiles: { 'schedule.json': v1Json },
+    })
+    harnesses.push(h)
+    await h.roster!.reconcileSeats()
+    const chiefSid = h.host.getSeatById('chief')!.currentSessionId!
+
+    const rows = await listSchedulesForSession(h.ctx.schedule, 'sess-chief-v1', true)
+    expect(rows).toHaveLength(1)
+    expect(String(rows[0]!.id)).toBe('sch-v1-morning-brief')
+    expect(rows[0]!.target).toEqual({ kind: 'session', sessionId: 'sess-chief-v1' })
+
+    // In-place retarget migrates v1 row cleanly to the live chief session without changing ScheduleId
+    await retargetScheduleToSession(h.ctx.schedule, String(rows[0]!.id), chiefSid)
+    expect(await listSchedulesForSession(h.ctx.schedule, 'sess-chief-v1', true)).toHaveLength(0)
+    const moved = await listSchedulesForSession(h.ctx.schedule, chiefSid, true)
+    expect(moved).toHaveLength(1)
+    expect(String(moved[0]!.id)).toBe('sch-v1-morning-brief')
+    expect(moved[0]!.target).toEqual({ kind: 'session', sessionId: chiefSid })
+  })
+
+  it('BUG-445: handles DSH 0.2.2 paused schedules without duplicating routines, cleans paused orphans on disable, and migrates paused schedules across rotateSeat', async () => {
+    const h = await createRealCabinetHarness({ mountRoster: true })
+    harnesses.push(h)
+    await h.roster!.reconcileSeats()
+    const chiefSid = h.host.getSeatById('chief')!.currentSessionId!
+
+    saveRoutines(h.dataDir, [{
+      id: 'rtn-bug445',
+      title: '暂停回归晨报',
+      description: '验证 paused 态不重复且可清理',
+      trigger: 'schedule',
+      triggerLabel: '每天 09:00',
+      schedule: { kind: 'daily', time: '09:00', timeZone: 'Asia/Shanghai' },
+      prompt: '输出晨报',
+      enabled: true,
+    }])
+    await h.roster!.syncRoutineSchedules()
+    const initial = await h.ctx.schedule.list({ limit: 500 })
+    expect(initial.total).toBe(1)
+    const origId = initial.items[0]!.id
+
+    // User pauses the routine schedule in native 0.2.2 `自动化任务` UI
+    await h.ctx.schedule.edit({ id: origId, action: 'update', patch: { active: false } })
+    const afterPause = await h.ctx.schedule.list({ limit: 500 })
+    expect(afterPause.items[0]?.status).toBe('paused')
+
+    // Re-sync reactivates in place (same ScheduleId) instead of creating a duplicate!
+    await h.roster!.syncRoutineSchedules()
+    const afterResync = await h.ctx.schedule.list({ limit: 500 })
+    expect(afterResync.total).toBe(1)
+    expect(String(afterResync.items[0]!.id)).toBe(String(origId))
+    expect(afterResync.items[0]!.status).toBe('active')
+
+    // Pause again, then disable in Routines -> paused row MUST be deleted (zero orphans)
+    await h.ctx.schedule.edit({ id: origId, action: 'update', patch: { active: false } })
+    await h.roster!.toggleRoutine('rtn-bug445', false)
+    const afterDisable = await h.ctx.schedule.list({ limit: 500 })
+    expect(afterDisable.total).toBe(0)
+
+    // Paused user schedule on chief MUST migrate across rotateSeat (not stranded on archived session)
+    const pausedUserSched = await h.ctx.schedule.create({
+      title: '用户暂停的提醒',
+      prompt: '稍后恢复',
+      timing: { kind: 'daily', daily: { time: '10:00:00', time_zone: 'Asia/Shanghai' } },
+      target: { kind: 'session', sessionId: SessionId(chiefSid) },
+    })
+    await h.ctx.schedule.edit({ id: pausedUserSched.id, action: 'update', patch: { active: false } })
+
+    const rotated = await h.roster!.rotateSeat('chief')
+    const oldLeft = await listSchedulesForSession(h.ctx.schedule, chiefSid)
+    const newMoved = await listSchedulesForSession(h.ctx.schedule, rotated.newSessionId)
+    expect(oldLeft).toHaveLength(0)
+    expect(newMoved).toHaveLength(1)
+    expect(String(newMoved[0]!.id)).toBe(String(pausedUserSched.id))
+    expect(newMoved[0]!.status).toBe('paused')
+  })
+
+  it('BUG-446: applies updated seat reasoningEffort after initial host model.select(), while still respecting explicit manual user model/selection', async () => {
+    const h = await createRealCabinetHarness({ mountRoster: true })
+    harnesses.push(h)
+    await h.roster!.reconcileSeats()
+    const chiefSid = h.host.getSeatById('chief')!.currentSessionId!
+    const resolved = await h.ctx.sessionController.resolveAgent(SessionId(chiefSid))
+    if ('error' in resolved) throw new Error('failed to resolve chief')
+    const chiefAgent = resolved.agent
+    expect(String(chiefAgent.model.current()?.reasoningEffort)).toBe('low')
+
+    // Update seat capabilities.modelProfile.reasoningEffort from 'low' -> 'medium'
+    const m = h.host.getManifest()
+    h.host.commitManifest({
+      ...m,
+      seats: m.seats.map(s => s.id === 'chief'
+        ? { ...s, capabilities: { ...(s.capabilities ?? {}), modelProfile: { reasoningEffort: 'medium' } } }
+        : s),
+    }, m.revision)
+    h.roster!.syncSeatEffort('chief')
+    expect(String(chiefAgent.model.current()?.reasoningEffort)).toBe('medium')
+
+    // Negative control: explicit manual user selection MUST be respected on subsequent syncs
+    const cur = chiefAgent.model.current()!
+    chiefAgent.model.select({ provider: cur.provider, model: cur.model, reasoningEffort: 'high' as never })
+    h.roster!.syncSeatEffort('chief')
+    expect(String(chiefAgent.model.current()?.reasoningEffort)).toBe('high')
   })
 })

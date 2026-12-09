@@ -22,6 +22,7 @@ import {
   resolveDeliveredStatus,
   resolveEffectiveCapabilities,
   saveDispatchRecords,
+  trimDispatchRecords,
   wrapUntrustedExternalContent,
   type CabinetPresetId,
   type DispatchRecord,
@@ -46,6 +47,52 @@ interface PendingSettlement {
   readonly reply: string
   readonly preset?: CabinetPresetId
   readonly decisionOutcome?: 'approved' | 'rejected' | 'answered'
+}
+
+interface DispatchToolOutcome {
+  readonly status: string
+  readonly to: string
+  readonly dispatchId: string
+  readonly title?: string
+  readonly sessionId?: string
+  readonly reply?: string
+  readonly reason?: string
+  readonly guidance?: string
+}
+
+function createRootSessionDispatchRecord(params: {
+  readonly dispatchId: string
+  readonly fromSeatId: string
+  readonly fromSessionId: string
+  readonly toSeat: SeatSpec
+  readonly toSessionId: string
+  readonly matter: MatterRecord | undefined
+  readonly title: string
+  readonly queued: boolean
+  readonly sync: boolean
+  readonly now: string
+}): DispatchRecord {
+  const { dispatchId, fromSeatId, fromSessionId, toSeat, toSessionId, matter, title, queued, sync, now } = params
+  return {
+    dispatchId,
+    fromSeatId,
+    fromSessionId,
+    toSeatId: toSeat.id,
+    toDisplayName: toSeat.displayName,
+    toSessionId,
+    toPreset: toSeat.preset,
+    ...(matter !== undefined ? { matterId: matter.matterId } : {}),
+    executionMode: 'root-session',
+    title,
+    status: !sync || queued ? 'queued' : 'running',
+    queuedAt: now,
+    ...(sync && !queued ? { startedAt: now } : {}),
+    taintProvenance: toSeat.preset === 'cabinet-external' ? 'web-tainted' : 'local-trusted',
+    steps: [
+      { label: '幕僚长派发任务', status: 'done', at: now },
+      { label: !sync || queued ? `进入 ${toSeat.displayName} 队列` : `${toSeat.displayName} 执行中`, status: 'running', at: now },
+    ],
+  }
 }
 
 export interface DispatchCoordinatorDeps {
@@ -181,9 +228,9 @@ export class DispatchCoordinator {
     const existing = this.resolveDispatchForSession(sessionId)
     if (existing === undefined) return
     const taken = new Set(
-      [...this.dispatches.values()]
-        .filter(record => record.dispatchId !== existing.dispatchId && record.deliverableDir !== undefined)
-        .map(record => record.deliverableDir!),
+      [...this.dispatches.values()].flatMap(record => (
+        record.dispatchId !== existing.dispatchId && record.deliverableDir !== undefined ? [record.deliverableDir] : []
+      )),
     )
     const first = dirs.find(dir => !taken.has(dir)) ?? dirs[0]
     if (first === undefined) return
@@ -195,10 +242,14 @@ export class DispatchCoordinator {
 
   private persistDispatches(): void {
     if (this.disposed) return
-    const host = this.ctx.get('cabinetHost') as CabinetHostService | undefined
+    const host = this.ctx.get('cabinetHost')
     if (host === undefined) return
     try {
-      saveDispatchRecords(host.dataDir, [...this.dispatches.values()])
+      const kept = trimDispatchRecords([...this.dispatches.values()])
+      saveDispatchRecords(host.dataDir, kept)
+      if (kept.length !== this.dispatches.size) {
+        this.dispatches.clear(); for (const record of kept) this.dispatches.set(record.dispatchId, record)
+      }
     } catch (err) {
       this.dispatchLog.warn(`failed to persist dispatches.json: ${err instanceof Error ? err.message : String(err)}`)
     }
@@ -274,11 +325,12 @@ export class DispatchCoordinator {
     const payload = message as {
       readonly name?: unknown
       readonly isError?: unknown
-      readonly content?: readonly { readonly type?: string; readonly text?: string }[]
+      readonly content?: readonly { readonly type?: unknown; readonly text?: unknown }[]
     }
     if (payload.name !== 'verify_deliverable') return
-    const text = Array.isArray(payload.content)
-      ? payload.content.map(c => (c.type === 'text' && typeof c.text === 'string' ? c.text : '')).join('\n')
+    const contentBlocks = payload.content
+    const text = contentBlocks !== undefined
+      ? contentBlocks.map(c => (c.type === 'text' && typeof c.text === 'string' ? c.text : '')).join('\n')
       : ''
     const failed = payload.isError === true
     let label = '交付核验通过'
@@ -397,7 +449,8 @@ export class DispatchCoordinator {
     for (const [fromSid, queue] of this.pendingSettlements) {
       const idx = queue.findIndex(e => e.record.dispatchId === record.dispatchId)
       if (idx === -1) continue
-      const entry = queue[idx]!
+      const entry = queue[idx]
+      if (entry === undefined) continue
       this.pendingSettlements.set(fromSid, queue.map((e, i) => (
         i === idx
           ? { record, reply: entry.reply, ...(entry.preset !== undefined ? { preset: entry.preset } : {}), decisionOutcome }
@@ -409,7 +462,7 @@ export class DispatchCoordinator {
 
   private settleAsyncDispatch(dispatchId: string, sessionId: string, rawReply: string, errorReason?: string): void {
     if (this.disposed) return
-    const host = this.ctx.get('cabinetHost') as CabinetHostService | undefined
+    const host = this.ctx.get('cabinetHost')
     if (host === undefined) return
     const existing = this.dispatches.get(dispatchId)
     if (
@@ -542,8 +595,12 @@ export class DispatchCoordinator {
   }
 
   private isSessionArchived(sessionId: string): boolean {
-    const archivedIds = this.ctx.workspaceRegistry?.archivedSessionIds ?? []
+    const archivedIds = this.ctx.get('workspaceRegistry')?.archivedSessionIds ?? []
     return archivedIds.some(id => String(id) === sessionId)
+  }
+
+  private isDisposed(): boolean {
+    return this.disposed
   }
 
   private async runFlushSettlements(fromSessionId: string): Promise<void> {
@@ -574,7 +631,9 @@ export class DispatchCoordinator {
       this.dispatchLog.warn(
         `maxConsecutiveWakes (${this.maxConsecutiveWakes}) reached for ${fromSessionId}; suppressing auto-wakeup for ${ids}`,
       )
-      const first = activeBatch[0]!.record
+      const firstEntry = activeBatch[0]
+      if (firstEntry === undefined) return
+      const first = firstEntry.record
       recordCabinetTrace(this.liveSessionOf(fromSessionId), 'plugin:cabinet/dispatch', {
         phase: 'circuit_break',
         dispatchId: first.dispatchId,
@@ -583,14 +642,14 @@ export class DispatchCoordinator {
         batchSize: activeBatch.length,
         reason: `maxConsecutiveWakes=${this.maxConsecutiveWakes}`,
       }, { logger: this.dispatchLog })
-      const remaining = rawQueue.filter(e => !batchIds.has(e.record.dispatchId))
-      if (remaining.length === 0) this.pendingSettlements.delete(fromSessionId)
-      else this.pendingSettlements.set(fromSessionId, remaining)
+      // Keep the batch deferred rather than dropping it. onHumanMessage resets the wake
+      // counter; the next human turn flushes these completed results with a visible receipt.
+      this.pendingSettlements.set(fromSessionId, rawQueue)
       return
     }
 
     const resolved = await this.ctx.sessionController.resolveAgent(SessionId(fromSessionId))
-    if (this.disposed) return
+    if (this.isDisposed()) return
     const matterAfter = this.ctx.cabinetHost.getMatterBySessionId(fromSessionId)
     if (matterAfter?.status === 'archived' || this.isSessionArchived(fromSessionId)) {
       this.pendingSettlements.delete(fromSessionId)
@@ -674,15 +733,18 @@ export class DispatchCoordinator {
         dispatchIds: deliveredBatch.map(b => b.record.dispatchId),
       },
     }))
-    const first = deliveredBatch[0]!.record
-    recordCabinetTrace(resolved.agent.session, 'plugin:cabinet/dispatch', {
-      phase: 'wakeup',
-      dispatchId: first.dispatchId,
-      fromSeatId: first.fromSeatId,
-      toSeatId: first.toSeatId,
-      batchSize: deliveredBatch.length,
-      mode: 'async',
-    }, { logger: this.dispatchLog })
+    const firstDelivered = deliveredBatch[0]
+    if (firstDelivered !== undefined) {
+      const first = firstDelivered.record
+      recordCabinetTrace(resolved.agent.session, 'plugin:cabinet/dispatch', {
+        phase: 'wakeup',
+        dispatchId: first.dispatchId,
+        fromSeatId: first.fromSeatId,
+        toSeatId: first.toSeatId,
+        batchSize: deliveredBatch.length,
+        mode: 'async',
+      }, { logger: this.dispatchLog })
+    }
     for (const { record } of deliveredBatch) {
       if ((this.dispatches.get(record.dispatchId) ?? record).status === 'waiting_approval') {
         this.waitingNoticeSent.add(record.dispatchId)
@@ -793,7 +855,7 @@ export class DispatchCoordinator {
           const existingChildLive = existingChildId !== undefined
             && !this.activeDispatchBySession.has(existingChildId)
             && this.ctx.agents.list().some(a => String(a.id) === existingChildId)
-          if (existingChildLive && existingChildId !== undefined && typeof subagents.sendMessage === 'function') {
+          if (existingChildLive && typeof subagents.sendMessage === 'function') {
             try {
               const now = nowIso()
               const record: DispatchRecord = {
@@ -850,10 +912,17 @@ export class DispatchCoordinator {
                 }
               }
 
-              const syncOutcome = await this.waitForSessionTurn(existingChildId, dispatchId, targetSeat, taskTitle, sid, exec.signal, async () => {
-                await subagents.sendMessage(agent, SessionId(existingChildId), [{ type: 'text', text: envelope }], { signal: exec.signal })
-                this.syncMatterFromDispatch(record)
-              }, true)
+              const syncOutcome = await this.waitForSessionTurn(
+                existingChildId,
+                dispatchId,
+                targetSeat,
+                taskTitle,
+                sid,
+                exec.signal,
+                async () => {
+                  await subagents.sendMessage(agent, SessionId(existingChildId), [{ type: 'text', text: envelope }], { signal: exec.signal })
+                  this.syncMatterFromDispatch(record)
+                }, true)
               if (syncOutcome.status === 'completed') {
                 this.cleanupDispatchTracking(dispatchId, existingChildId)
                 this.settleSyncDispatchRecord(record, syncOutcome.reply ?? '', existingChildId)
@@ -925,7 +994,8 @@ export class DispatchCoordinator {
           if (!shouldWait) this.subagentActivationDispatchIds.add(dispatchId)
           this.persistDispatches()
 
-          const supportsThinking = agent.options?.reasoningEffort !== ReasoningEffortId('off')
+          const activeEffort = agent.model.current()?.reasoningEffort ?? agent.options.reasoningEffort
+          const supportsThinking = activeEffort !== ReasoningEffortId('off')
           const targetCaps = resolveEffectiveCapabilities(targetSeat)
           const subagentEffort = supportsThinking
             ? (targetCaps.reasoningEffort === 'inherit' ? 'high' : targetCaps.reasoningEffort)
@@ -939,14 +1009,12 @@ export class DispatchCoordinator {
               provider: 'spawn',
               label: `${targetSeat.displayName} · ${taskTitle}`.slice(0, 64),
               childId,
-              request: {
-                parent: agent,
-                prompt: [{ type: 'text', text: envelope }],
-                agentPreset: targetSeat.preset,
-                cwd: host.deskDir,
-                maxDepth: 1,
-                ...(Object.keys(subagentOptions).length > 0 ? { agentOptions: subagentOptions } : {}),
-              },
+              parent: agent,
+              prompt: [{ type: 'text', text: envelope }],
+              agentPreset: targetSeat.preset,
+              cwd: host.deskDir,
+              maxDepth: 1,
+              ...(Object.keys(subagentOptions).length > 0 ? { agentOptions: subagentOptions } : {}),
               signal: shouldWait ? exec.signal : new AbortController().signal,
               delivery: 'caller',
             })
@@ -965,8 +1033,8 @@ export class DispatchCoordinator {
               void activation.result.then(
                 (subRes) => {
                   if (this.disposed) return
-                  const text = extractAssistantText(subRes.output as never) || subRes.diagnostic || '(completed with no text output)'
-                  const errReason = subRes.stopReason !== 'completed' ? String(subRes.stopReason) : undefined
+                  const text = extractAssistantText(subRes.output) || subRes.diagnostic || '(completed with no text output)'
+                  const errReason = subRes.stopReason !== 'completed' ? subRes.stopReason : undefined
                   this.settleAsyncDispatch(dispatchId, childSid, text, errReason)
                 },
                 (err: unknown) => {
@@ -986,104 +1054,53 @@ export class DispatchCoordinator {
             }
 
             return await new Promise((resolveOutcome) => {
-              let settled = false
               let unwoundToAsync = false
-              let finishRef: ((outcome: {
-                status: string
-                to: string
-                dispatchId: string
-                title?: string
-                sessionId?: string
-                reply?: string
-                reason?: string
-                guidance?: string
-              }) => void) | undefined
-              const onDisposeCleanup = (): void => {
-                finishRef?.({
-                  status: 'error',
-                  to,
-                  dispatchId,
-                  title: taskTitle,
-                  sessionId: childSid,
-                  reason: 'service_disposed',
-                })
-              }
-              this.activeWaitCleanups.add(onDisposeCleanup)
-              const finish = (outcome: {
-                status: string
-                to: string
-                dispatchId: string
-                title?: string
-                sessionId?: string
-                reply?: string
-                reason?: string
-                guidance?: string
-              }): void => {
-                if (settled) return
-                settled = true
-                clearTimeout(timer)
-                offEvent()
-                exec.signal.removeEventListener('abort', onAbort)
-                this.activeWaitCleanups.delete(onDisposeCleanup)
-                if (outcome.status === 'awaiting_principal_in_advisor_session') {
-                  unwoundToAsync = true
-                  this.subagentActivationDispatchIds.add(dispatchId)
-                  if (outcome.reason === 'ask_user_question') {
-                    const cur = this.dispatches.get(dispatchId)
-                    if (cur !== undefined && cur.status !== 'waiting_approval') {
-                      const waitingRec: DispatchRecord = {
-                        ...cur,
-                        status: 'waiting_approval',
-                        reason: outcome.reason,
-                        steps: appendDispatchStep(cur, '等待人工审批确认', 'warn', nowIso()),
+              let offEvent = (): void => {}
+              const { finish, dispose: cleanupWait } = this.createDispatchWaitHandle({
+                to,
+                dispatchId,
+                taskTitle,
+                sessionId: childSid,
+                signal: exec.signal,
+                timeoutGuidance: 'Wait exceeded 90s; the specialist is STILL running in background and will automatically wake this thread when finished. Do NOT retry or re-send.',
+                resolveOutcome,
+                onExtraCleanup: () => { offEvent() },
+                onBeforeResolve: (outcome) => {
+                  if (outcome.status === 'awaiting_principal_in_advisor_session') {
+                    unwoundToAsync = true
+                    this.subagentActivationDispatchIds.add(dispatchId)
+                    if (outcome.reason === 'ask_user_question') {
+                      const cur = this.dispatches.get(dispatchId)
+                      if (cur !== undefined && cur.status !== 'waiting_approval') {
+                        const waitingRec: DispatchRecord = {
+                          ...cur,
+                          status: 'waiting_approval',
+                          reason: outcome.reason,
+                          steps: appendDispatchStep(cur, '等待人工审批确认', 'warn', nowIso()),
+                        }
+                        this.dispatches.set(dispatchId, waitingRec)
+                        this.persistDispatches()
+                        this.syncMatterFromDispatch(waitingRec)
                       }
-                      this.dispatches.set(dispatchId, waitingRec)
+                    }
+                  } else if (outcome.status === 'error') {
+                    this.cleanupDispatchTracking(dispatchId, childSid)
+                    const cur = this.dispatches.get(dispatchId)
+                    if (cur !== undefined && cur.status !== 'error' && cur.status !== 'done') {
+                      const errRec: DispatchRecord = {
+                        ...cur,
+                        status: 'error',
+                        reason: outcome.reason ?? 'error',
+                        finishedAt: nowIso(),
+                      }
+                      this.dispatches.set(dispatchId, errRec)
                       this.persistDispatches()
-                      this.syncMatterFromDispatch(waitingRec)
+                      this.syncMatterFromDispatch(errRec)
                     }
                   }
-                } else if (outcome.status === 'error') {
-                  this.cleanupDispatchTracking(dispatchId, childSid)
-                  const cur = this.dispatches.get(dispatchId)
-                  if (cur !== undefined && cur.status !== 'error' && cur.status !== 'done') {
-                    const errRec: DispatchRecord = {
-                      ...cur,
-                      status: 'error',
-                      reason: outcome.reason ?? 'error',
-                      finishedAt: nowIso(),
-                    }
-                    this.dispatches.set(dispatchId, errRec)
-                    this.persistDispatches()
-                    this.syncMatterFromDispatch(errRec)
-                  }
-                }
-                resolveOutcome(outcome)
-              }
-              finishRef = finish
-              const onAbort = (): void => {
-                finish({
-                  status: 'awaiting_principal_in_advisor_session',
-                  to,
-                  dispatchId,
-                  title: taskTitle,
-                  sessionId: childSid,
-                  reason: 'caller_aborted',
-                  guidance: EXTERNAL_SEND_UNKNOWN_GUIDANCE,
-                })
-              }
-              const timer = setTimeout(() => {
-                finish({
-                  status: 'awaiting_principal_in_advisor_session',
-                  to,
-                  dispatchId,
-                  title: taskTitle,
-                  sessionId: childSid,
-                  reason: 'wait_timeout_90s',
-                  guidance: 'Wait exceeded 90s; the specialist is STILL running in background and will automatically wake this thread when finished. Do NOT retry or re-send.',
-                })
-              }, DEFAULT_WAIT_TIMEOUT_MS)
-              if (typeof timer.unref === 'function') timer.unref()
-              const offEvent = this.ctx.on('session/event', (session, event) => {
+                },
+              })
+              offEvent = this.ctx.on('session/event', (session, event) => {
                 if (String(session.id) !== childSid) return
                 if (isPendingQuestionCall(event)) {
                   finish({
@@ -1097,12 +1114,11 @@ export class DispatchCoordinator {
                   })
                 }
               })
-              exec.signal.addEventListener('abort', onAbort, { once: true })
               void activation.result.then(
                 (subRes) => {
                   if (this.disposed) return
-                  const rawReply = extractAssistantText(subRes.output as never) || subRes.diagnostic || '(completed with no text output)'
-                  const errReason = subRes.stopReason !== 'completed' ? String(subRes.stopReason) : undefined
+                  const rawReply = extractAssistantText(subRes.output) || subRes.diagnostic || '(completed with no text output)'
+                  const errReason = subRes.stopReason !== 'completed' ? subRes.stopReason : undefined
                   if (unwoundToAsync) {
                     this.settleAsyncDispatch(dispatchId, childSid, rawReply, errReason)
                     return
@@ -1118,7 +1134,7 @@ export class DispatchCoordinator {
                     })
                     return
                   }
-                  const liveHost = this.ctx.get('cabinetHost') as CabinetHostService | undefined
+                  const liveHost = this.ctx.get('cabinetHost')
                   if (liveHost === undefined) return
                   this.propagateDispatchResultTaint(sid, targetSeat, dispatchId, childSid)
                   this.cleanupDispatchTracking(dispatchId, childSid)
@@ -1154,6 +1170,7 @@ export class DispatchCoordinator {
                   })
                 },
               )
+              if (this.disposed) cleanupWait()
             })
           } catch (err) {
             this.cleanupDispatchTracking(dispatchId, childSid)
@@ -1166,17 +1183,17 @@ export class DispatchCoordinator {
                 const { specialistChildren: oldChildren, ...matterRest } = latestMatter
                 const restChildren = oldChildren !== undefined && oldChildren[to] === childSid
                   ? (() => {
-                      const { [to]: _removed, ...rest } = oldChildren
-                      return prevBoundChild !== undefined ? { ...rest, [to]: prevBoundChild } : rest
-                    })()
+                    const { [to]: _removed, ...rest } = oldChildren
+                    return prevBoundChild !== undefined ? { ...rest, [to]: prevBoundChild } : rest
+                  })()
                   : oldChildren
                 const nextLinks = latestMatter.linkedDispatchIds.filter(id => id !== dispatchId)
                 const fallbackStatus = latestMatter.status === 'active'
                   ? resolveDeliveredStatus(
-                      this.hasLiveDeliverables(latestMatter, latestMatter.deliverableDirs),
-                      latestMatter.deliverableState,
-                      'turned',
-                    )
+                    this.hasLiveDeliverables(latestMatter, latestMatter.deliverableDirs),
+                    latestMatter.deliverableState,
+                    'turned',
+                  )
                   : latestMatter.status
                 host.commitMatter({
                   ...matterRest,
@@ -1264,26 +1281,18 @@ export class DispatchCoordinator {
 
         if (!shouldWait) {
           const isFifoQueued = this.activeDispatchBySession.has(targetSid) || targetAgent.status === 'running'
-          const now = nowIso()
-          const record: DispatchRecord = {
+          const record = createRootSessionDispatchRecord({
             dispatchId,
             fromSeatId: seat.id,
             fromSessionId: sid,
-            toSeatId: to,
-            toDisplayName: targetSeat.displayName,
+            toSeat: targetSeat,
             toSessionId: targetSid,
-            toPreset: targetSeat.preset,
-            ...(matter !== undefined ? { matterId: matter.matterId } : {}),
-            executionMode: 'root-session',
+            matter,
             title: taskTitle,
-            status: 'queued',
-            queuedAt: now,
-            taintProvenance: targetSeat.preset === 'cabinet-external' ? 'web-tainted' : 'local-trusted',
-            steps: [
-              { label: '幕僚长派发任务', status: 'done', at: now },
-              { label: `进入 ${targetSeat.displayName} 队列`, status: 'running', at: now },
-            ],
-          }
+            queued: isFifoQueued,
+            sync: false,
+            now: nowIso(),
+          })
           this.dispatches.set(dispatchId, record)
           this.asyncDispatchIds.add(dispatchId)
           this.persistDispatches()
@@ -1309,27 +1318,18 @@ export class DispatchCoordinator {
         }
 
         const syncFifoQueued = this.activeDispatchBySession.has(targetSid) || targetAgent.status === 'running'
-        const rootNow = nowIso()
-        const rootRecord: DispatchRecord = {
+        const rootRecord = createRootSessionDispatchRecord({
           dispatchId,
           fromSeatId: seat.id,
           fromSessionId: sid,
-          toSeatId: to,
-          toDisplayName: targetSeat.displayName,
+          toSeat: targetSeat,
           toSessionId: targetSid,
-          toPreset: targetSeat.preset,
-          ...(matter !== undefined ? { matterId: matter.matterId } : {}),
-          executionMode: 'root-session',
+          matter,
           title: taskTitle,
-          status: syncFifoQueued ? 'queued' : 'running',
-          queuedAt: rootNow,
-          ...(syncFifoQueued ? {} : { startedAt: rootNow }),
-          taintProvenance: targetSeat.preset === 'cabinet-external' ? 'web-tainted' : 'local-trusted',
-          steps: [
-            { label: '幕僚长派发任务', status: 'done', at: rootNow },
-            { label: syncFifoQueued ? `进入 ${targetSeat.displayName} 队列` : `${targetSeat.displayName} 执行中`, status: 'running', at: rootNow },
-          ],
-        }
+          queued: syncFifoQueued,
+          sync: true,
+          now: nowIso(),
+        })
         this.dispatches.set(dispatchId, rootRecord)
         if (!syncFifoQueued) {
           this.activeDispatchBySession.set(targetSid, dispatchId)
@@ -1361,6 +1361,17 @@ export class DispatchCoordinator {
             this.dispatches.set(dispatchId, waitingRec)
             this.persistDispatches()
             this.syncMatterFromDispatch(waitingRec)
+          } else {
+            this.cleanupDispatchTracking(dispatchId, targetSid)
+            const timedOut: DispatchRecord = {
+              ...rootRecord,
+              status: syncOutcome.reason === 'caller_aborted' ? 'interrupted' : 'error',
+              reason: syncOutcome.reason ?? 'timeout',
+              finishedAt: nowIso(),
+            }
+            this.dispatches.set(dispatchId, timedOut)
+            this.persistDispatches()
+            this.syncMatterFromDispatch(timedOut)
           }
         } else if (syncOutcome.status === 'error') {
           this.cleanupDispatchTracking(dispatchId, targetSid)
@@ -1396,6 +1407,69 @@ export class DispatchCoordinator {
     this.syncMatterFromDispatch(updated, rawReply)
   }
 
+  private createDispatchWaitHandle(params: {
+    readonly to: string
+    readonly dispatchId: string
+    readonly taskTitle: string
+    readonly sessionId: string
+    readonly signal: AbortSignal
+    readonly timeoutGuidance: string
+    readonly resolveOutcome: (outcome: DispatchToolOutcome) => void
+    readonly onExtraCleanup: () => void
+    readonly onBeforeResolve?: (outcome: DispatchToolOutcome) => void
+  }): {
+    readonly finish: (outcome: DispatchToolOutcome) => void
+    readonly dispose: () => void
+  } {
+    let settled = false
+    const onDisposeCleanup = (): void => {
+      finish({
+        status: 'error',
+        to: params.to,
+        dispatchId: params.dispatchId,
+        title: params.taskTitle,
+        sessionId: params.sessionId,
+        reason: 'service_disposed',
+      })
+    }
+    const onAbort = (): void => {
+      finish({
+        status: 'awaiting_principal_in_advisor_session',
+        to: params.to,
+        dispatchId: params.dispatchId,
+        title: params.taskTitle,
+        sessionId: params.sessionId,
+        reason: 'caller_aborted',
+        guidance: EXTERNAL_SEND_UNKNOWN_GUIDANCE,
+      })
+    }
+    const timer = setTimeout(() => {
+      finish({
+        status: 'awaiting_principal_in_advisor_session',
+        to: params.to,
+        dispatchId: params.dispatchId,
+        title: params.taskTitle,
+        sessionId: params.sessionId,
+        reason: 'wait_timeout_90s',
+        guidance: params.timeoutGuidance,
+      })
+    }, DEFAULT_WAIT_TIMEOUT_MS)
+    if (typeof timer.unref === 'function') timer.unref()
+    const finish = (outcome: DispatchToolOutcome): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      params.onExtraCleanup()
+      params.signal.removeEventListener('abort', onAbort)
+      this.activeWaitCleanups.delete(onDisposeCleanup)
+      params.onBeforeResolve?.(outcome)
+      params.resolveOutcome(outcome)
+    }
+    this.activeWaitCleanups.add(onDisposeCleanup)
+    params.signal.addEventListener('abort', onAbort, { once: true })
+    return { finish, dispose: onDisposeCleanup }
+  }
+
   private waitForSessionTurn(
     targetSid: string,
     dispatchId: string,
@@ -1405,86 +1479,21 @@ export class DispatchCoordinator {
     signal: AbortSignal,
     trigger: () => void | Promise<void>,
     isSubagentChild = false,
-  ): Promise<{
-    status: string
-    to: string
-    dispatchId: string
-    title?: string
-    sessionId?: string
-    reply?: string
-    reason?: string
-    guidance?: string
-  }> {
+  ): Promise<DispatchToolOutcome> {
     return new Promise((resolveOutcome) => {
-      let settled = false
       let latestReply = ''
       let sawTurnStart = false
-      let finishRef: ((outcome: {
-        status: string
-        to: string
-        dispatchId: string
-        title?: string
-        sessionId?: string
-        reply?: string
-        reason?: string
-        guidance?: string
-      }) => void) | undefined
-      const onDisposeCleanup = (): void => {
-        finishRef?.({
-          status: 'error',
-          to: targetSeat.id,
-          dispatchId,
-          title: taskTitle,
-          sessionId: targetSid,
-          reason: 'service_disposed',
-        })
-      }
-      this.activeWaitCleanups.add(onDisposeCleanup)
-
-      const finish = (outcome: {
-        status: string
-        to: string
-        dispatchId: string
-        title?: string
-        sessionId?: string
-        reply?: string
-        reason?: string
-        guidance?: string
-      }): void => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        offEvent()
-        signal.removeEventListener('abort', onAbort)
-        this.activeWaitCleanups.delete(onDisposeCleanup)
-        resolveOutcome(outcome)
-      }
-      finishRef = finish
-
-      const onAbort = (): void => {
-        finish({
-          status: 'awaiting_principal_in_advisor_session',
-          to: targetSeat.id,
-          dispatchId,
-          title: taskTitle,
-          sessionId: targetSid,
-          reason: 'caller_aborted',
-          guidance: EXTERNAL_SEND_UNKNOWN_GUIDANCE,
-        })
-      }
-
-      const timer = setTimeout(() => {
-        finish({
-          status: 'awaiting_principal_in_advisor_session',
-          to: targetSeat.id,
-          dispatchId,
-          title: taskTitle,
-          sessionId: targetSid,
-          reason: 'wait_timeout_90s',
-          guidance: EXTERNAL_SEND_UNKNOWN_GUIDANCE,
-        })
-      }, DEFAULT_WAIT_TIMEOUT_MS)
-      if (typeof timer.unref === 'function') timer.unref()
+      let offEvent = (): void => {}
+      const { finish, dispose: cleanupWait } = this.createDispatchWaitHandle({
+        to: targetSeat.id,
+        dispatchId,
+        taskTitle,
+        sessionId: targetSid,
+        signal,
+        timeoutGuidance: EXTERNAL_SEND_UNKNOWN_GUIDANCE,
+        resolveOutcome,
+        onExtraCleanup: () => { offEvent() },
+      })
 
       const hasOtherOpenDispatch = (): boolean => {
         const active = this.activeDispatchBySession.get(targetSid)
@@ -1501,7 +1510,7 @@ export class DispatchCoordinator {
         return false
       }
 
-      const offEvent = this.ctx.on('session/event', (session, event) => {
+      offEvent = this.ctx.on('session/event', (session, event) => {
         if (String(session.id) !== targetSid) return
         if (event.type === 'turn/start') {
           if (!hasOtherOpenDispatch()) sawTurnStart = true
@@ -1517,9 +1526,7 @@ export class DispatchCoordinator {
             title: taskTitle,
             sessionId: targetSid,
             reason: `approval_asked:${event.data.toolName}`,
-            guidance: isSubagentChild
-              ? `Advisor "${targetSeat.displayName}" has no principal approval channel (delegated approvalPolicy=never); its request will be auto-rejected and it continues per rejection. ${EXTERNAL_SEND_UNKNOWN_GUIDANCE}`
-              : `Advisor "${targetSeat.displayName}" requires principal approval in its sidebar session (orange dot). ${EXTERNAL_SEND_UNKNOWN_GUIDANCE}`,
+            guidance: `Advisor "${targetSeat.displayName}" requires principal approval in its sidebar session (orange dot). ${EXTERNAL_SEND_UNKNOWN_GUIDANCE}`,
           })
           return
         }
@@ -1536,7 +1543,7 @@ export class DispatchCoordinator {
           return
         }
         if (event.type === 'assistant/message') {
-          const text = extractAssistantText(event.data.message.content as never)
+          const text = extractAssistantText(event.data.message.content)
           if (text !== '') latestReply = text
           return
         }
@@ -1559,7 +1566,7 @@ export class DispatchCoordinator {
         }
       })
 
-      signal.addEventListener('abort', onAbort, { once: true })
+      if (this.disposed) cleanupWait()
       void Promise.resolve(trigger()).catch((err: unknown) => {
         finish({
           status: 'error',

@@ -18,6 +18,7 @@ import type { PreToolDecision } from '@deepseek-ai/dsh-tools'
 import { loadConflicts, loadDispatchRecords, readIfcAuditEntries, saveDispatchRecords, type DispatchRecord } from 'cabinet-core'
 import { type BrainHooksHandle } from '../../packages/dsh-smart-assistant/src/index.ts'
 import { CabinetRosterService } from '../../packages/dsh-smart-assistant/src/roster.ts'
+import { executeSingleTool } from './helpers/execute-tool.ts'
 import {
   createRealCabinetHarness,
   textStreamChunks,
@@ -33,7 +34,7 @@ afterEach(async () => {
 function attachFollowupSpy(agent: Agent, bag: unknown[]): void {
   agent.followup = ((msg: unknown) => {
     bag.push(msg)
-  }) as Agent['followup']
+  })
 }
 
 function execTool(
@@ -43,7 +44,7 @@ function execTool(
   name: string,
   args: Record<string, unknown>,
 ) {
-  return ctx.tools.execute({
+  return executeSingleTool(ctx, {
     callId: ToolCallId(callId),
     name,
     arguments: args,
@@ -88,7 +89,9 @@ async function createControlledRosterEnv(opts: {
   readonly deferSubagents?: boolean
   readonly rootFallback?: boolean
 } = {}) {
-  const harness = await createRealCabinetHarness({ mountRoster: false })
+  // Synthetic `emitWithSeq` tests inject out-of-band `session/event`s without advancing contiguous
+  // `Session` seq, so `SessionCheckpointPolicy`'s fail-closed flush intentionally rejects them.
+  const harness = await createRealCabinetHarness({ mountRoster: false, baseGuards: false })
   activeHarnesses.push(harness)
 
   if (opts.seedDispatches !== undefined) {
@@ -104,18 +107,14 @@ async function createControlledRosterEnv(opts: {
 
   const spawnResolvers: Array<{ readonly childId: string; resolve: (r: { output: Array<{ type: 'text'; text: string }>; stopReason: 'completed' }) => void }> = []
   if (opts.deferSubagents === true) {
-    const realSubagents = harness.ctx.subagents as unknown as {
-      startActivation: (spec: { childId?: unknown }) => Promise<unknown>
-      sendMessage: () => Promise<string>
-    }
-    realSubagents.startActivation = async (spec: { childId?: unknown }) => {
-      const cid = String(spec.childId ?? `sub-ctrl-${spawnResolvers.length + 1}`)
+    Reflect.set(harness.ctx.subagents as object, 'startActivation', async (spec: { childId?: unknown }) => {
+      const cid = typeof spec.childId === 'string' ? spec.childId : `sub-ctrl-${spawnResolvers.length + 1}`
       let resolve!: (r: { output: Array<{ type: 'text'; text: string }>; stopReason: 'completed' }) => void
       const result = new Promise<{ output: Array<{ type: 'text'; text: string }>; stopReason: 'completed' }>((res) => { resolve = res })
       spawnResolvers.push({ childId: cid, resolve })
       return { childId: SessionId(cid), messageId: `msg-${cid}`, result, dispose: async () => {} }
-    }
-    realSubagents.sendMessage = async () => 'msg-cont-1'
+    })
+    Reflect.set(harness.ctx.subagents as object, 'sendMessage', async () => 'msg-cont-1')
   } else if (opts.rootFallback === true) {
     Reflect.set(harness.ctx.subagents as object, 'startActivation', undefined)
   }
@@ -200,7 +199,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
         token: Symbol('tok') as never,
         name: 'read',
         arguments: { file_path: join(harness.host.confidentialDir, 'secret.txt') },
-        agent: extSubagent as never,
+        agent: extSubagent,
         signal: new AbortController().signal,
       },
       async (): Promise<PreToolDecision> => ({ kind: 'ask', reason: 'should never reach ask' }),
@@ -217,13 +216,13 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
         token: Symbol('tok2') as never,
         name: 'write',
         arguments: { file_path: join(bizRw, 'summary.md'), content: 'ok' },
-        agent: sealedAgent as never,
+        agent: sealedAgent,
         signal: new AbortController().signal,
       },
       async () => {
         approvalOutcome = await harness.ctx.waterfall(
           'approval/request',
-          { agent: sealedAgent as never, toolName: 'write', callId: 'c-w-1' as never, reason: 'write outside workspace' },
+          { agent: sealedAgent, toolName: 'write', callId: 'c-w-1' as never, reason: 'write outside workspace' },
           async () => 'rejected',
         )
         return { isError: false, value: {}, content: [] }
@@ -233,7 +232,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
 
     const bashOutcome = await harness.ctx.waterfall(
       'approval/request',
-      { agent: sealedAgent as never, toolName: 'bash', callId: 'c-w-2' as never, reason: 'write outside workspace' },
+      { agent: sealedAgent, toolName: 'bash', callId: 'c-w-2' as never, reason: 'write outside workspace' },
       async () => 'rejected',
     )
     expect(bashOutcome).toBe('rejected')
@@ -304,7 +303,10 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
 
     // Switch whitelisted `llm` mock to verify consolidation error logging + user-only reflection prompt
     const llmSvc = harness.ctx.llm as unknown as {
-      prepareCall: (opts: unknown) => Promise<{ config: Record<string, unknown>; stream: (req: { messages: Array<{ content: Array<{ text?: string }> }> }) => AsyncGenerator<{ type: string; text: string }> }>
+      prepareCall: (opts: unknown) => Promise<{
+        config: Record<string, unknown>
+        stream: (req: { messages: Array<{ content: Array<{ text?: string }> }> }) => AsyncGenerator<{ type: string; text: string }>
+      }>
     }
     llmSvc.prepareCall = async () => { throw new Error('simulated upstream timeout') }
     sealedAgent.session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'Summarize Q4' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
@@ -490,7 +492,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     await harness.roster!.relocateDeskDir(deskV2)
 
     expect(existsSync(join(deskV2, '.cabinet-desk'))).toBe(true)
-    const wsPathsAfter = harness.ctx.workspaceRegistry.list().map(w => String(w.path))
+    const wsPathsAfter = harness.ctx.workspaceRegistry.list().map(w => w.path)
     expect(wsPathsAfter).not.toContain(dupArchivedDir)
     expect(wsPathsAfter).toContain(dupLiveDir)
     expect(wsPathsAfter).toContain(deskV2)
@@ -544,20 +546,28 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     expect(env.host.taint.effective(primarySid).confidentialRead).toBe(true)
     env.host.taint.clear(primarySid)
 
-    // Primary seat default reasoningEffort: 'low' + turn-intent deep/quick overrides
-    const defaulted = await primaryAgent.ctx.waterfall('agent/request', {} as never, async () => ({ provider: 'deepseek-official', model: 'deepseek-flash' })) as { reasoningEffort?: string }
-    expect(defaulted.reasoningEffort).toBe(ReasoningEffortId('low'))
-    const keptOff = await primaryAgent.ctx.waterfall('agent/request', {} as never, async () => ({ provider: 'deepseek-official', model: 'deepseek-chat', reasoningEffort: ReasoningEffortId('off') })) as { reasoningEffort?: string }
-    expect(keptOff.reasoningEffort).toBe(ReasoningEffortId('off'))
+    // Primary seat default reasoningEffort: 'low' + turn-intent deep/quick overrides via agent.model.select() (0.2.2)
+    expect(primaryAgent.model.current()?.reasoningEffort).toBe(ReasoningEffortId('low'))
+    // agent/request must never mutate provider/model/reasoningEffort in 0.2.2
+    const reqCheck = await primaryAgent.ctx.waterfall('agent/request', { agent: primaryAgent, turn: 1, step: 1, signal: new AbortController().signal } as never, async () => ({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: ReasoningEffortId('medium') })) as { reasoningEffort?: string }
+    expect(reqCheck.reasoningEffort).toBe(ReasoningEffortId('medium'))
+    // Preserve 'off' when model explicitly sets off
+    const baseRoute = primaryAgent.model.current()!
+    primaryAgent.model.select({ provider: baseRoute.provider, model: baseRoute.model, reasoningEffort: ReasoningEffortId('off') })
     env.host.setTurnIntent(primarySid, { depthMode: 'deep' })
-    const raisedDeep = await primaryAgent.ctx.waterfall('agent/request', {} as never, async () => ({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: ReasoningEffortId('low') })) as { reasoningEffort?: string }
-    expect(raisedDeep.reasoningEffort).toBe(ReasoningEffortId('high'))
+    expect(primaryAgent.model.current()?.reasoningEffort).toBe(ReasoningEffortId('off'))
+    // Raise 'low' -> 'high' on deep mode
+    primaryAgent.model.select({ provider: baseRoute.provider, model: baseRoute.model, reasoningEffort: ReasoningEffortId('low') })
+    env.host.setTurnIntent(primarySid, { depthMode: 'deep' })
+    expect(primaryAgent.model.current()?.reasoningEffort).toBe(ReasoningEffortId('high'))
     // BUG-417: preserve native 'max' when turnIntent.depthMode === 'deep'
-    const keptMax = await primaryAgent.ctx.waterfall('agent/request', {} as never, async () => ({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: ReasoningEffortId('max') })) as { reasoningEffort?: string }
-    expect(keptMax.reasoningEffort).toBe(ReasoningEffortId('max'))
+    primaryAgent.model.select({ provider: baseRoute.provider, model: baseRoute.model, reasoningEffort: ReasoningEffortId('max') })
+    env.host.setTurnIntent(primarySid, { depthMode: 'deep' })
+    expect(primaryAgent.model.current()?.reasoningEffort).toBe(ReasoningEffortId('max'))
+    // Lower 'high' -> 'low' on explicit quick mode
+    primaryAgent.model.select({ provider: baseRoute.provider, model: baseRoute.model, reasoningEffort: ReasoningEffortId('high') })
     env.host.setTurnIntent(primarySid, { depthMode: 'quick' })
-    const loweredQuick = await primaryAgent.ctx.waterfall('agent/request', {} as never, async () => ({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: ReasoningEffortId('high') })) as { reasoningEffort?: string }
-    expect(loweredQuick.reasoningEffort).toBe(ReasoningEffortId('low'))
+    expect(primaryAgent.model.current()?.reasoningEffort).toBe(ReasoningEffortId('low'))
 
     // Dispatch to ext & sealed in parallel with wait: false (root path by pre-materializing)
     await env.roster.ensureSeatSession(extSeat.id)
@@ -667,7 +677,7 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
         agent: agent as never,
         signal: new AbortController().signal,
       }
-      const decision = await env.ctx.waterfall('tools/pre-execute', exec, async (): Promise<PreToolDecision> => ({ kind: 'allow' })) as PreToolDecision
+      const decision = await env.ctx.waterfall('tools/pre-execute', exec, async (): Promise<PreToolDecision> => ({ kind: 'allow' }))
       const post = await env.ctx.waterfall('tools/post-execute', exec, { isError: false, content: [], value: {} } as never, async () => ({ kind: 'accept' as const })) as unknown as {
         additionalContexts?: Array<{ content?: Array<{ text?: string }>; source?: { kind?: string; summary?: string } }>
       }
@@ -1055,7 +1065,8 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
     expect(afterTurnEnd.pendingQuestion).toBe(false)
     expect(afterTurnEnd.status).toBe('pending_confirm')
 
-    // BUG-419: timed ask_user_question returning { pending: true } enters `continued` and keeps pendingQuestion: true until user-question-reply
+    // BUG-419: timed ask_user_question returning { pending: true } enters `continued` and keeps pendingQuestion: true
+    // until user-question-reply
     emitWithSeq(env.ctx, m378Agent.session, 'tool/call', { name: 'ask_user_question', callId: 'qa-timed-1' })
     expect(env.host.getMatterById(matter378.matter.matterId)?.pendingQuestion).toBe(true)
     emitWithSeq(env.ctx, m378Agent.session, 'tool/result', {
@@ -1096,7 +1107,11 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
   }, 30_000)
 
   it('BUG-428: sibling dispatches stamp only the bundle their own child session observed', async () => {
-    const seedDispatch = (dispatchId: string, seat: { readonly id: string; readonly displayName: string }, childSessionId: string): DispatchRecord => ({
+    const seedDispatch = (
+      dispatchId: string,
+      seat: { readonly id: string; readonly displayName: string },
+      childSessionId: string,
+    ): DispatchRecord => ({
       dispatchId,
       fromSeatId: 'primary',
       fromSessionId: 'sess-primary',

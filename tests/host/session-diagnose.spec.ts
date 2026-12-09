@@ -9,16 +9,18 @@ import {
   buildDiagnosisReport,
   DiagnosisInputError,
   encodeBucketDir,
+  exportSessionAsMarkdown,
   findSessionLogFilesInDir,
   formatDiagnosisText,
   loadBucketSessions,
   readManifestLite,
   readSessionLogFile,
   redactDiagnosticText,
+  resolveSessionLogFile,
   sanitizeMatters,
   summarizeCabinetFederation,
   summarizeCabinetSession,
-} from '../../probes/diagnose/diagnose-core.mjs'
+} from '../../probes/diagnose/diagnose-core.ts'
 
 const tmpRoot = join(fileURLToPath(new URL('../..', import.meta.url)), 'runtime', 'tmp', 'vitest')
 const temps: string[] = []
@@ -92,6 +94,22 @@ describe('Offline multi-seat diagnosis & incident reconstruction (O3)', () => {
     expect(ownSummary.recentAssistant[0]).toContain('token=<redacted>')
     expect(ownSummary.smells).toEqual([])
     expect(redactDiagnosticText('Bearer abcdefgh12345 sk-test12345678')).toBe('Bearer <redacted> sk-<redacted>')
+  })
+
+  it('detects native DSH 0.2.2 repeat-tool-reminder injections as dsh-repeat-tool-loop smell', () => {
+    const summary = summarizeCabinetSession([
+      { type: 'session', version: 4, id: 'sess-loop-1', cwd: '/desk', agentPreset: 'cabinet-general', createdAt: 1000 },
+      { type: 'user/message', time: 1010, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'check file' }] } },
+      {
+        type: 'user/message',
+        time: 1050,
+        data: {
+          source: { kind: 'repeat-tool-reminder', form: 'notice', summary: 'cabinet_ask × 3' },
+          content: [{ type: 'text', text: 'You have called cabinet_ask with identical arguments 3 times.' }],
+        },
+      },
+    ])
+    expect(summary.smells.some(s => s.code === 'dsh-repeat-tool-loop' && s.detail.includes('cabinet_ask × 3'))).toBe(true)
   })
 
   it('reconstructs multi-seat V3 federation (primary + specialist + subagent), correlates logs, and catches all 5 V3 smells with real DSH v4 schema', () => {
@@ -545,7 +563,7 @@ describe('Offline multi-seat diagnosis & incident reconstruction (O3)', () => {
   })
 
   it('recognizes the shared 派单回传 dispatch-result source kind without a false-positive cabinet_calc smell (BUG-162)', () => {
-    // Pin the mirror constant in diagnose-core.mjs to the real cabinet-core value: a rename there
+    // Pin the mirror constant in diagnose-core.ts to the real cabinet-core value: a rename there
     // must fail this test instead of silently re-breaking the probe.
     expect(DISPATCH_RESULT_SOURCE_KIND).toBe('派单回传')
 
@@ -735,5 +753,56 @@ describe('Offline multi-seat diagnosis & incident reconstruction (O3)', () => {
     const ids = report.sessions.map(s => s.session.id)
     expect(ids).toContain('sess-chief')
     expect(ids).toContain('sess-topic')
+  })
+
+  it('exports plain .jsonl and multi-frame .jsonl.zstd session logs as readable Markdown via @deepseek-ai/dsh-session-log-export', () => {
+    const home = makeTemp()
+    const cabinetDir = join(home, 'cabinet')
+    const deskDir = join(cabinetDir, 'desk')
+    const bucketDir = join(home, 'sessions', encodeBucketDir(deskDir))
+    mkdirSync(join(cabinetDir, 'shared'), { recursive: true })
+    mkdirSync(join(bucketDir, 'sess-md-plain'), { recursive: true })
+    mkdirSync(join(bucketDir, 'sess-md-zstd'), { recursive: true })
+    writeFileSync(join(cabinetDir, 'cabinet.yaml'), [
+      'schemaVersion: 1',
+      `deskDir: "${deskDir}"`,
+      'seats:',
+      '  - id: chief',
+      '    preset: cabinet-general',
+      '    primary: true',
+      '    currentSessionId: sess-md-zstd',
+    ].join('\n'), 'utf8')
+
+    const frame1Events = [
+      { type: 'session', version: 4, id: 'sess-md-zstd', cwd: deskDir, agentPreset: 'cabinet-general', createdAt: 1000 },
+      { type: 'session/title', time: 1010, data: { title: '季度财务复盘对话' } },
+      { type: 'turn/start', time: 1020, data: { turn: 1 } },
+      { type: 'user/message', time: 1030, surfaceOp: 'append', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '帮我看下 Q4 预算执行率' }] } },
+    ]
+    const frame2Events = [
+      { type: 'assistant/message', time: 1040, surfaceOp: 'append', data: { turn: 1, step: 1, message: { content: [{ type: 'text', text: 'Q4 预算执行率当前为 82.4%。' }] } } },
+      { type: 'turn/end', time: 1050, data: { turn: 1, reason: { kind: 'completed' } } },
+    ]
+
+    const plainPath = join(bucketDir, 'sess-md-plain', 'session.v4.jsonl')
+    writeFileSync(plainPath, `${[...frame1Events, ...frame2Events].map(e => JSON.stringify(e)).join('\n')}\n`, 'utf8')
+
+    const zstdPath = join(bucketDir, 'sess-md-zstd', 'session.v4.jsonl.zstd')
+    writeFileSync(zstdPath, Buffer.concat([
+      zstdCompressSync(Buffer.from(`${frame1Events.map(e => JSON.stringify(e)).join('\n')}\n`)),
+      zstdCompressSync(Buffer.from(`${frame2Events.map(e => JSON.stringify(e)).join('\n')}\n`)),
+    ]))
+
+    const resolvedFromHome = resolveSessionLogFile({ home, session: 'sess-md-zstd' })
+    expect(resolvedFromHome).toBe(zstdPath)
+
+    const mdZstd = exportSessionAsMarkdown(zstdPath)
+    expect(mdZstd).toContain('# 季度财务复盘对话')
+    expect(mdZstd).toContain('帮我看下 Q4 预算执行率')
+    expect(mdZstd).toContain('Q4 预算执行率当前为 82.4%。')
+
+    const mdPlain = exportSessionAsMarkdown(plainPath)
+    expect(mdPlain).toContain('# 季度财务复盘对话')
+    expect(mdPlain).toContain('Q4 预算执行率当前为 82.4%。')
   })
 })

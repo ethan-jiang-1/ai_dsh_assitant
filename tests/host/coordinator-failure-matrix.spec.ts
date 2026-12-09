@@ -19,6 +19,7 @@ import {
   type RoutineSpec,
 } from 'cabinet-core'
 import { CabinetDomainError } from '../../packages/dsh-smart-assistant/src/host/roster-bridge.ts'
+import { executeSingleTool } from './helpers/execute-tool.ts'
 import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 
 const harnesses: RealCabinetHarness[] = []
@@ -51,7 +52,7 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
         throw new Error('injected_rename_failure')
       }
       return origRename(req)
-    }) as typeof h.ctx.sessionController.rename
+    })
 
     await expect(roster.rotateSeat('chief')).rejects.toThrow('injected_rename_failure')
     // Manifest must still point to original session (zero partial write)
@@ -64,7 +65,7 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
       const err = new Error('cannot archive currently active session')
       err.name = 'WorkspaceActiveSessionError'
       throw err
-    }) as typeof h.ctx.workspaceRegistry.archiveSession
+    })
 
     const outcome = await roster.rotateSeat('chief')
     h.ctx.workspaceRegistry.archiveSession = origArchive
@@ -81,7 +82,7 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
       createCalls += 1
       await new Promise(resolve => setTimeout(resolve, 25))
       return origCreate(req)
-    }) as typeof h.ctx.sessionController.create
+    })
 
     const [sidA, sidB, sidC] = await Promise.all([
       roster.ensureSeatSession('research'),
@@ -113,12 +114,16 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
     const origCreate = h.ctx.schedule.create.bind(h.ctx.schedule)
     let shouldFail = true
     let createCount = 0
-    h.ctx.schedule.create = (async (sid: Parameters<typeof origCreate>[0], payload: Parameters<typeof origCreate>[1]) => {
+    h.ctx.schedule.create = (async (
+      req: Parameters<typeof origCreate>[0],
+      actorSid?: Parameters<typeof origCreate>[1],
+      signal?: Parameters<typeof origCreate>[2],
+    ) => {
       createCount += 1
       if (shouldFail) throw new Error('injected_schedule_reject')
       await new Promise(resolve => setTimeout(resolve, 20))
-      return origCreate(sid, payload)
-    }) as typeof h.ctx.schedule.create
+      return origCreate(req, actorSid, signal)
+    })
 
     let caught: unknown
     try {
@@ -146,8 +151,10 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
     h.ctx.schedule.create = origCreate
 
     const primarySid = h.host.getSeatById('chief')!.currentSessionId!
-    const nativeRows = await h.ctx.schedule.list({ sessionId: SessionId(primarySid) })
-    const matching = nativeRows.filter(r => r.title === `[Routine] ${routine.title}`)
+    const nativePage = await h.ctx.schedule.list({ active: true, limit: 500 })
+    const matching = nativePage.items.filter(
+      r => r.target.kind !== 'new' && String(r.target.sessionId) === primarySid && r.title === `[Routine] ${routine.title}`,
+    )
     expect(matching).toHaveLength(1)
     expect(createCount).toBe(1)
   })
@@ -165,7 +172,7 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
         throw new Error('injected_matter_rename_fail')
       }
       return origRename(req)
-    }) as typeof h.ctx.sessionController.rename
+    })
 
     await expect(roster.openMatter({
       title: 'Q3 预算复核',
@@ -216,7 +223,7 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
       throw new Error('injected_spawn_boom')
     }
 
-    const failedRes = await h.ctx.tools.execute({
+    const failedRes = await executeSingleTool(h.ctx, {
       callId: ToolCallId('call-spawn-fail'),
       name: 'cabinet_ask',
       arguments: { to: 'research', title: '公开舆情核查', brief: '查公开风险', wait: false },
@@ -233,7 +240,7 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
 
     // 2. Successful async subagent dispatch interrupted immediately when matter is archived
     subagents.startActivation = async (spec: { childId?: unknown }) => {
-      const cid = String(spec.childId ?? 'sub-never-finishes')
+      const cid = typeof spec.childId === 'string' ? spec.childId : 'sub-never-finishes'
       return {
         childId: SessionId(cid),
         messageId: `msg-${cid}`,
@@ -242,7 +249,7 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
       }
     }
 
-    const okRes = await h.ctx.tools.execute({
+    const okRes = await executeSingleTool(h.ctx, {
       callId: ToolCallId('call-spawn-ok'),
       name: 'cabinet_ask',
       arguments: { to: 'research', title: '舆情追踪', brief: '持续追踪公开报道', wait: false },
@@ -284,16 +291,16 @@ describe('Host coordinator Step-K failure & concurrency matrix (Slice 1)', () =>
     const origStart = subagents.startActivation
     let resolveLate!: (v: { output: unknown[]; stopReason: string }) => void
     subagents.startActivation = async (spec: { childId?: unknown }) => {
-      const cid = String(spec.childId ?? 'sub-late-settle')
+      const cid = typeof spec.childId === 'string' ? spec.childId : 'sub-late-settle'
       return {
         childId: SessionId(cid),
         messageId: `msg-${cid}`,
-        result: new Promise(resolve => { resolveLate = resolve }),
+        result: new Promise((resolve) => { resolveLate = resolve }),
         dispose: async () => {},
       }
     }
 
-    const res = await h.ctx.tools.execute({
+    const res = await executeSingleTool(h.ctx, {
       callId: ToolCallId('call-late-settle'),
       name: 'cabinet_ask',
       arguments: { to: 'research', title: '延迟回流', brief: '模拟卸载后回流', wait: false },

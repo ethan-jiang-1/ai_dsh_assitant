@@ -67,7 +67,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
   `> 消费者：` 行改成 `> 历史消费者：`，status 保持 `已定性`；归档索引只加题名一行。材料可以供多个消费者使用；归档后仍可被引用，
   引用不等于让研究「复活」。
 - **材料无 status**：不把原料伪装成结论。题名页的 `status` 是研究题当前阶段的唯一家；活跃研究目录与本页索引的双向一致由 `pnpm verify` 的
-  Gate 15（[`checks/gates/docs-collab.mjs`](../../checks/gates/docs-collab.mjs)）机械对账；题名页的 `status` / `opened` / `> 状态` / `> 结论` / 名头三行、材料逐份点名且无 `status` 与证据质量由评审把关（Gate 15 只核验活跃目录与本页索引双向存在，不证正文、URL 或实现效果）。
+  Gate 15（[`checks/gates/docs-collab.ts`](../../checks/gates/docs-collab.ts)）机械对账；题名页的 `status` / `opened` / `> 状态` / `> 结论` / 名头三行、材料逐份点名且无 `status` 与证据质量由评审把关（Gate 15 只核验活跃目录与本页索引双向存在，不证正文、URL 或实现效果）。
 - **卡片怎么链**：卡直接链材料路径（`research/<topic>/<file>.md`），不必改链题名页；题名页负责把
   材料与消费者对起来，是这轮研究的入口而不是卡的指针。
 
@@ -77,7 +77,7 @@ frontmatter `status` 是研究题当前阶段的唯一家；题名页 `> 状态�
 
 | 名头 | 问题 | 消费者 | 材料 |
 |---|---|---|---|
-| （当前无活跃研究专题） | — | — | — |
+| （当前无活跃研究题） | — | — | 已归档研究题见 [`../_archive/research/README.md`](../_archive/research/README.md) |
 
 归档题名见 [_archive/research/README.md](../_archive/research/README.md)；本页只列活跃题名。
 

@@ -1,0 +1,302 @@
+/** Routines panel (Switch toggles, native Schedule bridge, 1-click run + Toast; opened from the sidebar footer utilities). */
+import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { findPrimarySeat, useCabinetState, type CabinetClientStore } from '../contract/api'
+import {
+  autoSlug, flattenSchedules, fmtLocalDateTime, fmtRoutineReason, fmtRoutineTrigger,
+  openSchedulesPanel, openSessionAndClose, readableSessionRef, registerNavPanel, tierBadge, fmtScheduleAt,
+} from '../contract/cards'
+import type { ClientContext } from '../contract/contracts'
+import { fmtErr, useT } from '../contract/i18n'
+import { CABINET_ROUTINES_PANEL_ID } from '../contract/ids'
+import { openRightTabForSession } from '../contract/navigation'
+import {
+  NIcon, NModal, NSwitch, cabBetween as between, cabCard as card, cabMuted as muted, cabRow as row, cabStack as stack,
+  cls, nTag, onVal, pageShell, smBtn, tid, toastOk, toastWarn,
+} from '../contract/primitives'
+import primStyles from '../contract/primitives.module.css'
+import sharedStyles from '../contract/shared.module.css'
+import styles from './panels.module.css'
+
+export { CABINET_ROUTINES_PANEL_ID }
+
+export function createRoutinesPanel(ctx: ClientContext, store: CabinetClientStore): () => ReactElement {
+  return function CabinetRoutinesPanel() {
+    const [lang, t] = useT()
+    const state = useCabinetState(store)
+    const [busyId, setBusyId] = useState<string>()
+    const busyRef = useRef(false)
+    const [confirmDel, setConfirmDel] = useState<{ id: string; title: string }>()
+    const [creating, setCreating] = useState(false)
+    const [rid, setRid] = useState('')
+    const [rtitle, setRtitle] = useState('')
+    const [rseat, setRseat] = useState('')
+    const [rtrigger, setRtrigger] = useState<'manual' | 'desk-inbox'>('manual')
+    const [rprompt, setRprompt] = useState('')
+    const [formError, setFormError] = useState<'title' | 'prompt' | 'id' | undefined>()
+    const [advancedOpen, setAdvancedOpen] = useState(false)
+
+    useEffect(() => { void store.refresh(true) }, [])
+    const primary = findPrimarySeat(state)
+    const routines = state.routines ?? []
+    const schedules = flattenSchedules(state)
+    const openNativeSchedules = (): void => { openSchedulesPanel(ctx) }
+    const openScheduleDetail = (item: { id: string; seatId: string; sessionId?: string; targetKind?: 'session' | 'new' }): void => {
+      if (item.targetKind === 'new') { openNativeSchedules(); return }
+      const sid = item.sessionId ?? state.manifest.seats.find(s => s.id === item.seatId)?.currentSessionId ?? primary?.currentSessionId
+      if (sid == null) {
+        toastWarn(t('该提醒的原会话已不存在，已打开「自动化任务」查看全部日程。', 'The reminder session no longer exists; opening Automations instead.'), { holdMs: 4200 })
+        openNativeSchedules()
+        return
+      }
+      ctx.layout?.selectPanel(null)
+      openRightTabForSession(
+        ctx,
+        sid,
+        () => ctx.sidebarRight?.openTab('scheduleTask', { params: { sessionId: sid, id: item.id }, revealIfOpened: true, preferNewPane: false }),
+        ['无法打开定时提醒详情：', 'Could not open reminder detail: '],
+      )
+    }
+    const runBusy = (id: string, work: () => Promise<void>): void => {
+      if (busyRef.current) return
+      busyRef.current = true
+      setBusyId(id)
+      void work()
+        .catch((e: unknown) => { toastWarn(fmtErr(e, lang), { holdMs: 4500 }) })
+        .finally(() => { busyRef.current = false; setBusyId(undefined) })
+    }
+    const onToggle = (id: string, next: boolean): void => {
+      runBusy(id, () => store.toggleRoutine(id, next).then((r) => {
+        toastOk(r.enabled ? t(`已开启「${r.title}」`, `Enabled "${r.title}"`) : t(`已暂停「${r.title}」`, `Paused "${r.title}"`))
+      }))
+    }
+    const onRun = (id: string): void => {
+      runBusy(id, () => store.runRoutine(id).then((res) => {
+        if (res.skipped === true) {
+          const seatName = state.manifest.seats.find(s => s.id === res.seatId)?.displayName ?? 'assistant'
+          toastWarn(res.notice && lang === 'zh' ? res.notice : t(`收件箱当前为空，未唤醒${seatName}。`, `Desk inbox is empty; ${seatName} was not woken.`), { holdMs: 4200 })
+          return
+        }
+        toastOk(t(`已触发「${res.routine.title}」，正在切换至负责幕僚…`, `Triggered "${res.routine.title}"…`))
+        if (res.sessionId != null) openSessionAndClose(ctx, res.sessionId)
+      }))
+    }
+    const focusFormField = (field: 'title' | 'prompt' | 'id'): void => {
+      const testid = field === 'title' ? 'dsha-routine-title' : field === 'prompt' ? 'dsha-routine-prompt' : 'dsha-routine-id'
+      requestAnimationFrame(() => {
+        const el = document.querySelector(`[data-testid="${testid}"]`)
+        if (el instanceof HTMLElement) el.focus({ preventScroll: false })
+      })
+    }
+    const onCreate = (): void => {
+      const rawId = rid.trim()
+      const title = rtitle.trim()
+      const prompt = rprompt.trim()
+      if (title === '' || prompt === '' || (rawId !== '' && !/^[a-z0-9][a-z0-9-]{0,47}$/u.test(rawId))) {
+        const field = title === '' ? 'title' : prompt === '' ? 'prompt' : 'id'
+        setFormError(field)
+        if (field === 'id') setAdvancedOpen(true)
+        focusFormField(field)
+        toastWarn(t('请填写标题与执行指令（若填自定义 ID 须为小写字母/数字/-）。', 'Title and prompt are required (custom id must use lowercase letters, digits, or -).'))
+        return
+      }
+      setFormError(undefined)
+      const id = rawId !== '' ? rawId : autoSlug('rule', title, routines.map(r => r.id), 48)
+      runBusy('__create__', () => store.createRoutine({ id, title, trigger: rtrigger, ...(rseat ? { seatId: rseat } : {}), prompt, enabled: false }).then(() => {
+        setCreating(false)
+        setAdvancedOpen(false)
+        setRid('')
+        setRtitle('')
+        setRprompt('')
+        toastOk(t(`已创建流程规则「${title}」（当前为暂停，需手动开启）`, `Created routine "${title}" (paused; enable it to run)`))
+      }))
+    }
+    const onDelete = (id: string, title: string): void => {
+      runBusy(id, () => store.deleteRoutine(id).then(() => {
+        toastOk(t(`已删除「${title}」`, `Deleted "${title}"`))
+      }))
+    }
+
+    return pageShell(
+      'dsha-routines-panel',
+      t('流程规则', 'Flow rules'),
+      <div>
+        <h1>{t('流程规则', 'Flow rules')}</h1>
+        <p className={primStyles.pageSub}>
+          {t('这里统一管理你的常驻流程规则与主理人设定的定时提醒（点击下方提醒可直达右栏详情，或在「自动化任务」查看全部日程）。',
+            'Manage reusable flow rules and standing reminders here (click a reminder for right-pane detail or open Automations).')}
+        </p>
+      </div>,
+      row([
+        smBtn('primary', t('新建规则', 'New Rule'), () => { setCreating((v) => { if (v) { setAdvancedOpen(false); setFormError(undefined) } else { requestAnimationFrame(() => { const form = document.querySelector('[data-testid="dsha-routine-form"]'); if (form instanceof HTMLElement) { form.scrollIntoView({ block: 'start' }); const input = form.querySelector('[data-testid="dsha-routine-title"]'); if (input instanceof HTMLElement) input.focus({ preventScroll: true }) } }) } return !v }) }, tid('dsha-routine-add', { key: 'add', icon: NIcon('Plus', 13) })),
+        smBtn('ghost', t('去「自动化任务」', 'Open Automations'), openNativeSchedules, tid('dsha-routines-open-schedules', { key: 'sched', icon: NIcon('Clock', 14) })),
+        primary?.currentSessionId
+          ? smBtn('outline', t(`回到${primary.displayName}`, `Back to ${primary.displayName}`), () => { openSessionAndClose(ctx, primary.currentSessionId) },
+            tid('dsha-routines-back-primary', { key: 'bp' }))
+          : null,
+      ]),
+      [
+        state.schedulesError === true ? row([
+          <span key="se" className={sharedStyles.cabWarn}>{t('定时提醒加载失败，当前列表可能不完整。', 'Schedules failed to load; this list may be incomplete.')}</span>,
+          smBtn('outline', t('重试加载', 'Retry'), () => { void store.refresh() }, tid('dsha-routines-schedules-retry', { key: 'retry' })),
+        ], { key: 'sched-err' }) : null,
+        creating ? card([
+          row([
+            <input
+              key="t"
+              data-testid="dsha-routine-title"
+              className={cls(sharedStyles.cabIn, styles.inTitle)}
+              aria-label={t('规则名称', 'Rule title')}
+              aria-invalid={formError === 'title'}
+              aria-describedby={formError === 'title' ? 'dsha-routine-form-error' : undefined}
+              placeholder={t('规则名称', 'Title')}
+              value={rtitle}
+              onChange={onVal((v) => { setFormError(undefined); setRtitle(v) })}
+            />,
+            <select key="s" className={sharedStyles.cabIn} aria-label={t('负责幕僚', 'Owning advisor')} value={rseat} onChange={onVal(setRseat)}>
+              <option value="">{t('默认主理人', 'Default primary')}</option>
+              {state.manifest.seats.filter(s => !s.disabled).map(s => <option key={s.id} value={s.id}>{s.displayName}</option>)}
+            </select>,
+            <select key="tr" className={sharedStyles.cabIn} aria-label={t('触发方式', 'Trigger')} value={rtrigger} onChange={onVal((v) => { setRtrigger(v as 'manual' | 'desk-inbox') })}>
+              <option value="manual">{t('手动触发', 'Manual')}</option>
+              <option value="desk-inbox">{t('收件箱落入', 'Desk inbox')}</option>
+            </select>,
+          ], { key: 'r1' }),
+          <input
+            key="pr"
+            className={cls(sharedStyles.cabIn, styles.inFull)}
+            data-testid="dsha-routine-prompt"
+            aria-label={t('执行指令', 'Prompt')}
+            aria-invalid={formError === 'prompt'}
+            aria-describedby={formError === 'prompt' ? 'dsha-routine-form-error' : undefined}
+            placeholder={t('触发时发给负责幕僚的执行指令', 'Prompt sent to advisor when triggered')}
+            value={rprompt}
+            onChange={onVal((v) => { setFormError(undefined); setRprompt(v) })}
+          />,
+          <details key="adv" className={sharedStyles.advDetails} open={advancedOpen} onToggle={(e) => { setAdvancedOpen(e.currentTarget.open) }} data-testid="dsha-routine-form-advanced">
+            <summary className={sharedStyles.advSummary}>{t('高级选项：自定义规则标识', 'Advanced: Custom rule ID')}</summary>
+            {row([
+              <input
+                key="rid"
+                className={cls(sharedStyles.cabIn, styles.in210)}
+                data-testid="dsha-routine-id"
+                aria-label={t('自定义规则标识', 'Custom rule ID')}
+                aria-invalid={formError === 'id'}
+                aria-describedby={formError === 'id' ? 'dsha-routine-form-error' : undefined}
+                placeholder={t('留空自动生成（如 weekly-risk）', 'Auto if blank (e.g. weekly-risk)')}
+                value={rid}
+                onChange={onVal((v) => { setFormError(undefined); setRid(v) })}
+              />,
+            ], { className: sharedStyles.mt8 })}
+          </details>,
+          formError !== undefined ? (
+            <div key="ferr" id="dsha-routine-form-error" data-testid="dsha-routine-form-error" role="alert" className={sharedStyles.cabWarn}>
+              {t('请填写规则名称与执行指令；自定义 ID 须为小写字母、数字或 -。', 'Title and prompt are required; custom id must use lowercase letters, digits, or -.')}
+            </div>
+          ) : null,
+          row([
+            smBtn('primary', t('保存规则', 'Save Rule'), onCreate, tid('dsha-routine-submit', { key: 's', disabled: busyId != null })),
+            smBtn('outline', t('取消', 'Cancel'), () => { setCreating(false); setAdvancedOpen(false); setFormError(undefined) }, { key: 'c' }),
+          ], { key: 'act' }),
+        ], tid('dsha-routine-form', { key: 'create-form' })) : null,
+        !state.ready && state.error == null ? (
+          <div key="loading" className={sharedStyles.emptyRow} aria-live="polite">{t('正在加载流程规则…', 'Loading flow rules…')}</div>
+        ) : state.error != null ? (
+          <div key="err" className={cls(sharedStyles.cabNotice, sharedStyles.err)} role="alert" data-testid="dsha-routines-state-error">
+            <span>{t('流程规则加载失败，当前可能不是最新。', 'Flow rules failed to load; this view may be stale.')}</span>
+            {smBtn('outline', t('重试加载', 'Retry'), () => { void store.refresh() })}
+          </div>
+        ) : !routines.length ? (
+          <div key="empty" className={sharedStyles.emptyRow}>
+            <span>{t('当前尚未配置流程规则。', 'No routines configured yet.')}</span>
+          </div>
+        ) : (
+          <div key="grid" className={sharedStyles.cabGrid} data-dsha-cab-grid="1">
+            {routines.map((r) => {
+              const rawSeat = r.seatId != null ? state.manifest.seats.find(s => s.id === r.seatId) : undefined
+              const seatDisabled = rawSeat?.disabled === true
+              const seat = seatDisabled ? undefined : (rawSeat ?? primary)
+              const trigIcon = NIcon(r.trigger === 'schedule' ? 'Clock' : r.trigger === 'desk-inbox' ? 'DeliverDoc' : 'Think', 13)
+              const trigText = fmtRoutineTrigger(r, lang)
+              const reasonText = fmtRoutineReason(r, state, lang)
+              const disabledHint = seatDisabled ? t(`请先在「我的幕僚」启用 ${rawSeat.displayName}`, `Enable ${rawSeat.displayName} in My Team first`) : undefined
+              return card([
+                between([
+                  <strong key="t" className={sharedStyles.f14}>{r.title}</strong>,
+                  <NSwitch
+                    key="sw"
+                    data-testid={`dsha-routine-toggle-${r.id}`}
+                    checked={r.enabled && !seatDisabled}
+                    disabled={busyId != null || seatDisabled}
+                    label={seatDisabled
+                      ? t(`${rawSeat.displayName} 已停用，规则已暂停`, `${rawSeat.displayName} disabled; rule paused`)
+                      : r.enabled ? t(`暂停 ${r.title}`, `Pause ${r.title}`) : t(`开启 ${r.title}`, `Enable ${r.title}`)}
+                    onChange={(next) => { onToggle(r.id, next) }}
+                  />,
+                ], { key: 'h' }),
+                r.description ? <div key="d" className={sharedStyles.viewMuted}>{r.description}</div> : null,
+                row([
+                  <span key="tg">{nTag('neutral', <span className={cls(sharedStyles.cabRow, styles.g4)}>{trigIcon}{trigText}</span>)}</span>,
+                  rawSeat && seatDisabled
+                    ? <span key="ds">{nTag('warning', t(`${rawSeat.displayName} 已停用 · 已暂停`, `${rawSeat.displayName} disabled · paused`))}</span>
+                    : seat ? <span key="st">{nTag('outline', `${seat.displayName} · ${tierBadge(seat.preset, lang)}`)}</span> : null,
+                ], { key: 'r1' }),
+                r.lastTrigger != null || r.sourceSessionId != null || r.sourceQuote != null ? row([
+                  r.lastTrigger != null ? <span key="lt">{nTag('info', `${reasonText} · ${fmtLocalDateTime(r.lastTrigger.at)}`, `dsha-routine-trigger-${r.id}`)}</span> : null,
+                  r.sourceSessionId != null
+                    ? smBtn('ghost', t(`来源对话 ${readableSessionRef(state, r.sourceSessionId)}`, `From ${readableSessionRef(state, r.sourceSessionId)}`),
+                      () => { openSessionAndClose(ctx, r.sourceSessionId) }, tid(`dsha-routine-source-${r.id}`, { key: 'src', title: r.sourceQuote ?? '' }))
+                    : <span key="src">{nTag('quiet', t('内置默认例程', 'Built-in default'), `dsha-routine-source-${r.id}`)}</span>,
+                ], { key: 'r2', className: styles.wrapG4 }) : null,
+                row([
+                  <span
+                    key="lr"
+                    className={cls(sharedStyles.viewMuted, sharedStyles.f12)}
+                    {...(r.lastRunAt ? { title: t(`上次运行（UTC）：${r.lastRunAt}`, `Last run (UTC): ${r.lastRunAt}`) } : {})}
+                  >
+                    {r.lastRunAt ? `${t('上次：', 'Last: ')}${fmtLocalDateTime(r.lastRunAt)}${reasonText ? ` · ${reasonText}` : ''}` : t('尚未试跑', 'Never run yet')}
+                  </span>,
+                  row([
+                    smBtn('ghost', t('删除', 'Delete'), () => { setConfirmDel({ id: r.id, title: r.title }) }, tid(`dsha-routine-del-${r.id}`, { key: 'del', disabled: busyId != null })),
+                    smBtn('primary', busyId === r.id ? t('触发中…', 'Running…') : t('立即试跑', 'Run now'), () => { onRun(r.id) },
+                      tid(`dsha-routine-run-${r.id}`, { key: 'run', disabled: busyId != null || seatDisabled, ...(disabledHint != null ? { title: disabledHint } : {}) })),
+                  ], { key: 'btns', className: styles.g6 }),
+                ], { key: 'ft', className: styles.foot }),
+              ], tid(`dsha-routine-card-${r.id}`, { key: r.id }))
+            })}
+          </div>
+        ),
+        <section key="sched" data-testid="dsha-routines-schedules-section" className={sharedStyles.cabCard} data-dsha-cab-card="1">
+          {between([
+            <strong key="t" className={sharedStyles.f14}>{t('主理人设定的定时提醒', 'Standing Scheduled Reminders')}</strong>,
+            <span key="s" className={cls(sharedStyles.viewMuted, sharedStyles.f12)}>{t('点击查看右栏执行详情', 'Open right-pane detail')}</span>,
+          ])}
+          {!schedules.length ? muted(t('暂无激活中的定时提醒；在对话里说「每周五 17:00 提醒我…」即可自动创建。', 'No active scheduled reminders yet.'))
+            : stack(schedules.map((item) => {
+              const when = fmtScheduleAt(item.scheduledAt)
+              return smBtn('outline', `${item.title} · ${item.scopeTitle ?? item.seatName}${when ? ` (${when})` : ''}`, () => { openScheduleDetail(item) },
+                tid(`dsha-routine-sched-${item.id}`, { key: `${item.seatId}:${item.id}` }))
+            }))}
+        </section>,
+      ],
+      <NModal
+        open={confirmDel != null}
+        title={t('确认删除流程规则？', 'Delete flow rule?')}
+        description={confirmDel ? t(`删除「${confirmDel.title}」后不可撤销，该规则将不再触发。`, `Deleting "${confirmDel.title}" cannot be undone.`) : ''}
+        closeLabel={t('关闭', 'Close')}
+        onClose={() => { setConfirmDel(undefined) }}
+        footer={row([
+          smBtn('outline', t('取消', 'Cancel'), () => { setConfirmDel(undefined) }, tid('dsha-routine-del-cancel', { key: 'c' })),
+          smBtn('primary', t('确认删除', 'Delete'), () => {
+            const target = confirmDel
+            setConfirmDel(undefined)
+            if (target) onDelete(target.id, target.title)
+          }, tid('dsha-routine-del-confirm', { key: 'ok', disabled: busyId != null })),
+        ])}
+      />,
+    )
+  }
+}
+
+export function registerRoutinesPanel(ctx: ClientContext, store: CabinetClientStore): void {
+  registerNavPanel(ctx, CABINET_ROUTINES_PANEL_ID, createRoutinesPanel(ctx, store), 'cabinet-client: routines panel')
+}

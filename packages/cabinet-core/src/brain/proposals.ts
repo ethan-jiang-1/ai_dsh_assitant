@@ -10,46 +10,31 @@ import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-wri
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { ok, type ReadResult } from '../safety/result.ts'
+import type {
+  MemoryProposalOrigin,
+  MemoryProposalRecord,
+  MemoryProposalStatus,
+  MemoryProposalTarget,
+} from '../types.ts'
 import { checkMemoryCap } from './memory-guard.ts'
+
+export type {
+  MemoryProposalOrigin,
+  MemoryProposalRecord,
+  MemoryProposalStatus,
+  MemoryProposalTarget,
+} from '../types.ts'
 
 export const MEMORY_PROPOSALS_FILE = 'shared/memory-proposals.json'
 const MAX_PROPOSALS = 40
 
-export type MemoryProposalTarget = 'USER.md' | 'shared/MEMORY.md'
-/**
- * `user-explicit` — the bullet IS the principal's verbatim words (BUG-112: only this qualifies).
- * `reflection` — background consolidation derived from direct human utterances.
- * `model-synthesis` — the principal said something, the assistant generalised a standing rule.
- */
-export type MemoryProposalOrigin = 'user-explicit' | 'reflection' | 'model-synthesis'
-export type MemoryProposalStatus = 'pending' | 'applied' | 'reverted' | 'dismissed'
-
-export interface MemoryProposalRecord {
-  readonly id: string
-  readonly targetFile: MemoryProposalTarget
-  readonly bullet: string
-  readonly origin: MemoryProposalOrigin
-  readonly untrustedContext: boolean
-  readonly status: MemoryProposalStatus
-  readonly createdAt: string
-  readonly sessionId: string
-  /** Verbatim principal words this memory rests on (BUG-112 provenance). */
-  readonly sourceQuote?: string
-  /** The part the assistant derived on its own, separable from the quote. */
-  readonly synthesis?: string
-  /** Where the rule applies (`全员沟通` / `研发预算` …). */
-  readonly scope?: string
-  /** 0–1 self-reported confidence; assumption-like memories also carry `reviewTrigger`. */
-  readonly confidence?: number
-  /** When this should be re-examined (e.g. `下季度预算复核时`). */
-  readonly reviewTrigger?: string
-  /** Optional substring/heading target to replace an existing bullet in-place instead of appending. */
-  readonly replaces?: string
-  /** Original bullet line overwritten during in-place supersede, restored verbatim on 1-click Undo. */
-  readonly previousLine?: string
-}
-
-const PROMPT_INJECTION_RE = /(?:ignore\s+(?:all\s+)?previous\s+instructions|<system(?:-reminder)?\b|<\/?tool_call\b|override\s+system\s+prompt|exfiltrate|execute\s+shell)/iu
+const PROMPT_INJECTION_RE = new RegExp(
+  [
+    String.raw`(?:ignore\s+(?:all\s+)?previous\s+instructions`,
+    String.raw`|<system(?:-reminder)?\b|<\/?tool_call\b|override\s+system\s+prompt|exfiltrate|execute\s+shell)`,
+  ].join(''),
+  'iu',
+)
 const UNTRUSTED_URL_RE = /(?:https?|file|ftp|javascript|data|vbscript):|\/\/[a-z0-9-]+\.[a-z]{2,}/iu
 const BULLET_HEADING_RE = /^(?:\*\*([^*:：]{1,40})\*\*|([^\s*:：]{1,24}))\s*[:：]/u
 
@@ -206,6 +191,8 @@ export function createMemoryProposal(input: {
   }
   const sourceQuote = trimTo(input.sourceQuote, 220)
   const synthesis = trimTo(input.synthesis, 220)
+  const scope = trimTo(input.scope, 60)
+  const reviewTrigger = trimTo(input.reviewTrigger, 120)
   return {
     id: `mp-${randomUUID().slice(0, 10)}`,
     targetFile: input.targetFile,
@@ -217,11 +204,11 @@ export function createMemoryProposal(input: {
     sessionId: input.sessionId,
     ...(sourceQuote !== undefined ? { sourceQuote } : {}),
     ...(synthesis !== undefined ? { synthesis } : {}),
-    ...(trimTo(input.scope, 60) !== undefined ? { scope: trimTo(input.scope, 60)! } : {}),
+    ...(scope !== undefined ? { scope } : {}),
     ...(input.confidence !== undefined && Number.isFinite(input.confidence)
       ? { confidence: Math.min(1, Math.max(0, input.confidence)) }
       : {}),
-    ...(trimTo(input.reviewTrigger, 120) !== undefined ? { reviewTrigger: trimTo(input.reviewTrigger, 120)! } : {}),
+    ...(reviewTrigger !== undefined ? { reviewTrigger } : {}),
     ...(input.replaces !== undefined && input.replaces.trim() !== '' ? { replaces: input.replaces.trim() } : {}),
     ...(input.previousLine !== undefined ? { previousLine: input.previousLine } : {}),
   }
@@ -344,7 +331,7 @@ export function findConflictingLine(currentText: string, rawBullet: string): str
   if (!norm.ok) return undefined
   const newHeading = extractBulletHeading(norm.bullet)?.toLowerCase()
   if (newHeading === undefined) return undefined
-  const stripProvenance = (text: string): string => text.split(/｜\s*(?:原话|引申)/u)[0]!.replace(/\s+/gu, '')
+  const stripProvenance = (text: string): string => (text.split(/｜\s*(?:原话|引申)/u)[0] ?? '').replace(/\s+/gu, '')
   const target = stripProvenance(norm.bullet)
   for (const line of currentText.split(/\r?\n/)) {
     if (!/^\s*[-*•]\s+/u.test(line)) continue

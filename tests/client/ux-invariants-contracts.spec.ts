@@ -10,16 +10,25 @@
 import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/api'
-import { createSafeBrandName, registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/brand-and-home'
-import { createCabinetPanel, resetCabinetPanelDrafts } from '../../packages/dsh-smart-assistant/src/client/cabinet-panel'
-import type { ClientContext } from '../../packages/dsh-smart-assistant/src/client/chrome/contracts'
-import { clearCabinetToast, resetPrimitivesCache } from '../../packages/dsh-smart-assistant/src/client/chrome/primitives'
-import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
-import { applyTurnIntentWithSync } from '../../packages/dsh-smart-assistant/src/client/composer-controls'
-import { createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/memory-hub-panel'
-import { createRoutinesPanel } from '../../packages/dsh-smart-assistant/src/client/routines-panel'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CabinetClientStore, type FetchLike } from '../../packages/dsh-smart-assistant/src/client/contract/api'
+import { createSafeBrandName, registerBrandAndHome } from '../../packages/dsh-smart-assistant/src/client/board/brand-and-home'
+import { createCabinetPanel, resetCabinetPanelDrafts } from '../../packages/dsh-smart-assistant/src/client/panels/cabinet-panel'
+import type { ClientContext } from '../../packages/dsh-smart-assistant/src/client/contract/contracts'
+import {
+  clearCabinetToast, NMenu, NModal, registerToastOverlay, showCabinetToast,
+} from '../../packages/dsh-smart-assistant/src/client/contract/primitives'
+import { applyTurnIntentWithSync, registerCabinetCommands } from '../../packages/dsh-smart-assistant/src/client/conversation/composer-controls'
+import { createAmbientDock } from '../../packages/dsh-smart-assistant/src/client/conversation/ambient-dock'
+import { THEME_SURFACE_CSS } from '../../packages/dsh-smart-assistant/src/client/contract/theme'
+import { fmtVerifyMeta } from '../../packages/dsh-smart-assistant/src/client/reader/reader-model'
+import { CABINET_MEMORY_PANEL_ID, createMemoryHubPanel } from '../../packages/dsh-smart-assistant/src/client/panels/memory-hub-panel'
+import { createRoutinesPanel } from '../../packages/dsh-smart-assistant/src/client/panels/routines-panel'
+
+vi.mock('@deepseek-ai/dsh-client-ui-primitives', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>()
+  return Object.fromEntries(Object.keys(actual).map(k => [k, undefined]))
+})
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -71,22 +80,28 @@ const settle = async (ms = 20): Promise<void> => {
   await act(async () => { await new Promise(r => setTimeout(r, ms)) })
 }
 
-function setTextControl(el: HTMLInputElement | HTMLTextAreaElement, value: string): void {
-  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
-  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set
-  setter?.call(el, value)
-  el.dispatchEvent(new Event('input', { bubbles: true }))
-  el.dispatchEvent(new Event('change', { bubbles: true }))
+function setTextControl(
+  el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
+  value: string,
+  events: ReadonlyArray<'input' | 'change'> = ['input', 'change'],
+): void {
+  const proto = el instanceof HTMLTextAreaElement
+    ? HTMLTextAreaElement.prototype
+    : el instanceof HTMLSelectElement
+      ? HTMLSelectElement.prototype
+      : HTMLInputElement.prototype
+  const desc = Object.getOwnPropertyDescriptor(proto, 'value')
+  desc?.set?.call(el, value)
+  for (const type of events) el.dispatchEvent(new Event(type, { bubbles: true }))
+}
+
+function parseBodyJson(init?: RequestInit): Record<string, unknown> {
+  const raw = typeof init?.body === 'string' ? init.body : '{}'
+  return JSON.parse(raw) as Record<string, unknown>
 }
 
 beforeEach(() => {
   resetCabinetPanelDrafts()
-  bindClientRequire((spec: string) => {
-    if (spec === 'react') return React
-    if (spec === '@deepseek-ai/dsh-client-ui-primitives') return {}
-    throw new Error(`unexpected require(${spec})`)
-  })
-  resetPrimitivesCache()
 })
 
 afterEach(() => {
@@ -174,9 +189,9 @@ describe('UX Contract 2: Editable surface dirty-state, load-guard & single-fligh
     let fileWrites = 0
     let routineCreates = 0
     let releaseWrite!: () => void
-    const writeGate = new Promise<void>(r => { releaseWrite = r })
+    const writeGate = new Promise<void>((r) => { releaseWrite = r })
     let releaseCreate!: () => void
-    const createGate = new Promise<void>(r => { releaseCreate = r })
+    const createGate = new Promise<void>((r) => { releaseCreate = r })
 
     const fetchFn: FetchLike = async (url, init) => {
       if (url.startsWith('api/cabinet.state')) return Response.json(makeBaseState())
@@ -252,9 +267,9 @@ describe('UX Contract 3: CabinetClientStore concurrency & out-of-order refresh m
   it('never drops overlapping refresh during mutation (BUG-399) and discards stale out-of-order refresh (BUG-195)', async () => {
     let rev = 1
     let releaseSlowRefresh!: () => void
-    const slowRefreshGate = new Promise<void>(r => { releaseSlowRefresh = r })
+    const slowRefreshGate = new Promise<void>((r) => { releaseSlowRefresh = r })
     let releaseMutation!: () => void
-    const mutationGate = new Promise<void>(r => { releaseMutation = r })
+    const mutationGate = new Promise<void>((r) => { releaseMutation = r })
     let stateCalls = 0
 
     const store = new CabinetClientStore(async (url) => {
@@ -312,7 +327,7 @@ describe('UX Contract 4: Host-seam shortcuts, brand home guard & depth-toggle ma
       slots: { inject: (_n, c) => c(), register: () => () => {} },
       layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel: () => {} },
       sidebarRight: { mounted: { getSnapshot: () => mountedSid, subscribe: () => () => {} }, openTab: () => {}, openResource: () => {} },
-      uiWorkspace: { openSession: sid => { opened.push(sid) }, archiveSession: async sid => { archived.push(sid) } },
+      uiWorkspace: { openSession: (sid) => { opened.push(sid) }, archiveSession: async (sid) => { archived.push(sid) } },
     }
     registerBrandAndHome(ctx, store)
 
@@ -351,7 +366,7 @@ describe('UX Contract 4: Host-seam shortcuts, brand home guard & depth-toggle ma
     const store = new CabinetClientStore(async (url, init) => {
       if (url === 'api/cabinet.state') return Response.json(makeBaseState())
       if (url === 'api/cabinet.turn-intent') {
-        posted = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        posted = parseBodyJson(init)
         return Response.json({ ok: true, turnIntentBySession: { 'sess-chief': { depthMode: posted.depthMode, explicitDepth: true } } })
       }
       return Response.json({ ok: true })
@@ -360,5 +375,268 @@ describe('UX Contract 4: Host-seam shortcuts, brand home guard & depth-toggle ma
     await applyTurnIntentWithSync(store, 'sess-chief', { depthMode: target }, 'en', hasExplicit)
     expect(posted?.depthMode).toBe(target)
     expect(store.getSnapshot().turnIntentBySession?.['sess-chief']?.depthMode).toBe(expectedDepth)
+  })
+})
+
+describe('UX Contract 5: Round-3 DSH 0.2.2 UI/UX hardening (BUG-478..488)', () => {
+  it('BUG-478/481/482/488: Memory Hub renders pending growthProposals with untrusted RiskConfirmation, overdue restate Save/Cancel, skills empty/dirty guards, and Per-Seat error retry', async () => {
+    let failSeatMem = true
+    let saveSkillCalls = 0
+    let approveGrowthCalls = 0
+    const approvedIds: string[] = []
+    const demoSkills = [
+      { scope: 'shared', slug: 'demo-skill', title: 'Demo Skill', description: 'desc', body: '# Demo\nBody', seats: [] },
+    ]
+    const baseState = makeBaseState({
+      growthProposals: [
+        {
+          id: 'gp-trusted', kind: 'skill', origin: 'deliverable-distill', status: 'pending', targetScope: 'shared', title: '周报模板打法',
+          summary: '固化周报结构', draftBody: '# Weekly\n- Step 1', skillSlug: 'weekly-tmpl',
+          untrustedContext: false, createdAt: '2026-12-06T00:00:00Z',
+        },
+        {
+          id: 'gp-untrusted', kind: 'rule', origin: 'agent-tool', status: 'pending', targetScope: 'shared', title: '外部来源规则',
+          summary: '需二次确认', lineText: 'Check FX rate',
+          untrustedContext: true, createdAt: '2026-12-06T01:00:00Z',
+        },
+      ],
+      overdueCommitments: [
+        { id: 'oc-1', text: '12 月 5 日前复盘 Q4 预算', dueDate: '2026-12-05', overdueDays: 2 },
+      ],
+    })
+    const fetchMock: FetchLike = async (url, init) => {
+      if (url === 'api/cabinet.state') return Response.json(baseState)
+      if (url.startsWith('api/cabinet.file?')) {
+        if ((url.includes('advisors/chief/MEMORY.md') || url.includes('advisors%2Fchief%2FMEMORY.md')) && failSeatMem) {
+          return new Response('disk read failed', { status: 500 })
+        }
+        if (url.includes('shared%2Fcommitments.md') || url.includes('shared/commitments.md')) {
+          return Response.json({
+            ok: true,
+            content: '# Commitments\n- [ ] `oc-1` 复盘 Q4 预算 <!-- due=2020-01-01 | quote=董事会原话 | session=sess-chief -->\n',
+            mtimeMs: 100,
+          })
+        }
+        return Response.json({ ok: true, content: '# Chief Memory\n- Keeps Q4 notes', mtimeMs: 100 })
+      }
+      if (url === 'api/cabinet.growth') {
+        const body = parseBodyJson(init) as { action?: string; id?: string; decision?: string }
+        if (body.action === 'resolve') {
+          approveGrowthCalls++
+          approvedIds.push(`${body.id ?? ''}:${body.decision ?? ''}`)
+          return Response.json({ ok: true })
+        }
+        if (body.action === 'list-skills') return Response.json({ ok: true, skills: demoSkills })
+        if (body.action === 'save-skill') { saveSkillCalls++; return Response.json({ ok: true, skills: demoSkills }) }
+        return Response.json({ ok: true })
+      }
+      return Response.json({ ok: true })
+    }
+    const store = new CabinetClientStore(fetchMock)
+    await store.refresh()
+    const selectedPanels: Array<string | null> = []
+    const ctx: ClientContext = {
+      root: {},
+      effect: fn => fn(),
+      layout: {
+        panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} },
+        selectPanel: (id) => { selectedPanels.push(id) },
+      },
+      sidebarRight: { mounted: { getSnapshot: () => 'sess-chief', subscribe: () => () => {} }, openTab: () => {}, openResource: () => {} },
+    }
+
+    // 1. AmbientDock routes untrusted growth proposal to Memory Hub instead of dead-end direct approve
+    const Dock = createAmbientDock(ctx, store)
+    const mDock = mount(React.createElement(Dock))
+    const untrustedBtn = mDock.el.querySelector('[data-testid="dsha-dock-growth-confirm"]') as HTMLButtonElement | null
+    expect(untrustedBtn).not.toBeNull()
+    expect(untrustedBtn?.textContent).toMatch(/前往核对|Review/)
+    await act(async () => { untrustedBtn!.click(); await Promise.resolve() })
+    expect(selectedPanels.at(-1)).toBe(CABINET_MEMORY_PANEL_ID)
+    expect(approveGrowthCalls).toBe(0)
+    mDock.unmount()
+
+    // 2. Memory Hub renders pending growth proposals & gates untrusted approval behind NRiskConfirm
+    const Hub = createMemoryHubPanel(ctx, store)
+    const mHub = mount(React.createElement(Hub))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(mHub.el.querySelector('[data-testid="dsha-memhub-growth"]')).not.toBeNull()
+    expect(mHub.el.querySelector('[data-testid="dsha-memhub-growth-gp-trusted"]')).not.toBeNull()
+    expect(mHub.el.querySelector('[data-testid="dsha-memhub-growth-gp-untrusted"]')).not.toBeNull()
+
+    // Clicking untrusted approve opens RiskConfirmation modal instead of firing API immediately
+    const untrustedApprove = mHub.el.querySelector('[data-testid="dsha-memhub-growth-approve-gp-untrusted"]') as HTMLButtonElement
+    await act(async () => { untrustedApprove.click(); await Promise.resolve() })
+    expect(approveGrowthCalls).toBe(0)
+    const dialog = mHub.el.querySelector('[role="dialog"]')
+    expect(dialog).not.toBeNull()
+    const checkbox = dialog!.querySelector('input[type="checkbox"]') as HTMLInputElement
+    const confirmBtn = [...dialog!.querySelectorAll('button')].at(-1) as HTMLButtonElement
+    expect(confirmBtn.disabled).toBe(true)
+    await act(async () => { checkbox.click(); await Promise.resolve() })
+    expect(confirmBtn.disabled).toBe(false)
+    await act(async () => { confirmBtn.click(); await Promise.resolve(); await Promise.resolve() })
+    expect(approvedIds).toContain('gp-untrusted:confirm')
+
+    // 3. BUG-481: Overdue commitment restate renders explicit Save and Cancel buttons
+    const restateBtn = mHub.el.querySelector('[data-testid^="dsha-overdue-restate-"]') as HTMLButtonElement | null
+    expect(restateBtn).not.toBeNull()
+    await act(async () => { restateBtn!.click(); await Promise.resolve() })
+    expect(mHub.el.querySelector('[data-testid="dsha-overdue-restate-save"]')).not.toBeNull()
+    expect(mHub.el.querySelector('[data-testid="dsha-overdue-restate-cancel"]')).not.toBeNull()
+    await act(async () => { (mHub.el.querySelector('[data-testid="dsha-overdue-restate-cancel"]') as HTMLButtonElement).click() })
+    expect(mHub.el.querySelector('[data-testid="dsha-overdue-restate-save"]')).toBeNull()
+
+    // 4. BUG-488: Per-Seat Memory (under Memory tab) shows explicit error + Retry instead of empty state, and recovers on Retry
+    const memTab = mHub.el.querySelector('[data-testid="dsha-memhub-tab-memory"]') as HTMLButtonElement
+    await act(async () => { memTab.click(); await Promise.resolve(); await Promise.resolve() })
+    const seatSel = mHub.el.querySelector('[data-testid="dsha-memhub-seat-select"]') as HTMLSelectElement
+    await act(async () => {
+      setTextControl(seatSel, 'chief', ['change'])
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    const errBox = mHub.el.querySelector('[data-testid="dsha-memhub-seat-mem-error"]')
+    expect(errBox).not.toBeNull()
+    failSeatMem = false
+    const retryBtn = errBox!.querySelector('button') as HTMLButtonElement
+    await act(async () => { retryBtn.click(); await Promise.resolve(); await Promise.resolve() })
+    expect(mHub.el.querySelector('[data-testid="dsha-memhub-seat-mem-error"]')).toBeNull()
+    expect(mHub.el.textContent).toContain('Keeps Q4 notes')
+
+    // 5. BUG-482: Skills editor blocks empty body client-side & confirms before discarding dirty draft on tab switch
+    const skillsTab = mHub.el.querySelector('[data-testid="dsha-memhub-tab-skills"]') as HTMLButtonElement
+    await act(async () => { skillsTab.click(); await Promise.resolve(); await Promise.resolve() })
+    const editBtn = [...mHub.el.querySelectorAll('button')].find(b => /微调|编辑|Edit/.test(b.textContent ?? '')) as HTMLButtonElement
+    expect(editBtn).toBeDefined()
+    await act(async () => { editBtn.click(); await Promise.resolve() })
+    const ta = mHub.el.querySelector('[data-testid="dsha-memhub-skill-body"]') as HTMLTextAreaElement
+    await act(async () => { setTextControl(ta, '   ', ['input']) })
+    const saveSkillBtn = mHub.el.querySelector('[data-testid="dsha-memhub-skill-save"]') as HTMLButtonElement
+    await act(async () => { saveSkillBtn.click(); await Promise.resolve() })
+    expect(saveSkillCalls).toBe(0)
+    // Switching tab while dirty keeps editor open and asks confirmation
+    const kbTab = mHub.el.querySelector('[data-testid="dsha-memhub-tab-kb"]') as HTMLButtonElement
+    await act(async () => { kbTab.click(); await Promise.resolve() })
+    expect(mHub.el.querySelector('[data-testid="dsha-memhub-skill-editor"]')).not.toBeNull()
+    expect(mHub.el.querySelector('[data-testid="dsha-memhub-skill-discard"]')).not.toBeNull()
+    mHub.unmount()
+  })
+
+  it('BUG-479/480: Raw Files double-click save is single-flight and seat form validates authorizedDirs & expands collapsed advanced details', async () => {
+    let fileSaveCalls = 0
+    let releaseSave!: () => void
+    const saveGate = new Promise<void>((r) => { releaseSave = r })
+    const store = new CabinetClientStore(async (url, init) => {
+      if (url === 'api/cabinet.state') return Response.json(makeBaseState())
+      if (url.startsWith('api/cabinet.file?')) return Response.json({ ok: true, content: '# Charter\nOriginal', mtimeMs: 42 })
+      if (url === 'api/cabinet.file' && init?.method === 'POST') {
+        fileSaveCalls++
+        await saveGate
+        return Response.json({ ok: true, mtimeMs: 43 })
+      }
+      return Response.json({ ok: true })
+    })
+    await store.refresh()
+    const Panel = createCabinetPanel({ root: {}, effect: fn => fn() }, store)
+    const m = mount(React.createElement(Panel))
+
+    // 1. BUG-479: Raw Files save double-click fires strictly 1 POST while in-flight
+    const filesTab = m.el.querySelector('[data-testid="dsha-cab-tab-brain"]') as HTMLButtonElement
+    await act(async () => { filesTab.click(); await Promise.resolve(); await Promise.resolve() })
+    const ta = m.el.querySelector('textarea') as HTMLTextAreaElement
+    await act(async () => { setTextControl(ta, '# Charter\nEdited', ['input']) })
+    const saveBtn = m.el.querySelector('[data-testid="dsha-file-save"]') as HTMLButtonElement
+    await act(async () => { saveBtn.click(); saveBtn.click() })
+    expect(fileSaveCalls).toBe(1)
+    releaseSave()
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+
+    // 2. BUG-480: Seat form rejects relative authorizedDir and auto-expands collapsed advanced section on invalid ID
+    const rosterTab = m.el.querySelector('[data-testid="dsha-cab-tab-seats"]') as HTMLButtonElement
+    await act(async () => { rosterTab.click(); await Promise.resolve() })
+    await act(async () => { (m.el.querySelector('[data-testid="dsha-seat-add"]') as HTMLButtonElement).click(); await Promise.resolve() })
+    const advDetails = m.el.querySelector('[data-testid="dsha-seat-form-advanced"]') as HTMLDetailsElement
+    expect(advDetails.open).toBe(false)
+    const dirIn = m.el.querySelector('[data-testid="dsha-seat-dir-path"]') as HTMLInputElement
+    await act(async () => { setTextControl(dirIn, 'relative/path', ['input']) })
+    const addDirBtn = [...m.el.querySelectorAll('[data-testid="dsha-seat-form"] button')].find(b => b.textContent === '添加') as HTMLButtonElement
+    await act(async () => { addDirBtn.click(); await Promise.resolve() })
+    expect(m.el.querySelector('[data-testid="dsha-cab-notice"]')?.textContent).toContain('绝对路径')
+    expect(m.el.querySelector('[data-testid="dsha-seat-form"]')?.textContent).not.toContain('relative/path [')
+    // Fill display name & bad seat ID while advanced details is collapsed -> save auto-expands advDetails
+    const nameIn = m.el.querySelector('[data-testid="dsha-seat-display-name"]') as HTMLInputElement
+    const idIn = m.el.querySelector('[data-testid="dsha-seat-id"]') as HTMLInputElement
+    await act(async () => {
+      setTextControl(nameIn, '测试席位', ['input'])
+      setTextControl(idIn, 'BAD ID!!', ['input'])
+    })
+    const saveSeatBtn = [...m.el.querySelectorAll('[data-testid="dsha-seat-form"] button')].find(b => b.textContent === '保存') as HTMLButtonElement
+    await act(async () => { saveSeatBtn.click(); await Promise.resolve() })
+    expect(advDetails.open).toBe(true)
+    m.unmount()
+  })
+
+  it('BUG-484/485/487: /routine decoration obeys primary isolation, fmtVerifyMeta eliminates English CJK leaks, and fallback overlays declare data-window-drag-exclude with valid tokens', async () => {
+    const store = new CabinetClientStore(async () => Response.json(makeBaseState()))
+    await store.refresh()
+    const decorated: Array<{ name: string; available: (s: { sessionId?: string }) => boolean }> = []
+    const ctx: ClientContext = {
+      root: {},
+      effect: fn => fn(),
+      commandUi: {
+        register: () => () => {},
+        decorate: (d) => { decorated.push(d); return () => {} },
+        dismiss: () => {},
+      },
+    }
+    registerCabinetCommands(ctx, store)
+    const routineDec = decorated.find(d => d.name === 'routine')
+    expect(routineDec).toBeDefined()
+    expect(routineDec!.available({ sessionId: 'sess-chief' })).toBe(true)
+    expect(routineDec!.available({ sessionId: 'sess-mtr-1' })).toBe(true)
+    expect(routineDec!.available({ sessionId: 'sess-fin' })).toBe(false)
+    expect(routineDec!.available({ sessionId: 'sess-ephemeral' })).toBe(false)
+
+    // BUG-485: every malformed host verification downgrade reason renders pure English in en locale
+    const reasons = [
+      'verification.json 的 totals 字段格式无效，已降级为席位自报',
+      'verification.json 的 figures 字段格式无效，已降级为席位自报',
+      'verification.json 的 checks 字段格式无效，已降级为席位自报',
+      'verification.json 的 claims 字段格式无效，已降级为席位自报',
+      'verification.json 解析失败（非合法 JSON），已降级为席位自报',
+      'verification.json 为符号链接或非常规文件，已拒绝读取并降级为席位自报',
+      '该交付物未通过宿主核验工具（verify_deliverable），verification.json 仅作为席位自报参考。',
+      '算术复算不一致：期望 100，声明 99',
+    ]
+    for (const reason of reasons) {
+      const rendered = fmtVerifyMeta(reason, 'en')
+      expect(rendered).toBeDefined()
+      expect(/[\u4e00-\u9fff]/.test(rendered ?? ''), `CJK leaked for "${reason}" -> "${String(rendered)}"`).toBe(false)
+    }
+
+    // BUG-487: fallback NMenu, NModal, and Toast overlays carry data-window-drag-exclude & no dead --dsw-bg-elevated token
+    expect(THEME_SURFACE_CSS).not.toContain('--dsw-bg-elevated')
+    const mFallback = mount(React.createElement('div', undefined,
+      NMenu({ open: true, anchor: React.createElement('button', undefined, 'Open'), items: [{ id: 'a', label: 'A' }], onSelect: () => {}, onClose: () => {} }),
+      NModal({ open: true, title: 'Confirm', closeLabel: 'Close', onClose: () => {} }),
+    ))
+    expect(mFallback.el.querySelector('[data-dsha-card-menu]')?.hasAttribute('data-window-drag-exclude')).toBe(true)
+    expect(mFallback.el.querySelector('[data-dsha-modal-fb]')?.hasAttribute('data-window-drag-exclude')).toBe(true)
+    mFallback.unmount()
+
+    let overlayComp: (() => React.ReactElement | null) | undefined
+    registerToastOverlay({
+      root: {},
+      effect: fn => fn(),
+      slots: { inject: (_n, c) => c(), register: (_meta, comp) => { overlayComp = comp as never; return () => {} } },
+    })
+    showCabinetToast('First notice', { tone: 'warning' })
+    showCabinetToast('Second notice', { tone: 'success' })
+    const mToast = mount(React.createElement(overlayComp!))
+    expect(mToast.el.querySelector('[data-testid="dsha-toast-stack"]')?.hasAttribute('data-window-drag-exclude')).toBe(true)
+    expect(mToast.el.querySelector('[data-testid="dsha-toast-fallback"]')?.hasAttribute('data-window-drag-exclude')).toBe(true)
+    mToast.unmount()
+    clearCabinetToast()
   })
 })

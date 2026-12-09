@@ -11,7 +11,7 @@ kind: "package-bundle"
 
 - 这是一个标准 **DSH bundle**（声明 `dsh.bundle.patch: ./cordis.patch.yml`），构建期已由 `tsdown` 自闭内联内部领域纯核 `cabinet-core`。
 - 主要组合行：`cabinet-host`（通用宿主 + 浏览器客户端半场）、`cabinet-roster`（Web 专有名册与根会话桥）、三档隔离预设 `preset-cabinet-general` / `preset-cabinet-external` / `preset-cabinet-sealed`，以及禁用全局 `tool-working-directory` 与内置编程预设的覆盖行。
-- 版本要求：DSH `>=0.2.1-rc.5 <0.3.0-0`、Node `^22.19.0 || >=24`、pnpm `>=10.6.0`。
+- 版本要求：DSH `>=0.2.2-rc.5 <0.3.0-0`（在 `package.json` 的 `engines.dsh` 显式声明；DSH 安装与启动优先按 `engines.dsh` 判定兼容性，不兼容宿主自动拒绝并保持 profile 不变）、Node `>=24.9.0`（DSH 0.2.2 已不再支持 Node 22）、pnpm `>=10.6.0`。
 - 运行期唯一 npm 依赖：`yaml`；全部 `@deepseek-ai/*` 走 `peerDependencies`。
 
 ## 安装
@@ -20,12 +20,14 @@ kind: "package-bundle"
 
 ```sh
 dsh --profile assistant --from-default-profile web --dump-config
-dsh plugin --profile assistant add /path/to/dsh-smart-assistant-0.2.0.tgz
+dsh plugin --profile assistant add /path/to/dsh-smart-assistant-0.3.0.tgz
 dsh --profile assistant --port 0
 ```
 
 也可在运行中的 Web / Desktop 侧栏 **Plugins → Add plugin → Install a third-party plugin** 填入 tarball 绝对路径，启用后重启 profile。
-若用于 Headless / 自动化 profile，切忌只禁用 `cabinet-roster`（否则根宿主平面仍会暴露 `bash`、`web_*`、`workflow` 与编程提示词）：请将随包导出的 `./headless.patch.yml` 写入该 profile 的 `cordis.patch.yml`（覆盖 `system-prompt`、`agent-instructions`、`skill-filesystem`，插入 `agent-preset-registry: cabinet-general`，并禁用 `cabinet-roster` 与 `tool-bash`、`tool-pwsh`、`tool-jobs`、`tool-web`、`plan-mode`、`tool-subagent-fork`、`tool-workflow`、`tool-goal`、`command-goal`、`command-compact`）。
+若用于 Headless / 自动化 profile，切忌只禁用 `cabinet-roster`（否则根宿主平面仍会暴露 `bash`、`web_*`、`workflow`、`tool-agent-team` 与编程提示词）：请将随包导出的 `./headless.patch.yml` 写入该 profile 的 `cordis.patch.yml`（覆盖 `system-prompt`、`agent-instructions`、`skill-filesystem`，插入 `agent-preset-registry: cabinet-general`，并禁用 `cabinet-roster` 与 `tool-bash`、`tool-pwsh`、`tool-jobs`、`tool-web`、`plan-mode`、`tool-subagent-fork`、`tool-workflow`、`tool-goal`、`command-goal`、`command-compact`、`tool-agent-team`）。
+
+> 分发包用 `pnpm export-dist`（内部走 `pnpm pack`，会把 `workspace:*` peer 改写成具体 semver）；`npm pack` 产物只用于 `pnpm pack-parity` 的文件清单对照，**不可安装**。
 
 ## 验证
 
@@ -50,7 +52,7 @@ dsh --profile assistant --dump-config
 dsh plugin --profile assistant add /path/to/<新版本>.tgz
 ```
 
-重启 profile 生效。用户目录 `<DSH_HOME>/cabinet/` 与自定义席位跨升级保留、永不覆盖。从 V1 升级时可用随发布目录提供的独立安装器 `_dist/bootstrap.mjs`（不在 tarball 内）自动剥离已退役的 `selectedDefault: assistant`。
+重启 profile 生效。用户目录 `<DSH_HOME>/cabinet/` 与自定义席位跨升级保留、永不覆盖。从 `0.2.x`（DSH `0.2.1`）升级至 `0.3.0` 时，须先将宿主 `dsh` 升至 `>=0.2.2-rc.5` 且将 Node.js 升至 `>=24.9.0`（不再支持 Node 22）；旧版 DSH 会按 `engines.dsh` 自动拒绝安装而不破坏原 profile。从 V1 升级时可用随发布目录提供的独立安装器 `_dist/bootstrap.mjs`（不在 tarball 内）自动剥离已退役的 `selectedDefault: assistant`。
 
 ## 卸载与数据
 
@@ -73,7 +75,7 @@ node bootstrap.mjs --cleanup-legacy --home ~/.dsh-smart-assistant --profile assi
 本包的自研测试证据**证明不了什么**，采购/集成前请按此清单扣减信心（对应源码仓库 `docs/testing.md` §五台阶与 §七语义）：
 
 - **脚本化模型证明不了模型选择。** 回放（`dsh-llm-replay`）与 `dsh-llm-mock-server` 固定了已有决策、只重跑当前实现；它们不能说明当前模型会不会自己选用 `cabinet_ask`、`cabinet_open_matter` 或遵守新 persona。真模型证据只有 `tests/live/*.live.e2e.ts`（需 `DEEPSEEK_API_KEY`）与 `pnpm eval -- --mode live`，两者缺 Key 时都是可见的 SKIP/BLOCKED，不是通过。
-- **`happy-dom` 组件 spec 证明不了真实布局。** `tests/client/*.spec.ts` 只锁槽位注册、读路径与安全 Markdown；真实渲染、窄宽右栏、主题变量与中文文案仍靠浏览器面 `pnpm cdp:journeys`（无 Key 回放、11 条冻结旅程（J1–J11），同验 DOM 与落盘；CI 阻塞门）。
+- **`happy-dom` 组件 spec 证明不了真实布局。** `tests/client/*.spec.ts` 只锁槽位注册、读路径与安全 Markdown；真实渲染、窄宽右栏、主题变量与中文文案仍靠浏览器面 `pnpm cdp:journeys`（无 Key 回放、12 条冻结旅程（J1–J12），同验 DOM 与落盘；CI 阻塞门）。
 - **`tests/host/cabinet-host-and-roster.spec.ts` 是真服务单元级契约回归。** 它使用 DSH 原生测试底座（`createRealCabinetHarness` / `mountAgentLoopTestDependencies`、真实 `Agent`/`Session`、`ToolRuntime` 与 `SystemPrompt`）钉住服务与派遣边界契约，不依赖私域 `FakeAgent`；端到端真实模型循环见 `real-loop-replay-and-chaos.spec.ts`（rung 2）、换目录与预设切换另见 `cabinet-service-contracts.spec.ts`、其余真栈证据在 `cabinet-host-hmr-safety.spec.ts`（rung 3）、`cabinet-composition.spec.ts`（rung 4，真 Loader + 真 patch）与 `pnpm release-smoke`（安装产物）。
 - **`cabinet-composition.spec.ts` 只证明 host 面。** 它用 test-only `cordis.yml` + 真 patch 证明发布出口解析、默认 config 推导与三档注册；**逐档工具枚举**需要 launcher 提供的 `dshHome`/`agentsHome` 闭包（当前 `skill-filesystem` 在 test-only 组合里 never started），仍由 rung 2/5 与发版地板承担。
 - **`cabinet-sealed` 的"零网络"由结构保证，非运行时封堵。** `node:vm` 沙箱去掉 `fetch`，但整机断网依赖 DSH 原生 sandbox 能力；本包的测试只断言工具面不挂 `web_*`。

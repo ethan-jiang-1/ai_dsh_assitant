@@ -19,6 +19,7 @@ import {
 import { resolveEffectiveCapabilities } from '../roster/capabilities.ts'
 import type { SeatSpec } from '../roster/types.ts'
 import { extractToolPathArgs, extractUrlArgs, isInsideDir, resolveCanonicalSync } from './paths.ts'
+import { checkWebUrlSsrfSync } from './ssrf.ts'
 
 export interface HardGuardContext {
   readonly dshHome: string
@@ -273,7 +274,8 @@ export function checkHardGuardSync(
     return /^[^/]+\/knowledge(?:\/|$)/u.test(rel)
   }
 
-  // 4. URL checks (especially mcp__* browser tools & web_fetch): only plain web protocols may open
+  // 4. URL checks (especially mcp__* browser tools & web_fetch): only plain web protocols may open,
+  // and `web_fetch` additionally enforces Layer 1 SSRF protection (loopback/private/metadata/local).
   for (const url of extractUrlArgs(args)) {
     if (!isAllowedWebUrl(url)) {
       return formatThreePartRefusal({
@@ -281,6 +283,17 @@ export function checkHardGuardSync(
         impact: '已阻止浏览器或抓取工具借 file:/view-source:/javascript:/data: 等协议与控制字符变形读取本地磁盘或执行脚本。',
         howToFix: '仅允许 https://、http:// 与 about:blank；本地文件请使用受围栏检查的文件工具。',
       })
+    }
+    const urlFencedTool = toolName === 'web_fetch' || toolName.startsWith('mcp__') || toolName.startsWith('browser_')
+    if (urlFencedTool && normalizeUrlCandidate(url) !== ABOUT_BLANK_URL) {
+      const ssrfReason = checkWebUrlSsrfSync(url)
+      if (ssrfReason !== undefined) {
+        return formatThreePartRefusal({
+          reason: `SSRF 边界拦截：${ssrfReason}（${printableUrl(url)}）。`,
+          impact: '已阻止浏览器/抓取工具访问本机回环、局域网/内网服务、云元数据地址或含内嵌凭据的目标。',
+          howToFix: '请仅抓取公网可访问的 http(s) 域名或公网地址；本机文件请使用受围栏检查的文件读取工具。',
+        })
+      }
     }
   }
 
@@ -305,8 +318,8 @@ export function checkHardGuardSync(
         ? 'DSH credentials root (<dshHome>/.credentials*)'
         : isSubtreeTool
           ? SENSITIVE_USER_ENTRIES
-              .map(entry => ({ label: entry.label, path: join(userHomeCanonical, entry.rel) }))
-              .find(({ path }) => inside(path, canonical))?.label
+            .map(entry => ({ label: entry.label, path: join(userHomeCanonical, entry.rel) }))
+            .find(({ path }) => inside(path, canonical))?.label
           : undefined)
     if (credHit !== undefined) {
       return formatThreePartRefusal({
@@ -363,6 +376,14 @@ export function checkHardGuardSync(
       // dispatches.json, audit) is never a writable surface for any seat (BUG-143).
       // BUG-373: `verify_deliverable` may ONLY target `deskDir` or explicitly authorized dirs.
       const sharedRoot = join(dataDirCanonical, 'shared')
+      const sharedKnowledgeRoot = join(sharedRoot, 'knowledge')
+      if (isSubtreeTool && inside(sharedKnowledgeRoot, canonical)) {
+        return formatThreePartRefusal({
+          reason: '情报外联档严禁递归检索 shared/knowledge/ 知识库根；请只读取已解析且非机密的集合。',
+          impact: '已阻止通过 glob/grep 绕过集合级 classification 围栏。',
+          howToFix: '请在允许的集合路径内检索，或请主人提升密级/转移资料。',
+        })
+      }
       const controlPlane =
         sameFile(canonical, join(dataDirCanonical, 'cabinet.yaml'))
         || sameFile(canonical, join(dataDirCanonical, 'dispatches.json'))
@@ -372,7 +393,9 @@ export function checkHardGuardSync(
         ? false
         : inside(canonical, deskDirCanonical)
           || (!isWrite && !isVerifyTool && inside(canonical, ownAdvisorCanonical))
-          || (!isWrite && !isVerifyTool && inside(canonical, sharedRoot) && !inside(canonical, confidentialCanonical))
+          || (!isWrite && !isVerifyTool && inside(canonical, sharedRoot)
+            && !inside(canonical, confidentialCanonical)
+            && !inside(canonical, sharedKnowledgeRoot))
           || (!isWrite && !isVerifyTool && sameFile(canonical, join(dataDirCanonical, 'USER.md')))
           || (!isWrite && !isVerifyTool && matchedKnowledge.matched && matchedKnowledge.classification !== 'confidential')
           || (!isWrite && !isVerifyTool && allowedAttachmentSet.has(foldedCanonical))
@@ -416,7 +439,7 @@ export function checkHardGuardSync(
         return formatThreePartRefusal({
           reason: `核心档案 ${fileLabel} 禁止通过底层文件工具（${toolName}）直接改写，以免触发工作区外提权弹窗或绕过记忆防投毒闸门。`,
           impact: `本次 ${toolName} 写入已被同步拦截，原文件未修改。`,
-          howToFix: `请改用内置工具 remember_preference（支持可选 replaces 参数原地替换既有条目、免提权直写并附带一键撤回）；非主理人席位请在回复中提出建议交由主理人或主人确认。`,
+          howToFix: '请改用内置工具 remember_preference（支持可选 replaces 参数原地替换既有条目、免提权直写并附带一键撤回）；非主理人席位请在回复中提出建议交由主理人或主人确认。',
         })
       }
       if ((matchedKnowledge.matched && matchedKnowledge.readOnly === true) || isReservedKnowledgeDir(canonical)) {

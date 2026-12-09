@@ -8,20 +8,58 @@
  * @module cabinet-core/roster/deliverable-contract
  */
 import { DELIVERABLES_ROOT } from '../verify/reader.ts'
+import type { DeliverableContractState } from '../types.ts'
 
-/**
- * `draft` — the file says「草案 / draft」; `review` — the file says「待主人拍板 / for review」;
- * `confirmed` — the file declares itself final. Absent means the file never declares a state,
- * which callers must read as `confirmed` for backward compatibility (BUG-098 semantics).
- */
-export type DeliverableContractState = 'draft' | 'review' | 'confirmed'
+export type { DeliverableContractState } from '../types.ts'
 
 /** Explicit declaration line, e.g. `**状态**：已定稿` or `Status: for review`. */
 const STATE_LINE_RE = /(?:^|\n)[ \t>*_-]*(?:\*\*|__)?(?:交付状态|状态|status)(?:\*\*|__)?[ \t]*[:：][ \t]*([^\n]{1,90})/iu
-const CONFIRMED_RE = /(?<![\p{L}])(?:confirmed|approved|finali[sz]ed|final)(?![\p{L}])|已(?:定稿|确认|拍板|批准)|定稿|终稿/iu
-const EXPLICIT_REVIEW_RE = /(?<![\p{L}])(?:for[ \t]+review|in[ \t]+review|review)(?![\p{L}])|待(?:主人|你|您)?[ \t]*(?:拍板|确认|审阅|审批|核定|回填)|待回填|待补充|待核定|未定稿|草案|草稿|(?<![\p{L}])draft(?![\p{L}])/iu
-const BODY_REVIEW_RE = /(?<![\p{L}])(?:for[ \t]+review|in[ \t]+review)(?![\p{L}])|待(?:主人|你|您)?[ \t]*(?:拍板|确认|审阅|审批|核定|回填)|待回填|待补充|待核定|未定稿|草案|草稿|(?<![\p{L}])draft(?![\p{L}])/iu
-const NEGATED_OR_HISTORICAL_DRAFT_RE = /非(?:[ \t]*(?:draft|草稿|草案))+|不是(?:[ \t]*(?:draft|草稿|草案))+|(?<![\p{L}])not[ \t]+(?:a[ \t]+)?draft(?![\p{L}])|(?:从|由)(?:[ \t]*(?:draft|草稿|草案))+[ \t]*(?:阶段)?[ \t]*(?:升级|转为|变为|改为)|(?<![\p{L}])from[ \t]+draft[ \t]+to[ \t]+(?:confirmed|final)(?![\p{L}])/giu
+const CLOSED_STATE_RE = new RegExp(
+  [
+    String.raw`(?<![\p{L}])(?:archived|superseded|obsolete|void(?:ed)?|closed|cancell?ed)(?![\p{L}])`,
+    String.raw`|已关档|关档|已作废|作废|已取代|废弃|不再推进|不再执行`,
+  ].join(''),
+  'iu',
+)
+const CLOSED_BANNER_RE = /⛔[^\n]{0,30}(?:关档|作废|不再执行|不再推进)|本(?:方案|文件|文档|包|版本)[ \t]*(?:已)?(?:整体作废|已作废|作废|已关档|不再执行|不再推进|已被[^\n]{0,16}取代)/iu
+const CONFIRMED_RE = /(?<![\p{L}])(?:confirmed|approved|finali[sz]ed|final|delivered)(?![\p{L}])|已(?:定稿|确认|拍板|批准)|定稿|终稿/iu
+const EXPLICIT_REVIEW_RE = new RegExp(
+  [
+    String.raw`(?<![\p{L}])(?:for[ \t]+review|in[ \t]+review|review)(?![\p{L}])`,
+    String.raw`|待(?:主人|你|您)?[ \t]*(?:拍板|确认|审阅|审批|核定|回填)`,
+    String.raw`|待回填|待补充|待核定|未定稿|草案|草稿|(?<![\p{L}])draft(?![\p{L}])`,
+  ].join(''),
+  'iu',
+)
+const BODY_REVIEW_RE = new RegExp(
+  [
+    String.raw`(?<![\p{L}])(?:for[ \t]+review|in[ \t]+review)(?![\p{L}])`,
+    String.raw`|待(?:主人|你|您)?[ \t]*(?:拍板|确认|审阅|审批|核定|回填)`,
+    String.raw`|待回填|待补充|待核定|未定稿|草案|草稿|(?<![\p{L}])draft(?![\p{L}])`,
+  ].join(''),
+  'iu',
+)
+const NEGATED_OR_HISTORICAL_DRAFT_RE = new RegExp(
+  [
+    String.raw`非(?:[ \t]*(?:draft|草稿|草案))+|不是(?:[ \t]*(?:draft|草稿|草案))+`,
+    String.raw`|(?<![\p{L}])not[ \t]+(?:a[ \t]+)?draft(?![\p{L}])`,
+    String.raw`|(?:从|由)(?:[ \t]*(?:draft|草稿|草案))+[ \t]*(?:阶段)?[ \t]*(?:升级|转为|变为|改为)`,
+    String.raw`|(?<![\p{L}])from[ \t]+draft[ \t]+to[ \t]+(?:confirmed|final)(?![\p{L}])`,
+  ].join(''),
+  'giu',
+)
+
+/**
+ * BUG-452: True when a deliverable explicitly declares itself closed, archived, voided, or
+ * superseded (either on its primary `状态:` line or via a self-voiding banner). Closed/voided
+ * bundles must never stay in `review` or feed stale rows into「等你拍板」.
+ */
+export function isDeliverableClosedOrVoid(text: string): boolean {
+  if (text.trim() === '') return false
+  const explicit = STATE_LINE_RE.exec(text)?.[1]
+  if (explicit !== undefined && CLOSED_STATE_RE.test(explicit)) return true
+  return CLOSED_BANNER_RE.test(text)
+}
 
 function classifySnippet(text: string, allowBareReviewWord: boolean): DeliverableContractState | undefined {
   const sanitized = text.replace(NEGATED_OR_HISTORICAL_DRAFT_RE, ' ')
@@ -37,11 +75,13 @@ function classifySnippet(text: string, allowBareReviewWord: boolean): Deliverabl
 }
 
 /**
- * Classify one deliverable text. An explicit `状态/status` line wins; otherwise the whole text
- * is scanned. `draft` markers beat `confirmed` markers (never claim delivery on a mixed file).
+ * Classify one deliverable text. A closed/voided declaration wins first (terminal), then an
+ * explicit `状态/status` line; otherwise the whole text is scanned. `draft` markers beat
+ * `confirmed` markers (never claim delivery on a mixed file).
  */
 export function classifyDeliverableText(text: string): DeliverableContractState | undefined {
   if (text.trim() === '') return undefined
+  if (isDeliverableClosedOrVoid(text)) return 'confirmed'
   const explicit = STATE_LINE_RE.exec(text)?.[1]
   if (explicit !== undefined) {
     const fromLine = classifySnippet(explicit, true)

@@ -14,6 +14,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-schedule'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subagent'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-workspace'
@@ -29,7 +30,7 @@ import type { BrainHooksHandle } from './brain-hooks.ts'
 import { DispatchCoordinator } from './dispatch-coordinator.ts'
 import { DeskInboxWatcher, type InboxArrival } from './inbox-watcher.ts'
 import { MatterCoordinator } from './matter-coordinator.ts'
-import { cabinetLogger, recordCabinetTrace, type SubsystemLogger } from './observability.ts'
+import { cabinetLogger, getOptionalCtxService, recordCabinetTrace, type SubsystemLogger } from './observability.ts'
 import {
   CabinetDomainError,
   DEFAULT_COALESCE_WINDOW_MS,
@@ -37,6 +38,7 @@ import {
   TURN_INITIATING_SOURCES,
   extractAssistantText,
   isPendingQuestionCall,
+  type RunRoutineResult,
 } from './roster-shared.ts'
 import { RoutineCoordinator } from './routine-coordinator.ts'
 import { SeatLifecycleCoordinator } from './seat-lifecycle.ts'
@@ -68,6 +70,10 @@ export interface CabinetRosterOptions {
   readonly inboxDebounceMs?: number
 }
 
+/**
+ * Web-only Cordis facade (`ctx.cabinetRoster`) coordinating routines, seat lifecycle,
+ * dedicated matters, and cross-seat specialist dispatches.
+ */
 export class CabinetRosterService extends Service {
   static inject = ['cabinetHost', 'sessionController', 'workspaceRegistry', 'schedule', 'agents', 'tools']
 
@@ -95,7 +101,7 @@ export class CabinetRosterService extends Service {
     this.inboxLog = cabinetLogger(ctx, 'inbox')
     this.inboxWatcher = new DeskInboxWatcher(ctx.cabinetHost.deskDir, {
       ...(options.inboxDebounceMs !== undefined ? { debounceMs: options.inboxDebounceMs } : {}),
-      onWarn: msg => this.inboxLog.warn(msg),
+      onWarn: (msg) =>{  this.inboxLog.warn(msg) },
     })
 
     this.routines = new RoutineCoordinator({
@@ -109,10 +115,10 @@ export class CabinetRosterService extends Service {
       log: this.log,
       brainHooks: this.brainHooks,
       isAgentBusy: sid => this.isAgentBusy(sid),
-      syncDispatchTools: skipSid => this.syncDispatchTools(skipSid),
+      syncDispatchTools: (skipSid) =>{  this.syncDispatchTools(skipSid) },
       syncRoutineSchedules: () => this.routines.syncRoutineSchedules(),
       reconcileActiveMatters: () => this.matters.reconcileActiveMatters(),
-      rebindInboxWatcher: deskDir => this.inboxWatcher.rebind(deskDir),
+      rebindInboxWatcher: (deskDir) =>{  this.inboxWatcher.rebind(deskDir) },
     })
 
     this.matters = new MatterCoordinator({
@@ -120,12 +126,12 @@ export class CabinetRosterService extends Service {
       log: this.log,
       brainHooks: this.brainHooks,
       isAgentBusy: sid => this.isAgentBusy(sid),
-      syncDispatchTools: skipSid => this.syncDispatchTools(skipSid),
+      syncDispatchTools: (skipSid) =>{  this.syncDispatchTools(skipSid) },
       getDispatches: () => this.dispatches.getDispatches(),
       computeMatterStatus: (matterId, fallback) => this.dispatches.computeMatterStatus(matterId, fallback),
-      stampDispatchDeliverableDir: (sid, dirs) => this.dispatches.stampDeliverableDir(sid, dirs),
+      stampDispatchDeliverableDir: (sid, dirs) =>{  this.dispatches.stampDeliverableDir(sid, dirs) },
       interruptOpenDispatchesForMatter: matterId => this.dispatches.interruptOpenDispatchesForMatter(matterId),
-      hasPendingQuestionInteraction: sid => {
+      hasPendingQuestionInteraction: (sid) => {
         const set = this.pendingInteractions.get(sid)
         return set !== undefined && [...set].some(k => k.startsWith('question:'))
       },
@@ -142,7 +148,7 @@ export class CabinetRosterService extends Service {
       ensureSeatSession: seatId => this.seats.ensureSeatSession(seatId),
       observedDeliverableDirs: sid => this.matters.observedDeliverableDirs(sid),
       hasLiveDeliverables: (matter, extraDirs) => this.matters.hasLiveDeliverables(matter, extraDirs),
-      syncMatterFromDispatch: (record, reply) => this.matters.syncMatterFromDispatch(record, reply),
+      syncMatterFromDispatch: (record, reply) =>{  this.matters.syncMatterFromDispatch(record, reply) },
     })
 
     if (typeof ctx.on === 'function') {
@@ -152,6 +158,11 @@ export class CabinetRosterService extends Service {
         void this.seats.healProtectedArchivedSeats()
       })
     }
+
+    ctx.effect(() => this.ctx.cabinetHost.onTurnIntentChange((sid) => {
+      const live = this.ctx.agents.get(SessionId(sid))
+      if (live !== undefined) this.syncAgentEffort(live)
+    }))
 
     ctx.on('session/event', (session, event) => {
       const sid = String(session.id)
@@ -163,7 +174,7 @@ export class CabinetRosterService extends Service {
         }
         if (sourceKind === 'user') {
           this.dispatches.onHumanMessage(sid)
-          this.routines.onUserMessage(sid, extractAssistantText(event.data.content as never))
+          this.routines.onUserMessage(sid, extractAssistantText(event.data.content))
         } else if ((sourceKind as string) === 'user-question-reply') {
           const replyCallId = (event.data.source as { readonly callId?: unknown }).callId
           const pendingSet = this.pendingInteractions.get(sid)
@@ -181,7 +192,7 @@ export class CabinetRosterService extends Service {
       }
 
       if (event.type === 'assistant/message') {
-        const text = extractAssistantText(event.data.message.content as never)
+        const text = extractAssistantText(event.data.message.content)
         if (text !== '') {
           this.dispatches.onAssistantMessage(sid, text)
           this.matters.onAssistantMessage(sid, text)
@@ -190,15 +201,12 @@ export class CabinetRosterService extends Service {
       }
 
       if (event.type === 'approval/asked') {
-        const set = this.pendingInteractions.get(sid) ?? new Set<string>()
-        set.add(`approval:${String(event.data.id)}`)
-        this.pendingInteractions.set(sid, set)
-        this.dispatches.handleAsyncWaitingApproval(sid, `approval_asked:${String(event.data.toolName)}`)
+        this.recordPendingInteraction(sid, `approval:${String(event.data.id)}`, `approval_asked:${event.data.toolName}`, false)
         return
       }
 
       if (event.type === 'approval/decided') {
-        const rawOutcome = String(event.data.outcome)
+        const rawOutcome = event.data.outcome
         const outcome: 'approved' | 'rejected' = rawOutcome === 'allowed-once' ? 'approved' : 'rejected'
         this.pendingInteractions.get(sid)?.delete(`approval:${String(event.data.id)}`)
         this.dispatches.handleApprovalDecided(sid, outcome)
@@ -206,12 +214,9 @@ export class CabinetRosterService extends Service {
       }
 
       if (isPendingQuestionCall(event)) {
-        const callId = String((event.data as { callId?: unknown; id?: unknown }).callId ?? (event.data as { id?: unknown }).id ?? 'q')
-        const set = this.pendingInteractions.get(sid) ?? new Set<string>()
-        set.add(`question:${callId}`)
-        this.pendingInteractions.set(sid, set)
-        this.dispatches.handleAsyncWaitingApproval(sid, 'ask_user_question')
-        this.matters.markMatterPendingQuestion(sid)
+        const qData = event.data as { readonly callId?: unknown; readonly id?: unknown }
+        const callId = typeof qData.callId === 'string' ? qData.callId : (typeof qData.id === 'string' ? qData.id : 'q')
+        this.recordPendingInteraction(sid, `question:${callId}`, 'ask_user_question', true)
         return
       }
 
@@ -221,8 +226,10 @@ export class CabinetRosterService extends Service {
       }
 
       if (event.type === 'tool/call') {
-        const observed = this.matters.noteDeliverableArgs(sid, (event.data as { arguments?: unknown }).arguments)
-        this.dispatches.noteDispatchMilestone(sid, String((event.data as { name?: unknown }).name ?? ''), observed.length > 0)
+        const callData = event.data as { readonly name?: unknown; readonly arguments?: unknown }
+        const observed = this.matters.noteDeliverableArgs(sid, callData.arguments)
+        const toolName = typeof callData.name === 'string' ? callData.name : ''
+        this.dispatches.noteDispatchMilestone(sid, toolName, observed.length > 0)
         return
       }
 
@@ -242,14 +249,15 @@ export class CabinetRosterService extends Service {
       }
 
       if ((event as { type: string }).type === 'tool/ptc-dispatch') {
-        const ptc = event.data as { readonly name?: unknown; readonly subCallId?: unknown; readonly isError?: unknown; readonly content?: unknown }
+        const ptc = event.data as {
+          readonly name?: unknown
+          readonly subCallId?: unknown
+          readonly isError?: unknown
+          readonly content?: unknown
+        }
         if (ptc.name === 'ask_user_question' && ptc.isError !== true && isPendingQuestionResult(ptc.content)) {
-          const subId = String(ptc.subCallId ?? 'q')
-          const set = this.pendingInteractions.get(sid) ?? new Set<string>()
-          set.add(`question:${subId}`)
-          this.pendingInteractions.set(sid, set)
-          this.dispatches.handleAsyncWaitingApproval(sid, 'ask_user_question')
-          this.matters.markMatterPendingQuestion(sid)
+          const subId = typeof ptc.subCallId === 'string' ? ptc.subCallId : 'q'
+          this.recordPendingInteraction(sid, `question:${subId}`, 'ask_user_question', true)
         }
         return
       }
@@ -320,46 +328,100 @@ export class CabinetRosterService extends Service {
 
   // --- Public facade delegations (100% API-compatible) ---
 
+  /**
+   * Return the most recent seat reconciliation error message, if any.
+   * @returns Error message string or `undefined`.
+   */
   getReconcileError(): string | undefined {
     return this.seats.getReconcileError()
   }
 
+  /**
+   * List all persisted and active dispatch records.
+   * @returns Read-only snapshot of dispatch records.
+   */
   getDispatches(): readonly DispatchRecord[] {
     return this.dispatches.getDispatches()
   }
 
+  /**
+   * List dispatches currently queued, running, or waiting on human approval.
+   * @returns Read-only snapshot of active dispatch records.
+   */
   getActiveDispatches(): readonly DispatchRecord[] {
     return this.dispatches.getActiveDispatches()
   }
 
+  /**
+   * Dismiss a historical or completed dispatch record by ID.
+   * @param dispatchId - Dispatch record identifier.
+   * @returns `true` if a record was found and dismissed.
+   */
   dismissDispatch(dispatchId: string): boolean {
     return this.dispatches.dismissDispatch(dispatchId)
   }
 
+  /**
+   * Return newly arrived files detected in `<deskDir>/inbox/`.
+   * @returns Snapshot of pending `InboxArrival` items.
+   */
   getInboxArrivals(): readonly InboxArrival[] {
     return this.inboxWatcher.getNewArrivals()
   }
 
+  /**
+   * Return inbox files whose extension is not supported by the watcher.
+   * @returns Up to 20 ignored file names for an explicit UI notice.
+   */
+  getIgnoredInboxFiles(): readonly string[] {
+    return this.inboxWatcher.getIgnoredInboxFiles()
+  }
+
+  /** Immediately scan `<deskDir>/inbox/` for unprocessed file arrivals. */
   scanInboxNow(): void {
     this.inboxWatcher.scanNow(false)
   }
 
+  /**
+   * Find an inbox arrival entry by its ID or relative path.
+   * @param idOrPath - Arrival ID or relative path under `inbox/`.
+   * @returns Matching `InboxArrival` or `undefined`.
+   */
   findInboxArrival(idOrPath: string): InboxArrival | undefined {
     return this.inboxWatcher.findArrival(idOrPath)
   }
 
+  /**
+   * Mark an inbox arrival as dismissed so it is no longer surfaced for dispatch.
+   * @param idOrPath - Arrival ID or relative path under `inbox/`.
+   * @returns `true` if the entry existed and was dismissed.
+   */
   dismissInboxArrival(idOrPath: string): boolean {
     return this.inboxWatcher.dismiss(idOrPath)
   }
 
+  /**
+   * Mark an inbox arrival as dispatched into a workflow or matter.
+   * @param idOrPath - Arrival ID or relative path under `inbox/`.
+   * @returns `true` if the entry existed and was marked dispatched.
+   */
   markInboxArrivalDispatched(idOrPath: string): boolean {
     return this.inboxWatcher.markDispatched(idOrPath)
   }
 
+  /**
+   * Return whether the active desk inbox watcher is running.
+   * @returns `true` when inbox watching is active.
+   */
   isInboxWatching(): boolean {
     return this.inboxWatcher.isWatching
   }
 
+  /**
+   * Record a user's answer to pending checklist items on a dedicated Matter.
+   * @param input - Matter identifier plus optional item identifier and answer text.
+   * @returns Updated `MatterRecord`.
+   */
   answerMatterPendingItems(input: {
     readonly matterId: string
     readonly itemId?: string
@@ -368,77 +430,159 @@ export class CabinetRosterService extends Service {
     return this.matters.answerMatterPendingItems(input)
   }
 
+  /**
+   * Re-validate active Matters against deliverables and archive states on disk.
+   * @returns Number of Matters updated during reconciliation.
+   */
   reconcileActiveMatters(): number {
     return this.matters.reconcileActiveMatters()
   }
 
+  /**
+   * Reconcile manifest seats against live DSH sessions and bind primary/seat roots.
+   * @returns Promise settled once reconciliation finishes.
+   */
   reconcileSeats(): Promise<void> {
     return this.seats.reconcileSeats()
   }
 
+  /**
+   * List all declarative Cabinet Routines stored in `<cabinetHome>/shared/routines.json`.
+   * @returns Read-only snapshot of `RoutineSpec` items.
+   */
   getRoutines(): readonly RoutineSpec[] {
     return this.routines.getRoutines()
   }
 
+  /**
+   * Return the first enabled `desk-inbox` routine, if configured.
+   * @returns Matching `RoutineSpec` or `undefined`.
+   */
   findEnabledInboxRoutine(): RoutineSpec | undefined {
     return this.routines.findEnabledInboxRoutine()
   }
 
+  /**
+   * Synchronize enabled schedule routines onto native DSH `ctx.schedule`.
+   * @returns Map of per-routine sync errors keyed by routine ID.
+   */
   syncRoutineSchedules(): Promise<ReadonlyMap<string, string>> {
     return this.routines.syncRoutineSchedules()
   }
 
+  /**
+   * Enable or pause a declarative Cabinet Routine by ID.
+   * @param id - Routine identifier.
+   * @param enabled - Desired enabled state.
+   * @returns Updated `RoutineSpec`, or `undefined` if not found.
+   */
   toggleRoutine(id: string, enabled: boolean): Promise<RoutineSpec | undefined> {
     return this.routines.toggleRoutine(id, enabled)
   }
 
+  /**
+   * Validate, save, and schedule a new declarative Cabinet Routine.
+   * @param raw - Untrusted routine creation payload.
+   * @returns Newly persisted `RoutineSpec`.
+   */
   createRoutine(raw: unknown): Promise<RoutineSpec> {
     return this.routines.createRoutine(raw)
   }
 
+  /**
+   * Delete a declarative Cabinet Routine and remove its native DSH schedules.
+   * @param id - Routine identifier.
+   * @returns `true` if a routine was removed.
+   */
   deleteRoutine(id: string): Promise<boolean> {
     return this.routines.deleteRoutine(id)
   }
 
+  /**
+   * Execute a declarative Cabinet Routine immediately (`runRoutineNow`).
+   * @param queryOrId - Routine ID or search query.
+   * @param triggerContext - Optional contextual prompt snippet passed to the routine run.
+   * @param trigger - Optional trigger metadata (`kind` and `files`).
+   * @returns Structured `RunRoutineResult`.
+   */
   runRoutineNow(
     queryOrId: string,
     triggerContext?: string,
     trigger?: { readonly kind: RoutineTriggerKind; readonly files?: readonly string[] },
-  ): Promise<{
-    readonly routine: RoutineSpec
-    readonly sessionId?: string
-    readonly seatId: string
-    readonly skipped?: boolean
-    readonly notice?: string
-  }> {
+  ): Promise<RunRoutineResult> {
     return this.routines.runRoutineNow(queryOrId, triggerContext, trigger)
   }
 
+  /**
+   * Lazy-materialize (or reuse existing unarchived) native root session for an enabled seat.
+   * @param seatId - Seat identifier.
+   * @returns Bound root session ID.
+   */
   ensureSeatSession(seatId: string): Promise<string> {
     return this.seats.ensureSeatSession(seatId)
   }
 
+  /**
+   * Check whether a bound seat session currently has active turns or pending interactions.
+   * @param seatId - Seat identifier.
+   * @returns Busy status and optional machine-readable reason.
+   */
   isSeatBusy(seatId: string): { readonly busy: boolean; readonly reason?: string } {
     return this.seats.isSeatBusy(seatId)
   }
 
+  /**
+   * Align a bound seat's native session with its configured preset, rotating when non-blank.
+   * @param seatId - Seat identifier.
+   * @returns Rotation flag and optional `SeatRotationOutcome`.
+   */
   syncSeatPresetOrRotate(seatId: string): Promise<{ readonly rotated: boolean; readonly outcome?: SeatRotationOutcome }> {
     return this.seats.syncSeatPresetOrRotate(seatId)
   }
 
+  /**
+   * Re-sync a bound seat's live session reasoningEffort with its latest seat capabilities (BUG-446).
+   * @param seatId - Seat identifier.
+   */
+  syncSeatEffort(seatId: string): void {
+    const seat = this.ctx.cabinetHost.getSeatById(seatId)
+    if (seat?.currentSessionId === undefined || seat.disabled === true) return
+    const live = this.ctx.agents.list().find(a => String(a.id) === seat.currentSessionId)
+    if (live !== undefined) this.syncAgentEffort(live)
+  }
+
+  /**
+   * Execute 6-step lossless session rotation onto a fresh native root session for `seatId`.
+   * @param seatId - Seat identifier.
+   * @param targetDeskDir - Optional replacement clean desk directory.
+   * @returns Completed `SeatRotationOutcome`.
+   */
   rotateSeat(seatId: string, targetDeskDir?: string): Promise<SeatRotationOutcome> {
     return this.seats.rotateSeat(seatId, targetDeskDir)
   }
 
+  /**
+   * Relocate the cabinet clean desk directory and rotate active seats onto the new workspace.
+   * @param newDeskDir - Destination directory path.
+   * @returns List of `SeatRotationOutcome` results from relocated seats.
+   */
   relocateDeskDir(newDeskDir: string): Promise<readonly SeatRotationOutcome[]> {
     return this.seats.relocateDeskDir(newDeskDir)
   }
 
-  /** BUG-437: file-migration counts for the most recent `relocateDeskDir`. */
+  /**
+   * BUG-437: Return file-migration counts for the most recent `relocateDeskDir`.
+   * @returns Counts of migrated and skipped files, or `undefined` if none occurred.
+   */
   getLastDeskMigration(): { readonly migratedFiles: number; readonly skippedConflicts: number } | undefined {
     return this.seats.getLastDeskMigration()
   }
 
+  /**
+   * Open or reuse a clean, isolated dedicated Matter root session (`一事一专会话`).
+   * @param input - Matter creation parameters (`title`, `brief`, `originSessionId`, and optional dispatch hint).
+   * @returns Opened or reused `MatterRecord` and `reused` indicator.
+   */
   openMatter(input: {
     readonly title: string
     readonly brief: string
@@ -450,63 +594,111 @@ export class CabinetRosterService extends Service {
     return this.matters.openMatter(input)
   }
 
+  /**
+   * Archive a dedicated Matter, interrupting open dispatches and optionally archiving its native session.
+   * @param matterId - Matter identifier.
+   * @param opts - Optional flags controlling native workspace archive sync.
+   * @returns Archived `MatterRecord`.
+   */
   closeAndArchiveMatter(matterId: string, opts?: { readonly skipWorkspaceArchive?: boolean }): Promise<MatterRecord> {
     return this.matters.closeAndArchiveMatter(matterId, opts)
   }
 
+  /**
+   * Reopen an archived Matter back into its active lifecycle state.
+   * @param matterId - Matter identifier.
+   * @param opts - Optional flags controlling native workspace unarchive sync.
+   * @returns Reopened `MatterRecord`.
+   */
   reopenMatter(matterId: string, opts?: { readonly skipWorkspaceUnarchive?: boolean }): Promise<MatterRecord> {
     return this.matters.reopenMatter(matterId, opts)
   }
 
+  /**
+   * Interrupt any active or waiting dispatches belonging to `matterId`.
+   * @param matterId - Matter identifier.
+   * @returns Number of open dispatches marked interrupted.
+   */
   interruptOpenDispatchesForMatter(matterId: string): number {
     return this.dispatches.interruptOpenDispatchesForMatter(matterId)
   }
 
   // --- Agent busy checks, tool binding & preset enforcement ---
 
-  private isAgentBusy(sessionId: string): { readonly busy: boolean; readonly reason?: string } {
+  private static isPassiveScheduleNotice(item: unknown): boolean {
+    const msg = item as {
+      readonly source?: { readonly kind?: unknown }
+      readonly content?: readonly { readonly type?: unknown; readonly text?: unknown }[]
+    }
+    if (msg.source?.kind !== 'schedule') return false
+    const first = msg.content?.[0]
+    return first?.type === 'text' && typeof first.text === 'string' && first.text.startsWith('[SCHEDULE CHANGE]')
+  }
+
+  private recordPendingInteraction(sid: string, key: string, reason: string, pendingQuestion: boolean): void {
+    const set = this.pendingInteractions.get(sid) ?? new Set<string>()
+    set.add(key)
+    this.pendingInteractions.set(sid, set)
+    this.dispatches.handleAsyncWaitingApproval(sid, reason)
+    if (pendingQuestion) this.matters.markMatterPendingQuestion(sid)
+  }
+
+  private resolveLiveBusyCandidate(sessionId: string):
+    | { readonly kind: 'busy'; readonly result: { readonly busy: boolean; readonly reason?: string } }
+    | { readonly kind: 'agent'; readonly agent: Agent | undefined } {
     const pending = this.pendingInteractions.get(sessionId)
     if (pending !== undefined && pending.size > 0) {
-      return { busy: true, reason: 'pending_user_interaction' }
+      return { kind: 'busy', result: { busy: true, reason: 'pending_user_interaction' } }
     }
-    const live = this.ctx.agents.list().find(a => String(a.id) === sessionId)
+    return { kind: 'agent', agent: this.ctx.agents.list().find(a => String(a.id) === sessionId) }
+  }
+
+  private isAgentBusy(sessionId: string): { readonly busy: boolean; readonly reason?: string } {
+    const target = this.resolveLiveBusyCandidate(sessionId)
+    if (target.kind === 'busy') return target.result
+    const live = target.agent
     if (live === undefined) return { busy: false }
     if (live.status === 'running') return { busy: true, reason: 'running' }
-    if (live.inbox.nextTurn.length > 0 || live.inbox.nextStep.length > 0) {
+    const hasActionableTurn = live.inbox.nextTurn.some(item => !CabinetRosterService.isPassiveScheduleNotice(item))
+    const hasActionableStep = live.inbox.nextStep.some(item => !CabinetRosterService.isPassiveScheduleNotice(item))
+    if (hasActionableTurn || hasActionableStep) {
       return { busy: true, reason: 'non_empty_inbox' }
     }
     return { busy: false }
   }
 
   private isSeatBusyWithUser(sessionId: string): { readonly busy: boolean; readonly reason?: string } {
-    const pending = this.pendingInteractions.get(sessionId)
-    if (pending !== undefined && pending.size > 0) {
-      return { busy: true, reason: 'pending_user_interaction' }
-    }
-    const live = this.ctx.agents.list().find(a => String(a.id) === sessionId)
+    const target = this.resolveLiveBusyCandidate(sessionId)
+    if (target.kind === 'busy') return target.result
+    const live = target.agent
     if (live === undefined) return { busy: false }
     const turnSource = this.activeTurnSource.get(sessionId)
     if (live.status === 'running' && turnSource !== 'cabinet-consult') {
       return { busy: true, reason: turnSource === 'user' ? 'human_1v1_turn' : 'running' }
     }
-    if (live.inbox.nextStep.length > 0) {
+    if (live.inbox.nextStep.some(item => !CabinetRosterService.isPassiveScheduleNotice(item))) {
       return { busy: true, reason: 'non_empty_step_inbox' }
     }
     if (live.inbox.nextTurn.length > 0) {
       const hasNonConsult = live.inbox.nextTurn.some((item) => {
+        if (CabinetRosterService.isPassiveScheduleNotice(item)) return false
         const rec = item as { readonly source?: { readonly kind?: unknown } }
-        return rec?.source?.kind !== 'cabinet-consult'
+        return rec.source?.kind !== 'cabinet-consult'
       })
       if (hasNonConsult) return { busy: true, reason: 'non_empty_user_inbox' }
     }
     return { busy: false }
   }
 
+  /**
+   * Synchronize dispatch, open-matter, effort, and preset bindings across all live root sessions.
+   * @param skipPresetSessionId - Optional session ID exempted from preset enforcement during live rotation.
+   */
   syncDispatchTools(skipPresetSessionId?: string): void {
     const host = this.ctx.cabinetHost
     for (const agent of this.ctx.agents.list()) {
       const sid = String(agent.id)
-      if (agent.session?.header?.origin === 'subagent') continue
+      if (agent.session.header.origin === 'subagent') continue
       const seat = host.resolveEffectiveSeat(agent)
       const role = host.classifySessionRole(agent)
       const shouldHave = seat.canDispatch && seat.disabled !== true
@@ -537,7 +729,7 @@ export class CabinetRosterService extends Service {
   private bindDispatchTool(agent: Agent): void {
     const sid = String(agent.id)
     if (this.dispatchDisposers.has(sid)) return
-    if (agent.session?.header?.origin === 'subagent') return
+    if (agent.session.header.origin === 'subagent') return
     const seat = this.ctx.cabinetHost.resolveEffectiveSeat(agent)
     if (!seat.canDispatch || seat.disabled === true) return
     this.dispatchDisposers.set(sid, this.dispatches.createDispatchTool(agent, seat))
@@ -547,7 +739,7 @@ export class CabinetRosterService extends Service {
     const host: CabinetHostService = this.ctx.cabinetHost
     const sid = String(agent.id)
     if (this.openMatterDisposers.has(sid)) return
-    if (agent.session?.header?.origin === 'subagent') return
+    if (agent.session.header.origin === 'subagent') return
     if (host.classifySessionRole(agent) === 'matter') return
     const seat = host.resolveEffectiveSeat(agent)
     if (!seat.canDispatch || seat.disabled === true || !this.seats.isPrimarySeatId(seat.id)) return
@@ -622,89 +814,142 @@ export class CabinetRosterService extends Service {
     this.openMatterDisposers.set(sid, dispose)
   }
 
-  private bindPrimaryEffort(agent: Agent): void {
-    const sid = String(agent.id)
-    if (this.effortDisposers.has(sid)) return
-    if (agent.session?.header?.origin === 'subagent') return
-    if (typeof agent.ctx?.on !== 'function') return
-
+  private resolveEffortProfileTarget(agent: Agent): {
+    readonly seat: ReturnType<CabinetHostService['resolveEffectiveSeat']>
+    readonly caps: ReturnType<typeof resolveEffectiveCapabilities>
+    readonly isPrimary: boolean
+  } | undefined {
     const seat = this.ctx.cabinetHost.resolveEffectiveSeat(agent)
-    if (seat.disabled === true) return
+    if (seat.disabled === true) return undefined
     const caps = resolveEffectiveCapabilities(seat)
     const isPrimary = this.seats.isPrimarySeatId(seat.id)
     const hasProfileOverride = caps.reasoningEffort !== 'inherit' || caps.maxTokens !== undefined
-    if (!isPrimary && !hasProfileOverride) return
+    if (!isPrimary && !hasProfileOverride) return undefined
+    return { seat, caps, isPrimary }
+  }
 
+  private syncAgentEffort(agent: Agent): void {
+    const sid = String(agent.id)
+    if (agent.session.header.origin === 'subagent') return
+    if (typeof agent.model.current !== 'function' || typeof agent.model.select !== 'function') return
+
+    const target = this.resolveEffortProfileTarget(agent)
+    if (target === undefined) return
+    const { seat, caps, isPrimary } = target
+
+    const current = agent.model.current()
+    if (current === undefined) return
+    const fromEffort = current.reasoningEffort !== undefined ? String(current.reasoningEffort) : undefined
+    const recordOnce = (applied: boolean, toEffort: string | undefined, reason: string): void => {
+      const key = `${String(applied)}:${toEffort ?? ''}:${reason}`
+      if (this.effortTraceKey.get(sid) === key) return
+      this.effortTraceKey.set(sid, key)
+      recordCabinetTrace(agent.session, 'plugin:cabinet/effort-override', {
+        applied,
+        seatId: seat.id,
+        ...(fromEffort !== undefined ? { from: fromEffort } : {}),
+        ...(toEffort !== undefined ? { to: toEffort } : {}),
+        reason,
+      }, { logger: this.log })
+    }
+    if (current.reasoningEffort === ReasoningEffortId('off')) {
+      recordOnce(false, fromEffort, 'model_off')
+      return
+    }
+    const turnIntent = this.ctx.cabinetHost.getTurnIntent(sid)
+    if (turnIntent.depthMode === 'deep') {
+      const isAlreadyDeep = current.reasoningEffort === ReasoningEffortId('high') || current.reasoningEffort === ReasoningEffortId('max')
+      recordOnce(!isAlreadyDeep, isAlreadyDeep ? (fromEffort ?? 'high') : 'high', 'user_deep_mode')
+      if (!isAlreadyDeep) agent.model.select({ ...current, reasoningEffort: ReasoningEffortId('high') })
+      return
+    }
+    if (turnIntent.explicitDepth === true) {
+      const needsLower = current.reasoningEffort !== ReasoningEffortId('low')
+      recordOnce(needsLower, 'low', 'user_quick_mode')
+      if (needsLower) agent.model.select({ ...current, reasoningEffort: ReasoningEffortId('low') })
+      return
+    }
+    // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
+    const own = agent.session.ownEvents()
+    // BUG-446: distinguish our own host-applied `model/selection` (immediately preceded by a matching
+    // `plugin:cabinet/effort-override(applied: true, to)` trace) from genuine explicit user selection.
+    let hasExplicitUserChoice = false
+    let pendingHostAppliedTo: string | undefined
+    for (const ev of own) {
+      const rec = ev as {
+        readonly type?: string
+        readonly data?: {
+          readonly reasoningEffort?: unknown
+          readonly applied?: unknown
+          readonly to?: unknown
+        }
+      }
+      if (rec.type === 'plugin:cabinet/effort-override') {
+        if (rec.data?.applied === true && typeof rec.data.to === 'string') {
+          pendingHostAppliedTo = rec.data.to
+        }
+        continue
+      }
+      if (rec.type === 'model/selection' && typeof rec.data?.reasoningEffort === 'string' && rec.data.reasoningEffort.length > 0) {
+        if (pendingHostAppliedTo !== undefined && rec.data.reasoningEffort === pendingHostAppliedTo) {
+          pendingHostAppliedTo = undefined
+        } else {
+          hasExplicitUserChoice = true
+        }
+      }
+    }
+    if (hasExplicitUserChoice) {
+      recordOnce(false, fromEffort, 'explicit_user_choice')
+      return
+    }
+    if (caps.reasoningEffort === 'inherit') return
+    const targetEffort = caps.reasoningEffort
+    const reason = isPrimary && targetEffort === 'low' ? 'primary_default_low' : `seat_profile_${targetEffort}`
+    const needsApply = current.reasoningEffort !== ReasoningEffortId(targetEffort)
+    recordOnce(needsApply, targetEffort, reason)
+    if (needsApply) agent.model.select({ ...current, reasoningEffort: ReasoningEffortId(targetEffort) })
+  }
+
+  private bindPrimaryEffort(agent: Agent): void {
+    const sid = String(agent.id)
+    if (this.effortDisposers.has(sid)) return
+    if (agent.session.header.origin === 'subagent') return
+
+    const target = this.resolveEffortProfileTarget(agent)
+    if (target === undefined) return
+    const { caps } = target
+
+    this.syncAgentEffort(agent)
+
+    const maxTokens = caps.maxTokens
+    if (maxTokens === undefined || typeof agent.ctx.on !== 'function') return
     const dispose = agent.ctx.on('agent/request', async (_payload, next) => {
       const cfg = await next()
-      const withTokens = caps.maxTokens !== undefined && cfg.maxTokens === undefined
-        ? { ...cfg, maxTokens: caps.maxTokens }
-        : cfg
-      const fromEffort = withTokens.reasoningEffort !== undefined ? String(withTokens.reasoningEffort) : undefined
-      const recordOnce = (applied: boolean, toEffort: string | undefined, reason: string): void => {
-        const key = `${String(applied)}:${toEffort ?? ''}:${reason}`
-        if (this.effortTraceKey.get(sid) === key) return
-        this.effortTraceKey.set(sid, key)
-        recordCabinetTrace(agent.session, 'plugin:cabinet/effort-override', {
-          applied,
-          seatId: seat.id,
-          ...(fromEffort !== undefined ? { from: fromEffort } : {}),
-          ...(toEffort !== undefined ? { to: toEffort } : {}),
-          reason,
-        }, { logger: this.log })
-      }
-      if (withTokens.reasoningEffort === ReasoningEffortId('off')) {
-        recordOnce(false, fromEffort, 'model_off')
-        return withTokens
-      }
-      const turnIntent = this.ctx.cabinetHost.getTurnIntent(sid)
-      if (turnIntent.depthMode === 'deep') {
-        const isAlreadyDeep = withTokens.reasoningEffort === ReasoningEffortId('high') || withTokens.reasoningEffort === ReasoningEffortId('max')
-        recordOnce(!isAlreadyDeep, isAlreadyDeep ? (fromEffort ?? 'high') : 'high', 'user_deep_mode')
-        return isAlreadyDeep ? withTokens : { ...withTokens, reasoningEffort: ReasoningEffortId('high') }
-      }
-      if (turnIntent.explicitDepth === true) {
-        const needsLower = withTokens.reasoningEffort !== ReasoningEffortId('low')
-        recordOnce(needsLower, 'low', 'user_quick_mode')
-        return needsLower ? { ...withTokens, reasoningEffort: ReasoningEffortId('low') } : withTokens
-      }
-      const own = typeof agent.session?.ownEvents === 'function' ? agent.session.ownEvents() : []
-      const hasExplicitUserChoice = own.some((ev) => {
-        const rec = ev as { readonly type?: string; readonly data?: { readonly reasoningEffort?: unknown } }
-        return rec.type === 'model/selection'
-          && typeof rec.data?.reasoningEffort === 'string'
-          && rec.data.reasoningEffort.length > 0
-      })
-      if (hasExplicitUserChoice) {
-        recordOnce(false, fromEffort, 'explicit_user_choice')
-        return withTokens
-      }
-      if (caps.reasoningEffort === 'inherit') return withTokens
-      const targetEffort = caps.reasoningEffort
-      const reason = isPrimary && targetEffort === 'low' ? 'primary_default_low' : `seat_profile_${targetEffort}`
-      recordOnce(true, targetEffort, reason)
-      return { ...withTokens, reasoningEffort: ReasoningEffortId(targetEffort) }
+      return cfg.maxTokens === undefined ? { ...cfg, maxTokens } : cfg
     }, { prepend: true })
     this.effortDisposers.set(sid, dispose)
   }
 
   private enforceSeatPreset(agent: Agent, observedPreset?: string): void {
-    if (agent.session?.header?.origin === 'subagent') return
+    if (agent.session.header.origin === 'subagent') return
     const sid = String(agent.id)
     const seat = this.ctx.cabinetHost.getManifest().seats.find(s => s.currentSessionId === sid)
     if (seat === undefined || seat.disabled === true) return
-    const own = typeof agent.session?.ownEvents === 'function' ? agent.session.ownEvents() : []
+    // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
+    const own = agent.session.ownEvents()
     if (own.some(e => (e as { type?: string }).type === 'turn/start')) return
     let loggedPreset: string | undefined
     for (const ev of own) {
       const rec = ev as { type?: string; data?: { agentPreset?: unknown } }
       if (rec.type === 'agent-preset/selected' && typeof rec.data?.agentPreset === 'string') loggedPreset = rec.data.agentPreset
     }
-    const proj = this.ctx.get('sessionProjections' as never) as { stateOf?: (s: unknown, k: string) => unknown } | undefined
-    const projPreset = proj?.stateOf?.(agent.session, 'agentPreset')
-    const current = observedPreset ?? loggedPreset ?? (typeof projPreset === 'string' ? projPreset : undefined) ?? agent.session?.header?.agentPreset
+    const ap = getOptionalCtxService(this.ctx, 'agentPresets') as {
+      presetForSession?: (s: unknown) => string | null
+      select?: (a: Agent, p: string) => Promise<string>
+    } | undefined
+    const projPreset = typeof ap?.presetForSession === 'function' ? ap.presetForSession(agent.session) : null
+    const current = observedPreset ?? loggedPreset ?? (typeof projPreset === 'string' ? projPreset : undefined) ?? agent.session.header.agentPreset
     if (typeof current !== 'string' || current === seat.preset) return
-    const ap = this.ctx.get('agentPresets' as never) as { select?: (a: Agent, p: string) => Promise<string> } | undefined
     if (typeof ap?.select === 'function') {
       void ap.select(agent, seat.preset).catch((err: unknown) => {
         this.log.warn(`failed to restore seat preset (${seat.id} -> ${seat.preset}): ${err instanceof Error ? err.message : String(err)}`)

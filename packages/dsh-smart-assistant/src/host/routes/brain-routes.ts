@@ -25,6 +25,7 @@ import {
   saveMemoryProposals,
   updateCommitmentsMarkdown,
   type MemoryProposalRecord,
+  type SafeBoundaryFs,
 } from 'cabinet-core'
 import type { CabinetHostService } from '../service.ts'
 import {
@@ -32,6 +33,7 @@ import {
   jsonRes,
   openBrainBoundary,
   readBrainFile,
+  readIdAndActionBody,
   readJsonBody,
   resolveEditableBrainKey,
   seatIdFromBrainKey,
@@ -119,20 +121,14 @@ export async function handleConflict(host: CabinetHostService, request: Request)
     if (resolution === 'accept_proposed') {
       // BUG-169: accepting an externally-sourced claim overwrites the principal's standing rule;
       // the server must not take any client's word for it without the explicit acknowledgement flag.
-      if (target.untrusted === true && body.confirmUntrusted !== true) {
+      if (target.untrusted && body.confirmUntrusted !== true) {
         return jsonRes({ ok: false, error: 'This conflict came from an untrusted external source; resend with confirmUntrusted: true after the principal acknowledged it.' }, 409)
       }
-      // BUG-291: unknown/deleted targetFile must be rejected with 403, never degraded to shared/MEMORY.md.
-      const canonicalKey = resolveEditableBrainKey(host, target.targetFile)
-      if (canonicalKey === undefined) {
-        return jsonRes({ ok: false, error: `Target file not allowed: ${target.targetFile}` }, 403)
-      }
-      const boundary = openBrainBoundary(host, true)
-      if (boundary === undefined) return jsonRes({ ok: false, error: 'cabinet data directory unavailable.' }, 500)
-      const read = readBrainFile(boundary, canonicalKey)
-      if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
+      const targetDoc = openEditableBrainTarget(host, target.targetFile)
+      if (!targetDoc.ok) return targetDoc.response
+      const { canonicalKey, boundary, currentText } = targetDoc
       const applied = applyConflictClaim({
-        currentText: read.kind === 'ok' ? read.content : '',
+        currentText,
         existingClaim: target.existingClaim,
         proposedClaim: target.proposedClaim,
         fileLabel: canonicalKey,
@@ -155,22 +151,43 @@ export async function handleConflict(host: CabinetHostService, request: Request)
   })
 }
 
+function openEditableBrainTarget(
+  host: CabinetHostService,
+  rawTargetFile: string,
+):
+  | { readonly ok: true; readonly canonicalKey: string; readonly boundary: SafeBoundaryFs; readonly currentText: string }
+  | { readonly ok: false; readonly response: Response } {
+  // BUG-291: unknown/deleted targetFile must be rejected with 403, never degraded to shared/MEMORY.md.
+  const canonicalKey = resolveEditableBrainKey(host, rawTargetFile)
+  if (canonicalKey === undefined) {
+    return { ok: false, response: jsonRes({ ok: false, error: `Target file not allowed: ${rawTargetFile}` }, 403) }
+  }
+  const boundary = openBrainBoundary(host, true)
+  if (boundary === undefined) {
+    return { ok: false, response: jsonRes({ ok: false, error: 'cabinet data directory unavailable.' }, 500) }
+  }
+  const read = readBrainFile(boundary, canonicalKey)
+  if (read.kind === 'refused') {
+    return { ok: false, response: jsonRes({ ok: false, error: read.error }, read.status) }
+  }
+  return { ok: true, canonicalKey, boundary, currentText: read.kind === 'ok' ? read.content : '' }
+}
+
 export async function handleMemoryProposal(host: CabinetHostService, request: Request): Promise<Response> {
-  const body = await readJsonBody(request)
-  if (body === undefined || typeof body.id !== 'string' || body.id.trim() === '') {
-    return jsonRes({ ok: false, error: 'id and action are required.' }, 400)
-  }
-  const action = body.action
-  if (action !== 'confirm' && action !== 'revert' && action !== 'dismiss') {
-    return jsonRes({ ok: false, error: 'action must be confirm, revert, or dismiss.' }, 400)
-  }
+  const parsed = await readIdAndActionBody(
+    request,
+    ['confirm', 'revert', 'dismiss'] as const,
+    'action must be confirm, revert, or dismiss.',
+  )
+  if (!parsed.ok) return parsed.response
+  const { id: proposalId, action, body } = parsed
   return host.withBrainWriteLock('brain:all', async () => {
     const loaded = loadMemoryProposals(host.dataDir)
     if (loaded.kind !== 'ok') return jsonRes({ ok: false, error: 'memory-proposals.json unreadable.' }, 500)
-    const idx = loaded.value.findIndex(p => p.id === body.id)
-    if (idx === -1) return jsonRes({ ok: false, error: `Memory proposal not found: ${body.id}` }, 404)
+    const idx = loaded.value.findIndex(p => p.id === proposalId)
+    const target = idx !== -1 ? loaded.value[idx] : undefined
+    if (target === undefined) return jsonRes({ ok: false, error: `Memory proposal not found: ${proposalId}` }, 404)
 
-    const target = loaded.value[idx]!
     const canonicalKey = resolveEditableBrainKey(host, target.targetFile)
     if (canonicalKey === undefined) {
       return jsonRes({ ok: false, error: `Target file not allowed: ${target.targetFile}` }, 403)
@@ -183,11 +200,12 @@ export async function handleMemoryProposal(host: CabinetHostService, request: Re
       if (target.status !== 'pending') {
         return jsonRes({ ok: false, error: `Proposal ${target.id} is not pending (${target.status}).` }, 409)
       }
-      const boundary = openBrainBoundary(host, true)
-      if (boundary === undefined) return jsonRes({ ok: false, error: 'cabinet data directory unavailable.' }, 500)
-      const read = readBrainFile(boundary, canonicalKey)
-      if (read.kind === 'refused') return jsonRes({ ok: false, error: read.error }, read.status)
-      const current = read.kind === 'ok' ? read.content : ''
+      if (target.untrustedContext && body.confirmUntrusted !== true) {
+        return jsonRes({ ok: false, error: 'This proposal came from an untrusted external source; confirm it explicitly first.' }, 409)
+      }
+      const targetDoc = openEditableBrainTarget(host, canonicalKey)
+      if (!targetDoc.ok) return targetDoc.response
+      const { boundary, currentText: current } = targetDoc
       // BUG-421: confirming an untrusted/pinned proposal must still stop at same-heading conflicts
       // inside the write lock instead of silently overwriting a standing rule without Diff + risk ack.
       if (target.replaces === undefined) {
@@ -265,10 +283,12 @@ export async function handleMemoryProposal(host: CabinetHostService, request: Re
 }
 
 async function readSessionEventsForPin(ctx: Context, sessionId: string): Promise<readonly unknown[]> {
-  const live = ctx.get('agents')?.list?.().find(a => String(a.id) === sessionId)
+  const live = ctx.get('agents')?.list().find(a => String(a.id) === sessionId)
   if (live !== undefined) {
-    if (typeof live.session?.snapshotEvents === 'function') return live.session.snapshotEvents()
-    if (typeof live.session?.ownEvents === 'function') return live.session.ownEvents()
+    // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
+    if (typeof live.session.snapshotEvents === 'function') return live.session.snapshotEvents()
+    // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
+    if (typeof live.session.ownEvents === 'function') return live.session.ownEvents()
   }
   const sq = ctx.get('sessionQuery')
   if (sq !== undefined && typeof sq.observeSession === 'function') {
@@ -295,12 +315,30 @@ export async function handlePinMemory(ctx: Context, host: CabinetHostService, re
     const events = await readSessionEventsForPin(ctx, sessionId)
     const assistantTexts: Array<{ readonly id: string; readonly text: string }> = []
     for (const ev of events) {
-      const rec = ev as { readonly type?: string; readonly id?: unknown; readonly seq?: unknown; readonly data?: { readonly id?: unknown; readonly messageId?: unknown; readonly message?: { readonly id?: unknown; readonly content?: readonly { readonly type?: string; readonly text?: string }[] } } }
+      const rec = ev as {
+        readonly type?: string
+        readonly id?: unknown
+        readonly seq?: unknown
+        readonly data?: {
+          readonly id?: unknown
+          readonly messageId?: unknown
+          readonly message?: {
+            readonly id?: unknown
+            readonly content?: readonly { readonly type?: string; readonly text?: string }[]
+          }
+        }
+      }
       if (rec.type !== 'assistant/message') continue
       const content = rec.data?.message?.content ?? []
       const text = content.map(b => (b.type === 'text' && typeof b.text === 'string' ? b.text : '')).join(' ').trim()
       if (text === '') continue
-      const candidateIds = [rec.id, rec.data?.id, rec.data?.messageId, rec.data?.message?.id, rec.seq].filter(v => v !== undefined).map(String)
+      const candidateIds = [
+        rec.id,
+        rec.data?.id,
+        rec.data?.messageId,
+        rec.data?.message?.id,
+        rec.seq,
+      ].filter(v => v !== undefined).map(String)
       assistantTexts.push({ id: candidateIds.join('|'), text })
     }
     if (messageId !== '') {
@@ -336,7 +374,7 @@ export async function handlePinMemory(ctx: Context, host: CabinetHostService, re
   const norm = normalizeMemoryBullet(truncated, { untrustedContext })
   if (!norm.ok) return jsonRes({ ok: false, errorCode: 'rejected_content', error: norm.error }, 422)
 
-  return host.withBrainWriteLock('brain:all', async () => {
+  return host.withBrainWriteLock('brain:all', () => {
     const loaded = loadMemoryProposals(host.dataDir)
     const existing = loaded.kind === 'ok' ? loaded.value : []
     const proposal: MemoryProposalRecord = {
@@ -389,7 +427,7 @@ export async function handleCommitments(host: CabinetHostService, request: Reque
     if (target === undefined) return jsonRes({ ok: false, error: `Commitment not found: ${id}` }, 404)
     const now = new Date()
     const nowIso = now.toISOString()
-    const next = entries.map(entry => {
+    const next = entries.map((entry) => {
       if (entry.id !== id) return entry
       if (action === 'cancel') return { ...entry, status: 'cancelled' as const, updatedAt: nowIso }
       if (action === 'postpone') {

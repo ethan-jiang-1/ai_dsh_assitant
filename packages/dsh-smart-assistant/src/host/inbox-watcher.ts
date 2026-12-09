@@ -27,6 +27,12 @@ const WATCHED_EXTENSIONS = new Set([
 const DEFAULT_DEBOUNCE_MS = 500
 const MAX_ARRIVALS = 24
 
+export function isUnsupportedInboxName(name: string): boolean {
+  if (name === '' || name.startsWith('.') || name.startsWith('~$')) return false
+  if (/\.(?:tmp|part|crdownload|swp)$/iu.test(name)) return false
+  return !WATCHED_EXTENSIONS.has(extname(name).toLowerCase())
+}
+
 export function isIgnoredInboxName(name: string): boolean {
   if (name === '' || name.startsWith('.') || name.startsWith('~$')) return true
   if (/\.(?:tmp|part|crdownload|swp)$/iu.test(name)) return true
@@ -34,7 +40,10 @@ export function isIgnoredInboxName(name: string): boolean {
 }
 
 /** Validate a non-symlink, non-empty, supported file in `<deskDir>/inbox/` (shared across watcher & deskInboxFiles). */
-export function inspectValidInboxFile(inboxDir: string, fileName: string): { readonly ok: true; readonly sizeBytes: number } | { readonly ok: false } {
+export function inspectValidInboxFile(
+  inboxDir: string,
+  fileName: string,
+): { readonly ok: true; readonly sizeBytes: number } | { readonly ok: false } {
   if (isIgnoredInboxName(fileName)) return { ok: false }
   const full = join(inboxDir, fileName)
   if (!existsSync(full)) return { ok: false }
@@ -77,6 +86,19 @@ export class DeskInboxWatcher {
   }
 
   /** Return active (`status === 'new'`) inbox arrivals ordered newest-first. */
+  /**
+   * List unsupported files currently sitting in `<deskDir>/inbox/`.
+   * @returns Up to 20 names that were skipped by the watcher.
+   */
+  getIgnoredInboxFiles(): readonly string[] {
+    try {
+      return readdirSync(join(this.deskDir, 'inbox'), { withFileTypes: true })
+        .filter(e => e.isFile() && isUnsupportedInboxName(e.name))
+        .map(e => e.name)
+        .slice(0, 20)
+    } catch { return [] }
+  }
+
   getNewArrivals(): readonly InboxArrival[] {
     return [...this.arrivals.values()]
       .filter(a => a.status === 'new')

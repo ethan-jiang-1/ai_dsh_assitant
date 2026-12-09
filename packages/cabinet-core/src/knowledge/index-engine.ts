@@ -2,7 +2,7 @@
  * Derived local full-text knowledge index (`kb_search` pure core, P3b / V6 Slice 1 / BUG-443).
  *
  * Mirrors `@deepseek-ai/dsh-session-query-sqlite` (`openAt: 'first-search'`):
- * - Lazily imports Node 22 built-in `node:sqlite` (`DatabaseSync`) on first search — zero external
+ * - Lazily imports Node 24 built-in `node:sqlite` (`DatabaseSync`) on first search — zero external
  *   npm dependencies, zero startup cost when unused.
  * - Uses `PRAGMA application_id` (`0x4341424B` = 'CABK') and `PRAGMA user_version` (`2`) to protect
  *   unrelated databases and auto-rebuild on schema upgrade or corruption.
@@ -15,13 +15,15 @@
  *
  * @module cabinet-core/knowledge/index-engine
  */
-import { existsSync, lstatSync, mkdirSync, openSync, closeSync, readdirSync, rmSync } from 'node:fs'
-import { dirname, extname, join, relative, resolve } from 'node:path'
+import { existsSync, mkdirSync, openSync, closeSync, rmSync } from 'node:fs'
+import { dirname, extname, relative, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { tokenizeLexical, tokenizeLexicalStream } from '../brain/recall.ts'
 import { extractDocumentLines } from '../verify/document-reader.ts'
-import { KNOWLEDGE_INDEX_FILE, type ResolvedKnowledgeCollection } from './catalog.ts'
-import type { KnowledgeClassification, KnowledgeTrust } from '../roster/types.ts'
+import { walkKnowledgeDirectoryTree, type ResolvedKnowledgeCollection } from './catalog.ts'
+import type { KnowledgeSearchHit } from '../types.ts'
+
+export type { KnowledgeSearchHit } from '../types.ts'
 
 /** SQLite application id ('CABK') identifying disposable Cabinet KB derived caches. */
 export const CABINET_KB_SQLITE_APPLICATION_ID = 0x4341424B
@@ -63,21 +65,6 @@ export interface KnowledgeDocumentReadability {
   readonly warning?: string
 }
 
-export interface KnowledgeSearchHit {
-  readonly collectionId: string
-  readonly collectionTitle: string
-  readonly relativePath: string
-  readonly absolutePath: string
-  readonly format: string
-  readonly sectionPath?: string
-  readonly lineStart: number
-  readonly lineEnd: number
-  readonly snippet: string
-  readonly score: number
-  readonly classification: KnowledgeClassification
-  readonly trust: KnowledgeTrust
-}
-
 export interface KnowledgeSearchRequest {
   readonly query: string
   readonly collections: readonly ResolvedKnowledgeCollection[]
@@ -103,37 +90,20 @@ interface DiscoveredFile {
 function collectFilesForCollection(collection: ResolvedKnowledgeCollection): readonly DiscoveredFile[] {
   if (!existsSync(collection.rootPath)) return []
   const files: DiscoveredFile[] = []
-  const walk = (dir: string, depth: number): void => {
-    if (depth > 6 || files.length >= MAX_FILES_PER_COLLECTION) return
-    let entries
-    try {
-      entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))
-    } catch {
-      return
-    }
-    for (const entry of entries) {
-      if (files.length >= MAX_FILES_PER_COLLECTION) return
-      // Dot-prefixed directories (including `.archive/` for superseded versions) are skipped automatically.
-      if (entry.name.startsWith('.')) continue
-      const full = join(dir, entry.name)
-      const st = lstatSync(full, { throwIfNoEntry: false })
-      if (st === undefined || st.isSymbolicLink()) continue
-      if (st.isDirectory()) {
-        walk(full, depth + 1)
-      } else if (st.isFile()) {
-        if (entry.name === KNOWLEDGE_INDEX_FILE) continue
-        if (!INDEXABLE_EXTS.has(extname(entry.name).toLowerCase())) continue
-        files.push({
-          collection,
-          absolutePath: full,
-          relativePath: relative(collection.rootPath, full).replaceAll('\\', '/'),
-          mtimeMs: Math.floor(st.mtimeMs),
-          size: st.size,
-        })
-      }
-    }
-  }
-  walk(collection.rootPath, 0)
+  walkKnowledgeDirectoryTree(collection.rootPath, {
+    sortEntries: true,
+    shouldStop: () => files.length >= MAX_FILES_PER_COLLECTION,
+    onFile: (full, name, st) => {
+      if (!INDEXABLE_EXTS.has(extname(name).toLowerCase())) return
+      files.push({
+        collection,
+        absolutePath: full,
+        relativePath: relative(collection.rootPath, full).replaceAll('\\', '/'),
+        mtimeMs: Math.floor(st.mtimeMs),
+        size: st.size,
+      })
+    },
+  })
   return files
 }
 
@@ -148,7 +118,7 @@ function detectHeading(line: string, format: string): { readonly level: number; 
   if (trimmed === '') return undefined
   const md = /^(#{1,4})\s+(.+?)\s*#*$/u.exec(trimmed)
   if (md !== null) {
-    return { level: md[1]!.length, title: md[2]!.slice(0, 100) }
+    return { level: (md[1] ?? '#').length, title: (md[2] ?? '').slice(0, 100) }
   }
   if (format === 'xlsx') {
     const sheet = /^(?:---\s*)?(?:Sheet|工作表)\s*[:：]?\s*(.+?)(?:\s*---)?$/iu.exec(trimmed)
@@ -219,13 +189,13 @@ export function chunkDocumentLines(
 
     if (heading !== undefined) {
       flush(lineNo - 1)
-      while (headingStack.length > 0 && headingStack[headingStack.length - 1]!.level >= heading.level) {
+      while (headingStack.length > 0 && (headingStack[headingStack.length - 1]?.level ?? 0) >= heading.level) {
         headingStack.pop()
       }
       headingStack.push(heading)
-      if (toc.length > 0) {
-        const prev = toc[toc.length - 1]!
-        toc[toc.length - 1] = { ...prev, lineEnd: Math.max(prev.lineStart, lineNo - 1) }
+      const prevToc = toc[toc.length - 1]
+      if (prevToc !== undefined) {
+        toc[toc.length - 1] = { ...prevToc, lineEnd: Math.max(prevToc.lineStart, lineNo - 1) }
       }
       if (toc.length < 80) {
         toc.push({ title: heading.title, level: heading.level, lineStart: lineNo, lineEnd: lines.length })
@@ -268,7 +238,7 @@ export function inspectKnowledgeDocumentReadability(absolutePath: string): Knowl
       lineCount: 0,
       chunkCount: 0,
       toc: [],
-      warning: extracted.error ?? 'Failed to extract document text.',
+      warning: extracted.error,
     }
   }
   if (isUnextractablePdfLines(extracted.format, extracted.lines)) {
@@ -346,12 +316,12 @@ function locateBestSnippet(
   const slice = lines.slice(start, end + 1)
   const parseLineNum = (line: string | undefined, fallback: number): number => {
     const m = /^L(\d+):/u.exec(line ?? '')
-    return m !== null ? Number.parseInt(m[1]!, 10) : fallback
+    return m !== null ? Number.parseInt(m[1] ?? '', 10) : fallback
   }
   const lineStart = parseLineNum(slice[0], fallbackLineStart + start)
   const lineEnd = parseLineNum(slice[slice.length - 1], fallbackLineStart + end)
   const rawSnippet = slice.join('\n').trim()
-  const chars = [...rawSnippet]
+  const chars = Array.from(rawSnippet)
   const snippet = chars.length > maxSnippetChars
     ? `${chars.slice(0, maxSnippetChars).join('')}...`
     : rawSnippet
@@ -589,8 +559,9 @@ export class CabinetKnowledgeIndex {
     const query = request.query.trim()
     const limit = Math.min(Math.max(request.limit ?? 8, 1), 20)
     const maxSnippetChars = Math.min(Math.max(request.maxSnippetChars ?? 360, 80), 1_200)
-    const targetCollections = request.collectionId !== undefined && request.collectionId.trim() !== ''
-      ? request.collections.filter(c => c.id === request.collectionId!.trim())
+    const collectionId = request.collectionId?.trim() ?? ''
+    const targetCollections = collectionId !== ''
+      ? request.collections.filter(c => c.id === collectionId)
       : request.collections
 
     if (query === '' || targetCollections.length === 0) {

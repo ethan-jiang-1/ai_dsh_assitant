@@ -4,11 +4,11 @@
  *
  * @module dsh-smart-assistant/host/seat-lifecycle
  */
+import { randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { ScheduleId, type ScheduleCreateRequest } from '@deepseek-ai/dsh-schedule'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import {
   RevisionConflictError,
@@ -17,13 +17,18 @@ import {
   executeSeatRotation,
   resolvePrimarySeat,
   validateDeskDir,
-  type ScheduleRecordInput,
   type SeatRotationOutcome,
   type SeatSpec,
 } from 'cabinet-core'
 import type { BrainHooksHandle } from './brain-hooks.ts'
-import type { SubsystemLogger } from './observability.ts'
+import { getOptionalCtxService, recordCabinetTrace, type SubsystemLogger } from './observability.ts'
 import { RELOCATE_CONSOLIDATE_TIMEOUT_MS } from './roster-shared.ts'
+import {
+  createScheduleForSession,
+  deleteScheduleById,
+  listLiveSchedulesForSession,
+  retargetScheduleToSession,
+} from './schedule-helpers.ts'
 
 export interface SeatLifecycleDeps {
   readonly ctx: Context
@@ -113,7 +118,7 @@ export class SeatLifecycleCoordinator {
     const ws = await this.ctx.workspaceRegistry.create(host.deskDir, '私人幕僚台')
 
     const primarySeat = resolvePrimarySeat(manifest)
-    const archivedSet = new Set((this.ctx.workspaceRegistry.archivedSessionIds ?? []).map(String))
+    const archivedSet = new Set((this.ctx.get('workspaceRegistry')?.archivedSessionIds ?? []).map(String))
     let changed = false
     const updatedSeats: SeatSpec[] = []
     const createdBindings = new Map<string, string>()
@@ -143,9 +148,12 @@ export class SeatLifecycleCoordinator {
         }
         continue
       }
+      const preSid = SessionId(`session-${randomUUID()}`)
+      host.bindSeatSession(seat.id, String(preSid), host.deskDir)
       const created = await this.ctx.sessionController.create({
         workspaceId: ws.id,
         agentPreset: seat.preset,
+        sessionId: preSid,
       })
       await this.ctx.sessionController.rename({
         sessionId: created.sessionId,
@@ -200,8 +208,9 @@ export class SeatLifecycleCoordinator {
    */
   async healProtectedArchivedSeats(): Promise<void> {
     if (this.relocateInFlight !== undefined) return
-    const wsReg = this.ctx.workspaceRegistry
-    const archived = new Set((wsReg.archivedSessionIds ?? []).map(String))
+    const wsReg = this.ctx.get('workspaceRegistry')
+    if (wsReg === undefined) return
+    const archived = new Set(wsReg.archivedSessionIds.map(String))
     if (archived.size === 0) return
     const manifest = this.ctx.cabinetHost.getManifest()
     const primaryId = resolvePrimarySeat(manifest)?.id
@@ -248,9 +257,12 @@ export class SeatLifecycleCoordinator {
     mkdirSync(host.deskDir, { recursive: true })
     ensureDeskBoundaryMarker(host.deskDir)
     const ws = await this.ctx.workspaceRegistry.create(host.deskDir, '私人幕僚台')
+    const preSid = SessionId(`session-${randomUUID()}`)
+    host.bindSeatSession(initial.id, String(preSid), host.deskDir)
     const created = await this.ctx.sessionController.create({
       workspaceId: ws.id,
       agentPreset: initial.preset,
+      sessionId: preSid,
     })
     await this.ctx.sessionController.rename({
       sessionId: created.sessionId,
@@ -264,8 +276,8 @@ export class SeatLifecycleCoordinator {
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const latest = host.getManifest()
       const idx = latest.seats.findIndex(s => s.id === seatId)
-      if (idx === -1) throw new Error(`Seat "${seatId}" was removed during lazy wake.`)
-      const current = latest.seats[idx]!
+      const current = latest.seats[idx]
+      if (current === undefined) throw new Error(`Seat "${seatId}" was removed during lazy wake.`)
       if (
         current.currentSessionId !== undefined
         && !this.ctx.workspaceRegistry.archivedSessionIds.includes(SessionId(current.currentSessionId))
@@ -305,9 +317,7 @@ export class SeatLifecycleCoordinator {
     const manifest = this.ctx.cabinetHost.getManifest()
     const primarySid = resolvePrimarySeat(manifest)?.currentSessionId
     const activeSeatSids = new Set(
-      manifest.seats
-        .filter(s => s.disabled !== true && s.currentSessionId !== undefined)
-        .map(s => s.currentSessionId!),
+      manifest.seats.flatMap(s => (s.disabled !== true && s.currentSessionId !== undefined ? [s.currentSessionId] : [])),
     )
     const cabinetWorkspaces = wsReg.list().filter(w => w.title === '私人幕僚台' || w.title === '高管幕僚台')
     for (const ws of cabinetWorkspaces) {
@@ -337,10 +347,11 @@ export class SeatLifecycleCoordinator {
     const sid = seat.currentSessionId
     const live = this.ctx.agents.list().find(a => String(a.id) === sid)
     if (live !== undefined) {
-      const own = typeof live.session?.ownEvents === 'function' ? live.session.ownEvents() : []
+      // oxlint-disable-next-line typescript/no-deprecated -- existing reader deferred per 2026-09-09 DSH policy
+      const own = live.session.ownEvents()
       const hasStarted = own.some(e => (e as { type?: string }).type === 'turn/start')
       if (!hasStarted) {
-        const ap = this.ctx.get('agentPresets' as never) as { select?: (a: Agent, p: string) => Promise<string> } | undefined
+        const ap = getOptionalCtxService(this.ctx, 'agentPresets') as { select?: (a: Agent, p: string) => Promise<string> } | undefined
         if (typeof ap?.select === 'function') {
           try {
             await ap.select(live, seat.preset)
@@ -354,6 +365,83 @@ export class SeatLifecycleCoordinator {
     }
     const outcome = await this.rotateSeat(seatId)
     return { rotated: true, outcome }
+  }
+
+  private buildRotationPorts(opts: {
+    readonly fallbackSeatId?: string
+    readonly archiveErrorMode: 'rotate' | 'relocate'
+    readonly onWorkspaceEnsured?: (workspaceId: string) => void
+    readonly onManifestCommitted: (committed: ReturnType<SeatLifecycleDeps['ctx']['cabinetHost']['commitManifest']>) => void
+  }): Parameters<typeof executeSeatRotation>[0] {
+    const host = this.ctx.cabinetHost
+    const hooks = this.brainHooks
+    return {
+      readManifest: () => host.getManifest(),
+      ensureWorkspace: async (dir) => {
+        const ws = await this.ctx.workspaceRegistry.create(dir, '私人幕僚台')
+        const id = String(ws.id)
+        opts.onWorkspaceEnsured?.(id)
+        return { id }
+      },
+      createSession: async ({ workspaceId, agentPreset, seatId }) => {
+        const preSid = SessionId(`session-${randomUUID()}`)
+        host.bindSeatSession(seatId, String(preSid), host.deskDir)
+        const res = await this.ctx.sessionController.create({
+          workspaceId: workspaceId as never,
+          agentPreset,
+          sessionId: preSid,
+        })
+        return { sessionId: String(res.sessionId) }
+      },
+      renameSession: async ({ sessionId, title }) => {
+        await this.ctx.sessionController.rename({ sessionId: SessionId(sessionId), title })
+      },
+      pinSession: async (sessionId, seat) => {
+        const targetId = seat?.id ?? opts.fallbackSeatId
+        if (targetId !== undefined && this.isPrimarySeatId(targetId)) {
+          await this.ctx.workspaceRegistry.pinSession(SessionId(sessionId))
+        }
+      },
+      listSchedules: async sessionId => listLiveSchedulesForSession(this.ctx.schedule, sessionId),
+      createSchedule: async (sessionId, payload) => {
+        const created = await createScheduleForSession(this.ctx.schedule, sessionId, {
+          title: payload.title,
+          prompt: payload.prompt,
+          timing: payload.timing,
+        })
+        return { id: String(created.id) }
+      },
+      deleteSchedule: async ({ id }) => deleteScheduleById(this.ctx.schedule, id),
+      retargetSchedule: async ({ id, toSessionId }) => retargetScheduleToSession(this.ctx.schedule, id, toSessionId),
+      archiveSession: async (sessionId) => {
+        if (opts.archiveErrorMode === 'relocate') {
+          await this.ctx.workspaceRegistry.archiveSession(SessionId(sessionId)).catch((err: unknown) => {
+            this.log.warn(`archiveSession failed during relocate (${sessionId}): ${err instanceof Error ? err.message : String(err)}`)
+          })
+          return
+        }
+        try {
+          await this.ctx.workspaceRegistry.archiveSession(SessionId(sessionId))
+        } catch (err) {
+          if (err instanceof Error && err.name === 'WorkspaceActiveSessionError') {
+            this.log.warn(`archiveSession skipped on old session ${sessionId} after rotation commit: ${err.message}`)
+          }
+        }
+      },
+      saveManifest: (nextManifest, expectedRevision) => {
+        const committed = host.commitManifest(nextManifest, expectedRevision)
+        opts.onManifestCommitted(committed)
+        return committed
+      },
+      ...(hooks !== undefined ? {
+        onBeforeRotate: async (seat, oldSessionId) => {
+          const live = this.ctx.agents.list().find(a => String(a.id) === oldSessionId)
+          if (live !== undefined) {
+            await hooks.consolidateSessionNow(live, seat, RELOCATE_CONSOLIDATE_TIMEOUT_MS)
+          }
+        },
+      } : {}),
+    }
   }
 
   /** Rotate one seat onto a fresh native root session (or relocate it to a new clean deskDir). */
@@ -384,80 +472,35 @@ export class SeatLifecycleCoordinator {
       mkdirSync(check.canonicalPath, { recursive: true })
       ensureDeskBoundaryMarker(check.canonicalPath)
 
+      const canonicalTarget = check.canonicalPath
       const outcome = await executeSeatRotation(
-        {
-          readManifest: () => host.getManifest(),
-          ensureWorkspace: async (dir) => {
-            const ws = await this.ctx.workspaceRegistry.create(dir, '私人幕僚台')
-            return { id: String(ws.id) }
-          },
-          createSession: async ({ workspaceId, agentPreset }) => {
-            const res = await this.ctx.sessionController.create({
-              workspaceId: workspaceId as never,
-              agentPreset,
-            })
-            return { sessionId: String(res.sessionId) }
-          },
-          renameSession: async ({ sessionId, title }) => {
-            await this.ctx.sessionController.rename({ sessionId: SessionId(sessionId), title })
-          },
-          pinSession: async (sessionId, seat) => {
-            if (this.isPrimarySeatId(seat?.id ?? seatId)) {
-              await this.ctx.workspaceRegistry.pinSession(SessionId(sessionId))
-            }
-          },
-          listSchedules: async (sessionId) => {
-            const rows = await this.ctx.schedule.list({ sessionId: SessionId(sessionId) })
-            return rows as unknown as readonly ScheduleRecordInput[]
-          },
-          createSchedule: async (sessionId, payload) => {
-            const created = await this.ctx.schedule.create(
-              SessionId(sessionId),
-              payload as unknown as ScheduleCreateRequest,
-            )
-            return { id: String(created.id) }
-          },
-          deleteSchedule: async ({ sessionId, id }) => {
-            const res = await this.ctx.schedule.delete({
-              sessionId: SessionId(sessionId),
-              id: ScheduleId(id),
-            })
-            return { deleted: res.deleted }
-          },
-          archiveSession: async (sessionId) => {
-            try {
-              await this.ctx.workspaceRegistry.archiveSession(SessionId(sessionId))
-            } catch (err) {
-              if (err instanceof Error && err.name === 'WorkspaceActiveSessionError') {
-                this.log.warn(`archiveSession skipped on old session ${sessionId} after rotation commit: ${err.message}`)
-                return
-              }
-            }
-          },
-          saveManifest: (nextManifest, expectedRevision) => {
-            const committed = host.commitManifest(nextManifest, expectedRevision)
+        this.buildRotationPorts({
+          fallbackSeatId: seatId,
+          archiveErrorMode: 'rotate',
+          onManifestCommitted: (committed) => {
             const seat = committed.seats.find(s => s.id === seatId)
             if (seat?.currentSessionId !== undefined) {
-              host.bindSeatSession(seat.id, seat.currentSessionId, check.canonicalPath!)
+              host.bindSeatSession(seat.id, seat.currentSessionId, canonicalTarget)
             }
-            return committed
           },
-          ...(this.brainHooks !== undefined ? {
-            onBeforeRotate: async (seat, oldSessionId) => {
-              const live = this.ctx.agents.list().find(a => String(a.id) === oldSessionId)
-              if (live !== undefined) {
-                await this.brainHooks!.consolidateSessionNow(live, seat, RELOCATE_CONSOLIDATE_TIMEOUT_MS)
-              }
-            },
-          } : {}),
-        },
+        }),
         {
           manifest: host.getManifest(),
           seatId,
-          targetDeskDir: check.canonicalPath,
+          targetDeskDir: canonicalTarget,
         },
       )
       this.syncDispatchTools()
+      const rotatedSession = this.ctx.agents.get(SessionId(outcome.newSessionId))?.session
+        ?? (outcome.oldSessionId !== undefined ? this.ctx.agents.get(SessionId(outcome.oldSessionId))?.session : undefined)
+      if (rotatedSession !== undefined) {
+        recordCabinetTrace(rotatedSession, 'plugin:cabinet/lifecycle', {
+          op: 'seat_rotate',
+          seatId,
+          sessionId: outcome.newSessionId,
+          detail: outcome.oldSessionId !== undefined ? `from=${outcome.oldSessionId}` : 'fresh',
+        })
+      }
       await this.syncRoutineSchedules().catch((err: unknown) => {
         this.log.warn(`syncRoutineSchedules failed after rotateSeat(${seatId}): ${err instanceof Error ? err.message : String(err)}`)
       })
@@ -477,7 +520,10 @@ export class SeatLifecycleCoordinator {
    * boundary marker) into the new desk without overwriting anything there; the old desk stays
    * untouched as a recoverable snapshot. Symlinks and non-file entries are counted as skipped.
    */
-  private migrateDeskContents(oldDeskDir: string, newDeskDir: string): { readonly migratedFiles: number; readonly skippedConflicts: number } {
+  private migrateDeskContents(
+    oldDeskDir: string,
+    newDeskDir: string,
+  ): { readonly migratedFiles: number; readonly skippedConflicts: number } {
     if (oldDeskDir === newDeskDir || !existsSync(oldDeskDir)) return { migratedFiles: 0, skippedConflicts: 0 }
     let migratedFiles = 0
     let skippedConflicts = 0
@@ -535,6 +581,18 @@ export class SeatLifecycleCoordinator {
       throw new Error(check.error ?? `Invalid desk directory: ${newDeskDir}`)
     }
     const canonicalPath = check.canonicalPath
+    const currentDesk = validateDeskDir(host.deskDir, {
+      dshHome: host.dshHome,
+      userHome: host.userHome,
+      packageDir: host.packageDir,
+      dataDir: host.dataDir,
+    })
+    if (currentDesk.ok && currentDesk.canonicalPath === canonicalPath) return []
+    const liveMatters = host.getMatters().filter(m => m.status !== 'archived'
+      && this.ctx.agents.get(SessionId(m.sessionId)) !== undefined)
+    if (liveMatters.length > 0) {
+      throw new Error(`还有 ${liveMatters.length} 件在办事项仍绑定当前工作台（${liveMatters.map(m => m.title).slice(0, 3).join('、')}）。请先办完归档或等待完成后再搬家。`)
+    }
 
     for (const seat of host.getManifest().seats) {
       if (seat.disabled === true || seat.currentSessionId === undefined) continue
@@ -550,69 +608,17 @@ export class SeatLifecycleCoordinator {
     let targetWorkspaceId: string | undefined
 
     const outcomes = await executeDeskRelocation(
-      {
-        readManifest: () => host.getManifest(),
-        ensureWorkspace: async (dir) => {
-          const ws = await this.ctx.workspaceRegistry.create(dir, '私人幕僚台')
-          targetWorkspaceId = String(ws.id)
-          return { id: targetWorkspaceId }
-        },
-        createSession: async ({ workspaceId, agentPreset }) => {
-          const res = await this.ctx.sessionController.create({
-            workspaceId: workspaceId as never,
-            agentPreset,
-          })
-          return { sessionId: String(res.sessionId) }
-        },
-        renameSession: async ({ sessionId, title }) => {
-          await this.ctx.sessionController.rename({ sessionId: SessionId(sessionId), title })
-        },
-        pinSession: async (sessionId, seat) => {
-          if (seat !== undefined && this.isPrimarySeatId(seat.id)) {
-            await this.ctx.workspaceRegistry.pinSession(SessionId(sessionId))
-          }
-        },
-        listSchedules: async (sessionId) => {
-          const rows = await this.ctx.schedule.list({ sessionId: SessionId(sessionId) })
-          return rows as unknown as readonly ScheduleRecordInput[]
-        },
-        createSchedule: async (sessionId, payload) => {
-          const created = await this.ctx.schedule.create(
-            SessionId(sessionId),
-            payload as unknown as ScheduleCreateRequest,
-          )
-          return { id: String(created.id) }
-        },
-        deleteSchedule: async ({ sessionId, id }) => {
-          const res = await this.ctx.schedule.delete({
-            sessionId: SessionId(sessionId),
-            id: ScheduleId(id),
-          })
-          return { deleted: res.deleted }
-        },
-        archiveSession: async (sessionId) => {
-          await this.ctx.workspaceRegistry.archiveSession(SessionId(sessionId)).catch((err: unknown) => {
-            this.log.warn(`archiveSession failed during relocate (${sessionId}): ${err instanceof Error ? err.message : String(err)}`)
-          })
-        },
-        saveManifest: (nextManifest, expectedRevision) => {
-          const committed = host.commitManifest(nextManifest, expectedRevision)
+      this.buildRotationPorts({
+        archiveErrorMode: 'relocate',
+        onWorkspaceEnsured: (wsId) => { targetWorkspaceId = wsId },
+        onManifestCommitted: (committed) => {
           for (const seat of committed.seats) {
             if (seat.disabled !== true && seat.currentSessionId !== undefined) {
               host.bindSeatSession(seat.id, seat.currentSessionId, canonicalPath)
             }
           }
-          return committed
         },
-        ...(this.brainHooks !== undefined ? {
-          onBeforeRotate: async (seat, oldSessionId) => {
-            const live = this.ctx.agents.list().find(a => String(a.id) === oldSessionId)
-            if (live !== undefined) {
-              await this.brainHooks!.consolidateSessionNow(live, seat, RELOCATE_CONSOLIDATE_TIMEOUT_MS)
-            }
-          },
-        } : {}),
-      },
+      }),
       {
         manifest: host.getManifest(),
         targetDeskDir: canonicalPath,
@@ -623,6 +629,17 @@ export class SeatLifecycleCoordinator {
     await this.pruneStaleCabinetWorkspaces(keepWsId)
     this.rebindInboxWatcher(host.deskDir)
     this.syncDispatchTools()
+    const relocatedSession = outcomes
+      .map(o => this.ctx.agents.get(SessionId(o.newSessionId))?.session)
+      .find((s): s is NonNullable<typeof s> => s !== undefined)
+      ?? this.ctx.agents.list()[0]?.session
+    if (relocatedSession !== undefined) {
+      recordCabinetTrace(relocatedSession, 'plugin:cabinet/lifecycle', {
+        op: 'desk_relocate',
+        sessionId: String(relocatedSession.id),
+        detail: `${canonicalPath} (seats=${outcomes.length})`,
+      })
+    }
     await this.syncRoutineSchedules().catch((err: unknown) => {
       this.log.warn(`syncRoutineSchedules failed after relocateDeskDir: ${err instanceof Error ? err.message : String(err)}`)
     })

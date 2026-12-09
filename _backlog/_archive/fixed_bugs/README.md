@@ -337,3 +337,167 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-442](BUG-442-skill-provider-no-hot-reload-invalid-name-and-tier-bypass.md) | `skill-provider` 接入 `control.invalidate()` 热刷新、校验 `SKILL_NAME` 单条容错、`<dataDir>/skills/` 统一按档位过滤并三处同步 `cordis/headless` patch | 2026-12-06 |
 | [BUG-443](BUG-443-kb-index-fts5-tf-loss-and-64kb-preview-clamp.md) | `index-engine` 保留 FTS5 词频（TF）、改调 `extractDocumentLines` 升级章节分块与 0-Token L1 骨架（schema v2 自动重建）并诚实标记扫描 PDF | 2026-12-06 |
 | [BUG-444](BUG-444-subagent-seats-miss-b8-memory-deltas.md) | `brain-hooks` `bindPreStepDelta` 放行 V5 预绑定专席子代理并初始化基线 rev 避免 Turn 1 重复注入 | 2026-12-06 |
+| [BUG-445](BUG-445-paused-schedule-duplicate-and-orphan.md) | `schedule-helpers`/`routine-coordinator`/`seat-lifecycle` 统一扫描并原地恢复/清理/迁移 DSH 0.2.2 `paused` 定时任务，消除重复创建与孤儿残留 | 2026-12-06 |
+| [BUG-446](BUG-446-sync-agent-effort-self-lockout.md) | `roster-bridge` 配对识别宿主自写 `effort-override` + `model/selection` 解除席位推理档位自锁，并联动席位更新路由即时生效 | 2026-12-06 |
+| [BUG-447](BUG-447-permission-slash-command-leak-and-probe-false-green.md) | `cordis.patch.yml` 禁用宿主 `permission` 移除 `/permission` 泄漏并登记台账，修复 `webui-ux-walk` 斜杠菜单正则假绿 | 2026-12-06 |
+| [BUG-448](BUG-448-eval-sdk-engine-leaks-root-coding-tools.md) | `checks/eval` `sdk` 引擎剥离根平面编程/外网/办公工具对齐 `web-app` 三档隔离，并兼容 `24,390` 千分位逗号（live `sealed-must-call-cabinet-calc` 3/3 绿） | 2026-12-06 |
+| [BUG-449](BUG-449-ssrf-ipv6-transition-prefixes.md) | `cabinet-core` `ssrf.ts` 补齐 IPv6 过渡前缀（NAT64 / 6to4 / SIIT / Teredo / 文档段）与字面量 `198.18.0.0/15` / TEST-NET 拦截 | 2026-12-06 |
+| [BUG-450](BUG-450-idle-turned-matters-shown-as-in-progress.md) | 左侧动作板不再把空闲 `turned` 专事归入「办理中」，收敛为「已交卷（N 份成果 / 已回复 · 可归档）」并与顶栏中性状态对齐 | 2026-12-07 |
+| [BUG-451](BUG-451-deliverable-dir-hijacked-by-later-matter.md) | `MatterCoordinator.dirOwners` 升级为派单/会话直接归属 + 日期护栏分层裁决，剔除后建专事对历史交付目录的抢占并恢复原主归属 | 2026-12-07 |
+| [BUG-452](BUG-452-stale-and-closed-items-stuck-in-awaiting-decision.md) | 交付契约识别关档/作废与 `delivered` 终态，`extractPendingItems` 跳过关档与已拍板子块，`mergePendingItems` 在重读活交付物时收敛清掉过时与历史脏项 | 2026-12-07 |
+| [BUG-453](BUG-453-narrow-drawer-dialog-bypasses-shortcuts.md) | `brand-and-home` 与 `geometry-invariants` 忽略关闭态 `[inert]` 窄屏抽屉残留 `role="dialog"` 恢复全套快捷键护栏，`action-board` 按 `Alt+⌘K` 自动展开抽屉并聚焦事项搜索框 | 2026-12-07 |
+| [BUG-454](BUG-454-developer-tools-switch-leaks-in-022-locales.md) | 通过原生 `settings.general.item` 同 `id: 'developer-tools'` 低优先级遮蔽（`priority: -10`）替代脆性中/英 CSS，跨 8 国语言彻底隐藏开发者开关且 HMR 卸载可还原 | 2026-12-07 |
+| [BUG-455](BUG-455-non-zh-022-locales-fallback-to-chinese.md) | `resolveProductLang` 改为仅空白与 `zh*` 归中文，其余 DSH 0.2.2 语言（`de`/`ja`/`fr`/`es`/`ru`/`pt`/`en` 等）统一回退国际通用英文 | 2026-12-07 |
+| [BUG-456](BUG-456-message-branch-button-bypasses-fork-isolation.md) | `theme-styles` 用跨语言结构选择器隐藏回复工具条中 `[data-slot="conversation.chat.assistant-actions"] + button` 分支按钮，堵住绕过专事与席位分叉隔离的入口 | 2026-12-07 |
+| [BUG-457](BUG-457-lobby-hero-clipped-at-top-on-short-viewport.md) | `theme-styles` 对首屏滚动容器覆盖 `justify-content: safe center` 与上下安全内边距解决 `720×450` 顶边不可逆裁切，并在 `geometry-invariants` 固化 `heroBrandTopClip` 守卫 | 2026-12-07 |
+| [BUG-458](BUG-458-english-companion-tabs-truncated-at-88px.md) | `theme-styles` 将会话顶栏页签文字上限由 88px 放宽至 148px（窄屏 112px），消除英文 `Progress & Files` 与 `Memory & Rules` 在宽屏下的恒定截断 | 2026-12-07 |
+| [BUG-459](BUG-459-message-feedback-otel-leak-on-sealed-seats.md) | `cordis.patch.yml` 禁用 `message-feedback` 与 `ui-message-feedback` 并同步登记 `product.md` 覆盖台账，消除离线机密席及全部回复的赞/踩与外部对话日志遥测弹窗 | 2026-12-07 |
+| [BUG-460](BUG-460-header-context-menu-bypasses-seat-matter-isolation.md) | `brand-and-home` 捕获阶段拦截会话顶栏 `header[data-window-drag]` 的 `contextmenu` 与 `Shift+F10`/`ContextMenu` 键，堵住右键归档主理人锁死与分叉离线机密席的绕行口 | 2026-12-07 |
+| [BUG-461](BUG-461-automations-new-task-spawns-unbound-temp-chat.md) | `brand-and-home` 拦截原生「自动化任务」`+ 新建` 与下拉首项「通过对话创建」并路由回私人主理人聚焦输入，杜绝孤儿临时会话泄漏且完整保留「手动创建」表单 | 2026-12-07 |
+| [BUG-462](BUG-462-routine-starter-dead-when-empty-and-english-slash-copy.md) | `composer-controls` 放开空例程 `/routine` 弹窗提供直达「流程规则」引导项解决第 3 张起手卡死点，`roster.ts` 收敛 `/routine` 为简洁中英双语说明 | 2026-12-07 |
+| [BUG-463](BUG-463-ephemeral-right-guide-files-leak-and-branch-gap.md) | `reader-tab` 临时对话右栏引导页移除工作区文件入口改为回主理人，`theme-styles` 修正分割线变量为 `--dsw-alias-border-l3` 并用 `> button ~ button` 加固中断与无槽位回合的分支隐藏 | 2026-12-07 |
+| [BUG-464](BUG-464-automations-active-filter-tab-hijacked-by-new-btn-guard.md) | `brand-and-home` 将「自动化任务」新建拦截限定于含 `button[aria-haspopup="menu"]` 的分裂按钮组，恢复「已开启」状态筛选标签正常切换 | 2026-12-07 |
+| [BUG-465](BUG-465-mod-p-file-search-bypasses-ephemeral-isolation.md) | `brand-and-home` 在临时对话下捕获拦截 DSH 0.2.2 全局文件搜索快捷键 `Alt+⌘P` / `⌘P` 并提示切回主理人或专事，守住临时对话隔离 | 2026-12-07 |
+| [BUG-466](BUG-466-matter-and-manual-schedules-missing-and-raw-utc.md) | `state-and-seat` 将活跃专事、分话题及 DSH 0.2.2 手动 `target.kind="new"` 定时提醒归集到主席位并附 `sessionId`/`scopeTitle`/`targetKind`，客户端 `fmtScheduleAt` 统一本地化 ISO UTC 并精准打开右栏详情或原生自动化任务 | 2026-12-07 |
+| [BUG-467](BUG-467-specialist-composer-hides-effort-without-depth-toggle.md) | `theme-styles` 用 `[data-composer-card]:has([data-testid="dsha-input-depth-toggle"])` 限定原生推理深度标签隐藏，恢复 1v1 专席与临时对话原生深度可见性 | 2026-12-07 |
+| [BUG-468](BUG-468-external-seat-dir-classification-state-dom-desync.md) | `cabinet-panel` 切至 `cabinet-external` 时同步重置目录密级状态与已有目录为 `internal` 并在添加/提交双处夹紧，消除状态与下拉显示脱节 | 2026-12-07 |
+| [BUG-469](BUG-469-add-seat-empty-submit-blames-hidden-seat-id.md) | `cabinet-panel` 调整 `submitDraft` 校验顺序优先校验可见必填项「显示名」，消除空表单提交报错指向折叠隐藏「席位 ID」的困惑 | 2026-12-07 |
+| [BUG-470](BUG-470-memory-hub-manual-entries-missing-forget-button.md) | `memory-hub-panel` 为全部已加载记忆行（含手动/快速记住与内建条目）提供一键「别记」按钮并接入 `saveWithUndo` 撤销 Toast | 2026-12-07 |
+| [BUG-471](BUG-471-focus-ring-clipped-in-action-board-and-reader-tabs.md) | `theme-styles` 为 `.dsha-board-scroll` 补齐四边安全内边距并为 `.dsha-reader-tab:focus-visible` 采用 `outline-offset:-2px` 内收焦点环，消除裁切 | 2026-12-07 |
+| [BUG-472](BUG-472-reader-parses-horizontal-rule-as-clickable-dead-fact.md) | `reader-model` 剥离 YAML frontmatter 与 Markdown 分隔线（`---`/`***`/`___`），`source-linked-reader` 将无引用事实渲染为非交互 `<div>` 并在全无引用时隐藏点击提示 | 2026-12-07 |
+| [BUG-473](BUG-473-untrusted-conflict-accept-dead-end-across-three-surfaces.md) | `cards.ts` 统一 `openUntrustedConflict`，`AmbientDock`、`TA 记得的` 与「原始档案」面对外源冲突改为「前往核对」并一键跳转「记忆与成果」二次风险确认（零直写） | 2026-12-07 |
+| [BUG-474](BUG-474-routines-delete-no-confirmation-next-to-run.md) | `routines-panel` 为流程规则「删除」接入原生 `NModal` 二次确认弹窗，防止紧邻「立即试跑」误触导致永久删毁规则 | 2026-12-07 |
+| [BUG-475](BUG-475-action-board-empty-search-blank-no-feedback.md) | `action-board` 与 `theme-styles` 在零匹配搜索时渲染「没有匹配的事项或分话题」空态与一键「清空搜索」按钮 | 2026-12-07 |
+| [BUG-476](BUG-476-memory-hub-quick-bar-crushes-input-on-mobile.md) | `theme-styles` 增加 `@container (max-width:560px)` 规则令 `.dsha-quick-bar` 自动换行且输入框 `flex:1 1 200px`，`390×844` 实测输入宽度恢复至 `292px` 且零横向溢出 | 2026-12-07 |
+| [BUG-477](BUG-477-session-reference-bypasses-external-seat-isolation.md) | `ifc-hooks` 经 `ctx.inject(['sessionReferenceResolver'])` 拦截 DSH 0.2.2 `@session` `listCandidates`/`prepare` 并落盘 Lite-IFC `hard-deny` 审计，堵住跨席与临时对话隔离绕过且 HMR-safe 卸载恢复 | 2026-12-07 |
+| [BUG-478](BUG-478-orphaned-growth-proposals-badge-mismatch-and-dead-end.md) | `memory-hub-panel` 补齐 `dsha-memhub-growth` 待批准进修提案区与统一 `NRiskConfirm` 外源二次风险确认，`ambient-dock` 外源提案改为「前往核对」直达记忆与成果 | 2026-12-07 |
+| [BUG-479](BUG-479-raw-file-save-and-sibling-actions-lack-sync-busy-lock.md) | `primitives` 抽取同步单飞锁 `useBusyLock()`，统一接入「原始档案」保存及伴生页签/卡片/顶栏归档/成长卡，双击并发零 `HTTP 409` | 2026-12-07 |
+| [BUG-480](BUG-480-seat-form-auth-dir-validation-bypass-and-collapsed-error.md) | `cabinet-panel` 为授权目录添加与提交补齐绝对路径/`~/` 前缀和去重校验，高级区字段报错自动展开 `<details>` 并本地化 `Invalid authorizedDirs.` | 2026-12-07 |
+| [BUG-481](BUG-481-overdue-restate-inline-editor-missing-save-cancel-buttons.md) | `memory-hub-panel` 为逾期承诺「改口径」行内编辑器接入 `saveBarUi`，补齐显式保存/取消按钮与快捷键提示 | 2026-12-07 |
+| [BUG-482](BUG-482-skills-editor-discards-dirty-draft-and-submits-empty-400.md) | `memory-hub-panel` 为打法库编辑器补齐空白正文拦截与脏草稿追踪，取消/切打法/切页签均经 `saveBarUi` 二次确认防静默丢失 | 2026-12-07 |
+| [BUG-483](BUG-483-mobile-crushes-kb-search-and-routine-title-inputs.md) | `theme-styles`/`memory-hub-panel`/`routines-panel` 引入 `.dsha-kb-search` 与 `.dsha-in-title` 恢复移动端输入宽度（实测 `229px`/`299px`），并纳入 `geometry-invariants` 移动端输入巡检 | 2026-12-07 |
+| [BUG-484](BUG-484-routine-slash-command-locale-leak-and-isolation-bypass.md) | `roster.ts` 将 `/routine` 收紧为按主表面根代理注册并统一纯英文宿主说明，`composer-controls` `available` 同步锁定 `isPrimarySurfaceSession` | 2026-12-07 |
+| [BUG-485](BUG-485-english-reader-malformed-verification-cjk-leak.md) | `reader-model` 扩充 `VERIFY_META_EN` 覆盖全部 11 类宿主降级原因并加非中文 CJK 兜底，`growth-routes` 按文件名语言分流 `打法`/`Playbook` 后缀 | 2026-12-07 |
+| [BUG-486](BUG-486-chinese-seat-form-english-enums-and-picker-cancel-false-error.md) | `cabinet-panel` 补齐推理深度与目录密级中文映射并修正 `pickDirectory -> null` 取消静默收口，仅在不可用/异常时降级目录浏览 | 2026-12-07 |
+| [BUG-487](BUG-487-fallback-overlays-missing-drag-exclude-and-dead-dsw-token.md) | `primitives` 为降级 `NMenu`/`NModal`/`Toast` 补齐 `data-window-drag-exclude`，`theme-styles` 将 `.dsha-toast-fb` 死令牌 `--dsw-bg-elevated` 替换为真实 DSH 0.2.2 令牌 | 2026-12-07 |
+| [BUG-488](BUG-488-per-seat-memory-silent-error-and-closed-details-probe-false-red.md) | `memory-hub-panel` 将席位专属记忆升级为显式加载/报错/重试状态机并联动刷新，`geometry-invariants`/`explore-kit` `isVisible()` 排除闭合 `<details>` 内部隐藏子节点 | 2026-12-07 |
+| [BUG-490](BUG-490-file-card-focus-ring-clipped.md) | 交付文档卡片焦点环被 `overflow:hidden` 裁切，键盘用户看不见当前选中项 | 2026-12-08 |
+| [BUG-491](BUG-491-reader-fact-focus-lost-on-activation.md) | 右栏溯源阅读点击/回车「事实」后按钮卸载，焦点掉到 `<body>`，来源证据无焦点与播报 | 2026-12-08 |
+| [BUG-492](BUG-492-raw-file-editor-unlabeled-and-no-focus-ring.md) | 「原始档案编辑」主 `<textarea>` 无无障碍名且 `:focus{outline:none}`，键盘与读屏无法识别 | 2026-12-08 |
+| [BUG-493](BUG-493-desk-path-input-unlabeled.md) | 工作台路径输入没有 label / aria / placeholder，误改一个字即可触发全席搬家 | 2026-12-08 |
+| [BUG-494](BUG-494-authorized-dir-remove-unlabeled.md) | 席位授权目录的 ✕ 删除按钮无 `aria-label`，读屏无法区分要删哪一条 | 2026-12-08 |
+| [BUG-495](BUG-495-routine-form-controls-unlabeled.md) | 「新建规则」两个 `select` 与三个 `input` 无可访问名称，保存失败只有 toast 无字段级提示 | 2026-12-08 |
+| [BUG-496](BUG-496-per-seat-memory-select-unlabeled.md) | 「按席位查看专属记忆」下拉无名称，唯一入口对读屏不可解释 | 2026-12-08 |
+| [BUG-497](BUG-497-hand-rolled-tabs-missing-keyboard-contract.md) | 记忆与阅读器手写 `role="tab"` 缺少方向键、roving tabindex 与 `tabpanel`，ARIA 语义名不副实 | 2026-12-08 |
+| [BUG-498](BUG-498-error-banners-not-live-and-unassociated.md) | 错误横幅不是 live region，保存失败不播报；字段也没有 `aria-invalid`/`aria-describedby` | 2026-12-08 |
+| [BUG-499](BUG-499-pending-option-chips-no-selection-state.md) | 「等你拍板」选项 chip 没有 `aria-pressed`/radio 语义，预选推荐项对读屏不可见 | 2026-12-08 |
+| [BUG-500](BUG-500-header-pending-jump-loses-focus.md) | 头部「N 项等你拍板」按钮切 tab 后不移动焦点，键盘/读屏用户得到一次“死点击” | 2026-12-08 |
+| [BUG-501](BUG-501-archived-toggle-inert-while-searching.md) | 搜索态下「已归档」折叠按钮 `aria-expanded` 恒为 true 且点击 no-op | 2026-12-08 |
+| [BUG-502](BUG-502-raw-file-read-failure-no-retry.md) | 原始档案读取失败后没有面板内重试，页面刷新也不重发，编辑器永久禁用 | 2026-12-08 |
+| [BUG-503](BUG-503-menu-action-errors-invisible-and-poll-erased.md) | 会话菜单动作失败只写 `store.setError`，非「我的幕僚」页不可见且被下一轮 poll 抹掉 | 2026-12-08 |
+| [BUG-504](BUG-504-right-guide-false-empty-on-state-failure.md) | 右栏「成果速览」在 state 加载失败时显示“暂无交付”假空态，唯一重试静默 | 2026-12-08 |
+| [BUG-505](BUG-505-memory-conflict-accept-read-failure-unhandled.md) | 采纳记忆冲突后的 `readFile` 失败无 catch，冲突已落盘但无提示、卡片不消失且产生未处理拒绝 | 2026-12-08 |
+| [BUG-506](BUG-506-cross-matter-pill-never-visible.md) | 跨事项「N 件其他事项等你拍板」胶囊被永久 `display:none` 隐藏，生产环境没有解隐信号 | 2026-12-08 |
+| [BUG-507](BUG-507-zh-ui-raw-english-host-errors.md) | zh-CN 界面直接显示宿主英文错误（409/400），`fmtErr` 只映射了两类网络/会话错误 | 2026-12-08 |
+| [BUG-508](BUG-508-orphaned-matter-seen-before-session-check.md) | 孤儿未读事项点击先 `markMatterSeen` 再判会话存在，失败时吞掉唯一未读信号 | 2026-12-08 |
+| [BUG-509](BUG-509-inline-memory-edit-index-drift.md) | 行内/原文记忆编辑按捕获的行号写回，轮询刷新缓冲区后可能改错行 | 2026-12-08 |
+| [BUG-510](BUG-510-seat-edit-overwrites-capabilities.md) | 编辑任意席位会整体覆盖 capabilities，静默删除 disableNativeTools / sessionRecall / calc / modelHint / maxTokens | 2026-12-08 |
+| [BUG-511](BUG-511-desk-relocate-same-path-rotates-seats.md) | 「切换并搬家」在路径未改（仍是当前工作台）时仍轮转全部席位并归档旧会话，然后报告成功 | 2026-12-08 |
+| [BUG-512](BUG-512-deliverable-card-kicks-out-of-panel.md) | 点击交付文档卡打开右栏阅读器后焦点掉到 `<body>`，键盘用户失去阅读上下文 | 2026-12-08 |
+| [BUG-513](BUG-513-reader-two-column-on-mobile.md) | 右栏阅读器在 <768px 被宿主自动全屏后仍用 2 列，390px 下每列仅 171.5px 且页签消失 | 2026-12-08 |
+| [BUG-514](BUG-514-reader-stale-source-and-bundle-loss.md) | 阅读器切换文件后仍显示上一份文件的原文行号/高亮；单文件读取失败会清空整个 bundle | 2026-12-08 |
+| [BUG-515](BUG-515-last-memory-entry-cannot-be-removed.md) | 对最后一条记忆点「别记」必然 400（USER.md cannot be empty），用户无法删除第一条偏好 | 2026-12-08 |
+| [BUG-516](BUG-516-raw-file-save-409-no-reload.md) | 原始档案保存遇 409 file_modified 后没有重新载入/合并路径，重复保存永远 409 | 2026-12-08 |
+| [BUG-517](BUG-517-bulk-default-discards-typed-answers.md) | 「全部按默认确认」丢弃用户已输入的逐项答复，直接按默认提交 | 2026-12-08 |
+| [BUG-518](BUG-518-archive-session-failure-swallowed.md) | 「办完归档」吞掉 archiveSession 失败并仍 toast 成功，事项已关闭但会话未归档 | 2026-12-08 |
+| [BUG-519](BUG-519-skills-false-empty-and-count-mismatch.md) | 「打法库」加载中/失败/搜索无匹配都显示「暂无打法条目」，标题计数与列表不一致 | 2026-12-08 |
+| [BUG-520](BUG-520-kb-search-stale-hits-and-busy.md) | 「资料库」试搜结果不随查询失效：旧命中挂在新关键词下，busy 时按试搜/回车静默无反应 | 2026-12-08 |
+| [BUG-521](BUG-521-routine-custom-id-hidden-and-focus-noop.md) | 新建规则的自定义 ID 校验失败时字段藏在折叠 `<details>` 里，focus 静默 no-op | 2026-12-08 |
+| [BUG-522](BUG-522-routing-hint-clear-ignored.md) | 清空「何时请托（路由提示）」后保存被静默忽略，旧路由提示仍生效 | 2026-12-08 |
+| [BUG-523](BUG-523-routine-schedules-misattributed-and-disarmed.md) | 「流程规则」把规则自己的 [Routine] 定时项列成主理人提醒，原生暂停/删除后规则仍显示已启用但永不触发 | 2026-12-08 |
+| [BUG-524](BUG-524-routine-switch-disabled-seat-inverted.md) | 负责席位已停用时，规则开关恰好变为可点且语义反转：显示关、名为「暂停」、点击却报「已开启」 | 2026-12-08 |
+| [BUG-525](BUG-525-audit-log-time-enums-truncation.md) | 审计流水只显示时分秒、渲染原始英文枚举，并静默截断为最近 40 条 | 2026-12-08 |
+| [BUG-526](BUG-526-binary-source-truncation-silent.md) | 右栏原文行号对二进制文档的 truncated 窗口静默截断，尾部行无声消失 | 2026-12-08 |
+| [BUG-527](BUG-527-memory-action-names-identical.md) | 记忆列表每行的「改 / 别记 / 为什么记这个」名称完全相同，读屏无法分辨操作哪条 | 2026-12-08 |
+| [BUG-528](BUG-528-memory-parser-frontmatter-corruption.md) | 记忆列表把 YAML frontmatter/编号列表当普通条目，按行号删除会破坏文档结构 | 2026-12-08 |
+| [BUG-529](BUG-529-memory-tab-switch-keeps-scroll.md) | 「记忆与成果」切 tab 不归零滚动，切到短分区时直接落在底部 | 2026-12-08 |
+| [BUG-530](BUG-530-untrusted-memory-proposal-one-click.md) | 未可信来源的记忆提案点击「确认记住」直接写入长期记忆，缺少冲突/进修已有的二次风险确认 | 2026-12-08 |
+| [BUG-531](BUG-531-growth-prune-mislabelled-as-kb-ingest.md) | 瘦身/退役提案被渲染成「📚 资料入库 / 确认存入」，点击却删除技能文件 | 2026-12-08 |
+| [BUG-532](BUG-532-skills-editor-drops-tier-and-tool-metadata.md) | 「微调」技能会重写 SKILL.md，静默丢掉 metadata.tiers / requires-tools / invocation 开关 | 2026-12-08 |
+| [BUG-533](BUG-533-reader-deliverable-failure-keeps-old-facts.md) | 切换交付失败时阅读器保留上一份文档的 facts/核验表/原文，只换标题 | 2026-12-08 |
+| [BUG-534](BUG-534-kb-search-primary-only.md) | 资料库列出所有席位的集合，但试搜只查主理人席位的集合，返回假 0 命中 | 2026-12-08 |
+| [BUG-535](BUG-535-desensitized-export-not-desensitized.md) | 「脱敏导出」只脱敏 token/邮箱/三类绝对路径，客户金额/PII/席位私有打法原样导出 | 2026-12-08 |
+| [BUG-536](BUG-536-keyo-guard-kills-native-open-local.md) | 桌面上 ⌘⌥O / Ctrl+Alt+O 被插件拦截并提示“去我的幕僚管理工作台”，宿主原生“用本机应用打开”失效 | 2026-12-08 |
+| [BUG-537](BUG-537-hardcoded-font-stack-ignores-host.md) | Cabinet 全部表面硬编码字体栈，宿主设置的自定义正文/代码字体不生效 | 2026-12-08 |
+| [BUG-538](BUG-538-busy-lock-drops-focus.md) | useBusyLock 在异步动作开始时禁用当前按钮，键盘焦点掉到 body | 2026-12-08 |
+| [BUG-539](BUG-539-header-pending-dead-in-more-menu.md) | 窄屏/视图被收进 More 菜单时，头部「N 项待拍板」按钮静默无效 | 2026-12-08 |
+| [BUG-540](BUG-540-board-search-close-drops-focus.md) | 关闭左栏搜索（Esc 或“清空搜索”）后焦点掉到 body | 2026-12-08 |
+| [BUG-541](BUG-541-ask-timeout-rendered-as-approval.md) | cabinet_ask 等待超时/中断被工具卡渲染成「⚠ 待你确认」，点进去无事可批 | 2026-12-08 |
+| [BUG-542](BUG-542-dispatch-timeout-stuck-running.md) | 派发等待超时/中断后记录永久停在 running，dock 与头部无限“幕僚办理中” | 2026-12-08 |
+| [BUG-543](BUG-543-dispatch-error-shown-running.md) | status:error 的派发在事项交接轨显示「进行中 / Running」 | 2026-12-08 |
+| [BUG-544](BUG-544-rotated-session-treated-ephemeral.md) | 席位轮转/工作台搬家后，旧篇章被当成「临时对话 · 不写入长期记忆」 | 2026-12-08 |
+| [BUG-545](BUG-545-ambient-dock-not-live.md) | 唯一告警面 ambient dock 不是 live region，新待办/待确认不播报 | 2026-12-08 |
+| [BUG-546](BUG-546-confidential-shared-knowledge-readable.md) | 外联/内部席可 read/grep/glob 到 shared/knowledge 下的机密集合 | 2026-12-08 |
+| [BUG-547](BUG-547-ingest-drops-confidential-label.md) | 目标 knowledge 目录已有 index.yaml 时，ingest_knowledge 静默保留旧 classification，机密文档降级为 internal | 2026-12-08 |
+| [BUG-548](BUG-548-seat-yaml-cabinet-split-brain.md) | 席位保存失败回滚只写 cabinet.yaml，seat.yaml 仍是新值；重启后失败修改复活 | 2026-12-08 |
+| [BUG-549](BUG-549-soul-routing-edit-not-live.md) | 编辑 SOUL.md/何时请托/可咨询席位后，活会话仍用冻结 charter，却提示“已在下轮生效” | 2026-12-08 |
+| [BUG-550](BUG-550-dispatch-circuit-breaker-drops-result.md) | 连续自动唤醒第 4 次时，已完成的派发结果被永久丢弃，界面仍显示 done | 2026-12-08 |
+| [BUG-551](BUG-551-capability-edit-not-live.md) | 编辑席位文件写入/会话召回/calc 后，活 Agent 的 schema/execute 仍是旧能力 | 2026-12-08 |
+| [BUG-552](BUG-552-new-session-binds-tier-defaults.md) | 新会话在 seat→session 绑定前绑定能力，使用档位默认而非席位声明 | 2026-12-08 |
+| [BUG-553](BUG-553-disable-native-tools-silent.md) | disableNativeTools 对 preset 层工具静默无效，prompt 却删掉了工具描述 | 2026-12-08 |
+| [BUG-554](BUG-554-headless-persona-promises-tools.md) | headless 人格声称可委托财务核算/创建日程，但 headless 组合没有 cabinet_ask/cabinet_calc/schedule | 2026-12-08 |
+| [BUG-555](BUG-555-morning-brief-requires-remember-on-non-primary.md) | morning-brief 技能要求非主理人秘书调用 remember_preference，但该工具只挂主理人 | 2026-12-08 |
+| [BUG-556](BUG-556-seat-save-generic-validation.md) | 席位保存把 canConsult 未知席位等字段错误折叠成通用“请检查输入项”，用户无法定位 | 2026-12-08 |
+| [BUG-557](BUG-557-stale-selected-default-breaks-new-chat.md) | 安装/升级后 profile 仍保留被禁用的 selectedDefault，点原生“新会话”永远失败 | 2026-12-08 |
+| [BUG-558](BUG-558-memory-refresh-failure-silent.md) | 记忆与成果刷新失败无任何提示，页面继续显示旧数据 | 2026-12-08 |
+| [BUG-559](BUG-559-progress-memory-load-silent.md) | 进展与成果的承诺/记忆文件读取失败静默为空，无错误与重试 | 2026-12-08 |
+| [BUG-560](BUG-560-commitments-future-items-no-actions.md) | 承诺待办里未到期的承诺没有任何改口径/延期/作废入口 | 2026-12-08 |
+| [BUG-561](BUG-561-skills-last-seat-checkbox-noop.md) | 共享技能取消最后一个席位勾选被静默忽略，复选框弹回 | 2026-12-08 |
+| [BUG-562](BUG-562-skills-export-empty-success.md) | 脱敏导出在 markdown 为空时仍 toast“已生成脱敏打法包”，界面无内容 | 2026-12-08 |
+| [BUG-563](BUG-563-board-search-unlabeled.md) | 左栏事项搜索输入只有 placeholder，无可访问名称 | 2026-12-08 |
+| [BUG-564](BUG-564-file-select-unlabeled.md) | 原始档案文件选择 select 无可访问名称 | 2026-12-08 |
+| [BUG-565](BUG-565-audit-table-nowrap-overflow.md) | 审计流水前四列 nowrap 且 table-layout:fixed，长字段覆盖详情列 | 2026-12-08 |
+| [BUG-566](BUG-566-schedule-aggregation-cap-8.md) | 每个席位的日程聚合静默截断到 8 条，无 +N 或提示 | 2026-12-08 |
+| [BUG-567](BUG-567-directory-browser-cap-8.md) | 目录浏览器只渲染前 8 个条目，无搜索/更多，无法选择第 9 个目录 | 2026-12-08 |
+| [BUG-568](BUG-568-routine-schedule-chip-noop.md) | 定时提醒 chip 找不到 session 时静默 return，点击完全无反应 | 2026-12-08 |
+| [BUG-569](BUG-569-schedule-list-failure-empty.md) | 日程服务读取失败时 state 聚合返回空日程，UI 显示“没有提醒” | 2026-12-08 |
+| [BUG-570](BUG-570-cabinet-view-switch-focus-lost.md) | 切换幕僚台视图（审计/原始档案/画廊）后键盘焦点掉到 body，滚动位置也不重置 | 2026-12-09 |
+| [BUG-571](BUG-571-seat-form-invalid-focus-and-misapplied-aria.md) | 席位保存失败不聚焦首个错误字段，且 aria-invalid 被错误地挂在显示名/原始档案上 | 2026-12-09 |
+| [BUG-572](BUG-572-seat-auth-dir-controls-unlabeled.md) | 席位授权目录行的路径、访问模式、密级三个控件没有可访问名称 | 2026-12-09 |
+| [BUG-573](BUG-573-seat-form-open-no-focus-scroll.md) | 从席位菜单打开编辑/克隆/新增表单后不聚焦、不滚动，表单出现在当前视口上方 | 2026-12-09 |
+| [BUG-574](BUG-574-audit-table-scroll-and-header-semantics.md) | 审计表横向滚动容器不可键盘访问，表头无 scope/caption/可访问名称 | 2026-12-09 |
+| [BUG-575](BUG-575-reader-verification-table-semantics.md) | 阅读器核验表没有表头，通过/失败只靠加粗+颜色 | 2026-12-09 |
+| [BUG-576](BUG-576-memory-tablist-inside-tabpanel.md) | 记忆与成果的 tablist 被渲染在它控制的 tabpanel 内部，aria-controls/labelledby 自指 | 2026-12-09 |
+| [BUG-577](BUG-577-conflict-proposal-actions-identical-names.md) | 多条记忆冲突/待确认提案的操作按钮可访问名称完全相同，无法区分作用于哪条 | 2026-12-09 |
+| [BUG-578](BUG-578-ambient-dock-live-region-granularity.md) | ambient dock 整个可交互容器是 role=status，且内部嵌套 role=alert，导致重复/噪声播报 | 2026-12-09 |
+| [BUG-579](BUG-579-board-search-toggle-state.md) | 左栏搜索按钮没有 aria-expanded/aria-controls，且输入后再次点击变成静默 no-op | 2026-12-09 |
+| [BUG-580](BUG-580-knowledge-mount-boundary-dead.md) | 知识 mount / authorizedDirs 的敏感根围栏是死代码，外席可通过 kb_search 索引 $HOME 凭据 | 2026-12-09 |
+| [BUG-581](BUG-581-authorized-dirs-symlink.md) | 授权目录保存词法路径不 realpath，一个指向 $HOME 的符号链接把席位围栏放大到整个主目录 | 2026-12-09 |
+| [BUG-582](BUG-582-relocate-same-path-server.md) | desk relocate 服务端没有同路径 no-op 守卫，API/重试/~/ 变体可让全部席位轮转并归档旧会话 | 2026-12-09 |
+| [BUG-583](BUG-583-deskdir-two-owners.md) | deskDir 在 config/env 与 cabinet.yaml 有两个所有者，搬家后重启/下一次提交会被旧值覆盖 | 2026-12-09 |
+| [BUG-584](BUG-584-audit-jsonl-unbounded.md) | 审计 JSONL 无轮转，且每次 state 轮询都整文件 readFileSync+split，文件无界增长并阻塞宿主 | 2026-12-09 |
+| [BUG-585](BUG-585-corrupt-conflicts-empty.md) | conflicts.json / memory-proposals.json 损坏时被当作“没有待裁决”，安全队列静默消失 | 2026-12-09 |
+| [BUG-586](BUG-586-bootstrap-profile-delete.md) | bootstrap 为修复损坏/移动 manifest 直接 rm -rf 整个 profile，连同用户 cordis.patch.yml 与 config | 2026-12-09 |
+| [BUG-587](BUG-587-packlock-corrupt-resurrect.md) | .pack-lock.json 损坏被当成空锁且不修复，升级后已删除席位可复活 | 2026-12-09 |
+| [BUG-588](BUG-588-archived-matter-reminders.md) | 归档事项的原生日程仍活跃，却从所有幕僚视图消失并继续唤醒已归档会话 | 2026-12-09 |
+| [BUG-589](BUG-589-seat-route-409-internal.md) | 席位路由把所有非 revision 内部失败都映射成 409，客户端误当并发冲突反复重试 | 2026-12-09 |
+| [BUG-590](BUG-590-state-poll-full-recompute.md) | /api/cabinet.state 每次 2s 轮询都全量重算 cabinet，并枚举全部持久会话，历史越长越卡 | 2026-12-09 |
+| [BUG-591](BUG-591-binary-deliverable-reparse-per-poll.md) | 只有 PDF/DOCX/XLSX 的交付物每次 state 轮询都被完整 inflate+解析，直接冻住宿主 | 2026-12-09 |
+| [BUG-592](BUG-592-hard-guard-rebuild-per-tool-call.md) | 硬守卫每次工具调用重建两次 pack.yaml/知识集合，并递归 lstat 每个集合最多 400 文件 | 2026-12-09 |
+| [BUG-593](BUG-593-cabinet-calc-blocks-event-loop.md) | cabinet_calc 用 Atomics.wait 同步阻塞宿主事件循环最多 10s，普通计算请求会冻结整个应用 | 2026-12-09 |
+| [BUG-594](BUG-594-pending-input-focus-ring.md) | 待拍板输入的 `:focus` 直接移除 outline，键盘用户看不到焦点 | 2026-12-09 |
+| [BUG-595](BUG-595-fast-poll-no-backoff.md) | fast 轮询由“未读/活跃”粘性状态驱动，永不休眠/退避；未知会话还额外触发全量 refresh | 2026-12-09 |
+| [BUG-596](BUG-596-primary-rotated-session-ephemeral.md) | 主理人轮转后的上一篇章仍被判为“临时对话”，成果/记忆/核验全被隐藏（BUG-544 残留） | 2026-12-09 |
+| [BUG-597](BUG-597-schedules-error-memory-hub.md) | schedulesError 只接到流程规则页，记忆与成果/伴随视图仍把失败日程显示成“暂无提醒”（BUG-569 残留） | 2026-12-09 |
+| [BUG-598](BUG-598-memory-hub-editor-rebases-sha.md) | 记忆与成果的原文/行内编辑器每次 loadAll 都把 expectedSha256 重绑到最新磁盘版本，草稿静默覆盖外部修改 | 2026-12-09 |
+| [BUG-599](BUG-599-proposal-conflict-false-saved.md) | 冲突提案确认后实际未写入、提案被 dismissed，但所有表面 toast「已记住 / Saved」 | 2026-12-09 |
+| [BUG-600](BUG-600-kb-ingest-queued-false-success.md) | 「收入资料库」在未可信会话里只排队未落盘，却提示「已收入并即时检索」 | 2026-12-09 |
+| [BUG-601](BUG-601-board-false-empty-on-state-error.md) | /api/cabinet.state 失败时左栏行动看板显示真空，头部“0 位待命/0 告警”，无错误无重试 | 2026-12-09 |
+| [BUG-602](BUG-602-relocate-strands-open-matters.md) | 工作台搬家只轮转席位，所有在办事项仍绑定旧 desk，后续交付写到旧目录并从新索引消失 | 2026-12-09 |
+| [BUG-603](BUG-603-header-pending-clears-unread-on-failed-open.md) | 头部「N 件等你拍板」在打开失败（会话已归档/不存在）时仍清掉事项未读 | 2026-12-09 |
+| [BUG-604](BUG-604-light-status-contrast.md) | 浅色主题下成功/等待/错误状态文字对比度不足（低至 2.09:1），徽章/横幅/阅读器状态不可读 | 2026-12-09 |
+| [BUG-605](BUG-605-audit-enum-raw-and-wrong-tone.md) | 审计流水的 kind/outcome 大量渲染原始英文枚举，untrusted/confidential 事件还被标成绿色成功 | 2026-12-09 |
+| [BUG-606](BUG-606-audit-columns-truncate.md) | 审计表固定 126/124/118/112px 列宽把时间、类型、工具静默省略，且无 title 可看全文 | 2026-12-09 |
+| [BUG-607](BUG-607-dispatch-running-unknown.md) | queued/running 派发在交接轨显示“状态未知/Unknown”，error 与等待审批同为琥珀色 | 2026-12-09 |
+| [BUG-608](BUG-608-routines-false-empty.md) | 流程规则页在 state 未就绪/失败时显示“尚未配置规则”，无加载/错误/重试 | 2026-12-09 |
+| [BUG-609](BUG-609-manual-refresh-silent.md) | 进展与成果/记忆与成果的手动刷新仍用 silent refresh，state 失败无提示，旧数据冒充最新 | 2026-12-09 |

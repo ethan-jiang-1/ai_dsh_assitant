@@ -1,11 +1,15 @@
 {
   "name": "cabinet-core",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Zero-DSH-dependency pure domain kernel for dsh-smart-assistant V2 (safety, verification, roster, knowledge, brain, and IFC).",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=24.9.0"
+  },
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./types": "./src/types.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

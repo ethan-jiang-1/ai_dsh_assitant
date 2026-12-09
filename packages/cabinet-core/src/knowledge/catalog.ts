@@ -10,7 +10,7 @@
  *
  * @module cabinet-core/knowledge/catalog
  */
-import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readFileSync, type Stats } from 'node:fs'
 import { homedir } from 'node:os'
 import { extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { parseYamlDocument } from '../safety/parse.ts'
@@ -27,6 +27,9 @@ import {
   type KnowledgeTrust,
   type SeatSpec,
 } from '../roster/types.ts'
+import type { ResolvedKnowledgeCollection } from '../types.ts'
+
+export type { ResolvedKnowledgeCollection } from '../types.ts'
 
 export const KNOWLEDGE_INDEX_FILE = 'index.yaml'
 export const KNOWLEDGE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/u
@@ -52,23 +55,6 @@ const READABLE_DOC_EXTS = new Set([
 ])
 
 const CASE_FOLDING_PLATFORMS = new Set<NodeJS.Platform>(['darwin', 'win32'])
-
-/** One runtime-resolved knowledge collection visible to a seat. */
-export interface ResolvedKnowledgeCollection {
-  readonly id: string
-  readonly title: string
-  readonly description: string
-  readonly scope: KnowledgeScope
-  /** Display path (relative under `<cabinetHome>` for shared/seat, or mount path). */
-  readonly path: string
-  /** Canonical absolute root directory on disk. */
-  readonly rootPath: string
-  readonly classification: KnowledgeClassification
-  readonly trust: KnowledgeTrust
-  readonly readOnly: boolean
-  readonly docCount: number
-  readonly source: 'pack' | 'seat' | 'discovered' | 'topics'
-}
 
 export interface KnowledgePathMatch {
   readonly matched: boolean
@@ -188,35 +174,54 @@ export function validateSeatKnowledge(
   return ok(out)
 }
 
-/** Count readable non-index document files under `rootDir` (bounded walk, skips symlinks). */
-export function countKnowledgeDocuments(rootDir: string, maxWalk = 400): number {
-  if (!existsSync(rootDir)) return 0
-  let count = 0
-  let visited = 0
+/** Walk readable non-hidden, non-symlink files inside `rootDir`, skipping `KNOWLEDGE_INDEX_FILE`. */
+export function walkKnowledgeDirectoryTree(
+  rootDir: string,
+  opts: {
+    readonly maxDepth?: number
+    readonly sortEntries?: boolean
+    readonly shouldStop?: () => boolean
+    readonly onFile: (fullPath: string, name: string, st: Stats) => void
+  },
+): void {
+  const maxDepth = opts.maxDepth ?? 6
   const walk = (dir: string, depth: number): void => {
-    if (depth > 6 || visited >= maxWalk) return
+    if (depth > maxDepth || opts.shouldStop?.() === true) return
     let entries
     try {
-      entries = readdirSync(dir, { withFileTypes: true })
+      const raw = readdirSync(dir, { withFileTypes: true })
+      entries = opts.sortEntries === true ? raw.sort((a, b) => a.name.localeCompare(b.name)) : raw
     } catch {
       return
     }
     for (const entry of entries) {
-      if (visited >= maxWalk) return
+      if (opts.shouldStop?.() === true) return
       if (entry.name.startsWith('.')) continue
       const full = join(dir, entry.name)
       const st = lstatSync(full, { throwIfNoEntry: false })
       if (st === undefined || st.isSymbolicLink()) continue
       if (st.isDirectory()) {
         walk(full, depth + 1)
-      } else if (st.isFile()) {
-        visited += 1
-        if (entry.name === KNOWLEDGE_INDEX_FILE) continue
-        if (READABLE_DOC_EXTS.has(extname(entry.name).toLowerCase())) count += 1
+      } else if (st.isFile() && entry.name !== KNOWLEDGE_INDEX_FILE) {
+        opts.onFile(full, entry.name, st)
       }
     }
   }
   walk(rootDir, 0)
+}
+
+/** Count readable non-index document files under `rootDir` (bounded walk, skips symlinks). */
+export function countKnowledgeDocuments(rootDir: string, maxWalk = 400): number {
+  if (!existsSync(rootDir)) return 0
+  let count = 0
+  let visited = 0
+  walkKnowledgeDirectoryTree(rootDir, {
+    shouldStop: () => visited >= maxWalk,
+    onFile: (_full, name) => {
+      visited += 1
+      if (READABLE_DOC_EXTS.has(extname(name).toLowerCase())) count += 1
+    },
+  })
   return count
 }
 
@@ -376,10 +381,12 @@ export function resolveSeatKnowledgeCollections(
     addIfPermitted(col)
   }
 
-  // 2. Explicit pack-level shared collections (if any)
-  for (const spec of sharedKnowledge ?? []) {
+  const toExplicitCollection = (
+    spec: KnowledgeCollectionSpec,
+    source: 'pack' | 'seat',
+  ): ResolvedKnowledgeCollection => {
     const abs = spec.scope === 'mount' ? expandMountPath(spec.path) : resolve(dataDir, spec.path)
-    addIfPermitted({
+    return {
       id: spec.id,
       title: spec.title,
       description: spec.description ?? '',
@@ -390,8 +397,13 @@ export function resolveSeatKnowledgeCollections(
       trust: spec.trust,
       readOnly: true,
       docCount: countKnowledgeDocuments(abs),
-      source: 'pack',
-    })
+      source,
+    }
+  }
+
+  // 2. Explicit pack-level shared collections (if any)
+  for (const spec of sharedKnowledge ?? []) {
+    addIfPermitted(toExplicitCollection(spec, 'pack'))
   }
 
   // 3. Discovered seat-private `advisors/<seatId>/knowledge/`
@@ -410,20 +422,7 @@ export function resolveSeatKnowledgeCollections(
 
   // 4. Explicit `seat.knowledge` declarations (may override metadata or mount external read-only dirs)
   for (const spec of seat.knowledge ?? []) {
-    const abs = spec.scope === 'mount' ? expandMountPath(spec.path) : resolve(dataDir, spec.path)
-    addIfPermitted({
-      id: spec.id,
-      title: spec.title,
-      description: spec.description ?? '',
-      scope: spec.scope,
-      path: spec.path,
-      rootPath: resolveCanonicalSync(abs, dataDir),
-      classification: spec.classification,
-      trust: spec.trust,
-      readOnly: true,
-      docCount: countKnowledgeDocuments(abs),
-      source: 'seat',
-    })
+    addIfPermitted(toExplicitCollection(spec, 'seat'))
   }
 
   // 5. Optional seat-private `advisors/<seatId>/topics/` folded into unified `kb_search`
@@ -498,7 +497,7 @@ export function renderKnowledgeCatalog(
   const lines: string[] = []
   let used = 0
   for (const col of visible) {
-    const desc = col.description !== '' ? `: ${[...col.description].slice(0, 32).join('')}` : ''
+    const desc = col.description !== '' ? `: ${Array.from(col.description).slice(0, 32).join('')}` : ''
     const line = `  - \`${col.id}\` (${col.title}|${clsShort(col.classification)}|${trustShort(col.trust)}|${col.path})${desc}`
     if (used + line.length + 1 > maxChars) break
     lines.push(line)

@@ -1,0 +1,77 @@
+{
+  "packages/cabinet-core/src/growth/proposals.ts": {
+    "874d549811775b0e7d5a55a075e84fe333a5d982a5bed446ae635056396c3034": 1
+  },
+  "packages/cabinet-core/src/roster/matters.ts": {
+    "7ab827142598b49d49f964509d5c6df7232c7e4f9c74db1dee10ba4be71e387b": 1
+  },
+  "packages/cabinet-core/src/roster/routines.ts": {
+    "7ab827142598b49d49f964509d5c6df7232c7e4f9c74db1dee10ba4be71e387b": 1
+  },
+  "packages/dsh-smart-assistant/src/host/diagnostics-command.ts": {
+    "38a7cf3dfd5da2f739390f5b233b97731f3bfa1ac3a51fdb8e1594735764bb80": 2
+  },
+  "packages/dsh-smart-assistant/src/host/host-fs-gateway.ts": {
+    "7ab827142598b49d49f964509d5c6df7232c7e4f9c74db1dee10ba4be71e387b": 1
+  },
+  "packages/dsh-smart-assistant/src/host/observability.ts": {
+    "031328b033a3374da7448a10034f031372320226b2ffa6f2cc9abf283241d602": 1,
+    "750789a30e84b9761ea2ebbeb8c75d8e0588312d46b89e738e30eda86e778d9a": 1,
+    "f84f62d020c09ef63562c2eebaf2bf835ad35b4950a925978cfa95d1bed11633": 1
+  },
+  "packages/dsh-smart-assistant/src/host/seat-lifecycle.ts": {
+    "379dd89f524b9a075e508365ddf721c81b2f5d0d0052e2bd76215eb1d460cbe5": 1
+  },
+  "tests/client/action-board-and-native-ux.spec.ts": {
+    "57d510ef8e80b2893fa66123388bcd22e6c50b2f8c8117bb92836324269e17db": 1,
+    "88d6a42030ef8531cad45db013bd76ce9f293c49d7b9aae226d0f43a2817a636": 1,
+    "ca9f6d595f1bc0ab64f5a843072ace59dba8c1f3a41afdbd3d7a674f562abd18": 1,
+    "cd8cab6a860f543cc633df268cffd6404ad7b1838800a66e18aed9a1a0c3add7": 1
+  },
+  "tests/client/helpers/assembled-web-boot.ts": {
+    "56cede35ce34488cdae4b19aec217c9c939377eb891fe68827fbd64cd019170c": 1,
+    "c4a8fda66aca574d955a0caa3877bdb3546a783757cce9fb8f02b54308e0f7e7": 1
+  },
+  "tests/client/slot-runtime-integration.spec.ts": {
+    "8490128c6445dac373eeb00a26beee7601cfc8faf043a3e908c883917d3bdd11": 1,
+    "de229b416edea6f2b025fb1bf13bbcc4972aab7145f199813fc8ae260b374e0a": 1,
+    "fdda084b5f3b4cc4b5858b9d7acc760592b750e88d8c92e1871f81f38a164ee4": 3
+  },
+  "tests/client/v6-growth-slots.spec.ts": {
+    "24f7d0b504b66b0402819706c54fc215c8f3cf0e667410a94603108c37200754": 1,
+    "31aae9bf0c9a7ee138d71df40e1e4e462b96d5c305f60a102ab7eb7340805bd5": 1
+  },
+  "tests/core/customization-invariants.spec.ts": {
+    "5010259be504b1831a2d1dde8eb80ef6c33110ff7b2b430ee53ac9d95b6b1b68": 1
+  },
+  "tests/core/ifc-and-calc.spec.ts": {
+    "2054c6c2be6c62e2da5029bede779e58057d873ac08e5a1cfca4d313b52e8a50": 1
+  },
+  "tests/host/cabinet-host-and-roster.spec.ts": {
+    "571b9a3934ba4ae1dbd745416b31844ab7f409c6e88c500d5e130fd362410410": 1,
+    "b37536623ffe7905e4e2b561a1bb2ca4c2bdf10f64cb59d950f03d8934594d6b": 1,
+    "c15acfafe28b5dc17344ee68f774eb3a4ffdd6a5b0ee79b8583f562e3f94e924": 1
+  },
+  "tests/host/cabinet-routes-real-http.spec.ts": {
+    "38a7cf3dfd5da2f739390f5b233b97731f3bfa1ac3a51fdb8e1594735764bb80": 3
+  },
+  "tests/host/cabinet-routes.spec.ts": {
+    "074b3dd384bd3d565c987a969db1382d0be154a7b6b4d797868e13713de5b4c6": 1,
+    "790774859bfe8682999f10c7917163952f58b8a1c8986a5c8514ae40dc0a8562": 1,
+    "c36cdb1fc284f18b98b7bc539d327eb552670e871f1ff12042bb4e7e697b2476": 2
+  },
+  "tests/host/coordinator-failure-matrix.spec.ts": {
+    "e51982753d4cfa8574cfb5761a3de02589514347beb6ce5fcf641d0ace173111": 2
+  },
+  "tests/host/helpers/real-cabinet-harness.ts": {
+    "3d845108a2e6928c911c093813f3d6a1cdd510ef148f3515cb852a254a7aa14d": 1,
+    "6ab47b4796548ce6439da411456c5038ce415380815b1c75dcc58e5a28e61801": 1,
+    "e45cff8ca88d996ff7e8eefdf86db1a9976b85de0811c136d662a3b313832fdf": 1
+  },
+  "tests/host/observability.spec.ts": {
+    "655df47f57634158736c0d16658eb239f791571627f854c476450f39e81600e2": 1
+  },
+  "tests/host/v6-slice2-growth-coordinator.spec.ts": {
+    "213940a39af498d425cdb6b0b65130b79eb6c24f9985ef2847d7bfc0496447d4": 2
+  }
+}

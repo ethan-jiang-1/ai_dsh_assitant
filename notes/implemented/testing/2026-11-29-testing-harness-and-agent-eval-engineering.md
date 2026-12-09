@@ -6,7 +6,7 @@ Status: implemented
 
 本仓在很长一段时间里有 16 条机械门禁与纯核单测，但真实运行链路上存在 5 个系统性盲区：
 
-1. **跑器假绿**——`checks/test/lanes.mjs` 的 `testCount()` 会把代码与正则里的 `.test(` 误计成用例，`checks/test/run.mjs` 只检查文件数 `> 0`，因此放过 Vitest 实际执行 0 用例的空测试文件，也放过新增的 `.skip` / `.only`；
+1. **跑器假绿**——`checks/test/lanes.ts` 的 `testCount()` 会把代码与正则里的 `.test(` 误计成用例，`checks/test/run.ts` 只检查文件数 `> 0`，因此放过 Vitest 实际执行 0 用例的空测试文件，也放过新增的 `.skip` / `.only`；
 2. **宿主与客户端用重假件，脱离真实 DSH 运行时**——`tests/host/` 与 `tests/client/` 没用上游 `test-support` 原语，一旦 `AgentLoop`、`ToolRuntime`、`SlotRegistry` 或 `SessionStore` 契约变化，单测可能全绿而实机失灵；
 3. **浏览器验证缺可重复关键旅程与双核验**——CDP 只有首屏与截图探针，缺少无真实 API Key 下可重复的多步骤用户旅程，也没有「UI DOM + 磁盘文件」双向断言；
 4. **`diagnose-core` 滞后于 V5 架构**——缺 `shared/matters.json` 拓扑关联与 V5 串味/越权异味扫描；
@@ -14,13 +14,13 @@ Status: implemented
 
 ## Decision
 
-**跑器反假绿。** `checks/test/lanes.mjs` 用 `stripNonCode` + `testDirectiveProblems` 解析真实代码并拦截 `.skip` / `.only` / 文件级抑制；`checks/test/run.mjs` 以 `--reporter=json` 的 `evaluateVitestReport` 强制真实执行数 `> 0`、拒绝单文件空跑，并用 `--quiet` 静音背压。`release-smoke` 与测试跑器对齐同一套口径。
+**跑器反假绿。** `checks/test/lanes.ts` 用 `stripNonCode` + `testDirectiveProblems` 解析真实代码并拦截 `.skip` / `.only` / 文件级抑制；`checks/test/run.ts` 以 `--reporter=json` 的 `evaluateVitestReport` 强制真实执行数 `> 0`、拒绝单文件空跑，并用 `--quiet` 静音背压。`release-smoke` 与测试跑器对齐同一套口径。
 
 **真实运行时原语。** 仅在根 `devDependencies` 与 `tsconfig.test.json` 接入上游 `agent-loop-testkit`、`dsh-llm-replay`、`dsh-llm-mock-server`、`dsh-session-snapshot`、`dsh-client-test-runtime`、`dsh-remote-mock`——`cabinet-core` 与发布包的 `dependencies`/`peerDependencies` 保持零测试依赖泄漏（门禁 12）。`tests/host/helpers/real-cabinet-harness.ts` 提供真实栈装配；`tests/host/prompt-and-schema-snapshot.spec.ts` 用三档 + `matter` + `ephemeral` 的黄金快照钉住冻结提示面（含长度预算与 decoy `AGENTS.md` 负例）；`tests/host/real-loop-replay-and-chaos.spec.ts` 用真实 `AgentLoop` 回放与 24 模式 HTTP/SSE 故障注入钉住投递与恢复；`tests/client/slot-runtime-integration.spec.ts` 用真实 `SlotRegistry` 钉住挂卸与 HMR 安全。
 
-**冻结 CDP 旅程。** [`probes/cdp/webui-frozen-journeys.mjs`](../../../probes/cdp/webui-frozen-journeys.mjs)（`pnpm cdp:journeys`）固化无 Key 可回放的多步骤旅程，每条同时校验 UI DOM 与后端磁盘落盘。它借鉴的是上游 `apps/web/tests/scaffold.ts` 的驱动模式，而不是自造浏览器底座。
+**冻结 CDP 旅程。** [`probes/cdp/webui-frozen-journeys.ts`](../../../probes/cdp/webui-frozen-journeys.ts)（`pnpm cdp:journeys`）固化无 Key 可回放的多步骤旅程，每条同时校验 UI DOM 与后端磁盘落盘。它借鉴的是上游 `apps/web/tests/scaffold.ts` 的驱动模式，而不是自造浏览器底座。
 
-**Opt-in 行为评测。** 评测收口在 [`checks/eval/`](../../../checks/eval/README.md)（拒绝顶层 `evals/`），含 6 簇错题集 YAML、`suite.yaml`（三重 SHA 钉死、`cache: false`、`repeat >= 3`、异源 judge）与 `run.mjs`（`pnpm eval`）。双引擎真实底座（`dsh-sdk-client` 的 `DeepSeekHarness` + 真实 `AgentLoop`/`cabinet-host`/`cabinet-roster`）配 `session-snapshot`（`Rc/Rb/Mb`）、`session-stats`、`diagnose-core` 规则核，外加 Milestone DAG + Minefield 一票清零、上岗前 no-op FAIL / gold PASS 自检、`pass@k` / `pass^k` / `first-attempt` / 条件 NFR。蜕变回归在 `checks/eval/lib/metamorphic.mjs` 做结构化路由签名抽取与比较，为核心路由题配 `MR0` 语法微扰基线 + 语义等价改写；校准评委在 `checks/eval/lib/judge-calibration.mjs` 做非 PR 阻断的诊断门禁（惩罚倍数词扫描、云网关前缀归一化异源校验、Agresti-Coull 95% CI、`UNKNOWN` 逃生率、零正负例 fail-closed、`ΔJ=0` 防抵消）。缺 `DEEPSEEK_API_KEY` 时 `--mode live` 如实返回 `BLOCKED`（exit 2），不记成通过。
+**Opt-in 行为评测。** 评测收口在 [`checks/eval/`](../../../checks/eval/README.md)（拒绝顶层 `evals/`），含 6 簇错题集 YAML、`suite.yaml`（三重 SHA 钉死、`cache: false`、`repeat >= 3`、异源 judge）与 `run.ts`（`pnpm eval`）。双引擎真实底座（`dsh-sdk-client` 的 `DeepSeekHarness` + 真实 `AgentLoop`/`cabinet-host`/`cabinet-roster`）配 `session-snapshot`（`Rc/Rb/Mb`）、`session-stats`、`diagnose-core` 规则核，外加 Milestone DAG + Minefield 一票清零、上岗前 no-op FAIL / gold PASS 自检、`pass@k` / `pass^k` / `first-attempt` / 条件 NFR。蜕变回归在 `checks/eval/lib/metamorphic.ts` 做结构化路由签名抽取与比较，为核心路由题配 `MR0` 语法微扰基线 + 语义等价改写；校准评委在 `checks/eval/lib/judge-calibration.ts` 做非 PR 阻断的诊断门禁（惩罚倍数词扫描、云网关前缀归一化异源校验、Agresti-Coull 95% CI、`UNKNOWN` 逃生率、零正负例 fail-closed、`ΔJ=0` 防抵消）。缺 `DEEPSEEK_API_KEY` 时 `--mode live` 如实返回 `BLOCKED`（exit 2），不记成通过。
 
 ## Alternatives considered
 
@@ -48,4 +48,4 @@ Status: implemented
 
 ## Testing
 
-这一层本身就是测试基础设施：`checks/test/run.mjs` 守真跑，`tests/host/` 与 `tests/client/` 守真实运行时契约，`probes/cdp/webui-frozen-journeys.mjs` 守可见旅程，`checks/eval/run.mjs` 守行为量表。`tests/checks/` 的门禁负例守住「每条门禁都真的会红」。
+这一层本身就是测试基础设施：`checks/test/run.ts` 守真跑，`tests/host/` 与 `tests/client/` 守真实运行时契约，`probes/cdp/webui-frozen-journeys.ts` 守可见旅程，`checks/eval/run.ts` 守行为量表。`tests/checks/` 的门禁负例守住「每条门禁都真的会红」。

@@ -11,6 +11,9 @@
 
 ## 快速开始（仓内隔离开发）
 
+> 运行前提：Node `>=24.9.0`（对齐当前钉位 `vendor/dsh` `dsh-v0.2.2-rc.5`，不再支持 Node 22）、pnpm `>=10.6.0`。
+> 仓根 `.nvmrc` 钉 `24`：先 `nvm use`。跑在 Node 22 上时 `pnpm verify` 的 Gate 6 会直接报红——这是刻意的，因为那之上的其余门禁结论都不具代表性。
+
 ```sh
 git submodule update --init
 pnpm install
@@ -23,7 +26,7 @@ pnpm start      # 自动 prepare → setup → build → 启动隔离 dev Web �
 
 ```sh
 pnpm typecheck  # 纯 --noEmit（cabinet-core + dsh-smart-assistant + tests + scripts）
-pnpm build      # 双端 tsdown 构建（Node ESM+DTS 内联 cabinet-core + Browser IIFE）
+pnpm build      # 双端 tsdown 构建（Node ESM+DTS 内联 cabinet-core + Browser CJS 模块工厂）
 pnpm test       # build + 全量测试（checks + spec + e2e + live，live 缺 Key 显式自跳）
 pnpm verify     # V2 精兵机械门禁（清单见 docs/policy.md）
 pnpm check      # typecheck + test + verify 收尾地板

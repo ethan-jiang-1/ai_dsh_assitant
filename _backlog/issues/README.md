@@ -6,7 +6,7 @@
 
 | 卡 | 状态 | 一句话 |
 |---|---|---|
-| （当前无活跃 issue 卡） | — | — |
+| （当前无活跃 issue） | — | 已结案问题见 [`../_archive/settled_issues/README.md`](../_archive/settled_issues/README.md) |
 
 ## 写一张卡
 

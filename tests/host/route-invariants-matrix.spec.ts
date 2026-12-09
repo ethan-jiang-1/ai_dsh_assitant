@@ -108,7 +108,7 @@ async function createRouteMatrixHarness(opts?: { readonly failCreateSession?: ()
     }),
   })
   ctx.provide('schedule', {
-    list: async () => [],
+    list: async () => ({ items: [], shown: 0, total: 0, limit: 100, offset: 0 }),
     create: async () => ({ id: 'sch-1' }),
     delete: async () => ({ deleted: true }),
   })

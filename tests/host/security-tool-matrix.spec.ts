@@ -15,7 +15,8 @@
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import { normalizedToolSchemas } from '@deepseek-ai/dsh-session-snapshot'
 import {
   checkHardGuardSync,
@@ -29,13 +30,18 @@ import {
   textStreamChunks,
   type RealCabinetHarness,
 } from './helpers/real-cabinet-harness.ts'
+import { executeSingleTool } from './helpers/execute-tool.ts'
 
 const activeHarnesses: RealCabinetHarness[] = []
 afterEach(async () => {
   await Promise.all(activeHarnesses.splice(0).map(h => h.dispose()))
 })
 
-const PATH_PROP_RE = /^(?:file_?path|path|dir|directory|cwd|cd|target|source|destination|deliverable_?dir|workspace|paths|files|file_?paths|contextFiles|attachments|source_fingerprints|script)$/iu
+const PATH_PROP_RE = new RegExp(
+  '^(?:file_?path|path|dir|directory|cwd|cd|target|source|destination|deliverable_?dir|workspace|paths|files|file_?paths'
+    + '|contextFiles|attachments|source_fingerprints|script)$',
+  'iu',
+)
 const NESTED_PATH_CONTAINER_RE = /^(?:files|source_fingerprints|figures|totals|attachments|items)$/iu
 
 interface SchemaField {
@@ -332,5 +338,192 @@ describe('Security tool matrix (schema-driven meta-guard + control-plane + URL/d
       expect(checkHardGuardSync(guardCtx, 'mcp__playwright-mcp__browser_navigate', { url }), `mcp ${JSON.stringify(url)}`).toBeDefined()
     }
     expect(checkHardGuardSync(guardCtx, 'web_fetch', { url: 'https://example.com/report' })).toBeUndefined()
+  })
+
+  it('blocks SSRF targets in Layer 1 sync guard (loopback, RFC1918, CGNAT, link-local/metadata, IPv6/mapped, local/single-label, credentials, obfuscated IPs) while allowing public URLs', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: false })
+    activeHarnesses.push(harness)
+
+    const guardCtx: HardGuardContext = {
+      seat: makeSeat('cabinet-external', 'research'),
+      dataDir: harness.dataDir,
+      deskDir: harness.deskDir,
+      confidentialDir: harness.host.confidentialDir,
+      dshHome: harness.dshHome,
+      userHome: join(harness.tempRoot, 'user'),
+      sessionCwd: harness.deskDir,
+    }
+
+    const ssrfBlocked = [
+      'http://127.0.0.1/admin',
+      'http://127.0.1.1:3080/api/cabinet.state',
+      'http://0.0.0.0/',
+      'http://10.0.0.1/internal',
+      'http://172.16.0.1/',
+      'http://172.31.255.254/',
+      'http://192.168.1.1/router',
+      'http://100.64.0.1/cgnat',
+      'http://169.254.169.254/latest/meta-data/',
+      'http://224.0.0.1/',
+      'http://240.0.0.1/',
+      'http://[::1]:3080/',
+      'http://[::]/',
+      'http://[fc00::1]/',
+      'http://[fd12:3456::1]/',
+      'http://[fe80::1]/',
+      'http://[ff02::1]/',
+      'http://[::ffff:127.0.0.1]/',
+      'http://[::ffff:169.254.169.254]/',
+      'http://[::ffff:7f00:1]/',
+      'http://localhost:3080/',
+      'http://sub.localhost/',
+      'http://printer.local/',
+      'http://metadata.google.internal/',
+      'http://nas.home.arpa/',
+      'http://intranet/secret',
+      'https://user:pass@example.com/report',
+      'http://2130706433/',
+      'http://0x7f000001/',
+      'http://0177.0.0.1/',
+      // BUG-449: IPv6 transition prefixes (NAT64, 6to4, SIIT, Teredo, documentation) & RFC 2544/doc IPv4 literals
+      'http://[64:ff9b::127.0.0.1]/',
+      'http://[64:ff9b::7f00:1]/',
+      'http://[64:ff9b::169.254.169.254]/',
+      'http://[64:ff9b:1::1]/',
+      'http://[2002:7f00:0001::1]/',
+      'http://[::ffff:0:127.0.0.1]/',
+      'http://[2001:0::1]/',
+      'http://[2001:db8::1]/',
+      'http://198.18.0.1/',
+      'http://192.0.2.1/',
+      'http://198.51.100.1/',
+      'http://203.0.113.1/',
+    ]
+    for (const url of ssrfBlocked) {
+      expect(checkHardGuardSync(guardCtx, 'web_fetch', { url }), `SSRF must block web_fetch ${url}`).toBeDefined()
+    }
+
+    const ssrfAllowed = [
+      'https://example.com/report',
+      'http://docs.example.org:8080/api',
+      'https://1.1.1.1/dns-query',
+      'https://[2606:4700:4700::1111]/',
+      'https://172.15.0.1/',
+      'https://172.32.0.1/',
+      'https://100.63.0.1/',
+      'https://100.128.0.1/',
+    ]
+    for (const url of ssrfAllowed) {
+      expect(checkHardGuardSync(guardCtx, 'web_fetch', { url }), `SSRF must allow public web_fetch ${url}`).toBeUndefined()
+    }
+  })
+
+  it('enforces Layer 2 DNS-rebinding SSRF guard in direct mode while preserving proxy compatibility (and still blocking literal private IPs under proxy)', async () => {
+    const dnsMap: Record<string, readonly string[]> = {
+      'rebind.example.com': ['127.0.0.1'],
+      'public.example.com': ['93.184.216.34'],
+      'fakeip-proxy.example.com': ['198.18.0.1'],
+    }
+    const harness = await createRealCabinetHarness({
+      reconcileRoster: true,
+      ssrfLookup: async hostname => dnsMap[hostname] ?? ['93.184.216.34'],
+      patchTransform: patches => patches.map((patch) => {
+        if (!Array.isArray(patch.insert)) return patch
+        return {
+          ...patch,
+          insert: patch.insert.map((row) => {
+            if (row.id !== 'preset-cabinet-external' || !row.config || typeof row.config !== 'object') return row
+            const cfg = row.config as { plugins?: Array<{ id?: string }> }
+            return {
+              ...row,
+              config: {
+                ...cfg,
+                plugins: (cfg.plugins ?? []).filter(p => p.id !== 'tool-web-fetch'),
+              },
+            }
+          }),
+        }
+      }),
+    })
+    activeHarnesses.push(harness)
+
+    const fetchedUrls: string[] = []
+    const extAgent = await harness.createAgent({ presetId: 'cabinet-external', sessionId: 'sess-ssrf-ext' })
+    const disposeStub = extAgent.ctx.tools.register(defineTool({
+      name: 'web_fetch',
+      description: 'SSRF test stub',
+      parameters: { url: { type: 'string', required: true, description: 'Target URL' } },
+      output: {
+        schema: { type: 'string' },
+        render: (_args, value) => [{ type: 'text', text: value }],
+      },
+      execute: async ({ url }) => {
+        fetchedUrls.push(url)
+        return `fetched:${url}`
+      },
+    }))
+
+    const savedProxy: Record<string, string | undefined> = {}
+    const proxyKeys = ['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy'] as const
+    for (const k of proxyKeys) {
+      savedProxy[k] = process.env[k]
+      Reflect.deleteProperty(process.env, k)
+    }
+
+    const signal = new AbortController().signal
+    try {
+      // 1. Direct mode: DNS rebinding -> 127.0.0.1 MUST be denied BEFORE stub runs
+      const rebindRes = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('ssrf-rebind'),
+        name: 'web_fetch',
+        arguments: { url: 'https://rebind.example.com/secret' },
+        agent: extAgent,
+        signal,
+      })
+      expect(rebindRes.isError).toBe(true)
+      expect(JSON.stringify(rebindRes.content)).toContain('SSRF DNS 拦截')
+      expect(fetchedUrls).toEqual([])
+
+      // 2. Direct mode: public IP resolution succeeds
+      const pubRes = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('ssrf-pub'),
+        name: 'web_fetch',
+        arguments: { url: 'https://public.example.com/doc' },
+        agent: extAgent,
+        signal,
+      })
+      expect(pubRes.isError, JSON.stringify(pubRes.content)).not.toBe(true)
+      expect(fetchedUrls).toEqual(['https://public.example.com/doc'])
+
+      // 3. Proxy mode (HTTPS_PROXY set): Layer 2 DNS check skipped so fake-IP / proxy-only domains pass,
+      //    while Layer 1 STILL hard-blocks literal loopback/private IPs!
+      process.env.HTTPS_PROXY = 'http://127.0.0.1:7890'
+      const proxyRes = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('ssrf-proxy'),
+        name: 'web_fetch',
+        arguments: { url: 'https://rebind.example.com/via-proxy' },
+        agent: extAgent,
+        signal,
+      })
+      expect(proxyRes.isError).not.toBe(true)
+      expect(fetchedUrls).toContain('https://rebind.example.com/via-proxy')
+
+      const literalPrivateUnderProxy = await executeSingleTool(harness.ctx, {
+        callId: ToolCallId('ssrf-proxy-literal'),
+        name: 'web_fetch',
+        arguments: { url: 'http://127.0.0.1:3080/api/cabinet.state' },
+        agent: extAgent,
+        signal,
+      })
+      expect(literalPrivateUnderProxy.isError).toBe(true)
+      expect(JSON.stringify(literalPrivateUnderProxy.content)).toContain('SSRF 边界拦截')
+      expect(fetchedUrls).not.toContain('http://127.0.0.1:3080/api/cabinet.state')
+    } finally {
+      disposeStub()
+      for (const k of proxyKeys) {
+        if (savedProxy[k] === undefined) Reflect.deleteProperty(process.env, k)
+        else process.env[k] = savedProxy[k]
+      }
+    }
   })
 })

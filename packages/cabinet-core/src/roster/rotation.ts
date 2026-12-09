@@ -18,14 +18,23 @@ export type ScheduleRecordInput =
   | { readonly id: string; readonly kind: 'daily'; readonly title?: string; readonly prompt: string; readonly time: string; readonly timeZone: string; readonly scheduledAt: string }
   | { readonly id: string; readonly kind: 'weekly'; readonly title?: string; readonly prompt: string; readonly time: string; readonly timeZone: string; readonly weekdays: readonly number[]; readonly scheduledAt: string }
   | { readonly id: string; readonly kind: 'cron'; readonly title?: string; readonly prompt: string; readonly expression: string; readonly timeZone: string; readonly scheduledAt: string }
+  | { readonly id: string; readonly kind: 'rrule'; readonly title?: string; readonly prompt: string; readonly rrule: string; readonly scheduledAt: string }
 
-/** Snake-case payload accepted by `ctx.schedule.create(sessionId, payload)`. */
-export type ScheduleCreatePayload =
-  | { readonly title: string; readonly prompt: string; readonly at: string }
-  | { readonly title: string; readonly prompt: string; readonly every_seconds: number }
-  | { readonly title: string; readonly prompt: string; readonly daily: { readonly time: string; readonly time_zone: string } }
-  | { readonly title: string; readonly prompt: string; readonly weekly: { readonly time: string; readonly time_zone: string; readonly weekdays: number[] } }
-  | { readonly title: string; readonly prompt: string; readonly cron: { readonly expression: string; readonly time_zone: string } }
+/** Typed timing selector accepted by DSH 0.2.2 `ctx.schedule.create({ title, prompt, timing, target })`. */
+export type ScheduleTimingPayload =
+  | { readonly kind: 'at'; readonly at: string }
+  | { readonly kind: 'every'; readonly every_seconds: number }
+  | { readonly kind: 'daily'; readonly daily: { readonly time: string; readonly time_zone: string } }
+  | { readonly kind: 'weekly'; readonly weekly: { readonly time: string; readonly time_zone: string; readonly weekdays: number[] } }
+  | { readonly kind: 'cron'; readonly cron: { readonly expression: string; readonly time_zone: string } }
+  | { readonly kind: 'rrule'; readonly rrule: string }
+
+/** Create payload accepted by DSH 0.2.2 `ctx.schedule.create({ ...payload, target })`. */
+export interface ScheduleCreatePayload {
+  readonly title: string
+  readonly prompt: string
+  readonly timing: ScheduleTimingPayload
+}
 
 /** One-shot reminders within <= 2s of `now` are clamped forward by 5s so `schedule.create` never throws `not_future`. */
 export const NEAR_PAST_WINDOW_MS = 2_000
@@ -64,7 +73,7 @@ export function toScheduleCreatePayload(record: ScheduleRecordInput, nowMs: numb
       return {
         title,
         prompt: record.prompt,
-        at,
+        timing: { kind: 'at', at },
       }
     }
     case 'every':
@@ -74,25 +83,32 @@ export function toScheduleCreatePayload(record: ScheduleRecordInput, nowMs: numb
       return {
         title,
         prompt: record.prompt,
-        every_seconds: record.everySeconds,
+        timing: { kind: 'every', every_seconds: record.everySeconds },
       }
     case 'daily':
       return {
         title,
         prompt: record.prompt,
-        daily: { time: record.time, time_zone: record.timeZone },
+        timing: { kind: 'daily', daily: { time: record.time, time_zone: record.timeZone } },
       }
     case 'weekly':
       return {
         title,
         prompt: record.prompt,
-        weekly: { time: record.time, time_zone: record.timeZone, weekdays: [...record.weekdays] },
+        timing: { kind: 'weekly', weekly: { time: record.time, time_zone: record.timeZone, weekdays: [...record.weekdays] } },
       }
     case 'cron':
       return {
         title,
         prompt: record.prompt,
-        cron: { expression: record.expression, time_zone: record.timeZone },
+        timing: { kind: 'cron', cron: { expression: record.expression, time_zone: record.timeZone } },
+      }
+    case 'rrule':
+      if (record.rrule.trim() === '') return undefined
+      return {
+        title,
+        prompt: record.prompt,
+        timing: { kind: 'rrule', rrule: record.rrule },
       }
   }
 }
@@ -100,12 +116,22 @@ export function toScheduleCreatePayload(record: ScheduleRecordInput, nowMs: numb
 /** Host adapter ports injected into the 6-step seat rotation state machine. */
 export interface RotationPorts {
   readonly ensureWorkspace: (targetDeskDir: string) => Promise<{ readonly id: string }>
-  readonly createSession: (req: { readonly workspaceId: string; readonly agentPreset: string }) => Promise<{ readonly sessionId: string }>
+  readonly createSession: (req: {
+    readonly workspaceId: string
+    readonly agentPreset: string
+    readonly seatId: string
+  }) => Promise<{ readonly sessionId: string }>
   readonly renameSession: (req: { readonly sessionId: string; readonly title: string }) => Promise<void>
   readonly pinSession: (sessionId: string, seat?: SeatSpec) => Promise<void>
   readonly listSchedules: (sessionId: string) => Promise<readonly ScheduleRecordInput[]>
   readonly createSchedule: (sessionId: string, payload: ScheduleCreatePayload) => Promise<{ readonly id: string }>
   readonly deleteSchedule: (req: { readonly sessionId: string; readonly id: string }) => Promise<{ readonly deleted: boolean }>
+  /** Optional DSH 0.2.2+ atomic in-place retargeting preserving ScheduleId & deliveryHistory across rotation. */
+  readonly retargetSchedule?: (req: {
+    readonly id: string
+    readonly fromSessionId: string
+    readonly toSessionId: string
+  }) => Promise<{ readonly retargeted: boolean }>
   readonly archiveSession: (sessionId: string) => Promise<void>
   readonly saveManifest: (manifest: CabinetManifest, expectedRevision: number) => Promise<CabinetManifest> | CabinetManifest
   readonly readManifest?: () => CabinetManifest
@@ -127,6 +153,65 @@ export interface SeatRotationOutcome {
   readonly migratedScheduleCount: number
   readonly deletedOldScheduleCount: number
   readonly manifest: CabinetManifest
+}
+
+async function migrateSessionSchedules(
+  ports: RotationPorts,
+  params: {
+    readonly oldSessionId: string
+    readonly newSessionId: string
+    readonly nowMs: number
+    readonly createdNewScheduleIds: string[]
+    readonly retargetedScheduleIds: string[]
+  },
+): Promise<{ readonly oldSchedules: readonly ScheduleRecordInput[]; readonly migratedScheduleCount: number }> {
+  const { oldSessionId, newSessionId, nowMs, createdNewScheduleIds, retargetedScheduleIds } = params
+  const oldSchedules = await ports.listSchedules(oldSessionId)
+  let migratedScheduleCount = 0
+  for (const rec of oldSchedules) {
+    if (ports.retargetSchedule !== undefined) {
+      // Skip expired one-shots (BUG-359) before retargeting
+      if ((rec.kind === 'after' || rec.kind === 'at') && clampOneShotIso(rec.scheduledAt, nowMs) === undefined) continue
+      const res = await ports.retargetSchedule({ id: rec.id, fromSessionId: oldSessionId, toSessionId: newSessionId })
+      if (res.retargeted) {
+        retargetedScheduleIds.push(rec.id)
+        migratedScheduleCount += 1
+      }
+      continue
+    }
+    const payload = toScheduleCreatePayload(rec, nowMs)
+    if (payload === undefined) continue
+    const createdSched = await ports.createSchedule(newSessionId, payload)
+    createdNewScheduleIds.push(createdSched.id)
+    migratedScheduleCount += 1
+  }
+  return { oldSchedules, migratedScheduleCount }
+}
+
+async function rollbackSessionSchedulesAndSession(
+  ports: RotationPorts,
+  item: {
+    readonly oldSessionId: string | undefined
+    readonly newSessionId: string
+    readonly createdNewScheduleIds: readonly string[]
+    readonly retargetedScheduleIds: readonly string[]
+  },
+): Promise<void> {
+  if (item.oldSessionId !== undefined && ports.retargetSchedule !== undefined) {
+    for (const retargetedId of item.retargetedScheduleIds) {
+      await ports.retargetSchedule({
+        id: retargetedId,
+        fromSessionId: item.newSessionId,
+        toSessionId: item.oldSessionId,
+      }).catch(() => {})
+    }
+  }
+  for (const newSchedId of item.createdNewScheduleIds) {
+    await ports.deleteSchedule({ sessionId: item.newSessionId, id: newSchedId }).catch(() => {})
+  }
+  if (item.newSessionId !== item.oldSessionId) {
+    await ports.archiveSession(item.newSessionId).catch(() => {})
+  }
 }
 
 /**
@@ -175,33 +260,35 @@ export async function executeSeatRotation(
   let newSessionId: string | undefined
   let oldSchedules: readonly ScheduleRecordInput[] = []
   const createdNewScheduleIds: string[] = []
+  const retargetedScheduleIds: string[] = []
   let migratedScheduleCount = 0
   try {
-    const created = await ports.createSession({ workspaceId: ws.id, agentPreset: seat.preset })
+    const created = await ports.createSession({ workspaceId: ws.id, agentPreset: seat.preset, seatId: seat.id })
     newSessionId = created.sessionId
     await ports.renameSession({ sessionId: newSessionId, title: seat.displayName })
     await ports.pinSession(newSessionId, seat)
     if (oldSessionId !== undefined && oldSessionId !== newSessionId) {
-      oldSchedules = await ports.listSchedules(oldSessionId)
-      const nowMs = ports.now ? ports.now() : Date.now()
-      for (const rec of oldSchedules) {
-        const payload = toScheduleCreatePayload(rec, nowMs)
-        if (payload === undefined) continue
-        const createdSched = await ports.createSchedule(newSessionId, payload)
-        createdNewScheduleIds.push(createdSched.id)
-        migratedScheduleCount += 1
-      }
+      const migrated = await migrateSessionSchedules(ports, {
+        oldSessionId,
+        newSessionId,
+        nowMs: ports.now ? ports.now() : Date.now(),
+        createdNewScheduleIds,
+        retargetedScheduleIds,
+      })
+      oldSchedules = migrated.oldSchedules
+      migratedScheduleCount = migrated.migratedScheduleCount
     }
   } catch (err) {
     if (newSessionId !== undefined) {
-      for (const newSchedId of createdNewScheduleIds) {
-        await ports.deleteSchedule({ sessionId: newSessionId, id: newSchedId }).catch(() => {})
-      }
-      if (newSessionId !== oldSessionId) await ports.archiveSession(newSessionId).catch(() => {})
+      await rollbackSessionSchedulesAndSession(ports, {
+        oldSessionId,
+        newSessionId,
+        createdNewScheduleIds,
+        retargetedScheduleIds,
+      })
     }
     throw err
   }
-  if (newSessionId === undefined) throw new Error(`executeSeatRotation: no session created for seat "${input.seatId}"`)
 
   // Step 4: optimistic atomic update of cabinet.yaml (retry on concurrent unrelated revision bumps)
   const maxAttempts = ports.readManifest !== undefined ? 4 : 1
@@ -210,16 +297,22 @@ export async function executeSeatRotation(
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const base = ports.readManifest !== undefined ? ports.readManifest() : input.manifest
     const seatIndex = base.seats.findIndex(s => s.id === input.seatId)
-    if (seatIndex === -1) {
+    const currentSeat = seatIndex >= 0 ? base.seats[seatIndex] : undefined
+    if (currentSeat === undefined) {
       commitError = new Error(`executeSeatRotation: seat "${input.seatId}" was removed before commit`)
       break
     }
-    if (base.seats[seatIndex]!.currentSessionId !== oldSessionId) {
+    if (currentSeat.currentSessionId !== oldSessionId) {
       commitError = new Error(`executeSeatRotation: seat "${input.seatId}" was concurrently rotated`)
       break
     }
+    const retiredIds = oldSessionId !== undefined
+      ? [...(base.seats[seatIndex]?.retiredSessionIds ?? []), oldSessionId].slice(-20)
+      : undefined
     const nextSeats = base.seats.map((entry, idx) =>
-      idx === seatIndex ? { ...entry, currentSessionId: newSessionId } : entry,
+      idx === seatIndex
+        ? { ...entry, currentSessionId: newSessionId, ...(retiredIds !== undefined ? { retiredSessionIds: retiredIds } : {}) }
+        : entry,
     )
     const nextManifest: CabinetManifest = {
       ...base,
@@ -238,20 +331,24 @@ export async function executeSeatRotation(
   }
 
   if (committed === undefined) {
-    // Rollback newly created schedules & orphan session; old session schedules remain 100% intact
-    for (const newSchedId of createdNewScheduleIds) {
-      await ports.deleteSchedule({ sessionId: newSessionId, id: newSchedId }).catch(() => {})
-    }
-    if (newSessionId !== oldSessionId) {
-      await ports.archiveSession(newSessionId).catch(() => {})
-    }
-    throw commitError ?? new Error(`executeSeatRotation: failed to commit manifest for seat "${input.seatId}"`)
+    // Rollback retargeted / newly created schedules & orphan session; old session schedules remain 100% intact
+    await rollbackSessionSchedulesAndSession(ports, {
+      oldSessionId,
+      newSessionId,
+      createdNewScheduleIds,
+      retargetedScheduleIds,
+    })
+    throw commitError instanceof Error
+      ? commitError
+      : new Error(`executeSeatRotation: failed to commit manifest for seat "${input.seatId}"`)
   }
 
-  // Step 5: ONLY AFTER manifest commit succeeds, delete migrated schedules from old session
+  // Step 5: ONLY AFTER manifest commit succeeds, delete non-retargeted old schedules from old session
   let deletedOldScheduleCount = 0
+  const retargetedSet = new Set(retargetedScheduleIds)
   if (oldSessionId !== undefined && oldSessionId !== newSessionId) {
     for (const rec of oldSchedules) {
+      if (retargetedSet.has(rec.id)) continue
       // One stale row must not abort the rest of the cleanup and the archive (BUG-138).
       try {
         const res = await ports.deleteSchedule({ sessionId: oldSessionId, id: rec.id })
@@ -301,8 +398,9 @@ export async function executeDeskRelocation(
   // BUG-163: a disabled seat keeps pointing at its old session forever otherwise — after the desk
   // moves it is a stale binding to a session in the abandoned workspace.
   const disabledSeatSessions = input.manifest.seats
-    .filter(seat => seat.disabled === true && seat.currentSessionId !== undefined)
-    .map(seat => seat.currentSessionId!)
+    .filter(seat => seat.disabled === true)
+    .map(seat => seat.currentSessionId)
+    .filter((sid): sid is string => sid !== undefined)
 
   if (activeSeats.length === 0) {
     await ports.ensureWorkspace(input.targetDeskDir)
@@ -323,12 +421,13 @@ export async function executeDeskRelocation(
   }
 
   // Phase 0: parallel pre-rotation consolidation BEFORE creating the target workspace or mutating manifest
-  if (ports.onBeforeRotate !== undefined) {
-    const seatsWithSession = activeSeats.filter(s => s.currentSessionId !== undefined)
-    if (seatsWithSession.length > 0) {
-      await Promise.allSettled(
-        seatsWithSession.map(seat => ports.onBeforeRotate!(seat, seat.currentSessionId!)),
-      )
+  const onBeforeRotate = ports.onBeforeRotate
+  if (onBeforeRotate !== undefined) {
+    const preTasks = activeSeats.flatMap(seat =>
+      seat.currentSessionId !== undefined ? [onBeforeRotate(seat, seat.currentSessionId)] : [],
+    )
+    if (preTasks.length > 0) {
+      await Promise.allSettled(preTasks)
     }
   }
 
@@ -340,22 +439,20 @@ export async function executeDeskRelocation(
     readonly newSessionId: string
     oldSchedules: readonly ScheduleRecordInput[]
     readonly createdNewScheduleIds: string[]
+    readonly retargetedScheduleIds: string[]
     migratedScheduleCount: number
   }> = []
 
   const nowMs = ports.now ? ports.now() : Date.now()
   const rollbackStaged = async (items: typeof staged): Promise<void> => {
     for (const item of items) {
-      for (const newSchedId of item.createdNewScheduleIds) {
-        await ports.deleteSchedule({ sessionId: item.newSessionId, id: newSchedId }).catch(() => {})
-      }
-      if (item.newSessionId !== item.oldSessionId) await ports.archiveSession(item.newSessionId).catch(() => {})
+      await rollbackSessionSchedulesAndSession(ports, item)
     }
   }
   try {
     for (const seat of activeSeats) {
       const oldSessionId = seat.currentSessionId
-      const created = await ports.createSession({ workspaceId: ws.id, agentPreset: seat.preset })
+      const created = await ports.createSession({ workspaceId: ws.id, agentPreset: seat.preset, seatId: seat.id })
       const newSessionId = created.sessionId
       // BUG-183: push immediately after createSession so mid-seat failures (rename, pin, list/create schedule)
       // still roll back this seat's newly created session and any schedules created so far.
@@ -365,6 +462,7 @@ export async function executeDeskRelocation(
         newSessionId,
         oldSchedules: [] as readonly ScheduleRecordInput[],
         createdNewScheduleIds: [] as string[],
+        retargetedScheduleIds: [] as string[],
         migratedScheduleCount: 0,
       }
       staged.push(entry)
@@ -372,14 +470,15 @@ export async function executeDeskRelocation(
       await ports.pinSession(newSessionId, seat)
 
       if (oldSessionId !== undefined && oldSessionId !== newSessionId) {
-        entry.oldSchedules = await ports.listSchedules(oldSessionId)
-        for (const rec of entry.oldSchedules) {
-          const payload = toScheduleCreatePayload(rec, nowMs)
-          if (payload === undefined) continue
-          const createdSched = await ports.createSchedule(newSessionId, payload)
-          entry.createdNewScheduleIds.push(createdSched.id)
-          entry.migratedScheduleCount += 1
-        }
+        const migrated = await migrateSessionSchedules(ports, {
+          oldSessionId,
+          newSessionId,
+          nowMs,
+          createdNewScheduleIds: entry.createdNewScheduleIds,
+          retargetedScheduleIds: entry.retargetedScheduleIds,
+        })
+        entry.oldSchedules = migrated.oldSchedules
+        entry.migratedScheduleCount = migrated.migratedScheduleCount
       }
     }
   } catch (err) {
@@ -409,9 +508,13 @@ export async function executeDeskRelocation(
       commitError = new Error(concurrentConflict)
       break
     }
-    const nextSeats = base.seats.map(seat => {
+    const nextSeats = base.seats.map((seat) => {
       const nextSid = newSidBySeatId.get(seat.id)
-      if (nextSid !== undefined) return { ...seat, currentSessionId: nextSid }
+      if (nextSid !== undefined) {
+        const oldSid = seat.currentSessionId
+        const retired = oldSid !== undefined ? [...(seat.retiredSessionIds ?? []), oldSid].slice(-20) : undefined
+        return { ...seat, currentSessionId: nextSid, ...(retired !== undefined ? { retiredSessionIds: retired } : {}) }
+      }
       if (seat.disabled === true && seat.currentSessionId !== undefined) {
         const { currentSessionId: _stale, ...rest } = seat
         return rest
@@ -433,15 +536,8 @@ export async function executeDeskRelocation(
   }
 
   if (committed === undefined) {
-    for (const item of staged) {
-      for (const newSchedId of item.createdNewScheduleIds) {
-        await ports.deleteSchedule({ sessionId: item.newSessionId, id: newSchedId }).catch(() => {})
-      }
-      if (item.newSessionId !== item.oldSessionId) {
-        await ports.archiveSession(item.newSessionId).catch(() => {})
-      }
-    }
-    throw commitError ?? new Error('executeDeskRelocation: failed to commit manifest')
+    await rollbackStaged(staged)
+    throw commitError instanceof Error ? commitError : new Error('executeDeskRelocation: failed to commit manifest')
   }
 
   // BUG-163: the disabled seats' stale sessions belong to the abandoned desk; archive them too.
@@ -449,12 +545,14 @@ export async function executeDeskRelocation(
     await ports.archiveSession(staleSessionId).catch(() => {})
   }
 
-  // Phase 5-6: delete old schedules ONLY after manifest commit succeeds, then archive old sessions
+  // Phase 5-6: delete non-retargeted old schedules ONLY after manifest commit succeeds, then archive old sessions
   const outcomes: SeatRotationOutcome[] = []
   for (const item of staged) {
     let deletedOldScheduleCount = 0
+    const retargetedSet = new Set(item.retargetedScheduleIds)
     if (item.oldSessionId !== undefined && item.oldSessionId !== item.newSessionId) {
       for (const rec of item.oldSchedules) {
+        if (retargetedSet.has(rec.id)) continue
         try {
           const res = await ports.deleteSchedule({ sessionId: item.oldSessionId, id: rec.id })
           if (res.deleted) deletedOldScheduleCount += 1

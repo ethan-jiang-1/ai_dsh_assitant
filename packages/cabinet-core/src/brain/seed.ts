@@ -18,6 +18,7 @@ import {
   type PackLockFile,
 } from '../roster/pack.ts'
 import { ROUTINES_RELATIVE_PATH } from '../roster/routines.ts'
+import { quarantineCorruptFile } from '../safety/atomic-write.ts'
 import { CABINET_MANIFEST_FILE, loadCabinetManifest } from '../roster/store.ts'
 import { atomicWriteFileSync } from '../safety/atomic-write.ts'
 
@@ -50,14 +51,14 @@ export interface BootstrapCabinetResult {
   readonly skippedExisting: readonly string[]
 }
 
-function loadPackLock(dataDir: string, defaultPackId: string): { lock: PackLockFile; existed: boolean } {
+function loadPackLock(dataDir: string, defaultPackId: string): { lock: PackLockFile; existed: boolean; corrupt?: boolean } {
   const lockPath = join(dataDir, PACK_LOCK_FILE)
   if (!existsSync(lockPath)) {
     return { lock: { schemaVersion: 1, packId: defaultPackId, entries: {} }, existed: false }
   }
   try {
-    const raw = JSON.parse(readFileSync(lockPath, 'utf8')) as Partial<PackLockFile>
-    if (raw && raw.schemaVersion === 1 && typeof raw.packId === 'string' && raw.entries && typeof raw.entries === 'object') {
+    const raw = JSON.parse(readFileSync(lockPath, 'utf8')) as Partial<PackLockFile> | null | undefined
+    if (raw != null && raw.schemaVersion === 1 && typeof raw.packId === 'string' && raw.entries != null && typeof raw.entries === 'object') {
       return {
         lock: {
           schemaVersion: 1,
@@ -68,9 +69,12 @@ function loadPackLock(dataDir: string, defaultPackId: string): { lock: PackLockF
       }
     }
   } catch {
-    // Fall through to safe fresh lock if corrupted
+    // Quarantine and refuse to seed: an empty lock would resurrect user-deleted seats.
+    quarantineCorruptFile(lockPath)
+    return { lock: { schemaVersion: 1, packId: defaultPackId, entries: {} }, existed: true, corrupt: true }
   }
-  return { lock: { schemaVersion: 1, packId: defaultPackId, entries: {} }, existed: true }
+  quarantineCorruptFile(lockPath)
+  return { lock: { schemaVersion: 1, packId: defaultPackId, entries: {} }, existed: true, corrupt: true }
 }
 
 function seatIdForRelPath(relKey: string): string | undefined {
@@ -147,7 +151,7 @@ function copyTreeWithLock(state: SeedState, srcDir: string, dstRoot: string, key
     } else if (st.isFile()) {
       const relKey = relative(keyRootDir, srcPath).replaceAll('\\', '/')
       const buf = readFileSync(srcPath)
-      seedPayloadIfEligible(state, relKey, dstPath, buf, () => copyFileSync(srcPath, dstPath))
+      seedPayloadIfEligible(state, relKey, dstPath, buf, () =>{  copyFileSync(srcPath, dstPath) })
     }
   }
 }
@@ -196,7 +200,10 @@ export function bootstrapCabinetHome(options: BootstrapCabinetOptions): Bootstra
       ? new Set(existingManifest.value.seats.map(s => s.id))
       : undefined
     const packId = compiled?.kind === 'ok' ? compiled.value.pack.id : 'legacy-showcase'
-    const { lock, existed: lockExisted } = loadPackLock(dataDir, packId)
+    const { lock, existed: lockExisted, corrupt: lockCorrupt } = loadPackLock(dataDir, packId)
+    if (lockCorrupt === true) {
+      throw new Error('bootstrapCabinetHome: .pack-lock.json is corrupt; it was quarantined and seeding is refused to avoid resurrecting deleted seats')
+    }
     const state: SeedState = {
       created,
       skipped,
@@ -220,7 +227,7 @@ export function bootstrapCabinetHome(options: BootstrapCabinetOptions): Bootstra
       } else if (st.isFile()) {
         const relKey = name
         const buf = readFileSync(srcPath)
-        seedPayloadIfEligible(state, relKey, dstPath, buf, () => copyFileSync(srcPath, dstPath))
+        seedPayloadIfEligible(state, relKey, dstPath, buf, () =>{  copyFileSync(srcPath, dstPath) })
       }
     }
 
@@ -236,7 +243,7 @@ export function bootstrapCabinetHome(options: BootstrapCabinetOptions): Bootstra
         CABINET_MANIFEST_FILE,
         join(dataDir, CABINET_MANIFEST_FILE),
         Buffer.from(manifestYaml, 'utf8'),
-        () => atomicWriteFileSync(join(dataDir, CABINET_MANIFEST_FILE), manifestYaml),
+        () =>{  atomicWriteFileSync(join(dataDir, CABINET_MANIFEST_FILE), manifestYaml) },
       )
 
       const routinesRel = ROUTINES_RELATIVE_PATH.replaceAll('\\', '/')
@@ -246,7 +253,7 @@ export function bootstrapCabinetHome(options: BootstrapCabinetOptions): Bootstra
         routinesRel,
         join(dataDir, ROUTINES_RELATIVE_PATH),
         Buffer.from(routinesJson, 'utf8'),
-        () => atomicWriteFileSync(join(dataDir, ROUTINES_RELATIVE_PATH), routinesJson),
+        () =>{  atomicWriteFileSync(join(dataDir, ROUTINES_RELATIVE_PATH), routinesJson) },
       )
     }
 

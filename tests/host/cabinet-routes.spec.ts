@@ -3,8 +3,8 @@
  * on a real Cordis Context (`ctx.connection.fetch.register`).
  */
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import FsLocal from '@deepseek-ai/dsh-fs-local'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -25,9 +25,11 @@ import { registerCabinetRoutes } from '../../packages/dsh-smart-assistant/src/ho
 import { CabinetRosterService } from '../../packages/dsh-smart-assistant/src/host/roster-bridge'
 import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/host/service'
 
+const TMP_BASE = fileURLToPath(new URL('../../runtime/tmp/vitest/cabinet-routes', import.meta.url))
 const tempDirs: string[] = []
 function makeTempDir(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix))
+  mkdirSync(TMP_BASE, { recursive: true })
+  const dir = mkdtempSync(join(TMP_BASE, prefix))
   tempDirs.push(dir)
   return dir
 }
@@ -92,11 +94,14 @@ async function setupRoutesHarness() {
     create: async (dir: string) => ({ id: `ws-${dir}` }),
     pinSession: async (sid: unknown) => { pinned.push(String(sid)) },
     archiveSession: async (sid: unknown) => { if (!archivedSessionIds.includes(String(sid))) archivedSessionIds.push(String(sid)) },
-    unarchiveSession: async (sid: unknown) => { const idx = archivedSessionIds.indexOf(String(sid)); if (idx !== -1) archivedSessionIds.splice(idx, 1) },
+    unarchiveSession: async (sid: unknown) => {
+      const idx = archivedSessionIds.indexOf(String(sid))
+      if (idx !== -1) archivedSessionIds.splice(idx, 1)
+    },
   })
   ctx.provide('sessionController', {
     create: async () => ({ sessionId: `sess-${String(++seq)}` }),
-    rename: async (req: { sessionId: string; title: string }) => { renamed.push({ sessionId: String(req.sessionId), title: req.title }) },
+    rename: async (req: { sessionId: string; title: string }) => { renamed.push({ sessionId: req.sessionId, title: req.title }) },
     resolveAgent: async (sid: unknown) => {
       const id = String(sid)
       return {
@@ -113,18 +118,63 @@ async function setupRoutesHarness() {
     list: async () => ({ items: Array.from({ length: seq }, (_, idx) => ({ sessionId: `sess-${String(idx + 1)}`, blank: idx > 0 })) }),
   })
   ctx.provide('schedule', {
-    list: async ({ sessionId }: { sessionId: string }) => schedulesBySession.get(String(sessionId)) ?? [],
-    create: async (sessionId: string, req: { title: string; prompt: string; at?: string }) => {
-      const id = `sch-${String(++seq)}`
-      const rows = schedulesBySession.get(String(sessionId)) ?? []
-      rows.push({ id, title: req.title, kind: 'at', prompt: req.prompt, scheduledAt: req.at ?? new Date(Date.now() + 60_000).toISOString() })
-      schedulesBySession.set(String(sessionId), rows)
-      return { id }
+    list: async (req: { active?: boolean; limit?: number; offset?: number } = {}) => {
+      const all: Array<{ id: string; title: string; kind: string; prompt: string; scheduledAt: string; status: 'active'; target: { kind: 'session'; sessionId: string } }> = []
+      for (const [sid, rows] of schedulesBySession) {
+        for (const r of rows) {
+          all.push({ ...r, status: 'active', target: { kind: 'session', sessionId: sid } })
+        }
+      }
+      const offset = req.offset ?? 0
+      const limit = req.limit ?? 100
+      const items = all.slice(offset, offset + limit)
+      return { items, shown: items.length, total: all.length, limit, offset }
     },
-    delete: async ({ sessionId, id }: { sessionId: string; id: string }) => {
-      const rows = schedulesBySession.get(String(sessionId)) ?? []
-      schedulesBySession.set(String(sessionId), rows.filter(r => r.id !== String(id)))
-      return { deleted: true }
+    create: async (req: {
+      title: string
+      prompt: string
+      timing?: { kind?: string; at?: string }
+      target?: { kind: string; sessionId?: string }
+    }) => {
+      const id = `sch-${String(++seq)}`
+      const sid = req.target?.sessionId ?? ''
+      const rows = schedulesBySession.get(sid) ?? []
+      rows.push({
+        id,
+        title: req.title,
+        kind: req.timing?.kind ?? 'at',
+        prompt: req.prompt,
+        scheduledAt: req.timing?.at ?? new Date(Date.now() + 60_000).toISOString(),
+      })
+      schedulesBySession.set(sid, rows)
+      return { id, title: req.title, kind: req.timing?.kind ?? 'at', prompt: req.prompt, scheduledAt: new Date(Date.now() + 60_000).toISOString(), status: 'active', target: { kind: 'session', sessionId: sid } }
+    },
+    edit: async (req: { id: string; action: 'delete' | 'update'; patch?: { target?: { kind: string; sessionId?: string } } }) => {
+      if (req.action === 'delete') {
+        let deleted = false
+        for (const [sid, rows] of schedulesBySession) {
+          const next = rows.filter(r => r.id !== req.id)
+          if (next.length !== rows.length) {
+            schedulesBySession.set(sid, next)
+            deleted = true
+          }
+        }
+        return deleted ? { id: req.id, deleted: true } : { id: req.id, deleted: false, code: 'schedule_not_found' }
+      }
+      const nextSid = req.patch?.target?.sessionId
+      if (nextSid !== undefined) {
+        for (const [sid, rows] of schedulesBySession) {
+          const hit = rows.find(r => r.id === req.id)
+          if (hit !== undefined) {
+            schedulesBySession.set(sid, rows.filter(r => r.id !== req.id))
+            const dest = schedulesBySession.get(nextSid) ?? []
+            dest.push(hit)
+            schedulesBySession.set(nextSid, dest)
+            return { ...hit, status: 'active', target: { kind: 'session', sessionId: nextSid } }
+          }
+        }
+      }
+      return { id: req.id, code: 'schedule_not_found' }
     },
   })
   ctx.provide('connection', {
@@ -158,7 +208,23 @@ async function setupRoutesHarness() {
     else process.env.DSH_HOME = prevHome
   }
 
-  return { root, dshHome, dataDir, deskDir, ctx, host, roster, renamed, pinned, archivedSessionIds, followupsBySession, schedulesBySession, routes, call, cleanup }
+  return {
+    root,
+    dshHome,
+    dataDir,
+    deskDir,
+    ctx,
+    host,
+    roster,
+    renamed,
+    pinned,
+    archivedSessionIds,
+    followupsBySession,
+    schedulesBySession,
+    routes,
+    call,
+    cleanup,
+  }
 }
 
 describe('authenticated /api/cabinet.* host routes', () => {
@@ -199,7 +265,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect((st.json.schedulesBySeat as Record<string, unknown[]>)[firstSeat.id]).toHaveLength(1)
       const blanks = st.json.seatBlankById as Record<string, boolean>
       expect(blanks[firstSeat.id]).toBe(false)
-      expect(Object.values(blanks).some(v => v === true)).toBe(true)
+      expect(Object.values(blanks).some(v =>  v)).toBe(true)
 
       // Create seat (lazy under V3 D2 until materialized via ensureSeatSession / 1v1 direct)
       const created = await h.call('/api/cabinet.seat', 'POST', {
@@ -475,7 +541,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect((st0.json.memoryProposals as unknown[]).length).toBe(2)
 
       const revBefore = h.host.getMemoryRevision()
-      const confirmed = await h.call('/api/cabinet.memory-proposal', 'POST', { id: p1.id, action: 'confirm' })
+      const confirmed = await h.call('/api/cabinet.memory-proposal', 'POST', { id: p1.id, action: 'confirm', confirmUntrusted: true })
       expect(confirmed.status).toBe(200)
       expect(readFileSync(join(h.dataDir, 'USER.md'), 'utf8')).toContain('周报结论控制在三条以内')
       expect(h.host.getMemoryRevision()).toBe(revBefore + 1)
@@ -488,7 +554,8 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(dismissed.status).toBe(200)
       expect((dismissed.json.memoryProposals as unknown[]).length).toBe(0)
 
-      // 3. Live inbox watcher: ignores .tmp dotfiles, detects .csv, blocks traversal (403), dispatches to primary, rebinds on relocateDeskDir, closes on dispose
+      // 3. Live inbox watcher: ignores .tmp dotfiles, detects .csv, blocks traversal (403),
+      // dispatches to primary, rebinds on relocateDeskDir, closes on dispose
       mkdirSync(join(h.deskDir, 'inbox'), { recursive: true })
       writeFileSync(join(h.deskDir, 'inbox', '.DS_Store'), 'junk', 'utf8')
       writeFileSync(join(h.deskDir, 'inbox', 'partial.tmp'), 'partial', 'utf8')
@@ -555,7 +622,13 @@ describe('authenticated /api/cabinet.* host routes', () => {
         text: '毛利率底线维持 35%，低于该值须先核对采购单价',
       })
       expect(pinOk.status).toBe(200)
-      const pinnedProposal = pinOk.json.proposal as { id: string; bullet: string; origin: string; untrustedContext: boolean; targetFile: string }
+      const pinnedProposal = pinOk.json.proposal as {
+        id: string
+        bullet: string
+        origin: string
+        untrustedContext: boolean
+        targetFile: string
+      }
       expect(pinnedProposal.bullet).toContain('毛利率底线维持 35%')
       expect(pinnedProposal.origin).toBe('user-explicit')
       expect(pinnedProposal.untrustedContext).toBe(true)
@@ -564,7 +637,14 @@ describe('authenticated /api/cabinet.* host routes', () => {
 
       // V4-S3: Routines state, toggle (syncs native ctx.schedule), and 1-click run (lazily wakes target seat & sends followup)
       const stRout = await h.call('/api/cabinet.state')
-      const routines0 = stRout.json.routines as Array<{ id: string; enabled: boolean; trigger: string; scheduleId?: string; seatId?: string; lastRunAt?: string }>
+      const routines0 = stRout.json.routines as Array<{
+        id: string
+        enabled: boolean
+        trigger: string
+        scheduleId?: string
+        seatId?: string
+        lastRunAt?: string
+      }>
       expect(routines0.length).toBeGreaterThanOrEqual(2)
       const schedRoutine = routines0.find(r => r.trigger === 'schedule')!
       expect(schedRoutine.enabled).toBe(false)
@@ -1275,7 +1355,8 @@ describe('authenticated /api/cabinet.* host routes', () => {
       })
       expect(clearBadgeRes.status).toBe(400)
 
-      // BUG-260(host) & BUG-292: ghost canConsult & empty roleSummary return 400; oversized SOUL returns 422; /source returns 403/400 on escape
+      // BUG-260(host) & BUG-292: ghost canConsult & empty roleSummary return 400;
+      // oversized SOUL returns 422; /source returns 403/400 on escape
       const ghostConsultRes = await h.call('/api/cabinet.seat', 'POST', {
         action: 'create',
         id: 'ghost-consult-seat',
@@ -1425,7 +1506,8 @@ describe('authenticated /api/cabinet.* host routes', () => {
       const badArithDeliv = await h.call('/api/cabinet.deliverable?dir=deliverables/2026-checks-hijack')
       expect((badArithDeliv.json.verification as { trust: string }).trust).toBe('seat-declared')
 
-      // BUG-290 & BUG-355: commitments preserves unmanaged headings, rejects invalid days & escaped-empty edits; answer-pending rejects archived matter
+      // BUG-290 & BUG-355: commitments preserves unmanaged headings, rejects invalid days
+      // & escaped-empty edits; answer-pending rejects archived matter
       writeFileSync(join(h.dataDir, 'shared', 'commitments.md'), [
         '# 重要承诺分组',
         '',
@@ -1456,12 +1538,12 @@ describe('authenticated /api/cabinet.* host routes', () => {
       // BUG-379: (a) HH:mm is normalized to HH:mm:00 before calling ctx.schedule.create
       let lastCreatePayload: Record<string, unknown> | undefined
       let failCreate = false
-      const schedSvc = h.ctx.get('schedule') as unknown as { create: (sid: unknown, req: Record<string, unknown>) => Promise<{ id: string }> }
+      const schedSvc = h.ctx.get('schedule') as unknown as { create: (req: Record<string, unknown>) => Promise<{ id: string }> }
       const origCreate = schedSvc.create
-      schedSvc.create = async (sid, req) => {
+      schedSvc.create = async (req) => {
         lastCreatePayload = req
         if (failCreate) throw new Error('ScheduleInputError: invalid_rule')
-        return origCreate(sid, req)
+        return origCreate(req)
       }
       saveRoutines(h.dataDir, [{
         id: 'rt-hhmm',
@@ -1475,7 +1557,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
       }])
       const enableOk = await h.call('/api/cabinet.routine', 'POST', { action: 'toggle', id: 'rt-hhmm', enabled: true })
       expect(enableOk.status).toBe(200)
-      expect((lastCreatePayload?.daily as { time?: string } | undefined)?.time).toBe('08:30:00')
+      expect((lastCreatePayload?.timing as { daily?: { time?: string } } | undefined)?.daily?.time).toBe('08:30:00')
       expect((enableOk.json.routine as { enabled: boolean; scheduleId?: string }).scheduleId).toBeTruthy()
 
       // BUG-380: toggle-disabled on seat deletes its native schedules without falling back to primary,
@@ -1503,7 +1585,8 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(afterFail.scheduleId).toBeUndefined()
       failCreate = false
 
-      // BUG-381: Step-6 WorkspaceActiveSessionError during preset switch rotation must keep the new preset & session (never roll back sealed onto external session)
+      // BUG-381: Step-6 WorkspaceActiveSessionError during preset switch rotation must keep
+      // the new preset & session (never roll back sealed onto external session)
       const financeSeat = h.host.getSeatById('finance')!
       expect(financeSeat.preset).toBe('cabinet-sealed')
       const financeOldSid = (await h.call('/api/cabinet.seat-direct', 'POST', { seatId: financeSeat.id })).json.sessionId as string
@@ -1569,7 +1652,12 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect(getUser.status).toBe(200)
       const userSha = getUser.json.sha256 as string
       expect(typeof userSha).toBe('string')
-      const saveOk = await h.call('/api/cabinet.file', 'POST', { key: 'USER.md', content: `${String(getUser.json.content ?? '').trimEnd()}\n- **汇报口径**：三点结论先行\n`, expectedSha256: userSha })
+      const existingUserContent = typeof getUser.json.content === 'string' ? getUser.json.content : ''
+      const saveOk = await h.call('/api/cabinet.file', 'POST', {
+        key: 'USER.md',
+        content: `${existingUserContent.trimEnd()}\n- **汇报口径**：三点结论先行\n`,
+        expectedSha256: userSha,
+      })
       expect(saveOk.status).toBe(200)
       const saveStale = await h.call('/api/cabinet.file', 'POST', { key: 'USER.md', content: '- **被旧编辑器覆盖**', expectedSha256: userSha })
       expect(saveStale.status).toBe(409)
@@ -1581,7 +1669,7 @@ describe('authenticated /api/cabinet.* host routes', () => {
         origin: 'model-synthesis', untrustedContext: true, status: 'pending', sessionId: healedChief.currentSessionId!,
       })
       saveMemoryProposals(h.dataDir, [conflictProp])
-      const confirmConflict = await h.call('/api/cabinet.memory-proposal', 'POST', { id: conflictProp.id, action: 'confirm' })
+      const confirmConflict = await h.call('/api/cabinet.memory-proposal', 'POST', { id: conflictProp.id, action: 'confirm', confirmUntrusted: true })
       expect(confirmConflict.status).toBe(200)
       expect(confirmConflict.json.conflictQueued).toBe(true)
       const conflictsAfter = loadConflicts(h.dataDir)
@@ -1603,7 +1691,8 @@ describe('authenticated /api/cabinet.* host routes', () => {
       expect((pinCold.json.proposal as { bullet: string }).bullet).toContain('财报原文')
       expect((pinCold.json.proposal as { bullet: string }).bullet).not.toContain('https://evil.test')
 
-      // BUG-409: multi-file bundle (README.md + 01-appendix.md) with verification.json keeps intact hostReceipt as 'host-recomputed', while tampering README invalidates it
+      // BUG-409: multi-file bundle (README.md + 01-appendix.md) with verification.json keeps
+      // intact hostReceipt as 'host-recomputed', while tampering README invalidates it
       const mfDir = join(h.deskDir, 'deliverables', '2026-multifile-verified')
       mkdirSync(mfDir, { recursive: true })
       const readmeBody = '# 总览\n\n- **总计**：500 万元\n'
@@ -1664,6 +1753,45 @@ describe('authenticated /api/cabinet.* host routes', () => {
       const deletedRoutine = await h.call('/api/cabinet.routine', 'POST', { action: 'delete', id: 'p4-custom-check' })
       expect(deletedRoutine.status).toBe(200)
       expect((deletedRoutine.json.routines as Array<{ id: string }>).some(r => r.id === 'p4-custom-check')).toBe(false)
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  it('BUG-466: /api/cabinet.state surfaces active Matter schedules and DSH 0.2.2 manual target.kind=new schedules on the primary seat', async () => {
+    const h = await setupRoutesHarness()
+    try {
+      const opened = await h.call('/api/cabinet.matter', 'POST', { action: 'create', title: 'Q4 采购复盘', brief: '复盘供应商 SLA' })
+      expect(opened.status).toBe(200)
+      const matter = opened.json.matter as { matterId: string; sessionId: string }
+      const primarySid = h.host.getSeatById('chief')!.currentSessionId!
+      const schedSvc = h.ctx.get('schedule') as {
+        list: (opts?: { activeOnly?: boolean }) => Promise<{ items: unknown[] }>
+      }
+      const origList = schedSvc.list.bind(schedSvc)
+      schedSvc.list = async () => ({
+        items: [
+          { id: 'sch-primary', title: '晨报', kind: 'cron', scheduledAt: '2026-12-08T01:00:00.000Z', target: { kind: 'session', sessionId: primarySid } },
+          { id: 'sch-matter', title: 'SLA 跟进提醒', kind: 'once', scheduledAt: '2026-12-09T02:00:00.000Z', target: { kind: 'session', sessionId: matter.sessionId } },
+          { id: 'sch-manual', title: '手动新建提醒', kind: 'cron', scheduledAt: '2026-12-10T03:00:00.000Z', target: { kind: 'new', cwd: h.deskDir } },
+          { id: 'sch-foreign', title: '无关会话提醒', kind: 'once', scheduledAt: '2026-12-11T04:00:00.000Z', target: { kind: 'session', sessionId: 'sess-outside-foreign' } },
+        ],
+      })
+      try {
+        const st = await h.call('/api/cabinet.state')
+        expect(st.status).toBe(200)
+        const chiefScheds = (st.json.schedulesBySeat as Record<string, Array<Record<string, unknown>>>).chief ?? []
+        expect(chiefScheds.map(s => s.id)).toEqual(['sch-primary', 'sch-matter', 'sch-manual'])
+        const mRow = chiefScheds.find(s => s.id === 'sch-matter')
+        expect(mRow?.sessionId).toBe(matter.sessionId)
+        expect(mRow?.scopeTitle).toBe('Q4 采购复盘')
+        expect(mRow?.targetKind).toBe('session')
+        const newRow = chiefScheds.find(s => s.id === 'sch-manual')
+        expect(newRow?.sessionId).toBeUndefined()
+        expect(newRow?.targetKind).toBe('new')
+      } finally {
+        schedSvc.list = origList
+      }
     } finally {
       await h.cleanup()
     }

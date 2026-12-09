@@ -310,7 +310,7 @@ const CALC_BOOTSTRAP = `(function install(hostBridge) {
 
 /** JSON envelope used on BOTH sides of the bridge — primitives only, never objects. */
 function envelope(payload: Record<string, unknown>): string {
-  return JSON.stringify(payload) ?? '{"ok":false,"error":"calculation bridge failed"}'
+  return JSON.stringify(payload)
 }
 
 /**
@@ -656,7 +656,7 @@ export function runOfflineCalc(
       }
       if (state === BRIDGE_STATE_DONE) {
         const outcome = receiveMessageOnPort(port1)?.message as WorkerOutcome | undefined
-        if (!outcome || outcome.ok !== true || typeof outcome.raw !== 'string') {
+        if (!outcome || ! outcome.ok || typeof outcome.raw !== 'string') {
           return {
             ok: false,
             error: outcome?.error ?? workerError ?? 'calculation failed',

@@ -3,9 +3,10 @@
 #   pnpm dsh --profile dev --patch tools/dev/overlays/debug.overlay.yml --port 0
 #   pnpm start --fresh -- --patch tools/dev/overlays/debug.overlay.yml
 #
-# Mounts official DSH Developer Tools (`experimental-inspector` with fetch capture +
-# `session-inspector` for filtering `plugin:cabinet/*` and `command/*` events) and ensures
-# native `ui-trajectory` is enabled for TTFT / Decode / Tool timing lanes.
+# Mounts official DSH Developer Tools (`experimental-inspector` with fetch capture,
+# `session-inspector` for filtering `plugin:cabinet/*` and `command/*` events, and
+# `client-ui-stats` for per-turn/step TTFT, cache-hit, context-delta & compaction/retry rows)
+# and ensures native `ui-trajectory` is enabled for TTFT / Decode / Tool timing lanes.
 
 - id: ui-trajectory
   disabled: false
@@ -23,4 +24,8 @@
 
     - id: session-inspector
       name: '@deepseek-ai/dsh-experimental-session-inspector'
+      disabled: false
+
+    - id: client-ui-stats
+      name: '@deepseek-ai/dsh-experimental-client-ui-stats'
       disabled: false

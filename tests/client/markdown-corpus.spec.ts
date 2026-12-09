@@ -2,21 +2,14 @@
  * Rung 2 — Client `MarkdownSafe` rendering fidelity & performance invariants against the shared
  * executive corpus (`tests/core/helpers/executive-corpus.ts`) — prevents BUG-170 regressions.
  */
-import * as React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { bindClientRequire } from '../../packages/dsh-smart-assistant/src/client/chrome/runtime'
-import { MarkdownSafe, stripUnsafeHtml } from '../../packages/dsh-smart-assistant/src/client/hub/markdown-safe'
+import { MarkdownSafe, stripUnsafeHtml } from '../../packages/dsh-smart-assistant/src/client/contract/markdown-safe'
 import { EXECUTIVE_MEMO_CORPUS } from '../core/helpers/executive-corpus'
-
-bindClientRequire((spec: string) => {
-  if (spec === 'react') return React
-  throw new Error(`unexpected require(${spec})`)
-})
 
 describe('MarkdownSafe executive corpus fidelity & backtracking safety', () => {
   it('renders financial inequalities, emails, TS generics, and on*= identifiers intact while neutralizing XSS tags', () => {
-    const html = renderToStaticMarkup(MarkdownSafe({ content: EXECUTIVE_MEMO_CORPUS }) as React.ReactElement)
+    const html = renderToStaticMarkup(MarkdownSafe({ content: EXECUTIVE_MEMO_CORPUS }))
     // Financial inequality survives (HTML-escaped in markup, never stripped).
     expect(html).toContain('0 &lt; margin &amp;&amp; margin &gt; 0.15')
     // Email angle brackets survive.

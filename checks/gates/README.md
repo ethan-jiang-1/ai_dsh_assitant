@@ -4,15 +4,15 @@
 
 | 文件 | 守卫主题 |
 |---|---|
-| `architecture-boundary.mjs` | 门禁 1–4：`cabinet-core` 零 `@deepseek-ai/*` 依赖与核心零硬编码示范席位 ID、5 条 DSH 跨版本护栏（含 function 插件入口只具名导出 `name`/`inject`/`apply` 且禁 `export default`）、协议常量防漂移、客户端反模式、测试区禁私域脆 Mock、保留原生 `ui-sidebar` 与三档能力预设物理隔离 |
-| `vendor-release.mjs` | 门禁 5 & 6a：`vendor/dsh` 只读洁净与 pin 簿记一致、semver tag 版本对齐（豁免 `archive/*`）、`@deepseek-ai/*` peer 姿态、`cabinet-core` 不进依赖、`--noEmit` / `prepack` / `engines` 与 `release-verification.json` 校验 |
-| `resolution.mjs` | 门禁 6b & `wiring` 元检查：`@deepseek-ai/*` import 与 `tsconfig.base.json` 双向解析、`tsconfig.tsx.json` 新鲜度、`tsconfig.scripts.json` 零 `exclude` 盲区与 `verify-checks.mjs` 接线零漏接 |
-| `build-freshness.mjs` | 门禁 7：Node + Browser 双端 `tsdown` scratch 字节新鲜度、浏览器 classic-script 安全与客户端行数预算（Gate 7b） |
-| `composition.mjs` | 门禁 8：`cordis.patch.yml` YAML 合法、核心零非闭包实验包、vendor 覆写台账、导出子路径目标存在性与 Headless 禁用 `cabinet-roster` |
-| `safety-isolation.mjs` | 门禁 9–10 & 11b：双 home 不碰 `~/.dsh`、临时目录经 `tools/dev/tmp.mjs` 落 `runtime/tmp/`、工作树文本与配置零宿主机绝对用户路径 |
-| `commit-safety.mjs` | 门禁 11a：`.gitignore`、工作树构建/运行残留与单文件体积上限（`1 MiB`，`pnpm-lock.yaml` 豁免） |
-| `self-containment.mjs` | 门禁 12：发布包源码与 `lib/**/*.{js,d.ts}` 自闭合，零 `vendor/` 越界、零未打包 `cabinet-core` 泄漏，以及 Node 产物 `@deepseek-ai/*` 具名导入运行时存在性 |
-| `docs-collab.mjs` | 门禁 13–15 与 16 的技能半边：文档与入口 Markdown 断链及 `docs/` 反引号路径、`docs/` 禁回链 `_backlog/` 与分发包 README 禁越出包根、`_backlog/` 活跃 issue/research/bugs 索引与关闭守卫、技能 frontmatter 与策展技能纯英文 |
-| `notes.mjs` | 门禁 16 的 Agent Note 半边：`{lifecycle}/{class}/` 封闭树、头部块/状态文法/骨架/强制备选/计划体拦截、正文引用、按类目活拥有者入链、ADR 找法基线、非 Markdown 死指针与归档只追加封条 |
-| `markdown.mjs` | 跨文档门禁共享的 CommonMark 轻量解析原语（换行归一化、围栏/HTML 注释/行内代码剥离、链接提取与表格解析） |
-| `shared.mjs` | 跨门禁只读遍历、YAML 解析、注释剥离与直接执行守卫原语 |
+| `architecture-boundary.ts` | 门禁 1–4：`cabinet-core` 零 `@deepseek-ai/*` 依赖与核心零硬编码示范席位 ID、5 条 DSH 跨版本护栏（含 `pluginEntryExtraExportProblems` 入口导出闭集且禁 `export default`）、`unknownCastRatchetProblems`（配合 `unknown-casts.baseline.json` 禁增 `as unknown`）、`clientDomainGraphProblems`（客户端域分层依赖守卫）、协议常量防漂移、客户端反模式、测试区禁私域脆 Mock、保留原生 `ui-sidebar` 与三档能力预设物理隔离 |
+| `vendor-release.ts` | 门禁 5 & 6a：`vendor/dsh` 只读洁净与 pin 簿记一致、semver tag 版本对齐（豁免 `archive/*`）、`@deepseek-ai/*` peer 姿态、`cabinet-core` 不进依赖、`--noEmit` / `prepack` / `engines` 与 `release-verification.json` 校验 |
+| `resolution.ts` | 门禁 6b & `wiring` 元检查：`@deepseek-ai/*` import 与 `tsconfig.base.json` 双向解析、`tsconfig.tsx.json` 新鲜度、`tsconfig.scripts.json` 零 `exclude` 盲区、`languageDisciplineProblems`（锁死 `PERMANENT_NON_TS_ALLOWLIST` 3 组永久 Class B/C 非 TS 闭集，阻断任意新 `.mjs`/`.cjs`/`.js`/`.sh`/`.py`/`.d.mts`）、`exportJsdocProblems`（严格公开导出包 JSDoc 校核）与 `verify-checks.ts` 接线零漏接 |
+| `build-freshness.ts` | 门禁 7：Node + Browser 双端 `tsdown` scratch 字节新鲜度、浏览器 CJS 装载器安全、`PLATFORM_MODULES` AST 纯净度与 CSS Modules 样式卫生（Gate 7b） |
+| `composition.ts` | 门禁 8：`cordis.patch.yml` YAML 合法、核心零非闭包实验包、vendor 覆写台账、导出子路径目标存在性、Headless 禁用 `cabinet-roster` 与 Gate 8c/8d `SlotMap`/CSS 变量 Token 校验 |
+| `safety-isolation.ts` | 门禁 9–10 & 11b：双 home 不碰 `~/.dsh`、临时目录经 `tools/dev/tmp.ts` 落 `runtime/tmp/`、工作树文本与配置零宿主机绝对用户路径 |
+| `commit-safety.ts` | 门禁 11a：`.gitignore`、工作树构建/运行残留与单文件体积上限（`1 MiB`，`pnpm-lock.yaml` 豁免） |
+| `self-containment.ts` | 门禁 12：发布包源码与 `lib/**/*.{js,d.ts}` 自闭合，零 `vendor/` 越界、零未打包 `cabinet-core` 泄漏、Node 产物 `@deepseek-ai/*` 具名导入运行时存在性，以及 `nodeNextTypesProblems`（`lib/` `.d.ts` 扩展名与外部 `NodeNext` 消费型检） |
+| `docs-collab.ts` | 门禁 13–15 与 16 的技能半边：文档与入口 Markdown 断链及 `docs/` 反引号路径、`docs/` 禁回链 `_backlog/` 与分发包 README 禁越出包根、`_backlog/` 活跃 issue/research/bugs 索引与关闭守卫、技能 frontmatter 与策展技能纯英文 |
+| `notes.ts` | 门禁 16 的 Agent Note 半边：`{lifecycle}/{class}/` 封闭树、头部块/状态文法/骨架/强制备选/计划体拦截、正文引用、按类目活拥有者入链、ADR 找法基线、非 Markdown 死指针与归档只追加封条 |
+| `markdown.ts` | 跨文档门禁共享的 CommonMark 轻量解析原语（换行归一化、围栏/HTML 注释/行内代码剥离、链接提取与表格解析） |
+| `shared.ts` | 跨门禁只读遍历、YAML 解析、注释剥离与直接执行守卫原语 |

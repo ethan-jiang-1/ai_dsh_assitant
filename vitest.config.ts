@@ -107,14 +107,17 @@ function subpathAliases() {
   return entries
 }
 
-/** Package-local dependencies needed by root `tests/` without duplicating them in root `package.json`. */
+/** Package-local & root-pinned dependencies needed by `tests/` and vendor test runtimes (prevents dual React 18). */
 function packageDependencyAliases() {
   const pkgModules = new URL('packages/dsh-smart-assistant/node_modules/', repositoryRoot)
-  const names = ['react-dom', 'react', 'yaml', 'semver']
+  const rootModules = new URL('node_modules/', repositoryRoot)
+  const names = ['react-dom', 'react', 'yaml', 'semver', '@testing-library/react']
   const entries = []
   for (const name of names) {
-    const target = fileURLToPath(new URL(name, pkgModules))
-    if (existsSync(target)) entries.push({ specifier: name, entry: target })
+    const pkgTarget = fileURLToPath(new URL(name, pkgModules))
+    const rootTarget = fileURLToPath(new URL(name, rootModules))
+    const target = existsSync(pkgTarget) ? pkgTarget : (existsSync(rootTarget) ? rootTarget : undefined)
+    if (target !== undefined) entries.push({ specifier: name, entry: target })
   }
   return entries
 }
@@ -124,10 +127,10 @@ const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 export default defineConfig({
   test: {
     include: [
-      'tests/**/*.spec.{ts,mjs}',
-      'tests/**/*.e2e.{ts,mjs}',
-      'tests/**/*.entry.{ts,mjs}',
-      'tests/**/*.test.{ts,mjs}',
+      'tests/**/*.spec.{ts,tsx}',
+      'tests/**/*.e2e.ts',
+      'tests/**/*.entry.ts',
+      'tests/**/*.test.ts',
     ],
     exclude: [
       '**/node_modules/**',
@@ -135,24 +138,35 @@ export default defineConfig({
       'tests/fixtures/**',
       'tests/helpers/**',
     ],
-    setupFiles: [fileURLToPath(new URL('checks/test/preload.mjs', repositoryRoot))],
+    setupFiles: [fileURLToPath(new URL('checks/test/preload.ts', repositoryRoot))],
     /**
      * Process-global state is a shared-world invariant (vendor/dsh docs/testing.md "How specs execute").
      * `tests/host/**` rewrites `process.env.DSH_HOME`, allocates temp homes and binds ports, so every
      * suite must run in its own forked process: `forks` gives each file a real child process, `isolate`
      * keeps module registries per file, and `fileParallelism` keeps the lanes concurrent without sharing
      * a worker thread. Declared explicitly instead of relying on a default that can move between major
-     * versions; `tests/checks/test-runner.test.mjs` pins it.
+     * versions; `tests/checks/test-runner.test.ts` pins it.
      */
     pool: 'forks',
     isolate: true,
     fileParallelism: true,
+    execArgv: process.allowedNodeEnvironmentFlags.has('--webstorage') ? ['--no-webstorage'] : [],
     testTimeout: 20_000,
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json-summary'],
       reportsDirectory: fileURLToPath(new URL('runtime/reports/coverage', repositoryRoot)),
-      include: ['packages/cabinet-core/src/**/*.ts', 'packages/dsh-smart-assistant/src/**/*.ts'],
+      include: [
+        'packages/cabinet-core/src/**/*.ts',
+        'packages/dsh-smart-assistant/src/**/*.ts',
+        'packages/dsh-smart-assistant/src/**/*.tsx',
+      ],
+    },
+    css: {
+      include: [/\.module\.css$/, /theme-surface\.css/],
+      modules: {
+        classNameStrategy: 'non-scoped',
+      },
     },
     env: {
       TZ: 'Asia/Shanghai',
@@ -164,6 +178,7 @@ export default defineConfig({
   resolve: {
     alias: [
       { specifier: 'cabinet-core', entry: fileURLToPath(new URL('packages/cabinet-core/src/index.ts', repositoryRoot)), exact: true },
+      { specifier: 'cabinet-core/types', entry: fileURLToPath(new URL('packages/cabinet-core/src/types.ts', repositoryRoot)), exact: true },
       ...subpathAliases(),
       ...runtimeAliases(),
       ...nestedVendorAliases(),

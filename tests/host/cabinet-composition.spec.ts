@@ -24,7 +24,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import { assembleContextFor } from '@deepseek-ai/dsh-agent'
-import { boot, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
+import { bundlePatchPaths, boot, composeEntries, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { installLlmReplay } from '@deepseek-ai/dsh-llm-replay'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -33,8 +33,8 @@ import { buildReplaySessionJsonl, textStreamChunks } from './helpers/real-cabine
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const BUNDLE_DIR = join(REPO_ROOT, 'packages', 'dsh-smart-assistant')
 const PATCH_PATH = join(BUNDLE_DIR, 'cordis.patch.yml')
-/** The `dev-task` headless overlay: a `--patch` layer, not a bundle patch (BUG-172). */
-const HEADLESS_OVERLAY_PATH = join(REPO_ROOT, 'tools', 'dev', 'overlays', 'profile-patch-headless.yml')
+/** The single-source headless overlay (`packages/dsh-smart-assistant/headless.patch.yml`, BUG-172). */
+const HEADLESS_OVERLAY_PATH = join(BUNDLE_DIR, 'headless.patch.yml')
 /** The vendor planes the overlay patches, read as the rename/typo guard for every disabled row id. */
 const VENDOR_PLANE_PATCHES = [
   join(REPO_ROOT, 'vendor', 'dsh', 'packages', 'bundle', 'base', 'cordis.patch.yml'),
@@ -48,6 +48,7 @@ type PlaneRow = readonly [id: string, name: string, config?: string]
 /** Host-plane rows the shipped patch overrides or that the plugin injects; every name resolves locally. */
 const HOST_PLANE: ReadonlyArray<PlaneRow> = [
   ['tools', '@deepseek-ai/dsh-tools'],
+  ['tool-executor-native', '@deepseek-ai/dsh-tool-executor-native'],
   ['system-prompt', '@deepseek-ai/dsh-system-prompt'],
   ['session', '@deepseek-ai/dsh-session'],
   ['session-projection', '@deepseek-ai/dsh-session-projection'],
@@ -57,8 +58,10 @@ const HOST_PLANE: ReadonlyArray<PlaneRow> = [
   ['agent-preset-registry', '@deepseek-ai/dsh-agent-preset-registry'],
   ['commands', '@deepseek-ai/dsh-commands'],
   ['fs', '@deepseek-ai/dsh-fs-local'],
+  ['working-directory', '@deepseek-ai/dsh-working-directory'],
   ['skill', '@deepseek-ai/dsh-skill'],
   ['tool-skill', '@deepseek-ai/dsh-tool-skill'],
+  ['tool-fs', '@deepseek-ai/dsh-tool-fs'],
   ['time-context', '@deepseek-ai/dsh-time-context'],
 ]
 
@@ -213,7 +216,7 @@ describe('shipped composition boots through the real Loader (REAL composition)',
 
 /**
  * BUG-172: `headless-runner` never consumes `agent-preset-registry`, so the `dev-task` profile only
- * honours the cabinet surface when `tools/dev/overlays/profile-patch-headless.yml` states it for the
+ * honours the cabinet surface when `packages/dsh-smart-assistant/headless.patch.yml` states it for the
  * root plane. These specs pin that overlay two ways: the patch list itself (ids + exact parity with
  * the `cabinet-general` preset) and a REAL boot of the headless-shaped plane, where the leaked
  * `AGENTS.md`, the leaked developer skills and the coding persona must all be gone.
@@ -231,6 +234,7 @@ const CODING_ROWS = [
   'tool-goal',
   'command-goal',
   'command-compact',
+  'tool-agent-team',
 ] as const
 
 /**
@@ -452,5 +456,110 @@ describe('dev-task headless overlay honours the cabinet-general tier (BUG-172)',
       if (savedAgentsHome === undefined) Reflect.deleteProperty(process.env, 'DSH_AGENTS_HOME')
       else process.env.DSH_AGENTS_HOME = savedAgentsHome
     }
+  })
+
+  it('hoists tool-fs globally with applyPatch=false and explicitly disables ui-agent-team, skill-office, and headless tool-agent-team', async () => {
+    const { ctx } = await bootHostPlane('tool-fs-and-022-overrides', true)
+    const toolNames = new Set(ctx.tools.schemas().map(s => s.name))
+    expect(toolNames.has('read')).toBe(true)
+    expect(toolNames.has('write')).toBe(true)
+    expect(toolNames.has('edit')).toBe(true)
+    expect(toolNames.has('apply_patch')).toBe(false)
+
+    const patchRows = loadOverlayPatches('cabinet-composition', PATCH_PATH)
+    const disabledIds = new Set(
+      patchRows.filter(r => r && typeof r === 'object' && 'disabled' in r && r.disabled === true && 'id' in r).map(r => String(r.id)),
+    )
+    expect(disabledIds.has('ui-agent-team')).toBe(true)
+    expect(disabledIds.has('skill-office')).toBe(true)
+    expect(disabledIds.has('permission')).toBe(true)
+
+    const headlessRows = loadOverlayPatches('cabinet-composition', HEADLESS_OVERLAY_PATH)
+    const headlessDisabled = new Set(
+      headlessRows.filter(r => r && typeof r === 'object' && 'disabled' in r && r.disabled === true && 'id' in r).map(r => String(r.id)),
+    )
+    expect(headlessDisabled.has('tool-agent-team')).toBe(true)
+  })
+
+  it('audits real 3-layer Web bundlePatchPaths composition as a closed-set radar against untriaged upstream host/isolation surfaces', () => {
+    const bundleDirs = [
+      join(REPO_ROOT, 'vendor', 'dsh', 'packages', 'bundle', 'base'),
+      join(REPO_ROOT, 'vendor', 'dsh', 'packages', 'bundle', 'web-app'),
+      BUNDLE_DIR,
+    ]
+    const layers = bundleDirs.map((dir) => {
+      const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
+        dsh?: { bundle?: { patch: string | string[] } }
+      }
+      return bundlePatchPaths(dir, pkg.dsh!.bundle!).flatMap(file => loadOverlayPatches('closed-set-radar', file))
+    })
+    const composed = composeEntries(layers)
+    const activeIds = new Set(
+      composed
+        .filter((e): e is typeof e & { readonly id: string } => e.disabled !== true && typeof e.id === 'string' && !e.id.startsWith('preset-'))
+        .map(e => e.id),
+    )
+    const disabledIds = new Set(
+      composed.filter((e): e is typeof e & { readonly id: string } => e.disabled === true && typeof e.id === 'string').map(e => e.id),
+    )
+
+    // Isolation-critical surfaces that MUST remain disabled in the desktop cabinet Web composition.
+    for (const mustDisable of [
+      'permission',
+      'ui-permission',
+      'message-feedback',
+      'command-feedback',
+      'ui-message-feedback',
+      'ui-agent-team',
+      'skill-office',
+      'tool-working-directory',
+      'session-log-download',
+      'ui-settings-session-log',
+      'ui-plugin-manager',
+      'entry-customization',
+      'ui-trajectory',
+    ]) {
+      expect(disabledIds.has(mustDisable), `${mustDisable} must stay disabled in Web composition`).toBe(true)
+    }
+
+    // Reviewed closed set of active 0.2.2 host/client entries in the composed 3-layer Web tree
+    // (`session-reference` is present and actively fenced by host `ifc-hooks.ts` per BUG-477).
+    const reviewedActiveIds = new Set([
+      'agent', 'agent-default-model', 'agent-loop', 'agent-preset-registry', 'agent-team',
+      'api-remotes', 'approval', 'attachment-local', 'authorization', 'bash-sandbox',
+      'cabinet-host', 'cabinet-roster', 'client-hmr', 'commands', 'config-editor', 'connection',
+      'cordis-client-runner', 'cordis-host-runner', 'cordis-inspect-providers', 'credentials',
+      'deepseek-account', 'deepseek-llm-api-extensions', 'deliverable-file-references',
+      'desktop-product-telemetry', 'directory-picker', 'file-reference-local', 'file-upload',
+      'fs-sandbox', 'goal', 'goal-round-driver', 'harness-dev-context', 'hmr', 'image-offload',
+      'job-controller', 'jobs', 'llm', 'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai',
+      'llm-retry', 'locale', 'mcp-manager', 'mcp-resources', 'message-quotes', 'modules',
+      'office-kit', 'open-in-app', 'otel', 'plugin-inventory', 'plugin-manager',
+      'plugin-package-inventory-deepseek', 'product-analytics', 'ptc-runtime', 'pwsh-sandbox',
+      'remote-access', 'repeat-tool-reminder', 'resources', 'sandbox', 'sandbox-policy',
+      'schedule', 'session', 'session-checkpoint-policy', 'session-controller',
+      'session-log-deepseek', 'session-persistence-jsonl', 'session-projection',
+      'session-projection-cache', 'session-query-sqlite', 'session-reference', 'session-stats',
+      'session-telemetry-otel', 'session-title', 'session-title-llm', 'session-turn-outline',
+      'settings', 'settings-controller', 'shell-env', 'shortcuts', 'skill', 'spill-local',
+      'spill-policy', 'storage', 'storage-domain', 'storage-json', 'subagent',
+      'subagent-fork-in-process', 'subagent-model-selection-settings', 'subagent-spawn-in-process',
+      'subprocess', 'system-prompt', 'terminal-controller', 'time-context', 'timeout-policy',
+      'timer', 'token-meter', 'tool-agent-team', 'tool-executor-native', 'tool-fs', 'tool-skill',
+      'tools', 'typert', 'typert-gateway', 'typert-loader', 'ui-account-notifications',
+      'ui-approval', 'ui-attachment', 'ui-chat', 'ui-commands', 'ui-context-menu',
+      'ui-conversation', 'ui-cordis', 'ui-deliverables', 'ui-file-actions', 'ui-file-drag',
+      'ui-input-trigger', 'ui-jobs', 'ui-layout', 'ui-model-selection', 'ui-reference',
+      'ui-renderer', 'ui-schedule', 'ui-secret-mask', 'ui-session', 'ui-settings',
+      'ui-settings-account', 'ui-settings-general', 'ui-settings-models', 'ui-sidebar',
+      'ui-sidebar-browser', 'ui-sidebar-documentpreview', 'ui-sidebar-files', 'ui-sidebar-right',
+      'ui-subagent', 'ui-theme', 'ui-tool', 'ui-user-questions', 'ui-workflow-run',
+      'ui-workspace', 'user-questions', 'web', 'web-deepseek-api', 'web-fetch-http',
+      'web-runtime', 'web-search-deepseek', 'web-startup', 'webserver', 'working-directory',
+      'workspace', 'workspace-changes', 'workspace-controller', 'workspace-dependencies',
+      'workspace-files',
+    ])
+    const untriagedActive = [...activeIds].filter(id => !reviewedActiveIds.has(id)).sort()
+    expect(untriagedActive, `untriaged upstream active rows (audit for isolation leaks!): ${untriagedActive.join(', ')}`).toEqual([])
   })
 })

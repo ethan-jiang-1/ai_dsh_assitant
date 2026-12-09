@@ -162,6 +162,81 @@
             }
             window.fetch = wrappedFetch
 
+            var origConsoleError = typeof console !== 'undefined' ? console.error : undefined
+            var origConsoleWarn = typeof console !== 'undefined' ? console.warn : undefined
+            var formatConsoleArgs = function (args) {
+              var parts = []
+              for (var k = 0; k < args.length; k += 1) {
+                var item = args[k]
+                if (item instanceof Error) parts.push(item.message || String(item))
+                else if (typeof item === 'string') parts.push(item)
+                else {
+                  try { parts.push(JSON.stringify(item)) } catch (_e) { parts.push(String(item)) }
+                }
+              }
+              return parts.join(' ')
+            }
+            var wrappedConsoleError = origConsoleError
+              ? function () {
+                  pushEvent('console-error', formatConsoleArgs(arguments), '')
+                  return origConsoleError.apply(console, arguments)
+                }
+              : undefined
+            var wrappedConsoleWarn = origConsoleWarn
+              ? function () {
+                  pushEvent('console-warn', formatConsoleArgs(arguments), '')
+                  return origConsoleWarn.apply(console, arguments)
+                }
+              : undefined
+            if (wrappedConsoleError) console.error = wrappedConsoleError
+            if (wrappedConsoleWarn) console.warn = wrappedConsoleWarn
+
+            var OrigWebSocket = typeof window.WebSocket === 'function' ? window.WebSocket : undefined
+            var wrappedWebSocket = OrigWebSocket
+              ? function (url, protocols) {
+                  var ws = protocols !== undefined
+                    ? new OrigWebSocket(url, protocols)
+                    : new OrigWebSocket(url)
+                  var urlText = String(url || '')
+                  if (urlText.indexOf('remote.mux') !== -1 || urlText.indexOf('/api/') !== -1) {
+                    var safeUrl = redact(urlText)
+                    if (typeof ws.addEventListener === 'function') {
+                      ws.addEventListener('error', function () {
+                        pushEvent('ws-error', 'WebSocket error ' + safeUrl, '')
+                      })
+                      ws.addEventListener('close', function (ev) {
+                        var code = ev && typeof ev.code === 'number' ? ev.code : 0
+                        if (code !== 1000 && code !== 1001) {
+                          var reason = ev && ev.reason ? ' reason=' + redact(String(ev.reason)) : ''
+                          pushEvent('ws-close', 'WebSocket closed code=' + code + ' ' + safeUrl + reason, '')
+                        }
+                      })
+                      ws.addEventListener('message', function (ev) {
+                        if (!ev || typeof ev.data !== 'string') return
+                        if (ev.data.indexOf('"error"') === -1) return
+                        try {
+                          var msg = JSON.parse(ev.data)
+                          var rpcErr = (msg && msg.error) || (msg && msg.result && msg.result.error)
+                          if (rpcErr && typeof rpcErr === 'object') {
+                            var errText = rpcErr.message || JSON.stringify(rpcErr)
+                            pushEvent('rpc-error', 'Remote mux RPC error ' + safeUrl + ': ' + errText, '')
+                          }
+                        } catch (_err) {}
+                      })
+                    }
+                  }
+                  return ws
+                }
+              : undefined
+            if (wrappedWebSocket) {
+              wrappedWebSocket.prototype = OrigWebSocket.prototype
+              wrappedWebSocket.CONNECTING = OrigWebSocket.CONNECTING
+              wrappedWebSocket.OPEN = OrigWebSocket.OPEN
+              wrappedWebSocket.CLOSING = OrigWebSocket.CLOSING
+              wrappedWebSocket.CLOSED = OrigWebSocket.CLOSED
+              window.WebSocket = wrappedWebSocket
+            }
+
             var bodyObserver
             var titleObserver
             if (typeof MutationObserver === 'function') {
@@ -188,6 +263,9 @@
               window.removeEventListener('error', onError)
               window.removeEventListener('unhandledrejection', onRejection)
               if (window.fetch === wrappedFetch) window.fetch = rawFetch
+              if (wrappedConsoleError && console.error === wrappedConsoleError) console.error = origConsoleError
+              if (wrappedConsoleWarn && console.warn === wrappedConsoleWarn) console.warn = origConsoleWarn
+              if (wrappedWebSocket && window.WebSocket === wrappedWebSocket) window.WebSocket = OrigWebSocket
               if (bodyObserver) bodyObserver.disconnect()
               if (titleObserver) titleObserver.disconnect()
             }

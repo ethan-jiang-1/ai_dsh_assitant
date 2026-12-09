@@ -14,6 +14,7 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { registerCabinetRoutes } from '../../packages/dsh-smart-assistant/src/host/cabinet-routes.ts'
 import { isSafeRegularFileInDir } from '../../packages/dsh-smart-assistant/src/host/host-fs-gateway.ts'
+import { executeSingleTool } from './helpers/execute-tool.ts'
 import { createRealCabinetHarness, type RealCabinetHarness } from './helpers/real-cabinet-harness.ts'
 
 const harnesses: RealCabinetHarness[] = []
@@ -49,7 +50,7 @@ describe('Host FS gateway & host-owned verification receipts (Slice 2)', () => {
     writeFileSync(mdPath, '# 预算核验\n\n- 研发费用 12,000 元\n- 市场费用 8,000 元\n- 合计 20,000 元\n', 'utf8')
 
     // Run real verify_deliverable tool with computable arithmetic expressions
-    const vRes = await h.ctx.tools.execute({
+    const vRes = await executeSingleTool(h.ctx, {
       callId: ToolCallId('verify-receipt-1'),
       name: 'verify_deliverable',
       arguments: {

@@ -14,6 +14,7 @@ import {
   checkSourceFreshness,
   classifyDeliverableText,
   classifyDeliverableTexts,
+  isDeliverableClosedOrVoid,
   collectDeliverableDirs,
   composeMemoryBullet,
   createMemoryProposal,
@@ -261,7 +262,7 @@ describe('cabinet-core file-brain: seeding, CJK 2-gram recall, 200-line write+ed
       expect(snap).toContain('## Seat Charter (SOUL)')
       expect(snap).toContain('## Principal Profile')
       if (seat.skills.length > 0) {
-        expect(snap).toContain(`Recommended Curated Skills`)
+        expect(snap).toContain('Recommended Curated Skills')
         expect(snap).toContain(seat.skills[0]!)
       }
       const noSkillsSnap = buildFrozenPromptSnapshot({ dataDir, deskDir, seat: { ...seat, skills: [] } })
@@ -717,6 +718,70 @@ describe('delivery contract, pending decisions, conclusion ranking, provenance h
     expect(items[0]!.label).toBe(long)
     expect(items[0]!.label.length).toBeGreaterThan(90)
     expect(items[0]!.label.endsWith('…')).toBe(false)
+  })
+
+  it('BUG-452: closed/voided bundles, resolved sub-blocks, and non-actionable notes never enter pendingItems; fresh disk reads purge stale rows', () => {
+    const voidedReadme = [
+      '# BBQ 方案',
+      '- ⛔ 关档（2026-12-06）：本方案整体作废，不再执行。',
+      '- 状态：`archived`（2026-12-06 关档，不再推进）。',
+      '### 历史未决项（关档前状态，留档）',
+      '- 待主人/太太回填：T1 最终人数',
+      '- 状态：`for review`',
+    ].join('\n')
+    expect(isDeliverableClosedOrVoid(voidedReadme)).toBe(true)
+    expect(classifyDeliverableText(voidedReadme)).toBe('confirmed')
+    expect(extractPendingItems([voidedReadme])).toEqual([])
+
+    // Complementary negative case: an active plan mentioning that an OLD plan or a sub-table will be voided is NOT itself voided.
+    const activeReplacement = [
+      '# 上海川菜餐厅包场方案',
+      '原 BBQ 方案已确认整体作废，改按本方案推进；附录 A9 已标注这是本方案最弱假设，取得报价后系数表作废。',
+      '## 4. 未决事项与状态',
+      '- **待定（T1–T7）**：日期与最终人数。',
+      '- **金额口径**：全部为人均区间，非结算金额。',
+      '- 状态：`for review`',
+    ].join('\n')
+    expect(isDeliverableClosedOrVoid(activeReplacement)).toBe(false)
+    expect(classifyDeliverableText(activeReplacement)).toBe('review')
+    expect(extractPendingItems([activeReplacement]).map(i => i.label)).toEqual(['待定（T1–T7）：日期与最终人数。'])
+
+    // Explicit `状态：delivered` is terminal confirmed.
+    expect(classifyDeliverableText('# 采购\n\n- 状态：`delivered`（可直接照买；单价待下单校准）。')).toBe('confirmed')
+
+    // Bold「已拍板」sub-block pauses extraction;「待回填」sub-block resumes it.
+    const salesReadme = [
+      '## 6. 未决事项',
+      '',
+      '**已拍板（2026-12-05）**：',
+      '1. **选档**：主人选定 **B 档「标准包场」600 元/人**。',
+      '',
+      '**待回填三项**（阻塞执行）：',
+      '2. **实际人数**：每 +5 人 +3,000 元。',
+      '3. **活动日期**：包场需提前 2–3 周锁场地。',
+    ].join('\n')
+    expect(extractPendingItems([salesReadme]).map(i => i.label)).toEqual([
+      '实际人数：每 +5 人 +3,000 元。',
+      '活动日期：包场需提前 2–3 周锁场地。',
+    ])
+
+    // Fresh disk read (`replaceDeliverables: true`) drops stale deliverable rows & truncated duplicates while keeping valid reply items.
+    const prev = [
+      { id: 'pi-stale', label: '已删除的旧待定', source: 'deliverable' },
+      { id: 'pi-meta', label: '状态：for review（草案）', source: 'deliverable' },
+      { id: 'pi-trunc', label: '待定（T1–T7）：日期与最终人数', source: 'deliverable' },
+      { id: 'pi-keep', label: '待定（T1–T7）：日期与最终人数与酒水预算上限', source: 'deliverable' },
+      { id: 'pi-reply', label: '还有 2 项需要你拍板：场地和预算', source: 'reply' },
+    ]
+    const fresh = [{ id: 'pi-new', label: '待定（T1–T7）：日期与最终人数与酒水预算上限', source: 'deliverable' }]
+    const replaced = mergePendingItems(prev, fresh, false, { replaceDeliverables: true })
+    expect(replaced.map(i => ({ id: i.id, label: i.label }))).toEqual([
+      { id: 'pi-keep', label: '待定（T1–T7）：日期与最终人数与酒水预算上限' },
+      { id: 'pi-reply', label: '还有 2 项需要你拍板：场地和预算' },
+    ])
+    // Even in default union mode (BUG-425), non-actionable rows & truncated prefix duplicates are purged.
+    const unioned = mergePendingItems(prev, fresh, false)
+    expect(unioned.map(i => i.id)).toEqual(['pi-keep', 'pi-stale', 'pi-reply'])
   })
 })
 

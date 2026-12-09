@@ -55,6 +55,7 @@ const SEAT_KEYS = new Set([
   'knowledge',
   'suggestedRhythm',
   'currentSessionId',
+  'retiredSessionIds',
   'primary',
   'disabled',
 ])
@@ -112,6 +113,10 @@ export function isForbiddenAuthorizedDir(
   return undefined
 }
 
+function canonicalizeExistingPath(value: string): string {
+  try { return existsSync(value) ? resolveCanonicalSync(value, value) : value } catch { return value }
+}
+
 function validateAuthorizedDirs(
   raw: unknown,
   label: string,
@@ -121,8 +126,9 @@ function validateAuthorizedDirs(
   if (raw === undefined) return ok([])
   if (!Array.isArray(raw)) return corrupt(`${label}.authorizedDirs must be an array`)
   const out: AuthorizedDir[] = []
-  for (let i = 0; i < raw.length; i += 1) {
-    const entry = raw[i]
+  const entries: readonly unknown[] = raw
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]
     if (!isPlainRecord(entry)) return corrupt(`${label}.authorizedDirs[${i}] must be a mapping`)
     const extra = unknownKeys(entry, AUTH_DIR_KEYS)
     if (extra.length > 0) return corrupt(`${label}.authorizedDirs[${i}] has unknown field(s): ${extra.join(', ')}`)
@@ -149,7 +155,7 @@ function validateAuthorizedDirs(
       }
       trust = entry.trust as KnowledgeTrust
     }
-    const resolved = resolve(entry.path)
+    const resolved = canonicalizeExistingPath(resolve(entry.path))
     const forbidden = isForbiddenAuthorizedDir(resolved)
     if (forbidden !== undefined) return corrupt(`${label}.authorizedDirs[${i}].path ${forbidden}`)
     out.push({
@@ -166,8 +172,9 @@ function validateStringList(raw: unknown, field: string): ReadResult<readonly st
   if (raw === undefined) return ok([])
   if (!Array.isArray(raw)) return corrupt(`${field} must be an array of strings`)
   const out: string[] = []
-  for (let i = 0; i < raw.length; i += 1) {
-    const item = raw[i]
+  const items: readonly unknown[] = raw
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]
     if (typeof item !== 'string' || item.trim() === '') {
       return corrupt(`${field}[${i}] must be a non-empty string`)
     }
@@ -258,6 +265,10 @@ export function validateSeatEntry(
   if (row.currentSessionId !== undefined && (typeof row.currentSessionId !== 'string' || row.currentSessionId.trim() === '')) {
     return corrupt(`${label}.currentSessionId must be a non-empty string when present`)
   }
+  if (row.retiredSessionIds !== undefined && (!Array.isArray(row.retiredSessionIds)
+    || row.retiredSessionIds.some(v => typeof v !== 'string' || v.trim() === ''))) {
+    return corrupt(`${label}.retiredSessionIds must be a string array when present`)
+  }
   if (row.primary !== undefined && typeof row.primary !== 'boolean') {
     return corrupt(`${label}.primary must be a boolean when present`)
   }
@@ -289,7 +300,7 @@ export function validateSeatEntry(
   if (knowledge.value !== undefined) {
     for (const col of knowledge.value) {
       if (col.scope === 'mount') {
-        const forbidden = isForbiddenAuthorizedDir(resolve(col.path))
+        const forbidden = isForbiddenAuthorizedDir(canonicalizeExistingPath(resolve(col.path)))
         if (forbidden !== undefined) {
           return corrupt(`${label}.knowledge "${col.id}" mount path ${forbidden}`)
         }
@@ -314,6 +325,9 @@ export function validateSeatEntry(
     ...(knowledge.value !== undefined && knowledge.value.length > 0 ? { knowledge: knowledge.value } : {}),
     ...(row.suggestedRhythm !== undefined ? { suggestedRhythm: row.suggestedRhythm } : {}),
     ...(row.currentSessionId !== undefined ? { currentSessionId: row.currentSessionId.trim() } : {}),
+    ...(Array.isArray(row.retiredSessionIds)
+      ? { retiredSessionIds: row.retiredSessionIds.filter((v): v is string => typeof v === 'string').map(v => v.trim()).slice(-20) }
+      : {}),
     ...(row.primary !== undefined ? { primary: row.primary } : {}),
     ...(row.disabled !== undefined ? { disabled: row.disabled } : {}),
   })

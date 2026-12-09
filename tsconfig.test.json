@@ -6,14 +6,18 @@
     "declaration": false,
     "declarationMap": false,
     "noEmit": true,
+    "allowJs": true,
+    "jsx": "react-jsx",
     "rootDir": ".",
     "paths": {
       "cabinet-core": ["./packages/cabinet-core/src/index.ts"],
+      "cabinet-core/types": ["./packages/cabinet-core/src/types.ts"],
       "@deepseek-ai/*": [
         "./packages/dsh-smart-assistant/node_modules/@deepseek-ai/*",
         "./node_modules/@deepseek-ai/*"
       ],
       "react": ["./packages/dsh-smart-assistant/node_modules/@types/react/index.d.ts"],
+      "react/jsx-runtime": ["./packages/dsh-smart-assistant/node_modules/@types/react/jsx-runtime.d.ts"],
       "react-dom/*": ["./packages/dsh-smart-assistant/node_modules/@types/react-dom/*"],
       "yaml": ["./packages/dsh-smart-assistant/node_modules/yaml"],
       "vitest": ["./node_modules/vitest"]

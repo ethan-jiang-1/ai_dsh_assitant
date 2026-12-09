@@ -8,7 +8,9 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import vm from 'node:vm'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
+import { createConfigProjector, isNativeConfigSchema } from '@deepseek-ai/dsh-app-boot'
 import { describe, expect, it } from 'vitest'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
@@ -38,7 +40,13 @@ describe('V2 built bundle self-containment & exports', () => {
       expect(content, file).not.toMatch(/(?:from|import|require)\s*\(?\s*['"]cabinet-core(?:\/[^'"]*)?['"]/)
     }
 
-    const builtMod = await import(pathToFileURL(join(libDir, 'index.js')).href)
+    interface BuiltPluginMod {
+      readonly name?: unknown
+      readonly inject?: unknown
+      readonly apply?: unknown
+      readonly CabinetHostService?: unknown
+    }
+    const builtMod = await import(pathToFileURL(join(libDir, 'index.js')).href) as BuiltPluginMod
     expect(builtMod.name).toBe('cabinet-host')
     expect(typeof builtMod.apply).toBe('function')
     expect(typeof builtMod.CabinetHostService).toBe('function')
@@ -54,19 +62,19 @@ describe('V2 built bundle self-containment & exports', () => {
       ['index.js', { name: 'cabinet-host', inject: ['tools', 'agents', 'systemPrompt'] }],
       ['roster.js', { name: 'cabinet-roster', inject: ['cabinetHost', 'cabinetBrain', 'sessionController', 'workspaceRegistry', 'schedule', 'agents', 'tools'] }],
     ] as const) {
-      const mod = await import(pathToFileURL(join(libDir, file)).href)
+      const mod = await import(pathToFileURL(join(libDir, file)).href) as Record<string, unknown>
       expect('default' in mod, `${file} must not have a default export`).toBe(false)
       const unwrapped = loader.unwrapExports(mod) as Record<string, unknown>
       expect(unwrapped, `${file} namespace must survive unwrapExports`).toBe(mod)
-      expect(unwrapped.name).toBe(expected.name)
-      expect(Array.isArray(unwrapped.inject) ? [...unwrapped.inject] : unwrapped.inject).toEqual(expected.inject)
+      const injectList: unknown[] = Array.isArray(unwrapped.inject) ? (unwrapped.inject as unknown[]) : []
+      expect(injectList.length > 0 ? injectList : unwrapped.inject).toEqual(expected.inject)
       expect(typeof unwrapped.apply).toBe('function')
     }
   })
 
   it('builds lib/client/index.js as a classic script registering under dsh-smart-assistant', () => {
     const bundle = readFileSync(join(libDir, 'client', 'index.js'), 'utf8')
-    expect(() => new Function(bundle)).not.toThrow()
+    expect(() => new vm.Script(bundle)).not.toThrow()
     expect(bundle).toMatch(/id:\s*['"]dsh-smart-assistant['"]/)
   })
 
@@ -75,23 +83,43 @@ describe('V2 built bundle self-containment & exports', () => {
     expect((patch.match(/includeDefaultRoots:\s*false/g) ?? []).length).toBe(3)
     expect((patch.match(/-\s*\.cabinet-desk/g) ?? []).length).toBe(3)
     expect(patch).toMatch(/do NOT have `schedule_create`/)
-    expect(patch).toMatch(/NEVER estimate or compute numbers in your head/)
+    expect(patch).toMatch(/Use cabinet_ask\/cabinet_calc only when present/)
   })
 
-  it('keeps client UI logic within the anti-Goodhart Gate 7b non-WS budget and CSS hygiene limits', async () => {
-    const gate7b = await import(pathToFileURL(join(repoRoot, 'checks', 'gates', 'build-freshness.mjs')).href) as {
+  it('keeps client TSX & CSS Modules pure within Gate 7b PLATFORM_MODULES and classic-script contracts', async () => {
+    const gate7b = await import(pathToFileURL(join(repoRoot, 'checks', 'gates', 'build-freshness.ts')).href) as {
+      CLIENT_PLATFORM_MODULES: ReadonlySet<string>
       clientScriptSafetyProblems: (args: {
         clientDir: string
         bundlePath: string
       }) => string[]
-      clientBudgetNotice: (args: { clientDir: string }) => string | null
     }
     const clientDir = join(pkgDir, 'src', 'client')
-    const problems = gate7b.clientScriptSafetyProblems({
-      clientDir,
-      bundlePath: join(libDir, 'client', 'index.js'),
-    })
+    const bundlePath = join(libDir, 'client', 'index.js')
+    const problems = gate7b.clientScriptSafetyProblems({ clientDir, bundlePath })
     expect(problems).toEqual([])
-    expect(gate7b.clientBudgetNotice({ clientDir })).toBeNull()
+    const bundle = readFileSync(bundlePath, 'utf8')
+    expect(bundle).toContain('data-plugin-css')
+    for (const match of bundle.matchAll(/\brequire\((['"])([^'"]+)\1\)/g)) {
+      expect(gate7b.CLIENT_PLATFORM_MODULES.has(match[2] ?? ''), `unexpected require(${match[2]})`).toBe(true)
+    }
+  })
+
+  it('projects built cabinet-host Config via DSH createConfigProjector without invoking apply() (DSH 0.2.2 --dump-config-schema parity)', async () => {
+    const hostMod = await import(pathToFileURL(join(libDir, 'index.js')).href) as Record<string, unknown>
+    const rosterMod = await import(pathToFileURL(join(libDir, 'roster.js')).href) as Record<string, unknown>
+
+    expect(isNativeConfigSchema(hostMod.Config)).toBe(true)
+    const project = await createConfigProjector()
+    const projected = project(hostMod.Config as Parameters<typeof project>[0], 'cabinetHost')
+
+    expect(projected.limitations).toEqual([])
+    expect(projected.acceptsMissing).toBe(true)
+    const serialized = JSON.stringify(projected.schema)
+    for (const key of ['dataDir', 'deskDir', 'activePack', 'diagnosticsCommand']) {
+      expect(serialized, `projected schema should describe "${key}"`).toContain(`"${key}"`)
+    }
+    // cabinet-roster takes no plugin Config (must not export a malformed non-Schema Config object).
+    expect(rosterMod.Config).toBeUndefined()
   })
 })

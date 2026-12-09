@@ -1,7 +1,7 @@
 ---
 name: dev-startup
 description: How this repo's dev Web instance starts — the one command, the stage-by-stage path with the per-stage cost, what keeps a start fast (instance reuse), what invalidates it, and how to measure a regression instead of guessing. Use when asked to start the dev instance, when a start feels slow, or when editing anything under tools/dev/.
-whenToUse: Starting or restarting the dev Web instance; a start that feels slow; editing tools/dev/start.sh, dsh.mjs, instance.mjs, launch-mode.mjs or ensure-build.mjs.
+whenToUse: Starting or restarting the dev Web instance; a start that feels slow; editing tools/dev/start.sh, dsh.ts, instance.ts, launch-mode.ts or ensure-build.ts.
 ---
 
 # Start the dev instance (and know its path)
@@ -23,10 +23,10 @@ pnpm start --fresh    # ignore the instance registry and boot a new one
 |---|---|---|
 | prepare (vendor artifacts) | `tools/dev/prepare.sh` | ~0.0s (probes only) |
 | setup (profiles + plugin link + overlay) | `tools/dev/setup.sh` | ~0.1–0.2s (`dsh plugin add` skipped, overlay not rewritten) |
-| artifact self-check | `tools/dev/ensure-build.mjs` | ~1–3s (dual-end Node + Browser `tsdown` scratch byte compare) |
-| reuse probe | `tools/dev/instance.mjs` | ~0.02s |
-| boot → URL | `tools/dev/launch-mode.mjs` chooses the CLI path | ~2.5s built / ~3–4s source |
-| preflight | `probes/cdp/webui-preflight.mjs` | ~0.5–1.5s (9MB combo fetch + parse) |
+| artifact self-check | `tools/dev/ensure-build.ts` | ~1–3s (dual-end Node + Browser `tsdown` scratch byte compare) |
+| reuse probe | `tools/dev/instance.ts` | ~0.02s |
+| boot → URL | `tools/dev/launch-mode.ts` chooses the CLI path | ~2.5s built / ~3–4s source |
+| preflight | `probes/cdp/webui-preflight.ts` | ~0.5–1.5s (9MB combo fetch + parse) |
 
 The script prints `⏱` per stage and a total. **Read those numbers before optimizing anything** —
 the earlier guesswork ("it felt slow") was resolved by them, and the answer was never the plugin:
@@ -39,7 +39,7 @@ profile manifest and links the package into the profile's `node_modules`, so the
 `dsh.profile.bundles` can name `dsh-smart-assistant`. Consequences worth knowing:
 
 - the profile is disposable state under `$DSH_HOME/profiles/<name>/`; the repo is the source of truth;
-- `tools/dev/plugin-link.mjs` stamps the manifest fingerprint after a successful add, so the stage
+- `tools/dev/plugin-link.ts` stamps the manifest fingerprint after a successful add, so the stage
   costs ~0.1s instead of ~4s while the manifest is unchanged;
 - the install store is pinned in `setup.sh`: `dsh plugin add … --config.store-dir=<repo>/.pnpm-store`.
   The pin rides the documented forwarding contract (`dsh plugin` passes the rest to pnpm verbatim,
@@ -100,7 +100,7 @@ edit), and `cordis.patch.yml` composition edits (`patchReload: live`).
 ## Two launch paths
 
 `pnpm dsh` prints which one it took. The judgment lives in one place —
-[`tools/dev/launch-mode.mjs`](../../../tools/dev/launch-mode.mjs):
+[`tools/dev/launch-mode.ts`](../../../tools/dev/launch-mode.ts):
 
 - **built** `vendor/dsh/apps/cli/lib/bin.js` (default): fastest, and the same artifact shape the
   shipped product uses.

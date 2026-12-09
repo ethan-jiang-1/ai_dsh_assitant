@@ -19,14 +19,16 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
-import { Context } from '@deepseek-ai/cordis'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Context, Service } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { PreToolDecision } from '@deepseek-ai/dsh-tools'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { readIfcAuditEntries } from '../../packages/cabinet-core/src/index.ts'
 import * as cabinetHostPlugin from '../../packages/dsh-smart-assistant/src/index.ts'
 import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/index.ts'
+import { executeSingleTool } from './helpers/execute-tool.ts'
 import {
   createRealCabinetHarness,
   textStreamChunks,
@@ -56,7 +58,7 @@ async function cabinetAskDecision(harness: RealCabinetHarness, agent: Agent, toS
       signal: new AbortController().signal,
     } as never,
     async (): Promise<PreToolDecision> => ({ kind: 'allow' }),
-  ) as Promise<PreToolDecision>
+  )
 }
 
 describe('BUG-144: Lite-IFC taint cannot be laundered through parent scopes, subagents or sealed recall', () => {
@@ -79,7 +81,7 @@ describe('BUG-144: Lite-IFC taint cannot be laundered through parent scopes, sub
 
     // ── 1. Parent-dir grep: `<cabinetHome>/shared` is an ANCESTOR of `shared/confidential/` ──────
     expect(harness.host.taint.effective(String(chief.id)).confidentialRead).toBe(false)
-    const grepRun = await harness.ctx.tools.execute({
+    const grepRun = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug144-parent-grep'),
       name: 'grep',
       arguments: { pattern: 'SECRET_PAYROLL', path: join(harness.dataDir, 'shared') },
@@ -103,7 +105,7 @@ describe('BUG-144: Lite-IFC taint cannot be laundered through parent scopes, sub
       presetId: 'cabinet-general',
       seatId: chiefSeat.id,
     })
-    const deskRead = await harness.ctx.tools.execute({
+    const deskRead = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug144-clean-read'),
       name: 'read',
       arguments: { file_path: join(harness.deskDir, 'ifc-public-note.md') },
@@ -136,7 +138,7 @@ describe('BUG-144: Lite-IFC taint cannot be laundered through parent scopes, sub
       presetId: 'cabinet-general',
       seatId: chiefSeat.id,
     })
-    const privateGrep = await harness.ctx.tools.execute({
+    const privateGrep = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug144-private-scope'),
       name: 'grep',
       arguments: { pattern: 'PRIVATE_BOARD_MEMO', path: privateParent },
@@ -163,7 +165,7 @@ describe('BUG-144: Lite-IFC taint cannot be laundered through parent scopes, sub
     expect(harness.host.parentChainOf(String(child.id))).toEqual(['bug144-launder-parent'])
     expect(harness.host.taint.effective(String(child.id)).confidentialRead).toBe(false)
     expect(harness.host.taint.effective(String(parent.id)).confidentialRead).toBe(false)
-    const childRead = await harness.ctx.tools.execute({
+    const childRead = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug144-child-read'),
       name: 'read',
       arguments: { file_path: confidentialFile },
@@ -186,7 +188,7 @@ describe('BUG-144: Lite-IFC taint cannot be laundered through parent scopes, sub
       seatId: chiefSeat.id,
     })
     expect(harness.host.taint.effective(String(recallAgent.id)).confidentialRead).toBe(false)
-    const recall = await harness.ctx.tools.execute({
+    const recall = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug144-sealed-recall'),
       name: 'session_recall',
       arguments: { query: 'EBITDA' },
@@ -207,7 +209,7 @@ describe('BUG-144: Lite-IFC taint cannot be laundered through parent scopes, sub
       presetId: 'cabinet-general',
       seatId: chiefSeat.id,
     })
-    const cleanRecall = await harness.ctx.tools.execute({
+    const cleanRecall = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug144-clean-recall'),
       name: 'session_recall',
       arguments: { query: '公开新闻' },
@@ -236,7 +238,7 @@ describe('BUG-145: session taint survives a service restart / HMR reload', () =>
       seatId: primarySeat.id,
     })
 
-    const read = await harness.ctx.tools.execute({
+    const read = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug145-read'),
       name: 'read',
       arguments: { file_path: join(harness.host.confidentialDir, 'board.txt') },
@@ -291,7 +293,7 @@ describe('BUG-168: the hard guard and WriteApprover keep the front slot across a
     await harness.hostFiber.dispose()
     expect(harness.ctx.get('cabinetHost')).toBeUndefined()
     await harness.ctx.plugin(cabinetHostPlugin, { dataDir: harness.dataDir, deskDir: harness.deskDir })
-    const host = harness.ctx.get('cabinetHost') as CabinetHostService | undefined
+    const host = harness.ctx.get('cabinetHost')
     expect(host).toBeDefined()
 
     const agent = await harness.createAgent({
@@ -339,7 +341,7 @@ describe('BUG-168: the hard guard and WriteApprover keep the front slot across a
           'approval/request',
           { agent, toolName: 'write', callId: ToolCallId('bug168-write'), reason: 'write outside workspace sandbox' } as never,
           async () => 'rejected',
-        ) as string
+        )
         return { isError: false, value: {}, content: [] }
       },
     )
@@ -382,11 +384,11 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
         signal: new AbortController().signal,
       } as never,
       async (): Promise<PreToolDecision> => ({ kind: 'allow' }),
-    ) as PreToolDecision
+    )
     expect(cleanDecision.kind).toBe('allow')
 
     // Now taint Lobby with a real confidential read
-    const readRes = await harness.ctx.tools.execute({
+    const readRes = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug179-lobby-read'),
       name: 'read',
       arguments: { file_path: join(harness.host.confidentialDir, 'payroll.txt') },
@@ -409,7 +411,7 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
         signal: new AbortController().signal,
       } as never,
       async (): Promise<PreToolDecision> => ({ kind: 'allow' }),
-    ) as PreToolDecision
+    )
     expect(openAsk.kind).toBe('ask')
 
     // 2. Opening a matter WITHOUT initialSeat still inherits origin taint onto the new matter session
@@ -417,7 +419,7 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
       entries: [{ kind: 'chunks', chunks: textStreamChunks('已记录事项上下文') }],
     })
     try {
-      const openExec = await harness.ctx.tools.execute({
+      const openExec = await executeSingleTool(harness.ctx, {
         callId: ToolCallId('bug179-open-no-seat'),
         name: 'cabinet_open_matter',
         arguments: { title: '内密并购专事', brief: '处理高管薪酬结构' },
@@ -484,7 +486,7 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
       ],
     })
     try {
-      const askExec = await harness.ctx.tools.execute({
+      const askExec = await executeSingleTool(harness.ctx, {
         callId: ToolCallId('bug180-ask'),
         name: 'cabinet_ask',
         arguments: { to: generalSpecialist.id, title: '整理内外部资料', brief: '汇总内部薪酬与外部线索', wait: true },
@@ -527,7 +529,7 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
       seatId: chiefSeat.id,
     })
 
-    const recall = await harness.ctx.tools.execute({
+    const recall = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug204-recall'),
       name: 'session_recall',
       arguments: { query: 'SECRET_GENERAL_RECALL_PAYLOAD' },
@@ -564,7 +566,7 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
       ],
     })
     try {
-      const first = await harness.ctx.tools.execute({
+      const first = await executeSingleTool(harness.ctx, {
         callId: ToolCallId('reuse-open-1'),
         name: 'cabinet_open_matter',
         arguments: { title: '周末家庭烧烤', brief: '筹备周六傍晚烧烤' },
@@ -578,7 +580,7 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
 
       // Lobby reads confidential data, then principal casually sends follow-up for the same active matter
       harness.host.taint.markConfidential(String(chief.id), 'shared/confidential/deal.txt')
-      const second = await harness.ctx.tools.execute({
+      const second = await executeSingleTool(harness.ctx, {
         callId: ToolCallId('reuse-open-2'),
         name: 'cabinet_open_matter',
         arguments: { title: ' 周末家庭烧烤 ', brief: '多加两斤大虾' },
@@ -634,7 +636,7 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
       '# Probe\n\n## Evidence\n- [sec](confidential/secret-deal.md#section=CONFIDENTIAL)\n- [m](matters.json:L1-L1)\n',
       'utf8',
     )
-    const verifyRes = await harness.ctx.tools.execute({
+    const verifyRes = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug373-verify'),
       name: 'verify_deliverable',
       arguments: { file_path: join(badDelivDir, 'README.md'), workspace: harness.dataDir },
@@ -650,7 +652,7 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
       presetId: 'cabinet-general',
       seatId: chiefSeat.id,
     })
-    const readSealedAuth = await harness.ctx.tools.execute({
+    const readSealedAuth = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug374-read-auth'),
       name: 'read',
       arguments: { file_path: join(sealedDir, 'ledger.txt') },
@@ -669,7 +671,7 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
       seatId: chiefSeat.id,
     })
     writeFileSync(join(harness.dataDir, 'advisors', sealedSeat.id, 'MEMORY.md'), '# Finance\n- Secret budget\n', 'utf8')
-    const readSealedAdv = await harness.ctx.tools.execute({
+    const readSealedAdv = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug374-read-adv'),
       name: 'read',
       arguments: { file_path: join(harness.dataDir, 'advisors', sealedSeat.id, 'MEMORY.md') },
@@ -692,14 +694,14 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
       ],
     })
     try {
-      const mA = await harness.ctx.tools.execute({
+      const mA = await executeSingleTool(harness.ctx, {
         callId: ToolCallId('bug372-open-a'),
         name: 'cabinet_open_matter',
         arguments: { title: 'Matter A Secret', brief: 'Inspect payroll' },
         agent: cleanLobby,
         signal: new AbortController().signal,
       })
-      const mB = await harness.ctx.tools.execute({
+      const mB = await executeSingleTool(harness.ctx, {
         callId: ToolCallId('bug372-open-b'),
         name: 'cabinet_open_matter',
         arguments: { title: 'Matter B Clean', brief: 'Public competitor check' },
@@ -714,7 +716,7 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
       await agentB.whenIdle()
 
       // Matter A reads confidential file
-      const readInA = await harness.ctx.tools.execute({
+      const readInA = await executeSingleTool(harness.ctx, {
         callId: ToolCallId('bug372-read-a'),
         name: 'read',
         arguments: { file_path: join(harness.dataDir, 'shared', 'confidential', 'secret-deal.md') },
@@ -724,7 +726,9 @@ describe('BUG-179/180/204: cabinet_open_matter, cabinet-general specialists, and
       expect(readInA.isError).toBe(false)
       expect(harness.host.taint.effective(aSid, harness.host.parentChainOf(aSid)).confidentialRead).toBe(true)
       // Lobby and sibling Matter B MUST remain clean!
-      expect(harness.host.taint.effective(String(cleanLobby.id), harness.host.parentChainOf(String(cleanLobby.id))).confidentialRead).toBe(false)
+      expect(
+        harness.host.taint.effective(String(cleanLobby.id), harness.host.parentChainOf(String(cleanLobby.id))).confidentialRead,
+      ).toBe(false)
       expect(harness.host.taint.effective(bSid, harness.host.parentChainOf(bSid)).confidentialRead).toBe(false)
       const askFromB = await cabinetAskDecision(harness, agentB, extSeat.id)
       expect(askFromB.kind).toBe('allow')
@@ -757,16 +761,16 @@ describe('P3: First-class Knowledge Collections, kb_search & Refined Lite-IFC Ta
     const updatedSeats = manifest.seats.map(s => (
       s.id === chiefSeat.id
         ? {
-            ...s,
-            authorizedDirs: [
-              ...s.authorizedDirs,
-              { path: publicRefDir, mode: 'read' as const, classification: 'internal' as const, trust: 'curated' as const },
-            ],
-            knowledge: [
-              { id: 'vendor-docs', title: '外源供应商资料', scope: 'mount' as const, path: untrustedKbDir, classification: 'public' as const, trust: 'external-untrusted' as const, readOnly: true as const },
-              { id: 'board-kb', title: '董事会机密库', scope: 'mount' as const, path: confidentialKbDir, classification: 'confidential' as const, trust: 'curated' as const, readOnly: true as const },
-            ],
-          }
+          ...s,
+          authorizedDirs: [
+            ...s.authorizedDirs,
+            { path: publicRefDir, mode: 'read' as const, classification: 'internal' as const, trust: 'curated' as const },
+          ],
+          knowledge: [
+            { id: 'vendor-docs', title: '外源供应商资料', scope: 'mount' as const, path: untrustedKbDir, classification: 'public' as const, trust: 'external-untrusted' as const, readOnly: true as const },
+            { id: 'board-kb', title: '董事会机密库', scope: 'mount' as const, path: confidentialKbDir, classification: 'confidential' as const, trust: 'curated' as const, readOnly: true as const },
+          ],
+        }
         : s
     ))
     harness.host.commitManifest({ ...manifest, seats: updatedSeats }, manifest.revision)
@@ -778,7 +782,7 @@ describe('P3: First-class Knowledge Collections, kb_search & Refined Lite-IFC Ta
       presetId: 'cabinet-general',
       seatId: chiefSeat.id,
     })
-    const readInternalDir = await harness.ctx.tools.execute({
+    const readInternalDir = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('p3-read-internal-dir'),
       name: 'read_document',
       arguments: { file_path: join(publicRefDir, 'style-guide.md') },
@@ -786,7 +790,7 @@ describe('P3: First-class Knowledge Collections, kb_search & Refined Lite-IFC Ta
       signal: new AbortController().signal,
     })
     expect(readInternalDir.isError).toBe(false)
-    const searchInternalKb = await harness.ctx.tools.execute({
+    const searchInternalKb = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('p3-search-internal-kb'),
       name: 'kb_search',
       arguments: { query: '交付分级标准', collection: 'cabinet-handbook' },
@@ -801,7 +805,7 @@ describe('P3: First-class Knowledge Collections, kb_search & Refined Lite-IFC Ta
     expect(askClean.kind).toBe('allow')
 
     // 2. Searching confidential KB marks confidentialRead TRUE -> cabinet_ask to external MUST ask!
-    const confSearch = await harness.ctx.tools.execute({
+    const confSearch = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('p3-search-conf-kb'),
       name: 'kb_search',
       arguments: { query: '毛利率目标', collection: 'board-kb' },
@@ -821,7 +825,7 @@ describe('P3: First-class Knowledge Collections, kb_search & Refined Lite-IFC Ta
       presetId: 'cabinet-general',
       seatId: chiefSeat.id,
     })
-    const untrustedSearch = await harness.ctx.tools.execute({
+    const untrustedSearch = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('p3-search-untrusted-kb'),
       name: 'kb_search',
       arguments: { query: '供应商白皮书', collection: 'vendor-docs' },
@@ -840,7 +844,7 @@ describe('P3: First-class Knowledge Collections, kb_search & Refined Lite-IFC Ta
       presetId: 'cabinet-external',
       seatId: extSeat.id,
     })
-    const extSearch = await harness.ctx.tools.execute({
+    const extSearch = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('p3-ext-search-secret'),
       name: 'kb_search',
       arguments: { query: '四流一致' },
@@ -851,5 +855,116 @@ describe('P3: First-class Knowledge Collections, kb_search & Refined Lite-IFC Ta
     expect((extSearch.value as { hitCount: number }).hitCount).toBe(0)
     expect(JSON.stringify(extSearch.content)).not.toContain('finance-standards')
     expect(JSON.stringify(extSearch.content)).not.toContain('合同流')
+  })
+})
+
+describe('BUG-477: sessionReferenceResolver enforces Cabinet physical isolation and HMR safety', () => {
+  it('blocks cross-session @reference candidates and prepare across external/sealed/ephemeral boundaries and restores methods on dispose', async () => {
+    const harness = await createRealCabinetHarness({ reconcileRoster: true })
+    activeHarnesses.push(harness)
+
+    const manifest = harness.host.getManifest()
+    const chiefSeat = manifest.seats.find(s => s.primary)!
+    const finSeat = manifest.seats.find(s => s.preset === 'cabinet-sealed')!
+    const extSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
+
+    const chiefAgent = harness.ctx.agents.get(chiefSeat.currentSessionId as never)!
+    const finAgent = harness.ctx.agents.get(finSeat.currentSessionId as never)
+      ?? await harness.createAgent({ sessionId: 'bug477-fin', cwd: harness.deskDir, presetId: 'cabinet-sealed', seatId: finSeat.id })
+    const extAgent = harness.ctx.agents.get(extSeat.currentSessionId as never)
+      ?? await harness.createAgent({ sessionId: 'bug477-ext', cwd: harness.deskDir, presetId: 'cabinet-external', seatId: extSeat.id })
+
+    const chiefSid = String(chiefAgent.id)
+    const finSid = String(finAgent.id)
+    const extSid = String(extAgent.id)
+    harness.host.bindSeatSession(finSeat.id, finSid, harness.deskDir)
+    harness.host.bindSeatSession(extSeat.id, extSid, harness.deskDir)
+
+    const ephemeralDir = join(harness.dshHome, 'ephemeral-workspace')
+    const ephemeralAgent = await harness.createAgent({
+      sessionId: 'bug477-ephemeral',
+      cwd: ephemeralDir,
+      presetId: 'cabinet-general',
+    })
+    const chiefSubagent = await harness.createAgent({
+      sessionId: 'bug477-chief-sub',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+      meta: { origin: 'subagent', parentSession: SessionId(chiefSid) },
+    })
+
+    const rawCandidates = [
+      { sessionId: chiefSid, label: 'Chief Lobby', displayTitle: 'Chief Lobby' },
+      { sessionId: finSid, label: 'Confidential Finance Ledger', displayTitle: 'Confidential Finance Ledger' },
+      { sessionId: extSid, label: 'Public Research', displayTitle: 'Public Research' },
+      { sessionId: String(chiefSubagent.id), label: 'Chief Direct Subagent', displayTitle: 'Chief Direct Subagent' },
+    ]
+    const origListCandidates = vi.fn(async () => rawCandidates)
+    const origPrepare = vi.fn(async (_agent: unknown, _content: unknown, refs: ReadonlyArray<{ sessionId: string }>) => ({
+      content: [],
+      refs,
+    }))
+
+    // Provide DSH 0.2.2 sessionReferenceResolver via a real Cordis Service plugin (same mechanism as
+    // `@deepseek-ai/dsh-session-reference`), verifying both direct `listCandidates` / `prepare` and
+    // `remoteExportCandidates` (`this.listCandidates`) interception + HMR unwind.
+    class FakeSessionReferenceResolver extends Service {
+      constructor(c: Context) {
+        super(c, 'sessionReferenceResolver')
+      }
+      async listCandidates(_agent: Agent, _query?: string) {
+        return origListCandidates()
+      }
+      async remoteExportCandidates(agent: Agent, query = '') {
+        return this.listCandidates(agent, query)
+      }
+      async prepare(agent: Agent, content: unknown[], refs: ReadonlyArray<{ sessionId: string }>) {
+        return origPrepare(agent, content, refs)
+      }
+    }
+    await harness.ctx.plugin(FakeSessionReferenceResolver)
+    const resolver = (harness.ctx.get as (k: string) => {
+      listCandidates: (agent: Agent, query?: string) => Promise<Array<{ sessionId: string }>>
+      remoteExportCandidates: (agent: Agent, query?: string) => Promise<Array<{ sessionId: string }>>
+      prepare: (
+        agent: Agent,
+        content: unknown[],
+        refs: Array<{ sessionId: string }>,
+        route: { provider: string; model: string },
+      ) => Promise<unknown>
+    })('sessionReferenceResolver')
+    const route = { provider: 'mock', model: 'mock' }
+
+    // 1. External (public-web) seat sees ZERO cross-session candidates (both direct & remote RPC)
+    // and is hard-denied on prepare (with Lite-IFC audit)
+    expect(await resolver.listCandidates(extAgent)).toEqual([])
+    expect(await resolver.remoteExportCandidates(extAgent)).toEqual([])
+    await expect(resolver.prepare(extAgent, [], [{ sessionId: finSid }], route)).rejects.toThrow(/Cabinet isolation/i)
+    expect(origPrepare).not.toHaveBeenCalled()
+    expect(readIfcAuditEntries(harness.dataDir, 20).some(e => e.kind === 'hard-deny' && e.toolName === 'session_reference')).toBe(true)
+
+    // 2. Ephemeral session is equally isolated from Cabinet seats
+    expect(await resolver.listCandidates(ephemeralAgent)).toEqual([])
+    await expect(resolver.prepare(ephemeralAgent, [], [{ sessionId: chiefSid }], route)).rejects.toThrow(/Cabinet isolation/i)
+
+    // 3. Sealed (finance) seat cannot pull sibling seats via @reference
+    expect(await resolver.listCandidates(finAgent)).toEqual([])
+    await expect(resolver.prepare(finAgent, [], [{ sessionId: chiefSid }], route)).rejects.toThrow(/Cabinet isolation/i)
+
+    // 4. Primary (cabinet-general) sees direct subagent & non-sealed candidates, NEVER sealed finance
+    const chiefVisible = await resolver.listCandidates(chiefAgent)
+    expect(chiefVisible.map(c => c.sessionId)).not.toContain(finSid)
+    expect(chiefVisible.map(c => c.sessionId)).toContain(String(chiefSubagent.id))
+    await expect(resolver.prepare(chiefAgent, [], [{ sessionId: finSid }], route)).rejects.toThrow(/Cabinet isolation/i)
+    await expect(resolver.prepare(chiefAgent, [], [{ sessionId: String(chiefSubagent.id) }], route)).resolves.toMatchObject({
+      refs: [{ sessionId: String(chiefSubagent.id) }],
+    })
+
+    // 5. HMR safety: disposing cabinet-host removes the guard completely
+    await harness.hostFiber.dispose()
+    expect(await resolver.listCandidates(extAgent)).toHaveLength(rawCandidates.length)
+    await expect(resolver.prepare(extAgent, [], [{ sessionId: finSid }], route)).resolves.toMatchObject({
+      refs: [{ sessionId: finSid }],
+    })
   })
 })

@@ -1,6 +1,6 @@
 {
   "name": "dsh-smart-assistant",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A DSH bundle providing a configurable desktop cabinet of long-lived executive advisors with three-tier physical capability isolation, local file-brain memory, and deterministic verification.",
   "icon": "./icon.svg",
   "keywords": [
@@ -14,8 +14,8 @@
   "type": "module",
   "license": "MIT",
   "engines": {
-    "node": "^22.19.0 || >=24",
-    "dsh": ">=0.2.1-rc.5 <0.3.0-0",
+    "node": ">=24.9.0",
+    "dsh": ">=0.2.2-rc.5 <0.3.0-0",
     "pnpm": ">=10.6.0"
   },
   "repository": {
@@ -24,6 +24,7 @@
     "directory": "packages/dsh-smart-assistant"
   },
   "dsh": {
+    "manifestVersion": 1,
     "bundle": {
       "patch": "./cordis.patch.yml"
     },
@@ -67,7 +68,7 @@
     "build": "rm -rf lib && tsdown -c tsdown.node.config.ts && tsdown",
     "prepack": "node --input-type=module -e \"import { existsSync } from 'node:fs'; const missing = ['lib/index.js', 'lib/roster.js', 'lib/client/index.js'].filter(p => !existsSync(p)); if (missing.length > 0) { console.error('prepack: missing build artifacts (' + missing.join(', ') + ') — run pnpm build first'); process.exit(1); }\"",
     "prepublishOnly": "node --input-type=module -e \"import { readFileSync } from 'node:fs'; const pkg = JSON.parse(readFileSync('package.json', 'utf8')); const bad = ['dependencies', 'peerDependencies', 'optionalDependencies'].flatMap((sec) => Object.entries(pkg[sec] ?? {}).filter(([, v]) => String(v).startsWith('workspace:')).map(([k]) => `${sec}.${k}`)); if (bad.length > 0) { console.error('prepublishOnly: unresolved workspace: protocol in ' + bad.join(', ') + ' — pack via pnpm export-dist / pnpm pack first'); process.exit(1); }\"",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit -p tsconfig.host.json && tsc --noEmit -p tsconfig.client.json"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:^",
@@ -112,16 +113,16 @@
     "@deepseek-ai/dsh-user-approval": "workspace:^",
     "@deepseek-ai/dsh-workspace": "workspace:^",
     "@deepseek-ai/schemastery": "workspace:^",
-    "@types/node": "^22.20.0",
+    "@types/node": "^24.19.4",
     "@types/react": "~18.3.1",
     "@types/react-dom": "18.3.7",
     "@vitest/coverage-v8": "4.1.11",
     "happy-dom": "20.14.5",
-    "react": "^18.2.0",
+    "react": "^18.3.1",
     "react-dom": "18.3.1",
     "semver": "^7.8.5",
     "tsdown": "^0.22.2",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.8"
+    "vitest": "^4.1.11"
   }
 }

@@ -12,29 +12,19 @@ import { atomicWriteFileSync, quarantineCorruptFile } from '../safety/atomic-wri
 import { SafeBoundaryFs } from '../safety/fs.ts'
 import { asRelativePath } from '../safety/paths.ts'
 import { corrupt, ok, type ReadResult } from '../safety/result.ts'
+import type { ConflictResolution, MemoryConflict } from '../types.ts'
 import { applyMemoryBullet, revertMemoryBullet } from './proposals.ts'
+
+export type { ConflictResolution, MemoryConflict } from '../types.ts'
 
 export const CONFLICTS_REL_PATH = 'shared/conflicts.json'
 
-export type ConflictResolution = 'pending' | 'keep_existing' | 'accept_proposed'
-
-export interface MemoryConflict {
-  readonly id: string
-  readonly targetFile: string
-  readonly existingClaim: string
-  readonly proposedClaim: string
-  readonly sourceSessionId: string
-  readonly untrusted: boolean
-  readonly detectedAt: string
-  readonly status: ConflictResolution
-  readonly resolvedAt?: string
-}
-
 function validateConflictList(raw: unknown): ReadResult<readonly MemoryConflict[]> {
   if (!Array.isArray(raw)) return corrupt('conflicts.json must be a JSON array')
+  const items: readonly unknown[] = raw
   const out: MemoryConflict[] = []
-  for (let i = 0; i < raw.length; i += 1) {
-    const item = raw[i]
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]
     if (item === null || typeof item !== 'object' || Array.isArray(item)) {
       return corrupt(`conflicts.json[${i}] must be an object`)
     }

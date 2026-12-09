@@ -109,7 +109,7 @@ export function validateSeatCapabilities(
       if (typeof raw.tools.calc !== 'boolean') {
         return corrupt(`${label}.capabilities.tools.calc must be a boolean`)
       }
-      if (raw.tools.calc === true && preset === 'cabinet-external') {
+      if (raw.tools.calc && preset === 'cabinet-external') {
         return corrupt(`${label}: cabinet-external seats cannot enable offline cabinet_calc (violates external isolation tier)`)
       }
       calc = raw.tools.calc
@@ -120,7 +120,7 @@ export function validateSeatCapabilities(
       if (typeof raw.tools.sessionRecall !== 'boolean') {
         return corrupt(`${label}.capabilities.tools.sessionRecall must be a boolean`)
       }
-      if (raw.tools.sessionRecall === true && preset !== 'cabinet-general') {
+      if (raw.tools.sessionRecall && preset !== 'cabinet-general') {
         return corrupt(`${label}: only cabinet-general seats may enable session_recall (ceiling violation on ${preset})`)
       }
       sessionRecall = raw.tools.sessionRecall
@@ -263,8 +263,8 @@ export function effectiveToolSetForSeat(seat: SeatSpec): ReadonlySet<string> {
   if (seat.preset === 'cabinet-general') {
     tools.add('schedule_create')
     tools.add('schedule_list')
-    tools.add('schedule_update')
-    tools.add('schedule_delete')
+    tools.add('schedule_view')
+    tools.add('schedule_edit')
     tools.add('ask_user_question')
   }
   if (seat.preset === 'cabinet-external') {

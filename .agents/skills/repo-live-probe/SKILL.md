@@ -19,7 +19,7 @@ loop that answers "did it actually ride in the request?" without guessing.
    mkdir -p runtime/tmp/scratch/live-probe
    pnpm dsh --profile dev-task "<probe task>" > runtime/tmp/scratch/live-probe/probe.log 2>&1
    ```
-   Root matters: `tools/dev/dsh.mjs` pins `DSH_HOME` to `<repo>/runtime/harness-home` (hard rule 2)
+   Root matters: `tools/dev/dsh.ts` pins `DSH_HOME` to `<repo>/runtime/harness-home` (hard rule 2)
    and resolves the profile from the repo root. All ad-hoc probe files stay under `runtime/tmp/scratch/<topic>/`
    (hard rule 9).
 3. **Write the probe task so it can only answer from resident context** — e.g. "do not call any
@@ -60,8 +60,8 @@ loop that answers "did it actually ride in the request?" without guessing.
   the answer, you have proven the tool, not the resident prompt. Ask for a no-tool answer when the
   resident prompt is the thing under test.
 - **For Web-only surfaces** (`cabinet-roster`, `/api/cabinet.*`, live seat rotation), `dev-task`
-  explicitly disables `cabinet-roster`; use `pnpm start` (or `probes/cdp/probe-service.mjs` +
-  `probes/cdp/cdp-driver.mjs`) against `--profile dev` instead.
+  explicitly disables `cabinet-roster`; use `pnpm start` (or `probes/cdp/probe-service.ts` +
+  `probes/cdp/cdp-driver.ts`) against `--profile dev` instead.
 
 ## When the probe disagrees with the tests
 

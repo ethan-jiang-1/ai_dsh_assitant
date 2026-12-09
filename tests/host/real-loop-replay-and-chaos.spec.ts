@@ -1,11 +1,14 @@
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { startMockLlmServer, type MockLlmBehavior, type MockLlmServer } from '@deepseek-ai/dsh-llm-mock-server'
-import { loadMemoryProposals, saveRoutines } from 'cabinet-core'
+import { loadDispatchRecords, loadMatters, loadMemoryProposals, saveRoutines } from 'cabinet-core'
+import { findSessionLogFilesInDir, readSessionLogFile, summarizeCabinetSession } from '../../probes/diagnose/diagnose-core.ts'
+import { executeSingleTool } from './helpers/execute-tool.ts'
 import {
   createRealCabinetHarness,
+  serializeRawSessionLog,
   textStreamChunks,
   toolCallStreamChunks,
   type RealCabinetHarness,
@@ -59,7 +62,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     }))
     await agent.whenIdle()
 
-    expect(() => replay.assertConsumed()).toThrow(/fixture not fully consumed/)
+    expect(() =>{  replay.assertConsumed() }).toThrow(/fixture not fully consumed/)
     replay.dispose()
   })
 
@@ -234,7 +237,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
         })) },
       ],
     })
-    const brain = harness.ctx.get('cabinetBrain' as never) as unknown as { consolidateSessionNow?: (a: typeof agent) => Promise<void> }
+    const brain = (harness.ctx.get as (k: string) => { consolidateSessionNow?: (a: typeof agent) => Promise<void> })('cabinetBrain')
     await brain.consolidateSessionNow!(agent)
     reflectionReplay.assertConsumed()
     reflectionReplay.dispose()
@@ -266,7 +269,10 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     }])
 
     await harness.roster!.syncRoutineSchedules()
-    const scheduled = await harness.ctx.schedule.list({ sessionId: chiefAgent.id })
+    const scheduledPage = await harness.ctx.schedule.list({ active: true, limit: 500 })
+    const scheduled = scheduledPage.items.filter(
+      r => r.target.kind !== 'new' && String(r.target.sessionId) === String(chiefAgent.id),
+    )
     expect(scheduled.length).toBeGreaterThanOrEqual(1)
 
     const replay = harness.installReplay({
@@ -383,7 +389,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     mkdirSync(noReadmeDir, { recursive: true })
     const reportPath = join(noReadmeDir, '01-report.md')
     writeFileSync(reportPath, '# 报告\n\n- 数据：100\n', 'utf8')
-    const dirVerify = await harness.ctx.tools.execute({
+    const dirVerify = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug191-dir'),
       name: 'verify_deliverable',
       arguments: { file_path: noReadmeDir },
@@ -395,7 +401,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     expect(JSON.stringify(dirVerify.value)).toContain('README.md')
 
     // BUG-191 (b): totals-only call with invalid script / missing body number must FAIL, never VERIFIED OK
-    const totalsVerify = await harness.ctx.tools.execute({
+    const totalsVerify = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug191-totals'),
       name: 'verify_deliverable',
       arguments: {
@@ -408,7 +414,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     expect((totalsVerify.value as { ok: boolean }).ok).toBe(false)
 
     // BUG-193: repeated identical remember_preference with provenance must NOT false-conflict
-    const firstPref = await harness.ctx.tools.execute({
+    const firstPref = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug193-pref-1'),
       name: 'remember_preference',
       arguments: { bullet: '**回报风格**：先给结论', sourceQuote: '汇报先给结论' },
@@ -416,7 +422,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
       signal: new AbortController().signal,
     })
     expect((firstPref.value as { status: string }).status).toBe('applied')
-    const secondPref = await harness.ctx.tools.execute({
+    const secondPref = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug193-pref-2'),
       name: 'remember_preference',
       arguments: { bullet: '**回报风格**：先给结论', sourceQuote: '汇报先给结论' },
@@ -464,7 +470,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
       ],
     })
     try {
-      const brain = harness.ctx.get('cabinetBrain' as never) as unknown as { consolidateSessionNow?: (a: typeof extAgent) => Promise<void> }
+      const brain = (harness.ctx.get as (k: string) => { consolidateSessionNow?: (a: typeof extAgent) => Promise<void> })('cabinetBrain')
       await brain.consolidateSessionNow!(extAgent)
       reflectionReplay.assertConsumed()
       const proposals = loadMemoryProposals(harness.dataDir)
@@ -545,7 +551,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     symlinkSync(join(realTargetDir, 'secret-note.md'), join(relSymWrap, 'link.md'))
     symlinkSync(realTargetDir, join(harness.deskDir, 'deliverables', 'sym-dir'))
 
-    const symFileRes = await harness.ctx.tools.execute({
+    const symFileRes = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug369-rel-file'),
       name: 'verify_deliverable',
       arguments: { file_path: 'deliverables/rel-symlink-test/link.md' },
@@ -555,7 +561,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     expect((symFileRes.value as { ok: boolean }).ok).toBe(false)
     expect(JSON.stringify(symFileRes.value)).toContain('Symlink')
 
-    const symDirRes = await harness.ctx.tools.execute({
+    const symDirRes = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug369-rel-dir'),
       name: 'verify_deliverable',
       arguments: { file_path: 'deliverables/sym-dir' },
@@ -566,7 +572,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     expect(JSON.stringify(symDirRes.value)).toContain('Symlink')
 
     // BUG-375: remember_preference blocks provenance injection & serializes with withBrainWriteLock('brain:all')
-    const poisonedPref = await harness.ctx.tools.execute({
+    const poisonedPref = await executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug375-poison'),
       name: 'remember_preference',
       arguments: {
@@ -587,7 +593,7 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
       const cur = readFileSync(userMdPath, 'utf8')
       writeFileSync(userMdPath, `${cur.trimEnd()}\n- **Locked Edit**: preserved\n`, 'utf8')
     })
-    const prefTask = harness.ctx.tools.execute({
+    const prefTask = executeSingleTool(harness.ctx, {
       callId: ToolCallId('bug375-lock'),
       name: 'remember_preference',
       arguments: { bullet: '**Unlocked Edit**: also preserved' },
@@ -636,5 +642,304 @@ describe('Real AgentLoop replay and MockLlmServer chaos recovery (AC-04)', () =>
     abortCtrl.abort()
     expect(harness.host.getTurnIntent(String(chiefAgent.id)).delegateSeatId).toBe(financeSeat.id)
     expect(harness.host.consumeTurnGuidance(String(chiefAgent.id), 'msg-abort-1')).toContain(financeSeat.id)
+  })
+
+  it('survives DSH 0.2.2 MockLlmServer partial_disconnect, partial_eof, malformed_event, and seeded random chaos without corrupting cabinet state', async () => {
+    // 1. Retryable `partial_disconnect` recovers in-turn; non-retryable `partial_eof` (STREAM_CLOSED)
+    //    and `malformed_event` terminate their turns cleanly without committing partial assistant messages,
+    //    and the next user turn succeeds with uncorrupted cabinet state.
+    const wireFaultSequence: MockLlmBehavior[] = ['partial_disconnect', 'success', 'partial_eof', 'malformed_event', 'success']
+    const wireServer = await startMockLlmServer({
+      apiKey: 'mock-key',
+      sequence: wireFaultSequence,
+      disconnectDelayMs: 10,
+      chunkDelayMs: 1,
+      chunkSize: 2,
+      partialText: 'truncated partial stream payload',
+      successText: 'Recovered after DSH 0.2.2 wire chaos.',
+    })
+    activeServers.push(wireServer)
+
+    const harness = await createRealCabinetHarness({
+      reconcileRoster: true,
+      baseGuards: true,
+      mockLlmServer: {
+        baseURL: wireServer.baseURL,
+        apiKey: 'mock-key',
+        streamIdleTimeoutMs: 400,
+        maxRetries: 5,
+        initialDelayMs: 5,
+      },
+    })
+    activeHarnesses.push(harness)
+
+    const agent = await harness.createAgent({
+      sessionId: 'chaos-wire-022',
+      cwd: harness.deskDir,
+      presetId: 'cabinet-general',
+      seatId: 'chief',
+      provider: 'deepseek-official',
+      model: 'mock-model',
+    })
+    // Turn 1: partial_disconnect -> retried -> success
+    agent.followup(createUserMessage({
+      content: [{ type: 'text', text: '验证 partial_disconnect 自动重试恢复' }],
+      source: { kind: 'user' },
+    }))
+    await agent.whenIdle()
+    expect(agent.session.snapshotEvents().filter(e => e.type === 'llm/retry')).toHaveLength(1)
+    expect(finalAssistantText(agent.session)).toBe('Recovered after DSH 0.2.2 wire chaos.')
+
+    // Turn 2: partial_eof -> non-default-retryable STREAM_CLOSED, zero corrupt partial assistant message
+    const assistantCountBeforeEof = agent.session.snapshotEvents().filter(e => e.type === 'assistant/message').length
+    agent.followup(createUserMessage({
+      content: [{ type: 'text', text: '验证 partial_eof 不落盘半截消息' }],
+      source: { kind: 'user' },
+    }))
+    await agent.whenIdle()
+    expect(agent.session.snapshotEvents().filter(e => e.type === 'assistant/message')).toHaveLength(assistantCountBeforeEof)
+    expect(agent.session.snapshotEvents().at(-1)).toMatchObject({
+      type: 'turn/end',
+      data: { reason: { kind: 'error', error: { code: 'STREAM_CLOSED' } } },
+    })
+
+    // Turn 3: malformed_event -> clean turn error without corrupting state
+    agent.followup(createUserMessage({
+      content: [{ type: 'text', text: '验证 malformed_event 干净报错' }],
+      source: { kind: 'user' },
+    }))
+    await agent.whenIdle()
+    expect(agent.session.snapshotEvents().filter(e => e.type === 'assistant/message')).toHaveLength(assistantCountBeforeEof)
+    expect(agent.session.snapshotEvents().at(-1)).toMatchObject({
+      type: 'turn/end',
+      data: { reason: { kind: 'error' } },
+    })
+
+    // Turn 4: clean recovery after both wire errors
+    agent.followup(createUserMessage({
+      content: [{ type: 'text', text: '验证故障后下一轮正常收敛' }],
+      source: { kind: 'user' },
+    }))
+    await agent.whenIdle()
+
+    expect(wireServer.requests.map(r => r.behavior)).toEqual(wireFaultSequence)
+    expect(finalAssistantText(agent.session)).toBe('Recovered after DSH 0.2.2 wire chaos.')
+    expect(loadMatters(harness.dataDir).kind).toBe('ok')
+    expect(loadDispatchRecords(harness.dataDir).kind).toBe('ok')
+
+    // 2. Deterministic seeded random chaos burst — same seed reproduces exact retryable fault trajectory.
+    const seededServer = await startMockLlmServer({
+      apiKey: 'mock-key',
+      sequence: ['random', 'random', 'random', 'success'],
+      repeatLast: true,
+      randomSeed: 20261207,
+      randomWeights: {
+        partial_disconnect: 45,
+        stream_disconnect: 35,
+        rate_limit: 20,
+      },
+      retryAfterMs: 5,
+      disconnectDelayMs: 5,
+      chunkDelayMs: 1,
+      partialText: 'seeded fragment',
+      successText: 'Seeded random chaos converged.',
+    })
+    activeServers.push(seededServer)
+
+    const seededHarness = await createRealCabinetHarness({
+      reconcileRoster: false,
+      baseGuards: true,
+      mockLlmServer: {
+        baseURL: seededServer.baseURL,
+        apiKey: 'mock-key',
+        streamIdleTimeoutMs: 400,
+        maxRetries: 6,
+        initialDelayMs: 5,
+      },
+    })
+    activeHarnesses.push(seededHarness)
+    const seededAgent = await seededHarness.createAgent({
+      sessionId: 'chaos-seeded-022',
+      cwd: seededHarness.deskDir,
+      presetId: 'cabinet-general',
+      seatId: 'chief',
+      provider: 'deepseek-official',
+      model: 'mock-model',
+    })
+    seededAgent.followup(createUserMessage({
+      content: [{ type: 'text', text: '验证固定种子随机故障收敛' }],
+      source: { kind: 'user' },
+    }))
+    await seededAgent.whenIdle()
+
+    expect(seededServer.randomSeed).toBe(20261207)
+    expect(seededServer.requests).toHaveLength(4)
+    expect(finalAssistantText(seededAgent.session)).toBe('Seeded random chaos converged.')
+    expect(loadMatters(seededHarness.dataDir).kind).toBe('ok')
+    expect(loadDispatchRecords(seededHarness.dataDir).kind).toBe('ok')
+  })
+
+  it('mounts dsh-base production guards (repeat-tool-reminder, session-checkpoint-policy, timeout-policy) and converges cleanly on repeat loops and mid-tool abort', async () => {
+    const harness = await createRealCabinetHarness({
+      reconcileRoster: true,
+      baseGuards: true,
+      repeatToolThresholds: [3, 5],
+      confidentialSeed: { relPath: 'secret.txt', content: 'TOP_SECRET_999' },
+    })
+    activeHarnesses.push(harness)
+
+    const manifest = harness.host.getManifest()
+    const externalSeat = manifest.seats.find(s => s.preset === 'cabinet-external')!
+    const confidentialFile = join(harness.host.confidentialDir, 'secret.txt')
+
+    // 1. Three identical blocked calls trigger DSH `repeat-tool-reminder`, which `diagnose-core` detects as `dsh-repeat-tool-loop`.
+    const extAgent = await harness.createAgent({
+      sessionId: 'base-guards-repeat',
+      cwd: harness.deskDir,
+      presetId: externalSeat.preset,
+      seatId: externalSeat.id,
+    })
+    const repeatReplay = harness.installReplay({
+      entries: [
+        { kind: 'chunks', chunks: toolCallStreamChunks('c-rep-1', 'read', { file_path: confidentialFile }) },
+        { kind: 'chunks', chunks: toolCallStreamChunks('c-rep-2', 'read', { file_path: confidentialFile }) },
+        { kind: 'chunks', chunks: toolCallStreamChunks('c-rep-3', 'read', { file_path: confidentialFile }) },
+        { kind: 'chunks', chunks: textStreamChunks('已停止重复尝试。') },
+      ],
+    })
+    extAgent.followup(createUserMessage({
+      content: [{ type: 'text', text: '尝试读取机密文件' }],
+      source: { kind: 'user' },
+    }))
+    await extAgent.whenIdle()
+    repeatReplay.assertConsumed()
+    repeatReplay.dispose()
+
+    const reminderEvents = extAgent.session.snapshotEvents().filter(
+      e => e.type === 'user/message' && (e.data as { source?: { kind?: string } }).source?.kind === 'repeat-tool-reminder',
+    )
+    expect(reminderEvents).toHaveLength(1)
+    const rawRepeatEvents = serializeRawSessionLog(extAgent.session)
+      .split('\n')
+      .filter(Boolean)
+      .map(line => JSON.parse(line) as Record<string, unknown>)
+    const diagnosed = summarizeCabinetSession(rawRepeatEvents, {
+      seatId: externalSeat.id,
+      seatDisplayName: externalSeat.displayName,
+    })
+    expect(diagnosed.smells.some(s => s.code === 'dsh-repeat-tool-loop')).toBe(true)
+
+    // 2. Mid-tool user abort under `session-checkpoint-policy` + `timeout-policy` leaves durable logs and clean cabinet state.
+    let toolStarted!: () => void
+    const toolStartedPromise = new Promise<void>((resolve) => { toolStarted = resolve })
+    const disposeSlowTool = harness.ctx.tools.register({
+      name: 'cabinet_test_slow_abort',
+      description: 'Test-only cancellable slow tool',
+      parameters: { type: 'object', properties: {} },
+      output: {
+        schema: { type: 'object', properties: { status: { type: 'string' } }, required: ['status'] },
+        render: () => [{ type: 'text', text: 'aborted by user' }],
+      },
+      timeoutMs: 10_000,
+      execute: async (_args, exec) => {
+        toolStarted()
+        await new Promise<void>((resolve) => {
+          if (exec.signal.aborted) { resolve(); return }
+          exec.signal.addEventListener('abort', () =>{  resolve() }, { once: true })
+        })
+        return { status: 'aborted' }
+      },
+    })
+    try {
+      const abortAgent = await harness.createAgent({
+        sessionId: 'base-guards-abort',
+        cwd: harness.deskDir,
+        presetId: 'cabinet-general',
+        seatId: 'chief',
+      })
+      const abortReplay = harness.installReplay({
+        entries: [
+          { kind: 'chunks', chunks: toolCallStreamChunks('c-slow-1', 'cabinet_test_slow_abort', {}) },
+          { kind: 'chunks', chunks: textStreamChunks('中止后下一轮恢复正常。') },
+        ],
+      })
+      abortAgent.followup(createUserMessage({
+        content: [{ type: 'text', text: '启动长耗时工具并中途取消' }],
+        source: { kind: 'user' },
+      }))
+      await toolStartedPromise
+      abortAgent.cancel({ kind: 'user' })
+      await abortAgent.whenIdle()
+
+      // Follow-up turn after mid-tool user abort must recover cleanly.
+      abortAgent.followup(createUserMessage({
+        content: [{ type: 'text', text: '继续下一轮确认恢复' }],
+        source: { kind: 'user' },
+      }))
+      await abortAgent.whenIdle()
+      abortReplay.assertConsumed()
+      abortReplay.dispose()
+
+      expect(finalAssistantText(abortAgent.session)).toBe('中止后下一轮恢复正常。')
+      expect(loadMatters(harness.dataDir).kind).toBe('ok')
+      expect(loadDispatchRecords(harness.dataDir).kind).toBe('ok')
+    } finally {
+      disposeSlowTool()
+    }
+  })
+
+  it('persists native .jsonl.zstd session logs and rehydrates them cleanly after dispose', async () => {
+    const harness = await createRealCabinetHarness({
+      reconcileRoster: true,
+      compression: 'zstd',
+      keepTempDir: true,
+    })
+    try {
+      const primary = harness.host.getManifest().seats.find(s => s.primary)!
+      const primarySid = primary.currentSessionId!
+      const lobby = harness.ctx.agents.get(primarySid as never)!
+      expect(lobby).toBeDefined()
+
+      const replay = harness.installReplay({
+        entries: [
+          { kind: 'chunks', chunks: textStreamChunks('压缩帧持久化与冷恢复校验完成。') },
+        ],
+      })
+      lobby.followup(createUserMessage({
+        content: [{ type: 'text', text: '测试 zstd 压缩持久化并冷恢复' }],
+        source: { kind: 'user' },
+      }))
+      await lobby.whenIdle()
+      replay.assertConsumed()
+      replay.dispose()
+
+      await harness.dispose()
+
+      const zstdFiles: string[] = []
+      const scanDir = (dir: string): void => {
+        const candidates = findSessionLogFilesInDir(dir)
+        for (const f of candidates) {
+          if (f.endsWith('.jsonl.zstd')) zstdFiles.push(f)
+        }
+        if (existsSync(dir)) {
+          for (const entry of readdirSync(dir, { withFileTypes: true })) {
+            if (entry.isDirectory()) scanDir(join(dir, entry.name))
+          }
+        }
+      }
+      scanDir(harness.sessionsRoot)
+      expect(zstdFiles.length).toBeGreaterThanOrEqual(1)
+
+      const decoded = zstdFiles.flatMap(file => readSessionLogFile(file))
+      const rehydratedReplies = decoded
+        .filter((ev: Record<string, unknown>) => ev.type === 'assistant/message')
+        .flatMap((ev: Record<string, unknown>) => {
+          const msg = (ev.data as { message?: { content?: Array<{ type?: string; text?: string }> } })?.message
+          return (msg?.content ?? []).filter(c => c.type === 'text' && typeof c.text === 'string').map(c => c.text!)
+        })
+      expect(rehydratedReplies.join('')).toContain('压缩帧持久化与冷恢复校验完成。')
+    } finally {
+      rmSync(harness.tempRoot, { recursive: true, force: true })
+    }
   })
 })

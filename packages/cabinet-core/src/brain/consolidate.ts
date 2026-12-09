@@ -274,7 +274,8 @@ export function parseAndApplyConsolidation(input: ApplyConsolidationInput): Cons
         degraded = true
         continue
       }
-      const replacement = lines[matchIdx]!.startsWith('- ') ? `- ${norm.bullet}` : norm.bullet
+      const existingLine = lines[matchIdx] ?? ''
+      const replacement = existingLine.startsWith('- ') ? `- ${norm.bullet}` : norm.bullet
       lines[matchIdx] = replacement
       candidate = lines.join('\n')
     } else {

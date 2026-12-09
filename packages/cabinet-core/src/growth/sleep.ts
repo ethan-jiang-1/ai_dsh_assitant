@@ -117,14 +117,14 @@ export function analyzeCrossMatterEscalation(input: SleepSynthesisInput): readon
   const existingSlugs = new Set(input.existingSkills.map(s => s.slug))
 
   for (let i = 0; i < tokenized.length; i += 1) {
-    if (used.has(i)) continue
-    const anchor = tokenized[i]!
+    const anchor = tokenized[i]
+    if (anchor === undefined || used.has(i)) continue
     const cluster = [anchor.sample]
     const distinctSessions = new Set<string>([anchor.sample.sessionId])
     used.add(i)
     for (let j = i + 1; j < tokenized.length; j += 1) {
-      if (used.has(j)) continue
-      const cand = tokenized[j]!
+      const cand = tokenized[j]
+      if (cand === undefined || used.has(j)) continue
       if (jaccardSimilarity(anchor.tokens, cand.tokens) >= 0.4) {
         cluster.push(cand.sample)
         distinctSessions.add(cand.sample.sessionId)
@@ -133,13 +133,14 @@ export function analyzeCrossMatterEscalation(input: SleepSynthesisInput): readon
     }
     if (distinctSessions.size < 2) continue
 
-    const canonicalRule = cluster[cluster.length - 1]!.text
+    const canonicalRule = cluster[cluster.length - 1]?.text ?? ''
     const slug = slugifySkillName(canonicalRule.slice(0, 40), 'habit')
     if (existingSlugs.has(slug) || alreadyProposedKey(input.existingProposals, 'skill', 'sleep-escalation', slug)) {
       continue
     }
-    const targetScope = cluster.every(c => c.scope && c.scope === cluster[0]!.scope && c.scope !== 'shared')
-      ? cluster[0]!.scope!
+    const firstScope = cluster[0]?.scope
+    const targetScope = firstScope && firstScope !== 'shared' && cluster.every(c => c.scope === firstScope)
+      ? firstScope
       : 'shared'
     const title = canonicalRule.replace(/^[•\-*\d.\s]+/u, '').slice(0, 26)
     const description = `Apply this recurring principal rule observed across ${String(distinctSessions.size)} sessions: ${canonicalRule}`.slice(0, MAX_SKILL_DESCRIPTION_CHARS)
@@ -298,9 +299,9 @@ function parseSeatMetricClaims(snap: SleepSeatMemorySnapshot): readonly ParsedMe
     const clean = line.replace(/^[-*•]\s+/u, '').trim()
     const m = METRIC_CLAIM_RE.exec(clean)
     if (m === null) continue
-    const rawSubject = m[1]!.trim()
+    const rawSubject = m[1]?.trim() ?? ''
     const value = Number(m[2])
-    const unit = m[3]!.toUpperCase()
+    const unit = (m[3] ?? '').toUpperCase()
     if (!Number.isFinite(value)) continue
     const quals = [...new Set([...clean.matchAll(QUALIFIER_RE)].map(q => q[0].toUpperCase()))].sort().join('|')
     const baseSubject = rawSubject.replace(QUALIFIER_RE, '').replace(/[\s\-_·，,。()（）]+/gu, '').toLowerCase()
@@ -338,7 +339,9 @@ export function detectCrossSeatAlignmentIssues(
     const distinct = [...bySeat.values()]
     const vals = new Set(distinct.map(c => c.value))
     if (vals.size < 2) continue
-    const title = `跨席口径差异：${distinct[0]!.subject}`
+    const firstClaim = distinct[0]
+    if (firstClaim === undefined) continue
+    const title = `跨席口径差异：${firstClaim.subject}`
     if (alreadyProposedKey(existingProposals, 'rule', 'sleep-align', title)) continue
     const evidence = distinct.map(c => `${c.displayName}(${c.seatId}): ${c.raw}`)
     out.push({
@@ -353,7 +356,7 @@ export function detectCrossSeatAlignmentIssues(
       untrustedContext: false,
       evidence,
       targetFile: 'shared/MEMORY.md',
-      lineText: `${distinct[0]!.raw}（已对齐）`,
+      lineText: `${firstClaim.raw}（已对齐）`,
     })
   }
   return out
@@ -429,7 +432,7 @@ export function exportDesensitizedSkillsBundle(skills: readonly SleepExistingSki
     .replace(EMAIL_RE, '[REDACTED_EMAIL]')
   if (learned.length === 0) return '# Exported Cabinet Skills\n\n(No user-learned skills to export yet.)\n'
   return [
-    '# Exported Cabinet Skills (Desensitized)',
+    '# Exported Cabinet Skills (Partial redaction — review before sharing)',
     '',
     ...learned.flatMap(s => [
       `## ${sanitize(s.title)} (\`${s.slug}\`)`,

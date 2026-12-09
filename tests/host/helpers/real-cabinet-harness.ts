@@ -12,7 +12,7 @@ import { loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import AuthorizationService from '@deepseek-ai/dsh-authorization'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
 import LocalCredentialProvider from '@deepseek-ai/dsh-credentials-local'
-import PlatformAccount from '@deepseek-ai/dsh-deepseek-account-platform'
+import DeepSeekAccount from '@deepseek-ai/dsh-deepseek-account'
 import GoalService from '@deepseek-ai/dsh-goal'
 import * as LlmDeepSeekAccount from '@deepseek-ai/dsh-llm-deepseek-account'
 import * as LlmDeepSeek from '@deepseek-ai/dsh-llm-deepseek-api-key'
@@ -23,6 +23,9 @@ import {
   type ReplayProviderConfig,
 } from '@deepseek-ai/dsh-llm-replay'
 import * as Retry from '@deepseek-ai/dsh-llm-retry'
+import * as RepeatToolReminder from '@deepseek-ai/dsh-repeat-tool-reminder'
+import * as SessionCheckpointPolicy from '@deepseek-ai/dsh-session-checkpoint-policy'
+import * as ToolCallTimeoutPolicy from '@deepseek-ai/dsh-tool-call-timeout-policy'
 import {
   AssistantStreamAccumulator,
   BlockAssembler,
@@ -67,6 +70,7 @@ import * as SubagentSpawnInProcess from '@deepseek-ai/dsh-subagent-spawn-in-proc
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import * as TimeContext from '@deepseek-ai/dsh-time-context'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
+import * as ToolFs from '@deepseek-ai/dsh-tool-fs'
 import * as ToolSkill from '@deepseek-ai/dsh-tool-skill'
 import { ApprovalService } from '@deepseek-ai/dsh-user-approval'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
@@ -81,7 +85,7 @@ import {
   resolveDshLiveCredentials,
   stageIsolatedCredentials,
   type ResolvedDshLiveCredentials,
-} from '../../../tools/dev/lib/dev-credentials.mjs'
+} from '../../../tools/dev/lib/dev-credentials.ts'
 
 export const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
 export const BUNDLE_PKG_DIR = join(REPO_ROOT, 'packages', 'dsh-smart-assistant')
@@ -118,6 +122,10 @@ export interface RealCabinetHarnessOptions {
   readonly seededSearchHits?: SeededSessionHit[]
   /** Optional confidential seed file created under `<cabinetHome>/shared/confidential/<relPath>`. */
   readonly confidentialSeed?: { readonly relPath: string; readonly content: string }
+  /** Optional files written under `<storageRoot>` before `StorageJson` / `ScheduleService` mount (e.g. v1 schedule.json). */
+  readonly seedStorageFiles?: Record<string, string>
+  /** Optional DNS lookup override passed to `cabinetHost` for Layer 2 SSRF tests. */
+  readonly ssrfLookup?: (hostname: string) => Promise<readonly string[]>
   /** Mount the real DeepSeek provider adapter so `live` suites can drive the shipping path. */
   readonly realProvider?: boolean
   /** Pre-resolved DSH native live credentials (defaults to `resolveDshLiveCredentials()` when `realProvider` is true). */
@@ -131,12 +139,24 @@ export interface RealCabinetHarnessOptions {
     readonly initialDelayMs?: number
     readonly maxDelayMs?: number
   }
+  /**
+   * Mount the three DSH 0.2.2 `dsh-base` runtime guards
+   * (`timeout-policy`, `session-checkpoint-policy`, `repeat-tool-reminder`; defaults to `true`).
+   */
+  readonly baseGuards?: boolean
+  /** Optional persistence compression mode (`'none'` default for replay inspection, or `'zstd'` for cold rehydration). */
+  readonly compression?: 'none' | 'zstd'
+  /** Optional custom thresholds for `repeat-tool-reminder` when `baseGuards` is enabled. */
+  readonly repeatToolThresholds?: number[]
+  /** Keep tempRoot intact after `dispose()` so cold rehydration tests can inspect disk logs (caller removes `tempRoot`). */
+  readonly keepTempDir?: boolean
 }
 
 export interface RealCabinetHarness {
   readonly ctx: Context
   readonly tempRoot: string
   readonly dshHome: string
+  readonly sessionsRoot: string
   readonly dataDir: string
   readonly deskDir: string
   readonly host: CabinetHostService
@@ -306,7 +326,7 @@ export function buildReplaySessionJsonl(
       isSeeded: false,
       delegationDepth: header.delegationDepth ?? 1,
     },
-    0 as never,
+    0,
   )
   const encodedEvents = (events as unknown as readonly SessionFormatEvent[]).map(ev => sessionFormatCatalog.encodeCurrentEvent(ev))
   return [JSON.stringify(headerLine), ...encodedEvents.map(ev => JSON.stringify(ev)), ''].join('\n')
@@ -402,6 +422,11 @@ export async function createRealCabinetHarness(
   mkdirSync(dshHome, { recursive: true })
   mkdirSync(agentsHome, { recursive: true })
   mkdirSync(storageRoot, { recursive: true })
+  if (options.seedStorageFiles !== undefined) {
+    for (const [relName, content] of Object.entries(options.seedStorageFiles)) {
+      writeFileSync(join(storageRoot, relName), content, 'utf8')
+    }
+  }
   mkdirSync(sessionsRoot, { recursive: true })
   mkdirSync(replayRoot, { recursive: true })
 
@@ -452,7 +477,7 @@ export async function createRealCabinetHarness(
         await ctx.plugin(LocalCredentialProvider, { path: stagedCredPath, watch: false })
         if (liveCreds.provider === 'deepseek-account') {
           await ctx.plugin(AuthorizationService)
-          await ctx.plugin(PlatformAccount, {})
+          await ctx.plugin(DeepSeekAccount, {})
           await ctx.plugin(LlmDeepSeekAccount, {})
         }
       }
@@ -480,6 +505,7 @@ export async function createRealCabinetHarness(
     }
 
     await ctx.plugin(TokenMeter)
+    await ctx.plugin(ToolFs, { applyPatch: false })
     await ctx.plugin(SkillRegistry)
     await ctx.plugin(WebRuntime, {})
     await ctx.plugin(UserQuestionService, {})
@@ -493,7 +519,12 @@ export async function createRealCabinetHarness(
     await ctx.plugin(Storage)
     await ctx.plugin(StorageJson, { root: storageRoot })
     await ctx.plugin(StorageDomain, { backend: 'json' })
-    await ctx.plugin(JsonlSessionPersistence, { root: sessionsRoot, compression: 'none' })
+    await ctx.plugin(JsonlSessionPersistence, { root: sessionsRoot, compression: options.compression ?? 'none' })
+    if (options.baseGuards !== false) {
+      await ctx.plugin(ToolCallTimeoutPolicy)
+      await ctx.plugin(SessionCheckpointPolicy)
+      await ctx.plugin(RepeatToolReminder, options.repeatToolThresholds === undefined ? {} : { thresholds: options.repeatToolThresholds })
+    }
     await ctx.plugin(WorkspaceRegistry)
 
     const sessionTitles = new Map<string, string>()
@@ -593,6 +624,7 @@ export async function createRealCabinetHarness(
       dataDir,
       deskDir,
       ...(options.diagnosticsCommand === true ? { diagnosticsCommand: true } : {}),
+      ...(options.ssrfLookup === undefined ? {} : { ssrfLookup: options.ssrfLookup }),
     })
 
     const host = ctx.get('cabinetHost') as CabinetHostService
@@ -600,7 +632,8 @@ export async function createRealCabinetHarness(
     let rosterFiber: PluginFiber | undefined
     if (options.mountRoster !== false) {
       rosterFiber = await ctx.plugin(cabinetRoster)
-      roster = ctx.get('cabinetRoster') as CabinetRosterService
+      roster = ctx.get('cabinetRoster')
+      if (roster === undefined) throw new Error('cabinetRoster service missing after mount')
       if (options.reconcileRoster === true || options.removeDeskMarker === true) {
         await roster.reconcileSeats()
       }
@@ -633,6 +666,7 @@ export async function createRealCabinetHarness(
       ctx,
       tempRoot,
       dshHome,
+      sessionsRoot,
       dataDir: host.dataDir,
       deskDir: host.deskDir,
       host,
@@ -728,7 +762,9 @@ export async function createRealCabinetHarness(
         }
         await ctx.fiber.dispose().catch(() => {})
         restoreEnv()
-        rmSync(tempRoot, { recursive: true, force: true })
+        if (options.keepTempDir !== true) {
+          rmSync(tempRoot, { recursive: true, force: true })
+        }
       },
     }
   } catch (err) {

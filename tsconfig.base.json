@@ -32,11 +32,13 @@
     "paths": {
       // 运行期入口（tsx 启动 harness 用的全量别名）在 tsconfig.tsx.json，由 pnpm gen-paths 生成。
       "cabinet-core": ["./packages/cabinet-core/src/index.ts"],
+      "cabinet-core/types": ["./packages/cabinet-core/src/types.ts"],
       "@deepseek-ai/cordis": ["./vendor/dsh/vendor/cordis/src"],
       "@deepseek-ai/schemastery": ["./vendor/dsh/vendor/schemastery/src"],
       "@deepseek-ai/dsh-tools": ["./vendor/dsh/packages/core/tools/src"],
       "@deepseek-ai/dsh-home-paths": ["./vendor/dsh/packages/util/home-paths/src"],
       "@deepseek-ai/dsh-client-connection": ["./vendor/dsh/packages/client/connection/src"],
+      "@deepseek-ai/dsh-client-ui-primitives": ["./vendor/dsh/packages/client/ui-primitives/src"],
       "@deepseek-ai/dsh-commands": ["./vendor/dsh/packages/interaction/commands/src"],
       "@deepseek-ai/dsh-workspace": ["./vendor/dsh/packages/workspace/workspace/src"],
       "@deepseek-ai/dsh-agent": ["./vendor/dsh/packages/core/agent/src"],

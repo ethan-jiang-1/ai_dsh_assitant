@@ -35,7 +35,7 @@ const ALPHABET = ['..', '/', '\\', '\0', 'a', '.', ' ', '東京', '\n', ':', '*'
 function hostilePath(random: () => number): string {
   const parts = Math.floor(random() * 6)
   let out = ''
-  for (let index = 0; index < parts; index += 1) out += ALPHABET[Math.floor(random() * ALPHABET.length)]
+  for (let index = 0; index < parts; index += 1) out += ALPHABET[Math.floor(random() * ALPHABET.length)] ?? ''
   return out
 }
 
@@ -66,8 +66,8 @@ describe('chaos: cabinet-core boundary and parser resilience', () => {
       const length = Math.floor(random() * 200)
       let text = ''
       for (let char = 0; char < length; char += 1) text += String.fromCharCode(Math.floor(random() * 0x2ff))
-      expect(['ok', 'corrupt']).toContain(parseJson(text, isRecord as (v: unknown) => v is Record<string, unknown>).kind)
-      expect(['ok', 'corrupt']).toContain(parseYamlDocument(text, isRecord as (v: unknown) => v is Record<string, unknown>).kind)
+      expect(['ok', 'corrupt']).toContain(parseJson(text, isRecord).kind)
+      expect(['ok', 'corrupt']).toContain(parseYamlDocument(text, isRecord).kind)
     }
   }, 30_000)
 })

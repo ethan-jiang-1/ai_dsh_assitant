@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import FsLocal from '@deepseek-ai/dsh-fs-local'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { loadMatters, loadRoutines, saveMatters, saveRoutines, type MatterRecord, type RoutineSpec } from 'cabinet-core'
+import { loadMatters, loadRoutines, saveDispatchRecords, saveMatters, saveRoutines, type DispatchRecord, type MatterRecord, type RoutineSpec } from 'cabinet-core'
 import { CabinetHostService } from '../../packages/dsh-smart-assistant/src/index.ts'
 import { CabinetRosterService } from '../../packages/dsh-smart-assistant/src/roster.ts'
 
@@ -132,6 +132,133 @@ describe('BUG-159 reconcile keeps what the principal already said', () => {
     expect(host.getMatterById('mtr-team')?.deliverableDirs.some(dir => dir.includes('*'))).toBe(false)
     expect(host.getMatterById('mtr-team')?.deliverableDirs).not.toContain(empty)
   })
+
+  it('BUG-451/452: dispatch ownership & date guard reclaim hijacked dirs, and reconcile purges closed/stale pending rows', async () => {
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    const outdoorDir = 'deliverables/2026-12-01-outdoor-party-procurement'
+    const barbieDir = 'deliverables/2026-12-03-barbie-party'
+    const bbqDir = 'deliverables/2026-11-29-bbq-party-plan'
+
+    mkdirSync(join(deskDir, outdoorDir), { recursive: true })
+    writeFileSync(join(deskDir, outdoorDir, 'README.md'), [
+      '# 户外 Party 采购方案',
+      '',
+      '## 4. 未决事项与状态',
+      '- 状态：`delivered`（可直接照买；单价待下单校准）。',
+    ].join('\n'))
+
+    mkdirSync(join(deskDir, barbieDir), { recursive: true })
+    writeFileSync(join(deskDir, barbieDir, 'README.md'), [
+      '# 芭比主题派对策划',
+      '',
+      '状态：draft',
+      '',
+      '## 需要你拍板',
+      '- 待拍板：P1 形态 A/B（默认 A）',
+      '- 已知的口径折衷：可省 300 元',
+    ].join('\n'))
+
+    mkdirSync(join(deskDir, bbqDir), { recursive: true })
+    writeFileSync(join(deskDir, bbqDir, 'README.md'), [
+      '# BBQ 方案',
+      '',
+      '- ⛔ 关档（2026-12-06）：本方案整体作废，不再执行。',
+      '- 状态：`archived`（2026-12-06 关档，不再推进）。',
+      '',
+      '### 历史未决项（关档前状态，留档）',
+      '- 待主人/太太回填：T1 最终人数',
+      '- 状态：`for review`',
+    ].join('\n'))
+    // Primary doc inside the voided bundle still carries historical review wording; README closure must win.
+    writeFileSync(join(deskDir, bbqDir, '01-plan.md'), '# BBQ 正文\n\n状态：for review\n\n## 待拍板\n- A 案 vs B 案\n')
+
+    saveMatters(dataDir, [
+      matter({
+        matterId: 'mtr-outdoor', sessionId: 's-outdoor', status: 'turned',
+        createdAt: '2026-11-30T16:18:49.000Z', linkedDispatchIds: ['dsp-outdoor'], deliverableDirs: [],
+      }),
+      matter({
+        matterId: 'mtr-barbie', sessionId: 's-barbie', status: 'pending_confirm', deliverableState: 'draft',
+        createdAt: '2026-12-03T12:20:44.000Z', deliverableDirs: [outdoorDir, barbieDir],
+        pendingItems: [
+          { id: 'pi-old-1', label: '状态：delivered（可直接照买', source: 'deliverable' },
+          { id: 'pi-old-2', label: '待补（不填也能照买）：① 实际人数', source: 'deliverable' },
+          { id: 'pi-old-3', label: '待拍板：P1 形态 A/B（默认 A）', source: 'deliverable' },
+        ],
+      }),
+      matter({
+        matterId: 'mtr-bbq', sessionId: 's-bbq', status: 'pending_confirm', deliverableState: 'review',
+        createdAt: '2026-11-29T09:17:27.000Z', deliverableDirs: [bbqDir], pendingQuestion: true,
+        pendingItems: [
+          { id: 'pi-void', label: '⛔ 关档（2026-12-06）：本方案整体作废，不再执行。', source: 'deliverable' },
+          { id: 'pi-old', label: '待主人/太太回填：T1 最终人数', source: 'deliverable' },
+        ],
+      }),
+    ])
+    const outdoorDispatch: DispatchRecord = {
+      dispatchId: 'dsp-outdoor', fromSeatId: 'chief', fromSessionId: 's-outdoor',
+      toSeatId: 'secretary', toDisplayName: '机要秘书', title: '户外采购方案', status: 'done',
+      queuedAt: '2026-11-30T16:19:00.000Z', finishedAt: '2026-11-30T16:23:57.000Z',
+      matterId: 'mtr-outdoor', deliverableDir: outdoorDir,
+    }
+    saveDispatchRecords(dataDir, [outdoorDispatch])
+
+    const host = await makeHost(dataDir, deskDir)
+    const ctx2 = await makeTestCtx(deskDir)
+    ctx2.provide('cabinetHost', host)
+    const roster = new CabinetRosterService(ctx2)
+    roster.reconcileActiveMatters()
+
+    // BUG-451: mtr-outdoor reclaims its dispatch bundle and reaches delivered; mtr-barbie drops the predating dir.
+    const outdoor = host.getMatterById('mtr-outdoor')!
+    expect(outdoor.deliverableDirs).toEqual([outdoorDir])
+    expect(outdoor.status).toBe('delivered')
+    expect(outdoor.pendingItems ?? []).toEqual([])
+
+    const barbie = host.getMatterById('mtr-barbie')!
+    expect(barbie.deliverableDirs).toEqual([barbieDir])
+    expect(barbie.pendingItems?.map(i => i.label)).toEqual(['待拍板：P1 形态 A/B（默认 A）'])
+
+    // BUG-452: voided BBQ bundle exits pending_confirm with zero pending items and no pendingQuestion.
+    const bbq = host.getMatterById('mtr-bbq')!
+    expect(bbq.status).toBe('delivered')
+    expect(bbq.pendingItems ?? []).toEqual([])
+    expect(bbq.pendingQuestion).not.toBe(true)
+
+    // Idempotent second reconcile pass.
+    expect(roster.reconcileActiveMatters()).toBe(0)
+  })
+
+  it('BUG-451: a mis-stamped dispatch on a later matter cannot steal an earlier matter’s dated bundle', async () => {
+    const root = makeTemp()
+    const dataDir = join(root, 'cabinet')
+    const deskDir = join(dataDir, 'desk')
+    const roiDir = 'deliverables/2026-12-03-rd-cost-roi'
+    mkdirSync(join(deskDir, roiDir), { recursive: true })
+    writeFileSync(join(deskDir, roiDir, 'README.md'), '# ROI\n\n状态：confirmed\n')
+
+    saveMatters(dataDir, [
+      matter({ matterId: 'mtr-old', sessionId: 's-old', status: 'delivered', createdAt: '2026-11-29T09:00:00.000Z', deliverableDirs: [roiDir] }),
+      matter({ matterId: 'mtr-new', sessionId: 's-new', status: 'turned', createdAt: '2026-12-05T09:00:00.000Z', deliverableDirs: [] }),
+    ])
+    saveDispatchRecords(dataDir, [{
+      dispatchId: 'dsp-misstamped', fromSeatId: 'chief', fromSessionId: 's-new',
+      toSeatId: 'finance', toDisplayName: '财务与数据官', title: '共享设备核算', status: 'done',
+      queuedAt: '2026-12-05T09:30:00.000Z', finishedAt: '2026-12-05T09:35:00.000Z',
+      matterId: 'mtr-new', deliverableDir: roiDir,
+    }])
+
+    const host = await makeHost(dataDir, deskDir)
+    const ctx2 = await makeTestCtx(deskDir)
+    ctx2.provide('cabinetHost', host)
+    const roster = new CabinetRosterService(ctx2)
+    roster.reconcileActiveMatters()
+
+    expect(host.getMatterById('mtr-old')?.deliverableDirs).toEqual([roiDir])
+    expect(host.getMatterById('mtr-new')?.deliverableDirs).toEqual([])
+  })
 })
 
 describe('BUG-160 routine projection is single-flight and merge-safe', () => {
@@ -151,21 +278,21 @@ describe('BUG-160 routine projection is single-flight and merge-safe', () => {
     saveRoutines(dataDir, [routine])
 
     let created = 0
-    const schedules: Array<{ id: string; title: string }> = []
+    const schedules: Array<{ id: string; title: string; target?: { kind: string; sessionId?: string } }> = []
     const ctx = await makeTestCtx(deskDir)
     ctx.provide('cabinetHost', host)
     ctx.provide('schedule', {
       // A faithful stand-in: a created row IS listed on the next pass, which is what lets the
       // queued re-run converge instead of duplicating.
-      list: async () => schedules,
-      create: async (_sid: unknown, payload: { title?: string }) => {
+      list: async () => ({ items: [...schedules], shown: schedules.length, total: schedules.length, limit: 500, offset: 0 }),
+      create: async (input: { title?: string; target?: { kind: string; sessionId?: string } }) => {
         created += 1
-        await new Promise(resolve => { setTimeout(resolve, 25) })
-        const row = { id: `sch-${String(created)}`, title: String(payload.title ?? '') }
+        await new Promise((resolve) => { setTimeout(resolve, 25) })
+        const row = { id: `sch-${String(created)}`, title: input.title ?? '', ...(input.target ? { target: input.target } : {}) }
         schedules.push(row)
         return row
       },
-      delete: async () => ({}),
+      edit: async () => ({}),
     } as never)
     const roster = new CabinetRosterService(ctx)
     await Promise.all([roster.syncRoutineSchedules(), roster.syncRoutineSchedules()])

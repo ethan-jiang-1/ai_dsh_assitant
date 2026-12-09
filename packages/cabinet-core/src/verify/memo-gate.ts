@@ -108,7 +108,8 @@ function sectionsOfHeading(heading: string): readonly MemoSection[] {
 export function memoSectionLabel(section: MemoSection): string {
   const aliases = MEMO_SECTION_ALIASES[section]
   const chinese = aliases.find(alias => /[\u4e00-\u9fff]/u.test(alias))
-  return chinese === undefined ? aliases[0]! : `${aliases[0]!}（${chinese}）`
+  const canonical = aliases[0] ?? section
+  return chinese === undefined ? canonical : `${canonical}（${chinese}）`
 }
 
 /**
@@ -137,12 +138,22 @@ export function checkDecisionMemo(text: string): ReadResult<MemoVerdict> {
   if (text.trim() === '') return corrupt('the memo is empty')
   // Variable-length fenced code holds examples, not memo structure (BUG-140, BUG-345).
   const scanned = scanMarkdownLines(text)
-  const headingLines: Array<{ readonly index: number; readonly level: number; readonly raw: string; readonly sections: readonly MemoSection[] }> = []
+  const headingLines: Array<{
+    readonly index: number
+    readonly level: number
+    readonly raw: string
+    readonly sections: readonly MemoSection[]
+  }> = []
   scanned.forEach((entry, index) => {
     if (entry.inFence) return
     const match = /^(#{1,6})\s+/u.exec(entry.trimmed)
     if (match === null) return
-    headingLines.push({ index, level: match[1]!.length, raw: normalizeHeading(entry.trimmed), sections: sectionsOfHeading(entry.trimmed) })
+    headingLines.push({
+      index,
+      level: (match[1] ?? '#').length,
+      raw: normalizeHeading(entry.trimmed),
+      sections: sectionsOfHeading(entry.trimmed),
+    })
   })
 
   const sectionsFound = MEMO_SECTIONS.filter((section) => {
@@ -151,11 +162,11 @@ export function checkDecisionMemo(text: string): ReadResult<MemoVerdict> {
     for (const heading of headingLines) {
       if (heading.level === 1 || !heading.sections.includes(section)) continue
       for (let index = heading.index + 1; index < scanned.length; index += 1) {
-        const row = scanned[index]!
-        if (row.inFence) continue
+        const row = scanned[index]
+        if (row === undefined || row.inFence) continue
         const candidate = row.trimmed
         const next = /^(#{1,6})\s+/u.exec(candidate)
-        if (next !== null && next[1]!.length <= heading.level) break
+        if (next !== null && (next[1] ?? '#').length <= heading.level) break
         if (candidate !== '' && next === null) return true
       }
     }

@@ -9,30 +9,18 @@
     "rootDir": ".",
     "allowJs": true,
     "checkJs": true,
-    "strict": false,
-    "alwaysStrict": true,
-    "strictNullChecks": true,
-    "strictFunctionTypes": true,
-    "strictBindCallApply": true,
-    "noImplicitAny": false,
-    "noImplicitThis": true,
-    "useUnknownInCatchVariables": true,
-    "noUncheckedIndexedAccess": false,
-    "exactOptionalPropertyTypes": false,
-    "noImplicitOverride": true,
-    "noImplicitReturns": true,
-    "noFallthroughCasesInSwitch": true,
-    "noUnusedLocals": true,
-    "noUnusedParameters": false,
     "paths": {
-      "@deepseek-ai/*": ["./packages/dsh-smart-assistant/node_modules/@deepseek-ai/*"]
+      "@deepseek-ai/*": [
+        "./packages/dsh-smart-assistant/node_modules/@deepseek-ai/*",
+        "./node_modules/@deepseek-ai/*"
+      ]
     }
   },
   "include": [
-    "checks/**/*.mjs",
-    "tools/**/*.mjs",
-    "probes/cdp/**/*.mjs",
-    "probes/diagnose/**/*.mjs",
+    "checks/**/*.ts",
+    "tools/**/*.ts",
+    "probes/cdp/**/*.ts",
+    "probes/diagnose/**/*.ts",
     "packages/dsh-smart-assistant/bootstrap.mjs"
   ]
 }

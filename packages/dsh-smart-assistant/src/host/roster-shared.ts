@@ -4,7 +4,15 @@
  *
  * @module dsh-smart-assistant/host/roster-shared
  */
-import { TURN_INITIATING_SOURCE_KINDS } from 'cabinet-core'
+import { TURN_INITIATING_SOURCE_KINDS, type RoutineSpec } from 'cabinet-core'
+
+export interface RunRoutineResult {
+  readonly routine: RoutineSpec
+  readonly sessionId?: string
+  readonly seatId: string
+  readonly skipped?: boolean
+  readonly notice?: string
+}
 
 export class CabinetDomainError extends Error {
   readonly code: 'NOT_FOUND' | 'CONFLICT' | 'INVALID'

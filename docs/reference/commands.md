@@ -6,28 +6,36 @@
 | `pnpm dsh <args>` | 在隔离 `runtime/harness-home` 下运行钉住的 DSH CLI |
 | `pnpm gen-paths` | 从 `vendor/dsh` 重新生成运行期 `tsconfig.tsx.json` |
 | `pnpm typecheck` | 纯 `--noEmit` 类型检查（`cabinet-core` + `dsh-smart-assistant` + `tests` + `scripts`） |
-| `pnpm build` | 双端 `tsdown` 构建（Node ESM+DTS 内联 `cabinet-core` + Browser classic-script IIFE） |
+| `pnpm lint` | 全仓类型感知静态检查（`oxlint --type-aware --disable-nested-config .`，含 `sonarjs` 与 `@stylistic`） |
+| `pnpm lint:fix` | 自动修复全仓可修格式与静态规则问题（`oxlint --type-aware --disable-nested-config --fix .`） |
+| `pnpm lint:staged` | 对显式文件运行无类型推导极速 Lint（`oxlint --config .oxlintrc.staged.json --disable-nested-config`，供 `pre-commit` Hook 复用） |
+| `pnpm dup` | 检测 `packages` `checks` `tools` `probes` 的 TypeScript 精确克隆（`jscpd --config .jscpd.json packages checks tools probes`）；`tests/` 按 `.jscpd.json` 的 `ignore` 显式排除（夹具样板，实测纳入会产生 80 处克隆） |
+| `pnpm build` | 双端 `tsdown` 构建（Node ESM+DTS 内联 `cabinet-core` + Browser CJS 模块工厂 `__ModuleLoader__.load`） |
 | `pnpm clean` | 清除 `packages/dsh-smart-assistant/lib` |
 | `pnpm test` | `pnpm build` + Vitest 全量运行 |
 | `pnpm test:coverage` | `pnpm build` + Vitest 全量覆盖率报告 |
 | `pnpm test:spec` | 仅跑 `spec` lane（纯核、宿主、客户端与组合单测） |
 | `pnpm test:e2e` | 仅跑 `e2e` lane（裸 Node ESM 加载与运行时导出子进程校验） |
-| `node checks/test/run.mjs --lane live` | 仅跑 `live` lane（真模型顾问冒烟；直读 DSH 原生 `runtime/harness-home/.credentials.yaml` / `$ASSISTANT_DSH_HOME` 或 `DEEPSEEK_API_KEY`，无凭据或 `ASSISTANT_SKIP_LIVE=1` 时自跳并打印 SKIP） |
+| `node checks/test/run.ts --lane live` | 仅跑 `live` lane（真模型顾问冒烟；直读 DSH 原生 `runtime/harness-home/.credentials.yaml` / `$ASSISTANT_DSH_HOME` 或 `DEEPSEEK_API_KEY`，无凭据或 `ASSISTANT_SKIP_LIVE=1` 时自跳并打印 SKIP） |
 | `pnpm test:checks` | 仅跑 `checks` lane（V2 门禁负例 + bootstrap/release 纯逻辑） |
 | `pnpm verify` | 跑全量 V2 精兵门禁（总表见 `docs/policy.md`） |
 | `pnpm verify:fast` | 跳过慢速重建门禁的快速校验 |
 | `pnpm verify-notes-archive` | 只读校验 `notes/archived/manifest.json` 封条；加 `--write` 先证明旧封条仍匹配再追加新文件哈希 |
-| `pnpm check` | 收尾地板：`typecheck` → `test` → `verify` |
+| `pnpm check` | 收尾地板：`typecheck` → `lint` → `dup` → `test` → `verify` |
 | `pnpm check:ui` | 前端改动的单条最小验证地板：`build` → `tests/client` spec → `verify:fast` → `cdp:journeys` → `walk:dirty` |
+| `pnpm e2e` | **最快 E2E 地板（~27s）**：`build` + `cdp:journeys` 的 12 条真浏览器冻结旅程（DOM + 磁盘 + 会话账本）。改动客户端后先跑这条 |
+| `pnpm e2e:full` | `pnpm check:ui` 的别名（~100s）：+ client spec 车道 + `verify:fast` + `walk:dirty` 6 视口几何。改布局/样式时跑 |
+| `pnpm e2e:release` | 发布面 9 条检查串行（~66s）：`dist-freshness` · `pack-parity` · `release-smoke` · `install-parity` · `standalone-smoke` · `bootstrap-guards-smoke` · `web-install-smoke` · `install-resilience-smoke` · `upgrade-smoke`。发版前跑 |
 | `pnpm preflight <url>` | 对运行中 Web 实例做 token、combo classic-script、boot graph 与 boot 主题契约预检，并打印一行 `theme:` 指明本页跟随浏览器还是被固定成单一配色 |
 | `pnpm shots <url>` | 对运行中 Web 实例执行无头 Chrome CDP 截图与交互取证 |
 | `pnpm walk <url>` | 以用户视角走查运行中 Web 实例的全部一级面板与伴随页签，输出截图集与滚动/CSS/遮挡/报错体检报告 |
 | `pnpm walk:dirty` | 在隔离临时 home 预埋脏态（逾期/作废承诺、不可信冲突、待确认专事、审计流水、边界交付物）自起 Web 并跑全屏物理走查（5 视口含 `720×450`）与 UI↔落盘交互绊线（CI 阻塞门） |
-| `pnpm cdp:journeys` | 无真实 API Key 回放模式下起隔离 Web 实例并跑 10 条冻结 CDP 关键旅程（J1–J10，含 `Page.reload()`、Brand/快捷键护栏与后台轮询，同验 UI DOM 与磁盘落盘） |
-| `pnpm eval` | Opt-in 生产 Agent 行为与蜕变评测闭环（`checks/eval/run.mjs`，支持 `--mode replay\|noop\|live`、`--metamorphic`、`--baseline`） |
+| `pnpm cdp:journeys` | 无真实 API Key 回放模式下起隔离 Web 实例并跑 12 条冻结 CDP 关键旅程（J1–J12，含 `Page.reload()`、Brand/快捷键护栏与后台轮询，同验 UI DOM 与磁盘落盘） |
+| `pnpm eval` | Opt-in 生产 Agent 行为与蜕变评测闭环（`checks/eval/run.ts`，支持 `--mode replay\|noop\|live`、`--metamorphic`、`--baseline`） |
 | `pnpm diagnose` | 解析运行态会话 `.jsonl(.zstd)`、`matters.json` 与 `dispatches.json` 生成 V5 诊断与性能摘要（加 `--live` 查活态进程、`session.lock` 与黑匣子） |
-| `pnpm dev:probe` | 跨 DSH 插件仓通用的活态 dev Tab 现场一瞬查（`tools/dev/dev-tab-probe.mjs`，支持 `--repo`/`--home`/`--json`） |
-| `pnpm export-dist` | `pnpm pack` 导出 `_dist/` tarball、校验和、独立 `bootstrap.mjs` 与《安装手册》 |
+| `pnpm dev:probe` | 跨 DSH 插件仓通用的活态 dev Tab 现场一瞬查（`tools/dev/dev-tab-probe.ts`，支持 `--repo`/`--home`/`--json`） |
+| `pnpm export-dist` | `pnpm pack` 导出 `_dist/` tarball、校验和、独立 `bootstrap.mjs`、《安装手册》与 `.build.json` 新鲜度侧车 |
+| `pnpm dist-freshness` | 校验 `_dist` tarball 的 build record `sourceHash` 与当前随包输入一致且 `sha256` 匹配；`commit`/`dirty` 仅作人读追溯；无本地 tarball（干净 clone / CI）时显式 skip |
 | `pnpm publish-release` | 发版预检（加 `--publish` 执行真发布到 npm） |
 | `pnpm market` | 从已发布包生成市场索引元数据 |
 | `pnpm release-smoke` | 干净临时 home 打包与 headless/web 安装组合与真启动冒烟 |
@@ -41,7 +49,7 @@
 | `pnpm compat-matrix` | 指定版本 `dsh` CLI 的安装接受/拒绝兼容矩阵测试 |
 | `pnpm pack-parity` | 验证 `pnpm pack` 与 `npm pack` 文件集合、非 manifest 字节及规范化清单一致性 |
 | `pnpm sync-dsh -- --tag <tag> --confirm-human-sync` | **仅限人类明确、确定性、显性化要求后使用**：唯一允许调整只读 `vendor/dsh` submodule 钉位的上游同步命令（须洁净树与人类确认标志） |
-| `pnpm install-hooks` | 检查、安装或卸载可选本地 Git `pre-push` 防线（`-- --install` / `-- --uninstall`） |
+| `pnpm install-hooks` | 检查、安装或卸载可选本地 Git `pre-commit`（`git diff --cached --check` + staged `oxlint --fix` + `vendor/dsh` 保护）与 `pre-push` 防线（`-- --install` / `-- --uninstall` / `-- --check`） |
 | `pnpm cabinet:validate [path]` | 静态校验幕僚蓝图包（默认 `packs/executive-cabinet`）或运行态 `<cabinetHome>` 的组织、能力、知识库与路由契约完整性 |
 | `pnpm cabinet:inspect [path]` | 透视打印幕僚编队分组、席位档位、能力、知识库、技能、例程与路由摘要（加 `--json` 输出结构化 JSON） |
 | `pnpm cabinet:export-seat <home> <seatId> <outDir>` | 安全导出可移植席位包（剥离 `MEMORY.md`、会话 ID、本机挂载与机密知识库） |
@@ -49,4 +57,4 @@
 | `pnpm cabinet:upgrade-preview <home> [packDir]` | 基于 `.pack-lock.json` 预览 3-way 蓝图包升级差异（不覆盖用户定制、不复生已删席位） |
 | `pnpm sweep` | 分级巡检/清理 `runtime/tmp/` 与 `runtime/reports/evals/`（加 `--apply`、`--scratch`、`--all-tmp`、`--reports`） |
 | `pnpm repair-vendor` | 修复损坏或缺失的 `vendor/dsh` 本地构建产物 |
-| `pnpm probe:gates` | 闸门反向对照：在一次性克隆里给每道门注入一条专属缺陷，验证它**能被抓住**（`--verbose` 附原始失败行）。`pnpm verify` 全绿只证明闸门跑了，这条命令证明闸门还能红 |
+| `pnpm probe:gates` | 闸门反向对照：在一次性克隆里给 **22 条探针**注入各自的门内缺陷，验证目标门**能被抓住**。取样层覆盖 Gate 1 / 2 / 3 / 4 / 8 / 9 / 10 / 11 / 13–16 共 12 道门；Gate 5 / 6 / 7 / 12 在克隆里本来就红（只有 `vendor/dsh` gitlink、没有 `lib/` 构建产物），注入无法与既有红因区分，其判据由 core 级单测兜底（详见 [`tools/maintenance/README.md`](../../tools/maintenance/README.md)）。`pnpm verify` 全绿只证明闸门跑了，这条命令证明闸门还能红 |

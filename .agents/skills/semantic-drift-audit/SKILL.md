@@ -41,8 +41,8 @@ expire silently. Every drift found so far was invisible to `pnpm verify`.
 5. **Fix in one slice, claim→fact quoted.** Each fix cites what it contradicted; docs-only fixes need
    `pnpm verify` (and `pnpm test` if you touched a package file).
 6. **Mechanize the class you can.** When a drift class turns out to be checkable, add a gate for it in
-   `checks/gates/` and wire it into `checks/verify/run.mjs`, paired with a prove-it-red negative
-   fixture in `tests/checks/v2-gates.test.mjs`.
+   `checks/gates/` and wire it into `checks/verify/run.ts`, paired with a prove-it-red negative
+   fixture in `tests/checks/v2-gates.test.ts`.
 
 ## Stage close 60-second pre-archive checklist
 

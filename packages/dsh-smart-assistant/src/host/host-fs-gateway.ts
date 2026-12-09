@@ -13,7 +13,7 @@
  * @module dsh-smart-assistant/host/host-fs-gateway
  */
 import { createHash } from 'node:crypto'
-import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { isInsideDir, resolveCanonicalSync } from 'cabinet-core'
 
@@ -27,18 +27,18 @@ export interface FencedDeliverableReadInput {
 
 export type FencedDeliverableReadResult =
   | {
-      readonly ok: true
-      readonly targetFile: string
-      readonly resolvedTarget: string
-      readonly baseWorkspace: string
-      readonly markdown: string
-    }
+    readonly ok: true
+    readonly targetFile: string
+    readonly resolvedTarget: string
+    readonly baseWorkspace: string
+    readonly markdown: string
+  }
   | {
-      readonly ok: false
-      readonly filePath: string
-      readonly summary: string
-      readonly issue: string
-    }
+    readonly ok: false
+    readonly filePath: string
+    readonly summary: string
+    readonly issue: string
+  }
 
 /**
  * Resolve and read a deliverable file (or bundle directory's `README.md`) strictly inside
@@ -178,6 +178,12 @@ export function appendQuarantineDrafts(dataDir: string, seatId: string, lines: r
   if (lines.length === 0) return
   const draftPath = join(dataDir, 'advisors', seatId, 'pending-drafts.md')
   mkdirSync(dirname(draftPath), { recursive: true })
+  try {
+    if (statSync(draftPath).size > 256 * 1024) {
+      const tail = readFileSync(draftPath, 'utf8').slice(-128 * 1024)
+      writeFileSync(draftPath, tail, 'utf8')
+    }
+  } catch { /* missing file */ }
   appendFileSync(draftPath, `${lines.join('\n')}\n`, 'utf8')
 }
 
@@ -259,7 +265,7 @@ export function recordHostVerificationReceipt(
     rows: input.rows,
   }
   const entries = Object.entries(ledger)
-    .sort((a, b) => (b[1].verifiedAt ?? '').localeCompare(a[1].verifiedAt ?? ''))
+    .sort((a, b) => b[1].verifiedAt.localeCompare(a[1].verifiedAt))
     .slice(0, RECEIPTS_MAX_ENTRIES)
   const bounded = Object.fromEntries(entries)
 
@@ -333,7 +339,7 @@ export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): Ing
     if (existsSync(oldAbs)) {
       const archiveDir = join(input.targetDir, '.archive')
       mkdirSync(archiveDir, { recursive: true })
-      const stamp = new Date().toISOString().replace(/[:.]/gu, '-').slice(0, 19)
+      const stamp = new Date().toISOString().replace(/[:.]/gu, '-')
       archivedAbsPath = join(archiveDir, `${stamp}-${input.supersedeFileName}`)
       renameSync(oldAbs, archivedAbsPath)
     }
@@ -368,6 +374,17 @@ export function ingestFileIntoKnowledgeDir(input: IngestKnowledgeFileInput): Ing
       } catch (err) {
         try { rmSync(idxTmp, { force: true }) } catch { /* ignore cleanup */ }
         throw err
+      }
+    } else {
+      // Never silently downgrade a collection's classification when an index already exists.
+      const rank: Record<string, number> = { public: 0, internal: 1, confidential: 2 }
+      const current = readFileSync(indexPath, 'utf8')
+      const currentClass = /^classification:\s*(public|internal|confidential)\s*$/mu.exec(current)?.[1] ?? 'internal'
+      if ((rank[input.indexMeta.classification] ?? 0) > (rank[currentClass] ?? 0)) {
+        const next = current.replace(/^classification:\s*(?:public|internal|confidential)\s*$/mu, `classification: ${input.indexMeta.classification}`)
+        const idxTmp = `${indexPath}.${uniqueSuffix}.tmp`
+        try { writeFileSync(idxTmp, next, 'utf8'); renameSync(idxTmp, indexPath) }
+        catch (err) { try { rmSync(idxTmp, { force: true }) } catch { /* ignore cleanup */ }; throw err }
       }
     }
   }

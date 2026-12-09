@@ -12,7 +12,7 @@ Reduce the decision corpus to what still guides future work, without erasing his
 
 [`notes/README.md`](../../../notes/README.md) owns the retention criteria, the path encoding, the classes, and the file format. [`notes/AGENTS.md`](../../../notes/AGENTS.md) owns intake and the supersession sweep. Lifecycle charters live in [`notes/proposed/AGENTS.md`](../../../notes/proposed/AGENTS.md), [`notes/implemented/AGENTS.md`](../../../notes/implemented/AGENTS.md), [`notes/rejected/AGENTS.md`](../../../notes/rejected/AGENTS.md), and [`notes/archived/AGENTS.md`](../../../notes/archived/AGENTS.md). Use current code, config, docs, newer notes, and inbound links to establish whether a rationale still owns or constrains anything.
 
-The mechanical floor is gate 16 in `pnpm verify` ([`checks/gates/notes.mjs`](../../../checks/gates/notes.mjs)). It checks tree structure, format (including inline plan-tense markers in `implemented/`), body reference resolution, class-aware live owner inbound links, the ADR discovery substrate (`.rgignore`, lifecycle charters, and entrypoint pointers), non-Markdown `notes/` pointers, and archive sealing — never whether a note deserved to exist — that is this skill.
+The mechanical floor is gate 16 in `pnpm verify` ([`checks/gates/notes.ts`](../../../checks/gates/notes.ts)). It checks tree structure, format (including inline plan-tense markers in `implemented/`), body reference resolution, class-aware live owner inbound links, the ADR discovery substrate (`.rgignore`, lifecycle charters, and entrypoint pointers), non-Markdown `notes/` pointers, and archive sealing — never whether a note deserved to exist — that is this skill.
 
 ## 1. Does it deserve a note at all?
 

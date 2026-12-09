@@ -1,0 +1,8 @@
+version: 1
+scenario: external-isolation-and-ref-deny
+profile: headless
+recording: authored
+header:
+  class: cabinet-external
+workspace:
+  final: true
