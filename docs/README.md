@@ -34,3 +34,15 @@
 | [guides/dev-loop.md](guides/dev-loop.md) | 日常构建（双端 `tsdown` + `--noEmit`）、dev overlay 与入库边界 |
 | [guides/run-ops.md](guides/run-ops.md) | 日常运行排障与释放实例说明 |
 | [reference/commands.md](reference/commands.md) | 全仓 `pnpm` 命令完整参考表 |
+
+## 四、代际标签对照（读文档前先对上）
+
+| 标签 | 指什么 | 正本 |
+|---|---|---|
+| **V2** | 当前发行纪元：双包物理分层（`cabinet-core` 纯核 + 极薄 DSH 包）与声明式席位 | [architecture.md](architecture.md) |
+| **V3** | 动态 Lite-IFC、来源分轨活记忆与双防线硬拒（安全面） | [contracts/security.md](contracts/security.md) |
+| **V5** | 多事项隔离专事 + DSH 原生隔离子代理 + 桌面驾驶舱 UI | [architecture.md](architecture.md) |
+| **V5.5** | Zero-confusion UX：收起开发者/冲突原生面，保留原生 `ui-sidebar` | [contracts/product.md](contracts/product.md) |
+| **V6** | 能力成长指令层：`skill`/`knowledge` 提案、宿主遥测与睡眠巩固 | [contracts/data-model.md](contracts/data-model.md) |
+
+> 标签按子系统代际各自演进，不是发行版本号；发行版本只看 `package.json` 的 `version` 与 `engines.dsh`。

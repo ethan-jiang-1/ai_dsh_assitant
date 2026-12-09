@@ -106,26 +106,43 @@ async function main(): Promise<void> {
     else if (!/incompatible|engines\.dsh/i.test(refusedOut)) reporter.fail(`incompatible install failed without naming compatibility: ${refusedOut.trim().slice(0, 300)}`)
     else reporter.ok('incompatible engines.dsh refused')
 
-    reporter.step('clean headless profile + cabinet-roster disabled')
+    reporter.step('clean headless profile: install the SHIPPED headless.patch.yml')
     dsh(['--profile', profile, '--from-default-profile', 'headless', '--dump-config'])
     dsh(['plugin', '--profile', profile, 'add', tarball])
     if (existsSync(join(home, 'cabinet'))) reporter.fail('install wrote cabinet data directory before boot')
     else reporter.ok('install wrote no user data')
 
-    writeFileSync(join(home, 'profiles', profile, 'cordis.patch.yml'), `# Written by release-smoke.ts
-- insert:
-    - id: agent-preset-registry
-      name: '@deepseek-ai/dsh-agent-preset-registry'
-      config:
-        default: cabinet-general
-- id: cabinet-roster
-  disabled: true
-`, 'utf8')
-    const headlessDump = dsh(['--profile', profile, '--dump-config'])
-    if (!headlessDump.includes('cabinet-host') || !headlessDump.includes('preset-cabinet-general')) {
-      reporter.fail('headless dump missing cabinet-host or preset-cabinet-general')
+    const installedHeadless = join(home, 'profiles', profile, 'node_modules', 'dsh-smart-assistant', 'headless.patch.yml')
+    if (!existsSync(installedHeadless)) {
+      reporter.fail('installed package is missing headless.patch.yml — the manual tells users to copy it')
     } else {
-      reporter.ok('headless profile composes cabinet-host + presets cleanly')
+      // Exercise the exact path the install manual documents, not a hand-written stub.
+      writeFileSync(join(home, 'profiles', profile, 'cordis.patch.yml'), readFileSync(installedHeadless, 'utf8'), 'utf8')
+      const headlessDump = dsh(['--profile', profile, '--dump-config'])
+      if (!headlessDump.includes('cabinet-host') || !headlessDump.includes('preset-cabinet-general')) {
+        reporter.fail('headless dump missing cabinet-host or preset-cabinet-general')
+      }
+      const disabledId = (dump: string, id: string): boolean => {
+        const block = new RegExp(`(?:^|\\n)- id: ${id}\\n([\\s\\S]*?)(?=\\n- id: |$)`).exec(dump)?.[1] ?? ''
+        return /^\s+disabled: true$/m.test(block)
+      }
+      const mustRemainDisabled = [
+        'cabinet-roster',
+        'tool-bash',
+        'tool-pwsh',
+        'tool-jobs',
+        'tool-web',
+        'tool-goal',
+        'command-goal',
+        'command-compact',
+        'tool-agent-team',
+      ]
+      const stillEnabled = mustRemainDisabled.filter(id => !disabledId(headlessDump, id))
+      if (stillEnabled.length > 0) {
+        reporter.fail(`shipped headless.patch.yml did not disable: ${stillEnabled.join(', ')}`)
+      } else {
+        reporter.ok('headless profile composes cabinet-host + presets from the shipped overlay; coding tools disabled')
+      }
     }
 
     reporter.step('clean web profile: tarball alone defaults to cabinet-general + bare Node ESM load')

@@ -27,6 +27,8 @@ dsh --profile assistant --port 0
 也可在运行中的 Web / Desktop 侧栏 **Plugins → Add plugin → Install a third-party plugin** 填入 tarball 绝对路径，启用后重启 profile。
 若用于 Headless / 自动化 profile，切忌只禁用 `cabinet-roster`（否则根宿主平面仍会暴露 `bash`、`web_*`、`workflow`、`tool-agent-team` 与编程提示词）：请将随包导出的 `./headless.patch.yml` 写入该 profile 的 `cordis.patch.yml`（覆盖 `system-prompt`、`agent-instructions`、`skill-filesystem`，插入 `agent-preset-registry: cabinet-general`，并禁用 `cabinet-roster` 与 `tool-bash`、`tool-pwsh`、`tool-jobs`、`tool-web`、`plan-mode`、`tool-subagent-fork`、`tool-workflow`、`tool-goal`、`command-goal`、`command-compact`、`tool-agent-team`）。
 
+> 分发包用 `pnpm export-dist`（内部走 `pnpm pack`，会把 `workspace:*` peer 改写成具体 semver）；`npm pack` 产物只用于 `pnpm pack-parity` 的文件清单对照，**不可安装**。
+
 ## 验证
 
 ```sh

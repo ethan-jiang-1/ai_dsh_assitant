@@ -30,6 +30,8 @@ dev/trial-home*/
 _dist/bootstrap.mjs
 _dist/bootstrap.mjs.sha256
 _dist/*.tgz.sha256
+# 发版新鲜度侧车：记录 tarball 的 commit/sha256，`pnpm dist-freshness` 比对 HEAD
+_dist/*.build.json
 _dist/market/
 # 遗留临时根（硬规则 9 的活落点已统一到 runtime/tmp/）：保留这条 ignore 只为老 checkout 的残料
 # 不误入库。脚本、探针、夹具与插件运行时的临时产物一律写 runtime/tmp/<用途>/，不再写这里。

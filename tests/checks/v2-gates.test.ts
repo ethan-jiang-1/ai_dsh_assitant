@@ -663,6 +663,57 @@ describe('V2 Group B gates (wiring, 5–8): host, build & composition', () => {
     expect(problems.some(p => p.includes('must disable "tool-goal"'))).toBe(true)
     expect(problems.some(p => p.includes('must disable "tool-agent-team"'))).toBe(true)
   })
+
+  it('gate 8 pins the shared Probing-honesty rule across 3 tiers + headless and stays silent when no tier carries it', () => {
+    const preset = (id: string, rule: string): string => [
+      `    - id: preset-cabinet-${id}`,
+      '      config:',
+      `        id: cabinet-${id}`,
+      '        plugins:',
+      '          - id: persona',
+      '            config:',
+      `              prefix: ${JSON.stringify(rule)}`,
+    ].join('\n')
+    const patch = (rules: readonly [string, string, string]): string =>
+      ['- insert:', preset('general', rules[0]), preset('external', rules[1]), preset('sealed', rules[2])].join('\n')
+    const headless = (rule: string): string => [
+      '- id: cabinet-roster',
+      '  disabled: true',
+      '- id: system-prompt',
+      '  config:',
+      `    personaPrefix: ${JSON.stringify(rule)}`,
+    ].join('\n')
+    const base = { yamlFiles: [], packageManifest: { exports: {} }, productDocText: '', packageDir: '/nonexistent' }
+    const rule = 'Tier rule.\n\nProbing honesty: verify before claiming.'
+
+    const clean = compositionHygieneProblems({
+      ...base,
+      patchText: patch([rule, rule, rule]),
+      headlessText: headless(rule),
+    })
+    expect(clean.filter(p => p.includes('persona shared rule'))).toEqual([])
+
+    const missing = compositionHygieneProblems({
+      ...base,
+      patchText: patch([rule, rule, 'Sealed-only closing rule.']),
+      headlessText: headless(rule),
+    })
+    expect(missing.some(p => p.includes('missing from preset-cabinet-sealed'))).toBe(true)
+
+    const drifted = compositionHygieneProblems({
+      ...base,
+      patchText: patch([rule, 'Probing honesty: a different promise.', rule]),
+      headlessText: headless(rule),
+    })
+    expect(drifted.some(p => p.includes('has drifted across tiers'))).toBe(true)
+
+    const absent = compositionHygieneProblems({
+      ...base,
+      patchText: patch(['A', 'B', 'C']),
+      headlessText: headless('D'),
+    })
+    expect(absent.filter(p => p.includes('persona shared rule'))).toEqual([])
+  })
 })
 
 describe('V2 Group C–D gates (9–16): safety, self-containment & docs', () => {

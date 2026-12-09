@@ -36,6 +36,22 @@ function canonicalEqual(left: unknown, right: unknown): boolean {
   return JSON.stringify(canonicalValue(left)) === JSON.stringify(canonicalValue(right))
 }
 
+/**
+ * The closing "Probing honesty" rule is hand-copied into all three capability presets and the
+ * headless overlay. `cabinet-general` ↔ headless is already pinned above; this constant pins the
+ * remaining tiers to the same text so editing one tier cannot silently fork the other three.
+ * A document that never carries the rule (test fixtures, future renames) is not flagged.
+ */
+const PERSONA_SHARED_RULE_PREFIX = 'Probing honesty:'
+
+function personaSharedRule(prefix: string): string | undefined {
+  for (const paragraph of prefix.split(/\n\s*\n/)) {
+    const trimmed = paragraph.trim()
+    if (trimmed.startsWith(PERSONA_SHARED_RULE_PREFIX)) return trimmed
+  }
+  return undefined
+}
+
 function collectCordisRows(rows: unknown): Record<string, unknown>[] {
   if (!Array.isArray(rows)) return []
   const out: Record<string, unknown>[] = []
@@ -273,6 +289,38 @@ export function compositionHygieneProblems(input: {
           const presetHasIt = presetPlugins.some(r => r.id === removedId && r.disabled !== true)
           if (!presetHasIt && !allHeadlessRows.some(r => r.id === removedId && r.disabled === true)) {
             problems.push(`headless overlay: must disable "${removedId}" to match preset-cabinet-general`)
+          }
+        }
+
+        // Cross-tier persona single-source (see PERSONA_SHARED_RULE_PREFIX).
+        const personaRules: { label: string; rule: string | undefined }[] = []
+        for (const row of allPatchRows) {
+          if (typeof row.id !== 'string' || !row.id.startsWith('preset-cabinet-')) continue
+          const plugins = isRecord(row.config) && Array.isArray(row.config.plugins) ? row.config.plugins : undefined
+          const personaRow = findRow(collectCordisRows(plugins), 'persona')
+          const personaPrefix = isRecord(personaRow?.config) ? personaRow.config.prefix : undefined
+          if (typeof personaPrefix === 'string') {
+            personaRules.push({ label: row.id, rule: personaSharedRule(personaPrefix) })
+          }
+        }
+        personaRules.push({
+          label: 'headless system-prompt',
+          rule: typeof headlessPrefix === 'string' ? personaSharedRule(headlessPrefix) : undefined,
+        })
+        const carryingRule = personaRules.filter(entry => entry.rule !== undefined)
+        if (carryingRule.length > 0) {
+          const missingRule = personaRules.filter(entry => entry.rule === undefined).map(entry => entry.label)
+          if (missingRule.length > 0) {
+            problems.push(
+              `persona shared rule "${PERSONA_SHARED_RULE_PREFIX}" is missing from ${missingRule.join(', ')} `
+              + '— keep the closing honesty rule identical across 3 tiers + headless',
+            )
+          }
+          if (new Set(carryingRule.map(entry => entry.rule)).size > 1) {
+            problems.push(
+              `persona shared rule "${PERSONA_SHARED_RULE_PREFIX}" has drifted across tiers `
+              + '— one editable source or byte-identical text required',
+            )
           }
         }
       }

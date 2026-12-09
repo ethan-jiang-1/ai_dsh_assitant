@@ -25,7 +25,7 @@
 | `pnpm check:ui` | 前端改动的单条最小验证地板：`build` → `tests/client` spec → `verify:fast` → `cdp:journeys` → `walk:dirty` |
 | `pnpm e2e` | **最快 E2E 地板（~27s）**：`build` + `cdp:journeys` 的 12 条真浏览器冻结旅程（DOM + 磁盘 + 会话账本）。改动客户端后先跑这条 |
 | `pnpm e2e:full` | `pnpm check:ui` 的别名（~100s）：+ client spec 车道 + `verify:fast` + `walk:dirty` 6 视口几何。改布局/样式时跑 |
-| `pnpm e2e:release` | 发布面 8 条烟测串行（~64s）：`pack-parity` · `release-smoke` · `install-parity` · `standalone-smoke` · `bootstrap-guards-smoke` · `web-install-smoke` · `install-resilience-smoke` · `upgrade-smoke`。发版前跑 |
+| `pnpm e2e:release` | 发布面 9 条检查串行（~66s）：`dist-freshness` · `pack-parity` · `release-smoke` · `install-parity` · `standalone-smoke` · `bootstrap-guards-smoke` · `web-install-smoke` · `install-resilience-smoke` · `upgrade-smoke`。发版前跑 |
 | `pnpm preflight <url>` | 对运行中 Web 实例做 token、combo classic-script、boot graph 与 boot 主题契约预检，并打印一行 `theme:` 指明本页跟随浏览器还是被固定成单一配色 |
 | `pnpm shots <url>` | 对运行中 Web 实例执行无头 Chrome CDP 截图与交互取证 |
 | `pnpm walk <url>` | 以用户视角走查运行中 Web 实例的全部一级面板与伴随页签，输出截图集与滚动/CSS/遮挡/报错体检报告 |
@@ -34,7 +34,8 @@
 | `pnpm eval` | Opt-in 生产 Agent 行为与蜕变评测闭环（`checks/eval/run.ts`，支持 `--mode replay\|noop\|live`、`--metamorphic`、`--baseline`） |
 | `pnpm diagnose` | 解析运行态会话 `.jsonl(.zstd)`、`matters.json` 与 `dispatches.json` 生成 V5 诊断与性能摘要（加 `--live` 查活态进程、`session.lock` 与黑匣子） |
 | `pnpm dev:probe` | 跨 DSH 插件仓通用的活态 dev Tab 现场一瞬查（`tools/dev/dev-tab-probe.ts`，支持 `--repo`/`--home`/`--json`） |
-| `pnpm export-dist` | `pnpm pack` 导出 `_dist/` tarball、校验和、独立 `bootstrap.mjs` 与《安装手册》 |
+| `pnpm export-dist` | `pnpm pack` 导出 `_dist/` tarball、校验和、独立 `bootstrap.mjs`、《安装手册》与 `.build.json` 新鲜度侧车 |
+| `pnpm dist-freshness` | 校验 `_dist` tarball 的 build record `commit` 等于 HEAD 且 `sha256` 匹配；无本地 tarball（干净 clone / CI）时显式 skip |
 | `pnpm publish-release` | 发版预检（加 `--publish` 执行真发布到 npm） |
 | `pnpm market` | 从已发布包生成市场索引元数据 |
 | `pnpm release-smoke` | 干净临时 home 打包与 headless/web 安装组合与真启动冒烟 |

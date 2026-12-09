@@ -12,6 +12,7 @@ import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { pinnedTagFrom } from '../maintenance/sync-bookkeeping.ts'
+import { sourceTreeSha256 } from '../../checks/release/dist-freshness.ts'
 import {
   docShapeProblems,
   localeShapeProblems,
@@ -91,8 +92,23 @@ if (!packOk) {
   process.exit(1)
 }
 
-writeFileSync(`${tarball}.sha256`, `${createHash('sha256').update(readFileSync(tarball)).digest('hex')}  ${tarballName}\n`, 'utf8')
-report('tarball checksum written', existsSync(`${tarball}.sha256`), `${tarballName}.sha256`)
+const tarballSha = createHash('sha256').update(readFileSync(tarball)).digest('hex')
+const headCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).trim()
+const dirty = execFileSync('git', ['status', '--porcelain', '--', packageDir], { cwd: repoRoot, encoding: 'utf8' }).trim() !== ''
+const sourceHash = sourceTreeSha256(packageDir)
+writeFileSync(`${tarball}.sha256`, `${tarballSha}  ${tarballName}\n`, 'utf8')
+const buildRecordPath = join(distDir, `${tarballName}.build.json`)
+writeFileSync(buildRecordPath, `${JSON.stringify({
+  name: manifest.name,
+  version: manifest.version,
+  commit: headCommit,
+  dirty,
+  sourceHash,
+  sha256: tarballSha,
+  generatedAt: new Date().toISOString(),
+}, null, 2)}\n`, 'utf8')
+report('tarball checksum + build record written', existsSync(`${tarball}.sha256`) && existsSync(buildRecordPath),
+  `${tarballName}.sha256 · ${tarballName}.build.json @ ${headCommit.slice(0, 12)}${dirty ? ' (dirty tree)' : ''}`)
 
 const listed = spawnSync('tar', ['-tzf', tarball], { encoding: 'utf8' })
 const entries = (listed.stdout ?? '').split('\n').filter(Boolean)
@@ -241,12 +257,19 @@ const manual = `# dsh-smart-assistant V2 手动安装手册
 | 版本 | ${manifest.version} |
 | 安装包 | \`${tarballName}\`（与本手册同目录） |
 | 打包日期 | ${date} |
+| 源码 commit | \`${headCommit}\` |
+| 构建工作树 | ${dirty ? 'dirty（构建时含未提交改动）' : 'clean'} |
+| 安装包 sha256 | \`${tarballSha}\` |
 | 验证基线 | DSH \`${upstreamTag}\`（Node \`${manifest.engines.node}\`，不再支持 Node 22） |
 | 兼容范围 | DSH \`${manifest.engines.dsh}\`（由 \`engines.dsh\` 优先判定，不兼容宿主自动拒绝） |
 | 安装前提 | pnpm \`${manifest.engines.pnpm}\`；更老的 pnpm 会以 \`ERR_PNPM_ADDING_TO_ROOT\` 失败 |
 
 本安装包自闭内联领域纯核（\`cabinet-core\`），除唯一运行期依赖 ${prodDeps.map(name => `\`${name}\``).join('、') || '（无）'} 外无其他 npm 依赖；
 所有 \`@deepseek-ai/*\` 由宿主 DSH 按 \`peerDependencies\` 提供。独立安装器资产 \`bootstrap.mjs\`（含 \`.sha256\`）位于本手册同目录，不打入 tarball。
+
+> 本目录由 \`pnpm export-dist\` 现场生成：干净 clone 只有本手册、没有 tarball，请先运行 \`pnpm export-dist\`，再用 \`pnpm dist-freshness\` 核对产物 commit 与 HEAD 一致。
+> 不要用 \`npm pack\` 分发：npm 不会把 \`workspace:*\` peer 范围改写为具体 semver，产物装不进干净 profile
+> （\`pnpm pack-parity\` 只把 npm 产物当文件清单探头）。
 
 ## 产品是什么
 
