@@ -42,6 +42,7 @@ import {
   machineLocalPathProblems,
   commitSafetyProblems,
   trackedContentProblems,
+  rootLayoutProblems,
   selfContainmentProblems,
   builtEsmExportProblems,
   publishedClosureProblems,
@@ -738,6 +739,25 @@ describe('V2 Group C–D gates (9–16): safety, self-containment & docs', () =>
       ],
     })).toHaveLength(2)
     expect(machineLocalPathProblems([{ path: 'docs/a.md', text: 'Path: ' + '/Users' + '/alice/secret/file' }])).toHaveLength(1)
+
+    // Gate 11c: the committed root directory set is closed — a new root needs the human's agreement first
+    expect(rootLayoutProblems({
+      paths: ['docs/policy.md', 'checks/gates/shared.ts', 'README.md'],
+      owners: { docs: 'docs', checks: 'gates' },
+    })).toEqual([])
+    const stray = rootLayoutProblems({ paths: ['docs/policy.md', 'evals/suite.yaml'], owners: { docs: 'docs' } })
+    expect(stray).toHaveLength(1)
+    expect(stray[0]).toContain('evals/')
+    expect(stray[0]).toContain('ROOT_DIRECTORY_OWNERS')
+    // Nested directories inside an owned root are ordinary work; root files are out of scope.
+    expect(rootLayoutProblems({
+      paths: ['tools/dev/overlays/dev.yml', 'vitest.config.ts'],
+      owners: { tools: 'scripts' },
+    })).toEqual([])
+    // A registered root whose last committed file disappeared must lose its entry in the same change.
+    expect(rootLayoutProblems({ paths: ['docs/a.md'], owners: { docs: 'docs', checks: 'gates' } }).some(p => p.includes('checks/'))).toBe(true)
+    // Prototype keys are not registrations: the lookup must be own-property based.
+    expect(rootLayoutProblems({ paths: ['docs/a.md', 'constructor/x.ts'], owners: { docs: 'docs' } }).some(p => p.includes('constructor/'))).toBe(true)
 
     // Gate 12: leftover cabinet-core + dynamic/require escape + re-export + erased const enum import (BUG-315)
     expect(selfContainmentProblems({

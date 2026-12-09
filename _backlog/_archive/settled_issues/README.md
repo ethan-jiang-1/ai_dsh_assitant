@@ -4,6 +4,7 @@ V2 纪元已结案问题与收口卡归档索引。
 
 | 卡 | 结论与去向 | 结案日期 |
 |---|---|---|
+| [261209-root-directory-closed-set-gate.md](261209-root-directory-closed-set-gate.md) | 做现在 · 仓根目录闭集折进门禁 11c：`ROOT_DIRECTORY_OWNERS` + `rootLayoutProblems` 双向校验（未登记根目录即红 / 登记目录已无入库文件同样报红），取样自 `git ls-files --cached --others --exclude-standard`（gitignored 根目录与根文件天然豁免）；新增/删除会进 git 的仓根目录须人类同意后同改动登记，负例单测 + 一次性克隆探针 + 真实根目录反例三证；`pnpm check`（603 tests / 17 checks）与 `pnpm probe:gates`（23/23）全绿 · 去向：none | 2026-12-09 |
 | [261209-l1-three-yellows-remediation.md](261209-l1-three-yellows-remediation.md) | 做现在 · L1 体检三黄清零：`_dist` 手册写源码 commit/sha256 + `.build.json` 侧车 + `pnpm dist-freshness`（旧包红/新包绿）、`release-smoke` 真跑随包 `headless.patch.yml` 并断言九个禁用 id、Gate 8 新增 persona `Probing honesty` 跨档等值门禁；`pnpm check`（602 tests / 17 gates）+ `pack-parity` + `export-dist` + `release-smoke` 全绿 · 去向：none | 2026-12-09 |
 | [261128-repo-snr-cleanup-and-git-reshape.md](261128-repo-snr-cleanup-and-git-reshape.md) | 做现在 · 全仓 78→0 断链清洗（保框架/示范/探针）+ 本地 Git 历史重塑为 16 条纯净模块提交 · 去向：none | 2026-11-28 |
 | [261127-v2-cabinet-epoch-cutover-plan.md](261127-v2-cabinet-epoch-cutover-plan.md) | 做现在 · Phase 0–4 全阶段验收闭环 · 去向：[2026-11-28-v2-cabinet-epoch-cutover.md](../../../notes/implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md) | 2026-11-28 |

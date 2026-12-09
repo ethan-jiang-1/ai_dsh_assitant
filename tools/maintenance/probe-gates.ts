@@ -45,7 +45,7 @@ interface WorktreeDelta {
 /**
  * Capture the working-tree delta relative to HEAD once per run so each probe
  * only copies/deletes the files that actually differ from HEAD instead of
- * re-copying the entire repository 19 times.
+ * re-copying the entire repository once per probe.
  */
 function captureWorktreeDelta(): WorktreeDelta {
   const dirtyChanged = execFileSync('git', ['diff', '--name-only', '--diff-filter=ACMRT', '-z', 'HEAD'], {
@@ -331,6 +331,17 @@ const PROBES: readonly GateProbeSpec[] = [
     inject: (dir) => {
       const homeStyle = ['', 'Users', 'probe', 'x'].join('/')
       writeFileSync(join(dir, '__probe11-中文.md'), `# probe\n\n${homeStyle}\n`)
+    },
+  },
+  {
+    id: 'gate-11-新仓根目录',
+    gate: 11,
+    expect: 'catch',
+    marker: '__probe11-rootdir',
+    expectPattern: /is a new root directory/,
+    inject: (dir) => {
+      mkdirSync(join(dir, '__probe11-rootdir'), { recursive: true })
+      writeFileSync(join(dir, '__probe11-rootdir', 'note.md'), '# probe\n')
     },
   },
   {

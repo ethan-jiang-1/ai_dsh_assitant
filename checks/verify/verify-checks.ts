@@ -50,6 +50,7 @@ export {
 export {
   commitSafetyProblems,
   trackedContentProblems,
+  rootLayoutProblems,
 } from '../gates/commit-safety.ts'
 export {
   selfContainmentProblems,

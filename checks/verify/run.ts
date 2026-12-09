@@ -16,7 +16,7 @@
  * Group C (Safety & Isolation):
  *   9. Dual-home iron rule (no ambient DSH_HOME / ~/.dsh inheritance)
  *  10. Temporary artifacts confined to runtime/tmp/
- *  11. Commit safety, tracked residue & zero machine-local absolute paths
+ *  11. Commit safety, tracked residue, repo root closed set & zero machine-local absolute paths
  *  12. Published package self-containment (src/ + lib/ zero leftover cabinet-core specifiers)
  * Group D (Docs & Collaboration):
  *  13. Current docs relative links & backticked repo paths exist
@@ -66,6 +66,7 @@ import {
   machineLocalPathProblems,
   commitSafetyProblems,
   trackedContentProblems,
+  rootLayoutProblems,
   selfContainmentProblems,
   builtEsmExportProblems,
   publishedClosureProblems,
@@ -361,7 +362,7 @@ check('gate 10: temporary files confined to runtime/tmp/', () =>
   // helper writing to /tmp escaped the gate entirely while it only walked `.mjs` (BUG-121).
   scratchPathProblems(readFileObjs(MAINTENANCE_SCAN_ROOTS.flatMap(root => walk(join(repoRoot, root), ['.mjs', '.ts', '.sh', '.py', '.cjs', '.js'])))))
 
-check('gate 11: commit safety, tracked residue & zero machine-local paths', () => {
+check('gate 11: commit safety, tracked residue, repo root closed set & zero machine-local paths', () => {
   const isIgnored = (path: string): boolean => spawnSync('git', ['check-ignore', '-q', '--no-index', path], { cwd: repoRoot }).status === 0
   // Sampling must cover the WORKING TREE, not just the index: a brand-new file passed the gate
   // and only turned red after `git add` — i.e. once the author had already decided to commit it,
@@ -382,6 +383,7 @@ check('gate 11: commit safety, tracked residue & zero machine-local paths', () =
       isIgnored,
     }),
     ...trackedContentProblems({ files: trackedFiles, allow: ['pnpm-lock.yaml'] }),
+    ...rootLayoutProblems({ paths: listed }),
     ...machineLocalPathProblems(pathScanFiles),
   ]
 })
