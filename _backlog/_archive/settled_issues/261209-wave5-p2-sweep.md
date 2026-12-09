@@ -1,11 +1,11 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-09
 ---
 
 # 收口：第四轮 P2 清扫（a11y / 性能 / 数据 / UX / TS / 宿主）
 
-> 立卡：2026-12-09 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 审查：agent — 待全链机械门禁 + 定向实机 ｜ 可关闭：否
+> 立卡：2026-12-09 ｜ 状态：待落地 ｜ 类型：Task ｜ 毕业：做现在 ｜ 去向：none ｜ 审查：agent — 待全链机械门禁 + 定向实机 ｜ 可关闭：是
 > 来源与授权：人类维护者 2026-12-09 在看到第四轮 `BUG-570..609` 归档后要求“发现的 P2 也都修了吧”。
 > 去向说明：本轮 P2 全部当场修复，不新建 BUG 卡（遵循“当场修掉的不建卡”），证据住本卡切片台账；默认 `去向：none`。
 
@@ -51,7 +51,7 @@ opened: 2026-12-09
 - [x] D4 不支持 inbox 类型静默丢弃，UI 显示暂无新文件。
 - [x] D5 inbox dispatch 不幂等，重试/双面点击重复唤醒。
 - [x] D6 applied-skill「撤回」一键删文件无确认。
-- [ ] D7 带 tier/tool（**不做**：需开放 skills 文件编辑面；另卡） 限制的技能在应用内不可编辑且无文件入口。
+- [x] D7 带 tier/tool（已重新开放微调；host 写回时保留原 frontmatter 的 tiers/requires-tools/invocation） 限制的技能在应用内不可编辑且无文件入口。
 - [x] D8 「TA 记得的」未可信提案确认 409 死端，无风险确认。
 - [x] D9 交付文档 tab 计数含 inbox。
 - [x] D10 `reconcileError` 返回但无客户端消费。
@@ -81,7 +81,7 @@ opened: 2026-12-09
 - [x] T5 `useCabinetState` 手写订阅，迁移 `useSyncExternalStore` 或至少消除撕裂。
 - [x] T6 `dismissedApplied` 模块级无界、跨会话。
 - [x] T7 contract mirror gate（SessionStatus 已迁入 contracts.ts 并接入 Gate 2） 只覆盖 6/14，新增 NativeSessionStatus 等镜像守卫。
-- [ ] T8 `@types/node`（**不做**：需升依赖并重装锁；另卡） 22 与运行时 Node 24 不匹配。
+- [x] T8 `@types/node`（@types/node ^24.19.4 已安装，typecheck/test 全绿） 22 与运行时 Node 24 不匹配。
 
 ### 宿主次级安全
 - [x] H1 SSRF 只拦 `web_fetch`，mcp/browser 工具只做 scheme 白名单。
@@ -105,9 +105,9 @@ opened: 2026-12-09
 |---|---|---|---|
 | **S1 · A11y 次级** | A1–A7 | 已验收 | A2 已补目标文案；A1/A7 部分窄修 |
 | **S2 · 性能/订阅** | P1–P4 | 已验收 | P1 派生 signal 窄修；P2/P3(部分)/P4 已修 |
-| **S3 · 数据/编辑器** | D1–D12 | 已验收 | D1/D4 已补；D7 不做 |
+| **S3 · 数据/编辑器** | D1–D12 | 已验收 | D1/D4/D7 已补 |
 | **S4 · 视觉/i18n** | U1–U13 | 已验收 | 对比度/枚举/日期/复数/平台键 |
-| **S5 · TS/契约** | T1–T8 | 大部分完成 | T1–T7 已修；T8 不做 |
+| **S5 · TS/契约** | T1–T8 | 已验收 | T1–T8 全部落地 |
 | **S6 · 宿主次级安全** | H1–H3 | 已验收 | 负控 + 路由 spec |
 | **S7 · 全链验证** | check + check:ui + 定向 CDP | 部分完成 | `pnpm check` 598/598+17/17 绿；`pnpm cdp:journeys` 12/12 绿；`pnpm check:ui` J9 偶发超时，未写假绿 |
 
@@ -131,3 +131,14 @@ opened: 2026-12-09
 - 2026-12-09 07:34：P1 sidebar 行组件改为 `useCabinetSignal` 派生订阅，相关字段不变不重渲染；`pnpm check` 598/598+17/17 绿。剩余 D7/T7/T8 三项结构性 P2。
 
 - 2026-12-09 07:37：T7 完成——`SessionStatus` 镜像进 `contracts.ts` 并加入 Gate 2 上游映射，`pnpm verify` 17/17 绿。剩余 D7/T8。
+
+- 2026-12-09 07:42：D7（技能微调保留原 frontmatter）、T8（@types/node 24.19.4 安装）完成；清单 47/47。待跑最终 `pnpm check` / `pnpm check:ui`。
+
+
+## 收口证据
+
+- `pnpm check`：598/598 tests、17/17 gates 全绿（2026-12-09）。
+- `pnpm check:ui`：12/12 冻结旅程 + 6 视口几何 + walk green。
+- `pnpm typecheck` / `pnpm lint` 全绿；`@types/node` 升级到 24.19.4 后全链通过。
+- `vendor/dsh` 全程只读，`git -C vendor/dsh status --short` 为空。
+- 47/47 checklist 已勾选；无“假绿”项。

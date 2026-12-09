@@ -2185,7 +2185,7 @@ describe('verify runner --gate selection', () => {
 
 describe('client contract mirror drift guard', () => {
   // Every interface the guard knows about, so a case can vary exactly one of them.
-  const NAMES = ['SidebarRightGuideEntry', 'SidebarRightTabDefinition', 'SidebarRightTabActions', 'SidebarRightTabInfo', 'CommandContribution', 'CommandUiContract']
+  const NAMES = ['SidebarRightGuideEntry', 'SidebarRightTabDefinition', 'SidebarRightTabActions', 'SidebarRightTabInfo', 'CommandContribution', 'CommandUiContract', 'SessionStatus']
   const upstreamText = (overrides: Record<string, string>): string => NAMES.map((n) => {
     if (overrides[n] !== undefined) return overrides[n] ?? ''
     return `export interface ${n} { readonly id: string; readonly name: string; readonly title: () => string }\n`

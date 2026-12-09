@@ -299,6 +299,21 @@ export function resolveSkillProposalRelPath(targetScope: string, skillSlug: stri
 }
 
 /** Apply an approved `skill` proposal atomically inside `<dataDir>` and return updated record. */
+function mergeSkillFrontmatter(oldRaw: string, newRaw: string, meta: { slug: string; title: string; description: string }): string {
+  const block = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/u
+  const oldMatch = block.exec(oldRaw)
+  const newMatch = block.exec(newRaw)
+  if (oldMatch?.[1] === undefined || newMatch?.[1] === undefined) return newRaw
+  const oldLines = oldMatch[1].split(/\r?\n/u)
+  const merged = oldLines.map((line) => {
+    if (/^name:/u.test(line)) return `name: ${meta.slug}`
+    if (/^description:/u.test(line)) return `description: ${yamlQuote(meta.description)}`
+    if (/^  title:/u.test(line) && meta.title !== '') return `  title: ${yamlQuote(meta.title)}`
+    return line
+  })
+  return `---\n${merged.join('\n')}\n---\n\n${newRaw.slice(newMatch[0].length).trim()}\n`
+}
+
 export function applySkillProposalOnDisk(
   dataDir: string,
   proposal: GrowthProposalRecord,
@@ -344,6 +359,7 @@ export function applySkillProposalOnDisk(
     })
   }
 
+  if (prevContent !== undefined) finalMarkdown = mergeSkillFrontmatter(prevContent, finalMarkdown, { slug, title, description })
   mkdirSync(resolve(absPath, '..'), { recursive: true })
   atomicWriteFileSync(absPath, finalMarkdown)
 

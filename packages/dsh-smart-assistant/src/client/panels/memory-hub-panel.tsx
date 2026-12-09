@@ -893,12 +893,9 @@ export function createMemoryHubPanel(ctx: ClientContext, store: CabinetClientSto
                       <span key="sc">{nTag(sk.scope === 'bundled' ? 'quiet' : 'info', sk.scope === 'bundled' ? t('内置', 'Bundled') : sk.scope === 'shared' ? t('共享', 'Shared') : t('专属', 'Seat'))}</span>,
                       <span key="ht">{nTag('neutral', t(`命中 ${sk.hits}`, `${sk.hits} hits`))}</span>,
                       sk.negativeCount > 0 ? <span key="ng">{nTag('warning', t(`负反馈 ${sk.negativeCount}`, `${sk.negativeCount} flagged`))}</span> : null,
-                      sk.scope !== 'bundled' && (sk.tiers?.length ?? 0) === 0
-                        && (sk.requiresTools?.length ?? 0) === 0 && sk.modelInvocable !== false && sk.userInvocable !== false
+                      sk.scope !== 'bundled'
                         ? smBtn('ghost', t('微调', 'Edit'), () => { openSkillEditor(sk) }, mId(`skill-edit-${sk.slug}`, { key: 'ed' }))
-                        : sk.tiers?.length || sk.requiresTools?.length || sk.modelInvocable === false || sk.userInvocable === false
-                          ? <span key="tier-note" className={sharedStyles.viewMuted}>{t('该技能带档位/工具/调用限制，需直接在 SKILL.md 中编辑以保留元数据。', 'Skill has tier/tool/invocation constraints; edit SKILL.md directly to preserve metadata.')}</span>
-                          : null,
+                        : null,
                     ], { key: 'r' }),
                   ], { key: 'h' }),
                   <div key="d" className={sharedStyles.viewMuted}>{sk.description}</div>,
