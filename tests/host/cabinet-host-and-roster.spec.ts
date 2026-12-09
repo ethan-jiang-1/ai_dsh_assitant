@@ -688,6 +688,8 @@ describe('V2 Cabinet Host & Roster integration (real DSH services + real Agent)'
       const r = await runWrite(childAgent, i)
       expect(r.decision.kind).toBe('allow')
       if (i >= 4) expect(r.notice?.source?.summary).toBe(`写盘额度 ${i}/5`)
+      // BUG-612: a never-approval specialist must be told the cap only audits — not blocks — before it hits the wall.
+      if (i >= 4) expect(r.notice?.content?.[0]?.text).toContain('不会被拦截')
     }
     for (let i = 6; i <= 8; i += 1) {
       const r = await runWrite(childAgent, i)

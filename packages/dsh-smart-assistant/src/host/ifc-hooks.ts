@@ -619,7 +619,11 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
           ? (isNeverSeat
             ? `写盘额度提示：本回合已自动写入 ${committed} 次（已超过 ${cap} 次上限；本席位无审批通道，已放行并审计），请保持后续修改聚焦。`
             : `写盘额度提示：本回合已自动写入 ${committed} 次（已超过 ${cap} 次上限并获主人批准），请保持后续修改聚焦。`)
-          : `写盘额度提示：本回合已自动写入 ${committed}/${cap} 次，请保持后续修改聚焦。`
+          // BUG-612: a never-approval specialist cannot be blocked at the wall — say so before it gets there,
+          // otherwise a multi-file delivery is needlessly shrunk to fit a cap that only audits.
+          : (isNeverSeat
+            ? `写盘额度提示：本回合已自动写入 ${committed}/${cap} 次（本席位无审批通道：超过 ${cap} 次不会被拦截，仅放行并审计；请照常写完全部交付文件，保持修改聚焦即可）。`
+            : `写盘额度提示：本回合已自动写入 ${committed}/${cap} 次，请保持后续修改聚焦。`)
         const notice = createUserMessage({
           content: [{
             type: 'text',
