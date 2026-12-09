@@ -3,6 +3,8 @@
  * a local tarball is trustworthy only while its build record still matches the shipped inputs and
  * the tarball bytes. Commit identity is informational, so a commit alone must not turn this red.
  */
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { distFreshnessProblems, shippedInputFiles, sourceTreeSha256 } from '../../checks/release/dist-freshness.ts'
@@ -54,10 +56,14 @@ describe('dist-freshness', () => {
 
   it('hashes the real shipped input set deterministically and includes the patch + README', () => {
     const files = shippedInputFiles(PACKAGE_DIR)
+    expect(files).toContain('package.json')
     expect(files).toContain('cordis.patch.yml')
     expect(files).toContain('headless.patch.yml')
     expect(files).toContain('README.md')
-    expect(files.some(file => file.startsWith('lib/'))).toBe(true)
+    // `lib/` is a gitignored build product: a clean clone runs this lane before the build.
+    if (existsSync(join(PACKAGE_DIR, 'lib'))) {
+      expect(files.some(file => file.startsWith('lib/'))).toBe(true)
+    }
     expect(files.some(file => file.endsWith('.map'))).toBe(false)
     expect(sourceTreeSha256(PACKAGE_DIR)).toMatch(/^[0-9a-f]{64}$/)
     expect(sourceTreeSha256(PACKAGE_DIR)).toBe(sourceTreeSha256(PACKAGE_DIR))

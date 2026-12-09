@@ -35,7 +35,7 @@
 | `pnpm diagnose` | 解析运行态会话 `.jsonl(.zstd)`、`matters.json` 与 `dispatches.json` 生成 V5 诊断与性能摘要（加 `--live` 查活态进程、`session.lock` 与黑匣子） |
 | `pnpm dev:probe` | 跨 DSH 插件仓通用的活态 dev Tab 现场一瞬查（`tools/dev/dev-tab-probe.ts`，支持 `--repo`/`--home`/`--json`） |
 | `pnpm export-dist` | `pnpm pack` 导出 `_dist/` tarball、校验和、独立 `bootstrap.mjs`、《安装手册》与 `.build.json` 新鲜度侧车 |
-| `pnpm dist-freshness` | 校验 `_dist` tarball 的 build record `commit` 等于 HEAD 且 `sha256` 匹配；无本地 tarball（干净 clone / CI）时显式 skip |
+| `pnpm dist-freshness` | 校验 `_dist` tarball 的 build record `sourceHash` 与当前随包输入一致且 `sha256` 匹配；`commit`/`dirty` 仅作人读追溯；无本地 tarball（干净 clone / CI）时显式 skip |
 | `pnpm publish-release` | 发版预检（加 `--publish` 执行真发布到 npm） |
 | `pnpm market` | 从已发布包生成市场索引元数据 |
 | `pnpm release-smoke` | 干净临时 home 打包与 headless/web 安装组合与真启动冒烟 |
