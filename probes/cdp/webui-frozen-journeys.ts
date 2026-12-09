@@ -692,9 +692,22 @@ try {
     await page.waitFor(`
       return location.pathname.startsWith('/dsh/') &&
         new URL('api/cabinet.state', document.baseURI).pathname === '/dsh/api/cabinet.state' &&
-        document.documentElement.dataset.dshaSurface === 'lobby' &&
-        Boolean(document.querySelector('[data-composer-input][contenteditable="true"]'))
-    `, 'J12 /dsh/ Lobby active with composer ready', 15_000)
+        document.documentElement.dataset.dshaSurface === 'lobby'
+    `, 'J12 /dsh/ Lobby active', 15_000)
+
+    // BUG-614: a read-only companion lens owns the bottom band, so a session parked on
+    // one comes back without a composer. A user's way back is that lens' footer; the
+    // journey takes it, and then demands a composer that is actually PAINTED (the old
+    // check only proved the element existed, which a hidden seat would still satisfy).
+    await page.evaluate(`(() => {
+      const back = document.querySelector('[data-testid="dsha-view-footer-back"] button')
+      if (back instanceof HTMLElement) back.click()
+      return true
+    })()`, false)
+    await page.waitFor(`
+      const inp = document.querySelector('[data-composer-input][contenteditable="true"]')
+      return inp instanceof HTMLElement && inp.getBoundingClientRect().height > 0
+    `, 'J12 /dsh/ Lobby composer ready (painted)', 15_000)
 
     const draftText = 'ws-recovery-unsent-draft-keep'
     const setupDraft = asRecord(await page.evaluate(`(() => {
