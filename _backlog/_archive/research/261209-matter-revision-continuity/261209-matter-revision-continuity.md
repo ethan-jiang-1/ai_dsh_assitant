@@ -29,8 +29,8 @@ intent: 记录 2026-12-09 实机侧栏暴露的「一件事改口 N 次 = N 张�
 
 不是模型不够聪明，是它在该判断的那一刻**拿不到判断所需的信息**，宿主又只用最笨的规则兜底：
 
-1. **立项时看不到已有事项。** 主理人的系统提示是**按会话冻结**的快照（[`brain-hooks.ts` `getOrFreezeSnapshot`](../../../packages/dsh-smart-assistant/src/host/brain-hooks.ts)，为 prompt cache 友好），[`snapshot.ts`](../../../packages/cabinet-core/src/brain/snapshot.ts) 只注入「客厅分诊」规则，**不注入任何事项清单**。技能 [`decision-routing` 第 4 条](../../../packages/dsh-smart-assistant/presets/assistant/skills/decision-routing/SKILL.md)要求「用已有事项的**确切标题**调用 `cabinet_open_matter` 来转交」——模型只能凭记忆猜标题。
-2. **宿主只认标题全等。** [`matter-coordinator.ts` `runOpenMatter`](../../../packages/dsh-smart-assistant/src/host/matter-coordinator.ts) 的复用条件是 `normTitle(m.title) === normKey`（去空白 + 小写后全等）。「太太的 BBQ Party」与「太太聚会改川菜大餐厅」永远不等，于是每次改口都新建一个原生根会话 + 一张卡。
+1. **立项时看不到已有事项。** 主理人的系统提示是**按会话冻结**的快照（[`brain-hooks.ts` `getOrFreezeSnapshot`](../../../../packages/dsh-smart-assistant/src/host/brain-hooks.ts)，为 prompt cache 友好），[`snapshot.ts`](../../../../packages/cabinet-core/src/brain/snapshot.ts) 只注入「客厅分诊」规则，**不注入任何事项清单**。技能 [`decision-routing` 第 4 条](../../../../packages/dsh-smart-assistant/presets/assistant/skills/decision-routing/SKILL.md)要求「用已有事项的**确切标题**调用 `cabinet_open_matter` 来转交」——模型只能凭记忆猜标题。
+2. **宿主只认标题全等。** [`matter-coordinator.ts` `runOpenMatter`](../../../../packages/dsh-smart-assistant/src/host/matter-coordinator.ts) 的复用条件是 `normTitle(m.title) === normKey`（去空白 + 小写后全等）。「太太的 BBQ Party」与「太太聚会改川菜大餐厅」永远不等，于是每次改口都新建一个原生根会话 + 一张卡。
 3. **台账里的强信号没人用。** 「改川菜」与「改 Camping」两张卡的 `originSessionId` 相同（同一个分话题会话里先后说的），照样被拆开。
 
 推论：**只要让模型在立项那一刻看到候选清单，并允许它按 `matterId` 续接，问题的大头就消失了**；剩下拿不准的少数情况，交给用户一键裁决。
@@ -43,7 +43,7 @@ intent: 记录 2026-12-09 实机侧栏暴露的「一件事改口 N 次 = N 张�
 | 同一件事的续接 | `runOpenMatter` 已有「复用 → `agent.followup` 转交 → 继承来源污点 → `reused: true`」整条链；客户端事项卡已渲染 `reused` 态 | **只需把匹配键从「标题全等」放宽为「显式 `matterId`」** |
 | 续接已归档的事 | `reopenMatter` 已存在（客户端点归档事项即调用） | **直接复用** |
 | 改口后标题跟着变 | 原生 `sessionController.rename`（立项时已在用） | **直接复用** |
-| 旧方案「已被取代」 | 交付物自述契约 [`deliverable-contract.ts`](../../../packages/cabinet-core/src/roster/deliverable-contract.ts) 已识别 `superseded` / `已取代` / `已作废` / 「本方案已被…取代」横幅；关档的交付不再进「等你拍板」；技能「Drafts and finals」已写明「rework bumps the version, and the old version stays readable」 | **零新机制，只需在技能里点名写法** |
+| 旧方案「已被取代」 | 交付物自述契约 [`deliverable-contract.ts`](../../../../packages/cabinet-core/src/roster/deliverable-contract.ts) 已识别 `superseded` / `已取代` / `已作废` / 「本方案已被…取代」横幅；关档的交付不再进「等你拍板」；技能「Drafts and finals」已写明「rework bumps the version, and the old version stays readable」 | **零新机制，只需在技能里点名写法** |
 | 一件事越聊越长 | 原生 `compaction-basic` + `tool-result-pruner`（dev profile 已组装） | **长度问题由 DSH 承接，不必为每次改口新开会话** |
 | 侧栏一事一行 | 现行 `action-board` 就是「一事一行」 | **改口不再新开卡，侧栏零改动** |
 | 跨会话全文检索 | `ctx.sessionQuery`（`session-query-sqlite` 已组装）；模型面工具 `tool-session-query` 为上游 experimental opt-in | **本轮不用**，理由见 §五-3 |
@@ -69,13 +69,13 @@ intent: 记录 2026-12-09 实机侧栏暴露的「一件事改口 N 次 = N 张�
 
 - **门控只加在模型工具路径**（`roster-bridge` 的 `cabinet_open_matter` execute），不进 `MatterCoordinator.openMatter` 本体。客户端「新建事项」路由 `POST /api/cabinet.matter create` 是主人亲手点的，不该被拦；直接调 `openMatter` 的既有 host 测试也因此不受影响。
 - **同轮兄弟事项不算候选**。一次交办两件无关新事时，第一件刚建好就会出现在第二件的候选里，把现有「客厅一拆多」流程（eval `lobby-multi-matter-split-2`）拦成一次多余的往返。按「同一来源会话、本轮内由本工具新建」排除，轮次起点复用 `MatterCoordinator.onTurnStart`。
-- **客户端不得把 `needsChoice` 结果画成一张新事项卡**。现行 [`matter-cards.tsx`](../../../packages/dsh-smart-assistant/src/client/conversation/matter-cards.tsx) 对每个 `cabinet_open_matter` 结果都渲染 MatterCard（取不到 `matterId` 时退化为「新事项 · 办理中」），turnTail 选择器也会收它。结果头用独立前缀 `[cabinet_open_matter needs_choice | …]`，两处选择器跳过它，toolview 只画一行「核对已有事项」。
+- **客户端不得把 `needsChoice` 结果画成一张新事项卡**。现行 [`matter-cards.tsx`](../../../../packages/dsh-smart-assistant/src/client/conversation/matter-cards.tsx) 对每个 `cabinet_open_matter` 结果都渲染 MatterCard（取不到 `matterId` 时退化为「新事项 · 办理中」），turnTail 选择器也会收它。结果头用独立前缀 `[cabinet_open_matter needs_choice | …]`，两处选择器跳过它，toolview 只画一行「核对已有事项」。
 
 为什么放工具结果而不是系统提示：系统提示按会话冻结，长客厅会话里的清单会过期；放每轮注入又让每次请求都多付 token 并打碎 KV 缓存。工具结果**只在立项时出现、永远是最新、零常驻成本**。模型本身就是最好的语义匹配器——它能分清「太太的聚会」与「销售团队 Party」，宿主正则分不清。
 
 ### 4.2 续接 = 现有的转交链
 
-带 `matterId` 时走与今天「标题全等复用」完全相同的路径：继承来源污点 → 往事项会话 `followup` 一条转交消息 → 状态回到 `active` → 客厅一行安静回执 → 事项卡显示「已转交」。**不 fork 客厅历史**，与[多事项隔离决策](../../../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md)的 Clean Handoff 一致（续接的是同一件事自己的会话，不跨事项）。
+带 `matterId` 时走与今天「标题全等复用」完全相同的路径：继承来源污点 → 往事项会话 `followup` 一条转交消息 → 状态回到 `active` → 客厅一行安静回执 → 事项卡显示「已转交」。**不 fork 客厅历史**，与[多事项隔离决策](../../../../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md)的 Clean Handoff 一致（续接的是同一件事自己的会话，不跨事项）。
 
 ### 4.3 旧方案的去向写在交付物里
 
@@ -108,7 +108,7 @@ intent: 记录 2026-12-09 实机侧栏暴露的「一件事改口 N 次 = N 张�
 
 ## 五、掂量过、本轮不采纳的方向
 
-1. **「事」之上再加「版本链」（`threadId` + 侧栏折叠历史版本）**——这是我第一轮的提议。它要求数据模型加层、侧栏改造、每次改口仍新开会话，再用 UI 把它们拼回去；而且容易滑向[已否决的左栏树状结构](../../../notes/rejected/feature/2026-12-03-parallel-ui-shells-and-dual-chat-drawer.md)。改口留在同一会话里，侧栏天然一事一行，这一层就不需要了。
+1. **「事」之上再加「版本链」（`threadId` + 侧栏折叠历史版本）**——这是我第一轮的提议。它要求数据模型加层、侧栏改造、每次改口仍新开会话，再用 UI 把它们拼回去；而且容易滑向[已否决的左栏树状结构](../../../../notes/rejected/feature/2026-12-03-parallel-ui-shells-and-dual-chat-drawer.md)。改口留在同一会话里，侧栏天然一事一行，这一层就不需要了。
 2. **把事项清单注入系统提示快照**——快照按会话冻结，清单会过期；改成每轮注入又常驻吃 token、破坏 KV 缓存。
 3. **挂载 DSH 的 `tool-session-query` 让模型自己搜历史**——三条硬伤：① 上游明确 opt-in，挂上后每次请求都多 5 个工具 schema 与一段提示；② 它的跨会话授权只看 `cwd` 全等，而本仓所有席位与事项会话都开在同一个 `<deskDir>`，等于让普通会话无污点地读机密事项正文，绕开 Lite-IFC；③ 全文索引上游默认关闭，且 FTS5 `unicode61` 分词对连续中文基本无效（「聚会」搜不到「太太聚会改…」）。宿主侧 `ctx.sessionQuery` 留作将来事项数上百、标题与摘要不够用时的升级口。
 4. **宿主按关键词 / 实体相似度自动合并**——「Party」陷阱说明启发式会合错；错合并会污染上下文、把污点带进不该去的事，代价远大于多问一句。
@@ -132,4 +132,4 @@ intent: 记录 2026-12-09 实机侧栏暴露的「一件事改口 N 次 = N 张�
 
 ## 八、结论
 
-根因是「立项时智能体看不见自己的台账 + 宿主只认标题全等」，不是缺少新的概念层。最小可落地解是**在 `cabinet_open_matter` 的工具结果里给出最新候选清单、允许按 `matterId` 续接 / `asNew` 新建、拿不准时用原生 `ask_user_question` 问一次**，配合交付物「已被取代」的既有契约与 DSH compaction 承接长会话。改动集中在 host 两个文件 + 提示文案（技能与 core 快照各一句）+ 一处客户端选择器，不动 core 域模型、数据模型与侧栏。落地卡见 [`261209-matter-revision-continuity`](../../issues/261209-matter-revision-continuity.md)。
+根因是「立项时智能体看不见自己的台账 + 宿主只认标题全等」，不是缺少新的概念层。最小可落地解是**在 `cabinet_open_matter` 的工具结果里给出最新候选清单、允许按 `matterId` 续接 / `asNew` 新建、拿不准时用原生 `ask_user_question` 问一次**，配合交付物「已被取代」的既有契约与 DSH compaction 承接长会话。改动集中在 host 两个文件 + 提示文案（技能与 core 快照各一句）+ 一处客户端选择器，不动 core 域模型、数据模型与侧栏。落地卡见 [`261209-matter-revision-continuity`](../../settled_issues/261209-matter-revision-continuity.md)。

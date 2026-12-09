@@ -4,6 +4,7 @@ V2 纪元已定性且无活跃消费者的研究专题归档索引。
 
 | 名头 | 结论摘要 | 归档日期 |
 |---|---|---|
+| [261209-matter-revision-continuity](261209-matter-revision-continuity/README.md) | 同一件事改口 N 次不拆成 N 张卡：根因是立项时智能体看不见台账 + 宿主只认标题全等；落地为 `wouldGateOpenMatter` 候选门控、`matterId` 续接 / `asNew` 新建、原生 `ask_user_question` 问一次，客户端不画 `needs_choice` 幽灵卡；已随产出卡 [261209-matter-revision-continuity](../settled_issues/261209-matter-revision-continuity.md) 收口 | 2026-12-09 |
 | [261209-gate-asset-audit](261209-gate-asset-audit/README.md) | 以 FAQ 32 为标尺复核本仓门禁资产：10 条可执行主张中 5 条已有（3 条比 DSH 更硬：用例级跳过即失败、采样层负控、归一化不动点金样）、3 条半个、2 条真空；抑制存量 17 处 vs 上游 1,732（拒覆盖率 KPI 免掉其中 1,070 条 `v8 ignore` 的税）；成本账 `verify` 6.7s / `check` 46.6s，并纠正「一条测试吃掉 99% 墙钟」的冷缓存假象、否决测试层拆链；缺口 G1/G2/G3 全部由产出卡 [261209-gate-weakening-visibility](../settled_issues/261209-gate-weakening-visibility.md) 落地结案 | 2026-12-09 |
 | [261127-personal-agent-ecosystem-diagnosis](261127-personal-agent-ecosystem-diagnosis/README.md) | 弃旧转向 `Option 5 + 3`（零耦合纯核 + 规矩硬守、席位可配可复制幕僚团）与路线 B 同仓硬切代；已升格为 [2026-11-28-v2-cabinet-epoch-cutover.md](../../../notes/implemented/architecture/2026-11-28-v2-cabinet-epoch-cutover.md) | 2026-11-28 |
 | [261128-v2-cabinet-ui-ux-evaluation](261128-v2-cabinet-ui-ux-evaluation/README.md) | 验证 V2 `<1,000` 行极薄原生槽位 UI/UX 与实机一致，2 项 P0 + 3 项 P1 落差已全部修复并通过 CDP 复核；后续体验升级交棒至 [V3 Personal Agent 研究](261128-v3-personal-agent-ui-ux-architecture/README.md) | 2026-11-28 |

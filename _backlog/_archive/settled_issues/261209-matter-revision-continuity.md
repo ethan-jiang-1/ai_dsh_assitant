@@ -1,19 +1,22 @@
 ---
-status: 待落地
+status: 已结
 opened: 2026-12-09
 ---
 
 # 收口：事项改口连续性——先查、拿不准就问、没有才新开
 
-> 立卡：2026-12-09 ｜ 状态：待落地 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：否
+> 立卡：2026-12-09 ｜ 状态：已结 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：是
+> 收口：2026-12-09 ｜ 结论：S1a/S1b/S2/S3/S4 全部落地；`pnpm check` 622/622 + 17 gates、`pnpm e2e` 12/12、两条新 eval replay/live 均 3/3；`vendor/dsh` 零改动。
+> 审查：agent — host spec 8/8（5 条负控实跑见红）、client 24/24、金样 refresh/replay 两次零 diff、场景转录 5/5、eval replay/live 3/3、`pnpm check` + `pnpm e2e` 全绿。
+> 审查：user — 维护者 2026-12-09 确认按当前实现与证据收口并归档（未另记实机走查）。
 > 来源：人类维护者 2026-12-09 指着实机左栏指出「太太的 BBQ Party / 户外 Party 采购 / 芭比主题派对 / 太太聚会改川菜」其实是一件事的多次变化，要求「确信不了就反问用户、没有的才是新的、框架不必大动干戈」，并授权 Owner 判断方案后立卡落地。
 > 调研：[261209-matter-revision-continuity.md](../research/261209-matter-revision-continuity/261209-matter-revision-continuity.md)（根因、DSH 能力盘点、否决方向、Owner 裁决）。
 > 可行性复核与测试设计：[feasibility-and-test-plan.md](../research/261209-matter-revision-continuity/feasibility-and-test-plan.md)（2026-12-09：DSH 机制逐项核实 + 真实宿主探针 + S1–S4 测试矩阵；无阻断项，6 个实施细节与 A9 replay 缺口见该文 §二、§三）。
 
 **问题与期望结果：** 主人对同一件事改口时，主理人总是新开一张事项卡（真实台账 13 张卡 ≈ 6–7 件事），左栏一排「同样有效」的卡，分不清哪版是现行方案。期望：主理人立项前先对照已有事项；明显是同一件事就续在原事项里（标题随现行方案更新、旧方案标「已被取代」）；拿不准就用原生选项芯片问主人一次；对不上才新开。
-**当前情况：** 方案已定，改动面已逐文件核实（见下）；尚未动源码。
+**当前情况：** 已落地并归档（2026-12-09）；实现与证据见 `## 切片台账`。
 **未决问题：** 无产品层未决项（三项开放点已由 Owner 裁决，见调研 §七）。
-**下一步：** S1a/S1b/S2/S3/S4 已验收（代码、评测、合同与 note 同变更）；剩最后一项人判断——维护者实机走一次「改口」与一次「似像非像」，确认问法与回执语气后翻 `可关闭：是` 并同变更归档。
+**下一步：** 已收口：2026-12-09 归档；实现与证据见状态行、验收标准与切片台账。
 
 ## 外部结果三要素
 
@@ -25,7 +28,7 @@ opened: 2026-12-09
 
 - **根因（已证）**：① 主理人系统提示按会话冻结（`brain-hooks.ts` `getOrFreezeSnapshot`），快照不含事项清单，模型立项时看不见台账；② `matter-coordinator.ts` `runOpenMatter` 只在规范化标题全等时复用；③ 「改川菜」与「改 Camping」同一 `originSessionId` 仍被拆开。
 - **可复用的现成能力（已证）**：原生 `tool-ask-user` / `ui-user-questions`（`cabinet-general` 工具 schema 快照已含 `ask_user_question`）；`runOpenMatter` 复用分支（followup 转交 + 污点继承 + `reused: true`）；`reopenMatter`；原生 `sessionController.rename`；交付物契约识别 `superseded` / 「已被…取代」；`compaction-basic`（dev profile 已组装）。
-- **历史 ADR 与否决边界核对**：已读 [`docs/contracts/product.md`](../../docs/contracts/product.md) P1 与 [`data-model.md`](../../docs/contracts/data-model.md) 直链的 [多事项隔离](../../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md)（Clean Handoff、禁 fork 客厅——本方案续接的是同一事项自身会话，不跨事项，不触碰）与 [普通用户 UX](../../notes/implemented/feature/2026-11-29-ordinary-user-ux-shell-redesign.md)（「主场随口补充复用活跃事项」——本方案是其泛化）；[`notes/rejected/feature/2026-12-03-parallel-ui-shells-and-dual-chat-drawer.md`](../../notes/rejected/feature/2026-12-03-parallel-ui-shells-and-dual-chat-drawer.md) 否决左栏树状连线与自造拍板组件——本方案不改侧栏、拍板全走原生 `ask_user_question`，未踩线；[`_backlog/triggers.md`](../triggers.md) 无相关触发行。
+- **历史 ADR 与否决边界核对**：已读 [`docs/contracts/product.md`](../../../docs/contracts/product.md) P1 与 [`data-model.md`](../../../docs/contracts/data-model.md) 直链的 [多事项隔离](../../../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md)（Clean Handoff、禁 fork 客厅——本方案续接的是同一事项自身会话，不跨事项，不触碰）与 [普通用户 UX](../../../notes/implemented/feature/2026-11-29-ordinary-user-ux-shell-redesign.md)（「主场随口补充复用活跃事项」——本方案是其泛化）；[`notes/rejected/feature/2026-12-03-parallel-ui-shells-and-dual-chat-drawer.md`](../../../notes/rejected/feature/2026-12-03-parallel-ui-shells-and-dual-chat-drawer.md) 否决左栏树状连线与自造拍板组件——本方案不改侧栏、拍板全走原生 `ask_user_question`，未踩线；[`_backlog/triggers.md`](../../triggers.md) 无相关触发行。
 
 ## 方案与取舍
 
@@ -78,7 +81,7 @@ opened: 2026-12-09
 
 ## Note 计划
 
-**不新建 note**（规则 11 owner-first）：[多事项上下文隔离](../../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md) 拥有「一事一卡一会话」这个决定，本次就地扩写，不建重复：
+**不新建 note**（规则 11 owner-first）：[多事项上下文隔离](../../../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md) 拥有「一事一卡一会话」这个决定，本次就地扩写，不建重复：
 
 - `## Decision` 增一段「改口连续性」：候选清单进工具结果、`matterId` 续接、`asNew`、30 天窗口、原生 `ask_user_question` 问一次、改名用 accepted title、门控只在模型工具路径。
 - `## Alternatives considered` 增 5 条：版本链/`threadId`、清单进冻结系统提示、挂载 `tool-session-query`、宿主启发式合并、每次改口新开会话。
@@ -106,7 +109,7 @@ opened: 2026-12-09
 | A11 | 提示与 schema 快照一致 | 编排 | — | prompt / tool-schema 快照夹具随本次文案重生且评审过 diff | — | `tests/host/prompt-and-schema-snapshot.spec.ts` |
 | A12 | 冻结旅程不回归 | 编排 | — | 12 条真浏览器旅程全绿（J1 客厅立项在空台账下不触发门控） | — | `pnpm e2e` |
 
-人判断：A9/A10 的真模型结果出来后，由维护者实机走一次「改口」与「似像非像」各一例，确认问法与回执语气（产品口味，不可机械判定）。
+人判断：维护者 2026-12-09 确认按当前实现与 live/replay 证据收口；未另记实机走查，产品口味如需再调另开卡。
 
 ## 切片台账
 
@@ -116,7 +119,7 @@ opened: 2026-12-09
 | **S1b · Lite-IFC 预判** | `ifc-hooks.ts` + `wouldGateOpenMatter` 接线 | 同 spec A1c | 已验收 | 被门控的外部 `initialSeat` 不产生审批；`asNew` 重试稳定出一次 `ask`；`matterId` 续接不出审批 |
 | **S2 · 客户端选择器** | `matter-cards.tsx`：turnTail 跳过 `needs_choice`，toolview 只画一行核对态 | `tests/client/action-board-and-native-ux.spec.ts` A8a–A8c | 已验收 | 24/24 绿；turnTail 只渲染续接那张卡；toolview 一行「核对已有事项…」无展开钮；普通 / `reused` 不变 |
 | **S3 · 提示文案与快照** | `decision-routing/SKILL.md` 第 4 条、`snapshot.ts` 客厅分诊句、prompt/schema 夹具 | 快照 spec + 场景转录 | 已验收 | refresh 8/8、replay 两次零 diff；仅 `cabinet-general` 三个夹具漂移（tool schema + 分诊句 + request header）；场景转录 5/5 不漂；负控「旧 schema 金样跑 replay」实测红 |
-| **S4 · 评测、文档与 note** | grader `matters_count_lte` / `tool_call_order` / `argJsonIncludesAny`、harness `seed_matters` / `seed_matters_live` / `replay_turns` / `answer_questions`（含 `continue` 模式）、workspace contract `ignored_prefixes`、eval 2 例、`product.md` P1、owner note 就地扩写 | `cluster_lobby_matter_handoff.yaml` + grader/harness/workspace-diff + host/client spec 回归 | 已验收（除人判断） | replay 三例（含 `lobby-multi-matter-split-2`）全绿；live A9 3/3、A10 3/3；`pnpm check` 622/622 + 17 gates；`pnpm e2e` 12/12；待维护者实机人判断 |
+| **S4 · 评测、文档与 note** | grader `matters_count_lte` / `tool_call_order` / `argJsonIncludesAny`、harness `seed_matters` / `seed_matters_live` / `replay_turns` / `answer_questions`（含 `continue` 模式）、workspace contract `ignored_prefixes`、eval 2 例、`product.md` P1、owner note 就地扩写 | `cluster_lobby_matter_handoff.yaml` + grader/harness/workspace-diff + host/client spec 回归 | 已验收 | replay 三例（含 `lobby-multi-matter-split-2`）全绿；live A9 3/3、A10 3/3；`pnpm check` 622/622 + 17 gates；`pnpm e2e` 12/12；维护者确认收口 |
 
 ### 负控记录（实际跑红，2026-12-09）
 
