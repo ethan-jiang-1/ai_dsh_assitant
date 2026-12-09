@@ -18,6 +18,7 @@ import { openDeliverableInReader } from '../contract/navigation'
 import { cabBetween as between, cabMuted as muted, cabRow as row, cabStack as stack, cabTag, cls, rdrBtn as rBtn, smBtn, tailSlots, useBusyLock } from '../contract/primitives'
 import sharedStyles from '../contract/shared.module.css'
 import styles from './conversation.module.css'
+import { ViewFooter, type CompanionViewProps } from './view-footer'
 
 export { CABINET_MEMORY_VIEW_ID, CABINET_PROGRESS_VIEW_ID }
 
@@ -75,8 +76,8 @@ const DISPATCH_BADGE: Readonly<Record<string, readonly [cls: '' | 'ok' | 'warn' 
   done: ['ok', '已完成', 'Done'],
 }
 
-export function createProgressView(ctx: ClientContext, store: CabinetClientStore): (props: { sessionId?: string }) => ReactElement {
-  return function CabinetProgressView({ sessionId }) {
+export function createProgressView(ctx: ClientContext, store: CabinetClientStore): (props: CompanionViewProps) => ReactElement {
+  return function CabinetProgressView({ sessionId, openView }) {
     const [lang, t] = useT()
     const state = useCabinetState(store)
     const topAnchor = useCompanionTopAnchor(sessionId)
@@ -145,6 +146,7 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
                 'Isolated temporary chat. Confidential deliverables, desk inbox and standing schedules are hidden here; switch to Lobby or a Matter to work with your cabinet.'),
             ),
           )}
+          <ViewFooter ctx={ctx} sessionId={sessionId} openView={openView} />
         </div>
       )
     }
@@ -301,13 +303,14 @@ export function createProgressView(ctx: ClientContext, store: CabinetClientStore
             : null,
           isLobbyMain ? renderCommitmentList(commitments, t('暂无待跟踪的承诺事项。', 'No open commitments yet.'), lang, 12) : null,
         ) : null}
+        <ViewFooter ctx={ctx} sessionId={sessionId} openView={openView} />
       </div>
     )
   }
 }
 
-export function createMemoryView(ctx: ClientContext, store: CabinetClientStore): (props: { sessionId?: string }) => ReactElement {
-  return function CabinetMemoryView({ sessionId }) {
+export function createMemoryView(ctx: ClientContext, store: CabinetClientStore): (props: CompanionViewProps) => ReactElement {
+  return function CabinetMemoryView({ sessionId, openView }) {
     const [lang, t] = useT()
     const state = useCabinetState(store)
     const topAnchor = useCompanionTopAnchor(sessionId)
@@ -366,6 +369,7 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
               )
               : null}
           </div>
+          <ViewFooter ctx={ctx} sessionId={sessionId} openView={openView} />
         </div>
       )
     }
@@ -439,6 +443,7 @@ export function createMemoryView(ctx: ClientContext, store: CabinetClientStore):
           <strong>{t(`${effectiveSeat.displayName} 记住的要点`, `${effectiveSeat.displayName} Memory`)}</strong>,
           renderReadableBullets(files[`advisors/${effectiveSeat.id}/MEMORY.md`] ?? '', t('这位顾问目前还没有沉淀专项记忆。', 'No advisor-specific notes yet.'), 12, lang),
         )}
+        <ViewFooter ctx={ctx} sessionId={sessionId} openView={openView} />
       </div>
     )
   }

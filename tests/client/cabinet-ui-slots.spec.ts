@@ -2003,6 +2003,56 @@ describe('Phase 3 native desktop UI slots', () => {
     expect(conflictResolutions).toEqual([{ id: 'cfl-s2', resolution: 'accept_proposed' }])
     expect(mPriMem.el.querySelector('[data-testid="dsha-view-conflicts"]')).toBeNull()
     mPriMem.unmount()
+
+    // 5. BUG-614: the read-only companion lenses own their bottom band. The native composer
+    //    seat belongs to the session (not to a lens), so the compiled surface hides it for our
+    //    views only (`data-dsha-view`), while the footer states what the page is, keeps one
+    //    honest way back to Chat, and keeps Stop reachable while a turn runs.
+    const surface = compileClientModuleCss('contract/theme-surface.css').css
+    expect(surface).toContain('[data-conversation-scroll]:has([data-dsha-view])>[data-composer-seat]{display:none}')
+
+    type LensProps = { sessionId?: string; openView?: (view: string, focus: string) => void }
+    const MemoryLens = reg.get(`conversation.view:${CABINET_MEMORY_VIEW_ID}`) as (p: LensProps) => React.ReactElement
+    const ProgressLens = reg.get(`conversation.view:${CABINET_PROGRESS_VIEW_ID}`) as (p: LensProps) => React.ReactElement
+    const lensCalls: Array<[string, string]> = []
+    const cancelled: string[] = []
+    let running = false
+    const stopSessions = provideOptionalService(ctx, 'sessions', {
+      binding: (sid: string) => ({
+        session: {
+          cancel: async () => { cancelled.push(sid); return { ok: true } },
+          projections: { faceOf: () => ({ getSnapshot: () => ({ running }), subscribe: () => () => {} }) },
+        },
+      }),
+      list: { getSnapshot: () => ({ projectionsBySession: {} }), subscribe: () => () => {} },
+    })
+
+    const mBand = mount(React.createElement(MemoryLens, { sessionId: 'sess-alpha', openView: (view: string, focus: string) => { lensCalls.push([view, focus]) } }))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(mBand.el.querySelector('[data-dsha-view="1"]')).not.toBeNull()
+    const band = mBand.el.querySelector('[data-testid="dsha-view-footer"]')!
+    expect(band.textContent).toContain('只读参考页')
+    expect(mBand.el.querySelector('[data-testid="dsha-view-footer-stop"]')).toBeNull()
+    await act(async () => { (band.querySelector('[data-testid="dsha-view-footer-back"] button') as HTMLButtonElement).click() })
+    expect(lensCalls).toEqual([['chat', 'dsha-view-footer-back']])
+    mBand.unmount()
+
+    running = true
+    const mRunning = mount(React.createElement(MemoryLens, { sessionId: 'sess-alpha' }))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(mRunning.el.querySelector('[data-testid="dsha-view-footer"]')?.textContent).toContain('正在处理')
+    await act(async () => {
+      (mRunning.el.querySelector('[data-testid="dsha-view-footer-stop"] button') as HTMLButtonElement).click()
+      await Promise.resolve(); await Promise.resolve()
+    })
+    expect(cancelled).toEqual(['sess-alpha'])
+    mRunning.unmount()
+
+    const mProgBand = mount(React.createElement(ProgressLens, { sessionId: 'sess-alpha' }))
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(mProgBand.el.querySelector('[data-testid="dsha-view-footer"]')).not.toBeNull()
+    mProgBand.unmount()
+    stopSessions()
   })
 
   it('V3.5 S3: renders composer depth toggle (快答/深想) & dynamic specialist select on primary/topic only, posting /api/cabinet.turn-intent', async () => {

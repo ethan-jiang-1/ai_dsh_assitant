@@ -505,3 +505,4 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-611](BUG-611-verify-arithmetic-mismatch-shows-identical-numbers.md) | 算术门「声明 X 但求得 X」显示精度与判定精度不一致，现回执给全精度值、差值与容差 | 2026-12-09 |
 | [BUG-612](BUG-612-write-budget-notice-misleads-never-seat.md) | never 席位写盘额度预警未说明超限只审计不拦截，现预警直说 | 2026-12-09 |
 | [BUG-613](BUG-613-consult-subsession-title-leaks-marker.md) | `cabinet_ask` 派出的专席子会话标题泄出 `[[CABINET_CONSULT:…]]` 内部标记，现派单后经 `sessionTitle` 服务命名为「专席 · 任务」 | 2026-12-09 |
+| [BUG-614](BUG-614-companion-view-resident-composer.md) | 只读伴随镜头（进展与成果 / TA 记得的）仍挂会话输入座，输入变成看不见的静默死路；现镜头挂载即隐藏原生输入座，改由本页 sticky 页脚提供「回到对话继续」与运行中「停止」 | 2026-12-10 |

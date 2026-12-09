@@ -140,6 +140,8 @@ export interface ClientContext {
   sessions?: {
     binding?(sessionId: string): {
       session?: {
+        /** Native turn cancel on the bound session face (mirror of `ui-conversation` `service.cancel`). */
+        cancel?(): Promise<{ ok: boolean; error?: { code?: string; message?: string } | undefined }>
         projections?: {
           faceOf?(name: string): { getSnapshot(): unknown; subscribe(listener: () => void): () => void } | undefined
         }

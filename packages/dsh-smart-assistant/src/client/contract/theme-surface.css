@@ -50,6 +50,16 @@ html[data-dsha-surface="matter"] body [data-composer-seat] {
   );
 }
 
+/* BUG-614: a read-only companion lens (`进展与成果` / `TA 记得的`) must not carry the
+   session's resident composer. That seat belongs to the session, not to the lens
+   (ui-conversation `ConversationContent` renders it beside `<Views/>`), so while one of
+   our views is the active lens the seat is hidden and the view owns the band itself
+   (`ViewFooter`). Native Chat / trajectory lenses stay untouched: the rule keys on our
+   own `data-dsha-view` marker only. */
+[data-conversation-scroll]:has([data-dsha-view]) > [data-composer-seat] {
+  display: none;
+}
+
 html[data-dsha-surface="matter"] header[data-window-drag] {
   background: var(--dsha-matter-desk);
   border-bottom-color: var(--dsha-matter-line);

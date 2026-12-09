@@ -20,8 +20,12 @@
 .viewWrap {
   max-width: 960px;
   width: 100%;
+  /* Fill the lens column so its own footer (`ViewFooter`, BUG-614) can ride the floor;
+     the old 120px bottom pad only cleared the composer seat, which this lens no longer
+     carries. */
+  flex: 1;
   margin: 0 auto;
-  padding: 16px 24px 120px;
+  padding: 16px 24px 16px;
   display: flex;
   flex-direction: column;
   gap: 16px;

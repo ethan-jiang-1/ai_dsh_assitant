@@ -726,3 +726,61 @@ header[data-window-drag] div:has(> nav):has(.matterBack) > div {
   white-space: nowrap;
   border: 0;
 }
+
+/* ── BUG-614: the read-only companion views' own bottom band ─────────────────────
+   The native composer seat is hidden for these lenses (theme-surface.css), so this
+   footer takes the band over: what the page is, one honest way back to Chat, and a
+   stop control while a turn runs. It sits in flow (never overlapping the cards) and
+   sticks to the scroll floor while the page is longer than the viewport. */
+.viewFooter {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 2px 12px;
+  border-top: 0.5px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-base);
+}
+
+/* Softens the transition above the solid band the way the native composer seat does,
+   so cards scroll out instead of being cut by a hard edge. */
+.viewFooter::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -22px;
+  height: 22px;
+  background: linear-gradient(180deg, transparent 0, var(--dsw-alias-bg-base) 100%);
+  pointer-events: none;
+}
+
+.viewFooterNote {
+  flex: 1 1 auto;
+  min-width: 220px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.viewFooterRunning {
+  color: var(--dsw-alias-label-primary);
+}
+
+.viewFooterErr {
+  flex: 1 1 100%;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--dsha-neg-text, #b91c1c);
+}
+
+.viewFooterActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
