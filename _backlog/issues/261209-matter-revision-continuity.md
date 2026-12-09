@@ -13,7 +13,7 @@ opened: 2026-12-09
 **问题与期望结果：** 主人对同一件事改口时，主理人总是新开一张事项卡（真实台账 13 张卡 ≈ 6–7 件事），左栏一排「同样有效」的卡，分不清哪版是现行方案。期望：主理人立项前先对照已有事项；明显是同一件事就续在原事项里（标题随现行方案更新、旧方案标「已被取代」）；拿不准就用原生选项芯片问主人一次；对不上才新开。
 **当前情况：** 方案已定，改动面已逐文件核实（见下）；尚未动源码。
 **未决问题：** 无产品层未决项（三项开放点已由 Owner 裁决，见调研 §七）。
-**下一步：** S1a/S1b/S2 已验收；继续 S3（提示文案与金样）→ S4，每片先红后绿、达标即落提交锚点。
+**下一步：** S1a/S1b/S2/S3 已验收；继续 S4（评测底座、两条 eval、`product.md`、owner note、`pnpm check`/`e2e`/live）。
 
 ## 外部结果三要素
 
@@ -115,7 +115,7 @@ opened: 2026-12-09
 | **S1a · 宿主门控与续接** | `matter-coordinator.ts`（`wouldGateOpenMatter`、`matterId` / `asNew`、候选清单、同轮兄弟、rename / reopen / 30 天）、`roster-bridge.ts`（schema、execute、render） | `tests/host/matter-revision-continuity.spec.ts`（A1/A1b/A2/A3/A3b/A4/A4b/A5/A5b/A6/A7） | 已验收 | 新 spec 8/8 绿；`ifc-taint-hardening` / `cabinet-routes` / `coordinator-failure-matrix` 34/34 绿；负控 5 条（见下）均跑红 |
 | **S1b · Lite-IFC 预判** | `ifc-hooks.ts` + `wouldGateOpenMatter` 接线 | 同 spec A1c | 已验收 | 被门控的外部 `initialSeat` 不产生审批；`asNew` 重试稳定出一次 `ask`；`matterId` 续接不出审批 |
 | **S2 · 客户端选择器** | `matter-cards.tsx`：turnTail 跳过 `needs_choice`，toolview 只画一行核对态 | `tests/client/action-board-and-native-ux.spec.ts` A8a–A8c | 已验收 | 24/24 绿；turnTail 只渲染续接那张卡；toolview 一行「核对已有事项…」无展开钮；普通 / `reused` 不变 |
-| **S3 · 提示文案与快照** | `decision-routing/SKILL.md` 第 4 条、`snapshot.ts` 客厅分诊句、prompt/schema 夹具 | 快照 spec + 场景转录 | 待开工 | refresh 两次零 diff；只有 `cabinet-general` 面漂移；`open-matter-ask-sealed` 不漂 |
+| **S3 · 提示文案与快照** | `decision-routing/SKILL.md` 第 4 条、`snapshot.ts` 客厅分诊句、prompt/schema 夹具 | 快照 spec + 场景转录 | 已验收 | refresh 8/8、replay 两次零 diff；仅 `cabinet-general` 三个夹具漂移（tool schema + 分诊句 + request header）；场景转录 5/5 不漂；负控「旧 schema 金样跑 replay」实测红 |
 | **S4 · 评测、文档与 note** | grader 3 项、harness `seed_matters`/`replay_turns`/`answer_questions`、eval 2 例、`product.md` P1、owner note 就地扩写 | `cluster_lobby_matter_handoff.yaml` + grader/harness + host/client spec 回归 | 待开工 | replay 两例绿；live（待 Q3）真模型证据；`pnpm check` + `pnpm e2e` 绿 |
 
 ### 负控记录（实际跑红，2026-12-09）
@@ -128,6 +128,7 @@ opened: 2026-12-09
 | A4b | 关掉 30 天归档拒绝分支 | 超窗 `matterId` 被复活，`error` 变 `ok/reused` |
 | A1c | 去掉 `ifc-hooks` 的预判跳过 | 被门控的调用先出 `ask` 而非 `allow` |
 | A8a | 去掉 turnTail 选择器里的 `needs_choice` 跳过 | `needs_choice` 结果被画成第二张幽灵卡 |
+| A11 | 保留旧 `cabinet-general.tool-schemas.expected.json` 跑 replay | schema 金样与真实工具面不一致，快照用例红 |
 
 ## 已拍板（2026-12-09）
 

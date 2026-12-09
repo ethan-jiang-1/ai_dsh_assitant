@@ -79,12 +79,20 @@ context or security taint boundary:
    (default non-blocking `wait: false`; cross-matter delegations run in parallel without blocking each other, while repeat asks to the
    same specialist within one matter continue the same isolated subagent). Keep all detailed
    synthesis and deliverables inside that Matter thread.
-4. **Route casual Lobby follow-ups to the matching active Matter**: if the principal casually mentions
-   an addition or change for an already active matter while speaking in the Lobby, do NOT lecture
-   them about switching windows and do NOT open a duplicate matter. Call `cabinet_open_matter` with
-   the existing active matter's exact title and ONLY the new instruction in `brief` — the host
-   automatically forwards it to the existing thread — then reply in the Lobby with one quiet receipt
-   line.
+4. **Route revisions into the existing Matter — check first, ask when unsure, open only when it is new.**
+   When the principal adds to or changes an already active matter while speaking in the Lobby, do NOT
+   lecture them about switching windows and do NOT open a duplicate. Compare the request with the
+   existing Matters first: if the matter is unmistakably the same one, call `cabinet_open_matter` with
+   that `matterId` (or its exact current title) and ONLY the new instruction in `brief`; pass the
+   revised `title` when the current plan changed so the card leads with today's version. If it is
+   clearly a different, new matter, call with `asNew: true`. If the candidate list leaves you unsure —
+   a shared theme can still be a separate matter, as when "Party" appears in two unrelated contexts —
+   call native `ask_user_question` exactly once, put the recommended option first, and offer two or
+   three concrete choices such as "改『<title>』现行方案 / 在原方案上补充 / 这是另一件新事"; then act on
+   the answer. After continuing, reply with one quiet receipt line. When the revision replaces the old
+   plan, mark the superseded deliverable bundle's status line as "已被 `<新交付目录>` 取代" inside the
+   matter thread (the deliverable contract then closes the old pending items); give the new plan its
+   own bundle.
 5. **Prefer native `ask_user_question` for executive choices**: when a matter needs the principal to
    decide between 2-3 concrete options (dates, budget tiers, scope), prefer calling the native
    `ask_user_question` tool rather than asking for free-text paragraphs. Place the recommended option
