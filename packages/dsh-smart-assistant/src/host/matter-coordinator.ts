@@ -60,6 +60,45 @@ export interface MatterCoordinatorDeps {
   readonly hasPendingQuestionInteraction?: (sessionId: string) => boolean
 }
 
+/** Input accepted by `openMatter`; `matterId` / `asNew` implement revision continuity. */
+export interface OpenMatterInput {
+  readonly title: string
+  readonly brief: string
+  readonly originSessionId: string
+  /** Continue an existing Matter (archived within the 30-day window is reopened first). */
+  readonly matterId?: string
+  /** The caller compared against the candidate list and confirmed this is a new Matter. */
+  readonly asNew?: boolean
+  /** Internal: the model-facing tool path (only these creations become same-turn siblings). */
+  readonly fromTool?: boolean
+  readonly initialSeat?: string
+  readonly initialTaskTitle?: string
+  readonly contextFiles?: readonly string[]
+}
+
+/** One comparable Matter offered back to the model before it opens a new one. */
+export interface OpenMatterCandidate {
+  readonly matterId: string
+  readonly title: string
+  readonly status: MatterStatus
+  readonly updatedAt: string
+  readonly archived: boolean
+}
+
+/** Pure gate decision: `needsChoice` means the tool must not create anything yet. */
+export interface OpenMatterGateDecision {
+  readonly needsChoice: boolean
+  readonly candidates: readonly OpenMatterCandidate[]
+}
+
+const ARCHIVE_CANDIDATE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000
+const OPEN_MATTER_CANDIDATE_LIMIT = 15
+
+function normalizeMatterTitle(value: string): string {
+  return value.trim().replace(/\s+/gu, ' ').toLowerCase()
+}
+
+
 export class MatterCoordinator {
   private readonly ctx: Context
   private readonly log: SubsystemLogger
@@ -77,6 +116,8 @@ export class MatterCoordinator {
   private readonly openingMatterLocks = new Map<string, Promise<unknown>>()
   private readonly pendingMatterTurnSids = new Set<string>()
   private readonly pendingAnswerInFlight = new Set<string>()
+  /** Matters created by this tool during the current turn, keyed by the origin session. */
+  private readonly turnSiblings = new Map<string, Set<string>>()
   private prevArchivedSids: Set<string>
 
   constructor(deps: MatterCoordinatorDeps) {
@@ -99,6 +140,7 @@ export class MatterCoordinator {
     this.openingMatterLocks.clear()
     this.pendingMatterTurnSids.clear()
     this.pendingAnswerInFlight.clear()
+    this.turnSiblings.clear()
   }
 
   /** Keep `matters.json` synchronized when native workspace shortcuts/menus archive or unarchive a matter session (BUG-224). */
@@ -120,14 +162,17 @@ export class MatterCoordinator {
 
   onTurnInitiated(sessionId: string): void {
     this.latestMatterReply.delete(sessionId)
+    this.turnSiblings.delete(sessionId)
   }
 
   onTurnStart(sessionId: string): void {
     this.latestMatterReply.delete(sessionId)
+    this.turnSiblings.delete(sessionId)
   }
 
   onSessionDisposed(sessionId: string): void {
     this.latestMatterReply.delete(sessionId)
+    this.turnSiblings.delete(sessionId)
   }
 
   onAssistantMessage(sessionId: string, text: string): void {
@@ -680,22 +725,21 @@ export class MatterCoordinator {
     }
   }
 
-  async openMatter(input: {
-    readonly title: string
-    readonly brief: string
-    readonly originSessionId: string
-    readonly initialSeat?: string
-    readonly initialTaskTitle?: string
-    readonly contextFiles?: readonly string[]
-  }): Promise<{ readonly matter: MatterRecord; readonly reused?: boolean }> {
+  async openMatter(input: OpenMatterInput): Promise<{ readonly matter: MatterRecord; readonly reused?: boolean }> {
     const cleanTitle = input.title.trim().slice(0, 60)
     const cleanBrief = input.brief.trim()
     if (cleanTitle === '') throw new Error('Matter title is required.')
     if (cleanBrief === '') throw new Error('Matter brief is required.')
+    if (input.matterId !== undefined && input.matterId.trim() !== '' && input.asNew === true) {
+      throw new CabinetDomainError('CONFLICT', 409, 'matterId and asNew cannot be combined; continue the existing matter or open a new one.')
+    }
 
-    const lockKey = cleanTitle.replace(/\s+/gu, ' ').toLowerCase()
+    const normalizedTitle = normalizeMatterTitle(cleanTitle)
+    const lockKey = input.matterId !== undefined && input.matterId.trim() !== ''
+      ? `matter:${input.matterId.trim()}`
+      : normalizedTitle
     const prev = this.openingMatterLocks.get(lockKey) ?? Promise.resolve()
-    const run = prev.catch(() => undefined).then(() => this.runOpenMatter(input, cleanTitle, cleanBrief, lockKey))
+    const run = prev.catch(() => undefined).then(() => this.runOpenMatter(input, cleanTitle, cleanBrief, normalizedTitle))
     const tracked = run.then(() => undefined, () => undefined)
     this.openingMatterLocks.set(lockKey, tracked)
     void tracked.finally(() => {
@@ -706,48 +750,62 @@ export class MatterCoordinator {
     return run
   }
 
+  /**
+   * Pure gate used by the model-facing `cabinet_open_matter` tool before it calls `openMatter`.
+   * Direct callers (the principal's `POST /api/cabinet.matter create` and host tests) never gate.
+   */
+  wouldGateOpenMatter(input: {
+    readonly title: string
+    readonly matterId?: string
+    readonly asNew?: boolean
+    readonly originSessionId: string
+  }): OpenMatterGateDecision {
+    if (input.matterId !== undefined && input.matterId.trim() !== '') return { needsChoice: false, candidates: [] }
+    if (input.asNew === true) return { needsChoice: false, candidates: [] }
+    const host = this.ctx.cabinetHost
+    const normalizedTitle = normalizeMatterTitle(input.title)
+    if (host.getMatters().some(m => m.status !== 'archived' && normalizeMatterTitle(m.title) === normalizedTitle)) {
+      return { needsChoice: false, candidates: [] }
+    }
+    const candidates = this.comparableMatters(input.originSessionId)
+    return { needsChoice: candidates.length > 0, candidates }
+  }
+
+  private comparableMatters(originSessionId: string): readonly OpenMatterCandidate[] {
+    const siblings = this.turnSiblings.get(originSessionId)
+    const now = Date.now()
+    return this.ctx.cabinetHost.getMatters()
+      .filter((matter) => {
+        if (matter.status !== 'archived') return true
+        const updatedMs = Date.parse(matter.updatedAt)
+        return Number.isFinite(updatedMs) && now - updatedMs <= ARCHIVE_CANDIDATE_WINDOW_MS
+      })
+      .filter(matter => siblings === undefined || !siblings.has(matter.matterId))
+      .slice()
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, OPEN_MATTER_CANDIDATE_LIMIT)
+      .map(matter => ({
+        matterId: matter.matterId,
+        title: matter.title,
+        status: matter.status,
+        updatedAt: matter.updatedAt,
+        archived: matter.status === 'archived',
+      }))
+  }
+
   private async runOpenMatter(
-    input: {
-      readonly title: string
-      readonly brief: string
-      readonly originSessionId: string
-      readonly initialSeat?: string
-      readonly initialTaskTitle?: string
-      readonly contextFiles?: readonly string[]
-    },
+    input: OpenMatterInput,
     cleanTitle: string,
     cleanBrief: string,
     normKey: string,
   ): Promise<{ readonly matter: MatterRecord; readonly reused?: boolean }> {
     const host = this.ctx.cabinetHost
-    const normTitle = (s: string): string => s.trim().replace(/\s+/gu, ' ').toLowerCase()
-    const existing = host.getMatters().find(m => m.status !== 'archived' && normTitle(m.title) === normKey)
+    if (input.matterId !== undefined && input.matterId.trim() !== '') {
+      return this.continueMatter(input, input.matterId.trim(), cleanTitle, cleanBrief)
+    }
+    const existing = host.getMatters().find(m => m.status !== 'archived' && normalizeMatterTitle(m.title) === normKey)
     if (existing !== undefined) {
-      const resolved = await this.ctx.sessionController.resolveAgent(SessionId(existing.sessionId))
-      if ('error' in resolved) {
-        throw new CabinetDomainError('CONFLICT', 409, `Existing matter session unavailable (${existing.sessionId}): ${resolved.error.message}`)
-      }
-      this.applyMatterContextAndOriginTaint(existing.sessionId, input.originSessionId, input.contextFiles, 'matter-followup')
-      const filesBlock = input.contextFiles && input.contextFiles.length > 0
-        ? `\n相关文件：\n${input.contextFiles.map(f => `- ${f}`).join('\n')}`
-        : ''
-      this.pendingMatterTurnSids.add(existing.sessionId)
-      this.latestMatterReply.delete(existing.sessionId)
-      resolved.agent.followup(createUserMessage({
-        content: [{ type: 'text', text: `【从私人主理人转来的补充要求】\n${cleanBrief}${filesBlock}` }],
-        source: { kind: 'user' },
-      }))
-      const latestExisting = host.getMatterById(existing.matterId) ?? existing
-      const nextSummary = summarizeMatterReply(cleanBrief) ?? latestExisting.summary
-      const updated: MatterRecord = {
-        ...latestExisting,
-        status: latestExisting.status === 'delivered' ? 'active' : latestExisting.status,
-        ...(nextSummary !== undefined ? { summary: nextSummary } : {}),
-        updatedAt: nowIso(),
-      }
-      host.commitMatter(updated)
-      this.log.info(`forwarded lobby follow-up to existing matter=${updated.matterId} session=${updated.sessionId} title="${updated.title}"`)
-      return { matter: updated, reused: true }
+      return this.forwardMatterUpdate(existing, input, cleanBrief)
     }
 
     const primary = resolvePrimarySeat(host.getManifest())
@@ -790,6 +848,11 @@ export class MatterCoordinator {
         deliverableDirs: [],
       }
       host.commitMatter(record)
+      if (input.fromTool === true) {
+        const siblings = this.turnSiblings.get(input.originSessionId) ?? new Set<string>()
+        siblings.add(matterId)
+        this.turnSiblings.set(input.originSessionId, siblings)
+      }
       this.syncDispatchTools()
     } catch (err) {
       await this.ctx.workspaceRegistry.archiveSession(created.sessionId, { stopActivity: true }).catch(() => {})
@@ -818,6 +881,86 @@ export class MatterCoordinator {
 
     this.log.info(`opened matter=${record.matterId} session=${matterSid} title="${cleanTitle}" initialSeat=${initialSeatSpec?.id ?? 'none'}`)
     return { matter: record }
+  }
+
+  /** Continue an existing Matter; a recent archive is reopened first, an old one is refused. */
+  private async continueMatter(
+    input: OpenMatterInput,
+    matterId: string,
+    cleanTitle: string,
+    cleanBrief: string,
+  ): Promise<{ readonly matter: MatterRecord; readonly reused?: boolean }> {
+    const host = this.ctx.cabinetHost
+    const found = host.getMatterById(matterId)
+    if (found === undefined) {
+      const titles = host.getMatters()
+        .filter(m => m.status !== 'archived')
+        .slice(0, 5)
+        .map(m => `「${m.title}」`)
+        .join('、')
+      throw new CabinetDomainError('NOT_FOUND', 404, `未找到事项 ${matterId}${titles === '' ? '' : `；现有事项：${titles}`}`)
+    }
+    let current = found
+    if (current.status === 'archived') {
+      const archivedMs = Date.parse(current.updatedAt)
+      const ageMs = Date.now() - archivedMs
+      if (!Number.isFinite(archivedMs) || ageMs > ARCHIVE_CANDIDATE_WINDOW_MS) {
+        throw new CabinetDomainError('CONFLICT', 409, `事项「${current.title}」已归档超过 30 天，请主人从左栏「已归档」手动恢复后再续接。`)
+      }
+      current = await this.reopenMatter(matterId)
+    }
+    const renameTo = cleanTitle !== '' && normalizeMatterTitle(cleanTitle) !== normalizeMatterTitle(current.title)
+      ? cleanTitle
+      : undefined
+    return this.forwardMatterUpdate(current, input, cleanBrief, renameTo)
+  }
+
+  /** Shared continuation path: inherit taint, optionally rename to the accepted title, forward the brief, refresh the record. */
+  private async forwardMatterUpdate(
+    target: MatterRecord,
+    input: OpenMatterInput,
+    cleanBrief: string,
+    renameTo?: string,
+  ): Promise<{ readonly matter: MatterRecord; readonly reused?: boolean }> {
+    const host = this.ctx.cabinetHost
+    const resolved = await this.ctx.sessionController.resolveAgent(SessionId(target.sessionId))
+    if ('error' in resolved) {
+      throw new CabinetDomainError('CONFLICT', 409, `Existing matter session unavailable (${target.sessionId}): ${resolved.error.message}`)
+    }
+    let nextTitle = target.title
+    if (renameTo !== undefined) {
+      try {
+        const renamed = await this.ctx.sessionController.rename({
+          sessionId: SessionId(target.sessionId),
+          title: renameTo,
+        })
+        nextTitle = renamed.title
+      } catch (err) {
+        this.log.warn(`rename failed for matter=${target.matterId}: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+    this.applyMatterContextAndOriginTaint(target.sessionId, input.originSessionId, input.contextFiles, 'matter-followup')
+    const filesBlock = input.contextFiles && input.contextFiles.length > 0
+      ? `\n相关文件：\n${input.contextFiles.map(f => `- ${f}`).join('\n')}`
+      : ''
+    this.pendingMatterTurnSids.add(target.sessionId)
+    this.latestMatterReply.delete(target.sessionId)
+    resolved.agent.followup(createUserMessage({
+      content: [{ type: 'text', text: `【从私人主理人转来的补充要求】\n${cleanBrief}${filesBlock}` }],
+      source: { kind: 'user' },
+    }))
+    const latestExisting = host.getMatterById(target.matterId) ?? target
+    const nextSummary = summarizeMatterReply(cleanBrief) ?? latestExisting.summary
+    const updated: MatterRecord = {
+      ...latestExisting,
+      title: nextTitle,
+      status: latestExisting.status === 'delivered' ? 'active' : latestExisting.status,
+      ...(nextSummary !== undefined ? { summary: nextSummary } : {}),
+      updatedAt: nowIso(),
+    }
+    host.commitMatter(updated)
+    this.log.info(`forwarded lobby follow-up to existing matter=${updated.matterId} session=${updated.sessionId} title="${updated.title}"`)
+    return { matter: updated, reused: true }
   }
 
   async closeAndArchiveMatter(matterId: string, opts?: { readonly skipWorkspaceArchive?: boolean }): Promise<MatterRecord> {

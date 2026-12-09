@@ -120,6 +120,7 @@ intent: 记录 2026-12-09 实机侧栏暴露的「一件事改口 N 次 = N 张�
 - **多问一轮的延迟**：只在已有可比对事项、且标题不全等时多一次工具往返；一次交办多件新事时，同轮兄弟不进候选，首件之后不再被拦。
 - **问得太勤**：eval「拿不准必问」只覆盖真歧义例（如「户外 Party 采购」）；明显改口例以「未调用 `ask_user_question`」为负里程碑。
 - **真模型证据**：回放只能证明宿主分支，证明不了模型会选对；落地卡须带 `pnpm eval -- --mode live` 结果（缺 Key 即显式 SKIP，不算通过）。
+- **落地前复核（2026-12-09）**：DSH 机制逐项核实与 S1–S4 测试矩阵见 [可行性复核与测试设计](feasibility-and-test-plan.md)。结论：可行，无需改 `vendor/dsh`、不加域字段；真实宿主探针已跑通 rename 调用链 / archive→reopen→reuse / 工具路径 / 脚本作答。该文另列出 6 个实施前要钉住的细节（`asNew` 与标题全等优先级、`matterId`+`asNew` 冲突、>30 天归档直传、rename 回写 accepted title、Lite-IFC 审批先于 gate、候选摘要可能把事项正文带回客厅）与 A9 replay 的动态 `matterId` 缺口。
 
 ## 七、Owner 裁决（2026-12-09）
 

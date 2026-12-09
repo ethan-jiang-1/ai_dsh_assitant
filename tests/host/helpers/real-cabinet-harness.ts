@@ -594,6 +594,7 @@ export async function createRealCabinetHarness(
       create: createViaController,
       rename: async (req: { sessionId: SessionId; title: string }) => {
         sessionTitles.set(String(req.sessionId), req.title)
+        return { title: req.title, seq: 0 }
       },
       list: async () => [...ctx.agents.list()].map(a => ({
         sessionId: a.id,

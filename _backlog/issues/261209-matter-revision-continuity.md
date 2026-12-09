@@ -8,11 +8,12 @@ opened: 2026-12-09
 > 立卡：2026-12-09 ｜ 状态：待落地 ｜ 类型：Feature ｜ 毕业：做现在 ｜ 去向：implemented ｜ 可关闭：否
 > 来源：人类维护者 2026-12-09 指着实机左栏指出「太太的 BBQ Party / 户外 Party 采购 / 芭比主题派对 / 太太聚会改川菜」其实是一件事的多次变化，要求「确信不了就反问用户、没有的才是新的、框架不必大动干戈」，并授权 Owner 判断方案后立卡落地。
 > 调研：[261209-matter-revision-continuity.md](../research/261209-matter-revision-continuity/261209-matter-revision-continuity.md)（根因、DSH 能力盘点、否决方向、Owner 裁决）。
+> 可行性复核与测试设计：[feasibility-and-test-plan.md](../research/261209-matter-revision-continuity/feasibility-and-test-plan.md)（2026-12-09：DSH 机制逐项核实 + 真实宿主探针 + S1–S4 测试矩阵；无阻断项，6 个实施细节与 A9 replay 缺口见该文 §二、§三）。
 
 **问题与期望结果：** 主人对同一件事改口时，主理人总是新开一张事项卡（真实台账 13 张卡 ≈ 6–7 件事），左栏一排「同样有效」的卡，分不清哪版是现行方案。期望：主理人立项前先对照已有事项；明显是同一件事就续在原事项里（标题随现行方案更新、旧方案标「已被取代」）；拿不准就用原生选项芯片问主人一次；对不上才新开。
 **当前情况：** 方案已定，改动面已逐文件核实（见下）；尚未动源码。
 **未决问题：** 无产品层未决项（三项开放点已由 Owner 裁决，见调研 §七）。
-**下一步：** 等维护者点名开工后按 `## 切片台账` S1 → S4 推进。
+**下一步：** S1a/S1b 已验收；继续 S2（客户端 `needs_choice` 不画幽灵卡）→ S3 → S4，每片先红后绿、达标即落提交锚点。
 
 ## 外部结果三要素
 
@@ -33,11 +34,60 @@ opened: 2026-12-09
 1. **`cabinet_open_matter` 新增两个可选参数**（`roster-bridge.ts` schema + execute）：
    - `matterId`：续接已有事项。未归档 → 走现有复用分支；近 30 天归档 → 先 `reopenMatter` 再复用。同时传入且不同于现名的 `title` → 原生 `rename` + 同步 `MatterRecord.title`。未知 `matterId` → 返回错误并附候选清单。
    - `asNew: true`：已对照清单，确认新建。
-2. **候选门控只加在模型工具路径**：两参数都没传、标题不全等、且存在可比对事项时，不立项，返回 `[cabinet_open_matter needs_choice | candidates=N]` + 每件一行（`matterId` / 标题 / 状态 / 一句话摘要 / 最近更新，未归档 + 近 30 天归档，按更新时间取前 15）。渲染指令三句：明显同一件 → 带 `matterId`；明显新 → 带 `asNew: true`；拿不准 → `ask_user_question` 问一次（推荐项第一）再调用。`POST /api/cabinet.matter create`（主人亲手新建）与直接调 `openMatter` 的路径**不受门控**。
+2. **候选门控只加在模型工具路径**：两参数都没传、标题不全等、且存在可比对事项时，不立项，返回 `[cabinet_open_matter needs_choice | candidates=N]` + 每件一行（`matterId` / 标题 / 状态 / 最近更新；是否带一句话摘要待 Q1，建议不带，未归档 + 近 30 天归档，按更新时间取前 15）。渲染指令三句：明显同一件 → 带 `matterId`；明显新 → 带 `asNew: true`；拿不准 → `ask_user_question` 问一次（推荐项第一）再调用。`POST /api/cabinet.matter create`（主人亲手新建）与直接调 `openMatter` 的路径**不受门控**。
 3. **同轮兄弟排除**：同一来源会话、本轮内由本工具新建的事项不进候选（轮次起点复用 `MatterCoordinator.onTurnStart`），保证「客厅一拆多」不多一次往返。
 4. **提示文案**：`decision-routing` 第 4 条改写为「先查、拿不准就问、没有才新开」，补一句改口替换原方案时把旧交付包状态行写为「已被 `<新交付目录>` 取代」；`snapshot.ts` 客厅分诊句同步（不再要求「确切标题」）。
 5. **客户端**：`matter-cards.tsx` 的 turnTail 选择器与 `cabinet_open_matter` toolview 识别 `needs_choice` 结果头——不画 MatterCard，只画一行「核对已有事项…」。
 6. **不做**：数据模型字段、侧栏改造、存量迁移、模型可调的归档工具、`tool-session-query` 挂载、宿主启发式合并（理由见调研 §五、§七）。
+
+## 落地计划（2026-12-09 细化）
+
+> 依据：[可行性复核与测试设计](../research/261209-matter-revision-continuity/feasibility-and-test-plan.md)。S1 动源码前先钉死 6 条语义，避免静默复用、复活旧事、双审批与标题不一致。
+
+1. **标题全等优先于 `asNew`**：先按规范化标题全等找现有事项；命中即复用（render 明示 `reused`），`asNew` 只在该步未命中时生效。禁止「模型说新建、宿主却复用」的无声矛盾。
+2. **`matterId` 与 `asNew` 同传 → `ok: false`**，错误说明二选一；不产生任何写。
+3. **`matterId` 同样执行 30 天窗口**：超窗返回错误并提示主人从左栏「已归档」恢复，不复活。
+4. **改名用被接受的标题回写**：`resolveAgent` → 原生 `rename` → 用返回的 `title` 同步 `MatterRecord.title` 与工具结果；宿主测试桩同步回传该值。
+5. **Lite-IFC 预判（已拍板：做）**：`wouldGateOpenMatter()` 纯谓词放协调器；`ifc-hooks` 在跨席检查前调用，会被门控或带 `matterId`（续接不派单）的调用跳过审批。
+6. **候选行字段（已拍板：不带摘要）**：只给 `matterId` / 标题 / 状态 / 最近更新；摘要不进客厅，避免把事项结论带回未染污的上下文。
+
+**门控位置**：`wouldGateOpenMatter()` 只在 `roster-bridge` 的 `cabinet_open_matter` execute 里调用；`MatterCoordinator.openMatter` 负责 `matterId` 续接与 `asNew` 语义，但**不做门控**。`POST /api/cabinet.matter create` 与测试里直接调 `roster.openMatter` 的路径不受影响。
+
+**同轮兄弟**：按来源会话 keyed 的 `Set<matterId>`，本工具新建事项时写入；`onTurnStart` / `onTurnEndCleanup` / `onSessionDisposed` 清理。只排除「本轮由本工具新建」的事项；复用的既有事项仍是下一件的候选。
+
+**候选清单**：读 `host.getMatters()` 内存态；未归档 + 近 30 天归档（按 `updatedAt`）；按 `updatedAt` 倒序取前 15；排除同轮兄弟；结果头 `[cabinet_open_matter needs_choice | candidates=N]`。
+
+**A9/A10 回放形状**：`seed_matters` 只在非 live 模式生效，配合 `replay_turns` 只跑改口那一轮；live 保留两轮（T1 立项、T2 改口）。`answer_questions` 自动选推荐项，避免 `mode: timed` 空等 120s。A9 回放脚本走「先无参调 → `needs_choice` → 再带 `matterId` 调」两步，同时钉住门控与续接。
+
+**施工顺序与停点**：S1a（宿主核心 + host spec 先红后绿）→ S1b（Lite-IFC 预判）→ S2（客户端）→ S3（提示与金样）→ S4（评测、文档、note、全量）。每片达标即提交锚点；S3 的金样 diff 逐行评审后才接受。
+
+## 测试资产清单
+
+| 资产 | 台阶 | 失败类 | 负控（怎么看到红） | 命令 |
+|---|---|---|---|---|
+| `tests/host/matter-revision-continuity.spec.ts` | 2 行为 spec | gate / persistence / lifecycle | 去掉门控、`matterId` 分支或 rename 回写，对应用例变红 | `pnpm vitest run tests/host/matter-revision-continuity.spec.ts` |
+| `tests/host/ifc-taint-hardening.spec.ts`（回归，不加新用例） | 2 | gate | 去掉 S1b 预判 → A1c 出现空审批 | 同文件与新 spec 同跑 |
+| `tests/host/cabinet-routes.spec.ts`（回归） | 2 | gate 越界 | 把门控放进 `openMatter` 本体 → 路由用例红 | `pnpm vitest run tests/host/cabinet-routes.spec.ts` |
+| `tests/client/action-board-and-native-ux.spec.ts`（扩 A8a–A8c） | 2 客户端 | browser | 去掉 `needs_choice` 跳过 → 幽灵卡出现 | `pnpm vitest run tests/client/action-board-and-native-ux.spec.ts` |
+| `tests/fixtures/prompt-snapshots/cabinet-general.{tool-schemas,system-prompt}.expected.*` | 5 组装转录 | prompt/schema | 改 schema 不 refresh → 快照红；refresh 后逐行评审 | `DSH_SNAPSHOT=refresh …` → `DSH_SNAPSHOT=replay …` |
+| `tests/host/scenario-transcript.spec.ts`（回归） | 5 | 多轮转录 | 空台账场景不应漂移；漂移先查原因，不盲目重录 | `pnpm vitest run tests/host/scenario-transcript.spec.ts` |
+| `checks/eval/lib/grader.ts`（`matters_count_lte` / `tool_call_order` / `argJsonIncludesAny`） | 评测 | 断言能力 | 旧 grader 跑新例 → A10 顺序与边界不可判 | 由 eval 用例间接验证 |
+| `checks/eval/lib/harness-adapter.ts`（`seed_matters` / `replay_turns` / `answer_questions`；rename 桩回传 accepted title） | 评测 | 评测底座 | 删 seed → A9 回放退化为新建；删 answerer → A10 空等 | `pnpm eval -- --mode replay --case …` |
+| `checks/eval/cases/cluster_lobby_matter_handoff.yaml`（+2 例） | 评测 | 模型行为 | 去掉门控或续接 → 里程碑红 | `pnpm eval -- --mode replay --case lobby-matter-revision-continuity` |
+| `probes/cdp/webui-frozen-journeys.ts`（A12，不改） | 4 浏览器 | browser | J1 空台账；dirty-seed 走查出现 `needs_choice` 幽灵卡即红 | `pnpm e2e` |
+
+## Note 计划
+
+**不新建 note**（规则 11 owner-first）：[多事项上下文隔离](../../notes/implemented/feature/2026-11-29-matter-threads-and-native-subagents.md) 拥有「一事一卡一会话」这个决定，本次就地扩写，不建重复：
+
+- `## Decision` 增一段「改口连续性」：候选清单进工具结果、`matterId` 续接、`asNew`、30 天窗口、原生 `ask_user_question` 问一次、改名用 accepted title、门控只在模型工具路径。
+- `## Alternatives considered` 增 5 条：版本链/`threadId`、清单进冻结系统提示、挂载 `tool-session-query`、宿主启发式合并、每次改口新开会话。
+- `## Negative knowledge` 增 5 条：门控不得进 `openMatter` 本体、同轮兄弟必须排除、`needs_choice` 不得画卡、rename 必须回写 accepted title、候选行不带摘要（Clean Handoff）。
+- `## Testing` 增新 host/client/eval 资产指针。
+
+`docs/contracts/product.md` P1 同步一句现态合同（改口走 `matterId` 续接、拿不准用原生选项题问一次、对不上才新开），不写决策理由。该页已链本 note，Gate 16 无需新增入链。收口卡 `去向：implemented` 指向该 note。
+
+> 若 Q4 选择新建专用 note：落 `notes/implemented/feature/2026-12-09-matter-revision-continuity.md`，与 owner note 双向交叉链接，`product.md` 决策正本行补链，并跑一次取代巡检。
 
 ## 验收标准
 
@@ -60,18 +110,42 @@ opened: 2026-12-09
 
 ## 切片台账
 
-| 切片 | 范围与交付物 | 状态 | 验收与证据 |
+| 切片 | 范围与交付物 | 测试资产 | 状态 | 验收与证据 |
+|---|---|---|---|---|
+| **S1a · 宿主门控与续接** | `matter-coordinator.ts`（`wouldGateOpenMatter`、`matterId` / `asNew`、候选清单、同轮兄弟、rename / reopen / 30 天）、`roster-bridge.ts`（schema、execute、render） | `tests/host/matter-revision-continuity.spec.ts`（A1/A1b/A2/A3/A3b/A4/A4b/A5/A5b/A6/A7） | 已验收 | 新 spec 8/8 绿；`ifc-taint-hardening` / `cabinet-routes` / `coordinator-failure-matrix` 34/34 绿；负控 5 条（见下）均跑红 |
+| **S1b · Lite-IFC 预判** | `ifc-hooks.ts` + `wouldGateOpenMatter` 接线 | 同 spec A1c | 已验收 | 被门控的外部 `initialSeat` 不产生审批；`asNew` 重试稳定出一次 `ask`；`matterId` 续接不出审批 |
+| **S2 · 客户端选择器** | `matter-cards.tsx`：turnTail 跳过 `needs_choice`，toolview 只画一行核对态 | `tests/client/action-board-and-native-ux.spec.ts` A8a–A8c | 待开工 | `dsha-turn-matter-cards` 不出现幽灵卡；普通新建 / `reused` 渲染不变 |
+| **S3 · 提示文案与快照** | `decision-routing/SKILL.md` 第 4 条、`snapshot.ts` 客厅分诊句、prompt/schema 夹具 | 快照 spec + 场景转录 | 待开工 | refresh 两次零 diff；只有 `cabinet-general` 面漂移；`open-matter-ask-sealed` 不漂 |
+| **S4 · 评测、文档与 note** | grader 3 项、harness `seed_matters`/`replay_turns`/`answer_questions`、eval 2 例、`product.md` P1、owner note 就地扩写 | `cluster_lobby_matter_handoff.yaml` + grader/harness + host/client spec 回归 | 待开工 | replay 两例绿；live（待 Q3）真模型证据；`pnpm check` + `pnpm e2e` 绿 |
+
+### 负控记录（实际跑红，2026-12-09）
+
+| 用例 | 临时破坏 | 观察到的红 |
+|---|---|---|
+| A1 | 工具 execute 里的 `wouldGateOpenMatter` 调用改成恒 `needsChoice: false` | `expected undefined to be true`（新建而非 `needs_choice`） |
+| A6 | 删掉候选清单里的同轮兄弟过滤 | `expected true to be undefined`（第二件被门控） |
+| A3b | `forwardMatterUpdate` 用入参 `renameTo` 代替原生返回的 accepted title | 记录标题仍是入参（含控制字符），未采用 accepted title |
+| A4b | 关掉 30 天归档拒绝分支 | 超窗 `matterId` 被复活，`error` 变 `ok/reused` |
+| A1c | 去掉 `ifc-hooks` 的预判跳过 | 被门控的调用先出 `ask` 而非 `allow` |
+
+## 已拍板（2026-12-09）
+
+| # | 决策 | 结论 | 落地含义 |
 |---|---|---|---|
-| **S1 · 宿主门控与续接** | `matter-coordinator.ts`（`matterId` / `asNew` / 候选清单 / 同轮兄弟 / 改名 / 归档恢复）、`roster-bridge.ts`（schema + 渲染） | 待开工 | A1–A7（host spec 先红后绿） |
-| **S2 · 客户端选择器** | `matter-cards.tsx` 跳过 `needs_choice` | 待开工 | A8 |
-| **S3 · 提示文案与快照** | `decision-routing/SKILL.md`、`snapshot.ts`、prompt/schema 快照夹具 | 待开工 | A11 |
-| **S4 · 行为评测与收尾** | eval 两例 + grader `matters_count_lte`；`docs/contracts/product.md` P1 一句；就地更新多事项隔离 note（含 `tool-session-query` 否决负知识）；`pnpm check` + `pnpm e2e` | 待开工 | A6、A9、A10、A12 + 人判断 |
+| Q1 | 候选行是否带一句话摘要 | **不带**（只给标题/状态/最近更新） | 结果行不含摘要；A1 断言结果含 `matterId` 与标题、不含事项摘要文本 |
+| Q2 | S1b Lite-IFC 预判 | **做** | `ifc-hooks.ts` 在跨席检查前调 `wouldGateOpenMatter`；带 `matterId` 或被门控的调用跳过审批；补 A1c |
+| Q3 | 本轮跑 `pnpm eval -- --mode live` | **跑**（若本机凭据可用；缺 Key 显式 SKIP，不算通过） | A9/A10 必须带 live 结果；若凭据不可用，卡记「未取」并不得翻 `可关闭：是` |
+| Q4 | note 落点 | **就地扩写**多事项隔离 note | 不新建 note；补决定段、5 条备选、5 条负知识与测试指针 |
 
 ## 风险
 
 - **模型绕过门控盲传 `asNew`**：A9 以「事项数 = 1 且带 `matterId`」钉住；渲染文案要求先比对。
 - **快照夹具与回放转录漂移**：工具 schema 变化必然改 `tests/fixtures/prompt-snapshots/*`；`open-matter-ask-sealed` 场景在空台账下不触发门控，转录应不变——若变了先查原因，不盲目重录。
 - **dirty-seed 浏览器走查**：`probes/cdp/webui-ux-walk.ts --dirty-seed` 预置事项后若有工具立项步骤，会进入 `needs_choice`；S4 跑一次确认，必要时让回放脚本带 `asNew`。
+- **A9 回放绑定顺序**：seed 的事项会话在 T2 前不得发模型调用，否则会抢 primary 脚本；每轮跑完看 `assertConsumed`，不足即显式红。
+- **live T1 不立项**：T1 提示必须足够「重」以触发 `cabinet_open_matter`；里程碑同时钉 T1 调用，若模型判断不立项，暴露的是提示问题，不是宿主问题。
+- **Q1 选带摘要**：机密事项的结论可能进入客厅；至少对 `confidentialRead` 的事项省略摘要，并补污点断言。
+- **Q2 选不做**：按 `report-bug` 建 BUG 卡记录「空审批卡」，不得把它当已修。
 
 ## 关闭条件
 

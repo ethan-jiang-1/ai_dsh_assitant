@@ -62,6 +62,38 @@ interface PendingAuditAsk {
   readonly detail: string
 }
 
+interface MatterGateProbe {
+  wouldGateOpenMatter?: (input: {
+    readonly title: string
+    readonly matterId?: string
+    readonly asNew?: boolean
+    readonly originSessionId: string
+  }) => { readonly needsChoice: boolean }
+}
+
+/**
+ * A `cabinet_open_matter` call that will not dispatch a specialist must not ask for cross-seat
+ * approval: `matterId` continuations never dispatch, and a call that the candidate gate turns into
+ * `needs_choice` creates nothing at all. Asking first would show an empty approval card before the
+ * model even compares the ledger (feasibility §二-5).
+ */
+function openMatterSkipsCrossSeatApproval(
+  ctx: Context,
+  originSessionId: string,
+  args: Record<string, unknown>,
+): boolean {
+  const matterId = typeof args.matterId === 'string' ? args.matterId.trim() : ''
+  if (matterId !== '') return true
+  const roster = getOptionalCtxService(ctx, 'cabinetRoster') as MatterGateProbe | undefined
+  if (roster?.wouldGateOpenMatter === undefined) return false
+  const decision = roster.wouldGateOpenMatter({
+    title: typeof args.title === 'string' ? args.title : '',
+    originSessionId,
+    ...(args.asNew === true ? { asNew: true } : {}),
+  })
+  return decision.needsChoice === true
+}
+
 export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
   const log = cabinetLogger(ctx, 'ifc')
   const pendingAskByCall = new Map<string, PendingAuditAsk>()
@@ -290,7 +322,7 @@ export function installIfcHooks(ctx: Context, host: CabinetHostService): void {
       const shouldCheckTransfer = toSeat !== undefined && (
         exec.name === 'cabinet_ask'
         || (toSeat.disabled !== true && seat.canDispatch && seat.canConsult.includes(toSeat.id))
-      )
+      ) && !(exec.name === 'cabinet_open_matter' && openMatterSkipsCrossSeatApproval(ctx, sid, args))
       if (shouldCheckTransfer) {
         const taint = host.taint.effective(sid, host.parentChainOf(sid))
         const decision = evaluateCrossSeatTransfer({
