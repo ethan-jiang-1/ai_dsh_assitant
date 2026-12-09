@@ -501,3 +501,7 @@ V2 纪元已修复并完成回归验证的缺陷卡归档索引（`status: 已�
 | [BUG-607](BUG-607-dispatch-running-unknown.md) | queued/running 派发在交接轨显示“状态未知/Unknown”，error 与等待审批同为琥珀色 | 2026-12-09 |
 | [BUG-608](BUG-608-routines-false-empty.md) | 流程规则页在 state 未就绪/失败时显示“尚未配置规则”，无加载/错误/重试 | 2026-12-09 |
 | [BUG-609](BUG-609-manual-refresh-silent.md) | 进展与成果/记忆与成果的手动刷新仍用 silent refresh，state 失败无提示，旧数据冒充最新 | 2026-12-09 |
+| [BUG-610](BUG-610-verify-link-outside-bundle-reported-as-missing.md) | `verify_deliverable` 把「链接跳出 bundle」报成「file does not exist」，现合并说明三种原因并给出跨包引用写法 | 2026-12-09 |
+| [BUG-611](BUG-611-verify-arithmetic-mismatch-shows-identical-numbers.md) | 算术门「声明 X 但求得 X」显示精度与判定精度不一致，现回执给全精度值、差值与容差 | 2026-12-09 |
+| [BUG-612](BUG-612-write-budget-notice-misleads-never-seat.md) | never 席位写盘额度预警未说明超限只审计不拦截，现预警直说 | 2026-12-09 |
+| [BUG-613](BUG-613-consult-subsession-title-leaks-marker.md) | `cabinet_ask` 派出的专席子会话标题泄出 `[[CABINET_CONSULT:…]]` 内部标记，现派单后经 `sessionTitle` 服务命名为「专席 · 任务」 | 2026-12-09 |
