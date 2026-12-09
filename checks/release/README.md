@@ -2,13 +2,14 @@
 
 分层定位：
 - **CI 必跑门（`.github/workflows/ci.yml`）**：`pack-parity`、`release-smoke`
-- **发版验收地板（见 [`docs/testing.md`](../../docs/testing.md)）**：在 CI 门之上加跑 `export-dist`（内含 `handoff-scan`）与 `install-parity`
+- **发版验收地板（见 [`docs/testing.md`](../../docs/testing.md)）**：在 CI 门之上加跑 `export-dist`（内含 `handoff-scan`）、`dist-freshness` 与 `install-parity`
 - **按需扩展矩阵 / 专题冒烟**：`upgrade-smoke`、`standalone-smoke`、`web-install-smoke`、`install-resilience-smoke`、`bootstrap-guards-smoke`、`pnpm-matrix`、`compat-matrix`
 
 | 文件 | 层级 | 用途 |
 |---|---|---|
 | `bootstrap-guards-smoke.ts` | 按需专题 | `bootstrap.mjs` 路径穿越、保留名与缺前置拒绝守卫测试 |
 | `compat-matrix.ts` | 按需矩阵 | 指定版本 `dsh` CLI 的安装接受/拒绝兼容矩阵测试 |
+| `dist-freshness.ts` | 发版地板 / 纯核+CLI | 重算 `_dist` tarball 侧车的 `sourceHash` 与 `sha256`；旧包或随包输入已变即红，无本地 tarball 显式 skip |
 | `handoff-core.ts` | 纯核模块 | 交付/迁移扫描与压缩忽略规则纯核 |
 | `handoff-scan.ts` | 发版地板（随 `export-dist`） | 对 packed tarball 执行隐私与残留扫描的入口 |
 | `install-parity.ts` | 发版地板 | 开发环 tarball 安装快速校验（pack → 干净 web profile → `plugin add` → dump） |

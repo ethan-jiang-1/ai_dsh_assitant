@@ -53,6 +53,7 @@
 | `probes/cdp/webui-ux-walk.ts`（`--dirty-seed`） | `cdp`（Opt-in / CI） | 4（浏览器脏态面） | 隔离临时 home 预埋脏态（含 Lite-IFC 审计流水）并实测 UI↔落盘闭环 + 全屏全页签（含 `--lang en --scheme dark` 暗色英文与跨面板角标核对）与 5 视口（`1440×900`/`1280×800`/`1024×768`/`1024×560`/`720×450`）确定性物理（含窗口拖拽遮挡 `evaluateWindowDragRegions`、主动键盘焦点环 `ringCutBy`、移动输入框防压扁）与 `en` 纯净度不变量（[`probes/cdp/geometry-invariants.ts`](../probes/cdp/geometry-invariants.ts)） | `pnpm walk:dirty` |
 | `tests/live/*.live.e2e.ts` | `live`（默认随 `pnpm test` 执行；直读 DSH 原生 `.credentials.yaml` 或 `DEEPSEEK_API_KEY`，未配置或 `ASSISTANT_SKIP_LIVE=1` 时显式自跳） | 4·5（真模型面） | 经 `@deepseek-ai/dsh-credentials-local` 隔离投影驱动真 `deepseek-official` / `deepseek-account` 跑一条封密档顾问冒烟：真模型回话 + 磁盘会话日志可独立重读 + 计量非零 | `pnpm test` / `node checks/test/run.ts --lane live` |
 | `checks/release/release-smoke.ts` | 发版地板 | 4（子进程产物面） | `pnpm pack` → 干净 profile 真安装 → 证明 `cabinet-host` + `cabinet-roster` 经裸包名解析后 ACTIVE | `pnpm release-smoke` |
+| `checks/release/dist-freshness.ts` | 发版地板 | — | 重算 `_dist` tarball 侧车的 `sourceHash`/`sha256`：旧包或随包输入已变即红；无本地 tarball（干净 clone / CI）显式 skip | `pnpm dist-freshness` |
 | `checks/eval/run.ts` | `eval`（Opt-in） | — | 8 簇 31 题 behavioral suite + 1998 蜕变等价触发回归（`--mode replay\|noop\|live`、`--metamorphic`） | `pnpm eval` |
 
 ---

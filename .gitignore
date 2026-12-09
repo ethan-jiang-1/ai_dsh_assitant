@@ -43,7 +43,7 @@ _dist/market/
 # DSH 会话任务持久化（todo/goal 工具的 .pi/tasks/）——机器本地运行态，不入库
 .pi/
 
-# ── 密钥 / 本地环境（防御性，本 repo 目前不需要 .env）────────────────────────
+# ── 密钥 / 本地环境（绝不入库；live/eval 的 legacy 凭据回退会读 .env.local）────────
 .env
 .env.local
 .env.*.local
